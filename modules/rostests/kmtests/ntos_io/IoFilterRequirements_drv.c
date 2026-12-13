@@ -61,6 +61,7 @@ static PDEVICE_OBJECT MissingChild;
 static ULONG ChildPdoRemoves;
 static ULONG ChildPdoQueryRemoves;
 static ULONG BusFdoRemoves;
+static BOOLEAN ClaimHeld;
 static PVOID EarlyNotifyEntry;
 static volatile LONG EarlyInAddDevice;
 static volatile LONG EarlyStartDone;
@@ -155,10 +156,9 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
     PIO_RESOURCE_DESCRIPTOR Occupied;
     PIO_RESOURCE_DESCRIPTOR BootRange;
     PIO_RESOURCE_DESCRIPTOR Messages;
-    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) +
-                 (Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) +
-                  (WithBoot ? 1 : 0) + (MessageCount ? 1 : 0) - 1) *
-                     sizeof(IO_RESOURCE_DESCRIPTOR);
+    ULONG Total = Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) + (WithBoot ? 1 : 0) +
+                  (MessageCount ? 1 : 0);
+    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) + (Total ? Total - 1 : 0) * sizeof(IO_RESOURCE_DESCRIPTOR);
     ULONG Index;
 
     List = ExAllocatePoolZero(PagedPool, Size, TEST_TAG);
@@ -307,6 +307,18 @@ static VOID ClaimOccupiedPage(PDRIVER_OBJECT DriverObject, ULONGLONG Base)
     Claim.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Length = PAGE_SIZE;
     Record(L"OccupiedClaim", (ULONG)IoReportResourceUsage(NULL, DriverObject, &Claim, sizeof(Claim), NULL, NULL, 0,
                                                           FALSE, &Conflict));
+    ClaimHeld = TRUE;
+}
+
+/* An empty list gives back the pages this driver claimed */
+static VOID ReleaseClaims(PDRIVER_OBJECT DriverObject)
+{
+    CM_RESOURCE_LIST Empty;
+    BOOLEAN Conflict = FALSE;
+
+    RtlZeroMemory(&Empty, sizeof(Empty));
+    IoReportResourceUsage(NULL, DriverObject, &Empty, sizeof(Empty), NULL, NULL, 0, FALSE, &Conflict);
+    ClaimHeld = FALSE;
 }
 
 /* The large window the child was started with: its length and start in GB */
@@ -462,6 +474,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
     if (Current == NULL || Current != Supplied)
         return Complete(Irp, Status);
 
+    if (ClaimHeld && !Requested(L"OccupiedMemory") && !Requested(L"BootSettingTaken"))
+        ReleaseClaims(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject);
     if (Requested(L"OccupiedMemory"))
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject, TEST_OCCUPIED_BASE);
     if (Requested(L"BootSettingTaken"))
@@ -469,8 +483,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject,
                           TEST_BOOT_WINDOW + TEST_BOOT_PAGE * PAGE_SIZE);
     }
-    Filtered = BuildRequirements(2, TRUE, Requested(L"LargeMemory"), Requested(L"OccupiedMemory"),
-                                 Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
+    Filtered = BuildRequirements(Requested(L"MessagesOnly") ? 0 : 2, !Requested(L"MessagesOnly"), Requested(L"LargeMemory"),
+                                 Requested(L"OccupiedMemory"), Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
     if (Filtered == NULL)
         return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
     ExFreePool(Current);

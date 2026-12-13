@@ -70,6 +70,30 @@ add_importlibs(ioadddeviceunload_drv ntoskrnl hal)
 add_rostests_file(TARGET ioadddeviceunload_drv)
 
 #
+# IoStartStateOrder
+#
+add_library(iostartstate_drv MODULE IoStartStateOrder_drv.c)
+set_module_type(iostartstate_drv kernelmodedriver)
+add_importlibs(iostartstate_drv ntoskrnl hal)
+add_rostests_file(TARGET iostartstate_drv)
+
+#
+# IoAsyncStart
+#
+add_library(ioasyncstart_drv MODULE IoAsyncStart_drv.c)
+set_module_type(ioasyncstart_drv kernelmodedriver)
+add_importlibs(ioasyncstart_drv ntoskrnl hal)
+add_rostests_file(TARGET ioasyncstart_drv)
+
+#
+# IoAsyncEnum
+#
+add_library(ioasyncenum_drv MODULE IoAsyncEnum_drv.c)
+set_module_type(ioasyncenum_drv kernelmodedriver)
+add_importlibs(ioasyncenum_drv ntoskrnl hal)
+add_rostests_file(TARGET ioasyncenum_drv)
+
+#
 # IoFilterRequirements
 #
 add_library(iofilterrequirements_drv MODULE IoFilterRequirements_drv.c)

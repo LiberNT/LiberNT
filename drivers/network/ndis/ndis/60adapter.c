@@ -884,6 +884,7 @@ Ndis6CreateLogicalAdapter(
      * The device object IS named — it's \Device\{GUID} — so that
      * ObReferenceObjectByName in the legacy NdisOpenAdapter path
      * can open it in addition to MiniLocateDevice finding it. */
+    /* TODO: link \DosDevices\{GUID} to the adapter so user mode can open \\.\{GUID} */
     Status = IoCreateDevice(
         DriverBlock->DriverObject,
         sizeof(LOGICAL_ADAPTER),

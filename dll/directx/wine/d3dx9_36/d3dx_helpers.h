@@ -175,6 +175,7 @@ enum d3dx_pixel_format_id
     D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM,
     D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM,
     D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM,
+    D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB,
     D3DX_PIXEL_FORMAT_R8G8B8X8_UNORM,
     D3DX_PIXEL_FORMAT_B5G6R5_UNORM,
     D3DX_PIXEL_FORMAT_B5G5R5X1_UNORM,
@@ -206,6 +207,9 @@ enum d3dx_pixel_format_id
     D3DX_PIXEL_FORMAT_BC4_SNORM,
     D3DX_PIXEL_FORMAT_BC5_UNORM,
     D3DX_PIXEL_FORMAT_BC5_SNORM,
+    D3DX_PIXEL_FORMAT_BC6H_UF16,
+    D3DX_PIXEL_FORMAT_BC6H_SF16,
+    D3DX_PIXEL_FORMAT_BC7_UNORM,
     D3DX_PIXEL_FORMAT_R16_FLOAT,
     D3DX_PIXEL_FORMAT_R16G16_FLOAT,
     D3DX_PIXEL_FORMAT_R16G16B16A16_FLOAT,
@@ -224,6 +228,7 @@ enum d3dx_pixel_format_id
     D3DX_PIXEL_FORMAT_U8V8_SNORM_Cx,
     D3DX_PIXEL_FORMAT_U16V16_SNORM,
     D3DX_PIXEL_FORMAT_U8V8_SNORM_L8X8_UNORM,
+    D3DX_PIXEL_FORMAT_U5V5_SNORM_L6_UNORM,
     D3DX_PIXEL_FORMAT_U10V10W10_SNORM_A2_UNORM,
     D3DX_PIXEL_FORMAT_R8G8_B8G8_UNORM,
     D3DX_PIXEL_FORMAT_G8R8_G8B8_UNORM,
@@ -248,6 +253,8 @@ enum conversion_flag
     CONV_FLAG_PM_ALPHA_OUT = 0x02,
     CONV_FLAG_SRGB_IN  = 0x04,
     CONV_FLAG_SRGB_OUT = 0x08,
+    CONV_FLAG_ROUND_EVEN = 0x10,
+    CONV_FLAG_DITHER = 0x20,
 };
 
 enum component_type
@@ -274,6 +281,8 @@ enum format_flag
     FMT_FLAG_DXGI     = 0x08,
     /* Formats with premultiplied alpha, i.e DXT2/DXT4. */
     FMT_FLAG_PM_ALPHA = 0x10,
+    /* Formats whose color channels are sRGB encoded. */
+    FMT_FLAG_SRGB     = 0x20,
 };
 
 struct pixel_format_desc {
@@ -314,6 +323,7 @@ static inline void set_d3dx_pixels(struct d3dx_pixels *pixels, const void *data,
 
 #define D3DX_IMAGE_INFO_ONLY 1
 #define D3DX_IMAGE_SUPPORT_DXT10 2
+#define D3DX_IMAGE_SUPPORT_PPM_HDR_PFM 4
 struct d3dx_image
 {
     enum d3dx_resource_type resource_type;
@@ -336,6 +346,7 @@ struct d3dx_image
     PALETTEENTRY *image_palette;
 
     enum d3dx_image_file_format image_file_format;
+    uint32_t dxt10_resource_dimension;
 };
 
 HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
@@ -478,6 +489,4 @@ HRESULT d3dx_load_resource(HMODULE module, HRSRC rsrc, void **data, uint32_t *si
 HRESULT d3dx_load_resource_a(HMODULE module, const char *resource, void **data, uint32_t *size);
 HRESULT d3dx_load_resource_w(HMODULE module, const WCHAR *resource, void **data, uint32_t *size);
 
-/* debug helpers */
-const char *debug_d3dx_image_file_format(enum d3dx_image_file_format format);
 #endif /* __WINE_D3DX_HELPERS_H */

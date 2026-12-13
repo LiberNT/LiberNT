@@ -417,8 +417,233 @@ ShellDrawIconTinted(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, I
         DeleteObject(Info.hbmMask);
 }
 
+typedef struct _SHELL_SHADOW
+{
+    INT OffsetY;
+    INT Blur;
+    BYTE Alpha;
+} SHELL_SHADOW;
+
+static const SHELL_SHADOW s_WallpaperIconShadow[] = { { 1, 4, 0x66 } };
+static const SHELL_SHADOW s_WallpaperTextShadow[] = { { 1, 2, 0x42 }, { 2, 24, 0x3D } };
+
+static BOOL
+ShellBlurShadow(const float *pAlpha, float *pRow, float *pOut, INT Width, INT Height, float Sigma, INT OffsetY)
+{
+    INT Radius = (INT)ceilf(3.0f * Sigma), x, y, i;
+    float *pKernel, Sum = 0.0f;
+
+    if (Radius < 1)
+    {
+        for (y = 0; y < Height; y++)
+            for (x = 0; x < Width; x++)
+                pOut[y * Width + x] = (y - OffsetY >= 0 && y - OffsetY < Height) ? pAlpha[(y - OffsetY) * Width + x] : 0.0f;
+        return TRUE;
+    }
+    pKernel = (float *)HeapAlloc(GetProcessHeap(), 0, (2 * Radius + 1) * sizeof(float));
+    if (!pKernel)
+        return FALSE;
+    for (i = -Radius; i <= Radius; i++)
+        Sum += pKernel[i + Radius] = expf(-(float)(i * i) / (2.0f * Sigma * Sigma));
+    for (i = 0; i <= 2 * Radius; i++)
+        pKernel[i] /= Sum;
+    for (y = 0; y < Height; y++)
+    {
+        for (x = 0; x < Width; x++)
+        {
+            float Value = 0.0f;
+
+            for (i = max(-Radius, -x); i <= Radius && x + i < Width; i++)
+                Value += pAlpha[y * Width + x + i] * pKernel[i + Radius];
+            pRow[y * Width + x] = Value;
+        }
+    }
+    for (y = 0; y < Height; y++)
+    {
+        for (x = 0; x < Width; x++)
+        {
+            float Value = 0.0f;
+
+            for (i = -Radius; i <= Radius; i++)
+            {
+                INT Source = y - OffsetY + i;
+
+                if (Source >= 0 && Source < Height)
+                    Value += pRow[Source * Width + x] * pKernel[i + Radius];
+            }
+            pOut[y * Width + x] = Value;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, pKernel);
+    return TRUE;
+}
+
+static HBITMAP
+ShellRenderLayerShadowed(INT cx, INT cy, const ULONG *pLayer, const SHELL_SHADOW *pShadows, UINT cShadows, BOOL bContent,
+                         INT *pPad)
+{
+    INT Pad = 0, Width, Height, i, px, py;
+    float *pAlpha, *pRow, *pBlur, *pClear;
+    BITMAPINFO bmi;
+    PULONG pBits = NULL;
+    HBITMAP hbm;
+    UINT s;
+
+    *pPad = 0;
+    if (cx <= 0 || cy <= 0 || !pLayer)
+        return NULL;
+    for (s = 0; s < cShadows; s++)
+        Pad = max(Pad, (INT)ceilf(1.5f * ShellScaleForDpi(pShadows[s].Blur)) + abs(ShellScaleForDpi(pShadows[s].OffsetY)));
+    Width = cx + 2 * Pad;
+    Height = cy + 2 * Pad;
+    pAlpha = (float *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * sizeof(float) * Width * Height);
+    if (!pAlpha)
+        return NULL;
+    pRow = pAlpha + Width * Height;
+    pBlur = pRow + Width * Height;
+    pClear = pBlur + Width * Height;
+    for (py = 0; py < cy; py++)
+        for (px = 0; px < cx; px++)
+            pAlpha[(py + Pad) * Width + px + Pad] = (pLayer[py * cx + px] >> 24) / 255.0f;
+    for (i = 0; i < Width * Height; i++)
+        pClear[i] = 1.0f;
+    for (s = 0; s < cShadows; s++)
+    {
+        if (!ShellBlurShadow(pAlpha, pRow, pBlur, Width, Height, ShellScaleForDpi(pShadows[s].Blur) / 2.0f,
+                             ShellScaleForDpi(pShadows[s].OffsetY)))
+            continue;
+        for (i = 0; i < Width * Height; i++)
+            pClear[i] *= 1.0f - pShadows[s].Alpha / 255.0f * min(1.0f, pBlur[i]);
+    }
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = Width;
+    bmi.bmiHeader.biHeight = -Height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    hbm = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (PVOID *)&pBits, NULL, 0);
+    if (hbm && pBits)
+    {
+        for (py = 0; py < Height; py++)
+        {
+            for (px = 0; px < Width; px++)
+            {
+                INT lx = px - Pad, ly = py - Pad;
+                ULONG Layer = (bContent && lx >= 0 && lx < cx && ly >= 0 && ly < cy) ? pLayer[ly * cx + lx] : 0;
+                float Content = (Layer >> 24) / 255.0f, Shade = 1.0f - pClear[py * Width + px];
+                ULONG Alpha = (ULONG)((Content + Shade * (1.0f - Content)) * 255.0f + 0.5f);
+
+                pBits[py * Width + px] = (min(Alpha, 255u) << 24) | (Layer & 0x00FFFFFFu);
+            }
+        }
+        *pPad = Pad;
+    }
+    else if (hbm)
+    {
+        DeleteObject(hbm);
+        hbm = NULL;
+    }
+    HeapFree(GetProcessHeap(), 0, pAlpha);
+    return hbm;
+}
+
 VOID
-ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId)
+ShellBlendShadow(IN HDC hdc, IN INT x, IN INT y, IN HBITMAP hbm, IN INT Pad)
+{
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    BITMAP bm;
+    HDC hdcMem;
+    HGDIOBJ hbmOld;
+
+    if (!hbm || GetObjectW(hbm, sizeof(bm), &bm) != sizeof(bm))
+        return;
+    hdcMem = CreateCompatibleDC(hdc);
+    if (!hdcMem)
+        return;
+    hbmOld = SelectObject(hdcMem, hbm);
+    GdiAlphaBlend(hdc, x - Pad, y - Pad, bm.bmWidth, bm.bmHeight, hdcMem, 0, 0, bm.bmWidth, bm.bmHeight, Blend);
+    SelectObject(hdcMem, hbmOld);
+    DeleteDC(hdcMem);
+}
+
+static VOID
+ShellDrawLayerShadowed(HDC hdc, INT x, INT y, INT cx, INT cy, const ULONG *pLayer, const SHELL_SHADOW *pShadows,
+                       UINT cShadows)
+{
+    INT Pad;
+    HBITMAP hbm = ShellRenderLayerShadowed(cx, cy, pLayer, pShadows, cShadows, TRUE, &Pad);
+
+    ShellBlendShadow(hdc, x, y, hbm, Pad);
+    if (hbm)
+        DeleteObject(hbm);
+}
+
+HBITMAP
+ShellRenderTextShadow(IN const ULONG *pLayer, IN INT cx, IN INT cy, OUT INT *pPad)
+{
+    return ShellRenderLayerShadowed(cx, cy, pLayer, s_WallpaperTextShadow, _countof(s_WallpaperTextShadow), FALSE, pPad);
+}
+
+VOID
+ShellDrawTextLayer(IN HDC hdc, IN INT x, IN INT y, IN INT cx, IN INT cy, IN const ULONG *pLayer, IN BOOL bShadow)
+{
+    ShellDrawLayerShadowed(hdc, x, y, cx, cy, pLayer, s_WallpaperTextShadow, bShadow ? _countof(s_WallpaperTextShadow) : 0);
+}
+
+VOID
+ShellDrawIconShadowed(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, IN INT cy)
+{
+    ICONINFO Info;
+    BITMAP bm;
+    BITMAPINFO bmi;
+    PULONG pBits;
+    HDC hdcMem;
+    INT i;
+    BOOL bAlpha = FALSE;
+
+    if (!GetIconInfo(hIcon, &Info))
+        return;
+    hdcMem = CreateCompatibleDC(hdc);
+    if (hdcMem && Info.hbmColor && GetObjectW(Info.hbmColor, sizeof(bm), &bm) && bm.bmWidth > 0 && bm.bmHeight > 0 &&
+        (pBits = (PULONG)HeapAlloc(GetProcessHeap(), 0, 4 * bm.bmWidth * bm.bmHeight)) != NULL)
+    {
+        ZeroMemory(&bmi, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = bm.bmWidth;
+        bmi.bmiHeader.biHeight = -bm.bmHeight;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        if (GetDIBits(hdcMem, Info.hbmColor, 0, bm.bmHeight, pBits, &bmi, DIB_RGB_COLORS) == bm.bmHeight)
+        {
+            for (i = 0; i < bm.bmWidth * bm.bmHeight && !bAlpha; i++)
+                bAlpha = (pBits[i] >> 24) != 0;
+            for (i = 0; i < bm.bmWidth * bm.bmHeight; i++)
+            {
+                ULONG px = pBits[i], a = bAlpha ? px >> 24 : 255;
+
+                pBits[i] = (a << 24) | ((((px >> 16) & 0xFF) * a / 255) << 16) | ((((px >> 8) & 0xFF) * a / 255) << 8) |
+                           ((px & 0xFF) * a / 255);
+            }
+            if (bAlpha)
+                ShellDrawLayerShadowed(hdc, x + (cx - bm.bmWidth) / 2, y + (cy - bm.bmHeight) / 2, bm.bmWidth, bm.bmHeight,
+                                       pBits, s_WallpaperIconShadow, _countof(s_WallpaperIconShadow));
+            else
+                DrawIconEx(hdc, x, y, hIcon, cx, cy, 0, NULL, DI_NORMAL);
+        }
+        HeapFree(GetProcessHeap(), 0, pBits);
+    }
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    if (Info.hbmColor)
+        DeleteObject(Info.hbmColor);
+    if (Info.hbmMask)
+        DeleteObject(Info.hbmMask);
+}
+
+VOID
+ShellDrawTrayGlyphEx(IN HDC hdc, IN const RECT *prc, IN UINT nIconId, IN BOOL bLight, IN BOOL bShadow)
 {
     INT cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
     HICON hIcon = (HICON)LoadImageW(hExplorerInstance, MAKEINTRESOURCEW(nIconId),
@@ -428,8 +653,16 @@ ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId)
 
     if (!hIcon)
         return;
-    if (ShellTaskbarIsLight())
+    if (bLight)
         ShellDrawIconTinted(hdc, x, y, hIcon, cx, cy, RGB(25, 25, 25));
+    else if (bShadow)
+        ShellDrawIconShadowed(hdc, x, y, hIcon, cx, cy);
     else
         DrawIconEx(hdc, x, y, hIcon, cx, cy, 0, NULL, DI_NORMAL);
+}
+
+VOID
+ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId)
+{
+    ShellDrawTrayGlyphEx(hdc, prc, nIconId, ShellTaskbarIsLight(), FALSE);
 }

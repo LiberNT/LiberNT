@@ -222,6 +222,86 @@ TestGetBuffer(
     }
 }
 
+static
+PUINT32
+PaintWithStyle(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Style,
+    _In_ int Width,
+    _In_ int Height)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
+    PUINT32 Bits = NULL, Copy;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    HDC Dc;
+
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) with style %S failed\n",
+       Path, Style);
+    Info.bmiHeader.biWidth = Width;
+    Info.bmiHeader.biHeight = -Height;
+    Copy = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Width * Height * sizeof(UINT32));
+    Dc = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (!Copy || !Dc || !Bitmap)
+    {
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        if (Dc)
+            DeleteDC(Dc);
+        HeapFree(GetProcessHeap(), 0, Copy);
+        return NULL;
+    }
+    Old = SelectObject(Dc, Bitmap);
+    ok(PaintDesktop(Dc), "PaintDesktop with style %S failed\n", Style);
+    GdiFlush();
+    CopyMemory(Copy, Bits, (SIZE_T)Width * Height * sizeof(UINT32));
+    SelectObject(Dc, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Dc);
+    return Copy;
+}
+
+static
+VOID
+TestSpan(
+    _In_ PCWSTR Path)
+{
+    WCHAR Style[16] = L"", Tile[16] = L"";
+    DWORD Size;
+    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    PUINT32 Fill, Span, Center;
+
+    if (GetSystemMetrics(SM_CMONITORS) != 1)
+    {
+        skip("Span equals Fill only on one monitor, there are %d\n", GetSystemMetrics(SM_CMONITORS));
+        return;
+    }
+    Size = sizeof(Style);
+    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", RRF_RT_REG_SZ, NULL, Style, &Size);
+    Size = sizeof(Tile);
+    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", RRF_RT_REG_SZ, NULL, Tile, &Size);
+    Fill = PaintWithStyle(Path, L"10", Width, Height);
+    Span = PaintWithStyle(Path, L"22", Width, Height);
+    Center = PaintWithStyle(Path, L"0", Width, Height);
+    if (Fill && Span && Center)
+    {
+        ok(!memcmp(Fill, Span, (SIZE_T)Width * Height * sizeof(UINT32)),
+           "Span (WallpaperStyle 22) on one monitor does not paint like Fill: corner 0x%08x instead of 0x%08x\n",
+           Span[0], Fill[0]);
+        ok(Center[0] != Fill[0], "Center paints the corner like Fill (0x%08x), the comparison proves nothing\n", Fill[0]);
+    }
+    HeapFree(GetProcessHeap(), 0, Fill);
+    HeapFree(GetProcessHeap(), 0, Span);
+    HeapFree(GetProcessHeap(), 0, Center);
+    if (Style[0])
+        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
+    if (Tile[0])
+        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -255,6 +335,7 @@ START_TEST(DeskWallpaper)
     CountAfter = QueryTranscodedCount();
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
     TestGetBuffer(Bmp);
+    TestSpan(Bmp);
 
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     DeleteFileW(Png);

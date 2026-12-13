@@ -2229,6 +2229,8 @@ Hid_PnpStart(
     ULONG DescriptorLength;
     PUSB_INTERFACE_DESCRIPTOR InterfaceDescriptor;
     PHID_DESCRIPTOR HidDescriptor;
+    PUSB_COMMON_DESCRIPTOR Descriptor;
+    PUCHAR End;
 
     //
     // get device extension
@@ -2330,6 +2332,14 @@ Hid_PnpStart(
         return Status;
     }
 
+    if (DescriptorLength < sizeof(USB_CONFIGURATION_DESCRIPTOR) ||
+        HidDeviceExtension->ConfigurationDescriptor->wTotalLength < sizeof(USB_CONFIGURATION_DESCRIPTOR) ||
+        HidDeviceExtension->ConfigurationDescriptor->wTotalLength > DescriptorLength)
+    {
+        DPRINT1("[HIDUSB] configuration descriptor does not fit the %lu bytes transferred\n", DescriptorLength);
+        return STATUS_DEVICE_DATA_ERROR;
+    }
+
     //
     // now parse the descriptors
     //
@@ -2349,64 +2359,62 @@ Hid_PnpStart(
         return STATUS_UNSUCCESSFUL;
     }
 
-    //
-    // sanity check
-    //
     ASSERT(InterfaceDescriptor->bInterfaceClass == USB_DEVICE_CLASS_HUMAN_INTERFACE);
     ASSERT(InterfaceDescriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE);
-    ASSERT(InterfaceDescriptor->bLength == sizeof(USB_INTERFACE_DESCRIPTOR));
 
-    //
-    // move to next descriptor
-    //
-    HidDescriptor = (PHID_DESCRIPTOR)((ULONG_PTR)InterfaceDescriptor + InterfaceDescriptor->bLength);
-    ASSERT(HidDescriptor->bLength >= 2);
-
-    //
-    // check if this is the hid descriptor
-    //
-    if (HidDescriptor->bLength == sizeof(HID_DESCRIPTOR) && HidDescriptor->bDescriptorType == HID_HID_DESCRIPTOR_TYPE)
+    End = (PUCHAR)HidDeviceExtension->ConfigurationDescriptor + HidDeviceExtension->ConfigurationDescriptor->wTotalLength;
+    Descriptor = (PUSB_COMMON_DESCRIPTOR)((PUCHAR)InterfaceDescriptor + InterfaceDescriptor->bLength);
+    HidDescriptor = NULL;
+    while ((PUCHAR)Descriptor + sizeof(USB_COMMON_DESCRIPTOR) <= End &&
+           Descriptor->bLength >= sizeof(USB_COMMON_DESCRIPTOR) &&
+           Descriptor->bLength <= (ULONG)(End - (PUCHAR)Descriptor) &&
+           Descriptor->bDescriptorType != USB_INTERFACE_DESCRIPTOR_TYPE)
     {
-        //
-        // found
-        //
-        HidDeviceExtension->HidDescriptor = HidDescriptor;
-
-        //
-        // select configuration
-        //
-        Status = Hid_SelectConfiguration(DeviceObject);
-
-        //
-        // done
-        //
-        DPRINT("[HIDUSB] SelectConfiguration %x\n", Status);
-
-        if (NT_SUCCESS(Status))
+        if (Descriptor->bDescriptorType == HID_HID_DESCRIPTOR_TYPE)
         {
-            //
-            // now set the device idle
-            //
-            Hid_SetIdle(DeviceObject);
-
-            //
-            // get protocol
-            //
-            Hid_GetProtocol(DeviceObject);
-            HidUsb_RegisterDebuggerKeyboard(DeviceObject);
-            return Status;
+            HidDescriptor = (PHID_DESCRIPTOR)Descriptor;
+            break;
         }
+
+        Descriptor = (PUSB_COMMON_DESCRIPTOR)((PUCHAR)Descriptor + Descriptor->bLength);
     }
-    else
+
+    if (!HidDescriptor ||
+        HidDescriptor->bLength < sizeof(HID_DESCRIPTOR) ||
+        HidDescriptor->bNumDescriptors == 0 ||
+        HidDescriptor->bLength < FIELD_OFFSET(HID_DESCRIPTOR, DescriptorList) +
+                                 HidDescriptor->bNumDescriptors * sizeof(HidDescriptor->DescriptorList[0]) ||
+        HidDescriptor->DescriptorList[0].bReportType != HID_REPORT_DESCRIPTOR_TYPE ||
+        HidDescriptor->DescriptorList[0].wReportLength == 0)
+    {
+        DPRINT1("[HIDUSB] no usable HID descriptor after interface %u\n", InterfaceDescriptor->bInterfaceNumber);
+        return STATUS_DEVICE_DATA_ERROR;
+    }
+
+    HidDeviceExtension->HidDescriptor = HidDescriptor;
+
+    //
+    // select configuration
+    //
+    Status = Hid_SelectConfiguration(DeviceObject);
+
+    //
+    // done
+    //
+    DPRINT("[HIDUSB] SelectConfiguration %x\n", Status);
+
+    if (NT_SUCCESS(Status))
     {
         //
-        // FIXME parse hid descriptor
-        // select configuration
-        // set idle
-        // and get protocol
+        // now set the device idle
         //
-        UNIMPLEMENTED;
-        ASSERT(FALSE);
+        Hid_SetIdle(DeviceObject);
+
+        //
+        // get protocol
+        //
+        Hid_GetProtocol(DeviceObject);
+        HidUsb_RegisterDebuggerKeyboard(DeviceObject);
     }
     return Status;
 }

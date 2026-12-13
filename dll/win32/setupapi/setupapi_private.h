@@ -485,6 +485,15 @@ BOOL
 DestroyDeviceInterface(
     struct DeviceInterface* deviceInterface);
 
+PWSTR
+SETUP_GetPresentInterfaces(
+    CONST GUID *InterfaceGuid);
+
+BOOL
+SETUP_IsInterfacePresent(
+    PCWSTR Present,
+    PCWSTR SymbolicLink);
+
 LONG
 SETUP_CreateInterfaceList(
     struct DeviceInfoSet *list,

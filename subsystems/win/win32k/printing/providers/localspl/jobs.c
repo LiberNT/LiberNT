@@ -1109,16 +1109,46 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
-BOOL WINAPI
-LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
+DWORD
+ScheduleSpooledJob(PLOCAL_JOB pJob)
 {
     DWORD dwAttributes;
     DWORD dwErrorCode;
     HANDLE hThread;
+    WCHAR wszFullPath[MAX_PATH];
+
+    ASSERT(pJob);
+
+    GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
+
+    dwAttributes = GetFileAttributesW(wszFullPath);
+    if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        return ERROR_SPOOL_FILE_NOT_FOUND;
+
+    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
+
+    wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
+    WriteJobShadowFile(wszFullPath, pJob);
+
+    hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PrintingThreadProc, pJob, 0, NULL);
+    if (!hThread)
+    {
+        dwErrorCode = GetLastError();
+        ERR("CreateThread failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    CloseHandle(hThread);
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI
+LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
+{
+    DWORD dwErrorCode;
     PLOCAL_JOB pJob;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
-    WCHAR wszFullPath[MAX_PATH];
 
     TRACE("LocalScheduleJob(%p, %lu)\n", hPrinter, dwJobID);
 
@@ -1146,38 +1176,7 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
         goto Cleanup;
     }
 
-    // Construct the full path to the spool file.
-    GetJobFilePath(L"SPL", dwJobID, wszFullPath);
-
-    // Check if it exists.
-    dwAttributes = GetFileAttributesW(wszFullPath);
-    if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
-    {
-        dwErrorCode = ERROR_SPOOL_FILE_NOT_FOUND;
-        goto Cleanup;
-    }
-
-    // Spooling is finished at this point.
-    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
-
-    // Write the job data into the shadow file.
-    wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
-    WriteJobShadowFile(wszFullPath, pJob);
-
-    // Create the thread for performing the printing process.
-    hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PrintingThreadProc, pJob, 0, NULL);
-    if (!hThread)
-    {
-        dwErrorCode = GetLastError();
-        ERR("CreateThread failed with error %lu!\n", dwErrorCode);
-        goto Cleanup;
-    }
-
-    // We don't need the thread handle. Keeping it open blocks the thread from terminating.
-    CloseHandle(hThread);
-
-    // ScheduleJob has done its job. The rest happens inside the thread.
-    dwErrorCode = ERROR_SUCCESS;
+    dwErrorCode = ScheduleSpooledJob(pJob);
 
 Cleanup:
     SetLastError(dwErrorCode);

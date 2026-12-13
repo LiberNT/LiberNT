@@ -228,6 +228,10 @@ DxgkPnpRemoveTarget(
     _In_ ULONG Uid,
     _Out_ PBOOLEAN Changed);
 
+BOOLEAN
+DxgkPnpHasConnectedMonitor(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkPnpIndicateChildConnection(
     _In_ PDXGKRNL_ADAPTER Adapter,

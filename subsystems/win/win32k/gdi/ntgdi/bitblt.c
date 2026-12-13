@@ -848,11 +848,17 @@ IntGdiMaskBlt(
     /* Determine surfaces to be used in the bitblt */
     BitmapDest = DCDest->dclevel.pSurface;
     if (!BitmapDest)
+    {
+        /* FIXME: a memory DC holding the shared default bitmap is not drawn to */
+        Status = (DCDest->dctype == DCTYPE_MEMORY);
         goto cleanup;
+    }
 
     if (UsesSource)
     {
         BitmapSrc = DCSrc->dclevel.pSurface;
+        if (!BitmapSrc && DCSrc->dctype == DCTYPE_MEMORY)
+            BitmapSrc = psurfDefaultBitmap;
         if (!BitmapSrc)
             goto cleanup;
 
@@ -1873,6 +1879,7 @@ IntPatBlt(
     DC_vPrepareDCsForBlit(pdc, &DestRect, NULL, NULL);
 
     psurf = pdc->dclevel.pSurface;
+    ASSERT(psurf != NULL);
 
     ret = IntEngBitBlt(&psurf->SurfObj,
                        NULL,
@@ -1911,7 +1918,7 @@ IntGdiPolyPatBlt(
         return FALSE;
     }
 
-    if (pdc->dctype == DCTYPE_INFO)
+    if ((pdc->dctype == DCTYPE_INFO) || (pdc->dclevel.pSurface == NULL))
     {
         DC_UnlockDc(pdc);
         /* Yes, Windows really returns TRUE in this case */
@@ -1927,6 +1934,8 @@ IntGdiPolyPatBlt(
         {
             /* Initialize a brush object */
             EBRUSHOBJ_vInitFromDC(&eboFill, pbrush, pdc);
+            if (pRects->hBrush == StockObjects[DC_BRUSH])
+                EBRUSHOBJ_vSetSolidRGBColor(&eboFill, pdc->pdcattr->crBrushClr);
 
             IntPatBlt(
                 pdc,

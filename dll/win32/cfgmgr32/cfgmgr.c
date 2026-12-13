@@ -30,6 +30,8 @@
 #include <pseh/pseh2.h>
 
 #include <wine/plugplay.h>
+#include <winioctl.h>
+#include <drivers/cmapi.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(cfgmgr32);
 
@@ -118,9 +120,14 @@ static CRITICAL_SECTION_DEBUG HandleNotifyLockDebug =
 };
 static CRITICAL_SECTION HandleNotifyLock = { &HandleNotifyLockDebug, -1, 0, 0, 0, 0 };
 static LIST_ENTRY HandleNotifyList = { &HandleNotifyList, &HandleNotifyList };
-static LIST_ENTRY HandleNotifyEvents = { &HandleNotifyEvents, &HandleNotifyEvents };
-static HANDLE HandleNotifySignal;
-static HANDLE HandleNotifyThread;
+static LIST_ENTRY HandleNotifyQueues = { &HandleNotifyQueues, &HandleNotifyQueues };
+
+typedef struct _HANDLE_NOTIFY_QUEUE
+{
+    LIST_ENTRY ListEntry;
+    LIST_ENTRY Events;
+    DWORD ThreadId;
+} HANDLE_NOTIFY_QUEUE, *PHANDLE_NOTIFY_QUEUE;
 
 typedef struct _HANDLE_NOTIFY_EVENT
 {
@@ -364,63 +371,51 @@ CfgmgrIsDevicePresent(
 }
 
 
+/* The PnP manager answers which interfaces are present to any caller through its device API device, as on Windows:
+ * a sandboxed process cannot reach the PnP service, and still finds its devices */
 PWSTR
 CfgmgrGetPresentInterfaceList(
     _In_ GUID *InterfaceGuid)
 {
-    RPC_BINDING_HANDLE BindingHandle = NULL;
-    PNP_RPC_BUFFER_SIZE BufferLength = 0;
-    PNP_RPC_BUFFER_SIZE AllocatedLength;
-    PWSTR List;
-    CONFIGRET ret;
+    CMAPI_INTERFACE_LIST_REQUEST Request;
+    DWORD Size = 64 * sizeof(WCHAR);
+    DWORD Returned;
+    HANDLE Device;
+    PWSTR List = NULL;
+    BOOL Done = FALSE;
 
-    if (!PnpGetLocalHandles(&BindingHandle))
+    Device = CreateFileW(CMAPI_USER_DEVICE_NAME, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
+                         NULL);
+    if (Device == INVALID_HANDLE_VALUE)
         return NULL;
 
-    RpcTryExcept
+    Request.InterfaceClassGuid = *InterfaceGuid;
+    while (!Done)
     {
-        ret = PNP_GetInterfaceDeviceListSize(BindingHandle,
-                                             &BufferLength,
-                                             InterfaceGuid,
-                                             NULL,
-                                             CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
+        List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size + 2 * sizeof(WCHAR));
+        if (List == NULL)
+            break;
 
-    if (ret != CR_SUCCESS || BufferLength < sizeof(WCHAR))
-        return NULL;
-
-    AllocatedLength = BufferLength + MAX_PATH * sizeof(WCHAR);
-    List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, AllocatedLength + 2 * sizeof(WCHAR));
-    if (List == NULL)
-        return NULL;
-
-    BufferLength = AllocatedLength;
-    RpcTryExcept
-    {
-        ret = PNP_GetInterfaceDeviceList(BindingHandle,
-                                         InterfaceGuid,
-                                         NULL,
-                                         (PBYTE)List,
-                                         &BufferLength,
-                                         CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        ret = RpcStatusToCmStatus(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (ret != CR_SUCCESS || BufferLength > AllocatedLength)
-    {
-        HeapFree(GetProcessHeap(), 0, List);
-        return NULL;
+        if (DeviceIoControl(Device, IOCTL_CMAPI_GET_PRESENT_INTERFACES, &Request, sizeof(Request), List, Size, &Returned,
+                            NULL))
+        {
+            Done = TRUE;
+        }
+        else if (GetLastError() == ERROR_MORE_DATA && Returned == sizeof(ULONG) && *(PULONG)List > Size)
+        {
+            Size = *(PULONG)List;
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+        }
+        else
+        {
+            HeapFree(GetProcessHeap(), 0, List);
+            List = NULL;
+            break;
+        }
     }
 
+    CloseHandle(Device);
     return List;
 }
 
@@ -924,41 +919,81 @@ WINAPI
 CmpHandleNotifyWorker(
     _In_ LPVOID Parameter)
 {
-    UNREFERENCED_PARAMETER(Parameter);
+    PHANDLE_NOTIFY_QUEUE pQueue = Parameter;
 
     for (;;)
     {
-        PHANDLE_NOTIFY_EVENT pEvent = NULL;
-        HWND hWindow = NULL;
+        PHANDLE_NOTIFY_EVENT pEvent;
+        HWND hWindow;
 
         EnterCriticalSection(&HandleNotifyLock);
-        if (!IsListEmpty(&HandleNotifyEvents))
+        if (IsListEmpty(&pQueue->Events))
         {
-            pEvent = CONTAINING_RECORD(RemoveHeadList(&HandleNotifyEvents), HANDLE_NOTIFY_EVENT, ListEntry);
-            hWindow = CmpFindHandleNotifyWindow(pEvent->pNotifyData, pEvent->hHandleNotify);
+            RemoveEntryList(&pQueue->ListEntry);
+            LeaveCriticalSection(&HandleNotifyLock);
+            HeapFree(GetProcessHeap(), 0, pQueue);
+            return 0;
         }
+        pEvent = CONTAINING_RECORD(RemoveHeadList(&pQueue->Events), HANDLE_NOTIFY_EVENT, ListEntry);
+        hWindow = CmpFindHandleNotifyWindow(pEvent->pNotifyData, pEvent->hHandleNotify);
         LeaveCriticalSection(&HandleNotifyLock);
-
-        if (pEvent == NULL)
-        {
-            WaitForSingleObject(HandleNotifySignal, INFINITE);
-            continue;
-        }
 
         if (hWindow != NULL)
         {
-            SendMessageTimeoutW(hWindow,
-                                WM_DEVICECHANGE,
-                                (WPARAM)pEvent->dwEventType,
-                                (LPARAM)&pEvent->Header,
-                                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
-                                2000,
-                                NULL);
+            SendMessageW(hWindow,
+                         WM_DEVICECHANGE,
+                         (WPARAM)pEvent->dwEventType,
+                         (LPARAM)&pEvent->Header);
         }
         HeapFree(GetProcessHeap(), 0, pEvent);
     }
+}
 
-    return 0;
+
+/* Called with the handle notification lock held */
+static
+BOOL
+CmpQueueHandleNotifyEvent(
+    _In_ HWND hWindow,
+    _In_ PHANDLE_NOTIFY_EVENT pEvent)
+{
+    PHANDLE_NOTIFY_QUEUE pQueue = NULL;
+    PLIST_ENTRY Entry;
+    HANDLE hThread;
+    DWORD ThreadId;
+
+    ThreadId = GetWindowThreadProcessId(hWindow, NULL);
+    if (ThreadId == 0)
+        return FALSE;
+
+    for (Entry = HandleNotifyQueues.Flink; Entry != &HandleNotifyQueues; Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, HANDLE_NOTIFY_QUEUE, ListEntry)->ThreadId == ThreadId)
+        {
+            pQueue = CONTAINING_RECORD(Entry, HANDLE_NOTIFY_QUEUE, ListEntry);
+            break;
+        }
+    }
+
+    if (pQueue == NULL)
+    {
+        pQueue = HeapAlloc(GetProcessHeap(), 0, sizeof(*pQueue));
+        if (pQueue == NULL)
+            return FALSE;
+        pQueue->ThreadId = ThreadId;
+        InitializeListHead(&pQueue->Events);
+        hThread = CreateThread(NULL, 0, CmpHandleNotifyWorker, pQueue, 0, NULL);
+        if (hThread == NULL)
+        {
+            HeapFree(GetProcessHeap(), 0, pQueue);
+            return FALSE;
+        }
+        CloseHandle(hThread);
+        InsertTailList(&HandleNotifyQueues, &pQueue->ListEntry);
+    }
+
+    InsertTailList(&pQueue->Events, &pEvent->ListEntry);
+    return TRUE;
 }
 
 
@@ -1027,15 +1062,14 @@ CmpHandleNotifyCallback(
     }
 
     EnterCriticalSection(&HandleNotifyLock);
-    if (CmpFindHandleNotifyWindow(pEvent->pNotifyData, hHandleNotify) == NULL)
+    hWindow = CmpFindHandleNotifyWindow(pEvent->pNotifyData, hHandleNotify);
+    if (hWindow == NULL || !CmpQueueHandleNotifyEvent(hWindow, pEvent))
     {
         LeaveCriticalSection(&HandleNotifyLock);
         HeapFree(GetProcessHeap(), 0, pEvent);
         return 0;
     }
-    InsertTailList(&HandleNotifyEvents, &pEvent->ListEntry);
     LeaveCriticalSection(&HandleNotifyLock);
-    SetEvent(HandleNotifySignal);
     return 0;
 }
 
@@ -1070,18 +1104,6 @@ CmpRegisterHandleNotification(
     {
         return CR_INVALID_FLAG;
     }
-
-    EnterCriticalSection(&HandleNotifyLock);
-    if (HandleNotifyThread == NULL)
-    {
-        if (HandleNotifySignal == NULL)
-            HandleNotifySignal = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (HandleNotifySignal != NULL)
-            HandleNotifyThread = CreateThread(NULL, 0, CmpHandleNotifyWorker, NULL, 0, NULL);
-    }
-    LeaveCriticalSection(&HandleNotifyLock);
-    if (HandleNotifyThread == NULL)
-        return CR_OUT_OF_MEMORY;
 
     hHandleNotify = I_ScRegisterDeviceNotification(pNotifyData,
                                                    pFilter,

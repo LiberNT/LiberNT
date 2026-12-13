@@ -15,6 +15,5 @@ _dsign(_In_ double _X)
 {
     union { double f; uint64_t ui64; } u = { _X };
 
-    // This is what Windows returns
-    return (u.ui64 >> 48) & 0x8000;
+    return (int)(u.ui64 >> 63);
 }

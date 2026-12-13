@@ -89,6 +89,7 @@ typedef struct DESKTOP_CONTEXT
     BOOL Authorized, Active, Suppressed, Refresh, NlaLogon;
     char NlaUser[128], NlaDomain[256], NlaPassword[256];
     BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    HANDLE NlaToken;
     int Width, Height, ClientWidth, ClientHeight, TileColumns, TileRows;
     HDC ScreenDC, MemoryDC;
     HBITMAP Bitmap;
@@ -387,7 +388,9 @@ static BOOL Logon(freerdp_peer *peer, const SEC_WINNT_AUTH_IDENTITY *identity, B
     {
         ctx->NlaLogon = RemoteLogonAllowed(token) && TokenUserSid(token, ctx->NlaSid, sizeof(ctx->NlaSid));
         if (!ctx->NlaLogon) SetLastError(ERROR_LOGON_TYPE_NOT_GRANTED);
-        CloseHandle(token);
+        if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
+        ctx->NlaToken = ctx->NlaLogon ? token : NULL;
+        if (!ctx->NlaLogon) CloseHandle(token);
     }
     if (ctx->NlaLogon)
     {
@@ -510,7 +513,7 @@ static BOOL OpenH264Ready(void)
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
 {
     if (!*TransferRoot || !WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "rdpdr")) return TRUE;
-    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, Log);
+    ctx->Transfer = TransferStart(ctx->Vcm, &ctx->rdp, TransferRoot, ControllerMode ? NULL : ctx->NlaToken, Log);
     if (!ctx->Transfer) Log("File transfer channel failed to start");
     return ctx->Transfer != NULL;
 }
@@ -1030,6 +1033,7 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     (void)peer;
     SecureZeroMemory(ctx->NlaPassword, sizeof(ctx->NlaPassword));
     TransferStop(ctx->Transfer);
+    if (ctx->NlaToken) CloseHandle(ctx->NlaToken);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);

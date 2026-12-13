@@ -1039,7 +1039,7 @@ SdBusFdoQueryBusRelations(
         KeReleaseSpinLock(&FdoExtension->Lock, OldIrql);
 
         Relations = (PDEVICE_RELATIONS)ExAllocatePoolWithTag(
-            PagedPool,
+            NonPagedPool,
             sizeof(DEVICE_RELATIONS) +
             (Capacity > 0 ? (Capacity - 1) : 0) * sizeof(PDEVICE_OBJECT),
             TAG_SDBUS);

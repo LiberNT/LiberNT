@@ -33,6 +33,8 @@ static const WCHAR BusHardwareIds[] = L"ROOT\\KMTESTFILTERREQ\0";
 static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
 static const WCHAR ChildInstance[] = L"KMTEST\\FILTERREQCHILD\\0";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL\\";
+enum { FixtureFull, FixtureMessages, FixtureReregister };
+
 static const WCHAR ServiceKey[] = L"SYSTEM\\CurrentControlSet\\Services\\KmtestFilterReq";
 static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMagic", L"FilterBusKeptList", L"StartPrivateMask",
                                  L"StartCount", L"StopSeen", L"RestartPrivateMask", L"EjectChild", L"EjectAfterRemove",
@@ -45,7 +47,7 @@ static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMag
                                  L"NoRequirements", L"NoListFilterSeen", L"NoListStartMask", L"NoListRestartMask",
                                  L"NoListEmpty", L"EarlyInterface", L"EarlyArrivals", L"EarlyEnableStatus",
                                  L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart", L"MessageBlock",
-                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared" };
+                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared", L"MessagesOnly" };
 
 static BOOL FixtureInf(PWSTR InfPath, DWORD Count)
 {
@@ -1067,8 +1069,9 @@ static VOID CheckMessageFallback(DEVINST Bus)
        "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n", Problem, Status);
 
     SetRequest(L"MessageBlock", 0);
-    ReinstallChild(Child);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child set up again did not start\n");
+    ok_once(CM_Disable_DevNode(Child, CM_DISABLE_UI_NOT_OK), (ULONG)CR_SUCCESS);
+    ok_once(CM_Enable_DevNode(Child, 0), (ULONG)CR_SUCCESS);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child disabled and enabled again did not start\n");
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */
@@ -1336,7 +1339,86 @@ static BOOL HighMemoryReachable(VOID)
 #endif
 }
 
-static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath)
+/* The child, installed with no requirement but its message interrupts, checks only those; the knob is set before
+ * the fixture is installed, since a child that conflicts at its first start needs a restart */
+static VOID RunMessageChecks(DEVINST Bus)
+{
+    DEVINST Child;
+
+    if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
+    {
+        ok(FALSE, "The bus has no child\n");
+        return;
+    }
+    if (!ChildStarted(Bus, TEST_WAIT_MS))
+    {
+        ULONG Status = 0, Problem = 0;
+
+        CM_Get_DevNode_Status(&Status, &Problem, Child, 0);
+        ok(FALSE, "The child that asks only for message interrupts did not start: status 0x%lx, problem %lu\n", Status,
+           Problem);
+        return;
+    }
+    CheckMessageBlock(Bus);
+    CheckMessageFallback(Bus);
+}
+
+/* An uninstalled bus is no device any more: the device next registered under its instance path starts with no driver
+ * and no child of the old one */
+static VOID CheckReregister(HDEVINFO Devices, PSP_DEVINFO_DATA Device)
+{
+    WCHAR Instance[MAX_DEVICE_ID_LEN];
+    ULONG Status = 0, Problem = 0;
+    DWORD Before = 0, After = 0;
+    DEVINST Child;
+    BOOL Success;
+
+    if (CM_Get_Child(&Child, Device->DevInst, 0) != CR_SUCCESS ||
+        CM_Get_Device_IDW(Child, Instance, RTL_NUMBER_OF(Instance), 0) != CR_SUCCESS)
+    {
+        ok(FALSE, "The bus has no child\n");
+        return;
+    }
+
+    Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, Device);
+    ok(Success, "Removing the bus failed: %lu\n", GetLastError());
+    if (!Success)
+        return;
+    ReadValue(L"ChildFdoRemoves", &Before);
+
+    Device->cbSize = sizeof(*Device);
+    Success = SetupDiCreateDeviceInfoW(Devices, L"KmtestFilterReq", &TestClass, L"Kmtest filter requirements bus", NULL,
+                                       DICD_GENERATE_ID, Device);
+    ok(Success, "SetupDiCreateDeviceInfo failed: %lu\n", GetLastError());
+    if (Success)
+        Success = SetupDiSetDeviceRegistryPropertyW(Devices, Device, SPDRP_HARDWAREID, (const BYTE *)BusHardwareIds,
+                                                    sizeof(BusHardwareIds));
+    if (Success)
+        Success = SetupDiCallClassInstaller(DIF_REGISTERDEVICE, Devices, Device);
+    ok(Success, "Registering the bus again failed: %lu\n", GetLastError());
+    if (Success)
+    {
+        WCHAR Value[MAX_PATH];
+        ULONG Length = sizeof(Value);
+
+        ok_once(CM_Get_DevNode_Registry_PropertyW(Device->DevInst, CM_DRP_SERVICE, NULL, Value, &Length, 0),
+                (ULONG)CR_NO_SUCH_VALUE);
+        Length = sizeof(Value);
+        ok_once(CM_Get_DevNode_Registry_PropertyW(Device->DevInst, CM_DRP_DRIVER, NULL, Value, &Length, 0),
+                (ULONG)CR_NO_SUCH_VALUE);
+        ok_once(CM_Get_DevNode_Status(&Status, &Problem, Device->DevInst, 0), (ULONG)CR_SUCCESS);
+        ok(!(Status & DN_STARTED), "The device registered after the uninstalled bus started: status 0x%lx, problem %lu\n",
+           Status, Problem);
+        ok(CM_Get_Child(&Child, Device->DevInst, 0) != CR_SUCCESS,
+           "The device registered after the uninstalled bus has a child\n");
+        ReadValue(L"ChildFdoRemoves", &After);
+        ok(After == Before, "The child of the uninstalled bus was removed again (%lu, then %lu)\n", Before, After);
+    }
+
+    RemoveInstance(Instance);
+}
+
+static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath, ULONG Mode)
 {
     BOOL Success, Staged, HighMemory, Reboot = FALSE;
     WCHAR OemInf[MAX_PATH];
@@ -1357,7 +1439,15 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
 
     Success = UpdateDriverForPlugAndPlayDevicesW(NULL, BusHardwareIds, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot);
     ok(Success, "Installing the bus fixture failed: %lu\n", GetLastError());
-    if (Success)
+    if (Success && Mode == FixtureReregister)
+    {
+        ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
+        if (ChildStarted(Device->DevInst, 0))
+            CheckReregister(Devices, Device);
+    }
+    else if (Success && Mode == FixtureMessages)
+        RunMessageChecks(Device->DevInst);
+    else if (Success)
     {
         ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
         if (!ChildStarted(Device->DevInst, 0))
@@ -1401,7 +1491,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         ok(SetupUninstallOEMInfW(OemName, SUOI_FORCEDELETE, NULL), "Removing the staged INF failed: %lu\n", GetLastError());
 }
 
-START_TEST(IoFilterRequirements)
+static VOID RunTest(ULONG Mode)
 {
     SP_DEVINFO_DATA Device = { sizeof(Device) };
     WCHAR InfPath[MAX_PATH];
@@ -1411,6 +1501,18 @@ START_TEST(IoFilterRequirements)
     if (!FixtureInf(InfPath, RTL_NUMBER_OF(InfPath)))
         return;
     ClearValues();
+    if (Mode != FixtureFull)
+    {
+        HKEY Key;
+
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, ServiceKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        {
+            ok(FALSE, "Cannot create the fixture service key\n");
+            return;
+        }
+        RegCloseKey(Key);
+        SetRequest(L"MessagesOnly", 1);
+    }
 
     Devices = SetupDiCreateDeviceInfoList(&TestClass, NULL);
     ok(Devices != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
@@ -1419,7 +1521,22 @@ START_TEST(IoFilterRequirements)
     Success = SetupDiCreateDeviceInfoW(Devices, L"KmtestFilterReq", &TestClass, L"Kmtest filter requirements bus", NULL, DICD_GENERATE_ID, &Device);
     ok(Success, "SetupDiCreateDeviceInfo failed: %lu\n", GetLastError());
     if (Success)
-        RunFixture(Devices, &Device, InfPath);
+        RunFixture(Devices, &Device, InfPath, Mode);
     Success = SetupDiDestroyDeviceInfoList(Devices);
     ok(Success, "SetupDiDestroyDeviceInfoList failed: %lu\n", GetLastError());
+}
+
+START_TEST(IoFilterRequirements)
+{
+    RunTest(FixtureFull);
+}
+
+START_TEST(IoFilterMessages)
+{
+    RunTest(FixtureMessages);
+}
+
+START_TEST(IoFilterReregister)
+{
+    RunTest(FixtureReregister);
 }

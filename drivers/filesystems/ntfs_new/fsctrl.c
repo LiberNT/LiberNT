@@ -1949,6 +1949,26 @@ NtfsExtendVolume(
 
 static
 NTSTATUS
+NtfsIsVolumeMounted(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    PVolumeContextBlock VolCB =
+        (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+
+    PAGED_CODE();
+    ASSERT(VolCB != NULL);
+
+    if (!FileCB)
+        return STATUS_INVALID_PARAMETER;
+    if (ReadBooleanAcquire(&VolCB->Dismounted) || FileCB->DismountedVolume)
+        return STATUS_VOLUME_DISMOUNTED;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsIsVolumeDirty(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Inout_ PIRP Irp,
@@ -2599,6 +2619,13 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                             NtfsExtendVolume(
                                 VolumeDeviceObject,
                                 Irp,
+                                IrpSp);
+                        break;
+
+                    case FSCTL_IS_VOLUME_MOUNTED:
+                        Irp->IoStatus.Status =
+                            NtfsIsVolumeMounted(
+                                VolumeDeviceObject,
                                 IrpSp);
                         break;
 

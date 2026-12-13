@@ -127,10 +127,6 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
                 Settings->Effects = Effects;
                 Settings->Changed = TRUE;
             }
-            else
-            {
-                Settings->Changed = TRUE;
-            }
         }
         return DWM_SETTINGS_REPLY | Settings->Effects |
                (Settings->GpuActive() ? DWM_SETTINGS_GPU : 0) |
@@ -171,8 +167,13 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
 
     if (Settings->Remote)
     {
-        /* Keep the material region so extended frames receive the solid fallback. */
         Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC | DWM_EFFECT_CONTENT_BLUR);
+        if (Window->BackdropType == DWM_BACKDROP_MAIN || Window->BackdropType == DWM_BACKDROP_TABBED)
+        {
+            Window->BackdropType = DWM_BACKDROP_NONE;
+            Window->BackdropRegion = 0;
+            Window->BackdropOpacity = 255;
+        }
     }
     if (!(Effects & DWM_EFFECT_SHADOWS))
         Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;
@@ -196,6 +197,8 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
     }
     if (!(Effects & DWM_EFFECT_ACRYLIC) && Window->BackdropType == DWM_BACKDROP_TRANSIENT)
     {
-        Window->BlurFlags |= DWM_BLUR_DISABLE_FILTER;
+        Window->BackdropType = DWM_BACKDROP_NONE;
+        Window->BackdropRegion = 0;
+        Window->BackdropOpacity = 255;
     }
 }

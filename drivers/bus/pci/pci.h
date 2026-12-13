@@ -512,6 +512,10 @@ PciDuplicateUnicodeString(
 
 /* pdo.c */
 
+VOID
+PdoDeleteForParentRemoval(
+    _In_ PPCI_DEVICE Device);
+
 NTSTATUS
 PdoPnpControl(
     PDEVICE_OBJECT DeviceObject,

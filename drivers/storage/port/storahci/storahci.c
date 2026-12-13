@@ -132,8 +132,8 @@ AhciProgramPortMemory(
 }
 
 static
-BOOLEAN
-AhciResetLink(
+VOID
+AhciComReset(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port)
 {
@@ -144,9 +144,21 @@ AhciResetLink(
     AhciPortWrite(Adapter, Port, AHCI_PX_SCTL, Control | AHCI_PX_SCTL_DET_COMRESET);
     StorPortStallExecution(1000);
     AhciPortWrite(Adapter, Port, AHCI_PX_SCTL, Control);
+}
 
-    if (!AhciWaitPort(Adapter, Port, AHCI_PX_SSTS, AHCI_PX_SSTS_DET_MASK, AHCI_PX_SSTS_DET_PRESENT, 100 * 1000))
+static
+BOOLEAN
+AhciResetLink(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    AhciComReset(Adapter, Port);
+
+    if (!AhciWaitPort(Adapter, Port, AHCI_PX_SSTS, AHCI_PX_SSTS_DET_MASK, AHCI_PX_SSTS_DET_PRESENT,
+                      AHCI_START_RESET_TICKS * AHCI_START_TICK_US))
+    {
         return FALSE;
+    }
 
     AhciPortWrite(Adapter, Port, AHCI_PX_SERR, MAXULONG);
     return TRUE;
@@ -370,56 +382,173 @@ AhciParseIdentify(
     Port->RotationRate = Identify[ATA_ID_ROTATION_RATE];
 }
 
+/* Port bring-up: a 10 ms timer advances each wait, so no port holds the adapter start or another port */
+
 static
-BOOLEAN
-AhciPollCommand(
-    _In_ PAHCI_ADAPTER Adapter,
-    _In_ PAHCI_PORT Port,
-    _In_ ULONG Microseconds)
+VOID
+AhciPortStartEnter(
+    _Inout_ PAHCI_PORT Port,
+    _In_ AHCI_START_STATE State)
 {
-    ULONG Waited;
-
-    for (Waited = 0; Waited <= Microseconds; Waited += 10)
-    {
-        if (AhciPortRead(Adapter, Port, AHCI_PX_IS) & AHCI_PX_IS_ERROR)
-            return FALSE;
-        if (!(AhciPortRead(Adapter, Port, AHCI_PX_CI) & 1))
-            return !(AhciPortRead(Adapter, Port, AHCI_PX_TFD) & AHCI_PX_TFD_ERR);
-        StorPortStallExecution(10);
-    }
-
-    return FALSE;
+    ASSERT(State != AhciStartIdle);
+    Port->StartState = State;
+    Port->StartTicks = 0;
 }
 
 static
 BOOLEAN
-AhciIdentify(
+AhciPortStartFinish(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port,
-    _In_ AHCI_DEVICE_TYPE Type)
+    _In_ BOOLEAN Found)
 {
-    AhciPrepareFis(Port, Type == AhciDeviceAtapi ? ATA_CMD_IDENTIFY_PACKET_DEVICE : ATA_CMD_IDENTIFY_DEVICE);
-    RtlZeroMemory(Port->Identify, AHCI_IDENTIFY_SIZE);
-    AhciSetPrd(&Port->CommandTable->Prdt[0], Port->IdentifyAddress.QuadPart, AHCI_IDENTIFY_SIZE);
-    AhciIssueCommand(Adapter, Port, 0, 1);
+    ASSERT(Port->StartState != AhciStartIdle);
+    ASSERT(Port->DeviceType == AhciDeviceNone);
+    ASSERT(Port->ActiveKind == AhciCommandIdle);
 
-    if (AhciPollCommand(Adapter, Port, 5 * 1000 * 1000))
-        return TRUE;
+    Port->StartState = AhciStartIdle;
+    if (!Found)
+        return FALSE;
 
-    AhciRecoverPort(Adapter, Port, TRUE);
+    ASSERT(Port->StartType == AhciDeviceAta || Port->StartType == AhciDeviceAtapi);
+    Port->DeviceType = Port->StartType;
+    AhciParseIdentify(Port);
+    DPRINT1("AHCI port %lu: %s '%s' fw '%s' %I64u sectors of %lu bytes\n", Port->Index,
+            Port->DeviceType == AhciDeviceAtapi ? "ATAPI" : "ATA", Port->Model, Port->Firmware,
+            Port->SectorCount, Port->SectorSize);
+
+    AhciPortWrite(Adapter, Port, AHCI_PX_IS, MAXULONG);
+    AhciPortWrite(Adapter, Port, AHCI_PX_IE, AHCI_PX_IE_DEFAULT);
     return FALSE;
 }
 
 static
 VOID
-AhciProbePort(
+AhciPortStartIdentify(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port)
 {
-    AHCI_DEVICE_TYPE Type;
-    ULONG Command, Signature;
+    ULONG Command = AhciPortRead(Adapter, Port, AHCI_PX_CMD);
+
+    ASSERT(Port->StartType == AhciDeviceAta || Port->StartType == AhciDeviceAtapi);
+    if (Port->StartType == AhciDeviceAtapi)
+        Command |= AHCI_PX_CMD_ATAPI;
+    else
+        Command &= ~AHCI_PX_CMD_ATAPI;
+    AhciPortWrite(Adapter, Port, AHCI_PX_CMD, Command);
+    AhciStartCommandEngine(Adapter, Port);
+
+    AhciPrepareFis(Port, Port->StartType == AhciDeviceAtapi ? ATA_CMD_IDENTIFY_PACKET_DEVICE : ATA_CMD_IDENTIFY_DEVICE);
+    RtlZeroMemory(Port->Identify, AHCI_IDENTIFY_SIZE);
+    AhciSetPrd(&Port->CommandTable->Prdt[0], Port->IdentifyAddress.QuadPart, AHCI_IDENTIFY_SIZE);
+    AhciIssueCommand(Adapter, Port, 0, 1);
+    AhciPortStartEnter(Port, AhciStartWaitIdentify);
+}
+
+static
+BOOLEAN
+AhciLinkShowsDevice(
+    _In_ ULONG Status)
+{
+    ULONG PowerState = Status & AHCI_PX_SSTS_IPM_MASK;
+
+    if ((Status & AHCI_PX_SSTS_DET_MASK) == AHCI_PX_SSTS_DET_PRESENT)
+        return TRUE;
+
+    /* Link power management counts as a device on the port (AHCI 10.3.1) */
+    return PowerState == AHCI_PX_SSTS_IPM_PARTIAL || PowerState == AHCI_PX_SSTS_IPM_SLUMBER ||
+           PowerState == AHCI_PX_SSTS_IPM_DEVSLEEP;
+}
+
+static
+BOOLEAN
+AhciPortStartStep(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    ULONG Signature, Status;
+
+    for (;;)
+    {
+        switch (Port->StartState)
+        {
+            case AhciStartWaitLink:
+            case AhciStartWaitReset:
+                Status = AhciPortRead(Adapter, Port, AHCI_PX_SSTS);
+                if (AhciLinkShowsDevice(Status))
+                {
+                    AhciPortWrite(Adapter, Port, AHCI_PX_SERR, MAXULONG);
+                    AhciPortStartEnter(Port, AhciStartWaitReady);
+                    continue;
+                }
+                if (Port->StartTicks < (Port->StartState == AhciStartWaitLink ? AHCI_START_LINK_TICKS : AHCI_START_RESET_TICKS))
+                    break;
+                /* A port whose phy never saw a device has nothing to reset */
+                if (Port->StartState == AhciStartWaitReset || (Status & AHCI_PX_SSTS_DET_MASK) != AHCI_PX_SSTS_DET_NO_COMM)
+                    return AhciPortStartFinish(Adapter, Port, FALSE);
+                AhciComReset(Adapter, Port);
+                AhciPortStartEnter(Port, AhciStartWaitReset);
+                continue;
+
+            case AhciStartWaitReady:
+                if (AhciPortRead(Adapter, Port, AHCI_PX_TFD) & (AHCI_PX_TFD_BSY | AHCI_PX_TFD_DRQ))
+                {
+                    if (Port->StartTicks < AHCI_START_READY_TICKS)
+                        break;
+                    if (Port->StartResetRetried)
+                        return AhciPortStartFinish(Adapter, Port, FALSE);
+                    Port->StartResetRetried = TRUE;
+                    AhciComReset(Adapter, Port);
+                    AhciPortStartEnter(Port, AhciStartWaitReset);
+                    continue;
+                }
+
+                Signature = AhciPortRead(Adapter, Port, AHCI_PX_SIG);
+                if (Signature == AHCI_SIG_ATAPI)
+                    Port->StartType = AhciDeviceAtapi;
+                else if (Signature == AHCI_SIG_ATA)
+                    Port->StartType = AhciDeviceAta;
+                else
+                    /* TODO: port multipliers and enclosure management bridges */
+                    return AhciPortStartFinish(Adapter, Port, FALSE);
+                AhciPortStartIdentify(Adapter, Port);
+                continue;
+
+            case AhciStartWaitIdentify:
+                Status = AhciPortRead(Adapter, Port, AHCI_PX_IS);
+                if (!(Status & AHCI_PX_IS_ERROR) && (AhciPortRead(Adapter, Port, AHCI_PX_CI) & 1))
+                {
+                    if (Port->StartTicks < AHCI_START_IDENTIFY_TICKS)
+                        break;
+                }
+                else if (!(Status & AHCI_PX_IS_ERROR) && !(AhciPortRead(Adapter, Port, AHCI_PX_TFD) & AHCI_PX_TFD_ERR))
+                {
+                    return AhciPortStartFinish(Adapter, Port, TRUE);
+                }
+                AhciRecoverPort(Adapter, Port, FALSE);
+                return AhciPortStartFinish(Adapter, Port, FALSE);
+
+            default:
+                ASSERT(Port->StartState == AhciStartIdle);
+                return FALSE;
+        }
+
+        Port->StartTicks++;
+        return TRUE;
+    }
+}
+
+static
+VOID
+AhciPortStartBegin(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    ULONG Command;
 
     Port->DeviceType = AhciDeviceNone;
+    Port->StartState = AhciStartIdle;
+    Port->StartResetRetried = FALSE;
 
     AhciPortWrite(Adapter, Port, AHCI_PX_IE, 0);
     if (!AhciStopCommandEngine(Adapter, Port, 500 * 1000))
@@ -435,51 +564,142 @@ AhciProbePort(
     if (Adapter->Capabilities & AHCI_CAP_SSS)
         Command |= AHCI_PX_CMD_SUD;
     AhciPortWrite(Adapter, Port, AHCI_PX_CMD, Command);
+    AhciPortStartEnter(Port, AhciStartWaitLink);
+}
 
-    if (!AhciWaitPort(Adapter, Port, AHCI_PX_SSTS, AHCI_PX_SSTS_DET_MASK, AHCI_PX_SSTS_DET_PRESENT, 20 * 1000) &&
-        !AhciResetLink(Adapter, Port))
-    {
+static
+BOOLEAN
+AhciPortStartLockedStep(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    STOR_LOCK_HANDLE LockHandle;
+    BOOLEAN Again;
+
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
+    Again = AhciPortStartStep(Adapter, Port);
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
+    return Again;
+}
+
+static HW_TIMER_EX AhciPortStartTimer;
+
+static
+VOID
+AhciPortStartArm(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    STOR_LOCK_HANDLE LockHandle;
+    ULONG Status;
+
+    ASSERT(Port->StartTimer != NULL);
+    Status = StorPortRequestTimer(Adapter, Port->StartTimer, AhciPortStartTimer, Port, AHCI_START_TICK_US, 0);
+    if (Status == STOR_STATUS_SUCCESS)
         return;
-    }
-    AhciPortWrite(Adapter, Port, AHCI_PX_SERR, MAXULONG);
 
-    if (!AhciWaitPort(Adapter, Port, AHCI_PX_TFD, AHCI_PX_TFD_BSY | AHCI_PX_TFD_DRQ, 0, 5 * 1000 * 1000))
+    DPRINT1("AHCI port %lu: the start timer could not be armed (0x%lx), the port is left without a device\n",
+            Port->Index, Status);
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
+    if (Port->StartState != AhciStartIdle)
+        AhciPortStartFinish(Adapter, Port, FALSE);
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
+}
+
+static
+VOID
+NTAPI
+AhciPortStartTimer(
+    _In_ PVOID DeviceExtension,
+    _In_opt_ PVOID Context)
+{
+    PAHCI_ADAPTER Adapter = DeviceExtension;
+    PAHCI_PORT Port = Context;
+
+    ASSERT(Port >= &Adapter->Ports[0] && Port < &Adapter->Ports[AHCI_MAX_PORTS]);
+    ASSERT(Adapter->PortsImplemented & (1u << Port->Index));
+    if (AhciPortStartLockedStep(Adapter, Port))
+        AhciPortStartArm(Adapter, Port);
+}
+
+/* Without Passive, HwInitialize runs this at DIRQL holding the interrupt lock, and the ports are polled */
+static
+BOOLEAN
+AhciStartPorts(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ BOOLEAN Passive)
+{
+    BOOLEAN Pending;
+    ULONG i;
+
+    for (i = 0; i < AHCI_MAX_PORTS; i++)
     {
-        if (!AhciResetLink(Adapter, Port) ||
-            !AhciWaitPort(Adapter, Port, AHCI_PX_TFD, AHCI_PX_TFD_BSY | AHCI_PX_TFD_DRQ, 0, 5 * 1000 * 1000))
+        PAHCI_PORT Port = &Adapter->Ports[i];
+
+        if (!(Adapter->PortsImplemented & (1u << i)))
+            continue;
+        if (Passive && Port->StartTimer == NULL &&
+            StorPortInitializeTimer(Adapter, &Port->StartTimer) != STOR_STATUS_SUCCESS)
         {
-            return;
+            Port->StartTimer = NULL;
+        }
+        AhciPortStartBegin(Adapter, Port);
+    }
+
+    AhciWrite(Adapter, AHCI_HBA_IS, MAXULONG);
+    AhciWrite(Adapter, AHCI_HBA_GHC, AhciRead(Adapter, AHCI_HBA_GHC) | AHCI_GHC_IE);
+
+    for (i = 0; i < AHCI_MAX_PORTS; i++)
+    {
+        PAHCI_PORT Port = &Adapter->Ports[i];
+
+        if (!(Adapter->PortsImplemented & (1u << i)) || Port->StartState == AhciStartIdle)
+            continue;
+        if (Passive)
+        {
+            if (AhciPortStartLockedStep(Adapter, Port) && Port->StartTimer != NULL)
+                AhciPortStartArm(Adapter, Port);
+        }
+        else
+        {
+            AhciPortStartStep(Adapter, Port);
         }
     }
 
-    Signature = AhciPortRead(Adapter, Port, AHCI_PX_SIG);
-    if (Signature == AHCI_SIG_ATAPI)
-        Type = AhciDeviceAtapi;
-    else if (Signature == AHCI_SIG_ATA)
-        Type = AhciDeviceAta;
-    else
-        /* TODO: port multipliers and enclosure management bridges */
-        return;
+    for (;;)
+    {
+        Pending = FALSE;
+        for (i = 0; i < AHCI_MAX_PORTS; i++)
+        {
+            PAHCI_PORT Port = &Adapter->Ports[i];
 
-    Command = AhciPortRead(Adapter, Port, AHCI_PX_CMD);
-    if (Type == AhciDeviceAtapi)
-        Command |= AHCI_PX_CMD_ATAPI;
-    else
-        Command &= ~AHCI_PX_CMD_ATAPI;
-    AhciPortWrite(Adapter, Port, AHCI_PX_CMD, Command);
-    AhciStartCommandEngine(Adapter, Port);
+            if ((Adapter->PortsImplemented & (1u << i)) && Port->StartState != AhciStartIdle &&
+                (!Passive || Port->StartTimer == NULL))
+            {
+                Pending = TRUE;
+            }
+        }
+        if (!Pending)
+            break;
 
-    if (!AhciIdentify(Adapter, Port, Type))
-        return;
+        StorPortStallExecution(AHCI_START_TICK_US);
+        for (i = 0; i < AHCI_MAX_PORTS; i++)
+        {
+            PAHCI_PORT Port = &Adapter->Ports[i];
 
-    Port->DeviceType = Type;
-    AhciParseIdentify(Port);
-    DPRINT1("AHCI port %lu: %s '%s' fw '%s' %I64u sectors of %lu bytes\n", Port->Index,
-            Type == AhciDeviceAtapi ? "ATAPI" : "ATA", Port->Model, Port->Firmware,
-            Port->SectorCount, Port->SectorSize);
+            if (!(Adapter->PortsImplemented & (1u << i)) || Port->StartState == AhciStartIdle ||
+                (Passive && Port->StartTimer != NULL))
+            {
+                continue;
+            }
+            if (Passive)
+                AhciPortStartLockedStep(Adapter, Port);
+            else
+                AhciPortStartStep(Adapter, Port);
+        }
+    }
 
-    AhciPortWrite(Adapter, Port, AHCI_PX_IS, MAXULONG);
-    AhciPortWrite(Adapter, Port, AHCI_PX_IE, AHCI_PX_IE_DEFAULT);
+    return TRUE;
 }
 
 static
@@ -488,18 +708,7 @@ NTAPI
 AhciPassiveInitialize(
     _In_ PVOID DeviceExtension)
 {
-    PAHCI_ADAPTER Adapter = DeviceExtension;
-    ULONG i;
-
-    for (i = 0; i < AHCI_MAX_PORTS; i++)
-    {
-        if (Adapter->PortsImplemented & (1u << i))
-            AhciProbePort(Adapter, &Adapter->Ports[i]);
-    }
-
-    AhciWrite(Adapter, AHCI_HBA_IS, MAXULONG);
-    AhciWrite(Adapter, AHCI_HBA_GHC, AhciRead(Adapter, AHCI_HBA_GHC) | AHCI_GHC_IE);
-    return TRUE;
+    return AhciStartPorts(DeviceExtension, TRUE);
 }
 
 /* SCSI responses */
@@ -1348,6 +1557,11 @@ AhciExecuteScsi(
     }
 
     Port = &Adapter->Ports[Srb->PathId];
+    if (Srb->TargetId == 0 && Port->StartState != AhciStartIdle)
+    {
+        AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
+        return;
+    }
     if (Srb->TargetId != 0 || Port->DeviceType == AhciDeviceNone)
     {
         AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SELECTION_TIMEOUT);
@@ -1551,6 +1765,8 @@ AhciStopAdapter(
         if (!(Adapter->PortsImplemented & (1u << i)))
             continue;
 
+        /* A port still starting stops there: its next tick sees no start and arms no other */
+        Port->StartState = AhciStartIdle;
         AhciPortWrite(Adapter, Port, AHCI_PX_IE, 0);
         if (AhciStopCommandEngine(Adapter, Port, 500 * 1000))
             AhciStopFisReceive(Adapter, Port, 500 * 1000);
@@ -1566,6 +1782,7 @@ AhciRestartAdapter(
 {
     ULONG i;
 
+    /* TODO: bring the ports back on the start timers; a restart still waits for each link and device in turn */
     AhciWrite(Adapter, AHCI_HBA_GHC, AhciRead(Adapter, AHCI_HBA_GHC) | AHCI_GHC_AE);
     for (i = 0; i < AHCI_MAX_PORTS; i++)
     {
@@ -1643,7 +1860,7 @@ AhciHwInitialize(
     _In_ PVOID DeviceExtension)
 {
     if (!StorPortEnablePassiveInitialization(DeviceExtension, AhciPassiveInitialize))
-        return AhciPassiveInitialize(DeviceExtension);
+        return AhciStartPorts(DeviceExtension, FALSE);
     return TRUE;
 }
 
@@ -1784,6 +2001,8 @@ AhciHwFindAdapter(
 
         Port->Index = i;
         Port->Registers = Adapter->Abar + AHCI_PORT_REGISTERS_OFFSET + i * AHCI_PORT_REGISTERS_SIZE;
+        Port->StartState = AhciStartIdle;
+        Port->StartTimer = NULL;
         if (!(Adapter->PortsImplemented & (1u << i)))
             continue;
 

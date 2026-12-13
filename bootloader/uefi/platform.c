@@ -586,10 +586,10 @@ FwStartImage(
     LoadedImage->LoadOptions = (VOID*)LoadOptions;
     LoadedImage->LoadOptionsSize = (UINT32)((wcslen(LoadOptions) + 1) * sizeof(WCHAR));
 
-    UdpLogClose();
+    UdpLogSuspend();
     BootLogClose();
     Status = BootServices->StartImage(Handle, NULL, NULL);
-    UdpLogOpen();
+    UdpLogResume();
     *Cancelled = (Status == EFI_ABORTED);
     return !EFI_ERROR(Status);
 }

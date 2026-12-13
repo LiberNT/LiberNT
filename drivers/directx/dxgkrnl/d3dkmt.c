@@ -813,6 +813,49 @@ DxgkpGetReportedDriverVersion(
     return (D3DKMT_DRIVERVERSION)DxgkCapsCoreReportedVersion(&Input);
 }
 
+static NTSTATUS
+DxgkpFindDriverStringValue(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG MultiSzIndex,
+    _Out_writes_(BufferCount) PWSTR Buffer,
+    _In_ ULONG BufferCount,
+    _Out_ PBOOLEAN KeysAnswered);
+
+/* Only a user-mode driver or an OpenGL driver builds the streams that D3DKMTRender takes */
+BOOLEAN
+DxgkAdapterHasUserModeDriver(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    WCHAR Name[MAX_PATH];
+    BOOLEAN Named = FALSE, Answered = TRUE, KeysAnswered;
+    ULONG Generation, Index;
+    LONG64 State;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL && Adapter->MiniportContext != NULL);
+
+    if (Adapter->MiniportContext->IsBasicRenderAdapter)
+        return TRUE;
+    Generation = ReadULongAcquire(&Adapter->AdapterStartGeneration);
+    State = InterlockedCompareExchange64(&Adapter->UserModeDriverState, 0, 0);
+    if (State != 0 && (ULONG)(State >> 32) == Generation)
+        return (State & 2) != 0;
+    for (Index = 0; Index <= NUM_KMTUMDVERSIONS && !Named; ++Index)
+    {
+        BOOLEAN OpenGl = Index == NUM_KMTUMDVERSIONS;
+
+        Named = NT_SUCCESS(DxgkpFindDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
+                                                      OpenGl ? 0 : Index, Name, ARRAYSIZE(Name), &KeysAnswered)) &&
+                Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0;
+        Answered = Answered && KeysAnswered;
+    }
+    /* The start that the answer belongs to is in the upper half, so a later start asks again */
+    if (Named || Answered)
+        InterlockedExchange64(&Adapter->UserModeDriverState, ((LONG64)Generation << 32) | (Named ? 2 : 1));
+    return Named;
+}
+
 static BOOLEAN
 DxgkpAdapterSupportsRender(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -829,7 +872,8 @@ DxgkpAdapterSupportsRender(
     return DXGK_CB_FULL(Adapter, DxgkDdiRender) != NULL &&
            DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL &&
            DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand) != NULL &&
-           DXGK_CB_FULL(Adapter, DxgkDdiCreateContext) != NULL;
+           DXGK_CB_FULL(Adapter, DxgkDdiCreateContext) != NULL &&
+           DxgkAdapterHasUserModeDriver(Adapter);
 }
 
 static VOID
@@ -841,7 +885,8 @@ DxgkpQueryWddmCapsInput(
     Input->RenderCapable = Adapter->MiniportContext != NULL &&
                            !Adapter->MiniportContext->UseDodLayout &&
                            !Adapter->MiniportContext->IsDisplayOnlyDriver &&
-                           !Adapter->MiniportContext->IsBasicDisplayFallback;
+                           !Adapter->MiniportContext->IsBasicDisplayFallback &&
+                           DxgkAdapterHasUserModeDriver(Adapter);
     Input->HwSchSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWSCH];
     Input->HwFlipQueueSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWFLIPQUEUE];
     Input->IndependentVidPnVSyncControl = Adapter->IndependentVidPnVSyncControl;
@@ -1074,13 +1119,26 @@ DxgkpQueryDriverDwordValue(
     return Status;
 }
 
+/* An adapter without a device or a service path has no such key to look in */
+static BOOLEAN
+DxgkpIsAbsentStatus(
+    _In_ NTSTATUS Status)
+{
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND ||
+           Status == STATUS_OBJECT_PATH_NOT_FOUND ||
+           Status == STATUS_INVALID_DEVICE_REQUEST ||
+           Status == STATUS_INVALID_PARAMETER;
+}
+
+/* KeysAnswered is FALSE when a key could not be read, so that the result says nothing about a later call */
 static NTSTATUS
-DxgkpQueryDriverStringValue(
+DxgkpFindDriverStringValue(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PCWSTR ValueName,
     _In_ ULONG MultiSzIndex,
     _Out_writes_(BufferCount) PWSTR Buffer,
-    _In_ ULONG BufferCount)
+    _In_ ULONG BufferCount,
+    _Out_ PBOOLEAN KeysAnswered)
 {
     HANDLE KeyHandle = NULL;
     PKEY_VALUE_PARTIAL_INFORMATION ValueInfo = NULL;
@@ -1092,6 +1150,7 @@ DxgkpQueryDriverStringValue(
     NTSTATUS OpenStatus;
     NTSTATUS Status;
 
+    *KeysAnswered = TRUE;
     if (Buffer == NULL || BufferCount == 0)
         return STATUS_INVALID_PARAMETER;
 
@@ -1114,13 +1173,18 @@ DxgkpQueryDriverStringValue(
 
     if (!NT_SUCCESS(Status))
     {
+        *KeysAnswered = DxgkpIsAbsentStatus(Status);
         OpenStatus = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
         if (!NT_SUCCESS(OpenStatus))
+        {
+            *KeysAnswered = *KeysAnswered && DxgkpIsAbsentStatus(OpenStatus);
             return Status;
+        }
 
         Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
         if (!NT_SUCCESS(Status))
         {
+            *KeysAnswered = *KeysAnswered && DxgkpIsAbsentStatus(Status);
             ZwClose(KeyHandle);
             return Status;
         }
@@ -1178,6 +1242,60 @@ DxgkpQueryDriverStringValue(
 Cleanup:
     DxgkpFreeRegistryValue(ValueInfo);
     ZwClose(KeyHandle);
+    return Status;
+}
+
+static NTSTATUS
+DxgkpQueryDriverStringValue(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG MultiSzIndex,
+    _Out_writes_(BufferCount) PWSTR Buffer,
+    _In_ ULONG BufferCount)
+{
+    BOOLEAN KeysAnswered;
+
+    return DxgkpFindDriverStringValue(Adapter, ValueName, MultiSzIndex, Buffer, BufferCount, &KeysAnswered);
+}
+
+/*
+ * The user-mode driver an adapter names for a runtime generation. The
+ * software render adapter falls back to its built-in Direct3D 12 driver.
+ */
+static NTSTATUS
+DxgkpQueryUmdDriverName(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ KMTUMDVERSION Version,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    NTSTATUS Status;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Name != NULL);
+    ASSERT(Count > 1);
+
+    Status = DxgkpQueryDriverStringValue(Adapter,
+                                         DxgkpIsWow64Caller() ? L"UserModeDriverNameWow"
+                                                              : L"UserModeDriverName",
+                                         (ULONG)Version,
+                                         Name,
+                                         Count);
+    if (NT_SUCCESS(Status) &&
+        (Name[0] == UNICODE_NULL || wcscmp(Name, L"<>") == 0))
+    {
+        Name[0] = UNICODE_NULL;
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+        Adapter->MiniportContext != NULL &&
+        Adapter->MiniportContext->IsBasicRenderAdapter &&
+        Version == KMTUMDVERSION_DX12)
+    {
+        wcsncpy(Name, L"softgpud3d12.dll", Count - 1);
+        Name[Count - 1] = UNICODE_NULL;
+        Status = STATUS_SUCCESS;
+    }
     return Status;
 }
 
@@ -4072,32 +4190,38 @@ DxgkpQueryAdapterInfoCaptured(
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
             if (Adapter->MiniportContext != NULL &&
-                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
-                 Adapter->MiniportContext->IsBasicDisplayFallback))
-                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
-
-            Status = DxgkpQueryDriverStringValue(Adapter,
-                                                 DxgkpIsWow64Caller() ? L"UserModeDriverNameWow"
-                                                                      : L"UserModeDriverName",
-                                                (ULONG)DriverName.Version,
-                                                DriverName.UmdFileName,
-                                                ARRAYSIZE(DriverName.UmdFileName));
-            if (NT_SUCCESS(Status) &&
-                (DriverName.UmdFileName[0] == UNICODE_NULL ||
-                 wcscmp(DriverName.UmdFileName, L"<>") == 0))
+                Adapter->MiniportContext->IsBasicDisplayFallback)
             {
-                DriverName.UmdFileName[0] = UNICODE_NULL;
+                /* Basic Display names the software render adapter's driver. */
+                PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
+                ULONG Count = DxgkpSnapshotAdapters(Snapshot);
+                ULONG Index;
+
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                for (Index = 0; Index < Count; ++Index)
+                {
+                    if (Snapshot[Index]->State == DxgkAdapterStateStarted &&
+                        Snapshot[Index]->MiniportContext != NULL &&
+                        Snapshot[Index]->MiniportContext->IsBasicRenderAdapter)
+                    {
+                        Status = DxgkpQueryUmdDriverName(Snapshot[Index], DriverName.Version,
+                                                         DriverName.UmdFileName,
+                                                         ARRAYSIZE(DriverName.UmdFileName));
+                        break;
+                    }
+                }
+                DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
+            }
+            else if (Adapter->MiniportContext != NULL &&
+                     Adapter->MiniportContext->IsDisplayOnlyDriver)
+            {
+                /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
             }
-            if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
-                Adapter->MiniportContext != NULL &&
-                Adapter->MiniportContext->IsBasicRenderAdapter &&
-                DriverName.Version == KMTUMDVERSION_DX12)
+            else
             {
-                wcsncpy(DriverName.UmdFileName, L"softgpud3d12.dll",
-                        ARRAYSIZE(DriverName.UmdFileName) - 1);
-                DriverName.UmdFileName[ARRAYSIZE(DriverName.UmdFileName) - 1] = UNICODE_NULL;
-                Status = STATUS_SUCCESS;
+                Status = DxgkpQueryUmdDriverName(Adapter, DriverName.Version, DriverName.UmdFileName,
+                                                 ARRAYSIZE(DriverName.UmdFileName));
             }
             if (!NT_SUCCESS(Status))
             {
@@ -4167,7 +4291,11 @@ DxgkpQueryAdapterInfoCaptured(
             {
                 PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
                 ULONG Count = DxgkpSnapshotAdapters(Snapshot);
-                PDXGKRNL_ADAPTER RenderPair = DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
+                /* The basic display adapter renders OpenGL in software, as its
+                 * render-only partner does, not on an unrelated GPU. */
+                PDXGKRNL_ADAPTER RenderPair = Adapter->MiniportContext != NULL &&
+                                              Adapter->MiniportContext->IsBasicDisplayFallback ?
+                                              NULL : DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
 
                 if (RenderPair != NULL)
                     Status = DxgkpQueryAdapterOpenGlInfoDirect(RenderPair, Wow64, &OpenGlInfo);
@@ -6959,27 +7087,55 @@ DxgkGetContextSchedulingPriority(
     return STATUS_SUCCESS;
 }
 
+#define DXGKP_MAX_ABSOLUTE_PRIORITY 30
+
+static NTSTATUS
+DxgkpSetContextPriority(
+    _In_ PDXGKRNL_CONTEXT Context,
+    _In_ LONG Priority)
+{
+    LONG Absolute;
+
+    if (Priority >= 0 && (Priority & D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE) != 0)
+    {
+        Absolute = Priority & ~D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE;
+        if (Absolute > DXGKP_MAX_ABSOLUTE_PRIORITY)
+            return STATUS_INVALID_PARAMETER;
+        if (Absolute == DXGKP_MAX_ABSOLUTE_PRIORITY &&
+            !SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_INC_BASE_PRIORITY_PRIVILEGE), UserMode))
+        {
+            /* TODO: a process whose REALTIME class was granted by a privileged caller may set 30 without the privilege */
+            return STATUS_ACCESS_DENIED;
+        }
+        InterlockedExchange(&Context->AbsoluteSchedulingPriority, Priority);
+        return STATUS_SUCCESS;
+    }
+
+    if (Priority < -7 || Priority > 7)
+        return STATUS_INVALID_PARAMETER;
+    InterlockedExchange(&Context->SchedulingPriority, Priority);
+    InterlockedExchange(&Context->AbsoluteSchedulingPriority, 0);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 NTAPI
 DxgkSetContextSchedulingPriority(
     _In_ CONST D3DKMT_SETCONTEXTSCHEDULINGPRIORITY *pData)
 {
     PDXGKRNL_CONTEXT Context;
+    NTSTATUS Status;
 
     if (pData == NULL)
-        return STATUS_INVALID_PARAMETER;
-
-    /* Documented D3DKMT range: -7 (idle) .. 7 (realtime). */
-    if (pData->Priority < -7 || pData->Priority > 7)
         return STATUS_INVALID_PARAMETER;
 
     Context = DxgkLookupContextByHandle(pData->hContext, NULL, NULL);
     if (Context == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    InterlockedExchange(&Context->SchedulingPriority, pData->Priority);
+    Status = DxgkpSetContextPriority(Context, pData->Priority);
     DxgkDereferenceContext(Context);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
@@ -7088,13 +7244,8 @@ DxgkGetDeviceState(
     switch (pData->StateType)
     {
         case D3DKMT_DEVICESTATE_EXECUTION:
-            if (!DxgkpAdapterSupportsRender(Adapter))
-                Status = STATUS_NOT_SUPPORTED;
-            else
-            {
-                pData->ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ? (D3DKMT_DEVICEEXECUTION_STATE)InterlockedCompareExchange(&Device->ExecutionState, 0, 0) : (Adapter->State == DxgkAdapterStateStarted && InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 && InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 ? D3DKMT_DEVICEEXECUTION_ACTIVE : D3DKMT_DEVICEEXECUTION_STOPPED);
-                Status = STATUS_SUCCESS;
-            }
+            pData->ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ? (D3DKMT_DEVICEEXECUTION_STATE)InterlockedCompareExchange(&Device->ExecutionState, 0, 0) : (Adapter->State == DxgkAdapterStateStarted && InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 && InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 ? D3DKMT_DEVICEEXECUTION_ACTIVE : D3DKMT_DEVICEEXECUTION_STOPPED);
+            Status = STATUS_SUCCESS;
             break;
 
         case D3DKMT_DEVICESTATE_RESET:
@@ -7772,6 +7923,15 @@ DxgkpQueryStatisticsVidPnSource(
     NTSTATUS Status;
 
     PAGED_CODE();
+
+    if (Adapter->NumberOfVideoPresentSources == 0)
+    {
+        /* TODO: source ids other than 0 on an adapter without outputs (INFO_NEEDED) */
+        if (VidPnSourceId != 0)
+            return STATUS_INVALID_PARAMETER;
+        RtlZeroMemory(Information, sizeof(*Information));
+        return STATUS_SUCCESS;
+    }
 
     Status = DxgkPresentQueryVidPnSourceStats(Adapter, VidPnSourceId, &Frame, &Queued);
     if (!NT_SUCCESS(Status))
@@ -11017,12 +11177,17 @@ DxgkpLookupProcessPriorityClass(
     return Class;
 }
 
-/*
- * Each process class gets its own band of admission priorities, wide enough
- * for the -7..7 relative priority D3DKMTSetContextSchedulingPriority sets, so
- * a higher class always goes first and NORMAL with no adjustment stays at 0.
- */
-#define DXGKP_PRIORITY_CLASS_BAND 16
+static const UCHAR DxgkpSchedulingPriorityTable[D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME + 1][15] =
+{
+    {  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 },
+    {  0,  0,  0,  0,  0,  4,  4,  4,  4,  4,  8,  8,  8, 12, 12 },
+    {  0,  0,  4,  4,  4,  8,  8,  8,  8,  8, 12, 12, 12, 15, 15 },
+    {  0,  1,  8,  8,  8, 12, 12, 12, 12, 12, 15, 15, 15, 15, 15 },
+    {  0,  1,  8, 12, 12, 12, 15, 15, 15, 15, 15, 15, 15, 15, 15 },
+    {  0,  1,  8, 15, 16, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 },
+};
+
+C_ASSERT(D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE == 0);
 
 LONG
 DxgkContextSchedulingPriority(
@@ -11031,6 +11196,8 @@ DxgkContextSchedulingPriority(
     PDXGKRNL_DEVICE Device = Context->Device;
     LONG Class = D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL;
     LONG Relative = InterlockedCompareExchange(&Context->SchedulingPriority, 0, 0);
+    LONG Base = DxgkpSchedulingPriorityTable[D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL][7];
+    LONG Absolute;
 
     if (Device != NULL)
     {
@@ -11048,11 +11215,23 @@ DxgkContextSchedulingPriority(
         Class = InterlockedCompareExchange(&Device->PriorityClass, 0, 0);
     }
 
+    Absolute = InterlockedCompareExchange(&Context->AbsoluteSchedulingPriority, 0, 0);
+    if (Absolute != 0)
+    {
+        ASSERT((Absolute & D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE) != 0);
+        Absolute &= ~D3DKMT_SETCONTEXTSCHEDULINGPRIORITY_ABSOLUTE;
+        ASSERT(Absolute >= 0);
+        ASSERT(Absolute <= DXGKP_MAX_ABSOLUTE_PRIORITY);
+        return Absolute - Base;
+    }
+
+    ASSERT(Class >= D3DKMT_SCHEDULINGPRIORITYCLASS_IDLE);
+    ASSERT(Class <= D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
     if (Relative < -7)
         Relative = -7;
     else if (Relative > 7)
         Relative = 7;
-    return (Class - D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL) * DXGKP_PRIORITY_CLASS_BAND + Relative;
+    return DxgkpSchedulingPriorityTable[Class][Relative + 7] - Base;
 }
 
 VOID
@@ -12426,6 +12605,7 @@ DxgkpDispatchBufferedIoctlWorker(
     ULONG   IoControlCode = KmtRequest->IoControlCode;
     ULONG   MinimumLevel;
     KPROCESSOR_MODE EmbeddedBufferMode = KmtRequest->Internal ? KernelMode : KmtRequest->RequestorMode;
+    KPROCESSOR_MODE SystemMemoryMode = KmtRequest->Internal ? ExGetPreviousMode() : KmtRequest->RequestorMode;
     NTSTATUS Status;
 
     MinimumLevel = DxgkpKmtIoctlMinimumConfiguredLevel(IoControlCode);
@@ -12718,7 +12898,8 @@ DxgkpDispatchBufferedIoctlWorker(
             if (InputLength < sizeof(D3DKMT_CREATEALLOCATION) || OutputLength < sizeof(D3DKMT_CREATEALLOCATION) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
 
-            Status = DxgkpCreateAllocationWithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode);
+            Status = DxgkpCreateAllocationWithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode,
+                                                         SystemMemoryMode);
             if (NT_SUCCESS(Status))
                 KmtRequest->Information = sizeof(D3DKMT_CREATEALLOCATION);
             return Status;
@@ -12729,7 +12910,8 @@ DxgkpDispatchBufferedIoctlWorker(
             if (InputLength < sizeof(D3DKMT_CREATEALLOCATION) || OutputLength < sizeof(D3DKMT_CREATEALLOCATION) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
 
-            Status = DxgkpCreateAllocation2WithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode);
+            Status = DxgkpCreateAllocation2WithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode,
+                                                          SystemMemoryMode);
             if (NT_SUCCESS(Status))
                 KmtRequest->Information = sizeof(D3DKMT_CREATEALLOCATION);
             return Status;

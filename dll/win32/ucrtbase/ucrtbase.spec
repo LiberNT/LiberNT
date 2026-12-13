@@ -303,7 +303,7 @@
 @ cdecl _difftime32(long long)
 @ cdecl _difftime64(int64 int64)
 @ cdecl -stub _dlog(double long)
-@ cdecl -stub _dnorm(ptr)
+@ cdecl _dnorm(ptr)
 @ cdecl _dpcomp(double double)
 @ cdecl -stub _dpoly(double ptr long)
 @ cdecl -stub _dscale(ptr long)
@@ -345,7 +345,7 @@
 @ cdecl _fdclass(float)
 @ cdecl -stub _fdexp(ptr float long)
 @ cdecl -stub _fdlog(float long)
-@ cdecl -stub _fdnorm(ptr)
+@ cdecl _fdnorm(ptr)
 @ cdecl _fdopen(long str)
 @ cdecl _fdpcomp(float float)
 @ cdecl -stub _fdpoly(float ptr long)
@@ -414,7 +414,7 @@
 @ cdecl _fwrite_nolock(ptr long long ptr)
 @ cdecl _gcvt(double long str)
 @ cdecl _gcvt_s(ptr long double long)
-@ cdecl -stub -arch=win64 _get_FMA3_enable()
+@ cdecl -arch=win64 _get_FMA3_enable()
 @ cdecl _get_current_locale()
 @ cdecl _get_daylight(ptr)
 @ cdecl _get_doserrno(ptr)
@@ -1383,8 +1383,8 @@
 @ cdecl _o__resetstkoflw() _resetstkoflw
 @ cdecl _o__rmdir(str) _rmdir
 @ cdecl _o__rmtmp() _rmtmp
-@ cdecl _o__scalb(double long) ldexp
-@ cdecl -arch=win64 _o__scalbf(float long) scalbnf
+@ cdecl _o__scalb(double long) _scalb
+@ cdecl -arch=win64 _o__scalbf(float long) _scalbf
 @ cdecl _o__searchenv(str str ptr) _searchenv
 @ cdecl _o__searchenv_s(str str ptr long) _searchenv_s
 @ cdecl _o__seh_filter_dll(long ptr) _seh_filter_dll # __CppXcptFilter
@@ -1824,12 +1824,12 @@
 @ cdecl _o_round(double) round
 @ cdecl _o_roundf(float) roundf
 @ cdecl _o_roundl(double) round
-@ cdecl _o_scalbln(double long) scalbn
-@ cdecl _o_scalblnf(float long) scalbnf
-@ cdecl _o_scalblnl(double long) scalbn
-@ cdecl _o_scalbn(double long) scalbn
-@ cdecl _o_scalbnf(float long) scalbnf
-@ cdecl _o_scalbnl(double long) scalbn
+@ cdecl _o_scalbln(double long) ucrt_scalbn
+@ cdecl _o_scalblnf(float long) ucrt_scalbnf
+@ cdecl _o_scalblnl(double long) ucrt_scalbn
+@ cdecl _o_scalbn(double long) ucrt_scalbn
+@ cdecl _o_scalbnf(float long) ucrt_scalbnf
+@ cdecl _o_scalbnl(double long) ucrt_scalbn
 @ cdecl _o_set_terminate(ptr) set_terminate
 @ cdecl _o_setbuf(ptr ptr) setbuf
 @ cdecl _o_setlocale(long str) setlocale
@@ -1935,8 +1935,8 @@
 @ cdecl -ret64 _rotl64(int64 long)
 @ cdecl _rotr(long long)
 @ cdecl -ret64 _rotr64(int64 long)
-@ cdecl _scalb(double long) ldexp # double _scalb(double x, long exp);
-@ cdecl -arch=win64 _scalbf(float long) scalbnf # float _scalbf(float x, long exp);
+@ cdecl _scalb(double long) # double _scalb(double x, long exp);
+@ cdecl -arch=win64 _scalbf(float long) # float _scalbf(float x, long exp);
 @ cdecl _searchenv(str str ptr)
 @ cdecl _searchenv_s(str str ptr long)
 @ cdecl _seh_filter_dll(long ptr) # __CppXcptFilter
@@ -2551,12 +2551,12 @@
 @ cdecl round(double)
 @ cdecl roundf(float)
 @ cdecl roundl(double) round
-@ cdecl scalbln(double long) scalbn # double scalbln(double x, long exp);
-@ cdecl scalblnf(float long) scalbnf # float scalblnf(float x, long exp);
-@ cdecl scalblnl(double long) scalbn # long double scalblnl(long double x, long exp);
+@ cdecl scalbln(double long) ucrt_scalbn # double scalbln(double x, long exp);
+@ cdecl scalblnf(float long) ucrt_scalbnf # float scalblnf(float x, long exp);
+@ cdecl scalblnl(double long) ucrt_scalbn # long double scalblnl(long double x, long exp);
 @ cdecl scalbn(double long) ucrt_scalbn # double scalbn(double x, int exp);
 @ cdecl scalbnf(float long) ucrt_scalbnf # float scalbnf(float x, int exp);
-@ cdecl scalbnl(double long) scalbn # long double scalbnl(long double x, int exp);
+@ cdecl scalbnl(double long) ucrt_scalbn # long double scalbnl(long double x, int exp);
 @ cdecl set_terminate(ptr)
 @ cdecl set_unexpected(ptr)
 @ cdecl setbuf(ptr ptr)

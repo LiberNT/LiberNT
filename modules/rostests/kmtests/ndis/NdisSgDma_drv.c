@@ -27,6 +27,9 @@ static LONG NdisSgHangWritten;
 static ULONG NdisSgHangIrql;
 static volatile LONG NdisSgDpcMessages;
 
+typedef ULONG (NTAPI *PNDIS_SG_QUEUE_DPC)(NDIS_HANDLE, ULONG, ULONG, PVOID);
+static LONG NdisSgHeldAdapters;
+
 static
 VOID
 NdisSgWrite(
@@ -100,17 +103,11 @@ NdisSgCheckForHang(
 
 static
 NDIS_STATUS
-NdisSgStartForHangCheck(
+NdisSgSetGeneralAttributes(
     _In_ NDIS_HANDLE MiniportAdapterHandle)
 {
     static const UCHAR Address[6] = { 0x02, 0x00, 0x4E, 0x44, 0x49, 0x53 };
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
-
-    NdisSgHangRecorded = 0;
-    NdisSgHangWritten = 0;
-    NdisSgHangWorkItem = NdisAllocateIoWorkItem(MiniportAdapterHandle);
-    if (!NdisSgHangWorkItem)
-        return NDIS_STATUS_RESOURCES;
 
     RtlZeroMemory(&General, sizeof(General));
     General.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
@@ -135,6 +132,19 @@ NdisSgStartForHangCheck(
     General.IfType = IF_TYPE_ETHERNET_CSMACD;
     General.IfConnectorPresent = TRUE;
     return NdisMSetMiniportAttributes(MiniportAdapterHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&General);
+}
+
+static
+NDIS_STATUS
+NdisSgStartForHangCheck(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NdisSgHangRecorded = 0;
+    NdisSgHangWritten = 0;
+    NdisSgHangWorkItem = NdisAllocateIoWorkItem(MiniportAdapterHandle);
+    if (!NdisSgHangWorkItem)
+        return NDIS_STATUS_RESOURCES;
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
 }
 
 static
@@ -223,6 +233,303 @@ NdisSgMessageShared(
 }
 
 static
+ULONG
+NdisSgReadConfig(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ ULONG Offset,
+    _In_ ULONG Length)
+{
+    ULONG Value = 0;
+
+    ASSERT(Length <= sizeof(Value));
+    if (NdisMGetBusData(MiniportAdapterHandle, PCI_WHICHSPACE_CONFIG, Offset, &Value, Length) != Length)
+        return 0;
+    return Value;
+}
+
+/* The config space offset of a capability, or 0 */
+static
+ULONG
+NdisSgFindCapability(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ UCHAR Id)
+{
+    ULONG Offset, Steps;
+
+    if (!(NdisSgReadConfig(MiniportAdapterHandle, FIELD_OFFSET(PCI_COMMON_HEADER, Status), 2) & PCI_STATUS_CAPABILITIES_LIST))
+        return 0;
+    Offset = NdisSgReadConfig(MiniportAdapterHandle, FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.CapabilitiesPtr), 1) & ~3UL;
+    for (Steps = 0; Offset >= sizeof(PCI_COMMON_HEADER) && Steps < 48; ++Steps)
+    {
+        if (NdisSgReadConfig(MiniportAdapterHandle, Offset, 1) == Id)
+            return Offset;
+        Offset = NdisSgReadConfig(MiniportAdapterHandle, Offset + 1, 1) & ~3UL;
+    }
+    return 0;
+}
+
+/* What the MSI capability holds once the messages are connected: enable, the number of messages enabled (log2), whether
+ * its address and data are those of message 0 and which of the connected messages are masked */
+static
+VOID
+NdisSgReadMsi(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ PIO_INTERRUPT_MESSAGE_INFO Table,
+    _Out_ PULONG Enabled,
+    _Out_ PULONG Mme,
+    _Out_ PULONG Match,
+    _Out_ PULONG Masked)
+{
+    ULONG Cap = NdisSgFindCapability(MiniportAdapterHandle, PCI_CAPABILITY_ID_MSI);
+    ULONG Control, AddressLow, AddressHigh = 0, Data;
+    BOOLEAN Is64;
+
+    *Enabled = *Mme = *Match = *Masked = 0;
+    if (Cap == 0 || Table == NULL || Table->MessageCount == 0)
+        return;
+    Control = NdisSgReadConfig(MiniportAdapterHandle, Cap + 2, 2);
+    Is64 = (Control & 0x80) != 0;
+    *Enabled = Control & 1;
+    *Mme = (Control >> 4) & 7;
+    AddressLow = NdisSgReadConfig(MiniportAdapterHandle, Cap + 4, 4);
+    if (Is64)
+        AddressHigh = NdisSgReadConfig(MiniportAdapterHandle, Cap + 8, 4);
+    Data = NdisSgReadConfig(MiniportAdapterHandle, Cap + (Is64 ? 0xC : 8), 2);
+    *Match = AddressLow == Table->MessageInfo[0].MessageAddress.LowPart &&
+             AddressHigh == (ULONG)Table->MessageInfo[0].MessageAddress.HighPart &&
+             Data == (Table->MessageInfo[0].MessageData & 0xFFFF);
+    if ((Control & 0x100) && Table->MessageCount < 32)
+        *Masked = NdisSgReadConfig(MiniportAdapterHandle, Cap + (Is64 ? 0x10 : 0xC), 4) & ((1UL << Table->MessageCount) - 1);
+}
+
+/* Maps the MSI-X table of the device through the BAR its BIR names */
+static
+PULONG
+NdisSgMapMsixTable(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ ULONG Cap,
+    _In_ ULONG Entries)
+{
+    PCM_RESOURCE_LIST Raw = NULL, Translated = NULL;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    ULONG TableInfo, Bir, Bar, Index;
+    ULONGLONG BusAddress;
+    NDIS_PHYSICAL_ADDRESS Address;
+    PVOID Mapping = NULL;
+
+    TableInfo = NdisSgReadConfig(MiniportAdapterHandle, Cap + 4, 4);
+    Bir = TableInfo & 7;
+    if (Bir > 5)
+        return NULL;
+    Bar = NdisSgReadConfig(MiniportAdapterHandle, FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses) + Bir * 4, 4);
+    BusAddress = Bar & ~0xFULL;
+    if ((Bar & 6) == 4 && Bir < 5)
+        BusAddress |= (ULONGLONG)NdisSgReadConfig(MiniportAdapterHandle,
+                                                  FIELD_OFFSET(PCI_COMMON_HEADER, u.type0.BaseAddresses) + Bir * 4 + 4, 4) << 32;
+    NdisMGetDeviceProperty(MiniportAdapterHandle, NULL, NULL, NULL, &Raw, &Translated);
+    if (Raw == NULL || Translated == NULL || Raw->Count == 0 || Translated->Count == 0 ||
+        Raw->List[0].PartialResourceList.Count != Translated->List[0].PartialResourceList.Count)
+        return NULL;
+    for (Index = 0; Index < Raw->List[0].PartialResourceList.Count; ++Index)
+    {
+        Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+        if (Descriptor->Type != CmResourceTypeMemory || (ULONGLONG)Descriptor->u.Memory.Start.QuadPart != BusAddress)
+            continue;
+        Address.QuadPart = Translated->List[0].PartialResourceList.PartialDescriptors[Index].u.Memory.Start.QuadPart +
+                           (TableInfo & ~7UL);
+        if (NdisMMapIoSpace(&Mapping, MiniportAdapterHandle, Address, Entries * 16) != NDIS_STATUS_SUCCESS)
+            return NULL;
+        return Mapping;
+    }
+    return NULL;
+}
+
+/* Counts the MSI-X entries of the connected messages that are unmasked and hold their message's address and data, and
+ * those that are masked */
+static
+VOID
+NdisSgReadMsixEntries(
+    _In_ PULONG Mapping,
+    _In_ ULONG Count,
+    _In_opt_ PIO_INTERRUPT_MESSAGE_INFO Table,
+    _Out_ PULONG Matching,
+    _Out_ PULONG Masked)
+{
+    ULONG Message;
+    PULONG Entry;
+
+    *Matching = *Masked = 0;
+    for (Message = 0; Message < Count; ++Message)
+    {
+        Entry = Mapping + Message * 4;
+        if (READ_REGISTER_ULONG(Entry + 3) & 1)
+        {
+            ++*Masked;
+            continue;
+        }
+        if (Table != NULL &&
+            READ_REGISTER_ULONG(Entry) == Table->MessageInfo[Message].MessageAddress.LowPart &&
+            READ_REGISTER_ULONG(Entry + 1) == (ULONG)Table->MessageInfo[Message].MessageAddress.HighPart &&
+            READ_REGISTER_ULONG(Entry + 2) == Table->MessageInfo[Message].MessageData)
+        {
+            ++*Matching;
+        }
+    }
+}
+
+static
+NDIS_STATUS
+NdisSgConfigMsix(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ NDIS_MSIX_TABLE_OPERATION Operation,
+    _In_ ULONG TableEntry,
+    _In_ ULONG MessageNumber)
+{
+    NDIS_MSIX_CONFIG_PARAMETERS Parameters;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Parameters.Header.Revision = NDIS_MSIX_CONFIG_PARAMETERS_REVISION_1;
+    Parameters.Header.Size = NDIS_SIZEOF_MSIX_CONFIG_PARAMETERS_REVISION_1;
+    Parameters.ConfigOperation = Operation;
+    Parameters.TableEntry = TableEntry;
+    Parameters.MessageNumber = MessageNumber;
+    return NdisMConfigMSIXTableEntry(MiniportAdapterHandle, &Parameters);
+}
+
+/* Masks and unmasks table entry 1, points table entry 0 at message 1 and back, and tries an entry past the table and a
+ * message past the connected ones */
+static
+VOID
+NdisSgRecordMsixConfig(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ PULONG Mapping,
+    _In_ ULONG TableSize,
+    _In_ PIO_INTERRUPT_MESSAGE_INFO Table)
+{
+    PULONG Entry0 = Mapping, Entry1 = Mapping + 4;
+
+    NdisSgWrite(L"CfgMaskStatus", NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigMaskTableEntry, 1, 0));
+    NdisSgWrite(L"CfgMasked", READ_REGISTER_ULONG(Entry1 + 3) & 1);
+    NdisSgWrite(L"CfgUnmaskStatus", NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigUnmaskTableEntry, 1, 0));
+    NdisSgWrite(L"CfgUnmasked", !(READ_REGISTER_ULONG(Entry1 + 3) & 1));
+    NdisSgWrite(L"CfgSetStatus", NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigSetTableEntry, 0, 1));
+    NdisSgWrite(L"CfgSetMatch", READ_REGISTER_ULONG(Entry0) == Table->MessageInfo[1].MessageAddress.LowPart &&
+                                    READ_REGISTER_ULONG(Entry0 + 1) == (ULONG)Table->MessageInfo[1].MessageAddress.HighPart &&
+                                    READ_REGISTER_ULONG(Entry0 + 2) == Table->MessageInfo[1].MessageData &&
+                                    !(READ_REGISTER_ULONG(Entry0 + 3) & 1));
+    NdisSgWrite(L"CfgRestoreStatus", NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigSetTableEntry, 0, 0));
+    NdisSgWrite(L"CfgRestoreMatch", READ_REGISTER_ULONG(Entry0) == Table->MessageInfo[0].MessageAddress.LowPart &&
+                                        READ_REGISTER_ULONG(Entry0 + 2) == Table->MessageInfo[0].MessageData);
+    NdisSgWrite(L"CfgMaskPastTable",
+                NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigMaskTableEntry, TableSize, 0));
+    NdisSgWrite(L"CfgSetPastMessages",
+                NdisSgConfigMsix(MiniportAdapterHandle, NdisMSIXTableConfigSetTableEntry, 0, Table->MessageCount));
+    NdisSgWrite(L"CfgBadOperation",
+                NdisSgConfigMsix(MiniportAdapterHandle, (NDIS_MSIX_TABLE_OPERATION)NdisMSIXTableConfigMax, 0, 0));
+}
+
+/* Records the first raw message interrupt the device was given and how many raw message descriptors it has */
+static
+VOID
+NdisSgRecordRawMessages(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_RESOURCE_LIST Raw = NULL, Translated = NULL;
+    ULONG Index, Descriptors = 0;
+
+    NdisMGetDeviceProperty(MiniportAdapterHandle, NULL, NULL, NULL, &Raw, &Translated);
+    if (Raw == NULL || Raw->Count == 0)
+        return;
+    for (Index = 0; Index < Raw->List[0].PartialResourceList.Count; ++Index)
+    {
+        Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+        if (Descriptor->Type != CmResourceTypeInterrupt || !(Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            continue;
+        if (Descriptors++ == 0)
+        {
+            NdisSgWrite(L"MessageRawVector", Descriptor->u.MessageInterrupt.Raw.Vector);
+            NdisSgWrite(L"MessageRawCount", Descriptor->u.MessageInterrupt.Raw.MessageCount);
+        }
+    }
+    NdisSgWrite(L"MessageRawDescriptors", Descriptors);
+}
+
+/* Writes Prefix followed by the two-digit Index */
+static
+VOID
+NdisSgWriteIndexed(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG Index,
+    _In_ ULONG Value)
+{
+    WCHAR Name[32];
+    SIZE_T Length = wcslen(Prefix);
+
+    ASSERT(Length + 3 <= RTL_NUMBER_OF(Name));
+    ASSERT(Index < 100);
+    RtlCopyMemory(Name, Prefix, Length * sizeof(WCHAR));
+    Name[Length] = (WCHAR)(L'0' + Index / 10);
+    Name[Length + 1] = (WCHAR)(L'0' + Index % 10);
+    Name[Length + 2] = UNICODE_NULL;
+    NdisSgWrite(Name, Value);
+}
+
+/* Connects the message interrupts, records what this adapter was given and stays started, so the device keeps its
+ * messages */
+static
+NDIS_STATUS
+NdisSgHoldMessages(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_RESOURCE_LIST Raw = NULL, Translated = NULL;
+    NDIS_HANDLE InterruptHandle = NULL;
+    NDIS_STATUS Status;
+    ULONG Adapter, Index;
+
+    RtlZeroMemory(&Interrupt, sizeof(Interrupt));
+    Interrupt.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_INTERRUPT;
+    Interrupt.Header.Revision = NDIS_MINIPORT_INTERRUPT_REVISION_1;
+    Interrupt.Header.Size = NDIS_SIZEOF_MINIPORT_INTERRUPT_CHARACTERISTICS_REVISION_1;
+    Interrupt.InterruptHandler = NdisSgLineIsr;
+    Interrupt.InterruptDpcHandler = NdisSgLineDpc;
+    Interrupt.MsiSupported = TRUE;
+    Interrupt.MessageInterruptHandler = NdisSgMessageIsr;
+    Interrupt.MessageInterruptDpcHandler = NdisSgMessageDpc;
+    Status = NdisMRegisterInterruptEx(MiniportAdapterHandle, &NdisSgAdapterContext, &Interrupt, &InterruptHandle);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    Adapter = (ULONG)InterlockedIncrement(&NdisSgHeldAdapters) - 1;
+    if (Adapter < NDISSG_HOLD_COUNT)
+    {
+        NdisSgWriteIndexed(L"HoldType", Adapter, Interrupt.InterruptType);
+        NdisSgWriteIndexed(L"HoldCount", Adapter, Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
+        if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable)
+        {
+            ULONG Enabled, Mme, Match, Masked;
+
+            NdisSgReadMsi(MiniportAdapterHandle, Interrupt.MessageInfoTable, &Enabled, &Mme, &Match, &Masked);
+            NdisSgWriteIndexed(L"HoldMsi", Adapter, Enabled | (Match << 1) | (Mme << 4));
+        }
+        NdisMGetDeviceProperty(MiniportAdapterHandle, NULL, NULL, NULL, &Raw, &Translated);
+        for (Index = 0; Raw != NULL && Raw->Count != 0 && Index < Raw->List[0].PartialResourceList.Count; ++Index)
+        {
+            Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+            if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            {
+                NdisSgWriteIndexed(L"HoldRawVector", Adapter, Descriptor->u.MessageInterrupt.Raw.Vector);
+                break;
+            }
+        }
+    }
+    NdisMDeregisterInterruptEx(InterruptHandle);
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
+}
+
+static
 NDIS_STATUS
 NdisSgQueueMessageDpcs(
     _In_ NDIS_HANDLE MiniportAdapterHandle)
@@ -230,10 +537,14 @@ NdisSgQueueMessageDpcs(
     NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
     NDIS_HANDLE InterruptHandle = NULL;
     NDIS_STATUS Status;
-    ULONG Processor;
+    NDIS_STRING QueueDpcName = RTL_CONSTANT_STRING(L"NdisMQueueDpc");
+    PNDIS_SG_QUEUE_DPC QueueDpc = (PNDIS_SG_QUEUE_DPC)NdisGetRoutineAddress(&QueueDpcName);
+    KAFFINITY OldAffinity;
     ULONG First;
     ULONG Second;
     KIRQL OldIrql;
+    ULONG MsixCap = 0, MsixControl, MsixEntries = 0;
+    PULONG MsixTable = NULL;
 
     RtlZeroMemory(&Interrupt, sizeof(Interrupt));
     Interrupt.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_INTERRUPT;
@@ -250,24 +561,65 @@ NdisSgQueueMessageDpcs(
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
     NdisSgWrite(L"MessageType", Interrupt.InterruptType);
+    NdisSgRecordRawMessages(MiniportAdapterHandle);
     NdisSgWrite(L"MessageCount", Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
     if (Interrupt.MessageInfoTable)
         NdisSgWrite(L"MessageShared", NdisSgMessageShared(Interrupt.MessageInfoTable));
+    if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable)
+    {
+        ULONG Enabled, Mme, Match, Masked;
+
+        NdisSgReadMsi(MiniportAdapterHandle, Interrupt.MessageInfoTable, &Enabled, &Mme, &Match, &Masked);
+        NdisSgWrite(L"HwMsiEnabled", Enabled);
+        NdisSgWrite(L"HwMsiMme", Mme);
+        NdisSgWrite(L"HwMsiMatch", Match);
+        NdisSgWrite(L"HwMsiMasked", Masked);
+        MsixCap = NdisSgFindCapability(MiniportAdapterHandle, PCI_CAPABILITY_ID_MSIX);
+        if (MsixCap != 0)
+        {
+            MsixControl = NdisSgReadConfig(MiniportAdapterHandle, MsixCap + 2, 2);
+            MsixEntries = min(Interrupt.MessageInfoTable->MessageCount, (MsixControl & 0x7FF) + 1);
+            MsixTable = NdisSgMapMsixTable(MiniportAdapterHandle, MsixCap, MsixEntries);
+            NdisSgWrite(L"HwMsixEnabled", (MsixControl >> 15) & 1);
+            NdisSgWrite(L"HwMsixFunctionMask", (MsixControl >> 14) & 1);
+            NdisSgWrite(L"HwMsixMapped", MsixTable != NULL);
+            if (MsixTable != NULL)
+            {
+                NdisSgReadMsixEntries(MsixTable, MsixEntries, Interrupt.MessageInfoTable, &Match, &Masked);
+                NdisSgWrite(L"HwMsixMatch", Match);
+                NdisSgWrite(L"HwMsixMasked", Masked);
+                if (MsixEntries >= 2)
+                    NdisSgRecordMsixConfig(MiniportAdapterHandle, MsixTable, (MsixControl & 0x7FF) + 1,
+                                           Interrupt.MessageInfoTable);
+            }
+        }
+    }
+    NdisSgWrite(L"MessageQueueDpc", QueueDpc != NULL);
     if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable &&
-        Interrupt.MessageInfoTable->MessageCount >= 2)
+        Interrupt.MessageInfoTable->MessageCount >= 2 && QueueDpc != NULL)
     {
         InterlockedExchange(&NdisSgDpcMessages, 0);
+        OldAffinity = KeSetSystemAffinityThreadEx(1);
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        Processor = KeGetCurrentProcessorNumber();
-        First = NdisMQueueDpc(InterruptHandle, 0, 1UL << Processor, NULL);
-        Second = NdisMQueueDpc(InterruptHandle, 1, 1UL << Processor, NULL);
+        First = QueueDpc(InterruptHandle, 0, 1, NULL);
+        Second = QueueDpc(InterruptHandle, 1, 1, NULL);
         KeLowerIrql(OldIrql);
+        KeRevertToUserAffinityThreadEx(OldAffinity);
         KeFlushQueuedDpcs();
-        NdisSgWrite(L"MessageFirst", First == (1UL << Processor));
-        NdisSgWrite(L"MessageSecond", Second == (1UL << Processor));
+        NdisSgWrite(L"MessageFirst", First == 1);
+        NdisSgWrite(L"MessageSecond", Second == 1);
         NdisSgWrite(L"MessageDpcs", (ULONG)InterlockedCompareExchange(&NdisSgDpcMessages, 0, 0));
     }
     NdisMDeregisterInterruptEx(InterruptHandle);
+    if (MsixTable != NULL)
+    {
+        ULONG Match, Masked;
+
+        NdisSgReadMsixEntries(MsixTable, MsixEntries, NULL, &Match, &Masked);
+        NdisSgWrite(L"HwMsixMaskedAfter", Masked);
+        NdisSgWrite(L"HwMsixEnabledAfter", (NdisSgReadConfig(MiniportAdapterHandle, MsixCap + 2, 2) >> 15) & 1);
+        NdisMUnmapIoSpace(MiniportAdapterHandle, MsixTable, MsixEntries * 16);
+    }
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -449,6 +801,8 @@ NdisSgInitialize(
         return Status;
     if (HangCheck)
         return NdisSgStartForHangCheck(MiniportAdapterHandle);
+    if (NdisSgRead(L"MessageHold"))
+        return NdisSgHoldMessages(MiniportAdapterHandle);
     if (NdisSgRead(L"MessageDpc"))
     {
         NdisSgQueueMessageDpcs(MiniportAdapterHandle);

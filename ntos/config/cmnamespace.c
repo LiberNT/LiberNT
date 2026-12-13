@@ -996,6 +996,14 @@ CmpParseKeyWorker(
 
             Hive = NextHive;
             ChildCell = NextCell;
+
+            if (AccessMode != KernelMode &&
+                (CONTAINING_RECORD(Hive, CMHIVE, Hive)->Flags & CMHIVE_FLAG_APPLICATION_HIVE))
+            {
+                HvReleaseCell(Hive, ChildCell);
+                Status = STATUS_ACCESS_DENIED;
+                break;
+            }
         }
 
         if (Last && Create && (ParseContext->CreateOptions & REG_OPTION_CREATE_LINK))

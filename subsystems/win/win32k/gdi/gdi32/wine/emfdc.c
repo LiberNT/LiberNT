@@ -2901,7 +2901,7 @@ HDC WINAPI CreateEnhMetaFileW( HDC hdc, const WCHAR *filename, const RECT *rect,
            debugstr_w(description) );
 
     //if (!(ret = NtGdiCreateMetafileDC( hdc ))) return 0;
-    if(!(dc_attr = alloc_dc_ptr(OBJ_ENHMETADC)))
+    if(!(dc_attr = alloc_dc_ptr(OBJ_ENHMETADC, hdc)))
     {
 #ifndef __REACTOS__
        if (dc_attr->hdc) DeleteDC( dc_attr->hdc );

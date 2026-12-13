@@ -532,6 +532,8 @@ ExpInitNlsSection(VOID)
 
     if (ExpNlsTableBase == NULL || ExpNlsTableSize == 0) return FALSE;
 
+    if (!ExpCreateNlsDirectory()) return FALSE;
+
     Tables = ExAllocatePoolWithTag(NonPagedPool, ExpNlsTableSize, TAG_INIT);
     if (Tables == NULL) return FALSE;
 
@@ -964,6 +966,7 @@ ExpInitializeExecutive(
 
     SharedUserData->NtProductType = NtProductWinNt;
     SharedUserData->ProductTypeIsValid = TRUE;
+    SharedUserData->NativeProcessorArchitecture = KeProcessorArchitecture;
     SharedUserData->NtMajorVersion = NtMajorVersion;
     SharedUserData->NtMinorVersion = NtMinorVersion;
     SharedUserData->NtBuildNumber = NtBuildNumber & 0xFFFF;

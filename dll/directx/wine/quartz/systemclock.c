@@ -152,6 +152,12 @@ static DWORD WINAPI SystemClockAdviseThread(void *param)
 
         EnterCriticalSection(&clock->cs);
 
+        if (clock->thread_stopped)
+        {
+            LeaveCriticalSection(&clock->cs);
+            return 0;
+        }
+
         current_time = get_current_time();
 
         LIST_FOR_EACH_ENTRY_SAFE(sink, cursor, &clock->sinks, struct advise_sink, entry)
@@ -177,11 +183,6 @@ static DWORD WINAPI SystemClockAdviseThread(void *param)
         }
 
         SleepConditionVariableCS(&clock->cv, &clock->cs, timeout);
-        if (clock->thread_stopped)
-        {
-            LeaveCriticalSection(&clock->cs);
-            return 0;
-        }
         LeaveCriticalSection(&clock->cs);
     }
 }

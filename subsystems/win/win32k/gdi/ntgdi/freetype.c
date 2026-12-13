@@ -3343,7 +3343,7 @@ IntApplyGaspRenderMode(FT_Face face, BYTE RenderMode)
 
 /* pmat may be NULL when the transform is known to be identity */
 static FT_Render_Mode
-IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
+IntGetFontRenderModeForTransform(FT_Face face, LOGFONTW *logfont, const FT_Matrix *pmat)
 {
     FT_Render_Mode RenderMode;
 
@@ -3352,6 +3352,8 @@ IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
 
     UNREFERENCED_PARAMETER(pmat);
     RenderMode = IntGetFontRenderMode(logfont);
+    if (RenderMode == FT_RENDER_MODE_LCD && face->family_name && !_stricmp(face->family_name, "Marlett"))
+        return FT_RENDER_MODE_MONO;
 
     return RenderMode;
 }
@@ -6226,6 +6228,62 @@ IntIsIdentityMat2(
 }
 
 static VOID
+IntScanMonoInk(
+    _In_ const BYTE *Buffer,
+    _In_ INT Pitch,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _Inout_ LONG *px0,
+    _Inout_ LONG *px1,
+    _Inout_ LONG *py0,
+    _Inout_ LONG *py1)
+{
+    ULONG cBytes = (Width + 7) >> 3, y, iFirst, iLast;
+    BYTE jLastMask = (BYTE)(0xFF << ((8 - (Width & 7)) & 7));
+    const BYTE *Row;
+    BYTE jFirst, jLast;
+    LONG xFirst, xLast;
+
+    for (y = 0; y < Height; y++)
+    {
+        Row = Buffer + y * Pitch;
+        iFirst = 0;
+        while (iFirst < cBytes && !(iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst]))
+            iFirst++;
+        if (iFirst == cBytes)
+            continue;
+
+        iLast = cBytes - 1;
+        while (!(iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast]))
+            iLast--;
+        ASSERT(iLast >= iFirst);
+
+        jFirst = iFirst == cBytes - 1 ? Row[iFirst] & jLastMask : Row[iFirst];
+        jLast = iLast == cBytes - 1 ? Row[iLast] & jLastMask : Row[iLast];
+        ASSERT(jFirst && jLast);
+
+        xFirst = iFirst * 8;
+        while (!(jFirst & 0x80))
+        {
+            jFirst <<= 1;
+            xFirst++;
+        }
+        xLast = iLast * 8 + 7;
+        while (!(jLast & 1))
+        {
+            jLast >>= 1;
+            xLast--;
+        }
+        ASSERT(xFirst <= xLast && (ULONG)xLast < Width);
+
+        if (xFirst < *px0) *px0 = xFirst;
+        if (xLast > *px1) *px1 = xLast;
+        if ((LONG)y < *py0) *py0 = y;
+        if ((LONG)y > *py1) *py1 = y;
+    }
+}
+
+static VOID
 IntGetMonoInkBox(
     _In_ FT_GlyphSlot Glyph,
     _In_opt_ const FT_Matrix *Transform,
@@ -6236,7 +6294,7 @@ IntGetMonoInkBox(
 {
     FT_Outline Outline;
     FT_Bitmap Bitmap;
-    ULONG Width, Height, Pitch, x, y;
+    ULONG Width, Height, Pitch;
     LONG x0 = MAXLONG, x1 = -1, y0 = MAXLONG, y1 = -1;
     PBYTE Buffer;
 
@@ -6245,19 +6303,8 @@ IntGetMonoInkBox(
         if (Glyph->bitmap.pixel_mode != FT_PIXEL_MODE_MONO)
             return;
 
-        for (y = 0; y < Glyph->bitmap.rows; y++)
-        {
-            for (x = 0; x < Glyph->bitmap.width; x++)
-            {
-                if (Glyph->bitmap.buffer[y * Glyph->bitmap.pitch + (x >> 3)] & (0x80 >> (x & 7)))
-                {
-                    if ((LONG)x < x0) x0 = x;
-                    if ((LONG)x > x1) x1 = x;
-                    if ((LONG)y < y0) y0 = y;
-                    if ((LONG)y > y1) y1 = y;
-                }
-            }
-        }
+        IntScanMonoInk(Glyph->bitmap.buffer, Glyph->bitmap.pitch, Glyph->bitmap.width, Glyph->bitmap.rows,
+                       &x0, &x1, &y0, &y1);
 
         if (x1 < 0)
             return;
@@ -6302,19 +6349,7 @@ IntGetMonoInkBox(
     FT_Outline_Get_Bitmap(g_FreeTypeLibrary, &Outline, &Bitmap);
     FT_Outline_Done(g_FreeTypeLibrary, &Outline);
 
-    for (y = 0; y < Height; y++)
-    {
-        for (x = 0; x < Width; x++)
-        {
-            if (Buffer[y * Pitch + (x >> 3)] & (0x80 >> (x & 7)))
-            {
-                if ((LONG)x < x0) x0 = x;
-                if ((LONG)x > x1) x1 = x;
-                if ((LONG)y < y0) y0 = y;
-                if ((LONG)y > y1) y1 = y;
-            }
-        }
-    }
+    IntScanMonoInk(Buffer, (INT)Pitch, Width, Height, &x0, &x1, &y0, &y1);
     ExFreePoolWithTag(Buffer, GDITAG_TEXT);
 
     if (x1 < 0)
@@ -6972,6 +7007,8 @@ IntGetRealGlyph(
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
     if (!RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
         LoadFlags = FT_LOAD_NO_AUTOHINT;
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7035,6 +7072,8 @@ IntGetRealGlyphAdvance(
     }
 
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7112,7 +7151,7 @@ TextIntGetTextExtentPoint(
     bVerticalWriting = ((nTenthsOfDegrees == 90 * 10) || (nTenthsOfDegrees == 270 * 10));
 
     /* The transform stays identity below, so pass no matrix */
-    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(plf, NULL);
+    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(Cache.Hashed.Face, plf, NULL);
 
     // NOTE: GetTextExtentPoint32 simply ignores lfEscapement and XFORM.
     IntLockFreeType();
@@ -9564,7 +9603,7 @@ IntExtTextOutW(
     FT_Set_Transform(face, &Cache.Hashed.matTransform, NULL);
 
     Cache.Hashed.Aspect.RenderMode =
-        (BYTE)IntGetFontRenderModeForTransform(plf, &Cache.Hashed.matTransform);
+        (BYTE)IntGetFontRenderModeForTransform(face, plf, &Cache.Hashed.matTransform);
     Cache.Hashed.Aspect.RenderMode = IntApplyGaspRenderMode(face, Cache.Hashed.Aspect.RenderMode);
     if (BitsPerFormat(psoDest->iBitmapFormat) <= 8)
         Cache.Hashed.Aspect.RenderMode = FT_RENDER_MODE_MONO;

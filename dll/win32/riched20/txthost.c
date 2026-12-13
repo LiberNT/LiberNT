@@ -1683,20 +1683,20 @@ static BOOL register_classes( HINSTANCE instance )
     {
         wcW.lpszClassName = RICHEDIT_CLASS20W;
         if (!RegisterClassW( &wcW )) return FALSE;
-#ifdef __REACTOS__
-        wcW.lpszClassName = L"RICHEDIT50W";
-#else
+#ifndef __REACTOS__
         wcW.lpszClassName = MSFTEDIT_CLASS;
-#endif
         if (!RegisterClassW( &wcW )) return FALSE;
+#endif
     }
     else
     {
         /* WNDCLASSA/W have the same layout */
         wcW.lpszClassName = (LPCWSTR)"RichEdit20W";
         if (!RegisterClassA( (WNDCLASSA *)&wcW )) return FALSE;
+#ifndef __REACTOS__
         wcW.lpszClassName = (LPCWSTR)"RichEdit50W";
         if (!RegisterClassA( (WNDCLASSA *)&wcW )) return FALSE;
+#endif
     }
 
     wcA.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_GLOBALCLASS;
@@ -1710,8 +1710,10 @@ static BOOL register_classes( HINSTANCE instance )
     wcA.lpszMenuName = NULL;
     wcA.lpszClassName = RICHEDIT_CLASS20A;
     if (!RegisterClassA( &wcA )) return FALSE;
+#ifndef __REACTOS__
     wcA.lpszClassName = "RichEdit50A";
     if (!RegisterClassA( &wcA )) return FALSE;
+#endif
 
     return TRUE;
 }
@@ -1730,9 +1732,13 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
     case DLL_PROCESS_DETACH:
         if (reserved) break;
         UnregisterClassW( RICHEDIT_CLASS20W, 0 );
+#ifndef __REACTOS__
         UnregisterClassW( MSFTEDIT_CLASS, 0 );
+#endif
         UnregisterClassA( RICHEDIT_CLASS20A, 0 );
+#ifndef __REACTOS__
         UnregisterClassA( "RichEdit50A", 0 );
+#endif
         if (listbox_registered) UnregisterClassW( L"REListBox20W", 0 );
         if (combobox_registered) UnregisterClassW( L"REComboBox20W", 0 );
         LookupCleanup();

@@ -402,10 +402,53 @@ typedef struct _DXGKP_ADAPTER_START_THREAD
     PCM_RESOURCE_LIST AllocatedResources;
     PCM_RESOURCE_LIST TranslatedResources;
     NTSTATUS Status;
+    BOOLEAN Queued;
     KEVENT Done;
 } DXGKP_ADAPTER_START_THREAD, *PDXGKP_ADAPTER_START_THREAD;
 
 static KSTART_ROUTINE DxgkpAdapterStartThread;
+
+static
+NTSTATUS
+DxgkpAdapterStartRequestStatus(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status) &&
+        InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 &&
+        !(Status == STATUS_GRAPHICS_NOT_POST_DEVICE_DRIVER &&
+          Adapter->MiniportContext->IsBasicDisplayFallback))
+    {
+        return STATUS_SUCCESS;
+    }
+    return Status;
+}
+
+static
+VOID
+DxgkpFinishQueuedAdapterStart(
+    _In_ PDXGKP_ADAPTER_START_THREAD Start)
+{
+    PDXGKRNL_ADAPTER Adapter = Start->Adapter;
+    PDEVICE_OBJECT FunctionalDeviceObject = Adapter->FunctionalDeviceObject;
+
+    PAGED_CODE();
+    ASSERT(Start->Queued);
+    ASSERT(FunctionalDeviceObject != NULL);
+    ASSERT(KeReadStateEvent(&Adapter->PnpStartIdleEvent) == 0);
+
+    if (!NT_SUCCESS(DxgkpAdapterStartRequestStatus(Adapter, Start->Status)))
+        InterlockedExchange(&Adapter->PnpStartFailed, 1);
+    if (NT_SUCCESS(Start->Status))
+        IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
+    else
+        IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+
+    DxgkpFreeDeferredResources(Start->AllocatedResources, Start->TranslatedResources);
+    ExFreePoolWithTag(Start, TAG_DXGK_RESOURCES);
+    KeSetEvent(&Adapter->PnpStartIdleEvent, IO_NO_INCREMENT, FALSE);
+    ObDereferenceObject(FunctionalDeviceObject);
+}
 
 static
 VOID
@@ -423,8 +466,137 @@ DxgkpAdapterStartThread(
     Start->Status = DxgkAdapterStart(Start->Adapter,
                                      Start->AllocatedResources,
                                      Start->TranslatedResources);
-    KeSetEvent(&Start->Done, IO_NO_INCREMENT, FALSE);
+    if (Start->Queued)
+        DxgkpFinishQueuedAdapterStart(Start);
+    else
+        KeSetEvent(&Start->Done, IO_NO_INCREMENT, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* The start request completes once the adapter start runs on its own thread; a failure is reported through the device state. */
+static
+NTSTATUS
+DxgkpQueueAdapterStart(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PCM_RESOURCE_LIST AllocatedResources,
+    _In_opt_ PCM_RESOURCE_LIST TranslatedResources)
+{
+    PDXGKP_ADAPTER_START_THREAD Start;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->FunctionalDeviceObject != NULL);
+    ASSERT(KeReadStateEvent(&Adapter->PnpStartIdleEvent) != 0);
+
+    Start = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Start), TAG_DXGK_RESOURCES);
+    if (Start == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Start, sizeof(*Start));
+    Start->Adapter = Adapter;
+    Start->Queued = TRUE;
+    Start->Status = STATUS_UNSUCCESSFUL;
+    Start->AllocatedResources = DxgkpCloneResourceList(AllocatedResources);
+    Start->TranslatedResources = DxgkpCloneResourceList(TranslatedResources);
+    if ((AllocatedResources != NULL && Start->AllocatedResources == NULL) ||
+        (TranslatedResources != NULL && Start->TranslatedResources == NULL))
+    {
+        DxgkpFreeDeferredResources(Start->AllocatedResources, Start->TranslatedResources);
+        ExFreePoolWithTag(Start, TAG_DXGK_RESOURCES);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    InterlockedExchange(&Adapter->PnpStartFailed, 0);
+    KeClearEvent(&Adapter->PnpStartIdleEvent);
+    ObReferenceObject(Adapter->FunctionalDeviceObject);
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = PsCreateSystemThread(&Thread,
+                                  THREAD_ALL_ACCESS,
+                                  &Attributes,
+                                  NULL,
+                                  NULL,
+                                  DxgkpAdapterStartThread,
+                                  Start);
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("DxgkpQueueAdapterStart: adapter %p start thread not created 0x%08lX\n", Adapter, Status);
+        ObDereferenceObject(Adapter->FunctionalDeviceObject);
+        KeSetEvent(&Adapter->PnpStartIdleEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpFreeDeferredResources(Start->AllocatedResources, Start->TranslatedResources);
+        ExFreePoolWithTag(Start, TAG_DXGK_RESOURCES);
+        return Status;
+    }
+    ZwClose(Thread);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+DxgkpWaitForQueuedStart(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    (VOID)KeWaitForSingleObject(&Adapter->PnpStartIdleEvent, Executive, KernelMode, FALSE, NULL);
+}
+
+static
+BOOLEAN
+DxgkpPnpMinorWaitsForQueuedStart(
+    _In_ UCHAR MinorFunction)
+{
+    switch (MinorFunction)
+    {
+        case IRP_MN_QUERY_REMOVE_DEVICE:
+        case IRP_MN_REMOVE_DEVICE:
+        case IRP_MN_CANCEL_REMOVE_DEVICE:
+        case IRP_MN_STOP_DEVICE:
+        case IRP_MN_QUERY_STOP_DEVICE:
+        case IRP_MN_CANCEL_STOP_DEVICE:
+        case IRP_MN_QUERY_DEVICE_RELATIONS:
+        case IRP_MN_SURPRISE_REMOVAL:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static
+VOID
+DxgkpWaitForQueuedStarts(VOID)
+{
+    PDEVICE_OBJECT DeviceObject;
+    PDXGKRNL_ADAPTER Adapter;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    PAGED_CODE();
+
+    for (;;)
+    {
+        Adapter = NULL;
+        DeviceObject = NULL;
+        KeAcquireSpinLock(&DxgkAdapterGlobalListLock, &OldIrql);
+        for (Entry = DxgkAdapterGlobalListHead.Flink; Entry != &DxgkAdapterGlobalListHead; Entry = Entry->Flink)
+        {
+            PDXGKRNL_ADAPTER Candidate = CONTAINING_RECORD(Entry, DXGKRNL_ADAPTER, GlobalAdapterListEntry);
+
+            if (Candidate->FunctionalDeviceObject != NULL && KeReadStateEvent(&Candidate->PnpStartIdleEvent) == 0)
+            {
+                Adapter = Candidate;
+                DeviceObject = Candidate->FunctionalDeviceObject;
+                ObReferenceObject(DeviceObject);
+                break;
+            }
+        }
+        KeReleaseSpinLock(&DxgkAdapterGlobalListLock, OldIrql);
+
+        if (Adapter == NULL)
+            return;
+        DxgkpWaitForQueuedStart(Adapter);
+        ObDereferenceObject(DeviceObject);
+    }
 }
 
 /* The miniport starts on a system thread of its own, whose stack is free, not on the stack of the PnP or session request that asked for it. */
@@ -447,6 +619,7 @@ DxgkpStartAdapterOnOwnThread(
     Start.AllocatedResources = AllocatedResources;
     Start.TranslatedResources = TranslatedResources;
     Start.Status = STATUS_UNSUCCESSFUL;
+    Start.Queued = FALSE;
     KeInitializeEvent(&Start.Done, NotificationEvent, FALSE);
     InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
 
@@ -546,6 +719,7 @@ DxgkStartDeferredAdapters(VOID)
 
     PAGED_CODE();
 
+    DxgkpWaitForQueuedStarts();
     for (;;)
     {
         Adapter = NULL;
@@ -832,11 +1006,9 @@ DxgkpRetainAndStopBasicDisplayFallback(
     if (OwnerInUse)
     {
         DXGKRNL_WARN("POSTDISPLAY_HANDOFF: BasicDisplay adapter %p has client "
-                     "devices; claimant %p cannot take ownership\n",
+                     "devices; claimant %p takes ownership, clients are removed\n",
                      Owner,
                      Claimant);
-        ExReleaseRundownProtection(&Owner->RemoveRundownRef);
-        return STATUS_DEVICE_BUSY;
     }
 
     if (DxgkDisplayMapsDesktop(Owner))
@@ -1005,6 +1177,53 @@ DxgkpShouldRegisterDisplayBridge(
                      Owner);
     }
     return RegisterDisplayBridge;
+}
+
+static VOID
+DxgkpCompletePostDisplayHandoff(
+    _In_ PDXGKRNL_ADAPTER Claimant,
+    _In_ NTSTATUS StartStatus,
+    _In_ BOOLEAN Restartable);
+
+static VOID
+DxgkpCompleteDeferredTakeOver(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    DXGK_DISPLAY_INFORMATION DisplayInformation;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter->MiniportContext != NULL);
+    ASSERT(!Adapter->IsBasicDisplayFallback);
+
+    if (Adapter->State != DxgkAdapterStateStarted ||
+        DxgkIsDisplayAdapter(Adapter) ||
+        !DxgkPnpHasConnectedMonitor(Adapter) ||
+        InterlockedExchange(&Adapter->PostDisplayTakeOverDeferred, 0) == 0)
+    {
+        return;
+    }
+
+    RtlZeroMemory(&DisplayInformation, sizeof(DisplayInformation));
+    Status = DxgkpAcquirePostDisplayOwnership((HANDLE)Adapter, &DisplayInformation, NULL);
+    if (NT_SUCCESS(Status) && !DxgkpIsPostDisplayOwner(Adapter))
+        Status = STATUS_DEVICE_BUSY;
+    if (NT_SUCCESS(Status))
+    {
+        DxgkDisplayUnregisterSourceDisplays(Adapter);
+        Status = DxgkDisplayRegister(Adapter);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpClearPostDisplayOwner(Adapter);
+            DxgkDisplayRegisterSourceDisplays(Adapter);
+        }
+    }
+    DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p took the desktop once its monitor connected -> 0x%08lX\n",
+                 Adapter,
+                 Status);
+    DxgkpCompletePostDisplayHandoff(Adapter, Status, TRUE);
+    if (NT_SUCCESS(Status))
+        (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
 }
 
 /* A Basic Display fallback that starts after another adapter took the boot
@@ -1477,10 +1696,6 @@ DxgkpRecordTdrRecovery(
     InterlockedIncrement(&Adapter->TdrDetectedCount);
 }
 
-static VOID
-DxgkpRequestAdapterTimeoutRecovery(
-    _In_ PDXGKRNL_ADAPTER Adapter);
-
 static PDXGKRNL_DEVICE
 DxgkpReferenceTimedOutDevice(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1557,8 +1772,8 @@ DxgkpTdrWorker(
 
     if (ForcedReset)
     {
-        DXGKRNL_ERR("DxgkpTdrWorker: a timed operation the miniport left to the "
-                    "OS expired on adapter %p; resetting the adapter\n", Adapter);
+        DXGKRNL_ERR("DxgkpTdrWorker: an adapter reset was requested on "
+                    "adapter %p; resetting the adapter\n", Adapter);
     }
     DXGKRNL_ERR("DxgkpTdrWorker: GPU timeout — fence %lu stuck on adapter %p "
                 "irq=%ld queue=%ld dpc=%ld last-dma=%ld\n",
@@ -1908,7 +2123,7 @@ DxgkTdrDebugControl(
  * or bugcheck -- exactly as for a hung submission.  A pass already queued
  * picks the request up; one that finished first re-queues it.
  */
-static VOID
+VOID
 DxgkpRequestAdapterTimeoutRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -11902,7 +12117,7 @@ DxgkpFeatureQueryInterface(
  *
  * A miniport wraps its hardware polls during start, reset and power
  * transitions in a timed operation so the OS can bound them.  The deadline
- * runs from TimedOperationStart on the interrupt-time clock and is capped at
+ * runs from TimedOperationStart on the tick count and is capped at
  * DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS.  Windows escalates an OsHandled
  * expiry into a TDR; ReactOS reports it once, marks the operation and
  * returns STATUS_TIMEOUT so the miniport's own fallback runs.
@@ -12071,6 +12286,7 @@ DxgkpTimedOperationStartTagged(
     _In_ BOOLEAN OsHandled,
     _In_ ULONG_PTR OwnerTag)
 {
+    ULONG TimeIncrement = KeQueryTimeIncrement();
     LONGLONG Limit;
 
     if (Op == NULL || Timeout == NULL)
@@ -12086,8 +12302,9 @@ DxgkpTimedOperationStartTagged(
     Op->Size = sizeof(*Op);
     Op->OwnerTag = OwnerTag;
     Op->OsHandled = OsHandled;
-    Op->Timeout.QuadPart = Limit;
-    Op->StartTick.QuadPart = (LONGLONG)KeQueryInterruptTime();
+    /* nvlddmkm reads Timeout and StartTick as clock ticks */
+    Op->Timeout.QuadPart = (Limit + TimeIncrement - 1) / TimeIncrement;
+    KeQueryTickCount(&Op->StartTick);
     return STATUS_SUCCESS;
 }
 
@@ -12096,12 +12313,14 @@ static LONGLONG
 DxgkpTimedOperationRemaining(
     _In_ const DXGK_TIMED_OPERATION *Op)
 {
+    LARGE_INTEGER Now;
     LONGLONG Elapsed;
 
-    Elapsed = (LONGLONG)KeQueryInterruptTime() - Op->StartTick.QuadPart;
+    KeQueryTickCount(&Now);
+    Elapsed = Now.QuadPart - Op->StartTick.QuadPart;
     if (Elapsed < 0)
         Elapsed = 0;
-    return Elapsed < Op->Timeout.QuadPart ? Op->Timeout.QuadPart - Elapsed : 0;
+    return Elapsed < Op->Timeout.QuadPart ? (Op->Timeout.QuadPart - Elapsed) * KeQueryTimeIncrement() : 0;
 }
 
 static NTSTATUS
@@ -12116,7 +12335,7 @@ DxgkpTimedOperationExpire(
         DXGKRNL_ERR("DxgkServicesTimedOperation: thread %p exceeded its "
                     "%I64u ms deadline (OsHandled=%u)\n",
                     PsGetCurrentThread(),
-                    Op->Timeout.QuadPart / 10000,
+                    Op->Timeout.QuadPart * KeQueryTimeIncrement() / 10000,
                     Op->OsHandled);
 
         /* The miniport has no way to handle this one and left it to the OS:
@@ -13143,6 +13362,20 @@ DxgkpAcquirePostDisplayOwnership(
                                                          DxgkPostDisplayRoleNone);
         if (OwnerDeviceObject != NULL)
             ObDereferenceObject(OwnerDeviceObject);
+    }
+    if (Claim == DxgkPostDisplayClaimTakeOver)
+    {
+        InterlockedExchange(&Claimant->PostDisplayTakeOverDeferred, 1);
+        if (DxgkPostDisplayCoreTakeOverReady(Claim, DxgkPnpHasConnectedMonitor(Claimant)))
+        {
+            InterlockedExchange(&Claimant->PostDisplayTakeOverDeferred, 0);
+        }
+        else
+        {
+            DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p has no monitor yet; the boot display keeps the desktop\n",
+                         Claimant);
+            Claim = DxgkPostDisplayClaimEmpty;
+        }
     }
     if (Claim == DxgkPostDisplayClaimEmpty)
     {
@@ -14543,8 +14776,7 @@ DxgkpCallVsyncControl(
             DXGK_CB_FULL(Adapter, DxgkDdiControlInterrupt2);
     }
 
-    Ddi = DxgkAdapterStartVsyncControlDdi(Adapter->IndependentVidPnVSyncControl,
-                                          ControlInterrupt3 != NULL,
+    Ddi = DxgkAdapterStartVsyncControlDdi(ControlInterrupt3 != NULL,
                                           ControlInterrupt2 != NULL,
                                           ControlInterrupt != NULL);
     if (Ddi == DxgkVsyncControlNone)
@@ -14556,16 +14788,18 @@ DxgkpCallVsyncControl(
     {
         if (Ddi == DxgkVsyncControlInterrupt3)
         {
+            ASSERT(ControlInterrupt3 != NULL);
             RtlZeroMemory(&Args3, sizeof(Args3));
             Args3.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
             Args3.CrtcVsyncState = VsyncState;
-            Args3.VidPnSourceId = 0;
+            Args3.VidPnSourceId = DxgkAdapterStartVsyncControlSourceId();
             Status = ControlInterrupt3(
                          Adapter->MiniportDeviceContext,
                          &Args3);
         }
         else if (Ddi == DxgkVsyncControlInterrupt2)
         {
+            ASSERT(ControlInterrupt2 != NULL);
             RtlZeroMemory(&Args2, sizeof(Args2));
             Args2.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
             Args2.CrtcVsyncState = VsyncState;
@@ -14575,6 +14809,7 @@ DxgkpCallVsyncControl(
         }
         else
         {
+            ASSERT(ControlInterrupt != NULL);
             Status = ControlInterrupt(
                          Adapter->MiniportDeviceContext,
                          DXGK_INTERRUPT_CRTC_VSYNC,
@@ -15658,9 +15893,9 @@ DxgkAdapterStart(
     }
 
     /*
-     * Ask the miniport to deliver vsync notifications. A driver reporting
-     * IndependentVidPnVSyncControl gets the per-source ControlInterrupt3
-     * contract; other full miniports use ControlInterrupt2, while DOD can use
+     * Ask the miniport to deliver vsync notifications. A WDDM 2.7 miniport
+     * that supplies ControlInterrupt3 is asked for every source at once;
+     * other full miniports use ControlInterrupt2, while DOD can use
      * ControlInterrupt.
      */
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
@@ -15802,6 +16037,8 @@ DxgkAdapterStart(
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
     if (InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) != 0)
         (VOID)DxgkVidPnQueueConnectionChangeDrain(Adapter);
+    if (InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+        IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
     return Status;
 
 StartRollback:
@@ -16416,6 +16653,7 @@ DxgkpAdapterStopInternal(
     BOOLEAN SchedulerAlreadyPrepared;
     BOOLEAN StopDeviceEstablishedBoundary = FALSE;
     BOOLEAN StopChangedState = FALSE;
+    BOOLEAN ClientsHeld = FALSE;
     ULONG StopGeneration = 0;
 
     PAGED_CODE();
@@ -16579,10 +16817,18 @@ DxgkpAdapterStopInternal(
     KeRemoveQueueDpc(&Adapter->DpcObject);
     KeRemoveQueueDpc(&Adapter->NotifyDpcObject);
     KeFlushQueuedDpcs();
-    if (InterlockedCompareExchange(&Adapter->TdrOwnershipUncertain, 0, 0) != 0 ||
-        DxgkPresentHasScanoutPins(Adapter))
+    if (ReleasePostDisplayOwnership)
     {
-        if (ReleasePostDisplayOwnership && DxgkPresentHasScanoutPins(Adapter))
+        (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+        ClientsHeld = !IsListEmpty(&Adapter->DeviceListHead);
+        KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+    }
+    if (DxgkPostDisplayCoreStopsMiniportFirst(InterlockedCompareExchange(&Adapter->TdrOwnershipUncertain, 0, 0) != 0,
+                                              DxgkPresentHasScanoutPins(Adapter),
+                                              ReleasePostDisplayOwnership,
+                                              ClientsHeld))
+    {
+        if (ReleasePostDisplayOwnership && (DxgkPresentHasScanoutPins(Adapter) || ClientsHeld))
             DxgkpStopMiniportPostDisplayOwner(Adapter, ReleasedPostDisplayInformation, ReleasedByDriver);
         Status = DxgkpStopMiniportForTeardown(Adapter);
         if (!NT_SUCCESS(Status))
@@ -17146,6 +17392,9 @@ DxgkpMiniportPnpDispatch(
     DXGKRNL_TRACE("DxgkpMiniportPnpDispatch: Adapter %p Minor=%u\n",
                   Adapter, Stack->MinorFunction);
 
+    if (DxgkpPnpMinorWaitsForQueuedStart(Stack->MinorFunction))
+        DxgkpWaitForQueuedStart(Adapter);
+
     switch (Stack->MinorFunction)
     {
         case IRP_MN_START_DEVICE:
@@ -17190,19 +17439,12 @@ DxgkpMiniportPnpDispatch(
                                             Stack->Parameters.StartDevice.AllocatedResources,
                                             Stack->Parameters.StartDevice.AllocatedResourcesTranslated))
                 {
-                    Status = DxgkpStartAdapterOnOwnThread(
+                    Status = DxgkpQueueAdapterStart(
                                  Adapter,
                                  Stack->Parameters.StartDevice.AllocatedResources,
                                  Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
                 }
                 AdapterStartUs = DxgkpTraceElapsedUs(LowerStart100ns);
-                if (!NT_SUCCESS(Status) &&
-                    InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 &&
-                    !(Status == STATUS_GRAPHICS_NOT_POST_DEVICE_DRIVER &&
-                      Adapter->MiniportContext->IsBasicDisplayFallback))
-                {
-                    Status = STATUS_SUCCESS;
-                }
             }
 
             Irp->IoStatus.Status = Status;
@@ -17342,6 +17584,8 @@ DxgkpMiniportPnpDispatch(
                     Irp->IoStatus.Information |=
                         PNP_DEVICE_DONT_DISPLAY_IN_UI;
                 }
+                if (InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
+                    Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 DXGKRNL_TRACE("BASICDISPLAY_UI: query adapter %p "
                               "suppressed=%u flags=0x%Ix\n",
                               Adapter,
@@ -17351,7 +17595,13 @@ DxgkpMiniportPnpDispatch(
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
                 return STATUS_SUCCESS;
             }
-            if (InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0)
+            if (Adapter->MiniportContext != NULL &&
+                InterlockedCompareExchange(&Adapter->PostDisplayTakeOverDeferred, 0, 0) != 0)
+            {
+                DxgkpCompleteDeferredTakeOver(Adapter);
+            }
+            if (InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 ||
+                InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
             {
                 Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -18377,6 +18627,8 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->VsyncControlMutex, 0);
     KeInitializeSpinLock(&Adapter->TdrTimerLock);
     KeInitializeEvent(&Adapter->AdapterStartCompletedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter->PnpStartIdleEvent, NotificationEvent, TRUE);
+    Adapter->PnpStartFailed = 0;
     Adapter->AdapterStartGeneration = 0;
     Adapter->AdapterStartCompletedGeneration = 0;
     Adapter->AdapterStartStatus = STATUS_SUCCESS;

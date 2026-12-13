@@ -4964,6 +4964,113 @@ static void test_mta_creation_thread_change_apartment(void)
     CoUninitialize();
 }
 
+struct many_sta_data
+{
+    HANDLE marshaled;
+    HANDLE stop;
+};
+
+static DWORD CALLBACK many_sta_marshal_proc(void *param)
+{
+    struct many_sta_data *data = param;
+    IStream *stream;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    hr = CoMarshalInterface(stream, &IID_IClassFactory, (IUnknown *)&Test_ClassFactory, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, CoMarshalInterface);
+    SetEvent(data->marshaled);
+
+    WaitForSingleObject(data->stop, INFINITE);
+    IStream_Seek(stream, ullZero, STREAM_SEEK_SET, NULL);
+    hr = CoReleaseMarshalData(stream);
+    ok_ole_success(hr, CoReleaseMarshalData);
+    IStream_Release(stream);
+    CoUninitialize();
+    return 0;
+}
+
+static DWORD CALLBACK many_sta_mta_host_proc(void *param)
+{
+    struct implicit_mta_marshal_data *data = param;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoMarshalInterface(data->stream, &IID_IClassFactory, (IUnknown *)&Test_ClassFactory, MSHCTX_INPROC, NULL,
+            MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, CoMarshalInterface);
+    SetEvent(data->start);
+
+    WaitForSingleObject(data->stop, INFINITE);
+    CoUninitialize();
+    return 0;
+}
+
+static void test_many_sta_apartments(void)
+{
+    struct implicit_mta_marshal_data mta_data;
+    struct many_sta_data sta_data[100];
+    HANDLE threads[ARRAY_SIZE(sta_data)];
+    HANDLE stop, mta_thread;
+    IClassFactory *cf;
+    IUnknown *object;
+    HRESULT hr;
+    DWORD i;
+
+    cLocks = 0;
+    external_connections = 0;
+
+    stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    for (i = 0; i < ARRAY_SIZE(sta_data); i++)
+    {
+        sta_data[i].marshaled = CreateEventA(NULL, FALSE, FALSE, NULL);
+        sta_data[i].stop = stop;
+        threads[i] = CreateThread(NULL, 0, many_sta_marshal_proc, &sta_data[i], 0, NULL);
+        ok(threads[i] != NULL, "CreateThread failed, error %lu\n", GetLastError());
+        WaitForSingleObject(sta_data[i].marshaled, INFINITE);
+        CloseHandle(sta_data[i].marshaled);
+    }
+
+    SetEvent(stop);
+    for (i = 0; i < ARRAY_SIZE(sta_data); i++)
+    {
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    }
+    CloseHandle(stop);
+    ok_no_locks();
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &mta_data.stream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    mta_data.start = CreateEventA(NULL, FALSE, FALSE, NULL);
+    mta_data.stop = CreateEventA(NULL, FALSE, FALSE, NULL);
+    mta_thread = CreateThread(NULL, 0, many_sta_mta_host_proc, &mta_data, 0, NULL);
+    WaitForSingleObject(mta_data.start, INFINITE);
+
+    IStream_Seek(mta_data.stream, ullZero, STREAM_SEEK_SET, NULL);
+    hr = CoUnmarshalInterface(mta_data.stream, &IID_IClassFactory, (void **)&cf);
+    ok_ole_success(hr, CoUnmarshalInterface);
+    if (SUCCEEDED(hr))
+    {
+        hr = IClassFactory_CreateInstance(cf, NULL, &IID_IUnknown, (void **)&object);
+        ok(hr == S_OK, "CreateInstance through the MTA failed, hr %#lx\n", hr);
+        if (SUCCEEDED(hr))
+            IUnknown_Release(object);
+        IClassFactory_Release(cf);
+    }
+    IStream_Release(mta_data.stream);
+
+    SetEvent(mta_data.stop);
+    WaitForSingleObject(mta_thread, INFINITE);
+    CloseHandle(mta_thread);
+    CloseHandle(mta_data.start);
+    CloseHandle(mta_data.stop);
+    ok_no_locks();
+}
+
 START_TEST(marshal)
 {
     HMODULE hOle32 = GetModuleHandleA("ole32");
@@ -5053,6 +5160,7 @@ START_TEST(marshal)
     test_globalinterfacetable();
     test_manualresetevent();
     test_crash_couninitialize();
+    test_many_sta_apartments();
 
     /* must be last test as channel hooks can't be unregistered */
     test_channel_hook();

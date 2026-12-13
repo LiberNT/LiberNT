@@ -5321,9 +5321,10 @@ AddOpenedDeviceInterface(
 {
     struct DeviceInfo *deviceInfo;
     struct DeviceInterface *deviceInterface;
-    DWORD Linked = 0, LinkedSize = sizeof(Linked);
+    PWSTR Present = SETUP_GetPresentInterfaces(ClassId);
+    BOOL Linked = SETUP_IsInterfacePresent(Present, SymbolicLink);
 
-    RegGetValueW(hSymKey, L"Control", L"Linked", RRF_RT_REG_DWORD, NULL, &Linked, &LinkedSize);
+    HeapFree(GetProcessHeap(), 0, Present);
     if (!CreateDeviceInfo(list, InstancePath, ClassId, &deviceInfo))
         return FALSE;
 
@@ -5695,9 +5696,15 @@ BOOL WINAPI SetupDiSetClassInstallParamsA(
         PSP_CLASSINSTALL_HEADER ClassInstallParams,
         DWORD ClassInstallParamsSize)
 {
-    FIXME("%p %p %x %u\n",DeviceInfoSet, DeviceInfoData,
+#ifdef __REACTOS__
+    /* The class install parameters supported by the wide entry point contain no strings. */
+    return SetupDiSetClassInstallParamsW(DeviceInfoSet, DeviceInfoData, ClassInstallParams,
+                                         ClassInstallParamsSize);
+#else
+    FIXME("%p %p %x %u\n", DeviceInfoSet, DeviceInfoData,
           ClassInstallParams->InstallFunction, ClassInstallParamsSize);
     return FALSE;
+#endif
 }
 
 static BOOL WINAPI

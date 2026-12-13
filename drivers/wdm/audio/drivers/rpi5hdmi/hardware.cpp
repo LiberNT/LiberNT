@@ -1,11 +1,12 @@
 /*
  * PROJECT:         ReactOS Raspberry Pi 5 HDMI Audio Driver
  * LICENSE:         GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:         BCM2712 HDMI MAI and DMA40 hardware support
+ * PURPOSE:         BCM2711 and BCM2712 HDMI MAI and DMA40 hardware support
  * COPYRIGHT:       Copyright 2026 Ahmed Arif <arif193@gmail.com>
  */
 
 #include "private.h"
+#include "platform.h"
 
 #define HDMI_AUDIO_CHANNEL_MAP 0x0a4
 #define HDMI_AUDIO_CONFIG 0x0a8
@@ -22,9 +23,6 @@
 #define HDMI_SCHEDULER_CONTROL_HDMI_ACTIVE (1u << 1)
 #define HDMI_SCHEDULER_CONTROL_MODE_HDMI (1u << 0)
 #define HDMI_HOTPLUG_CONNECTED (1u << 0)
-#define HDMI_MISC_CONTROL_PIXEL_REP_MASK 0x0fu
-#define HDMI_DEEP_COLOR_CONFIG_1_COLOR_DEPTH_MASK 0x0fu
-#define HDMI_COLOR_DEPTH_24BPP 4u
 
 #define HDMI_INFOFRAME_AUDIO_ENABLE (1u << 4)
 #define HDMI_INFOFRAME_RAM_ENABLE (1u << 16)
@@ -71,20 +69,11 @@
                                  (0x1cu << 7) | 0x1cu)
 #define RPI5_HDMI_MAI_SAMPLE_108MHZ_48KHZ (2250u << 8)
 #define RPI5_HDMI_ACR_N_48KHZ 6144u
-#define RPI5_HDMI_PIXEL_CLOCK_MIN 1000000u
-#define RPI5_HDMI_PIXEL_CLOCK_MAX 600000000u
 #define HDMI0_VIDEO_CONTROL 0x044
 #define HDMI_VIDEO_CONTROL_ENABLE (1u << 31)
 
 #define HDMI_TX_PHY_PLL_VCOCLK_DIV 0x02c
-#define HDMI_TX_PHY_PLL_VCOCLK_DIV_ENABLE (1u << 10)
-#define HDMI_TX_PHY_PLL_VCOCLK_DIV_MASK 0x3ffu
 #define HDMI_RM_OFFSET 0x018
-#define HDMI_RM_OFFSET_ONLY (1u << 31)
-#define HDMI_RM_OFFSET_MASK 0x7fffffffu
-#define RPI5_HDMI_OSCILLATOR_FREQUENCY 54000000u
-#define RPI5_HDMI_RM_FRACTION_BITS 21u
-#define RPI5_HDMI_VCO_CLOCK_MULTIPLIER 10u
 
 #define DVP_MISC_CONFIG 0x008
 #define DVP_HDMI0_AUDIO_CLOCK_DISABLE (1u << 3)
@@ -128,56 +117,24 @@ ReadRegister(PVOID Base, ULONG Offset)
 
 static BOOLEAN
 Rpi5HdmiGetPixelClock(
+    BOOLEAN Bcm2711,
     PVOID CoreRegisters,
     PVOID PhyRegisters,
     PVOID RateManagerRegisters,
     PULONG PixelClock)
 {
     ULONG DeepColorConfig;
-    ULONG Divider;
     ULONG DividerRegister;
     ULONG MiscControl;
-    ULONG RateManagerOffset;
     ULONG RateManagerRegister;
-    ULONG Scale;
-    ULONGLONG PixelClock64;
 
-    DeepColorConfig = ReadRegister(CoreRegisters, HDMI_DEEP_COLOR_CONFIG_1);
-    MiscControl = ReadRegister(CoreRegisters, HDMI_MISC_CONTROL);
-    DividerRegister = ReadRegister(PhyRegisters, HDMI_TX_PHY_PLL_VCOCLK_DIV);
+    DeepColorConfig = ReadRegister(CoreRegisters, RpiHdmiCoreOffset(Bcm2711, HDMI_DEEP_COLOR_CONFIG_1));
+    MiscControl = ReadRegister(CoreRegisters, RpiHdmiCoreOffset(Bcm2711, HDMI_MISC_CONTROL));
+    DividerRegister = ReadRegister(PhyRegisters, Bcm2711 ? 0x028 : HDMI_TX_PHY_PLL_VCOCLK_DIV);
     RateManagerRegister = ReadRegister(RateManagerRegisters, HDMI_RM_OFFSET);
-    /* Supported RGB8 modes use zero (implicit) or four (explicit 24-bit). */
-    DeepColorConfig &= HDMI_DEEP_COLOR_CONFIG_1_COLOR_DEPTH_MASK;
-    if ((DeepColorConfig && DeepColorConfig != HDMI_COLOR_DEPTH_24BPP) ||
-        (MiscControl & HDMI_MISC_CONTROL_PIXEL_REP_MASK))
-    {
-        return FALSE;
-    }
-
-    Divider = DividerRegister & HDMI_TX_PHY_PLL_VCOCLK_DIV_MASK;
-    if (!(DividerRegister & HDMI_TX_PHY_PLL_VCOCLK_DIV_ENABLE) || !Divider)
-        return FALSE;
-
-    RateManagerOffset = RateManagerRegister & HDMI_RM_OFFSET_MASK;
-    if (!(RateManagerRegister & HDMI_RM_OFFSET_ONLY) || !RateManagerOffset)
-        return FALSE;
-
-    Scale = Divider * RPI5_HDMI_VCO_CLOCK_MULTIPLIER;
-    /* Undo the VC6 rate-manager fixed-point encoding and PHY VCO divider. */
-    PixelClock64 = static_cast<ULONGLONG>(RateManagerOffset) *
-                   RPI5_HDMI_OSCILLATOR_FREQUENCY;
-    PixelClock64 = (PixelClock64 +
-                    (1u << (RPI5_HDMI_RM_FRACTION_BITS - 1))) >>
-                   RPI5_HDMI_RM_FRACTION_BITS;
-    PixelClock64 = (PixelClock64 + Scale / 2) / Scale;
-    if (PixelClock64 < RPI5_HDMI_PIXEL_CLOCK_MIN ||
-        PixelClock64 > RPI5_HDMI_PIXEL_CLOCK_MAX)
-    {
-        return FALSE;
-    }
-
-    *PixelClock = static_cast<ULONG>(PixelClock64);
-    return TRUE;
+    *PixelClock = static_cast<ULONG>(RpiHdmiPixelClock(
+        Bcm2711, DeepColorConfig, MiscControl, DividerRegister, RateManagerRegister));
+    return *PixelClock != 0;
 }
 
 static VOID
@@ -203,6 +160,7 @@ Rpi5HdmiIec958Parity(ULONG Subframe)
 
 CRpi5HdmiAdapter::CRpi5HdmiAdapter()
     : m_DeviceObject(NULL),
+      m_Bcm2711(FALSE),
       m_CoreRegisters(NULL),
       m_CoreRegistersLength(0),
       m_PacketRegisters(NULL),
@@ -307,7 +265,7 @@ CRpi5HdmiAdapter::Initialize(PDEVICE_OBJECT DeviceObject, PRESOURCELIST Resource
     if (!NT_SUCCESS(Status))
         return Status;
 
-    for (ULONG Index = 0; Index < RPI5HDMI_HOTPLUG_INTERRUPT_COUNT; ++Index)
+    for (ULONG Index = 0; !m_Bcm2711 && Index < RPI5HDMI_HOTPLUG_INTERRUPT_COUNT; ++Index)
     {
         Status = PcNewInterruptSync(
             &m_HotPlugInterruptSync[Index],
@@ -360,14 +318,18 @@ CRpi5HdmiAdapter::MapResources(PRESOURCELIST ResourceList)
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     PVOID *Mappings[RPI5HDMI_REGISTER_BLOCK_COUNT];
     PULONG Lengths[RPI5HDMI_REGISTER_BLOCK_COUNT];
-    const ULONG MinimumLengths[] = {0x300, 0x200, 0x100, 0x100,
-                                    0x10, 0x300, 0x80};
+    ULONG MinimumLengths[] = {0x300, 0x200, 0x100, 0x100,
+                              0x10, 0x300, 0x80};
 
     CollectRegisterBlocks(Mappings, Lengths);
+    Descriptor = ResourceList->FindTranslatedMemory(0);
+    m_Bcm2711 = Descriptor && Descriptor->u.Memory.Start.QuadPart == 0xfef00700ull;
+    if (m_Bcm2711)
+        MinimumLengths[5] = 0x80;
 
     if (ResourceList->NumberOfMemories() < RTL_NUMBER_OF(Mappings) ||
         ResourceList->NumberOfInterrupts() <
-            1 + RPI5HDMI_HOTPLUG_INTERRUPT_COUNT ||
+            (m_Bcm2711 ? 1 : 1 + RPI5HDMI_HOTPLUG_INTERRUPT_COUNT) ||
         ResourceList->NumberOfDmas() != 1)
     {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -649,7 +611,8 @@ CRpi5HdmiAdapter::FreeBuffer(PPORTWAVERTSTREAM PortStream, PMDL AudioBufferMdl)
 VOID
 CRpi5HdmiAdapter::BuildControlBlocks()
 {
-    ULONGLONG DestinationAddress = m_HdPhysicalAddress.QuadPart + HDMI_MAI_DATA;
+    ULONGLONG DestinationAddress = RpiHdmiPeripheralAddress(
+        m_Bcm2711, m_HdPhysicalAddress.QuadPart + HDMI_MAI_DATA);
     ULONG HalfCount = m_NotificationCount * 2;
     ULONG HalfShadowBytes = m_PeriodBytes;
 
@@ -757,7 +720,7 @@ CRpi5HdmiAdapter::ProgramHdmiAudio()
     ULONG PixelClock;
     UCHAR Checksum = 0;
 
-    if (!Rpi5HdmiGetPixelClock(m_CoreRegisters,
+    if (!Rpi5HdmiGetPixelClock(m_Bcm2711, m_CoreRegisters,
                                m_PhyRegisters,
                                m_RateManagerRegisters,
                                &PixelClock))
@@ -793,27 +756,27 @@ CRpi5HdmiAdapter::ProgramHdmiAudio()
     WriteRegister(m_HdRegisters,
                   HDMI_MAI_THRESHOLD,
                   RPI5_HDMI_MAI_THRESHOLD);
-    WriteRegister(m_CoreRegisters,
+    WriteCore(
                   HDMI_AUDIO_CONFIG,
                   HDMI_MAI_CONFIG_BIT_REVERSE |
                       HDMI_MAI_CONFIG_FORMAT_REVERSE |
                       HDMI_MAI_CONFIG_CHANNEL_MASK(0x3));
-    WriteRegister(m_CoreRegisters, HDMI_AUDIO_CHANNEL_MAP, 0x00000010);
-    WriteRegister(m_CoreRegisters,
+    WriteCore(HDMI_AUDIO_CHANNEL_MAP, 0x00000010);
+    WriteCore(
                   HDMI_AUDIO_PACKET_CONFIG,
                   HDMI_AUDIO_PACKET_ZERO_SAMPLE_FLAT |
                       HDMI_AUDIO_PACKET_ZERO_INACTIVE |
                       HDMI_AUDIO_PACKET_B_FRAME_ID(0x8) |
                       HDMI_AUDIO_PACKET_CEA_MASK(0x3));
-    WriteRegister(m_CoreRegisters,
+    WriteCore(
                   HDMI_CRP_CONFIG,
                   HDMI_CRP_EXTERNAL_CTS_ENABLE |
                       RPI5_HDMI_ACR_N_48KHZ);
-    WriteRegister(m_CoreRegisters, HDMI_CTS_0, Cts);
-    WriteRegister(m_CoreRegisters, HDMI_CTS_1, Cts);
+    WriteCore(HDMI_CTS_0, Cts);
+    WriteCore(HDMI_CTS_1, Cts);
 
-    InfoFrameConfig = ReadRegister(m_CoreRegisters, HDMI_INFOFRAME_CONFIG);
-    WriteRegister(m_CoreRegisters,
+    InfoFrameConfig = ReadCore(HDMI_INFOFRAME_CONFIG);
+    WriteCore(
                   HDMI_INFOFRAME_CONFIG,
                   (InfoFrameConfig | HDMI_INFOFRAME_RAM_ENABLE) &
                       ~HDMI_INFOFRAME_AUDIO_ENABLE);
@@ -821,7 +784,7 @@ CRpi5HdmiAdapter::ProgramHdmiAudio()
 
     for (Retry = 0; Retry < 1000; ++Retry)
     {
-        if (!(ReadRegister(m_CoreRegisters, HDMI_INFOFRAME_STATUS) & HDMI_INFOFRAME_AUDIO_ENABLE))
+        if (!(ReadCore(HDMI_INFOFRAME_STATUS) & HDMI_INFOFRAME_AUDIO_ENABLE))
             break;
         KeStallExecutionProcessor(100);
     }
@@ -863,18 +826,18 @@ CRpi5HdmiAdapter::ProgramHdmiAudio()
         WriteRegister(m_PacketRegisters, InfoFrameOffset, 0);
         InfoFrameOffset += sizeof(ULONG);
     }
-    WriteRegister(m_CoreRegisters,
+    WriteCore(
                   HDMI_INFOFRAME_CONFIG,
                   InfoFrameConfig | HDMI_INFOFRAME_RAM_ENABLE |
                       HDMI_INFOFRAME_AUDIO_ENABLE);
     for (Retry = 0; Retry < 1000; ++Retry)
     {
-        if (ReadRegister(m_CoreRegisters, HDMI_INFOFRAME_STATUS) & HDMI_INFOFRAME_AUDIO_ENABLE)
+        if (ReadCore(HDMI_INFOFRAME_STATUS) & HDMI_INFOFRAME_AUDIO_ENABLE)
             return STATUS_SUCCESS;
         KeStallExecutionProcessor(100);
     }
 
-    WriteRegister(m_CoreRegisters, HDMI_INFOFRAME_CONFIG, InfoFrameConfig | HDMI_INFOFRAME_RAM_ENABLE);
+    WriteCore(HDMI_INFOFRAME_CONFIG, InfoFrameConfig | HDMI_INFOFRAME_RAM_ENABLE);
     return STATUS_IO_TIMEOUT;
 }
 
@@ -892,8 +855,8 @@ CRpi5HdmiAdapter::DisableHdmiAudio()
                   HDMI_MAI_CONTROL_DATA_LATE_CLEAR |
                       HDMI_MAI_CONTROL_UNDERFLOW_CLEAR |
                       HDMI_MAI_CONTROL_OVERFLOW_CLEAR);
-    Value = ReadRegister(m_CoreRegisters, HDMI_INFOFRAME_CONFIG);
-    WriteRegister(m_CoreRegisters,
+    Value = ReadCore(HDMI_INFOFRAME_CONFIG);
+    WriteCore(
                   HDMI_INFOFRAME_CONFIG,
                   Value & ~HDMI_INFOFRAME_AUDIO_ENABLE);
     WriteRegister(m_HdRegisters,
@@ -1015,7 +978,7 @@ CRpi5HdmiAdapter::IsSinkConnected()
     if (!m_CoreRegisters)
         return FALSE;
 
-    return (ReadRegister(m_CoreRegisters, HDMI_HOTPLUG) &
+    return (ReadCore(HDMI_HOTPLUG) &
             HDMI_HOTPLUG_CONNECTED) != 0;
 }
 
@@ -1028,7 +991,7 @@ CRpi5HdmiAdapter::IsAudioPathReady()
     if (!IsSinkConnected() || !m_HdRegisters)
         return FALSE;
 
-    SchedulerControl = ReadRegister(m_CoreRegisters, HDMI_SCHEDULER_CONTROL);
+    SchedulerControl = ReadCore(HDMI_SCHEDULER_CONTROL);
     VideoControl = ReadRegister(m_HdRegisters, HDMI0_VIDEO_CONTROL);
 
     return (SchedulerControl &
@@ -1037,6 +1000,18 @@ CRpi5HdmiAdapter::IsAudioPathReady()
                (HDMI_SCHEDULER_CONTROL_HDMI_ACTIVE |
                 HDMI_SCHEDULER_CONTROL_MODE_HDMI) &&
            (VideoControl & HDMI_VIDEO_CONTROL_ENABLE) != 0;
+}
+
+ULONG
+CRpi5HdmiAdapter::ReadCore(ULONG Offset)
+{
+    return ReadRegister(m_CoreRegisters, RpiHdmiCoreOffset(m_Bcm2711, Offset));
+}
+
+VOID
+CRpi5HdmiAdapter::WriteCore(ULONG Offset, ULONG Value)
+{
+    WriteRegister(m_CoreRegisters, RpiHdmiCoreOffset(m_Bcm2711, Offset), Value);
 }
 
 VOID

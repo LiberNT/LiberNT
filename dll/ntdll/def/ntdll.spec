@@ -1575,6 +1575,7 @@
 @ stdcall ZwAlertThread(long)
 @ stdcall ZwAlertThreadByThreadId(long)
 @ stdcall ZwAllocateLocallyUniqueId(ptr)
+@ stdcall -version=0x600+ ZwAllocateReserveObject(ptr ptr long)
 @ stdcall ZwAllocateUserPhysicalPages(ptr ptr ptr)
 @ stdcall ZwAllocateUuids(ptr ptr ptr ptr)
 @ stdcall ZwAllocateVirtualMemory(long ptr ptr ptr long long)
@@ -1618,11 +1619,14 @@
 @ stdcall -version=0x600+ ZwCommitEnlistment(ptr ptr) NtCommitEnlistment
 @ stdcall -version=0x600+ ZwCommitTransaction(ptr long) NtCommitTransaction
 @ stdcall ZwCompactKeys(long ptr)
+@ stdcall -version=0x600+ ZwCompareObjects(ptr ptr)
 @ stdcall ZwCompareTokens(ptr ptr ptr)
 @ stdcall ZwCompleteConnectPort(ptr)
 @ stdcall ZwCompressKey(ptr)
 @ stdcall ZwConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall ZwContinue(ptr long)
+@ stdcall -version=0xA00+ ZwContinueEx(ptr ptr)
+@ stdcall -version=0xA00+ ZwConvertBetweenAuxiliaryCounterAndPerformanceCounter(long ptr ptr ptr)
 @ stdcall ZwCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long)
 @ stdcall ZwCreateDebugObject(ptr long ptr long)
 @ stdcall ZwCreateDirectoryObject(long long long)
@@ -1710,7 +1714,7 @@
 @ stdcall -stub -version=0x600+ ZwGetMUIRegistryInfo(long ptr ptr)
 @ stdcall -stub -version=0x600+ ZwGetNextProcess(ptr long long long ptr)
 @ stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr)
-@ stdcall -version=0x600+ ZwGetNlsSectionPtr(long long ptr ptr ptr) NtGetNlsSectionPtr
+@ stdcall -version=0x600+ ZwGetNlsSectionPtr(long long ptr ptr ptr)
 @ stdcall -version=0x600+ ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr) NtGetNotificationResourceManager
 @ stdcall ZwGetPlugPlayEvent(long long ptr long)
 @ stdcall ZwGetWriteWatch(long long ptr long ptr ptr ptr)
@@ -1756,6 +1760,7 @@
 @ stdcall ZwOpenKeyEx(ptr long ptr long)
 @ stdcall -version=0x600+ ZwOpenKeyTransacted(ptr long ptr ptr) NtOpenKeyTransacted
 @ stdcall ZwOpenKeyedEvent(ptr long ptr)
+@ stdcall -version=0x600+ ZwOpenKeyTransactedEx(ptr long ptr long ptr)
 @ stdcall ZwOpenMutant(ptr long ptr)
 @ stdcall ZwOpenObjectAuditAlarm(ptr ptr ptr ptr ptr ptr long long ptr long long ptr)
 @ stdcall -version=0x600+ ZwOpenPrivateNamespace(ptr long ptr ptr)
@@ -1843,6 +1848,8 @@
 @ stdcall -version=0x602+ ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
 @ stdcall -version=0x602+ ZwQueryWnfStateNameInformation(ptr long ptr ptr long)
 @ stdcall ZwQueueApcThread(long ptr long long long)
+@ stdcall -version=0x601+ ZwQueueApcThreadEx(long long ptr long long long)
+@ stdcall -version=0xA00+ ZwQueueApcThreadEx2(long long long ptr long long long)
 @ stdcall ZwRaiseException(ptr ptr long)
 @ stdcall ZwRaiseHardError(long long long ptr long ptr)
 @ stdcall ZwReadFile(long long ptr ptr ptr ptr long ptr ptr)
@@ -1917,6 +1924,7 @@
 @ stdcall -stub -version=0x600+ ZwSetInformationWorkerFactory(ptr long ptr long)
 @ stdcall ZwSetIntervalProfile(long long)
 @ stdcall ZwSetIoCompletion(ptr long ptr long long)
+@ stdcall -version=0x600+ ZwSetIoCompletionEx(ptr ptr long long long long)
 @ stdcall ZwSetLdtEntries(long int64 long int64)
 @ stdcall ZwSetLowEventPair(ptr)
 @ stdcall ZwSetLowWaitHighEventPair(ptr)

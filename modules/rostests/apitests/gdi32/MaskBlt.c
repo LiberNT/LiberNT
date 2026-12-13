@@ -291,6 +291,48 @@ void Test_MaskBlt_Brush()
     ok(pulBitsDst[0] == 0, "pulBitsDst[0] == 0x%lx\n", pulBitsDst[0]);
 }
 
+void Test_MaskBlt_DefaultBitmap()
+{
+    HDC hdcDib, hdcMem;
+    HBITMAP hbmDib, hbmOld;
+    struct
+    {
+        BITMAPINFOHEADER bmiHeader;
+        ULONG aulColors[2];
+    } bmiData = {{sizeof(BITMAPINFOHEADER), 8, 1, 1, 1, BI_RGB, 0, 10, 10, 2,0}, {0, 0xFFFFFF}};
+    PUCHAR pjBits;
+    BOOL ret;
+
+    hdcMem = CreateCompatibleDC(NULL);
+    ok(hdcMem != NULL, "CreateCompatibleDC failed\n");
+    hdcDib = CreateCompatibleDC(NULL);
+    hbmDib = CreateDIBSection(hdcDib, (PBITMAPINFO)&bmiData, DIB_RGB_COLORS, (PVOID*)&pjBits, NULL, 0);
+    ok(hbmDib != NULL, "CreateDIBSection failed\n");
+    hbmOld = SelectObject(hdcDib, hbmDib);
+    ok(hbmOld != NULL, "SelectObject failed\n");
+
+    /* The memory DC still holds its initial 1x1 bitmap */
+    SetLastError(0xDEADBEEF);
+    ret = BitBlt(hdcDib, 0, 0, 8, 1, hdcMem, 0, 0, SRCCOPY);
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "BitBlt from the default bitmap failed (%d)\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = BitBlt(hdcMem, 4, 4, 8, 1, hdcDib, 0, 0, SRCCOPY);
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "BitBlt to the default bitmap failed (%d)\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDib, 0, 0, 8, 1, hdcMem, 0, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "MaskBlt from the default bitmap failed (%d)\n", ret);
+
+    SelectObject(hdcDib, hbmOld);
+    DeleteObject(hbmDib);
+    DeleteDC(hdcDib);
+    DeleteDC(hdcMem);
+}
+
 START_TEST(MaskBlt)
 {
     ok(GdiToolsInit(), "GdiToolsInit failed\n");
@@ -299,4 +341,5 @@ START_TEST(MaskBlt)
     Test_MaskBlt_16bpp();
     Test_MaskBlt_32bpp();
     Test_MaskBlt_Brush();
+    Test_MaskBlt_DefaultBitmap();
 }

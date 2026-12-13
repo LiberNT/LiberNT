@@ -983,7 +983,7 @@ NtQueryTimer(
         return Status;
     }
 
-    Basic.TimeRemaining.QuadPart = 0;
+    RtlZeroMemory(&Basic, sizeof(Basic));
     Basic.SignalState = KeReadStateTimer(&Timer->KeTimer);
 
     if (!Basic.SignalState)

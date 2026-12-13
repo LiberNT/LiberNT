@@ -12,28 +12,38 @@
 #include <cfgmgr32.h>
 #include "NdisSgDma.h"
 
-/* Finds the first present PCI device with the ID among its hardware or compatible IDs */
-static BOOL NdisSgFindDevice(HDEVINFO Devices, PCWSTR HardwareId, PSP_DEVINFO_DATA Device)
+/* Whether the device has the ID among its hardware or compatible IDs */
+static BOOL NdisSgDeviceMatches(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR HardwareId)
 {
     static const DWORD Properties[] = { SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS };
     WCHAR Ids[512];
-    DWORD Index, Property;
+    DWORD Property;
     PWSTR Id;
+
+    for (Property = 0; Property < RTL_NUMBER_OF(Properties); ++Property)
+    {
+        ZeroMemory(Ids, sizeof(Ids));
+        if (!SetupDiGetDeviceRegistryPropertyW(Devices, Device, Properties[Property], NULL, (PBYTE)Ids,
+                                               sizeof(Ids) - sizeof(WCHAR), NULL))
+            continue;
+        for (Id = Ids; *Id; Id += wcslen(Id) + 1)
+        {
+            if (!_wcsicmp(Id, HardwareId))
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Finds the first present PCI device with the ID */
+static BOOL NdisSgFindDevice(HDEVINFO Devices, PCWSTR HardwareId, PSP_DEVINFO_DATA Device)
+{
+    DWORD Index;
 
     for (Index = 0; SetupDiEnumDeviceInfo(Devices, Index, Device); ++Index)
     {
-        for (Property = 0; Property < RTL_NUMBER_OF(Properties); ++Property)
-        {
-            ZeroMemory(Ids, sizeof(Ids));
-            if (!SetupDiGetDeviceRegistryPropertyW(Devices, Device, Properties[Property], NULL, (PBYTE)Ids,
-                                                   sizeof(Ids) - sizeof(WCHAR), NULL))
-                continue;
-            for (Id = Ids; *Id; Id += wcslen(Id) + 1)
-            {
-                if (!_wcsicmp(Id, HardwareId))
-                    return TRUE;
-            }
-        }
+        if (NdisSgDeviceMatches(Devices, Device, HardwareId))
+            return TRUE;
     }
     return FALSE;
 }
@@ -247,7 +257,7 @@ START_TEST(NdisCheckForHang)
 }
 
 /* Binds the test miniport to the device, which registers its message interrupt when the device starts, and returns the key of its results */
-static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, ULONG MessageOnly, BOOL ExpectStart)
+static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, ULONG MessageOnly, ULONG MessageHold, BOOL ExpectStart)
 {
     WCHAR InfPath[MAX_PATH];
     ULONG One = 1, Done = 0;
@@ -274,6 +284,8 @@ static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, 
         RegSetValueExW(Key, L"MessageBlock", 0, REG_DWORD, (PBYTE)&MessageBlock, sizeof(MessageBlock));
     if (MessageOnly != 0)
         RegSetValueExW(Key, L"MessageOnly", 0, REG_DWORD, (PBYTE)&MessageOnly, sizeof(MessageOnly));
+    if (MessageHold != 0)
+        RegSetValueExW(Key, L"MessageHold", 0, REG_DWORD, (PBYTE)&MessageHold, sizeof(MessageHold));
 
     ok(UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareId, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot),
        "Installing the test miniport failed: %lu\n", GetLastError());
@@ -291,6 +303,66 @@ static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, 
 }
 
 /* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
+/* Once connected, the MSI capability is enabled for as many messages as were given (log2), holds message 0's address
+ * and data, and masks none of them */
+static VOID NdisSgCheckMsi(HKEY Key, ULONG Count)
+{
+    ULONG Value;
+
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsiEnabled", &Value) && Value == 1, "MSI is not enabled (%lu)\n", Value);
+    Value = 7;
+    ok(NdisSgRead(Key, L"HwMsiMme", &Value) && Count != 0 && (1UL << Value) == Count,
+       "MSI is enabled for %lu messages, %lu were given\n", 1UL << (Value & 7), Count);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsiMatch", &Value) && Value == 1, "The MSI address and data are not those of message 0\n");
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsiMasked", &Value) && Value == 0, "Connected MSI messages are masked (%#lx)\n", Value);
+}
+
+/* Once connected, the MSI-X table holds each message's address and data, unmasked, and the function is enabled and
+ * not masked; NdisMConfigMSIXTableEntry masks, unmasks and remaps one entry and refuses an entry past the table, a
+ * message past the connected ones and an unknown operation; disconnecting leaves the table and the enable as they are */
+static VOID NdisSgCheckMsix(HKEY Key)
+{
+    ULONG Value, Count = 0;
+
+    NdisSgRead(Key, L"MessageCount", &Count);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixEnabled", &Value) && Value == 1, "MSI-X is not enabled (%lu)\n", Value);
+    Value = 1;
+    ok(NdisSgRead(Key, L"HwMsixFunctionMask", &Value) && Value == 0, "The MSI-X function is masked\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixMapped", &Value) && Value == 1, "The MSI-X table could not be mapped\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixMatch", &Value) && Value == Count, "%lu of %lu MSI-X entries hold their message\n", Value,
+       Count);
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsixMasked", &Value) && Value == 0, "%lu connected MSI-X entries are masked\n", Value);
+    Value = 0;
+    ok(!NdisSgRead(Key, L"HwMsiEnabled", &Value) || Value == 0, "MSI is enabled beside MSI-X\n");
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsixMaskedAfter", &Value) && Value == 0, "The disconnect masked %lu MSI-X entries\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixEnabledAfter", &Value) && Value == 1, "The disconnect disabled MSI-X\n");
+    {
+        static const struct { PCWSTR Name; ULONG Expected; } Config[] = {
+            { L"CfgMaskStatus", STATUS_SUCCESS }, { L"CfgMasked", 1 }, { L"CfgUnmaskStatus", STATUS_SUCCESS },
+            { L"CfgUnmasked", 1 }, { L"CfgSetStatus", STATUS_SUCCESS }, { L"CfgSetMatch", 1 },
+            { L"CfgRestoreStatus", STATUS_SUCCESS }, { L"CfgRestoreMatch", 1 },
+            { L"CfgMaskPastTable", STATUS_INVALID_PARAMETER }, { L"CfgSetPastMessages", STATUS_INVALID_PARAMETER },
+            { L"CfgBadOperation", STATUS_INVALID_PARAMETER } };
+        ULONG Index;
+
+        for (Index = 0; Index < RTL_NUMBER_OF(Config); ++Index)
+        {
+            Value = MAXULONG;
+            ok(NdisSgRead(Key, Config[Index].Name, &Value) && Value == Config[Index].Expected,
+               "NdisMConfigMSIXTableEntry: %ls is %#lx, expected %#lx\n", Config[Index].Name, Value, Config[Index].Expected);
+        }
+    }
+}
+
 START_TEST(NdisMessageDpc)
 {
     ULONG Value;
@@ -299,7 +371,7 @@ START_TEST(NdisMessageDpc)
     if (skip(NdisSgDevicePresent(NDISSG_MESSAGE_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
              NDISSG_MESSAGE_HARDWARE_ID))
         return;
-    Key = NdisSgInstallMessageMiniport(NDISSG_MESSAGE_HARDWARE_ID, 0, 0, TRUE);
+    Key = NdisSgInstallMessageMiniport(NDISSG_MESSAGE_HARDWARE_ID, 0, 0, 0, TRUE);
     if (!Key)
         return;
 
@@ -310,24 +382,33 @@ START_TEST(NdisMessageDpc)
     Value = 0;
     ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
     Value = 0;
-    ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
-    Value = 0;
-    ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
-    Value = 0;
-    ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    ok(NdisSgRead(Key, L"MessageQueueDpc", &Value), "The test miniport did not look NdisMQueueDpc up\n");
+#if defined(_M_IX86) || defined(_M_AMD64)
+    ok(Value == 1, "NDIS does not export NdisMQueueDpc\n");
+#endif
+    if (!skip(Value != 0, "NDIS does not export NdisMQueueDpc on this architecture\n"))
+    {
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    }
+    NdisSgCheckMsix(Key);
     RegCloseKey(Key);
 }
 
 /* The messages of a multi-message MSI capability share its one address register: all go to message 0's processor */
 START_TEST(NdisMessageBlock)
 {
-    ULONG Value;
+    ULONG Value, Count, Descriptors;
     HKEY Key;
 
     if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
              NDISSG_BLOCK_HARDWARE_ID))
         return;
-    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 0, 0, TRUE);
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 0, 0, 0, TRUE);
     if (!Key)
         return;
 
@@ -339,6 +420,12 @@ START_TEST(NdisMessageBlock)
     ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
     Value = 0;
     ok(NdisSgRead(Key, L"MessageShared", &Value) && Value == 7, "The messages share %#lx, expected 0x7\n", Value);
+    Value = Count = Descriptors = 0;
+    NdisSgRead(Key, L"MessageCount", &Count);
+    ok(NdisSgRead(Key, L"MessageRawDescriptors", &Descriptors) && Descriptors == 1,
+       "The block has %lu raw message descriptors, expected 1\n", Descriptors);
+    ok(NdisSgRead(Key, L"MessageRawCount", &Value) && Value == Count, "The raw descriptor has %lu messages, expected %lu\n", Value, Count);
+    NdisSgCheckMsi(Key, Count);
     RegCloseKey(Key);
 }
 
@@ -352,7 +439,7 @@ START_TEST(NdisMessageFallback)
     if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
              NDISSG_BLOCK_HARDWARE_ID))
         return;
-    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 0, TRUE);
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 0, 0, TRUE);
     if (!Key)
         return;
     Value = 0;
@@ -365,7 +452,7 @@ START_TEST(NdisMessageFallback)
     ok(NdisSgRead(Key, L"MessageCount", &Value) && Value == 0, "%lu messages, expected none\n", Value);
     RegCloseKey(Key);
 
-    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 1, FALSE);
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 32, 1, 0, FALSE);
     if (!Key)
         return;
     Value = 0;
@@ -384,4 +471,72 @@ START_TEST(NdisMessageFallback)
     NdisSgRestartDevice(NDISSG_BLOCK_HARDWARE_ID);
     Value = NdisSgDeviceProblem(NDISSG_BLOCK_HARDWARE_ID);
     ok(Value != CM_PROB_NORMAL_CONFLICT, "The restarted device still has a resource conflict\n");
+}
+
+/* The number of present PCI devices with the ID */
+static ULONG NdisSgDeviceCount(PCWSTR HardwareId)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    HDEVINFO Devices;
+    ULONG Count = 0;
+    DWORD Index;
+
+    Devices = SetupDiGetClassDevsW(NULL, L"PCI", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (Devices == INVALID_HANDLE_VALUE)
+        return 0;
+    for (Index = 0; SetupDiEnumDeviceInfo(Devices, Index, &Device); ++Index)
+        Count += NdisSgDeviceMatches(Devices, &Device, HardwareId) ? 1 : 0;
+    SetupDiDestroyDeviceInfoList(Devices);
+    return Count;
+}
+
+/* Controllers that keep their MSI blocks started: a block takes one raw token whatever its number of messages, and
+ * a controller whose block no longer fits among the free vectors is given one message */
+START_TEST(NdisMessageHold)
+{
+    WCHAR Name[32] = { 0 };
+    ULONG Adapters = 0, Expected, Index, Type, Msi, Block = 0, Count[NDISSG_HOLD_COUNT] = { 0 }, Vector[2] = { 0, 0 };
+    HKEY Key;
+
+    Expected = NdisSgDeviceCount(NDISSG_BLOCK_HARDWARE_ID);
+    if (skip(Expected >= 2 && Expected <= NDISSG_HOLD_COUNT, "%lu %ls devices, need 2 to %u\n", Expected,
+             NDISSG_BLOCK_HARDWARE_ID, NDISSG_HOLD_COUNT))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID, 0, 0, 1, FALSE);
+    if (!Key)
+        return;
+
+    for (Index = 0; Index < NDISSG_HOLD_COUNT; ++Index)
+    {
+        Type = 0;
+        _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldType%02lu", Index);
+        if (!NdisSgRead(Key, Name, &Type))
+            break;
+        ++Adapters;
+        ok(Type == NDISSG_CONNECT_MESSAGE_BASED, "Adapter %lu: interrupt type %lu\n", Index, Type);
+        _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldCount%02lu", Index);
+        NdisSgRead(Key, Name, &Count[Index]);
+        if (Count[Index] > Block)
+            Block = Count[Index];
+        _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldMsi%02lu", Index);
+        Msi = 0;
+        NdisSgRead(Key, Name, &Msi);
+        ok((Msi & 3) == 3 && (1UL << (Msi >> 4)) == Count[Index],
+           "Adapter %lu: MSI enable %lu, address and data %lu, enabled for %lu messages, %lu were given\n", Index, Msi & 1,
+           (Msi >> 1) & 1, 1UL << ((Msi >> 4) & 7), Count[Index]);
+        if (Index < RTL_NUMBER_OF(Vector))
+        {
+            _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldRawVector%02lu", Index);
+            NdisSgRead(Key, Name, &Vector[Index]);
+        }
+        trace("adapter %lu: type %lu, %lu messages\n", Index, Type, Count[Index]);
+    }
+    for (Index = 0; Index < Adapters; ++Index)
+        ok(Count[Index] == Block || Count[Index] == 1, "Adapter %lu: %lu messages, expected %lu or 1\n", Index,
+           Count[Index], Block);
+    ok(Adapters == Expected, "%lu adapters hold their messages, expected %lu\n", Adapters, Expected);
+    ok(Block >= 2, "The first block has %lu messages\n", Block);
+    ok(Vector[0] - Vector[1] == 1 || Vector[1] - Vector[0] == 1,
+       "The raw tokens %#lx and %#lx of the first two blocks are not adjacent\n", Vector[0], Vector[1]);
+    RegCloseKey(Key);
 }
