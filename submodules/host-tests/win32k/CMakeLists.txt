@@ -8,6 +8,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME dwm.caption_edge COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-caption-edge-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(dwm.caption_edge PROPERTIES TIMEOUT 60)
+    add_test(NAME win32k.gdi_allocation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gdi-allocation-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(win32k.gdi_allocation PROPERTIES TIMEOUT 300)
     find_program(DWM_GLSLANG glslangValidator)
     if(DWM_GLSLANG)
         add_test(NAME dwm.caption_edge_hlsl COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-caption-edge-test.py
