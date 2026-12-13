@@ -2,7 +2,7 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     A half-duplex miniport's HwStartIo and HwResetBus run under the interrupt lock
-# COPYRIGHT:   Copyright 2026 Eitan Hadar
+# COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 import argparse
 import pathlib
 import re
