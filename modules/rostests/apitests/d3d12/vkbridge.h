@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Create devices of the D3D12 on Vulkan bridge on any adapter
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #pragma once
