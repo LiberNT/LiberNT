@@ -177,7 +177,7 @@ static void CheckHira(unsigned int Input, int Expected)
     ok(Error == 7, "_ismbchira input %#x errno %d\n", Input, Error);
 }
 
-START_TEST(mbstring_plainjis)
+static void TestMbstringPlainjis(void)
 {
     MBSTRING_LEGACY_STATE State;
     const char *LocaleName;
@@ -247,4 +247,16 @@ START_TEST(mbstring_plainjis)
         CheckHira(HiraRows[Index].Input, HiraRows[Index].Result);
 
     LeaveMbstringLegacyState(&State, "mbstring_plainjis");
+}
+
+START_TEST(mbstring_plainjis_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringPlainjis();
+}
+
+START_TEST(mbstring_plainjis)
+{
+    RunMbstringLegacyIsolated("mbstring_plainjis", "mbstring_plainjis_child");
 }
