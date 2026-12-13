@@ -320,7 +320,7 @@ ReceiveDatagram(
         CurrentReply->DataSize = 0;
         CurrentReply->Options.Ttl = IpHeader->Ttl;
         CurrentReply->Options.Tos = IpHeader->Tos;
-        CurrentReply->Options.Flags = IpHeader->FlagsFragOfs >> 13;
+        CurrentReply->Options.Flags = (WN2H(IpHeader->FlagsFragOfs) & IPv4_DF_MASK) ? IP_FLAG_DF : 0;
         CurrentReply->Options.OptionsData = NULL;
         CurrentReply->Options.OptionsSize = 0;
 
