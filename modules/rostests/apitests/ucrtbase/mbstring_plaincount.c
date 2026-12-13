@@ -184,15 +184,6 @@ static void RunPlainCountChild(const char *TracePath)
     ExitProcess(TraceOk ? 0 : 1);
 }
 
-START_TEST(mbstring_plaincount_child)
-{
-    const char *TracePath = getenv(PLAINCOUNT_TRACE_ENV);
-
-    if (!TracePath)
-        ExitProcess(2);
-    RunPlainCountChild(TracePath);
-}
-
 static int ParseSetupTrace(const char *Trace, int *LocaleSet, int *MbcpSet,
                            int *Mbcp, int *Lead)
 {
@@ -250,6 +241,7 @@ static int CreatePlainCountTrace(char *TracePath)
 
 START_TEST(mbstring_plaincount)
 {
+    char **Argv;
     char ExePath[MAX_PATH];
     char CommandLine[MAX_PATH * 2];
     char TracePath[MAX_PATH];
@@ -274,6 +266,15 @@ START_TEST(mbstring_plaincount)
     int EnvironmentSet;
     int i;
 
+    if (winetest_get_mainargs(&Argv) >= 3 && strcmp(Argv[2], "child") == 0)
+    {
+        const char *ChildTracePath = getenv(PLAINCOUNT_TRACE_ENV);
+
+        if (!ChildTracePath)
+            ExitProcess(2);
+        RunPlainCountChild(ChildTracePath);
+    }
+
     memset(Trace, 0, sizeof(Trace));
     Length = GetModuleFileNameA(NULL, ExePath, ARRAY_SIZE(ExePath));
     ok(Length != 0 && Length < ARRAY_SIZE(ExePath),
@@ -288,7 +289,7 @@ START_TEST(mbstring_plaincount)
     memset(&Startup, 0, sizeof(Startup));
     Startup.cb = sizeof(Startup);
     memset(&Process, 0, sizeof(Process));
-    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" mbstring_plaincount_child", ExePath);
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" mbstring_plaincount child", ExePath);
     EnvironmentSet = SetEnvironmentVariableA(PLAINCOUNT_TRACE_ENV, TracePath);
     ok(EnvironmentSet, "plaincount child: trace environment setup failed\n");
     if (!EnvironmentSet)
