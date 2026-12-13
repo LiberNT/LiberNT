@@ -42,7 +42,7 @@ static int Interrupted(void) { return errno == EINTR; }
 #define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
 #define InterlockedIncrement64(p) (++*(p))
 #define KeInitializeEvent(...) ((void)0)
-#define KeSetEvent(...) ((void)0)
+#define KeSetEvent(e, i, w) Signal(e)
 #define ExInitializeFastMutex(m) ((void)0)
 #define ExAcquireFastMutex(m) ((void)0)
 #define ExReleaseFastMutex(m) Released()
@@ -111,15 +111,23 @@ static void Broken(const char *What) { printf("  %s\n", What); fflush(stdout); _
 /* One request is made in each case; its memory stays, so that its use after the release is seen */
 static int NoMemory, NoSecurity, Tokens, Token;
 static void *Entry, *Answered;
-static int Live;
+static int Live, Signaled;
 static void *AllocateNFS41_MM_POOLTAG_UP(size_t n) { if (NoMemory) return NULL; Live = 1; return Entry = malloc(n); }
 static void *AllocateNFS41_MM_POOLTAG_DOWN(size_t n) { return Answered = malloc(n); }
 static void Free(void *p)
 {
     if (p && p == Answered) { free(p); Answered = NULL; return; }
     if (p != Entry || !Live) Broken("memory released that is not owned");
+    if (Signaled) Broken("memory released before the daemon is done with it");
     memset(p, 0xEE, sizeof(nfs41_updowncall_entry));
     Live = 0;
+}
+static int upcallEvent;
+static void Signal(int *Event)
+{
+    if (Event == &upcallEvent) return;
+    if (!Live || Event != &((nfs41_updowncall_entry *)Entry)->cond) Broken("the answer is reported to a request that is gone");
+    Signaled = 1;
 }
 static void Released(void);
 static NTSTATUS SeCreateClientSecurityFromSubjectContext(SECURITY_SUBJECT_CONTEXT *s, SECURITY_QUALITY_OF_SERVICE *q, BOOLEAN r, PSECURITY_CLIENT_CONTEXT c)
@@ -150,7 +158,7 @@ static NTSTATUS KeWaitForSingleObject(void *Event, int Reason, int Mode, BOOLEAN
 
 MAIN = r'''
 /* The daemon: it takes the request with the rights of the caller, and answers it */
-enum { Answer, Nothing, Take, Cross } static Daemon;
+enum { Answer, Nothing, Take, Cross, AnswerUnseen } static Daemon;
 static void TakeRequest(void)
 {
     nfs41_updowncall_entry *entry = CONTAINING_RECORD(upcall.head.Flink, nfs41_updowncall_entry, next);
@@ -170,9 +178,15 @@ static NTSTATUS AnswerRequest(void)
 }
 static NTSTATUS KeWaitForSingleObject(void *Event, int Reason, int Mode, BOOLEAN Alertable, LARGE_INTEGER *Timeout)
 {
+    if (Signaled) { Signaled = 0; return STATUS_SUCCESS; }
+    if (!Timeout) Broken("the wait for the daemon never ends");
     if (Daemon == Nothing) return STATUS_TIMEOUT;
     TakeRequest();
-    return Daemon == Answer ? AnswerRequest() : STATUS_USER_APC;
+    if (Daemon != Answer && Daemon != AnswerUnseen) return STATUS_USER_APC;
+    AnswerRequest();
+    if (Daemon == AnswerUnseen) return STATUS_USER_APC;
+    Signaled = 0;
+    return STATUS_SUCCESS;
 }
 /* The answer crosses the end of the wait: it comes at the first moment at which nobody waits any more */
 static void Released(void)
@@ -196,6 +210,8 @@ static int Gone(void) { return !Live && !Tokens && upcall.head.Flink == &upcall.
 static int Memory(void) { NoMemory = 1; return Request->Make() == STATUS_INSUFFICIENT_RESOURCES && Gone(); }
 static int Security(void) { NoSecurity = 1; return Request->Make() == STATUS_INSUFFICIENT_RESOURCES && Gone(); }
 static int Reply(void) { Daemon = Answer; return Request->Make() == STATUS_SUCCESS && Entry && Gone(); }
+/* The wait ends without the answer, but it is there when the caller looks at the request */
+static int Unseen(void) { Daemon = AnswerUnseen; return Request->Make() == STATUS_SUCCESS && Entry && Gone(); }
 /* A request that nobody waits for belongs, with its security context, to the queue it is in until it is answered */
 static int Abandoned(int How, NTSTATUS Status, PLIST_ENTRY Queue)
 {
@@ -245,9 +261,10 @@ int main(void)
         Case("without memory", Memory);
         Case("without a security context", Security);
         Case("that is answered", Reply);
+        Case("that is answered just before the wait ends", Unseen);
         Case("that the daemon takes after the end of the wait", Late);
         Case("that is interrupted and answered later", Stopped);
-        Case("that is answered at the end of the wait", Crossed);
+        Case("that is answered just after the wait ends", Crossed);
     }
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
