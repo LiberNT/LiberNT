@@ -18,7 +18,8 @@ source = (pathlib.Path(args.root) / 'drivers/directx/dxgkrnl/d3dkmt.c').read_tex
 
 functions = ''
 for start, name in (('static NTSTATUS', 'DxgkpQueryRegistryValue'), ('static VOID', 'DxgkpFreeRegistryValue'),
-                    ('static NTSTATUS', 'DxgkpQueryDriverStringValue'), ('BOOLEAN', 'DxgkAdapterHasUserModeDriver')):
+                    ('static BOOLEAN', 'DxgkpIsAbsentStatus'), ('static NTSTATUS', 'DxgkpQueryDriverStringValue'),
+                    ('BOOLEAN', 'DxgkAdapterHasUserModeDriver')):
     match = re.search(r'(?ms)^' + start + r'\n' + name + r'\([^;{]*?\)\n\{.*?^\}\n', source)
     if not match:
         raise RuntimeError(name + ' not found in d3dkmt.c')
@@ -53,7 +54,9 @@ typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
 #define STATUS_SUCCESS ((NTSTATUS)0)
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
+#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
 #define STATUS_NO_MEMORY ((NTSTATUS)0xC0000017)
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
 #define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xC0000024)
 #define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034)
@@ -77,7 +80,7 @@ typedef struct
     ULONG AdapterStartGeneration;
     volatile LONG64 UserModeDriverState;
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
-typedef struct { const WCHAR *UserMode, *OpenGl; } KEY;
+typedef struct { const WCHAR *UserMode, *OpenGl; NTSTATUS OpenStatus, QueryStatus; } KEY;
 
 static int Failures;
 static KEY Driver, Service;
@@ -91,8 +94,8 @@ static int wcscmp_(const WCHAR *a, const WCHAR *b)
 }
 #define wcscmp wcscmp_
 static void RtlInitUnicodeString(UNICODE_STRING *String, PCWSTR Source) { String->Buffer = Source; }
-static NTSTATUS DxgkpOpenAdapterDriverKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Driver; return STATUS_SUCCESS; }
-static NTSTATUS DxgkpOpenMiniportServiceKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Service; return STATUS_SUCCESS; }
+static NTSTATUS DxgkpOpenAdapterDriverKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Driver; return Driver.OpenStatus; }
+static NTSTATUS DxgkpOpenMiniportServiceKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Service; return Service.OpenStatus; }
 static void ZwClose(HANDLE Key) { (void)Key; }
 static void ExFreePoolWithTag(PVOID Memory, ULONG Tag) { (void)Tag; free(Memory); }
 static PVOID ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag)
@@ -112,6 +115,8 @@ static NTSTATUS ZwQueryValueKey(HANDLE Handle, UNICODE_STRING *Name, KEY_VALUE_I
 
     (void)Class;
     Queries++;
+    if (!NT_SUCCESS(Key->QueryStatus))
+        return Key->QueryStatus;
     if (!Data)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     while (Data[Size / sizeof(WCHAR) - 1])
@@ -135,6 +140,7 @@ static void Reset(const WCHAR *UserMode, const WCHAR *OpenGl)
     Adapter.AdapterStartGeneration = 1;
     Context.IsBasicRenderAdapter = FALSE;
     memset(&Service, 0, sizeof(Service));
+    memset(&Driver, 0, sizeof(Driver));
     Driver.UserMode = UserMode;
     Driver.OpenGl = OpenGl;
     Queries = Allocations = FailedAllocation = 0;
@@ -156,6 +162,31 @@ static void Report(const char *Case)
 
     printf("%s: %s\n", Case, Failures == Before ? "ok" : "FAILED");
     Before = Failures;
+}
+
+/* One of the two keys can't be read at first, and the other one has no name */
+static void CheckFailedKey(KEY *Key, NTSTATUS *Status)
+{
+    Reset(NULL, NULL);
+    *Status = STATUS_ACCESS_DENIED;
+    CHECK(!DxgkAdapterHasUserModeDriver(&Adapter));
+    *Status = STATUS_SUCCESS;
+    Key->UserMode = L"driver.dll";
+    CheckKept(TRUE);
+}
+
+static void CheckMissingKey(NTSTATUS Status)
+{
+    Reset(NULL, NULL);
+    Driver.OpenStatus = Status;
+    CheckKept(FALSE);
+    Reset(NULL, NULL);
+    Service.OpenStatus = Status;
+    CheckKept(FALSE);
+    Reset(NULL, NULL);
+    Driver.OpenStatus = Status;
+    Service.UserMode = L"driver.dll";
+    CheckKept(TRUE);
 }
 
 int main(void)
@@ -182,6 +213,18 @@ int main(void)
     CHECK(!DxgkAdapterHasUserModeDriver(&Adapter));
     CheckKept(TRUE);
     Report("first lookup out of memory");
+
+    CheckFailedKey(&Service, &Service.OpenStatus);
+    CheckFailedKey(&Service, &Service.QueryStatus);
+    Report("service key fails first");
+    CheckFailedKey(&Driver, &Driver.OpenStatus);
+    CheckFailedKey(&Driver, &Driver.QueryStatus);
+    Report("driver key fails first");
+    CheckMissingKey(STATUS_OBJECT_NAME_NOT_FOUND);
+    CheckMissingKey(STATUS_OBJECT_PATH_NOT_FOUND);
+    CheckMissingKey(STATUS_INVALID_DEVICE_REQUEST);
+    CheckMissingKey(STATUS_INVALID_PARAMETER);
+    Report("missing key");
 
     Reset(L"driver.dll", NULL);
     CheckKept(TRUE);
