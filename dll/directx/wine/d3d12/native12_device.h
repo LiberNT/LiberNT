@@ -137,6 +137,17 @@ public:
     D3D12DDI_GPUVA_CAPS_0004 gpuva = {};
     UINT highest_shader_model = D3D_SHADER_MODEL_5_1;
     HRESULT removed_reason = S_OK;
+    struct CreationError
+    {
+        CreationError *next;
+        DWORD thread;
+        HRESULT error;
+    };
+    CreationError *creation_errors = NULL;
+    SRWLOCK creation_lock = SRWLOCK_INIT;
+    void BeginCreation(CreationError *creation);
+    HRESULT EndCreation(CreationError *creation);
+    void ReportError(HRESULT hr);
     struct d3d12_runtime validation = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
