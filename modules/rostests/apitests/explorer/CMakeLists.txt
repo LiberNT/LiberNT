@@ -11,6 +11,7 @@ list(APPEND SOURCE
     OpenFolderHotkey.c
     LiveTheme.c
     RoundShapes.c
+    RunOnce.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c
