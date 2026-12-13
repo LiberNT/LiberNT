@@ -9,6 +9,7 @@
 #include "../d3d11/nativeerror.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include <assert.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
@@ -234,8 +235,48 @@ static void APIENTRY Native12SetError(D3D10DDI_HRTDEVICE handle, HRESULT hr)
     Native12Device *device = Native12Device::FromRuntime(handle.handle);
     WARN("Driver reported device error %#lx.\n", hr);
     hr = NativeDriverErrorToApi(hr);
-    if (device && FAILED(hr) && hr != E_OUTOFMEMORY)
-        InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), hr, S_OK);
+    if (device && FAILED(hr)) device->ReportError(hr);
+}
+
+/* An error the driver reports while it creates an object on this thread fails that creation. */
+void Native12Device::BeginCreation(CreationError *creation)
+{
+    creation->thread = GetCurrentThreadId();
+    creation->error = S_OK;
+    AcquireSRWLockExclusive(&creation_lock);
+    creation->next = creation_errors;
+    creation_errors = creation;
+    ReleaseSRWLockExclusive(&creation_lock);
+}
+
+HRESULT Native12Device::EndCreation(CreationError *creation)
+{
+    CreationError **link = &creation_errors;
+
+    assert(creation->thread == GetCurrentThreadId());
+    AcquireSRWLockExclusive(&creation_lock);
+    while (*link != creation)
+    {
+        assert(*link);
+        link = &(*link)->next;
+    }
+    *link = creation->next;
+    ReleaseSRWLockExclusive(&creation_lock);
+    return FAILED(creation->error) ? creation->error : removed_reason;
+}
+
+void Native12Device::ReportError(HRESULT hr)
+{
+    const DWORD thread = GetCurrentThreadId();
+    CreationError *creation;
+
+    assert(FAILED(hr));
+    AcquireSRWLockShared(&creation_lock);
+    for (creation = creation_errors; creation && creation->thread != thread; creation = creation->next);
+    if (creation && SUCCEEDED(creation->error)) creation->error = hr;
+    ReleaseSRWLockShared(&creation_lock);
+    if (hr != E_OUTOFMEMORY)
+        InterlockedCompareExchange(reinterpret_cast<LONG *>(&removed_reason), hr, S_OK);
 }
 
 static void APIENTRY Native12SetCommandListError(D3D12DDI_HRTCOMMANDLIST handle, HRESULT hr)

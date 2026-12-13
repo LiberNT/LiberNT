@@ -619,6 +619,8 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
     D3D12DDIARG_MESH_IO_SIGNATURES mesh = {};
     D3D12DDIARG_CREATE_SHADER_0026 args = {};
     bool tess = stage == Native12StageHull || stage == Native12StageDomain;
+    Native12Device::CreationError creation;
+    HRESULT hr;
 
     if (pipeline->root_signature) args.hRootSignature = pipeline->root_signature->driver;
     args.pShaderCode = shader.code;
@@ -656,6 +658,7 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
             : device->functions.pfnCalcPrivateShaderSize(device->driver_device, &args);
     pipeline->shaders[stage].pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!pipeline->shaders[stage].pDrvPrivate) return E_OUTOFMEMORY;
+    device->BeginCreation(&creation);
     switch (stage)
     {
         case Native12StageVertex:
@@ -683,8 +686,9 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
             device->functions.pfnCreateComputeShader(device->driver_device, &args, pipeline->shaders[stage]);
             break;
     }
-    pipeline->shader_created[stage] = true;
-    return device->removed_reason;
+    hr = device->EndCreation(&creation);
+    pipeline->shader_created[stage] = SUCCEEDED(creation.error);
+    return hr;
 }
 
 static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline, const Native12ShaderCode &shader,
@@ -692,6 +696,8 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
 {
     Native12Device *device = pipeline->device;
     D3D12DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY *declaration = NULL;
+    Native12Device::CreationError creation;
+    HRESULT hr;
     UINT buffer_bytes[D3D12_SO_BUFFER_SLOT_COUNT] = {}, buffer_stream[D3D12_SO_BUFFER_SLOT_COUNT];
     UINT strides[D3D12_SO_BUFFER_SLOT_COUNT] = {}, used_buffers = 0, expanded = 0, data_slots = 0;
     BYTE used_components[D3D12_SO_STREAM_COUNT][32] = {};
@@ -809,10 +815,12 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
         HeapFree(GetProcessHeap(), 0, declaration);
         return E_OUTOFMEMORY;
     }
+    device->BeginCreation(&creation);
     device->functions.pfnCreateGeometryShaderWithStreamOutput(device->driver_device, &args, handle);
-    pipeline->shader_created[Native12StageGeometry] = true;
+    hr = device->EndCreation(&creation);
+    pipeline->shader_created[Native12StageGeometry] = SUCCEEDED(creation.error);
     HeapFree(GetProcessHeap(), 0, declaration);
-    return device->removed_reason;
+    return hr;
 }
 
 static UINT Native12FormatBytes(DXGI_FORMAT format)
