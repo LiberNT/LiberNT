@@ -161,6 +161,20 @@ MultiLayoutRow(RECTL *Displays, ULONG Count)
         Displays[i] = Displays[Clone[i]];
 }
 
+/* The displays that show a point of the desktop, one bit each; a negative x is no point */
+static __inline ULONG
+MultiLayoutDisplaysAt(const RECTL *Displays, ULONG Count, LONG x, LONG y)
+{
+    ULONG i, Mask = 0;
+
+    for (i = 0; x >= 0 && i < Count && i < sizeof(Mask) * 8; i++)
+    {
+        if (x >= Displays[i].left && x < Displays[i].right && y >= Displays[i].top && y < Displays[i].bottom)
+            Mask |= 1UL << i;
+    }
+    return Mask;
+}
+
 typedef struct _MULTI_LAYOUT_MODE
 {
     LONG Width;

@@ -998,6 +998,25 @@ UserDisplayChangeDone(
     _In_opt_ PGRAPHICS_DEVICE pgdMain);
 
 static BOOL
+UserSwitchMultiDisplayMode(
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdev,
+    _In_reads_(cDisplays) PDEVMODEW *apdm,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain);
+
+static BOOL
+UserDuplicatesDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_opt_ PPDEVOBJ ppdevLeaving);
+
+static BOOL
+UserCaptureOwnMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdm);
+
+static BOOL
 UserDetachDisplaysRearranged(
     _In_opt_ PPDEVOBJ ppdevLeaving);
 
@@ -1150,6 +1169,38 @@ UserMoveWindowsWithMonitors(
     ExFreePoolWithTag(pList, USERTAG_WINDOWLIST);
 }
 
+/* Displays that showed a leaving display's picture scaled take their own modes before it goes */
+static BOOL
+UserUnscaleDuplicates(
+    _In_ PPDEVOBJ ppdevLeaving)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
+    PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS];
+    DEVMODEW dm;
+    ULONG i, cDisplays = 0;
+    BOOL bSuccess = TRUE;
+
+    for (i = 0; bSuccess && i < gpmdev->cDev && cDisplays < MULTI_LAYOUT_MAX_DISPLAYS; i++)
+    {
+        appdev[cDisplays] = gpmdev->dev[i].ppdev;
+        if (appdev[cDisplays] == ppdevLeaving || !PDEVOBJ_bIsScaled(appdev[cDisplays]) ||
+            UserDuplicatesDesktop(appdev[cDisplays]->pGraphicsDevice, appdev[cDisplays]->pdmwDev, ppdevLeaving))
+        {
+            continue;
+        }
+        RtlZeroMemory(&dm, sizeof(dm));
+        RtlCopyMemory(&dm, appdev[cDisplays]->pdmwDev, min(appdev[cDisplays]->pdmwDev->dmSize, sizeof(dm)));
+        bSuccess = UserCaptureOwnMode(appdev[cDisplays]->pGraphicsDevice, &dm, &apdm[cDisplays]);
+        if (bSuccess)
+            cDisplays++;
+    }
+    if (bSuccess && cDisplays != 0)
+        bSuccess = UserSwitchMultiDisplayMode(cDisplays, appdev, apdm, NULL);
+    while (cDisplays-- > 0)
+        ExFreePoolWithTag(apdm[cDisplays], GDITAG_DEVMODE);
+    return bSuccess;
+}
+
 static BOOL
 UserDetachDisplay(
     _In_ PPDEVOBJ ppdevDisplay)
@@ -1161,6 +1212,8 @@ UserDetachDisplay(
 
     ASSERT(gpmdev != NULL);
     ASSERT(gpmdev->cDev > 1);
+    if (!UserUnscaleDuplicates(ppdevDisplay))
+        return FALSE;
     ppdevGlobal = gpmdev->ppdevGlobal;
     bSingle = gpmdev->cDev == 2;
     phwndStranded = gDisplayBatch == DisplayBatchNone ? UserListWindowsOnMonitor(UserGetMonitorFromHDev((HDEV)ppdevDisplay))
@@ -1204,7 +1257,7 @@ UserMainDisplayAtOrigin(
         if (gpmdev->dev[i].ppdev->pGraphicsDevice != pgdMain)
             continue;
         MultiDisplayRect(gpmdev->dev[i].ppdev, &rcl);
-        return rcl.left == 0 && rcl.top == 0 ? gpmdev->dev[i].ppdev : NULL;
+        return rcl.left == 0 && rcl.top == 0 && !PDEVOBJ_bIsScaled(gpmdev->dev[i].ppdev) ? gpmdev->dev[i].ppdev : NULL;
     }
     return NULL;
 }
@@ -1338,6 +1391,114 @@ UserDeviceListsSize(
     return FALSE;
 }
 
+/* Whether another display of the desktop shows the same part of it in a mode of its own */
+static BOOL
+UserDuplicatesDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_opt_ PPDEVOBJ ppdevLeaving)
+{
+    const DEVMODEW *pdmOther;
+    PPDEVOBJ ppdevOther;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        ppdevOther = gpmdev->dev[i].ppdev;
+        pdmOther = ppdevOther->pdmwDev;
+        if (ppdevOther != ppdevLeaving && ppdevOther->pGraphicsDevice != pGraphicsDevice && pdmOther != NULL &&
+            !PDEVOBJ_bIsScaled(ppdevOther) && pdmOther->dmPosition.x == pdm->dmPosition.x &&
+            pdmOther->dmPosition.y == pdm->dmPosition.y && pdmOther->dmPelsWidth == pdm->dmPelsWidth &&
+            pdmOther->dmPelsHeight == pdm->dmPelsHeight)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* The size a display goes back to when it stops showing the desktop scaled */
+static VOID
+UserRememberOwnSize(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    if (!UserDeviceListsSize(pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        return;
+    pGraphicsDevice->sizlOwn.cx = pdm->dmPelsWidth;
+    pGraphicsDevice->sizlOwn.cy = pdm->dmPelsHeight;
+}
+
+/* A display that stops duplicating the desktop it showed scaled goes back to the mode it did that in */
+static BOOL
+UserCaptureOwnMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdm)
+{
+    DEVMODEW dm;
+    PPDEVOBJ ppdev;
+    UNICODE_STRING ustrName;
+    BOOL bSuccess = FALSE;
+
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    ppdev = EngpGetPDEV(&ustrName);
+    if (ppdev == NULL)
+        return FALSE;
+    if (PDEVOBJ_bIsScaled(ppdev) && ppdev->pdmwDev->dmPelsWidth == pdm->dmPelsWidth &&
+        ppdev->pdmwDev->dmPelsHeight == pdm->dmPelsHeight)
+    {
+        RtlZeroMemory(&dm, sizeof(dm));
+        RtlCopyMemory(&dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(dm)));
+        bSuccess = LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, &dm, ppdm);
+    }
+    PDEVOBJ_vRelease(ppdev);
+    if (bSuccess)
+    {
+        (*ppdm)->dmPosition = pdm->dmPosition;
+        (*ppdm)->dmFields |= DM_POSITION;
+    }
+    return bSuccess;
+}
+
+/* A display takes a mode it lists; one that duplicates a desktop of another size shows it scaled */
+static BOOL
+UserCaptureDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm,
+    _In_ BOOL bDuplicate,
+    _Out_ PDEVMODEW *ppdm)
+{
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    DEVMODEW dm;
+
+    if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, ppdm, FALSE))
+        return TRUE;
+    if ((pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION)) != (DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION) ||
+        pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0)
+    {
+        return FALSE;
+    }
+    if (!bDuplicate)
+        return UserCaptureOwnMode(pGraphicsDevice, pdm, ppdm);
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    ppdev = EngpGetPDEV(&ustrName);
+    if (ppdev != NULL)
+    {
+        if (ppdev->pdmwDev != NULL && !PDEVOBJ_bIsScaled(ppdev))
+            UserRememberOwnSize(pGraphicsDevice, ppdev->pdmwDev);
+        PDEVOBJ_vRelease(ppdev);
+    }
+    dm = *pdm;
+    if (!(dm.dmFields & DM_BITSPERPEL) || dm.dmBitsPerPel == 0)
+        dm.dmBitsPerPel = gpmdev->ppdevGlobal->gdiinfo.cBitsPixel * gpmdev->ppdevGlobal->gdiinfo.cPlanes;
+    if (!(dm.dmFields & DM_DISPLAYFREQUENCY))
+        dm.dmDisplayFrequency = 60;
+    return LDEVOBJ_bCaptureScaledMode(pGraphicsDevice, &dm, ppdm);
+}
+
 static BOOL
 UserIsDuplicateOf(
     _In_ PPDEVOBJ ppdev,
@@ -1383,8 +1544,7 @@ UserSwitchDuplicatedDisplays(
         dm.dmPelsHeight = pdm->dmPelsHeight;
         dm.dmBitsPerPel = pdm->dmBitsPerPel;
         dm.dmPosition = pdm->dmPosition;
-        /* TODO: scale the picture on a duplicated display that lacks the mode, it keeps its own for now */
-        if (!LDEVOBJ_bProbeAndCaptureDevmode(ppdevOther->pGraphicsDevice, &dm, &apdm[cDisplays], FALSE))
+        if (!UserCaptureDisplayMode(ppdevOther->pGraphicsDevice, &dm, TRUE, &apdm[cDisplays]))
             continue;
         appdev[cDisplays++] = ppdevOther;
     }
@@ -1476,7 +1636,7 @@ UserChangeDisplayTopology(
         pGraphicsDevice->bLeftThisSession = FALSE;
     if (!bOnDesktop && !(flags & CDS_TEST))
         UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
-    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, &newDevMode, FALSE))
+    if (!UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
     {
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
@@ -1565,6 +1725,31 @@ UserKeepMainDisplay(
     }
 }
 
+/* Whether another of the displays shows the same part of the desktop in a mode of its own */
+static BOOL
+UserStoredDuplicate(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ ULONG iDisplay)
+{
+    const DEVMODEW *pdm = &aStored[iDisplay].dm, *pdmOther;
+    ULONG i;
+
+    ASSERT(iDisplay < cStored);
+    for (i = 0; i < cStored; i++)
+    {
+        pdmOther = &aStored[i].dm;
+        if (i != iDisplay && aStored[i].bAttach && pdmOther->dmPosition.x == pdm->dmPosition.x &&
+            pdmOther->dmPosition.y == pdm->dmPosition.y && pdmOther->dmPelsWidth == pdm->dmPelsWidth &&
+            pdmOther->dmPelsHeight == pdm->dmPelsHeight &&
+            UserDeviceListsSize(aStored[i].pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* Displays that all stay on the desktop take their new modes and positions together, with one notification */
 static BOOL
 UserSwitchDesktopDisplays(
@@ -1604,7 +1789,7 @@ UserSwitchDesktopDisplays(
     for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
     {
         dm = aStored[i].dm;
-        if (!LDEVOBJ_bProbeAndCaptureDevmode(aStored[i].pGraphicsDevice, &dm, &apdm[i], FALSE))
+        if (!UserCaptureDisplayMode(aStored[i].pGraphicsDevice, &dm, UserStoredDuplicate(aStored, cStored, i), &apdm[i]))
             lResult = DISP_CHANGE_BADMODE;
     }
     for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
@@ -1651,12 +1836,25 @@ UserApplyDisplayChanges(
     RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
     ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS], aPass[MULTI_LAYOUT_MAX_DISPLAYS];
     UNICODE_STRING ustrName;
+    PDEVMODEW pdmOwn;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     LONG lDisplay;
     ULONG i, iPass, cAttached = 0;
 
     ASSERT(gpmdev != NULL);
     ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach || UserStoredDuplicate(aStored, cStored, i) ||
+            UserDeviceListsSize(aStored[i].pGraphicsDevice, aStored[i].dm.dmPelsWidth, aStored[i].dm.dmPelsHeight) ||
+            !UserCaptureOwnMode(aStored[i].pGraphicsDevice, &aStored[i].dm, &pdmOwn))
+        {
+            continue;
+        }
+        aStored[i].dm.dmPelsWidth = pdmOwn->dmPelsWidth;
+        aStored[i].dm.dmPelsHeight = pdmOwn->dmPelsHeight;
+        ExFreePoolWithTag(pdmOwn, GDITAG_DEVMODE);
+    }
     for (i = 0; i < cStored; i++)
     {
         if (!aStored[i].bAttach)
@@ -1761,11 +1959,8 @@ UserStoreDuplicatesOfMain(
     {
         pGraphicsDevice = gpmdev->dev[i].ppdev->pGraphicsDevice;
         for (j = 0; j < cStored && aStored[j].pGraphicsDevice != pGraphicsDevice; j++);
-        if (j < cStored || !UserIsDuplicateOf(gpmdev->dev[i].ppdev, ppdevMain) ||
-            !UserDeviceListsSize(pGraphicsDevice, pdmMain->dmPelsWidth, pdmMain->dmPelsHeight))
-        {
+        if (j < cStored || !UserIsDuplicateOf(gpmdev->dev[i].ppdev, ppdevMain))
             continue;
-        }
         RtlZeroMemory(&aStored[cResult], sizeof(aStored[cResult]));
         aStored[cResult].pGraphicsDevice = pGraphicsDevice;
         aStored[cResult].bAttach = TRUE;
@@ -2265,7 +2460,7 @@ UserMoveDesktopDisplay(
     return TRUE;
 }
 
-/* Duplicated displays keep the size of the first one, or take the largest size they all have */
+/* Duplicated displays keep the size of the first one, or take the largest size they all have, or are scaled to the first */
 static BOOL
 UserSharedDisplaySize(
     _In_reads_(cStored) const STORED_DISPLAY *aStored,
@@ -2291,6 +2486,11 @@ UserSharedDisplaySize(
         }
         if (iMode == 0)
             return TRUE;
+    }
+    if (*pcx == 0)
+    {
+        *pcx = aStored[0].dm.dmPelsWidth;
+        *pcy = aStored[0].dm.dmPelsHeight;
     }
     return *pcx != 0;
 }
@@ -2354,6 +2554,7 @@ UserSetSpanningTopology(
         aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == 0 : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : TRUE;
         if (Topology == SDC_TOPOLOGY_CLONE)
         {
+            UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
             aStored[i].dm.dmPelsWidth = cx;
             aStored[i].dm.dmPelsHeight = cy;
         }

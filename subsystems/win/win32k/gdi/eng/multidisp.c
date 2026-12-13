@@ -11,6 +11,7 @@
 
 #include <win32k.h>
 #include <libernt/dwmframe.h>
+#include "multilayout.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -32,8 +33,8 @@ typedef struct _MULTIDEV
     LONG yStripe;
     /* The surface of each display, held while the desktop surface is enabled */
     PSURFACE *ppsurfDisplay;
-    /* The display showing the pointer, MAXULONG when none does */
-    volatile LONG iPointerDisplay;
+    /* The displays showing the pointer, one bit each */
+    volatile LONG PointerDisplays;
     /* Every display moves its pointer while another thread draws */
     BOOL bAsyncMove;
 } MULTIDEV, *PMULTIDEV;
@@ -122,7 +123,7 @@ MultiPrimaryDisplay(
     for (i = 0; i < pmdev->cDev; i++)
     {
         MultiDisplayRect(pmdev->dev[i].ppdev, &rcl);
-        if (rcl.left != 0 || rcl.top != 0)
+        if (rcl.left != 0 || rcl.top != 0 || PDEVOBJ_bIsScaled(pmdev->dev[i].ppdev))
             continue;
         /* Of displays duplicated at the origin, the main one stays main */
         if (pmdev->dev[i].ppdev->pGraphicsDevice != NULL &&
@@ -176,7 +177,6 @@ MultiEnablePDEV(
         return NULL;
     }
     pmultidev->pmdev = pmdev;
-    pmultidev->iPointerDisplay = (LONG)MAXULONG;
     pmultidev->bAsyncMove = TRUE;
 
     ppdevPrimary = MultiPrimaryDisplay(pmdev);
@@ -334,7 +334,7 @@ MultiDetachDisplays(
 
     ASSERT(pmultidev->pmdev->cDev > 1);
     MultiReleaseDisplaySurfaces(pmultidev);
-    InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)MAXULONG);
+    InterlockedExchange(&pmultidev->PointerDisplays, 0);
     pmultidev->pmdev = &gmdevNoDisplays;
 }
 
@@ -765,17 +765,21 @@ MultiEscapeDisplays(
     return 1;
 }
 
-static BOOL
-MultiPointerOnDisplay(
-    _In_ const RECTL *prcl,
+static ULONG
+MultiPointerDisplays(
+    _In_ PMULTIDEV pmultidev,
     _In_ LONG x,
     _In_ LONG y)
 {
-    /* A negative x removes the pointer */
-    return x >= 0 && x >= prcl->left && x < prcl->right && y >= prcl->top && y < prcl->bottom;
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i, cDev = min(pmultidev->pmdev->cDev, MULTI_LAYOUT_MAX_DISPLAYS);
+
+    for (i = 0; i < cDev; i++)
+        MultiDisplaySurfaceRect(pmultidev, pmultidev->pmdev->dev[i].ppdev, &arcl[i]);
+    return MultiLayoutDisplaysAt(arcl, cDev, x, y);
 }
 
-/* Each display takes the shape and only the one under the pointer shows it, or the desktop uses the software one. */
+/* Each display takes the shape and those under the pointer show it, or the desktop uses the software one. */
 ULONG
 APIENTRY
 MultiSetPointerShape(
@@ -793,10 +797,10 @@ MultiSetPointerShape(
     PMULTIDEV pmultidev = (PMULTIDEV)pso->dhpdev;
     PPDEVOBJ ppdev;
     RECTL rclDisplay, rclExclude;
-    ULONG Result = SPS_ACCEPT_NOEXCLUDE, Display;
+    ULONG Result = SPS_ACCEPT_NOEXCLUDE, Display, Displays = MultiPointerDisplays(pmultidev, x, y);
     ULONG i;
 
-    InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)MAXULONG);
+    InterlockedExchange(&pmultidev->PointerDisplays, 0);
     for (i = 0; i < pmultidev->pmdev->cDev && Result == SPS_ACCEPT_NOEXCLUDE; i++)
     {
         ppdev = pmultidev->pmdev->dev[i].ppdev;
@@ -808,13 +812,13 @@ MultiSetPointerShape(
         }
         MultiDisplaySurfaceRect(pmultidev, ppdev, &rclDisplay);
         EngAcquireSemaphore(ppdev->hsemDevLock);
-        if (MultiPointerOnDisplay(&rclDisplay, x, y))
+        if (Displays & (1UL << i))
         {
             Display = ppdev->DriverFunctions.SetPointerShape(&pmultidev->ppsurfDisplay[i]->SurfObj, psoMask, psoColor,
                                                              pxlo, xHot, yHot, x - rclDisplay.left, y - rclDisplay.top,
                                                              &rclExclude, fl);
             if (Display == SPS_ACCEPT_NOEXCLUDE)
-                InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)i);
+                InterlockedOr(&pmultidev->PointerDisplays, 1L << i);
         }
         else
         {
@@ -835,7 +839,7 @@ MultiSetPointerShape(
             ppdev->DriverFunctions.MovePointer(&pmultidev->ppsurfDisplay[i]->SurfObj, -1, -1, NULL);
             EngReleaseSemaphore(ppdev->hsemDevLock);
         }
-        InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)MAXULONG);
+        InterlockedExchange(&pmultidev->PointerDisplays, 0);
     }
     else if (prcl != NULL)
     {
@@ -873,21 +877,20 @@ MultiMovePointer(
 {
     PMULTIDEV pmultidev = (PMULTIDEV)pso->dhpdev;
     RECTL rclDisplay;
-    ULONG i, iDisplay = MAXULONG, iPrevious;
+    ULONG i, Displays = MultiPointerDisplays(pmultidev, x, y);
+    ULONG Previous = (ULONG)InterlockedExchange(&pmultidev->PointerDisplays, (LONG)Displays);
 
-    for (i = 0; i < pmultidev->pmdev->cDev && iDisplay == MAXULONG; i++)
+    for (i = 0; i < pmultidev->pmdev->cDev && i < MULTI_LAYOUT_MAX_DISPLAYS; i++)
     {
-        MultiDisplaySurfaceRect(pmultidev, pmultidev->pmdev->dev[i].ppdev, &rclDisplay);
-        if (MultiPointerOnDisplay(&rclDisplay, x, y))
-            iDisplay = i;
-    }
-    iPrevious = (ULONG)InterlockedExchange(&pmultidev->iPointerDisplay, (LONG)iDisplay);
-    if (iPrevious != MAXULONG && iPrevious != iDisplay)
-        MultiMoveDisplayPointer(pmultidev, iPrevious, -1, -1);
-    if (iDisplay != MAXULONG)
-    {
-        MultiDisplaySurfaceRect(pmultidev, pmultidev->pmdev->dev[iDisplay].ppdev, &rclDisplay);
-        MultiMoveDisplayPointer(pmultidev, iDisplay, x - rclDisplay.left, y - rclDisplay.top);
+        if (Displays & (1UL << i))
+        {
+            MultiDisplaySurfaceRect(pmultidev, pmultidev->pmdev->dev[i].ppdev, &rclDisplay);
+            MultiMoveDisplayPointer(pmultidev, i, x - rclDisplay.left, y - rclDisplay.top);
+        }
+        else if (Previous & (1UL << i))
+        {
+            MultiMoveDisplayPointer(pmultidev, i, -1, -1);
+        }
     }
     if (prcl != NULL)
         prcl->left = prcl->top = prcl->right = prcl->bottom = -1;

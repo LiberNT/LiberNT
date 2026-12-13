@@ -61,6 +61,11 @@ MultiEnableDriver(
 extern DRVFN gPanDispDrvFn[];
 extern ULONG gPanDispDrvCount;
 
+VOID
+NTAPI
+ScaleSetDriverFunctions(
+    _Inout_ PPDEVOBJ ppdev);
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -705,6 +710,7 @@ PDEVOBJ_Create(
     PPDEVOBJ ppdev, ppdevMatch = NULL;
     PLDEVOBJ pldev;
     PSURFACE pSurface;
+    PDEVMODEW pdmScreen;
 
     TRACE("PDEVOBJ_Create(%p %p %d)\n", pGraphicsDevice, pdm, ldevtype);
 
@@ -815,6 +821,11 @@ PDEVOBJ_Create(
         /* Replace vtable by panning vtable */
         for (i = 0; i < gPanDispDrvCount; i++)
             ppdev->apfn[gPanDispDrvFn[i].iFunc] = gPanDispDrvFn[i].pfn;
+    }
+    else if (ldevtype == LDEV_DEVICE_DISPLAY && LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, pdm, &pdmScreen))
+    {
+        ExFreePoolWithTag(pdmScreen, GDITAG_DEVMODE);
+        ScaleSetDriverFunctions(ppdev);
     }
     else
     {

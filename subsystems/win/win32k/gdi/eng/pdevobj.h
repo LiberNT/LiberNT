@@ -78,6 +78,7 @@ typedef struct _GRAPHICS_DEVICE
     DWORD            ProtocolType;
     volatile LONG    lMonitorEvent;
     BOOLEAN          bLeftThisSession;
+    SIZEL            sizlOwn;                        /* The size it showed before it was duplicated */
 } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 
 typedef struct _PDEVOBJ
@@ -257,6 +258,11 @@ PDEVOBJ_vGetDeviceSize(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL pszlPixel,
     _Out_ PSIZEL pszlMm);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsScaled(
+    _In_ PPDEVOBJ ppdev);
 
 BOOL
 NTAPI

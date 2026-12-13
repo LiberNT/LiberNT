@@ -9,6 +9,7 @@
 #include <d3dkmthk.h>
 #include <winreg.h>
 #include <commctrl.h>
+#include <libernt/displayscale.h>
 #include "gdi/eng/displayattach.h"
 #include "gdi/eng/multilayout.h"
 #include "user/ntuser/multiwork.h"
@@ -2036,6 +2037,92 @@ TestNewDisplayBeside(void)
 }
 
 static void
+TestDisplaysAtPoint(void)
+{
+    RECTL Displays[3] = { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 }, { 1920, 0, 3200, 1024 } };
+
+    ok(MultiLayoutDisplaysAt(Displays, 3, 0, 0) == 3, "both duplicates do not show the origin\n");
+    ok(MultiLayoutDisplaysAt(Displays, 3, 1919, 1079) == 3, "both duplicates do not show their last pixel\n");
+    ok(MultiLayoutDisplaysAt(Displays, 3, 1920, 0) == 4, "the third display does not show its first pixel alone\n");
+    ok(MultiLayoutDisplaysAt(Displays, 3, 1920, 1024) == 0, "a display shows a point below the third one\n");
+    ok(MultiLayoutDisplaysAt(Displays, 3, -1, -1) == 0, "a display shows a hidden pointer\n");
+    ok(MultiLayoutDisplaysAt(Displays, 0, 0, 0) == 0, "no display shows the origin\n");
+}
+
+static void
+TestScaledPicture(void)
+{
+    static const struct
+    {
+        SIZEL Desktop, Screen;
+        RECTL Picture;
+    } Cases[] =
+    {
+        { { 1920, 1080 }, { 1280, 800 }, { 0, 40, 1280, 760 } },
+        { { 1280, 1024 }, { 1920, 1080 }, { 285, 0, 1635, 1080 } },
+        { { 1920, 1080 }, { 1280, 720 }, { 0, 0, 1280, 720 } },
+        { { 1080, 1920 }, { 1920, 1080 }, { 656, 0, 1263, 1080 } },
+        { { 30000, 1 }, { 640, 480 }, { 0, 239, 640, 240 } },
+        { { 1, 30000 }, { 640, 480 }, { 319, 0, 320, 480 } },
+    };
+    static const ULONG Desktop[4][4] =
+    {
+        { 0xFF000000, 0xFF0000FE, 0xFF102030, 0xFF102030 },
+        { 0xFF00FE00, 0xFFFE0000, 0xFF102030, 0xFF102030 },
+        { 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF },
+        { 0xFFFFFFFF, 0xFFFFFFFF, 0xFF000000, 0xFFFFFFFF },
+    };
+    const SIZEL Four = { 4, 4 }, Two = { 2, 2 };
+    ULONG Small[3][3], Large[4 * 2][4 * 2], Index, x, y;
+    RECTL Picture, Part, Scaled;
+    POINTL Point;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        MultiScalePicture(&Cases[Index].Desktop, &Cases[Index].Screen, &Picture);
+        ok(!memcmp(&Picture, &Cases[Index].Picture, sizeof(Picture)), "case %lu: the picture is at (%ld,%ld)-(%ld,%ld)\n", Index,
+           Picture.left, Picture.top, Picture.right, Picture.bottom);
+        SetRect((RECT *)&Part, 0, 0, Cases[Index].Desktop.cx, Cases[Index].Desktop.cy);
+        MultiScaleRect(&Cases[Index].Desktop, &Picture, &Part, &Scaled);
+        ok(!memcmp(&Picture, &Scaled, sizeof(Picture)), "case %lu: the whole desktop does not fill the picture\n", Index);
+        Point.x = Cases[Index].Desktop.cx - 1;
+        Point.y = Cases[Index].Desktop.cy - 1;
+        MultiScalePoint(&Cases[Index].Desktop, &Picture, &Point);
+        ok(Point.x >= Picture.left && Point.x < Picture.right && Point.y >= Picture.top && Point.y < Picture.bottom,
+           "case %lu: the desktop's last pixel is at (%ld,%ld)\n", Index, Point.x, Point.y);
+    }
+
+    MultiScalePicture(&Cases[0].Desktop, &Cases[0].Screen, &Picture);
+    SetRect((RECT *)&Part, 1, 1, 2, 2);
+    MultiScaleRect(&Cases[0].Desktop, &Picture, &Part, &Scaled);
+    ok(Scaled.left == 0 && Scaled.top == 40 && Scaled.right == 2 && Scaled.bottom == 42,
+       "a pixel between two is shown at (%ld,%ld)-(%ld,%ld)\n", Scaled.left, Scaled.top, Scaled.right, Scaled.bottom);
+
+    memset(Small, 0x55, sizeof(Small));
+    SetRect((RECT *)&Picture, 0, 0, 2, 2);
+    MultiScaleBits((const UCHAR *)Desktop, sizeof(Desktop[0]), &Four, (UCHAR *)Small, sizeof(Small[0]), &Picture, &Picture);
+    ok(Small[0][0] == 0xFF404040, "four colors mix to %#lx\n", Small[0][0]);
+    ok(Small[0][1] == 0xFF102030, "one color became %#lx\n", Small[0][1]);
+    ok(Small[1][0] == 0xFFFFFFFF, "white became %#lx\n", Small[1][0]);
+    ok(Small[1][1] == 0xFF808080, "black and white mix to %#lx\n", Small[1][1]);
+    ok(Small[0][2] == 0x55555555 && Small[2][0] == 0x55555555, "pixels beside the picture changed\n");
+
+    memset(Large, 0x55, sizeof(Large));
+    SetRect((RECT *)&Picture, 2, 2, 6, 6);
+    SetRect((RECT *)&Part, 4, 2, 6, 4);
+    MultiScaleBits((const UCHAR *)Desktop, sizeof(Desktop[0]), &Two, (UCHAR *)Large, sizeof(Large[0]), &Picture, &Part);
+    for (y = 0; y < ARRAYSIZE(Large); y++)
+    {
+        for (x = 0; x < ARRAYSIZE(Large[0]); x++)
+        {
+            const ULONG Expected = x >= 4 && x < 6 && y >= 2 && y < 4 ? Desktop[0][1] : 0x55555555;
+
+            ok(Large[y][x] == Expected, "pixel (%lu,%lu) is %#lx\n", x, y, Large[y][x]);
+        }
+    }
+}
+
+static void
 TestCloneModeChoice(void)
 {
     static const MULTI_LAYOUT_MODE Listed[] =
@@ -2308,6 +2395,8 @@ START_TEST(MultiMonitor)
     TestSourceChoice();
     TestNewDisplayDuplicates();
     TestNewDisplayBeside();
+    TestDisplaysAtPoint();
+    TestScaledPicture();
     TestCloneModeChoice();
     TestMonitorLeaves();
     TestMaximizeOffOrigin();

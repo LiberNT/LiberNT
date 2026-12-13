@@ -30,6 +30,7 @@
 #include "gpud3d.h"
 #include "gpud3d_internal.h"
 #include "gpuprepare.h"
+#include <libernt/displayscale.h>
 #include "gpulayout.h"
 #include "compinfo.h"
 #include "gpud3dshader.h"
@@ -225,6 +226,10 @@ struct ExtraOutput
     IDXGISwapChain1 *SwapChain;
     ID3D11Texture2D *BackBuffer;
     RECT Rect;
+    /* A duplicated monitor that lacks the size of its part of the canvas shows that part scaled into Picture */
+    LONG Width, Height;
+    RECTL Picture;
+    Texture Part, Scaled;
     WCHAR DisplayName[CCHDEVICENAME];
     ULONG PresentedBuffers;
     BOOL Registered;
@@ -1280,6 +1285,38 @@ struct MonitorLayout
     ULONG Count;
 };
 
+/* The size the monitor scans out, which differs from its part of the desktop when it shows that part scaled */
+static void ReadScanoutSize(const WCHAR *DeviceName, LONG *Width, LONG *Height)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    lstrcpynW(Open.DeviceName, DeviceName, ARRAYSIZE(Open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
+        return;
+    D3DKMT_CURRENTDISPLAYMODE Mode = {};
+    Mode.VidPnSourceId = Open.VidPnSourceId;
+    D3DKMT_QUERYADAPTERINFO Query = {};
+    Query.hAdapter = Open.hAdapter;
+    Query.Type = KMTQAITYPE_CURRENTDISPLAYMODE;
+    Query.pPrivateDriverData = &Mode;
+    Query.PrivateDriverDataSize = sizeof(Mode);
+    if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Mode.DisplayMode.Width != 0 && Mode.DisplayMode.Height != 0)
+    {
+        *Width = (LONG)Mode.DisplayMode.Width;
+        *Height = (LONG)Mode.DisplayMode.Height;
+    }
+    D3DKMT_CLOSEADAPTER Close = {};
+    Close.hAdapter = Open.hAdapter;
+    D3DKMTCloseAdapter(&Close);
+}
+
+static BOOL IsDuplicated(const MonitorLayout &Layout, ULONG Monitor)
+{
+    for (ULONG Index = 0; Index < Layout.Count; ++Index)
+        if (Index != Monitor && EqualRect(&Layout.Canvas[Index], &Layout.Canvas[Monitor]))
+            return TRUE;
+    return FALSE;
+}
+
 struct MonitorScan
 {
     MONITORINFOEXW Found[8];
@@ -1359,6 +1396,8 @@ static void DestroyExtraOutput(ULONG Index)
         Request.Output = Index + 1;
         NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_SETGPUOUTPUT);
     }
+    Output.Part.Reset();
+    Output.Scaled.Reset();
     Release(Output.BackBuffer);
     Release(Output.SwapChain);
     Release(Output.Staging);
@@ -1427,6 +1466,20 @@ static IDXGIAdapter1 *CreateScanoutDevice(const WCHAR *DeviceName, ID3D11Device 
     return Found;
 }
 
+static BOOL IsScaled(const ExtraOutput &Output)
+{
+    return Output.Width != Output.Rect.right - Output.Rect.left || Output.Height != Output.Rect.bottom - Output.Rect.top;
+}
+
+static BOOL CreateScaledPicture(ExtraOutput &Output, SIZEL Desktop)
+{
+    const FLOAT Black[4] = {0, 0, 0, 1};
+    if (!CreateTexture(Output.Part, Desktop.cx, Desktop.cy, TRUE) || !CreateTexture(Output.Scaled, Output.Width, Output.Height, TRUE))
+        return FALSE;
+    State.Context->ClearRenderTargetView(Output.Scaled.Target, Black);
+    return TRUE;
+}
+
 /* Every further monitor gets its own output, on the adapter that scans it out. */
 static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layout)
 {
@@ -1454,8 +1507,15 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
             }
         }
         Output.Rect = Layout.Canvas[Monitor];
+        const SIZEL Desktop = {Width, Height};
+        if (IsDuplicated(Layout, Monitor))
+            ReadScanoutSize(Layout.Device[Monitor], &Width, &Height);
+        const SIZEL Scanout = {Width, Height};
+        Output.Width = Width;
+        Output.Height = Height;
+        MultiScalePicture(&Desktop, &Scanout, &Output.Picture);
         lstrcpynW(Output.DisplayName, Layout.Device[Monitor], ARRAYSIZE(Output.DisplayName));
-        OutputWindow Placement = {Layout.Device[Monitor], Screen};
+        OutputWindow Placement = {Layout.Device[Monitor], {Screen.left, Screen.top, Screen.left + Width, Screen.top + Height}};
         Output.Window = DwmWindowThreadCreate(CreateOutputWindow, &Placement);
         DWM_GPU_OUTPUT Request = {};
         Request.StructSize = sizeof(Request);
@@ -1481,6 +1541,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
                      !Result(Output.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&Output.BackBuffer),
                              "GetBuffer"))
                 Failed = "swapchain";
+            else if (IsScaled(Output) && !CreateScaledPicture(Output, Desktop))
+                Failed = "scaled picture";
             else if (Output.Device != NULL)
             {
                 D3D11_TEXTURE2D_DESC Desc = {};
@@ -3217,6 +3279,11 @@ static BOOL LayoutKept(LONG Width, LONG Height)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         Extras[Index] = State.Extras[Index].Rect;
+        LONG ScanoutWidth = State.Extras[Index].Width, ScanoutHeight = State.Extras[Index].Height;
+        if (IsScaled(State.Extras[Index]))
+            ReadScanoutSize(State.Extras[Index].DisplayName, &ScanoutWidth, &ScanoutHeight);
+        if (ScanoutWidth != State.Extras[Index].Width || ScanoutHeight != State.Extras[Index].Height)
+            return FALSE;
         lstrcpynW(ExtraDevices[Index], State.Extras[Index].DisplayName, CCHDEVICENAME);
     }
     return DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, State.OutputDevice, Extras,
@@ -5249,11 +5316,12 @@ static BOOL OutputBlock(const RECT &Output, RECT Part, RECT *Block)
     return TRUE;
 }
 
-static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &Block)
+static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &Block,
+                      ID3D11Texture2D *Source = State.Canvas.Resource)
 {
     D3D11_BOX Box = {(UINT)(Block.left + Output.left), (UINT)(Block.top + Output.top), 0,
                      (UINT)(Block.right + Output.left), (UINT)(Block.bottom + Output.top), 1};
-    State.Context->CopySubresourceRegion(Target, 0, Block.left, Block.top, 0, State.Canvas.Resource, 0, &Box);
+    State.Context->CopySubresourceRegion(Target, 0, Block.left, Block.top, 0, Source, 0, &Box);
 }
 
 /* The back buffer was presented two frames ago: it needs this frame's and
@@ -5287,15 +5355,13 @@ static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG Presen
         CopyBlock(Target, Output, Copy.Parts[Index]);
 }
 
-static BOOL CopyThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
-                               const RECT &Output, ULONG PresentedBuffers)
+static BOOL CopyBlocksThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
+                                     const RECT &Output, const DWM_REPAIR_SET &Copy, ID3D11Texture2D *Source)
 {
-    DWM_REPAIR_SET Copy;
-    OutputBlocks(Output, PresentedBuffers, Copy);
     if (Copy.Count == 0)
         return TRUE;
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
-        CopyBlock(Staging, Output, Copy.Parts[Index]);
+        CopyBlock(Staging, Output, Copy.Parts[Index], Source);
     D3D11_MAPPED_SUBRESOURCE Mapped;
     if (!Result(State.Context->Map(Staging, 0, D3D11_MAP_READ, 0, &Mapped), "Map(output copy)"))
         return FALSE;
@@ -5311,9 +5377,64 @@ static BOOL CopyThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Co
     return TRUE;
 }
 
-static BOOL CopyForeignOutput(ExtraOutput &Output)
+static BOOL CopyThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
+                               const RECT &Output, ULONG PresentedBuffers)
 {
-    return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+    DWM_REPAIR_SET Copy;
+    OutputBlocks(Output, PresentedBuffers, Copy);
+    return CopyBlocksThroughStaging(Staging, Context, Target, Output, Copy, State.Canvas.Resource);
+}
+
+/* The filter reads one pixel beyond a changed part */
+static RECT ScaledPart(const ExtraOutput &Output, RECT Part)
+{
+    const SIZEL Desktop = {Output.Rect.right - Output.Rect.left, Output.Rect.bottom - Output.Rect.top};
+    RECT Whole, Scaled;
+    SetRect(&Whole, 0, 0, Desktop.cx, Desktop.cy);
+    InflateRect(&Part, 1, 1);
+    IntersectRect(&Part, &Part, &Whole);
+    MultiScaleRect(&Desktop, &Output.Picture, reinterpret_cast<const RECTL *>(&Part), reinterpret_cast<RECTL *>(&Scaled));
+    return Scaled;
+}
+
+static BOOL CopyScaledOutput(ExtraOutput &Output)
+{
+    DWM_REPAIR_SET Changed, Copy;
+    RECT Whole;
+    SetRect(&Whole, 0, 0, Output.Width, Output.Height);
+    OutputBlocks(Output.Rect, Output.PresentedBuffers, Changed);
+    Copy.Count = 0;
+    if (Output.PresentedBuffers < 2)
+        DwmRepairAdd(&Copy, Whole);
+    for (ULONG Index = 0; Index < Changed.Count; ++Index)
+        CopyBlock(Output.Part.Resource, Output.Rect, Changed.Parts[Index]);
+    for (ULONG Index = 0; Index < Changed.Count; ++Index)
+    {
+        RECT Part = ScaledPart(Output, Changed.Parts[Index]);
+        Constants Data = {};
+        SetRectangle(Data, Output.Picture.left, Output.Picture.top, Output.Picture.right, Output.Picture.bottom);
+        Data.SourceSize[2] = 1;
+        SetSampleExtent(Data, Output.Part, Output.Part.Width, Output.Part.Height);
+        if (!Draw(Output.Scaled, BlurCopy, Part, Data, Output.Part.View))
+            return FALSE;
+        DwmRepairAdd(&Copy, Part);
+    }
+    UnbindTextures();
+    if (Output.Device != NULL)
+        return CopyBlocksThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Whole, Copy, Output.Scaled.Resource);
+    for (ULONG Index = 0; Index < Copy.Count; ++Index)
+        CopyBlock(Output.BackBuffer, Whole, Copy.Parts[Index], Output.Scaled.Resource);
+    return TRUE;
+}
+
+static BOOL CopyExtraOutput(ExtraOutput &Output)
+{
+    if (IsScaled(Output))
+        return CopyScaledOutput(Output);
+    if (Output.Device != NULL)
+        return CopyThroughStaging(Output.Staging, Output.Context, Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+    CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
+    return TRUE;
 }
 
 /* This frame's repair in an output's coordinates. */
@@ -5338,6 +5459,11 @@ static BOOL PresentExtraOutputs()
         ExtraOutput &Output = State.Extras[Index];
         DWM_REPAIR_SET Damage;
         OutputDamage(Output.Rect, Damage);
+        /* Nothing of the output is on the monitor yet, and no damage stands for all of it */
+        if (Output.PresentedBuffers == 0)
+            Damage.Count = 0;
+        for (ULONG Part = 0; IsScaled(Output) && Part < Damage.Count; ++Part)
+            Damage.Parts[Part] = ScaledPart(Output, Damage.Parts[Part]);
         DXGI_PRESENT_PARAMETERS Present = {};
         Present.DirtyRectsCount = Damage.Count;
         Present.pDirtyRects = Damage.Parts;
@@ -5363,9 +5489,7 @@ DwmD3dEnd(void)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         ExtraOutput &Output = State.Extras[Index];
-        if (Output.Device == NULL)
-            CopyOutput(Output.BackBuffer, Output.Rect, Output.PresentedBuffers);
-        else if (!CopyForeignOutput(Output))
+        if (!CopyExtraOutput(Output))
             return DWM_GPU_FAILED;
     }
     State.WorkPending = TRUE;

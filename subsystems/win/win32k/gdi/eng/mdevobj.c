@@ -54,6 +54,54 @@ MDEVOBJ_bDisable(
     return bSuccess;
 }
 
+static BOOL
+MDEVOBJ_bDisplayJoins(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    return (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? EngpFirstDisplayJoins(pGraphicsDevice)
+                                                                         : EngpIsDisplayAttached(pGraphicsDevice);
+}
+
+/* A display stored as a duplicate of one whose size it lacks shows the desktop scaled again */
+static BOOL
+MDEVOBJ_bStoredDuplicateMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDEVMODEW *ppdm)
+{
+    PGRAPHICS_DEVICE pgdOther;
+    PDEVMODEW pdmOther;
+    DEVMODEW dm, dmOther;
+    ULONG iDevNum;
+
+    RtlZeroMemory(&dm, sizeof(dm));
+    if (!NT_SUCCESS(EngpGetDisplayDriverParameters(pGraphicsDevice, &dm)) || dm.dmPelsWidth == 0 ||
+        dm.dmPelsHeight == 0 || dm.dmBitsPerPel == 0 || !LDEVOBJ_bCaptureScaledMode(pGraphicsDevice, &dm, ppdm))
+    {
+        return FALSE;
+    }
+    for (iDevNum = 0; (pgdOther = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
+    {
+        RtlZeroMemory(&dmOther, sizeof(dmOther));
+        if (pgdOther == pGraphicsDevice || !MDEVOBJ_bDisplayJoins(pgdOther) ||
+            !NT_SUCCESS(EngpGetDisplayDriverParameters(pgdOther, &dmOther)) || dmOther.dmPosition.x != dm.dmPosition.x ||
+            dmOther.dmPosition.y != dm.dmPosition.y || dmOther.dmPelsWidth != dm.dmPelsWidth ||
+            dmOther.dmPelsHeight != dm.dmPelsHeight ||
+            !LDEVOBJ_bProbeAndCaptureDevmode(pgdOther, &dmOther, &pdmOther, TRUE))
+        {
+            continue;
+        }
+        if (pdmOther->dmPelsWidth == dm.dmPelsWidth && pdmOther->dmPelsHeight == dm.dmPelsHeight)
+        {
+            ExFreePoolWithTag(pdmOther, GDITAG_DEVMODE);
+            return TRUE;
+        }
+        ExFreePoolWithTag(pdmOther, GDITAG_DEVMODE);
+    }
+    ExFreePoolWithTag(*ppdm, GDITAG_DEVMODE);
+    *ppdm = NULL;
+    return FALSE;
+}
+
 PMDEVOBJ
 MDEVOBJ_Create(
     _In_opt_ PUNICODE_STRING pustrDeviceName,
@@ -111,8 +159,7 @@ MDEVOBJ_Create(
         }
         else if (!pustrDeviceName)
         {
-            if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? !EngpFirstDisplayJoins(pGraphicsDevice)
-                                                                            : !EngpIsDisplayAttached(pGraphicsDevice))
+            if (!MDEVOBJ_bDisplayJoins(pGraphicsDevice))
                 continue;
             bNewDisplay = EngpIsNewDisplay(pGraphicsDevice);
             if (bNewDisplay != (iPass == 1))
@@ -130,7 +177,8 @@ MDEVOBJ_Create(
         dwAccelerationLevel = EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice);
 
         /* Get or create a PDEV for these settings */
-        if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm ? pdm : &dmDefault, &localPdm, !pdm))
+        if ((!pdm && !bNewDisplay && MDEVOBJ_bStoredDuplicateMode(pGraphicsDevice, &localPdm)) ||
+            LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm ? pdm : &dmDefault, &localPdm, !pdm))
         {
             if (bNewDisplay)
             {
