@@ -1228,11 +1228,11 @@ UserUpdateDisplayInfo(
 {
     TEXTMETRICW tmw;
 
-    /* Update the system metrics */
-    InitMetrics();
-
     /* Set new size of the monitor */
     UserUpdateMonitorSize((HDEV)ppdev);
+
+    /* Update the system metrics */
+    InitMetrics();
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
