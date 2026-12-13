@@ -1438,10 +1438,12 @@ static void horizontal_single_operands( ULONG lane, const unsigned char *left,
                                         const unsigned char *right,
                                         ULONG64 *operand1, ULONG64 *operand2 )
 {
-    const unsigned char *source = lane < 2 ? left : right;
+    ULONG half = (lane / 4) * 16;
+    ULONG within_half = lane & 3;
+    const unsigned char *source = (within_half < 2 ? left : right) + half;
     ULONG first;
     ULONG second;
-    ULONG offset = (lane & 1) * 2 * sizeof(ULONG);
+    ULONG offset = (within_half & 1) * 2 * sizeof(ULONG);
 
     memcpy(&first, source + offset, sizeof(first));
     memcpy(&second, source + offset + sizeof(ULONG), sizeof(second));
@@ -1453,7 +1455,8 @@ static void horizontal_double_operands( ULONG lane, const unsigned char *left,
                                         const unsigned char *right,
                                         ULONG64 *operand1, ULONG64 *operand2 )
 {
-    const unsigned char *source = lane ? right : left;
+    ULONG half = (lane / 2) * 16;
+    const unsigned char *source = ((lane & 1) ? right : left) + half;
 
     memcpy(operand1, source, sizeof(*operand1));
     memcpy(operand2, source + sizeof(ULONG64), sizeof(*operand2));
@@ -1462,11 +1465,12 @@ static void horizontal_double_operands( ULONG lane, const unsigned char *left,
 static void evaluate_horizontal_packed_single_result( const unsigned char *left,
                                                       const unsigned char *right,
                                                       ULONG operation,
-                                                      unsigned char *result )
+                                                      unsigned char *result,
+                                                      ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 4; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 operand1;
         ULONG64 operand2;
@@ -1481,11 +1485,12 @@ static void evaluate_horizontal_packed_single_result( const unsigned char *left,
 
 static void collect_horizontal_packed_single_lane_flags( const unsigned char *left,
                                                          const unsigned char *right,
-                                                         ULONG operation, ULONG *lane_flags )
+                                                         ULONG operation, ULONG *lane_flags,
+                                                         ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 4; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 operand1;
         ULONG64 operand2;
@@ -1498,13 +1503,13 @@ static void collect_horizontal_packed_single_lane_flags( const unsigned char *le
 
 static ULONG select_horizontal_packed_single_lane( const unsigned char *left,
                                                    const unsigned char *right, ULONG operation,
-                                                   ULONG cause_flags )
+                                                   ULONG cause_flags, ULONG lane_count )
 {
-    ULONG lane_flags[4];
+    ULONG lane_flags[8];
     ULONG lane;
 
-    collect_horizontal_packed_single_lane_flags(left, right, operation, lane_flags);
-    for (lane = 0; lane < 4; lane++)
+    collect_horizontal_packed_single_lane_flags(left, right, operation, lane_flags, lane_count);
+    for (lane = 0; lane < lane_count; lane++)
     {
         if (lane_flags[lane] & cause_flags)
             return lane;
@@ -1515,11 +1520,12 @@ static ULONG select_horizontal_packed_single_lane( const unsigned char *left,
 static void evaluate_horizontal_packed_double_result( const unsigned char *left,
                                                       const unsigned char *right,
                                                       ULONG operation,
-                                                      unsigned char *result )
+                                                      unsigned char *result,
+                                                      ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 operand1;
         ULONG64 operand2;
@@ -1534,11 +1540,12 @@ static void evaluate_horizontal_packed_double_result( const unsigned char *left,
 
 static void collect_horizontal_packed_double_lane_flags( const unsigned char *left,
                                                          const unsigned char *right,
-                                                         ULONG operation, ULONG *lane_flags )
+                                                         ULONG operation, ULONG *lane_flags,
+                                                         ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 operand1;
         ULONG64 operand2;
@@ -1551,13 +1558,13 @@ static void collect_horizontal_packed_double_lane_flags( const unsigned char *le
 
 static ULONG select_horizontal_packed_double_lane( const unsigned char *left,
                                                    const unsigned char *right, ULONG operation,
-                                                   ULONG cause_flags )
+                                                   ULONG cause_flags, ULONG lane_count )
 {
-    ULONG lane_flags[2];
+    ULONG lane_flags[4];
     ULONG lane;
 
-    collect_horizontal_packed_double_lane_flags(left, right, operation, lane_flags);
-    for (lane = 0; lane < 2; lane++)
+    collect_horizontal_packed_double_lane_flags(left, right, operation, lane_flags, lane_count);
+    for (lane = 0; lane < lane_count; lane++)
     {
         if (lane_flags[lane] & cause_flags)
             return lane;
@@ -2502,8 +2509,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
         *operation != _FpCodeFmax)
         return FALSE;
-    if (*vex_256 && (!(*packed_double_operands || *packed_single_operands) ||
-                     *horizontal_operands))
+    if (*vex_256 && !(*packed_double_operands || *packed_single_operands))
         return FALSE;
 
     modrm_pos = opcode_pos + 1;
@@ -2735,7 +2741,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                           vex_256 ? 4 : 2) :
                       horizontal_operands ?
                       select_horizontal_packed_double_lane(packed_operand1, packed_operand2,
-                                                           operation, cause_flags) :
+                                                           operation, cause_flags,
+                                                           vex_256 ? 4 : 2) :
                       operation == _FpCodeRound ?
                       select_round_packed_double_lane(packed_operand2, round_mode, cause_flags) :
                       vex_256 ?
@@ -2759,7 +2766,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                           vex_256 ? 8 : 4) :
                       horizontal_operands ?
                       select_horizontal_packed_single_lane(packed_operand1, packed_operand2,
-                                                           operation, cause_flags) :
+                                                           operation, cause_flags,
+                                                           vex_256 ? 8 : 4) :
                       operation == _FpCodeRound ?
                       select_round_packed_single_lane(packed_operand2, round_mode, cause_flags) :
                       vex_256 ?
@@ -3079,7 +3087,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                     lane_exception_flags, lane_count);
         else if (horizontal_operands)
             collect_horizontal_packed_double_lane_flags(packed_operand1, packed_operand2,
-                                                        operation, lane_exception_flags);
+                                                        operation, lane_exception_flags,
+                                                        lane_count);
         else if (operation == _FpCodeRound)
             collect_round_packed_double_lane_flags(packed_operand2, round_mode,
                                                    lane_exception_flags);
@@ -3104,7 +3113,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                       lane_count);
         else if (horizontal_operands)
             evaluate_horizontal_packed_double_result(packed_operand1, packed_operand2,
-                                                     operation, packed_result);
+                                                     operation, packed_result,
+                                                     lane_count);
         else if (operation == _FpCodeRound)
             evaluate_round_packed_double_result(packed_operand2, _FpRoundNearest, packed_result);
         else if (vex_256)
@@ -3188,7 +3198,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                     lane_exception_flags, lane_count);
         else if (horizontal_operands)
             collect_horizontal_packed_single_lane_flags(packed_operand1, packed_operand2,
-                                                        operation, lane_exception_flags);
+                                                        operation, lane_exception_flags,
+                                                        lane_count);
         else if (operation == _FpCodeRound)
             collect_round_packed_single_lane_flags(packed_operand2, round_mode,
                                                    lane_exception_flags);
@@ -3210,7 +3221,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                       lane_count);
         else if (horizontal_operands)
             evaluate_horizontal_packed_single_result(packed_operand1, packed_operand2,
-                                                     operation, packed_result);
+                                                     operation, packed_result,
+                                                     lane_count);
         else if (operation == _FpCodeRound)
             evaluate_round_packed_single_result(packed_operand2, _FpRoundNearest, packed_result);
         else

@@ -8047,6 +8047,138 @@ static void TriggerVexPackedAddsubDouble256UpperInexact(int Lane1)
 #endif
 }
 
+#define TRIGGER_PACKED_VEX256_HORIZONTAL_SINGLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("vmovups %[destination], %%ymm0\n\t" \
+                                 #instruction " %[source], %%ymm0, %%ymm2\n\t" \
+                                 "vextractf128 $1, %%ymm2, %%xmm4\n\t" \
+                                 "movq %%xmm4, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm2", "xmm4", "memory"); \
+        else \
+            __asm__ __volatile__("vmovups %[destination], %%ymm0\n\t" \
+                                 "vmovups %[source], %%ymm1\n\t" \
+                                 #instruction " %%ymm1, %%ymm0, %%ymm2\n\t" \
+                                 "vextractf128 $1, %%ymm2, %%xmm4\n\t" \
+                                 "movq %%xmm4, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm1", "xmm2", "xmm4", "memory"); \
+    } while (0)
+
+#define TRIGGER_PACKED_VEX256_HORIZONTAL_DOUBLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("vmovupd %[destination], %%ymm0\n\t" \
+                                 #instruction " %[source], %%ymm0, %%ymm2\n\t" \
+                                 "vextractf128 $1, %%ymm2, %%xmm4\n\t" \
+                                 "pshufd $0xd, %%xmm4, %%xmm4\n\t" \
+                                 "movq %%xmm4, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm2", "xmm4", "memory"); \
+        else \
+            __asm__ __volatile__("vmovupd %[destination], %%ymm0\n\t" \
+                                 "vmovupd %[source], %%ymm1\n\t" \
+                                 #instruction " %%ymm1, %%ymm0, %%ymm2\n\t" \
+                                 "vextractf128 $1, %%ymm2, %%xmm4\n\t" \
+                                 "pshufd $0xd, %%xmm4, %%xmm4\n\t" \
+                                 "movq %%xmm4, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D[0]), [source] "m" (S[0]) \
+                                 : "xmm0", "xmm1", "xmm2", "xmm4", "memory"); \
+    } while (0)
+
+DECLSPEC_NOINLINE
+static void TriggerPackedVex256HaddSingleInexact(int Lane45, int Memory)
+{
+#if defined(_M_AMD64)
+    volatile unsigned int D[8] __attribute__((aligned(32))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U,
+          0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    volatile unsigned int S[8] __attribute__((aligned(32))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U,
+          0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+
+    D[Lane45 ? 6 : 4] = 0x3f8ccccdU;
+    D[Lane45 ? 7 : 5] = 0x3e4ccccdU;
+    TRIGGER_PACKED_VEX256_HORIZONTAL_SINGLE(vhaddps);
+#else
+    (void)Lane45;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedVex256HaddDoubleInexact(int Lane23, int Memory)
+{
+#if defined(_M_AMD64)
+    volatile unsigned long long D[4] __attribute__((aligned(32))) =
+        { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL,
+          0x3ff0000000000000ULL, 0x3ff0000000000000ULL };
+    volatile unsigned long long S[4] __attribute__((aligned(32))) =
+        { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL,
+          0x3ff0000000000000ULL, 0x3ff0000000000000ULL };
+    volatile unsigned long long *Pair = Lane23 == 3 ? S : D;
+
+    Pair[2] = 0x3ff199999999999aULL;
+    Pair[3] = 0x3fc999999999999aULL;
+    TRIGGER_PACKED_VEX256_HORIZONTAL_DOUBLE(vhaddpd);
+#else
+    (void)Lane23;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedVex256HsubSingleInexact(int Lane45, int Memory)
+{
+#if defined(_M_AMD64)
+    volatile unsigned int D[8] __attribute__((aligned(32))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U,
+          0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    volatile unsigned int S[8] __attribute__((aligned(32))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U,
+          0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+
+    D[Lane45 ? 6 : 4] = 0x3f8ccccdU;
+    D[Lane45 ? 7 : 5] = 0x3e4ccccdU;
+    TRIGGER_PACKED_VEX256_HORIZONTAL_SINGLE(vhsubps);
+#else
+    (void)Lane45;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedVex256HsubDoubleInexact(int Lane23, int Memory)
+{
+#if defined(_M_AMD64)
+    volatile unsigned long long D[4] __attribute__((aligned(32))) =
+        { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL,
+          0x3ff0000000000000ULL, 0x3ff0000000000000ULL };
+    volatile unsigned long long S[4] __attribute__((aligned(32))) =
+        { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL,
+          0x3ff0000000000000ULL, 0x3ff0000000000000ULL };
+    volatile unsigned long long *Pair = Lane23 == 3 ? S : D;
+
+    Pair[2] = 0x3ff199999999999aULL;
+    Pair[3] = 0x3fc999999999999aULL;
+    TRIGGER_PACKED_VEX256_HORIZONTAL_DOUBLE(vhsubpd);
+#else
+    (void)Lane23;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerVexAddDoubleYmmUpperInexact(void)
 {
@@ -9319,10 +9451,13 @@ START_TEST(runtime_fpieee_child)
                        strstr(Mode, "both") != NULL ? 2 : 0;
             int Lane23 = strstr(Mode, "lane3") != NULL ? 3 :
                          strstr(Mode, "lane2") != NULL ? 2 : -1;
+            int Lane45 = strstr(Mode, "lane5") != NULL ? 1 : 0;
 
             if (strstr(Mode, "haddps") != NULL)
             {
-                if (strstr(Mode, "inexact") != NULL && Lane23 >= 0)
+                if (strstr(Mode, "vhaddps256") != NULL && strstr(Mode, "inexact") != NULL)
+                    TriggerPackedVex256HaddSingleInexact(Lane45, MemoryMode);
+                else if (strstr(Mode, "inexact") != NULL && Lane23 >= 0)
                     TriggerPackedHaddSingleLane23Inexact(Lane23, MemoryMode);
                 else if (strstr(Mode, "inexact") != NULL)
                     TriggerPackedHaddSingleInexact(Kind, MemoryMode);
@@ -9333,7 +9468,9 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "haddpd") != NULL)
             {
-                if (strstr(Mode, "inexact") != NULL)
+                if (strstr(Mode, "vhaddpd256") != NULL && strstr(Mode, "inexact") != NULL)
+                    TriggerPackedVex256HaddDoubleInexact(Lane23, MemoryMode);
+                else if (strstr(Mode, "inexact") != NULL)
                     TriggerPackedHaddDoubleInexact(Kind, MemoryMode);
                 else if (strstr(Mode, "overflow") != NULL || strstr(Mode, "underflow") != NULL)
                     TriggerPackedHaddDoubleScaled(MemoryMode);
@@ -9342,7 +9479,9 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "hsubps") != NULL)
             {
-                if (strstr(Mode, "inexact") != NULL && Lane23 >= 0)
+                if (strstr(Mode, "vhsubps256") != NULL && strstr(Mode, "inexact") != NULL)
+                    TriggerPackedVex256HsubSingleInexact(Lane45, MemoryMode);
+                else if (strstr(Mode, "inexact") != NULL && Lane23 >= 0)
                     TriggerPackedHsubSingleLane23Inexact(Lane23, MemoryMode);
                 else if (strstr(Mode, "inexact") != NULL)
                     TriggerPackedHsubSingleInexact(Kind, MemoryMode);
@@ -9353,7 +9492,9 @@ START_TEST(runtime_fpieee_child)
             }
             else
             {
-                if (strstr(Mode, "inexact") != NULL)
+                if (strstr(Mode, "vhsubpd256") != NULL && strstr(Mode, "inexact") != NULL)
+                    TriggerPackedVex256HsubDoubleInexact(Lane23, MemoryMode);
+                else if (strstr(Mode, "inexact") != NULL)
                     TriggerPackedHsubDoubleInexact(Kind, MemoryMode);
                 else if (strstr(Mode, "overflow") != NULL || strstr(Mode, "underflow") != NULL)
                     TriggerPackedHsubDoubleScaled(MemoryMode);
@@ -12523,5 +12664,13 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "vaddsubps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:3fa6666700000000:0;");
     RunFpieeeCase(ExePath, "vaddsubpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:400000003feccccc:0;");
     RunFpieeeCase(ExePath, "vaddsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:3ff4cccc00000000:0;");
+    RunFpieeeCase(ExePath, "vhaddps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:400000003fa66667:0;");
+    RunFpieeeCase(ExePath, "vhaddps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:3fa6666740000000:0;");
+    RunFpieeeCase(ExePath, "vhaddpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:400000003ff4cccc:0;");
+    RunFpieeeCase(ExePath, "vhaddpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:3ff4cccc40000000:0;");
+    RunFpieeeCase(ExePath, "vhsubps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:3f666667:0;");
+    RunFpieeeCase(ExePath, "vhsubps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:3f66666700000000:0;");
+    RunFpieeeCase(ExePath, "vhsubpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:3feccccc:0;");
+    RunFpieeeCase(ExePath, "vhsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:3feccccc00000000:0;");
 
 }
