@@ -7,6 +7,10 @@
 
 #pragma once
 
+NTSTATUS TcpipRandomInitialize(VOID);
+
+VOID TcpipRandomShutdown(VOID);
+
 UINT Random(VOID);
 
 UINT CopyBufferToBufferChain(
@@ -56,6 +60,10 @@ VOID FreeNdisPacket( PNDIS_PACKET Packet );
 VOID PacketDataInitialize(VOID);
 
 VOID PacketDataShutdown(VOID);
+
+UINT PacketDataAllocationSize(UINT Length);
+
+UINT PacketAllocationSize(PNDIS_PACKET Packet);
 
 void GetDataPtr( PNDIS_PACKET Packet,
 		 UINT Offset,

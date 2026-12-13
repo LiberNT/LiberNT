@@ -10,28 +10,6 @@
 
 #include "precomp.h"
 
-static ULONG RandomSeed;
-
-
-UINT Random(
-    VOID)
-/*
- * FUNCTION: Returns a pseudo random number
- * RETURNS:
- *     Pseudo random number
- */
-{
-    ULONG Value = RandomSeed ^ (ULONG)KeQueryPerformanceCounter(NULL).QuadPart;
-
-    if (!Value)
-        Value = 0x9E3779B9;
-    Value ^= Value << 13;
-    Value ^= Value >> 17;
-    Value ^= Value << 5;
-    RandomSeed = Value;
-    return Value;
-}
-
 #if DBG
 static VOID DisplayIPHeader(
     PCHAR Header,

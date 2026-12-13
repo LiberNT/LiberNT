@@ -69,6 +69,31 @@ static VOID FreePacketData(PVOID Data)
         ExFreePoolWithTag(Header, PACKET_BUFFER_TAG);
 }
 
+UINT PacketDataAllocationSize(UINT Length)
+{
+    if (Length <= PACKET_DATA_LOOKASIDE_SIZE)
+        return sizeof(PACKET_DATA_HEADER) + PACKET_DATA_LOOKASIDE_SIZE;
+
+    ASSERT(Length <= MAXULONG - sizeof(PACKET_DATA_HEADER));
+    return sizeof(PACKET_DATA_HEADER) + Length;
+}
+
+UINT PacketAllocationSize(PNDIS_PACKET Packet)
+{
+    PNDIS_BUFFER Buffer;
+    PVOID Data;
+    UINT Length = 0;
+
+    /* AllocatePacketWithBuffer packets have one contiguous data buffer. */
+    NdisQueryPacket(Packet, NULL, NULL, &Buffer, NULL);
+    ASSERT(Buffer != NULL);
+    if (!Buffer)
+        return 0;
+
+    NdisQueryBuffer(Buffer, &Data, &Length);
+    return PacketDataAllocationSize(Length);
+}
+
 static inline
 INT SkipToOffset(
     PNDIS_BUFFER Buffer,
