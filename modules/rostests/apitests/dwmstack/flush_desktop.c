@@ -68,6 +68,7 @@ CheckFlush(HWND Window)
 {
     HANDLE Waits[2] = { Hidden.Drawn, CreateThread(NULL, 0, HiddenThread, NULL, 0, NULL) };
     DWORD Wait;
+    BOOL Painted;
     HRESULT Result;
 
     ok(Waits[1] != NULL, "The thread could not be started, error %lu\n", GetLastError());
@@ -77,13 +78,21 @@ CheckFlush(HWND Window)
     ok(Wait == WAIT_OBJECT_0 && Hidden.Ready, "The other desktop has no drawn window, wait %lu\n", Wait);
     if (Wait == WAIT_OBJECT_0 && Hidden.Ready)
     {
-        ok(Paint(Window, BLACK_BRUSH), "The shown window could not be drawn\n");
+        Painted = Paint(Window, BLACK_BRUSH);
+        ok(Painted, "The shown window could not be drawn\n");
+        if (!Painted)
+            goto Done;
         Result = DwmFlush();
         ok(Result == S_OK, "DwmFlush gave %#lx after a window of a hidden desktop drew\n", Result);
-        ok(Paint(Window, WHITE_BRUSH), "The shown window could not be drawn again\n");
+        Painted = Paint(Window, WHITE_BRUSH);
+        ok(Painted, "The shown window could not be drawn again\n");
+        if (!Painted)
+            goto Done;
         Result = DwmFlush();
         ok(Result == S_OK, "The second DwmFlush gave %#lx\n", Result);
     }
+
+Done:
     SetEvent(Hidden.Finish);
     Wait = WaitForSingleObject(Waits[1], GUARD_TIME);
     ok(Wait == WAIT_OBJECT_0, "The thread of the other desktop did not end, wait %lu\n", Wait);
