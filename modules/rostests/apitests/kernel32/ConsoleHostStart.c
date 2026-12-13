@@ -20,11 +20,10 @@ typedef struct _HOST_RUN
 
 static
 DWORD
-AllocConsoleOnMissingDesktop(VOID)
+AllocConsoleError(VOID)
 {
     DWORD Error;
 
-    RtlInitUnicodeString(&NtCurrentPeb()->ProcessParameters->DesktopInfo, L"WinSta0\\ConsoleHostStartMissing");
     SetLastError(ERROR_SUCCESS);
     if (AllocConsole())
         return ERROR_SUCCESS;
@@ -61,7 +60,7 @@ RunChild(
     STARTUPINFOW Startup = { sizeof(Startup) };
     WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
     PROCESS_INFORMATION Info;
-    BOOL ChildEnded = FALSE;
+    BOOL ChildEnded = FALSE, Started = FALSE;
     DWORD Message, Id, HostId = 0;
     LPOVERLAPPED Overlapped;
     HANDLE Job, Port;
@@ -70,14 +69,24 @@ RunChild(
     ZeroMemory(Run, sizeof(*Run));
     Job = CreateJobObjectW(NULL, NULL);
     Port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
-    ok(Job != NULL && Port != NULL, "Creating the job failed, error %lu\n", GetLastError());
+    if (!Job || !Port)
+    {
+        ok(FALSE, "Creating the job failed, error %lu\n", GetLastError());
+        goto Cleanup;
+    }
     Association.CompletionKey = Job;
     Association.CompletionPort = Port;
-    ok(SetInformationJobObject(Job, JobObjectAssociateCompletionPortInformation, &Association, sizeof(Association)),
-       "Setting the completion port failed, error %lu\n", GetLastError());
+    if (!SetInformationJobObject(Job, JobObjectAssociateCompletionPortInformation, &Association, sizeof(Association)))
+    {
+        ok(FALSE, "Setting the completion port failed, error %lu\n", GetLastError());
+        goto Cleanup;
+    }
     Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    ok(SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)),
-       "Setting the job limits failed, error %lu\n", GetLastError());
+    if (!SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)))
+    {
+        ok(FALSE, "Setting the job limits failed, error %lu\n", GetLastError());
+        goto Cleanup;
+    }
 
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" ConsoleHostStart %ls", Path, Mode);
@@ -85,16 +94,17 @@ RunChild(
                         &Startup, &Info))
     {
         skip("CreateProcessW failed, error %lu\n", GetLastError());
-        CloseHandle(Port);
-        CloseHandle(Job);
-        return FALSE;
+        goto Cleanup;
     }
     if (!AssignProcessToJobObject(Job, Info.hProcess))
     {
         skip("AssignProcessToJobObject failed, error %lu\n", GetLastError());
         TerminateProcess(Info.hProcess, 0);
-        ChildEnded = TRUE;
+        CloseHandle(Info.hThread);
+        CloseHandle(Info.hProcess);
+        goto Cleanup;
     }
+    Started = TRUE;
     ResumeThread(Info.hThread);
 
     while (!ChildEnded || (Run->HostStarted && !Run->HostEnded))
@@ -123,8 +133,92 @@ RunChild(
 
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
-    CloseHandle(Port);
-    CloseHandle(Job);
+
+Cleanup:
+    if (Port)
+        CloseHandle(Port);
+    if (Job)
+        CloseHandle(Job);
+    return Started;
+}
+
+/* The host is ended at its first breakpoint, which the loader raises before any code of the host runs */
+static
+BOOL
+RunChildWithKilledHost(
+    _Out_ HOST_RUN *Run)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
+    PROCESS_INFORMATION Info;
+    DEBUG_EVENT Event;
+    DWORD Status, HostId = 0;
+    HANDLE Host = NULL;
+
+    ZeroMemory(Run, sizeof(*Run));
+    GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" ConsoleHostStart killed", Path);
+    if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, DETACHED_PROCESS | DEBUG_PROCESS, NULL, NULL,
+                        &Startup, &Info))
+    {
+        skip("CreateProcessW failed, error %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    while (!Run->Finished || (Run->HostStarted && !Run->HostEnded))
+    {
+        if (!WaitForDebugEvent(&Event, WATCHDOG))
+            break;
+        Status = DBG_CONTINUE;
+        switch (Event.dwDebugEventCode)
+        {
+            case CREATE_PROCESS_DEBUG_EVENT:
+                if (Event.dwProcessId != Info.dwProcessId && !Run->HostStarted)
+                {
+                    HostId = Event.dwProcessId;
+                    Host = Event.u.CreateProcessInfo.hProcess;
+                    Run->HostStarted = TRUE;
+                }
+                if (Event.u.CreateProcessInfo.hFile)
+                    CloseHandle(Event.u.CreateProcessInfo.hFile);
+                break;
+            case LOAD_DLL_DEBUG_EVENT:
+                if (Event.u.LoadDll.hFile)
+                    CloseHandle(Event.u.LoadDll.hFile);
+                break;
+            case EXCEPTION_DEBUG_EVENT:
+                if (Event.u.Exception.ExceptionRecord.ExceptionCode != EXCEPTION_BREAKPOINT)
+                {
+                    Status = DBG_EXCEPTION_NOT_HANDLED;
+                }
+                else if (Run->HostStarted && Event.dwProcessId == HostId)
+                {
+                    ok(TerminateProcess(Host, 1), "Ending the console host failed, error %lu\n", GetLastError());
+                }
+                break;
+            case EXIT_PROCESS_DEBUG_EVENT:
+                if (Event.dwProcessId == Info.dwProcessId)
+                {
+                    Run->Finished = TRUE;
+                    Run->ExitCode = Event.u.ExitProcess.dwExitCode;
+                }
+                else if (Run->HostStarted && Event.dwProcessId == HostId)
+                {
+                    Run->HostEnded = TRUE;
+                }
+                break;
+        }
+        ContinueDebugEvent(Event.dwProcessId, Event.dwThreadId, Status);
+    }
+    if (!Run->Finished)
+    {
+        DebugActiveProcessStop(Info.dwProcessId);
+        TerminateProcess(Info.hProcess, 0);
+    }
+    WaitForSingleObject(Info.hProcess, INFINITE);
+
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
     return TRUE;
 }
 
@@ -134,7 +228,14 @@ START_TEST(ConsoleHostStart)
     HOST_RUN Run;
 
     if (winetest_get_mainargs(&Arguments) >= 3)
-        ExitProcess(strcmp(Arguments[2], "regular") ? AllocConsoleOnMissingDesktop() : AllocRegularConsole());
+    {
+        if (!strcmp(Arguments[2], "regular"))
+            ExitProcess(AllocRegularConsole());
+        if (!strcmp(Arguments[2], "missing"))
+            RtlInitUnicodeString(&NtCurrentPeb()->ProcessParameters->DesktopInfo,
+                                 L"WinSta0\\ConsoleHostStartMissing");
+        ExitProcess(AllocConsoleError());
+    }
 
     if (RunChild(L"missing", &Run))
     {
@@ -143,6 +244,17 @@ START_TEST(ConsoleHostStart)
         ok(Run.Finished, "AllocConsole still waits for a console host that ended\n");
         if (Run.Finished)
             ok(Run.ExitCode == ERROR_FILE_NOT_FOUND, "AllocConsole ended with error %lu\n", Run.ExitCode);
+    }
+    if (RunChildWithKilledHost(&Run))
+    {
+        ok(Run.HostStarted, "No console host was started to be ended\n");
+        ok(Run.HostEnded, "The console host is still there\n");
+        ok(Run.Finished, "AllocConsole still waits for a console host that never answered\n");
+        if (Run.Finished)
+        {
+            trace("AllocConsole without an answer ended with error %lu\n", Run.ExitCode);
+            ok(Run.ExitCode != ERROR_SUCCESS, "AllocConsole succeeded without a console host\n");
+        }
     }
     if (RunChild(L"regular", &Run))
     {
