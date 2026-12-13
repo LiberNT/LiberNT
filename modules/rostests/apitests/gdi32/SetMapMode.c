@@ -282,7 +282,53 @@ void Test_SetMapMode()
     DeleteDC(hDC);
 }
 
+static void Check_ScreenExtents(const char *When)
+{
+    int Round;
+
+    /* The second round gets the DC the first one gave back */
+    for (Round = 0; Round < 2; Round++)
+    {
+        HDC hDC = GetDC(NULL);
+        SIZE Extent = { 0, 0 };
+
+        ok(hDC != NULL, "%s: GetDC failed\n", When);
+        if (!hDC)
+            return;
+        ok(SetMapMode(hDC, MM_LOMETRIC) == MM_TEXT, "%s: a screen DC does not start in MM_TEXT\n", When);
+        GetViewportExtEx(hDC, &Extent);
+        ok(Extent.cx == GetDeviceCaps(hDC, HORZRES) && Extent.cy == -GetDeviceCaps(hDC, VERTRES),
+           "%s: screen DC %d maps millimetres to %ldx%ld pixels, the screen has %dx%d\n", When, Round + 1, Extent.cx,
+           -Extent.cy, GetDeviceCaps(hDC, HORZRES), GetDeviceCaps(hDC, VERTRES));
+        ReleaseDC(NULL, hDC);
+    }
+}
+
+static void Test_ScreenExtentsFollowMode(void)
+{
+    DEVMODEW Current = { .dmSize = sizeof(Current) }, Mode = { .dmSize = sizeof(Mode) };
+    DWORD Index;
+
+    Check_ScreenExtents("Before the mode change");
+    ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode could not be read\n");
+    for (Index = 0; EnumDisplaySettingsW(NULL, Index, &Mode); Index++)
+    {
+        if (Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth != Current.dmPelsWidth &&
+            Mode.dmPelsHeight != Current.dmPelsHeight &&
+            ChangeDisplaySettingsW(&Mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL)
+        {
+            ok_int(GetSystemMetrics(SM_CXSCREEN), Mode.dmPelsWidth);
+            Check_ScreenExtents("In the other mode");
+            ok_long(ChangeDisplaySettingsW(NULL, 0), DISP_CHANGE_SUCCESSFUL);
+            Check_ScreenExtents("Back in the first mode");
+            return;
+        }
+    }
+    skip("The display has no second mode\n");
+}
+
 START_TEST(SetMapMode)
 {
     Test_SetMapMode();
+    Test_ScreenExtentsFollowMode();
 }
