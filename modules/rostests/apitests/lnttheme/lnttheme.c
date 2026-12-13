@@ -9599,7 +9599,7 @@ RenderClassic(PCWSTR Output)
         (PFN_SET_STYLE)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
     WCHAR Path[MAX_PATH], ColorName[MAX_PATH], SizeName[MAX_PATH];
     NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
-    COLOR_TABLES Saved;
+    COLOR_TABLES Saved, Classic;
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -120, 1, 32, BI_RGB } };
     ULONG *Bits = NULL, Hash;
     HDC Memory = CreateCompatibleDC(NULL);
@@ -9620,11 +9620,15 @@ RenderClassic(PCWSTR Output)
     if (!ReadColorTables(&Saved))
         ExitProcess(3);
     pSetStyle(NULL, NULL, NULL, 0);
+    if (!ReadColorTables(&Classic))
+        ExitProcess(4);
+    CopyMemory(Classic.Defaults, Classic.Live, sizeof(Classic.Defaults));
+    WriteColorTables(&Classic);
     wsprintfA(Line, "active %d\n", IsThemeActive());
     WriteLine(File, Line);
     for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
     {
-        wsprintfA(Line, "color %d %06lx\n", Index, GetSysColor(Index));
+        wsprintfA(Line, "color %d %06lx\n", Index, Classic.Live[Index]);
         WriteLine(File, Line);
     }
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
