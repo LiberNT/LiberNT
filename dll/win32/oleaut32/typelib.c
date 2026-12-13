@@ -8557,6 +8557,10 @@ static HRESULT WINAPI ITypeLib2_fnGetCustData(
     TRACE("(%p)->(%s %p)\n", This, debugstr_guid(guid), pVarVal);
 
     pCData = TLB_get_custdata_by_guid(&This->custdata_list, guid);
+#ifdef __REACTOS__
+    VariantInit(pVarVal);
+    return pCData ? VariantCopy(pVarVal, &pCData->data) : S_OK;
+#else
     if(!pCData)
         return TYPE_E_ELEMENTNOTFOUND;
 
@@ -8564,6 +8568,7 @@ static HRESULT WINAPI ITypeLib2_fnGetCustData(
     VariantCopy(pVarVal, &pCData->data);
 
     return S_OK;
+#endif
 }
 
 /* ITypeLib2::GetLibStatistics
@@ -12075,6 +12080,10 @@ static HRESULT WINAPI ITypeInfo2_fnGetParamCustData(
         return TYPE_E_ELEMENTNOTFOUND;
 
     pCData = TLB_get_custdata_by_guid(&pFDesc->pParamDesc[indexParam].custdata_list, guid);
+#ifdef __REACTOS__
+    VariantInit(pVarVal);
+    return pCData ? VariantCopy(pVarVal, &pCData->data) : S_OK;
+#else
     if(!pCData)
         return TYPE_E_ELEMENTNOTFOUND;
 
@@ -12082,6 +12091,7 @@ static HRESULT WINAPI ITypeInfo2_fnGetParamCustData(
     VariantCopy(pVarVal, &pCData->data);
 
     return S_OK;
+#endif
 }
 
 /* ITypeInfo2::GetVarCustData
@@ -12104,6 +12114,10 @@ static HRESULT WINAPI ITypeInfo2_fnGetVarCustData(
         return TYPE_E_ELEMENTNOTFOUND;
 
     pCData = TLB_get_custdata_by_guid(&pVDesc->custdata_list, guid);
+#ifdef __REACTOS__
+    VariantInit(pVarVal);
+    return pCData ? VariantCopy(pVarVal, &pCData->data) : S_OK;
+#else
     if(!pCData)
         return TYPE_E_ELEMENTNOTFOUND;
 
@@ -12111,6 +12125,7 @@ static HRESULT WINAPI ITypeInfo2_fnGetVarCustData(
     VariantCopy(pVarVal, &pCData->data);
 
     return S_OK;
+#endif
 }
 
 /* ITypeInfo2::GetImplCustData
@@ -12133,6 +12148,10 @@ static HRESULT WINAPI ITypeInfo2_fnGetImplTypeCustData(
         return TYPE_E_ELEMENTNOTFOUND;
 
     pCData = TLB_get_custdata_by_guid(&pRDesc->custdata_list, guid);
+#ifdef __REACTOS__
+    VariantInit(pVarVal);
+    return pCData ? VariantCopy(pVarVal, &pCData->data) : S_OK;
+#else
     if(!pCData)
         return TYPE_E_ELEMENTNOTFOUND;
 
@@ -12140,6 +12159,7 @@ static HRESULT WINAPI ITypeInfo2_fnGetImplTypeCustData(
     VariantCopy(pVarVal, &pCData->data);
 
     return S_OK;
+#endif
 }
 
 /* ITypeInfo2::GetDocumentation2
@@ -13719,6 +13739,18 @@ static DWORD WMSFT_compile_custdata(struct list *custdata_list, WMSFT_TLBFile *f
     return ret;
 }
 
+#ifdef __REACTOS__
+static BOOL WMSFT_has_param_custdata(const TLBFuncDesc *desc)
+{
+    SHORT i;
+
+    for (i = 0; i < desc->funcdesc.cParams; ++i)
+        if (!list_empty(&desc->pParamDesc[i].custdata_list))
+            return TRUE;
+    return FALSE;
+}
+
+#endif
 static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
         WMSFT_TLBFile *file)
 {
@@ -13761,7 +13793,13 @@ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
         recorded_size += 6 * sizeof(INT); /* mandatory fields */
 
         /* optional fields */
+#ifdef __REACTOS__
+        if(WMSFT_has_param_custdata(desc))
+            recorded_size += (7 + desc->funcdesc.cParams) * sizeof(INT);
+        else
+#else
         /* TODO: oArgCustData - FuncSetCustData not impl yet */
+#endif
         if(!list_empty(&desc->custdata_list))
             recorded_size += 7 * sizeof(INT);
         else if(desc->HelpStringContext != 0)
@@ -13855,6 +13893,7 @@ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
         DWORD size = 6 * sizeof(INT), paramdefault_size = 0, *paramdefault;
 #ifdef __REACTOS__
         DWORD desc_size = WMSFT_FUNCDESC_SIZE + desc->funcdesc.cParams * WMSFT_ELEMDESC_SIZE;
+        BOOL param_custdata = WMSFT_has_param_custdata(desc);
 #endif
 
 #ifdef __REACTOS__
@@ -13883,10 +13922,11 @@ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
 #else
             (desc->funcdesc.invkind << 3) |
 #endif
-            (list_empty(&desc->custdata_list) ? 0 : 0x80) |
 #ifdef __REACTOS__
+            (list_empty(&desc->custdata_list) && !param_custdata ? 0 : 0x80) |
             ((DWORD)desc->funcdesc.callconv << 8);
 #else
+            (list_empty(&desc->custdata_list) ? 0 : 0x80) |
             (desc->funcdesc.callconv << 8);
 #endif
 
@@ -13911,7 +13951,11 @@ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
 
         /* optional fields */
         /* res9? resA? */
+#ifdef __REACTOS__
+        if(!list_empty(&desc->custdata_list) || param_custdata){
+#else
         if(!list_empty(&desc->custdata_list)){
+#endif
             size += 7 * sizeof(INT);
             funcrecord->HelpContext = desc->helpcontext;
             if(desc->HelpString)
@@ -13932,6 +13976,14 @@ static DWORD WMSFT_compile_typeinfo_aux(ITypeInfoImpl *info,
             funcrecord->resA = -1;
             funcrecord->HelpStringContext = desc->HelpStringContext;
             funcrecord->oCustData = WMSFT_compile_custdata(&desc->custdata_list, file);
+#ifdef __REACTOS__
+            if(param_custdata){
+                size += desc->funcdesc.cParams * sizeof(INT);
+                for(j = 0; j < desc->funcdesc.cParams; ++j)
+                    funcrecord->oArgCustData[j] = WMSFT_compile_custdata(&desc->pParamDesc[j].custdata_list, file);
+            }
+            if (FAILED(file->hres)) return -1;
+#endif
         }else if(desc->HelpStringContext != 0){
             size += 6 * sizeof(INT);
             funcrecord->HelpContext = desc->helpcontext;
@@ -14171,7 +14223,12 @@ static DWORD WMSFT_compile_typeinfo_ref(ITypeInfoImpl *info, WMSFT_TLBFile *file
     for(i = 0; i < info->typeattr.cImplTypes; ++i){
         chunk->href = info->impltypes[i].hRef;
         chunk->res04 = info->impltypes[i].implflags;
+#ifdef __REACTOS__
+        chunk->res08 = WMSFT_compile_custdata(&info->impltypes[i].custdata_list, file);
+        if (FAILED(file->hres)) return -1;
+#else
         chunk->res08 = -1;
+#endif
         if(i < info->typeattr.cImplTypes - 1)
             chunk->next = offs + sizeof(WMSFT_RefChunk) * (i + 1);
         else
@@ -16389,32 +16446,88 @@ static HRESULT WINAPI ICreateTypeInfo2_fnSetFuncCustData(ICreateTypeInfo2 *iface
         UINT index, REFGUID guid, VARIANT *varVal)
 {
     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+#ifdef __REACTOS__
+
+    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
+
+    if (!guid || !varVal)
+        return E_INVALIDARG;
+
+    if (index >= This->typeattr.cFuncs)
+        return TYPE_E_ELEMENTNOTFOUND;
+
+    return TLB_set_custdata(&This->funcdescs[index].custdata_list,
+            TLB_append_guid(&This->pTypeLib->guid_list, guid, -1), varVal);
+#else
     FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ICreateTypeInfo2_fnSetParamCustData(ICreateTypeInfo2 *iface,
         UINT funcIndex, UINT paramIndex, REFGUID guid, VARIANT *varVal)
 {
     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+#ifdef __REACTOS__
+
+    TRACE("%p %u %u %s %p\n", This, funcIndex, paramIndex, debugstr_guid(guid), varVal);
+
+    if (!guid || !varVal)
+        return E_INVALIDARG;
+
+    if (funcIndex >= This->typeattr.cFuncs || paramIndex >= (UINT)This->funcdescs[funcIndex].funcdesc.cParams)
+        return TYPE_E_ELEMENTNOTFOUND;
+
+    return TLB_set_custdata(&This->funcdescs[funcIndex].pParamDesc[paramIndex].custdata_list,
+            TLB_append_guid(&This->pTypeLib->guid_list, guid, -1), varVal);
+#else
     FIXME("%p %u %u %s %p - stub\n", This, funcIndex, paramIndex, debugstr_guid(guid), varVal);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ICreateTypeInfo2_fnSetVarCustData(ICreateTypeInfo2 *iface,
         UINT index, REFGUID guid, VARIANT *varVal)
 {
     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+#ifdef __REACTOS__
+
+    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
+
+    if (!guid || !varVal)
+        return E_INVALIDARG;
+
+    if (index >= This->typeattr.cVars)
+        return TYPE_E_ELEMENTNOTFOUND;
+
+    return TLB_set_custdata(&This->vardescs[index].custdata_list,
+            TLB_append_guid(&This->pTypeLib->guid_list, guid, -1), varVal);
+#else
     FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ICreateTypeInfo2_fnSetImplTypeCustData(ICreateTypeInfo2 *iface,
         UINT index, REFGUID guid, VARIANT *varVal)
 {
     ITypeInfoImpl *This = info_impl_from_ICreateTypeInfo2(iface);
+#ifdef __REACTOS__
+
+    TRACE("%p %u %s %p\n", This, index, debugstr_guid(guid), varVal);
+
+    if (!guid || !varVal)
+        return E_INVALIDARG;
+
+    if (index >= This->typeattr.cImplTypes)
+        return TYPE_E_ELEMENTNOTFOUND;
+
+    return TLB_set_custdata(&This->impltypes[index].custdata_list,
+            TLB_append_guid(&This->pTypeLib->guid_list, guid, -1), varVal);
+#else
     FIXME("%p %u %s %p - stub\n", This, index, debugstr_guid(guid), varVal);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI ICreateTypeInfo2_fnSetHelpStringContext(ICreateTypeInfo2 *iface,
