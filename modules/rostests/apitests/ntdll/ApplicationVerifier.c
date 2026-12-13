@@ -42,11 +42,19 @@
 #define SE_DEBUG_PRIVILEGE 20
 #endif
 #define AV_TIMEOUT_RESULT ((DWORD)0xDEAD0001)
+#define AV_EXPORTS_OK 60
+#define AV_EXPORTS_BAD 61
+#define AV_HOLDING_OK 62
+#define AV_HOLDING_BAD 63
+#define AV_HOLDING_MISSING 64
+#define AV_MISUSE_SURVIVED 70
+#define AV_MISUSE_SETUP_FAILED 71
 
 ULONG NTAPI RtlGetNtGlobalFlags(VOID);
 LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength, PULONG ReturnLength);
 LONG NTAPI NtSetSystemInformation(ULONG SystemInformationClass, PVOID SystemInformation, ULONG SystemInformationLength);
 BOOL extract_resource(const WCHAR *Filename, LPCWSTR ResourceName);
+ULONG DbgPrint(PCSTR Format, ...);
 LONG NTAPI RtlAdjustPrivilege(ULONG Privilege, BOOLEAN Enable, BOOLEAN CurrentThread, PBOOLEAN Enabled);
 
 static void
@@ -163,6 +171,294 @@ AvChildStopDispatch(void)
     AvChildOverflow();
 }
 
+static void
+AvChildExports(void)
+{
+    static const char * const ExpectedNames[] =
+    {
+        "AVrfAPILookupCallback",
+        "VerifierAddFreeMemoryCallback",
+        "VerifierCheckPageHeapAllocation",
+        "VerifierCreateRpcPageHeap",
+        "VerifierDeleteFreeMemoryCallback",
+        "VerifierDestroyRpcPageHeap",
+        "VerifierDisableFaultInjectionExclusionRange",
+        "VerifierDisableFaultInjectionTargetRange",
+        "VerifierEnableFaultInjectionExclusionRange",
+        "VerifierEnableFaultInjectionTargetRange",
+        "VerifierEnumerateResource",
+        "VerifierForceNormalHeap",
+        "VerifierGetInfoForException",
+        "VerifierGetMemoryForDump",
+        "VerifierGetPropertyValueByName",
+        "VerifierGetProviderHelper",
+        "VerifierIsAddressInAnyPageHeap",
+        "VerifierIsCurrentThreadHoldingLocks",
+        "VerifierIsDllEntryActive",
+        "VerifierIsPerUserSettingsEnabled",
+        "VerifierQueryRuntimeFlags",
+        "VerifierRedirectStopFunctions",
+        "VerifierSetFaultInjectionProbability",
+        "VerifierSetFlags",
+        "VerifierSetRuntimeFlags",
+        "VerifierStopMessage"
+    };
+    HMODULE Module = GetModuleHandleW(L"verifier.dll");
+    ULONG Index;
+    BOOL Valid = Module != NULL;
+
+    if (!Module)
+        ExitProcess(AV_EXPORTS_BAD);
+
+    for (Index = 0; Index < ARRAYSIZE(ExpectedNames); Index++)
+    {
+        if (!GetProcAddress(Module, ExpectedNames[Index]) ||
+            !GetProcAddress(Module, MAKEINTRESOURCEA(Index + 1)))
+        {
+            Valid = FALSE;
+        }
+    }
+
+    if (GetProcAddress(Module, MAKEINTRESOURCEA(ARRAYSIZE(ExpectedNames) + 1)) ||
+        GetProcAddress(Module, "VerifierLogMessage"))
+    {
+        Valid = FALSE;
+    }
+
+    ExitProcess(Valid ? AV_EXPORTS_OK : AV_EXPORTS_BAD);
+}
+
+typedef BOOL (WINAPI *AVRF_HOLDING_LOCKS_FN)(VOID);
+
+static void
+AvChildHoldingLocks(void)
+{
+    HMODULE Module = GetModuleHandleW(L"verifier.dll");
+    AVRF_HOLDING_LOCKS_FN IsHoldingLocks;
+    CRITICAL_SECTION CriticalSection;
+    BOOL Initial;
+    BOOL Inside;
+    BOOL After;
+
+    if (!Module)
+        ExitProcess(AV_HOLDING_MISSING);
+    IsHoldingLocks = (AVRF_HOLDING_LOCKS_FN)GetProcAddress(Module, "VerifierIsCurrentThreadHoldingLocks");
+    if (!IsHoldingLocks)
+        ExitProcess(AV_HOLDING_MISSING);
+
+    Initial = IsHoldingLocks();
+    InitializeCriticalSection(&CriticalSection);
+    EnterCriticalSection(&CriticalSection);
+    Inside = IsHoldingLocks();
+    LeaveCriticalSection(&CriticalSection);
+    After = IsHoldingLocks();
+    DeleteCriticalSection(&CriticalSection);
+
+    ExitProcess(!Initial && Inside && !After ? AV_HOLDING_OK : AV_HOLDING_BAD);
+}
+
+static CRITICAL_SECTION AvMisuseCriticalSection;
+
+static DWORD WINAPI
+AvOwnedReturnThread(PVOID Parameter)
+{
+    (void)Parameter;
+    EnterCriticalSection(&AvMisuseCriticalSection);
+    return 0;
+}
+
+static DWORD WINAPI
+AvOwnedExitThread(PVOID Parameter)
+{
+    (void)Parameter;
+    EnterCriticalSection(&AvMisuseCriticalSection);
+    ExitThread(0);
+    return 0;
+}
+
+static DWORD WINAPI
+AvForeignLeaveThread(PVOID Parameter)
+{
+    (void)Parameter;
+    LeaveCriticalSection(&AvMisuseCriticalSection);
+    return 0;
+}
+
+static void
+AvChildThreadOwnsLock(BOOL UseExitThread)
+{
+    HANDLE Thread;
+
+    InitializeCriticalSection(&AvMisuseCriticalSection);
+    Thread = CreateThread(NULL,
+                          0,
+                          UseExitThread ? AvOwnedExitThread : AvOwnedReturnThread,
+                          NULL,
+                          0,
+                          NULL);
+    if (!Thread)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    WaitForSingleObject(Thread, 5000);
+    CloseHandle(Thread);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildForeignLeave(void)
+{
+    HANDLE Thread;
+
+    InitializeCriticalSection(&AvMisuseCriticalSection);
+    EnterCriticalSection(&AvMisuseCriticalSection);
+    Thread = CreateThread(NULL, 0, AvForeignLeaveThread, NULL, 0, NULL);
+    if (!Thread)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    WaitForSingleObject(Thread, 5000);
+    CloseHandle(Thread);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsDoubleInit(void)
+{
+    InitializeCriticalSection(&AvMisuseCriticalSection);
+    InitializeCriticalSection(&AvMisuseCriticalSection);
+    DeleteCriticalSection(&AvMisuseCriticalSection);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsHeapFree(void)
+{
+    PVOID Block = HeapAlloc(GetProcessHeap(), 0, sizeof(CRITICAL_SECTION) * 2);
+
+    if (!Block)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    InitializeCriticalSection((PCRITICAL_SECTION)Block);
+    HeapFree(GetProcessHeap(), 0, Block);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsVmemFree(void)
+{
+    PVOID Block = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
+    if (!Block)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    InitializeCriticalSection((PCRITICAL_SECTION)Block);
+    VirtualFree(Block, 0, MEM_RELEASE);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsLeaveUnentered(void)
+{
+    InitializeCriticalSection(&AvMisuseCriticalSection);
+    LeaveCriticalSection(&AvMisuseCriticalSection);
+    DeleteCriticalSection(&AvMisuseCriticalSection);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsDeleteUninit(void)
+{
+    memset(&AvMisuseCriticalSection, 0, sizeof(AvMisuseCriticalSection));
+    DeleteCriticalSection(&AvMisuseCriticalSection);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static DWORD WINAPI
+AvWaiterThread(PVOID Parameter)
+{
+    WaitForSingleObject((HANDLE)Parameter, INFINITE);
+    return 0;
+}
+
+static void
+AvChildTerminateThread(void)
+{
+    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE Thread;
+
+    if (!Event)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    Thread = CreateThread(NULL, 0, AvWaiterThread, Event, CREATE_SUSPENDED, NULL);
+    if (!Thread)
+    {
+        CloseHandle(Event);
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    }
+    if (!TerminateThread(Thread, 0x55))
+    {
+        CloseHandle(Thread);
+        CloseHandle(Event);
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    }
+    WaitForSingleObject(Thread, 5000);
+    CloseHandle(Thread);
+    CloseHandle(Event);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildWaitZero(void)
+{
+    WaitForMultipleObjects(0, NULL, FALSE, 0);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildTypeMismatch(void)
+{
+    HANDLE Mutex = CreateMutexW(NULL, FALSE, NULL);
+    BOOL Result;
+
+    if (!Mutex)
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    Result = SetEvent(Mutex);
+    CloseHandle(Mutex);
+    ExitProcess(Result ? AV_MISUSE_SETUP_FAILED : AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildDebugPrint(void)
+{
+    OutputDebugStringA("AVTEST_OUTPUT_DEBUG_STRING\n");
+    DbgPrint("AVTEST_DBGPRINT\n");
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
+static void
+AvChildCsDllUnload(void)
+{
+    static const WCHAR DllPath[] = L"C:\\avrfcsdll.dll";
+    typedef VOID (NTAPI *AVRF_CS_ARM_FN)(VOID);
+    HMODULE Module;
+    AVRF_CS_ARM_FN Arm;
+
+    DeleteFileW(DllPath);
+    if (!extract_resource(DllPath, (LPCWSTR)(ULONG_PTR)110))
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    Module = LoadLibraryW(DllPath);
+    if (!Module)
+    {
+        DeleteFileW(DllPath);
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    }
+    Arm = (AVRF_CS_ARM_FN)GetProcAddress(Module, "AvrfCsArm");
+    if (!Arm)
+    {
+        FreeLibrary(Module);
+        DeleteFileW(DllPath);
+        ExitProcess(AV_MISUSE_SETUP_FAILED);
+    }
+    Arm();
+    FreeLibrary(Module);
+    DeleteFileW(DllPath);
+    ExitProcess(AV_MISUSE_SURVIVED);
+}
+
 static BOOL
 AvWriteDword(HKEY Key, PCWSTR Name, DWORD Value)
 {
@@ -203,8 +499,72 @@ AvEnableDebugPrivilege(VOID)
     return RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, TRUE, FALSE, &Enabled) >= 0;
 }
 
+static VOID
+AvAppendDebugString(HANDLE Process,
+                    const OUTPUT_DEBUG_STRING_INFO *Info,
+                    PSTR Capture,
+                    DWORD Capacity,
+                    DWORD *Length)
+{
+    union
+    {
+        CHAR Ansi[128];
+        WCHAR Unicode[128];
+    } Buffer;
+    DWORD CharSize = Info->fUnicode ? sizeof(WCHAR) : sizeof(CHAR);
+    DWORD TotalChars = Info->nDebugStringLength;
+    DWORD Offset = 0;
+
+    if (TotalChars > 65536)
+        TotalChars = 65536;
+
+    while (Offset < TotalChars && *Length + 1 < Capacity)
+    {
+        DWORD Chars = TotalChars - Offset;
+        SIZE_T BytesRead = 0;
+        DWORD Index;
+
+        if (Chars > ARRAYSIZE(Buffer.Ansi))
+            Chars = ARRAYSIZE(Buffer.Ansi);
+        if (!ReadProcessMemory(Process,
+                               (const UCHAR *)Info->lpDebugStringData + Offset * CharSize,
+                               &Buffer,
+                               Chars * CharSize,
+                               &BytesRead))
+        {
+            break;
+        }
+
+        for (Index = 0; Index < Chars && *Length + 1 < Capacity; Index++)
+        {
+            WCHAR Wide = Info->fUnicode ? Buffer.Unicode[Index] : (UCHAR)Buffer.Ansi[Index];
+
+            if (!Wide)
+                continue;
+            if (Wide == '\r' || Wide == '\n' || Wide == '\t' || (Wide >= 0x20 && Wide < 0x7f))
+                Capture[(*Length)++] = (CHAR)Wide;
+            else
+                Capture[(*Length)++] = '?';
+        }
+        Capture[*Length] = 0;
+        Offset += Chars;
+        if (BytesRead < Chars * CharSize)
+            break;
+    }
+}
+
 static DWORD
-AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, const DWORD *VerifierFlags, PCWSTR VerifierDlls)
+AvRunChildEx(PCWSTR ImagePath,
+             PCWSTR Mode,
+             DWORD Configure,
+             DWORD GlobalFlag,
+             const DWORD *VerifierFlags,
+             PCWSTR VerifierDlls,
+             BOOLEAN Debug,
+             PSTR DebugCapture,
+             DWORD DebugCaptureCapacity,
+             DWORD *DebugCaptureLength,
+             ULONG *BreakpointCount)
 {
     WCHAR KeyName[MAX_PATH + 128];
     WCHAR CommandLine[MAX_PATH + 128];
@@ -215,6 +575,13 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, con
     LONG Error;
     DWORD ExitCode = AV_TIMEOUT_RESULT;
     DWORD Wait;
+
+    if (DebugCaptureLength)
+        *DebugCaptureLength = 0;
+    if (DebugCapture && DebugCaptureCapacity)
+        DebugCapture[0] = 0;
+    if (BreakpointCount)
+        *BreakpointCount = 0;
 
     ImageName = wcsrchr(ImagePath, L'\\') ? wcsrchr(ImagePath, L'\\') + 1 : ImagePath;
     wcscpy(KeyName, AV_IFEO);
@@ -278,7 +645,9 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, con
     }
 
     swprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" ApplicationVerifier %ls", ImagePath, Mode);
-    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE,
+                        Debug ? DEBUG_ONLY_THIS_PROCESS : 0,
+                        NULL, NULL, &Startup, &Process))
     {
         ok(0, "CreateProcessW(%ls) failed, error %lu\n", CommandLine, GetLastError());
         if (Configure)
@@ -286,19 +655,68 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, con
         return AV_TIMEOUT_RESULT;
     }
 
-    Wait = WaitForSingleObject(Process.hProcess, 15000);
-    if (Wait == WAIT_OBJECT_0)
+    if (!Debug)
     {
-        if (!GetExitCodeProcess(Process.hProcess, &ExitCode))
+        Wait = WaitForSingleObject(Process.hProcess, 15000);
+        if (Wait == WAIT_OBJECT_0)
         {
-            ok(0, "GetExitCodeProcess failed, error %lu\n", GetLastError());
-            ExitCode = AV_TIMEOUT_RESULT;
+            if (!GetExitCodeProcess(Process.hProcess, &ExitCode))
+            {
+                ok(0, "GetExitCodeProcess failed, error %lu\n", GetLastError());
+                ExitCode = AV_TIMEOUT_RESULT;
+            }
+        }
+        else
+        {
+            ok(0, "child mode %ls did not exit, wait result 0x%lx\n", Mode, Wait);
+            TerminateProcess(Process.hProcess, AV_TIMEOUT_RESULT);
         }
     }
     else
     {
-        ok(0, "child mode %ls did not exit, wait result 0x%lx\n", Mode, Wait);
-        TerminateProcess(Process.hProcess, AV_TIMEOUT_RESULT);
+        DEBUG_EVENT DebugEvent;
+        BOOLEAN Exited = FALSE;
+
+        while (!Exited)
+        {
+            DWORD ContinueStatus = DBG_EXCEPTION_NOT_HANDLED;
+
+            if (!WaitForDebugEvent(&DebugEvent, 15000))
+            {
+                ok(0, "child debug mode %ls did not report an event, error %lu\n", Mode, GetLastError());
+                TerminateProcess(Process.hProcess, AV_TIMEOUT_RESULT);
+                break;
+            }
+
+            if (DebugEvent.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT && DebugCapture && DebugCaptureCapacity)
+            {
+                AvAppendDebugString(Process.hProcess,
+                                    &DebugEvent.u.DebugString,
+                                    DebugCapture,
+                                    DebugCaptureCapacity,
+                                    DebugCaptureLength);
+            }
+            else if (DebugEvent.dwDebugEventCode == EXCEPTION_DEBUG_EVENT)
+            {
+                if (DebugEvent.u.Exception.ExceptionRecord.ExceptionCode == STATUS_BREAKPOINT)
+                {
+                    if (BreakpointCount)
+                        (*BreakpointCount)++;
+                    ContinueStatus = DBG_CONTINUE;
+                }
+            }
+            else if (DebugEvent.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT)
+            {
+                ExitCode = DebugEvent.u.ExitProcess.dwExitCode;
+                Exited = TRUE;
+            }
+
+            if (!ContinueDebugEvent(DebugEvent.dwProcessId, DebugEvent.dwThreadId, ContinueStatus))
+            {
+                ok(0, "ContinueDebugEvent failed, error %lu\n", GetLastError());
+                break;
+            }
+        }
     }
 
     CloseHandle(Process.hThread);
@@ -308,6 +726,13 @@ AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, con
         RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
 
     return ExitCode;
+}
+
+static DWORD
+AvRunChild(PCWSTR ImagePath, PCWSTR Mode, DWORD Configure, DWORD GlobalFlag, const DWORD *VerifierFlags, PCWSTR VerifierDlls)
+{
+    return AvRunChildEx(ImagePath, Mode, Configure, GlobalFlag, VerifierFlags, VerifierDlls,
+                        FALSE, NULL, 0, NULL, NULL);
 }
 
 static DWORD WINAPI
@@ -468,6 +893,113 @@ AvExpectProviderCase(PCWSTR ImagePath,
        CaseName, LogLength, Log, ExpectedLog);
 }
 
+static BOOL
+AvCaptureHasVerifierStop(PCSTR Capture, ULONG ExpectedCode)
+{
+    PCSTR Hit = strstr(Capture, "VERIFIER STOP ");
+    ULONG Code = 0;
+    CHAR Digit;
+
+    if (!Hit)
+        return FALSE;
+    Hit += strlen("VERIFIER STOP ");
+    while ((Digit = *Hit) != 0)
+    {
+        ULONG Value;
+
+        if (Digit >= '0' && Digit <= '9')
+            Value = Digit - '0';
+        else if (Digit >= 'a' && Digit <= 'f')
+            Value = Digit - 'a' + 10;
+        else if (Digit >= 'A' && Digit <= 'F')
+            Value = Digit - 'A' + 10;
+        else
+            break;
+        Code = (Code << 4) | Value;
+        Hit++;
+    }
+    return *Hit == ':' && Code == ExpectedCode;
+}
+
+static BOOLEAN AvDebugControlValid;
+static ULONG AvDebugControlBreakpoints;
+
+static BOOL
+AvEnsureDebugControl(PCWSTR ImagePath)
+{
+    CHAR Capture[512];
+    DWORD CaptureLength = 0;
+    DWORD ExitCode;
+
+    if (AvDebugControlValid)
+        return TRUE;
+
+    ExitCode = AvRunChildEx(ImagePath, L"csdoubleinit", FALSE, 0, NULL, NULL,
+                            TRUE, Capture, sizeof(Capture), &CaptureLength, &AvDebugControlBreakpoints);
+    ok(ExitCode == AV_MISUSE_SURVIVED,
+       "debug control exit 0x%08lx, expected 0x%08lx\n",
+       ExitCode, (DWORD)AV_MISUSE_SURVIVED);
+    AvDebugControlValid = ExitCode == AV_MISUSE_SURVIVED;
+    return AvDebugControlValid;
+}
+
+static void
+AvExpectDebugStop(PCWSTR ImagePath,
+                  PCWSTR Mode,
+                  DWORD VerifierFlags,
+                  DWORD ExpectedExit,
+                  ULONG ExpectedStop,
+                  PCSTR CaseName)
+{
+    CHAR Capture[32768];
+    DWORD CaptureLength = 0;
+    ULONG Breakpoints = 0;
+    DWORD ExitCode;
+
+    if (!AvEnsureDebugControl(ImagePath))
+    {
+        skip("debug control for %s could not run\n", CaseName);
+        return;
+    }
+
+    CaptureLength = 0;
+    Capture[0] = 0;
+    ExitCode = AvRunChildEx(ImagePath, Mode, TRUE, 0x100, &VerifierFlags, NULL,
+                            TRUE, Capture, sizeof(Capture), &CaptureLength, &Breakpoints);
+    ok(ExitCode == ExpectedExit,
+       "case %s exit 0x%08lx, expected 0x%08lx\n",
+       CaseName, ExitCode, ExpectedExit);
+    ok(Breakpoints > AvDebugControlBreakpoints,
+       "case %s breakpoints %lu, control %lu\n",
+       CaseName, Breakpoints, AvDebugControlBreakpoints);
+    if (ExpectedStop)
+    {
+        ok(AvCaptureHasVerifierStop(Capture, ExpectedStop),
+           "case %s first verifier stop in debug output is not 0x%lx\n",
+           CaseName, ExpectedStop);
+    }
+}
+
+static void
+AvExpectDebugPrintCapture(PCWSTR ImagePath)
+{
+    CHAR Capture[32768];
+    DWORD CaptureLength = 0;
+    ULONG Breakpoints = 0;
+    DWORD ExitCode;
+
+    Capture[0] = 0;
+    ExitCode = AvRunChildEx(ImagePath, L"debugprint", FALSE, 0, NULL, NULL,
+                            TRUE, Capture, sizeof(Capture), &CaptureLength, &Breakpoints);
+    ok(ExitCode == AV_MISUSE_SURVIVED,
+       "debugprint exit 0x%08lx, expected 0x%08lx\n",
+       ExitCode, (DWORD)AV_MISUSE_SURVIVED);
+    ok(strstr(Capture, "AVTEST_OUTPUT_DEBUG_STRING") != NULL,
+       "OutputDebugString capture missing\n");
+    ok(strstr(Capture, "AVTEST_DBGPRINT") != NULL,
+       "DbgPrint capture missing\n");
+}
+
 static void
 AvRunProviderCases(PCWSTR ImagePath)
 {
@@ -597,6 +1129,9 @@ START_TEST(ApplicationVerifier)
     DWORD One = 1;
     DWORD Two = 2;
     DWORD FastFill = 0x8000;
+    DWORD LockChecks = 0x40000;
+    DWORD HandleChecks = 0x4;
+    DWORD DangerousChecks = 0x200;
     DWORD BothHeapModes = 0x8001;
     BOOL Wow64 = FALSE;
     DWORD ExpectedModulePath = AV_MODULE_PATH_SYSTEM32;
@@ -622,6 +1157,36 @@ START_TEST(ApplicationVerifier)
             AvChildProvider(FALSE);
         if (!strcmp(Argv[2], "providerthread"))
             AvChildProvider(TRUE);
+        if (!strcmp(Argv[2], "exports"))
+            AvChildExports();
+        if (!strcmp(Argv[2], "holdinglocks"))
+            AvChildHoldingLocks();
+        if (!strcmp(Argv[2], "csthreadreturn"))
+            AvChildThreadOwnsLock(FALSE);
+        if (!strcmp(Argv[2], "csthreadexit"))
+            AvChildThreadOwnsLock(TRUE);
+        if (!strcmp(Argv[2], "csforeignleave"))
+            AvChildForeignLeave();
+        if (!strcmp(Argv[2], "csdoubleinit"))
+            AvChildCsDoubleInit();
+        if (!strcmp(Argv[2], "csheapfree"))
+            AvChildCsHeapFree();
+        if (!strcmp(Argv[2], "csvmemfree"))
+            AvChildCsVmemFree();
+        if (!strcmp(Argv[2], "csleaveunentered"))
+            AvChildCsLeaveUnentered();
+        if (!strcmp(Argv[2], "csdeleteuninit"))
+            AvChildCsDeleteUninit();
+        if (!strcmp(Argv[2], "termthread"))
+            AvChildTerminateThread();
+        if (!strcmp(Argv[2], "waitzero"))
+            AvChildWaitZero();
+        if (!strcmp(Argv[2], "typemismatch"))
+            AvChildTypeMismatch();
+        if (!strcmp(Argv[2], "csdllunload"))
+            AvChildCsDllUnload();
+        if (!strcmp(Argv[2], "debugprint"))
+            AvChildDebugPrint();
     }
 
     if (!GetModuleFileNameW(NULL, ImagePath, ARRAYSIZE(ImagePath)))
@@ -670,4 +1235,25 @@ START_TEST(ApplicationVerifier)
 
     AvRunProviderCases(ImagePath);
     AvRunSystemWideCases(ImagePath);
+
+    AvExpectCase(ImagePath, L"exports", TRUE, 0x100, NULL, NULL, AV_EXPORTS_OK, "av-exports26");
+    AvExpectCase(ImagePath, L"holdinglocks", TRUE, 0x100, &LockChecks, NULL, AV_HOLDING_OK, "av-holdinglocks");
+    AvExpectCase(ImagePath, L"csthreadreturn", FALSE, 0, NULL, NULL, AV_MISUSE_SURVIVED, "baseline-csthreadreturn");
+    AvExpectCase(ImagePath, L"csthreadexit", FALSE, 0, NULL, NULL, AV_MISUSE_SURVIVED, "baseline-csthreadexit");
+    AvExpectCase(ImagePath, L"csforeignleave", FALSE, 0, NULL, NULL, AV_MISUSE_SURVIVED, "baseline-csforeignleave");
+    AvExpectDebugStop(ImagePath, L"csthreadreturn", LockChecks, STATUS_VERIFIER_STOP, 0x200, "av-csthreadreturn-stop");
+    AvExpectDebugStop(ImagePath, L"csthreadexit", LockChecks, STATUS_VERIFIER_STOP, 0x200, "av-csthreadexit-stop");
+    AvExpectDebugStop(ImagePath, L"csforeignleave", LockChecks, STATUS_VERIFIER_STOP, 0x206, "av-csforeignleave-stop");
+    AvExpectDebugStop(ImagePath, L"csdoubleinit", LockChecks, AV_MISUSE_SURVIVED, 0x211, "av-csdoubleinit-stop");
+    AvExpectDebugStop(ImagePath, L"csheapfree", LockChecks, AV_MISUSE_SURVIVED, 0, "av-csheapfree-stop");
+    AvExpectDebugStop(ImagePath, L"csvmemfree", LockChecks, AV_MISUSE_SURVIVED, 0, "av-csvmemfree-stop");
+    AvExpectDebugStop(ImagePath, L"csleaveunentered", LockChecks, AV_MISUSE_SURVIVED, 0, "av-csleaveunentered-stop");
+    AvExpectDebugStop(ImagePath, L"csdeleteuninit", LockChecks, AV_MISUSE_SURVIVED, 0, "av-csdeleteuninit-stop");
+    AvExpectDebugStop(ImagePath, L"csdllunload", LockChecks, AV_MISUSE_SURVIVED, 0x201, "av-csdllunload-stop");
+    AvExpectDebugStop(ImagePath, L"termthread", DangerousChecks, AV_MISUSE_SURVIVED, 0, "av-termthread-stop");
+    AvExpectDebugStop(ImagePath, L"waitzero", HandleChecks, AV_MISUSE_SURVIVED, 0, "av-waitzero-stop");
+    AvExpectDebugStop(ImagePath, L"typemismatch", HandleChecks, AV_MISUSE_SURVIVED, 0, "av-typemismatch-stop");
+
+    AvExpectDebugPrintCapture(ImagePath);
+
 }

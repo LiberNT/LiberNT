@@ -8,6 +8,7 @@
 107 10 "avrfap2.dll"
 108 10 "avrfaf4.dll"
 109 10 "avrfa1.dll"
+110 10 "avrfcsdll.dll"
 
 NORMAL_FRAMECAPTIONMIN BITMAP "bmp1.bmp"
 NORMAL_FRAMECAPTIONMIN_BMP BITMAP "bmp1.bmp"
