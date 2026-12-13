@@ -605,6 +605,7 @@ static void TestCaptionButtons(void)
     TITLEBARINFOEX Info = {sizeof(Info)};
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
+    BOOL NoTransition = TRUE;
     HWND Wnd;
     UINT Dpi;
 
@@ -621,7 +622,7 @@ static void TestCaptionButtons(void)
     Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     RegisterClassW(&Class);
-    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW,
                           MulDiv(40, Dpi, 96), MulDiv(40, Dpi, 96), MulDiv(360, Dpi, 96), MulDiv(200, Dpi, 96), NULL,
                           NULL, Class.hInstance, NULL);
     ok(Wnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
@@ -630,9 +631,12 @@ static void TestCaptionButtons(void)
         pSetThreadDpiAwarenessContext(OldContext);
         return;
     }
+    DwmSetWindowAttribute(Wnd, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    ShowWindow(Wnd, SW_SHOWNORMAL);
     SetForegroundWindow(Wnd);
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
     Pump(800);
+    DwmFlush();
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
     if (Dpi <= 96)
     {
