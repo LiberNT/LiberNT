@@ -32,6 +32,7 @@ typedef struct
     char *CTypeLocale;
     char *CollateLocale;
     int Mbcp;
+    int LowerC4;
     _invalid_parameter_handler OldHandler;
     int HandlerInstalled;
 } MBSTRING_LEGACY_STATE;
@@ -60,6 +61,7 @@ static int EnterMbstringLegacyState(MBSTRING_LEGACY_STATE *State,
 
     memset(State, 0, sizeof(*State));
     State->Mbcp = _getmbcp();
+    State->LowerC4 = _mbctolower(0xc4);
     State->CTypeLocale = CopyMbstringLocaleSetting(LC_CTYPE, Name);
     State->CollateLocale = CopyMbstringLocaleSetting(LC_COLLATE, Name);
     if (!State->CTypeLocale || !State->CollateLocale)
@@ -98,7 +100,7 @@ static void LeaveMbstringLegacyState(MBSTRING_LEGACY_STATE *State, const char *N
         CTypeResult = setlocale(LC_CTYPE, State->CTypeLocale);
     if (State->CollateLocale)
         CollateResult = setlocale(LC_COLLATE, State->CollateLocale);
-    MbcpResult = _setmbcp(State->Mbcp);
+    MbcpResult = _setmbcp(State->Mbcp == 0 ? _MB_CP_ANSI : State->Mbcp);
     CurrentMbcp = _getmbcp();
 
     ok(CTypeResult != NULL, "%s ctype locale restore failed\n", Name);
@@ -106,6 +108,9 @@ static void LeaveMbstringLegacyState(MBSTRING_LEGACY_STATE *State, const char *N
     ok(MbcpResult == 0 && CurrentMbcp == State->Mbcp,
        "%s code page restore failed: %d/%d expected %d\n",
        Name, MbcpResult, CurrentMbcp, State->Mbcp);
+    ok(_mbctolower(0xc4) == State->LowerC4,
+       "%s single-byte mapping changed from 0x%x to 0x%x\n",
+       Name, State->LowerC4, _mbctolower(0xc4));
 
     free(State->CTypeLocale);
     free(State->CollateLocale);
