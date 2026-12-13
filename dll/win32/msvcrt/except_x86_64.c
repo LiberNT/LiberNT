@@ -2743,6 +2743,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG64 operand2;
     ULONG64 result;
     ULONG64 destination_operand;
+    ULONG64 original_destination_operand;
     ULONG single_flags = 0;
     ULONG single_result = 0;
     ULONG64 single_float_result = 0;
@@ -2788,6 +2789,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     compare_flags_operation = operation == _FpCodeCompare && compare_predicate == ~0ul;
+    memcpy(&original_destination_operand, &context->FltSave.XmmRegisters[destination].Low,
+           sizeof(original_destination_operand));
+    if (single_float_operands)
+        original_destination_operand = (ULONG)original_destination_operand;
     if (vex_256)
     {
         if (!read_vex256_xmm(context, operand1_source, packed_operand1))
@@ -3453,7 +3458,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         result_format = integer_destination ? _FpFormatI32 :
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
         result = integer_destination ? 0 :
-                 operation == _FpCodeSquareRoot && (cause_flags & 16) ? destination_operand :
+                 operation == _FpCodeSquareRoot && (cause_flags & 16) ? original_destination_operand :
                  operation == _FpCodeRound && vex_operands && (cause_flags & 16) ? destination_operand :
                  operand1;
         if (compare_flags_operation)
@@ -3689,7 +3694,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
             scalar_result_written = TRUE;
         }
-        if (vex_operands && scalar_result_written)
+        if (vex_operands && scalar_result_written && operation != _FpCodeSquareRoot)
         {
             ULONG scalar_size = single_float_operands || single_integer_source || single_float_source ?
                                 sizeof(ULONG) : sizeof(ULONG64);
