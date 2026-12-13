@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests that enumerating display devices does not wait for a new adapter's bus relations
+ * PURPOSE:     Tests that enumerating display devices and their monitors does not wait for a new adapter's bus relations
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -29,9 +29,9 @@ typedef struct _FIXTURE_EVENTS
 
 static DWORD WINAPI EnumThread(PVOID Parameter)
 {
-    DISPLAY_DEVICEW Display;
+    DISPLAY_DEVICEW Display, Monitor;
     PDWORD Count = Parameter;
-    DWORD Index;
+    DWORD Index, MonitorIndex;
 
     for (Index = 0;; Index++)
     {
@@ -39,6 +39,13 @@ static DWORD WINAPI EnumThread(PVOID Parameter)
         Display.cb = sizeof(Display);
         if (!EnumDisplayDevicesW(NULL, Index, &Display, 0))
             break;
+        for (MonitorIndex = 0;; MonitorIndex++)
+        {
+            ZeroMemory(&Monitor, sizeof(Monitor));
+            Monitor.cb = sizeof(Monitor);
+            if (!EnumDisplayDevicesW(Display.DeviceName, MonitorIndex, &Monitor, 0))
+                break;
+        }
     }
     *Count = Index;
     return 0;
