@@ -231,6 +231,9 @@ WdmAudOpenSysaudio(
     Client->Process = IoGetCurrentProcess();
     ObReferenceObject(Client->Process);
 
+    /* the client uses the lock of the list it is in */
+    Client->Lock = &DeviceExtension->Lock;
+
     /* initialize mixer event list */
     InitializeListHead(&Client->MixerEventList);
 
