@@ -551,7 +551,15 @@ TestSpanningBcb(VOID)
 
 static
 VOID
-TestUnalignedBcb(VOID)
+CheckUnalignedPin(
+    _In_ PCSTR Label,
+    _In_ PCSTR FlushLabel,
+    _In_ PCSTR CleanLabel,
+    _In_ LONGLONG PinOffset,
+    _In_ ULONG PinLength,
+    _In_ LONGLONG Lsn,
+    _In_ LONGLONG PageOffset,
+    _In_ ULONG PageLength)
 {
     static const LONGLONG NoLsn[TEST_PAGES] = { 0 };
     LARGE_INTEGER Offset;
@@ -561,34 +569,42 @@ TestUnalignedBcb(VOID)
     BOOLEAN Ret = FALSE;
     LONG First;
 
-    Offset.QuadPart = 2 * PAGE_SIZE + 64;
+    Offset.QuadPart = PinOffset;
     KmtStartSeh();
-    Ret = CcPinRead(TestFileObject, &Offset, 32, PIN_WAIT, &Bcb, (PVOID *)&Buffer);
+    Ret = CcPinRead(TestFileObject, &Offset, PinLength, PIN_WAIT, &Bcb, (PVOID *)&Buffer);
     KmtEndSeh(STATUS_SUCCESS);
 
-    if (!ok(Ret, "h: CcPinRead of 32 bytes in page 2 failed\n"))
+    if (!ok(Ret, "%s: CcPinRead of 0x%lx bytes at 0x%I64x failed\n", Label, PinLength, PinOffset))
         return;
 
     Buffer[0] = 0xC0DE0700;
-    BcbLsn.QuadPart = 700;
+    BcbLsn.QuadPart = Lsn;
     CcSetDirtyPinnedData(Bcb, &BcbLsn);
     CcUnpinData(Bcb);
 
-    CheckDirtyRange("h", 2 * PAGE_SIZE + 64, 32, 700);
+    CheckDirtyRange(Label, PageOffset, PageLength, Lsn);
 
     First = EventCount;
-    FlushFile("h-flush", STATUS_SUCCESS, PAGE_SIZE);
+    FlushFile(FlushLabel, STATUS_SUCCESS, PageLength);
     ok_eq_long(EventCount - First, 2L);
-    CheckFlushEvent("h-flush", First, 700);
-    if (ok(First + 1 < MAX_EVENTS && First + 1 < EventCount, "h-flush: missing write event\n"))
+    CheckFlushEvent(FlushLabel, First, Lsn);
+    if (ok(First + 1 < MAX_EVENTS && First + 1 < EventCount, "%s: missing write event\n", FlushLabel))
     {
-        ok(Events[First + 1].Type == EventWrite, "h-flush: event %ld has type %d instead of a write\n",
-           First + 1, Events[First + 1].Type);
-        ok(Events[First + 1].Offset == 2 * PAGE_SIZE, "h-flush: write at offset 0x%I64x\n", Events[First + 1].Offset);
-        ok(Events[First + 1].Length == PAGE_SIZE, "h-flush: write of length 0x%lx\n", Events[First + 1].Length);
+        ok(Events[First + 1].Type == EventWrite, "%s: event %ld has type %d instead of a write\n",
+           FlushLabel, First + 1, Events[First + 1].Type);
+        ok(Events[First + 1].Offset == PageOffset, "%s: write at offset 0x%I64x\n", FlushLabel, Events[First + 1].Offset);
+        ok(Events[First + 1].Length == PageLength, "%s: write of length 0x%lx\n", FlushLabel, Events[First + 1].Length);
     }
 
-    CheckDirtyPages("h-clean", 0, NoLsn, 0);
+    CheckDirtyPages(CleanLabel, 0, NoLsn, 0);
+}
+
+static
+VOID
+TestUnalignedBcb(VOID)
+{
+    CheckUnalignedPin("h", "h-flush", "h-clean", 2 * PAGE_SIZE + 64, 32, 700, 2 * PAGE_SIZE, PAGE_SIZE);
+    CheckUnalignedPin("i", "i-flush", "i-clean", 2 * PAGE_SIZE - 32, 64, 800, PAGE_SIZE, 2 * PAGE_SIZE);
 }
 
 static
