@@ -50,6 +50,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ndis.genet_firmware
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genet-firmware-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME tcpip.echo_reply
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/echo-reply-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     foreach(driver nvnet vmxnet3)
         add_test(NAME ndis.${driver}_rx_burst
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rx-burst-test.py
