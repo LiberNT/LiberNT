@@ -62,6 +62,15 @@ NtfsFileRecordGetReference(
     return ((ULONGLONG)Record->Header->SequenceNumber << 48) | Record->RecordNumber;
 }
 
+NTSTATUS
+NtfsFileRecordCheckDurableState(
+    _In_ PNtfsFileRecord Fr)
+{
+    PFileRecord Record = reinterpret_cast<PFileRecord>(Fr);
+
+    return Record ? Record->CheckDurableState() : STATUS_INVALID_PARAMETER;
+}
+
 USHORT
 NtfsFileRecordGetLinkCount(
     _In_ PNtfsFileRecord Fr)
