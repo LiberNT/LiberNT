@@ -597,6 +597,7 @@ TestBcbCompleteFlushDuringFlush(void)
     ULONG64 Generation;
     ULONG64 Oldest, Newest;
     ULONG Count;
+    int Error;
 
     FileCreate(&File, 8 * MB);
     CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
@@ -614,12 +615,22 @@ TestBcbCompleteFlushDuringFlush(void)
     First.Map = &Map;
     Second.Map = &Map;
     Third.Map = &Map;
-    CHECK(pthread_create(&FirstThread, NULL, FlushThread, &First) == 0);
+    Error = pthread_create(&FirstThread, NULL, FlushThread, &First);
+    CHECK(Error == 0);
+    if (Error != 0)
+        return;
     while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
         sched_yield();
 
     Generation = CcBcbBeginFlush(&Map);
-    CHECK(pthread_create(&SecondThread, NULL, FlushThread, &Second) == 0);
+    Error = pthread_create(&SecondThread, NULL, FlushThread, &Second);
+    CHECK(Error == 0);
+    if (Error != 0)
+    {
+        __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
+        CHECK(pthread_join(FirstThread, NULL) == 0);
+        return;
+    }
     while (__atomic_load_n(&CcHostResourceWaiters, __ATOMIC_ACQUIRE) == 0 &&
            !__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE))
         sched_yield();
