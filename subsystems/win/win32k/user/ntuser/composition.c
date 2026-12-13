@@ -510,6 +510,7 @@ static ATOM *const g_ComposedAtoms[] =
     &AtomDwmTransitionCurve,
     &AtomDwmTransitionProgress,
     &AtomDwmCompositionHold,
+    &AtomDwmShellHold,
     &AtomDwmWallpaperDim,
     &AtomDwmGlassClip,
     &AtomDwmCloseTransitionProgress,
@@ -1120,14 +1121,21 @@ IntCompositionFrontAwaitsPaint(_In_ REDIRECT_ENTRY *Entry)
 }
 
 static BOOLEAN
-IntCompositionHeld(VOID)
+IntCompositionHoldRuns(_In_ PWND Desktop, _In_ ATOM Atom)
 {
-    PWND Desktop = UserGetDesktopWindow();
-    ULONG Start = Desktop != NULL && AtomDwmCompositionHold != 0 ?
-                  (ULONG)(ULONG_PTR)UserGetProp(Desktop, AtomDwmCompositionHold, FALSE) : 0;
+    ULONG Start = Atom != 0 ? (ULONG)(ULONG_PTR)UserGetProp(Desktop, Atom, FALSE) : 0;
 
     /* The owner's clock can run a tick ahead of this one: a start up to one hold length ahead counts as held */
     return Start != 0 && EngGetTickCount32() - Start + DWM_COMPOSITION_HOLD_MS < 2 * DWM_COMPOSITION_HOLD_MS;
+}
+
+static BOOLEAN
+IntCompositionHeld(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+
+    return Desktop != NULL && (IntCompositionHoldRuns(Desktop, AtomDwmCompositionHold) ||
+                               IntCompositionHoldRuns(Desktop, AtomDwmShellHold));
 }
 
 NTSTATUS
@@ -3174,7 +3182,7 @@ VOID
 IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom)
 {
     ASSERT(UserIsEnteredExclusive());
-    if (Atom == AtomDwmCompositionHold && Wnd == UserGetDesktopWindow())
+    if ((Atom == AtomDwmCompositionHold || Atom == AtomDwmShellHold) && Wnd == UserGetDesktopWindow())
     {
         if (gbCompositionEnabled)
             IntCompositionDwmWake();

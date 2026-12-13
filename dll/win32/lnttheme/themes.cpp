@@ -990,11 +990,15 @@ PaintThreadWindow(HWND Window, LPARAM Param)
 
 struct CompositionHold
 {
-    CompositionHold() { SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1)); }
+    CompositionHold() { Renew(); }
     ~CompositionHold()
     {
         EnumThreadWindows(GetCurrentThreadId(), PaintThreadWindow, 0);
         RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
+    }
+    static void Renew()
+    {
+        SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1));
     }
 };
 
@@ -1006,8 +1010,10 @@ TellChildThemeChanged(HWND Window, LPARAM)
 }
 
 BOOL CALLBACK
-TellThemeChanged(HWND Window, LPARAM)
+TellThemeChanged(HWND Window, LPARAM Hold)
 {
+    if (Hold)
+        CompositionHold::Renew();
     /* A request that times out is taken back from a window that did not read it yet */
     if (!SendMessageTimeoutW(Window, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL) &&
         GetLastError() == ERROR_TIMEOUT)
@@ -1020,7 +1026,7 @@ TellThemeChanged(HWND Window, LPARAM)
 }
 
 void
-BroadcastThemeChange(VOID)
+BroadcastThemeChange(bool Hold = false)
 {
     UINT Fonts = 0;
     HKEY Key;
@@ -1036,8 +1042,10 @@ BroadcastThemeChange(VOID)
         RegCloseKey(Key);
     }
     DwmSettingsNotifyThemeChange();
-    TellThemeChanged(GetDesktopWindow(), 0);
-    EnumWindows(TellThemeChanged, 0);
+    TellThemeChanged(GetDesktopWindow(), Hold);
+    EnumWindows(TellThemeChanged, Hold);
+    if (Hold)
+        CompositionHold::Renew();
     if (Fonts & 1)
     {
         NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
@@ -1325,7 +1333,7 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
     {
         CompositionHold Hold;
 
-        BroadcastThemeChange();
+        BroadcastThemeChange(true);
     }
     return S_OK;
 }
