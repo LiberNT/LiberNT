@@ -52,9 +52,26 @@ typedef struct _MI_CONTROL_AREA
     LONG SigningState;
 } MI_CONTROL_AREA, *PMI_CONTROL_AREA;
 
-#define MI_IMAGE_SIGNING_UNKNOWN    0
-#define MI_IMAGE_SIGNING_VERIFIED   1
-#define MI_IMAGE_SIGNING_UNVERIFIED 2
+typedef enum _MI_IMAGE_SIGNING_STATE
+{
+    MiImageSigningUnknown,
+    MiImageSigningBuildCatalog,
+    MiImageSigningEmbeddedMicrosoft,
+    MiImageSigningUnverified,
+    MiImageSigningObservedBuildCatalog,
+    MiImageSigningNotInBuildCatalog
+} MI_IMAGE_SIGNING_STATE;
+
+FORCEINLINE
+SE_SIGNING_LEVEL
+MiGetImageCatalogLevel(
+    _In_ const MI_CONTROL_AREA *Control)
+{
+    LONG State = ReadAcquire(&Control->SigningState);
+
+    return State == MiImageSigningBuildCatalog || State == MiImageSigningObservedBuildCatalog
+           ? SE_SIGNING_LEVEL_WINDOWS : SE_SIGNING_LEVEL_UNCHECKED;
+}
 
 typedef struct _MI_SECTION_OBJECT
 {
@@ -211,7 +228,10 @@ VOID MiSyncProcessCounters(_Inout_ PEPROCESS Process);
 BOOLEAN MiChargeProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 VOID MiReturnProcessCommit(_In_ PVOID Owner, _In_ LONG64 Pages);
 BOOLEAN MiDynamicCodeBlocked(_In_ PEPROCESS Process);
+NTSTATUS MiQueryImageSigningState(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState,
+                                  _Out_ MI_IMAGE_SIGNING_STATE *Result);
 NTSTATUS MiValidateImageSigningPolicy(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
+VOID MiCacheImageBuildCatalog(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
 BOOLEAN MiFrameIsRam(_In_ ULONG64 Frame);
 BOOLEAN MiSecureRangeConflict(_In_ PEPROCESS Process, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ BOOLEAN Release,
                               _In_ ULONG NewProtection);
