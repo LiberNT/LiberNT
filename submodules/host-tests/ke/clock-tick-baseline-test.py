@@ -51,8 +51,8 @@ fixture = r'''
 typedef unsigned char BOOLEAN, KIRQL, UCHAR;
 typedef int LONG;
 typedef unsigned int ULONG;
-typedef long long LONGLONG, LONG64;
-typedef unsigned long long ULONGLONG, ULONG64, *PULONG64;
+typedef long long LONGLONG, *PLONGLONG, LONG64;
+typedef unsigned long long ULONGLONG, *PULONGLONG, ULONG64, *PULONG64;
 typedef ULONG KSPIN_LOCK;
 typedef union _LARGE_INTEGER { struct { ULONG LowPart; LONG HighPart; }; LONGLONG QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER, KSYSTEM_TIME;
 typedef struct _KPRCB { ULONG Number; } KPRCB, *PKPRCB;
@@ -75,13 +75,13 @@ static BOOLEAN KiInterruptTimeFrozen;
 static ULONGLONG KiInterruptTimeBias;
 static LONG KiTickOffset, KiTickSnapshotSequence;
 static ULONGLONG KiTickSnapshotTime, KiTickSnapshotRemainder;
-static LONGLONG KiTickSnapshotCounter;
+static LONGLONG KiTickSnapshotCounter, KiTickSnapshotStopped, KiTickSnapshotOwed;
 static ULONG KiTickSnapshotIncrement, KiTickPhase;
 static LONGLONG KiQpcScaleFrequency = 10000000;
 static ULONGLONG KiQpcSystemTimeIncrement = 1;
 static UCHAR KiQpcSystemTimeIncrementShift;
 static LARGE_INTEGER KdTimerDifference;
-static ULONGLONG KiClockCatchUpCounter;
+static ULONGLONG KiClockCatchUpCounter, KiClockCatchUpRemainder;
 static LONGLONG KiClockCatchUpStopped, KiClockCatchUpOwed;
 
 /* Each read of the counter takes ReadCost, in counter units of a hundred nanoseconds */
@@ -94,7 +94,8 @@ static LARGE_INTEGER KeQueryPerformanceCounter(PLARGE_INTEGER Frequency) {
     if (Frequency != NULL) Frequency->QuadPart = 10000000;
     return Value;
 }
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiQueryClockTickBaseline KiQueryClockCatchUpBaseline
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
 static ULONGLONG KiGetInterruptTime(void) { return (ULONGLONG)KiInterruptTimeValue.QuadPart; }
 static ULONGLONG KiGetSystemTime(void) { return (ULONGLONG)KiSystemTimeValue.QuadPart; }
 static void KiWriteSystemTime(KSYSTEM_TIME *Where, LARGE_INTEGER Value) { *Where = Value; }
@@ -175,6 +176,7 @@ step = ('    ULONG Increment = KeTimeIncrement;\n    BOOLEAN ClockOwner = TRUE;\
         '    ' + tick.group(1).strip() + '\n    (void)' + tick.group(2) + ';')
 functions = '\n'.join([
     function('ULONGLONG', 'KiCounterOffsetInPeriod'),
+    function('VOID', 'KiQueryClockCatchUpBaseline'),
     function('VOID', 'KiWriteInterruptTime'),
     function('VOID', 'KiPublishSystemTimeWithBaseline'),
     function('VOID', 'KeQuerySystemTimePrecise'),
