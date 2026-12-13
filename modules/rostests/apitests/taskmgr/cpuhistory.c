@@ -19,6 +19,7 @@
 
 #define PERFORMANCE_TAB 2
 #define KERNEL_TIMES_SWITCHES 20
+#define COLOR_COUNT (COLOR_3DHILIGHT + 1)
 #define BACK_COLOR RGB(0, 0, 0)
 #define GRID_COLOR RGB(0, 128, 64)
 #define PLOT_COLOR RGB(0, 255, 0)
@@ -206,14 +207,38 @@ ShowPerformancePage(VOID)
 }
 
 static VOID
+GetTaskManagerColors(COLORREF *Colors)
+{
+    BOOL (WINAPI *GetColorTable)(BOOL, int, COLORREF *);
+    int i;
+
+    GetColorTable = (PVOID)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
+    if (GetColorTable && GetColorTable(FALSE, COLOR_COUNT, Colors))
+        return;
+    for (i = 0; i < COLOR_COUNT; i++)
+        Colors[i] = GetSysColor(i);
+}
+
+static BOOL
+EdgesAreVisible(VOID)
+{
+    COLORREF Colors[COLOR_COUNT];
+
+    GetTaskManagerColors(Colors);
+    return Colors[COLOR_3DSHADOW] != Colors[COLOR_3DFACE] || Colors[COLOR_3DHILIGHT] != Colors[COLOR_3DFACE];
+}
+
+static VOID
 Capture(SHOT *Shot)
 {
-    COLORREF Face = GetSysColor(COLOR_3DFACE);
+    COLORREF Colors[COLOR_COUNT], Face;
     RECT Client;
     HDC Window, Memory;
     HBITMAP Bitmap, Previous;
     INT x, y;
 
+    GetTaskManagerColors(Colors);
+    Face = Colors[COLOR_3DFACE];
     ZeroMemory(Shot, sizeof(*Shot));
     RedrawWindow(g_Graph, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
     if (!GetClientRect(g_Graph, &Client) || Client.right < 16 || Client.bottom < 16)
@@ -385,7 +410,7 @@ START_TEST(cpuhistory)
     PerCpuGaps = Shot.Gaps;
     PerCpuEdges = Shot.Edges;
     ok(!Shot.LeftIsGap, "one graph per CPU: the first graph does not start at the left edge\n");
-    ok(PerCpuEdges != 0, "one graph per CPU: the graphs have no edge\n");
+    ok((PerCpuEdges != 0) == EdgesAreVisible(), "one graph per CPU: the graphs have %d pixels of edges\n", PerCpuEdges);
 
     if (!KernelTimesShown())
         Command(ID_VIEW_SHOWKERNELTIMES);
