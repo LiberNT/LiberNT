@@ -12,10 +12,12 @@ import tempfile
 # whenever the first one releases a lock, until it is done or needs a lock that the first one holds.
 # An object that was released cannot be touched any more.
 PREFIX = r'''
+#include <errno.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -245,6 +247,19 @@ static int Late(void)
 }
 
 static int Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, const char *When, int (*Test)(void))
 {
     int Status = 0;
@@ -264,7 +279,7 @@ static void Case(const char *What, const char *When, int (*Test)(void))
         alarm(10);
         _exit(Test() ? 0 : 1);
     }
-    waitpid(Child, &Status, 0);
+    Status = WaitForCase(Child);
     Cases++;
     if (!Status) return;
     Failures++;
