@@ -13,11 +13,13 @@ list(APPEND SOURCE
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
+    InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
+    DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
@@ -30,6 +32,7 @@ list(APPEND SOURCE
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
+    InboxDriverDate.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c

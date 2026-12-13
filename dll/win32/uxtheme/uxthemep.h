@@ -47,22 +47,6 @@ HRESULT UXTHEME_LoadImage(HTHEME hTheme, int part_id, int state_id, const RECT *
                           HBITMAP *bitmap, RECT *bitmap_rect, BOOL *has_alpha,
                           BOOL *has_default_transparent_colour, int *image_dpi);
 
-HRESULT MSSTYLES_ReferenceTheme(PTHEME_FILE tf);
-void MSSTYLES_ParseThemeIni(PTHEME_FILE tf);
-#ifdef ENABLE_PNG_SUPPORT
-EXTERN_C
-BOOL
-MSSTYLES_TryLoadPng(
-    _In_ HINSTANCE hTheme,
-    _In_ LPCWSTR szFile,
-    _In_ LPCWSTR type,
-    _Out_ HBITMAP *phBitmap);
-EXTERN_C
-BOOL
-prepare_png_alpha(
-    _In_ HBITMAP png,
-    _Out_ BOOL* hasAlpha);
-#endif /* ENABLE_PNG_SUPPORT */
 /* The window context stores data for the window needed through the life of the window */
 typedef struct _WND_DATA
 {
@@ -73,6 +57,7 @@ typedef struct _WND_DATA
     RECT rcCaptionButtons[4];
     BOOL CaptionButtonLeft[4];
     ULONG DwmCaption[DWM_CAPTION_BUTTONS + 2];
+    BOOL ResizeOnlyFrame;
     UINT lastHitTest;
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
@@ -173,6 +158,8 @@ LONG SCROLL_getObjectId(INT nBar);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
 VOID NC_TrackScrollBar(HWND Wnd, WPARAM wParam, POINT Pt);
+VOID ThemeTrackScrollBarCtl(HWND Wnd, POINT Pt);
+BOOL ThemeIsScrollBarControl(HWND hWnd, DWORD style);
 void ThemeInitDrawContext(PDRAW_CONTEXT pcontext, HWND hWnd, HRGN hRgn);
 void ThemeCleanupDrawContext(PDRAW_CONTEXT pcontext);
 PWND_DATA ThemeGetWndData(HWND hWnd);
@@ -181,6 +168,8 @@ void UXTHEME_DestroyDialogBrush(HWND hwnd);
 HTHEME UXTHEME_OpenNcThemeData(HWND hWnd, LPCWSTR pszClassList, DWORD flags);
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd);
 BOOL UXTHEME_HasStableDarkFrame(HWND hwnd);
+void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd);
+void UXTHEME_ApplyAdaptiveMica(HWND hwnd);
 HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style);
 HTHEME GetNCScrollbarTheme(HWND hWnd, DWORD style);
 

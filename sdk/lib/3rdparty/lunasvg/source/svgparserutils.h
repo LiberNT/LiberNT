@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <string_view>
+#include <cstdint>
 #include <limits>
 
 namespace lunasvg {
@@ -139,6 +140,83 @@ inline bool parseInteger(std::string_view& input, T& integer, int base = 10)
     else
         integer = value;
     return true;
+}
+
+inline bool parseExactNumber(std::string_view& input, double& number)
+{
+    static const double powers[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+    uint64_t mantissa = 0;
+    int digits = 0;
+    int scale = 0;
+    int exponent = 0;
+    int sign = 1;
+    int expsign = 1;
+
+    if(!input.empty() && input.front() == '+') {
+        input.remove_prefix(1);
+    } else if(!input.empty() && input.front() == '-') {
+        input.remove_prefix(1);
+        sign = -1;
+    }
+
+    if(input.empty() || (!IS_NUM(input.front()) && input.front() != '.'))
+        return false;
+    while(!input.empty() && IS_NUM(input.front())) {
+        if(digits < 19) {
+            mantissa = 10 * mantissa + static_cast<uint64_t>(input.front() - '0');
+            if(mantissa)
+                digits++;
+        } else {
+            scale++;
+        }
+
+        input.remove_prefix(1);
+    }
+
+    if(!input.empty() && input.front() == '.') {
+        input.remove_prefix(1);
+        if(input.empty() || !IS_NUM(input.front()))
+            return false;
+        while(!input.empty() && IS_NUM(input.front())) {
+            if(digits < 19) {
+                mantissa = 10 * mantissa + static_cast<uint64_t>(input.front() - '0');
+                if(mantissa)
+                    digits++;
+                scale--;
+            }
+
+            input.remove_prefix(1);
+        }
+    }
+
+    if(input.size() > 1 && (input[0] == 'e' || input[0] == 'E') && (input[1] != 'x' && input[1] != 'm')) {
+        input.remove_prefix(1);
+        if(!input.empty() && input.front() == '+')
+            input.remove_prefix(1);
+        else if(!input.empty() && input.front() == '-') {
+            input.remove_prefix(1);
+            expsign = -1;
+        }
+
+        if(input.empty() || !IS_NUM(input.front()))
+            return false;
+        do {
+            if(exponent < 100000)
+                exponent = 10 * exponent + (input.front() - '0');
+            input.remove_prefix(1);
+        } while(!input.empty() && IS_NUM(input.front()));
+    }
+
+    scale += expsign * exponent;
+    double value = static_cast<double>(mantissa);
+    if(mantissa == 0)
+        value = 0.0;
+    else if(mantissa <= (UINT64_C(1) << 53) && scale >= -22 && scale <= 22)
+        value = scale < 0 ? value / powers[-scale] : value * powers[scale];
+    else
+        value *= std::pow(10.0, scale);
+    number = sign * value;
+    return number >= -std::numeric_limits<float>::max() && number <= std::numeric_limits<float>::max();
 }
 
 template<typename T>

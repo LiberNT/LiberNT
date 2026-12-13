@@ -1951,6 +1951,19 @@ PartMgrDeviceControl(
             status = STATUS_INVALID_DEVICE_REQUEST;
             break;
 
+        case IOCTL_STORAGE_CHECK_VERIFY:
+            if (!(ioStack->Flags & SL_OVERRIDE_VERIFY_VOLUME) ||
+                KeGetCurrentIrql() != PASSIVE_LEVEL ||
+                !IoForwardIrpSynchronously(fdoExtension->LowerDevice, Irp))
+            {
+                return ForwardIrpAndForget(DeviceObject, Irp);
+            }
+
+            status = Irp->IoStatus.Status;
+            if (NT_SUCCESS(status) && (fdoExtension->LowerDevice->Flags & DO_VERIFY_VOLUME))
+                InterlockedIncrement(&fdoExtension->VerifyGeneration);
+            break;
+
         default:
             return ForwardIrpAndForget(DeviceObject, Irp);
     }

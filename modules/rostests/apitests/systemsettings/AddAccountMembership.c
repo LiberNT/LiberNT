@@ -58,6 +58,38 @@ FindDialog(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+static HWND AddButton, ErrorDialog;
+static BOOL PageRebuilt;
+
+static void CALLBACK
+SettingsEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[64];
+
+    if (Object != OBJID_WINDOW || Child != CHILDID_SELF)
+        return;
+    if (Event == EVENT_OBJECT_DESTROY && Window == AddButton)
+        PageRebuilt = TRUE;
+    else if (Event == EVENT_OBJECT_SHOW && GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"#32770"))
+        ErrorDialog = Window;
+}
+
+static void
+WaitForAddAccount(HANDLE Process)
+{
+    DWORD Start = GetTickCount(), Elapsed = 0;
+    MSG Message;
+
+    while (!PageRebuilt && !ErrorDialog && Elapsed < 60000)
+    {
+        if (MsgWaitForMultipleObjects(1, &Process, FALSE, 60000 - Elapsed, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+            break;
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+        Elapsed = GetTickCount() - Start;
+    }
+}
+
 static void
 TypeText(HWND Dialog, int Id, PCWSTR Text)
 {
@@ -114,6 +146,29 @@ InUsersGroup(PCWSTR UserName)
     return Found;
 }
 
+static NET_API_STATUS
+FindUser(PCWSTR UserName)
+{
+    USER_INFO_0 *User = NULL;
+    NET_API_STATUS Status = NetUserGetInfo(NULL, UserName, 0, (LPBYTE *)&User);
+
+    if (User)
+        NetApiBufferFree(User);
+    return Status;
+}
+
+/* No two runs get the same name, so an account that has it later belongs to this run */
+static BOOL
+ChooseUniqueName(WCHAR (*UserName)[UNLEN + 1])
+{
+    LUID Id;
+
+    if (!AllocateLocallyUniqueId(&Id))
+        return FALSE;
+    wsprintfW(*UserName, L"Lnt%lx%08lx", Id.HighPart, Id.LowPart);
+    return FindUser(*UserName) == NERR_UserNotFound;
+}
+
 static void
 RunApiContract(void)
 {
@@ -125,8 +180,11 @@ RunApiContract(void)
     DWORD NameSize = _countof(Group), DomainSize = _countof(Domain);
     NET_API_STATUS Status;
 
-    _snwprintf(UserName, _countof(UserName) - 1, L"LntApi%lu", GetTickCount() & 0xFFFFF);
-    UserName[_countof(UserName) - 1] = UNICODE_NULL;
+    if (!ChooseUniqueName(&UserName))
+    {
+        ok(FALSE, "no unused account name was found\n");
+        return;
+    }
     Info.usri1_name = UserName;
     Info.usri1_password = L"Test1234!";
     Info.usri1_priv = USER_PRIV_USER;
@@ -153,28 +211,46 @@ RunApiContract(void)
     ok(NetUserDel(NULL, UserName) == NERR_Success, "NetUserDel failed\n");
 }
 
-START_TEST(AddAccountMembership)
+/* Uses nothing that the test learned about the account, so it also works when the completion event never came */
+static void
+EndSettings(HANDLE Process, PCWSTR SubmittedUser)
+{
+    BOOL Terminated = TerminateProcess(Process, 0);
+    DWORD Error = Terminated ? ERROR_SUCCESS : GetLastError();
+    DWORD Wait = WaitForSingleObject(Process, 30000);
+    NET_API_STATUS Status;
+
+    ok(Wait == WAIT_OBJECT_0, "Settings did not end, wait %lu, TerminateProcess error %lu\n", Wait, Error);
+    if (!SubmittedUser)
+        return;
+    if (Wait != WAIT_OBJECT_0)
+        trace("Settings can still add the account %ls\n", SubmittedUser);
+
+    Status = FindUser(SubmittedUser);
+    if (Status == NERR_Success)
+    {
+        Status = NetUserDel(NULL, SubmittedUser);
+        ok(Status == NERR_Success, "NetUserDel failed: %lu\n", Status);
+        Status = FindUser(SubmittedUser);
+    }
+    ok(Status == NERR_UserNotFound, "looking for %ls after the cleanup returned %lu\n", SubmittedUser, Status);
+}
+
+static void
+RunSettings(BOOL LoseCompletion)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH + 64], UserName[UNLEN + 1], Text[256];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
     SEARCH Search = { 0 };
-    USER_INFO_1 *User = NULL;
-    NET_API_STATUS Status = NERR_Success;
+    NET_API_STATUS Status;
     DWORD Length;
     int i;
-    BOOL Created = FALSE;
+    BOOL Submitted = FALSE;
+    HWINEVENTHOOK Hook;
 
-    UserName[0] = UNICODE_NULL;
-
-    if (!IsAdmin())
-    {
-        skip("requires administrator rights\n");
-        return;
-    }
-
-    RunApiContract();
-
+    AddButton = ErrorDialog = NULL;
+    PageRebuilt = FALSE;
     Length = GetEnvironmentVariableW(L"LIBERNT_SETTINGS_PATH", Path, _countof(Path));
     if (!Length || Length >= _countof(Path))
     {
@@ -227,17 +303,34 @@ START_TEST(AddAccountMembership)
     ok(Search.Dialog != NULL, "the Add account dialog was not found\n");
     if (!Search.Dialog)
         goto done;
-    _snwprintf(UserName, _countof(UserName) - 1, L"LntTest%lu", GetTickCount() & 0xFFFFF);
-    UserName[_countof(UserName) - 1] = UNICODE_NULL;
+    if (!ChooseUniqueName(&UserName))
+    {
+        ok(FALSE, "no unused account name was found\n");
+        goto done;
+    }
     TypeText(Search.Dialog, 200, UserName);
     TypeText(Search.Dialog, 201, L"Test1234!");
     TypeText(Search.Dialog, 202, L"Test1234!");
     TypeText(Search.Dialog, 203, L"hint");
-    PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
-                 (LPARAM)GetDlgItem(Search.Dialog, IDOK));
-
-    for (i = 0; i < 100 && IsWindow(Search.Dialog); i++)
-        Sleep(100);
+    /* Settings replaces the page's buttons after it added the account and its group membership */
+    AddButton = Search.Button;
+    Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, NULL, SettingsEvent, Search.ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
+    if (!Hook)
+        goto done;
+    Submitted = PostMessageW(Search.Dialog, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
+                             (LPARAM)GetDlgItem(Search.Dialog, IDOK));
+    ok(Submitted, "the Add command was not posted: %lu\n", GetLastError());
+    if (Submitted)
+        WaitForAddAccount(Info.hProcess);
+    UnhookWinEvent(Hook);
+    if (!Submitted)
+        goto done;
+    ok(PageRebuilt, "Settings did not finish adding the account\n");
+    /* The account exists now. Leave as if the event had been missed, so only the cleanup can find it */
+    if (LoseCompletion)
+        goto done;
     ok(!IsWindow(Search.Dialog), "the Add account dialog did not close\n");
 
     Search.Dialog = NULL;
@@ -251,29 +344,26 @@ START_TEST(AddAccountMembership)
         ok(FALSE, "an error dialog appeared: %ls\n", Text);
     }
 
-    for (i = 0; i < 50; i++)
-    {
-        Status = NetUserGetInfo(NULL, UserName, 1, (LPBYTE *)&User);
-        if (User)
-        {
-            NetApiBufferFree(User);
-            User = NULL;
-        }
-        if (Status == NERR_Success)
-            break;
-        Sleep(100);
-    }
+    Status = FindUser(UserName);
     ok(Status == NERR_Success, "NetUserGetInfo(%ls) failed: %lu\n", UserName, Status);
-    Created = (Status == NERR_Success);
-
-    if (Created)
+    if (Status == NERR_Success)
         ok(InUsersGroup(UserName), "%ls is not a member of the Users group\n", UserName);
 
 done:
-    if (UserName[0])
-        NetUserDel(NULL, UserName);
-    TerminateProcess(Info.hProcess, 0);
-    WaitForSingleObject(Info.hProcess, 5000);
+    EndSettings(Info.hProcess, Submitted ? UserName : NULL);
     CloseHandle(Info.hProcess);
     CloseHandle(Info.hThread);
+}
+
+START_TEST(AddAccountMembership)
+{
+    if (!IsAdmin())
+    {
+        skip("requires administrator rights\n");
+        return;
+    }
+
+    RunApiContract();
+    RunSettings(FALSE);
+    RunSettings(TRUE);
 }

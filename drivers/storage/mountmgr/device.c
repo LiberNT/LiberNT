@@ -270,6 +270,12 @@ MountMgrCreatePoint(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The name gets a longer prefix and a terminator later, and its length has to stay a USHORT */
+    if ((Point->SymbolicLinkNameLength & 1) || Point->SymbolicLinkNameLength > MAXSHORT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Get all the strings and call the worker */
     SymbolicName.Length = Point->SymbolicLinkNameLength;
     SymbolicName.MaximumLength = Point->SymbolicLinkNameLength;
@@ -1658,6 +1664,12 @@ MountMgrVolumeArrivalNotification(IN PDEVICE_EXTENSION DeviceExtension,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The name gets a terminator later, and its length has to stay a USHORT */
+    if ((Target->DeviceNameLength & 1) || Target->DeviceNameLength > MAXSHORT)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     SymbolicName.Length =
     SymbolicName.MaximumLength = Target->DeviceNameLength;
     SymbolicName.Buffer = Target->DeviceName;
@@ -1682,6 +1694,7 @@ MountMgrQueryPoints(IN PDEVICE_EXTENSION DeviceExtension,
                     IN PIRP Irp)
 {
     NTSTATUS Status;
+    ULONG InputLength;
     PIO_STACK_LOCATION Stack;
     PMOUNTDEV_UNIQUE_ID UniqueId;
     PMOUNTMGR_MOUNT_POINT MountPoint;
@@ -1731,8 +1744,10 @@ MountMgrQueryPoints(IN PDEVICE_EXTENSION DeviceExtension,
     }
 
     /* We can't go beyond */
-    if (((ULONG)MountPoint->SymbolicLinkNameLength + MountPoint->UniqueIdLength +
-        MountPoint->DeviceNameLength) > Stack->Parameters.DeviceIoControl.InputBufferLength)
+    InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    if ((ULONGLONG)MountPoint->SymbolicLinkNameOffset + MountPoint->SymbolicLinkNameLength > InputLength ||
+        (ULONGLONG)MountPoint->UniqueIdOffset + MountPoint->UniqueIdLength > InputLength ||
+        (ULONGLONG)MountPoint->DeviceNameOffset + MountPoint->DeviceNameLength > InputLength)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1890,10 +1905,11 @@ MountMgrDeletePoints(IN PDEVICE_EXTENSION DeviceExtension,
         if (Link == 0 && !CreateNoDrive)
         {
             /* Then, delete everything */
-            UniqueId = AllocatePool(MountPoints->MountPoints[Link].UniqueIdLength);
+            UniqueId = AllocatePool(MountPoints->MountPoints[Link].UniqueIdLength + sizeof(MOUNTDEV_UNIQUE_ID));
             if (UniqueId)
             {
-                RtlCopyMemory(UniqueId,
+                UniqueId->UniqueIdLength = MountPoints->MountPoints[Link].UniqueIdLength;
+                RtlCopyMemory(UniqueId->UniqueId,
                               (PMOUNTDEV_UNIQUE_ID)((ULONG_PTR)MountPoints + MountPoints->MountPoints[Link].UniqueIdOffset),
                               MountPoints->MountPoints[Link].UniqueIdLength);
 

@@ -53,9 +53,11 @@ extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
+extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
+extern void func_ConsoleServerProtocol(void);
 extern void func_ConsoleDbcsCells(void);
 extern void func_ConsoleEchoAfterOutput(void);
 extern void func_ConsoleEchoWide(void);
@@ -69,6 +71,8 @@ extern void func_CopyContext(void);
 extern void func_CopyFile(void);
 extern void func_ZeroFillExtend(void);
 extern void func_OplockCreate(void);
+extern void func_OplockFilter(void);
+extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
@@ -153,6 +157,7 @@ extern void func_KernelBaseUrl(void);
 extern void func_KnownDlls(void);
 extern void func_LCMapString(void);
 extern void func_LoadLibraryAlteredSearchPath(void);
+extern void func_LoadLibraryEmptyName(void);
 extern void func_LoadLibraryExW(void);
 extern void func_LockFileClose(void);
 extern void func_LockFileEx(void);
@@ -199,6 +204,7 @@ extern void func_PixeloramaCompat(void);
 extern void func_ProcessAffinityUpdateMode(void);
 extern void func_ProcessPreferredUILanguages(void);
 extern void func_PseudoConsoleCtrlC(void);
+extern void func_PseudoConsoleDuplexPipe(void);
 extern void func_PseudoConsoleNamedPipe(void);
 extern void func_PseudoConsoleVtInput(void);
 extern void func_PseudoConsoleVtOutput(void);
@@ -362,9 +368,11 @@ const struct test winetest_testlist[] =
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
+    { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
+    { "ConsoleServerProtocol",        func_ConsoleServerProtocol },
     { "ConsoleDbcsCells",            func_ConsoleDbcsCells },
     { "ConsoleEchoAfterOutput",      func_ConsoleEchoAfterOutput },
     { "ConsoleEchoWide",             func_ConsoleEchoWide },
@@ -378,6 +386,8 @@ const struct test winetest_testlist[] =
     { "CopyFile",                func_CopyFile },
     { "ZeroFillExtend",          func_ZeroFillExtend },
     { "OplockCreate",            func_OplockCreate },
+    { "OplockFilter",            func_OplockFilter },
+    { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
@@ -462,6 +472,7 @@ const struct test winetest_testlist[] =
     { "KnownDlls",                   func_KnownDlls },
     { "LCMapString",                 func_LCMapString },
     { "LoadLibraryAlteredSearchPath", func_LoadLibraryAlteredSearchPath },
+    { "LoadLibraryEmptyName",        func_LoadLibraryEmptyName },
     { "LoadLibraryExW",              func_LoadLibraryExW },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
@@ -508,6 +519,7 @@ const struct test winetest_testlist[] =
     { "ProcessAffinityUpdateMode",   func_ProcessAffinityUpdateMode },
     { "ProcessPreferredUILanguages", func_ProcessPreferredUILanguages },
     { "PseudoConsoleCtrlC",          func_PseudoConsoleCtrlC },
+    { "PseudoConsoleDuplexPipe",     func_PseudoConsoleDuplexPipe },
     { "PseudoConsoleNamedPipe",      func_PseudoConsoleNamedPipe },
     { "PseudoConsoleVtInput",        func_PseudoConsoleVtInput },
     { "PseudoConsoleVtOutput",        func_PseudoConsoleVtOutput },

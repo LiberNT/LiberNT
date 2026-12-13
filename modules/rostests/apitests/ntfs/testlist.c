@@ -24,6 +24,7 @@ extern void func_DeleteAfterChange(void);
 extern void func_AppendWrite(void);
 extern void func_ColdDirectory(void);
 extern void func_OverwriteFlush(void);
+extern void func_SparseWriteGrowth(void);
 
 const struct test winetest_testlist[] =
 {
@@ -43,5 +44,6 @@ const struct test winetest_testlist[] =
     { "AppendWrite", func_AppendWrite },
     { "ColdDirectory", func_ColdDirectory },
     { "OverwriteFlush", func_OverwriteFlush },
+    { "SparseWriteGrowth", func_SparseWriteGrowth },
     { 0, 0 }
 };

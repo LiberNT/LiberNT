@@ -1643,7 +1643,7 @@ ReconcileThisDatabaseWithMaster(IN PDEVICE_EXTENSION DeviceExtension,
     }
 
     /* Allocate a work item */
-    WorkItem = AllocatePool(sizeof(RECONCILE_WORK_ITEM));
+    WorkItem = ExAllocatePoolWithTag(NonPagedPool, sizeof(RECONCILE_WORK_ITEM), 'AtnM');
     if (!WorkItem)
     {
         return;

@@ -1099,7 +1099,7 @@ SysBootAdoption(void)
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(System, 2048, 2)));
     CHECK((System->SystemPtes->Chunk[0].Base >> Arch->Level[Top].Shift) != (BootVa >> Arch->Level[Top].Shift));
     CHECK(NT_SUCCESS(MiProcessManagerInitialize(System, &Manager)));
-    CHECK(NT_SUCCESS(MiProcessCreate(System, &Manager, &Process)));
+    CHECK(NT_SUCCESS(MiProcessCreate(System, &Manager, TRUE, &Process)));
     WorldAttach(&World, 1, &Process.Space);
 
     {

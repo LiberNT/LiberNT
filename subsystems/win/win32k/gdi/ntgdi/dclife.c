@@ -534,6 +534,9 @@ DC_vUpdateDC(PDC pdc)
 
     /* Mark EBRUSHOBJs as dirty */
     pdc->pdcattr->ulDirty_ |= DIRTY_DEFAULT ;
+
+    /* The new surface can be smaller than the region the DC was given for the old one */
+    CLIPPING_UpdateGCRegion(pdc);
 }
 
 /* Prepare a blit for up to 2 DCs */

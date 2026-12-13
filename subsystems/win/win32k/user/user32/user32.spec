@@ -76,7 +76,7 @@
 @ stdcall -version=0x601+ CloseTouchInputHandle(ptr)
 @ stdcall CloseWindow(long)
 @ stdcall CloseWindowStation(long) NtUserCloseWindowStation
-@ stdcall ConsoleControl(long ptr long) NtUserConsoleControl
+@ stdcall ConsoleControl(long ptr long)
 @ stdcall CopyAcceleratorTableA(long ptr long)
 @ stdcall CopyAcceleratorTableW(long ptr long) NtUserCopyAcceleratorTable
 @ stdcall CopyIcon(long)
@@ -498,6 +498,7 @@
 @ stdcall IsRectEmpty(ptr)
 @ stdcall IsSETEnabled()
 @ stdcall IsServerSideWindow(long)
+@ stdcall -version=0x600+ IsThreadDesktopComposited()
 @ stdcall -version=0x601+ IsTopLevelWindow(long)
 @ stdcall -version=0x601+ IsTouchWindow(long ptr)
 @ stdcall -version=0xA00+ IsValidDpiAwarenessContext(long)
@@ -829,6 +830,8 @@
 @ stdcall UserRealizePalette(long)
 @ stdcall UserRegisterWowHandlers(ptr ptr)
 @ stdcall UserSetLightColorScheme(long)
+@ stdcall UserSetSysColorTable(long long ptr ptr)
+@ stdcall UserGetSysColorTable(long long ptr)
 # VRipOutput
 # VTagOutput
 @ stdcall ValidateRect(long ptr) NtUserValidateRect
@@ -862,3 +865,4 @@
 2569 stdcall -noname -version=0x602+ GetModernAppWindow(ptr)
 2573 stdcall -noname -version=0x602+ IsShellFrameWindow(ptr)
 2574 stdcall -noname -version=0x602+ IsShellManagedWindow(ptr)
+@ stdcall -private UserTestPropertyWalkHook(long ptr ptr)

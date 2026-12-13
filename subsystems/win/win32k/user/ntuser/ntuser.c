@@ -45,6 +45,7 @@ ATOM AtomDwmBackdropNcExtendLeft;
 ATOM AtomDwmBackdropNcExtendRight;
 ATOM AtomDwmBackdropNcExtendBottom;
 ATOM AtomDwmFrameAlpha;
+ATOM AtomDwmResizeOnlyFrame;
 ATOM AtomDwmCaptionClose;
 ATOM AtomDwmCaptionMaximize;
 ATOM AtomDwmCaptionMinimize;
@@ -52,6 +53,7 @@ ATOM AtomDwmCaptionRow;
 ATOM AtomDwmCaptionState;
 ATOM AtomDwmSheetOfGlass;
 ATOM AtomDwmCornerRadius;
+ATOM AtomDwmBackdropGlass;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
 ATOM AtomDwmNcRenderingPolicy;
@@ -60,8 +62,21 @@ ATOM AtomDwmBorderColor;
 ATOM AtomDwmCaptionColor;
 ATOM AtomDwmTextColor;
 ATOM AtomDwmTransition;
+ATOM AtomDwmTransitionCurve;
+ATOM AtomDwmTransitionProgress;
+ATOM AtomDwmOpenTransition;
+ATOM AtomDwmOpenTransitionCurve;
+ATOM AtomDwmMenuTransition;
+ATOM AtomDwmMenuTransitionCurve;
+ATOM AtomDwmCompositionHold;
+ATOM AtomDwmWallpaperDim;
+ATOM AtomDwmGlassClip;
+ATOM AtomDwmCloseTransition;
+ATOM AtomDwmCloseTransitionCurve;
+ATOM AtomDwmCloseTransitionProgress;
 ATOM AtomDwmTransitionFromLT;
 ATOM AtomDwmTransitionFromRB;
+ATOM AtomDwmBackgroundEffect;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -120,23 +135,23 @@ static const PCWSTR PredefinedUserAtoms[] =
 
 static const PCWSTR PrivatePropertyNames[] =
 {
-    L"ReactOS.Dwm.ImmersiveDarkMode",
-    L"ReactOS.Dwm.NcRenderingPolicy",
-    L"ReactOS.Dwm.TransitionsDisabled",
-    L"ReactOS.Dwm.AllowNcPaint",
-    L"ReactOS.Dwm.NcRtlLayout",
-    L"ReactOS.Dwm.ForceIconicRepresentation",
-    L"ReactOS.Dwm.HasIconicBitmap",
-    L"ReactOS.Dwm.DisallowPeek",
-    L"ReactOS.Dwm.ExcludedFromPeek",
-    L"ReactOS.Dwm.Cloak",
-    L"ReactOS.Dwm.FreezeRepresentation",
-    L"ReactOS.Dwm.PassiveUpdateMode",
-    L"ReactOS.Dwm.UseHostBackdropBrush",
-    L"ReactOS.Dwm.BorderColor",
-    L"ReactOS.Dwm.CaptionColor",
-    L"ReactOS.Dwm.TextColor",
-    L"ReactOS.Dwm.MicaEffect",
+    L"LiberNT.Dwm.ImmersiveDarkMode",
+    L"LiberNT.Dwm.NcRenderingPolicy",
+    L"LiberNT.Dwm.TransitionsDisabled",
+    L"LiberNT.Dwm.AllowNcPaint",
+    L"LiberNT.Dwm.NcRtlLayout",
+    L"LiberNT.Dwm.ForceIconicRepresentation",
+    L"LiberNT.Dwm.HasIconicBitmap",
+    L"LiberNT.Dwm.DisallowPeek",
+    L"LiberNT.Dwm.ExcludedFromPeek",
+    L"LiberNT.Dwm.Cloak",
+    L"LiberNT.Dwm.FreezeRepresentation",
+    L"LiberNT.Dwm.PassiveUpdateMode",
+    L"LiberNT.Dwm.UseHostBackdropBrush",
+    L"LiberNT.Dwm.BorderColor",
+    L"LiberNT.Dwm.CaptionColor",
+    L"LiberNT.Dwm.TextColor",
+    L"LiberNT.Dwm.MicaEffect",
     DWM_PROP_SYSTEM_BACKDROP_TYPE,
     DWM_PROP_UXTHEME_BACKDROP_TYPE,
     DWM_PROP_BACKDROP_OPACITY,
@@ -149,6 +164,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_BACKDROP_NC_EXTEND_RIGHT,
     DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM,
     DWM_PROP_FRAME_ALPHA,
+    DWM_PROP_RESIZE_ONLY_FRAME,
     DWM_PROP_CAPTION_CLOSE,
     DWM_PROP_CAPTION_MAXIMIZE,
     DWM_PROP_CAPTION_MINIMIZE,
@@ -157,11 +173,25 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_SHEET_OF_GLASS,
     DWM_PROP_FRAME_EXTEND_TOP,
     DWM_PROP_CORNER_RADIUS,
+    DWM_PROP_BACKDROP_GLASS,
     DWM_PROP_WINDOW_CORNER_PREFERENCE,
     DWM_PROP_THEMED_FRAME,
     DWM_PROP_TRANSITION,
     DWM_PROP_TRANSITION_FROM_LT,
     DWM_PROP_TRANSITION_FROM_RB,
+    DWM_PROP_TRANSITION_CURVE,
+    DWM_PROP_TRANSITION_PROGRESS,
+    DWM_PROP_OPEN_TRANSITION,
+    DWM_PROP_OPEN_TRANSITION_CURVE,
+    DWM_PROP_MENU_TRANSITION,
+    DWM_PROP_MENU_TRANSITION_CURVE,
+    DWM_PROP_COMPOSITION_HOLD,
+    DWM_PROP_WALLPAPER_DIM,
+    DWM_PROP_GLASS_CLIP,
+    DWM_PROP_CLOSE_TRANSITION,
+    DWM_PROP_CLOSE_TRANSITION_CURVE,
+    DWM_PROP_CLOSE_TRANSITION_PROGRESS,
+    DWM_PROP_BACKGROUND_EFFECT,
     DWM_PROP_GPU_OUTPUT,
 };
 
@@ -222,8 +252,8 @@ InitUserAtoms(VOID)
     AtomDDETrack = IntAddGlobalAtom(L"SysDT", TRUE);
     AtomQOS      = IntAddGlobalAtom(L"SysQOS", TRUE);
     AtomImeLevel = IntAddGlobalAtom(L"SysIMEL", TRUE);
-    AtomTouchWindow = IntAddGlobalAtom(L"ReactOS.TouchWindow", TRUE);
-    AtomDwmDarkMode = IntAddUserPropertyAtom(L"ReactOS.Dwm.ImmersiveDarkMode");
+    AtomTouchWindow = IntAddGlobalAtom(L"LiberNT.TouchWindow", TRUE);
+    AtomDwmDarkMode = IntAddUserPropertyAtom(L"LiberNT.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
     AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);
     AtomDwmMicaEffect = IntAddUserPropertyAtom(DWM_PROP_MICA_EFFECT);
@@ -240,6 +270,7 @@ InitUserAtoms(VOID)
     AtomDwmBackdropNcExtendRight = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_RIGHT);
     AtomDwmBackdropNcExtendBottom = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM);
     AtomDwmFrameAlpha = IntAddUserPropertyAtom(DWM_PROP_FRAME_ALPHA);
+    AtomDwmResizeOnlyFrame = IntAddUserPropertyAtom(DWM_PROP_RESIZE_ONLY_FRAME);
     AtomDwmCaptionClose = IntAddUserPropertyAtom(DWM_PROP_CAPTION_CLOSE);
     AtomDwmCaptionMaximize = IntAddUserPropertyAtom(DWM_PROP_CAPTION_MAXIMIZE);
     AtomDwmCaptionMinimize = IntAddUserPropertyAtom(DWM_PROP_CAPTION_MINIMIZE);
@@ -247,6 +278,7 @@ InitUserAtoms(VOID)
     AtomDwmCaptionState = IntAddUserPropertyAtom(DWM_PROP_CAPTION_STATE);
     AtomDwmSheetOfGlass = IntAddUserPropertyAtom(DWM_PROP_SHEET_OF_GLASS);
     AtomDwmCornerRadius = IntAddUserPropertyAtom(DWM_PROP_CORNER_RADIUS);
+    AtomDwmBackdropGlass = IntAddUserPropertyAtom(DWM_PROP_BACKDROP_GLASS);
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
@@ -255,8 +287,21 @@ InitUserAtoms(VOID)
     AtomDwmCaptionColor = IntAddUserPropertyAtom(DWM_PROP_CAPTION_COLOR);
     AtomDwmTextColor = IntAddUserPropertyAtom(DWM_PROP_TEXT_COLOR);
     AtomDwmTransition = IntAddUserPropertyAtom(DWM_PROP_TRANSITION);
+    AtomDwmTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_CURVE);
+    AtomDwmTransitionProgress = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_PROGRESS);
+    AtomDwmOpenTransition = IntAddUserPropertyAtom(DWM_PROP_OPEN_TRANSITION);
+    AtomDwmOpenTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_OPEN_TRANSITION_CURVE);
+    AtomDwmMenuTransition = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION);
+    AtomDwmMenuTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION_CURVE);
+    AtomDwmCompositionHold = IntAddUserPropertyAtom(DWM_PROP_COMPOSITION_HOLD);
+    AtomDwmWallpaperDim = IntAddUserPropertyAtom(DWM_PROP_WALLPAPER_DIM);
+    AtomDwmGlassClip = IntAddUserPropertyAtom(DWM_PROP_GLASS_CLIP);
+    AtomDwmCloseTransition = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION);
+    AtomDwmCloseTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION_CURVE);
+    AtomDwmCloseTransitionProgress = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION_PROGRESS);
     AtomDwmTransitionFromLT = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_LT);
     AtomDwmTransitionFromRB = IntAddUserPropertyAtom(DWM_PROP_TRANSITION_FROM_RB);
+    AtomDwmBackgroundEffect = IntAddUserPropertyAtom(DWM_PROP_BACKGROUND_EFFECT);
 
     for (i = 0; i < RTL_NUMBER_OF(PrivatePropertyNames); i++)
         PrivatePropertyAtoms[i] = IntAddUserPropertyAtom(PrivatePropertyNames[i]);

@@ -879,6 +879,13 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         ByteOffset.HighPart = -1;
         ByteOffset.LowPart = FILE_WRITE_TO_END_OF_FILE;
     }
+    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && FileCB->StreamCB)
+    {
+        Status = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
+        ASSERT(Status != STATUS_PENDING);
+        if (Status != STATUS_SUCCESS)
+            goto Complete;
+    }
     if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
         FileCB->StreamCB &&
         !FsRtlCheckLockForWriteAccess(&FileCB->StreamCB->FileLock, Irp))

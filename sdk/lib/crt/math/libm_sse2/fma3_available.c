@@ -45,7 +45,13 @@ int __use_fma3_lib = 0;
 
 int __cdecl _set_FMA3_enable(int flag)
 {
-    if (__fma3_is_available) __use_fma3_lib = flag;
+    if (__fma3_is_available)
+        __use_fma3_lib = flag != 0;
+    return __use_fma3_lib;
+}
+
+int __cdecl _get_FMA3_enable(void)
+{
     return __use_fma3_lib;
 }
 

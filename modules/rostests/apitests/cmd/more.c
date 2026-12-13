@@ -107,5 +107,13 @@ START_TEST(more)
     ExpectOutput(Arguments, FALSE, "");
     ExpectOutput(L"+2", TRUE, "three\r\nfour\r\nfive\r\n");
 
+    File = CreateFileW(MoreFile, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "%ls: %lu\n", MoreFile, GetLastError());
+    StringCchPrintfW(Arguments, _countof(Arguments), L"\"%s\"", MoreFile);
+    ExpectOutput(Arguments, FALSE, Text);
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+
     DeleteFileW(MoreFile);
 }

@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Ezin izan da deskonektatu (Error kodea: %lu)."
     IDS_SHV_COLUMN_NAME "Izena"
     IDS_SHV_COLUMN_TYPE "Mota"
+    IDS_SHV_COLUMN_ITEMTYPE "Mota"
     IDS_SHV_COLUMN_DISK_CAPACITY "Tamaina"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Erabilgarri tamaina"
     IDS_SHV_COLUMN_COMMENTS "Azalpenak"

@@ -5182,7 +5182,7 @@ DxgkpEnumMonitorPdos(
         DxgkVidPnDestroy(hVidPn);
     }
 
-    Array = ExAllocatePoolZero(PagedPool, (TargetCount + 1) * sizeof(VIDEO_MONITOR_DEVICE), TAG_DXGK_DISPLAY);
+    Array = ExAllocatePoolZero(NonPagedPool, (TargetCount + 1) * sizeof(VIDEO_MONITOR_DEVICE), TAG_DXGK_DISPLAY);
     if (Array == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     if (TargetCount != 0)
@@ -7142,6 +7142,16 @@ DxgkDisplayRegisterSourceDisplays(
     ASSERT(Adapter != NULL);
     ASSERT(!DxgkIsDisplayAdapter(Adapter));
     DxgkpSourceDisplayRegisterAll(Adapter);
+}
+
+VOID
+DxgkDisplayUnregisterSourceDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(!DxgkIsDisplayAdapter(Adapter));
+    DxgkpSourceDisplayUnregisterAll(Adapter);
 }
 
 static

@@ -681,16 +681,17 @@ IKsPin_fnRelease(
     IKsPin * iface)
 {
     IKsPinImpl * This = (IKsPinImpl*)CONTAINING_RECORD(iface, IKsPinImpl, BasicHeader.OuterUnknown);
+    LONG Count;
 
-    InterlockedDecrement(&This->ref);
+    Count = InterlockedDecrement(&This->ref);
 
-    if (This->ref == 0)
+    if (Count == 0)
     {
         FreeItem(This);
         return 0;
     }
     /* Return new reference count */
-    return This->ref;
+    return Count;
 }
 
 NTSTATUS

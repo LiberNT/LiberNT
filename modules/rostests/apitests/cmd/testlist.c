@@ -10,12 +10,14 @@ extern void func_dir(void);
 extern void func_echo(void);
 extern void func_exit(void);
 extern void func_fc(void);
+extern void func_mode(void);
 extern void func_more(void);
 extern void func_pushd(void);
 extern void func_script(void);
 extern void func_time(void);
 extern void func_title(void);
 extern void func_tree(void);
+extern void func_type(void);
 extern void func_where(void);
 
 const struct test winetest_testlist[] =
@@ -29,12 +31,14 @@ const struct test winetest_testlist[] =
     { "echo", func_echo },
     { "exit", func_exit },
     { "fc", func_fc },
+    { "mode", func_mode },
     { "more", func_more },
     { "pushd", func_pushd },
     { "script", func_script },
     { "time", func_time },
     { "title", func_title },
     { "tree", func_tree },
+    { "type", func_type },
     { "where", func_where },
     { 0, 0 }
 };

@@ -2679,6 +2679,7 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     COMPONENT_FILTER ComponentFilter;
     BOOL ComponentFilterPresent;
     HANDLE PseudoConsole;
+    HANDLE ConsoleReference;
 } BASE_CREATE_EXTENDED_ATTRIBUTES, *PBASE_CREATE_EXTENDED_ATTRIBUTES;
 
 static
@@ -2816,6 +2817,15 @@ BasepCaptureExtendedAttributes(
                 return FALSE;
             }
             Extended->PseudoConsole = ((PBASE_PSEUDO_CONSOLE)Attribute->Value)->Reference;
+        }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE)
+        {
+            if (Attribute->Size != sizeof(HANDLE))
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->ConsoleReference = *(PHANDLE)Attribute->Value;
         }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
         {
@@ -2968,6 +2978,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
 
     if (Extended->PseudoConsole)
         ProcessParameters->ConsoleHandle = Extended->PseudoConsole;
+    else if (Extended->ConsoleReference)
+        ProcessParameters->ConsoleHandle = Extended->ConsoleReference;
     else if (CreationFlags & CREATE_NEW_CONSOLE)
         ProcessParameters->ConsoleHandle = CONSOLE_HANDLE_ALLOC;
     else if (CreationFlags & DETACHED_PROCESS)
@@ -4901,6 +4913,7 @@ StartScan:
         || ExtendedAttributes.BnoIsolation
         || ExtendedAttributes.ComponentFilterPresent
         || ExtendedAttributes.PseudoConsole
+        || ExtendedAttributes.ConsoleReference
         || hUserToken
         || TokenHandle
        )

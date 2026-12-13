@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
+    ConsoleControl.c
     ClipboardAccess.c
     ClipboardData.c
     DeleteItemMessage.c
@@ -87,6 +88,7 @@ list(APPEND SOURCE
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
     RetainedDCResize.c
+    ScreenDcShrink.c
     WindowRegionDC.c
     GetIconInfo.c
     GetKeyboardLayoutName.c
@@ -98,6 +100,7 @@ list(APPEND SOURCE
     GetPeekMessage.c
     GetPointerDevices.c
     GetSetWindowInt.c
+    GetPropRace.c
     GetSystemMetrics.c
     GetTitleBarInfo.c
     GetTitleBarInfoEx.c
@@ -113,6 +116,7 @@ list(APPEND SOURCE
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
+    IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
     JobUiWindowAccess.c
@@ -120,15 +124,19 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    LntMenuMetrics.c
+    LntScrollMetrics.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
@@ -147,6 +155,7 @@ list(APPEND SOURCE
     OwnerDrawButtonCues.c
     PersianLayout.c
     ArabicText.c
+    AsyncWindowOrder.c
     WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
@@ -160,6 +169,7 @@ list(APPEND SOURCE
     RegisterHotKey.c
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
+    ScrollWidthChildren.c
     ScrollDC.c
     ScrollBarValueRedraw.c
     ScrollRangeDefault.c
@@ -167,6 +177,7 @@ list(APPEND SOURCE
     UnhookWinEvent.c
     SendMessageTimeout.c
     ServiceAccountDesktop.c
+    ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
     SetCursorPos.c
@@ -193,8 +204,10 @@ list(APPEND SOURCE
     SystemMenu.c
     TopmostBand.c
     SystemParametersInfo.c
+    WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    TrackPopupMenuPlacement.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c

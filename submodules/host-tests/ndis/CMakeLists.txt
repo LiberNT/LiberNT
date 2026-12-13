@@ -21,10 +21,36 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME tcpip.shutdown_completion
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tcp-shutdown-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ndis.netcx_start
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/netcx-start-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ndis.dma_vector
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dma-vector-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ndis.pi_network_packaging
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/pi-network-packaging-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
+    foreach(ARP_CASE ethernet short_hardware long_hardware no_hardware short_protocol long_protocol both_short)
+        add_test(NAME tcpip.arp_length.${ARP_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arp-length-test.py
+                --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${ARP_CASE})
+    endforeach()
+    add_test(NAME ndis.genet_init
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genet-init-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ndis.genet_firmware
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genet-firmware-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     foreach(driver nvnet vmxnet3)
         add_test(NAME ndis.${driver}_rx_burst
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rx-burst-test.py
                 --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} ${driver})
+    endforeach()
+    foreach(ACCEPT_CASE new_socket event file_of_another_driver listening_socket afd_helper kernel_handle
+                        no_data_access closed_handle bound_socket datagram_socket accept_ex_socket)
+        add_test(NAME afd.accept.${ACCEPT_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/afd-accept-test.py
+                --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${ACCEPT_CASE})
     endforeach()
     add_test(NAME ndis.e1000_interrupt_rearm
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e1000-interrupt-test.py

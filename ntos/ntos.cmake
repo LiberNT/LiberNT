@@ -61,10 +61,8 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/gic/gic_its.c
         ${_arm_hal_common_dir}/gic/gic_redist.c
         ${_arm_hal_common_dir}/gic/gicv2.c
-        ${_arm_hal_common_dir}/gic/gicv3.c)
-    if(ARCH STREQUAL "arm")
-        list(APPEND _arm_hal_sources ${_arm_hal_arch_dir}/pciconfig.c)
-    endif()
+        ${_arm_hal_common_dir}/gic/gicv3.c
+        ${_arm_hal_common_dir}/pciconfig.c)
     set_property(SOURCE ${_arm_hal_sources} PROPERTY SKIP_PRECOMPILE_HEADERS ON)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY COMPILE_DEFINITIONS _NTHAL_)
     set_property(SOURCE ${_arm_hal_sources} APPEND PROPERTY INCLUDE_DIRECTORIES
@@ -242,7 +240,9 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devinterface.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/devprop.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdetect.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcompletion.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdevapi.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c

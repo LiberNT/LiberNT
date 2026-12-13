@@ -105,6 +105,35 @@ START_TEST(ScreenRows)
     }
     ok(Mismatches == 0, "%d of %d screen samples differ\n", Mismatches, Samples);
     trace("SCREEN_ROWS_END width=%d height=%d samples=%d mismatches=%d\n", Width, Height, Samples, Mismatches);
+
+    if (hdc != NULL)
+    {
+        HDC Memory = CreateCompatibleDC(hdc);
+        HBITMAP Bitmap = CreateCompatibleBitmap(hdc, 3 * BLOCK, 2 * BLOCK);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+        int Copied = 0;
+
+        Mismatches = 0;
+        ok(BitBlt(Memory, 0, 0, 3 * BLOCK, 2 * BLOCK, hdc, 5 * BLOCK + 7, 3 * BLOCK + 5, SRCCOPY),
+           "BitBlt from the screen failed: %lu\n", GetLastError());
+        for (Row = 0; Row < 2 * BLOCK; Row += 9)
+        {
+            for (Column = 0; Column < 3 * BLOCK; ++Column)
+            {
+                int X = 5 * BLOCK + 7 + Column, Y = 3 * BLOCK + 5 + Row;
+                COLORREF Expected = BlockColor(X / BLOCK, Y / BLOCK);
+                COLORREF Actual = GetPixel(Memory, Column, Row);
+
+                ++Copied;
+                if (Actual != Expected && Mismatches++ < 8)
+                    ok(0, "Copied screen pixel (%d,%d) is 0x%06lX, expected 0x%06lX\n", X, Y, Actual, Expected);
+            }
+        }
+        ok(Mismatches == 0, "%d of %d copied screen pixels differ\n", Mismatches, Copied);
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+        DeleteDC(Memory);
+    }
     Pump(4000);
 
     if (hdc != NULL)

@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_LogonFailure(void);
+extern void func_LogonLocalGroups(void);
 extern void func_LogonRights(void);
 extern void func_LogonTypes(void);
 extern void func_Negotiate(void);
@@ -12,6 +13,7 @@ extern void func_TargetInfo(void);
 const struct test winetest_testlist[] =
 {
     { "LogonFailure", func_LogonFailure },
+    { "LogonLocalGroups", func_LogonLocalGroups },
     { "LogonRights", func_LogonRights },
     { "LogonTypes", func_LogonTypes },
     { "Negotiate", func_Negotiate },

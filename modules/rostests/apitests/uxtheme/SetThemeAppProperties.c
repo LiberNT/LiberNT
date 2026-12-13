@@ -27,13 +27,15 @@ START_TEST(SetThemeAppProperties)
     SetLastError(0xdeadbeef);
 
     bThemeActive = IsAppThemed();
-    ok (bThemeActive == TRUE, "\n");
+    ok (bThemeActive == TRUE, "The process is not themed before it creates a window\n");
     ok( GetLastError() == 0, "Expected 0 last error, got 0x%lx\n", GetLastError());
 
     SetLastError(0xdeadbeef);
     hTheme = OpenThemeData(NULL, L"BUTTON");
-    ok (hTheme != NULL, "\n");
+    ok (hTheme != NULL, "OpenThemeData failed before the process created a window\n");
     ok( GetLastError() == 0, "Expected 0 last error, got 0x%lx\n", GetLastError());
+    if (hTheme)
+        CloseThemeData(hTheme);
 
     hWnd = CreateWindowExA(0, "static", "", WS_POPUP, 0,0,100,100,0, 0, 0, NULL);
     ok (hWnd != NULL, "\n");

@@ -51,7 +51,6 @@ typedef struct _KDNET_OPTIONS
     ULONG Function;
     BOOLEAN HaveKey;
     BOOLEAN Broadcast;
-    BOOLEAN BroadcastFallback;
     CHAR Key[KDNET_KEY_TEXT_SIZE];
 #ifdef REMOTE_ASSISTANCE
     CHAR HostName[KDNET_HOST_NAME_SIZE];

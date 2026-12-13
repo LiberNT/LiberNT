@@ -182,6 +182,7 @@
 @ cdecl HCR_GetIconW(wstr ptr wstr long ptr)
 @ cdecl HCR_GetProgIdKeyOfExtension(wstr ptr long)
 @ cdecl HCR_GetUserChoiceProgIdW(wstr ptr long)
+@ cdecl HCR_GetUrlUserChoiceProgIdW(wstr ptr long)
 @ cdecl HCR_MapTypeToValueW(wstr ptr long long)
 @ cdecl HLM_GetIconW(long ptr long ptr)
 @ stub HideExtension

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log at the boot volume root, and a shutdown leaves it at its exact length
+ * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log under Logs in the system root, and a shutdown leaves it at its exact length
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -23,7 +23,6 @@ GetBootLogName(
     UNICODE_STRING Target;
     HANDLE Link;
     NTSTATUS Status;
-    USHORT Index;
 
     InitializeObjectAttributes(&ObjectAttributes, &SystemRoot,
                                OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -49,13 +48,15 @@ GetBootLogName(
         return Status;
     }
 
-    for (Index = Target.Length / sizeof(WCHAR); Index > 0; Index--)
+    /* The link target is the system root itself, wherever the installation put it. */
+    while ((Target.Length >= sizeof(WCHAR)) &&
+           (Target.Buffer[Target.Length / sizeof(WCHAR) - 1] == L'\\'))
     {
-        if (Target.Buffer[Index - 1] == L'\\') break;
+        Target.Length -= sizeof(WCHAR);
     }
 
-    Name->Length = Index * sizeof(WCHAR);
-    return RtlAppendUnicodeToString(Name, L"lastboot.log");
+    Name->Length = Target.Length;
+    return RtlAppendUnicodeToString(Name, L"\\Logs\\lastboot.log");
 }
 
 static
@@ -372,10 +373,10 @@ START_TEST(KdBootLog)
 {
     UNICODE_STRING Name, Previous;
     LARGE_INTEGER Interval;
-    CHAR Marker[64];
-    NTSTATUS Status, OpenStatus = STATUS_UNSUCCESSFUL;
-    BOOLEAN Found = FALSE, Stamped = FALSE;
-    ULONG Try, Count = 0;
+    CHAR Marker[64], QuietMarker[64];
+    NTSTATUS Status, DisableStatus, OpenStatus = STATUS_UNSUCCESSFUL, QuietOpenStatus = STATUS_UNSUCCESSFUL;
+    BOOLEAN Found = FALSE, Stamped = FALSE, QuietFound = FALSE, QuietStamped = FALSE;
+    ULONG Try, Count = 0, QuietCount = 0;
 
     Status = GetFilePortName(&Name);
     if (Status == STATUS_NOT_SUPPORTED)
@@ -393,17 +394,30 @@ START_TEST(KdBootLog)
     ok_eq_hex(Status, STATUS_SUCCESS);
     DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s\n", Marker);
 
+    Status = RtlStringCbPrintfA(QuietMarker, sizeof(QuietMarker), "KMT_BOOTLOG_QUIET_%I64x",
+                                KeQueryInterruptTime());
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    DisableStatus = KdDisableDebugger();
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s\n", QuietMarker);
+    if (NT_SUCCESS(DisableStatus))
+        KdEnableDebugger();
+
     Interval.QuadPart = -10000LL * 250;
-    for (Try = 0; Try < 20 && !Found; Try++)
+    for (Try = 0; Try < 20 && !(Found && QuietFound); Try++)
     {
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
         Found = LogContains(&Name, Marker, &OpenStatus, &Stamped, &Count);
+        QuietFound = LogContains(&Name, QuietMarker, &QuietOpenStatus, &QuietStamped, &QuietCount);
     }
 
     ok_eq_hex(OpenStatus, STATUS_SUCCESS);
     ok(Found, "%s did not reach %wZ\n", Marker, &Name);
     ok(Stamped, "%s is not preceded by the time since boot\n", Marker);
     ok(Count == 1, "%s is in %wZ %lu times\n", Marker, &Name, Count);
+    ok_eq_hex(QuietOpenStatus, STATUS_SUCCESS);
+    ok(QuietFound, "%s did not reach %wZ\n", QuietMarker, &Name);
+    ok(QuietStamped, "%s is not preceded by the time since boot\n", QuietMarker);
+    ok(QuietCount == 1, "%s is in %wZ %lu times\n", QuietMarker, &Name, QuietCount);
     ok_eq_ulong(LogHeadNuls(&Name), 0UL);
 
     Status = GetPreviousLogName(&Name, &Previous);

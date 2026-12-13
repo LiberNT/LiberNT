@@ -26,6 +26,7 @@ add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
+add_subdirectory(win32ss)
 
 list(APPEND COMMON_SOURCE
     example/GuardedMemory.c
@@ -137,6 +138,7 @@ list(APPEND KMTEST_DRV_SOURCE
     example/KernelType.c
     hal/AcpiPciLinkRouting.c
     hal/HalBusData.c
+    hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
@@ -222,6 +224,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsAvailableCpus.c
     ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
+    ntos_io/IoFileSystemPriority.c
     ntos_io/IoLargeMemoryResource.c
     ntos_io/IoArbiter.c
     ntos_io/IoCancelKM.c
@@ -271,6 +274,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciRemoveUnstarted.c
     ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
@@ -286,6 +290,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoModern.c
     ntos_io/IoNullDeviceKM.c
     ntos_io/IoVolume.c
+    ntos_io/IoVolumeFullSizeEx.c
     ntos_io/IoWmiAcpi.c
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
@@ -662,7 +667,7 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
@@ -724,6 +729,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
     fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
     fltmgr/fltmgr_extras/fltmgr_extras_user.c
+    fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 
@@ -753,6 +759,8 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
     directx/DisplayClassInstall_user.c
+    ntos_io/IoAsyncStart_user.c
+    ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
@@ -838,6 +846,10 @@ configure_file(directx/kmtest_dxgkasyncstart.inf kmtest_dxgkasyncstart.inf COPYO
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dxgkasyncstart.inf")
 configure_file(directx/kmtest_dispclass.inf kmtest_dispclass.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dispclass.inf")
+configure_file(ntos_io/kmtest_asyncstart.inf kmtest_asyncstart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncstart.inf")
+configure_file(ntos_io/kmtest_asyncenum.inf kmtest_asyncenum.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncenum.inf")
 configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)

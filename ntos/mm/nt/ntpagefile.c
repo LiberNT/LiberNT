@@ -484,6 +484,8 @@ NtCreatePagingFile(
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
+        if (Buffer != NULL)
+            ExFreePoolWithTag(Buffer, 'nPmM');
         _SEH2_YIELD(return _SEH2_GetExceptionCode());
     }
     _SEH2_END;

@@ -738,10 +738,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "評論"
     IDS_SHV_COLUMN_LOCATION "位置"
     IDS_SHV_COLUMN_MODEL "模型"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "裝置和磁碟機 (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "系統位置 (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "裝置和磁碟機"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "系統位置"
     IDS_COMPUTER_FREE_SPACE "%s 可用，共 %s"
-    IDS_COMPUTER_FOLDERS "資料夾 (%u)"
+    IDS_COMPUTER_FOLDERS "資料夾"
 
     /* special folders */
     IDS_DESKTOP "桌面"
@@ -949,6 +949,7 @@ BEGIN
 
     IDS_OPEN_VERB "開啟(&O)"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "這個資料夾是空的。"
     IDS_EXPLORE_VERB "檔案總管(&X)"
     IDS_RUNAS_VERB "執行身分..."
     IDS_EDIT_VERB "編輯"
@@ -1063,4 +1064,17 @@ BEGIN
     IDS_FILE_EXPLORER "檔案總管"
     IDS_SEARCHBAND_COMMAND "搜尋"
     IDS_FOLDERSHORTCUT_TYPE "資料夾捷徑"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

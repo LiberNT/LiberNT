@@ -1,6 +1,7 @@
 #include <ntddk.h>
 #include <wdf.h>
 #include <ntintsafe.h>
+#include <libernt/drivers/fdtdrv.h>
 
 #ifdef NETADAPTERCX20_PREVIEW
 #include <preview/netadaptercx.h>
@@ -318,8 +319,17 @@ static NTSTATUS GenetPhyReadLinkState(GenetAdapter *adapter,
     return status;
 }
 
+static BOOLEAN GenetMacAddressValid(const NET_ADAPTER_LINK_LAYER_ADDRESS *address) {
+    return address->Length == ETH_LENGTH_OF_ADDRESS &&
+           !ETH_IS_MULTICAST(address->Address) &&
+           (address->Address[0] | address->Address[1] | address->Address[2] |
+            address->Address[3] | address->Address[4] | address->Address[5]) != 0;
+}
+
 static void GenetMacInitialize(GenetAdapter *adapter) {
     ULONG regData;
+
+    NT_FRE_ASSERT(GenetMacAddressValid(&adapter->currentMacAddress));
 
     regData = GRD(adapter, Sys.RBuf_Flush_Ctrl);
     regData |= BG_SYS_RBUF_FLUSH_RESET;
@@ -359,9 +369,9 @@ static void GenetMacInitialize(GenetAdapter *adapter) {
     GWR(adapter, Sys.Port_Ctrl, BG_SYS_PORT_MODE_EXT_GPHY);
 
     GWR(adapter, UMAC.MAC0,
-        (adapter->currentMacAddress.Address[0] << 24) |
-            (adapter->currentMacAddress.Address[1] << 16) |
-            (adapter->currentMacAddress.Address[2] << 8) |
+        ((ULONG)adapter->currentMacAddress.Address[0] << 24) |
+            ((ULONG)adapter->currentMacAddress.Address[1] << 16) |
+            ((ULONG)adapter->currentMacAddress.Address[2] << 8) |
             adapter->currentMacAddress.Address[3]);
     GWR(adapter, UMAC.MAC1,
         (adapter->currentMacAddress.Address[4] << 8) |
@@ -424,7 +434,7 @@ static void GenetSetOneMacAddressFilter(
     GWR(adapter, UMAC.MDF_Addr[regBase],
         macAddress->Address[0] << 8 | macAddress->Address[1]);
     GWR(adapter, UMAC.MDF_Addr[regBase + 1],
-        macAddress->Address[2] << 24 | macAddress->Address[3] << 16 |
+        (ULONG)macAddress->Address[2] << 24 | macAddress->Address[3] << 16 |
             macAddress->Address[4] << 8 | macAddress->Address[5]);
 
     *ctrlFlags |= 1 << (BG_UMAC_MAX_MAC_FILTERS - 1 - filterNum);
@@ -645,9 +655,6 @@ static void GenetInterruptSetCommon(GenetAdapter *adapter, LONG *notify,
 
     WdfInterruptReleaseLock(adapter->interrupt->wdfInterrupt);
 
-    if (!enabled) {
-        KeFlushQueuedDpcs();
-    }
 }
 
 static void GenetTxInterruptSet(GenetAdapter *adapter, BOOLEAN enabled) {
@@ -769,9 +776,33 @@ static void GenetTxQueueSetNotificationEnabled(NETPACKETQUEUE netTxQueue,
 }
 
 static void GenetTxQueueCancel(NETPACKETQUEUE netTxQueue) {
-    UNREFERENCED_PARAMETER(netTxQueue);
+    GenetTxQueue *txQueue = GenetGetTxQueueContext(netTxQueue);
+    GenetAdapter *adapter = txQueue->adapter;
+    NET_RING *packetRing = NetRingCollectionGetPacketRing(txQueue->rings);
+    NET_RING *fragmentRing = NetRingCollectionGetFragmentRing(txQueue->rings);
+    ULONG regData;
 
+    NT_FRE_ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     TraceInfo("Entry");
+    regData = GRD(adapter, TDMA.Regs.Ctrl);
+    regData &= ~GENET_RING_DMA_EN;
+    GWR(adapter, TDMA.Regs.Ctrl, regData);
+
+    GWR(adapter, UMAC.Tx_Flush, 1);
+    KeStallExecutionProcessor(10);
+    GWR(adapter, UMAC.Tx_Flush, 0);
+
+    WdfSpinLockAcquire(adapter->lock);
+    regData = GRD(adapter, UMAC.Cmd);
+    regData &= ~BG_UMAC_CMD_TX_EN;
+    GWR(adapter, UMAC.Cmd, regData);
+    GenetTxInterruptSet(adapter, FALSE);
+    WdfSpinLockRelease(adapter->lock);
+
+    packetRing->NextIndex = packetRing->EndIndex;
+    packetRing->BeginIndex = packetRing->EndIndex;
+    fragmentRing->NextIndex = fragmentRing->EndIndex;
+    fragmentRing->BeginIndex = fragmentRing->EndIndex;
 }
 
 static void GenetTxQueueStart(NETPACKETQUEUE netTxQueue) {
@@ -815,26 +846,10 @@ static void GenetTxQueueStart(NETPACKETQUEUE netTxQueue) {
 }
 
 static void GenetTxQueueStop(NETPACKETQUEUE netTxQueue) {
-    GenetTxQueue *txQueue = GenetGetTxQueueContext(netTxQueue);
-    GenetAdapter *adapter = txQueue->adapter;
-    ULONG regData;
-
+    NT_FRE_ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     TraceInfo("Entry");
-    regData = GRD(adapter, TDMA.Regs.Ctrl);
-    regData &= ~GENET_RING_DMA_EN;
-    GWR(adapter, TDMA.Regs.Ctrl, regData);
-
-    GWR(adapter, UMAC.Tx_Flush, 1);
-    KeStallExecutionProcessor(10);
-    GWR(adapter, UMAC.Tx_Flush, 0);
-
-    WdfSpinLockAcquire(adapter->lock);
-    regData = GRD(adapter, UMAC.Cmd);
-    regData &= ~BG_UMAC_CMD_TX_EN;
-    GWR(adapter, UMAC.Cmd, regData);
-
-    GenetTxInterruptSet(adapter, FALSE);
-    WdfSpinLockRelease(adapter->lock);
+    GenetTxQueueCancel(netTxQueue);
+    KeFlushQueuedDpcs();
 }
 
 static void GenetRxQueueCleanup(WDFOBJECT wdfRxQueue) {
@@ -842,6 +857,7 @@ static void GenetRxQueueCleanup(WDFOBJECT wdfRxQueue) {
     ULONG curBuffer;
     void **virtualAddress;
 
+    NT_FRE_ASSERT(rxQueue->numBuffers == 0 || rxQueue->buffers != NULL);
     for (curBuffer = 0; curBuffer < rxQueue->numBuffers; ++curBuffer) {
         virtualAddress = &rxQueue->buffers[curBuffer].virtualAddress;
         if (*virtualAddress) {
@@ -1005,11 +1021,13 @@ static void GenetRxQueueStop(NETPACKETQUEUE netRxQueue) {
     ULONG curDesc;
     GenetRxBuffer *rxBuffer;
 
+    NT_FRE_ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     TraceInfo("Entry", TraceULX(rxQueue->curFreeBuffer, "FreeBuffer"),
               TraceULX(rxQueue->numBuffers, "NumBuffers"));
     WdfSpinLockAcquire(adapter->lock);
     GenetRxInterruptSet(adapter, FALSE);
     WdfSpinLockRelease(adapter->lock);
+    KeFlushQueuedDpcs();
 
     for (curDesc = 0; curDesc < rxQueue->numDescs; ++curDesc) {
         rxBuffer = rxQueue->descBuffers[curDesc];
@@ -1087,6 +1105,56 @@ static NTSTATUS GenetInterruptDisable(WDFINTERRUPT wdfInterrupt,
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS GenetReadMacAddress(GenetAdapter *adapter, ULONG64 physicalAddress) {
+    static const char *const properties[] = {"mac-address", "local-mac-address"};
+    FDT_DRIVER_TREE tree;
+    NET_ADAPTER_LINK_LAYER_ADDRESS candidate = {0};
+    NTSTATUS status;
+    ULONG mac0, mac1, index, length;
+    const void *value;
+
+    NT_FRE_ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    mac0 = GRD(adapter, UMAC.MAC0);
+    mac1 = GRD(adapter, UMAC.MAC1);
+    adapter->permanentMacAddress.Length = ETH_LENGTH_OF_ADDRESS;
+    adapter->permanentMacAddress.Address[0] = (UCHAR)(mac0 >> 24);
+    adapter->permanentMacAddress.Address[1] = (UCHAR)(mac0 >> 16);
+    adapter->permanentMacAddress.Address[2] = (UCHAR)(mac0 >> 8);
+    adapter->permanentMacAddress.Address[3] = (UCHAR)mac0;
+    adapter->permanentMacAddress.Address[4] = (UCHAR)(mac1 >> 8);
+    adapter->permanentMacAddress.Address[5] = (UCHAR)mac1;
+    if (GenetMacAddressValid(&adapter->permanentMacAddress)) {
+        return STATUS_SUCCESS;
+    }
+
+    status = FdtDriverOpenByAddress("brcm,bcm2711-genet-v5", physicalAddress, &tree);
+    if (!NT_SUCCESS(status)) {
+        DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_ERROR_LEVEL,
+                   "GENET: invalid hardware MAC; firmware lookup failed %08lx\n", status);
+        return status;
+    }
+
+    candidate.Length = ETH_LENGTH_OF_ADDRESS;
+    for (index = 0; index < RTL_NUMBER_OF(properties); ++index) {
+        value = FdtGetProperty(&tree.Fdt, tree.Node, properties[index], &length);
+        if (value == NULL || length != candidate.Length) {
+            continue;
+        }
+        RtlCopyMemory(candidate.Address, value, candidate.Length);
+        if (GenetMacAddressValid(&candidate)) {
+            RtlCopyMemory(&adapter->permanentMacAddress, &candidate, sizeof(candidate));
+            FdtDriverClose(&tree);
+            DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_ERROR_LEVEL,
+                       "GENET: recovered permanent MAC from firmware device tree\n");
+            return STATUS_SUCCESS;
+        }
+    }
+    FdtDriverClose(&tree);
+    DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_ERROR_LEVEL,
+               "GENET: firmware device tree has no valid unicast MAC\n");
+    return STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
 static NTSTATUS GenetPrepareHardware(WDFDEVICE wdfDevice,
                                      WDFCMRESLIST resourcesRaw,
                                      WDFCMRESLIST resourcesTranslated) {
@@ -1094,6 +1162,7 @@ static NTSTATUS GenetPrepareHardware(WDFDEVICE wdfDevice,
     NTSTATUS status;
     ULONG rawCount = WdfCmResourceListGetCount(resourcesRaw);
     CM_PARTIAL_RESOURCE_DESCRIPTOR *rawDescriptor, *translatedDescriptor;
+    PHYSICAL_ADDRESS memoryAddress;
     WDF_OBJECT_ATTRIBUTES interruptAttributes;
     WDF_INTERRUPT_CONFIG interruptConfig;
     WDFINTERRUPT wdfInterrupt;
@@ -1115,8 +1184,9 @@ static NTSTATUS GenetPrepareHardware(WDFDEVICE wdfDevice,
     if (translatedDescriptor->u.Memory.Length != sizeof(GenetRegisters)) {
         return STATUS_INVALID_BUFFER_SIZE;
     }
+    memoryAddress = translatedDescriptor->u.Memory.Start;
     if ((adapter->registers = (GenetRegisters *)MmMapIoSpaceEx(
-             translatedDescriptor->u.Memory.Start, sizeof(GenetRegisters),
+             memoryAddress, sizeof(GenetRegisters),
              PAGE_READWRITE | PAGE_NOCACHE)) == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -1184,25 +1254,39 @@ static NTSTATUS GenetPrepareHardware(WDFDEVICE wdfDevice,
     }*/
 
     if (!(GRD(adapter, Sys.RBuf_Flush_Ctrl) & BG_SYS_RBUF_FLUSH_RESET)) {
-        adapter->permanentMacAddress.Length = ETHERNET_LENGTH_OF_ADDRESS;
-        *((ULONG *)adapter->permanentMacAddress.Address) =
-            RtlUlongByteSwap(GRD(adapter, UMAC.MAC0));
-        *((USHORT *)(&adapter->permanentMacAddress.Address[sizeof(ULONG)])) =
-            RtlUshortByteSwap(GRD(adapter, UMAC.MAC1) & 0xffff);
+        status = GenetReadMacAddress(adapter, memoryAddress.QuadPart);
+        if (!NT_SUCCESS(status)) {
+            return status;
+        }
     } else {
         return STATUS_NOT_FOUND;
     }
 
+    DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_ERROR_LEVEL,
+               "GENET: permanent MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+               adapter->permanentMacAddress.Address[0],
+               adapter->permanentMacAddress.Address[1],
+               adapter->permanentMacAddress.Address[2],
+               adapter->permanentMacAddress.Address[3],
+               adapter->permanentMacAddress.Address[4],
+               adapter->permanentMacAddress.Address[5]);
+
     status = NetConfigurationQueryLinkLayerAddress(adapter->netConfiguration,
                                                    &adapter->currentMacAddress);
-    if (!NT_SUCCESS(status) ||
-        adapter->currentMacAddress.Length != ETH_LENGTH_OF_ADDRESS ||
-        ETH_IS_MULTICAST(adapter->currentMacAddress.Address) ||
-        ETH_IS_BROADCAST(adapter->currentMacAddress.Address)) {
+    if (!NT_SUCCESS(status) || !GenetMacAddressValid(&adapter->currentMacAddress)) {
         RtlCopyMemory(&adapter->currentMacAddress,
                       &adapter->permanentMacAddress,
                       sizeof(adapter->permanentMacAddress));
     }
+    DbgPrintEx(DPFLTR_IHVNETWORK_ID, DPFLTR_ERROR_LEVEL,
+               "GENET: override status %08lx; published MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+               status,
+               adapter->currentMacAddress.Address[0],
+               adapter->currentMacAddress.Address[1],
+               adapter->currentMacAddress.Address[2],
+               adapter->currentMacAddress.Address[3],
+               adapter->currentMacAddress.Address[4],
+               adapter->currentMacAddress.Address[5]);
     TraceInfo("MacAddress",
               TraceB(adapter->permanentMacAddress.Address,
                      adapter->permanentMacAddress.Length, "Permanent"),
@@ -1236,13 +1320,20 @@ static NTSTATUS GenetReleaseHardware(WDFDEVICE wdfDevice,
 static NTSTATUS GenetD0Entry(WDFDEVICE wdfDevice,
                              WDF_POWER_DEVICE_STATE previousState) {
     GenetAdapter *adapter = GenetGetDeviceContext(wdfDevice)->adapter;
+    NTSTATUS status;
 
     UNREFERENCED_PARAMETER(previousState);
 
+    NT_FRE_ASSERT(adapter->registers != NULL);
+    NT_FRE_ASSERT(adapter->timer != NULL);
     TraceInfo("Entry");
     GenetMacInitialize(adapter);
     GenetSetMacAddressFilters(adapter);
-    GenetPhyInitialize(adapter);
+    status = GenetPhyInitialize(adapter);
+    if (!NT_SUCCESS(status)) {
+        TraceError("PhyInitializeFailed", TraceULX((ULONG)status, "Status"));
+        return status;
+    }
     GenetMacPhyConfigure(adapter);
     WdfTimerStart(adapter->timer->wdfTimer, 0);
 
@@ -1339,12 +1430,14 @@ static NTSTATUS GenetCreateRxQueue(NETADAPTER netAdapter,
     WDFMEMORY wdfFreeBuffersMemory = NULL;
     WDFMEMORY wdfDescBuffersMemory = NULL;
     ULONG curBuffer;
+    ULONG numBuffers;
     GenetRxBuffer *curRxBuffer;
     void *virtualAddress;
     const PHYSICAL_ADDRESS zeroAddress = {0};
-    const PHYSICAL_ADDRESS maxAddress = {UINT64_MAX};
+    PHYSICAL_ADDRESS maxAddress;
     MDL *mdl;
 
+    maxAddress.QuadPart = -1;
     queueId = NetRxQueueInitGetQueueId(rxQueueInit);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&rxAttributes, GenetRxQueue);
@@ -1382,20 +1475,21 @@ static NTSTATUS GenetCreateRxQueue(NETADAPTER netAdapter,
     rxQueue->rings = NetRxQueueGetRingCollection(netRxQueue);
     rxQueue->numDescs = BG_NUM_BDS;
     fragmentRing = NetRingCollectionGetFragmentRing(rxQueue->rings);
-    rxQueue->numBuffers =
+    numBuffers =
         rxQueue->numDescs * 2 + fragmentRing->NumberOfElements;
 
+    NT_FRE_ASSERT(rxQueue->numBuffers == 0);
     WDF_OBJECT_ATTRIBUTES_INIT(&memoryAttributes);
     memoryAttributes.ParentObject = netRxQueue;
     status = WdfMemoryCreate(&memoryAttributes, NonPagedPoolNx, 0,
-                             sizeof(GenetRxBuffer) * rxQueue->numBuffers,
+                             sizeof(GenetRxBuffer) * numBuffers,
                              &wdfBuffersMemory, (void **)&rxQueue->buffers);
     if (!NT_SUCCESS(status)) {
         return status;
     }
     status =
         WdfMemoryCreate(&memoryAttributes, NonPagedPoolNx, 0,
-                        sizeof(GenetRxBuffer *) * rxQueue->numBuffers,
+                        sizeof(GenetRxBuffer *) * numBuffers,
                         &wdfFreeBuffersMemory, (void **)&rxQueue->freeBuffers);
     if (!NT_SUCCESS(status)) {
         return status;
@@ -1408,7 +1502,7 @@ static NTSTATUS GenetCreateRxQueue(NETADAPTER netAdapter,
         return status;
     }
 
-    for (curBuffer = 0; curBuffer < rxQueue->numBuffers; ++curBuffer) {
+    for (curBuffer = 0; curBuffer < numBuffers; ++curBuffer) {
         curRxBuffer = &rxQueue->buffers[curBuffer];
         virtualAddress = MmAllocateContiguousMemorySpecifyCache(
             GENET_RX_BUFFER_SIZE, zeroAddress, maxAddress, zeroAddress,
@@ -1424,7 +1518,9 @@ static NTSTATUS GenetCreateRxQueue(NETADAPTER netAdapter,
         curRxBuffer->logicalAddress =
             (MmGetMdlPfnArray(mdl)[0] << PAGE_SHIFT) + MmGetMdlByteOffset(mdl);
         rxQueue->freeBuffers[curBuffer] = curRxBuffer;
+        ++rxQueue->numBuffers;
     }
+    NT_FRE_ASSERT(rxQueue->numBuffers == numBuffers);
     rxQueue->curFreeBuffer = rxQueue->numBuffers;
 
     return STATUS_SUCCESS;

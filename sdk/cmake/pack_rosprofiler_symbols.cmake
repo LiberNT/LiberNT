@@ -1,5 +1,7 @@
 # Select a local PDB subset without exceeding the fixed preinstalled image.
 
+cmake_policy(SET CMP0057 NEW)
+
 if(NOT DEFINED OUTPUT_DIR OR NOT DEFINED PREINSTALL_LIST OR
    NOT DEFINED IMAGE_SIZE_MB OR NOT DEFINED RESERVE_MB OR
    NOT DEFINED MAX_SYMBOL_MB)

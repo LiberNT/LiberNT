@@ -6,11 +6,13 @@ list(APPEND SOURCE
     date.c
     dir.c
     fc.c
+    mode.c
     more.c
     script.c
     time.c
     title.c
     tree.c
+    type.c
     where.c
     testlist.c)
 

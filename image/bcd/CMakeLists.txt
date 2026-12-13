@@ -80,6 +80,31 @@ function(bootloader_integer _out _value)
 endfunction()
 
 function(bootloader_bcd_store _directory)
+    set(BCD_SCREEN_ENTRY "")
+    if(NOT BCD_WINPE_ELEMENT)
+        string(UUID _screen_id NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "LiberNT screen boot log" TYPE SHA1)
+        set(_screen_id "{${_screen_id}}")
+        string(APPEND BCD_DISPLAY_ORDER ",\"${_screen_id}\"")
+        set(_object "BCD,\"BCD00000000\\Objects\\${_screen_id}")
+        set(BCD_SCREEN_ENTRY "
+${_object}\\Description\",\"Type\",0x00010001,0x10200003
+${_object}\\Elements\\11000001\",\"Element\",0x1,${BCD_LOADER_DEVICE}
+${_object}\\Elements\\12000002\",\"Element\",,\"${BCD_LOADER_PATH}\"
+${_object}\\Elements\\12000004\",\"Element\",,\"LiberNT (screen boot log)\"
+${_object}\\Elements\\12000005\",\"Element\",,\"en-US\"
+${_object}\\Elements\\16000009\",\"Element\",0x1,00
+${_object}\\Elements\\16000060\",\"Element\",0x1,01
+${_object}\\Elements\\21000001\",\"Element\",0x1,${BCD_OS_DEVICE}
+${_object}\\Elements\\22000002\",\"Element\",,\"\\Windows\"
+${_object}\\Elements\\22000011\",\"Element\",,\"${BCD_KERNEL}\"
+${_object}\\Elements\\22000012\",\"Element\",,\"${BCD_HAL}\"
+${_object}\\Elements\\25000020\",\"Element\",0x1,00,00,00,00,00,00,00,00
+${_object}\\Elements\\250000c2\",\"Element\",0x1,00,00,00,00,00,00,00,00
+${_object}\\Elements\\26000091\",\"Element\",0x1,01
+${_object}\\Elements\\260000a0\",\"Element\",0x1,01
+${_object}\\Elements\\12000030\",\"Element\",,\"KDWATCHDOG=0 DEBUGPORT=SCREEN\"")
+    endif()
+
     configure_file(bcd.inf.in ${_directory}/bcd.inf @ONLY)
 
     add_custom_command(

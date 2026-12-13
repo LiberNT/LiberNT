@@ -217,17 +217,38 @@ HdaGetMasterAmps(
 
     for (Index = 0; Index < Total; Index++)
     {
-        Context = Node->FindNodeId(Nodes[Index]);
+        PNODE_CONTEXT Path;
+        ULONG Nid = Nodes[Index];
+        ULONG Steps;
+
+        Context = Node->FindNodeId(Nid);
         if (Context && Context->Digital)
             continue;
-        if (!NT_SUCCESS(Node->GetAmplifierDetails(Nodes[Index], Amps->Input, &Probe)))
+        Path = Context;
+        for (Steps = 0; !NT_SUCCESS(Node->GetAmplifierDetails(Nid, Amps->Input, &Probe)); Steps++)
+        {
+            /* A capture converter without an input amp is controlled by the first input amp on its path */
+            if (!Amps->Input || !Path || Path->ConnectionCount != 1 || Steps >= 0x80)
+            {
+                Nid = 0;
+                break;
+            }
+            Nid = Path->Connections[0];
+            Path = Node->FindNodeId(Nid);
+            if (!Path || Path->NodeType == 0x04)
+            {
+                Nid = 0;
+                break;
+            }
+        }
+        if (!Nid)
             continue;
         if (!Found)
         {
             Amps->Caps = Probe;
             Amps->Channels = (Context && Context->ChannelCount >= 2) ? 2 : 1;
         }
-        Nodes[Found++] = Nodes[Index];
+        Nodes[Found++] = Nid;
     }
 
     if (!Found)

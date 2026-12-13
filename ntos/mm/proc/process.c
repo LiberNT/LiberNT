@@ -144,10 +144,9 @@ NTSTATUS
 MiProcessCreate(
     _Inout_ PMI_SYSTEM System,
     _Inout_ PMI_PROCESS_MANAGER Manager,
+    _In_ BOOLEAN MapSharedData,
     _Out_ PMI_PROCESS Process)
 {
-    ULONG64 Base = MI_SHARED_USER_DATA_VA;
-    ULONG64 ViewSize = PAGE_SIZE;
     NTSTATUS Status;
 
     RtlZeroMemory(Process, sizeof(*Process));
@@ -159,11 +158,17 @@ MiProcessCreate(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = MiMapView(&Process->Space, Manager->UserSharedSegment, &Base, 0, &ViewSize, MI_PROT_READONLY, 0);
-    if (!NT_SUCCESS(Status))
+    if (MapSharedData)
     {
-        MiAddressSpaceDestroy(&Process->Space);
-        return Status;
+        ULONG64 Base = MI_SHARED_USER_DATA_VA;
+        ULONG64 ViewSize = PAGE_SIZE;
+
+        Status = MiMapView(&Process->Space, Manager->UserSharedSegment, &Base, 0, &ViewSize, MI_PROT_READONLY, 0);
+        if (!NT_SUCCESS(Status))
+        {
+            MiAddressSpaceDestroy(&Process->Space);
+            return Status;
+        }
     }
 
     MI_MUTEX_ACQUIRE(&Manager->Lock);

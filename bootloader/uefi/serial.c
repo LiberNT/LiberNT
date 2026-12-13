@@ -11,6 +11,7 @@
 #define UEFI_SERIAL_PNP_ID     EISA_PNP_ID(0x0501)
 #define UEFI_SERIAL_LINE_CHARS 128
 #define UEFI_SERIAL_DEBUG_BAUD 115200
+#define UEFI_SERIAL_CHUNK_CHARS 128
 
 static EFI_GUID UefiSerialIoGuid = EFI_SERIAL_IO_PROTOCOL_GUID;
 static EFI_GUID UefiGraphicsOutputGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
@@ -174,22 +175,42 @@ UefiSerialProbe(VOID)
 
 static
 VOID
+UefiSerialWriteBytes(
+    _In_ ULONG Port,
+    _In_reads_bytes_(Length) PCSTR Bytes,
+    _In_ UINTN Length)
+{
+    UINTN Size = Length;
+
+    ASSERT(Port < UefiSerialCount);
+    ASSERT(Length != 0);
+    UefiSerialPorts[Port]->Write(UefiSerialPorts[Port], &Size, (VOID*)Bytes);
+}
+
+static
+VOID
 UefiSerialWritePort(
     _In_ ULONG Port,
     _In_ PCSTR Text)
 {
-    UINTN Size;
+    CHAR Chunk[UEFI_SERIAL_CHUNK_CHARS];
+    UINTN Length = 0;
 
     for (; *Text; Text++)
     {
-        if (*Text == '\n')
+        if (Length >= sizeof(Chunk) - 1)
         {
-            Size = 1;
-            UefiSerialPorts[Port]->Write(UefiSerialPorts[Port], &Size, (VOID*)"\r");
+            UefiSerialWriteBytes(Port, Chunk, Length);
+            Length = 0;
         }
-        Size = 1;
-        UefiSerialPorts[Port]->Write(UefiSerialPorts[Port], &Size, (VOID*)Text);
+        if (*Text == '\n')
+            Chunk[Length++] = '\r';
+        Chunk[Length++] = *Text;
+        ASSERT(Length <= sizeof(Chunk));
     }
+
+    if (Length)
+        UefiSerialWriteBytes(Port, Chunk, Length);
 }
 
 VOID
@@ -270,8 +291,9 @@ VOID
 UefiSerialMirror(
     _In_z_ PCWSTR Text)
 {
+    CHAR Chunk[UEFI_SERIAL_CHUNK_CHARS];
     UCHAR Character;
-    UINTN Size;
+    UINTN Length = 0;
     ULONG i;
 
     if (BootServicesExitedFlag || UefiSerialIsConsole())
@@ -283,14 +305,19 @@ UefiSerialMirror(
     for (; *Text != UNICODE_NULL; Text++)
     {
         Character = *Text <= 0x7F ? (UCHAR)*Text : '?';
-        for (i = 0; i < UefiSerialCount; i++)
+        Chunk[Length++] = (CHAR)Character;
+        if (Length == sizeof(Chunk))
         {
-            Size = 1;
-            UefiSerialPorts[i]->Write(UefiSerialPorts[i], &Size, &Character);
+            for (i = 0; i < UefiSerialCount; i++)
+                UefiSerialWriteBytes(i, Chunk, Length);
+            Length = 0;
         }
         if (UefiSerialDirect)
             FwArchDebugPutChar(Character);
     }
+
+    for (i = 0; Length && i < UefiSerialCount; i++)
+        UefiSerialWriteBytes(i, Chunk, Length);
 }
 
 VOID
@@ -308,6 +335,7 @@ FwDebugPrint(
     _In_ PCSTR Text)
 {
     PCSTR Next;
+    ULONG Port;
 
     if (!FwDebugEnabled)
         return;
@@ -316,11 +344,25 @@ FwDebugPrint(
         UefiSerialProbe();
 
     UefiSerialConsoleWritten = FALSE;
-    for (Next = Text; *Next; Next++)
+    if (!BootServicesExitedFlag && UefiSerialCount)
     {
-        if (*Next == '\n')
-            UefiSerialPutChar('\r');
-        UefiSerialPutChar(*Next);
+        for (Port = 0; Port < UefiSerialCount; Port++)
+            UefiSerialWritePort(Port, Text);
+        for (Next = Text; UefiSerialDirect && *Next; Next++)
+        {
+            if (*Next == '\n')
+                FwArchDebugPutChar('\r');
+            FwArchDebugPutChar(*Next);
+        }
+    }
+    else
+    {
+        for (Next = Text; *Next; Next++)
+        {
+            if (*Next == '\n')
+                UefiSerialPutChar('\r');
+            UefiSerialPutChar(*Next);
+        }
     }
     UdpLogWrite(Text);
     BootLogWrite(Text);

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="54" viewBox="0 0 400 54">
+<g id="topleft"><path d="M10,4 A4,4 0 0 1 14,0 L14,1 A3,3 0 0 0 11,4 Z" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="topright"><path d="M18,0 A4,4 0 0 1 22,4 L21,4 A3,3 0 0 0 18,1 Z" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="bottomleft"><path d="M14,12 A4,4 0 0 1 10,8 L11,8 A3,3 0 0 0 14,11 Z" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="bottomright"><path d="M22,8 A4,4 0 0 1 18,12 L18,11 A3,3 0 0 0 21,8 Z" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="top"><rect x="14" y="0" width="4" height="4" fill="none"/><rect x="14" y="0" width="4" height="1" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="bottom"><rect x="14" y="8" width="4" height="4" fill="none"/><rect x="14" y="11" width="4" height="1" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="left"><rect x="10" y="4" width="4" height="4" fill="none"/><rect x="10" y="4" width="1" height="4" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="right"><rect x="18" y="4" width="4" height="4" fill="none"/><rect x="21" y="4" width="1" height="4" fill="#ffffff" fill-opacity="0.0745"/></g>
+<g id="center"><rect x="14" y="4" width="4" height="4" fill="none"/></g>
+<rect id="hint-top-margin" x="300" y="18" width="1" height="4" fill="none"/>
+<rect id="hint-bottom-margin" x="300" y="26" width="1" height="4" fill="none"/>
+<rect id="hint-left-margin" x="300" y="34" width="4" height="1" fill="none"/>
+<rect id="hint-right-margin" x="300" y="39" width="4" height="1" fill="none"/>
+</svg>

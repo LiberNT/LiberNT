@@ -5,7 +5,34 @@
  * COPYRIGHT:       Copyright 2026 Ahmed Arif <arif193@gmail.com>
  */
 
+#include <ntifs.h>
 #include "private.h"
+
+extern "C" NTSTATUS Rpi4HdmiRequirements(PIO_RESOURCE_REQUIREMENTS_LIST *Requirements);
+
+static BOOLEAN
+IsPi4HdmiDevice(PDEVICE_OBJECT DeviceObject)
+{
+    WCHAR HardwareIds[128];
+    ULONG Required;
+    UNICODE_STRING Id, Expected;
+    PDEVICE_OBJECT Pdo = IoGetDeviceAttachmentBaseRef(DeviceObject);
+    NTSTATUS Status = IoGetDeviceProperty(
+        Pdo, DevicePropertyHardwareID, sizeof(HardwareIds), HardwareIds, &Required);
+    ObDereferenceObject(Pdo);
+    if (!NT_SUCCESS(Status) || Required < sizeof(WCHAR) ||
+        HardwareIds[Required / sizeof(WCHAR) - 1] != UNICODE_NULL)
+        return FALSE;
+    RtlInitUnicodeString(&Id, HardwareIds);
+    RtlInitUnicodeString(&Expected, L"ROOT\\RPI4HDMI");
+    if (RtlEqualUnicodeString(&Id, &Expected, TRUE))
+        return TRUE;
+    RtlInitUnicodeString(&Expected, L"RPIQ\\RPI4HDMI");
+    if (RtlEqualUnicodeString(&Id, &Expected, TRUE))
+        return TRUE;
+    RtlInitUnicodeString(&Expected, L"FDT\\brcm_bcm2711-hdmi0");
+    return RtlEqualUnicodeString(&Id, &Expected, TRUE);
+}
 
 PVOID
 __cdecl
@@ -156,6 +183,23 @@ NTAPI
 Rpi5HdmiPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (Stack->MinorFunction == IRP_MN_FILTER_RESOURCE_REQUIREMENTS &&
+        IsPi4HdmiDevice(DeviceObject))
+    {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+        NTSTATUS Status = Rpi4HdmiRequirements(&Requirements);
+        if (NT_SUCCESS(Status))
+        {
+            PVOID Old = reinterpret_cast<PVOID>(Irp->IoStatus.Information);
+            if (Old)
+                ExFreePool(Old);
+            Irp->IoStatus.Information = reinterpret_cast<ULONG_PTR>(Requirements);
+        }
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
 
     if (Stack->MinorFunction == IRP_MN_STOP_DEVICE ||
         Stack->MinorFunction == IRP_MN_SURPRISE_REMOVAL ||

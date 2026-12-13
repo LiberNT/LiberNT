@@ -2408,6 +2408,98 @@ Platform:
     return STATUS_SUCCESS;
 }
 
+typedef struct _PCI_PDO_BAR_PROBE
+{
+    PPDO_DEVICE_EXTENSION DeviceExtension;
+    ULONG Offset;
+    PULONG OriginalValue;
+    PULONG NewValue;
+} PCI_PDO_BAR_PROBE, *PPCI_PDO_BAR_PROBE;
+
+static
+BOOLEAN
+PdoIsOnDebugPath(
+    _In_ PPCI_DEVICE PciDevice)
+{
+    ULONG i;
+
+    if (PciDevice->IsDebuggingDevice)
+        return TRUE;
+
+    if (!HasDebuggingDevice || PCI_CONFIGURATION_TYPE(&PciDevice->PciConfig) != PCI_BRIDGE_TYPE)
+        return FALSE;
+
+    for (i = 0; i < RTL_NUMBER_OF(PciDebuggingDevice); i++)
+    {
+        if (PciDebuggingDevice[i].InUse &&
+            PciDebuggingDevice[i].BusNumber >= PciDevice->PciConfig.u.type1.SecondaryBus &&
+            PciDebuggingDevice[i].BusNumber <= PciDevice->PciConfig.u.type1.SubordinateBus)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* With decoding on, the function would claim the all-ones address until the original value is back */
+static
+NTSTATUS
+NTAPI
+PdoProbePciBar(
+    _In_ PVOID Context,
+    _In_opt_ PVOID Parameter2)
+{
+    PPCI_PDO_BAR_PROBE Probe = (PPCI_PDO_BAR_PROBE)Context;
+    PPDO_DEVICE_EXTENSION DeviceExtension = Probe->DeviceExtension;
+    PPCI_DEVICE PciDevice = DeviceExtension->PciDevice;
+    ULONG AllOnes = MAXULONG;
+    USHORT Command;
+    USHORT QuietCommand;
+    BOOLEAN Probed;
+    BOOLEAN Restored;
+
+    UNREFERENCED_PARAMETER(Parameter2);
+
+    if (PciPdoGetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    QuietCommand = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
+    /* A host bridge carries the processor's own accesses and keeps decoding */
+    if (PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV &&
+        PciDevice->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
+    {
+        QuietCommand = Command;
+    }
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &QuietCommand,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(QuietCommand)) != sizeof(QuietCommand))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Probed = PciPdoSetBusDataByOffset(DeviceExtension, &AllOnes, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG) &&
+             PciPdoGetBusDataByOffset(DeviceExtension, Probe->NewValue, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG);
+    Restored = PciPdoSetBusDataByOffset(DeviceExtension, Probe->OriginalValue, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG);
+
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    return (Probed && Restored) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
 static BOOLEAN
 PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
               ULONG Offset,
@@ -2417,9 +2509,11 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
     PPCI_DEVICE PciDevice = DeviceExtension->PciDevice;
     ULONG Index = (Offset - FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses)) / sizeof(ULONG);
     ULONG Size;
-    ULONG AllOnes;
+    PCI_PDO_BAR_PROBE Probe;
+    NTSTATUS Status;
     USHORT Segment = PciPdoGetSegment(DeviceExtension);
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Offset >= FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses));
     ASSERT((Offset % sizeof(ULONG)) == 0);
     ASSERT(Index < PCI_TYPE0_ADDRESSES);
@@ -2442,37 +2536,19 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
         return TRUE;
     }
 
-    /* Write all ones to determine which bits are held to zero */
-    AllOnes = MAXULONG;
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    &AllOnes,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
-    {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
-        return FALSE;
-    }
+    Probe.DeviceExtension = DeviceExtension;
+    Probe.Offset = Offset;
+    Probe.OriginalValue = OriginalValue;
+    Probe.NewValue = NewValue;
 
-    /* Get the range length */
-    Size = PciPdoGetBusDataByOffset(DeviceExtension,
-                                    NewValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
+    /* The debugger reaches its device from any processor, so every processor waits while it stops decoding */
+    if (PdoIsOnDebugPath(PciDevice))
+        Status = PciExecuteIpiConfig(PdoProbePciBar, &Probe, NULL);
+    else
+        Status = PdoProbePciBar(&Probe, NULL);
+    if (!NT_SUCCESS(Status))
     {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
-        return FALSE;
-    }
-
-    /* Restore original value */
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    OriginalValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
-    {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
+        DPRINT1("Cannot size the register at offset 0x%lx (seg %u): 0x%lx\n", Offset, Segment, Status);
         return FALSE;
     }
 
