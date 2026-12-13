@@ -1109,6 +1109,7 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     DWORD ChangeFlags;
     UINT32 Index, Other, ModeIndex, Total;
     LONG Result = ERROR_SUCCESS;
+    BOOL bJoinsWithoutMode = FALSE;
     int Count, Local;
 
     TRACE("path_info_count %u, path_info %p, mode_info_count %u, mode_info %p, flags %#x\n",
@@ -1185,11 +1186,7 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
         if (ModeIndex == ((flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID : DISPLAYCONFIG_PATH_MODE_IDX_INVALID))
         {
             if (!Chosen[Index]->Active)
-            {
-                /* TODO: the best mode and position of a source that joins the desktop without one */
-                Result = ERROR_BAD_CONFIGURATION;
-                goto Done;
-            }
+                bJoinsWithoutMode = TRUE;
             continue;
         }
         if (ModeIndex >= mode_info_count)
@@ -1207,7 +1204,10 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
 
     if (flags & SDC_VALIDATE)
     {
-        Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
+        if (bJoinsWithoutMode)
+            Result = NtUserSetDisplayConfig(path_info_count, path_info, mode_info_count, mode_info, flags);
+        else
+            Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
         goto Done;
     }
     Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, CDS_TEST, FALSE);

@@ -2592,6 +2592,36 @@ UserSourceModeToDevmode(
         pdm->dmFields |= DM_BITSPERPEL;
 }
 
+/* A display that joins without a position goes to the right of the rightmost one that has its place */
+static VOID
+UserPlaceJoiningDisplay(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ ULONG iJoining)
+{
+    const DEVMODEW *pdmRightmost = NULL, *pdm;
+    ULONG i;
+
+    ASSERT(iJoining < cStored);
+    ASSERT(aStored[iJoining].bAttach && !(aStored[iJoining].dm.dmFields & DM_POSITION));
+    for (i = 0; i < cStored; i++)
+    {
+        pdm = &aStored[i].dm;
+        if (aStored[i].bAttach && (pdm->dmFields & DM_POSITION) &&
+            (pdmRightmost == NULL || (LONGLONG)pdm->dmPosition.x + pdm->dmPelsWidth >
+                                     (LONGLONG)pdmRightmost->dmPosition.x + pdmRightmost->dmPelsWidth))
+        {
+            pdmRightmost = pdm;
+        }
+    }
+    if (pdmRightmost != NULL)
+    {
+        aStored[iJoining].dm.dmPosition.x = pdmRightmost->dmPosition.x + (LONG)pdmRightmost->dmPelsWidth;
+        aStored[iJoining].dm.dmPosition.y = pdmRightmost->dmPosition.y;
+    }
+    aStored[iJoining].dm.dmFields |= DM_POSITION;
+}
+
 /* Each display whose adapter and source an active path names joins or stays on the desktop; the others leave it */
 static LONG
 UserSetSuppliedDisplayConfig(
@@ -2606,13 +2636,15 @@ UserSetSuppliedDisplayConfig(
     STORED_DISPLAY *aStored;
     PGRAPHICS_DEVICE pGraphicsDevice, pgdMain = NULL;
     UNICODE_STRING ustrName;
-    PPDEVOBJ ppdev;
+    PPDEVOBJ ppdev, ppdevMain;
+    PDEVMODEW pdm;
     LUID AdapterLuid;
     ULONG VidPnSourceId, i, cStored = 0;
     UINT32 iPath, iMode, cActive = 0, cMatched = 0, iMainPath = MAXUINT32;
     LONG lRet = ERROR_SUCCESS, lResult;
 
     ASSERT(gpmdev != NULL);
+    ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
     for (iPath = 0; iPath < cPaths; iPath++)
         cActive += (aPaths[iPath].flags & DISPLAYCONFIG_PATH_ACTIVE) != 0;
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
@@ -2660,9 +2692,24 @@ UserSetSuppliedDisplayConfig(
             iMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? pPath->sourceInfo.sourceModeInfoIdx : pPath->sourceInfo.modeInfoIdx;
             if (iMode == iNoMode)
             {
-                if (ppdev == NULL || ppdev->pdmwDev == NULL)
+                if (ppdev == NULL)
                 {
-                    /* TODO: the best mode and position of a display that joins the desktop without one */
+                    pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain);
+                    if (pdm == NULL)
+                    {
+                        lRet = ERROR_BAD_CONFIGURATION;
+                    }
+                    else
+                    {
+                        pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                        pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
+                        pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
+                        pStored->dm.dmBitsPerPel = pdm->dmBitsPerPel;
+                        ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+                    }
+                }
+                else if (ppdev->pdmwDev == NULL)
+                {
                     lRet = ERROR_BAD_CONFIGURATION;
                 }
                 else
@@ -2696,6 +2743,14 @@ UserSetSuppliedDisplayConfig(
     }
     if (lRet == ERROR_SUCCESS && cMatched != cActive)
         lRet = ERROR_INVALID_PARAMETER;
+    for (i = 0; lRet == ERROR_SUCCESS && i < cStored; i++)
+    {
+        if (!aStored[i].bAttach || (aStored[i].dm.dmFields & DM_POSITION))
+            continue;
+        UserPlaceJoiningDisplay(aStored, cStored, i);
+        if (pgdMain == NULL && aStored[i].dm.dmPosition.x == 0 && aStored[i].dm.dmPosition.y == 0)
+            pgdMain = aStored[i].pGraphicsDevice;
+    }
     if (lRet == ERROR_SUCCESS)
     {
         lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
