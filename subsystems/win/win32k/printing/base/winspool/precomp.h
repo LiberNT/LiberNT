@@ -59,6 +59,9 @@ SPOOLER_HANDLE, *PSPOOLER_HANDLE;
 extern HANDLE hProcessHeap;
 extern CRITICAL_SECTION rtlCritSec;
 
+// notifications.c
+void ForgetPrinterChange(PSPOOLER_HANDLE pHandle);
+
 // utils.c
 DWORD UnicodeToAnsiInPlace(PWSTR pwszField);
 DWORD UnicodeToAnsiZZInPlace(PWSTR pwszzField);
