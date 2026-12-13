@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT NTFS tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check on-disk allocation when changing compression fails
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
  */
 
 #include <cstdio>
@@ -14,6 +14,28 @@
 static ULONG RecordNumber;
 static unsigned RecordWrites;
 static bool Inject, FailRecovery;
+static bool CountOnly;
+static long TargetRecord = -1;
+static ULONG SeenRecords[64];
+static unsigned SeenWrites[64];
+static unsigned SeenCount;
+
+static unsigned NoteRecordWrite(ULONG Record)
+{
+    for (unsigned Index = 0; Index < SeenCount; ++Index)
+    {
+        if (SeenRecords[Index] == Record)
+            return ++SeenWrites[Index];
+    }
+    if (SeenCount < sizeof(SeenRecords) / sizeof(SeenRecords[0]))
+    {
+        SeenRecords[SeenCount] = Record;
+        SeenWrites[SeenCount] = 1;
+        ++SeenCount;
+        return 1;
+    }
+    return 0;
+}
 
 static void Check(bool Condition, const char *Message)
 {
@@ -28,22 +50,34 @@ extern "C" NTFS_WRITE_VOLUME_ROUTINE __real_NtfsWriteVolumeContext;
 extern "C" NTSTATUS __wrap_NtfsWriteVolumeContext(void *Context, ULONG Sector, ULONGLONG Position,
                                                   ULONG Length, PUCHAR Data)
 {
-    if (Inject && Length >= sizeof(FileRecordHeader) && !std::memcmp(Data, "FILE", 4))
+    if ((Inject || CountOnly) && Length >= sizeof(FileRecordHeader) && !std::memcmp(Data, "FILE", 4))
     {
         FileRecordHeader Header;
         std::memcpy(&Header, Data, sizeof(Header));
-        if (Header.MFTRecordNumber == RecordNumber)
+        /* A write belongs to the payload file when it hits the base record or an
+           extension record whose base reference points at it (low 48 bits of the
+           file reference carry the record number). */
+        const bool IsBase = Header.MFTRecordNumber == RecordNumber;
+        const bool IsExtension = (Header.BaseFileRecord & 0xFFFFFFFFFFFFULL) == RecordNumber &&
+                                 Header.MFTRecordNumber != RecordNumber;
+        if (IsBase || IsExtension)
         {
-            ++RecordWrites;
-            if (RecordWrites == 1)
+            const unsigned Ordinal = NoteRecordWrite(Header.MFTRecordNumber);
+            if (CountOnly)
+                return __real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data);
+            if (TargetRecord < 0 || (long)Header.MFTRecordNumber == TargetRecord)
             {
-                // The backend writes the record, then reports a completion error.
-                Check(NT_SUCCESS(__real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data)),
-                      "write before ambiguous completion");
-                return STATUS_INVALID_DEVICE_STATE;
+                ++RecordWrites;
+                if (Ordinal == 1)
+                {
+                    // The backend writes the record, then reports a completion error.
+                    Check(NT_SUCCESS(__real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data)),
+                          "write before ambiguous completion");
+                    return STATUS_INVALID_DEVICE_STATE;
+                }
+                if (FailRecovery)
+                    return STATUS_ACCESS_DENIED;
             }
-            if (FailRecovery)
-                return STATUS_ACCESS_DENIED;
         }
     }
     return __real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data);
@@ -82,7 +116,7 @@ static void CheckAllocatedExtents(PNtfsVolume Volume, PNtfsFileRecord File)
     ULONGLONG Start, Size;
     Check(NT_SUCCESS(NtfsVolumeReadBitmap(Volume, 0, &Start, &Size, Bitmap, &BitmapLength)) && Start == 0,
           "read complete fixture allocation bitmap");
-    NtfsRetrievalExtent Extents[32];
+    NtfsRetrievalExtent Extents[1024];
     ULONG Count = sizeof(Extents) / sizeof(Extents[0]);
     ULONGLONG Vcn;
     Check(NT_SUCCESS(NtfsFileRecordQueryRetrievalPointers(File, TypeData, nullptr, 0, &Vcn, Extents, &Count)),
@@ -123,11 +157,22 @@ static NtfsDirectoryEntry PayloadIndexEntry(PNtfsVolume Volume)
     return Entry;
 }
 
+static unsigned WritesToRecord(ULONG Record)
+{
+    for (unsigned Index = 0; Index < SeenCount; ++Index)
+        if (SeenRecords[Index] == Record)
+            return SeenWrites[Index];
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    Check(argc == 4, "expected an image, recovery mode and operation");
+    Check(argc >= 4, "expected an image, recovery mode and operation");
     const bool Rewrite = !std::strcmp(argv[3], "rewrite");
+    CountOnly = !std::strcmp(argv[2], "count");
     FailRecovery = !std::strcmp(argv[2], "uncertain");
+    if (argc >= 5)
+        TargetRecord = std::strtol(argv[4], nullptr, 10);
     PNtfsFileRecord File;
     PNtfsVolume Volume = Open(&File, argv[1]);
     BOOLEAN OriginallyCompressed;
@@ -135,7 +180,7 @@ int main(int argc, char **argv)
     const LONGLONG Before = FreeClusters(Volume);
     const NtfsDirectoryEntry Initial = PayloadIndexEntry(Volume);
     RecordNumber = NtfsFileRecordGetHeader(File)->MFTRecordNumber;
-    Inject = true;
+    Inject = !CountOnly;
     NTSTATUS Status;
     if (Rewrite)
     {
@@ -151,6 +196,14 @@ int main(int argc, char **argv)
     }
     Inject = false;
     Close(Volume, File);
+
+    if (CountOnly)
+    {
+        for (unsigned Index = 0; Index < SeenCount; ++Index)
+            std::printf("record %lu writes %u\n", (unsigned long)SeenRecords[Index], SeenWrites[Index]);
+        std::printf("total-records %u\n", SeenCount);
+        return 0;
+    }
 
     Volume = Open(&File, argv[1]);
     BOOLEAN Compressed;
@@ -175,7 +228,10 @@ int main(int argc, char **argv)
         Check(FreeClusters(Volume) == Before, "release unused compression allocation");
         Check(Status == STATUS_INVALID_DEVICE_STATE, "report original failure");
     }
-    Check(RecordWrites == 2, "attempt durable recovery");
+    if (TargetRecord >= 0)
+        Check(WritesToRecord((ULONG)TargetRecord) >= 2, "attempt durable recovery at the target record");
+    else
+        Check(RecordWrites == 2, "attempt durable recovery");
     Close(Volume, File);
     return 0;
 }
