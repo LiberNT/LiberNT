@@ -225,6 +225,7 @@ typedef struct _RTL_VERIFIER_HELPER_TABLE {
 #define APPLICATION_VERIFIER_INCORRECT_WAIT_CALL                                0x0302
 #define APPLICATION_VERIFIER_NULL_HANDLE                                        0x0303
 #define APPLICATION_VERIFIER_WAIT_IN_DLLMAIN                                    0x0304
+#define APPLICATION_VERIFIER_INCORRECT_OBJECT_TYPE                              0x0305
 
 #define APPLICATION_VERIFIER_COM_ERROR                                          0x0400
 #define APPLICATION_VERIFIER_COM_API_IN_DLLMAIN                                 0x0401

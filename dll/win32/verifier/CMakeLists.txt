@@ -2,6 +2,7 @@
 spec2def(verifier.dll verifier.spec)
 
 list(APPEND SOURCE
+    checks.c
     dph.c
     engine.c
     verifier.c

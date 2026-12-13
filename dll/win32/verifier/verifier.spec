@@ -18,9 +18,9 @@
 15 stub VerifierGetPropertyValueByName
 16 stub VerifierGetProviderHelper
 17 stub VerifierIsAddressInAnyPageHeap
-18 stub VerifierIsCurrentThreadHoldingLocks
+18 stdcall VerifierIsCurrentThreadHoldingLocks()
 19 stub VerifierIsDllEntryActive
-20 stub VerifierIsPerUserSettingsEnabled
+20 stdcall VerifierIsPerUserSettingsEnabled()
 21 stub VerifierQueryRuntimeFlags
 22 stub VerifierRedirectStopFunctions
 23 stub VerifierSetFaultInjectionProbability

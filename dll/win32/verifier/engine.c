@@ -13,6 +13,8 @@ extern RTL_VERIFIER_PROVIDER_DESCRIPTOR AVrfpProvider;
 /* DPH global flags live in dph.c */
 extern ULONG RtlpDphGlobalFlags;
 
+VOID NTAPI AVrfpInitializeChecks(VOID);
+
 /*
  * Engine state captured from the helper table. The engine must be able to
  * run before the process heap exists, so all of this is static storage.
@@ -270,6 +272,7 @@ AVrfpInitializeEngine(_Inout_ PRTL_VERIFIER_HELPER_TABLE *HelperTablePointer)
         (AVRF_QUERY_IMAGE_FILE_EXECUTION_OPTIONS_EX)HelperTable->RtlQueryImageFileExecutionOptions;
     AVrfpHelperHeapFreeNotification = HelperTable->AvrfInternalHeapFreeNotification;
 
+    AVrfpInitializeChecks();
     AVrfpResolveHeapPolicy();
 
     /* Publish the engine objects back to ntdll */
