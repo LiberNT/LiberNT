@@ -52,7 +52,9 @@ def generate(driver, suite):
         flush = read("flush.c")
         return definition(flush, "FatFlushCompletionRoutine") + definition(flush, "FatCommonFlushBuffers")
     if suite == "removal":
-        return definition(read("fsctrl.c"), "FatFlushAndCleanVolume") + definition(read("pnp.c"), "FatPnpQueryRemove")
+        return (definition(read("fsctrl.c"), "FatFlushAndCleanVolume") +
+                definition(read("pnp.c"), "FatPnpQueryRemove") +
+                definition(read("verfysup.c"), "FatDeferredCleanVolume"))
     raise ValueError(f"unknown suite {suite}")
 
 

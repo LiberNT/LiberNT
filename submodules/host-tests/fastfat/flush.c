@@ -7,7 +7,7 @@
 #include "fixture.h"
 
 static int open_type, fat_calls;
-static NTSTATUS fat_status;
+static NTSTATUS fat_status, volume_exception;
 static FCB file, parent;
 static Flags file_object;
 #define FatDiskAccountingEnabled 0
@@ -30,8 +30,17 @@ static Flags file_object;
 #define IoMarkIrpPending(...) ((void)0)
 #define IoSetCompletionRoutine(i,r,c,a,b,d) (completion_status=(NTSTATUS)(c))
 #define ULongToPtr(s) (s)
+static NTSTATUS flush_volume(void)
+{
+    ++software_calls;
+    if (volume_exception)
+        host_seh_raise(volume_exception);
+    return software_status;
+}
 static NTSTATUS dispatch(PIRP irp);
 #define IoCallDriver(d,i) dispatch(i)
+#undef FatFlushVolume
+#define FatFlushVolume(...) flush_volume()
 #include "driver.inc"
 static NTSTATUS dispatch(PIRP irp)
 {
@@ -48,6 +57,17 @@ static NTSTATUS flush(int type)
     NTSTATUS status = FatCommonFlushBuffers(&context, &request);
     assert(status == request.IoStatus.Status && vcb_locks == 0);
     return status;
+}
+static NTSTATUS flush_catching(int type)
+{
+    static volatile NTSTATUS caught;
+    caught = 0;
+    _SEH2_TRY {
+        (void)flush(type);
+    } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        caught = _SEH2_GetExceptionCode();
+    } _SEH2_END;
+    return caught;
 }
 int main(void)
 {
@@ -86,5 +106,11 @@ int main(void)
     request.stack.MinorFunction = IRP_MN_FLUSH_NO_SYNC;
     assert(flush(UserVolumeOpen) == 0 && software_calls == 1);
     assert(!device_calls && !lower_calls && !marks && !ejects && completions == 1);
+
+    reset();
+    volume_exception = STATUS_ACCESS_VIOLATION;
+    assert(flush_catching(UserVolumeOpen) == STATUS_ACCESS_VIOLATION);
+    assert(software_calls == 1 && !vcb_locks);
+    assert(!device_calls && !lower_calls && !completions);
     return 0;
 }

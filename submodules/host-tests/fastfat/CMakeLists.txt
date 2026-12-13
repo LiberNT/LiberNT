@@ -8,7 +8,7 @@ set(driver ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat)
 set(geometry_sources ${driver}/fat.h ${driver}/allocsup.c ${driver}/read.c ${driver}/write.c)
 set(relocate_sources ${driver}/dirsup.c)
 set(flush_sources ${driver}/flush.c)
-set(removal_sources ${driver}/fsctrl.c ${driver}/pnp.c)
+set(removal_sources ${driver}/fsctrl.c ${driver}/pnp.c ${driver}/verfysup.c)
 set(deferred_sources ${driver}/verfysup.c)
 set(cache_sources ${REACTOS_HOST_SOURCE_ROOT}/ntos/cc/api/ccmap.c)
 
