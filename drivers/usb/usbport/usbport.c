@@ -1423,6 +1423,8 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
             if (Endpoint)
             {
                 KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+                /* The endpoint can be closed and freed once its last transfer is off the list */
+                InterlockedIncrement(&Endpoint->TimeoutPin);
                 if (Transfer->TransferLink.Flink != NULL &&
                     Transfer->TransferLink.Blink != NULL)
                 {
@@ -1476,6 +1478,9 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
                                                   Endpoint,
                                                   INVALIDATE_ENDPOINT_WORKER_DPC);
             }
+
+            if (Endpoint)
+                InterlockedDecrement(&Endpoint->TimeoutPin);
         }
     }
 
