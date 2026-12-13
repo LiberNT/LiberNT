@@ -9,21 +9,95 @@
 
 #include <windows.h>
 
+#define IDS_RESTART_SCALE 154
+
 typedef struct _SEARCH { DWORD ProcessId; HWND Window; HWND Combo; } SEARCH;
 
-static LONG Menus, Dialogs;
+typedef struct _SAVED_VALUE
+{
+    HKEY Root;
+    PCWSTR Key;
+    PCWSTR Name;
+    LSTATUS Status;
+    DWORD Value;
+} SAVED_VALUE;
+
+static SAVED_VALUE Saved[] =
+{
+    { HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI", L"LogPixels" },
+    { HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts", L"LogPixels" },
+    { HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI" },
+};
+
+static LONG Menus, RestartQuestions;
+static WCHAR RestartText[128];
+
+static LSTATUS ReadSaved(const SAVED_VALUE *Entry, DWORD *Value)
+{
+    DWORD Size = sizeof(*Value);
+
+    *Value = 0;
+    return RegGetValueW(Entry->Root, Entry->Key, Entry->Name, RRF_RT_REG_DWORD, NULL, Value, &Size);
+}
+
+static BOOL SaveScale(void)
+{
+    UINT i;
+
+    for (i = 0; i < _countof(Saved); i++)
+    {
+        Saved[i].Status = ReadSaved(&Saved[i], &Saved[i].Value);
+        ok(Saved[i].Status == ERROR_SUCCESS || Saved[i].Status == ERROR_FILE_NOT_FOUND,
+           "%ls could not be read: %ld\n", Saved[i].Key, Saved[i].Status);
+        if (Saved[i].Status != ERROR_SUCCESS && Saved[i].Status != ERROR_FILE_NOT_FOUND)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void RestoreScale(void)
+{
+    LSTATUS Status;
+    DWORD Value;
+    UINT i;
+
+    for (i = 0; i < _countof(Saved); i++)
+    {
+        if (Saved[i].Status == ERROR_SUCCESS)
+            RegSetKeyValueW(Saved[i].Root, Saved[i].Key, Saved[i].Name, REG_DWORD, &Saved[i].Value, sizeof(DWORD));
+        else
+            RegDeleteKeyValueW(Saved[i].Root, Saved[i].Key, Saved[i].Name);
+        Status = ReadSaved(&Saved[i], &Value);
+        ok(Status == Saved[i].Status && Value == Saved[i].Value, "%ls was not put back: %ld, value %lu, was %ld, %lu\n",
+           Saved[i].Key, Status, Value, Saved[i].Status, Saved[i].Value);
+    }
+}
+
+static BOOL CALLBACK FindRestartText(HWND Window, LPARAM Param)
+{
+    WCHAR Text[_countof(RestartText)];
+
+    if (!SendMessageW(Window, WM_GETTEXT, _countof(Text), (LPARAM)Text) || lstrcmpW(Text, RestartText))
+        return TRUE;
+    *(BOOL *)Param = TRUE;
+    return FALSE;
+}
 
 static VOID CALLBACK WindowShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread,
                                  DWORD Time)
 {
     WCHAR Class[64];
+    BOOL Found = FALSE;
 
     if (Object != OBJID_WINDOW || !GetClassNameW(Window, Class, _countof(Class)))
         return;
     if (!lstrcmpW(Class, L"LiberNTSettingsMenu"))
         ++Menus;
     else if (!lstrcmpW(Class, L"#32770"))
-        ++Dialogs;
+    {
+        EnumChildWindows(Window, FindRestartText, (LPARAM)&Found);
+        RestartQuestions += Found;
+    }
 }
 
 static void DispatchShown(void)
@@ -36,12 +110,16 @@ static void DispatchShown(void)
 
 static BOOL WaitForShown(const LONG *Shown, HANDLE Process)
 {
+    ULONGLONG Now, End = GetTickCount64() + 60000;
+
     for (;;)
     {
         DispatchShown();
         if (*Shown)
             return TRUE;
-        if (MsgWaitForMultipleObjects(1, &Process, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+        Now = GetTickCount64();
+        if (Now >= End ||
+            MsgWaitForMultipleObjects(1, &Process, FALSE, (DWORD)(End - Now), QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
             return FALSE;
     }
 }
@@ -83,17 +161,10 @@ static BOOL CALLBACK FindScale(HWND Window, LPARAM Param)
 
 static DWORD LogPixels(void)
 {
-    DWORD Value = 0, Size = sizeof(Value);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI", L"LogPixels",
-                     RRF_RT_REG_DWORD, NULL, &Value, &Size) != ERROR_SUCCESS)
-        return 0;
-    return Value;
-}
+    DWORD Value;
 
-static void SetLogPixels(DWORD Value)
-{
-    ok(RegSetKeyValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI", L"LogPixels",
-                       REG_DWORD, &Value, sizeof(Value)) == ERROR_SUCCESS, "the scale could not be put back\n");
+    ReadSaved(&Saved[0], &Value);
+    return Value;
 }
 
 static void Key(HWND Window, WPARAM VirtualKey)
@@ -118,6 +189,23 @@ static void FindSettledScale(SEARCH *Search)
             Stable = GetTickCount();
         }
     }
+}
+
+static BOOL LoadRestartText(void)
+{
+    WCHAR Path[MAX_PATH];
+    HMODULE Module;
+    int Length = 0;
+
+    GetWindowsDirectoryW(Path, _countof(Path));
+    lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
+    Module = LoadLibraryExW(Path, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    if (Module)
+    {
+        Length = LoadStringW(Module, IDS_RESTART_SCALE, RestartText, _countof(RestartText));
+        FreeLibrary(Module);
+    }
+    return Length != 0;
 }
 
 static BOOL OpenDisplayPage(PROCESS_INFORMATION *Info, SEARCH *Search)
@@ -157,10 +245,12 @@ START_TEST(SettingsChoiceCommit)
 {
     PROCESS_INFORMATION Info;
     SEARCH Search;
-    HWINEVENTHOOK Hook;
+    HWINEVENTHOOK Hook = NULL;
     LRESULT Start, Browsed;
     DWORD Before;
 
+    if (!SaveScale())
+        return;
     if (!OpenDisplayPage(&Info, &Search))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
@@ -170,6 +260,9 @@ START_TEST(SettingsChoiceCommit)
     if (!Search.Combo)
         goto done;
     ok(IsWindowEnabled(Search.Combo), "the Scale choice is disabled\n");
+    ok(LoadRestartText(), "the text of the restart question was not found\n");
+    if (!RestartText[0])
+        goto done;
 
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
@@ -196,41 +289,47 @@ START_TEST(SettingsChoiceCommit)
     DispatchShown();
     Menus = 0;
     PostMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);
-    ok(WaitForShown(&Menus, Info.hProcess), "the Settings app went away before the list opened again\n");
+    ok(WaitForShown(&Menus, Info.hProcess), "the list did not open again\n");
     ok(LogPixels() == Before, "cancelling applied the scale: LogPixels %lu, was %lu\n", LogPixels(), Before);
-    ok(Dialogs == 0, "browsing and cancelling opened %ld dialogs\n", Dialogs);
+    ok(RestartQuestions == 0, "browsing and cancelling asked %ld times for a restart\n", RestartQuestions);
     Key(Search.Combo, VK_DOWN);
     Key(Search.Combo, VK_RETURN);
-    ok(WaitForShown(&Dialogs, Info.hProcess), "the Settings app went away without asking for a restart\n");
+    ok(WaitForShown(&RestartQuestions, Info.hProcess), "picking 125%% did not ask for a restart\n");
     ok(LogPixels() == 120, "picking 125%% gave LogPixels %lu\n", LogPixels());
 
     /* The first window now asks for a restart and takes no other choice */
     UnhookWinEvent(Hook);
+    Hook = NULL;
     CloseDisplayPage(&Info);
     if (!OpenDisplayPage(&Info, &Search))
     {
         ok(FALSE, "systemsettings.exe did not start again: %lu\n", GetLastError());
+        RestoreScale();
         return;
     }
     ok(Search.Combo != NULL, "the Scale choice was not found after picking 125%%\n");
+    if (!Search.Combo)
+        goto done;
     Start = SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0);
     ok(Start == 1, "the Scale choice starts at %Id after picking 125%%\n", (INT_PTR)Start);
     if (Start != 1)
-    {
-        SetLogPixels(Before ? Before : 96);
         goto done;
-    }
-    Dialogs = 0;
+    RestartQuestions = 0;
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "the windows of the Settings app cannot be followed\n");
+    if (!Hook)
+        goto done;
     SendMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);
     Key(Search.Combo, VK_UP);
     Key(Search.Combo, VK_RETURN);
-    ok(Hook && WaitForShown(&Dialogs, Info.hProcess), "the Settings app went away without asking for a restart\n");
-    UnhookWinEvent(Hook);
+    ok(WaitForShown(&RestartQuestions, Info.hProcess), "picking the first scale did not ask for a restart\n");
     ok(LogPixels() == (Before ? Before : 96), "picking the first scale again gave LogPixels %lu, was %lu\n", LogPixels(),
        Before);
 
 done:
+    if (Hook)
+        UnhookWinEvent(Hook);
     CloseDisplayPage(&Info);
+    RestoreScale();
 }
