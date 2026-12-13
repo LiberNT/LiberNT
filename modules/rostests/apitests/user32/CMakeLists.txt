@@ -141,6 +141,7 @@ list(APPEND SOURCE
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
+    SnapRestore.c
     SnapZones.c
     MinimizedPosition.c
     ModernUser32.c
