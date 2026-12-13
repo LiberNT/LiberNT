@@ -4294,31 +4294,43 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     Data.CaptureRect[1] = (FLOAT)Y;
     Data.ClientRect[0] = (FLOAT)Bounds->left;
     Data.ClientRect[1] = (FLOAT)Bounds->top;
-    const FLOAT Sigma[2] = {WideSigma, TightSigma};
-    const LONG Offset[2] = {WideOffset, TightOffset};
-    const ULONG Opacity[2] = {WideOpacity, TightOpacity};
-    if (!BuildShadowTable(Bounds, X, Y, Width, Height, Sigma, Offset, Opacity, WindowAlpha))
-        return FALSE;
     LONG L = (LONG)max(Bounds->left, min(Bounds->right, X));
     LONG T = (LONG)max(Bounds->top, min(Bounds->bottom, Y));
     LONG R = (LONG)max(Bounds->left, min(Bounds->right, X + Width));
     LONG B = (LONG)max(Bounds->top, min(Bounds->bottom, Y + Height));
     RECT Parts[] = {{Bounds->left, Bounds->top, Bounds->right, T},
         {Bounds->left, B, Bounds->right, Bounds->bottom}, {Bounds->left, T, L, B}, {R, T, Bounds->right, B}};
-    for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
-        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, State.ShadowTable.View, NULL, TRUE))
-            return FALSE;
-    Data.Extra[0] = (FLOAT)Radius;
+    RECT Corners[4];
+    ULONG CornerCount = 0;
     for (ULONG Index = 0; Radius > 0 && Index < 4; ++Index)
     {
         LONGLONG Left = (Index & 1) ? X + Width - Radius : X;
         LONGLONG Top = (Index & 2) ? Y + Height - Radius : Y;
         RECT Corner = {(LONG)max((LONGLONG)Bounds->left, Left), (LONG)max((LONGLONG)Bounds->top, Top),
             (LONG)min((LONGLONG)Bounds->right, Left + Radius), (LONG)min((LONGLONG)Bounds->bottom, Top + Radius)};
-        if (Corner.left < Corner.right && Corner.top < Corner.bottom &&
-            !Draw(State.Canvas, Shadow, ClipDraw(Corner), Data, State.ShadowTable.View, NULL, TRUE))
-            return FALSE;
+        if (Corner.left < Corner.right && Corner.top < Corner.bottom)
+            Corners[CornerCount++] = Corner;
     }
+    BOOL Visible = FALSE;
+    for (ULONG Index = 0; !Visible && Index < ARRAYSIZE(Parts); ++Index)
+        Visible = Parts[Index].left < Parts[Index].right && Parts[Index].top < Parts[Index].bottom &&
+                  DrawIntersects(Parts[Index]);
+    for (ULONG Index = 0; !Visible && Index < CornerCount; ++Index)
+        Visible = DrawIntersects(Corners[Index]);
+    if (!Visible)
+        return TRUE;
+    const FLOAT Sigma[2] = {WideSigma, TightSigma};
+    const LONG Offset[2] = {WideOffset, TightOffset};
+    const ULONG Opacity[2] = {WideOpacity, TightOpacity};
+    if (!BuildShadowTable(Bounds, X, Y, Width, Height, Sigma, Offset, Opacity, WindowAlpha))
+        return FALSE;
+    for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+            return FALSE;
+    Data.Extra[0] = (FLOAT)Radius;
+    for (ULONG Index = 0; Index < CornerCount; ++Index)
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Corners[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+            return FALSE;
     return TRUE;
 }
 
