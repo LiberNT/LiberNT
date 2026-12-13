@@ -38,6 +38,7 @@
 #include "windowshape.h"
 #include "kawase.h"
 #include "gpublurdamage.h"
+#include "gpurepair.h"
 #include "gpuscenecache.h"
 #include "gpuquery.h"
 #include "visualtree.h"
@@ -180,14 +181,6 @@ struct LayerFrame
     RECT Bounds;
 };
 
-/* Disjoint rectangles repaired separately, so distant damage does not
- * redraw everything between it. */
-struct RepairSet
-{
-    RECT Parts[8];
-    ULONG Count;
-};
-
 /* A monitor other than the primary one, composed from its part of the canvas. */
 struct ExtraOutput
 {
@@ -272,7 +265,7 @@ struct Compositor
      * captures it touches; Draw bounds it. The back buffer also lacks the
      * previous frame's repair. */
     RECT Draw;
-    RepairSet Clip, Repair, PreviousRepair;
+    DWM_REPAIR_SET Clip, Repair, PreviousRepair;
     ULONGLONG BlurUse, Filtered, Reused;
     /* An opaque client layer hides everything the frame draws beneath it.
      * Until that layer is drawn, canvas draws skip its rectangle. */
@@ -743,88 +736,6 @@ BOOL DrawIntersects(const RECT &Bounds)
         if (DwmGpuDamageIntersects(&Bounds, &State.Clip.Parts[Index]))
             return TRUE;
     return FALSE;
-}
-
-LONGLONG RectArea(const RECT &Rect)
-{
-    return (LONGLONG)(Rect.right - Rect.left) * (Rect.bottom - Rect.top);
-}
-
-/* Adds a rectangle to a repair set, merging it with every part it touches.
- * A full set absorbs it into the part whose union grows least. */
-void AddRepair(RepairSet &Set, RECT Rect)
-{
-    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
-        return;
-    for (ULONG Index = 0; Index < Set.Count;)
-    {
-        const RECT &Part = Set.Parts[Index];
-        if (Part.left <= Rect.right && Rect.left <= Part.right &&
-            Part.top <= Rect.bottom && Rect.top <= Part.bottom)
-        {
-            DwmGpuDamageUnion(&Rect, &Part);
-            Set.Parts[Index] = Set.Parts[--Set.Count];
-            Index = 0;
-        }
-        else
-        {
-            ++Index;
-        }
-    }
-    if (Set.Count < ARRAYSIZE(Set.Parts))
-    {
-        Set.Parts[Set.Count++] = Rect;
-        return;
-    }
-    ULONG Best = 0;
-    LONGLONG BestGrowth = 0;
-    for (ULONG Index = 0; Index < Set.Count; ++Index)
-    {
-        RECT Union = Set.Parts[Index];
-        DwmGpuDamageUnion(&Union, &Rect);
-        LONGLONG Growth = RectArea(Union) - RectArea(Set.Parts[Index]) - RectArea(Rect);
-        if (Index == 0 || Growth < BestGrowth)
-        {
-            Best = Index;
-            BestGrowth = Growth;
-        }
-    }
-    DwmGpuDamageUnion(&Rect, &Set.Parts[Best]);
-    Set.Parts[Best] = Set.Parts[--Set.Count];
-    AddRepair(Set, Rect);
-}
-
-/* Grows each part over the captures it touches, so no capture reads pixels
- * this frame does not redraw, and merges the parts that then meet. */
-void ExpandRepair(RepairSet &Set)
-{
-    for (ULONG Round = 0; Round < 16; ++Round)
-    {
-        BOOL Changed = FALSE;
-        for (ULONG Index = 0; !Changed && Index < Set.Count; ++Index)
-        {
-            RECT Part = Set.Parts[Index];
-            DwmGpuDamageExpandBlur(&Part, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
-                State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                State.CachedCapture);
-            if (!EqualRect(&Part, &Set.Parts[Index]))
-            {
-                Set.Parts[Index] = Set.Parts[--Set.Count];
-                AddRepair(Set, Part);
-                Changed = TRUE;
-            }
-        }
-        if (!Changed)
-            return;
-    }
-    RECT Bounds = {};
-    for (ULONG Index = 0; Index < Set.Count; ++Index)
-        DwmGpuDamageUnion(&Bounds, &Set.Parts[Index]);
-    DwmGpuDamageExpandBlur(&Bounds, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
-        State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-        State.CachedCapture);
-    Set.Parts[0] = Bounds;
-    Set.Count = 1;
 }
 
 BOOL CreateShaders()
@@ -3380,12 +3291,12 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
                 Covered = EqualRect(&Union, &State.Overlays[Overlay].Client);
             }
             if (!Covered)
-                AddRepair(State.Repair, Part);
+                DwmRepairAdd(&State.Repair, Part);
         }
         if (DwmGpuDamageBounds(&Part, State.Width, State.Height, State.Scene.AnimationDamage.left,
                                State.Scene.AnimationDamage.top, State.Scene.AnimationDamage.right,
                                State.Scene.AnimationDamage.bottom))
-            AddRepair(State.Repair, Part);
+            DwmRepairAdd(&State.Repair, Part);
         /* A client that stops being an overlay was never drawn below it. */
         for (ULONG Previous = 0; Previous < State.PreviousOverlayCount; ++Previous)
         {
@@ -3393,14 +3304,16 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
             for (ULONG Overlay = 0; !Still && Overlay < State.OverlayCount; ++Overlay)
                 Still = EqualRect(&State.PreviousOverlays[Previous], &State.Overlays[Overlay].Client);
             if (!Still)
-                AddRepair(State.Repair, State.PreviousOverlays[Previous]);
+                DwmRepairAdd(&State.Repair, State.PreviousOverlays[Previous]);
         }
     }
     /* Only overlay content changed: the frame flips with nothing to draw. */
     if (State.Repair.Count == 0 && !(Incremental && State.OverlayCount != 0))
-        AddRepair(State.Repair, Full);
+        DwmRepairAdd(&State.Repair, Full);
     PinCachedCaptures();
-    ExpandRepair(State.Repair);
+    DwmRepairExpandBlur(&State.Repair, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
+                        State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
+                        State.CachedCapture);
     State.Clip = State.Repair;
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
@@ -3525,7 +3438,7 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
     }
     if (!(Window->LayerFlags & DWM_WINDOW_SHAPED))
         return DrawWindowLayers(Window, Pixels, OriginX, OriginY, Client);
-    RepairSet Clip = State.Clip;
+    DWM_REPAIR_SET Clip = State.Clip;
     RECT Draw = State.Draw, Part;
     BOOL Drawn = TRUE;
     for (ULONG Index = 0; Drawn && DwmWindowShapeClip(Window, Index, &Draw, OriginX, OriginY, &Part); ++Index)
@@ -4575,26 +4488,26 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * shading or loading the destination. */
 static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
 {
-    RepairSet Copy = {};
+    DWM_REPAIR_SET Copy = {};
     RECT Block;
     if (PresentedBuffers < 2)
     {
         SetRect(&Block, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
-        AddRepair(Copy, Block);
+        DwmRepairAdd(&Copy, Block);
     }
     for (ULONG Index = 0; Index < State.Repair.Count + State.PreviousRepair.Count; ++Index)
     {
         const RECT &Part = Index < State.Repair.Count ? State.Repair.Parts[Index] :
                                                         State.PreviousRepair.Parts[Index - State.Repair.Count];
         if (OutputBlock(Output, Part, &Block))
-            AddRepair(Copy, Block);
+            DwmRepairAdd(&Copy, Block);
     }
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
 }
 
 /* This frame's repair in an output's coordinates. */
-static void OutputDamage(const RECT &Output, RepairSet &Damage)
+static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
 {
     Damage.Count = 0;
     for (ULONG Index = 0; Index < State.Repair.Count; ++Index)
@@ -4603,7 +4516,7 @@ static void OutputDamage(const RECT &Output, RepairSet &Damage)
         if (!IntersectRect(&Part, &State.Repair.Parts[Index], &Output))
             continue;
         OffsetRect(&Part, -Output.left, -Output.top);
-        AddRepair(Damage, Part);
+        DwmRepairAdd(&Damage, Part);
     }
 }
 
@@ -4613,7 +4526,7 @@ static BOOL PresentExtraOutputs()
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         ExtraOutput &Output = State.Extras[Index];
-        RepairSet Damage;
+        DWM_REPAIR_SET Damage;
         OutputDamage(Output.Rect, Damage);
         DXGI_PRESENT_PARAMETERS Present = {};
         Present.DirtyRectsCount = Damage.Count;
@@ -4636,7 +4549,7 @@ DwmD3dEnd(void)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
     State.WorkPending = TRUE;
-    RepairSet Damage;
+    DWM_REPAIR_SET Damage;
     OutputDamage(State.OutputRect, Damage);
     DXGI_PRESENT_PARAMETERS Present = {};
     Present.DirtyRectsCount = Damage.Count;
@@ -4664,18 +4577,18 @@ DwmD3dEnd(void)
             /* The display refused this configuration and showed nothing:
              * draw the clients after all and present the frame normally. */
             ++State.OverlayFailures;
-            RepairSet Clip = State.Clip;
+            DWM_REPAIR_SET Clip = State.Clip;
             RECT Draw = State.Draw;
             for (ULONG Index = 0; Index < State.OverlayCount; ++Index)
             {
                 const RECT &Client = State.Overlays[Index].Client;
                 State.Clip.Count = 0;
-                AddRepair(State.Clip, Client);
+                DwmRepairAdd(&State.Clip, Client);
                 State.Draw = Client;
                 State.OccluderActive = FALSE;
                 DrawLayer(State.Overlays[Index].Window, NULL, TRUE, State.Scene.Space.OriginX,
                           State.Scene.Space.OriginY, State.Overlays[Index].Image);
-                AddRepair(State.Repair, Client);
+                DwmRepairAdd(&State.Repair, Client);
                 RECT Block;
                 UnbindTextures();
                 if (OutputBlock(State.OutputRect, Client, &Block))
