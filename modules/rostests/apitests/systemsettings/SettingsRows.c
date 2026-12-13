@@ -796,6 +796,87 @@ Done:
     CloseSettings(&Settings);
 }
 
+#define ERASE_MARK RGB(255, 0, 255)
+
+static HWND ErasedButton;
+static COLORREF ErasePixel;
+static UINT EraseDraws;
+
+/* The Settings thread waits for this procedure before it draws, so the button shows what was painted until then */
+static LRESULT CALLBACK
+EraseParentProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_DRAWITEM)
+    {
+        ErasePixel = RowPixel(ErasedButton, 0, 0);
+        EraseDraws++;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static VOID
+TestCrumbErase(VOID)
+{
+    WNDCLASSW Class = { 0 };
+    SETTINGS Settings;
+    TILES Crumbs;
+    HWND Parent = NULL;
+    HBRUSH Brush;
+    MSG Message;
+    RECT Box;
+    HDC Dc;
+    UINT Dpi;
+
+    Class.lpfnWndProc = EraseParentProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LiberNTSettingsErase";
+    RegisterClassW(&Class);
+    if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
+        goto Done;
+    Dpi = Settings.Dpi;
+    ZeroMemory(&Crumbs, sizeof(Crumbs));
+    Crumbs.Parent = Settings.Window;
+    Crumbs.Top = DIP(50);
+    Crumbs.Bottom = DIP(86);
+    EnumChildWindows(Settings.Window, FindCrumb, (LPARAM)&Crumbs);
+    ok(Crumbs.Count == 1, "The Display page shows %u parent crumbs\n", Crumbs.Count);
+    if (Crumbs.Count != 1)
+        goto Done;
+    Parent = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, Class.lpszClassName, L"Erase", WS_POPUP | WS_VISIBLE, 0,
+                             0, 400, 200, NULL, NULL, Class.hInstance, NULL);
+    ok(Parent != NULL, "The window could not be created: %lu\n", GetLastError());
+    if (!Parent)
+        goto Done;
+    ErasedButton = Crumbs.Tile[0];
+    ok(SetParent(ErasedButton, Parent) == Settings.Window, "The crumb could not be moved: %lu\n", GetLastError());
+    RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Dc = GetDC(ErasedButton);
+    Brush = CreateSolidBrush(ERASE_MARK);
+    GetClientRect(ErasedButton, &Box);
+    FillRect(Dc, &Box, Brush);
+    DeleteObject(Brush);
+    ReleaseDC(ErasedButton, Dc);
+    ok(RowPixel(ErasedButton, 0, 0) == ERASE_MARK, "The crumb could not be marked\n");
+    EraseDraws = 0;
+    RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    ok(EraseDraws > 0, "The crumb was not drawn\n");
+    ok(ErasePixel == ERASE_MARK, "The crumb is filled with %06lx before it is drawn\n", ErasePixel);
+    SetParent(ErasedButton, Settings.Window);
+    /* The crumb may still be asking this thread to draw it */
+    PostMessageW(Settings.Window, WM_CLOSE, 0, 0);
+    while (MsgWaitForMultipleObjects(1, &Settings.Info.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+Done:
+    ErasedButton = NULL;
+    if (Parent)
+        DestroyWindow(Parent);
+    CloseSettings(&Settings);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 static VOID
 TestHeroMargin(VOID)
 {
@@ -1317,6 +1398,7 @@ START_TEST(SettingsCrumbs)
     DWORD Apps = SetMode(L"AppsUseLightTheme", 1), System = SetMode(L"SystemUsesLightTheme", 1);
 
     TestBreadcrumb();
+    TestCrumbErase();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
 }
