@@ -618,7 +618,7 @@ TestBcbCompleteFlushDuringFlush(void)
     Error = pthread_create(&FirstThread, NULL, FlushThread, &First);
     CHECK(Error == 0);
     if (Error != 0)
-        return;
+        goto Release;
     while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
         sched_yield();
 
@@ -629,7 +629,7 @@ TestBcbCompleteFlushDuringFlush(void)
     {
         __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
         CHECK(pthread_join(FirstThread, NULL) == 0);
-        return;
+        goto Release;
     }
     while (__atomic_load_n(&CcHostResourceWaiters, __ATOMIC_ACQUIRE) == 0 &&
            !__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE))
@@ -666,6 +666,9 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(Report.Offset[0] == 3 * PAGE_SIZE + 64 && Report.Length[0] == 32);
     CHECK(Report.Oldest[0] == 0 && Report.Newest[0] == 0);
 
+Release:
+    File.PauseNextFlush = 0;
+    File.FlushFailuresLeft = 0;
     CHECK(CcMapUninitialize(&Map));
     CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
     CHECK(File.MappedViews == 0 && File.Errors == 0);
