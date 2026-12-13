@@ -230,6 +230,8 @@ MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     LONG BorderR = max(Window->ResizeBorderRight, 0L);
     LONG BorderB = max(Window->ResizeBorderBottom, 0L);
 
+    if (DwmBackdropIsKeyMaterial(Window))
+        BorderL = BorderR = BorderB = 0;
     if (DwmGpuAnimationScales(Window))
     {
         BorderL = (LONG)DwmGpuScaleWindowEdge(BorderL, Window->cx, Geometry->Width);
@@ -296,7 +298,8 @@ BuildMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
 }
 
 static BOOL
-FilterShown(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, LONG OriginX, LONG OriginY, const RECT &Capture)
+FilterShown(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, LONG OriginX, LONG OriginY, const RECT &Capture,
+            DwmGpuBlurResult *Out)
 {
     DWM_GPU_WINDOW_GEOMETRY Geometry;
     RECT Bands[4], Shown = {};
@@ -306,7 +309,29 @@ FilterShown(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, LONG OriginX, 
         Count = BuildMaskBands(Window, &Geometry, Plan->Mask, Bands);
     for (ULONG Index = 0; Index < Count; ++Index)
         DwmGpuDamageUnion(&Shown, &Bands[Index]);
-    return DwmGpuInternalFilterCapture(Capture, Plan->Filter, Count != 0 ? &Shown : NULL, &g_Backdrop.PendingCapture);
+    return DwmGpuInternalFilterCapture(Capture, Plan->Filter, Count != 0 ? &Shown : NULL, Out);
+}
+
+static BOOL
+MaterialCapture(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, const RECTL *BlurRects,
+                LONG OriginX, LONG OriginY, DwmGpuBlurResult *Out)
+{
+    RECT Capture;
+
+    if (g_Backdrop.PendingValid && g_Backdrop.PendingSurfaceId == Window->SurfaceId &&
+        g_Backdrop.PendingCapture.Texture != NULL)
+    {
+        *Out = g_Backdrop.PendingCapture;
+        return TRUE;
+    }
+    Out->Texture = NULL;
+    if (!DwmGpuBackdropCapture(Window, Plan, BlurRects, OriginX, OriginY, DwmGpuInternalCanvasWidth(),
+                               DwmGpuInternalCanvasHeight(), &Capture) ||
+        !DwmGpuInternalDrawIntersects(Capture))
+    {
+        return TRUE;
+    }
+    return FilterShown(Window, Plan, OriginX, OriginY, Capture, Out);
 }
 
 } // namespace
@@ -354,7 +379,7 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return TRUE;
     }
 
-    if (!FilterShown(Window, &Plan, OriginX, OriginY, Capture))
+    if (!FilterShown(Window, &Plan, OriginX, OriginY, Capture, &g_Backdrop.PendingCapture))
         return FALSE;
 
     g_Backdrop.PendingSurfaceId = Window->SurfaceId;
@@ -372,6 +397,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     DWM_BACKDROP_PLAN Plan;
     DwmBackdropEvaluatePlan(Window, ExplicitBlurRadius, &Plan);
     if (Plan.Policy == DwmBackdropPolicyDisabled)
+        return TRUE;
+    if (DwmBackdropIsKeyMaterial(Window) && !DwmBackdropWindowBlends(Window))
         return TRUE;
 
     DWM_GPU_WINDOW_GEOMETRY Geometry;
@@ -431,20 +458,11 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     }
     else if (Plan.Effect == DwmBackdropEffectGaussianAcrylic)
     {
-        if (!g_Backdrop.PendingValid || g_Backdrop.PendingSurfaceId != Window->SurfaceId ||
-            g_Backdrop.PendingCapture.Texture == NULL)
-        {
-            RECT Capture;
-            if (!DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, DwmGpuInternalCanvasWidth(),
-                               DwmGpuInternalCanvasHeight(), &Capture) ||
-                !DwmGpuInternalDrawIntersects(Capture))
-            {
-                return TRUE;
-            }
-            if (!FilterShown(Window, &Plan, OriginX, OriginY, Capture))
-                return FALSE;
-        }
-        const DwmGpuBlurResult &Blur = g_Backdrop.PendingCapture;
+        DwmGpuBlurResult Blur;
+        if (!MaterialCapture(Window, &Plan, BlurRects, OriginX, OriginY, &Blur))
+            return FALSE;
+        if (Blur.Texture == NULL)
+            return TRUE;
         FLOAT CapW = max(1.0f, (FLOAT)(Blur.Bounds.right - Blur.Bounds.left));
         FLOAT CapH = max(1.0f, (FLOAT)(Blur.Bounds.bottom - Blur.Bounds.top));
         /* The window layer tints a theme glass, by the weight of what the window painted. */
@@ -546,6 +564,34 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     return DwmBackdropRenderSolidBands(*Canvas, Geometry.Left, Geometry.Top, Geometry.Width, Geometry.Height,
                                        Bands, BorderCount, ResolveSolidFallbackColor(Window), WinAlpha,
                                        CornerRadius);
+}
+
+BOOL
+DwmBackdropKeyMaterial(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DwmGpuConstants &Data,
+                       DwmGpuBlurResult *Blur)
+{
+    DWM_BACKDROP_PLAN Plan;
+
+    DwmBackdropEvaluatePlan(Window, 0, &Plan);
+    Blur->Texture = NULL;
+    if (Plan.Effect != DwmBackdropEffectGaussianAcrylic)
+        return TRUE;
+    if (!MaterialCapture(Window, &Plan, NULL, OriginX, OriginY, Blur))
+        return FALSE;
+    if (Blur->Texture == NULL)
+        return TRUE;
+    Data.CaptureRect[0] = (FLOAT)Blur->Bounds.left;
+    Data.CaptureRect[1] = (FLOAT)Blur->Bounds.top;
+    Data.CaptureRect[2] = (FLOAT)(Blur->Bounds.right - Blur->Bounds.left);
+    Data.CaptureRect[3] = (FLOAT)(Blur->Bounds.bottom - Blur->Bounds.top);
+    SetBrushColor(Data.Brush, (COLORREF)Window->BackdropColor, min(Window->BackdropOpacity, 255u) / 255.0f);
+    SetBrushColor(Data.Colorization, (COLORREF)Window->BackdropColorization, 1.0f);
+    Data.Flags[0] = 2.0f;
+    Data.Flags[1] = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
+    Data.Extra[0] = 0.0f;
+    Data.Extra[1] = (100.0f + DWM_MATERIAL_SATURATION) / 100.0f;
+    DwmGpuInternalSetSampleExtent(Data, *Blur->Texture, Blur->Width, Blur->Height);
+    return TRUE;
 }
 
 BOOL

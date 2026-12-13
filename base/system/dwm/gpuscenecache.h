@@ -251,7 +251,7 @@ DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
             Window->AnimFlags != 0 ||
             (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_SHAPED)) ||
             (Window->LayerFlags & (DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
-            (Window->BlurFlags & DWM_BLUR_ENABLE) || DwmBackdropIsThemeGlass(Window) ||
+            (Window->BlurFlags & DWM_BLUR_ENABLE) || DwmBackdropShowsThroughKey(Window) ||
             ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
             !DwmGpuWindowGeometry(Window, Space->OriginX, Space->OriginY, &Geometry))
             continue;
