@@ -3141,18 +3141,42 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
                LONG clipL, LONG clipT, LONG clipR, LONG clipB,
                const DWM_WIN *w)
 {
-    DWM_WIN AnimatedWindow;
+    DWM_WIN ShadowWindow;
+    const ULONG clientFrame = DWM_CHROME_NO_REDIRECTION | DWM_CHROME_KEEP_RESIZE_BORDERS;
+    BOOL insetShadow = (w->ChromeFlags & (clientFrame | DWM_CHROME_HAS_CAPTION | DWM_CHROME_MAXIMIZED)) == clientFrame &&
+                       w->ClientY == 0 && w->ClientX > 0 && w->ClientWidth > 0 && w->ClientHeight > 0 &&
+                       w->cx - (LONGLONG)w->ClientWidth == 2LL * w->ClientX &&
+                       w->cy - (LONGLONG)w->ClientHeight == w->ClientX;
 
-    if (w->AnimFlags != 0)
+    if (w->AnimFlags != 0 || insetShadow)
     {
-        if (w->AnimCx <= 0 || w->AnimCy <= 0)
-            return TRUE;
-        AnimatedWindow = *w;
-        AnimatedWindow.x = w->AnimX;
-        AnimatedWindow.y = w->AnimY;
-        AnimatedWindow.cx = w->AnimCx;
-        AnimatedWindow.cy = w->AnimCy;
-        w = &AnimatedWindow;
+        ShadowWindow = *w;
+        if (w->AnimFlags != 0)
+        {
+            if (w->AnimCx <= 0 || w->AnimCy <= 0)
+                return TRUE;
+            ShadowWindow.x = w->AnimX;
+            ShadowWindow.y = w->AnimY;
+            ShadowWindow.cx = w->AnimCx;
+            ShadowWindow.cy = w->AnimCy;
+        }
+        if (insetShadow)
+        {
+            LONG side = w->ClientX, bottom = w->ClientX;
+
+            if (w->AnimFlags != 0)
+            {
+                side = (LONG)((LONGLONG)side * ShadowWindow.cx / w->cx);
+                bottom = (LONG)((LONGLONG)bottom * ShadowWindow.cy / w->cy);
+            }
+
+            if (ShadowWindow.x > MAXLONG - side)
+                return TRUE;
+            ShadowWindow.x += side;
+            ShadowWindow.cx -= 2 * side;
+            ShadowWindow.cy -= bottom;
+        }
+        w = &ShadowWindow;
     }
 
     MONITORINFO monitorInfo;
