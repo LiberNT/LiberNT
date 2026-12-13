@@ -15,6 +15,7 @@ struct first_use
     IDXGIFactory1 *factory;
     HANDLE go;
     ID3D12Device *device;
+    HMODULE bridge;
     HRESULT hr;
 };
 
@@ -24,13 +25,13 @@ FirstUseThread(void *argument)
     struct first_use *use = static_cast<struct first_use *>(argument);
 
     WaitForSingleObject(use->go, INFINITE);
-    use->hr = CreateBridgeDevice(use->factory, &use->device);
+    use->hr = CreateBridgeDevice(use->factory, &use->device, &use->bridge);
     return 0;
 }
 
 START_TEST(vkinstance)
 {
-    HMODULE d3dwine = LoadLibraryW(L"d3dwine.dll");
+    HMODULE d3dwine = IsBridgeChild() ? LoadLibraryW(L"d3dwine.dll") : NULL;
     PFN_INSTANCE_FROM_DEVICE instance_from_device = NULL;
     struct first_use uses[4] = {};
     HANDLE threads[ARRAYSIZE(uses)] = {};
@@ -39,8 +40,14 @@ START_TEST(vkinstance)
     UINT i, started = 0;
     void *shared = NULL, *instance;
     HANDLE go;
+    HMODULE bridge = NULL;
     HRESULT hr;
 
+    if (!IsBridgeChild())
+    {
+        RunBridgeChild("vkinstance");
+        return;
+    }
     if (d3dwine)
         instance_from_device = reinterpret_cast<PFN_INSTANCE_FROM_DEVICE>(
                 GetProcAddress(d3dwine, "vkd3d_instance_from_device"));
@@ -99,11 +106,13 @@ START_TEST(vkinstance)
             uses[i].device->Release();
     }
 
-    /* Each device loaded the bridge once */
-    for (i = 0; i < ARRAYSIZE(uses) && GetModuleHandleW(D3D12VK_DLL_NAME); i++)
-        FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+    for (i = 0; i < ARRAYSIZE(uses); i++)
+    {
+        if (uses[i].bridge)
+            FreeLibrary(uses[i].bridge);
+    }
     ok(GetModuleHandleW(D3D12VK_DLL_NAME) != NULL, "The bridge was unloaded while it keeps the instance\n");
-    hr = CreateBridgeDevice(factory, &device);
+    hr = CreateBridgeDevice(factory, &device, &bridge);
     ok(hr == S_OK && device, "The device after the unload failed with %#lx\n", hr);
     if (device)
     {
@@ -111,6 +120,8 @@ START_TEST(vkinstance)
         ok(instance == shared, "The device after the unload uses the instance %p instead of %p\n", instance, shared);
         device->Release();
     }
+    if (bridge)
+        FreeLibrary(bridge);
     factory->Release();
 }
 
@@ -120,8 +131,14 @@ START_TEST(vkinstance_failed)
     PFN_SET_REFUSE_INSTANCES refuse = NULL;
     ID3D12Device *device = NULL;
     IDXGIFactory1 *factory = NULL;
+    HMODULE bridge = NULL;
     HRESULT hr;
 
+    if (!IsBridgeChild())
+    {
+        RunBridgeChild("vkinstance_failed");
+        return;
+    }
     if (!UseHardwareVulkan())
     {
         skip("No Vulkan\n");
@@ -140,24 +157,26 @@ START_TEST(vkinstance_failed)
     }
 
     refuse(TRUE);
-    hr = CreateBridgeDevice(factory, &device);
-    if (!GetModuleHandleW(D3D12VK_DLL_NAME))
+    hr = CreateBridgeDevice(factory, &device, &bridge);
+    if (!bridge)
     {
         skip("No D3D12 on Vulkan bridge\n");
         factory->Release();
         return;
     }
     ok(FAILED(hr) && !device, "A device without a Vulkan instance gave %#lx\n", hr);
-    FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+    FreeLibrary(bridge);
     ok(GetModuleHandleW(D3D12VK_DLL_NAME) == NULL, "The bridge stays loaded without a shared instance\n");
 
     refuse(FALSE);
-    hr = CreateBridgeDevice(factory, &device);
+    hr = CreateBridgeDevice(factory, &device, &bridge);
     ok(hr == S_OK && device, "The device after the failure gave %#lx\n", hr);
     if (device)
-    {
         device->Release();
-        FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+    if (bridge)
+        FreeLibrary(bridge);
+    if (device)
+    {
         ok(GetModuleHandleW(D3D12VK_DLL_NAME) != NULL, "The bridge was unloaded while it keeps the instance\n");
     }
     factory->Release();
