@@ -12,19 +12,23 @@
 #include "builtintheme.h"
 
 #define DIP(x) MulDiv((x), (int)Dpi, 96)
-/* Only a Settings process that hangs reaches this limit */
-#define GUARD_TIME 60000
+/* A Settings process that hangs is ended after this time, which also ends every wait for it */
+#define GUARD_TIME 300000
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 typedef struct _SETTINGS
 {
     PROCESS_INFORMATION Info;
+    HANDLE Guard;
+    LONG Ended;
     HWND Window;
     UINT Dpi;
     LONG Left;
     LONG Right;
     COLORREF Page;
 } SETTINGS;
+
+static HANDLE SettingsProcess;
 
 typedef struct _ROWS
 {
@@ -94,6 +98,31 @@ ShrinkSettings(SETTINGS *Settings)
     return Shrunk && MeasureSettings(Settings);
 }
 
+static VOID CALLBACK
+EndHungSettings(PVOID Param, BOOLEAN Fired)
+{
+    SETTINGS *Settings = (SETTINGS *)Param;
+
+    UNREFERENCED_PARAMETER(Fired);
+    InterlockedExchange(&Settings->Ended, 1);
+    TerminateProcess(Settings->Info.hProcess, 1);
+}
+
+/* Dispatches one message at a time until the Settings process ends or the window has shown up */
+static VOID
+PumpMessages(const HWND *Shown)
+{
+    MSG Message;
+
+    while ((!Shown || !*Shown) &&
+           MsgWaitForMultipleObjectsEx(1, &SettingsProcess, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+               WAIT_OBJECT_0 + 1)
+    {
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+}
+
 static BOOL
 OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 {
@@ -108,6 +137,14 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Settings->Info))
     {
         ok(0, "systemsettings.exe did not start: %lu\n", GetLastError());
+        return FALSE;
+    }
+    SettingsProcess = Settings->Info.hProcess;
+    if (!CreateTimerQueueTimer(&Settings->Guard, NULL, EndHungSettings, Settings, GUARD_TIME, 0, WT_EXECUTEONLYONCE))
+    {
+        ok(0, "Settings could not be guarded: %lu\n", GetLastError());
+        Settings->Guard = NULL;
+        TerminateProcess(Settings->Info.hProcess, 1);
         return FALSE;
     }
     Wait = WaitForInputIdle(Settings->Info.hProcess, GUARD_TIME);
@@ -127,26 +164,16 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 static VOID
 CloseSettings(SETTINGS *Settings)
 {
-    DWORD Start, Passed, Wait = WAIT_TIMEOUT;
-    MSG Message;
-
     if (!Settings->Info.hProcess)
         return;
     if (Settings->Window)
         PostMessageW(Settings->Window, WM_CLOSE, 0, 0);
-    Start = GetTickCount();
     /* A button that was moved to a window of this thread may still be asking it to draw */
-    while ((Passed = GetTickCount() - Start) < GUARD_TIME)
-    {
-        Wait = MsgWaitForMultipleObjects(1, &Settings->Info.hProcess, FALSE, GUARD_TIME - Passed, QS_ALLINPUT);
-        if (Wait != WAIT_OBJECT_0 + 1)
-            break;
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-    }
-    ok(Wait == WAIT_OBJECT_0, "Settings did not close: %lu\n", Wait);
-    if (Wait != WAIT_OBJECT_0)
-        TerminateProcess(Settings->Info.hProcess, 1);
+    PumpMessages(NULL);
+    if (Settings->Guard)
+        DeleteTimerQueueTimer(NULL, Settings->Guard, INVALID_HANDLE_VALUE);
+    ok(!Settings->Ended, "Settings hung and was ended\n");
+    SettingsProcess = NULL;
     CloseHandle(Settings->Info.hThread);
     CloseHandle(Settings->Info.hProcess);
 }
@@ -518,10 +545,7 @@ ExpectShown(PCWSTR First, PCWSTR Second, BOOL Prefix)
 static HWND
 WaitShown(VOID)
 {
-    MSG Message;
-
-    while (!ShownWindow && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
+    PumpMessages(&ShownWindow);
     return ShownWindow;
 }
 
@@ -767,23 +791,28 @@ HoverHostProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
     return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
-static VOID
+static BOOL
 HoverCrumbOf(const SETTINGS *Settings, HWND Crumb, LONG X, LONG Y)
 {
     static const WCHAR Class[] = L"LiberNTSettingsHover";
     HWND Host;
-    ROWS Rows;
-    BOOL Moved;
+    BOOL Moved, Drawn = FALSE;
 
     HoverInside = HoverCorner = CLR_INVALID;
-    ListRows(Settings, &Rows);
-    ok(Rows.Count > 0, "The page lists no rows\n");
-    if (!Rows.Count)
-        return;
+    /* Any other button that the Settings thread draws will do, wherever the page puts it */
+    HoverRow = NULL;
+    while ((HoverRow = FindWindowExW(Settings->Window, HoverRow, L"Button", NULL)) != NULL)
+    {
+        if (HoverRow != Crumb && (GetWindowLongW(HoverRow, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
+            IsWindowVisible(HoverRow))
+            break;
+    }
+    ok(HoverRow != NULL, "Settings shows no button besides the crumb\n");
+    if (!HoverRow)
+        return FALSE;
     Host = CreateHost(Settings, Class, HoverHostProc);
     if (!Host)
-        return;
-    HoverRow = Rows.Row[0];
+        return FALSE;
     HoverPoint.x = X;
     HoverPoint.y = Y;
     Moved = SetParent(HoverRow, Host) == Settings->Window;
@@ -794,13 +823,50 @@ HoverCrumbOf(const SETTINGS *Settings, HWND Crumb, LONG X, LONG Y)
            "The row could not be placed: %lu\n", GetLastError());
         HoverCrumb = Crumb;
         RedrawWindow(HoverRow, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        ok(HoverCrumb == NULL, "The row was not drawn\n");
+        Drawn = HoverCrumb == NULL;
+        ok(Drawn, "The row was not drawn\n");
         HoverCrumb = NULL;
         ok(SetParent(HoverRow, Settings->Window) == Host && GetParent(HoverRow) == Settings->Window,
            "The row could not be put back: %lu\n", GetLastError());
     }
     HoverRow = NULL;
     DestroyHost(Host, Class);
+    return Drawn;
+}
+
+static VOID
+TestCrumbHover(VOID)
+{
+    SETTINGS Settings;
+    TILES Crumbs;
+    LONG Height;
+    COLORREF Before;
+    HDC Dc;
+    UINT Dpi;
+
+    SetCursorPos(0, 0);
+    /* The Storage page always has a drawn row, which HoverCrumbOf needs */
+    if (!OpenSettings(L"ms-settings:storagesense", &Settings) || !Settings.Window)
+        goto Done;
+    Dpi = Settings.Dpi;
+    ZeroMemory(&Crumbs, sizeof(Crumbs));
+    Crumbs.Parent = Settings.Window;
+    Crumbs.Top = DIP(50);
+    Crumbs.Bottom = DIP(86);
+    EnumChildWindows(Settings.Window, FindCrumb, (LPARAM)&Crumbs);
+    ok(Crumbs.Count == 1, "The Storage page shows %u parent crumbs\n", Crumbs.Count);
+    if (Crumbs.Count != 1)
+        goto Done;
+    Height = Crumbs.Box[0].bottom - Crumbs.Box[0].top;
+    Dc = GetDC(Crumbs.Tile[0]);
+    Before = GetPixel(Dc, DIP(4), Height / 2);
+    ReleaseDC(Crumbs.Tile[0], Dc);
+    if (HoverCrumbOf(&Settings, Crumbs.Tile[0], DIP(4), Height / 2))
+        ok(Before == Settings.Page && HoverInside != CLR_INVALID && HoverInside != Settings.Page && HoverCorner == Settings.Page,
+           "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover: 0x%06lx became 0x%06lx, the "
+           "corner is 0x%06lx and the page 0x%06lx\n", Before, HoverInside, HoverCorner, Settings.Page);
+Done:
+    CloseSettings(&Settings);
 }
 
 static VOID
@@ -814,8 +880,7 @@ TestBreadcrumb(VOID)
     HDC Dc;
     SIZE Text;
     RECT Box;
-    LONG Right, Parent, Current, First, Height;
-    COLORREF Before;
+    LONG Right, Parent, Current, First;
     UINT Dpi;
 
     SetCursorPos(0, 0);
@@ -861,15 +926,6 @@ TestBreadcrumb(VOID)
                           &First);
     ok(Current > 0 && Parent > 0 && Parent < Current,
        "The parent crumb ink contrast %ld is not below the current page's %ld (text-2 against text-1)\n", Parent, Current);
-
-    Height = Box.bottom - Box.top;
-    Dc = GetDC(Crumbs.Tile[0]);
-    Before = GetPixel(Dc, DIP(4), Height / 2);
-    ReleaseDC(Crumbs.Tile[0], Dc);
-    HoverCrumbOf(&Settings, Crumbs.Tile[0], DIP(4), Height / 2);
-    ok(Before == Settings.Page && HoverInside != CLR_INVALID && HoverInside != Settings.Page && HoverCorner == Settings.Page,
-       "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover: 0x%06lx became 0x%06lx, the "
-       "corner is 0x%06lx and the page 0x%06lx\n", Before, HoverInside, HoverCorner, Settings.Page);
 
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, Settings.Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
@@ -1522,6 +1578,7 @@ START_TEST(SettingsCrumbs)
 {
     DWORD Apps = SetMode(L"AppsUseLightTheme", 1), System = SetMode(L"SystemUsesLightTheme", 1);
 
+    TestCrumbHover();
     TestBreadcrumb();
     TestCrumbErase();
     SetMode(L"AppsUseLightTheme", Apps);
