@@ -77,7 +77,32 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 - When Windows 11 has something LiberNT lacks, record the gap. Do not silently rewrite Windows-mirrored headers.
 - Parity is not a clean build, a boot or a passing LiberNT test; those tests check their own constants.
 - Use the correct calling conventions and annotations, follow the existing error handling (`NTSTATUS`, `EFI_STATUS`), and respect IRQL, locking and paging constraints in kernel code.
-- In all kernel-mode projects, add as many meaningful assertions as needed to strictly verify every invariant and implicit state machine: check preconditions, postconditions, valid states and transitions, ownership, lifetimes, IRQL and locking assumptions at the points where they must hold. Keep assertions side-effect-free and retain runtime validation and error handling for external or otherwise untrusted inputs.
+
+## Assertions
+
+- In all kernel-mode projects, add as many meaningful assertions as needed to strictly verify every invariant and implicit state machine: check preconditions, postconditions, valid states and transitions, ownership, lifetimes, IRQL and locking assumptions at the points where they must hold. Keep assertions side-effect-free and retain runtime validation and error handling for external or otherwise untrusted inputs. The same applies to RTL, ntdll and the other runtime code shared with user mode.
+- Assert each kind of state where it must hold:
+  - Pointers and buffers: non-NULL where the contract forbids NULL; offsets and lengths inside their buffer; `UNICODE_STRING` `Length` even and not above `MaximumLength`; the terminating NUL where the contract requires one, and no NUL where it forbids one.
+  - IRQL: the range the function accepts, `ASSERT(KeGetCurrentIrql() <= APC_LEVEL)` and the like. Derive the bound from every caller, not from the name: a wrong IRQL assertion is a bug in itself.
+  - Locks: a function that runs with a lock held (`*Locked`, `_Requires_lock_held_`) asserts it with the lock's own test, such as `ExIsResourceAcquiredExclusiveLite`, the owner field or the component's test routine.
+  - Interlocked operations: assert the value the `Interlocked*` call returned, never a second read of the target. A reference count never goes below zero or back up from zero; a compare-exchange election asserts the state it won; an install-once compare-exchange frees the loser's copy.
+  - Redundant state agrees: summary bits and their lists, counts and list lengths, an object's state and the queue it sits on. `KiAssertReadyQueue` is the model, and it caught a scheduler race no test reported.
+  - Sizes that depend on pointer width: `C_ASSERT` the worst case, and build the 32-bit and WoW64 targets too.
+- One assertion per line. Evaluate each operand once, never call an `Interlocked*` routine inside an assertion, and read shared state in an assertion only under the lock or through the atomic accessor that protects it.
+- A firing assertion is a bug found on the way and is fixed under "Fixing bugs". Change an assertion only when the documented contract proves the assertion itself wrong; never delete or weaken one to get a run through.
+- An assertion counts only once a run has reached it armed: a `DBG=1` build, the kmtests and apitests that cover the path, with at least 4 virtual CPUs (`--smp 4`) for SMP code. Interleavings a run cannot force get a host-native test under `submodules/host-tests` that compiles the real function with `ASSERT` mapped to a failing check and drives each interleaving (`ke/freeze-owner-test.py` is one).
+- Before ending a session, go back over every path its fixes touched, the last fix included, add the assertions those fixes rely on, then build, boot and run the tests again.
+
+## SMP and locking
+
+- Release every lock on every path out of the function, error paths and early returns included. Never wait (a zero-timeout wait aside), block or touch pageable code while a spin lock is held or above `APC_LEVEL`, and never re-acquire a non-recursive lock the path already holds.
+- A spin-wait reads its condition through `volatile`, `ReadAcquire*` or an `Interlocked*` call. A plain load can be hoisted out of the loop and spin forever once optimized.
+- Publish with release and consume with acquire: initialize the object completely, then store the pointer or count with `WriteRelease*` or an `Interlocked*` call. Readers take one acquire snapshot and use only that. Double-checked locking needs the acquire on the unlocked read as well.
+- Write a field that places an object in a shared structure (a queue priority, a list membership, a summary bit) only under the lock of that structure, and re-validate the state you dispatched on once you hold it.
+- Before freeing an object that a timer or DPC may still reference, cancel it and call `KeFlushQueuedDpcs`. When the cancel fails, the DPC owns the object.
+- To drop a lock around a callout, pin the entry with a reference or rundown protection and re-validate it after re-acquiring. Never resume a list walk from a pointer read before the window.
+- Keep one documented order for nested locks, take them in that order everywhere, and release the inner lock first.
+- Static analyzers model neither locks nor `ExAllocatePool*`/`ExFreePool*` pairs. Lock balance, ordering, leaks and use-after-free in pool memory come from these rules, the assertions above and SMP runs, never from a clean analyzer report.
 
 ## Architecture neutrality
 
@@ -145,7 +170,7 @@ Select one transport per WinDbg session. Serial works from early kernel initiali
 
 ## Debugging a real machine over a cable
 
-Boot the machine with the boot menu's "Startup options" > "Network debugging on this cable" (load options `DEBUG DEBUGPORT=NET LOCAL_BROADCAST=1`), cable its NIC to the host, and on the host run, as a normal user:
+Boot the machine with the boot menu's "Startup options" > "Debugging" (load options `DEBUG DEBUGPORT=NET LOCAL_BROADCAST=1`), cable its NIC to the host, and on the host run, as a normal user:
 
 ```sh
 python3 sdk/tools/kdnet/kdnet.py --local <interface cabled to the machine>
@@ -158,21 +183,25 @@ python3 sdk/tools/kdnet/kdnet.py --local <interface cabled to the machine>
 - The machine's boot log says what the debugger found. `USB debugger: using <vid>:<pid> on root port <n>, <h> hub(s) away, <speed> Mbit/s` names the adapter and its path. `no Ethernet link after 8000 ms, reported 1, carrier 0` is the adapter reporting that its own cable has no link: check the cable and whatever is on its far end before suspecting the debugger.
 
 The debugger NIC is chosen in this order, whatever the mode:
-1. A phone: an RNDIS function, an ADB interface, or an MTP function (the `MTP` compatible ID of its Microsoft OS descriptor, which Android reports even with USB debugging off). With tethering off, the boot waits for it and follows it through the re-enumerations of the switch, taking whatever network function it brings up (RNDIS, ECM, NCM or EEM); unplugging it, or 10 s with nothing on its port that looks like a phone, moves on to the next choice. `LOCAL_BROADCAST=1` never waits for a phone and only logs that it saw one. An iPhone is not recognized.
+1. A phone (debug builds only): an RNDIS function, an ADB interface, or an MTP function (the `MTP` compatible ID of its Microsoft OS descriptor, which Android reports even with USB debugging off). With tethering off, the boot waits for it and follows it through the re-enumerations of the switch, taking whatever network function it brings up (RNDIS, ECM, NCM or EEM); unplugging it, or 10 s with nothing on its port that looks like a phone, moves on to the next choice. `LOCAL_BROADCAST=1` never waits for a phone and only logs that it saw one. An iPhone is not recognized.
 2. A USB-Ethernet adapter with a link (CDC-ECM, CDC-NCM or CDC-EEM). `kd_usbnet` drives the RTL8153 out of the standby a previous OS leaves it in across a warm reboot.
 3. A PCI NIC with a link.
 4. If nothing has a link, the first device found, which starts working when its link comes up.
+
+Only "Remote assistance" waits for a link, up to 4 s per PCI NIC. "Debugging" and every release build take the link each NIC reports when it starts and never wait, so with several NICs plug the cable into the first one.
 
 | Load options next to `DEBUG DEBUGPORT=NET` | Target | Host |
 |---|---|---|
 | `LOCAL_BROADCAST=1` | plain broadcast, as above | `kdnet.py --local <interface>` |
 | none | DHCP, encrypted session | `kdnet.py --key <key>` on the same network |
 | `HOST_IP=<host>` | DHCP, sends to that host | `kdnet.py --key <key>` on that host |
-| `HOST_NAME=libernt.com HOST_PORT=50000` (with `DEBUGPORT=FILE`, the boot menu's "Debugging") | DHCP, relay | `kdnet.py --relay libernt.com:50000 --key <key>` |
+| `HOST_NAME=libernt.com HOST_PORT=50000` (the boot menu's "Remote assistance") | DHCP, relay | `kdnet.py --relay libernt.com:50000 --key <key>` |
 
-The boot menu's "Debugging" also serves as remote assistance for a normal user: the debugger, the log file and the relay are all on, and the only thing it adds to the screen is the key. The boot screen and the desktop show the key once the machine has an address and has resolved the relay's name; the relay acknowledges nothing, so that is as close to "connected" as the target can tell. Add `DEBUGPORT=SCREEN` to the BCD's load options for the log on screen as well.
+The boot menu's "Remote assistance" is remote assistance for a normal user: the debugger, the log file and the relay are all on, and the only thing it adds to the screen is the key. The boot screen and the desktop show the key once the machine has an address and has resolved the relay's name; the relay acknowledges nothing, so that is as close to "connected" as the target can tell. Add `DEBUGPORT=SCREEN` to the BCD's load options for the log on screen as well.
 
-Test VMs must not reach the production relay, which records every machine that announces itself for 30 days. Boot "Debugging" in a VM only on a private network: `pc-bt/src/kdnet-pt/fakenet.py` on the development host is one that answers DHCP and DNS and carries the announcements to a local `kdrelay.py`. Otherwise use `HOST_IP`.
+Remote assistance is built into every debug build: `ENABLE_REMOTE_ASSISTANCE` defaults to on with `DBG` and CMake forces it off without it. CI configures with `-DENABLE_REMOTE_ASSISTANCE=OFF`, so the images it publishes, release or debug, keep only the plain broadcast mode. Without it the build has no relay (`HOST_NAME`, the default relay host, the DNS lookup), no key on the boot screen or the desktop, no `NetworkAssistance` registry key, no `netassist.exe` or its Start menu entry, and no "Remote debugging" boot entry. A release build (no `DBG`) debugs over a cable only: whatever the load options say, it runs the plain broadcast of `LOCAL_BROADCAST=1`. DHCP, `HOST_IP`, the encrypted session that needs an address, the waits for an address, an Ethernet carrier or a phone, and phone tethering with RNDIS are built only into debug builds.
+
+Test VMs must not reach the production relay, which records every machine that announces itself for 30 days. Boot "Remote assistance" in a VM only on a private network: `pc-bt/src/kdnet-pt/fakenet.py` on the development host is one that answers DHCP and DNS and carries the announcements to a local `kdrelay.py`. Otherwise use `HOST_IP`.
 
 To develop this without a second machine, `~/reactos-scripts/kdnet_bench.sh` (see its header) boots a private image through `vm_monitor.py` with a host USB-Ethernet adapter passed through; cable that adapter to another NIC of the host and run `kdnet.py` there. It is a development aid only, and QEMU differs from hardware: after the OS took the xHCI controller over, the interrupt endpoint completed about 9 s late in the runs measured, so a late link can be noticed that much later. Real hardware was not measured.
 
@@ -201,17 +230,29 @@ Apply these rules equally to new code, features and bug fixes.
 - Fix a broken change in place. Never build on a change that does not work, and never set it aside to test something else.
 - When a run shows that an attempt does not work or does not fix the bug, revert it before the next attempt; never stack changes that do not work. A session's diff holds only targeted changes, each justified by a run.
 - For races, lost wakeups, deadlocks, lock ordering and hot paths: hold the first hypothesis loosely, get an independent adversarial review, accept only facts verified in the source, and confirm them with a real boot. Treat every second opinion, and your own conclusion, as claims to verify.
-- Before committing, harden the C and C++ files in the diff with cppcheck, run with the build's own include paths and defines. Write the compile database outside the build directory, pass one `--file-filter` per changed file, and use the target defines of the build directory (the amd64 ones are shown):
+- Before committing, and again before ending a session, harden the C and C++ files in the diff with three analyzers run in parallel, each with the build's own include paths and defines: cppcheck and clang-tidy, and GCC `-fanalyzer` whenever a GCC toolchain and a GCC build directory of the same architecture exist. Say in the report when GCC was not available. Write the compile databases outside the build directories. Strip the RosBE Clang builtin include from the Clang database, because the system clang-tidy cannot parse another Clang version's builtin headers. Run each changed file through all three, and use the target defines of the build directory (the amd64 ones are shown):
 
   ```sh
-  ninja -C output-Clang-amd64-debug -t compdb > /tmp/compdb.json
-  cppcheck --project=/tmp/compdb.json --file-filter='*/ntos/alpc/alpcport.c' \
+  mkdir -p /tmp/sa-clang /tmp/sa-gcc
+  ninja -C output-Clang-amd64-debug -t compdb \
+      | sed -E 's# -isystem [^ ]*/lib/clang/[0-9]+/include##g' > /tmp/sa-clang/compile_commands.json
+  ninja -C output-GCC-amd64-debug build.ninja
+  ninja -C output-GCC-amd64-debug -t compdb > /tmp/sa-gcc/compile_commands.json
+  F=ntos/alpc/alpcport.c
+  cppcheck --project=/tmp/sa-clang/compile_commands.json --file-filter="*/$F" \
       -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
       '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
-      --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet
+      --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet > /tmp/sa-cppcheck.txt 2>&1 &
+  clang-tidy -p /tmp/sa-clang --quiet --extra-arg=-Wno-everything \
+      --checks='-*,clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,-clang-analyzer-optin.performance.Padding,bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-reserved-identifier,-bugprone-narrowing-conversions,-bugprone-macro-parentheses,-bugprone-branch-clone,misc-redundant-expression' \
+      "$F" > /tmp/sa-tidy.txt 2>&1 &
+  jq -r --arg f "$F" '[.[] | select(.file | endswith($f))][0] | "cd \(.directory) && \(.command)"' /tmp/sa-gcc/compile_commands.json \
+      | sed -E 's/ -(MD|Werror)( |$)/ /g; s/ -M[TF] [^ ]+//g; s| -o [^ ]+| -o /dev/null|; s/$/ -fanalyzer -fdiagnostics-path-format=separate-events/' \
+      | sh > /tmp/sa-gcc.txt 2>&1 &
+  wait
   ```
 
-  Read only the findings in the changed files, and treat each one as a claim to verify in the source. A confirmed defect is a bug found on the way and is fixed under "Fixing bugs"; a false positive stays as it is, without a suppression.
+  `ninja build.ninja` only regenerates a stale GCC build directory and compiles nothing; the GCC run writes no object and no dependency file. Read only the findings in the changed files, and treat each one as a claim to verify in the source. A confirmed defect is a bug found on the way and is fixed under "Fixing bugs"; a false positive stays as it is, without a suppression.
 
 ## Code style
 
