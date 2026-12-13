@@ -600,6 +600,103 @@ static void TriggerPackedCmpDoubleInvalid(int Predicate, int Kind, int Memory)
 }
 
 
+DECLSPEC_NOINLINE
+static void TriggerVexCmpSingle128Invalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int D[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int S[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x40400000U, 0x3f800000U, 0x3f800000U };
+
+    __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t"
+                         "vmovdqa %[source], %%xmm1\n\t"
+                         "vcmpltps %%xmm1, %%xmm0, %%xmm2\n\t"
+                         "movq %%xmm2, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [destination] "m" (D[0]), [source] "m" (S[0])
+                         : "xmm0", "xmm1", "xmm2", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerVexCmpDouble128Invalid(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long D[2] __attribute__((aligned(16))) =
+        { 0x3ff8000000000000ULL, 0x4000000000000000ULL };
+    static volatile unsigned long long S[2] __attribute__((aligned(16))) =
+        { 0x7ff0000000000001ULL, 0x4008000000000000ULL };
+
+    __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t"
+                         "vmovdqa %[source], %%xmm1\n\t"
+                         "vcmpltpd %%xmm1, %%xmm0, %%xmm2\n\t"
+                         "pshufd $0xd, %%xmm2, %%xmm2\n\t"
+                         "movq %%xmm2, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [destination] "m" (D[0]), [source] "m" (S[0])
+                         : "xmm0", "xmm1", "xmm2", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerVexCmpSingle256UpperInvalid(int Lane45)
+{
+#if defined(_M_AMD64)
+    unsigned int D[8] __attribute__((aligned(32))) =
+        { 0x3fc00000U, 0x40000000U, 0x3f800000U, 0x3f800000U,
+          0x3fc00000U, 0x40000000U, 0x3f800000U, 0x3f800000U };
+    unsigned int S[8] __attribute__((aligned(32))) =
+        { 0x40400000U, 0x40400000U, 0x3f800000U, 0x3f800000U,
+          0x40400000U, 0x40400000U, 0x3f800000U, 0x3f800000U };
+
+    S[Lane45 ? 5 : 4] = 0x7f800001U;
+    __asm__ __volatile__("vmovdqu %[destination], %%ymm0\n\t"
+                         "vmovdqu %[source], %%ymm1\n\t"
+                         "vcmpltps %%ymm1, %%ymm0, %%ymm2\n\t"
+                         "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                         "movq %%xmm4, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [destination] "m" (D[0]), [source] "m" (S[0])
+                         : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
+#else
+    (void)Lane45;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerVexCmpDouble256UpperInvalid(int Lane23)
+{
+#if defined(_M_AMD64)
+    unsigned long long D[4] __attribute__((aligned(32))) =
+        { 0x3ff8000000000000ULL, 0x4000000000000000ULL,
+          0x3ff8000000000000ULL, 0x4000000000000000ULL };
+    unsigned long long S[4] __attribute__((aligned(32))) =
+        { 0x4008000000000000ULL, 0x4008000000000000ULL,
+          0x4008000000000000ULL, 0x4008000000000000ULL };
+
+    S[Lane23 == 3 ? 3 : 2] = 0x7ff0000000000001ULL;
+    __asm__ __volatile__("vmovdqu %[destination], %%ymm0\n\t"
+                         "vmovdqu %[source], %%ymm1\n\t"
+                         "vcmpltpd %%ymm1, %%ymm0, %%ymm2\n\t"
+                         "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                         "pshufd $0xd, %%xmm4, %%xmm4\n\t"
+                         "movq %%xmm4, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [destination] "m" (D[0]), [source] "m" (S[0])
+                         : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
+#else
+    (void)Lane23;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+
 #define TRIGGER_PACKED_SSE_SINGLE(instruction) \
     do \
     { \
@@ -9390,9 +9487,23 @@ START_TEST(runtime_fpieee_child)
                        strstr(Mode, "qnan") != NULL ? 3 : 0;
 
             if (strstr(Mode, "cmpps") != NULL)
-                TriggerPackedCmpSingleInvalid(Predicate, Kind, MemoryMode);
+            {
+                if (strstr(Mode, "vcmpps256lane") != NULL)
+                    TriggerVexCmpSingle256UpperInvalid(strstr(Mode, "lane5") != NULL);
+                else if (strstr(Mode, "vcmpps128") != NULL)
+                    TriggerVexCmpSingle128Invalid();
+                else
+                    TriggerPackedCmpSingleInvalid(Predicate, Kind, MemoryMode);
+            }
             else
-                TriggerPackedCmpDoubleInvalid(Predicate, Kind, MemoryMode);
+            {
+                if (strstr(Mode, "vcmppd256lane") != NULL)
+                    TriggerVexCmpDouble256UpperInvalid(strstr(Mode, "lane3") != NULL ? 3 : 2);
+                else if (strstr(Mode, "vcmppd128") != NULL)
+                    TriggerVexCmpDouble128Invalid();
+                else
+                    TriggerPackedCmpDoubleInvalid(Predicate, Kind, MemoryMode);
+            }
         }
         else if (strstr(Mode, "cmpss") != NULL || strstr(Mode, "cmpsd") != NULL)
         {
@@ -11811,6 +11922,12 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "cmppdeqqnanrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:0;");
     RunFpieeeCase(ExePath, "cmppdunordqnanrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:ffffffffffffffff:0;");
     RunFpieeeCase(ExePath, "memcmppdltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:ffffffff3ff80000:0;");
+    RunFpieeeCase(ExePath, "vcmpps128ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:ffffffff3fc00000:0;");
+    RunFpieeeCase(ExePath, "vcmppd128ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:ffffffff3ff80000:0;");
+    RunFpieeeCase(ExePath, "vcmpps256lane4ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:ffffffff3fc00000:0;");
+    RunFpieeeCase(ExePath, "vcmpps256lane5ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e000000010000000180000001000000000000040000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000:40000000ffffffff:0;");
+    RunFpieeeCase(ExePath, "vcmppd256lane2ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:ffffffff3ff80000:0;");
+    RunFpieeeCase(ExePath, "vcmppd256lane3ltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000000000000040000000000000000003000000000000000000000000000000010000000000f07f0000000000000000030000000000000000000000000000000000000000000040000000000000000002000000000000000000000000000000:40000000ffffffff:0;");
     RunFpieeeCase(ExePath, "cmppdltinvalidsdfixrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:ffffffff40040000:0;");
     RunFpieeeCase(ExePath, "cmpssltinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:1111111100000003:0;");
     RunFpieeeCase(ExePath, "cmpsdltinvalidcmpfixunrawresume", "raw:c0000090:0:0:-1:1:e0000000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000003:0;");
