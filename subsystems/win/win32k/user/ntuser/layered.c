@@ -18,8 +18,14 @@ typedef struct _LRD_PROP
    BYTE     PixelAlpha;
    BYTE     UpdateLayered;
    BYTE     InputTransparent;
+   BYTE     KeepsContent;
    DWORD    Flags;
+   SIZE     Size;
+   HBITMAP  hbmPicture;
+   HBITMAP  hbmBeneath;
 } LRD_PROP, *PLRD_PROP;
+
+PWND g_UpdateLayeredDrawWnd = NULL;
 
 static PLRD_PROP
 IntGetLayeredProp(PWND pWnd, BOOL Create)
@@ -41,6 +47,284 @@ IntGetLayeredProp(PWND pWnd, BOOL Create)
       return NULL;
    }
    return pLrdProp;
+}
+
+static VOID
+IntLayeredFreeBitmap(HBITMAP *phbm)
+{
+   if (*phbm)
+   {
+      GreSetObjectOwner(*phbm, GDI_OBJ_HMGR_POWNED);
+      GreDeleteObject(*phbm);
+      *phbm = NULL;
+   }
+}
+
+static HDC
+IntLayeredOpenBitmap(HDC hdcLike, HBITMAP hbm, HBITMAP *phbmOld)
+{
+   HDC hdc = NtGdiCreateCompatibleDC(hdcLike);
+
+   if (!hdc)
+      return NULL;
+   *phbmOld = (HBITMAP)NtGdiSelectBitmap(hdc, hbm);
+   if (*phbmOld)
+      return hdc;
+   IntGdiDeleteDC(hdc, FALSE);
+   return NULL;
+}
+
+static VOID
+IntLayeredCloseBitmap(HDC hdc, HBITMAP hbmOld)
+{
+   NtGdiSelectBitmap(hdc, hbmOld);
+   IntGdiDeleteDC(hdc, FALSE);
+}
+
+static HDC
+IntLayeredGetDC(PWND pWnd)
+{
+   HDC hdc;
+
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(g_UpdateLayeredDrawWnd == NULL);
+   g_UpdateLayeredDrawWnd = pWnd;
+   hdc = UserGetDCEx(pWnd, NULL, DCX_WINDOW | DCX_CACHE);
+   if (!hdc)
+      g_UpdateLayeredDrawWnd = NULL;
+   return hdc;
+}
+
+static VOID
+IntLayeredReleaseDC(PWND pWnd, HDC hdc)
+{
+   ASSERT(g_UpdateLayeredDrawWnd == pWnd);
+   UserReleaseDC(pWnd, hdc, FALSE);
+   g_UpdateLayeredDrawWnd = NULL;
+   DceResetActiveDCEs(pWnd);
+}
+
+static PLRD_PROP
+IntLayeredGetPicture(PWND pWnd)
+{
+   PLRD_PROP pLrdProp;
+
+   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntCompositionIsEnabled())
+      return NULL;
+   pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+   return pLrdProp && pLrdProp->UpdateLayered && pLrdProp->hbmPicture ? pLrdProp : NULL;
+}
+
+/* Without composition a layered window shows nothing before it gets its attributes or its picture */
+BOOL FASTCALL
+IntLayeredHasNoContent(PWND pWnd)
+{
+   PLRD_PROP pLrdProp;
+
+   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntCompositionIsEnabled())
+      return FALSE;
+   pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+   return !pLrdProp || (!pLrdProp->is_Layered && !pLrdProp->UpdateLayered && !pLrdProp->KeepsContent);
+}
+
+VOID FASTCALL
+IntLayeredOnStyleChange(PWND pWnd)
+{
+   PLRD_PROP pLrdProp;
+
+   SetLayeredStatus(pWnd, 0);
+   if ((pWnd->ExStyle & WS_EX_LAYERED) && IntIsWindowVisible(pWnd))
+   {
+      pLrdProp = IntGetLayeredProp(pWnd, TRUE);
+      if (pLrdProp)
+         pLrdProp->KeepsContent = TRUE;
+   }
+   DceResetActiveDCEs(pWnd);
+}
+
+/* Puts back what the window covers. Call it before the window moves, hides or changes its place in the Z-order */
+VOID FASTCALL
+IntLayeredLeaveScreen(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+   HBITMAP hbmOld;
+   HDC hdc, hdcBeneath;
+
+   if (!pLrdProp || !pLrdProp->hbmBeneath)
+      return;
+   hdc = IntLayeredGetDC(pWnd);
+   if (hdc)
+   {
+      hdcBeneath = IntLayeredOpenBitmap(hdc, pLrdProp->hbmBeneath, &hbmOld);
+      if (hdcBeneath)
+      {
+         NtGdiBitBlt(hdc, 0, 0, pLrdProp->Size.cx, pLrdProp->Size.cy, hdcBeneath, 0, 0, SRCCOPY, CLR_INVALID, 0);
+         IntLayeredCloseBitmap(hdcBeneath, hbmOld);
+      }
+      IntLayeredReleaseDC(pWnd, hdc);
+   }
+   IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
+}
+
+/* TODO: the copy of the screen beneath is not renewed while the window stays in place */
+static BOOL
+IntLayeredCopyBeneath(PLRD_PROP pLrdProp, HDC hdc)
+{
+   HBITMAP hbm, hbmOld;
+   HDC hdcBeneath;
+   BOOL Ret = FALSE;
+
+   hbm = NtGdiCreateCompatibleBitmap(hdc, pLrdProp->Size.cx, pLrdProp->Size.cy);
+   if (!hbm)
+      return FALSE;
+   hdcBeneath = IntLayeredOpenBitmap(hdc, hbm, &hbmOld);
+   if (hdcBeneath)
+   {
+      Ret = NtGdiBitBlt(hdcBeneath, 0, 0, pLrdProp->Size.cx, pLrdProp->Size.cy, hdc, 0, 0, SRCCOPY, CLR_INVALID, 0);
+      IntLayeredCloseBitmap(hdcBeneath, hbmOld);
+   }
+   if (!Ret || !GreSetObjectOwner(hbm, GDI_OBJ_HMGR_PUBLIC))
+   {
+      GreDeleteObject(hbm);
+      return FALSE;
+   }
+   pLrdProp->hbmBeneath = hbm;
+   return TRUE;
+}
+
+static BOOL
+IntLayeredBlend(PLRD_PROP pLrdProp, HDC hdc, HDC hdcPicture)
+{
+   BLENDFUNCTION Blend = { AC_SRC_OVER, 0, pLrdProp->Alpha, pLrdProp->PixelAlpha ? AC_SRC_ALPHA : 0 };
+   LONG cx = pLrdProp->Size.cx, cy = pLrdProp->Size.cy;
+
+   if (pLrdProp->Flags & ULW_ALPHA)
+      return NtGdiAlphaBlend(hdc, 0, 0, cx, cy, hdcPicture, 0, 0, cx, cy, Blend, 0);
+   if (pLrdProp->Flags & ULW_COLORKEY)
+      return NtGdiTransparentBlt(hdc, 0, 0, cx, cy, hdcPicture, 0, 0, cx, cy, pLrdProp->Key);
+   return NtGdiBitBlt(hdc, 0, 0, cx, cy, hdcPicture, 0, 0, SRCCOPY, CLR_INVALID, 0);
+}
+
+static BOOL
+IntLayeredCompose(PLRD_PROP pLrdProp, HDC hdc, HDC hdcPicture, HDC hdcBeneath)
+{
+   const DWORD Both = ULW_ALPHA | ULW_COLORKEY;
+   LONG cx = pLrdProp->Size.cx, cy = pLrdProp->Size.cy;
+   HBITMAP hbmKeyed, hbmOld;
+   HDC hdcKeyed;
+   BOOL Ret = FALSE;
+
+   if (!NtGdiBitBlt(hdc, 0, 0, cx, cy, hdcBeneath, 0, 0, SRCCOPY, CLR_INVALID, 0))
+      return FALSE;
+   if ((pLrdProp->Flags & Both) != Both || pLrdProp->PixelAlpha)
+      return IntLayeredBlend(pLrdProp, hdc, hdcPicture);
+
+   hbmKeyed = NtGdiCreateCompatibleBitmap(hdcBeneath, cx, cy);
+   if (!hbmKeyed)
+      return FALSE;
+   hdcKeyed = IntLayeredOpenBitmap(hdcBeneath, hbmKeyed, &hbmOld);
+   if (hdcKeyed)
+   {
+      Ret = NtGdiBitBlt(hdcKeyed, 0, 0, cx, cy, hdcBeneath, 0, 0, SRCCOPY, CLR_INVALID, 0) &&
+            NtGdiTransparentBlt(hdcKeyed, 0, 0, cx, cy, hdcPicture, 0, 0, cx, cy, pLrdProp->Key) &&
+            IntLayeredBlend(pLrdProp, hdc, hdcKeyed);
+      IntLayeredCloseBitmap(hdcKeyed, hbmOld);
+   }
+   GreDeleteObject(hbmKeyed);
+   return Ret;
+}
+
+VOID FASTCALL
+IntLayeredDraw(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+   HBITMAP hbmBuffer, hbmOldBuffer, hbmOldPicture, hbmOldBeneath;
+   HDC hdc, hdcBuffer = NULL, hdcPicture = NULL, hdcBeneath = NULL;
+
+   if (!pLrdProp || !IntIsWindowVisible(pWnd))
+      return;
+   hdc = IntLayeredGetDC(pWnd);
+   if (!hdc)
+      return;
+   hbmBuffer = NtGdiCreateCompatibleBitmap(hdc, pLrdProp->Size.cx, pLrdProp->Size.cy);
+   if (hbmBuffer && (pLrdProp->hbmBeneath || IntLayeredCopyBeneath(pLrdProp, hdc)))
+   {
+      hdcBuffer = IntLayeredOpenBitmap(hdc, hbmBuffer, &hbmOldBuffer);
+      hdcPicture = IntLayeredOpenBitmap(hdc, pLrdProp->hbmPicture, &hbmOldPicture);
+      hdcBeneath = IntLayeredOpenBitmap(hdc, pLrdProp->hbmBeneath, &hbmOldBeneath);
+      if (hdcBuffer && hdcPicture && hdcBeneath &&
+          IntLayeredCompose(pLrdProp, hdcBuffer, hdcPicture, hdcBeneath))
+      {
+         NtGdiBitBlt(hdc, 0, 0, pLrdProp->Size.cx, pLrdProp->Size.cy, hdcBuffer, 0, 0, SRCCOPY, CLR_INVALID, 0);
+      }
+   }
+   if (hdcBeneath)
+      IntLayeredCloseBitmap(hdcBeneath, hbmOldBeneath);
+   if (hdcPicture)
+      IntLayeredCloseBitmap(hdcPicture, hbmOldPicture);
+   if (hdcBuffer)
+      IntLayeredCloseBitmap(hdcBuffer, hbmOldBuffer);
+   if (hbmBuffer)
+      GreDeleteObject(hbmBuffer);
+   IntLayeredReleaseDC(pWnd, hdc);
+}
+
+static BOOL
+IntLayeredStorePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SIZE *Size)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, TRUE);
+   RECTL Rect = { 0, 0, Size->cx, Size->cy };
+   HBITMAP hbm, hbmOld;
+   HDC hdcPicture;
+   BOOL Keep, Ret = TRUE;
+
+   if (!pLrdProp)
+      return FALSE;
+   Keep = pLrdProp->hbmPicture && pLrdProp->Size.cx == Size->cx && pLrdProp->Size.cy == Size->cy;
+   hbm = Keep ? pLrdProp->hbmPicture : NtGdiCreateCompatibleBitmap(info->hdcSrc, Size->cx, Size->cy);
+   if (!hbm)
+      return FALSE;
+   hdcPicture = IntLayeredOpenBitmap(info->hdcSrc, hbm, &hbmOld);
+   if (hdcPicture)
+   {
+      if (!Keep || !info->prcDirty || RECTL_bIntersectRect(&Rect, &Rect, info->prcDirty))
+         Ret = NtGdiBitBlt(hdcPicture, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top,
+                           info->hdcSrc, Rect.left + (info->pptSrc ? info->pptSrc->x : 0),
+                           Rect.top + (info->pptSrc ? info->pptSrc->y : 0), SRCCOPY, CLR_INVALID, 0);
+      IntLayeredCloseBitmap(hdcPicture, hbmOld);
+   }
+   if (Keep)
+      return hdcPicture && Ret;
+   if (!hdcPicture || !Ret || !GreSetObjectOwner(hbm, GDI_OBJ_HMGR_PUBLIC))
+   {
+      GreDeleteObject(hbm);
+      return FALSE;
+   }
+   IntLayeredLeaveScreen(pWnd);
+   IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
+   IntLayeredFreeBitmap(&pLrdProp->hbmPicture);
+   pLrdProp->hbmPicture = hbm;
+   pLrdProp->Size = *Size;
+   return TRUE;
+}
+
+static VOID
+IntLayeredFreePicture(PLRD_PROP pLrdProp)
+{
+   IntLayeredFreeBitmap(&pLrdProp->hbmPicture);
+   IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
+}
+
+VOID FASTCALL
+IntLayeredOnWindowDestroy(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+
+   if (!pLrdProp)
+      return;
+   IntLayeredFreePicture(pLrdProp);
+   UserRemoveProp(pWnd, AtomLayer, TRUE);
+   ExFreePoolWithTag(pLrdProp, USERTAG_REDIRECT);
 }
 
 BOOL FASTCALL
@@ -79,6 +363,8 @@ SetLayeredStatus(PWND pWnd, BYTE set)
          pLrdProp->UpdateLayered = FALSE;
          pLrdProp->Flags = 0;
          pLrdProp->InputTransparent = FALSE;
+         pLrdProp->KeepsContent = FALSE;
+         IntLayeredFreePicture(pLrdProp);
       }
       return TRUE;
    }
@@ -158,8 +444,12 @@ IntSetLayeredWindowAttributes(PWND pWnd,
       pLrdProp->InputTransparent = (dwFlags & LWA_ALPHA) && bAlpha == 0;
   
       if (!was_Layered || oldUpdateLayered)
+      {
+         IntLayeredFreePicture(pLrdProp);
+         DceResetActiveDCEs(pWnd);
          co_UserRedrawWindow(pWnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |
                              (oldUpdateLayered ? RDW_ALLCHILDREN : 0));
+      }
 
       if (!was_Layered || oldKey != pLrdProp->Key ||
           oldAlpha != pLrdProp->Alpha || oldPixelAlpha != pLrdProp->PixelAlpha ||
@@ -171,8 +461,6 @@ IntSetLayeredWindowAttributes(PWND pWnd,
    // FIXME: Now set some bits to the Window DC!!!!
    return TRUE;
 }
-
-PWND g_UpdateLayeredDrawWnd = NULL;
 
 BOOL FASTCALL
 IntIsUpdateLayeredWindow(_In_ PWND pWnd)
@@ -265,13 +553,9 @@ IntUpdateLayeredWindowI( PWND pWnd,
 
    if (info->hdcSrc)
    {
-      HDC hdc, hdcBuffer, hdcBlend;
+      HDC hdc;
       RECT Rect;
-      BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, 0 };
-      COLORREF color_key = (info->dwFlags & ULW_COLORKEY) ? info->crKey : CLR_INVALID;
-      HBITMAP hOldBitmap, hbmSrc;
-      DIBSECTION dibs;
-      BOOL bComposited, bDirect;
+      SIZE Size;
       LONG SrcX, SrcY;
 
       Rect = Window;
@@ -290,105 +574,44 @@ IntUpdateLayeredWindowI( PWND pWnd,
 
       TRACE("H %d W %d\n",Rect.bottom - Rect.top,Rect.right - Rect.left);
 
+      if (!IntCompositionIsEnabled())
+      {
+         Size.cx = Rect.right;
+         Size.cy = Rect.bottom;
+         if (!IntLayeredStorePicture(pWnd, info, &Size) || !IntSetUpdateLayeredAttributes(pWnd, info))
+         {
+            EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+         }
+         DceResetActiveDCEs(pWnd);
+         IntLayeredDraw(pWnd);
+         return TRUE;
+      }
+
+      if (info->prcDirty)
+         RECTL_bIntersectRect( &Rect, &Rect, info->prcDirty );
+
+      SrcX = Rect.left + (info->pptSrc ? info->pptSrc->x : 0);
+      SrcY = Rect.top + (info->pptSrc ? info->pptSrc->y : 0);
+
       ASSERT(g_UpdateLayeredDrawWnd == NULL);
       g_UpdateLayeredDrawWnd = pWnd;
       hdc = UserGetDCEx(pWnd, NULL, DCX_WINDOW | DCX_CACHE);
 
-      bComposited = IntCompositionIsEnabled();
-      bDirect = bComposited ||
-                ((color_key == CLR_INVALID) && (info->prcDirty == NULL));
-      hbmSrc = NULL;
-      hdcBuffer = NULL;
-      hOldBitmap = NULL;
-      hdcBlend = info->hdcSrc;
+      ret = IntCompositionCopyLayeredBits(pWnd, info->hdcSrc, (PRECTL)&Rect, SrcX, SrcY) ||
+            NtGdiStretchBlt(hdc,
+                            Rect.left,
+                            Rect.top,
+                            Rect.right - Rect.left,
+                            Rect.bottom - Rect.top,
+                            info->hdcSrc,
+                            SrcX,
+                            SrcY,
+                            Rect.right - Rect.left,
+                            Rect.bottom - Rect.top,
+                            SRCCOPY,
+                            0);
 
-      if (!bDirect)
-      {
-         hbmSrc = NtGdiCreateCompatibleBitmap(info->hdcSrc, Rect.right - Rect.left, Rect.bottom - Rect.top);
-
-         GreGetObject(hbmSrc, sizeof(DIBSECTION), &dibs);
-
-         TRACE("Source Bitmap bc %d\n",dibs.dsBmih.biBitCount);
-
-         hdcBuffer = NtGdiCreateCompatibleDC(hdc);
-
-         hOldBitmap = (HBITMAP)NtGdiSelectBitmap(hdcBuffer, hbmSrc);
-         hdcBlend = hdcBuffer;
-
-         NtGdiStretchBlt(hdcBuffer,
-                         Rect.left,
-                         Rect.top,
-                         Rect.right - Rect.left,
-                         Rect.bottom - Rect.top,
-                         info->hdcSrc,
-                         Rect.left + (info->pptSrc ? info->pptSrc->x : 0),
-                         Rect.top  + (info->pptSrc ? info->pptSrc->y : 0),
-                         Rect.right - Rect.left,
-                         Rect.bottom - Rect.top,
-                         SRCCOPY,
-                         color_key);
-      }
-
-      if (info->prcDirty)
-      {
-         ERR("prcDirty\n");
-         RECTL_bIntersectRect( &Rect, &Rect, info->prcDirty );
-         if (!bComposited)
-            NtGdiPatBlt(hdc,
-                        Rect.left,
-                        Rect.top,
-                        Rect.right - Rect.left,
-                        Rect.bottom - Rect.top,
-                        BLACKNESS);
-      }
-
-      SrcX = Rect.left + ((bDirect && info->pptSrc) ? info->pptSrc->x : 0);
-      SrcY = Rect.top + ((bDirect && info->pptSrc) ? info->pptSrc->y : 0);
-
-      if (info->dwFlags & ULW_ALPHA)
-      {
-         blend = *info->pblend;
-         TRACE("ULW_ALPHA bop %d Alpha %d aF %d\n", blend.BlendOp, blend.SourceConstantAlpha, blend.AlphaFormat);
-      }
-
-      if (bComposited && IntCompositionCopyLayeredBits(pWnd, hdcBlend, (PRECTL)&Rect, SrcX, SrcY))
-      {
-         ret = TRUE;
-      }
-      else if (bComposited)
-      {
-         ret = NtGdiStretchBlt(hdc,
-                               Rect.left,
-                               Rect.top,
-                               Rect.right - Rect.left,
-                               Rect.bottom - Rect.top,
-                               hdcBlend,
-                               SrcX,
-                               SrcY,
-                               Rect.right - Rect.left,
-                               Rect.bottom - Rect.top,
-                               SRCCOPY,
-                               0);
-      }
-      else
-      {
-         ret = NtGdiAlphaBlend(hdc,
-                               Rect.left,
-                               Rect.top,
-                               Rect.right - Rect.left,
-                               Rect.bottom - Rect.top,
-                               hdcBlend,
-                               SrcX,
-                               SrcY,
-                               Rect.right - Rect.left,
-                               Rect.bottom - Rect.top,
-                               blend,
-                               0);
-      }
-
-      if (hdcBuffer) NtGdiSelectBitmap(hdcBuffer, hOldBitmap);
-      if (hbmSrc) GreDeleteObject(hbmSrc);
-      if (hdcBuffer) IntGdiDeleteDC(hdcBuffer, FALSE);
       UserReleaseDC(pWnd, hdc, FALSE);
       g_UpdateLayeredDrawWnd = NULL;
       if (ret && !IntSetUpdateLayeredAttributes(pWnd, info))
@@ -397,7 +620,10 @@ IntUpdateLayeredWindowI( PWND pWnd,
          ret = FALSE;
       }
       if (ret)
+      {
+         IntLayeredFreePicture(IntGetLayeredProp(pWnd, FALSE));
          DceResetActiveDCEs(pWnd);
+      }
    }
    else
    {
@@ -407,6 +633,7 @@ IntUpdateLayeredWindowI( PWND pWnd,
          EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
          ret = FALSE;
       }
+      IntLayeredDraw(pWnd);
    }
 
    return ret;

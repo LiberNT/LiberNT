@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <versionhelpers.h>
 
 #define LAYER_X 160
 #define LAYER_Y 120
@@ -278,6 +279,160 @@ TestContentWithNewSize(
     UnregisterClassW(L"LayeredSizeTest", Class.hInstance);
 }
 
+static BOOL
+IsComposed(VOID)
+{
+    HRESULT (WINAPI *pDwmIsCompositionEnabled)(BOOL *) = NULL;
+    HMODULE Dwm = LoadLibraryW(L"dwmapi.dll");
+    BOOL Enabled = FALSE;
+
+    if (Dwm)
+        pDwmIsCompositionEnabled = (PVOID)GetProcAddress(Dwm, "DwmIsCompositionEnabled");
+    if (pDwmIsCompositionEnabled && FAILED(pDwmIsCompositionEnabled(&Enabled)))
+        Enabled = FALSE;
+    if (Dwm)
+        FreeLibrary(Dwm);
+    return Enabled;
+}
+
+#define BACKDROP_COLOR RGB(0, 160, 0)
+#define BLENDED_COLOR RGB(128, 80, 0)
+
+static void
+CheckLayerPixel(
+    _In_ int X,
+    _In_ int Y,
+    _In_ COLORREF Expected,
+    _In_ PCSTR Step)
+{
+    COLORREF Color;
+
+    LayerFlush();
+    Color = LayerScreenPixel(X, Y);
+    ok(LayerColorNear(Color, Expected), "%s: the pixel at %d,%d is %#lx instead of %#lx\n", Step, X, Y, Color, Expected);
+}
+
+static BOOL
+UpdateHalfRed(
+    _In_ HWND Window,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), 100, -80, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    POINT Position = {X, Y}, Source = {0, 0};
+    SIZE Size = {100, 80};
+    HDC Memory = CreateCompatibleDC(NULL);
+    PULONG Bits = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    BOOL Result = FALSE;
+    HGDIOBJ Old;
+
+    ok(Bitmap != NULL && Bits != NULL, "CreateDIBSection failed\n");
+    if (Bitmap && Bits)
+    {
+        for (LONG i = 0; i < Size.cx * Size.cy; i++)
+            Bits[i] = 0x80800000;
+        Old = SelectObject(Memory, Bitmap);
+        Result = UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Source, 0, &Blend, ULW_ALPHA);
+        ok(Result, "UpdateLayeredWindow failed, error %lu\n", GetLastError());
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Result;
+}
+
+static HWND
+CreateLayer(VOID)
+{
+    HWND Window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"static", NULL,
+                                  WS_POPUP, 180, 140, 100, 80, NULL, NULL, NULL, NULL);
+
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    return Window;
+}
+
+/* The window keeps its picture, and what lies beneath it stays intact, when it is updated, moved and hidden */
+static void
+TestLayeredPicture(VOID)
+{
+    WNDCLASSW Class = {0};
+    HWND Backdrop, Window;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LayeredWindowBackdrop";
+    Class.hbrBackground = CreateSolidBrush(BACKDROP_COLOR);
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    Backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, Class.lpszClassName, NULL, WS_POPUP,
+                               140, 100, 300, 240, NULL, NULL, Class.hInstance, NULL);
+    ok(Backdrop != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (Backdrop)
+    {
+        ShowWindow(Backdrop, SW_SHOWNOACTIVATE);
+        UpdateWindow(Backdrop);
+        CheckLayerPixel(230, 180, BACKDROP_COLOR, "backdrop");
+
+        Window = CreateLayer();
+        if (Window)
+        {
+            ShowWindow(Window, SW_SHOWNOACTIVATE);
+            if (IsReactOS() && IsComposed())
+            {
+                /* FIXME: the compositor shows a layered window that has no picture yet */
+                skip("The compositor shows a layered window without a picture\n");
+            }
+            else
+            {
+                CheckLayerPixel(230, 180, BACKDROP_COLOR, "shown without a picture");
+                InvalidateRect(Backdrop, NULL, TRUE);
+                UpdateWindow(Backdrop);
+                CheckLayerPixel(230, 180, BACKDROP_COLOR, "backdrop painted again");
+            }
+            if (UpdateHalfRed(Window, 180, 140))
+            {
+                CheckLayerPixel(230, 180, BLENDED_COLOR, "first update");
+                UpdateHalfRed(Window, 180, 140);
+                CheckLayerPixel(230, 180, BLENDED_COLOR, "second update");
+                SetWindowPos(Window, NULL, 220, 140, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                CheckLayerPixel(200, 180, BACKDROP_COLOR, "moved, old place");
+                CheckLayerPixel(250, 180, BLENDED_COLOR, "moved, shared place");
+                CheckLayerPixel(300, 180, BLENDED_COLOR, "moved, new place");
+                UpdateHalfRed(Window, 180, 200);
+                CheckLayerPixel(300, 180, BACKDROP_COLOR, "moved by an update, old place");
+                CheckLayerPixel(200, 260, BLENDED_COLOR, "moved by an update, new place");
+                ShowWindow(Window, SW_HIDE);
+                CheckLayerPixel(200, 260, BACKDROP_COLOR, "hidden");
+                ShowWindow(Window, SW_SHOWNOACTIVATE);
+                CheckLayerPixel(200, 260, BLENDED_COLOR, "shown again");
+            }
+            DestroyWindow(Window);
+            CheckLayerPixel(200, 260, BACKDROP_COLOR, "destroyed");
+        }
+        Window = CreateLayer();
+        if (Window)
+        {
+            if (UpdateHalfRed(Window, 180, 140))
+            {
+                CheckLayerPixel(230, 180, BACKDROP_COLOR, "updated while hidden");
+                ShowWindow(Window, SW_SHOWNOACTIVATE);
+                CheckLayerPixel(230, 180, BLENDED_COLOR, "shown after the update");
+            }
+            DestroyWindow(Window);
+        }
+        SetWindowLongW(Backdrop, GWL_EXSTYLE, GetWindowLongW(Backdrop, GWL_EXSTYLE) | WS_EX_LAYERED);
+        CheckLayerPixel(230, 180, BACKDROP_COLOR, "layered while visible");
+        InvalidateRect(Backdrop, NULL, TRUE);
+        UpdateWindow(Backdrop);
+        CheckLayerPixel(230, 180, BACKDROP_COLOR, "layered while visible, painted again");
+        DestroyWindow(Backdrop);
+    }
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    DeleteObject(Class.hbrBackground);
+}
+
 START_TEST(LayeredWindowAlpha)
 {
     TestContentWithNewSize(FALSE);
@@ -285,4 +440,5 @@ START_TEST(LayeredWindowAlpha)
     TestBlendWithoutSource();
     TestLayeredAlpha(FALSE);
     TestLayeredAlpha(TRUE);
+    TestLayeredPicture();
 }

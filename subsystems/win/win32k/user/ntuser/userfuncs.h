@@ -174,6 +174,11 @@ PWND FASTCALL DWP_GetEnabledPopup(PWND pWnd);
 BOOL FASTCALL SetLayeredStatus(PWND pWnd, BYTE set);
 BOOL FASTCALL GetLayeredStatus(PWND pWnd);
 BOOL FASTCALL IntSetLayeredWindowAttributes(PWND pWnd, COLORREF crKey, BYTE bAlpha, DWORD dwFlags);
+BOOL FASTCALL IntLayeredHasNoContent(PWND pWnd);
+VOID FASTCALL IntLayeredLeaveScreen(PWND pWnd);
+VOID FASTCALL IntLayeredDraw(PWND pWnd);
+VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
+VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
 BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
 
 /************** INPUT CONTEXT **************/
