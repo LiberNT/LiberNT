@@ -1176,11 +1176,12 @@ static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, UL
 }
 
 static void evaluate_packed_single_result( ULONG operation, const unsigned char *left,
-                                           const unsigned char *right, unsigned char *result )
+                                           const unsigned char *right, unsigned char *result,
+                                           ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 4; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 left_lane = 0;
         ULONG64 right_lane = 0;
@@ -1195,11 +1196,12 @@ static void evaluate_packed_single_result( ULONG operation, const unsigned char 
 }
 
 static void collect_packed_single_lane_flags( ULONG operation, const unsigned char *left,
-                                               const unsigned char *right, ULONG *lane_flags )
+                                               const unsigned char *right, ULONG *lane_flags,
+                                               ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 4; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 left_lane = 0;
         ULONG64 right_lane = 0;
@@ -1212,13 +1214,14 @@ static void collect_packed_single_lane_flags( ULONG operation, const unsigned ch
 }
 
 static ULONG select_packed_single_lane( ULONG operation, const unsigned char *left,
-                                        const unsigned char *right, ULONG cause_flags )
+                                        const unsigned char *right, ULONG cause_flags,
+                                        ULONG lane_count )
 {
-    ULONG lane_flags[4];
+    ULONG lane_flags[8];
     ULONG lane;
 
-    collect_packed_single_lane_flags(operation, left, right, lane_flags);
-    for (lane = 0; lane < 4; lane++)
+    collect_packed_single_lane_flags(operation, left, right, lane_flags, lane_count);
+    for (lane = 0; lane < lane_count; lane++)
     {
         if (lane_flags[lane] & cause_flags)
             return lane;
@@ -2495,8 +2498,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
         *operation != _FpCodeFmax)
         return FALSE;
-    if (*vex_256 && (!*packed_double_operands || *operation == _FpCodeSquareRoot ||
-                     *addsub_operands || *horizontal_operands))
+    if (*vex_256 && (!(*packed_double_operands || *packed_single_operands) ||
+                     *operation == _FpCodeSquareRoot || *addsub_operands || *horizontal_operands))
         return FALSE;
 
     modrm_pos = opcode_pos + 1;
@@ -2753,8 +2756,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                            operation, cause_flags) :
                       operation == _FpCodeRound ?
                       select_round_packed_single_lane(packed_operand2, round_mode, cause_flags) :
+                      vex_256 ?
                       select_packed_single_lane(operation, packed_operand1, packed_operand2,
-                                                cause_flags);
+                                                cause_flags, 8) :
+                      select_packed_single_lane(operation, packed_operand1, packed_operand2,
+                                                cause_flags, 4);
         memcpy(&lane_operand1, packed_operand1 + packed_lane * sizeof(ULONG), sizeof(lane_operand1));
         memcpy(&lane_operand2, packed_operand2 + packed_lane * sizeof(ULONG), sizeof(lane_operand2));
         operand1 = lane_operand1;
@@ -3161,10 +3167,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (packed_single_operands)
     {
-        ULONG lane_exception_flags[4];
+        ULONG lane_exception_flags[8];
+        ULONG lane_count = vex_256 ? 8 : 4;
         ULONG lane_mask = 0;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32];
 
         if (operation == _FpCodeCompare)
             collect_cmp_packed_single_lane_flags(compare_predicate, packed_operand1, packed_operand2,
@@ -3180,8 +3187,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                    lane_exception_flags);
         else
             collect_packed_single_lane_flags(operation, packed_operand1, packed_operand2,
-                                             lane_exception_flags);
-        for (lane = 0; lane < 4; lane++)
+                                             lane_exception_flags, lane_count);
+        for (lane = 0; lane < lane_count; lane++)
         {
             if (lane_exception_flags[lane] & enable_flags)
                 lane_mask |= 1U << lane;
@@ -3199,9 +3206,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (operation == _FpCodeRound)
             evaluate_round_packed_single_result(packed_operand2, _FpRoundNearest, packed_result);
         else
-            evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
+            evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result,
+                                          lane_count);
         memset(&rec, 0, sizeof(rec));
-        for (lane = 0; lane < 4; lane++)
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG64 lane_operand1;
             ULONG64 lane_operand2;
@@ -3250,8 +3258,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
@@ -3516,7 +3525,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             {
                 unsigned char packed_result[16];
 
-                evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result);
+                evaluate_packed_single_result(operation, packed_operand1, packed_operand2, packed_result, 4);
                 memcpy(packed_result + packed_lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
