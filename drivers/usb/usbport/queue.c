@@ -990,6 +990,9 @@ USBPORT_FlushPendingTransfers(IN PUSBPORT_ENDPOINT Endpoint)
         Irp = Transfer->Irp;
         Urb = Transfer->Urb;
 
+        /* Closing the endpoint waits while the lock is above 1, because the transfer is on no list */
+        InterlockedIncrement(&Endpoint->FlushPendingLock);
+
         RemoveEntryList(&Transfer->TransferLink);
         Transfer->TransferLink.Flink = NULL;
         Transfer->TransferLink.Blink = NULL;
@@ -1017,6 +1020,7 @@ USBPORT_FlushPendingTransfers(IN PUSBPORT_ENDPOINT Endpoint)
                                   OldIrql);
 
                 USBPORT_CompleteTransferSafe(Transfer, USBD_STATUS_CANCELED);
+                InterlockedDecrement(&Endpoint->FlushPendingLock);
                 goto Worker;
             }
 
@@ -1025,6 +1029,7 @@ USBPORT_FlushPendingTransfers(IN PUSBPORT_ENDPOINT Endpoint)
         }
 
         IsMapTransfer = USBPORT_QueueActiveUrbToEndpoint(Endpoint, Urb);
+        InterlockedDecrement(&Endpoint->FlushPendingLock);
 
         KeReleaseSpinLock(&FdoExtension->FlushTransferSpinLock, OldIrql);
 

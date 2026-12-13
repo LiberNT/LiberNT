@@ -356,7 +356,8 @@ USBPORT_EndpointHasQueuedTransfers(IN PDEVICE_OBJECT FdoDevice,
 
     KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
 
-    if (!IsListEmpty(&Endpoint->PendingTransferList) ||
+    if (Endpoint->FlushPendingLock > 1 ||
+        !IsListEmpty(&Endpoint->PendingTransferList) ||
         !IsListEmpty(&Endpoint->MappingTransferList))
     {
         Result = TRUE;
@@ -966,6 +967,9 @@ USBPORT_ClosePipe(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
 
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
+
+        if (Endpoint->FlushPendingLock > 1)
+            IsReady = FALSE;
 
         if (!IsListEmpty(&Endpoint->PendingTransferList))
             IsReady = FALSE;
