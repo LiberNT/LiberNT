@@ -131,7 +131,7 @@ static INT RunningMarks(const RECT *Button)
 static INT DrawnMarks(HWND Toolbar, const RECT *Button, PFN_FLUSH pFlush)
 {
     RedrawWindow(Toolbar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
-    pFlush();
+    SendMessageW(Toolbar, WM_NULL, 0, 0);
     pFlush();
     return RunningMarks(Button);
 }

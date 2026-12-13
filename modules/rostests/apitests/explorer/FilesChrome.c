@@ -1390,6 +1390,7 @@ CheckNavigationGlassText(PCWSTR Theme, PCWSTR Mode, PCWSTR Folder)
         ClientToScreen(Tree, &Origin);
         SetCursorPos(Origin.x + Client.right + 300, Origin.y + Client.bottom);
         RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        SendMessageW(Window, WM_NULL, 0, 0);
         pFlush();
         Dc = GetDC(NULL);
         for (LONG Y = 4; Y < 31; Y++)

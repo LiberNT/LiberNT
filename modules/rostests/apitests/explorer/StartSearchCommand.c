@@ -207,6 +207,7 @@ START_TEST(StartSearchField)
     if (!Edit)
         goto Close;
     RedrawWindow(Edit, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(Edit, WM_NULL, 0, 0);
     ok(pFlush() == S_OK, "The painted frame could not be flushed\n");
     Origin.x = Box.left;
     Origin.y = Box.top;
