@@ -313,6 +313,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessProtection.c
     SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c

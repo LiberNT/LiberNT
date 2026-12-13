@@ -100,6 +100,7 @@ PspProcessOpen(
     if (*GrantedAccess & PROCESS_SET_INFORMATION)
         *GrantedAccess |= PROCESS_SET_LIMITED_INFORMATION;
 
+    /* TODO: refuse the rights a protected process keeps from callers that are less trusted than it */
     /* TODO: hold a reference on the process's session space while handles live */
     return STATUS_SUCCESS;
 }

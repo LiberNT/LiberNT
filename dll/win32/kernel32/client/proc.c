@@ -2678,9 +2678,47 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     ULONG JobCount;
     COMPONENT_FILTER ComponentFilter;
     BOOL ComponentFilterPresent;
+    PS_PROTECTION Protection;
+    BOOL ProtectionPresent;
     HANDLE PseudoConsole;
     HANDLE ConsoleReference;
 } BASE_CREATE_EXTENDED_ATTRIBUTES, *PBASE_CREATE_EXTENDED_ATTRIBUTES;
+
+static
+NTSTATUS
+BasepMapProtectionLevel(
+    _In_ DWORD Level,
+    _Out_ PPS_PROTECTION Protection)
+{
+    static const PS_PROTECTION Levels[] =
+    {
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerWinTcb },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerWindows },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerWindows },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerAntimalware },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerLsa },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerWinTcb },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerCodeGen },
+        { .Type = PsProtectedTypeProtected, .Signer = PsProtectedSignerAuthenticode },
+        { .Type = PsProtectedTypeProtectedLight, .Signer = PsProtectedSignerApp },
+    };
+    C_ASSERT(ARRAYSIZE(Levels) == PROTECTION_LEVEL_PPL_APP + 1);
+
+    if (Level == PROTECTION_LEVEL_SAME)
+    {
+        return NtQueryInformationProcess(NtCurrentProcess(),
+                                         ProcessProtectionInformation,
+                                         Protection,
+                                         sizeof(*Protection),
+                                         NULL);
+    }
+
+    if (Level >= ARRAYSIZE(Levels))
+        return STATUS_INVALID_PARAMETER;
+
+    *Protection = Levels[Level];
+    return STATUS_SUCCESS;
+}
 
 static
 BOOL
@@ -2809,6 +2847,19 @@ BasepCaptureExtendedAttributes(
             Extended->ComponentFilter = *(PCOMPONENT_FILTER)Attribute->Value;
             Extended->ComponentFilterPresent = TRUE;
         }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL)
+        {
+            NTSTATUS Status = STATUS_INVALID_PARAMETER;
+
+            if (Attribute->Size == sizeof(DWORD))
+                Status = BasepMapProtectionLevel(*(PDWORD)Attribute->Value, &Extended->Protection);
+            if (!NT_SUCCESS(Status))
+            {
+                BaseSetLastNTError(Status);
+                return FALSE;
+            }
+            Extended->ProtectionPresent = TRUE;
+        }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE)
         {
             if (Attribute->Size != sizeof(HPCON) || !Attribute->Value)
@@ -2917,7 +2968,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     struct
     {
         SIZE_T TotalLength;
-        PS_ATTRIBUTE Attributes[12];
+        PS_ATTRIBUTE Attributes[13];
     } AttributeBuffer;
     HANDLE LowBoxToken = NULL;
     ULONG JobIndex;
@@ -3068,6 +3119,7 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     if (CreationFlags & CREATE_BREAKAWAY_FROM_JOB) ProcessFlags |= PROCESS_CREATE_FLAGS_BREAKAWAY;
     if (CreationFlags & DEBUG_ONLY_THIS_PROCESS) ProcessFlags |= PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT;
     if (InheritHandles) ProcessFlags |= PROCESS_CREATE_FLAGS_INHERIT_HANDLES;
+    if (CreationFlags & CREATE_PROTECTED_PROCESS) ProcessFlags |= PROCESS_CREATE_FLAGS_PROTECTED_PROCESS;
 
     RtlZeroMemory(&AttributeBuffer, sizeof(AttributeBuffer));
     AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_IMAGE_NAME;
@@ -3174,6 +3226,14 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         AttributeList->Attributes[AttributeCount].ValuePtr = &Extended->ComponentFilter;
         AttributeCount++;
     }
+    if (Extended->ProtectionPresent)
+    {
+        AttributeList->Attributes[AttributeCount].Attribute = PS_ATTRIBUTE_PROTECTION_LEVEL;
+        AttributeList->Attributes[AttributeCount].Size = sizeof(Extended->Protection);
+        AttributeList->Attributes[AttributeCount].Value = Extended->Protection.Level;
+        AttributeCount++;
+    }
+    ASSERT(AttributeCount <= ARRAYSIZE(AttributeBuffer.Attributes));
     AttributeList->TotalLength = FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) + AttributeCount * sizeof(PS_ATTRIBUTE);
 
     ProcessObjectAttributesPtr = BaseFormatObjectAttributes(&ProcessObjectAttributes, ProcessAttributes, NULL);
