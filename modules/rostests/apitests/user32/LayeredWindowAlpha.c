@@ -371,8 +371,8 @@ CreateLayer(VOID)
     return Window;
 }
 
-/* The picture needs one bit per pixel and fits in memory, the copy with the screen's format does not have to.
-   A refused update has to leave the window with its old picture and place */
+/* The picture needs one bit per pixel and fits in memory, the copy with the screen's format does not.
+   The refused update has to leave the window with its old picture and place */
 static void
 TestHugeUpdate(
     _In_ HWND Window)
@@ -398,16 +398,13 @@ TestHugeUpdate(
     SetLastError(0xdeadbeef);
     Result = UpdateLayeredWindow(Window, NULL, NULL, &Size, Memory, &Source, 0, NULL, ULW_OPAQUE);
     Error = GetLastError();
-    trace("The huge update returned %d, error %lu\n", Result, Error);
-    if (Result)
-        SetRect(&Expected, Expected.left, Expected.top, Expected.left + HUGE_SIZE, Expected.top + HUGE_SIZE);
-    else
-        ok(Error == ERROR_NOT_ENOUGH_MEMORY, "The refused update returned error %lu\n", Error);
+    ok(!Result, "The huge update succeeded\n");
+    ok(Error == ERROR_GEN_FAILURE, "The huge update set error %lu\n", Error);
     GetWindowRect(Window, &Rect);
     ok(EqualRect(&Rect, &Expected), "The window is at %ld,%ld-%ld,%ld after the huge update\n", Rect.left, Rect.top,
        Rect.right, Rect.bottom);
-    if (!Result)
-        CheckLayerPixel(230, 180, BLENDED_COLOR, "refused update");
+    CheckLayerPixel(230, 180, BLENDED_COLOR, "refused update");
+    CheckLayerPixel(300, 180, BACKDROP_COLOR, "refused update, beside the window");
     SelectObject(Memory, Old);
     DeleteObject(Bitmap);
     DeleteDC(Memory);

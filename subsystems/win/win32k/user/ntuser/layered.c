@@ -859,9 +859,14 @@ IntLayeredUpdatePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SI
    HBITMAP hbmPicture = NULL;
    LRD_PROP Old;
 
-   if (!pLrdProp || (info->hdcSrc && !(hbmPicture = IntLayeredCreatePicture(pLrdProp, info, Size))))
+   if (!pLrdProp)
    {
       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+      return FALSE;
+   }
+   if (info->hdcSrc && !(hbmPicture = IntLayeredCreatePicture(pLrdProp, info, Size)))
+   {
+      EngSetLastError(ERROR_GEN_FAILURE);
       return FALSE;
    }
 
@@ -902,7 +907,7 @@ IntLayeredUpdatePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SI
    co_WinPosSetWindowPosSilent(pWnd, OldRect->left, OldRect->top, OldRect->right - OldRect->left,
                                OldRect->bottom - OldRect->top, flags);
    IntLayeredChangeEnd(pWnd);
-   EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+   EngSetLastError(ERROR_GEN_FAILURE);
    return FALSE;
 }
 
@@ -976,6 +981,12 @@ IntUpdateLayeredWindowI( PWND pWnd,
       Size.cx = Rect.right;
       Size.cy = Rect.bottom;
       return IntLayeredUpdatePicture(pWnd, info, &Size, &OldWindow, &Window, flags);
+   }
+   if (info->hdcSrc &&
+       !IntCompositionCanHoldWindow(pWnd, Window.right - Window.left, Window.bottom - Window.top))
+   {
+      EngSetLastError(ERROR_GEN_FAILURE);
+      return FALSE;
    }
 
    co_WinPosSetWindowPosSilent(pWnd, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, flags);
