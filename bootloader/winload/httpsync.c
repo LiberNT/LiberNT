@@ -136,6 +136,29 @@ OslTarNext(
 
 static
 VOID
+OslSyncCount(
+    _In_ PUCHAR Archive,
+    _In_ ULONG Size,
+    _In_ ULONG Offset,
+    _Out_ PULONG Files,
+    _Out_ PULONGLONG Bytes)
+{
+    OSL_TAR_ENTRY Entry;
+    BOOLEAN End;
+
+    *Files = 0;
+    *Bytes = 0;
+    while (OslTarNext(Archive, Size, &Offset, &Entry, &End) && !End)
+    {
+        if (Entry.Type != '0' && Entry.Type != ANSI_NULL)
+            continue;
+        (*Files)++;
+        *Bytes += Entry.Size;
+    }
+}
+
+static
+BOOLEAN
 OslSyncApply(
     _In_ PDK_DEVICE OsDevice,
     _In_ PUCHAR Archive,
@@ -144,8 +167,8 @@ OslSyncApply(
     CHAR Id[OSL_SYNC_ID_CHARS], Applied[OSL_SYNC_ID_CHARS];
     OSL_TAR_ENTRY Entry;
     NTSTATUS Status;
-    ULONG Offset = 0, Files = 0, Read, IdLength;
-    ULONGLONG Bytes = 0;
+    ULONG Offset = 0, Files = 0, Total, Read, IdLength;
+    ULONGLONG Bytes = 0, TotalBytes;
     BOOLEAN End;
 
     if (!OslTarNext(Archive, Size, &Offset, &Entry, &End) ||
@@ -155,26 +178,40 @@ OslSyncApply(
         Entry.Size >= sizeof(Id))
     {
         FwPrint(L"SYNC: the archive has no %hs entry.\r\n", OSL_SYNC_ID_FILE);
-        return;
+        return FALSE;
     }
 
     IdLength = Entry.Size;
     RtlCopyMemory(Id, Entry.Data, IdLength);
     Id[IdLength] = ANSI_NULL;
 
+    OslSyncCount(Archive, Size, Offset, &Total, &TotalBytes);
+    FwPrint(L"Sync: the server has build %hs, %lu changed files, %I64u bytes.\r\n", Id, Total, TotalBytes);
+
     Status = NtfsBlMount(OsDevice);
     if (!NT_SUCCESS(Status))
     {
         FwPrint(L"SYNC: the system volume could not be opened for writing (0x%08lx).\r\n", Status);
-        return;
+        return FALSE;
     }
 
     Status = NtfsBlReadFile(OSL_SYNC_STATE_FILE, Applied, sizeof(Applied) - 1, &Read);
+    if (NT_SUCCESS(Status))
+    {
+        Applied[Read] = ANSI_NULL;
+        FwPrint(L"Sync: this disk has build %hs.\r\n", Applied);
+    }
+    else
+    {
+        FwPrint(L"Sync: this disk has no build recorded (0x%08lx).\r\n", Status);
+    }
+
     if (NT_SUCCESS(Status) && Read == IdLength && memcmp(Applied, Id, Read) == 0)
     {
         NtfsBlUnmount();
         FwPrint(L"SYNC: the system is up to date (%hs).\r\n", Id);
-        return;
+        FwPrint(L"Sync: nothing to transfer.\r\n");
+        return TRUE;
     }
 
     for (;;)
@@ -201,8 +238,9 @@ OslSyncApply(
         }
         else if (Entry.Type == '0' || Entry.Type == ANSI_NULL)
         {
-            Status = NtfsBlWriteFile(Entry.Name, Entry.Data, Entry.Size);
             Files++;
+            FwPrint(L"Sync: writing %lu of %lu, %hs, %lu bytes\r\n", Files, Total, Entry.Name, Entry.Size);
+            Status = NtfsBlWriteFile(Entry.Name, Entry.Data, Entry.Size);
             Bytes += Entry.Size;
         }
         else
@@ -227,6 +265,7 @@ OslSyncApply(
         FwPrint(L"SYNC: %lu files, %lu KiB written (%hs).\r\n", Files, (ULONG)(Bytes >> 10), Id);
     else
         FwPrint(L"SYNC: the update stopped (0x%08lx); the system may be partly updated.\r\n", Status);
+    return NT_SUCCESS(Status);
 }
 
 VOID
@@ -245,6 +284,10 @@ OslHttpSync(
         return;
     }
 
-    OslSyncApply(OsDevice, Archive, Size);
+    FwPrint(L"Sync: received %lu bytes.\r\n", Size);
+    if (OslSyncApply(OsDevice, Archive, Size))
+        FwPrint(L"Sync successful, continuing to boot.\r\n");
+    else
+        FwPrint(L"Sync failed, continuing to boot.\r\n");
     FwFreePages(Archive, Size);
 }
