@@ -8,6 +8,15 @@ add_importlibs(dispclass_drv ntoskrnl hal)
 add_rostests_file(TARGET dispclass_drv)
 
 #
+# DxgkEnumHeldRelations
+#
+add_library(dxgkdisplay_mp MODULE DxgkDisplay_mp.c)
+set_module_type(dxgkdisplay_mp kernelmodedriver)
+target_link_libraries(dxgkdisplay_mp displib)
+add_importlibs(dxgkdisplay_mp ntoskrnl hal)
+add_rostests_file(TARGET dxgkdisplay_mp)
+
+#
 # DxgkAsyncStart
 #
 add_library(dxgkasyncstart_mp MODULE DxgkAsyncStart_mp.c)
