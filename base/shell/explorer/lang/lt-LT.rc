@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Nustatymai", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Nustatymai", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "Va&ldymo skydelis", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Saugumas...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

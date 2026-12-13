@@ -320,7 +320,7 @@ KdpStub(
                 Output.Length = (USHORT)ExceptionRecord->ExceptionInformation[2];
                 Output.MaximumLength = Output.Length;
 
-                KdLogDbgPrint(&Output);
+                KdpLogPrintMessage(&Output);
                 KdpPrintToCallbacks(ComponentId,
                                     Level,
                                     Output.Buffer,

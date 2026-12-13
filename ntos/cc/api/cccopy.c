@@ -271,7 +271,6 @@ CcCanIWrite(
     PCC_NT_MAP NtMap = (FileObject != NULL) ? CcNtReferenceFileMap(FileObject) : NULL;
     LARGE_INTEGER Delay;
     BOOLEAN Allowed;
-    ULONG Round = 0;
 
     UNREFERENCED_PARAMETER(Retrying);
 
@@ -280,7 +279,7 @@ CcCanIWrite(
     for (;;)
     {
         Allowed = CcDirtyCanWrite(&CcNtCache, (NtMap != NULL) ? &NtMap->Map : NULL, BytesToWrite);
-        if (Allowed || !Wait || Round++ > 500)
+        if (Allowed || !Wait)
             break;
 
         CcNtKickLazyWriter();
@@ -290,7 +289,8 @@ CcCanIWrite(
     if (NtMap != NULL)
         CcNtDereferenceMap(NtMap);
 
-    return (BOOLEAN)(Allowed || Wait);
+    ASSERT(Allowed || !Wait);
+    return Allowed;
 }
 
 BOOLEAN

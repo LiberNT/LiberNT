@@ -98,7 +98,6 @@ struct locale_name
 
 static RTL_CRITICAL_SECTION cache_section = { NULL, -1, 0, 0, 0, 0 };
 
-NTSYSAPI NTSTATUS NTAPI NtGetNlsSectionPtr(ULONG Type, ULONG Id, PVOID Unknown, PVOID *BaseAddress, PSIZE_T ViewSize);
 
 typedef struct _SORT_CTYPES
 {
@@ -109,18 +108,49 @@ typedef struct _SORT_CTYPES
 static SORT_CTYPES SortCtypesData;
 static SORT_CTYPES *SortCtypes;
 
+static PVOID
+MapSortDefault(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\sortdefault.nls");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE FileHandle;
+    HANDLE SectionHandle;
+    PVOID Base = NULL;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&FileHandle,
+                        FILE_READ_DATA | SYNCHRONIZE,
+                        &ObjectAttributes,
+                        &IoStatusBlock,
+                        FILE_SHARE_READ,
+                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    Status = NtCreateSection(&SectionHandle, SECTION_MAP_READ, NULL, NULL, PAGE_READONLY, SEC_COMMIT, FileHandle);
+    NtClose(FileHandle);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    Status = NtMapViewOfSection(SectionHandle, NtCurrentProcess(), &Base, 0, 0, NULL, &Size, ViewShare, 0, PAGE_READONLY);
+    NtClose(SectionHandle);
+    return NT_SUCCESS(Status) ? Base : NULL;
+}
+
 static const SORT_CTYPES *
 GetSortCtypes(VOID)
 {
     const UINT *Header;
     const WORD *Ctype;
-    SIZE_T Size;
 
     if (SortCtypes)
         return SortCtypes;
 
     RtlEnterCriticalSection(&cache_section);
-    if (!SortCtypes && NT_SUCCESS(NtGetNlsSectionPtr(9, 0, NULL, (PVOID *)&Header, &Size)))
+    if (!SortCtypes && (Header = MapSortDefault()) != NULL)
     {
         Ctype = (const WORD *)((const BYTE *)Header + Header[2]);
         SortCtypesData.Index = (const BYTE *)Ctype + Ctype[1] + 2;

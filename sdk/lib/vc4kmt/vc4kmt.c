@@ -17,17 +17,19 @@
 #include <d3dkmthk.h>
 #include <d3dumddi.h>
 #include <libernt/vc4kmt.h>
+#include <libernt/rpi4v3d_umd.h>
 
 #ifndef NT_SUCCESS
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
 #endif
 
-#define VC4KMT_DMA_PACKET_MAGIC       0x52355644u
-#define VC4KMT_DMA_OP_V3D_JOB         2
-#define VC4KMT_DMA_OP_TFU_JOB         3
-#define VC4KMT_DMA_OP_CSD_JOB         4
-#define VC4KMT_DMA_V3D_FLUSH_CACHE    0x00000001u
-#define VC4KMT_DMA_V3D_BCL_INDEPENDENT 0x00000002u
+#include <libernt/v3d_dma.h>
+#define VC4KMT_DMA_PACKET_MAGIC RPI5VC4_DMA_PACKET_MAGIC
+#define VC4KMT_DMA_OP_V3D_JOB RPI5VC4_DMA_OP_V3D_JOB
+#define VC4KMT_DMA_OP_TFU_JOB RPI5VC4_DMA_OP_TFU_JOB
+#define VC4KMT_DMA_OP_CSD_JOB RPI5VC4_DMA_OP_CSD_JOB
+#define VC4KMT_DMA_V3D_FLUSH_CACHE RPI5VC4_DMA_V3D_FLUSH_CACHE
+#define VC4KMT_DMA_V3D_BCL_INDEPENDENT RPI5VC4_DMA_V3D_BCL_INDEPENDENT
 #define VC4KMT_RESOURCE_LIST_MAGIC_V2 0x3252474cUL
 #define VC4KMT_MAX_SUBMIT_RESOURCES   4096u
 #define VC4KMT_MAX_PRIMARY_PRIVATE_DATA (1024u * 1024u)
@@ -39,38 +41,7 @@
      RPI5VC4_CAP_SUBMIT_SIGNAL | \
      RPI5VC4_CAP_CPU_WAIT_SIGNAL)
 
-typedef struct _VC4KMT_DMA_PACKET
-{
-    ULONG Magic;
-    ULONG Op;
-    ULONG Length;
-    ULONG Reserved;
-    union
-    {
-        struct
-        {
-            ULONG BclStart;
-            ULONG BclEnd;
-            ULONG RclStart;
-            ULONG RclEnd;
-            ULONG BclAllocIndexPlusOne;
-            ULONG RclAllocIndexPlusOne;
-            ULONG Qma;
-            ULONG Qms;
-            ULONG Qts;
-            ULONG Flags;
-        } V3dJob;
-        struct
-        {
-            ULONG Regs[12];
-        } TfuJob;
-        struct
-        {
-            ULONG Cfg[8];
-        } CsdJob;
-        ULONG Pad[12];
-    };
-} VC4KMT_DMA_PACKET;
+typedef RPI5VC4_DMA_PACKET VC4KMT_DMA_PACKET;
 
 typedef struct _VC4KMT_ESCAPE_PACKET_HEADER
 {
@@ -162,6 +133,7 @@ struct _VC4KMT_DEVICE
     volatile UINT64 *FenceCpuValue[RPI5VC4_GPU_NODE_COUNT];
     RPI5VC4_ESCAPE_INFO Info;
     UINT64 NextFenceValue[RPI5VC4_GPU_NODE_COUNT];
+    UINT64 UnsignaledFenceValue[RPI5VC4_GPU_NODE_COUNT];
     D3DKMT_HANDLE hPrimaryResource;
     D3DKMT_HANDLE hPrimaryGlobalShare;
     D3DKMT_HANDLE hPrimaryAllocation;
@@ -172,6 +144,7 @@ struct _VC4KMT_DEVICE
     UINT PrimaryPitch;
     BOOL Fake;
     BOOL RuntimeCallbacks;
+    BOOL KmtVirtual;
     HANDLE RuntimeDevice;
     D3DDDI_DEVICECALLBACKS Callbacks;
     ULONG FakeNextGpuVa;
@@ -405,7 +378,10 @@ Vc4KmtValidateInfo(
         return STATUS_NOT_SUPPORTED;
     }
 
-    if ((Info->Caps & VC4KMT_REQUIRED_CAPS) != VC4KMT_REQUIRED_CAPS)
+    ULONG Required = VC4KMT_REQUIRED_CAPS;
+    if (Info->V3dVersion == 42)
+        Required &= ~RPI5VC4_CAP_ALLOCATION_RELOCATION;
+    if ((Info->Caps & Required) != Required)
         return STATUS_NOT_SUPPORTED;
 
     if (Info->V3dReady && !(Info->Caps & RPI5VC4_CAP_CL_SUBMIT))
@@ -568,6 +544,30 @@ Vc4KmtCreateContext(
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+Vc4KmtCreateContextVirtual(
+    _In_ D3DKMT_HANDLE hDevice,
+    _In_ UINT NodeOrdinal,
+    _Out_ D3DKMT_HANDLE *hContextOut)
+{
+    D3DKMT_CREATECONTEXTVIRTUAL CreateContext;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&CreateContext, sizeof(CreateContext));
+    CreateContext.hDevice = hDevice;
+    CreateContext.NodeOrdinal = NodeOrdinal;
+    CreateContext.EngineAffinity = 1;
+    CreateContext.ClientHint = D3DKMT_CLIENTHINT_OPENGL;
+    Status = D3DKMTCreateContextVirtual(&CreateContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (CreateContext.hContext == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    *hContextOut = CreateContext.hContext;
+    return STATUS_SUCCESS;
+}
+
 static BOOL
 Vc4KmtIsOwnAdapter(
     _In_ D3DKMT_HANDLE hAdapter)
@@ -597,12 +597,79 @@ Vc4KmtIsOwnAdapter(
     return lstrcmpiW(FileName, L"rpi5vc4um.dll") == 0;
 }
 
+static BOOL
+Vc4KmtIsV3d42Adapter(D3DKMT_HANDLE hAdapter)
+{
+    V3D42_CLIENT_ID Id = {V3D42_CLIENT_QUERY, V3D42_CLIENT_ABI};
+    D3DKMT_QUERYADAPTERINFO Query = {0};
+    Query.hAdapter = hAdapter;
+    Query.Type = KMTQAITYPE_UMDRIVERPRIVATE;
+    Query.pPrivateDriverData = &Id;
+    Query.PrivateDriverDataSize = sizeof(Id);
+    return NT_SUCCESS(D3DKMTQueryAdapterInfo(&Query)) &&
+           Id.Signature == V3D42_CLIENT_REPLY && Id.Version == V3D42_CLIENT_ABI;
+}
+
+static NTSTATUS
+Vc4KmtOpenAdapter(D3DKMT_HANDLE *Handle, ULONG *Generation)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Display = {0};
+    D3DKMT_ENUMADAPTERS Adapters = {0};
+    NTSTATUS Status;
+    UINT I;
+
+    *Handle = 0;
+    wcscpy(Display.DeviceName, L"\\\\.\\DISPLAY1");
+    Status = D3DKMTOpenAdapterFromGdiDisplayName(&Display);
+    if (NT_SUCCESS(Status))
+    {
+        D3DKMT_CLOSEADAPTER Close = {0};
+        /* The Pi 4 package registers the Pi 5 UMD names, so its identity reply decides first. */
+        if (Vc4KmtIsV3d42Adapter(Display.hAdapter))
+        {
+            *Handle = Display.hAdapter;
+            *Generation = 42;
+            return STATUS_SUCCESS;
+        }
+        if (Vc4KmtIsOwnAdapter(Display.hAdapter))
+        {
+            *Handle = Display.hAdapter;
+            *Generation = 71;
+            return STATUS_SUCCESS;
+        }
+        Close.hAdapter = Display.hAdapter;
+        Status = D3DKMTCloseAdapter(&Close);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    Status = D3DKMTEnumAdapters(&Adapters);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = STATUS_SUCCESS;
+    for (I = 0; I < Adapters.NumAdapters; ++I)
+    {
+        D3DKMT_ADAPTERINFO *Candidate = &Adapters.Adapters[I];
+        D3DKMT_CLOSEADAPTER Close = {0};
+        NTSTATUS CloseStatus;
+        if (!*Handle && NT_SUCCESS(Status) && Vc4KmtIsV3d42Adapter(Candidate->hAdapter))
+        {
+            *Handle = Candidate->hAdapter;
+            *Generation = 42;
+            continue;
+        }
+        Close.hAdapter = Candidate->hAdapter;
+        CloseStatus = D3DKMTCloseAdapter(&Close);
+        if (!NT_SUCCESS(CloseStatus)) Status = CloseStatus;
+    }
+    if (!NT_SUCCESS(Status)) return Status;
+    return *Handle ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
 NTSTATUS
 vc4kmt_open(
     _Outptr_ VC4KMT_DEVICE **DeviceOut)
 {
     VC4KMT_DEVICE *Device;
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
+    ULONG Generation;
     D3DKMT_ESCAPE Escape;
     NTSTATUS Status;
     UINT NodeOrdinal;
@@ -623,19 +690,9 @@ vc4kmt_open(
         return Status;
     }
 
-    RtlZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
-    wcscpy(OpenAdapter.DeviceName, L"\\\\.\\DISPLAY1");
-    Status = D3DKMTOpenAdapterFromGdiDisplayName(&OpenAdapter);
+    Status = Vc4KmtOpenAdapter(&Device->hAdapter, &Generation);
     if (!NT_SUCCESS(Status))
         goto fail;
-
-    Device->hAdapter = OpenAdapter.hAdapter;
-
-    if (!Vc4KmtIsOwnAdapter(Device->hAdapter))
-    {
-        Status = STATUS_NOT_SUPPORTED;
-        goto fail;
-    }
 
     Status = Vc4KmtCreateDevice(Device->hAdapter, &Device->hDevice);
     if (!NT_SUCCESS(Status))
@@ -675,15 +732,29 @@ vc4kmt_open(
     Status = Vc4KmtValidateInfo(&Device->Info);
     if (!NT_SUCCESS(Status))
         goto fail;
+    if (Generation == 42 && (Device->Info.V3dVersion != 42 || !Device->Info.V3dReady ||
+                             (Device->Info.Caps & RPI5VC4_CAP_CL_SUBMIT) == 0))
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        goto fail;
+    }
 
-    Status = Vc4KmtCreateContext(Device->hDevice, RPI5VC4_NODE_3D,
-                                 &Device->hContext[RPI5VC4_NODE_3D]);
+    Device->KmtVirtual = Generation == 42 &&
+                         (Device->Info.Caps & V3D42_CAP_VIRTUAL_SUBMIT) != 0;
+    Status = Device->KmtVirtual ?
+        Vc4KmtCreateContextVirtual(Device->hDevice, RPI5VC4_NODE_3D,
+                                   &Device->hContext[RPI5VC4_NODE_3D]) :
+        Vc4KmtCreateContext(Device->hDevice, RPI5VC4_NODE_3D,
+                            &Device->hContext[RPI5VC4_NODE_3D]);
     if (!NT_SUCCESS(Status))
         goto fail;
     if ((Device->Info.Caps & RPI5VC4_CAP_TFU_SUBMIT) != 0)
     {
-        Status = Vc4KmtCreateContext(Device->hDevice, RPI5VC4_NODE_TFU,
-                                     &Device->hContext[RPI5VC4_NODE_TFU]);
+        Status = Device->KmtVirtual ?
+            Vc4KmtCreateContextVirtual(Device->hDevice, RPI5VC4_NODE_TFU,
+                                       &Device->hContext[RPI5VC4_NODE_TFU]) :
+            Vc4KmtCreateContext(Device->hDevice, RPI5VC4_NODE_TFU,
+                                &Device->hContext[RPI5VC4_NODE_TFU]);
         if (!NT_SUCCESS(Status))
             goto fail;
     }
@@ -1757,10 +1828,10 @@ vc4kmt_primary_gpuva(
     *GpuVaOut = 0;
 
     if (Device->Fake ||
-        (Device->Info.Caps & (RPI5VC4_CAP_TFU_SUBMIT |
+        (Device->Info.Caps & (RPI5VC4_CAP_GPUVA_MAP |
                               RPI5VC4_CAP_WIN32_PRESENT |
                               RPI5VC4_CAP_LINEAR_SCANOUT)) !=
-            (RPI5VC4_CAP_TFU_SUBMIT |
+            (RPI5VC4_CAP_GPUVA_MAP |
              RPI5VC4_CAP_WIN32_PRESENT |
              RPI5VC4_CAP_LINEAR_SCANOUT))
     {
@@ -1934,12 +2005,16 @@ vc4kmt_primary_present(
     _In_ HWND Window)
 {
     D3DKMT_PRESENT Present;
+    D3DKMT_HANDLE Context;
 
     if (Device == NULL || Window == NULL)
         return STATUS_INVALID_PARAMETER;
     if (Device->Fake)
         return STATUS_NOT_SUPPORTED;
-    if (Device->hContext[RPI5VC4_NODE_TFU] == 0 ||
+    Context = Device->hContext[RPI5VC4_NODE_TFU];
+    if (!Context)
+        Context = Device->hContext[RPI5VC4_NODE_3D];
+    if (!Context ||
         Device->hPrimaryAllocation == 0 || Device->PrimaryGpuVa == 0 ||
         Device->PrimaryWidth == 0 || Device->PrimaryHeight == 0 ||
         Device->PrimaryWidth > MAXLONG || Device->PrimaryHeight > MAXLONG)
@@ -1949,7 +2024,7 @@ vc4kmt_primary_present(
 
     RtlZeroMemory(&Present, sizeof(Present));
     Present.hDevice = Device->hDevice;
-    Present.hContext = Device->hContext[RPI5VC4_NODE_TFU];
+    Present.hContext = Context;
     Present.hWindow = Window;
     Present.hSource = Device->hPrimaryAllocation;
     Present.VidPnSourceId = 0;
@@ -2110,13 +2185,115 @@ Vc4KmtCleanSubmitResources(
         RtlZeroMemory(&Invalidate, sizeof(Invalidate));
         Invalidate.hAllocation = Record->hAllocation;
         Invalidate.Length = Record->Size;
-        Status = Vc4KmtCallbackStatus(
-            Device->Callbacks.pfnInvalidateCacheCb(
-                Device->RuntimeDevice, &Invalidate));
+        if (Device->RuntimeCallbacks)
+        {
+            Status = Vc4KmtCallbackStatus(
+                Device->Callbacks.pfnInvalidateCacheCb(
+                    Device->RuntimeDevice, &Invalidate));
+        }
+        else
+        {
+            D3DKMT_INVALIDATECACHE KmtInvalidate;
+
+            RtlZeroMemory(&KmtInvalidate, sizeof(KmtInvalidate));
+            KmtInvalidate.hDevice = Device->hDevice;
+            KmtInvalidate.hAllocation = Record->hAllocation;
+            KmtInvalidate.Length = Record->Size;
+            Status = D3DKMTInvalidateCache(&KmtInvalidate);
+        }
         if (!NT_SUCCESS(Status))
             return Status;
     }
 
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+Vc4KmtSignalFromGpu(
+    _In_ VC4KMT_DEVICE *Device,
+    _In_ UINT NodeOrdinal,
+    _In_ UINT64 FenceValue)
+{
+    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal;
+    NTSTATUS Status = STATUS_DEVICE_BUSY;
+    ULONG Tries;
+
+    RtlZeroMemory(&Signal, sizeof(Signal));
+    Signal.hContext = (HANDLE)(ULONG_PTR)Device->hContext[NodeOrdinal];
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray = &Device->hFence[NodeOrdinal];
+    Signal.MonitoredFenceValueArray = &FenceValue;
+    for (Tries = 0; Tries < 4000; ++Tries)
+    {
+        if (Device->RuntimeCallbacks)
+        {
+            Status = Vc4KmtCallbackStatus(
+                Device->Callbacks.pfnSignalSynchronizationObjectFromGpuCb(
+                    Device->RuntimeDevice, &Signal));
+        }
+        else
+        {
+            D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMGPU KmtSignal;
+
+            RtlZeroMemory(&KmtSignal, sizeof(KmtSignal));
+            KmtSignal.hContext = Device->hContext[NodeOrdinal];
+            KmtSignal.ObjectCount = 1;
+            KmtSignal.ObjectHandleArray = &Device->hFence[NodeOrdinal];
+            KmtSignal.MonitoredFenceValueArray = &FenceValue;
+            Status = D3DKMTSignalSynchronizationObjectFromGpu(&KmtSignal);
+        }
+        if (Status != STATUS_DEVICE_BUSY)
+            break;
+        Sleep(1);
+    }
+    return Status;
+}
+
+static NTSTATUS
+Vc4KmtFlushUnsignaledFence(
+    _In_ VC4KMT_DEVICE *Device,
+    _In_ UINT NodeOrdinal)
+{
+    UINT64 FenceValue = Device->UnsignaledFenceValue[NodeOrdinal];
+    NTSTATUS Status;
+
+    if (FenceValue == 0)
+        return STATUS_SUCCESS;
+    if (FenceValue != Device->NextFenceValue[NodeOrdinal])
+        return STATUS_INTERNAL_ERROR;
+    Status = Vc4KmtSignalFromGpu(Device, NodeOrdinal, FenceValue);
+    if (NT_SUCCESS(Status))
+        Device->UnsignaledFenceValue[NodeOrdinal] = 0;
+    return Status;
+}
+
+static NTSTATUS
+Vc4KmtFlushWaitedFences(
+    _In_ VC4KMT_DEVICE *Device,
+    _In_reads_(FenceCount) const VC4KMT_FENCE *Fences,
+    _In_ UINT FenceCount)
+{
+    UINT NodeOrdinal;
+
+    for (NodeOrdinal = 0; NodeOrdinal < RPI5VC4_GPU_NODE_COUNT; ++NodeOrdinal)
+    {
+        UINT Index;
+        NTSTATUS Status;
+
+        if (Device->UnsignaledFenceValue[NodeOrdinal] == 0)
+            continue;
+        for (Index = 0; Index < FenceCount; ++Index)
+        {
+            if (Fences[Index].hSyncObject == Device->hFence[NodeOrdinal] &&
+                Fences[Index].Value >= Device->UnsignaledFenceValue[NodeOrdinal])
+                break;
+        }
+        if (Index == FenceCount)
+            continue;
+        Status = Vc4KmtFlushUnsignaledFence(Device, NodeOrdinal);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -2130,7 +2307,6 @@ Vc4KmtSubmitVirtualPacket(
     _Out_ VC4KMT_FENCE *FenceOut)
 {
     D3DDDICB_SUBMITCOMMAND Submit;
-    D3DDDICB_SIGNALSYNCHRONIZATIONOBJECTFROMGPU Signal;
     D3DGPU_VIRTUAL_ADDRESS CommandAddress;
     UINT CommandLength;
     UINT64 FenceValue;
@@ -2168,6 +2344,13 @@ Vc4KmtSubmitVirtualPacket(
     }
     if (CommandAddress == 0)
         return STATUS_INVALID_PARAMETER;
+    if (Device->NextFenceValue[NodeOrdinal] == MAXULONGLONG)
+        return STATUS_INTEGER_OVERFLOW;
+
+    /* The signal of earlier accepted work must reach the queue before newer work does. */
+    Status = Vc4KmtFlushUnsignaledFence(Device, NodeOrdinal);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = Vc4KmtCleanSubmitResources(Device, Resources, ResourceCount,
                                         &NeedsBarrier);
@@ -2197,9 +2380,25 @@ Vc4KmtSubmitVirtualPacket(
 
     for (Tries = 0; Tries < 4000; ++Tries)
     {
-        Status = Vc4KmtCallbackStatus(
-            Device->Callbacks.pfnSubmitCommandCb(
-                Device->RuntimeDevice, &Submit));
+        if (Device->RuntimeCallbacks)
+        {
+            Status = Vc4KmtCallbackStatus(
+                Device->Callbacks.pfnSubmitCommandCb(
+                    Device->RuntimeDevice, &Submit));
+        }
+        else
+        {
+            D3DKMT_SUBMITCOMMAND KmtSubmit;
+
+            RtlZeroMemory(&KmtSubmit, sizeof(KmtSubmit));
+            KmtSubmit.Commands = CommandAddress;
+            KmtSubmit.CommandLength = CommandLength;
+            KmtSubmit.BroadcastContextCount = 1;
+            KmtSubmit.BroadcastContext[0] = Device->hContext[NodeOrdinal];
+            KmtSubmit.pPrivateDriverData = (VOID *)Packet;
+            KmtSubmit.PrivateDriverDataSize = sizeof(*Packet);
+            Status = D3DKMTSubmitCommand(&KmtSubmit);
+        }
         if (Status != STATUS_DEVICE_BUSY)
             break;
         Sleep(1);
@@ -2207,31 +2406,16 @@ Vc4KmtSubmitVirtualPacket(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if (Device->NextFenceValue[NodeOrdinal] == MAXULONGLONG)
-        return STATUS_INTEGER_OVERFLOW;
     FenceValue = Device->NextFenceValue[NodeOrdinal] + 1;
-
-    RtlZeroMemory(&Signal, sizeof(Signal));
-    Signal.hContext = (HANDLE)(ULONG_PTR)Device->hContext[NodeOrdinal];
-    Signal.ObjectCount = 1;
-    Signal.ObjectHandleArray = &Device->hFence[NodeOrdinal];
-    Signal.MonitoredFenceValueArray = &FenceValue;
-    for (Tries = 0; Tries < 4000; ++Tries)
-    {
-        Status = Vc4KmtCallbackStatus(
-            Device->Callbacks.pfnSignalSynchronizationObjectFromGpuCb(
-                Device->RuntimeDevice, &Signal));
-        if (Status != STATUS_DEVICE_BUSY)
-            break;
-        Sleep(1);
-    }
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     Device->NextFenceValue[NodeOrdinal] = FenceValue;
     FenceOut->hSyncObject = Device->hFence[NodeOrdinal];
     FenceOut->Value = FenceValue;
     FenceOut->CpuValue = Device->FenceCpuValue[NodeOrdinal];
+
+    /* The work is accepted: report it with its fence and signal that fence before any later submit or wait. */
+    Status = Vc4KmtSignalFromGpu(Device, NodeOrdinal, FenceValue);
+    if (!NT_SUCCESS(Status))
+        Device->UnsignaledFenceValue[NodeOrdinal] = FenceValue;
     return STATUS_SUCCESS;
 }
 
@@ -2292,7 +2476,7 @@ Vc4KmtSubmitPacket(
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    if (Device->RuntimeCallbacks)
+    if (Device->RuntimeCallbacks || Device->KmtVirtual)
     {
         return Vc4KmtSubmitVirtualPacket(Device, Packet, Resources,
                                          ResourceCount, NodeOrdinal,
@@ -2482,6 +2666,9 @@ vc4kmt_submit_tfu_resources(
 
     if ((Device->Info.Caps & RPI5VC4_CAP_TFU_SUBMIT) == 0)
         return STATUS_NOT_SUPPORTED;
+    /* V3D 4.2 has no TFU output-config register, so it cannot write a raster image. */
+    if (Device->Info.V3dVersion == 42 && Submit->Regs[5] != 0)
+        return STATUS_NOT_SUPPORTED;
 
     RtlZeroMemory(&Packet, sizeof(Packet));
     Packet.Magic = VC4KMT_DMA_PACKET_MAGIC;
@@ -2661,16 +2848,54 @@ vc4kmt_wait_many(
     if (FenceCount == 0 || Device->Fake)
         return STATUS_SUCCESS;
 
+    Status = Vc4KmtFlushWaitedFences(Device, Fences, FenceCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     Status = Vc4KmtCollectPendingFences(Fences, FenceCount, Pending,
                                         Handles, Values, &PendingCount);
     if (!NT_SUCCESS(Status) || PendingCount == 0)
         return Status;
 
     PollCpu = TimeoutMs != INFINITE;
+    BOOL CanNotify = TimeoutMs != 0 && PollCpu && !Device->RuntimeCallbacks &&
+                     Device->Info.V3dVersion == 42;
     for (FenceIndex = 0; FenceIndex < PendingCount; ++FenceIndex)
     {
         if (Handles[FenceIndex] == 0)
+        {
             PollCpu = TRUE;
+            CanNotify = FALSE;
+        }
+        if (Pending[FenceIndex]->CpuValue == NULL)
+            CanNotify = FALSE;
+    }
+
+    if (CanNotify)
+    {
+        Start = GetTickCount();
+        HANDLE Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (Event == NULL)
+            return STATUS_NO_MEMORY;
+        Status = vc4kmt_wait_async_many(Device, Fences, FenceCount, Event);
+        if (NT_SUCCESS(Status))
+        {
+            DWORD Elapsed = GetTickCount() - Start;
+            DWORD Result = WaitForSingleObject(Event, Elapsed >= TimeoutMs ? 0 : TimeoutMs - Elapsed);
+            if (Result == WAIT_FAILED)
+                Status = STATUS_UNSUCCESSFUL;
+            else
+            {
+                for (FenceIndex = 0; FenceIndex < PendingCount; ++FenceIndex)
+                    if (*Pending[FenceIndex]->CpuValue < Values[FenceIndex])
+                    {
+                        Status = Result == WAIT_TIMEOUT ? STATUS_IO_TIMEOUT : STATUS_UNSUCCESSFUL;
+                        break;
+                    }
+            }
+        }
+        CloseHandle(Event);
+        return Status;
     }
 
     if (PollCpu)
@@ -2759,6 +2984,10 @@ vc4kmt_wait_async_many(
         return SetEvent(CompletionEvent) ? STATUS_SUCCESS :
                                           STATUS_UNSUCCESSFUL;
 
+    Status = Vc4KmtFlushWaitedFences(Device, Fences, FenceCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     Status = Vc4KmtCollectPendingFences(Fences, FenceCount, Pending,
                                         Handles, Values, &PendingCount);
     if (!NT_SUCCESS(Status))
@@ -2834,6 +3063,9 @@ vc4kmt_wait_gpu_many(
         return STATUS_SUCCESS;
     if (Device->hContext[NodeOrdinal] == 0)
         return STATUS_INVALID_DEVICE_STATE;
+    Status = Vc4KmtFlushWaitedFences(Device, Fences, FenceCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     for (FenceIndex = 0; FenceIndex < FenceCount; ++FenceIndex)
     {

@@ -198,10 +198,10 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_
 {
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     memset(desc, 0, sizeof(*desc));
-    if (adapter->factory->software || adapter->software_module)
+    if (adapter->factory->software)
     {
         desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
-        if (!adapter->factory->null_driver && !adapter->software_module)
+        if (!adapter->factory->null_driver)
         {
             desc->VendorId = 0x1414;
             desc->DeviceId = 0x008c;
@@ -302,7 +302,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IWineDXGIAda
     }
 
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (adapter->factory->null_driver || adapter->software_module)
+    if (adapter->factory->null_driver)
     {
         if (umd_version)
             umd_version->QuadPart = 0;
@@ -397,7 +397,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryVideoMemoryInfo(IWineDXGIAdap
 
     if (!info || segment_group > DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
         return E_INVALIDARG;
-    if (adapter->factory->software || adapter->software_module)
+    if (adapter->factory->software)
     {
         memset(info, 0, sizeof(*info));
         return S_OK;
@@ -462,6 +462,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_RegisterVideoMemoryBudgetChangeNot
         static LONG next_budget_cookie;
         (void)adapter;
         *cookie = (DWORD)InterlockedIncrement(&next_budget_cookie);
+        /* FIXME: only the budget current at registration is reported; later budget changes are not signaled */
+        SetEvent(event);
         return S_OK;
     }
 #else
@@ -596,7 +598,6 @@ static void dxgi_adapter_init(struct dxgi_adapter *adapter, struct dxgi_factory 
     adapter->wddm_foreign = FALSE;
     adapter->wddm_warp_view = FALSE;
     adapter->wddm_memory_adapter = 0;
-    adapter->software_module = NULL;
 #endif
     IWineDXGIFactory_AddRef(&adapter->factory->IWineDXGIFactory_iface);
 }

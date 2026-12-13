@@ -10,7 +10,8 @@
 #include "ntfslib_new_internal.h"
 
 #define INITIAL_SYSTEM_PAGE_SIZE 4096
-#define LOGFILE_SCAN_CHUNK_SIZE 0x10000
+#define LOGFILE_PROBE_FIRST 0x200
+#define LOGFILE_PROBE_LIMIT 0x10000
 
 static BOOLEAN
 IsPowerOfTwo(_In_ ULONG Value)
@@ -40,53 +41,38 @@ GetRestartPageLsn(_In_ PLfsRestartPage Page)
         reinterpret_cast<PUCHAR>(Page) + Page->RestartOffset)->CurrentLsn;
 }
 
+/* A page of the log can start at the offsets probed; an empty log has an empty record header at every one of them */
 static NTSTATUS
 IsLogFileEmpty(_In_ PFileRecord LogFile,
                _In_ PAttribute FileDataAttribute,
                _In_ ULONG LogFileSize,
                _Out_ PBOOLEAN Empty)
 {
-    PUCHAR Buffer;
-    ULONG Chunk;
-    ULONG Offset = 0;
+    ULONG Limit = min(LogFileSize, (ULONG)LOGFILE_PROBE_LIMIT);
+    ULONG Offset;
+    ULONG Magic;
     ULONG Remaining;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     *Empty = TRUE;
-    Buffer = new(PagedPool) UCHAR[LOGFILE_SCAN_CHUNK_SIZE];
-    if (!Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    while (Offset < LogFileSize)
+    for (Offset = 0; Offset < Limit; Offset = Offset ? Offset * 2 : LOGFILE_PROBE_FIRST)
     {
-        Chunk = min(LOGFILE_SCAN_CHUNK_SIZE, LogFileSize - Offset);
-        Remaining = Chunk;
+        Remaining = sizeof(Magic);
         Status = LogFile->CopyData(FileDataAttribute,
-                                   Buffer,
+                                   reinterpret_cast<PUCHAR>(&Magic),
                                    &Remaining,
                                    Offset);
         if (!NT_SUCCESS(Status) || Remaining != 0)
-        {
-            Status = NT_SUCCESS(Status)
-                ? STATUS_END_OF_FILE
-                : Status;
-            goto Done;
-        }
+            return NT_SUCCESS(Status) ? STATUS_END_OF_FILE : Status;
 
-        for (ULONG Index = 0; Index < Chunk; Index++)
+        if (Magic != 0xffffffff)
         {
-            if (Buffer[Index] != 0xff)
-            {
-                *Empty = FALSE;
-                goto Done;
-            }
+            *Empty = FALSE;
+            break;
         }
-        Offset += Chunk;
     }
 
-Done:
-    delete[] Buffer;
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 LogFileService::LogFileService(_In_ PVolume TargetVolume)
@@ -166,8 +152,7 @@ LogFileService::InitializeLFS()
     /*
      * An all-0xff $LogFile is the canonical empty journal used by mkntfs
      * and ntfs-3g. It has no restart-page version to decode and requires no
-     * replay. Check the complete stream before accepting that state so a
-     * damaged first page cannot hide later log records.
+     * replay.
      */
     if (LogFileData[0] == 0xff)
     {

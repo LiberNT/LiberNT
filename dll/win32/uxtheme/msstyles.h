@@ -60,6 +60,9 @@ typedef struct _THEME_CLASS {
     UINT dpi;
     PTHEME_PARTSTATE partstate;
     struct _THEME_CLASS *overrides;
+#ifdef __REACTOS__
+    struct _THEME_VALUE **values;
+#endif
 
     struct _THEME_CLASS *next;
 } THEME_CLASS, *PTHEME_CLASS;
@@ -86,6 +89,11 @@ typedef struct _THEME_FILE {
     PTHEME_CLASS classes;
     PTHEME_PROPERTY metrics;
     PTHEME_IMAGE images;
+#ifdef __REACTOS__
+    struct _LNT_MSSTYLES *style;
+    struct _THEME_VALUE **values;
+    BOOL loaded;
+#endif
 } THEME_FILE, *PTHEME_FILE;
 
 typedef struct _UXINI_FILE *PUXINI_FILE;
@@ -109,9 +117,55 @@ BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue);
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId);
 PUXINI_FILE MSSTYLES_GetThemeIni(PTHEME_FILE tf);
 UINT MSSTYLES_GetThemeDPI(PTHEME_CLASS tc);
+#ifdef __REACTOS__
+BOOL MSSTYLES_FindPart(PTHEME_CLASS tc, int iPartId);
+#else
 PTHEME_PARTSTATE MSSTYLES_FindPart(PTHEME_CLASS tc, int iPartId);
+#endif
 BOOL MSSTYLES_ValidateHandle(HTHEME hTheme);
+#ifdef __REACTOS__
+#include <libernt/lnttheme.h>
+VOID UXTHEME_ReloadWidgets(VOID);
+BOOL UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect);
+BOOL UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COLORREF *Color);
+BOOL UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEMESIZE ThemeSize, SIZE *Size);
+BOOL UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics);
+BOOL UXTHEME_GetWidgetChromeBarMetrics(UINT Dpi, PINT BarHeight, PINT ButtonSize);
+HMODULE UXTHEME_ThemeEngine(VOID);
+VOID UXTHEME_ApplySchemeColors(VOID);
+BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
+BOOL UXTHEME_WidgetStyleDrawsFrames(VOID);
+BOOL UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass);
+BOOL UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part);
+LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId);
+BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState);
+BOOL UXTHEME_OpenFileStyle(PTHEME_FILE ThemeFile);
+VOID UXTHEME_CloseFileStyle(PTHEME_FILE ThemeFile);
+BOOL UXTHEME_IsClassDefined(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR ClassName);
+BOOL UXTHEME_IsPartStateDefined(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Defined);
+HRESULT UXTHEME_DrawDefaultBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect, DWORD Flags);
+VOID UXTHEME_ResetDecorations(VOID);
+BOOL UXTHEME_DrawCaptionDecoration(LPCWSTR Name, HDC Dc, int PartId, int StateId, const RECT *Rect, UINT Dpi);
+BOOL UXTHEME_NamedThemeValue(PTHEME_CLASS ThemeClass, int PartId, int StateId, LPCWSTR Name, LPWSTR Value, UINT Length);
+HRESULT UXTHEME_LoadPartImage(PTHEME_CLASS ThemeClass, int PartId, int StateId, const RECT *Rect, BOOL Glyph, HBITMAP *Bitmap,
+                              RECT *Source, BOOL *HasAlpha, BOOL *HasDefaultTransparent, int *ImageDpi);
+#define UXTHEME_VALUE_LENGTH 512
+PTHEME_PROPERTY UXTHEME_FindPropertyValue(HTHEME hTheme, int iPartId, int iStateId, int iPrimitive, int iPropId,
+                                          PTHEME_PROPERTY pEngine, LPWSTR pszValue);
+BOOL UXTHEME_ApplyDefaultMetrics(PTHEME_FILE ThemeFile);
+BOOL UXTHEME_EnumDefaultMetrics(PTHEME_FILE ThemeFile, LNT_ENUM_METRIC_PROC Proc, PVOID Context);
+BOOL UXTHEME_IsPartDefined(PTHEME_CLASS ThemeClass, int PartId, BOOL *Defined);
+HBITMAP UXTHEME_LoadThemeBitmap(PTHEME_CLASS ThemeClass, LPCWSTR File, BOOL *HasAlpha, BOOL *HasDefaultTransparent);
+PTHEME_PROPERTY UXTHEME_FindMetricValue(PTHEME_CLASS ThemeClass, int Primitive, int PropertyId, PTHEME_PROPERTY Property,
+                                        PWSTR Value);
+BOOL UXTHEME_DefaultPropertyValue(PTHEME_CLASS ThemeClass, int PartId, int StateId, int Primitive, int PropertyId,
+                                  PTHEME_PROPERTY Property, PWSTR Value, UINT Length);
+#endif
+#ifdef __REACTOS__
+BOOL MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iStateId, PTHEME_CLASS *tcNext);
+#else
 PTHEME_PARTSTATE MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iStateId, PTHEME_CLASS *tcNext);
+#endif
 PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId, int iPropertyPrimitive, int iPropertyId);
 PTHEME_PROPERTY MSSTYLES_FindMetric(PTHEME_CLASS tc, int iPropertyPrimitive, int iPropertyId);
 HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour);
@@ -119,11 +173,6 @@ HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha,
 extern CRITICAL_SECTION MSSTYLES_ImageLock;
 #endif
 
-#if defined(__REACTOS__) && defined(ENABLE_PNG_SUPPORT)
-EXTERN_C BOOL MSSTYLES_TryLoadPng(HINSTANCE theme, LPCWSTR file, LPCWSTR type,
-                                  HBITMAP *bitmap);
-EXTERN_C BOOL prepare_png_alpha(HBITMAP bitmap, BOOL *has_alpha);
-#endif
 
 HRESULT MSSTYLES_GetPropertyBool(PTHEME_PROPERTY tp, BOOL *pfVal);
 HRESULT MSSTYLES_GetPropertyColor(PTHEME_PROPERTY tp, COLORREF *pColor);

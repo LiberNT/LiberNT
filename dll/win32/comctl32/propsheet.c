@@ -1086,7 +1086,7 @@ static BOOL PROPSHEET_SizeMismatch(HWND hwndDlg, const PropSheetInfo* psInfo)
  *
  * Resizes the property sheet and the tab control to fit the largest page.
  */
-static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo)
+static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo, const POINT *position)
 {
   HWND hwndTabCtrl = GetDlgItem(hwndDlg, IDC_TABCONTROL);
   HWND hwndButton = GetDlgItem(hwndDlg, IDOK);
@@ -1156,8 +1156,12 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo)
    * Resize the property sheet.
    */
   TRACE("setting dialog %p, rc (0,0)-(%ld,%ld)\n", hwndDlg, rc.right, rc.bottom);
-  SetWindowPos(hwndDlg, 0, 0, 0, rc.right, rc.bottom,
-               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  if (position)
+    SetWindowPos(hwndDlg, 0, position->x, position->y, rc.right, rc.bottom,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  else
+    SetWindowPos(hwndDlg, 0, 0, 0, rc.right, rc.bottom,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   return TRUE;
 }
 
@@ -1166,7 +1170,7 @@ static BOOL PROPSHEET_AdjustSize(HWND hwndDlg, PropSheetInfo* psInfo)
  *
  * Resizes the property sheet to fit the largest page.
  */
-static BOOL PROPSHEET_AdjustSizeWizard(HWND hwndDlg, const PropSheetInfo* psInfo)
+static BOOL PROPSHEET_AdjustSizeWizard(HWND hwndDlg, const PropSheetInfo* psInfo, const POINT *position)
 {
   HWND hwndLine = GetDlgItem(hwndDlg, IDC_SUNKEN_LINE);
   RECT rc, lineRect, dialogRect;
@@ -1188,10 +1192,50 @@ static BOOL PROPSHEET_AdjustSizeWizard(HWND hwndDlg, const PropSheetInfo* psInfo
 
   /* Resize the property sheet */
   TRACE("setting dialog %p, rc (0,0)-(%ld,%ld)\n", hwndDlg, rc.right, rc.bottom);
-  SetWindowPos(hwndDlg, 0, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
-               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  if (position)
+    SetWindowPos(hwndDlg, 0, position->x, position->y, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  else
+    SetWindowPos(hwndDlg, 0, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
   return TRUE;
+}
+
+static BOOL PROPSHEET_AdjustButtons(HWND hwndParent, const PropSheetInfo* psInfo);
+static BOOL PROPSHEET_AdjustButtonsWizard(HWND hwndParent, const PropSheetInfo* psInfo);
+
+static void PROPSHEET_PlaceSheet(HWND hwndDlg, PropSheetInfo* psInfo)
+{
+  /* FIXME: the 16 pixel offset from the owner is not scaled with the DPI */
+  POINT position = { 16, 16 };
+  POINT *target = &position;
+
+  if (psInfo->ppshheader.hwndParent)
+    ClientToScreen(psInfo->ppshheader.hwndParent, &position);
+  /* TODO: placement of a sheet created as a child window */
+  if (GetWindowLongW(hwndDlg, GWL_STYLE) & WS_CHILD)
+    target = NULL;
+
+  if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
+  {
+    PROPSHEET_AdjustSizeWizard(hwndDlg, psInfo, target);
+    PROPSHEET_AdjustButtonsWizard(hwndDlg, psInfo);
+  }
+  else if (PROPSHEET_SizeMismatch(hwndDlg, psInfo))
+  {
+    PROPSHEET_AdjustSize(hwndDlg, psInfo, target);
+    PROPSHEET_AdjustButtons(hwndDlg, psInfo);
+  }
+  else if (target)
+    SetWindowPos(hwndDlg, 0, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+  SendMessageW(hwndDlg, DM_REPOSITION, 0, 0);
+
+  if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
+    SetFocus(GetDlgItem(hwndDlg, IDC_NEXT_BUTTON));
+  else
+    SetFocus(GetDlgItem(hwndDlg, IDOK));
 }
 
 /******************************************************************************
@@ -2907,12 +2951,12 @@ static BOOL PROPSHEET_RecalcPageSizes(HWND hwndDlg)
     psInfo->height = maxHeight;
     if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
     {
-        PROPSHEET_AdjustSizeWizard(hwndDlg, psInfo);
+        PROPSHEET_AdjustSizeWizard(hwndDlg, psInfo, NULL);
         PROPSHEET_AdjustButtonsWizard(hwndDlg, psInfo);
     }
     else if (PROPSHEET_SizeMismatch(hwndDlg, psInfo))
     {
-        PROPSHEET_AdjustSize(hwndDlg, psInfo);
+        PROPSHEET_AdjustSize(hwndDlg, psInfo, NULL);
         PROPSHEET_AdjustButtons(hwndDlg, psInfo);
     }
     return TRUE;
@@ -3710,21 +3754,7 @@ PROPSHEET_DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
       PROPSHEET_LoadWizardBitmaps(psInfo);
 
       if (psInfo->ppshheader.dwFlags & INTRNL_ANY_WIZARD)
-      {
         ShowWindow(hwndTabCtrl, SW_HIDE);
-        PROPSHEET_AdjustSizeWizard(hwnd, psInfo);
-        PROPSHEET_AdjustButtonsWizard(hwnd, psInfo);
-        SetFocus(GetDlgItem(hwnd, IDC_NEXT_BUTTON));
-      }
-      else
-      {
-        if (PROPSHEET_SizeMismatch(hwnd, psInfo))
-        {
-          PROPSHEET_AdjustSize(hwnd, psInfo);
-          PROPSHEET_AdjustButtons(hwnd, psInfo);
-        }
-        SetFocus(GetDlgItem(hwnd, IDOK));
-      }
 
       if (IS_INTRESOURCE(psInfo->ppshheader.pszCaption) &&
               psInfo->ppshheader.hInstance)
@@ -3752,6 +3782,8 @@ PROPSHEET_DialogProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
       if (psInfo->useCallback)
              (*(psInfo->ppshheader.pfnCallback))(hwnd, PSCB_INITIALIZED, 0);
+
+      PROPSHEET_PlaceSheet(hwnd, psInfo);
 
       idx = psInfo->active_page;
       psInfo->active_page = -1;

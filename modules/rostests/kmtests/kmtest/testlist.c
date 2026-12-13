@@ -27,6 +27,7 @@ KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
 KMT_TESTFUNC Test_FltMgrVolInfo;
 KMT_TESTFUNC Test_FltMgrExtras;
+KMT_TESTFUNC Test_FltMgrNames;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
@@ -36,6 +37,11 @@ KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
+KMT_TESTFUNC Test_IoStartStateOrder;
+KMT_TESTFUNC Test_DxgkAsyncStart;
+KMT_TESTFUNC Test_DisplayClassInstall;
+KMT_TESTFUNC Test_IoAsyncStart;
+KMT_TESTFUNC Test_IoAsyncEnum;
 KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
 KMT_TESTFUNC Test_IoFilterReregister;
@@ -52,6 +58,7 @@ KMT_TESTFUNC Test_IoErrorLogRecord;
 KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
+KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoMessageRestartBlock;
 KMT_TESTFUNC Test_IoRemovalPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicy;
@@ -151,6 +158,7 @@ const KMT_TEST TestList[] =
     { "FltMgrIo",                     Test_FltMgrIo },
     { "FltMgrVolInfo",                Test_FltMgrVolInfo },
     { "FltMgrExtras",                 Test_FltMgrExtras },
+    { "FltMgrNames",                  Test_FltMgrNames },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
@@ -160,6 +168,11 @@ const KMT_TEST TestList[] =
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
+    { "IoStartStateOrder",            Test_IoStartStateOrder },
+    { "DxgkAsyncStart",               Test_DxgkAsyncStart },
+    { "DisplayClassInstall",          Test_DisplayClassInstall },
+    { "IoAsyncStart",                 Test_IoAsyncStart },
+    { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
     { "IoFilterReregister",           Test_IoFilterReregister },
@@ -176,6 +189,7 @@ const KMT_TEST TestList[] =
     { "EtwWriteIrql",                 Test_EtwWriteIrql },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
+    { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
     { "-IoMessageRestartBlock",       Test_IoMessageRestartBlock },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },
     { "-IoAffinityPolicy",            Test_IoAffinityPolicy },

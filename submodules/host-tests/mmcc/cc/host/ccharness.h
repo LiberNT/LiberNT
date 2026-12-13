@@ -62,6 +62,7 @@ void TestDirty(void);
 void TestBcb(void);
 void TestNtPin(void);
 void TestNtCopy(void);
+void TestNtCanIWrite(void);
 void TestNtLayout(void);
 void TestReadAhead(void);
 void TestCoherency(void);

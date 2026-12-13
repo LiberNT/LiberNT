@@ -48,6 +48,9 @@ enum uia_prop_type {
  * returns a property or there are no more providers to query.
  */
 enum uia_node_prov_type {
+#ifdef __REACTOS__
+    PROV_TYPE_ANNOTATION,
+#endif
     PROV_TYPE_OVERRIDE,
     PROV_TYPE_MAIN,
     PROV_TYPE_NONCLIENT,
@@ -78,6 +81,9 @@ struct uia_node {
     int creator_prov_type;
     BOOL ignore_com_threading;
     BOOL ignore_clientside_hwnd_provs;
+#ifdef __REACTOS__
+    BOOL no_parent;
+#endif
 
     struct list prov_thread_list_entry;
     struct list node_map_list_entry;
@@ -222,6 +228,7 @@ HRESULT respond_to_win_event_on_node_provider(IWineUiaNode *node, int idx, DWORD
 HRESULT create_node_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VARIANT *ret_val);
 HRESULT attach_event_to_uia_node(HUIANODE node, struct uia_event *event);
 HRESULT clone_uia_node(HUIANODE in_node, HUIANODE *out_node);
+HRESULT uia_node_register_server_providers(HUIANODE huianode);
 HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node);
 HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE *out_node,
         BOOL get_hwnd_providers, int node_flags);
@@ -263,11 +270,18 @@ const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID 
 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
+#ifdef __REACTOS__
+HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov);
+#endif
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
+#ifdef __REACTOS__
+HRESULT uia_get_provider_identity(IRawElementProviderSimple *elprov, BYTE **identity, DWORD *identity_len);
+HRESULT create_annotation_provider(BYTE *identity, DWORD identity_len, IRawElementProviderSimple **elprov);
+#endif
 
 /* uia_utils.c */
 HRESULT register_interface_in_git(IUnknown *iface, REFIID riid, DWORD *ret_cookie);

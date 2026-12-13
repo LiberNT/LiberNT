@@ -7,6 +7,8 @@
 #include <kmt_test.h>
 
 KMT_TESTFUNC Test_CddDisplay;
+KMT_TESTFUNC Test_GdiDcAttrEntry;
+KMT_TESTFUNC Test_GdiHandleCount;
 KMT_TESTFUNC Test_CmSecurity;
 KMT_TESTFUNC Test_DxgkDeviceWork;
 KMT_TESTFUNC Test_DxgkHotPlugWork;
@@ -113,6 +115,7 @@ KMT_TESTFUNC Test_ExTimeZone;
 KMT_TESTFUNC Test_ExHeadless;
 KMT_TESTFUNC Test_ExLicenseDif;
 KMT_TESTFUNC Test_IoArbiter;
+KMT_TESTFUNC Test_IoFileSystemPriority;
 KMT_TESTFUNC Test_IoLargeMemoryResource;
 KMT_TESTFUNC Test_IoCancelKM;
 KMT_TESTFUNC Test_IoCloseIrqlKM;
@@ -128,6 +131,7 @@ KMT_TESTFUNC Test_ExExtrasFirmware;
 KMT_TESTFUNC Test_ExExtrasRcu;
 KMT_TESTFUNC Test_ExExtrasPool;
 KMT_TESTFUNC Test_ExExtrasPrm;
+KMT_TESTFUNC Test_ExWorkerOnDemand;
 KMT_TESTFUNC Test_PoExtras;
 KMT_TESTFUNC Test_MmExtras;
 KMT_TESTFUNC Test_MmExtrasMapViewEx;
@@ -214,12 +218,14 @@ KMT_TESTFUNC Test_FsRtlQueryFileLock;
 KMT_TESTFUNC Test_FsRtlRemoveDotsFromPath;
 KMT_TESTFUNC Test_FsRtlKernelEa;
 KMT_TESTFUNC Test_FsRtlTunnel;
+KMT_TESTFUNC Test_FsRtlVolumeNotify;
 #if defined(_M_IX86) || defined(_M_AMD64)
 KMT_TESTFUNC Test_AcpiPciLinkRouting;
 KMT_TESTFUNC Test_HalBusData;
 KMT_TESTFUNC Test_HalMessageState;
 KMT_TESTFUNC Test_HalPortIo;
 #endif
+KMT_TESTFUNC Test_HalBusDataIrql;
 KMT_TESTFUNC Test_HalDmaAlignment;
 KMT_TESTFUNC Test_HdAudBusInterface;
 KMT_TESTFUNC Test_KsCreateItemSlot;
@@ -289,6 +295,7 @@ KMT_TESTFUNC Test_IoReportRootDevice;
 KMT_TESTFUNC Test_IoTimerKM;
 #endif
 KMT_TESTFUNC Test_IoVolume;
+KMT_TESTFUNC Test_IoVolumeFullSizeEx;
 KMT_TESTFUNC Test_KdBootLog;
 KMT_TESTFUNC Test_KdBreakContinue;
 KMT_TESTFUNC Test_KdFreezeThaw;
@@ -425,6 +432,7 @@ KMT_TESTFUNC Test_KeTimer;
 KMT_TESTFUNC Test_KeWaitMultiple;
 KMT_TESTFUNC Test_KernelType;
 KMT_TESTFUNC Test_MmAllocateContiguousNode;
+KMT_TESTFUNC Test_MmAllocatePagesReclaim;
 KMT_TESTFUNC Test_MmContiguousAfterBurst;
 KMT_TESTFUNC Test_MmContiguousCacheTypes;
 KMT_TESTFUNC Test_MmMdl;
@@ -528,6 +536,8 @@ KMT_TESTFUNC Test_IoErrorLogEntry;
 KMT_TESTFUNC Test_IoPciPdoPnp;
 KMT_TESTFUNC Test_IoRamdiskPnp;
 KMT_TESTFUNC Test_IoPciBusFdo;
+KMT_TESTFUNC Test_IoPciRemoveUnstarted;
+KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciD3Cold;
 KMT_TESTFUNC Test_IoPciDeviceReset;
 KMT_TESTFUNC Test_IoPciExpressInterfaces;
@@ -541,6 +551,7 @@ KMT_TESTFUNC Test_IoVpb;
 KMT_TESTFUNC Test_IoWdmVersion;
 KMT_TESTFUNC Test_SmcLib;
 KMT_TESTFUNC Test_SmcLibRemove;
+KMT_TESTFUNC Test_StorAhciPortStart;
 KMT_TESTFUNC Test_KeCriticalRegionKM;
 KMT_TESTFUNC Test_ObOpenByPointer;
 KMT_TESTFUNC Test_ObSdCache;
@@ -574,6 +585,8 @@ KMT_TESTFUNC Test_ZwWaitForMultipleObjects;
 const KMT_TEST TestList[] =
 {
     { "CddDisplay",                         Test_CddDisplay },
+    { "GdiDcAttrEntry",                     Test_GdiDcAttrEntry },
+    { "GdiHandleCount",                     Test_GdiHandleCount },
     { "CmSecurity",                         Test_CmSecurity },
     { "DxgkDeviceWork",                    Test_DxgkDeviceWork },
     { "DxgkHotPlugWork",                   Test_DxgkHotPlugWork },
@@ -701,12 +714,14 @@ const KMT_TEST TestList[] =
     { "FsRtlRemoveDotsFromPath",            Test_FsRtlRemoveDotsFromPath },
     { "FsRtlKernelEa",                      Test_FsRtlKernelEa },
     { "FsRtlTunnel",                        Test_FsRtlTunnel },
+    { "FsRtlVolumeNotify",                  Test_FsRtlVolumeNotify },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "AcpiPciLinkRouting",                 Test_AcpiPciLinkRouting },
     { "HalBusData",                         Test_HalBusData },
     { "-HalMessageState",                   Test_HalMessageState },
     { "HalPortIo",                          Test_HalPortIo },
 #endif
+    { "HalBusDataIrql",                     Test_HalBusDataIrql },
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsCreateItemSlot",                   Test_KsCreateItemSlot },
@@ -714,6 +729,7 @@ const KMT_TEST TestList[] =
     { "HalRealTimeClock",                   Test_HalRealTimeClock },
     { "HalSystemInfo",                      Test_HalSystemInfo },
     { "IoContainerId",                      Test_IoContainerId },
+    { "IoFileSystemPriority",               Test_IoFileSystemPriority },
     { "IoRootPdo",                          Test_IoRootPdo },
     { "-IoDriverKeyOpen",                   Test_IoDriverKeyOpen },
     { "IoDriverState",                      Test_IoDriverState },
@@ -797,6 +813,8 @@ const KMT_TEST TestList[] =
     { "IoPciPdoPnp",                        Test_IoPciPdoPnp },
     { "IoRamdiskPnp",                       Test_IoRamdiskPnp },
     { "IoPciBusFdo",                        Test_IoPciBusFdo },
+    { "IoPciRemoveUnstarted",               Test_IoPciRemoveUnstarted },
+    { "-IoPciOrphanPdo",                    Test_IoPciOrphanPdo },
     { "IoPciD3Cold",                        Test_IoPciD3Cold },
     { "IoPciDeviceReset",                   Test_IoPciDeviceReset },
     { "IoPciExpressInterfaces",             Test_IoPciExpressInterfaces },
@@ -811,9 +829,11 @@ const KMT_TEST TestList[] =
     { "IoWdmVersion",                       Test_IoWdmVersion },
     { "SmcLib",                             Test_SmcLib },
     { "SmcLibRemove",                       Test_SmcLibRemove },
+    { "StorAhciPortStart",                  Test_StorAhciPortStart },
     { "IoDeviceNumaNode",                    Test_IoDeviceNumaNode },
     { "IoReportRootDevice",                 Test_IoReportRootDevice },
     { "IoVolume",                           Test_IoVolume },
+    { "IoVolumeFullSizeEx",                 Test_IoVolumeFullSizeEx },
     { "KdBootLog",                          Test_KdBootLog },
     { "-KdBreakContinue",                   Test_KdBreakContinue },
     { "KdFreezeThaw",                       Test_KdFreezeThaw },
@@ -932,6 +952,7 @@ const KMT_TEST TestList[] =
     { "KeWaitMultiple",                     Test_KeWaitMultiple },
     { "KernelType",                         Test_KernelType },
     { "MmAllocateContiguousNode",           Test_MmAllocateContiguousNode },
+    { "MmAllocatePagesReclaim",             Test_MmAllocatePagesReclaim },
     { "MmContiguousAfterBurst",             Test_MmContiguousAfterBurst },
     { "MmContiguousCacheTypes",             Test_MmContiguousCacheTypes },
     { "MmMdl",                              Test_MmMdl },
@@ -1017,6 +1038,7 @@ const KMT_TEST TestList[] =
     { "ExExtrasFirmware",                   Test_ExExtrasFirmware },
     { "ExExtrasRcu",                        Test_ExExtrasRcu },
     { "ExExtrasPool",                       Test_ExExtrasPool },
+    { "ExWorkerOnDemand",                   Test_ExWorkerOnDemand },
     { "ExExtrasPrm",                        Test_ExExtrasPrm },
     { "PoExtras",                           Test_PoExtras },
     { "MmExtras",                           Test_MmExtras },

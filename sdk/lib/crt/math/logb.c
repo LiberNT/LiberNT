@@ -47,13 +47,17 @@ float _logbf(float x)
     if (!e) {                       /* zero or subnormal */
         m <<= 9;                    /* drop sign+exponent, keep mantissa */
         if (m == 0)
-            return -1.0f / (x * x); /* logbf(+-0) = -inf, raise div-by-zero */
+            return __acrt_report_math_error(_SING, "_logbf", x, 0, -1.0f / (x * x), ERANGE); /* logbf(+-0) = -inf, raise div-by-zero */
         for (e = -0x7f; m >> 31 == 0; e--, m <<= 1)
             ;
         return (float)e;
     }
     if (e == 0xff)                  /* inf or NaN */
+    {
+        if ((m & 0x007fffffU) != 0)
+            errno = EDOM;
         return x * x;               /* +inf for +-inf, NaN for NaN */
+    }
     return (float)(e - 0x7f);
 }
 

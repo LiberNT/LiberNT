@@ -398,6 +398,7 @@ PspCheckInformationClass(
     _In_ const PSP_INFORMATION_CLASS *Class,
     _In_reads_bytes_opt_(Length) PVOID Buffer,
     _In_ ULONG Length,
+    _Out_opt_ PULONG ReturnLength,
     _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS

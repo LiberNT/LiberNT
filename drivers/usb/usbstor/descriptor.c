@@ -100,6 +100,14 @@ USBSTOR_GetDescriptors(
 
      // backup length
      DescriptorLength = DeviceExtension->ConfigurationDescriptor->wTotalLength;
+     if (DescriptorLength < sizeof(USB_CONFIGURATION_DESCRIPTOR))
+     {
+         FreeItem(DeviceExtension->ConfigurationDescriptor);
+         DeviceExtension->ConfigurationDescriptor = NULL;
+         FreeItem(DeviceExtension->DeviceDescriptor);
+         DeviceExtension->DeviceDescriptor = NULL;
+         return STATUS_DEVICE_DATA_ERROR;
+     }
 
      // release basic descriptor
      FreeItem(DeviceExtension->ConfigurationDescriptor);
@@ -107,6 +115,13 @@ USBSTOR_GetDescriptors(
 
      // allocate full descriptor
      Status = USBSTOR_GetDescriptor(DeviceExtension->LowerDeviceObject, USB_CONFIGURATION_DESCRIPTOR_TYPE, DescriptorLength, 0, 0, (PVOID*)&DeviceExtension->ConfigurationDescriptor);
+     if (NT_SUCCESS(Status) &&
+         DeviceExtension->ConfigurationDescriptor->wTotalLength != DescriptorLength)
+     {
+         FreeItem(DeviceExtension->ConfigurationDescriptor);
+         DeviceExtension->ConfigurationDescriptor = NULL;
+         Status = STATUS_DEVICE_DATA_ERROR;
+     }
      if (!NT_SUCCESS(Status))
      {
          FreeItem(DeviceExtension->DeviceDescriptor);

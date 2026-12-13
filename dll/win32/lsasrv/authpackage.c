@@ -1528,10 +1528,7 @@ LsapSetPrivileges(
     {
         TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-        Status = LsarOpenPolicy(NULL,
-                                NULL,
-                                0,
-                                &PolicyHandle);
+        Status = LsaIOpenPolicyTrusted(&PolicyHandle);
         if (!NT_SUCCESS(Status))
             return Status;
 
@@ -1643,7 +1640,7 @@ LsapCheckLogonRights(
 
     TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-    Status = LsarOpenPolicy(NULL, NULL, 0, &PolicyHandle);
+    Status = LsaIOpenPolicyTrusted(&PolicyHandle);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1673,6 +1670,48 @@ LsapCheckLogonRights(
         WARN("Logon type %d is not granted (rights 0x%lx)\n", LogonType, Rights);
         return STATUS_LOGON_TYPE_NOT_GRANTED;
     }
+
+    return STATUS_SUCCESS;
+}
+
+
+static
+NTSTATUS
+LsapCreateLogonSidGroups(
+    OUT PTOKEN_GROUPS *TokenGroups)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    PTOKEN_GROUPS Groups;
+    PSID LogonSid;
+    LUID Luid;
+    NTSTATUS Status;
+
+    Status = NtAllocateLocallyUniqueId(&Luid);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Groups = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TOKEN_GROUPS));
+    if (Groups == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    LogonSid = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, RtlLengthRequiredSid(SECURITY_LOGON_IDS_RID_COUNT));
+    if (LogonSid == NULL)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlInitializeSid(LogonSid, &NtAuthority, SECURITY_LOGON_IDS_RID_COUNT);
+    *RtlSubAuthoritySid(LogonSid, 0) = SECURITY_LOGON_IDS_RID;
+    *RtlSubAuthoritySid(LogonSid, 1) = (ULONG)Luid.HighPart;
+    *RtlSubAuthoritySid(LogonSid, 2) = Luid.LowPart;
+
+    Groups->GroupCount = 1;
+    Groups->Groups[0].Sid = LogonSid;
+    Groups->Groups[0].Attributes = SE_GROUP_LOGON_ID | SE_GROUP_MANDATORY |
+                                   SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED;
+
+    *TokenGroups = Groups;
 
     return STATUS_SUCCESS;
 }
@@ -1746,6 +1785,9 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         return STATUS_NO_SUCH_PACKAGE;
     }
 
+    if (RequestMsg->LogonUser.Request.LocalGroupsCount > 0 && !LogonContext->TrustedCaller)
+        return STATUS_ACCESS_DENIED;
+
     if (RequestMsg->LogonUser.Request.AuthenticationInformationLength > 0)
     {
         /* Allocate the local authentication info buffer */
@@ -1785,6 +1827,12 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         }
 
         TRACE("GroupCount: %lu\n", LocalGroups->GroupCount);
+    }
+    else if (!LogonContext->TrustedCaller)
+    {
+        Status = LsapCreateLogonSidGroups(&LocalGroups);
+        if (!NT_SUCCESS(Status))
+            goto done;
     }
 
     LsapSetClientContext(LogonContext);

@@ -2716,13 +2716,51 @@ void wined3d_swapchain_activate(struct wined3d_swapchain *swapchain, BOOL activa
         wined3d_filter_messages(window, filter);
 }
 
+static HRESULT swapchain_recreate_back_buffers(struct wined3d_swapchain *swapchain, unsigned int count)
+{
+    struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
+    struct wined3d_texture **back_buffers;
+    unsigned int i;
+    HRESULT hr;
+
+    if (!(back_buffers = calloc(count, sizeof(*back_buffers))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < count; ++i)
+    {
+        if (FAILED(hr = swapchain_create_texture(swapchain, false, false, &back_buffers[i])))
+        {
+            while (i--)
+            {
+                wined3d_texture_set_swapchain(back_buffers[i], NULL);
+                wined3d_texture_decref(back_buffers[i]);
+            }
+            free(back_buffers);
+            return hr;
+        }
+    }
+
+    for (i = 0; i < desc->backbuffer_count; ++i)
+    {
+        wined3d_texture_set_swapchain(swapchain->back_buffers[i], NULL);
+        if (wined3d_texture_decref(swapchain->back_buffers[i]))
+            ERR("Something's still holding back buffer %u (%p).\n", i, swapchain->back_buffers[i]);
+    }
+    free(swapchain->back_buffers);
+    swapchain->back_buffers = back_buffers;
+    desc->backbuffer_count = count;
+
+    return WINED3D_OK;
+}
+
 HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapchain, unsigned int buffer_count,
         unsigned int width, unsigned int height, enum wined3d_format_id format_id,
         enum wined3d_multisample_type multisample_type, unsigned int multisample_quality,
         unsigned int flags)
 {
     struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
-    bool recreate = false;
+    bool recreate = false, recreate_back_buffers = false;
+    HRESULT hr;
 
     TRACE("swapchain %p, buffer_count %u, width %u, height %u, format %s, "
             "multisample_type %#x, multisample_quality %#x.\n",
@@ -2732,7 +2770,9 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
     wined3d_swapchain_apply_sample_count_override(swapchain, format_id, &multisample_type, &multisample_quality);
 
     if (buffer_count && buffer_count != desc->backbuffer_count)
-        FIXME("Cannot change the back buffer count yet.\n");
+        recreate_back_buffers = true;
+    else
+        buffer_count = desc->backbuffer_count;
 
     wined3d_cs_finish(swapchain->device->cs, WINED3D_CS_QUEUE_DEFAULT);
 
@@ -2795,8 +2835,6 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
     if (recreate)
     {
         struct wined3d_texture *new_texture;
-        HRESULT hr;
-        UINT i;
 
         TRACE("Recreating swapchain textures.\n");
 
@@ -2812,17 +2850,11 @@ HRESULT CDECL wined3d_swapchain_resize_buffers(struct wined3d_swapchain *swapcha
             wined3d_texture_validate_location(swapchain->front_buffer, 0, WINED3D_LOCATION_DRAWABLE);
             wined3d_texture_invalidate_location(swapchain->front_buffer, 0, ~WINED3D_LOCATION_DRAWABLE);
         }
-
-        for (i = 0; i < desc->backbuffer_count; ++i)
-        {
-            if (FAILED(hr = swapchain_create_texture(swapchain, false, false, &new_texture)))
-                return hr;
-            wined3d_texture_set_swapchain(swapchain->back_buffers[i], NULL);
-            if (wined3d_texture_decref(swapchain->back_buffers[i]))
-                ERR("Something's still holding back buffer %u (%p).\n", i, swapchain->back_buffers[i]);
-            swapchain->back_buffers[i] = new_texture;
-        }
     }
+
+    if ((recreate || recreate_back_buffers)
+            && FAILED(hr = swapchain_recreate_back_buffers(swapchain, buffer_count)))
+        return hr;
 
     swapchain_update_draw_bindings(swapchain);
 
@@ -2969,9 +3001,6 @@ static LONG fullscreen_style(LONG style, uint32_t flags)
         return style & ~(WS_POPUP | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME
                 | WS_SYSMENU | WS_DLGFRAME | WS_BORDER);
 
-    style |= WS_POPUP | WS_SYSMENU;
-    style &= ~(WS_CAPTION | WS_THICKFRAME);
-
     return style;
 }
 
@@ -2980,8 +3009,6 @@ static LONG fullscreen_exstyle(LONG exstyle, uint32_t flags)
     if (flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE)
         return exstyle & ~(WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE
                 | WS_EX_CLIENTEDGE | WS_EX_CONTEXTHELP);
-
-    exstyle &= ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
 
     return exstyle;
 }
@@ -3166,6 +3193,11 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
     s->exstyle = fullscreen_exstyle(state->exstyle);
 #endif
     s->set_style = true;
+    if (state->desc.flags & WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES)
+    {
+        s->set_style = false;
+        s->flags |= SWP_NOMOVE | SWP_NOSIZE;
+    }
     s->register_topmost_timer = !!(state->desc.flags & WINED3D_SWAPCHAIN_REGISTER_TOPMOST_TIMER);
     s->set_topmost_timer = true;
 

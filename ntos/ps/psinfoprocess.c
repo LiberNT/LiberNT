@@ -132,8 +132,8 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
 /*
  * Checks the arguments the way every information class does before the
  * object is looked up: where the buffer is and how it is aligned first,
- * without reading or writing it, then whether the class goes this way and
- * whether the length is one it accepts.
+ * without reading or writing it, then the returned length's pointer, then
+ * whether the class goes this way and whether the length is one it accepts.
  */
 NTSTATUS
 NTAPI
@@ -141,6 +141,7 @@ PspCheckInformationClass(
     _In_ const PSP_INFORMATION_CLASS *Class,
     _In_reads_bytes_opt_(Length) PVOID Buffer,
     _In_ ULONG Length,
+    _Out_opt_ PULONG ReturnLength,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ULONG Alignment = (Class->Alignment != 0) ? Class->Alignment : sizeof(ULONG);
@@ -150,6 +151,8 @@ PspCheckInformationClass(
         _SEH2_TRY
         {
             ProbeForRead(Buffer, Length, Alignment);
+            if (ReturnLength != NULL)
+                ProbeForWriteUlong(ReturnLength);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -798,21 +801,9 @@ NtQueryInformationProcess(
     Status = PspCheckInformationClass(&PspQueryProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      ReturnLength,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
-
-    if ((PreviousMode != KernelMode) && (ReturnLength != NULL))
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(ReturnLength);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
 
     /*
      * A few of the classes say only what the process is, not what it is
@@ -1134,13 +1125,15 @@ NtQueryInformationProcess(
             break;
 
         case ProcessPriorityBoost:
-            Value = Process->Pcb.DisableBoost ? 0 : 1;
+            Value = Process->Pcb.DisableBoost ? 1 : 0;
 
             Status = PspReturnInformation(ProcessInformation,
                                           ProcessInformationLength,
                                           &Value,
                                           sizeof(Value),
                                           &Length);
+            ASSERT(Length == sizeof(ULONG));
+            ASSERT(!NT_SUCCESS(Status) || (ProcessInformationLength >= sizeof(ULONG)));
             break;
 
         case ProcessAffinityMask:

@@ -501,9 +501,7 @@ KsFreeDefaultClock(
 {
     PKSIDEFAULTCLOCK Clock = (PKSIDEFAULTCLOCK)DefaultClock;
 
-    InterlockedDecrement(&Clock->ReferenceCount);
-
-    if (Clock->ReferenceCount == 0)
+    if (InterlockedDecrement(&Clock->ReferenceCount) == 0)
     {
         /* free default clock */
         FreeItem(Clock);

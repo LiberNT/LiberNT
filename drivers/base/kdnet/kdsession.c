@@ -6,6 +6,7 @@
  */
 
 #include "kdnet.h"
+#include "kdkey.h"
 
 #define KDS_VERSION             1
 #define KDS_TYPE_HELLO          1
@@ -682,7 +683,7 @@ KdSessionInitialize(VOID)
     static const CHAR RendezvousLabel[] = "LiberNT KDNET v1 rendezvous";
     UCHAR Hash[KDNET_HASH_SIZE];
     CHAR Normalized[KDNET_KEY_TEXT_SIZE];
-    ULONG i, Length = 0, Value;
+    ULONG i, Length = 0;
     CHAR Character;
 
     if (KdNetOptions.Broadcast)
@@ -695,15 +696,7 @@ KdSessionInitialize(VOID)
     }
     else
     {
-        do
-        {
-            KdCryptoRandom((PUCHAR)&Value, sizeof(Value));
-        } while (Value >= 4200000000UL);
-
-        Value %= 100000000UL;
-        _snprintf(KdSessionKeyText, sizeof(KdSessionKeyText), "%04lu-%04lu", Value / 10000, Value % 10000);
-        KdSessionKeyText[sizeof(KdSessionKeyText) - 1] = ANSI_NULL;
-        KdCryptoWipe(&Value, sizeof(Value));
+        KdNetGenerateKey(KdCryptoRandom, KdSessionKeyText, sizeof(KdSessionKeyText));
     }
 
     for (i = 0; KdSessionKeyText[i]; i++)

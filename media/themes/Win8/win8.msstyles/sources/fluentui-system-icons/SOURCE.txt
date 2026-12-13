@@ -9,7 +9,12 @@ Files used:
 - assets/Subtract/SVG/ic_fluent_subtract_16_filled.svg
 - assets/Square/SVG/ic_fluent_square_16_regular.svg
 - assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg
+- assets/Arrow Right/SVG/ic_fluent_arrow_right_20_regular.svg
+- assets/Arrow Right/SVG/ic_fluent_arrow_right_24_regular.svg
+- assets/Arrow Right/SVG/ic_fluent_arrow_right_28_regular.svg
 
 The Win8 theme bitmap strips preserve these paths and apply only the theme's
 per-state colors. The minimize path is translated three pixels downward inside
 its 16-pixel caption glyph cell to match caption-button baseline placement.
+The command link glyph strips (sources/commandlink.py) rasterize the arrow
+paths unchanged at their native sizes and apply only the per-state colors.

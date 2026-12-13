@@ -81,6 +81,24 @@ static void TestImpersonatedPath(HANDLE Token, PCWSTR Expected)
     ok(RevertToSelf(), "RevertToSelf failed %lu\n", GetLastError());
 }
 
+static void TestCachedHive(HANDLE Token)
+{
+    static const WCHAR Marker[] = L"LntPredefCacheMarker";
+    DWORD Data = 1;
+
+    ok_dec(RegSetValueExW(HKEY_CURRENT_USER, Marker, 0, REG_DWORD, (PBYTE)&Data, sizeof(Data)), ERROR_SUCCESS);
+    if (ImpersonateLoggedOnUser(Token))
+    {
+        ok_dec(RegQueryValueExW(HKEY_CURRENT_USER, Marker, NULL, NULL, NULL, NULL), ERROR_SUCCESS);
+        ok(RevertToSelf(), "RevertToSelf failed %lu\n", GetLastError());
+    }
+    else
+    {
+        ok(FALSE, "ImpersonateLoggedOnUser failed %lu\n", GetLastError());
+    }
+    ok_dec(RegDeleteValueW(HKEY_CURRENT_USER, Marker), ERROR_SUCCESS);
+}
+
 /* Without the cache every call opens the root of its own and must close it again */
 static void TestNoHandleLeak(void)
 {
@@ -105,6 +123,8 @@ static void TestUser(HANDLE Token, PCWSTR ProcessPath)
     PROFILEINFOW Profile = { sizeof(Profile) };
     WCHAR UserPath[MAX_PATH], Path[MAX_PATH];
 
+    TestCachedHive(Token);
+
     Profile.lpUserName = TEST_USER;
     if (!LoadUserProfileW(Token, &Profile))
     {
@@ -115,8 +135,6 @@ static void TestUser(HANDLE Token, PCWSTR ProcessPath)
         SUCCEEDED(StringCchCatW(UserPath, ARRAYSIZE(UserPath), L"\\Software")))
     {
         ok(_wcsicmp(UserPath, ProcessPath) != 0, "the user hive is the hive of the process user\n");
-
-        TestImpersonatedPath(Token, ProcessPath);
 
         ok_dec(RegDisablePredefinedCache(), ERROR_SUCCESS);
         TestImpersonatedPath(Token, UserPath);

@@ -9,6 +9,7 @@ list(APPEND SOURCE
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
     OpenPrinter.c
+    OpenPrinter2.c
     StartDocPrinter.c
     testlist.c)
 

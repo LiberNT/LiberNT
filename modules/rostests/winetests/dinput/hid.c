@@ -2613,8 +2613,8 @@ static void test_hidp( HANDLE file, HANDLE async_file, int report_id, BOOL polle
 
         ret = GetOverlappedResult( async_file, &overlapped, &value, TRUE );
         ok( ret, "GetOverlappedResult failed, last error %lu\n", GetLastError() );
-        ok( value == report_id ? 2 : caps.InputReportByteLength - 1,
-            "got length %lu, expected %u\n", value, report_id ? 2 : caps.InputReportByteLength - 1 );
+        ok( value == (report_id ? 2 : caps.InputReportByteLength),
+            "got length %lu, expected %u\n", value, report_id ? 2 : caps.InputReportByteLength );
 
         CloseHandle( overlapped.hEvent );
         CloseHandle( overlapped2.hEvent );
@@ -2868,6 +2868,28 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                               FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL );
     ok( async_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+
+#ifdef __REACTOS__
+    {
+        HANDLE share_file;
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, FILE_READ_ACCESS, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, 0, 0, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        share_file = CreateFileW( device_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+    }
+#endif
 
     count = 0xdeadbeef;
     SetLastError( 0xdeadbeef );

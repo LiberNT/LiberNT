@@ -218,6 +218,7 @@ extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_ProcessHeap(void);
 extern void func_splitpath(void);
+extern void func_StartupHostCheck(void);
 
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
@@ -434,6 +435,7 @@ const struct test winetest_testlist[] =
     { "popen", func_popen },
     { "ProcessHeap", func_ProcessHeap },
     { "splitpath", func_splitpath },
+    { "StartupHostCheck", func_StartupHostCheck },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },
     { "_mbsset_s", func__mbsset_s },

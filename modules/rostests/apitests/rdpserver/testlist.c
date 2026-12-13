@@ -39,6 +39,7 @@ extern void func_SessionBusyYes(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
+extern void func_TransferFiles(void);
 extern void func_VideoDetect(void);
 extern void func_Zgfx(void);
 
@@ -82,6 +83,7 @@ const struct test winetest_testlist[] =
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },
+    { "TransferFiles", func_TransferFiles },
     { "VideoDetect", func_VideoDetect },
     { "Zgfx", func_Zgfx },
     { 0, 0 }

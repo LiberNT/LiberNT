@@ -60,6 +60,17 @@ IDW_WIN WAVE "rc/win.wav"
 
 /* include localised resources */
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_NEW, "play_16_regular\0",
+    IDM_MARKQ, "question_circle_16_regular\0",
+    IDM_SOUND, "speaker_2_20_regular\0",
+    IDM_CUSTOM, "settings_16_regular\0",
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_TIMES, "trophy_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

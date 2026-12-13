@@ -104,72 +104,65 @@ Cleanup:
 HANDLE WINAPI
 AddPrinterW(PWSTR pName, DWORD Level, PBYTE pPrinter)
 {
-    BOOL bReturnValue;
     DWORD dwErrorCode = ERROR_INVALID_PRINTER_NAME;
-    HANDLE hPrinter = NULL;
-    PWSTR pPrinterName = NULL;
+    HANDLE hPrinter;
     PLIST_ENTRY pEntry;
     PSPOOLSS_PRINTER_HANDLE pHandle;
     PSPOOLSS_PRINT_PROVIDER pPrintProvider;
 
-    FIXME("AddPrinterW(%S, %lu, %p)\n", pName, Level, pPrinter);
+    TRACE("AddPrinterW(%S, %lu, %p)\n", pName, Level, pPrinter);
 
-    if ( Level != 2 )
+    if (Level != 2)
     {
-        FIXME( "Unsupported level %d\n", Level );
-        SetLastError( ERROR_INVALID_LEVEL );
-        return hPrinter;
-    }
-    else
-    {
-        PPRINTER_INFO_2W pi2w = (PPRINTER_INFO_2W)pPrinter;
-        pPrinterName = pi2w->pPrinterName;
+        SetLastError(ERROR_INVALID_LEVEL);
+        return NULL;
     }
 
-    // Xp return AddPrinterExW( pName, Level, pPrinter, NULL, 0); but,,,, W7u just Forward Direct.
+    if (!pPrinter)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
 
     // Loop through all Print Providers to find one able to open this Printer.
     for (pEntry = PrintProviderList.Flink; pEntry != &PrintProviderList; pEntry = pEntry->Flink)
     {
         pPrintProvider = CONTAINING_RECORD(pEntry, SPOOLSS_PRINT_PROVIDER, Entry);
 
+        if (!pPrintProvider->PrintProvider.fpAddPrinter)
+            continue;
+
         hPrinter = pPrintProvider->PrintProvider.fpAddPrinter(pName, Level, pPrinter);
-
-        bReturnValue = GetLastError();
-
-        if ( bReturnValue == ROUTER_SUCCESS && hPrinter )
+        if (!hPrinter)
         {
-            // This Print Provider has opened this Printer.
-            // Store this information and return a handle.
-            pHandle = DllAllocSplMem(sizeof(SPOOLSS_PRINTER_HANDLE));
-            if (!pHandle)
-            {
-                dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
-                ERR("DllAllocSplMem failed!\n");
-                goto Cleanup;
-            }
-
-            pHandle->pPrintProvider = pPrintProvider;
-            pHandle->hPrinter = hPrinter;
-
-            dwErrorCode = ERROR_SUCCESS;
-            goto Cleanup;
-        }
-        else if (bReturnValue == ROUTER_STOP_ROUTING)
-        {
-            ERR("A Print Provider returned ROUTER_STOP_ROUTING for Printer \"%S\"!\n", pPrinterName);
             dwErrorCode = GetLastError();
-            goto Cleanup;
+            if (dwErrorCode == ERROR_INVALID_NAME || dwErrorCode == ERROR_NOT_SUPPORTED)
+                continue;
+
+            break;
         }
+
+        pHandle = DllAllocSplMem(sizeof(SPOOLSS_PRINTER_HANDLE));
+        if (!pHandle)
+        {
+            pPrintProvider->PrintProvider.fpClosePrinter(hPrinter);
+            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+            break;
+        }
+
+        pHandle->pPrintProvider = pPrintProvider;
+        pHandle->hPrinter = hPrinter;
+
+        SetLastError(ERROR_SUCCESS);
+        return (HANDLE)pHandle;
     }
 
-Cleanup:
     // ERROR_INVALID_NAME by the Print Provider is translated to ERROR_INVALID_PRINTER_NAME here, but not in other APIs as far as I know.
     if (dwErrorCode == ERROR_INVALID_NAME)
         dwErrorCode = ERROR_INVALID_PRINTER_NAME;
 
     SetLastError(dwErrorCode);
-    return hPrinter;
+    return NULL;
 }
 
 BOOL WINAPI

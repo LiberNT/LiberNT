@@ -13,21 +13,18 @@
 
 static RTL_CRITICAL_SECTION PolicyHandleTableLock;
 
-static
 GENERIC_MAPPING
 LsapPolicyMapping = {POLICY_READ,
                      POLICY_WRITE,
                      POLICY_EXECUTE,
                      POLICY_ALL_ACCESS};
 
-static
 GENERIC_MAPPING
 LsapAccountMapping = {ACCOUNT_READ,
                       ACCOUNT_WRITE,
                       ACCOUNT_EXECUTE,
                       ACCOUNT_ALL_ACCESS};
 
-static
 GENERIC_MAPPING
 LsapSecretMapping = {SECRET_READ,
                      SECRET_WRITE,
@@ -3103,7 +3100,8 @@ LsarAddAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              ((ulNewPrivileges > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
+                              ((ulNewRights > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0),
                               &AccountObject);
     if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
     {
@@ -3112,6 +3110,13 @@ LsarAddAccountRights(
     }
     else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
     {
+        Status = LsapValidateDbObject(PolicyHandle,
+                                      LsaDbPolicyObject,
+                                      POLICY_CREATE_ACCOUNT,
+                                      NULL);
+        if (!NT_SUCCESS(Status))
+            goto done;
+
         /* Create a new account if it does not yet exist */
         Status = LsarpCreateAccount(PolicyObject,
                                     AccountSid,
@@ -3310,7 +3315,9 @@ LsarRemoveAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              AllRights ? DELETE :
+                              (((PrivilegesToRemove > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
+                               ((RightsToRemove > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0)),
                               &AccountObject);
     if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
     {

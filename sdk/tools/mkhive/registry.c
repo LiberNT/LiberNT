@@ -786,7 +786,7 @@ RegDeleteValueW(
     PMEMKEY Key = HKEY_TO_MEMKEY(hKey); // ParentKey
     PHHIVE Hive = &Key->RegistryHive->Hive;
     PCM_KEY_NODE KeyNode; // ParentNode
-    PCM_KEY_VALUE ValueCell;
+    PCM_KEY_VALUE ValueCell = NULL;
     HCELL_INDEX CellIndex;
     ULONG ChildIndex;
     UNICODE_STRING ValueNameString;

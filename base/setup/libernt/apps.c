@@ -76,10 +76,80 @@ IsOobeAppPresent(
     _In_ HINF hInf,
     _In_ PCWSTR Section)
 {
+    static const DWORD Views[] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
+    WCHAR Runtime[16];
     WCHAR Path[MAX_PATH];
+    WCHAR Value[64];
+    INFCONTEXT Context;
+    DWORD Index, Installed, Size, Type;
+    HKEY Key;
+    LSTATUS Status;
 
-    return GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
-           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    if (GetInfString(hInf, Section, L"DetectVCRuntime", Runtime, ARRAYSIZE(Runtime)))
+    {
+        if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path),
+                                   L"SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\%s", Runtime)))
+        {
+            DPRINT1("Invalid VC runtime detector in %S\n", Section);
+            return FALSE;
+        }
+        for (Index = 0; Index < ARRAYSIZE(Views); ++Index)
+        {
+            Status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0,
+                                   KEY_QUERY_VALUE | Views[Index], &Key);
+            if (Status == ERROR_SUCCESS)
+            {
+                Size = sizeof(Installed);
+                Status = RegQueryValueExW(Key, L"Installed", NULL, &Type, (PBYTE)&Installed, &Size);
+                RegCloseKey(Key);
+                if (Status == ERROR_SUCCESS)
+                {
+                    if (Type != REG_DWORD || Size != sizeof(Installed))
+                        DPRINT1("Invalid VC runtime Installed value in %S\n", Path);
+                    else if (Installed == 1)
+                        return TRUE;
+                }
+            }
+            if (Status != ERROR_SUCCESS && Status != ERROR_FILE_NOT_FOUND && Status != ERROR_PATH_NOT_FOUND)
+            {
+                DPRINT1("Cannot query VC runtime %S in view 0x%lx: %ld\n", Runtime, Views[Index], Status);
+            }
+        }
+        return FALSE;
+    }
+
+    if (GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
+        GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+    {
+        return TRUE;
+    }
+
+    if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
+        !SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) ||
+        !SetupGetStringFieldW(&Context, 2, Value, ARRAYSIZE(Value), NULL))
+    {
+        return FALSE;
+    }
+
+    Size = sizeof(Installed);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+                     NULL, &Installed, &Size) == ERROR_SUCCESS && Installed)
+    {
+        return TRUE;
+    }
+    Size = sizeof(Installed);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6432KEY,
+                        NULL, &Installed, &Size) == ERROR_SUCCESS && Installed;
+}
+
+static BOOL
+IsOobeAppPreselected(
+    _In_ HINF hInf,
+    _In_ PCWSTR Section)
+{
+    WCHAR Value[8];
+
+    return !GetInfString(hInf, Section, L"Preselected", Value, ARRAYSIZE(Value)) || _wcsicmp(Value, L"no") != 0;
 }
 
 ULONG
@@ -140,6 +210,8 @@ LoadOobeApps(
                 continue;
             }
             GetInfString(hInf, AppSection, L"Arguments", App->Arguments, ARRAYSIZE(App->Arguments));
+            GetInfString(hInf, AppSection, L"Extract", App->Extract, ARRAYSIZE(App->Extract));
+            GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
             if (GetInfString(hInf, AppSection, L"Space", Space, ARRAYSIZE(Space)))
@@ -169,7 +241,13 @@ LoadOobeApps(
             }
 
             App->Msi = (_wcsicmp(Type, L"msi") == 0);
-            App->Selected = !App->Present;
+            if ((App->Extract[0] != UNICODE_NULL) != (App->Package[0] != UNICODE_NULL) ||
+                (App->Extract[0] && !App->Msi))
+            {
+                DPRINT1("Component %S does not name the MSI its package carries\n", AppSection);
+                continue;
+            }
+            App->Selected = !App->Present && IsOobeAppPreselected(hInf, AppSection);
             App->Result = ERROR_SUCCESS;
             Count++;
         } while (SetupFindNextLine(&Context, &Context));
@@ -519,7 +597,10 @@ DownloadFile(
 
         hr = IBackgroundCopyJob_GetState(Job, &State);
         if (FAILED(hr))
+        {
+            hrJob = hr;
             break;
+        }
 
         if (SUCCEEDED(IBackgroundCopyJob_GetProgress(Job, &JobProgress)))
         {
@@ -692,23 +773,16 @@ IsInstallSuccess(
 }
 
 static DWORD
-RunPackage(
-    _In_ POOBE_APP App,
-    _In_ PCWSTR Path)
+RunProcess(
+    _In_ PCWSTR Path,
+    _In_ PCWSTR Arguments)
 {
     STARTUPINFOW StartupInfo;
     PROCESS_INFORMATION ProcessInfo;
-    WCHAR CommandLine[MAX_PATH + 300];
+    WCHAR CommandLine[MAX_PATH * 2 + 300];
     DWORD ExitCode;
 
-    if (App->Msi)
-    {
-        MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-        return MsiInstallProductW(Path, App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
-                                                     : L"REBOOT=ReallySuppress");
-    }
-
-    if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" %s", Path, App->Arguments)))
+    if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" %s", Path, Arguments)))
         return ERROR_BUFFER_OVERFLOW;
 
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
@@ -724,6 +798,46 @@ RunPackage(
     return ExitCode;
 }
 
+static DWORD
+InstallMsi(
+    _In_ POOBE_APP App,
+    _In_ PCWSTR Path)
+{
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    return MsiInstallProductW(Path, App->Present ? L"REBOOT=ReallySuppress REINSTALL=ALL REINSTALLMODE=amus"
+                                                 : L"REBOOT=ReallySuppress");
+}
+
+/* A package with an Extract switch is an executable that carries the MSI to install. */
+static DWORD
+RunPackage(
+    _In_ POOBE_APP App,
+    _In_ PCWSTR Path)
+{
+    WCHAR Arguments[MAX_PATH + 80];
+    WCHAR Folder[MAX_PATH];
+    WCHAR Package[MAX_PATH];
+    DWORD Error;
+
+    if (!App->Extract[0])
+        return App->Msi ? InstallMsi(App, Path) : RunProcess(Path, App->Arguments);
+
+    if (FAILED(StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s.d", Path)) ||
+        FAILED(StringCchPrintfW(Package, ARRAYSIZE(Package), L"%s\\%s", Folder, App->Package)) ||
+        FAILED(StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"%s\"%s\"", App->Extract, Folder)))
+    {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    PkgqCacheDiscardFolder(Folder);
+    Error = RunProcess(Path, Arguments);
+    if (Error == ERROR_SUCCESS)
+        Error = InstallMsi(App, Package);
+    else
+        DPRINT1("Component %S could not be extracted: %lu\n", App->Name, Error);
+    PkgqCacheDiscardFolder(Folder);
+    return Error;
+}
+
 VOID
 OobeResultText(
     _In_ DWORD Result,
@@ -736,6 +850,8 @@ OobeResultText(
 
     if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
                         NULL, Result, 0, Message, (DWORD)cchMessage, NULL) &&
+        !FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+                        GetModuleHandleW(L"ntdll.dll"), Result, 0, Message, (DWORD)cchMessage, NULL) &&
         !LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Message, (INT)cchMessage))
         Message[0] = UNICODE_NULL;
     Length = wcslen(Message);
@@ -837,7 +953,8 @@ InstallDownloadedOobeApp(
     {
         WCHAR Message[256], Code[16];
         OobeResultText(App->Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
-        DPRINT1("Component %S was not installed: %S (%S)\n", App->Name, Message, Code);
+        DPRINT1("Component %S was not installed: %S (%S); installer retained at %S\n",
+                App->Name, Message, Code, Path);
     }
     return App->Result;
 }

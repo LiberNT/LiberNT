@@ -953,7 +953,7 @@ IntDefWindowProc(
          {
             if (!pti->pDeskInfo)
                break;
-            Action = pti->pDeskInfo->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+            Action = pti->pDeskInfo->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
             Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
             wParam = MAKEWPARAM(Action, Flags);
          }

@@ -8,6 +8,43 @@
 
 #define REACTOS_RT_NOTIFICATION_COUNT 2
 
+static inline DWORD reactos_wavert_wait_for_render_data(
+    CRITICAL_SECTION *lock, HANDLE stop_event, HANDLE producer_event,
+    HANDLE completion_event, const UINT32 *queued_frames,
+    UINT32 period_frames, DWORD timeout_ms, UINT64 (*clock_100ns)(void))
+{
+    HANDLE handles[2] = {stop_event, producer_event};
+    BOOL notify = TRUE;
+    UINT64 started = clock_100ns();
+
+    for (;;)
+    {
+        BOOL ready = *queued_frames >= period_frames;
+        DWORD wait = WAIT_OBJECT_0 + 1, error = 0;
+        UINT64 elapsed;
+
+        if (!ready && !ResetEvent(producer_event))
+            return WAIT_FAILED;
+        LeaveCriticalSection(lock);
+        if (notify && completion_event)
+            SetEvent(completion_event);
+        notify = FALSE;
+        if (!ready)
+        {
+            elapsed = (clock_100ns() - started) / 10000;
+            wait = elapsed >= timeout_ms ? WAIT_TIMEOUT :
+                WaitForMultipleObjects(2, handles, FALSE, timeout_ms - (DWORD)elapsed);
+        }
+        if (wait == WAIT_FAILED)
+            error = GetLastError();
+        EnterCriticalSection(lock);
+        if (wait == WAIT_FAILED)
+            SetLastError(error);
+        if (wait != WAIT_OBJECT_0 + 1 || *queued_frames >= period_frames)
+            return wait;
+    }
+}
+
 struct reactos_wavert_position
 {
     UINT32 playing;

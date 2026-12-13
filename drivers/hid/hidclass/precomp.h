@@ -138,6 +138,14 @@ typedef struct
 
     BOOLEAN Removed;
 
+    /* file opens of the collection, under the FDO ReadLock */
+    ULONG OpenCount;
+    ULONG ReaderCount;
+    ULONG WriterCount;
+    ULONG DenyReadCount;
+    ULONG DenyWriteCount;
+    ULONG ExclusiveCount;
+
 } HIDCLASS_PDO_DEVICE_EXTENSION, *PHIDCLASS_PDO_DEVICE_EXTENSION;
 
 #define HIDCLASS_WAKE_IDLE       0
@@ -184,6 +192,10 @@ typedef struct __HIDCLASS_FILEOP_CONTEXT__
     // stop in progress indicator
     //
     BOOLEAN StopInProgress;
+
+    BOOLEAN ReadAccess;
+    BOOLEAN WriteAccess;
+    USHORT ShareAccess;
 
 } HIDCLASS_FILEOP_CONTEXT, *PHIDCLASS_FILEOP_CONTEXT;
 

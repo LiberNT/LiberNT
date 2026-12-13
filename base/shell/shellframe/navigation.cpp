@@ -75,11 +75,11 @@ NavigationButtons::Create(HWND parent, const Theme &theme, UINT backId, UINT for
     SendMessageW(m_hwnd, TB_SETBUTTONSIZE, 0, MAKELPARAM(m_Button, m_Button));
     buttons[0].iBitmap = 0;
     buttons[0].idCommand = backId;
-    buttons[0].fsStyle = BTNS_BUTTON;
+    buttons[0].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE;
     buttons[0].iString = (INT_PTR)backTip;
     buttons[1].iBitmap = 1;
     buttons[1].idCommand = forwardId;
-    buttons[1].fsStyle = BTNS_BUTTON;
+    buttons[1].fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE;
     buttons[1].iString = (INT_PTR)forwardTip;
     SendMessageW(m_hwnd, TB_ADDBUTTONSW, 2, (LPARAM)buttons);
     SendMessageW(m_hwnd, TB_SETBUTTONSIZE, 0, MAKELPARAM(m_Button, m_Button));

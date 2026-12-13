@@ -57,10 +57,13 @@ list(APPEND SOURCE
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
+    ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
+    ConsoleServerProtocol.c
     ConsoleDbcsCells.c
+    ConsoleEchoAfterOutput.c
     ConsoleEchoWide.c
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
@@ -71,6 +74,8 @@ list(APPEND SOURCE
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    OplockFilter.c
+    OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -156,6 +161,7 @@ list(APPEND SOURCE
     KnownDlls.c
     LCMapString.c
     LoadLibraryAlteredSearchPath.c
+    LoadLibraryEmptyName.c
     LoadLibraryExW.c
     LockFileClose.c
     LockFileEx.c
@@ -206,6 +212,7 @@ list(APPEND SOURCE
     ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleDuplexPipe.c
     PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c

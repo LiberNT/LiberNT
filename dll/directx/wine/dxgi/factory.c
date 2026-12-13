@@ -364,26 +364,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFactory *iface,
         HMODULE swrast, IDXGIAdapter **adapter)
 {
-    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
-    struct dxgi_adapter *adapter_object;
-    HRESULT hr;
+    FIXME("iface %p, swrast %p, adapter %p stub!\n", iface, swrast, adapter);
 
-    TRACE("iface %p, swrast %p, adapter %p.\n", iface, swrast, adapter);
-
-    if (!adapter)
-        return DXGI_ERROR_INVALID_CALL;
-    *adapter = NULL;
-    if (!swrast)
-        return E_INVALIDARG;
-
-    if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
-        return hr;
-
-#ifdef __REACTOS__
-    adapter_object->software_module = swrast;
-#endif
-    *adapter = (IDXGIAdapter *)&adapter_object->IWineDXGIAdapter_iface;
-    return S_OK;
+    return E_NOTIMPL;
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
@@ -1155,20 +1138,6 @@ BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
     adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
     IWineDXGIAdapter_Release(wine_adapter);
     return adapter->factory && adapter->factory->null_driver;
-}
-
-HMODULE WINAPI RosDxgiGetSoftwareModule(IDXGIAdapter *iface)
-{
-    IWineDXGIAdapter *wine_adapter;
-    struct dxgi_adapter *adapter;
-
-    if (!iface)
-        return NULL;
-    if (FAILED(IDXGIAdapter_QueryInterface(iface, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
-        return NULL;
-    adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
-    IWineDXGIAdapter_Release(wine_adapter);
-    return adapter->software_module;
 }
 #endif
 

@@ -97,10 +97,19 @@ WINAPI
 GdiProcessSetup(VOID);
 
 static BOOLEAN
+IsUnderDirectory(_In_ PCWSTR Image, _In_ PCWSTR Directory, _In_ UINT Length)
+{
+    return Length != 0 &&
+           _wcsnicmp(Image, Directory, Length) == 0 &&
+           Image[Length] == L'\\';
+}
+
+static BOOLEAN
 IsOutsideSystemDirectory(VOID)
 {
-    WCHAR Root[MAX_PATH + 1], Image[MAX_PATH];
+    WCHAR Root[MAX_PATH + 1], Directory[MAX_PATH], Image[MAX_PATH];
     DWORD Size = ARRAYSIZE(Image);
+    PCWSTR Relative;
     UINT Length;
 
     Length = GetSystemWindowsDirectoryW(Root, MAX_PATH);
@@ -114,7 +123,20 @@ IsOutsideSystemDirectory(VOID)
     if (!QueryFullProcessImageNameW(GetCurrentProcess(), 0, Image, &Size) &&
         GetModuleFileNameW(NULL, Image, ARRAYSIZE(Image)) == 0)
         return FALSE;
-    return _wcsnicmp(Image, Root, Length) != 0;
+    if (_wcsnicmp(Image, Root, Length) != 0)
+        return TRUE;
+
+    Relative = Image + Length;
+    if (!wcschr(Relative, L'\\'))
+        return FALSE;
+
+    Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+    if (Length < ARRAYSIZE(Directory) && IsUnderDirectory(Image, Directory, Length))
+        return FALSE;
+    Length = GetSystemWow64DirectoryW(Directory, ARRAYSIZE(Directory));
+    if (Length < ARRAYSIZE(Directory) && IsUnderDirectory(Image, Directory, Length))
+        return FALSE;
+    return _wcsnicmp(Relative, L"ImmersiveControlPanel\\", ARRAYSIZE(L"ImmersiveControlPanel\\") - 1) != 0;
 }
 
 BOOL

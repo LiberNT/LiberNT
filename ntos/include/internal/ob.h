@@ -243,6 +243,19 @@ ObSetDirectoryDeviceMap(
     _Out_ PDEVICE_MAP * DeviceMap,
     _In_ HANDLE DirectoryHandle);
 
+NTSTATUS
+NTAPI
+ObpCreateLogonDeviceMap(
+    _In_ PLUID LogonId,
+    _In_ PSID User,
+    _In_ PSID Group,
+    _Outptr_ PDEVICE_MAP *DeviceMap);
+
+VOID
+NTAPI
+ObpCleanupLogonDeviceMap(
+    _In_ PDEVICE_MAP DeviceMap);
+
 VOID
 FASTCALL
 ObfDereferenceDeviceMap(

@@ -66,7 +66,8 @@ InstallDevicesFromBatchPipe(
 
 static BOOL
 IsSelectedDriverBetter(
-    IN PDEVINSTDATA DevInstData);
+    IN PDEVINSTDATA DevInstData,
+    IN BOOL AcceptEqual);
 
 static BOOL
 InstallNeedsReboot(
@@ -359,7 +360,7 @@ UpdateDriverForPlugAndPlayDevicesW(
             continue;
         }
 
-        if (!(InstallFlags & INSTALLFLAG_FORCE) && !IsSelectedDriverBetter(&DevInstData))
+        if (!(InstallFlags & INSTALLFLAG_FORCE) && !IsSelectedDriverBetter(&DevInstData, TRUE))
         {
             FoundCurrentDriver = TRUE;
             continue;
@@ -545,7 +546,8 @@ GetInstalledFeatureScore(
 
 static BOOL
 IsSelectedDriverBetter(
-    IN PDEVINSTDATA DevInstData)
+    IN PDEVINSTDATA DevInstData,
+    IN BOOL AcceptEqual)
 {
     SP_DRVINSTALL_PARAMS DriverParams;
     WCHAR MatchingId[MAX_DEVICE_ID_LEN + 1];
@@ -622,8 +624,10 @@ IsSelectedDriverBetter(
         Compare = CompareFileTime(&DevInstData->drvInfoData.DriverDate, &InstalledDate);
         if (Compare != 0)
             Better = Compare > 0;
-        else
+        else if (DevInstData->drvInfoData.DriverVersion != InstalledVersion.QuadPart)
             Better = DevInstData->drvInfoData.DriverVersion > InstalledVersion.QuadPart;
+        else
+            Better = AcceptEqual;
     }
 
 cleanup:
@@ -865,7 +869,7 @@ DiInstallDriverW(
         if (!SearchDriver(&DevInstData, NULL, FullInfPath))
             continue;
 
-        if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData))
+        if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData, FALSE))
             continue;
 
         if (!InstallCurrentDriver(&DevInstData))

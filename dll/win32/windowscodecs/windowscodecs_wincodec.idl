@@ -224,6 +224,20 @@ coclass WICJpegLuminanceMetadataReader { interface IWICMetadataReader; }
 ]
 coclass WICJpegChrominanceMetadataReader { interface IWICMetadataReader; }
 
+[
+    helpstring("WIC JPEG Luminance Metadata Writer"),
+    threading(both),
+    uuid(1d583abc-8a0e-4657-9982-a380ca58fb4b)
+]
+coclass WICJpegLuminanceMetadataWriter { interface IWICMetadataWriter; }
+
+[
+    helpstring("WIC JPEG Chrominance Metadata Writer"),
+    threading(both),
+    uuid(3ff566f0-6e6b-49d4-96e6-b78886692c62)
+]
+coclass WICJpegChrominanceMetadataWriter { interface IWICMetadataWriter; }
+
 #endif
 [
     helpstring("WIC Png cHRM Metadata Reader"),

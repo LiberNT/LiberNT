@@ -2756,12 +2756,13 @@ struct wined3d_ffp_vs_settings
     DWORD ortho_fog       : 1;
 #ifdef __REACTOS__
     DWORD pixel_fog       : 1;
+    DWORD vertex_fog      : 2; /* enum wined3d_ffp_ps_fog_mode */
 #endif
     DWORD flatshading     : 1;
     DWORD specular_enable : 1;
     DWORD diffuse         : 1;
 #ifdef __REACTOS__
-    DWORD padding         : 15;
+    DWORD padding         : 13;
 #else
     DWORD padding         : 16;
 #endif
@@ -4376,6 +4377,7 @@ struct wined3d_shader
     void *byte_code;
     unsigned int byte_code_size;
     bool load_local_constsF;
+    bool swvp_only;
     bool is_ffp_vs;
     bool is_ffp_ps;
     enum vkd3d_shader_source_type source_type;
