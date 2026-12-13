@@ -6456,6 +6456,8 @@ IntCompositionRestoreDC(_Inout_ PDC pdc)
  */
 /* PrintWindow without composition gives the printed top-level window a backing for the length of the call */
 static PWND g_PrintRedirectWnd = NULL;
+/* The window paints in here when its own backing holds a picture from UpdateLayeredWindow */
+static WND_REDIRECT g_PrintRedirect;
 
 BOOL
 IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
@@ -6465,9 +6467,25 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Wnd != NULL);
 
-    if (gbCompositionEnabled || g_PrintRedirectWnd != NULL)
+    if (g_PrintRedirectWnd != NULL)
         return FALSE;
     if (Wnd == co_GetDesktopWindow(Wnd) || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
+        return FALSE;
+
+    ASSERT(g_PrintRedirect.psurf == NULL);
+    if (IntIsUpdateLayeredWindow(Wnd))
+    {
+        if (IntCompositionEnsureSurface(Wnd, &g_PrintRedirect) == NULL)
+        {
+            IntCompositionFreeSurface(&g_PrintRedirect, FALSE);
+            RtlZeroMemory(&g_PrintRedirect, sizeof(g_PrintRedirect));
+            return FALSE;
+        }
+        g_PrintRedirectWnd = Wnd;
+        DceResetActiveDCEs(Wnd);
+        return TRUE;
+    }
+    if (gbCompositionEnabled)
         return FALSE;
 
     e = IntCompositionFind(Wnd);
@@ -6501,6 +6519,16 @@ IntCompositionEndPrintRedirect(_In_ PWND Wnd)
     ASSERT(g_PrintRedirectWnd == Wnd);
 
     g_PrintRedirectWnd = NULL;
+
+    if (g_PrintRedirect.psurf != NULL)
+    {
+        if (!gbCompositionEnabled)
+            DceUnredirectAllDCs();
+        DceResetActiveDCEs(Wnd);
+        IntCompositionFreeSurface(&g_PrintRedirect, FALSE);
+        RtlZeroMemory(&g_PrintRedirect, sizeof(g_PrintRedirect));
+        return;
+    }
 
     /* Composition switched on during the paint keeps the backing as its own */
     if (gbCompositionEnabled)
@@ -6538,17 +6566,25 @@ VOID
 IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _In_opt_ HRGN hrgnClip, _In_ BOOL Revalidate)
 {
     PWND ancestor = NULL;
-    REDIRECT_ENTRY *e = NULL;
+    REDIRECT_ENTRY *e;
+    PWND_REDIRECT Redirect = NULL;
     PDC pdc;
     RECTL rcOwn, rcSurf;
     POINTL Origin, AncestorOrigin;
     PREGION prgn;
-    BOOL bRedirect = FALSE;
+    BOOL bPrint;
     BOOL Virtual;
     BOOL Foreign;
 
-    if (Wnd != NULL &&
-        (gbCompositionEnabled || (g_PrintRedirectWnd != NULL && IntCompositionTopLevel(Wnd) == g_PrintRedirectWnd)))
+    /* UpdateLayeredWindow draws its picture outside the backing that PrintWindow reads */
+    bPrint = Wnd != NULL && g_PrintRedirectWnd != NULL && IntCompositionTopLevel(Wnd) == g_PrintRedirectWnd &&
+             (g_PrintRedirect.psurf == NULL || g_UpdateLayeredDrawWnd != g_PrintRedirectWnd);
+    if (bPrint && g_PrintRedirect.psurf != NULL)
+    {
+        ancestor = g_PrintRedirectWnd;
+        Redirect = &g_PrintRedirect;
+    }
+    else if (Wnd != NULL && (gbCompositionEnabled || bPrint))
     {
         ancestor = IntCompositionTopLevel(Wnd);
         if (ancestor != NULL)
@@ -6577,7 +6613,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
                     }
                 }
             }
-            bRedirect = (e != NULL && e->Redirect.psurf != NULL);
+            if (e != NULL && e->Redirect.psurf != NULL)
+                Redirect = &e->Redirect;
         }
     }
 
@@ -6585,7 +6622,7 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     if (pdc == NULL)
         return;
 
-    if (!bRedirect)
+    if (Redirect == NULL)
     {
         /* A reused DC that was previously redirected (recycled cache entry,
          * or composition disabled meanwhile): restore the primary so the
@@ -6616,7 +6653,7 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     /* Public DC queries still use screen coordinates, including when a
      * move leaves the origin within the backing surface unchanged. */
     pdc->erclWindow = rcOwn;
-    Virtual = e->Redirect.Virtual;
+    Virtual = Redirect->Virtual;
     AncestorOrigin.x = ancestor->rcWindow.left;
     AncestorOrigin.y = ancestor->rcWindow.top;
     Origin.x = rcOwn.left;
@@ -6635,7 +6672,7 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
      * per-GetDC cost on paint-heavy trees. Skip it. */
     if (!Revalidate &&
         (pdc->fs & DC_REDIRECTION) &&
-        pdc->dclevel.pSurface == e->Redirect.psurf &&
+        pdc->dclevel.pSurface == Redirect->psurf &&
         pdc->ptlDCOrig.x == Origin.x &&
         pdc->ptlDCOrig.y == Origin.y)
     {
@@ -6678,7 +6715,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         prgn = IntSysCreateRectpRgn(0, 0, 0, 0);
     if (prgn == NULL)
         return;
-    if ((ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor)) || IntLayeredHidesChildDrawing(Wnd))
+    if ((Redirect != &g_PrintRedirect && ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor)) ||
+        IntLayeredHidesChildDrawing(Wnd))
         REGION_SetRectRgn(prgn, 0, 0, 0, 0);
     if (Virtual)
     {
@@ -6694,8 +6732,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     REGION_bOffsetRgn(prgn, -AncestorOrigin.x, -AncestorOrigin.y);
     rcSurf.left = 0;
     rcSurf.top = 0;
-    rcSurf.right = e->Redirect.cx;
-    rcSurf.bottom = e->Redirect.cy;
+    rcSurf.right = Redirect->cx;
+    rcSurf.bottom = Redirect->cy;
     {
         PREGION prgnBounds = IntSysCreateRectpRgnIndirect(&rcSurf);
         if (prgnBounds != NULL)
@@ -6754,11 +6792,11 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     }
 
     /* Publish surface, origin and visibility atomically under the DC lock. */
-    DC_vSelectSurface(pdc, e->Redirect.psurf);
+    DC_vSelectSurface(pdc, Redirect->psurf);
     pdc->ptlDCOrig = Origin;
     DC_vSetBrushOrigin(pdc, pdc->dclevel.ptlBrushOrigin.x, pdc->dclevel.ptlBrushOrigin.y);
-    pdc->dclevel.sizl.cx = e->Redirect.cx;
-    pdc->dclevel.sizl.cy = e->Redirect.cy;
+    pdc->dclevel.sizl.cx = Redirect->cx;
+    pdc->dclevel.sizl.cy = Redirect->cy;
     pdc->fs |= DC_REDIRECTION | DC_DIRTY_RAO;
     REGION_bCopy(pdc->prgnVis, prgn);
     REGION_bOffsetRgn(pdc->prgnVis, -pdc->ptlDCOrig.x, -pdc->ptlDCOrig.y);

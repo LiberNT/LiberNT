@@ -144,7 +144,8 @@ TestUpdateLayered(LPCWSTR ClassName)
             ok(Pixel == GetSysColor(COLOR_WINDOW), "The screen shows pixel 0x%06lx beside the layered window\n", Pixel);
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow of the layered window failed: %lu\n", Error);
-            ok(Pixel == RGB(0, 200, 0), "The layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Pixel == FillColor, "The layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "PrintWindow of the layered window sent %ld WM_PAINT\n", Paints);
 
             hdcWindow = GetDC(hWnd);
             hBrush = CreateSolidBrush(RGB(0, 0, 200));
@@ -153,17 +154,22 @@ TestUpdateLayered(LPCWSTR ClassName)
             ReleaseDC(hWnd, hdcWindow);
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow after drawing failed: %lu\n", Error);
-            ok(Pixel == RGB(0, 200, 0), "Drawing on the layered window changed its pixel to 0x%06lx\n", Pixel);
+            ok(Pixel == FillColor, "Drawing on the layered window changed its pixel to 0x%06lx\n", Pixel);
+            ok(Paints == 1, "After drawing on the layered window, PrintWindow sent %ld WM_PAINT\n", Paints);
 
             InvalidateRect(hBeneath, NULL, FALSE);
             ok(BeginPaint(hBeneath, &ps) != NULL, "BeginPaint failed: %lu\n", GetLastError());
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow during a paint beneath failed: %lu\n", Error);
-            ok(Pixel == RGB(0, 200, 0), "During a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Pixel == FillColor, "During a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "During a paint beneath, PrintWindow sent %ld WM_PAINT\n", Paints);
             EndPaint(hBeneath, &ps);
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow after a paint beneath failed: %lu\n", Error);
-            ok(Pixel == RGB(0, 200, 0), "After a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Pixel == FillColor, "After a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "After a paint beneath, PrintWindow sent %ld WM_PAINT\n", Paints);
+            Pixel = ScreenPixel(200, 200);
+            ok(Pixel == RGB(0, 200, 0), "After PrintWindow, the screen shows pixel 0x%06lx\n", Pixel);
         }
         SelectObject(hdcMem, hOld);
     }
