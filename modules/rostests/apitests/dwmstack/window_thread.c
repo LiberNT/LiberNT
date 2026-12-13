@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Checks that no window of the compositor waits for its drawing thread
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include <apitest.h>
