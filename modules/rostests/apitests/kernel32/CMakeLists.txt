@@ -57,6 +57,7 @@ list(APPEND SOURCE
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
+    ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c

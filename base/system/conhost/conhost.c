@@ -4698,6 +4698,87 @@ static void teardown( struct console *console )
         teardown_window( console );
 }
 
+#ifdef __REACTOS__
+struct server_message
+{
+    LUID      identifier;
+    ULONG_PTR process;
+    ULONG_PTR object;
+    ULONG     function;
+    ULONG     input_size;
+    ULONG     output_size;
+    ULONG     reserved;
+};
+
+struct server_reply
+{
+    LUID            identifier;
+    IO_STATUS_BLOCK io;
+    void           *data;
+    ULONG           size;
+    ULONG           offset;
+};
+
+#define IOCTL_CONDRV_READ_IO      CTL_CODE(FILE_DEVICE_CONSOLE, 1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+#define IOCTL_CONDRV_COMPLETE_IO  CTL_CODE(FILE_DEVICE_CONSOLE, 2, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define SERVER_FUNCTION_CONNECT   1
+
+static NTSTATUS server_ioctl( struct console *console, HANDLE event, ULONG code, void *in, ULONG in_size,
+                              void *out, ULONG out_size )
+{
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( console->server, event, NULL, NULL, &io, code, in, in_size, out, out_size );
+    if (status != STATUS_PENDING) return status;
+    NtWaitForSingleObject( event, FALSE, NULL );
+    return io.Status;
+}
+
+static void refuse_connection( struct console *console, DWORD error )
+{
+    struct server_message message;
+    struct server_reply reply = {{ 0 }};
+    NTSTATUS status;
+    HANDLE event;
+
+    if (!(event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
+    status = server_ioctl( console, event, IOCTL_CONDRV_READ_IO, NULL, 0, &message, sizeof(message) );
+    if (!status && message.function == SERVER_FUNCTION_CONNECT)
+    {
+        reply.identifier = message.identifier;
+        reply.io.Status = HRESULT_FROM_WIN32( error );
+        status = server_ioctl( console, event, IOCTL_CONDRV_COMPLETE_IO, &reply, sizeof(reply), NULL, 0 );
+    }
+    if (status) ERR( "failed: %#lx\n", status );
+    CloseHandle( event );
+}
+
+/* user32 does not load on a desktop that cannot be opened, the default desktop lets it tell why */
+static DWORD load_user32(void)
+{
+    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
+    DWORD error;
+    HWINSTA station;
+    WCHAR *name, *desktop;
+
+    if (LoadLibraryW( L"user32.dll" )) return ERROR_SUCCESS;
+    error = GetLastError();
+    if (!params->Desktop.Length || !(name = calloc( 1, params->Desktop.Length + sizeof(WCHAR) ))) return error;
+    memcpy( name, params->Desktop.Buffer, params->Desktop.Length );
+    RtlInitUnicodeString( &params->Desktop, NULL );
+
+    if ((desktop = wcschr( name, '\\' ))) *desktop++ = 0;
+    if (LoadLibraryW( L"user32.dll" ) &&
+        ((desktop && (!(station = OpenWindowStationW( name, FALSE, MAXIMUM_ALLOWED )) ||
+                      !SetProcessWindowStation( station ))) ||
+         !OpenDesktopW( desktop ? desktop : name, 0, FALSE, MAXIMUM_ALLOWED )))
+        error = GetLastError();
+    free( name );
+    return error;
+}
+#endif
+
 int __cdecl wmain(int argc, WCHAR *argv[])
 {
     int headless = 0, i, width = 0, height = 0, ret;
@@ -4795,6 +4876,15 @@ int __cdecl wmain(int argc, WCHAR *argv[])
     else
     {
         STARTUPINFOW si;
+#ifdef __REACTOS__
+        DWORD error;
+
+        if ((error = load_user32()))
+        {
+            refuse_connection( &console, error );
+            return 1;
+        }
+#endif
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
 #ifdef __REACTOS__
