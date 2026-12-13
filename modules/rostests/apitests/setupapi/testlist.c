@@ -37,6 +37,7 @@ extern void func_InterruptAffinityPolicy(void);
 extern void func_SetupDiGetActualModelsSection(void);
 extern void func_InvalidDeviceInfoSet(void);
 extern void func_LegacyDeviceParent(void);
+extern void func_NestedNeedsSection(void);
 extern void func_NetInterfaceNames(void);
 extern void func_NewDeviceInstall(void);
 extern void func_ParentIdPrefix(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "SetupDiGetActualModelsSection", func_SetupDiGetActualModelsSection },
     { "InvalidDeviceInfoSet", func_InvalidDeviceInfoSet },
     { "LegacyDeviceParent", func_LegacyDeviceParent },
+    { "NestedNeedsSection", func_NestedNeedsSection },
     { "NetInterfaceNames", func_NetInterfaceNames },
     { "NewDeviceInstall", func_NewDeviceInstall },
     { "ParentIdPrefix", func_ParentIdPrefix },

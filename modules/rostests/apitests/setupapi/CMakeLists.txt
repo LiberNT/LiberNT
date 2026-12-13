@@ -37,6 +37,7 @@ list(APPEND SOURCE
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c
+    NestedNeedsSection.c
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
