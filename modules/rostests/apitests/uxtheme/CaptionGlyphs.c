@@ -608,6 +608,7 @@ static void TestCaptionButtons(void)
     BOOL NoTransition = TRUE;
     HRESULT Hr;
     HWND Wnd;
+    MSG Msg;
     UINT Dpi;
 
     if (!pSetThreadDpiAwarenessContext || !pGetDpiForSystem)
@@ -637,7 +638,9 @@ static void TestCaptionButtons(void)
     ShowWindow(Wnd, SW_SHOWNORMAL);
     SetForegroundWindow(Wnd);
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
-    Pump(800);
+    UpdateWindow(Wnd);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
     Hr = DwmFlush();
     ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
