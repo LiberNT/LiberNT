@@ -938,6 +938,7 @@ ClassArmWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {
 	POWER_STATE PowerState;
+	IO_STATUS_BLOCK IoStatus;
 
 	if (!DeviceExtension->WakeAllowed ||
 		InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_ARMED, CLASS_WAKE_IDLE) != CLASS_WAKE_IDLE)
@@ -946,12 +947,17 @@ ClassArmWaitWake(
 	}
 
 	PowerState.SystemState = DeviceExtension->SystemWake;
-	PoRequestPowerIrp(DeviceExtension->Pdo,
-					  IRP_MN_WAIT_WAKE,
-					  PowerState,
-					  ClassWaitWakeComplete,
-					  DeviceExtension,
-					  &DeviceExtension->WakeIrp);
+	IoStatus.Information = 0;
+	IoStatus.Status = PoRequestPowerIrp(DeviceExtension->Pdo,
+										IRP_MN_WAIT_WAKE,
+										PowerState,
+										ClassWaitWakeComplete,
+										DeviceExtension,
+										&DeviceExtension->WakeIrp);
+
+	/* Nobody else calls it for a request that was not sent */
+	if (!NT_SUCCESS(IoStatus.Status))
+		ClassWaitWakeComplete(DeviceExtension->Pdo, IRP_MN_WAIT_WAKE, PowerState, DeviceExtension, &IoStatus);
 }
 
 static VOID NTAPI
