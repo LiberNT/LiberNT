@@ -41,7 +41,7 @@ InstallSubdevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PWCHAR Name, REFGUID Por
 	DBGPRINT(("InstallSubdevice()"));
 
 	NTSTATUS	ntStatus;
-	PPORT	   	Port;
+	PPORT	   	Port = NULL;
 	PMINIPORT   MiniPort;
 
 	ntStatus = PcNewPort(&Port, PortClassId);
@@ -54,7 +54,9 @@ InstallSubdevice(PDEVICE_OBJECT DeviceObject, PIRP Irp, PWCHAR Name, REFGUID Por
 	}
 
 	if (!NT_SUCCESS(ntStatus)) {
-		Port->Release();
+		if (Port) {
+			Port->Release();
+		}
 		return ntStatus;
 	}
 
