@@ -190,14 +190,15 @@ static void Run(const char *Case, STOR_SYNCHRONIZATION_MODEL Model, BOOLEAN Virt
     printf("%s, HwStartIo: %s\n", Case, Failures == Before ? "ok" : "FAILED");
 }
 
-static void RunReset(const char *Case, STOR_SYNCHRONIZATION_MODEL Model, int InterruptLocked)
+static void RunReset(const char *Case, STOR_SYNCHRONIZATION_MODEL Model, BOOLEAN Virtual, ULONG Channels,
+                     int InterruptLocked)
 {
     FDO_DEVICE_EXTENSION Extension;
     HW_INITIALIZATION_DATA Init;
     MINIPORT_EXTENSION Hw;
     int Before = Failures;
 
-    Setup(&Extension, &Init, &Hw, Model, FALSE, 1);
+    Setup(&Extension, &Init, &Hw, Model, Virtual, Channels);
     Irql = PASSIVE_LEVEL;
     ASSERT(PortFdoResetBus(&Extension));
     ASSERT(Calls == 1);
@@ -215,8 +216,12 @@ int main(void)
     Run("full duplex", StorSynchronizeFullDuplex, FALSE, 1, 1, 0);
     Run("half duplex, concurrent channels", StorSynchronizeHalfDuplex, FALSE, 2, 0, 0);
     Run("half duplex, virtual miniport", StorSynchronizeHalfDuplex, TRUE, 1, 0, 0);
-    RunReset("half duplex", StorSynchronizeHalfDuplex, 1);
-    RunReset("full duplex", StorSynchronizeFullDuplex, 0);
+    RunReset("half duplex", StorSynchronizeHalfDuplex, FALSE, 1, 1);
+    RunReset("half duplex, concurrent channels", StorSynchronizeHalfDuplex, FALSE, 2, 1);
+    RunReset("half duplex, virtual miniport", StorSynchronizeHalfDuplex, TRUE, 1, 1);
+    RunReset("full duplex", StorSynchronizeFullDuplex, FALSE, 1, 0);
+    RunReset("full duplex, concurrent channels", StorSynchronizeFullDuplex, FALSE, 2, 0);
+    RunReset("full duplex, virtual miniport", StorSynchronizeFullDuplex, TRUE, 1, 0);
     return Failures != 0;
 }
 '''
