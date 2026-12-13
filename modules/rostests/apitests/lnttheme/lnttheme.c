@@ -327,7 +327,7 @@ TestElements(VOID)
 
             if (ChannelDistance(Bits[i], Expected) > ReferenceElements[Case].Tolerance && Mismatches++ < 4)
                 ok(0, "Element %ls: pixel %Iu,%Iu is 0x%08lx instead of 0x%08lx\n", ReferenceElements[Case].Element,
-                   i % ReferenceElements[Case].Width, i / ReferenceElements[Case].Width, Bits[i], Expected);
+                   (size_t)i % ReferenceElements[Case].Width, (size_t)i / ReferenceElements[Case].Width, Bits[i], Expected);
         }
         ok(Mismatches == 0, "Element %ls: %u pixels differ from KDE\n", ReferenceElements[Case].Element, Mismatches);
         SelectObject(Dc, Old);
@@ -419,7 +419,7 @@ TestFrames(VOID)
 
                 if (ChannelDistance(Bits[i], Expected) > ReferenceFrames[Case].Tolerance && Mismatches++ < 4)
                     ok(0, "Frame %u: pixel %Iu,%Iu is 0x%08lx instead of 0x%08lx\n", Case,
-                       i % ReferenceFrames[Case].Width, i / ReferenceFrames[Case].Width, Bits[i], Expected);
+                       (size_t)i % ReferenceFrames[Case].Width, (size_t)i / ReferenceFrames[Case].Width, Bits[i], Expected);
             }
         }
         else
@@ -1691,9 +1691,9 @@ TestPlasmaMedia(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT C
     PumpMediaSession(Session);
     ok(g_cMediaRequests == 2, "Shuffle and repeat sent %u requests\n", g_cMediaRequests);
     ok(g_cMediaRequests > 0 && g_MediaRequests[0][0] == MEDIA_SESSION_REQUEST_SHUFFLE && g_MediaRequests[0][1] == FALSE,
-       "Shuffle on asked for kind %Id value %Id instead of shuffle off\n", g_MediaRequests[0][0], g_MediaRequests[0][1]);
+       "Shuffle on asked for kind %Id value %Id instead of shuffle off\n", (ptrdiff_t)g_MediaRequests[0][0], (ptrdiff_t)g_MediaRequests[0][1]);
     ok(g_cMediaRequests > 1 && g_MediaRequests[1][0] == MEDIA_SESSION_REQUEST_REPEAT && g_MediaRequests[1][1] == 1,
-       "Repeat list asked for kind %Id value %Id instead of repeat track\n", g_MediaRequests[1][0], g_MediaRequests[1][1]);
+       "Repeat list asked for kind %Id value %Id instead of repeat track\n", (ptrdiff_t)g_MediaRequests[1][0], (ptrdiff_t)g_MediaRequests[1][1]);
     g_cMediaRequests = 0;
     SetPropW(Session, L"LiberNTMediaRepeat", (HANDLE)(ULONG_PTR)2);
     SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
@@ -1708,7 +1708,7 @@ TestPlasmaMedia(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT C
     PumpMediaSession(Session);
     ok(g_cMediaRequests == 2 && g_MediaRequests[0][1] == 0 && g_MediaRequests[1][1] == 2,
        "Repeat track and repeat none asked for %u requests: %Id, %Id instead of none, list\n", g_cMediaRequests,
-       g_MediaRequests[0][1], g_MediaRequests[1][1]);
+       (ptrdiff_t)g_MediaRequests[0][1], (ptrdiff_t)g_MediaRequests[1][1]);
     g_MediaRequestMessage = 0;
     g_cMediaCommands = 0;
     SetPropW(Session, MEDIA_SESSION_CONTROLS, (HANDLE)(ULONG_PTR)(MEDIA_SESSION_CONTROL_PAUSE | MEDIA_SESSION_CONTROL_NEXT));
@@ -5373,18 +5373,18 @@ TestAuroraeDecoration(VOID)
                    !GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
                "A window that keeps its frame has backdrop %Iu over %Iu, glass 0x%Ix, key 0x%Ix instead of the opaque "
                "title strip of the spec's .app-solid windows\n",
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
+               (size_t)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+               (size_t)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (size_t)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
+               (size_t)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
             ok(DwmExtendFrameIntoClientArea(Window, &Margins) == S_OK, "The frame could not be extended\n");
             ok((ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE) == DWM_BACKDROP_TRANSIENT &&
                    (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_NONCLIENT &&
                    (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(90, 170) &&
                    (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR) == (ULONG_PTR)RGB(0xee, 0xf5, 0xfe) + 1,
                "A window that extends its frame has backdrop %Iu over %Iu, glass 0x%Ix, key 0x%Ix instead of the mica\n",
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
-               (ULONG_PTR)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
+               (size_t)GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+               (size_t)GetPropW(Window, DWM_PROP_BACKDROP_REGION), (size_t)GetPropW(Window, DWM_PROP_BACKDROP_GLASS),
+               (size_t)GetPropW(Window, DWM_PROP_BACKDROP_COLOR));
             {
                 TITLEBARINFOEX Bar = { sizeof(Bar) };
                 WINDOWINFO Info = { sizeof(Info) };
@@ -5435,7 +5435,7 @@ TestAuroraeDecoration(VOID)
                     ok(GetPropW(Window, Props[i]) == GetPropW(Fresh, Props[i]),
                        "After switching back from Earzu, %ls of a window open across the switch is 0x%Ix instead of the "
                        "0x%Ix of a window opened after it\n",
-                       Props[i], (ULONG_PTR)GetPropW(Window, Props[i]), (ULONG_PTR)GetPropW(Fresh, Props[i]));
+                       Props[i], (size_t)GetPropW(Window, Props[i]), (size_t)GetPropW(Fresh, Props[i]));
                 if (Fresh)
                     DestroyWindow(Fresh);
             }
@@ -6154,8 +6154,8 @@ TestTaskbarDockTray(HWND Tray, PCWSTR Root, const MONITORINFO *Monitor, UINT Dpi
                (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_OPACITY) == 1 &&
                (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW,
            "The tray panel glass is 0x%Ix at opacity %Iu over region %Iu instead of the bare backdrop\n",
-           (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_GLASS), (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_OPACITY),
-           (ULONG_PTR)GetPropW(Host, DWM_PROP_BACKDROP_REGION));
+           (size_t)GetPropW(Host, DWM_PROP_BACKDROP_GLASS), (size_t)GetPropW(Host, DWM_PROP_BACKDROP_OPACITY),
+           (size_t)GetPropW(Host, DWM_PROP_BACKDROP_REGION));
     Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
     ok(Clock != NULL && BrightestChannelFloor(Clock) >= 240, "The clock over the wallpaper draws no white text\n");
     {
@@ -6391,7 +6391,7 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
         if (SUCCEEDED(DwmIsCompositionEnabled(&Composited)) && Composited)
             ok(GetPropW(Tray, DWM_PROP_CORNER_RADIUS) == NULL && !DockShadowAround(&Rect, MulDiv(4, Dpi, 96)),
                "The plate keeps the dock's rounded corners (%Iu) or its shadow\n",
-               (ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS));
+               (size_t)GetPropW(Tray, DWM_PROP_CORNER_RADIUS));
     }
     GetWindowRect(Start, &Rect);
     Content.right = DockCellsRight(Tray, Dpi);
@@ -7026,8 +7026,8 @@ CheckDockGlassTint(HWND Tray, PCSTR Scene, COLORREF Tint, ULONG Alpha, ULONG_PTR
 
     ok(Colorization == Tint && Opacity == Alpha && (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) == Key,
        "%s the dock glass tints 0x%06Ix at opacity %Iu over key 0x%06Ix instead of 0x%06lx at %lu over 0x%06Ix\n",
-       Scene, Colorization, Opacity, (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) - 1, (ULONG)Tint, Alpha,
-       Key - 1);
+       Scene, (size_t)Colorization, (size_t)Opacity, (size_t)GetPropW(Tray, DWM_PROP_BACKDROP_COLOR) - 1, (ULONG)Tint, Alpha,
+       (size_t)Key - 1);
 }
 
 static VOID
@@ -7407,7 +7407,7 @@ TestTaskbarDockAnyAppearance(HWND Tray, HKEY Key, const MONITORINFO *Monitor, UI
                abs((INT)GetBValue(Tint) - 0x99) <= 1 && abs((INT)Opacity - 128) <= 1,
            "Without a Plasma style the dock glass is 0x%Ix with tint 0x%06Ix at %Iu instead of the layout package's "
            "panel-background (blur 40, saturation 1.7, #336699 at 0.5)\n",
-           (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS), Tint, Opacity);
+           (size_t)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS), (size_t)Tint, (size_t)Opacity);
     }
     SetLayoutValue(Had ? Saved : NULL);
     RegSetValueExW(Key, LNT_THEME_VALUE_STYLE, 0, REG_SZ, (const BYTE *)L"lnttest", sizeof(L"lnttest"));
@@ -7784,7 +7784,7 @@ CheckAdaptiveGlass(HWND Window, PCSTR Name)
            "The Earzu style gives no adaptive glass for the %s\n", Name);
         ok(Colorization == Tint && Opacity == Alpha,
            "The %s glass tints 0x%06Ix at opacity %Iu instead of the spec's adaptive 0x%06lx at %lu for luma %lu\n", Name,
-           Colorization, Opacity, (ULONG)Tint, Alpha, Luma);
+           (size_t)Colorization, (size_t)Opacity, (ULONG)Tint, Alpha, Luma);
         pClose(Style);
     }
     if (Engine)
@@ -7809,7 +7809,7 @@ CheckEarzuOpenMotion(HWND Window, PCSTR Name, UINT Dpi)
        Rect.top);
     ok((ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(26, 230, 51, 255),
        "The %s eases with curve 0x%08Ix instead of the spec's --ease-out cubic-bezier(.1, .9, .2, 1)\n", Name,
-       (ULONG_PTR)GetPropW(Window, DWM_PROP_TRANSITION_CURVE));
+       (size_t)GetPropW(Window, DWM_PROP_TRANSITION_CURVE));
 }
 
 static VOID
@@ -8290,7 +8290,7 @@ TestTaskbarDock(VOID)
         {
             ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS) == (ULONG_PTR)Radius,
                "The composed dock corner radius is %Iu instead of %ld\n",
-               (ULONG_PTR)GetPropW(Tray, DWM_PROP_CORNER_RADIUS), Radius);
+               (size_t)GetPropW(Tray, DWM_PROP_CORNER_RADIUS), Radius);
             ok(Type == ERROR, "The composed dock keeps a window region of type %d over its rounded corners\n", Type);
             {
                 ULONG_PTR Tint = (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_COLORIZATION) - 1;
@@ -8299,15 +8299,15 @@ TestTaskbarDock(VOID)
                 ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_SYSTEM_BACKDROP_TYPE) == DWM_BACKDROP_TRANSIENT &&
                    (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW,
                    "The composed dock has backdrop %Iu over region %Iu instead of a whole-window glass\n",
-                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_SYSTEM_BACKDROP_TYPE),
-                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_REGION));
+                   (size_t)GetPropW(Tray, DWM_PROP_SYSTEM_BACKDROP_TYPE),
+                   (size_t)GetPropW(Tray, DWM_PROP_BACKDROP_REGION));
                 ok((ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS) == DWM_BACKDROP_GLASS(40, 170),
                    "The composed dock glass is 0x%Ix instead of the style's blur 40 and saturation 1.7\n",
-                   (ULONG_PTR)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS));
+                   (size_t)GetPropW(Tray, DWM_PROP_BACKDROP_GLASS));
                 ok(abs((INT)GetRValue(Tint) - 0x33) <= 1 && abs((INT)GetGValue(Tint) - 0x66) <= 1 &&
                    abs((INT)GetBValue(Tint) - 0x99) <= 1 && abs((INT)Opacity - 128) <= 1,
-                   "The composed dock tint is 0x%06Ix at opacity %Iu instead of the panel's #336699 at 0.5\n", Tint,
-                   Opacity);
+                   "The composed dock tint is 0x%06Ix at opacity %Iu instead of the panel's #336699 at 0.5\n", (size_t)Tint,
+                   (size_t)Opacity);
             }
         }
         else
@@ -8687,7 +8687,7 @@ TestBreezeControls(VOID)
 
             if (ChannelDistance(Bits[Offset + i], Expected) > BreezeReferences[Case].Tolerance && Mismatches++ < 4)
                 ok(0, "Breeze case %u: pixel %Iu,%Iu is 0x%08lx instead of KDE's 0x%08lx\n", Case,
-                   i % BreezeReferences[Case].Width, i / BreezeReferences[Case].Width, Bits[Offset + i], Expected);
+                   (size_t)i % BreezeReferences[Case].Width, (size_t)i / BreezeReferences[Case].Width, Bits[Offset + i], Expected);
         }
         ok(Mismatches == 0, "Breeze case %u (%ls part %d state %d) differs from KDE in %u pixels\n", Case,
            BreezeReferences[Case].ClassName, BreezeReferences[Case].PartId, BreezeReferences[Case].StateId,
@@ -9787,13 +9787,13 @@ TestDesktopEffects(VOID)
     ok((ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION) == DWM_OPEN_TRANSITION_PACK(940, 280) &&
            (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(26, 230, 51, 255),
        "Earzu publishes the window-open transition 0x%Ix with curve 0x%Ix instead of the spec's win-in (scale 0.94, "
-       "280 ms, cubic-bezier(.1,.9,.2,1))\n", (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION),
-       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE));
+       "280 ms, cubic-bezier(.1,.9,.2,1))\n", (size_t)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION),
+       (size_t)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE));
     ok((ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION) == DWM_OPEN_TRANSITION_PACK(950, 160) &&
            (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE) == DWM_TRANSITION_CURVE(179, 0, 255, 128),
        "Earzu publishes the window-close transition 0x%Ix with curve 0x%Ix instead of the spec's win-out (scale 0.95, "
-       "160 ms, cubic-bezier(.7,0,1,.5))\n", (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION),
-       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE));
+       "160 ms, cubic-bezier(.7,0,1,.5))\n", (size_t)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION),
+       (size_t)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE));
     ok(!GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM), "The light Earzu style asks the desktop to dim the wallpaper\n");
     SetSelectionValue(LNT_THEME_VALUE_STYLE, L"earzu-dark");
     ok(pPublish() == S_OK, "The dark Earzu desktop effects could not be published\n");
@@ -9803,10 +9803,10 @@ TestDesktopEffects(VOID)
     ok(pPublish() == S_OK, "The default window animations could not be published\n");
     ok(!GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION) && !GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION_CURVE),
        "A style without window animations left the open transition 0x%Ix published\n",
-       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION));
+       (size_t)GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION));
     ok(!GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION) && !GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION_CURVE),
        "A style without window animations left the close transition 0x%Ix published\n",
-       (ULONG_PTR)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION));
+       (size_t)GetPropW(Desktop, DWM_PROP_CLOSE_TRANSITION));
     ok(!GetPropW(Desktop, DWM_PROP_WALLPAPER_DIM), "A style without wallpaper-dim left the wallpaper dim published\n");
     SetSelectionValue(LNT_THEME_VALUE_STYLE, Had ? Saved : NULL);
     pPublish();
@@ -10446,8 +10446,8 @@ TestEarzuMenuMetrics(VOID)
            (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE) ==
                DWM_TRANSITION_CURVE(26, 230, 51, 255),
        "Earzu publishes menu transition 0x%08Ix on curve 0x%08Ix instead of the spec's menu-in: 94%% scale, 220 ms, "
-       "4 px up, on its ease-out\n", (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION),
-       (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE));
+       "4 px up, on its ease-out\n", (size_t)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION),
+       (size_t)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE));
     CheckEarzuMenuGlass(Engine);
     {
         LNTMENUARROW *Arrow = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Arrow));
