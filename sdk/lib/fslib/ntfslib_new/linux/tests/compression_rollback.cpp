@@ -2,23 +2,29 @@
  * PROJECT:     LiberNT NTFS tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check on-disk allocation when changing compression fails
- * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <string>
 #include <vector>
 #include <ntfs_linux.h>
 
 static ULONG RecordNumber;
 static unsigned RecordWrites;
 static bool Inject, FailRecovery, RecoveryWritePersists;
+static bool FailReads, ReadFailureActive;
 static bool CountOnly;
 static long TargetRecord = -1;
 static ULONG SeenRecords[64];
 static unsigned SeenWrites[64];
 static unsigned SeenCount;
+static ULONGLONG FailureRangeStart[2];
+static ULONGLONG FailureRangeEnd[2];
+static unsigned FailureRangeCount;
 
 static unsigned NoteRecordWrite(ULONG Record)
 {
@@ -44,6 +50,42 @@ static void Check(bool Condition, const char *Message)
         std::fprintf(stderr, "%s (target record writes: %u)\n", Message, RecordWrites);
         std::exit(1);
     }
+}
+
+static void AddFailureRange(ULONGLONG Offset, ULONG Length)
+{
+    for (unsigned Index = 0; Index < FailureRangeCount; ++Index)
+    {
+        if (FailureRangeStart[Index] == Offset &&
+            FailureRangeEnd[Index] == Offset + Length)
+        {
+            return;
+        }
+    }
+    Check(FailureRangeCount < sizeof(FailureRangeStart) / sizeof(FailureRangeStart[0]),
+          "failure range capacity");
+    FailureRangeStart[FailureRangeCount] = Offset;
+    FailureRangeEnd[FailureRangeCount] = Offset + Length;
+    ++FailureRangeCount;
+}
+
+extern "C" NTSTATUS __real_NtfsReadVolumeContext(void *Context, ULONG Sector, ULONGLONG Position,
+                                                 ULONG Length, PUCHAR Buffer);
+extern "C" NTSTATUS __wrap_NtfsReadVolumeContext(void *Context, ULONG Sector, ULONGLONG Position,
+                                                 ULONG Length, PUCHAR Buffer)
+{
+    if (Inject && FailReads && ReadFailureActive)
+    {
+        for (unsigned Index = 0; Index < FailureRangeCount; ++Index)
+        {
+            if (Position < FailureRangeEnd[Index] &&
+                Position + Length > FailureRangeStart[Index])
+            {
+                return STATUS_ACCESS_DENIED;
+            }
+        }
+    }
+    return __real_NtfsReadVolumeContext(Context, Sector, Position, Length, Buffer);
 }
 
 extern "C" NTFS_WRITE_VOLUME_ROUTINE __real_NtfsWriteVolumeContext;
@@ -73,6 +115,7 @@ extern "C" NTSTATUS __wrap_NtfsWriteVolumeContext(void *Context, ULONG Sector, U
                     // The backend writes the record, then reports a completion error.
                     Check(NT_SUCCESS(__real_NtfsWriteVolumeContext(Context, Sector, Position, Length, Data)),
                           "write before ambiguous completion");
+                    ReadFailureActive = true;
                     return STATUS_INVALID_DEVICE_STATE;
                 }
                 if (FailRecovery)
@@ -152,6 +195,36 @@ static std::vector<AllocationRun> AllocatedRuns(PNtfsFileRecord File)
     return Runs;
 }
 
+static std::vector<AllocationRun> MeasureReconciledRuns(const char *Image,
+                                                        BOOLEAN Compress,
+                                                        ULONGLONG *PhysicalSize)
+{
+    const std::string ControlPath = std::string(Image) + ".control";
+    std::ifstream Source(Image, std::ios::binary);
+    std::ofstream Destination(ControlPath, std::ios::binary | std::ios::trunc);
+    Destination << Source.rdbuf();
+    Destination.close();
+    Check(Source && Destination, "copy the unreadable-recovery control image");
+
+    PNtfsFileRecord File;
+    PNtfsVolume Volume = Open(&File, ControlPath.c_str());
+    BOOLEAN InitiallyCompressed;
+    Check(NT_SUCCESS(NtfsFileRecordGetCompression(File, nullptr, &InitiallyCompressed)) &&
+          InitiallyCompressed != !!Compress,
+          "control image starts in the opposite compression state");
+    Check(NT_SUCCESS(NtfsFileRecordSetCompression(File, nullptr, Compress)),
+          "measure a clean compression reconciliation");
+    PAttribute Attr = NtfsFileRecordGetAttribute(File, TypeData, nullptr);
+    Check(Attr && Attr->IsNonResident, "measure control allocation");
+    *PhysicalSize = Compress
+        ? Attr->NonResident.CompressedDataSize
+        : Attr->NonResident.AllocatedSize;
+    const std::vector<AllocationRun> Runs = AllocatedRuns(File);
+    Close(Volume, File);
+    std::remove(ControlPath.c_str());
+    return Runs;
+}
+
 static void SetAllocationRunBits(UCHAR Bitmap[1024],
                                  const std::vector<AllocationRun> &Runs,
                                  bool Allocated)
@@ -170,29 +243,25 @@ static void SetAllocationRunBits(UCHAR Bitmap[1024],
     }
 }
 
+static void CheckRunsMarkedAllocated(const UCHAR Bitmap[1024],
+                                     const std::vector<AllocationRun> &Runs)
+{
+    for (const AllocationRun &Run : Runs)
+    {
+        for (ULONGLONG Vcn = Run.StartVcn; Vcn < Run.EndVcn; ++Vcn)
+        {
+            const ULONGLONG Lcn = Run.Lcn + Vcn - Run.StartVcn;
+            Check(Lcn < 1024 * 8 && (Bitmap[Lcn / 8] & (1 << (Lcn % 8))),
+                  "a referenced cluster is marked free");
+        }
+    }
+}
+
 static void CheckAllocatedExtents(PNtfsVolume Volume, PNtfsFileRecord File)
 {
     UCHAR Bitmap[1024];
     ReadAllocationBitmap(Volume, Bitmap);
-    NtfsRetrievalExtent Extents[1024];
-    ULONG Count = sizeof(Extents) / sizeof(Extents[0]);
-    ULONGLONG Vcn;
-    Check(NT_SUCCESS(NtfsFileRecordQueryRetrievalPointers(File, TypeData, nullptr, 0, &Vcn, Extents, &Count)),
-          "get reopened retrieval pointers");
-    for (ULONG Index = 0; Index < Count; ++Index)
-    {
-        const NtfsRetrievalExtent &Extent = Extents[Index];
-        if (Extent.Lcn >= 0)
-        {
-            for (ULONGLONG Offset = 0; Offset < Extent.NextVcn - Vcn; ++Offset)
-            {
-                const ULONGLONG Lcn = Extent.Lcn + Offset;
-                Check(Lcn < 1024 * 8 && (Bitmap[Lcn / 8] & (1 << (Lcn % 8))),
-                      "a referenced cluster is marked free");
-            }
-        }
-        Vcn = Extent.NextVcn;
-    }
+    CheckRunsMarkedAllocated(Bitmap, AllocatedRuns(File));
 }
 
 static NtfsDirectoryEntry PayloadIndexEntry(PNtfsVolume Volume)
@@ -215,6 +284,103 @@ static NtfsDirectoryEntry PayloadIndexEntry(PNtfsVolume Volume)
     return Entry;
 }
 
+static void CheckForwardReconciledOpenHandle(PNtfsVolume Volume,
+                                             PNtfsFileRecord File,
+                                             BOOLEAN ExpectedCompressed,
+                                             UCHAR ExpectedByte)
+{
+    BOOLEAN Compressed;
+    NtfsFileBasicInformation Basic;
+    NtfsDataStreamInformation StreamInfo;
+    NtfsVolumeInformation VolumeInformation;
+    ULONG StreamCount = 1;
+    ULONGLONG MappedBytes = 0;
+    std::vector<UCHAR> Contents(4096);
+    ULONG Length = (ULONG)Contents.size();
+
+    Check(NT_SUCCESS(NtfsFileRecordGetCompression(File, nullptr, &Compressed)),
+          "query compression through the same open record");
+    Check(Compressed == !!ExpectedCompressed,
+          "same open record reports the reconciled compression state");
+    Check(NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Basic)),
+          "query basic information through the same open record");
+    Check(!(Basic.FileAttributes & FILE_PERM_COMPRESSED) == !Compressed,
+          "same open record basic and stream compression states agree");
+    const std::vector<AllocationRun> Runs = AllocatedRuns(File);
+    Check(!Runs.empty(),
+          "query extents through the same open record");
+    Check(NT_SUCCESS(NtfsVolumeQueryInformation(Volume, &VolumeInformation)),
+          "query geometry through the same open volume");
+    for (const AllocationRun &Run : Runs)
+        MappedBytes += (Run.EndVcn - Run.StartVcn) * VolumeInformation.BytesPerCluster;
+    Check(NT_SUCCESS(NtfsFileRecordQueryDataStreams(File, &StreamInfo, &StreamCount)) &&
+          StreamCount == 1 && StreamInfo.NameLength == 0 &&
+          StreamInfo.AllocationSize == MappedBytes,
+          "same open record sizes agree with the reconciled extents");
+    Check(NT_SUCCESS(NtfsFileRecordCopyData(File, TypeData, nullptr, Contents.data(), &Length, 0)) &&
+          Length == 0,
+          "read through the same open record");
+    for (UCHAR Byte : Contents)
+        Check(Byte == ExpectedByte, "same open record reads the reconciled bytes");
+}
+
+static void CheckUnconfirmedOpenHandle(PNtfsVolume Volume, PNtfsFileRecord File)
+{
+    BOOLEAN Compressed;
+    NtfsRetrievalExtent Extents[8];
+    ULONG Count = sizeof(Extents) / sizeof(Extents[0]);
+    ULONGLONG Vcn;
+    UCHAR Byte = 0;
+    ULONG Length = 1;
+    LARGE_INTEGER Offset = {};
+    PNtfsFileRecord Fresh = NULL;
+    WCHAR RootPath[] = L"\\";
+    WCHAR PayloadName[] = L"payload";
+    PNtfsFileRecord Root = NULL;
+    BOOLEAN RecordDeleted = FALSE;
+
+    Check(NtfsFileRecordGetCompression(File, nullptr, &Compressed) == STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects compression queries");
+    Check(NtfsFileRecordQueryRetrievalPointers(File, TypeData, nullptr, 0, &Vcn, Extents, &Count) ==
+              STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects extent queries");
+    Check(NtfsFileRecordCopyData(File, TypeData, nullptr, &Byte, &Length, 0) ==
+              STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects reads");
+    Check(NtfsFileRecordWriteFileData(File, TypeData, nullptr, &Byte, &Length, &Offset) ==
+              STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects writes");
+    Check(NtfsFileRecordSetCompression(File, nullptr, TRUE) == STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects compression changes");
+    Check(NT_SUCCESS(NtfsMasterFileTableGetFileRecordFromQuery(
+              NtfsVolumeGetMft(Volume),
+              RootPath,
+              &Root)),
+          "open the unconfirmed record parent");
+    Check(NtfsMasterFileTableDeleteChild(
+              NtfsVolumeGetMft(Volume),
+              Root,
+              File,
+              PayloadName,
+              7,
+              FALSE,
+              NULL,
+              TRUE,
+              FALSE,
+              &RecordDeleted) == STATUS_FILE_CORRUPT_ERROR &&
+          !RecordDeleted,
+          "unconfirmed open record rejects deletion");
+    NtfsFileRecordDestroy(Root);
+    Check(NT_SUCCESS(NtfsMasterFileTableGetFileRecordByReference(
+              NtfsVolumeGetMft(Volume),
+              NtfsFileRecordGetReference(File),
+              &Fresh)),
+          "read a fresh copy of the unconfirmed record");
+    Check(NtfsFileRecordRefresh(File, Fresh) == STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record rejects in-place refresh");
+    NtfsFileRecordDestroy(Fresh);
+}
+
 static unsigned WritesToRecord(ULONG Record)
 {
     for (unsigned Index = 0; Index < SeenCount; ++Index)
@@ -227,12 +393,24 @@ int main(int argc, char **argv)
 {
     Check(argc >= 4, "expected an image, recovery mode and operation");
     const bool Rewrite = !std::strcmp(argv[3], "rewrite");
+    Check(Rewrite || !std::strcmp(argv[3], "compress") || !std::strcmp(argv[3], "decompress"),
+          "expected a rewrite, compression or decompression operation");
     CountOnly = !std::strcmp(argv[2], "count");
     RecoveryWritePersists = !std::strcmp(argv[2], "uncertain-written");
-    FailRecovery = !std::strcmp(argv[2], "uncertain") || RecoveryWritePersists;
+    FailReads = !std::strcmp(argv[2], "unreadable");
+    FailRecovery = !std::strcmp(argv[2], "uncertain") || RecoveryWritePersists || FailReads;
     Check(!RecoveryWritePersists || !Rewrite, "persistent recovery injection requires a compression change");
+    Check(!FailReads || !Rewrite, "unreadable recovery injection requires a compression change");
     if (argc >= 5)
         TargetRecord = std::strtol(argv[4], nullptr, 10);
+    std::vector<AllocationRun> ReconciledRuns;
+    ULONGLONG ReconciledPhysicalSize = 0;
+    if (FailReads)
+    {
+        ReconciledRuns = MeasureReconciledRuns(argv[1],
+                                               !std::strcmp(argv[3], "compress"),
+                                               &ReconciledPhysicalSize);
+    }
     PNtfsFileRecord File;
     PNtfsVolume Volume = Open(&File, argv[1]);
     BOOLEAN OriginallyCompressed;
@@ -247,13 +425,16 @@ int main(int argc, char **argv)
     Check(VolumeInformation.BytesPerCluster != 0 &&
           !(OriginalPhysicalSize % VolumeInformation.BytesPerCluster),
           "initial allocation is cluster-aligned");
+    ULONGLONG BaseOffset, AttributeOffset;
+    ULONG BaseRangeLength, AttributeRangeLength;
+    Check(NT_SUCCESS(NtfsFileRecordGetDiskRange(File, &BaseOffset, &BaseRangeLength)) &&
+          NT_SUCCESS(NtfsGetAttributeRecordRange(File, InitialAttr, &AttributeOffset, &AttributeRangeLength)),
+          "locate payload file records");
+    AddFailureRange(BaseOffset, BaseRangeLength);
+    AddFailureRange(AttributeOffset, AttributeRangeLength);
     if (TargetRecord >= 0)
     {
-        ULONGLONG BaseOffset, AttributeOffset;
-        ULONG RangeLength;
-        Check(NT_SUCCESS(NtfsFileRecordGetDiskRange(File, &BaseOffset, &RangeLength)) &&
-              NT_SUCCESS(NtfsGetAttributeRecordRange(File, InitialAttr, &AttributeOffset, &RangeLength)) &&
-              AttributeOffset != BaseOffset &&
+        Check(AttributeOffset != BaseOffset &&
               InitialAttr->NonResident.FirstVCN == 0 &&
               (InitialAttr->NonResident.LastVCN + 1) * VolumeInformation.BytesPerCluster ==
                   InitialAttr->NonResident.AllocatedSize,
@@ -280,6 +461,13 @@ int main(int argc, char **argv)
         Status = NtfsFileRecordSetCompression(File, nullptr, !OriginallyCompressed);
     }
     Inject = false;
+    if (!CountOnly)
+    {
+        if (FailReads)
+            CheckUnconfirmedOpenHandle(Volume, File);
+        else if (!Rewrite && FailRecovery && !RecoveryWritePersists)
+            CheckForwardReconciledOpenHandle(Volume, File, !OriginallyCompressed, 'x');
+    }
     Close(Volume, File);
 
     if (CountOnly)
@@ -297,8 +485,11 @@ int main(int argc, char **argv)
     Check(Attr && Attr->IsNonResident, "read file allocation");
     NtfsFileBasicInformation Basic;
     Check(NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Basic)), "read basic information");
-    Check(!(Basic.FileAttributes & FILE_PERM_COMPRESSED) == !Compressed,
-          "base and stream compression states agree");
+    if (!FailReads)
+    {
+        Check(!(Basic.FileAttributes & FILE_PERM_COMPRESSED) == !Compressed,
+              "base and stream compression states agree");
+    }
     CheckAllocatedExtents(Volume, File);
     UCHAR FinalBitmap[1024];
     ReadAllocationBitmap(Volume, FinalBitmap);
@@ -310,7 +501,16 @@ int main(int argc, char **argv)
               "final allocation is cluster-aligned");
         const LONGLONG FinalFree = FreeClusters(Volume);
         const NtfsDirectoryEntry Final = PayloadIndexEntry(Volume);
-        if (RecoveryWritePersists)
+        if (FailReads)
+        {
+            UCHAR ExpectedBitmap[1024];
+            std::memcpy(ExpectedBitmap, BeforeBitmap, sizeof(ExpectedBitmap));
+            SetAllocationRunBits(ExpectedBitmap, ReconciledRuns, true);
+            Check(FinalFree == Before - (LONGLONG)(ReconciledPhysicalSize / VolumeInformation.BytesPerCluster) &&
+                  !std::memcmp(ExpectedBitmap, FinalBitmap, sizeof(ExpectedBitmap)),
+                  "unconfirmed recovery retains the old and new allocations");
+        }
+        else if (RecoveryWritePersists)
         {
             Check(Compressed == OriginallyCompressed && Size == (LONGLONG)OriginalPhysicalSize,
                   "persistent recovery restores the original mapping");
@@ -325,27 +525,23 @@ int main(int argc, char **argv)
         else
         {
             Check(Compressed == (Rewrite || !OriginallyCompressed), "failed recovery leaves the published mapping");
-            if (TargetRecord >= 0 && !Rewrite)
+            if (!Rewrite)
             {
+                UCHAR ExpectedBitmap[1024];
+                std::memcpy(ExpectedBitmap, BeforeBitmap, sizeof(ExpectedBitmap));
+                SetAllocationRunBits(ExpectedBitmap, InitialRuns, false);
+                SetAllocationRunBits(ExpectedBitmap, FinalRuns, true);
                 Check(FinalFree == Before +
                           (LONGLONG)(OriginalPhysicalSize / VolumeInformation.BytesPerCluster) -
                           Size / VolumeInformation.BytesPerCluster,
                       "release the superseded compression allocation");
+                Check(!std::memcmp(ExpectedBitmap, FinalBitmap, sizeof(ExpectedBitmap)),
+                      "change only the expected allocation bitmap bits");
             }
             else
             {
                 Check(FinalFree == Before - Size / VolumeInformation.BytesPerCluster,
                       "keep every newly referenced cluster allocated");
-            }
-            if (!Rewrite)
-            {
-                UCHAR ExpectedBitmap[1024];
-                std::memcpy(ExpectedBitmap, BeforeBitmap, sizeof(ExpectedBitmap));
-                if (TargetRecord >= 0)
-                    SetAllocationRunBits(ExpectedBitmap, InitialRuns, false);
-                SetAllocationRunBits(ExpectedBitmap, FinalRuns, true);
-                Check(!std::memcmp(ExpectedBitmap, FinalBitmap, sizeof(ExpectedBitmap)),
-                      "change only the expected allocation bitmap bits");
             }
             Check(!(Final.FileAttributes & FILE_PERM_COMPRESSED) == !Compressed &&
                   Final.EndOfFile == Initial.EndOfFile && Final.AllocationSize == (UINT64)Size,

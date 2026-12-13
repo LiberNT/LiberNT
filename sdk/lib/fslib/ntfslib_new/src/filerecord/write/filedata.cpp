@@ -8335,21 +8335,27 @@ UpdateRecord:
     Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME, NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;
-    if (!MappingUpdate && AttributeOwner != this && Unnamed &&
-        TargetAttribute->IsNonResident)
+    if (!MappingUpdate && Unnamed && TargetAttribute->IsNonResident)
     {
         NewRecordImage = new(PagedPool, TAG_FILE_RECORD) UCHAR[RecordBufferSize];
-        NewOwnerImage = new(PagedPool, TAG_FILE_RECORD)
-            UCHAR[AttributeOwner->RecordBufferSize];
-        if (!NewRecordImage || !NewOwnerImage)
+        if (AttributeOwner != this)
+        {
+            NewOwnerImage = new(PagedPool, TAG_FILE_RECORD)
+                UCHAR[AttributeOwner->RecordBufferSize];
+        }
+        if (!NewRecordImage ||
+            (AttributeOwner != this && !NewOwnerImage))
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
             goto Restore;
         }
         RtlCopyMemory(NewRecordImage, Data, RecordBufferSize);
-        RtlCopyMemory(NewOwnerImage,
-                      AttributeOwner->Data,
-                      AttributeOwner->RecordBufferSize);
+        if (AttributeOwner != this)
+        {
+            RtlCopyMemory(NewOwnerImage,
+                          AttributeOwner->Data,
+                          AttributeOwner->RecordBufferSize);
+        }
     }
     if (MappingUpdate)
     {
@@ -8504,6 +8510,38 @@ Restore:
             ApplyRecoveryImage(AttributeOwner, OwnerBackup);
         }
     }
+    else if (NewRecordImage && AttributeOwner == this)
+    {
+        FinalStateKnown = FALSE;
+        FinalCompressedState = !Compress;
+        if (BaseWriteAttempted)
+        {
+            NTSTATUS RestoreStatus = WriteRecoveryImage(this, RecordBackup);
+            NTSTATUS ReadStatus;
+
+            if (NT_SUCCESS(RestoreStatus))
+            {
+                FinalStateKnown = TRUE;
+            }
+            else
+            {
+                NoteRecoveryFailure(RestoreStatus);
+                ReadStatus = ReadBaseCompressionState(&FinalCompressedState);
+                if (NT_SUCCESS(ReadStatus))
+                    FinalStateKnown = TRUE;
+                else
+                    NoteRecoveryFailure(ReadStatus);
+            }
+        }
+        else
+        {
+            FinalStateKnown = TRUE;
+        }
+        ApplyRecoveryImage(this,
+                           FinalStateKnown && FinalCompressedState == !!Compress
+                               ? NewRecordImage
+                               : RecordBackup);
+    }
     else
     {
         if (OwnerBackup)
@@ -8532,6 +8570,8 @@ Restore:
 
 Done:
     /* Keep both allocations while the durable compression state is unknown. */
+    if (!FinalStateKnown)
+        DurableStateUnknown = TRUE;
     if (!NT_SUCCESS(RecoveryStatus))
         Status = RecoveryStatus;
     if (!Committed && FinalStateKnown)
