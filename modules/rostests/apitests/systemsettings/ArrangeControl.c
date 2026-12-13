@@ -8,7 +8,9 @@
 #include <apitest.h>
 
 #define WIN32_NO_STATUS
+#define COBJMACROS
 #include <windows.h>
+#include <oleacc.h>
 #include "systemsettings/arrangectl.h"
 
 #define PICTURE_WIDTH 560
@@ -275,6 +277,195 @@ TestDuplicated(void)
     TestLayout("duplicated", Same, 2);
 }
 
+static ULONG EventCount;
+static struct
+{
+    DWORD Event;
+    LONG Child;
+} Events[16];
+
+static void CALLBACK
+EventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    if (Window != Picture || Object != OBJID_CLIENT || EventCount >= ARRAYSIZE(Events))
+        return;
+    Events[EventCount].Event = Event;
+    Events[EventCount++].Child = Child;
+}
+
+static void
+TestEvents(PCSTR Name, DWORD Event, LONG Child)
+{
+    ULONG Index, Found = 0;
+
+    for (Index = 0; Index < EventCount; Index++)
+        Found += Events[Index].Event == Event && Events[Index].Child == Child;
+    ok(Found == 1, "%s: event %#lx for child %ld came %lu times\n", Name, Event, Child, Found);
+    EventCount = 0;
+}
+
+static VARIANT
+ChildId(LONG Id)
+{
+    VARIANT Child;
+
+    V_VT(&Child) = VT_I4;
+    V_I4(&Child) = Id;
+    return Child;
+}
+
+static void
+TestTileObject(IAccessible *Object, LONG Id, ULONG Index, PCWSTR Expected, BOOL Selected)
+{
+    LONG Left = 0, Top = 0, Width = 0, Height = 0;
+    POINT Center = TileCenter(Index);
+    VARIANT Value;
+    BSTR Name = NULL;
+    HRESULT Result;
+
+    Result = IAccessible_get_accName(Object, ChildId(Id), &Name);
+    ok(Result == S_OK && Name != NULL && !lstrcmpW(Name, Expected), "tile %ld: name %s, result %#lx\n", Id,
+       wine_dbgstr_w(Name), Result);
+    SysFreeString(Name);
+    VariantInit(&Value);
+    Result = IAccessible_get_accRole(Object, ChildId(Id), &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == ROLE_SYSTEM_LISTITEM, "tile %ld: role %ld, result %#lx\n",
+       Id, V_I4(&Value), Result);
+    VariantInit(&Value);
+    Result = IAccessible_get_accState(Object, ChildId(Id), &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && !!(V_I4(&Value) & STATE_SYSTEM_SELECTED) == Selected &&
+       (V_I4(&Value) & STATE_SYSTEM_SELECTABLE), "tile %ld: state %#lx, result %#lx\n", Id, V_I4(&Value), Result);
+    Result = IAccessible_accLocation(Object, &Left, &Top, &Width, &Height, ChildId(Id));
+    ClientToScreen(Picture, &Center);
+    ok(Result == S_OK && Width > 0 && Height > 0 && Left + Width / 2 == Center.x && Top + Height / 2 == Center.y,
+       "tile %ld: at (%ld,%ld) size %ldx%ld, its center is (%ld,%ld), result %#lx\n", Id, Left, Top, Width, Height,
+       Center.x, Center.y, Result);
+    VariantInit(&Value);
+    Result = IAccessible_accHitTest(Object, Center.x, Center.y, &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == Id, "tile %ld: the hit test found %ld, result %#lx\n", Id,
+       V_I4(&Value), Result);
+}
+
+/* A script knows the object as IDispatch only and calls its members by name */
+static HRESULT
+ScriptGet(IDispatch *Script, PCWSTR Member, LONG Child, VARIANT *Value)
+{
+    LPOLESTR Name = (LPOLESTR)Member;
+    VARIANT Argument = ChildId(Child);
+    DISPPARAMS Parameters = { &Argument, NULL, 1, 0 };
+    DISPID Id;
+    HRESULT Result;
+
+    VariantInit(Value);
+    Result = IDispatch_GetIDsOfNames(Script, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    if (FAILED(Result))
+        return Result;
+    if (Child == CHILDID_SELF)
+        Parameters.cArgs = 0;
+    return IDispatch_Invoke(Script, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_PROPERTYGET, &Parameters, Value, NULL, NULL);
+}
+
+static void
+TestScript(IAccessible *Object)
+{
+    IDispatch *Script = NULL;
+    VARIANT Value;
+    BSTR Name = NULL;
+    HRESULT Result;
+
+    Result = IAccessible_QueryInterface(Object, &IID_IDispatch, (void **)&Script);
+    ok(Result == S_OK, "the object has no IDispatch, %#lx\n", Result);
+    if (FAILED(Result))
+        return;
+    Result = ScriptGet(Script, L"accChildCount", CHILDID_SELF, &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == 2, "a script sees %ld tiles, %#lx\n",
+       SUCCEEDED(Result) ? V_I4(&Value) : -1, Result);
+    VariantClear(&Value);
+    Result = ScriptGet(Script, L"accRole", 2, &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == ROLE_SYSTEM_LISTITEM, "a script sees role %ld, %#lx\n",
+       SUCCEEDED(Result) ? V_I4(&Value) : -1, Result);
+    VariantClear(&Value);
+    IAccessible_get_accName(Object, ChildId(2), &Name);
+    Result = ScriptGet(Script, L"accName", 2, &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_BSTR && Name != NULL && V_BSTR(&Value) != NULL && !wcscmp(V_BSTR(&Value), Name),
+       "a script sees the name %s instead of %s, %#lx\n",
+       wine_dbgstr_w(SUCCEEDED(Result) && V_VT(&Value) == VT_BSTR ? V_BSTR(&Value) : NULL), wine_dbgstr_w(Name), Result);
+    VariantClear(&Value);
+    SysFreeString(Name);
+    IDispatch_Release(Script);
+}
+
+static void
+TestAccessible(void)
+{
+    static const RECTL Same[2] = { { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 } };
+    IAccessible *Object = NULL;
+    HWINEVENTHOOK Hook;
+    ARRANGE_STYLE Style;
+    HRESULT Result;
+    VARIANT Value;
+    LONG Count = 0;
+
+    CoInitialize(NULL);
+    ZeroMemory(&Style, sizeof(Style));
+    Style.Dpi = 96;
+    lstrcpyW(Style.NameFormat, L"Display %d");
+    ok(SendMessageW(Picture, ACM_SETSTYLE, 0, (LPARAM)&Style), "the picture refused the style\n");
+    ShowLayout(Two, 2, 0, 0);
+    Result = AccessibleObjectFromWindow(Picture, OBJID_CLIENT, &IID_IAccessible, (void **)&Object);
+    ok(Result == S_OK && Object != NULL, "no accessible object: %#lx\n", Result);
+    if (Object == NULL)
+    {
+        CoUninitialize();
+        return;
+    }
+    Result = IAccessible_get_accChildCount(Object, &Count);
+    ok(Result == S_OK && Count == 2, "%ld children for two displays, result %#lx\n", Count, Result);
+    if (Count != 2)
+    {
+        IAccessible_Release(Object);
+        CoUninitialize();
+        return;
+    }
+    TestTileObject(Object, 1, 0, L"Display 1", TRUE);
+    TestTileObject(Object, 2, 1, L"Display 2", FALSE);
+    VariantInit(&Value);
+    ok(IAccessible_get_accRole(Object, ChildId(3), &Value) == E_INVALIDARG, "a third tile has a role\n");
+
+    Hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, GetModuleHandleW(NULL), EventProc, GetCurrentProcessId(),
+                           GetCurrentThreadId(), WINEVENT_INCONTEXT);
+    ok(Hook != NULL, "no event hook: %lu\n", GetLastError());
+    EventCount = 0;
+    TestScript(Object);
+    Result = IAccessible_accSelect(Object, SELFLAG_TAKESELECTION, ChildId(2));
+    ok(Result == S_OK && Selects == 1 && SendMessageW(Picture, ACM_GETSELECTED, 0, 0) == 1,
+       "selecting the second tile returned %#lx with %ld selections\n", Result, Selects);
+    TestEvents("selecting", EVENT_OBJECT_SELECTION, 2);
+    VariantInit(&Value);
+    Result = IAccessible_get_accSelection(Object, &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == 2, "the selection is %ld, result %#lx\n", V_I4(&Value),
+       Result);
+    Key(VK_DOWN, TRUE);
+    ok(Moves == 1, "%ld moves\n", Moves);
+    TestEvents("moving", EVENT_OBJECT_LOCATIONCHANGE, 2);
+    VariantInit(&Value);
+    Result = IAccessible_accNavigate(Object, NAVDIR_PREVIOUS, ChildId(2), &Value);
+    ok(Result == S_OK && V_VT(&Value) == VT_I4 && V_I4(&Value) == 1, "before the second tile is %ld, result %#lx\n",
+       V_I4(&Value), Result);
+    Result = IAccessible_accNavigate(Object, NAVDIR_NEXT, ChildId(2), &Value);
+    ok(Result == S_FALSE && V_VT(&Value) == VT_EMPTY, "after the second tile: %#lx\n", Result);
+
+    ShowLayout(Same, 2, 0, 0);
+    TestEvents("new layout", EVENT_OBJECT_REORDER, CHILDID_SELF);
+    Result = IAccessible_get_accChildCount(Object, &Count);
+    ok(Result == S_OK && Count == 1, "%ld children for duplicated displays, result %#lx\n", Count, Result);
+    TestTileObject(Object, 1, 0, L"Display 1, Display 2", TRUE);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    IAccessible_Release(Object);
+    CoUninitialize();
+}
+
 typedef struct _FIND_CHILD
 {
     LPCWSTR Class;
@@ -520,6 +711,7 @@ START_TEST(ArrangeControl)
     TestCancel(TRUE);
     TestKeys();
     TestDuplicated();
+    TestAccessible();
     DestroyWindow(Parent);
 
     TestSettingsPage();

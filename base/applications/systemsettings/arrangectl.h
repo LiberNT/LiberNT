@@ -22,6 +22,10 @@ extern "C" {
 #define ACM_GETTILECENTER (WM_USER + 6)
 #define ACM_ISDRAGGING    (WM_USER + 7)
 #define ACM_GETSELECTED   (WM_USER + 8)
+#define ACM_GETTILENAME   (WM_USER + 9)
+#define ACM_GETTILERECT   (WM_USER + 10)
+#define ACM_HITTILE       (WM_USER + 11)
+#define ACM_SELECTTILE    (WM_USER + 12)
 
 #define ACN_SELECT   0x0401
 #define ACN_MOVED    0x0402
@@ -47,10 +51,20 @@ typedef struct _ARRANGE_STYLE
     COLORREF Accent;
     HFONT Font;
     UINT Dpi;
+    WCHAR NameFormat[64];
 } ARRANGE_STYLE;
 
 BOOL
 ArrangeControlRegister(HINSTANCE Instance);
+
+ULONG
+ArrangeControlLeader(const ARRANGE_LAYOUT *Layout, ULONG Index);
+
+LONG
+ArrangeAccessibleChild(const ARRANGE_LAYOUT *Layout, LONG Index);
+
+LRESULT
+ArrangeAccessibleObject(HWND Window, WPARAM wParam);
 
 #ifdef __cplusplus
 }

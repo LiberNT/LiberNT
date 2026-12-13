@@ -1286,7 +1286,10 @@ private:
         switch (row.Kind)
         {
             case RowKind::Hero:
-                return m_Theme.Scale(96);
+            {
+                RECT box = { 0, 0, width, 0 };
+                return HeroLayout(row, box).Height;
+            }
             case RowKind::Arrangement:
                 return m_Theme.Scale(ARRANGE_PICTURE_HEIGHT + 24);
             case RowKind::Text:
@@ -4635,6 +4638,8 @@ private:
                                                 (UINT)m_Theme.Scale(96) };
                         ARRANGE_LAYOUT layout = { };
 
+                        lstrcpynW(style.NameFormat, Str(IDS_DISPLAY_NUMBER).c_str(), ARRAYSIZE(style.NameFormat));
+
                         layout.Count = (ULONG)min(row.Draft->Rects.size(), (size_t)ARRANGE_MAX_DISPLAYS);
                         layout.Main = row.Draft->Main;
                         layout.Selected = row.Draft->Selected;
@@ -5362,6 +5367,24 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         else if (!lstrcmpiW(argv[2], L"display-layout"))
         {
             failures = RunDisplayLayoutSelfTest(argc, argv);
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-choose") && argc >= 6)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = ChooseSettingRow(argv[3], argv[4], argv[5]);
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-rows") && argc >= 4)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = ListSettingRows(argv[3]);
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-slide") && argc >= 6)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = SlideSettingRow(argv[3], argv[4], argv[5]);
+            CoUninitialize();
         }
         else
         {

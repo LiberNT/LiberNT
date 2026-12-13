@@ -45,7 +45,7 @@ ArrangeControlRefit(ARRANGE_CONTROL *Control)
                ArrangeControlScale(Control, ARRANGE_PICTURE_MARGIN), &Control->Fit);
 }
 
-static ULONG
+ULONG
 ArrangeControlLeader(const ARRANGE_LAYOUT *Layout, ULONG Index)
 {
     ULONG i;
@@ -87,6 +87,38 @@ ArrangeControlLabel(const ARRANGE_LAYOUT *Layout, ULONG Index, PWSTR Label, int 
         if (lstrlenW(Label) + lstrlenW(Number) < Length)
             lstrcatW(Label, Number);
     }
+}
+
+static BOOL
+ArrangeControlName(const ARRANGE_CONTROL *Control, ULONG Index, PWSTR Name, int Length)
+{
+    const ARRANGE_LAYOUT *Layout = &Control->Layout;
+    WCHAR Number[ARRAYSIZE(Control->Style.NameFormat) + 16];
+    ULONG i;
+
+    if (Index >= Layout->Count || Length < 1)
+        return FALSE;
+    Name[0] = UNICODE_NULL;
+    for (i = Index; i < Layout->Count; i++)
+    {
+        if (!MultiLayoutSame(&Layout->Rects[i], &Layout->Rects[Index]))
+            continue;
+        wsprintfW(Number, Control->Style.NameFormat[0] ? Control->Style.NameFormat : L"%d", Layout->Numbers[i]);
+        if (lstrlenW(Name) + lstrlenW(Number) + 2 >= Length)
+            break;
+        if (Name[0])
+            lstrcatW(Name, L", ");
+        lstrcatW(Name, Number);
+    }
+    return TRUE;
+}
+
+static VOID
+ArrangeControlTellSelected(const ARRANGE_CONTROL *Control, DWORD Event)
+{
+    LONG Child = ArrangeAccessibleChild(&Control->Layout, Control->Layout.Selected);
+
+    NotifyWinEvent(Event, Control->Window, OBJID_CLIENT, Child);
 }
 
 static VOID
@@ -187,6 +219,9 @@ ArrangeControlSelect(ARRANGE_CONTROL *Control, LONG Index)
         return FALSE;
     Control->Layout.Selected = Index;
     InvalidateRect(Control->Window, NULL, FALSE);
+    ArrangeControlTellSelected(Control, EVENT_OBJECT_SELECTION);
+    if (GetFocus() == Control->Window)
+        ArrangeControlTellSelected(Control, EVENT_OBJECT_FOCUS);
     return TRUE;
 }
 
@@ -254,7 +289,10 @@ ArrangeControlEndDrag(ARRANGE_CONTROL *Control, BOOL Drop)
     if (Control->Layout.Selected != Control->Pressed)
         ArrangeControlNotify(Control, ACN_SELECT);
     if (Moved)
+    {
+        ArrangeControlTellSelected(Control, EVENT_OBJECT_LOCATIONCHANGE);
         ArrangeControlNotify(Control, ACN_MOVED);
+    }
     ArrangeControlNotify(Control, ACN_DRAGDONE);
 }
 
@@ -315,6 +353,7 @@ ArrangeControlKey(ARRANGE_CONTROL *Control, WPARAM Key)
         {
             ArrangeControlRefit(Control);
             InvalidateRect(Control->Window, NULL, FALSE);
+            ArrangeControlTellSelected(Control, EVENT_OBJECT_LOCATIONCHANGE);
             ArrangeControlNotify(Control, ACN_MOVED);
         }
         return;
@@ -342,6 +381,7 @@ ArrangeControlSetLayout(ARRANGE_CONTROL *Control, const ARRANGE_LAYOUT *Layout)
         Control->Layout.Selected = (LONG)ArrangeControlLeader(&Control->Layout, (ULONG)Control->Layout.Selected);
     ArrangeControlRefit(Control);
     InvalidateRect(Control->Window, NULL, FALSE);
+    NotifyWinEvent(EVENT_OBJECT_REORDER, Control->Window, OBJID_CLIENT, CHILDID_SELF);
     return TRUE;
 }
 
@@ -354,6 +394,20 @@ ArrangeControlTileCenter(const ARRANGE_CONTROL *Control, WPARAM Index)
         return -1;
     ArrangeControlTile(Control, (ULONG)Index, &Tile);
     return MAKELRESULT((Tile.left + Tile.right) / 2, (Tile.top + Tile.bottom) / 2);
+}
+
+static LRESULT
+ArrangeControlSelectTile(ARRANGE_CONTROL *Control, WPARAM Index, BOOL Focus)
+{
+    HWND Window = Control->Window;
+
+    if (Control->Dragging || Index >= Control->Layout.Count)
+        return FALSE;
+    if (Focus)
+        SetFocus(Window);
+    if (ArrangeControlSelect(Control, (LONG)Index))
+        ArrangeControlNotify(Control, ACN_SELECT);
+    return TRUE;
 }
 
 static LRESULT CALLBACK
@@ -402,6 +456,9 @@ ArrangeControlProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
             EndPaint(Window, &Paint);
             return 0;
         case WM_SETFOCUS:
+            ArrangeControlTellSelected(Control, EVENT_OBJECT_FOCUS);
+            InvalidateRect(Window, NULL, FALSE);
+            break;
         case WM_KILLFOCUS:
             InvalidateRect(Window, NULL, FALSE);
             break;
@@ -464,7 +521,24 @@ ArrangeControlProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
             return Control->Dragging;
         case ACM_GETSELECTED:
             return Control->Layout.Selected;
-        /* TODO: an accessible object for each display tile */
+        case ACM_GETTILENAME:
+            return lParam != 0 && ArrangeControlName(Control, LOWORD(wParam), (PWSTR)lParam, HIWORD(wParam));
+        case ACM_GETTILERECT:
+            if (lParam == 0 || wParam >= Control->Layout.Count)
+                return FALSE;
+            ArrangeControlTile(Control, (ULONG)wParam, (RECT *)lParam);
+            return TRUE;
+        case ACM_HITTILE:
+            if (lParam == 0)
+                return -1;
+            return ArrangeHitTest(&Control->Fit, Control->Layout.Rects, Control->Layout.Count, Control->Layout.Selected,
+                                  ((const POINT *)lParam)->x, ((const POINT *)lParam)->y);
+        case ACM_SELECTTILE:
+            return ArrangeControlSelectTile(Control, wParam, lParam != 0);
+        case WM_GETOBJECT:
+            if ((LONG)lParam == OBJID_CLIENT)
+                return ArrangeAccessibleObject(Window, wParam);
+            break;
         default:
             break;
     }
