@@ -1121,6 +1121,17 @@ DxgkpQueryDriverDwordValue(
     return Status;
 }
 
+/* An adapter without a device or a service path has no such key to look in */
+static BOOLEAN
+DxgkpIsAbsentStatus(
+    _In_ NTSTATUS Status)
+{
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND ||
+           Status == STATUS_OBJECT_PATH_NOT_FOUND ||
+           Status == STATUS_INVALID_DEVICE_REQUEST ||
+           Status == STATUS_INVALID_PARAMETER;
+}
+
 static NTSTATUS
 DxgkpQueryDriverStringValue(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -1163,15 +1174,18 @@ DxgkpQueryDriverStringValue(
     {
         NTSTATUS DriverStatus = Status;
 
-        OpenStatus = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
-        if (!NT_SUCCESS(OpenStatus))
-            return OpenStatus == STATUS_INSUFFICIENT_RESOURCES ? OpenStatus : Status;
-
-        Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
+        Status = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
+        if (NT_SUCCESS(Status))
+        {
+            Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
+            if (!NT_SUCCESS(Status))
+                ZwClose(KeyHandle);
+        }
         if (!NT_SUCCESS(Status))
         {
-            ZwClose(KeyHandle);
-            return DriverStatus == STATUS_INSUFFICIENT_RESOURCES ? DriverStatus : Status;
+            if (!DxgkpIsAbsentStatus(DriverStatus))
+                return DriverStatus;
+            return DxgkpIsAbsentStatus(Status) ? STATUS_OBJECT_NAME_NOT_FOUND : Status;
         }
     }
 
