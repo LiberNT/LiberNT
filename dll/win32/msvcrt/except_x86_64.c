@@ -965,6 +965,207 @@ static BOOL evaluate_cmp_invalid( ULONG predicate, BOOL left_nan, BOOL right_nan
            ((0x99996666U >> (predicate & 31)) & 1);
 }
 
+static BOOL evaluate_cmp_relation( ULONG predicate, BOOL unordered, BOOL equal,
+                                   BOOL less, BOOL greater )
+{
+    switch (predicate & 31)
+    {
+    case 0:
+    case 16:
+        return equal;
+    case 1:
+    case 17:
+        return less;
+    case 2:
+    case 18:
+        return less || equal;
+    case 3:
+    case 19:
+        return unordered;
+    case 4:
+    case 20:
+        return unordered || !equal;
+    case 5:
+    case 21:
+        return unordered || !less;
+    case 6:
+    case 22:
+        return unordered || !(less || equal);
+    case 7:
+    case 23:
+        return !unordered;
+    case 8:
+    case 24:
+        return unordered || equal;
+    case 9:
+    case 25:
+        return unordered || less;
+    case 10:
+    case 26:
+        return unordered || less || equal;
+    case 11:
+    case 27:
+        return FALSE;
+    case 12:
+    case 28:
+        return !unordered && !equal;
+    case 13:
+    case 29:
+        return greater || equal;
+    case 14:
+    case 30:
+        return greater;
+    default:
+        return TRUE;
+    }
+}
+
+static BOOL evaluate_cmp_relation_single( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits )
+{
+    ULONG left32 = (ULONG)left_bits;
+    ULONG right32 = (ULONG)right_bits;
+    BOOL left_nan = (left32 & 0x7f800000U) == 0x7f800000U && (left32 & 0x007fffffU) != 0;
+    BOOL right_nan = (right32 & 0x7f800000U) == 0x7f800000U && (right32 & 0x007fffffU) != 0;
+    BOOL unordered = left_nan || right_nan;
+    float left;
+    float right;
+
+    memcpy(&left, &left32, sizeof(left));
+    memcpy(&right, &right32, sizeof(right));
+    return evaluate_cmp_relation(predicate, unordered,
+                                 !unordered && left == right,
+                                 !unordered && left < right,
+                                 !unordered && left > right);
+}
+
+static BOOL evaluate_cmp_relation_double( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits )
+{
+    BOOL left_nan = (left_bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                    (left_bits & 0x000fffffffffffffULL) != 0;
+    BOOL right_nan = (right_bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                     (right_bits & 0x000fffffffffffffULL) != 0;
+    BOOL unordered = left_nan || right_nan;
+    double left;
+    double right;
+
+    memcpy(&left, &left_bits, sizeof(left));
+    memcpy(&right, &right_bits, sizeof(right));
+    return evaluate_cmp_relation(predicate, unordered,
+                                 !unordered && left == right,
+                                 !unordered && left < right,
+                                 !unordered && left > right);
+}
+
+static BOOL cmp_packed_single_legacy_quiet_invalid( ULONG predicate, const unsigned char *left,
+                                                    const unsigned char *right,
+                                                    const ULONG *lane_flags, ULONG lane_count )
+{
+    BOOL spurious_invalid = FALSE;
+    ULONG lane;
+
+    for (lane = 0; lane < lane_count; lane++)
+    {
+        ULONG64 left_lane = 0;
+        ULONG64 right_lane = 0;
+        ULONG left32;
+        ULONG right32;
+        BOOL left_nan;
+        BOOL right_nan;
+        BOOL left_signaling;
+        BOOL right_signaling;
+
+        if (!(lane_flags[lane] & 16))
+            continue;
+        memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
+        memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
+        left32 = (ULONG)left_lane;
+        right32 = (ULONG)right_lane;
+        left_nan = (left32 & 0x7f800000U) == 0x7f800000U && (left32 & 0x007fffffU) != 0;
+        right_nan = (right32 & 0x7f800000U) == 0x7f800000U && (right32 & 0x007fffffU) != 0;
+        left_signaling = left_nan && !(left32 & 0x00400000U);
+        right_signaling = right_nan && !(right32 & 0x00400000U);
+        if (evaluate_cmp_invalid(predicate & 7, left_nan, right_nan,
+                                 left_signaling, right_signaling))
+            return FALSE;
+        spurious_invalid = TRUE;
+    }
+    return spurious_invalid;
+}
+
+static BOOL cmp_packed_double_legacy_quiet_invalid( ULONG predicate, const unsigned char *left,
+                                                    const unsigned char *right,
+                                                    const ULONG *lane_flags, ULONG lane_count )
+{
+    BOOL spurious_invalid = FALSE;
+    ULONG lane;
+
+    for (lane = 0; lane < lane_count; lane++)
+    {
+        ULONG64 left_lane;
+        ULONG64 right_lane;
+        BOOL left_nan;
+        BOOL right_nan;
+        BOOL left_signaling;
+        BOOL right_signaling;
+
+        if (!(lane_flags[lane] & 16))
+            continue;
+        memcpy(&left_lane, left + lane * sizeof(ULONG64), sizeof(left_lane));
+        memcpy(&right_lane, right + lane * sizeof(ULONG64), sizeof(right_lane));
+        left_nan = (left_lane & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                   (left_lane & 0x000fffffffffffffULL) != 0;
+        right_nan = (right_lane & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                    (right_lane & 0x000fffffffffffffULL) != 0;
+        left_signaling = left_nan && !(left_lane & 0x0008000000000000ULL);
+        right_signaling = right_nan && !(right_lane & 0x0008000000000000ULL);
+        if (evaluate_cmp_invalid(predicate & 7, left_nan, right_nan,
+                                 left_signaling, right_signaling))
+            return FALSE;
+        spurious_invalid = TRUE;
+    }
+    return spurious_invalid;
+}
+
+static void evaluate_cmp_packed_single_exact_result( ULONG predicate, const unsigned char *left,
+                                                     const unsigned char *right,
+                                                     unsigned char *result, ULONG lane_count )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < lane_count; lane++)
+    {
+        ULONG64 left_lane = 0;
+        ULONG64 right_lane = 0;
+        ULONG result_lane;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG), sizeof(ULONG));
+        memcpy(&right_lane, right + lane * sizeof(ULONG), sizeof(ULONG));
+        result_lane = evaluate_cmp_relation_single(predicate, left_lane, right_lane) ?
+                      0xffffffffU : 0;
+        memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(result_lane));
+    }
+}
+
+static void evaluate_cmp_packed_double_exact_result( ULONG predicate, const unsigned char *left,
+                                                     const unsigned char *right,
+                                                     unsigned char *result, ULONG lane_count )
+{
+    ULONG lane;
+
+    for (lane = 0; lane < lane_count; lane++)
+    {
+        ULONG64 left_lane;
+        ULONG64 right_lane;
+        ULONG64 result_lane;
+
+        memcpy(&left_lane, left + lane * sizeof(ULONG64), sizeof(left_lane));
+        memcpy(&right_lane, right + lane * sizeof(ULONG64), sizeof(right_lane));
+        result_lane = evaluate_cmp_relation_double(predicate, left_lane, right_lane) ?
+                      0xffffffffffffffffULL : 0;
+        memcpy(result + lane * sizeof(ULONG64), &result_lane, sizeof(result_lane));
+    }
+}
+
 static ULONG evaluate_cmp_single_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
                                        ULONG *exception_flags )
 {
@@ -3178,8 +3379,30 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         if (!lane_mask)
             lane_mask = 1U << packed_lane;
         if (operation == _FpCodeCompare)
+        {
             evaluate_cmp_packed_double_result(compare_predicate, packed_operand1, packed_operand2,
                                               packed_result, lane_count);
+            if (source_memory)
+            {
+                if (compare_predicate > 7 &&
+                    cmp_packed_double_legacy_quiet_invalid(compare_predicate, packed_operand1,
+                                                           packed_operand2, lane_exception_flags,
+                                                           lane_count))
+                {
+                    evaluate_cmp_packed_double_exact_result(compare_predicate & 7, packed_operand1,
+                                                            packed_operand2, packed_result,
+                                                            lane_count);
+                    memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+                    if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+                        return EXCEPTION_CONTINUE_SEARCH;
+                    context->Rip += instruction_length;
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+                evaluate_cmp_packed_double_exact_result(compare_predicate, packed_operand1,
+                                                        packed_operand2, packed_result,
+                                                        lane_count);
+            }
+        }
         else if (addsub_operands)
             evaluate_addsub_packed_double_result(packed_operand1, packed_operand2, packed_result,
                                                       lane_count);
@@ -3288,8 +3511,30 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         if (!lane_mask)
             lane_mask = 1U << packed_lane;
         if (operation == _FpCodeCompare)
+        {
             evaluate_cmp_packed_single_result(compare_predicate, packed_operand1, packed_operand2,
                                               packed_result, lane_count);
+            if (source_memory)
+            {
+                if (compare_predicate > 7 &&
+                    cmp_packed_single_legacy_quiet_invalid(compare_predicate, packed_operand1,
+                                                           packed_operand2, lane_exception_flags,
+                                                           lane_count))
+                {
+                    evaluate_cmp_packed_single_exact_result(compare_predicate & 7, packed_operand1,
+                                                            packed_operand2, packed_result,
+                                                            lane_count);
+                    memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+                    if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+                        return EXCEPTION_CONTINUE_SEARCH;
+                    context->Rip += instruction_length;
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+                evaluate_cmp_packed_single_exact_result(compare_predicate, packed_operand1,
+                                                        packed_operand2, packed_result,
+                                                        lane_count);
+            }
+        }
         else if (addsub_operands)
             evaluate_addsub_packed_single_result(packed_operand1, packed_operand2, packed_result,
                                                       lane_count);
