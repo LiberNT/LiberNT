@@ -930,13 +930,8 @@ IntGdiSetMapMode(
     if (MapMode == pdcattr->iMapMode)
         return MapMode;
 
-    if (szlPixel.cx == 0)
-    {
-        szlPixel.cx = dc->ppdev->gdiinfo.ulHorzRes;
-        szlPixel.cy = dc->ppdev->gdiinfo.ulVertRes;
-        szlMm.cx = dc->ppdev->gdiinfo.ulHorzSize;
-        szlMm.cy = dc->ppdev->gdiinfo.ulVertSize;
-    }
+    if (szlPixel.cx == 0 && MapMode != MM_TEXT && MapMode != MM_ANISOTROPIC)
+        PDEVOBJ_vGetDeviceSize(dc->ppdev, &szlPixel, &szlMm);
 
     flXform = pdcattr->flXform & ~(ISO_OR_ANISO_MAP_MODE|PTOD_EFM22_NEGATIVE|
         PTOD_EFM11_NEGATIVE|POSITIVE_Y_IS_UP|PAGE_TO_DEVICE_SCALE_IDENTITY|

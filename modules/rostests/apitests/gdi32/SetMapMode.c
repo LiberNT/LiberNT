@@ -282,7 +282,30 @@ void Test_SetMapMode()
     DeleteDC(hDC);
 }
 
-static void Check_ScreenExtents(const char *When)
+typedef BOOL (WINAPI *PFN_SET_VIRTUAL_RESOLUTION)(HDC, DWORD, DWORD, DWORD, DWORD);
+
+typedef struct _EXTENT_READER
+{
+    HANDLE Started;
+    volatile LONG Stop;
+    SIZE Modes[2];
+    SIZE Wrong;
+    ULONG WrongCount;
+} EXTENT_READER;
+
+static void Check_Extents(HDC hDC, const char *When, const char *Name)
+{
+    SIZE Extent = { 0, 0 };
+
+    ok(SetMapMode(hDC, MM_LOMETRIC) != 0, "%s: SetMapMode failed on %s\n", When, Name);
+    ok(GetViewportExtEx(hDC, &Extent), "%s: GetViewportExtEx failed on %s\n", When, Name);
+    ok(Extent.cx == GetDeviceCaps(hDC, HORZRES) && Extent.cy == -GetDeviceCaps(hDC, VERTRES),
+       "%s: %s maps millimetres to %ldx%ld pixels, the screen has %dx%d\n", When, Name, Extent.cx, -Extent.cy,
+       GetDeviceCaps(hDC, HORZRES), GetDeviceCaps(hDC, VERTRES));
+    ok(SetMapMode(hDC, MM_TEXT) == MM_LOMETRIC, "%s: the map mode of %s is not the one set\n", When, Name);
+}
+
+static void Check_ScreenExtents(const char *When, HDC hHeldDC)
 {
     int Round;
 
@@ -290,45 +313,138 @@ static void Check_ScreenExtents(const char *When)
     for (Round = 0; Round < 2; Round++)
     {
         HDC hDC = GetDC(NULL);
-        SIZE Extent = { 0, 0 };
 
         ok(hDC != NULL, "%s: GetDC failed\n", When);
         if (!hDC)
             return;
-        ok(SetMapMode(hDC, MM_LOMETRIC) == MM_TEXT, "%s: a screen DC does not start in MM_TEXT\n", When);
-        GetViewportExtEx(hDC, &Extent);
-        ok(Extent.cx == GetDeviceCaps(hDC, HORZRES) && Extent.cy == -GetDeviceCaps(hDC, VERTRES),
-           "%s: screen DC %d maps millimetres to %ldx%ld pixels, the screen has %dx%d\n", When, Round + 1, Extent.cx,
-           -Extent.cy, GetDeviceCaps(hDC, HORZRES), GetDeviceCaps(hDC, VERTRES));
+        Check_Extents(hDC, When, Round ? "a reused screen DC" : "a new screen DC");
         ReleaseDC(NULL, hDC);
     }
+    Check_Extents(hHeldDC, When, "the held screen DC");
+}
+
+static void Test_VirtualResolution(void)
+{
+    PFN_SET_VIRTUAL_RESOLUTION pSetVirtualResolution =
+        (PFN_SET_VIRTUAL_RESOLUTION)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "SetVirtualResolution");
+    SIZE Window = { 0, 0 }, Viewport = { 0, 0 };
+    HDC hDC;
+
+    if (!pSetVirtualResolution)
+    {
+        skip("No SetVirtualResolution\n");
+        return;
+    }
+    hDC = GetDC(NULL);
+    ok(hDC != NULL, "GetDC failed\n");
+    if (!hDC)
+        return;
+    ok(pSetVirtualResolution(hDC, 4000, 1000, 400, 200), "A virtual resolution could not be set\n");
+    ok(!pSetVirtualResolution(hDC, 4000, 0, 400, 200), "A virtual resolution without a height was accepted\n");
+    ok(SetMapMode(hDC, MM_LOMETRIC) == MM_TEXT, "The screen DC does not start in MM_TEXT\n");
+    GetWindowExtEx(hDC, &Window);
+    GetViewportExtEx(hDC, &Viewport);
+    ok(Window.cx == 4000 && Window.cy == 2000 && Viewport.cx == 4000 && Viewport.cy == -1000,
+       "The virtual resolution gives the window %ldx%ld and the viewport %ldx%ld\n", Window.cx, Window.cy, Viewport.cx,
+       Viewport.cy);
+    SetMapMode(hDC, MM_TEXT);
+    ok(pSetVirtualResolution(hDC, 0, 0, 0, 0), "The virtual resolution could not be cleared\n");
+    Check_Extents(hDC, "Without the virtual resolution", "the screen DC");
+    ReleaseDC(NULL, hDC);
+}
+
+static DWORD WINAPI ExtentReader(LPVOID Parameter)
+{
+    EXTENT_READER *Reader = Parameter;
+    SIZE Extent;
+    HDC hDC;
+
+    do
+    {
+        hDC = GetDC(NULL);
+        SetMapMode(hDC, MM_LOMETRIC);
+        GetViewportExtEx(hDC, &Extent);
+        ReleaseDC(NULL, hDC);
+        if ((Extent.cx != Reader->Modes[0].cx || Extent.cy != -Reader->Modes[0].cy) &&
+            (Extent.cx != Reader->Modes[1].cx || Extent.cy != -Reader->Modes[1].cy))
+        {
+            Reader->Wrong = Extent;
+            Reader->WrongCount++;
+        }
+        SetEvent(Reader->Started);
+    } while (!InterlockedCompareExchange(&Reader->Stop, 0, 0));
+    return 0;
+}
+
+static LONG Change_Mode(DEVMODEW *From, DEVMODEW *To, const char *When)
+{
+    EXTENT_READER Reader = { CreateEventW(NULL, TRUE, FALSE, NULL), FALSE,
+                             { { From->dmPelsWidth, From->dmPelsHeight }, { To->dmPelsWidth, To->dmPelsHeight } } };
+    HANDLE Thread = Reader.Started ? CreateThread(NULL, 0, ExtentReader, &Reader, 0, NULL) : NULL;
+    LONG Result;
+
+    ok(Thread != NULL, "%s: the reader could not be started, error %lu\n", When, GetLastError());
+    if (Thread)
+        WaitForSingleObject(Reader.Started, INFINITE);
+    Result = ChangeDisplaySettingsW(To, CDS_FULLSCREEN);
+    if (Thread)
+    {
+        InterlockedExchange(&Reader.Stop, TRUE);
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+        ok(Reader.WrongCount == 0, "%s: %lu reads during the change gave the size of neither mode, the last one %ldx%ld\n",
+           When, Reader.WrongCount, Reader.Wrong.cx, -Reader.Wrong.cy);
+    }
+    if (Reader.Started)
+        CloseHandle(Reader.Started);
+    return Result;
+}
+
+static void Check_ScreenSize(const DEVMODEW *Mode)
+{
+    ok_int(GetSystemMetrics(SM_CXSCREEN), Mode->dmPelsWidth);
+    ok_int(GetSystemMetrics(SM_CYSCREEN), Mode->dmPelsHeight);
 }
 
 static void Test_ScreenExtentsFollowMode(void)
 {
     DEVMODEW Current = { .dmSize = sizeof(Current) }, Mode = { .dmSize = sizeof(Mode) };
+    BOOL HaveCurrent = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current);
+    HDC hHeldDC;
     DWORD Index;
 
-    Check_ScreenExtents("Before the mode change");
-    ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode could not be read\n");
+    ok(HaveCurrent, "The current mode could not be read\n");
+    if (!HaveCurrent)
+        return;
+    hHeldDC = GetDC(NULL);
+    ok(hHeldDC != NULL, "GetDC failed\n");
+    if (!hHeldDC)
+        return;
+    Check_ScreenExtents("Before the mode change", hHeldDC);
     for (Index = 0; EnumDisplaySettingsW(NULL, Index, &Mode); Index++)
     {
         if (Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth != Current.dmPelsWidth &&
-            Mode.dmPelsHeight != Current.dmPelsHeight &&
-            ChangeDisplaySettingsW(&Mode, CDS_FULLSCREEN) == DISP_CHANGE_SUCCESSFUL)
-        {
-            ok_int(GetSystemMetrics(SM_CXSCREEN), Mode.dmPelsWidth);
-            Check_ScreenExtents("In the other mode");
-            ok_long(ChangeDisplaySettingsW(NULL, 0), DISP_CHANGE_SUCCESSFUL);
-            Check_ScreenExtents("Back in the first mode");
-            return;
-        }
+            Mode.dmPelsHeight != Current.dmPelsHeight && ChangeDisplaySettingsW(&Mode, CDS_TEST) == DISP_CHANGE_SUCCESSFUL)
+            break;
+        Mode.dmPelsWidth = 0;
     }
-    skip("The display has no second mode\n");
+    if (Mode.dmPelsWidth == 0)
+        skip("The display has no second mode\n");
+    else
+    {
+        ok_long(Change_Mode(&Current, &Mode, "To the other mode"), DISP_CHANGE_SUCCESSFUL);
+        Check_ScreenSize(&Mode);
+        Check_ScreenExtents("In the other mode", hHeldDC);
+        ok_long(Change_Mode(&Mode, &Current, "To the first mode"), DISP_CHANGE_SUCCESSFUL);
+        Check_ScreenSize(&Current);
+        Check_ScreenExtents("Back in the first mode", hHeldDC);
+    }
+    ReleaseDC(NULL, hHeldDC);
 }
 
 START_TEST(SetMapMode)
 {
     Test_SetMapMode();
+    Test_VirtualResolution();
     Test_ScreenExtentsFollowMode();
 }
