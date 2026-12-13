@@ -19523,9 +19523,23 @@ DxgkpAddDeviceRegistered(
     /* Call DxgkDdiAddDevice to obtain the miniport's device context. */
     Status = MpCtx->InitData.s.DxgkDdiAddDevice(PhysicalDeviceObject,
                                                &Adapter->MiniportDeviceContext);
+    if (NT_SUCCESS(Status) && !MpCtx->UseDodLayout && MpCtx->InitData.s.DxgkDdiLinkDevice != NULL)
+    {
+        LINKED_DEVICE LinkedDevice;
+
+        /* TODO: adapters that report a chain are still started as independent ones */
+        RtlZeroMemory(&LinkedDevice, sizeof(LinkedDevice));
+        Status = MpCtx->InitData.s.DxgkDdiLinkDevice(PhysicalDeviceObject, Adapter->MiniportDeviceContext, &LinkedDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            MiniportDeviceContext = Adapter->MiniportDeviceContext;
+            Adapter->MiniportDeviceContext = NULL;
+            (VOID)DxgkpRemoveMiniportDevice(Adapter, MiniportDeviceContext);
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
-        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice failed 0x%08lX\n",
+        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice or DxgkDdiLinkDevice failed 0x%08lX\n",
                     Status);
         (VOID)DxgkpCollectAdapterDiagnosticInfo(
                   Adapter,
