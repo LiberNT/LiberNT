@@ -3285,6 +3285,9 @@ LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
     /* Update desktop labels color */
     RefreshExplorerContentAppearance();
 
+    if (!m_ListView)
+        return 0;
+
     /* Forward WM_SYSCOLORCHANGE to common controls */
     return m_ListView.SendMessageW(uMsg, 0, 0);
 }
@@ -4930,6 +4933,9 @@ LRESULT CDefView::OnMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
 
 LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
+    if (!m_ListView)
+        return S_OK;
+
     m_HostSpecLook = -1;
     ClearComputerTiles();
 
@@ -5798,6 +5804,11 @@ HRESULT STDMETHODCALLTYPE CDefView::ItemCount(UINT uFlags, int *pcItems)
     TRACE("(%p)->(%u %p)\n", this, uFlags, pcItems);
     if (uFlags != SVGIO_ALLVIEW && uFlags != SVGIO_SELECTION)
         FIXME("some flags unsupported, %x\n", uFlags & ~(SVGIO_ALLVIEW | SVGIO_SELECTION));
+    if (!m_ListView)
+    {
+        *pcItems = 0;
+        return E_FAIL;
+    }
     if ((uFlags & SVGIO_TYPE_MASK) == SVGIO_SELECTION)
         *pcItems = m_ListView.GetSelectedCount();
     else
