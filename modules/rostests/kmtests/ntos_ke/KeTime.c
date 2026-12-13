@@ -180,6 +180,33 @@ TestPreciseTimeAcrossRateChange(VOID)
     ok(Backwards == 0, "precise InterruptTime went back %lu times, by up to %I64u, while the clock period changed\n", Backwards, Worst);
 }
 
+static
+VOID
+TestPreciseTimeAcrossDebuggerStop(VOID)
+{
+    ULONG Increment = KeQueryTimeIncrement(), Stop, Entry, Backwards = 0;
+    ULONGLONG Last, Worst = 0;
+
+    if (!KD_DEBUGGER_ENABLED)
+    {
+        skip(FALSE, "No kernel debugger to hold the machine\n");
+        return;
+    }
+
+    Last = PreciseInterruptTime();
+    for (Stop = 0; Stop < 4; Stop++)
+    {
+        WatchPreciseTime(1, &Last, &Backwards, &Worst);
+
+        /* Looking for the debugger holds the machine each time */
+        for (Entry = 0; Entry < 16; Entry++)
+            KdRefreshDebuggerNotPresent();
+        WatchPreciseTime(2 * Increment, &Last, &Backwards, &Worst);
+    }
+
+    ok(Backwards == 0, "precise InterruptTime went back %lu times, by up to %I64u, after the debugger held the machine\n", Backwards, Worst);
+}
+
 START_TEST(KeTime)
 {
     TestTimeIncrement();
@@ -189,4 +216,5 @@ START_TEST(KeTime)
     TestPerformanceCounter();
     TestPreciseTime();
     TestPreciseTimeAcrossRateChange();
+    TestPreciseTimeAcrossDebuggerStop();
 }

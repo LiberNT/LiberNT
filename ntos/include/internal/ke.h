@@ -945,6 +945,12 @@ KiQueryTimeAdjustment(
 
 VOID
 NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder);
+
+VOID
+NTAPI
 KiResumeClockTime(
     ULONGLONG SleepTime);
 
