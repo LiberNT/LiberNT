@@ -756,6 +756,38 @@ Done:
         DestroyWindow(Busy);
 }
 
+static BOOL
+IsOpenGL20Available(void)
+{
+    PIXELFORMATDESCRIPTOR Pfd = { sizeof(Pfd), 1 };
+    BOOL Available = FALSE;
+    HGLRC Context;
+    HWND Window;
+    HDC Dc;
+    int Format;
+
+    Window = CreateWindowA("static", NULL, WS_POPUP, 0, 0, 16, 16, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "CreateWindowA failed: %lu\n", GetLastError());
+    if (Window == NULL)
+        return FALSE;
+    Dc = GetDC(Window);
+    Pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    Pfd.iPixelType = PFD_TYPE_RGBA;
+    Pfd.cColorBits = 24;
+    Format = ChoosePixelFormat(Dc, &Pfd);
+    Context = Format != 0 && SetPixelFormat(Dc, Format, &Pfd) ? wglCreateContext(Dc) : NULL;
+    ok(Context != NULL && wglMakeCurrent(Dc, Context), "no current OpenGL context: %lu\n", GetLastError());
+    if (Context != NULL)
+    {
+        Available = wglGetProcAddress("glCreateShader") != NULL;
+        wglMakeCurrent(NULL, NULL);
+        wglDeleteContext(Context);
+    }
+    ReleaseDC(Window, Dc);
+    DestroyWindow(Window);
+    return Available;
+}
+
 static void
 RunBenchmarkRound(void)
 {
@@ -768,6 +800,11 @@ RunBenchmarkRound(void)
     if (GetFileAttributesA(Path) == INVALID_FILE_ATTRIBUTES)
     {
         skip("glmark2 is not installed\n");
+        return;
+    }
+    if (!IsOpenGL20Available())
+    {
+        skip("glmark2 needs OpenGL 2.0, which this system doesn't have\n");
         return;
     }
     if (!StartProgram(Path, &Process))
