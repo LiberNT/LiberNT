@@ -105,6 +105,7 @@ static void TestBridge(void)
     struct d3d12_test_context context = {};
     D3D12_COMMAND_QUEUE_DESC queue_desc = {};
     IDXGIFactory1 *factory = NULL;
+    HMODULE bridge = NULL;
     HRESULT hr;
 
     if (!UseHardwareVulkan())
@@ -116,7 +117,7 @@ static void TestBridge(void)
     ok(hr == S_OK && factory, "CreateDXGIFactory1: %#lx\n", hr);
     if (!factory)
         return;
-    hr = CreateBridgeDevice(factory, &context.device);
+    hr = CreateBridgeDevice(factory, &context.device, &bridge);
     if (hr == DXGI_ERROR_UNSUPPORTED)
         skip("No D3D12 on Vulkan bridge\n");
     else
@@ -137,6 +138,8 @@ static void TestBridge(void)
     }
     if (context.device)
         context.device->Release();
+    if (bridge)
+        FreeLibrary(bridge);
     factory->Release();
 }
 
@@ -146,7 +149,12 @@ START_TEST(emptyclient)
     IDXGIFactory *factory = NULL;
     HRESULT hr;
 
-    TestBridge();
+    if (IsBridgeChild())
+    {
+        TestBridge();
+        return;
+    }
+    RunBridgeChild("emptyclient");
 
     if (!d3d12_test_init(&context))
     {
