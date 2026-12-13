@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that the system lists the H.264, VP9 and AAC decoder transforms it contains, and only those
- * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #define COBJMACROS
@@ -92,13 +92,14 @@ RegisterWithApi(void)
     return MFTRegister(CLSID_MSH264DecoderMFT, MFT_CATEGORY_VIDEO_DECODER, (PWSTR)L"Decoder", MFT_ENUM_FLAG_SYNCMFT, 1, &Input, 0, NULL, NULL);
 }
 
-/* Registers into a private key, so the registration of the system stays as it is */
-static void
+/* Registers into a private key, so the registration of the system stays as it is. FALSE if the classes are still redirected. */
+static BOOL
 CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
 {
     static const WCHAR Decoder[] = L"MediaFoundation\\Transforms\\62ce7e72-4c71-4d20-b15d-452831a87d9d";
     DWORD Value = 0x1234, Size = sizeof(Value), Disposition = 0;
     WCHAR Root[64];
+    BOOL Restored = TRUE;
     HKEY Classes, Key;
     HRESULT hr;
     LONG Error;
@@ -107,18 +108,18 @@ CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
     hr = CoCreateGuid(&Id);
     ok(hr == S_OK, "%s: CoCreateGuid returned 0x%lx\n", Name, hr);
     if (FAILED(hr))
-        return;
+        return TRUE;
     lstrcpyW(Root, L"Software\\");
     StringFromGUID2(&Id, Root + lstrlenW(Root), 39);
     Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Classes, &Disposition);
     ok(Error == ERROR_SUCCESS && Disposition == REG_CREATED_NEW_KEY, "%s: no private key, error %ld, disposition %lu\n", Name,
        Error, Disposition);
     if (Error != ERROR_SUCCESS)
-        return;
+        return TRUE;
     if (Disposition != REG_CREATED_NEW_KEY)
     {
         RegCloseKey(Classes);
-        return;
+        return TRUE;
     }
 
     Error = RegCreateKeyExW(Classes, Decoder, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL);
@@ -136,13 +137,12 @@ CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
             hr = Register();
             Error = RegOverridePredefKey(HKEY_CLASSES_ROOT, NULL);
             ok(Error == ERROR_SUCCESS, "%s: the classes are still redirected, error %ld\n", Name, Error);
-            if (Error != ERROR_SUCCESS)
+            Restored = Error == ERROR_SUCCESS;
+            if (Restored)
             {
-                RegCloseKey(Classes);
-                return;
+                Error = RegGetValueW(HKEY_CLASSES_ROOT, Decoder, L"Added", RRF_RT_REG_DWORD, NULL, NULL, NULL);
+                ok(Error == ERROR_FILE_NOT_FOUND, "%s: the private value shows in the classes, error %ld\n", Name, Error);
             }
-            Error = RegGetValueW(HKEY_CLASSES_ROOT, Decoder, L"Added", RRF_RT_REG_DWORD, NULL, NULL, NULL);
-            ok(Error == ERROR_FILE_NOT_FOUND, "%s: the private value shows in the classes, error %ld\n", Name, Error);
             ok(hr == S_OK, "%s: the registration returned 0x%lx\n", Name, hr);
 
             Error = RegGetValueW(Classes, Decoder, L"InputTypes", RRF_RT_REG_BINARY, NULL, NULL, NULL);
@@ -155,6 +155,7 @@ CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
     RegCloseKey(Classes);
     Error = RegDeleteTreeW(HKEY_CURRENT_USER, Root);
     ok(Error == ERROR_SUCCESS, "%s: could not delete the private key, error %ld\n", Name, Error);
+    return Restored;
 }
 
 static void
@@ -186,8 +187,7 @@ START_TEST(DecoderEnum)
     CheckListed(&CLSID_MSH264DecoderMFT, "H.264", &MFT_CATEGORY_VIDEO_DECODER, &MFMediaType_Video, &MFVideoFormat_H264);
     CheckListed(&ClsidVpxDecoder, "VP9", &MFT_CATEGORY_VIDEO_DECODER, &MFMediaType_Video, &MFVideoFormat_VP90);
     CheckListed(&CLSID_MSAACDecMFT, "AAC", &MFT_CATEGORY_AUDIO_DECODER, &MFMediaType_Audio, &MFAudioFormat_AAC);
-    CheckRegisteredAgain(RegisterWithApi, "MFTRegister");
-    if (is_reactos() && DECODERS_IN_IMAGE)
+    if (CheckRegisteredAgain(RegisterWithApi, "MFTRegister") && is_reactos() && DECODERS_IN_IMAGE)
         CheckLibraryRegisteredAgain();
 
     CoUninitialize();
