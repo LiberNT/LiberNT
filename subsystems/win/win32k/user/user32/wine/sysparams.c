@@ -649,6 +649,36 @@ DisplayConfigEdidPreferredSignal(
     return TRUE;
 }
 
+static VOID
+DisplayConfigTargetMonitorPath(
+    const DISPLAYCONFIG_LOCAL_PATH *Local,
+    WCHAR *Path,
+    UINT32 Length)
+{
+    D3DKMT_OPENADAPTERFROMLUID Open;
+    RXGK_TARGET_MONITOR_PACKET Target;
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_ESCAPE Escape;
+
+    memset(&Open, 0, sizeof(Open));
+    Open.AdapterLuid = Local->AdapterId;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&Open)))
+        return;
+    memset(&Target, 0, sizeof(Target));
+    Target.Size = sizeof(Target);
+    Target.Version = RXGK_TARGET_MONITOR_VERSION_1;
+    Target.VidPnTargetId = Local->TargetId;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hAdapter = Open.hAdapter;
+    Escape.Type = (D3DKMT_ESCAPETYPE)RXGK_ESCAPE_TARGET_MONITOR;
+    Escape.pPrivateDriverData = &Target;
+    Escape.PrivateDriverDataSize = sizeof(Target);
+    if (NT_SUCCESS(D3DKMTEscape(&Escape)))
+        lstrcpynW(Path, Target.InterfaceName, Length);
+    Close.hAdapter = Open.hAdapter;
+    D3DKMTCloseAdapter(&Close);
+}
+
 /***********************************************************************
  *              DisplayConfigGetDeviceInfo (USER32.@)
  */
@@ -766,8 +796,9 @@ DisplayConfigAnswerDeviceInfo(
             }
             memset(&Monitor, 0, sizeof(Monitor));
             Monitor.cb = sizeof(Monitor);
-            /* TODO: the monitor device path of a target no source drives */
-            if (Local->Active && EnumDisplayDevicesW(Local->GdiDeviceName, 0, &Monitor, EDD_GET_DEVICE_INTERFACE_NAME))
+            if (!Local->Active)
+                DisplayConfigTargetMonitorPath(Local, Name->monitorDevicePath, ARRAY_SIZE(Name->monitorDevicePath));
+            else if (EnumDisplayDevicesW(Local->GdiDeviceName, 0, &Monitor, EDD_GET_DEVICE_INTERFACE_NAME))
                 lstrcpynW(Name->monitorDevicePath, Monitor.DeviceID, ARRAY_SIZE(Name->monitorDevicePath));
             return ERROR_SUCCESS;
         }

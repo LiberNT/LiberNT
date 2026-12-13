@@ -2779,6 +2779,12 @@ DxgkTargetEnumEscape(
     _In_ ULONG Size);
 
 NTSTATUS
+DxgkTargetMonitorEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
 DxgkSourceDeviceEscape(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_updates_bytes_(Size) PVOID Packet,

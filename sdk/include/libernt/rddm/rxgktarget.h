@@ -82,3 +82,23 @@ typedef struct _RXGK_SOURCE_DEVICE_PACKET
 } RXGK_SOURCE_DEVICE_PACKET;
 
 C_ASSERT(sizeof(RXGK_SOURCE_DEVICE_PACKET) == 16);
+
+/*
+ * RXGK_ESCAPE_TARGET_MONITOR names the device interface of the monitor on a
+ * target, whether or not a source drives it. Answered by dxgkrnl itself; a
+ * target without a monitor returns STATUS_NOT_FOUND.
+ */
+#define RXGK_ESCAPE_TARGET_MONITOR          0x52580005U
+
+#define RXGK_TARGET_MONITOR_VERSION_1       1U
+
+typedef struct _RXGK_TARGET_MONITOR_PACKET
+{
+    UINT32 Size;                    /* sizeof(RXGK_TARGET_MONITOR_PACKET) */
+    UINT32 Version;                 /* RXGK_TARGET_MONITOR_VERSION_1 */
+    UINT32 VidPnTargetId;           /* in */
+    UINT32 Reserved;
+    WCHAR InterfaceName[128];       /* out: the user-mode form, \\?\... */
+} RXGK_TARGET_MONITOR_PACKET;
+
+C_ASSERT(sizeof(RXGK_TARGET_MONITOR_PACKET) == 272);

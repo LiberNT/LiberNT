@@ -500,7 +500,7 @@ FindActiveTarget(PCWSTR Device, LUID *AdapterId, UINT32 *TargetId)
 
 /* A monitor taken off the desktop stays connected, so the query of all paths still offers its target */
 static void
-TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId)
+TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId, PCWSTR MonitorPath)
 {
     DISPLAYCONFIG_TARGET_DEVICE_NAME TargetName;
     DISPLAYCONFIG_PATH_INFO *Paths;
@@ -557,7 +557,12 @@ TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId)
     Result = pDisplayConfigGetDeviceInfo(&TargetName.header);
     ok(Result == ERROR_SUCCESS, "the name of the detached target %u returned %ld\n", TargetId, Result);
     if (Result == ERROR_SUCCESS)
+    {
         ok(!TargetName.flags.friendlyNameForced, "the detached target %u has no monitor\n", TargetId);
+        ok(MonitorPath[0] && !lstrcmpiW(TargetName.monitorDevicePath, MonitorPath),
+           "the monitor of the detached target %u is %s, it was %s\n", TargetId, wine_dbgstr_w(TargetName.monitorDevicePath),
+           wine_dbgstr_w(MonitorPath));
+    }
 }
 
 static void
@@ -741,6 +746,7 @@ TestJoinWithoutMode(PCWSTR Device, LUID AdapterId, UINT32 TargetId)
 static void
 TestDetachedDisplay(void)
 {
+    DISPLAYCONFIG_TARGET_DEVICE_NAME TargetName;
     DISPLAY_DEVICEW Device;
     DEVMODEW Mode;
     DWORD Index;
@@ -779,6 +785,16 @@ TestDetachedDisplay(void)
         return;
     }
     HaveTarget = FindActiveTarget(Device.DeviceName, &TargetAdapter, &TargetId);
+    ZeroMemory(&TargetName, sizeof(TargetName));
+    if (HaveTarget)
+    {
+        TargetName.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        TargetName.header.size = sizeof(TargetName);
+        TargetName.header.adapterId = TargetAdapter;
+        TargetName.header.id = TargetId;
+        Result = pDisplayConfigGetDeviceInfo(&TargetName.header);
+        ok(Result == ERROR_SUCCESS, "the name of the target %u returned %ld\n", TargetId, Result);
+    }
     ok(HaveTarget, "no active path for %ls\n", Device.DeviceName);
 
     ZeroMemory(&Mode, sizeof(Mode));
@@ -788,7 +804,7 @@ TestDetachedDisplay(void)
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Device.DeviceName, Result);
     if (HaveTarget && Result == DISP_CHANGE_SUCCESSFUL)
     {
-        TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId);
+        TestInactiveTarget(Device.DeviceName, TargetAdapter, TargetId, TargetName.monitorDevicePath);
         TestJoinWithoutMode(Device.DeviceName, TargetAdapter, TargetId);
         Result = ApplyStored(Device.DeviceName, &Mode);
         ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls again returned %ld\n", Device.DeviceName, Result);

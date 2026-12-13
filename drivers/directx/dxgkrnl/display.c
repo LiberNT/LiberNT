@@ -3010,6 +3010,65 @@ DxgkTargetEnumEscape(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+DxgkTargetMonitorEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size)
+{
+    RXGK_TARGET_MONITOR_PACKET *Packet = (RXGK_TARGET_MONITOR_PACKET *)Buffer;
+    PDEVICE_OBJECT Pdo = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    PWSTR List;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    if (Packet == NULL || Size != sizeof(*Packet) || Packet->Size != sizeof(*Packet) ||
+        Packet->Version != RXGK_TARGET_MONITOR_VERSION_1)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlZeroMemory(Packet->InterfaceName, sizeof(Packet->InterfaceName));
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink; Pdo == NULL && Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (Child->Present && Child->Connected && Child->DeviceObject != NULL &&
+            Child->Descriptor.ChildDeviceType == TypeVideoOutput && Child->Descriptor.ChildUid == Packet->VidPnTargetId)
+        {
+            Pdo = Child->DeviceObject;
+            ObReferenceObject(Pdo);
+        }
+    }
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    if (Pdo == NULL)
+        return STATUS_NOT_FOUND;
+
+    Status = IoGetDeviceInterfaces(&GUID_DEVINTERFACE_MONITOR, Pdo, 0, &List);
+    ObDereferenceObject(Pdo);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (List[0] != L'\\' || List[1] != L'?' || List[2] != L'?' || List[3] != L'\\')
+    {
+        Status = STATUS_NOT_FOUND;
+    }
+    else
+    {
+        Status = RtlStringCchCopyW(Packet->InterfaceName, RTL_NUMBER_OF(Packet->InterfaceName), List);
+        if (NT_SUCCESS(Status))
+            Packet->InterfaceName[1] = L'\\';
+        else
+            RtlZeroMemory(Packet->InterfaceName, sizeof(Packet->InterfaceName));
+    }
+    ExFreePool(List);
+    return Status;
+}
+
 /* Same timing, compared field by field (the structure has padding). */
 static BOOLEAN
 DxgkpSignalInfoEqual(

@@ -6858,6 +6858,11 @@ DxgkpEscapeCaptured(
         Status = DxgkTargetEnumEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
         goto Cleanup;
     }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_MONITOR)
+    {
+        Status = DxgkTargetMonitorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
     if ((UINT)pEscape->Type == RXGK_ESCAPE_SOURCE_DEVICE)
     {
         Status = DxgkSourceDeviceEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
