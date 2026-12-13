@@ -298,6 +298,70 @@ FwMeasureScanLine(
     return (Kept == 1) ? ScanLine : Info->PixelsPerScanLine;
 }
 
+static
+EFI_GRAPHICS_OUTPUT_PROTOCOL*
+FwGetLinearGop(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
+    _Out_ PFW_GOP_TRANSFORM* Transform)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = ConsoleGop;
+
+    *Transform = NULL;
+    if (!ConsoleGop || !ConsoleGop->Mode || !ConsoleGop->Mode->Info)
+        return NULL;
+
+    *Transform = FwGetGopTransform(ConsoleGop);
+    if (*Transform)
+        Gop = (*Transform)->LinearGop;
+
+    if (!Gop->Mode ||
+        !Gop->Mode->Info ||
+        Gop->Mode->Info->PixelFormat >= PixelBltOnly ||
+        Gop->Mode->FrameBufferBase == 0 ||
+        Gop->Mode->FrameBufferSize == 0 ||
+        Gop->Mode->FrameBufferSize > MAXULONG)
+    {
+        return NULL;
+    }
+
+    return Gop;
+}
+
+/* Firmware that splits its console over several displays can list a GOP without a frame buffer first. */
+static
+EFI_GRAPHICS_OUTPUT_PROTOCOL*
+FwFindLinearGop(
+    _Out_ EFI_GRAPHICS_OUTPUT_PROTOCOL** ConsoleGop,
+    _Out_ PFW_GOP_TRANSFORM* Transform)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = NULL;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0;
+    UINTN i;
+
+    *ConsoleGop = NULL;
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
+                                                   &FwGraphicsOutputGuid,
+                                                   NULL,
+                                                   &HandleCount,
+                                                   &Handles)) ||
+        !Handles)
+    {
+        return NULL;
+    }
+
+    for (i = 0; i < HandleCount && !Gop; i++)
+    {
+        *ConsoleGop = NULL;
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)ConsoleGop)))
+            Gop = FwGetLinearGop(*ConsoleGop, Transform);
+    }
+    BootServices->FreePool(Handles);
+
+    return Gop;
+}
+
 BOOLEAN
 FwGetFrameBuffer(
     _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
@@ -311,26 +375,16 @@ FwGetFrameBuffer(
 
     if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid,
                                                                   NULL,
-                                                                  (VOID**)&Gop)) ||
-        !Gop->Mode ||
-        !Gop->Mode->Info)
+                                                                  (VOID**)&ConsoleGop)))
     {
         return FALSE;
     }
 
-    ConsoleGop = Gop;
-    Transform = FwGetGopTransform(Gop);
-    if (Transform)
-        Gop = Transform->LinearGop;
-
-    if (!Gop->Mode ||
-        !Gop->Mode->Info ||
-        Gop->Mode->FrameBufferBase == 0 ||
-        Gop->Mode->FrameBufferSize == 0 ||
-        Gop->Mode->FrameBufferSize > MAXULONG)
-    {
+    Gop = FwGetLinearGop(ConsoleGop, &Transform);
+    if (!Gop)
+        Gop = FwFindLinearGop(&ConsoleGop, &Transform);
+    if (!Gop)
         return FALSE;
-    }
 
     Info = Gop->Mode->Info;
     RtlZeroMemory(Data, sizeof(*Data));
