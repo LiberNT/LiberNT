@@ -153,14 +153,14 @@ static void TestLists(PCSTR Where)
                 ok(!memcmp(Buffer, Expected, Size), "%s, %s, %s, item %u: wrong contents\n",
                    Where, MethodNames[Method], Lists[i].Name, j);
                 ok(WrittenBytes() == Size, "%s, %s, %s, item %u: %Iu bytes written, expected %Iu\n",
-                   Where, MethodNames[Method], Lists[i].Name, j, WrittenBytes(), Size);
+                   Where, MethodNames[Method], Lists[i].Name, j, (size_t)WrittenBytes(), (size_t)Size);
             }
             ok(GetText(Method, &Lists[i], Count, &Result), "%s, %s, %s, no item: not sent, error %lu\n",
                Where, MethodNames[Method], Lists[i].Name, GetLastError());
             ok(Result == LB_ERR, "%s, %s, %s, no item: result %Id\n",
                Where, MethodNames[Method], Lists[i].Name, (INT_PTR)Result);
             ok(WrittenBytes() == 0, "%s, %s, %s, no item: %Iu bytes written\n",
-               Where, MethodNames[Method], Lists[i].Name, WrittenBytes());
+               Where, MethodNames[Method], Lists[i].Name, (size_t)WrittenBytes());
         }
     }
 }
@@ -175,7 +175,7 @@ static void TestDefWindowProc(void)
         memset(Buffer, FILL, sizeof(Buffer));
         Result = DefWindowProcW(Lists[i].Window, Lists[i].GetText, 0, (LPARAM)Buffer);
         ok(Result == 0, "DefWindowProcW, %s: result %Id\n", Lists[i].Name, (INT_PTR)Result);
-        ok(WrittenBytes() == 0, "DefWindowProcW, %s: %Iu bytes written\n", Lists[i].Name, WrittenBytes());
+        ok(WrittenBytes() == 0, "DefWindowProcW, %s: %Iu bytes written\n", Lists[i].Name, (size_t)WrittenBytes());
     }
 }
 
