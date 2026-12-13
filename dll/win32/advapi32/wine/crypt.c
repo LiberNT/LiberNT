@@ -1539,9 +1539,15 @@ BOOL WINAPI CryptGetDefaultProviderA (DWORD dwProvType, DWORD *pdwReserved,
 
 	TRACE("(%ld, %p, %08lx, %p, %p)\n", dwProvType, pdwReserved, dwFlags, pszProvName, pcbProvName);
 
+#ifdef __REACTOS__
+	/* A failing size query must not leave the conversion below running
+	 * against an indeterminate length or fabricate a default provider. */
 	if (!CryptGetDefaultProviderW(dwProvType, pdwReserved, dwFlags, NULL, &bufsize) &&
 	    GetLastError() != ERROR_MORE_DATA)
 		return FALSE;
+#else
+	CryptGetDefaultProviderW(dwProvType, pdwReserved, dwFlags, NULL, &bufsize);
+#endif
 	if ( pszProvName && !(str = CRYPT_Alloc(bufsize)) )
 	{
 		SetLastError(ERROR_NOT_ENOUGH_MEMORY);
