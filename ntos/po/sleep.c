@@ -366,9 +366,6 @@ PopRegisterPowerStateHandler(
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
 
-    if (PowerStateHandler->Type == PowerStateSleeping4)
-        PopHiberPlatformSupported();
-
     DPRINT1("Power state handler %u registered\n", PowerStateHandler->Type);
     return STATUS_SUCCESS;
 }
