@@ -12,6 +12,7 @@ list(APPEND SOURCE
     OpenFolderHotkey.c
     RoundShapes.c
     RunOnce.c
+    SecondaryClockPanel.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c

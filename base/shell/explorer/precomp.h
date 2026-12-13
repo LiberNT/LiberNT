@@ -322,9 +322,12 @@ static inline HWND
 ShellTrayNotifyWindow(HWND hwndTray)
 {
     HWND hwndNotify = FindWindowExW(hwndTray, NULL, L"TrayNotifyWnd", NULL);
-    HWND hwndPanel = hwndNotify ? NULL : FindWindowW(SHELL_TRAY_PANEL_CLASS, NULL);
+    HWND hwndPanel = NULL;
 
-    return hwndPanel ? FindWindowExW(hwndPanel, NULL, L"TrayNotifyWnd", NULL) : hwndNotify;
+    /* The panels of other taskbars hold a clock only */
+    while (!hwndNotify && (hwndPanel = FindWindowExW(NULL, hwndPanel, SHELL_TRAY_PANEL_CLASS, NULL)) != NULL)
+        hwndNotify = FindWindowExW(hwndPanel, NULL, L"TrayNotifyWnd", NULL);
+    return hwndNotify;
 }
 
 #define ASSERT(cond) \
