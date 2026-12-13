@@ -2553,10 +2553,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeMultiply && *operation != _FpCodeSubtract &&
         *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
         *operation != _FpCodeFmax && *operation != _FpCodeCompare &&
-        *operation != _FpCodeRound && *operation != _FpCodeConvert)
+        *operation != _FpCodeRound && *operation != _FpCodeConvert &&
+        *operation != _FpCodeConvertTrunc)
         return FALSE;
     if (have_vex && *operation == _FpCodeConvert &&
-        !(opcode == 0x5a && (have_f2_prefix || have_f3_prefix)))
+        !(opcode == 0x5a && (have_f2_prefix || have_f3_prefix)) &&
+        !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
+        return FALSE;
+    if (have_vex && *operation == _FpCodeConvertTrunc &&
+        !(opcode == 0x2c && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeCompare &&
         !(*packed_double_operands || *packed_single_operands) && opcode != 0xc2 &&
