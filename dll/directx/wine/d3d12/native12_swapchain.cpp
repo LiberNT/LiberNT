@@ -1605,6 +1605,8 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.Info.Width = desc.Width;
         req.Info.Height = desc.Height;
         req.Info.Format = desc.Format;
+        req.SourceWidth = source_width;
+        req.SourceHeight = source_height;
         req.Flags = DWM_DCOMP_SURFACE_RETAINED;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
             req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
@@ -1758,8 +1760,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed && !record.exchange.Window) SetEvent(release);
-        else if (completed)
+        if (completed)
         {
             ResetEvent(release);
             if (record.composition)
