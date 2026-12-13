@@ -31,6 +31,7 @@ list(APPEND SOURCE
     pipeline.cpp
     pipelib.cpp
     placedres.cpp
+    presentwait.cpp
     psodesc.cpp
     queryheap.cpp
     queue.cpp
