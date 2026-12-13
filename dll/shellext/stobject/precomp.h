@@ -49,6 +49,7 @@ extern HINSTANCE g_hInstance;
 #define STANDALONESERVICEMASK 0xF0000000
 
 #include "csystray.h"
+#include <menuglyphs.h>
 
 typedef HRESULT(STDMETHODCALLTYPE * PFNSTINIT)     (_In_ CSysTray * pSysTray);
 typedef HRESULT(STDMETHODCALLTYPE * PFNSTSHUTDOWN) (_In_ CSysTray * pSysTray);

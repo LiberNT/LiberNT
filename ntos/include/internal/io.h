@@ -497,6 +497,12 @@ FsRtlpMarkCallerEcps(
     _In_ struct _ECP_LIST *EcpList);
 
 //
+// PnP device API device
+//
+NTSTATUS
+PnpDevApiInitialize(VOID);
+
+//
 // PnP software devices
 //
 VOID

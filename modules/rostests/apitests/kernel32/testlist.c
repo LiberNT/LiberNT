@@ -53,6 +53,7 @@ extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
+extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
@@ -70,6 +71,7 @@ extern void func_CopyContext(void);
 extern void func_CopyFile(void);
 extern void func_ZeroFillExtend(void);
 extern void func_OplockCreate(void);
+extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
@@ -366,6 +368,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
+    { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
@@ -383,6 +386,7 @@ const struct test winetest_testlist[] =
     { "CopyFile",                func_CopyFile },
     { "ZeroFillExtend",          func_ZeroFillExtend },
     { "OplockCreate",            func_OplockCreate },
+    { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },

@@ -8,6 +8,7 @@
 #include "shelltest.h"
 
 #include <shlwapi.h>
+#include <versionhelpers.h>
 #include <unknownbase.h>
 #include <shlguid_undoc.h>
 #include <uiautomationclient.h>
@@ -489,6 +490,239 @@ static void TestDesktopNetworkFind()
     DestroyMenu(menu);
 }
 
+class CEmptyList : public CUnknownBase<IEnumIDList>
+{
+protected:
+    const QITAB* GetQITab() override
+    {
+        static const QITAB tab[] = {{ &IID_IEnumIDList, OFFSETOFCLASS(IEnumIDList, CEmptyList) }, {0}};
+        return tab;
+    }
+
+public:
+    CEmptyList() : CUnknownBase(false, 1)
+    {
+    }
+
+    STDMETHOD(Next)(ULONG, PITEMID_CHILD *, ULONG *fetched) override
+    {
+        if (fetched)
+            *fetched = 0;
+        return S_FALSE;
+    }
+
+    STDMETHOD(Skip)(ULONG) override
+    {
+        return S_FALSE;
+    }
+
+    STDMETHOD(Reset)() override
+    {
+        return S_OK;
+    }
+
+    STDMETHOD(Clone)(IEnumIDList **) override
+    {
+        return E_NOTIMPL;
+    }
+};
+
+class CEmptyFolder : public CUnknownBase<IShellFolder>
+{
+protected:
+    const QITAB* GetQITab() override
+    {
+        static const QITAB tab[] = {{ &IID_IShellFolder, OFFSETOFCLASS(IShellFolder, CEmptyFolder) }, {0}};
+        return tab;
+    }
+
+public:
+    UINT m_nullItems = 0;
+    CEmptyList m_list;
+
+    CEmptyFolder() : CUnknownBase(false, 1)
+    {
+    }
+
+    HRESULT CountNullItems(UINT count, PCUITEMID_CHILD_ARRAY items)
+    {
+        for (UINT i = 0; i < count; i++)
+            m_nullItems += !items[i];
+        return E_INVALIDARG;
+    }
+
+    STDMETHOD(ParseDisplayName)(HWND, LPBC, LPWSTR, ULONG *, PIDLIST_RELATIVE *, ULONG *) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(EnumObjects)(HWND, SHCONTF, IEnumIDList **list) override
+    {
+        m_list.AddRef();
+        *list = &m_list;
+        return S_OK;
+    }
+
+    STDMETHOD(BindToObject)(PCUIDLIST_RELATIVE, LPBC, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(BindToStorage)(PCUIDLIST_RELATIVE, LPBC, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(CompareIDs)(LPARAM, PCUIDLIST_RELATIVE, PCUIDLIST_RELATIVE) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(CreateViewObject)(HWND, REFIID, void **) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(GetAttributesOf)(UINT count, PCUITEMID_CHILD_ARRAY items, SFGAOF *) override
+    {
+        return CountNullItems(count, items);
+    }
+
+    STDMETHOD(GetUIObjectOf)(HWND, UINT count, PCUITEMID_CHILD_ARRAY items, REFIID, UINT *, void **) override
+    {
+        return CountNullItems(count, items);
+    }
+
+    STDMETHOD(GetDisplayNameOf)(PCUITEMID_CHILD, SHGDNF, STRRET *) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHOD(SetNameOf)(HWND, PCUITEMID_CHILD, LPCWSTR, SHGDNF, PITEMID_CHILD *) override
+    {
+        return E_NOTIMPL;
+    }
+};
+
+static void TestEmptyLine(HWND toolbar, const CEmptyFolder &folder)
+{
+    const UINT changeTrackedItem = WM_APP + 42, hotTrackTimer = 1;
+    WCHAR text[128] = L"";
+    TBBUTTON button = { 0 };
+    int count = (int)SendMessageW(toolbar, TB_BUTTONCOUNT, 0, 0);
+
+    ok(folder.m_nullItems == 0, "Filling the menu asked the folder about %u items that do not exist\n",
+       folder.m_nullItems);
+    if (!IsReactOS())
+    {
+        ok(count == 0, "The empty menu has %d lines\n", count);
+        return;
+    }
+
+    ok(count == 1, "The empty menu has %d lines\n", count);
+    if (count != 1 || !SendMessageW(toolbar, TB_GETBUTTON, 0, (LPARAM)&button))
+    {
+        ok(count != 1, "The line of the empty menu could not be read\n");
+        return;
+    }
+    ok(!(button.fsState & TBSTATE_ENABLED), "The empty line is enabled, state %#x\n", button.fsState);
+    count = (int)SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, 0);
+    ok(count > 0 && count < (int)_countof(text), "The text of the empty line has %d characters\n", count);
+    if (count > 0 && count < (int)_countof(text))
+    {
+        SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, (LPARAM)text);
+        trace("The empty line is %s\n", wine_dbgstr_w(text));
+    }
+
+    /* LiberNT's own messages for a pointer that rests on the line */
+    SendMessageW(toolbar, changeTrackedItem, 0, MAKELPARAM(FALSE, TRUE));
+    SendMessageW(toolbar, WM_TIMER, hotTrackTimer, 0);
+    ok(folder.m_nullItems == 0, "Resting on the empty line asked the folder about %u items that do not exist\n",
+       folder.m_nullItems);
+}
+
+/* The "(Empty)" line of a menu without items stands for no item of the folder */
+START_TEST(MenuBandEmptyFolder)
+{
+    HRESULT initialization = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HWND parent = CreateWindowExW(0, L"EDIT", NULL, WS_POPUP, 0, 0, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    CEmptyFolder folder;
+    CDummyWindow *site = NULL;
+    IShellMenu *menu = NULL;
+    IDockingWindow *window = NULL;
+    IObjectWithSite *withSite = NULL;
+    HWND toolbar = NULL;
+    BOOL shown = FALSE;
+    HRESULT hr;
+
+    ok(SUCCEEDED(initialization), "CoInitializeEx returned 0x%lx\n", initialization);
+    ok(parent != NULL, "No parent window: %lu\n", GetLastError());
+    if (FAILED(initialization) || !parent)
+        goto cleanup;
+    site = new CDummyWindow(parent);
+    site->AddRef();
+
+    hr = CoCreateInstance(CLSID_MenuBand, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&menu));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->QueryInterface(IID_PPV_ARGS(&window));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->QueryInterface(IID_PPV_ARGS(&withSite));
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+
+    hr = menu->Initialize(NULL, 0, ANCESTORDEFAULT, SMINIT_TOPLEVEL | SMINIT_VERTICAL);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = menu->SetShellFolder(&folder, NULL, NULL, 0);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = withSite->SetSite(site);
+    ok_hr(hr, S_OK);
+    if (hr != S_OK)
+        goto cleanup;
+    hr = window->ShowDW(TRUE);
+    ok_hr(hr, S_FALSE);
+    shown = SUCCEEDED(hr);
+    if (!shown)
+        goto cleanup;
+    hr = window->GetWindow(&toolbar);
+    ok_hr(hr, S_OK);
+    ok(toolbar != NULL, "The menu has no window\n");
+    if (hr != S_OK || !toolbar)
+        goto cleanup;
+
+    if (CheckWindowClass(toolbar, TOOLBARCLASSNAMEW))
+        TestEmptyLine(toolbar, folder);
+    else
+        win_skip("The menu is not a toolbar\n");
+
+cleanup:
+    if (shown)
+        window->CloseDW(0);
+    if (withSite)
+    {
+        withSite->SetSite(NULL);
+        withSite->Release();
+    }
+    if (window)
+        window->Release();
+    if (menu)
+        menu->Release();
+    if (site)
+        site->Release();
+    if (parent)
+        DestroyWindow(parent);
+    if (SUCCEEDED(initialization))
+        CoUninitialize();
+}
+
 START_TEST(DesktopNetworkFind)
 {
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
@@ -531,6 +765,104 @@ START_TEST(menu)
     test_CShellMenu();
     test_CShellMenu_callbacks(shellFolder, hmenu);
     test_CShellMenu_with_DeskBar(shellFolder, hmenu);
+}
+
+START_TEST(ShellMergeMenusBitmap)
+{
+    HMENU source = CreatePopupMenu(), target = CreatePopupMenu();
+    HBITMAP bitmap = CreateBitmap(16, 16, 1, 32, NULL);
+    MENUITEMINFOW item = { sizeof(item) };
+    WCHAR text[32] = L"";
+
+    ok(source && target && bitmap, "Setup failed\n");
+    item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP;
+    item.wID = 1;
+    item.dwTypeData = const_cast<LPWSTR>(L"Item");
+    item.hbmpItem = bitmap;
+    ok(InsertMenuItemW(source, 0, TRUE, &item), "InsertMenuItemW failed\n");
+    Shell_MergeMenus(target, source, 0, 100, 0x7FFF, 0);
+    ok_int(GetMenuItemCount(target), 1);
+
+    ZeroMemory(&item, sizeof(item));
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP;
+    item.dwTypeData = text;
+    item.cch = _countof(text);
+    ok(GetMenuItemInfoW(target, 0, TRUE, &item), "GetMenuItemInfoW failed\n");
+    ok_int(item.wID, 101);
+    ok_wstr(text, L"Item");
+    ok_ptr(item.hbmpItem, bitmap);
+
+    DestroyMenu(source);
+    DestroyMenu(target);
+    DeleteObject(bitmap);
+}
+
+START_TEST(StaticVerbIcon)
+{
+    static const WCHAR verbKey[] = L".lntverbicon\\shell\\lntverbicon";
+    WCHAR icon[MAX_PATH + 8], path[MAX_PATH];
+    HKEY key;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L".lntverbicon\\shell\\lntverbicon\\command", 0, NULL, 0, KEY_WRITE, NULL,
+                        &key, NULL) != ERROR_SUCCESS)
+    {
+        skip("Cannot register the test class\n");
+        return;
+    }
+    RegSetValueExW(key, NULL, 0, REG_SZ, (const BYTE *)L"cmd.exe /c rem", sizeof(L"cmd.exe /c rem"));
+    RegCloseKey(key);
+    GetSystemDirectoryW(icon, MAX_PATH);
+    lstrcatW(icon, L"\\shell32.dll,0");
+    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, verbKey, L"Icon", REG_SZ, icon, (lstrlenW(icon) + 1) * sizeof(WCHAR)),
+            ERROR_SUCCESS);
+
+    GetTempPathW(_countof(path), path);
+    lstrcatW(path, L"verbicon.lntverbicon");
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileW failed\n");
+    CloseHandle(file);
+
+    {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidl;
+        CComPtr<IShellFolder> folder;
+        CComPtr<IContextMenu> contextMenu;
+        PCUITEMID_CHILD child = NULL;
+        HMENU menu = CreatePopupMenu();
+        BOOL found = FALSE;
+
+        ok_hr(SHParseDisplayName(path, NULL, &pidl, 0, NULL), S_OK);
+        ok_hr(SHBindToParent(pidl, IID_IShellFolder, (void **)&folder, &child), S_OK);
+        if (folder)
+            ok_hr(folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, (void **)&contextMenu), S_OK);
+        if (contextMenu)
+        {
+            HRESULT hr = contextMenu->QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+            ok(SUCCEEDED(hr), "QueryContextMenu returned 0x%lx\n", hr);
+            for (int i = 0; i < GetMenuItemCount(menu); i++)
+            {
+                MENUITEMINFOW item = { sizeof(item), MIIM_ID | MIIM_FTYPE | MIIM_BITMAP };
+                WCHAR verb[64] = L"";
+
+                if (!GetMenuItemInfoW(menu, i, TRUE, &item) || (item.fType & MFT_SEPARATOR) || item.wID < 1 ||
+                    FAILED(contextMenu->GetCommandString(item.wID - 1, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb))) ||
+                    lstrcmpiW(verb, L"lntverbicon"))
+                {
+                    continue;
+                }
+                found = TRUE;
+                ok(item.hbmpItem != NULL, "The verb with an Icon value has no bitmap\n");
+            }
+        }
+        ok(found, "The test verb is not in the menu\n");
+        DestroyMenu(menu);
+    }
+
+    DeleteFileW(path);
+    SHDeleteKeyW(HKEY_CLASSES_ROOT, L".lntverbicon");
+    if (SUCCEEDED(init))
+        CoUninitialize();
 }
 
 struct StartButtonMenuObservation

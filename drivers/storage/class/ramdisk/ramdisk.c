@@ -2379,7 +2379,7 @@ RamdiskCreateRamdisk(IN PDEVICE_OBJECT DeviceObject,
     if (DiskType <= RAMDISK_MEMORY_MAPPED_DISK)
     {
         /* Validate the file name */
-        FileNameStart = (PWCHAR)((ULONG_PTR)Input + Length);
+        FileNameStart = (PWCHAR)((ULONG_PTR)Input + (Length & ~(sizeof(WCHAR) - 1)));
         FileNameEnd = Input->FileName + 1;
         while ((FileNameEnd < FileNameStart) && *(FileNameEnd)) FileNameEnd++;
         if (FileNameEnd == FileNameStart) return STATUS_INVALID_PARAMETER;
@@ -3155,13 +3155,13 @@ SendIrpToThread(IN PDEVICE_OBJECT DeviceObject,
 {
     PIO_WORKITEM WorkItem;
 
-    /* Mark the IRP pending */
-    IoMarkIrpPending(Irp);
-
     /* Allocate a work item */
     WorkItem = IoAllocateWorkItem(DeviceObject);
     if (WorkItem)
     {
+        /* Mark the IRP pending */
+        IoMarkIrpPending(Irp);
+
         /* Queue it up */
         Irp->Tail.Overlay.DriverContext[0] = WorkItem;
         IoQueueWorkItem(WorkItem, RamdiskWorkerThread, DelayedWorkQueue, Irp);
@@ -5752,6 +5752,7 @@ RamdiskScsi(IN PDEVICE_OBJECT DeviceObject,
     Status = SendIrpToThread(DeviceObject, Irp);
     if (Status != STATUS_PENDING)
     {
+        IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
         goto CompleteIRP;
     }
 

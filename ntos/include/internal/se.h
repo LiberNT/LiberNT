@@ -642,6 +642,12 @@ SeGetLogonIdDeviceMap(
     _In_ PLUID LogonId,
     _Out_ PDEVICE_MAP *DeviceMap);
 
+NTSTATUS
+NTAPI
+SeGetTokenDeviceMap(
+    _In_ PACCESS_TOKEN Token,
+    _Out_ PDEVICE_MAP *DeviceMap);
+
 BOOLEAN
 NTAPI
 SeRmInitPhase1(VOID);

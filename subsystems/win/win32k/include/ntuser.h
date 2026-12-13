@@ -3503,6 +3503,7 @@ NtUserSetShellWindowEx(
     HWND hwndShellListView);
 
 #define SSCF_ROS_UPDATEDEFAULTS 0x80000000
+#define SSCF_ROS_DEFAULTSONLY   0x40000000
 
 BOOL
 NTAPI

@@ -571,6 +571,31 @@ FwReadBootFile(
     return FwReadDeviceFile(FwGetBootDeviceHandle(), Path, Size);
 }
 
+static
+BOOLEAN
+FwBootVolumeIsWritable(
+    _In_ EFI_HANDLE Device)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    EFI_DEVICE_PATH_PROTOCOL* Node;
+
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwBlockIoGuid, (VOID**)&BlockIo)) &&
+        BlockIo->Media->ReadOnly)
+    {
+        return FALSE;
+    }
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwDevicePathGuid, (VOID**)&Node)))
+    {
+        for (; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node))
+        {
+            if (DevicePathType(Node) == MEDIA_DEVICE_PATH && DevicePathSubType(Node) == MEDIA_CDROM_DP)
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
@@ -586,6 +611,7 @@ FwWriteBootFile(
     BOOLEAN Written = FALSE;
 
     if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
         EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
         EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
     {
@@ -625,6 +651,7 @@ FwRewriteBootFile(
     BOOLEAN Written = FALSE;
 
     if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
         EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
         EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
     {

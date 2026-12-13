@@ -987,7 +987,7 @@ KsFreeObjectCreateItem(
     KSOBJECT_CREATE_ITEM Item;
 
     RtlZeroMemory(&Item, sizeof(KSOBJECT_CREATE_ITEM));
-    RtlInitUnicodeString(&Item.ObjectClass, CreateItem->Buffer);
+    Item.ObjectClass = *CreateItem;
 
     return KspObjectFreeCreateItems(Header, &Item);
 }

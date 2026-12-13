@@ -50,6 +50,7 @@ BEGIN
         END
         POPUP "Н&астройка", IDM_SETTINGS
         BEGIN
+            MENUITEM "Н&астройка", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "П&анель управления", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Безопасность...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

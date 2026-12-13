@@ -1879,6 +1879,7 @@ IntPatBlt(
     DC_vPrepareDCsForBlit(pdc, &DestRect, NULL, NULL);
 
     psurf = pdc->dclevel.pSurface;
+    ASSERT(psurf != NULL);
 
     ret = IntEngBitBlt(&psurf->SurfObj,
                        NULL,
@@ -1917,7 +1918,7 @@ IntGdiPolyPatBlt(
         return FALSE;
     }
 
-    if (pdc->dctype == DCTYPE_INFO)
+    if ((pdc->dctype == DCTYPE_INFO) || (pdc->dclevel.pSurface == NULL))
     {
         DC_UnlockDc(pdc);
         /* Yes, Windows really returns TRUE in this case */

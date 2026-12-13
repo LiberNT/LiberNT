@@ -57,6 +57,7 @@ list(APPEND SOURCE
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
+    ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
@@ -73,6 +74,7 @@ list(APPEND SOURCE
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c

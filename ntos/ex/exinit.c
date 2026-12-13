@@ -532,6 +532,8 @@ ExpInitNlsSection(VOID)
 
     if (ExpNlsTableBase == NULL || ExpNlsTableSize == 0) return FALSE;
 
+    if (!ExpCreateNlsDirectory()) return FALSE;
+
     Tables = ExAllocatePoolWithTag(NonPagedPool, ExpNlsTableSize, TAG_INIT);
     if (Tables == NULL) return FALSE;
 

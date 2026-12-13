@@ -860,7 +860,7 @@ NtDisplayString(
 
     Oem.Length = 0;
     Oem.MaximumLength = 0;
-    Oem.Buffer = ExAllocatePoolZero(PagedPool, Length, INBV_TAG);
+    Oem.Buffer = ExAllocatePoolZero(NonPagedPool, Length, INBV_TAG);
 
     if (Oem.Buffer == NULL)
     {

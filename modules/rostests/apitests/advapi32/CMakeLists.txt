@@ -14,18 +14,21 @@ list(APPEND SOURCE
     CopySid.c
     FileSecurityOwner.c
     RedistributableFileOwner.c
+    CreateProcessAsUserOwner.c
     CreateProcessAsUserToken.c
     CreateProcessWithLogon.c
     CreateProcessWithToken.c
     CreateProcessWithTokenChild.c
     CreateService.c
     CryptCreateHash.c
+    CryptSvc.c
     DssSessionKeys.c
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
+    LsaPolicyAccess.c
     SechostExports.c
     WmiInstanceName.c
     ServiceDynamic.c
@@ -84,12 +87,14 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
+    ServiceProcessAccess.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c
     ServiceRegistryState.c
     ServiceNetwork.c
     ServicePowerSetting.c
+    ServiceStartTogether.c
     StartServiceCtrlDispatcher.c
     TriggerInfo.c
     TokenBnoIsolation.c

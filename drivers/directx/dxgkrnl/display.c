@@ -5180,7 +5180,7 @@ DxgkpEnumMonitorPdos(
         DxgkVidPnDestroy(hVidPn);
     }
 
-    Array = ExAllocatePoolZero(PagedPool, (TargetCount + 1) * sizeof(VIDEO_MONITOR_DEVICE), TAG_DXGK_DISPLAY);
+    Array = ExAllocatePoolZero(NonPagedPool, (TargetCount + 1) * sizeof(VIDEO_MONITOR_DEVICE), TAG_DXGK_DISPLAY);
     if (Array == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     if (TargetCount != 0)

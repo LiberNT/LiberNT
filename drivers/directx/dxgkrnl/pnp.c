@@ -162,7 +162,7 @@ DxgkpSnapshotChildrenForPoll(
         return STATUS_SUCCESS;
     if (Capacity > MAXULONG / sizeof(*Snapshot))
         return STATUS_INTEGER_OVERFLOW;
-    Snapshot = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Snapshot), TAG_DXGK_RESOURCES);
+    Snapshot = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Snapshot), TAG_DXGK_RESOURCES);
     if (Snapshot == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
@@ -2028,7 +2028,7 @@ DxgkpQueryBusRelations(
                       Count);
 
         Rel = (PDEVICE_RELATIONS)ExAllocatePoolWithTag(
-                  PagedPool,
+                  NonPagedPool,
                   FIELD_OFFSET(DEVICE_RELATIONS, Objects) +
                       Count * sizeof(PDEVICE_OBJECT),
                   TAG_DXGK_RESOURCES);

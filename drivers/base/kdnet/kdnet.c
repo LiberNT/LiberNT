@@ -19,9 +19,6 @@ volatile LONG KdNetReady;
 BOOLEAN KdNetNative;
 BOOLEAN KdNetBroadcasting;
 
-#if DBG
-static ULONG64 KdpLinkSince;
-#endif
 static LARGE_INTEGER KdpFrequency;
 static LONGLONG KdpLastCounter;
 static ULONG64 KdpClockOffset;
@@ -90,36 +87,6 @@ KdpShowHost(VOID)
     KdNetHost.ShowPrompt(NULL);
 }
 
-#if DBG
-static
-VOID
-KdpUpdateBroadcast(
-    _In_ ULONG64 Now)
-{
-    if (!KdNetOptions.BroadcastFallback)
-        return;
-
-    if (KdIpAddress)
-    {
-        KdNetBroadcasting = FALSE;
-        return;
-    }
-
-    if (!KdNicLinkState)
-    {
-        KdpLinkSince = 0;
-        return;
-    }
-
-    if (!KdpLinkSince)
-        KdpLinkSince = Now;
-
-    /* A link that gets no address is a cable straight to a host, which runs no DHCP server */
-    if (Now - KdpLinkSince >= KDNET_ADDRESS_WAIT)
-        KdNetBroadcasting = TRUE;
-}
-#endif
-
 VOID
 KdNetService(VOID)
 {
@@ -141,9 +108,6 @@ KdNetService(VOID)
     }
 
     Now = KdNetTime();
-#if DBG
-    KdpUpdateBroadcast(Now);
-#endif
     KdIpTimer(Now);
     if (KdNetNative)
         KdNativeTimer(Now);
@@ -212,7 +176,7 @@ KdpParseOptions(
     ULONG Values[4], i;
     PCSTR Text;
     PCHAR Secret;
-#if DBG
+#if DBG && defined(REMOTE_ASSISTANCE)
     BOOLEAN NoHost;
 #endif
 
@@ -227,15 +191,11 @@ KdpParseOptions(
         return;
 
 #if DBG
-    NoHost = !KdpFindOption(Options, "HOST_IP");
-#ifdef REMOTE_ASSISTANCE
-    NoHost = NoHost && !KdpFindOption(Options, "HOST_NAME");
-#endif
     Text = KdpFindOption(Options, "LOCAL_BROADCAST");
     KdNetOptions.Broadcast = Text && *Text == '1';
-    KdNetOptions.BroadcastFallback = NoHost && !Text;
     KdNetBroadcasting = KdNetOptions.Broadcast;
 #ifdef REMOTE_ASSISTANCE
+    NoHost = !KdpFindOption(Options, "HOST_IP") && !KdpFindOption(Options, "HOST_NAME");
     if (NoHost && !KdNetOptions.Broadcast)
         RtlCopyMemory(KdNetOptions.HostName, KDNET_DEFAULT_HOST, sizeof(KDNET_DEFAULT_HOST));
 #endif
@@ -459,10 +419,9 @@ KdpTerminalQueryStatus(
     else if (!KdIpAddress)
     {
         Length = _snprintf(Buffer, Size,
-                           "Network debugger: %02x-%02x-%02x-%02x-%02x-%02x has no address yet%s",
+                           "Network debugger: %02x-%02x-%02x-%02x-%02x-%02x has no address yet",
                            KdNicAddress[0], KdNicAddress[1], KdNicAddress[2],
-                           KdNicAddress[3], KdNicAddress[4], KdNicAddress[5],
-                           KdNetOptions.BroadcastFallback ? ", broadcasts to UDP port 6666 without one" : "");
+                           KdNicAddress[3], KdNicAddress[4], KdNicAddress[5]);
     }
 #ifdef REMOTE_ASSISTANCE
     else if (KdpHostUnresolved())
@@ -559,7 +518,6 @@ KdDebuggerInitialize0(
         return STATUS_INVALID_PARAMETER;
     KdpParseOptions(LoaderBlock->LoadOptions);
     KdNetOptions.Broadcast = FALSE;
-    KdNetOptions.BroadcastFallback = FALSE;
     KdNetBroadcasting = FALSE;
 #ifdef REMOTE_ASSISTANCE
     KdNetOptions.HostName[0] = ANSI_NULL;

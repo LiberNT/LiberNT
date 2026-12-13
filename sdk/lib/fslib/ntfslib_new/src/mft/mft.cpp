@@ -487,7 +487,8 @@ NTSTATUS
 MasterFileTable::GetFileRecordInDirectory(
     _In_  PFileRecord ParentDirectory,
     _In_  PWCHAR Name,
-    _Out_ PFileRecord* File)
+    _Out_ PFileRecord* File,
+    _In_  BOOLEAN CanonicalizeName)
 {
     Directory ParentIndex(DiskVolume);
     PFileRecord FoundFile;
@@ -500,7 +501,8 @@ MasterFileTable::GetFileRecordInDirectory(
 
     Status = ParentIndex.FindNextFile(ParentDirectory,
                                       Name,
-                                      &FileReference);
+                                      &FileReference,
+                                      CanonicalizeName);
     if (!NT_SUCCESS(Status))
         return Status;
 

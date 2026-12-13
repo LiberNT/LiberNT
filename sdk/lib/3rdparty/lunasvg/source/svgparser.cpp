@@ -714,8 +714,9 @@ bool Document::parse(const char* data, size_t length)
     std::string styleSheet;
     SVGElement* currentElement = nullptr;
     int ignoring = 0;
+    std::vector<std::string> openTags;
     auto handleText = [&](const std::string_view& text, bool in_cdata) {
-        if(text.empty() || currentElement == nullptr || ignoring > 0)
+        if(text.empty() || currentElement == nullptr || ignoring > 0 || (!openTags.empty() && !openTags.back().empty()))
             return;
         if(currentElement->id() != ElementID::Text && currentElement->id() != ElementID::Tspan && currentElement->id() != ElementID::Style) {
             return;
@@ -809,10 +810,19 @@ bool Document::parse(const char* data, size_t length)
             if(!readIdentifier(input, buffer))
                 return false;
             if(ignoring == 0) {
-                auto id = elementid(buffer);
-                if(id != currentElement->id())
+                if(openTags.empty())
                     return false;
-                currentElement = currentElement->parentElement();
+                if(!openTags.back().empty()) {
+                    if(openTags.back() != buffer)
+                        return false;
+                } else {
+                    auto id = elementid(buffer);
+                    if(id != currentElement->id())
+                        return false;
+                    currentElement = currentElement->parentElement();
+                }
+
+                openTags.pop_back();
             } else {
                 --ignoring;
             }
@@ -826,12 +836,16 @@ bool Document::parse(const char* data, size_t length)
         if(!readIdentifier(input, buffer))
             return false;
         SVGElement* element = nullptr;
+        bool transparent = false;
         if(ignoring > 0) {
             ++ignoring;
         } else {
             auto id = elementid(buffer);
             if(id == ElementID::Unknown) {
-                ignoring = 1;
+                if(currentElement == nullptr)
+                    return false;
+                transparent = true;
+                openTags.push_back(buffer);
             } else {
                 if(m_rootElement && currentElement == nullptr)
                     return false;
@@ -880,9 +894,19 @@ bool Document::parse(const char* data, size_t length)
             skipOptionalSpaces(input);
         }
 
+        if(element != nullptr && element != m_rootElement.get() && element->hasInvalidGeometry()) {
+            m_rootElement->removeElementById(element);
+            currentElement->removeLastChild();
+            element = nullptr;
+            ignoring = 1;
+        }
+
         if(skipDelimiter(input, '>')) {
-            if(element != nullptr)
+            if(element != nullptr) {
                 currentElement = element;
+                openTags.emplace_back();
+            }
+
             continue;
         }
 
@@ -891,6 +915,8 @@ bool Document::parse(const char* data, size_t length)
                 return false;
             if(ignoring > 0)
                 --ignoring;
+            else if(transparent)
+                openTags.pop_back();
             continue;
         }
 

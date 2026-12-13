@@ -193,80 +193,19 @@ ScmIsSafeBootStartAllowed(
 }
 
 
+/* A service process finds its control pipe by its own process ID, so starts that overlap each reach their own
+ * pipe; the security services process, which the manager does not start, uses pipe 0. */
 static DWORD
 ScmCreateNewControlPipe(
     _In_ PSERVICE_IMAGE pServiceImage,
-    _In_ BOOL bSecurityServiceProcess)
+    _In_ DWORD dwPipeNumber)
 {
     WCHAR szControlPipeName[MAX_PATH + 1];
     SECURITY_ATTRIBUTES SecurityAttributes;
-    HKEY hServiceCurrentKey = INVALID_HANDLE_VALUE;
-    DWORD dwServiceCurrent = 1;
-    DWORD dwKeyDisposition;
-    DWORD dwKeySize;
-    DWORD dwError;
-
-    /* Get the service number */
-    if (bSecurityServiceProcess == FALSE)
-    {
-        /* TODO: Create registry entry with correct write access */
-        dwError = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
-                                  L"SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent",
-                                  0,
-                                  NULL,
-                                  REG_OPTION_VOLATILE,
-                                  KEY_WRITE | KEY_READ,
-                                  NULL,
-                                  &hServiceCurrentKey,
-                                  &dwKeyDisposition);
-        if (dwError != ERROR_SUCCESS)
-        {
-            DPRINT1("RegCreateKeyEx() failed with error %lu\n", dwError);
-            return dwError;
-        }
-
-        if (dwKeyDisposition == REG_OPENED_EXISTING_KEY)
-        {
-            dwKeySize = sizeof(DWORD);
-            dwError = RegQueryValueExW(hServiceCurrentKey,
-                                       L"",
-                                       0,
-                                       NULL,
-                                       (BYTE*)&dwServiceCurrent,
-                                       &dwKeySize);
-            if (dwError != ERROR_SUCCESS)
-            {
-                RegCloseKey(hServiceCurrentKey);
-                DPRINT1("RegQueryValueEx() failed with error %lu\n", dwError);
-                return dwError;
-            }
-
-            dwServiceCurrent++;
-        }
-
-        dwError = RegSetValueExW(hServiceCurrentKey,
-                                 L"",
-                                 0,
-                                 REG_DWORD,
-                                 (BYTE*)&dwServiceCurrent,
-                                 sizeof(dwServiceCurrent));
-
-        RegCloseKey(hServiceCurrentKey);
-
-        if (dwError != ERROR_SUCCESS)
-        {
-            DPRINT1("RegSetValueExW() failed (Error %lu)\n", dwError);
-            return dwError;
-        }
-    }
-    else
-    {
-        dwServiceCurrent = 0;
-    }
 
     /* Create '\\.\pipe\net\NtControlPipeXXX' instance */
     StringCchPrintfW(szControlPipeName, ARRAYSIZE(szControlPipeName),
-                     L"\\\\.\\pipe\\net\\NtControlPipe%lu", dwServiceCurrent);
+                     L"\\\\.\\pipe\\net\\NtControlPipe%lu", dwPipeNumber);
 
     DPRINT("PipeName: %S\n", szControlPipeName);
 
@@ -687,6 +626,52 @@ ScmLoadSystemProfile(VOID)
 
 
 static DWORD
+ScmAppendHostedServiceName(
+    _In_ PSERVICE pService,
+    _Inout_ PUNICODE_STRING ImagePath)
+{
+    static const WCHAR Svchost[] = L"\\svchost.exe";
+    static const WCHAR Option[] = L" -s ";
+    const SIZE_T SvchostLength = RTL_NUMBER_OF(Svchost) - 1;
+    UNICODE_STRING Hosted;
+    PCWSTR End;
+    SIZE_T Length;
+
+    ASSERT(ImagePath->Buffer != NULL);
+    ASSERT(pService->lpServiceName != NULL);
+
+    if (!(pService->Status.dwServiceType & SERVICE_WIN32_OWN_PROCESS))
+        return ERROR_SUCCESS;
+
+    End = wcschr(ImagePath->Buffer, L' ');
+    if (End == NULL)
+        End = ImagePath->Buffer + wcslen(ImagePath->Buffer);
+    if ((SIZE_T)(End - ImagePath->Buffer) < SvchostLength ||
+        _wcsnicmp(End - SvchostLength, Svchost, SvchostLength) != 0)
+        return ERROR_SUCCESS;
+
+    Length = ImagePath->Length + sizeof(Option) + wcslen(pService->lpServiceName) * sizeof(WCHAR);
+    if (Length > UNICODE_STRING_MAX_BYTES)
+        return ERROR_INVALID_DATA;
+
+    Hosted.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (Hosted.Buffer == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Hosted.Length = 0;
+    Hosted.MaximumLength = (USHORT)Length;
+    RtlAppendUnicodeStringToString(&Hosted, ImagePath);
+    RtlAppendUnicodeToString(&Hosted, Option);
+    RtlAppendUnicodeToString(&Hosted, pService->lpServiceName);
+    ASSERT(Hosted.Length + sizeof(WCHAR) == Length);
+    Hosted.Buffer[Hosted.Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    RtlFreeUnicodeString(ImagePath);
+    *ImagePath = Hosted;
+    return ERROR_SUCCESS;
+}
+
+
+static DWORD
 ScmCreateOrReferenceServiceImage(PSERVICE pService)
 {
     RTL_QUERY_REGISTRY_TABLE QueryTable[3];
@@ -724,6 +709,14 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
     {
         DPRINT1("RtlQueryRegistryValues() failed (Status %lx)\n", Status);
         return RtlNtStatusToDosError(Status);
+    }
+
+    dwError = ScmAppendHostedServiceName(pService, &ImagePath);
+    if (dwError != ERROR_SUCCESS)
+    {
+        RtlFreeUnicodeString(&ObjectName);
+        RtlFreeUnicodeString(&ImagePath);
+        return dwError;
     }
 
     DPRINT("ImagePath: '%wZ'\n", &ImagePath);
@@ -782,9 +775,8 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
 
         bSecurityService = ScmIsSecurityService(pServiceImage);
 
-        /* Create the control pipe */
-        dwError = ScmCreateNewControlPipe(pServiceImage,
-                                          bSecurityService);
+        /* The security services process gets its control pipe now; any other one once its process exists */
+        dwError = bSecurityService ? ScmCreateNewControlPipe(pServiceImage, 0) : ERROR_SUCCESS;
         if (dwError != ERROR_SUCCESS)
         {
             DPRINT1("ScmCreateNewControlPipe() failed (Error %lu)\n", dwError);
@@ -2578,6 +2570,27 @@ ScmStartUserModeService(PSERVICE Service,
     /* Get the process handle and ID */
     Service->lpImage->hProcess = ProcessInformation.hProcess;
     Service->lpImage->dwProcessId = ProcessInformation.dwProcessId;
+
+    /* The new process looks for the control pipe named by its process ID; it does not run until the pipe exists */
+    if (!ScmIsSecurityService(Service->lpImage))
+    {
+        if (Service->lpImage->hControlPipe != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(Service->lpImage->hControlPipe);
+            Service->lpImage->hControlPipe = INVALID_HANDLE_VALUE;
+        }
+        dwError = ScmCreateNewControlPipe(Service->lpImage, ProcessInformation.dwProcessId);
+        if (dwError != ERROR_SUCCESS)
+        {
+            DPRINT1("ScmCreateNewControlPipe() failed (Error %lu)\n", dwError);
+            TerminateProcess(ProcessInformation.hProcess, dwError);
+            CloseHandle(ProcessInformation.hThread);
+            CloseHandle(ProcessInformation.hProcess);
+            Service->lpImage->hProcess = NULL;
+            Service->lpImage->dwProcessId = 0;
+            return dwError;
+        }
+    }
 
     /* Resume the main thread and close its handle */
     ResumeThread(ProcessInformation.hThread);

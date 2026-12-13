@@ -7,6 +7,7 @@
 #include "svgrenderstate.h"
 
 #include <cassert>
+#include <cmath>
 
 namespace lunasvg {
 
@@ -21,6 +22,8 @@ ElementID elementid(const std::string_view& name)
         {"clipPath", ElementID::ClipPath},
         {"defs", ElementID::Defs},
         {"ellipse", ElementID::Ellipse},
+        {"feGaussianBlur", ElementID::FeGaussianBlur},
+        {"filter", ElementID::Filter},
         {"g", ElementID::G},
         {"image", ElementID::Image},
         {"line", ElementID::Line},
@@ -104,6 +107,10 @@ std::unique_ptr<SVGElement> SVGElement::create(Document* document, ElementID id)
         return std::make_unique<SVGPatternElement>(document);
     case ElementID::Mask:
         return std::make_unique<SVGMaskElement>(document);
+    case ElementID::Filter:
+        return std::make_unique<SVGFilterElement>(document);
+    case ElementID::FeGaussianBlur:
+        return std::make_unique<SVGFeGaussianBlurElement>(document);
     case ElementID::ClipPath:
         return std::make_unique<SVGClipPathElement>(document);
     case ElementID::Marker:
@@ -219,7 +226,8 @@ void SVGElement::parseAttribute(PropertyID id, const std::string& value)
 {
     rootElement()->setNeedsLayout();
     if(auto property = getProperty(id)) {
-        property->parse(value);
+        if(!property->parse(value) && id == PropertyID::D)
+            m_invalidGeometry = true;
     }
 }
 
@@ -272,6 +280,12 @@ SVGNode* SVGElement::addChild(std::unique_ptr<SVGNode> child)
     return &*m_children.back();
 }
 
+void SVGElement::removeLastChild()
+{
+    if(!m_children.empty())
+        m_children.pop_back();
+}
+
 SVGNode* SVGElement::firstChild() const
 {
     if(m_children.empty())
@@ -291,12 +305,12 @@ Rect SVGElement::fillBoundingBox() const
     auto fillBoundingBox = Rect::Invalid;
     for(const auto& child : m_children) {
         if(auto element = toSVGElement(child); element && !element->isHiddenElement()) {
-            fillBoundingBox.unite(element->localTransform().mapRect(element->fillBoundingBox()));
+            auto childBox = element->fillBoundingBox();
+            if(childBox.isValid())
+                fillBoundingBox.unite(element->localTransform().mapRect(childBox));
         }
     }
 
-    if(!fillBoundingBox.isValid())
-        fillBoundingBox = Rect::Empty;
     return fillBoundingBox;
 }
 
@@ -305,22 +319,51 @@ Rect SVGElement::strokeBoundingBox() const
     auto strokeBoundingBox = Rect::Invalid;
     for(const auto& child : m_children) {
         if(auto element = toSVGElement(child); element && !element->isHiddenElement()) {
-            strokeBoundingBox.unite(element->localTransform().mapRect(element->strokeBoundingBox()));
+            auto childBox = element->strokeBoundingBox();
+            if(childBox.isValid())
+                strokeBoundingBox.unite(element->localTransform().mapRect(childBox));
         }
     }
 
-    if(!strokeBoundingBox.isValid())
-        strokeBoundingBox = Rect::Empty;
     return strokeBoundingBox;
+}
+
+Rect SVGElement::geometryBounds(const Transform& transform) const
+{
+    const auto& matrix = transform.matrix();
+    if(matrix.b != 0.f || matrix.c != 0.f)
+        return computeGeometryBounds(transform);
+    if(!m_hasGeometryBounds) {
+        m_geometryBounds = computeGeometryBounds(Transform::Identity);
+        m_hasGeometryBounds = true;
+    }
+
+    return transform.mapRect(m_geometryBounds);
+}
+
+Rect SVGElement::computeGeometryBounds(const Transform& transform) const
+{
+    if(m_id == ElementID::Text || m_id == ElementID::Image)
+        return transform.mapRect(strokeBoundingBox());
+    auto bounds = Rect::Invalid;
+    for(const auto& child : m_children) {
+        if(auto element = toSVGElement(child); element && !element->isHiddenElement()) {
+            auto childBounds = element->geometryBounds(transform * element->localTransform());
+            if(childBounds.isValid())
+                bounds.unite(childBounds);
+        }
+    }
+
+    return bounds;
 }
 
 Rect SVGElement::paintBoundingBox() const
 {
     if(m_paintBoundingBox.isValid())
         return m_paintBoundingBox;
-    m_paintBoundingBox = Rect::Empty;
     m_paintBoundingBox = strokeBoundingBox();
-    assert(m_paintBoundingBox.isValid());
+    if(!m_paintBoundingBox.isValid())
+        m_paintBoundingBox = Rect::Empty;
     if(m_clipper) m_paintBoundingBox.intersect(m_clipper->clipBoundingBox(this));
     if(m_masker) m_paintBoundingBox.intersect(m_masker->maskBoundingBox(this));
     return m_paintBoundingBox;
@@ -347,6 +390,14 @@ SVGMaskElement* SVGElement::getMasker(const std::string_view& id) const
     auto element = rootElement()->getElementById(id);
     if(element && element->id() == ElementID::Mask)
         return static_cast<SVGMaskElement*>(element);
+    return nullptr;
+}
+
+SVGFilterElement* SVGElement::getFilter(const std::string_view& id) const
+{
+    auto element = rootElement()->getElementById(id);
+    if(element && element->id() == ElementID::Filter)
+        return static_cast<SVGFilterElement*>(element);
     return nullptr;
 }
 
@@ -452,8 +503,10 @@ void SVGElement::build()
 void SVGElement::layoutElement(const SVGLayoutState& state)
 {
     m_paintBoundingBox = Rect::Invalid;
+    m_hasGeometryBounds = false;
     m_clipper = getClipper(state.clip_path());
     m_masker = getMasker(state.mask());
+    m_filter = getFilter(state.filter());
     m_opacity = state.opacity();
 
     m_font_size = state.font_size();
@@ -502,6 +555,8 @@ bool SVGElement::isHiddenElement() const
     case ElementID::Marker:
     case ElementID::ClipPath:
     case ElementID::Mask:
+    case ElementID::Filter:
+    case ElementID::FeGaussianBlur:
     case ElementID::LinearGradient:
     case ElementID::RadialGradient:
     case ElementID::Pattern:
@@ -584,8 +639,13 @@ bool SVGPaintServer::applyPaint(SVGRenderState& state) const
 {
     if(!isRenderable())
         return false;
-    if(m_element) return m_element->applyPaint(state, m_opacity);
-    state->setColor(m_color.colorWithAlpha(m_opacity));
+    if(m_element) {
+        state->setOpacity(1.f);
+        return m_element->applyPaint(state, m_opacity * state.opacity());
+    }
+
+    state->setColor(m_color);
+    state->setOpacity(m_opacity * state.opacity());
     return true;
 }
 
@@ -693,7 +753,18 @@ SVGElement* SVGRootElement::getElementById(const std::string_view& id) const
 
 void SVGRootElement::addElementById(const std::string& id, SVGElement* element)
 {
-    m_idCache.emplace(id, element);
+    m_idCache.insert_or_assign(id, element);
+}
+
+void SVGRootElement::removeElementById(const SVGElement* element)
+{
+    for(auto it = m_idCache.begin(); it != m_idCache.end();) {
+        if(it->second == element) {
+            it = m_idCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void SVGRootElement::layout(SVGLayoutState& state)
@@ -893,7 +964,7 @@ void SVGImageElement::render(SVGRenderState& state) const
     SVGBlendInfo blendInfo(this);
     SVGRenderState newState(this, state, localTransform());
     newState.beginGroup(blendInfo);
-    newState->drawImage(m_image, dstRect, srcRect, newState.currentTransform());
+    newState->drawImage(m_image, dstRect, srcRect, newState.currentTransform(), newState.opacity());
     newState.endGroup(blendInfo);
 }
 
@@ -1220,6 +1291,73 @@ void SVGMaskElement::layoutElement(const SVGLayoutState& state)
 {
     m_mask_type = state.mask_type();
     SVGElement::layoutElement(state);
+}
+
+SVGFilterElement::SVGFilterElement(Document* document)
+    : SVGElement(document, ElementID::Filter)
+    , m_x(PropertyID::X, LengthDirection::Horizontal, LengthNegativeMode::Allow, -10.f, LengthUnits::Percent)
+    , m_y(PropertyID::Y, LengthDirection::Vertical, LengthNegativeMode::Allow, -10.f, LengthUnits::Percent)
+    , m_width(PropertyID::Width, LengthDirection::Horizontal, LengthNegativeMode::Forbid, 120.f, LengthUnits::Percent)
+    , m_height(PropertyID::Height, LengthDirection::Vertical, LengthNegativeMode::Forbid, 120.f, LengthUnits::Percent)
+    , m_filterUnits(PropertyID::FilterUnits, Units::ObjectBoundingBox)
+{
+    addProperty(m_x);
+    addProperty(m_y);
+    addProperty(m_width);
+    addProperty(m_height);
+    addProperty(m_filterUnits);
+}
+
+Rect SVGFilterElement::filterRect(const SVGElement* element) const
+{
+    LengthContext lengthContext(this, m_filterUnits.value());
+    Rect filterRect = {
+        lengthContext.valueForLength(m_x),
+        lengthContext.valueForLength(m_y),
+        lengthContext.valueForLength(m_width),
+        lengthContext.valueForLength(m_height)
+    };
+
+    if(m_filterUnits.value() == Units::ObjectBoundingBox) {
+        auto bbox = element->fillBoundingBox();
+        filterRect.x = filterRect.x * bbox.w + bbox.x;
+        filterRect.y = filterRect.y * bbox.h + bbox.y;
+        filterRect.w = filterRect.w * bbox.w;
+        filterRect.h = filterRect.h * bbox.h;
+    }
+
+    return filterRect;
+}
+
+void SVGFilterElement::applyFilter(SVGRenderState& state) const
+{
+    const auto& transform = state.currentTransform().matrix();
+    auto region = state.currentTransform().mapRect(filterRect(state.element()));
+    region.x -= state->x();
+    region.y -= state->y();
+    state->clipToRect(region);
+    for(const auto& child : children()) {
+        auto element = toSVGElement(child);
+        if(element == nullptr || element->id() != ElementID::FeGaussianBlur)
+            continue;
+        const auto& values = static_cast<const SVGFeGaussianBlurElement*>(element)->stdDeviation().values();
+        if(values.empty())
+            continue;
+        auto deviationX = values[0];
+        auto deviationY = values.size() > 1 ? values[1] : values[0];
+        if(deviationX < 0.f || deviationY < 0.f)
+            continue;
+        auto deviceX = std::hypot(deviationX * transform.a, deviationY * transform.c);
+        auto deviceY = std::hypot(deviationX * transform.b, deviationY * transform.d);
+        state->blur(region, deviceX, deviceY);
+    }
+}
+
+SVGFeGaussianBlurElement::SVGFeGaussianBlurElement(Document* document)
+    : SVGElement(document, ElementID::FeGaussianBlur)
+    , m_stdDeviation(PropertyID::StdDeviation)
+{
+    addProperty(m_stdDeviation);
 }
 
 } // namespace lunasvg

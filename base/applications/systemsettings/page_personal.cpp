@@ -11,6 +11,9 @@ extern "C"
 #include "../../system/dwm/settings.h"
 }
 #include <commdlg.h>
+#include <uxtheme.h>
+#include <uxundoc.h>
+#include <libernt/lnttheme.h>
 #include <shobjidl.h>
 #include <algorithm>
 
@@ -18,11 +21,12 @@ extern "C"
 #define EXPLORER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
 #define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
 #define DESKTOP_KEY L"Control Panel\\Desktop"
+#define PERSONALIZATION_KEY L"Software\\LiberNT\\Personalization"
 
 static void
 NotifyCompositor()
 {
-    HWND compositor = FindWindowW(DWM_SETTINGS_CLASS, NULL);
+    HWND compositor = FindWindowExW(HWND_MESSAGE, NULL, DWM_SETTINGS_CLASS, NULL);
     DWORD_PTR reply = 0;
 
     if (compositor)
@@ -50,24 +54,220 @@ SetEffect(DWORD effect, bool on)
     NotifyCompositor();
 }
 
+typedef HRESULT(WINAPI *PFN_LNT_ENUM_THEMES)(LNT_ENUM_THEME_PROC, PVOID);
+typedef HRESULT(WINAPI *PFN_LNT_APPLY_GLOBAL)(PCWSTR);
+typedef HRESULT(WINAPI *PFN_LNT_CLEAR)(VOID);
+typedef HRESULT(WINAPI *PFN_LNT_SET_PART)(LNT_THEME_KIND, PCWSTR);
+typedef HRESULT(WINAPI *PFN_LNT_SHELL_COLORS)(PLNT_SHELL_COLORS);
+
+typedef std::vector<std::pair<std::wstring, std::wstring>> ThemeList;
+
+struct PartOption
+{
+    LNT_THEME_KIND Kind;
+    std::wstring Id;
+    std::wstring Name;
+};
+
+static std::wstring CurrentWallpaper();
+static void AddAccentChoice(PageBuilder &page, bool enabled, bool schemed);
+
+static HMODULE
+ThemeEngine()
+{
+    static HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+
+    return Engine;
+}
+
+static BOOL CALLBACK
+CollectTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    ThemeList *Themes = (ThemeList *)Context;
+
+    if (Kind >= LntThemeKindGlobal && Kind <= LntThemeKindLayout)
+        Themes[Kind].push_back(std::make_pair(std::wstring(Id), std::wstring(Name)));
+    return TRUE;
+}
+
+static std::wstring
+ThemeSelection(LPCWSTR Value)
+{
+    WCHAR Text[MAX_PATH] = L"";
+    DWORD Size = sizeof(Text);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, Value, RRF_RT_REG_SZ, NULL, Text, &Size) != ERROR_SUCCESS)
+        Text[0] = 0;
+    return Text;
+}
+
+static bool
+SchemeOwnsAccent()
+{
+    PFN_LNT_SHELL_COLORS pShell =
+        ThemeEngine() ? (PFN_LNT_SHELL_COLORS)GetProcAddress(ThemeEngine(), "LntThemeGetShellColors") : NULL;
+    LNT_SHELL_COLORS Colors = {};
+
+    return !pShell || pShell(&Colors) != S_OK || !Colors.AccentFromSystem;
+}
+
+static void
+RestoreDefaultVisualStyle()
+{
+    WCHAR Windows[MAX_PATH];
+
+    if (IsThemeActive() || !GetWindowsDirectoryW(Windows, _countof(Windows)))
+        return;
+    SetSystemVisualStyle((std::wstring(Windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles").c_str(),
+                         L"Normal Color", L"Normal Size", 0);
+}
+
+static void
+ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
+{
+    PFN_LNT_APPLY_GLOBAL pApply =
+        ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
+    PFN_LNT_CLEAR pClear = ThemeEngine() ? (PFN_LNT_CLEAR)GetProcAddress(ThemeEngine(), "LntThemeClearSelection") : NULL;
+
+    if (Index == 1)
+    {
+        if (pClear)
+            pClear();
+        if (IsThemeActive())
+            SetSystemVisualStyle(NULL, NULL, NULL, 0);
+        return;
+    }
+    RestoreDefaultVisualStyle();
+    if (Index == 0 || Index - 2 >= (int)Ids.size())
+    {
+        if (pClear)
+            pClear();
+        return;
+    }
+    if (pApply)
+        pApply(Ids[Index - 2].c_str());
+}
+
+static void
+AddThemeChoice(PageBuilder &page, const ThemeList &Themes)
+{
+    std::vector<std::wstring> Options, Ids;
+    std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
+    int Selected = IsThemeActive() ? 0 : 1;
+
+    Options.push_back(Str(IDS_THEME_LIBERNT));
+    Options.push_back(Str(IDS_THEME_CLASSIC));
+    for (size_t i = 0; i < Themes.size(); i++)
+    {
+        Options.push_back(Themes[i].second);
+        Ids.push_back(Themes[i].first);
+        if (Selected == 0 && !lstrcmpiW(Current.c_str(), Themes[i].first.c_str()))
+            Selected = (int)i + 2;
+    }
+    page.Choice(Str(IDS_THEME), Str(IDS_THEME_DESC), L"paint_brush_20_regular", Options, Selected,
+                [Ids](int index) { ApplyThemeChoice(index, Ids); }).Keywords = Str(IDS_THEME_KEYWORDS);
+}
+
+static void
+AddPartChoice(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, std::vector<PartOption> Parts, int Selected,
+              bool Enabled)
+{
+    std::vector<std::wstring> Options;
+
+    for (const PartOption &Part : Parts)
+        Options.push_back(Part.Name);
+    SettingRow &Row = page.Choice(Str(Title), Str(Detail), Icon, Options, Selected,
+                                  [Parts](int index)
+                                  {
+                                      PFN_LNT_SET_PART pSet =
+                                          ThemeEngine() ? (PFN_LNT_SET_PART)GetProcAddress(ThemeEngine(),
+                                                                                           "LntThemeSetPart")
+                                                        : NULL;
+
+                                      if (pSet && index >= 0 && index < (int)Parts.size())
+                                          pSet(Parts[index].Kind,
+                                               Parts[index].Id.empty() ? NULL : Parts[index].Id.c_str());
+                                  });
+    Row.Enabled = Enabled;
+    Row.Keywords = Str(IDS_THEME_KEYWORDS);
+}
+
+static void
+AddThemePart(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, LNT_THEME_KIND Kind, LPCWSTR Value,
+             const ThemeList &Themes, bool Enabled, UINT Unset = IDS_PART_DEFAULT)
+{
+    std::vector<PartOption> Parts;
+    std::wstring Current = ThemeSelection(Value);
+    int Selected = Current.empty() ? 0 : -1;
+
+    Parts.push_back({ Kind, std::wstring(), Str(Unset) });
+    for (const auto &Theme : Themes)
+    {
+        if (Selected < 0 && !lstrcmpiW(Current.c_str(), Theme.first.c_str()))
+            Selected = (int)Parts.size();
+        Parts.push_back({ Kind, Theme.first, Theme.second });
+    }
+    if (Selected < 0)
+    {
+        Selected = (int)Parts.size();
+        Parts.push_back({ Kind, Current, Current });
+    }
+    AddPartChoice(page, Title, Detail, Icon, Parts, Selected, Enabled);
+}
+
 void
 BuildPersonalization(PageBuilder &page)
 {
     std::vector<std::wstring> modes;
+    ThemeList Themes[LntThemeKindLayout + 1];
+    PFN_LNT_ENUM_THEMES pEnum =
+        ThemeEngine() ? (PFN_LNT_ENUM_THEMES)GetProcAddress(ThemeEngine(), "LntThemeEnumThemes") : NULL;
     DWORD effects = DWM_EFFECT_ALL;
     bool dark = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+    bool themed = page.Indexing || IsThemeActive();
+    bool schemed = !page.Indexing && !ThemeSelection(LNT_THEME_VALUE_COLORS).empty();
+    std::wstring wallpaper = page.Indexing ? std::wstring() : CurrentWallpaper();
 
     if (!page.Indexing)
         DwmSettingsRead(&effects);
+    if (pEnum)
+        pEnum(CollectTheme, Themes);
     modes.push_back(Str(IDS_LIGHT));
     modes.push_back(Str(IDS_DARK));
-    page.Group(Str(IDS_APPEARANCE));
-    page.Choice(Str(IDS_MODE), Str(IDS_MODE_DESC), L"dark_theme_20_regular", modes, dark ? 1 : 0,
-                [](int index) { SetDarkMode(index == 1); }).Keywords = Str(IDS_MODE_KEYWORDS);
-    page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",
-                (effects & DWM_EFFECT_ACRYLIC) != 0, [](int on) { SetEffect(DWM_EFFECT_ACRYLIC, on != 0); });
+    page.Group(Str(IDS_THEMES));
+    AddThemeChoice(page, Themes[LntThemeKindGlobal]);
+    if (page.Indexing || (themed && ThemeSelection(LNT_THEME_VALUE_GLOBAL).empty()))
+    {
+        SettingRow &mode = page.Choice(Str(IDS_THEME_MODE), std::wstring(), L"dark_theme_20_regular", modes,
+                                       dark ? 1 : 0, [](int index) { SetDarkMode(index == 1); });
+        mode.Enabled = !schemed;
+        mode.Keywords = Str(IDS_MODE_KEYWORDS);
+    }
+
+    page.Group(Str(IDS_COLOR));
+    {
+        bool accentSchemed = schemed && SchemeOwnsAccent();
+
+        AddAccentChoice(page, themed && !accentSchemed, accentSchemed);
+    }
+
+    page.Group(Str(IDS_PAGE_BACKGROUND));
+    {
+        SettingRow &background = page.Navigate(Str(IDS_PAGE_BACKGROUND), Str(IDS_BACKGROUND_DESC), L"image_20_regular",
+                                               PageId::Background);
+        background.Keywords = Str(IDS_BACKGROUND_KEYWORDS);
+        if (!page.Indexing)
+        {
+            std::wstring name = wallpaper.empty() ? Str(IDS_SOLID_COLOR) : PathFindFileNameW(wallpaper.c_str());
+            if (!wallpaper.empty() && name.rfind(L'.') != std::wstring::npos)
+                name.erase(name.rfind(L'.'));
+            background.Value = name;
+        }
+    }
 
     page.Group(Str(IDS_VISUAL_EFFECTS));
+    page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",
+                (effects & DWM_EFFECT_ACRYLIC) != 0, [](int on) { SetEffect(DWM_EFFECT_ACRYLIC, on != 0); });
     page.Toggle(Str(IDS_ANIMATIONS), Str(IDS_ANIMATIONS_DESC), L"slide_text_20_regular",
                 (effects & DWM_EFFECT_ANIMATIONS) != 0, [](int on) { SetEffect(DWM_EFFECT_ANIMATIONS, on != 0); });
     page.Toggle(Str(IDS_SHADOWS), Str(IDS_SHADOWS_DESC), L"window_multiple_20_regular",
@@ -75,14 +275,15 @@ BuildPersonalization(PageBuilder &page)
     page.Toggle(Str(IDS_CONTENT_BLUR), Str(IDS_CONTENT_BLUR_DESC), L"window_apps_20_regular",
                 (effects & DWM_EFFECT_CONTENT_BLUR) != 0, [](int on) { SetEffect(DWM_EFFECT_CONTENT_BLUR, on != 0); });
 
+    page.Group(Str(IDS_TASKBAR_DESKTOP));
+    if (pEnum)
+        AddThemePart(page, IDS_TASKBAR_STYLE, IDS_TASKBAR_STYLE_DESC, L"panel_bottom_20_regular", LntThemeKindLayout,
+                     LNT_THEME_VALUE_LAYOUT, Themes[LntThemeKindLayout], true, IDS_FOLLOW_THEME);
+    page.Navigate(Str(IDS_PAGE_TASKBAR), Str(IDS_TASKBAR_DESC), L"panel_bottom_20_regular", PageId::Taskbar);
+
     page.Group();
-    page.Navigate(Str(IDS_PAGE_BACKGROUND), Str(IDS_BACKGROUND_DESC), L"image_20_regular", PageId::Background)
-        .Keywords = Str(IDS_BACKGROUND_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_COLORS), Str(IDS_COLORS_DESC), L"color_20_regular", PageId::Colors)
-        .Keywords = Str(IDS_COLORS_KEYWORDS);
     page.Navigate(Str(IDS_PAGE_LOCKSCREEN), Str(IDS_LOCKSCREEN_DESC), L"lock_closed_20_regular", PageId::LockScreen)
         .Keywords = Str(IDS_LOCKSCREEN_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_TASKBAR), Str(IDS_TASKBAR_DESC), L"panel_bottom_20_regular", PageId::Taskbar);
     page.Navigate(Str(IDS_PAGE_FONTS), Str(IDS_FONTS_DESC), L"text_font_20_regular", PageId::Fonts);
 }
 
@@ -91,16 +292,20 @@ struct WallpaperStyle
     UINT Name;
     LPCWSTR Style;
     LPCWSTR Tile;
+    DESKTOP_WALLPAPER_POSITION Position;
 };
 
 static const WallpaperStyle WallpaperStyles[] =
 {
-    { IDS_FIT_FILL, L"10", L"0" },
-    { IDS_FIT_FIT, L"6", L"0" },
-    { IDS_FIT_STRETCH, L"2", L"0" },
-    { IDS_FIT_TILE, L"0", L"1" },
-    { IDS_FIT_CENTER, L"0", L"0" },
+    { IDS_FIT_FILL, L"10", L"0", DWPOS_FILL },
+    { IDS_FIT_FIT, L"6", L"0", DWPOS_FIT },
+    { IDS_FIT_STRETCH, L"2", L"0", DWPOS_STRETCH },
+    { IDS_FIT_TILE, L"0", L"1", DWPOS_TILE },
+    { IDS_FIT_CENTER, L"0", L"0", DWPOS_CENTER },
+    { IDS_FIT_SPAN, L"22", L"0", DWPOS_SPAN },
 };
+
+static bool ShowAllWallpapers;
 
 static std::wstring
 CurrentWallpaper()
@@ -111,37 +316,93 @@ CurrentWallpaper()
     return path;
 }
 
+static void RefreshWallpaperAccent();
+
+static IDesktopWallpaper *
+DesktopWallpaperObject()
+{
+    IDesktopWallpaper *wallpaper = NULL;
+
+    if (FAILED(CoCreateInstance(CLSID_DesktopWallpaper, NULL, CLSCTX_ALL, IID_PPV_ARG(IDesktopWallpaper, &wallpaper))))
+        return NULL;
+    return wallpaper;
+}
+
 static void
 SetWallpaper(HWND owner, const std::wstring &path)
 {
-    if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)path.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
-        ShowError(owner, GetLastError());
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    HRESULT hr = wallpaper ? wallpaper->SetWallpaper(NULL, path.c_str()) : REGDB_E_CLASSNOTREG;
+
+    if (wallpaper)
+        wallpaper->Release();
+    if (FAILED(hr))
+        ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
+    else
+        RefreshWallpaperAccent();
 }
 
-static HICON
+static bool
+SlideshowActive()
+{
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    DESKTOP_SLIDESHOW_STATE state = (DESKTOP_SLIDESHOW_STATE)0;
+    bool active = wallpaper && SUCCEEDED(wallpaper->GetStatus(&state)) && (state & DSS_SLIDESHOW);
+
+    if (wallpaper)
+        wallpaper->Release();
+    return active;
+}
+
+static void
+StartSlideshow(HWND owner, const std::wstring &folder)
+{
+    IDesktopWallpaper *wallpaper = DesktopWallpaperObject();
+    IShellItem *item = NULL;
+    IShellItemArray *items = NULL;
+    HRESULT hr = wallpaper ? S_OK : REGDB_E_CLASSNOTREG;
+
+    if (SUCCEEDED(hr))
+        hr = SHCreateItemFromParsingName(folder.c_str(), NULL, IID_PPV_ARG(IShellItem, &item));
+    if (SUCCEEDED(hr))
+        hr = SHCreateShellItemArrayFromShellItem(item, IID_PPV_ARG(IShellItemArray, &items));
+    if (SUCCEEDED(hr))
+        hr = wallpaper->SetSlideshow(items);
+    if (items)
+        items->Release();
+    if (item)
+        item->Release();
+    if (wallpaper)
+        wallpaper->Release();
+    if (FAILED(hr))
+        ShowError(owner, HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr);
+    else
+        RefreshWallpaperAccent();
+}
+
+static bool
+LockScreenUsesWallpaper()
+{
+    DWORD value = 1, size = sizeof(value);
+
+    RegGetValueW(HKEY_CURRENT_USER, PERSONALIZATION_KEY, L"LockScreenUsesWallpaper", RRF_RT_REG_DWORD, NULL, &value, &size);
+    return value != 0;
+}
+
+static HBITMAP
 Thumbnail(const std::wstring &path, int size)
 {
     IShellItemImageFactory *factory = NULL;
     HBITMAP bitmap = NULL;
-    HICON icon = NULL;
     SIZE extent = { size, size };
 
     if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(), NULL, IID_PPV_ARG(IShellItemImageFactory, &factory))))
     {
-        if (SUCCEEDED(factory->GetImage(extent, SIIGBF_BIGGERSIZEOK, &bitmap)))
-        {
-            ICONINFO info = { TRUE };
-            BITMAP data;
-            GetObjectW(bitmap, sizeof(data), &data);
-            info.hbmColor = bitmap;
-            info.hbmMask = CreateBitmap(data.bmWidth, data.bmHeight, 1, 1, NULL);
-            icon = CreateIconIndirect(&info);
-            DeleteObject(info.hbmMask);
-            DeleteObject(bitmap);
-        }
+        if (FAILED(factory->GetImage(extent, SIIGBF_BIGGERSIZEOK, &bitmap)))
+            bitmap = NULL;
         factory->Release();
     }
-    return icon;
+    return bitmap;
 }
 
 static void
@@ -193,6 +454,7 @@ SetBackgroundColor(COLORREF color)
     WriteString(HKEY_CURRENT_USER, L"Control Panel\\Colors", L"Background",
                 Printf(L"%u %u %u", GetRValue(color), GetGValue(color), GetBValue(color)));
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)L"", SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    RefreshWallpaperAccent();
 }
 
 static bool
@@ -219,34 +481,93 @@ void
 BuildBackground(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
-    std::wstring wallpaper = page.Indexing ? std::wstring() : CurrentWallpaper(), style, tile;
-    std::vector<std::wstring> kinds, fits, colors, images;
-    bool picture = !wallpaper.empty();
-    int fit = -1, colorIndex = -1;
+    std::wstring wallpaper = page.Indexing ? std::wstring() : CurrentWallpaper(), style, tile, folder;
+    std::vector<std::wstring> kinds, fits, colors, images, names;
+    bool picture = !wallpaper.empty(), slideshow = !page.Indexing && SlideshowActive();
+    int fit = -1, colorIndex = -1, current = -1, kind = slideshow ? 2 : picture ? 0 : 1;
     WCHAR windows[MAX_PATH];
 
-    if (!page.Indexing)
+    page.Width = 1032;
+    if (!page.Indexing && GetWindowsDirectoryW(windows, _countof(windows)))
     {
-        SettingRow &hero = page.Hero(picture ? std::wstring(PathFindFileNameW(wallpaper.c_str())) : Str(IDS_SOLID_COLOR),
-                                     picture ? wallpaper : Str(IDS_NO_PICTURE), L"image_20_regular");
+        std::vector<std::wstring> found;
+
+        folder = std::wstring(windows) + L"\\Web\\Wallpaper";
+        CollectImages(folder, 2, found);
+        std::sort(found.begin(), found.end(), [](const std::wstring &a, const std::wstring &b)
+                  { return lstrcmpiW(PathFindFileNameW(a.c_str()), PathFindFileNameW(b.c_str())) < 0; });
+        for (const std::wstring &path : found)
+        {
+            std::wstring name = PathFindFileNameW(path.c_str());
+            size_t same;
+
+            name = name.substr(0, name.rfind(L'.'));
+            for (same = 0; same < names.size() && lstrcmpiW(names[same].c_str(), name.c_str()); same++)
+                ;
+            if (same == names.size())
+            {
+                names.push_back(name);
+                images.push_back(path);
+            }
+            else if (!lstrcmpiW(path.c_str(), wallpaper.c_str()))
+                images[same] = path;
+        }
+        for (size_t i = 0; i < images.size(); i++)
+        {
+            if (!lstrcmpiW(images[i].c_str(), wallpaper.c_str()))
+                current = (int)i;
+        }
+    }
+
+    page.Group().Panel = true;
+    {
+        std::wstring title, detail;
+
         if (picture)
-            hero.Image = Thumbnail(wallpaper, 64);
+        {
+            title = current >= 0 ? names[current] : std::wstring(PathFindFileNameW(wallpaper.c_str()));
+            if (current < 0)
+                title = title.substr(0, title.rfind(L'.'));
+            detail = current >= 0 ? Str(IDS_WALLPAPER_HINT) : wallpaper;
+        }
+        else
+        {
+            title = Str(IDS_SOLID_COLOR);
+            detail = Str(IDS_NO_PICTURE);
+        }
+        SettingRow &hero = page.Hero(title, detail, L"image_20_regular");
+        if (picture && !page.Indexing)
+            hero.Picture = Thumbnail(wallpaper, 512);
+        hero.Colors.push_back(GetSysColor(COLOR_DESKTOP));
     }
     kinds.push_back(Str(IDS_PICTURE));
     kinds.push_back(Str(IDS_SOLID_COLOR));
-    page.Group();
-    page.Choice(Str(IDS_BACKGROUND_KIND), std::wstring(), L"image_20_regular", kinds, picture ? 0 : 1,
-                [host](int index)
-                {
-                    if (index == 1)
-                        SetBackgroundColor(GetSysColor(COLOR_DESKTOP));
-                    else
-                    {
-                        std::wstring path;
-                        if (BrowseImage(host->Window(), path))
-                            SetWallpaper(host->Window(), path);
-                    }
-                });
+    kinds.push_back(Str(IDS_SLIDESHOW));
+    {
+        SettingRow &row = page.Choice(Str(IDS_SHOW_AS), std::wstring(), L"image_20_regular", kinds, kind,
+                                      [host, images, folder, wallpaper](int index)
+                                      {
+                                          if (index == 1)
+                                          {
+                                              SetWallpaper(host->Window(), std::wstring());
+                                              SetBackgroundColor(GetSysColor(COLOR_DESKTOP));
+                                          }
+                                          else if (index == 2)
+                                              StartSlideshow(host->Window(), folder);
+                                          else if (!wallpaper.empty())
+                                              SetWallpaper(host->Window(), wallpaper);
+                                          else if (!images.empty())
+                                              SetWallpaper(host->Window(), images[0]);
+                                          else
+                                          {
+                                              std::wstring path;
+                                              if (BrowseImage(host->Window(), path))
+                                                  SetWallpaper(host->Window(), path);
+                                          }
+                                      });
+        row.Style = ChoiceStyle::Segmented;
+        row.Padding = 14;
+    }
     if (picture || page.Indexing)
     {
         style = ReadString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle");
@@ -257,48 +578,85 @@ BuildBackground(PageBuilder &page)
             if (style == WallpaperStyles[i].Style && (tile.empty() ? L"0" : tile) == WallpaperStyles[i].Tile)
                 fit = (int)i;
         }
-        page.Choice(Str(IDS_FIT), Str(IDS_FIT_DESC), L"image_edit_20_regular", fits, fit,
-                    [host, wallpaper](int index)
-                    {
-                        WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle", WallpaperStyles[index].Style);
-                        WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper", WallpaperStyles[index].Tile);
-                        SetWallpaper(host->Window(), wallpaper);
-                    });
-        page.Button(Str(IDS_BROWSE_PHOTOS), Str(IDS_BROWSE_PHOTOS_DESC), L"folder_open_20_regular", Str(IDS_BROWSE),
-                    [host](int)
-                    {
-                        std::wstring path;
-                        if (BrowseImage(host->Window(), path))
-                            SetWallpaper(host->Window(), path);
-                    });
-        if (!page.Indexing && GetWindowsDirectoryW(windows, _countof(windows)))
-            CollectImages(std::wstring(windows) + L"\\Web\\Wallpaper", 2, images);
-        if (!images.empty())
-            page.Group(Str(IDS_GALLERY));
-        for (size_t i = 0; i < images.size(); i++)
+        SettingRow &row = page.Choice(Str(IDS_FIT_SHORT), Str(IDS_FIT_DESC), L"image_edit_20_regular", fits, fit,
+                                      [host, wallpaper](int index)
+                                      {
+                                          WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle", WallpaperStyles[index].Style);
+                                          WriteString(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper", WallpaperStyles[index].Tile);
+                                          if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)wallpaper.c_str(),
+                                                                     SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
+                                              ShowError(host->Window(), GetLastError());
+                                      });
+        row.Style = ChoiceStyle::Segmented;
+        row.Padding = 12;
+    }
+    page.Button(Str(IDS_BROWSE_PHOTOS_BUTTON), Str(IDS_BROWSE_PHOTOS_DESC), L"folder_open_20_regular",
+                Str(IDS_BROWSE_PHOTOS_BUTTON),
+                [host](int)
+                {
+                    std::wstring path;
+                    if (BrowseImage(host->Window(), path))
+                        SetWallpaper(host->Window(), path);
+                });
+    {
+        SettingRow &row = page.Toggle(Str(IDS_LOCKSCREEN_TOO), std::wstring(), L"lock_closed_20_regular",
+                                      page.Indexing || LockScreenUsesWallpaper(),
+                                      [](int on)
+                                      {
+                                          DWORD value = on ? 1 : 0;
+
+                                          RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZATION_KEY, L"LockScreenUsesWallpaper",
+                                                          REG_DWORD, &value, sizeof(value));
+                                      });
+        row.Checkbox = true;
+        row.Flow = true;
+    }
+
+    if (!images.empty() || page.Indexing)
+    {
+        SettingGroup &group = page.Group(Str(IDS_PICK_WALLPAPER));
+        group.Heading = true;
+        SettingRow &gallery = page.Choice(Str(IDS_GALLERY), Str(IDS_FROM_THIS_PC), NULL, names, current,
+                                          [host, images](int index)
+                                          {
+                                              if (index >= 0 && index < (int)images.size())
+                                                  SetWallpaper(host->Window(), images[index]);
+                                          });
+        gallery.Style = ChoiceStyle::Gallery;
+        gallery.Action = Str(IDS_ADD_PHOTO);
+        gallery.Actions.push_back(ShowAllWallpapers ? Str(IDS_SHOW_LESS) : Format(IDS_SHOW_ALL, (UINT)images.size()));
+        gallery.Lines = 2;
+        gallery.Checked = ShowAllWallpapers;
+        gallery.Invoke = [host](int action)
         {
-            std::wstring path = images[i];
-            SettingRow &row = page.Button(PathFindFileNameW(path.c_str()), std::wstring(), NULL,
-                                          Str(lstrcmpiW(path.c_str(), wallpaper.c_str()) ? IDS_USE : IDS_IN_USE),
-                                          [host, path](int) { SetWallpaper(host->Window(), path); });
-            row.Image = Thumbnail(path, 48);
-            row.Enabled = lstrcmpiW(path.c_str(), wallpaper.c_str()) != 0;
+            std::wstring path;
+
+            if (action == 1)
+                ShowAllWallpapers = !ShowAllWallpapers;
+            else if (BrowseImage(host->Window(), path))
+                SetWallpaper(host->Window(), path);
+        };
+        if (!page.Indexing)
+        {
+            for (size_t i = 0; i < images.size(); i++)
+                gallery.Pictures.push_back(Thumbnail(images[i], 256));
         }
     }
     if (!picture || page.Indexing)
     {
-        COLORREF current = GetSysColor(COLOR_DESKTOP);
+        COLORREF color = GetSysColor(COLOR_DESKTOP);
         for (UINT i = 0; i < _countof(BackgroundColors); i++)
         {
             colors.push_back(Str(BackgroundColorNames[i]));
-            if (BackgroundColors[i] == current)
+            if (BackgroundColors[i] == color)
                 colorIndex = (int)i;
         }
         if (colorIndex < 0)
         {
-            colors.push_back(Printf(L"RGB(%u, %u, %u)", GetRValue(current), GetGValue(current), GetBValue(current)));
+            colors.push_back(Printf(L"RGB(%u, %u, %u)", GetRValue(color), GetGValue(color), GetBValue(color)));
             colorIndex = (int)colors.size() - 1;
         }
+        page.Group();
         page.Choice(Str(IDS_BACKGROUND_COLOR), std::wstring(), L"color_20_regular", colors, colorIndex,
                     [](int index)
                     {
@@ -310,23 +668,25 @@ BuildBackground(PageBuilder &page)
 
 #define ACCENT_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"
 
-static const BYTE DefaultAccentPalette[32] =
-{
-    0x99, 0xEB, 0xFF, 0x00, 0x4C, 0xC2, 0xFF, 0x00, 0x00, 0x91, 0xF8, 0x00, 0x00, 0x78, 0xD4, 0x00,
-    0x00, 0x67, 0xC0, 0x00, 0x00, 0x3E, 0x92, 0x00, 0x00, 0x1A, 0x68, 0x00, 0xF7, 0x63, 0x0C, 0x00,
-};
-
 static const COLORREF AccentColors[] =
 {
-    RGB(0x00, 0x78, 0xD4), RGB(0x87, 0x64, 0xB8), RGB(0xE3, 0x00, 0x8C), RGB(0xD1, 0x34, 0x38),
-    RGB(0xF7, 0x63, 0x0C), RGB(0xFF, 0xB9, 0x00), RGB(0x10, 0x7C, 0x10), RGB(0x76, 0x76, 0x76),
+    RGB(0, 113, 224), RGB(87, 88, 223), RGB(137, 73, 208), RGB(203, 53, 134), RGB(212, 47, 52),
+    RGB(216, 90, 0), RGB(198, 131, 0), RGB(0, 141, 60), RGB(0, 136, 131), RGB(93, 100, 111),
+};
+
+static const COLORREF AccentDarkColors[] =
+{
+    RGB(121, 186, 255), RGB(161, 173, 255), RGB(201, 160, 255), RGB(252, 143, 193), RGB(255, 144, 136),
+    RGB(250, 157, 107), RGB(223, 174, 100), RGB(127, 204, 144), RGB(120, 200, 194), RGB(178, 184, 193),
 };
 
 static const UINT AccentNames[] =
 {
-    IDS_ACCENT_BLUE, IDS_ACCENT_PURPLE, IDS_ACCENT_PINK, IDS_ACCENT_RED, IDS_ACCENT_ORANGE, IDS_ACCENT_YELLOW,
-    IDS_ACCENT_GREEN, IDS_ACCENT_GRAPHITE,
+    IDS_ACCENT_AZURE, IDS_ACCENT_INDIGO, IDS_ACCENT_VIOLET, IDS_ACCENT_PINK, IDS_ACCENT_RED, IDS_ACCENT_ORANGE,
+    IDS_ACCENT_AMBER, IDS_ACCENT_GREEN, IDS_ACCENT_TEAL, IDS_ACCENT_GRAPHITE,
 };
+
+C_ASSERT(_countof(AccentColors) == _countof(AccentDarkColors) && _countof(AccentColors) == _countof(AccentNames));
 
 static COLORREF
 MixColor(COLORREF color, COLORREF with, UINT percent)
@@ -336,38 +696,96 @@ MixColor(COLORREF color, COLORREF with, UINT percent)
                (GetBValue(color) * (100 - percent) + GetBValue(with) * percent + 50) / 100);
 }
 
+#define ACCENT_SWATCH_WALLPAPER SWATCH_CONIC
+#define ACCENT_MODE_VALUE L"AccentMode"
+
+static bool
+WallpaperAccent(COLORREF *accent, COLORREF *dark)
+{
+    typedef HRESULT(WINAPI * PFN_WALLPAPER_ACCENT)(COLORREF *, COLORREF *);
+    PFN_WALLPAPER_ACCENT pAccent =
+        ThemeEngine() ? (PFN_WALLPAPER_ACCENT)GetProcAddress(ThemeEngine(), "LntThemeGetWallpaperAccent") : NULL;
+
+    return pAccent && pAccent(accent, dark) == S_OK;
+}
+
 static void
-SetAccentColor(UINT index)
+WriteAccentPalette(COLORREF accent, COLORREF dark)
 {
     static const UINT Mix[] = { 70, 45, 20, 0, 15, 45, 70 };
     BYTE palette[32];
     HKEY key;
 
-    if (index == 0)
+    ZeroMemory(palette, sizeof(palette));
+    for (UINT i = 0; i < 8; i++)
     {
-        CopyMemory(palette, DefaultAccentPalette, sizeof(palette));
-    }
-    else
-    {
-        ZeroMemory(palette, sizeof(palette));
-        for (UINT i = 0; i < 8; i++)
-        {
-            COLORREF color = AccentColors[index];
+        COLORREF color = accent;
 
-            if (i < 3)
-                color = MixColor(color, RGB(0xFF, 0xFF, 0xFF), Mix[i]);
-            else if (i > 3 && i < 7)
-                color = MixColor(color, RGB(0x00, 0x00, 0x00), Mix[i]);
-            palette[i * 4] = GetRValue(color);
-            palette[i * 4 + 1] = GetGValue(color);
-            palette[i * 4 + 2] = GetBValue(color);
-        }
+        if (i == 1)
+            color = dark;
+        else if (i < 3)
+            color = MixColor(color, RGB(0xFF, 0xFF, 0xFF), Mix[i]);
+        else if (i > 3 && i < 7)
+            color = MixColor(color, RGB(0x00, 0x00, 0x00), Mix[i]);
+        palette[i * 4] = GetRValue(color);
+        palette[i * 4 + 1] = GetGValue(color);
+        palette[i * 4 + 2] = GetBValue(color);
     }
     if (RegCreateKeyExW(HKEY_CURRENT_USER, ACCENT_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, L"AccentPalette", 0, REG_BINARY, palette, sizeof(palette));
     RegCloseKey(key);
+    if (!SchemeOwnsAccent())
+    {
+        std::wstring global = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
+        PFN_LNT_APPLY_GLOBAL pApply =
+            ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
+
+        if (!global.empty() && pApply)
+            pApply(global.c_str());
+    }
     BroadcastSetting(L"ImmersiveColorSet");
+}
+
+static bool
+WallpaperAccentMode()
+{
+    WCHAR mode[32] = L"";
+    DWORD size = sizeof(mode);
+
+    return RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE, RRF_RT_REG_SZ, NULL, mode, &size) ==
+               ERROR_SUCCESS && !lstrcmpiW(mode, L"wallpaper");
+}
+
+static void
+SetAccentChoice(int choice)
+{
+    COLORREF accent, dark;
+
+    if (choice == 0)
+    {
+        if (!WallpaperAccent(&accent, &dark))
+            return;
+        WriteString(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE, L"wallpaper");
+    }
+    else if (choice > 0 && choice <= (int)_countof(AccentColors))
+    {
+        accent = AccentColors[choice - 1];
+        dark = AccentDarkColors[choice - 1];
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, ACCENT_MODE_VALUE);
+    }
+    else
+    {
+        return;
+    }
+    WriteAccentPalette(accent, dark);
+}
+
+static void
+RefreshWallpaperAccent()
+{
+    if (WallpaperAccentMode())
+        SetAccentChoice(0);
 }
 
 static int
@@ -376,25 +794,51 @@ CurrentAccent()
     BYTE palette[32];
     DWORD size = sizeof(palette);
 
+    if (WallpaperAccentMode())
+        return 0;
     if (RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, palette, &size) !=
             ERROR_SUCCESS || size < sizeof(palette))
-        return 0;
+        return 1;
     for (UINT i = 0; i < _countof(AccentColors); i++)
     {
         if (RGB(palette[12], palette[13], palette[14]) == AccentColors[i])
-            return (int)i;
+            return (int)i + 1;
     }
     return -1;
+}
+
+static std::vector<std::wstring>
+AccentChoiceNames()
+{
+    std::vector<std::wstring> names(1, Str(IDS_ACCENT_WALLPAPER));
+
+    for (UINT i = 0; i < _countof(AccentNames); i++)
+        names.push_back(Str(AccentNames[i]));
+    return names;
+}
+
+static void
+AddAccentChoice(PageBuilder &page, bool enabled, bool schemed)
+{
+    std::vector<std::wstring> names = AccentChoiceNames();
+    int current = page.Indexing ? 0 : CurrentAccent();
+    SettingRow *row;
+
+    row = &page.Choice(Str(IDS_ACCENT_COLOR), Str(schemed ? IDS_ACCENT_SCHEME : IDS_ACCENT_COLOR_DESC),
+                       L"color_20_regular", names, current, [](int index) { SetAccentChoice(index); });
+    row->Style = ChoiceStyle::Swatches;
+    row->Colors.assign(1, ACCENT_SWATCH_WALLPAPER);
+    row->Colors.insert(row->Colors.end(), AccentColors, AccentColors + _countof(AccentColors));
+    row->Enabled = enabled;
+    row->Keywords = Str(IDS_COLORS_KEYWORDS);
 }
 
 void
 BuildColors(PageBuilder &page)
 {
-    std::vector<std::wstring> names;
+    std::vector<std::wstring> names = AccentChoiceNames();
     int current = page.Indexing ? 0 : CurrentAccent();
 
-    for (UINT i = 0; i < _countof(AccentNames); i++)
-        names.push_back(Str(AccentNames[i]));
     if (current < 0)
     {
         names.push_back(Str(IDS_ACCENT_CUSTOM));
@@ -402,11 +846,7 @@ BuildColors(PageBuilder &page)
     }
     page.Group();
     page.Choice(Str(IDS_ACCENT_COLOR), Str(IDS_ACCENT_COLOR_DESC), L"color_20_regular", names, current,
-                [](int index)
-                {
-                    if (index < (int)_countof(AccentColors))
-                        SetAccentColor((UINT)index);
-                }).Keywords = Str(IDS_COLORS_KEYWORDS);
+                [](int index) { SetAccentChoice(index); }).Keywords = Str(IDS_COLORS_KEYWORDS);
 }
 
 struct ScreenSaver
@@ -573,6 +1013,9 @@ BuildTaskbar(PageBuilder &page)
                      L"TaskbarGlomming", 0, false);
     AddTaskbarToggle(page, IDS_SHOW_DESKTOP_CORNER, IDS_SHOW_DESKTOP_CORNER_DESC, L"desktop_20_regular", ADVANCED_KEY,
                      L"TaskbarSd", 1, false);
+    /* TODO: centre the taskbar buttons with the same TaskbarAl value */
+    AddTaskbarToggle(page, IDS_START_CENTER, IDS_START_CENTER_DESC, L"panel_bottom_20_regular", ADVANCED_KEY,
+                     L"TaskbarAl", 0, false);
 
     page.Group(Str(IDS_SYSTEM_TRAY));
     AddTaskbarToggle(page, IDS_SHOW_SECONDS, 0, L"clock_20_regular", ADVANCED_KEY, L"ShowSeconds", 0, false);

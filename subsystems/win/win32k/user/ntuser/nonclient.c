@@ -37,6 +37,13 @@ DBG_DEFAULT_CHANNEL(UserDefwnd);
              (WindowRect.right - WindowRect.left == ParentClientRect.right) && \
              (WindowRect.bottom - WindowRect.top == ParentClientRect.bottom)))
 
+/* SM_CXSIZE follows the Windows 11 rule and is wider than the square button the classic frame draws */
+static LONG
+NC_CaptionButtonWidth(VOID)
+{
+    return UserGetSystemMetrics(SM_CYSIZE);
+}
+
 VOID FASTCALL
 UserDrawWindowFrame(HDC hdc,
                     RECTL *rect,
@@ -167,11 +174,11 @@ DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
         * of border into account, but it shouldn't make more than a few pixels
         * of difference so let's not bother with that */
        if (Style & WS_SYSMENU)
-          rect.left += UserGetSystemMetrics(SM_CXSIZE) + 1;
+          rect.left += NC_CaptionButtonWidth() + 1;
        if (Style & WS_MINIMIZEBOX)
-	  rect.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+	  rect.right -= NC_CaptionButtonWidth() + 1;
        if (Style & WS_MAXIMIZEBOX)
-          rect.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+          rect.right -= NC_CaptionButtonWidth() + 1;
        pt.x = (rect.right + rect.left) / 2;
        pt.y = rect.top + UserGetSystemMetrics(SM_CYSIZE)/2;
        hittest = HTCAPTION;
@@ -913,12 +920,12 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
             return; /* ToolWindows don't have min/max buttons */
 
          if (Style & WS_SYSMENU)
-             TempRect.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+             TempRect.right -= NC_CaptionButtonWidth() + 1;
 
          if (Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
-             TempRect.right -= UserGetSystemMetrics(SM_CXSIZE) - 2;
+             TempRect.right -= NC_CaptionButtonWidth() - 2;
 
-         TempRect.left = TempRect.right - UserGetSystemMetrics(SM_CXSIZE) + 1;
+         TempRect.left = TempRect.right - NC_CaptionButtonWidth() + 1;
          TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
          TempRect.top += 2;
          TempRect.right -= 1;
@@ -935,9 +942,9 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
              return; /* ToolWindows don't have min/max buttons */
 
          if (Style & WS_SYSMENU)
-             TempRect.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+             TempRect.right -= NC_CaptionButtonWidth() + 1;
 
-         TempRect.left = TempRect.right - UserGetSystemMetrics(SM_CXSIZE) + 1;
+         TempRect.left = TempRect.right - NC_CaptionButtonWidth() + 1;
          TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
          TempRect.top += 2;
          TempRect.right -= 1;
@@ -961,7 +968,7 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
          }
          else
          {
-            TempRect.left = TempRect.right - UserGetSystemMetrics(SM_CXSIZE);
+            TempRect.left = TempRect.right - NC_CaptionButtonWidth();
             TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
          }
          TempRect.top += 2;
@@ -1257,6 +1264,12 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       BOOL flat_menu = FALSE;
 
       UserSystemParametersInfo(SPI_GETFLATMENU, 0, &flat_menu, 0);
+      if (flat_menu && AtomDwmBackdropColor != 0 && UserGetProp(pWnd, AtomDwmBackdropColor, FALSE))
+      {
+         IntSetDCBrushColor(hDC, (COLORREF)((ULONG_PTR)UserGetProp(pWnd, AtomDwmBackdropColor, FALSE) - 1));
+         FillRect(hDC, &CurrentRect, NtGdiGetStockObject(DC_BRUSH));
+         return 0;
+      }
       if (flat_menu)
       {
          COLORREF crMenu = IntGetSysColor(COLOR_MENU);
@@ -2019,8 +2032,8 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
                // See dll/win32/uxtheme/nonclient.c!DefWndNCHitTest
                // and win32ss/user/ntuser/nonclient.c!GetNCHitEx which does
                // the test better.
-                  WindowRect.left += GetSystemMetrics(SM_CXSIZE);
-               WindowRect.right -= GetSystemMetrics(SM_CXSIZE);
+                  WindowRect.left += NC_CaptionButtonWidth();
+               WindowRect.right -= NC_CaptionButtonWidth();
             }
          }
          if (Point.x < WindowRect.left)
@@ -2028,11 +2041,11 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
          if (WindowRect.right <= Point.x)
             return HTCLOSE;
          if (Style & WS_MAXIMIZEBOX || Style & WS_MINIMIZEBOX)
-            WindowRect.right -= GetSystemMetrics(SM_CXSIZE);
+            WindowRect.right -= NC_CaptionButtonWidth();
          if (Point.x >= WindowRect.right)
             return HTMAXBUTTON;
          if (Style & WS_MINIMIZEBOX)
-            WindowRect.right -= GetSystemMetrics(SM_CXSIZE);
+            WindowRect.right -= NC_CaptionButtonWidth();
          if (Point.x >= WindowRect.right)
             return HTMINBUTTON;
          return HTCAPTION;
@@ -2245,14 +2258,14 @@ GetNCHitEx(PWND pWnd, POINT pt)
                 /* In Win95 there is automatically a Maximize button when there is a minimize one */
                 if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    rcWindow.left += UserGetWindowViewMetric(pWnd, SM_CXSIZE);
+                    rcWindow.left += UserGetWindowViewMetric(pWnd, SM_CYSIZE);
                     if (pt.x < rcWindow.left) return HTMAXBUTTON;
                 }
 
                 /* Check minimize box */
                 if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    rcWindow.left += UserGetWindowViewMetric(pWnd, SM_CXSIZE);
+                    rcWindow.left += UserGetWindowViewMetric(pWnd, SM_CYSIZE);
                     if (pt.x < rcWindow.left) return HTMINBUTTON;
                 }
             }
@@ -2276,14 +2289,14 @@ GetNCHitEx(PWND pWnd, POINT pt)
                 /* In Win95 there is automatically a Maximize button when there is a minimize one */
                 if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CXSIZE);
+                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
                     if (pt.x > rcWindow.right) return HTMAXBUTTON;
                 }
 
                 /* Check minimize box */
                 if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
                 {
-                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CXSIZE);
+                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
                     if (pt.x > rcWindow.right) return HTMINBUTTON;
                 }
             }
