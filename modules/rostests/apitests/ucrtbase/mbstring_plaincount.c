@@ -125,6 +125,8 @@ START_TEST(mbstring_plaincount)
 {
     char *SavedLocale = SaveCTypeLocale();
     int OriginalMbcp = _getmbcp();
+    int OriginalLower = _mbctolower(0xc4);
+    int RestoreMbcp;
     int LocaleSet = 0;
     int MbcpSet = 0;
     int MbcpRestored = 1;
@@ -167,6 +169,12 @@ START_TEST(mbstring_plaincount)
         free(SavedLocale);
     }
     if (MbcpSet)
-        MbcpRestored = _setmbcp(OriginalMbcp) == 0;
+    {
+        RestoreMbcp = OriginalMbcp == 0 ? _MB_CP_ANSI : OriginalMbcp;
+        MbcpRestored = _setmbcp(RestoreMbcp) == 0;
+    }
     ok(MbcpRestored, "incoming multibyte code page restoration failed\n");
+    ok(_mbctolower(0xc4) == OriginalLower,
+       "incoming single-byte mapping changed from 0x%x to 0x%x\n",
+       OriginalLower, _mbctolower(0xc4));
 }
