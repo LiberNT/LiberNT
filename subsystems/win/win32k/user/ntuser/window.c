@@ -833,7 +833,6 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
-   IntLayeredPaintEnd(UserHMGetHandle(Window));
    IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {
@@ -4502,13 +4501,15 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
 
             if ((Window->ExStyle & WS_EX_LAYERED) && !(Style.styleNew & WS_EX_LAYERED))
             {
-               IntLayeredLeaveScreen(Window);
+               IntLayeredChangeBegin(Window);
             }
             bLayeredChange = ((Window->ExStyle ^ Style.styleNew) & WS_EX_LAYERED) != 0;
             Window->ExStyle = (DWORD)Style.styleNew;
             if (bLayeredChange)
             {
                IntLayeredOnStyleChange(Window);
+               if (!(Window->ExStyle & WS_EX_LAYERED))
+                  IntLayeredChangeEnd(Window);
             }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);
