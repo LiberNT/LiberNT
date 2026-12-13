@@ -1916,13 +1916,13 @@ KspCreate(
         /* request is to instantiate a pin / node / clock / allocator */
         ObjectHeader = (PKSIOBJECT_HEADER)IoStack->FileObject->RelatedFileObject->FsContext2;
 
-        /* sanity check */
-        ASSERT(ObjectHeader);
-
-        /* find a matching a create item */
-        Status = FindMatchingCreateItem(&ObjectHeader->ItemList,
-                                        &IoStack->FileObject->FileName,
-                                        &CreateItemEntry);
+        /* a device that was opened without a name has no object header, and so no create items */
+        if (ObjectHeader == NULL)
+            Status = STATUS_NOT_FOUND;
+        else
+            Status = FindMatchingCreateItem(&ObjectHeader->ItemList,
+                                            &IoStack->FileObject->FileName,
+                                            &CreateItemEntry);
     }
     else
     {
