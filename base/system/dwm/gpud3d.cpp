@@ -493,10 +493,13 @@ BOOL Draw(Texture &Target,
         Buttons ? Buttons : Fallback,
     };
     State.Context->PSSetShaderResources(0, ARRAYSIZE(Views), Views);
+    ULONGLONG Shaded = 0;
     for (ULONG Index = 0; Index < ScissorCount; ++Index)
     {
         State.Context->RSSetScissorRects(1, &Scissors[Index]);
         State.Context->Draw(4, 0);
+        Shaded += (ULONGLONG)(Scissors[Index].right - Scissors[Index].left) *
+                  (Scissors[Index].bottom - Scissors[Index].top);
     }
     BlendMode Mode = BlendOverride ? BlendInvert : Premultiplied ? BlendPremultiplied : Blend ? BlendAlpha : BlendNone;
     if (!State.Drawn[Program][Mode][Exact != FALSE])
@@ -507,7 +510,7 @@ BOOL Draw(Texture &Target,
     }
     State.WorkPending = TRUE;
     UnbindTextures();
-    DptEnd(&g_DwmPresentTrace, DrawTrace, TRUE, 0);
+    DptEnd(&g_DwmPresentTrace, DrawTrace, TRUE, Shaded * sizeof(ULONG));
     return TRUE;
 }
 
@@ -4267,7 +4270,9 @@ BuildShadowTable(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG He
                 floorf(ShadowCoverage((FLOAT)(Bounds->top + Index - Y - Offset[Layer]), (FLOAT)Height, Sigma[Layer]) *
                        (FLOAT)Opacity[Layer] * (FLOAT)WindowAlpha / 1000);
     }
+    DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_CPU_UPLOAD);
     State.Context->UpdateSubresource(Table.Resource, 0, NULL, Data, (UINT)(Table.Width * sizeof(*Data)), 0);
+    DptEnd(&g_DwmPresentTrace, Trace, TRUE, (ULONGLONG)Table.Width * 2 * sizeof(*Data));
     HeapFree(GetProcessHeap(), 0, Data);
     return TRUE;
 }
