@@ -53,6 +53,7 @@ KMT_TESTFUNC Test_IoDeviceObject;
 KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
+KMT_TESTFUNC Test_IoPlugPlayEvent;
 KMT_TESTFUNC Test_IoDeviceTree;
 KMT_TESTFUNC Test_IoDriverDatabase;
 KMT_TESTFUNC Test_IoDriverKey;
@@ -187,6 +188,7 @@ const KMT_TEST TestList[] =
     { "IoHandleAccess",               Test_IoHandleAccess },
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
+    { "IoPlugPlayEvent",              Test_IoPlugPlayEvent },
     { "-IoDeviceTree",                Test_IoDeviceTree },
     { "-IoDriverDatabase",            Test_IoDriverDatabase },
     { "-IoDriverKey",                 Test_IoDriverKey },

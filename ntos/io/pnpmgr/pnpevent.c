@@ -329,20 +329,21 @@ NtGetPlugPlayEvent(
         _SEH2_END;
     }
 
-    Status = KeWaitForSingleObject(&IopPnpEventQueueSemaphore,
-                                   UserRequest,
-                                   PreviousMode,
-                                   FALSE,
-                                   NULL);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    KeAcquireGuardedMutex(&IopPnpEventQueueLock);
-
-    if (IsListEmpty(&IopPnpEventQueueHead))
+    for (;;)
     {
+        Status = KeWaitForSingleObject(&IopPnpEventQueueSemaphore,
+                                       UserRequest,
+                                       PreviousMode,
+                                       FALSE,
+                                       NULL);
+        if (Status != STATUS_SUCCESS) return Status;
+
+        KeAcquireGuardedMutex(&IopPnpEventQueueLock);
+
+        if (!IsListEmpty(&IopPnpEventQueueHead)) break;
+
         KeClearEvent(&IopPnpEventQueueSemaphore);
         KeReleaseGuardedMutex(&IopPnpEventQueueLock);
-        return STATUS_NO_MORE_ENTRIES;
     }
 
     ListEntry = IopPnpEventQueueHead.Flink;

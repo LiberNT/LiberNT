@@ -241,6 +241,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoPlugPlayEvent.c
     ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
@@ -776,6 +777,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoI8042StartInformation_user.c
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoCustomTargetEvent_user.c
+    ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
     ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
