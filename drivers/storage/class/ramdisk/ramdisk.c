@@ -4996,13 +4996,13 @@ RamdiskRemoveBusDevice(IN PDEVICE_OBJECT DeviceObject,
      * we continue. The lock has been acquired by the dispatcher */
     IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
 
-    /* If there's a drive name */
-    if (DeviceExtension->DriveDeviceName.Buffer)
+    /* If there's a bus name */
+    if (DeviceExtension->BusDeviceName.Buffer)
     {
-        /* Inform it's going to be disabled and free the drive name */
-        NTSTATUS status = IoSetDeviceInterfaceState(&DeviceExtension->DriveDeviceName, FALSE);
+        /* Inform it's going to be disabled and free the bus name */
+        NTSTATUS status = IoSetDeviceInterfaceState(&DeviceExtension->BusDeviceName, FALSE);
         UNREFERENCED_PARAMETER(status);
-        RtlFreeUnicodeString(&DeviceExtension->DriveDeviceName);
+        RtlFreeUnicodeString(&DeviceExtension->BusDeviceName);
     }
 
     /* Part from the stack, detach from lower device */
@@ -5410,12 +5410,16 @@ RamdiskPnp(IN PDEVICE_OBJECT DeviceObject,
             /* If it succeed to start then enable ourselves and we're up! */
             if (NT_SUCCESS(Status))
             {
-                Status = IoSetDeviceInterfaceState(&DeviceExtension->DriveDeviceName, TRUE);
+                NTSTATUS InterfaceStatus = IoSetDeviceInterfaceState(&DeviceExtension->BusDeviceName, TRUE);
+
+                if (!NT_SUCCESS(InterfaceStatus))
+                    DPRINT1("The interface of the bus was not enabled: %lx\n", InterfaceStatus);
                 DeviceExtension->State = RamdiskStateStarted;
             }
 
             Irp->IoStatus.Status = Status;
-            break;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            goto ReleaseAndReturn;
         }
 
         case IRP_MN_QUERY_STOP_DEVICE:
@@ -5458,9 +5462,9 @@ RamdiskPnp(IN PDEVICE_OBJECT DeviceObject,
                     UNREFERENCED_PARAMETER(setStatus);
                 }
             }
-            else if (DeviceExtension->DriveDeviceName.Buffer != NULL)
+            else if (DeviceExtension->BusDeviceName.Buffer != NULL)
             {
-                NTSTATUS setStatus = IoSetDeviceInterfaceState(&DeviceExtension->DriveDeviceName, FALSE);
+                NTSTATUS setStatus = IoSetDeviceInterfaceState(&DeviceExtension->BusDeviceName, FALSE);
                 UNREFERENCED_PARAMETER(setStatus);
             }
 
@@ -5509,9 +5513,9 @@ RamdiskPnp(IN PDEVICE_OBJECT DeviceObject,
                     UNREFERENCED_PARAMETER(setStatus);
                 }
             }
-            else if (DeviceExtension->DriveDeviceName.Buffer != NULL)
+            else if (DeviceExtension->BusDeviceName.Buffer != NULL)
             {
-                NTSTATUS setStatus = IoSetDeviceInterfaceState(&DeviceExtension->DriveDeviceName, FALSE);
+                NTSTATUS setStatus = IoSetDeviceInterfaceState(&DeviceExtension->BusDeviceName, FALSE);
                 UNREFERENCED_PARAMETER(setStatus);
             }
 
