@@ -64,21 +64,27 @@ CheckPixel(
        Color, Expected);
 }
 
-static void
+static BOOL
 PaintWindow(
     _In_ HWND Window,
     _In_ COLORREF Color)
 {
-    HBRUSH Brush = CreateSolidBrush(Color);
+    HBRUSH Brush;
     PAINTSTRUCT Paint;
     RECT Rect;
 
     InvalidateRect(Window, NULL, FALSE);
-    ok(BeginPaint(Window, &Paint) != NULL, "BeginPaint failed, error %lu\n", GetLastError());
+    if (!BeginPaint(Window, &Paint))
+    {
+        ok(FALSE, "BeginPaint failed, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    Brush = CreateSolidBrush(Color);
     GetClientRect(Window, &Rect);
     FillRect(Paint.hdc, &Rect, Brush);
     EndPaint(Window, &Paint);
     DeleteObject(Brush);
+    return TRUE;
 }
 
 static void
@@ -124,6 +130,8 @@ CreateChild(
                                   Width, Height, Parent, NULL, GetModuleHandleW(NULL), NULL);
 
     ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return NULL;
     ok((GetWindowLongW(Window, GWL_EXSTYLE) & WS_EX_LAYERED) == (ExStyle & WS_EX_LAYERED),
        "The child window has extended style %#lx\n", GetWindowLongW(Window, GWL_EXSTYLE));
     SetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -135,42 +143,58 @@ TestChildren(
     _In_ HWND Parent)
 {
     HWND Plain = CreateChild(Parent, 0, 20, 20, 100, 100);
-    HWND Inner = CreateChild(Plain, 0, 50, 50, 50, 50);
+    HWND Inner = Plain ? CreateChild(Plain, 0, 50, 50, 50, 50) : NULL;
     HWND Layer = CreateChild(Parent, WS_EX_LAYERED, 40, 40, 100, 80);
     HWND Upper;
     PAINTSTRUCT Paint;
 
-    PaintWindow(Plain, PLAIN_COLOR);
-    PaintWindow(Inner, PLAIN_COLOR);
+    if (!Plain || !Inner || !Layer)
+        return;
+
+    if (!PaintWindow(Plain, PLAIN_COLOR))
+        return;
+    if (!PaintWindow(Inner, PLAIN_COLOR))
+        return;
     UpdateLayer(Layer, HALF_RED);
     CheckPixel(Parent, 30, 30, PLAIN_COLOR, "first update, beside the layer");
     CheckPixel(Parent, 50, 50, Blend(HALF_RED, PLAIN_COLOR), "first update, above the sibling");
     CheckPixel(Parent, 130, 60, Blend(HALF_RED, PARENT_COLOR), "first update, above the parent");
 
-    PaintWindow(Plain, GREEN_COLOR);
+    if (!PaintWindow(Plain, GREEN_COLOR))
+        return;
     CheckPixel(Parent, 30, 30, GREEN_COLOR, "sibling painted, beside the layer");
     CheckPixel(Parent, 50, 50, Blend(HALF_RED, GREEN_COLOR), "sibling painted");
 
-    PaintWindow(Inner, GREEN_COLOR);
+    if (!PaintWindow(Inner, GREEN_COLOR))
+        return;
     CheckPixel(Parent, 90, 90, Blend(HALF_RED, GREEN_COLOR), "child of the sibling painted");
 
-    PaintWindow(Parent, PLAIN_COLOR);
+    if (!PaintWindow(Parent, PLAIN_COLOR))
+        return;
     CheckPixel(Parent, 130, 130, PLAIN_COLOR, "parent painted, beside the layer");
     CheckPixel(Parent, 130, 60, Blend(HALF_RED, PLAIN_COLOR), "parent painted");
-    PaintWindow(Parent, PARENT_COLOR);
+    if (!PaintWindow(Parent, PARENT_COLOR))
+        return;
     CheckPixel(Parent, 130, 60, Blend(HALF_RED, PARENT_COLOR), "parent painted again");
 
     InvalidateRect(Plain, NULL, FALSE);
-    ok(BeginPaint(Plain, &Paint) != NULL, "BeginPaint failed, error %lu\n", GetLastError());
+    if (!BeginPaint(Plain, &Paint))
+    {
+        ok(FALSE, "BeginPaint failed, error %lu\n", GetLastError());
+        return;
+    }
     UpdateLayer(Layer, HALF_BLUE);
     EndPaint(Plain, &Paint);
     CheckPixel(Parent, 50, 50, Blend(HALF_BLUE, GREEN_COLOR), "layer updated during a paint beneath");
     UpdateLayer(Layer, HALF_RED);
 
     Upper = CreateChild(Parent, WS_EX_LAYERED, 40, 80, 100, 80);
+    if (!Upper)
+        return;
     UpdateLayer(Upper, HALF_BLUE);
     CheckPixel(Parent, 50, 100, Blend(HALF_BLUE, Blend(HALF_RED, GREEN_COLOR)), "two layers");
-    PaintWindow(Plain, PLAIN_COLOR);
+    if (!PaintWindow(Plain, PLAIN_COLOR))
+        return;
     CheckPixel(Parent, 50, 100, Blend(HALF_BLUE, Blend(HALF_RED, PLAIN_COLOR)), "sibling painted beneath two layers");
     DestroyWindow(Upper);
     CheckPixel(Parent, 50, 100, Blend(HALF_RED, PLAIN_COLOR), "upper layer destroyed");
