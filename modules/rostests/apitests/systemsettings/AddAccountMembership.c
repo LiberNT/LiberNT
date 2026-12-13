@@ -26,6 +26,7 @@
 typedef struct _SEARCH
 {
     DWORD ProcessId;
+    HWND Window;
     HWND Button;
     HWND PathButton;
     HWND Dialog;
@@ -68,20 +69,53 @@ FindButtons(HWND Window, LPARAM Param)
 }
 
 static BOOL CALLBACK
-FindDialog(HWND Window, LPARAM Param)
+FindSettingsWindow(HWND Window, LPARAM Param)
 {
     SEARCH *Search = (SEARCH *)Param;
     DWORD ProcessId = 0;
     WCHAR Class[64];
 
     GetWindowThreadProcessId(Window, &ProcessId);
-    if (ProcessId == Search->ProcessId && IsWindowVisible(Window) &&
-        GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"#32770"))
-    {
-        Search->Dialog = Window;
-        return FALSE;
-    }
-    return TRUE;
+    if (ProcessId != Search->ProcessId || !GetClassNameW(Window, Class, _countof(Class)) ||
+        lstrcmpW(Class, L"LiberNTSettingsWindow"))
+        return TRUE;
+    Search->Window = Window;
+    return FALSE;
+}
+
+static BOOL
+IsSettingsDialog(HWND Window, const SEARCH *Search)
+{
+    DWORD ProcessId = 0;
+    WCHAR Class[64];
+
+    GetWindowThreadProcessId(Window, &ProcessId);
+    return ProcessId == Search->ProcessId && IsWindowVisible(Window) &&
+           GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"#32770");
+}
+
+static BOOL CALLBACK
+FindAddAccountDialog(HWND Window, LPARAM Param)
+{
+    SEARCH *Search = (SEARCH *)Param;
+    WCHAR Text[128];
+
+    if (!IsSettingsDialog(Window, Search) || GetWindow(Window, GW_OWNER) != Search->Window ||
+        !GetWindowTextW(Window, Text, _countof(Text)) || lstrcmpW(Text, Search->DialogTitle))
+        return TRUE;
+    Search->Dialog = Window;
+    return FALSE;
+}
+
+static BOOL CALLBACK
+FindAnyDialog(HWND Window, LPARAM Param)
+{
+    SEARCH *Search = (SEARCH *)Param;
+
+    if (!IsSettingsDialog(Window, Search))
+        return TRUE;
+    Search->Dialog = Window;
+    return FALSE;
 }
 
 static HWND AddButton, ErrorDialog;
@@ -299,22 +333,19 @@ RunSettings(BOOL LoseCompletion)
 
     for (i = 0; i < 100 && (!Search.Button || !Search.PathButton); i++)
     {
-        HWND Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
-        DWORD ProcessId = 0;
-
-        if (Window)
-            GetWindowThreadProcessId(Window, &ProcessId);
-        if (!Window || ProcessId != Search.ProcessId)
+        if (!Search.Window)
+            EnumWindows(FindSettingsWindow, (LPARAM)&Search);
+        if (!Search.Window)
         {
             Sleep(200);
             continue;
         }
         Search.Button = Search.PathButton = NULL;
-        EnumChildWindows(Window, FindButtons, (LPARAM)&Search);
+        EnumChildWindows(Search.Window, FindButtons, (LPARAM)&Search);
         if (!Search.Button || !Search.PathButton)
             Sleep(200);
     }
-    if (!Search.Button && !FindWindowW(L"LiberNTSettingsWindow", NULL))
+    if (!Search.Window)
     {
         skip("LiberNT Settings did not start\n");
         goto done;
@@ -327,16 +358,13 @@ RunSettings(BOOL LoseCompletion)
 
     for (i = 0; i < 100 && !Search.Dialog; i++)
     {
-        Search.Dialog = NULL;
-        EnumWindows(FindDialog, (LPARAM)&Search);
+        EnumWindows(FindAddAccountDialog, (LPARAM)&Search);
         if (!Search.Dialog)
             Sleep(100);
     }
-    ok(Search.Dialog != NULL, "the Add account dialog was not found\n");
+    ok(Search.Dialog != NULL, "Settings shows no dialog of its own with the title %ls\n", Search.DialogTitle);
     if (!Search.Dialog)
         goto done;
-    GetWindowTextW(Search.Dialog, Text, _countof(Text));
-    ok(!lstrcmpW(Text, Search.DialogTitle), "the button opened %ls instead of %ls\n", Text, Search.DialogTitle);
     ok(IsWindowVisible(Search.PathButton), "the page path is gone while the dialog is open\n");
     if (!ChooseUniqueName(&UserName))
     {
@@ -369,7 +397,7 @@ RunSettings(BOOL LoseCompletion)
     ok(!IsWindow(Search.Dialog), "the Add account dialog did not close\n");
 
     Search.Dialog = NULL;
-    EnumWindows(FindDialog, (LPARAM)&Search);
+    EnumWindows(FindAnyDialog, (LPARAM)&Search);
     if (Search.Dialog)
     {
         HWND Static = GetDlgItem(Search.Dialog, 0xFFFF);
