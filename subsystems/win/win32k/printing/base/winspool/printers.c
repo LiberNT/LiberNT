@@ -407,20 +407,10 @@ Cleanup:
     return hHandle;
 }
 
-BOOL WINAPI
-ClosePrinter(HANDLE hPrinter)
+BOOL
+ClosePrinterWorker(PSPOOLER_HANDLE pHandle)
 {
-    DWORD dwErrorCode = 0;
-    PSPOOLER_HANDLE pHandle = (PSPOOLER_HANDLE)hPrinter;
-
-    TRACE("ClosePrinter(%p)\n", hPrinter);
-
-    // Sanity checks.
-    if ( IntProtectHandle( hPrinter, TRUE ) )
-    {
-        dwErrorCode = ERROR_INVALID_HANDLE;
-        goto Cleanup;
-    }
+    DWORD dwErrorCode;
 
     // Do the RPC call.
     RpcTryExcept
@@ -443,9 +433,26 @@ ClosePrinter(HANDLE hPrinter)
     // Free the memory for the handle.
     HeapFree(hProcessHeap, 0, pHandle);
 
-Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
+}
+
+BOOL WINAPI
+ClosePrinter(HANDLE hPrinter)
+{
+    LONG lProtect;
+
+    TRACE("ClosePrinter(%p)\n", hPrinter);
+
+    lProtect = IntProtectHandle(hPrinter, TRUE);
+    if (lProtect == 1)
+        return FALSE;
+
+    // The last user of a shared handle closes it.
+    if (lProtect == 2)
+        return TRUE;
+
+    return ClosePrinterWorker((PSPOOLER_HANDLE)hPrinter);
 }
 
 BOOL WINAPI
