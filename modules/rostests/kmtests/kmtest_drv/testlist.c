@@ -10,6 +10,7 @@ KMT_TESTFUNC Test_CddDisplay;
 KMT_TESTFUNC Test_GdiDcAttrEntry;
 KMT_TESTFUNC Test_GdiHandleCount;
 KMT_TESTFUNC Test_CmSecurity;
+KMT_TESTFUNC Test_DxgkBootDisplayOwner;
 KMT_TESTFUNC Test_DxgkDeviceWork;
 KMT_TESTFUNC Test_DxgkHotPlugWork;
 KMT_TESTFUNC Test_DxgkChildConnectionRecord;
@@ -590,6 +591,7 @@ const KMT_TEST TestList[] =
     { "GdiHandleCount",                     Test_GdiHandleCount },
     { "CmSecurity",                         Test_CmSecurity },
     { "DxgkDeviceWork",                    Test_DxgkDeviceWork },
+    { "-DxgkBootDisplayOwner",             Test_DxgkBootDisplayOwner },
     { "DxgkHotPlugWork",                   Test_DxgkHotPlugWork },
     { "DxgkChildConnectionRecord",         Test_DxgkChildConnectionRecord },
     { "DxgkChildDescriptor",               Test_DxgkChildDescriptor },
