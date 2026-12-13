@@ -2848,9 +2848,18 @@ static void MSFT_ReadValue( VARIANT * pVar, int offset, TLBContext *pcx )
         case VT_DATE    :
         case VT_I8  :
         case VT_UI8 :
+#ifndef __REACTOS__
         case VT_DECIMAL :  /* FIXME: is this right? */
+#endif
         case VT_FILETIME :
             size=8;break;
+#ifdef __REACTOS__
+        case VT_DECIMAL :
+            size = sizeof(DECIMAL) - sizeof(VARTYPE);
+            if (size > remaining || MSFT_Read((char *)pVar + sizeof(VARTYPE), size, pcx, DO_NOT_SEEK) != size)
+                return TYPE_E_CANTLOADLIBRARY;
+            return S_OK;
+#endif
             /* pointer types with known behaviour */
         case VT_BSTR    :{
             char * ptr;
@@ -13316,16 +13325,25 @@ static DWORD WMSFT_encode_variant(VARIANT *value, WMSFT_TLBFile *file)
     switch(arg_type){
     case VT_I4:
     case VT_UI4:
+#ifdef __REACTOS__
+    case VT_R4:
+    case VT_ERROR:
+#endif
         mask = 0x3ffffff;
         if(V_UI4(&v) > 0x3ffffff)
             break;
         /* fall through */
     case VT_I1:
     case VT_UI1:
+#ifndef __REACTOS__
     case VT_BOOL:
+#endif
         if(!mask)
             mask = 0xff;
         /* fall through */
+#ifdef __REACTOS__
+    case VT_BOOL:
+#endif
     case VT_I2:
     case VT_UI2:
         if(!mask)
@@ -13339,6 +13357,43 @@ static DWORD WMSFT_encode_variant(VARIANT *value, WMSFT_TLBFile *file)
 
     /* have to allocate space in custdata_seg */
     switch(arg_type) {
+#ifdef __REACTOS__
+    case VT_DISPATCH:
+    case VT_UNKNOWN:
+        if (V_UNKNOWN(&v))
+        {
+            FIXME("Interface pointers cannot be saved\n");
+            file->hres = TYPE_E_INVALIDSTATE;
+            return -1;
+        }
+        return (0x80u + 0x4u * arg_type) << 24;
+
+    case VT_R8:
+    case VT_CY:
+    case VT_DATE:
+    case VT_I8:
+    case VT_UI8: {
+        const WORD padding = 0x5757;
+        char *data = WMSFT_append_segment(file, &file->custdata_seg, 3, sizeof(int));
+
+        if (!data) return -1;
+        memcpy(data, &arg_type, sizeof(arg_type));
+        memcpy(data + 2, &V_I8(&v), sizeof(V_I8(&v)));
+        memcpy(data + 10, &padding, sizeof(padding));
+        return ret;
+    }
+
+    case VT_DECIMAL: {
+        char *data = WMSFT_append_segment(file, &file->custdata_seg, 1, sizeof(DECIMAL));
+
+        if (!data) return -1;
+        memcpy(data, &V_DECIMAL(&v), sizeof(DECIMAL));
+        memcpy(data, &arg_type, sizeof(arg_type));
+        return ret;
+    }
+
+    case VT_ERROR:
+#endif
     case VT_I4:
     case VT_R4:
     case VT_UI4:
@@ -15514,6 +15569,17 @@ static HRESULT WINAPI ICreateTypeInfo2_fnAddFuncDesc(ICreateTypeInfo2 *iface,
             funcDesc->oVft % 8 != 0)
         return E_INVALIDARG;
 
+#ifdef __REACTOS__
+    for (i = 0; i < funcDesc->cParams; ++i) {
+        const PARAMDESC *param = &funcDesc->lprgelemdescParam[i].paramdesc;
+
+        if (param->wParamFlags & PARAMFLAG_FHASDEFAULT && param->pparamdescex &&
+                (V_VT(&param->pparamdescex->varDefaultValue) == VT_EMPTY ||
+                 V_VT(&param->pparamdescex->varDefaultValue) == VT_NULL))
+            return DISP_E_BADVARTYPE;
+    }
+
+#endif
     memset(&tmp_func_desc, 0, sizeof(tmp_func_desc));
     TLBFuncDesc_Constructor(&tmp_func_desc);
 
