@@ -313,6 +313,29 @@ CheckDirtyPages(
 
 static
 VOID
+CheckDirtyRange(
+    _In_ PCSTR Label,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Length,
+    _In_ LONGLONG Lsn)
+{
+    DIRTY_SCAN Scan;
+
+    ScanDirtyPages(Label, &Scan);
+    ok(Scan.Result == Lsn, "%s: CcGetDirtyPages returned %I64d, expected %I64d\n", Label, Scan.Result, Lsn);
+    if (!ok(Scan.Count == 1, "%s: %lu report(s), expected 1\n", Label, Scan.Count))
+        return;
+
+    ok(Scan.Reports[0].Offset == Offset, "%s: reported offset 0x%I64x, expected 0x%I64x\n",
+       Label, Scan.Reports[0].Offset, Offset);
+    ok(Scan.Reports[0].Length == Length, "%s: reported length 0x%lx, expected 0x%lx\n",
+       Label, Scan.Reports[0].Length, Length);
+    ok(Scan.Reports[0].OldestLsn == Lsn, "%s: oldest LSN %I64d, expected %I64d\n", Label, Scan.Reports[0].OldestLsn, Lsn);
+    ok(Scan.Reports[0].NewestLsn == Lsn, "%s: newest LSN %I64d, expected %I64d\n", Label, Scan.Reports[0].NewestLsn, Lsn);
+}
+
+static
+VOID
 CheckFlushEvent(
     _In_ PCSTR Label,
     _In_ LONG Index,
@@ -468,7 +491,7 @@ TestUnpinnedWrite(VOID)
     KmtEndSeh(STATUS_SUCCESS);
     ok(Ret, "f: CcCopyWrite failed\n");
 
-    CheckDirtyPages("f", 0, NoLsn, 4);
+    CheckDirtyPages("f", 0, NoLsn, 0);
 
     First = EventCount;
     FlushFile("f-flush", STATUS_SUCCESS, PAGE_SIZE);
@@ -515,7 +538,7 @@ TestSpanningBcb(VOID)
     CcSetDirtyPinnedData(Bcb, &BcbLsn);
     CcUnpinData(Bcb);
 
-    CheckDirtyPages("g", Lsn[0], Lsn, 3);
+    CheckDirtyRange("g", 0, 2 * PAGE_SIZE, Lsn[0]);
 
     First = EventCount;
     FlushFile("g-flush", STATUS_SUCCESS, 2 * PAGE_SIZE);
@@ -524,6 +547,48 @@ TestSpanningBcb(VOID)
     CheckWriteEvent("g-flush", First + 1, STATUS_SUCCESS);
 
     CheckDirtyPages("g-clean", 0, NoLsn, 0);
+}
+
+static
+VOID
+TestUnalignedBcb(VOID)
+{
+    static const LONGLONG NoLsn[TEST_PAGES] = { 0 };
+    LARGE_INTEGER Offset;
+    LARGE_INTEGER BcbLsn;
+    PVOID Bcb = NULL;
+    PULONG Buffer = NULL;
+    BOOLEAN Ret = FALSE;
+    LONG First;
+
+    Offset.QuadPart = 2 * PAGE_SIZE + 64;
+    KmtStartSeh();
+    Ret = CcPinRead(TestFileObject, &Offset, 32, PIN_WAIT, &Bcb, (PVOID *)&Buffer);
+    KmtEndSeh(STATUS_SUCCESS);
+
+    if (!ok(Ret, "h: CcPinRead of 32 bytes in page 2 failed\n"))
+        return;
+
+    Buffer[0] = 0xC0DE0700;
+    BcbLsn.QuadPart = 700;
+    CcSetDirtyPinnedData(Bcb, &BcbLsn);
+    CcUnpinData(Bcb);
+
+    CheckDirtyRange("h", 2 * PAGE_SIZE + 64, 32, 700);
+
+    First = EventCount;
+    FlushFile("h-flush", STATUS_SUCCESS, PAGE_SIZE);
+    ok_eq_long(EventCount - First, 2L);
+    CheckFlushEvent("h-flush", First, 700);
+    if (ok(First + 1 < MAX_EVENTS && First + 1 < EventCount, "h-flush: missing write event\n"))
+    {
+        ok(Events[First + 1].Type == EventWrite, "h-flush: event %ld has type %d instead of a write\n",
+           First + 1, Events[First + 1].Type);
+        ok(Events[First + 1].Offset == 2 * PAGE_SIZE, "h-flush: write at offset 0x%I64x\n", Events[First + 1].Offset);
+        ok(Events[First + 1].Length == PAGE_SIZE, "h-flush: write of length 0x%lx\n", Events[First + 1].Length);
+    }
+
+    CheckDirtyPages("h-clean", 0, NoLsn, 0);
 }
 
 static
@@ -583,6 +648,9 @@ PerformTest(
             break;
         case 3:
             TestSpanningBcb();
+            break;
+        case 4:
+            TestUnalignedBcb();
             break;
         default:
             ok(FALSE, "Unknown test %lu\n", TestId);
