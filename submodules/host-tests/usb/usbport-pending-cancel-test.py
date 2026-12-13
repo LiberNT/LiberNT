@@ -131,8 +131,7 @@ static void Link(PLIST_ENTRY h, PLIST_ENTRY e) { e->Flink = h; e->Blink = h->Bli
 static void ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, KSPIN_LOCK *l) { if (HoldsDevice && Handle.DeviceHandleLock) Fail("queues a request without holding the device"); Lock(l); Link(h, e); Unlock(l); Reached(OnList); }
 static PVOID ExAllocatePoolWithTag(int p, size_t n, int t) { return malloc(n); }
 
-/* Request n of the test. Nobody can touch its transfer and its URB once it is completed.
- * Without an IRP the URB belongs to a thread that waits, which cannot free it yet. */
+/* Request n of the test. Nobody can touch its transfer and its URB once it is completed. */
 static struct { PUSBPORT_TRANSFER Transfer; PURB Urb; IRP Irp; int Done; USBD_STATUS Status; } Log[3];
 static int Has(PUSBPORT_IRP_TABLE t, PIRP i) { int n, Found = 0; for (n = 0; n < 0x200; n++) Found += t->irp[n] == i; return Found; }
 static void USBPORT_CompleteTransferSafe(PUSBPORT_TRANSFER t, USBD_STATUS s)
