@@ -21,6 +21,9 @@ extern void func_background_effect(void);
 extern void func_blur_shader(void);
 extern void func_blur_finish(void);
 extern void func_blur_reuse(void);
+extern void func_client_copy(void);
+extern void func_glass_frame(void);
+extern void func_shadow_reuse(void);
 extern void func_flush_wait(void);
 extern void func_blur_scale(void);
 extern void func_dwmstack(void);
@@ -89,6 +92,9 @@ const struct test winetest_testlist[] =
     { "blur_shader", func_blur_shader },
     { "blur_finish", func_blur_finish },
     { "blur_reuse", func_blur_reuse },
+    { "client_copy", func_client_copy },
+    { "glass_frame", func_glass_frame },
+    { "shadow_reuse", func_shadow_reuse },
     { "flush_wait", func_flush_wait },
     { "blur_scale", func_blur_scale },
     { "dwmstack", func_dwmstack },
