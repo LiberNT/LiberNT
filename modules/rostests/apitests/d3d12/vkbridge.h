@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <stdio.h>
 #include <dll/directx/d3d12vk.h>
 
 /* The bridge refuses software adapters, so this one describes the real adapter as hardware */
@@ -102,64 +103,116 @@ public:
     }
 };
 
-/* vkd3d refuses software Vulkan devices too. The stand-in has to be the first vulkan-1.dll of the process. */
+#define BRIDGE_CHILD "vkbridge"
+#define BRIDGE_CHILD_LIMIT 120000
+#define BRIDGE_STAND_IN L"VKBRIDGE_STAND_IN"
+
 static inline BOOL
-UseHardwareVulkan(void)
+IsBridgeChild(void)
 {
-    typedef void (CDECL *PFN_SET_HARDWARE_LUID)(const LUID *);
+    char **argv;
+
+    return winetest_get_mainargs(&argv) > 2 && !strcmp(argv[2], BRIDGE_CHILD);
+}
+
+static inline void
+StartBridgeChild(const char *test, const WCHAR *stand_in)
+{
+    STARTUPINFOA startup = { sizeof(startup) };
+    PROCESS_INFORMATION process = {};
+    char command[MAX_PATH + 64];
+    char **argv;
+    BOOL started;
+
+    winetest_get_mainargs(&argv);
+    _snprintf(command, sizeof(command), "\"%s\" %s " BRIDGE_CHILD, argv[0], test);
+    command[sizeof(command) - 1] = 0;
+    SetEnvironmentVariableW(BRIDGE_STAND_IN, stand_in);
+    started = CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+    ok(started, "The process for the bridge could not be started: %lu\n", GetLastError());
+    SetEnvironmentVariableW(BRIDGE_STAND_IN, NULL);
+    if (!started)
+        return;
+    if (WaitForSingleObject(process.hProcess, BRIDGE_CHILD_LIMIT) == WAIT_OBJECT_0)
+    {
+        wait_child_process(process.hProcess);
+    }
+    else
+    {
+        ok(FALSE, "The process for the bridge did not end\n");
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, BRIDGE_CHILD_LIMIT);
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+
+/* The shared instance keeps the stand-in loaded until its process ends, so the test runs in a process of its own */
+static inline void
+RunBridgeChild(const char *test)
+{
     WCHAR source[MAX_PATH], temp[MAX_PATH], folder[MAX_PATH], target[MAX_PATH];
-    PFN_SET_HARDWARE_LUID set_luid = NULL;
-    IDXGIFactory1 *factory = NULL;
-    IDXGIAdapter1 *adapter = NULL;
-    DXGI_ADAPTER_DESC1 desc = {};
-    HMODULE module;
     WCHAR *name;
     UINT length;
     BOOL made;
 
     length = GetSystemDirectoryW(target, MAX_PATH);
     if (!length || length + sizeof("\\vulkan-1.dll") > MAX_PATH)
-        return FALSE;
+        return;
     lstrcatW(target, L"\\vulkan-1.dll");
     if (GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES)
-        return FALSE;
+    {
+        skip("No Vulkan\n");
+        return;
+    }
 
     length = GetModuleFileNameW(NULL, source, MAX_PATH);
     name = length && length < MAX_PATH ? wcsrchr(source, L'\\') : NULL;
+    ok(name && name - source + sizeof("\\vkhardware.dll") <= MAX_PATH, "The path of the test is too long\n");
     if (!name || name - source + sizeof("\\vkhardware.dll") > MAX_PATH)
-        return FALSE;
+        return;
     lstrcpyW(name, L"\\vkhardware.dll");
     length = GetTempPathW(MAX_PATH, temp);
     made = length && length < MAX_PATH && GetTempFileNameW(temp, L"vkh", 0, folder) && DeleteFileW(folder)
             && CreateDirectoryW(folder, NULL);
     ok(made, "The folder for the stand-in for Vulkan could not be created: %lu\n", GetLastError());
     if (!made)
-        return FALSE;
-    if (lstrlenW(folder) + sizeof("\\vulkan-1.dll") > MAX_PATH)
+        return;
+    made = lstrlenW(folder) + sizeof("\\vulkan-1.dll") <= MAX_PATH;
+    if (made)
     {
-        RemoveDirectoryW(folder);
-        return FALSE;
+        lstrcpyW(target, folder);
+        lstrcatW(target, L"\\vulkan-1.dll");
+        made = CopyFileW(source, target, TRUE);
     }
-    lstrcpyW(target, folder);
-    lstrcatW(target, L"\\vulkan-1.dll");
-    made = CopyFileW(source, target, TRUE);
     ok(made, "The stand-in for Vulkan could not be copied: %lu\n", GetLastError());
-    if (!made)
+    if (made)
     {
-        RemoveDirectoryW(folder);
-        return FALSE;
+        StartBridgeChild(test, target);
+        ok(DeleteFileW(target), "The stand-in for Vulkan could not be deleted: %lu\n", GetLastError());
     }
-    module = LoadLibraryW(target);
+    ok(RemoveDirectoryW(folder), "The folder of the stand-in could not be removed: %lu\n", GetLastError());
+}
+
+/* vkd3d refuses software Vulkan devices too. The stand-in has to be the first vulkan-1.dll of the process. */
+static inline BOOL
+UseHardwareVulkan(void)
+{
+    typedef void (CDECL *PFN_SET_HARDWARE_LUID)(const LUID *);
+    PFN_SET_HARDWARE_LUID set_luid = NULL;
+    IDXGIFactory1 *factory = NULL;
+    IDXGIAdapter1 *adapter = NULL;
+    DXGI_ADAPTER_DESC1 desc = {};
+    WCHAR stand_in[MAX_PATH];
+    HMODULE module = NULL;
+    DWORD length;
+
+    length = GetEnvironmentVariableW(BRIDGE_STAND_IN, stand_in, MAX_PATH);
+    if (length && length < MAX_PATH)
+        module = LoadLibraryW(stand_in);
     ok(module != NULL, "The stand-in for Vulkan could not be loaded: %lu\n", GetLastError());
     if (!module)
-    {
-        DeleteFileW(target);
-        RemoveDirectoryW(folder);
         return FALSE;
-    }
-    /* The shared instance keeps the stand-in loaded until the process ends */
-    MoveFileExW(target, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-    MoveFileExW(folder, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
     set_luid = reinterpret_cast<PFN_SET_HARDWARE_LUID>(GetProcAddress(module, "SetHardwareLuid"));
     ok(GetModuleHandleW(L"vulkan-1.dll") == module, "Another Vulkan loader came first\n");
 
@@ -176,18 +229,19 @@ UseHardwareVulkan(void)
     return TRUE;
 }
 
+/* The caller frees the bridge once, also when there is no device */
 static inline HRESULT
-CreateBridgeDevice(IDXGIFactory1 *factory, ID3D12Device **device)
+CreateBridgeDevice(IDXGIFactory1 *factory, ID3D12Device **device, HMODULE *bridge)
 {
-    HMODULE bridge = LoadLibraryW(D3D12VK_DLL_NAME);
     PFN_D3D12VK_CREATE_DEVICE create_device = NULL;
     IDXGIAdapter1 *real = NULL;
     BridgeAdapter *adapter;
     HRESULT hr;
 
     *device = NULL;
-    if (bridge)
-        create_device = reinterpret_cast<PFN_D3D12VK_CREATE_DEVICE>(GetProcAddress(bridge, D3D12VK_CREATE_DEVICE_NAME));
+    *bridge = LoadLibraryW(D3D12VK_DLL_NAME);
+    if (*bridge)
+        create_device = reinterpret_cast<PFN_D3D12VK_CREATE_DEVICE>(GetProcAddress(*bridge, D3D12VK_CREATE_DEVICE_NAME));
     if (!create_device)
         return DXGI_ERROR_UNSUPPORTED;
     if (FAILED(hr = factory->EnumAdapters1(0, &real)))
