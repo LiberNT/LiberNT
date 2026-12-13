@@ -77,6 +77,14 @@ typedef struct _HOST_PEB
     ULONG NumberOfProcessors;
 } HOST_PEB;
 
+typedef struct _HOST_SHARED_DATA
+{
+    ULONG CyclesPerYield;
+} HOST_SHARED_DATA;
+
+static const HOST_SHARED_DATA HostSharedData = {140};
+#define SharedUserData (&HostSharedData)
+
 HOST_TEB *NtCurrentTeb(void);
 HOST_PEB *NtCurrentPeb(void);
 NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval);

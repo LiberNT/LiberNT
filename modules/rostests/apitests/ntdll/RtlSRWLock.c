@@ -558,6 +558,178 @@ Cleanup:
     SetThreadPriority(GetCurrentThread(), OldPriority);
 }
 
+#if defined(_M_IX86) || defined(_M_AMD64)
+
+#define STEP_BEGIN_CODE 0xE0535257
+#define TRAP_FLAG 0x100
+#define BACKOFF_FIRST 64
+#define BACKOFF_LAST 8192
+#define BACKOFF_CYCLES 10
+#define BACKOFF_FAILURES 9
+#define BACKOFF_ROUNDS 16
+
+typedef struct _SRW_STEP_CONTEXT
+{
+    RTL_SRWLOCK Lock;
+    ULONG_PTR Entry;
+    ULONG_PTR Return;
+    ULONG ThreadId;
+    ULONG Wanted;
+    ULONG Failures;
+    ULONG Limit;
+    BOOLEAN Inside;
+    BOOLEAN Restore;
+    BOOLEAN Exchanged;
+    ULONG Pauses[BACKOFF_FAILURES];
+} SRW_STEP_CONTEXT, *PSRW_STEP_CONTEXT;
+
+static SRW_STEP_CONTEXT Step;
+
+static
+ULONG
+BackoffPauses(
+    _In_ ULONG Window)
+{
+    return Window * BACKOFF_CYCLES / SharedUserData->CyclesPerYield;
+}
+
+/*
+ * Executes the acquisition one instruction at a time. The lock is owned only
+ * while a locked instruction executes, so every exchange fails although the
+ * acquirer has just read a free lock.
+ */
+static
+LONG
+CALLBACK
+StepHandler(
+    _In_ PEXCEPTION_POINTERS Pointers)
+{
+    PCONTEXT Context = Pointers->ContextRecord;
+    ULONG Code = Pointers->ExceptionRecord->ExceptionCode;
+    ULONG_PTR Pc, *Stack;
+    const UCHAR *Bytes;
+
+    if (GetCurrentThreadId() != Step.ThreadId)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (Code == STEP_BEGIN_CODE)
+    {
+        Context->EFlags |= TRAP_FLAG;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (Code != (ULONG)EXCEPTION_SINGLE_STEP)
+        return EXCEPTION_CONTINUE_SEARCH;
+
+#ifdef _M_AMD64
+    Pc = Context->Rip;
+    Stack = (PULONG_PTR)Context->Rsp;
+#else
+    Pc = Context->Eip;
+    Stack = (PULONG_PTR)Context->Esp;
+#endif
+    Bytes = (const UCHAR *)Pc;
+
+    if (!Step.Inside)
+    {
+        if (Pc == Step.Entry)
+        {
+            Step.Inside = TRUE;
+            Step.Return = *Stack;
+        }
+        Context->EFlags |= TRAP_FLAG;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (Pc == Step.Return)
+        return EXCEPTION_CONTINUE_EXECUTION;
+
+    if (Step.Restore)
+    {
+        Step.Restore = FALSE;
+        Step.Lock.Ptr = NULL;
+    }
+    if (Bytes[0] == 0xF0 && Step.Failures < Step.Wanted)
+    {
+        Step.Exchanged = TRUE;
+        Step.Restore = TRUE;
+        Step.Lock.Ptr = (PVOID)1;
+    }
+    else if (Bytes[0] == 0xF3 && Bytes[1] == 0x90 && (Step.Exchanged || Step.Failures != 0))
+    {
+        if (Step.Exchanged)
+            Step.Failures++;
+        Step.Exchanged = FALSE;
+        if (++Step.Pauses[Step.Failures - 1] > Step.Limit)
+            return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    Context->EFlags |= TRAP_FLAG;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static
+VOID
+StepAcquire(
+    _In_ ULONG Failures)
+{
+    RtlZeroMemory(Step.Pauses, sizeof(Step.Pauses));
+    Step.Wanted = Failures;
+    Step.Failures = 0;
+    Step.Inside = FALSE;
+    Step.Restore = FALSE;
+    Step.Exchanged = FALSE;
+    RtlInitializeSRWLock(&Step.Lock);
+    RaiseException(STEP_BEGIN_CODE, 0, 0, NULL);
+    RtlAcquireSRWLockExclusive(&Step.Lock);
+    ok(Step.Lock.Ptr == (PVOID)1, "The lock is not owned after the acquisition: %p\n", Step.Lock.Ptr);
+    RtlReleaseSRWLockExclusive(&Step.Lock);
+    ok(Step.Lock.Ptr == NULL, "The lock is not idle after the release: %p\n", Step.Lock.Ptr);
+}
+
+static
+VOID
+TestExclusiveBackoff(VOID)
+{
+    ULONG Index, Window, Low, High;
+    PVOID Handler;
+
+    ok(SharedUserData->CyclesPerYield != 0, "The cost of a processor yield was not measured\n");
+    if (SharedUserData->CyclesPerYield == 0 || NtCurrentPeb()->NumberOfProcessors == 1)
+    {
+        skip("No back-off without a yield cost or on one processor\n");
+        return;
+    }
+    Step.ThreadId = GetCurrentThreadId();
+    Step.Entry = (ULONG_PTR)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlAcquireSRWLockExclusive");
+    Step.Limit = BackoffPauses(2 * BACKOFF_LAST);
+    Handler = AddVectoredExceptionHandler(1, StepHandler);
+    ok(Handler != NULL, "AddVectoredExceptionHandler failed with %lu\n", GetLastError());
+    if (Handler == NULL)
+        return;
+
+    /* Each failure in one acquisition doubles the window up to its limit. */
+    StepAcquire(BACKOFF_FAILURES);
+    ok(Step.Failures == BACKOFF_FAILURES, "The acquirer backed off %lu times\n", Step.Failures);
+    for (Index = 0; Index < BACKOFF_FAILURES; Index++)
+    {
+        Window = min(BACKOFF_FIRST << Index, BACKOFF_LAST);
+        Low = BackoffPauses(Window);
+        High = BackoffPauses(2 * Window - 1);
+        ok(Step.Pauses[Index] >= Low && Step.Pauses[Index] <= High,
+           "Failure %lu paused %lu times, expected %lu to %lu\n", Index, Step.Pauses[Index], Low, High);
+    }
+
+    /* An acquisition starts again from the first window, whatever happened before it. */
+    Low = BackoffPauses(BACKOFF_FIRST);
+    High = BackoffPauses(2 * BACKOFF_FIRST - 1);
+    for (Index = 0; Index < BACKOFF_ROUNDS; Index++)
+    {
+        StepAcquire(1);
+        ok(Step.Pauses[0] >= Low && Step.Pauses[0] <= High,
+           "Round %lu paused %lu times, expected %lu to %lu\n", Index, Step.Pauses[0], Low, High);
+    }
+    RemoveVectoredExceptionHandler(Handler);
+}
+
+#endif
+
 START_TEST(RtlSRWLock)
 {
     TestTryAcquireEncoding();
@@ -567,4 +739,7 @@ START_TEST(RtlSRWLock)
     TestSharedTurns(TRUE, 0);
     TestSharedTurns(FALSE, TURN_WRITES);
     TestPriorityProgress();
+#if defined(_M_IX86) || defined(_M_AMD64)
+    TestExclusiveBackoff();
+#endif
 }
