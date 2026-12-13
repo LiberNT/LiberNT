@@ -47,6 +47,8 @@ extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarGrouping(void);
+extern void func_TaskbarPlaces(void);
+extern void func_SecondaryTaskbarFollows(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
@@ -102,6 +104,8 @@ const struct test winetest_testlist[] =
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarGrouping", func_TaskbarGrouping },
+    { "TaskbarPlaces", func_TaskbarPlaces },
+    { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },

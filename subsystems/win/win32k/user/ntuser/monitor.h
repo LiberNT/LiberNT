@@ -32,6 +32,7 @@ NTSTATUS NTAPI UserUpdateMonitorSize(IN HDEV hDev);
 NTSTATUS NTAPI UserSetMonitorDevice(IN HDEV hDevOld, IN HDEV hDevNew);
 VOID NTAPI UserSetPrimaryMonitor(IN HDEV hDev);
 PMONITOR NTAPI UserGetMonitorObject(IN HMONITOR);
+HMONITOR FASTCALL IntGetMonitorFromRect(_In_ LPCRECTL pRect, _In_ DWORD dwFlags);
 PMONITOR NTAPI UserGetPrimaryMonitor(VOID);
 PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev);
 PMONITOR NTAPI UserMonitorFromRect(PRECTL,DWORD);

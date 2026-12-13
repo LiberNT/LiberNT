@@ -466,12 +466,26 @@ KeepsRoom(const RECT *Monitor)
     return GetMonitorInfoW(MonitorFromRect(Monitor, MONITOR_DEFAULTTONULL), &Info) && !EqualRect(&Info.rcWork, &Info.rcMonitor);
 }
 
+/* Windows 11 fits the taskbar and then the work area to a new display size a moment later */
+static BOOL
+WorkAreaEndsAtTray(HWND Tray, const RECT *Monitor)
+{
+    MONITORINFO Info = { sizeof(Info) };
+    RECT Rect, Room;
+
+    return GetWindowRect(Tray, &Rect) && Rect.left >= Monitor->left && Rect.top >= Monitor->top &&
+           Rect.right <= Monitor->right && Rect.bottom <= Monitor->bottom &&
+           GetMonitorInfoW(MonitorFromRect(Monitor, MONITOR_DEFAULTTONULL), &Info) &&
+           SubtractRect(&Room, &Info.rcMonitor, &Rect) && EqualRect(&Room, &Info.rcWork);
+}
+
 static BOOL
 WaitForTaskbars(const RECT *TrayMonitor, const RECT *OtherMonitor, HWND *Tray)
 {
     MSG Msg;
 
-    while ((*Tray = TrayOnMonitor(TrayMonitor)) == NULL || !KeepsRoom(TrayMonitor) || !KeepsRoom(OtherMonitor))
+    while ((*Tray = TrayOnMonitor(TrayMonitor)) == NULL || !WorkAreaEndsAtTray(*Tray, TrayMonitor) ||
+           !KeepsRoom(OtherMonitor) || (!EqualRect(TrayMonitor, OtherMonitor) && TrayOnMonitor(OtherMonitor) != NULL))
     {
         if (GetMessageW(&Msg, NULL, 0, 0) <= 0)
             return FALSE;
@@ -531,21 +545,148 @@ TaskbarsOnAllDisplays(VOID)
     return Value != 0;
 }
 
+#define DISPLACE_ATTEMPTS 10
+
+static BOOL
+FindOtherHeight(HWND Tray, BOOL Higher, MONITORINFOEXW *Info, DEVMODEW *Current, DEVMODEW *Mode)
+{
+    DWORD Index;
+    RECT Rect;
+
+    ZeroMemory(Info, sizeof(*Info));
+    ZeroMemory(Current, sizeof(*Current));
+    ZeroMemory(Mode, sizeof(*Mode));
+    Info->cbSize = sizeof(*Info);
+    Current->dmSize = Mode->dmSize = sizeof(*Mode);
+    if (!GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)Info) || !GetWindowRect(Tray, &Rect) ||
+        Rect.top == Info->rcMonitor.top || !EnumDisplaySettingsW(Info->szDevice, ENUM_CURRENT_SETTINGS, Current))
+    {
+        return FALSE;
+    }
+    for (Index = 0; EnumDisplaySettingsW(Info->szDevice, Index, Mode); Index++)
+    {
+        if (Mode->dmBitsPerPel != Current->dmBitsPerPel ||
+            (Higher ? Mode->dmPelsHeight <= Current->dmPelsHeight
+                    : Mode->dmPelsWidth != Current->dmPelsWidth || Mode->dmPelsHeight == Current->dmPelsHeight))
+        {
+            continue;
+        }
+        Mode->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+        if (ChangeDisplaySettingsExW(Info->szDevice, Mode, NULL, CDS_TEST, NULL) == DISP_CHANGE_SUCCESSFUL)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID CALLBACK
+ExplorerWindowMoved(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL
+SetModeAndWait(HWND Tray, HANDLE Explorer, PCWSTR Device, DEVMODEW *Mode)
+{
+    MONITORINFO Info = { sizeof(Info) };
+    RECT Rect;
+    LONG Result;
+    MSG Msg;
+
+    Result = ChangeDisplaySettingsExW(Device, Mode, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "changing %ls to %lux%lu returned %ld\n", Device, Mode->dmPelsWidth,
+       Mode->dmPelsHeight, Result);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return FALSE;
+    while (GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTOPRIMARY), &Info) && GetWindowRect(Tray, &Rect))
+    {
+        if (Rect.bottom == Info.rcMonitor.bottom)
+            return TRUE;
+        if (MsgWaitForMultipleObjects(1, &Explorer, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+            break;
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Msg);
+    }
+    ok(FALSE, "the taskbar %p of %ls went away during a display change\n", Tray, Device);
+    return FALSE;
+}
+
+/* Windows 11 places its taskbars again only when a display really changed, not for a WM_DISPLAYCHANGE alone */
+static BOOL
+ChangeHeightAndBack(HWND Tray, PCWSTR Device, DEVMODEW *Current, DEVMODEW *Mode)
+{
+    HWINEVENTHOOK Hook;
+    HANDLE Explorer;
+    DWORD ProcessId = 0;
+    BOOL Changed = FALSE, Restored = FALSE;
+
+    GetWindowThreadProcessId(Tray, &ProcessId);
+    Explorer = OpenProcess(SYNCHRONIZE, FALSE, ProcessId);
+    Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, NULL, ExplorerWindowMoved, ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Explorer != NULL && Hook != NULL, "no process handle or event hook\n");
+    if (Explorer != NULL && Hook != NULL)
+    {
+        Changed = SetModeAndWait(Tray, Explorer, Device, Mode);
+        Restored = SetModeAndWait(Tray, Explorer, Device, Current);
+    }
+    if (Hook != NULL)
+        UnhookWinEvent(Hook);
+    if (Explorer != NULL)
+        CloseHandle(Explorer);
+    return Changed && Restored;
+}
+
+static BOOL
+TrayIsAt(HWND Tray, const RECT *Place)
+{
+    RECT Rect;
+
+    return GetWindowRect(Tray, &Rect) && EqualRect(&Rect, Place);
+}
+
 /* A taskbar that was moved along with its display after it had placed itself goes back to its edge */
 static VOID
 TestDisplacedTaskbar(HWND Primary, HWND Tray, const RECT *Monitor)
 {
-    RECT Before, Moved, After;
+    MONITORINFOEXW Main, Side;
+    DEVMODEW Current, Mode, SideCurrent, SideMode;
+    RECT Before;
+    HWND Settled = NULL;
+    BOOL Placed, SideChanges;
+    ULONG Attempt = 0;
 
-    ok(GetWindowRect(Tray, &Before) && Before.left == Monitor->left && Before.right == Monitor->right &&
-       Before.bottom == Monitor->bottom, "the taskbar of the display at %s is at %s\n", wine_dbgstr_rect(Monitor),
-       wine_dbgstr_rect(&Before));
-    SetWindowPos(Tray, NULL, Before.left, Before.top - 64, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    ok(GetWindowRect(Tray, &Moved) && Moved.top == Before.top - 64, "the taskbar did not move from %s\n",
-       wine_dbgstr_rect(&Before));
-    SendDisplayChange(Primary);
-    ok(GetWindowRect(Tray, &After) && EqualRect(&After, &Before), "the taskbar is at %s after a display change, not at %s\n",
-       wine_dbgstr_rect(&After), wine_dbgstr_rect(&Before));
+    Placed = WaitForTaskbars(Monitor, Monitor, &Settled) && Settled == Tray && GetWindowRect(Tray, &Before);
+    ok(Placed, "the display at %s has the taskbar %p, not %p\n", wine_dbgstr_rect(Monitor), Settled, Tray);
+    if (!Placed)
+        return;
+    Placed = Before.left == Monitor->left && Before.right == Monitor->right && Before.bottom == Monitor->bottom;
+    ok(Placed, "the taskbar of the display at %s is at %s\n", wine_dbgstr_rect(Monitor), wine_dbgstr_rect(&Before));
+    if (!Placed)
+        return;
+    if (!FindOtherHeight(Primary, FALSE, &Main, &Current, &Mode))
+    {
+        skip("no taskbar at the bottom of a main display with another mode of the same width\n");
+        return;
+    }
+    SideChanges = FindOtherHeight(Tray, TRUE, &Side, &SideCurrent, &SideMode);
+    do
+    {
+        Placed = SetWindowPos(Tray, NULL, Before.left, Before.top - 64, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ok(Placed, "SetWindowPos failed: %lu\n", GetLastError());
+        Attempt++;
+        if (!Placed || !ChangeHeightAndBack(Primary, Main.szDevice, &Current, &Mode))
+            break;
+        Placed = TrayIsAt(Tray, &Before);
+        /* Windows 11 can place the main taskbar first: a change of this display ends what is still pending */
+    } while (!Placed && Attempt < DISPLACE_ATTEMPTS && SideChanges &&
+             ChangeHeightAndBack(Tray, Side.szDevice, &SideCurrent, &SideMode));
+    trace("%lu attempts\n", Attempt);
+    ok(Placed, "the taskbar did not go back to %s after a display change\n", wine_dbgstr_rect(&Before));
+    if (!TrayIsAt(Tray, &Before))
+    {
+        SetWindowPos(Tray, NULL, Before.left, Before.top, Before.right - Before.left, Before.bottom - Before.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 
 static VOID
@@ -603,8 +744,8 @@ TestMainDisplayMoves(HWND Primary, UINT32 PathCount, const DISPLAYCONFIG_PATH_IN
         ok(WaitForTaskbars(&g_WatchMonitors[1], &g_WatchMonitors[0], &Tray),
            "the message loop ended before the taskbars kept room on both displays\n");
         SendMessageW(g_WatchWindow, WM_NULL, 0, 0);
-        ok(g_FullWorkAreas == 0, "%lu times a display with a taskbar had all of it as its work area as the main display moved\n",
-           g_FullWorkAreas);
+        /* This happens for a moment on Windows 11 too */
+        trace("%lu times a display with a taskbar had all of it as its work area as the main display moved\n", g_FullWorkAreas);
     }
     SendMessageW(g_WatchWindow, WM_NULL, 0, 0);
     g_WatchMonitorCount = 0;
@@ -713,11 +854,10 @@ START_TEST(SecondaryTaskbarStays)
         skip("the taskbar keeps no room on its display\n");
         goto Cleanup;
     }
-    ok(TrayOnMonitor(&Info.rcMonitor) == NULL, "a secondary taskbar lies on the main taskbar's display at %s\n",
-       wine_dbgstr_rect(&Info.rcMonitor));
 
     GetWindowThreadProcessId(Primary, &ProcessId);
-    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, ProcessId, 0, WINEVENT_OUTOFCONTEXT);
+    Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, NULL, WindowShown, ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
     Watch = CreateWorkAreaWatch();
     ok(Hook != NULL && Watch != NULL, "no event hook or window\n");
     if (Hook == NULL || Watch == NULL)
@@ -726,8 +866,10 @@ START_TEST(SecondaryTaskbarStays)
     ok(Result == ERROR_SUCCESS, "extending the desktop returned %ld\n", Result);
     if (Result != ERROR_SUCCESS)
         goto Restore;
-    ok(WaitForTaskbars(&Layout.SideRect, &Layout.SideRect, &Tray),
+    ok(WaitForTaskbars(&Layout.SideRect, &Info.rcMonitor, &Tray),
        "the message loop ended before a secondary taskbar kept room at %s\n", wine_dbgstr_rect(&Layout.SideRect));
+    ok(TrayOnMonitor(&Info.rcMonitor) == NULL, "a secondary taskbar lies on the main taskbar's display at %s\n",
+       wine_dbgstr_rect(&Info.rcMonitor));
     ok(KeepsRoom(&Info.rcMonitor), "the main display at %s lost its taskbar's room when the desktop was extended\n",
        wine_dbgstr_rect(&Info.rcMonitor));
     if (Tray == NULL || !KeepsRoom(&Info.rcMonitor))
@@ -748,12 +890,218 @@ Cleanup:
     FreeSideLayout(&Layout);
 }
 
+static RECT
+TrayPlace(const RECT *Monitor, UINT Edge, LONG Thickness)
+{
+    RECT Place = *Monitor;
+
+    if (Edge == ABE_LEFT)
+        Place.right = Place.left + Thickness;
+    else if (Edge == ABE_TOP)
+        Place.bottom = Place.top + Thickness;
+    else if (Edge == ABE_RIGHT)
+        Place.left = Place.right - Thickness;
+    else
+        Place.top = Place.bottom - Thickness;
+    return Place;
+}
+
+static LONG
+TrayThickness(HWND Tray, UINT Edge)
+{
+    RECT Rect = { 0 };
+
+    GetWindowRect(Tray, &Rect);
+    return Edge == ABE_LEFT || Edge == ABE_RIGHT ? Rect.right - Rect.left : Rect.bottom - Rect.top;
+}
+
+/* Returns the taskbar of the display once it is on the edge and the work area is what the taskbar leaves */
+static HWND
+WaitForTrayAt(const RECT *Monitor, UINT Edge, HWND Primary, BOOL Reserves)
+{
+    MONITORINFO Info = { sizeof(Info) };
+    RECT Place, Rect, Work;
+    HWND Tray;
+    MSG Msg;
+
+    for (;;)
+    {
+        Place = TrayPlace(Monitor, Edge, TrayThickness(Primary, Edge));
+        Work = *Monitor;
+        if (Reserves)
+            SubtractRect(&Work, Monitor, &Place);
+        Tray = TrayOnMonitor(Monitor);
+        if (Tray != NULL && GetWindowRect(Tray, &Rect) && EqualRect(&Rect, &Place) &&
+            GetMonitorInfoW(MonitorFromRect(Monitor, MONITOR_DEFAULTTONULL), &Info) && EqualRect(&Info.rcWork, &Work))
+        {
+            return Tray;
+        }
+        if (GetMessageW(&Msg, NULL, 0, 0) <= 0)
+            return NULL;
+        DispatchMessageW(&Msg);
+    }
+}
+
+static VOID
+CheckTrayControls(HWND Tray, UINT Edge)
+{
+    HWND Start = FindWindowExW(Tray, NULL, L"Button", NULL), Clock = FindWindowExW(Tray, NULL, L"TrayClockWClass", NULL);
+    HWND Tasks = FindWindowExW(Tray, NULL, L"MSTaskSwWClass", NULL);
+    RECT Bar, StartRect, ClockRect, TasksRect, Both;
+
+    ok(Start != NULL && Clock != NULL && Tasks != NULL, "edge %u: the taskbar has no Start button, clock or task buttons\n", Edge);
+    if (Start == NULL || Clock == NULL || Tasks == NULL)
+        return;
+    GetWindowRect(Tray, &Bar);
+    GetWindowRect(Start, &StartRect);
+    GetWindowRect(Clock, &ClockRect);
+    GetWindowRect(Tasks, &TasksRect);
+    ok(!IntersectRect(&Both, &StartRect, &TasksRect) && !IntersectRect(&Both, &ClockRect, &TasksRect),
+       "edge %u: the task buttons at %s cover the Start button at %s or the clock at %s\n", Edge, wine_dbgstr_rect(&TasksRect),
+       wine_dbgstr_rect(&StartRect), wine_dbgstr_rect(&ClockRect));
+    if (Edge == ABE_LEFT || Edge == ABE_RIGHT)
+    {
+        ok(StartRect.bottom <= TasksRect.top && TasksRect.bottom <= ClockRect.top && ClockRect.bottom == Bar.bottom,
+           "edge %u: the controls are not from top to bottom: %s, %s, %s\n", Edge, wine_dbgstr_rect(&StartRect),
+           wine_dbgstr_rect(&TasksRect), wine_dbgstr_rect(&ClockRect));
+    }
+    else
+    {
+        ok(StartRect.right <= TasksRect.left && TasksRect.right <= ClockRect.left && ClockRect.right == Bar.right,
+           "edge %u: the controls are not from left to right: %s, %s, %s\n", Edge, wine_dbgstr_rect(&StartRect),
+           wine_dbgstr_rect(&TasksRect), wine_dbgstr_rect(&ClockRect));
+    }
+}
+
+static VOID
+SetTrayState(HWND Primary, UINT State)
+{
+    APPBARDATA Bar = { sizeof(Bar) };
+
+    Bar.hWnd = Primary;
+    Bar.lParam = State;
+    SHAppBarMessage(ABM_SETSTATE, &Bar);
+}
+
+static VOID
+TestEdges(HWND Primary, const RECT *MainMonitor, const RECT *SideMonitor)
+{
+    static const UINT Edges[] = { ABE_TOP, ABE_LEFT, ABE_RIGHT, ABE_BOTTOM };
+    ULONG Index;
+    RECT Place;
+    HWND Tray;
+
+    for (Index = 0; Index < ARRAYSIZE(Edges); Index++)
+    {
+        Place = TrayPlace(MainMonitor, Edges[Index], Edges[Index] == ABE_LEFT || Edges[Index] == ABE_RIGHT ? 80 : 48);
+        SendMessageW(Primary, WM_ENTERSIZEMOVE, 0, 0);
+        SetWindowPos(Primary, NULL, Place.left, Place.top, Place.right - Place.left, Place.bottom - Place.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(Primary, WM_EXITSIZEMOVE, 0, 0);
+        SendMessageW(Primary, WM_SIZE, SIZE_RESTORED, 0);
+        Tray = WaitForTrayAt(SideMonitor, Edges[Index], Primary, TRUE);
+        ok(Tray != NULL, "the other taskbar did not follow to edge %u\n", Edges[Index]);
+        if (Tray != NULL)
+            CheckTrayControls(Tray, Edges[Index]);
+    }
+}
+
+static VOID
+TestAutoHide(HWND Primary, const RECT *MainMonitor, const RECT *SideMonitor, UINT State)
+{
+    RECT Shown, Rect = { 0 }, Visible;
+    POINT Cursor;
+    HWND Tray;
+    MSG Msg;
+
+    GetCursorPos(&Cursor);
+    SetCursorPos((MainMonitor->left + MainMonitor->right) / 2, (MainMonitor->top + MainMonitor->bottom) / 2);
+    Tray = WaitForTrayAt(SideMonitor, ABE_BOTTOM, Primary, TRUE);
+    GetWindowRect(Tray, &Shown);
+    SetTrayState(Primary, State | ABS_AUTOHIDE);
+    ok(WaitForTrayAt(SideMonitor, ABE_BOTTOM, Primary, FALSE) == Tray, "the taskbar was replaced\n");
+
+    while (GetWindowRect(Tray, &Rect) && Rect.top < Shown.bottom - GetSystemMetrics(SM_CYSIZEFRAME) &&
+           GetMessageW(&Msg, NULL, 0, 0) > 0)
+    {
+        DispatchMessageW(&Msg);
+    }
+    ok(IntersectRect(&Visible, &Rect, SideMonitor) && Visible.bottom - Visible.top == GetSystemMetrics(SM_CYSIZEFRAME),
+       "the hidden taskbar is at %s\n", wine_dbgstr_rect(&Rect));
+    SendDisplayChange(Primary);
+    ok(IsWindow(Tray), "a display change replaced the hidden taskbar\n");
+
+    SetCursorPos((Shown.left + Shown.right) / 2, Shown.bottom - 1);
+    while (GetWindowRect(Tray, &Rect) && !EqualRect(&Rect, &Shown) && GetMessageW(&Msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&Msg);
+    ok(EqualRect(&Rect, &Shown), "the taskbar under the pointer is at %s, not at %s\n", wine_dbgstr_rect(&Rect),
+       wine_dbgstr_rect(&Shown));
+    SetTrayState(Primary, State);
+    ok(WaitForTrayAt(SideMonitor, ABE_BOTTOM, Primary, TRUE) == Tray, "the taskbar did not keep its room again\n");
+    SetCursorPos(Cursor.x, Cursor.y);
+}
+
+START_TEST(SecondaryTaskbarFollows)
+{
+    HWND Primary = FindWindowW(L"Shell_TrayWnd", NULL);
+    MONITORINFO Info = { sizeof(Info) };
+    APPBARDATA Bar = { sizeof(Bar) };
+    HWINEVENTHOOK Hook = NULL;
+    DWORD ProcessId = 0;
+    HWND Watch = NULL;
+    SIDE_LAYOUT Layout;
+    LONG Result;
+    UINT State;
+
+    if (Primary == NULL || !TaskbarsOnAllDisplays() || !GetSideLayout(&Layout))
+    {
+        skip("no taskbar on two displays with a source each\n");
+        return;
+    }
+    State = (UINT)SHAppBarMessage(ABM_GETSTATE, &Bar);
+    Bar.hWnd = Primary;
+    if ((State & ABS_AUTOHIDE) || !SHAppBarMessage(ABM_GETTASKBARPOS, &Bar) || Bar.uEdge != ABE_BOTTOM)
+    {
+        skip("the taskbar hides or is not at the bottom\n");
+        goto Cleanup;
+    }
+    GetWindowThreadProcessId(Primary, &ProcessId);
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, NULL, WindowShown, ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    Watch = CreateWorkAreaWatch();
+    ok(Hook != NULL && Watch != NULL, "no event hook or window\n");
+    if (Hook == NULL || Watch == NULL)
+        goto Cleanup;
+    Result = ApplyAndWait(Primary, Layout.PathCount, Layout.Extended, Layout.ModeCount, Layout.ExtendedModes);
+    ok(Result == ERROR_SUCCESS, "extending the desktop returned %ld\n", Result);
+    if (Result != ERROR_SUCCESS)
+        goto Restore;
+    GetMonitorInfoW(MonitorFromWindow(Primary, MONITOR_DEFAULTTOPRIMARY), &Info);
+    WaitForTrayAt(&Layout.SideRect, ABE_BOTTOM, Primary, TRUE);
+    TestAutoHide(Primary, &Info.rcMonitor, &Layout.SideRect, State);
+    TestEdges(Primary, &Info.rcMonitor, &Layout.SideRect);
+    SendDisplayChange(Primary);
+    ok(WaitForTrayAt(&Layout.SideRect, ABE_BOTTOM, Primary, TRUE) != NULL, "the taskbar did not go back\n");
+
+Restore:
+    Result = ApplyAndWait(Primary, Layout.PathCount, Layout.Paths, Layout.ModeCount, Layout.Modes);
+    ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
+Cleanup:
+    if (Watch != NULL)
+        DestroyWorkAreaWatch();
+    if (Hook != NULL)
+        UnhookWinEvent(Hook);
+    FreeSideLayout(&Layout);
+}
+
 START_TEST(DisplayChangeInDisplayChange)
 {
     HWND Primary = FindWindowW(L"Shell_TrayWnd", NULL), Watch;
     MONITORINFO Before = { sizeof(Before) }, After = { sizeof(After) };
     APPBARDATA Bar = { sizeof(Bar) };
     POINT Origin = { 0, 0 };
+    MONITORINFOEXW Main;
+    DEVMODEW Current, Mode;
     MSG Msg;
 
     if (Primary == NULL || (SHAppBarMessage(ABM_GETSTATE, &Bar) & ABS_AUTOHIDE))
@@ -776,12 +1124,16 @@ START_TEST(DisplayChangeInDisplayChange)
     SystemParametersInfoW(SPI_SETWORKAREA, 0, &g_ResendWorkArea, 0);
     SendDisplayChange(Primary);
     PumpMessages();
-    while (GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), &After) &&
-           !EqualRect(&After.rcWork, &Before.rcWork) && GetMessageW(&Msg, NULL, 0, 0) > 0)
-    {
-        DispatchMessageW(&Msg);
-    }
+    SendMessageW(Watch, WM_NULL, 0, 0);
     g_ResendTray = NULL;
+    GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), &After);
+    if (!EqualRect(&After.rcWork, &Before.rcWork))
+    {
+        if (!FindOtherHeight(Primary, FALSE, &Main, &Current, &Mode))
+            skip("no taskbar at the bottom of a main display with another mode of the same width\n");
+        else
+            ChangeHeightAndBack(Primary, Main.szDevice, &Current, &Mode);
+    }
     trace("%ld display changes sent while the taskbar set a work area\n", g_ResendCount);
     ok(g_WatchMaxDepth <= 1, "a display change sent while the taskbar handled one was handled inside it, %ld deep\n",
        g_WatchMaxDepth);

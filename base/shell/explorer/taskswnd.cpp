@@ -648,6 +648,14 @@ public:
     }
 };
 
+/* MMTaskbarMode */
+enum
+{
+    TASK_PLACES_ALL = 0,
+    TASK_PLACES_MAIN_AND_WINDOW = 1,
+    TASK_PLACES_WINDOW = 2
+};
+
 class CTaskSwitchWnd :
     public CComCoClass<CTaskSwitchWnd>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -685,6 +693,7 @@ class CTaskSwitchWnd :
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
     UINT m_IconWaits;
+    DWORD m_TaskPlaces;
 
     INT m_nRudeAppValidationCounter;
     CSimpleArray<HWND> m_MarkedFullscreen;
@@ -730,6 +739,7 @@ public:
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
         m_IconWaits(0),
+        m_TaskPlaces(TASK_PLACES_ALL),
         m_nRudeAppValidationCounter(0),
         m_bTrayLoweredForRude(FALSE),
         m_bDragging(FALSE),
@@ -2922,12 +2932,63 @@ public:
                wcscmp(ClassName, L"Shell_TrayWnd") == 0;
     }
 
+    static DWORD ReadTaskPlaces()
+    {
+        DWORD Value = TASK_PLACES_ALL, Size = sizeof(Value);
+
+        if (SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"MMTaskbarMode", NULL, &Value, &Size) != ERROR_SUCCESS || Value > TASK_PLACES_WINDOW)
+        {
+            return TASK_PLACES_ALL;
+        }
+        return Value;
+    }
+
+    BOOL ShowsTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || (m_TaskPlaces == TASK_PLACES_MAIN_AND_WINDOW && IsMainTaskbar()))
+            return TRUE;
+        return IsTaskbarOf(hWnd);
+    }
+
+    LRESULT OnRefreshPlaces(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        DWORD Places = ReadTaskPlaces();
+        HWND hForeground = ::GetForegroundWindow();
+        INT i;
+
+        if (Places == TASK_PLACES_ALL && m_TaskPlaces == TASK_PLACES_ALL)
+            return 0;
+        m_TaskPlaces = Places;
+        for (i = (INT)m_TaskItemCount - 1; i >= 0; --i)
+        {
+            if (!ShowsTask(m_TaskItems[i].hWnd))
+                DeleteTaskItem(&m_TaskItems[i]);
+        }
+        RefreshWindowList();
+        ActivateTaskItem(hForeground != NULL ? FindTaskItem(hForeground) : NULL);
+        return 0;
+    }
+
+    VOID MoveTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || !m_Tray->IsTaskWnd(hWnd))
+            return;
+        if (AddTask(hWnd) && hWnd == ::GetForegroundWindow())
+            ActivateTask(hWnd);
+    }
+
     BOOL AddTask(IN HWND hWnd)
     {
         PTASK_ITEM TaskItem;
 
         if (!::IsWindow(hWnd) || m_Tray->IsSpecialHWND(hWnd))
             return FALSE;
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
+            return FALSE;
+        }
 
         TaskItem = FindTaskItem(hWnd);
         if (TaskItem != NULL)
@@ -2971,6 +3032,12 @@ public:
 
         if (!hWnd)
         {
+            return ActivateTaskItem(NULL);
+        }
+
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
             return ActivateTaskItem(NULL);
         }
 
@@ -3367,6 +3434,7 @@ public:
         CoCreateInstance(CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER,
                          IID_PPV_ARG(IDropTargetHelper, &m_DropTargetHelper));
 
+        m_TaskPlaces = ReadTaskPlaces();
         SyncTaskbarPins();
         RefreshWindowList();
 
@@ -3508,6 +3576,10 @@ public:
         case HSHELL_WINDOWCREATED:
             if (AddTask((HWND) lParam))
                 StartMenu2_RecordUsage((HWND)lParam);
+            break;
+
+        case HSHELL_MONITORCHANGED:
+            MoveTask((HWND)lParam);
             break;
 
         case HSHELL_WINDOWDESTROYED:
@@ -4959,7 +5031,7 @@ public:
         return Ret;
     }
 
-    BOOL IsMinimizeTargetFor(IN HWND hWnd)
+    BOOL IsTaskbarOf(IN HWND hWnd)
     {
         HMONITOR hMonitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
         WCHAR szClass[32];
@@ -4987,7 +5059,7 @@ public:
             RECT rcItem = { 0 }, rcToolbar;
             INT iIndex = TaskItem->Index;
 
-            if (!IsMinimizeTargetFor((HWND)wParam))
+            if (!IsTaskbarOf((HWND)wParam))
                 return FALSE;
             if (iIndex < 0 && TaskItem->Group != NULL)
                 iIndex = TaskItem->Group->Index;
@@ -5362,6 +5434,7 @@ public:
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
         MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
         MESSAGE_HANDLER(TSWM_ICONANSWERED, OnIconAnswered)
+        MESSAGE_HANDLER(TSWM_REFRESHPLACES, OnRefreshPlaces)
         MESSAGE_HANDLER(WM_COPYDATA, OnCopyData)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
     END_MSG_MAP()

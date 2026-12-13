@@ -22,6 +22,7 @@ list(APPEND SOURCE
     TaskIconScale.c
     TaskIconWait.c
     TaskbarGrouping.c
+    TaskbarPlaces.c
     TrayChevron.c
     TrayPanelFullScreen.c
     VolumeOsd.c

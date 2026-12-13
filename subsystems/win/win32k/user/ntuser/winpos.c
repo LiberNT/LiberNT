@@ -2657,6 +2657,14 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    else
    {
       co_IntUpdateFullscreenState(Window);
+      if ((Window->style & (WS_VISIBLE | WS_MINIMIZE)) == WS_VISIBLE && IntIsTrayWindow(Window) &&
+          !UserIsDesktopWindow(Window))
+      {
+         HMONITOR OldMonitor = IntGetMonitorFromRect(&OldWindowRect, MONITOR_DEFAULTTONULL);
+
+         if (OldMonitor != NULL && OldMonitor != IntGetMonitorFromRect(&NewWindowRect, MONITOR_DEFAULTTONEAREST))
+            co_IntShellHookNotify(HSHELL_MONITORCHANGED, (WPARAM)UserHMGetHandle(Window), 0);
+      }
    }
 
    if (Window->hrgnUpdate != NULL && Window->hrgnUpdate != HRGN_WINDOW)

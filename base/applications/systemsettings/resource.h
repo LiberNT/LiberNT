@@ -512,12 +512,12 @@
 #define IDS_MAKE_DEFAULT_BROWSER       923
 #define IDS_SET_DEFAULT_APP            924
 #define IDS_APP_DEFAULT_TYPES          925
+#define IDS_DUPLICATE_DISPLAYS         1006
+#define IDS_MAKE_MAIN_DISPLAY          1007
+#define IDS_DUPLICATE_FROM             1008
+#define IDS_DUPLICATE_FROM_DESC        1009
+#define IDS_DISPLAY_NUMBER             1010
 #define IDS_OPT_LOOK_GROUP             1011
-#define IDS_DUPLICATE_DISPLAYS         926
-#define IDS_MAKE_MAIN_DISPLAY          927
-#define IDS_DUPLICATE_FROM             928
-#define IDS_DUPLICATE_FROM_DESC        929
-#define IDS_DISPLAY_NUMBER             930
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513
@@ -878,5 +878,12 @@
 #define IDS_BOOT_NETUPDATE_DESC        891
 #define IDS_BOOT_NETUPDATE_SERVER      892
 #define IDS_BOOT_NETUPDATE_RESTART     893
+#define IDS_TASKBAR_ALL_DISPLAYS       877
+#define IDS_TASKBAR_ALL_DISPLAYS_DESC  878
+#define IDS_TASKBAR_APPS_ON            1014
+#define IDS_TASKBAR_APPS_ON_DESC       1015
+#define IDS_TASKBAR_APPS_ALL           1016
+#define IDS_TASKBAR_APPS_MAIN_WINDOW   1017
+#define IDS_TASKBAR_APPS_WINDOW        1018
 
 #define IDR_OPENH264_LICENSE           2001
