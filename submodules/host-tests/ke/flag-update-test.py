@@ -125,7 +125,7 @@ SITES = [
     ('ntos/ke/procctrl.c', 'KeSetCheckStackExtentsProcess', K, [('CheckStackExtents', VALUE)]),
     (USB + 'endpoint.c', 'USBPORT_DmaEndpointActive', U, [('SUBMITED', ON)]),
     (USB + 'queue.c', 'USBPORT_CancelActiveTransferIrp', U, [('CANCELED', ON), ('CANCELED', ON), ('MAP_QUEUED', OFF)]),
-    (USB + 'queue.c', 'USBPORT_KillEndpointActiveTransfers', U, [('ABORTED', ON), ('ABORTED', ON)]),
+    (USB + 'queue.c', 'USBPORT_MarkStartedTransfers', U, [('ABORTED', ON), ('ABORTED', ON)]),
     (USB + 'queue.c', 'USBPORT_AbortEndpoint', U, [('ABORTED', ON), ('ABORTED', ON), ('DEVICE_GONE', ON), ('ABORTED', ON), ('DEVICE_GONE', ON)]),
     (USB + 'usbport.c', 'USBPORT_MapTransfer', U, [('HIGH_SPEED', ON), ('DMA_MAPPED', ON)]),
 ]
