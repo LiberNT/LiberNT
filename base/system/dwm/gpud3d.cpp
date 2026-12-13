@@ -988,7 +988,7 @@ static BOOL ScansOutWithoutRenderer(const WCHAR *DeviceName)
     D3DKMT_CLOSEADAPTER Close = {};
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
-    return DwmGpuOutputNeedsSoftwareRenderer(Status >= 0, Type.RenderSupported);
+    return DwmGpuOutputNeedsSoftwareRenderer(Status >= 0, Type.RenderSupported, HasNativeDriver(Open.AdapterLuid));
 }
 
 BOOL QueryPrimaryOutputAdapter(LUID *Luid)
@@ -1108,7 +1108,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
         return FALSE;
     const HMONITOR Monitor = MonitorFromWindow(State.Window, MONITOR_DEFAULTTOPRIMARY);
     BOOL Success = FALSE;
-    BOOL SkippedOwner = FALSE;
+    LUID Owner;
+    BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
     for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
     {
         for (ULONG Index = 0; !Success; ++Index)

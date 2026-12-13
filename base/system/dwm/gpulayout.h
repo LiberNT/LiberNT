@@ -39,9 +39,9 @@ DwmGpuComposesForScanoutDevice(BOOL ScansOut, ULONGLONG DedicatedVideoMemory)
     return !ScansOut && DedicatedVideoMemory != 0;
 }
 
-/* A monitor of an adapter that cannot render, such as Basic Display, is composed by the software renderer. */
+/* A monitor of an adapter that cannot render, such as Basic Display, or that has no Direct3D driver is composed by the software renderer. */
 static __inline BOOL
-DwmGpuOutputNeedsSoftwareRenderer(BOOL AdapterTypeKnown, BOOL RenderSupported)
+DwmGpuOutputNeedsSoftwareRenderer(BOOL AdapterTypeKnown, BOOL RenderSupported, BOOL HasDriver)
 {
-    return AdapterTypeKnown && !RenderSupported;
+    return !HasDriver || (AdapterTypeKnown && !RenderSupported);
 }
