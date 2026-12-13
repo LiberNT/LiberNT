@@ -114,10 +114,14 @@ typedef struct _SCSI_PORT_DEVICE_EXTENSION {
     struct { PDEVICE_OBJECT DeviceObject, LowerDevice; BOOLEAN IsFDO; } Common;
     ULONG Length, MiniPortExtensionSize, PortNumber, Flags, MaxTargetIds, MaxLunCount, LunExtensionSize, SrbExtensionSize, SrbDataCount, CommonBufferLength, InterruptLevel[2], IoAddress, RequestsNumber, InterruptCount;
     PPORT_CONFIGURATION_INFORMATION PortConfig; PSCSI_BUS_INFO Buses; PVOID NonCachedExtension, SrbExtensionBuffer, AdapterObject, MapRegisterBase; LONG ActiveRequestCounter, TimerCount; UCHAR NumberOfBuses; KSPIN_LOCK IrqLock, SpinLock;
-    PKINTERRUPT Interrupt[2]; KTIMER MiniportTimer; KDPC MiniportTimerDpc; PMAPPED_ADDRESS MappedAddressList; struct { ULONG Flags; } InterruptData; PSCSI_REQUEST_BLOCK_INFO SrbInfo, FreeSrbInfo; IO_SCSI_CAPABILITIES PortCapabilities;
+    PKINTERRUPT Interrupt[2]; KTIMER MiniportTimer; KDPC MiniportTimerDpc; BOOLEAN Removing; PMAPPED_ADDRESS MappedAddressList; struct { ULONG Flags; } InterruptData; PSCSI_REQUEST_BLOCK_INFO SrbInfo, FreeSrbInfo; IO_SCSI_CAPABILITIES PortCapabilities;
     ROUTINE HwInitialize, HwStartIo, HwInterrupt, HwResetBus, HwDmaStarted; BOOLEAN MapBuffers, MapRegisters, CachesData, SupportsTaggedQueuing, SupportsAutoSense, MultipleReqsPerLun, ReceiveEvent, NeedSrbExtensionAlloc, NeedSrbDataAlloc, DeviceStarted;
     PHYSICAL_ADDRESS PhysicalAddress; UNICODE_STRING DeviceName, InterfaceName; _Alignas(8) UCHAR MiniPortDeviceExtension[8];
 } SCSI_PORT_DEVICE_EXTENSION, *PSCSI_PORT_DEVICE_EXTENSION;
+#define KeAcquireSpinLock(l, i) ((void)(l), (void)(*(i) = 0))
+#define KeReleaseSpinLock(l, i) ((void)(l))
+#define KeCancelTimer(t) ((void)(t))
+#define KeFlushQueuedDpcs() ((void)0)
 
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
 static int Blocks, FailAllocation, Allocations, Interrupts, FailInterrupt, Connects, FailInitialize, Initialized, FailStart, FailBuffer, FailReport, Adapters = 1, Found, Scanned, Detected, Devices, TwoInterrupts;
