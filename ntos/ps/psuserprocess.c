@@ -399,12 +399,7 @@ PspCaptureAttributes(
                 if (Safe[Index].Size != sizeof(PS_PROTECTION))
                     return STATUS_INVALID_PARAMETER;
 
-                Status = PspCaptureAttributeValue(Safe[Index].ValuePtr,
-                                                  sizeof(PS_PROTECTION),
-                                                  PreviousMode,
-                                                  &Attributes->Protection);
-                if (!NT_SUCCESS(Status)) return Status;
-
+                Attributes->Protection.Level = (UCHAR)Safe[Index].Value;
                 if (Attributes->Protection.Type >= PsProtectedTypeMax ||
                     Attributes->Protection.Signer >= PsProtectedSignerMax)
                 {
@@ -709,6 +704,7 @@ PspApplyCreateAttributes(
         if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
             return STATUS_PRIVILEGE_NOT_HELD;
 
+        ASSERT(Attributes->Protection.Level != 0);
         Process->Protection = Attributes->Protection;
     }
 
@@ -1597,13 +1593,26 @@ NtCreateUserProcess(
     if ((ThreadFlags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER) != 0)
         return STATUS_INVALID_PARAMETER;
 
-    if ((ProcessFlags & ~PROCESS_CREATE_FLAGS_LEGAL_MASK) != 0)
+    if ((ProcessFlags & ~(PROCESS_CREATE_FLAGS_LEGAL_MASK |
+                          PROCESS_CREATE_FLAGS_PROTECTED_PROCESS)) != 0)
+    {
         return STATUS_INVALID_PARAMETER;
+    }
 
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Attributes.ImageName == NULL) return STATUS_INVALID_PARAMETER;
+
+    if (Attributes.HasProtection)
+    {
+        if ((ProcessFlags & PROCESS_CREATE_FLAGS_PROTECTED_PROCESS) == 0)
+            return STATUS_INVALID_PARAMETER;
+
+        if (Attributes.Protection.Level == 0)
+            Attributes.HasProtection = FALSE;
+    }
+    /* TODO: take the protection level from the image's signature when only the flag is given */
 
     ImageName = *Attributes.ImageName;
     if (PreviousMode != KernelMode && ImageName.Length != 0)
@@ -1694,7 +1703,7 @@ NtCreateUserProcess(
                                    (Attributes.ParentProcess != NULL)
                                        ? Attributes.ParentProcess
                                        : NtCurrentProcess(),
-                                   ProcessFlags,
+                                   ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
                                    Section,
                                    Attributes.DebugPort,
                                    CapturedHandleList,
