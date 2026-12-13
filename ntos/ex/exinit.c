@@ -16,6 +16,8 @@
 #include <debug.h>
 #include <libernt/buildno.h>
 
+#define EXP_YIELD_SAMPLES 256
+
 /* GLOBALS ********************************************************************/
 
 ULONG ExpInitializationPhase = 0;
@@ -393,6 +395,25 @@ ExpCreateSystemRootLink(
     ZwClose(Handle);
 
     return TRUE;
+}
+
+CODE_SEG("INIT")
+static
+USHORT
+ExpMeasureCyclesPerYield(VOID)
+{
+    ULONG64 Start, Cycles;
+    BOOLEAN Enabled;
+    ULONG Index;
+
+    Enabled = KeDisableInterrupts();
+    Start = KiReadCycleCounter();
+    for (Index = 0; Index < EXP_YIELD_SAMPLES; Index++)
+        YieldProcessor();
+    Cycles = KiReadCycleCounter() - Start;
+    KeRestoreInterrupts(Enabled);
+
+    return (USHORT)min(max(Cycles / EXP_YIELD_SAMPLES, 1), MAXUSHORT);
 }
 
 /*
@@ -983,6 +1004,8 @@ ExpInitializeExecutive(
     ASSERT(KeMaximumIncrement != 0);
     ExpTickCountMultiplier = ExComputeTickCountMultiplier(KeMaximumIncrement);
     SharedUserData->TickCountMultiplier = ExpTickCountMultiplier;
+
+    SharedUserData->CyclesPerYield = ExpMeasureCyclesPerYield();
 
     KiArchBootMark(BootMarkHal);
     ExArchPostHalInitSystemPhase0();
