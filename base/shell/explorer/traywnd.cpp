@@ -1863,6 +1863,7 @@ class CTrayWindow :
     HLNTSTYLE m_PlasmaStyle;
     BOOL m_Dock;
     BOOL m_DockRelayout;
+    BOOL m_TrayPanelDeferred;
     INT m_DockHeight;
     LNT_PANEL_ALIGNMENT m_DockAlign;
     BOOL m_DockFill;
@@ -1948,6 +1949,7 @@ public:
         m_PlasmaStyle(NULL),
         m_Dock(FALSE),
         m_DockRelayout(FALSE),
+        m_TrayPanelDeferred(FALSE),
         m_DockHeight(0),
         m_DockAlign(LntPanelAlignCenter),
         m_DockFill(FALSE),
@@ -3379,12 +3381,15 @@ ChangePos:
         /* Move the tray window */
         /* The handler of WM_WINDOWPOSCHANGING will override whatever size
          * and position we use here with m_TrayRects */
+        m_TrayPanelDeferred = TRUE;
         SetWindowPos(NULL, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE);
+        m_TrayPanelDeferred = FALSE;
         ResizeWorkArea();
         ApplyClipping(TRUE);
         RedrawWindow(NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INTERNALPAINT | RDW_INVALIDATE | RDW_ALLCHILDREN);
         AlignTrayPanel();
         PlaceDockGlass();
+        TintDockGlass();
         PresentScrim();
         RetargetDockLuma();
     }
@@ -3765,7 +3770,7 @@ ChangePos:
         if (dwp != NULL)
             EndDeferWindowPos(dwp);
 
-        if (m_TraySplit)
+        if (m_TraySplit && !m_TrayPanelDeferred)
             AlignTrayPanel();
 
         if (m_TaskSwitch != NULL)
@@ -3775,10 +3780,43 @@ ChangePos:
         }
     }
 
+    INT TrayPanelTop(INT Band)
+    {
+        INT Box = DockScale(48);
+
+        return !m_DockAnimating && !m_DockCustom && Band == DockBandTarget() ?
+               Band - DockScale(m_DockSolid ? 6 : 14) - Box : (Band - Box) / 2;
+    }
+
+    /* The panel keeps the floating band's height while the band moves, so that a step only has to move it */
+    INT TrayPanelHeight()
+    {
+        return m_DockAnimating ? DockScale(m_DockHeight) + 2 * DockGap() : DockBand();
+    }
+
+    VOID MoveTrayPanel()
+    {
+        RECT rcScreen = m_TrayRects[m_Position], rcPanel;
+        INT Band = DockBand();
+
+        if (!m_TraySplit || !m_TrayPanel.m_hWnd || !m_TrayPanel.GetWindowRect(&rcPanel))
+            return;
+        ATLASSERT(m_DockAnimating);
+        if (rcPanel.bottom - rcPanel.top != TrayPanelHeight())
+        {
+            AlignTrayPanel();
+            return;
+        }
+        GetScreenRect(m_Monitor, &rcScreen);
+        m_TrayPanel.SetWindowPos(NULL, m_TrayLeft ? rcScreen.left : rcScreen.right - (rcPanel.right - rcPanel.left),
+                                 rcScreen.bottom - Band + TrayPanelTop(Band) - TrayPanelTop(TrayPanelHeight()), 0, 0,
+                                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     VOID AlignTrayPanel()
     {
         HWND hwndDesk = m_pShowDesktopButton ? m_pShowDesktopButton->m_hWnd : NULL;
-        INT Band = DockBand(), Box = DockScale(48), PadX = DockScale(8);
+        INT Band = TrayPanelHeight(), Box = DockScale(48), PadX = DockScale(8);
         INT PadY = DockScale(6), Right = DockScale(12), Peek = g_TaskbarSettings.bShowDesktopButton ? DockScale(12) : 0;
         INT Top, Width, Edge = m_TrayLeft ? Right : 0;
         SIZE Content = { 0, Box - 2 * PadY };
@@ -3792,7 +3830,7 @@ ChangePos:
         if (!::SendMessageW(m_TrayNotify, TNWM_GETMINIMUMSIZE, TRUE, (LPARAM)&Content))
             return;
         Width = PadX + Content.cx + PadX + Right;
-        Top = Band == DockBandTarget() && !m_DockCustom ? Band - DockScale(m_DockSolid ? 6 : 14) - Box : (Band - Box) / 2;
+        Top = TrayPanelTop(Band);
         ATLASSERT(Top >= 0 && Peek <= Right);
         ::SetWindowPos(m_TrayNotify, NULL, Edge + PadX, Top + PadY, Content.cx, Content.cy, SWP_NOZORDER | SWP_NOACTIVATE);
         if (hwndDesk && ::GetParent(hwndDesk) == m_TrayPanel.m_hWnd)
@@ -3827,7 +3865,8 @@ ChangePos:
             DeleteObject(hRgn);
         if (hPeek)
             DeleteObject(hPeek);
-        m_TrayPanel.SetWindowPos(NULL, m_TrayLeft ? rcScreen.left : rcScreen.right - Width, rcScreen.bottom - Band, Width, Band,
+        m_TrayPanel.SetWindowPos(NULL, m_TrayLeft ? rcScreen.left : rcScreen.right - Width,
+                                 rcScreen.bottom - DockBand() + TrayPanelTop(DockBand()) - Top, Width, Band,
                                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         m_TrayPanel.RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
@@ -4271,7 +4310,7 @@ ChangePos:
 
     LRESULT OnUpdateDockSolid(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        BOOL bSolid, bHeld;
+        BOOL bSolid, bHeld, bRelayout = m_DockRelayout;
         RECT rcScreen;
 
         InterlockedExchange(&s_DockSolidPosted, 0);
@@ -4286,7 +4325,9 @@ ChangePos:
         rcScreen = m_TrayRects[m_Position];
         GetScreenRect(m_Monitor, &rcScreen);
         GetTrayRectFromScreenRect(m_Position, &rcScreen, &m_TraySize, &m_TrayRects[m_Position]);
+        m_DockRelayout = TRUE;
         CheckTrayWndPosition();
+        m_DockRelayout = bRelayout;
         RedrawWindow(NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
         if (m_TrayPanel.m_hWnd)
             m_TrayPanel.SetSolid(m_DockSolid);
@@ -4378,7 +4419,6 @@ ChangePos:
     {
         RECT rcScreen = m_TrayRects[m_Position], rcPlate, rcCapsule;
         BYTE Capsule = DockCapsuleAlpha();
-        ULONG Luma;
 
         if (!m_DockAnimating || !m_DockBare)
             return;
@@ -4390,6 +4430,22 @@ ChangePos:
         m_CapsuleGlass.Place(m_hWnd, &rcCapsule, Capsule);
         m_PlateGlass.Place(m_CapsuleGlass.m_hWnd, &rcPlate, 255 - Capsule);
         ShellPlasmaShadowAlpha(m_hWnd, Capsule);
+    }
+
+    VOID TintDockGlass()
+    {
+        RECT rcScreen = m_TrayRects[m_Position], rcPlate, rcCapsule;
+        INT Height = DockScale(m_DockHeight);
+        ULONG Luma;
+
+        if (!m_DockAnimating || !m_DockBare)
+            return;
+        GetScreenRect(m_Monitor, &rcScreen);
+        GetTrayRectFromScreenRect(m_Position, &rcScreen, &m_TraySize, &rcCapsule);
+        rcCapsule.bottom = rcScreen.bottom - DockGap();
+        rcCapsule.top = rcCapsule.bottom - Height;
+        rcPlate = rcScreen;
+        rcPlate.top = rcPlate.bottom - Height;
         if (ShellAdaptiveLuma(m_PlasmaStyle, L"widgets/panel-background", &rcCapsule, &Luma))
             ShellAdaptiveGlass(m_CapsuleGlass.m_hWnd, m_PlasmaStyle, L"widgets/panel-background", Luma);
         if (ShellAdaptiveLuma(m_PlasmaStyle, L"widgets/panel-background", &rcPlate, &Luma))
@@ -4432,7 +4488,7 @@ ChangePos:
         SetWindowPos(NULL, 0, 0, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE);
         if (m_DockSolid && !m_DockBare)
             ApplyClipping(TRUE);
-        AlignTrayPanel();
+        MoveTrayPanel();
         PresentScrim();
         RedrawWindow(NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
         ReleaseComposition(bHeld);
@@ -4453,7 +4509,7 @@ ChangePos:
 
     VOID SettleDockBand()
     {
-        BOOL bHeld;
+        BOOL bHeld, bRelayout = m_DockRelayout;
 
         ATLASSERT(m_DockAnimating);
         bHeld = HoldComposition();
@@ -4461,6 +4517,7 @@ ChangePos:
         m_DockAnimating = FALSE;
         m_DockProgress = 1.0;
         m_DockBand = DockBandTarget();
+        m_DockRelayout = TRUE;
         if (m_DockBare)
         {
             m_DockBare = FALSE;
@@ -4472,6 +4529,7 @@ ChangePos:
         {
             CheckTrayWndPosition();
         }
+        m_DockRelayout = bRelayout;
         RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         HideDockGlass();
         ReleaseComposition(bHeld);
@@ -4518,7 +4576,7 @@ ChangePos:
         m_DockProgress = 0.0;
         m_DockLevelFrom = Level;
         m_DockBandFrom = m_DockBand;
-        m_DockBandStart = GetTickCount64();
+        m_DockBandStart = 0;
         PlaceDockGlass();
         if (m_DockBare)
             SetDockBare(TRUE);
@@ -4544,6 +4602,11 @@ ChangePos:
         if (!m_DockAnimating || m_DockHold)
         {
             KillTimer(TIMER_ID_DOCKBAND);
+            return;
+        }
+        if (m_DockBandStart == 0)
+        {
+            m_DockBandStart = GetTickCount64();
             return;
         }
         SetDockProgress((double)(GetTickCount64() - m_DockBandStart) / DOCK_BAND_MS);
