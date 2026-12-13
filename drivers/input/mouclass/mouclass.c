@@ -530,6 +530,7 @@ cleanup:
 	DeviceExtension->PortData = ExAllocatePoolWithTag(NonPagedPool, DeviceExtension->DriverExtension->DataQueueSize * sizeof(MOUSE_INPUT_DATA), CLASS_TAG);
 	if (!DeviceExtension->PortData)
 	{
+		IoDeleteDevice(Fdo);
 		ExFreePoolWithTag(DeviceNameU.Buffer, CLASS_TAG);
 		return STATUS_NO_MEMORY;
 	}
@@ -727,30 +728,6 @@ ConnectPortDriver(
 	return IoStatus.Status;
 }
 
-static VOID
-DisconnectPortDriver(
-	IN PDEVICE_OBJECT PortDO)
-{
-	KEVENT Event;
-	PIRP Irp;
-	IO_STATUS_BLOCK IoStatus;
-	NTSTATUS Status;
-
-	KeInitializeEvent(&Event, NotificationEvent, FALSE);
-	Irp = IoBuildDeviceIoControlRequest(
-		IOCTL_INTERNAL_MOUSE_DISCONNECT,
-		PortDO,
-		NULL, 0,
-		NULL, 0,
-		TRUE, &Event, &IoStatus);
-	if (Irp)
-	{
-		Status = IoCallDriver(PortDO, Irp);
-		if (Status == STATUS_PENDING)
-			KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
-	}
-}
-
 /* Destroy the Port DO */
 static VOID
 DestroyPortDriver(
@@ -764,26 +741,34 @@ DestroyPortDriver(
 	TRACE_(CLASS_NAME, "Destroying PortDO %p\n", PortDO);
 
 	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
-	ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
 	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
 
-	/* Remove from ClassDeviceExtension->ListHead list */
-	KeAcquireSpinLock(&ClassDeviceExtension->ListSpinLock, &OldIrql);
-	RemoveEntryList(&DeviceExtension->ListEntry);
-	KeReleaseSpinLock(&ClassDeviceExtension->ListSpinLock, OldIrql);
+	/* It is on the list only once ConnectPortDriver has succeeded */
+	if (DeviceExtension->ListEntry.Flink)
+	{
+		ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
 
-	/* Remove entry from HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\[DeviceBaseName] */
-	RtlDeleteRegistryValue(
-		RTL_REGISTRY_DEVICEMAP,
-		DriverExtension->DeviceBaseName.Buffer,
-		ClassDeviceExtension->DeviceName);
+		/* Remove from ClassDeviceExtension->ListHead list */
+		KeAcquireSpinLock(&ClassDeviceExtension->ListSpinLock, &OldIrql);
+		RemoveEntryList(&DeviceExtension->ListEntry);
+		KeReleaseSpinLock(&ClassDeviceExtension->ListSpinLock, OldIrql);
+
+		ObDereferenceObject(PortDO);
+	}
 
 	if (DeviceExtension->LowerDevice)
 		IoDetachDevice(DeviceExtension->LowerDevice);
-	ObDereferenceObject(PortDO);
 
 	if (!DriverExtension->ConnectMultiplePorts && DeviceExtension->ClassDO)
 	{
+		ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
+
+		/* Remove entry from HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\[DeviceBaseName] */
+		RtlDeleteRegistryValue(
+			RTL_REGISTRY_DEVICEMAP,
+			DriverExtension->DeviceBaseName.Buffer,
+			ClassDeviceExtension->DeviceName);
+
 		ClassCompletePendingRead(DeviceExtension->ClassDO, NULL, STATUS_DEVICE_NOT_CONNECTED);
 		ExFreePoolWithTag(ClassDeviceExtension->PortData, CLASS_TAG);
 		ExFreePoolWithTag((PVOID)ClassDeviceExtension->DeviceName, CLASS_TAG);
@@ -885,10 +870,7 @@ ClassAddDevice(
 
 cleanup:
 	if (Fdo)
-	{
-		DisconnectPortDriver(Fdo);
 		DestroyPortDriver(Fdo);
-	}
 	return Status;
 }
 
