@@ -85,8 +85,9 @@ TestUpdateLayered(LPCWSTR ClassName)
     SIZE Size = { 200, 200 };
     POINT Dest = { 100, 100 }, Source = { 0, 0 };
     RECT Rect = { 0, 0, 200, 200 };
-    HWND hWnd;
+    HWND hWnd, hBeneath;
     HDC hdcMem, hdcWindow;
+    PAINTSTRUCT ps;
     HBITMAP hbm;
     HGDIOBJ hOld;
     HBRUSH hBrush;
@@ -97,6 +98,10 @@ TestUpdateLayered(LPCWSTR ClassName)
     BOOL Ret;
 
     FillColor = RGB(200, 0, 0);
+    hBeneath = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Beneath", WS_POPUP | WS_VISIBLE,
+                               50, 50, 300, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(hBeneath != NULL, "Creating the window beneath failed: %lu\n", GetLastError());
+    PumpMessages();
     hWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Layered", WS_POPUP,
                            100, 100, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
     hdcMem = CreateCompatibleDC(NULL);
@@ -125,6 +130,16 @@ TestUpdateLayered(LPCWSTR ClassName)
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow after drawing failed: %lu\n", Error);
             ok(Pixel == RGB(0, 200, 0), "Drawing on the layered window changed its pixel to 0x%06lx\n", Pixel);
+
+            InvalidateRect(hBeneath, NULL, FALSE);
+            ok(BeginPaint(hBeneath, &ps) != NULL, "BeginPaint failed: %lu\n", GetLastError());
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow during a paint beneath failed: %lu\n", Error);
+            ok(Pixel == RGB(0, 200, 0), "During a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            EndPaint(hBeneath, &ps);
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow after a paint beneath failed: %lu\n", Error);
+            ok(Pixel == RGB(0, 200, 0), "After a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
         }
         SelectObject(hdcMem, hOld);
     }
@@ -134,6 +149,8 @@ TestUpdateLayered(LPCWSTR ClassName)
         DeleteDC(hdcMem);
     if (hWnd)
         DestroyWindow(hWnd);
+    if (hBeneath)
+        DestroyWindow(hBeneath);
     PumpMessages();
 }
 

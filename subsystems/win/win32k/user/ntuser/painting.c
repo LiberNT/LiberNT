@@ -1394,6 +1394,15 @@ co_IntPrintWindow(
     {
         Ret = TRUE;
     }
+    else if (pwndRoot != NULL && IntLayeredIsAside(pwndRoot))
+    {
+        RECTL Part;
+
+        RECTL_vSetRect(&Part, xSrc, ySrc, xSrc + cx, ySrc + cy);
+        RECTL_vOffsetRect(&Part, pwnd->rcWindow.left - pwndRoot->rcWindow.left,
+                          pwnd->rcWindow.top - pwndRoot->rcWindow.top);
+        Ret = IntLayeredPrintAside(pwndRoot, hdcBlt, &Part);
+    }
     else
     {
         hdcSrc = UserGetDCEx(pwnd, NULL, DCX_CACHE | DCX_WINDOW);
