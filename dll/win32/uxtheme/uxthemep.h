@@ -157,6 +157,7 @@ void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
+void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r);
 VOID NC_TrackScrollBar(HWND Wnd, WPARAM wParam, POINT Pt);
 VOID ThemeTrackScrollBarCtl(HWND Wnd, POINT Pt);
 BOOL ThemeIsScrollBarControl(HWND hWnd, DWORD style);
