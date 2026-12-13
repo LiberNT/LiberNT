@@ -6406,6 +6406,7 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
 
     if (!SerialNumberBuffer)
     {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
