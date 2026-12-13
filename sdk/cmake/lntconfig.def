@@ -370,6 +370,18 @@ config ENABLE_MESA_LLVMPIPE
       that also serves x64 applications. mesa_gallium.dll keeps the V3D and
       VC4 hardware drivers and softpipe. opengl32.dll is not replaced.
 
+config SOFTGPU_D3D_PAYLOAD
+    prompt "Software Direct3D (Basic Render)"
+    type bool
+    default y
+    depends TOOLCHAIN=clang
+    depends ARCH=amd64 || ARCH=arm64
+    help
+      Package softgpud3d.dll and softgpud3d12.dll, the Direct3D drivers of
+      the Microsoft Basic Render adapter, from the prebuilt mesa-llvmpipe
+      release payload. Without them, the desktop is composed only on a GPU
+      that has its own Direct3D driver.
+
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
     type bool
