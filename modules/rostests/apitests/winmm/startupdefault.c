@@ -450,21 +450,28 @@ static LONG WINAPI pause_update(EXCEPTION_POINTERS *info)
         return EXCEPTION_CONTINUE_SEARCH;
     SetEvent(update_paused);
     WaitForSingleObject(update_continue, INFINITE);
-    VirtualProtect(faulting_id, 1, PAGE_READWRITE, &old);
+    if (!VirtualProtect(faulting_id, 1, PAGE_READWRITE, &old))
+    {
+        ok(FALSE, "VirtualProtect failed, error %lu\n", GetLastError());
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-static BOOL thread_waits_for_lock(void *buffer, ULONG size, DWORD id)
+static NTSTATUS query_lock_wait(void *buffer, ULONG size, DWORD id, BOOL *waits)
 {
     SYSTEM_PROCESS_INFORMATION *process = buffer;
+    NTSTATUS status;
     ULONG i;
 
-    if (!NT_SUCCESS(NtQuerySystemInformation(SystemProcessInformation, buffer, size, NULL)))
-        return FALSE;
+    *waits = FALSE;
+    status = NtQuerySystemInformation(SystemProcessInformation, buffer, size, NULL);
+    if (!NT_SUCCESS(status))
+        return status;
     while ((ULONG_PTR)process->UniqueProcessId != GetCurrentProcessId())
     {
         if (!process->NextEntryOffset)
-            return FALSE;
+            return STATUS_NOT_FOUND;
         process = (SYSTEM_PROCESS_INFORMATION *)((BYTE *)process + process->NextEntryOffset);
     }
     for (i = 0; i < process->NumberOfThreads; i++)
@@ -472,10 +479,13 @@ static BOOL thread_waits_for_lock(void *buffer, ULONG size, DWORD id)
         const SYSTEM_THREAD_INFORMATION *thread = (SYSTEM_THREAD_INFORMATION *)(process + 1) + i;
 
         if ((ULONG_PTR)thread->ClientId.UniqueThread == id)
-            return thread->ThreadState == Waiting && (thread->WaitReason == UserRequest || thread->WaitReason == WrKeyedEvent ||
-                                                     thread->WaitReason == WrAlertByThreadId);
+        {
+            *waits = thread->ThreadState == Waiting && (thread->WaitReason == UserRequest || thread->WaitReason == WrKeyedEvent ||
+                                                        thread->WaitReason == WrAlertByThreadId);
+            return STATUS_SUCCESS;
+        }
     }
-    return FALSE;
+    return STATUS_NOT_FOUND;
 }
 
 /* The index of the communications device belongs to the map: nobody reads it in the middle of an update */
@@ -484,7 +494,8 @@ static void check_read_during_update(EDataFlow flow, const struct endpoint *new_
     struct voicecom_read read = { flow == eRender };
     HANDLE reader = NULL, changer = NULL, waits[2];
     ULONG size = 4 * 1024 * 1024;
-    BOOL returned = FALSE;
+    BOOL returned = FALSE, waiting = FALSE;
+    NTSTATUS status = STATUS_SUCCESS;
     void *buffer, *handler;
     DWORD reader_id, old;
 
@@ -521,17 +532,18 @@ static void check_read_during_update(EDataFlow flow, const struct endpoint *new_
         ok(WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0, "flow %u: the update did not stop\n", flow);
     }
     SetEvent(reader_start);
-    while (changer)
+    while (changer && NT_SUCCESS(status) && !waiting)
     {
-        if (WaitForSingleObject(reader, 0) == WAIT_OBJECT_0)
+        if (InterlockedCompareExchange(&reader_reads, 0, 0))
+            status = query_lock_wait(buffer, size, reader_id, &waiting);
+        if (WaitForSingleObject(reader, 0) != WAIT_TIMEOUT)
         {
             returned = TRUE;
             break;
         }
-        if (InterlockedCompareExchange(&reader_reads, 0, 0) && thread_waits_for_lock(buffer, size, reader_id))
-            break;
         SwitchToThread();
     }
+    ok(returned || NT_SUCCESS(status), "flow %u: the state of the reader is unknown, status %#lx\n", flow, status);
     ok(!returned, "flow %u: the communications device was read during an update of the device map\n", flow);
     SetEvent(update_continue);
     if (changer)
