@@ -54,6 +54,7 @@ static unsigned long FilterExceptionCode;
 static int ResumeMode;
 static int MemoryMode;
 static int MemoryRoundMode;
+static int CanonicalResultMode;
 static int MultiplyMode;
 static int AddMode;
 static int SubtractMode;
@@ -132,7 +133,7 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
     HandlerResultFormat = Record->Result.Format;
     HandlerResultBits = Record->Result.OperandValid ? (unsigned long long)Record->Result.Value.Q64Value : 0;
     memcpy(HandlerRecordBytes, Record, sizeof(HandlerRecordBytes));
-    if (MemoryRoundMode)
+    if (MemoryRoundMode || CanonicalResultMode)
     {
         HandlerResultValid = 0;
         HandlerResultFormat = 0;
@@ -6769,6 +6770,94 @@ static void TriggerMemoryConvertDoubleToSingleRexBaseInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerVexConvertFloatToInt32(int Single, int Truncate, int Invalid, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int SingleInexact = 0x3fc00000U;
+    static volatile unsigned int SingleInvalid = 0x7fc00000U;
+    static volatile unsigned long long DoubleInexact = 0x3ff8000000000000ULL;
+    static volatile unsigned long long DoubleInvalid = 0x7ff8000000000000ULL;
+    const volatile void *Input = Single ? (Invalid ? (const volatile void *)&SingleInvalid :
+                                                     (const volatile void *)&SingleInexact) :
+                                          (Invalid ? (const volatile void *)&DoubleInvalid :
+                                                     (const volatile void *)&DoubleInexact);
+
+    if (Memory)
+    {
+        if (Single && Truncate)
+            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
+                                 "vcvttss2si %[value], %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned int *)Input)
+                                 : "rbx", "memory");
+        else if (Single)
+            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
+                                 "vcvtss2si %[value], %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned int *)Input)
+                                 : "rbx", "memory");
+        else if (Truncate)
+            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
+                                 "vcvttsd2si %[value], %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned long long *)Input)
+                                 : "rbx", "memory");
+        else
+            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
+                                 "vcvtsd2si %[value], %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned long long *)Input)
+                                 : "rbx", "memory");
+    }
+    else
+    {
+        if (Single && Truncate)
+            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
+                                 "xorl %%ebx, %%ebx\n\t"
+                                 "vcvttss2si %%xmm4, %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned int *)Input)
+                                 : "rbx", "xmm4", "memory");
+        else if (Single)
+            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
+                                 "xorl %%ebx, %%ebx\n\t"
+                                 "vcvtss2si %%xmm4, %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned int *)Input)
+                                 : "rbx", "xmm4", "memory");
+        else if (Truncate)
+            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
+                                 "xorl %%ebx, %%ebx\n\t"
+                                 "vcvttsd2si %%xmm4, %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned long long *)Input)
+                                 : "rbx", "xmm4", "memory");
+        else
+            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
+                                 "xorl %%ebx, %%ebx\n\t"
+                                 "vcvtsd2si %%xmm4, %%ebx\n\t"
+                                 "movq %%rbx, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [value] "m" (*(const volatile unsigned long long *)Input)
+                                 : "rbx", "xmm4", "memory");
+    }
+#else
+    (void)Single;
+    (void)Truncate;
+    (void)Invalid;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerConvertSingleToIntInvalid(int Truncate)
 {
 #if defined(_M_AMD64)
@@ -9687,6 +9776,7 @@ START_TEST(runtime_fpieee_child)
     ResumeMode = Mode != NULL && strstr(Mode, "resume") != NULL;
     MemoryMode = Mode != NULL && strstr(Mode, "mem") != NULL;
     MemoryRoundMode = Mode != NULL && strstr(Mode, "memround") != NULL;
+    CanonicalResultMode = Mode != NULL && strstr(Mode, "canonresult") != NULL;
     MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
@@ -10277,7 +10367,9 @@ START_TEST(runtime_fpieee_child)
             {
                 int Negative = strstr(Mode, "neg") != NULL;
 
-                if (strstr(Mode, "64") != NULL)
+                if (strstr(Mode, "vcvttss2si") != NULL)
+                    TriggerVexConvertFloatToInt32(1, 1, InvalidMode, MemoryMode);
+                else if (strstr(Mode, "64") != NULL)
                     TriggerConvertSingleToInt64Inexact(1, Negative);
                 else if (InvalidMode)
                 {
@@ -10293,7 +10385,9 @@ START_TEST(runtime_fpieee_child)
             }
             else if (strstr(Mode, "cvtss2si") != NULL)
             {
-                if (strstr(Mode, "rexdest") != NULL)
+                if (strstr(Mode, "vcvtss2si") != NULL)
+                    TriggerVexConvertFloatToInt32(1, 0, InvalidMode, MemoryMode);
+                else if (strstr(Mode, "rexdest") != NULL)
                     TriggerConvertSingleToIntRexDestinationInexact();
                 else if (strstr(Mode, "rexxmmsrc") != NULL)
                     TriggerConvertSingleToIntRexXmmSourceInexact();
@@ -10387,6 +10481,10 @@ START_TEST(runtime_fpieee_child)
                 else
                     TriggerConvertDoubleToSingleInexact(Negative);
             }
+            else if (strstr(Mode, "vcvttsd2si") != NULL)
+                TriggerVexConvertFloatToInt32(0, 1, InvalidMode, MemoryMode);
+            else if (strstr(Mode, "vcvtsd2si") != NULL)
+                TriggerVexConvertFloatToInt32(0, 0, InvalidMode, MemoryMode);
             else if (InvalidMode)
             {
                 if (strstr(Mode, "64") != NULL)
@@ -11534,14 +11632,17 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "memnegresume", "fp:c000008e:0:0:-1:1:0:0:4:8:8:8:1:1:bff0000000000000:0:0:0:0:0:0:bff0000000000000:0;");
     RunFpieeeCase(ExePath, "cvtinexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:0:1;");
     RunFpieeeCase(ExePath, "cvtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:2:0;");
+    RunFpieeeCase(ExePath, "vcvtsd2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:2:0;");
     RunFpieeeCase(ExePath, "cvttruncinexactexecute", "fp:c000008f:0:0:1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:0:1;");
     RunFpieeeCase(ExePath, "cvttruncinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:1:0;");
+    RunFpieeeCase(ExePath, "vcvttsd2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:1:0;");
     RunFpieeeCase(ExePath, "memcvtinexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:0:1;");
     RunFpieeeCase(ExePath, "memcvtinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:2:0;");
     RunFpieeeCase(ExePath, "memcvttruncinexactexecute", "fp:c000008f:0:0:1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:0:1;");
     RunFpieeeCase(ExePath, "memcvttruncinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:1:3ff8000000000000:0:0:0:1:0:0:1:0;");
     RunFpieeeCase(ExePath, "cvtinvalidexecute", "fp:c0000090:0:0:1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "cvtinvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "vcvtsd2siinvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "memcvtinvalidexecute", "fp:c0000090:0:0:1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memcvtinvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:1:7ff8000000000000:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "cvtinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:1:3ff8000000000000:0:0:0:0:1:0:b:0;");
@@ -11918,6 +12019,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "rawrexdestcvtsd2ssinexactexecute", "raw:c000008f:0:0:1:1:000100000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000cdcc8c3f0000f03f000000000000000001000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cvtss2siinexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:0:1;");
     RunFpieeeCase(ExePath, "cvtss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:2:0;");
+    RunFpieeeCase(ExePath, "vcvtss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:2:0;");
+    RunFpieeeCase(ExePath, "memvcvtss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:2:0;");
     RunFpieeeCase(ExePath, "cvtss2siinexactresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:b:0;");
     RunFpieeeCase(ExePath, "memcvtss2siinexactexecute", "fp:c000008f:0:0:1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:0:1;");
     RunFpieeeCase(ExePath, "memcvtss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:8:1:9:1:1:0:3fc00000:0:0:0:0:1:0:2:0;");
@@ -11925,6 +12028,7 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "rawcvtss2siinexactexecute", "raw:c000008f:0:0:1:1:000100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000b000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cvttss2siinexactexecute", "fp:c000008f:0:0:1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:0:1;");
     RunFpieeeCase(ExePath, "cvttss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:1:0;");
+    RunFpieeeCase(ExePath, "vcvttss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:1:0;");
     RunFpieeeCase(ExePath, "cvttss2siinexactresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:b:0;");
     RunFpieeeCase(ExePath, "memcvttss2siinexactexecute", "fp:c000008f:0:0:1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:0:1;");
     RunFpieeeCase(ExePath, "memcvttss2siinexactkeepresume", "fp:c000008f:0:0:-1:1:0:0:42:1:9:1:1:0:3fc00000:0:0:0:1:0:0:1:0;");
@@ -11950,6 +12054,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "rawcvtss2siupinexactexecute", "raw:c000008f:0:0:1:1:020100000100000009000000010000000000c03f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000b000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cvtss2siinvalidexecute", "fp:c0000090:0:0:1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "cvtss2siinvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:0;");
+    RunFpieeeCase(ExePath, "vcvtss2sicanonresultinvalidexecute", "fp:c0000090:0:0:1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:1;");
+    RunFpieeeCase(ExePath, "vcvtss2sicanonresultfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:92345678:0;");
     RunFpieeeCase(ExePath, "cvtss2siinvalidresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:0;");
     RunFpieeeCase(ExePath, "memcvtss2siinvalidexecute", "fp:c0000090:0:0:1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memcvtss2siinvalidkeepresume", "fp:c0000090:0:0:-1:1:0:0:8:10:18:10:1:0:7fc00000:0:0:0:0:0:0:0:0;");
