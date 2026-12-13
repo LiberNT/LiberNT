@@ -22,6 +22,7 @@ CheckDirectRequest(
     LARGE_INTEGER Offset;
     IO_STATUS_BLOCK IoStatus;
     KEVENT Event;
+    NTSTATUS Status;
     PUCHAR Mapped;
     PIRP Irp;
 
@@ -45,11 +46,14 @@ CheckDirectRequest(
             Mapped[0] = 0x22;
             ok_eq_uint(Buffer[0], 0x22);
         }
-        MmUnlockPages(Irp->MdlAddress);
-        IoFreeMdl(Irp->MdlAddress);
-        Irp->MdlAddress = NULL;
     }
-    IoFreeIrp(Irp);
+    IoSetNextIrpStackLocation(Irp);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    Status = KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
 }
 
 START_TEST(IoBuildFsdRequest)
