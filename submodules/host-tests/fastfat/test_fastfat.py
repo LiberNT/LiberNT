@@ -38,14 +38,6 @@ def generate(driver, suite):
         parts = [macro(header, name) for name in macros]
         parts += ["static ULONG clusters(PVCB Vcb) {", geometry,
                   "return Vcb->AllocationSupport.NumberOfClusters; }"]
-        for operation in ("read", "write"):
-            parts += [f"static LBO {operation}_size(PVCB Vcb) {{ LBO VolumeSize;",
-                      assignment(read(operation + ".c"), "VolumeSize"), "return VolumeSize; }"]
-        write = read("write.c")
-        condition = re.search(r"if \((WriteToEof \|\| StartingLbo >= VolumeSize)\) \{\s*FatCompleteRequest\( IrpContext, Irp, STATUS_SUCCESS \);", write)[1]
-        parts += ["static int completes_without_write(PVCB Vcb, LBO StartingLbo) {",
-                  "int WriteToEof = 0; LBO VolumeSize = write_size(Vcb);",
-                  "return " + condition + "; }"]
         return "\n".join(parts)
     raise ValueError(f"unknown suite {suite}")
 
