@@ -61,6 +61,7 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
         if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT)
             first |= D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT;
         if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_ENCODER) first |= D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
+        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_CAPTURE) first |= D3D12_RUNTIME_FORMAT_CAPTURE;
         /* A driver's typed UAV beyond the format list needs writes; reads alone imply it only where the list allows it. */
         if ((ddi_support & D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES) || ((ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS)
                 && d3d12_runtime_format_allows(format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
@@ -69,10 +70,6 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
             second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
             if (ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS) second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
         }
-        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP)
-            second |= D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
-        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_MULTIPLANE_OVERLAY)
-            second |= D3D12_FORMAT_SUPPORT2_MULTIPLANE_OVERLAY;
 
         if (ddi_support & (D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET
                 | D3D10_DDI_FORMAT_SUPPORT_BLENDABLE))
@@ -1116,6 +1113,7 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
 {
     HRESULT hr = d3d12_runtime_check_committed_resource(&validation, properties, flags, desc, initial_state, clear_value,
             out);
+    if (SUCCEEDED(hr) && !mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     if (hr != S_OK) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
@@ -1146,7 +1144,8 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
         D3D12_RESOURCE_DESC desc = descs[i];
         desc.MipLevels = d3d12_resource_mip_levels(&descs[i]);
         if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
-        if (FAILED(d3d12_runtime_check_resource_desc(&validation, &desc)))
+        if ((!mip_region && Native12FeedbackFormat(desc.Format))
+                || FAILED(d3d12_runtime_check_resource_desc(&validation, &desc)))
         {
             out->SizeInBytes = ~(UINT64)0;
             out->Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -1212,7 +1211,8 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURC
         UINT count, UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,
         UINT64 *row_sizes, UINT64 *total)
 {
-    d3d12_runtime_copyable_footprints(&validation, desc, first, count, base_offset, layouts, rows, row_sizes, total);
+    d3d12_runtime_copyable_footprints(&validation, desc, desc && !Native12FeedbackFormat(desc->Format), first, count,
+            base_offset, layouts, rows, row_sizes, total);
 }
 
 HRESULT Native12DescriptorHeap::Initialize(const D3D12_DESCRIPTOR_HEAP_DESC *input)

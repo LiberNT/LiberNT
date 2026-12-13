@@ -38,7 +38,7 @@ BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info)
     }
     else if (value >= DXGI_FORMAT_R8G8_TYPELESS && value <= DXGI_FORMAT_R16_SINT) info->block_bytes = 2;
     else if ((value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) || value == DXGI_FORMAT_420_OPAQUE
-            || value == DXGI_FORMAT_P8)
+            || (value >= DXGI_FORMAT_AI44 && value <= DXGI_FORMAT_P8))
         info->block_bytes = 1;
     else if (value == DXGI_FORMAT_A8P8) info->block_bytes = 2;
     else if (value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) info->block_bytes = 4;

@@ -34,6 +34,8 @@ struct d3d12_runtime
     UINT sample_positions_tier;
     UINT tiled_resources_tier;
     UINT sampler_feedback_tier;
+    BOOL writeable_msaa;
+    BOOL cross_adapter_row_major;
     UINT format_support[DXGI_FORMAT_B4G4R4A4_UNORM + 1];
 };
 
@@ -118,8 +120,9 @@ HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3
 BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info);
 BOOL d3d12_runtime_known_format(DXGI_FORMAT format);
 BOOL d3d12_runtime_format_allows(DXGI_FORMAT format, UINT support1);
-HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL known, UINT support1,
-        UINT support2, BOOL logic_op, BOOL tiled, UINT video);
+#define D3D12_RUNTIME_FORMAT_CAPTURE 0x80000000u
+HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL refused, UINT support1,
+        UINT support2, BOOL logic_op, BOOL tiled, BOOL feedback, UINT video);
 HRESULT d3d12_runtime_multisample_levels(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data, BOOL tiled,
         BOOL *query_driver);
 DXGI_FORMAT d3d12_format_family(DXGI_FORMAT format);
@@ -140,7 +143,8 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
 HRESULT d3d12_runtime_validate_resource(const struct d3d12_runtime *runtime, D3D12_HEAP_TYPE heap_type,
         D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value);
-void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc, UINT first,
+void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc,
+        BOOL valid_mip_region, UINT first,
         UINT count, UINT64 base_offset,
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows, UINT64 *row_sizes, UINT64 *total);
 UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);

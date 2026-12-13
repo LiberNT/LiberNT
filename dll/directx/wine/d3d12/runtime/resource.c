@@ -153,7 +153,7 @@ HRESULT d3d12_runtime_validate_resource_desc(const D3D12_RESOURCE_DESC *desc)
             && (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d3d12_resource_mip_levels(desc) != 1
             || desc->DepthOrArraySize != 1 || desc->SampleDesc.Count != 1
             || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) || d3d12_format_is_planar_video(desc->Format)
-            || d3d12_format_is_packed_video(desc->Format)
+            || (desc->Format >= DXGI_FORMAT_AYUV && desc->Format <= DXGI_FORMAT_A8P8)
             || (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)))
         return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && format.planes > 1) return E_INVALIDARG;
@@ -245,6 +245,7 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
 {
     const UINT targets = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     const UINT shared_writes = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+    const UINT sampled_writes = runtime->writeable_msaa ? D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS : shared_writes;
     const UINT references = D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY | D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY;
     const UINT flags = desc->Flags;
     struct d3d12_format_info format = {0};
@@ -301,7 +302,7 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
     if ((flags & D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY)
             && !d3d12_check_video_reference(runtime, desc, D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER))
         return E_INVALIDARG;
-    if (desc->SampleDesc.Count > 1 && (!(flags & targets) || (flags & shared_writes)
+    if (desc->SampleDesc.Count > 1 && (!(flags & targets) || (flags & sampled_writes)
             || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1
             || !d3d12_check_samples(runtime, desc)))
         return E_INVALIDARG;
@@ -312,6 +313,9 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
     if (d3d12_format_is_planar_video(desc->Format) && desc->Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
     if (desc->Layout > D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE)
+        return E_INVALIDARG;
+    if (desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR && !runtime->cross_adapter_row_major
+            && (flags & (targets | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)))
         return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && runtime->tiled_resources_tier
             && !d3d12_check_tiled_texture(runtime, desc, &format))
@@ -360,8 +364,8 @@ static void d3d12_invalid_footprints(UINT count, D3D12_PLACED_SUBRESOURCE_FOOTPR
     }
 }
 
-void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc, UINT first,
-        UINT count, UINT64 base_offset,
+void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc,
+        BOOL valid_mip_region, UINT first, UINT count, UINT64 base_offset,
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows, UINT64 *row_sizes, UINT64 *total)
 {
     struct d3d12_format_info format = {0};
@@ -369,7 +373,7 @@ void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, cons
 
     if (total) *total = ~(UINT64)0;
     if (!desc) return;
-    if (FAILED(d3d12_runtime_check_resource_desc(runtime, desc))
+    if (!valid_mip_region || FAILED(d3d12_runtime_check_resource_desc(runtime, desc))
             || (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && desc->Width >= ~0u))
     {
         d3d12_invalid_footprints(count, layouts, rows, row_sizes);

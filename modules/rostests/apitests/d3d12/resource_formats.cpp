@@ -67,6 +67,8 @@ static BOOL HasSamples(ID3D12Device *Device, UINT Format, UINT Count, BOOL Tiled
     return SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &Levels, sizeof(Levels))) && Levels.NumQualityLevels;
 }
 
+static BOOL SampledWrites;
+
 static BOOL ModelTexture(UINT Format, D3D12_RESOURCE_DIMENSION Dimension, UINT Samples, UINT Flags)
 {
     const UINT Bits = Format <= LAST_FORMAT ? Support[Format] : 0, Family = Bits ? FamilySupport(Format) : 0;
@@ -82,7 +84,7 @@ static BOOL ModelTexture(UINT Format, D3D12_RESOURCE_DIMENSION Dimension, UINT S
         return FALSE;
     if ((Flags & DENY) && !(Flags & DEPTH))
         return FALSE;
-    if (Samples > 1 && (!(Flags & (TARGET | DEPTH)) || (Flags & (ACCESS | SHARED_WRITES))
+    if (Samples > 1 && (!(Flags & (TARGET | DEPTH)) || (Flags & (SampledWrites ? SHARED_WRITES : ACCESS | SHARED_WRITES))
             || !((IsTypeless(Format) ? Family : Bits) & D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET)))
         return FALSE;
     return TRUE;
@@ -104,6 +106,12 @@ static void TestFormats(ID3D12Device *Device)
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 1, 4 },
     };
 
+    D3D12_FEATURE_DATA_D3D12_OPTIONS14 Options14 = {};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS Options = {};
+
+    SampledWrites = SUCCEEDED(Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS14, &Options14, sizeof(Options14)))
+                    && Options14.WriteableMSAATexturesSupported;
+    ok(Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options)) == S_OK, "options\n");
     for (UINT Format = 0; Format <= LAST_FORMAT; Format++)
         for (UINT Shape = 0; Shape < ARRAYSIZE(Shapes); Shape++)
             for (UINT Index = 0; Index < ARRAYSIZE(Flags); Index++)
@@ -122,6 +130,8 @@ static void TestFormats(ID3D12Device *Device)
                     Sized = FALSE;
                 if (Cross && Shape != 1)
                     continue;
+                if (Cross && (Flags[Index] & TARGET) && !Options.CrossAdapterRowMajorTextureSupported)
+                    Sized = FALSE;
                 if (Cross && Format >= DXGI_FORMAT_AYUV && Format <= DXGI_FORMAT_A8P8)
                     Sized = FALSE;
                 Made = Sized && (!Cross || (Support[Format] & D3D12_FORMAT_SUPPORT1_DISPLAY));

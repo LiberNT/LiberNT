@@ -87,12 +87,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateProtectedResourceSession1(const 
     return E_INVALIDARG;
 }
 
-static bool Native12FeedbackFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
-            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
-}
-
 static bool Native12PowerOfTwo(UINT value)
 {
     return value && !(value & (value - 1));
@@ -221,7 +215,9 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints1(const D3D12_RESOUR
 {
     D3D12_RESOURCE_DESC desc0;
     if (desc) Native12ResourceDesc(desc, &desc0);
-    GetCopyableFootprints(desc ? &desc0 : NULL, first, count, base_offset, layouts, rows, row_sizes, total_bytes);
+    d3d12_runtime_copyable_footprints(&validation, desc ? &desc0 : NULL,
+            desc && Native12ValidMipRegion(desc, SamplerFeedbackTier()), first, count, base_offset, layouts, rows,
+            row_sizes, total_bytes);
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreateShaderCacheSession(const D3D12_SHADER_CACHE_SESSION_DESC *desc,

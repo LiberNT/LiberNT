@@ -220,13 +220,20 @@ static void TestRules(FORCED_SETUP &S)
         { "ps_uav", 0, 4, TRUE, DXGI_FORMAT_D32_FLOAT, S_OK },
         { "ps_uav", 1, 1, TRUE, DXGI_FORMAT_D32_FLOAT, E_INVALIDARG },
     };
+    D3D12_FEATURE_DATA_D3D12_OPTIONS19 Options = {};
     ID3D12PipelineState *Pipeline = NULL;
     UINT Index;
 
+    if (FAILED(S.Context.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS19, &Options, sizeof(Options))))
+        Options.SupportedSampleCountsWithNoOutputs = 1;
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
+        const BOOL Outputless = !WritesColors(Cases[Index].Entry) && !Cases[Index].Depth && Cases[Index].DepthFormat == DXGI_FORMAT_UNKNOWN
+                             && Cases[Index].Forced <= 1 && Cases[Index].Samples > 1;
+        const HRESULT Expected = Outputless && (Options.SupportedSampleCountsWithNoOutputs & Cases[Index].Samples) ? S_OK : Cases[Index].Expected;
+
         check_hr(CreatePipeline(S, Cases[Index].Entry, Cases[Index].Forced, Cases[Index].Samples, ~0u, Cases[Index].Depth, Cases[Index].DepthFormat,
-                                &Pipeline), Cases[Index].Expected, "%s forced %u on %u samples, depth %u format %u\n", Cases[Index].Entry,
+                                &Pipeline), Expected, "%s forced %u on %u samples, depth %u format %u\n", Cases[Index].Entry,
                  Cases[Index].Forced, Cases[Index].Samples, Cases[Index].Depth, Cases[Index].DepthFormat);
         DROP(Pipeline);
     }
