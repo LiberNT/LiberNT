@@ -2,194 +2,247 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that a timed-out cross-thread send does not let the receiver write into the sender's buffer
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "precomp.h"
 
-#define SLOW_DELAY_MS 250
+#define SEND_SLOW 1
+#define SEND_FAST 2
+#define SEND_HELD 3
+#define HELD_SENDS 16
+#define WATCHDOG 60000
+
+typedef struct _HELD_SEND
+{
+    HANDLE Receiver;
+    HANDLE Sender;
+    HANDLE Ready;
+    HANDLE Queued;
+    HWND Window;
+    MINMAXINFO Seen;
+    MINMAXINFO Sent;
+    LRESULT Returned;
+    DWORD_PTR Result;
+} HELD_SEND;
 
 static HANDLE g_Entered;
-static HANDLE g_Done;
-static HANDLE g_Ready;
-static HWND g_Window;
-static HWND g_FastWindow;
-static LONG g_Calls;
+static HANDLE g_Release;
+static HANDLE g_Idle;
+static HANDLE g_StartSenders;
+static HANDLE g_StartReceivers;
+static HELD_SEND g_Held[HELD_SENDS];
 
-static LRESULT CALLBACK ReceiverProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+static
+LRESULT
+CALLBACK
+ReceiverProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
 {
-    if (msg == WM_GETMINMAXINFO && wParam == 1)
+    MINMAXINFO *Info = (MINMAXINFO *)lParam;
+
+    if (Message == WM_APP)
     {
-        MINMAXINFO *info = (MINMAXINFO *)lParam;
-        InterlockedIncrement(&g_Calls);
-        SetEvent(g_Entered);
-        Sleep(SLOW_DELAY_MS);
-        info->ptMaxSize.x = 1234;
-        info->ptMaxSize.y = 5678;
-        info->ptReserved.x = 0x7777;
-        SetEvent(g_Done);
-        return 42;
-    }
-    if (msg == WM_APP)
-    {
-        WaitForSingleObject(g_Done, 5000);
-        Sleep(100);
+        SetEvent(g_Idle);
         return 0;
     }
-    if (msg == WM_GETMINMAXINFO && wParam == 3)
+    if (Message != WM_GETMINMAXINFO)
+        return DefWindowProcW(Window, Message, wParam, lParam);
+    switch (wParam)
     {
-        MINMAXINFO *info = (MINMAXINFO *)lParam;
-        if (info->ptMaxSize.x == 1234 || info->ptMaxSize.y == 5678 || info->ptReserved.x == 0x7777)
-            return 99;
-        return 3;
+        case SEND_SLOW:
+            SetEvent(g_Entered);
+            WaitForSingleObject(g_Release, INFINITE);
+            memset(Info, 0x77, sizeof(*Info));
+            return 42;
+        case SEND_FAST:
+            Info->ptMaxSize.x = Info->ptMinTrackSize.x + 1;
+            Info->ptMaxSize.y = 99;
+            return 7;
+        case SEND_HELD:
+            ((HELD_SEND *)GetWindowLongPtrW(Window, GWLP_USERDATA))->Seen = *Info;
+            return 3;
     }
-    if (msg == WM_GETMINMAXINFO && wParam == 2)
-    {
-        MINMAXINFO *info = (MINMAXINFO *)lParam;
-        info->ptMaxSize.x = info->ptMinTrackSize.x + 1;
-        info->ptMaxSize.y = 99;
-        return 7;
-    }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
-static DWORD WINAPI ReceiverThread(PVOID param)
+static
+HWND
+CreateReceiver(VOID)
 {
-    MSG message;
-    HWND *window = (HWND *)param;
+    return CreateWindowExW(0, L"SendMessageTimeoutBuffer", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
+                           GetModuleHandleW(NULL), NULL);
+}
 
-    *window = CreateWindowExW(0, L"SendMessageTimeoutBuffer", L"", WS_POPUP, 0, 0, 10, 10, NULL, NULL,
-                               GetModuleHandleW(NULL), NULL);
-    SetEvent(g_Ready);
-    while (GetMessageW(&message, NULL, 0, 0) > 0)
-        DispatchMessageW(&message);
+static
+VOID
+DispatchUntilQuit(VOID)
+{
+    MSG Message;
+
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+}
+
+static
+DWORD
+WINAPI
+SlowReceiverThread(
+    _In_ PVOID Parameter)
+{
+    *(HWND *)Parameter = CreateReceiver();
+    SetEvent(g_Idle);
+    DispatchUntilQuit();
     return 0;
 }
 
-static void TimedOutSend(MINMAXINFO *info)
+static
+DWORD
+WINAPI
+HeldReceiverThread(
+    _In_ PVOID Parameter)
 {
-    DWORD_PTR result = 0x5555;
-    LRESULT ret;
+    HELD_SEND *Held = Parameter;
 
-    memset(info, 0x11, sizeof(*info));
-    ResetEvent(g_Entered);
-    ResetEvent(g_Done);
-    SetLastError(0xdeadbeef);
-    ret = SendMessageTimeoutW(g_Window, WM_GETMINMAXINFO, 1, (LPARAM)info, SMTO_NORMAL, 50, &result);
-    ok(ret == 0, "the slow send times out: %Id\n", (ptrdiff_t)ret);
-    ok(GetLastError() == ERROR_TIMEOUT, "the timeout is reported: %lu\n", GetLastError());
-    ok(WaitForSingleObject(g_Entered, 1000) == WAIT_OBJECT_0, "the receiver handles the message\n");
+    Held->Window = CreateReceiver();
+    SetWindowLongPtrW(Held->Window, GWLP_USERDATA, (LONG_PTR)Held);
+    SetEvent(Held->Ready);
+    MsgWaitForMultipleObjects(0, NULL, FALSE, INFINITE, QS_SENDMESSAGE);
+    SetEvent(Held->Queued);
+    WaitForSingleObject(g_StartReceivers, INFINITE);
+    DispatchUntilQuit();
+    return 0;
 }
 
-static void TestTimeoutAfterDispatch(void)
+static
+DWORD
+WINAPI
+HeldSenderThread(
+    _In_ PVOID Parameter)
 {
-    MINMAXINFO info;
-    BYTE expected[sizeof(MINMAXINFO)];
+    HELD_SEND *Held = Parameter;
 
-    TimedOutSend(&info);
-    ok(WaitForSingleObject(g_Done, 5000) == WAIT_OBJECT_0, "the receiver finishes\n");
-    Sleep(50);
-    memset(expected, 0x11, sizeof(expected));
-    ok(!memcmp(&info, expected, sizeof(info)), "the late reply does not reach the sender's buffer\n");
+    WaitForSingleObject(g_StartSenders, INFINITE);
+    Held->Returned = SendMessageTimeoutW(Held->Window, WM_GETMINMAXINFO, SEND_HELD, (LPARAM)&Held->Sent, SMTO_NORMAL,
+                                         WATCHDOG, &Held->Result);
+    PostMessageW(Held->Window, WM_QUIT, 0, 0);
+    return 0;
 }
 
-static void TestCompletedSend(void)
+static
+VOID
+TestCompletedSend(
+    _In_ HWND Window)
 {
-    MINMAXINFO info;
-    DWORD_PTR result = 0;
-    LRESULT ret;
+    MINMAXINFO Info = { { 0 } };
+    DWORD_PTR Result = 0;
+    LRESULT Returned;
 
-    memset(&info, 0, sizeof(info));
-    info.ptMinTrackSize.x = 41;
-    ret = SendMessageTimeoutW(g_Window, WM_GETMINMAXINFO, 2, (LPARAM)&info, SMTO_NORMAL, 5000, &result);
-    ok(ret != 0 && result == 7, "a completed send returns the result: %Id %p\n", (ptrdiff_t)ret, (PVOID)result);
-    ok(info.ptMaxSize.x == 42 && info.ptMaxSize.y == 99, "the receiver's writes come back: %ld %ld\n",
-       info.ptMaxSize.x, info.ptMaxSize.y);
-    ok(info.ptMinTrackSize.x == 41, "the receiver saw the sender's input\n");
+    Info.ptMinTrackSize.x = 41;
+    Returned = SendMessageTimeoutW(Window, WM_GETMINMAXINFO, SEND_FAST, (LPARAM)&Info, SMTO_NORMAL, WATCHDOG, &Result);
+    ok(Returned != 0 && Result == 7, "A completed send returned %Id with result %Iu\n", (INT_PTR)Returned, (UINT_PTR)Result);
+    ok(Info.ptMaxSize.x == 42 && Info.ptMaxSize.y == 99, "The receiver's answer came back as %ld, %ld\n",
+       Info.ptMaxSize.x, Info.ptMaxSize.y);
+    ok(Info.ptMinTrackSize.x == 41, "The receiver's input came back as %ld\n", Info.ptMinTrackSize.x);
 }
 
-static void TestLateReplyAfterFree(void)
+/* The held sends take the memory that the timed-out send gave back, before its receiver answers */
+static
+VOID
+TestLateAnswer(
+    _In_ HWND Window)
 {
-    MINMAXINFO slow, fast;
-    DWORD_PTR result = 0;
-    LRESULT ret;
-    int leaks = 0;
+    MINMAXINFO Info, Untouched, HeldInfo;
+    HANDLE Events[HELD_SENDS];
+    DWORD_PTR Result;
+    LRESULT Returned;
+    ULONG Index;
 
-    for (int i = 0; i < 10; i++)
+    memset(&Untouched, 0x11, sizeof(Untouched));
+    memset(&HeldInfo, 0x22, sizeof(HeldInfo));
+    for (Index = 0; Index < HELD_SENDS; Index++)
     {
-        TimedOutSend(&slow);
-        PostMessageW(g_FastWindow, WM_APP, 0, 0);
-        Sleep(20);
-        memset(&fast, 0x22, sizeof(fast));
-        ret = SendMessageTimeoutW(g_FastWindow, WM_GETMINMAXINFO, 3, (LPARAM)&fast, SMTO_NORMAL, 5000, &result);
-        ok(ret != 0 && (result == 3 || result == 99), "the second send completes: %Id %p\n", (ptrdiff_t)ret,
-           (PVOID)result);
-        if (result == 99 || fast.ptMaxSize.x == 1234 || fast.ptMaxSize.y == 5678 || fast.ptReserved.x == 0x7777)
-            leaks++;
+        g_Held[Index].Sent = HeldInfo;
+        g_Held[Index].Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+        g_Held[Index].Queued = CreateEventW(NULL, TRUE, FALSE, NULL);
+        g_Held[Index].Receiver = CreateThread(NULL, 0, HeldReceiverThread, &g_Held[Index], 0, NULL);
+        WaitForSingleObject(g_Held[Index].Ready, INFINITE);
+        ok(g_Held[Index].Window != NULL, "Creating held window %lu failed\n", Index);
+        g_Held[Index].Sender = CreateThread(NULL, 0, HeldSenderThread, &g_Held[Index], 0, NULL);
+        Events[Index] = g_Held[Index].Queued;
     }
-    ok(leaks == 0, "a late reply to a timed-out send never lands in another send's parameters: %d of 10\n", leaks);
-}
 
-static void ReuseStack(void)
-{
-    volatile BYTE scratch[4096];
-    for (UINT i = 0; i < sizeof(scratch); i++)
-        scratch[i] = (BYTE)i;
-}
-
-static void TestStress(void)
-{
-    MINMAXINFO info;
-
-    for (int i = 0; i < 20; i++)
+    /* A send that times out before its receiver takes it is repeated */
+    do
     {
-        TimedOutSend(&info);
-        ReuseStack();
-        WaitForSingleObject(g_Done, 5000);
+        Info = Untouched;
+        Result = 0x5555;
+        SetLastError(0xdeadbeef);
+        Returned = SendMessageTimeoutW(Window, WM_GETMINMAXINFO, SEND_SLOW, (LPARAM)&Info, SMTO_NORMAL, 100, &Result);
     }
-    Sleep(SLOW_DELAY_MS);
-    ok(g_Calls >= 21, "every slow send reached the receiver: %ld\n", g_Calls);
-    TestCompletedSend();
+    while (Returned == 0 && GetLastError() == ERROR_TIMEOUT && WaitForSingleObject(g_Entered, 0) != WAIT_OBJECT_0);
+    ok(Returned == 0, "The send to a busy receiver returned %Id\n", (INT_PTR)Returned);
+    ok(GetLastError() == ERROR_TIMEOUT, "The send to a busy receiver ended with error %lu\n", GetLastError());
+
+    SetEvent(g_StartSenders);
+    WaitForMultipleObjects(HELD_SENDS, Events, TRUE, INFINITE);
+    ResetEvent(g_Idle);
+    SetEvent(g_Release);
+    PostMessageW(Window, WM_APP, 0, 0);
+    WaitForSingleObject(g_Idle, INFINITE);
+    ok(!memcmp(&Info, &Untouched, sizeof(Info)), "The late answer reached the sender's buffer\n");
+
+    SetEvent(g_StartReceivers);
+    for (Index = 0; Index < HELD_SENDS; Index++)
+    {
+        WaitForSingleObject(g_Held[Index].Sender, INFINITE);
+        WaitForSingleObject(g_Held[Index].Receiver, INFINITE);
+        ok(g_Held[Index].Returned != 0 && g_Held[Index].Result == 3, "Held send %lu returned %Id with result %Iu\n",
+           Index, (INT_PTR)g_Held[Index].Returned, (UINT_PTR)g_Held[Index].Result);
+        ok(!memcmp(&g_Held[Index].Seen, &HeldInfo, sizeof(HeldInfo)),
+           "Held send %lu delivered %#lx, the late answer of another send\n", Index, g_Held[Index].Seen.ptReserved.x);
+        CloseHandle(g_Held[Index].Sender);
+        CloseHandle(g_Held[Index].Receiver);
+        CloseHandle(g_Held[Index].Ready);
+        CloseHandle(g_Held[Index].Queued);
+    }
 }
 
 START_TEST(SendMessageTimeoutBuffer)
 {
-    WNDCLASSW wc = { 0 };
-    HANDLE thread, fastThread;
-    DWORD tid, fastTid;
+    WNDCLASSW Class = { 0 };
+    DWORD_PTR ProcessMask, SystemMask;
+    HWND Window = NULL;
+    HANDLE Thread;
 
-    wc.lpfnWndProc = ReceiverProc;
-    wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"SendMessageTimeoutBuffer";
-    ok(RegisterClassW(&wc) != 0, "RegisterClass failed: %lu\n", GetLastError());
+    /* One processor, so that all sends take their memory from the same place */
+    if (GetProcessAffinityMask(GetCurrentProcess(), &ProcessMask, &SystemMask))
+        SetProcessAffinityMask(GetCurrentProcess(), ProcessMask & (~ProcessMask + 1));
+    Class.lpfnWndProc = ReceiverProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SendMessageTimeoutBuffer";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
     g_Entered = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_Done = CreateEventW(NULL, TRUE, FALSE, NULL);
-    g_Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    thread = CreateThread(NULL, 0, ReceiverThread, &g_Window, 0, &tid);
-    ok(thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!thread)
+    g_Release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_Idle = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_StartSenders = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_StartReceivers = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, SlowReceiverThread, &Window, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (!Thread)
         return;
-    WaitForSingleObject(g_Ready, INFINITE);
-    ResetEvent(g_Ready);
-    fastThread = CreateThread(NULL, 0, ReceiverThread, &g_FastWindow, 0, &fastTid);
-    ok(fastThread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (!fastThread)
-        return;
-    WaitForSingleObject(g_Ready, INFINITE);
-    ok(IsWindow(g_Window) && IsWindow(g_FastWindow), "the receiver windows exist\n");
-
-    TestCompletedSend();
-    TestTimeoutAfterDispatch();
-    TestStress();
-    TestLateReplyAfterFree();
-
-    PostThreadMessageW(tid, WM_QUIT, 0, 0);
-    PostThreadMessageW(fastTid, WM_QUIT, 0, 0);
-    ok(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0, "the receiver thread exits\n");
-    ok(WaitForSingleObject(fastThread, 5000) == WAIT_OBJECT_0, "the second receiver thread exits\n");
-    CloseHandle(thread);
-    CloseHandle(fastThread);
-    CloseHandle(g_Entered);
-    CloseHandle(g_Done);
-    CloseHandle(g_Ready);
+    WaitForSingleObject(g_Idle, INFINITE);
+    ok(Window != NULL, "Creating the receiver window failed\n");
+    if (Window)
+    {
+        TestCompletedSend(Window);
+        TestLateAnswer(Window);
+        TestCompletedSend(Window);
+    }
+    PostMessageW(Window, WM_QUIT, 0, 0);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
 }
