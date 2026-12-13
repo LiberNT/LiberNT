@@ -9,7 +9,9 @@ import subprocess
 import tempfile
 
 PREFIX = r'''
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #define TRUE 1
@@ -100,6 +102,19 @@ static int InferredFails(void) { return Resources(1, PowerDeviceD0); }
 static int OfParent(void) { Acpi.Known = 1; Acpi.parent = &Parent; Parent.power.state = ACPI_STATE_D1; return Starts(TRUE, PowerDeviceD1); }
 
 static int Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, int (*Test)(void))
 {
     int Result = 0;
@@ -107,7 +122,7 @@ static void Case(const char *What, int (*Test)(void))
     fflush(stdout);
     Child = fork();
     if (!Child) { Result = Test() ? 0 : 1; fflush(stdout); _exit(Result); }
-    waitpid(Child, &Result, 0);
+    Result = WaitForCase(Child);
     Cases++;
     if (!Result) return;
     Failures++;
