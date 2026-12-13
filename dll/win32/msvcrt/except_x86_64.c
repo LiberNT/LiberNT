@@ -2758,7 +2758,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeConvertTrunc)
         return FALSE;
     if (have_vex && *operation == _FpCodeConvert &&
-        !(opcode == 0x5a && (have_f2_prefix || have_f3_prefix)) &&
+        !(opcode == 0x5a && !have_66_prefix) &&
         !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeConvertTrunc &&
@@ -2777,7 +2777,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
     *operand1_source = have_vex &&
-                       (*operation != _FpCodeRound ||
+                       ((*operation != _FpCodeRound && *operation != _FpCodeConvert) ||
                         (!*packed_double_operands && !*packed_single_operands)) ?
                        vex_vvvv : *destination;
     if (have_vex && *operation == _FpCodeCompare &&
@@ -2888,14 +2888,16 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         }
         else
             memcpy(operand2, (const void *)(ULONG_PTR)address, sizeof(*operand2));
-        if (*vex_256)
+        if (*vex_256 &&
+            !(*operation == _FpCodeConvert && *packed_single_operands &&
+              !*packed_dword_source && !*packed_integer_destination))
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 32);
         else if (*packed_double_operands || *packed_double_integer_source)
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 16);
         else if (*packed_single_operands)
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address,
                    *operation == _FpCodeConvert && !*packed_dword_source &&
-                   !*packed_integer_destination ? 8 : 16);
+                   !*packed_integer_destination ? (*vex_256 ? 16 : 8) : 16);
     }
     return TRUE;
 }
@@ -3235,7 +3237,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane_exception_flags[2];
         ULONG lane_mask = 0;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32] = { 0 };
 
         collect_cvtps2pd_lane_flags(packed_operand2, lane_exception_flags);
         for (lane = 0; lane < 2; lane++)
@@ -3243,9 +3245,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (lane_exception_flags[lane] & enable_flags)
                 lane_mask |= 1U << lane;
         }
-        if (!lane_mask)
-            lane_mask = 1;
         evaluate_cvtps2pd_result(packed_operand2, packed_result);
+        ret = EXCEPTION_CONTINUE_EXECUTION;
         for (lane = 0; lane < 2; lane++)
         {
             ULONG lane_source;
@@ -3279,8 +3280,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        sizeof(ULONG));
             }
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
