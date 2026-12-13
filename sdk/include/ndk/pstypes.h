@@ -530,6 +530,7 @@ typedef struct _PS_CREATE_INFO
 #define PSF_VM_DELETED_BIT                      0x20
 #define PSF_OUTSWAP_ENABLED_BIT                 0x40
 #define PSF_OUTSWAPPED_BIT                      0x80
+#define PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT        0x100
 #define PSF_WOW64_VA_SPACE_4GB_BIT              0x200
 #define PSF_ADDRESS_SPACE_INITIALIZED_BIT       0x400
 #define PSF_SET_TIMER_RESOLUTION_BIT            0x1000
@@ -543,7 +544,18 @@ typedef struct _PS_CREATE_INFO
 #define PSF_IMAGE_NOTIFY_DONE_BIT               0x400000
 #define PSF_PDE_UPDATE_NEEDED_BIT               0x800000
 #define PSF_VDM_ALLOWED_BIT                     0x1000000
+#define PSF_PROCESS_INSERTED_BIT                0x4000000
 #define PSF_DEFAULT_IO_PRIORITY_BIT             0x8000000
+
+//
+// Process Flags 2
+//
+#define PSF2_EXIT_PROCESS_REPORTED_BIT          0x8
+#define PSF2_REF_TRACE_ENABLED_BIT              0x200
+#define PSF2_DEFAULT_PAGE_PRIORITY_BIT          0x1000
+#define PSF2_PRIMARY_TOKEN_FROZEN_BIT           0x8000
+#define PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT 0x8000000
+#define PSF2_IN_PRIVATE_BIT                     0x80000000
 #endif
 
 //

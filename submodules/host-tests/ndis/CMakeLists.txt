@@ -30,6 +30,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ndis.pi_network_packaging
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/pi-network-packaging-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
+    foreach(ARP_CASE ethernet short_hardware long_hardware no_hardware short_protocol long_protocol both_short)
+        add_test(NAME tcpip.arp_length.${ARP_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arp-length-test.py
+                --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${ARP_CASE})
+    endforeach()
     add_test(NAME ndis.genet_init
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/genet-init-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})

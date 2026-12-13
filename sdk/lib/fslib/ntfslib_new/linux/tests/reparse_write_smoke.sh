@@ -88,6 +88,11 @@ set -- $("$driver" --lookup-reparse "$image" /link.bin 0)
 test "$1" = 0x00000104
 test "$2" -eq 0
 link_record=$3
+"$driver" --create-dir "$image" /MixedCase >/dev/null
+missing=$("$driver" --lookup-reparse "$image" /mixedcase/Absent 0 /mixedcase/Absent)
+test "$missing" = "0xc0000225 0 0"
+continued=$("$driver" --lookup-reparse "$image" /LINK.BIN/Child 1 /link.bin/Child)
+test "$continued" = "0x00000104 12 $link_record"
 set -- $("$driver" --lookup-reparse "$image" /link.bin 1)
 test "$1" = 0x00000000
 test "$2" -eq 0
