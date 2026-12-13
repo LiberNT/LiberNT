@@ -839,6 +839,72 @@ Cleanup:
     if (Ready) CloseHandle(Ready);
 }
 
+static LRESULT CALLBACK
+UndrawnWndProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_PAINT)
+    {
+        ValidateRect(Window, NULL);
+        return 0;
+    }
+    if (Message == WM_ERASEBKGND)
+        return 1;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* A visible window that never drew has nothing to present: DwmFlush waits for the windows that did draw */
+START_TEST(flush_undrawn)
+{
+    PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    WNDCLASSW Class = { 0 };
+    HWND Undrawn, Window;
+    BOOL Enabled = FALSE;
+    COLORREF Pixel;
+    HRESULT Hr;
+
+    IsCompositionEnabled =
+        DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    g_Flush = DwmApi ? (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush") : NULL;
+    if (!IsCompositionEnabled || !g_Flush || FAILED(IsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpfnWndProc = UndrawnWndProc;
+    Class.lpszClassName = L"DwmFlushUndrawn";
+    RegisterClassW(&Class);
+    Class.lpfnWndProc = FlushWndProc;
+    Class.lpszClassName = L"DwmFlushDrawn";
+    RegisterClassW(&Class);
+    Undrawn = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFlushUndrawn", L"", WS_POPUP, 420, 300, 100, 100,
+                              NULL, NULL, Class.hInstance, NULL);
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"DwmFlushDrawn", L"", WS_POPUP, 300, 300, 100, 100,
+                             NULL, NULL, Class.hInstance, NULL);
+    ok(Undrawn != NULL && Window != NULL, "Creating the windows failed\n");
+    if (Undrawn != NULL && Window != NULL)
+    {
+        ShowWindow(Undrawn, SW_SHOWNOACTIVATE);
+        UpdateWindow(Undrawn);
+        Hr = g_Flush();
+        ok(Hr == S_OK, "DwmFlush returned 0x%08lx with a window that never drew\n", Hr);
+        SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)FLUSH_PAINT);
+        ShowWindow(Window, SW_SHOWNOACTIVATE);
+        UpdateWindow(Window);
+        Hr = g_Flush();
+        ok(Hr == S_OK, "DwmFlush returned 0x%08lx after a paint next to a window that never drew\n", Hr);
+        Pixel = ScreenPixel(350, 350);
+        ok(Pixel == FLUSH_PAINT, "The painted window shows 0x%06lx after DwmFlush\n", Pixel);
+    }
+    if (Window != NULL)
+        DestroyWindow(Window);
+    if (Undrawn != NULL)
+        DestroyWindow(Undrawn);
+    UnregisterClassW(L"DwmFlushDrawn", Class.hInstance);
+    UnregisterClassW(L"DwmFlushUndrawn", Class.hInstance);
+}
+
 /* A window already on screen shows a paint of its parent at once, while a child still waits for its own paint */
 START_TEST(flush_tree)
 {

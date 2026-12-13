@@ -737,10 +737,6 @@ FdoStartDevice(
     DeviceExtension->MsiSupported = PciMsiEnabledByPolicy;
 #endif
 
-    InitializeListHead(&DeviceExtension->DeviceListHead);
-    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
-    DeviceExtension->DeviceListCount = 0;
-
     InitializeListHead(&DeviceExtension->ArbiterListHead);
     PciCreateFdoArbiters(DeviceExtension);
 
