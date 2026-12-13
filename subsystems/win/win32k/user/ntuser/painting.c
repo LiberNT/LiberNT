@@ -463,6 +463,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
 
          if (Wnd->head.pti == PsGetCurrentThreadWin32Thread())
          {
+            IntLayeredPaintBegin(Wnd);
             if (Wnd->state & WNDS_SENDNCPAINT)
             {
                TempRegion = IntGetNCUpdateRgn(Wnd, TRUE);
@@ -499,6 +500,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
                   UserReleaseDC(Wnd, hDC, FALSE);
                }
             }
+            IntLayeredPaintEnd(hWnd);
          }
 
       }
@@ -1554,6 +1556,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
    BOOL Erase = FALSE, bParentDC;
 
    co_UserHideCaret(Window);
+   IntLayeredPaintBegin(Window);
 
    Window->state2 |= WNDS2_STARTPAINT;
    Window->state &= ~WNDS_PAINTNOTPROCESSED;
@@ -1605,6 +1608,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
                              DCX_INTERSECTRGN | DCX_USESTYLE);
    if (!Ps->hdc)
    {
+      IntLayeredPaintEnd(UserHMGetHandle(Window));
       return NULL;
    }
 
@@ -1694,6 +1698,7 @@ IntEndPaint(PWND Wnd, PPAINTSTRUCT Ps)
 
    Wnd->state2 &= ~(WNDS2_WMPAINTSENT|WNDS2_STARTPAINT);
 
+   IntLayeredPaintEnd(UserHMGetHandle(Wnd));
    co_UserShowCaret(Wnd);
 
    /* Close the composition paint bracket. */
