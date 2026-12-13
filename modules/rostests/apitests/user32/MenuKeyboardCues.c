@@ -129,6 +129,45 @@ SendShiftTap(VOID)
     ok(SendInput(2, Key, sizeof(INPUT)) == 2, "The key tap could not be sent, error %lu\n", GetLastError());
 }
 
+static BOOL
+SendTouchTap(HWND hwnd)
+{
+    POINTER_TOUCH_INFO Touch = { { PT_TOUCH } };
+    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE };
+    MSG Msg;
+
+    if (!InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE))
+    {
+        skip("No touch injection, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    Touch.pointerInfo.ptPixelLocation.x = Touch.pointerInfo.ptPixelLocation.y = 20;
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    if (!InjectTouchInput(1, &Touch))
+    {
+        ok(0, "The touch down could not be sent, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_UP;
+    if (!InjectTouchInput(1, &Touch))
+    {
+        ok(0, "The touch up could not be sent, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    while (GetMessageW(&Msg, NULL, 0, 0) > 0)
+    {
+        if (Msg.hwnd == hwnd && Msg.message == WM_LBUTTONUP)
+        {
+            ok(GetCurrentInputMessageSource(&Source), "The input source is unknown, error %lu\n", GetLastError());
+            ok(Source.deviceType == IMDT_TOUCH, "The button-up came from device type %d\n", Source.deviceType);
+            return TRUE;
+        }
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
+    }
+    return FALSE;
+}
+
 START_TEST(MenuKeyboardCues)
 {
     WNDCLASSW Class = { 0 };
@@ -139,7 +178,7 @@ START_TEST(MenuKeyboardCues)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"MenuKeyboardCues";
     RegisterClassW(&Class);
-    hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, Class.lpszClassName, L"Cues", WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, NULL,
+    hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, Class.lpszClassName, L"Cues", WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, NULL,
                            NULL, Class.hInstance, NULL);
     ok(hwnd != NULL, "The owner window could not be created\n");
     if (!hwnd)
@@ -171,6 +210,10 @@ START_TEST(MenuKeyboardCues)
     SendMouseMove();
     ok(OwnerDrawHidesCues(hwnd), "An owner-drawn item of a menu opened after mouse input is drawn without ODS_NOACCEL\n");
     ok(!TextShowsCues(hwnd), "A menu opened after mouse input underlines its access keys\n");
+
+    SendShiftTap();
+    if (SendTouchTap(hwnd))
+        ok(OwnerDrawHidesCues(hwnd), "An owner-drawn item of a menu opened after a touch tap is drawn without ODS_NOACCEL\n");
 
     SystemParametersInfoW(SPI_SETKEYBOARDCUES, 0, (PVOID)(ULONG_PTR)Cues, 0);
     DestroyWindow(hwnd);
