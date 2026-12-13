@@ -31,6 +31,12 @@ static BOOL d3d12_view_castable(const struct d3d12_runtime_resource *resource, D
     return d3d12_format_is_typeless(format) || d3d12_format_is_float(view) == d3d12_format_is_float(format);
 }
 
+/* Only the 2D views name a plane; in the others the format selects it */
+static UINT d3d12_view_plane(DXGI_FORMAT view)
+{
+    return view == DXGI_FORMAT_X24_TYPELESS_G8_UINT || view == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+}
+
 static BOOL d3d12_valid_component_mapping(UINT mapping)
 {
     if (mapping & ~((D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES << 1) - 1)) return FALSE;
@@ -124,10 +130,10 @@ static BOOL d3d12_valid_srv(const struct d3d12_runtime_resource *resource,
     switch (desc->ViewDimension)
     {
         case D3D12_SRV_DIMENSION_TEXTURE1D:
-            return d3d12_view_castable(resource, format, 0)
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format))
                     && d3d12_valid_subresource_range(desc->Texture1D.MostDetailedMip, desc->Texture1D.MipLevels, mips);
         case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
-            return d3d12_view_castable(resource, format, 0)
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format))
                     && d3d12_valid_subresource_range(desc->Texture1DArray.MostDetailedMip,
                     desc->Texture1DArray.MipLevels, mips)
                     && d3d12_valid_subresource_range(desc->Texture1DArray.FirstArraySlice,
@@ -142,22 +148,22 @@ static BOOL d3d12_valid_srv(const struct d3d12_runtime_resource *resource,
                     && d3d12_valid_subresource_range(desc->Texture2DArray.FirstArraySlice,
                     desc->Texture2DArray.ArraySize, layers);
         case D3D12_SRV_DIMENSION_TEXTURE2DMS:
-            return d3d12_view_castable(resource, format, 0);
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format));
         case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
-            return d3d12_view_castable(resource, format, 0)
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format))
                     && d3d12_valid_subresource_range(desc->Texture2DMSArray.FirstArraySlice,
                     desc->Texture2DMSArray.ArraySize, layers);
         case D3D12_SRV_DIMENSION_TEXTURE3D:
-            return d3d12_view_castable(resource, format, 0)
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format))
                     && d3d12_valid_subresource_range(desc->Texture3D.MostDetailedMip, desc->Texture3D.MipLevels, mips);
         case D3D12_SRV_DIMENSION_TEXTURECUBE:
-            return d3d12_view_castable(resource, format, 0)
+            return d3d12_view_castable(resource, format, d3d12_view_plane(format))
                     && d3d12_valid_subresource_range(desc->TextureCube.MostDetailedMip, desc->TextureCube.MipLevels,
                     mips);
         default:
             break;
     }
-    if (!d3d12_view_castable(resource, format, 0)
+    if (!d3d12_view_castable(resource, format, d3d12_view_plane(format))
             || !d3d12_valid_subresource_range(desc->TextureCubeArray.MostDetailedMip,
             desc->TextureCubeArray.MipLevels, mips)
             || desc->TextureCubeArray.First2DArrayFace >= layers)

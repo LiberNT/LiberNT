@@ -163,6 +163,8 @@ public:
     ~Native12Device();
     HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
+    HRESULT GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video);
+    void FillFormatSupport();
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
     bool ValidNodeMask(UINT mask)

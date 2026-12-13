@@ -144,6 +144,38 @@ struct dxgi_window_association
 };
 #endif
 
+#define DXGI_SHARED_RESOURCE_UNKNOWN ((HRESULT)0x88760873)
+/* GetCreationFlags() of a factory made by CreateDXGIFactory(). */
+#define DXGI_FACTORY_LEGACY 0x40000000
+
+struct dxgi_status_entry;
+
+struct dxgi_status_list
+{
+    SRWLOCK lock;
+    struct dxgi_status_entry *entries;
+    UINT size;
+};
+
+struct dxgi_display_watch
+{
+    struct dxgi_status_list *list;
+    void *handle;
+    LONG started;
+    LONG known;
+    LONG state;
+};
+
+void dxgi_status_list_init(struct dxgi_status_list *list);
+void dxgi_status_list_cleanup(struct dxgi_status_list *list);
+void dxgi_status_list_notify(struct dxgi_status_list *list);
+HRESULT dxgi_status_list_add_event(struct dxgi_status_list *list, HANDLE event, BOOL notify, DWORD *cookie);
+HRESULT dxgi_status_list_add_window(struct dxgi_status_list *list, HWND window, UINT message, DWORD *cookie);
+BOOL dxgi_status_list_remove(struct dxgi_status_list *list, DWORD cookie);
+HRESULT dxgi_status_watch_adapters(struct dxgi_status_list *list, void **watch);
+HRESULT dxgi_status_watch_display(struct dxgi_status_list *list, struct dxgi_display_watch *watch);
+void dxgi_status_stop(void *adapters, struct dxgi_display_watch *display);
+
 struct dxgi_factory
 {
     IWineDXGIFactory IWineDXGIFactory_iface;
@@ -162,6 +194,14 @@ struct dxgi_factory
     LUID first_adapter_luid;
     BOOL first_adapter_known;
     BOOL driver_call;
+    UINT creation_flags;
+    ULONG display_uniqueness;
+    ULONG adapter_uniqueness;
+    struct dxgi_status_list adapters_changed;
+    struct dxgi_status_list occlusion;
+    struct dxgi_status_list stereo;
+    void *adapters_watch;
+    struct dxgi_display_watch display_watch;
 #endif
     HWND device_window;
 };
@@ -169,7 +209,7 @@ struct dxgi_factory
 void dxgi_factory_lock(const struct dxgi_factory *factory);
 void dxgi_factory_unlock(const struct dxgi_factory *factory);
 
-HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended);
+HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended, UINT flags);
 HWND dxgi_factory_get_device_window(struct dxgi_factory *factory);
 struct dxgi_factory *unsafe_impl_from_IDXGIFactory(IDXGIFactory *iface);
 
@@ -198,14 +238,22 @@ HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *l
 #endif
 
 /* IDXGIOutput */
+struct dxgi_output_gamma
+{
+    DXGI_GAMMA_CONTROL control;
+    UINT kmt_adapter;
+    UINT kmt_device;
+    UINT source_id;
+};
+
 struct dxgi_output
 {
     IDXGIOutput6 IDXGIOutput6_iface;
     LONG refcount;
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     WCHAR device_name[CCHDEVICENAME];
-    BOOL owned;
-    BOOL gamma_set;
+    LONG owned;
+    struct dxgi_output_gamma *gamma;
 #else
     struct wined3d_output *wined3d_output;
 #endif
@@ -242,6 +290,8 @@ struct dxgi_adapter
     BOOL wddm_foreign;
     BOOL wddm_warp_view;
     LONG wddm_memory_adapter;
+    struct dxgi_status_list budget_changed;
+    struct dxgi_status_list protection_teardown;
 #endif
 };
 
@@ -291,8 +341,12 @@ HRESULT d3d12_swapchain_create(IWineDXGIFactory *factory, ID3D12CommandQueue *qu
 
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc);
+BOOL dxgi_wddm_adapters_mix_fences(void);
 LONG dxgi_open_wddm_adapter(LUID luid);
 void dxgi_close_wddm_adapter(LONG kmt_adapter);
+HRESULT dxgi_set_wddm_video_memory_reservation(LONG kmt_adapter, UINT node_index,
+        DXGI_MEMORY_SEGMENT_GROUP segment_group, UINT64 reservation);
+HRESULT dxgi_get_shared_resource_luid(HANDLE resource, LUID *luid);
 HRESULT dxgi_query_wddm_video_memory_info(LONG kmt_adapter, UINT node_index, DXGI_MEMORY_SEGMENT_GROUP segment_group,
         DXGI_QUERY_VIDEO_MEMORY_INFO *info);
 BOOL dxgi_wddm_adapter_is_render_only_software(LUID luid);
@@ -307,6 +361,9 @@ DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void);
 HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
         UINT output_idx, WCHAR device_name[CCHDEVICENAME]);
 HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name);
+BOOL dxgi_wddm_gamma_supported(const WCHAR *device_name);
+HRESULT dxgi_set_wddm_gamma(const WCHAR *device_name, struct dxgi_output_gamma *gamma);
+void dxgi_reset_wddm_gamma(struct dxgi_output_gamma *gamma);
 void dxgi_get_wddm_output_color(const WCHAR *device_name, DXGI_OUTPUT_DESC1 *desc);
 #endif
 

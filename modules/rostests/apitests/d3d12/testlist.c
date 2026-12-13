@@ -10,6 +10,8 @@
 
 extern void func_allocator(void);
 extern void func_barrier(void);
+extern void func_blend_rules(void);
+extern void func_coverage(void);
 extern void func_budget(void);
 extern void func_bgwork(void);
 extern void func_blend(void);
@@ -28,6 +30,14 @@ extern void func_dred(void);
 extern void func_emptyclient(void);
 extern void func_factory(void);
 extern void func_fencekill(void);
+extern void func_clear_formats(void);
+extern void func_clip_cull(void);
+extern void func_line_modes(void);
+extern void func_list_rules(void);
+extern void func_sample_rate(void);
+extern void func_indexed_resources(void);
+extern void func_depth_views(void);
+extern void func_resolve(void);
 extern void func_mesh(void);
 extern void func_feedback(void);
 extern void func_features(void);
@@ -40,6 +50,8 @@ extern void func_packedyuv(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
 extern void func_placedres(void);
+extern void func_planar(void);
+extern void func_predication(void);
 extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
@@ -49,11 +61,28 @@ extern void func_raster(void);
 extern void func_relaxed(void);
 extern void func_renderpass(void);
 extern void func_resdesc(void);
+extern void func_resource_formats(void);
 extern void func_rootblob(void);
 extern void func_rootsig(void);
 extern void func_rsserial(void);
 extern void func_rootstate(void);
 extern void func_sampler(void);
+extern void func_sampling(void);
+extern void func_sampling_lod(void);
+extern void func_shaderops(void);
+extern void func_so_stages(void);
+extern void func_so_declarations(void);
+extern void func_so_streams(void);
+extern void func_so_values(void);
+extern void func_stage_linkage(void);
+extern void func_creation_states(void);
+extern void func_footprints(void);
+extern void func_index_fetch(void);
+extern void func_indirect_args(void);
+extern void func_input_layouts(void);
+extern void func_forced_samples(void);
+extern void func_depth_rules(void);
+extern void func_shared_shapes(void);
 extern void func_sharedfence(void);
 extern void func_stablepower(void);
 extern void func_swapchain(void);
@@ -61,9 +90,11 @@ extern void func_swapformat(void);
 extern void func_swizzle(void);
 extern void func_tier_dispatch(void);
 extern void func_topology(void);
+extern void func_typed_load(void);
 extern void func_uav(void);
 extern void func_uavclear(void);
 extern void func_versions(void);
+extern void func_vertex_fetch(void);
 extern void func_viewdesc(void);
 extern void func_viewdesc_srv(void);
 extern void func_viewdesc_uav(void);
@@ -74,11 +105,14 @@ extern void func_vkinstance(void);
 extern void func_vkinstance_failed(void);
 extern void func_vkswapchain(void);
 extern void func_vrs(void);
+extern void func_word_views(void);
 
 const struct test winetest_testlist[] =
 {
     { "allocator", func_allocator },
     { "barrier", func_barrier },
+    { "blend_rules", func_blend_rules },
+    { "coverage", func_coverage },
     { "budget", func_budget },
     { "bgwork", func_bgwork },
     { "blend", func_blend },
@@ -97,6 +131,14 @@ const struct test winetest_testlist[] =
     { "emptyclient", func_emptyclient },
     { "factory", func_factory },
     { "fencekill", func_fencekill },
+    { "clear_formats", func_clear_formats },
+    { "clip_cull", func_clip_cull },
+    { "line_modes", func_line_modes },
+    { "list_rules", func_list_rules },
+    { "sample_rate", func_sample_rate },
+    { "indexed_resources", func_indexed_resources },
+    { "depth_views", func_depth_views },
+    { "resolve", func_resolve },
     { "mesh", func_mesh },
     { "feedback", func_feedback },
     { "features", func_features },
@@ -109,6 +151,8 @@ const struct test winetest_testlist[] =
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
     { "placedres", func_placedres },
+    { "planar", func_planar },
+    { "predication", func_predication },
     { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },
@@ -118,11 +162,28 @@ const struct test winetest_testlist[] =
     { "relaxed", func_relaxed },
     { "renderpass", func_renderpass },
     { "resdesc", func_resdesc },
+    { "resource_formats", func_resource_formats },
     { "rootblob", func_rootblob },
     { "rootsig", func_rootsig },
     { "rsserial", func_rsserial },
     { "rootstate", func_rootstate },
     { "sampler", func_sampler },
+    { "sampling", func_sampling },
+    { "sampling_lod", func_sampling_lod },
+    { "shaderops", func_shaderops },
+    { "so_stages", func_so_stages },
+    { "so_declarations", func_so_declarations },
+    { "so_streams", func_so_streams },
+    { "so_values", func_so_values },
+    { "stage_linkage", func_stage_linkage },
+    { "creation_states", func_creation_states },
+    { "footprints", func_footprints },
+    { "index_fetch", func_index_fetch },
+    { "indirect_args", func_indirect_args },
+    { "input_layouts", func_input_layouts },
+    { "forced_samples", func_forced_samples },
+    { "depth_rules", func_depth_rules },
+    { "shared_shapes", func_shared_shapes },
     { "sharedfence", func_sharedfence },
     { "stablepower", func_stablepower },
     { "swapchain", func_swapchain },
@@ -130,9 +191,11 @@ const struct test winetest_testlist[] =
     { "swizzle", func_swizzle },
     { "tier_dispatch", func_tier_dispatch },
     { "topology", func_topology },
+    { "typed_load", func_typed_load },
     { "uav", func_uav },
     { "uavclear", func_uavclear },
     { "versions", func_versions },
+    { "vertex_fetch", func_vertex_fetch },
     { "viewdesc", func_viewdesc },
     { "viewdesc_srv", func_viewdesc_srv },
     { "viewdesc_uav", func_viewdesc_uav },
@@ -143,5 +206,6 @@ const struct test winetest_testlist[] =
     { "vkinstance_failed", func_vkinstance_failed },
     { "vkswapchain", func_vkswapchain },
     { "vrs", func_vrs },
+    { "word_views", func_word_views },
     { 0, 0 }
 };

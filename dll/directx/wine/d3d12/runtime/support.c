@@ -21,6 +21,7 @@ typedef struct
     DXGI_FORMAT Format;
     UINT Required[3];
     UINT Allowed[3];
+    UINT Optional;
 } NATIVE_LEVEL9_FORMAT;
 
 #include "../../d3d11/native_formats.inl"
@@ -59,10 +60,11 @@ BOOL d3d12_runtime_format_allows(DXGI_FORMAT format, UINT support1)
     return found && (found->Allowed[D3D12_LEVEL_11_COLUMN] & support1) == support1;
 }
 
-static BOOL d3d12_defined_format(DXGI_FORMAT format)
+BOOL d3d12_runtime_known_format(DXGI_FORMAT format)
 {
-    return format <= DXGI_FORMAT_B4G4R4A4_UNORM || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408)
-            || (format >= DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE && format <= DXGI_FORMAT_A4B4G4R4_UNORM);
+    return (format <= DXGI_FORMAT_B4G4R4A4_UNORM && format != DXGI_FORMAT_R1_UNORM)
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
 }
 
 static BOOL d3d12_display_format(DXGI_FORMAT format)
@@ -99,7 +101,7 @@ static BOOL d3d12_video_format(DXGI_FORMAT format)
     return (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8) || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408);
 }
 
-static BOOL d3d12_tiled_format(DXGI_FORMAT format)
+BOOL d3d12_tiled_format(DXGI_FORMAT format)
 {
     if (format > DXGI_FORMAT_B4G4R4A4_UNORM || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8))
         return FALSE;
@@ -152,7 +154,7 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
             data->Support2 = D3D12_FORMAT_SUPPORT2_TILED;
         return S_OK;
     }
-    if (!known || !d3d12_defined_format(format))
+    if (!known || !d3d12_runtime_known_format(format))
         return E_FAIL;
 
     assert(!(video & ~d3d12_video_support));
@@ -197,13 +199,13 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
     return S_OK;
 }
 
-HRESULT d3d12_runtime_multisample_levels(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data, BOOL format_supported,
-        BOOL tiled, BOOL *query_driver)
+HRESULT d3d12_runtime_multisample_levels(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data, BOOL tiled,
+        BOOL *query_driver)
 {
     assert(data);
     assert(query_driver);
     *query_driver = FALSE;
-    if (!format_supported)
+    if (!d3d12_runtime_known_format(data->Format))
         return E_FAIL;
     data->NumQualityLevels = 0;
     if (!data->SampleCount)

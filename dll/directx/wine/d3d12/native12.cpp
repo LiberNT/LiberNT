@@ -811,6 +811,12 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
     validation.mesh_shaders = options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED;
     validation.dynamic_pipeline_flags = ddi_build >= D3D12DDI_BUILD_VERSION_0099;
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0102)
+    {
+        D3D12DDI_OPTIONS_DATA_0102 limits = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0102, NULL, &limits, sizeof(limits))))
+            validation.outputless_sample_counts = limits.SupportedSampleCountsWithNoOutputs;
+    }
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));
     background_supported = options.BackgroundProcessingSupported && functions.pfnSetBackgroundProcessingMode;
@@ -834,6 +840,15 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     validation.resource_heap_tier = options.ResourceHeapTier;
     validation.uma = memory.UMA;
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
+    validation.sample_positions_tier = options.ProgrammableSamplePositionsTier;
+    validation.tiled_resources_tier = options.TiledResourcesTier;
+    FillFormatSupport();
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0091)
+    {
+        D3D12DDI_OPTIONS_DATA_0091 relaxed = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0091, NULL, &relaxed, sizeof(relaxed))))
+            validation.unrestricted_copy_pitch = relaxed.UnrestrictedBufferTextureCopyPitchSupported;
+    }
 
     UINT model_count = 0;
     D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 models = {};
@@ -853,6 +868,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
             }
     }
     if (highest_shader_model > D3D_HIGHEST_SHADER_MODEL) highest_shader_model = D3D_HIGHEST_SHADER_MODEL;
+    validation.sampler_feedback_tier = SamplerFeedbackTier();
 
     adapter = selected_adapter;
     adapter->AddRef();
@@ -1378,6 +1394,29 @@ template <typename T> static bool Native12FeatureData(void *data, UINT size, T *
     return true;
 }
 
+HRESULT Native12Device::GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps, UINT video)
+{
+    UINT ddi_support = 0, support1 = 0, support2 = 0;
+
+    if (caps->Format != DXGI_FORMAT_UNKNOWN && d3d12_runtime_known_format(caps->Format))
+    {
+        functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
+        Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
+    }
+    return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
+            options.TiledResourcesTier != 0, video);
+}
+
+void Native12Device::FillFormatSupport()
+{
+    for (UINT format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAYSIZE(validation.format_support); ++format)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT caps = { static_cast<DXGI_FORMAT>(format) };
+
+        validation.format_support[format] = SUCCEEDED(GetFormatSupport(&caps, 0)) ? caps.Support1 : 0;
+    }
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size)
 {
     switch (feature)
@@ -1470,29 +1509,19 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            UINT ddi_support = 0, support1 = 0, support2 = 0;
-            if (caps->Format != DXGI_FORMAT_UNKNOWN)
-            {
-                functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
-                Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
-            }
             UINT video = (EnsureVideo() ? D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT : 0)
                     | (EnsureVideoProcess() ? D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
                             | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT : 0)
                     | (EnsureVideoEncode() ? D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER : 0);
-            return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
-                    options.TiledResourcesTier != 0, video);
+            return GetFormatSupport(caps, video);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *caps;
-            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {};
             BOOL query_driver;
             HRESULT hr;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            format_support.Format = caps->Format;
-            hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &format_support, sizeof(format_support));
-            hr = d3d12_runtime_multisample_levels(caps, SUCCEEDED(hr), options.TiledResourcesTier != 0, &query_driver);
+            hr = d3d12_runtime_multisample_levels(caps, options.TiledResourcesTier != 0, &query_driver);
             if (FAILED(hr) || !query_driver) return hr;
             functions.pfnCheckMultisampleQualityLevels(driver_device, caps->Format, caps->SampleCount,
                     static_cast<D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS>(caps->Flags), &caps->NumQualityLevels);
