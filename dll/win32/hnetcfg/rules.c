@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT firewall configuration library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Firewall rules and profile settings, kept in the registry in the format of [MS-GPFAS]
- * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <stdarg.h>
