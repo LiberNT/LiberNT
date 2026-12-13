@@ -12,6 +12,8 @@
 #include "builtintheme.h"
 
 #define DIP(x) MulDiv((x), (int)Dpi, 96)
+/* Only a Settings process that hangs reaches this limit */
+#define GUARD_TIME 60000
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 typedef struct _SETTINGS
@@ -88,6 +90,7 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
+    DWORD Process = 0, Wait;
 
     ZeroMemory(Settings, sizeof(*Settings));
     GetWindowsDirectoryW(Path, _countof(Path));
@@ -98,8 +101,14 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
         ok(0, "systemsettings.exe did not start: %lu\n", GetLastError());
         return FALSE;
     }
-    WaitForInputIdle(Settings->Info.hProcess, INFINITE);
-    Settings->Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
+    Wait = WaitForInputIdle(Settings->Info.hProcess, GUARD_TIME);
+    ok(Wait == 0, "Settings did not become idle: %lu\n", Wait);
+    while ((Settings->Window = FindWindowExW(NULL, Settings->Window, L"LiberNTSettingsWindow", NULL)) != NULL)
+    {
+        GetWindowThreadProcessId(Settings->Window, &Process);
+        if (Process == Settings->Info.dwProcessId)
+            break;
+    }
     ok(Settings->Window != NULL, "The Settings window for %ls is missing\n", Uri);
     if (!Settings->Window)
         return TRUE;
@@ -110,11 +119,26 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 static VOID
 CloseSettings(SETTINGS *Settings)
 {
+    DWORD Start, Passed, Wait = WAIT_TIMEOUT;
+    MSG Message;
+
     if (!Settings->Info.hProcess)
         return;
     if (Settings->Window)
         PostMessageW(Settings->Window, WM_CLOSE, 0, 0);
-    WaitForSingleObject(Settings->Info.hProcess, INFINITE);
+    Start = GetTickCount();
+    /* A button that was moved to a window of this thread may still be asking it to draw */
+    while ((Passed = GetTickCount() - Start) < GUARD_TIME)
+    {
+        Wait = MsgWaitForMultipleObjects(1, &Settings->Info.hProcess, FALSE, GUARD_TIME - Passed, QS_ALLINPUT);
+        if (Wait != WAIT_OBJECT_0 + 1)
+            break;
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    ok(Wait == WAIT_OBJECT_0, "Settings did not close: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        TerminateProcess(Settings->Info.hProcess, 1);
     CloseHandle(Settings->Info.hThread);
     CloseHandle(Settings->Info.hProcess);
 }
@@ -806,7 +830,7 @@ static UINT EraseDraws;
 static LRESULT CALLBACK
 EraseParentProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
-    if (Message == WM_DRAWITEM)
+    if (Message == WM_DRAWITEM && ((const DRAWITEMSTRUCT *)LParam)->hwndItem == ErasedButton)
     {
         ErasePixel = RowPixel(ErasedButton, 0, 0);
         EraseDraws++;
@@ -822,7 +846,7 @@ TestCrumbErase(VOID)
     TILES Crumbs;
     HWND Parent = NULL;
     HBRUSH Brush;
-    MSG Message;
+    BOOL Moved = FALSE, Marked;
     RECT Box;
     HDC Dc;
     UINT Dpi;
@@ -830,7 +854,12 @@ TestCrumbErase(VOID)
     Class.lpfnWndProc = EraseParentProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"LiberNTSettingsErase";
-    RegisterClassW(&Class);
+    ErasePixel = CLR_INVALID;
+    if (!RegisterClassW(&Class))
+    {
+        ok(0, "The window class could not be registered: %lu\n", GetLastError());
+        return;
+    }
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
@@ -848,32 +877,37 @@ TestCrumbErase(VOID)
     if (!Parent)
         goto Done;
     ErasedButton = Crumbs.Tile[0];
-    ok(SetParent(ErasedButton, Parent) == Settings.Window, "The crumb could not be moved: %lu\n", GetLastError());
-    RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    Moved = SetParent(ErasedButton, Parent) == Settings.Window;
+    ok(Moved, "The crumb could not be moved: %lu\n", GetLastError());
+    if (!Moved)
+        goto Done;
+    ok(RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW),
+       "The moved crumb could not be redrawn\n");
     Dc = GetDC(ErasedButton);
     Brush = CreateSolidBrush(ERASE_MARK);
-    GetClientRect(ErasedButton, &Box);
-    FillRect(Dc, &Box, Brush);
-    DeleteObject(Brush);
-    ReleaseDC(ErasedButton, Dc);
-    ok(RowPixel(ErasedButton, 0, 0) == ERASE_MARK, "The crumb could not be marked\n");
+    Marked = Dc && Brush && GetClientRect(ErasedButton, &Box) && !IsRectEmpty(&Box) && FillRect(Dc, &Box, Brush);
+    if (Brush)
+        DeleteObject(Brush);
+    if (Dc)
+        ReleaseDC(ErasedButton, Dc);
+    Marked = Marked && RowPixel(ErasedButton, 0, 0) == ERASE_MARK;
+    ok(Marked, "The crumb could not be marked\n");
+    if (!Marked)
+        goto Done;
     EraseDraws = 0;
-    RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    ok(RedrawWindow(ErasedButton, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW),
+       "The marked crumb could not be redrawn\n");
     ok(EraseDraws > 0, "The crumb was not drawn\n");
-    ok(ErasePixel == ERASE_MARK, "The crumb is filled with %06lx before it is drawn\n", ErasePixel);
-    SetParent(ErasedButton, Settings.Window);
-    /* The crumb may still be asking this thread to draw it */
-    PostMessageW(Settings.Window, WM_CLOSE, 0, 0);
-    while (MsgWaitForMultipleObjects(1, &Settings.Info.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
-    {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-    }
+    if (EraseDraws > 0)
+        ok(ErasePixel == ERASE_MARK, "The crumb is filled with %06lx before it is drawn\n", ErasePixel);
 Done:
+    if (Moved)
+        ok(SetParent(ErasedButton, Settings.Window) == Parent && GetParent(ErasedButton) == Settings.Window,
+           "The crumb could not be put back: %lu\n", GetLastError());
+    CloseSettings(&Settings);
     ErasedButton = NULL;
     if (Parent)
         DestroyWindow(Parent);
-    CloseSettings(&Settings);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
 
