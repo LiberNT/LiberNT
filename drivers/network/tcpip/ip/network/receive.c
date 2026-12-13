@@ -17,8 +17,9 @@
 LIST_ENTRY ReassemblyListHead;
 KSPIN_LOCK ReassemblyListLock;
 NPAGED_LOOKASIDE_LIST IPDRList;
-NPAGED_LOOKASIDE_LIST IPFragmentList;
 NPAGED_LOOKASIDE_LIST IPHoleList;
+ULONGLONG ReassemblyLimit;
+static volatile LONG64 ReassemblyBytes;
 
 PIPDATAGRAM_HOLE CreateHoleDescriptor(
   ULONG First,
@@ -64,8 +65,18 @@ VOID FreeIPDR(
   PLIST_ENTRY NextEntry;
   PIPDATAGRAM_HOLE CurrentH;
   PIP_FRAGMENT CurrentF;
+  LONG64 Remaining;
 
   TI_DbgPrint(DEBUG_IP, ("Freeing IP datagram reassembly descriptor (0x%X).\n", IPDR));
+
+  Remaining = InterlockedExchangeAdd64(&ReassemblyBytes, -(LONG64)IPDR->Bytes) - (LONG64)IPDR->Bytes;
+  ASSERT(Remaining >= 0);
+  UNREFERENCED_PARAMETER(Remaining);
+
+  while (!IsListEmpty(&IPDR->OutOfOrderListHead)) {
+    CurrentEntry = RemoveHeadList(&IPDR->OutOfOrderListHead);
+    InsertTailList(&IPDR->FragmentListHead, CurrentEntry);
+  }
 
   /* Free all descriptors */
   CurrentEntry = IPDR->HoleListHead.Flink;
@@ -91,15 +102,10 @@ VOID FreeIPDR(
     /* Unlink it from the list */
     RemoveEntryList(CurrentEntry);
 
-    TI_DbgPrint(DEBUG_IP, ("Freeing fragment packet at (0x%X).\n", CurrentF->Packet));
-
-    /* Free the fragment data buffer */
-    FreeNdisPacket(CurrentF->Packet);
-
     TI_DbgPrint(DEBUG_IP, ("Freeing fragment at (0x%X).\n", CurrentF));
 
     /* And free the fragment descriptor */
-    ExFreeToNPagedLookasideList(&IPFragmentList, CurrentF);
+    ExFreePoolWithTag(CurrentF, DATAGRAM_FRAGMENT_TAG);
     CurrentEntry = NextEntry;
   }
 
@@ -264,10 +270,7 @@ ReassembleDatagram(
     Fragment = CONTAINING_RECORD(CurrentEntry, IP_FRAGMENT, ListEntry);
 
     /* Copy fragment data into datagram buffer */
-    CopyPacketToBuffer(Data + Fragment->Offset,
-                       Fragment->Packet,
-                       Fragment->PacketOffset,
-                       Fragment->Size);
+    RtlCopyMemory(Data + Fragment->Offset, Fragment->Data, Fragment->Size);
 
     CurrentEntry = CurrentEntry->Flink;
   }
@@ -326,6 +329,8 @@ VOID ProcessFragment(
   PIP_FRAGMENT Fragment;
   BOOLEAN Success;
   PIPDATAGRAM_REASSEMBLY NewIPDR;
+  ULONGLONG Charge;
+  BOOLEAN PastPrefix;
 
   /* FIXME: Assume IPv4 */
 
@@ -339,6 +344,10 @@ VOID ProcessFragment(
       return;
 
   if (IPPacket->HeaderSize + FragEnd > 65535)
+      return;
+
+  Charge = FIELD_OFFSET(IP_FRAGMENT, Data) + (ULONGLONG)FragSize;
+  if ((ULONGLONG)InterlockedCompareExchange64(&ReassemblyBytes, 0, 0) >= ReassemblyLimit)
       return;
 
   /* Check if we already have an reassembly structure for this datagram */
@@ -372,6 +381,7 @@ VOID ProcessFragment(
     NewIPDR->Id = IPv4Header->Id;
     NewIPDR->Protocol = IPv4Header->Protocol;
     InitializeListHead(&NewIPDR->FragmentListHead);
+    InitializeListHead(&NewIPDR->OutOfOrderListHead);
     InitializeListHead(&NewIPDR->HoleListHead);
     InsertTailList(&NewIPDR->HoleListHead, &Hole->ListEntry);
     TcpipInitializeSpinLock(&NewIPDR->Lock);
@@ -409,6 +419,13 @@ VOID ProcessFragment(
       if (Fragment->Offset + Fragment->Size > FragEnd)
         goto Discard;
     }
+    for (CurrentEntry = IPDR->OutOfOrderListHead.Flink;
+         CurrentEntry != &IPDR->OutOfOrderListHead;
+         CurrentEntry = CurrentEntry->Flink) {
+      Fragment = CONTAINING_RECORD(CurrentEntry, IP_FRAGMENT, ListEntry);
+      if (Fragment->Offset + Fragment->Size > FragEnd)
+        goto Discard;
+    }
 
     IPDR->DataSize = FragEnd;
   }
@@ -427,6 +444,12 @@ VOID ProcessFragment(
   }
 
   if (Overlap && !Contained)
+    goto Discard;
+
+  ASSERT(!Overlap || FragFirst >= IPDR->PrefixEnd);
+  PastPrefix = FragFirst > IPDR->PrefixEnd;
+  if (Overlap && FragSize != 0 && PastPrefix &&
+      IPDR->OutOfOrderCount >= MAX_OUT_OF_ORDER_FRAGMENTS)
     goto Discard;
 
   Overlap = FALSE;
@@ -510,7 +533,7 @@ VOID ProcessFragment(
     /* Create a buffer, copy the data into it and put it
        in the fragment list */
 
-    Fragment = ExAllocateFromNPagedLookasideList(&IPFragmentList);
+    Fragment = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Charge, DATAGRAM_FRAGMENT_TAG);
     if (!Fragment) {
       /* We don't have the resources to process this packet, discard it */
       Cleanup(&IPDR->Lock, OldIrql, IPDR);
@@ -520,15 +543,44 @@ VOID ProcessFragment(
     TI_DbgPrint(DEBUG_IP, ("Fragment descriptor allocated at (0x%X).\n", Fragment));
 
     Fragment->Size = FragSize;
-    Fragment->Packet = IPPacket->NdisPacket;
-    Fragment->PacketOffset = IPPacket->Position + IPPacket->HeaderSize;
     Fragment->Offset = FragFirst;
+    if (CopyPacketToBuffer((PCHAR)Fragment->Data,
+                           IPPacket->NdisPacket,
+                           IPPacket->Position + IPPacket->HeaderSize,
+                           FragSize) != FragSize) {
+      ExFreePoolWithTag(Fragment, DATAGRAM_FRAGMENT_TAG);
+      Cleanup(&IPDR->Lock, OldIrql, IPDR);
+      return;
+    }
 
-    /* Disassociate the NDIS packet so it isn't freed upon return from IPReceive() */
-    IPPacket->NdisPacket = NULL;
+    IPDR->Bytes += Charge;
+    InterlockedExchangeAdd64(&ReassemblyBytes, (LONG64)Charge);
 
     /* Put the fragment in the list */
-    InsertTailList(&IPDR->FragmentListHead, &Fragment->ListEntry);
+    if (PastPrefix) {
+      InsertTailList(&IPDR->OutOfOrderListHead, &Fragment->ListEntry);
+      IPDR->OutOfOrderCount++;
+      ASSERT(IPDR->OutOfOrderCount <= MAX_OUT_OF_ORDER_FRAGMENTS);
+    } else {
+      InsertTailList(&IPDR->FragmentListHead, &Fragment->ListEntry);
+    }
+  }
+
+  if (Overlap || !MoreFragments) {
+    IPDR->PrefixEnd = IsListEmpty(&IPDR->HoleListHead) ?
+        MAXUINT : CONTAINING_RECORD(IPDR->HoleListHead.Flink, IPDATAGRAM_HOLE, ListEntry)->First;
+    CurrentEntry = IPDR->OutOfOrderListHead.Flink;
+    while (CurrentEntry != &IPDR->OutOfOrderListHead) {
+      NextEntry = CurrentEntry->Flink;
+      Fragment = CONTAINING_RECORD(CurrentEntry, IP_FRAGMENT, ListEntry);
+      if (Fragment->Offset < IPDR->PrefixEnd) {
+        RemoveEntryList(CurrentEntry);
+        InsertTailList(&IPDR->FragmentListHead, CurrentEntry);
+        ASSERT(IPDR->OutOfOrderCount > 0);
+        IPDR->OutOfOrderCount--;
+      }
+      CurrentEntry = NextEntry;
+    }
   }
 
   TI_DbgPrint(DEBUG_IP, ("Done searching for hole descriptor.\n"));
@@ -536,6 +588,7 @@ VOID ProcessFragment(
   if (IsListEmpty(&IPDR->HoleListHead)) {
     /* Hole list is empty which means a complete datagram can be assembled.
        Assemble the datagram and pass it to an upper layer protocol */
+    ASSERT(IsListEmpty(&IPDR->OutOfOrderListHead) && IPDR->OutOfOrderCount == 0);
 
     TcpipReleaseSpinLock(&IPDR->Lock, OldIrql);
 
