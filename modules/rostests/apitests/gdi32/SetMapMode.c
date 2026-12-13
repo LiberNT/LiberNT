@@ -284,14 +284,20 @@ void Test_SetMapMode()
 
 typedef BOOL (WINAPI *PFN_SET_VIRTUAL_RESOLUTION)(HDC, DWORD, DWORD, DWORD, DWORD);
 
+#define GUARD_TIME 60000
+
 typedef struct _EXTENT_READER
 {
     HANDLE Started;
     volatile LONG Stop;
     SIZE Modes[2];
     SIZE Wrong;
+    ULONG ReadCount;
+    ULONG FailedCount;
     ULONG WrongCount;
 } EXTENT_READER;
+
+static EXTENT_READER Reader;
 
 static void Check_Extents(HDC hDC, const char *When, const char *Name)
 {
@@ -353,51 +359,83 @@ static void Test_VirtualResolution(void)
     ReleaseDC(NULL, hDC);
 }
 
+static BOOL ReadScreenExtent(SIZE *Extent)
+{
+    HDC hDC = GetDC(NULL);
+    BOOL Read;
+
+    if (!hDC)
+        return FALSE;
+    Read = SetMapMode(hDC, MM_LOMETRIC) != 0 && GetViewportExtEx(hDC, Extent);
+    return ReleaseDC(NULL, hDC) && Read;
+}
+
 static DWORD WINAPI ExtentReader(LPVOID Parameter)
 {
-    EXTENT_READER *Reader = Parameter;
     SIZE Extent;
-    HDC hDC;
 
     do
     {
-        hDC = GetDC(NULL);
-        SetMapMode(hDC, MM_LOMETRIC);
-        GetViewportExtEx(hDC, &Extent);
-        ReleaseDC(NULL, hDC);
-        if ((Extent.cx != Reader->Modes[0].cx || Extent.cy != -Reader->Modes[0].cy) &&
-            (Extent.cx != Reader->Modes[1].cx || Extent.cy != -Reader->Modes[1].cy))
+        if (!ReadScreenExtent(&Extent))
         {
-            Reader->Wrong = Extent;
-            Reader->WrongCount++;
+            Reader.FailedCount++;
         }
-        SetEvent(Reader->Started);
-    } while (!InterlockedCompareExchange(&Reader->Stop, 0, 0));
+        else
+        {
+            Reader.ReadCount++;
+            if ((Extent.cx != Reader.Modes[0].cx || Extent.cy != -Reader.Modes[0].cy) &&
+                (Extent.cx != Reader.Modes[1].cx || Extent.cy != -Reader.Modes[1].cy))
+            {
+                Reader.Wrong = Extent;
+                Reader.WrongCount++;
+            }
+        }
+        SetEvent(Reader.Started);
+    } while (!InterlockedCompareExchange(&Reader.Stop, 0, 0));
     return 0;
 }
 
-static LONG Change_Mode(DEVMODEW *From, DEVMODEW *To, const char *When)
+/* Returns whether the mode was changed */
+static BOOL Change_Mode(DEVMODEW *From, DEVMODEW *To, const char *When)
 {
-    EXTENT_READER Reader = { CreateEventW(NULL, TRUE, FALSE, NULL), FALSE,
-                             { { From->dmPelsWidth, From->dmPelsHeight }, { To->dmPelsWidth, To->dmPelsHeight } } };
-    HANDLE Thread = Reader.Started ? CreateThread(NULL, 0, ExtentReader, &Reader, 0, NULL) : NULL;
+    HANDLE Waits[2] = { NULL, NULL };
+    DWORD Wait = WAIT_FAILED;
     LONG Result;
 
-    ok(Thread != NULL, "%s: the reader could not be started, error %lu\n", When, GetLastError());
-    if (Thread)
-        WaitForSingleObject(Reader.Started, INFINITE);
+    ZeroMemory(&Reader, sizeof(Reader));
+    Reader.Modes[0].cx = From->dmPelsWidth;
+    Reader.Modes[0].cy = From->dmPelsHeight;
+    Reader.Modes[1].cx = To->dmPelsWidth;
+    Reader.Modes[1].cy = To->dmPelsHeight;
+    Reader.Started = Waits[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Waits[0])
+        Waits[1] = CreateThread(NULL, 0, ExtentReader, NULL, 0, NULL);
+    ok(Waits[1] != NULL, "%s: the reader could not be started, error %lu\n", When, GetLastError());
+    if (Waits[1])
+    {
+        Wait = WaitForMultipleObjects(2, Waits, FALSE, GUARD_TIME);
+        ok(Wait == WAIT_OBJECT_0, "%s: the reader read nothing, wait %lu\n", When, Wait);
+    }
     Result = ChangeDisplaySettingsW(To, CDS_FULLSCREEN);
-    if (Thread)
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%s: the mode change gave %ld\n", When, Result);
+    if (Waits[1])
     {
         InterlockedExchange(&Reader.Stop, TRUE);
-        WaitForSingleObject(Thread, INFINITE);
-        CloseHandle(Thread);
-        ok(Reader.WrongCount == 0, "%s: %lu reads during the change gave the size of neither mode, the last one %ldx%ld\n",
-           When, Reader.WrongCount, Reader.Wrong.cx, -Reader.Wrong.cy);
+        Wait = WaitForSingleObject(Waits[1], GUARD_TIME);
+        ok(Wait == WAIT_OBJECT_0, "%s: the reader did not end, wait %lu\n", When, Wait);
+        if (Wait == WAIT_OBJECT_0)
+        {
+            ok(Reader.FailedCount == 0 && Reader.ReadCount != 0, "%s: %lu of %lu reads failed\n", When,
+               Reader.FailedCount, Reader.FailedCount + Reader.ReadCount);
+            ok(Reader.WrongCount == 0, "%s: %lu reads during the change gave the size of neither mode, the last one %ldx%ld\n",
+               When, Reader.WrongCount, Reader.Wrong.cx, -Reader.Wrong.cy);
+        }
+        CloseHandle(Waits[1]);
     }
-    if (Reader.Started)
-        CloseHandle(Reader.Started);
-    return Result;
+    /* A reader that did not end still uses the event */
+    if (Waits[0] && (!Waits[1] || Wait == WAIT_OBJECT_0))
+        CloseHandle(Waits[0]);
+    return Result == DISP_CHANGE_SUCCESSFUL;
 }
 
 static void Check_ScreenSize(const DEVMODEW *Mode)
@@ -430,14 +468,15 @@ static void Test_ScreenExtentsFollowMode(void)
     }
     if (Mode.dmPelsWidth == 0)
         skip("The display has no second mode\n");
-    else
+    else if (Change_Mode(&Current, &Mode, "To the other mode"))
     {
-        ok_long(Change_Mode(&Current, &Mode, "To the other mode"), DISP_CHANGE_SUCCESSFUL);
         Check_ScreenSize(&Mode);
         Check_ScreenExtents("In the other mode", hHeldDC);
-        ok_long(Change_Mode(&Mode, &Current, "To the first mode"), DISP_CHANGE_SUCCESSFUL);
-        Check_ScreenSize(&Current);
-        Check_ScreenExtents("Back in the first mode", hHeldDC);
+        if (Change_Mode(&Mode, &Current, "To the first mode"))
+        {
+            Check_ScreenSize(&Current);
+            Check_ScreenExtents("Back in the first mode", hHeldDC);
+        }
     }
     ReleaseDC(NULL, hHeldDC);
 }
