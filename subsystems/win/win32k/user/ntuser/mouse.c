@@ -490,6 +490,8 @@ UserSendTouchMouseInput(MOUSEINPUT *pmi)
 
     gMouseInputSource.deviceType = IMDT_TOUCH;
     gMouseInputSource.originId = IMO_HARDWARE;
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
     Ret = UserSendMouseInputWorker(pmi, FALSE);
     gMouseInputSource = SavedSource;
     return Ret;
