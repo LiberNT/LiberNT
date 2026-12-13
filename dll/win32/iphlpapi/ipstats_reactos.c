@@ -559,71 +559,67 @@ VOID HexDump( PCHAR Data, DWORD Len ) {
 
 RouteTable *getRouteTable(void)
 {
-    RouteTable *out_route_table;
-    DWORD numRoutes = getNumRoutes(), routesAdded = 0;
-    TDIEntityID ent;
+    RouteTable *out_route_table, *grown;
+    TDIEntityID *entitySet;
+    IPRouteEntry *route_set;
+    DWORD numEntities, numRoutes, routesAdded = 0, i, j;
     HANDLE tcpFile;
     NTSTATUS status = openTcpFile(&tcpFile, 0);
-    int i;
 
     if (!NT_SUCCESS(status))
         return 0;
 
     TRACE("GETTING ROUTE TABLE\n");
 
-    out_route_table = HeapAlloc(GetProcessHeap(), 0, FIELD_OFFSET(RouteTable, routes) + sizeof(RouteEntry) * numRoutes);
-    if (!out_route_table) {
+    status = tdiGetEntityIDSet(tcpFile, &entitySet, &numEntities);
+    if (!NT_SUCCESS(status)) {
         closeTcpFile(tcpFile);
         return NULL;
     }
 
-    out_route_table->numRoutes = numRoutes;
+    out_route_table = HeapAlloc(GetProcessHeap(), 0, FIELD_OFFSET(RouteTable, routes));
+    for (i = 0; out_route_table && i < numEntities; i++) {
+        if (!isIpEntity(tcpFile, &entitySet[i]))
+            continue;
 
-    for (i = 0; routesAdded < out_route_table->numRoutes; i++) {
-        int j;
-        IPRouteEntry *route_set = NULL;
-
-        if (!NT_SUCCESS(getNthIpEntity(tcpFile, i, &ent)))
-            break;
-
-        status = tdiGetRoutesForIpEntity(tcpFile, &ent, &route_set, &numRoutes);
+        status = tdiGetRoutesForIpEntity(tcpFile, &entitySet[i], &route_set, &numRoutes);
         if (!NT_SUCCESS(status) || !route_set) {
-            closeTcpFile(tcpFile);
             HeapFree(GetProcessHeap(), 0, out_route_table);
-            return 0;
+            out_route_table = NULL;
+            break;
         }
 
-        if (numRoutes > out_route_table->numRoutes - routesAdded)
-            numRoutes = out_route_table->numRoutes - routesAdded;
+        TRACE("%lu routes in instance %lu\n", numRoutes, entitySet[i].tei_instance);
 
-        TRACE("%lu routes in instance %d\n", numRoutes, i);
-#if 0
-        HexDump(route_set,
-                sizeof(IPRouteEntry) *
-                snmpInfo.ipsi_numroutes);
-#endif
+        grown = numRoutes ? HeapReAlloc(GetProcessHeap(), 0, out_route_table,
+                                        FIELD_OFFSET(RouteTable, routes) +
+                                        sizeof(RouteEntry) * (routesAdded + numRoutes)) : out_route_table;
+        if (!grown) {
+            tdiFreeThingSet(route_set);
+            HeapFree(GetProcessHeap(), 0, out_route_table);
+            out_route_table = NULL;
+            break;
+        }
+        out_route_table = grown;
 
         for (j = 0; j < numRoutes; j++) {
-            int routeNum = j + routesAdded;
-            out_route_table->routes[routeNum].dest =
-                route_set[j].ire_dest;
-            out_route_table->routes[routeNum].mask =
-                route_set[j].ire_mask;
-            out_route_table->routes[routeNum].gateway =
-                route_set[j].ire_gw;
-            out_route_table->routes[routeNum].ifIndex =
-                route_set[j].ire_index;
-            out_route_table->routes[routeNum].metric =
-                route_set[j].ire_metric1;
+            RouteEntry *route = &out_route_table->routes[routesAdded + j];
+
+            route->dest = route_set[j].ire_dest;
+            route->mask = route_set[j].ire_mask;
+            route->gateway = route_set[j].ire_gw;
+            route->ifIndex = route_set[j].ire_index;
+            route->metric = route_set[j].ire_metric1;
         }
 
-        if (route_set) tdiFreeThingSet(route_set);
-
+        tdiFreeThingSet(route_set);
         routesAdded += numRoutes;
     }
 
-    out_route_table->numRoutes = routesAdded;
+    if (out_route_table)
+        out_route_table->numRoutes = routesAdded;
 
+    tdiFreeThingSet(entitySet);
     closeTcpFile(tcpFile);
     TRACE("status = 0x%08lx, out_route_table = 0x%p\n", status, out_route_table);
     return out_route_table;

@@ -31,6 +31,8 @@
 #define DD_TCPV6_DEVICE_NAME    L"\\Device\\Tcp6"
 #define DD_UDPV6_DEVICE_NAME    L"\\Device\\Udp6"
 
+#define TL_INSTANCE 0
+
 typedef enum _SOCKET_STATE {
     SocketStateCreated,
     SocketStateBound,

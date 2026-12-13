@@ -1,0 +1,328 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test the local host address list of the name service provider
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef int BOOL, INT;
+typedef unsigned int ULONG, DWORD;
+typedef unsigned long long ULONG64;
+typedef unsigned char UCHAR;
+typedef unsigned short USHORT, ADDRESS_FAMILY;
+typedef wchar_t WCHAR;
+typedef const WCHAR *PCWSTR;
+typedef void VOID;
+enum { FALSE, TRUE };
+#define _In_
+#define _In_opt_
+#define _Inout_
+#define _Out_
+#define __cdecl
+#define NO_ERROR 0
+#define ERROR_SUCCESS 0
+#define ERROR_NOT_SUPPORTED 50
+#define ERROR_BUFFER_OVERFLOW 111
+#define WSA_NOT_ENOUGH_MEMORY 8
+#define AF_UNSPEC 0
+#define AF_INET 2
+#define AF_INET6 23
+#define INADDR_LOOPBACK 0x7f000001
+#define IF_TYPE_SOFTWARE_LOOPBACK 24
+#define MAX_COMPUTERNAME_LENGTH 15
+#define NSP_MAX_ADDRESSES 16
+#define NSP_FAMILY_INET 0x0001
+#define NSP_FAMILY_INET6 0x0002
+#define GAA_FLAG_SKIP_ANYCAST 0x2
+#define GAA_FLAG_SKIP_MULTICAST 0x4
+#define GAA_FLAG_SKIP_DNS_SERVER 0x8
+#define GAA_FLAG_SKIP_FRIENDLY_NAME 0x20
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define RtlCopyMemory memcpy
+#define HEAP_ZERO_MEMORY 8
+#define _wcsicmp wcscmp
+#define htonl(x) __builtin_bswap32(x)
+
+typedef union { ULONG64 Value; } NET_LUID;
+typedef struct { UCHAR s6_addr[16]; } IN6_ADDR;
+typedef struct { ULONG s_addr; } IN_ADDR;
+typedef struct { ADDRESS_FAMILY sa_family; char sa_data[14]; } SOCKADDR;
+typedef struct { ADDRESS_FAMILY sin_family; USHORT sin_port; IN_ADDR sin_addr; char sin_zero[8]; } SOCKADDR_IN;
+typedef struct { ADDRESS_FAMILY sin6_family; USHORT sin6_port; ULONG sin6_flowinfo; IN6_ADDR sin6_addr;
+                 ULONG sin6_scope_id; } SOCKADDR_IN6;
+typedef struct { ADDRESS_FAMILY ss_family; char ss_pad[126]; } SOCKADDR_STORAGE;
+typedef union { SOCKADDR_IN Ipv4; SOCKADDR_IN6 Ipv6; ADDRESS_FAMILY si_family; } SOCKADDR_INET;
+typedef enum { IpDadStateInvalid, IpDadStateTentative, IpDadStateDuplicate, IpDadStateDeprecated,
+               IpDadStatePreferred } NL_DAD_STATE;
+typedef enum { IfOperStatusUp = 1, IfOperStatusDown } IF_OPER_STATUS;
+typedef enum { ComputerNameDnsHostname = 1, ComputerNameDnsFullyQualified = 3 } COMPUTER_NAME_FORMAT;
+
+typedef struct { SOCKADDR_INET Address; NET_LUID InterfaceLuid; NL_DAD_STATE DadState; } MIB_UNICASTIPADDRESS_ROW;
+typedef struct { ULONG NumEntries; MIB_UNICASTIPADDRESS_ROW Table[16]; } MIB_UNICASTIPADDRESS_TABLE,
+    *PMIB_UNICASTIPADDRESS_TABLE;
+typedef struct { NET_LUID InterfaceLuid; ULONG Type; IF_OPER_STATUS OperStatus; } MIB_IF_ROW2;
+typedef struct { ULONG NumEntries; MIB_IF_ROW2 Table[8]; } MIB_IF_TABLE2, *PMIB_IF_TABLE2;
+typedef struct { ADDRESS_FAMILY Family; NET_LUID InterfaceLuid; ULONG Metric; } MIB_IPINTERFACE_ROW;
+typedef struct { ULONG NumEntries; MIB_IPINTERFACE_ROW Table[8]; } MIB_IPINTERFACE_TABLE, *PMIB_IPINTERFACE_TABLE;
+
+typedef struct _IP_ADAPTER_UNICAST_ADDRESS
+{
+    struct _IP_ADAPTER_UNICAST_ADDRESS *Next;
+    struct { SOCKADDR *lpSockaddr; INT iSockaddrLength; } Address;
+    NL_DAD_STATE DadState;
+} IP_ADAPTER_UNICAST_ADDRESS, *PIP_ADAPTER_UNICAST_ADDRESS;
+typedef struct _IP_ADAPTER_ADDRESSES
+{
+    struct _IP_ADAPTER_ADDRESSES *Next;
+    ULONG IfType;
+    IF_OPER_STATUS OperStatus;
+    PIP_ADAPTER_UNICAST_ADDRESS FirstUnicastAddress;
+} IP_ADAPTER_ADDRESSES, *PIP_ADAPTER_ADDRESSES;
+
+typedef struct { DWORD families; WCHAR *hostnameW; } WSHANDLEINTERN, *PWSHANDLEINTERN;
+typedef struct
+{
+    SOCKADDR_STORAGE *addresses;
+    DWORD addressCount;
+    ULONG addr4;
+    WCHAR *hostnameW;
+} WSHOSTINFOINTERN, *PWSHOSTINFOINTERN;
+
+static MIB_IF_TABLE2 Interfaces;
+static MIB_UNICASTIPADDRESS_TABLE Addresses;
+static MIB_IPINTERFACE_TABLE Metrics4, Metrics6;
+static ADDRESS_FAMILY QueriedFamily;
+static int Outstanding;
+static unsigned AdapterEnumerations, MetricQueries;
+
+#define GetProcessHeap() NULL
+static void *HeapAlloc(void *heap, DWORD flags, size_t size)
+{
+    (void)heap;
+    Outstanding++;
+    return (flags & HEAP_ZERO_MEMORY) ? calloc(1, size) : malloc(size);
+}
+BOOL HeapFree(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    if (p)
+        Outstanding--;
+    free(p);
+    return TRUE;
+}
+static WCHAR *StrCpyHeapAllocW(void *heap, const WCHAR *text)
+{
+    WCHAR *copy = HeapAlloc(heap, 0, (wcslen(text) + 1) * sizeof(WCHAR));
+
+    wcscpy(copy, text);
+    return copy;
+}
+static BOOL GetComputerNameExW(COMPUTER_NAME_FORMAT format, WCHAR *name, DWORD *length)
+{
+    (void)format;
+    wcsncpy(name, L"pi", *length);
+    return TRUE;
+}
+
+DWORD GetAdaptersAddresses(ULONG family, ULONG flags, void *reserved, void *list, ULONG *size)
+{
+    (void)family; (void)flags; (void)reserved; (void)list; (void)size;
+    AdapterEnumerations++;
+    return ERROR_NOT_SUPPORTED;
+}
+static void *Copy(const void *table, size_t size)
+{
+    void *copy = malloc(size);
+
+    Outstanding++;
+    memcpy(copy, table, size);
+    return copy;
+}
+DWORD GetIfTable2(PMIB_IF_TABLE2 *table)
+{
+    *table = Copy(&Interfaces, sizeof(Interfaces));
+    return NO_ERROR;
+}
+DWORD GetUnicastIpAddressTable(ADDRESS_FAMILY family, PMIB_UNICASTIPADDRESS_TABLE *table)
+{
+    MIB_UNICASTIPADDRESS_TABLE filtered = {0};
+    ULONG i;
+
+    QueriedFamily = family;
+    for (i = 0; i < Addresses.NumEntries; i++)
+    {
+        if (family == AF_UNSPEC || Addresses.Table[i].Address.si_family == family)
+            filtered.Table[filtered.NumEntries++] = Addresses.Table[i];
+    }
+    *table = Copy(&filtered, sizeof(filtered));
+    return NO_ERROR;
+}
+DWORD GetIpInterfaceTable(ADDRESS_FAMILY family, PMIB_IPINTERFACE_TABLE *table)
+{
+    MetricQueries++;
+    *table = Copy(family == AF_INET ? &Metrics4 : &Metrics6, sizeof(Metrics4));
+    return NO_ERROR;
+}
+void FreeMibTable(void *table)
+{
+    Outstanding--;
+    free(table);
+}
+
+@implementation@
+
+static void AddInterface(ULONG64 luid, ULONG type, IF_OPER_STATUS status, ULONG metric4, ULONG metric6)
+{
+    MIB_IF_ROW2 *row = &Interfaces.Table[Interfaces.NumEntries++];
+
+    row->InterfaceLuid.Value = luid;
+    row->Type = type;
+    row->OperStatus = status;
+    if (metric4)
+    {
+        Metrics4.Table[Metrics4.NumEntries].InterfaceLuid.Value = luid;
+        Metrics4.Table[Metrics4.NumEntries++].Metric = metric4;
+    }
+    if (metric6)
+    {
+        Metrics6.Table[Metrics6.NumEntries].InterfaceLuid.Value = luid;
+        Metrics6.Table[Metrics6.NumEntries++].Metric = metric6;
+    }
+}
+
+static void AddIpv4(ULONG64 luid, ULONG address, NL_DAD_STATE state)
+{
+    MIB_UNICASTIPADDRESS_ROW *row = &Addresses.Table[Addresses.NumEntries++];
+
+    memset(row, 0, sizeof(*row));
+    row->Address.Ipv4.sin_family = AF_INET;
+    row->Address.Ipv4.sin_addr.s_addr = address;
+    row->InterfaceLuid.Value = luid;
+    row->DadState = state;
+}
+
+static void AddIpv6(ULONG64 luid, UCHAR first, UCHAR last, NL_DAD_STATE state)
+{
+    MIB_UNICASTIPADDRESS_ROW *row = &Addresses.Table[Addresses.NumEntries++];
+
+    memset(row, 0, sizeof(*row));
+    row->Address.Ipv6.sin6_family = AF_INET6;
+    row->Address.Ipv6.sin6_addr.s6_addr[0] = first;
+    row->Address.Ipv6.sin6_addr.s6_addr[15] = last;
+    row->InterfaceLuid.Value = luid;
+    row->DadState = state;
+}
+
+static WSHOSTINFOINTERN Lookup(DWORD families)
+{
+    WCHAR name[] = L"pi";
+    WSHANDLEINTERN data = { families, name };
+    WSHOSTINFOINTERN info;
+
+    memset(&info, 0, sizeof(info));
+    assert(NSP_GetLocalHostAddresses(&data, &info) == ERROR_SUCCESS);
+    assert(!wcscmp(info.hostnameW, L"pi"));
+    return info;
+}
+
+static void Release(WSHOSTINFOINTERN *info)
+{
+    HeapFree(NULL, 0, info->addresses);
+    HeapFree(NULL, 0, info->hostnameW);
+    assert(Outstanding == 0);
+}
+
+static ULONG Ipv4At(const WSHOSTINFOINTERN *info, DWORD index)
+{
+    const SOCKADDR_IN *address = (const SOCKADDR_IN *)&info->addresses[index];
+
+    assert(address->sin_family == AF_INET);
+    return address->sin_addr.s_addr;
+}
+
+static UCHAR Ipv6At(const WSHOSTINFOINTERN *info, DWORD index)
+{
+    const SOCKADDR_IN6 *address = (const SOCKADDR_IN6 *)&info->addresses[index];
+
+    assert(address->sin6_family == AF_INET6);
+    return address->sin6_addr.s6_addr[15];
+}
+
+int main(void)
+{
+    WSHOSTINFOINTERN info;
+
+    AddInterface(1, IF_TYPE_SOFTWARE_LOOPBACK, IfOperStatusUp, 75, 75);
+    AddInterface(2, 6, IfOperStatusUp, 25, 25);
+    AddInterface(3, 71, IfOperStatusUp, 20, 35);
+    AddInterface(4, 6, IfOperStatusDown, 5, 5);
+    AddIpv4(1, 0x0100007f, IpDadStatePreferred);
+    AddIpv4(2, 0x0200000a, IpDadStatePreferred);
+    AddIpv6(2, 0xfe, 2, IpDadStatePreferred);
+    AddIpv4(3, 0x0300000a, IpDadStatePreferred);
+    AddIpv6(3, 0x20, 3, IpDadStateTentative);
+    AddIpv6(3, 0x20, 4, IpDadStateDeprecated);
+    AddIpv4(4, 0x0900000a, IpDadStatePreferred);
+
+    info = Lookup(NSP_FAMILY_INET | NSP_FAMILY_INET6);
+    assert(QueriedFamily == AF_UNSPEC);
+    assert(MetricQueries == 2);
+    assert(info.addressCount == 4);
+    assert(Ipv6At(&info, 0) == 4 && Ipv4At(&info, 1) == 0x0300000a);
+    assert(Ipv6At(&info, 2) == 2 && Ipv4At(&info, 3) == 0x0200000a);
+    assert(info.addr4 == 0x0300000a);
+    Release(&info);
+
+    info = Lookup(NSP_FAMILY_INET);
+    assert(QueriedFamily == AF_INET);
+    assert(info.addressCount == 2);
+    assert(Ipv4At(&info, 0) == 0x0300000a && Ipv4At(&info, 1) == 0x0200000a);
+    Release(&info);
+
+    Metrics6.Table[1].Metric = 25;
+    Metrics4.Table[2].Metric = 25;
+    info = Lookup(NSP_FAMILY_INET);
+    assert(info.addressCount == 2);
+    assert(Ipv4At(&info, 0) == 0x0200000a && Ipv4At(&info, 1) == 0x0300000a);
+    Release(&info);
+
+    Metrics6.NumEntries = 0;
+    Metrics4.Table[1].Metric = 30;
+    info = Lookup(NSP_FAMILY_INET);
+    assert(Ipv4At(&info, 0) == 0x0200000a && Ipv4At(&info, 1) == 0x0300000a);
+    Release(&info);
+
+    Addresses.NumEntries = 1;
+    info = Lookup(NSP_FAMILY_INET | NSP_FAMILY_INET6);
+    assert(info.addressCount == 2);
+    assert(Ipv6At(&info, 0) == 1 && Ipv4At(&info, 1) == 0x0100007f);
+    Release(&info);
+
+    AddIpv4(2, 0x0200000a, IpDadStatePreferred);
+    AddIpv6(3, 0x20, 4, IpDadStatePreferred);
+    MetricQueries = 0;
+    info = Lookup(NSP_FAMILY_INET);
+    assert(info.addressCount == 1 && Ipv4At(&info, 0) == 0x0200000a);
+    assert(MetricQueries == 0);
+    Release(&info);
+
+    info = Lookup(NSP_FAMILY_INET | NSP_FAMILY_INET6);
+    assert(info.addressCount == 2 && MetricQueries == 2);
+    Release(&info);
+
+    Addresses.NumEntries = 1;
+    MetricQueries = 0;
+    info = Lookup(NSP_FAMILY_INET | NSP_FAMILY_INET6);
+    assert(MetricQueries == 0);
+    Release(&info);
+
+    assert(AdapterEnumerations == 0);
+    return 0;
+}

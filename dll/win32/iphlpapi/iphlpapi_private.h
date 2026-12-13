@@ -151,6 +151,7 @@ NTSTATUS getIpEntityForIfIndex( HANDLE tcpFile, DWORD ifIndex, TDIEntityID *ent 
 NTSTATUS tdiGetIpAddrsForIpEntity( HANDLE tcpFile, TDIEntityID *ent,
 				   IPAddrEntry **addrs, PDWORD numAddrs );
 BOOL isInterface( TDIEntityID *if_maybe );
+BOOL isIpEntity( HANDLE tcpFile, TDIEntityID *ent );
 BOOL hasArp( HANDLE tcpFile, TDIEntityID *arp_maybe );
 
 typedef VOID (*EnumNameServersFunc)( PWCHAR Interface,

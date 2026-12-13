@@ -1623,7 +1623,10 @@ DWORD nsi_reactos_enumerate_all(struct nsi_enumerate_all_ex *params)
     if ((error = validate_sizes(table, sizes))) return error;
     if ((params->key_size && !params->key_data) || (params->rw_size && !params->rw_data) ||
         (params->dynamic_size && !params->dynamic_data) || (params->static_size && !params->static_data)) return ERROR_INVALID_PARAMETER;
-    return table->enumerate(params);
+    enterInterfaceSnapshot();
+    error = table->enumerate(params);
+    leaveInterfaceSnapshot();
+    return error;
 }
 
 static DWORD get_from_enumeration(const struct nsi_table *table, struct nsi_get_all_parameters_ex *params)
@@ -1692,9 +1695,11 @@ DWORD nsi_reactos_get_all(struct nsi_get_all_parameters_ex *params)
     if (params->key_size != table->sizes[0] || (params->key_size && !params->key)) return ERROR_INVALID_PARAMETER;
     if ((params->rw_size && !params->rw_data) || (params->dynamic_size && !params->dynamic_data) ||
         (params->static_size && !params->static_data)) return ERROR_INVALID_PARAMETER;
-    if (table->get) return table->get(params);
-    if (!table->enumerate) return ERROR_INVALID_PARAMETER;
-    return get_from_enumeration(table, params);
+    if (!table->get && !table->enumerate) return ERROR_INVALID_PARAMETER;
+    enterInterfaceSnapshot();
+    error = table->get ? table->get(params) : get_from_enumeration(table, params);
+    leaveInterfaceSnapshot();
+    return error;
 }
 
 DWORD nsi_reactos_get_parameter(struct nsi_get_parameter_ex *params)
@@ -1720,6 +1725,22 @@ DWORD nsi_reactos_get_parameter(struct nsi_get_parameter_ex *params)
         if (getInterfaceEntryByIndex(index, &row)) return ERROR_FILE_NOT_FOUND;
         luid = make_luid(index, row.dwType);
         memcpy(params->data, (BYTE *)&luid + params->data_offset, params->data_size);
+        return ERROR_SUCCESS;
+    }
+    if (module_equal(params->module, &NPI_MS_NDIS_MODULEID) && params->table == NSI_NDIS_IFINFO_TABLE &&
+        params->param_type == NSI_PARAM_TYPE_STATIC &&
+        (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)) < sizeof(UINT) &&
+        params->data_size <= sizeof(UINT) - (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index)))
+    {
+        UINT start = (UINT)(params->data_offset - FIELD_OFFSET(struct nsi_ndis_ifinfo_static, if_index));
+        const NET_LUID *key = params->key;
+        UINT index = key->Info.NetLuidIndex;
+        MIB_IFROW row;
+
+        memset(&row, 0, sizeof(row));
+        if (getInterfaceEntryByIndex(index, &row) || make_luid(index, row.dwType).Value != key->Value)
+            return ERROR_FILE_NOT_FOUND;
+        memcpy(params->data, (BYTE *)&index + start, params->data_size);
         return ERROR_SUCCESS;
     }
     if (!(block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size))) return ERROR_OUTOFMEMORY;
@@ -1784,7 +1805,7 @@ static ULONG hash_data(ULONG hash, const void *data, SIZE_T size)
     return hash;
 }
 
-static DWORD table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
+static DWORD compute_table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
 {
     const struct nsi_table *table = find_table(module, table_id);
     struct nsi_enumerate_all_ex params;
@@ -1859,6 +1880,16 @@ done:
     HeapFree(GetProcessHeap(), 0, rw);
     HeapFree(GetProcessHeap(), 0, dynamic);
     HeapFree(GetProcessHeap(), 0, stat);
+    return error;
+}
+
+static DWORD table_hash(const NPI_MODULEID *module, UINT table_id, ULONG *result)
+{
+    DWORD error;
+
+    enterInterfaceSnapshot();
+    error = compute_table_hash(module, table_id, result);
+    leaveInterfaceSnapshot();
     return error;
 }
 
@@ -1942,6 +1973,7 @@ static DWORD WINAPI notification_worker(void *arg)
         if (wait == WAIT_OBJECT_0) break;
         if (wait == WAIT_OBJECT_0 + 2) change_pending = FALSE;
         EnterCriticalSection(&notification_cs);
+        enterInterfaceSnapshot();
         cursor = &notifications;
         while (*cursor)
         {
@@ -1958,6 +1990,7 @@ static DWORD WINAPI notification_worker(void *arg)
             }
             cursor = &notification->next;
         }
+        leaveInterfaceSnapshot();
         LeaveCriticalSection(&notification_cs);
     }
     if (change_file)
@@ -1999,6 +2032,7 @@ void nsi_reactos_cleanup(void)
     CloseHandle(notification_stop);
     CloseHandle(notification_wake);
     DeleteCriticalSection(&notification_cs);
+    freeInterfaceSnapshotTls();
 }
 
 DWORD nsi_reactos_cancel_change_notification(OVERLAPPED *overlapped)

@@ -1,0 +1,192 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the TDI interface walk fetches the entity list and each address table once
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int BOOL, LONG, NTSTATUS;
+typedef unsigned int DWORD, *PDWORD;
+typedef void *HANDLE, *PVOID;
+typedef unsigned char BYTE;
+enum { FALSE, TRUE };
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
+#define STATUS_SUCCESS ((NTSTATUS)0)
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
+#define HEAP_ZERO_MEMORY 8
+#define IF_ENTITY 0x200
+#define CL_NL_ENTITY 0x301
+#define CO_TL_ENTITY 0x400
+#define CL_TL_ENTITY 0x401
+
+typedef struct { DWORD tei_entity, tei_instance; } TDIEntityID;
+typedef struct
+{
+    struct
+    {
+        DWORD if_index, if_type, if_mtu, if_operstatus, if_descrlen;
+        BYTE if_descr[32];
+    } ent;
+} IFEntrySafelySized;
+typedef struct { DWORD iae_addr, iae_index, iae_mask, iae_bcastaddr; } IPAddrEntry;
+typedef struct
+{
+    TDIEntityID entity_id;
+    IFEntrySafelySized if_info;
+    IPAddrEntry ip_addr;
+} IFInfo;
+
+static const TDIEntityID Entities[] =
+{
+    { IF_ENTITY, 0 }, { IF_ENTITY, 1 }, { CL_TL_ENTITY, 0 }, { IF_ENTITY, 2 }, { CL_NL_ENTITY, 2 },
+    { CO_TL_ENTITY, 0 }, { CL_NL_ENTITY, 1 }, { CL_NL_ENTITY, 0 }, { CL_TL_ENTITY, 1 },
+};
+static const DWORD InstanceIndex[] = { 1, 7, 9 };
+static int Outstanding;
+static unsigned EntityListCalls, MibCalls, AddrCalls;
+static DWORD FailingMib = ~0u;
+static NTSTATUS EntityListStatus = STATUS_SUCCESS;
+
+#define GetProcessHeap() NULL
+static void *HeapAlloc(void *heap, DWORD flags, size_t size)
+{
+    (void)heap;
+    Outstanding++;
+    return (flags & HEAP_ZERO_MEMORY) ? calloc(1, size) : malloc(size);
+}
+static BOOL HeapFree(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    if (p)
+        Outstanding--;
+    free(p);
+    return TRUE;
+}
+static void Trace(const char *format, ...)
+{
+    (void)format;
+}
+#define TRACE Trace
+#define WARN Trace
+#define ERR Trace
+
+static NTSTATUS tdiGetEntityIDSet(HANDLE file, TDIEntityID **set, PDWORD count)
+{
+    assert(file == (HANDLE)0x10);
+    EntityListCalls++;
+    if (!NT_SUCCESS(EntityListStatus))
+        return EntityListStatus;
+    *set = HeapAlloc(NULL, 0, sizeof(Entities));
+    memcpy(*set, Entities, sizeof(Entities));
+    *count = sizeof(Entities) / sizeof(Entities[0]);
+    return STATUS_SUCCESS;
+}
+static void tdiFreeThingSet(PVOID things)
+{
+    HeapFree(NULL, 0, things);
+}
+static BOOL isInterface(TDIEntityID *entity)
+{
+    return entity->tei_entity == IF_ENTITY;
+}
+static BOOL isIpEntity(HANDLE file, TDIEntityID *entity)
+{
+    (void)file;
+    return entity->tei_entity == CL_NL_ENTITY;
+}
+static NTSTATUS getNthIpEntity(HANDLE file, DWORD index, TDIEntityID *entity)
+{
+    TDIEntityID *set;
+    DWORD count, i, seen = 0;
+    NTSTATUS status = tdiGetEntityIDSet(file, &set, &count);
+
+    if (!NT_SUCCESS(status))
+        return status;
+    for (i = 0; i < count; i++)
+    {
+        if (!isIpEntity(file, &set[i]))
+            continue;
+        if (seen++ == index)
+        {
+            *entity = set[i];
+            tdiFreeThingSet(set);
+            return STATUS_SUCCESS;
+        }
+    }
+    tdiFreeThingSet(set);
+    return STATUS_UNSUCCESSFUL;
+}
+static NTSTATUS tdiGetMibForIfEntity(HANDLE file, TDIEntityID *entity, IFEntrySafelySized *entry)
+{
+    assert(file == (HANDLE)0x10 && entity->tei_entity == IF_ENTITY && entity->tei_instance < 3);
+    MibCalls++;
+    if (entity->tei_instance == FailingMib)
+        return STATUS_UNSUCCESSFUL;
+    memset(entry, 0, sizeof(*entry));
+    entry->ent.if_index = InstanceIndex[entity->tei_instance];
+    entry->ent.if_mtu = 1400 + entity->tei_instance;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS tdiGetIpAddrsForIpEntity(HANDLE file, TDIEntityID *entity, IPAddrEntry **addrs, PDWORD count)
+{
+    assert(file == (HANDLE)0x10 && entity->tei_entity == CL_NL_ENTITY && entity->tei_instance < 3);
+    AddrCalls++;
+    *addrs = HeapAlloc(NULL, HEAP_ZERO_MEMORY, sizeof(**addrs));
+    (*addrs)->iae_index = InstanceIndex[entity->tei_instance];
+    (*addrs)->iae_addr = 0x0a000000u + InstanceIndex[entity->tei_instance];
+    *count = 1;
+    return STATUS_SUCCESS;
+}
+
+@implementation@
+
+static const IFInfo *Find(const IFInfo *set, DWORD count, DWORD index)
+{
+    DWORD i;
+
+    for (i = 0; i < count; i++)
+        if (set[i].if_info.ent.if_index == index)
+            return &set[i];
+    return NULL;
+}
+
+int main(void)
+{
+    IFInfo *set;
+    DWORD count, i;
+
+    assert(getInterfaceInfoSet((HANDLE)0x10, &set, &count) == STATUS_SUCCESS);
+    assert(count == 3);
+    for (i = 0; i < 3; i++)
+    {
+        const IFInfo *info = Find(set, count, InstanceIndex[i]);
+
+        assert(info != NULL);
+        assert(info->entity_id.tei_entity == IF_ENTITY && info->entity_id.tei_instance == i);
+        assert(info->ip_addr.iae_index == InstanceIndex[i] && info->ip_addr.iae_addr == 0x0a000000u + InstanceIndex[i]);
+        assert(info->if_info.ent.if_mtu == 1400 + i);
+    }
+    HeapFree(NULL, 0, set);
+    assert(Outstanding == 0);
+    assert(EntityListCalls == 1);
+    assert(MibCalls == 3);
+    assert(AddrCalls == 3);
+
+    FailingMib = 1;
+    assert(getInterfaceInfoSet((HANDLE)0x10, &set, &count) == STATUS_SUCCESS);
+    assert(count == 2 && Find(set, count, 1) && Find(set, count, 9) && !Find(set, count, 7));
+    HeapFree(NULL, 0, set);
+    assert(Outstanding == 0);
+    FailingMib = ~0u;
+
+    EntityListStatus = STATUS_UNSUCCESSFUL;
+    assert(getInterfaceInfoSet((HANDLE)0x10, &set, &count) == STATUS_UNSUCCESSFUL);
+    assert(Outstanding == 0);
+    return 0;
+}

@@ -1,0 +1,136 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test the local host name match of the DNS API
+ * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef int BOOL, HRESULT;
+typedef unsigned int ULONG, DWORD;
+typedef size_t SIZE_T;
+typedef wchar_t WCHAR;
+typedef WCHAR *PWSTR;
+typedef const WCHAR *LPCWSTR;
+enum { FALSE, TRUE };
+#define ERROR_SUCCESS 0
+#define ERROR_BUFFER_OVERFLOW 111
+#define MAX_HOSTNAME_LEN 128
+#define MAX_DOMAIN_NAME_LEN 128
+#define MAX_SCOPE_ID_LEN 256
+#define DNS_MAX_NAME_BUFFER_LENGTH 256
+#define UNICODE_NULL L'\0'
+#define CP_ACP 0
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SUCCEEDED(hr) ((hr) >= 0)
+#define _wcsicmp wcscasecmp
+
+typedef enum { ComputerNameDnsHostname = 1, ComputerNameDnsDomain = 2 } COMPUTER_NAME_FORMAT;
+typedef struct
+{
+    char HostName[MAX_HOSTNAME_LEN + 4];
+    char DomainName[MAX_DOMAIN_NAME_LEN + 4];
+} FIXED_INFO, *PFIXED_INFO;
+
+static const WCHAR *HostName = L"pi";
+static const WCHAR *DomainName = L"lan";
+static unsigned NetworkParamsCalls, NameCalls;
+static int Outstanding;
+
+#define RtlGetProcessHeap() NULL
+static void *RtlAllocateHeap(void *heap, DWORD flags, size_t size)
+{
+    (void)heap; (void)flags;
+    Outstanding++;
+    return malloc(size);
+}
+static int RtlFreeHeap(void *heap, DWORD flags, void *p)
+{
+    (void)heap; (void)flags;
+    if (p)
+        Outstanding--;
+    free(p);
+    return TRUE;
+}
+static HRESULT StringCchCopyW(PWSTR dest, SIZE_T count, LPCWSTR source)
+{
+    if (wcslen(source) >= count)
+        return -1;
+    wcscpy(dest, source);
+    return 0;
+}
+static HRESULT StringCchPrintfW(PWSTR dest, SIZE_T count, LPCWSTR format, ...)
+{
+    va_list args;
+    const WCHAR *host, *domain;
+
+    assert(!wcscmp(format, L"%s.%s"));
+    va_start(args, format);
+    host = va_arg(args, const WCHAR *);
+    domain = va_arg(args, const WCHAR *);
+    va_end(args);
+    if (wcslen(host) + wcslen(domain) + 1 >= count)
+        return -1;
+    swprintf(dest, count, L"%ls.%ls", host, domain);
+    return 0;
+}
+static int MultiByteToWideChar(unsigned codepage, DWORD flags, const char *source, int length, WCHAR *dest,
+                               int count)
+{
+    (void)codepage; (void)flags; (void)length;
+    return (int)mbstowcs(dest, source, count) + 1;
+}
+static BOOL GetComputerNameExW(COMPUTER_NAME_FORMAT format, WCHAR *name, DWORD *length)
+{
+    const WCHAR *value = format == ComputerNameDnsHostname ? HostName : DomainName;
+
+    NameCalls++;
+    assert(format == ComputerNameDnsHostname || format == ComputerNameDnsDomain);
+    if (wcslen(value) >= *length)
+        return FALSE;
+    wcscpy(name, value);
+    *length = (DWORD)wcslen(value);
+    return TRUE;
+}
+DWORD GetNetworkParams(PFIXED_INFO info, ULONG *size)
+{
+    NetworkParamsCalls++;
+    if (!info || *size < sizeof(*info))
+    {
+        *size = sizeof(*info);
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    wcstombs(info->HostName, HostName, sizeof(info->HostName));
+    wcstombs(info->DomainName, DomainName, sizeof(info->DomainName));
+    return ERROR_SUCCESS;
+}
+
+@implementation@
+
+int main(void)
+{
+    assert(IsLocalHostName(L"pi"));
+    assert(IsLocalHostName(L"PI"));
+    assert(IsLocalHostName(L"pi."));
+    assert(IsLocalHostName(L"pi.lan"));
+    assert(IsLocalHostName(L"Pi.Lan."));
+    assert(!IsLocalHostName(L"other"));
+    assert(!IsLocalHostName(L"pi.other"));
+    assert(!IsLocalHostName(L"lan"));
+    assert(!IsLocalHostName(L""));
+    assert(!IsLocalHostName(L"."));
+
+    DomainName = L"";
+    assert(IsLocalHostName(L"pi"));
+    assert(!IsLocalHostName(L"pi.lan"));
+
+    assert(NameCalls != 0);
+    assert(NetworkParamsCalls == 0);
+    assert(Outstanding == 0);
+    return 0;
+}

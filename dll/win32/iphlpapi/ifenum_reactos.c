@@ -156,70 +156,150 @@ BOOL hasArp( HANDLE tcpFile, TDIEntityID *arp_maybe ) {
 static NTSTATUS getInterfaceInfoSet( HANDLE tcpFile,
                                      IFInfo **infoSet,
                                      PDWORD numInterfaces ) {
-    DWORD numEntities;
+    DWORD numEntities, numIpEntities = 0, curInterf = 0, i, j, k;
     TDIEntityID *entIDSet = NULL;
+    struct { IPAddrEntry *addrs; DWORD count; } *ipAddrs;
+    IFInfo *infoSetInt;
     NTSTATUS status = tdiGetEntityIDSet( tcpFile, &entIDSet, &numEntities );
-    IFInfo *infoSetInt = 0;
-    int curInterf = 0, i;
 
     if (!NT_SUCCESS(status)) {
         ERR("getInterfaceInfoSet: tdiGetEntityIDSet() failed: 0x%lx\n", status);
         return status;
     }
 
-    infoSetInt = HeapAlloc( GetProcessHeap(), 0,
-                            sizeof(IFInfo) * numEntities );
+    infoSetInt = HeapAlloc( GetProcessHeap(), 0, sizeof(IFInfo) * numEntities );
+    ipAddrs = HeapAlloc( GetProcessHeap(), 0, sizeof(*ipAddrs) * numEntities );
+    if( !infoSetInt || !ipAddrs ) {
+        HeapFree( GetProcessHeap(), 0, infoSetInt );
+        HeapFree( GetProcessHeap(), 0, ipAddrs );
+        tdiFreeThingSet( entIDSet );
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
-    if( infoSetInt ) {
-        for( i = 0; i < numEntities; i++ ) {
-            if( isInterface( &entIDSet[i] ) ) {
-                infoSetInt[curInterf].entity_id = entIDSet[i];
-                status = tdiGetMibForIfEntity
-                    ( tcpFile,
-                      &entIDSet[i],
-                      &infoSetInt[curInterf].if_info );
-                TRACE("tdiGetMibForIfEntity: %08x\n", status);
-                if( NT_SUCCESS(status) ) {
-                    DWORD numAddrs;
-                    IPAddrEntry *addrs;
-                    TDIEntityID ip_ent;
-                    int j;
+    for( i = 0; i < numEntities; i++ ) {
+        if( isIpEntity( tcpFile, &entIDSet[i] ) &&
+            NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &entIDSet[i], &ipAddrs[numIpEntities].addrs,
+                                                 &ipAddrs[numIpEntities].count )) )
+            numIpEntities++;
+    }
 
-                    status = getNthIpEntity( tcpFile, curInterf, &ip_ent );
-                    if( NT_SUCCESS(status) )
-                        status = tdiGetIpAddrsForIpEntity
-                            ( tcpFile, &ip_ent, &addrs, &numAddrs );
-                    for( j = 0; NT_SUCCESS(status) && j < numAddrs; j++ ) {
-                        TRACE("ADDR %d: index %d (target %d)\n", j, addrs[j].iae_index, infoSetInt[curInterf].if_info.ent.if_index);
-                        if( addrs[j].iae_index ==
-                            infoSetInt[curInterf].if_info.ent.if_index ) {
-                            memcpy( &infoSetInt[curInterf].ip_addr,
-                                    &addrs[j],
-                                    sizeof( addrs[j] ) );
-                            curInterf++;
-                            break;
-                        }
-                    }
-                    if ( NT_SUCCESS(status) )
-                        tdiFreeThingSet(addrs);
+    for( i = 0; i < numEntities; i++ ) {
+        BOOL found = FALSE;
+
+        if( !isInterface( &entIDSet[i] ) )
+            continue;
+        infoSetInt[curInterf].entity_id = entIDSet[i];
+        status = tdiGetMibForIfEntity( tcpFile, &entIDSet[i], &infoSetInt[curInterf].if_info );
+        TRACE("tdiGetMibForIfEntity: %08x\n", status);
+        if( !NT_SUCCESS(status) )
+            continue;
+        for( j = 0; !found && j < numIpEntities; j++ ) {
+            for( k = 0; k < ipAddrs[j].count; k++ ) {
+                if( ipAddrs[j].addrs[k].iae_index == infoSetInt[curInterf].if_info.ent.if_index ) {
+                    memcpy( &infoSetInt[curInterf].ip_addr, &ipAddrs[j].addrs[k], sizeof(ipAddrs[j].addrs[k]) );
+                    found = TRUE;
+                    break;
                 }
             }
         }
-
-        tdiFreeThingSet(entIDSet);
-
-        if (NT_SUCCESS(status)) {
-            *infoSet = infoSetInt;
-            *numInterfaces = curInterf;
-        } else {
-            HeapFree(GetProcessHeap(), 0, infoSetInt);
-        }
-
-        return status;
-    } else {
-        tdiFreeThingSet(entIDSet);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        if( found )
+            curInterf++;
     }
+
+    for( j = 0; j < numIpEntities; j++ )
+        tdiFreeThingSet( ipAddrs[j].addrs );
+    HeapFree( GetProcessHeap(), 0, ipAddrs );
+    tdiFreeThingSet( entIDSet );
+
+    *infoSet = infoSetInt;
+    *numInterfaces = curInterf;
+    return STATUS_SUCCESS;
+}
+
+typedef struct _INTERFACE_SNAPSHOT {
+    LONG depth;
+    BOOL loaded;
+    NTSTATUS status;
+    IFInfo *info;
+    DWORD count;
+} INTERFACE_SNAPSHOT;
+
+static DWORD snapshotTls = TLS_OUT_OF_INDEXES;
+
+static INTERFACE_SNAPSHOT *currentInterfaceSnapshot(void)
+{
+    return snapshotTls == TLS_OUT_OF_INDEXES ? NULL : TlsGetValue( snapshotTls );
+}
+
+void enterInterfaceSnapshot(void)
+{
+    INTERFACE_SNAPSHOT *snapshot;
+    DWORD index;
+
+    if (snapshotTls == TLS_OUT_OF_INDEXES) {
+        index = TlsAlloc();
+        if (index == TLS_OUT_OF_INDEXES)
+            return;
+        if ((DWORD)InterlockedCompareExchange( (LONG volatile *)&snapshotTls, (LONG)index,
+                                               (LONG)TLS_OUT_OF_INDEXES ) != TLS_OUT_OF_INDEXES)
+            TlsFree( index );
+    }
+
+    snapshot = TlsGetValue( snapshotTls );
+    if (!snapshot) {
+        snapshot = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*snapshot) );
+        if (!snapshot)
+            return;
+        TlsSetValue( snapshotTls, snapshot );
+    }
+    snapshot->depth++;
+}
+
+void leaveInterfaceSnapshot(void)
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot || --snapshot->depth)
+        return;
+    TlsSetValue( snapshotTls, NULL );
+    if (snapshot->info)
+        HeapFree( GetProcessHeap(), 0, snapshot->info );
+    HeapFree( GetProcessHeap(), 0, snapshot );
+}
+
+void freeInterfaceSnapshotTls(void)
+{
+    if (snapshotTls != TLS_OUT_OF_INDEXES) {
+        TlsFree( snapshotTls );
+        snapshotTls = TLS_OUT_OF_INDEXES;
+    }
+}
+
+static NTSTATUS acquireInterfaceInfoSet( HANDLE tcpFile, IFInfo **infoSet, PDWORD numInterfaces )
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot)
+        return getInterfaceInfoSet( tcpFile, infoSet, numInterfaces );
+    if (!snapshot->loaded) {
+        snapshot->status = getInterfaceInfoSet( tcpFile, &snapshot->info, &snapshot->count );
+        if (!NT_SUCCESS(snapshot->status))
+            snapshot->info = NULL;
+        snapshot->loaded = TRUE;
+    }
+    if (!NT_SUCCESS(snapshot->status))
+        return snapshot->status;
+    *infoSet = snapshot->info;
+    *numInterfaces = snapshot->count;
+    return STATUS_SUCCESS;
+}
+
+static void releaseInterfaceInfoSet( IFInfo *infoSet )
+{
+    INTERFACE_SNAPSHOT *snapshot = currentInterfaceSnapshot();
+
+    if (!snapshot || snapshot->info != infoSet)
+        HeapFree( GetProcessHeap(), 0, infoSet );
 }
 
 static DWORD getNumInterfacesInt(BOOL onlyNonLoopback)
@@ -301,11 +381,57 @@ DWORD getNthInterfaceEntity( HANDLE tcpFile, DWORD index, TDIEntityID *ent ) {
     }
 }
 
+static NTSTATUS getInterfaceInfoForIndex( HANDLE tcpFile, DWORD index, IFInfo *info )
+{
+    TDIEntityID *entities;
+    IPAddrEntry *addrs;
+    DWORD numEntities, numAddrs, i, j;
+    BOOL found = FALSE;
+    NTSTATUS status = tdiGetEntityIDSet( tcpFile, &entities, &numEntities );
+
+    if( !NT_SUCCESS(status) )
+        return status;
+
+    for( i = 0; i < numEntities && !found; i++ ) {
+        if( isInterface( &entities[i] ) &&
+            NT_SUCCESS(tdiGetMibForIfEntity( tcpFile, &entities[i], &info->if_info )) &&
+            info->if_info.ent.if_index == index ) {
+            info->entity_id = entities[i];
+            found = TRUE;
+        }
+    }
+
+    for( i = 0; found && i < numEntities; i++ ) {
+        if( !isIpEntity( tcpFile, &entities[i] ) ||
+            !NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &entities[i], &addrs, &numAddrs )) )
+            continue;
+        for( j = 0; j < numAddrs; j++ ) {
+            if( addrs[j].iae_index == index ) {
+                memcpy( &info->ip_addr, &addrs[j], sizeof(addrs[j]) );
+                break;
+            }
+        }
+        tdiFreeThingSet( addrs );
+        if( j < numAddrs ) {
+            tdiFreeThingSet( entities );
+            return STATUS_SUCCESS;
+        }
+    }
+
+    tdiFreeThingSet( entities );
+    return STATUS_UNSUCCESSFUL;
+}
+
 NTSTATUS getInterfaceInfoByIndex( HANDLE tcpFile, DWORD index, IFInfo *info ) {
     IFInfo *ifInfo;
     DWORD numInterfaces;
-    NTSTATUS status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+    NTSTATUS status;
     int i;
+
+    if( !currentInterfaceSnapshot() )
+        return getInterfaceInfoForIndex( tcpFile, index, info );
+
+    status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
 
     if( NT_SUCCESS(status) )
     {
@@ -316,7 +442,7 @@ NTSTATUS getInterfaceInfoByIndex( HANDLE tcpFile, DWORD index, IFInfo *info ) {
             }
         }
 
-        HeapFree(GetProcessHeap(), 0, ifInfo);
+        releaseInterfaceInfoSet( ifInfo );
 
         return i < numInterfaces ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     }
@@ -328,7 +454,7 @@ NTSTATUS getInterfaceInfoByName( HANDLE tcpFile, char *name, IFInfo *info ) {
     IFInfo *ifInfo;
     DWORD numInterfaces;
     int i;
-    NTSTATUS status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+    NTSTATUS status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
 
     if( NT_SUCCESS(status) )
     {
@@ -339,7 +465,7 @@ NTSTATUS getInterfaceInfoByName( HANDLE tcpFile, char *name, IFInfo *info ) {
             }
         }
 
-        HeapFree(GetProcessHeap(), 0,ifInfo);
+        releaseInterfaceInfoSet( ifInfo );
 
         return i < numInterfaces ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     }
@@ -406,12 +532,9 @@ InterfaceIndexTable *getInterfaceIndexTableInt( BOOL nonLoopbackOnly ) {
   NTSTATUS status = openTcpFile( &tcpFile, 0 );
 
   if( NT_SUCCESS(status) ) {
-      status = getInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
+      status = acquireInterfaceInfoSet( tcpFile, &ifInfo, &numInterfaces );
 
-      TRACE("InterfaceInfoSet: %08x, %04x:%08x\n",
-             status,
-             ifInfo->entity_id.tei_entity,
-             ifInfo->entity_id.tei_instance);
+      TRACE("InterfaceInfoSet: %08x\n", status);
 
       if( NT_SUCCESS(status) ) {
           ret = (InterfaceIndexTable *)
@@ -436,7 +559,7 @@ InterfaceIndexTable *getInterfaceIndexTableInt( BOOL nonLoopbackOnly ) {
               ret->numIndexes = curInterface;
           }
 
-          tdiFreeThingSet( ifInfo );
+          releaseInterfaceInfoSet( ifInfo );
       }
       closeTcpFile( tcpFile );
   }
@@ -503,30 +626,41 @@ DWORD getInterfaceIPAddrByIndex(DWORD index) {
 }
 
 DWORD getInterfaceIPAddrsByIndex(DWORD index, DWORD *addrs, DWORD *masks, DWORD count) {
-    TDIEntityID ent;
+    TDIEntityID *entities;
     IPAddrEntry *entries;
-    DWORD numEntries, total = 0, i;
+    DWORD numEntities, numEntries, total = 0, i, j;
+    BOOL found = FALSE;
     HANDLE tcpFile;
 
     if( !NT_SUCCESS(openTcpFile( &tcpFile, 0 )) )
         return 0;
 
-    if( NT_SUCCESS(getIpEntityForIfIndex( tcpFile, index, &ent )) &&
-        NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &ent, &entries, &numEntries )) ) {
-        for( i = 0; i < numEntries; i++ ) {
-            if( entries[i].iae_index != index ||
-                entries[i].iae_addr == INADDR_ANY ||
-                entries[i].iae_addr == INADDR_NONE )
+    if( !NT_SUCCESS(tdiGetEntityIDSet( tcpFile, &entities, &numEntities )) ) {
+        closeTcpFile( tcpFile );
+        return 0;
+    }
+
+    for( i = 0; i < numEntities && !found; i++ ) {
+        if( !isIpEntity( tcpFile, &entities[i] ) ||
+            !NT_SUCCESS(tdiGetIpAddrsForIpEntity( tcpFile, &entities[i], &entries, &numEntries )) )
+            continue;
+        for( j = 0; j < numEntries; j++ ) {
+            if( entries[j].iae_index != index )
+                continue;
+            found = TRUE;
+            if( entries[j].iae_addr == INADDR_ANY ||
+                entries[j].iae_addr == INADDR_NONE )
                 continue;
             if( total < count ) {
-                addrs[total] = entries[i].iae_addr;
-                masks[total] = entries[i].iae_mask;
+                addrs[total] = entries[j].iae_addr;
+                masks[total] = entries[j].iae_mask;
             }
             total++;
         }
         tdiFreeThingSet( entries );
     }
 
+    tdiFreeThingSet( entities );
     closeTcpFile( tcpFile );
 
     return total;
