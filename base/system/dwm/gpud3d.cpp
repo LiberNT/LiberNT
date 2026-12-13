@@ -1974,7 +1974,8 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
         if (First >= End)
             continue;
 
-        ULONG Halvings = DwmGaussianHalvings(Sigma, ARRAYSIZE(State.FilterLevels) - 2);
+        static_assert(ARRAYSIZE(State.FilterLevels) > DWM_PROGRESSIVE_HALVINGS, "one texture per halving and one for the result");
+        ULONG Halvings = DwmGaussianHalvings(Sigma, DWM_PROGRESSIVE_HALVINGS);
 
         for (ULONG Level = 0; Level < Halvings; ++Level)
         {

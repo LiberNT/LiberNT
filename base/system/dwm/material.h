@@ -23,6 +23,8 @@ DwmGaussianScale(ULONG Radius)
     return Radius >= 24 ? 4 : Radius >= 12 ? 2 : 1;
 }
 
+#define DWM_PROGRESSIVE_HALVINGS 3
+
 /* How many times, up to Most, the source of a Gaussian of Sigma pixels is halved before it is filtered */
 static __inline ULONG
 DwmGaussianHalvings(double Sigma, ULONG Most)
