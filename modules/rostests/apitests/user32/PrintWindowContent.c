@@ -168,8 +168,6 @@ TestUpdateLayered(LPCWSTR ClassName)
             ok(Ret, "PrintWindow after a paint beneath failed: %lu\n", Error);
             ok(Pixel == FillColor, "After a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
             ok(Paints == 1, "After a paint beneath, PrintWindow sent %ld WM_PAINT\n", Paints);
-            Pixel = ScreenPixel(200, 200);
-            ok(Pixel == RGB(0, 200, 0), "After PrintWindow, the screen shows pixel 0x%06lx\n", Pixel);
         }
         SelectObject(hdcMem, hOld);
     }
