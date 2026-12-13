@@ -6,7 +6,8 @@
  * Fence identity is how the whole stack decides what has executed.  A fence
  * comparison that gets wraparound wrong retires work the GPU never ran, so
  * every comparison here is signed-distance based and every publish is
- * monotonic.  No dxgkrnl or miniport types, so it can be exercised alone.
+ * monotonic.  No dxgkrnl types and no miniport type but DXGK_INTERRUPT_TYPE,
+ * so it can be exercised alone.
  */
 
 #ifndef _DXGK_FENCE_CORE_H_
