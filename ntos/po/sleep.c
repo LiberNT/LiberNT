@@ -347,8 +347,7 @@ PopRegisterPowerStateHandler(
             SystemState = PowerSystemSleeping3;
             break;
         case PowerStateSleeping4:
-            PopCapabilities.SystemS4 = TRUE;
-            SystemState = PowerSystemHibernate;
+            /* TODO: report S4 once hibernate and resume are ready; until then no system offers it */
             break;
         case PowerStateShutdownOff:
             PopCapabilities.SystemS5 = TRUE;
