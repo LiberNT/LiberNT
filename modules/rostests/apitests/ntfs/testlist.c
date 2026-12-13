@@ -22,6 +22,7 @@ extern void func_UnalignedWriteThrough(void);
 extern void func_CreateSecurity(void);
 extern void func_DeleteAfterChange(void);
 extern void func_AppendWrite(void);
+extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
 extern void func_OverwriteFlush(void);
 
@@ -41,6 +42,7 @@ const struct test winetest_testlist[] =
     { "CreateSecurity", func_CreateSecurity },
     { "DeleteAfterChange", func_DeleteAfterChange },
     { "AppendWrite", func_AppendWrite },
+    { "CachedParentName", func_CachedParentName },
     { "ColdDirectory", func_ColdDirectory },
     { "OverwriteFlush", func_OverwriteFlush },
     { 0, 0 }
