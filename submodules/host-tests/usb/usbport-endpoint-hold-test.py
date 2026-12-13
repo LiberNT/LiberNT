@@ -154,7 +154,7 @@ static void Give(int To)
     pthread_mutex_unlock(&Mutex);
 }
 static void RemoveTheDevice(void), CloseThePipe(void);
-static int ClosesPipe, Late, Busy, Interrupts;
+static int ClosesPipe, Late, Busy, Interrupts, Hasty;
 static void Interrupt(void);
 static int OutsideFlush(void);
 static PVOID SecondProcessor(PVOID c)
@@ -323,8 +323,10 @@ static void USBPORT_Wait(PVOID d, ULONG Milliseconds) { static int Waits; if (La
 static void CloseThePipe(void)
 {
     PUSBPORT_DEVICE_HANDLE d = (PVOID)Object[TheDevice];
+    if (Hasty) goto Close;
     if (Object[TheNext] && !Freed[TheNext]) USBPORT_AbortEndpoint(&Device, d->PipeHandle.Endpoint, NULL);
     while (!Freed[TheRequest + 2] || (Object[TheNext] && !Freed[TheNext])) USBPORT_Wait(&Device, 1);
+Close:
     USBPORT_ClosePipe(d, &Device, &d->PipeHandle);
     RunOthers();
 }
@@ -413,6 +415,8 @@ static int Done(void)
     return AllGone();
 }
 static int DoneAndNext(void) { Another = 1; return Done(); }
+/* The driver selects another interface without waiting for its request, so closing the pipe has to wait */
+static int DoneAndHasty(void) { Hasty = 1; return DoneAndNext(); }
 /* The device was pulled out and does not answer any more */
 static int DoneAndUnplugged(void) { Unplugged = 1; return DoneAndNext(); }
 /* The driver has just asked to cancel the next one, and the flush takes it first */
@@ -522,6 +526,7 @@ int main(void)
         EachController("a pipe without transfers is aborted", Abort, Closes);
         EachController("a pipe with a transfer is aborted", AbortNext, Closes);
     }
+    EachController("a transfer is done and the driver does not wait for another one", DoneAndHasty, TRUE);
     EachController("a transfer is done and another one is never answered", DoneAndUnplugged, FALSE);
     EachController("a DPC flushes the endpoint while a transfer is queued", Interrupted, FALSE);
     EachController("a late transfer is queued during a flush", FlushLate, FALSE);
