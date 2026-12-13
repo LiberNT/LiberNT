@@ -122,46 +122,65 @@ IntLayeredReleaseDC(PWND pWnd, HDC hdc)
    DceResetActiveDCEs(pWnd);
 }
 
+/* The compositor blends top-level windows. A child window is blended into the picture of its top-level window here */
+static BOOL
+IntLayeredIsComposed(PWND pWnd)
+{
+   return IntCompositionIsEnabled() && UserIsDesktopWindow(pWnd->spwndParent);
+}
+
 static PLRD_PROP
 IntLayeredGetPicture(PWND pWnd)
 {
    PLRD_PROP pLrdProp;
 
-   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntCompositionIsEnabled())
+   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntLayeredIsComposed(pWnd))
       return NULL;
    pLrdProp = IntGetLayeredProp(pWnd, FALSE);
    return pLrdProp && pLrdProp->UpdateLayered && pLrdProp->hbmPicture ? pLrdProp : NULL;
 }
 
-/* Without composition a layered window shows nothing before it gets its attributes or its picture,
+/* A layered window that the compositor does not blend shows nothing before it gets its attributes or its picture,
    and while a window beneath it paints or changes */
 BOOL FASTCALL
 IntLayeredHasNoContent(PWND pWnd)
 {
    PLRD_PROP pLrdProp;
 
-   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntCompositionIsEnabled())
+   if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntLayeredIsComposed(pWnd))
       return FALSE;
    pLrdProp = IntGetLayeredProp(pWnd, FALSE);
    return !pLrdProp || pLrdProp->Aside || (g_LayeredSkipPictures && pLrdProp->UpdateLayered) ||
           (!pLrdProp->is_Layered && !pLrdProp->UpdateLayered && !pLrdProp->KeepsContent);
 }
 
-/* Nothing reaches the screen from a window whose picture comes from UpdateLayeredWindow, nor from its children */
+static BOOL
+IntLayeredHidesOwnDrawing(PWND pWnd)
+{
+   return pWnd != g_UpdateLayeredDrawWnd && (IntIsUpdateLayeredWindow(pWnd) || IntLayeredHasNoContent(pWnd));
+}
+
+/* Nothing that is drawn in a window reaches its top-level window when the picture of the window, or of a child window
+   that contains it, comes from UpdateLayeredWindow */
+BOOL FASTCALL
+IntLayeredHidesChildDrawing(PWND pWnd)
+{
+   PWND Root = UserGetAncestor(pWnd, GA_ROOT);
+
+   for (; Root && pWnd && pWnd != Root; pWnd = pWnd->spwndParent)
+   {
+      if (IntLayeredHidesOwnDrawing(pWnd))
+         return TRUE;
+   }
+   return FALSE;
+}
+
 BOOL FASTCALL
 IntLayeredHidesDrawing(PWND pWnd)
 {
    PWND Root = UserGetAncestor(pWnd, GA_ROOT);
-   PWND Window = IntCompositionIsEnabled() ? Root : pWnd;
 
-   for (; Root && Window; Window = Window->spwndParent)
-   {
-      if (Window != g_UpdateLayeredDrawWnd && (IntIsUpdateLayeredWindow(Window) || IntLayeredHasNoContent(Window)))
-         return TRUE;
-      if (Window == Root)
-         break;
-   }
-   return FALSE;
+   return (Root && IntLayeredHidesOwnDrawing(Root)) || IntLayeredHidesChildDrawing(pWnd);
 }
 
 VOID FASTCALL
@@ -412,6 +431,8 @@ IntLayeredOverlaps(PWND pWnd, PWND Lower)
 {
    RECTL Rect;
 
+   if (IntCompositionIsEnabled() && UserGetAncestor(pWnd, GA_ROOT) != UserGetAncestor(Lower, GA_ROOT))
+      return FALSE;
    return IntIsWindowVisible(Lower) && RECTL_bIntersectRect(&Rect, &pWnd->rcWindow, &Lower->rcWindow) &&
           IntLayeredIsAbove(pWnd, Lower);
 }
@@ -431,7 +452,7 @@ IntLayeredHasPainterBeneath(PWND pWnd)
       if (!Window || !IntLayeredOverlaps(pWnd, Window))
          continue;
       g_LayeredSkipPictures = TRUE;
-      VisRgn = VIS_ComputeVisibleRegion(Window, FALSE, FALSE, FALSE);
+      VisRgn = IntCompositionComputeVisibleRegion(Window, FALSE, FALSE, FALSE);
       g_LayeredSkipPictures = FALSE;
       if (VisRgn)
       {
@@ -496,8 +517,6 @@ IntLayeredStepAside(VOID)
    BOOL Found;
 
    ASSERT(UserIsEnteredExclusive());
-   if (IntCompositionIsEnabled())
-      return;
    do
    {
       Found = FALSE;
@@ -544,7 +563,7 @@ IntLayeredReturn(VOID)
 VOID FASTCALL
 IntLayeredPaintBegin(PWND pWnd)
 {
-   if (IntCompositionIsEnabled() || !IntIsWindowVisible(pWnd))
+   if (!IntIsWindowVisible(pWnd))
       return;
    if (!IntLayeredFindPainter(UserHMGetHandle(pWnd), FALSE))
       IntLayeredAddPainter(UserHMGetHandle(pWnd), FALSE);
@@ -566,8 +585,6 @@ IntLayeredChangeBegin(PWND pWnd)
 {
    PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
 
-   if (IntCompositionIsEnabled())
-      return;
    IntLayeredAddPainter(UserHMGetHandle(pWnd), TRUE);
    if (pLrdProp)
       pLrdProp->Changes++;
@@ -976,14 +993,13 @@ IntUpdateLayeredWindowI( PWND pWnd,
       Rect.bottom = Logical.bottom - Logical.top;
    }
 
-   if (!IntCompositionIsEnabled())
+   if (!IntLayeredIsComposed(pWnd))
    {
       Size.cx = Rect.right;
       Size.cy = Rect.bottom;
       return IntLayeredUpdatePicture(pWnd, info, &Size, &OldWindow, &Window, flags);
    }
-   if (info->hdcSrc &&
-       !IntCompositionCanHoldWindow(pWnd, Window.right - Window.left, Window.bottom - Window.top))
+   if (info->hdcSrc && !IntCompositionCanHoldSize(Window.right - Window.left, Window.bottom - Window.top))
    {
       EngSetLastError(ERROR_GEN_FAILURE);
       return FALSE;

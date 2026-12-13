@@ -141,7 +141,7 @@ NTSTATUS IntCompositionDwmSetGpuOutput(_In_ PVOID pUser);
 
 /* Layered-window alpha/colorkey for the dwm frame descriptor (layered.c). */
 BOOL FASTCALL IntCompositionGetLayered(PWND pWnd, BYTE *pAlpha, COLORREF *pKey, DWORD *pFlags);
-BOOL IntCompositionCanHoldWindow(_In_ PWND Wnd, _In_ LONG cx, _In_ LONG cy);
+BOOL IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy);
 BOOL IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY);
 BOOL FASTCALL IntIsUpdateLayeredWindow(_In_ PWND pWnd);
 extern PWND g_UpdateLayeredDrawWnd;
