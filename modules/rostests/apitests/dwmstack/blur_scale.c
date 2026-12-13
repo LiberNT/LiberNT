@@ -23,7 +23,7 @@ ProgressiveReads(ULONG Strength)
     for (Layer = 0; Layer < 5; ++Layer)
     {
         double Sigma = Strength / (double)(1u << (4 - Layer));
-        ULONG Halvings = DwmGaussianHalvings(Sigma, 2);
+        ULONG Halvings = DwmGaussianHalvings(Sigma, DWM_PROGRESSIVE_HALVINGS);
         ULONG Radius = (ULONG)ceil(3.0 * Sigma / (1u << Halvings));
         LONG First, End;
 
@@ -79,7 +79,7 @@ START_TEST(blur_scale)
         if (Radius >= 24)
             ok(Reads <= 3.0, "radius %lu reads %.1f texels for each pixel it covers\n", Radius, Reads);
     }
-    ok(ProgressiveReads(48) <= 10.0, "the band behind the dock reads %.1f texels for each of its pixels\n",
+    ok(ProgressiveReads(48) <= 4.0, "the band behind the dock reads %.1f texels for each of its pixels\n",
        ProgressiveReads(48));
     TestLayerRows();
 }
