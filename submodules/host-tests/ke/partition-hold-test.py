@@ -10,9 +10,11 @@ import tempfile
 
 # A request that is completed belongs to nobody here any more: its page cannot be touched
 PREFIX = r'''
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -161,6 +163,19 @@ static int LateWork(void)
 static int LateWorkAlone(void) { if (Start(0) != STATUS_PENDING) return 0; Expire(); ReleaseNow(); Work(); return Ended(0, STATUS_SUCCESS) && Quiet(); }
 
 static int Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, int (*Test)(void))
 {
     int Status = 0;
@@ -168,7 +183,7 @@ static void Case(const char *What, int (*Test)(void))
     fflush(stdout);
     Child = fork();
     if (!Child) { PartitionInitializeHold(&Extension); _exit(Test() ? 0 : 1); }
-    waitpid(Child, &Status, 0);
+    Status = WaitForCase(Child);
     Cases++;
     if (!Status) return;
     Failures++;
