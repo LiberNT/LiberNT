@@ -12605,6 +12605,7 @@ DxgkpDispatchBufferedIoctlWorker(
     ULONG   IoControlCode = KmtRequest->IoControlCode;
     ULONG   MinimumLevel;
     KPROCESSOR_MODE EmbeddedBufferMode = KmtRequest->Internal ? KernelMode : KmtRequest->RequestorMode;
+    KPROCESSOR_MODE SystemMemoryMode = KmtRequest->Internal ? ExGetPreviousMode() : KmtRequest->RequestorMode;
     NTSTATUS Status;
 
     MinimumLevel = DxgkpKmtIoctlMinimumConfiguredLevel(IoControlCode);
@@ -12897,7 +12898,8 @@ DxgkpDispatchBufferedIoctlWorker(
             if (InputLength < sizeof(D3DKMT_CREATEALLOCATION) || OutputLength < sizeof(D3DKMT_CREATEALLOCATION) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
 
-            Status = DxgkpCreateAllocationWithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode);
+            Status = DxgkpCreateAllocationWithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode,
+                                                         SystemMemoryMode);
             if (NT_SUCCESS(Status))
                 KmtRequest->Information = sizeof(D3DKMT_CREATEALLOCATION);
             return Status;
@@ -12908,7 +12910,8 @@ DxgkpDispatchBufferedIoctlWorker(
             if (InputLength < sizeof(D3DKMT_CREATEALLOCATION) || OutputLength < sizeof(D3DKMT_CREATEALLOCATION) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
 
-            Status = DxgkpCreateAllocation2WithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode);
+            Status = DxgkpCreateAllocation2WithAccessMode((D3DKMT_CREATEALLOCATION *)SystemBuffer, EmbeddedBufferMode,
+                                                          SystemMemoryMode);
             if (NT_SUCCESS(Status))
                 KmtRequest->Information = sizeof(D3DKMT_CREATEALLOCATION);
             return Status;
