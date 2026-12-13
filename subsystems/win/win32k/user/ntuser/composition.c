@@ -15,6 +15,7 @@
 #include "dcomposition.h"
 #include <libernt/dwmframe.h>
 #include "captioncache.h"
+#include "flushwait.h"
 #if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
 #endif
@@ -1016,7 +1017,8 @@ IntCompositionDwmFlush(VOID)
     DWM_FLUSH_TARGET *Targets;
     DWM_FLUSH_WAITER Waiter;
     ULONG Index, Count = 0;
-    ULONGLONG Frame, Deadline;
+    DWM_FLUSH_CLOCK Clock;
+    ULONGLONG Frame;
     LONGLONG Now = (LONGLONG)KeQueryInterruptTime();
     PEPROCESS Compositor;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -1090,7 +1092,7 @@ IntCompositionDwmFlush(VOID)
     ASSERT(Frame > g_DwmFramePresented);
     Compositor = g_DwmProcess;
     ObReferenceObject(Compositor);
-    Deadline = KeQueryInterruptTime() + 5 * 10000000ULL;
+    DwmFlushClockStart(&Clock, Frame, g_DwmFramePresented, KeQueryInterruptTime());
     KeInitializeEvent(&Waiter.Event, NotificationEvent, FALSE);
     InsertTailList(&g_DwmFlushWaiters, &Waiter.Entry);
     if (Count != 0)
@@ -1135,18 +1137,20 @@ IntCompositionDwmFlush(VOID)
         if (Complete)
             break;
         Now = KeQueryInterruptTime();
-        if (Now >= Deadline)
+        if (DwmFlushClockExpired(&Clock, g_DwmFrameIssued, g_DwmFramePresented, Now))
         {
             Status = STATUS_TIMEOUT;
             break;
         }
-        Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+        ASSERT(Now < Clock.Deadline);
+        Timeout.QuadPart = -(LONGLONG)(Clock.Deadline - Now);
         KeClearEvent(&Waiter.Event);
         UserLeave();
         Status = KeWaitForSingleObject(&Waiter.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
         UserEnterExclusive();
-        if (Status == STATUS_TIMEOUT || !NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status))
             break;
+        Status = STATUS_SUCCESS;
     }
     RemoveEntryList(&Waiter.Entry);
     ObDereferenceObject(Compositor);
