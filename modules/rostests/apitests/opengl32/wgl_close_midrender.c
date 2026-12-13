@@ -183,6 +183,56 @@ PostCloseToWindow(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+static DWORD ShownThread;
+static HWND ShownWindow;
+
+static void CALLBACK
+WindowShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    UNREFERENCED_PARAMETER(Hook);
+    UNREFERENCED_PARAMETER(Event);
+    UNREFERENCED_PARAMETER(Time);
+    if (Object == OBJID_WINDOW && Child == CHILDID_SELF && Thread == ShownThread &&
+        GetAncestor(Window, GA_PARENT) == GetDesktopWindow())
+    {
+        ShownWindow = Window;
+    }
+}
+
+/* A close posted before the program has a window reaches nobody: wait until it shows one */
+static BOOL
+StartAndWaitForWindow(const char *Path, PROCESS_INFORMATION *Process)
+{
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    HWINEVENTHOOK Hook;
+    MSG Message;
+    DWORD Wait;
+
+    ShownThread = 0;
+    ShownWindow = NULL;
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
+    if (Hook == NULL)
+        return FALSE;
+    ok(CreateProcessA(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process),
+       "%s failed to start: %lu\n", Path, GetLastError());
+    if (Process->hProcess != NULL)
+    {
+        ShownThread = Process->dwThreadId;
+        while (ShownWindow == NULL)
+        {
+            Wait = MsgWaitForMultipleObjects(1, &Process->hProcess, FALSE, INFINITE, QS_ALLINPUT);
+            if (Wait != WAIT_OBJECT_0 + 1)
+                break;
+            while (PeekMessageA(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageA(&Message);
+        }
+        ok(ShownWindow != NULL, "%s showed no window\n", Path);
+    }
+    UnhookWinEvent(Hook);
+    return Process->hProcess != NULL;
+}
+
 static void
 CheckGpuStillRenders(ULONG Round)
 {
@@ -331,7 +381,6 @@ static void
 RunGearsCloseRound(ULONG Round)
 {
     PROCESS_INFORMATION Process = {0};
-    STARTUPINFOA Startup = { sizeof(Startup) };
     char Path[MAX_PATH];
     DWORD Wait, Start;
 
@@ -340,9 +389,7 @@ RunGearsCloseRound(ULONG Round)
         skip("glgears is not installed\n");
         return;
     }
-    ok(CreateProcessA(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process),
-       "glgears failed to start: %lu\n", GetLastError());
-    if (Process.hProcess == NULL)
+    if (!StartAndWaitForWindow(Path, &Process))
         return;
     Sleep(GEARS_RUN_MS);
     Start = GetTickCount();
@@ -454,7 +501,6 @@ static void
 RunBenchmarkRound(void)
 {
     PROCESS_INFORMATION Process = {0};
-    STARTUPINFOA Startup = { sizeof(Startup) };
     char Path[MAX_PATH];
     DWORD Wait, Start;
 
@@ -465,9 +511,7 @@ RunBenchmarkRound(void)
         skip("glmark2 is not installed\n");
         return;
     }
-    ok(CreateProcessA(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process),
-       "glmark2 failed to start: %lu\n", GetLastError());
-    if (Process.hProcess == NULL)
+    if (!StartAndWaitForWindow(Path, &Process))
         return;
     Sleep(BENCHMARK_RUN_MS);
     Start = GetTickCount();
