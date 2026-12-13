@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that a screen DC held across a change to a smaller mode stays within the new screen
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "precomp.h"
@@ -64,6 +64,11 @@ START_TEST(ScreenDcShrink)
     PVOID Bits;
     LONG Result;
 
+    if (GetSystemMetrics(SM_CMONITORS) > 1)
+    {
+        skip("The rows below the main display can belong to another one\n");
+        return;
+    }
     Current.dmSize = sizeof(Current);
     ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode is unknown\n");
     if (!FindSmallerMode(&Current, &Smaller))

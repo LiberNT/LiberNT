@@ -69,6 +69,10 @@ PPDEVOBJ
 MultiPrimaryDisplay(
     _In_ PMDEVOBJ pmdev);
 
+PPDEVOBJ
+MultiScreenDevice(
+    _In_ PPDEVOBJ ppdev);
+
 VOID
 NTAPI
 MultiDetachDisplays(

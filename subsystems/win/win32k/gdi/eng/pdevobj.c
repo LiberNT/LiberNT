@@ -1777,6 +1777,7 @@ PDEVOBJ_vGetDeviceCaps(
     OUT PDEVCAPS pDevCaps)
 {
     PGDIINFO pGdiInfo = &ppdev->gdiinfo;
+    PGDIINFO pScreenInfo = &MultiScreenDevice(ppdev)->gdiinfo;
 
     pDevCaps->ulVersion = pGdiInfo->ulVersion;
     pDevCaps->ulTechnology = pGdiInfo->ulTechnology;
@@ -1784,8 +1785,8 @@ PDEVOBJ_vGetDeviceCaps(
     pDevCaps->ulVertSizeM = (pGdiInfo->ulVertSize + 500) / 1000;
     pDevCaps->ulHorzSize = pGdiInfo->ulHorzSize;
     pDevCaps->ulVertSize = pGdiInfo->ulVertSize;
-    pDevCaps->ulHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBitsPixel = pGdiInfo->cBitsPixel;
     if (pDevCaps->ulBitsPixel == 15) pDevCaps->ulBitsPixel = 16;
     pDevCaps->ulPlanes = pGdiInfo->cPlanes;
@@ -1812,8 +1813,8 @@ PDEVOBJ_vGetDeviceCaps(
     if (pGdiInfo->ulTechnology != DT_PLOTTER)
         pDevCaps->ulTextCaps |= TC_VA_ABLE;
     pDevCaps->ulVRefresh = pGdiInfo->ulVRefresh;
-    pDevCaps->ulDesktopHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulDesktopVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulDesktopHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulDesktopVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBltAlignment = pGdiInfo->ulBltAlignment;
     pDevCaps->ulPanningHorzRes = pGdiInfo->ulPanningHorzRes;
     pDevCaps->ulPanningVertRes = pGdiInfo->ulPanningVertRes;
@@ -1976,10 +1977,10 @@ NtGdiGetDeviceCaps(
             return devcaps.ulColorRes;
 
         case DESKTOPVERTRES:
-            return devcaps.ulVertRes;
+            return devcaps.ulDesktopVertRes;
 
         case DESKTOPHORZRES:
-            return devcaps.ulHorzRes;
+            return devcaps.ulDesktopHorzRes;
 
         case BLTALIGNMENT:
             return devcaps.ulBltAlignment;

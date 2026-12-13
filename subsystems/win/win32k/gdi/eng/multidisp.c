@@ -222,6 +222,16 @@ MultiCompletePDEV(
     ppdev->ptlOrigion.y = pmultidev->rclDesktop.top;
 }
 
+/* The device whose size a screen DC reports: the main display of a desktop on several displays */
+PPDEVOBJ
+MultiScreenDevice(
+    _In_ PPDEVOBJ ppdev)
+{
+    if (ppdev->pfn.CompletePDEV != MultiCompletePDEV || ppdev->dhpdev == NULL)
+        return ppdev;
+    return MultiPrimaryDisplay(((PMULTIDEV)ppdev->dhpdev)->pmdev);
+}
+
 VOID
 APIENTRY
 MultiDisablePDEV(

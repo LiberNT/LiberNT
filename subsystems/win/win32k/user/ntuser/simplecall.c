@@ -1491,7 +1491,13 @@ NtUserCallHwndParam(
             Window = UserGetWindowObject(hWnd);
             if (Window)
             {
-                if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
+                if (UserIsDesktopWindow(Window))
+                {
+                    RECTL_vSetRect(&Rect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+                    if (UserDpiIsVirtualCaller())
+                        UserDpiRectToLogical(&Rect);
+                }
+                else if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
                 {
                     Rect = Window->rcClient;
                     if (UserDpiIsVirtualCaller())

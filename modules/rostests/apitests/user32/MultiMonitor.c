@@ -340,9 +340,10 @@ static void
 CheckDisplaySize(PCWSTR Device, DWORD Width, DWORD Height, const char *What)
 {
     DEVMODEW Current;
+    WINDOWINFO Whole = { sizeof(Whole) };
     MONITORINFOEXW Info;
     HMONITOR Monitor;
-    RECT Desktop;
+    RECT Desktop, Main;
     POINT Center;
 
     ZeroMemory(&Current, sizeof(Current));
@@ -364,11 +365,16 @@ CheckDisplaySize(PCWSTR Device, DWORD Width, DWORD Height, const char *What)
     ok(Info.rcMonitor.right <= GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) &&
        Info.rcMonitor.bottom <= GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
        "%s: %ls monitor %s is outside the virtual screen\n", What, Device, wine_dbgstr_rect(&Info.rcMonitor));
+    SetRect(&Main, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     ok(GetWindowRect(GetDesktopWindow(), &Desktop), "GetWindowRect of the desktop failed with %lu\n", GetLastError());
-    ok(Desktop.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Desktop.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
-       Desktop.right - Desktop.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) &&
-       Desktop.bottom - Desktop.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
-       "%s: the desktop window is %s\n", What, wine_dbgstr_rect(&Desktop));
+    ok(EqualRect(&Desktop, &Main), "%s: the desktop window is %s\n", What, wine_dbgstr_rect(&Desktop));
+    ok(GetClientRect(GetDesktopWindow(), &Desktop), "GetClientRect of the desktop failed with %lu\n", GetLastError());
+    ok(EqualRect(&Desktop, &Main), "%s: the desktop window's client area is %s\n", What, wine_dbgstr_rect(&Desktop));
+    ok(GetWindowInfo(GetDesktopWindow(), &Whole), "GetWindowInfo of the desktop failed with %lu\n", GetLastError());
+    ok(Whole.rcWindow.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Whole.rcWindow.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
+       Whole.rcWindow.right - Whole.rcWindow.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) &&
+       Whole.rcWindow.bottom - Whole.rcWindow.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
+       "%s: GetWindowInfo gives the desktop window %s\n", What, wine_dbgstr_rect(&Whole.rcWindow));
 }
 
 static void
@@ -614,7 +620,7 @@ TestAttachDetach(void)
     Device.cb = sizeof(Device);
     ok(EnumDisplayDevicesW(NULL, Index - 1, &Device, 0) && !(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP),
        "%ls is still attached: %#lx\n", Device.DeviceName, Device.StateFlags);
-    ok(GetWindowRect(GetDesktopWindow(), &Desktop) && Desktop.right - Desktop.left == GetSystemMetrics(SM_CXVIRTUALSCREEN),
+    ok(GetWindowRect(GetDesktopWindow(), &Desktop) && Desktop.right - Desktop.left == GetSystemMetrics(SM_CXSCREEN),
        "the desktop window is %s after the detach\n", wine_dbgstr_rect(&Desktop));
     while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
         DispatchMessageW(&Message);
@@ -2376,6 +2382,27 @@ TestMonitorLeaves(void)
     ok(Both[0].left == 0 && Both[1].left == 1920, "nothing moves when every monitor went away\n");
 }
 
+static void
+TestScreenDcSize(HDC Dc)
+{
+    LONG Width = GetDeviceCaps(Dc, HORZRES), Height = GetDeviceCaps(Dc, VERTRES);
+    POINT Corner;
+
+    ok(Width == GetSystemMetrics(SM_CXSCREEN) && Height == GetSystemMetrics(SM_CYSCREEN),
+       "the screen DC is %ldx%ld, the main display %dx%d\n", Width, Height, GetSystemMetrics(SM_CXSCREEN),
+       GetSystemMetrics(SM_CYSCREEN));
+    ok(GetDeviceCaps(Dc, DESKTOPHORZRES) == Width && GetDeviceCaps(Dc, DESKTOPVERTRES) == Height,
+       "the screen DC's desktop size is %dx%d, expected %ldx%ld\n", GetDeviceCaps(Dc, DESKTOPHORZRES),
+       GetDeviceCaps(Dc, DESKTOPVERTRES), Width, Height);
+    Corner.x = GetDeviceCaps(Dc, HORZSIZE) * 10;
+    Corner.y = -GetDeviceCaps(Dc, VERTSIZE) * 10;
+    SetMapMode(Dc, MM_LOMETRIC);
+    LPtoDP(Dc, &Corner, 1);
+    SetMapMode(Dc, MM_TEXT);
+    ok(abs(Corner.x - Width) <= Width / 100 && abs(Corner.y - Height) <= Height / 100,
+       "the screen's size in millimetres maps to %ldx%ld pixels, expected %ldx%ld\n", Corner.x, Corner.y, Width, Height);
+}
+
 START_TEST(MultiMonitor)
 {
     MONITOR_LIST List;
@@ -2428,6 +2455,7 @@ START_TEST(MultiMonitor)
     Dc = GetDC(NULL);
     ok(Dc != NULL && GetDCOrgEx(Dc, &Origin), "GetDCOrgEx on the screen DC failed with %lu\n", GetLastError());
     ok(Origin.x == 0 && Origin.y == 0, "the screen DC origin is (%ld,%ld)\n", Origin.x, Origin.y);
+    TestScreenDcSize(Dc);
     ReleaseDC(NULL, Dc);
 
     Virtual.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
