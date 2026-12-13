@@ -3458,7 +3458,7 @@ static UINT WINMM_QueryInstanceIDSize(UINT device, DWORD_PTR *len, BOOL is_out)
     TRACE("(%u, %p, %d)\n", device, len, is_out);
 
     if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
-        return MMSYSERR_NODRIVER;
+        return MMSYSERR_INVALHANDLE;
 
     if(is_out){
         count = g_outmmdevices_count;
@@ -3487,7 +3487,7 @@ static UINT WINMM_QueryInstanceID(UINT device, WCHAR *str, DWORD_PTR len,
     TRACE("(%u, %p, %d)\n", device, str, is_out);
 
     if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
-        return MMSYSERR_NODRIVER;
+        return MMSYSERR_INVALHANDLE;
 
     if(is_out){
         count = g_outmmdevices_count;
