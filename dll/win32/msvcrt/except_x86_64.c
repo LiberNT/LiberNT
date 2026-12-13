@@ -2150,7 +2150,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   unsigned char *packed_operand2,
                                   BOOL *source_memory, ULONG *prefix_length,
                                   ULONG *compare_predicate, BOOL *addsub_operands,
-                                  BOOL *horizontal_operands, ULONG *round_mode )
+                                  BOOL *horizontal_operands, ULONG *round_mode,
+                                  ULONG *operand1_source, BOOL *vex_operands )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -2162,10 +2163,13 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     unsigned int mode;
     unsigned int rm;
     unsigned int opcode;
-    unsigned int opcode_bytes = 2;
     unsigned int modrm_pos;
     BOOL three_byte_opcode;
     BOOL round_operands;
+    BOOL have_vex = FALSE;
+    ULONG vex_map = 1;
+    ULONG vex_vvvv = 0;
+    ULONG opcode_pos;
 
     *integer_destination = FALSE;
     *integer_source = FALSE;
@@ -2184,48 +2188,97 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *round_mode = 0;
     *addsub_operands = FALSE;
     *horizontal_operands = FALSE;
+    *operand1_source = 0;
+    *vex_operands = FALSE;
     memset(packed_operand2, 0, 16);
     *source_memory = FALSE;
-    for (;;)
+    if (ip[0] == 0xc5 || ip[0] == 0xc4)
     {
-        if (ip[pos] == 0xf2)
+        ULONG vex1 = ip[1];
+        ULONG vex2 = ip[0] == 0xc4 ? ip[2] : vex1;
+        ULONG pp = vex2 & 3;
+
+        if (vex2 & 4)
+            return FALSE;
+        have_vex = TRUE;
+        *vex_operands = TRUE;
+        vex_vvvv = ((~vex2) >> 3) & 15;
+        if (ip[0] == 0xc4)
         {
-            have_f2_prefix = TRUE;
-            pos++;
-            continue;
+            vex_map = vex1 & 31;
+            if (!(vex1 & 0x80))
+                rex |= 4;
+            if (!(vex1 & 0x40))
+                rex |= 2;
+            if (!(vex1 & 0x20))
+                rex |= 1;
+            if (vex2 & 0x80)
+                rex |= 8;
+            pos = 3;
         }
-        if (ip[pos] == 0xf3)
+        else
         {
-            have_f3_prefix = TRUE;
-            pos++;
-            continue;
+            if (!(vex1 & 0x80))
+                rex |= 4;
+            pos = 2;
         }
-        if (ip[pos] == 0x66)
+        have_66_prefix = pp == 1;
+        have_f3_prefix = pp == 2;
+        have_f2_prefix = pp == 3;
+    }
+    else
+    {
+        for (;;)
         {
-            have_66_prefix = TRUE;
-            pos++;
-            continue;
+            if (ip[pos] == 0xf2)
+            {
+                have_f2_prefix = TRUE;
+                pos++;
+                continue;
+            }
+            if (ip[pos] == 0xf3)
+            {
+                have_f3_prefix = TRUE;
+                pos++;
+                continue;
+            }
+            if (ip[pos] == 0x66)
+            {
+                have_66_prefix = TRUE;
+                pos++;
+                continue;
+            }
+            if (ip[pos] >= 0x40 && ip[pos] <= 0x4f)
+            {
+                rex = ip[pos];
+                pos++;
+                continue;
+            }
+            break;
         }
-        if (ip[pos] >= 0x40 && ip[pos] <= 0x4f)
-        {
-            rex = ip[pos];
-            pos++;
-            continue;
-        }
-        break;
+
+        if (ip[pos] != 0x0f)
+            return FALSE;
     }
 
-    if (ip[pos] != 0x0f)
-        return FALSE;
-
     *prefix_length = pos;
-    three_byte_opcode = ip[pos + 1] == 0x3a;
-    opcode = three_byte_opcode ? ip[pos + 2] : ip[pos + 1];
+    if (have_vex)
+    {
+        if (vex_map != 1 && vex_map != 3)
+            return FALSE;
+        three_byte_opcode = vex_map == 3;
+        opcode_pos = pos;
+    }
+    else
+    {
+        three_byte_opcode = ip[pos + 1] == 0x3a;
+        opcode_pos = three_byte_opcode ? pos + 2 : pos + 1;
+    }
+    opcode = ip[opcode_pos];
     if (three_byte_opcode)
     {
         if (!have_66_prefix || have_f2_prefix || have_f3_prefix)
             return FALSE;
-        opcode_bytes = 3;
     }
     round_operands = three_byte_opcode && opcode >= 0x08 && opcode <= 0x0b;
     if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
@@ -2398,6 +2451,12 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else
         return FALSE;
 
+    if (have_vex && *operation != _FpCodeSquareRoot && *operation != _FpCodeAdd &&
+        *operation != _FpCodeMultiply && *operation != _FpCodeSubtract &&
+        *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
+        *operation != _FpCodeFmax)
+        return FALSE;
+
     if (!three_byte_opcode && !have_f2_prefix && !have_f3_prefix &&
         opcode != 0x2e && opcode != 0x2f && opcode != 0xc2 && opcode != 0xe6)
     {
@@ -2407,12 +2466,13 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
             *packed_single_operands = TRUE;
     }
 
-    modrm_pos = pos + opcode_bytes;
+    modrm_pos = opcode_pos + 1;
     modrm = ip[modrm_pos];
     mode = modrm >> 6;
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
-    *instruction_length = decode_modrm_operand_length(ip, pos + opcode_bytes - 2, modrm);
+    *operand1_source = have_vex ? vex_vvvv : *destination;
+    *instruction_length = decode_modrm_operand_length(ip, opcode_pos - 1, modrm);
     if (opcode == 0xc2)
     {
         *compare_predicate = ip[*instruction_length];
@@ -2518,6 +2578,16 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     return TRUE;
 }
 
+static void merge_vex_scalar_upper( CONTEXT *context, ULONG destination,
+                                    ULONG operand1_source, ULONG scalar_size )
+{
+    unsigned char *destination_bytes = (unsigned char *)&context->FltSave.XmmRegisters[destination];
+    const unsigned char *source_bytes = (const unsigned char *)&context->FltSave.XmmRegisters[operand1_source];
+
+    memmove(destination_bytes + scalar_size, source_bytes + scalar_size,
+            sizeof(context->FltSave.XmmRegisters[destination]) - scalar_size);
+}
+
 /*********************************************************************
  *              handle_fpieee_flt
  */
@@ -2567,6 +2637,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL addsub_operands;
     BOOL horizontal_operands;
     ULONG round_mode;
+    ULONG operand1_source;
+    BOOL vex_operands;
+    BOOL scalar_result_written = FALSE;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
 
@@ -2581,7 +2654,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                               &packed_double_operands, &packed_single_operands,
                               packed_operand2, &source_memory, &prefix_length,
                               &compare_predicate, &addsub_operands,
-                              &horizontal_operands, &round_mode))
+                              &horizontal_operands, &round_mode,
+                              &operand1_source, &vex_operands))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -2592,9 +2666,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     compare_flags_operation = operation == _FpCodeCompare && compare_predicate == ~0ul;
-    memcpy(packed_operand1, &context->FltSave.XmmRegisters[destination].Low,
+    memcpy(packed_operand1, &context->FltSave.XmmRegisters[operand1_source].Low,
            sizeof(packed_operand1));
-    memcpy(&operand1, &context->FltSave.XmmRegisters[destination].Low, sizeof(operand1));
+    memcpy(&operand1, &context->FltSave.XmmRegisters[operand1_source].Low, sizeof(operand1));
     if (packed_double_operands && operation != _FpCodeConvert)
     {
         packed_lane = operation == _FpCodeCompare ?
@@ -3338,10 +3412,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                        sizeof(continued_result));
+                scalar_result_written = TRUE;
             }
             else
+            {
                 memcpy(&context->FltSave.XmmRegisters[destination].Low,
                        rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+                scalar_result_written = TRUE;
+            }
         }
         else if (integer_destination)
         {
@@ -3360,6 +3438,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                        sizeof(continued_result));
+                scalar_result_written = TRUE;
             }
         }
         else if (single_float_source)
@@ -3369,6 +3448,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
             result = continued_result;
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
+            scalar_result_written = TRUE;
         }
         else if (packed_single_operands)
         {
@@ -3397,6 +3477,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
                 memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                        sizeof(continued_result));
+                scalar_result_written = TRUE;
             }
         }
         else if (!compare_flags_operation && (result_flags & 1) &&
@@ -3408,6 +3489,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                    sizeof(continued_result));
+            scalar_result_written = TRUE;
         }
         else if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32 &&
                  (operation == _FpCodeFmin || operation == _FpCodeFmax))
@@ -3417,12 +3499,21 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                    sizeof(continued_result));
+            scalar_result_written = TRUE;
         }
         else if (!compare_flags_operation && (result_flags & 1) &&
                  ((result_flags >> 1) & 15) == _FpFormatFp64)
         {
             memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
+            scalar_result_written = TRUE;
+        }
+        if (vex_operands && scalar_result_written)
+        {
+            ULONG scalar_size = single_float_operands || single_integer_source || single_float_source ?
+                                sizeof(ULONG) : sizeof(ULONG64);
+
+            merge_vex_scalar_upper(context, destination, operand1_source, scalar_size);
         }
         context->Rip += instruction_length;
     }
