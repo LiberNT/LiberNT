@@ -3355,7 +3355,10 @@ ChangePos:
         if (m_PreviousMonitor != m_Monitor)
         {
             GetScreenRect(m_PreviousMonitor, &rcWorkArea);
-            if (!HasSecondaryTrayOn(&rcWorkArea))
+            /* The monitor gets a taskbar of its own that takes over the room */
+            if (MultiMonitorTaskbarsEnabled())
+                PostMessage(TWM_UPDATESECONDARYTRAYS, 0, 0);
+            else if (!HasSecondaryTrayOn(&rcWorkArea))
                 SetMonitorWorkArea(m_PreviousMonitor, &rcWorkArea);
         }
 
