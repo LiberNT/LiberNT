@@ -17,7 +17,8 @@ PREFIX = r'''
 #define FALSE 0
 #define TRACE_(...) ((void)0)
 #define ERR_(...) ((void)0)
-#define ASSERT(x) ((void)0)
+static int Asserted;
+#define ASSERT(x) ((void)((x) ? 0 : Asserted++))
 #define STATUS_SUCCESS 0
 #define STATUS_PENDING 0x103
 #define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010)
@@ -30,13 +31,13 @@ typedef int32_t NTSTATUS;
 typedef uint32_t ULONG;
 typedef enum { Unknown, Keyboard, Mouse, PhysicalDeviceObject } I8042_DEVICE_TYPE;
 typedef struct { struct { struct { ULONG IoControlCode; } DeviceIoControl; } Parameters; } IO_STACK_LOCATION;
-typedef struct { struct { NTSTATUS Status; uintptr_t Information; } IoStatus; IO_STACK_LOCATION Stack; int Done; NTSTATUS Final; } IRP, *PIRP;
+typedef struct { struct { NTSTATUS Status; uintptr_t Information; } IoStatus; IO_STACK_LOCATION Stack; int Done; NTSTATUS Final; uintptr_t Length; } IRP, *PIRP;
 typedef struct { void *DeviceExtension; } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct { I8042_DEVICE_TYPE Type; } FDO_DEVICE_EXTENSION, *PFDO_DEVICE_EXTENSION;
 static int ToKeyboard, ToMouse;
 #define IoGetCurrentIrpStackLocation(i) (&(i)->Stack)
-static void IoCompleteRequest(PIRP i, int b) { (void)b; i->Done++; i->Final = i->IoStatus.Status; }
-static NTSTATUS Serve(PIRP i) { i->IoStatus.Status = STATUS_SUCCESS; IoCompleteRequest(i, 0); return STATUS_SUCCESS; }
+static void IoCompleteRequest(PIRP i, int b) { (void)b; i->Done++; i->Final = i->IoStatus.Status; i->Length = i->IoStatus.Information; }
+static NTSTATUS Serve(PIRP i) { i->IoStatus.Status = STATUS_SUCCESS; i->IoStatus.Information = 0; IoCompleteRequest(i, 0); return STATUS_SUCCESS; }
 static NTSTATUS i8042KbdInternalDeviceControl(PDEVICE_OBJECT d, PIRP i) { (void)d; ToKeyboard++; return Serve(i); }
 static NTSTATUS i8042MouInternalDeviceControl(PDEVICE_OBJECT d, PIRP i) { (void)d; ToMouse++; return Serve(i); }
 '''
@@ -53,13 +54,15 @@ static void Case(const char *What, int Type, ULONG Code, NTSTATUS Expected, int 
     memset(&Irp, 0, sizeof(Irp));
     Irp.IoStatus.Status = STATUS_NOT_SUPPORTED;
     Irp.Stack.Parameters.DeviceIoControl.IoControlCode = Code;
-    ToKeyboard = ToMouse = 0;
+    Irp.IoStatus.Information = 0x1234;
+    ToKeyboard = ToMouse = Asserted = 0;
     Status = i8042InternalDeviceControl(&Device, &Irp);
     Cases++;
-    if (Irp.Done != 1 || Status != Expected || Irp.Final != Expected || ToKeyboard != Keys || ToMouse != Mice)
+    /* Only a device of an impossible type is a mistake of this driver */
+    if (Irp.Done != 1 || Status != Expected || Irp.Final != Expected || Irp.Length || Asserted != (Type == PhysicalDeviceObject) || ToKeyboard != Keys || ToMouse != Mice)
     {
         Failures++;
-        printf("FAIL %s: completed %d time(s) with 0x%08x, returned 0x%08x\n", What, Irp.Done, (unsigned)Irp.Final, (unsigned)Status);
+        printf("FAIL %s: completed %d time(s) with 0x%08x and length 0x%x, returned 0x%08x, %d assertions\n", What, Irp.Done, (unsigned)Irp.Final, (unsigned)Irp.Length, (unsigned)Status, Asserted);
     }
 }
 int main(void)
