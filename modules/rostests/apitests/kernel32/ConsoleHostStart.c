@@ -127,8 +127,8 @@ RunChild(
     }
     Run->Finished = ChildEnded;
     if (!ChildEnded)
-        TerminateJobObject(Job, 0);
-    WaitForSingleObject(Info.hProcess, INFINITE);
+        ok(TerminateJobObject(Job, 0), "Ending the job failed, error %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Info.hProcess, WATCHDOG), WAIT_OBJECT_0);
     GetExitCodeProcess(Info.hProcess, &Run->ExitCode);
 
     CloseHandle(Info.hThread);
@@ -154,6 +154,7 @@ RunChildWithKilledHost(
     DEBUG_EVENT Event;
     DWORD Status, HostId = 0;
     HANDLE Host = NULL;
+    BOOL Continued = TRUE;
 
     ZeroMemory(Run, sizeof(*Run));
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
@@ -165,7 +166,7 @@ RunChildWithKilledHost(
         return FALSE;
     }
 
-    while (!Run->Finished || (Run->HostStarted && !Run->HostEnded))
+    while (Continued && (!Run->Finished || (Run->HostStarted && !Run->HostEnded)))
     {
         if (!WaitForDebugEvent(&Event, WATCHDOG))
             break;
@@ -208,14 +209,18 @@ RunChildWithKilledHost(
                 }
                 break;
         }
-        ContinueDebugEvent(Event.dwProcessId, Event.dwThreadId, Status);
+        Continued = ContinueDebugEvent(Event.dwProcessId, Event.dwThreadId, Status);
+        ok(Continued, "Continuing debug event %lu failed, error %lu\n", Event.dwDebugEventCode, GetLastError());
     }
+    if (Run->HostStarted && !Run->HostEnded)
+        ok(TerminateProcess(Host, 1), "Ending the console host failed, error %lu\n", GetLastError());
+    if (Run->HostStarted && (!Run->HostEnded || (!Continued && Event.dwProcessId == HostId)))
+        ok(DebugActiveProcessStop(HostId), "Detaching from the console host failed, error %lu\n", GetLastError());
     if (!Run->Finished)
-    {
-        DebugActiveProcessStop(Info.dwProcessId);
-        TerminateProcess(Info.hProcess, 0);
-    }
-    WaitForSingleObject(Info.hProcess, INFINITE);
+        ok(TerminateProcess(Info.hProcess, 0), "Ending the child failed, error %lu\n", GetLastError());
+    if (!Run->Finished || (!Continued && Event.dwProcessId == Info.dwProcessId))
+        ok(DebugActiveProcessStop(Info.dwProcessId), "Detaching from the child failed, error %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Info.hProcess, WATCHDOG), WAIT_OBJECT_0);
 
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
