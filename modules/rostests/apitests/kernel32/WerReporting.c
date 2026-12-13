@@ -1122,6 +1122,19 @@ EnableLocalDumps(
         RegCloseKey(Key);
     }
 
+    if (!Success)
+    {
+        /* partial configuration is not left behind: remove what this setup created */
+        RegDeleteKeyW(Root, L"kernel32_apitest.exe");
+        if (*CreatedRoot)
+        {
+            RegCloseKey(Root);
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+            *CreatedRoot = FALSE;
+            return FALSE;
+        }
+    }
+
     RegCloseKey(Root);
     return Success;
 }
@@ -1728,9 +1741,19 @@ RunPromptCrash(
     }
 
     if (*Exited)
+    {
         GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    }
     else
-        TerminateProcess(ProcessInfo.hProcess, 0xDEAD);
+    {
+        /* the child must not outlive its dump settings: confirm termination */
+        if (!TerminateProcess(ProcessInfo.hProcess, 0xDEAD))
+            ok(0, "cleanup failure: cannot terminate crash child %lu: %lu\n",
+               ProcessInfo.dwProcessId, GetLastError());
+        else if (WaitForSingleObject(ProcessInfo.hProcess, 10000) != WAIT_OBJECT_0)
+            ok(0, "cleanup failure: crash child %lu still live after termination\n",
+               ProcessInfo.dwProcessId);
+    }
 
     CloseHandle(ProcessInfo.hProcess);
     return ExitCode;
@@ -1744,6 +1767,7 @@ START_TEST(WerCrashPrompt)
     DWORD ExitCode, ValueCount = 0;
     BOOL Exited = FALSE, LocalDumps, CreatedRoot = FALSE;
     BOOL AmbientValues = FALSE, AmbientSubkey = FALSE, ChildStarted;
+    LSTATUS AmbientOpenStatus;
     char **Arguments;
     int ArgumentCount;
     HKEY Key;
@@ -1773,7 +1797,8 @@ START_TEST(WerCrashPrompt)
      * case is not conclusive in place and is validated in an isolated guest
      * instead, so it is skipped here rather than by mutating machine state.
      */
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+    AmbientOpenStatus = RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key);
+    if (AmbientOpenStatus == ERROR_SUCCESS)
     {
         AmbientValues = RegQueryInfoKeyW(Key, NULL, NULL, NULL, NULL, NULL, NULL, &ValueCount,
                                          NULL, NULL, NULL, NULL) == ERROR_SUCCESS && ValueCount != 0;
@@ -1788,6 +1813,12 @@ START_TEST(WerCrashPrompt)
 
     ChildStarted = FALSE;
     RtlZeroMemory(&Search, sizeof(Search));
+    if (AmbientOpenStatus != ERROR_SUCCESS && AmbientOpenStatus != ERROR_FILE_NOT_FOUND)
+    {
+        skip("ambient LocalDumps policy cannot be read (status %lu); the absent case is not conclusive\n",
+             (DWORD)AmbientOpenStatus);
+        AmbientValues = TRUE;
+    }
     if (!AmbientValues && !AmbientSubkey)
     {
         /* Absent: no LocalDumps configuration exists at all. */
@@ -1804,7 +1835,7 @@ START_TEST(WerCrashPrompt)
                              Dumps, Search.ChildId);
             ok(GetFileAttributesW(DumpPath) == INVALID_FILE_ATTRIBUTES,
                "local dump at %S without any LocalDumps configuration\n", DumpPath);
-            DeleteFileW(DumpPath);
+            /* an unexpected file at the user path is left in place: it is not owned by the test */
         }
     }
     else
@@ -1820,9 +1851,11 @@ START_TEST(WerCrashPrompt)
 
     /* Requested: the application asks for a dump through its own subkey. */
     StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%slntwerprompt_%lu", Temp, GetCurrentProcessId());
-    if (!CreateDirectoryW(Folder, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+    if (!CreateDirectoryW(Folder, NULL))
     {
-        skip("cannot create the test-owned dump folder\n");
+        skip("cannot create a fresh test-owned dump folder%s: %lu\n",
+             GetLastError() == ERROR_ALREADY_EXISTS ? " (pre-existing path is a setup failure)" : "",
+             GetLastError());
         return;
     }
     LocalDumps = EnableLocalDumps(Folder, &CreatedRoot);
@@ -1849,5 +1882,11 @@ START_TEST(WerCrashPrompt)
     }
 
     DisableLocalDumps(CreatedRoot);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                      KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        ok(0, "cleanup failure: the per-application fixture key survived teardown\n");
+        RegCloseKey(Key);
+    }
     RemoveDirectoryW(Folder);
 }
