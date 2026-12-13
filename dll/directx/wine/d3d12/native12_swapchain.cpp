@@ -1758,8 +1758,7 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed && !record.exchange.Window) SetEvent(release);
-        else if (completed)
+        if (completed)
         {
             ResetEvent(release);
             if (record.composition)
