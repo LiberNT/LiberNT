@@ -19,6 +19,7 @@ extern void func_lntreads(void);
 extern void func_lntbusywindow(void);
 extern void func_lntchildwindow(void);
 extern void func_lntcaptionwidth(void);
+extern void func_lntholdlasts(void);
 
 const struct test winetest_testlist[] =
 {
@@ -40,5 +41,6 @@ const struct test winetest_testlist[] =
     { "lntbusywindow", func_lntbusywindow },
     { "lntchildwindow", func_lntchildwindow },
     { "lntcaptionwidth", func_lntcaptionwidth },
+    { "lntholdlasts", func_lntholdlasts },
     { 0, 0 }
 };

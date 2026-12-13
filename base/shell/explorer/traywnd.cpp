@@ -4408,15 +4408,15 @@ ChangePos:
     {
         HWND hwndDesktop = GetDesktopWindow();
 
-        if (GetPropW(hwndDesktop, DWM_PROP_COMPOSITION_HOLD))
+        if (GetPropW(hwndDesktop, DWM_PROP_SHELL_HOLD))
             return FALSE;
-        return SetPropW(hwndDesktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1));
+        return SetPropW(hwndDesktop, DWM_PROP_SHELL_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1));
     }
 
     static VOID ReleaseComposition(BOOL bHeld)
     {
         if (bHeld)
-            RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
+            RemovePropW(GetDesktopWindow(), DWM_PROP_SHELL_HOLD);
     }
 
     VOID ApplyDockBand()
