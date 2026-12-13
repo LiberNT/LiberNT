@@ -2392,6 +2392,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    BOOL bCompositedPureMove = FALSE;
    BOOL bExposedParent = FALSE;
    BOOL bExComposited = FALSE;
+   BOOL bLayeredChange;
    PWND pwndAncestor;
    UINT ZOrderFlags;
    PWND OldPrev;
@@ -2418,6 +2419,12 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       WinPos.flags &= ~SWP_NOZORDER;
    }
+
+   bLayeredChange = (WinPos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !(WinPos.flags & SWP_NOZORDER) ||
+                    NewWindowRect.left != Window->rcWindow.left || NewWindowRect.top != Window->rcWindow.top ||
+                    NewWindowRect.right != Window->rcWindow.right || NewWindowRect.bottom != Window->rcWindow.bottom;
+   if (bLayeredChange)
+      IntLayeredChangeBegin(Window);
 
    CompositionSurfaceBefore = IntCompositionGetRedirectSurface(Window);
    bCompositedPureMove =
@@ -2638,6 +2645,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       DceResetActiveDCEs(Window); // For WS_VISIBLE changes.
    }
+   if (bLayeredChange)
+      IntLayeredStepAside();
 
    // Change or update, set send non-client paint flag.
    if ( !Entry->bSilent && Window->style & WS_VISIBLE &&
@@ -3018,6 +3027,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
    }
+   if (bLayeredChange)
+      IntLayeredChangeEnd(Window);
 
    if (StaleRgn != NULL)
       REGION_Delete(StaleRgn);

@@ -833,6 +833,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);
@@ -4383,6 +4384,7 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
    PWINSTATION_OBJECT WindowStation;
    LONG_PTR OldValue;
    STYLESTRUCT Style;
+   BOOL bLayeredChange;
    USER_REFERENCE_ENTRY Ref;
 
    if (!(Window = UserGetWindowObject(hWnd)))
@@ -4497,17 +4499,18 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             else
                Style.styleNew &= ~WS_EX_WINDOWEDGE;
 
-            if (!(Window->ExStyle & WS_EX_LAYERED))
+            if ((Window->ExStyle & WS_EX_LAYERED) && !(Style.styleNew & WS_EX_LAYERED))
             {
-               SetLayeredStatus(Window, 0);
+               IntLayeredChangeBegin(Window);
             }
-
+            bLayeredChange = ((Window->ExStyle ^ Style.styleNew) & WS_EX_LAYERED) != 0;
+            Window->ExStyle = (DWORD)Style.styleNew;
+            if (bLayeredChange)
             {
-               BOOL LayeredChanged = ((Window->ExStyle ^ (DWORD)Style.styleNew) & WS_EX_LAYERED) != 0;
-
-               Window->ExStyle = (DWORD)Style.styleNew;
-               if (LayeredChanged)
-                  IntCompositionOnLayeredStyleChange(Window);
+               IntLayeredOnStyleChange(Window);
+               IntCompositionOnLayeredStyleChange(Window);
+               if (!(Window->ExStyle & WS_EX_LAYERED))
+                  IntLayeredChangeEnd(Window);
             }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);

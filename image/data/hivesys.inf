@@ -2124,6 +2124,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","ObjectName",0x00000000,"LocalSy
 HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Type",0x00010001,0x00000010
 
+HKLM,"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",,0x00000012
+
 ; Audio Service
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DisplayName",0x00000000,%AUDIO_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Description",0x00000000,%AUDIO_SERVICE_DESCRIPTION%

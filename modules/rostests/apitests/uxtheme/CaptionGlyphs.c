@@ -605,7 +605,10 @@ static void TestCaptionButtons(void)
     TITLEBARINFOEX Info = {sizeof(Info)};
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
+    BOOL NoTransition = TRUE, Composed = FALSE;
+    HRESULT Hr;
     HWND Wnd;
+    MSG Msg;
     UINT Dpi;
 
     if (!pSetThreadDpiAwarenessContext || !pGetDpiForSystem)
@@ -621,7 +624,7 @@ static void TestCaptionButtons(void)
     Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     RegisterClassW(&Class);
-    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    Wnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"Caption glyphs", WS_OVERLAPPEDWINDOW,
                           MulDiv(40, Dpi, 96), MulDiv(40, Dpi, 96), MulDiv(360, Dpi, 96), MulDiv(200, Dpi, 96), NULL,
                           NULL, Class.hInstance, NULL);
     ok(Wnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
@@ -630,11 +633,26 @@ static void TestCaptionButtons(void)
         pSetThreadDpiAwarenessContext(OldContext);
         return;
     }
+    Hr = DwmSetWindowAttribute(Wnd, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    ok(Hr == S_OK, "The opening animation could not be turned off: %#lx\n", Hr);
+    ShowWindow(Wnd, SW_SHOWNORMAL);
     SetForegroundWindow(Wnd);
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
-    Pump(800);
+    UpdateWindow(Wnd);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    /* Without a compositor the window already drew on the screen */
+    Hr = DwmIsCompositionEnabled(&Composed);
+    ok(Hr == S_OK, "DwmIsCompositionEnabled failed: %#lx\n", Hr);
+    if (Composed)
+    {
+        Hr = DwmFlush();
+        ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
+    }
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
-    if (Dpi <= 96)
+    if (Hr != S_OK)
+        skip("The window is not on the screen\n");
+    else if (Dpi <= 96)
     {
         HTHEME Theme = OpenThemeData(Wnd, L"WINDOW");
 

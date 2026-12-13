@@ -205,7 +205,7 @@ UXTHEME_ApplyDefaultMetrics(PTHEME_FILE ThemeFile)
     if (!Open)
         return FALSE;
     if (Count > 0)
-        SetSysColors(Count, Elements, Colors);
+        UserSetSysColorTable(FALSE, Count, Elements, Colors);
     if (FlatMenus >= 0)
         SystemParametersInfoW(SPI_SETFLATMENU, 0, (PVOID)(INT_PTR)FlatMenus, 0);
     return TRUE;

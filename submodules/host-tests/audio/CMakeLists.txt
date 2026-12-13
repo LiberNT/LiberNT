@@ -23,4 +23,14 @@ if(Python3_Interpreter_FOUND)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ks-release-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${KS_CASE})
     endforeach()
+    foreach(HDA_CASE running tag again)
+        add_test(NAME audio.hdaudbus_unregister.${HDA_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hdaudbus-unregister-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cxx ${CMAKE_CXX_COMPILER} --case ${HDA_CASE})
+    endforeach()
+    foreach(NOTIFY_CASE delivered self idle)
+        add_test(NAME audio.mmdevapi_unregister.${NOTIFY_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mmdevapi-unregister-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${NOTIFY_CASE})
+    endforeach()
 endif()

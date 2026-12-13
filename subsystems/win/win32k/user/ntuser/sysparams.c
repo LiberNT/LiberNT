@@ -1378,6 +1378,7 @@ SpiSetBootScreenWallpaper(VOID)
 static BOOL
 SpiRecalcChildrenNC(PWND pwndParent)
 {
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
     PWND pwndCurrent;
     HWND *ahwnd;
     USER_REFERENCE_ENTRY Ref;
@@ -1398,7 +1399,8 @@ SpiRecalcChildrenNC(PWND pwndParent)
                                               pwndCurrent->rcWindow.right-pwndCurrent->rcWindow.left
                                               ,pwndCurrent->rcWindow.bottom - pwndCurrent->rcWindow.top,
                               SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_NOCOPYBITS|
-                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW);
+                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW|
+                              (pwndCurrent->head.pti != pti ? SWP_ASYNCWINDOWPOS : 0));
         if (!(pwndCurrent->state & WNDS_DESTROYED))
             SpiRecalcChildrenNC(pwndCurrent);
         UserDerefObjectCo(pwndCurrent);

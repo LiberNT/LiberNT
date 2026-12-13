@@ -15,6 +15,7 @@ list(APPEND SOURCE
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c
+    TaskPreview.c
     TaskbarGrouping.c
     TrayChevron.c
     VolumeOsd.c

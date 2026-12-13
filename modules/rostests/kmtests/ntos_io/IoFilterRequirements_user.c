@@ -811,6 +811,80 @@ static VOID CheckApplicationHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
     CloseHandle(AppHolder.Heard);
 }
 
+static DWORD CALLBACK CmHolderCallback(HCMNOTIFICATION Notify, PVOID Context, CM_NOTIFY_ACTION Action,
+                                       PCM_NOTIFY_EVENT_DATA EventData, DWORD EventDataSize)
+{
+    LONG Index;
+
+    UNREFERENCED_PARAMETER(Notify);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(EventData);
+    UNREFERENCED_PARAMETER(EventDataSize);
+
+    Index = InterlockedIncrement(&AppHolder.Count) - 1;
+    if (Index < (LONG)RTL_NUMBER_OF(AppHolder.Codes))
+        AppHolder.Codes[Index] = (DWORD)Action;
+    SetEvent(AppHolder.Heard);
+
+    if (Action != CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+        return ERROR_SUCCESS;
+    if (AppHolder.Deny)
+        return ERROR_CANCELLED;
+    CloseHandle(AppHolder.File);
+    AppHolder.File = INVALID_HANDLE_VALUE;
+    return ERROR_SUCCESS;
+}
+
+/* The same holder registered through CM_Register_Notification on its handle: its callback answers the query */
+static VOID CheckCmHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
+{
+    WCHAR VetoName[MAX_PATH], Path[MAX_PATH] = L"\\\\?\\GLOBALROOT";
+    PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
+    ULONG Size = sizeof(Path) - sizeof(L"\\\\?\\GLOBALROOT");
+    HCMNOTIFICATION Notify = NULL;
+    CM_NOTIFY_FILTER Filter;
+    CONFIGRET Result;
+
+    ZeroMemory(&AppHolder, sizeof(AppHolder));
+    AppHolder.Deny = Deny;
+    ok_once(CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_PHYSICAL_DEVICE_OBJECT_NAME, NULL,
+                                              Path + wcslen(Path), &Size, 0), (ULONG)CR_SUCCESS);
+    AppHolder.File = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(AppHolder.File != INVALID_HANDLE_VALUE, "%ls cannot be opened: %lu\n", Path, GetLastError());
+    if (AppHolder.File == INVALID_HANDLE_VALUE)
+        return;
+    AppHolder.Heard = CreateEventW(NULL, FALSE, FALSE, NULL);
+
+    ZeroMemory(&Filter, sizeof(Filter));
+    Filter.cbSize = sizeof(Filter);
+    Filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+    Filter.u.DeviceHandle.hTarget = AppHolder.File;
+    ok_once(CM_Register_Notification(&Filter, NULL, CmHolderCallback, &Notify), (ULONG)CR_SUCCESS);
+
+    Result = CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK);
+    ok(HeardCode(CM_NOTIFY_ACTION_DEVICEQUERYREMOVE, 0), "The callback was not asked before the removal\n");
+    if (Deny)
+    {
+        ok_eq_ulong(Result, (ULONG)CR_REMOVE_VETOED);
+        ok(ChildStarted(Bus, 0), "The child went although the callback denied its removal\n");
+        ok(HeardCode(CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED, TEST_WAIT_MS),
+           "The callback did not hear that the removal failed\n");
+    }
+    else
+    {
+        ok_eq_ulong(Result, (ULONG)CR_SUCCESS);
+        ok(AppHolder.File == INVALID_HANDLE_VALUE, "The callback kept its handle\n");
+        ok(HeardCode(CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE, TEST_WAIT_MS),
+           "The callback did not hear that the removal completed\n");
+    }
+
+    if (Notify != NULL)
+        ok_once(CM_Unregister_Notification(Notify), (ULONG)CR_SUCCESS);
+    if (AppHolder.File != INVALID_HANDLE_VALUE)
+        CloseHandle(AppHolder.File);
+    CloseHandle(AppHolder.Heard);
+}
+
 static VOID CheckApplicationRemoval(DEVINST Bus)
 {
     DEVINST Child;
@@ -825,6 +899,11 @@ static VOID CheckApplicationRemoval(DEVINST Bus)
     CheckApplicationHolder(Bus, Child, FALSE);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
     ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
+
+    CheckCmHolder(Bus, Child, TRUE);
+    CheckCmHolder(Bus, Child, FALSE);
+    ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again after the callback let it go\n");
 }
 
 static VOID CheckTargetRemoval(DEVINST Bus)
