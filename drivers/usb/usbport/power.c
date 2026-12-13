@@ -111,6 +111,7 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
+    KIRQL OldIrql;
 
     DPRINT("USBPORT_SuspendController \n");
 
@@ -126,6 +127,13 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
         return;
     }
 
+    /* Another processor can have started a transfer after the flush */
+    KeAcquireSpinLock(&FdoExtension->FlushPendingTransferSpinLock, &OldIrql);
+    FdoExtension->PendingTransfersStopped = TRUE;
+    KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock, OldIrql);
+
+    USBPORT_FlushController(FdoDevice);
+
     FdoExtension->TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
@@ -136,7 +144,10 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
         Packet->SuspendController(FdoExtension->MiniPortExt);
     }
 
+    KeAcquireSpinLock(&FdoExtension->FlushPendingTransferSpinLock, &OldIrql);
     FdoExtension->Flags |= USBPORT_FLAG_HC_SUSPEND;
+    FdoExtension->PendingTransfersStopped = FALSE;
+    KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock, OldIrql);
 }
 
 NTSTATUS

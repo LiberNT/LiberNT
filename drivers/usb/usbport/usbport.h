@@ -526,6 +526,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
   KDPC TransferFlushDpc;
   KSPIN_LOCK FlushTransferSpinLock;
   KSPIN_LOCK FlushPendingTransferSpinLock;
+  BOOLEAN PendingTransfersStopped; // FlushPendingTransferSpinLock
   /* Timer */
   ULONG TimerValue; // Timer period (500) msec. default
   ULONG TimerFlags;

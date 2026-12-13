@@ -928,6 +928,17 @@ USBPORT_FlushPendingTransfers(IN PUSBPORT_ENDPOINT Endpoint)
             }
         }
 
+        if (FdoExtension->PendingTransfersStopped)
+        {
+            /* The worker still has to finish the started transfers */
+            KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+            KeReleaseSpinLock(&FdoExtension->FlushPendingTransferSpinLock,
+                              OldIrql);
+
+            IsEnd = TRUE;
+            goto Worker;
+        }
+
         List = Endpoint->PendingTransferList.Flink;
 
         if (List == NULL || IsListEmpty(&Endpoint->PendingTransferList))
