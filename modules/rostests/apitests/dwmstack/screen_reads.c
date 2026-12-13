@@ -461,6 +461,8 @@ static BOOL
 WaitForRestart(HWND Window)
 {
     UINT_PTR Watchdog = SetTimer(NULL, 0, GUARD_TIME, NULL);
+    DWORD Start = GetTickCount();
+    HRESULT Flush = E_PENDING;
     BOOL Presented = FALSE;
     MSG Message;
 
@@ -470,10 +472,17 @@ WaitForRestart(HWND Window)
         if (!Message.hwnd && Message.message == WM_TIMER)
             break;
         DispatchMessageW(&Message);
-        /* The exit of the old compositor asks for a paint too, and a flush fails until the new one is there */
-        if (Message.hwnd == Window && Message.message == WM_PAINT)
-            Presented = DwmFlush() == S_OK;
+        if (Message.hwnd != Window || Message.message != WM_PAINT)
+            continue;
+        /* The exit of the old compositor asks for a paint too, and a flush fails until the new one is there.
+         * A new one that is still starting can outlast a flush, and asks for no other paint. */
+        do
+        {
+            Flush = DwmFlush();
+        } while (Flush == HRESULT_FROM_WIN32(ERROR_TIMEOUT) && GetTickCount() - Start < GUARD_TIME);
+        Presented = Flush == S_OK;
     }
+    ok(Presented, "No new compositor presented a frame, the last flush gave %#lx\n", Flush);
     if (Watchdog)
         KillTimer(NULL, Watchdog);
     return Presented;
@@ -502,10 +511,7 @@ CheckRestart(HDC Screen, HWND Window)
     if (!Ended)
         return;
     if (!WaitForRestart(Window))
-    {
-        ok(FALSE, "No new compositor presented a frame\n");
         return;
-    }
     CheckDraw(Screen, Window, RGB(255, 255, 0), "After a compositor restart");
     CheckDraw(Screen, Window, RGB(0, 255, 255), "After a compositor restart");
 }
