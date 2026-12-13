@@ -53,6 +53,8 @@ if(Python3_Interpreter_FOUND)
     endforeach()
     add_test(NAME ke.arm64_branch_predictor COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-branch-predictor-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ke.cmbatt_wake COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cmbatt-wake-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     foreach(PAGED_CASE ndis_environment ndis_processor_type ndis_version ndis_network_address arp_for_another_host
                        arp_for_this_host hardware_address_query display_string_kernel display_string_user
                        resource_database)
