@@ -10343,23 +10343,31 @@ CheckEarzuMenuGlass(HMODULE Engine)
     typedef HRESULT(WINAPI * PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
     typedef HRESULT(WINAPI * PFN_GLASS)(HLNTSTYLE, PCWSTR, PULONG, PULONG);
     typedef VOID(WINAPI * PFN_CLOSE)(HLNTSTYLE);
+    typedef HRESULT(WINAPI * PFN_PUBLISH)(VOID);
+    typedef ULONG(WINAPI * PFN_READS)(VOID);
     PFN_OPEN_ACTIVE pOpen = (PFN_OPEN_ACTIVE)GetProcAddress(Engine, "LntThemeOpenActiveStyle");
     PFN_LUMA pLuma = (PFN_LUMA)GetProcAddress(Engine, "LntThemeGetWallpaperLuma");
     PFN_ADAPTIVE pAdaptive = (PFN_ADAPTIVE)GetProcAddress(Engine, "LntThemeGetAdaptiveGlass");
     PFN_GLASS pGlass = (PFN_GLASS)GetProcAddress(Engine, "LntThemeGetStyleGlass");
     PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle");
+    PFN_PUBLISH pPublish = (PFN_PUBLISH)GetProcAddress(Engine, "LntThemePublishDesktopEffects");
+    PFN_READS pReads = (PFN_READS)GetProcAddress(Engine, "LntThemeGetBackdropReadCount");
     LNTMENUGLASS *Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
     HLNTSTYLE Style = NULL;
-    ULONG Blur = 0, Saturation = 0, Alpha = 0, Luma = 0, Level, Mismatch = 0;
+    ULONG Blur = 0, Saturation = 0, Alpha = 0, Luma = 0, Level, Reads, Mismatch = 0;
     COLORREF Tint = 0;
     RECT Cell;
 
-    ok(pOpen && pLuma && pAdaptive && pGlass && pClose && Glass, "The adaptive glass exports are missing\n");
-    if (!pOpen || !pLuma || !pAdaptive || !pGlass || !pClose || !Glass)
+    ok(pOpen && pLuma && pAdaptive && pGlass && pClose && pPublish && pReads && Glass, "The adaptive glass exports are missing\n");
+    if (!pOpen || !pLuma || !pAdaptive || !pGlass || !pClose || !pPublish || !pReads || !Glass)
     {
         free(Glass);
         return;
     }
+    Reads = pReads();
+    ok(pPublish() == S_OK, "The desktop effects were not published\n");
+    Reads = pReads() - Reads;
+    ok(Reads == 1, "Publishing the menu glass read the wallpaper settings %lu times\n", Reads);
     Glass->cbSize = sizeof(*Glass);
     ok(SystemParametersInfoW(SPI_GETLNTMENUGLASS, 0, Glass, 0), "SPI_GETLNTMENUGLASS failed, error %lu\n",
        GetLastError());
@@ -10384,6 +10392,12 @@ CheckEarzuMenuGlass(HMODULE Engine)
         Cell.bottom = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, 19, LNT_GLASS_GRID_ROWS);
         ok(pLuma(Style, &Cell, &Luma) == S_OK && Glass->bLuma[18][32] == Luma / 4,
            "The published wallpaper luma at the screen centre is %u instead of %lu\n", Glass->bLuma[18][32] * 4, Luma);
+        Cell.left = Glass->rcGrid.left + MulDiv(Glass->rcGrid.right - Glass->rcGrid.left, 63, LNT_GLASS_GRID_COLUMNS);
+        Cell.right = Glass->rcGrid.right;
+        Cell.top = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, 35, LNT_GLASS_GRID_ROWS);
+        Cell.bottom = Glass->rcGrid.bottom;
+        ok(pLuma(Style, &Cell, &Luma) == S_OK && Glass->bLuma[35][63] == Luma / 4,
+           "The published wallpaper luma in the last corner is %u instead of %lu\n", Glass->bLuma[35][63] * 4, Luma);
         pClose(Style);
     }
     free(Glass);
