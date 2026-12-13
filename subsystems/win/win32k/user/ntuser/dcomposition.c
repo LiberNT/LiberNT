@@ -143,6 +143,8 @@ typedef struct _DCOMP_SURFACE
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
     BOOLEAN PendingUpdate;
     BOOLEAN Destroyed;
     BOOLEAN InProcessList;
@@ -2779,6 +2781,7 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         Request->Info.Magic != DWM_DX_SURFACE_INFO_MAGIC ||
         Request->Info.Width == 0 || Request->Info.Height == 0 ||
         Request->Info.Width > MAXLONG || Request->Info.Height > MAXLONG ||
+        Request->SourceWidth > Request->Info.Width || Request->SourceHeight > Request->Info.Height ||
         (Request->Info.Format != DWM_DX_FORMAT_B8G8R8A8_UNORM &&
          Request->Info.Format != DWM_DX_FORMAT_R8G8B8A8_UNORM &&
          Request->Info.Format != DWM_DX_FORMAT_R10G10B10A2_UNORM &&
@@ -2837,6 +2840,8 @@ DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
         Surface->Width = Request->Info.Width;
         Surface->Height = Request->Info.Height;
         Surface->Format = Request->Info.Format;
+        Surface->SourceWidth = Request->SourceWidth ? Request->SourceWidth : Request->Info.Width;
+        Surface->SourceHeight = Request->SourceHeight ? Request->SourceHeight : Request->Info.Height;
         Surface->Flags = Request->Flags & (DWM_DCOMP_SURFACE_PREMULTIPLIED | DWM_DCOMP_SURFACE_RETAINED |
                                            DWM_DCOMP_SURFACE_STRAIGHT_ALPHA);
         Surface->PublishedUpdateId = ++g_NextSurfaceUpdateId;
@@ -3058,6 +3063,8 @@ DCompOpPullBatches(DWM_DCOMP_EXCHANGE *Request)
                     Rec.Height = Surface->Height;
                     Rec.Format = Surface->Format;
                     Rec.Flags = Surface->Flags;
+                    Rec.SourceWidth = Surface->SourceWidth;
+                    Rec.SourceHeight = Surface->SourceHeight;
                     RtlCopyMemory(Scratch + Written, &Header, sizeof(Header));
                     Written += sizeof(Header);
                     RtlCopyMemory(Scratch + Written, &Rec, sizeof(Rec));
