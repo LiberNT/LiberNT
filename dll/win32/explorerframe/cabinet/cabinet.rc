@@ -66,6 +66,10 @@ BEGIN
     IDS_CAB_PREVIEW_SELECT "Select a file to preview."
     IDS_CAB_TITLE "File Explorer"
     IDS_CAB_TITLE_FORMAT "%s - File Explorer"
+    IDS_CAB_HOME "Home"
+    IDS_CAB_PINNED "Pinned"
+    IDS_CAB_LOCATION "Location"
+    IDS_CAB_NEW_FOLDER "New folder"
 END
 
 #pragma code_page(65001)

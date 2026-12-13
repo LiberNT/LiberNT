@@ -89,6 +89,11 @@ BOOL SIC_Initialize(void);
 void SIC_Destroy(void) DECLSPEC_HIDDEN;
 BOOL PidlToSicIndex (IShellFolder * sh, LPCITEMIDLIST pidl, BOOL bBigIcon, UINT uFlags, int * pIndex) DECLSPEC_HIDDEN;
 INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags ) DECLSPEC_HIDDEN;
+#ifdef __REACTOS__
+VOID SIC_ThemeChanged(VOID);
+BOOL SHELL32_UsesClassicIcons(VOID);
+INT SHELL32_ClassicIconIndex(LPCWSTR file, INT index);
+#endif
 extern INT ShellLargeIconSize;
 extern INT ShellSmallIconSize;
 extern INT ShellIconBPP;
@@ -96,6 +101,7 @@ BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList
 #ifdef __REACTOS__
 HIMAGELIST SIC_GetImageList(INT iImageList);
 HIMAGELIST SIC_AcquireViewImageList(INT size);
+HIMAGELIST SIC_AcquirePaddedViewImageList(INT width, INT height, INT x, INT y, INT size);
 void SIC_ReleaseViewImageList(HIMAGELIST icons);
 #endif
 

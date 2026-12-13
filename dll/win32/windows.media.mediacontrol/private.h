@@ -73,6 +73,10 @@
         impl_type *impl = impl_from( iface );                                                      \
         return IInspectable_GetTrustLevel( (IInspectable *)(expr), trust_level );                  \
     }
+#ifdef __REACTOS__
+extern IActivationFactory *session_manager_factory;
+#endif
+
 #define DEFINE_IINSPECTABLE( pfx, iface_type, impl_type, base_iface )                              \
     DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
 

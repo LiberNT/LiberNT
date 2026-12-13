@@ -1828,7 +1828,13 @@ BroadcastOpen(PIRP Irp)
                     if (NT_SUCCESS(Status))
                     {
                         Status = ObReferenceObjectByHandle(Handle, 0, 0, 0, (PVOID *)&Ccb->FileObject, &HandleInfo);
-                        ZwClose(Handle);
+                    }
+                    ZwClose(Handle);
+
+                    if (!NT_SUCCESS(Status) && Ccb != NULL)
+                    {
+                        MupFreeNode(Ccb);
+                        Ccb = NULL;
                     }
                 }
 

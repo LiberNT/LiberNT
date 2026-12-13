@@ -10,6 +10,8 @@
 #include <openh264.h>
 #endif
 #include <powrprof.h>
+#include <winioctl.h>
+#include <ntddvdeo.h>
 #include <algorithm>
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
@@ -66,30 +68,6 @@ RenameComputer(HWND owner)
         return;
     }
     PromptRestart(owner, Str(IDS_RESTART_RENAME));
-}
-
-void
-BuildSystem(PageBuilder &page)
-{
-    SettingsHost *host = page.Host;
-
-    page.Hero(ComputerName(), ProductName(), L"desktop_20_regular").Action = Str(IDS_RENAME);
-    page.Groups.back().Rows.back().Invoke = [host](int) { RenameComputer(host->Window()); };
-    page.Group();
-    page.Navigate(Str(IDS_PAGE_DISPLAY), Str(IDS_DISPLAY_DESC), L"desktop_20_regular", PageId::Display).Keywords =
-        Str(IDS_DISPLAY_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_SOUND), Str(IDS_SOUND_DESC), L"speaker_2_20_regular", PageId::Sound).Keywords =
-        Str(IDS_SOUND_KEYWORDS);
-    page.Navigate(Str(IDS_PAGE_POWER), Str(IDS_POWER_DESC), L"power_20_regular", PageId::Power);
-    page.Navigate(Str(IDS_PAGE_STORAGE), Str(IDS_STORAGE_DESC), L"storage_20_regular", PageId::Storage);
-    page.Navigate(Str(IDS_PAGE_MULTITASKING), Str(IDS_MULTITASKING_DESC), L"window_multiple_20_regular",
-                  PageId::Multitasking);
-    page.Navigate(Str(IDS_PAGE_BOOTLOADER), Str(IDS_BOOTLOADER_DESC), L"power_20_regular", PageId::BootLoader).Keywords =
-        Str(IDS_BOOTLOADER_KEYWORDS);
-    if (PageAvailable(FindPage(PageId::RemoteDesktop)))
-        page.Navigate(Str(IDS_PAGE_REMOTE_DESKTOP), Str(IDS_REMOTE_DESKTOP_DESC), L"desktop_20_regular",
-                      PageId::RemoteDesktop);
-    page.Navigate(Str(IDS_PAGE_ABOUT), Str(IDS_ABOUT_DESC), L"info_20_regular", PageId::About);
 }
 
 struct DisplayMode
@@ -328,41 +306,11 @@ ApplyDisplayMode(HWND owner, const std::wstring &device, DEVMODEW mode)
 
 static const UINT ScaleSteps[] = { 100, 125, 150, 175, 200, 225, 250 };
 
-void
-BuildDisplay(PageBuilder &page)
+static void
+DisplayModes(const std::wstring &device, DEVMODEW &current, std::vector<DisplayMode> &modes,
+             std::vector<DisplayMode> &sizes)
 {
-    std::vector<std::wstring> names, labels, options;
-    std::vector<DisplayMode> modes, sizes;
-    std::wstring device;
-    DEVMODEW current = { };
-    DISPLAY_DEVICEW adapter = { sizeof(adapter) };
-    SettingsHost *host = page.Host;
-    int selected = 0, sizeIndex = -1, frequencyIndex = -1;
-    DWORD logPixels;
-
-    if (page.Indexing)
-    {
-        page.Group(Str(IDS_SCALE_LAYOUT));
-        page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
-        return;
-    }
-    labels = DisplayDevices(names);
-    for (size_t i = 0; i < names.size(); i++)
-    {
-        if (names[i] == page.Param)
-            selected = (int)i;
-    }
-    if (names.empty())
-    {
-        page.Group();
-        page.Text(Str(IDS_NO_DISPLAY));
-        return;
-    }
-    device = names[selected];
+    current = { };
     current.dmSize = sizeof(current);
     EnumDisplaySettingsExW(device.c_str(), ENUM_CURRENT_SETTINGS, &current, 0);
     for (DWORD i = 0; ; i++)
@@ -390,6 +338,169 @@ BuildDisplay(PageBuilder &page)
     }
     std::sort(sizes.begin(), sizes.end(), [](const DisplayMode &a, const DisplayMode &b)
               { return a.Width * a.Height > b.Width * b.Height; });
+}
+
+static void
+AddScaleRow(PageBuilder &page)
+{
+    std::vector<std::wstring> options;
+    SettingsHost *host = page.Host;
+    DWORD logPixels = GetDpiForSystem();
+    int sizeIndex = -1;
+
+    for (UINT i = 0; i < _countof(ScaleSteps); i++)
+    {
+        options.push_back(Printf(L"%u%%", ScaleSteps[i]));
+        if (MulDiv(96, ScaleSteps[i], 100) == (int)logPixels)
+            sizeIndex = (int)i;
+    }
+    page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
+                [host](int index)
+                {
+                    DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
+                    if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
+                                    L"LogPixels", dpi) ||
+                        !WriteDword(HKEY_LOCAL_MACHINE,
+                                    L"SYSTEM\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts",
+                                    L"LogPixels", dpi))
+                    {
+                        ShowError(host->Window(), ERROR_ACCESS_DENIED);
+                        return;
+                    }
+                    WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
+                    PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
+                }).Enabled = IsAdmin();
+}
+
+static void
+AddResolutionRow(PageBuilder &page, const std::wstring &device, const DEVMODEW &current,
+                 const std::vector<DisplayMode> &sizes)
+{
+    std::vector<std::wstring> options;
+    SettingsHost *host = page.Host;
+    int sizeIndex = -1;
+
+    for (size_t i = 0; i < sizes.size(); i++)
+    {
+        options.push_back(Printf(L"%lu \x00D7 %lu", sizes[i].Width, sizes[i].Height));
+        if (sizes[i].Width == current.dmPelsWidth && sizes[i].Height == current.dmPelsHeight)
+            sizeIndex = (int)i;
+    }
+    page.Choice(Str(IDS_RESOLUTION), Str(IDS_RESOLUTION_DESC), L"desktop_20_regular", options, sizeIndex,
+                [host, device, sizes, current](int index)
+                {
+                    DEVMODEW mode = current;
+                    mode.dmPelsWidth = sizes[index].Width;
+                    mode.dmPelsHeight = sizes[index].Height;
+                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                    ApplyDisplayMode(host->Window(), device, mode);
+                });
+}
+
+static HANDLE
+OpenBuiltInDisplay()
+{
+    return CreateFileW(L"\\\\.\\LCD", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, 0, NULL);
+}
+
+static bool
+QueryBrightness(int *percent)
+{
+    DISPLAY_BRIGHTNESS display;
+    HANDLE lcd = OpenBuiltInDisplay();
+    DWORD bytes = 0;
+    bool result;
+
+    if (lcd == INVALID_HANDLE_VALUE)
+        return false;
+    result = DeviceIoControl(lcd, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, NULL, 0, &display, sizeof(display), &bytes,
+                             NULL) &&
+             bytes >= sizeof(display);
+    CloseHandle(lcd);
+    if (result)
+        *percent = (display.ucDisplayPolicy & DISPLAYPOLICY_DC) ? display.ucDCBrightness : display.ucACBrightness;
+    return result;
+}
+
+static void
+SetBrightness(int percent)
+{
+    DISPLAY_BRIGHTNESS display;
+    HANDLE lcd = OpenBuiltInDisplay();
+    DWORD bytes = 0;
+
+    if (lcd == INVALID_HANDLE_VALUE)
+        return;
+    if (DeviceIoControl(lcd, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, NULL, 0, &display, sizeof(display), &bytes, NULL) &&
+        bytes >= sizeof(display))
+    {
+        percent = (std::max)(0, (std::min)(percent, 100));
+        if (display.ucDisplayPolicy & DISPLAYPOLICY_DC)
+        {
+            display.ucDisplayPolicy = DISPLAYPOLICY_DC;
+            display.ucDCBrightness = (UCHAR)percent;
+        }
+        else
+        {
+            display.ucDisplayPolicy = DISPLAYPOLICY_AC;
+            display.ucACBrightness = (UCHAR)percent;
+        }
+        DeviceIoControl(lcd, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, &display, sizeof(display), NULL, 0, &bytes, NULL);
+    }
+    CloseHandle(lcd);
+}
+
+static std::wstring
+PrimaryDisplay()
+{
+    for (DWORD i = 0; ; i++)
+    {
+        DISPLAY_DEVICEW candidate = { sizeof(candidate) };
+
+        if (!EnumDisplayDevicesW(NULL, i, &candidate, 0))
+            break;
+        if (candidate.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            return candidate.DeviceName;
+    }
+    return std::wstring();
+}
+
+void
+BuildDisplay(PageBuilder &page)
+{
+    std::vector<std::wstring> names, labels, options;
+    std::vector<DisplayMode> modes, sizes;
+    std::wstring device;
+    DEVMODEW current = { };
+    DISPLAY_DEVICEW adapter = { sizeof(adapter) };
+    SettingsHost *host = page.Host;
+    int selected = 0, frequencyIndex = -1;
+
+    if (page.Indexing)
+    {
+        page.Group(Str(IDS_SCALE_LAYOUT));
+        page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
+        return;
+    }
+    labels = DisplayDevices(names);
+    for (size_t i = 0; i < names.size(); i++)
+    {
+        if (names[i] == page.Param)
+            selected = (int)i;
+    }
+    if (names.empty())
+    {
+        page.Group();
+        page.Text(Str(IDS_NO_DISPLAY));
+        return;
+    }
+    device = names[selected];
+    DisplayModes(device, current, modes, sizes);
 
     if (labels.size() > 1)
     {
@@ -485,48 +596,8 @@ BuildDisplay(PageBuilder &page)
     }
 
     page.Group(Str(IDS_SCALE_LAYOUT));
-    logPixels = GetDpiForSystem();
-    options.clear();
-    for (UINT i = 0; i < _countof(ScaleSteps); i++)
-    {
-        options.push_back(Printf(L"%u%%", ScaleSteps[i]));
-        if (MulDiv(96, ScaleSteps[i], 100) == (int)logPixels)
-            sizeIndex = (int)i;
-    }
-    page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
-                [host](int index)
-                {
-                    DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
-                    if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
-                                    L"LogPixels", dpi) ||
-                        !WriteDword(HKEY_LOCAL_MACHINE,
-                                    L"SYSTEM\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts",
-                                    L"LogPixels", dpi))
-                    {
-                        ShowError(host->Window(), ERROR_ACCESS_DENIED);
-                        return;
-                    }
-                    WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
-                    PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
-                }).Enabled = IsAdmin();
-
-    options.clear();
-    sizeIndex = -1;
-    for (size_t i = 0; i < sizes.size(); i++)
-    {
-        options.push_back(Printf(L"%lu \x00D7 %lu", sizes[i].Width, sizes[i].Height));
-        if (sizes[i].Width == current.dmPelsWidth && sizes[i].Height == current.dmPelsHeight)
-            sizeIndex = (int)i;
-    }
-    page.Choice(Str(IDS_RESOLUTION), Str(IDS_RESOLUTION_DESC), L"desktop_20_regular", options, sizeIndex,
-                [host, device, sizes, current](int index)
-                {
-                    DEVMODEW mode = current;
-                    mode.dmPelsWidth = sizes[index].Width;
-                    mode.dmPelsHeight = sizes[index].Height;
-                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-                    ApplyDisplayMode(host->Window(), device, mode);
-                });
+    AddScaleRow(page);
+    AddResolutionRow(page, device, current, sizes);
 
     options.clear();
     options.push_back(Str(IDS_LANDSCAPE));
@@ -648,24 +719,14 @@ AddPowerTime(PageBuilder &page, const GUID &scheme, const GUID &subgroup, const 
                 });
 }
 
-void
-BuildPower(PageBuilder &page)
+static GUID
+AddPowerModeRow(PageBuilder &page)
 {
-    SYSTEM_POWER_STATUS status = { };
     GUID *active = NULL, scheme = { };
-    std::vector<std::wstring> names, actions;
+    std::vector<std::wstring> names;
     std::vector<GUID> schemes;
-    bool battery;
     int selected = -1;
-    DWORD action = 0;
 
-    battery = !page.Indexing && GetSystemPowerStatus(&status) && status.BatteryFlag != 128 &&
-              status.BatteryFlag != 255;
-    if (battery)
-    {
-        std::wstring detail = Str(status.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
-        page.Hero(Format(IDS_BATTERY_PERCENT, status.BatteryLifePercent), detail, L"battery_saver_20_regular");
-    }
     if (!page.Indexing && PowerGetActiveScheme(NULL, &active) == ERROR_SUCCESS && active)
     {
         scheme = *active;
@@ -690,9 +751,50 @@ BuildPower(PageBuilder &page)
             names.push_back(name);
         }
     }
-    page.Group(Str(IDS_POWER));
     page.Choice(Str(IDS_POWER_MODE), Str(IDS_POWER_MODE_DESC), L"battery_saver_20_regular", names, selected,
                 [schemes](int index) { PowerSetActiveScheme(NULL, &schemes[index]); }).Enabled = !schemes.empty();
+    return scheme;
+}
+
+static void
+AddDriveRow(PageBuilder &page, LPCWSTR drive)
+{
+    ULARGE_INTEGER available, total, freeBytes;
+    WCHAR label[MAX_PATH] = L"", fileSystem[64] = L"";
+    std::wstring root = drive, title;
+
+    if (!GetDiskFreeSpaceExW(drive, &available, &total, &freeBytes) || !total.QuadPart)
+        return;
+    GetVolumeInformationW(drive, label, _countof(label), NULL, NULL, NULL, fileSystem, _countof(fileSystem));
+    title = Printf(L"%s (%c:)", label[0] ? label : Str(IDS_LOCAL_DISK).c_str(), drive[0]);
+    SettingRow &row = page.Link(title,
+                                Format(IDS_DRIVE_USAGE, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
+                                       Bytes(total.QuadPart).c_str(), Bytes(freeBytes.QuadPart).c_str(), fileSystem),
+                                L"hard_drive_20_regular",
+                                [root](int) { ShellExecuteW(NULL, L"open", root.c_str(), NULL, NULL, SW_SHOWNORMAL); });
+    row.Bar = true;
+    row.Max = 1000;
+    row.Position = (int)((total.QuadPart - freeBytes.QuadPart) * 1000 / total.QuadPart);
+}
+
+void
+BuildPower(PageBuilder &page)
+{
+    SYSTEM_POWER_STATUS status = { };
+    GUID scheme;
+    std::vector<std::wstring> actions;
+    bool battery;
+    DWORD action = 0;
+
+    battery = !page.Indexing && GetSystemPowerStatus(&status) && status.BatteryFlag != 128 &&
+              status.BatteryFlag != 255;
+    if (battery)
+    {
+        std::wstring detail = Str(status.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
+        page.Hero(Format(IDS_BATTERY_PERCENT, status.BatteryLifePercent), detail, L"battery_saver_20_regular");
+    }
+    page.Group(Str(IDS_POWER));
+    scheme = AddPowerModeRow(page);
 
     page.Group(Str(IDS_SCREEN_SLEEP));
     AddPowerTime(page, scheme, VideoSubgroupGuid, VideoPowerdownTimeoutGuid, true, IDS_SCREEN_OFF_AC,
@@ -878,29 +980,10 @@ BuildStorage(PageBuilder &page)
     {
         for (LPCWSTR drive = drives; *drive; drive += wcslen(drive) + 1)
         {
-            ULARGE_INTEGER available, total, freeBytes;
-            WCHAR label[MAX_PATH] = L"", fileSystem[64] = L"";
             UINT type = GetDriveTypeW(drive);
-            std::wstring root = drive, title;
 
-            if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE)
-                continue;
-            if (!GetDiskFreeSpaceExW(drive, &available, &total, &freeBytes) || !total.QuadPart)
-                continue;
-            GetVolumeInformationW(drive, label, _countof(label), NULL, NULL, NULL, fileSystem, _countof(fileSystem));
-            title = Printf(L"%s (%c:)", label[0] ? label : Str(IDS_LOCAL_DISK).c_str(), drive[0]);
-            {
-                SettingRow &row = page.Link(title,
-                                            Format(IDS_DRIVE_USAGE, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
-                                                   Bytes(total.QuadPart).c_str(), Bytes(freeBytes.QuadPart).c_str(),
-                                                   fileSystem),
-                                            L"hard_drive_20_regular",
-                                            [root](int) { ShellExecuteW(NULL, L"open", root.c_str(), NULL, NULL,
-                                                                        SW_SHOWNORMAL); });
-                row.Bar = true;
-                row.Max = 1000;
-                row.Position = (int)((total.QuadPart - freeBytes.QuadPart) * 1000 / total.QuadPart);
-            }
+            if (type == DRIVE_FIXED || type == DRIVE_REMOVABLE)
+                AddDriveRow(page, drive);
         }
     }
     AddCleanup(page);
@@ -908,6 +991,106 @@ BuildStorage(PageBuilder &page)
     page.Link(Str(IDS_DISK_MANAGEMENT), Str(IDS_DISK_MANAGEMENT_DESC), L"hard_drive_20_regular",
               [](int) { Launch(L"diskmgmt.exe"); });
 }
+
+void
+BuildSystem(PageBuilder &page)
+{
+    std::wstring model = page.Indexing ? std::wstring()
+                                       : ReadString(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS",
+                                                    L"SystemProductName");
+    SYSTEM_POWER_STATUS power;
+    bool battery = !page.Indexing && GetSystemPowerStatus(&power) && power.BatteryFlag != 128 && power.BatteryFlag != 255;
+    SettingRow &hero = page.Hero(ComputerName(), model.empty() ? ProductName() : model,
+                                 battery ? L"laptop_48_regular" : L"desktop_48_regular");
+    WCHAR root[MAX_PATH];
+
+    hero.Device = true;
+    if (!page.Indexing)
+    {
+        ULARGE_INTEGER available, total, freeBytes;
+        HeroTile update, storage;
+
+        update.Icon = L"arrow_sync_20_regular";
+        update.Title = Str(IDS_PAGE_UPDATE);
+        update.Detail = UpdateStatus();
+        update.Target = PageId::Update;
+        storage.Icon = L"storage_20_regular";
+        storage.Title = Str(IDS_PAGE_STORAGE);
+        storage.Target = PageId::Storage;
+        if (GetEnvironmentVariableW(L"SystemDrive", root, MAX_PATH - 1) && wcscat_s(root, L"\\") == 0 &&
+            GetDiskFreeSpaceExW(root, &available, &total, &freeBytes) && total.QuadPart)
+            storage.Detail = Format(IDS_STORAGE_USED, Bytes(total.QuadPart - freeBytes.QuadPart).c_str(),
+                                    Bytes(total.QuadPart).c_str());
+        hero.Tiles.push_back(update);
+        hero.Tiles.push_back(storage);
+    }
+    if (!page.Indexing)
+    {
+        std::wstring device = PrimaryDisplay();
+        std::vector<DisplayMode> modes, sizes;
+        DEVMODEW current;
+        int brightness;
+
+        page.Group(Str(IDS_PAGE_DISPLAY));
+        if (QueryBrightness(&brightness))
+        {
+            SettingRow &row = page.Slider(Str(IDS_BRIGHTNESS), Str(IDS_BRIGHTNESS_DESC), L"brightness_high_20_regular",
+                                          0, 100, brightness, [](int value) { SetBrightness(value); });
+            row.Live = true;
+            row.Label = [](int value) { return Printf(L"%d%%", value); };
+        }
+        AddScaleRow(page);
+        if (!device.empty())
+        {
+            DisplayModes(device, current, modes, sizes);
+            AddResolutionRow(page, device, current, sizes);
+        }
+
+        page.Group(Str(IDS_PAGE_SOUND));
+        if (!AddOutputAudioRows(page))
+            page.Groups.pop_back();
+
+        page.Group(Str(IDS_POWER_BATTERY));
+        if (battery)
+        {
+            std::wstring detail = Str(power.ACLineStatus == 1 ? IDS_PLUGGED_IN : IDS_ON_BATTERY);
+            int percent = power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : 0;
+
+            if (power.ACLineStatus != 1 && power.BatteryLifeTime != (DWORD)-1)
+                detail = Format(IDS_BATTERY_REMAINING, power.BatteryLifeTime / 3600, power.BatteryLifeTime / 60 % 60);
+            SettingRow &row = page.Info(Str(IDS_BATTERY_LEVEL), Printf(L"%d%%", percent), L"battery_8_20_regular");
+            row.Detail = detail;
+            row.Bar = true;
+            row.Max = 100;
+            row.Position = percent;
+        }
+        AddPowerModeRow(page);
+
+        if (GetEnvironmentVariableW(L"SystemDrive", root, MAX_PATH - 1) && wcscat_s(root, L"\\") == 0)
+        {
+            page.Group(Str(IDS_PAGE_STORAGE));
+            AddDriveRow(page, root);
+            if (page.Groups.back().Rows.empty())
+                page.Groups.pop_back();
+        }
+    }
+    page.Group();
+    page.Navigate(Str(IDS_PAGE_DISPLAY), Str(IDS_DISPLAY_DESC), L"desktop_20_regular", PageId::Display).Keywords =
+        Str(IDS_DISPLAY_KEYWORDS);
+    page.Navigate(Str(IDS_PAGE_SOUND), Str(IDS_SOUND_DESC), L"speaker_2_20_regular", PageId::Sound).Keywords =
+        Str(IDS_SOUND_KEYWORDS);
+    page.Navigate(Str(IDS_PAGE_POWER), Str(IDS_POWER_DESC), L"power_20_regular", PageId::Power);
+    page.Navigate(Str(IDS_PAGE_STORAGE), Str(IDS_STORAGE_DESC), L"storage_20_regular", PageId::Storage);
+    page.Navigate(Str(IDS_PAGE_MULTITASKING), Str(IDS_MULTITASKING_DESC), L"window_multiple_20_regular",
+                  PageId::Multitasking);
+    page.Navigate(Str(IDS_PAGE_BOOTLOADER), Str(IDS_BOOTLOADER_DESC), L"power_20_regular", PageId::BootLoader).Keywords =
+        Str(IDS_BOOTLOADER_KEYWORDS);
+    if (PageAvailable(FindPage(PageId::RemoteDesktop)))
+        page.Navigate(Str(IDS_PAGE_REMOTE_DESKTOP), Str(IDS_REMOTE_DESKTOP_DESC), L"desktop_20_regular",
+                      PageId::RemoteDesktop);
+    page.Navigate(Str(IDS_PAGE_ABOUT), Str(IDS_ABOUT_DESC), L"info_20_regular", PageId::About);
+}
+
 
 static bool
 SpiBool(UINT get, BOOL *value)

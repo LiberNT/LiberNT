@@ -20,7 +20,7 @@ HdAudModel.CopyList =10,system32\drivers
 HdAudShortCut.CopyList =10,system^32
 
 [Manufacturer]
-ReactOS = ReactOS, NTx86, NTarm64, NTamd64
+ReactOS = LiberNT, NTx86, NTarm64, NTamd64
 
 [SignatureAttributes]
 drmk.sys=SignatureAttributes.DRM
@@ -33,14 +33,14 @@ DRMLevel=1200
 [ControlFlags]
 ExcludeFromSelect = *
 
-[ReactOS.NTx86]
+[LiberNT.NTx86]
 %HdAudioFunctionDriver.Generic.DeviceDesc%  = HdAudModel, ,HDAUDIO\FUNC_01
 
-[ReactOS.NTarm64]
+[LiberNT.NTarm64]
 %HdAudioFunctionDriver.Generic.DeviceDesc%  = HdAudModel, ,HDAUDIO\FUNC_01
 
 
-[ReactOS.NTamd64]
+[LiberNT.NTamd64]
 %HdAudioFunctionDriver.Generic.DeviceDesc%  = HdAudModel, ,HDAUDIO\FUNC_01
 
 
@@ -144,7 +144,7 @@ HKLM,SYSTEM\CurrentControlSet\Control\MediaCategories\%GUID.REDIRECTED_INTERNAL_
 
 [HdAudBranding.AddProperty]
 DeviceBrandingIcon,,,,"%1%\HDAudio.sys,-203"
-DeviceVendorWebSite,,,,"http://www.ReactOS.com"
+DeviceVendorWebSite,,,,"http://www.LiberNT.com"
 
 
 [HdAudModel.Interfaces]

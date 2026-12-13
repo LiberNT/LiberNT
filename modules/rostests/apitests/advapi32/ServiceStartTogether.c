@@ -14,6 +14,8 @@
 
 /* Longer than the time the service manager gives a process to connect */
 #define START_DEADLINE_MS 90000
+#define EXIT_DEADLINE_MS  5000
+#define STOP_DEADLINE_MS  30000
 
 /* The first service's process stops before it connects to its control pipe until the test opens its gate, so the
  * second start runs while the first process is still looking for its pipe. In the nested case the first process
@@ -171,11 +173,17 @@ StartFromProcess(
     ULONG Index)
 {
     SC_HANDLE Manager, Service;
+    DWORD Error;
 
     MakeNames(Owner);
     Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     Service = Manager ? OpenServiceW(Manager, ServiceNames[Index], SERVICE_START) : NULL;
-    return Service && StartServiceW(Service, 0, NULL) ? ERROR_SUCCESS : GetLastError();
+    Error = Service && StartServiceW(Service, 0, NULL) ? ERROR_SUCCESS : GetLastError();
+    if (Service)
+        CloseServiceHandle(Service);
+    if (Manager)
+        CloseServiceHandle(Manager);
+    return Error;
 }
 
 static
@@ -246,8 +254,11 @@ EndStart(
     ok(Returned, "StartServiceW(%S) did not return\n", ServiceNames[Index]);
     if (Returned)
         GetExitCodeProcess(Process, &Error);
+    else if (TerminateProcess(Process, WAIT_TIMEOUT))
+        ok(WaitForSingleObject(Process, EXIT_DEADLINE_MS) == WAIT_OBJECT_0, "The start of %S did not end\n",
+           ServiceNames[Index]);
     else
-        TerminateProcess(Process, WAIT_TIMEOUT);
+        ok(FALSE, "TerminateProcess failed: %lu\n", GetLastError());
     CloseHandle(Process);
     return Error;
 }
@@ -355,6 +366,93 @@ StartNestedCase(
        "The services run in processes %lu and %lu\n", Status[0].dwProcessId, Status[1].dwProcessId);
 }
 
+typedef struct _REMOVAL_WAIT
+{
+    SERVICE_NOTIFYW Notify;
+    BOOL Notified;
+} REMOVAL_WAIT, *PREMOVAL_WAIT;
+
+static
+VOID
+CALLBACK
+DeletedCallback(
+    PVOID Parameter)
+{
+    PSERVICE_NOTIFYW Notify = Parameter;
+
+    *(PBOOL)Notify->pContext = TRUE;
+    LocalFree(Notify->pszServiceNames);
+}
+
+/* The service manager removes a deleted service some time after it stopped, and tells when */
+static
+DWORD
+WaitUntilRemoved(
+    ULONG Index)
+{
+    PREMOVAL_WAIT Wait;
+    SC_HANDLE Manager, Service;
+    ULONGLONG Now, Deadline = GetTickCount64() + STOP_DEADLINE_MS;
+    DWORD Error = ERROR_SUCCESS;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+    if (!Manager)
+        return GetLastError();
+    Wait = LocalAlloc(LMEM_FIXED, sizeof(*Wait));
+    if (!Wait)
+        Error = ERROR_NOT_ENOUGH_MEMORY;
+    while (Error == ERROR_SUCCESS)
+    {
+        ZeroMemory(Wait, sizeof(*Wait));
+        Wait->Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
+        Wait->Notify.pfnNotifyCallback = DeletedCallback;
+        Wait->Notify.pContext = &Wait->Notified;
+        Error = NotifyServiceStatusChangeW(Manager, SERVICE_NOTIFY_DELETED, &Wait->Notify);
+        if (Error != ERROR_SUCCESS)
+            break;
+        /* Asked after the registration, so that a removal in between is not missed */
+        Service = OpenServiceW(Manager, ServiceNames[Index], SERVICE_QUERY_STATUS);
+        Error = Service ? ERROR_SUCCESS : GetLastError();
+        if (!Service)
+            break;
+        CloseServiceHandle(Service);
+        while (!Wait->Notified && (Now = GetTickCount64()) < Deadline)
+            SleepEx((DWORD)(Deadline - Now), TRUE);
+        Error = Wait->Notified ? Wait->Notify.dwNotificationStatus : WAIT_TIMEOUT;
+        /* The notification can also arrive during the calls above */
+        if (Error == ERROR_SUCCESS && GetTickCount64() >= Deadline)
+            Error = WAIT_TIMEOUT;
+    }
+    /* Closing the handle cancels a pending notification. If that fails, its buffer has to stay */
+    if (!CloseServiceHandle(Manager))
+        return GetLastError();
+    SleepEx(0, TRUE);
+    LocalFree(Wait);
+    return Error;
+}
+
+/* Waits until the service really stopped: the stop control returns while it may still be stopping */
+static
+VOID
+RemoveTestService(
+    SC_HANDLE Service,
+    ULONG Index)
+{
+    DWORD (WINAPI *WaitState)(SC_HANDLE, DWORD, DWORD, HANDLE);
+    SERVICE_STATUS Status;
+    DWORD Error;
+
+    WaitState = (PVOID)GetProcAddress(GetModuleHandleW(L"sechost.dll"), "WaitServiceState");
+    ok(ControlService(Service, SERVICE_CONTROL_STOP, &Status) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE,
+       "Stopping %S failed: %lu\n", ServiceNames[Index], GetLastError());
+    ok(WaitState && WaitState(Service, SERVICE_NOTIFY_STOPPED, STOP_DEADLINE_MS, NULL) == SERVICE_STOPPED,
+       "%S did not stop: %lu\n", ServiceNames[Index], GetLastError());
+    ok(DeleteService(Service), "DeleteService(%S) failed: %lu\n", ServiceNames[Index], GetLastError());
+    CloseServiceHandle(Service);
+    Error = WaitUntilRemoved(Index);
+    ok(Error == ERROR_SERVICE_DOES_NOT_EXIST, "Waiting for the removal of %S ended with %lu\n", ServiceNames[Index], Error);
+}
+
 static
 VOID
 RunCase(
@@ -364,7 +462,6 @@ RunCase(
     SC_HANDLE Services[SERVICE_COUNT] = { NULL };
     HANDLE StartedEvents[SERVICE_COUNT] = { NULL }, RunningEvents[SERVICE_COUNT] = { NULL };
     HANDLE Gate, Nested;
-    SERVICE_STATUS Status;
     DWORD Owner = GetCurrentProcessId() * 4 + Mode;
     BOOL Ready;
     ULONG i;
@@ -392,9 +489,7 @@ RunCase(
     {
         if (Services[i])
         {
-            ControlService(Services[i], SERVICE_CONTROL_STOP, &Status);
-            DeleteService(Services[i]);
-            CloseServiceHandle(Services[i]);
+            RemoveTestService(Services[i], i);
         }
         if (StartedEvents[i])
             CloseHandle(StartedEvents[i]);

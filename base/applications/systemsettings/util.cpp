@@ -622,7 +622,7 @@ AskNow(HWND owner, const std::wstring &reason, UINT now, UINT later)
 void
 PromptRestart(HWND owner, const std::wstring &reason)
 {
-    if (!AskNow(owner, reason, IDS_RESTART_NOW, IDS_RESTART_LATER))
+    if (!owner || !AskNow(owner, reason, IDS_RESTART_NOW, IDS_RESTART_LATER))
         return;
     EnablePrivilege(SE_SHUTDOWN_NAME);
     if (!ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OPERATINGSYSTEM | SHTDN_REASON_MINOR_RECONFIG |
