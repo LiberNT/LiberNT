@@ -1064,7 +1064,7 @@ struct _DXGKRNL_ADAPTER
      * it is started and the query is on the ICD's per-present path. */
     D3DKMT_OPENGLINFO           CachedOpenGlInfo[2];
     volatile LONG               OpenGlInfoCached[2];
-    volatile LONG               UserModeDriverState;
+    DECLSPEC_ALIGN(8) volatile LONG64 UserModeDriverState;
     /* TDR diagnostics: paging-buffer build accounting per operation type. */
     volatile LONG               PagingBuildCount[16];
     volatile LONG               PagingZeroByteBuildCount[16];
