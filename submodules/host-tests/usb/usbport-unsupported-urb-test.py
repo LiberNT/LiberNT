@@ -68,6 +68,7 @@ static NTSTATUS IrpStatus;
 static LONG InterlockedIncrement(LONG *p) { return ++*p; }
 static LONG InterlockedDecrement(LONG *p) { return --*p; }
 static BOOLEAN USBPORT_ValidateDeviceHandle(PDEVICE_OBJECT f, PUSBPORT_DEVICE_HANDLE h) { return h == Known || h == &RootHub.DeviceHandle; }
+static BOOLEAN USBPORT_HoldDeviceHandle(PDEVICE_OBJECT f, PUSBPORT_DEVICE_HANDLE h) { return USBPORT_ValidateDeviceHandle(f, h) && (++h->DeviceHandleLock, TRUE); }
 #define IoMarkIrpPending(i) ((i)->Marked = 1)
 /* The caller frees the IRP and the URB as soon as it gets them back */
 static void GiveBack(void) { UrbStatus = Urb->UrbHeader.Status; IrpStatus = Irp->IoStatus.Status; mprotect(Urb, getpagesize(), PROT_NONE); mprotect(Irp, getpagesize(), PROT_NONE); }
