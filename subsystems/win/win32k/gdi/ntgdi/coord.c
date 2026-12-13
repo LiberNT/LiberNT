@@ -445,7 +445,7 @@ NtGdiTransformPoints(
     if (Count <= 0)
         return TRUE;
 
-    if (!UnsafePtsIn || !UnsafePtOut)
+    if (!UnsafePtsIn || !UnsafePtOut || (ULONG)Count > MAXULONG / sizeof(POINT))
     {
         return FALSE;
     }
