@@ -1883,7 +1883,7 @@ KspCreate(
     IN  PDEVICE_OBJECT DeviceObject,
     IN  PIRP Irp)
 {
-    PCREATE_ITEM_ENTRY CreateItemEntry;
+    PCREATE_ITEM_ENTRY CreateItemEntry = NULL;
     PIO_STACK_LOCATION IoStack;
     PDEVICE_EXTENSION DeviceExtension;
     PKSIDEVICE_HEADER DeviceHeader;
