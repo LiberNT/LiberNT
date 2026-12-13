@@ -1434,19 +1434,17 @@ public:
     BOOL StaysOnItsDisplay(const RECT *prcMainMonitor, LONG Height)
     {
         MONITORINFO mi = { sizeof(mi) };
-        RECT rcTray;
+        RECT rcTray, rcPlace;
 
         if (m_hWnd == NULL || !GetWindowRect(&rcTray) || rcTray.bottom - rcTray.top != Height ||
             !GetMonitorInfoW(MonitorFromRect(&rcTray, MONITOR_DEFAULTTONULL), &mi) || EqualRect(&mi.rcMonitor, prcMainMonitor))
         {
             return FALSE;
         }
-        if (!EqualRect(&mi.rcMonitor, &m_rcMonitor))
-        {
-            m_rcMonitor = mi.rcMonitor;
-            SetWindowPos(NULL, m_rcMonitor.left, m_rcMonitor.bottom - Height, m_rcMonitor.right - m_rcMonitor.left, Height,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+        m_rcMonitor = mi.rcMonitor;
+        SetRect(&rcPlace, m_rcMonitor.left, m_rcMonitor.bottom - Height, m_rcMonitor.right, m_rcMonitor.bottom);
+        if (!EqualRect(&rcTray, &rcPlace))
+            SetWindowPos(NULL, rcPlace.left, rcPlace.top, rcPlace.right - rcPlace.left, Height, SWP_NOZORDER | SWP_NOACTIVATE);
         return TRUE;
     }
 

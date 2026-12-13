@@ -531,6 +531,23 @@ TaskbarsOnAllDisplays(VOID)
     return Value != 0;
 }
 
+/* A taskbar that was moved along with its display after it had placed itself goes back to its edge */
+static VOID
+TestDisplacedTaskbar(HWND Primary, HWND Tray, const RECT *Monitor)
+{
+    RECT Before, Moved, After;
+
+    ok(GetWindowRect(Tray, &Before) && Before.left == Monitor->left && Before.right == Monitor->right &&
+       Before.bottom == Monitor->bottom, "the taskbar of the display at %s is at %s\n", wine_dbgstr_rect(Monitor),
+       wine_dbgstr_rect(&Before));
+    SetWindowPos(Tray, NULL, Before.left, Before.top - 64, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(GetWindowRect(Tray, &Moved) && Moved.top == Before.top - 64, "the taskbar did not move from %s\n",
+       wine_dbgstr_rect(&Before));
+    SendDisplayChange(Primary);
+    ok(GetWindowRect(Tray, &After) && EqualRect(&After, &Before), "the taskbar is at %s after a display change, not at %s\n",
+       wine_dbgstr_rect(&After), wine_dbgstr_rect(&Before));
+}
+
 static VOID
 TestDisplayChangeInPlace(HWND Primary, HWND Tray, const RECT *Monitor)
 {
@@ -716,6 +733,7 @@ START_TEST(SecondaryTaskbarStays)
     if (Tray == NULL || !KeepsRoom(&Info.rcMonitor))
         goto Restore;
     TestDisplayChangeInPlace(Primary, Tray, &Layout.SideRect);
+    TestDisplacedTaskbar(Primary, Tray, &Layout.SideRect);
     TestMainDisplayMoves(Primary, Layout.PathCount, Layout.Extended, Layout.ModeCount, Layout.ExtendedModes,
                          Layout.Main, Layout.Side);
 
