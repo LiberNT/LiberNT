@@ -470,6 +470,19 @@ DxgkPresentQueueTestContract(VOID)
     ok_bool_false(RetirePolicy.HoldSharedSurfaceRundown,
                   "ordinary destination holds no shared-surface rundown");
 
+    ok_bool_false(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x1200),
+                  "a WDDM 1.2 miniport without the cap flips immediately in its DMA buffer");
+    ok_bool_false(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x2300),
+                  "a WDDM 2.3 miniport without the cap flips immediately in its DMA buffer");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x2400),
+                 "a WDDM 2.4 miniport flips immediately through its source address");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x3200),
+                 "a later miniport flips immediately through its source address");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(TRUE, 0x1200),
+                 "a reported cap is kept below WDDM 2.4");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(TRUE, 0x3200),
+                 "a reported cap is kept above WDDM 2.4");
+
     ok_bool_true(DxgkPresentCoreRetiredFlipProgramsSource(TRUE, FALSE, 0x1200),
                  "a retired flip of an MMIO vsync-flip miniport programs its source");
     ok_bool_true(DxgkPresentCoreRetiredFlipProgramsSource(FALSE, TRUE, 0x1200),

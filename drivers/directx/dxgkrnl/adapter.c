@@ -15598,6 +15598,9 @@ DxgkAdapterStart(
                                 (ULONGLONG)Caps->HighestAcceptableAddress.QuadPart, Adapter->NodeCount, Caps->SchedulingCaps.Value);
                     Adapter->SchedulingCaps.Value = Caps->SchedulingCaps.Value;
                     Adapter->FlipCaps.Value = Caps->FlipCaps.Value;
+                    Adapter->FlipCaps.FlipImmediateMmIo =
+                        DxgkPresentCoreFlipImmediateMmIo((BOOLEAN)Caps->FlipCaps.FlipImmediateMmIo, Caps->WDDMVersion);
+                    ASSERT(Adapter->FlipCaps.FlipImmediateMmIo || !Caps->FlipCaps.FlipImmediateMmIo);
                     if (DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_1_3))
                     {
                         Adapter->SupportMultiPlaneOverlay = Caps->SupportMultiPlaneOverlay;
