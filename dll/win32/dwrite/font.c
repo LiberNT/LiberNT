@@ -9618,11 +9618,13 @@ static HRESULT WINAPI dwritefontset_QueryInterface(IDWriteFontSet4 *iface, REFII
 static ULONG WINAPI dwritefontset_AddRef(IDWriteFontSet4 *iface)
 {
     struct dwrite_fontset *set = fontset_from_iface(iface);
-    ULONG refcount;
+    ULONG refcount, client_refs = 0;
 
-    if (set->factory_cached && InterlockedIncrement(&set->factory_refs) == 1)
+    if (set->factory_cached && (client_refs = InterlockedIncrement(&set->factory_refs)) == 1)
         IDWriteFactory7_AddRef(set->factory);
     refcount = InterlockedIncrement(&set->refcount);
+    if (set->factory_cached)
+        refcount = client_refs;
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
@@ -9815,7 +9817,8 @@ static ULONG WINAPI dwritefontset_Release(IDWriteFontSet4 *iface)
     struct dwrite_fontset *set = fontset_from_iface(iface);
     IDWriteFactory7 *factory = set->factory;
     BOOL factory_cached = set->factory_cached;
-    BOOL release_factory = factory_cached && !InterlockedDecrement(&set->factory_refs);
+    ULONG client_refs = factory_cached ? InterlockedDecrement(&set->factory_refs) : 0;
+    BOOL release_factory = factory_cached && !client_refs;
 #ifdef __REACTOS__
     BOOL internal_ref = set->internal_ref;
 #endif
@@ -9831,7 +9834,7 @@ static ULONG WINAPI dwritefontset_Release(IDWriteFontSet4 *iface)
             IDWriteFactory7_Release(factory);
     }
 
-    return refcount;
+    return factory_cached ? client_refs : refcount;
 }
 
 static UINT32 WINAPI dwritefontset_GetFontCount(IDWriteFontSet4 *iface)
