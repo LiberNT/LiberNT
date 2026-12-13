@@ -372,6 +372,36 @@ static int FlushController(void)
     USBPORT_FlushController(&Device);
     return !WhileWaiting && Ended(0, USBD_STATUS_SUCCESS) && Ended(1, USBD_STATUS_CANCELED) && Ended(2, USBD_STATUS_CANCELED) && Endpoint.LockCounter == -1 && Free();
 }
+/* One that is being mapped belongs to the controller as well: it is aborted once it is mapped */
+static int IsMapping(int n) { return !Log[n].Done && On(&Endpoint.MappingTransferList, &Log[n].Transfer->MappingLink) && Log[n].Transfer->Flags & TRANSFER_FLAG_ABORTED; }
+static int FlushQueued(ULONG Flags) { Queue(0, 64, Flags); if (Kill() != 1 || !IsMapping(0)) return 0; Map(); if (Kill() != 1 || !IsAborted(0)) return 0; Paused(); return Ended(0, USBD_STATUS_CANCELED) && !Kill() && Free(); }
+static int FlushWaiting(void) { return FlushQueued(0); }
+static int FlushWaitingIso(void) { return FlushQueued(TRANSFER_FLAG_ISO); }
+static int FlushEachKind(void) { Queue(0, 64, 0); Map(); NoRegisters = 1; Queue(1, 64, 0); Map(); Queue(2, 64, 0); return Kill() == 3 && IsAborted(0) && IsMapping(1) && IsMapping(2); }
+static int FlushWhileMapped(void) { NoRegisters = 1; Queue(0, 64, 0); Queue(1, 64, 0); Map(); Dpc = RunMapping; return Kill() == 2 && IsAborted(0) && IsMapping(1); }
+static void MapAndFinish(void) { RunMapping(); FinishFirst(); }
+static int FlushWhileMappedAndEnding(void) { NoRegisters = 1; Queue(0, 64, 0); Queue(1, 64, 0); Map(); Dpc = MapAndFinish; return Kill() == 2 && Ended(0, USBD_STATUS_SUCCESS) && IsMapping(1); }
+static int FlushThenCancel(void) { Queue(0, 64, 0); if (Kill() != 1) return 0; Cancel(0); Map(); return Ended(0, USBD_STATUS_CANCELED) && !Maps && !Kill() && Free(); }
+static int FlushNoChannel(void) { NoRegisters = 2; Queue(0, 64, 0); if (Kill() != 1) return 0; Map(); RunDpc(); return Ended(0, USBD_STATUS_INSUFFICIENT_RESOURCES) && !Kill() && Free(); }
+static int FlushBeforeSplit(void) { Queue(0, 10000, 0); if (Kill() != 1) return 0; Map(); if (Parts != 3 || Kill() != 3) return 0; Paused(); return Ended(0, USBD_STATUS_CANCELED) && !Parts && !Kill() && Free(); }
+/* The adapter has no map registers when the flush begins, and gives them out during its second wait */
+static int Waits;
+static void Registers(void)
+{
+    Waits++;
+    if (Log[0].Done || Maps) Fail("the transfer cannot be mapped yet");
+    RunMapping();
+    WhileWaiting = Paused;
+}
+static void NoRegistersYet(void) { Waits++; WhileWaiting = Registers; }
+static int FlushUntilMapped(void)
+{
+    NoRegisters = 1; Queue(0, 64, 0); Map();
+    Endpoint.StateLast = USBPORT_ENDPOINT_ACTIVE;
+    WhileWaiting = NoRegistersYet;
+    USBPORT_FlushController(&Device);
+    return Waits == 2 && !WhileWaiting && Ended(0, USBD_STATUS_CANCELED) && IsListEmpty(&Endpoint.MappingTransferList) && IsListEmpty(&Endpoint.TransferList) && Endpoint.LockCounter == -1 && Free();
+}
 static int SplitInParts(void)
 {
     SIZE_T Length = 0;
@@ -466,6 +496,15 @@ int main(void)
     Case("one is cancelled while the controller is flushed", FlushWhileCancelled);
     Case("one times out while the controller is flushed", FlushWhileTimingOut);
     Case("flushed until the controller has nothing left", FlushController);
+    Case("flushed while it waits to be mapped", FlushWaiting);
+    Case("isochronous, flushed while it waits to be mapped", FlushWaitingIso);
+    Case("flushed with one mapped, one without map registers and one behind it", FlushEachKind);
+    Case("one is mapped while the controller is flushed", FlushWhileMapped);
+    Case("one is mapped and ends while the controller is flushed", FlushWhileMappedAndEnding);
+    Case("flushed and cancelled while it waits to be mapped", FlushThenCancel);
+    Case("flushed, then it gets no adapter channel", FlushNoChannel);
+    Case("flushed before it is split", FlushBeforeSplit);
+    Case("it gets map registers only after the flush has begun", FlushUntilMapped);
     Case("split into parts", SplitInParts);
     Case("no memory for any part", NoPart);
     Case("no memory for the last part", LastPartMissing);
