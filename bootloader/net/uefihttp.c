@@ -1019,6 +1019,8 @@ FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size)
 {
     PVOID Image = NULL;
@@ -1032,12 +1034,12 @@ FwDownloadFile(
 
     for (;;)
     {
-        Status = SnpHttpDownload(Url, Address, &Image, Size);
+        Status = SnpHttpDownload(Url, Address, Wanted, Context, &Image, Size);
         if (Status == EFI_NOT_FOUND && UefiNetLoadNicDrivers())
-            Status = SnpHttpDownload(Url, Address, &Image, Size);
+            Status = SnpHttpDownload(Url, Address, Wanted, Context, &Image, Size);
         if (!EFI_ERROR(Status))
             return Image;
-        if (Status == EFI_INVALID_PARAMETER)
+        if (Status == EFI_INVALID_PARAMETER || Status == EFI_ALREADY_STARTED)
             return NULL;
 
         if (Status == EFI_NOT_FOUND || Status == EFI_UNSUPPORTED)
