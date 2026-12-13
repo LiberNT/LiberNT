@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <windows.h>
 #include <uxtheme.h>
+#include <ntstatus.h>
 
 void TestParams(HWND hwnd)
 {
@@ -77,6 +78,67 @@ void TestTheme(HWND hwnd)
     }
 }
 
+static volatile LONG FaultCount;
+
+static LONG CALLBACK CountFaults(PEXCEPTION_POINTERS Info)
+{
+    if (Info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION)
+        InterlockedIncrement(&FaultCount);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void TestUnthemedFrame(void)
+{
+    static const struct
+    {
+        UINT Message;
+        WPARAM wParam;
+        PCSTR Name;
+    } Messages[] =
+    {
+        { WM_NCPAINT, 1, "WM_NCPAINT" },
+        { WM_NCACTIVATE, FALSE, "WM_NCACTIVATE(FALSE)" },
+        { WM_NCACTIVATE, TRUE, "WM_NCACTIVATE(TRUE)" },
+    };
+    PVOID Handler;
+    RECT Rect;
+    HWND hwnd;
+    LRESULT Result;
+    HRESULT hr;
+    UINT i;
+
+    hwnd = CreateWindowW(L"static", L"Unthemed", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 300, 200, 0, NULL, NULL, NULL);
+    ok(hwnd != NULL, "CreateWindowW failed, error %lu\n", GetLastError());
+    if (!hwnd)
+        return;
+
+    Handler = AddVectoredExceptionHandler(TRUE, CountFaults);
+    ok(Handler != NULL, "AddVectoredExceptionHandler failed\n");
+
+    hr = SetWindowTheme(hwnd, L"", L"");
+    ok(hr == S_OK, "SetWindowTheme returned 0x%lx\n", hr);
+    ok(FaultCount == 0, "Turning the theme off raised %ld access violations\n", FaultCount);
+
+    for (i = 0; i < ARRAYSIZE(Messages); i++)
+    {
+        InterlockedExchange(&FaultCount, 0);
+        Result = DefWindowProcW(hwnd, Messages[i].Message, Messages[i].wParam, 0);
+        ok(FaultCount == 0, "%s raised %ld access violations\n", Messages[i].Name, FaultCount);
+        if (Messages[i].Message == WM_NCACTIVATE)
+            ok(Result == TRUE, "%s returned %ld\n", Messages[i].Name, (LONG)Result);
+    }
+
+    InterlockedExchange(&FaultCount, 0);
+    GetWindowRect(hwnd, &Rect);
+    Result = DefWindowProcW(hwnd, WM_NCHITTEST, 0, MAKELPARAM((Rect.left + Rect.right) / 2, Rect.top + GetSystemMetrics(SM_CYCAPTION) / 2 + GetSystemMetrics(SM_CYFRAME)));
+    ok(Result == HTCAPTION, "The caption answers hit test %ld\n", (LONG)Result);
+    ok(FaultCount == 0, "WM_NCHITTEST raised %ld access violations\n", FaultCount);
+
+    if (Handler)
+        RemoveVectoredExceptionHandler(Handler);
+    DestroyWindow(hwnd);
+}
+
 START_TEST(SetWindowTheme)
 {
     HWND hwnd;
@@ -88,4 +150,5 @@ START_TEST(SetWindowTheme)
     TestTheme(hwnd);
 
     DestroyWindow(hwnd);
+    TestUnthemedFrame();
 }
