@@ -407,8 +407,11 @@ CheckFullScreenMetrics(
     _In_ PCSTR Tag)
 {
     RECT Work = { 0 };
+    BOOL Known = SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
 
-    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0), "%s: the work area is unknown\n", Tag);
+    ok(Known, "%s: the work area is unknown, error %lu\n", Tag, GetLastError());
+    if (!Known)
+        return;
     ok(GetSystemMetrics(SM_CXFULLSCREEN) == Work.right - Work.left, "%s: SM_CXFULLSCREEN is %d in a work area %ld wide\n",
        Tag, GetSystemMetrics(SM_CXFULLSCREEN), Work.right - Work.left);
 }
@@ -419,10 +422,14 @@ TestModeChange(VOID)
 {
     DEVMODEW Current = { 0 }, Mode = { 0 };
     LONG Result;
+    BOOL Known;
     DWORD i;
 
     Current.dmSize = Mode.dmSize = sizeof(DEVMODEW);
-    ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode is unknown\n");
+    Known = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current);
+    ok(Known, "The current mode is unknown\n");
+    if (!Known)
+        return;
     for (i = 0; EnumDisplaySettingsW(NULL, i, &Mode); i++)
     {
         if (Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth < Current.dmPelsWidth &&
@@ -440,7 +447,7 @@ TestModeChange(VOID)
     if (Result != DISP_CHANGE_SUCCESSFUL)
         return;
     CheckFullScreenMetrics("Narrower mode");
-    Result = ChangeDisplaySettingsW(NULL, 0);
+    Result = ChangeDisplaySettingsW(&Current, 0);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "Restoring the mode returned %ld\n", Result);
     CheckFullScreenMetrics("Restored mode");
 }
