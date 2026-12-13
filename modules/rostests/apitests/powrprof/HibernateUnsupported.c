@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT powrprof API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Hibernation cannot be turned on or entered on a system that does not offer S4
- * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
@@ -30,14 +30,11 @@ static void CheckHibernateEnabled(DWORD Expected)
     ok_long(Value, Expected);
 }
 
-static BOOL HibernationFileExists(void)
+static BOOL HibernationFileExists(PCWSTR Path)
 {
-    WCHAR Path[MAX_PATH];
     WIN32_FIND_DATAW Data;
     HANDLE Find;
 
-    ok(GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path)) > 3, "GetWindowsDirectoryW failed with %lu\n", GetLastError());
-    lstrcpyW(Path + 3, L"hiberfil.sys");
     Find = FindFirstFileW(Path, &Data);
     if (Find == INVALID_HANDLE_VALUE)
     {
@@ -57,10 +54,10 @@ static void CheckNotReady(PCSTR When)
 }
 
 /* Windows can leave an unused file of an earlier configuration on the disk, HibernateFileCleanup has what LiberNT does with it */
-static void CheckNoNewHibernationFile(BOOL Before, PCSTR When)
+static void CheckNoNewHibernationFile(PCWSTR Path, BOOL Before, PCSTR When)
 {
     CheckNotReady(When);
-    ok(!HibernationFileExists() || Before, "A hibernation file was created %s\n", When);
+    ok(!HibernationFileExists(Path) || Before, "A hibernation file was created %s\n", When);
 }
 
 static BOOL EnablePrivilege(PCSTR Name)
@@ -95,10 +92,11 @@ static BOOL IsWindowsPE(void)
 START_TEST(HibernateUnsupported)
 {
     SYSTEM_POWER_CAPABILITIES Capabilities = {0};
+    WCHAR Path[MAX_PATH];
     LSTATUS OriginalStatus;
     BOOLEAN Reserve;
     BOOL Success, Before;
-    DWORD Original, Value;
+    DWORD Original, Value, Length;
 
     Success = GetPwrCapabilities(&Capabilities);
     ok(Success, "GetPwrCapabilities failed with %lu\n", GetLastError());
@@ -110,8 +108,15 @@ START_TEST(HibernateUnsupported)
         return;
     }
 
+    Length = GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path));
+    Success = Length > 3 && Length < RTL_NUMBER_OF(Path);
+    ok(Success, "GetWindowsDirectoryW returned %lu, error %lu\n", Length, GetLastError());
+    if (!Success)
+        return;
+    lstrcpyW(Path + 3, L"hiberfil.sys");
+
     CheckNotReady("after the start of the system");
-    Before = HibernationFileExists();
+    Before = HibernationFileExists(Path);
     ok(!IsPwrHibernateAllowed(), "Hibernation is allowed\n");
 
     OriginalStatus = QueryHibernateEnabled(&Original);
@@ -124,13 +129,13 @@ START_TEST(HibernateUnsupported)
 
     Reserve = TRUE;
     ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0), STATUS_NOT_SUPPORTED);
-    CheckNoNewHibernationFile(Before, "after the refused request");
+    CheckNoNewHibernationFile(Path, Before, "after the refused request");
     CheckHibernateEnabled(1);
 
     Reserve = FALSE;
     ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0),
                 IsWindowsPE() ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS);
-    CheckNoNewHibernationFile(Before, "after it was turned off");
+    CheckNoNewHibernationFile(Path, Before, "after it was turned off");
     CheckHibernateEnabled(0);
 
     if (OriginalStatus == ERROR_SUCCESS)
