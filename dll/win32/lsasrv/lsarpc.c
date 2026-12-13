@@ -3381,11 +3381,11 @@ LsarRemoveAccountRights(
                         (Index < PrivilegeSet->PrivilegeCount - 1))
                         RtlMoveMemory(&(PrivilegeSet->Privilege[Index]),
                                       &(PrivilegeSet->Privilege[Index + 1]),
-                                      (Index - PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID));
+                                      (PrivilegeSet->PrivilegeCount - Index - 1) * sizeof(LUID_AND_ATTRIBUTES));
 
                     /* Wipe the last entry */
                     RtlZeroMemory(&(PrivilegeSet->Privilege[PrivilegeSet->PrivilegeCount - 1]),
-                                  sizeof(LUID));
+                                  sizeof(LUID_AND_ATTRIBUTES));
 
                     PrivilegeSet->PrivilegeCount--;
                 }
@@ -3417,6 +3417,7 @@ LsarRemoveAccountRights(
                                         &Size);
         if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
             goto done;
+        Status = STATUS_SUCCESS;
 
         if ((Size != 0) && (RightsToRemove != 0))
         {
