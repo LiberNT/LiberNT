@@ -59,9 +59,32 @@ static HANDLE StartPresent(IDXGISwapChain3 *chain, UINT interval, struct present
     return thread;
 }
 
+/* Present may wait for the thread that owns the window, so this one keeps handling its messages */
+static BOOL WaitForPresent(HANDLE thread)
+{
+    ULONGLONG now, end = GetTickCount64() + D3D12_TEST_BUDGET;
+    DWORD wait;
+    MSG msg;
+
+    for (;;)
+    {
+        now = GetTickCount64();
+        wait = MsgWaitForMultipleObjects(1, &thread, FALSE, now < end ? (DWORD)(end - now) : 0, QS_ALLINPUT);
+        if (wait != WAIT_OBJECT_0 + 1)
+            return wait == WAIT_OBJECT_0;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (now >= end)
+            return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+    }
+}
+
 static BOOL FinishPresent(HANDLE thread, struct present_call *call, HRESULT *hr)
 {
-    BOOL returned = WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0;
+    BOOL returned = WaitForPresent(thread);
 
     if (returned)
         *hr = call->hr;
@@ -97,7 +120,7 @@ static BOOL TestPresentBeforeSignal(struct d3d12_test_context *context, IDXGISwa
     thread = StartPresent(chain, interval, &call);
     if (thread)
     {
-        ok(WaitForSingleObject(thread, D3D12_TEST_BUDGET) == WAIT_OBJECT_0,
+        ok(WaitForPresent(thread),
            "Present(%u, 0) waited for a fence only the caller signals after it returns\n", interval);
         ok(fence->GetCompletedValue() == 0, "Fence completed at %I64u before the CPU signaled it\n",
            fence->GetCompletedValue());
