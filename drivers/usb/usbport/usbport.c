@@ -3791,6 +3791,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
         return;
     }
 
+    InsertTailList(&Endpoint->MappingTransferList, &Transfer->MappingLink);
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
     /*
@@ -4403,6 +4404,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     {
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
+        RemoveEntryList(&Transfer->MappingLink);
         USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock,
                           Endpoint->EndpointOldIrql);
@@ -4411,6 +4413,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     {
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
+        RemoveEntryList(&Transfer->MappingLink);
 
         if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
         {
@@ -4446,6 +4449,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         {
             KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                               &Endpoint->EndpointOldIrql);
+            RemoveEntryList(&Transfer->MappingLink);
 
             USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
 
@@ -4456,6 +4460,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         {
             KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                               &Endpoint->EndpointOldIrql);
+            RemoveEntryList(&Transfer->MappingLink);
 
             if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
                 USBPORT_FlushIsoTransfer(Transfer);
@@ -4566,14 +4571,23 @@ USBPORT_SubmitMapTransfer(IN PDEVICE_OBJECT FdoDevice)
         if (!NT_SUCCESS(Status))
         {
             PUSBPORT_DEVICE_HANDLE DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;
+            PUSBPORT_ENDPOINT Endpoint = Transfer->Endpoint;
 
             DPRINT1("USBPORT_FlushMapTransfers: AllocateAdapterChannel failed (0x%lx)\n", Status);
             if (NT_SUCCESS(FlushStatus))
                 FlushStatus = Status;
 
+            KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+            RemoveEntryList(&Transfer->MappingLink);
             USBPORT_QueueDoneTransfer(Transfer,
                                       USBD_STATUS_INSUFFICIENT_RESOURCES,
                                       TRUE);
+            KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+
+            /* An abort of the pipe can wait for this transfer */
+            USBPORT_InvalidateEndpointHandler(FdoDevice,
+                                              Endpoint,
+                                              INVALIDATE_ENDPOINT_WORKER_THREAD);
             InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
             continue;
         }

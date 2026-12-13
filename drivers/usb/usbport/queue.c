@@ -607,8 +607,9 @@ USBPORT_CancelActiveTransferIrp(IN PDEVICE_OBJECT DeviceObject,
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->MapTransferSpinLock);
 
-    /* A completed transfer belongs to USBPORT_FlushDoneTransfers, and one that
-     * is being mapped is on no list: USBPORT_MapTransfer completes it. */
+    /* A completed transfer belongs to USBPORT_FlushDoneTransfers, and the
+     * TransferLink of one that is being mapped is on no list:
+     * USBPORT_MapTransfer completes it. */
     if (!(Transfer->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_PARENT | TRANSFER_FLAG_COMPLETED)) &&
         Transfer->TransferLink.Flink &&
         Transfer->TransferLink.Blink)
@@ -617,6 +618,7 @@ USBPORT_CancelActiveTransferIrp(IN PDEVICE_OBJECT DeviceObject,
         {
             InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_MAP_QUEUED);
             MapDeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+            RemoveEntryList(&Transfer->MappingLink);
         }
 
         RemoveEntryList(&Transfer->TransferLink);
@@ -685,6 +687,20 @@ USBPORT_FlushAbortList(IN PUSBPORT_ENDPOINT Endpoint)
         }
 
         Entry = Transfer->TransferLink.Flink;
+    }
+
+    for (Entry = Endpoint->MappingTransferList.Flink;
+         Entry != &Endpoint->MappingTransferList;
+         Entry = Entry->Flink)
+    {
+        Transfer = CONTAINING_RECORD(Entry, USBPORT_TRANSFER, MappingLink);
+
+        if (Transfer->Flags & TRANSFER_FLAG_ABORTED)
+        {
+            KeReleaseSpinLock(&Endpoint->EndpointSpinLock,
+                              Endpoint->EndpointOldIrql);
+            return;
+        }
     }
 
     Entry = Endpoint->TransferList.Flink;
@@ -1124,6 +1140,8 @@ USBPORT_QueueActiveUrbToEndpoint(IN PUSBPORT_ENDPOINT Endpoint,
         return FALSE;
     }
 
+    InsertTailList(&Endpoint->MappingTransferList, &Transfer->MappingLink);
+
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
 
     KeAcquireSpinLock(&FdoExtension->MapTransferSpinLock, &OldIrql);
@@ -1497,6 +1515,23 @@ USBPORT_AbortEndpoint(IN PDEVICE_OBJECT FdoDevice,
         InterlockedOr((PLONG)&PendingTransfer->Flags, TRANSFER_FLAG_ABORTED);
 
         PendingList = PendingTransfer->TransferLink.Flink;
+    }
+
+    /* These are cancelled once they are mapped and on the TransferList */
+    for (ActiveList = Endpoint->MappingTransferList.Flink;
+         ActiveList != &Endpoint->MappingTransferList;
+         ActiveList = ActiveList->Flink)
+    {
+        ActiveTransfer = CONTAINING_RECORD(ActiveList,
+                                           USBPORT_TRANSFER,
+                                           MappingLink);
+
+        InterlockedOr((PLONG)&ActiveTransfer->Flags, TRANSFER_FLAG_ABORTED);
+
+        if (Endpoint->Flags & ENDPOINT_FLAG_ABORTING)
+        {
+            InterlockedOr((PLONG)&ActiveTransfer->Flags, TRANSFER_FLAG_DEVICE_GONE);
+        }
     }
 
     ActiveList = Endpoint->TransferList.Flink;

@@ -330,6 +330,7 @@ typedef struct _USBPORT_ENDPOINT {
   KSPIN_LOCK StateChangeSpinLock;
   /* Transfer lists */
   LIST_ENTRY PendingTransferList;
+  LIST_ENTRY MappingTransferList; // MappingLink, from PendingTransferList until it is mapped
   LIST_ENTRY TransferList;
   LIST_ENTRY CancelList;
   LIST_ENTRY AbortList;
@@ -392,6 +393,7 @@ typedef struct _USBPORT_TRANSFER {
   LIST_ENTRY SplitLink; // for splitted transfers
   ULONG Period;
   PUSBPORT_ISO_BLOCK IsoBlockPtr; // pointer on IsoBlock
+  LIST_ENTRY MappingLink; // for Endpoint->MappingTransferList, guarded by EndpointSpinLock
   LIST_ENTRY DoneLink; // separate link for DoneTransferList (avoids conflict with TransferLink)
   PVOID DumpContext;
   // SgList should be LAST field
