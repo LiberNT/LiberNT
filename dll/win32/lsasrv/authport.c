@@ -414,8 +414,8 @@ StartAuthenticationPort(VOID)
         AuthPortSacl = RtlAllocateHeap(RtlGetProcessHeap(), 0, SaclSize);
         if (!AuthPortSacl) return STATUS_NO_MEMORY;
         RtlCreateAcl(AuthPortSacl, SaclSize, ACL_REVISION);
-        RtlAddMandatoryAce(AuthPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+        RtlAddMandatoryAce(AuthPortSacl, ACL_REVISION, 0, UntrustedSid,
+                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         RtlCreateSecurityDescriptor(&AuthPortSd, SECURITY_DESCRIPTOR_REVISION);
         RtlSetDaclSecurityDescriptor(&AuthPortSd, TRUE, NULL, FALSE);
         RtlSetSaclSecurityDescriptor(&AuthPortSd, TRUE, AuthPortSacl, FALSE);
