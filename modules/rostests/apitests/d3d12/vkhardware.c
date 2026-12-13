@@ -10,6 +10,7 @@
 #include <wine/vulkan.h>
 
 static LUID HardwareLuid;
+static BOOL RefuseInstances;
 
 static FARPROC
 RealFunction(const char *Name)
@@ -53,6 +54,18 @@ HardwareProperties2(VkPhysicalDevice Device, VkPhysicalDeviceProperties2 *Proper
     }
 }
 
+static VkResult VKAPI_PTR
+NoInstance(const VkInstanceCreateInfo *Info, const VkAllocationCallbacks *Allocator, VkInstance *Instance)
+{
+    return VK_ERROR_INITIALIZATION_FAILED;
+}
+
+void CDECL
+SetRefuseInstances(BOOL Refuse)
+{
+    RefuseInstances = Refuse;
+}
+
 void CDECL
 SetHardwareLuid(const LUID *Luid)
 {
@@ -66,6 +79,8 @@ vkGetInstanceProcAddr(VkInstance Instance, const char *Name)
 
     if (!strcmp(Name, "vkGetInstanceProcAddr"))
         return (PFN_vkVoidFunction)vkGetInstanceProcAddr;
+    if (RefuseInstances && !strcmp(Name, "vkCreateInstance"))
+        return (PFN_vkVoidFunction)NoInstance;
     if (!strcmp(Name, "vkGetPhysicalDeviceProperties"))
         return (PFN_vkVoidFunction)HardwareProperties;
     if (!strcmp(Name, "vkGetPhysicalDeviceProperties2") || !strcmp(Name, "vkGetPhysicalDeviceProperties2KHR"))

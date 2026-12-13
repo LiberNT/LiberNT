@@ -113,3 +113,52 @@ START_TEST(vkinstance)
     }
     factory->Release();
 }
+
+START_TEST(vkinstance_failed)
+{
+    typedef void (CDECL *PFN_SET_REFUSE_INSTANCES)(BOOL);
+    PFN_SET_REFUSE_INSTANCES refuse = NULL;
+    ID3D12Device *device = NULL;
+    IDXGIFactory1 *factory = NULL;
+    HRESULT hr;
+
+    if (!UseHardwareVulkan())
+    {
+        skip("No Vulkan\n");
+        return;
+    }
+    refuse = reinterpret_cast<PFN_SET_REFUSE_INSTANCES>(
+            GetProcAddress(GetModuleHandleW(L"vulkan-1.dll"), "SetRefuseInstances"));
+    hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory));
+    ok(refuse != NULL, "The stand-in can't refuse instances\n");
+    ok(hr == S_OK && factory, "CreateDXGIFactory1 %#lx\n", hr);
+    if (!refuse || !factory)
+    {
+        if (factory)
+            factory->Release();
+        return;
+    }
+
+    refuse(TRUE);
+    hr = CreateBridgeDevice(factory, &device);
+    if (!GetModuleHandleW(D3D12VK_DLL_NAME))
+    {
+        skip("No D3D12 on Vulkan bridge\n");
+        factory->Release();
+        return;
+    }
+    ok(FAILED(hr) && !device, "A device without a Vulkan instance gave %#lx\n", hr);
+    FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+    ok(GetModuleHandleW(D3D12VK_DLL_NAME) == NULL, "The bridge stays loaded without a shared instance\n");
+
+    refuse(FALSE);
+    hr = CreateBridgeDevice(factory, &device);
+    ok(hr == S_OK && device, "The device after the failure gave %#lx\n", hr);
+    if (device)
+    {
+        device->Release();
+        FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+        ok(GetModuleHandleW(D3D12VK_DLL_NAME) != NULL, "The bridge was unloaded while it keeps the instance\n");
+    }
+    factory->Release();
+}

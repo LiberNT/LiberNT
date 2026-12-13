@@ -107,7 +107,7 @@ static inline BOOL
 UseHardwareVulkan(void)
 {
     typedef void (CDECL *PFN_SET_HARDWARE_LUID)(const LUID *);
-    WCHAR source[MAX_PATH], target[MAX_PATH];
+    WCHAR source[MAX_PATH], temp[MAX_PATH], folder[MAX_PATH], target[MAX_PATH];
     PFN_SET_HARDWARE_LUID set_luid = NULL;
     IDXGIFactory1 *factory = NULL;
     IDXGIAdapter1 *adapter = NULL;
@@ -115,6 +115,7 @@ UseHardwareVulkan(void)
     HMODULE module;
     WCHAR *name;
     UINT length;
+    BOOL made;
 
     length = GetSystemDirectoryW(target, MAX_PATH);
     if (!length || length + sizeof("\\vulkan-1.dll") > MAX_PATH)
@@ -128,18 +129,38 @@ UseHardwareVulkan(void)
     if (!name || name - source + sizeof("\\vkhardware.dll") > MAX_PATH)
         return FALSE;
     lstrcpyW(name, L"\\vkhardware.dll");
-    length = GetTempPathW(MAX_PATH, target);
-    if (!length || length + sizeof("vkhardware\\vulkan-1.dll") > MAX_PATH)
+    length = GetTempPathW(MAX_PATH, temp);
+    made = length && length < MAX_PATH && GetTempFileNameW(temp, L"vkh", 0, folder) && DeleteFileW(folder)
+            && CreateDirectoryW(folder, NULL);
+    ok(made, "The folder for the stand-in for Vulkan could not be created: %lu\n", GetLastError());
+    if (!made)
         return FALSE;
-    lstrcatW(target, L"vkhardware");
-    CreateDirectoryW(target, NULL);
+    if (lstrlenW(folder) + sizeof("\\vulkan-1.dll") > MAX_PATH)
+    {
+        RemoveDirectoryW(folder);
+        return FALSE;
+    }
+    lstrcpyW(target, folder);
     lstrcatW(target, L"\\vulkan-1.dll");
-    ok(CopyFileW(source, target, FALSE), "The stand-in for Vulkan could not be copied: %lu\n", GetLastError());
+    made = CopyFileW(source, target, TRUE);
+    ok(made, "The stand-in for Vulkan could not be copied: %lu\n", GetLastError());
+    if (!made)
+    {
+        RemoveDirectoryW(folder);
+        return FALSE;
+    }
     module = LoadLibraryW(target);
     ok(module != NULL, "The stand-in for Vulkan could not be loaded: %lu\n", GetLastError());
-    if (module)
-        set_luid = reinterpret_cast<PFN_SET_HARDWARE_LUID>(GetProcAddress(module, "SetHardwareLuid"));
+    if (!module)
+    {
+        DeleteFileW(target);
+        RemoveDirectoryW(folder);
+        return FALSE;
+    }
+    /* The shared instance keeps the stand-in loaded until the process ends */
     MoveFileExW(target, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    MoveFileExW(folder, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    set_luid = reinterpret_cast<PFN_SET_HARDWARE_LUID>(GetProcAddress(module, "SetHardwareLuid"));
     ok(GetModuleHandleW(L"vulkan-1.dll") == module, "Another Vulkan loader came first\n");
 
     if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))

@@ -73,14 +73,17 @@ d3d12vk_create_instance(INIT_ONCE *once, void *parameter, void **context)
     struct vkd3d_instance *instance;
     HMODULE module;
 
-    /* The instance calls d3d12vk_signal_event, so the bridge keeps it and stays loaded until the process ends */
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-            (const WCHAR *)d3d12vk_signal_event, &module))
-        return FALSE;
     d3d12vk_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
     if (FAILED(vkd3d_create_instance(&instance_create_info, &instance)))
         return FALSE;
     assert(instance);
+    /* The instance calls d3d12vk_signal_event, so the bridge keeps it and stays loaded until the process ends */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            (const WCHAR *)d3d12vk_signal_event, &module))
+    {
+        vkd3d_instance_decref(instance);
+        return FALSE;
+    }
     d3d12vk_instance = instance;
     return TRUE;
 }
