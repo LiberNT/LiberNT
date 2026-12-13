@@ -78,10 +78,11 @@ CcNtFlushMap(
 {
     ULONG64 End = (Length == (ULONG64)-1 || Offset + Length < Offset) ? (ULONG64)-1 : Offset + Length;
     ULONG64 Generation = CcBcbBeginFlush(&NtMap->Map);
+    BOOLEAN Logged = (NtMap->FlushToLsn != NULL && NtMap->LogHandle != NULL);
     ULONG Flushed = 0;
     NTSTATUS Status;
 
-    if (NtMap->FlushToLsn != NULL && NtMap->LogHandle != NULL)
+    if (Logged)
     {
         ULONG64 Oldest, Newest;
         ULONG DirtyBcbs;
@@ -98,9 +99,16 @@ CcNtFlushMap(
     Status = CcDirtyFlush(&NtMap->Map, Offset, Length, MaximumPages, &Flushed);
 
     if (NT_SUCCESS(Status) && MaximumPages == ~0u)
+    {
         CcBcbCompleteFlush(&NtMap->Map, Offset, End, Generation);
-    else if (Flushed != 0)
-        CcBcbRetireWritten(&NtMap->Map, Generation);
+    }
+    else
+    {
+        if (Flushed != 0)
+            CcBcbRetireWritten(&NtMap->Map, Generation);
+        if (!NT_SUCCESS(Status) && MaximumPages == ~0u && Logged)
+            CcBcbFailFlush(&NtMap->Map, Offset, End, Generation);
+    }
 
     if (Flushed != 0)
     {

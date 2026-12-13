@@ -593,6 +593,38 @@ CcBcbRetireWritten(
 }
 
 VOID
+CcBcbFailFlush(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End,
+    _In_ ULONG64 Generation)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+
+    for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+    {
+        PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+        CC_ASSERT(Bcb->Map == Map && Bcb->ReferenceCount >= 0);
+        CC_ASSERT(Bcb->ReferenceCount != 0 || Bcb->Dirty);
+        CC_ASSERT(Bcb->OldestLsn <= Bcb->NewestLsn);
+        if (Bcb->FileOffset < Start || Bcb->FileOffset + Bcb->Length > End)
+            continue;
+
+        if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation)
+        {
+            Bcb->OldestLsn = 0;
+            Bcb->NewestLsn = 0;
+        }
+    }
+
+    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+}
+
+VOID
 CcBcbDiscard(
     _Inout_ PCC_MAP Map)
 {

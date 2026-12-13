@@ -474,8 +474,11 @@ void *
 FlushThread(void *Context)
 {
     FLUSH_THREAD *Flush = Context;
+    ULONG64 Generation = CcBcbBeginFlush(Flush->Map);
 
     Flush->Status = CcDirtyFlush(Flush->Map, 0, (ULONG64)-1, ~0u, NULL);
+    if (!NT_SUCCESS(Flush->Status))
+        CcBcbFailFlush(Flush->Map, 0, (ULONG64)-1, Generation);
     return NULL;
 }
 
@@ -608,7 +611,10 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(pthread_join(Thread, NULL) == 0);
     CHECK(Flush.Status == STATUS_UNEXPECTED_IO_ERROR);
     CHECK(Map.DirtyPages == 1 && File.DiskWrites == 0);
-    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 9 && Newest == 9);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 0 && Newest == 0);
+    Report.Count = 0;
+    CHECK(CcDirtyEnumerate(&Map, CollectDirtyPage, &Report) == 0 && Report.Count == 1);
+    CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Oldest[0] == 0 && Report.Newest[0] == 0);
 
     Generation = CcBcbBeginFlush(&Map);
     CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS && Flushed == 1);
