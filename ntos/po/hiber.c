@@ -997,6 +997,7 @@ PopHiberReserve(
         return Status;
     }
 
+    ASSERT(PopCapabilities.SystemS4);
     if (PopHiber.Ready)
     {
         KeReleaseMutex(&PopHiber.Lock, FALSE);
@@ -1039,7 +1040,7 @@ PopHiberInitializeWorker(
     UNREFERENCED_PARAMETER(Parameter);
 
     PopHiberReadPolicy(&Enabled, &Percent);
-    if (Enabled)
+    if (Enabled && PopCapabilities.SystemS4)
     {
         if (PopHiberReserve(TRUE) == STATUS_DISK_FULL)
             PopHiberQueueRetry(POP_HIBER_START_NO_SPACE);
@@ -1095,14 +1096,16 @@ PopReserveHiberFileFromCaller(
     }
 
     Enable = *(volatile BOOLEAN *)InputBuffer;
-    Status = PopHiberReserve(Enable != FALSE);
-    if (NT_SUCCESS(Status))
-    {
-        Value = Enable ? 1 : 0;
-        Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"Power", L"HibernateEnabled",
-                                       REG_DWORD, &Value, sizeof(Value));
-    }
-    return Status;
+    Value = Enable ? 1 : 0;
+    Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"Power", L"HibernateEnabled",
+                                   REG_DWORD, &Value, sizeof(Value));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!PopCapabilities.SystemS4)
+        return STATUS_NOT_SUPPORTED;
+
+    return PopHiberReserve(Enable != FALSE);
 }
 
 VOID
