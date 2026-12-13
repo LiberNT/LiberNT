@@ -814,12 +814,13 @@ DxgkpGetReportedDriverVersion(
 }
 
 static NTSTATUS
-DxgkpQueryDriverStringValue(
+DxgkpFindDriverStringValue(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PCWSTR ValueName,
     _In_ ULONG MultiSzIndex,
     _Out_writes_(BufferCount) PWSTR Buffer,
-    _In_ ULONG BufferCount);
+    _In_ ULONG BufferCount,
+    _Out_ PBOOLEAN KeysAnswered);
 
 /* Only a user-mode driver or an OpenGL driver builds the streams that D3DKMTRender takes */
 BOOLEAN
@@ -827,10 +828,9 @@ DxgkAdapterHasUserModeDriver(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     WCHAR Name[MAX_PATH];
-    BOOLEAN Named = FALSE, Answered = TRUE;
+    BOOLEAN Named = FALSE, Answered = TRUE, KeysAnswered;
     ULONG Generation, Index;
     LONG64 State;
-    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL && Adapter->MiniportContext != NULL);
@@ -845,12 +845,10 @@ DxgkAdapterHasUserModeDriver(
     {
         BOOLEAN OpenGl = Index == NUM_KMTUMDVERSIONS;
 
-        Status = DxgkpQueryDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
-                                             OpenGl ? 0 : Index, Name, ARRAYSIZE(Name));
-        if (NT_SUCCESS(Status))
-            Named = Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0;
-        else if (Status != STATUS_OBJECT_NAME_NOT_FOUND && Status != STATUS_OBJECT_TYPE_MISMATCH)
-            Answered = FALSE;
+        Named = NT_SUCCESS(DxgkpFindDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
+                                                      OpenGl ? 0 : Index, Name, ARRAYSIZE(Name), &KeysAnswered)) &&
+                Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0;
+        Answered = Answered && KeysAnswered;
     }
     /* The start that the answer belongs to is in the upper half, so a later start asks again */
     if (Named || Answered)
@@ -1132,13 +1130,15 @@ DxgkpIsAbsentStatus(
            Status == STATUS_INVALID_PARAMETER;
 }
 
+/* KeysAnswered is FALSE when a key could not be read, so that the result says nothing about a later call */
 static NTSTATUS
-DxgkpQueryDriverStringValue(
+DxgkpFindDriverStringValue(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PCWSTR ValueName,
     _In_ ULONG MultiSzIndex,
     _Out_writes_(BufferCount) PWSTR Buffer,
-    _In_ ULONG BufferCount)
+    _In_ ULONG BufferCount,
+    _Out_ PBOOLEAN KeysAnswered)
 {
     HANDLE KeyHandle = NULL;
     PKEY_VALUE_PARTIAL_INFORMATION ValueInfo = NULL;
@@ -1150,6 +1150,7 @@ DxgkpQueryDriverStringValue(
     NTSTATUS OpenStatus;
     NTSTATUS Status;
 
+    *KeysAnswered = TRUE;
     if (Buffer == NULL || BufferCount == 0)
         return STATUS_INVALID_PARAMETER;
 
@@ -1172,20 +1173,20 @@ DxgkpQueryDriverStringValue(
 
     if (!NT_SUCCESS(Status))
     {
-        NTSTATUS DriverStatus = Status;
-
-        Status = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
-        if (NT_SUCCESS(Status))
+        *KeysAnswered = DxgkpIsAbsentStatus(Status);
+        OpenStatus = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
+        if (!NT_SUCCESS(OpenStatus))
         {
-            Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
-            if (!NT_SUCCESS(Status))
-                ZwClose(KeyHandle);
+            *KeysAnswered = *KeysAnswered && DxgkpIsAbsentStatus(OpenStatus);
+            return Status;
         }
+
+        Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
         if (!NT_SUCCESS(Status))
         {
-            if (!DxgkpIsAbsentStatus(DriverStatus))
-                return DriverStatus;
-            return DxgkpIsAbsentStatus(Status) ? STATUS_OBJECT_NAME_NOT_FOUND : Status;
+            *KeysAnswered = *KeysAnswered && DxgkpIsAbsentStatus(Status);
+            ZwClose(KeyHandle);
+            return Status;
         }
     }
 
@@ -1242,6 +1243,19 @@ Cleanup:
     DxgkpFreeRegistryValue(ValueInfo);
     ZwClose(KeyHandle);
     return Status;
+}
+
+static NTSTATUS
+DxgkpQueryDriverStringValue(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG MultiSzIndex,
+    _Out_writes_(BufferCount) PWSTR Buffer,
+    _In_ ULONG BufferCount)
+{
+    BOOLEAN KeysAnswered;
+
+    return DxgkpFindDriverStringValue(Adapter, ValueName, MultiSzIndex, Buffer, BufferCount, &KeysAnswered);
 }
 
 /*

@@ -18,7 +18,8 @@ source = (pathlib.Path(args.root) / 'drivers/directx/dxgkrnl/d3dkmt.c').read_tex
 
 functions = ''
 for start, name in (('static NTSTATUS', 'DxgkpQueryRegistryValue'), ('static VOID', 'DxgkpFreeRegistryValue'),
-                    ('static BOOLEAN', 'DxgkpIsAbsentStatus'), ('static NTSTATUS', 'DxgkpQueryDriverStringValue'),
+                    ('static BOOLEAN', 'DxgkpIsAbsentStatus'), ('static NTSTATUS', 'DxgkpFindDriverStringValue'),
+                    ('static NTSTATUS', 'DxgkpQueryDriverStringValue'), ('static NTSTATUS', 'DxgkpQueryAdapterOpenGlInfoDirect'),
                     ('BOOLEAN', 'DxgkAdapterHasUserModeDriver')):
     match = re.search(r'(?ms)^' + start + r'\n' + name + r'\([^;{]*?\)\n\{.*?^\}\n', source)
     if not match:
@@ -29,10 +30,10 @@ fixture = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef unsigned char BOOLEAN, UCHAR;
+typedef unsigned char BOOLEAN, *PBOOLEAN, UCHAR;
 typedef unsigned short WCHAR, *PWSTR;
 typedef const WCHAR *PCWSTR;
-typedef unsigned int ULONG;
+typedef unsigned int ULONG, *PULONG;
 typedef int LONG, NTSTATUS;
 typedef long long LONG64;
 typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
@@ -40,6 +41,7 @@ typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
 #define FALSE 0
 #define _In_
 #define _In_opt_
+#define _Out_
 #define _Out_writes_(x)
 #define _Outptr_
 #define UNICODE_NULL 0
@@ -63,6 +65,8 @@ typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
 #define STATUS_OBJECT_PATH_NOT_FOUND ((NTSTATUS)0xC000003A)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define PAGED_CODE() ((void)0)
+#define KeMemoryBarrier() __sync_synchronize()
+#define RtlZeroMemory(p, n) memset(p, 0, n)
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
 #define ASSERT CHECK
 #define InterlockedCompareExchange(p, v, c) __sync_val_compare_and_swap(p, c, v)
@@ -74,11 +78,14 @@ typedef struct { PCWSTR Buffer; } UNICODE_STRING;
 typedef enum { KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
 typedef struct { ULONG TitleIndex, Type, DataLength; UCHAR Data[1]; } KEY_VALUE_PARTIAL_INFORMATION, *PKEY_VALUE_PARTIAL_INFORMATION;
 typedef struct { BOOLEAN IsBasicRenderAdapter; } MINIPORT_CONTEXT;
+typedef struct { WCHAR UmdOpenGlIcdFileName[MAX_PATH]; ULONG Version, Flags; } D3DKMT_OPENGLINFO;
 typedef struct
 {
     MINIPORT_CONTEXT *MiniportContext;
     ULONG AdapterStartGeneration;
     volatile LONG64 UserModeDriverState;
+    D3DKMT_OPENGLINFO CachedOpenGlInfo[2];
+    volatile LONG OpenGlInfoCached[2];
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 typedef struct { const WCHAR *UserMode, *OpenGl; NTSTATUS OpenStatus, QueryStatus; } KEY;
 
@@ -93,6 +100,17 @@ static int wcscmp_(const WCHAR *a, const WCHAR *b)
     return *a - *b;
 }
 #define wcscmp wcscmp_
+static void wcsncpy_(WCHAR *Target, const WCHAR *Source, size_t Count)
+{
+    while (Count--)
+        *Target++ = *Source ? *Source++ : 0;
+}
+#define wcsncpy wcsncpy_
+static NTSTATUS DxgkpQueryDriverDwordValue(PDXGKRNL_ADAPTER Adapter, PCWSTR Name, PULONG Value)
+{
+    (void)Adapter; (void)Name; (void)Value;
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
 static void RtlInitUnicodeString(UNICODE_STRING *String, PCWSTR Source) { String->Buffer = Source; }
 static NTSTATUS DxgkpOpenAdapterDriverKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Driver; return Driver.OpenStatus; }
 static NTSTATUS DxgkpOpenMiniportServiceKey(PDXGKRNL_ADAPTER Adapter, PHANDLE Key) { (void)Adapter; *Key = &Service; return Service.OpenStatus; }
@@ -175,6 +193,29 @@ static void CheckFailedKey(KEY *Key, NTSTATUS *Status)
     CheckKept(TRUE);
 }
 
+/* The caller looks for another renderer only when this adapter has no OpenGL driver name */
+static void CheckOpenGlFallback(void)
+{
+    D3DKMT_OPENGLINFO Info;
+
+    Reset(NULL, NULL);
+    Service.OpenStatus = STATUS_INSUFFICIENT_RESOURCES;
+    CHECK(DxgkpQueryAdapterOpenGlInfoDirect(&Adapter, FALSE, &Info) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(!DxgkAdapterHasUserModeDriver(&Adapter));
+    Context.IsBasicRenderAdapter = TRUE;
+    CHECK(DxgkpQueryAdapterOpenGlInfoDirect(&Adapter, FALSE, &Info) == STATUS_SUCCESS);
+    CHECK(wcscmp(Info.UmdOpenGlIcdFileName, L"mesa_gallium.dll") == 0);
+
+    Reset(NULL, NULL);
+    Service.OpenStatus = STATUS_INSUFFICIENT_RESOURCES;
+    CHECK(!DxgkAdapterHasUserModeDriver(&Adapter));
+    Service.OpenStatus = STATUS_SUCCESS;
+    Service.OpenGl = L"opengl.dll";
+    CheckKept(TRUE);
+    CHECK(DxgkpQueryAdapterOpenGlInfoDirect(&Adapter, FALSE, &Info) == STATUS_SUCCESS);
+    CHECK(wcscmp(Info.UmdOpenGlIcdFileName, L"opengl.dll") == 0);
+}
+
 static void CheckMissingKey(NTSTATUS Status)
 {
     Reset(NULL, NULL);
@@ -219,7 +260,16 @@ int main(void)
     Report("service key fails first");
     CheckFailedKey(&Driver, &Driver.OpenStatus);
     CheckFailedKey(&Driver, &Driver.QueryStatus);
+    Reset(NULL, NULL);
+    Driver.OpenStatus = STATUS_ACCESS_DENIED;
+    Service.UserMode = L"<>";
+    CHECK(!DxgkAdapterHasUserModeDriver(&Adapter));
+    Driver.OpenStatus = STATUS_SUCCESS;
+    Driver.UserMode = L"driver.dll";
+    CheckKept(TRUE);
     Report("driver key fails first");
+    CheckOpenGlFallback();
+    Report("OpenGL fallback");
     CheckMissingKey(STATUS_OBJECT_NAME_NOT_FOUND);
     CheckMissingKey(STATUS_OBJECT_PATH_NOT_FOUND);
     CheckMissingKey(STATUS_INVALID_DEVICE_REQUEST);
