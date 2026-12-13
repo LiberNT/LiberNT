@@ -1761,7 +1761,8 @@ CdDisconnectServer(
 
         if (Request->Async && !Request->Delivered)
             Pending++;
-        CdAbortRequest(Request, STATUS_PIPE_DISCONNECTED, Deferred);
+        CdAbortRequest(Request, Request->Code == CD_IO_CONNECT && !Request->Delivered ? STATUS_PIPE_DISCONNECTED : STATUS_CANCELLED,
+                       Deferred);
     }
     while (!IsListEmpty(&Server->ReadQueue))
         CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->ReadQueue), CD_REQUEST, Entry), STATUS_CANCELLED, Deferred);
