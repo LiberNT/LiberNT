@@ -4,6 +4,7 @@
 
 extern void func_TraceCallback(void);
 extern void func_BcdStoreAccess(void);
+extern void func_SamHiveAccess(void);
 extern void func_AddMandatoryAce(void);
 extern void func_ControlServiceEx(void);
 extern void func_CopySid(void);
@@ -110,6 +111,7 @@ const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
     { "BcdStoreAccess", func_BcdStoreAccess },
+    { "SamHiveAccess", func_SamHiveAccess },
     { "AddMandatoryAce", func_AddMandatoryAce },
     { "ControlServiceEx", func_ControlServiceEx },
     { "CopySid", func_CopySid },

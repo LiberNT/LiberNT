@@ -9,6 +9,7 @@ list(APPEND SOURCE
     EventAccess.c
     CredProtect.c
     BcdStoreAccess.c
+    SamHiveAccess.c
     AddMandatoryAce.c
     ControlServiceEx.c
     CopySid.c
