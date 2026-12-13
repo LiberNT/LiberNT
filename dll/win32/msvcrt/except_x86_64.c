@@ -2142,12 +2142,17 @@ static ULONG64 round_double_to_single_precision_result( ULONG64 source_bits, ULO
     return result;
 }
 
-static void evaluate_cvtpd2ps_result( const unsigned char *source, unsigned char *result )
+static ULONG cvtpd2ps_output_offset( ULONG lane, BOOL vex_256 )
+{
+    return vex_256 && lane >= 2 ? 16 + (lane - 2) * sizeof(ULONG) : lane * sizeof(ULONG);
+}
+
+static void evaluate_cvtpd2ps_result( const unsigned char *source, unsigned char *result,
+                                      ULONG lane_count, BOOL vex_256 )
 {
     ULONG lane;
 
-    memset(result, 0, 16);
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 source_lane;
         ULONG lane_flags = 0;
@@ -2155,15 +2160,16 @@ static void evaluate_cvtpd2ps_result( const unsigned char *source, unsigned char
 
         memcpy(&source_lane, source + lane * sizeof(ULONG64), sizeof(source_lane));
         result_lane = evaluate_cvtpd2ps_lane(source_lane, &lane_flags);
-        memcpy(result + lane * sizeof(ULONG), &result_lane, sizeof(result_lane));
+        memcpy(result + cvtpd2ps_output_offset(lane, vex_256), &result_lane, sizeof(result_lane));
     }
 }
 
-static void collect_cvtpd2ps_lane_flags( const unsigned char *source, ULONG *lane_flags )
+static void collect_cvtpd2ps_lane_flags( const unsigned char *source, ULONG *lane_flags,
+                                         ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 source_lane;
 
@@ -2758,7 +2764,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeConvertTrunc)
         return FALSE;
     if (have_vex && *operation == _FpCodeConvert &&
-        !(opcode == 0x5a && !have_66_prefix) &&
+        opcode != 0x5a &&
         !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeConvertTrunc &&
@@ -3288,21 +3294,23 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (packed_double_operands && operation == _FpCodeConvert)
     {
-        ULONG lane_exception_flags[2];
+        ULONG lane_exception_flags[4] = { 0 };
+        ULONG lane_count = vex_256 ? 4 : 2;
         ULONG lane_mask = 0;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32];
 
-        collect_cvtpd2ps_lane_flags(packed_operand2, lane_exception_flags);
-        for (lane = 0; lane < 2; lane++)
+        collect_cvtpd2ps_lane_flags(packed_operand2, lane_exception_flags, lane_count);
+        for (lane = 0; lane < lane_count; lane++)
         {
             if (lane_exception_flags[lane] & enable_flags)
                 lane_mask |= 1U << lane;
         }
-        if (!lane_mask)
-            lane_mask = 1;
-        evaluate_cvtpd2ps_result(packed_operand2, packed_result);
-        for (lane = 0; lane < 2; lane++)
+        memset(packed_result, 0, sizeof(packed_result));
+        memcpy(packed_result, packed_operand1, vex_256 ? 32 : 16);
+        evaluate_cvtpd2ps_result(packed_operand2, packed_result, lane_count, vex_256);
+        ret = EXCEPTION_CONTINUE_EXECUTION;
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG64 lane_source;
             ULONG64 lane_destination;
@@ -3310,12 +3318,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             ULONG lane_result32;
             ULONG lane_cause_flags;
             ULONG result_flags;
+            ULONG output_offset = cvtpd2ps_output_offset(lane, vex_256);
 
             if (!(lane_mask & (1U << lane)))
                 continue;
             memcpy(&lane_source, packed_operand2 + lane * sizeof(ULONG64), sizeof(lane_source));
             memcpy(&lane_destination, packed_operand1 + lane * sizeof(ULONG64), sizeof(lane_destination));
-            memcpy(&lane_result32, packed_result + lane * sizeof(ULONG), sizeof(lane_result32));
+            memcpy(&lane_result32, packed_result + output_offset, sizeof(lane_result32));
             lane_result = lane_result32 | (lane_destination & 0xffffffff00000000ULL);
             lane_cause_flags = lane_exception_flags[lane] & enable_flags;
             if (!lane_cause_flags)
@@ -3335,14 +3344,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if ((result_flags & 1) &&
                 (((result_flags >> 1) & 15) == _FpFormatFp32 ||
                  ((result_flags >> 1) & 15) == _FpFormatFp64))
-                memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
+                memcpy(packed_result + output_offset, rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
             else if (lane_cause_flags & 16)
-                memcpy(packed_result + lane * sizeof(ULONG), packed_operand1 + lane * sizeof(ULONG),
+                memcpy(packed_result + output_offset, packed_operand1 + output_offset,
                        sizeof(ULONG));
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(ULONG64));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
