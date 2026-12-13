@@ -1,11 +1,13 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Every first-boot component can be detected once installed
+ * PURPOSE:     Every first-boot component can be detected once installed and declares the space its package needs
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,6 +173,56 @@ CheckSoftwareGraphicsPackage(void)
     rmdir(Directory);
 }
 
+/* The most drive space that downloading and installing each pinned package took at once, in units of 1048576 bytes
+ * as Setup counts it: the download, the copy Windows Installer keeps, the installed files and its temporary files */
+static const struct
+{
+    const char *Section;
+    unsigned long Needed;
+} PackageSpace[] =
+{
+    { "FFmpeg.amd64", 13 },
+    { "FFmpeg.arm64", 6 },
+    { "ICU.amd64", 93 },
+    { "ICU.arm64", 92 },
+    { "ICU.x86", 93 },
+    { "LLVMpipe.amd64", 499 },
+    { "LLVMpipe.arm64", 565 },
+};
+
+/* A whole, positive decimal number that fits the 32-bit value Setup reads it into, or 0 */
+static unsigned long
+ParseSpace(const char *Text)
+{
+    unsigned long long Value;
+    char *End;
+
+    if (!Text || !isdigit((unsigned char)*Text))
+        return 0;
+    errno = 0;
+    Value = strtoull(Text, &End, 10);
+    return errno || *End || Value > UINT32_MAX ? 0 : (unsigned long)Value;
+}
+
+static void
+CheckPackageSpace(void)
+{
+    size_t Index;
+
+    for (Index = 0; Index < sizeof(PackageSpace) / sizeof(PackageSpace[0]); Index++)
+    {
+        int Section = FindSection(PackageSpace[Index].Section);
+        const char *Space = Section < 0 ? NULL : SectionValue(Section, "Space");
+
+        if (ParseSpace(Space) < PackageSpace[Index].Needed)
+        {
+            printf("%s: declares Space = %s, its installation needs %lu\n", PackageSpace[Index].Section,
+                   Space ? Space : "nothing", PackageSpace[Index].Needed);
+            Failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -220,6 +272,7 @@ main(int argc, char **argv)
         Failures++;
     }
     CheckSoftwareGraphicsPackage();
+    CheckPackageSpace();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

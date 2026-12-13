@@ -1368,7 +1368,8 @@ co_IntPrintWindow(
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
 
     /* Without composition the window paints into a backing of its own, so windows above it do not show through */
-    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd))
+    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd) &&
+        !IntIsUpdateLayeredWindow(pwndRoot))
     {
         UserRefObjectCo(pwndRoot, &RootRef);
         Redirected = IntCompositionBeginPrintRedirect(pwndRoot);

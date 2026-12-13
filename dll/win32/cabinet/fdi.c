@@ -2014,8 +2014,13 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
     if (cando > bytes) cando = bytes;
 
     /* if cando != 0 */
+#ifdef __REACTOS__
+    if (cando && savemode && CAB(fdi)->write(CAB(filehf), CAB(outpos), cando) != cando)
+      return DECR_OUTPUT;
+#else
     if (cando && savemode)
       CAB(fdi)->write(CAB(filehf), CAB(outpos), cando);
+#endif
 
     CAB(outpos) += cando;
     CAB(outlen) -= cando;
@@ -2865,6 +2870,9 @@ BOOL __cdecl FDICopy(
         case DECR_DATAFORMAT:
         case DECR_ILLEGALDATA:
           set_error( fdi, FDIERROR_MDI_FAIL, 0 );
+          goto bail_and_fail;
+        case DECR_OUTPUT:
+          set_error( fdi, FDIERROR_TARGET_FILE, 0 );
           goto bail_and_fail;
 #endif
         default:

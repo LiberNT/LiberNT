@@ -5483,8 +5483,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             forceFull = TRUE;
             if (screenRead == 0)
             {
-                if (dcompBatchSeq != 0)
-                    DwmVisualTreeAcknowledge(dcompBatchSeq);
+                DwmVisualTreeAcknowledge(dcompBatchSeq);
                 continue;
             }
         }
@@ -5493,8 +5492,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
-            if (dcompBatchSeq != 0)
-                DwmVisualTreeAcknowledge(dcompBatchSeq);
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
                                           QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -5832,6 +5830,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     continue;
                 }
 
+                /* TODO: draw DirectComposition visual trees without a Direct3D device; their windows stay empty here. */
                 {
                     BOOL covered = FALSE;
 
@@ -6112,8 +6111,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                 }
             }
-            if (dcompBatchSeq != 0)
-                DwmVisualTreeAcknowledge(dcompBatchSeq);
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
         }
 
         g_frameSeq++;

@@ -33,6 +33,7 @@ list(APPEND SOURCE
     PropSheetRecalc.c
     PropSheetTitle.c
     PropSheetWizardInit.c
+    RebarColors.c
     ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c
@@ -43,6 +44,7 @@ list(APPEND SOURCE
     TreeViewItemRect.c
     TreeViewLabelEdit.c
     testlist.c
+    ThemeChangeColors.c
     themestate.c
     toolbar.c
     ToolbarExtras.c

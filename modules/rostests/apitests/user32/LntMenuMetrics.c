@@ -12,7 +12,7 @@
 
 static HMENU s_hMenu;
 static RECT s_Window, s_Items[3];
-static ULONG_PTR s_Props[5], s_Glass[6];
+static UINT_PTR s_Props[5], s_Glass[6];
 static COLORREF s_Corner, s_Padding;
 static POINT s_At = { 100, 100 };
 static BOOL s_Seen;
@@ -33,17 +33,17 @@ MetricsOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             GetWindowRect(hwndMenu, &s_Window);
             for (i = 0; i < _countof(s_Items); i++)
                 GetMenuItemRect(NULL, s_hMenu, i, &s_Items[i]);
-            s_Props[0] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_CORNER_RADIUS);
-            s_Props[1] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION);
-            s_Props[2] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_LT);
-            s_Props[3] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_RB);
-            s_Props[4] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_CURVE);
-            s_Glass[0] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_SYSTEM_BACKDROP_TYPE);
-            s_Glass[1] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_REGION);
-            s_Glass[2] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLOR);
-            s_Glass[3] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLORIZATION);
-            s_Glass[4] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_OPACITY);
-            s_Glass[5] = (ULONG_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_GLASS);
+            s_Props[0] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_CORNER_RADIUS);
+            s_Props[1] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION);
+            s_Props[2] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_LT);
+            s_Props[3] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_FROM_RB);
+            s_Props[4] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_TRANSITION_CURVE);
+            s_Glass[0] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+            s_Glass[1] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_REGION);
+            s_Glass[2] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLOR);
+            s_Glass[3] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_COLORIZATION);
+            s_Glass[4] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_OPACITY);
+            s_Glass[5] = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BACKDROP_GLASS);
             {
                 HDC Window = GetWindowDC(hwndMenu), Client = GetDC(hwndMenu);
                 RECT Rect;
@@ -132,7 +132,7 @@ CheckGlass(HWND hwnd, const LNTMENUGLASS *Glass, UINT Level, PCSTR Scene)
        "The menu %s has backdrop type %Iu, region %Iu, key 0x%06Ix and glass 0x%08Ix instead of transient window "
        "glass 0x%08lx over key 0x%06lx\n", Scene, s_Glass[0], s_Glass[1], s_Glass[2] - 1, s_Glass[5], Glass->ulGlass,
        (ULONG)Glass->crKey);
-    ok(s_Glass[3] == Glass->crTint[Level] + 1 && s_Glass[4] == (ULONG_PTR)Glass->bAlpha[Level] + 1,
+    ok(s_Glass[3] == Glass->crTint[Level] + 1 && s_Glass[4] == (UINT_PTR)Glass->bAlpha[Level] + 1,
        "The menu %s tints 0x%06Ix at %Iu instead of level %u: 0x%06lx at %u\n", Scene, s_Glass[3] - 1, s_Glass[4] - 1,
        Level, (ULONG)Glass->crTint[Level], Glass->bAlpha[Level]);
     ok(s_Corner == Glass->crKey && s_Padding == Glass->crKey,
@@ -246,7 +246,7 @@ START_TEST(LntMenuMetrics)
     ok(s_Window.bottom - s_Window.top == 2 * Inset + MulDiv(32 + 9 + 32, Dpi, 96),
        "The menu is %ld px high instead of %d\n", s_Window.bottom - s_Window.top,
        2 * Inset + MulDiv(32 + 9 + 32, Dpi, 96));
-    ok(s_Props[0] == (ULONG_PTR)MulDiv(8, Dpi, 96), "The menu corner radius is %Iu instead of the theme's 8\n",
+    ok(s_Props[0] == (UINT_PTR)MulDiv(8, Dpi, 96), "The menu corner radius is %Iu instead of the theme's 8\n",
        s_Props[0]);
     CheckMenuArrow(hwnd, Dpi);
 

@@ -11,6 +11,7 @@
 #include <vssym32.h>
 #include <wincodec.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cwctype>
 #include <list>
@@ -746,7 +747,7 @@ PartImage(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, const std::wstring 
         return false;
     EnumValue(Theme, Part, L"ImageLayout", { { L"VERTICAL", 0 }, { L"HORIZONTAL", 1 } }, Layout);
     IntValue(Theme, Part, L"ImageCount", Count);
-    Index = max(min(Count, Part->StateId), 1) - 1;
+    Index = (std::max)((std::min)(Count, Part->StateId), 1) - 1;
     GetObjectW((*Image)->Bitmap, sizeof(Info), &Info);
     if (Count < 1)
         Count = 1;
@@ -849,8 +850,8 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     if (!SourceWidth || !SourceHeight)
         return TRUE;
     if (SourceWidth >= Width && SourceHeight >= Height)
-        return CopyPiece(Destination, X, Y, min(Width, SourceWidth), min(Height, SourceHeight), Source, SourceX,
-                         SourceY, Blend, TransparentColor);
+        return CopyPiece(Destination, X, Y, (std::min)(Width, SourceWidth), (std::min)(Height, SourceHeight), Source,
+                         SourceX, SourceY, Blend, TransparentColor);
     Temp = CreateCompatibleDC(Source);
     if (!Temp)
         return FALSE;
@@ -861,7 +862,7 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     BitBlt(Temp, 0, 0, SourceWidth, SourceHeight, Source, SourceX, SourceY, SRCCOPY);
     for (Offset = SourceWidth, Remaining = TileWidth - SourceWidth, Grow = SourceWidth; Remaining > 0;)
     {
-        Grow = min(Grow, Remaining);
+        Grow = (std::min)(Grow, Remaining);
         BitBlt(Temp, Offset, 0, Grow, SourceHeight, Temp, 0, 0, SRCCOPY);
         Offset += Grow;
         Remaining -= Grow;
@@ -869,7 +870,7 @@ SizedPiece(HDC Destination, int X, int Y, int Width, int Height, HDC Source, int
     }
     for (Offset = SourceHeight, Remaining = TileHeight - SourceHeight, Grow = SourceHeight; Remaining > 0;)
     {
-        Grow = min(Grow, Remaining);
+        Grow = (std::min)(Grow, Remaining);
         BitBlt(Temp, 0, Offset, TileWidth, Grow, Temp, 0, 0, SRCCOPY);
         Offset += Grow;
         Remaining -= Grow;
@@ -956,8 +957,8 @@ ComposeImageBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part
         POINT Origin;
         int CenterWidth, SourceCenterWidth, CenterHeight, SourceCenterHeight;
 
-        TargetSize.x = abs(TargetSize.x);
-        TargetSize.y = abs(TargetSize.y);
+        TargetSize.x = std::abs(TargetSize.x);
+        TargetSize.y = std::abs(TargetSize.y);
         MarginValue(Theme, Part, L"SizingMargins", Margins);
         if (Margins.cyTopHeight + Margins.cyBottomHeight > TargetSize.y)
         {
@@ -1272,8 +1273,8 @@ ResetOpaqueAlpha(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part, cons
     Info.bmiHeader.biPlanes = 1;
     Info.bmiHeader.biBitCount = 32;
     Info.bmiHeader.biCompression = BI_RGB;
-    StretchDIBits(Dc, Area.left, Area.top, abs(Area.right - Area.left), abs(Area.bottom - Area.top), 0, 0, 1, 1,
-                  &Opaque, &Info, DIB_RGB_COLORS, SRCPAINT);
+    StretchDIBits(Dc, Area.left, Area.top, std::abs(Area.right - Area.left), std::abs(Area.bottom - Area.top), 0, 0,
+                  1, 1, &Opaque, &Info, DIB_RGB_COLORS, SRCPAINT);
 }
 
 HRESULT

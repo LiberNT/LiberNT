@@ -38,6 +38,7 @@ extern void func_propsheetv6(void);
 extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
+extern void func_RebarColors(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
@@ -49,6 +50,7 @@ extern void func_TaskDialogTitle(void);
 extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
+extern void func_ThemeChangeColors(void);
 extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
@@ -95,6 +97,7 @@ const struct test winetest_testlist[] =
     { "PropSheetRecalc", func_PropSheetRecalc },
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
+    { "RebarColors", func_RebarColors },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
     { "StatusBarResize", func_StatusBarResize },
@@ -106,6 +109,7 @@ const struct test winetest_testlist[] =
     { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
+    { "ThemeChangeColors", func_ThemeChangeColors },
     { "themestate", func_themestate },
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },

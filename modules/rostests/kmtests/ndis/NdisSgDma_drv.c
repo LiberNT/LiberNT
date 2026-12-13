@@ -26,6 +26,8 @@ static LONG NdisSgHangRecorded;
 static LONG NdisSgHangWritten;
 static ULONG NdisSgHangIrql;
 static volatile LONG NdisSgDpcMessages;
+
+typedef ULONG (NTAPI *PNDIS_SG_QUEUE_DPC)(NDIS_HANDLE, ULONG, ULONG, PVOID);
 static LONG NdisSgHeldAdapters;
 
 static
@@ -535,7 +537,9 @@ NdisSgQueueMessageDpcs(
     NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
     NDIS_HANDLE InterruptHandle = NULL;
     NDIS_STATUS Status;
-    ULONG Processor;
+    NDIS_STRING QueueDpcName = RTL_CONSTANT_STRING(L"NdisMQueueDpc");
+    PNDIS_SG_QUEUE_DPC QueueDpc = (PNDIS_SG_QUEUE_DPC)NdisGetRoutineAddress(&QueueDpcName);
+    KAFFINITY OldAffinity;
     ULONG First;
     ULONG Second;
     KIRQL OldIrql;
@@ -590,18 +594,20 @@ NdisSgQueueMessageDpcs(
             }
         }
     }
+    NdisSgWrite(L"MessageQueueDpc", QueueDpc != NULL);
     if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable &&
-        Interrupt.MessageInfoTable->MessageCount >= 2)
+        Interrupt.MessageInfoTable->MessageCount >= 2 && QueueDpc != NULL)
     {
         InterlockedExchange(&NdisSgDpcMessages, 0);
+        OldAffinity = KeSetSystemAffinityThreadEx(1);
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-        Processor = KeGetCurrentProcessorIndex();
-        First = NdisMQueueDpc(InterruptHandle, 0, 1UL << Processor, NULL);
-        Second = NdisMQueueDpc(InterruptHandle, 1, 1UL << Processor, NULL);
+        First = QueueDpc(InterruptHandle, 0, 1, NULL);
+        Second = QueueDpc(InterruptHandle, 1, 1, NULL);
         KeLowerIrql(OldIrql);
+        KeRevertToUserAffinityThreadEx(OldAffinity);
         KeFlushQueuedDpcs();
-        NdisSgWrite(L"MessageFirst", First == (1UL << Processor));
-        NdisSgWrite(L"MessageSecond", Second == (1UL << Processor));
+        NdisSgWrite(L"MessageFirst", First == 1);
+        NdisSgWrite(L"MessageSecond", Second == 1);
         NdisSgWrite(L"MessageDpcs", (ULONG)InterlockedCompareExchange(&NdisSgDpcMessages, 0, 0));
     }
     NdisMDeregisterInterruptEx(InterruptHandle);
