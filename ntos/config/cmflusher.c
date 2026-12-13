@@ -34,7 +34,8 @@ KDPC CmpEnableLazyFlushDpc;
 static volatile LONG64 CmpLazyFlushHoldState = CMP_LAZY_FLUSH_HELD_FOREVER;
 
 static PLIST_ENTRY CmpLazyFlushScanHint;
-static BOOLEAN CmpLazyFlushRetryPass;
+static PLIST_ENTRY CmpLazyFlushRetryHint;
+static ULONG CmpLazyFlushRetryQuota;
 
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
@@ -116,6 +117,66 @@ CmpDoFlushNextHive(
         if (Entry == &CmpHiveListHead) Hint = NULL;
     }
 
+    if (!ForceFlush && CmpLazyFlushRetryQuota != 0)
+    {
+        /*
+         * Give the retry class a bounded share of the pass before healthy
+         * hives compete for the rest of the budget. The scan starts after a
+         * dedicated rotating hint and wraps over the whole list, so a failed
+         * hive is reached within one traversal no matter where it sits.
+         */
+        PLIST_ENTRY RetryHint = CmpLazyFlushRetryHint;
+        PLIST_ENTRY RetryEntry;
+        PLIST_ENTRY RetryEnd;
+
+        if (RetryHint != NULL)
+        {
+            for (RetryEntry = CmpHiveListHead.Flink;
+                 RetryEntry != &CmpHiveListHead;
+                 RetryEntry = RetryEntry->Flink)
+            {
+                if (RetryEntry == RetryHint) break;
+            }
+            if (RetryEntry == &CmpHiveListHead) RetryHint = NULL;
+        }
+
+        for (Segment = 0; Segment < 2 && Hive == NULL; Segment++)
+        {
+            if (Segment == 0)
+            {
+                RetryEntry = (RetryHint != NULL) ? RetryHint->Flink : CmpHiveListHead.Flink;
+                RetryEnd = &CmpHiveListHead;
+            }
+            else
+            {
+                if (RetryHint == NULL) break;
+                RetryEntry = CmpHiveListHead.Flink;
+                RetryEnd = RetryHint->Flink;
+            }
+
+            for (; RetryEntry != RetryEnd; RetryEntry = RetryEntry->Flink)
+            {
+                Candidate = CONTAINING_RECORD(RetryEntry, CMHIVE, HiveList);
+
+                if (Candidate->Hive.HiveFlags & HIVE_VOLATILE) continue;
+                if (Candidate->Hive.HiveFlags & HIVE_NOLAZYFLUSH) continue;
+                if (Candidate->Hive.DirtyCount == 0) continue;
+                if (!Candidate->DiskFileBad) continue;
+
+                for (Index = 0; Index < *TriedCount; Index++)
+                {
+                    if (TriedHives[Index] == Candidate) break;
+                }
+                if (Index != *TriedCount) continue;
+
+                CmpLazyFlushRetryQuota--;
+                InterlockedExchangePointer((PVOID *)&CmpLazyFlushRetryHint, &Candidate->HiveList);
+                Hive = Candidate;
+                break;
+            }
+        }
+    }
+
     for (Segment = 0; Segment < 2 && Hive == NULL; Segment++)
     {
         if (Segment == 0)
@@ -144,7 +205,7 @@ CmpDoFlushNextHive(
             }
             if (Index != *TriedCount) continue;
 
-            if (!ForceFlush && Candidate->DiskFileBad && !CmpLazyFlushRetryPass)
+            if (!ForceFlush && Candidate->DiskFileBad)
             {
                 if (FailedHive == NULL) FailedHive = Candidate;
                 continue;
@@ -234,7 +295,7 @@ CmpLazyFlushWorker(
 
     CmpFlushSelfHealQueue();
 
-    CmpLazyFlushRetryPass = !CmpLazyFlushRetryPass;
+    CmpLazyFlushRetryQuota = 1;
 
     {
         PCMHIVE TriedHives[CMP_LAZY_FLUSH_HIVES];

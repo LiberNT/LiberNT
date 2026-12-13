@@ -141,7 +141,7 @@ static BOOLEAN *CmpHoldLazyFlushCell(void) {
 #define CmpHoldLazyFlush (*CmpHoldLazyFlushCell())
 
 /* ----- test hive world: scripted hives with scripted write outcomes ----- */
-#define MAXHIVES 10
+#define MAXHIVES 16
 static CMHIVE Hives[MAXHIVES];
 static int HiveCount;
 static LIST_ENTRY CmpHiveListHead;
@@ -227,7 +227,8 @@ BOOLEAN CmpWasSetupBoot = FALSE;
 static volatile LONGLONG CmpLazyFlushHoldDeadline;
 static volatile LONG64 CmpLazyFlushHoldState;
 static PLIST_ENTRY CmpLazyFlushScanHint;
-static BOOLEAN CmpLazyFlushRetryPass;
+static PLIST_ENTRY CmpLazyFlushRetryHint;
+static ULONG CmpLazyFlushRetryQuota;
 '''
 
 BODY = r'''
@@ -375,6 +376,35 @@ int main(void) {
     for (Pass = 0; Pass < 8; Pass++) {
         for (i = 0; i < 7; i++)
             Hives[i].Hive.DirtyCount = 5;
+        CmpLazyFlushWorker(NULL);
+    }
+    CHECK(FlushAttempts[7] + LazyAttempts[7] > 0);
+    CHECK(Hives[7].DiskFileBad == 0);
+
+    /*
+     * Fourteen healthy hives re-dirtied at the start of every pass with one
+     * recovered hive sitting BETWEEN the two seven-hive batches. A retry pass
+     * can spend its whole budget before reaching the middle hive, so the
+     * retry class must hold a bounded share of the pass regardless of where
+     * the failed hive sits.
+     */
+    Scenario = "a recovered hive between two healthy batches progresses";
+    ResetWorld();
+    for (i = 0; i < 7; i++) {
+        AddHive(i, 5, 0);       /* first healthy batch, re-dirtied every pass */
+        WriteOutcome[i] = 0;
+    }
+    AddHive(7, 5, 1);           /* bad, but the disk is back: writes succeed */
+    WriteOutcome[7] = 0;
+    for (i = 8; i < 15; i++) {
+        AddHive(i, 5, 0);       /* second healthy batch, re-dirtied every pass */
+        WriteOutcome[i] = 0;
+    }
+    for (Pass = 0; Pass < 16; Pass++) {
+        for (i = 0; i < 15; i++) {
+            if (i == 7) continue;
+            Hives[i].Hive.DirtyCount = 5;
+        }
         CmpLazyFlushWorker(NULL);
     }
     CHECK(FlushAttempts[7] + LazyAttempts[7] > 0);
