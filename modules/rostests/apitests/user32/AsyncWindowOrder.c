@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 #define MOVE_COUNT 3
+#define GUARD_TIMEOUT 60000
 
 static HANDLE s_Ready, s_Requested;
 static HWND s_Window;
@@ -19,8 +20,12 @@ OrderProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     const WINDOWPOS *Pos = (const WINDOWPOS *)lParam;
 
-    if (Message == WM_WINDOWPOSCHANGING && !(Pos->flags & SWP_NOMOVE) && s_MoveCount < MOVE_COUNT)
-        s_Moves[s_MoveCount++] = Pos->x;
+    if (Message == WM_WINDOWPOSCHANGING && !(Pos->flags & SWP_NOMOVE))
+    {
+        if (s_MoveCount < MOVE_COUNT)
+            s_Moves[s_MoveCount] = Pos->x;
+        s_MoveCount++;
+    }
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -36,35 +41,29 @@ OwnerThread(PVOID Parameter)
         DispatchMessageW(&Message);
     s_MoveCount = 0;
     SetEvent(s_Ready);
-    WaitForSingleObject(s_Requested, INFINITE);
+    ok(WaitForSingleObject(s_Requested, GUARD_TIMEOUT) == WAIT_OBJECT_0, "The requests did not arrive\n");
+    if (!s_Window)
+        return 0;
     while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
         DispatchMessageW(&Message);
 
     ok(s_MoveCount == MOVE_COUNT, "The window moved %ld times\n", s_MoveCount);
     ok(s_Moves[0] == 100 && s_Moves[1] == 200 && s_Moves[2] == 300, "The window moved to %ld, %ld and %ld\n", s_Moves[0],
        s_Moves[1], s_Moves[2]);
-    GetWindowRect(s_Window, &Rect);
-    ok(Rect.left == 300, "The window stays at %ld\n", Rect.left);
+    if (GetWindowRect(s_Window, &Rect))
+        ok(Rect.left == 300, "The window stays at %ld\n", Rect.left);
+    else
+        ok(FALSE, "GetWindowRect failed, error %lu\n", GetLastError());
     ok(IsWindowVisible(s_Window), "The window stays hidden\n");
     DestroyWindow(s_Window);
     return 0;
 }
 
-START_TEST(AsyncWindowOrder)
+static void
+RequestChanges(VOID)
 {
-    WNDCLASSW Class = { 0, OrderProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"AsyncWindowOrder" };
-    HANDLE Thread;
     LONG Move;
 
-    RegisterClassW(&Class);
-    s_Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
-    s_Requested = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, OwnerThread, NULL, 0, NULL);
-    ok(s_Ready != NULL && s_Requested != NULL && Thread != NULL, "No window thread, error %lu\n", GetLastError());
-    if (s_Ready == NULL || s_Requested == NULL || Thread == NULL)
-        return;
-    WaitForSingleObject(s_Ready, INFINITE);
-    ok(s_Window != NULL, "No window\n");
     for (Move = 1; Move <= MOVE_COUNT; Move++)
     {
         ok(SetWindowPos(s_Window, NULL, 100 * Move, 10, 0, 0,
@@ -73,10 +72,43 @@ START_TEST(AsyncWindowOrder)
     }
     ok(ShowWindowAsync(s_Window, SW_HIDE), "Hiding the window failed\n");
     ok(ShowWindowAsync(s_Window, SW_SHOWNA), "Showing the window failed\n");
-    SetEvent(s_Requested);
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
-    CloseHandle(s_Ready);
-    CloseHandle(s_Requested);
+}
+
+START_TEST(AsyncWindowOrder)
+{
+    WNDCLASSW Class = { 0, OrderProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"AsyncWindowOrder" };
+    BOOL Ready, Ended = TRUE;
+    HANDLE Thread;
+
+    if (!RegisterClassW(&Class))
+    {
+        ok(FALSE, "RegisterClassW failed, error %lu\n", GetLastError());
+        return;
+    }
+    s_Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    s_Requested = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(s_Ready != NULL && s_Requested != NULL, "CreateEventW failed, error %lu\n", GetLastError());
+    if (s_Ready && s_Requested)
+    {
+        Thread = CreateThread(NULL, 0, OwnerThread, NULL, 0, NULL);
+        ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+        if (Thread)
+        {
+            Ready = WaitForSingleObject(s_Ready, GUARD_TIMEOUT) == WAIT_OBJECT_0;
+            ok(Ready && s_Window != NULL, "The window thread is %sready, window %p\n", Ready ? "" : "not ", s_Window);
+            if (Ready && s_Window)
+                RequestChanges();
+            SetEvent(s_Requested);
+            Ended = WaitForSingleObject(Thread, GUARD_TIMEOUT) == WAIT_OBJECT_0;
+            ok(Ended, "The window thread did not end\n");
+            CloseHandle(Thread);
+        }
+    }
+    if (!Ended)
+        return;
+    if (s_Ready)
+        CloseHandle(s_Ready);
+    if (s_Requested)
+        CloseHandle(s_Requested);
     UnregisterClassW(L"AsyncWindowOrder", GetModuleHandleW(NULL));
 }
