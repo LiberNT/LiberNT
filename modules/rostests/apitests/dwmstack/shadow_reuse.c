@@ -69,6 +69,7 @@ START_TEST(shadow_reuse)
     PROFILE_START Start = Profiler ? (PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
     PROFILE_STOP Stop = Profiler ? (PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
     BOOL Enabled = FALSE;
+    POINT Pointer = { 0 };
     HWND Window, Covered;
 
     if (!Start || !Stop || FAILED(DwmIsCompositionEnabled(&Enabled)) || !Enabled)
@@ -81,6 +82,9 @@ START_TEST(shadow_reuse)
     ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
     if (!Window)
         return;
+    /* A pointer drawn by the compositor is repainted with every frame; over the window it uncovers no shadow. */
+    ok(GetCursorPos(&Pointer), "GetCursorPos failed, error %lu\n", GetLastError());
+    ok(SetCursorPos(40 + WIDTH / 4, 40 + HEIGHT / 2), "SetCursorPos failed, error %lu\n", GetLastError());
     CheckRepaints(Start, Stop, Window, "Alone");
 
     /* The left edge of this window, and the shadow beside it, pass under the square. */
@@ -94,4 +98,5 @@ START_TEST(shadow_reuse)
         DestroyWindow(Covered);
     }
     DestroyWindow(Window);
+    SetCursorPos(Pointer.x, Pointer.y);
 }
