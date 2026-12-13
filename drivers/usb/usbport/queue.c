@@ -1354,8 +1354,12 @@ USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
     PLIST_ENTRY ActiveList;
     PUSBPORT_TRANSFER Transfer;
     ULONG KilledTransfers = 0;
+    KIRQL OldIrql;
 
     DPRINT_CORE("USBPORT_KillEndpointActiveTransfers \n");
+
+    /* A transfer can end, or move to the CancelList, as soon as the lock is free */
+    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
 
     ActiveList = Endpoint->TransferList.Flink;
 
@@ -1379,6 +1383,8 @@ USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
 
         ActiveList = Transfer->TransferLink.Flink;
     }
+
+    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
     USBPORT_FlushPendingTransfers(Endpoint);
     USBPORT_FlushCancelList(Endpoint);
