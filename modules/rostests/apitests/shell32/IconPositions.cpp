@@ -145,6 +145,199 @@ static void TestHostedView(IShellFolder *psf, DWORD fFlags)
     psv->DestroyViewWindow();
 }
 
+static void PumpUntilItemCount(IFolderView2 *pfv, int expected)
+{
+    MSG msg;
+    int count = 0;
+    while (SUCCEEDED(pfv->ItemCount(SVGIO_ALLVIEW, &count)) && count < expected && GetMessageW(&msg, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+static void PumpPendingMessages(void)
+{
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+static void MoveItem(IFolderView2 *pfv, PCUITEMID_CHILD pidl, POINT target)
+{
+    POINT pt = { -1, -1 };
+    ok_hex(pfv->SelectAndPositionItems(1, &pidl, &target, SVSI_POSITIONITEM), S_OK);
+    ok_hex(pfv->GetItemPosition(pidl, &pt), S_OK);
+    ok(pt.x == target.x && pt.y == target.y, "The moved item is at (%ld,%ld) instead of (%ld,%ld)\n",
+       pt.x, pt.y, target.x, target.y);
+}
+
+/* Moves an item when the view tells that its list is filled again */
+class CMoveWhenListed :
+    public IShellFolderViewCB
+{
+public:
+    IFolderView2 *m_pfv;
+    PCUITEMID_CHILD m_pidl;
+    POINT m_target;
+    UINT m_moves;
+
+    CMoveWhenListed() : m_pfv(NULL), m_pidl(NULL), m_moves(0)
+    {
+        m_target.x = m_target.y = 0;
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IShellFolderViewCB)
+        {
+            *ppv = static_cast<IShellFolderViewCB *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return 2;
+    }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        return 1;
+    }
+    STDMETHODIMP MessageSFVCB(UINT uMsg, WPARAM wParam, LPARAM lParam) override
+    {
+        if (uMsg != SFVM_LISTREFRESHED || wParam || !m_pfv)
+            return E_NOTIMPL;
+        ++m_moves;
+        MoveItem(m_pfv, m_pidl, m_target);
+        return S_OK;
+    }
+};
+
+static void TestMoveDuringRefresh(IShellFolder *psf, int total, BOOL whenListed)
+{
+    CComPtr<IShellView> psv;
+    CComPtr<IFolderView2> pfv;
+    CMoveWhenListed callback;
+    SFV_CREATE sfvc = { sizeof(sfvc), psf, NULL, &callback };
+    ok_hex(SHCreateShellFolderView(&sfvc, &psv), S_OK);
+    if (!psv)
+        return;
+
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS fs = { FVM_ICON, 0 };
+    RECT rc = { 0, 0, 400, 300 };
+    HWND hwndView = NULL;
+    HRESULT hr = psv->CreateViewWindow(NULL, &fs, &browser, &rc, &hwndView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    ok_hex(psv->QueryInterface(IID_PPV_ARG(IFolderView2, &pfv)), S_OK);
+    if (pfv)
+    {
+        PumpUntilItemCount(pfv, total);
+        PumpPendingMessages();
+
+        CComHeapPtr<ITEMID_CHILD> pidl;
+        ok_hex(pfv->Item(0, &pidl), S_OK);
+        POINT spacing = { 0, 0 };
+        if (FAILED(pfv->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0)
+            spacing.x = spacing.y = 100;
+        POINT target = { spacing.x * 5 / 2, spacing.y * 3 / 2 }, pt = { -1, -1 };
+
+        if (whenListed)
+        {
+            callback.m_pidl = pidl;
+            callback.m_target = target;
+            callback.m_pfv = pfv;
+        }
+        ok_hex(psv->Refresh(), S_OK);
+        if (!whenListed)
+        {
+            int count = 0;
+            PumpUntilItemCount(pfv, 1);
+            ok_hex(pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+            if (count >= total)
+                skip("The view refilled all %d items at once\n", count);
+            MoveItem(pfv, pidl, target);
+        }
+
+        PumpUntilItemCount(pfv, total);
+        PumpPendingMessages();
+        callback.m_pfv = NULL;
+        ok_int(callback.m_moves, whenListed ? 1 : 0);
+        ok_hex(pfv->GetItemPosition(pidl, &pt), S_OK);
+        ok(pt.x == target.x && pt.y == target.y, "After the refresh the moved item is at (%ld,%ld) instead of (%ld,%ld)\n",
+           pt.x, pt.y, target.x, target.y);
+    }
+
+    psv->UIActivate(SVUIA_DEACTIVATE);
+    psv->DestroyViewWindow();
+}
+
+static void TestPositionsWhileRefilling(IShellFolder *psf, int total)
+{
+    CComPtr<IShellView> psv;
+    CComPtr<IFolderView2> pfv;
+    SFV_CREATE sfvc = { sizeof(sfvc), psf };
+    ok_hex(SHCreateShellFolderView(&sfvc, &psv), S_OK);
+    if (!psv)
+        return;
+
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS fs = { FVM_ICON, 0 };
+    RECT rc = { 0, 0, 400, 300 };
+    HWND hwndView = NULL;
+    HRESULT hr = psv->CreateViewWindow(NULL, &fs, &browser, &rc, &hwndView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    ok_hex(psv->QueryInterface(IID_PPV_ARG(IFolderView2, &pfv)), S_OK);
+    if (pfv)
+    {
+        PumpUntilItemCount(pfv, total);
+        PumpPendingMessages();
+        for (int i = 0; i < total; ++i)
+        {
+            CComHeapPtr<ITEMID_CHILD> pidl;
+            POINT pt = { 0, 0 };
+            ok_hex(pfv->Item(i, &pidl), S_OK);
+            ok_hex(pfv->GetItemPosition(pidl, &pt), S_OK);
+            pt.x += 13 + i;
+            pt.y += 7;
+            MoveItem(pfv, pidl, pt);
+        }
+
+        CComHeapPtr<ITEMID_CHILD> pidlFirst;
+        POINT ptFirst = { 0, 0 }, pt = { -1, -1 };
+        int count = 0;
+        ok_hex(pfv->Item(0, &pidlFirst), S_OK);
+        ok_hex(pfv->GetItemPosition(pidlFirst, &ptFirst), S_OK);
+        ok_hex(psv->Refresh(), S_OK);
+        PumpUntilItemCount(pfv, 1);
+        ok_hex(pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+        if (count >= total)
+            skip("The view refilled all %d items at once\n", count);
+        ok_hex(pfv->GetItemPosition(pidlFirst, &pt), S_OK);
+        ok(pt.x == ptFirst.x && pt.y == ptFirst.y, "While the view refills the item is at (%ld,%ld) instead of (%ld,%ld)\n",
+           pt.x, pt.y, ptFirst.x, ptFirst.y);
+        PumpUntilItemCount(pfv, total);
+        PumpPendingMessages();
+        ok_hex(pfv->GetItemPosition(pidlFirst, &pt), S_OK);
+        ok(pt.x == ptFirst.x && pt.y == ptFirst.y, "After the refresh the item is at (%ld,%ld) instead of (%ld,%ld)\n",
+           pt.x, pt.y, ptFirst.x, ptFirst.y);
+    }
+
+    psv->UIActivate(SVUIA_DEACTIVATE);
+    psv->DestroyViewWindow();
+}
+
 static HRESULT ViewFromDispatch(IDispatch *pDispatch, IFolderView2 **ppfv)
 {
     CComPtr<IShellBrowser> pBrowser;
@@ -215,7 +408,7 @@ static void TestFileDialog(PCIDLIST_ABSOLUTE pidlFolder)
 
 static void TestFolderViews(void)
 {
-    WCHAR szDir[MAX_PATH], szFiles[3][MAX_PATH];
+    WCHAR szDir[MAX_PATH], szFiles[40][MAX_PATH];
     GetTempPathW(_countof(szDir), szDir);
     PathAppendW(szDir, L"IconPositionsFolder");
     CreateDirectoryW(szDir, NULL);
@@ -241,6 +434,9 @@ static void TestFolderViews(void)
     {
         TestHostedView(psf, 0);
         TestHostedView(psf, FWF_AUTOARRANGE);
+        TestMoveDuringRefresh(psf, _countof(szFiles), FALSE);
+        TestMoveDuringRefresh(psf, _countof(szFiles), TRUE);
+        TestPositionsWhileRefilling(psf, _countof(szFiles));
         TestFileDialog(pidl);
     }
 
