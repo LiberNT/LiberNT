@@ -56,6 +56,7 @@ PREFIX = r'''
 #define IP_ADDRESS_V6 6
 #define IP_PACKET_FLAG_RAW 1
 #define RtlCopyMemory memcpy
+#define RtlFillMemory(p, n, v) memset(p, v, n)
 #define RtlZeroMemory(p, n) memset(p, 0, n)
 #define ALIGN_UP_BY(n, a) (((n) + (a) - 1) & ~((size_t)(a) - 1))
 typedef void *PVOID;
@@ -187,6 +188,7 @@ static void Echo(ULONG DataSize, PIP_OPTION_INFORMATION Options)
     Returned = DispEchoRequest(NULL, &Irp, &Stack);
 }
 /* The request waits for its reply, and what is on the wire is a correct datagram with this data */
+static const UCHAR *Later;
 static int OnWire(ULONG DataSize, UCHAR Ttl, int Flag, const UCHAR *Options, ULONG OptionsSize)
 {
     static UCHAR Whole[65535];
@@ -199,7 +201,7 @@ static int OnWire(ULONG DataSize, UCHAR Ttl, int Flag, const UCHAR *Options, ULO
         USHORT Flags = p[6] << 8 | p[7];
         if (p[0] != (0x40 | Header / 4) || p[1] || p[8] != Ttl || p[9] != IPPROTO_ICMP || memcmp(p + 12, &Interface.Unicast.Address, 4)) Fail("wrong header");
         if (IPv4Checksum(p, Header, 0)) Fail("wrong header checksum");
-        if (OptionsSize && memcmp(p + 20, Options, OptionsSize)) Fail("wrong options");
+        if (OptionsSize && memcmp(p + 20, i && Later ? Later : Options, OptionsSize)) Fail("wrong options");
         if ((Flags & 0x1fff) * 8 != At || !(Flags & 0x2000) != (i == Sent - 1)) Fail("wrong fragment");
         if (!(Flags & 0x4000) != !Flag || Flags & 0x8000) Fail("wrong flags");
         memcpy(Whole + At, p + Header, Wire[i].Size - Header); At += Wire[i].Size - Header;
@@ -230,7 +232,10 @@ static int Times(void) { EchoOptions(33, IP_FLAG_DF, Timestamp, 12); return Sent
 static int Padding(void) { static const UCHAR o[8] = {1, 1, 7, 3, 4}; EchoOptions(32, 0, o, 5); return Sent == 1 && OnWire(32, 64, 0, o, 8); }
 static int AfterTheEnd(void) { static const UCHAR o[4] = {1, 0, 0x83, 1}; EchoOptions(32, 0, o, 4); return Sent == 1 && OnWire(32, 64, 0, o, 4); }
 static int InFragments(void) { Echo(4000, NULL); return Sent == 3 && OnWire(4000, 128, 0, NULL, 0); }
-static int InFragmentsWithOptions(void) { EchoOptions(4000, 0, RecordRoute, 39); return Sent == 3 && OnWire(4000, 64, 0, RecordRoute, 40); }
+static const UCHAR *RouteIsBlank(void) { static UCHAR Blank[40]; memset(Blank, 1, 39); return Blank; }
+/* Only options with the top bit of their type are in every fragment */
+static int InFragmentsWithOptions(void) { Later = RouteIsBlank(); EchoOptions(4000, 0, RecordRoute, 39); return Sent == 3 && OnWire(4000, 64, 0, RecordRoute, 40); }
+static int InFragmentsWithBoth(void) { static const UCHAR o[12] = {1, 0x82, 4, 7, 8, 7, 3, 4, 0x88, 3, 9}, Rest[12] = {1, 0x82, 4, 7, 8, 1, 1, 1, 0x88, 3, 9}; Later = Rest; EchoOptions(4000, 0, o, 11); return Sent == 3 && OnWire(4000, 64, 0, o, 12); }
 static int JustFits(void) { EchoOptions(1472, IP_FLAG_DF, NULL, 0); return Sent == 1 && OnWire(1472, 64, 1, NULL, 0); }
 static int TooBig(void) { EchoOptions(1473, IP_FLAG_DF, NULL, 0); return Refused(IP_PACKET_TOO_BIG); }
 static int JustFitsWithOptions(void) { EchoOptions(1432, IP_FLAG_DF, RecordRoute, 39); return Sent == 1 && OnWire(1432, 64, 1, RecordRoute, 40); }
@@ -246,7 +251,7 @@ static int NoLength(void) { return Bad(1, 1, 1, 7, 4); }
 static int SourceRoute(UCHAR Type) { UCHAR o[12] = {1, Type, 11, 4, 10, 0, 0, 9, 10, 0, 0, 1}; EchoOptions(32, 0, o, 12); return Refused(IP_BAD_OPTION); }
 static int LooseRoute(void) { return SourceRoute(IP_OPT_LSRR); }
 static int StrictRoute(void) { return SourceRoute(IP_OPT_SSRR); }
-static int Largest(void) { EchoOptions(65507 - 40, 0, RecordRoute, 39); return OnWire(65507 - 40, 64, 0, RecordRoute, 40); }
+static int Largest(void) { Later = RouteIsBlank(); EchoOptions(65507 - 40, 0, RecordRoute, 39); return OnWire(65507 - 40, 64, 0, RecordRoute, 40); }
 static int MoreThanADatagram(void) { EchoOptions(65507 - 39, 0, RecordRoute, 39); return Failed(STATUS_INVALID_PARAMETER); }
 static int Unreachable(void) { NoRoute = 1; EchoOptions(32, IP_FLAG_DF, NULL, 0); return Failed(STATUS_NETWORK_UNREACHABLE); }
 
@@ -259,6 +264,9 @@ static int RawTooBig(void) { return Raw(IPPROTO_ICMP, 1, 0, (PCHAR)Data, 1481) =
 static int RawOtherProtocol(void) { return Raw(200, 1, 0, (PCHAR)Data, 1480) == STATUS_SUCCESS && Sent == 1 && !Wire[0].Bytes[6] && Wire[0].Bytes[9] == 200; }
 static int RawOtherProtocolBig(void) { return Raw(200, 1, 0, (PCHAR)Data, 1481) == STATUS_SUCCESS && Sent == 2 && Wire[0].Bytes[6] == 0x20 && !Wire[1].Bytes[6]; }
 static int RawOwnHeader(void) { static UCHAR p[2000] = {0x45}; p[8] = 9; return Raw(IPPROTO_ICMP, 1, 1, (PCHAR)p, 2000) == STATUS_SUCCESS && Sent == 2 && Wire[0].Bytes[6] == 0x20 && Wire[0].Bytes[8] == 9; }
+/* Nobody checks the options in the header of a raw socket */
+static int RawBroken(UCHAR a, UCHAR b, UCHAR c, UCHAR d) { static UCHAR p[2000] = {0x46}; UCHAR o[4] = {a, b, c, d}; p[8] = 9; memcpy(p + 20, o, 4); return Raw(IPPROTO_ICMP, 0, 1, (PCHAR)p, 2000) == STATUS_SUCCESS && Sent == 2 && !memcmp(Wire[0].Bytes + 20, o, 4) && !memcmp(Wire[1].Bytes + 20, o, 4) && !IPv4Checksum(Wire[1].Bytes, 24, 0); }
+static int RawBrokenOptions(void) { return RawBroken(7, 0, 4, 0) && (Sent = 0, RawBroken(7, 5, 4, 0)) && (Sent = 0, RawBroken(1, 1, 1, 7)) && (Sent = 0, RawBroken(0, 2, 9, 9)); }
 
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
@@ -300,6 +308,7 @@ int main(void)
     Case("bytes after the end of the options", AfterTheEnd);
     Case("sent in fragments", InFragments);
     Case("sent in fragments with options", InFragmentsWithOptions);
+    Case("sent in fragments with options that are copied and others", InFragmentsWithBoth);
     Case("don't fragment and it just fits", JustFits);
     Case("don't fragment and one byte too big", TooBig);
     Case("don't fragment and it just fits with options", JustFitsWithOptions);
@@ -322,6 +331,7 @@ int main(void)
     Case("raw socket of another protocol, don't fragment", RawOtherProtocol);
     Case("raw socket of another protocol, don't fragment and one byte too big", RawOtherProtocolBig);
     Case("raw socket with its own header", RawOwnHeader);
+    Case("raw socket with broken options in its own header", RawBrokenOptions);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }
@@ -341,7 +351,7 @@ def part(source, pattern):
 
 
 def function(source, name):
-    return part(source, r'^(?:static\n)?(?:NTSTATUS|BOOLEAN|UINT32)\s' + name + r'\([^;{]*?\)\s*(?:/\*.*?\*/\s*)?\{.*?^\}\n')
+    return part(source, r'^(?:static\n)?(?:NTSTATUS|BOOLEAN|UINT32|VOID)\s' + name + r'\([^;{]*?\)\s*(?:/\*.*?\*/\s*)?\{.*?^\}\n')
 
 
 code = [PREFIX, part(export, r'^typedef ULONG IPAddr;$')]
@@ -349,7 +359,7 @@ code += [part(export, r'^typedef struct ' + n + r'\n.*?^\} \w+, \*\w+;$') for n 
 code += re.findall(r'(?m)^#define (?:IP_[A-Z_]+|MAX_OPT_SIZE) .*$', export) + re.findall(r'(?m)^#define ICMP_TYPE_.*$', header) + re.findall(r'(?m)^#define IPv4_\w+_MASK .*$', ip)
 code += [part(ip, r'^typedef struct IPv4_HEADER \{.*?^\} IPv4_HEADER.*?;$'), part(header, r'^typedef struct ICMP_HEADER \{.*?^\} ICMP_HEADER.*?;$')]
 code += [part(tcpip, r'^#define ' + n + r'\(\w+\) .*?[^\\]$') for n in ('DN2H', 'WN2H', 'WH2N')] + [MIDDLE]
-code += [function(transmit, n) for n in ('PrepareNextFragment', 'SendFragments', 'IPSendDatagram')] + [function(rawip, n) for n in ('AddGenericHeaderIPv4', 'BuildRawIpPacket', 'RawIPSendDatagram')]
+code += [function(transmit, n) for n in ('BlankUncopiedOptions', 'PrepareNextFragment', 'SendFragments', 'IPSendDatagram') if n + '(' in transmit] + [function(rawip, n) for n in ('AddGenericHeaderIPv4', 'BuildRawIpPacket', 'RawIPSendDatagram')]
 code += [function(icmp, n) for n in ('IcmpCheckOptions', 'IcmpRefuseRequest', 'DispEchoRequest') if '\n' + n + '(' in icmp] + [MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
