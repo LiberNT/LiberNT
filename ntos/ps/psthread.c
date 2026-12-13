@@ -44,7 +44,7 @@ PspInsertThread(
     }
 
     InsertTailList(&Process->ThreadListHead, &Thread->ThreadListEntry);
-    Thread->ThreadInserted = TRUE;
+    PspSetCrossThreadFlag(Thread, CT_THREAD_INSERTED_BIT);
 
     if (InterlockedIncrement((PLONG)&Process->ActiveThreads) >
         (LONG)Process->ActiveThreadsHighWatermark)
@@ -149,7 +149,7 @@ PspUserThreadStartup(
 
     if (!Process->CreateReported)
     {
-        Process->CreateReported = TRUE;
+        PspSetProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
         PspRunCreateProcessNotifyRoutines(Process, TRUE);
     }
 
@@ -278,10 +278,10 @@ PspCreateThread(
         return Status;
     }
 
-    if (StartRoutine != NULL) Thread->SystemThread = TRUE;
+    if (StartRoutine != NULL) PspSetCrossThreadFlag(Thread, CT_SYSTEM_THREAD_BIT);
     if ((CreateFlags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER) != 0)
-        Thread->HideFromDebugger = TRUE;
-    if ((ThreadContext != NULL) && Process->PicoCreated) Thread->PicoNotifyExit = TRUE;
+        PspSetCrossThreadFlag(Thread, CT_HIDE_FROM_DEBUGGER_BIT);
+    if ((ThreadContext != NULL) && Process->PicoCreated) PspSetCrossThreadFlag(Thread, CT_PICO_NOTIFY_EXIT_BIT);
 
     KernelStack = MmCreateKernelStack(FALSE, 0);
     if (KernelStack == NULL)
