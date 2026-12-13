@@ -166,12 +166,8 @@ code = [PREFIX, states, *(function(bus, name) for name in ('acpi_bus_get_device'
         function(read('pnp.c'), 'Bus_InitializePdo').replace('static int', 'static void', 1), MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
-    command = [options.cc, '-std=gnu11', '-w', '-Werror=implicit-function-declaration', '-o', str(binary), str(path)]
-    # A state that nothing set must not happen to be zero
-    pattern = '-ftrivial-auto-var-init=pattern'
-    path.write_text('int main(void) { return 0; }\n')
-    if not subprocess.run([*command, pattern, '-Werror'], capture_output=True).returncode:
-        command.append(pattern)
     path.write_text('\n'.join(code))
-    subprocess.run(command, check=True)
+    # A state that nothing set must not happen to be zero
+    subprocess.run([options.cc, '-std=gnu11', '-w', '-Werror=implicit-function-declaration', '-ftrivial-auto-var-init=pattern',
+                    '-o', str(binary), str(path)], check=True)
     raise SystemExit(subprocess.run([str(binary)]).returncode)
