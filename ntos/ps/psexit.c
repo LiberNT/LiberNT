@@ -380,9 +380,9 @@ PspExitProcess(
 
     if (Process->CreateReported)
     {
-        Process->CreateReported = FALSE;
+        PspClearProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
         Process->ExitProcessReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, FALSE);
+        PspRunCreateProcessNotifyRoutines(Process, NULL);
     }
 
     ObKillProcess(Process);
