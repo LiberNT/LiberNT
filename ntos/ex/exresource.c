@@ -767,10 +767,10 @@ ExAcquireResourceExclusiveLite(
     KIRQL OldIrql;
 
     ExpVerifyResource(Resource);
-    ASSERT(!(Resource->Flag & ResourceNeverExclusive));
     ExpCheckForApcsDisabled(Wait, Resource, KeGetCurrentThread());
 
     KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
+    ASSERT(!(Resource->Flag & ResourceNeverExclusive));
 
     for (;;)
     {
@@ -819,7 +819,12 @@ ExAcquireResourceExclusiveLite(
         ExpWaitForResource(Resource, Event);
 
         /* The hand-over left the resource owned; only the name is missing. */
+        KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
+        ASSERT(Resource->Flag & ResourceOwnedExclusive);
+        ASSERT(Resource->OwnerEntry.OwnerThread == 0);
+        ASSERT(Resource->OwnerEntry.OwnerCount == 1);
         Resource->OwnerEntry.OwnerThread = Thread;
+        KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
         return TRUE;
     }
 }

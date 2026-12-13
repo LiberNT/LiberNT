@@ -138,6 +138,7 @@ windows/system32/avifil32.dll
 windows/system32/avrt.dll
 windows/system32/basesrv.dll
 windows/system32/bcdboot.exe
+windows/system32/bcdedit.exe
 windows/system32/bcp47langs.dll
 windows/system32/bcrypt.dll
 windows/system32/bcryptprimitives.dll
@@ -792,6 +793,7 @@ windows/system32/powercfg.cpl
 windows/system32/powrprof.dll
 windows/system32/printui.dll
 windows/system32/prnfldr.dll
+windows/system32/prntvpt.dll
 windows/system32/profapi.dll
 windows/system32/propsys.dll
 windows/system32/psapi.dll
@@ -907,6 +909,7 @@ windows/system32/tzres.dll
 windows/system32/ucrtbase.dll
 windows/system32/udwm.dll
 windows/system32/ufat.dll
+windows/system32/uianimation.dll
 windows/system32/uiautomationcore.dll
 windows/system32/umpnpmgr.dll
 windows/system32/unlodctr.exe
@@ -943,6 +946,7 @@ windows/system32/whoami.exe
 windows/system32/win32k.sys
 windows/system32/win32u.dll
 windows/system32/windows.applicationmodel.dll
+windows/system32/windows.data.pdf.dll
 windows/system32/windows.devices.bluetooth.dll
 windows/system32/windows.devices.enumeration.dll
 windows/system32/windows.devices.radios.dll
@@ -1346,6 +1350,7 @@ windows/syswow64/portabledevicetypes.dll
 windows/syswow64/powrprof.dll
 windows/syswow64/printui.dll
 windows/syswow64/prnfldr.dll
+windows/syswow64/prntvpt.dll
 windows/syswow64/profapi.dll
 windows/syswow64/propsys.dll
 windows/syswow64/psapi.dll
@@ -1432,6 +1437,7 @@ windows/syswow64/tree.com
 windows/syswow64/twinapi.dll
 windows/syswow64/tzres.dll
 windows/syswow64/ucrtbase.dll
+windows/syswow64/uianimation.dll
 windows/syswow64/uiautomationcore.dll
 windows/syswow64/url.dll
 windows/syswow64/urlmon.dll
@@ -1458,6 +1464,7 @@ windows/syswow64/where.exe
 windows/syswow64/whoami.exe
 windows/syswow64/win32u.dll
 windows/syswow64/windows.applicationmodel.dll
+windows/syswow64/windows.data.pdf.dll
 windows/syswow64/windows.storage.dll
 windows/syswow64/windows.system.profile.systemid.dll
 windows/syswow64/windows.ui.dll

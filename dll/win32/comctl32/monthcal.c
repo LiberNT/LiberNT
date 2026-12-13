@@ -936,6 +936,25 @@ static void MONTHCAL_PaintTitle(MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRU
   OffsetRect(&infoPtr->calendars[calIdx].titlemonth, shiftX, 0);
 }
 
+#ifdef __REACTOS__
+/* The month and year areas of a title are found while it is drawn: a hit test draws it off screen to have them */
+static void MONTHCAL_UpdateTitleHitBoxes(MONTHCAL_INFO *infoPtr, INT calIdx)
+{
+  HDC hdcWindow = GetDC(infoPtr->hwndSelf);
+  HDC hdc = CreateCompatibleDC(hdcWindow);
+
+  if (hdc)
+  {
+    HGDIOBJ font = GetCurrentObject(hdc, OBJ_FONT);
+
+    MONTHCAL_PaintTitle(infoPtr, hdc, NULL, calIdx);
+    SelectObject(hdc, font);
+    DeleteDC(hdc);
+  }
+  ReleaseDC(infoPtr->hwndSelf, hdcWindow);
+}
+#endif
+
 static void MONTHCAL_PaintWeeknumbers(const MONTHCAL_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps, INT calIdx)
 {
   const SYSTEMTIME *date = &infoPtr->calendars[calIdx].month;
@@ -1801,7 +1820,11 @@ static inline UINT fill_hittest_info(const MCHITTESTINFO *src, MCHITTESTINFO *de
 }
 
 static LRESULT
+#ifdef __REACTOS__
+MONTHCAL_HitTest(MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
+#else
 MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
+#endif
 {
   MCHITTESTINFO htinfo;
   SYSTEMTIME *ht_month;
@@ -1841,6 +1864,9 @@ MONTHCAL_HitTest(const MONTHCAL_INFO *infoPtr, MCHITTESTINFO *lpht)
 
   /* are we in the header? */
   if (PtInRect(&infoPtr->calendars[calIdx].title, lpht->pt)) {
+#ifdef __REACTOS__
+    MONTHCAL_UpdateTitleHitBoxes(infoPtr, calIdx);
+#endif
     /* FIXME: buttons hittesting could be optimized cause maximum
               two calendars have buttons */
     if (calIdx == 0 && PtInRect(&infoPtr->titlebtnprev, lpht->pt))
@@ -2576,8 +2602,14 @@ static void MONTHCAL_UpdateSize(MONTHCAL_INFO *infoPtr)
   /* titlemonth->left and right change based upon the current month
      and are recalculated in refresh as the current month may change
      without the control being resized */
+#ifdef __REACTOS__
+  /* The month and the year are hit over the height of the title text, which is centred in the title */
+  titlemonth->top    = titleyear->top    = title->top + (title->bottom - title->top - infoPtr->textHeight) / 2;
+  titlemonth->bottom = titleyear->bottom = titlemonth->top + infoPtr->textHeight;
+#else
   titlemonth->top    = titleyear->top    = title->top    + (infoPtr->height_increment)/2;
   titlemonth->bottom = titleyear->bottom = title->bottom - (infoPtr->height_increment)/2;
+#endif
 
   /* week numbers */
   weeknumrect->left  = 0;
@@ -2732,6 +2764,9 @@ static INT MONTHCAL_StyleChanged(MONTHCAL_INFO *infoPtr, WPARAM wStyleType,
     /* make room for week numbers */
     if ((lpss->styleNew ^ lpss->styleOld) & (MCS_WEEKNUMBERS | MCS_SHORTDAYSOFWEEK))
         MONTHCAL_UpdateSize(infoPtr);
+#ifdef __REACTOS__
+    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+#endif
 
     return 0;
 }

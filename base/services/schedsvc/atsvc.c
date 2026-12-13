@@ -1216,6 +1216,9 @@ DWORD __cdecl NetrJobEnum(ATSVC_HANDLE server_name, AT_ENUM_CONTAINER *container
     TRACE("%s,%p,%lu,%p,%p\n", debugstr_w(server_name), container, max_length, total, resume);
 
     *total = 0;
+#ifdef __REACTOS__
+    if (resume)
+#endif
     *resume = 0;
     container->EntriesRead = 0;
 
@@ -1229,6 +1232,9 @@ DWORD __cdecl NetrJobEnum(ATSVC_HANDLE server_name, AT_ENUM_CONTAINER *container
     {
         if (container->EntriesRead >= max_length)
         {
+#ifdef __REACTOS__
+            if (resume)
+#endif
             *resume = container->EntriesRead;
             break;
         }

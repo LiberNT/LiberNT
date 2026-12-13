@@ -17,7 +17,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Ajustar hora y fecha", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Personalizar notificaciones...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Ventanas en ca&scada", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Ventanas en mosaico &horizontal", ID_SHELL_CMD_TILE_WND_H
@@ -51,6 +50,7 @@ BEGIN
         END
         POPUP "&Configuración", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Configuración", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Panel de control", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Seguridad...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

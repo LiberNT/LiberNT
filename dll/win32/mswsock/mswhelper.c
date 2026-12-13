@@ -673,6 +673,8 @@ StrAryCpyHeapAllocA(_In_opt_ HANDLE hHeap,
 
     /* get memory */
     resA = HeapAlloc(hHeap, 0, bLen);
+    if (!resA)
+        return NULL;
 
     /* copy data */
     aSrcPtr = aStrAry;
@@ -741,6 +743,8 @@ StrAryCpyHeapAllocWToA(_In_opt_ HANDLE hHeap,
 
     /* get memory */
     resA = HeapAlloc(hHeap, 0, bLen);
+    if (!resA)
+        return NULL;
 
     /* copy data */
     wSrcPtr = wStrAry;
@@ -757,7 +761,7 @@ StrAryCpyHeapAllocWToA(_In_opt_ HANDLE hHeap,
         aStr = HeapAlloc(hHeap, 0, bItmLen);
         if (aStr == NULL)
         {
-            HeapFree(hHeap, 0, aStr);
+            HeapFree(hHeap, 0, resA);
             return NULL;
         }
 
@@ -772,6 +776,7 @@ StrAryCpyHeapAllocWToA(_In_opt_ HANDLE hHeap,
         if (ret != bItmLen)
         {
             HeapFree(hHeap, 0, aStr);
+            HeapFree(hHeap, 0, resA);
             return NULL;
         }
         RtlCopyMemory(*aDstPtr, aStr, bItmLen);

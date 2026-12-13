@@ -835,7 +835,7 @@ KiInitializeProcessorEfficiency(VOID)
 
     if (LowestClass == HighestClass)
     {
-        DPRINT1("All %lu processors have efficiency class %u\n", KiCountProcessorSet(ActiveSet), LowestClass);
+        DPRINT("All %lu processors have efficiency class %u\n", KiCountProcessorSet(ActiveSet), LowestClass);
         return;
     }
 

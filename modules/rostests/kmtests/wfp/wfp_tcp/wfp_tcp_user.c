@@ -74,6 +74,106 @@ ReceiveEnd(
     ok(Received == 0, "recv returned %d, error %d\n", Received, WSAGetLastError());
 }
 
+static
+SOCKET
+Connect(
+    _Out_ SOCKET *Listener,
+    _Out_ SOCKET *Client)
+{
+    struct sockaddr_in Address;
+    SOCKET Server = INVALID_SOCKET;
+
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Address.sin_port = htons(WFPTCP_SERVER_PORT);
+
+    *Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    *Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(*Listener != INVALID_SOCKET && *Client != INVALID_SOCKET, "socket failed: %d\n", WSAGetLastError());
+    ok(bind(*Listener, (struct sockaddr *)&Address, sizeof(Address)) == 0, "bind failed: %d\n", WSAGetLastError());
+    ok(listen(*Listener, 1) == 0, "listen failed: %d\n", WSAGetLastError());
+    ok(connect(*Client, (struct sockaddr *)&Address, sizeof(Address)) == 0, "connect failed: %d\n", WSAGetLastError());
+    if (Readable(*Listener, 3000))
+    {
+        Server = accept(*Listener, NULL, NULL);
+    }
+    ok(Server != INVALID_SOCKET, "accept failed: %d\n", WSAGetLastError());
+    return Server;
+}
+
+static
+VOID
+TestProxy(VOID)
+{
+    SOCKET Listener, Client, Server;
+    DWORD Error;
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_PROXY);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    if (Server != INVALID_SOCKET)
+    {
+        Send(Client, "proxy001");
+        Receive(Server, "PROXY001");
+        Send(Server, "answer02");
+        Receive(Client, "ANSWER02");
+        ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Server);
+        ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Client);
+    }
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_PROXIED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    closesocket(Client);
+    if (Server != INVALID_SOCKET)
+    {
+        closesocket(Server);
+    }
+    closesocket(Listener);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+}
+
+static
+VOID
+TestDeferredFin(VOID)
+{
+    SOCKET Listener, Client, Server;
+    DWORD Error;
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_PROXY_DEFER);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    Server = Connect(&Listener, &Client);
+    if (Server != INVALID_SOCKET)
+    {
+        Send(Client, "defer003");
+        ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        Receive(Server, "DEFER003");
+        ReceiveEnd(Server);
+        ok(shutdown(Server, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());
+        ReceiveEnd(Client);
+    }
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_DEFERRED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
+    closesocket(Client);
+    if (Server != INVALID_SOCKET)
+    {
+        closesocket(Server);
+    }
+    closesocket(Listener);
+
+    Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
+    ok_eq_int(Error, ERROR_SUCCESS);
+}
+
 START_TEST(WfpTcp)
 {
     SOCKET Listener, Client, Server = INVALID_SOCKET;
@@ -152,6 +252,10 @@ START_TEST(WfpTcp)
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_CLOSED);
     ok_eq_int(Error, ERROR_SUCCESS);
+
+    TestProxy();
+    TestDeferredFin();
+
     Error = KmtSendToDriver(IOCTL_WFPTCP_TEARDOWN);
     ok_eq_int(Error, ERROR_SUCCESS);
 

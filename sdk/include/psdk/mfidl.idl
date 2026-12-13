@@ -3403,7 +3403,7 @@ cpp_quote("HRESULT MFCreateExtendedCameraIntrinsics(IMFExtendedCameraIntrinsics 
 cpp_quote("HRESULT MFCreateMediaTypeFromProperties(IUnknown *punkStream, IMFMediaType **ppMediaType);")
 cpp_quote("HRESULT MFCreateMuxSink(GUID guidOutputSubType, IMFAttributes *pOutputAttributes, IMFByteStream *pOutputByteStream, IMFMediaSink **ppMuxSink);")
 cpp_quote("HRESULT MFCreateNetSchemePlugin(const IID *const riid, LPVOID *ppvHandler);")
-cpp_quote("HRESULT MFCreatePMPMediaSession(DWORD dwCreationFlags, IMFAttributes *pConfiguration, IMFMediaSession **ppMediaSession, IMFActivate **ppEnablerActivate);")
+cpp_quote("HRESULT WINAPI MFCreatePMPMediaSession(DWORD dwCreationFlags, IMFAttributes *pConfiguration, IMFMediaSession **ppMediaSession, IMFActivate **ppEnablerActivate);")
 cpp_quote("HRESULT MFCreatePMPServer(DWORD dwCreationFlags, IMFPMPServer **ppPMPServer);")
 cpp_quote("HRESULT MFCreatePropertiesFromMediaType(IMFMediaType *pMediaType, const IID *const riid, void **ppv);")
 cpp_quote("HRESULT MFCreateProtectedEnvironmentAccess(IMFProtectedEnvironmentAccess **ppAccess);")

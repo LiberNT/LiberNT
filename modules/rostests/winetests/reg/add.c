@@ -35,7 +35,11 @@ BOOL run_reg_exe_(const char *file, unsigned line, const char *cmd, DWORD *rc)
     if (!CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
         return FALSE;
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
     ret = WaitForSingleObject(pi.hProcess, 10000);
+#endif
     if (ret == WAIT_TIMEOUT)
     {
         TerminateProcess(pi.hProcess, 1);

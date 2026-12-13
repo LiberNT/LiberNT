@@ -74,4 +74,29 @@ then
     exit 1
 fi
 
+"$driver" --set-basic "$image" /basic.bin - - - - 0x80020
+set -- $("$driver" --basic "$image" /basic.bin)
+if [ "$#" -ne 5 ] || [ "$5" != 0x00080020 ]
+then
+    echo "pinned file attributes were not set: $*" >&2
+    exit 1
+fi
+
+"$driver" --create-dir "$image" /pinned
+"$driver" --set-basic "$image" /pinned - - - - 0x80010
+set -- $("$driver" --basic "$image" /pinned)
+if [ "$#" -ne 5 ] || [ "$5" != 0x00080010 ]
+then
+    echo "pinned directory attributes were not set: $*" >&2
+    exit 1
+fi
+
+"$driver" --set-basic "$image" /pinned - - - - 0x100010
+set -- $("$driver" --basic "$image" /pinned)
+if [ "$#" -ne 5 ] || [ "$5" != 0x00100010 ]
+then
+    echo "unpinned directory attributes were not set: $*" >&2
+    exit 1
+fi
+
 "$ntfsfix" -n "$image" >/dev/null

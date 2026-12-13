@@ -973,3 +973,235 @@ FwpsCopyStreamDataToBuffer0(
     }
     *bytesCopied = Copied;
 }
+
+typedef struct _WFP_STREAM_INJECTION
+{
+    PWFP_INJECTION Injection;
+    PNET_BUFFER_LIST NetBufferList;
+    FWPS_INJECT_COMPLETE0 CompletionFn;
+    HANDLE CompletionContext;
+    ULONG Length;
+} WFP_STREAM_INJECTION, *PWFP_STREAM_INJECTION;
+
+static
+VOID
+NTAPI
+WfpStreamInjectComplete(
+    _In_ PVOID Context,
+    _In_ NTSTATUS Status)
+{
+    PWFP_STREAM_INJECTION Stream = Context;
+    PWFP_INJECTION Injection = Stream->Injection;
+    PNET_BUFFER_LIST NetBufferList, Next;
+    BOOLEAN DispatchLevel;
+    LONG Pending;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Stream->CompletionFn != NULL);
+
+    DispatchLevel = KeGetCurrentIrql() == DISPATCH_LEVEL;
+    for (NetBufferList = Stream->NetBufferList; NetBufferList != NULL; NetBufferList = Next)
+    {
+        Next = NET_BUFFER_LIST_NEXT_NBL(NetBufferList);
+        NetBufferList->Status = Status;
+        Stream->CompletionFn(Stream->CompletionContext, NetBufferList, DispatchLevel);
+    }
+
+    ExFreePoolWithTag(Stream, WFP_TAG);
+    Pending = InterlockedDecrement(&Injection->Pending);
+    ASSERT(Pending >= 0);
+}
+
+static
+NTSTATUS
+WfpCopyNetBufferListChain(
+    _In_ PNET_BUFFER_LIST Chain,
+    _Out_writes_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG Length)
+{
+    PNET_BUFFER_LIST NetBufferList;
+    PNET_BUFFER NetBuffer;
+    ULONG Copied = 0, Chunk;
+    PVOID Data;
+
+    for (NetBufferList = Chain;
+         NetBufferList != NULL && Copied < Length;
+         NetBufferList = NET_BUFFER_LIST_NEXT_NBL(NetBufferList))
+    {
+        for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
+             NetBuffer != NULL && Copied < Length;
+             NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
+        {
+            Chunk = min(NET_BUFFER_DATA_LENGTH(NetBuffer), Length - Copied);
+            if (Chunk == 0)
+            {
+                continue;
+            }
+
+            Data = NdisGetDataBuffer(NetBuffer, Chunk, Buffer + Copied, 1, 0);
+            if (Data == NULL)
+            {
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            if (Data != Buffer + Copied)
+            {
+                RtlCopyMemory(Buffer + Copied, Data, Chunk);
+            }
+            Copied += Chunk;
+        }
+    }
+
+    ASSERT(Copied <= Length);
+    return Copied == Length ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS
+NTAPI
+FwpsStreamInjectAsync0(
+    _In_ HANDLE injectionHandle,
+    _In_opt_ HANDLE injectionContext,
+    _In_ UINT32 flags,
+    _In_ UINT64 flowId,
+    _In_ UINT32 calloutId,
+    _In_ UINT16 layerId,
+    _In_ UINT32 streamFlags,
+    _Inout_opt_ NET_BUFFER_LIST *netBufferList,
+    _In_ SIZE_T dataLength,
+    _In_ FWPS_INJECT_COMPLETE0 completionFn,
+    _In_opt_ HANDLE completionContext)
+{
+    PWFP_STREAM_INJECTION Stream;
+    PWFP_INJECTION Injection;
+    WFP_SHIM_DISPATCH Shim;
+    ULONG64 EndpointId;
+    ULONG ShimFlags, Length;
+    PUCHAR Buffer;
+    BOOLEAN Send, Permit;
+    NTSTATUS Status;
+    LONG Pending;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    UNREFERENCED_PARAMETER(injectionContext);
+    UNREFERENCED_PARAMETER(flags);
+
+    if (completionFn == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+
+    Send = (streamFlags & FWPS_STREAM_FLAG_SEND) != 0;
+    if (Send == ((streamFlags & FWPS_STREAM_FLAG_RECEIVE) != 0))
+    {
+        return STATUS_FWP_INVALID_PARAMETER;
+    }
+
+    if (Send)
+    {
+        ShimFlags = WFP_SHIM_STREAM_SEND |
+                    ((streamFlags & FWPS_STREAM_FLAG_SEND_DISCONNECT) ? WFP_SHIM_STREAM_DISCONNECT : 0) |
+                    ((streamFlags & FWPS_STREAM_FLAG_SEND_ABORT) ? WFP_SHIM_STREAM_ABORT : 0);
+    }
+    else
+    {
+        ShimFlags = ((netBufferList != NULL) ? WFP_SHIM_STREAM_PUSH : 0) |
+                    ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT) ? WFP_SHIM_STREAM_DISCONNECT : 0) |
+                    ((streamFlags & FWPS_STREAM_FLAG_RECEIVE_ABORT) ? WFP_SHIM_STREAM_ABORT : 0);
+    }
+    /* TODO: expedited stream injection (FWPS_STREAM_FLAG_SEND_EXPEDITED, FWPS_STREAM_FLAG_RECEIVE_EXPEDITED) */
+
+    if (netBufferList == NULL && !(ShimFlags & (WFP_SHIM_STREAM_DISCONNECT | WFP_SHIM_STREAM_ABORT)))
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    if (layerId != FWPS_LAYER_STREAM_V4)
+    {
+        /* TODO: FWPS_LAYER_STREAM_V6 injection once the IPv6 stream layer is classified */
+        return layerId == FWPS_LAYER_STREAM_V6 ? STATUS_NOT_SUPPORTED : STATUS_FWP_INVALID_PARAMETER;
+    }
+    if (netBufferList != NULL && (dataLength == 0 || dataLength > MAXULONG - sizeof(*Stream)))
+    {
+        return STATUS_FWP_INVALID_PARAMETER;
+    }
+
+    Length = netBufferList != NULL ? (ULONG)dataLength : 0;
+    Stream = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Stream) + Length, WFP_TAG);
+    if (Stream == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RtlZeroMemory(Stream, sizeof(*Stream));
+    Stream->NetBufferList = netBufferList;
+    Stream->CompletionFn = completionFn;
+    Stream->CompletionContext = completionContext;
+    Stream->Length = Length;
+    Buffer = (PUCHAR)(Stream + 1);
+
+    if (netBufferList != NULL)
+    {
+        Status = WfpCopyNetBufferListChain(netBufferList, Buffer, Length);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Stream, WFP_TAG);
+            return Status;
+        }
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Shim = WfpShim;
+    Injection = WfpFindInjectionLocked(injectionHandle);
+    if (Injection == NULL)
+    {
+        Status = STATUS_INVALID_HANDLE;
+    }
+    else if (Injection->Closing)
+    {
+        Status = STATUS_FWP_INJECT_HANDLE_CLOSING;
+    }
+    else if (Shim.InjectStream == NULL)
+    {
+        Status = STATUS_FWP_TCPIP_NOT_READY;
+    }
+    else
+    {
+        Pending = InterlockedIncrement(&Injection->Pending);
+        ASSERT(Pending > 0);
+        Stream->Injection = Injection;
+        Status = STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Stream, WFP_TAG);
+        return Status;
+    }
+
+    Status = WfpClassifyStreamInjection(flowId,
+                                        calloutId,
+                                        ShimFlags,
+                                        Length != 0 ? Buffer : NULL,
+                                        Length,
+                                        &EndpointId,
+                                        &Permit);
+    if (NT_SUCCESS(Status) && !Permit)
+    {
+        WfpStreamInjectComplete(Stream, STATUS_SUCCESS);
+        return STATUS_SUCCESS;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = Shim.InjectStream(EndpointId,
+                                   ShimFlags,
+                                   Length != 0 ? Buffer : NULL,
+                                   Length,
+                                   WfpStreamInjectComplete,
+                                   Stream);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Stream, WFP_TAG);
+        Pending = InterlockedDecrement(&Injection->Pending);
+        ASSERT(Pending >= 0);
+    }
+    return Status;
+}

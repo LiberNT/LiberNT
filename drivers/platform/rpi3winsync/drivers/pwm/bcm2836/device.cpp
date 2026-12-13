@@ -12,6 +12,7 @@ Abstract:
 #include "device.tmh"
 
 #ifdef __REACTOS__
+#include "rpi_audio_platform.h"
 #pragma code_seg("PAGE")
 static
 NTSTATUS
@@ -71,6 +72,105 @@ CreateAudioChild(
 }
 #endif
 
+#ifdef __REACTOS__
+/* GSI of GPU interrupt 27, which DMA channels 11 to 14 share */
+#define PWM_DMA_CHANNEL11_GSI 59
+
+/* FIXME: a device tree gives the PWM node only its registers; the interrupt of DMA channel 11 is requested here */
+static
+NTSTATUS
+PwmFilterAddResourceRequirements(
+    _In_ WDFDEVICE Device,
+    _In_ WDFIORESREQLIST Requirements)
+{
+    UNREFERENCED_PARAMETER(Device);
+
+    if (RpiAudioIsPi4())
+    {
+        NTSTATUS status = Rpi4PwmFilterRequirements(Requirements);
+        if (!NT_SUCCESS(status))
+            DbgPrint("bcm2836pwm: Pi 4 resource discovery failed: %08lx\n", status);
+        return status;
+    }
+
+    for (ULONG i = 0; i < WdfIoResourceRequirementsListGetCount(Requirements); ++i)
+    {
+        WDFIORESLIST list = WdfIoResourceRequirementsListGetIoResList(Requirements, i);
+        ULONG memory = 0;
+        ULONG others = 0;
+
+        for (ULONG j = 0; j < WdfIoResourceListGetCount(list); ++j)
+        {
+            PIO_RESOURCE_DESCRIPTOR descriptor = WdfIoResourceListGetDescriptor(list, j);
+
+            if (descriptor->Option & IO_RESOURCE_ALTERNATIVE)
+                continue;
+            if (descriptor->Type == CmResourceTypeMemory)
+                memory++;
+            else if (descriptor->Type != CmResourceTypeConfigData)
+                others++;
+        }
+        if (memory == 1 && others == 0)
+        {
+            IO_RESOURCE_DESCRIPTOR interrupt;
+            NTSTATUS status;
+
+            RtlZeroMemory(&interrupt, sizeof(interrupt));
+            interrupt.Type = CmResourceTypeInterrupt;
+            interrupt.ShareDisposition = CmResourceShareDeviceExclusive;
+            interrupt.Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+            interrupt.u.Interrupt.MinimumVector = PWM_DMA_CHANNEL11_GSI;
+            interrupt.u.Interrupt.MaximumVector = PWM_DMA_CHANNEL11_GSI;
+            status = WdfIoResourceListAppendDescriptor(list, &interrupt);
+            if (!NT_SUCCESS(status))
+                return status;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+PwmRemoveAddedInterrupt(
+    _In_ WDFCMRESLIST List)
+{
+    ULONG memory = 0;
+    ULONG interrupts = 0;
+    ULONG interruptIndex = 0;
+
+    for (ULONG i = 0; i < WdfCmResourceListGetCount(List); ++i)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR descriptor = WdfCmResourceListGetDescriptor(List, i);
+
+        if (descriptor->Type == CmResourceTypeMemory)
+        {
+            memory++;
+        }
+        else if (descriptor->Type == CmResourceTypeInterrupt)
+        {
+            interrupts++;
+            interruptIndex = i;
+        }
+    }
+    if (memory == 1 && interrupts == 1 && WdfCmResourceListGetCount(List) == 2)
+        WdfCmResourceListRemove(List, interruptIndex);
+}
+
+static
+NTSTATUS
+PwmRemoveAddedResources(
+    _In_ WDFDEVICE Device,
+    _In_ WDFCMRESLIST ResourcesRaw,
+    _In_ WDFCMRESLIST ResourcesTranslated)
+{
+    UNREFERENCED_PARAMETER(Device);
+
+    PwmRemoveAddedInterrupt(ResourcesRaw);
+    PwmRemoveAddedInterrupt(ResourcesTranslated);
+    return STATUS_SUCCESS;
+}
+#endif
+
 
 #pragma code_seg("PAGE")
 _Use_decl_annotations_
@@ -115,6 +215,16 @@ Return Value:
     pnpPowerCallbacks.EvtDevicePrepareHardware = PrepareHardware;
     pnpPowerCallbacks.EvtDeviceReleaseHardware = ReleaseHardware;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpPowerCallbacks);
+#ifdef __REACTOS__
+    {
+        WDF_FDO_EVENT_CALLBACKS fdoCallbacks;
+
+        WDF_FDO_EVENT_CALLBACKS_INIT(&fdoCallbacks);
+        fdoCallbacks.EvtDeviceFilterAddResourceRequirements = PwmFilterAddResourceRequirements;
+        fdoCallbacks.EvtDeviceRemoveAddedResources = PwmRemoveAddedResources;
+        WdfFdoInitSetEventCallbacks(DeviceInit, &fdoCallbacks);
+    }
+#endif
 
     //
     // PWM only allows exclusive access.
@@ -195,15 +305,27 @@ Return Value:
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(
         &queueConfig,
+#ifdef __REACTOS__
+        WdfIoQueueDispatchSequential);
+#else
         WdfIoQueueDispatchParallel);
+#endif
 
     queueConfig.EvtIoDeviceControl = OnIoDeviceControl;
-    queueConfig.PowerManaged = WdfFalse;
+    queueConfig.PowerManaged = WdfTrue;
 
+#ifdef __REACTOS__
+    WDF_OBJECT_ATTRIBUTES_INIT(&objectAttributes);
+    objectAttributes.ExecutionLevel = WdfExecutionLevelPassive;
+#endif
     status = WdfIoQueueCreate(
         device,
         &queueConfig,
+#ifdef __REACTOS__
+        &objectAttributes,
+#else
         WDF_NO_OBJECT_ATTRIBUTES,
+#endif
         &deviceContext->queueObj
         );
 
@@ -286,15 +408,74 @@ Return Value:
     ULONG memoryResources = 0;
     ULONG interruptResources = 0;
     ULONG dmaResources = 0;
+#ifdef __REACTOS__
+    CM_PARTIAL_RESOURCE_DESCRIPTOR dtResources[7];
+    BOOLEAN dtResourcesUsed = FALSE;
+#endif
 
     deviceContext = GetContext(Device);
 
     resourceCount = WdfCmResourceListGetCount(ResourceListTranslated);
+#ifdef __REACTOS__
+    deviceContext->bcm2711 = resourceCount == 5 &&
+        WdfCmResourceListGetDescriptor(ResourceListTranslated, 0)->Type == CmResourceTypeMemory &&
+        WdfCmResourceListGetDescriptor(ResourceListTranslated, 0)->u.Memory.Start.QuadPart == 0xfe007000;
+    if (deviceContext->bcm2711)
+    {
+        deviceContext->pwmRegsBusPa.QuadPart = 0x7e20c800;
+        deviceContext->memUncachedOffset = 0xc0000000;
+    }
+    if (resourceCount == 2)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR pwm = WdfCmResourceListGetDescriptor(ResourceListTranslated, 0);
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR dmaInterrupt = WdfCmResourceListGetDescriptor(ResourceListTranslated, 1);
+
+        if (pwm->Type == CmResourceTypeMemory &&
+            pwm->u.Memory.Length >= sizeof(PWM_REGS) &&
+            pwm->u.Memory.Start.QuadPart >= 0x20C000 &&
+            dmaInterrupt->Type == CmResourceTypeInterrupt)
+        {
+            /* FIXME: a device tree has no composite PWM audio node; DMA channel 11, the PWM clock and the bus aliases are taken at their BCM2836 offsets */
+            LONGLONG soc = pwm->u.Memory.Start.QuadPart - 0x20C000;
+
+            RtlZeroMemory(dtResources, sizeof(dtResources));
+            for (ULONG j = 0; j < 5; ++j)
+            {
+                dtResources[j].Type = CmResourceTypeMemory;
+                dtResources[j].ShareDisposition = CmResourceShareDeviceExclusive;
+                dtResources[j].Flags = CM_RESOURCE_MEMORY_READ_WRITE;
+            }
+            dtResources[0].u.Memory.Start.QuadPart = soc + 0x7B00;
+            dtResources[0].u.Memory.Length = 0x100;
+            dtResources[1].u.Memory.Start = pwm->u.Memory.Start;
+            dtResources[1].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[2].u.Memory.Start.QuadPart = 0x7E20C000;
+            dtResources[2].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[3].u.Memory.Start.QuadPart = pwm->u.Memory.Start.QuadPart + 0xC0000000;
+            dtResources[3].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[4].u.Memory.Start.QuadPart = soc + 0x1010A0;
+            dtResources[4].u.Memory.Length = sizeof(CM_PWM_REGS);
+            dtResources[5] = *dmaInterrupt;
+            dtResources[6].Type = CmResourceTypeDma;
+            dtResources[6].ShareDisposition = CmResourceShareDeviceExclusive;
+            dtResources[6].Flags = CM_RESOURCE_DMA_V3;
+            dtResources[6].u.DmaV3.Channel = 11;
+            dtResources[6].u.DmaV3.RequestLine = DMA_DREQ_PWM;
+            dtResources[6].u.DmaV3.TransferWidth = Width32Bits;
+            resourceCount = RTL_NUMBER_OF(dtResources);
+            dtResourcesUsed = TRUE;
+        }
+    }
+#endif
     for (ULONG i = 0; i < resourceCount && NT_SUCCESS(status); ++i)
     {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR res;
 
+#ifdef __REACTOS__
+        res = dtResourcesUsed ? &dtResources[i] : WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
+#else
         res = WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
+#endif
 
         switch (res->Type)
         {
@@ -360,7 +541,11 @@ Return Value:
                     }
                     deviceContext->pwmRegsPa = res->u.Memory.Start;
                 }
-                else if (memoryResources == 2)
+                else if (memoryResources == 2
+#ifdef __REACTOS__
+                         && !deviceContext->bcm2711
+#endif
+                         )
                 {
                     //
                     // PWM control registers bus address
@@ -368,7 +553,11 @@ Return Value:
 
                     deviceContext->pwmRegsBusPa = res->u.Memory.Start;
                 }
-                else if (memoryResources == 3)
+                else if (memoryResources == 3
+#ifdef __REACTOS__
+                         && !deviceContext->bcm2711
+#endif
+                         )
                 {
                     //
                     // PWM control registers uncached address
@@ -377,7 +566,13 @@ Return Value:
                     PHYSICAL_ADDRESS pa = res->u.Memory.Start;
                     deviceContext->memUncachedOffset = pa.LowPart - deviceContext->pwmRegsPa.LowPart;
                 }
-                else if (memoryResources == 4)
+                else if (memoryResources ==
+#ifdef __REACTOS__
+                         (deviceContext->bcm2711 ? 2 : 4)
+#else
+                         4
+#endif
+                         )
                 {
                     //
                     // PWM clock registers
@@ -439,7 +634,13 @@ Return Value:
                 // Sanity check DREQ, transfer width.
                 //
 
-                if (deviceContext->dmaDreq != DMA_DREQ_PWM)
+                if (deviceContext->dmaDreq !=
+#ifdef __REACTOS__
+                    (deviceContext->bcm2711 ? 1u : DMA_DREQ_PWM)
+#else
+                    DMA_DREQ_PWM
+#endif
+                    )
                 {
                     TraceEvents(TRACE_LEVEL_ERROR, TRACE_INIT, "PWM DREQ configuration invalid (DREQ:%d)", res->u.DmaV3.RequestLine);
                     status = STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -456,7 +657,8 @@ Return Value:
                 // Allocate and initialize contiguous DMA buffer logic.
                 //
 
-                status = AllocateDmaBuffer(deviceContext);
+                if (!deviceContext->dmaBuffer)
+                    status = AllocateDmaBuffer(deviceContext);
                 if (NT_ERROR(status))
                 {
                     TraceEvents(TRACE_LEVEL_ERROR, TRACE_INIT, "Error allocating DMA buffer (0x%08x)", status);
@@ -475,7 +677,13 @@ Return Value:
     //
     // Sanity check ACPI resources.
     //
-    if (memoryResources != 5)
+    if (memoryResources !=
+#ifdef __REACTOS__
+        (deviceContext->bcm2711 ? 3u : 5u)
+#else
+        5
+#endif
+        )
     {
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_INIT, "Too less ACPI memory entries. 5 memory entries are required. Please verify ACPI configuration.");
         status = STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -493,6 +701,13 @@ Return Value:
 
     if (NT_SUCCESS(status))
     {
+#ifdef __REACTOS__
+        if (deviceContext->bcm2711)
+            status = Rpi4PwmPrepare(deviceContext);
+    }
+    if (NT_SUCCESS(status))
+    {
+#endif
         //
         // Initialize device context and set default values.
         //
@@ -518,7 +733,8 @@ Return Value:
         deviceContext->pwmChannel2Config.Silence = BCM_PWM_SILENCELEVEL_LOW;
         deviceContext->pwmDuty2 = 0;
         deviceContext->pwmMode = PWM_MODE_REGISTER;
-        InitializeListHead(&deviceContext->notificationList);
+        if (!deviceContext->notificationList.Flink)
+            InitializeListHead(&deviceContext->notificationList);
         deviceContext->dmaDpcForIsrErrorCount = 0;
         deviceContext->dmaUnderflowErrorCount = 0;
         deviceContext->dmaLastKnownCompletedPacket = NO_LAST_COMPLETED_PACKET;
@@ -569,6 +785,16 @@ Return Value:
 
     deviceContext = GetContext(Device);
 
+#ifdef __REACTOS__
+    KeFlushQueuedDpcs();
+    if (deviceContext->bcm2711 && deviceContext->firmwareMailbox)
+    {
+        NT_ASSERT(deviceContext->pwmRegs && deviceContext->dmaChannelRegs);
+        StopChannel(deviceContext, BCM_PWM_CHANNEL_ALLCHANNELS);
+        StopDma(deviceContext);
+    }
+    NTSTATUS status = Rpi4PwmRelease(deviceContext);
+#endif
     if (deviceContext->dmaChannelRegs)
     {
         MmUnmapIoSpace(deviceContext->dmaChannelRegs, sizeof(DMA_CHANNEL_REGS));
@@ -590,7 +816,11 @@ Return Value:
         deviceContext->cmPwmRegs = NULL;
 #endif
     }
+#ifdef __REACTOS__
+    return status;
+#else
     return STATUS_SUCCESS;
+#endif
 }
 
 
@@ -633,6 +863,17 @@ Return Value:
 
     device = WdfIoQueueGetDevice(Queue);
     deviceContext = GetContext(device);
+
+#ifdef __REACTOS__
+    if (deviceContext->bcm2711 &&
+        (IoControlCode == IOCTL_BCM_PWM_SET_CLOCKCONFIG ||
+         IoControlCode == IOCTL_BCM_PWM_GET_CLOCKCONFIG))
+    {
+        TraceEvents(TRACE_LEVEL_ERROR, TRACE_IOCTL, "Pi 4 PWM clock is firmware-managed");
+        WdfRequestComplete(Request, STATUS_NOT_SUPPORTED);
+        return;
+    }
+#endif
 
     //
     // Validate the IO code and exexute on it.

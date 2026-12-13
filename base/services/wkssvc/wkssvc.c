@@ -73,9 +73,7 @@ static
 DWORD
 ServiceInit(VOID)
 {
-    LSA_STRING ProcessName = RTL_CONSTANT_STRING("Workstation");
     LSA_STRING PackageName = RTL_CONSTANT_STRING(MSV1_0_PACKAGE_NAME);
-    LSA_OPERATIONAL_MODE Mode;
     HANDLE hThread;
     NTSTATUS Status;
 
@@ -87,12 +85,10 @@ ServiceInit(VOID)
 
     InitWorkstationInfo();
 
-    Status = LsaRegisterLogonProcess(&ProcessName,
-                                     &LsaHandle,
-                                     &Mode);
+    Status = LsaConnectUntrusted(&LsaHandle);
     if (!NT_SUCCESS(Status))
     {
-        ERR("LsaRegisterLogonProcess() failed! (Status 0x%08lx)\n", Status);
+        ERR("LsaConnectUntrusted() failed! (Status 0x%08lx)\n", Status);
         return 1;
     }
 

@@ -164,11 +164,77 @@ VidDisplayStringXY(
     }
 }
 
+#ifdef HAS_MULTI_ROW_SCROLL
+static ULONG
+VidpRowsAhead(
+    _In_ PCSTR String,
+    _In_ ULONG Limit)
+{
+    ULONG X = VidpScrollRegion.Left;
+    ULONG Rows = 0;
+
+    for (; *String && (Rows < Limit); ++String)
+    {
+        if (*String == '\n')
+        {
+            ++Rows;
+            X = VidpScrollRegion.Left;
+        }
+        else if (*String == '\r')
+        {
+            X = VidpScrollRegion.Left;
+        }
+        else
+        {
+            X += VidpCharacterWidth;
+            if (X + VidpCharacterWidth - 1 > VidpScrollRegion.Right)
+            {
+                ++Rows;
+                X = VidpScrollRegion.Left;
+            }
+        }
+    }
+
+    ASSERT(Rows <= Limit);
+    return Rows;
+}
+#endif
+
+static ULONG
+VidpScrollRows(
+    _In_ PCSTR Rest)
+{
+    ULONG Rows = 1;
+    ULONG Row;
+
+#ifdef HAS_MULTI_ROW_SCROLL
+    if (VidpCurrentY >= VidpScrollRegion.Top + 2 * VidpCharacterHeight)
+        Rows += VidpRowsAhead(Rest, (VidpCurrentY - VidpScrollRegion.Top) / VidpCharacterHeight - 1);
+#else
+    UNREFERENCED_PARAMETER(Rest);
+#endif
+
+    ASSERT(Rows != 0);
+
+    DoScroll(Rows * VidpCharacterHeight);
+    VidpCurrentY -= Rows * VidpCharacterHeight;
+    ASSERT((Rows == 1) || (VidpCurrentY >= VidpScrollRegion.Top));
+
+    for (Row = 0; Row + 1 < Rows; ++Row)
+        RestoreRegionRow(VidpCurrentY + Row * VidpCharacterHeight, VidpCharacterHeight);
+
+    ASSERT(Row + 1 == Rows);
+    PreserveRow(VidpCurrentY + Row * VidpCharacterHeight, VidpCharacterHeight, TRUE);
+    return Rows - 1;
+}
+
 VOID
 NTAPI
 VidDisplayString(
     _In_ PCSTR String)
 {
+    ULONG Ahead = 0;
+
     BeginTextUpdate();
 
     /* Start looping the string */
@@ -179,12 +245,15 @@ VidDisplayString(
         {
             /* Modify Y position */
             VidpCurrentY += VidpCharacterHeight;
-            if (VidpCurrentY + VidpCharacterHeight - 1 > VidpScrollRegion.Bottom)
+            if (Ahead != 0)
+            {
+                /* This row came in with an earlier scroll */
+                --Ahead;
+            }
+            else if (VidpCurrentY + VidpCharacterHeight - 1 > VidpScrollRegion.Bottom)
             {
                 /* Scroll the view and clear the current row */
-                DoScroll(VidpCharacterHeight);
-                VidpCurrentY -= VidpCharacterHeight;
-                PreserveRow(VidpCurrentY, VidpCharacterHeight, TRUE);
+                Ahead = VidpScrollRows(String + 1);
             }
             else
             {
@@ -212,7 +281,11 @@ VidDisplayString(
             /* Clear the current row if we had a return-carriage without a new-line */
             if (ClearRow)
             {
-                PreserveRow(VidpCurrentY, VidpCharacterHeight, TRUE);
+                if (Ahead != 0)
+                    RestoreRegionRow(VidpCurrentY, VidpCharacterHeight);
+                else
+                    PreserveRow(VidpCurrentY, VidpCharacterHeight, TRUE);
+
                 ClearRow = FALSE;
             }
 
@@ -225,12 +298,15 @@ VidDisplayString(
             {
                 /* Update Y position and check if we should scroll it */
                 VidpCurrentY += VidpCharacterHeight;
-                if (VidpCurrentY + VidpCharacterHeight - 1 > VidpScrollRegion.Bottom)
+                if (Ahead != 0)
+                {
+                    /* This row came in with an earlier scroll */
+                    --Ahead;
+                }
+                else if (VidpCurrentY + VidpCharacterHeight - 1 > VidpScrollRegion.Bottom)
                 {
                     /* Scroll the view and clear the current row */
-                    DoScroll(VidpCharacterHeight);
-                    VidpCurrentY -= VidpCharacterHeight;
-                    PreserveRow(VidpCurrentY, VidpCharacterHeight, TRUE);
+                    Ahead = VidpScrollRows(String + 1);
                 }
                 else
                 {
@@ -244,5 +320,6 @@ VidDisplayString(
         }
     }
 
+    ASSERT(Ahead == 0);
     EndTextUpdate();
 }

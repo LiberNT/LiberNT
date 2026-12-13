@@ -75,6 +75,8 @@ typedef struct
     BOOL        caret_on;       /* Is caret on? */
     BOOL        captured;       /* Is mouse captured? */
     BOOL        in_focus;
+    BOOL        tracking;
+    INT         track_item;
     HFONT       font;           /* Current font */
     LCID        locale;         /* Current locale for string comparisons */
     HEADCOMBO  *lphc;           /* ComboLBox */
@@ -945,6 +947,19 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
+#ifdef __REACTOS__
+/* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
+static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
+{
+    if (item && str && (item[0] == '[') != (str[0] == '['))
+    {
+        if (item[0] == '[' && IsCharAlphaNumericW( str[0] )) return 1;
+        if (str[0] == '[' && IsCharAlphaNumericW( item[0] )) return -1;
+    }
+    return LISTBOX_lstrcmpiW( lcid, item, str, -1 );
+}
+#endif
+
 /***********************************************************************
  *           LISTBOX_FindStringPos
  *
@@ -963,7 +978,11 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
+#ifdef __REACTOS__
+            res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
+#else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
+#endif
         else
         {
             COMPAREITEMSTRUCT cis;
@@ -2335,6 +2354,26 @@ static LRESULT LISTBOX_HandleLButtonUp( LB_DESCR *descr )
 }
 
 
+static void LISTBOX_EndTrack( LB_DESCR *descr, BOOL ok )
+{
+    ASSERT(descr->lphc != NULL);
+    if (!descr->tracking) return;
+    descr->tracking = FALSE;
+    if (GetCapture() == descr->self) ReleaseCapture();
+    if (!ok)
+    {
+        if (descr->track_item >= 0 && descr->track_item < descr->nb_items)
+            LISTBOX_SetCaretIndex( descr, descr->track_item, FALSE );
+        LISTBOX_SetSelection( descr, descr->track_item, TRUE, FALSE );
+    }
+    else if (descr->selected_item != descr->track_item &&
+             (descr->style & LBS_NOTIFY) && descr->nb_items)
+    {
+        SEND_NOTIFICATION( descr, LBN_SELCHANGE );
+    }
+}
+
+
 /***********************************************************************
  *           LISTBOX_HandleTimer
  *
@@ -2625,6 +2664,8 @@ static BOOL LISTBOX_Create( HWND hwnd, LPHEADCOMBO lphc )
     if (descr->style & LBS_NOSEL) descr->caret_on = FALSE;
     descr->in_focus 	 = FALSE;
     descr->captured      = FALSE;
+    descr->tracking      = FALSE;
+    descr->track_item    = -1;
     descr->font          = 0;
     descr->locale        = GetUserDefaultLCID();
     descr->lphc		 = lphc;
@@ -2766,10 +2807,7 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             _wcslwr(textW);
         else if (msg == LB_ADDSTRING_UPPER)
             _wcsupr(textW);
-        if ((descr->style & LBS_SORT) && HAS_STRINGS(descr))
-            wParam = LISTBOX_FindFileStrPos( descr, textW ? textW : L"" );
-        else
-            wParam = LISTBOX_FindStringPos( descr, textW, FALSE );
+        wParam = LISTBOX_FindStringPos( descr, textW, FALSE );
         ret = LISTBOX_InsertString( descr, wParam, textW );
         if (!unicode && HAS_STRINGS(descr))
             HeapFree(GetProcessHeap(), 0, textW);
@@ -3138,8 +3176,26 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case LB_GETLISTBOXINFO:
         return descr->page_size;
 
+    case LBCB_STARTTRACK:
+        if (!lphc) break;
+        descr->tracking = TRUE;
+        descr->track_item = descr->selected_item;
+        return 0;
+
+    case LBCB_ENDTRACK:
+        if (!lphc) break;
+        LISTBOX_EndTrack( descr, wParam != 0 );
+        return 0;
+
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
+
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            InvalidateRect( descr->self, NULL, TRUE );
+        break;
+#endif
 
     case WM_ENABLE:
         InvalidateRect( descr->self, NULL, TRUE );
@@ -3261,6 +3317,8 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
              */
             if ( (lParam == (LPARAM)-1) || (!PtInRect( &clientRect, mousePos )) )
                 LISTBOX_MoveCaret( descr, lphc->droppedIndex, FALSE );
+            if (descr->captured)
+                descr->tracking = FALSE;
         }
         return LISTBOX_HandleLButtonUp( descr );
     case WM_KEYDOWN:

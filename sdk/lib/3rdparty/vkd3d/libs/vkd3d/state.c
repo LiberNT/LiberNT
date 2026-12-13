@@ -22,6 +22,7 @@
 #include "vkd3d_shaders.h"
 #include "vkd3d_shader_utils.h"
 #include "vkd3d_blob.h"
+#include <dxgi.h>
 
 /* ID3D12RootSignature */
 static inline struct d3d12_root_signature *impl_from_ID3D12RootSignature(ID3D12RootSignature *iface)
@@ -691,6 +692,7 @@ static HRESULT d3d12_root_signature_init_push_constants(struct d3d12_root_signat
         root_constant->stage_flags = push_constant_count == 1
                 ? push_constants[0].stageFlags : stage_flags_from_visibility(p->ShaderVisibility);
         root_constant->offset = offset;
+        root_constant->count = p->u.Constants.Num32BitValues;
 
         root_signature->root_constants[j].register_space = p->u.Constants.RegisterSpace;
         root_signature->root_constants[j].register_index = p->u.Constants.ShaderRegister;
@@ -1862,10 +1864,22 @@ static void d3d12_pipeline_library_identity(struct d3d12_device *device,
     const struct vkd3d_vk_instance_procs *vk_procs = &device->vkd3d_instance->vk_procs;
     VkPhysicalDeviceProperties properties;
 
+    IDXGIAdapter *adapter;
+    DXGI_ADAPTER_DESC desc;
+
     VK_CALL(vkGetPhysicalDeviceProperties(device->vk_physical_device, &properties));
     header->vendor_id = properties.vendorID;
     header->device_id = properties.deviceID;
     header->driver_version = properties.driverVersion;
+    if (device->parent && SUCCEEDED(IUnknown_QueryInterface(device->parent, &IID_IDXGIAdapter, (void **)&adapter)))
+    {
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc)))
+        {
+            header->vendor_id = desc.VendorId;
+            header->device_id = desc.DeviceId;
+        }
+        IDXGIAdapter_Release(adapter);
+    }
 }
 
 static size_t d3d12_pipeline_library_size(const struct d3d12_pipeline_library_entry *entries, size_t count)
@@ -1915,6 +1929,9 @@ static HRESULT d3d12_pipeline_library_write(struct d3d12_device *device,
     return S_OK;
 }
 
+static void d3d12_pipeline_state_incref(struct d3d12_pipeline_state *state);
+static void d3d12_pipeline_state_decref(struct d3d12_pipeline_state *state);
+
 static void d3d12_pipeline_library_free_entries(struct d3d12_pipeline_library_entry *entries, size_t count)
 {
     size_t i;
@@ -1922,7 +1939,7 @@ static void d3d12_pipeline_library_free_entries(struct d3d12_pipeline_library_en
     for (i = 0; i < count; ++i)
     {
         if (entries[i].state)
-            ID3D12PipelineState_Release(&entries[i].state->ID3D12PipelineState_iface);
+            d3d12_pipeline_state_decref(entries[i].state);
         vkd3d_free(entries[i].name);
     }
     vkd3d_free(entries);
@@ -2035,6 +2052,26 @@ HRESULT d3d12_root_signature_create(struct d3d12_device *device,
     {
         WARN("Failed to parse root signature, vkd3d result %d.\n", ret);
         return hresult_from_vkd3d_result(ret);
+    }
+
+    if (original_desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_2)
+    {
+        hr = d3d12_runtime_validate_root_signature(&device->validation, &original_desc.d3d12.u.Desc_1_2);
+    }
+    else if ((ret = vkd3d_shader_convert_root_signature(&root_signature_desc.vkd3d,
+            VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2, &original_desc.vkd3d)) < 0)
+    {
+        hr = hresult_from_vkd3d_result(ret);
+    }
+    else
+    {
+        hr = d3d12_runtime_validate_root_signature(&device->validation, &root_signature_desc.d3d12.u.Desc_1_2);
+        vkd3d_shader_free_root_signature(&root_signature_desc.vkd3d);
+    }
+    if (FAILED(hr))
+    {
+        vkd3d_shader_free_root_signature(&original_desc.vkd3d);
+        return hr;
     }
 
     if (original_desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_2 && original_desc.d3d12.u.Desc_1_2.NumStaticSamplers)
@@ -2619,12 +2656,22 @@ static HRESULT STDMETHODCALLTYPE d3d12_pipeline_state_QueryInterface(ID3D12Pipel
     return E_NOINTERFACE;
 }
 
+static void d3d12_pipeline_state_incref(struct d3d12_pipeline_state *state)
+{
+    unsigned int refcount = vkd3d_atomic_increment_u32(&state->internal_refcount);
+
+    VKD3D_ASSERT(refcount > 1);
+}
+
 static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_AddRef(ID3D12PipelineState *iface)
 {
     struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
     unsigned int refcount = vkd3d_atomic_increment_u32(&state->refcount);
 
     TRACE("%p increasing refcount to %u.\n", state, refcount);
+
+    if (refcount == 1)
+        d3d12_pipeline_state_incref(state);
 
     return refcount;
 }
@@ -2662,13 +2709,11 @@ static void d3d12_pipeline_uav_counter_state_cleanup(struct d3d12_pipeline_uav_c
     vkd3d_free(uav_counters->bindings);
 }
 
-static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState *iface)
+static void d3d12_pipeline_state_decref(struct d3d12_pipeline_state *state)
 {
-    struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
-    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->refcount);
+    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->internal_refcount);
 
-    TRACE("%p decreasing refcount to %u.\n", state, refcount);
-
+    VKD3D_ASSERT(refcount != ~0u);
     if (!refcount)
     {
         struct d3d12_device *device = state->device;
@@ -2690,6 +2735,18 @@ static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState 
 
         d3d12_device_release(device);
     }
+}
+
+static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState *iface)
+{
+    struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
+    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->refcount);
+
+    TRACE("%p decreasing refcount to %u.\n", state, refcount);
+
+    VKD3D_ASSERT(refcount != ~0u);
+    if (!refcount)
+        d3d12_pipeline_state_decref(state);
 
     return refcount;
 }
@@ -3099,6 +3156,7 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
 
     state->ID3D12PipelineState_iface.lpVtbl = &d3d12_pipeline_state_vtbl;
     state->refcount = 1;
+    state->internal_refcount = 1;
 
     memset(&state->uav_counters, 0, sizeof(state->uav_counters));
 
@@ -3695,6 +3753,7 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
 
     state->ID3D12PipelineState_iface.lpVtbl = &d3d12_pipeline_state_vtbl;
     state->refcount = 1;
+    state->internal_refcount = 1;
 
     memset(&state->uav_counters, 0, sizeof(state->uav_counters));
     graphics->stage_count = 0;
@@ -4784,37 +4843,23 @@ void vkd3d_uav_clear_state_cleanup(struct vkd3d_uav_clear_state *state, struct d
 
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_image, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_buffer, NULL));
+
+    vkd3d_mutex_destroy(&state->pipeline_mutex);
 }
 
-HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device)
+#define VKD3D_META_PIPELINE_COUNT 14
+
+struct vkd3d_meta_pipeline_desc
 {
-    struct vkd3d_shader_push_constant_buffer push_constant;
-    struct vkd3d_shader_interface_info shader_interface;
-    struct vkd3d_shader_resource_binding binding;
-    VkDescriptorSetLayoutBinding set_binding;
-    VkPushConstantRange push_constant_range;
-    unsigned int i;
-    HRESULT hr;
+    VkPipeline *pipeline;
+    VkPipelineLayout *pipeline_layout;
+    struct vkd3d_shader_code code;
+};
 
-    const struct
-    {
-        VkDescriptorSetLayout *set_layout;
-        VkPipelineLayout *pipeline_layout;
-        VkDescriptorType descriptor_type;
-    }
-    set_layouts[] =
-    {
-        {&state->vk_set_layout_buffer, &state->vk_pipeline_layout_buffer, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER},
-        {&state->vk_set_layout_image,  &state->vk_pipeline_layout_image, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
-    };
-
-    const struct
-    {
-        VkPipeline *pipeline;
-        VkPipelineLayout *pipeline_layout;
-        struct vkd3d_shader_code code;
-    }
-    pipelines[] =
+static unsigned int vkd3d_uav_clear_state_describe(struct vkd3d_uav_clear_state *state,
+        struct vkd3d_meta_pipeline_desc *descs)
+{
+    const struct vkd3d_meta_pipeline_desc pipelines[] =
     {
 #define SHADER_CODE(name) {name, sizeof(name)}
         {&state->pipelines_float.buffer, &state->vk_pipeline_layout_buffer,
@@ -4850,12 +4895,20 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
 #undef SHADER_CODE
     };
 
-    memset(state, 0, sizeof(*state));
+    STATIC_ASSERT(ARRAY_SIZE(pipelines) == VKD3D_META_PIPELINE_COUNT);
+    memcpy(descs, pipelines, sizeof(pipelines));
+    return ARRAY_SIZE(pipelines);
+}
 
-    set_binding.binding = 0;
-    set_binding.descriptorCount = 1;
-    set_binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    set_binding.pImmutableSamplers = NULL;
+static HRESULT vkd3d_uav_clear_state_create_pipeline(struct vkd3d_uav_clear_state *state,
+        struct d3d12_device *device, const struct vkd3d_meta_pipeline_desc *desc)
+{
+    struct vkd3d_shader_push_constant_buffer push_constant;
+    struct vkd3d_shader_interface_info shader_interface;
+    struct vkd3d_shader_resource_binding binding;
+    struct vkd3d_shader_code dxbc;
+    HRESULT hr;
+    int ret;
 
     binding.type = VKD3D_SHADER_DESCRIPTOR_TYPE_UAV;
     binding.register_space = 0;
@@ -4864,35 +4917,14 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
     binding.binding.set = 0;
     binding.binding.binding = 0;
     binding.binding.count = 1;
-
-    push_constant_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    push_constant_range.offset = 0;
-    push_constant_range.size = sizeof(struct vkd3d_uav_clear_args);
+    binding.flags = desc->pipeline_layout == &state->vk_pipeline_layout_buffer
+            ? VKD3D_SHADER_BINDING_FLAG_BUFFER : VKD3D_SHADER_BINDING_FLAG_IMAGE;
 
     push_constant.register_space = 0;
     push_constant.register_index = 0;
     push_constant.shader_visibility = VKD3D_SHADER_VISIBILITY_COMPUTE;
     push_constant.offset = 0;
     push_constant.size = sizeof(struct vkd3d_uav_clear_args);
-
-    for (i = 0; i < ARRAY_SIZE(set_layouts); ++i)
-    {
-        set_binding.descriptorType = set_layouts[i].descriptor_type;
-
-        if (FAILED(hr = vkd3d_create_descriptor_set_layout(device, 0,
-                1, false, &set_binding, set_layouts[i].set_layout)))
-        {
-            ERR("Failed to create descriptor set layout %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
-        }
-
-        if (FAILED(hr = vkd3d_create_pipeline_layout(device, 1, set_layouts[i].set_layout,
-                1, &push_constant_range, set_layouts[i].pipeline_layout)))
-        {
-            ERR("Failed to create pipeline layout %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
-        }
-    }
 
     shader_interface.type = VKD3D_SHADER_STRUCTURE_TYPE_INTERFACE_INFO;
     shader_interface.next = NULL;
@@ -4905,38 +4937,94 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
     shader_interface.uav_counters = NULL;
     shader_interface.uav_counter_count = 0;
 
-    for (i = 0; i < ARRAY_SIZE(pipelines); ++i)
+    if ((ret = compile_hlsl_cs(&desc->code, &dxbc)))
     {
-        struct vkd3d_shader_code dxbc;
-        int ret;
+        ERR("Failed to compile HLSL compute shader, ret %d.\n", ret);
+        return hresult_from_vk_result(ret);
+    }
+    hr = vkd3d_create_compute_pipeline(device, &(D3D12_SHADER_BYTECODE){dxbc.code, dxbc.size},
+            &shader_interface, *desc->pipeline_layout, desc->pipeline);
+    vkd3d_shader_free_shader_code(&dxbc);
+    if (FAILED(hr))
+        ERR("Failed to create compute pipeline, hr %s.\n", debugstr_hresult(hr));
+    return hr;
+}
 
-        if ((ret = compile_hlsl_cs(&pipelines[i].code, &dxbc)))
+VkPipeline vkd3d_uav_clear_state_get_pipeline(struct vkd3d_uav_clear_state *state, struct d3d12_device *device,
+        VkPipeline *pipeline)
+{
+    struct vkd3d_meta_pipeline_desc descs[VKD3D_META_PIPELINE_COUNT];
+    unsigned int count, i;
+    VkPipeline vk_pipeline;
+
+    vkd3d_mutex_lock(&state->pipeline_mutex);
+    if (!*pipeline)
+    {
+        count = vkd3d_uav_clear_state_describe(state, descs);
+        for (i = 0; i < count && descs[i].pipeline != pipeline; ++i)
+            ;
+        VKD3D_ASSERT(i < count);
+        if (i < count)
+            vkd3d_uav_clear_state_create_pipeline(state, device, &descs[i]);
+    }
+    vk_pipeline = *pipeline;
+    vkd3d_mutex_unlock(&state->pipeline_mutex);
+    return vk_pipeline;
+}
+
+HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device)
+{
+    VkDescriptorSetLayoutBinding set_binding;
+    VkPushConstantRange push_constant_range;
+    unsigned int i;
+    HRESULT hr;
+
+    const struct
+    {
+        VkDescriptorSetLayout *set_layout;
+        VkPipelineLayout *pipeline_layout;
+        VkDescriptorType descriptor_type;
+    }
+    set_layouts[] =
+    {
+        {&state->vk_set_layout_buffer, &state->vk_pipeline_layout_buffer, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER},
+        {&state->vk_set_layout_image,  &state->vk_pipeline_layout_image, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    };
+
+    memset(state, 0, sizeof(*state));
+    vkd3d_mutex_init(&state->pipeline_mutex);
+
+    set_binding.binding = 0;
+    set_binding.descriptorCount = 1;
+    set_binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    set_binding.pImmutableSamplers = NULL;
+
+    push_constant_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    push_constant_range.offset = 0;
+    push_constant_range.size = sizeof(struct vkd3d_uav_clear_args);
+
+    for (i = 0; i < ARRAY_SIZE(set_layouts); ++i)
+    {
+        set_binding.descriptorType = set_layouts[i].descriptor_type;
+
+        if (FAILED(hr = vkd3d_create_descriptor_set_layout(device, 0,
+                1, false, &set_binding, set_layouts[i].set_layout)))
         {
-            ERR("Failed to compile HLSL compute shader %u, ret %d.\n", i, ret);
-            hr = hresult_from_vk_result(ret);
-            goto fail;
+            ERR("Failed to create descriptor set layout %u, hr %s.\n", i, debugstr_hresult(hr));
+            vkd3d_uav_clear_state_cleanup(state, device);
+            return hr;
         }
 
-        if (pipelines[i].pipeline_layout == &state->vk_pipeline_layout_buffer)
-            binding.flags = VKD3D_SHADER_BINDING_FLAG_BUFFER;
-        else
-            binding.flags = VKD3D_SHADER_BINDING_FLAG_IMAGE;
-
-        hr = vkd3d_create_compute_pipeline(device, &(D3D12_SHADER_BYTECODE){dxbc.code, dxbc.size},
-                &shader_interface, *pipelines[i].pipeline_layout, pipelines[i].pipeline);
-        vkd3d_shader_free_shader_code(&dxbc);
-        if (FAILED(hr))
+        if (FAILED(hr = vkd3d_create_pipeline_layout(device, 1, set_layouts[i].set_layout,
+                1, &push_constant_range, set_layouts[i].pipeline_layout)))
         {
-            ERR("Failed to create compute pipeline %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
+            ERR("Failed to create pipeline layout %u, hr %s.\n", i, debugstr_hresult(hr));
+            vkd3d_uav_clear_state_cleanup(state, device);
+            return hr;
         }
     }
 
     return S_OK;
-
-fail:
-    vkd3d_uav_clear_state_cleanup(state, device);
-    return hr;
 }
 
 struct d3d12_pipeline_library
@@ -5111,7 +5199,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_pipeline_library_StorePipeline(ID3D12Pipe
     memcpy(entry->name, name, length * sizeof(WCHAR));
     memcpy(entry->hash, state->hash, sizeof(entry->hash));
     entry->state = state;
-    ID3D12PipelineState_AddRef(pipeline);
+    d3d12_pipeline_state_incref(state);
     ++library->count;
     vkd3d_mutex_unlock(&library->mutex);
 
@@ -5122,7 +5210,7 @@ static HRESULT d3d12_pipeline_library_load(struct d3d12_pipeline_library *librar
         const struct d3d12_pipeline_state_desc *desc, VkPipelineBindPoint bind_point, REFIID iid, void **out)
 {
     struct d3d12_pipeline_library_entry *entry;
-    struct d3d12_pipeline_state *state;
+    struct d3d12_pipeline_state *state = NULL;
     size_t index;
     HRESULT hr;
 
@@ -5143,9 +5231,14 @@ static HRESULT d3d12_pipeline_library_load(struct d3d12_pipeline_library *librar
         hr = d3d12_pipeline_state_create_checked(library->device, desc, bind_point, entry->hash, NULL);
     else if (SUCCEEDED(hr = d3d12_pipeline_state_create_checked(library->device, desc, bind_point,
             entry->hash, &state)))
+    {
         entry->state = state;
+        d3d12_pipeline_state_incref(state);
+    }
     if (SUCCEEDED(hr))
         hr = ID3D12PipelineState_QueryInterface(&entry->state->ID3D12PipelineState_iface, iid, out);
+    if (state)
+        ID3D12PipelineState_Release(&state->ID3D12PipelineState_iface);
     vkd3d_mutex_unlock(&library->mutex);
 
     return hr;

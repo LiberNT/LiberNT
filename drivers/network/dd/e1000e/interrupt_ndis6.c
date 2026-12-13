@@ -186,7 +186,13 @@ E1000RegisterInterrupt(
 
                 Adapter->MsixInfo.VectorCount = IntChars.MessageInfoTable->MessageCount;
 
-                if (IntChars.MessageInfoTable->MessageCount > 1)
+                if (Adapter->IsIgc)
+                {
+                    /* TODO: I225/I226 multi-vector MSI-X; every cause is routed to vector 0 */
+                    Adapter->InterruptMode = E1000InterruptModeMsi;
+                    E1000IgcDetectMsix(Adapter);
+                }
+                else if (IntChars.MessageInfoTable->MessageCount > 1)
                 {
                     Adapter->InterruptMode = E1000InterruptModeMsix;
                     DPRINT("E1000: SUCCESS - Registered %u MSI-X vectors!\n",
@@ -470,6 +476,10 @@ E1000ConfigureInterruptThrottling(
     ItrValue = 8000;  /* ~488 int/sec - balanced starting point */
     Adapter->CurrentItr = ItrValue;
 
+    /* TODO: I225/I226 moderation through EITR; the controller has no ITR register */
+    if (Adapter->IsIgc)
+        return;
+
     /* Set global ITR */
     E1000_WRITE_REG(Adapter, E1000_REG_ITR, ItrValue);
 
@@ -499,7 +509,7 @@ E1000WriteItr(
     _In_ ULONG ItrValue
     )
 {
-    if (Adapter->IoBase == NULL)
+    if (Adapter->IoBase == NULL || Adapter->IsIgc)
     {
         return;
     }
@@ -681,6 +691,8 @@ E1000DisableInterrupts(
 
     /* Disable all interrupt causes */
     E1000_WRITE_REG(Adapter, E1000_REG_IMC, 0xFFFFFFFF);
+    if (Adapter->IsIgc)
+        E1000IgcDisableInterrupts(Adapter);
 
     /* For 82574L, also disable extended interrupts */
     if (Adapter->IsPCIe)
@@ -731,6 +743,8 @@ E1000EnableInterrupts(
 
     /* Enable interrupts */
     E1000_WRITE_REG(Adapter, E1000_REG_IMS, InterruptMask);
+    if (Adapter->IsIgc)
+        E1000IgcEnableInterrupts(Adapter);
 
     /*
      * For 82574L (PCIe) with MSI or MSI-X, enable extended interrupts.
@@ -1130,6 +1144,14 @@ E1000MiniportMessageInterrupt(
 {
     PE1000_ADAPTER Adapter = (PE1000_ADAPTER)MiniportInterruptContext;
     ULONG Cause;
+
+    if (Adapter != NULL && Adapter->IsIgc && Adapter->IgcMsix && Adapter->IoBase != NULL)
+    {
+        InterlockedOr((LONG*)&Adapter->InterruptPending, (LONG)E1000IgcAcknowledgeInterrupt(Adapter));
+        *QueueDefaultInterruptDpc = TRUE;
+        *TargetProcessors = 0;
+        return TRUE;
+    }
 
     if (Adapter == NULL || Adapter->InterruptMode != E1000InterruptModeMsix)
     {

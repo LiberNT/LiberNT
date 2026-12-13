@@ -166,6 +166,14 @@ START_TEST(WskName)
     BOOL Serving;
     WSADATA Data;
     DWORD Error;
+    HANDLE Device;
+
+    Device = CreateFileW(L"\\\\.\\NetioNameResolver", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    Error = Device == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+    if (Device != INVALID_HANDLE_VALUE)
+        CloseHandle(Device);
+    if (skip(Error != ERROR_ACCESS_DENIED, "Only LocalSystem and NetworkService may open the NETIO name resolver device\n"))
+        return;
 
     Error = KmtLoadAndOpenDriver(L"WskName", TRUE);
     ok_eq_int(Error, ERROR_SUCCESS);

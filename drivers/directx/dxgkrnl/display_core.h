@@ -115,6 +115,14 @@ NTSTATUS DxgkFlipCoreScanoutStatus(_In_ NTSTATUS LeaseStatus);
 BOOLEAN DxgkFlipCoreCompositorOccluded(_In_ BOOLEAN OwnerIsPresenter, _In_ BOOLEAN OwnerExclusive);
 
 D3DDDIFORMAT DxgkVidPnCoreDesktopSurfaceFormat(_In_ D3DDDIFORMAT PinnedFormat);
+typedef enum _DXGK_SHARED_SHADOW_ACTION
+{
+    DxgkSharedShadowCreate,
+    DxgkSharedShadowReuse,
+    DxgkSharedShadowMakeResident
+} DXGK_SHARED_SHADOW_ACTION;
+/* An adapter reset releases the shadow surface's aperture placement but keeps its pages and CDD's mapping. */
+DXGK_SHARED_SHADOW_ACTION DxgkVidPnCoreSharedShadowAction(_In_ BOOLEAN Exists, _In_ BOOLEAN SizeMatches, _In_ BOOLEAN Resident);
 /* An unpinned path rotation takes the first one the miniport supports; one that names none keeps identity, the rotation a display configuration path always carries. */
 D3DKMDT_VIDPN_PRESENT_PATH_ROTATION DxgkVidPnCoreSelectRotation(_In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support);
 

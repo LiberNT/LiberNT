@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DriveLayout.c
+    LogicalDrives.c
     PhysicalDriveRaw.c
     StorAdapter.c
     StorDeviceNumber.c

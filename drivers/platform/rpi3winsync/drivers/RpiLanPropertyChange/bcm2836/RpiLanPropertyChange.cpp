@@ -86,7 +86,7 @@ LanDevice::LanPropertyChangeStatus LanDevice::LanPropertyChange()
     CONFIGRET cr = CR_SUCCESS;
     HKEY hKey = 0;
     WCHAR pSubKey[] = L"PropertyChangeStatus";
-    DWORD type, data, datasize, ret;
+    DWORD type, data = 0, datasize = sizeof(data), ret;
 
     if (!m_Devinst)
     {
@@ -188,7 +188,6 @@ CONFIGRET LanDevice::FindDeviceInstance()
     DEVPROPTYPE PropertyType;
     DEVINST Devinst;
     ULONG PropertySize;
-    DWORD Index = 0;
     WCHAR DescLAN7800[] = L"LAN7800 USB 3.0 to Ethernet 10/100/1000 Adapter";
     WCHAR DescLAN951x[] = L"LAN9512/LAN9514 USB 2.0 to Ethernet 10/100 Adapter";
 
@@ -244,13 +243,11 @@ CONFIGRET LanDevice::FindDeviceInstance()
             0);
         if (cr != CR_SUCCESS)
         {
-            Index++;
             continue;
         }
 
         if (PropertyType != DEVPROP_TYPE_STRING)
         {
-            Index++;
             continue;
         }
 
@@ -269,8 +266,6 @@ CONFIGRET LanDevice::FindDeviceInstance()
             m_Devinst = Devinst;
             break;
         }
-
-        Index++;
     }
 
 

@@ -75,7 +75,7 @@ LpcInitSystem(VOID)
     InitializeListHead(&AlpcpDeferredCommunicationList);
 
     RtlZeroMemory(&ObjectTypeInitializer, sizeof(ObjectTypeInitializer));
-    RtlInitUnicodeString(&Name, L"AlpcPort");
+    RtlInitUnicodeString(&Name, L"ALPC Port");
     ObjectTypeInitializer.Length = sizeof(ObjectTypeInitializer);
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(ALPC_PORT);
     ObjectTypeInitializer.DefaultPagedPoolCharge = 0;

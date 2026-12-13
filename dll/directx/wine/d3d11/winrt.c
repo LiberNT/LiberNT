@@ -350,8 +350,21 @@ static HRESULT winrt_object_create(IUnknown *dxgi, const void *vtbl, const IID *
 
 HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice *device, IInspectable **out)
 {
+#ifdef __REACTOS__
+    IDXGIDevice *dxgi_device;
+    HRESULT hr;
+#endif
+
     TRACE("device %p, out %p.\n", device, out);
 
+#ifdef __REACTOS__
+    if (device)
+    {
+        if (FAILED(hr = IUnknown_QueryInterface((IUnknown *)device, &IID_IDXGIDevice, (void **)&dxgi_device)))
+            return hr;
+        IDXGIDevice_Release(dxgi_device);
+    }
+#endif
     return winrt_object_create((IUnknown *)device, &winrt_device_vtbl, &IID_IDirect3DDevice,
             L"Windows.Graphics.DirectX.Direct3D11.IDirect3DDevice", out);
 }

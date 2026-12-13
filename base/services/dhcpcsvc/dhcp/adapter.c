@@ -169,7 +169,7 @@ LoadAlternateConfiguration(
     RegQueryValueExW(hAdapterKey, L"ActiveConfigurations", NULL, NULL, NULL, &dwSize);
     if (dwSize == 0)
     {
-        DPRINT1("There is no active configuration!\n");
+        DPRINT("There is no active configuration!\n");
         return ERROR_SUCCESS;
     }
 

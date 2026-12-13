@@ -1507,7 +1507,7 @@ static pthreadlocinfo create_locinfo(int category,
 
         for(i=0; cp_info.LeadByte[i+1]!=0; i+=2)
             for(j=cp_info.LeadByte[i]; j<=cp_info.LeadByte[i+1]; j++)
-                locinfo->ctype1[j+1] |= _LEADBYTE;
+                locinfo->ctype1[j+1] = _LEADBYTE;
 
         for(i=0; i<256; i++) {
             if (locinfo->lc_codepage == CP_UTF8)

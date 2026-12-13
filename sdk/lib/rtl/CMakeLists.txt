@@ -41,6 +41,7 @@ list(APPEND SOURCE
     srw.c
     utf8.c
     utf8string.c
+    rtlextras.c
     waitaddr.c
     wine_debug.c
     access.c

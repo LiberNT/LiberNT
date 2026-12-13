@@ -115,3 +115,8 @@ ResetDisplay(
 #define BeginTextUpdate()
 #define EndTextUpdate()
 #endif
+
+/* Without it a scroll moves one row: DoScroll of these displays reads past the region by what it scrolls */
+#ifndef HAS_MULTI_ROW_SCROLL
+#define RestoreRegionRow(CurrentTop, Height) PreserveRow((CurrentTop), (Height), TRUE)
+#endif

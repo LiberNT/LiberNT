@@ -112,7 +112,8 @@ NtfsFastIoRead(
 
     if (!FileCB || FileCB->IsVolumeOpen || !FileCB->StreamCB ||
         FileObject->FsContext != FileCB->StreamCB ||
-        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock))
+        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
+        !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))
     {
         return FALSE;
     }

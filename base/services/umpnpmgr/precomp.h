@@ -161,4 +161,11 @@ extern HKEY hClassKey;
 extern BOOL g_ShuttingDown;
 extern BOOL g_IsMiniNT;
 
+CONFIGRET
+CheckDeviceEjectable(
+    _In_ PCWSTR DeviceId,
+    _Out_opt_ PPNP_VETO_TYPE VetoType,
+    _Out_writes_opt_(NameLength) PWSTR VetoName,
+    _In_ ULONG NameLength);
+
 #endif /* _UMPNPMGR_PCH_ */

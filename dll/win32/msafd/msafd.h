@@ -111,6 +111,7 @@ typedef struct _MSAFD_CONNECT_CONTEXT
     SOCKET lpSocket;
     IO_STATUS_BLOCK IoStatusBlock;
     HANDLE Event;
+    BOOLEAN Disconnect;
 } MSAFD_CONNECT_CONTEXT, *PMSAFD_CONNECT_CONTEXT;
 
 

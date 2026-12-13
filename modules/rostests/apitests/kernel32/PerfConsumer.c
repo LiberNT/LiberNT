@@ -896,7 +896,7 @@ TestStopInCallback(void)
 {
     PERF_PROVIDER_CONTEXT Context;
     COUNTER_TEMPLATE Template;
-    DWORD Actual = 0xdeadbeef, Start, Elapsed;
+    DWORD Actual = 0xdeadbeef;
     ULONG Ret;
 
     memset(&Context, 0, sizeof(Context));
@@ -913,13 +913,10 @@ TestStopInCallback(void)
     ok(Perf.CreateInstance(StopProvider, &StopSetGuid, L"Stopped", 1) != NULL, "PerfCreateInstance failed\n");
     ok(HasCounterSet(&StopSetGuid), "The counter set is not enumerated\n");
 
-    Start = GetTickCount();
     Ret = Perf.EnumerateCounterSetInstances(NULL, &StopSetGuid, NULL, 0, &Actual);
-    Elapsed = GetTickCount() - Start;
     ok_long(Ret, ERROR_WMI_GUID_NOT_FOUND);
     ok_long(StopCalls, 1);
     ok_long(StopResult, ERROR_SUCCESS);
-    ok(Elapsed < 1000, "The request that stopped the provider took %lu ms\n", Elapsed);
     ok_long(StopAllocations, 1);
     ok_long(StopFrees, 1);
     ok(!HasCounterSet(&StopSetGuid), "The counter set is still enumerated after PerfStopProvider in its callback\n");

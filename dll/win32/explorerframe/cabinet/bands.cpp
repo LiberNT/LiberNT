@@ -9,6 +9,7 @@
 #include <shellframe.h>
 #include <commoncontrols.h>
 #include <libernt/dwmframe.h>
+#include <vssym32.h>
 
 #define IDC_CRUMB_OVERFLOW 0x100
 #define IDC_CRUMB(index) (0x200 + (index))
@@ -131,6 +132,59 @@ CabinetFillRound(HDC dc, const RECT &rc, int radius, COLORREF color)
     graphics.FillPath(&brush, &path);
 }
 
+static COLORREF
+Overlay(COLORREF base, COLORREF ink, int alpha)
+{
+    return RGB((GetRValue(base) * (255 - alpha) + GetRValue(ink) * alpha) / 255,
+               (GetGValue(base) * (255 - alpha) + GetGValue(ink) * alpha) / 255,
+               (GetBValue(base) * (255 - alpha) + GetBValue(ink) * alpha) / 255);
+}
+
+COLORREF
+CabinetFieldFill(BOOL focus)
+{
+    CabinetPalette palette;
+    BOOL dark;
+    COLORREF white = RGB(255, 255, 255);
+
+    CabinetGetPalette(&palette);
+    if (palette.SchemeSelection)
+        return palette.Body;
+    dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
+    return focus ? (dark ? Overlay(palette.Body, RGB(0x14, 0x14, 0x17), 0xB8) : white)
+                 : (dark ? Overlay(palette.Body, white, 0x11) : Overlay(palette.Body, white, 0xBD));
+}
+
+void
+CabinetPaintField(HDC dc, const RECT &rc, BOOL focus, COLORREF *fill)
+{
+    CabinetPalette palette;
+    BOOL dark;
+    COLORREF white = RGB(255, 255, 255), black = RGB(0, 0, 0), edge, inside;
+    RECT inner = rc;
+    int radius = (rc.bottom - rc.top) / 2, border;
+    HTHEME theme;
+
+    CabinetGetPalette(&palette);
+    if (palette.SchemeSelection && (theme = OpenThemeData(WindowFromDC(dc), L"Edit")) != NULL)
+    {
+        DrawThemeBackground(theme, dc, EP_EDITTEXT, focus ? ETS_FOCUSED : ETS_NORMAL, &rc, NULL);
+        CloseThemeData(theme);
+        if (fill)
+            *fill = palette.Body;
+        return;
+    }
+    dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
+    edge = focus ? palette.GlyphAccent : dark ? Overlay(palette.Body, white, 0x13) : Overlay(palette.Body, black, 0x12);
+    inside = CabinetFieldFill(focus);
+    border = focus ? MulDiv(2, GetDeviceCaps(dc, LOGPIXELSY), 96) : 1;
+    CabinetFillRound(dc, rc, radius, edge);
+    InflateRect(&inner, -border, -border);
+    CabinetFillRound(dc, inner, max(0, radius - border), inside);
+    if (fill)
+        *fill = inside;
+}
+
 LRESULT
 CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base)
 {
@@ -180,6 +234,24 @@ RotatedGlyphIcon(LPCWSTR name, int size, COLORREF color, float angle)
     }
     bitmap.GetHICON(&icon);
     return icon;
+}
+
+static int
+EditLineHeight(HWND edit, int fallback)
+{
+    TEXTMETRICW metrics;
+    HDC dc = GetDC(edit);
+    HGDIOBJ old;
+    int height = fallback;
+
+    if (!dc)
+        return fallback;
+    old = SelectObject(dc, (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0));
+    if (GetTextMetricsW(dc, &metrics))
+        height = metrics.tmHeight;
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    return height;
 }
 
 static HIMAGELIST
@@ -433,9 +505,19 @@ CCabinetAddressBand::Create(HWND parent, ICabinetBandHost *host, HFONT font)
     m_Edit = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 0, 0, m_hwnd, NULL,
                              CabinetModule(), NULL);
     SendMessageW(m_Edit, WM_SETFONT, (WPARAM)m_Font, FALSE);
+    SetWindowTheme(m_Edit, L"", L"");
     SHAutoComplete(m_Edit, SHACF_FILESYS_DIRS | SHACF_URLALL);
     SetWindowSubclass(m_Edit, EditProc, 1, (DWORD_PTR)this);
     return TRUE;
+}
+
+void
+CCabinetAddressBand::SetFont(HFONT font)
+{
+    m_Font = font;
+    SendMessageW(m_Toolbar, WM_SETFONT, (WPARAM)m_Font, FALSE);
+    SendMessageW(m_Edit, WM_SETFONT, (WPARAM)m_Font, FALSE);
+    Layout();
 }
 
 void
@@ -494,7 +576,7 @@ CCabinetAddressBand::Layout()
     GetClientRect(m_hwnd, &client);
     if (m_Editing)
     {
-        int height = Scale(20);
+        int height = EditLineHeight(m_Edit, Scale(20));
         ShowWindow(m_Toolbar, SW_HIDE);
         MoveWindow(m_Edit, Scale(12), (client.bottom - height) / 2, max(0, (int)client.right - Scale(24)), height,
                    TRUE);
@@ -506,7 +588,26 @@ CCabinetAddressBand::Layout()
     count = (int)SendMessageW(m_Toolbar, TB_BUTTONCOUNT, 0, 0);
     while (count-- > 0)
         SendMessageW(m_Toolbar, TB_DELETEBUTTON, 0, 0);
-    root = m_CrumbCount ? ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[0]), ILD_TRANSPARENT) : NULL;
+    root = NULL;
+    if (m_CrumbCount)
+    {
+        PIDLIST_ABSOLUTE computer = NULL;
+
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, &computer)) &&
+            ILIsEqual(computer, m_Crumbs[m_CrumbCount - 1]))
+        {
+            CabinetPalette palette;
+
+            CabinetGetPalette(&palette);
+            root = ShellFrame::CreateGlyphIcon(L"desktop_16_regular",
+                                               GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd)),
+                                               palette.Glyph);
+        }
+        else
+            root = ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[m_CrumbCount - 1]), ILD_TRANSPARENT);
+        if (computer)
+            ILFree(computer);
+    }
     if (m_Images)
         ImageList_ReplaceIcon(m_Images, 1, root);
     if (root)
@@ -846,12 +947,7 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             brush = CreateSolidBrush(palette.Band);
             FillRect(dc, &client, brush);
             DeleteObject(brush);
-            CabinetFillRound(dc, client, Scale(4), m_Editing ? palette.Window : palette.Box);
-            if (m_Editing)
-            {
-                RECT line = { client.left + Scale(1), client.bottom - Scale(2), client.right - Scale(1), client.bottom };
-                FillRect(dc, &line, GetSysColorBrush(COLOR_HIGHLIGHT));
-            }
+            CabinetPaintField(dc, client, m_Editing, NULL);
             return 1;
         }
         case WM_SIZE:
@@ -869,7 +965,7 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 UINT id = (UINT)draw->nmcd.dwItemSpec;
 
                 CabinetGetPalette(&palette);
-                result = CabinetToolbarCustomDraw(draw, m_Editing ? palette.Window : palette.Box);
+                result = CabinetToolbarCustomDraw(draw, CabinetFieldFill(m_Editing));
                 if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && id >= IDC_CRUMB(0) &&
                     id < IDC_CRUMB(CABINET_MAX_CRUMBS))
                 {
@@ -979,7 +1075,18 @@ CCabinetSearchBox::Create(HWND parent, HFONT font)
     m_Edit = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0,
                              m_hwnd, NULL, CabinetModule(), NULL);
     SendMessageW(m_Edit, WM_SETFONT, (WPARAM)font, FALSE);
+    SetWindowTheme(m_Edit, L"", L"");
     return m_Edit != NULL;
+}
+
+void
+CCabinetSearchBox::SetFont(HFONT font)
+{
+    RECT client;
+
+    SendMessageW(m_Edit, WM_SETFONT, (WPARAM)font, FALSE);
+    GetClientRect(m_hwnd, &client);
+    SendMessageW(m_hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(client.right, client.bottom));
 }
 
 LRESULT
@@ -999,23 +1106,18 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             brush = CreateSolidBrush(palette.Band);
             FillRect(dc, &client, brush);
             DeleteObject(brush);
-            CabinetFillRound(dc, client, Scale(4), focus ? palette.Window : palette.Box);
-            if (focus)
-            {
-                RECT line = { client.left + Scale(1), client.bottom - Scale(2), client.right - Scale(1), client.bottom };
-                FillRect(dc, &line, GetSysColorBrush(COLOR_HIGHLIGHT));
-            }
+            CabinetPaintField(dc, client, focus, NULL);
             if (m_Glyph)
-                DrawIconEx(dc, client.right - Scale(26), (client.bottom - Scale(16)) / 2, m_Glyph, Scale(16), Scale(16),
-                           0, NULL, DI_NORMAL);
+                DrawIconEx(dc, Scale(12), (client.bottom - Scale(16)) / 2, m_Glyph, Scale(16), Scale(16), 0, NULL,
+                           DI_NORMAL);
             return 1;
         }
         case WM_SIZE:
         {
-            int height = Scale(20);
+            int height = m_Edit ? EditLineHeight(m_Edit, Scale(20)) : 0;
             if (m_Edit)
-                MoveWindow(m_Edit, Scale(12), (HIWORD(lParam) - height) / 2, max(0, (int)LOWORD(lParam) - Scale(44)),
-                           height, TRUE);
+                MoveWindow(m_Edit, Scale(12 + 16 + 8), (HIWORD(lParam) - height) / 2,
+                           max(0, (int)LOWORD(lParam) - Scale(12 + 16 + 8 + 12)), height, TRUE);
             return 0;
         }
         case WM_LBUTTONDOWN:
@@ -1033,7 +1135,7 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CabinetPalette palette;
             COLORREF back;
             CabinetGetPalette(&palette);
-            back = GetFocus() == m_Edit ? palette.Window : palette.Box;
+            back = CabinetFieldFill(GetFocus() == m_Edit);
             if (m_BoxBrush)
                 DeleteObject(m_BoxBrush);
             m_BoxBrush = CreateSolidBrush(back);

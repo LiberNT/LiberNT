@@ -59,6 +59,8 @@ typedef struct {
 #ifdef __REACTOS__
     IPersistSerializedPropStorage IPersistSerializedPropStorage_iface;
     PERSIST_SPROPSTORE_FLAGS flags;
+    BYTE *named;
+    DWORD named_size;
 #endif
     LONG ref;
     CRITICAL_SECTION lock;
@@ -142,6 +144,9 @@ static ULONG WINAPI PropertyStore_Release(IPropertyStoreCache *iface)
         DeleteCriticalSection(&This->lock);
         LIST_FOR_EACH_ENTRY_SAFE(cursor, cursor2, &This->formats, propstore_format, entry)
             destroy_format(cursor);
+#ifdef __REACTOS__
+        CoTaskMemFree(This->named);
+#endif
         HeapFree(GetProcessHeap(), 0, This);
     }
 
@@ -482,6 +487,27 @@ static const IPropertyStoreCacheVtbl PropertyStore_Vtbl = {
 #define PROPSTORAGE_VERSION 0x53505331
 #define PROPVALUE_HEADER_SIZE (2 * sizeof(DWORD) + sizeof(BYTE))
 
+/* Checks the string-named value list of a storage and returns whether it ends with its terminator */
+static BOOL PropertyStore_NamedValuesValid(const BYTE *value_ptr, const BYTE *storage_end)
+{
+    while (storage_end - value_ptr >= (LONG_PTR)sizeof(DWORD))
+    {
+        DWORD value_size, name_size;
+
+        memcpy(&value_size, value_ptr, sizeof(value_size));
+        if (!value_size)
+            return TRUE;
+        if (value_size <= PROPVALUE_HEADER_SIZE || value_size > (ULONG)(storage_end - value_ptr))
+            return FALSE;
+        memcpy(&name_size, value_ptr + sizeof(DWORD), sizeof(name_size));
+        if (name_size < sizeof(WCHAR) || (name_size & 1) || name_size >= value_size - PROPVALUE_HEADER_SIZE ||
+            *(const WCHAR UNALIGNED *)(value_ptr + PROPVALUE_HEADER_SIZE + name_size - sizeof(WCHAR)))
+            return FALSE;
+        value_ptr += value_size;
+    }
+    return FALSE;
+}
+
 static HRESULT WINAPI PropertyStore_Serialized_QueryInterface(IPersistSerializedPropStorage *iface, REFIID iid, void **ppv)
 {
     PropertyStore *This = impl_from_IPersistSerializedPropStorage(iface);
@@ -572,6 +598,8 @@ static HRESULT WINAPI PropertyStore_Serialized_SetPropertyStorage(IPersistSerial
     struct list formats = LIST_INIT(formats);
     HRESULT hr = S_OK;
     BOOL done = FALSE;
+    BYTE *named = NULL, *grown;
+    DWORD named_size = 0;
 
     TRACE("%p, %p, %lu.\n", iface, psps, cb);
 
@@ -602,6 +630,21 @@ static HRESULT WINAPI PropertyStore_Serialized_SetPropertyStorage(IPersistSerial
 
         value_ptr = ptr + 2 * sizeof(DWORD) + sizeof(FMTID);
         storage_end = ptr + storage_size;
+        if (IsEqualGUID(&fmtid, &FMTID_NamedProperties))
+        {
+            if (!PropertyStore_NamedValuesValid(value_ptr, storage_end))
+                break;
+            if (!(grown = CoTaskMemRealloc(named, named_size + storage_size)))
+            {
+                hr = E_OUTOFMEMORY;
+                break;
+            }
+            named = grown;
+            memcpy(named + named_size, ptr, storage_size);
+            named_size += storage_size;
+            ptr = storage_end;
+            continue;
+        }
         while (storage_end - value_ptr >= (LONG_PTR)sizeof(DWORD))
         {
             PROPVARIANT propvar;
@@ -638,12 +681,16 @@ static HRESULT WINAPI PropertyStore_Serialized_SetPropertyStorage(IPersistSerial
     if (FAILED(hr))
     {
         PropertyStore_ClearFormats(&formats);
+        CoTaskMemFree(named);
         return hr;
     }
 
     EnterCriticalSection(&This->lock);
     PropertyStore_ClearFormats(&This->formats);
     list_move_tail(&This->formats, &formats);
+    CoTaskMemFree(This->named);
+    This->named = named;
+    This->named_size = named_size;
     LeaveCriticalSection(&This->lock);
 
     return S_OK;
@@ -721,6 +768,12 @@ static HRESULT WINAPI PropertyStore_Serialized_GetPropertyStorage(IPersistSerial
             size += storage_size;
         }
 
+        if (pass && This->named_size)
+        {
+            memcpy(ptr, This->named, This->named_size);
+            ptr += This->named_size;
+        }
+        size += This->named_size;
         if (!size)
             break;
         size += sizeof(DWORD);
@@ -774,6 +827,8 @@ HRESULT PropertyStore_CreateInstance(IUnknown *pUnkOuter, REFIID iid, void** ppv
 #ifdef __REACTOS__
     This->IPersistSerializedPropStorage_iface.lpVtbl = &PropertyStore_Serialized_Vtbl;
     This->flags = FPSPS_DEFAULT;
+    This->named = NULL;
+    This->named_size = 0;
 #endif
     This->ref = 1;
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);

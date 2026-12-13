@@ -534,9 +534,15 @@ NtCreateTimer2(
         return STATUS_INVALID_PARAMETER_4;
     }
 
+    /* A timer made here is never named and takes no object attributes */
+    if (ObjectAttributes != NULL)
+    {
+        return STATUS_INVALID_PARAMETER_3;
+    }
+
     return ExpCreateTimer(TimerHandle,
                           DesiredAccess,
-                          ObjectAttributes,
+                          NULL,
                           (Attributes & EX_TIMER_NOTIFICATION) ?
                           NotificationTimer : SynchronizationTimer,
                           (Attributes & EX_TIMER_HIGH_RESOLUTION) != 0);
@@ -977,7 +983,7 @@ NtQueryTimer(
         return Status;
     }
 
-    Basic.TimeRemaining.QuadPart = 0;
+    RtlZeroMemory(&Basic, sizeof(Basic));
     Basic.SignalState = KeReadStateTimer(&Timer->KeTimer);
 
     if (!Basic.SignalState)

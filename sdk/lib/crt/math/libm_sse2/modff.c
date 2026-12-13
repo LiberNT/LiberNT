@@ -51,6 +51,11 @@ float modff(float x, float *iptr)
       /* Mask out the bits of x that we don't want */
       mask = (1 << (EXPSHIFTBITS_SP32 - xexp)) - 1;
       PUT_BITS_SP32(ux & ~mask, *iptr);
+      if ((ux & mask) == 0)
+        {
+          PUT_BITS_SP32(ux & SIGNBIT_SP32, x);
+          return x;
+        }
       return x - *iptr;
     }
   else if ((ux & (~SIGNBIT_SP32)) > 0x7f800000)

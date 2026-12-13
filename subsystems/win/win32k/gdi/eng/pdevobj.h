@@ -205,6 +205,47 @@ NTSTATUS
 NTAPI
 InitPDEVImpl(VOID);
 
+PPDEVOBJ
+NTAPI
+PDEVOBJ_pCreatePrinterPDEV(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_ PDEVMODEW pdm,
+    _In_opt_ PUNICODE_STRING pustrLogAddr,
+    _In_ HANDLE hSpool,
+    _In_ BOOL bSurface);
+
+BOOL
+NTAPI
+PDEVOBJ_bIsUserModePrinterDevice(
+    _In_ HDEV hdev);
+
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+InitUMPDImpl(VOID);
+
+struct _LDEVOBJ *
+NTAPI
+UMPD_pldevLoad(VOID);
+
+BOOL
+NTAPI
+UMPD_bCreateContext(
+    _In_ PPDEVOBJ ppdev,
+    _In_ HANDLE hSpool,
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_opt_ PUNICODE_STRING pustrLogAddr);
+
+VOID
+NTAPI
+UMPD_vDeleteContext(
+    _In_ PPDEVOBJ ppdev);
+
+BOOL
+NTAPI
+UMPD_bIsCurrentProcessDevice(
+    _In_ PPDEVOBJ ppdev);
+
 VOID
 NTAPI
 FreePDEVImpl(VOID);
@@ -270,6 +311,16 @@ PDEVOBJ_bReturnToDetachedDisplay(
     _Inout_ PPDEVOBJ ppdev);
 
 extern PPDEVOBJ gppdevDetached;
+
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm);
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID);
 
 PPDEVOBJ
 NTAPI

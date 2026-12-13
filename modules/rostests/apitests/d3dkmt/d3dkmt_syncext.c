@@ -1018,6 +1018,141 @@ static void Test_KeyedMutex_V2_OpenPrivateData(void)
     ok_succeeded(Status, "DestroyKeyedMutex(creator handle) failed (0x%08lX)\n", (long)Status);
 }
 
+static PVOID KernelSharedData(void)
+{
+    return sizeof(PVOID) == 8 ? (PVOID)(ULONG_PTR)0xFFFFF78000000000ULL : (PVOID)(ULONG_PTR)0xFFDF0000UL;
+}
+
+static void DestroyKeyedMutexHandle(PFND3DKMT_DESTROYKEYEDMUTEX pDestroy, D3DKMT_HANDLE Handle)
+{
+    D3DKMT_DESTROYKEYEDMUTEX destroy;
+
+    memset(&destroy, 0, sizeof(destroy));
+    destroy.hKeyedMutex = Handle;
+    ok_ntstatus(pDestroy(&destroy), STATUS_SUCCESS);
+}
+
+static void Test_KeyedMutex_V2_KernelPrivateData(void)
+{
+    PFND3DKMT_CREATEKEYEDMUTEX2  pCreate;
+    PFND3DKMT_OPENKEYEDMUTEX2    pOpen;
+    PFND3DKMT_DESTROYKEYEDMUTEX  pDestroy;
+    PFND3DKMT_ACQUIREKEYEDMUTEX2 pAcquire;
+    PFND3DKMT_RELEASEKEYEDMUTEX2 pRelease;
+    D3DKMT_CREATEKEYEDMUTEX2  create, owner;
+    D3DKMT_OPENKEYEDMUTEX2    open;
+    D3DKMT_ACQUIREKEYEDMUTEX2 acq;
+    D3DKMT_RELEASEKEYEDMUTEX2 rel;
+    LARGE_INTEGER timeout;
+    UCHAR Data[16], Out[16], Expected[16];
+    BOOL Wow64 = FALSE;
+    NTSTATUS Status;
+
+    pCreate  = (PFND3DKMT_CREATEKEYEDMUTEX2) LoadD3DKMTProc("D3DKMTCreateKeyedMutex2");
+    pOpen    = (PFND3DKMT_OPENKEYEDMUTEX2)   LoadD3DKMTProc("D3DKMTOpenKeyedMutex2");
+    pDestroy = (PFND3DKMT_DESTROYKEYEDMUTEX) LoadD3DKMTProc("D3DKMTDestroyKeyedMutex");
+    pAcquire = (PFND3DKMT_ACQUIREKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTAcquireKeyedMutex2");
+    pRelease = (PFND3DKMT_RELEASEKEYEDMUTEX2)LoadD3DKMTProc("D3DKMTReleaseKeyedMutex2");
+    if (!pCreate || !pOpen || !pDestroy || !pAcquire || !pRelease)
+    {
+        skip("D3DKMT keyed mutex v2 entry points not exported\n");
+        return;
+    }
+    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+    {
+        skip("Kernel addresses are not reachable from a WoW64 process\n");
+        return;
+    }
+    timeout.QuadPart = 0;
+
+    memset(&create, 0, sizeof(create));
+    create.pPrivateRuntimeData = KernelSharedData();
+    create.PrivateRuntimeDataSize = sizeof(Data);
+    Status = pCreate(&create);
+    ok_ntstatus(Status, STATUS_INVALID_PARAMETER);
+    ok(create.hKeyedMutex == 0, "CreateKeyedMutex2 returned handle 0x%08lX\n", (unsigned long)create.hKeyedMutex);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, create.hKeyedMutex);
+
+    memset(&owner, 0, sizeof(owner));
+    Status = pCreate(&owner);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    memset(&open, 0, sizeof(open));
+    open.hSharedHandle = owner.hSharedHandle;
+    open.pPrivateRuntimeData = KernelSharedData();
+    open.PrivateRuntimeDataSize = sizeof(Data);
+    Status = pOpen(&open);
+    ok_ntstatus(Status, STATUS_INVALID_PARAMETER);
+    ok(open.hKeyedMutex == 0, "OpenKeyedMutex2 returned handle 0x%08lX\n", (unsigned long)open.hKeyedMutex);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+    memset(Out, 0, sizeof(Out));
+    memset(Expected, 0, sizeof(Expected));
+    memset(&acq, 0, sizeof(acq));
+    acq.hKeyedMutex = owner.hKeyedMutex;
+    acq.pTimeout = &timeout;
+    acq.pPrivateRuntimeData = Out;
+    acq.PrivateRuntimeDataSize = sizeof(Out);
+    ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+    ok(!memcmp(Out, Expected, sizeof(Out)), "OpenKeyedMutex2 stored kernel bytes, first 0x%02x\n", Out[0]);
+    memset(&rel, 0, sizeof(rel));
+    rel.hKeyedMutex = owner.hKeyedMutex;
+    ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+    DestroyKeyedMutexHandle(pDestroy, owner.hKeyedMutex);
+
+    memset(Data, 0x5A, sizeof(Data));
+    memset(&owner, 0, sizeof(owner));
+    owner.pPrivateRuntimeData = Data;
+    owner.PrivateRuntimeDataSize = sizeof(Data);
+    Status = pCreate(&owner);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    memset(&open, 0, sizeof(open));
+    open.hSharedHandle = owner.hSharedHandle;
+    open.pPrivateRuntimeData = KernelSharedData();
+    open.PrivateRuntimeDataSize = sizeof(Data);
+    Status = pOpen(&open);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+    memset(&open, 0, sizeof(open));
+    open.hSharedHandle = owner.hSharedHandle;
+    open.PrivateRuntimeDataSize = sizeof(Data);
+    Status = pOpen(&open);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        DestroyKeyedMutexHandle(pDestroy, open.hKeyedMutex);
+    memset(&acq, 0, sizeof(acq));
+    acq.hKeyedMutex = owner.hKeyedMutex;
+    acq.pTimeout = &timeout;
+    ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+    memset(&rel, 0, sizeof(rel));
+    rel.hKeyedMutex = owner.hKeyedMutex;
+    rel.Key = 1;
+    rel.pPrivateRuntimeData = KernelSharedData();
+    rel.PrivateRuntimeDataSize = sizeof(Data);
+    ok_ntstatus(pRelease(&rel), STATUS_INVALID_PARAMETER);
+    rel.Key = 0;
+    rel.pPrivateRuntimeData = NULL;
+    rel.PrivateRuntimeDataSize = 0;
+    ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+    memset(Out, 0, sizeof(Out));
+    memset(&acq, 0, sizeof(acq));
+    acq.hKeyedMutex = owner.hKeyedMutex;
+    acq.pTimeout = &timeout;
+    acq.pPrivateRuntimeData = Out;
+    acq.PrivateRuntimeDataSize = sizeof(Out);
+    ok_ntstatus(pAcquire(&acq), STATUS_SUCCESS);
+    ok(!memcmp(Out, Data, sizeof(Out)), "AcquireKeyedMutex2 returned 0x%02x instead of the creator's data\n", Out[0]);
+    memset(&rel, 0, sizeof(rel));
+    rel.hKeyedMutex = owner.hKeyedMutex;
+    ok_ntstatus(pRelease(&rel), STATUS_SUCCESS);
+    DestroyKeyedMutexHandle(pDestroy, owner.hKeyedMutex);
+}
+
 START_TEST(keyedmutexlife)
 {
     Test_KeyedMutex_NullContracts();
@@ -1025,4 +1160,5 @@ START_TEST(keyedmutexlife)
     Test_KeyedMutex_V1_Lifecycle();
     Test_KeyedMutex_V2_Lifecycle();
     Test_KeyedMutex_V2_OpenPrivateData();
+    Test_KeyedMutex_V2_KernelPrivateData();
 }

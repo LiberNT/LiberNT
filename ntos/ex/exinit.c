@@ -5,7 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#ifdef KERNEL_KCSAN
+#include <ksan/ksan.h>
+#endif
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <ntos/inbv/logo.h>
 #include <libernt/smpdbg.h>
 #define NDEBUG
@@ -528,6 +532,8 @@ ExpInitNlsSection(VOID)
 
     if (ExpNlsTableBase == NULL || ExpNlsTableSize == 0) return FALSE;
 
+    if (!ExpCreateNlsDirectory()) return FALSE;
+
     Tables = ExAllocatePoolWithTag(NonPagedPool, ExpNlsTableSize, TAG_INIT);
     if (Tables == NULL) return FALSE;
 
@@ -960,6 +966,7 @@ ExpInitializeExecutive(
 
     SharedUserData->NtProductType = NtProductWinNt;
     SharedUserData->ProductTypeIsValid = TRUE;
+    SharedUserData->NativeProcessorArchitecture = KeProcessorArchitecture;
     SharedUserData->NtMajorVersion = NtMajorVersion;
     SharedUserData->NtMinorVersion = NtMinorVersion;
     SharedUserData->NtBuildNumber = NtBuildNumber & 0xFFFF;
@@ -1092,10 +1099,10 @@ ExpStartBootDisplay(
 
     DisplayBootBitmap();
 
-    /* TODO: SOS only enables the status text; nothing names the drivers as they load */
     if (ExpFindLoadOption(Options, "SOS") != NULL)
     {
         InbvEnableDisplayString(TRUE);
+        IopEnableBootDriverDisplay();
     }
 }
 
@@ -1136,6 +1143,9 @@ Phase1InitializationDiscard(
 
     KeStartAllProcessors();
     KiCompleteProcessorNumbering();
+#ifdef KERNEL_KCSAN
+    KcsanStart();
+#endif
 
     if (!HalAllProcessorsStarted())
     {
@@ -1237,7 +1247,8 @@ Phase1InitializationDiscard(
 
     /* What the HAL holds for itself is on record before any driver asks for resources */
     HalReportResourceUsage();
-    KdDebuggerInitialize1(LoaderBlock);
+    if (!KdPitchDebugger || !KdpExternalDebugger())
+        KdpDebugLink->Initialize1(LoaderBlock);
     KdStartPrintWriter();
 
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)

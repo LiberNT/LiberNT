@@ -98,6 +98,7 @@ TestWaitReason(VOID)
     PETHREAD Thread;
     NTSTATUS Status;
     ULONG Length;
+    ULONG Polls;
 
     KeInitializeEvent(&WaitReasonReady, NotificationEvent, FALSE);
     KeInitializeEvent(&WaitReasonRelease, NotificationEvent, FALSE);
@@ -120,17 +121,25 @@ TestWaitReason(VOID)
     Status = KeWaitForSingleObject(&WaitReasonReady, Executive, KernelMode, FALSE, &Timeout);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
-    /* The thread holds the dispatcher lock from KeSetEvent(Wait = TRUE) into its wait, so a zero wait comes after it */
     Timeout.QuadPart = 0;
     Status = KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, &Timeout);
     ok_eq_hex(Status, STATUS_TIMEOUT);
 
-    RtlZeroMemory(&Information, sizeof(Information));
-    Status = ZwQueryInformationThread(ThreadHandle,
-                                      ThreadSystemThreadInformation,
-                                      &Information,
-                                      sizeof(Information),
-                                      &Length);
+    /* Waking this thread does not wait for the other one to block: poll until it is seen waiting */
+    Timeout.QuadPart = -10LL * 1000;
+    for (Polls = 0; Polls < 1000; Polls++)
+    {
+        RtlZeroMemory(&Information, sizeof(Information));
+        Status = ZwQueryInformationThread(ThreadHandle,
+                                          ThreadSystemThreadInformation,
+                                          &Information,
+                                          sizeof(Information),
+                                          &Length);
+        if (!NT_SUCCESS(Status) || (Information.ThreadState == Waiting))
+            break;
+        KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
+    }
+    trace("seen waiting after %lu polls\n", Polls);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {

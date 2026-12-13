@@ -53,6 +53,7 @@ static void test_SystemIdentification_Statics(void)
     ISystemIdentificationStatics *system_id_statics = (void *)0xdeadbeef;
     ISystemIdentificationInfo *system_id_info = (void *)0xdeadbeef;
     SystemIdentificationSource system_id_source = 0xdeadbeef;
+    FIRMWARE_TYPE firmware_type;
     IBufferByteAccess *byte_access = (void *)0xdeadbeef;
     IActivationFactory *factory = (void *)0xdeadbeef;
     IBuffer *system_id_buffer2 = (void *)0xdeadbeef;
@@ -92,8 +93,10 @@ static void test_SystemIdentification_Statics(void)
     ok( hr == E_INVALIDARG, "got hr %#lx.\n", hr );
     hr = ISystemIdentificationInfo_get_Source( system_id_info, &system_id_source );
     ok( hr == S_OK, "got hr %#lx.\n", hr );
+    if (!GetFirmwareType( &firmware_type )) firmware_type = FirmwareTypeUnknown;
     todo_wine
-    ok( system_id_source == SystemIdentificationSource_Uefi, "ISystemIdentificationInfo_get_Source returned %u.\n", system_id_source );
+    ok( system_id_source == (firmware_type == FirmwareTypeBios ? SystemIdentificationSource_Registry : SystemIdentificationSource_Uefi),
+        "ISystemIdentificationInfo_get_Source returned %u with firmware type %u.\n", system_id_source, firmware_type );
 
     hr = ISystemIdentificationInfo_get_Id( system_id_info, NULL );
     ok( hr == E_INVALIDARG, "got hr %#lx.\n", hr );

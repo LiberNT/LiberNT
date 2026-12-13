@@ -28,6 +28,7 @@ add_library(kernelbase MODULE
     PackageInfo.c
     PssSnapshot.c
     Security.c
+    StringReference.c
     SyncObjects.c
     VirtualAlloc2.c
     VolumeInformation.c

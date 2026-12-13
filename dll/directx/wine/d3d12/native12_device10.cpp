@@ -258,11 +258,85 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue1(const D3D12_COMMAN
     return CreateCommandQueue(desc, iid, out);
 }
 
+static bool Native12LayoutState(D3D12_BARRIER_LAYOUT layout, D3D12_RESOURCE_STATES *state)
+{
+    switch (layout)
+    {
+        case D3D12_BARRIER_LAYOUT_UNDEFINED: case D3D12_BARRIER_LAYOUT_COMMON:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON: case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON:
+        case D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON:
+            *state = D3D12_RESOURCE_STATE_COMMON;
+            return true;
+        case D3D12_BARRIER_LAYOUT_GENERIC_READ: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE:
+            *state = D3D12_RESOURCE_STATE_GENERIC_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RENDER_TARGET:
+            *state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            return true;
+        case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS:
+            *state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            return true;
+        case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:
+            *state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ:
+            *state = D3D12_RESOURCE_STATE_DEPTH_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE:
+            *state = static_cast<D3D12_RESOURCE_STATES>(static_cast<UINT>(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+                    | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return true;
+        case D3D12_BARRIER_LAYOUT_COPY_SOURCE: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE:
+            *state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_COPY_DEST: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST:
+            *state = D3D12_RESOURCE_STATE_COPY_DEST;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE:
+            *state = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RESOLVE_DEST:
+            *state = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+            return true;
+        case D3D12_BARRIER_LAYOUT_SHADING_RATE_SOURCE:
+            *state = D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_DECODE_READ:
+            *state = D3D12_RESOURCE_STATE_VIDEO_DECODE_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_DECODE_WRITE:
+            *state = D3D12_RESOURCE_STATE_VIDEO_DECODE_WRITE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_PROCESS_READ:
+            *state = D3D12_RESOURCE_STATE_VIDEO_PROCESS_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_PROCESS_WRITE:
+            *state = D3D12_RESOURCE_STATE_VIDEO_PROCESS_WRITE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_ENCODE_READ:
+            *state = D3D12_RESOURCE_STATE_VIDEO_ENCODE_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_VIDEO_ENCODE_WRITE:
+            *state = D3D12_RESOURCE_STATE_VIDEO_ENCODE_WRITE;
+            return true;
+        default:
+            return false;
+    }
+}
+
 /* TODO: ValidateResourceStateCore also checks the layout against the resource flags and heap type */
 HRESULT Native12Device::ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout,
         UINT32 castable_count, const DXGI_FORMAT *castable_formats)
 {
-    if (!EnhancedBarriersSupported()) return E_INVALIDARG;
+    D3D12_RESOURCE_STATES state;
+
+    if (!EnhancedBarriersSupported() && (castable_count || !Native12LayoutState(layout, &state))) return E_INVALIDARG;
     if (castable_count && (!castable_formats || !relaxed_casting.RelaxedFormatCastingSupported)) return E_INVALIDARG;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
         return layout == D3D12_BARRIER_LAYOUT_UNDEFINED ? S_OK : E_INVALIDARG;
@@ -278,20 +352,33 @@ static D3D12_RESOURCE_STATES Native12LayoutHeapState(D3D12_HEAP_TYPE type)
     return D3D12_RESOURCE_STATE_COMMON;
 }
 
+/* Without enhanced barriers a creation layout becomes the matching initial state of a texture. */
+static const Native12CreationLayout *Native12LegacyCreation(bool enhanced, const D3D12_RESOURCE_DESC *desc,
+        const Native12CreationLayout *creation, D3D12_RESOURCE_STATES *state)
+{
+    if (enhanced) return creation;
+    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) Native12LayoutState(creation->layout, state);
+    return NULL;
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommittedResource3(const D3D12_HEAP_PROPERTIES *properties,
         D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC1 *desc, D3D12_BARRIER_LAYOUT layout,
         const D3D12_CLEAR_VALUE *clear, ID3D12ProtectedResourceSession *session, UINT32 castable_count,
         DXGI_FORMAT *castable_formats, REFIID iid, void **out)
 {
     Native12CreationLayout creation = { layout, castable_count, castable_formats };
+    const Native12CreationLayout *used;
+    D3D12_RESOURCE_STATES state;
     D3D12_RESOURCE_DESC desc0;
 
     if (out) *out = NULL;
     if (!desc || !properties || session || !Native12ValidMipRegion(desc, SamplerFeedbackTier())) return E_INVALIDARG;
     Native12ResourceDesc(desc, &desc0);
     if (FAILED(ValidateCreationLayout(&desc0, layout, castable_count, castable_formats))) return E_INVALIDARG;
-    return CreateCommittedResourceRegion(properties, flags, &desc0, Native12LayoutHeapState(properties->Type), clear,
-            &desc->SamplerFeedbackMipRegion, iid, out, &creation);
+    state = Native12LayoutHeapState(properties->Type);
+    used = Native12LegacyCreation(EnhancedBarriersSupported(), &desc0, &creation, &state);
+    return CreateCommittedResourceRegion(properties, flags, &desc0, state, clear, &desc->SamplerFeedbackMipRegion, iid,
+            out, used);
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreatePlacedResource2(ID3D12Heap *heap, UINT64 offset,
@@ -299,15 +386,18 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreatePlacedResource2(ID3D12Heap *heap
         UINT32 castable_count, DXGI_FORMAT *castable_formats, REFIID iid, void **out)
 {
     Native12CreationLayout creation = { layout, castable_count, castable_formats };
+    const Native12CreationLayout *used;
+    D3D12_RESOURCE_STATES state;
     D3D12_RESOURCE_DESC desc0;
 
     if (out) *out = NULL;
     if (!desc || !heap || !Native12ValidMipRegion(desc, SamplerFeedbackTier())) return E_INVALIDARG;
     Native12ResourceDesc(desc, &desc0);
     if (FAILED(ValidateCreationLayout(&desc0, layout, castable_count, castable_formats))) return E_INVALIDARG;
-    return CreatePlacedResourceRegion(heap, offset, &desc0,
-            Native12LayoutHeapState(static_cast<Native12Heap *>(heap)->desc.Properties.Type), clear,
-            &desc->SamplerFeedbackMipRegion, iid, out, &creation);
+    state = Native12LayoutHeapState(static_cast<Native12Heap *>(heap)->desc.Properties.Type);
+    used = Native12LegacyCreation(EnhancedBarriersSupported(), &desc0, &creation, &state);
+    return CreatePlacedResourceRegion(heap, offset, &desc0, state, clear, &desc->SamplerFeedbackMipRegion, iid, out,
+            used);
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreateReservedResource2(const D3D12_RESOURCE_DESC *desc,
@@ -315,11 +405,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateReservedResource2(const D3D12_RE
         UINT32 castable_count, DXGI_FORMAT *castable_formats, REFIID iid, void **out)
 {
     Native12CreationLayout creation = { layout, castable_count, castable_formats };
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    const Native12CreationLayout *used;
 
     if (out) *out = NULL;
     if (!desc || session || FAILED(ValidateCreationLayout(desc, layout, castable_count, castable_formats)))
         return E_INVALIDARG;
-    return CreateReservedResourceRegion(desc, D3D12_RESOURCE_STATE_COMMON, clear, iid, out, &creation);
+    used = Native12LegacyCreation(EnhancedBarriersSupported(), desc, &creation, &state);
+    return CreateReservedResourceRegion(desc, state, clear, iid, out, used);
 }
 
 D3D12_RESOURCE_ALLOCATION_INFO *STDMETHODCALLTYPE Native12Device::GetResourceAllocationInfo3(

@@ -25,8 +25,8 @@ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         math/truncf.c
         )
     if(ARCH STREQUAL "amd64")
-        list(REMOVE_ITEM MSVCRTEX_SOURCE math/round.c math/roundf.c)
-        list(APPEND MSVCRTEX_SOURCE math/amd64/round.c math/amd64/roundf.c)
+        list(REMOVE_ITEM MSVCRTEX_SOURCE math/round.c math/roundf.c math/trunc.c math/truncf.c)
+        list(APPEND MSVCRTEX_SOURCE math/amd64/round.c math/amd64/roundf.c math/amd64/trunc.c math/amd64/truncf.c)
     endif()
 endif()
 

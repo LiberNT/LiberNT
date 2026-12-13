@@ -169,3 +169,81 @@ START_TEST(DateTimeFormatFlags)
     TestFlagValidation();
     TestReadingMarks();
 }
+
+static void TestDateFormatBufferSize(void)
+{
+    static const SYSTEMTIME Date = {2024, 2, 0, 29, 0, 0, 0, 0};
+    static const WCHAR Format[] = L"yyyy'-'MM'-'dd '\x8a18\x9332'";
+    static const WCHAR Expected[] = L"2024-02-29 \x8a18\x9332";
+    WCHAR Buffer[ARRAYSIZE(Expected) + 1] = {0};
+    INT Result;
+    DWORD Error;
+
+    Result = GetDateFormatEx(L"en-US", 0, &Date, Format, NULL, 0, NULL);
+    ok_int(Result, ARRAYSIZE(Expected));
+
+    Buffer[ARRAYSIZE(Expected)] = 0xa5a5;
+    Result = GetDateFormatEx(L"en-US", 0, &Date, Format, Buffer, ARRAYSIZE(Expected), NULL);
+    ok_int(Result, ARRAYSIZE(Expected));
+    ok(!memcmp(Buffer, Expected, sizeof(Expected)), "Incorrect output for an exact buffer\n");
+    ok_hex(Buffer[ARRAYSIZE(Expected)], 0xa5a5);
+
+    SetLastError(0xdeadbeef);
+    Result = GetDateFormatEx(L"en-US", 0, &Date, Format, Buffer, ARRAYSIZE(Expected) - 1, NULL);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_INSUFFICIENT_BUFFER, "Short buffer returned %d, error %lu\n", Result, Error);
+}
+
+static void TestTimeFormatBufferSize(void)
+{
+    static const SYSTEMTIME Time = {2024, 2, 0, 29, 5, 7, 9, 0};
+    static const WCHAR Format[] = L"HH':'mm':'ss '\x6642'";
+    static const WCHAR Expected[] = L"05:07:09 \x6642";
+    WCHAR Buffer[ARRAYSIZE(Expected) + 1] = {0};
+    INT Result;
+    DWORD Error;
+
+    Result = GetTimeFormatEx(L"en-US", 0, &Time, Format, NULL, 0);
+    ok_int(Result, ARRAYSIZE(Expected));
+
+    Buffer[ARRAYSIZE(Expected)] = 0xa5a5;
+    Result = GetTimeFormatEx(L"en-US", 0, &Time, Format, Buffer, ARRAYSIZE(Expected));
+    ok_int(Result, ARRAYSIZE(Expected));
+    ok(!memcmp(Buffer, Expected, sizeof(Expected)), "Incorrect output for an exact buffer\n");
+    ok_hex(Buffer[ARRAYSIZE(Expected)], 0xa5a5);
+
+    SetLastError(0xdeadbeef);
+    Result = GetTimeFormatEx(L"en-US", 0, &Time, Format, Buffer, ARRAYSIZE(Expected) - 1);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_INSUFFICIENT_BUFFER, "Short buffer returned %d, error %lu\n", Result, Error);
+}
+
+static void TestDurationFormatBufferSize(void)
+{
+    static const WCHAR Format[] = L"s.fffffff '\x79d2'";
+    static const WCHAR Expected[] = L"1.9999999 \x79d2";
+    WCHAR Buffer[ARRAYSIZE(Expected) + 1] = {0};
+    INT Result;
+    DWORD Error;
+
+    Result = GetDurationFormatEx(L"en-US", 0, NULL, 19999999, Format, NULL, 0);
+    ok_int(Result, ARRAYSIZE(Expected));
+
+    Buffer[ARRAYSIZE(Expected)] = 0xa5a5;
+    Result = GetDurationFormatEx(L"en-US", 0, NULL, 19999999, Format, Buffer, ARRAYSIZE(Expected));
+    ok_int(Result, ARRAYSIZE(Expected));
+    ok(!memcmp(Buffer, Expected, sizeof(Expected)), "Incorrect output for an exact buffer\n");
+    ok_hex(Buffer[ARRAYSIZE(Expected)], 0xa5a5);
+
+    SetLastError(0xdeadbeef);
+    Result = GetDurationFormatEx(L"en-US", 0, NULL, 19999999, Format, Buffer, ARRAYSIZE(Expected) - 1);
+    Error = GetLastError();
+    ok(!Result && Error == ERROR_INSUFFICIENT_BUFFER, "Short buffer returned %d, error %lu\n", Result, Error);
+}
+
+START_TEST(DateTimeBufferSizes)
+{
+    TestDateFormatBufferSize();
+    TestTimeFormatBufferSize();
+    TestDurationFormatBufferSize();
+}

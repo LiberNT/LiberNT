@@ -182,16 +182,40 @@ NTSTATUS DxgkPresentVBlankWaitResult(_In_ BOOLEAN VBlankArrived)
     return VBlankArrived ? STATUS_SUCCESS : STATUS_TIMEOUT;
 }
 
-/* A source that scans out to no target has no v-blank to wait for, so the wait is refused at once. */
+/* A source outside the desktop topology has no v-blank to wait for, so the wait is refused at once. */
 NTSTATUS
 DxgkPresentVBlankSourceStatus(
     _In_ BOOLEAN VsyncInterruptEnabled,
     _In_ BOOLEAN ModeKnown,
     _In_ BOOLEAN ScanoutPath)
 {
-    if (!VsyncInterruptEnabled)
-        return STATUS_NOT_SUPPORTED;
-    if (!ModeKnown || !ScanoutPath)
-        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-    return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(VsyncInterruptEnabled);
+    UNREFERENCED_PARAMETER(ScanoutPath);
+    return ModeKnown ? STATUS_SUCCESS : STATUS_GRAPHICS_PRESENT_OCCLUDED;
+}
+
+/* A desktop source without hardware v-blank (no VSync interrupt or no scan-out path) keeps a cadence at its refresh rate. */
+BOOLEAN
+DxgkPresentVBlankSourceSynthesized(
+    _In_ BOOLEAN VsyncInterruptEnabled,
+    _In_ BOOLEAN ModeKnown,
+    _In_ BOOLEAN ScanoutPath)
+{
+    return ModeKnown && (!VsyncInterruptEnabled || !ScanoutPath);
+}
+
+ULONGLONG
+DxgkPresentVBlankSynthesizedPeriod(
+    _In_ ULONG RefreshNumerator,
+    _In_ ULONG RefreshDenominator)
+{
+    ULONGLONG Period;
+
+    /* FIXME: a mode without a refresh rate is paced at 60 Hz */
+    if (RefreshNumerator == 0 || RefreshDenominator == 0)
+        return 10000000ULL / 60;
+    Period = 10000000ULL * RefreshDenominator / RefreshNumerator;
+    if (Period == 0)
+        return 1;
+    return Period < DXGK_VBLANK_WAIT_TIMEOUT_100NS ? Period : DXGK_VBLANK_WAIT_TIMEOUT_100NS;
 }

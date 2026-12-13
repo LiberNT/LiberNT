@@ -52,6 +52,7 @@ interface IWineDXGIDevice : IDXGIDevice3
         [in] BOOL needs_surface,
         [out] void **resource
     );
+    UINT get_creation_flags();
 }
 
 [

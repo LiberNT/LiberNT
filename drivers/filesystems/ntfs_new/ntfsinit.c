@@ -153,8 +153,6 @@ NTAPI
 NtfsFsdLockControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                    _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Handles lock and unlock requests.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-lock-control
@@ -181,8 +179,6 @@ NTAPI
 NtfsFsdDeviceControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                      _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Determine if volume is open.
      * If it is, pass the IRP to the appropriate storage driver.
@@ -829,8 +825,6 @@ NTAPI
 NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * If the device object is the control device, complete the IRP.
      * Otherwise, perform any cleanup as needed.
@@ -900,7 +894,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             FsRtlNotifyVolumeEvent(IrpSp->FileObject,
                                    FSRTL_VOLUME_UNLOCK);
         }
-        IrpSp->FileObject->Flags |= FO_CLEANUP_COMPLETE;
+        InterlockedOr((volatile LONG *)&IrpSp->FileObject->Flags, FO_CLEANUP_COMPLETE);
     }
 
     // Do not free the FCB/stream structures here. Cleanup is called when the
@@ -925,6 +919,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         LastHandle = TRUE;
         if (FileCB->StreamCB)
         {
+            FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
             // Byte-range locks belong to the handle, so they end with it.
             FsRtlFastUnlockAll(&FileCB->StreamCB->FileLock,
                                IrpSp->FileObject,

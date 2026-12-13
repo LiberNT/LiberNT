@@ -1,12 +1,12 @@
 @ stdcall BCryptAddContextFunction(long wstr long wstr long)
 @ stdcall BCryptAddContextFunctionProvider(long wstr long wstr wstr long)
 @ stdcall BCryptCloseAlgorithmProvider(ptr long)
-@ stub BCryptConfigureContext
-@ stub BCryptConfigureContextFunction
-@ stub BCryptCreateContext
+@ stdcall BCryptConfigureContext(long wstr ptr)
+@ stdcall BCryptConfigureContextFunction(long wstr long wstr ptr)
+@ stdcall BCryptCreateContext(long wstr ptr)
 @ stdcall BCryptCreateHash(ptr ptr ptr long ptr long long)
 @ stdcall BCryptDecrypt(ptr ptr long ptr ptr long ptr long ptr long)
-@ stub BCryptDeleteContext
+@ stdcall BCryptDeleteContext(long wstr)
 @ stdcall BCryptDeriveKey(ptr wstr ptr ptr long ptr long)
 @ stdcall BCryptDeriveKeyCapi(ptr ptr ptr long long)
 @ stdcall BCryptDeriveKeyPBKDF2(ptr ptr long ptr long int64 ptr long long)
@@ -17,11 +17,11 @@
 @ stdcall BCryptDuplicateKey(ptr ptr ptr long long)
 @ stdcall BCryptEncrypt(ptr ptr long ptr ptr long ptr long ptr long)
 @ stdcall BCryptEnumAlgorithms(long ptr ptr long)
-@ stub BCryptEnumContextFunctionProviders
+@ stdcall BCryptEnumContextFunctionProviders(long wstr long wstr ptr ptr)
 @ stdcall BCryptEnumContextFunctions(long wstr long ptr ptr)
 @ stdcall BCryptEnumContexts(long ptr ptr)
-@ stub BCryptEnumProviders
-@ stub BCryptEnumRegisteredProviders
+@ stdcall BCryptEnumProviders(wstr ptr ptr long)
+@ stdcall BCryptEnumRegisteredProviders(ptr ptr)
 @ stdcall BCryptExportKey(ptr ptr wstr ptr long ptr long)
 @ stdcall BCryptFinalizeKeyPair(ptr long)
 @ stdcall BCryptFinishHash(ptr ptr long long)
@@ -37,21 +37,21 @@
 @ stdcall BCryptImportKeyPair(ptr ptr wstr ptr ptr long long)
 @ stdcall BCryptKeyDerivation(ptr ptr ptr long ptr long)
 @ stdcall BCryptOpenAlgorithmProvider(ptr wstr wstr long)
-@ stub BCryptQueryContextConfiguration
-@ stub BCryptQueryContextFunctionConfiguration
-@ stub BCryptQueryContextFunctionProperty
-@ stub BCryptQueryProviderRegistration
-@ stub BCryptRegisterConfigChangeNotify
+@ stdcall BCryptQueryContextConfiguration(long wstr ptr ptr)
+@ stdcall BCryptQueryContextFunctionConfiguration(long wstr long wstr ptr ptr)
+@ stdcall BCryptQueryContextFunctionProperty(long wstr long wstr wstr ptr ptr)
+@ stdcall BCryptQueryProviderRegistration(wstr long long ptr ptr)
+@ stdcall BCryptRegisterConfigChangeNotify(ptr)
 @ stdcall BCryptRegisterProvider(wstr long ptr)
 @ stdcall BCryptRemoveContextFunction(long wstr long wstr)
 @ stdcall BCryptRemoveContextFunctionProvider(long wstr long wstr wstr)
-@ stub BCryptResolveProviders
+@ stdcall BCryptResolveProviders(wstr long wstr wstr long long ptr ptr)
 @ stdcall BCryptSecretAgreement(ptr ptr ptr long)
 @ stub BCryptSetAuditingInterface
-@ stub BCryptSetContextFunctionProperty
+@ stdcall BCryptSetContextFunctionProperty(long wstr long wstr wstr long ptr)
 @ stdcall BCryptSetProperty(ptr wstr ptr long long)
 @ stdcall BCryptSignHash(ptr ptr ptr long ptr long ptr long)
-@ stub BCryptUnregisterConfigChangeNotify
+@ stdcall BCryptUnregisterConfigChangeNotify(ptr)
 @ stdcall BCryptUnregisterProvider(wstr)
 @ stdcall BCryptVerifySignature(ptr ptr ptr long ptr long long)
 @ stub GetAsymmetricEncryptionInterface

@@ -22,6 +22,9 @@
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
@@ -307,6 +310,66 @@ failed:
     return DIERR_INVALIDPARAM;
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_has_legacy_view( struct dinput_device *impl )
+{
+    DWORD version = impl->dinput->dwVersion;
+
+    return version < 0x0700 && version != 0x05b2 && GET_DIDEVICE_TYPE( impl->instance.dwDevType ) == DIDEVTYPE_JOYSTICK;
+}
+
+/* Joysticks of the first interface versions present their objects through the joystick state layout. */
+static HRESULT dinput_device_init_legacy_view( struct dinput_device *impl )
+{
+    DIDATAFORMAT *device_format = &impl->device_format, match_format = *device_format;
+    BOOL identical = TRUE;
+    DWORD i;
+
+    if (!dinput_device_has_legacy_view( impl ) || !device_format->dwNumObjs) return DI_OK;
+
+    assert( !impl->legacy_ofs );
+    if (!(match_format.rgodf = calloc( device_format->dwNumObjs, sizeof(*match_format.rgodf) ))) return DIERR_OUTOFMEMORY;
+    if (!(impl->legacy_ofs = calloc( device_format->dwNumObjs, sizeof(*impl->legacy_ofs) )))
+    {
+        free( match_format.rgodf );
+        return DIERR_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < device_format->dwNumObjs; i++) match_format.rgodf[i].dwType = DIDFT_OPTIONAL;
+    for (i = 0; i < c_dfDIJoystick.dwNumObjs; i++)
+        match_device_object( device_format, &match_format, c_dfDIJoystick.rgodf + i, impl->dinput->dwVersion, &identical );
+    for (i = 0; i < device_format->dwNumObjs; i++)
+    {
+        if (match_format.rgodf[i].dwType & DIDFT_OPTIONAL) impl->legacy_ofs[i] = -1;
+        else impl->legacy_ofs[i] = match_format.rgodf[i].dwOfs;
+        assert( impl->legacy_ofs[i] == -1 || impl->legacy_ofs[i] < c_dfDIJoystick.dwDataSize );
+    }
+
+    free( match_format.rgodf );
+    return DI_OK;
+}
+
+/* The offset reported for an object: the application format offset, else the joystick state offset. */
+static DWORD dinput_device_reported_offset( struct dinput_device *impl, UINT index, const DIDEVICEOBJECTINSTANCEW *instance )
+{
+    DWORD ofs = instance->dwOfs;
+
+    if (impl->dinput->dwVersion >= 0x0800) return ofs;
+    if (index >= impl->device_format.dwNumObjs) return ofs;
+    if (instance->dwType & DIDFT_NODATA) return ofs;
+    if (instance->wUsagePage == HID_USAGE_PAGE_PID) return ofs;
+
+    EnterCriticalSection( &impl->crit );
+    if (impl->user_format.rgodf)
+        ofs = impl->user_format.rgodf[index].dwType ? impl->user_format.rgodf[index].dwOfs : -1;
+    else if (impl->legacy_ofs)
+        ofs = impl->legacy_ofs[index];
+    LeaveCriticalSection( &impl->crit );
+
+    return ofs;
+}
+
+#endif
 int dinput_device_object_index_from_id( IDirectInputDevice8W *iface, DWORD id )
 {
     struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
@@ -350,6 +413,7 @@ static HKEY get_mapping_key( const WCHAR *device, const WCHAR *username, const W
     return hkey;
 }
 
+#ifndef __REACTOS__
 static HRESULT save_mapping_settings(IDirectInputDevice8W *iface, LPDIACTIONFORMATW lpdiaf, LPCWSTR lpszUsername)
 {
     WCHAR *guid_str = NULL;
@@ -390,6 +454,7 @@ static HRESULT save_mapping_settings(IDirectInputDevice8W *iface, LPDIACTIONFORM
 
     return DI_OK;
 }
+#endif
 
 static BOOL load_mapping_settings( struct dinput_device *This, LPDIACTIONFORMATW lpdiaf, const WCHAR *username )
 {
@@ -449,6 +514,18 @@ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time
         notify_ms = time_ms;
     }
 
+#ifdef __REACTOS__
+    if (!This->queue_len || !user_obj->dwType) return;
+
+    next_pos = (This->queue_head + 1) % This->queue_len;
+    if (next_pos == This->queue_tail)
+    {
+        TRACE(" queue overflowed, dropping the oldest event\n");
+        This->overflow = TRUE;
+        This->queue_tail = (This->queue_tail + 1) % This->queue_len;
+    }
+    assert( next_pos != This->queue_tail || This->queue_len == 1 );
+#else
     if (!This->queue_len || This->overflow || !user_obj->dwType) return;
 
     next_pos = (This->queue_head + 1) % This->queue_len;
@@ -458,6 +535,7 @@ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time
         This->overflow = TRUE;
         return;
     }
+#endif
 
     TRACE( " queueing %lu at offset %lu (queue head %u / size %u)\n", data, user_obj->dwOfs, This->queue_head, This->queue_len );
 
@@ -492,6 +570,10 @@ static HRESULT WINAPI dinput_device_Acquire( IDirectInputDevice8W *iface )
     {
         impl->status = STATUS_ACQUIRED;
         if (FAILED(hr = impl->vtbl->acquire( iface ))) impl->status = STATUS_UNACQUIRED;
+#ifdef __REACTOS__
+        else if (impl->user_format.dwFlags & DIDF_RELAXIS)
+            memcpy( impl->rel_axis_state, impl->device_state, sizeof(impl->rel_axis_state) );
+#endif
     }
     LeaveCriticalSection( &impl->crit );
     if (hr != DI_OK) return hr;
@@ -537,6 +619,14 @@ static HRESULT WINAPI dinput_device_SetDataFormat( IDirectInputDevice8W *iface, 
 
     if (format->dwSize != sizeof(DIDATAFORMAT)) return DIERR_INVALIDPARAM;
     if (format->dwObjSize != sizeof(DIOBJECTDATAFORMAT)) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    if (format->dwDataSize % sizeof(DWORD)) return DIERR_INVALIDPARAM;
+    for (i = 0; i < format->dwNumObjs; ++i)
+    {
+        const DIOBJECTDATAFORMAT *object = format->rgodf + i;
+        if ((object->dwType & (DIDFT_AXIS | DIDFT_POV)) && (object->dwOfs % sizeof(DWORD))) return DIERR_INVALIDPARAM;
+    }
+#endif
     if (This->status == STATUS_ACQUIRED) return DIERR_ACQUIRED;
 
     EnterCriticalSection(&This->crit);
@@ -569,6 +659,15 @@ static HRESULT WINAPI dinput_device_SetCooperativeLevel( IDirectInputDevice8W *i
 
     if (!IsWindow(hwnd)) return E_HANDLE;
 
+#ifdef __REACTOS__
+    /* Before version 7 DISCL_NOWINKEY is unknown and keyboards cannot be acquired exclusively. */
+    if (This->dinput->dwVersion < 0x0700)
+    {
+        if (flags & DISCL_NOWINKEY) return DIERR_INVALIDPARAM;
+        if ((flags & DISCL_EXCLUSIVE) && GET_DIDEVICE_TYPE( This->instance.dwDevType ) == DIDEVTYPE_KEYBOARD)
+            return DIERR_INVALIDPARAM;
+    }
+#endif
     /* For security reasons native does not allow exclusive background level
        for mouse and keyboard only */
     if (flags & DISCL_EXCLUSIVE && flags & DISCL_BACKGROUND &&
@@ -603,6 +702,11 @@ static HRESULT WINAPI dinput_device_GetDeviceInfo( IDirectInputDevice8W *iface, 
     size = instance->dwSize;
     memcpy( instance, &impl->instance, size );
     instance->dwSize = size;
+#ifdef __REACTOS__
+    EnterCriticalSection( &impl->crit );
+    instance->guidInstance = impl->guid;
+    LeaveCriticalSection( &impl->crit );
+#endif
 
     return S_OK;
 }
@@ -613,6 +717,12 @@ static HRESULT WINAPI dinput_device_SetEventNotification( IDirectInputDevice8W *
 
     TRACE( "iface %p, event %p.\n", iface, event );
 
+#ifdef __REACTOS__
+    {
+        DWORD handle_flags;
+        if (event && !GetHandleInformation( event, &handle_flags )) return E_HANDLE;
+    }
+#endif
     EnterCriticalSection(&This->crit);
     This->hEvent = event;
     LeaveCriticalSection(&This->crit);
@@ -639,6 +749,9 @@ void dinput_device_internal_release( struct dinput_device *impl )
 
         free( impl->device_format.rgodf );
         dinput_device_release_user_format( impl );
+#ifdef __REACTOS__
+        free( impl->legacy_ofs );
+#endif
 
         dinput_internal_release( impl->dinput );
         impl->crit.DebugInfo->Spare[0] = 0;
@@ -690,21 +803,43 @@ static HRESULT WINAPI dinput_device_QueryInterface( IDirectInputDevice8W *iface,
 
     TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
 
+#ifdef __REACTOS__
+#if DIRECTINPUT_VERSION >= 0x0800
+    if (IsEqualGUID( &IID_IDirectInputDevice8A, iid ))
+#else
+    if (IsEqualGUID( &IID_IDirectInputDeviceA, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice2A, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice7A, iid ))
+#endif
+#else
     if (IsEqualGUID( &IID_IDirectInputDeviceA, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice2A, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice7A, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice8A, iid ))
+#endif
     {
         IDirectInputDevice2_AddRef(iface);
         *out = IDirectInputDevice8A_from_impl( This );
         return DI_OK;
     }
 
+#ifdef __REACTOS__
+#if DIRECTINPUT_VERSION >= 0x0800
+    if (IsEqualGUID( &IID_IUnknown, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice8W, iid ))
+#else
+    if (IsEqualGUID( &IID_IUnknown, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDeviceW, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice2W, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice7W, iid ))
+#endif
+#else
     if (IsEqualGUID( &IID_IUnknown, iid ) ||
         IsEqualGUID( &IID_IDirectInputDeviceW, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice2W, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice7W, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice8W, iid ))
+#endif
     {
         IDirectInputDevice2_AddRef(iface);
         *out = IDirectInputDevice8W_from_impl( This );
@@ -733,12 +868,69 @@ static BOOL enum_objects_callback( struct dinput_device *impl, UINT index, struc
                                    const DIDEVICEOBJECTINSTANCEW *instance, void *data )
 {
     struct enum_objects_params *params = data;
+#ifdef __REACTOS__
+    DIDEVICEOBJECTINSTANCEW reported;
+#endif
     if (instance->wUsagePage == HID_USAGE_PAGE_PID && !(instance->dwType & DIDFT_NODATA))
         return DIENUM_CONTINUE;
 
+#ifdef __REACTOS__
+    reported = *instance;
+    reported.dwOfs = dinput_device_reported_offset( impl, index, instance );
+    return params->callback( &reported, params->context ) ? DIENUM_CONTINUE : DIENUM_STOP;
+#else
     /* Applications may return non-zero values instead of DIENUM_CONTINUE. */
     return params->callback( instance, params->context ) ? DIENUM_CONTINUE : DIENUM_STOP;
+#endif
 }
+
+#ifdef __REACTOS__
+static BOOL copy_object_instance( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
+                                  const DIDEVICEOBJECTINSTANCEW *instance, void *data )
+{
+    *(DIDEVICEOBJECTINSTANCEW *)data = *instance;
+    return DIENUM_STOP;
+}
+
+/* Objects of the joystick state layout only, in the order of their state offsets. */
+static HRESULT dinput_device_enum_legacy_objects( IDirectInputDevice8W *iface, DWORD flags,
+                                                  struct enum_objects_params *params )
+{
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    DIPROPHEADER filter =
+    {
+        .dwSize = sizeof(filter),
+        .dwHeaderSize = sizeof(filter),
+        .dwHow = DIPH_BYID,
+    };
+    DWORD i, index, count = impl->device_format.dwNumObjs, ofs = 0, next;
+    DIDEVICEOBJECTINSTANCEW instance;
+    HRESULT hr;
+
+    assert( impl->legacy_ofs );
+    for (;;)
+    {
+        index = count;
+        next = -1;
+        for (i = 0; i < count; i++)
+        {
+            if (impl->legacy_ofs[i] == -1 || impl->legacy_ofs[i] < ofs || impl->legacy_ofs[i] >= next) continue;
+            next = impl->legacy_ofs[i];
+            index = i;
+        }
+        if (index == count) return DI_OK;
+        ofs = next + 1;
+
+        filter.dwObj = impl->device_format.rgodf[index].dwType;
+        hr = impl->vtbl->enum_objects( iface, &filter, DIDFT_ALL, copy_object_instance, &instance );
+        if (FAILED(hr)) return hr;
+        if (hr == DIENUM_CONTINUE) continue;
+        if (flags != DIDFT_ALL && !(flags & DIDFT_GETTYPE( instance.dwType ))) continue;
+        if (enum_objects_callback( impl, index, NULL, &instance, params ) != DIENUM_CONTINUE) return DI_OK;
+    }
+}
+
+#endif
 
 static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LPDIENUMDEVICEOBJECTSCALLBACKW callback,
                                                  void *context, DWORD flags )
@@ -759,6 +951,10 @@ static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LP
     if (flags & ~(DIDFT_AXIS | DIDFT_POV | DIDFT_BUTTON | DIDFT_NODATA | DIDFT_COLLECTION))
         return DIERR_INVALIDPARAM;
 
+#ifdef __REACTOS__
+    if (impl->legacy_ofs) return dinput_device_enum_legacy_objects( iface, flags, &params );
+
+#endif
     if (flags == DIDFT_ALL || (flags & DIDFT_AXIS))
     {
         hr = impl->vtbl->enum_objects( iface, &filter, DIDFT_AXIS, enum_objects_callback, &params );
@@ -787,6 +983,65 @@ static HRESULT WINAPI dinput_device_EnumObjects( IDirectInputDevice8W *iface, LP
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+/* Before version 8, an object is found by the usage its object type stands for, not by its own usage. */
+static DWORD legacy_object_usage( const GUID *type )
+{
+    if (IsEqualGUID( type, &GUID_XAxis )) return MAKELONG( HID_USAGE_GENERIC_X, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_YAxis )) return MAKELONG( HID_USAGE_GENERIC_Y, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_ZAxis )) return MAKELONG( HID_USAGE_GENERIC_Z, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RxAxis )) return MAKELONG( HID_USAGE_GENERIC_RX, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RyAxis )) return MAKELONG( HID_USAGE_GENERIC_RY, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_RzAxis )) return MAKELONG( HID_USAGE_GENERIC_RZ, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_POV )) return MAKELONG( HID_USAGE_GENERIC_HATSWITCH, HID_USAGE_PAGE_GENERIC );
+    if (IsEqualGUID( type, &GUID_Slider )) return MAKELONG( HID_USAGE_GENERIC_SLIDER, HID_USAGE_PAGE_GENERIC );
+    return 0;
+}
+
+static BOOL find_usage_object( struct dinput_device *impl, UINT index, struct hid_value_caps *caps,
+                               const DIDEVICEOBJECTINSTANCEW *instance, void *data )
+{
+    DIPROPHEADER *filter = data;
+
+    if (instance->dwType & DIDFT_NODATA) return DIENUM_CONTINUE;
+    if (impl->dinput->dwVersion < 0x0800)
+    {
+        if (legacy_object_usage( &instance->guidType ) != filter->dwObj) return DIENUM_CONTINUE;
+    }
+    else
+    {
+        /* Only the input values of the device are found by usage, not its buttons. */
+        if (!(instance->dwType & (DIDFT_AXIS | DIDFT_POV)) || (instance->dwType & DIDFT_OUTPUT)) return DIENUM_CONTINUE;
+        if (MAKELONG( instance->wUsage, instance->wUsagePage ) != filter->dwObj) return DIENUM_CONTINUE;
+    }
+
+    filter->dwHow = DIPH_BYID;
+    filter->dwObj = instance->dwType;
+    return DIENUM_STOP;
+}
+
+/* Turns a usage into the identifier of the object it designates. */
+static HRESULT enum_object_filter_init_usage( struct dinput_device *impl, DIPROPHEADER *filter )
+{
+    DIPROPHEADER device_filter =
+    {
+        .dwSize = sizeof(device_filter),
+        .dwHeaderSize = sizeof(device_filter),
+        .dwHow = DIPH_DEVICE,
+    };
+    HRESULT hr;
+
+    assert( filter->dwHow == DIPH_BYUSAGE );
+    hr = impl->vtbl->enum_objects( &impl->IDirectInputDevice8W_iface, &device_filter, DIDFT_ALL,
+                                   find_usage_object, filter );
+    if (FAILED(hr)) return hr;
+    if (hr == DIENUM_CONTINUE) return DIERR_NOTFOUND;
+
+    assert( filter->dwHow == DIPH_BYID );
+    return DI_OK;
+}
+
+#endif
 static HRESULT enum_object_filter_init( struct dinput_device *impl, DIPROPHEADER *filter )
 {
     DIOBJECTDATAFORMAT *user_objs = impl->user_format.rgodf;
@@ -794,6 +1049,9 @@ static HRESULT enum_object_filter_init( struct dinput_device *impl, DIPROPHEADER
 
     if (filter->dwHow > DIPH_BYUSAGE) return DIERR_INVALIDPARAM;
     if (filter->dwHow == DIPH_BYUSAGE && !(impl->instance.dwDevType & DIDEVTYPE_HID)) return DIERR_UNSUPPORTED;
+#ifdef __REACTOS__
+    if (filter->dwHow == DIPH_BYUSAGE) return enum_object_filter_init_usage( impl, filter );
+#endif
     if (filter->dwHow != DIPH_BYOFFSET) return DI_OK;
 
     if (!user_objs) return DIERR_NOTFOUND;
@@ -863,6 +1121,12 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
         if (header->dwSize != sizeof(DIPROPGUIDANDPATH)) return DIERR_INVALIDPARAM;
         break;
+#ifdef __REACTOS__
+
+    case (DWORD_PTR)DIPROP_CALIBRATION:
+        if (header->dwSize != sizeof(DIPROPCAL)) return DIERR_INVALIDPARAM;
+        break;
+#endif
     }
 
     switch (LOWORD( guid ))
@@ -914,6 +1178,10 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
         case (DWORD_PTR)DIPROP_BUFFERSIZE:
         case (DWORD_PTR)DIPROP_PHYSICALRANGE:
         case (DWORD_PTR)DIPROP_LOGICALRANGE:
+#ifdef __REACTOS__
+        case (DWORD_PTR)DIPROP_JOYSTICKID:
+        case (DWORD_PTR)DIPROP_APPDATA:
+#endif
             if (impl->status == STATUS_ACQUIRED) return DIERR_ACQUIRED;
             break;
         case (DWORD_PTR)DIPROP_FFLOAD:
@@ -986,8 +1254,17 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
         case (DWORD_PTR)DIPROP_VIDPID:
         case (DWORD_PTR)DIPROP_JOYSTICKID:
         case (DWORD_PTR)DIPROP_GUIDANDPATH:
+#ifdef __REACTOS__
+        case (DWORD_PTR)DIPROP_TYPENAME:
+#endif
             if (!impl->vtbl->get_property) return DIERR_UNSUPPORTED;
             break;
+#ifdef __REACTOS__
+
+        case (DWORD_PTR)DIPROP_APPDATA:
+            if (!impl->user_format.rgodf) return DIERR_NOTINITIALIZED;
+            break;
+#endif
         }
     }
 
@@ -1101,6 +1378,9 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
     case (DWORD_PTR)DIPROP_JOYSTICKID:
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
     case (DWORD_PTR)DIPROP_FFLOAD:
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_TYPENAME:
+#endif
         return impl->vtbl->get_property( iface, LOWORD( guid ), header, NULL );
 
     case (DWORD_PTR)DIPROP_RANGE:
@@ -1144,6 +1424,9 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
                 return DI_OK;
             }
         }
+#ifdef __REACTOS__
+        value->wsz[0] = 0;
+#endif
         return S_FALSE;
     }
     case (DWORD_PTR)DIPROP_FFGAIN:
@@ -1154,6 +1437,14 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
     }
     case (DWORD_PTR)DIPROP_CALIBRATION:
         return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_AXISMODE:
+    {
+        DIPROPDWORD *value = (DIPROPDWORD *)header;
+        value->dwData = (impl->user_format.dwFlags & DIDF_RELAXIS) ? DIPROPAXISMODE_REL : DIPROPAXISMODE_ABS;
+        return DI_OK;
+    }
+#endif
     default:
         FIXME( "Unknown property %s\n", debugstr_guid( guid ) );
         return DIERR_UNSUPPORTED;
@@ -1250,6 +1541,11 @@ static BOOL reset_object_value( struct dinput_device *impl, UINT index, struct h
         if (properties->range_min != DIPROPRANGE_NOMIN) range_min = properties->range_min;
         if (properties->range_max != DIPROPRANGE_NOMAX) range_max = properties->range_max;
         tmp = round( (range_min + range_max) / 2.0 );
+#ifdef __REACTOS__
+        /* FIXME: before version 7 the raw mode is ignored here for every calibration, not only some */
+        if (properties->calibration_mode == DIPROPCALIBRATIONMODE_RAW && impl->dinput->dwVersion >= 0x0700)
+            tmp = (properties->logical_min + properties->logical_max) / 2;
+#endif
     }
 
     *(LONG *)(impl->device_state + instance->dwOfs) = tmp;
@@ -1339,7 +1635,11 @@ static HRESULT dinput_device_set_property( IDirectInputDevice8W *iface, const GU
         free( impl->data_queue );
 
         impl->data_queue = impl->queue_len ? malloc( impl->queue_len * sizeof(DIDEVICEOBJECTDATA) ) : NULL;
+#ifdef __REACTOS__
+        impl->queue_head = impl->queue_tail = 0;
+#else
         impl->queue_head = impl->queue_tail = impl->overflow = 0;
+#endif
         return DI_OK;
     }
     case (DWORD_PTR)DIPROP_APPDATA:
@@ -1348,6 +1648,11 @@ static HRESULT dinput_device_set_property( IDirectInputDevice8W *iface, const GU
         if (FAILED(hr)) return hr;
         return DI_OK;
     }
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_PRODUCTNAME:
+        /* TODO: store the product name as the OEM name of the device type; the reported name stays unchanged */
+        return DI_OK;
+#endif
     default:
         FIXME( "Unknown property %s\n", debugstr_guid( guid ) );
         return DIERR_UNSUPPORTED;
@@ -1397,6 +1702,20 @@ static void dinput_device_set_username( struct dinput_device *impl, const DIPROP
         lstrcpynW( device_player->username, value->wsz, ARRAY_SIZE(device_player->username) );
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_is_new_username( struct dinput_device *impl, const WCHAR *username )
+{
+    struct DevicePlayer *device_player;
+
+    LIST_FOR_EACH_ENTRY( device_player, &impl->dinput->device_players, struct DevicePlayer, entry )
+    {
+        if (IsEqualGUID( &device_player->instance_guid, &impl->guid ))
+            return wcscmp( device_player->username, username ) != 0;
+    }
+    return TRUE;
+}
+
+#endif
 static BOOL get_object_info( struct dinput_device *device, UINT index, struct hid_value_caps *caps,
                              const DIDEVICEOBJECTINSTANCEW *instance, void *data )
 {
@@ -1405,6 +1724,9 @@ static BOOL get_object_info( struct dinput_device *device, UINT index, struct hi
 
     memcpy( dest, instance, size );
     dest->dwSize = size;
+#ifdef __REACTOS__
+    dest->dwOfs = dinput_device_reported_offset( device, index, instance );
+#endif
 
     return DIENUM_STOP;
 }
@@ -1436,6 +1758,53 @@ static HRESULT WINAPI dinput_device_GetObjectInfo( IDirectInputDevice8W *iface,
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+/* When every mapped object keeps the device layout, moved by one shift, the state is copied as a block:
+ * the whole device state if it fits in the user state, else the span its objects cover. */
+static void copy_device_state_block( struct dinput_device *impl, BYTE *user_state, DWORD size )
+{
+    const DIDATAFORMAT *device_format = &impl->device_format, *user_format = &impl->user_format;
+    DWORD i, first = ~0u, end = 0, object_end;
+    BOOL mapped = FALSE;
+    LONG shift = 0;
+
+    for (i = 0; i < device_format->dwNumObjs; i++)
+    {
+        const DIOBJECTDATAFORMAT *device_obj = device_format->rgodf + i, *user_obj = user_format->rgodf + i;
+
+        if (!user_obj->dwType) continue;
+        if (mapped && (LONG)(user_obj->dwOfs - device_obj->dwOfs) != shift) return;
+        shift = user_obj->dwOfs - device_obj->dwOfs;
+        mapped = TRUE;
+        object_end = device_obj->dwOfs + ((device_obj->dwType & (DIDFT_AXIS | DIDFT_POV)) ? sizeof(LONG) : 1);
+        first = min( first, device_obj->dwOfs );
+        end = max( end, object_end );
+    }
+    if (!mapped) return;
+
+    if (shift >= 0 && shift + device_format->dwDataSize <= size)
+    {
+        first = 0;
+        end = device_format->dwDataSize;
+    }
+    assert( first < end );
+    assert( end <= sizeof(impl->device_state) );
+    assert( (LONG)first + shift >= 0 );
+    assert( (LONG)end + shift <= (LONG)size );
+    memcpy( user_state + first + shift, impl->device_state + first, end - first );
+}
+
+BOOL dinput_device_has_mapped_objects( struct dinput_device *impl )
+{
+    DWORD i;
+
+    if (!impl->user_format.rgodf) return FALSE;
+    for (i = 0; i < impl->device_format.dwNumObjs; i++)
+        if (impl->user_format.rgodf[i].dwType) return TRUE;
+    return FALSE;
+}
+
+#endif
 static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface, DWORD size, void *data )
 {
     struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
@@ -1469,6 +1838,9 @@ static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface,
     else
     {
         memset( user_state, 0, size );
+#ifdef __REACTOS__
+        copy_device_state_block( impl, user_state, size );
+#endif
 
         user_obj = user_format->rgodf + device_format->dwNumObjs;
         device_obj = device_format->rgodf + device_format->dwNumObjs;
@@ -1491,6 +1863,17 @@ static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface,
                 *(ULONG *)(user_state + user_obj->dwOfs) = *(ULONG *)(impl->device_state + device_obj->dwOfs);
             if (!(user_format->dwFlags & DIDF_ABSAXIS) && (device_obj->dwType & DIDFT_RELAXIS))
                 *(ULONG *)(impl->device_state + device_obj->dwOfs) = 0;
+#ifdef __REACTOS__
+            if ((user_obj->dwType & DIDFT_AXIS) && (user_format->dwFlags & DIDF_RELAXIS) &&
+                (device_obj->dwType & DIDFT_ABSAXIS))
+            {
+                LONG current = *(LONG *)(impl->device_state + device_obj->dwOfs);
+
+                assert( device_obj->dwOfs + sizeof(LONG) <= sizeof(impl->rel_axis_state) );
+                *(LONG *)(user_state + user_obj->dwOfs) = current - *(LONG *)(impl->rel_axis_state + device_obj->dwOfs);
+                *(LONG *)(impl->rel_axis_state + device_obj->dwOfs) = current;
+            }
+#endif
         }
 
         hr = DI_OK;
@@ -1509,6 +1892,13 @@ static HRESULT WINAPI dinput_device_GetDeviceData( IDirectInputDevice8W *iface, 
 
     TRACE( "iface %p, size %lu, data %p, count %p, flags %#lx.\n", iface, size, data, count, flags );
 
+#ifdef __REACTOS__
+    if (This->dinput->dwVersion == 0x0800 && size != sizeof(DIDEVICEOBJECTDATA) &&
+        size != sizeof(DIDEVICEOBJECTDATA_DX3))
+        return DIERR_INVALIDPARAM;
+    /* Before version 8 only the version 3 record is read; any other size reads nothing. */
+    if (This->dinput->dwVersion < 0x0800 && size != sizeof(DIDEVICEOBJECTDATA_DX3)) return DI_OK;
+#endif
     if (This->dinput->dwVersion == 0x0800 || size == sizeof(DIDEVICEOBJECTDATA_DX3))
     {
         if (!This->queue_len) return DIERR_NOTBUFFERED;
@@ -1539,8 +1929,13 @@ static HRESULT WINAPI dinput_device_GetDeviceData( IDirectInputDevice8W *iface, 
     }
     *count = len;
 
+#ifdef __REACTOS__
+    if (This->overflow) ret = DI_BUFFEROVERFLOW;
+    This->overflow = FALSE;
+#else
     if (This->overflow && This->dinput->dwVersion == 0x0800)
         ret = DI_BUFFEROVERFLOW;
+#endif
 
     if (!(flags & DIGDD_PEEK))
     {
@@ -1561,12 +1956,46 @@ static HRESULT WINAPI dinput_device_RunControlPanel( IDirectInputDevice8W *iface
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_has_guid( struct dinput_device *impl, const GUID *guid )
+{
+    if (IsEqualGUID( &impl->instance.guidInstance, guid ) || IsEqualGUID( &impl->instance.guidProduct, guid ))
+        return TRUE;
+    if (IsEqualGUID( &impl->instance.guidInstance, &GUID_SysMouse ))
+        return IsEqualGUID( &GUID_SysMouseEm, guid ) || IsEqualGUID( &GUID_SysMouseEm2, guid );
+    if (IsEqualGUID( &impl->instance.guidInstance, &GUID_SysKeyboard ))
+        return IsEqualGUID( &GUID_SysKeyboardEm, guid ) || IsEqualGUID( &GUID_SysKeyboardEm2, guid );
+    return FALSE;
+}
+#endif
+
 static HRESULT WINAPI dinput_device_Initialize( IDirectInputDevice8W *iface, HINSTANCE instance,
                                                 DWORD version, const GUID *guid )
 {
+#ifdef __REACTOS__
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    HRESULT hr;
+
+    TRACE( "iface %p, instance %p, version %#lx, guid %s.\n", iface, instance, version, debugstr_guid( guid ) );
+
+    if (!guid) return E_POINTER;
+#if DIRECTINPUT_VERSION >= 0x0800
+    hr = IDirectInput8_Initialize( &impl->dinput->IDirectInput8W_iface, instance, version );
+#else
+    hr = IDirectInput7_Initialize( &impl->dinput->IDirectInput7W_iface, instance, version );
+#endif
+    if (FAILED(hr)) return hr;
+    /* TODO: re-initializing the object with the GUID of another device */
+    if (!dinput_device_has_guid( impl, guid )) return REGDB_E_CLASSNOTREG;
+    EnterCriticalSection( &impl->crit );
+    impl->guid = *guid;
+    LeaveCriticalSection( &impl->crit );
+    return DI_OK;
+#else
     FIXME( "iface %p, instance %p, version %#lx, guid %s stub!\n", iface, instance, version,
            debugstr_guid( guid ) );
     return DI_OK;
+#endif
 }
 
 static HRESULT WINAPI dinput_device_CreateEffect( IDirectInputDevice8W *iface, const GUID *guid,
@@ -1702,6 +2131,13 @@ static HRESULT WINAPI dinput_device_GetForceFeedbackState( IDirectInputDevice8W 
 
     EnterCriticalSection( &impl->crit );
     if (!is_exclusively_acquired( impl )) hr = DIERR_NOTEXCLUSIVEACQUIRED;
+#ifdef __REACTOS__
+    else if (impl->vtbl->get_force_feedback_state)
+    {
+        DWORD state, load;
+        if (SUCCEEDED(hr = impl->vtbl->get_force_feedback_state( iface, &state, &load ))) *out = state;
+    }
+#endif
     else *out = impl->force_feedback_state;
     LeaveCriticalSection( &impl->crit );
 
@@ -1755,8 +2191,26 @@ static HRESULT WINAPI dinput_device_EnumCreatedEffectObjects( IDirectInputDevice
 
 static HRESULT WINAPI dinput_device_Escape( IDirectInputDevice8W *iface, DIEFFESCAPE *escape )
 {
+#ifdef __REACTOS__
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    HRESULT hr = DIERR_UNSUPPORTED;
+
+    FIXME( "iface %p, escape %p stub!\n", iface, escape );
+
+    if (!escape) return E_POINTER;
+    if (escape->dwSize != sizeof(DIEFFESCAPE)) return DIERR_INVALIDPARAM;
+    if (!(impl->caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
+
+    EnterCriticalSection( &impl->crit );
+    if (!is_exclusively_acquired( impl )) hr = DIERR_NOTEXCLUSIVEACQUIRED;
+    LeaveCriticalSection( &impl->crit );
+
+    /* TODO: send the escape to the force feedback driver */
+    return hr;
+#else
     FIXME( "iface %p, escape %p stub!\n", iface, escape );
     return DIERR_UNSUPPORTED;
+#endif
 }
 
 static HRESULT WINAPI dinput_device_Poll( IDirectInputDevice8W *iface )
@@ -1771,15 +2225,69 @@ static HRESULT WINAPI dinput_device_Poll( IDirectInputDevice8W *iface )
     if (FAILED(hr)) return hr;
 
     if (impl->vtbl->poll) return impl->vtbl->poll( iface );
+#ifdef __REACTOS__
+    if (impl->dinput->dwVersion < 0x0700) return DI_OK;
+#endif
     return hr;
 }
 
+#ifdef __REACTOS__
+/* The device object an application data format offset designates, or -1 when there is none. */
+static int dinput_device_object_index_from_user_offset( struct dinput_device *impl, DWORD offset )
+{
+    DIOBJECTDATAFORMAT *user_objs = impl->user_format.rgodf;
+    DWORD i;
+
+    if (!user_objs) return -1;
+    for (i = 0; i < impl->device_format.dwNumObjs; i++)
+    {
+        if (!user_objs[i].dwType) continue;
+        if (user_objs[i].dwOfs == offset) return i;
+    }
+    return -1;
+}
+
+static HRESULT WINAPI dinput_device_SendDeviceData( IDirectInputDevice8W *iface, DWORD size,
+                                                    const DIDEVICEOBJECTDATA *data, DWORD *count, DWORD flags )
+{
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    DWORD i, record_size = impl->dinput->dwVersion < 0x0800 ? sizeof(DIDEVICEOBJECTDATA_DX3) : sizeof(DIDEVICEOBJECTDATA);
+    HRESULT hr = DI_OK;
+    int index;
+
+    TRACE( "iface %p, size %lu, data %p, count %p, flags %#lx.\n", iface, size, data, count, flags );
+
+    if (flags & ~DISDD_CONTINUE) return DIERR_INVALIDPARAM;
+    if (size != record_size) return DI_OK;
+
+    EnterCriticalSection( &impl->crit );
+    if (impl->status == STATUS_UNPLUGGED) hr = DIERR_INPUTLOST;
+    else if (impl->status != STATUS_ACQUIRED) hr = DIERR_NOTACQUIRED;
+    for (i = 0; hr == DI_OK && i < *count; i++)
+    {
+        const DIDEVICEOBJECTDATA *object_data = (const DIDEVICEOBJECTDATA *)((const BYTE *)data + i * size);
+
+        index = dinput_device_object_index_from_user_offset( impl, object_data->dwOfs );
+        if (index < 0 || !(impl->device_format.rgodf[index].dwType & DIDFT_OUTPUT))
+        {
+            *count = 0;
+            hr = DIERR_INVALIDPARAM;
+        }
+    }
+    LeaveCriticalSection( &impl->crit );
+
+    /* TODO: write the data of output objects to the output and feature reports and send them */
+    if (hr == DI_OK) FIXME( "iface %p, size %lu, data %p, count %p, flags %#lx stub!\n", iface, size, data, count, flags );
+    return hr;
+}
+#else
 static HRESULT WINAPI dinput_device_SendDeviceData( IDirectInputDevice8W *iface, DWORD size,
                                                     const DIDEVICEOBJECTDATA *data, DWORD *count, DWORD flags )
 {
     FIXME( "iface %p, size %lu, data %p, count %p, flags %#lx stub!\n", iface, size, data, count, flags );
     return DI_OK;
 }
+#endif
 
 static HRESULT WINAPI dinput_device_EnumEffectsInFile( IDirectInputDevice8W *iface, const WCHAR *filename,
                                                        LPDIENUMEFFECTSINFILECALLBACK callback,
@@ -1829,6 +2337,40 @@ BOOL device_object_matches_semantic( const DIDEVICEINSTANCEW *instance, const DI
     }
 }
 
+#ifdef __REACTOS__
+static DWORD action_map_crc_update( DWORD crc, const BYTE *first, const BYTE *last )
+{
+    const BYTE *byte;
+    UINT bit;
+
+    assert( first <= last );
+    for (byte = last + 1; byte-- > first;)
+    {
+        crc ^= *byte;
+        for (bit = 0; bit < 8; bit++) crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
+    }
+    return crc;
+}
+
+/* The checksum covers the map identity and the actions mapped to this device, each hashed backwards
+ * from the low byte of its last covered member. */
+static DWORD action_map_crc( const DIACTIONFORMATW *format, const GUID *device_guid )
+{
+    const DIACTIONW *action, *action_end = format->rgoAction + format->dwNumActions;
+    DWORD crc = format->dwNumActions;
+
+    crc = action_map_crc_update( crc, (const BYTE *)&format->guidActionMap, (const BYTE *)&format->dwBufferSize );
+    for (action = format->rgoAction; action < action_end; action++)
+    {
+        if (!IsEqualGUID( &action->guidInstance, device_guid )) continue;
+        if (!(action->dwHow & 0x3f)) continue;
+        if (action->dwFlags & DIA_APPNOMAP) continue;
+        crc = action_map_crc_update( crc, (const BYTE *)&action->guidInstance, (const BYTE *)&action->dwHow );
+    }
+    return crc;
+}
+
+#endif
 static HRESULT WINAPI dinput_device_BuildActionMap( IDirectInputDevice8W *iface, DIACTIONFORMATW *format,
                                                     const WCHAR *username, DWORD flags )
 {
@@ -1946,6 +2488,9 @@ static HRESULT WINAPI dinput_device_BuildActionMap( IDirectInputDevice8W *iface,
     for (i = 0; i < impl->device_format.dwNumObjs; ++i) if (mapped[i]) break;
     free( mapped );
 
+#ifdef __REACTOS__
+    format->dwCRC = action_map_crc( format, &impl->guid );
+#endif
     if (i == impl->device_format.dwNumObjs) return DI_NOEFFECT;
     return DI_OK;
 }
@@ -1966,6 +2511,7 @@ static BOOL init_object_app_data( struct dinput_device *device, UINT index, stru
     while (action-- > format->rgoAction)
     {
         if (action->dwObjID != instance->dwType) continue;
+        if (!IsEqualGUID( &action->guidInstance, &device->guid )) continue;
         properties->app_data = action->uAppData;
         break;
     }
@@ -2021,12 +2567,26 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
     unsigned int offset = 0;
     int i, index;
     HRESULT hr;
+#ifdef __REACTOS__
+    BOOL axis_mode_set = FALSE, save_settings = FALSE;
+#endif
 
     TRACE( "iface %p, format %p, username %s, flags %#lx\n", iface, format,
            debugstr_w(username), flags );
 
     if (!format) return DIERR_INVALIDPARAM;
     if (flags != DIDSAM_DEFAULT && flags != DIDSAM_FORCESAVE && flags != DIDSAM_NOUSER) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    /* DIDSAM_NOUSER only clears the user of the device. */
+    if (flags == DIDSAM_NOUSER)
+    {
+        prop_username.wsz[0] = 0;
+        EnterCriticalSection( &impl->crit );
+        dinput_device_set_username( impl, &prop_username );
+        LeaveCriticalSection( &impl->crit );
+        return DI_OK;
+    }
+#endif
 
     TRACE( "format guid %s, genre %#lx, name %s\n", debugstr_guid(&format->guidActionMap),
            format->dwGenre, debugstr_w(format->tszActionMap) );
@@ -2050,6 +2610,15 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
         data_format.rgodf[data_format.dwNumObjs] = impl->device_format.rgodf[index];
         data_format.rgodf[data_format.dwNumObjs].dwOfs = offset;
         data_format.dwNumObjs++;
+#ifdef __REACTOS__
+        /* The first mapped axis action decides whether the axes are absolute or relative. */
+        if (!axis_mode_set && (format->rgoAction[i].dwSemantic & 0x600) == 0x200)
+        {
+            axis_mode_set = TRUE;
+            if (impl->device_format.rgodf[index].dwType & DIDFT_ABSAXIS) data_format.dwFlags = DIDF_ABSAXIS;
+            else data_format.dwFlags = DIDF_RELAXIS;
+        }
+#endif
     }
 
     EnterCriticalSection( &impl->crit );
@@ -2076,9 +2645,16 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
 
         if (flags & DIDSAM_NOUSER) prop_username.wsz[0] = '\0';
         else lstrcpynW( prop_username.wsz, username_buf, ARRAY_SIZE(prop_username.wsz) );
+#ifdef __REACTOS__
+        /* A changed map, a new user of the device or DIDSAM_FORCESAVE save the settings. */
+        save_settings = (flags & DIDSAM_FORCESAVE) || format->dwCRC != action_map_crc( format, &impl->guid ) ||
+                        dinput_device_is_new_username( impl, prop_username.wsz );
+#endif
         dinput_device_set_username( impl, &prop_username );
 
+#ifndef __REACTOS__
         save_mapping_settings( iface, format, username_buf );
+#endif
     }
 
     LeaveCriticalSection( &impl->crit );
@@ -2086,7 +2662,12 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
     free( data_format.rgodf );
 
     if (FAILED(hr)) return hr;
+#ifdef __REACTOS__
+    /* FIXME: action map settings are never saved, so every save reports DI_SETTINGSNOTSAVED */
+    if (save_settings) return DI_SETTINGSNOTSAVED;
+#else
     if (flags == DIDSAM_FORCESAVE) return DI_SETTINGSNOTSAVED;
+#endif
     if (!data_format.dwNumObjs) return DI_NOEFFECT;
     return hr;
 }
@@ -2271,5 +2852,9 @@ HRESULT dinput_device_init_device_format( IDirectInputDevice8W *iface )
         for (i = 0; i < format->dwNumObjs; ++i) TRACE( "  %lu: object %s\n", i, debugstr_diobjectdataformat( format->rgodf + i ) );
     }
 
+#ifdef __REACTOS__
+    return dinput_device_init_legacy_view( impl );
+#else
     return DI_OK;
+#endif
 }

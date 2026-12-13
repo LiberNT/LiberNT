@@ -257,8 +257,7 @@ UsbNetRecover(
 
     if (Adapter->Shared)
     {
-        /* The OS stops the shared endpoints when it takes the controller over; the caller queues the transfer again. */
-        if (Completion != XHCI_CC_TIMEOUT && (Completion < XHCI_CC_STOPPED || Completion > XHCI_CC_STOPPED_SHORT))
+        if (Completion != XHCI_CC_TIMEOUT)
             UsbNetSetLink(Adapter, FALSE);
 
         return;

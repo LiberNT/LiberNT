@@ -10,6 +10,9 @@ include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
 list(APPEND SOURCE_CRT_TESTS
+    ../crt/_i64toa.c
+    ../crt/isascii.c
+    ../crt/isctype.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
@@ -24,6 +27,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
+    ../crt/_memicmp.c
     ../crt/mbstowcs.c
     ../crt/setjmp.c
     ../crt/sprintf.c
@@ -31,6 +35,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strlen.c
     ../crt/strtoul.c
     ../crt/wcstombs.c
+    ../crt/wcsstr.c
     ../crt/wcstoul.c
 )
 
@@ -54,10 +59,14 @@ set(ALPC_SOURCE
     TpAlpc.c)
 
 list(APPEND SOURCE
+    RtlEncodableLength.c
     ThreadLastSystemCall.c
+    LdrSystemDllRelocation.c
+    CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
+    ConDrvRelativeOpen.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
@@ -69,17 +78,22 @@ list(APPEND SOURCE
     wow64_native_process.c
     KnownDlls.c
     LdrBaseAddressIndex.c
+    LdrBoundImports.c
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
+    LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
+    LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
     Breakpoint.c
+    BusyProcessorInterrupts.c
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
+    LoadAppHive.c
     locale.c
     memmove.c
     memset.c
@@ -94,7 +108,10 @@ list(APPEND SOURCE
     NtAllocateVirtualMemory.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
+    NtConvertAuxiliaryCounter.c
+    NtCopyFileChunk.c
     NtCreateFile.c
+    NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
@@ -111,6 +128,7 @@ list(APPEND SOURCE
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
     NtGetContextThread.c
+    NtGetNlsSectionPtr.c
     NtGetCurrentProcessorNumberEx.c
     NtImpersonateAnonymousToken.c
     NtInitializeRegistry.c
@@ -133,11 +151,14 @@ list(APPEND SOURCE
     NtPowerInformation.c
     NtProtectVirtualMemory.c
     NtOpenMaximumAllowed.c
+    ObDosDevicesLuid.c
+    ObCreateAccess.c
     ObTraverse.c
     NtOpenFileBackupIntent.c
     NtQueryAttributesFile.c
     NtQueryInformationFile.c
     NtQueryDirectoryFile.c
+    InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
     NtQueryInformationToken.c
@@ -149,11 +170,17 @@ list(APPEND SOURCE
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
     NtQuerySecurityObject.c
+    NtSetSecurityObjectOwner.c
     NtSetSecurityObjectStatus.c
+    PageFileReadAhead.c
+    SectionCommitRelease.c
+    SectionReserveCommit.c
     PipeMailslotSecurity.c
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
+    NativeProcessorArchitecture.c
+    SystemMemoryStatistics.c
     NtQuerySystemMemoryInformation.c
     NtQueryValueKey.c
     NtQueryVolumeInformationFile.c
@@ -171,13 +198,17 @@ list(APPEND SOURCE
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
     NtStartProfile.c
+    NtTerminateProcess.c
     NtTerminateThread.c
     NtUnloadDriver.c
     NtWnfState.c
     NtWriteFile.c
     NtWriteFileNonCached.c
+    NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
+    PsAttributeProbe.c
     probelib.c
+    QueryPadding.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
     RtlBitmap.c
@@ -193,11 +224,13 @@ list(APPEND SOURCE
     RtlDebugInformation.c
     RtlDeleteAce.c
     RtlDetermineDosPathNameType.c
+    RtlIsDosDeviceName_U.c
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
+    ObjectAceInheritance.c
     ObjectTypeIndex.c
     ObHandleRace.c
     LinkReparseLimit.c
@@ -223,6 +256,7 @@ list(APPEND SOURCE
     RtlGetLongestNtPathLength.c
     RtlGetNtProductType.c
     RtlGetVersion.c
+    RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c
     RtlHeapApis.c
     RtlGetProductInfo.c
@@ -255,9 +289,11 @@ list(APPEND SOURCE
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
+    RtlSecondsSince1980ToTime.c
     RtlReAllocateHeap.c
     RtlSRWLock.c
     RtlRemovePrivileges.c
+    RtlReportSilentProcessExit.c
     SehHandlerLocals.c
     RtlUnhandledExceptionFilter.c
     RtlUnicodeStringToAnsiString.c
@@ -280,6 +316,8 @@ list(APPEND SOURCE
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
+    UserProcessImageAccess.c
+    Wow64ProcessParameters.c
     precomp.h)
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
@@ -295,7 +333,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/LdrScp.S
@@ -305,7 +343,8 @@ elseif(ARCH STREQUAL "amd64")
         amd64/x87Exception.S
     )
 elseif(ARCH STREQUAL "arm64")
-    list(APPEND SOURCE RtlVirtualUnwindEcContext.c)
+    list(APPEND SOURCE RtlRestoreContextArm64.c RtlVirtualUnwindEcContext.c)
+    add_asm_files(ntdll_apitest_asm arm64/RtlRestoreContext.S)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE InstructionCacheMigration.c)
 endif()
@@ -347,6 +386,9 @@ add_executable(emulation_apitest EXCLUDE_FROM_ALL
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})
+elseif(ARCH STREQUAL "arm64")
+    add_asm_files(emulation_apitest_asm arm64/RtlRestoreContext.S)
+    target_sources(emulation_apitest PRIVATE RtlRestoreContextArm64.c ${emulation_apitest_asm})
 endif()
 target_link_libraries(emulation_apitest wine ${PSEH_LIB})
 set_module_type(emulation_apitest win32cui)

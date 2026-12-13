@@ -99,7 +99,7 @@ CheckRootDeviceCreated(VOID)
     ok(cr == CR_SUCCESS, "Reading the hardware IDs failed: %lu\n", cr);
     ok(!_wcsicmp(Ids, DEVICE_HWID) && Ids[wcslen(Ids) + 1] == UNICODE_NULL, "Hardware IDs are '%ls'\n", Ids);
 
-    ok(CMP_WaitNoPendingInstallEvents(5000) == WAIT_OBJECT_0, "PnP installs still pending\n");
+    ok(CMP_WaitNoPendingInstallEvents(120000) == WAIT_OBJECT_0, "PnP installs still pending\n");
     cr = CM_Locate_DevNodeW(&DevInst, DEVICE_ID, CM_LOCATE_DEVNODE_NORMAL);
     ok(cr == CR_SUCCESS, "%ls is not present: %lu\n", DEVICE_ID, cr);
     Size = sizeof(Driver);

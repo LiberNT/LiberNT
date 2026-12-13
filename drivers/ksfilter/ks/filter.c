@@ -135,10 +135,8 @@ IKsProcessingObject_fnRelease(
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, lpVtblKsProcessingObject);
 
-    InterlockedDecrement(&This->ref);
-
     /* Return new reference count */
-    return This->ref;
+    return InterlockedDecrement(&This->ref);
 }
 
 VOID
@@ -325,10 +323,8 @@ IKsControl_fnRelease(
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, lpVtblKsControl);
 
-    InterlockedDecrement(&This->ref);
-
     /* Return new reference count */
-    return This->ref;
+    return InterlockedDecrement(&This->ref);
 }
 
 NTSTATUS
@@ -453,16 +449,17 @@ IKsFilter_fnRelease(
     IKsFilter * iface)
 {
     IKsFilterImpl * This = (IKsFilterImpl*)CONTAINING_RECORD(iface, IKsFilterImpl, Header.OuterUnknown);
+    LONG Count;
 
-    InterlockedDecrement(&This->ref);
+    Count = InterlockedDecrement(&This->ref);
 
-    if (This->ref == 0)
+    if (Count == 0)
     {
         FreeItem(This);
         return 0;
     }
     /* Return new reference count */
-    return This->ref;
+    return Count;
 
 }
 
@@ -721,6 +718,7 @@ IKsFilter_DispatchClose(
     IKsFilterImpl * This;
     PKSOBJECT_CREATE_ITEM CreateItems;
     NTSTATUS Status;
+    ULONG Index;
 
     /* obtain filter from object header */
     Status = IKsFilter_GetFilterFromIrp(Irp, &Filter);
@@ -729,6 +727,9 @@ IKsFilter_DispatchClose(
 
     /* get our real implementation */
     This = (IKsFilterImpl*)CONTAINING_RECORD(Filter, IKsFilterImpl, Header.OuterUnknown);
+
+    for (Index = 0; This->Filter.Descriptor && Index < This->Filter.Descriptor->PinDescriptorsCount; Index++)
+        ASSERT(This->FirstPin[Index] == NULL);
 
     /* does the driver support notifications */
     if (This->Filter.Descriptor && This->Filter.Descriptor->Dispatch && This->Filter.Descriptor->Dispatch->Close)
@@ -1447,6 +1448,7 @@ IKsFilter_AddPin(
 
     /* store pin */
     BasicHeader->Next.Pin = Pin;
+    This->PinInstanceCount[Pin->Id]++;
 }
 
 VOID
@@ -1903,7 +1905,7 @@ KspCreateFilter(
     IKsFilter_AttachFilterToFilterFactory(This, This->Header.Parent.KsFilterFactory);
 
     /* completed initialization */
-    DPRINT1("KspCreateFilter done %lx KsDevice %p\n", Status, This->Header.KsDevice);
+    DPRINT("KspCreateFilter done %lx KsDevice %p\n", Status, This->Header.KsDevice);
     return Status;
 }
 

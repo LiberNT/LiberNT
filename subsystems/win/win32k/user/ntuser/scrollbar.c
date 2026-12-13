@@ -197,6 +197,9 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
          return FALSE;
    }
 
+   /* A Kvantum theme without scroll arrows gives the whole bar to the track */
+   if (gspv.lntscroll.bNoArrows)
+      Thumb = 0;
    ThumbPos = Thumb;
    // Calculate Thumb
    if(cxy <= (2 * Thumb))
@@ -217,6 +220,7 @@ IntCalculateThumb(PWND Wnd, LONG idObject, PSCROLLBARINFO psbi, PSBDATA pSBData)
    else
    {
       ThumbBox = pSBData->page ? MINTRACKTHUMB : UserGetSystemMetrics(SM_CXHTHUMB);
+      ThumbBox = max(ThumbBox, EngMulDiv(gspv.lntscroll.iMinThumb, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96, 96));
       cxy -= (2 * Thumb);
       if(cxy >= ThumbBox)
       {
@@ -555,15 +559,24 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
          pSBData->posMax = lpsi->nMax;
          bChangeParams = TRUE;
       }
+      else
+      {
+         /* A range never set reads as 0..100 while Info holds 0..0: setting 0..0 changes what is read, not the bar */
+         pSBData->posMin = lpsi->nMin;
+         pSBData->posMax = lpsi->nMax;
+      }
    }
 
    // Make sure the page size is valid
-   MaxPage = abs(Info->nMax - Info->nMin) + 1;
+   MaxPage = (UINT)Info->nMax - (UINT)Info->nMin;
+   if ((int)MaxPage < 0)
+      MaxPage = 0U - MaxPage;
+   MaxPage++;
    if (Info->nPage > MaxPage)
       pSBData->page = Info->nPage = MaxPage;
 
    // Make sure the pos is inside the range
-   MaxPos = Info->nMax + 1 - (int)max(Info->nPage, 1);
+   MaxPos = (int)((UINT)Info->nMax + 1U - max(Info->nPage, 1U));
    ASSERT(MaxPos >= Info->nMin);
    if (Info->nPos < Info->nMin)
       pSBData->pos = Info->nPos = Info->nMin;
@@ -578,7 +591,7 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
    if (lpsi->fMask & (SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL))
    {
       new_flags = SBINFO_GETFLAGS(Window->pSBInfo, nBar);
-      if (Info->nMin + (int)max(Info->nPage, 1) > Info->nMax)
+      if ((int)((UINT)Info->nMin + max(Info->nPage, 1U)) > Info->nMax)
       {
          // Hide or disable scrollbar
          if (lpsi->fMask & SIF_DISABLENOSCROLL)
@@ -675,7 +688,9 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
             UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
             UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
             UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
-            if (bChangeParams || (OldPos != pSBData->pos))
+            /* A caller that says it is the theme engine draws the window's bar itself, at once */
+            if ((nBar == SB_CTL || !(lpsi->fMask & SIF_THEMED)) &&
+                (bChangeParams || (OldPos != pSBData->pos)))
                co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
          }
       }
@@ -726,6 +741,7 @@ co_IntGetScrollBarInfo(PWND Window, LONG idObject, PSCROLLBARINFO psbi)
    IntCalculateThumb(Window, Bar, sbi, pSBData);
 
    RtlCopyMemory(psbi, sbi, sizeof(*psbi));
+   psbi->cbSize = sizeof(*psbi);
 
     // Scrollbar state
     psbi->rgstate[0] = 0;

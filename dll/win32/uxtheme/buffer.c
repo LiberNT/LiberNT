@@ -21,6 +21,7 @@
 
 #include <stdlib.h>
 #include <stdarg.h>
+#include <assert.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -30,6 +31,7 @@
 #include "uxtheme.h"
 
 #include "wine/debug.h"
+#include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(uxtheme);
 
@@ -289,6 +291,383 @@ HRESULT WINAPI GetBufferedPaintTargetRect(HPAINTBUFFER bufferhandle, RECT *rect)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+enum animbuffer_state
+{
+    ANIMBUFFER_FREE,
+    ANIMBUFFER_PAINTING,
+    ANIMBUFFER_RUNNING,
+};
+
+struct animbuffer
+{
+    struct list entry;
+    DWORD thread;
+    enum animbuffer_state state;
+    HWND hwnd;
+    HDC targetdc;
+    RECT rect;
+    RECT exclude;
+    BP_BUFFERFORMAT format;
+    BOOL nonclient;
+    BP_ANIMATIONPARAMS params;
+    BP_ANIMATIONPARAMS pending;
+    struct paintbuffer *from;
+    struct paintbuffer *to;
+    DWORD start;
+    SIZE window;
+    BOOL updating;
+    BOOL rendering;
+    BOOL timer;
+};
+
+#define ANIMBUFFER_TIMER_INTERVAL 50
+
+/* TODO: running animation buffers of a window destroyed before its timer ends are not pruned */
+static struct list animbuffers = LIST_INIT(animbuffers);
+static CRITICAL_SECTION animbuffers_cs;
+static CRITICAL_SECTION_DEBUG animbuffers_cs_debug =
+{
+    0, 0, &animbuffers_cs,
+    { &animbuffers_cs_debug.ProcessLocksList, &animbuffers_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": animbuffers_cs") }
+};
+static CRITICAL_SECTION animbuffers_cs = { &animbuffers_cs_debug, -1, 0, 0, 0, 0 };
+
+static struct paintbuffer *create_animation_paintbuffer(HDC targetdc, const RECT *rect,
+                                                        BP_BUFFERFORMAT format, DWORD flags)
+{
+    struct paintbuffer *buffer;
+    HDC memorydc;
+
+    buffer = get_buffer_obj(BeginBufferedPaint(targetdc, rect, format, NULL, &memorydc));
+    if (buffer && (flags & BPPF_ERASE))
+        BufferedPaintClear((HPAINTBUFFER)buffer, NULL);
+    return buffer;
+}
+
+static struct animbuffer *find_animbuffer(const struct animbuffer *handle)
+{
+    struct animbuffer *buffer, *found = NULL;
+    DWORD thread = GetCurrentThreadId();
+
+    EnterCriticalSection(&animbuffers_cs);
+    LIST_FOR_EACH_ENTRY(buffer, &animbuffers, struct animbuffer, entry)
+    {
+        if (buffer == handle && buffer->thread == thread)
+        {
+            found = buffer;
+            break;
+        }
+    }
+    LeaveCriticalSection(&animbuffers_cs);
+    return found;
+}
+
+static struct animbuffer *find_running_animbuffer(HWND hwnd, BOOL rendering)
+{
+    struct animbuffer *buffer, *found = NULL;
+    DWORD thread = GetCurrentThreadId();
+
+    EnterCriticalSection(&animbuffers_cs);
+    LIST_FOR_EACH_ENTRY(buffer, &animbuffers, struct animbuffer, entry)
+    {
+        if (buffer->thread == thread && buffer->state == ANIMBUFFER_RUNNING &&
+            buffer->hwnd == hwnd && (!rendering || buffer->rendering))
+        {
+            found = buffer;
+            break;
+        }
+    }
+    LeaveCriticalSection(&animbuffers_cs);
+    return found;
+}
+
+static struct animbuffer *find_conflicting_animbuffer(HWND hwnd, const RECT *rect)
+{
+    struct animbuffer *buffer, *found = NULL;
+    DWORD thread = GetCurrentThreadId();
+    RECT overlap;
+
+    EnterCriticalSection(&animbuffers_cs);
+    LIST_FOR_EACH_ENTRY(buffer, &animbuffers, struct animbuffer, entry)
+    {
+        if (buffer->thread == thread && buffer->state == ANIMBUFFER_RUNNING &&
+            buffer->hwnd == hwnd && !EqualRect(rect, &buffer->rect) &&
+            IntersectRect(&overlap, rect, &buffer->rect))
+        {
+            found = buffer;
+            break;
+        }
+    }
+    LeaveCriticalSection(&animbuffers_cs);
+    return found;
+}
+
+static struct animbuffer *find_updatable_animbuffer(HWND hwnd, const RECT *rect, const RECT *exclude,
+                                                    BP_BUFFERFORMAT format,
+                                                    const BP_ANIMATIONPARAMS *params)
+{
+    struct animbuffer *buffer, *found = NULL;
+    DWORD thread = GetCurrentThreadId();
+
+    if (!hwnd)
+        return NULL;
+
+    EnterCriticalSection(&animbuffers_cs);
+    LIST_FOR_EACH_ENTRY(buffer, &animbuffers, struct animbuffer, entry)
+    {
+        if (buffer->thread == thread && buffer->state == ANIMBUFFER_RUNNING &&
+            buffer->format == format && buffer->hwnd == hwnd &&
+            EqualRect(rect, &buffer->rect) && EqualRect(exclude, &buffer->exclude) &&
+            !(params->dwFlags & 1) == !buffer->nonclient)
+        {
+            found = buffer;
+            break;
+        }
+    }
+    LeaveCriticalSection(&animbuffers_cs);
+    return found;
+}
+
+static void free_animbuffer(struct animbuffer *buffer)
+{
+    assert(buffer->state == ANIMBUFFER_FREE);
+    assert(!buffer->timer);
+
+    EnterCriticalSection(&animbuffers_cs);
+    list_remove(&buffer->entry);
+    LeaveCriticalSection(&animbuffers_cs);
+
+    if (buffer->from)
+        free_paintbuffer(buffer->from);
+    if (buffer->to)
+        free_paintbuffer(buffer->to);
+    free(buffer);
+}
+
+static int clip_animbuffer_target(const struct animbuffer *buffer, HDC hdc)
+{
+    int saved = SaveDC(hdc);
+
+    IntersectClipRect(hdc, buffer->rect.left, buffer->rect.top, buffer->rect.right, buffer->rect.bottom);
+    if (!IsRectEmpty(&buffer->exclude))
+        ExcludeClipRect(hdc, buffer->exclude.left, buffer->exclude.top,
+                        buffer->exclude.right, buffer->exclude.bottom);
+    return saved;
+}
+
+static void copy_paintbuffer(const struct animbuffer *buffer, HDC hdc, const struct paintbuffer *source)
+{
+    BitBlt(hdc, buffer->rect.left, buffer->rect.top,
+           buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
+           source->memorydc, buffer->rect.left, buffer->rect.top, SRCCOPY);
+}
+
+static BOOL fade_paintbuffer(const struct animbuffer *buffer, HDC hdc, const struct paintbuffer *source,
+                             DWORD elapsed)
+{
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 0, 0 };
+    DWORD duration = buffer->params.dwDuration;
+
+    if (!hdc || !source || !duration)
+        return FALSE;
+
+    blend.SourceConstantAlpha = (BYTE)(min(elapsed, duration) * 255 / duration);
+    return GdiAlphaBlend(hdc, buffer->rect.left, buffer->rect.top,
+                         buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
+                         source->memorydc, buffer->rect.left, buffer->rect.top,
+                         buffer->rect.right - buffer->rect.left, buffer->rect.bottom - buffer->rect.top,
+                         blend);
+}
+
+static void get_animbuffer_window_size(HWND hwnd, SIZE *size)
+{
+    RECT rc;
+
+    GetWindowRect(hwnd, &rc);
+    size->cx = rc.right - rc.left;
+    size->cy = rc.bottom - rc.top;
+}
+
+static BOOL animbuffer_window_size_matches(const struct animbuffer *buffer)
+{
+    SIZE size;
+
+    if (!IsWindow(buffer->hwnd))
+        return FALSE;
+
+    get_animbuffer_window_size(buffer->hwnd, &size);
+    return size.cx == buffer->window.cx && size.cy == buffer->window.cy;
+}
+
+static void redraw_animbuffer_target(struct animbuffer *buffer)
+{
+    UINT flags = RDW_INVALIDATE | RDW_UPDATENOW;
+    HRGN region, exclude;
+    RECT rc;
+
+    region = CreateRectRgnIndirect(&buffer->rect);
+    if (!region)
+        return;
+
+    if (!IsRectEmpty(&buffer->exclude))
+    {
+        exclude = CreateRectRgnIndirect(&buffer->exclude);
+        if (exclude)
+        {
+            CombineRgn(region, region, exclude, RGN_DIFF);
+            DeleteObject(exclude);
+        }
+    }
+
+    if (buffer->nonclient)
+    {
+        GetWindowRect(buffer->hwnd, &rc);
+        MapWindowPoints(NULL, buffer->hwnd, (POINT *)&rc, 2);
+        OffsetRgn(region, rc.left, rc.top);
+        flags |= RDW_FRAME;
+    }
+
+    buffer->rendering = TRUE;
+    RedrawWindow(buffer->hwnd, NULL, region, flags);
+    buffer->rendering = FALSE;
+    DeleteObject(region);
+}
+
+static void CALLBACK animbuffer_timer_proc(HWND hwnd, UINT message, UINT_PTR id, DWORD time);
+
+static void destroy_animbuffer_animation(struct animbuffer *buffer)
+{
+    if (!buffer->timer)
+        return;
+
+    KillTimer(buffer->hwnd, (UINT_PTR)buffer);
+    buffer->timer = FALSE;
+}
+
+static HRESULT create_animbuffer_animation(struct animbuffer *buffer)
+{
+    assert(!buffer->timer);
+
+    if (!buffer->hwnd || buffer->params.dwDuration == 0 ||
+        (buffer->params.style != BPAS_LINEAR && buffer->params.style != BPAS_CUBIC &&
+         buffer->params.style != BPAS_SINE))
+        return E_FAIL;
+
+    /* TODO: BPAS_CUBIC and BPAS_SINE fade with the linear curve */
+    buffer->start = GetTickCount();
+    if (!SetTimer(buffer->hwnd, (UINT_PTR)buffer, ANIMBUFFER_TIMER_INTERVAL, animbuffer_timer_proc))
+        return E_FAIL;
+
+    buffer->timer = TRUE;
+    return S_OK;
+}
+
+static HRESULT start_animbuffer_animation(struct animbuffer *buffer)
+{
+    HRESULT hr;
+
+    assert(buffer->state == ANIMBUFFER_PAINTING);
+
+    buffer->rendering = FALSE;
+    if (buffer->hwnd)
+    {
+        get_animbuffer_window_size(buffer->hwnd, &buffer->window);
+        hr = create_animbuffer_animation(buffer);
+        if (SUCCEEDED(hr))
+        {
+            buffer->state = ANIMBUFFER_RUNNING;
+            return hr;
+        }
+    }
+    else
+    {
+        hr = E_FAIL;
+    }
+
+    buffer->hwnd = NULL;
+    buffer->state = ANIMBUFFER_FREE;
+    return hr;
+}
+
+static void end_animbuffer_animation(struct animbuffer *buffer)
+{
+    assert(buffer->state == ANIMBUFFER_RUNNING);
+
+    buffer->start = 0;
+    redraw_animbuffer_target(buffer);
+    destroy_animbuffer_animation(buffer);
+    buffer->hwnd = NULL;
+    buffer->rendering = FALSE;
+    buffer->state = ANIMBUFFER_FREE;
+}
+
+static HRESULT update_animbuffer_animation(struct animbuffer *buffer)
+{
+    HRESULT hr = S_OK;
+
+    assert(buffer->state == ANIMBUFFER_PAINTING);
+
+    get_animbuffer_window_size(buffer->hwnd, &buffer->window);
+    if (buffer->pending.style != BPAS_NONE && buffer->pending.dwDuration != 0)
+    {
+        destroy_animbuffer_animation(buffer);
+        buffer->params = buffer->pending;
+        hr = create_animbuffer_animation(buffer);
+    }
+    buffer->state = ANIMBUFFER_RUNNING;
+    return hr;
+}
+
+static void paint_animbuffer_immediate(const struct animbuffer *buffer, const struct paintbuffer *source)
+{
+    int saved;
+
+    if (!buffer->targetdc || !source)
+        return;
+
+    saved = clip_animbuffer_target(buffer, buffer->targetdc);
+    copy_paintbuffer(buffer, buffer->targetdc, source);
+    RestoreDC(buffer->targetdc, saved);
+}
+
+static void paint_animbuffer_frame(const struct animbuffer *buffer, HDC hdc, DWORD elapsed)
+{
+    int saved;
+
+    if (buffer->state != ANIMBUFFER_RUNNING || !buffer->hwnd || !buffer->timer ||
+        !buffer->from || !buffer->to || !animbuffer_window_size_matches(buffer))
+        return;
+
+    saved = clip_animbuffer_target(buffer, hdc);
+    copy_paintbuffer(buffer, hdc, buffer->from);
+    fade_paintbuffer(buffer, hdc, buffer->to, elapsed);
+    RestoreDC(hdc, saved);
+}
+
+static void CALLBACK animbuffer_timer_proc(HWND hwnd, UINT message, UINT_PTR id, DWORD time)
+{
+    struct animbuffer *buffer = find_animbuffer((const struct animbuffer *)id);
+
+    if (!buffer || buffer->state != ANIMBUFFER_RUNNING)
+    {
+        KillTimer(hwnd, id);
+        return;
+    }
+
+    if (GetTickCount() - buffer->start < buffer->params.dwDuration &&
+        animbuffer_window_size_matches(buffer))
+    {
+        redraw_animbuffer_target(buffer);
+        return;
+    }
+
+    end_animbuffer_animation(buffer);
+    free_animbuffer(buffer);
+}
+#endif
+
 /***********************************************************************
  *      BeginBufferedAnimation                             (UXTHEME.@)
  */
@@ -297,10 +676,130 @@ HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC hdcTarget, const R
                                                BP_ANIMATIONPARAMS *pAnimationParams, HDC *phdcFrom,
                                                HDC *phdcTo)
 {
+#ifdef __REACTOS__
+    struct animbuffer *buffer, *conflict;
+    DWORD flags;
+    RECT exclude;
+
+    TRACE("(%p %p %s %u %p %p %p %p)\n", hwnd, hdcTarget, wine_dbgstr_rect(rcTarget), dwFormat,
+          pPaintParams, pAnimationParams, phdcFrom, phdcTo);
+
+    if (phdcFrom)
+        *phdcFrom = NULL;
+    if (phdcTo)
+        *phdcTo = NULL;
+    if (!phdcFrom || !phdcTo || !pAnimationParams)
+        return NULL;
+
+    if ((pPaintParams && pPaintParams->cbSize != sizeof(*pPaintParams)) ||
+        pAnimationParams->cbSize != sizeof(*pAnimationParams) ||
+        !hdcTarget || !rcTarget || IsRectEmpty(rcTarget) ||
+        (int)dwFormat > BPBF_TOPDOWNMONODIB || (int)pAnimationParams->style > BPAS_SINE ||
+        (pPaintParams && pPaintParams->prcExclude && IsRectEmpty(pPaintParams->prcExclude)))
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
+
+    /* TODO: pPaintParams->pBlendFunction is not applied when the target is updated */
+    flags = pPaintParams ? pPaintParams->dwFlags : 0;
+    if (pPaintParams && pPaintParams->prcExclude)
+        exclude = *pPaintParams->prcExclude;
+    else
+        SetRectEmpty(&exclude);
+
+    if (!hwnd && !(flags & BPPF_NOCLIP) && GetObjectType(hdcTarget) == OBJ_DC)
+        hwnd = WindowFromDC(hdcTarget);
+
+    if (hwnd)
+    {
+        while ((conflict = find_conflicting_animbuffer(hwnd, rcTarget)))
+        {
+            end_animbuffer_animation(conflict);
+            free_animbuffer(conflict);
+        }
+    }
+
+    buffer = find_updatable_animbuffer(hwnd, rcTarget, &exclude, dwFormat, pAnimationParams);
+    if (buffer)
+    {
+        assert(buffer->from);
+        assert(buffer->to);
+
+        buffer->updating = TRUE;
+        buffer->pending = *pAnimationParams;
+        SelectClipRgn(buffer->from->memorydc, NULL);
+        if (!fade_paintbuffer(buffer, buffer->from->memorydc, buffer->to, GetTickCount() - buffer->start))
+        {
+            BufferedPaintClear((HPAINTBUFFER)buffer->from, NULL);
+            *phdcFrom = buffer->from->memorydc;
+        }
+        SelectClipRgn(buffer->to->memorydc, NULL);
+        if (flags & BPPF_ERASE)
+            BufferedPaintClear((HPAINTBUFFER)buffer->to, NULL);
+        *phdcTo = buffer->to->memorydc;
+    }
+    else
+    {
+        buffer = calloc(1, sizeof(*buffer));
+        if (!buffer)
+        {
+            SetLastError(E_OUTOFMEMORY);
+            return NULL;
+        }
+
+        buffer->thread = GetCurrentThreadId();
+        buffer->format = dwFormat;
+        buffer->params = *pAnimationParams;
+        buffer->nonclient = !!(flags & BPPF_NONCLIENT);
+        if (hwnd && GetObjectType(hdcTarget) == OBJ_DC &&
+            pAnimationParams->style != BPAS_NONE && pAnimationParams->dwDuration != 0)
+        {
+            buffer->to = create_animation_paintbuffer(hdcTarget, rcTarget, dwFormat, flags | BPPF_NOCLIP);
+            buffer->from = create_animation_paintbuffer(hdcTarget, rcTarget, dwFormat, flags | BPPF_NOCLIP);
+            if (!buffer->to || !buffer->from)
+            {
+                if (buffer->to)
+                    free_paintbuffer(buffer->to);
+                if (buffer->from)
+                    free_paintbuffer(buffer->from);
+                free(buffer);
+                SetLastError(E_OUTOFMEMORY);
+                return NULL;
+            }
+            *phdcFrom = buffer->from->memorydc;
+        }
+        else
+        {
+            buffer->to = create_animation_paintbuffer(hdcTarget, rcTarget, dwFormat, flags);
+            if (!buffer->to)
+            {
+                free(buffer);
+                SetLastError(E_OUTOFMEMORY);
+                return NULL;
+            }
+        }
+        *phdcTo = buffer->to->memorydc;
+
+        EnterCriticalSection(&animbuffers_cs);
+        list_add_tail(&animbuffers, &buffer->entry);
+        LeaveCriticalSection(&animbuffers_cs);
+    }
+
+    buffer->targetdc = hdcTarget;
+    buffer->hwnd = hwnd;
+    buffer->rect = *rcTarget;
+    buffer->exclude = exclude;
+    buffer->window.cx = 0;
+    buffer->window.cy = 0;
+    buffer->state = ANIMBUFFER_PAINTING;
+    return (HANIMATIONBUFFER)buffer;
+#else
     FIXME("Stub (%p %p %p %u %p %p %p %p)\n", hwnd, hdcTarget, rcTarget, dwFormat,
           pPaintParams, pAnimationParams, phdcFrom, phdcTo);
 
     return NULL;
+#endif
 }
 
 /***********************************************************************
@@ -308,9 +807,32 @@ HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC hdcTarget, const R
  */
 BOOL WINAPI BufferedPaintRenderAnimation(HWND hwnd, HDC hdcTarget)
 {
+#ifdef __REACTOS__
+    struct animbuffer *buffer;
+    DWORD thread = GetCurrentThreadId();
+    DWORD elapsed;
+
+    TRACE("(%p %p)\n", hwnd, hdcTarget);
+
+    if (!find_running_animbuffer(hwnd, TRUE))
+        return FALSE;
+
+    EnterCriticalSection(&animbuffers_cs);
+    LIST_FOR_EACH_ENTRY(buffer, &animbuffers, struct animbuffer, entry)
+    {
+        if (buffer->thread != thread || buffer->state != ANIMBUFFER_RUNNING || buffer->hwnd != hwnd)
+            continue;
+
+        elapsed = min(GetTickCount() - buffer->start, buffer->params.dwDuration);
+        paint_animbuffer_frame(buffer, hdcTarget, elapsed);
+    }
+    LeaveCriticalSection(&animbuffers_cs);
+    return TRUE;
+#else
     FIXME("Stub (%p %p)\n", hwnd, hdcTarget);
 
     return FALSE;
+#endif
 }
 
 /***********************************************************************
@@ -318,9 +840,22 @@ BOOL WINAPI BufferedPaintRenderAnimation(HWND hwnd, HDC hdcTarget)
  */
 HRESULT WINAPI BufferedPaintStopAllAnimations(HWND hwnd)
 {
+#ifdef __REACTOS__
+    struct animbuffer *buffer;
+
+    TRACE("(%p)\n", hwnd);
+
+    while ((buffer = find_running_animbuffer(hwnd, FALSE)))
+    {
+        end_animbuffer_animation(buffer);
+        free_animbuffer(buffer);
+    }
+    return S_OK;
+#else
     FIXME("Stub (%p)\n", hwnd);
 
     return E_NOTIMPL;
+#endif
 }
 
 /***********************************************************************
@@ -328,7 +863,59 @@ HRESULT WINAPI BufferedPaintStopAllAnimations(HWND hwnd)
  */
 HRESULT WINAPI EndBufferedAnimation(HANIMATIONBUFFER hbpAnimation, BOOL fUpdateTarget)
 {
+#ifdef __REACTOS__
+    struct animbuffer *buffer;
+    HRESULT hr = S_OK;
+
+    TRACE("(%p %u)\n", hbpAnimation, fUpdateTarget);
+
+    if (!hbpAnimation)
+        return E_INVALIDARG;
+
+    buffer = find_animbuffer(hbpAnimation);
+    if (!buffer)
+        return E_INVALIDARG;
+
+    if (buffer->state != ANIMBUFFER_PAINTING)
+        return E_FAIL;
+
+    GdiFlush();
+    if (buffer->updating)
+    {
+        hr = update_animbuffer_animation(buffer);
+        if (SUCCEEDED(hr))
+        {
+            paint_animbuffer_immediate(buffer, buffer->from);
+            buffer->targetdc = NULL;
+            return hr;
+        }
+
+        end_animbuffer_animation(buffer);
+        paint_animbuffer_immediate(buffer, buffer->to);
+    }
+    else if (fUpdateTarget)
+    {
+        if (buffer->from && GetObjectType(buffer->targetdc) == OBJ_DC)
+        {
+            hr = start_animbuffer_animation(buffer);
+            paint_animbuffer_immediate(buffer, SUCCEEDED(hr) ? buffer->from : buffer->to);
+            buffer->targetdc = NULL;
+            if (SUCCEEDED(hr))
+                return hr;
+        }
+        else
+        {
+            paint_animbuffer_immediate(buffer, buffer->to);
+        }
+    }
+
+    buffer->targetdc = NULL;
+    buffer->state = ANIMBUFFER_FREE;
+    free_animbuffer(buffer);
+    return hr;
+#else
     FIXME("Stub (%p %u)\n", hbpAnimation, fUpdateTarget);
 
     return E_NOTIMPL;
+#endif
 }

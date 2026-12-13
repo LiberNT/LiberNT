@@ -52,6 +52,7 @@ static const struct vkd3d_format vkd3d_formats[] =
     {DXGI_FORMAT_R10G10B10A2_UNORM,     VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R10G10B10A2_UINT,      VK_FORMAT_A2B10G10R10_UINT_PACK32,  4,  1, 1,  1, COLOR, 1, UINT},
     {DXGI_FORMAT_R11G11B10_FLOAT,       VK_FORMAT_B10G11R11_UFLOAT_PACK32,  4,  1, 1,  1, COLOR, 1},
+    {DXGI_FORMAT_R9G9B9E5_SHAREDEXP,    VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R8G8_TYPELESS,         VK_FORMAT_R8G8_UNORM,               2,  1, 1,  1, COLOR, 1, TYPELESS},
     {DXGI_FORMAT_R8G8_UNORM,            VK_FORMAT_R8G8_UNORM,               2,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R8G8_UINT,             VK_FORMAT_R8G8_UINT,                2,  1, 1,  1, COLOR, 1, UINT},
@@ -553,33 +554,6 @@ DXGI_FORMAT vkd3d_get_dxgi_format(VkFormat format)
     return DXGI_FORMAT_UNKNOWN;
 }
 
-bool is_valid_feature_level(D3D_FEATURE_LEVEL feature_level)
-{
-    static const D3D_FEATURE_LEVEL valid_feature_levels[] =
-    {
-        D3D_FEATURE_LEVEL_12_2,
-        D3D_FEATURE_LEVEL_12_1,
-        D3D_FEATURE_LEVEL_12_0,
-        D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-        D3D_FEATURE_LEVEL_9_3,
-        D3D_FEATURE_LEVEL_9_2,
-        D3D_FEATURE_LEVEL_9_1,
-        D3D_FEATURE_LEVEL_1_0_CORE,
-    };
-    unsigned int i;
-
-    for (i = 0; i < ARRAY_SIZE(valid_feature_levels); ++i)
-    {
-        if (valid_feature_levels[i] == feature_level)
-            return true;
-    }
-
-    return false;
-}
-
 bool is_write_resource_state(D3D12_RESOURCE_STATES state)
 {
     return state & (D3D12_RESOURCE_STATE_RENDER_TARGET
@@ -631,23 +605,6 @@ bool is_valid_resource_state(D3D12_RESOURCE_STATES state)
     }
 
     return true;
-}
-
-HRESULT return_interface(void *iface, REFIID iface_iid,
-        REFIID requested_iid, void **object)
-{
-    IUnknown *unknown = iface;
-    HRESULT hr;
-
-    if (IsEqualGUID(iface_iid, requested_iid))
-    {
-        *object = unknown;
-        return S_OK;
-    }
-
-    hr = IUnknown_QueryInterface(unknown, requested_iid, object);
-    IUnknown_Release(unknown);
-    return hr;
 }
 
 const char *debug_cpu_handle(D3D12_CPU_DESCRIPTOR_HANDLE handle)
@@ -944,127 +901,6 @@ bool vkd3d_get_program_name(char program_name[PATH_MAX])
 }
 
 #endif  /* HAVE_DECL_PROGRAM_INVOCATION_NAME */
-
-static struct vkd3d_private_data *vkd3d_private_store_get_private_data(
-        const struct vkd3d_private_store *store, const GUID *tag)
-{
-    struct vkd3d_private_data *data;
-
-    LIST_FOR_EACH_ENTRY(data, &store->content, struct vkd3d_private_data, entry)
-    {
-        if (IsEqualGUID(&data->tag, tag))
-            return data;
-    }
-
-    return NULL;
-}
-
-static HRESULT vkd3d_private_store_set_private_data(struct vkd3d_private_store *store,
-        const GUID *tag, const void *data, unsigned int data_size, bool is_object)
-{
-    struct vkd3d_private_data *d, *old_data;
-    const void *ptr = data;
-
-    if (!data)
-    {
-        if ((d = vkd3d_private_store_get_private_data(store, tag)))
-        {
-            vkd3d_private_data_destroy(d);
-            return S_OK;
-        }
-
-        return S_FALSE;
-    }
-
-    if (is_object)
-    {
-        if (data_size != sizeof(IUnknown *))
-            return E_INVALIDARG;
-        ptr = &data;
-    }
-
-    if (!(d = vkd3d_malloc(offsetof(struct vkd3d_private_data, u.data[data_size]))))
-        return E_OUTOFMEMORY;
-
-    d->tag = *tag;
-    d->size = data_size;
-    d->is_object = is_object;
-    memcpy(d->u.data, ptr, data_size);
-    if (is_object)
-        IUnknown_AddRef(d->u.object);
-
-    if ((old_data = vkd3d_private_store_get_private_data(store, tag)))
-        vkd3d_private_data_destroy(old_data);
-    list_add_tail(&store->content, &d->entry);
-
-    return S_OK;
-}
-
-HRESULT vkd3d_get_private_data(struct vkd3d_private_store *store,
-        const GUID *tag, unsigned int *out_size, void *out)
-{
-    const struct vkd3d_private_data *data;
-    HRESULT hr = S_OK;
-    unsigned int size;
-
-    if (!out_size)
-        return E_INVALIDARG;
-
-    vkd3d_mutex_lock(&store->mutex);
-
-    if (!(data = vkd3d_private_store_get_private_data(store, tag)))
-    {
-        *out_size = 0;
-        hr = DXGI_ERROR_NOT_FOUND;
-        goto done;
-    }
-
-    size = *out_size;
-    *out_size = data->size;
-    if (!out)
-        goto done;
-
-    if (size < data->size)
-    {
-        hr = DXGI_ERROR_MORE_DATA;
-        goto done;
-    }
-
-    if (data->is_object)
-        IUnknown_AddRef(data->u.object);
-    memcpy(out, data->u.data, data->size);
-
-done:
-    vkd3d_mutex_unlock(&store->mutex);
-    return hr;
-}
-
-HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
-        const GUID *tag, unsigned int data_size, const void *data)
-{
-    HRESULT hr;
-
-    vkd3d_mutex_lock(&store->mutex);
-
-    hr = vkd3d_private_store_set_private_data(store, tag, data, data_size, false);
-
-    vkd3d_mutex_unlock(&store->mutex);
-    return hr;
-}
-
-HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store,
-        const GUID *tag, const IUnknown *object)
-{
-    const void *data = object ? object : (void *)&object;
-    HRESULT hr;
-
-    vkd3d_mutex_lock(&store->mutex);
-
-    hr = vkd3d_private_store_set_private_data(store, tag, data, sizeof(object), !!object);
-
-    vkd3d_mutex_unlock(&store->mutex);
-    return hr;
-}
 
 VkResult vkd3d_set_vk_object_name_utf8(struct d3d12_device *device, uint64_t vk_object,
         VkDebugReportObjectTypeEXT vk_object_type, const char *name)

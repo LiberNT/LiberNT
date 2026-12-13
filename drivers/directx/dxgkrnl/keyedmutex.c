@@ -389,8 +389,9 @@ DxgkpOpenKeyedMutexCommon(
     _Out_ D3DKMT_HANDLE *OutHandle)
 {
     PDXGKRNL_KEYED_MUTEX Mutex;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(PrivateData == NULL || PrivateDataSize != 0);
     *OutHandle = 0;
     Mutex = DxgkpFindKeyedMutexBySharedHandle(SharedHandle);
     if (Mutex == NULL)
@@ -402,19 +403,31 @@ DxgkpOpenKeyedMutexCommon(
 
     /* Private data is only adopted if the mutex does not already carry some;
      * the creator's copy is the authoritative one. */
-    if (PrivateData != NULL && PrivateDataSize != 0)
+    if (PrivateDataSize != 0)
     {
         ExAcquireFastMutex(&Mutex->Lock);
         if (Mutex->PrivateRuntimeData == NULL)
         {
-            Mutex->PrivateRuntimeData = PrivateData;
-            Mutex->PrivateRuntimeDataSize = PrivateDataSize;
-            PrivateData = NULL;
+            if (PrivateData == NULL)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+            else
+            {
+                Mutex->PrivateRuntimeData = PrivateData;
+                Mutex->PrivateRuntimeDataSize = PrivateDataSize;
+                PrivateData = NULL;
+            }
         }
         ExReleaseFastMutex(&Mutex->Lock);
     }
     if (PrivateData != NULL)
         ExFreePoolWithTag(PrivateData, TAG_DXGK_KEYEDMUTEX);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkpDereferenceKeyedMutex(Mutex);
+        return Status;
+    }
 
     Status = DxgkpPublishKeyedMutexHandle(Mutex, OutHandle);
     if (!NT_SUCCESS(Status))
@@ -455,11 +468,13 @@ DxgkOpenKeyedMutex2(
 
     PAGED_CODE();
 
-    if (pData == NULL)
+    if (pData == NULL || !DxgkKeyedMutexCorePrivateDataSizeValid(pData->PrivateRuntimeDataSize, TRUE))
         return STATUS_INVALID_PARAMETER;
     Status = DxgkpCaptureKeyedMutexPrivateData(pData->pPrivateRuntimeData, pData->PrivateRuntimeDataSize, AccessMode, &PrivateData);
-    if (!NT_SUCCESS(Status))
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
         return Status;
+    /* Windows reads the opener's data only for a mutex created without any. */
+    ASSERT(NT_SUCCESS(Status) || PrivateData == NULL);
     Status = DxgkpOpenKeyedMutexCommon(pData->hSharedHandle, PrivateData, pData->PrivateRuntimeDataSize, &Handle);
     if (!NT_SUCCESS(Status))
         return Status;

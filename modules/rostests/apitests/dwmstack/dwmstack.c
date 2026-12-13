@@ -242,6 +242,8 @@ static const DWM_NAMED_EXPORT DwmApiNamedExports[] =
     {208, "DwmpDxPublishWindowSurface"},
     {209, "DwmpDxGetWindowGpuSurface"},
     {210, "DwmpDxPublishWindowGpuSurface"},
+    {211, "DwmpDxPublishWindowPixels"},
+    {212, "DwmpDxRetireWindowPixels"},
 };
 
 static const char * const DwmApiOrdinalNames[] =
@@ -357,10 +359,12 @@ static const char * const DwmApiOrdinalNames[] =
     "DwmpDxPublishWindowSurface",
     "DwmpDxGetWindowGpuSurface",
     "DwmpDxPublishWindowGpuSurface",
+    "DwmpDxPublishWindowPixels",
+    "DwmpDxRetireWindowPixels",
 };
 
 /* Windows' ordinals 100-207, then the LiberNT DwmpDx extensions from 208. */
-C_ASSERT(sizeof(DwmApiOrdinalNames) / sizeof(DwmApiOrdinalNames[0]) == 111);
+C_ASSERT(sizeof(DwmApiOrdinalNames) / sizeof(DwmApiOrdinalNames[0]) == 113);
 
 static const WORD DwmApiFormerStubOrdinals[] =
 {

@@ -132,9 +132,6 @@ WSPGetOverlappedResult(
     IoStatusBlock = (PIO_STATUS_BLOCK)lpOverlapped;
     Ret = GetOverlappedResult((HANDLE)Handle, lpOverlapped, lpdwBytes, fWait);
 
-    /* HACK: Allow APC to be processed */
-    SleepEx(0, TRUE);
-
     if (!fWait && IoStatusBlock->Status == STATUS_PENDING)
     {
         if (lpErrno)

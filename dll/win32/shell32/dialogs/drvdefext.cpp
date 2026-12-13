@@ -692,6 +692,57 @@ CDrvDefExt::GeneralPageProc(
     return FALSE;
 }
 
+static BOOL GetDriveBackupPath(WCHAR (&path)[MAX_PATH])
+{
+    DWORD size = sizeof(path);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE,
+                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MyComputer\\BackupPath",
+                     NULL, RRF_RT_REG_SZ, NULL, path, &size) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+
+    PathUnquoteSpacesW(path);
+    if (!path[0])
+        return FALSE;
+    if (PathIsRelativeW(path) || PathIsNetworkPathW(path))
+        return TRUE;
+
+    DWORD attributes = GetFileAttributesW(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static BOOL
+GetDriveDefragCommand(WCHAR driveLetter, WCHAR (&path)[MAX_PATH], PWSTR &arguments)
+{
+    WCHAR configured[MAX_PATH];
+    DWORD size = sizeof(configured);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE,
+                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MyComputer\\DefragPath",
+                     NULL, RRF_RT_REG_SZ, NULL, configured, &size) != ERROR_SUCCESS ||
+        !configured[0])
+    {
+        return FALSE;
+    }
+
+    PWSTR volume = configured;
+    while ((volume = wcsstr(volume, L"%c")))
+    {
+        *volume++ = driveLetter;
+        memmove(volume, volume + 1, (wcslen(volume + 1) + 1) * sizeof(WCHAR));
+    }
+
+    const DWORD flags = PPCF_FORCEQUALIFY | PPCF_NODIRECTORIES | PPCF_ADDQUOTES | PPCF_ADDARGUMENTS;
+    if (PathProcessCommandW(configured, path, _countof(path), flags) == -1)
+        return FALSE;
+
+    arguments = PathGetArgsW(path);
+    PathRemoveArgsW(path);
+    PathUnquoteSpacesW(path);
+    DWORD attributes = GetFileAttributesW(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 INT_PTR CALLBACK
 CDrvDefExt::ExtraPageProc(
     HWND hwndDlg,
@@ -705,12 +756,17 @@ CDrvDefExt::ExtraPageProc(
         {
             LPPROPSHEETPAGEW ppsp = (LPPROPSHEETPAGEW)lParam;
             SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)ppsp->lParam);
+            auto drive = reinterpret_cast<CDrvDefExt *>(ppsp->lParam);
+            WCHAR path[MAX_PATH];
+            PWSTR arguments;
+            EnableWindow(GetDlgItem(hwndDlg, 14001), GetDriveDefragCommand(drive->m_wszDrive[0], path, arguments));
+            WCHAR backupPath[MAX_PATH];
+            EnableWindow(GetDlgItem(hwndDlg, 14002), GetDriveBackupPath(backupPath));
             return TRUE;
         }
         case WM_COMMAND:
         {
             WCHAR wszBuf[MAX_PATH];
-            DWORD cbBuf = sizeof(wszBuf);
             CDrvDefExt *pDrvDefExt = reinterpret_cast<CDrvDefExt *>(GetWindowLongPtr(hwndDlg, DWLP_USER));
 
             switch(LOWORD(wParam))
@@ -719,34 +775,20 @@ CDrvDefExt::ExtraPageProc(
                     DialogBoxParamW(shell32_hInstance, MAKEINTRESOURCEW(IDD_CHECK_DISK), hwndDlg, ChkDskDlg, (LPARAM)pDrvDefExt->m_wszDrive);
                     break;
                 case 14001:
-                    if (RegGetValueW(HKEY_LOCAL_MACHINE,
-                                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MyComputer\\DefragPath",
-                                     NULL,
-                                     RRF_RT_REG_SZ,
-                                     NULL,
-                                     (PVOID)wszBuf,
-                                     &cbBuf) == ERROR_SUCCESS)
-                    {
-                        WCHAR wszCmd[MAX_PATH];
-
-                        StringCbPrintfW(wszCmd, sizeof(wszCmd), wszBuf, pDrvDefExt->m_wszDrive[0]);
-
-                        if (ShellExecuteW(hwndDlg, NULL, wszCmd, NULL, NULL, SW_SHOW) <= (HINSTANCE)32)
-                            ERR("Failed to create defrag process %ls\n", wszCmd);
-                    }
+                {
+                    PWSTR arguments;
+                    if (!GetDriveDefragCommand(pDrvDefExt->m_wszDrive[0], wszBuf, arguments))
+                        EnableWindow(GetDlgItem(hwndDlg, 14001), FALSE);
+                    else if (ShellExecuteW(hwndDlg, NULL, wszBuf, arguments, NULL, SW_SHOW) <= (HINSTANCE)32)
+                        ERR("Failed to create defrag process %ls\n", wszBuf);
                     break;
+                }
                 case 14002:
-                    if (RegGetValueW(HKEY_LOCAL_MACHINE,
-                                     L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MyComputer\\BackupPath",
-                                     NULL,
-                                     RRF_RT_REG_SZ,
-                                     NULL,
-                                     (PVOID)wszBuf,
-                                     &cbBuf) == ERROR_SUCCESS)
-                    {
-                        if (ShellExecuteW(hwndDlg, NULL, wszBuf, NULL, NULL, SW_SHOW) <= (HINSTANCE)32)
-                            ERR("Failed to create backup process %ls\n", wszBuf);
-                    }
+                    if (!GetDriveBackupPath(wszBuf))
+                        EnableWindow(GetDlgItem(hwndDlg, 14002), FALSE);
+                    else if (ShellExecuteW(hwndDlg, NULL, wszBuf, NULL, NULL, SW_SHOW) <= (HINSTANCE)32)
+                        ERR("Failed to create backup process %ls\n", wszBuf);
+                    break;
             }
             break;
         }

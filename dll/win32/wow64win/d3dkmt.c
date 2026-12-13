@@ -141,6 +141,7 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetSetSwapChainMetadata(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISetDodIndirectSwapchain(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDICreateBundleObject(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIExtractBundleObject(void *desc);
+W32KAPI NTSTATUS WINAPI NtCreateCompositionSurfaceHandle(OBJECT_ATTRIBUTES *attr, ACCESS_MASK access, HANDLE *handle);
 
 typedef struct
 {
@@ -2531,6 +2532,21 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateBundleObject(UINT *args)
     desc.dwBundleDesiredAccess = desc32->dwBundleDesiredAccess;
     desc.hNtBundleHandle = NULL;
     return NtGdiDdDDICreateBundleObject(&desc);
+}
+
+NTSTATUS WINAPI wow64_NtCreateCompositionSurfaceHandle(UINT *args)
+{
+    const OBJECT_ATTRIBUTES32 *attr32 = get_ptr(&args);
+    ACCESS_MASK access = get_ulong(&args);
+    ULONG *handle32 = get_ptr(&args);
+    struct object_attr64 attr;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status;
+
+    status = NtCreateCompositionSurfaceHandle(objattr_32to64(&attr, attr32), access, handle32 ? &handle : NULL);
+    if (handle32)
+        *handle32 = HandleToULong(handle);
+    return status;
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIExtractBundleObject(UINT *args)

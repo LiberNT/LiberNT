@@ -21,7 +21,6 @@ LIST_ENTRY SmpPagingFileList, SmpDosDevicesList, SmpFileRenameList;
 LIST_ENTRY SmpKnownDllsList, SmpExcludeKnownDllsList;
 LIST_ENTRY SmpSubSystemList, SmpSubSystemsToLoad, SmpSubSystemsToDefer;
 LIST_ENTRY SmpExecuteList, NativeProcessList;
-ULONG SmpBootMuSessionId = -1;
 
 PVOID SmpHeap;
 ULONG SmBaseTag;
@@ -2711,14 +2710,7 @@ SmpLoadDataFromRegistry(OUT PUNICODE_STRING InitialCommand)
                                            &SmpWindowsSubSysProcessId,
                                            InitialCommand,
                                            TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        SMSS_CHECKPOINT(SmpLoadSubSystemsForMuSession, Status);
-    }
-    else
-    {
-        SmpBootMuSessionId = MuSessionId;
-    }
+    if (!NT_SUCCESS(Status)) SMSS_CHECKPOINT(SmpLoadSubSystemsForMuSession, Status);
     return Status;
 }
 

@@ -264,11 +264,9 @@ struct _KPRCB
     UCHAR QuantumEnd;
     UCHAR IdleSchedule;
     BOOLEAN Sleeping;
-    ULONG64 TimerHand;
     ULONG64 TimerRequest;
     ULONG DpcLastCount;
-    LONG DpcSetEventRequest;
-    KEVENT DpcEvent;
+    KEVENT DpcGate;
     KDPC CallDpc;
     LONG ClockKeepAlive;
     LONG DpcWatchdogPeriodTicks;

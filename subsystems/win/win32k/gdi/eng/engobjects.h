@@ -138,6 +138,11 @@ typedef struct _SHARED_FACE {
   BOOL          CmapCached;
   ULONG         CmapFirst;
   ULONG         CmapLast;
+  /* GSUB table and the offset of its vertical substitution feature, loaded lazily */
+  BOOL          VertCached;
+  PBYTE         Gsub;
+  ULONG         GsubSize;
+  ULONG         VertFeature;
 } SHARED_FACE, *PSHARED_FACE;
 
 typedef struct _FONTGDI {

@@ -12,7 +12,10 @@
 #include "trust.hpp"
 
 #include <commctrl.h>
+#include <libernt/pkgqueue.h>
 #include <dwmapi.h>
+#include <setupapi.h>
+#include <cfgmgr32.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -37,6 +40,7 @@ enum : UINT
     WM_APP_NAME,
     WM_APP_SCAN_DONE,
     WM_APP_SCAN_WAIT,
+    WM_APP_ITEMSTATE,
 };
 
 enum Page
@@ -66,12 +70,13 @@ struct PageInfo
 const PageInfo Pages[PageCount] =
 {
     { IDD_DEVICES, IDS_DEVICES_TITLE, IDS_DEVICES_SUBTITLE },
-    { IDD_PROGRESS, IDS_INSTALL_TITLE, IDS_INSTALL_SUBTITLE },
+    { IDD_PROGRESS, IDS_INSTALL_TITLE, 0 },
     { IDD_DONE, IDS_DONE_TITLE, IDS_DONE_SUBTITLE },
     { IDD_HISTORY, IDS_HISTORY_TITLE, IDS_HISTORY_SUBTITLE },
 };
 
-const DWORD DownloadsKeptDays = 14;
+const DWORD ChildInstallWait = 15000;
+const DWORD ChildPollPeriod = 250;
 const UINT_PTR SpinnerTimer = 1;
 const UINT SpinnerInterval = 90;
 const int SpinnerDots[8][2] = { { 1000, 0 }, { 707, 707 }, { 0, 1000 }, { -707, 707 },
@@ -121,6 +126,13 @@ struct InstalledMessage
 {
     std::vector<Outcome> Outcomes;
     bool Cancelled;
+};
+
+struct ItemStateMessage
+{
+    ULONG Index;
+    PKGQ_STATE State;
+    ULONG Percent;
 };
 
 struct ActionMessage
@@ -250,14 +262,16 @@ bool SearchFailed(DWORD error)
            error != ERROR_LNTDRV_OTHER_ARCH && error != ERROR_LNTDRV_OTHER_WINDOWS;
 }
 
+SearchPlan DevicePlan(const DeviceInfo &device);
+
 DWORD SearchDevice(Catalog &catalog, const DeviceInfo &device, std::vector<CatalogUpdate> &updates)
 {
-    std::vector<std::wstring> queries = CatalogQueries(device);
+    SearchPlan plan = DevicePlan(device);
 
     updates.clear();
-    if (queries.empty())
+    if (plan.Ids.empty())
         return ERROR_NOT_SUPPORTED;
-    return catalog.FindUpdates(queries, updates);
+    return catalog.FindUpdates(plan, updates);
 }
 
 class PlanSink
@@ -272,6 +286,11 @@ SearchPlan DevicePlan(const DeviceInfo &device)
 
     plan.Ids = CatalogQueries(device);
     plan.Terms = CatalogSearchTerms(plan.Ids);
+    if (!plan.Ids.empty())
+    {
+        plan.HardwareIds = device.HardwareIds;
+        plan.CompatibleIds = device.CompatibleIds;
+    }
     return plan;
 }
 
@@ -400,68 +419,164 @@ std::wstring SafeFileName(const std::wstring &name)
     return file;
 }
 
-DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
-                 std::wstring &detail, const Reporter &report, CancelFlag *cancel)
+static DWORD CheckChildFunctions(HWND owner, const DeviceInfo &device, const CatalogUpdate &update,
+                                 const std::wstring &matchingId, const FunctionState &before, HistoryEntry &entry,
+                                 BOOL &reboot)
 {
-    class DownloadProgress : public ProgressCallback
+    FunctionState after;
+    DeviceInfo current;
+    DWORD rolled = ERROR_NO_SUCH_DEVINST, saved = ERROR_SUCCESS;
+    ULONGLONG deadline = GetTickCount64() + ChildInstallWait;
+
+    /* A bus reports its functions level by level after it starts; wait until each one is back or lacks a driver */
+    for (;;)
     {
-    public:
-        DownloadProgress(const Reporter &reporter, const std::wstring &text)
-            : m_Report(reporter), m_Text(text), m_Last(-2), m_Tick(GetTickCount64()), m_Bytes(0), m_Rate(0)
+        ULONGLONG now = GetTickCount64();
+
+        CMP_WaitNoPendingInstallEvents(now < deadline ? (DWORD)(deadline - now) : 0);
+        after = ChildFunctions(device.InstanceId);
+        if (FunctionsSettled(before, after) || GetTickCount64() >= deadline)
+            break;
+        Sleep(ChildPollPeriod);
+    }
+    Trace(L"result: " + device.InstanceId + L": " + NumberText(after.Working.size()) + L" function(s) working, " +
+          NumberText(after.Driverless.size()) + L" without a driver, " + NumberText(before.Working.size()) +
+          L" working before");
+    if (!LeavesFunctionsDriverless(before, after))
+        return ERROR_SUCCESS;
+    if (FindDevice(device.InstanceId, current))
+    {
+        entry.Inf = current.Inf;
+        rolled = RollBackDriver(owner, entry, reboot);
+    }
+    if (!device.HardwareIds.empty())
+    {
+        saved = RememberUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, device.HardwareIds.front());
+        if (!saved)
+            saved = RememberUnfitMatch(HKEY_LOCAL_MACHINE, matchingId, device.HardwareIds.front());
+    }
+    Trace(L"result: " + device.InstanceId + L": back to " + entry.PreviousInf + L": " + CodeText(rolled) +
+          (saved ? L"; cannot remember the update: " + CodeText(saved)
+                 : L"; later scans skip updates that install through " + matchingId));
+    if (!rolled && !current.Inf.empty())
+    {
+        if (SetupUninstallOEMInfW(current.Inf.c_str(), 0, NULL))
+            Trace(L"result: " + current.Inf + L" removed from the driver store");
+        else
+            Trace(L"result: " + current.Inf + L" kept in the driver store: " + CodeText(GetLastError()));
+    }
+    entry.Inf = rolled ? current.Inf : entry.PreviousInf;
+    return ERROR_LNTDRV_DRIVERLESS_FUNCTION;
+}
+
+class DownloadProgress : public ProgressCallback
+{
+public:
+    DownloadProgress(const Reporter &reporter, const std::wstring &text)
+        : m_Report(reporter), m_Text(text), m_Last(-2), m_Tick(GetTickCount64()), m_Bytes(0), m_Rate(0)
+    {
+    }
+
+    void operator()(ULONGLONG received, ULONGLONG total)
+    {
+        ULONGLONG now = GetTickCount64(), elapsed = now - m_Tick;
+        int step = total ? (int)(received * 100 / total) : (int)(received >> 18);
+
+        if (elapsed >= RatePeriod && received >= m_Bytes)
         {
+            m_Rate = (received - m_Bytes) * 1000 / elapsed;
+            m_Tick = now;
+            m_Bytes = received;
         }
-
-        void operator()(ULONGLONG received, ULONGLONG total)
+        if (step != m_Last)
         {
-            ULONGLONG now = GetTickCount64(), elapsed = now - m_Tick;
-            int step = total ? (int)(received * 100 / total) : (int)(received >> 18);
-
-            if (elapsed >= RatePeriod && received >= m_Bytes)
-            {
-                m_Rate = (received - m_Bytes) * 1000 / elapsed;
-                m_Tick = now;
-                m_Bytes = received;
-            }
-            if (step != m_Last)
-            {
-                m_Last = step;
-                m_Report.Download(m_Text, total ? step : -1, SpeedText(m_Rate));
-            }
+            m_Last = step;
+            m_Report.Download(m_Text, total ? step : -1, SpeedText(m_Rate));
         }
+    }
 
-    private:
-        const Reporter &m_Report;
-        std::wstring m_Text;
-        int m_Last;
-        ULONGLONG m_Tick;
-        ULONGLONG m_Bytes;
-        ULONGLONG m_Rate;
-    };
+private:
+    const Reporter &m_Report;
+    std::wstring m_Text;
+    int m_Last;
+    ULONGLONG m_Tick;
+    ULONGLONG m_Bytes;
+    ULONGLONG m_Rate;
+};
+
+static const WCHAR PackageReadyName[] = L"\\ready";
+static const WCHAR PackageSourcesName[] = L"\\sources";
+
+/* Lists the shared download cache files an update was unpacked from, one path per line. */
+static void RememberSources(const std::wstring &directory, const std::vector<std::wstring> &sources)
+{
+    std::wstring text;
+    HANDLE file;
+    DWORD written;
+
+    for (const std::wstring &source : sources)
+        text += source + L"\n";
+    file = CreateFileW((directory + PackageSourcesName).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, text.data(), (DWORD)(text.size() * sizeof(WCHAR)), &written, NULL);
+    CloseHandle(file);
+}
+
+/* An installed update needs its downloads no more: they leave the shared cache. */
+static void DiscardSources(const std::wstring &directory)
+{
+    HANDLE file = CreateFileW((directory + PackageSourcesName).c_str(), GENERIC_READ, FILE_SHARE_READ, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    LARGE_INTEGER size;
+    std::wstring text;
+    DWORD read = 0;
+    size_t start = 0, end;
+
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < 64 * 1024)
+    {
+        text.resize((size_t)size.QuadPart / sizeof(WCHAR));
+        if (!ReadFile(file, &text[0], (DWORD)(text.size() * sizeof(WCHAR)), &read, NULL))
+            text.clear();
+        text.resize(read / sizeof(WCHAR));
+    }
+    CloseHandle(file);
+    while ((end = text.find(L'\n', start)) != std::wstring::npos)
+    {
+        if (end > start)
+            PkgqCacheDiscard(text.substr(start, end - start).c_str());
+        start = end + 1;
+    }
+}
+
+static bool PackageReady(const std::wstring &directory)
+{
+    return !directory.empty() && GetFileAttributesW((directory + PackageReadyName).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static DWORD DownloadPackage(const CatalogUpdate &update, const Reporter &report, CancelFlag *cancel)
+{
     Catalog catalog;
     std::vector<CatalogFile> files;
-    std::wstring offered = OfferedName(update);
     std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
-    HistoryEntry entry;
-    PackageDriver driver;
-    bool uncovered = false;
     DWORD error;
 
-    reboot = FALSE;
-    detail.clear();
     catalog.SetCancel(cancel ? cancel->Value() : NULL);
-    entry.Action = L"install";
-    entry.UpdateId = update.Id;
-    entry.Title = update.Title;
-    entry.Version = update.Version;
-    entry.Device = device.Name;
-    entry.InstanceId = device.InstanceId;
-    entry.PreviousInf = device.Inf;
-    entry.PreviousVersion = device.DriverVersion;
-
-    report(LoadText(IDS_PROGRESS_QUERY), -1);
+    report(LoadText(update.Revision.empty() ? IDS_PROGRESS_QUERY : IDS_PROGRESS_QUERY_UPDATE), -1);
     error = PrepareDownloads();
+    if (error)
+        Trace(L"download: cannot prepare the download folder: " + CodeText(error));
     if (!error)
-        error = catalog.QueryFiles(update.Id, files);
+    {
+        error = catalog.QueryFiles(update, files);
+        if (error)
+            Trace(L"download: cannot list the files of update " + update.Id + L": " + CodeText(error));
+        else
+            Trace(L"download: update " + update.Id + L" has " + NumberText(files.size()) + L" file(s)");
+    }
     if (!error && directory.empty())
         error = ERROR_PATH_NOT_FOUND;
     if (!error)
@@ -471,22 +586,115 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
             error = (DWORD)created;
         DeleteTree(package);
     }
+    std::vector<std::wstring> sources;
     for (size_t i = 0; !error && i < files.size(); i++)
     {
-        std::wstring name = SafeFileName(files[i].FileName), path = directory + L"\\" + name;
+        std::wstring name = SafeFileName(files[i].FileName), path;
         DownloadProgress progress(report, FormatText(IDS_PROGRESS_DOWNLOADING, update.Title));
+        WCHAR cached[MAX_PATH];
 
         if (name.empty())
         {
             error = ERROR_INVALID_DATA;
             break;
         }
+        error = PkgqCachePath(files[i].Url.c_str(), name.c_str(), cached, ARRAYSIZE(cached));
+        if (error)
+        {
+            Trace(L"download: no cache entry for " + name + L": " + CodeText(error));
+            break;
+        }
+        path = cached;
         error = catalog.Download(files[i], path, &progress);
+        if (error)
+        {
+            Trace(L"download: " + name + L" failed: " + CodeText(error));
+            PkgqCacheDiscard(path.c_str());
+        }
+        else
+        {
+            if (PkgqCacheCommit(path.c_str()) != ERROR_SUCCESS)
+                Trace(L"download: " + name + L" stays out of the download cache");
+            sources.push_back(path);
+        }
         if (!error)
         {
             report(LoadText(IDS_PROGRESS_UNPACK), -1);
             error = ExtractPackage(path, package);
+            if (error)
+                Trace(L"unpack: " + name + L" failed: " + CodeText(error));
         }
+    }
+    if (!error && IsCancelled(cancel))
+        error = ERROR_CANCELLED;
+    if (!error)
+    {
+        RememberSources(directory, sources);
+        HANDLE ready = CreateFileW((directory + PackageReadyName).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, NULL);
+
+        if (ready == INVALID_HANDLE_VALUE)
+            error = GetLastError();
+        else
+            CloseHandle(ready);
+    }
+    return error;
+}
+
+/* Fetches an update before any install of the run, so a driver that restarts the network cannot cut later downloads */
+static DWORD PrefetchPackage(const CatalogUpdate &update, const Reporter &report, CancelFlag *cancel)
+{
+    DWORD error;
+
+    if (PackageReady(PackageDirectory(update.Id)))
+        return ERROR_SUCCESS;
+    error = DownloadPackage(update, report, cancel);
+    Trace(L"download: update " + update.Id + (error ? L" not fetched before the installs: " + CodeText(error)
+                                                       : std::wstring(L" fetched before the installs")));
+    return error;
+}
+
+static void DiscardPrefetchedPackage(const std::wstring &updateId)
+{
+    std::wstring directory = PackageDirectory(updateId);
+
+    if (PackageReady(directory))
+        DeleteTree(directory);
+}
+
+DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
+                 std::wstring &detail, const Reporter &report, CancelFlag *cancel)
+{
+    std::wstring offered = OfferedName(update);
+    std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
+    HistoryEntry entry;
+    PackageDriver driver;
+    FunctionState functions;
+    bool uncovered = false, prefetched = PackageReady(directory);
+    DWORD error;
+
+    reboot = FALSE;
+    detail.clear();
+    entry.Action = L"install";
+    entry.UpdateId = update.Id;
+    entry.Title = update.Title;
+    entry.Version = update.Version;
+    entry.Device = device.Name;
+    entry.InstanceId = device.InstanceId;
+    entry.PreviousInf = device.Inf;
+    entry.PreviousVersion = device.DriverVersion;
+
+    Trace(L"install: " + device.Name + L" (" + device.InstanceId + L"): " + update.Title + L" " + update.Version +
+          L", update " + update.Id);
+    if (prefetched)
+    {
+        Trace(L"download: update " + update.Id + L" was fetched before the installs");
+        error = ERROR_SUCCESS;
+    }
+    else
+    {
+        error = DownloadPackage(update, report, cancel);
+        DeleteFileW((directory + PackageReadyName).c_str());
     }
     if (!error && IsCancelled(cancel))
         error = ERROR_CANCELLED;
@@ -502,7 +710,7 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
         }
         else if (error)
         {
-            OutputDebugStringW((L"[LNTDRV] " + device.Name + L": " + ErrorText(error) + L"\n").c_str());
+            Trace(L"verify: " + device.Name + L": signature check failed: " + CodeText(error) + L" " + detail);
             detail = LoadText(IDS_RESULT_UNSIGNED);
             error = ERROR_SUCCESS;
         }
@@ -511,14 +719,29 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     {
         report(LoadText(IDS_PROGRESS_CHECK), -1);
         error = FindPackageDriver(device, PackageInfs(package), driver);
+        if (error == ERROR_NO_COMPAT_DRIVERS && !device.HardwareIds.empty())
+        {
+            DWORD saved = RememberUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, device.HardwareIds.front());
+
+            Trace(L"check: update " + update.Id + L" has no driver for " + device.HardwareIds.front() +
+                  (saved ? L"; cannot remember it: " + CodeText(saved) : L"; later scans skip it"));
+        }
     }
     if (!error && uncovered)
     {
         std::vector<std::wstring> queued;
 
         error = QueuedFiles(driver, queued);
+        if (error)
+            Trace(L"verify: cannot list the files " + driver.Inf + L" section " + driver.Section + L" copies: " +
+                  CodeText(error));
         if (!error)
+        {
             error = VerifyPackage(package, detail, &queued);
+            if (error)
+                Trace(L"verify: the files of " + driver.Section + L" are not covered by the package catalog: " +
+                      CodeText(error) + L" " + detail);
+        }
     }
     if (!error)
     {
@@ -529,6 +752,11 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
             error = ERROR_LNTDRV_ALREADY_INSTALLED;
         else if (order == DriverOrder::Older)
             error = ERROR_LNTDRV_NOT_NEWER;
+        if (error)
+            Trace(L"check: installed " + device.Inf + L" " + device.DriverVersion + L" rank 0x" +
+                  HexText(InstalledPackageRank(device)) + L" is " +
+                  (order == DriverOrder::Same ? L"the same as" : L"newer than") + L" " + driver.Inf + L" rank 0x" +
+                  HexText(driver.Rank));
     }
     if (!error)
     {
@@ -537,22 +765,44 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
         error = FindProtectedFile(driver, protectedFile);
         if (error == ERROR_LNTDRV_PROTECTED_FILE)
             detail = protectedFile;
+        if (error)
+            Trace(L"check: " + driver.Inf + L" would replace a protected system file " + protectedFile + L": " +
+                  CodeText(error));
     }
     if (!error && IsCancelled(cancel))
         error = ERROR_CANCELLED;
     if (!error)
     {
         report(FormatText(IDS_PROGRESS_INSTALL, offered), -1);
+        functions = ChildFunctions(device.InstanceId);
         error = InstallPackageDriver(owner, driver, false, reboot);
     }
+    if (!error && !reboot && !functions.Working.empty())
+        error = CheckChildFunctions(owner, device, update, driver.HardwareId, functions, entry, reboot);
     entry.Result = error;
     entry.Reboot = reboot;
     if (!error)
     {
         DeviceInfo current;
         if (FindDevice(device.InstanceId, current))
+        {
             entry.Inf = current.Inf;
-        DeleteTree(directory);
+            Trace(L"result: " + device.InstanceId + L" now uses " + current.Inf + L" " + current.DriverVersion +
+                  L", service " + current.Service + (current.Started ? L", started" : L", not started") +
+                  (current.Problem ? L", problem " + NumberText(current.Problem) : L""));
+        }
+        else
+        {
+            Trace(L"result: " + device.InstanceId + L" is no longer present after the install");
+        }
+        DiscardSources(directory);
+        if (!prefetched)
+            DeleteTree(directory);
+    }
+    else
+    {
+        Trace(L"result: " + device.Name + L" (" + device.InstanceId + L"): " + update.Title + L" not installed: " +
+              CodeText(error));
     }
     SaveHistory(entry);
     return error;
@@ -786,7 +1036,7 @@ public:
         failure = ScanPlans(catalog, plans, sink);
         if (failure == ERROR_CANCELLED)
             failure = ERROR_SUCCESS;
-        OutputDebugStringW((L"[LNTDRV] Scan sent " + NumberText(catalog.Searches()) + L" catalog searches\n").c_str());
+        Trace(L"Scan sent " + NumberText(catalog.Searches()) + L" catalog searches");
         PostMessageW(m_hwnd, WM_APP_SCAN_DONE, m_Scan, failure);
     }
 
@@ -809,8 +1059,8 @@ public:
             StoreDeviceName(device, name);
             Post(m_hwnd, WM_APP_NAME, m_Scan, new NameMessage{ device.InstanceId, name });
         }
-        OutputDebugStringW((L"[LNTDRV] " + (name.empty() ? device.Name : name) + L" (" + device.InstanceId + L"): " +
-                            found->Note + L"\n").c_str());
+        Trace((name.empty() ? device.Name : name) + L" (" + device.InstanceId + L"): " +
+                            found->Note);
         Post(m_hwnd, WM_APP_FOUND, m_Scan, found);
     }
 
@@ -863,43 +1113,150 @@ public:
         m_Cancel->Release();
     }
 
+    /* The table shows each update's own progress; the step lines describe the install that runs. */
+    class RowProgress : public Reporter
+    {
+    public:
+        RowProgress(PPKGQ_QUEUE queue, ULONG index) : m_Queue(queue), m_Index(index) {}
+
+        void operator()(const std::wstring &text, int percent) const
+        {
+            (void)text;
+            if (percent >= 0 && percent <= 100)
+                PkgqReportProgress(m_Queue, m_Index, (ULONG)percent);
+        }
+
+    private:
+        PPKGQ_QUEUE m_Queue;
+        ULONG m_Index;
+    };
+
+    static DWORD CALLBACK QueueDownload(PVOID context, PPKGQ_QUEUE queue, ULONG index)
+    {
+        InstallJob *self = (InstallJob *)context;
+        const Choice &choice = self->m_Chosen[index];
+        DeviceInfo current;
+        DWORD fetch;
+
+        if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
+            !NeedsDriver(current))
+        {
+            self->m_Skipped[index] = true;
+            return ERROR_SUCCESS;
+        }
+        if (IsCancelled(self->m_Cancel))
+        {
+            PkgqCancel(queue);
+            return ERROR_CANCELLED;
+        }
+        /* Once the catalog is unreachable, later downloads fail the same way without trying */
+        if (self->m_Offline)
+            return self->m_Offline;
+        fetch = PrefetchPackage(choice.Update, RowProgress(queue, index), self->m_Cancel);
+        if (IsCancelled(self->m_Cancel))
+            PkgqCancel(queue);
+        if (!fetch)
+            self->m_Fetched[index] = true;
+        else if (IsOfflineError(fetch))
+            self->m_Offline = fetch;
+        self->m_Outcomes[index].Error = fetch;
+        return fetch;
+    }
+
+    static DWORD CALLBACK QueueInstall(PVOID context, PPKGQ_QUEUE queue, ULONG index)
+    {
+        InstallJob *self = (InstallJob *)context;
+        const Choice &choice = self->m_Chosen[index];
+        Outcome &outcome = self->m_Outcomes[index];
+        std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(self->m_Offset + index + 1),
+                                       NumberText(self->m_Total), OfferedName(choice.Update));
+
+        if (IsCancelled(self->m_Cancel))
+        {
+            PkgqCancel(queue);
+            outcome.Error = ERROR_CANCELLED;
+            return ERROR_CANCELLED;
+        }
+        if (self->m_Skipped[index])
+        {
+            outcome.Skipped = true;
+            outcome.Error = ERROR_SUCCESS;
+            return ERROR_SUCCESS;
+        }
+        outcome.Error = RunInstall(self->m_hwnd, choice.Device, choice.Update, outcome.Reboot, outcome.Detail,
+                                   PostProgress(self->m_hwnd, self->m_Job, step, self->m_Offset + index,
+                                                self->m_Total),
+                                   self->m_Cancel);
+        if (IsCancelled(self->m_Cancel))
+            PkgqCancel(queue);
+        Post(self->m_hwnd, WM_APP_PROGRESS, self->m_Job,
+             new ProgressMessage{ step, std::wstring(), std::wstring(), 100,
+                                  self->m_Offset + (size_t)InterlockedIncrement(&self->m_Done), self->m_Total });
+        return outcome.Error;
+    }
+
+    static VOID CALLBACK QueueChanged(PVOID context, ULONG index, PKGQ_STATE state, ULONG percent, DWORD result)
+    {
+        InstallJob *self = (InstallJob *)context;
+
+        (void)result;
+        Post(self->m_hwnd, WM_APP_ITEMSTATE, self->m_Job, new ItemStateMessage{ index, state, percent });
+    }
+
     void Run()
     {
         InstalledMessage *installed = new InstalledMessage;
+        std::vector<ULONG> flags(m_Chosen.size(), 0);
+        PKGQ_CALLBACKS callbacks = { this, QueueDownload, QueueInstall, QueueChanged };
+        PPKGQ_QUEUE queue;
 
         installed->Cancelled = false;
+        m_Outcomes.clear();
+        m_Skipped.assign(m_Chosen.size(), false);
+        m_Fetched.assign(m_Chosen.size(), false);
+        m_Offline = ERROR_SUCCESS;
+        m_Done = 0;
         for (size_t i = 0; i < m_Chosen.size(); i++)
         {
             const Choice &choice = m_Chosen[i];
-            Outcome outcome = { choice.Device.Name, choice.Update.Title, std::wstring(), ERROR_SUCCESS, FALSE,
-                                false, std::wstring() };
-            std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(m_Offset + i + 1), NumberText(m_Total),
-                                           OfferedName(choice.Update));
-            DeviceInfo current;
 
-            if (IsCancelled(m_Cancel))
-            {
-                outcome.Error = ERROR_CANCELLED;
-                installed->Cancelled = true;
-            }
-            else if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
-                     !NeedsDriver(current))
-            {
-                outcome.Skipped = true;
-            }
-            else
-            {
-                outcome.Error = RunInstall(m_hwnd, choice.Device, choice.Update, outcome.Reboot, outcome.Detail,
-                                           PostProgress(m_hwnd, m_Job, step, m_Offset + i, m_Total), m_Cancel);
-                if (outcome.Error == ERROR_CANCELLED)
-                    installed->Cancelled = true;
-            }
-            OutputDebugStringW((L"[LNTDRV] " + choice.Device.Name + L": " + choice.Update.Title + L": " +
-                                OutcomeText(outcome) + L"\n").c_str());
-            installed->Outcomes.push_back(outcome);
-            Post(m_hwnd, WM_APP_PROGRESS, m_Job,
-                 new ProgressMessage{ step, std::wstring(), std::wstring(), 100, m_Offset + i + 1, m_Total });
+            m_Outcomes.push_back(Outcome{ choice.Device.Name, choice.Update.Title, std::wstring(), ERROR_SUCCESS,
+                                          FALSE, false, std::wstring() });
+            /* A network driver restarts the adapter, so it installs once nothing is left to download */
+            if (!_wcsicmp(choice.Device.Class.c_str(), L"Net"))
+                flags[i] = PKGQ_ITEM_INSTALL_LAST;
         }
+
+        queue = PkgqCreate((ULONG)m_Chosen.size(), flags.data(), &callbacks);
+        if (queue)
+        {
+            PkgqRun(queue);
+            for (size_t i = 0; i < m_Chosen.size(); i++)
+            {
+                if (PkgqGetState(queue, (ULONG)i) == PkgqCancelled)
+                {
+                    m_Outcomes[i].Error = ERROR_CANCELLED;
+                    installed->Cancelled = true;
+                }
+                else if (m_Outcomes[i].Error == ERROR_CANCELLED)
+                {
+                    installed->Cancelled = true;
+                }
+            }
+            PkgqDestroy(queue);
+        }
+        else
+        {
+            for (Outcome &outcome : m_Outcomes)
+                outcome.Error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+        for (size_t i = 0; i < m_Chosen.size(); i++)
+        {
+            Trace(m_Chosen[i].Device.Name + L": " + m_Chosen[i].Update.Title + L": " + OutcomeText(m_Outcomes[i]));
+            if (m_Fetched[i])
+                DiscardPrefetchedPackage(m_Chosen[i].Update.Id);
+        }
+        installed->Outcomes = m_Outcomes;
         Post(m_hwnd, WM_APP_INSTALLED, m_Job, installed);
     }
 
@@ -910,6 +1267,11 @@ private:
     size_t m_Total;
     UINT m_Job;
     CancelFlag *m_Cancel;
+    std::vector<Outcome> m_Outcomes;
+    std::vector<bool> m_Skipped;
+    std::vector<bool> m_Fetched;
+    DWORD m_Offline;
+    LONG m_Done;
 };
 
 class ActionJob : public Job
@@ -1041,6 +1403,16 @@ private:
                     SetTotalProgress(progress->Finished, progress->Total);
                 }
                 delete progress;
+                return TRUE;
+            }
+            case WM_APP_ITEMSTATE:
+            {
+                ItemStateMessage *item = (ItemStateMessage *)lParam;
+                HWND table = GetDlgItem(m_Pages[PageInstall], IDC_INSTALL_TABLE);
+
+                if ((UINT)wParam == m_Job && table)
+                    PkgqViewSetState(table, (int)item->Index, item->State, item->Percent, NULL);
+                delete item;
                 return TRUE;
             }
             case WM_APP_FOUND:
@@ -1347,8 +1719,7 @@ private:
         MARGINS margins = { 0, 0, 0, 0 };
         HICON icon = LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_LNTDRV));
         HMENU systemMenu = GetSystemMenu(m_hwnd, FALSE);
-        BITMAP bm;
-        RECT rc;
+        RECT rc, subtitle;
         HDC hdc;
 
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
@@ -1371,13 +1742,7 @@ private:
             SendDlgItemMessageW(m_hwnd, IDC_FRAME_TITLE, WM_SETFONT, (WPARAM)m_TitleFont, FALSE);
         }
 
-        m_Watermark = (HBITMAP)LoadImageW(m_Instance, MAKEINTRESOURCEW(IDB_WATERMARK), IMAGE_BITMAP, 0, 0,
-                                          LR_CREATEDIBSECTION);
-        if (m_Watermark && GetObjectW(m_Watermark, sizeof(bm), &bm))
-        {
-            m_WatermarkSize.cx = bm.bmWidth;
-            m_WatermarkSize.cy = bm.bmHeight;
-        }
+        m_Watermark = LoadAlphaWatermark(m_Instance, IDB_WATERMARK, &m_WatermarkSize);
         hdc = GetDC(m_hwnd);
         m_Corner = MulDiv(8, hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96, 96);
         if (hdc)
@@ -1388,8 +1753,12 @@ private:
 
         GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_PAGE), &rc);
         MapWindowPoints(HWND_DESKTOP, m_hwnd, (LPPOINT)&rc, 2);
+        GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_SUBTITLE), &subtitle);
+        MapWindowPoints(HWND_DESKTOP, m_hwnd, (LPPOINT)&subtitle, 2);
         for (int page = 0; page < PageCount; page++)
         {
+            LONG top = Pages[page].Subtitle ? rc.top : subtitle.top;
+
             m_Pages[page] = CreateDialogParamW(m_Instance, MAKEINTRESOURCEW(Pages[page].Template), m_hwnd, PageProc,
                                                (LPARAM)this);
             if (!m_Pages[page])
@@ -1397,7 +1766,7 @@ private:
                 EndDialog(m_hwnd, IDABORT);
                 return;
             }
-            SetWindowPos(m_Pages[page], HWND_TOP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+            SetWindowPos(m_Pages[page], HWND_TOP, rc.left, top, rc.right - rc.left, rc.bottom - top,
                          SWP_NOACTIVATE);
         }
         InitList(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES), LVS_EX_CHECKBOXES, deviceColumns);
@@ -1407,7 +1776,10 @@ private:
 
         Center();
         if (IsUserAnAdmin())
-            CleanupDownloads(DownloadsKeptDays);
+        {
+            CleanupDownloads(PKGQ_CACHE_KEEP_DAYS);
+            PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
+        }
         LoadDevices();
         Show(PageDevices);
         SetFocus(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES));
@@ -1422,6 +1794,59 @@ private:
         GetWindowRect(m_hwnd, &window);
         SetWindowPos(m_hwnd, HWND_TOP, work.left + ((work.right - work.left) - (window.right - window.left)) / 2,
                      work.top + ((work.bottom - work.top) - (window.bottom - window.top)) / 2, 0, 0, SWP_NOSIZE);
+    }
+
+    static HBITMAP LoadAlphaWatermark(HINSTANCE instance, UINT resourceId, SIZE *outSize)
+    {
+        HBITMAP src = (HBITMAP)LoadImageW(instance, MAKEINTRESOURCEW(resourceId), IMAGE_BITMAP, 0, 0,
+                                          LR_CREATEDIBSECTION);
+        HBITMAP dst = NULL;
+        BITMAP bm = {};
+        BITMAPINFO bmi = {};
+        PULONG bits = NULL;
+        HDC hdc = NULL;
+
+        outSize->cx = 0;
+        outSize->cy = 0;
+        if (!src)
+            return NULL;
+        if (!GetObjectW(src, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 ||
+            bm.bmWidth > 8192 || bm.bmHeight > 8192)
+        {
+            DeleteObject(src);
+            return NULL;
+        }
+
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = bm.bmWidth;
+        bmi.bmiHeader.biHeight = -bm.bmHeight;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        dst = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (PVOID *)&bits, NULL, 0);
+        hdc = CreateCompatibleDC(NULL);
+        if (dst && bits && hdc &&
+            GetDIBits(hdc, src, 0, (UINT)bm.bmHeight, bits, &bmi, DIB_RGB_COLORS) == bm.bmHeight)
+        {
+            SIZE_T count = (SIZE_T)bm.bmWidth * (SIZE_T)bm.bmHeight;
+            for (SIZE_T i = 0; i < count; ++i)
+            {
+                ULONG px = bits[i] & 0x00FFFFFFu;
+                bits[i] = (px != 0) ? (0xFF000000u | px) : 0u;
+            }
+            outSize->cx = bm.bmWidth;
+            outSize->cy = bm.bmHeight;
+        }
+        else if (dst)
+        {
+            DeleteObject(dst);
+            dst = NULL;
+        }
+        if (hdc)
+            DeleteDC(hdc);
+        DeleteObject(src);
+        return dst;
     }
 
     void PaintColumn()
@@ -1457,11 +1882,14 @@ private:
 
     void Show(int page)
     {
+        if (page != PageInstall)
+            HideInstallTable();
         if (m_Current >= 0 && m_Current != page)
             ShowWindow(m_Pages[m_Current], SW_HIDE);
         m_Current = page;
         SetDlgItemTextW(m_hwnd, IDC_FRAME_TITLE, LoadText(Pages[page].Title).c_str());
         SetDlgItemTextW(m_hwnd, IDC_FRAME_SUBTITLE, LoadText(Pages[page].Subtitle).c_str());
+        ShowWindow(GetDlgItem(m_hwnd, IDC_FRAME_SUBTITLE), Pages[page].Subtitle ? SW_SHOW : SW_HIDE);
         SetDlgItemTextW(m_hwnd, IDC_FRAME_BACK, LoadText(IDS_BACK).c_str());
         SetDlgItemTextW(m_hwnd, IDC_FRAME_NEXT,
                         LoadText(page == PageDevices ? IDS_INSTALL : page == PageDone ? IDS_FINISH : IDS_NEXT).c_str());
@@ -1502,7 +1930,17 @@ private:
         bool cancelEnabled = m_Current != PageInstall || !IsCancelled(m_Cancel);
         bool nextEnabled = m_Current == PageDone;
         bool usable = entry && !m_Busy && entry->Action == L"install" && !entry->Result && EntryInUse(*entry);
+        bool anyTicked = false, anyUnticked = false;
 
+        for (const DeviceInfo &item : m_Devices)
+        {
+            if (!m_Found.count(item.InstanceId))
+                continue;
+            if (Ticked(item))
+                anyTicked = true;
+            else
+                anyUnticked = true;
+        }
         if (m_Current == PageDevices)
             nextEnabled = !InstallList().empty();
         ShowWindow(GetDlgItem(m_hwnd, IDC_FRAME_BACK), back ? SW_SHOW : SW_HIDE);
@@ -1514,6 +1952,8 @@ private:
         EnableMenuItem(GetSystemMenu(m_hwnd, FALSE), SC_CLOSE,
                        MF_BYCOMMAND | (m_Current != PageInstall && !m_Busy ? MF_ENABLED : MF_GRAYED));
         EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_DETAILS), device != NULL);
+        EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_SELECT_ALL), anyUnticked && !m_Busy);
+        EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_SELECT_NONE), anyTicked && !m_Busy);
         EnableWindow(GetDlgItem(m_Pages[PageHistory], IDC_ROLLBACK), usable);
         EnableWindow(GetDlgItem(m_Pages[PageHistory], IDC_REMOVE), usable);
     }
@@ -1933,6 +2373,70 @@ private:
         Show(PageDone);
     }
 
+    /* The package list: one row per update of the batch, in queue order, where the single item bar was. */
+    void ShowInstallTable(const std::vector<Choice> &chosen)
+    {
+        static const UINT StateText[PkgqStateCount] = {
+            IDS_QUEUE_QUEUED, IDS_QUEUE_DOWNLOADING, IDS_QUEUE_DOWNLOADED, IDS_QUEUE_INSTALLING,
+            IDS_QUEUE_INSTALLED, IDS_QUEUE_FAILED, IDS_QUEUE_CANCELLED };
+        static const UINT StateIcon[PkgqStateCount] = {
+            IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, IDI_PKGQ_INSTALLING, IDI_PKGQ_DONE,
+            IDI_PKGQ_FAILED, IDI_PKGQ_WAITING };
+        HWND page = m_Pages[PageInstall];
+        HWND item = GetDlgItem(page, IDC_PROGRESS_ITEM), total = GetDlgItem(page, IDC_PROGRESS_TOTAL);
+        HWND count = GetDlgItem(page, IDC_PROGRESS_COUNT), table;
+        RECT bar, client, area;
+        int iconSize = GetSystemMetrics(SM_CXSMICON);
+
+        HideInstallTable();
+        for (int i = 0; i < PkgqStateCount; i++)
+        {
+            m_TableText[i] = LoadText(StateText[i]);
+            m_ViewText.State[i] = m_TableText[i].c_str();
+            if (StateIcon[i] && !m_ViewText.Icons[i])
+                m_ViewText.Icons[i] = (HICON)LoadImageW(m_Instance, MAKEINTRESOURCEW(StateIcon[i]), IMAGE_ICON,
+                                                        iconSize, iconSize, LR_DEFAULTCOLOR);
+        }
+        m_TableText[PkgqStateCount] = LoadText(IDS_QUEUE_PERCENT);
+        m_TableText[PkgqStateCount + 1] = LoadText(IDS_QUEUE_SUMMARY);
+        m_TableText[PkgqStateCount + 2] = LoadText(IDS_QUEUE_ACTIVE);
+        m_ViewText.PercentFormat = m_TableText[PkgqStateCount].c_str();
+        m_ViewText.SummaryFormat = m_TableText[PkgqStateCount + 1].c_str();
+        m_ViewText.ActiveFormat = m_TableText[PkgqStateCount + 2].c_str();
+
+        /* The list has its own summary and overall bar; the page's step lines stay above it */
+        GetWindowRect(item, &bar);
+        MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&bar, 2);
+        GetClientRect(page, &client);
+        ShowWindow(item, SW_HIDE);
+        ShowWindow(total, SW_HIDE);
+        ShowWindow(count, SW_HIDE);
+        SetRect(&area, bar.left, bar.top, bar.right, client.bottom);
+        table = PkgqViewCreate(page, IDC_INSTALL_TABLE, &area, &m_ViewText,
+                               (HFONT)SendMessageW(page, WM_GETFONT, 0, 0));
+        if (!table)
+            return;
+        for (const Choice &choice : chosen)
+        {
+            std::wstring name = choice.Device.Name + L" \x00B7 " + OfferedName(choice.Update);
+
+            PkgqViewAddItem(table, name.c_str());
+        }
+    }
+
+    void HideInstallTable()
+    {
+        HWND page = m_Pages[PageInstall];
+        HWND table = page ? GetDlgItem(page, IDC_INSTALL_TABLE) : NULL;
+
+        if (!table)
+            return;
+        DestroyWindow(table);
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_ITEM), SW_SHOW);
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_TOTAL), SW_SHOW);
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_COUNT), SW_SHOW);
+    }
+
     void StartInstall(const std::vector<Choice> &chosen)
     {
         HWND hwnd = m_hwnd;
@@ -1948,6 +2452,7 @@ private:
         SetItemProgress(-1);
         SetTotalProgress(m_Outcomes.size(), m_Installed.size());
         Show(PageInstall);
+        ShowInstallTable(chosen);
         if (!StartJob(new InstallJob(hwnd, chosen, m_Outcomes.size(), m_Installed.size(), job, cancel)))
         {
             Show(PageDevices);
@@ -2057,6 +2562,8 @@ private:
     std::wstring m_ScanResume;
     std::set<std::wstring> m_Installed;
     bool m_InstallIdle = false;
+    std::wstring m_TableText[PkgqStateCount + 4];
+    PKGQ_VIEW_TEXT m_ViewText = {};
     bool m_Cancelled = false;
     bool m_Busy = false;
     UINT m_Frame = 0;
@@ -2078,7 +2585,7 @@ void Print(const std::wstring &line)
     std::wstring text = line + L"\r\n";
     DWORD written;
 
-    OutputDebugStringW((L"[LNTDRV] " + line + L"\n").c_str());
+    Trace(line);
     if (!g_Output || g_Output == INVALID_HANDLE_VALUE)
         return;
     if (!WriteConsoleW(g_Output, text.c_str(), (DWORD)text.size(), &written, NULL))
@@ -2138,6 +2645,7 @@ int RunCommand(int argc, LPWSTR *argv)
     const DeviceInfo *device = NULL;
     bool install = _wcsicmp(command.c_str(), L"install") == 0;
     bool installAll = _wcsicmp(command.c_str(), L"installall") == 0;
+    bool generic = installAll && argc > 2 && _wcsicmp(argv[2], L"/generic") == 0;
     DWORD error;
 
     g_Output = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -2150,7 +2658,10 @@ int RunCommand(int argc, LPWSTR *argv)
         return ERROR_ACCESS_DENIED;
     }
     if (install || installAll)
-        CleanupDownloads(DownloadsKeptDays);
+    {
+        CleanupDownloads(PKGQ_CACHE_KEEP_DAYS);
+        PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
+    }
     error = EnumerateDevices(devices);
     if (error)
     {
@@ -2243,7 +2754,7 @@ int RunCommand(int argc, LPWSTR *argv)
         error = ScanPlans(catalog, plans, sink);
         sink.PrintLater();
         Print(FormatText(IDS_CLI_MISSING_TOTAL, NumberText(missing)));
-        OutputDebugStringW((L"[LNTDRV] Scan sent " + NumberText(catalog.Searches()) + L" catalog searches\n").c_str());
+        Trace(L"Scan sent " + NumberText(catalog.Searches()) + L" catalog searches");
         return StopsCatalogScan(error) ? (int)error : 0;
     }
     if (installAll)
@@ -2251,8 +2762,10 @@ int RunCommand(int argc, LPWSTR *argv)
         class InstallSink : public PlanSink
         {
         public:
-            InstallSink(const std::vector<std::vector<DeviceInfo>> &groups)
-                : m_Groups(groups), m_Installed(0), m_Failed(0), m_Absent(0), m_Restart(false)
+            InstallSink(const std::vector<std::vector<DeviceInfo>> &groups, const std::vector<HistoryEntry> &history,
+                        bool generic)
+                : m_Groups(groups), m_History(history), m_Installed(0), m_Failed(0), m_Absent(0), m_Restart(false),
+                  m_Generic(generic)
             {
             }
 
@@ -2264,7 +2777,8 @@ int RunCommand(int argc, LPWSTR *argv)
                 BOOL reboot = FALSE;
                 DWORD error = plan.Error;
 
-                if (!FindDevice(group.front().InstanceId, target) || !NeedsDriver(target))
+                if (!FindDevice(group.front().InstanceId, target) ||
+                    !(m_Generic ? WantsCatalogDriver(target) : NeedsDriver(target)))
                 {
                     Print(FormatText(IDS_CLI_ALREADY, GroupName(group)));
                     return true;
@@ -2287,7 +2801,21 @@ int RunCommand(int argc, LPWSTR *argv)
                 Print(FormatText(IDS_CLI_INSTALLING, GroupName(group), target.InstanceId));
                 for (size_t i = 0; i < plan.Updates.size() && i < MaximumCandidates; i++)
                 {
+                    if (IsUnfitOffer(HKEY_LOCAL_MACHINE, plan.Updates[i], plan.Ids))
+                    {
+                        Trace(L"install: " + target.InstanceId + L" skips update " + plan.Updates[i].Id +
+                              L": an update installing through the same ID left one of its functions without a driver");
+                        continue;
+                    }
                     PrintUpdate(plan.Updates[i]);
+                    if (StateOf(target, plan.Updates[i], m_History) == ChoiceState::Same)
+                    {
+                        error = ERROR_LNTDRV_ALREADY_INSTALLED;
+                        Trace(L"install: " + target.InstanceId + L" already uses update " + plan.Updates[i].Id +
+                              L" " + plan.Updates[i].Version + L", not downloaded");
+                        Print(target.Name + L": " + ErrorWithDetail(error, std::wstring()));
+                        continue;
+                    }
                     error = RunInstall(NULL, target, plan.Updates[i], reboot, detail, PrintProgress(), NULL);
                     if (!error)
                     {
@@ -2297,13 +2825,36 @@ int RunCommand(int argc, LPWSTR *argv)
                                          plan.Updates[i].Title));
                         break;
                     }
-                    Print(FormatText(IDS_CLI_FAILED, target.Name, ErrorWithDetail(error, detail)));
+                    if (error == ERROR_LNTDRV_ALREADY_INSTALLED || error == ERROR_LNTDRV_NOT_NEWER)
+                        Print(target.Name + L": " + ErrorWithDetail(error, detail));
+                    else
+                        Print(FormatText(IDS_CLI_FAILED, target.Name, ErrorWithDetail(error, detail)));
                     if (IsOfflineError(error))
                         break;
                 }
-                if (error)
+                if (error && error != ERROR_LNTDRV_ALREADY_INSTALLED && error != ERROR_LNTDRV_NOT_NEWER)
                     m_Failed++;
                 return !IsOfflineError(error);
+            }
+
+            const CatalogUpdate *Candidate(size_t index, const SearchPlan &plan) const
+            {
+                DeviceInfo target;
+
+                if (!FindDevice(m_Groups[index].front().InstanceId, target) ||
+                    !(m_Generic ? WantsCatalogDriver(target) : NeedsDriver(target)))
+                {
+                    return NULL;
+                }
+                for (size_t i = 0; i < plan.Updates.size() && i < MaximumCandidates; i++)
+                {
+                    if (!IsUnfitOffer(HKEY_LOCAL_MACHINE, plan.Updates[i], plan.Ids) &&
+                        StateOf(target, plan.Updates[i], m_History) != ChoiceState::Same)
+                    {
+                        return &plan.Updates[i];
+                    }
+                }
+                return NULL;
             }
 
             size_t Installed() const { return m_Installed; }
@@ -2313,16 +2864,18 @@ int RunCommand(int argc, LPWSTR *argv)
 
         private:
             const std::vector<std::vector<DeviceInfo>> &m_Groups;
+            const std::vector<HistoryEntry> &m_History;
             size_t m_Installed;
             size_t m_Failed;
             size_t m_Absent;
             bool m_Restart;
+            bool m_Generic;
         };
         Catalog catalog;
         PrintThrottle throttle;
-        std::vector<std::vector<DeviceInfo>> groups = MissingInstallAllGroups(devices);
+        std::vector<std::vector<DeviceInfo>> groups = MissingInstallAllGroups(devices, generic);
         std::vector<SearchPlan> plans;
-        InstallSink sink(groups);
+        InstallSink sink(groups, history, generic);
         size_t missing = 0;
         int exitCode;
 
@@ -2332,14 +2885,46 @@ int RunCommand(int argc, LPWSTR *argv)
             missing += std::count_if(group.begin(), group.end(), NeedsDriver);
             plans.push_back(DevicePlan(group.front()));
         }
+        class CollectSink : public PlanSink
+        {
+        public:
+            bool operator()(size_t index, SearchPlan &plan)
+            {
+                UNREFERENCED_PARAMETER(index);
+                UNREFERENCED_PARAMETER(plan);
+                return true;
+            }
+        } collect;
+        std::vector<std::wstring> fetched;
+
         Print(FormatText(IDS_CLI_MISSING_TOTAL, NumberText(missing)));
-        error = ScanPlans(catalog, plans, sink);
+        error = ScanPlans(catalog, plans, collect);
+        for (size_t index = 0; !error && index < plans.size(); index++)
+        {
+            const CatalogUpdate *candidate = sink.Candidate(index, plans[index]);
+            DWORD fetch;
+
+            if (!candidate)
+                continue;
+            fetch = PrefetchPackage(*candidate, PrintProgress(), NULL);
+            if (!fetch)
+                fetched.push_back(candidate->Id);
+            else if (IsOfflineError(fetch))
+                break;
+        }
+        for (size_t index = 0; !error && index < plans.size(); index++)
+        {
+            if (!sink(index, plans[index]))
+                error = ERROR_CANCELLED;
+        }
+        for (const std::wstring &id : fetched)
+            DiscardPrefetchedPackage(id);
         if (InstallAllStopped(error, sink.Failed(), exitCode))
             Print(ErrorText(error));
         Print(FormatText(IDS_CLI_SUMMARY, NumberText(sink.Installed()), NumberText(sink.Absent()),
                          NumberText(sink.Failed())) +
               (sink.Restart() ? L" " + LoadText(IDS_CLI_RESTART) : std::wstring()));
-        OutputDebugStringW((L"[LNTDRV] Scan sent " + NumberText(catalog.Searches()) + L" catalog searches\n").c_str());
+        Trace(L"Scan sent " + NumberText(catalog.Searches()) + L" catalog searches");
         return exitCode;
     }
     if (_wcsicmp(command.c_str(), L"search") == 0 || install)

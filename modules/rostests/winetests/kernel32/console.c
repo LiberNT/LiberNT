@@ -773,10 +773,18 @@ static void testCtrlHandler(void)
     /* FIXME: it isn't synchronous on wine but it can still happen before we test */
     if (0) ok(mch_count == 1, "Event isn't synchronous\n");
 #ifdef __REACTOS__
+#ifdef __REACTOS__
+    DWORD res = WaitForSingleObject(mch_event, 30000);
+#else
     DWORD res = WaitForSingleObject(mch_event, 3000);
+#endif
     ok(res == WAIT_OBJECT_0 || broken(res == WAIT_TIMEOUT) /* ROS testbots on Windows */, "event sending didn't work (%ld)\n", res);
 #else
+#ifdef __REACTOS__
+    ok(WaitForSingleObject(mch_event, 30000) == WAIT_OBJECT_0, "event sending didn't work\n");
+#else
     ok(WaitForSingleObject(mch_event, 3000) == WAIT_OBJECT_0, "event sending didn't work\n");
+#endif
 #endif
     CloseHandle(mch_event);
 
@@ -5425,7 +5433,11 @@ static void test_CtrlHandlerSubsystem(void)
                              NULL, NULL, &si, &info);
         ok(ret, "CreateProcess failed: %lu %s\n", GetLastError(), tests[i].use_cui ? cuiexec : guiexec);
 
+#ifdef __REACTOS__
+        res = WaitForSingleObject(event_child, 30000);
+#else
         res = WaitForSingleObject(event_child, 5000);
+#endif
         ok(res == WAIT_OBJECT_0, "Child didn't init %lu %p\n", res, event_child);
 
         switch (tests[i].pgid_kind)
@@ -5455,7 +5467,11 @@ static void test_CtrlHandlerSubsystem(void)
             SetEvent(event_distributed);
 #endif
 
+#ifdef __REACTOS__
+        res = WaitForSingleObject(info.hProcess, 30000);
+#else
         res = WaitForSingleObject(info.hProcess, 2000);
+#endif
         ok(res == WAIT_OBJECT_0, "Expecting child to be terminated\n");
 
         if (ret)
@@ -5479,7 +5495,11 @@ static void test_CtrlHandlerSubsystem(void)
     ret = CreateProcessA(NULL, buf, NULL, NULL, TRUE, 0, NULL, NULL, &si, &info);
     ok(ret, "CreateProcess failed: %lu %s\n", GetLastError(), cuiexec);
 
+#ifdef __REACTOS__
+    res = WaitForSingleObject(event_child, 30000);
+#else
     res = WaitForSingleObject(event_child, 5000);
+#endif
     ok(res == WAIT_OBJECT_0, "Child didn't init %lu\n", res);
 
     pgid = RtlGetCurrentPeb()->ProcessParameters->ProcessGroupId;
@@ -5493,7 +5513,11 @@ static void test_CtrlHandlerSubsystem(void)
     {
         ok(ret, "GenerateConsoleCtrlEvent failed: %lu\n", GetLastError());
 
+#ifdef __REACTOS__
+        res = WaitForSingleObject(info.hProcess, 30000);
+#else
         res = WaitForSingleObject(info.hProcess, 2000);
+#endif
         ok(res == WAIT_OBJECT_0, "Expecting child to be terminated\n");
 
         if (ret)

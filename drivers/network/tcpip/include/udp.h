@@ -7,6 +7,8 @@
 
 #pragma once
 
+#define DG_QUEUE_LIMIT 0x10000
+
 #define UDP_STARTING_PORT 0x8000
 #define UDP_DYNAMIC_PORTS 0x8000
 
@@ -84,6 +86,8 @@ NTSTATUS UDPStartup(
 NTSTATUS UDPShutdown(
   VOID);
 UINT UDPAllocatePort( UINT HintPort );
+struct _MIB_UDPSTATS;
+VOID UDPGetStatistics(struct _MIB_UDPSTATS *Statistics);
 VOID UDPFreePort( UINT Port );
 
 NTSTATUS LibIP6QueryTable(

@@ -606,8 +606,9 @@ HRESULT Native12Device::QueryFeature106(D3D12DDICAPS_TYPE type, void *data, UINT
     return S_OK;
 }
 
-HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level)
+HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
 {
+    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
@@ -674,6 +675,8 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
                 D3D12DDI_BUILD_VERSION_0102, D3D12DDI_BUILD_VERSION_0082);
         return DXGI_ERROR_UNSUPPORTED;
     }
+    *driver_found = TRUE;
+    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
 
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
@@ -806,6 +809,8 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     if (FAILED(hr = FillListTables(list_table_size))) return hr;
 
     QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
+    validation.mesh_shaders = options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED;
+    validation.dynamic_pipeline_flags = ddi_build >= D3D12DDI_BUILD_VERSION_0099;
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));
     background_supported = options.BackgroundProcessingSupported && functions.pfnSetBackgroundProcessingMode;
@@ -826,6 +831,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
+    validation.resource_heap_tier = options.ResourceHeapTier;
+    validation.uma = memory.UMA;
+    validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
 
     UINT model_count = 0;
     D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 models = {};
@@ -1416,29 +1424,22 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->TileBasedRenderer = !!architecture.TileBasedDeferredRenderer;
             caps->UMA = !!memory.UMA;
             caps->CacheCoherentUMA = !!memory.CacheCoherent;
-            caps->IsolatedMMU = TRUE;
+            caps->IsolatedMMU = d3d12_runtime_isolated_mmu(km_adapter);
             return S_OK;
         }
         case D3D12_FEATURE_FEATURE_LEVELS:
         {
             D3D12_FEATURE_DATA_FEATURE_LEVELS *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (!caps->NumFeatureLevels || !caps->pFeatureLevelsRequested) return E_INVALIDARG;
-            caps->MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
-            for (UINT i = 0; i < caps->NumFeatureLevels; ++i)
-            {
-                D3D_FEATURE_LEVEL level = caps->pFeatureLevelsRequested[i];
-                if (level <= feature_level && level > caps->MaxSupportedFeatureLevel)
-                    caps->MaxSupportedFeatureLevel = level;
-            }
-            return S_OK;
+            return d3d12_runtime_feature_levels(caps, feature_level);
         }
         case D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT:
         {
             D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             caps->MaxGPUVirtualAddressBitsPerResource = gpuva.MaxGPUVirtualAddressBitsPerResource;
-            caps->MaxGPUVirtualAddressBitsPerProcess = gpuva.MaxGPUVirtualAddressBitsPerResource;
+            caps->MaxGPUVirtualAddressBitsPerProcess = d3d12_runtime_process_va_bits(km_adapter,
+                    gpuva.MaxGPUVirtualAddressBitsPerResource);
             return S_OK;
         }
         case D3D12_FEATURE_SHADER_MODEL:
@@ -1469,30 +1470,30 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->Format == DXGI_FORMAT_UNKNOWN)
+            UINT ddi_support = 0, support1 = 0, support2 = 0;
+            if (caps->Format != DXGI_FORMAT_UNKNOWN)
             {
-                caps->Support1 = D3D12_FORMAT_SUPPORT1_BUFFER;
-                caps->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-                return S_OK;
+                functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
+                Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
             }
-            UINT ddi_support = 0;
-            functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
-            Native12FormatSupport(caps->Format, ddi_support, !!options.OutputMergerLogicOp,
-                    options.TiledResourcesTier != 0, &caps->Support1, &caps->Support2);
-            return caps->Support1 || caps->Support2 ? S_OK : E_FAIL;
+            UINT video = (EnsureVideo() ? D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT : 0)
+                    | (EnsureVideoProcess() ? D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
+                            | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT : 0)
+                    | (EnsureVideoEncode() ? D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER : 0);
+            return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
+                    options.TiledResourcesTier != 0, video);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *caps;
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {};
+            BOOL query_driver;
+            HRESULT hr;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->NumQualityLevels = 0;
-            if (!caps->SampleCount) return E_FAIL;
-            if (caps->SampleCount == 1)
-            {
-                caps->NumQualityLevels = 1;
-                return S_OK;
-            }
-            if (caps->Format == DXGI_FORMAT_UNKNOWN) return S_OK;
+            format_support.Format = caps->Format;
+            hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &format_support, sizeof(format_support));
+            hr = d3d12_runtime_multisample_levels(caps, SUCCEEDED(hr), options.TiledResourcesTier != 0, &query_driver);
+            if (FAILED(hr) || !query_driver) return hr;
             functions.pfnCheckMultisampleQualityLevels(driver_device, caps->Format, caps->SampleCount,
                     static_cast<D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS>(caps->Flags), &caps->NumQualityLevels);
             return S_OK;
@@ -1500,14 +1501,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         case D3D12_FEATURE_FORMAT_INFO:
         {
             D3D12_FEATURE_DATA_FORMAT_INFO *caps;
-            Native12FormatInfo info = {};
+            struct d3d12_format_info info = {};
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             if (caps->Format == DXGI_FORMAT_UNKNOWN)
             {
                 caps->PlaneCount = 1;
                 return S_OK;
             }
-            if (Native12GetFormatInfo(caps->Format, &info) && info.block_bytes)
+            if (d3d12_format_get_info(caps->Format, &info) && info.block_bytes)
             {
                 caps->PlaneCount = static_cast<UINT8>(info.planes);
                 return S_OK;
@@ -1635,16 +1636,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->PriorityForTypeIsSupported = caps->Priority == D3D12_COMMAND_QUEUE_PRIORITY_NORMAL
-                    || caps->Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
-            return S_OK;
+            return d3d12_runtime_queue_priority(caps);
         }
         case D3D12_FEATURE_ROOT_SIGNATURE:
         {
             D3D12_FEATURE_DATA_ROOT_SIGNATURE *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->HighestVersion > D3D_ROOT_SIGNATURE_VERSION_1_2) return E_INVALIDARG;
-            return S_OK;
+            return d3d12_runtime_root_signature_feature(caps);
         }
         case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_SUPPORT:
         {
@@ -1666,8 +1664,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->NodeIndex || caps->Count) return E_INVALIDARG;
-            return S_OK;
+            return d3d12_runtime_session_types(&validation, caps);
         }
         case D3D12_FEATURE_DISPLAYABLE:
         {
@@ -1867,13 +1864,15 @@ HRESULT STDMETHODCALLTYPE Native12Device::GetDeviceRemovedReason() { return Refr
 
 HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **out)
+        void **out, BOOL *driver_found)
 {
     BOOL independent = factory_device;
     IDXGIAdapter *selected = NULL;
     HRESULT hr;
 
-    if (minimum_level < D3D_FEATURE_LEVEL_11_0) return E_INVALIDARG;
+    *driver_found = FALSE;
+
+    if (!d3d12_runtime_valid_feature_level(minimum_level)) return E_INVALIDARG;
     if (adapter)
     {
         if (FAILED(hr = adapter->QueryInterface(IID_IDXGIAdapter, reinterpret_cast<void **>(&selected))))
@@ -1906,7 +1905,11 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
         selected->Release();
         return DXGI_ERROR_ALREADY_EXISTS;
     }
-    if (device) hr = S_OK;
+    if (device)
+    {
+        *driver_found = TRUE;
+        hr = S_OK;
+    }
     else
     {
         device = new Native12Device();
@@ -1915,7 +1918,7 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
             selected->Release();
             return E_OUTOFMEMORY;
         }
-        hr = device->Initialize(selected, minimum_level);
+        hr = device->Initialize(selected, minimum_level, driver_found);
         if (SUCCEEDED(hr) && independent)
         {
             device->dred_auto_breadcrumbs = auto_breadcrumbs;
@@ -1957,8 +1960,8 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
 
 extern "C" HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device,
         UINT factory_flags, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration,
-        REFIID iid, void **out)
+        REFIID iid, void **out, BOOL *driver_found)
 {
     return Native12CreateDevice(adapter, minimum_level, factory_device, factory_flags, auto_breadcrumbs, page_fault,
-            configuration, iid, out);
+            configuration, iid, out, driver_found);
 }

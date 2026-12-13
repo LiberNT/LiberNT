@@ -11,93 +11,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
-bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info)
-{
-    UINT value = format;
-
-    info->block_width = 1;
-    info->block_height = 1;
-    info->planes = 1;
-    info->luma_bytes = 0;
-    if (format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_P016)
-    {
-        info->luma_bytes = format == DXGI_FORMAT_NV12 ? 1 : 2;
-        info->block_bytes = info->luma_bytes;
-        info->planes = 2;
-        return true;
-    }
-    if (value >= DXGI_FORMAT_R32G32B32A32_TYPELESS && value <= DXGI_FORMAT_R32G32B32A32_SINT) info->block_bytes = 16;
-    else if (value >= DXGI_FORMAT_R32G32B32_TYPELESS && value <= DXGI_FORMAT_R32G32B32_SINT) info->block_bytes = 12;
-    else if (value >= DXGI_FORMAT_R16G16B16A16_TYPELESS && value <= DXGI_FORMAT_R32G32_SINT) info->block_bytes = 8;
-    else if (value >= DXGI_FORMAT_R32G8X24_TYPELESS && value <= DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)
-    {
-        info->block_bytes = 8;
-        info->planes = 2;
-    }
-    else if (value >= DXGI_FORMAT_R10G10B10A2_TYPELESS && value <= DXGI_FORMAT_R32_SINT) info->block_bytes = 4;
-    else if (value >= DXGI_FORMAT_R24G8_TYPELESS && value <= DXGI_FORMAT_X24_TYPELESS_G8_UINT)
-    {
-        info->block_bytes = 4;
-        info->planes = 2;
-    }
-    else if (value >= DXGI_FORMAT_R8G8_TYPELESS && value <= DXGI_FORMAT_R16_SINT) info->block_bytes = 2;
-    else if (value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) info->block_bytes = 1;
-    else if (value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_R8G8_B8G8_UNORM || value == DXGI_FORMAT_G8R8_G8B8_UNORM)
-    {
-        info->block_width = 2;
-        info->block_bytes = 4;
-    }
-    else if ((value >= DXGI_FORMAT_BC1_TYPELESS && value <= DXGI_FORMAT_BC1_UNORM_SRGB)
-            || (value >= DXGI_FORMAT_BC4_TYPELESS && value <= DXGI_FORMAT_BC4_SNORM))
-    {
-        info->block_width = 4;
-        info->block_height = 4;
-        info->block_bytes = 8;
-    }
-    else if ((value >= DXGI_FORMAT_BC2_TYPELESS && value <= DXGI_FORMAT_BC3_UNORM_SRGB)
-            || (value >= DXGI_FORMAT_BC5_TYPELESS && value <= DXGI_FORMAT_BC5_SNORM)
-            || (value >= DXGI_FORMAT_BC6H_TYPELESS && value <= DXGI_FORMAT_BC7_UNORM_SRGB))
-    {
-        info->block_width = 4;
-        info->block_height = 4;
-        info->block_bytes = 16;
-    }
-    else if (value == DXGI_FORMAT_B5G6R5_UNORM || value == DXGI_FORMAT_B5G5R5A1_UNORM
-            || value == DXGI_FORMAT_B4G4R4A4_UNORM) info->block_bytes = 2;
-    else if (value >= DXGI_FORMAT_B8G8R8A8_UNORM && value <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
-            || value == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE) info->block_bytes = 1;
-    else
-    {
-        info->block_bytes = 0;
-        return false;
-    }
-    return true;
-}
-
-void Native12PlaneLayout(const Native12FormatInfo &format, UINT plane, UINT64 *width, UINT *height,
-        UINT *block_bytes, DXGI_FORMAT *plane_format)
-{
-    if (format.luma_bytes)
-    {
-        if (plane)
-        {
-            *width = (*width + 1) / 2;
-            *height = (*height + 1) / 2;
-        }
-        *block_bytes = format.luma_bytes * (plane ? 2 : 1);
-        if (format.luma_bytes == 1) *plane_format = plane ? DXGI_FORMAT_R8G8_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
-        else *plane_format = plane ? DXGI_FORMAT_R16G16_TYPELESS : DXGI_FORMAT_R16_TYPELESS;
-        return;
-    }
-    if (format.planes == 2)
-    {
-        *block_bytes = plane ? 1 : 4;
-        *plane_format = plane ? DXGI_FORMAT_R8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
-    }
-}
-
 static bool Native12IntegerFormat(DXGI_FORMAT format)
 {
     switch (format)
@@ -119,110 +32,13 @@ static bool Native12IntegerFormat(DXGI_FORMAT format)
     }
 }
 
-static bool Native12DepthFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT || format == DXGI_FORMAT_D32_FLOAT
-            || format == DXGI_FORMAT_D24_UNORM_S8_UINT || format == DXGI_FORMAT_D16_UNORM;
-}
-
-static bool Native12DisplayFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-            || format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
-            || format == DXGI_FORMAT_R10G10B10A2_UNORM || format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-}
-
-struct NATIVE_FORMAT_REQUIREMENT
-{
-    DXGI_FORMAT Format;
-    UINT Support[3];
-    UINT Allowed[3];
-    UINT RequiredLevels;
-};
-
-struct NATIVE_LEVEL9_FORMAT
-{
-    DXGI_FORMAT Format;
-    UINT Required[3];
-    UINT Allowed[3];
-};
-
-#include "../d3d11/native_formats.inl"
-
-static const UINT Native12VideoSupport = D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT
-        | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT
-        | D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
-static const UINT Native12UnlistedSupport = Native12VideoSupport | D3D12_FORMAT_SUPPORT1_BACK_BUFFER_CAST
-        | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
-static const UINT Native12D3D11OnlySupport = D3D11_FORMAT_SUPPORT_MIP_AUTOGEN | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
-static const UINT Native12Level11Column = 2;
-
-static bool Native12ListedAllows(DXGI_FORMAT format, UINT support)
-{
-    const NATIVE_FORMAT_REQUIREMENT *found = NULL;
-
-    for (const NATIVE_FORMAT_REQUIREMENT &entry : NativeFormatRequirements)
-    {
-        if (entry.Format == format) found = &entry;
-    }
-    return found && (found->Allowed[Native12Level11Column] & support) == support;
-}
-
-static UINT Native12ListedSupport(DXGI_FORMAT format, UINT support)
-{
-    const NATIVE_FORMAT_REQUIREMENT *found = NULL;
-
-    for (const NATIVE_FORMAT_REQUIREMENT &entry : NativeFormatRequirements)
-    {
-        if (entry.Format == format) found = &entry;
-    }
-    if (format <= DXGI_FORMAT_B4G4R4A4_UNORM)
-        support &= Native12UnlistedSupport | (found ? found->Allowed[Native12Level11Column] : 0);
-    if (found) support |= found->Support[Native12Level11Column] & ~Native12VideoSupport;
-    return support & ~Native12D3D11OnlySupport;
-}
-
-static bool Native12LogicOpFormat(DXGI_FORMAT format)
-{
-    switch (format)
-    {
-        case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32_UINT:
-        case DXGI_FORMAT_R16G16B16A16_UINT: case DXGI_FORMAT_R32G32_UINT:
-        case DXGI_FORMAT_R10G10B10A2_UINT: case DXGI_FORMAT_R8G8B8A8_UINT:
-        case DXGI_FORMAT_R16G16_UINT: case DXGI_FORMAT_R32_UINT:
-        case DXGI_FORMAT_R8G8_UINT: case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R8_UINT:
-            return true;
-        default:
-            return false;
-    }
-}
-
-static bool Native12TiledFormat(DXGI_FORMAT format)
-{
-    if (format > DXGI_FORMAT_B4G4R4A4_UNORM || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8)) return false;
-    switch (format)
-    {
-        case DXGI_FORMAT_R32G32B32_TYPELESS: case DXGI_FORMAT_R32G32B32_FLOAT:
-        case DXGI_FORMAT_R32G32B32_UINT: case DXGI_FORMAT_R32G32B32_SINT:
-        case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
-        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS: case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
-        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
-        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS: case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
-        case DXGI_FORMAT_R1_UNORM: case DXGI_FORMAT_R8G8_B8G8_UNORM: case DXGI_FORMAT_G8R8_G8B8_UNORM:
-            return false;
-        default:
-            return true;
-    }
-}
-
-void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, bool tiled,
-        D3D12_FORMAT_SUPPORT1 *support1, D3D12_FORMAT_SUPPORT2 *support2)
+void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1, UINT *support2)
 {
     UINT first = 0, second = 0;
-    Native12FormatInfo info = {};
-    Native12GetFormatInfo(format, &info);
+    struct d3d12_format_info info = {};
+    d3d12_format_get_info(format, &info);
     bool integer = Native12IntegerFormat(format);
-    bool depth = Native12DepthFormat(format);
+    bool depth = d3d12_format_is_depth(format);
     bool block_compressed = info.block_width == 4 && info.block_height == 4;
     bool unsupported = !!(ddi_support & D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED);
 
@@ -247,7 +63,7 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, 
         if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_ENCODER) first |= D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
         /* A driver's typed UAV beyond the format list needs writes; reads alone imply it only where the list allows it. */
         if ((ddi_support & D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES) || ((ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS)
-                && Native12ListedAllows(format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
+                && d3d12_runtime_format_allows(format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
         {
             first |= D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
             second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
@@ -276,25 +92,9 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, 
                     | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
                     | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
                     | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
-        if (Native12DisplayFormat(format) && (first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
-            first |= D3D12_FORMAT_SUPPORT1_DISPLAY;
     }
-    if (format == DXGI_FORMAT_R16_UINT || format == DXGI_FORMAT_R32_UINT)
-        first |= D3D12_FORMAT_SUPPORT1_IA_INDEX_BUFFER;
-    first = Native12ListedSupport(format, first);
-    if (first & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW) second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
-    if (format == DXGI_FORMAT_R32_FLOAT && (second & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))
-        second |= D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE;
-    if (logic_op && (first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET) && Native12LogicOpFormat(format))
-        second |= D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
-    if (tiled && Native12TiledFormat(format)) second |= D3D12_FORMAT_SUPPORT2_TILED;
-    if ((first & D3D12_FORMAT_SUPPORT1_DISPLAY) && (format == DXGI_FORMAT_R8G8B8A8_UNORM
-            || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_R10G10B10A2_UNORM
-            || format == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
-            || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB))
-        first |= D3D12_FORMAT_SUPPORT1_BACK_BUFFER_CAST;
-    *support1 = static_cast<D3D12_FORMAT_SUPPORT1>(first);
-    *support2 = static_cast<D3D12_FORMAT_SUPPORT2>(second);
+    *support1 = first;
+    *support2 = second;
 }
 
 static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(const D3D12_RESOURCE_DESC *desc)
@@ -390,28 +190,6 @@ HRESULT Native12Device::QueryPlacedResourceSupport(D3D12_FEATURE_DATA_PLACED_RES
     return hr;
 }
 
-static UINT64 Native12DefaultAlignment(const D3D12_RESOURCE_DESC *desc)
-{
-    return desc->SampleDesc.Count > 1 && desc->Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN
-            ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-}
-
-static UINT16 Native12MipLevels(const D3D12_RESOURCE_DESC *desc)
-{
-    if (desc->MipLevels) return desc->MipLevels;
-    UINT64 size = desc->Width;
-    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE1D && desc->Height > size) size = desc->Height;
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && desc->DepthOrArraySize > size)
-        size = desc->DepthOrArraySize;
-    UINT16 levels = 1;
-    while (size > 1)
-    {
-        size >>= 1;
-        ++levels;
-    }
-    return levels;
-}
-
 static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES initial_state, D3D12DDIARG_CREATERESOURCE_0109 *args)
 {
@@ -420,7 +198,7 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
     args->Width = desc->Width;
     args->Height = desc->Height;
     args->DepthOrArraySize = desc->DepthOrArraySize;
-    args->MipLevels = Native12MipLevels(desc);
+    args->MipLevels = d3d12_resource_mip_levels(desc);
     args->Format = desc->Format;
     args->SampleDesc = desc->SampleDesc;
     args->Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(desc->Layout);
@@ -439,9 +217,9 @@ static void Native12ApplyCreationLayout(const Native12CreationLayout *layout, D3
 
 UINT Native12Resource::SubresourceCount() const
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return 1;
-    Native12GetFormatInfo(desc.Format, &format);
+    d3d12_format_get_info(desc.Format, &format);
     UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
     return desc.MipLevels * layers * (format.planes ? format.planes : 1);
 }
@@ -451,9 +229,9 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
         const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
     heap_properties = *properties;
     if (!heap_properties.CreationNodeMask) heap_properties.CreationNodeMask = 1;
     if (!heap_properties.VisibleNodeMask) heap_properties.VisibleNodeMask = 1;
@@ -467,6 +245,7 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     memcpy(&resource_args.SamplerFeedbackMipRegion, &mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
 
     UINT optimization = D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE;
@@ -676,6 +455,7 @@ static HRESULT Native12MakeHeapResident(Native12Device *device, D3D12DDI_HHEAP h
 HRESULT Native12Heap::Initialize(const D3D12_HEAP_DESC *input)
 {
     desc = *input;
+    requested_size = input->SizeInBytes;
     if (!desc.Properties.CreationNodeMask) desc.Properties.CreationNodeMask = 1;
     if (!desc.Properties.VisibleNodeMask) desc.Properties.VisibleNodeMask = 1;
     if (!desc.Alignment) desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -773,6 +553,8 @@ HRESULT STDMETHODCALLTYPE Native12Heap::GetProtectedResourceSession(REFIID, void
 D3D12_HEAP_DESC *STDMETHODCALLTYPE Native12Heap::GetDesc(D3D12_HEAP_DESC *out)
 {
     *out = desc;
+    out->SizeInBytes = requested_size;
+    d3d12_runtime_report_heap_desc(out);
     return out;
 }
 
@@ -780,9 +562,9 @@ HRESULT Native12Resource::InitializeReserved(const D3D12_RESOURCE_DESC *input, D
         const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
     reserved = true;
     heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
@@ -790,6 +572,7 @@ HRESULT Native12Resource::InitializeReserved(const D3D12_RESOURCE_DESC *input, D
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 session = {};
     D3D12DDI_HEAP_AND_RESOURCE_SIZES sizes = device->functions.pfnCalcPrivateHeapAndResourceSizes(
             device->driver_device, NULL, &resource_args, session);
@@ -828,9 +611,11 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
+    HRESULT placement = d3d12_runtime_check_placement(&parent->desc, offset, &desc);
+    if (FAILED(placement)) return placement;
     heap = parent;
     heap->AddInternal();
     heap_offset = offset;
@@ -841,12 +626,13 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     memcpy(&resource_args.SamplerFeedbackMipRegion, &mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
     D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation = {};
     device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
             D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, static_cast<UINT32>(desc.Alignment), 1, &allocation);
-    if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0) return E_INVALIDARG;
-    if (offset + allocation.ResourceDataSize > parent->desc.SizeInBytes) return E_INVALIDARG;
+    if (FAILED(placement = d3d12_runtime_check_placement_size(&parent->desc, offset, allocation.ResourceDataSize)))
+        return placement;
     resource_args.Layout = allocation.Layout;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.hResource = parent->buffer;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.Offset = offset;
@@ -990,7 +776,7 @@ D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE Native12Resource::GetGPUVirtualAddre
 }
 
 static HRESULT Native12SubresourceBox(const Native12Resource *resource, UINT sub_resource, const D3D12_BOX *input,
-        D3D12_BOX *box, Native12FormatInfo *format)
+        D3D12_BOX *box, struct d3d12_format_info *format)
 {
     const D3D12_RESOURCE_DESC &desc = resource->desc;
     if (resource->reserved || desc.SampleDesc.Count > 1 || sub_resource >= resource->SubresourceCount())
@@ -1004,7 +790,7 @@ static HRESULT Native12SubresourceBox(const Native12Resource *resource, UINT sub
     format->block_width = format->block_height = format->block_bytes = format->planes = 1;
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
     {
-        if (!Native12GetFormatInfo(desc.Format, format)) return E_INVALIDARG;
+        if (!d3d12_format_get_info(desc.Format, format)) return E_INVALIDARG;
         UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
         UINT mip = sub_resource % desc.MipLevels;
         UINT plane = sub_resource / (desc.MipLevels * layers);
@@ -1012,7 +798,7 @@ static HRESULT Native12SubresourceBox(const Native12Resource *resource, UINT sub
         width = desc.Width >> mip;
         height = desc.Height >> mip;
         if (format->planes == 2)
-            Native12PlaneLayout(*format, plane, &width, &height, &format->block_bytes, &plane_format);
+            d3d12_format_plane_layout(format, plane, &width, &height, &format->block_bytes, &plane_format);
         depth = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? desc.DepthOrArraySize >> mip : 1;
         if (!width) width = 1;
         if (!height) height = 1;
@@ -1138,7 +924,7 @@ static HRESULT Native12TransferSubresource(Native12Resource *resource, UINT sub_
         BYTE *data, UINT64 row_pitch, UINT64 slice_pitch, bool write)
 {
     D3D12_BOX box;
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     HRESULT hr = Native12SubresourceBox(resource, sub_resource, input, &box, &format);
     if (hr != S_OK) return SUCCEEDED(hr) ? S_OK : hr;
     UINT64 row_bytes = (box.right - box.left + format.block_width - 1) / format.block_width
@@ -1211,123 +997,6 @@ HRESULT Native12Device::WaitForPaging(UINT64 fence_value)
     return kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb(runtime_device, &wait);
 }
 
-static bool Native12ValidResourceState(D3D12_RESOURCE_STATES state)
-{
-    const UINT valid = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER
-            | D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS
-            | D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_DEPTH_READ
-            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-            | D3D12_RESOURCE_STATE_STREAM_OUT | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT
-            | D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_COPY_SOURCE
-            | D3D12_RESOURCE_STATE_RESOLVE_DEST | D3D12_RESOURCE_STATE_RESOLVE_SOURCE
-            | D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE
-            | D3D12_RESOURCE_STATE_VIDEO_DECODE_READ | D3D12_RESOURCE_STATE_VIDEO_DECODE_WRITE
-            | D3D12_RESOURCE_STATE_VIDEO_PROCESS_READ | D3D12_RESOURCE_STATE_VIDEO_PROCESS_WRITE
-            | D3D12_RESOURCE_STATE_VIDEO_ENCODE_READ | D3D12_RESOURCE_STATE_VIDEO_ENCODE_WRITE;
-    const UINT writes = D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS
-            | D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_STREAM_OUT | D3D12_RESOURCE_STATE_COPY_DEST
-            | D3D12_RESOURCE_STATE_RESOLVE_DEST | D3D12_RESOURCE_STATE_VIDEO_DECODE_WRITE
-            | D3D12_RESOURCE_STATE_VIDEO_PROCESS_WRITE | D3D12_RESOURCE_STATE_VIDEO_ENCODE_WRITE;
-    UINT value = state;
-    if (value & ~valid) return false;
-    if ((value & writes) && (value & (value - 1))) return false;
-    return true;
-}
-
-static bool Native12SmallTexture(const D3D12_RESOURCE_DESC *desc, const Native12FormatInfo &format)
-{
-    UINT64 tile_width, tile_height, tile_depth = 1, tiles;
-    UINT tile_texels = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT / format.block_bytes;
-
-    if (desc->Layout != D3D12_TEXTURE_LAYOUT_UNKNOWN
-            || (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
-        return false;
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D)
-    {
-        tile_width = tile_texels;
-        tile_height = 1;
-    }
-    else
-    {
-        UINT log_size = 0, log_depth, log_height;
-        while ((2u << log_size) <= tile_texels) ++log_size;
-        log_depth = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? log_size / 3 : 0;
-        log_height = (log_size - log_depth) / 2;
-        tile_width = (1ull << (log_size - log_depth - log_height)) * format.block_width;
-        tile_height = (1ull << log_height) * format.block_height;
-        tile_depth = 1ull << log_depth;
-    }
-    tiles = ((desc->Width + tile_width - 1) / tile_width) * ((desc->Height + tile_height - 1) / tile_height);
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
-        tiles *= (desc->DepthOrArraySize + tile_depth - 1) / tile_depth;
-    return tiles <= D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT / D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
-}
-
-HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
-{
-    Native12FormatInfo format = {};
-    switch (desc->Dimension)
-    {
-        case D3D12_RESOURCE_DIMENSION_BUFFER:
-            if (desc->MipLevels != 1 || desc->Format != DXGI_FORMAT_UNKNOWN
-                    || desc->Layout != D3D12_TEXTURE_LAYOUT_ROW_MAJOR || desc->Height != 1
-                    || desc->DepthOrArraySize != 1 || desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality
-                    || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
-                    || (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT))
-                return E_INVALIDARG;
-            return S_OK;
-        case D3D12_RESOURCE_DIMENSION_TEXTURE1D:
-            if (desc->Height != 1) return E_INVALIDARG;
-        case D3D12_RESOURCE_DIMENSION_TEXTURE2D:
-        case D3D12_RESOURCE_DIMENSION_TEXTURE3D:
-            break;
-        default:
-            return E_INVALIDARG;
-    }
-    if (!desc->SampleDesc.Count) return E_INVALIDARG;
-    if (desc->SampleDesc.Count > 1
-            && !(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
-        return E_INVALIDARG;
-    if (desc->Format == DXGI_FORMAT_UNKNOWN || !Native12GetFormatInfo(desc->Format, &format) || !format.block_bytes)
-        return E_INVALIDARG;
-    if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && format.planes > 1) return E_INVALIDARG;
-    if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE) return E_INVALIDARG;
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D && format.block_height > 1) return E_INVALIDARG;
-    if (desc->Alignment)
-    {
-        if (desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
-                && desc->Alignment != D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT
-                && (desc->SampleDesc.Count == 1 || desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT))
-            return E_INVALIDARG;
-        if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
-                && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)
-            return E_INVALIDARG;
-        if (desc->Alignment == D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT
-                && (desc->SampleDesc.Count > 1 || !Native12SmallTexture(desc, format)))
-            return E_INVALIDARG;
-    }
-    return S_OK;
-}
-
-HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
-        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value)
-{
-    bool buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-    if (heap_type == D3D12_HEAP_TYPE_UPLOAD || heap_type == D3D12_HEAP_TYPE_READBACK)
-    {
-        if (!buffer) return E_INVALIDARG;
-        if (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
-            return E_INVALIDARG;
-    }
-    if (heap_type == D3D12_HEAP_TYPE_UPLOAD && state != D3D12_RESOURCE_STATE_GENERIC_READ) return E_INVALIDARG;
-    if (heap_type == D3D12_HEAP_TYPE_READBACK && state != D3D12_RESOURCE_STATE_COPY_DEST) return E_INVALIDARG;
-    if (!Native12ValidResourceState(state)) return E_INVALIDARG;
-    if (state == D3D12_RESOURCE_STATE_RENDER_TARGET && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
-        return E_INVALIDARG;
-    if (clear_value && buffer) return E_INVALIDARG;
-    return Native12ValidateResourceDesc(desc);
-}
-
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommittedResource(const D3D12_HEAP_PROPERTIES *properties,
         D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES initial_state,
         const D3D12_CLEAR_VALUE *clear_value, REFIID iid, void **out)
@@ -1339,17 +1008,9 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
         const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value,
         const D3D12_MIP_REGION *mip_region, REFIID iid, void **out, const Native12CreationLayout *layout)
 {
-    if (!properties || !desc) return E_INVALIDARG;
-    if (out) *out = NULL;
-    HRESULT hr = ValidateHeapProperties(properties, flags);
-    if (FAILED(hr)) return hr;
-    hr = Native12ValidateResource(properties->Type, desc, initial_state, clear_value);
-    if (FAILED(hr))
-    {
-        WARN("Invalid committed resource, dimension %u, format %#x, state %#x.\n", desc->Dimension, desc->Format,
-                initial_state);
-        return hr;
-    }
+    HRESULT hr = d3d12_runtime_check_committed_resource(&validation, properties, flags, desc, initial_state, clear_value,
+            out);
+    if (hr != S_OK) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     if (mip_region) resource->mip_region = *mip_region;
@@ -1357,7 +1018,7 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
     hr = resource->Initialize(properties, flags, desc, initial_state, clear_value);
     resource->creation_layout = NULL;
     if (SUCCEEDED(hr)) DredTrack(resource);
-    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = resource->QueryInterface(iid, out);
     resource->Release();
     return hr;
 }
@@ -1377,9 +1038,9 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
     {
         D3D12DDIARG_CREATERESOURCE_0109 args;
         D3D12_RESOURCE_DESC desc = descs[i];
-        desc.MipLevels = Native12MipLevels(&descs[i]);
-        if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
-        if (FAILED(Native12ValidateResourceDesc(&desc)))
+        desc.MipLevels = d3d12_resource_mip_levels(&descs[i]);
+        if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
+        if (FAILED(d3d12_runtime_validate_resource_desc(&desc)))
         {
             out->SizeInBytes = ~(UINT64)0;
             out->Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -1405,37 +1066,6 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
     if (out->Alignment)
         out->SizeInBytes = (out->SizeInBytes + out->Alignment - 1) & ~(out->Alignment - 1);
     return out;
-}
-
-HRESULT Native12Device::ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags)
-{
-    if (flags & D3D12_HEAP_FLAG_TOOLS_USE_MANUAL_WRITE_TRACKING) return E_INVALIDARG;
-    switch (properties->Type)
-    {
-        case D3D12_HEAP_TYPE_GPU_UPLOAD:
-            if (!gpu_upload.L1MemoryFullyCpuAccessible
-                    || (flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER
-                    | D3D12_HEAP_FLAG_ALLOW_DISPLAY)))
-                return E_INVALIDARG;
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    && properties->MemoryPoolPreference == D3D12_MEMORY_POOL_UNKNOWN ? S_OK : E_INVALIDARG;
-        case D3D12_HEAP_TYPE_DEFAULT:
-        case D3D12_HEAP_TYPE_UPLOAD:
-        case D3D12_HEAP_TYPE_READBACK:
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    && properties->MemoryPoolPreference == D3D12_MEMORY_POOL_UNKNOWN ? S_OK : E_INVALIDARG;
-        case D3D12_HEAP_TYPE_CUSTOM:
-            if (properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    || properties->CPUPageProperty > D3D12_CPU_PAGE_PROPERTY_WRITE_BACK)
-                return E_INVALIDARG;
-            if (properties->MemoryPoolPreference == D3D12_MEMORY_POOL_L0) return S_OK;
-            if (properties->MemoryPoolPreference != D3D12_MEMORY_POOL_L1 || memory.UMA) return E_INVALIDARG;
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE
-                    || (properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE
-                    && gpu_upload.L1MemoryFullyCpuAccessible) ? S_OK : E_INVALIDARG;
-        default:
-            return E_INVALIDARG;
-    }
 }
 
 D3D12_HEAP_PROPERTIES *STDMETHODCALLTYPE Native12Device::GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *out,
@@ -1472,110 +1102,17 @@ D3D12_HEAP_PROPERTIES *STDMETHODCALLTYPE Native12Device::GetCustomHeapProperties
     return out;
 }
 
-static void Native12InvalidFootprints(UINT count, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,
-        UINT64 *row_sizes)
-{
-    for (UINT i = 0; i < count; ++i)
-    {
-        if (layouts) memset(&layouts[i], 0xff, sizeof(layouts[i]));
-        if (rows) rows[i] = ~0u;
-        if (row_sizes) row_sizes[i] = ~(UINT64)0;
-    }
-}
-
 void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURCE_DESC *desc, UINT first,
         UINT count, UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,
         UINT64 *row_sizes, UINT64 *total)
 {
-    Native12FormatInfo format = {};
-    UINT64 offset = base_offset;
-
-    if (total) *total = ~(UINT64)0;
-    if (!desc) return;
-    if (FAILED(Native12ValidateResourceDesc(desc)))
-    {
-        Native12InvalidFootprints(count, layouts, rows, row_sizes);
-        return;
-    }
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
-    {
-        if (first || count > 1)
-        {
-            Native12InvalidFootprints(count, layouts, rows, row_sizes);
-            return;
-        }
-        if (count)
-        {
-            if (layouts)
-            {
-                layouts[0].Offset = base_offset;
-                layouts[0].Footprint.Format = DXGI_FORMAT_UNKNOWN;
-                layouts[0].Footprint.Width = static_cast<UINT>(desc->Width);
-                layouts[0].Footprint.Height = 1;
-                layouts[0].Footprint.Depth = 1;
-                layouts[0].Footprint.RowPitch = (static_cast<UINT>(desc->Width) + 255) & ~255u;
-            }
-            if (rows) rows[0] = 1;
-            if (row_sizes) row_sizes[0] = desc->Width;
-        }
-        if (total) *total = count ? desc->Width : 0;
-        return;
-    }
-    if (!Native12GetFormatInfo(desc->Format, &format)) return;
-
-    UINT mips = Native12MipLevels(desc);
-    UINT layers = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc->DepthOrArraySize;
-    UINT planes = format.planes ? format.planes : 1;
-    UINT pitch_alignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * (format.luma_bytes ? 1 : planes);
-    UINT64 total_bytes = 0;
-    if (first >= mips * layers * planes || count > mips * layers * planes - first)
-    {
-        Native12InvalidFootprints(count, layouts, rows, row_sizes);
-        return;
-    }
-    offset = 0;
-    for (UINT i = 0; i < count; ++i)
-    {
-        UINT subresource = first + i;
-        UINT mip = subresource % mips;
-        UINT plane = subresource / (mips * layers);
-        UINT64 width = desc->Width >> mip;
-        UINT height = desc->Height >> mip;
-        UINT depth = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? desc->DepthOrArraySize >> mip : 1;
-        UINT block_bytes = format.block_bytes;
-        DXGI_FORMAT plane_format = desc->Format;
-        if (!width) width = 1;
-        if (!height) height = 1;
-        if (!depth) depth = 1;
-        if (planes == 2) Native12PlaneLayout(format, plane, &width, &height, &block_bytes, &plane_format);
-        width = (width + format.block_width - 1) / format.block_width * format.block_width;
-        height = (height + format.block_height - 1) / format.block_height * format.block_height;
-        UINT blocks_high = height / format.block_height;
-        UINT64 row_size = width / format.block_width * block_bytes;
-        UINT row_pitch = (static_cast<UINT>(row_size) + pitch_alignment - 1) & ~(pitch_alignment - 1);
-        UINT64 size = static_cast<UINT64>(row_pitch) * (blocks_high - 1) + row_size;
-        size += static_cast<UINT64>(depth - 1) * ((size + pitch_alignment - 1) & ~static_cast<UINT64>(pitch_alignment - 1));
-        if (layouts)
-        {
-            layouts[i].Offset = base_offset + offset;
-            layouts[i].Footprint.Format = plane_format;
-            layouts[i].Footprint.Width = static_cast<UINT>(width);
-            layouts[i].Footprint.Height = height;
-            layouts[i].Footprint.Depth = depth;
-            layouts[i].Footprint.RowPitch = row_pitch;
-        }
-        if (rows) rows[i] = blocks_high;
-        if (row_sizes) row_sizes[i] = row_size;
-        total_bytes = offset + size;
-        offset = (total_bytes + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1)
-                & ~static_cast<UINT64>(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
-    }
-    if (total) *total = total_bytes;
+    d3d12_runtime_copyable_footprints(desc, first, count, base_offset, layouts, rows, row_sizes, total);
 }
 
 HRESULT Native12DescriptorHeap::Initialize(const D3D12_DESCRIPTOR_HEAP_DESC *input)
 {
     desc = *input;
+    desc.NodeMask = d3d12_runtime_creation_node_mask(desc.NodeMask);
     D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 args = {};
     args.Type = static_cast<D3D12DDI_DESCRIPTOR_HEAP_TYPE>(desc.Type);
     args.NumDescriptors = desc.NumDescriptors;
@@ -1701,14 +1238,11 @@ D3D12_GPU_DESCRIPTOR_HANDLE *STDMETHODCALLTYPE Native12DescriptorHeap::GetGPUDes
 HRESULT STDMETHODCALLTYPE Native12Device::CreateDescriptorHeap(const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid,
         void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
-    if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
-            && (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV || desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_DSV))
-        return E_INVALIDARG;
+    HRESULT hr = d3d12_runtime_check_descriptor_heap(&validation, desc, out);
+    if (hr != S_OK) return hr;
     Native12DescriptorHeap *heap = new Native12DescriptorHeap(this);
     if (!heap) return E_OUTOFMEMORY;
-    HRESULT hr = heap->Initialize(desc);
+    hr = heap->Initialize(desc);
     if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
@@ -1716,7 +1250,17 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateDescriptorHeap(const D3D12_DESCR
 
 UINT STDMETHODCALLTYPE Native12Device::GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE type)
 {
+    if (static_cast<UINT>(type) >= D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES) return 0;
     return functions.pfnGetDescriptorSizeInBytes(driver_device, static_cast<D3D12DDI_DESCRIPTOR_HEAP_TYPE>(type));
+}
+
+static const struct d3d12_runtime_resource *Native12ViewResource(const Native12Resource *resource,
+        struct d3d12_runtime_resource *storage)
+{
+    if (!resource) return NULL;
+    storage->desc = resource->desc;
+    storage->castable = resource->castable;
+    return storage;
 }
 
 static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12Descriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle)
@@ -1732,6 +1276,8 @@ void STDMETHODCALLTYPE Native12Device::CreateRenderTargetView(ID3D12Resource *in
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 args = {};
 
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_rtv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     D3D12_RTV_DIMENSION dimension = desc ? desc->ViewDimension : D3D12_RTV_DIMENSION_UNKNOWN;
@@ -1817,6 +1363,8 @@ void STDMETHODCALLTYPE Native12Device::CreateDepthStencilView(ID3D12Resource *in
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW args = {};
 
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_dsv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     args.Flags = static_cast<D3D12DDI_CREATE_DEPTH_STENCIL_VIEW_FLAGS>(desc ? desc->Flags : 0);
@@ -1870,6 +1418,8 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 args = {};
 
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_srv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     args.Shader4ComponentMapping = desc ? desc->Shader4ComponentMapping : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -1967,7 +1517,7 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
     }
     if (resource)
     {
-        UINT mips = Native12MipLevels(&resource->desc);
+        UINT mips = d3d12_resource_mip_levels(&resource->desc);
         switch (args.ResourceDimension)
         {
             case D3D12DDI_RD_TEXTURE1D:
@@ -2009,6 +1559,10 @@ void STDMETHODCALLTYPE Native12Device::CreateUnorderedAccessView(ID3D12Resource 
     Native12Resource *counter = Native12UnwrapResource(counter_input);
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 args = {};
 
+    struct d3d12_runtime_resource view_resource, view_counter;
+    if (!d3d12_runtime_check_uav(&validation, Native12ViewResource(resource, &view_resource),
+            Native12ViewResource(counter, &view_counter), desc))
+        return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     D3D12_UAV_DIMENSION dimension = desc ? desc->ViewDimension : D3D12_UAV_DIMENSION_UNKNOWN;
@@ -2093,6 +1647,7 @@ void STDMETHODCALLTYPE Native12Device::CreateConstantBufferView(const D3D12_CONS
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     D3D12DDI_CONSTANT_BUFFER_VIEW_DESC args = {};
+    if (!d3d12_runtime_check_cbv(&validation, desc)) return;
     if (desc)
     {
         args.BufferLocation = desc->BufferLocation;
@@ -2107,7 +1662,7 @@ void STDMETHODCALLTYPE Native12Device::CreateSampler(const D3D12_SAMPLER_DESC *d
     D3D12DDI_SAMPLER_DESC_0096 sampler = {};
     D3D12DDIARG_CREATE_SAMPLER_0096 args = {};
 
-    if (!desc) return;
+    if (!d3d12_runtime_check_sampler(&validation, desc)) return;
     sampler.Filter = static_cast<D3D12DDI_FILTER>(desc->Filter);
     sampler.AddressU = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressU);
     sampler.AddressV = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressV);
@@ -2128,6 +1683,7 @@ void STDMETHODCALLTYPE Native12Device::CreateSampler2(const D3D12_SAMPLER_DESC2 
     D3D12DDI_SAMPLER_DESC_0096 sampler = {};
     D3D12DDIARG_CREATE_SAMPLER_0096 args = {};
 
+    /* TODO: check the sampler description the way CreateSampler does */
     if (!desc) return;
     sampler.Filter = static_cast<D3D12DDI_FILTER>(desc->Filter);
     sampler.AddressU = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressU);

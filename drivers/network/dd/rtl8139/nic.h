@@ -77,12 +77,12 @@ typedef struct _RTL_ADAPTER {
 
     ULONG LinkSpeedMbps;
     ULONG MediaState;
-    BOOLEAN LinkChange;
+    /* Set by MiniportIsr at DIRQL, taken by MiniportInterruptDpc with an interlocked exchange */
+    volatile LONG LinkChange;
 
     ULONG PacketFilter;
 
     USHORT InterruptMask;
-    USHORT InterruptPending;
 
     UCHAR DirtyTxDesc;
     UCHAR CurrentTxDesc;
@@ -167,7 +167,8 @@ NICInterruptRecognized (
 VOID
 NTAPI
 NICAcknowledgeInterrupts (
-    IN PRTL_ADAPTER Adapter
+    IN PRTL_ADAPTER Adapter,
+    IN USHORT InterruptStatus
     );
 
 VOID

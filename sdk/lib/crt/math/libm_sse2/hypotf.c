@@ -87,8 +87,7 @@ float FN_PROTOTYPE(_hypotf)(float x, float y)
 #if USE_SOFTWARE_SQRT
     retval = sqrtf_amd_inline(r);
 #else
-  /* VC++ intrinsic call */
-  _mm_store_sd(&retval, _mm_sqrt_sd(_mm_setzero_pd(), _mm_load_sd(&dr)));
+  retval = sqrt(dr);
 #endif
 
     if (retval > large)

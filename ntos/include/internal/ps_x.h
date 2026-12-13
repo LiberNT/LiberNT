@@ -15,6 +15,66 @@
 #define PspClearCrossThreadFlag(Thread, Flag) InterlockedAnd((PLONG)&(Thread)->CrossThreadFlags, ~(Flag))
 #define PspSetProcessFlag(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags, (Flag))
 #define PspClearProcessFlag(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags, ~(Flag))
+#define PspSetProcessFlag2(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags2, (Flag))
+#define PspClearProcessFlag2(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags2, ~(Flag))
+
+FORCEINLINE
+ULONG
+PspSetCrossThreadField(
+    _Inout_ PETHREAD Thread,
+    _In_ ULONG Shift,
+    _In_ ULONG Value)
+{
+    LONG Old, New;
+
+    ASSERT(Value <= 7);
+    do
+    {
+        Old = ReadNoFence((PLONG)&Thread->CrossThreadFlags);
+        New = (LONG)(((ULONG)Old & ~(7UL << Shift)) | (Value << Shift));
+    } while (InterlockedCompareExchange((PLONG)&Thread->CrossThreadFlags, New, Old) != Old);
+    return ((ULONG)Old >> Shift) & 7;
+}
+
+/* A priority takes three bits, so a single interlocked operation cannot set it */
+FORCEINLINE
+VOID
+PspSetProcessPriorityField(
+    _Inout_ PULONG Flags,
+    _In_ ULONG LowestBit,
+    _In_ ULONG Priority)
+{
+    LONG Old, New;
+
+    ASSERT(Priority <= 7);
+    do
+    {
+        Old = ReadNoFence((PLONG)Flags);
+        New = (LONG)(((ULONG)Old & ~(7 * LowestBit)) | (Priority * LowestBit));
+    } while (InterlockedCompareExchange((PLONG)Flags, New, Old) != Old);
+}
+
+FORCEINLINE
+VOID
+PspSetThreadIoPriority(
+    _Inout_ PETHREAD Thread,
+    _In_ ULONG Priority)
+{
+    ASSERT(Priority < MaxIoPriorityTypes);
+    PspSetCrossThreadField(Thread, CT_THREAD_IO_PRIORITY_SHIFT, Priority);
+    ASSERT(Thread->ThreadIoPriority == Priority);
+}
+
+FORCEINLINE
+VOID
+PspSetThreadPagePriority(
+    _Inout_ PETHREAD Thread,
+    _In_ ULONG Priority)
+{
+    ASSERT(Priority <= 7);
+    PspSetCrossThreadField(Thread, CT_THREAD_PAGE_PRIORITY_SHIFT, Priority);
+    ASSERT(Thread->ThreadPagePriority == Priority);
+}
 
 FORCEINLINE
 PEPROCESS

@@ -15,7 +15,7 @@ CatalogFile = cyw43455.cat
 DefaultDestDir = 12
 
 [Manufacturer]
-%LiberNT% = Models,NTamd64,NTARM64
+%LiberNT% = Models,NTamd64,NTARM,NTARM64
 
 [Models]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
@@ -23,6 +23,11 @@ DefaultDestDir = 12
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 
 [Models.NTamd64]
+%cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
+%cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
+%cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
+
+[Models.NTARM]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2

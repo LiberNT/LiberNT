@@ -197,7 +197,7 @@ endif()
 
 cmake_dependent_option(ENABLE_REMOTE_ASSISTANCE
 "Whether to build remote assistance: the relay mode of the network debugger, its key on the
-boot screen and the desktop, netassist.exe and the \"Remote debugging\" boot entry.
+boot screen and the desktop, netassist.exe and the \"Remote assistance\" boot entry.
 On in every debug build, CI included; a release build never has it." ON "DBG" OFF)
 
 cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON
@@ -215,7 +215,7 @@ cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "ENABLE_MESA_LLVMPIPE" OFF)
 
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
-(litehtml, plutovg, lunasvg and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
+(litehtml and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
 
 # TODO: build the Linux GPU renderer for riscv64
 cmake_dependent_option(ENABLE_LXGPU
@@ -253,10 +253,20 @@ if(DEFINED RPI3VC4_MESA_FROM_SOURCE AND NOT DEFINED MESA_GALLIUM_FROM_SOURCE)
     set(MESA_GALLIUM_FROM_SOURCE "${RPI3VC4_MESA_FROM_SOURCE}" CACHE BOOL
         "Build the Mesa Gallium OpenGL ICD from source")
 endif()
+set(_mesa_gallium_source_arch FALSE)
+if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64" OR
+   (ARCH STREQUAL "arm" AND RPI3_SUPPORT))
+    set(_mesa_gallium_source_arch TRUE)
+endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
-                       "Build the Mesa Gallium OpenGL ICD from source" ON
-                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+                       "Build the Mesa Gallium OpenGL ICD from source" OFF
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT CMAKE_BUILD_TYPE STREQUAL Release" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
+# The Basic Render adapter names these as its Direct3D drivers: without them a WARP device cannot be created.
+# TODO: images built without this option have no WARP device
+cmake_dependent_option(MESA_SOFTGPU_D3D
+                       "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
@@ -353,6 +363,10 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    cmake_dependent_option(ENABLE_KERNEL_ASAN "Check kernel pool accesses with outlined KASan" OFF
+                           "ARCH STREQUAL amd64" OFF)
+    cmake_dependent_option(ENABLE_KERNEL_KCSAN "Sample concurrent kernel memory accesses" OFF
+                           "ARCH STREQUAL amd64" OFF)
     cmake_dependent_option(ENABLE_KERNEL_UBSAN "Whether to report undefined behavior in kernel-mode modules at run time" ON
                            "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
     cmake_dependent_option(KERNEL_UBSAN_NULL "Whether kernel UBSan also instruments null-pointer accesses; noisy today, enable while cleaning up" OFF

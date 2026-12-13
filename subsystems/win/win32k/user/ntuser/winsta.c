@@ -22,7 +22,6 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
-BOOLEAN gbConsoleInputHeld = FALSE;
 
 /* Full path to WindowStations directory */
 
@@ -139,10 +138,6 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
             break;
         case WTS_REMOTE_CONNECT:
             gulRemoteSessionId = SessionId;
-            gbConsoleInputHeld = TRUE;
-            break;
-        case WTS_REMOTE_DISCONNECT:
-            gbConsoleInputHeld = FALSE;
             break;
     }
 
@@ -583,17 +578,12 @@ co_IntInitializeDesktopGraphics(VOID)
 VOID FASTCALL
 IntEndDesktopGraphics(VOID)
 {
-    PDESKTOP pdesk;
-
     if (NULL != ScreenDeviceContext)
     {  // No need to allocate a new dcattr.
         GreSetDCOwner(ScreenDeviceContext, GDI_OBJ_HMGR_POWNED);
         GreDeleteObject(ScreenDeviceContext);
         ScreenDeviceContext = NULL;
     }
-    pdesk = IntGetActiveDesktop();
-    if (pdesk != NULL)
-        IntHideDesktop(pdesk);
     IntDestroyPrimarySurface();
 }
 
@@ -1021,8 +1011,7 @@ IntCreateWindowStation(
             InitCursorImpl();
 
         UserCreateSystemThread(ST_DESKTOP_THREAD);
-        if (Session == gpDisplaySession)
-            UserCreateSystemThread(ST_RIT);
+        UserCreateSystemThread(ST_RIT);
 
         /* Desktop functions require the desktop thread running so wait for it to initialize */
         UserLeaveCo();

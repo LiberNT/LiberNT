@@ -279,6 +279,19 @@ static void TestPlacedMap(ID3D12Device *device)
     hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&heap));
     ok(hr == S_OK, "upload heap: %#lx\n", hr);
     if (FAILED(hr)) return;
+    {
+        ID3D12Heap1 *heap1 = NULL;
+        IUnknown *session = NULL;
+
+        hr = heap->QueryInterface(__uuidof(ID3D12Heap1), reinterpret_cast<void **>(&heap1));
+        ok(hr == S_OK && heap1, "ID3D12Heap1: %#lx\n", hr);
+        if (heap1)
+        {
+            hr = heap1->GetProtectedResourceSession(__uuidof(IUnknown), reinterpret_cast<void **>(&session));
+            ok(hr == DXGI_ERROR_NOT_FOUND && !session, "session of a heap without one: %#lx, %p\n", hr, session);
+            heap1->Release();
+        }
+    }
     desc.Width = D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT;
     for (i = 0; i < ARRAYSIZE(buffers); ++i)
     {

@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include <libernt/colorscheme.h>
 #include <libernt/dwmframe.h>
 #include <libernt/dwmsettings.h>
 
@@ -620,9 +621,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    ULONG_PTR key = GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP) ?
-                    (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_COLOR) : 0;
-    FillRect32(dc, rcPaint, key ? (COLORREF)(key - 1) : g_t.winBg);
+    FillRect32(dc, rcPaint, g_t.winBg);
 
     /* ---- nav rail ---- */
     RECT nav = { rc.left, rc.top, rc.left + RailW(), rc.bottom };
@@ -935,6 +934,7 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        RemovePropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
         PostQuitMessage(0);
         return 0;
     }
@@ -1042,6 +1042,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     if (!g_app.hFrame)
         return 1;
 
+    SetPropW(g_app.hFrame, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
     DwmSetWindowAttribute(g_app.hFrame, DWMWA_USE_IMMERSIVE_DARK_MODE, &g_t.dark, sizeof(g_t.dark));
 
     s_search = Search_Create(g_app.hFrame, L"Type a name, publisher, or PID to search");

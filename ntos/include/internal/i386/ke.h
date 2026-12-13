@@ -258,6 +258,13 @@ KiLeaveServiceException(
 #define KiArchSetInitialServiceTable(Thread) \
     ((VOID)((Thread)->ServiceTable = KeServiceDescriptorTable))
 
+#define KiArchInitializeProcess(Process) \
+    ((VOID)((Process)->IopmOffset = (KiComputeIopmOffset(IO_ACCESS_MAP_NONE))))
+
+C_ASSERT(IOPM_COUNT == 1);
+#define KiI386IsValidIopmOffset(Offset) \
+    (((Offset) == (KiComputeIopmOffset(IO_ACCESS_MAP_NONE))) || ((Offset) == IOPM_OFFSET))
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -542,6 +549,9 @@ Ke386GetGdtEntryThread(
     IN PKGDTENTRY Descriptor
 );
 
+#define PspArchQueryDescriptorThread PspQueryDescriptorThread
+#define PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS PSP_INFO_EXACT(sizeof(DESCRIPTOR_TABLE_ENTRY))
+
 VOID
 NTAPI
 KiFlushNPXState(
@@ -716,10 +726,27 @@ KiDispatchExceptionFromTrapFrame(
     IN PKTRAP_FRAME TrapFrame
 );
 
-NTSTATUS
-NTAPI
+DECLSPEC_NORETURN
+VOID
+FASTCALL
 KiConvertToGuiThread(
-    VOID
+    IN PKTRAP_FRAME TrapFrame,
+    IN PVOID Arguments
+);
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiSystemServiceDispatch(
+    IN PKTRAP_FRAME TrapFrame,
+    IN PVOID Arguments
+);
+
+DECLSPEC_NORETURN
+VOID
+FASTCALL
+KiGuiConversionFailure(
+    IN PKTRAP_FRAME TrapFrame
 );
 
 DECLSPEC_NORETURN

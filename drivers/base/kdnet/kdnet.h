@@ -51,7 +51,6 @@ typedef struct _KDNET_OPTIONS
     ULONG Function;
     BOOLEAN HaveKey;
     BOOLEAN Broadcast;
-    BOOLEAN BroadcastFallback;
     CHAR Key[KDNET_KEY_TEXT_SIZE];
 #ifdef REMOTE_ASSISTANCE
     CHAR HostName[KDNET_HOST_NAME_SIZE];
@@ -59,7 +58,7 @@ typedef struct _KDNET_OPTIONS
 } KDNET_OPTIONS, *PKDNET_OPTIONS;
 
 extern KDNET_OPTIONS KdNetOptions;
-extern volatile BOOLEAN KdNetReady;
+extern volatile LONG KdNetReady;
 extern BOOLEAN KdNetBroadcasting;
 extern KD_TERMINAL_HOST KdNetHost;
 extern BOOLEAN KdNetStopped;
@@ -388,3 +387,10 @@ BOOLEAN
 KdSessionAttached(
     _Out_opt_ PULONG Columns,
     _Out_opt_ PULONG Rows);
+
+extern BOOLEAN KdNetNative;
+NTSTATUS KdNativeConfigure(VOID);
+VOID KdNativeStart(VOID);
+VOID KdNativeTimer(ULONG64 Now);
+VOID KdNativeInput(PUCHAR Packet, ULONG Length);
+BOOLEAN KdNativeUdpSend(PUCHAR Datagram, ULONG Length);

@@ -1,6 +1,8 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    LayeredHitTest.c
+    LayeredWindowAlpha.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
@@ -8,11 +10,17 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CharLowerUpper.c
+    CallWndProcHookThread.c
+    MinimizeSizeMessage.c
+    MinimizeZOrder.c
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
+    CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
+    ConsoleControl.c
     ClipboardAccess.c
     ClipboardData.c
     DeleteItemMessage.c
@@ -24,12 +32,14 @@ list(APPEND SOURCE
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
+    DesktopClassClone.c
     DesktopCloseWindows.c
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
     DisplayChangeMaximized.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
     RemoteDisplayAdapter.c
@@ -39,10 +49,12 @@ list(APPEND SOURCE
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
     DefFrameProc.c
+    DefWindowProcNull.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c
@@ -61,9 +73,11 @@ list(APPEND SOURCE
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
+    EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
+    ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
@@ -74,14 +88,21 @@ list(APPEND SOURCE
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
     RetainedDCResize.c
+    ScreenDcShrink.c
     WindowRegionDC.c
     GetIconInfo.c
+    GetKeyboardLayoutName.c
     GetKeyState.c
+    MouseLLNoMotion.c
+    GuiThreadConversion.c
+    KeyboardTypeAhead.c
     GetMessageTime.c
     GetPeekMessage.c
     GetPointerDevices.c
     GetSetWindowInt.c
+    GetPropRace.c
     GetSystemMetrics.c
+    GetTitleBarInfo.c
     GetTitleBarInfoEx.c
     GetUserObjectInformation.c
     GetWindowPlacement.c
@@ -91,23 +112,31 @@ list(APPEND SOURCE
     ImeWindow.c
     ImeWindowZOrder.c
     InitializeLpkHooks.c
+    KeyboardAttachedThread.c
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
+    IsThreadDesktopComposited.c
     IsTopLevelWindow.c
     IsServerSideWindow.c
     JobUiWindowAccess.c
     KbdLayout.c
     LargeMessageBuffers.c
     keybd_event.c
+    ListBoxSort.c
+    LntMenuMetrics.c
+    LntScrollMetrics.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
+    MenuWindowBarInfo.c
+    LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
@@ -126,6 +155,7 @@ list(APPEND SOURCE
     OwnerDrawButtonCues.c
     PersianLayout.c
     ArabicText.c
+    AsyncWindowOrder.c
     WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
@@ -139,11 +169,15 @@ list(APPEND SOURCE
     RegisterHotKey.c
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
+    ScrollWidthChildren.c
     ScrollDC.c
+    ScrollBarValueRedraw.c
+    ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
     ServiceAccountDesktop.c
+    ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
     SetCursorPos.c
@@ -155,6 +189,8 @@ list(APPEND SOURCE
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c
+    ShellHookDestroy.c
+    SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c
@@ -168,8 +204,11 @@ list(APPEND SOURCE
     SystemMenu.c
     TopmostBand.c
     SystemParametersInfo.c
+    WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    TrackPopupMenuPlacement.c
+    UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c

@@ -4,8 +4,8 @@
 @ stdcall D3D10CreateBlob(long ptr) d3d10.D3D10CreateBlob
 @ stdcall D3D10CreateDevice1(ptr long ptr long long long ptr)
 @ stdcall D3D10CreateDeviceAndSwapChain1(ptr long ptr long long long ptr ptr ptr)
-@ stdcall D3D10CreateEffectFromMemory(ptr long long ptr ptr ptr) d3d10.D3D10CreateEffectFromMemory
-@ stdcall D3D10CreateEffectPoolFromMemory(ptr long long ptr ptr) d3d10.D3D10CreateEffectPoolFromMemory
+@ stdcall D3D10CreateEffectFromMemory(ptr long long ptr ptr ptr) d3d10.RosD3D10CreateEffectFromMemory1
+@ stdcall D3D10CreateEffectPoolFromMemory(ptr long long ptr ptr) d3d10.RosD3D10CreateEffectPoolFromMemory1
 @ stdcall D3D10CreateStateBlock(ptr ptr ptr) d3d10.D3D10CreateStateBlock
 @ stub D3D10DisassembleEffect
 @ stdcall D3D10DisassembleShader(ptr long long ptr ptr) d3d10.D3D10DisassembleShader

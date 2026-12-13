@@ -163,7 +163,7 @@ NpFsdRead(IN PDEVICE_OBJECT DeviceObject,
     IO_STATUS_BLOCK IoStatus;
     LIST_ENTRY DeferredList;
     PAGED_CODE();
-    NpSlowReadCalls++;
+    InterlockedIncrement(&NpSlowReadCalls);
 
     InitializeListHead(&DeferredList);
     IoStack = IoGetCurrentIrpStackLocation(Irp);

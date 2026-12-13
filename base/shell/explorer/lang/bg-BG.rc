@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Настройка на Дата и час", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Персонализиране на известията...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Каскадни прозорци", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Плочки по хоризонтала", ID_SHELL_CMD_TILE_WND_H
@@ -48,6 +47,7 @@ BEGIN
         END
         POPUP "На&стройки", IDM_SETTINGS
         BEGIN
+            MENUITEM "На&стройки", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Контролен панел", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Сигурност...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

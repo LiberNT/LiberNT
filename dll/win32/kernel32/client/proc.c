@@ -611,6 +611,15 @@ BaseProcessStartup(
     UNREACHABLE;
 }
 
+static
+VOID
+BasepRelocateParameterString(IN OUT PUNICODE_STRING String,
+                             IN ULONG_PTR Base)
+{
+    if (String->Buffer)
+        String->Buffer = (PWSTR)((ULONG_PTR)String->Buffer + Base);
+}
+
 BOOLEAN
 WINAPI
 BasePushProcessParameters(IN ULONG ParameterFlags,
@@ -894,6 +903,19 @@ BasePushProcessParameters(IN ULONG ParameterFlags,
                                  RTL_USER_PROCESS_PARAMETERS_PROFILE_SERVER : 0;
     ProcessParameters->Flags |= (Peb->ProcessParameters->Flags &
                                  RTL_USER_PROCESS_PARAMETERS_DISABLE_HEAP_CHECKS);
+
+    if (!(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+    {
+        BasepRelocateParameterString(&ProcessParameters->CurrentDirectory.DosPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DllPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ImagePathName, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->CommandLine, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->WindowTitle, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DesktopInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ShellInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->RuntimeData, (ULONG_PTR)RemoteParameters);
+        ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
 
     /* Write the Parameter Block */
     Status = NtWriteVirtualMemory(ProcessHandle,
@@ -2073,6 +2095,29 @@ IsWow64Process(IN HANDLE hProcess,
     return TRUE;
 }
 
+BOOL
+WINAPI
+IsProcessCritical(IN HANDLE hProcess,
+                  OUT PBOOL Critical)
+{
+    ULONG BreakOnTermination;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationProcess(hProcess,
+                                       ProcessBreakOnTermination,
+                                       &BreakOnTermination,
+                                       sizeof(BreakOnTermination),
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    *Critical = (BreakOnTermination != 0);
+    return TRUE;
+}
+
 /*
  * @implemented
  */
@@ -2350,7 +2395,7 @@ ProcessIdToSessionId(IN DWORD dwProcessId,
     ClientId.UniqueThread = 0;
     InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
     Status = NtOpenProcess(&ProcessHandle,
-                           PROCESS_QUERY_INFORMATION,
+                           PROCESS_QUERY_LIMITED_INFORMATION,
                            &ObjectAttributes,
                            &ClientId);
     if (NT_SUCCESS(Status))
@@ -2634,6 +2679,7 @@ typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
     COMPONENT_FILTER ComponentFilter;
     BOOL ComponentFilterPresent;
     HANDLE PseudoConsole;
+    HANDLE ConsoleReference;
 } BASE_CREATE_EXTENDED_ATTRIBUTES, *PBASE_CREATE_EXTENDED_ATTRIBUTES;
 
 static
@@ -2771,6 +2817,15 @@ BasepCaptureExtendedAttributes(
                 return FALSE;
             }
             Extended->PseudoConsole = ((PBASE_PSEUDO_CONSOLE)Attribute->Value)->Reference;
+        }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE)
+        {
+            if (Attribute->Size != sizeof(HANDLE))
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->ConsoleReference = *(PHANDLE)Attribute->Value;
         }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
         {
@@ -2923,6 +2978,8 @@ BasepCreateUserProcess(IN HANDLE UserToken,
 
     if (Extended->PseudoConsole)
         ProcessParameters->ConsoleHandle = Extended->PseudoConsole;
+    else if (Extended->ConsoleReference)
+        ProcessParameters->ConsoleHandle = Extended->ConsoleReference;
     else if (CreationFlags & CREATE_NEW_CONSOLE)
         ProcessParameters->ConsoleHandle = CONSOLE_HANDLE_ALLOC;
     else if (CreationFlags & DETACHED_PROCESS)
@@ -3231,7 +3288,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
-    BOOLEAN QuerySection, SkipSaferAndAppCompat;
+    BOOLEAN QuerySection, SkipSaferAndAppCompat, KernelOpensImage;
     CONTEXT Context;
     BASE_API_MESSAGE CsrMsg[2];
     PBASE_CREATE_PROCESS CreateProcessMsg;
@@ -3260,10 +3317,12 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     SIZE_T n;
     WCHAR SaveChar;
     ULONG Length, FileAttribs, CmdQuoteLength;
-    ULONG ResultSize;
+    ULONG ResultSize, ShellLength, ShellSeparatorLength;
     SIZE_T EnvironmentLength, CmdLineLength;
     PWCHAR QuotedCmdLine, AnsiCmdCommand, ExtBuffer, CurrentDirectory;
     PWCHAR NullBuffer, ScanString, NameBuffer, SearchPath, DebuggerCmdLine;
+    PWCHAR BatchShellPath;
+    WCHAR SystemDirectory[MAX_PATH];
     ANSI_STRING AnsiEnv;
     UNICODE_STRING UnicodeEnv, PathName;
     BOOLEAN SearchRetry, QuotesNeeded, CmdLineIsAppName, HasQuotes;
@@ -3357,6 +3416,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     DebuggerString.Buffer = NULL;
     HasQuotes = FALSE;
     QuotedCmdLine = NULL;
+    BatchShellPath = NULL;
 
     /* Zero out initial VDM state */
     VdmAnsiEnv.Buffer = NULL;
@@ -3923,6 +3983,20 @@ StartScan:
                              PAGE_EXECUTE,
                              SEC_IMAGE,
                              FileHandle);
+    KernelOpensImage = FALSE;
+    if (Status == STATUS_INVALID_IMAGE_HASH &&
+        NT_SUCCESS(NtCreateSection(&SectionHandle,
+                                   SECTION_QUERY,
+                                   NULL,
+                                   NULL,
+                                   PAGE_READONLY,
+                                   SEC_IMAGE_NO_EXECUTE,
+                                   FileHandle)))
+    {
+        /* This process's signature policy covers the images it loads, not the image of a process it starts. */
+        KernelOpensImage = TRUE;
+        Status = STATUS_SUCCESS;
+    }
     DPRINT("Section status: %lx\n", Status);
     if (NT_SUCCESS(Status))
     {
@@ -4465,10 +4539,33 @@ StartScan:
                 /* Create it as a Unicode String */
                 RtlInitUnicodeString(&DebuggerString, AnsiCmdCommand);
 
+                ShellLength = GetSystemDirectoryW(SystemDirectory, RTL_NUMBER_OF(SystemDirectory));
+                if (!ShellLength || ShellLength >= RTL_NUMBER_OF(SystemDirectory))
+                {
+                    SetLastError(ERROR_PATH_NOT_FOUND);
+                    Result = FALSE;
+                    goto Quickie;
+                }
+
+                ShellSeparatorLength = SystemDirectory[ShellLength - 1] == L'\\' ? 0 : 1;
+                BatchShellPath = RtlAllocateHeap(RtlGetProcessHeap(),
+                                                 0,
+                                                 (ShellLength + ShellSeparatorLength + RTL_NUMBER_OF(L"cmd.exe")) * sizeof(WCHAR));
+                if (!BatchShellPath)
+                {
+                    BaseSetLastNTError(STATUS_NO_MEMORY);
+                    Result = FALSE;
+                    goto Quickie;
+                }
+
+                wcscpy(BatchShellPath, SystemDirectory);
+                if (ShellSeparatorLength) wcscat(BatchShellPath, L"\\");
+                wcscat(BatchShellPath, L"cmd.exe");
+
                 /* Set the command line to this */
                 lpCommandLine = DebuggerString.Buffer;
-                lpApplicationName = NULL;
-                DPRINT1("Retrying with: %S\n", lpCommandLine);
+                lpApplicationName = BatchShellPath;
+                DPRINT("Retrying with: %S\n", lpCommandLine);
             }
 
             /* We've already done all these checks, don't do them again */
@@ -4800,7 +4897,7 @@ StartScan:
         goto AppNameRetry;
     }
 
-    if (
+    if (KernelOpensImage ||
 #if defined(_WIN64) || defined(WOW64_I386_RUNTIME)
         ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 ||
 #ifdef WOW64_I386_RUNTIME
@@ -4816,6 +4913,7 @@ StartScan:
         || ExtendedAttributes.BnoIsolation
         || ExtendedAttributes.ComponentFilterPresent
         || ExtendedAttributes.PseudoConsole
+        || ExtendedAttributes.ConsoleReference
         || hUserToken
         || TokenHandle
        )
@@ -5163,9 +5261,9 @@ StartScan:
     if (!(VdmBinaryType) &&
         !(bInheritHandles) &&
         !(StartupInfo.dwFlags & STARTF_USESTDHANDLES) &&
-        !(dwCreationFlags & (CREATE_NO_WINDOW |
-                             CREATE_NEW_CONSOLE |
-                             DETACHED_PROCESS)))
+        !((dwCreationFlags | NoWindow) & (CREATE_NO_WINDOW |
+                                          CREATE_NEW_CONSOLE |
+                                          DETACHED_PROCESS)))
     {
         /* Get the remote parameters */
         Status = NtReadVirtualMemory(ProcessHandle,
@@ -5581,6 +5679,7 @@ Quickie:
 
     /* Unconditionally free all the name parsing buffers we always allocate */
     RtlFreeHeap(RtlGetProcessHeap(), 0, QuotedCmdLine);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, BatchShellPath);
     RtlFreeHeap(RtlGetProcessHeap(), 0, NameBuffer);
     RtlFreeHeap(RtlGetProcessHeap(), 0, CurrentDirectory);
     RtlFreeHeap(RtlGetProcessHeap(), 0, FreeBuffer);

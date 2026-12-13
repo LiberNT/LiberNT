@@ -95,12 +95,12 @@ TestPreciseTime(VOID)
     ULONGLONG I1, I2, Plain;
     LARGE_INTEGER S1, S2;
 
+    Plain = KeQueryInterruptTime();
     I1 = KeQueryInterruptTimePrecise(&Qpc1);
     I2 = KeQueryInterruptTimePrecise(&Qpc2);
     ok(I2 >= I1, "precise InterruptTime went backwards: %I64u -> %I64u\n", I1, I2);
     ok(Qpc2 >= Qpc1, "precise qpc stamp went backwards: %I64u -> %I64u\n", Qpc1, Qpc2);
-    Plain = KeQueryInterruptTime();
-    ok(Plain + 10 * 1000 * 1000 >= I1, "precise far ahead of plain: %I64u vs %I64u\n", I1, Plain);
+    ok(I1 >= Plain, "precise InterruptTime %I64u behind the plain one read before it, %I64u\n", I1, Plain);
 
     KeQuerySystemTimePrecise(&S1);
     KeQuerySystemTimePrecise(&S2);

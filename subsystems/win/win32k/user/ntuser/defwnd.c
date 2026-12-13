@@ -107,12 +107,8 @@ DefWndHandleWindowPosChanged(PWND pWnd, WINDOWPOS* Pos)
    if (!(Pos->flags & SWP_NOCLIENTSIZE) || (Pos->flags & SWP_STATECHANGED))
    {
       pWnd->state &= ~WNDS_SENDSIZEMOVEMSGS;
-      if (style & WS_MINIMIZE) co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, SIZE_MINIMIZED, 0 );
-      else
-      {
-         WPARAM wp = (style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
-         co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, wp, MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
-      }
+      WPARAM wp = (style & WS_MINIMIZE) ? SIZE_MINIMIZED : (style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
+      co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, wp, MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
    }
    return 0;
 }
@@ -438,6 +434,12 @@ UserPaintCaption(PWND pWnd, INT Flags)
 
   if ( (pWnd->style & WS_VISIBLE) && ((pWnd->style & WS_CAPTION) == WS_CAPTION) )
   {
+      if (pWnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      {
+         IntCompositionDamageWindowMetadata(pWnd);
+         if (gbCompositionEnabled)
+            return TRUE;
+      }
       if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == gpqForeground)
          Flags |= DC_ACTIVE;
     /*
@@ -723,6 +725,8 @@ IntDefWindowProc(
    LRESULT lResult = 0;
    USER_REFERENCE_ENTRY Ref;
 
+   ASSERT(Wnd != NULL);
+
    if (Msg > WM_USER) return 0;
 
    switch (Msg)
@@ -949,7 +953,7 @@ IntDefWindowProc(
          {
             if (!pti->pDeskInfo)
                break;
-            Action = pti->pDeskInfo->LastInputWasKbd ? UIS_CLEAR : UIS_SET;
+            Action = pti->pDeskInfo->LastInputWasMouse ? UIS_SET : UIS_CLEAR;
             Flags = UISF_HIDEFOCUS | UISF_HIDEACCEL;
             wParam = MAKEWPARAM(Action, Flags);
          }

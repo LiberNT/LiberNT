@@ -166,9 +166,10 @@ ExpFreeList(
 
 static
 ULONG
-ExpCurrentFreeList(VOID)
+ExpCurrentFreeList(
+    _In_ PHANDLE_TABLE HandleTable)
 {
-    if (ExpFreeListCount <= 1)
+    if (ExpFreeListCount <= 1 || HandleTable->StrictFIFO)
     {
         return 0;
     }
@@ -488,7 +489,7 @@ ExpPushFreeEntry(
     _In_ PHANDLE_TABLE_ENTRY Entry,
     _In_ BOOLEAN ToTail)
 {
-    Entry->Value = 0;
+    WritePointerNoFence(&Entry->Object, NULL);
     Entry->NextFreeHandleEntry = NULL;
 
     if (ToTail)
@@ -613,7 +614,7 @@ ExpAllocateHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _Out_ PEXHANDLE Handle)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PHANDLE_TABLE_ENTRY Entry;
 
@@ -648,7 +649,7 @@ ExpFreeHandleTableEntry(
     _Inout_ PHANDLE_TABLE HandleTable,
     _In_ PHANDLE_TABLE_ENTRY Entry)
 {
-    ULONG ListIndex = ExpCurrentFreeList();
+    ULONG ListIndex = ExpCurrentFreeList(HandleTable);
     PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, ListIndex);
     PULONG Cached = ExpHandleCachedReference(Entry);
     PHANDLE_TABLE_ENTRY_INFO Audit = ExpHandleAuditMask(Entry);
@@ -851,7 +852,7 @@ ExpWalkHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ReadPointerNoFence(&Entry->Object) == NULL))
         {
             continue;
         }
@@ -1120,7 +1121,11 @@ ExpGetHandleCount(
 
     for (Index = 0; Index < ExpFreeListCount; Index++)
     {
-        Count += ExpFreeList(HandleTable, Index)->HandleCount;
+        PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, Index);
+
+        ExAcquirePushLockShared(&FreeList->FreeListLock);
+        Count += FreeList->HandleCount;
+        ExReleasePushLockShared(&FreeList->FreeListLock);
     }
 
     return Count;
@@ -1427,7 +1432,7 @@ ExDupHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ReadPointerNoFence(&Entry->Object) == NULL))
         {
             continue;
         }

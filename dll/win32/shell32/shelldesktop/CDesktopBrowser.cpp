@@ -24,6 +24,8 @@
 #include <dbt.h>
 #include <atlsimpcoll.h>
 
+#define TIMER_ID_SLIDESHOW 1
+
 static const GUID GUID_DEVINTERFACE_WPD_SHELL =
     { 0x6ac27878, 0xa6fa, 0x4155, { 0xba, 0x85, 0xf9, 0x8f, 0x49, 0x1d, 0x4f, 0x33 } };
 
@@ -60,6 +62,7 @@ private:
     HWND                       m_hwndChangeNotifyServer;
     DWORD m_dwDrives;
     HDEVNOTIFY m_hPortableDeviceNotify;
+    PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
     CComPtr<IShellWindows> m_pShellWindows;
     CComObject<CDesktopAutomation> *m_pAutomation;
@@ -202,6 +205,8 @@ public:
     LRESULT OnShowOptionsDlg(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSaveState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    void ScheduleSlideshow();
 
 DECLARE_WND_CLASS_EX(szProgmanClassName, CS_DBLCLKS, COLOR_DESKTOP)
 
@@ -220,6 +225,7 @@ BEGIN_MSG_MAP(CBaseBar)
     MESSAGE_HANDLER(WM_PROGMAN_OPENSHELLSETTINGS, OnShowOptionsDlg)
     MESSAGE_HANDLER(WM_PROGMAN_SAVESTATE, OnSaveState)
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+    MESSAGE_HANDLER(WM_TIMER, OnTimer)
 END_MSG_MAP()
 
 BEGIN_COM_MAP(CDesktopBrowser)
@@ -335,6 +341,7 @@ CDesktopBrowser::CDesktopBrowser():
     m_hwndChangeNotifyServer(NULL),
     m_dwDrives(::GetLogicalDrives()),
     m_hPortableDeviceNotify(NULL),
+    m_Volumes(NULL),
     m_lShellWindowsCookie(0),
     m_pAutomation(NULL)
 {
@@ -429,10 +436,12 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     Create(NULL, NULL, szProgmanWindowName, WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW);
     if (!m_hWnd)
         return E_FAIL;
+    ChangeWindowMessageFilterEx(m_hWnd, WM_EXPLORER_OPEN_NEW_WINDOW, MSGFLT_ALLOW, NULL);
 
     DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
     Filter.dbcc_classguid = GUID_DEVINTERFACE_WPD_SHELL;
     m_hPortableDeviceNotify = RegisterDeviceNotificationW(m_hWnd, &Filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+    m_Volumes = DesktopVolumesStart(m_hWnd);
 
     hRet = psfDesktop->CreateViewObject(m_hWnd, IID_PPV_ARG(IShellView, &m_ShellView));
     if (FAILED_UNEXPECTEDLY(hRet))
@@ -457,6 +466,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     HWND hwndListView = FindWindowExW(m_hWndShellView, NULL, WC_LISTVIEW, NULL);
 
     m_hAccel = LoadAcceleratorsW(shell32_hInstance, MAKEINTRESOURCEW(IDA_DESKBROWSER));
+    ScheduleSlideshow();
 
 #if 1
     /* A Windows8+ specific hack */
@@ -1248,6 +1258,8 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
     {
         _Resize();
     }
+    if (uMsg == WM_SETTINGCHANGE && wParam == SPI_SETDESKWALLPAPER)
+        ScheduleSlideshow();
 
     if (m_hWndShellView)
     {
@@ -1276,7 +1288,50 @@ LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
         UnregisterDeviceNotification(m_hPortableDeviceNotify);
         m_hPortableDeviceNotify = NULL;
     }
+    DesktopVolumesStop(m_Volumes);
+    m_Volumes = NULL;
+    KillTimer(TIMER_ID_SLIDESHOW);
     bHandled = FALSE;
+    return 0;
+}
+
+static UINT DesktopSlideshowTick()
+{
+    DWORD type = REG_NONE, size = 0, enabled = 1, interval = 30 * 60 * 1000, length = sizeof(DWORD);
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Personalization", L"Slideshow", RRF_RT_REG_MULTI_SZ, &type,
+                     NULL, &size) != ERROR_SUCCESS || size < 2 * sizeof(WCHAR))
+        return 0;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Personalization", L"SlideshowEnabled", RRF_RT_REG_DWORD, NULL,
+                 &enabled, &length);
+    length = sizeof(DWORD);
+    RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Personalization\\Desktop Slideshow", L"Interval", RRF_RT_REG_DWORD,
+                 NULL, &interval, &length);
+    return enabled ? max(1000u, (UINT)interval) : 0;
+}
+
+void CDesktopBrowser::ScheduleSlideshow()
+{
+    UINT tick = DesktopSlideshowTick();
+
+    if (tick)
+        SetTimer(TIMER_ID_SLIDESHOW, tick, NULL);
+    else
+        KillTimer(TIMER_ID_SLIDESHOW);
+}
+
+LRESULT CDesktopBrowser::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    CComPtr<IDesktopWallpaper> wallpaper;
+
+    if (wParam != TIMER_ID_SLIDESHOW)
+    {
+        bHandled = FALSE;
+        return 0;
+    }
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, NULL, CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARG(IDesktopWallpaper, &wallpaper))))
+        wallpaper->AdvanceSlideshow(NULL, DSD_FORWARD);
     return 0;
 }
 
@@ -1288,7 +1343,11 @@ LRESULT CDesktopBrowser::OnClose(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
 LRESULT CDesktopBrowser::OnOpenNewWindow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     TRACE("Proxy Desktop message 1035 received.\n");
-    SHOnCWMCommandLine((HANDLE)lParam);
+    HANDLE hData = (HANDLE)lParam;
+    if (wParam)
+        hData = SHMapHandle(hData, (DWORD)wParam, GetCurrentProcessId(), FILE_MAP_ALL_ACCESS, 0);
+    if (hData)
+        SHOnCWMCommandLine(hData);
     return 0;
 }
 
@@ -1334,24 +1393,10 @@ LRESULT CDesktopBrowser::OnDeviceChange(UINT uMsg, WPARAM wParam, LPARAM lParam,
         return 0;
     }
 
-    DWORD dwDrives = ::GetLogicalDrives();
-    for (INT iDrive = 0; iDrive <= 'Z' - 'A'; ++iDrive)
-    {
-        WCHAR szPath[MAX_PATH];
-        DWORD dwBit = (1 << iDrive);
-        if (!(m_dwDrives & dwBit) && (dwDrives & dwBit)) // The drive is added
-        {
-            PathBuildRootW(szPath, iDrive);
-            SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW, szPath, NULL);
-        }
-        else if ((m_dwDrives & dwBit) && !(dwDrives & dwBit)) // The drive is removed
-        {
-            PathBuildRootW(szPath, iDrive);
-            SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW, szPath, NULL);
-        }
-    }
-
-    m_dwDrives = dwDrives;
+    if (DesktopVolumeInterfaceChange(m_Volumes, wParam, pHeader))
+        return 0;
+    if (pHeader && pHeader->dbch_devicetype == DBT_DEVTYP_VOLUME)
+        return DesktopVolumeChange(wParam, (PDEV_BROADCAST_VOLUME)pHeader, &m_dwDrives);
     return 0;
 }
 

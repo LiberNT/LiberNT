@@ -565,7 +565,7 @@ HidAvrcpHandleResponse(
             if ((Response == AVC_RESPONSE_INTERIM || Response == AVC_RESPONSE_CHANGED) && ParameterLength >= 2)
             {
                 if (!Extension->AbsoluteVolume)
-                    DPRINT1("HIDAVRCP: %012I64x supports absolute volume, level %u\n", Extension->Address,
+                    DPRINT("HIDAVRCP: %012I64x supports absolute volume, level %u\n", Extension->Address,
                             Parameters[1] & BTH_VOLUME_MAXIMUM_LEVEL);
                 HidAvrcpReportVolume(Extension, TRUE, Parameters[1]);
                 if (Response == AVC_RESPONSE_CHANGED)
@@ -740,7 +740,7 @@ HidAvrcpStartReads(
 
     static const UCHAR Capability = AVRCP_CAPABILITY_EVENTS;
 
-    DPRINT1("HIDAVRCP: %012I64x AVCTP connected\n", Extension->Address);
+    DPRINT("HIDAVRCP: %012I64x AVCTP connected\n", Extension->Address);
     for (Index = 0; Index < HIDAVRCP_READS; Index++)
     {
         PHIDAVRCP_TRANSFER Transfer = &Extension->Reads[Index];
@@ -1107,7 +1107,7 @@ HidAvrcpStart(
     }
 
     Extension->Started = TRUE;
-    DPRINT1("HIDAVRCP: %012I64x started\n", Extension->Address);
+    DPRINT("HIDAVRCP: %012I64x started\n", Extension->Address);
     HidAvrcpConnect(Extension);
     return STATUS_SUCCESS;
 }

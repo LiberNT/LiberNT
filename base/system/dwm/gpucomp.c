@@ -23,6 +23,7 @@
 #include "gpushadow.h"
 #include "gpudamage.h"
 #include "gpugeometry.h"
+#include "windowshape.h"
 #include "gpublurdamage.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
@@ -993,10 +994,10 @@ typedef struct _DWM_GPU_MATERIAL_PROGRAM
 {
     GLuint Program;
     GLint Window, Backdrop, Glass, Whole, PixelAlpha, Premultiplied, UseKey;
-    GLint Opacity, Alpha, Radius, Saturation;
+    GLint Opacity, Alpha, Radius, Saturation, ThemeGlass;
     GLint Size, ClientMin, ClientMax;
     GLint CaptureOrigin, CaptureSize, Brush, Colorization, Key;
-    GLint Buttons, FrameKey, FrameClient, FrameButtons;
+    GLint Buttons, FrameKey, FrameClient, FrameButtons, Edges;
 } DWM_GPU_MATERIAL_PROGRAM;
 static DWM_GPU_MATERIAL_PROGRAM g_materialPrograms[2];
 
@@ -1367,7 +1368,7 @@ DwmGpuComposeLayerMeasured(const DWM_WIN *Window, const BYTE *Pixels,
     if (!Client && Window->Generation != 0 && Window->BaseUpdateId != 0 &&
         Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
         Window->AnimFlags == 0 && Alpha >= 1.0f &&
-        !(Window->LayerFlags & DWM_LWA_COLORKEY) &&
+        !(Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_SHAPED)) &&
         !Premultiplied &&
         !(Window->BlurFlags & DWM_BLUR_ENABLE) &&
         (Window->BackdropType != DWM_BACKDROP_TRANSIENT ||
@@ -1493,6 +1494,29 @@ DwmGpuComposeWindowMeasured(const DWM_WIN *Window, const BYTE *Pixels,
     return DwmGpuComposeLayer(&Client, NULL, OriginX, OriginY, TRUE);
 }
 
+static BOOL
+DwmGpuComposeWindowShaped(const DWM_WIN *Window, const BYTE *Pixels,
+                          LONG OriginX, LONG OriginY)
+{
+    RECT Draw = g_composeDamage.Draw, Part;
+    BOOL Result = TRUE;
+    ULONG Index;
+
+    if (!(Window->LayerFlags & DWM_WINDOW_SHAPED))
+        return DwmGpuComposeWindowMeasured(Window, Pixels, OriginX, OriginY);
+    for (Index = 0; Result && DwmWindowShapeClip(Window, Index, &Draw, OriginX, OriginY, &Part); ++Index)
+    {
+        if (IsRectEmpty(&Part))
+            continue;
+        g_composeDamage.Draw = Part;
+        glScissor(Part.left, g_composeHeight - Part.bottom, Part.right - Part.left, Part.bottom - Part.top);
+        Result = DwmGpuComposeWindowMeasured(Window, Pixels, OriginX, OriginY);
+    }
+    g_composeDamage.Draw = Draw;
+    glScissor(Draw.left, g_composeHeight - Draw.bottom, Draw.right - Draw.left, Draw.bottom - Draw.top);
+    return Result;
+}
+
 BOOL
 DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 {
@@ -1505,9 +1529,19 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
 {
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_WINDOW);
     BOOL Result = DwmD3dIsActive() ? DwmD3dWindow(Window, Pixels, OriginX, OriginY) :
-                    DwmGpuComposeWindowMeasured(Window, Pixels, OriginX, OriginY);
+                    DwmGpuComposeWindowShaped(Window, Pixels, OriginX, OriginY);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
+}
+
+BOOL
+DwmGpuComposeVisualTree(const DWM_WIN *Window, BOOL Topmost,
+                        LONG OriginX, LONG OriginY)
+{
+    /* TODO: the CPU compositor draws no DirectComposition content */
+    if (!DwmD3dIsActive())
+        return TRUE;
+    return DwmD3dVisualTree(Window, Topmost, OriginX, OriginY);
 }
 
 static BOOL
@@ -1909,6 +1943,8 @@ DwmGpuComposePinBlurResults(const RECT *Repair)
                      Window->BackdropRegion != 0 && Window->BackdropOpacity < 255;
         BOOL Blur = (Window->BlurFlags & DWM_BLUR_ENABLE) &&
                     ((Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW) || Window->BlurRectCount != 0);
+        /* FIXME: DWM_BLUR_BACKGROUND_EFFECT windows get the Gaussian here, not the dual Kawase blur of kawase.h */
+        /* FIXME: DWM_BLUR_PROGRESSIVE windows get one uniform Gaussian here, not the five masked layers */
         ULONG Radius = Glass ? DwmGpuMaterialBlurRadius(Window) : g_composeBlurRadius;
         DWM_WIN Owner;
 
@@ -2581,6 +2617,7 @@ DwmGpuComposeBuildMaterial(DWM_GPU_MATERIAL_PROGRAM *Shader, BOOL Interior)
         MAT_CACHE(Backdrop);
         MAT_CACHE(Glass);
         MAT_CACHE(Whole);
+        MAT_CACHE(Edges);
         MAT_CACHE(PixelAlpha);
         MAT_CACHE(Premultiplied);
         MAT_CACHE(UseKey);
@@ -2588,6 +2625,7 @@ DwmGpuComposeBuildMaterial(DWM_GPU_MATERIAL_PROGRAM *Shader, BOOL Interior)
         MAT_CACHE(Alpha);
         MAT_CACHE(Radius);
         MAT_CACHE(Saturation);
+        MAT_CACHE(ThemeGlass);
         MAT_CACHE(Size);
         MAT_CACHE(ClientMin);
         MAT_CACHE(ClientMax);
@@ -2614,6 +2652,7 @@ DwmGpuMaterialParts(const DWM_WIN *Window, LONGLONG Left, LONGLONG Top,
 {
     RECT Bounds, Inner;
     ULONG Radius = min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
+    ULONG Lens = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW ? DWM_MATERIAL_LENS_WIDTH : 0;
     LONGLONG InsetX, InsetY;
 
     if (!DwmGpuDamageBounds(&Bounds, g_composeWidth, g_composeHeight, Left, Top, Left + Width, Top + Height))
@@ -2627,8 +2666,8 @@ DwmGpuMaterialParts(const DWM_WIN *Window, LONGLONG Left, LONGLONG Top,
     Parts[0] = Bounds;
     if (Radius == 0)
         return 1;
-    InsetX = ((LONGLONG)(Radius + 1) * Width + Window->cx - 1) / Window->cx;
-    InsetY = ((LONGLONG)(Radius + 1) * Height + Window->cy - 1) / Window->cy;
+    InsetX = ((LONGLONG)(Radius + Lens + 1) * Width + Window->cx - 1) / Window->cx;
+    InsetY = ((LONGLONG)(Radius + Lens + 1) * Height + Window->cy - 1) / Window->cy;
     if (!DwmGpuDamageBounds(&Inner, g_composeWidth, g_composeHeight,
                             Left + InsetX, Top + InsetY, Left + Width - InsetX, Top + Height - InsetY))
         return 1;
@@ -2761,6 +2800,8 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
             pglUniform1i(Shader->Backdrop, 1);
             pglUniform1i(Shader->Glass, Glass);
             pglUniform1i(Shader->Whole, Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW);
+            pglUniform4f(Shader->Edges, Left > 0, Top > 0, Left + Width < g_composeWidth,
+                          Top + Height < g_composeHeight);
             pglUniform1i(Shader->PixelAlpha, !!((Window->BlurFlags & DWM_BLUR_ENABLE) || (Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA)));
             pglUniform1i(Shader->Premultiplied, !!(Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA));
             pglUniform1i(Shader->UseKey, !!(Window->LayerFlags & DWM_LWA_COLORKEY));
@@ -2768,7 +2809,10 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
             pglUniform1f(Shader->Alpha, Alpha);
             pglUniform1f(Shader->Radius, min(Window->CornerRadius,
                           (ULONG)min(Window->cx / 2, Window->cy / 2)));
-            pglUniform1f(Shader->Saturation, (100.0f + DWM_MATERIAL_SATURATION) / 100.0f);
+            pglUniform1f(Shader->Saturation, Window->BackdropGlass != 0 ?
+                          DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) / 100.0f :
+                          (100.0f + DWM_MATERIAL_SATURATION) / 100.0f);
+            pglUniform1i(Shader->ThemeGlass, Window->BackdropGlass != 0);
             pglUniform2f(Shader->Size, Window->cx, Window->cy);
             pglUniform2f(Shader->ClientMin, FrameInterior.left, FrameInterior.top);
             pglUniform2f(Shader->ClientMax, FrameInterior.right, FrameInterior.bottom);
@@ -2814,16 +2858,16 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
 
 static BOOL
 DwmGpuComposeShadowMeasured(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                    LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                    LONG Radius, BOOL Active, ULONG WideOpacity, ULONG TightOpacity,
-                    ULONG WindowAlpha)
+                    LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
+                    LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
+                    ULONG TightOpacity, ULONG WindowAlpha)
 {
     LONG InnerLeft, InnerTop, InnerRight, InnerBottom;
     ULONG Corner;
     GLuint Vertex, Fragment;
     GLint Linked = GL_FALSE;
 
-    if (!g_composeActive || Width <= 0 || Height <= 0 || WideExtent <= 0)
+    if (!g_composeActive || Width <= 0 || Height <= 0 || WideSigma <= 0.0f || TightSigma <= 0.0f)
         return FALSE;
     if (WindowAlpha == 0)
         return TRUE;
@@ -2861,11 +2905,10 @@ DwmGpuComposeShadowMeasured(const RECT *Bounds, LONGLONG X, LONGLONG Y,
     pglUseProgram(g_shadowProgram);
     pglUniform2f(g_shadowLoc.Owner, (GLfloat)X, (GLfloat)Y);
     pglUniform2f(g_shadowLoc.Size, Width, Height);
-    pglUniform2f(g_shadowLoc.Sigma, WideExtent / 3.0f,
-                WideExtent * (Active ? 2.0f : 1.0f) / 9.0f);
+    pglUniform2f(g_shadowLoc.Sigma, WideSigma, TightSigma);
     pglUniform2f(g_shadowLoc.Opacity, WideOpacity, TightOpacity);
     pglUniform1f(g_shadowLoc.ScreenHeight, g_composeHeight);
-    pglUniform1f(g_shadowLoc.Offset, Offset);
+    pglUniform2f(g_shadowLoc.Offset, (GLfloat)WideOffset, (GLfloat)TightOffset);
     pglUniform1f(g_shadowLoc.WindowAlpha, WindowAlpha);
     pglUniform1f(g_shadowLoc.Radius, (GLfloat)Radius);
     glEnable(GL_BLEND);
@@ -2900,16 +2943,55 @@ DwmGpuComposeShadowMeasured(const RECT *Bounds, LONGLONG X, LONGLONG Y,
     return glGetError() == GL_NO_ERROR;
 }
 
+static VOID
+DwmGpuComposeOutlineSpan(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context)
+{
+    ULONG Rgb = *(const ULONG *)Context;
+    GLfloat l = (GLfloat)(2.0 * Left / (double)g_composeWidth - 1.0);
+    GLfloat r = (GLfloat)(2.0 * Right / (double)g_composeWidth - 1.0);
+    GLfloat t = (GLfloat)(1.0 - 2.0 * Top / (double)g_composeHeight);
+    GLfloat b = (GLfloat)(1.0 - 2.0 * Bottom / (double)g_composeHeight);
+
+    glColor4ub((GLubyte)(Rgb >> 16), (GLubyte)(Rgb >> 8), (GLubyte)Rgb, (GLubyte)Cover);
+    glBegin(GL_TRIANGLE_STRIP);
+    glVertex2f(l, t);
+    glVertex2f(r, t);
+    glVertex2f(l, b);
+    glVertex2f(r, b);
+    glEnd();
+}
+
+BOOL
+DwmGpuComposeOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb)
+{
+    BOOL Result;
+
+    if (DwmD3dIsActive())
+        return DwmD3dOutline(Window, OriginX, OriginY, Rgb);
+    if (!g_composeActive)
+        return FALSE;
+    pglUseProgram(0);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    DwmFrameOutlineSpans(Window, OriginX, OriginY, DwmGpuComposeOutlineSpan, &Rgb);
+    Result = glGetError() == GL_NO_ERROR;
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    return Result;
+}
+
 BOOL
 DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                    LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                    LONG Radius, BOOL Active, ULONG WideOpacity, ULONG TightOpacity,
-                    ULONG WindowAlpha)
+                    LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
+                    LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
+                    ULONG TightOpacity, ULONG WindowAlpha)
 {
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_SHADOW);
     BOOL Result = DwmD3dIsActive() ?
-                    DwmD3dShadow(Bounds, X, Y, Width, Height, Offset, WideExtent, Radius, Active, WideOpacity, TightOpacity, WindowAlpha) :
-                    DwmGpuComposeShadowMeasured(Bounds, X, Y, Width, Height, Offset, WideExtent, Radius, Active, WideOpacity, TightOpacity, WindowAlpha);
+                    DwmD3dShadow(Bounds, X, Y, Width, Height, WideSigma, TightSigma, WideOffset, TightOffset,
+                                 Radius, WideOpacity, TightOpacity, WindowAlpha) :
+                    DwmGpuComposeShadowMeasured(Bounds, X, Y, Width, Height, WideSigma, TightSigma, WideOffset,
+                                                TightOffset, Radius, WideOpacity, TightOpacity, WindowAlpha);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
 }

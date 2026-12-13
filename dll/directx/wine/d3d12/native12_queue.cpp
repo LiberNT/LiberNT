@@ -153,20 +153,32 @@ HRESULT STDMETHODCALLTYPE Native12Fence::Signal(UINT64 fence_value)
     return Native12StatusToHresult(D3DKMTSignalSynchronizationObjectFromCpu(&signal));
 }
 
+static BOOL Native12VideoListTypeSupported(void *context, D3D12_COMMAND_LIST_TYPE type, BOOL queue)
+{
+    Native12Device *device = static_cast<Native12Device *>(context);
+
+    switch (type)
+    {
+        case D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE:
+            return device->EnsureVideo() && (!queue || device->video_decode_engine);
+        case D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS:
+            return device->EnsureVideoProcess();
+        case D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE:
+            return device->EnsureVideoEncode();
+        default:
+            return FALSE;
+    }
+}
+
+const struct d3d12_runtime_callbacks Native12RuntimeCallbacks =
+{
+    Native12VideoListTypeSupported,
+};
+
 HRESULT Native12CommandQueue::Initialize(const D3D12_COMMAND_QUEUE_DESC *input)
 {
     desc = *input;
     if (!desc.NodeMask) desc.NodeMask = 1;
-    if (desc.Type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && (!device->EnsureVideo() || !device->video_decode_engine))
-        return E_INVALIDARG;
-    if (desc.Type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS && !device->EnsureVideoProcess())
-        return E_INVALIDARG;
-    if (desc.Type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE && !device->EnsureVideoEncode())
-        return E_INVALIDARG;
-    if (desc.Type != D3D12_COMMAND_LIST_TYPE_DIRECT && desc.Type != D3D12_COMMAND_LIST_TYPE_COMPUTE
-            && desc.Type != D3D12_COMMAND_LIST_TYPE_COPY && desc.Type != D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE
-            && desc.Type != D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS && desc.Type != D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-        return E_INVALIDARG;
     D3D12DDIARG_CREATECOMMANDQUEUE_0050 args = {};
     args.QueueFlags = Native12QueueFlags(desc.Type);
     args.NodeMask = desc.NodeMask ? desc.NodeMask : 1;
@@ -586,12 +598,11 @@ HRESULT STDMETHODCALLTYPE Native12CommandAllocator::Reset()
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC *desc, REFIID iid,
         void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
-    if (FAILED(removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
+    HRESULT hr = d3d12_runtime_check_command_queue(&validation, desc, out);
+    if (hr != S_OK) return hr;
     Native12CommandQueue *queue = new Native12CommandQueue(this);
     if (!queue) return E_OUTOFMEMORY;
-    HRESULT hr = queue->Initialize(desc);
+    hr = queue->Initialize(desc);
     if (SUCCEEDED(hr)) hr = queue->QueryInterface(iid, out);
     queue->Release();
     return hr;
@@ -600,19 +611,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue(const D3D12_COMMAND
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE type, REFIID iid,
         void **out)
 {
-    if (!out) return E_INVALIDARG;
-    *out = NULL;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && !EnsureVideo()) return E_INVALIDARG;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS && !EnsureVideoProcess()) return E_INVALIDARG;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE && !EnsureVideoEncode()) return E_INVALIDARG;
-    if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE
-            && type != D3D12_COMMAND_LIST_TYPE_COMPUTE && type != D3D12_COMMAND_LIST_TYPE_COPY
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && type != D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-        return E_INVALIDARG;
+    HRESULT hr = d3d12_runtime_check_command_allocator(&validation, type, out);
+    if (hr != S_OK) return hr;
     Native12CommandAllocator *allocator = new Native12CommandAllocator(this);
     if (!allocator) return E_OUTOFMEMORY;
-    HRESULT hr = allocator->Initialize(type);
+    hr = allocator->Initialize(type);
     if (SUCCEEDED(hr)) hr = allocator->QueryInterface(iid, out);
     allocator->Release();
     return hr;
@@ -621,7 +624,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandAllocator(D3D12_COMMAND_L
 HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D12_FENCE_FLAGS flags, REFIID iid,
         void **out)
 {
-    if (!out) return E_INVALIDARG;
+    if (flags & ~(D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER | D3D12_FENCE_FLAG_NON_MONITORED))
+        return E_INVALIDARG;
+    if (!out) return S_FALSE;
     *out = NULL;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;

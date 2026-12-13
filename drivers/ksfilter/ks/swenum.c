@@ -818,7 +818,7 @@ KspStartBusDevice(
     /* reference start time */
     KeQueryTickCount(&DeviceEntry->TimeCreated);
 
-    DPRINT1("KspStartBusDevice Name %S DeviceName %S Instance %S Started\n", Name, DeviceEntry->DeviceName, DeviceEntry->Instance);
+    DPRINT("KspStartBusDevice Name %S DeviceName %S Instance %S Started\n", Name, DeviceEntry->DeviceName, DeviceEntry->Instance);
 
     /* enable device classes */
     //KspEnableBusDeviceInterface(DeviceEntry, TRUE);
@@ -1515,7 +1515,7 @@ KsCreateBusEnumObject(
     PLIST_ENTRY Entry;
     KIRQL OldLevel;
 
-    DPRINT1("KsCreateBusEnumObject %S BusDeviceObject %p\n", ServiceRelativePath, BusDeviceObject);
+    DPRINT("KsCreateBusEnumObject %S BusDeviceObject %p\n", ServiceRelativePath, BusDeviceObject);
 
     /* calculate sizeof bus enum device extension */
     Length = wcslen(BusIdentifier) * sizeof(WCHAR);

@@ -14,7 +14,10 @@ Provider=%ProviderString%
 RPIWAV.CopyList=12
 
 [Manufacturer]
-%MfgName%=MicrosoftDS,NTarm64
+%MfgName%=MicrosoftDS,NTarm,NTarm64
+
+[MicrosoftDS.NTarm]
+%RPIWAV.DeviceDesc%=RPIWAV,BCM2836PWM\RPIWAV
 
 [MicrosoftDS.NTarm64]
 %RPIWAV.DeviceDesc%=RPIWAV,BCM2836PWM\RPIWAV

@@ -125,6 +125,7 @@ HalpArm64ApTrampolineEntry:
     mrs     x0, cnthctl_el2
     orr     x0, x0, #(3 << 10)
     msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
     mov     x0, #0x300000
     msr     cptr_el2, x0
     mov     x0, #0x0800

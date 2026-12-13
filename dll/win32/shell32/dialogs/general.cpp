@@ -34,6 +34,7 @@ SHELL32_GetDefaultShellState(LPSHELLSTATE pss)
     ZeroMemory(pss, sizeof(*pss));
     pss->fShowAllObjects = TRUE;
     pss->fShowExtensions = TRUE;
+    pss->fNoConfirmRecycle = TRUE;
     pss->fShowCompColor = TRUE;
     pss->fDoubleClickInWebView = TRUE;
     pss->fShowAttribCol = TRUE; // ROS defaults to Details view with this column on

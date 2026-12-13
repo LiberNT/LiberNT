@@ -17,7 +17,7 @@ _i64toa(__int64 value, char *string, int radix)
 
     if (value < 0 && radix == 10) {
 	negative = 1;
-        val = -value;
+        val = -(unsigned __int64)value;
     } else {
 	negative = 0;
         val = value;
@@ -69,7 +69,7 @@ int CDECL _i64toa_s(__int64 value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = 1;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -222,7 +222,7 @@ _ltoa(long value, char *string, int radix)
 
     if (value < 0 && radix == 10) {
 	negative = 1;
-        val = -value;
+        val = -(unsigned long)value;
     } else {
 	negative = 0;
         val = value;
@@ -275,7 +275,7 @@ int CDECL _ltoa_s(long value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = 1;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {

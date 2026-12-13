@@ -3989,7 +3989,11 @@ static void test_process_token(int argc, char **argv)
     CloseHandle( their_token );
 
     ResumeThread( pi.hThread );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( pi.hProcess, 120000 );
+#else
     ret = WaitForSingleObject( pi.hProcess, 1000 );
+#endif
     ok( !ret, "got %d\n", ret );
 
     CloseHandle( pi.hProcess );

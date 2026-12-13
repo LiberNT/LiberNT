@@ -1200,6 +1200,8 @@ VOID NTAPI TiUnload(
     if (GlobalPacketPool)
         NdisFreePacketPool(GlobalPacketPool);
 
+    PacketDataShutdown();
+
     /* Release all device objects */
 
     if (TCPDeviceObject)
@@ -1374,6 +1376,8 @@ DriverEntry(
 
     EntityCount = 0;
     EntityMax   = MAX_TDI_ENTITIES;
+
+    PacketDataInitialize();
 
     /* Allocate NDIS packet descriptors */
     NdisAllocatePacketPoolEx(&NdisStatus, &GlobalPacketPool, 500, 1500, sizeof(PACKET_CONTEXT));

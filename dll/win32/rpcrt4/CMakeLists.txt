@@ -32,10 +32,13 @@ list(APPEND SOURCE
     rpc_assoc.c
     rpc_async.c
     rpc_binding.c
+    rpc_cert.c
     rpc_epmap.c
     rpc_message.c
     rpcrt4_main.c
+    rpc_eeinfo.c
     rpc_server.c
+    rpc_ssalloc.c
     rpc_transport.c
     ${RPCRT4_THUNKS_SOURCE}
     unix_func.c
@@ -66,7 +69,7 @@ endif()
 
 set_module_type(rpcrt4 win32dll)
 target_link_libraries(rpcrt4 wine wine_dll_register uuid ${PSEH_LIB} oldnames)
-add_delay_importlibs(rpcrt4 iphlpapi wininet secur32 user32 ole32 oleaut32 ws2_32)
+add_delay_importlibs(rpcrt4 iphlpapi wininet secur32 user32 ole32 oleaut32 ws2_32 crypt32)
 add_importlibs(rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(rpcrt4 ndr_types_header)
 add_pch(rpcrt4 precomp.h "${PCH_SKIP_SOURCE}")

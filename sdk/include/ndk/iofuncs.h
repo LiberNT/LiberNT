@@ -81,6 +81,50 @@ IoReportHalResourceUsage(
 );
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoAdjustStackSizeForRedirection(
+    _In_ PDEVICE_OBJECT SourceDevice,
+    _In_ PDEVICE_OBJECT TargetDevice,
+    _Out_opt_ PCHAR SourceDeviceStackSizeIncrement
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtension(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtensionEx(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
 ULONG
 NTAPI
 IoPnPDeliverServicePowerNotification(
@@ -134,6 +178,22 @@ NtCancelSynchronousIoFile(
     _In_ HANDLE ThreadHandle,
     _In_opt_ PIO_STATUS_BLOCK IoRequestToCancel,
     _Out_ PIO_STATUS_BLOCK IoStatusBlock
+);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtCopyFileChunk(
+    _In_ HANDLE SourceHandle,
+    _In_ HANDLE DestHandle,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG Length,
+    _In_ PLARGE_INTEGER SourceOffset,
+    _In_ PLARGE_INTEGER DestOffset,
+    _In_opt_ PULONG SourceKey,
+    _In_opt_ PULONG DestKey,
+    _In_ ULONG Flags
 );
 
 __kernel_entry

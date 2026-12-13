@@ -161,6 +161,8 @@ static struct d3d10_effect_variable * d3d10_get_state_variable(struct d3d10_effe
     return array->v[v->u.state.index + index];
 }
 
+#define D3D10_EFFECT_VERSION_4_1 0xfeff1011
+
 enum d3d10_effect_container_type
 {
     D3D10_C_NONE,
@@ -168,6 +170,7 @@ enum d3d10_effect_container_type
     D3D10_C_RASTERIZER,
     D3D10_C_DEPTHSTENCIL,
     D3D10_C_BLEND,
+    D3D10_C_BLEND1,
     D3D10_C_SAMPLER,
 };
 
@@ -176,7 +179,10 @@ static enum d3d10_effect_container_type get_var_container_type(const struct d3d1
     switch (v->type->basetype)
     {
         case D3D10_SVT_DEPTHSTENCIL: return D3D10_C_DEPTHSTENCIL;
-        case D3D10_SVT_BLEND: return D3D10_C_BLEND;
+        case D3D10_SVT_BLEND:
+            if (v->effect->version == D3D10_EFFECT_VERSION_4_1 && (v->effect->flags & D3D10_EFFECT_ALLOW_FX_4_1))
+                return D3D10_C_BLEND1;
+            return D3D10_C_BLEND;
         case D3D10_SVT_RASTERIZER: return D3D10_C_RASTERIZER;
         case D3D10_SVT_SAMPLER: return D3D10_C_SAMPLER;
         default: return D3D10_C_NONE;
@@ -868,8 +874,8 @@ struct d3d10_preshader_parse_context
 
 struct d3d10_effect_prop_dependency
 {
-    unsigned int id;
-    unsigned int idx;
+    const struct d3d10_effect_state_property_info *property;
+    unsigned int offset;
     unsigned int operation;
     union
     {
@@ -1008,6 +1014,7 @@ struct d3d10_effect_state_property_info
     enum d3d10_effect_container_type container_type;
     LONG offset;
     LONG index_offset;
+    UINT stride;
 };
 
 static const struct d3d10_effect_state_property_info property_infos[] =
@@ -1075,6 +1082,33 @@ static const struct d3d10_effect_state_property_info property_infos[] =
     { "SamplerState.MinLOD",                         D3D10_SVT_FLOAT,   1, 1, D3D10_C_SAMPLER,      FIELD_OFFSET(struct d3d10_effect_sampler_desc, desc.MinLOD)         },
     { "SamplerState.MaxLOD",                         D3D10_SVT_FLOAT,   1, 1, D3D10_C_SAMPLER,      FIELD_OFFSET(struct d3d10_effect_sampler_desc, desc.MaxLOD)         },
     { "SamplerState.Texture",                        D3D10_SVT_TEXTURE, 1, 1, D3D10_C_SAMPLER,      FIELD_OFFSET(struct d3d10_effect_sampler_desc, texture)             },
+};
+
+#define D3D10_BLEND_ALPHA_TO_COVERAGE_PROPERTY 0x24
+#define D3D10_BLEND1_TARGET_PROPERTY(name, type) \
+    { "BlendState." #name, type, 1, D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT, D3D10_C_BLEND1, \
+      FIELD_OFFSET(D3D10_BLEND_DESC1, RenderTarget[0].name), 0, sizeof(D3D10_RENDER_TARGET_BLEND_DESC1) }
+
+static const struct d3d10_effect_state_property_info blend1_properties[] =
+{
+    {"BlendState.AlphaToCoverageEnable", D3D10_SVT_BOOL, 1, 1, D3D10_C_BLEND1,
+            FIELD_OFFSET(D3D10_BLEND_DESC1, AlphaToCoverageEnable)},
+    D3D10_BLEND1_TARGET_PROPERTY(BlendEnable, D3D10_SVT_BOOL),
+    D3D10_BLEND1_TARGET_PROPERTY(SrcBlend, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(DestBlend, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(BlendOp, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(SrcBlendAlpha, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(DestBlendAlpha, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(BlendOpAlpha, D3D10_SVT_INT),
+    D3D10_BLEND1_TARGET_PROPERTY(RenderTargetWriteMask, D3D10_SVT_UINT8),
+};
+
+#undef D3D10_BLEND1_TARGET_PROPERTY
+
+static const D3D10_RENDER_TARGET_BLEND_DESC1 default_blend_target =
+{
+    FALSE, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
+    D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, D3D10_COLOR_WRITE_ENABLE_ALL,
 };
 
 static const D3D10_RASTERIZER_DESC default_rasterizer_desc =
@@ -1325,9 +1359,9 @@ static void d3d10_effect_update_dependent_props(struct d3d10_effect_prop_depende
     {
         d = &deps->entries[i];
 
-        property_info = &property_infos[d->id];
+        property_info = d->property;
 
-        dst = (char *)container + property_info->offset;
+        dst = (char *)container + d->offset;
         dst_index = (unsigned int *)((char *)container + property_info->index_offset);
 
         switch (d->operation)
@@ -2963,6 +2997,9 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
         return E_FAIL;
     }
     property_info = &property_infos[id];
+    if (container_type == D3D10_C_BLEND1 && id >= D3D10_BLEND_ALPHA_TO_COVERAGE_PROPERTY
+            && id - D3D10_BLEND_ALPHA_TO_COVERAGE_PROPERTY < ARRAY_SIZE(blend1_properties))
+        property_info = &blend1_properties[id - D3D10_BLEND_ALPHA_TO_COVERAGE_PROPERTY];
 
     TRACE("Property %s[%#x] = value list @ offset %#x.\n", property_info->name, idx, value_offset);
 
@@ -2985,6 +3022,13 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
     }
 
     dst = (char *)container + property_info->offset;
+    if (property_info->stride)
+    {
+        dst = (char *)dst + idx * property_info->stride;
+        idx = 0;
+    }
+    dep.property = property_info;
+    dep.offset = (char *)dst - (char *)container;
     dst_index = (unsigned int *)((char *)container + property_info->index_offset);
 
     switch (operation)
@@ -3042,8 +3086,6 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
                     return E_FAIL;
                 }
 
-                dep.id = id;
-                dep.idx = idx;
                 dep.operation = operation;
                 dep.var.v = variable;
                 dep.var.offset = 0;
@@ -3119,8 +3161,6 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
                     return E_FAIL;
                 }
 
-                dep.id = id;
-                dep.idx = idx;
                 dep.operation = operation;
                 dep.var.v = variable;
                 dep.var.offset = offset;
@@ -3184,8 +3224,6 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
                 return E_FAIL;
             }
 
-            dep.id = id;
-            dep.idx = idx;
             dep.operation = operation;
             dep.index_expr.v = variable;
             if (FAILED(hr = parse_fx10_preshader(data_ptr, blob_size, effect, &dep.index_expr.index)))
@@ -3213,8 +3251,6 @@ static HRESULT parse_fx10_property_assignment(const char *data, size_t data_size
                 return E_FAIL;
             }
 
-            dep.id = id;
-            dep.idx = idx;
             dep.operation = operation;
             if (FAILED(hr = parse_fx10_preshader(data_ptr, blob_size, effect, &dep.value_expr.value)))
             {
@@ -3527,6 +3563,46 @@ static HRESULT parse_fx10_numeric_variable(const char *data, size_t data_size,
     return S_OK;
 }
 
+static HRESULT create_fx41_blend_state(struct d3d10_effect_variable *v)
+{
+    D3D10_BLEND_DESC1 *desc = &v->u.state.desc.blend1;
+    ID3D10BlendState1 *blend = NULL;
+    D3D10_FEATURE_LEVEL1 level;
+    ID3D10Device1 *device;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = ID3D10Device_QueryInterface(v->effect->device, &IID_ID3D10Device1, (void **)&device);
+    if (FAILED(hr))
+        return hr;
+
+    d3d10_effect_update_dependent_props(&v->u.state.dependencies, &v->u.state.desc);
+    level = ID3D10Device1_GetFeatureLevel(device);
+    if (level < D3D10_FEATURE_LEVEL_10_0)
+    {
+        for (i = 1; i < ARRAY_SIZE(desc->RenderTarget); ++i)
+        {
+            if (!!desc->RenderTarget[i].BlendEnable != !!desc->RenderTarget[0].BlendEnable)
+            {
+                v->u.state.unavailable = TRUE;
+                ID3D10Device1_Release(device);
+                return S_OK;
+            }
+        }
+    }
+
+    hr = ID3D10Device1_CreateBlendState1(device, desc, &blend);
+    ID3D10Device1_Release(device);
+    if (hr == E_INVALIDARG && level < D3D10_FEATURE_LEVEL_10_1)
+    {
+        v->u.state.unavailable = TRUE;
+        return S_OK;
+    }
+    if (SUCCEEDED(hr))
+        v->u.state.object.blend = (ID3D10BlendState *)blend;
+    return hr;
+}
+
 static HRESULT create_state_object(struct d3d10_effect_variable *v)
 {
     ID3D10Device *device = v->effect->device;
@@ -3541,6 +3617,8 @@ static HRESULT create_state_object(struct d3d10_effect_variable *v)
             break;
 
         case D3D10_SVT_BLEND:
+            if (get_var_container_type(v) == D3D10_C_BLEND1)
+                return create_fx41_blend_state(v);
             if (FAILED(hr = ID3D10Device_CreateBlendState(device,
                     &v->u.state.desc.blend, &v->u.state.object.blend)))
                 return hr;
@@ -3703,9 +3781,11 @@ static HRESULT parse_fx10_object_variable(const char *data, size_t data_size,
 
                 for (i = 0; i < element_count; ++i)
                 {
-                    unsigned int prop_count;
+                    enum d3d10_effect_container_type container_type;
+                    unsigned int prop_count, target;
 
                     var = d3d10_array_get_element(v, i);
+                    container_type = get_var_container_type(var);
 
                     if (vars->current >= vars->count)
                     {
@@ -3718,12 +3798,21 @@ static HRESULT parse_fx10_object_variable(const char *data, size_t data_size,
                     prop_count = read_u32(ptr);
                     TRACE("State object property count: %#x.\n", prop_count);
 
-                    memcpy(&var->u.state.desc, storage_info->default_state, storage_info->size);
+                    if (container_type == D3D10_C_BLEND1)
+                    {
+                        var->u.state.desc.blend1.IndependentBlendEnable = TRUE;
+                        for (target = 0; target < ARRAY_SIZE(var->u.state.desc.blend1.RenderTarget); ++target)
+                            var->u.state.desc.blend1.RenderTarget[target] = default_blend_target;
+                    }
+                    else
+                    {
+                        memcpy(&var->u.state.desc, storage_info->default_state, storage_info->size);
+                    }
 
                     for (j = 0; j < prop_count; ++j)
                     {
                         if (FAILED(hr = parse_fx10_property_assignment(data, data_size, ptr,
-                                get_var_container_type(var), var->effect, &var->u.state.desc,
+                                container_type, var->effect, &var->u.state.desc,
                                 &var->u.state.dependencies)))
                         {
                             ERR("Failed to read property list.\n");
@@ -5590,7 +5679,9 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_variable_GetDesc(ID3D10EffectVaria
 
     TRACE("iface %p, desc %p\n", iface, desc);
 
-    if (!iface->lpVtbl->IsValid(iface))
+    if (!iface->lpVtbl->IsValid(iface)
+            && (iface->lpVtbl != (const ID3D10EffectVariableVtbl *)&d3d10_effect_blend_variable_vtbl
+            || v == &null_blend_variable))
     {
         WARN("Null variable specified\n");
         return E_FAIL;
@@ -8938,7 +9029,7 @@ static BOOL STDMETHODCALLTYPE d3d10_effect_blend_variable_IsValid(ID3D10EffectBl
 
     TRACE("iface %p\n", iface);
 
-    return v != &null_blend_variable;
+    return v != &null_blend_variable && !v->u.state.unavailable;
 }
 
 static struct ID3D10EffectType * STDMETHODCALLTYPE d3d10_effect_blend_variable_GetType(
@@ -9094,7 +9185,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_blend_variable_GetBlendState(ID3D1
 
     TRACE("iface %p, index %u, blend_state %p.\n", iface, index, blend_state);
 
-    if (!iface->lpVtbl->IsValid(iface))
+    if (v == &null_blend_variable)
     {
         WARN("Invalid variable.\n");
         return E_FAIL;
@@ -9116,7 +9207,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_blend_variable_GetBackingStore(ID3
 
     TRACE("iface %p, index %u, desc %p.\n", iface, index, desc);
 
-    if (!iface->lpVtbl->IsValid(iface))
+    if (v == &null_blend_variable)
     {
         WARN("Invalid variable.\n");
         return E_FAIL;
@@ -9125,7 +9216,29 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_blend_variable_GetBackingStore(ID3
     if (!(v = d3d10_get_state_variable(v, index, &v->effect->blend_states)))
         return E_FAIL;
 
-    *desc = v->u.state.desc.blend;
+    if (get_var_container_type(v) == D3D10_C_BLEND1)
+    {
+        const D3D10_BLEND_DESC1 *desc1 = &v->u.state.desc.blend1;
+        unsigned int i;
+
+        d3d10_effect_update_dependent_props(&v->u.state.dependencies, &v->u.state.desc);
+        desc->AlphaToCoverageEnable = desc1->AlphaToCoverageEnable;
+        desc->SrcBlend = desc1->RenderTarget[0].SrcBlend;
+        desc->DestBlend = desc1->RenderTarget[0].DestBlend;
+        desc->BlendOp = desc1->RenderTarget[0].BlendOp;
+        desc->SrcBlendAlpha = desc1->RenderTarget[0].SrcBlendAlpha;
+        desc->DestBlendAlpha = desc1->RenderTarget[0].DestBlendAlpha;
+        desc->BlendOpAlpha = desc1->RenderTarget[0].BlendOpAlpha;
+        for (i = 0; i < ARRAY_SIZE(desc1->RenderTarget); ++i)
+        {
+            desc->BlendEnable[i] = desc1->RenderTarget[i].BlendEnable;
+            desc->RenderTargetWriteMask[i] = desc1->RenderTarget[i].RenderTargetWriteMask;
+        }
+    }
+    else
+    {
+        *desc = v->u.state.desc.blend;
+    }
 
     return S_OK;
 }
@@ -10162,8 +10275,8 @@ static HRESULT d3d10_create_effect(void *data, SIZE_T data_size, ID3D10Device *d
     return S_OK;
 }
 
-HRESULT WINAPI D3D10CreateEffectFromMemory(void *data, SIZE_T data_size, UINT flags,
-        ID3D10Device *device, ID3D10EffectPool *effect_pool, ID3D10Effect **effect)
+static HRESULT d3d10_create_effect_from_memory(void *data, SIZE_T data_size, UINT flags,
+        ID3D10Device *device, ID3D10EffectPool *effect_pool, unsigned int profile_flags, ID3D10Effect **effect)
 {
     struct d3d10_effect *object, *pool = NULL;
     HRESULT hr;
@@ -10180,7 +10293,7 @@ HRESULT WINAPI D3D10CreateEffectFromMemory(void *data, SIZE_T data_size, UINT fl
         return E_INVALIDARG;
     }
 
-    if (FAILED(hr = d3d10_create_effect(data, data_size, device, pool, 0, &object)))
+    if (FAILED(hr = d3d10_create_effect(data, data_size, device, pool, profile_flags, &object)))
     {
         WARN("Failed to create an effect, hr %#lx.\n", hr);
         return hr;
@@ -10191,6 +10304,19 @@ HRESULT WINAPI D3D10CreateEffectFromMemory(void *data, SIZE_T data_size, UINT fl
     TRACE("Created effect %p\n", object);
 
     return hr;
+}
+
+HRESULT WINAPI D3D10CreateEffectFromMemory(void *data, SIZE_T data_size, UINT flags,
+        ID3D10Device *device, ID3D10EffectPool *effect_pool, ID3D10Effect **effect)
+{
+    return d3d10_create_effect_from_memory(data, data_size, flags, device, effect_pool, 0, effect);
+}
+
+HRESULT WINAPI RosD3D10CreateEffectFromMemory1(void *data, SIZE_T data_size, UINT flags,
+        ID3D10Device *device, ID3D10EffectPool *effect_pool, ID3D10Effect **effect)
+{
+    return d3d10_create_effect_from_memory(data, data_size, flags, device, effect_pool,
+            D3D10_EFFECT_ALLOW_FX_4_1, effect);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d10_effect_pool_effect_QueryInterface(ID3D10Effect *iface,
@@ -10225,8 +10351,8 @@ static const struct ID3D10EffectVtbl d3d10_effect_pool_effect_vtbl =
     d3d10_effect_IsOptimized,
 };
 
-HRESULT WINAPI D3D10CreateEffectPoolFromMemory(void *data, SIZE_T data_size, UINT fx_flags,
-        ID3D10Device *device, ID3D10EffectPool **effect_pool)
+static HRESULT d3d10_create_effect_pool_from_memory(void *data, SIZE_T data_size, UINT fx_flags,
+        ID3D10Device *device, unsigned int profile_flags, ID3D10EffectPool **effect_pool)
 {
     struct d3d10_effect *object;
     HRESULT hr;
@@ -10238,7 +10364,7 @@ HRESULT WINAPI D3D10CreateEffectPoolFromMemory(void *data, SIZE_T data_size, UIN
         return E_INVALIDARG;
 
     if (FAILED(hr = d3d10_create_effect(data, data_size, device, NULL,
-            D3D10_EFFECT_IS_POOL, &object)))
+            D3D10_EFFECT_IS_POOL | profile_flags, &object)))
     {
         WARN("Failed to create an effect, hr %#lx.\n", hr);
         return hr;
@@ -10249,4 +10375,17 @@ HRESULT WINAPI D3D10CreateEffectPoolFromMemory(void *data, SIZE_T data_size, UIN
     TRACE("Created effect pool %p.\n", object);
 
     return hr;
+}
+
+HRESULT WINAPI D3D10CreateEffectPoolFromMemory(void *data, SIZE_T data_size, UINT fx_flags,
+        ID3D10Device *device, ID3D10EffectPool **effect_pool)
+{
+    return d3d10_create_effect_pool_from_memory(data, data_size, fx_flags, device, 0, effect_pool);
+}
+
+HRESULT WINAPI RosD3D10CreateEffectPoolFromMemory1(void *data, SIZE_T data_size, UINT fx_flags,
+        ID3D10Device *device, ID3D10EffectPool **effect_pool)
+{
+    return d3d10_create_effect_pool_from_memory(data, data_size, fx_flags, device,
+            D3D10_EFFECT_ALLOW_FX_4_1, effect_pool);
 }

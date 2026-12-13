@@ -22,11 +22,9 @@ IsPrivilegeEnabled(
     PrivSet.Privilege[0].Attributes = 0;
 
     Success = PrivilegeCheck(TokenHandle, &PrivSet, &Result);
+    ok(Success, "PrivilegeCheck on the process token failed with %lu\n", GetLastError());
     if (!Success)
-    {
-        skip("Failed to check the privilege (error code: %lu)\n", GetLastError());
         return FALSE;
-    }
 
     return Result;
 }

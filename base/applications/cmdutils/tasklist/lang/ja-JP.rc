@@ -28,4 +28,6 @@ BEGIN
     IDS_VALUE_EXPECTED, "エラー: 無効な構文です。'%1' には値が必要です。\n"
     IDS_TYPE_HELP, "使用法を表示するには ""TASKLIST /?"" と入力してください。\n"
     IDS_NO_MATCHING_TASKS, "情報: 指定された条件に一致するタスクは実行されていません。\n"
+    IDS_HEADER_SERVICES, "Services"
+    IDS_SERVICES_NA, "N/A"
 END

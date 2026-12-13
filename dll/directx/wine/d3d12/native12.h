@@ -18,6 +18,9 @@
 #include <d3dkmthk.h>
 #include <d3d12umddi.h>
 #include <drivers/directx/umd_adapter.h>
+#include "d3d12_runtime.h"
+
+extern const struct d3d12_runtime_callbacks Native12RuntimeCallbacks;
 #include <wine/debug.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -71,7 +74,7 @@ class Native12Device;
 
 HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **out);
+        void **out, BOOL *driver_found);
 extern "C" void d3d12_dred_enablement(D3D12_DRED_ENABLEMENT *auto_breadcrumbs, D3D12_DRED_ENABLEMENT *page_fault);
 extern "C" UINT d3d12_device_configuration_flags(void);
 extern "C" void vkd3d_shader_cache_control(UINT control);

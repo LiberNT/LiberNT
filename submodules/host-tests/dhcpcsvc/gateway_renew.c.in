@@ -1,0 +1,99 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test the DHCP default route update on lease renewal
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+
+#include <stdint.h>
+#include <string.h>
+typedef uint32_t ULONG, DWORD;
+typedef unsigned char *LPBYTE;
+typedef int NTSTATUS;
+typedef struct { ULONG dwForwardNextHop, dwForwardDest, dwForwardMask, dwForwardMetric1, dwForwardIfIndex, dwForwardProto; } MIB_IPFORWARDROW;
+typedef struct { MIB_IPFORWARDROW RouterMib; struct { ULONG dwIndex; } IfMib; } Device;
+typedef struct client_lease { struct { int len; void *data; } options[1]; int lease; } Lease;
+enum { MIB_IPPROTO_NETMGMT = 3, DHO_ROUTERS = 0, NO_ERROR = 0, ERROR_NOT_FOUND = 1168, STATUS_NOT_FOUND = -1, TIME_MAX = 2147483647 };
+#define MAXULONG UINT32_MAX
+#define NT_SUCCESS(s) ((s) >= 0)
+#define warning(...) ((void)0)
+#define RtlIpv4AddressToStringA(...) ((void)0)
+#define RegSetValueExA(...) (published = addr.S_un.S_addr)
+#define RegDeleteValueA(...) (published = 0)
+
+static ULONG live, published, lifetime;
+static DWORD create_error, delete_error;
+static unsigned creates;
+static DWORD CreateIpForwardEntry(MIB_IPFORWARDROW *row)
+{
+    assert(row->dwForwardIfIndex == 7);
+    assert(row->dwForwardProto == MIB_IPPROTO_NETMGMT);
+    ++creates;
+    if (!create_error) live = row->dwForwardNextHop;
+    return create_error;
+}
+static DWORD DeleteIpForwardEntry(MIB_IPFORWARDROW *row)
+{
+    if (delete_error) return delete_error;
+    if (live != row->dwForwardNextHop) return ERROR_NOT_FOUND;
+    live = 0;
+    return NO_ERROR;
+}
+static NTSTATUS set_route_lifetime(MIB_IPFORWARDROW *row, ULONG value)
+{
+    if (live != row->dwForwardNextHop) return STATUS_NOT_FOUND;
+    lifetime = value;
+    return 0;
+}
+typedef Device *PDHCP_ADAPTER;
+typedef int HKEY;
+typedef char CHAR;
+struct in_addr { struct { ULONG S_addr; } S_un; };
+@implementation@
+int main(void)
+{
+    ULONG gateway = 1;
+    Device adapter = {0};
+    adapter.IfMib.dwIndex = 7;
+    Lease lease = {{{4, &gateway}}, 60};
+    update_default_gateway(&adapter, &lease, 1);
+    assert(live == 1 && published == 1 && creates == 1);
+    published = 0;
+    lease.lease = 120;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(lifetime == 120 && creates == 1 && published == 1);
+    live = 0;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(live == 1 && creates == 2);
+    live = 0;
+    create_error = 5;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(!adapter.RouterMib.dwForwardNextHop && !published);
+    create_error = 0;
+    update_default_gateway(&adapter, &lease, 1);
+    lease.lease = TIME_MAX;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(lifetime == MAXULONG);
+    lease.options[0].len = 3;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(live == 1 && published == 1);
+    lease.options[0].len = 4;
+    gateway = 2;
+    delete_error = 5;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(adapter.RouterMib.dwForwardNextHop == 1 && published == 1 && live == 1);
+    delete_error = 0;
+    create_error = 5;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(!live && !published && !adapter.RouterMib.dwForwardNextHop);
+    create_error = 0;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(live == 2 && published == 2);
+    lease.options[0].len = 0;
+    update_default_gateway(&adapter, &lease, 1);
+    assert(!live && !published && !adapter.RouterMib.dwForwardNextHop);
+    return 0;
+}

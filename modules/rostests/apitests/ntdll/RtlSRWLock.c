@@ -8,7 +8,8 @@
 #include "precomp.h"
 
 #define STRESS_THREADS 8
-#define STRESS_MILLISECONDS 250
+#define STRESS_ITERATIONS 20000
+#define STRESS_GUARD_MS 10000
 #define QUEUED_READERS 6
 #define JOIN_TIMEOUT_MS 5000
 #define QUEUE_SETTLE_MS 32
@@ -92,7 +93,7 @@ TestStress(VOID)
     SRW_STRESS_CONTEXT Context;
     HANDLE Threads[STRESS_THREADS];
     ULONG Index;
-    DWORD WaitStatus;
+    DWORD WaitStatus, Start;
 
     RtlZeroMemory(&Context, sizeof(Context));
     RtlInitializeSRWLock(&Context.Lock);
@@ -103,7 +104,12 @@ TestStress(VOID)
         ok(Threads[Index] != NULL, "CreateThread failed with %lu\n", GetLastError());
     }
 
-    Sleep(STRESS_MILLISECONDS);
+    Start = GetTickCount();
+    while (InterlockedCompareExchange(&Context.Iterations, 0, 0) < STRESS_ITERATIONS &&
+           GetTickCount() - Start < STRESS_GUARD_MS)
+    {
+        Sleep(10);
+    }
     InterlockedExchange(&Context.Stop, 1);
 
     WaitStatus = WaitForMultipleObjects(STRESS_THREADS, Threads, TRUE, JOIN_TIMEOUT_MS);
@@ -111,9 +117,9 @@ TestStress(VOID)
        "Stress threads did not finish (wait=%lu); a waiter lost its wakeup\n",
        WaitStatus);
     ok(Context.Failures == 0, "Mutual exclusion violated %ld times\n", Context.Failures);
-    ok(Context.Iterations > 0, "No iterations completed\n");
+    ok(Context.Iterations >= STRESS_ITERATIONS, "Only %ld of %u iterations completed\n", Context.Iterations, STRESS_ITERATIONS);
     ok(Context.Lock.Ptr == NULL, "Lock word not idle after stress: %p\n", Context.Lock.Ptr);
-    trace("SRW stress: %ld iterations on %u threads\n", Context.Iterations, STRESS_THREADS);
+    trace("SRW stress: %ld iterations, %u wanted, on %u threads\n", Context.Iterations, STRESS_ITERATIONS, STRESS_THREADS);
 
     for (Index = 0; Index < STRESS_THREADS; Index++)
     {

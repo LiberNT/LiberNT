@@ -65,21 +65,25 @@ TestFlowDelete(
 static VOID NTAPI
 TestUnload(_In_ PDRIVER_OBJECT DriverObject)
 {
-    UNREFERENCED_PARAMETER(DriverObject);
     if (g_CalloutId != 0)
     {
         FwpsCalloutUnregisterById0(g_CalloutId);
         g_CalloutId = 0;
     }
+    IoDeleteDevice(DriverObject->DeviceObject);
 }
 
 NTSTATUS NTAPI
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     FWPS_CALLOUT0 callout;
+    PDEVICE_OBJECT DeviceObject;
     NTSTATUS status;
 
     UNREFERENCED_PARAMETER(RegistryPath);
+    status = IoCreateDevice(DriverObject, 0, NULL, FILE_DEVICE_NETWORK, 0, FALSE, &DeviceObject);
+    if (!NT_SUCCESS(status))
+        return status;
     DriverObject->DriverUnload = TestUnload;
 
     RtlZeroMemory(&callout, sizeof(callout));
@@ -89,7 +93,11 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     callout.notifyFn = TestNotify;
     callout.flowDeleteFn = TestFlowDelete;
 
-    status = FwpsCalloutRegister0(DriverObject->DeviceObject, &callout, &g_CalloutId);
+    status = FwpsCalloutRegister0(DeviceObject, &callout, &g_CalloutId);
+    if (!NT_SUCCESS(status))
+        IoDeleteDevice(DeviceObject);
+    else
+        DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
     return status;
 }
 

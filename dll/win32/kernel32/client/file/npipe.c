@@ -18,6 +18,20 @@ DEBUG_CHANNEL(kernel32file);
 #define FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE \
     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 12, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #endif
+#ifndef FSCTL_PIPE_GET_PIPE_ATTRIBUTE
+#define FSCTL_PIPE_GET_PIPE_ATTRIBUTE       CTL_CODE(FILE_DEVICE_NAMED_PIPE, 10, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_SET_PIPE_ATTRIBUTE       CTL_CODE(FILE_DEVICE_NAMED_PIPE, 11, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE CTL_CODE(FILE_DEVICE_NAMED_PIPE, 13, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_GET_HANDLE_ATTRIBUTE     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 14, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FSCTL_PIPE_SET_HANDLE_ATTRIBUTE     CTL_CODE(FILE_DEVICE_NAMED_PIPE, 15, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#endif
+
+typedef enum
+{
+    PipeAttribute,
+    PipeConnectionAttribute,
+    PipeHandleAttribute
+} PIPE_ATTRIBUTE_TYPE;
 
 #ifndef FILE_PIPE_COMPUTER_NAME_LENGTH
 #define FILE_PIPE_COMPUTER_NAME_LENGTH 15
@@ -1423,6 +1437,7 @@ TransactNamedPipe(IN HANDLE hNamedPipe,
 static
 BOOL
 NpGetPipeAttribute(IN HANDLE hNamedPipe,
+                   IN ULONG FsControlCode,
                    IN PCSTR AttributeName,
                    IN ULONG AttributeNameSize,
                    OUT PULONG AttributeValue)
@@ -1430,7 +1445,7 @@ NpGetPipeAttribute(IN HANDLE hNamedPipe,
     IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
 
-    Status = NtFsControlFile(hNamedPipe, NULL, NULL, NULL, &Iosb, FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE, (PVOID)AttributeName, AttributeNameSize, AttributeValue, AttributeValue ? sizeof(*AttributeValue) : 0);
+    Status = NtFsControlFile(hNamedPipe, NULL, NULL, NULL, &Iosb, FsControlCode, (PVOID)AttributeName, AttributeNameSize, AttributeValue, AttributeValue ? sizeof(*AttributeValue) : 0);
     if (Status == STATUS_PENDING)
     {
         Status = NtWaitForSingleObject(hNamedPipe, FALSE, NULL);
@@ -1451,7 +1466,7 @@ WINAPI
 GetNamedPipeServerProcessId(IN HANDLE hNamedPipe,
                             OUT PULONG ServerProcessId)
 {
-    return NpGetPipeAttribute(hNamedPipe, "ServerProcessId", sizeof("ServerProcessId"), ServerProcessId);
+    return NpGetPipeAttribute(hNamedPipe, FSCTL_PIPE_GET_PIPE_ATTRIBUTE, "ServerProcessId", sizeof("ServerProcessId"), ServerProcessId);
 }
 
 BOOL
@@ -1459,7 +1474,7 @@ WINAPI
 GetNamedPipeServerSessionId(IN HANDLE hNamedPipe,
                             OUT PULONG ServerSessionId)
 {
-    return NpGetPipeAttribute(hNamedPipe, "ServerSessionId", sizeof("ServerSessionId"), ServerSessionId);
+    return NpGetPipeAttribute(hNamedPipe, FSCTL_PIPE_GET_PIPE_ATTRIBUTE, "ServerSessionId", sizeof("ServerSessionId"), ServerSessionId);
 }
 
 BOOL
@@ -1467,7 +1482,7 @@ WINAPI
 GetNamedPipeClientSessionId(IN HANDLE hNamedPipe,
                             OUT PULONG ClientSessionId)
 {
-    return NpGetPipeAttribute(hNamedPipe, "ClientSessionId", sizeof("ClientSessionId"), ClientSessionId);
+    return NpGetPipeAttribute(hNamedPipe, FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE, "ClientSessionId", sizeof("ClientSessionId"), ClientSessionId);
 }
 
 BOOL
@@ -1577,3 +1592,119 @@ GetNamedPipeClientComputerNameA(IN HANDLE Pipe,
 }
 
 /* EOF */
+
+static
+BOOL
+NpPipeAttribute(IN HANDLE hNamedPipe,
+                IN PIPE_ATTRIBUTE_TYPE AttributeType,
+                IN PSTR AttributeName,
+                IN BOOL Set,
+                IN OUT PVOID AttributeValue,
+                IN SIZE_T InputLength,
+                OUT PSIZE_T OutputLength)
+{
+    static const ULONG GetCodes[] = { FSCTL_PIPE_GET_PIPE_ATTRIBUTE, FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE, FSCTL_PIPE_GET_HANDLE_ATTRIBUTE };
+    static const ULONG SetCodes[] = { FSCTL_PIPE_SET_PIPE_ATTRIBUTE, FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE, FSCTL_PIPE_SET_HANDLE_ATTRIBUTE };
+    IO_STATUS_BLOCK Iosb;
+    NTSTATUS Status;
+    HANDLE Event;
+    PVOID Input = NULL;
+    SIZE_T NameLength, Length;
+
+    if ((ULONG)AttributeType >= RTL_NUMBER_OF(GetCodes) || !AttributeName)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    NameLength = strlen(AttributeName) + 1;
+    if (Set)
+    {
+        if (NameLength + InputLength < NameLength || NameLength + InputLength > MAXULONG)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        Length = NameLength + InputLength;
+        Input = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+        if (!Input)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        RtlCopyMemory(Input, AttributeName, NameLength);
+        if (InputLength)
+            RtlCopyMemory((PCHAR)Input + NameLength, AttributeValue, InputLength);
+    }
+
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Input)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Input);
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    if (Set)
+        Status = NtFsControlFile(hNamedPipe, Event, NULL, NULL, &Iosb, SetCodes[AttributeType],
+                                 Input, (ULONG)Length, NULL, 0);
+    else
+        Status = NtFsControlFile(hNamedPipe, Event, NULL, NULL, &Iosb, GetCodes[AttributeType],
+                                 AttributeName, (ULONG)NameLength, AttributeValue, (ULONG)InputLength);
+    if (Status == STATUS_PENDING)
+    {
+        Status = NtWaitForSingleObject(Event, FALSE, NULL);
+        if (NT_SUCCESS(Status))
+            Status = Iosb.Status;
+    }
+    NtClose(Event);
+    if (Input)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Input);
+
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    if (OutputLength)
+        *OutputLength = Iosb.Information;
+    return TRUE;
+}
+
+BOOL
+WINAPI
+GetNamedPipeAttribute(IN HANDLE Pipe,
+                      IN PIPE_ATTRIBUTE_TYPE AttributeType,
+                      IN PSTR AttributeName,
+                      OUT PVOID AttributeValue,
+                      IN OUT PSIZE_T AttributeValueLength)
+{
+    if (!AttributeValueLength || *AttributeValueLength > MAXULONG)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    return NpPipeAttribute(Pipe, AttributeType, AttributeName, FALSE, AttributeValue,
+                           *AttributeValueLength, AttributeValueLength);
+}
+
+BOOL
+WINAPI
+SetNamedPipeAttribute(IN HANDLE Pipe,
+                      IN PIPE_ATTRIBUTE_TYPE AttributeType,
+                      IN PSTR AttributeName,
+                      IN PVOID AttributeValue,
+                      IN SIZE_T AttributeValueLength)
+{
+    if (AttributeValueLength && !AttributeValue)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    return NpPipeAttribute(Pipe, AttributeType, AttributeName, TRUE, AttributeValue,
+                           AttributeValueLength, NULL);
+}

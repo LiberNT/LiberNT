@@ -47,6 +47,11 @@ SIZE_T
 ExpPoolUnitsFor(
     _In_ SIZE_T NumberOfBytes)
 {
+#ifdef KERNEL_ASAN
+    if (NumberOfBytes > (SIZE_T)-1 - POOL_ALIGNMENT)
+        return 0;
+    NumberOfBytes += POOL_ALIGNMENT;
+#endif
     if (NumberOfBytes <= POOL_RANGE_MAX_BYTES)
         return 1;
     if (NumberOfBytes > (SIZE_T)-1 - POOL_UNIT_MASK)

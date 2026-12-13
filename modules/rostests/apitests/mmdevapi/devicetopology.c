@@ -481,6 +481,93 @@ static void TestFilterDevice(const WCHAR *DeviceId)
     IMMDevice_Release(Device);
 }
 
+static KSMULTIPLE_ITEM *KsJackList(HANDLE Filter, ULONG Id, UINT Pin, ULONG ItemSize)
+{
+    static const GUID JackSet = { STATIC_KSPROPSETID_Jack };
+    KSMULTIPLE_ITEM *Items;
+    KSP_PIN Request;
+    ULONG Size = 0;
+
+    ZeroMemory(&Request, sizeof(Request));
+    Request.Property.Set = JackSet;
+    Request.Property.Id = Id;
+    Request.Property.Flags = KSPROPERTY_TYPE_GET;
+    Request.PinId = Pin;
+    if (!KsProperty(Filter, &Request, sizeof(Request), NULL, 0, &Size) && GetLastError() != ERROR_MORE_DATA &&
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return NULL;
+    if (Size < sizeof(KSMULTIPLE_ITEM) || !(Items = HeapAlloc(GetProcessHeap(), 0, Size)))
+        return NULL;
+    if (!KsProperty(Filter, &Request, sizeof(Request), Items, Size, &Size) || Items->Size < sizeof(*Items) ||
+        Items->Count > (Items->Size - sizeof(*Items)) / ItemSize)
+    {
+        HeapFree(GetProcessHeap(), 0, Items);
+        return NULL;
+    }
+    return Items;
+}
+
+static void TestJackDescription(IPart *Part, HANDLE Filter, UINT Pin)
+{
+    KSMULTIPLE_ITEM *Jacks, *Jacks2;
+    IKsJackDescription *Jack = NULL;
+    IKsJackDescription2 *Jack2 = NULL;
+    KSJACK_DESCRIPTION Description;
+    KSJACK_DESCRIPTION2 Description2;
+    UINT Count, Index;
+    HRESULT hr;
+
+    Jacks = KsJackList(Filter, KSPROPERTY_JACK_DESCRIPTION, Pin, sizeof(KSJACK_DESCRIPTION));
+    Jacks2 = KsJackList(Filter, KSPROPERTY_JACK_DESCRIPTION2, Pin, sizeof(KSJACK_DESCRIPTION2));
+    if (Jacks)
+        ok(Jacks2 != NULL, "Pin %u describes its jacks without KSPROPERTY_JACK_DESCRIPTION2\n", Pin);
+
+    hr = IPart_Activate(Part, CLSCTX_INPROC_SERVER, &IID_IKsJackDescription, (void **)&Jack);
+    ok_hr(hr, Jacks ? S_OK : E_NOINTERFACE);
+    if (SUCCEEDED(hr) && Jacks)
+    {
+        Count = ~0u;
+        hr = IKsJackDescription_GetJackCount(Jack, &Count);
+        ok_hr(hr, S_OK);
+        ok(Count == Jacks->Count, "Pin %u jack count %u, KS %lu\n", Pin, Count, Jacks->Count);
+        for (Index = 0; Index < Count && Index < Jacks->Count; Index++)
+        {
+            hr = IKsJackDescription_GetJackDescription(Jack, Index, &Description);
+            ok_hr(hr, S_OK);
+            ok(!memcmp(&Description, (KSJACK_DESCRIPTION *)(Jacks + 1) + Index, sizeof(Description)),
+               "Pin %u jack %u differs from KSPROPERTY_JACK_DESCRIPTION\n", Pin, Index);
+        }
+        hr = IKsJackDescription_GetJackDescription(Jack, Count, &Description);
+        ok_hr(hr, E_INVALIDARG);
+    }
+    if (Jack)
+        IKsJackDescription_Release(Jack);
+
+    hr = IPart_Activate(Part, CLSCTX_INPROC_SERVER, &IID_IKsJackDescription2, (void **)&Jack2);
+    ok_hr(hr, Jacks2 ? S_OK : E_NOINTERFACE);
+    if (SUCCEEDED(hr) && Jacks2)
+    {
+        Count = ~0u;
+        hr = IKsJackDescription2_GetJackCount(Jack2, &Count);
+        ok_hr(hr, S_OK);
+        ok(Count == Jacks2->Count, "Pin %u jack count %u, KS %lu\n", Pin, Count, Jacks2->Count);
+        for (Index = 0; Index < Count && Index < Jacks2->Count; Index++)
+        {
+            hr = IKsJackDescription2_GetJackDescription2(Jack2, Index, &Description2);
+            ok_hr(hr, S_OK);
+            ok(!memcmp(&Description2, (KSJACK_DESCRIPTION2 *)(Jacks2 + 1) + Index, sizeof(Description2)),
+               "Pin %u jack %u differs from KSPROPERTY_JACK_DESCRIPTION2\n", Pin, Index);
+        }
+    }
+    if (Jack2)
+        IKsJackDescription2_Release(Jack2);
+
+    if (Jacks)
+        HeapFree(GetProcessHeap(), 0, Jacks);
+    if (Jacks2)
+        HeapFree(GetProcessHeap(), 0, Jacks2);
+}
+
 static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const WCHAR *DeviceId,
                                 const KSMULTIPLE_ITEM *Connections, UINT Pin, VISITED *Visited)
 {
@@ -553,6 +640,9 @@ static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const 
     ok(Name && !wcscmp(Name, HasName ? KsName : L""), "Pin %u name %s, KS name %d %s\n", Pin,
        wine_dbgstr_w(Name), HasName, wine_dbgstr_w(KsName));
     CoTaskMemFree(Name);
+
+    if (Type == Physical_External || Type == Physical_Internal)
+        TestJackDescription(Part, Filter, Pin);
 
     LinkCount = KsLinks(Connections, TRUE, CONNECTOR_ID(Pin), Links);
     CheckPartsList(Part, TRUE, Links, LinkCount);

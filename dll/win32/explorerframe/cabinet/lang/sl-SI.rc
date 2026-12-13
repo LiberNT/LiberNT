@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Pokaži Hitri dostop"
     IDS_CAB_TITLE "Raziskovalec"
     IDS_CAB_TITLE_FORMAT "%s - Raziskovalec"
+    IDS_CAB_HOME "Domov"
+    IDS_CAB_PINNED "Pripeto"
+    IDS_CAB_LOCATION "Mesto"
+    IDS_CAB_NEW_FOLDER "Nova mapa"
 END

@@ -60,6 +60,8 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+BOOL DwmGpuComposePrepare(void);
+BOOL DwmGpuComposePreparing(void);
 BOOL DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
@@ -84,6 +86,8 @@ BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
  * Draws the window base and optional shared client content. Supply the raw
  * GDI FRONT section pixels only when NeedsSurfacePixels requests an update.
  */
+BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
+                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
 
@@ -96,9 +100,11 @@ BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              LONG OriginX, LONG OriginY, ULONG Radius);
 
 BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                          LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                          LONG Radius, BOOL Active, ULONG WideOpacity,
+                          LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
+                          LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
                           ULONG TightOpacity, ULONG WindowAlpha);
+
+BOOL DwmGpuComposeOutline(const struct _DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
 
 /* TRUE when the frame's copies of new client publications have completed on
  * the GPU, so they may be acknowledged before the frame is presented. */

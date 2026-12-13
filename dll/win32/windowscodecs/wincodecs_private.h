@@ -284,6 +284,8 @@ extern HRESULT App1MetadataWriter_CreateInstance(REFIID iid, void **ppv);
 #ifdef __REACTOS__
 extern HRESULT JpegLuminanceReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT JpegChrominanceReader_CreateInstance(REFIID iid, void **ppv);
+extern HRESULT JpegLuminanceWriter_CreateInstance(REFIID iid, void **ppv);
+extern HRESULT JpegChrominanceWriter_CreateInstance(REFIID iid, void **ppv);
 #endif
 extern HRESULT PngBkgdReader_CreateInstance(REFIID iid, void** ppv);
 extern HRESULT PngBkgdWriter_CreateInstance(REFIID iid, void** ppv);
@@ -466,6 +468,7 @@ struct encoder_frame
     BOOL lossless;
     BOOL interlace;
     DWORD filter;
+    float image_quality;
 };
 
 struct encoder
@@ -516,5 +519,31 @@ extern HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
 
 HRESULT WmpEncoder_CreateInstance(REFIID iid, void **result);
 HRESULT WmpDecoder_CreateInstance(REFIID iid, void **result);
+
+#ifdef __REACTOS__
+HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *stream,
+    BOOL from_current, BOOL *matches);
+
+/* Windows 11 takes no cache option but WICBitmapEncoderNoCache, and an encoder that refused one stays unusable */
+static inline HRESULT encoder_check_initialize(BOOL initialized, BOOL *refused, IStream *stream,
+    WICBitmapEncoderCacheOption option)
+{
+    if (initialized) return WINCODEC_ERR_WRONGSTATE;
+    if (!stream || *refused) return E_INVALIDARG;
+    if (option != WICBitmapEncoderNoCache)
+    {
+        *refused = TRUE;
+        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+    }
+    return S_OK;
+}
+
+static inline BOOL palette_is_empty(IWICPalette *palette)
+{
+    UINT count = 0;
+
+    return SUCCEEDED(palette->lpVtbl->GetColorCount(palette, &count)) && !count;
+}
+#endif
 
 #endif /* WINCODECS_PRIVATE_H */

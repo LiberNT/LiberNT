@@ -10,6 +10,7 @@
 static ULONG
 DwmGpuMaterialBlurRadius(const DWM_WIN *Window)
 {
+    /* FIXME: a theme glass blurs with the material kernel on the GPU; its Gaussian needs a downsampled pass */
     return (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) ? 0 : DWM_GPU_MATERIAL_BLUR_RADIUS;
 }
 

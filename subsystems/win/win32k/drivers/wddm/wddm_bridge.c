@@ -44,6 +44,8 @@
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x104, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_PRESENT \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x141, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_ESCAPE \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x170, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x182, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP \
@@ -1069,6 +1071,9 @@ WddmBridgeIsExpectedControlStatus(
      * reservation.  The caller reports a conflict only if retries fail. */
     if (IoControlCode == IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS &&
         Status == STATUS_CONFLICTING_ADDRESSES)
+        return TRUE;
+    /* A driver-private escape fails with the driver's own answer, which its caller handles */
+    if (IoControlCode == IOCTL_D3DKMT_ESCAPE)
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;

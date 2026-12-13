@@ -166,8 +166,12 @@ WmiInitialize(VOID)
 
     WmipInitializeProviders();
     EtwpInitializeProviders();
+    EtwpInitializeEnable();
 
     Status = EtwpInitializeRegistrations();
+    if (!NT_SUCCESS(Status)) return FALSE;
+
+    Status = EtwpInitializeConsumers();
     if (!NT_SUCCESS(Status)) return FALSE;
 
     WmipCaptureSMBiosFromLoader(KeLoaderBlock);

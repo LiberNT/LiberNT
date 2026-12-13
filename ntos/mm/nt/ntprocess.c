@@ -178,7 +178,7 @@ MmCreateProcessAddressSpace(
 
     do
     {
-        Status = MiProcessCreate(&MiSystem, &MiProcessManager, Native);
+        Status = MiProcessCreate(&MiSystem, &MiProcessManager, !Process->Minimal, Native);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     if (!NT_SUCCESS(Status))
@@ -553,6 +553,7 @@ MmCleanProcessAddressSpace(
     MiSecureRangePurgeProcess(Process);
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
+    Process->Vm.Instance.WorkingSetPrivateSize = 0;
     Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
@@ -913,6 +914,10 @@ MmCreateTeb(
                 Teb32->NtTib.StackBase = PtrToUlong(Wow64InitialTeb->StackBase);
                 Teb32->NtTib.StackLimit = PtrToUlong(Wow64InitialTeb->StackLimit);
                 Teb32->DeallocationStack = PtrToUlong(Wow64InitialTeb->AllocatedStackBase);
+
+                /* The native stack of a WoW64 thread is always the kernel's, and the 32-bit side never asks to free it */
+                ASSERT(InitialTeb->PreviousStackBase == NULL && InitialTeb->AllocatedStackBase != NULL);
+                Teb->ReservedPad1 = TRUE;
             }
 
             Teb32->NtTib.Self = PtrToUlong(Teb32);
@@ -961,6 +966,30 @@ MmSetMemoryPriorityProcess(
 
     Process->Vm.Instance.Flags.MemoryPriority = MemoryPriority;
     return Old;
+}
+
+VOID
+NTAPI
+MmSetProcessForegroundMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetForeground(Native, Foreground);
+}
+
+VOID
+NTAPI
+MmSetProcessCriticalMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Critical)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetCritical(Native, Critical);
 }
 
 NTSTATUS

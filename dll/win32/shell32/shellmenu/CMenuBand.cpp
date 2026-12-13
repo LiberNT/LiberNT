@@ -50,6 +50,7 @@ CMenuBand::CMenuBand() :
     m_popupBar(NULL),
     m_popupItem(-1),
     m_Show(FALSE),
+    m_filled(FALSE),
     m_shellBottom(FALSE),
     m_trackedPopup(NULL),
     m_trackedHwnd(NULL)
@@ -162,12 +163,21 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::SetMenu(
             if (FAILED_UNEXPECTEDLY(hr))
                 return hr;
 
-            hr = m_staticToolbar->FillToolbar();
+            if (m_filled)
+                hr = m_staticToolbar->FillToolbar();
         }
-        else
+        else if (m_filled)
         {
             hr = m_staticToolbar->FillToolbar(TRUE);
         }
+    }
+
+    if (m_hmenu)
+    {
+        ULONG_PTR First = 0, Second = 0;
+
+        /* FIXME: what Windows 11 expects back in the two values is not known */
+        _CallCB(SMC_PRIVATE_31, reinterpret_cast<WPARAM>(&First), reinterpret_cast<LPARAM>(&Second), 0, NULL, SMDM_HMENU);
     }
 
     return hr;
@@ -211,10 +221,6 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::SetSite(IUnknown *pUnkSite)
         hr = m_staticToolbar->CreateToolbar(hwndParent, m_dwFlags);
         if (FAILED_UNEXPECTEDLY(hr))
             return hr;
-
-        hr = m_staticToolbar->FillToolbar();
-        if (FAILED_UNEXPECTEDLY(hr))
-            return hr;
     }
 
     if (m_SFToolbar != NULL)
@@ -222,8 +228,13 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::SetSite(IUnknown *pUnkSite)
         hr = m_SFToolbar->CreateToolbar(hwndParent, m_dwFlags);
         if (FAILED_UNEXPECTEDLY(hr))
             return hr;
+    }
 
-        hr = m_SFToolbar->FillToolbar();
+    /* The items are added when the band is first shown or measured, as on Windows 11 */
+    if (m_filled)
+    {
+        m_filled = FALSE;
+        hr = _FillToolbars();
         if (FAILED_UNEXPECTEDLY(hr))
             return hr;
     }
@@ -353,6 +364,9 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::GetBandInfo(
 
     HRESULT hr = S_OK;
 
+    /* A band measured before it is shown needs its items now */
+    _FillToolbars();
+
     if (m_staticToolbar != NULL)
         hr = m_staticToolbar->GetSizes(&minStatic, &maxStatic, &intStatic);
     if (FAILED_UNEXPECTEDLY(hr))
@@ -398,6 +412,18 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::ShowDW(BOOL fShow)
 
     m_Show = fShow;
 
+    if (fShow)
+    {
+        hr = _CallCB(SMC_INITMENU, 0, 0);
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+        hrInitMenu = hr;
+
+        hr = _FillToolbars();
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+    }
+
     if (m_staticToolbar != NULL)
     {
         hr = m_staticToolbar->ShowDW(fShow);
@@ -412,14 +438,7 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::ShowDW(BOOL fShow)
             return hr;
     }
 
-    if (fShow)
-    {
-        hr = _CallCB(SMC_INITMENU, 0, 0);
-        if (FAILED_UNEXPECTEDLY(hr))
-            return hr;
-        hrInitMenu = hr;
-    }
-    else if (m_parentBand)
+    if (!fShow && m_parentBand)
     {
         m_parentBand->SetClient(NULL);
     }
@@ -700,6 +719,8 @@ HRESULT STDMETHODCALLTYPE CMenuBand::SetShellFolder(IShellFolder *psf, LPCITEMID
 
     m_shellBottom = (dwFlags & SMSET_BOTTOM) != 0;
 
+    _QueryOrderStream();
+
     if (m_site)
     {
         HWND hwndParent;
@@ -712,8 +733,56 @@ HRESULT STDMETHODCALLTYPE CMenuBand::SetShellFolder(IShellFolder *psf, LPCITEMID
         if (FAILED_UNEXPECTEDLY(hr))
             return hr;
 
-        hr = m_SFToolbar->FillToolbar();
+        if (m_filled)
+            hr = m_SFToolbar->FillToolbar();
     }
+
+    return hr;
+}
+
+VOID CMenuBand::_QueryOrderStream()
+{
+    CComPtr<IStream> Stream;
+
+    /* TODO: read the order of the folder's items from the stream the callback hands out */
+    _CallCB(SMC_GETSFOBJECT, reinterpret_cast<WPARAM>(&IID_IStream), reinterpret_cast<LPARAM>(&Stream), 0, NULL, SMDM_SHELLFOLDER);
+}
+
+HRESULT CMenuBand::_FillToolbars()
+{
+    HRESULT hr = S_OK;
+
+    if (m_filled || !m_site)
+        return S_OK;
+    m_filled = TRUE;
+
+    {
+        COLORREF Background = GetSysColor(COLOR_MENU);
+        ULONG_PTR Second = 0;
+
+        /* FIXME: the meaning of this and of the other private notifications Windows 11 sends here is not known */
+        _CallCB(SMC_PRIVATE_38, reinterpret_cast<WPARAM>(&Background), reinterpret_cast<LPARAM>(&Second));
+    }
+
+    if (m_SFToolbar)
+    {
+        ULONG Info[0x60 / sizeof(ULONG)] = { 0x60 };
+        LONG Order[4] = { 0, -1, 0, 1 };
+
+        _CallCB(SMC_PRIVATE_35, 0, 0, 0, NULL, SMDM_SHELLFOLDER);
+        _CallCB(SMC_PRIVATE_13, reinterpret_cast<WPARAM>(Info), 0, 0, NULL, SMDM_SHELLFOLDER);
+        hr = m_SFToolbar->FillToolbar();
+        _CallCB(SMC_PRIVATE_14, 0, 0, 0, NULL, SMDM_SHELLFOLDER);
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
+        _CallCB(SMC_PRIVATE_13, 0, 0, 0, NULL, SMDM_SHELLFOLDER);
+        _CallCB(SMC_PRIVATE_14, 0, 0, 0, NULL, SMDM_SHELLFOLDER);
+        _QueryOrderStream();
+        _CallCB(SMC_PRIVATE_18, 0, reinterpret_cast<LPARAM>(Order), 0, NULL, SMDM_SHELLFOLDER);
+    }
+
+    if (m_staticToolbar)
+        hr = m_staticToolbar->FillToolbar();
 
     return hr;
 }

@@ -255,6 +255,28 @@ WCHAR *get_first_key_property( enum wbm_namespace, const WCHAR * );
 void set_variant( VARTYPE, LONGLONG, void *, VARIANT * );
 HRESULT create_signature( enum wbm_namespace ns, const WCHAR *, const WCHAR *, enum param_direction,
                           IWbemClassObject ** );
+#ifdef __REACTOS__
+#define DISKIMAGE_STORAGE_UNKNOWN 0
+#define DISKIMAGE_STORAGE_ISO 1
+#define DISKIMAGE_STORAGE_VHD 2
+#define DISKIMAGE_STORAGE_VHDX 3
+
+struct diskimage_state
+{
+    BOOL    attached;
+    UINT64  block_size;
+    WCHAR  *device_path;
+    UINT64  file_size;
+    UINT64  logical_sector_size;
+    UINT32  number;
+    UINT64  size;
+};
+
+UINT32 diskimage_type_from_path( const WCHAR * );
+BOOL diskimage_query( const WCHAR *, UINT32, struct diskimage_state * );
+HRESULT diskimage_mount( IWbemClassObject *, IWbemContext *, IWbemClassObject *, IWbemClassObject ** );
+HRESULT diskimage_dismount( IWbemClassObject *, IWbemContext *, IWbemClassObject *, IWbemClassObject ** );
+#endif
 
 HRESULT WbemLocator_create(LPVOID *, REFIID);
 HRESULT WbemServices_create(const WCHAR *, IWbemContext *, LPVOID *);

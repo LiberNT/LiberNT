@@ -571,6 +571,31 @@ FwReadBootFile(
     return FwReadDeviceFile(FwGetBootDeviceHandle(), Path, Size);
 }
 
+static
+BOOLEAN
+FwBootVolumeIsWritable(
+    _In_ EFI_HANDLE Device)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    EFI_DEVICE_PATH_PROTOCOL* Node;
+
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwBlockIoGuid, (VOID**)&BlockIo)) &&
+        BlockIo->Media->ReadOnly)
+    {
+        return FALSE;
+    }
+    if (!EFI_ERROR(BootServices->HandleProtocol(Device, &FwDevicePathGuid, (VOID**)&Node)))
+    {
+        for (; !IsDevicePathEnd(Node); Node = NextDevicePathNode(Node))
+        {
+            if (DevicePathType(Node) == MEDIA_DEVICE_PATH && DevicePathSubType(Node) == MEDIA_CDROM_DP)
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
@@ -586,6 +611,7 @@ FwWriteBootFile(
     BOOLEAN Written = FALSE;
 
     if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
         EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
         EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
     {
@@ -602,6 +628,40 @@ FwWriteBootFile(
                               0)))
     {
         Written = !EFI_ERROR(File->Write(File, &Length, (VOID*)Data)) && Length == Size &&
+                  !EFI_ERROR(File->Flush(File));
+        File->Close(File);
+    }
+
+    Root->Close(Root);
+    return Written;
+}
+
+BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* FileSystem;
+    EFI_FILE_PROTOCOL* Root;
+    EFI_FILE_PROTOCOL* File;
+    EFI_HANDLE Device = FwGetBootDeviceHandle();
+    UINTN Length = Size;
+    BOOLEAN Written = FALSE;
+
+    if (!Device ||
+        !FwBootVolumeIsWritable(Device) ||
+        EFI_ERROR(BootServices->HandleProtocol(Device, &FwFileSystemGuid, (VOID**)&FileSystem)) ||
+        EFI_ERROR(FileSystem->OpenVolume(FileSystem, &Root)))
+    {
+        return FALSE;
+    }
+
+    if (!EFI_ERROR(Root->Open(Root, &File, (CHAR16*)Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)))
+    {
+        Written = !EFI_ERROR(File->SetPosition(File, 0)) &&
+                  !EFI_ERROR(File->Write(File, &Length, (VOID*)Data)) && Length == Size &&
                   !EFI_ERROR(File->Flush(File));
         File->Close(File);
     }

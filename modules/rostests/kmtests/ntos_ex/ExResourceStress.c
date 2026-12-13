@@ -127,7 +127,7 @@ StressThread(
         Previous = KeSetSystemAffinityThreadEx((KAFFINITY)1 << Thread->Index);
         Pinned = TRUE;
     }
-    Thread->ProcessorMask = (KAFFINITY)1 << KeGetCurrentProcessorNumber();
+    Thread->ProcessorMask = (KAFFINITY)1 << KeGetCurrentProcessorIndex();
 
     KeEnterCriticalRegion();
     for (Iteration = 0; Iteration < STRESS_ITERATIONS; Iteration++)

@@ -41,7 +41,7 @@ PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRoute(PIP_ADDRESS Destination, ULONG Sele
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface);
 PNEIGHBOR_CACHE_ENTRY RouteGetRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface);
 
-NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router);
+NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target, PIP_ADDRESS Mask, PIP_ADDRESS Router);
 
 PFIB_ENTRY RouterCreateRoute(
     PIP_ADDRESS NetworkAddress,

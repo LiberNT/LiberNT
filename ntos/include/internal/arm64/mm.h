@@ -266,6 +266,20 @@ MiArm64MapKseg0Page(
     _In_ PFN_NUMBER PageFrameNumber);
 
 VOID
+MiArm64ForceKernelNonGlobal(VOID);
+
+ULONG64
+NTAPI
+MiArm64MakeKernelMappingsNonGlobal(VOID);
+
+ULONG64
+NTAPI
+MiArm64BuildKvaShadow(
+    _In_reads_(4) PVOID *Tables,
+    _In_reads_(4) const ULONG64 *TablesPhysical,
+    _In_ ULONG_PTR TrampolineVa);
+
+VOID
 NTAPI
 MiArm64UnmapEarlyDeviceAliases(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock);

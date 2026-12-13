@@ -85,13 +85,11 @@ START_TEST(DxgkChildConnectionRecord)
     ULONG Sequence;
     BOOLEAN Changed;
 
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessInterruptible, TRUE), FALSE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessPolled, TRUE), FALSE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessInterruptible, FALSE), TRUE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessPolled, FALSE), TRUE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessAlwaysConnected, FALSE), FALSE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessNone, FALSE), FALSE);
-    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessUninitialized, FALSE), FALSE);
+    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessInterruptible), TRUE);
+    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessPolled), TRUE);
+    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessAlwaysConnected), FALSE);
+    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessNone), FALSE);
+    ok_eq_bool(DxgkChildConnectionFromStatusQuery(HpdAwarenessUninitialized), FALSE);
     ok_eq_bool(DxgkChildPollsThroughDetectControl(TRUE, TRUE), TRUE);
     ok_eq_bool(DxgkChildPollsThroughDetectControl(TRUE, FALSE), FALSE);
     ok_eq_bool(DxgkChildPollsThroughDetectControl(FALSE, TRUE), FALSE);

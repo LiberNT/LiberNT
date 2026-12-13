@@ -11,6 +11,8 @@ list(APPEND SOURCE
     DeleteAfterChange.c
     AppendWrite.c
     ColdDirectory.c
+    OverwriteFlush.c
+    SparseWriteGrowth.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

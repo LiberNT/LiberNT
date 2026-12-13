@@ -61,6 +61,7 @@ static PDEVICE_OBJECT MissingChild;
 static ULONG ChildPdoRemoves;
 static ULONG ChildPdoQueryRemoves;
 static ULONG BusFdoRemoves;
+static BOOLEAN ClaimHeld;
 static PVOID EarlyNotifyEntry;
 static volatile LONG EarlyInAddDevice;
 static volatile LONG EarlyStartDone;
@@ -75,6 +76,21 @@ static const WCHAR ChildDescription[] = L"Kmtest filter requirements child";
 static VOID Record(PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ServicePath, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static ULONG RequestedValue(PCWSTR Name)
+{
+    ULONG Value = 0;
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[0].Name = (PWSTR)Name;
+    Table[0].EntryContext = &Value;
+    Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ServicePath, Table, NULL, NULL)))
+        return 0;
+    return Value;
 }
 
 static BOOLEAN Requested(PCWSTR Name)
@@ -131,7 +147,7 @@ static PWSTR CopyString(const WCHAR *Source, SIZE_T Size)
 }
 
 static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN WithDma, BOOLEAN WithLargeMemory,
-                                                       BOOLEAN WithOccupied, BOOLEAN WithBoot)
+                                                       BOOLEAN WithOccupied, BOOLEAN WithBoot, ULONG MessageCount)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST List;
     PIO_RESOURCE_DESCRIPTOR Dma;
@@ -139,10 +155,10 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
     PIO_RESOURCE_DESCRIPTOR Large;
     PIO_RESOURCE_DESCRIPTOR Occupied;
     PIO_RESOURCE_DESCRIPTOR BootRange;
-    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) +
-                 (Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) +
-                  (WithBoot ? 1 : 0) - 1) *
-                     sizeof(IO_RESOURCE_DESCRIPTOR);
+    PIO_RESOURCE_DESCRIPTOR Messages;
+    ULONG Total = Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) + (WithBoot ? 1 : 0) +
+                  (MessageCount ? 1 : 0);
+    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) + (Total ? Total - 1 : 0) * sizeof(IO_RESOURCE_DESCRIPTOR);
     ULONG Index;
 
     List = ExAllocatePoolZero(PagedPool, Size, TEST_TAG);
@@ -216,6 +232,18 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
         BootRange->u.Memory.MaximumAddress.QuadPart = TEST_BOOT_WINDOW + TEST_BOOT_WINDOW_LENGTH - 1;
         List->List[0].Count++;
     }
+    if (MessageCount)
+    {
+        Messages = &List->List[0].Descriptors[List->List[0].Count];
+        Messages->Type = CmResourceTypeInterrupt;
+        Messages->ShareDisposition = CmResourceShareDeviceExclusive;
+        Messages->Flags = CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE;
+        Messages->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - MessageCount + 1;
+        Messages->u.Interrupt.MaximumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN;
+        Messages->u.Interrupt.AffinityPolicy = IrqPolicyMachineDefault;
+        Messages->u.Interrupt.PriorityPolicy = IrqPriorityUndefined;
+        List->List[0].Count++;
+    }
     return List;
 }
 
@@ -279,6 +307,18 @@ static VOID ClaimOccupiedPage(PDRIVER_OBJECT DriverObject, ULONGLONG Base)
     Claim.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Length = PAGE_SIZE;
     Record(L"OccupiedClaim", (ULONG)IoReportResourceUsage(NULL, DriverObject, &Claim, sizeof(Claim), NULL, NULL, 0,
                                                           FALSE, &Conflict));
+    ClaimHeld = TRUE;
+}
+
+/* An empty list gives back the pages this driver claimed */
+static VOID ReleaseClaims(PDRIVER_OBJECT DriverObject)
+{
+    CM_RESOURCE_LIST Empty;
+    BOOLEAN Conflict = FALSE;
+
+    RtlZeroMemory(&Empty, sizeof(Empty));
+    IoReportResourceUsage(NULL, DriverObject, &Empty, sizeof(Empty), NULL, NULL, 0, FALSE, &Conflict);
+    ClaimHeld = FALSE;
 }
 
 /* The large window the child was started with: its length and start in GB */
@@ -354,6 +394,55 @@ static ULONG StartedPrivateMask(PCM_RESOURCE_LIST Resources)
     return Mask;
 }
 
+static BOOLEAN NTAPI MessageIsr(PKINTERRUPT Interrupt, PVOID Context, ULONG MessageId)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(MessageId);
+    return FALSE;
+}
+
+/* The messages of one MSI block share the device's single address register: one target, one address, consecutive data */
+static VOID ConnectMessageBlock(PDEVICE_OBJECT Pdo)
+{
+    IO_CONNECT_INTERRUPT_PARAMETERS Connect;
+    IO_DISCONNECT_INTERRUPT_PARAMETERS Disconnect;
+    PIO_INTERRUPT_MESSAGE_INFO Table = NULL;
+    PIO_INTERRUPT_MESSAGE_INFO_ENTRY First;
+    ULONG Shared = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Connect, sizeof(Connect));
+    Connect.Version = CONNECT_MESSAGE_BASED;
+    Connect.MessageBased.PhysicalDeviceObject = Pdo;
+    Connect.MessageBased.ConnectionContext.InterruptMessageTable = &Table;
+    Connect.MessageBased.MessageServiceRoutine = MessageIsr;
+    Status = IoConnectInterruptEx(&Connect);
+    Record(L"MessageBlockStatus", (ULONG)Status);
+    if (!NT_SUCCESS(Status) || Table == NULL)
+        return;
+
+    Record(L"MessageBlockCount", Table->MessageCount);
+    First = &Table->MessageInfo[0];
+    Shared = 7;
+    for (Index = 1; Index < Table->MessageCount; Index++)
+    {
+        if (Table->MessageInfo[Index].TargetProcessorSet != First->TargetProcessorSet)
+            Shared &= ~1;
+        if (Table->MessageInfo[Index].MessageAddress.QuadPart != First->MessageAddress.QuadPart)
+            Shared &= ~2;
+        if (Table->MessageInfo[Index].MessageData != First->MessageData + Index)
+            Shared &= ~4;
+    }
+    Record(L"MessageBlockShared", Shared);
+
+    RtlZeroMemory(&Disconnect, sizeof(Disconnect));
+    Disconnect.Version = CONNECT_MESSAGE_BASED;
+    Disconnect.ConnectionContext.InterruptMessageTable = Table;
+    IoDisconnectInterruptEx(&Disconnect);
+}
+
 static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -368,7 +457,7 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
         Status = IoForwardIrpSynchronously(Extension->Lower, Irp) ? Irp->IoStatus.Status : STATUS_UNSUCCESSFUL;
         if (Irp->IoStatus.Information != 0 || Requested(L"NoListEmpty"))
             return Complete(Irp, Status);
-        Filtered = BuildRequirements(2, FALSE, FALSE, FALSE, FALSE);
+        Filtered = BuildRequirements(2, FALSE, FALSE, FALSE, FALSE, 0);
         if (Filtered == NULL)
             return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
         Irp->IoStatus.Information = (ULONG_PTR)Filtered;
@@ -385,6 +474,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
     if (Current == NULL || Current != Supplied)
         return Complete(Irp, Status);
 
+    if (ClaimHeld && !Requested(L"OccupiedMemory") && !Requested(L"BootSettingTaken"))
+        ReleaseClaims(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject);
     if (Requested(L"OccupiedMemory"))
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject, TEST_OCCUPIED_BASE);
     if (Requested(L"BootSettingTaken"))
@@ -392,8 +483,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject,
                           TEST_BOOT_WINDOW + TEST_BOOT_PAGE * PAGE_SIZE);
     }
-    Filtered = BuildRequirements(2, TRUE, Requested(L"LargeMemory"), Requested(L"OccupiedMemory"),
-                                 Requested(L"BootSetting"));
+    Filtered = BuildRequirements(Requested(L"MessagesOnly") ? 0 : 2, !Requested(L"MessagesOnly"), Requested(L"LargeMemory"),
+                                 Requested(L"OccupiedMemory"), Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
     if (Filtered == NULL)
         return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
     ExFreePool(Current);
@@ -424,6 +515,8 @@ static NTSTATUS ChildFdoPnp(PDEVICE_OBJECT DeviceObject, PTEST_EXTENSION Extensi
             Record(L"StartConnection", StartedConnection(Stack->Parameters.StartDevice.AllocatedResources));
             Record(L"StartLargeMemory", StartedLargeMemory(Stack->Parameters.StartDevice.AllocatedResources));
             Record(L"StartBootPage", StartedBootPage(Stack->Parameters.StartDevice.AllocatedResources));
+            if (NT_SUCCESS(Status) && Requested(L"MessageBlock"))
+                ConnectMessageBlock(Extension->Pdo);
             if (Requested(L"NoRequirements"))
                 Record(Starts == 1 ? L"NoListStartMask" : L"NoListRestartMask",
                        StartedPrivateMask(Stack->Parameters.StartDevice.AllocatedResources));
@@ -736,7 +829,7 @@ static NTSTATUS ChildPdoPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Status = STATUS_SUCCESS;
                 break;
             }
-            Requirements = BuildRequirements(1, FALSE, FALSE, FALSE, FALSE);
+            Requirements = BuildRequirements(1, FALSE, FALSE, FALSE, FALSE, 0);
             Status = Requirements ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
             if (Requirements != NULL)
                 Irp->IoStatus.Information = (ULONG_PTR)Requirements;

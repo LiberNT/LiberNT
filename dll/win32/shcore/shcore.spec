@@ -15,13 +15,13 @@
 @ stdcall GetProcessReference(ptr)
 @ stdcall GetScaleFactorForDevice(long)
 @ stdcall GetScaleFactorForMonitor(long ptr)
-@ stub IStream_Copy
+@ stdcall IStream_Copy(ptr ptr long)
 @ stdcall IStream_Read(ptr ptr long) _IStream_Read
-@ stub IStream_ReadStr
+@ stdcall IStream_ReadStr(ptr ptr)
 @ stdcall IStream_Reset(ptr)
 @ stdcall IStream_Size(ptr ptr)
 @ stdcall IStream_Write(ptr ptr long) _IStream_Write
-@ stub IStream_WriteStr
+@ stdcall IStream_WriteStr(ptr wstr)
 @ stdcall IUnknown_AtomicRelease(ptr)
 @ stdcall IUnknown_GetSite(ptr ptr ptr)
 @ stdcall IUnknown_QueryService(ptr ptr ptr ptr)
@@ -34,7 +34,7 @@
 @ stdcall RecordFeatureUsage(long long long str)
 @ stdcall RegisterScaleChangeEvent(ptr ptr)
 @ stdcall RegisterScaleChangeNotifications(long ptr long ptr)
-@ stub RevokeScaleChangeNotifications
+@ stdcall RevokeScaleChangeNotifications(long long)
 @ stdcall SHAnsiToAnsi(str ptr long)
 @ stdcall SHAnsiToUnicode(str ptr long)
 @ stdcall SHCopyKeyA(long str long long)
@@ -45,7 +45,7 @@
 @ stdcall SHCreateStreamOnFileW(wstr long ptr)
 @ stdcall SHCreateThread(ptr ptr long ptr)
 @ stdcall SHCreateThreadRef(ptr ptr)
-@ stub SHCreateThreadWithHandle
+@ stdcall SHCreateThreadWithHandle(ptr ptr long ptr ptr)
 @ stdcall SHDeleteEmptyKeyA(long str)
 @ stdcall SHDeleteEmptyKeyW(long wstr)
 @ stdcall SHDeleteKeyA(long str)
@@ -93,7 +93,7 @@
 @ stdcall SetProcessDpiAwareness(long)
 @ stdcall SetProcessReference(ptr)
 @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
-@ stub UnregisterScaleChangeEvent
+@ stdcall UnregisterScaleChangeEvent(long)
 @ stdcall UnsubscribeFeatureStateChangeNotification(ptr)
 
 100 stub -noname SHManagedCreateStreamOnFile
@@ -138,8 +138,8 @@
 162 stdcall -noname SHQueueUserWorkItem(long long long long long str long) shlwapi.#260
 170 stdcall -noname PathIsNetworkPathW(wstr) shlwapi.PathIsNetworkPathW
 171 stub -noname PathIsNetworkPathA
-172 stub -noname PathBuildRootW
-173 stub -noname PathBuildRootA
+172 stdcall -noname PathBuildRootW(ptr long) shlwapi.PathBuildRootW
+173 stdcall -noname PathBuildRootA(ptr long) shlwapi.PathBuildRootA
 174 stub -noname DriveType
 175 stub -noname IsNetDrive
 181 stub -noname SHMapHandle

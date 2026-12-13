@@ -313,13 +313,13 @@ SpiLoadInt(PCWSTR pwszKey, PCWSTR pwszValue, INT iValue)
 }
 
 static
-DWORD
-SpiLoadUserPrefMask(DWORD dValue)
+ULONGLONG
+SpiLoadUserPrefMask(ULONGLONG ullValue)
 {
-    DWORD Result;
+    ULONGLONG Result = ullValue;
     if (!RegReadUserSetting(KEY_DESKTOP, VAL_USERPREFMASK, REG_BINARY, &Result, sizeof(Result)))
     {
-        return dValue;
+        return ullValue;
     }
     return Result;
 }
@@ -343,6 +343,31 @@ INT
 SpiLoadMouse(PCWSTR pwszValue, INT iValue)
 {
     return SpiLoadInt(KEY_MOUSE, pwszValue, iValue);
+}
+
+static
+VOID
+SpiLoadMouseCurves(VOID)
+{
+    static const LONGLONG DefaultX[5] = { 0, 0x6E15, 0x14000, 0x3DC29, 0x280000 };
+    static const LONGLONG DefaultY[5] = { 0, 0x111FD, 0x42400, 0x12FC00, 0x1BBC000 };
+    LONGLONG X[5] = { 0 }, Y[5] = { 0 };
+
+    C_ASSERT(sizeof(X) == sizeof(gspv.SmoothMouseXCurve));
+    C_ASSERT(sizeof(Y) == sizeof(gspv.SmoothMouseYCurve));
+
+    /* FIXME: a value shorter than 40 bytes is not rejected */
+    if (RegReadUserSetting(KEY_MOUSE, L"SmoothMouseXCurve", REG_BINARY, X, sizeof(X)) &&
+        RegReadUserSetting(KEY_MOUSE, L"SmoothMouseYCurve", REG_BINARY, Y, sizeof(Y)))
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, X, sizeof(X));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, Y, sizeof(Y));
+    }
+    else
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, DefaultX, sizeof(DefaultX));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, DefaultY, sizeof(DefaultY));
+    }
 }
 
 static
@@ -475,6 +500,7 @@ SpiAdoptBootScreenWallpaper(
     _In_ ULONG Height)
 {
     gspv.hbmWallpaper = Bitmap;
+    IntInvalidateWallpaperDim();
     gspv.cxWallpaper = Width;
     gspv.cyWallpaper = Height;
     gspv.WallpaperMode = wmFill;
@@ -521,6 +547,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.caiMouse.SecondThreshold = SpiLoadMouse(VAL_MOUSE2, 10);
     gspv.caiMouse.Acceleration = SpiLoadMouse(VAL_MOUSE3, 1);
     gspv.iMouseSpeed = SpiLoadMouse(VAL_SENSITIVITY, 10);
+    SpiLoadMouseCurves();
     gspv.bMouseBtnSwap = SpiLoadMouse(VAL_SWAP, 0);
     gspv.bSnapToDefBtn = SpiLoadMouse(VAL_SNAPDEFBTN, 0);
     gspv.iMouseTrails = SpiLoadMouse(VAL_MOUSETRAILS, 0);
@@ -582,7 +609,8 @@ SpiUpdatePerUserSystemParameters(VOID)
         gpsi->dtCaretBlink = SpiLoadInt(KEY_DESKTOP, VAL_CARETRATE, 530);
     gspv.dwCaretWidth = SpiLoadDWord(KEY_DESKTOP, VAL_CARETWIDTH, 1);
     gspv.dwCaretTimeout = SpiLoadDWord(KEY_DESKTOP, L"CaretTimeout", 5000);
-    gspv.dwUserPrefMask = SpiLoadUserPrefMask(UPM_DEFAULT);
+    /* TODO: SPI_GETCLEARTYPE is user preference bit 36, kept apart from this mask */
+    gspv.dwUserPrefMask = SpiLoadUserPrefMask((ULONG)UPM_DEFAULT | UPM_CLIENTAREAANIMATION);
     gspv.bMouseClickLock = (gspv.dwUserPrefMask & UPM_CLICKLOCK) != 0;
     gspv.bMouseCursorShadow = (gspv.dwUserPrefMask & UPM_CURSORSHADOW) != 0;
     gspv.bFontSmoothing = SpiLoadInt(KEY_DESKTOP, VAL_FONTSMOOTHING, 0) == 2;
@@ -980,6 +1008,7 @@ SpiGetNonClientMetrics(PVOID pvParam, FLONG fl)
 
     Metrics = gspv.ncm;
     Metrics.cbSize = cbSize;
+    Metrics.iCaptionWidth = max(SPI_CAPTION_BUTTON_WIDTH(Metrics.iCaptionHeight), 8);
     pti = PsGetCurrentThreadWin32Thread();
     if (pti && LOWORD(pti->dwExpWinVer) < _WIN32_WINNT_VISTA)
     {
@@ -1068,40 +1097,44 @@ SpiSetMetric(PVOID pvData, INT iValue, PCWSTR pwszValue, FLONG fl)
 
 static inline
 UINT_PTR
-SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
+SpiSetUserPref64(ULONGLONG ullMask, PVOID pvValue, FLONG fl)
 {
-    DWORD dwRegMask;
+    ULONGLONG ullRegMask;
     BOOL bValue = PtrToUlong(pvValue);
+
+    ASSERT(ullMask != 0);
+    ASSERT((ullMask & (ullMask - 1)) == 0);
 
     if (!SpiCallerMayWrite(fl))
         return 0;
 
     /* Set or clear bit according to bValue */
-    gspv.dwUserPrefMask = bValue ? gspv.dwUserPrefMask | dwMask :
-                                   gspv.dwUserPrefMask & ~dwMask;
+    gspv.dwUserPrefMask = bValue ? gspv.dwUserPrefMask | ullMask :
+                                   gspv.dwUserPrefMask & ~ullMask;
 
     if (fl & SPIF_UPDATEINIFILE)
     {
         /* Read current value */
+        ullRegMask = gspv.dwUserPrefMask;
         if (!RegReadUserSetting(KEY_DESKTOP,
                                 VAL_USERPREFMASK,
                                 REG_BINARY,
-                                &dwRegMask,
-                                sizeof(DWORD)))
+                                &ullRegMask,
+                                sizeof(ullRegMask)))
         {
             WARN("Failed to read UserPreferencesMask setting\n");
-            dwRegMask = 0;
+            ullRegMask = gspv.dwUserPrefMask;
         }
 
         /* Set or clear bit according to bValue */
-        dwRegMask = bValue ? (dwRegMask | dwMask) : (dwRegMask & ~dwMask);
+        ullRegMask = bValue ? (ullRegMask | ullMask) : (ullRegMask & ~ullMask);
 
         /* write back value */
         RegWriteUserSetting(KEY_DESKTOP,
                             VAL_USERPREFMASK,
                             REG_BINARY,
-                            &dwRegMask,
-                            sizeof(DWORD));
+                            &ullRegMask,
+                            sizeof(ullRegMask));
     }
 
     return (UINT_PTR)KEY_DESKTOP;
@@ -1109,10 +1142,25 @@ SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
 
 static inline
 UINT_PTR
+SpiSetUserPref(DWORD dwMask, PVOID pvValue, FLONG fl)
+{
+    return SpiSetUserPref64(dwMask, pvValue, fl);
+}
+
+static inline
+UINT_PTR
+SpiGetUserPref64(ULONGLONG ullMask, PVOID pvParam, FLONG fl)
+{
+    INT iValue = gspv.dwUserPrefMask & ullMask ? 1 : 0;
+    ASSERT(ullMask != 0);
+    return SpiGetInt(pvParam, &iValue, fl);
+}
+
+static inline
+UINT_PTR
 SpiGetUserPref(DWORD dwMask, PVOID pvParam, FLONG fl)
 {
-    INT iValue = gspv.dwUserPrefMask & dwMask ? 1 : 0;
-    return SpiGetInt(pvParam, &iValue, fl);
+    return SpiGetUserPref64(dwMask, pvParam, fl);
 }
 
 static
@@ -1131,6 +1179,8 @@ SpiLoadWallpaperMode(VOID)
         return wmFit;
     if (!ulTile && ulStyle == 10)
         return wmFill;
+    if (!ulTile && ulStyle == 22)
+        return wmSpan;
     return wmCenter;
 }
 
@@ -1270,11 +1320,12 @@ ReplaceWallpaper:
 
     /* Set the new wallpaper */
     gspv.hbmWallpaper = hbmp;
+    IntInvalidateWallpaperDim();
     gspv.bBootScreenWallpaper = FALSE;
     gspv.bWallpaperApplied = TRUE;
 
     NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
-    IntCompositionDamageWindow(UserGetDesktopWindow());
+    IntCompositionDamageWindow(UserGetInputDesktopWindow());
 
 
     return (UINT_PTR)KEY_DESKTOP;
@@ -1325,20 +1376,14 @@ SpiSetBootScreenWallpaper(VOID)
 }
 
 static BOOL
-SpiNotifyNCMetricsChanged(VOID)
+SpiRecalcChildrenNC(PWND pwndParent)
 {
-    PWND pwndDesktop, pwndCurrent;
+    PWND pwndCurrent;
     HWND *ahwnd;
     USER_REFERENCE_ENTRY Ref;
     int i;
 
-    if (!MenuUpdateFont())
-        return FALSE;
-
-    pwndDesktop = UserGetDesktopWindow();
-    ASSERT(pwndDesktop);
-
-    ahwnd = IntWinListChildren(pwndDesktop);
+    ahwnd = IntWinListChildren(pwndParent);
     if(!ahwnd)
         return FALSE;
 
@@ -1354,12 +1399,190 @@ SpiNotifyNCMetricsChanged(VOID)
                                               ,pwndCurrent->rcWindow.bottom - pwndCurrent->rcWindow.top,
                               SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_NOCOPYBITS|
                               SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW);
+        if (!(pwndCurrent->state & WNDS_DESTROYED))
+            SpiRecalcChildrenNC(pwndCurrent);
         UserDerefObjectCo(pwndCurrent);
     }
 
     ExFreePoolWithTag(ahwnd, USERTAG_WINDOWLIST);
 
     return TRUE;
+}
+
+static BOOL
+SpiNotifyNCMetricsChanged(VOID)
+{
+    PWND pwndDesktop;
+
+    if (!MenuUpdateFont())
+        return FALSE;
+
+    pwndDesktop = UserGetDesktopWindow();
+    ASSERT(pwndDesktop);
+
+    return SpiRecalcChildrenNC(pwndDesktop);
+}
+
+static
+UINT_PTR
+SpiSetLntMenuMetrics(PVOID pvParam, FLONG fl)
+{
+    LNTMENUMETRICS Metrics;
+    const INT *Values = &Metrics.iItemHeight;
+    ULONG i;
+
+    if (!SpiCallerMayWrite(fl) || !SpiMemCopy(&Metrics, pvParam, sizeof(Metrics), fl & SPIF_PROTECT))
+        return 0;
+    if (Metrics.cbSize != sizeof(Metrics))
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    for (i = 0; i < (sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); i++)
+    {
+        if (Values[i] < 0 || Values[i] > LNT_MENU_METRIC_MAX)
+        {
+            EngSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+    }
+    if (Metrics.iItemHeight == 0)
+        RtlZeroMemory(&Metrics, sizeof(Metrics));
+    Metrics.cbSize = sizeof(Metrics);
+    gspv.lntmenu = Metrics;
+    return 1;
+}
+
+static
+UINT_PTR
+SpiSetLntScrollMetrics(PVOID pvParam, FLONG fl)
+{
+    LNTSCROLLMETRICS Metrics;
+
+    if (!SpiCallerMayWrite(fl))
+        return 0;
+    if (!SpiMemCopy(&Metrics, pvParam, sizeof(Metrics), fl & SPIF_PROTECT))
+        return 0;
+    if (Metrics.cbSize != sizeof(Metrics) || (Metrics.bNoArrows != FALSE && Metrics.bNoArrows != TRUE) ||
+        Metrics.iMinThumb < 0 || Metrics.iMinThumb > LNT_SCROLL_THUMB_MAX)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    gspv.lntscroll = Metrics;
+    return 1;
+}
+
+static
+UINT_PTR
+SpiSetLntWindowShadow(PVOID pvParam, FLONG fl)
+{
+    LNTWINDOWSHADOW Shadow;
+    const LNTSHADOWLAYER *Layer = Shadow.Active;
+    BOOL Valid, System = TRUE;
+    ULONG Index;
+
+    if (!SpiCallerMayWrite(fl))
+        return 0;
+    if (!SpiMemCopy(&Shadow, pvParam, sizeof(Shadow), fl & SPIF_PROTECT))
+        return 0;
+    C_ASSERT(FIELD_OFFSET(LNTWINDOWSHADOW, Inactive) == FIELD_OFFSET(LNTWINDOWSHADOW, Active) + sizeof(Shadow.Active));
+    Valid = Shadow.cbSize == sizeof(Shadow);
+    for (Index = 0; Valid && Index < 2 * LNT_SHADOW_LAYERS; Index++)
+    {
+        Valid = Layer[Index].iOffsetY >= -LNT_SHADOW_OFFSET_MAX && Layer[Index].iOffsetY <= LNT_SHADOW_OFFSET_MAX &&
+                Layer[Index].uBlur <= LNT_SHADOW_BLUR_MAX && Layer[Index].uAlpha <= 255;
+        System = System && Layer[Index].uBlur == 0 && Layer[Index].uAlpha == 0 && Layer[Index].iOffsetY == 0;
+    }
+    if (!Valid)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (System)
+        RtlZeroMemory(&Shadow, sizeof(Shadow));
+    Shadow.cbSize = sizeof(Shadow);
+    if (!RtlEqualMemory(&gspv.lntshadow, &Shadow, sizeof(Shadow)))
+    {
+        gspv.lntshadow = Shadow;
+        IntCompositionDamageWindow(UserGetDesktopWindow());
+    }
+    return 1;
+}
+
+static
+UINT_PTR
+SpiSetLntMenuGlass(PVOID pvParam, FLONG fl)
+{
+    PLNTMENUGLASS Glass;
+    ULONG Row, Column;
+    BOOL Valid;
+
+    if (!SpiCallerMayWrite(fl))
+        return 0;
+    Glass = ExAllocatePoolWithTag(PagedPool, sizeof(*Glass), USERTAG_SYSTEM);
+    if (!Glass)
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    if (!SpiMemCopy(Glass, pvParam, sizeof(*Glass), fl & SPIF_PROTECT))
+    {
+        ExFreePoolWithTag(Glass, USERTAG_SYSTEM);
+        return 0;
+    }
+    Valid = Glass->cbSize == sizeof(*Glass) && Glass->ulWindowLuma <= LNT_GLASS_LUMA_MAX &&
+            (Glass->ulGlass == 0 || (Glass->rcGrid.right > Glass->rcGrid.left && Glass->rcGrid.bottom > Glass->rcGrid.top));
+    for (Row = 0; Valid && Row < LNT_GLASS_GRID_ROWS; Row++)
+    {
+        for (Column = 0; Column < LNT_GLASS_GRID_COLUMNS; Column++)
+            Valid = Valid && Glass->bLuma[Row][Column] <= LNT_GLASS_LUMA_MAX / 4;
+    }
+    if (!Valid)
+    {
+        ExFreePoolWithTag(Glass, USERTAG_SYSTEM);
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (Glass->ulGlass == 0)
+        RtlZeroMemory(Glass, sizeof(*Glass));
+    Glass->cbSize = sizeof(*Glass);
+    gspv.lntmenuglass = *Glass;
+    ExFreePoolWithTag(Glass, USERTAG_SYSTEM);
+    return 1;
+}
+
+static
+UINT_PTR
+SpiSetLntMenuArrow(PVOID pvParam, FLONG fl)
+{
+    PLNTMENUARROW Arrow;
+
+    if (!SpiCallerMayWrite(fl))
+        return 0;
+    Arrow = ExAllocatePoolWithTag(PagedPool, sizeof(*Arrow), USERTAG_SYSTEM);
+    if (!Arrow)
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    if (!SpiMemCopy(Arrow, pvParam, sizeof(*Arrow), fl & SPIF_PROTECT))
+    {
+        ExFreePoolWithTag(Arrow, USERTAG_SYSTEM);
+        return 0;
+    }
+    if (Arrow->cbSize != sizeof(*Arrow) || Arrow->iSize < 0 || Arrow->iSize > LNT_MENU_ARROW_MAX)
+    {
+        ExFreePoolWithTag(Arrow, USERTAG_SYSTEM);
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (Arrow->iSize == 0)
+        RtlZeroMemory(Arrow, sizeof(*Arrow));
+    Arrow->cbSize = sizeof(*Arrow);
+    gspv.lntmenuarrow = *Arrow;
+    ExFreePoolWithTag(Arrow, USERTAG_SYSTEM);
+    return 1;
 }
 
 static
@@ -2326,10 +2549,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiSetBool(&gspv.bDisableOverlappedContent, uiParam, KEY_MOUSE, L"", fl);
 
         case SPI_GETCLIENTAREAANIMATION:
-            return SpiGetInt(pvParam, &gspv.bClientAreaAnimation, fl);
+            return SpiGetUserPref64(UPM_CLIENTAREAANIMATION, pvParam, fl);
 
         case SPI_SETCLIENTAREAANIMATION:
-            return SpiSetBool(&gspv.bClientAreaAnimation, PtrToUlong(pvParam), KEY_MOUSE, L"", fl);
+            return SpiSetUserPref64(UPM_CLIENTAREAANIMATION, pvParam, fl);
 
         case SPI_GETCLEARTYPE:
             return SpiGetInt(pvParam, &gspv.bClearType, fl);
@@ -2425,6 +2648,45 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.bDockMoving, fl);
         case SPI_SETDOCKMOVING:
             return SpiSetInt(&gspv.bDockMoving, uiParam, KEY_DESKTOP, VAL_SNAP_DOCKMOVING, fl);
+
+        case SPI_GETLNTMENUMETRICS:
+        {
+            LNTMENUMETRICS Metrics = gspv.lntmenu;
+
+            Metrics.cbSize = sizeof(Metrics);
+            return SpiGet(pvParam, &Metrics, sizeof(Metrics), fl);
+        }
+
+        case SPI_SETLNTMENUMETRICS:
+            return SpiSetLntMenuMetrics(pvParam, fl);
+
+        case SPI_GETLNTMENUGLASS:
+            gspv.lntmenuglass.cbSize = sizeof(LNTMENUGLASS);
+            return SpiGet(pvParam, &gspv.lntmenuglass, sizeof(LNTMENUGLASS), fl);
+
+        case SPI_SETLNTMENUGLASS:
+            return SpiSetLntMenuGlass(pvParam, fl);
+
+        case SPI_GETLNTMENUARROW:
+            gspv.lntmenuarrow.cbSize = sizeof(LNTMENUARROW);
+            return SpiGet(pvParam, &gspv.lntmenuarrow, sizeof(LNTMENUARROW), fl);
+
+        case SPI_SETLNTMENUARROW:
+            return SpiSetLntMenuArrow(pvParam, fl);
+
+        case SPI_GETLNTSCROLLMETRICS:
+            gspv.lntscroll.cbSize = sizeof(LNTSCROLLMETRICS);
+            return SpiGet(pvParam, &gspv.lntscroll, sizeof(LNTSCROLLMETRICS), fl);
+
+        case SPI_SETLNTSCROLLMETRICS:
+            return SpiSetLntScrollMetrics(pvParam, fl);
+
+        case SPI_GETLNTWINDOWSHADOW:
+            gspv.lntshadow.cbSize = sizeof(LNTWINDOWSHADOW);
+            return SpiGet(pvParam, &gspv.lntshadow, sizeof(LNTWINDOWSHADOW), fl);
+
+        case SPI_SETLNTWINDOWSHADOW:
+            return SpiSetLntWindowShadow(pvParam, fl);
 
         /* The following are undocumented, but valid SPI values */
         case 0x1010:
@@ -2717,6 +2979,51 @@ SpiGetSetProbeBuffer(UINT uiAction, UINT uiParam, PVOID pvParam)
 
         case SPI_SETMOUSESPEED:
             cbSize = sizeof(INT);
+            bToUser = FALSE;
+            break;
+
+        case SPI_GETLNTMENUMETRICS:
+            cbSize = sizeof(LNTMENUMETRICS);
+            break;
+
+        case SPI_SETLNTMENUMETRICS:
+            cbSize = sizeof(LNTMENUMETRICS);
+            bToUser = FALSE;
+            break;
+
+        case SPI_GETLNTMENUGLASS:
+            cbSize = sizeof(LNTMENUGLASS);
+            break;
+
+        case SPI_SETLNTMENUGLASS:
+            cbSize = sizeof(LNTMENUGLASS);
+            bToUser = FALSE;
+            break;
+
+        case SPI_GETLNTMENUARROW:
+            cbSize = sizeof(LNTMENUARROW);
+            break;
+
+        case SPI_SETLNTMENUARROW:
+            cbSize = sizeof(LNTMENUARROW);
+            bToUser = FALSE;
+            break;
+
+        case SPI_GETLNTSCROLLMETRICS:
+            cbSize = sizeof(LNTSCROLLMETRICS);
+            break;
+
+        case SPI_SETLNTSCROLLMETRICS:
+            cbSize = sizeof(LNTSCROLLMETRICS);
+            bToUser = FALSE;
+            break;
+
+        case SPI_GETLNTWINDOWSHADOW:
+            cbSize = sizeof(LNTWINDOWSHADOW);
+            break;
+
+        case SPI_SETLNTWINDOWSHADOW:
+            cbSize = sizeof(LNTWINDOWSHADOW);
             bToUser = FALSE;
             break;
     }

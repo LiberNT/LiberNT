@@ -906,3 +906,4 @@
     SVC_(GdiDdDDICreateBundleObject, 1)
     SVC_(GdiDdDDIExtractBundleObject, 1)
     SVC_(UserSetDisplayConfig, 5)
+    SVC_(CreateCompositionSurfaceHandle, 3)

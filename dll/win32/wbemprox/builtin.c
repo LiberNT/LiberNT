@@ -33,6 +33,9 @@
 #include "tlhelp32.h"
 #include "winternl.h"
 #include "winioctl.h"
+#ifdef __REACTOS__
+#include "virtdisk.h"
+#endif
 #include "winsvc.h"
 #include "winver.h"
 #include "sddl.h"
@@ -76,6 +79,7 @@ static const struct column col_baseboard[] =
 };
 static const struct column col_bios[] =
 {
+    { L"BIOSVersion",                    CIM_STRING|CIM_FLAG_ARRAY|COL_FLAG_DYNAMIC },
     { L"CurrentLanguage",                CIM_STRING },
     { L"Description",                    CIM_STRING },
     { L"EmbeddedControllerMajorVersion", CIM_UINT8 },
@@ -83,15 +87,17 @@ static const struct column col_bios[] =
     { L"IdentificationCode",             CIM_STRING },
     { L"Manufacturer",                   CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",                           CIM_STRING },
+    { L"PrimaryBIOS",                    CIM_BOOLEAN },
     { L"ReleaseDate",                    CIM_DATETIME|COL_FLAG_DYNAMIC },
     { L"SerialNumber",                   CIM_STRING },
     { L"SMBIOSBIOSVersion",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SMBIOSMajorVersion",             CIM_UINT16 },
     { L"SMBIOSMinorVersion",             CIM_UINT16 },
+    { L"SMBIOSPresent",                  CIM_BOOLEAN },
     { L"Status",                         CIM_STRING },
     { L"SystemBiosMajorVersion",         CIM_UINT8 },
     { L"SystemBiosMinorVersion",         CIM_UINT8 },
-    { L"Version",                        CIM_STRING|COL_FLAG_KEY },
+    { L"Version",                        CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
 static const struct column col_cache_memory[] =
 {
@@ -141,6 +147,9 @@ static const struct column col_compsys[] =
     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
     { L"NumberOfLogicalProcessors", CIM_UINT32 },
     { L"NumberOfProcessors",        CIM_UINT32 },
+#ifdef __REACTOS__
+    { L"PartOfDomain",              CIM_BOOLEAN },
+#endif
     { L"PCSystemType",              CIM_UINT16 },
     { L"SystemFamily",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SystemSKUNumber",           CIM_STRING|COL_FLAG_DYNAMIC },
@@ -309,6 +318,22 @@ static const struct column col_logicaldisktopartition[] =
     { L"Antecedent", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"Dependent",  CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
+#ifdef __REACTOS__
+static const struct column col_msft_diskimage[] =
+{
+    { L"Attached",          CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"BlockSize",         CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"DevicePath",        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"FileSize",          CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"ImagePath",         CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"LogicalSectorSize", CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"Number",            CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Size",              CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"StorageType",       CIM_UINT32|COL_FLAG_KEY },
+    { L"Dismount",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"Mount",             CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+};
+#endif
 static const struct column col_msft_phys_disk[] =
 {
     { L"AdapterSerialNumber",               CIM_STRING },
@@ -950,6 +975,7 @@ struct record_baseboard
 };
 struct record_bios
 {
+    struct array *biosversion;
     const WCHAR *currentlanguage;
     const WCHAR *description;
     UINT8        ecmajorversion;
@@ -957,11 +983,13 @@ struct record_bios
     const WCHAR *identificationcode;
     const WCHAR *manufacturer;
     const WCHAR *name;
+    int          primarybios;
     const WCHAR *releasedate;
     const WCHAR *serialnumber;
     const WCHAR *smbiosbiosversion;
     UINT16       smbiosmajorversion;
     UINT16       smbiosminorversion;
+    int          smbiospresent;
     const WCHAR *status;
     UINT8        systembiosmajorversion;
     UINT8        systembiosminorversion;
@@ -1011,6 +1039,9 @@ struct record_computersystem
     const WCHAR *name;
     UINT32       num_logical_processors;
     UINT32       num_processors;
+#ifdef __REACTOS__
+    int          partofdomain;
+#endif
     UINT16       pcsystemtype;
     const WCHAR *systemfamily;
     const WCHAR *systemskunumber;
@@ -1152,6 +1183,22 @@ struct record_logicaldisktopartition
     const WCHAR *antecedent;
     const WCHAR *dependent;
 };
+#ifdef __REACTOS__
+struct record_msft_diskimage
+{
+    int           attached;
+    UINT64        block_size;
+    const WCHAR  *device_path;
+    UINT64        file_size;
+    const WCHAR  *image_path;
+    UINT64        logical_sector_size;
+    UINT32        number;
+    UINT64        size;
+    UINT32        storage_type;
+    class_method *dismount;
+    class_method *mount;
+};
+#endif
 struct record_msft_phys_disk
 {
     const WCHAR  *adapter_serial_number;
@@ -2305,12 +2352,58 @@ static BYTE get_bios_system_bios_minor_release( const char *buf, UINT len )
     else return 0xFF;
 }
 
+static struct array *get_bios_registry_versions( void )
+{
+    const WCHAR *key = L"HARDWARE\\DESCRIPTION\\System";
+    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ;
+    struct array *versions = NULL;
+    WCHAR *buffer, *str, **values;
+    DWORD type, size = 0;
+    UINT i, count = 0;
+
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"SystemBiosVersion", flags, NULL, NULL, &size ) ||
+        size < sizeof(WCHAR) || !(buffer = malloc( size ))) return NULL;
+
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, key, L"SystemBiosVersion", flags, &type, buffer, &size ))
+        goto done;
+
+    for (str = buffer; *str; str += wcslen( str ) + 1)
+    {
+        ++count;
+        if (type == REG_SZ) break;
+    }
+    if (!count || !(versions = malloc( sizeof(*versions) ))) goto done;
+    if (!(values = calloc( count, sizeof(*values) )))
+    {
+        free( versions );
+        versions = NULL;
+        goto done;
+    }
+    versions->count = count;
+    versions->elem_size = sizeof(*values);
+    versions->ptr = values;
+    for (i = 0, str = buffer; i < count; ++i, str += wcslen( str ) + 1)
+    {
+        if (!(values[i] = wcsdup( str )))
+        {
+            destroy_array( versions, CIM_STRING );
+            versions = NULL;
+            break;
+        }
+    }
+
+done:
+    free( buffer );
+    return versions;
+}
+
 static enum fill_status fill_bios( struct table *table, const struct expr *cond )
 {
     struct record_bios *rec;
     enum fill_status status = FILL_STATUS_UNFILTERED;
     UINT row = 0, len;
     char *buf;
+    const WCHAR *version;
 
     if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
 
@@ -2319,20 +2412,24 @@ static enum fill_status fill_bios( struct table *table, const struct expr *cond 
     GetSystemFirmwareTable( RSMB, 0, buf, len );
 
     rec = (struct record_bios *)table->data;
+    rec->biosversion            = get_bios_registry_versions();
     rec->description            = L"Default System BIOS";
     rec->ecmajorversion         = get_bios_ec_firmware_major_release( buf, len );
     rec->ecminorversion         = get_bios_ec_firmware_minor_release( buf, len );
     rec->manufacturer           = get_bios_manufacturer( buf, len );
     rec->name                   = L"Default System BIOS";
+    rec->primarybios            = VARIANT_TRUE;
     rec->releasedate            = get_bios_releasedate( buf, len );
     rec->serialnumber           = L"Serial number";
     rec->smbiosbiosversion      = get_bios_smbiosbiosversion( buf, len );
     rec->smbiosmajorversion     = get_bios_smbiosmajorversion( buf, len );
     rec->smbiosminorversion     = get_bios_smbiosminorversion( buf, len );
+    rec->smbiospresent          = find_smbios_entry( SMBIOS_TYPE_BIOS, 0, buf, len ) ? VARIANT_TRUE : VARIANT_FALSE;
     rec->status                 = L"OK";
     rec->systembiosmajorversion = get_bios_system_bios_major_release( buf, len );
     rec->systembiosminorversion = get_bios_system_bios_minor_release( buf, len );
-    rec->version                = L"WINE   - 1";
+    version = rec->biosversion ? ((WCHAR **)rec->biosversion->ptr)[0] : rec->smbiosbiosversion;
+    rec->version                = wcsdup( version ? version : L"Default System BIOS" );
     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
     else row++;
 
@@ -2597,6 +2694,9 @@ static enum fill_status fill_compsys( struct table *table, const struct expr *co
     rec = (struct record_computersystem *)table->data;
     rec->description            = L"AT/AT COMPATIBLE";
     rec->domain                 = L"WORKGROUP";
+#ifdef __REACTOS__
+    rec->partofdomain           = 0;
+#endif
     rec->manufacturer           = get_compsysproduct_vendor( buf, len );
     rec->model                  = get_compsysproduct_name( buf, len );
     rec->name                   = get_computername();
@@ -5631,6 +5731,9 @@ static enum fill_status fill_physicalmemory( struct table *table, const struct e
         rec = (struct record_physicalmemory *)(table->data + row * sizeof(*rec));
         rec->attributes           = MEMDEV_FIELD( dev, attributes ) & 0x0f;
         rec->banklabel            = get_smbios_string_by_id( MEMDEV_FIELD( dev, bank_locator ), buf, offset, len );
+#ifdef __REACTOS__
+        if (!rec->banklabel) rec->banklabel = wcsdup( L"" );
+#endif
         rec->capacity             = get_memdevice_capacity( dev );
         rec->caption              = L"Physical Memory";
         rec->configuredclockspeed = MEMDEV_FIELD( dev, configured_speed );
@@ -6017,8 +6120,32 @@ static enum fill_status fill_printer( struct table *table, const struct expr *co
 
 static WCHAR *get_cmdline( DWORD process_id )
 {
+#ifdef __REACTOS__
+    UNICODE_STRING *info = NULL;
+    ULONG size = 0;
+    WCHAR *ret = NULL;
+    HANDLE process;
+    NTSTATUS status;
+
+    if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
+    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id ))) return NULL;
+    status = NtQueryInformationProcess( process, ProcessCommandLineInformation, NULL, 0, &size );
+    if (status == STATUS_INFO_LENGTH_MISMATCH && size >= sizeof(*info) && (info = malloc( size )))
+    {
+        status = NtQueryInformationProcess( process, ProcessCommandLineInformation, info, size, NULL );
+        if (!status && (ret = malloc( info->Length + sizeof(WCHAR) )))
+        {
+            memcpy( ret, info->Buffer, info->Length );
+            ret[info->Length / sizeof(WCHAR)] = 0;
+        }
+        free( info );
+    }
+    CloseHandle( process );
+    return ret;
+#else
     if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
     return NULL; /* FIXME handle different process case */
+#endif
 }
 
 static WCHAR *get_executablepath( DWORD process_id )
@@ -8590,9 +8717,134 @@ static enum fill_status fill_msft_phys_disk( struct table *table, const struct e
 }
 #endif
 
+#ifdef __REACTOS__
+static const struct record_param data_storage_param[] =
+{
+    { L"MSFT_DiskImage", L"Dismount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Dismount", -1, L"ReturnValue", CIM_UINT32 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"Access", CIM_UINT16 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"NoDriveLetter", CIM_BOOLEAN },
+    { L"MSFT_DiskImage", L"Mount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Mount", -1, L"ReturnValue", CIM_UINT32 },
+};
+
+static const struct record_qualifier data_storage_qualifier[] =
+{
+    { L"MSFT_DiskImage", L"ImagePath", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+    { L"MSFT_DiskImage", L"StorageType", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+};
+
+static BOOL diskimage_cond_key( const struct expr *cond, const WCHAR **path, UINT32 *storage_type )
+{
+    const struct expr *left, *right;
+
+    if (!cond || cond->type != EXPR_COMPLEX) return FALSE;
+    left = cond->u.expr.left;
+    right = cond->u.expr.right;
+    if (cond->u.expr.op == OP_AND)
+    {
+        BOOL found = diskimage_cond_key( left, path, storage_type );
+        return diskimage_cond_key( right, path, storage_type ) || found;
+    }
+    if (cond->u.expr.op != OP_EQ) return FALSE;
+    if (left->type != EXPR_PROPVAL)
+    {
+        const struct expr *swap = left;
+        left = right;
+        right = swap;
+    }
+    if (left->type != EXPR_PROPVAL) return FALSE;
+    if (!wcsicmp( left->u.propval->name, L"ImagePath" ) && right->type == EXPR_SVAL)
+    {
+        *path = right->u.sval;
+        return TRUE;
+    }
+    if (!wcsicmp( left->u.propval->name, L"StorageType" ) && right->type == EXPR_IVAL)
+        *storage_type = right->u.ival;
+    return FALSE;
+}
+
+static BOOL diskimage_add_row( struct table *table, UINT *row, const struct expr *cond, const WCHAR *path,
+                               UINT32 storage_type, BOOL keyed, enum fill_status *status )
+{
+    struct record_msft_diskimage *rec;
+    struct diskimage_state state;
+    BOOL known = diskimage_query( path, storage_type, &state );
+
+    if (!known && !keyed) return TRUE;
+    if (!resize_table( table, *row + 1, sizeof(*rec) ))
+    {
+        free( state.device_path );
+        return FALSE;
+    }
+    rec = (struct record_msft_diskimage *)(table->data + *row * sizeof(*rec));
+    if (!known)
+    {
+        state.attached = FALSE;
+        state.block_size = state.file_size = state.logical_sector_size = state.size = ~0ull;
+        state.number = WBEMPROX_NULL_UINT32;
+    }
+    rec->attached            = !known ? WBEMPROX_NULL_BOOLEAN : state.attached ? -1 : 0;
+    rec->block_size          = state.block_size;
+    rec->device_path         = state.device_path;
+    rec->file_size           = state.file_size;
+    rec->image_path          = wcsdup( path );
+    rec->logical_sector_size = state.logical_sector_size;
+    rec->number              = state.number;
+    rec->size                = state.size;
+    rec->storage_type        = storage_type;
+    rec->dismount            = diskimage_dismount;
+    rec->mount               = diskimage_mount;
+    if (!match_row( table, *row, cond, status )) free_row_values( table, *row );
+    else ++*row;
+    return TRUE;
+}
+
+static enum fill_status fill_msft_diskimage( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    UINT32 storage_type = DISKIMAGE_STORAGE_UNKNOWN;
+    const WCHAR *path = NULL;
+    WCHAR *paths = NULL, *item;
+    ULONG size = 0;
+    UINT row = 0;
+
+    if (!resize_table( table, 1, sizeof(struct record_msft_diskimage) )) return FILL_STATUS_FAILED;
+    if (diskimage_cond_key( cond, &path, &storage_type ) && path)
+    {
+        if (storage_type == DISKIMAGE_STORAGE_UNKNOWN) storage_type = diskimage_type_from_path( path );
+        if (!diskimage_add_row( table, &row, cond, path, storage_type, TRUE, &status )) status = FILL_STATUS_FAILED;
+    }
+    else if (GetAllAttachedVirtualDiskPhysicalPaths( &size, NULL ) == ERROR_INSUFFICIENT_BUFFER && size &&
+             (paths = calloc( 1, size + sizeof(WCHAR) )) &&
+             !GetAllAttachedVirtualDiskPhysicalPaths( &size, paths ))
+    {
+        for (item = paths; *item; item += wcslen( item ) + 1)
+        {
+            if (!diskimage_add_row( table, &row, cond, item, diskimage_type_from_path( item ), FALSE, &status ))
+            {
+                status = FILL_STATUS_FAILED;
+                break;
+            }
+        }
+    }
+    free( paths );
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+#endif
+
 static struct table win_storage_builtin_classes[] =
 {
+#ifdef __REACTOS__
+    { L"MSFT_DiskImage", C(col_msft_diskimage), 0, 0, NULL, fill_msft_diskimage },
+#endif
     { L"MSFT_PhysicalDisk", C(col_msft_phys_disk), 0, 0, NULL, fill_msft_phys_disk },
+#ifdef __REACTOS__
+    { L"__PARAMETERS", C(col_param), D(data_storage_param) },
+    { L"__QUALIFIERS", C(col_qualifier), D(data_storage_qualifier) },
+#endif
 };
 
 #undef C

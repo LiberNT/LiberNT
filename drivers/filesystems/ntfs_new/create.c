@@ -379,6 +379,7 @@ NtfsTranslateNotFoundStatus(
     _In_ PUNICODE_STRING Name)
 {
     UNICODE_STRING ParentName;
+    UNICODE_STRING TrimmedName;
     PNtfsFileRecord ParentFile = NULL;
     PWCHAR LeafName;
     USHORT ParentLength;
@@ -388,7 +389,18 @@ NtfsTranslateNotFoundStatus(
     USHORT Index;
     NTSTATUS Status;
 
-    if (!NtfsSplitParentName(Name, &ParentLength, &LeafName, &LeafLength))
+    /*
+     * Trailing separators only constrain the object type, they are not part
+     * of the name hierarchy: classify the path by its last real component,
+     * so that a missing intermediate directory reports as an object path
+     * failure rather than a missing leaf.
+     */
+    TrimmedName = *Name;
+    while (TrimmedName.Length > sizeof(WCHAR) &&
+           TrimmedName.Buffer[TrimmedName.Length / sizeof(WCHAR) - 1] == L'\\')
+        TrimmedName.Length -= sizeof(WCHAR);
+
+    if (!NtfsSplitParentName(&TrimmedName, &ParentLength, &LeafName, &LeafLength))
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     for (Index = 0; Index < LeafLength; Index++)
@@ -547,9 +559,8 @@ NtfsCheckTraverseAccess(
         if (Next == CharacterCount && !IncludeFinalDirectory)
             break;
 
-        Status = NtfsMasterFileTableGetFileRecordInDirectory(Mft, Directory,
-                                                             &Name->Buffer[Index], End - Index,
-                                                             &NextDirectory);
+        Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
+            Mft, Directory, &Name->Buffer[Index], End - Index, &NextDirectory);
         if (!NT_SUCCESS(Status))
         {
             if (Status == STATUS_NOT_FOUND || Status == STATUS_OBJECT_NAME_NOT_FOUND)
@@ -891,7 +902,7 @@ Done:
         NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
         if (*Overwritten)
             NtfsPurgeStreamCache(FileCB, FileObject, NULL, 0);
-        FileObject->Flags |= FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -1080,7 +1091,7 @@ NtfsLookupInCachedParent(
         return FALSE;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordInDirectory(
+    Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
         Mft,
         VolCB->CachedLookupParent,
         LeafName,
@@ -1292,6 +1303,7 @@ NtfsDestroyStreamContext(
     ASSERT(IsListEmpty(&StreamCB->NativeScb.CcbList));
     ASSERT(IsListEmpty(&StreamCB->NativeScb.ChildLcbList));
     FsRtlUninitializeFileLock(&StreamCB->FileLock);
+    FsRtlUninitializeOplock(&StreamCB->Oplock);
     if (StreamCB->RequestedStream.Buffer)
         ExFreePool(StreamCB->RequestedStream.Buffer);
     ExFreeToNPagedLookasideList(&VolCB->StreamLookaside, StreamCB);
@@ -1378,6 +1390,7 @@ NtfsReferenceStreamContext(
     StreamCB->CommonFCBHeader.PagingIoResource = &StreamCB->PagingIoResource;
     StreamCB->CommonFCBHeader.IsFastIoPossible = FastIoIsPossible;
     FsRtlInitializeFileLock(&StreamCB->FileLock, NULL, NULL);
+    FsRtlInitializeOplock(&StreamCB->Oplock);
     DataAttribute = NtfsFileRecordGetAttribute(File, RequestedType, RequestedStream);
     if (DataAttribute)
     {
@@ -2251,6 +2264,7 @@ NtfsOpenVolume(
         InterlockedIncrement(&VolCB->OpenHandleCount);
         FileObject->FsContext = FileCB;
         FileObject->Vpb = IrpSp->DeviceObject->Vpb;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
     }
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
@@ -2317,8 +2331,6 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  _Inout_ PIRP Irp,
                  _Inout_ PNTFS_TXF_OPEN TxfOpen)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * Handle creation or opening of a file, device, directory, or volume.
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-create
@@ -2327,6 +2339,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     NTSTATUS Status;
+    NTSTATUS OplockStatus = STATUS_SUCCESS;
     PFILE_OBJECT FileObject;
     PNtfsFileRecord CurrentFile = NULL;
     PNtfsCachedRecord CachedRecord = NULL;
@@ -2606,7 +2619,7 @@ LookupName:
         if (!CachedParentLookup)
         {
             Status =
-                NtfsMasterFileTableGetFileRecordFromQueryEx(
+                NtfsMasterFileTableGetFileRecordFromQueryCanonical(
                     Mft,
                     FileObject->FileName.Buffer,
                     FileObject->FileName.Length /
@@ -3495,6 +3508,22 @@ LookupName:
                                             : STATUS_SHARING_VIOLATION);
     }
 
+    if (FileExisted && !OpenTargetDirectory &&
+        (NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY)))
+    {
+        OplockStatus = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
+        ASSERT(OplockStatus != STATUS_PENDING);
+        if (!NT_SUCCESS(OplockStatus))
+        {
+            return NtfsCompleteFailedCreate(VolumeDeviceObject,
+                                            Irp,
+                                            FileCB,
+                                            CurrentFile,
+                                            CachedRecord,
+                                            OplockStatus);
+        }
+    }
+
     if (FileExisted && !NamedDataStream &&
         !OpenTargetDirectory &&
         !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&
@@ -3793,6 +3822,15 @@ LookupName:
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
         Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
+        if (NT_SUCCESS(Status))
+        {
+            PFSRTL_ADVANCED_FCB_HEADER OverwriteHeader = NtfsGetCommonFcbHeader(FileCB);
+
+            ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetPagingIoResource(FileCB)));
+            /* A paging write let in once PagingIoResource drops clamps to these sizes */
+            OverwriteHeader->FileSize.QuadPart = 0;
+            OverwriteHeader->ValidDataLength.QuadPart = 0;
+        }
         if (NT_SUCCESS(Status) && !FileCB->RequestedStream)
         {
             NtfsFileBasicInformation OverwriteBasic;
@@ -3824,16 +3862,14 @@ LookupName:
             FileCB->StreamCB->SizePending = FALSE;
         NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
         NtfsPurgeStreamCache(FileCB, FileObject, NULL, 0);
-        FileObject->Flags |= FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         Overwritten = TRUE;
     }
 
     // Open file.
     if (ExternalBackingDeleted)
     {
-        FileObject->Flags |=
-            FO_FILE_MODIFIED |
-            FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     if (OpenTargetDirectory)
     {
@@ -3864,9 +3900,10 @@ LookupName:
     {
         FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     }
-    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Status = (OplockStatus == STATUS_OPLOCK_BREAK_IN_PROGRESS) ? OplockStatus : STATUS_SUCCESS;
+    Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 static
@@ -3998,8 +4035,6 @@ NtfsQueryOpen(
 
     ASSERT(IrpSp->MajorFunction == IRP_MJ_CREATE);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
-
     if (!FileObject || FileObject->RelatedFileObject || !FileObject->FileName.Buffer ||
         FileObject->FileName.Length < 2 * sizeof(WCHAR) ||
         (FileObject->FileName.Length & (sizeof(WCHAR) - 1)) != 0)

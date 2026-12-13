@@ -267,8 +267,8 @@ MiUnmapFrames(
     _In_ ULONG64 Base,
     _In_ ULONG PageCount)
 {
-    MiSystemUnmap(System, Base, PageCount, FALSE);
-    MiReleaseSystemPtes(System, Base, PageCount);
+    MiSystemUnmapLocal(System, Base, PageCount);
+    MiRetireSystemPtes(System, Base, PageCount);
 }
 
 NTSTATUS

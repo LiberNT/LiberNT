@@ -11,10 +11,15 @@ ExcludeFromSelect=*
 DefaultDestDir=12
 
 [Manufacturer]
-%MSFT%=Microsoft,NTarm64
+%MSFT%=Microsoft,NTarm,NTarm64
+
+[Microsoft.NTarm]
+%GPIO.DeviceDesc%=GPIO_Inst,ACPI\BCM2845,ACPI\BCMGPIO
+%GPIO.DeviceDesc%=GPIO_Inst,FDT\brcm_bcm2835-gpio
 
 [Microsoft.NTarm64]
 %GPIO.DeviceDesc%=GPIO_Inst,ACPI\BCM2845,ACPI\BCMGPIO
+%GPIO.DeviceDesc%=GPIO_Inst,FDT\brcm_bcm2835-gpio
 
 [GPIO_Inst.NT]
 CopyFiles=GPIOCopyFiles

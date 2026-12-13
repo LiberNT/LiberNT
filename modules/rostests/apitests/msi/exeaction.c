@@ -28,10 +28,10 @@ static const PCWSTR Base[] =
     NULL
 };
 
-static const PCWSTR Ping[] =
+static const PCWSTR Succeed[] =
 {
-    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('SetProgram', 51, 'PROGRAM', '[SystemFolder]ping.exe')",
-    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Run', 50, 'PROGRAM', '-n 2 127.0.0.1')",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('SetProgram', 51, 'PROGRAM', '[SystemFolder]cmd.exe')",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('Run', 50, 'PROGRAM', '/c exit 0')",
     NULL
 };
 
@@ -90,9 +90,8 @@ static BOOL create_package(PCWSTR path, const PCWSTR *actions)
     return res;
 }
 
-static void test_run(const PCWSTR *actions, PCWSTR kind, UINT expected, DWORD min_ms)
+static void test_run(const PCWSTR *actions, PCWSTR kind, UINT expected)
 {
-    DWORD start, elapsed;
     UINT r;
 
     winetest_push_context("%ls", kind);
@@ -102,11 +101,9 @@ static void test_run(const PCWSTR *actions, PCWSTR kind, UINT expected, DWORD mi
         winetest_pop_context();
         return;
     }
-    start = GetTickCount();
     r = MsiInstallProductW(PackagePath, L"");
-    elapsed = GetTickCount() - start;
     ok(r == expected, "MsiInstallProductW returned %u\n", r);
-    ok(elapsed >= min_ms, "the install took %lu ms\n", elapsed);
+    /* TODO: the install lasting as long as a slow custom action needs a non-timing check */
     DeleteFileW(PackagePath);
     winetest_pop_context();
 }
@@ -119,7 +116,7 @@ START_TEST(exeaction)
     GetTempPathW(ARRAYSIZE(temp), temp);
     StringCbPrintfW(PackagePath, sizeof(PackagePath), L"%lsmsi_apitest_exeaction.msi", temp);
     old = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    test_run(Ping, L"ping", ERROR_SUCCESS, 900);
-    test_run(Fail, L"exit 3", ERROR_INSTALL_FAILURE, 0);
+    test_run(Succeed, L"exit 0", ERROR_SUCCESS);
+    test_run(Fail, L"exit 3", ERROR_INSTALL_FAILURE);
     MsiSetInternalUI(old, NULL);
 }

@@ -5,7 +5,7 @@
  * PROGRAMMER:      Thomas Faber <thomas.faber@reactos.org>
  */
 
-#include <apitest.h>
+#include <windows.h>
 #include "dll_startup.h"
 
 // we test the initial value of m_uninit variable here, so this is required

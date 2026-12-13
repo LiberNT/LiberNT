@@ -49,6 +49,7 @@ extern HINSTANCE g_hInstance;
 #define STANDALONESERVICEMASK 0xF0000000
 
 #include "csystray.h"
+#include <menuglyphs.h>
 
 typedef HRESULT(STDMETHODCALLTYPE * PFNSTINIT)     (_In_ CSysTray * pSysTray);
 typedef HRESULT(STDMETHODCALLTYPE * PFNSTSHUTDOWN) (_In_ CSysTray * pSysTray);
@@ -103,5 +104,10 @@ extern HRESULT STDMETHODCALLTYPE MouseKeys_Message(_In_ CSysTray * pSysTray, UIN
 #define HOTPLUG_TIMER_ID 4
 #define HOTPLUG_DEVICE_TIMER_ID 5
 #define BLUETOOTH_TIMER_ID 6
+#define HOTPLUG_BALLOON_TIMER_ID 7
+
+VOID HotplugShowEjectBalloon(_In_ CSysTray *pSysTray, _In_ PCWSTR DeviceName);
+VOID HotplugEndEjectBalloon(_In_ CSysTray *pSysTray);
+BOOL HotplugEjectBalloonShown(VOID);
 
 #endif /* _STOBJECT_PRECOMP_H_ */

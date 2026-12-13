@@ -672,6 +672,11 @@ EXTINLINE BOOL NtUserxSetCursorPos(INT x, INT y)
     return (BOOL)NtUserCallTwoParam((DWORD)x, (DWORD)y, TWOPARAM_ROUTINE_SETCURSORPOS);
 }
 
+EXTINLINE BOOL NtUserxSetPhysicalCursorPos(INT x, INT y)
+{
+    return (BOOL)NtUserCallTwoParam((DWORD)x, (DWORD)y, TWOPARAM_ROUTINE_SETPHYSCURSORPOS);
+}
+
 EXTINLINE BOOL NtUserxEnableWindow(HWND hWnd, BOOL bEnable)
 {
     return (BOOL)NtUserCallTwoParam((DWORD_PTR)hWnd, (DWORD_PTR)bEnable, TWOPARAM_ROUTINE_ENABLEWINDOW);

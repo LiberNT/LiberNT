@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT Build System
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Pack the OpenSSL and FreeRDP libraries of a source build into an RDP server payload
+# PURPOSE:     Pack the OpenSSL, FreeRDP and bzip2 libraries of a source build into an RDP server payload
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
 foreach(_variable OUTPUT ARCH COMPILER AR LIBRARIES INCLUDES LICENSES)

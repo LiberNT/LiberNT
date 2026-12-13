@@ -1529,6 +1529,10 @@ static BOOL sym_enum(HANDLE hProcess, ULONG64 BaseOfDll, PCWSTR Mask,
         return TRUE;
     }
     pair.requested = module_find_by_addr(pair.pcs, BaseOfDll);
+#ifdef __REACTOS__
+    if (!pair.requested)
+        return TRUE;
+#endif
     if (!module_get_debug(&pair))
         return FALSE;
 
@@ -1682,6 +1686,60 @@ BOOL WINAPI SymEnumerateSymbols64(HANDLE hProcess, DWORD64 BaseOfDll,
 
     return SymEnumSymbols(hProcess, BaseOfDll, NULL, sym_enumerate_cb64, &se);
 }
+
+#ifdef __REACTOS__
+BOOL WINAPI SymEnumSym(HANDLE hProcess, ULONG64 BaseOfDll, PSYM_ENUMERATESYMBOLS_CALLBACK EnumSymbolsCallback,
+                       PVOID UserContext)
+{
+    return SymEnumSymbols(hProcess, BaseOfDll, NULL, EnumSymbolsCallback, UserContext);
+}
+
+struct sym_enumerate64w
+{
+    void *ctx;
+    PSYM_ENUMSYMBOLS_CALLBACK64W cb;
+};
+
+static BOOL CALLBACK sym_enumerate_cb64w(PSYMBOL_INFOW syminfo, ULONG size, void *ctx)
+{
+    struct sym_enumerate64w *se = ctx;
+    return (se->cb)(syminfo->Name, syminfo->Address, syminfo->Size, se->ctx);
+}
+
+BOOL WINAPI SymEnumerateSymbolsW64(HANDLE hProcess, DWORD64 BaseOfDll, PSYM_ENUMSYMBOLS_CALLBACK64W EnumSymbolsCallback,
+                                   PVOID UserContext)
+{
+    struct sym_enumerate64w se;
+
+    se.ctx = UserContext;
+    se.cb = EnumSymbolsCallback;
+    return SymEnumSymbolsW(hProcess, BaseOfDll, NULL, sym_enumerate_cb64w, &se);
+}
+
+#ifndef _WIN64
+struct sym_enumeratew
+{
+    void *ctx;
+    PSYM_ENUMSYMBOLS_CALLBACKW cb;
+};
+
+static BOOL CALLBACK sym_enumerate_cbw(PSYMBOL_INFOW syminfo, ULONG size, void *ctx)
+{
+    struct sym_enumeratew *se = ctx;
+    return (se->cb)(syminfo->Name, (ULONG)syminfo->Address, syminfo->Size, se->ctx);
+}
+
+BOOL WINAPI SymEnumerateSymbolsW(HANDLE hProcess, ULONG BaseOfDll, PSYM_ENUMSYMBOLS_CALLBACKW EnumSymbolsCallback,
+                                 PVOID UserContext)
+{
+    struct sym_enumeratew se;
+
+    se.ctx = UserContext;
+    se.cb = EnumSymbolsCallback;
+    return SymEnumSymbolsW(hProcess, BaseOfDll, NULL, sym_enumerate_cbw, &se);
+}
+#endif
+#endif
 
 /******************************************************************
  *		SymFromAddr (DBGHELP.@)

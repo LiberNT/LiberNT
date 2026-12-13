@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&ضبط التاريخ/الوقت", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&تخصيص الإعلامات...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&تتالي النوافذ", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "تجانب النوافذ &أفقيًا", ID_SHELL_CMD_TILE_WND_H
@@ -47,6 +46,7 @@ BEGIN
         END
         POPUP "الإ&عدادات", IDM_SETTINGS
         BEGIN
+            MENUITEM "الإ&عدادات", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&لوحة التحكم", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "الأ&مان...", IDM_SECURITY, MFT_STRING, MFS_ENABLED
@@ -246,4 +246,9 @@ BEGIN
     IDS_SM2_RENAME_FAILED "تعذّرت إعادة تسمية العنصر."
     IDS_SM2_REMOVE "إزالة من هذه القائمة"
     IDS_SM2_SEARCH "البحث في البرامج والملفات"
+    IDS_SM2_APPS "التطبيقات"
+    IDS_SM2_RECENTFILES "الملفات الأخيرة"
+    IDS_SM2_PLACES "الأماكن"
+    IDS_SM2_NOFILES "لا توجد ملفات حديثة"
+    IDS_SM2_MORE "More"
 END

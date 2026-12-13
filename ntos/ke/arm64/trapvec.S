@@ -753,9 +753,7 @@ KiArm64UserServiceEntry:
     ldr x29, [sp, #TfFp]
     mov x18, sp
     mov sp, x16
-    ldp x16, x17, [x18, #TfX16]
-    ldr x18, [x18, #TfX18]
-    eret
+    b KiArm64ReturnToUserFrameX18
     .seh_endproc
 
     .global KiArm64UserServiceApcExit
@@ -1452,9 +1450,7 @@ KiArm64PermVectorIrqLowerA64_Handler:
     ldp x20, x21, [sp, #0xC0]
     msr elr_el1, x20
     msr spsr_el1, x21
-    ldp x20, x21, [sp, #0xA0]
-    add sp, sp, #ARM64_IRQ_FRAME_SIZE
-    eret
+    b KiArm64ReturnToUserIrqFrame
     .seh_endproc
 
 /* FIQ handler: FiqLowerA64 (vector 10) — save/restore SP_EL0 (see vector 9) */
@@ -1529,9 +1525,7 @@ KiArm64PermVectorFiqLowerA64_Handler:
     ldp x20, x21, [sp, #0xC0]
     msr elr_el1, x20
     msr spsr_el1, x21
-    ldp x20, x21, [sp, #0xA0]
-    add sp, sp, #ARM64_IRQ_FRAME_SIZE
-    eret
+    b KiArm64ReturnToUserIrqFrame
     .seh_endproc
 
 /* IRQ handler: IrqLowerA32 (vector 13) — save/restore SP_EL0 (see vector 9) */
@@ -1601,9 +1595,7 @@ KiArm64PermVectorIrqLowerA32_Handler:
     ldp x20, x21, [sp, #0xC0]
     msr elr_el1, x20
     msr spsr_el1, x21
-    ldp x20, x21, [sp, #0xA0]
-    add sp, sp, #ARM64_IRQ_FRAME_SIZE
-    eret
+    b KiArm64ReturnToUserIrqFrame
     .seh_endproc
 
 /* FIQ handler: FiqLowerA32 (vector 14) — save/restore SP_EL0 (see vector 9) */
@@ -1673,9 +1665,7 @@ KiArm64PermVectorFiqLowerA32_Handler:
     ldp x20, x21, [sp, #0xC0]
     msr elr_el1, x20
     msr spsr_el1, x21
-    ldp x20, x21, [sp, #0xA0]
-    add sp, sp, #ARM64_IRQ_FRAME_SIZE
-    eret
+    b KiArm64ReturnToUserIrqFrame
     .seh_endproc
 
 /* Legacy symbols for external references */
@@ -1726,6 +1716,58 @@ KiArm64BranchHistoryFirmwareWorkaround:
     .seh_endepilogue
     ret
     .seh_endproc
+
+
+    .text
+    .global KiArm64ReturnToUserIrqFrame
+KiArm64ReturnToUserIrqFrame:
+    adrp x20, KiArm64KvaShadowActive
+    ldrb w20, [x20, :lo12:KiArm64KvaShadowActive]
+    cbnz w20, 1f
+    ldp x20, x21, [sp, #0xA0]
+    add sp, sp, #ARM64_IRQ_FRAME_SIZE
+    eret
+1:
+    mrs x20, tpidr_el1
+    ldr x20, [x20, #PcCurrentPrcb]
+    ldr w20, [x20, #PbNumber]
+    msr tpidrro_el0, x20
+    ldr x21, [sp, #0xA8]
+    msr far_el1, x21
+    adrp x20, KiArm64KvaShadowTtbr1
+    ldr x20, [x20, :lo12:KiArm64KvaShadowTtbr1]
+    mrs x21, ttbr0_el1
+    and x21, x21, #0xFFFF000000000000
+    orr x21, x21, #0x0001000000000000
+    orr x21, x21, x20
+    ldr x20, [sp, #0xA0]
+    add sp, sp, #ARM64_IRQ_FRAME_SIZE
+    b KiArm64KvaExitX21
+
+    .global KiArm64ReturnToUserFrameX18
+KiArm64ReturnToUserFrameX18:
+    adrp x16, KiArm64KvaShadowActive
+    ldrb w16, [x16, :lo12:KiArm64KvaShadowActive]
+    cbnz w16, 1f
+    ldp x16, x17, [x18, #TfX16]
+    ldr x18, [x18, #TfX18]
+    eret
+1:
+    mrs x16, tpidr_el1
+    ldr x16, [x16, #PcCurrentPrcb]
+    ldr w16, [x16, #PbNumber]
+    msr tpidrro_el0, x16
+    ldr x17, [x18, #(TfX16 + 8)]
+    msr far_el1, x17
+    adrp x16, KiArm64KvaShadowTtbr1
+    ldr x16, [x16, :lo12:KiArm64KvaShadowTtbr1]
+    mrs x17, ttbr0_el1
+    and x17, x17, #0xFFFF000000000000
+    orr x17, x17, #0x0001000000000000
+    orr x17, x17, x16
+    ldr x16, [x18, #TfX16]
+    ldr x18, [x18, #TfX18]
+    b KiArm64KvaExitX17
 
     .section .pvec, "ax"
     .balign 2048   /* Ensure 2048-byte alignment for VBAR_EL1 */
@@ -1808,3 +1850,87 @@ KiArm64VectorTable:
 /* Entry 15 - 0x780: SError, Lower EL A32 */
     b KiArm64PermVectorSErrorLowerA32_Handler
     .space 0x7C
+
+.macro ARM64_KVA_ENTER
+    msr tpidrro_el0, x30
+    mrs x30, ttbr0_el1
+    orr x30, x30, #0x800
+    msr ttbr1_el1, x30
+    isb
+    mrs x30, tpidrro_el0
+.endm
+
+    .section .kvatr, "ax"
+    .balign 4096
+
+    .global KiArm64KvaVectorTable
+KiArm64KvaVectorTable:
+    b KiArm64PermVectorSyncSp0_Handler
+    .balign 128
+    b KiArm64PermVectorIrqSp0_Handler
+    .balign 128
+    b KiArm64PermVectorFiqSp0_Handler
+    .balign 128
+    b KiArm64PermVectorSErrorSp0_Handler
+    .balign 128
+    b KiArm64PermVectorSyncSpx_Handler
+    .balign 128
+    b KiArm64PermVectorIrqSpx_Handler
+    .balign 128
+    b KiArm64PermVectorFiqSpx_Handler
+    .balign 128
+    b KiArm64PermVectorSErrorSpx_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    stp x9, x10, [sp, #(TfX9 - ARM64_SERVICE_FRAME_SIZE)]
+    mrs x9, esr_el1
+    lsr x10, x9, #26
+    cmp x10, #0x15
+    b.ne 1f
+    mrs x9, tpidr_el1
+    ldr x9, [x9, #PcCurrentThread]
+    ldrb w9, [x9, #ThDebugActive]
+    tbnz w9, #2, 1f
+    b KiArm64UserServiceEntry
+1:
+    ldp x9, x10, [sp, #(TfX9 - ARM64_SERVICE_FRAME_SIZE)]
+    b KiArm64PermVectorSyncLowerA64_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorIrqLowerA64_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorFiqLowerA64_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorSErrorLowerA64_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorSyncLowerA32_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorIrqLowerA32_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorFiqLowerA32_Handler
+    .balign 128
+    ARM64_KVA_ENTER
+    b KiArm64PermVectorSErrorLowerA32_Handler
+    .balign 128
+
+    .global KiArm64KvaExitX17
+KiArm64KvaExitX17:
+    msr ttbr1_el1, x17
+    isb
+    mrs x17, far_el1
+    eret
+
+    .global KiArm64KvaExitX21
+KiArm64KvaExitX21:
+    msr ttbr1_el1, x21
+    isb
+    mrs x21, far_el1
+    eret
+
+    .global KiArm64KvaTrampolineEnd
+KiArm64KvaTrampolineEnd:

@@ -86,6 +86,30 @@ ReadRegSzValue(
     return ERROR_SUCCESS;
 }
 
+BOOL
+IsLiveSystem(VOID)
+{
+    PWSTR Options = NULL, Option, Next;
+    BOOL Live = FALSE;
+    HKEY hKey;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    if (ReadRegSzValue(hKey, L"SystemStartOptions", &Options) == ERROR_SUCCESS)
+    {
+        for (Option = Options; Option && !Live; Option = Next)
+        {
+            Next = wcschr(Option, L' ');
+            if (Next)
+                *Next++ = UNICODE_NULL;
+            Live = (_wcsicmp(Option, L"MININT") == 0);
+        }
+        HeapFree(GetProcessHeap(), 0, Options);
+    }
+    RegCloseKey(hKey);
+    return Live;
+}
+
 LONG
 ReadRegDwordValue(
     _In_ HKEY hKey,

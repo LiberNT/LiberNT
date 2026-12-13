@@ -116,6 +116,7 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
 {
     CertificateChainEngine *engine;
     HCERTSTORE worldStores[4];
+    DWORD store_flags = system_store | CERT_STORE_READONLY_FLAG;
 
     if (root) {
         root = CertDuplicateStore(root);
@@ -125,7 +126,7 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
         else if (config->hRestrictedRoot)
             root = CertDuplicateStore(config->hRestrictedRoot);
         else
-            root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"Root");
+            root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"Root");
     }
 
     if(!root)
@@ -141,9 +142,9 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
     engine->hRoot = root;
     engine->hWorld = CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, CERT_STORE_CREATE_NEW_FLAG, NULL);
     worldStores[0] = CertDuplicateStore(engine->hRoot);
-    worldStores[1] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"CA");
-    worldStores[2] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"My");
-    worldStores[3] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"Trust");
+    worldStores[1] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"CA");
+    worldStores[2] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"My");
+    worldStores[3] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"Trust");
 
     CRYPT_AddStoresToCollection(engine->hWorld, ARRAY_SIZE(worldStores), worldStores);
     CRYPT_AddStoresToCollection(engine->hWorld, config->cAdditionalStore, config->rghAdditionalStore);
@@ -176,6 +177,8 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
             if(default_cu_engine != handle)
                 CertFreeCertificateChainEngine(handle);
         }
+        if(!default_cu_engine)
+            return NULL;
         CertControlStore(default_cu_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
         return default_cu_engine;
     }
@@ -190,6 +193,8 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
             if(default_lm_engine != handle)
                 CertFreeCertificateChainEngine(handle);
         }
+        if(!default_lm_engine)
+            return NULL;
         CertControlStore(default_lm_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
         return default_lm_engine;
     }
@@ -520,6 +525,20 @@ static void CRYPT_CheckTrustedStatus(HCERTSTORE hRoot,
          CERT_TRUST_IS_UNTRUSTED_ROOT;
     else
         CertFreeCertificateContext(trustedRoot);
+}
+
+static void CRYPT_SetIssuerPublicKeyHash(PCCERT_CONTEXT subject,
+ PCCERT_CONTEXT issuer)
+{
+    const CRYPT_BIT_BLOB *key = &issuer->pCertInfo->SubjectPublicKeyInfo.PublicKey;
+    BYTE hash[16];
+    CRYPT_DATA_BLOB blob = { sizeof(hash), hash };
+
+    if (CryptHashCertificate(0, CALG_MD5, 0, key->pbData, key->cbData, hash,
+     &blob.cbData))
+        CertSetCertificateContextProperty(subject,
+         CERT_ISSUER_PUBLIC_KEY_MD5_HASH_PROP_ID,
+         CERT_SET_PROPERTY_INHIBIT_PERSIST_FLAG, &blob);
 }
 
 static void CRYPT_CheckRootCert(HCERTSTORE hRoot,
@@ -1975,6 +1994,10 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
              (void *)chain->rgpElement[i]->pCertContext, 0, NULL))
                 chain->rgpElement[i - 1]->TrustStatus.dwErrorStatus |=
                  CERT_TRUST_IS_NOT_SIGNATURE_VALID;
+            else
+                CRYPT_SetIssuerPublicKeyHash(
+                 chain->rgpElement[i - 1]->pCertContext,
+                 chain->rgpElement[i]->pCertContext);
             /* Once a path length constraint has been violated, every remaining
              * CA cert's basic constraints is considered invalid.
              */
@@ -2037,6 +2060,86 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
 #endif
 }
 
+#ifdef __REACTOS__
+static BOOL CRYPT_IsSameCert(const CERT_CONTEXT *cert, const CERT_CONTEXT *other)
+{
+    return cert->cbCertEncoded == other->cbCertEncoded &&
+     !memcmp(cert->pbCertEncoded, other->pbCertEncoded, cert->cbCertEncoded);
+}
+
+static BOOL CRYPT_IsPreferredIssuer(const CERT_CONTEXT *issuer, DWORD index, const CERT_CONTEXT *other,
+        DWORD other_index)
+{
+    LONG cmp = CompareFileTime(&issuer->pCertInfo->NotBefore, &other->pCertInfo->NotBefore);
+
+    return cmp > 0 || (cmp == 0 && index < other_index);
+}
+
+static PCCERT_CONTEXT CRYPT_FindPreferredIssuer(const CERT_CONTEXT *cert, HCERTSTORE store, DWORD type,
+        void *para, PCCERT_CONTEXT prev_issuer)
+{
+    PCCERT_CONTEXT candidate = NULL, best = NULL, *candidates = NULL;
+    DWORD count = 0, capacity = 0, index, prev_index = 0, best_index = 0;
+    BOOL prev_found = FALSE;
+
+    while ((candidate = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, candidate)))
+    {
+        for (index = 0; index < count && !CRYPT_IsSameCert(candidates[index], candidate); index++)
+            ;
+        if (index < count)
+            continue;
+        if (count == capacity)
+        {
+            PCCERT_CONTEXT *grown;
+
+            capacity = capacity ? capacity * 2 : 4;
+            grown = candidates ? CryptMemRealloc(candidates, capacity * sizeof(*candidates)) :
+             CryptMemAlloc(capacity * sizeof(*candidates));
+            if (!grown)
+            {
+                CertFreeCertificateContext(candidate);
+                break;
+            }
+            candidates = grown;
+        }
+        candidates[count++] = CertDuplicateCertificateContext(candidate);
+    }
+
+    if (prev_issuer)
+    {
+        for (index = 0; !prev_found && index < count; index++)
+        {
+            if (CRYPT_IsSameCert(candidates[index], prev_issuer))
+            {
+                prev_found = TRUE;
+                prev_index = index;
+            }
+        }
+    }
+
+    if (!prev_issuer || prev_found)
+    {
+        for (index = 0; index < count; index++)
+        {
+            if (prev_found && !CRYPT_IsPreferredIssuer(candidates[prev_index], prev_index, candidates[index], index))
+                continue;
+            if (best && !CRYPT_IsPreferredIssuer(candidates[index], index, best, best_index))
+                continue;
+            best = candidates[index];
+            best_index = index;
+        }
+    }
+
+    for (index = 0; index < count; index++)
+    {
+        if (candidates[index] != best)
+            CertFreeCertificateContext(candidates[index]);
+    }
+    CryptMemFree(candidates);
+    return best;
+}
+
+#endif
 static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, const CERT_CONTEXT *cert,
         HCERTSTORE store, DWORD type, void *para, DWORD flags, PCCERT_CONTEXT prev_issuer)
 {
@@ -2045,7 +2148,12 @@ static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, con
     DWORD size;
     BOOL res;
 
+#ifdef __REACTOS__
+    issuer = CRYPT_FindPreferredIssuer(cert, store, type, para, prev_issuer);
+    if (prev_issuer) CertFreeCertificateContext(prev_issuer);
+#else
     issuer = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, prev_issuer);
+#endif
     if(issuer) {
         TRACE("Found in store %p\n", issuer);
         return issuer;

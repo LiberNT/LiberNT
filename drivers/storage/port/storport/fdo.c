@@ -946,6 +946,7 @@ PortFdoScanBus(
         {
             DPRINT("  Scanning target %ld:%ld\n", Bus, Target);
 
+            /* TODO: probe a known target again and stop reporting it once it is gone (a surprise-removed disk stays) */
             if (PortFdoHasTarget(DeviceExtension, Bus, Target))
                 continue;
 
@@ -1017,7 +1018,7 @@ PortFdoQueryBusRelations(
 
     Size = FIELD_OFFSET(DEVICE_RELATIONS, Objects) +
            Count * sizeof(PDEVICE_OBJECT);
-    Relations = ExAllocatePoolWithTag(PagedPool,
+    Relations = ExAllocatePoolWithTag(NonPagedPool,
                                       Size,
                                       TAG_DEVICE_RELATION);
     if (Relations == NULL)
@@ -1988,6 +1989,8 @@ PortFdoResetBus(
     _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
 {
     STOR_LOCK_HANDLE LockHandle;
+    STOR_LOCK_HANDLE InterruptLockHandle;
+    BOOLEAN HalfDuplex = PortHalfDuplex(DeviceExtension);
     BOOLEAN Result;
     KIRQL OldIrql;
 
@@ -2004,8 +2007,13 @@ PortFdoResetBus(
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
     PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
+    if (HalfDuplex)
+        PortAcquireSpinLock(DeviceExtension, InterruptLock, NULL, &InterruptLockHandle);
     Result = DeviceExtension->Miniport.InitData->HwResetBus(
         &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
+    if (HalfDuplex)
+        PortReleaseSpinLock(DeviceExtension, &InterruptLockHandle);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     PortReleaseSpinLock(DeviceExtension, &LockHandle);
     ExReleaseSpinLockExclusiveFromDpcLevel(&DeviceExtension->ChannelLock);
     KeLowerIrql(OldIrql);

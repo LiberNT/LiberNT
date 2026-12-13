@@ -356,14 +356,10 @@ NtUserSetWinEventHook(
          EngSetLastError(ERROR_INVALID_THREAD_ID);
          goto SetEventExit;
       }
-      pti = PsGetThreadWin32Thread(Thread);
       ObDereferenceObject(Thread);
    }
-   else
-   {
-       pti = PsGetCurrentThreadWin32Thread();
-   }
-   // Creator, pti is set here.
+   pti = PsGetCurrentThreadWin32Thread();
+   ASSERT(pti != NULL);
    pEH = UserCreateObject(gHandleTable, NULL, pti, &Handle, TYPE_WINEVENTHOOK, sizeof(EVENTHOOK));
    if (pEH)
    {

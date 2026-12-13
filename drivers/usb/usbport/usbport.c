@@ -2555,8 +2555,6 @@ USBPORT_WorkerThread(IN PVOID StartContext)
 
         if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
         {
-            USBPORT_DoSetPowerD0(FdoDevice);
-
             if (FdoExtension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK)
             {
                 PDEVICE_OBJECT USB2FdoDevice = NULL;
@@ -4394,10 +4392,10 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     if (Endpoint->EndpointProperties.DeviceSpeed == UsbHighSpeed ||
         Endpoint->EndpointProperties.DeviceSpeed == UsbSuperSpeed)
     {
-        Transfer->Flags |= TRANSFER_FLAG_HIGH_SPEED;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_HIGH_SPEED);
     }
 
-    Transfer->Flags |= TRANSFER_FLAG_DMA_MAPPED;
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_DMA_MAPPED);
 
     if (USBDStatus != USBD_STATUS_SUCCESS)
     {

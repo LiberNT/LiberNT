@@ -587,6 +587,80 @@ static BOOL find_existing_credential(const WCHAR *target, WCHAR *username, ULONG
     return FALSE;
 }
 
+#ifdef __REACTOS__
+BOOL credui_find_existing_credential(const WCHAR *target, WCHAR *username, ULONG len_username,
+                                     WCHAR *password, ULONG len_password)
+{
+    return find_existing_credential(target, username, len_username, password, len_password);
+}
+
+DWORD credui_keep_credentials(const WCHAR *target, const WCHAR *username, const WCHAR *password, DWORD flags)
+{
+    struct pending_credentials *entry;
+    BOOL found = FALSE;
+    int len;
+
+    if (!(flags & CREDUI_FLAGS_EXPECT_CONFIRMATION))
+        return save_credentials(target, username, password, (flags & CREDUI_FLAGS_GENERIC_CREDENTIALS) != 0);
+
+    EnterCriticalSection(&csPendingCredentials);
+    LIST_FOR_EACH_ENTRY(entry, &pending_credentials_list, struct pending_credentials, entry)
+    {
+        if (!lstrcmpW(target, entry->pszTargetName))
+        {
+            found = TRUE;
+            HeapFree(GetProcessHeap(), 0, entry->pszUsername);
+            SecureZeroMemory(entry->pszPassword, lstrlenW(entry->pszPassword) * sizeof(WCHAR));
+            HeapFree(GetProcessHeap(), 0, entry->pszPassword);
+            break;
+        }
+    }
+    if (!found)
+    {
+        if (!(entry = HeapAlloc(GetProcessHeap(), 0, sizeof(*entry))))
+        {
+            LeaveCriticalSection(&csPendingCredentials);
+            return ERROR_OUTOFMEMORY;
+        }
+        len = lstrlenW(target);
+        if (!(entry->pszTargetName = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR))))
+        {
+            HeapFree(GetProcessHeap(), 0, entry);
+            LeaveCriticalSection(&csPendingCredentials);
+            return ERROR_OUTOFMEMORY;
+        }
+        memcpy(entry->pszTargetName, target, (len + 1) * sizeof(WCHAR));
+        list_add_tail(&pending_credentials_list, &entry->entry);
+    }
+    len = lstrlenW(username);
+    entry->pszUsername = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR));
+    if (entry->pszUsername)
+        memcpy(entry->pszUsername, username, (len + 1) * sizeof(WCHAR));
+    len = lstrlenW(password);
+    entry->pszPassword = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR));
+    if (entry->pszPassword)
+        memcpy(entry->pszPassword, password, (len + 1) * sizeof(WCHAR));
+    entry->generic = (flags & CREDUI_FLAGS_GENERIC_CREDENTIALS) != 0;
+    if (!entry->pszUsername || !entry->pszPassword)
+    {
+        list_remove(&entry->entry);
+        HeapFree(GetProcessHeap(), 0, entry->pszTargetName);
+        HeapFree(GetProcessHeap(), 0, entry->pszUsername);
+        HeapFree(GetProcessHeap(), 0, entry->pszPassword);
+        HeapFree(GetProcessHeap(), 0, entry);
+        LeaveCriticalSection(&csPendingCredentials);
+        return ERROR_OUTOFMEMORY;
+    }
+    LeaveCriticalSection(&csPendingCredentials);
+    return ERROR_SUCCESS;
+}
+
+HINSTANCE credui_instance(void)
+{
+    return hinstCredUI;
+}
+#endif
+
 /******************************************************************************
  *           CredUIPromptForCredentialsW [CREDUI.@]
  */
@@ -767,6 +841,32 @@ DWORD WINAPI CredUIParseUserNameW(PCWSTR pszUserName, PWSTR pszUser,
 
     /* FIXME: handle marshaled credentials */
 
+#ifdef __REACTOS__
+    pszUser[0] = 0;
+    pszDomain[0] = 0;
+    p = wcschr(pszUserName, '\\');
+    if (p)
+    {
+        if (p == pszUserName || !p[1] || wcschr(p + 1, '\\') ||
+            (p == pszUserName + 1 && pszUserName[0] == '.'))
+            return ERROR_INVALID_ACCOUNT_NAME;
+        if (lstrlenW(p + 1) > ulMaxUserChars - 1)
+            return ERROR_INSUFFICIENT_BUFFER;
+        lstrcpyW(pszUser, p + 1);
+        if (p - pszUserName > ulMaxDomainChars - 1)
+            return ERROR_INSUFFICIENT_BUFFER;
+        memcpy(pszDomain, pszUserName, (p - pszUserName) * sizeof(WCHAR));
+        pszDomain[p - pszUserName] = 0;
+        return ERROR_SUCCESS;
+    }
+    p = wcschr(pszUserName, '@');
+    if (!p || p == pszUserName || pszUserName[lstrlenW(pszUserName) - 1] == '@')
+        return ERROR_INVALID_ACCOUNT_NAME;
+    if (lstrlenW(pszUserName) > ulMaxUserChars - 1)
+        return ERROR_INSUFFICIENT_BUFFER;
+    lstrcpyW(pszUser, pszUserName);
+    return ERROR_SUCCESS;
+#else
     p = wcschr(pszUserName, '\\');
     if (p)
     {
@@ -801,6 +901,7 @@ DWORD WINAPI CredUIParseUserNameW(PCWSTR pszUserName, PWSTR pszUser,
     pszDomain[0] = '\0';
 
     return ERROR_SUCCESS;
+#endif
 }
 
 /******************************************************************************

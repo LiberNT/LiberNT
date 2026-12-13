@@ -481,3 +481,151 @@ START_TEST(CShellLink)
 
     CoUninitialize();
 }
+
+static void CheckShortcutCaption(IShellFolder *folder, PCUITEMID_CHILD child)
+{
+    CComPtr<IContextMenu> menu;
+    HRESULT result = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL,
+                                           reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(result) && menu, "Could not obtain context menu: %#lx\n", result);
+    if (FAILED(result) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "Could not create popup menu\n");
+    if (!popup)
+        return;
+
+    result = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(result), "QueryContextMenu failed: %#lx\n", result);
+    if (SUCCEEDED(result))
+    {
+        UINT matches = 0, shortcut = 0, key = 0;
+        const INT count = GetMenuItemCount(popup);
+        for (INT index = 0; index < count; ++index)
+        {
+            WCHAR caption[64];
+            INT length = GetMenuStringW(popup, index, caption, _countof(caption), MF_BYPOSITION);
+            if (!length)
+                continue;
+
+            WCHAR *marker = wcschr(caption, L'&');
+            WCHAR mnemonic = marker ? marker[1] : 0;
+            if (marker)
+                memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
+
+            if (!_wcsicmp(caption, L"Create shortcut") || !_wcsicmp(caption, L"Create Link"))
+            {
+                ++matches;
+                shortcut = !_wcsicmp(caption, L"Create shortcut");
+                key = mnemonic;
+            }
+        }
+        ok(matches == 1, "Expected one shortcut entry, got %u\n", matches);
+        ok(shortcut, "Expected the Create shortcut caption\n");
+        ok(key == L's' || key == L'S', "Expected S for Create shortcut, got %#x\n", key);
+    }
+    DestroyMenu(popup);
+}
+
+START_TEST(DesktopShortcutCaption)
+{
+    if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    {
+        skip("Properties menu text requires US English\n");
+        return;
+    }
+
+    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(result), "Could not initialize COM: %#lx\n", result);
+    if (FAILED(result))
+        return;
+
+    WCHAR directory[MAX_PATH], file[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(directory), directory);
+    BOOL created = length && length < _countof(directory) && GetTempFileNameW(directory, L"lnk", 0, file);
+    ok(created, "Could not create a temporary file\n");
+    if (created)
+    {
+        CComHeapPtr<ITEMIDLIST> absolute;
+        result = SHParseDisplayName(file, NULL, &absolute, 0, NULL);
+        ok(SUCCEEDED(result) && absolute, "Could not parse the temporary file path: %#lx\n", result);
+        if (SUCCEEDED(result) && absolute)
+        {
+            CComPtr<IShellFolder> parent;
+            PCUITEMID_CHILD child;
+            result = SHBindToParent(absolute, IID_PPV_ARG(IShellFolder, &parent), &child);
+            ok(SUCCEEDED(result) && parent, "Could not bind to the temporary folder: %#lx\n", result);
+            if (SUCCEEDED(result) && parent)
+                CheckShortcutCaption(parent, child);
+        }
+        ok(DeleteFileW(file), "Could not remove the temporary file\n");
+    }
+
+    CoUninitialize();
+}
+
+START_TEST(CShellLinkExecuteProcessHandle)
+{
+    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(result), "Could not initialize COM: %#lx\n", result);
+    if (FAILED(result))
+        return;
+
+    WCHAR directory[MAX_PATH], file[MAX_PATH], linkFile[MAX_PATH], comspec[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(directory), directory);
+    BOOL created = length && length < _countof(directory) && GetTempFileNameW(directory, L"lnk", 0, file);
+    ok(created, "Could not create a temporary file\n");
+    if (created)
+    {
+        lstrcpyW(linkFile, file);
+        PathRenameExtensionW(linkFile, L".lnk");
+        ok(ExpandEnvironmentStringsW(L"%ComSpec%", comspec, _countof(comspec)) != 0, "Could not expand %%ComSpec%%\n");
+
+        CComPtr<IShellLinkW> link;
+        result = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link));
+        ok(SUCCEEDED(result) && link, "Could not create IShellLinkW: %#lx\n", result);
+        if (SUCCEEDED(result) && link)
+        {
+            result = link->SetPath(comspec);
+            ok(SUCCEEDED(result), "SetPath failed: %#lx\n", result);
+            WCHAR arguments[MAX_PATH + 32];
+            wsprintfW(arguments, L"/c echo done>\"%s.done\"", linkFile);
+            result = link->SetArguments(arguments);
+            ok(SUCCEEDED(result), "SetArguments failed: %#lx\n", result);
+
+            CComPtr<IPersistFile> persist;
+            result = link->QueryInterface(IID_PPV_ARG(IPersistFile, &persist));
+            ok(SUCCEEDED(result) && persist, "Could not get IPersistFile: %#lx\n", result);
+            if (SUCCEEDED(result) && persist)
+            {
+                result = persist->Save(linkFile, TRUE);
+                ok(SUCCEEDED(result), "Save failed: %#lx\n", result);
+
+                WCHAR marker[MAX_PATH + 8];
+                wsprintfW(marker, L"%s.done", linkFile);
+                SHELLEXECUTEINFOW sei = { sizeof(sei) };
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                sei.lpFile = linkFile;
+                sei.nShow = SW_HIDE;
+                BOOL executed = ShellExecuteExW(&sei);
+                ok(executed, "ShellExecuteExW failed: %lu\n", GetLastError());
+                if (executed)
+                {
+                    ok(sei.hProcess != NULL, "hProcess is NULL\n");
+                    int waited = 0;
+                    while (GetFileAttributesW(marker) == INVALID_FILE_ATTRIBUTES && waited++ < 100)
+                        Sleep(100);
+                    ok(GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES, "The link target did not run\n");
+                    if (sei.hProcess)
+                        CloseHandle(sei.hProcess);
+                }
+                DeleteFileW(marker);
+            }
+        }
+        DeleteFileW(linkFile);
+        ok(DeleteFileW(file), "Could not remove the temporary file\n");
+    }
+
+    CoUninitialize();
+}

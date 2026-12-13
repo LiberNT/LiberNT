@@ -51,6 +51,9 @@
 
 #include "rpc_binding.h"
 #include "rpc_server.h"
+#ifdef __REACTOS__
+#include "rpcss_alloc.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -122,9 +125,17 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
     switch (fdwReason) {
     case DLL_PROCESS_ATTACH:
+#ifdef __REACTOS__
+        RPCRT4_SsProcessAttach();
+        RPCRT4_EeProcessAttach();
+#endif
         break;
 
     case DLL_THREAD_DETACH:
+#ifdef __REACTOS__
+        RPCRT4_SsThreadDetach();
+        RPCRT4_EeThreadDetach();
+#endif
         tdata = NtCurrentTeb()->ReservedForNtRpc;
         if (tdata)
         {
@@ -914,6 +925,7 @@ int WINAPI RpcExceptionFilter(ULONG ExceptionCode)
     }
 }
 
+#ifndef __REACTOS__
 /******************************************************************************
  * RpcErrorStartEnumeration   (rpcrt4.@)
  */
@@ -959,6 +971,8 @@ RPC_STATUS RPC_ENTRY RpcErrorGetNextRecord(RPC_ERROR_ENUM_HANDLE *EnumHandle, BO
     return RPC_S_ENTRY_NOT_FOUND;
 }
 
+#endif
+
 /******************************************************************************
  * RpcMgmtSetCancelTimeout   (rpcrt4.@)
  */
@@ -966,6 +980,24 @@ RPC_STATUS RPC_ENTRY RpcMgmtSetCancelTimeout(LONG Timeout)
 {
     FIXME("(%ld): stub\n", Timeout);
     return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcServerYield (RPCRT4.@)
+ */
+void WINAPI RpcServerYield(void)
+{
+    LARGE_INTEGER interval;
+    NTSTATUS status;
+
+    TRACE("\n");
+
+    if (!NtCurrentTeb()->ReservedForNtRpc)
+        return;
+    interval.QuadPart = -1;
+    do
+        status = NtDelayExecution(FALSE, &interval);
+    while (status == STATUS_ALERTED);
 }
 
 static struct threaddata *get_or_create_threaddata(void)

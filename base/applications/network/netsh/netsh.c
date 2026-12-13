@@ -90,13 +90,12 @@ MergeStrings(
 int
 wmain(
     _In_ int argc,
-    _In_ const LPWSTR argv[])
+    _In_ LPWSTR argv[])
 {
     LPCWSTR pszScriptFileName = NULL;
     LPCWSTR pszAliasFileName = NULL;
     LPCWSTR pszContext = NULL;
-    LPWSTR pszCommand = NULL;
-    int index;
+    int index, CommandIndex = argc;
     DWORD dwError = ERROR_SUCCESS;
 
     DPRINT("wmain(%S)\n", GetCommandLineW());
@@ -207,18 +206,8 @@ wmain(
                 dwError = ERROR_INVALID_SYNTAX;
                 goto done;
             }
-            else if (pszCommand == NULL)
-            {
-                pszCommand = MergeStrings((LPWSTR*)&argv[index], argc - index);
-                if (pszCommand == NULL)
-                {
-                    dwError = ERROR_NOT_ENOUGH_MEMORY;
-                    PrintError(g_hModule, dwError);
-                    goto done;
-                }
-
-                break;
-            }
+            CommandIndex = index;
+            break;
         }
     }
 
@@ -243,22 +232,36 @@ wmain(
     {
         dwError = RunScript(pszScriptFileName);
     }
-    else if (pszCommand != NULL)
+    else if (CommandIndex < argc)
     {
-        dwError = InterpretLine(pszCommand);
+        if (wcspbrk(argv[CommandIndex], L" \t"))
+        {
+            PWSTR Command = MergeStrings(&argv[CommandIndex], argc - CommandIndex);
+            if (Command)
+            {
+                dwError = InterpretLine(Command);
+                HeapFree(GetProcessHeap(), 0, Command);
+            }
+            else
+            {
+                dwError = ERROR_NOT_ENOUGH_MEMORY;
+                PrintError(g_hModule, dwError);
+            }
+        }
+        else
+        {
+            dwError = InterpretArguments(&argv[CommandIndex], argc - CommandIndex);
+        }
     }
     else
     {
-        InterpretInteractive();
+        dwError = InterpretInteractive();
     }
 
 done:
     /* FIXME: Cleanup code goes here */
     if (g_pszMachine != NULL)
         HeapFree(GetProcessHeap(), 0, g_pszMachine);
-
-    if (pszCommand != NULL)
-        HeapFree(GetProcessHeap(), 0, pszCommand);
 
     CleanupContext();
     UnloadHelpers();

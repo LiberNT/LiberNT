@@ -36,7 +36,6 @@ struct download_entry
 struct synth_port {
     IDirectMusicPort IDirectMusicPort_iface;
     IDirectMusicPortDownload IDirectMusicPortDownload_iface;
-    IDirectMusicThru IDirectMusicThru_iface;
     IKsControl IKsControl_iface;
     LONG ref;
     IDirectMusic8Impl *parent;
@@ -64,11 +63,6 @@ static inline struct synth_port *synth_from_IDirectMusicPortDownload(IDirectMusi
     return CONTAINING_RECORD(iface, struct synth_port, IDirectMusicPortDownload_iface);
 }
 
-static inline struct synth_port *synth_from_IDirectMusicThru(IDirectMusicThru *iface)
-{
-    return CONTAINING_RECORD(iface, struct synth_port, IDirectMusicThru_iface);
-}
-
 static inline struct synth_port *synth_from_IKsControl(IKsControl *iface)
 {
     return CONTAINING_RECORD(iface, struct synth_port, IKsControl_iface);
@@ -84,8 +78,6 @@ static HRESULT WINAPI synth_port_QueryInterface(IDirectMusicPort *iface, REFIID 
         *ret_iface = &This->IDirectMusicPort_iface;
     else if (IsEqualGUID(riid, &IID_IDirectMusicPortDownload))
         *ret_iface = &This->IDirectMusicPortDownload_iface;
-    else if (IsEqualGUID(riid, &IID_IDirectMusicThru))
-        *ret_iface = &This->IDirectMusicThru_iface;
     else if (IsEqualGUID(riid, &IID_IKsControl))
         *ret_iface = &This->IKsControl_iface;
     else {
@@ -179,6 +171,10 @@ static HRESULT WINAPI synth_port_SetReadNotificationHandle(IDirectMusicPort *ifa
 static HRESULT WINAPI synth_port_Read(IDirectMusicPort *iface, IDirectMusicBuffer *buffer)
 {
     TRACE("(%p, %p): method not implemented\n", iface, buffer);
+
+    if (!buffer)
+        return E_POINTER;
+
     return E_NOTIMPL;
 }
 
@@ -493,9 +489,12 @@ static HRESULT WINAPI synth_port_download_GetAppend(IDirectMusicPortDownload *if
 {
     struct synth_port *This = synth_from_IDirectMusicPortDownload(iface);
 
-    FIXME("(%p/%p)->(%p): stub\n", iface, This, append);
+    TRACE("(%p/%p)->(%p)\n", iface, This, append);
 
-    return S_OK;
+    if (!append)
+        return E_POINTER;
+
+    return IDirectMusicSynth_GetAppend(This->synth, append);
 }
 
 static HRESULT WINAPI synth_port_download_Download(IDirectMusicPortDownload *iface, IDirectMusicDownload *download)
@@ -515,9 +514,22 @@ static HRESULT WINAPI synth_port_download_Download(IDirectMusicPortDownload *ifa
     LIST_FOR_EACH_ENTRY(entry, &This->downloads, struct download_entry, entry)
         if (entry->download == download) return DMUS_E_ALREADY_DOWNLOADED;
 
+    if (FAILED(hr = IDirectMusicDownload_GetBuffer(download, (void **)&info, &size))) return hr;
+    switch (info->dwDLType)
+    {
+    case DMUS_DOWNLOADINFO_INSTRUMENT:
+    case DMUS_DOWNLOADINFO_WAVE:
+    case DMUS_DOWNLOADINFO_INSTRUMENT2:
+    case DMUS_DOWNLOADINFO_WAVEARTICULATION:
+    case DMUS_DOWNLOADINFO_STREAMINGWAVE:
+    case DMUS_DOWNLOADINFO_ONESHOTWAVE:
+        break;
+    default:
+        return DMUS_E_UNKNOWNDOWNLOAD;
+    }
+
     if (!(entry = malloc(sizeof(*entry)))) return E_OUTOFMEMORY;
-    if (SUCCEEDED(hr = IDirectMusicDownload_GetBuffer(download, (void **)&info, &size))
-            && SUCCEEDED(hr = IDirectMusicSynth_Download(This->synth, &handle, info, &can_free)))
+    if (SUCCEEDED(hr = IDirectMusicSynth_Download(This->synth, &handle, info, &can_free)))
     {
         entry->download = download;
         IDirectMusicDownload_AddRef(download);
@@ -583,53 +595,6 @@ static const IDirectMusicPortDownloadVtbl synth_port_download_vtbl = {
     synth_port_download_GetAppend,
     synth_port_download_Download,
     synth_port_download_Unload
-};
-
-static HRESULT WINAPI synth_port_thru_QueryInterface(IDirectMusicThru *iface, REFIID riid, void **ret_iface)
-{
-    struct synth_port *This = synth_from_IDirectMusicThru(iface);
-
-    TRACE("(%p, %s, %p)\n", iface, debugstr_dmguid(riid), ret_iface);
-
-    return IDirectMusicPort_QueryInterface(&This->IDirectMusicPort_iface, riid, ret_iface);
-}
-
-static ULONG WINAPI synth_port_thru_AddRef(IDirectMusicThru *iface)
-{
-    struct synth_port *This = synth_from_IDirectMusicThru(iface);
-
-    TRACE("(%p)\n", iface);
-
-    return IDirectMusicPort_AddRef(&This->IDirectMusicPort_iface);
-}
-
-static ULONG WINAPI synth_port_thru_Release(IDirectMusicThru *iface)
-{
-    struct synth_port *This = synth_from_IDirectMusicThru(iface);
-
-    TRACE("(%p)\n", iface);
-
-    return IDirectMusicPort_Release(&This->IDirectMusicPort_iface);
-}
-
-static HRESULT WINAPI synth_port_thru_ThruChannel(IDirectMusicThru *iface, DWORD source_channel_group,
-        DWORD source_channel, DWORD destination_channel_group, DWORD destination_channel,
-        IDirectMusicPort *destination_port)
-{
-    struct synth_port *This = synth_from_IDirectMusicThru(iface);
-
-    FIXME("(%p/%p, %ld, %ld, %ld, %ld, %p): stub\n", iface, This, source_channel_group, source_channel, destination_channel_group, destination_channel, destination_port);
-
-    return S_OK;
-}
-
-static const IDirectMusicThruVtbl synth_port_thru_vtbl = {
-    /*** IDirectMusicThru IUnknown part methods */
-    synth_port_thru_QueryInterface,
-    synth_port_thru_AddRef,
-    synth_port_thru_Release,
-    /*** IDirectMusicThru methods ***/
-    synth_port_thru_ThruChannel
 };
 
 static HRESULT WINAPI IKsControlImpl_QueryInterface(IKsControl *iface, REFIID riid,
@@ -755,7 +720,6 @@ HRESULT synth_port_create(IDirectMusic8Impl *parent, DMUS_PORTPARAMS *port_param
 
     obj->IDirectMusicPort_iface.lpVtbl = &synth_port_vtbl;
     obj->IDirectMusicPortDownload_iface.lpVtbl = &synth_port_download_vtbl;
-    obj->IDirectMusicThru_iface.lpVtbl = &synth_port_thru_vtbl;
     obj->IKsControl_iface.lpVtbl = &ikscontrol_vtbl;
     obj->ref = 1;
     obj->parent = parent;

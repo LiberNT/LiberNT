@@ -1630,9 +1630,11 @@ int CDECL _searchenv_s(const char* file, const char* env, char *buf, size_t coun
   size_t path_len, fname_len;
   int old_errno, access;
 
-  if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
   if (!MSVCRT_CHECK_PMT(buf != NULL)) return EINVAL;
   if (!MSVCRT_CHECK_PMT(count > 0)) return EINVAL;
+
+  *buf = '\0';
+  if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
   if (count > MAX_PATH)
       FIXME("count > MAX_PATH not supported\n");
@@ -1730,9 +1732,11 @@ int CDECL _wsearchenv_s(const wchar_t* file, const wchar_t* env,
   wchar_t path[MAX_PATH];
   size_t path_len, fname_len;
 
-  if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
   if (!MSVCRT_CHECK_PMT(buf != NULL)) return EINVAL;
   if (!MSVCRT_CHECK_PMT(count > 0)) return EINVAL;
+
+  *buf = L'\0';
+  if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
   if (count > MAX_PATH)
       FIXME("count > MAX_PATH not supported\n");

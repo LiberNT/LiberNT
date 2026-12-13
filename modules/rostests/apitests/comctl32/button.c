@@ -86,7 +86,7 @@ void Test_Imagelist()
 
     SetRect(&imlData.margin, 0,0,0,1);
     ret = SendMessageW(hwnd1, BCM_SETIMAGELIST, 0, (LPARAM)&imlData);
-    ok (ret == FALSE, "Expected BCM_SETIMAGELIST to fail\n"); /* This works in win10 */
+    ok (ret == TRUE, "Expected BCM_SETIMAGELIST to succeed\n");
 
     imlData.himl = (HIMAGELIST)0xdead;
     ret = SendMessageW(hwnd1, BCM_SETIMAGELIST, 0, (LPARAM)&imlData);
@@ -100,7 +100,7 @@ void Test_Imagelist()
 
     imlData.himl = 0;
     ret = SendMessageW(hwnd1, BCM_SETIMAGELIST, 0, (LPARAM)&imlData);
-    ok (ret == FALSE, "Expected BCM_SETIMAGELIST to fail\n"); /* This works in win10 */
+    ok (ret == TRUE, "Expected BCM_SETIMAGELIST to succeed\n");
 
     DestroyWindow(hwnd1);
 }
@@ -218,7 +218,7 @@ void Test_GetIdealSizeNoThemes()
     ok (ret == TRUE, "Expected BCM_GETIDEALSIZE to succeed\n");
 
     /* In xp and 2k3 the image is ignored, in vista+ its width is added to the text width */
-    ok_size(s, textent.cx + 5 + 2,
+    ok_size(s, textent.cx + 5 + 2 + 1,
                textent.cy + 7 + 2); /* the last +2 is the text margin */
 
     DestroyWindow(hwnd1);
@@ -370,18 +370,26 @@ void Test_GetIdealSizeNoThemes()
 
         if (i >= BS_CHECKBOX)
         {
+            BOOL is_check = (i == BS_CHECKBOX || i == BS_AUTOCHECKBOX || i == BS_RADIOBUTTON || i == BS_AUTORADIOBUTTON);
+
             hwnd1 = CreateWindowW(L"Button", L" ", i|WS_CHILD, 0, 0, 72, 72, hwnd2, NULL, NULL, NULL);
             ok (hwnd1 != NULL, "Expected CreateWindowW to succeed\n");
             memset(&s, 0, sizeof(s));
             ret = SendMessageW(hwnd1, BCM_GETIDEALSIZE, 0, (LPARAM)&s);
             ok (ret == TRUE, "Expected BCM_GETIDEALSIZE to succeed\n");
-            ok_size(s, 72, 72);
+            if (is_check)
+                ok_size(s, 23, 18);
+            else
+                ok_size(s, 72, 72);
 
             SetWindowTheme(hwnd1, L"", L"");
             memset(&s, 0, sizeof(s));
             ret = SendMessageW(hwnd1, BCM_GETIDEALSIZE, 0, (LPARAM)&s);
             ok (ret == TRUE, "Expected BCM_GETIDEALSIZE to succeed\n");
-            ok_size(s, 72, 72);
+            if (is_check)
+                ok_size(s, 28, 25);
+            else
+                ok_size(s, 72, 72);
             DestroyWindow(hwnd1);
 
             hwnd1 = CreateWindowW(L"Button", L" ", i|WS_CHILD, 0, 0, 12, 12, hwnd2, NULL, NULL, NULL);
@@ -389,7 +397,10 @@ void Test_GetIdealSizeNoThemes()
             memset(&s, 0, sizeof(s));
             ret = SendMessageW(hwnd1, BCM_GETIDEALSIZE, 0, (LPARAM)&s);
             ok (ret == TRUE, "Expected BCM_GETIDEALSIZE to succeed\n");
-            ok_size(s, 12, 12);
+            if (is_check)
+                ok_size(s, 23, 18);
+            else
+                ok_size(s, 12, 12);
             DestroyWindow(hwnd1);
         }
 
@@ -414,6 +425,8 @@ void Test_GetIdealSizeNoThemes()
 
 
 HWND hWnd1, hWnd2;
+DWORD hot_flags[8];
+int hot_count;
 
 #define MOVE_CURSOR(x,y) mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE ,                           \
                                      x*(65535/GetSystemMetrics(SM_CXVIRTUALSCREEN)),                     \
@@ -468,6 +481,8 @@ static LRESULT CALLBACK TestProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
     if (iwnd != 0  && message == WM_NOTIFY)
     {
         NMHDR* pnmhdr = (NMHDR*)lParam;
+        if (pnmhdr->code == BCN_HOTITEMCHANGE && hot_count < ARRAYSIZE(hot_flags))
+            hot_flags[hot_count++] = ((NMBCHOTITEM*)lParam)->dwFlags;
         if (pnmhdr->code == NM_CUSTOMDRAW)
         {
             NMCUSTOMDRAW* pnmcd = (NMCUSTOMDRAW*)lParam;
@@ -545,8 +560,11 @@ MSG_ENTRY printclnt_nonthemed_sequence[]={
 
 MSG_ENTRY printclnt_sequence[]={
     {2, WM_PRINTCLIENT},
+    {1, WM_ERASEBKGND},
+    {1, WM_PRINTCLIENT},
     {1, WM_CTLCOLORBTN},
     {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
+    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
     {0,0}};
 
 MSG_ENTRY pseudomove_sequence[]={
@@ -568,11 +586,6 @@ MSG_ENTRY pseudomove_nonthemed_sequence[]={
     {1, WM_NOTIFY, SENT, 0, BCN_HOTITEMCHANGE},
     {2, WM_MOUSELEAVE, POST},
     {1, WM_NOTIFY, SENT, 0, BCN_HOTITEMCHANGE},
-    {2, WM_PAINT, POST},
-    {2, WM_ERASEBKGND},
-    {1, WM_CTLCOLORBTN},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
     {0,0}};
 
 MSG_ENTRY pseudohover_sequence[]={
@@ -596,6 +609,11 @@ MSG_ENTRY mouseenter_sequence[]={
     {1, WM_CTLCOLORBTN},
     {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
     {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
+    {1, WM_ERASEBKGND},
+    {1, WM_PRINTCLIENT},
+    {1, WM_CTLCOLORBTN},
+    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
+    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
     {0,0}};
 
 MSG_ENTRY mouseenter_nonthemed_sequence[]={
@@ -604,11 +622,6 @@ MSG_ENTRY mouseenter_nonthemed_sequence[]={
     {1, WM_SETCURSOR},
     {2, WM_MOUSEMOVE, POST},
     {1, WM_NOTIFY, SENT, 0, BCN_HOTITEMCHANGE},
-    {2, WM_PAINT, POST},
-    {2, WM_ERASEBKGND},
-    {1, WM_CTLCOLORBTN},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
     {0,0}};
 
 MSG_ENTRY mousemove_sequence[]={
@@ -633,11 +646,6 @@ MSG_ENTRY mouseleave_sequence[]={
 MSG_ENTRY mouseleave_nonthemed_sequence[]={
     {2, WM_MOUSELEAVE, POST},
     {1, WM_NOTIFY, SENT, 0, BCN_HOTITEMCHANGE},
-    {2, WM_PAINT, POST},
-    {2, WM_ERASEBKGND},
-    {1, WM_CTLCOLORBTN},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREERASE},
-    {1, WM_NOTIFY, SENT, NM_CUSTOMDRAW, CDDS_PREPAINT},
     {0,0}};
 
 MSG_ENTRY themechanged_sequence[]={
@@ -741,9 +749,13 @@ void Test_MessagesNonThemed()
     FlushMessages();
     COMPARE_CACHE(printclnt_nonthemed_sequence);
 
+    hot_count = 0;
     SendMessageW(hWnd2, WM_MOUSEMOVE, 0, 0);
     FlushMessages();
     COMPARE_CACHE(pseudomove_nonthemed_sequence);
+    ok_int(hot_count, 2);
+    ok_hex(hot_flags[0], HICF_ENTERING | HICF_MOUSE);
+    ok_hex(hot_flags[1], HICF_LEAVING | HICF_MOUSE);
 
     SendMessageW(hWnd2, WM_MOUSEHOVER, 0, 0);
     FlushMessages();
@@ -757,9 +769,12 @@ void Test_MessagesNonThemed()
     ok_hex(state, 0);
     EMPTY_CACHE();
 
+    hot_count = 0;
     MOVE_CURSOR(150,150);
     FlushMessages();
     COMPARE_CACHE(mouseenter_nonthemed_sequence);
+    ok_int(hot_count, 1);
+    ok_hex(hot_flags[0], HICF_ENTERING | HICF_MOUSE);
 
     state = SendMessageW(hWnd2, BM_GETSTATE,0,0);
     ok_hex(state, BST_HOT);
@@ -773,11 +788,14 @@ void Test_MessagesNonThemed()
     ok_hex(state, BST_HOT);
     EMPTY_CACHE();
 
+    hot_count = 0;
     MOVE_CURSOR(0,0);
     FlushMessages();
     COMPARE_CACHE(empty_chain);
     FlushMessages();
     COMPARE_CACHE(mouseleave_nonthemed_sequence);
+    ok_int(hot_count, 1);
+    ok_hex(hot_flags[0], HICF_LEAVING | HICF_MOUSE);
 
     state = SendMessageW(hWnd2, BM_GETSTATE,0,0);
     ok(state == 0, "Expected state 0, got %lu\n", state);

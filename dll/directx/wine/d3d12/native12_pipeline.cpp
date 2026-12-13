@@ -17,119 +17,6 @@ static_assert(sizeof(D3D12_DESCRIPTOR_RANGE1) == sizeof(D3D12DDI_DESCRIPTOR_RANG
 static_assert(offsetof(D3D12_ROOT_PARAMETER1, ShaderVisibility)
         == offsetof(D3D12DDI_ROOT_PARAMETER_0013, ShaderVisibility), "root parameter visibility layout");
 
-struct Native12RegisterRange
-{
-    UINT type, space, base, visibility;
-    UINT64 count;
-};
-
-static HRESULT Native12AddRegisterRange(Native12RegisterRange *ranges, UINT capacity, UINT *count, UINT type,
-        UINT space, UINT base, UINT64 registers, D3D12_SHADER_VISIBILITY visibility)
-{
-    if (*count >= capacity) return E_INVALIDARG;
-    Native12RegisterRange &range = ranges[(*count)++];
-    range.type = type;
-    range.space = space;
-    range.base = base;
-    range.count = registers;
-    range.visibility = visibility;
-    return S_OK;
-}
-
-static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *desc)
-{
-    UINT capacity = desc->NumStaticSamplers, count = 0, cost = 0;
-    HRESULT hr = S_OK;
-
-    for (UINT i = 0; i < desc->NumParameters; ++i)
-        capacity += desc->pParameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
-                ? desc->pParameters[i].DescriptorTable.NumDescriptorRanges : 1;
-    if (!capacity) return S_OK;
-    Native12RegisterRange *ranges = static_cast<Native12RegisterRange *>(
-            HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*ranges)));
-    if (!ranges) return E_OUTOFMEMORY;
-
-    for (UINT i = 0; i < desc->NumParameters && SUCCEEDED(hr); ++i)
-    {
-        const D3D12_ROOT_PARAMETER1 &parameter = desc->pParameters[i];
-        switch (parameter.ParameterType)
-        {
-            case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE:
-            {
-                bool unbounded = false;
-                UINT64 table_offset = 0;
-                cost += 1;
-                for (UINT j = 0; j < parameter.DescriptorTable.NumDescriptorRanges && SUCCEEDED(hr); ++j)
-                {
-                    const D3D12_DESCRIPTOR_RANGE1 &range = parameter.DescriptorTable.pDescriptorRanges[j];
-                    UINT64 start = range.OffsetInDescriptorsFromTableStart == D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND
-                            ? table_offset : range.OffsetInDescriptorsFromTableStart;
-                    if (!range.NumDescriptors
-                            || (range.NumDescriptors != UINT_MAX
-                            && (range.NumDescriptors > UINT_MAX - range.BaseShaderRegister
-                            || start + range.NumDescriptors > UINT_MAX))
-                            || (unbounded && range.OffsetInDescriptorsFromTableStart
-                            == D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND))
-                    {
-                        hr = E_INVALIDARG;
-                        break;
-                    }
-                    table_offset = start + range.NumDescriptors;
-                    UINT64 registers = range.NumDescriptors == UINT_MAX
-                            ? 0x100000000ull - range.BaseShaderRegister : range.NumDescriptors;
-                    if (range.NumDescriptors == UINT_MAX) unbounded = true;
-                    hr = Native12AddRegisterRange(ranges, capacity, &count, range.RangeType, range.RegisterSpace,
-                            range.BaseShaderRegister, registers, parameter.ShaderVisibility);
-                }
-                break;
-            }
-            case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
-                cost += parameter.Constants.Num32BitValues;
-                hr = Native12AddRegisterRange(ranges, capacity, &count, D3D12_DESCRIPTOR_RANGE_TYPE_CBV,
-                        parameter.Constants.RegisterSpace, parameter.Constants.ShaderRegister, 1,
-                        parameter.ShaderVisibility);
-                break;
-            case D3D12_ROOT_PARAMETER_TYPE_CBV:
-            case D3D12_ROOT_PARAMETER_TYPE_SRV:
-            case D3D12_ROOT_PARAMETER_TYPE_UAV:
-                cost += 2;
-                hr = Native12AddRegisterRange(ranges, capacity, &count,
-                        parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_CBV ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV
-                        : parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV
-                        : D3D12_DESCRIPTOR_RANGE_TYPE_UAV, parameter.Descriptor.RegisterSpace,
-                        parameter.Descriptor.ShaderRegister, 1, parameter.ShaderVisibility);
-                break;
-            default:
-                hr = E_INVALIDARG;
-                break;
-        }
-    }
-    if (SUCCEEDED(hr) && cost > D3D12_MAX_ROOT_COST) hr = E_INVALIDARG;
-    for (UINT i = 0; i < desc->NumStaticSamplers && SUCCEEDED(hr); ++i)
-        hr = Native12AddRegisterRange(ranges, capacity, &count, D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
-                desc->pStaticSamplers[i].RegisterSpace, desc->pStaticSamplers[i].ShaderRegister, 1,
-                desc->pStaticSamplers[i].ShaderVisibility);
-
-    for (UINT i = 0; i < count && SUCCEEDED(hr); ++i)
-    {
-        for (UINT j = i + 1; j < count; ++j)
-        {
-            const Native12RegisterRange &a = ranges[i], &b = ranges[j];
-            if (a.type != b.type || a.space != b.space) continue;
-            if (a.visibility != D3D12_SHADER_VISIBILITY_ALL && b.visibility != D3D12_SHADER_VISIBILITY_ALL
-                    && a.visibility != b.visibility)
-                continue;
-            if (a.base < b.base + b.count && b.base < a.base + a.count)
-            {
-                hr = E_INVALIDARG;
-                break;
-            }
-        }
-    }
-    HeapFree(GetProcessHeap(), 0, ranges);
-    return hr;
-}
-
 HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
 {
     ID3D12VersionedRootSignatureDeserializer *deserializer = NULL;
@@ -145,7 +32,7 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
     }
 
     const D3D12_ROOT_SIGNATURE_DESC2 *source = &versioned->Desc_1_2;
-    if (FAILED(hr = Native12ValidateRootSignature(source)))
+    if (FAILED(hr = d3d12_runtime_validate_root_signature(&device->validation, source)))
     {
         deserializer->Release();
         return hr;
@@ -330,15 +217,17 @@ HRESULT STDMETHODCALLTYPE Native12RootSignature::QueryInterface(REFIID iid, void
     return E_NOINTERFACE;
 }
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *bytecode, SIZE_T length,
+HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT node_mask, const void *bytecode, SIZE_T length,
         REFIID iid, void **out)
 {
-    if (!bytecode || !length || !out) return E_INVALIDARG;
-    *out = NULL;
+    HRESULT hr;
+
+    if ((hr = d3d12_runtime_check_root_signature_blob(&validation, node_mask, bytecode, length, out)) != S_OK) return hr;
     AcquireSRWLockExclusive(&root_signature_lock);
     for (Native12RootSignature *cached = root_signatures; cached; cached = cached->next_cached)
     {
-        if (cached->cached_size != length || memcmp(cached->cached_bytecode, bytecode, length)) continue;
+        if (cached->cached_size != length || !d3d12_runtime_same_root_signature(cached->cached_bytecode, bytecode, length))
+            continue;
         LONG count = cached->references;
         while (count > 0)
         {
@@ -348,7 +237,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
         }
         if (count <= 0) continue;
         ReleaseSRWLockExclusive(&root_signature_lock);
-        HRESULT hr = cached->QueryInterface(iid, out);
+        hr = out ? cached->QueryInterface(iid, out) : S_FALSE;
         cached->Release();
         return hr;
     }
@@ -356,7 +245,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
 
     Native12RootSignature *signature = new Native12RootSignature(this);
     if (!signature) return E_OUTOFMEMORY;
-    HRESULT hr = signature->Initialize(bytecode, length);
+    hr = signature->Initialize(bytecode, length);
     if (SUCCEEDED(hr) && (signature->cached_bytecode = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, length))))
     {
         memcpy(signature->cached_bytecode, bytecode, length);
@@ -366,7 +255,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
         root_signatures = signature;
         ReleaseSRWLockExclusive(&root_signature_lock);
     }
-    if (SUCCEEDED(hr)) hr = signature->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? signature->QueryInterface(iid, out) : S_FALSE;
     signature->Release();
     return hr;
 }
@@ -828,8 +717,29 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
 
 static UINT Native12FormatBytes(DXGI_FORMAT format)
 {
-    Native12FormatInfo info = {};
-    return Native12GetFormatInfo(format, &info) ? info.block_bytes : 0;
+    return d3d12_runtime_format_bytes(format);
+}
+
+static UINT Native12ElementOffset(const D3D12_INPUT_ELEMENT_DESC *element, UINT next)
+{
+    return d3d12_runtime_element_offset(element, next);
+}
+
+static bool Native12ValidInputLayout(const D3D12_INPUT_LAYOUT_DESC *layout, const Native12Signature &inputs,
+        bool assembler)
+{
+    struct d3d12_runtime_signature_element elements[D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT * 2];
+    struct d3d12_runtime_signature signature = { 0, elements };
+
+    if (inputs.count > ARRAYSIZE(elements)) return false;
+    for (UINT i = 0; i < inputs.count; ++i)
+    {
+        elements[i].name = inputs.names[i];
+        elements[i].index = inputs.indices[i];
+        elements[i].system_value = inputs.entries[i].SystemValue;
+    }
+    signature.count = inputs.count;
+    return d3d12_runtime_valid_input_layout(layout, &signature, assembler);
 }
 
 static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *device, const D3D12_SHADER_BYTECODE &code)
@@ -845,12 +755,6 @@ static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *devi
     signature->AddInternal();
     signature->Release();
     return signature;
-}
-
-static bool Native12DualSourceBlend(D3D12_BLEND blend)
-{
-    return blend == D3D12_BLEND_SRC1_COLOR || blend == D3D12_BLEND_INV_SRC1_COLOR
-            || blend == D3D12_BLEND_SRC1_ALPHA || blend == D3D12_BLEND_INV_SRC1_ALPHA;
 }
 
 HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *input)
@@ -872,47 +776,12 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
     Native12ShaderCode mesh_code, amplification_code;
     bool mesh_pipeline = mesh_bytecode.pShaderBytecode && mesh_bytecode.BytecodeLength;
     bool stream_output = input->StreamOutput.NumEntries != 0;
-    const D3D12_BLEND_DESC &blend_input = input->BlendState;
     HRESULT hr;
 
-    if (input->NumRenderTargets > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) return E_INVALIDARG;
-    if (input->Flags & ~(D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS
-            | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
-        return E_INVALIDARG;
-    if ((input->Flags & (D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS
-            | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
-            && device->ddi_build < D3D12DDI_BUILD_VERSION_0099)
-        return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, input, mesh_pipeline,
+            amplification_bytecode.BytecodeLength != 0)))
+        return hr;
     flags = input->Flags;
-    if (mesh_pipeline)
-    {
-        if (!device->options.MeshShaderTier || input->VS.BytecodeLength || input->HS.BytecodeLength
-                || input->DS.BytecodeLength || input->GS.BytecodeLength || stream_output
-                || input->InputLayout.NumElements)
-            return E_INVALIDARG;
-    }
-    else if (amplification_bytecode.BytecodeLength || !input->VS.pShaderBytecode || !input->VS.BytecodeLength)
-    {
-        return E_INVALIDARG;
-    }
-    if ((input->HS.pShaderBytecode || input->DS.pShaderBytecode)
-            && input->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
-        return E_INVALIDARG;
-    for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
-    {
-        const D3D12_RENDER_TARGET_BLEND_DESC &target = blend_input.RenderTarget[blend_input.IndependentBlendEnable ? i : 0];
-        if (target.LogicOpEnable && (target.BlendEnable || blend_input.IndependentBlendEnable)) return E_INVALIDARG;
-        if (i >= input->NumRenderTargets && input->RTVFormats[i] != DXGI_FORMAT_UNKNOWN) return E_INVALIDARG;
-    }
-    const D3D12_RENDER_TARGET_BLEND_DESC &first_target = blend_input.RenderTarget[0];
-    if (first_target.BlendEnable && (Native12DualSourceBlend(first_target.SrcBlend)
-            || Native12DualSourceBlend(first_target.DestBlend) || Native12DualSourceBlend(first_target.SrcBlendAlpha)
-            || Native12DualSourceBlend(first_target.DestBlendAlpha)))
-    {
-        if (input->NumRenderTargets > 1) return E_INVALIDARG;
-        for (UINT i = 1; blend_input.IndependentBlendEnable && i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
-            if (blend_input.RenderTarget[i].BlendEnable) return E_INVALIDARG;
-    }
     if (FAILED(hr = PrepareDescription(input, NULL, input->CachedPSO)) || hash_only) return hr;
 
     if (input->pRootSignature)
@@ -1090,6 +959,9 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
 
     UINT element_count = 0;
     D3D12DDIARG_INPUT_ELEMENT_DESC *elements = NULL;
+    if (!mesh_pipeline && !Native12ValidInputLayout(&input->InputLayout, vertex.input,
+            root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT))
+        return E_INVALIDARG;
     if (input->InputLayout.NumElements)
     {
         UINT next_offset[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
@@ -1104,8 +976,7 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
                 HeapFree(GetProcessHeap(), 0, elements);
                 return E_INVALIDARG;
             }
-            UINT offset = source.AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT
-                    ? next_offset[source.InputSlot] : source.AlignedByteOffset;
+            UINT offset = Native12ElementOffset(&source, next_offset[source.InputSlot]);
             next_offset[source.InputSlot] = offset + Native12FormatBytes(source.Format);
             for (UINT j = 0; j < vertex.input.count; ++j)
             {
@@ -1357,12 +1228,12 @@ HRESULT Native12CreateDefaultPipelineState(Native12Device *device, bool compute,
 HRESULT STDMETHODCALLTYPE Native12Device::CreateGraphicsPipelineState(
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
+    if (out) *out = NULL;
+    if (!desc) return E_INVALIDARG;
     Native12PipelineState *pipeline = new Native12PipelineState(this);
     if (!pipeline) return E_OUTOFMEMORY;
     HRESULT hr = pipeline->InitializeGraphics(desc);
-    if (SUCCEEDED(hr)) hr = pipeline->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? pipeline->QueryInterface(iid, out) : S_FALSE;
     pipeline->Release();
     return hr;
 }
@@ -1370,12 +1241,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateGraphicsPipelineState(
 HRESULT STDMETHODCALLTYPE Native12Device::CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc,
         REFIID iid, void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
+    if (out) *out = NULL;
+    HRESULT check = d3d12_runtime_check_compute_pipeline(&validation, desc);
+    if (FAILED(check)) return check;
     Native12PipelineState *pipeline = new Native12PipelineState(this);
     if (!pipeline) return E_OUTOFMEMORY;
     HRESULT hr = pipeline->InitializeCompute(desc);
-    if (SUCCEEDED(hr)) hr = pipeline->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? pipeline->QueryInterface(iid, out) : S_FALSE;
     pipeline->Release();
     return hr;
 }

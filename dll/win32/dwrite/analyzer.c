@@ -318,14 +318,19 @@ system_fallback_config[] =
     { "1D00-1D7F, 1D80-1DBF, "
       "1E00-1EFF",              L"Noto Sans" },
 
+    { "2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2B1B-2B1C, 2B50, 2B55",
+                                L"Segoe UI Emoji, Noto Color Emoji" },
+    { "2049, 20E3, 2195-2196, 2198, 21A9-21AA, 24C2, 25B6, 25C0, 25FB-25FC, 261D, 26F9, 270D, 2934-2935, "
+      "2B05-2B07, 3297, 3299",  L"Segoe UI Symbol, Noto Color Emoji" },
+
     /* Arrows - 2190-21FF */
     { "2190-21FF",              L"Noto Sans Symbols" },
 
     /* Miscellaneous Symbols - 2600-26FF */
-    { "2600-26FF",              L"Noto Sans Symbols2, Noto Sans Symbols 2, Noto Sans Symbols" },
+    { "2600-26FF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2, Noto Sans Symbols" },
 
     /* Dingbats - 2700-27BF */
-    { "2700-27BF",              L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+    { "2700-27BF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2" },
 
     /* Misc Symbols and Arrows - 2B00-2BFF
        Supplemental Arrows-C   - 1F800-1F8FF */
@@ -505,6 +510,10 @@ system_fallback_config[] =
 #endif
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+
+    { "1F004, 1F0CF, 1F170-1F171, 1F17E-1F17F, 1F202, 1F237", L"Segoe UI Symbol, Noto Color Emoji" },
+    { "1F000-1F02F, 1F0A0-1F0FF, 1F100-1F1FF, 1F200-1F2FF, 1F300-1F5FF, 1F600-1F64F, 1F680-1F6FF, "
+      "1F7E0-1F7FF, 1F900-1F9FF, 1FA70-1FAFF", L"Segoe UI Emoji, Noto Color Emoji" },
 };
 
 struct text_source_context
@@ -2738,7 +2747,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     mapped = text_source_get_char_length(&context);
     while (!text_source_get_next_u32_char(&context))
     {
-        if (find_fallback_mapping(data, locale, context.ch) != mapping) break;
+        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
         mapped += text_source_get_char_length(&context);
     }
 
@@ -2898,9 +2907,15 @@ static ULONG WINAPI customfontfallback_Release(IDWriteFontFallback1 *iface)
 
     if (!refcount)
     {
+#ifdef __REACTOS__
+        if (fallback->systemcollection)
+            IDWriteFontCollection_Release(fallback->systemcollection);
+        factory_internal_release(fallback->factory);
+#else
         IDWriteFactory7_Release(fallback->factory);
         if (fallback->systemcollection)
             IDWriteFontCollection_Release(fallback->systemcollection);
+#endif
         release_fallback_data(&fallback->data);
         free(fallback);
     }
@@ -3155,7 +3170,12 @@ static HRESULT fallbackbuilder_create_fallback(struct dwrite_fontfallback_builde
     fallback->IDWriteFontFallback1_iface.lpVtbl = &customfontfallbackvtbl;
     fallback->refcount = 1;
     fallback->factory = builder->factory;
+#ifdef __REACTOS__
+    /* The fallback keeps the factory alive through its system collection's reference */
+    factory_internal_addref(fallback->factory);
+#else
     IDWriteFactory7_AddRef(fallback->factory);
+#endif
     if (FAILED(hr = IDWriteFactory_GetSystemFontCollection((IDWriteFactory *)fallback->factory,
             &fallback->systemcollection, FALSE)))
     {
@@ -3289,7 +3309,7 @@ static BOOL WINAPI dwrite_system_fallback_initonce(INIT_ONCE *once, void *param,
     unsigned int range_count, families_count;
     IDWriteFactory7 *factory = param;
     DWRITE_UNICODE_RANGE ranges[16];
-    WCHAR *families[4], *str;
+    WCHAR *families[8], *str;
     HRESULT hr;
     size_t i;
 

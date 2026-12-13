@@ -2200,6 +2200,23 @@ LdrpDisableProcessCompatGuidDetection(VOID)
 }
 
 
+/* Every process gets shim data; the engine is only needed when it names executables or layers to shim */
+static
+BOOLEAN
+LdrpShimDataNeedsEngine(
+    _In_ PVOID ShimData)
+{
+    const ReactOS_ShimData *pShimData = ShimData;
+
+    if (pShimData->dwMagic != REACTOS_SHIMDATA_MAGIC ||
+        pShimData->dwSize != sizeof(ReactOS_ShimData))
+    {
+        return TRUE;
+    }
+
+    return (pShimData->dwExeCount != 0) || (pShimData->dwLayerCount != 0);
+}
+
 VOID
 NTAPI
 LdrpInitializeProcessCompat(PVOID pProcessActctx, PVOID* pOldShimData)
@@ -3506,7 +3523,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 
     /* Check if we had Shim Data */
-    if (OldShimData)
+    if (OldShimData && LdrpShimDataNeedsEngine(OldShimData))
     {
         WCHAR ShimEngineBuffer[MAX_PATH];
         UNICODE_STRING ShimEngine;

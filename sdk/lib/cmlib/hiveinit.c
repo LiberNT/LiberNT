@@ -996,7 +996,8 @@ HvpRecoverDataFromLog(
     ULONG LogIndex;
     ULONG StorageLength;
     UCHAR DirtyVector[HSECTOR_SIZE];
-    UCHAR Buffer[HBLOCK_SIZE];
+    PUCHAR Buffer;
+    RESULT Result = HiveSuccess;
 
     /* Read the dirty data from the log */
     FileOffset = HV_LOG_HEADER_SIZE;
@@ -1044,10 +1045,17 @@ HvpRecoverDataFromLog(
         return SelfHeal;
     }
 
+    Buffer = Hive->Allocate(HBLOCK_SIZE, TRUE, TAG_CM);
+    if (!Buffer)
+    {
+        DPRINT1("No memory to copy the dirty blocks of the log\n");
+        return Fail;
+    }
+
     /* Now read each data individually and write it back to hive */
     LogIndex = 0;
     StorageLength = BaseBlock->Length / HBLOCK_SIZE;
-    for (BlockIndex = 0; BlockIndex < StorageLength; BlockIndex++)
+    for (BlockIndex = 0; BlockIndex < StorageLength && Result == HiveSuccess; BlockIndex++)
     {
         /* Skip this block if it's not dirty and go to the next one */
         if (DirtyVector[BlockIndex + sizeof(HV_LOG_DIRTY_SIGNATURE)] != HV_LOG_DIRTY_BLOCK)
@@ -1064,7 +1072,8 @@ HvpRecoverDataFromLog(
         if (!Success)
         {
             DPRINT1("Failed to read the dirty block (index %u)\n", BlockIndex);
-            return Fail;
+            Result = Fail;
+            continue;
         }
 
         FileOffset = HBLOCK_SIZE + BlockIndex * HBLOCK_SIZE;
@@ -1076,14 +1085,16 @@ HvpRecoverDataFromLog(
         if (!Success)
         {
             DPRINT1("Failed to write dirty block to hive (index %u)\n", BlockIndex);
-            return Fail;
+            Result = Fail;
+            continue;
         }
 
         /* Increment the index in log as we continue further */
         LogIndex++;
     }
 
-    return HiveSuccess;
+    Hive->Free(Buffer, 0);
+    return Result;
 }
 #endif
 
@@ -1620,6 +1631,14 @@ HvFree(
         {
             RegistryHive->Free(RegistryHive->UnreconciledVector.Buffer, 0);
         }
+
+#if !defined(CMLIB_HOST) && !defined(_BLDR_)
+        if (((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer)
+        {
+            RegistryHive->Free(((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer, 0);
+            ((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer = NULL;
+        }
+#endif
 
         HvpFreeHiveBins(RegistryHive);
 

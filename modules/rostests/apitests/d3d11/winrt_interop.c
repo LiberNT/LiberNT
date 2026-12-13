@@ -353,6 +353,65 @@ done:
     ID3D11Texture2D_Release(texture);
 }
 
+struct bare_object
+{
+    IUnknown IUnknown_iface;
+    LONG refcount;
+    LONG queries;
+};
+
+static HRESULT STDMETHODCALLTYPE BareQueryInterface(IUnknown *iface, REFIID iid, void **out)
+{
+    struct bare_object *object = CONTAINING_RECORD(iface, struct bare_object, IUnknown_iface);
+
+    InterlockedIncrement(&object->queries);
+    if (IsEqualGUID(iid, &IID_IUnknown))
+    {
+        IUnknown_AddRef(iface);
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE BareAddRef(IUnknown *iface)
+{
+    return InterlockedIncrement(&CONTAINING_RECORD(iface, struct bare_object, IUnknown_iface)->refcount);
+}
+
+static ULONG STDMETHODCALLTYPE BareRelease(IUnknown *iface)
+{
+    return InterlockedDecrement(&CONTAINING_RECORD(iface, struct bare_object, IUnknown_iface)->refcount);
+}
+
+static IUnknownVtbl bare_vtbl = { BareQueryInterface, BareAddRef, BareRelease };
+
+/* A device wrapper needs an IDXGIDevice; a surface wrapper takes any object as it is. */
+static void TestBareObjects(void)
+{
+    struct bare_object bare = { { &bare_vtbl }, 1, 0 };
+    IInspectable *object;
+    HRESULT hr;
+
+    object = (IInspectable *)(ULONG_PTR)0xdeadbeef;
+    hr = pCreateDirect3D11DeviceFromDXGIDevice((IDXGIDevice *)&bare.IUnknown_iface, &object);
+    ok(hr == E_NOINTERFACE, "device from a bare object: 0x%08lx\n", hr);
+    ok(object == (IInspectable *)(ULONG_PTR)0xdeadbeef, "device from a bare object set %p\n", object);
+    ok(bare.queries == 1 && bare.refcount == 1, "device from a bare object: %ld queries, %ld references\n",
+       bare.queries, bare.refcount);
+
+    bare.queries = 0;
+    object = NULL;
+    hr = pCreateDirect3D11SurfaceFromDXGISurface((IDXGISurface *)&bare.IUnknown_iface, &object);
+    ok(hr == S_OK && object, "surface from a bare object: 0x%08lx\n", hr);
+    ok(bare.queries == 0 && bare.refcount == 2, "surface from a bare object: %ld queries, %ld references\n",
+       bare.queries, bare.refcount);
+    if (object)
+        IInspectable_Release(object);
+    ok(bare.refcount == 1, "surface wrapper released: %ld references\n", bare.refcount);
+}
+
 START_TEST(winrt_interop)
 {
     static const D3D_DRIVER_TYPE types[] = {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -379,5 +438,7 @@ START_TEST(winrt_interop)
         TestDevice(device);
     if (pCreateDirect3D11SurfaceFromDXGISurface)
         TestSurface(device);
+    if (pCreateDirect3D11DeviceFromDXGIDevice && pCreateDirect3D11SurfaceFromDXGISurface)
+        TestBareObjects();
     ID3D11Device_Release(device);
 }

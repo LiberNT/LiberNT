@@ -779,11 +779,24 @@ SectionReservedPageFile(void)
     Old = 0;
     CHECK(MiProtectVirtualMemory(&A, &Commit, &CommitSize, MI_PROT_READWRITE, &Old) == STATUS_SECTION_PROTECTION);
     CHECK(Old == MI_PROT_NOACCESS);
-    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE)));
-    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_READONLY) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 10);
     CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Limited + 12 * 4096, &Info)));
-    CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 4096 && Info.Protect == MI_PROT_EXECUTE_READWRITE);
-    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Limited + 12 * 4096, 0x5EC000000000000CULL)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Base + 13 * 4096;
+    CommitSize = 4096;
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READ) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + 13 * 4096, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Limited + 12 * 4096;
+    CommitSize = 4096;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_NOACCESS)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 12 * 4096, 0x5EC000000000000CULL)));
     CHECK(UserRead64(&World, 0, Base + 12 * 4096, &Status) == 0x5EC000000000000CULL);
     Commit = Limited + 2 * 4096;
     CommitSize = 4096;
@@ -795,6 +808,73 @@ SectionReservedPageFile(void)
     CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
     CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, 30, 2)));
     CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 13);
+
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    MiSegmentDereference(Segment);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    WorldDestroy(&World);
+}
+
+static
+ULONG
+SegmentChunks(
+    _In_ PMI_SEGMENT Segment)
+{
+    PMI_CHUNK_INDEX Index;
+    ULONG Count = 0;
+
+    for (Index = Segment->ChunkIndex; Index != NULL; Index = Index->Next)
+        Count++;
+    return Count;
+}
+
+static
+void
+SectionReservedPageFileSparse(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    MI_MEMORY_INFORMATION Info;
+    PMI_SEGMENT Segment;
+    ULONG64 Size = 0x20000000000ULL;
+    ULONG64 Base = 0;
+    ULONG64 View = 0x10000000ULL;
+    ULONG64 Far = 0x4000000ULL;
+    NTSTATUS Status;
+
+    WorldCreate(&World, 512, 1, 1000);
+    World.Machine.StrictTlb = TRUE;
+    WorldAttachPageFile(&World, 1024);
+    SpaceCreate(&World, 0, &A);
+
+    CHECK(NT_SUCCESS(MiSegmentCreateReserved(&World.System, Size, MI_PROT_READWRITE, NULL, NULL, &Segment)));
+    CHECK(Segment->Reserved);
+    CHECK(MI_ATOMIC_READ64(&Segment->PageCount) == (LONG64)(Size >> 12));
+    CHECK(SegmentChunks(Segment) == 0);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 0);
+
+    CHECK(NT_SUCCESS(MiMapViewEx(&A, Segment, &Base, Far * 4096, &View, MI_PROT_READWRITE, 0, ~0ULL, 0, FALSE)));
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    UserRead64(&World, 0, Base, &Status);
+    CHECK(Status == STATUS_ACCESS_VIOLATION);
+    CHECK(SegmentChunks(Segment) == 0);
+
+    CHECK(NT_SUCCESS(MiSegmentCommitPages(Segment, Far + 3, 2)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 2);
+    CHECK(SegmentChunks(Segment) == 1);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 3 * 4096, 0x5EC0000000000003ULL)));
+    CHECK(UserRead64(&World, 0, Base + 3 * 4096, &Status) == 0x5EC0000000000003ULL);
+    CHECK(UserRead64(&World, 0, Base + 4 * 4096, &Status) == 0 && NT_SUCCESS(Status));
+    UserRead64(&World, 0, Base + 5 * 4096, &Status);
+    CHECK(Status == STATUS_ACCESS_VIOLATION);
+    CHECK(SegmentChunks(Segment) == 1);
+
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + 3 * 4096, &Info)));
+    CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 2 * 4096);
 
     CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
     MiSegmentDereference(Segment);
@@ -1102,6 +1182,113 @@ SectionUnusedExceeded(PMI_SYSTEM System)
 {
     UNREFERENCED_PARAMETER(System);
     __sync_fetch_and_add(&SectionUnusedExceededCalls, 1);
+}
+
+static
+void
+SectionFramelessReleaseDeferred(void)
+{
+    static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    OWNED_FILE Owned[2];
+    PMI_SEGMENT Segment[2];
+    ULONG64 Base;
+    ULONG i;
+
+    memset(Owned, 0, sizeof(Owned));
+    SectionUnusedExceededCalls = 0;
+    WorldCreate(&World, 512, 1, 1000);
+    World.System.UnusedSegmentLimit = 4;
+    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < 2; i++)
+    {
+        FileCreate(&Owned[i].File, 8 * 4096);
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * 4096, MI_PROT_READWRITE, &OwnedOps,
+                                         &Owned[i], NULL, 0, &Segment[i])));
+    }
+
+    Base = 0;
+    CHECK(NT_SUCCESS(Map(&A, Segment[1], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x1000, 0x5AA5C33C)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    MiSegmentDereference(Segment[1]);
+    CHECK(Segment[1]->State == MI_SEGMENT_UNUSED && !Segment[1]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 1 && SectionUnusedExceededCalls == 0);
+
+    MiSegmentDereference(Segment[0]);
+    CHECK(Owned[0].Released == 0);
+    CHECK(Segment[0]->State == MI_SEGMENT_UNUSED && Segment[0]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 2 && SectionUnusedExceededCalls == 1);
+
+    CHECK(MiSegmentTryReference(Segment[0]));
+    CHECK(Segment[0]->State == MI_SEGMENT_ACTIVE && !Segment[0]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 1);
+    MiSegmentDereference(Segment[0]);
+    CHECK(Owned[0].Released == 0 && Segment[0]->DeleteWhenIdle && SectionUnusedExceededCalls == 2);
+
+    CHECK(MiSegmentTrimUnused(&World.System) == 1);
+    CHECK(Owned[0].Released == 1 && Owned[1].Released == 0);
+    CHECK(World.System.UnusedSegmentCount == 1 && Segment[1]->State == MI_SEGMENT_UNUSED);
+    CHECK(MiSegmentTrimUnused(&World.System) == 0);
+
+    CHECK(MiSegmentPurgeUnused(&World.System, 0xffffffff) == 1);
+    CHECK(Owned[1].Released == 1 && World.System.UnusedSegmentCount == 0);
+    CHECK(*(ULONG64 *)(Owned[1].File.Data + 0x1000) == 0x5AA5C33C);
+    CHECK(IsListEmpty(&World.System.SegmentList));
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    for (i = 0; i < 2; i++)
+        FileDestroy(&Owned[i].File);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionUnusedNeedsFrames(void)
+{
+    static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    OWNED_FILE Owned[2];
+    PMI_SEGMENT Segment[2];
+    ULONG64 Base;
+    ULONG i;
+
+    memset(Owned, 0, sizeof(Owned));
+    WorldCreate(&World, 512, 1, 1000);
+    World.System.UnusedSegmentLimit = 4;
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < 2; i++)
+    {
+        FileCreate(&Owned[i].File, 8 * 4096);
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * 4096, MI_PROT_READWRITE, &OwnedOps,
+                                         &Owned[i], NULL, 0, &Segment[i])));
+    }
+
+    MiSegmentDereference(Segment[0]);
+    CHECK(Owned[0].Released == 1 && World.System.UnusedSegmentCount == 0);
+
+    Base = 0;
+    CHECK(NT_SUCCESS(Map(&A, Segment[1], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x1000, 0x5AA5C33C)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment[1], 0, 8 * 4096)));
+    CHECK(MiSegmentPurge(Segment[1], 0, 0));
+    MiSegmentDereference(Segment[1]);
+    CHECK(Owned[1].Released == 1 && World.System.UnusedSegmentCount == 0);
+    CHECK(*(ULONG64 *)(Owned[1].File.Data + 0x1000) == 0x5AA5C33C);
+    CHECK(IsListEmpty(&World.System.SegmentList));
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    for (i = 0; i < 2; i++)
+        FileDestroy(&Owned[i].File);
+    WorldDestroy(&World);
 }
 
 static
@@ -2368,12 +2555,15 @@ TestSection(void)
     SectionPageFileBacked();
     SectionViewCommitCompatibility();
     SectionReservedPageFile();
+    SectionReservedPageFileSparse();
     SectionCopyOnWrite();
     SectionCopyOnWriteOwnerCharge();
     SectionSystemSpaceView();
     SectionViewOutlivesOwner();
     SectionUnusedCache();
+    SectionUnusedNeedsFrames();
     SectionCloseWhenUnused();
+    SectionFramelessReleaseDeferred();
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
@@ -2383,6 +2573,7 @@ TestSection(void)
     SectionImageWindow();
     SectionImageWindowTopDown();
     SectionExecCleanFrames();
+    SectionCacheViewPrefault();
 }
 
 static void

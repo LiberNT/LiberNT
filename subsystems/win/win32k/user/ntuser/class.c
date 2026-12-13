@@ -1077,7 +1077,22 @@ IntCheckDesktopClasses(IN PDESKTOP Desktop,
         ASSERT(Class->pclsBase == Class);
 
         if (Class->rpdeskParent == Desktop &&
-            Class->cWndReferenceCount == 0)
+            Class->cWndReferenceCount == 0 &&
+            Class->pclsClone != NULL)
+        {
+            IntMakeCloneBaseClass(Class->pclsClone,
+                                  Link,
+                                  &Class->pclsClone);
+            ASSERT(*Link != Class && (*Link)->pclsNext == NextClass);
+
+            Class->pclsBase = NULL;
+            Class->pclsClone = NULL;
+            IntDestroyClass(Class);
+
+            Link = &(*Link)->pclsNext;
+        }
+        else if (Class->rpdeskParent == Desktop &&
+                 Class->cWndReferenceCount == 0)
         {
             /* There shouldn't be any clones around anymore! */
             ASSERT(Class->pclsClone == NULL);

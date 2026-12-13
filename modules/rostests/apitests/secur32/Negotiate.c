@@ -15,6 +15,7 @@
 #define SECURITY_WIN32
 #include <sspi.h>
 #include <lm.h>
+#include <wincrypt.h>
 #include <stdio.h>
 
 #define TEST_USER L"lntspnego"
@@ -609,6 +610,170 @@ TestNegotiateClientToken(void)
     FreePeer(&Client);
 }
 
+/* The first call may carry channel bindings and no token */
+static void
+TestFirstCallBindings(const char *Label, PCWSTR Package)
+{
+    struct
+    {
+        SEC_CHANNEL_BINDINGS Header;
+        BYTE Data[32];
+    } Bindings;
+    SecBuffer InBuf, OutBuf;
+    SecBufferDesc InDesc, OutDesc;
+    TimeStamp Expiry;
+    PEER Client;
+
+    ZeroMemory(&Bindings, sizeof(Bindings));
+    Bindings.Header.cbApplicationDataLength = sizeof(Bindings.Data);
+    Bindings.Header.dwApplicationDataOffset = sizeof(Bindings.Header);
+    memcpy(Bindings.Data, "tls-server-end-point:0123456789a", sizeof(Bindings.Data));
+    ok(AcquireClient(Package, TEST_PASSWORD, &Client) == SEC_E_OK, "%s: client credentials\n", Label);
+    InBuf.cbBuffer = sizeof(Bindings);
+    InBuf.BufferType = SECBUFFER_CHANNEL_BINDINGS;
+    InBuf.pvBuffer = &Bindings;
+    OutBuf.cbBuffer = MAX_TOKEN;
+    OutBuf.BufferType = SECBUFFER_TOKEN;
+    OutBuf.pvBuffer = Client.Out;
+    InDesc.ulVersion = OutDesc.ulVersion = SECBUFFER_VERSION;
+    InDesc.cBuffers = OutDesc.cBuffers = 1;
+    InDesc.pBuffers = &InBuf;
+    OutDesc.pBuffers = &OutBuf;
+    Client.Status = InitializeSecurityContextW(&Client.Cred, NULL, (PWSTR)L"TERMSRV/localhost", ISC_FLAGS, 0,
+                                               SECURITY_NATIVE_DREP, &InDesc, 0, &Client.Ctxt, &OutDesc,
+                                               &Client.Attr, &Expiry);
+    ok(Client.Status == SEC_I_CONTINUE_NEEDED, "%s: first InitializeSecurityContext 0x%08lx\n", Label,
+       Client.Status);
+    if (Client.Status == SEC_I_CONTINUE_NEEDED)
+        Client.HaveCtxt = TRUE;
+    ok(OutBuf.cbBuffer >= 12 && !memcmp(Client.Out, "NTLMSSP", 8) && Client.Out[8] == 1,
+       "%s: the first token is not an NTLM NEGOTIATE message (%lu bytes)\n", Label, OutBuf.cbBuffer);
+    FreePeer(&Client);
+}
+
+typedef struct _TEST_BINDINGS
+{
+    SEC_CHANNEL_BINDINGS Header;
+    BYTE Data[32];
+} TEST_BINDINGS;
+
+static SECURITY_STATUS
+ClientStepBindings(PEER *Peer, const BYTE *In, ULONG InLen, TEST_BINDINGS *Bindings)
+{
+    SecBuffer InBufs[2], OutBuf = { MAX_TOKEN, SECBUFFER_TOKEN, Peer->Out };
+    SecBufferDesc InDesc = { SECBUFFER_VERSION, 0, InBufs }, OutDesc = { SECBUFFER_VERSION, 1, &OutBuf };
+    TimeStamp Expiry;
+
+    if (In)
+    {
+        InBufs[InDesc.cBuffers].cbBuffer = InLen;
+        InBufs[InDesc.cBuffers].BufferType = SECBUFFER_TOKEN;
+        InBufs[InDesc.cBuffers++].pvBuffer = (PVOID)In;
+    }
+    if (Bindings)
+    {
+        InBufs[InDesc.cBuffers].cbBuffer = sizeof(*Bindings);
+        InBufs[InDesc.cBuffers].BufferType = SECBUFFER_CHANNEL_BINDINGS;
+        InBufs[InDesc.cBuffers++].pvBuffer = Bindings;
+    }
+    Peer->Status = InitializeSecurityContextW(&Peer->Cred, Peer->HaveCtxt ? &Peer->Ctxt : NULL, (PWSTR)Peer->Target,
+                                              ISC_FLAGS, 0, SECURITY_NATIVE_DREP, InDesc.cBuffers ? &InDesc : NULL, 0,
+                                              &Peer->Ctxt, &OutDesc, &Peer->Attr, &Expiry);
+    if (Peer->Status == SEC_E_OK || Peer->Status == SEC_I_CONTINUE_NEEDED)
+        Peer->HaveCtxt = TRUE;
+    Peer->OutLen = OutBuf.cbBuffer;
+    return Peer->Status;
+}
+
+/* The hash covers the gss_channel_bindings_struct the bindings describe (MS-NLMP 2.2.2.1, RFC 4121) */
+static BOOL
+HashBindings(const TEST_BINDINGS *Bindings, BYTE *Hash)
+{
+    BYTE Data[4 * 5 + sizeof(Bindings->Data)];
+    HCRYPTPROV Provider;
+    HCRYPTHASH Handle;
+    DWORD Size = 16;
+    BOOL Done;
+
+    ZeroMemory(Data, sizeof(Data));
+    memcpy(Data + 16, &Bindings->Header.cbApplicationDataLength, 4);
+    memcpy(Data + 20, Bindings->Data, sizeof(Bindings->Data));
+    if (!CryptAcquireContextW(&Provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
+        return FALSE;
+    Done = CryptCreateHash(Provider, CALG_MD5, 0, 0, &Handle);
+    if (Done)
+    {
+        Done = CryptHashData(Handle, Data, sizeof(Data), 0) && CryptGetHashParam(Handle, HP_HASHVAL, Hash, &Size, 0);
+        CryptDestroyHash(Handle);
+    }
+    CryptReleaseContext(Provider, 0);
+    return Done && Size == 16;
+}
+
+static BOOL
+FindBindingsPair(const BYTE *Msg, ULONG Len, BYTE *Value)
+{
+    ULONG NtLen, NtOffset, Pos;
+    USHORT Id, PairLen;
+
+    if (Len < 28 || memcmp(Msg, "NTLMSSP", 8) || Msg[8] != 3)
+        return FALSE;
+    NtLen = *(const USHORT *)(Msg + 20);
+    NtOffset = *(const ULONG *)(Msg + 24);
+    if (NtOffset > Len || NtLen > Len - NtOffset || NtLen < 16 + 28)
+        return FALSE;
+    for (Pos = NtOffset + 16 + 28; Pos + 4 <= NtOffset + NtLen; Pos += 4 + PairLen)
+    {
+        Id = *(const USHORT *)(Msg + Pos);
+        PairLen = *(const USHORT *)(Msg + Pos + 2);
+        if (Id == 0 || Pos + 4 + PairLen > NtOffset + NtLen)
+            return FALSE;
+        if (Id == 0x000A && PairLen == 16)
+        {
+            memcpy(Value, Msg + Pos + 4, 16);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* A client given channel bindings sends their hash in the AUTHENTICATE message */
+static void
+TestBindingsInAuthenticate(const char *Label, BOOL First, BOOL Second)
+{
+    static const BYTE Zero[16];
+    TEST_BINDINGS Bindings;
+    BYTE Expected[16], Value[16];
+    PEER Client, Server;
+    BOOL Found;
+
+    ZeroMemory(&Bindings, sizeof(Bindings));
+    Bindings.Header.cbApplicationDataLength = sizeof(Bindings.Data);
+    Bindings.Header.dwApplicationDataOffset = sizeof(Bindings.Header);
+    memcpy(Bindings.Data, "tls-server-end-point:0123456789a", sizeof(Bindings.Data));
+    ok(HashBindings(&Bindings, Expected), "%s: cannot hash the bindings\n", Label);
+    ok(AcquireClient(L"NTLM", TEST_PASSWORD, &Client) == SEC_E_OK, "%s: client credentials\n", Label);
+    ok(AcquireServer(L"NTLM", &Server) == SEC_E_OK, "%s: server credentials\n", Label);
+    Client.Target = L"TERMSRV/localhost";
+    ClientStepBindings(&Client, NULL, 0, First ? &Bindings : NULL);
+    ok(Client.Status == SEC_I_CONTINUE_NEEDED, "%s: NEGOTIATE 0x%08lx\n", Label, Client.Status);
+    ServerStep(&Server, Client.Out, Client.OutLen);
+    ok(Server.Status == SEC_I_CONTINUE_NEEDED, "%s: CHALLENGE 0x%08lx\n", Label, Server.Status);
+    ClientStepBindings(&Client, Server.Out, Server.OutLen, Second ? &Bindings : NULL);
+    ok(Client.Status == SEC_E_OK, "%s: AUTHENTICATE 0x%08lx\n", Label, Client.Status);
+    Found = FindBindingsPair(Client.Out, Client.OutLen, Value);
+    trace("%s: MsvAvChannelBindings %s%s\n", Label, Found ? "present" : "absent",
+          !Found ? "" : !memcmp(Value, Expected, 16) ? ", the hash of the bindings" :
+          !memcmp(Value, Zero, 16) ? ", zero" : ", another value");
+    ok(Found, "%s: no MsvAvChannelBindings\n", Label);
+    if (Found)
+        ok(!memcmp(Value, Second ? Expected : Zero, 16), "%s: unexpected MsvAvChannelBindings\n", Label);
+    ServerStep(&Server, Client.Out, Client.OutLen);
+    ok(Server.Status == SEC_E_OK, "%s: the server took the AUTHENTICATE message with 0x%08lx\n", Label, Server.Status);
+    FreePeer(&Client);
+    FreePeer(&Server);
+}
+
 static void
 TestWrongPassword(void)
 {
@@ -887,6 +1052,12 @@ START_TEST(Negotiate)
     TestPlainExchange("NTLM client", L"NTLM", L"Negotiate", NULL);
     TestPlainExchange("NTLM server", L"Negotiate", L"NTLM", NULL);
     TestNegotiateClientToken();
+    TestFirstCallBindings("Negotiate with channel bindings", L"Negotiate");
+    TestFirstCallBindings("NTLM with channel bindings", L"NTLM");
+    TestBindingsInAuthenticate("bindings in both calls", TRUE, TRUE);
+    TestBindingsInAuthenticate("bindings in the second call", FALSE, TRUE);
+    TestBindingsInAuthenticate("bindings in the first call", TRUE, FALSE);
+    TestBindingsInAuthenticate("no bindings", FALSE, FALSE);
     TestWrongPassword();
     TestInvalidTokens();
     TestNegTokenInit();

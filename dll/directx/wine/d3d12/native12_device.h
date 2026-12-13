@@ -134,10 +134,10 @@ public:
     HRESULT ValidateVideoProcessor(UINT node_mask, const D3D12_VIDEO_PROCESS_OUTPUT_STREAM_DESC *output,
             UINT count, const D3D12_VIDEO_PROCESS_INPUT_STREAM_DESC *inputs, BOOL protected_session);
     HRESULT QueryVideoCaps(D3D12DDICAPS_TYPE_VIDEO_0020 type, void *data, UINT size);
-    HRESULT ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags);
     D3D12DDI_GPUVA_CAPS_0004 gpuva = {};
     UINT highest_shader_model = D3D_SHADER_MODEL_5_1;
     HRESULT removed_reason = S_OK;
+    struct d3d12_runtime validation = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     SRWLOCK dred_lock = SRWLOCK_INIT;
@@ -161,10 +161,18 @@ public:
     Native12PrivateData private_data;
 
     ~Native12Device();
-    HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL);
+    HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
+    bool ValidNodeMask(UINT mask)
+    {
+        return d3d12_runtime_valid_node_mask(&validation, mask);
+    }
+    bool ExistingNodes(UINT mask)
+    {
+        return d3d12_runtime_existing_nodes(&validation, mask);
+    }
     bool EnhancedBarriersSupported() const
     {
         return ddi_build >= D3D12DDI_BUILD_VERSION_0094 && options.EnhancedBarriersSupported;

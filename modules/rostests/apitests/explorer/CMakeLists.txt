@@ -1,12 +1,26 @@
 
 list(APPEND SOURCE
+    AddressCommand.c
+    ExplorerPin.c
+    DockRunningDots.c
+    FilesChrome.c
+    FilesNavLane.c
+    FilesRows.c
+    FolderNavigation.c
+    OpenFolderCalls.c
+    OpenFolderHotkey.c
+    LiveTheme.c
+    RoundShapes.c
     SecondaryTaskbars.c
+    StartButton.c
     StartSearchCommand.c
+    TaskbarGrouping.c
+    TrayChevron.c
     VolumeOsd.c
     testlist.c)
 
 add_executable(explorer_apitest ${SOURCE})
-target_link_libraries(explorer_apitest wine)
+target_link_libraries(explorer_apitest wine uuid)
 set_module_type(explorer_apitest win32cui)
-add_importlibs(explorer_apitest ole32 user32 gdi32 msvcrt kernel32)
+add_importlibs(explorer_apitest advapi32 ole32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)

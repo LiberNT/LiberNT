@@ -9,11 +9,15 @@ extern void func_ControlServiceEx(void);
 extern void func_CopySid(void);
 extern void func_FileSecurityOwner(void);
 extern void func_RedistributableFileOwner(void);
+extern void func_CreateProcessAsUserOwner(void);
 extern void func_CreateProcessAsUserToken(void);
+extern void func_CreateProcessWithLogon(void);
 extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
 extern void func_CryptCreateHash(void);
+extern void func_CryptSvc(void);
+extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
@@ -26,6 +30,7 @@ extern void func_IntegrityLabels(void);
 extern void func_ServiceWinsta(void);
 extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
+extern void func_TokenLogonSid(void);
 extern void func_LogonUserExEx(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
@@ -44,6 +49,7 @@ extern void func_QueryServiceConfig2(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
 extern void func_RegEnumValueW(void);
 extern void func_RegFlushKey(void);
@@ -65,15 +71,24 @@ extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
 extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
+extern void func_ServiceControlDuringStart(void);
+extern void func_ServiceProcessAccess(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
+extern void func_LsaLookupPolicy(void);
+extern void func_LsaPipeSecurity(void);
+extern void func_LsaPipeSecurityChild(void);
+extern void func_LsaPolicyAccess(void);
+extern void func_SechostExports(void);
+extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
 extern void func_ServicePowerSetting(void);
+extern void func_ServiceStartTogether(void);
 extern void func_StartServiceCtrlDispatcher(void);
 extern void func_TokenBnoIsolation(void);
 extern void func_TokenLinkedToken(void);
@@ -81,6 +96,15 @@ extern void func_TraceEvents(void);
 extern void func_TraceGuids(void);
 extern void func_UserHiveAccess(void);
 
+extern void func_AuditPolicy(void);
+extern void func_EventAccess(void);
+extern void func_InstallTraceGuids(void);
+extern void func_ServiceDynamic(void);
+extern void func_ServiceWait(void);
+extern void func_TraceEnable(void);
+extern void func_TraceQueryInformation(void);
+extern void func_CredProtect(void);
+extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
@@ -90,11 +114,15 @@ const struct test winetest_testlist[] =
     { "CopySid", func_CopySid },
     { "FileSecurityOwner", func_FileSecurityOwner },
     { "RedistributableFileOwner", func_RedistributableFileOwner },
+    { "CreateProcessAsUserOwner", func_CreateProcessAsUserOwner },
     { "CreateProcessAsUserToken", func_CreateProcessAsUserToken },
+    { "CreateProcessWithLogon", func_CreateProcessWithLogon },
     { "CreateProcessWithToken", func_CreateProcessWithToken },
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
     { "CryptCreateHash", func_CryptCreateHash },
+    { "CryptSvc", func_CryptSvc },
+    { "DssSessionKeys", func_DssSessionKeys },
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
@@ -107,6 +135,7 @@ const struct test winetest_testlist[] =
     { "ServiceWinsta", func_ServiceWinsta },
     { "LogonSession", func_LogonSession },
     { "LogonSessionEnd", func_LogonSessionEnd },
+    { "TokenLogonSid", func_TokenLogonSid },
     { "LogonUserExEx", func_LogonUserExEx },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
@@ -125,6 +154,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
     { "RegEnumValueW", func_RegEnumValueW },
     { "RegFlushKey", func_RegFlushKey },
@@ -146,20 +176,38 @@ const struct test winetest_testlist[] =
     { "SeclogonCaller", func_SeclogonCaller },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
     { "ServiceArgs", func_ServiceArgs },
+    { "ServiceControlDuringStart", func_ServiceControlDuringStart },
+    { "ServiceProcessAccess", func_ServiceProcessAccess },
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
+    { "LsaLookupPolicy", func_LsaLookupPolicy },
+    { "LsaPipeSecurity", func_LsaPipeSecurity },
+    { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },
+    { "LsaPolicyAccess", func_LsaPolicyAccess },
+    { "SechostExports", func_SechostExports },
+    { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
     { "ServicePowerSetting", func_ServicePowerSetting },
+    { "ServiceStartTogether", func_ServiceStartTogether },
     { "StartServiceCtrlDispatcher", func_StartServiceCtrlDispatcher },
     { "TokenBnoIsolation", func_TokenBnoIsolation },
     { "TokenLinkedToken", func_TokenLinkedToken },
     { "TraceEvents", func_TraceEvents },
     { "TraceGuids", func_TraceGuids },
     { "UserHiveAccess", func_UserHiveAccess },
+    { "AuditPolicy", func_AuditPolicy },
+    { "EventAccess", func_EventAccess },
+    { "InstallTraceGuids", func_InstallTraceGuids },
+    { "ServiceDynamic", func_ServiceDynamic },
+    { "ServiceWait", func_ServiceWait },
+    { "TraceEnable", func_TraceEnable },
+    { "TraceQueryInformation", func_TraceQueryInformation },
+    { "CredProtect", func_CredProtect },
+    { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
 };

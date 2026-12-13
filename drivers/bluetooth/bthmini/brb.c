@@ -438,7 +438,7 @@ BthBrbRemoteConnect(
     Parameters.ConnectionHandle = Profile;
     Parameters.BtAddress = Profile->Address;
     Parameters.Parameters.Connect.Request.PSM = Channel->Psm;
-    DPRINT1("BTHMINI: incoming L2CAP PSM 0x%04x from %012I64x offered to the profile drivers\n",
+    DPRINT("BTHMINI: incoming L2CAP PSM 0x%04x from %012I64x offered to the profile drivers\n",
             Channel->Psm, Profile->Address);
     for (Entry = Dev->ProfileServers.Flink; Entry != &Dev->ProfileServers; Entry = Entry->Flink)
     {

@@ -169,7 +169,7 @@ DriverEntry(
 {
     NDIS_STATUS Status;
 
-    DPRINT1("NWIFI: DriverEntry\n");
+    DPRINT("NWIFI: DriverEntry\n");
 
     RtlZeroMemory(&gNwifi, sizeof(gNwifi));
     gNwifi.DriverObject = DriverObject;
@@ -196,6 +196,6 @@ DriverEntry(
         DPRINT1("NWIFI: control device creation failed 0x%08X (continuing)\n", Status);
     }
 
-    DPRINT1("NWIFI: DriverEntry succeeded\n");
+    DPRINT("NWIFI: DriverEntry succeeded\n");
     return STATUS_SUCCESS;
 }

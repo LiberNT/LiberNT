@@ -635,6 +635,132 @@ SepPrepareCheck(
                                   AccessMode);
 }
 
+static
+BOOLEAN
+SepIsValidTrustSid(
+    _In_ PSID Sid)
+{
+    static const SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+    PISID TrustSid = Sid;
+
+    if (TrustSid->SubAuthorityCount != SECURITY_PROCESS_TRUST_AUTHORITY_RID_COUNT ||
+        TrustSid->Revision != SID_REVISION ||
+        RtlCompareMemory(&TrustSid->IdentifierAuthority, &TrustAuthority, sizeof(TrustAuthority)) !=
+            sizeof(TrustAuthority))
+    {
+        return FALSE;
+    }
+    return *RtlSubAuthoritySid(TrustSid, 0) != 0 || *RtlSubAuthoritySid(TrustSid, 1) == 0;
+}
+
+BOOLEAN
+SepTrustSidDominates(
+    _In_opt_ PSID TokenTrustSid,
+    _In_opt_ PSID LabelSid)
+{
+    PISID Token = TokenTrustSid;
+    PISID Label = LabelSid;
+
+    if (Token != NULL && !SepIsValidTrustSid(Token))
+        return FALSE;
+    if (Label == NULL)
+        return TRUE;
+    if (!SepIsValidTrustSid(Label))
+        return FALSE;
+    if (Token == NULL)
+        return *RtlSubAuthoritySid(Label, 0) == 0;
+    return *RtlSubAuthoritySid(Token, 0) >= *RtlSubAuthoritySid(Label, 0) &&
+           *RtlSubAuthoritySid(Token, 1) >= *RtlSubAuthoritySid(Label, 1);
+}
+
+PACE
+SepGetTrustLabelAce(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
+{
+    BOOLEAN Present = FALSE;
+    BOOLEAN Defaulted;
+    PACL Sacl = NULL;
+    ULONG Index;
+    PACE Ace;
+
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted)) ||
+        !Present || Sacl == NULL)
+    {
+        return NULL;
+    }
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)))
+            break;
+        if (Ace->Header.AceType == SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE &&
+            !(Ace->Header.AceFlags & INHERIT_ONLY_ACE))
+        {
+            return Ace;
+        }
+    }
+    return NULL;
+}
+
+VOID
+SepCheckAccessFilter(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PTOKEN Token,
+    _Out_ PACCESS_MASK AllowedAccess,
+    _Out_ PBOOLEAN TrustProtected)
+{
+    SEP_CHECK_CONTEXT Context;
+    BOOLEAN Present = FALSE;
+    BOOLEAN Defaulted;
+    PACL Sacl = NULL;
+    ULONG Index;
+    PACE Ace;
+
+    *AllowedAccess = MAXULONG;
+    *TrustProtected = FALSE;
+
+    if (!NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted)) ||
+        !Present || Sacl == NULL)
+    {
+        return;
+    }
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Context.Descriptor = SecurityDescriptor;
+    Context.Token = Token;
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        PISID Sid;
+        ACCESS_MASK Mask;
+        ULONG SidLength;
+
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)))
+            break;
+        if (Ace->Header.AceType != SYSTEM_ACCESS_FILTER_ACE_TYPE ||
+            (Ace->Header.AceFlags & INHERIT_ONLY_ACE))
+        {
+            continue;
+        }
+
+        Sid = (PISID)&((PKNOWN_ACE)Ace)->SidStart;
+        SidLength = RtlLengthRequiredSid(Sid->SubAuthorityCount);
+        Mask = ((PKNOWN_ACE)Ace)->Mask;
+        if ((LONG)Ace->Header.AceSize - (LONG)SidLength - (LONG)FIELD_OFFSET(KNOWN_ACE, SidStart) <= 0 ||
+            (Mask & 0xFF000000))
+        {
+            break;
+        }
+
+        if (SepEvaluateCondition(&Context, Ace) != SepConditionTrue)
+        {
+            *AllowedAccess &= Mask | ACCESS_SYSTEM_SECURITY;
+            if (Ace->Header.AceFlags & TRUST_PROTECTED_FILTER_ACE_FLAG)
+                *TrustProtected = TRUE;
+        }
+    }
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 BOOLEAN

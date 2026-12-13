@@ -213,6 +213,38 @@ BcmH4ParseAddress(
 
 static
 VOID
+BcmH4ReadDeviceTreeAddress(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    DECLARE_CONST_UNICODE_STRING(ValueName, L"local-bd-address");
+    UCHAR Address[BCMH4_BD_ADDR_LENGTH];
+    UCHAR Or = 0, And = 0xFF;
+    ULONG Length = 0, Type = REG_NONE, Index;
+    WDFKEY Key;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Dev->HavePlatformAddress);
+    Status = WdfDeviceOpenRegistryKey(Dev->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &Key);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = WdfRegistryQueryValue(Key, &ValueName, sizeof(Address), Address, &Length, &Type);
+    WdfRegistryClose(Key);
+    if (!NT_SUCCESS(Status) || Type != REG_BINARY || Length != sizeof(Address))
+        return;
+    for (Index = 0; Index < BCMH4_BD_ADDR_LENGTH; Index++)
+    {
+        Or |= Address[Index];
+        And &= Address[Index];
+    }
+    if (Or == 0 || And == 0xFF)
+        return;
+    RtlCopyMemory(Dev->PlatformAddress, Address, sizeof(Address));
+    Dev->HavePlatformAddress = TRUE;
+}
+
+static
+VOID
 BcmH4ReadPlatformAddress(
     _In_ PBCMH4_DEVICE Dev)
 {
@@ -238,7 +270,8 @@ BcmH4ReadPlatformAddress(
     if (!NT_SUCCESS(Status) || Returned < sizeof(ACPI_EVAL_OUTPUT_BUFFER) ||
         Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count < 2)
     {
-        DPRINT1("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
+        DPRINT("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
+        BcmH4ReadDeviceTreeAddress(Dev);
         return;
     }
 
@@ -274,7 +307,7 @@ BcmH4ReadPlatformAddress(
         }
         break;
     }
-    DPRINT1("BCMH4BT: %s platform address\n", Dev->HavePlatformAddress ? "valid" : "no valid");
+    DPRINT("BCMH4BT: %s platform address\n", Dev->HavePlatformAddress ? "valid" : "no valid");
 }
 
 static
@@ -366,6 +399,14 @@ BcmH4EvtD0Exit(
         Dev->Thread = NULL;
     }
     BcmH4FlushPackets(Dev);
+    if (Dev->Uart && !Dev->Gpio)
+    {
+        Dev->StopThread = FALSE;
+        BcmH4ResetParser(Dev);
+        BcmH4RestoreBaudRate(Dev);
+        BcmH4FlushPackets(Dev);
+        Dev->StopThread = TRUE;
+    }
     BcmH4SetEnable(Dev, FALSE);
     if (Dev->Gpio)
     {
@@ -588,10 +629,11 @@ NTSTATUS
 BcmH4CreatePdo(
     _In_ PBCMH4_DEVICE Dev)
 {
-    DECLARE_CONST_UNICODE_STRING(HardwareId, BCMH4_PDO_HARDWARE_ID);
     DECLARE_CONST_UNICODE_STRING(CompatibleId, BCMH4_PDO_COMPATIBLE_ID);
     DECLARE_CONST_UNICODE_STRING(InstanceId, L"00");
-    DECLARE_CONST_UNICODE_STRING(Description, L"Broadcom BCM4345C0 Bluetooth Radio");
+    const BCMH4_CHIP *Chip = BcmH4FindChip(Dev->LmpSubversion);
+    UNICODE_STRING HardwareId;
+    UNICODE_STRING Description;
     WDF_IO_QUEUE_CONFIG QueueConfig;
     WDF_OBJECT_ATTRIBUTES Attributes;
     PWDFDEVICE_INIT Init;
@@ -600,6 +642,8 @@ BcmH4CreatePdo(
     NTSTATUS Status;
 
     ASSERT(Dev->Child == NULL);
+    RtlInitUnicodeString(&HardwareId, Chip ? Chip->HardwareId : BCMH4_PDO_HARDWARE_ID);
+    RtlInitUnicodeString(&Description, Chip ? Chip->Description : BCMH4_PDO_DESCRIPTION);
     Init = WdfPdoInitAllocate(Dev->Device);
     if (!Init)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -650,7 +694,7 @@ BcmH4CreatePdo(
     }
     Dev->Child = Child;
     IoInvalidateDeviceRelations(WdfDeviceWdmGetPhysicalDevice(Dev->Device), BusRelations);
-    DPRINT1("BCMH4BT: radio ready\n");
+    DPRINT("BCMH4BT: radio ready\n");
     return STATUS_SUCCESS;
 }
 

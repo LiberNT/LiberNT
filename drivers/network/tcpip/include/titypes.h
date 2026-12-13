@@ -129,6 +129,7 @@ typedef struct _ADDRESS_FILE {
     UINT HeaderIncl;                      /* Include header in RawIP packets */
     ULONG MulticastInterface;             /* IPv4 address or network-order interface index */
     UCHAR MulticastTTL;
+    BOOLEAN MulticastLoop;
     ULONG UnicastInterface;
     BOOLEAN NoChecksum;
     ULONG SendMsgSize;
@@ -150,6 +151,8 @@ typedef struct _ADDRESS_FILE {
     LIST_ENTRY ReceiveQueue;              /* List of outstanding receive requests */
     LIST_ENTRY DatagramQueue;
     ULONG QueuedBytes;
+    ULONG DeferredReceiveBytes;
+    ULONG ReceiveWindow;
     LIST_ENTRY TransmitQueue;             /* List of outstanding transmit requests */
     struct _CONNECTION_ENDPOINT *Connection;
     /* Associated connection or NULL if no associated connection exist */
@@ -304,6 +307,8 @@ typedef struct _CONNECTION_ENDPOINT {
     volatile LONG PendingRecvCredit;
     volatile LONG CreditFlushQueued;
     ULONG64 WfpEndpointId;
+    LIST_ENTRY WfpInjectQueue;
+    BOOLEAN WfpSendFinHeld;
 
     struct _CONNECTION_ENDPOINT *Next; /* Next connection in address file list */
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;

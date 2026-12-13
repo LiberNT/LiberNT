@@ -9,6 +9,14 @@ if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
     return()
 endif()
 
+if(KDBG AND NOT _WINKD_)
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+endif()
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
+   NOT KD_DEBUGGER STREQUAL "NONE")
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
+endif()
+
 include_directories(BEFORE include)
 include_directories(
     ${REACTOS_SOURCE_DIR}/ntos/include
@@ -93,7 +101,8 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/gpt.c
     lib/libsupp.c
     lib/ntfs.c
-    lib/sha256.c)
+    lib/sha256.c
+    winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
 
 if(ARCH STREQUAL "ppc")
@@ -204,6 +213,7 @@ if(ARCH STREQUAL "ppc")
     bootloader_ofw_application(bootmgfw 0x00100000)
 else()
     bootloader_efi_application(bootmgfw EfiEntry)
+    add_cd_file(TARGET bootmgfw DESTINATION reactos/Boot/EFI NO_CAB FOR all)
 endif()
 target_link_libraries(bootmgfw bootgui bootwim)
 if(MSVC)
@@ -306,12 +316,14 @@ elseif(ARCH STREQUAL "ppc")
 endif()
 
 if(NOT ARCH STREQUAL "ppc")
-    list(APPEND WINLOAD_SOURCE
-        net/uefidhcp.c
-        net/uefihttp.c
-        net/uefinet.c
-        net/snpnet.c
-        uefi/memory.c)
+    list(APPEND WINLOAD_SOURCE uefi/memory.c)
+    if(DBG)
+        list(APPEND WINLOAD_SOURCE
+            net/uefidhcp.c
+            net/uefihttp.c
+            net/uefinet.c
+            net/snpnet.c)
+    endif()
 endif()
 
 list(APPEND WINLOAD_COMMON_SOURCE
@@ -324,14 +336,16 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/memory.c
     ramdisk/fatformat.c
     ramdisk/fatwrite.c
-    winload/options.c
     winload/ramdisk.c
     winload/registry.c
     winload/resume.c
     winload/smbios.c
     winload/startup.c
-    winload/httpsync.c
     winload/install.c)
+
+if(DBG)
+    list(APPEND WINLOAD_COMMON_SOURCE winload/httpsync.c)
+endif()
 
 if(WINLOAD_ASM_SOURCE)
     add_asm_files(winload_asm ${WINLOAD_ASM_SOURCE})
@@ -458,7 +472,28 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_SOURCE_DIR}/bios/etfs.S
             ${CMAKE_CURRENT_BINARY_DIR}/etfsboot.com
             0)
-        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs)
+        CreateBootSectorTarget(biosisombr
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/isombr.S
+            ${CMAKE_CURRENT_BINARY_DIR}/isombr.bin
+            0)
+        CreateBootSectorTarget(biosfat32pcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/fat32pcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            0)
+        CreateBootSectorTarget(biosntfspcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/ntfspcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin
+            0)
+        concatenate_files(${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+            ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_stub.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin)
+        add_custom_target(bootmgrmedia DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media)
+        add_custom_command(TARGET bootmgrmedia POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+                -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/bios.h -P ${CMAKE_CURRENT_SOURCE_DIR}/bios/startsize.cmake)
+        add_dependencies(bootmgrmedia bootmgrstub biosfat32pcat biosntfspcat)
+        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr bootmgrmedia)
 
         add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
         add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)

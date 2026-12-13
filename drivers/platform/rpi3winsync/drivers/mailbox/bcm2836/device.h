@@ -47,18 +47,7 @@ typedef struct _DEVICE_CONTEXT {
     ULONG VersionMajor;
     ULONG VersionMinor;
     
-    // Mailbox Register
-    MAILBOX* Mailbox;
-    ULONG MailboxMmioLength;
-
-    // Lock
-    WDFWAITLOCK WriteLock;
-
-    // Mailbox channel wdf queue object
-    WDFQUEUE ChannelQueue[MAILBOX_CHANNEL_MAX];
-    
-    // Interrupt
-    WDFINTERRUPT MailboxIntObj;
+    PVOID FirmwareMailbox;
     
     // Device interface notification handle
     VOID* NdisNotificationHandle;
@@ -83,5 +72,9 @@ RpiqCreateDevice (
     );
 
 EVT_WDF_IO_QUEUE_IO_STOP RpiqIoStop;
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTSTATUS
+RpiqCreateHdmiChild(WDFDEVICE Device);
 
 EXTERN_C_END

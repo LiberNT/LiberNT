@@ -523,16 +523,7 @@ SepAnswerAboutToken(
             }
 
             if (i == Token->UserAndGroupCount)
-            {
-                Room = FIELD_OFFSET(TOKEN_GROUPS, Groups);
-                *Needed = Room;
-
-                if (Buffer == NULL || Length < Room)
-                    return STATUS_BUFFER_TOO_SMALL;
-
-                Answer->GroupCount = 0;
-                break;
-            }
+                return STATUS_NOT_FOUND;
 
             Room = SepRoomForHolders(FIELD_OFFSET(TOKEN_GROUPS, Groups),
                                      1,
@@ -1144,7 +1135,8 @@ NtQueryInformationToken(
 
     _SEH2_TRY
     {
-        *ReturnLength = Needed;
+        if (Status != STATUS_NOT_FOUND)
+            *ReturnLength = Needed;
 
         if (NT_SUCCESS(Status) && Room != NULL)
             RtlCopyMemory(TokenInformation, Room, Needed);

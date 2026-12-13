@@ -727,27 +727,15 @@ ConnectPortDriver(
 	return IoStatus.Status;
 }
 
-/* Send IOCTL_INTERNAL_*_DISCONNECT to port + destroy the Port DO */
 static VOID
-DestroyPortDriver(
+DisconnectPortDriver(
 	IN PDEVICE_OBJECT PortDO)
 {
-	PPORT_DEVICE_EXTENSION DeviceExtension;
-	PCLASS_DEVICE_EXTENSION ClassDeviceExtension;
-	PCLASS_DRIVER_EXTENSION DriverExtension;
 	KEVENT Event;
 	PIRP Irp;
 	IO_STATUS_BLOCK IoStatus;
-	KIRQL OldIrql;
 	NTSTATUS Status;
 
-	TRACE_(CLASS_NAME, "Destroying PortDO %p\n", PortDO);
-
-	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
-	ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
-	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
-
-	/* Send IOCTL_INTERNAL_*_DISCONNECT */
 	KeInitializeEvent(&Event, NotificationEvent, FALSE);
 	Irp = IoBuildDeviceIoControlRequest(
 		IOCTL_INTERNAL_MOUSE_DISCONNECT,
@@ -761,6 +749,23 @@ DestroyPortDriver(
 		if (Status == STATUS_PENDING)
 			KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
 	}
+}
+
+/* Destroy the Port DO */
+static VOID
+DestroyPortDriver(
+	IN PDEVICE_OBJECT PortDO)
+{
+	PPORT_DEVICE_EXTENSION DeviceExtension;
+	PCLASS_DEVICE_EXTENSION ClassDeviceExtension;
+	PCLASS_DRIVER_EXTENSION DriverExtension;
+	KIRQL OldIrql;
+
+	TRACE_(CLASS_NAME, "Destroying PortDO %p\n", PortDO);
+
+	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
+	ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
+	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
 
 	/* Remove from ClassDeviceExtension->ListHead list */
 	KeAcquireSpinLock(&ClassDeviceExtension->ListSpinLock, &OldIrql);
@@ -880,7 +885,10 @@ ClassAddDevice(
 
 cleanup:
 	if (Fdo)
+	{
+		DisconnectPortDriver(Fdo);
 		DestroyPortDriver(Fdo);
+	}
 	return Status;
 }
 

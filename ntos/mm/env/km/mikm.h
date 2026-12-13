@@ -60,6 +60,7 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 
 #define MI_CACHE_ALIGNED                DECLSPEC_CACHEALIGN
 #define MI_CURRENT_CPU()                KeGetCurrentProcessorNumber()
+#define MI_CAN_WAIT()                   (KeGetCurrentIrql() <= APC_LEVEL)
 #define MI_ZERO_PAGE(p)                 KeZeroPages((p), PAGE_SIZE)
 #define MI_RAISE_TO_DISPATCH(i)         KeRaiseIrql(DISPATCH_LEVEL, (i))
 #define MI_RESTORE_IRQL(i)              KeLowerIrql(i)
@@ -100,3 +101,4 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_WINDOW_RELEASE(w, s)         ((VOID)0)
 #define MI_ASSERT(e)                    ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           (PsGetCurrentThread()->ReadClusterSize)
+#define MI_COUNT_EVENT(f, n)            ((VOID)InterlockedExchangeAdd(&KeGetCurrentPrcb()->f, (LONG)(n)))

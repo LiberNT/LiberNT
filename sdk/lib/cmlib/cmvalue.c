@@ -151,12 +151,20 @@ CmpGetValueData(IN PHHIVE Hive,
         return TRUE;
     }
 
-    /* Unsupported at the moment */
-    ASSERT_VALUE_BIG(Hive, *Length);
+    /* TODO: read big values through their segment list */
+    if (CmpIsKeyValueBig(Hive, *Length))
+        return FALSE;
 
     /* Get the data from the cell */
     *Buffer = HvGetCell(Hive, Value->Data);
     if (!(*Buffer)) return FALSE;
+
+    if ((ULONG)HvGetCellSize(Hive, *Buffer) < *Length)
+    {
+        HvReleaseCell(Hive, Value->Data);
+        *Buffer = NULL;
+        return FALSE;
+    }
 
     /* Return success and the cell to be released */
     *CellToRelease = Value->Data;

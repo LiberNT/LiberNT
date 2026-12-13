@@ -213,6 +213,24 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
     return DwmGpuDamageBounds(Bounds, Space->Width, Space->Height, Left, Top, Right, Bottom);
 }
 
+static inline LONGLONG
+DwmGpuOccluderHiddenArea(const DWM_WIN *Windows, ULONG Index,
+                         const DWM_GPU_SCENE_SPACE *Space, const RECT *Visible)
+{
+    LONGLONG Hidden = 0;
+    ULONG Lower;
+
+    for (Lower = 0; Lower < Index; ++Lower)
+    {
+        RECT Bounds, Overlap;
+
+        if (DwmGpuSceneWindowBounds(&Windows[Lower], Space, FALSE, &Bounds) &&
+            IntersectRect(&Overlap, &Bounds, Visible))
+            Hidden += (LONGLONG)(Overlap.right - Overlap.left) * (Overlap.bottom - Overlap.top);
+    }
+    return Hidden;
+}
+
 static inline void
 DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
                       const DWM_GPU_SCENE_SPACE *Space, RECT *Occlusion)
@@ -235,7 +253,7 @@ DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
             SetRectEmpty(&Cover);
         if (Captures || Window->Generation == 0 || Window->BaseUpdateId == 0 ||
             Window->AnimFlags != 0 ||
-            (Window->LayerFlags & DWM_LWA_COLORKEY) ||
+            (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_SHAPED)) ||
             (Window->LayerFlags & (DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
             (Window->BlurFlags & DWM_BLUR_ENABLE) ||
             ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||

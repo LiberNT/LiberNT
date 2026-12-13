@@ -5,3 +5,7 @@
 
 VOID IntDCompositionDisconnectProcess(PEPROCESS Process);
 VOID IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo);
+VOID IntDCompositionOnWindowDestroy(_In_ PWND Wnd);
+ULONG IntDCompositionQueryWindowTargets(_In_ PWND Wnd);
+BOOLEAN IntDCompositionHasPending(VOID);
+NTSTATUS IntDCompositionCall(_In_ PVOID pUser);

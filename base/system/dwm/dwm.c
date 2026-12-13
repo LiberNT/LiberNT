@@ -18,9 +18,13 @@
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "gpucomp.h"
+#include "visualtree.h"
+#include "windowshape.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
 #include "material.h"
+#include "blurfinish.h"
+#include "kawase.h"
 #include "animation.h"
 #include "presenttrace.h"
 #include "settings.h"
@@ -44,6 +48,7 @@ typedef struct _DWM_SURFACE
     ULONG  LastSeenFrame;
     BOOL   Used;
     ULONG  ReplacedBy;
+    BOOL   Pinned;
     DWM_WIN Window;
 } DWM_SURFACE;
 #define DWM_VIEW_CACHE_SIZE (DWM_MAX_WINDOWS * 2)
@@ -91,7 +96,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
             replaced = &g_views[i];
         if (!g_views[i].Used && slot == NULL)
             slot = &g_views[i];
-        else if (g_views[i].Used && g_views[i].Id == w->SurfaceId &&
+        else if (g_views[i].Used && g_views[i].Id == w->SurfaceId && !g_views[i].Pinned &&
                  (sameIdOldest == NULL ||
                   g_views[i].LastSeenFrame < sameIdOldest->LastSeenFrame))
             sameIdOldest = &g_views[i];
@@ -140,35 +145,49 @@ static void
 DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
 {
     LONG Left = Window->ResizeBorderLeft, Right = Window->ResizeBorderRight;
-    LONG Bottom = Window->ResizeBorderBottom;
+    LONG Bottom = Window->ResizeBorderBottom, Top = Window->ResizeBorderTop;
     ULONG Button;
 
-    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = 0;
+    if (Window->ChromeFlags & DWM_CHROME_KEEP_RESIZE_BORDERS)
+    {
+        Left = Right = Bottom = Top = 0;
+    }
+    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = Window->ResizeBorderTop = 0;
     Window->SourceX = Window->SourceY = 0;
-    if (Left < 0 || Right < 0 || Bottom < 0 || (Left == 0 && Right == 0 && Bottom == 0) ||
-        Window->cx <= Left + Right || Window->cy <= Bottom)
+    if (Left < 0 || Right < 0 || Bottom < 0 || Top < 0 || (Left == 0 && Right == 0 && Bottom == 0 && Top == 0) ||
+        Window->cx <= Left + Right || Window->cy <= Top + Bottom)
         return;
     if (Window->AnimFlags != 0)
     {
         LONG AnimLeft = (LONG)((LONGLONG)Left * Window->AnimCx / Window->cx);
         LONG AnimRight = (LONG)((LONGLONG)Right * Window->AnimCx / Window->cx);
+        LONG AnimTop = (LONG)((LONGLONG)Top * Window->AnimCy / Window->cy);
 
         Window->AnimX += AnimLeft;
+        Window->AnimY += AnimTop;
         Window->AnimCx -= AnimLeft + AnimRight;
-        Window->AnimCy -= (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
+        Window->AnimCy -= AnimTop + (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
     }
     Window->x += Left;
+    Window->y += Top;
     Window->cx -= Left + Right;
-    Window->cy -= Bottom;
+    Window->cy -= Top + Bottom;
     Window->SourceX = Left;
+    Window->SourceY = Top;
     Window->ClientX -= Left;
+    Window->ClientY -= Top;
     Window->DxClientX -= Left;
+    Window->DxClientY -= Top;
     Window->DxClip.left -= Left;
     Window->DxClip.right -= Left;
+    Window->DxClip.top -= Top;
+    Window->DxClip.bottom -= Top;
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         Window->CaptionButtons[Button].left -= Left;
         Window->CaptionButtons[Button].right -= Left;
+        Window->CaptionButtons[Button].top -= Top;
+        Window->CaptionButtons[Button].bottom -= Top;
     }
     if (Window->BlurRectBase <= BlurRectTotal && Window->BlurRectCount <= BlurRectTotal - Window->BlurRectBase)
     {
@@ -178,6 +197,8 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
         {
             BlurRects[Window->BlurRectBase + Index].left -= Left;
             BlurRects[Window->BlurRectBase + Index].right -= Left;
+            BlurRects[Window->BlurRectBase + Index].top -= Top;
+            BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
     }
 }
@@ -188,9 +209,173 @@ DwmSweepViews(void)
     ULONG i;
     for (i = 0; i < DWM_VIEW_CACHE_SIZE; i++)
     {
-        if (g_views[i].Used && (g_frameSeq - g_views[i].LastSeenFrame) > 256)
+        if (g_views[i].Used && !g_views[i].Pinned && (g_frameSeq - g_views[i].LastSeenFrame) > 256)
             DwmDropView(&g_views[i]);
     }
+}
+
+/* A window that closed keeps its last frame on screen for the theme's close transition */
+typedef struct _DWM_GHOST
+{
+    DWM_WIN Window;
+    DWM_SURFACE *View;
+    ULONG Start;
+    ULONG Duration;
+    ULONG Scale;
+    ULONG Curve;
+    ULONG AboveId;
+    ULONG AboveGeneration;
+} DWM_GHOST;
+
+static DWM_GHOST g_ghosts[DWM_MAX_CLOSED_WINDOWS];
+static ULONG g_stackId[DWM_MAX_WINDOWS];
+static ULONG g_stackGeneration[DWM_MAX_WINDOWS];
+static ULONG g_stackCount;
+
+static VOID
+DwmRememberStack(const DWM_WIN *Windows, ULONG Count)
+{
+    ULONG Index;
+
+    g_stackCount = min(Count, (ULONG)DWM_MAX_WINDOWS);
+    for (Index = 0; Index < g_stackCount; ++Index)
+    {
+        g_stackId[Index] = Windows[Index].SurfaceId;
+        g_stackGeneration[Index] = Windows[Index].Generation;
+    }
+}
+
+static double
+DwmCurveAt(double Progress, ULONG Curve)
+{
+    double X1 = ((Curve >> 24) & 0xFFu) / 255.0, Y1 = ((Curve >> 16) & 0xFFu) / 255.0;
+    double X2 = ((Curve >> 8) & 0xFFu) / 255.0, Y2 = (Curve & 0xFFu) / 255.0;
+    double Low = 0.0, High = 1.0, T = Progress;
+    int Step;
+
+    if (Curve == 0)
+        return Progress * Progress * (3.0 - 2.0 * Progress);
+    for (Step = 0; Step < 40; ++Step)
+    {
+        T = (Low + High) / 2.0;
+        if (3.0 * (1.0 - T) * (1.0 - T) * T * X1 + 3.0 * (1.0 - T) * T * T * X2 + T * T * T < Progress)
+            Low = T;
+        else
+            High = T;
+    }
+    return 3.0 * (1.0 - T) * (1.0 - T) * T * Y1 + 3.0 * (1.0 - T) * T * T * Y2 + T * T * T;
+}
+
+static void
+DwmGhostIntake(const DWM_FRAME_HEADER *Header)
+{
+    ULONG Index, View, Slot;
+
+    for (Index = 0; Index < Header->ClosedCount && Index < DWM_MAX_CLOSED_WINDOWS; ++Index)
+    {
+        const DWM_CLOSED_WINDOW *Closed = &Header->Closed[Index];
+        DWM_SURFACE *Found = NULL;
+
+        for (View = 0; View < DWM_VIEW_CACHE_SIZE && Found == NULL; ++View)
+        {
+            if (g_views[View].Used && g_views[View].View != NULL && g_views[View].Id == Closed->SurfaceId &&
+                g_views[View].Generation == Closed->Generation)
+                Found = &g_views[View];
+        }
+        /* FIXME: the Direct3D compositor and GPU-backed windows play no close transition */
+        if (Found == NULL || Found->Pinned || Found->Window.BaseGlobalShare != 0 || Found->Window.DxGlobalShare != 0 ||
+            DwmGpuComposeIsActive())
+            continue;
+        for (Slot = 0; Slot < ARRAYSIZE(g_ghosts) && g_ghosts[Slot].View != NULL; ++Slot)
+            ;
+        if (Slot == ARRAYSIZE(g_ghosts))
+            return;
+        g_ghosts[Slot].Window = Found->Window;
+        g_ghosts[Slot].View = Found;
+        g_ghosts[Slot].Start = GetTickCount();
+        g_ghosts[Slot].Duration = ((Closed->Transition >> 10) & 0xFFu) * DWM_TRANSITION_UNIT_MS;
+        g_ghosts[Slot].Scale = Closed->Transition & 0x3FFu;
+        g_ghosts[Slot].Curve = Closed->Curve;
+        g_ghosts[Slot].AboveId = g_ghosts[Slot].AboveGeneration = 0;
+        for (View = 0; View < g_stackCount; ++View)
+        {
+            if (g_stackId[View] == Closed->SurfaceId && g_stackGeneration[View] == Closed->Generation)
+            {
+                if (View + 1 < g_stackCount)
+                {
+                    g_ghosts[Slot].AboveId = g_stackId[View + 1];
+                    g_ghosts[Slot].AboveGeneration = g_stackGeneration[View + 1];
+                }
+                break;
+            }
+        }
+        Found->Pinned = TRUE;
+    }
+}
+
+static BOOL
+DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
+{
+    BOOL Shown = FALSE;
+    ULONG Slot;
+
+    for (Slot = 0; Slot < ARRAYSIZE(g_ghosts); ++Slot)
+    {
+        DWM_GHOST *Ghost = &g_ghosts[Slot];
+        DWM_WIN Window;
+        double Progress, Eased, Scale;
+        LONG Width, Height;
+
+        if (Ghost->View == NULL)
+            continue;
+        Shown = TRUE;
+        if (Driven >= 1 && Driven <= 1001)
+            Progress = (Driven - 1) / 1000.0;
+        else
+            Progress = Ghost->Duration != 0 ? (GetTickCount() - Ghost->Start) / (double)Ghost->Duration : 1.0;
+        if (Progress >= 1.0 || *Count >= DWM_MAX_WINDOWS)
+        {
+            Ghost->View->Pinned = FALSE;
+            Ghost->View = NULL;
+            continue;
+        }
+        Eased = DwmCurveAt(Progress, Ghost->Curve);
+        Scale = 1.0 - (1.0 - Ghost->Scale / 1000.0) * Eased;
+        Window = Ghost->Window;
+        Width = (LONG)(Window.cx * Scale + 0.5);
+        Height = (LONG)(Window.cy * Scale + 0.5);
+        Window.AnimFlags = DWM_ANIM_MOVE;
+        Window.AnimX = Window.x + (Window.cx - Width) / 2;
+        Window.AnimY = Window.y + (Window.cy - Height) / 2;
+        Window.AnimCx = Width;
+        Window.AnimCy = Height;
+        Window.Alpha = (ULONG)(((Window.LayerFlags & DWM_LWA_ALPHA) ? Window.Alpha : 255u) * (1.0 - Eased) + 0.5);
+        Window.LayerFlags |= DWM_LWA_ALPHA;
+        Window.Damaged = 1;
+        Window.BlurFlags = 0;
+        Window.BlurRectBase = Window.BlurRectCount = 0;
+        Window.ShapeRectBase = Window.ShapeRectCount = 0;
+        Window.LayerFlags &= ~DWM_WINDOW_SHAPED;
+        {
+            ULONG Position = *Count, Index;
+
+            if (Ghost->AboveId != 0)
+            {
+                for (Index = 0; Index < *Count; ++Index)
+                {
+                    if (Windows[Index].SurfaceId == Ghost->AboveId && Windows[Index].Generation == Ghost->AboveGeneration)
+                    {
+                        Position = Index;
+                        break;
+                    }
+                }
+            }
+            RtlMoveMemory(&Windows[Position + 1], &Windows[Position], (*Count - Position) * sizeof(DWM_WIN));
+            Windows[Position] = Window;
+            (*Count)++;
+        }
+    }
+    return Shown;
 }
 
 #define DWM_SHADOW_WIDE_EXTENT_96       24
@@ -199,13 +384,10 @@ DwmSweepViews(void)
 #define DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96   32
 #define DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96 18
 #define DWM_SHADOW_OFFSET_DENOMINATOR_96        3
-#define DWM_SHADOW_ACTIVE_WIDE_OPACITY  280
-#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY 220
-#define DWM_SHADOW_INACTIVE_WIDE_OPACITY 190
+#define DWM_SHADOW_ACTIVE_WIDE_OPACITY  420
+#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY 330
+#define DWM_SHADOW_INACTIVE_WIDE_OPACITY 260
 #define DWM_SHADOW_INACTIVE_TIGHT_OPACITY 150
-#define DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY 560
-#define DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY 550
-#define DWM_SHADOW_DARK_INACTIVE_OPACITY 370
 #define DWM_SHADOW_WEIGHT_SCALE         1048576.0
 
 typedef struct _DWM_SHADOW_KERNEL
@@ -215,16 +397,22 @@ typedef struct _DWM_SHADOW_KERNEL
     ULONGLONG *Prefix;
 } DWM_SHADOW_KERNEL;
 
+typedef struct _DWM_SHADOW_STYLE
+{
+    DWM_SHADOW_KERNEL Kernel;
+    double Sigma;
+    LONG Offset;
+    ULONG Opacity;
+} DWM_SHADOW_STYLE;
+
 static LONG g_shadowDpi;
 static LONG g_shadowMarginLeft;
 static LONG g_shadowMarginTop;
 static LONG g_shadowMarginRight;
 static LONG g_shadowMarginBottom;
-static LONG g_shadowActiveOffset;
-static LONG g_shadowInactiveOffset;
-static DWM_SHADOW_KERNEL g_shadowWide;
-static DWM_SHADOW_KERNEL g_shadowActiveTight;
-static DWM_SHADOW_KERNEL g_shadowInactiveTight;
+static DWM_SHADOW_STYLE g_shadowStyle[2][2];
+static DWM_SHADOW_LAYER g_shadowParams[4];
+static BOOL g_shadowTheme;
 static ULONG *g_shadowCoverWide;
 static ULONG *g_shadowCoverTight;
 static LONG g_shadowCoverWidth;
@@ -310,63 +498,116 @@ DwmShadowBuildKernel(DWM_SHADOW_KERNEL *Kernel, LONG Support, double Sigma)
     return TRUE;
 }
 
+static VOID
+DwmShadowFreeStyles(DWM_SHADOW_STYLE Style[2][2])
+{
+    ULONG Active, Layer;
+
+    for (Active = 0; Active < 2; ++Active)
+    {
+        for (Layer = 0; Layer < 2; ++Layer)
+            DwmShadowFreeKernel(&Style[Active][Layer].Kernel);
+    }
+}
+
 static BOOL
 DwmShadowInit(HDC hdcScreen)
 {
+    static const ULONG SystemOpacity[2][2] = {
+        { DWM_SHADOW_INACTIVE_WIDE_OPACITY, DWM_SHADOW_INACTIVE_TIGHT_OPACITY },
+        { DWM_SHADOW_ACTIVE_WIDE_OPACITY, DWM_SHADOW_ACTIVE_TIGHT_OPACITY } };
+    static const LONG SystemOffset[2] = { DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96, DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96 };
     LONG dpi = GetDeviceCaps(hdcScreen, LOGPIXELSX);
-    LONG wideExtent, support;
-    double wideSigma, activeTightSigma, inactiveTightSigma;
-    DWM_SHADOW_KERNEL Wide, ActiveTight, InactiveTight;
+    LONG Support[2][2], Left = 0, Top = 0, Bottom = 0;
+    DWM_SHADOW_STYLE Style[2][2];
+    ULONG Active, Layer;
 
     if (dpi <= 0)
         dpi = 96;
-    if (g_shadowWide.Prefix != NULL &&
-        g_shadowActiveTight.Prefix != NULL &&
-        g_shadowInactiveTight.Prefix != NULL &&
-        g_shadowDpi == dpi)
+    if (g_shadowStyle[0][0].Kernel.Prefix != NULL && g_shadowDpi == dpi)
         return TRUE;
 
-    wideExtent = MulDiv(DWM_SHADOW_WIDE_EXTENT_96, dpi, 96);
-    support = MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96);
-    if (wideExtent < 3)
-        wideExtent = 3;
-    if (support < wideExtent)
-        support = wideExtent;
-
-    wideSigma = (double)wideExtent / 3.0;
-    activeTightSigma = (double)wideExtent * 2.0 / 9.0;
-    inactiveTightSigma = (double)wideExtent / 9.0;
-    if (!DwmShadowBuildKernel(&Wide, support, wideSigma))
-        return FALSE;
-    if (!DwmShadowBuildKernel(&ActiveTight, support, activeTightSigma))
+    RtlZeroMemory(Style, sizeof(Style));
+    if (!g_shadowTheme)
     {
-        DwmShadowFreeKernel(&Wide);
-        return FALSE;
+        LONG wideExtent = MulDiv(DWM_SHADOW_WIDE_EXTENT_96, dpi, 96);
+        LONG support = MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96);
+
+        if (wideExtent < 3)
+            wideExtent = 3;
+        if (support < wideExtent)
+            support = wideExtent;
+        for (Active = 0; Active < 2; ++Active)
+        {
+            for (Layer = 0; Layer < 2; ++Layer)
+            {
+                Style[Active][Layer].Sigma = Layer == 0 ? (double)wideExtent / 3.0 :
+                                             (double)wideExtent * (Active ? 2.0 : 1.0) / 9.0;
+                Style[Active][Layer].Offset = MulDiv(SystemOffset[Active], dpi, 96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
+                Style[Active][Layer].Opacity = SystemOpacity[Active][Layer];
+                Support[Active][Layer] = support;
+            }
+        }
+        Left = wideExtent;
+        Top = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
+        Bottom = support;
     }
-    if (!DwmShadowBuildKernel(&InactiveTight, support, inactiveTightSigma))
+    else
     {
-        DwmShadowFreeKernel(&Wide);
-        DwmShadowFreeKernel(&ActiveTight);
-        return FALSE;
+        for (Active = 0; Active < 2; ++Active)
+        {
+            for (Layer = 0; Layer < 2; ++Layer)
+            {
+                const DWM_SHADOW_LAYER *Params = &g_shadowParams[(Active ? 0 : 2) + Layer];
+
+                /* CSS draws a box-shadow blur radius as a Gaussian of half that deviation */
+                Style[Active][Layer].Sigma = max(0.25, (double)Params->Blur * dpi / 192.0);
+                Style[Active][Layer].Offset = MulDiv(Params->OffsetY, dpi, 96);
+                Style[Active][Layer].Opacity = (Params->Alpha * 1000u + 127u) / 255u;
+                Support[Active][Layer] = max(1L, (LONG)ceil(3.0 * Style[Active][Layer].Sigma));
+                Left = max(Left, Support[Active][Layer]);
+                Top = max(Top, Support[Active][Layer] - Style[Active][Layer].Offset);
+                Bottom = max(Bottom, Support[Active][Layer] + Style[Active][Layer].Offset);
+            }
+        }
+    }
+    for (Active = 0; Active < 2; ++Active)
+    {
+        for (Layer = 0; Layer < 2; ++Layer)
+        {
+            if (!DwmShadowBuildKernel(&Style[Active][Layer].Kernel, Support[Active][Layer], Style[Active][Layer].Sigma))
+            {
+                DwmShadowFreeStyles(Style);
+                return FALSE;
+            }
+        }
     }
 
-    DwmShadowFreeKernel(&g_shadowWide);
-    DwmShadowFreeKernel(&g_shadowActiveTight);
-    DwmShadowFreeKernel(&g_shadowInactiveTight);
-    g_shadowWide = Wide;
-    g_shadowActiveTight = ActiveTight;
-    g_shadowInactiveTight = InactiveTight;
+    DwmShadowFreeStyles(g_shadowStyle);
+    RtlCopyMemory(g_shadowStyle, Style, sizeof(Style));
     g_shadowDpi = dpi;
-    g_shadowMarginLeft = wideExtent;
-    g_shadowMarginTop = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
-    g_shadowMarginRight = wideExtent;
-    g_shadowMarginBottom = support;
-    g_shadowActiveOffset = MulDiv(
-        DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96, dpi,
-        96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
-    g_shadowInactiveOffset = MulDiv(
-        DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96, dpi,
-        96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
+    g_shadowMarginLeft = Left;
+    g_shadowMarginTop = max(0L, Top);
+    g_shadowMarginRight = Left;
+    g_shadowMarginBottom = max(0L, Bottom);
+    return TRUE;
+}
+
+/* Takes the window shadow the theme published; TRUE when it changed and every shadow must be drawn again */
+static BOOL
+DwmShadowConfigure(HDC hdcScreen, const DWM_SHADOW_LAYER Params[4])
+{
+    ULONG Index;
+    BOOL Theme = FALSE;
+
+    if (RtlEqualMemory(g_shadowParams, Params, sizeof(g_shadowParams)))
+        return FALSE;
+    for (Index = 0; Index < 4; ++Index)
+        Theme = Theme || Params[Index].Blur != 0 || Params[Index].Alpha != 0 || Params[Index].OffsetY != 0;
+    RtlCopyMemory(g_shadowParams, Params, sizeof(g_shadowParams));
+    g_shadowTheme = Theme;
+    g_shadowDpi = 0;
+    DwmShadowInit(hdcScreen);
     return TRUE;
 }
 
@@ -403,7 +644,7 @@ static BYTE g_noiseTile[64 * 64];
 static BOOL g_noiseReady;
 
 #define DWM_BLUR_RADIUS_96          10
-#define DWM_BLUR_RADIUS_MAX         48
+#define DWM_BLUR_RADIUS_MAX         128
 #define DWM_BLUR_PASSES             3
 
 static BOOL
@@ -514,25 +755,6 @@ DwmUnpackAverage(ULONGLONG Sum, ULONGLONG Reciprocal)
     ULONG Blue = (ULONG)(((Sum & 0xfffffu) * Reciprocal) >> 24);
 
     return 0xff000000u | (Red << 16) | (Green << 8) | Blue;
-}
-
-static ULONG
-DwmMaterialFinish(ULONG Pixel, LONG x, LONG y)
-{
-    LONG Red = (LONG)((Pixel >> 16) & 0xffu);
-    LONG Green = (LONG)((Pixel >> 8) & 0xffu);
-    LONG Blue = (LONG)(Pixel & 0xffu);
-    LONG Luma = (Red * 77 + Green * 151 + Blue * 28) >> 8;
-    LONG Noise = (LONG)g_noiseTile[((y & 63) << 6) | (x & 63)] -
-                 DWM_MATERIAL_NOISE;
-
-    Red = Luma + (Red - Luma) * (100 + DWM_MATERIAL_SATURATION) / 100 + Noise;
-    Green = Luma + (Green - Luma) * (100 + DWM_MATERIAL_SATURATION) / 100 + Noise;
-    Blue = Luma + (Blue - Luma) * (100 + DWM_MATERIAL_SATURATION) / 100 + Noise;
-    if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
-    if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
-    if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
-    return 0xff000000u | ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
 }
 
 static void
@@ -663,129 +885,6 @@ DwmBoxBlurPass(const ULONG *Source, ULONG *Dest, LONG Width, LONG Height,
     }
 }
 
-
-/* A channel-minus-luma difference is in [-255,255]. In that domain this
- * 16-bit reciprocal gives exactly the scalar /100, including truncation
- * toward zero, while keeping the multiply in 32-bit SIMD lanes. */
-static LONG
-DwmSaturateDelta(LONG Delta)
-{
-    const ULONG Factor = (65536u * (100u + DWM_MATERIAL_SATURATION) + 99u) / 100u;
-    ULONG Magnitude = Delta < 0 ? (ULONG)-Delta : (ULONG)Delta;
-    LONG Value = (LONG)((Magnitude * Factor) >> 16);
-    return Delta < 0 ? -Value : Value;
-}
-
-static void
-DwmMaterialFinishRow(ULONG * __restrict Row, LONG Left, LONG Right, LONG y)
-{
-    while (Left < Right)
-    {
-        LONG Count = 64 - (Left & 63), i;
-        const BYTE * __restrict Noise = g_noiseTile + ((y & 63) << 6) + (Left & 63);
-        ULONG * __restrict Out = Row + Left;
-        if (Count > Right - Left) Count = Right - Left;
-        /* Contiguous noise loads let the compiler process several pixels
-         * together, without a wraparound lookup in each SIMD lane. */
-        for (i = 0; i < Count; ++i)
-        {
-            ULONG Pixel = Out[i];
-            LONG Red = (Pixel >> 16) & 255, Green = (Pixel >> 8) & 255;
-            LONG Blue = Pixel & 255;
-            LONG Luma = (Red * 77 + Green * 151 + Blue * 28) >> 8;
-            LONG Grain = (LONG)Noise[i] - DWM_MATERIAL_NOISE;
-            Red = Luma + DwmSaturateDelta(Red - Luma) + Grain;
-            Green = Luma + DwmSaturateDelta(Green - Luma) + Grain;
-            Blue = Luma + DwmSaturateDelta(Blue - Luma) + Grain;
-            if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
-            if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
-            if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
-            Out[i] = 0xff000000u | ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
-        }
-        Left += Count;
-    }
-}
-
-static void
-DwmBlurUpsample(const ULONG *Half, LONG HalfWidth, LONG HalfHeight,
-                ULONG *Composition, LONG Width,
-                LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Alpha)
-{
-    LONG x, y;
-
-    for (y = Top; y < Bottom; ++y)
-    {
-        LONG qy = 2 * y - 1;
-        LONG hy0 = qy >> 2, fy = qy & 3, hy1;
-        const ULONG *Row0, *Row1;
-        ULONG *Out = Composition + (SIZE_T)y * Width;
-
-        if (hy0 < 0) hy0 = 0;
-        if (hy0 > HalfHeight - 1) hy0 = HalfHeight - 1;
-        hy1 = (hy0 + 1 < HalfHeight) ? hy0 + 1 : hy0;
-        Row0 = Half + (SIZE_T)hy0 * HalfWidth;
-        Row1 = Half + (SIZE_T)hy1 * HalfWidth;
-        for (x = Left; x < Right; ++x)
-        {
-            /* Adjacent interior pixels share the same four samples. Keep
-             * the unrounded vertical sums until the final /16, so both
-             * outputs are identical to the original bilinear weights. */
-            if (Alpha == 255 && x > 0 && (x & 1) && x + 1 < Right &&
-                x / 2 + 1 < HalfWidth)
-            {
-                LONG hx = x / 2;
-                ULONG p00 = Row0[hx], p10 = Row0[hx + 1];
-                ULONG p01 = Row1[hx], p11 = Row1[hx + 1];
-                ULONG rb0 = (p00 & 0xff00ffu) * (4 - fy) + (p01 & 0xff00ffu) * fy;
-                ULONG rb1 = (p10 & 0xff00ffu) * (4 - fy) + (p11 & 0xff00ffu) * fy;
-                ULONG g0 = (p00 & 0xff00u) * (4 - fy) + (p01 & 0xff00u) * fy;
-                ULONG g1 = (p10 & 0xff00u) * (4 - fy) + (p11 & 0xff00u) * fy;
-                ULONG First = (((rb0 * 3 + rb1) >> 4) & 0xff00ffu) |
-                              (((g0 * 3 + g1) >> 4) & 0xff00u);
-                ULONG Second = (((rb0 + rb1 * 3) >> 4) & 0xff00ffu) |
-                               (((g0 + g1 * 3) >> 4) & 0xff00u);
-                Out[x] = First;
-                Out[x + 1] = Second;
-                ++x;
-                continue;
-            }
-            LONG qx = 2 * x - 1;
-            LONG hx0 = qx >> 2, fx = qx & 3, hx1;
-            ULONG w00, w10, w01, w11, p00, p10, p01, p11, rb, g, Blurred;
-
-            if (hx0 < 0) hx0 = 0;
-            if (hx0 > HalfWidth - 1) hx0 = HalfWidth - 1;
-            hx1 = (hx0 + 1 < HalfWidth) ? hx0 + 1 : hx0;
-            w11 = (ULONG)(fx * fy);
-            w10 = (ULONG)(fx * (4 - fy));
-            w01 = (ULONG)((4 - fx) * fy);
-            w00 = 16u - w11 - w10 - w01;
-            p00 = Row0[hx0]; p10 = Row0[hx1]; p01 = Row1[hx0]; p11 = Row1[hx1];
-            rb = (p00 & 0xff00ffu) * w00 + (p10 & 0xff00ffu) * w10 +
-                 (p01 & 0xff00ffu) * w01 + (p11 & 0xff00ffu) * w11;
-            g = (p00 & 0xff00u) * w00 + (p10 & 0xff00u) * w10 +
-                (p01 & 0xff00u) * w01 + (p11 & 0xff00u) * w11;
-            Blurred = ((rb >> 4) & 0xff00ffu) | ((g >> 4) & 0xff00u);
-            Blurred = DwmMaterialFinish(Blurred, x, y);
-            if (Alpha < 255)
-            {
-                ULONG Base = Out[x];
-                ULONG Inverse = 255u - Alpha;
-
-                Blurred =
-                    0xff000000u |
-                    ((((Blurred >> 16) & 0xffu) * Alpha +
-                      ((Base >> 16) & 0xffu) * Inverse) / 255u << 16) |
-                    ((((Blurred >> 8) & 0xffu) * Alpha +
-                      ((Base >> 8) & 0xffu) * Inverse) / 255u << 8) |
-                    (((Blurred & 0xffu) * Alpha +
-                      (Base & 0xffu) * Inverse) / 255u);
-            }
-            Out[x] = Blurred;
-        }
-        if (Alpha == 255) DwmMaterialFinishRow(Out, Left, Right, y);
-    }
-}
 
 static LONG
 DwmScaledBlurRadius(LONG Radius96)
@@ -1170,6 +1269,379 @@ DwmBlurRecordSample(BOOL Gpu, BOOL Large, const RECT *Region, LONGLONG Ticks)
     }
 }
 
+static ULONG *g_kawaseScratch;
+static SIZE_T g_kawaseScratchCount;
+
+static void
+DwmApplyBackgroundEffect(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
+                         LONG ClipLeft, LONG ClipTop, LONG ClipRight, LONG ClipBottom,
+                         const DWM_WIN *Window, const RECTL *Rectangles, ULONG Count, ULONG Alpha)
+{
+    LONG WindowX = Window->x - g_originX, WindowY = Window->y - g_originY;
+    RECTL Bounds = {0, 0, 0, 0}, Rect;
+    DWM_KAWASE_STEP Step = DwmKawaseStep(DWM_KAWASE_STRENGTH);
+    SIZE_T Needed;
+    BOOL Have = FALSE;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Rect.left = max(max(Rectangles[Index].left, 0) + WindowX, 0);
+        Rect.top = max(max(Rectangles[Index].top, 0) + WindowY, 0);
+        Rect.right = min(min(Rectangles[Index].right, Window->cx) + WindowX, Width);
+        Rect.bottom = min(min(Rectangles[Index].bottom, Window->cy) + WindowY, Height);
+        if (Rect.right <= Rect.left || Rect.bottom <= Rect.top)
+            continue;
+        if (!Have)
+        {
+            Bounds = Rect;
+            Have = TRUE;
+            continue;
+        }
+        Bounds.left = min(Bounds.left, Rect.left);
+        Bounds.top = min(Bounds.top, Rect.top);
+        Bounds.right = max(Bounds.right, Rect.right);
+        Bounds.bottom = max(Bounds.bottom, Rect.bottom);
+    }
+    if (!Have)
+        return;
+    Needed = DwmKawaseScratchCount(Bounds.right - Bounds.left, Bounds.bottom - Bounds.top, Step.Iterations);
+    if (Needed > g_kawaseScratchCount)
+    {
+        ULONG *Scratch = g_kawaseScratch ?
+            HeapReAlloc(GetProcessHeap(), 0, g_kawaseScratch, Needed * sizeof(ULONG)) :
+            HeapAlloc(GetProcessHeap(), 0, Needed * sizeof(ULONG));
+
+        if (!Scratch)
+            return;
+        g_kawaseScratch = Scratch;
+        g_kawaseScratchCount = Needed;
+    }
+    DwmKawaseBuild(Input, Width, &Bounds, DWM_KAWASE_STRENGTH, g_kawaseScratch);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Rect.left = max(max(max(Rectangles[Index].left, 0) + WindowX, Bounds.left), ClipLeft);
+        Rect.top = max(max(max(Rectangles[Index].top, 0) + WindowY, Bounds.top), ClipTop);
+        Rect.right = min(min(min(Rectangles[Index].right, Window->cx) + WindowX, Bounds.right), ClipRight);
+        Rect.bottom = min(min(min(Rectangles[Index].bottom, Window->cy) + WindowY, Bounds.bottom), ClipBottom);
+        if (Rect.right <= Rect.left || Rect.bottom <= Rect.top)
+            continue;
+        DwmKawaseCompose(Composition, Width, &Bounds, &Rect, DWM_KAWASE_STRENGTH, g_kawaseScratch, Alpha,
+                         DWM_KAWASE_NOISE, DWM_KAWASE_SATURATION, max(1L, (LONG)g_shadowDpi / 96));
+    }
+}
+
+static float *g_progressive;
+static SIZE_T g_progressiveCount;
+static ULONG *g_progressiveInput;
+static SIZE_T g_progressiveInputCount;
+static struct
+{
+    BOOL Valid;
+    LONG Width, Height, Band, Row;
+    ULONG Effect, Dpi;
+} g_progressiveKey;
+static BOOL g_glassClip;
+
+static LONG
+DwmReflect(LONG Index, LONG Count)
+{
+    LONG Period = 2 * Count;
+
+    if (Index >= 0 && Index < Count)
+        return Index;
+    Index %= Period;
+    if (Index < 0)
+        Index += Period;
+    return Index < Count ? Index : Period - 1 - Index;
+}
+
+/* One line of a Gaussian with mirrored edges, as CSS backdrop-filter blurs: exact below 8 px, three boxes above */
+static VOID
+DwmProgressiveLine(float *Values, LONG Count, LONG Step, double Sigma, const float *Kernel, double Total, LONG First,
+                   LONG Last, float *Line)
+{
+    LONG Index, Tap;
+
+    for (Index = 0; Index < Count; ++Index)
+        Line[Index] = Values[(SIZE_T)Index * Step];
+    if (Sigma < 8.0)
+    {
+        LONG Radius = (LONG)ceil(3.0 * Sigma);
+
+        for (Index = First; Index < Last; ++Index)
+        {
+            double Sum = 0.0;
+
+            if (Index >= Radius && Index + Radius < Count)
+            {
+                const float *Taps = Line + Index - Radius;
+
+                for (Tap = 0; Tap <= 2 * Radius; ++Tap)
+                    Sum += Kernel[Tap] * Taps[Tap];
+            }
+            else
+            {
+                for (Tap = -Radius; Tap <= Radius; ++Tap)
+                    Sum += Kernel[Tap + Radius] * Line[DwmReflect(Index + Tap, Count)];
+            }
+            Values[(SIZE_T)Index * Step] = (float)(Sum / Total);
+        }
+        return;
+    }
+    {
+        double Ideal = sqrt(12.0 * Sigma * Sigma / 3.0 + 1.0);
+        LONG Lower = (LONG)floor(Ideal), Pass, Boxes;
+
+        if ((Lower & 1) == 0)
+            --Lower;
+        Boxes = (LONG)floor((12.0 * Sigma * Sigma - 3.0 * Lower * Lower - 12.0 * Lower - 9.0) / (-4.0 * Lower - 4.0) + 0.5);
+        for (Pass = 0; Pass < 3; ++Pass)
+        {
+            LONG Radius = ((Pass < Boxes ? Lower : Lower + 2) - 1) / 2;
+            float *Out = Line + Count;
+            double Sum = 0.0;
+
+            for (Tap = -Radius; Tap <= Radius; ++Tap)
+                Sum += Line[DwmReflect(Tap, Count)];
+            for (Index = 0; Index < Count; ++Index)
+            {
+                Out[Index] = (float)(Sum / (2 * Radius + 1));
+                Sum += Line[DwmReflect(Index + Radius + 1, Count)] - Line[DwmReflect(Index - Radius, Count)];
+            }
+            memcpy(Line, Out, (SIZE_T)Count * sizeof(float));
+        }
+    }
+    for (Index = 0; Index < Count; ++Index)
+        Values[(SIZE_T)Index * Step] = Line[Index];
+}
+
+/* CSS backdrop-filter reads only the backdrop inside the element and mirrors it at the element's edges */
+static VOID
+DwmBlurMirrorOutside(ULONG *Half, LONG Stride, LONG Left, LONG Top, LONG Right, LONG Bottom, const RECTL *Inside)
+{
+    LONG Columns = Inside->right - Inside->left, Rows = Inside->bottom - Inside->top, x, y;
+
+    if (Columns <= 0 || Rows <= 0)
+        return;
+    for (y = Top; y < Bottom; ++y)
+    {
+        const ULONG *From = Half + (SIZE_T)(Inside->top + DwmReflect(y - Inside->top, Rows)) * Stride;
+        ULONG *To = Half + (SIZE_T)y * Stride;
+        BOOL Row = y >= Inside->top && y < Inside->bottom;
+
+        for (x = Left; x < Right; ++x)
+        {
+            if (Row && x >= Inside->left && x < Inside->right)
+            {
+                x = Inside->right - 1;
+                continue;
+            }
+            To[x] = From[Inside->left + DwmReflect(x - Inside->left, Columns)];
+        }
+    }
+}
+
+static double
+DwmProgressiveMask(ULONG Layer, double Fraction)
+{
+    double Start = Layer / 5.0, Full = (Layer + 1) / 5.0, Hold = min((Layer + 2) / 5.0, 1.0);
+
+    if (Fraction <= Start)
+        return 0.0;
+    if (Fraction < Full)
+        return (Fraction - Start) / (Full - Start);
+    if (Fraction <= Hold || Layer >= 3)
+        return 1.0;
+    return Fraction < Hold + 0.2 ? 1.0 - (Fraction - Hold) / 0.2 : 0.0;
+}
+
+/* The band's last backdrop: the filtered planes stay valid while it and the band's geometry are unchanged */
+static BOOL
+DwmProgressiveInputUnchanged(const ULONG *Input, LONG Width, LONG Left, LONG Top, LONG W, LONG H,
+                             const DWM_WIN *Window)
+{
+    SIZE_T Plane = (SIZE_T)W * H;
+    LONG Row = Top - (Window->y - g_originY), y;
+    ULONG Dpi = g_shadowDpi > 0 ? g_shadowDpi : 96;
+    BOOL Same = g_progressiveKey.Valid && g_progressiveKey.Width == W && g_progressiveKey.Height == H &&
+                g_progressiveKey.Band == Window->cy && g_progressiveKey.Row == Row &&
+                g_progressiveKey.Effect == Window->ProgressiveBlur && g_progressiveKey.Dpi == Dpi;
+
+    for (y = 0; Same && y < H; ++y)
+        Same = !memcmp(g_progressiveInput + (SIZE_T)y * W, Input + (SIZE_T)(Top + y) * Width + Left, W * sizeof(ULONG));
+    if (Same)
+        return TRUE;
+    g_progressiveKey.Valid = FALSE;
+    if (Plane > g_progressiveInputCount)
+    {
+        ULONG *Buffer = g_progressiveInput ? HeapReAlloc(GetProcessHeap(), 0, g_progressiveInput, Plane * sizeof(ULONG)) :
+                                             HeapAlloc(GetProcessHeap(), 0, Plane * sizeof(ULONG));
+
+        if (!Buffer)
+            return FALSE;
+        g_progressiveInput = Buffer;
+        g_progressiveInputCount = Plane;
+    }
+    for (y = 0; y < H; ++y)
+        memcpy(g_progressiveInput + (SIZE_T)y * W, Input + (SIZE_T)(Top + y) * Width + Left, W * sizeof(ULONG));
+    g_progressiveKey.Width = W;
+    g_progressiveKey.Height = H;
+    g_progressiveKey.Band = Window->cy;
+    g_progressiveKey.Row = Row;
+    g_progressiveKey.Effect = Window->ProgressiveBlur;
+    g_progressiveKey.Dpi = Dpi;
+    g_progressiveKey.Valid = TRUE;
+    return FALSE;
+}
+
+static VOID
+DwmProgressiveFilter(const ULONG *Input, LONG Width, LONG Left, LONG Top, LONG W, LONG H, const DWM_WIN *Window,
+                     float *Current)
+{
+    SIZE_T Plane = (SIZE_T)W * H;
+    LONG Band = Window->cy, x, y;
+    double Scale = (g_shadowDpi > 0 ? g_shadowDpi : 96) / 96.0;
+    ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur), Layer, Channel;
+    BOOL Bottomward = DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur) == DWM_PROGRESSIVE_BOTTOM;
+    float *Blurred, *Line;
+
+    Blurred = Current + 3 * Plane;
+    Line = Blurred + 3 * Plane;
+    for (y = 0; y < H; ++y)
+    {
+        const ULONG *Row = Input + (SIZE_T)(Top + y) * Width + Left;
+
+        for (x = 0; x < W; ++x)
+        {
+            Current[(SIZE_T)y * W + x] = (float)((Row[x] >> 16) & 0xFF);
+            Current[Plane + (SIZE_T)y * W + x] = (float)((Row[x] >> 8) & 0xFF);
+            Current[2 * Plane + (SIZE_T)y * W + x] = (float)(Row[x] & 0xFF);
+        }
+    }
+    for (Layer = 0; Layer < 5; ++Layer)
+    {
+        double Sigma = Strength * Scale / (double)(1u << (4 - Layer));
+        LONG Radius = Sigma < 8.0 ? (LONG)ceil(3.0 * Sigma) : 0, Tap;
+        float Kernel[49];
+        double Total = 0.0;
+
+        for (Tap = -Radius; Tap <= Radius; ++Tap)
+            Total += Kernel[Tap + Radius] = (float)exp(-0.5 * (Tap / Sigma) * (Tap / Sigma));
+        LONG First = H, Last = 0, RowsFirst = 0, RowsLast = H;
+
+        for (y = 0; y < H; ++y)
+        {
+            LONG Row = Top + y - (Window->y - g_originY);
+
+            if (DwmProgressiveMask(Layer, (Bottomward ? Row + 0.5 : Band - Row - 0.5) / Band) > 0.0)
+            {
+                First = min(First, y);
+                Last = y + 1;
+            }
+        }
+        if (First >= Last)
+            continue;
+        /* An exact layer only feeds the rows its mask keeps, from the rows its kernel reaches */
+        if (Radius > 0 && Radius < H)
+        {
+            RowsFirst = max(First - Radius, 0L);
+            RowsLast = min(Last + Radius, H);
+        }
+        else
+        {
+            First = 0;
+            Last = H;
+        }
+        memcpy(Blurred, Current, 3 * Plane * sizeof(float));
+        for (Channel = 0; Channel < 3; ++Channel)
+        {
+            float *Values = Blurred + Channel * Plane;
+
+            for (y = RowsFirst; y < RowsLast; ++y)
+                DwmProgressiveLine(Values + (SIZE_T)y * W, W, 1, Sigma, Kernel, Total, 0, W, Line);
+            for (x = 0; x < W; ++x)
+                DwmProgressiveLine(Values + x, H, W, Sigma, Kernel, Total, First, Last, Line);
+        }
+        for (y = 0; y < H; ++y)
+        {
+            LONG Row = Top + y - (Window->y - g_originY);
+            double Fraction = (Bottomward ? Row + 0.5 : Band - Row - 0.5) / Band;
+            float Mask = (float)DwmProgressiveMask(Layer, Fraction);
+
+            if (Mask <= 0.0f)
+                continue;
+            for (Channel = 0; Channel < 3; ++Channel)
+            {
+                float *To = Current + Channel * Plane + (SIZE_T)y * W;
+                const float *From = Blurred + Channel * Plane + (SIZE_T)y * W;
+
+                for (x = 0; x < W; ++x)
+                    To[x] += (From[x] - To[x]) * Mask;
+            }
+        }
+    }
+}
+
+/* The spec's progressive blur: layer t blurs what the layers below it left by Strength / 2^(4 - t) px, inside the
+ * window only, under a mask that ramps in over the fifth of the window before its own and holds over the next */
+static VOID
+DwmApplyProgressiveBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
+                        LONG ClipLeft, LONG ClipTop, LONG ClipRight, LONG ClipBottom,
+                        const DWM_WIN *Window, ULONG Alpha)
+{
+    LONG Left = max(Window->x - g_originX, 0L), Top = max(Window->y - g_originY, 0L);
+    LONG Right = min(Window->x - g_originX + Window->cx, Width), Bottom = min(Window->y - g_originY + Window->cy, Height);
+    LONG W = Right - Left, H = Bottom - Top, Band = Window->cy, x, y;
+    ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur), Channel;
+    SIZE_T Plane, Needed;
+    float *Current;
+
+    if (W <= 0 || H <= 0 || Band <= 0 || Strength == 0 || Alpha == 0)
+        return;
+    Plane = (SIZE_T)W * H;
+    Needed = 6 * Plane + 2 * (SIZE_T)max(W, H);
+    if (Needed > g_progressiveCount)
+    {
+        float *Buffer = g_progressive ? HeapReAlloc(GetProcessHeap(), 0, g_progressive, Needed * sizeof(float)) :
+                                        HeapAlloc(GetProcessHeap(), 0, Needed * sizeof(float));
+
+        if (!Buffer)
+            return;
+        g_progressive = Buffer;
+        g_progressiveCount = Needed;
+    }
+    Current = g_progressive;
+    if (DwmProgressiveInputUnchanged(Input, Width, Left, Top, W, H, Window))
+        DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT, Plane * 4);
+    else
+    {
+        DwmProgressiveFilter(Input, Width, Left, Top, W, H, Window, Current);
+        DptCount(&g_DwmPresentTrace, DPT_BLUR_FILTER, Plane * 4);
+    }
+    for (y = max(Top, ClipTop); y < min(Bottom, ClipBottom); ++y)
+    {
+        const ULONG *Source = Input + (SIZE_T)y * Width;
+        ULONG *Row = Composition + (SIZE_T)y * Width;
+
+        for (x = max(Left, ClipLeft); x < min(Right, ClipRight); ++x)
+        {
+            SIZE_T At = (SIZE_T)(y - Top) * W + (x - Left);
+            ULONG Pixel = Source[x], Out = Pixel & 0xFF000000u;
+
+            for (Channel = 0; Channel < 3; ++Channel)
+            {
+                ULONG Shift = 16 - 8 * Channel;
+                double Before = (Pixel >> Shift) & 0xFF;
+                double After = Before + (Current[Channel * Plane + At] - Before) * Alpha / 255.0;
+
+                Out |= (ULONG)min(255.0, max(0.0, floor(After + 0.5))) << Shift;
+            }
+            Row[x] = Out;
+        }
+    }
+}
+
 static void
 DwmApplyBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
              LONG ClipLeft, LONG ClipTop, LONG ClipRight, LONG ClipBottom,
@@ -1205,6 +1677,20 @@ DwmApplyBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
         Count = Window->BlurRectCount;
         if (Rectangle == NULL || Count == 0)
             return;
+    }
+    if (Window->BackdropGlass != 0)
+        Radius = DwmScaledBlurRadius((LONG)DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass));
+    else if (Window->BlurFlags & DWM_BLUR_PROGRESSIVE)
+    {
+        DwmApplyProgressiveBlur(Input, Composition, Width, Height, ClipLeft, ClipTop, ClipRight, ClipBottom, Window,
+                                Alpha);
+        return;
+    }
+    else if (Window->BlurFlags & DWM_BLUR_BACKGROUND_EFFECT)
+    {
+        DwmApplyBackgroundEffect(Input, Composition, Width, Height, ClipLeft, ClipTop, ClipRight, ClipBottom,
+                                 Window, Rectangle, Count, Alpha);
+        return;
     }
     if (!DwmEnsureBlurBuffers(Width, Height))
         return;
@@ -1246,7 +1732,7 @@ DwmApplyBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
     /* Non-client glass is four thin strips, not the opaque client between
      * them. Filter the strips separately when their halos cost less than the
      * bounding box. Keep the existing GPU calibration for dense regions. */
-    if (Count <= ARRAYSIZE(Regions) && RegionCount > 1 &&
+    if (Count <= ARRAYSIZE(Regions) && RegionCount > 1 && !(Window->BackdropGlass != 0 && g_glassClip) &&
         (g_blurUseGpu == 0 || !DwmGpuIsActive()))
     {
         ULONGLONG SparsePixels = 0;
@@ -1282,6 +1768,14 @@ DwmApplyBlur(const ULONG *Input, ULONG *Composition, LONG Width, LONG Height,
                       (hT - Reach < 0) ? 0 : hT - Reach,
                       (hR + Reach > HalfWidth) ? HalfWidth : hR + Reach,
                       (hB + Reach > HalfHeight) ? HalfHeight : hB + Reach);
+    if (Window->BackdropGlass != 0 && g_glassClip)
+    {
+        RECTL Inside = {max(0L, (WindowX + 1) / 2), max(0L, (WindowY + 1) / 2),
+                        min(HalfWidth, (WindowX + Window->cx) / 2), min(HalfHeight, (WindowY + Window->cy) / 2)};
+
+        DwmBlurMirrorOutside(g_blurSource, HalfWidth, max(0L, hL - Reach), max(0L, hT - Reach),
+                             min(HalfWidth, hR + Reach), min(HalfHeight, hB + Reach), &Inside);
+    }
 
     DwmStatCounter(&BlurDown);
 
@@ -1413,7 +1907,7 @@ Upsample:
             continue;
         DwmBlurUpsample(Result, HalfWidth, HalfHeight, Composition, Width,
                         Clipped.left, Clipped.top, Clipped.right,
-                        Clipped.bottom, Alpha);
+                        Clipped.bottom, Alpha, g_noiseTile, Window->BackdropGlass);
     }
     DwmStatCounter(&BlurEnd);
     if (g_frameStats)
@@ -1449,10 +1943,15 @@ DwmCaptureReads(const DWM_WIN *Windows, ULONG First, ULONG Last,
     return FALSE;
 }
 
+const RECTL *g_DwmShapeRects;
+ULONG g_DwmShapeRectTotal;
+
 static BOOL
 DwmWindowIsOpaque(const DWM_WIN *Window)
 {
     if (!DwmWindowHasBase(Window))
+        return FALSE;
+    if (Window->LayerFlags & DWM_WINDOW_SHAPED)
         return FALSE;
     if (Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -1523,6 +2022,7 @@ DwmWindowInner(const DWM_WIN *Window, RECT *Inner)
 
     if (Window->cx <= 0 || Window->cy <= 0 || Window->ClientWidth <= 0 || Window->ClientHeight <= 0 ||
         Window->AnimFlags != 0 || Window->ContentBackdrop != 0 || Window->BlurRectCount != 0 ||
+        (Window->LayerFlags & DWM_WINDOW_SHAPED) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
                                DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) ||
@@ -1725,13 +2225,27 @@ DwmWindowIsHidden(const DWM_WIN *Windows, ULONG Count, ULONG Index,
 static BOOL
 DwmWindowBlursBackdrop(const DWM_WIN *Window)
 {
-    if (Window->AnimFlags != 0 && Window->BackdropType != DWM_BACKDROP_TRANSIENT)
+    if (Window->AnimFlags != 0 && Window->BackdropType != DWM_BACKDROP_TRANSIENT &&
+        !(Window->BlurFlags & DWM_BLUR_BACKGROUND_EFFECT))
         return FALSE;
     if (Window->BlurFlags & DWM_BLUR_ENABLE)
         return TRUE;
     return Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
            Window->BackdropRegion != 0 &&
            !(Window->BlurFlags & DWM_BLUR_DISABLE_FILTER);
+}
+
+/* Pixels outside a blurred window's damage that its filter still reads, at its own radius */
+static LONG
+DwmWindowBlurReach(const DWM_WIN *Window)
+{
+    LONG Radius = Window->BackdropGlass != 0 ?
+                  DwmScaledBlurRadius((LONG)DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass)) :
+                  Window->BackdropType == DWM_BACKDROP_TRANSIENT ? DwmMaterialBlurRadius() : DwmBlurRadius();
+    LONG Reach = 2 * (((Radius + 1) / 2) * DWM_BLUR_PASSES + 2);
+    LONG Margin = DwmBlurRadius() * DWM_BLUR_PASSES + 1;
+
+    return Reach > Margin ? Reach : Margin;
 }
 
 #define DWM_CORNER_MAX_RECTS 129
@@ -1750,6 +2264,7 @@ DwmChannelDistance(ULONG a, ULONG b)
     if (db > dr) dr = db;
     return (ULONG)dr;
 }
+
 
 static ULONG
 DwmMaterialWeight(ULONG Color, ULONG Key)
@@ -2011,6 +2526,7 @@ typedef struct
     ULONG *Input, *Output;
     LONG Width, Height;
     LONG Radius;
+    ULONG Glass;
     RECTL Bounds, Source;
     BOOL Valid;
     DWM_WIN Lower[DWM_MAX_WINDOWS];
@@ -2304,10 +2820,12 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
     RECTL Current, CurrentSource, Overlap, OverlapSource, Missing[4];
     DWM_WIN CacheWindow;
     ULONGLONG Pixels, CurrentArea, OverlapArea;
-    LONG Radius = DwmMaterialBlurRadius();
+    LONG Radius = Window->BackdropGlass != 0 ?
+                  DwmScaledBlurRadius((LONG)DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass)) : DwmMaterialBlurRadius();
     ULONG Index;
     BOOL Reuse = FALSE;
     BOOL SceneEqual = FALSE;
+    BOOL Faded = (Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255;
 
     if (!DwmBackdropBlurBounds(Width, Height, ClipLeft, ClipTop,
                                ClipRight, ClipBottom, Window, Rectangles,
@@ -2315,11 +2833,14 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
         return NULL;
     CurrentArea = (ULONGLONG)(Current.right - Current.left) *
                   (ULONGLONG)(Current.bottom - Current.top);
-    if (((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
-        (DwmGpuIsActive() &&
-         (Pixels >= DWM_BLUR_LARGE_PIXELS * 4ull ?
-              g_blurLargeUseGpu : g_blurUseGpu) != 0) || Pixels < 65536 ||
-        Pixels < CurrentArea / 2 ||
+    if (Faded && Window->Alpha == 0)
+        return NULL;
+    /* A faded glass shows over the sharp backdrop: blur it outside the composition */
+    if ((!Faded &&
+         ((DwmGpuIsActive() &&
+           (Pixels >= DWM_BLUR_LARGE_PIXELS * 4ull ?
+                g_blurLargeUseGpu : g_blurUseGpu) != 0) || Pixels < 65536 ||
+          Pixels < CurrentArea / 2)) ||
         !DwmSelectBackdropCache(Window, Width, Height))
     {
         DptCount(&g_DwmPresentTrace, DPT_BLUR_FILTER, Pixels * 4);
@@ -2338,6 +2859,7 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
     Overlap.bottom = Current.bottom < g_backdropCache->Bounds.bottom ?
                      Current.bottom : g_backdropCache->Bounds.bottom;
     if (g_backdropCache->Valid && g_backdropCache->Radius == Radius &&
+        g_backdropCache->Glass == Window->BackdropGlass &&
         Overlap.right > Overlap.left && Overlap.bottom > Overlap.top)
     {
         OverlapArea = (ULONGLONG)(Overlap.right - Overlap.left) *
@@ -2359,7 +2881,7 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
         DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT,
                  (ULONGLONG)(Current.right - Current.left) * (Current.bottom - Current.top) * 4);
         if (g_frameStats) ++g_statBackdropCacheHits;
-        if (Direct)
+        if (Direct || Faded)
             return g_backdropCache->Output;
         DwmCopyBackdropShape(Composition, g_backdropCache->Output, Width, Height,
                              ClipLeft, ClipTop, ClipRight, ClipBottom,
@@ -2376,6 +2898,7 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
         DwmCopyBackdropRect(g_backdropCache->Input, Composition, Width,
                             &CurrentSource);
     CacheWindow = *Window;
+    CacheWindow.LayerFlags &= ~DWM_LWA_ALPHA;
     CacheWindow.BlurFlags = DWM_BLUR_ENABLE |
                             DWM_BLUR_REGION_ENTIRE_WINDOW;
     CacheWindow.BlurRectCount = 0;
@@ -2415,9 +2938,10 @@ DwmApplyBackdropBlurCached(ULONG *Composition, LONG Width, LONG Height,
     g_backdropCache->Bounds = Current;
     g_backdropCache->Source = CurrentSource;
     g_backdropCache->Radius = Radius;
+    g_backdropCache->Glass = Window->BackdropGlass;
     g_backdropCache->Valid = TRUE;
     DwmBackdropStoreScene(Window, Lower, LowerCount);
-    if (Direct)
+    if (Direct || Faded)
         return g_backdropCache->Output;
     DwmCopyBackdropShape(Composition, g_backdropCache->Output, Width, Height,
                          ClipLeft, ClipTop, ClipRight, ClipBottom,
@@ -2437,6 +2961,9 @@ DwmApplyBackdropBlur(ULONG *Composition, LONG Width, LONG Height,
 
     if (Window->BackdropType != DWM_BACKDROP_TRANSIENT ||
         (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER))
+        return NULL;
+    if (Window->BackdropGlass != 0 && DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass) == 0 &&
+        DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) == 100)
         return NULL;
 
     BlurWindow = *Window;
@@ -2568,6 +3095,47 @@ DwmBlendShadowSpan(ULONG *Row, LONG X0, LONG X1, ULONG WideY, ULONG TightY)
     }
 }
 
+static VOID
+DwmBlendFrameOutline(ULONG *comp, LONG clipL, LONG clipT, LONG clipR, LONG clipB, const DWM_WIN *w)
+{
+    RECT Clip = { clipL, clipT, clipR, clipB };
+    DWM_WIN AnimatedWindow;
+    ULONG Rgb;
+
+    if (!DwmFrameOutlineColor(w, &Rgb))
+        return;
+    if (w->AnimFlags != 0)
+    {
+        AnimatedWindow = *w;
+        AnimatedWindow.x = w->AnimX;
+        AnimatedWindow.y = w->AnimY;
+        AnimatedWindow.cx = w->AnimCx;
+        AnimatedWindow.cy = w->AnimCy;
+        w = &AnimatedWindow;
+    }
+    DwmFrameBlendOutline(comp, g_W, g_H, &Clip, g_originX, g_originY, w, Rgb);
+}
+
+static BOOL
+DwmGpuFrameOutline(const DWM_WIN *w)
+{
+    DWM_WIN AnimatedWindow;
+    ULONG Rgb;
+
+    if (!DwmFrameOutlineColor(w, &Rgb))
+        return TRUE;
+    if (w->AnimFlags != 0)
+    {
+        AnimatedWindow = *w;
+        AnimatedWindow.x = w->AnimX;
+        AnimatedWindow.y = w->AnimY;
+        AnimatedWindow.cx = w->AnimCx;
+        AnimatedWindow.cy = w->AnimCy;
+        w = &AnimatedWindow;
+    }
+    return DwmGpuComposeOutline(w, g_originX, g_originY, Rgb);
+}
+
 static BOOL
 DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
                LONG clipL, LONG clipT, LONG clipR, LONG clipB,
@@ -2599,14 +3167,11 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     LONGLONG shadowRight = ownerRight + g_shadowMarginRight;
     LONGLONG shadowBottom = ownerBottom + g_shadowMarginBottom;
     LONG y0, y1, x0, x1, x, y;
-    ULONG wideOpacity, tightOpacity, windowAlpha = 255;
-    const DWM_SHADOW_KERNEL *tightKernel;
-    LONG verticalOffset;
-    BOOL active, dark;
+    ULONG windowAlpha = 255;
+    const DWM_SHADOW_STYLE *wide, *tight;
+    BOOL active;
 
-    if (g_shadowWide.Prefix == NULL ||
-        g_shadowActiveTight.Prefix == NULL ||
-        g_shadowInactiveTight.Prefix == NULL ||
+    if (g_shadowStyle[0][0].Kernel.Prefix == NULL ||
         w->cx <= 0 || w->cy <= 0 ||
         !(w->LayerFlags & DWM_WINDOW_NC_SHADOW))
         return TRUE;
@@ -2639,16 +3204,17 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
             return TRUE;
         }
 
-        if (monitorInfo.rcWork.left > monitorInfo.rcMonitor.left &&
+        /* A theme shadow is drawn as CSS draws it: under the appbars stacked above the window */
+        if (!g_shadowTheme && monitorInfo.rcWork.left > monitorInfo.rcMonitor.left &&
             shadowLeft < workLeft)
             shadowLeft = workLeft;
-        if (monitorInfo.rcWork.top > monitorInfo.rcMonitor.top &&
+        if (!g_shadowTheme && monitorInfo.rcWork.top > monitorInfo.rcMonitor.top &&
             shadowTop < workTop)
             shadowTop = workTop;
-        if (monitorInfo.rcWork.right < monitorInfo.rcMonitor.right &&
+        if (!g_shadowTheme && monitorInfo.rcWork.right < monitorInfo.rcMonitor.right &&
             shadowRight > workRight)
             shadowRight = workRight;
-        if (monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom &&
+        if (!g_shadowTheme && monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom &&
             shadowBottom > workBottom)
             shadowBottom = workBottom;
     }
@@ -2669,32 +3235,8 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
         return TRUE;
 
     active = (w->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
-    dark = (w->LayerFlags & DWM_WINDOW_DARK) != 0;
-    tightKernel = active ? &g_shadowActiveTight : &g_shadowInactiveTight;
-    verticalOffset = active ? g_shadowActiveOffset : g_shadowInactiveOffset;
-    if (dark)
-    {
-        if (active)
-        {
-            wideOpacity = DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY;
-            tightOpacity = DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY;
-        }
-        else
-        {
-            wideOpacity = DWM_SHADOW_DARK_INACTIVE_OPACITY;
-            tightOpacity = 0;
-        }
-    }
-    else if (active)
-    {
-        wideOpacity = DWM_SHADOW_ACTIVE_WIDE_OPACITY;
-        tightOpacity = DWM_SHADOW_ACTIVE_TIGHT_OPACITY;
-    }
-    else
-    {
-        wideOpacity = DWM_SHADOW_INACTIVE_WIDE_OPACITY;
-        tightOpacity = DWM_SHADOW_INACTIVE_TIGHT_OPACITY;
-    }
+    wide = &g_shadowStyle[active][0];
+    tight = &g_shadowStyle[active][1];
     if (w->LayerFlags & DWM_LWA_ALPHA)
         windowAlpha = w->Alpha;
 
@@ -2702,9 +3244,9 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     {
         RECT Bounds = {x0, y0, x1, y1};
         return DwmGpuComposeShadow(&Bounds, ownerX, ownerY, w->cx, w->cy,
-                                  verticalOffset, g_shadowMarginLeft,
+                                  (FLOAT)wide->Sigma, (FLOAT)tight->Sigma, wide->Offset, tight->Offset,
                                   (LONG)min(w->CornerRadius, (ULONG)min(w->cx / 2, w->cy / 2)),
-                                  active, wideOpacity, tightOpacity, windowAlpha);
+                                  wide->Opacity, tight->Opacity, windowAlpha);
     }
 
     if (!DwmEnsureShadowCoverage(scrW))
@@ -2715,8 +3257,8 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
         for (x = x0; x < x1; ++x)
         {
             LONGLONG Position = (LONGLONG)x - ownerX;
-            ULONG Wide = DwmShadowCoverage(&g_shadowWide, Position, w->cx);
-            ULONG Tight = DwmShadowCoverage(tightKernel, Position, w->cx);
+            ULONG Wide = DwmShadowCoverage(&wide->Kernel, Position, w->cx);
+            ULONG Tight = DwmShadowCoverage(&tight->Kernel, Position, w->cx);
 
             g_shadowCoverWide[x] = (Wide * 256u + 32767u) / 65535u;
             g_shadowCoverTight[x] = (Tight * 256u + 32767u) / 65535u;
@@ -2735,13 +3277,12 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     for (y = y0; y < y1; y++)
     {
         ULONG *row = comp + (SIZE_T)y * scrW;
-        LONGLONG PositionY = (LONGLONG)y - ownerY - verticalOffset;
-        ULONG WideY = DwmShadowCoverage(&g_shadowWide, PositionY, w->cy);
-        ULONG TightY = DwmShadowCoverage(tightKernel, PositionY, w->cy);
+        ULONG WideY = DwmShadowCoverage(&wide->Kernel, (LONGLONG)y - ownerY - wide->Offset, w->cy);
+        ULONG TightY = DwmShadowCoverage(&tight->Kernel, (LONGLONG)y - ownerY - tight->Offset, w->cy);
 
-        WideY = (ULONG)(((ULONGLONG)WideY * wideOpacity * windowAlpha) /
+        WideY = (ULONG)(((ULONGLONG)WideY * wide->Opacity * windowAlpha) /
                         (65535ull * 1000ull));
-        TightY = (ULONG)(((ULONGLONG)TightY * tightOpacity * windowAlpha) /
+        TightY = (ULONG)(((ULONGLONG)TightY * tight->Opacity * windowAlpha) /
                          (65535ull * 1000ull));
         if (WideY == 0 && TightY == 0)
             continue;
@@ -2789,7 +3330,7 @@ DwmDivideChannel255(LONG Value)
 static void
 DwmBlendConstantGlass(ULONG * __restrict Dest,
                       const ULONG * __restrict Base, LONG Count,
-                      ULONG Color, ULONG Key, ULONG Opacity, ULONG Weight)
+                      ULONG Color, ULONG Key, ULONG ColorizationKey, ULONG Opacity, ULONG Weight, ULONG Glass)
 {
     LONG Red = (Color >> 16) & 255, Green = (Color >> 8) & 255;
     LONG Blue = Color & 255;
@@ -2798,9 +3339,12 @@ DwmBlendConstantGlass(ULONG * __restrict Dest,
     LONG Shift = (255u - Opacity) * Weight / 255u;
     LONG Index;
 
+    Red += DwmThemeGlassTint(Glass, ColorizationKey, Key, 16, Opacity, Weight);
+    Green += DwmThemeGlassTint(Glass, ColorizationKey, Key, 8, Opacity, Weight);
+    Blue += DwmThemeGlassTint(Glass, ColorizationKey, Key, 0, Opacity, Weight);
     for (Index = 0; Index < Count; ++Index)
     {
-        ULONG Under = Base[Index];
+        ULONG Under = DwmWindowGlassPixel(Glass, Base[Index], Key, ColorizationKey);
         LONG R = Red + DwmDivideChannel255(
             ((LONG)((Under >> 16) & 255) - KeyRed) * Shift);
         LONG G = Green + DwmDivideChannel255(
@@ -2819,20 +3363,23 @@ static void
 DwmBlendGlassSpan(ULONG * __restrict Dest, const ULONG * __restrict Base,
                   const ULONG * __restrict Source,
                   LONG Count, ULONG BackdropKey, ULONG ColorizationKey,
-                  ULONG Opacity)
+                  ULONG Opacity, ULONG Glass)
 {
     LONG Index;
 
     for (Index = 0; Index < Count; ++Index)
     {
-        ULONG Color = Source[Index], Under = Base[Index];
+        ULONG Color = Source[Index], Under = DwmWindowGlassPixel(Glass, Base[Index], BackdropKey, ColorizationKey);
         ULONG Near = DwmChannelDistance(Color, BackdropKey);
         ULONG Other = DwmChannelDistance(Color, ColorizationKey);
-        ULONG Key = Other < Near ? ColorizationKey : BackdropKey;
+        ULONG Key = Glass == 0 && Other < Near ? ColorizationKey : BackdropKey;
         ULONG Weight, Shift;
         LONG Red, Green, Blue;
 
         Weight = DwmMaterialWeight(Color, Key);
+        if (Glass != 0)
+            Weight = DwmThemeGlassWeight(Color, Opacity, Weight);
+        Key = BackdropKey;
         Shift = (255u - Opacity) * Weight / 255u;
         Red = ((Color >> 16) & 255) + DwmDivideChannel255(
             ((LONG)((Under >> 16) & 255) -
@@ -2842,6 +3389,9 @@ DwmBlendGlassSpan(ULONG * __restrict Dest, const ULONG * __restrict Base,
              (LONG)((Key >> 8) & 255)) * (LONG)Shift);
         Blue = (Color & 255) + DwmDivideChannel255(
             ((LONG)(Under & 255) - (LONG)(Key & 255)) * (LONG)Shift);
+        Red += DwmThemeGlassTint(Glass, ColorizationKey, Key, 16, Opacity, Weight);
+        Green += DwmThemeGlassTint(Glass, ColorizationKey, Key, 8, Opacity, Weight);
+        Blue += DwmThemeGlassTint(Glass, ColorizationKey, Key, 0, Opacity, Weight);
         if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
         if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
         if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
@@ -2859,7 +3409,8 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
     ULONG Key = BackdropKey, Weight = 0, Shift;
     LONG Red, Green, Blue;
 
-    if (Other < Near)
+    /* A theme glass tints toward its colorization: only the backdrop colour it paints is glass */
+    if (Other < Near && Window->BackdropGlass == 0)
     {
         Near = Other;
         Key = ColorizationKey;
@@ -2880,6 +3431,8 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
     if (Weight == 0)
         return Source;
 
+    Under = DwmWindowGlassPixel(Window->BackdropGlass, Under, BackdropKey, ColorizationKey);
+    Key = BackdropKey;
     Shift = (255u - Window->BackdropOpacity) * Weight / 255u;
     Red = (LONG)((Source >> 16) & 0xFFu) +
           ((LONG)((Under >> 16) & 0xFFu) - (LONG)((Key >> 16) & 0xFFu)) * (LONG)Shift / 255;
@@ -2887,10 +3440,65 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
             ((LONG)((Under >> 8) & 0xFFu) - (LONG)((Key >> 8) & 0xFFu)) * (LONG)Shift / 255;
     Blue = (LONG)(Source & 0xFFu) +
            ((LONG)(Under & 0xFFu) - (LONG)(Key & 0xFFu)) * (LONG)Shift / 255;
+    Red += DwmThemeGlassTint(Window->BackdropGlass, ColorizationKey, Key, 16, Window->BackdropOpacity, Weight);
+    Green += DwmThemeGlassTint(Window->BackdropGlass, ColorizationKey, Key, 8, Window->BackdropOpacity, Weight);
+    Blue += DwmThemeGlassTint(Window->BackdropGlass, ColorizationKey, Key, 0, Window->BackdropOpacity, Weight);
     if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
     if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
     if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
     return ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
+}
+
+#define DWM_RIM_LEFT    0x01u
+#define DWM_RIM_TOP     0x02u
+#define DWM_RIM_RIGHT   0x04u
+#define DWM_RIM_BOTTOM  0x08u
+#define DWM_RIM_ENABLED 0x10u
+
+/* TODO: bend the backdrop inward along the edge as the GPU material does */
+static LONG
+DwmRimLight(const DWM_WIN *Window, LONG X, LONG Row, ULONG Edges)
+{
+    const float Exposed[4] =
+    {
+        (Edges & DWM_RIM_LEFT) ? 1.0f : 0.0f, (Edges & DWM_RIM_TOP) ? 1.0f : 0.0f,
+        (Edges & DWM_RIM_RIGHT) ? 1.0f : 0.0f, (Edges & DWM_RIM_BOTTOM) ? 1.0f : 0.0f
+    };
+    LONG Radius = (LONG)min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
+    LONG Reach = Radius + DWM_MATERIAL_RIM_REACH;
+
+    if (!((X < Reach && (Edges & DWM_RIM_LEFT)) || (Row < Reach && (Edges & DWM_RIM_TOP)) ||
+          (X >= Window->cx - Reach && (Edges & DWM_RIM_RIGHT)) ||
+          (Row >= Window->cy - Reach && (Edges & DWM_RIM_BOTTOM))))
+        return 0;
+    return (LONG)floorf(DwmMaterialRimLight(X + 0.5f, Row + 0.5f, (float)Window->cx, (float)Window->cy,
+                                              (float)Radius, Exposed) + 0.5f);
+}
+
+static ULONG
+DwmRimPixel(ULONG Pixel, LONG Light)
+{
+    LONG Red = (LONG)((Pixel >> 16) & 0xFFu) + Light;
+    LONG Green = (LONG)((Pixel >> 8) & 0xFFu) + Light;
+    LONG Blue = (LONG)(Pixel & 0xFFu) + Light;
+
+    if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
+    if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
+    if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
+    return (Pixel & 0xFF000000u) | ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
+}
+
+static ULONG
+DwmFrameButtonBackground(const DWM_WIN *Window, const BYTE *Pixels, ULONG Button)
+{
+    const RECTL *Rect = &Window->CaptionButtons[Button];
+    ULONG Pixel;
+
+    if (Pixels == NULL || Rect->left < 0 || Rect->top < 0 || Rect->right <= Rect->left || Rect->bottom <= Rect->top ||
+        Rect->right > Window->cx || Rect->bottom > Window->cy)
+        return DwmFrameKey(Window);
+    Pixel = ((const ULONG *)(Pixels + (SIZE_T)Rect->top * Window->Stride))[Rect->left];
+    return (Pixel >> 24) == 0 && (Pixel & 0x00FFFFFFu) != 0 ? Pixel & 0x00FFFFFFu : DwmFrameKey(Window);
 }
 
 static void
@@ -2899,7 +3507,7 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
                   const DWM_WIN *Window,
                   BOOL UseBackdrop, ULONG BackdropKey, ULONG ColorizationKey,
                   ULONG Frame, const ULONG *const *Buttons, ULONG WindowAlpha,
-                  const ULONG *Edge, LONG EdgeInset)
+                  const ULONG *Edge, LONG EdgeInset, ULONG RimEdges)
 {
     LONG Index;
     ULONG Button;
@@ -2921,7 +3529,8 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
             {
                 f = Buttons[Button][(SIZE_T)(Row - Rect->top) * (ULONG)(Rect->right - Rect->left) +
                                     (ULONG)(X - Rect->left)];
-                Content = FALSE;
+                if (Content)
+                    s = f;
                 break;
             }
         }
@@ -2934,9 +3543,6 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
         if (Content)
         {
             Out = s & 0x00FFFFFFu;
-            if (UseBackdrop)
-                Out = DwmFrameMaterial(Out, Under[Index], Window, BackdropKey, ColorizationKey,
-                                       Wallpaper != NULL ? &Wallpaper[Index] : NULL);
         }
         else
         {
@@ -2951,6 +3557,13 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
             if (Green > 255) Green = 255;
             if (Blue > 255) Blue = 255;
             Out = (Red << 16) | (Green << 8) | Blue;
+        }
+        if (RimEdges & DWM_RIM_ENABLED)
+        {
+            LONG Rim = DwmRimLight(Window, X, Row, RimEdges);
+
+            if (Rim != 0)
+                Out = DwmRimPixel(Out, Rim);
         }
 
         if (Window->CornerRadius != 0)
@@ -2997,10 +3610,11 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     BOOL useFrame = (w->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     ULONG frameKey = 0, frameAlpha = 255, button;
     const ULONG *frameButtons[DWM_CAPTION_BUTTONS] = { NULL };
-    BOOL useEdge = useBackdrop && w->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
+    BOOL useEdge = useBackdrop && w->BackdropRegion == DWM_BACKDROP_REGION_WINDOW && w->BackdropGlass == 0;
     BOOL edgeLeft, edgeTop, edgeRight, edgeBottom;
     const ULONG *edgeLine = NULL;
     LONG edgeLines;
+    ULONG rimEdges = 0;
 
     if (w->cx <= 0 || w->cy <= 0 ||
         (ULONG)w->cx > ((ULONG)-1) / sizeof(ULONG) ||
@@ -3031,6 +3645,9 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     edgeTop = wy > 0;
     edgeRight = right < g_W;
     edgeBottom = bottom < g_H;
+    if (useEdge)
+        rimEdges = DWM_RIM_ENABLED | (edgeLeft ? DWM_RIM_LEFT : 0) | (edgeTop ? DWM_RIM_TOP : 0) |
+                   (edgeRight ? DWM_RIM_RIGHT : 0) | (edgeBottom ? DWM_RIM_BOTTOM : 0);
     if (useBackdrop)
     {
         ULONG c = w->BackdropColor;
@@ -3047,7 +3664,7 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
             frameAlpha = a;
         for (button = 0; button < DWM_CAPTION_BUTTONS; ++button)
             frameButtons[button] = FrameButtons != NULL ? FrameButtons[button] :
-                                   DwmFrameButtonImage(w, button, frameKey);
+                                   DwmFrameButtonImage(w, button, DwmFrameButtonBackground(w, pix, button));
     }
 
     for (r = r0; r < r1; r++)
@@ -3166,8 +3783,8 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
             if (useCorner && (r < Radius || r >= w->cy - Radius))
                 Inset = Radius;
             /* The scalar path still handles rounded coverage and the
-             * one-pixel material rim. Interior runs have full coverage. */
-            if (useEdge && Inset < 1) Inset = 1;
+             * material rim. Interior runs have full coverage. */
+            if (useEdge) Inset += DWM_MATERIAL_RIM_REACH;
             if (glassStart < Inset - srcx0) glassStart = Inset - srcx0;
             if (glassEnd > w->cx - Inset - srcx0)
                 glassEnd = w->cx - Inset - srcx0;
@@ -3176,7 +3793,9 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
                 if (glassStart < directStart) glassStart = directStart;
                 if (glassEnd > directEnd) glassEnd = directEnd;
             }
-            if (topEdge == NULL && (!useEdge || (r > 0 && r < w->cy - 1)))
+            if (topEdge == NULL &&
+                (!useEdge || (r >= Radius + DWM_MATERIAL_RIM_REACH &&
+                              r < w->cy - Radius - DWM_MATERIAL_RIM_REACH)))
                 glassRun = TRUE;
         }
 
@@ -3196,7 +3815,7 @@ next_segment:
             {
                 LONG sourceX = srcx0 + x;
                 LONG Limit = glassEnd < segEnd ? glassEnd : segEnd, End;
-                ULONG Color = srcrow[x] & 0x00ffffffu;
+                ULONG Color = srcrow[x] & 0x00ffffffu, Run = w->BackdropGlass != 0 ? 0xffffffffu : 0x00ffffffu;
                 BOOL Material = w->BackdropRegion == DWM_BACKDROP_REGION_WINDOW ||
                                 r < ncBottom || r >= ncTop;
 
@@ -3209,21 +3828,23 @@ next_segment:
                 if (Material)
                 {
                     for (End = x + 1; End < Limit; ++End)
-                        if ((srcrow[End] & 0x00ffffffu) != Color) break;
+                        if ((srcrow[End] & Run) != (srcrow[x] & Run)) break;
                     if (End - x >= 8)
                     {
                         ULONG Near = DwmChannelDistance(Color, backdropKey);
                         ULONG Other = DwmChannelDistance(Color, colorizationKey);
                         ULONG Key = backdropKey, Weight = 0;
 
-                        if (Other < Near)
+                        if (Other < Near && w->BackdropGlass == 0)
                         {
                             Key = colorizationKey;
                         }
                         Weight = DwmMaterialWeight(Color, Key);
+                        if (w->BackdropGlass != 0)
+                            Weight = DwmThemeGlassWeight(srcrow[x], w->BackdropOpacity, Weight);
                         DwmBlendConstantGlass(dstrow + x, baserow + x,
-                                             End - x, Color, Key,
-                                             w->BackdropOpacity, Weight);
+                                             End - x, Color, backdropKey, colorizationKey,
+                                             w->BackdropOpacity, Weight, w->BackdropGlass);
                         if (g_frameStats)
                         {
                             InterlockedExchangeAdd64((volatile LONG64 *)&g_statGlassPixels, End - x);
@@ -3242,16 +3863,17 @@ next_segment:
                     DwmBlendGlassSpan(dstrow + x, baserow + x, srcrow + x,
                                       End - x,
                                       backdropKey, colorizationKey,
-                                      w->BackdropOpacity);
+                                      w->BackdropOpacity, w->BackdropGlass);
                     if (g_frameStats) InterlockedExchangeAdd64((volatile LONG64 *)&g_statGlassPixels, End - x);
                     x = End - 1;
                     continue;
                 }
             }
-            ULONG s = srcrow[x], d, pixelAlpha = 255, sourceScale = 255, cornerAlpha = 255;
+            ULONG s = srcrow[x], d, under, pixelAlpha = 255, sourceScale = 255, cornerAlpha = 255;
             LONG sourceX = srcx0 + x;
             BOOL materialPixel = FALSE;
-            ULONG materialWeight = 0, materialKey = 0, edge = 0;
+            ULONG materialWeight = 0, materialKey = 0;
+            LONG edge = 0;
 
             if (useCorner)
             {
@@ -3262,21 +3884,7 @@ next_segment:
             if (topEdge != NULL && sourceX >= cornerRows && sourceX < w->cx - cornerRows)
                 s = DwmClientTopEdgePixel(topEdge, w, sourceX, r);
             if (useEdge)
-            {
-                ULONG inner;
-
-                if ((sourceX == 0 && edgeLeft) || (r == 0 && edgeTop) ||
-                    (sourceX == w->cx - 1 && edgeRight) ||
-                    (r == w->cy - 1 && edgeBottom))
-                    inner = 0;
-                else if (useCorner)
-                    inner = DwmCornerAlpha(sourceX - 1, r - 1,
-                                           w->cx - 2, w->cy - 2,
-                                           w->CornerRadius - 1);
-                else
-                    inner = 255;
-                edge = cornerAlpha > inner ? cornerAlpha - inner : 0;
-            }
+                edge = DwmRimLight(w, sourceX, r, rimEdges);
 
             if (useKey && (s & 0x00FFFFFFu) == key)
                 continue;
@@ -3292,7 +3900,7 @@ next_segment:
                     ULONG Other = DwmChannelDistance(s, colorizationKey);
 
                     materialKey = backdropKey;
-                    if (Other < Near)
+                    if (Other < Near && w->BackdropGlass == 0)
                     {
                         Near = Other;
                         materialKey = colorizationKey;
@@ -3306,13 +3914,16 @@ next_segment:
                     {
                         materialWeight = DwmMaterialWeight(s, materialKey);
                     }
+                    if (w->BackdropGlass != 0)
+                        materialWeight = DwmThemeGlassWeight(s, w->BackdropOpacity, materialWeight);
                 }
             }
             if (usePixelAlpha)
                 pixelAlpha = (s >> 24) & 0xffu;
 
-            d = backdropBase != NULL && x >= directStart && x < directEnd ?
-                baserow[x] : dstrow[x];
+            under = backdropBase != NULL && (useAlpha || (x >= directStart && x < directEnd)) ?
+                    baserow[x] : dstrow[x];
+            d = useAlpha ? dstrow[x] : under;
             if (materialPixel &&
                 (w->BackdropType == DWM_BACKDROP_MAIN ||
                  w->BackdropType == DWM_BACKDROP_TABBED) &&
@@ -3332,33 +3943,30 @@ next_segment:
             else if (materialWeight != 0)
             {
                 ULONG Shift = (255u - w->BackdropOpacity) * materialWeight / 255u;
+                ULONG glass = DwmWindowGlassPixel(w->BackdropGlass, under, backdropKey, colorizationKey);
                 LONG sr = (LONG)((s >> 16) & 0xFFu);
                 LONG sg = (LONG)((s >> 8) & 0xFFu);
                 LONG sb = (LONG)(s & 0xFFu);
 
-                sr += ((LONG)((d >> 16) & 0xFFu) -
-                       (LONG)((materialKey >> 16) & 0xFFu)) * (LONG)Shift / 255;
-                sg += ((LONG)((d >> 8) & 0xFFu) -
-                       (LONG)((materialKey >> 8) & 0xFFu)) * (LONG)Shift / 255;
-                sb += ((LONG)(d & 0xFFu) -
-                       (LONG)(materialKey & 0xFFu)) * (LONG)Shift / 255;
+                sr += ((LONG)((glass >> 16) & 0xFFu) -
+                       (LONG)((backdropKey >> 16) & 0xFFu)) * (LONG)Shift / 255;
+                sg += ((LONG)((glass >> 8) & 0xFFu) -
+                       (LONG)((backdropKey >> 8) & 0xFFu)) * (LONG)Shift / 255;
+                sb += ((LONG)(glass & 0xFFu) -
+                       (LONG)(backdropKey & 0xFFu)) * (LONG)Shift / 255;
+                sr += DwmThemeGlassTint(w->BackdropGlass, colorizationKey, backdropKey, 16, w->BackdropOpacity,
+                                        materialWeight);
+                sg += DwmThemeGlassTint(w->BackdropGlass, colorizationKey, backdropKey, 8, w->BackdropOpacity,
+                                        materialWeight);
+                sb += DwmThemeGlassTint(w->BackdropGlass, colorizationKey, backdropKey, 0, w->BackdropOpacity,
+                                        materialWeight);
                 if (sr < 0) sr = 0; else if (sr > 255) sr = 255;
                 if (sg < 0) sg = 0; else if (sg > 255) sg = 255;
                 if (sb < 0) sb = 0; else if (sb > 255) sb = 255;
                 s = ((ULONG)sr << 16) | ((ULONG)sg << 8) | (ULONG)sb;
             }
-            if (edge != 0 && (!useBackdrop || materialPixel))
-            {
-                ULONG lift = DWM_MATERIAL_EDGE_LIGHT * edge / 255u;
-                ULONG sr = ((s >> 16) & 0xFFu) + lift;
-                ULONG sg = ((s >> 8) & 0xFFu) + lift;
-                ULONG sb = (s & 0xFFu) + lift;
-
-                if (sr > 255) sr = 255;
-                if (sg > 255) sg = 255;
-                if (sb > 255) sb = 255;
-                s = (sr << 16) | (sg << 8) | sb;
-            }
+            if (edge != 0)
+                s = DwmRimPixel(s, edge);
             if (useAlpha)
             {
                 pixelAlpha = pixelAlpha * a / 255u;
@@ -3397,7 +4005,7 @@ next_segment:
                               bandEnd[band] - bandStart[band], srcx0 + bandStart[band], r,
                               w, useBackdrop,
                               backdropKey, colorizationKey, frameKey,
-                              frameButtons, frameAlpha, topEdge, cornerRows);
+                              frameButtons, frameAlpha, topEdge, cornerRows, rimEdges);
             x = bandEnd[band];
             band++;
             goto next_segment;
@@ -3444,7 +4052,7 @@ DwmFindOpaqueCover(const DWM_WIN *Windows, ULONG Count, ULONG Index,
         if (!DwmWindowHasBase(Cover))
             continue;
         if (Cover->cx <= 0 || Cover->cy <= 0 ||
-            (Cover->LayerFlags & DWM_LWA_COLORKEY) ||
+            (Cover->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_SHAPED)) ||
             ((Cover->LayerFlags & DWM_LWA_ALPHA) && Cover->Alpha < 255) ||
             (Cover->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA) ||
             (Cover->BlurFlags & DWM_BLUR_ENABLE))
@@ -3639,7 +4247,7 @@ DwmBlitWindowBands(ULONG *Composition, LONG Width,
     Job.Window = Window;
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
         Job.FrameButtons[Button] = (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ?
-            DwmFrameButtonImage(Window, Button, DwmFrameKey(Window)) : NULL;
+            DwmFrameButtonImage(Window, Button, DwmFrameButtonBackground(Window, Pixels, Button)) : NULL;
     Job.Bands = (LONG)(g_blitWorkers + 1) * 4;
     if (Job.Bands > Rows / DWM_BLIT_BAND_ROWS)
         Job.Bands = Rows / DWM_BLIT_BAND_ROWS;
@@ -3678,6 +4286,24 @@ DwmBlitWindowVisible(ULONG *Composition, LONG Width,
                        Pixels, Wallpaper, BackdropBase, Window);
     DwmBlitWindowBands(Composition, Width, Cover->right, Cover->top, Right, Cover->bottom,
                        Pixels, Wallpaper, BackdropBase, Window);
+}
+
+static void
+DwmBlitWindowShaped(const DWM_WIN *Shape, ULONG *Composition, LONG Width,
+                    LONG Left, LONG Top, LONG Right, LONG Bottom,
+                    const BYTE *Pixels, const ULONG *Wallpaper,
+                    const ULONG *BackdropBase, const DWM_WIN *Window,
+                    const RECTL *Cover)
+{
+    RECT Clip = {Left, Top, Right, Bottom}, Part;
+    ULONG Index;
+
+    for (Index = 0; DwmWindowShapeClip(Shape, Index, &Clip, g_originX, g_originY, &Part); ++Index)
+    {
+        if (!IsRectEmpty(&Part))
+            DwmBlitWindowVisible(Composition, Width, Part.left, Part.top, Part.right, Part.bottom,
+                                 Pixels, Wallpaper, BackdropBase, Window, Cover);
+    }
 }
 
 #define DWM_ANIM_TAPS 4
@@ -3739,6 +4365,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
     ULONG lastColor = 0xFFFFFFFFu, lastKey = 0, lastWeight = 0;
     BOOL useFrame = material != NULL && (material->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     ULONG frameKey = 0, button;
+    BOOL frameContent = FALSE;
     RECTL frameInterior = { 0, 0, 0, 0 };
     const ULONG *frameButtons[DWM_CAPTION_BUTTONS] = { NULL };
 
@@ -3747,7 +4374,9 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
         frameKey = DwmFrameKey(material);
         DwmFrameInterior(material, &frameInterior);
         for (button = 0; button < DWM_CAPTION_BUTTONS; ++button)
-            frameButtons[button] = DwmFrameButtonImage(material, button, frameKey);
+            frameButtons[button] = DwmFrameButtonImage(material, button,
+                                                       srcCx == material->cx && srcStride == material->Stride ?
+                                                       DwmFrameButtonBackground(material, pix, button) : frameKey);
     }
 
     if (material != NULL &&
@@ -3871,6 +4500,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     ((((g >> 8) & 0xFFFFu) * recip >> 16) << 8) |
                     ((rb & 0xFFFFu) * recip >> 16);
             }
+            frameContent = FALSE;
             if (useFrame &&
                 sx0 >= material->ClientX && sy0 >= material->ClientY &&
                 sx0 < material->ClientX + material->ClientWidth &&
@@ -3891,10 +4521,12 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     {
                         f = frameButtons[button][(SIZE_T)(sy0 - Rect->top) * (ULONG)(Rect->right - Rect->left) +
                                                  (ULONG)(sx0 - Rect->left)];
-                        content = FALSE;
+                        if (content)
+                            s = f;
                         break;
                     }
                 }
+                frameContent = content;
                 if (!content)
                 {
                     red = ((s >> 16) & 0xFFu) + ((f >> 16) & 0xFFu) * frameInverse / 255u;
@@ -3925,7 +4557,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     dstrow[x] = DwmCoverPixel(prior, dstrow[x], cover);
                 continue;
             }
-            if (matKey != 0xFFFFFFFFu &&
+            if (matKey != 0xFFFFFFFFu && !frameContent &&
                 (matWholeWindow ||
                  sx0 < matCx0 || sx0 >= matCx1 ||
                  sy0 < matCy0 || sy0 >= matCy1))
@@ -3939,7 +4571,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
 
                     Key = matKey;
                     Weight = 0;
-                    if (Other < Near)
+                    if (Other < Near && material->BackdropGlass == 0)
                     {
                         Key = matKey2;
                     }
@@ -3960,7 +4592,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                         DwmBlendConstantGlass(
                             dstrow + x,
                             (backdropBase != NULL ? backdropBase + (SIZE_T)y * scrW : dstrow) + x,
-                            End - x, s, Key, matOpacity, Weight);
+                            End - x, s, matKey, matKey2, matOpacity, Weight, material->BackdropGlass);
                         x = End - 1;
                         continue;
                     }
@@ -3972,13 +4604,18 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     LONG sg = (LONG)((s >> 8) & 0xFFu);
                     LONG sb = (LONG)(s & 0xFFu);
 
-                    d = backdropBase != NULL ? backdropBase[(SIZE_T)y * scrW + x] : dstrow[x];
+                    d = DwmWindowGlassPixel(material->BackdropGlass,
+                                            backdropBase != NULL ? backdropBase[(SIZE_T)y * scrW + x] : dstrow[x],
+                                            matKey, matKey2);
                     sr += DwmDivideChannel255(((LONG)((d >> 16) & 0xFFu) -
-                                               (LONG)((Key >> 16) & 0xFFu)) * (LONG)Shift);
+                                               (LONG)((matKey >> 16) & 0xFFu)) * (LONG)Shift);
                     sg += DwmDivideChannel255(((LONG)((d >> 8) & 0xFFu) -
-                                               (LONG)((Key >> 8) & 0xFFu)) * (LONG)Shift);
+                                               (LONG)((matKey >> 8) & 0xFFu)) * (LONG)Shift);
                     sb += DwmDivideChannel255(((LONG)(d & 0xFFu) -
-                                               (LONG)(Key & 0xFFu)) * (LONG)Shift);
+                                               (LONG)(matKey & 0xFFu)) * (LONG)Shift);
+                    sr += DwmThemeGlassTint(material->BackdropGlass, matKey2, matKey, 16, matOpacity, Weight);
+                    sg += DwmThemeGlassTint(material->BackdropGlass, matKey2, matKey, 8, matOpacity, Weight);
+                    sb += DwmThemeGlassTint(material->BackdropGlass, matKey2, matKey, 0, matOpacity, Weight);
                     if (sr < 0) sr = 0; else if (sr > 255) sr = 255;
                     if (sg < 0) sg = 0; else if (sg > 255) sg = 255;
                     if (sb < 0) sb = 0; else if (sb > 255) sb = 255;
@@ -4595,6 +5232,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             DispatchMessageW(&message);
         }
 
+        DwmSettingsUpdateRemote(&Settings);
         if (Settings.Changed)
         {
             /* A preference change can expose pixels outside ordinary
@@ -4732,12 +5370,23 @@ DwmComposeLoop(HANDLE hStopEvent)
             Sleep(50);
             continue;
         }
+        if (hdr->Magic == DWM_FRAME_MAGIC && hdr->Held)
+        {
+            HANDLE WaitHandles[2] = {hStopEvent, hWake};
+
+            if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, hdr->IdleRetryMs, QS_ALLINPUT) ==
+                WAIT_OBJECT_0)
+                break;
+            continue;
+        }
 
         if (hdr->Magic != DWM_FRAME_MAGIC ||
             hdr->WinArrayBase != DWM_WINARRAY_BASE ||
             hdr->BlurRectArrayBase != DWM_BLURRECTARRAY_BASE ||
+            hdr->ShapeRectArrayBase != DWM_SHAPERECTARRAY_BASE ||
             hdr->Count > DWM_MAX_WINDOWS ||
             hdr->BlurRectCount > DWM_MAX_BLUR_RECTS ||
+            hdr->ShapeRectCount > DWM_MAX_SHAPE_RECTS ||
             hdr->ScreenW > MAXLONG || hdr->ScreenH > MAXLONG)
         {
             DwmLog("DWM: invalid frame metadata\n");
@@ -4746,10 +5395,32 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         wins = (PDWM_WIN)(g_buf + hdr->WinArrayBase);
+        g_DwmShapeRects = (const RECTL *)(g_buf + hdr->ShapeRectArrayBase);
+        g_DwmShapeRectTotal = hdr->ShapeRectCount;
+        for (i = 0; i < hdr->Count; ++i)
+        {
+            if (wins[i].ShapeRectBase > hdr->ShapeRectCount ||
+                wins[i].ShapeRectCount > hdr->ShapeRectCount - wins[i].ShapeRectBase)
+            {
+                wins[i].LayerFlags |= DWM_WINDOW_SHAPED;
+                wins[i].ShapeRectCount = 0;
+            }
+        }
         DwmDxHoldFrames(wins, hdr->Count);
         DwmDxSweepSurfaces(wins, hdr->Count);
         for (i = 0; i < hdr->Count; ++i)
             DwmApplyResizeBorders(&wins[i], (PRECTL)(g_buf + hdr->BlurRectArrayBase), hdr->BlurRectCount);
+        DwmGhostIntake(hdr);
+        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+            forceFull = TRUE;
+        DwmRememberStack(wins, hdr->Count);
+        if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
+            forceFull = TRUE;
+        if ((hdr->GlassClip != 0) != g_glassClip)
+        {
+            g_glassClip = hdr->GlassClip != 0;
+            forceFull = TRUE;
+        }
 
         if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
         {
@@ -4800,6 +5471,10 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
+        BOOL dcompChanged = FALSE, dcompAnimating = FALSE;
+        ULONGLONG dcompBatchSeq = 0;
+
+        DwmVisualTreePull(&dcompBatchSeq, &dcompChanged, &dcompAnimating);
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
         if (occludedService)
@@ -4807,12 +5482,17 @@ DwmComposeLoop(HANDLE hStopEvent)
             /* The fetched damage is redrawn in full once the output returns; an occluded output composes only for a screen read. */
             forceFull = TRUE;
             if (screenRead == 0)
+            {
+                DwmVisualTreeAcknowledge(dcompBatchSeq);
                 continue;
+            }
         }
-        if (hdr->Dirty == 0 && !forceFull && !pointerChanged && screenRead == 0)
+        if (hdr->Dirty == 0 && !hdr->DCompPending && !dcompChanged && !dcompAnimating &&
+            !forceFull && !pointerChanged && screenRead == 0)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
                                           QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -4830,7 +5510,8 @@ DwmComposeLoop(HANDLE hStopEvent)
             RECT damageParts[4];
             ULONG damagePartCount = 0;
 
-            if (forceFull || hdr->FullDamage || (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0))
+            if (forceFull || hdr->FullDamage ||
+                (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0 && !dcompChanged && !dcompAnimating))
             {
                 pl = 0; pt = 0; pr = g_W; pb = g_H;
             }
@@ -4853,6 +5534,19 @@ DwmComposeLoop(HANDLE hStopEvent)
                                    (LONGLONG)hdr->ContentT - g_originY,
                                    (LONGLONG)hdr->ContentR - g_originX,
                                    (LONGLONG)hdr->ContentB - g_originY);
+                }
+                if (dcompChanged || dcompAnimating)
+                {
+                    for (i = 0; i < hdr->Count; ++i)
+                    {
+                        if (wins[i].DCompTargetFlags == 0 && !DwmVisualTreeHasWindow(wins[i].WindowHandle))
+                            continue;
+                        DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                       (LONGLONG)wins[i].x - g_originX,
+                                       (LONGLONG)wins[i].y - g_originY,
+                                       (LONGLONG)wins[i].x + wins[i].cx - g_originX,
+                                       (LONGLONG)wins[i].y + wins[i].cy - g_originY);
+                    }
                 }
                 if (g_pointer.Composed)
                 {
@@ -4902,14 +5596,18 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (wr <= pl || wl >= pr || wb <= pt || wt >= pb)
                     continue;
-                margin = DwmBlurRadius() * DWM_BLUR_PASSES + 1;
-                cl = pl - margin; ct = pt - margin;
-                cr = pr + margin; cb = pb + margin;
+                margin = DwmWindowBlurReach(&wins[i]);
+                cl = min(cl, pl - margin); ct = min(ct, pt - margin);
+                cr = max(cr, pr + margin); cb = max(cb, pb + margin);
+                if (wins[i].BlurFlags & DWM_BLUR_BACKGROUND_EFFECT)
+                {
+                    cl = (LONG)min((LONGLONG)cl, wl); ct = (LONG)min((LONGLONG)ct, wt);
+                    cr = (LONG)max((LONGLONG)cr, wr); cb = (LONG)max((LONGLONG)cb, wb);
+                }
                 if (cl < 0) cl = 0;
                 if (ct < 0) ct = 0;
                 if (cr > g_W) cr = g_W;
                 if (cb > g_H) cb = g_H;
-                break;
             }
 
             forceFull = FALSE;
@@ -5007,8 +5705,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                                     &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL,
                                 g_originX, g_originY, DwmBlurRadius()) ||
                             !DwmBlendShadow(NULL, g_W, g_H, 0, 0, g_W, g_H, &wins[i]) ||
+                            !DwmGpuFrameOutline(&wins[i]) ||
                             !DwmGpuComposeWindow(&wins[i], gpix,
-                                                 g_originX, g_originY))
+                                                 g_originX, g_originY) ||
+                            !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
+                            !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY))
                         {
                             gpuFrame = FALSE;
                         }
@@ -5057,6 +5758,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         AckTrace = DptBegin(&g_DwmPresentTrace, DPT_ACK);
                         for (i = 0; i < hdr->Count; ++i)
                             DwmDxAcknowledgeSurface(&wins[i]);
+                        DwmVisualTreeAcknowledge(dcompBatchSeq);
                         DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                     }
                     if (gpuResult == DWM_GPU_COMPLETE)
@@ -5097,6 +5799,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         /* A GDI FRONT can be replaced after GETFRAME but
                          * before its OpenResource. Preserve the last complete
                          * scanout and pull current metadata before retrying. */
+                        DwmVisualTreeAcknowledge(dcompBatchSeq);
                         forceFull = TRUE;
                         continue;
                     }
@@ -5115,6 +5818,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DwmGpuComposeShutdown();
                     for (i = 0; i < hdr->Count; ++i)
                         DwmDxAcknowledgeSurface(&wins[i]);
+                    DwmVisualTreeAcknowledge(dcompBatchSeq);
                     if (DwmGpuComposeInitialize(g_W, g_H))
                     {
                         DwmLog("DWM: Direct3D device and swapchain recreated after frame failure\n");
@@ -5126,6 +5830,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     continue;
                 }
 
+                /* TODO: draw DirectComposition visual trees without a Direct3D device; their windows stay empty here. */
                 {
                     BOOL covered = FALSE;
 
@@ -5168,6 +5873,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                     RECTL Cover;
                     BOOL HaveCover;
                     BOOL HasBase;
+                    RECT FrameClip = {cl, ct, cr, cb}, Part;
+                    ULONG Shape;
 
                     if (DwmWindowIsHidden(wins, hdr->Count, i, cl, ct, cr, cb))
                         continue;
@@ -5209,16 +5916,30 @@ DwmComposeLoop(HANDLE hStopEvent)
                             animatedBackdrop = DwmApplyBackdropBlur(
                                 (ULONG *)g_compBits, g_W, g_H,
                                 pl, pt, pr, pb, &Animated, wins, i);
+                            if ((Animated.BlurFlags & DWM_BLUR_BACKGROUND_EFFECT) &&
+                                Animated.cx == wins[i].cx && Animated.cy == wins[i].cy)
+                            {
+                                DwmApplyBlur((const ULONG *)g_compBits, (ULONG *)g_compBits, g_W, g_H,
+                                             pl, pt, pr, pb, &Animated, windowBlurRects, DwmBlurRadius());
+                            }
                             DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &Animated, TRUE);
                         }
                         DwmBlendShadow((ULONG *)g_compBits, g_W, g_H,
                                        cl, ct, cr, cb, &wins[i]);
+                        DwmBlendFrameOutline((ULONG *)g_compBits, cl, ct, cr, cb, &wins[i]);
                         DwmStatCounter(&stgA);
-                        DwmBlitWindowAnimated((ULONG *)g_compBits, g_W,
-                                              cl, ct, cr, cb, pix,
-                                              DwmDxGetSurfacePixels(&wins[i], &dxPitch),
-                                              dxPitch, &wins[i], animatedBackdrop);
-                        DwmBlitReplaced((ULONG *)g_compBits, g_W, cl, ct, cr, cb, &wins[i]);
+                        dxpix = DwmDxGetSurfacePixels(&wins[i], &dxPitch);
+                        for (Shape = 0; DwmWindowShapeClip(&wins[i], Shape, &FrameClip, g_originX, g_originY, &Part);
+                             ++Shape)
+                        {
+                            if (IsRectEmpty(&Part))
+                                continue;
+                            DwmBlitWindowAnimated((ULONG *)g_compBits, g_W,
+                                                  Part.left, Part.top, Part.right, Part.bottom, pix,
+                                                  dxpix, dxPitch, &wins[i], animatedBackdrop);
+                            DwmBlitReplaced((ULONG *)g_compBits, g_W, Part.left, Part.top, Part.right, Part.bottom,
+                                            &wins[i]);
+                        }
                         DwmStatCounter(&stgB);
                         if (g_frameStats)
                             g_statAnimTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
@@ -5252,15 +5973,16 @@ DwmComposeLoop(HANDLE hStopEvent)
                      * windows and their shadows naturally occlude lower ones. */
                     DwmBlendShadow((ULONG *)g_compBits, g_W, g_H,
                                    cl, ct, cr, cb, &wins[i]);
+                    DwmBlendFrameOutline((ULONG *)g_compBits, cl, ct, cr, cb, &wins[i]);
                     DwmStatCounter(&stgB);
                     if (g_frameStats)
                         g_statShadowTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
                     if (HasBase)
                     {
-                        DwmBlitWindowVisible((ULONG *)g_compBits, g_W, cl, ct, cr, cb,
-                                             pix, (const ULONG *)g_backdropBits,
-                                             backdropBase, &wins[i],
-                                             HaveCover ? &Cover : NULL);
+                        DwmBlitWindowShaped(&wins[i], (ULONG *)g_compBits, g_W, cl, ct, cr, cb,
+                                            pix, (const ULONG *)g_backdropBits,
+                                            backdropBase, &wins[i],
+                                            HaveCover ? &Cover : NULL);
                     }
                     DwmStatCounter(&stgA);
                     if (g_frameStats)
@@ -5295,22 +6017,31 @@ DwmComposeLoop(HANDLE hStopEvent)
                             (wins[i].DxSourceWidth != wins[i].DxDrawWidth ||
                              wins[i].DxSourceHeight != wins[i].DxDrawHeight))
                         {
-                            DwmBlitScaled((ULONG *)g_compBits, g_W, ClipL, ClipT, ClipR, ClipB,
-                                          dxpix, (LONG)wins[i].DxSourceWidth, (LONG)wins[i].DxSourceHeight,
-                                          dxPitch, client.x - g_originX, client.y - g_originY,
-                                          (LONG)wins[i].DxDrawWidth, (LONG)wins[i].DxDrawHeight,
-                                          (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) &&
-                                          (client.LayerFlags & DWM_LWA_ALPHA) ? client.Alpha : 255,
-                                          (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) ?
-                                          &client : NULL, NULL, 0);
+                            RECT DxClip = {ClipL, ClipT, ClipR, ClipB};
+
+                            for (Shape = 0;
+                                 DwmWindowShapeClip(&wins[i], Shape, &DxClip, g_originX, g_originY, &Part);
+                                 ++Shape)
+                            {
+                                if (IsRectEmpty(&Part))
+                                    continue;
+                                DwmBlitScaled((ULONG *)g_compBits, g_W, Part.left, Part.top, Part.right, Part.bottom,
+                                              dxpix, (LONG)wins[i].DxSourceWidth, (LONG)wins[i].DxSourceHeight,
+                                              dxPitch, client.x - g_originX, client.y - g_originY,
+                                              (LONG)wins[i].DxDrawWidth, (LONG)wins[i].DxDrawHeight,
+                                              (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) &&
+                                              (client.LayerFlags & DWM_LWA_ALPHA) ? client.Alpha : 255,
+                                              (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) ?
+                                              &client : NULL, NULL, 0);
+                            }
                         }
                         else if (ClipL < ClipR && ClipT < ClipB)
                         {
-                            DwmBlitWindowVisible((ULONG *)g_compBits, g_W,
-                                                 ClipL, ClipT, ClipR, ClipB, dxpix,
-                                                 (const ULONG *)g_backdropBits,
-                                                 NULL, &client,
-                                                 HaveCover ? &Cover : NULL);
+                            DwmBlitWindowShaped(&wins[i], (ULONG *)g_compBits, g_W,
+                                                ClipL, ClipT, ClipR, ClipB, dxpix,
+                                                (const ULONG *)g_backdropBits,
+                                                NULL, &client,
+                                                HaveCover ? &Cover : NULL);
                         }
                     }
                 }
@@ -5380,6 +6111,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                 }
             }
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
         }
 
         g_frameSeq++;
@@ -5390,6 +6122,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DwmBlitStopWorkers();
     if (SettingsWindow != NULL)
         DestroyWindow(SettingsWindow);
+    DwmVisualTreeShutdown();
     DwmGpuComposeShutdown();
     for (g_backdropCache = g_backdropCaches;
          g_backdropCache < g_backdropCaches + ARRAYSIZE(g_backdropCaches);

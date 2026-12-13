@@ -21,6 +21,8 @@
 #define ORD_StrRetToBufW              145
 #define ORD_SHQueueUserWorkItem       162
 #define ORD_PathIsNetworkPathW        170
+#define ORD_PathBuildRootW            172
+#define ORD_PathBuildRootA            173
 #define ORD_SHLockSharedEx            183
 #define ORD_SHLockShared              184
 #define ORD_SHUnlockShared            186
@@ -68,6 +70,8 @@ Test_AllResolve(void)
         { ORD_StrRetToBufW,            "StrRetToBufW" },
         { ORD_SHQueueUserWorkItem,     "SHQueueUserWorkItem" },
         { ORD_PathIsNetworkPathW,      "PathIsNetworkPathW" },
+        { ORD_PathBuildRootW,          "PathBuildRootW" },
+        { ORD_PathBuildRootA,          "PathBuildRootA" },
         { ORD_SHLockSharedEx,          "SHLockSharedEx" },
         { ORD_SHLockShared,            "SHLockShared" },
         { ORD_SHUnlockShared,          "SHUnlockShared" },
@@ -453,6 +457,33 @@ Test_LoadUnloadChurn(void)
     ok(TRUE, "200 load/unload cycles kept the forwarders resolvable\n");
 }
 
+static
+VOID
+Test_PathBuildRoot(VOID)
+{
+    typedef LPWSTR (WINAPI *FN_PathBuildRootW)(LPWSTR, int);
+    typedef LPSTR (WINAPI *FN_PathBuildRootA)(LPSTR, int);
+    FN_PathBuildRootW pW = (FN_PathBuildRootW)GetOrdinal(hShcore, ORD_PathBuildRootW, "PathBuildRootW");
+    FN_PathBuildRootA pA = (FN_PathBuildRootA)GetOrdinal(hShcore, ORD_PathBuildRootA, "PathBuildRootA");
+    WCHAR Wide[8];
+    char Ansi[8];
+
+    if (!pW || !pA)
+        return;
+    wcscpy(Wide, L"xxxxx");
+    ok(pW(Wide, 0) == Wide && !wcscmp(Wide, L"A:\\"), "drive 0: %ls\n", Wide);
+    wcscpy(Wide, L"xxxxx");
+    ok(pW(Wide, 25) == Wide && !wcscmp(Wide, L"Z:\\"), "drive 25: %ls\n", Wide);
+    wcscpy(Wide, L"xxxxx");
+    ok(pW(Wide, 26) == Wide && !Wide[0] && Wide[1] == L'x', "drive 26: %ls\n", Wide);
+    wcscpy(Wide, L"xxxxx");
+    ok(pW(Wide, -1) == Wide && !Wide[0] && Wide[1] == L'x', "drive -1: %ls\n", Wide);
+    strcpy(Ansi, "xxxxx");
+    ok(pA(Ansi, 26) == Ansi && !Ansi[0] && Ansi[1] == 'x', "ANSI drive 26: %s\n", Ansi);
+    strcpy(Ansi, "xxxxx");
+    ok(pA(Ansi, 2) == Ansi && !strcmp(Ansi, "C:\\"), "ANSI drive 2: %s\n", Ansi);
+}
+
 START_TEST(ForwardedOrdinals)
 {
     hShcore = LoadLibraryW(L"shcore.dll");
@@ -473,6 +504,7 @@ START_TEST(ForwardedOrdinals)
     Test_AllResolve();
     Test_StrRet();
     Test_PathIsNetworkPathW();
+    Test_PathBuildRoot();
     Test_GUIDFromStringW();
     Test_SharedMemory();
     Test_IUnknown_GetClassID();

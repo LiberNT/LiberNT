@@ -42,6 +42,7 @@ typedef struct _FILE_OBJECT_EXTENSION
     ULONG FoExtFlags;
     IO_PRIORITY_HINT PriorityHint;
     PMDL IoStatusBlockRange;
+    IO_FOEXT_SHADOW_FILE ShadowFile;
 
 } FILE_OBJECT_EXTENSION, *PFILE_OBJECT_EXTENSION;
 
@@ -110,7 +111,16 @@ typedef struct _IOP_MINI_COMPLETION_PACKET
     ULONG_PTR IoStatusInformation;
 } IOP_MINI_COMPLETION_PACKET, *PIOP_MINI_COMPLETION_PACKET;
 
-#define IOP_IRP_EXTENSION_ACTIVITY_ID 0x0001
+#define IOP_IRP_EXTENSION_ACTIVITY_ID      0x0001
+#define IOP_IRP_EXTENSION_ZEROING_REQUIRED 0x0004
+#define IOP_IRP_EXTENSION_ZEROING_OFFSET   0x0008
+#define IOP_IRP_EXTENSION_TRACK_OFFSET     0x0010
+#define IOP_IRP_EXTENSION_ATTRIBUTION      0x0020
+#define IOP_IRP_EXTENSION_COPY_INFORMATION 0x0040
+#define IOP_PROPAGATE_ACTIVITY_ID  0x0002
+#define IOP_PROPAGATE_TRACK_OFFSET 0x0004
+#define IOP_IRP_PRIORITY_HINT_SHIFT 17
+#define IOP_IRP_PRIORITY_HINT_MASK  0x000E0000
 
 typedef struct _IOP_IRP_EXTENSION
 {
@@ -487,6 +497,12 @@ FsRtlpMarkCallerEcps(
     _In_ struct _ECP_LIST *EcpList);
 
 //
+// PnP device API device
+//
+NTSTATUS
+PnpDevApiInitialize(VOID);
+
+//
 // PnP software devices
 //
 VOID
@@ -778,6 +794,10 @@ IopVerifyDiskSignature(
     _In_ PDRIVE_LAYOUT_INFORMATION_EX DriveLayout,
     _In_ PARC_DISK_SIGNATURE ArcDiskSignature,
     _Out_ PULONG Signature);
+
+CODE_SEG("INIT")
+VOID
+IopEnableBootDriverDisplay(VOID);
 
 VOID
 IopBootLog(
@@ -1359,6 +1379,34 @@ NTSTATUS
 PiIrpStartDevice(
     _In_ PDEVICE_NODE DeviceNode);
 
+CODE_SEG("INIT")
+VOID
+PiInitDeviceCompletionQueue(VOID);
+
+BOOLEAN
+PiDispatchDeviceRequest(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UCHAR MinorFunction,
+    _In_ BOOLEAN Walk,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
+
+BOOLEAN
+PiHasDispatchedRequests(VOID);
+
+PDEVICE_NODE
+PiWaitForCompletedRequest(
+    _Out_ PUCHAR MinorFunction,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _Out_ PBOOLEAN Walk);
+
+/* AsynchronousOptions under CurrentControlSet\Control\Pnp: which Plug and Play requests are sent without waiting */
+#define PNP_ASYNC_OPTIONS_DEFAULT 0x80000003
+#define PNP_ASYNC_START 0x00000001
+#define PNP_ASYNC_ENUMERATION 0x00000002
+/* TODO: bit 2, new device nodes processed on worker threads for drivers that set PnpAsyncNewDevices, is not implemented */
+
+extern volatile ULONG PnpAsyncOptions;
+
 NTSTATUS
 PiIrpStopDevice(
     _In_ PDEVICE_NODE DeviceNode);
@@ -1633,7 +1681,7 @@ IopIs32BitFileIo(PFILE_OBJECT FileObject, KPROCESSOR_MODE RequestorMode)
 #ifdef _WIN64
     return RequestorMode != KernelMode &&
            FileObject != NULL &&
-           !(FileObject->Flags & FO_SYNCHRONOUS_IO) &&
+           !(ReadULongNoFence(&FileObject->Flags) & FO_SYNCHRONOUS_IO) &&
            PsGetCurrentProcessWow64Process() != NULL;
 #else
     UNREFERENCED_PARAMETER(FileObject);

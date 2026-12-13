@@ -392,12 +392,23 @@ EvalConvertParameterObjects(
         }
 
         case ACPI_METHOD_ARGUMENT_PACKAGE:
+        case ACPI_METHOD_ARGUMENT_PACKAGE_EX:
         {
             ULONG i, PackageCount, PackageSize;
             NTSTATUS Status;
             PACPI_METHOD_ARGUMENT PackageArgument;
 
-            if (Depth == 0 && !EvalPackageHoldsArgumentList(Argument))
+            /* An extended package is a list of method arguments at every depth, never raw bytes */
+            if (Argument->Type == ACPI_METHOD_ARGUMENT_PACKAGE_EX &&
+                Argument->DataLength != 0 &&
+                Argument->DataLength < ACPI_METHOD_ARGUMENT_LENGTH(0))
+            {
+                DPRINT1("Extended package of %u bytes cannot hold an argument\n", Argument->DataLength);
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            if (Argument->Type == ACPI_METHOD_ARGUMENT_PACKAGE &&
+                Depth == 0 && !EvalPackageHoldsArgumentList(Argument))
             {
                 /* TODO: confirm on Windows 11 that a package payload too short for its first argument reaches AML as a buffer */
                 Arg->Type = ACPI_TYPE_BUFFER;
@@ -451,20 +462,6 @@ EvalConvertParameterObjects(
 
                 PackageArgument = ACPI_METHOD_NEXT_ARGUMENT(PackageArgument);
             }
-            break;
-        }
-
-        case ACPI_METHOD_ARGUMENT_PACKAGE_EX:
-        {
-            if (Argument->DataLength != 0)
-            {
-                DPRINT1("Extended package argument of %u bytes is not supported\n", Argument->DataLength);
-                return STATUS_NOT_SUPPORTED;
-            }
-
-            Arg->Type = ACPI_TYPE_PACKAGE;
-            Arg->Package.Count = 0;
-            Arg->Package.Elements = NULL;
             break;
         }
 

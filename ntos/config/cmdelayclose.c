@@ -14,7 +14,7 @@
 /* GLOBALS ********************************************************************/
 
 LIST_ENTRY CmpDelayedCloseListHead;
-ULONG CmpDelayedCloseElements = 0;
+static ULONG CmpDelayedCloseElements;
 ULONG CmpDelayCloseIntervalInSeconds = CMP_DELAY_CLOSE_SECONDS;
 
 KTIMER CmpDelayCloseTimer;
@@ -47,7 +47,7 @@ static BOOLEAN CmpDelayDerefEngineRunning = FALSE;
  */
 static
 BOOLEAN
-CmpCloseOldestDelayedClose(VOID)
+CmpCloseOldestDelayedClose(_In_ ULONG Budget)
 {
     PCM_DELAYED_CLOSE_ENTRY Entry;
     PCM_KEY_CONTROL_BLOCK Kcb;
@@ -57,7 +57,8 @@ CmpCloseOldestDelayedClose(VOID)
     {
         KeAcquireGuardedMutex(&CmpDelayedCloseTableLock);
 
-        if (IsListEmpty(&CmpDelayedCloseListHead))
+        ASSERT((CmpDelayedCloseElements == 0) == IsListEmpty(&CmpDelayedCloseListHead));
+        if (CmpDelayedCloseElements <= Budget)
         {
             KeReleaseGuardedMutex(&CmpDelayedCloseTableLock);
             return FALSE;
@@ -103,11 +104,8 @@ VOID
 CmpDrainDelayedClose(
     _In_ ULONG Budget)
 {
-    while (CmpDelayedCloseElements > Budget)
-    {
-        if (!CmpCloseOldestDelayedClose())
-            return;
-    }
+    while (CmpCloseOldestDelayedClose(Budget))
+        NOTHING;
 }
 
 VOID
@@ -123,7 +121,9 @@ CmpDelayCloseWorker(
     CmpUnlockRegistry();
     InterlockedExchange(&CmpDelayCloseWorkItemActive, 0);
 
+    KeAcquireGuardedMutex(&CmpDelayedCloseTableLock);
     if (CmpDelayedCloseElements != 0) CmpArmDelayedCloseTimer();
+    KeReleaseGuardedMutex(&CmpDelayedCloseTableLock);
 }
 
 VOID
@@ -269,6 +269,7 @@ CmpAddToDelayedClose(
     _In_ BOOLEAN LockHeldExclusively)
 {
     PCM_DELAYED_CLOSE_ENTRY Entry;
+    ULONG Elements;
 
     ASSERT_KCB_VALID(Kcb);
     ASSERT(Kcb->RefCount == 0);
@@ -294,10 +295,10 @@ CmpAddToDelayedClose(
 
     KeAcquireGuardedMutex(&CmpDelayedCloseTableLock);
     InsertTailList(&CmpDelayedCloseListHead, &Entry->DelayedLRUList);
-    CmpDelayedCloseElements++;
+    Elements = ++CmpDelayedCloseElements;
     KeReleaseGuardedMutex(&CmpDelayedCloseTableLock);
 
-    if (CmpDelayedCloseElements <= CmpDelayedCloseSize)
+    if (Elements <= CmpDelayedCloseSize)
     {
         CmpArmDelayedCloseTimer();
         return;

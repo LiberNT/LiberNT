@@ -35,6 +35,8 @@
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
 #include <dwmapi.h>
+#include <stdlib.h>
+#include "immersive.h"
 #endif
 
 #include "uxthemedll.h"
@@ -595,6 +597,7 @@ void UXTHEME_UninitSystem(void)
 #ifdef __REACTOS__
 void UXTHEME_ReloadTheme(BOOL load)
 {
+    UXTHEME_ReloadWidgets();
     if (load)
         UXTHEME_LoadTheme(FALSE);
     else
@@ -735,6 +738,16 @@ static BOOL UXTHEME_ClassListContains(LPCWSTR classList, LPCWSTR wanted)
     return FALSE;
 }
 
+static const WCHAR szWidgetFrameGlassProp[] = L"LiberNT.UxTheme.WidgetFrameGlass";
+
+static void UXTHEME_ClearWidgetFrameGlass(HWND hwnd)
+{
+    if (!RemovePropW(hwnd, szWidgetFrameGlassProp))
+        return;
+    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+}
+
 static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
 {
     ULONG_PTR currentRegion = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION);
@@ -743,15 +756,75 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         currentRegion == DWM_BACKDROP_REGION_WINDOW)
         return;
-    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_REGION);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_GLASS);
+    UXTHEME_ClearWidgetFrameGlass(hwnd);
 }
 
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd)
 {
+    UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+static BOOL UXTHEME_WindowExtendsFrame(HWND hwnd)
+{
+    /* TODO: a DWMWA_SYSTEMBACKDROP_TYPE mica request should opt into the frame glass as well */
+    return GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_LEFT) ||
+           GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_RIGHT) || GetPropW(hwnd, DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM) ||
+           GetPropW(hwnd, DWM_PROP_SHEET_OF_GLASS);
+}
+
+void UXTHEME_ApplyAdaptiveMica(HWND hwnd)
+{
+    typedef HRESULT (WINAPI *PFN_OPEN_STYLE)(DWORD, HLNTSTYLE *);
+    typedef VOID (WINAPI *PFN_CLOSE_STYLE)(HLNTSTYLE);
+    typedef HRESULT (WINAPI *PFN_LUMA)(HLNTSTYLE, const RECT *, HWND, PULONG);
+    typedef HRESULT (WINAPI *PFN_ADAPTIVE)(HLNTSTYLE, PCWSTR, ULONG, COLORREF *, PULONG);
+    HMODULE engine = UXTHEME_ThemeEngine();
+    PFN_OPEN_STYLE pOpen = engine ? (PFN_OPEN_STYLE)GetProcAddress(engine, "LntThemeOpenActiveStyle") : NULL;
+    PFN_CLOSE_STYLE pClose = engine ? (PFN_CLOSE_STYLE)GetProcAddress(engine, "LntThemeCloseStyle") : NULL;
+    PFN_LUMA pLuma = engine ? (PFN_LUMA)GetProcAddress(engine, "LntThemeGetBackdropLuma") : NULL;
+    PFN_ADAPTIVE pAdaptive = engine ? (PFN_ADAPTIVE)GetProcAddress(engine, "LntThemeGetAdaptiveGlass") : NULL;
+    HLNTSTYLE style = NULL;
+    COLORREF tint;
+    ULONG luma, alpha;
+    RECT rect;
+
+    if (!pOpen || !pClose || !pLuma || !pAdaptive || !UXTHEME_WidgetStyleDrawsFrames() ||
+        (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_NONCLIENT ||
+        !GetPropW(hwnd, DWM_PROP_BACKDROP_GLASS) || !GetWindowRect(hwnd, &rect) || pOpen(0, &style) != S_OK || !style)
+        return;
+    /* TODO: the spec eases a new backdrop luminance in over .42 s */
+    /* TODO: a window moving or closing underneath does not refresh this window's luminance */
+    if (pLuma(style, &rect, hwnd, &luma) == S_OK && pAdaptive(style, L"mica", luma, &tint, &alpha) == S_OK)
+    {
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)tint + 1));
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(alpha + 1));
+    }
+    pClose(style);
+}
+
+void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd)
+{
+    LNT_FRAME_GLASS glass;
+
+    if ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_WINDOW &&
+        UXTHEME_WindowExtendsFrame(hwnd) && UXTHEME_GetWidgetFrameGlass(TRUE, &glass) &&
+        SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(glass.Alpha + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)glass.Tint + 1)) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_NONCLIENT) &&
+        SetPropW(hwnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(glass.Blur96, glass.Saturation)) &&
+        SetPropW(hwnd, szWidgetFrameGlassProp, (HANDLE)1))
+    {
+        UXTHEME_ApplyAdaptiveMica(hwnd);
+        return;
+    }
     UXTHEME_ClearLiquidProperties(hwnd, DWM_BACKDROP_REGION_NONCLIENT);
 }
 
@@ -767,7 +840,7 @@ enum
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void);
 
 static LONG g_PreferredAppMode = PreferredAppModeDefault;
-static const WCHAR szAllowDarkModeProp[] = L"ReactOS.UxTheme.AllowDarkMode";
+static const WCHAR szAllowDarkModeProp[] = L"LiberNT.UxTheme.AllowDarkMode";
 
 static BOOL UXTHEME_AppUsesDarkContent(HWND hwnd)
 {
@@ -810,6 +883,12 @@ static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
     return liquid;
 }
 
+BOOL UXTHEME_HasStableDarkFrame(HWND hwnd)
+{
+    return GetPropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME) != NULL &&
+           DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+}
+
 static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
                                           DWORD flags, UINT dpi)
 {
@@ -826,8 +905,14 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
 
     if (!IsWindow(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
         return;
+    if ((flags & OTD_NONCLIENT) && UXTHEME_WidgetStyleDrawsFrames())
+    {
+        UXTHEME_ApplyWidgetFrameGlass(hwnd);
+        return;
+    }
     if (flags & OTD_NONCLIENT)
     {
+        UXTHEME_ClearWidgetFrameGlass(hwnd);
         role = L"NonClient";
         backdropType = DWM_BACKDROP_TRANSIENT;
         region = DWM_BACKDROP_REGION_NONCLIENT;
@@ -892,7 +977,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
             color = shellColor;
         MSSTYLES_CloseThemeClass(liquid);
     }
-    if (FAILED(colorizationResult))
+    if (FAILED(colorizationResult) || UXTHEME_HasStableDarkFrame(hwnd))
         colorization = color;
     if (region == DWM_BACKDROP_REGION_NONCLIENT && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
     {
@@ -902,7 +987,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW)
         region = DWM_BACKDROP_REGION_WINDOW;
-    if (!SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    if (!SetPropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE,
                   (HANDLE)(ULONG_PTR)backdropType) ||
         !SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY,
                   (HANDLE)(ULONG_PTR)(opacity + 1)) ||
@@ -960,6 +1045,12 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
 
     if (flags & ~OTD_NONCLIENT)
         FIXME("unhandled flags: %lx\n", flags & ~OTD_NONCLIENT);
+
+    if (!pszClassList[0])
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
 #else
     if (flags)
         FIXME("unhandled flags: %lx\n", flags);
@@ -1192,6 +1283,12 @@ BOOL WINAPI IsThemePartDefined(HTHEME hTheme, int iPartId, int iStateId)
 
     SetLastError(NO_ERROR);
 #ifdef __REACTOS__
+    {
+        BOOL defined;
+
+        if (iPartId > 0 && !iStateId && UXTHEME_IsPartDefined(hTheme, iPartId, &defined))
+            return defined;
+    }
     return iPartId > 0 && !iStateId && MSSTYLES_FindPart(hTheme, iPartId);
 #else
     return !iStateId && MSSTYLES_FindPart(hTheme, iPartId);
@@ -1773,7 +1870,13 @@ BOOLEAN WINAPI ShouldSystemUseDarkMode(void)
  */
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
 {
+    LONG Mode = ReadAcquire(&g_PreferredAppMode);
     DWORD light_theme = TRUE, light_theme_size = sizeof(light_theme);
+
+    if (Mode == PreferredAppModeForceDark)
+        return TRUE;
+    if (Mode == PreferredAppModeForceLight)
+        return FALSE;
 
     RegGetValueW(HKEY_CURRENT_USER,
                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -1788,6 +1891,9 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
+    DWORD error;
+    BOOLEAN previous;
+
     TRACE("%p %d\n", hwnd, allow);
 
     if (!IsWindow(hwnd))
@@ -1795,10 +1901,18 @@ BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    error = GetLastError();
     if (allow)
-        return SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1);
-    RemovePropW(hwnd, szAllowDarkModeProp);
-    return TRUE;
+    {
+        previous = GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+        if (!SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1))
+            return FALSE;
+    }
+    else
+        previous = RemovePropW(hwnd, szAllowDarkModeProp) != NULL;
+
+    SetLastError(error);
+    return previous;
 }
 
 /**********************************************************************
@@ -1832,9 +1946,12 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
+    LONG mode = ReadAcquire(&g_PreferredAppMode);
+
     TRACE("%p\n", hwnd);
 
-    return IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+    return (mode == PreferredAppModeAllowDark || mode == PreferredAppModeForceDark) &&
+           IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
 }
 
 /**********************************************************************
@@ -1856,10 +1973,29 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
  *      GetImmersiveColorTypeFromName                      (UXTHEME.96)
  *
  */
+#ifdef __REACTOS__
+static int __cdecl compare_immersive_color_type(const void *key, const void *entry)
+{
+    return _wcsicmp(key, ((const IMMERSIVE_COLOR_TYPE *)entry)->Name);
+}
+#endif
+
 UINT WINAPI GetImmersiveColorTypeFromName(const WCHAR *name)
 {
+#ifdef __REACTOS__
+    const IMMERSIVE_COLOR_TYPE *type;
+
+    TRACE("%s\n", debugstr_w(name));
+
+    if (wcslen(name) <= 9)
+        return ~0u;
+    type = bsearch(name + 9, ImmersiveColorTypes, ARRAY_SIZE(ImmersiveColorTypes),
+                   sizeof(ImmersiveColorTypes[0]), compare_immersive_color_type);
+    return type ? type->Type : ~0u;
+#else
     FIXME("%s: stub\n", debugstr_w(name));
     return ~0u;
+#endif
 }
 
 /**********************************************************************
@@ -1880,8 +2016,18 @@ int WINAPI GetImmersiveUserColorSetPreference(BOOL force_check_registry, BOOL sk
  */
 const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
 {
+#ifdef __REACTOS__
+    C_ASSERT(FIELD_OFFSET(IMMERSIVE_COLOR_TYPE, Name) == 0);
+
+    TRACE("%u\n", index);
+
+    if (index >= ARRAY_SIZE(ImmersiveColorTypes))
+        return NULL;
+    return (const WCHAR **)&ImmersiveColorTypes[index].Name;
+#else
     FIXME("%u: stub\n", index);
     return NULL;
+#endif
 }
 
 /***********************************************************************

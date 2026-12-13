@@ -182,7 +182,7 @@ AbortPrinter(HANDLE hPrinter)
     // Do the RPC call.
     RpcTryExcept
     {
-        dwErrorCode = _RpcAbortPrinter(&pHandle->hPrinter);
+        dwErrorCode = _RpcAbortPrinter(pHandle->hPrinter);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -2648,6 +2648,24 @@ Cleanup:
         HeapFree(hProcessHeap, 0, pwszPrinterName);
 
     return bReturnValue;
+}
+
+BOOL WINAPI
+OpenPrinter2A(LPCSTR pPrinterName, LPHANDLE phPrinter, LPPRINTER_DEFAULTSA pDefault, PPRINTER_OPTIONSA pOptions)
+{
+    TRACE("OpenPrinter2A(%s, %p, %p, %p)\n", pPrinterName, phPrinter, pDefault, pOptions);
+
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+BOOL WINAPI
+OpenPrinter2W(LPCWSTR pPrinterName, LPHANDLE phPrinter, LPPRINTER_DEFAULTSW pDefault, PPRINTER_OPTIONSW pOptions)
+{
+    TRACE("OpenPrinter2W(%S, %p, %p, %p)\n", pPrinterName, phPrinter, pDefault, pOptions);
+
+    /* TODO: Honour the PRINTER_OPTION_* cache flags once printer connections are cached */
+    return OpenPrinterW((LPWSTR)pPrinterName, phPrinter, pDefault);
 }
 
 BOOL WINAPI

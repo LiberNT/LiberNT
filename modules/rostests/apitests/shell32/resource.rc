@@ -4,6 +4,8 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
+#include <libernt/manifest_dll.rc>
+
 1 ICON "1.ico"
 2 RCDATA "ROS.ico"
 3 RCDATA "sysicon.ico"

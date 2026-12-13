@@ -14,7 +14,11 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--root', required=True)
 parser.add_argument('--cmake', required=True)
+parser.add_argument('--live-list', type=pathlib.Path)
+parser.add_argument('--preinstall-list', type=pathlib.Path)
 args = parser.parse_args()
+if bool(args.live_list) != bool(args.preinstall_list):
+    parser.error('--live-list and --preinstall-list must be used together')
 root = pathlib.Path(args.root)
 script = root / 'image/bcd/medialist.cmake'
 images = (root / 'image/images.cmake').read_text()
@@ -29,8 +33,8 @@ def check(condition, what):
         print('FAIL: ' + what)
 
 
-keep = re.search(r'^add_custom_target\(bootcd\n.*?^    VERBATIM\)', images, re.M | re.S)
-check(keep is not None and '${_bootcd_wim_command}' in keep.group(0), 'the bootcd target runs the WIM packing step')
+keep = re.search(r'^add_custom_target\(liberntiso ALL\n.*?^    VERBATIM\)', images, re.M | re.S)
+check(keep is not None and '${_bootcd_wim_command}' in keep.group(0), 'the liberntiso target runs the WIM packing step')
 keep = re.search(r'"-DKEEP=([^"]+)"', images)
 check(keep is not None, 'image/images.cmake passes the files bootcd keeps on the medium')
 if keep is None:
@@ -66,6 +70,14 @@ for base, directories, files in os.walk(stage):
     for name in files:
         with open(os.path.join(base, name)) as source:
             lines.append('F %%s %%s' %% (prefix + name, source.read()))
+for argument in arguments:
+    if argument.startswith('--add-image=LiberNT Installation='):
+        install = argument.split('=', 2)[2]
+        for base, directories, files in os.walk(install):
+            relative = os.path.relpath(base, install).replace(os.sep, '/')
+            prefix = '' if relative == '.' else relative + '/'
+            for name in files:
+                lines.append('I ' + prefix + name)
 with open(wim, 'w') as output:
     output.write('\\n'.join(sorted(lines)) + '\\n')
 ''' % sys.executable
@@ -81,6 +93,31 @@ def run(work, name, entries, options, environment=None, pack=True):
     result = subprocess.run(command + options + ['-P', str(script)], capture_output=True, text=True,
                             env=dict(os.environ, **(environment or {})))
     return result, listing.read_text().splitlines()
+
+
+def destinations(manifest):
+    entries = {}
+    for line in manifest.read_text().splitlines():
+        destination, separator, source = line.partition('=')
+        if separator:
+            entries[destination.lstrip('/').casefold()] = source
+    return entries
+
+
+if args.live_list:
+    live = destinations(args.live_list)
+    installed = destinations(args.preinstall_list)
+    setup = 'users/public/desktop/install libernt.lnk'
+    readme = 'users/public/desktop/read me.lnk'
+    finish = 'programdata/microsoft/windows/start menu/programs/finish setup.lnk'
+    check(setup in live and setup in installed, 'the Install LiberNT link is on both boot media')
+    check(readme in live and readme in installed, 'the Read Me link stays on both desktops')
+    check(finish not in live and finish in installed, 'Finish Setup remains available after installation')
+    for name, entries in [('live', live), ('installed', installed)]:
+        executable = entries.get('reactos/system32/lntget.exe')
+        check(executable and entries.get('reactos/lntgetaliases/winget.exe') == executable,
+              name + ' media installs the same LntGet executable under the optional WinGet alias')
+        check('reactos/system32/winget.exe' not in entries, name + ' media keeps the alias out of System32')
 
 
 with tempfile.TemporaryDirectory() as temporary:
@@ -120,6 +157,20 @@ with tempfile.TemporaryDirectory() as temporary:
     expected = sorted(['F %s %s' % (path, path) for path in SYSTEM] + ['D ' + path for path in DIRECTORIES])
     check(packed == expected, 'boot.wim holds the system files and empty directories, and nothing else: %r' % packed)
     check(not (work / 'bootcd.stage').exists(), 'the staging directory is removed after the capture')
+
+    installer = 'Users/Public/Desktop/Install LiberNT.lnk'
+    readme = 'Users/Public/Desktop/Read Me.lnk'
+    finish = 'ProgramData/Microsoft/Windows/Start Menu/Programs/Finish Setup.lnk'
+    install_list = work / 'preinstall.lst'
+    install_list.write_text('\n'.join(entry(path) for path in [SYSTEM[0], installer, readme, finish]) + '\n')
+    result, output = run(work, 'install', entries, ['-DKEEP=' + keep, '-DINSTALL_LIST=' + str(install_list),
+                                                    '-DINSTALL_STAGE=' + str(work / 'install.stage')])
+    check(result.returncode == 0, 'the boot CD list with an installation image is rewritten: ' + result.stderr.strip())
+    packed = (work / 'install.wim').read_text().splitlines() if (work / 'install.wim').exists() else []
+    installed = sorted(line[2:] for line in packed if line.startswith('I '))
+    check(installed == sorted([SYSTEM[0], readme, finish]),
+          'the installation image leaves out only the Install LiberNT link: %r' % installed)
+    check(not (work / 'install.stage').exists(), 'the installation staging directory is removed after the capture')
 
     result, output = run(work, 'failed', entries, ['-DKEEP=' + keep], {'FAKE_WIMAGE_FAIL': '1'})
     check(result.returncode != 0 and 'capture refused' in result.stderr, 'a failed capture stops the build')

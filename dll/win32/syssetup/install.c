@@ -1160,6 +1160,82 @@ done:
     CloseServiceHandle(hManager);
 }
 
+static VOID CALLBACK
+SpoolerStatusChanged(
+    _In_ PVOID pParameter)
+{
+    PSERVICE_NOTIFYW pNotify = pParameter;
+
+    *(PBOOL)pNotify->pContext = TRUE;
+}
+
+static BOOL
+WaitForSpooler(VOID)
+{
+    SC_HANDLE hManager;
+    SC_HANDLE hService;
+    SERVICE_NOTIFYW Notify;
+    BOOL bNotified = FALSE;
+    BOOL bRunning = FALSE;
+    DWORD dwError;
+
+    hManager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (hManager == NULL)
+        return FALSE;
+
+    hService = OpenServiceW(hManager, L"Spooler", SERVICE_START | SERVICE_QUERY_STATUS);
+    if (hService == NULL)
+    {
+        CloseServiceHandle(hManager);
+        return FALSE;
+    }
+
+    if (StartServiceW(hService, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
+    {
+        ZeroMemory(&Notify, sizeof(Notify));
+        Notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
+        Notify.pfnNotifyCallback = SpoolerStatusChanged;
+        Notify.pContext = &bNotified;
+
+        dwError = NotifyServiceStatusChangeW(hService, SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_STOPPED, &Notify);
+        while (dwError == ERROR_SUCCESS && !bNotified)
+            SleepEx(INFINITE, TRUE);
+
+        bRunning = bNotified && Notify.ServiceStatus.dwCurrentState == SERVICE_RUNNING;
+    }
+
+    CloseServiceHandle(hService);
+    CloseServiceHandle(hManager);
+    return bRunning;
+}
+
+static VOID
+InstallPrinters(VOID)
+{
+    VOID (WINAPI *pPrintUIEntryW)(HWND, HINSTANCE, PCWSTR, DWORD);
+    HMODULE hPrintUI;
+
+    if (!WaitForSpooler())
+    {
+        DPRINT1("The print spooler is not running, no printer is installed\n");
+        return;
+    }
+
+    hPrintUI = LoadLibraryW(L"printui.dll");
+    if (hPrintUI == NULL)
+        return;
+
+    pPrintUIEntryW = (PVOID)GetProcAddress(hPrintUI, "PrintUIEntryW");
+    if (pPrintUIEntryW != NULL)
+    {
+        pPrintUIEntryW(NULL, NULL,
+                       L"/if /q /b \"LiberNT Print to File\" /f lntprint.inf /r FILE: /m \"LiberNT Print to File\"",
+                       SW_HIDE);
+    }
+
+    FreeLibrary(hPrintUI);
+}
+
 static
 BOOL
 GetPreinstallUserName(
@@ -1493,6 +1569,7 @@ InstallLiveCD(VOID)
     SetupCloseInfFile(hSysSetupInf);
 
     StartServiceAccountServices();
+    InstallPrinters();
 
     if (bPreinstall)
     {
@@ -1989,6 +2066,19 @@ SaveDefaultUserHive(VOID)
     pSetupEnablePrivilege(SE_BACKUP_NAME, FALSE);
 
     RegCloseKey(hUserKey);
+
+    if (dwError == ERROR_SUCCESS)
+    {
+        DWORD Attributes = GetFileAttributesW(szDefaultUserHive);
+
+        if (Attributes == INVALID_FILE_ATTRIBUTES ||
+            (!(Attributes & FILE_ATTRIBUTE_HIDDEN) &&
+             !SetFileAttributesW(szDefaultUserHive,
+                                 (Attributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_HIDDEN)))
+        {
+            DPRINT1("Could not hide the default user hive (Error %lu)\n", GetLastError());
+        }
+    }
 
     return dwError;
 }

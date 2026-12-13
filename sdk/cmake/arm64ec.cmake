@@ -69,8 +69,10 @@ endforeach()
 # The source-built ICD is an external-project output, not a MODULE target.
 if(TARGET mesa_gallium)
     set(_arm64ec_mesa_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
+    set(_arm64ec_softgpud3d_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
+    set(_arm64ec_softgpud3d12_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
     list(APPEND ARM64EC_RUNTIME_BUILD_MODULES mesa_gallium)
-    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}")
+    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}" "${_arm64ec_softgpud3d_file}" "${_arm64ec_softgpud3d12_file}")
 endif()
 
 get_filename_component(_fex_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${REACTOS_SOURCE_DIR}")
@@ -99,8 +101,8 @@ set(_fex_common_cmake_args
     -DREACTOS_GRAPHICS_DRIVER_MODEL:STRING=${REACTOS_GRAPHICS_DRIVER_MODEL}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
     -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
-    -DROSCONFIG_PROFILE:STRING=generic
-    -DROSCONFIG_SKIP_OVERRIDES:BOOL=ON
+    -DLNTCONFIG_PROFILE:STRING=generic
+    -DLNTCONFIG_SKIP_OVERRIDES:BOOL=ON
     -DSEPARATE_DBG:BOOL=${SEPARATE_DBG}
     -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
     -DWITH_DEBUG_SYMBOLS:BOOL=${WITH_DEBUG_SYMBOLS})
@@ -114,7 +116,7 @@ set(_arm64ec_cmake_args
 
 if(TARGET mesa_gallium)
     list(APPEND _arm64ec_cmake_args
-        -DENABLE_MESA_LLVMPIPE:BOOL=${ENABLE_MESA_LLVMPIPE}
+        -DENABLE_MESA_LLVMPIPE:BOOL=${MESA_LLVMPIPE_FROM_SOURCE}
         -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${MESA_LLVMPIPE_FROM_SOURCE}
         -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
         -DMESA_LLVM_ROOT:PATH=${MESA_ARM64EC_LLVM_ROOT}
@@ -168,8 +170,9 @@ endif()
 
 include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
+set(_arm64ec_sdk_libraries ${FEX_SDK_LIBRARIES} libntdll_chpe)
 set(_arm64ec_sdk_library_targets)
-foreach(_library IN LISTS FEX_SDK_LIBRARIES)
+foreach(_library IN LISTS _arm64ec_sdk_libraries)
     if(TARGET ${_library}_implib_target)
         list(APPEND _arm64ec_sdk_library_targets ${_library}_implib_target)
     elseif(TARGET ${_library}_target)
@@ -191,7 +194,7 @@ add_dependencies(fex_arm64ec_runtime fex_arm64ec_configure)
 
 export_sdk_libraries(fex_arm64ec_sdk_libs "${FEX_ARM64EC_SDK_LIBDIR}"
     FROM "${ARM64EC_BINARY_DIR}"
-    LIBRARIES ${FEX_SDK_LIBRARIES}
+    LIBRARIES ${_arm64ec_sdk_libraries}
     FILES "${ARM64EC_BINARY_DIR}/sdk/lib/vcruntime/libchpe.a"
     DEPENDS fex_arm64ec_runtime)
 
@@ -254,6 +257,45 @@ if(TARGET mesa_gallium)
     add_dependencies(arm64x_mesa_gallium fex_arm64ec_runtime)
     add_dependencies(mesa_gallium arm64x_mesa_gallium)
     set_target_properties(mesa_gallium PROPERTIES ARM64X_FILE "${_mesa_arm64x_file}")
+
+    if(TARGET mesa_softgpud3d_umd)
+        set(_softgpud3d_target "src/gallium/targets/d3d10umd/softgpud3d.dll")
+        set(_softgpud3d_arm64x_file "${_mesa_native_dir}/arm64x/softgpud3d.dll")
+        add_custom_command(
+            OUTPUT "${_softgpud3d_arm64x_file}"
+            COMMAND "${ARM64X_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
+                --ninja "${CMAKE_MAKE_PROGRAM}"
+                --native-dir "${_mesa_native_dir}" --native-target "${_softgpud3d_target}"
+                --ec-dir "${_mesa_ec_dir}" --ec-target "${_softgpud3d_target}"
+                --output "${_softgpud3d_arm64x_file}"
+            DEPENDS mesa_gallium_build "${_mesa_native_dir}/${_softgpud3d_target}" "${_arm64ec_softgpud3d_file}"
+                "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
+            COMMENT "Linking ARM64X softgpud3d.dll"
+            VERBATIM)
+        add_custom_target(arm64x_softgpud3d DEPENDS "${_softgpud3d_arm64x_file}")
+        add_dependencies(arm64x_softgpud3d fex_arm64ec_runtime)
+        add_dependencies(mesa_softgpud3d_umd arm64x_softgpud3d)
+        set_target_properties(mesa_softgpud3d_umd PROPERTIES ARM64X_FILE "${_softgpud3d_arm64x_file}")
+    endif()
+    if(TARGET mesa_softgpud3d12_umd)
+        set(_softgpud3d12_target "src/gallium/targets/d3d12umd/softgpud3d12.dll")
+        set(_softgpud3d12_arm64x_file "${_mesa_native_dir}/arm64x/softgpud3d12.dll")
+        add_custom_command(
+            OUTPUT "${_softgpud3d12_arm64x_file}"
+            COMMAND "${ARM64X_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
+                --ninja "${CMAKE_MAKE_PROGRAM}"
+                --native-dir "${_mesa_native_dir}" --native-target "${_softgpud3d12_target}"
+                --ec-dir "${_mesa_ec_dir}" --ec-target "${_softgpud3d12_target}"
+                --output "${_softgpud3d12_arm64x_file}"
+            DEPENDS mesa_gallium_build "${_mesa_native_dir}/${_softgpud3d12_target}" "${_arm64ec_softgpud3d12_file}"
+                "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
+            COMMENT "Linking ARM64X softgpud3d12.dll"
+            VERBATIM)
+        add_custom_target(arm64x_softgpud3d12 DEPENDS "${_softgpud3d12_arm64x_file}")
+        add_dependencies(arm64x_softgpud3d12 fex_arm64ec_runtime)
+        add_dependencies(mesa_softgpud3d12_umd arm64x_softgpud3d12)
+        set_target_properties(mesa_softgpud3d12_umd PROPERTIES ARM64X_FILE "${_softgpud3d12_arm64x_file}")
+    endif()
 endif()
 
 list(LENGTH _arm64x_files _arm64x_count)

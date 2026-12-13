@@ -293,8 +293,40 @@ static const char *ResultStage(DWORD Result)
     }
 }
 
+static IAudioClient *StartOwnerStream(void)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IAudioClient *Client = NULL;
+    IMMDevice *Device = NULL;
+    WAVEFORMATEX *Format = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Device);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&Client);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetMixFormat(Client, &Format);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Initialize(Client, AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, Format, NULL);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Start(Client);
+    ok(SUCCEEDED(hr), "the unrestricted owner stream failed: %#lx\n", hr);
+    if (FAILED(hr) && Client)
+    {
+        IAudioClient_Release(Client);
+        Client = NULL;
+    }
+    CoTaskMemFree(Format);
+    if (Device) IMMDevice_Release(Device);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    return Client;
+}
+
 START_TEST(sandboxaudio)
 {
+    IAudioClient *Owner = NULL;
     PROCESS_INFORMATION Process;
     HANDLE WaitHandles[2];
     HANDLE ReadyEvent = NULL, StopEvent = NULL;
@@ -320,6 +352,8 @@ START_TEST(sandboxaudio)
     if (!Token)
         goto Cleanup;
     ok(IsTokenRestricted(Token), "audio child token is not restricted\n");
+
+    Owner = StartOwnerStream();
 
     ok(SpawnAudioChild(Token, &Process),
        "CreateProcessAsUserW(mmdevapi_child) failed: %lu\n", GetLastError());
@@ -361,6 +395,11 @@ START_TEST(sandboxaudio)
     CloseHandle(Process.hProcess);
 
 Cleanup:
+    if (Owner)
+    {
+        IAudioClient_Stop(Owner);
+        IAudioClient_Release(Owner);
+    }
     if (Token) CloseHandle(Token);
     if (StopEvent) CloseHandle(StopEvent);
     if (ReadyEvent) CloseHandle(ReadyEvent);

@@ -445,12 +445,33 @@ BOOL WINAPI SymFindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path
     if (searchPath)
         MultiByteToWideChar(CP_ACP, 0, searchPath, -1, searchPathW, MAX_PATH);
     MultiByteToWideChar(CP_ACP, 0, full_path, -1, full_pathW, MAX_PATH);
+#ifdef __REACTOS__
+    if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
+                                   id, two, three, flags,
+                                   bufferW, cb ? enum_dir_treeWA : NULL, &edt)))
+#else
     if ((ret =  SymFindFileInPathW(hProcess, searchPath ? searchPathW : NULL, full_pathW,
                                    id, two, three, flags,
                                    bufferW, enum_dir_treeWA, &edt)))
+#endif
         WideCharToMultiByte(CP_ACP, 0, bufferW, -1, buffer, MAX_PATH, NULL, NULL);
     return ret;
 }
+
+#ifdef __REACTOS__
+BOOL WINAPI FindFileInPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path, PVOID id, DWORD two, DWORD three,
+                           DWORD flags, PSTR buffer)
+{
+    return SymFindFileInPath(hProcess, searchPath, full_path, id, two, three, flags, buffer, NULL, NULL);
+}
+
+BOOL WINAPI FindFileInSearchPath(HANDLE hProcess, PCSTR searchPath, PCSTR full_path, DWORD one, DWORD two,
+                                 DWORD three, PSTR buffer)
+{
+    return SymFindFileInPath(hProcess, searchPath, full_path, (PVOID)(ULONG_PTR)one, two, three, SSRVOPT_DWORD,
+                             buffer, NULL, NULL);
+}
+#endif
 
 struct module_find
 {

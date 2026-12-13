@@ -54,6 +54,8 @@ extern "C" {
 #define WM_CBLOSTTEXTFOCUS  0x00000167
 #define LB_CARETON          0x000001a3
 #define LB_CARETOFF         0x000001a4
+#define LBCB_STARTTRACK     0x000001ae
+#define LBCB_ENDTRACK       0x000001af
 #define MN_SETHMENU         0x000001e0
 #define WM_DROPOBJECT       0x0000022A
 #define WM_QUERYDROPOBJECT  0x0000022B
@@ -126,7 +128,6 @@ extern "C" {
 #define LN_MESSAGE_BEEP       0x9
 #define LN_START_SCREENSAVE   0xA
 #define LN_LOGOFF_CANCELED    0xB
-#define LN_CONSOLE_KEY        0x100
 
 //
 // Undocumented flags for ExitWindowsEx
@@ -414,6 +415,8 @@ BOOL WINAPI RegisterUserApiHook(PUSERAPIHOOKINFO puah);
 BOOL WINAPI UnregisterUserApiHook(VOID);
 #endif
 BOOL WINAPI UserSetLightColorScheme(BOOL Light);
+BOOL WINAPI UserSetSysColorTable(BOOL Defaults, int cElements, CONST INT *lpaElements, CONST COLORREF *lpaRgbValues);
+BOOL WINAPI UserGetSysColorTable(BOOL Defaults, int cElements, COLORREF *lpaRgbValues);
 
 /* dwType for NtUserQueryInputContext */
 typedef enum _QUERY_INPUT_CONTEXT

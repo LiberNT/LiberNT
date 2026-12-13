@@ -1,11 +1,13 @@
 
 add_subdirectory(audiosrv)
 add_subdirectory(bfe)
+add_subdirectory(cryptsvc)
 add_subdirectory(browser)
 add_subdirectory(dcomlaunch)
 add_subdirectory(dhcpcsvc)
 add_subdirectory(dnsrslvr)
 add_subdirectory(eventlog)
+add_subdirectory(lsm)
 add_subdirectory(mpssvc)
 if(DBG AND KDBG)
     add_subdirectory(kdlogwatchdog)

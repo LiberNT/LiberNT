@@ -20,6 +20,7 @@ list(APPEND SOURCE
     paging.c
     gpuva.c
     gpuva_core.c
+    host_aperture_core.c
     fence_core.c
     node_stats_core.c
     dma_core.c
@@ -47,6 +48,7 @@ list(APPEND SOURCE
     ntgdi_exports.c
     outputdupl.c
     swapchain.c
+    compsurf.c
     sync.c
     keyedmutex.c
     overlay.c
@@ -56,6 +58,8 @@ list(APPEND SOURCE
     vidpn.c
     d3dkmt.c
     blocklist.c
+    sharedpower.c
+    sharedpower_core.c
     display.c
     debug.c)
 

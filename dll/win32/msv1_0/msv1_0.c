@@ -1635,6 +1635,9 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
 
         LogonUserName = &LogonInfo->UserName;
         LogonDomain = &LogonInfo->LogonDomainName;
+        /* "." names the local account database, whose domain is the computer */
+        if (LogonDomain->Length == sizeof(WCHAR) && LogonDomain->Buffer[0] == L'.')
+            LogonDomain = &ComputerName;
         LogonPwdData.IsNetwork = FALSE;
         LogonPwdData.PlainPwd = &LogonInfo->Password;
         LogonPwdData.ComputerName = &ComputerName;

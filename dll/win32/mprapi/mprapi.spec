@@ -99,15 +99,15 @@
 @ stub MprDomainRegisterRasServer
 @ stub MprDomainSetAccess
 @ stub MprGetUsrParams
-@ stub MprInfoBlockAdd
-@ stub MprInfoBlockFind
-@ stub MprInfoBlockQuerySize
-@ stub MprInfoBlockRemove
-@ stub MprInfoBlockSet
-@ stub MprInfoCreate
-@ stub MprInfoDelete
-@ stub MprInfoDuplicate
-@ stub MprInfoRemoveAll
+@ stdcall MprInfoBlockAdd(ptr long long long ptr ptr)
+@ stdcall MprInfoBlockFind(ptr long ptr ptr ptr)
+@ stdcall MprInfoBlockQuerySize(ptr)
+@ stdcall MprInfoBlockRemove(ptr long ptr)
+@ stdcall MprInfoBlockSet(ptr long long long ptr ptr)
+@ stdcall MprInfoCreate(long ptr)
+@ stdcall MprInfoDelete(ptr)
+@ stdcall MprInfoDuplicate(ptr ptr)
+@ stdcall MprInfoRemoveAll(ptr ptr)
 @ stub MprPortSetUsage
 @ stub MprSetupIpInIpInterfaceFriendlyNameCreate
 @ stub MprSetupIpInIpInterfaceFriendlyNameDelete

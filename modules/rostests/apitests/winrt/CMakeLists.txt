@@ -7,13 +7,17 @@ list(APPEND SOURCE
     guid.c
     HString.c
     HttpClient.c
+    MediaSessionManager.c
     NotificationData.c
     PackageManager.c
+    PdfRenderer.c
     PenDevice.c
+    RoRegistration.c
     shortcut.c
     ToastHistory.c
     ToastNotification.c
     ValueSet.c
+    XmlDocument.c
     testlist.c)
 
 add_executable(winrt_apitest ${SOURCE})

@@ -1123,6 +1123,14 @@ USBPORT_RootHubCreateDevice(IN PDEVICE_OBJECT FdoDevice,
                                   DeviceHandle,
                                   &DeviceHandle->PipeHandle,
                                   NULL);
+
+        if (NT_SUCCESS(Status) &&
+            (FdoExtension->UsbPortResources.Reserved & USBPORT_RES_INTEGRATED_TT))
+        {
+            Status = USBPORT_InitializeRootHubTts(FdoDevice,
+                                                  DeviceHandle,
+                                                  RootHubData.NumberOfPorts);
+        }
     }
     else
     {

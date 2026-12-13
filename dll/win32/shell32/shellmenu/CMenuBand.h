@@ -24,6 +24,14 @@ class CMenuStaticToolbar;
 class CMenuSFToolbar;
 class CMenuFocusManager;
 
+/* Notifications Windows 11 sends to IShellMenuCallback whose names are not published */
+#define SMC_PRIVATE_13 0x13
+#define SMC_PRIVATE_14 0x14
+#define SMC_PRIVATE_18 0x18
+#define SMC_PRIVATE_31 0x31
+#define SMC_PRIVATE_35 0x35
+#define SMC_PRIVATE_38 0x38
+
 class CMenuBand :
     public CComCoClass<CMenuBand, &CLSID_MenuBand>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -66,6 +74,7 @@ private:
     INT                m_popupItem;
 
     BOOL m_Show;
+    BOOL m_filled;
     BOOL m_shellBottom;
 
     HMENU m_trackedPopup;
@@ -170,6 +179,8 @@ public:
     STDMETHOD(SetNoBorder)(THIS) override;
     STDMETHOD(SetTheme)(THIS) override;
 
+    HRESULT _FillToolbars();
+    VOID _QueryOrderStream();
     HRESULT _CallCBWithItemId(UINT Id, UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _CallCBWithItemPidl(LPITEMIDLIST pidl, UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _TrackSubMenu(HMENU popup, INT x, INT y, RECT& rcExclude);

@@ -35,7 +35,7 @@ NtfsInitializeStreamCache(_In_ PFileContextBlock FileCB,
                          FileCB);
     CcSetFileSizes(FileObject, FileSizes);
     CcSetReadAheadGranularity(FileObject, 0x40000);
-    FileObject->Flags |= FO_CACHE_SUPPORTED;
+    InterlockedOr((volatile LONG *)&FileObject->Flags, FO_CACHE_SUPPORTED);
 }
 
 /*
@@ -731,8 +731,6 @@ NTAPI
 NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     if (NtfsAsyncDirectRead(VolumeDeviceObject, Irp))
         return STATUS_PENDING;
     if (NtfsPostAsyncRead(VolumeDeviceObject, Irp))

@@ -15,8 +15,12 @@
 extern "C" {
 #endif
 
+void DwmGpuLog(const char *Message);
+BOOL DwmD3dPrepare(void);
+BOOL DwmD3dPreparing(void);
 BOOL DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
+BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);
@@ -32,8 +36,9 @@ BOOL DwmD3dBlurRect(const RECT *Rect, ULONG Radius);
 BOOL DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
                       LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
-                  LONG Height, LONG Offset, LONG WideExtent, LONG Radius, BOOL Active,
-                  ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
+                  LONG Height, FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset,
+                  LONG Radius, ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
+BOOL DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
 void DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmD3dClientCopiesRetired(void);
 BOOL DwmD3dHasPointerImage(void);

@@ -626,6 +626,14 @@ static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
     WINMM_MMDevice *prev;
     UINT i;
 
+    if(!default_id)
+        return S_OK;
+#ifdef __REACTOS__
+    /* TODO: enumerate endpoints that appear after initialization; the device list stays as first enumerated */
+    if(!count)
+        return S_FALSE;
+#endif
+
     prev = (*map)[0];
     for(i = 0; i < count; ++i){
         WINMM_MMDevice *tmp;
@@ -1973,6 +1981,16 @@ static LRESULT WINMM_GetPosition(HWAVE hwave, MMTIME *time)
     played_frames = device->played_frames;
     sample_rate = device->orig_fmt->nSamplesPerSec;
     bytes_per_sec = device->orig_fmt->nAvgBytesPerSec;
+
+    if(device->render){
+        UINT32 queued_frames;
+
+        if(SUCCEEDED(IAudioClient_GetCurrentPadding(device->client, &queued_frames))){
+            if(sample_rate != device->samples_per_sec)
+                queued_frames = MulDiv(queued_frames, sample_rate, device->samples_per_sec);
+            played_frames -= min(queued_frames, played_frames);
+        }
+    }
 
     LeaveCriticalSection(&device->lock);
 

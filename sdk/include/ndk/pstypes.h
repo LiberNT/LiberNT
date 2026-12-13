@@ -530,6 +530,7 @@ typedef struct _PS_CREATE_INFO
 #define PSF_VM_DELETED_BIT                      0x20
 #define PSF_OUTSWAP_ENABLED_BIT                 0x40
 #define PSF_OUTSWAPPED_BIT                      0x80
+#define PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT        0x100
 #define PSF_WOW64_VA_SPACE_4GB_BIT              0x200
 #define PSF_ADDRESS_SPACE_INITIALIZED_BIT       0x400
 #define PSF_SET_TIMER_RESOLUTION_BIT            0x1000
@@ -543,7 +544,18 @@ typedef struct _PS_CREATE_INFO
 #define PSF_IMAGE_NOTIFY_DONE_BIT               0x400000
 #define PSF_PDE_UPDATE_NEEDED_BIT               0x800000
 #define PSF_VDM_ALLOWED_BIT                     0x1000000
+#define PSF_PROCESS_INSERTED_BIT                0x4000000
 #define PSF_DEFAULT_IO_PRIORITY_BIT             0x8000000
+
+//
+// Process Flags 2
+//
+#define PSF2_EXIT_PROCESS_REPORTED_BIT          0x8
+#define PSF2_REF_TRACE_ENABLED_BIT              0x200
+#define PSF2_DEFAULT_PAGE_PRIORITY_BIT          0x1000
+#define PSF2_PRIMARY_TOKEN_FROZEN_BIT           0x8000
+#define PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT 0x8000000
+#define PSF2_IN_PRIVATE_BIT                     0x80000000
 #endif
 
 //
@@ -1512,6 +1524,13 @@ typedef struct _THREAD_CYCLE_TIME_INFORMATION
     ULONGLONG CurrentCycleCount;
 } THREAD_CYCLE_TIME_INFORMATION, *PTHREAD_CYCLE_TIME_INFORMATION;
 
+typedef struct _THREAD_TEB_INFORMATION
+{
+    PVOID TebInformation;
+    ULONG TebOffset;
+    ULONG BytesToRead;
+} THREAD_TEB_INFORMATION, *PTHREAD_TEB_INFORMATION;
+
 typedef struct _THREAD_LAST_SYSCALL_INFORMATION
 {
     PVOID FirstArgument;
@@ -1733,18 +1752,25 @@ typedef struct _ETHREAD
     {
         struct
         {
-           ULONG LpcReceivedMsgIdValid:1;
-           ULONG LpcExitThreadCalled:1;
-           ULONG Spare:1;
-           ULONG OwnsProcessWorkingSetExclusive:1;
-           ULONG OwnsProcessWorkingSetShared:1;
-           ULONG OwnsSystemWorkingSetExclusive:1;
-           ULONG OwnsSystemWorkingSetShared:1;
-           ULONG OwnsSessionWorkingSetExclusive:1;
-           ULONG OwnsSessionWorkingSetShared:1;
-           ULONG SuppressSymbolLoad:1;
-           ULONG Spare1:3;
-           ULONG PriorityRegionActive:4;
+           UCHAR OwnsProcessAddressSpaceExclusive:1;
+           UCHAR OwnsProcessAddressSpaceShared:1;
+           UCHAR HardFaultBehavior:1;
+           volatile UCHAR StartAddressInvalid:1;
+           UCHAR EtwCalloutActive:1;
+           UCHAR SuppressSymbolLoad:1;
+           UCHAR Prefetching:1;
+           UCHAR OwnsVadExclusive:1;
+           UCHAR SystemPagePriorityActive:1;
+           UCHAR SystemPagePriority:3;
+           UCHAR AllowUserWritesToExecutableMemory:1;
+           UCHAR AllowKernelWritesToExecutableMemory:1;
+           UCHAR OwnsVadShared:1;
+           UCHAR PasidMsrValid:1;
+           UCHAR SlabReplenishInProgress:1;
+           UCHAR Spare2:7;
+#if defined(__REACTOS__)
+           UCHAR LpcExitThreadCalled:1;
+#endif
         };
         ULONG SameThreadApcFlags;
     };
@@ -1809,6 +1835,8 @@ typedef struct _ETHREAD
 #if defined(_M_ARM64)
 C_ASSERT(FIELD_OFFSET(ETHREAD, LegacyPowerObject) == 0x550);
 C_ASSERT(FIELD_OFFSET(ETHREAD, CrossThreadFlags) == 0x580);
+C_ASSERT(FIELD_OFFSET(ETHREAD, SameThreadApcFlags) == 0x588);
+C_ASSERT(FIELD_OFFSET(ETHREAD, CacheManagerActive) == 0x58C);
 C_ASSERT(FIELD_OFFSET(ETHREAD, CacheManagerCount) == 0x5BC);
 C_ASSERT(FIELD_OFFSET(ETHREAD, WorkOnBehalfThread) == 0x630);
 C_ASSERT(FIELD_OFFSET(ETHREAD, PropertySet) == 0x638);

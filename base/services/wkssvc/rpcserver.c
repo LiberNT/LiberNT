@@ -185,6 +185,7 @@ NetrWkstaGetInfo(
         NTSTATUS ProtocolStatus;
 
         /* enumerate all currently logged-on users */
+        /* TODO: MSV1_0 answers MsV1_0EnumerateUsers only on a trusted connection, which this service cannot open */
         EnumRequest.MessageType = MsV1_0EnumerateUsers;
         NtStatus = LsaCallAuthenticationPackage(LsaHandle,
                                                 LsaAuthenticationPackage,
@@ -220,9 +221,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo100->wki100_computername != NULL)
                 wcscpy(pWkstaInfo100->wki100_computername, szComputerName);
 
-            pWkstaInfo100->wki100_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo100->wki100_langroup != NULL)
-                wcscpy(pWkstaInfo100->wki100_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo100->wki100_langroup = NetpCopyLsaUnicodeString(&DomainInfo->Name);
 
             pWkstaInfo100->wki100_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo100->wki100_ver_minor = VersionInfo.dwMinorVersion;
@@ -244,9 +243,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo101->wki101_computername != NULL)
                 wcscpy(pWkstaInfo101->wki101_computername, szComputerName);
 
-            pWkstaInfo101->wki101_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo101->wki101_langroup != NULL)
-                wcscpy(pWkstaInfo101->wki101_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo101->wki101_langroup = NetpCopyLsaUnicodeString(&DomainInfo->Name);
 
             pWkstaInfo101->wki101_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo101->wki101_ver_minor = VersionInfo.dwMinorVersion;
@@ -272,9 +269,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo102->wki102_computername != NULL)
                 wcscpy(pWkstaInfo102->wki102_computername, szComputerName);
 
-            pWkstaInfo102->wki102_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo102->wki102_langroup != NULL)
-                wcscpy(pWkstaInfo102->wki102_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo102->wki102_langroup = NetpCopyLsaUnicodeString(&DomainInfo->Name);
 
             pWkstaInfo102->wki102_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo102->wki102_ver_minor = VersionInfo.dwMinorVersion;
@@ -476,6 +471,7 @@ NetrWkstaUserEnum(
     }
 
     /* Enumerate all currently logged-on users */
+    /* TODO: MSV1_0 answers MsV1_0EnumerateUsers and MsV1_0GetUserInfo only on a trusted connection, which this service cannot open */
     EnumRequest.MessageType = MsV1_0EnumerateUsers;
     Status = LsaCallAuthenticationPackage(LsaHandle,
                                           LsaAuthenticationPackage,

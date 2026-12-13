@@ -3,6 +3,9 @@ list(APPEND SOURCE
     Arguments.cpp
     DXCoreCreateAdapterFactory.cpp
     DisplayOnly.cpp
+    Exports.c
+    OwnEntries.c
+    Rules.cpp
     testlist.c)
 
 add_executable(dxcore_apitest ${SOURCE})

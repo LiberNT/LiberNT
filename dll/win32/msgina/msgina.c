@@ -155,7 +155,7 @@ GetRegistrySettings(PGINA_CONTEXT pgContext)
 {
     HKEY hKey = NULL;
     DWORD dwValue, dwSize;
-    DWORD dwDisableCAD = 0;
+    DWORD dwDisableCAD = 0, dwSession = 0;
     LONG rc;
 
     rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
@@ -172,6 +172,10 @@ GetRegistrySettings(PGINA_CONTEXT pgContext)
     rc = ReadRegDwordValue(hKey, L"AutoAdminLogon", &dwValue);
     if (rc == ERROR_SUCCESS)
         pgContext->bAutoAdminLogon = !!dwValue;
+    /* A session started for a remote client signs in with that client's account */
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &dwSession) && WTSGetActiveConsoleSessionId() != 0 &&
+        dwSession != WTSGetActiveConsoleSessionId())
+        pgContext->bAutoAdminLogon = FALSE;
     TRACE("bAutoAdminLogon: %s\n", pgContext->bAutoAdminLogon ? "TRUE" : "FALSE");
 
     // TODO: What to do also depends whether we are on Terminal Services.
@@ -307,6 +311,7 @@ WlxInitialize(
         return FALSE;
     }
     pgContext->bRefreshSettings = IsSetupPending();
+    pgContext->bLiveSystem = IsLiveSystem();
 
     /* Return the context to winlogon */
     *pWlxContext = (PVOID)pgContext;
@@ -978,6 +983,7 @@ DoLoginTasks(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN SECURITY_LOGON_TYPE LogonType,
     OUT PNTSTATUS SubStatus)
 {
     NTSTATUS Status;
@@ -994,7 +1000,7 @@ DoLoginTasks(
                          UserName,
                          Domain,
                          Password,
-                         Interactive,
+                         LogonType,
                          &pgContext->UserToken,
                          SubStatus);
     if (!NT_SUCCESS(Status))
@@ -1205,9 +1211,8 @@ RemoteLogon(
     if (!pgContext->pWlxFuncs->WlxQueryTsLogonCredentials(&Credentials))
         return WLX_SAS_ACTION_NONE;
 
-    /* FIXME: Windows signs a Remote Desktop client in with the RemoteInteractive logon type */
     Status = DoLoginTasks(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword,
-                          &SubStatus);
+                          RemoteInteractive, &SubStatus);
     if (NT_SUCCESS(Status) &&
         GinaCreateProfile(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword))
     {

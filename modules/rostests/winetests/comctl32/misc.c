@@ -28,6 +28,14 @@
 #include "v6util.h"
 #include "msg.h"
 
+#ifdef __REACTOS__
+#define FLUSH_EVENTS_MS 64
+#define FLUSH_QUIET_MS 10
+#else
+#define FLUSH_EVENTS_MS 200
+#define FLUSH_QUIET_MS 100
+#endif
+
 static PVOID (WINAPI * pAlloc)(LONG);
 static PVOID (WINAPI * pReAlloc)(PVOID, LONG);
 static BOOL (WINAPI * pFree)(PVOID);
@@ -124,8 +132,8 @@ static BOOL init_functions_v6(void)
 static void flush_events(void)
 {
     MSG msg;
-    int diff = 200;
-    int min_timeout = 100;
+    int diff = FLUSH_EVENTS_MS;
+    int min_timeout = FLUSH_QUIET_MS;
     DWORD time = GetTickCount() + diff;
 
     while (diff > 0)

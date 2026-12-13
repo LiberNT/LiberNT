@@ -13,6 +13,12 @@
 typedef int (__cdecl *PFN_strnicmp)(const char* _String1, const char* _String2, size_t _MaxCount);
 static PFN_strnicmp p_strnicmp;
 
+
+static int Sign(int Value)
+{
+    return (Value > 0) - (Value < 0);
+}
+
 static BOOL Init(void)
 {
     HMODULE hdll = LoadLibraryA(TEST_DLL_NAME);
@@ -24,6 +30,10 @@ static BOOL Init(void)
 START_TEST(_strnicmp)
 {
     int result;
+    char high80[] = "\x80";
+    char highff[] = "\xff";
+    char lower_a[] = "a";
+    char lower_z[] = "z";
 
 #ifndef TEST_STATIC_CRT
     if (!Init())
@@ -32,6 +42,19 @@ START_TEST(_strnicmp)
         return;
     }
 #endif
+
+    result = p_strnicmp("AbC", "aBc", 3);
+    ok_int(result, 0);
+    result = p_strnicmp(high80, lower_a, 1);
+    ok(Sign(result) > 0, "_strnicmp(0x80, a, 1) returned %d\n", result);
+    result = p_strnicmp(lower_a, high80, 1);
+    ok(Sign(result) < 0, "_strnicmp(a, 0x80, 1) returned %d\n", result);
+    result = p_strnicmp(highff, lower_z, 1);
+    ok(Sign(result) > 0, "_strnicmp(0xff, z, 1) returned %d\n", result);
+    result = p_strnicmp(lower_z, highff, 1);
+    ok(Sign(result) < 0, "_strnicmp(z, 0xff, 1) returned %d\n", result);
+    result = p_strnicmp(high80, lower_a, 0);
+    ok_int(result, 0);
 
     StartSeh()
         result = p_strnicmp("a", NULL, 0);

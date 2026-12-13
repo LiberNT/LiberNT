@@ -13,6 +13,7 @@ START_TEST(getnameinfo)
     int Error, MinSize;
     PCHAR NodeBuffer, ServiceBuffer;
     CHAR TestBuf[NI_MAXHOST];
+    CHAR HostName[NI_MAXHOST];
     WCHAR TestBufW[NI_MAXHOST];
     SOCKADDR_IN LocalAddr;
 
@@ -56,6 +57,11 @@ START_TEST(getnameinfo)
     Error = getnameinfo((PSOCKADDR)&LocalAddr, sizeof(LocalAddr), TestBuf, sizeof(TestBuf), NULL, 0, 0);
     ok_dec(Error, 0);
     ok_dec(WSAGetLastError(), 0);
+
+    ok_dec(gethostname(HostName, sizeof(HostName)), 0);
+    Error = getnameinfo((PSOCKADDR)&LocalAddr, sizeof(LocalAddr), TestBuf, sizeof(TestBuf), NULL, 0, NI_NAMEREQD);
+    ok_dec(Error, 0);
+    ok(!strcmp(TestBuf, HostName), "loopback name '%s', expected '%s'\n", TestBuf, HostName);
 
     /* test minimal size */
     MinSize = sizeof(LocalAddr);

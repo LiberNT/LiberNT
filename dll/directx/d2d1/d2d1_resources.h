@@ -94,7 +94,7 @@ HRESULT d2d_bitmap_render_target_init(struct d2d_bitmap_render_target *render_ta
 
 struct d2d_gradient
 {
-    ID2D1GradientStopCollection ID2D1GradientStopCollection_iface;
+    ID2D1GradientStopCollection1 ID2D1GradientStopCollection1_iface;
     LONG refcount;
 
     ID2D1Factory *factory;
@@ -241,16 +241,45 @@ struct d2d_bitmap
     float dpi_x;
     float dpi_y;
     D2D1_BITMAP_OPTIONS options;
+    ID2D1ColorContext *color_context;
 };
 
 HRESULT d2d_bitmap_create(struct d2d_device_context *context, D2D1_SIZE_U size, const void *src_data,
         UINT32 pitch, const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
 HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid, void *data,
         const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
+struct IWICBitmapLock;
+HRESULT d2d_bitmap_create_from_wic_lock(struct d2d_device_context *context, struct IWICBitmapLock *lock,
+        const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
 HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,
         const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap);
 unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface);
 struct d2d_bitmap *unsafe_impl_from_ID2D1Bitmap(ID2D1Bitmap *iface);
+
+struct d2d_color_context
+{
+    ID2D1ColorContext1 ID2D1ColorContext1_iface;
+    LONG refcount;
+
+    ID2D1Factory *factory;
+    D2D1_COLOR_CONTEXT_TYPE type;
+    D2D1_COLOR_SPACE space;
+    DXGI_COLOR_SPACE_TYPE dxgi_space;
+    D2D1_SIMPLE_COLOR_PROFILE simple_profile;
+    BYTE *profile;
+    UINT32 profile_size;
+};
+
+HRESULT d2d_color_context_create_from_profile(ID2D1Factory *factory, D2D1_COLOR_SPACE space,
+        const BYTE *profile, UINT32 profile_size, ID2D1ColorContext **color_context);
+HRESULT d2d_color_context_create_from_file(ID2D1Factory *factory, const WCHAR *filename,
+        ID2D1ColorContext **color_context);
+HRESULT d2d_color_context_create_from_wic(ID2D1Factory *factory, IWICColorContext *wic_color_context,
+        ID2D1ColorContext **color_context);
+HRESULT d2d_color_context_create_from_dxgi(ID2D1Factory *factory, DXGI_COLOR_SPACE_TYPE dxgi_space,
+        ID2D1ColorContext1 **color_context);
+HRESULT d2d_color_context_create_from_simple(ID2D1Factory *factory, const D2D1_SIMPLE_COLOR_PROFILE *simple_profile,
+        ID2D1ColorContext1 **color_context);
 
 struct d2d_state_block
 {

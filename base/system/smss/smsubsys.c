@@ -19,6 +19,7 @@ RTL_CRITICAL_SECTION SmpKnownSubSysLock;
 RTL_CRITICAL_SECTION SmpMuSessionLock;
 LIST_ENTRY SmpKnownSubSysHead;
 HANDLE SmpWindowsSubSysProcess;
+HANDLE SmpWininitProcess;
 HANDLE SmpWindowsSubSysProcessId;
 BOOLEAN RegPosixSingleInstance;
 WCHAR InitialCommandBuffer[256];
@@ -578,12 +579,10 @@ SmpLoadSubSystemsForSystemSession(OUT PHANDLE ProcessId)
     if (NT_SUCCESS(Status))
     {
         UNICODE_STRING Wininit = RTL_CONSTANT_STRING(L"wininit.exe");
-        HANDLE WininitProcess;
 
-        Status = SmpExecuteInitialCommand(SessionId, &Wininit, &WininitProcess, NULL);
-        if (NT_SUCCESS(Status))
-            NtClose(WininitProcess);
-        else
+        ASSERT(!SmpWininitProcess);
+        Status = SmpExecuteInitialCommand(SessionId, &Wininit, &SmpWininitProcess, NULL);
+        if (!NT_SUCCESS(Status))
             DPRINT1("SMSS: Execute of wininit failed (%lx)\n", Status);
     }
 
@@ -906,7 +905,7 @@ SmpStopMuSession(IN ULONG MuSessionId)
     PVOID State;
 
     ASSERT(SmpMuSessionLock.OwningThread == NtCurrentTeb()->ClientId.UniqueThread);
-    ASSERT(MuSessionId != 0 && MuSessionId != SmpBootMuSessionId && MuSessionId != AttachedSessionId);
+    ASSERT(MuSessionId != 0 && MuSessionId != AttachedSessionId);
 
     Status = SmpAcquirePrivilege(SE_DEBUG_PRIVILEGE, &State);
     if (!NT_SUCCESS(Status))

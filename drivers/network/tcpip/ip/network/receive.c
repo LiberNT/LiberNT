@@ -786,28 +786,39 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
         return;
     }
 
-    /* This is freed by IPPacket->Free() */
-    IPPacket->Header = ExAllocatePoolWithTag(NonPagedPool,
-                                             IPPacket->HeaderSize,
-                                             PACKET_BUFFER_TAG);
-    if (!IPPacket->Header)
+    PacketData = NULL;
+    ContiguousSize = 0;
+    GetDataPtr(IPPacket->NdisPacket, IPPacket->Position, &PacketData, &ContiguousSize);
+    if (PacketData != NULL && ContiguousSize >= IPPacket->HeaderSize)
     {
-        TI_DbgPrint(MIN_TRACE, ("No resources to allocate header\n"));
-        /* Discard packet */
-        return;
+        IPPacket->Header = PacketData;
+        IPPacket->MappedHeader = TRUE;
     }
-
-    IPPacket->MappedHeader = FALSE;
-
-    BytesCopied = CopyPacketToBuffer((PCHAR)IPPacket->Header,
-                                     IPPacket->NdisPacket,
-                                     IPPacket->Position,
-                                     IPPacket->HeaderSize);
-    if (BytesCopied != IPPacket->HeaderSize)
+    else
     {
-        TI_DbgPrint(MIN_TRACE, ("Failed to copy in header\n"));
-        /* Discard packet */
-        return;
+        /* This is freed by IPPacket->Free() */
+        IPPacket->Header = ExAllocatePoolWithTag(NonPagedPool,
+                                                 IPPacket->HeaderSize,
+                                                 PACKET_BUFFER_TAG);
+        if (!IPPacket->Header)
+        {
+            TI_DbgPrint(MIN_TRACE, ("No resources to allocate header\n"));
+            /* Discard packet */
+            return;
+        }
+
+        IPPacket->MappedHeader = FALSE;
+
+        BytesCopied = CopyPacketToBuffer((PCHAR)IPPacket->Header,
+                                         IPPacket->NdisPacket,
+                                         IPPacket->Position,
+                                         IPPacket->HeaderSize);
+        if (BytesCopied != IPPacket->HeaderSize)
+        {
+            TI_DbgPrint(MIN_TRACE, ("Failed to copy in header\n"));
+            /* Discard packet */
+            return;
+        }
     }
 
     /* Checksum IPv4 header */
@@ -839,7 +850,8 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
             GetDataPtr(IPPacket->NdisPacket, IPPacket->Position, &PacketData, &ContiguousSize);
             if (PacketData != NULL && ContiguousSize >= IPPacket->TotalSize)
             {
-                ExFreePoolWithTag(IPPacket->Header, PACKET_BUFFER_TAG);
+                if (!IPPacket->MappedHeader)
+                    ExFreePoolWithTag(IPPacket->Header, PACKET_BUFFER_TAG);
                 IPPacket->Header = PacketData;
                 IPPacket->MappedHeader = TRUE;
                 IPPacket->Data = PacketData + IPPacket->HeaderSize;
@@ -866,7 +878,8 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
                    &ContiguousSize);
         if (PacketData != NULL && ContiguousSize >= IPPacket->TotalSize)
         {
-            ExFreePoolWithTag(IPPacket->Header, PACKET_BUFFER_TAG);
+            if (!IPPacket->MappedHeader)
+                ExFreePoolWithTag(IPPacket->Header, PACKET_BUFFER_TAG);
             IPPacket->Header = PacketData;
             IPPacket->MappedHeader = TRUE;
             IPPacket->Data = PacketData + IPPacket->HeaderSize;

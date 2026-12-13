@@ -2283,6 +2283,25 @@ TestControl6Values(
     return LoopbackIndex;
 }
 
+static BOOL
+HasUpAdapter6(VOID)
+{
+    PIP_ADAPTER_ADDRESSES List, Adapter;
+    ULONG Size = 0, Flags = GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    BOOL Found = FALSE;
+
+    if (GetAdaptersAddresses(AF_INET6, Flags, NULL, NULL, &Size) != ERROR_BUFFER_OVERFLOW)
+        return FALSE;
+    List = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (List && !GetAdaptersAddresses(AF_INET6, Flags, NULL, List, &Size))
+    {
+        for (Adapter = List; Adapter && !Found; Adapter = Adapter->Next)
+            Found = Adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK && Adapter->OperStatus == IfOperStatusUp && Adapter->Ipv6IfIndex;
+    }
+    HeapFree(GetProcessHeap(), 0, List);
+    return Found;
+}
+
 static VOID
 TestControl6PktInfo(
     _In_ SOCKET Receiver,
@@ -2299,10 +2318,10 @@ TestControl6PktInfo(
     };
     SOCKET Sender, Bound, Connected;
     CMSG_BUFFER Control;
-    CHAR Tag[64], Short[16], Wide[24], LinkLocal[INET6_ADDRSTRLEN];
+    CHAR Tag[64], Short[16], Wide[24];
     DWORD Bytes;
     int Error;
-    ULONG i, LinkIndex;
+    ULONG i;
 
     Sender = SenderAny(AF_INET6, NULL, -1);
     if (Sender == INVALID_SOCKET)
@@ -2331,7 +2350,7 @@ TestControl6PktInfo(
     }
     Control.Length = 0;
     AddPktInfo6(&Control, "ff02::1", 0);
-    EXPECT_ANY("IPV6_PKTINFO ff02::1", Sender, To, &Control, 1, FindAdapterAddress6(TRUE, 0, LinkLocal, &LinkIndex) ? WSAEADDRNOTAVAIL : WSAEINVAL);
+    EXPECT_ANY("IPV6_PKTINFO ff02::1", Sender, To, &Control, 1, HasUpAdapter6() ? WSAEADDRNOTAVAIL : WSAEINVAL);
     Control.Length = 0;
     AddPktInfo6(&Control, "::", 9999);
     EXPECT_ANY("IPV6_PKTINFO ::/9999", Sender, To, &Control, 1, WSAEINVAL);

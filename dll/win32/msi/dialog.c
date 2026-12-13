@@ -62,10 +62,12 @@ struct control
     LPWSTR tabnext;
     LPWSTR type;
     HMODULE hDll;
+    BOOL formatted_font_uses_system_color;
     float progress_current;
     float progress_max;
     BOOL  progress_backwards;
     DWORD attributes;
+    BOOL uses_default_font;
     WCHAR name[1];
 };
 
@@ -88,6 +90,7 @@ struct msi_dialog_tag
     SIZE size;
     HWND hwnd;
     LPWSTR default_font;
+    BOOL has_authored_default_font;
     struct list fonts;
     struct list controls;
     HWND hWndFocus;
@@ -343,7 +346,7 @@ static struct font *dialog_find_font( msi_dialog *dialog, const WCHAR *name )
 #endif
 }
 
-static UINT dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
+static struct font *dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
 {
     struct font *font;
 
@@ -352,7 +355,7 @@ static UINT dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
         SendMessageW( hwnd, WM_SETFONT, (WPARAM) font->hfont, TRUE );
     else
         ERR("No font entry for %s\n", debugstr_w(name));
-    return ERROR_SUCCESS;
+    return font;
 }
 
 static UINT dialog_build_font_list( msi_dialog *dialog )
@@ -398,6 +401,7 @@ static struct control *dialog_create_window( msi_dialog *dialog, MSIRECORD *rec,
     LPWSTR font = NULL, title_font = NULL;
     LPCWSTR title = NULL;
     struct control *control;
+    struct font *applied_font;
 
     style |= WS_CHILD;
 
@@ -446,7 +450,9 @@ static struct control *dialog_create_window( msi_dialog *dialog, MSIRECORD *rec,
     TRACE("Dialog %s control %s hwnd %p\n",
            debugstr_w(dialog->name), debugstr_w(text), control->hwnd );
 
-    dialog_set_font( dialog, control->hwnd, font ? font : dialog->default_font );
+    control->uses_default_font = !font;
+    applied_font = dialog_set_font( dialog, control->hwnd, font ? font : dialog->default_font );
+    control->formatted_font_uses_system_color = applied_font ? applied_font->color == MSI_NULL_INTEGER : !font;
 
     free( title_font );
     free( font );
@@ -761,6 +767,7 @@ struct msi_text_info
     struct font *font;
     WNDPROC oldproc;
     DWORD attributes;
+    BOOL use_system_foreground;
 };
 
 /*
@@ -778,6 +785,17 @@ static void text_on_settext( HWND hWnd )
     InvalidateRect( hParent, &rc, TRUE );
 }
 
+static BOOL msi_high_contrast_enabled( void )
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    BOOL enabled;
+
+    enabled = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0 ) &&
+              (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    LocalFree( contrast.lpszDefaultScheme );
+    return enabled;
+}
+
 static LRESULT WINAPI MSIText_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     struct msi_text_info *info;
@@ -790,12 +808,14 @@ static LRESULT WINAPI MSIText_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     if( msg == WM_CTLCOLORSTATIC &&
        ( info->attributes & msidbControlAttributesTransparent ) )
     {
+        if( info->use_system_foreground && msi_high_contrast_enabled() )
+            SetTextColor( (HDC)wParam, GetSysColor( COLOR_WINDOWTEXT ) );
         SetBkMode( (HDC)wParam, TRANSPARENT );
         return (LRESULT) GetStockObject(NULL_BRUSH);
     }
 
     r = CallWindowProcW(info->oldproc, hWnd, msg, wParam, lParam);
-    if ( info->font )
+    if ( info->font && info->font->color != MSI_NULL_INTEGER )
         SetTextColor( (HDC)wParam, info->font->color );
 
     switch( msg )
@@ -816,6 +836,7 @@ static UINT dialog_text_control( msi_dialog *dialog, MSIRECORD *rec )
 {
     struct control *control;
     struct msi_text_info *info;
+    struct font *default_font;
     LPCWSTR text, ptr, prop, control_name;
     LPWSTR font_name;
 
@@ -837,6 +858,14 @@ static UINT dialog_text_control( msi_dialog *dialog, MSIRECORD *rec )
     text = MSI_RecordGetString( rec, 10 );
     font_name = dialog_get_style( text, &ptr );
     info->font = ( font_name ) ? dialog_find_font( dialog, font_name ) : NULL;
+    if( !font_name && control->uses_default_font && dialog->has_authored_default_font )
+    {
+        default_font = dialog_find_font( dialog, dialog->default_font );
+        if( default_font && default_font->color != MSI_NULL_INTEGER )
+            info->font = default_font;
+    }
+    info->use_system_foreground = control->formatted_font_uses_system_color &&
+                                  (!font_name || (info->font && info->font->color == MSI_NULL_INTEGER));
     free( font_name );
 
     info->attributes = MSI_RecordGetInteger( rec, 8 );
@@ -3059,6 +3088,10 @@ static UINT dialog_directorylist_new( msi_dialog *dialog )
 
     index = SendMessageW( control->hwnd, LVM_INSERTITEMW, 0, (LPARAM)&item );
     SendMessageW( control->hwnd, LVM_ENSUREVISIBLE, index, 0 );
+#ifdef __REACTOS__
+    /* LVM_EDITLABEL needs the focus on the list, which the button that leads here has taken */
+    SetFocus( control->hwnd );
+#endif
     SendMessageW( control->hwnd, LVM_EDITLABELW, index, -1 );
 
     free( path );
@@ -3826,6 +3859,7 @@ static LRESULT dialog_oncreate( HWND hwnd, CREATESTRUCTW *cs )
     dialog->attributes = MSI_RecordGetInteger( rec, 6 );
 
     dialog->default_font = msi_dup_property( dialog->package->db, L"DefaultUIFont" );
+    dialog->has_authored_default_font = dialog->default_font != NULL;
     if (!dialog->default_font)
     {
         dialog->default_font = wcsdup( L"MS Shell Dlg" );

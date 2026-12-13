@@ -88,7 +88,7 @@
 @ stub WcsCheckColors
 @ stdcall WcsCreateIccProfile(ptr long)
 @ stdcall WcsDisassociateColorProfileFromDevice(long wstr wstr)
-@ stub WcsEnumColorProfiles
+@ stdcall WcsEnumColorProfiles(long ptr ptr long ptr)
 @ stdcall WcsEnumColorProfilesSize(long ptr ptr)
 @ stdcall WcsGetCalibrationManagementState(ptr)
 @ stdcall WcsGetDefaultColorProfile(long wstr long long long long wstr)

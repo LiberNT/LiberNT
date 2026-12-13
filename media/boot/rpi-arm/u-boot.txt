@@ -1,0 +1,2 @@
+uboot-rpi3-32.bin: U-Boot 0a55b098d6f5f6bafa84fc2f18b433dd167bf729 (https://source.denx.de/u-boot/u-boot.git),
+built unmodified from configs/rpi_3_32b_defconfig with an arm-linux-gnueabihf toolchain.

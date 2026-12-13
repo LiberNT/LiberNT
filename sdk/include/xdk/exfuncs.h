@@ -226,11 +226,11 @@ ExAllocateFromPagedLookasideList(
 {
   PVOID Entry;
 
-  Lookaside->L.TotalAllocates++;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 #ifdef NONAMELESSUNION
   Entry = InterlockedPopEntrySList(&Lookaside->L.u.ListHead);
   if (Entry == NULL) {
-    Lookaside->L.u2.AllocateMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.u2.AllocateMisses);
     Entry = (Lookaside->L.u4.Allocate)(Lookaside->L.Type,
                                        Lookaside->L.Size,
                                        Lookaside->L.Tag);
@@ -238,7 +238,7 @@ ExAllocateFromPagedLookasideList(
 #else /* NONAMELESSUNION */
   Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
   if (Entry == NULL) {
-    Lookaside->L.AllocateMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
     Entry = (Lookaside->L.Allocate)(Lookaside->L.Type,
                                     Lookaside->L.Size,
                                     Lookaside->L.Tag);
@@ -254,17 +254,17 @@ ExFreeToPagedLookasideList(
   _Inout_ PPAGED_LOOKASIDE_LIST Lookaside,
   _In_ PVOID Entry)
 {
-  Lookaside->L.TotalFrees++;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
 #ifdef NONAMELESSUNION
   if (ExQueryDepthSList(&Lookaside->L.u.ListHead) >= Lookaside->L.Depth) {
-    Lookaside->L.u3.FreeMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.u3.FreeMisses);
     (Lookaside->L.u5.Free)(Entry);
   } else {
     InterlockedPushEntrySList(&Lookaside->L.u.ListHead, (PSLIST_ENTRY)Entry);
   }
 #else /* NONAMELESSUNION */
   if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth) {
-    Lookaside->L.FreeMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
     (Lookaside->L.Free)(Entry);
   } else {
     InterlockedPushEntrySList(&Lookaside->L.ListHead, (PSLIST_ENTRY)Entry);
@@ -1685,11 +1685,11 @@ ExAllocateFromLookasideListEx(
 {
   PVOID Entry;
 
-  Lookaside->L.TotalAllocates += 1;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 #ifdef NONAMELESSUNION
   Entry = InterlockedPopEntrySList(&Lookaside->L.u.ListHead);
   if (Entry == NULL) {
-    Lookaside->L.u2.AllocateMisses += 1;
+    InterlockedIncrement((PLONG)&Lookaside->L.u2.AllocateMisses);
     Entry = (Lookaside->L.u4.AllocateEx)(Lookaside->L.Type,
                                          Lookaside->L.Size,
                                          Lookaside->L.Tag,
@@ -1698,7 +1698,7 @@ ExAllocateFromLookasideListEx(
 #else /* NONAMELESSUNION */
   Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
   if (Entry == NULL) {
-    Lookaside->L.AllocateMisses += 1;
+    InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
     Entry = (Lookaside->L.AllocateEx)(Lookaside->L.Type,
                                       Lookaside->L.Size,
                                       Lookaside->L.Tag,
@@ -1719,9 +1719,9 @@ ExFreeToLookasideListEx(
   _Inout_ PLOOKASIDE_LIST_EX Lookaside,
   _In_ __drv_freesMem(Entry) PVOID Entry)
 {
-  Lookaside->L.TotalFrees += 1;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
   if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth) {
-    Lookaside->L.FreeMisses += 1;
+    InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
     (Lookaside->L.FreeEx)(Entry, Lookaside);
   } else {
     InterlockedPushEntrySList(&Lookaside->L.ListHead, (PSLIST_ENTRY)Entry);
@@ -1757,7 +1757,7 @@ ExAllocateFromNPagedLookasideList(
 {
   PVOID Entry;
 
-  Lookaside->L.TotalAllocates++;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 #ifdef NONAMELESSUNION
 #if defined(_WIN2K_COMPAT_SLIST_USAGE) && defined(_X86_)
   Entry = ExInterlockedPopEntrySList(&Lookaside->L.u.ListHead,
@@ -1766,7 +1766,7 @@ ExAllocateFromNPagedLookasideList(
   Entry = InterlockedPopEntrySList(&Lookaside->L.u.ListHead);
 #endif
   if (Entry == NULL) {
-    Lookaside->L.u2.AllocateMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.u2.AllocateMisses);
     Entry = (Lookaside->L.u4.Allocate)(Lookaside->L.Type,
                                        Lookaside->L.Size,
                                        Lookaside->L.Tag);
@@ -1779,7 +1779,7 @@ ExAllocateFromNPagedLookasideList(
   Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
 #endif
   if (Entry == NULL) {
-    Lookaside->L.AllocateMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
     Entry = (Lookaside->L.Allocate)(Lookaside->L.Type,
                                     Lookaside->L.Size,
                                     Lookaside->L.Tag);
@@ -1795,10 +1795,10 @@ ExFreeToNPagedLookasideList(
   _Inout_ PNPAGED_LOOKASIDE_LIST Lookaside,
   _In_ __drv_freesMem(Mem) PVOID Entry)
 {
-  Lookaside->L.TotalFrees++;
+  InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
 #ifdef NONAMELESSUNION
   if (ExQueryDepthSList(&Lookaside->L.u.ListHead) >= Lookaside->L.Depth) {
-    Lookaside->L.u3.FreeMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.u3.FreeMisses);
     (Lookaside->L.u5.Free)(Entry);
   } else {
 #if defined(_WIN2K_COMPAT_SLIST_USAGE) && defined(_X86_)
@@ -1811,7 +1811,7 @@ ExFreeToNPagedLookasideList(
    }
 #else /* NONAMELESSUNION */
   if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth) {
-    Lookaside->L.FreeMisses++;
+    InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
     (Lookaside->L.Free)(Entry);
   } else {
 #if defined(_WIN2K_COMPAT_SLIST_USAGE) && defined(_X86_)

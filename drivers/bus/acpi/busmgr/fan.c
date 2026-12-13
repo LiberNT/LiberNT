@@ -490,20 +490,23 @@ acpi_fan_set_thermal_level(
     return_VALUE(result);
 }
 
+/* A fan the thermal policy drives gets its requested level back after a power-up outside the policy */
 void
-acpi_fan_set_all_thermal_levels(
-    PVOID source,
-    LONG level)
+acpi_fan_device_powered(
+    ACPI_HANDLE handle)
 {
-    ULONG i;
+    PACPI_FAN_CONTEXT context;
 
-    ExAcquireFastMutex(&acpi_fan_list_lock);
-    for (i = 0; i < acpi_fan_context_count; i++) {
-        ExAcquireFastMutex(&acpi_fan_contexts[i]->PolicyLock);
-        acpi_fan_update_request_locked(acpi_fan_contexts[i], source, level);
-        ExReleaseFastMutex(&acpi_fan_contexts[i]->PolicyLock);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    context = acpi_fan_acquire_context(handle);
+    if (!context)
+        return;
+    if (context->AppliedLevel != ACPI_FAN_LEVEL_UNKNOWN) {
+        context->AppliedLevel = ACPI_FAN_LEVEL_UNKNOWN;
+        acpi_fan_apply_level_locked(context, acpi_fan_effective_level(context));
     }
-    ExReleaseFastMutex(&acpi_fan_list_lock);
+    acpi_fan_release_context(context);
 }
 
 static int

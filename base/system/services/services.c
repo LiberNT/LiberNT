@@ -366,6 +366,7 @@ wWinMain(HINSTANCE hInstance,
     SetEvent(hScmAutoStartCompleteEvent);
 
     ScmStartTriggers();
+    ScmScheduleDelayedAutoStart();
 
     /* FIXME: more to do ? */
 

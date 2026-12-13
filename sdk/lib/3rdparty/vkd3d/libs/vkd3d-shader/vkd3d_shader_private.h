@@ -128,6 +128,9 @@ enum vkd3d_shader_error
     VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE_TYPE = 3003,
     VKD3D_SHADER_ERROR_RS_MIXED_DESCRIPTOR_RANGE_TYPES  = 3004,
     VKD3D_SHADER_ERROR_RS_INVALID_STATIC_SAMPLER        = 3005,
+    VKD3D_SHADER_ERROR_RS_INVALID_SHADER_VISIBILITY     = 3006,
+    VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE      = 3007,
+    VKD3D_SHADER_ERROR_RS_REGISTER_OVERLAP              = 3008,
 
     VKD3D_SHADER_ERROR_PP_INVALID_SYNTAX                = 4000,
     VKD3D_SHADER_ERROR_PP_ERROR_DIRECTIVE               = 4001,
@@ -1746,6 +1749,7 @@ struct vsir_program
     enum vkd3d_shader_denormal_mode f64_denormal_mode;
 };
 
+bool vsir_src_is_masked(enum vkd3d_shader_opcode opcode, unsigned int src_idx);
 enum vkd3d_result vsir_allocate_temp_registers(struct vsir_program *program,
         struct vkd3d_shader_message_context *message_context);
 enum vkd3d_result vsir_update_dcl_temps(struct vsir_program *program,

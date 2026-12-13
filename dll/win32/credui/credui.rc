@@ -25,6 +25,10 @@ IDB_BANNER BITMAP "res/banner.bmp"
 
 #include <libernt/manifest_hosted.rc>
 
+#ifdef __REACTOS__
+#include "cmdline.rc"
+#endif
+
 /* UTF-8 */
 #pragma code_page(65001)
 

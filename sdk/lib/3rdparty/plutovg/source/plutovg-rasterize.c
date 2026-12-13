@@ -1,5 +1,6 @@
 #include "plutovg-private.h"
 #include "plutovg-utils.h"
+#include "plutovg-stroker.h"
 
 #include "plutovg-ft-raster.h"
 #include "plutovg-ft-stroker.h"
@@ -189,8 +190,8 @@ static void ft_outline_destroy(PVG_FT_Outline* outline)
     free(outline);
 }
 
-#define FT_COORD(x) (PVG_FT_Pos)(roundf(x * 64))
-static void ft_outline_move_to(PVG_FT_Outline* ft, float x, float y)
+#define FT_COORD(x) (PVG_FT_Pos)(round((x) * 64.0))
+static void ft_outline_move_to(PVG_FT_Outline* ft, double x, double y)
 {
     ft->points[ft->n_points].x = FT_COORD(x);
     ft->points[ft->n_points].y = FT_COORD(y);
@@ -204,7 +205,7 @@ static void ft_outline_move_to(PVG_FT_Outline* ft, float x, float y)
     ft->n_points++;
 }
 
-static void ft_outline_line_to(PVG_FT_Outline* ft, float x, float y)
+static void ft_outline_line_to(PVG_FT_Outline* ft, double x, double y)
 {
     ft->points[ft->n_points].x = FT_COORD(x);
     ft->points[ft->n_points].y = FT_COORD(y);
@@ -212,7 +213,7 @@ static void ft_outline_line_to(PVG_FT_Outline* ft, float x, float y)
     ft->n_points++;
 }
 
-static void ft_outline_cubic_to(PVG_FT_Outline* ft, float x1, float y1, float x2, float y2, float x3, float y3)
+static void ft_outline_cubic_to(PVG_FT_Outline* ft, double x1, double y1, double x2, double y2, double x3, double y3)
 {
     ft->points[ft->n_points].x = FT_COORD(x1);
     ft->points[ft->n_points].y = FT_COORD(y1);
@@ -252,29 +253,36 @@ static void ft_outline_end(PVG_FT_Outline* ft)
 
 static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data);
 
+static PVG_FT_Outline* ft_outline_convert_flat(plutovg_path_t* flat);
+
 static PVG_FT_Outline* ft_outline_convert(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data)
 {
     if(stroke_data) {
         return ft_outline_convert_stroke(path, matrix, stroke_data);
     }
 
+    return ft_outline_convert_flat(plutovg_stroker_flatten(path, matrix));
+}
+
+static PVG_FT_Outline* ft_outline_convert_flat(plutovg_path_t* flat)
+{
+    if(flat == NULL)
+        return ft_outline_create(0, 0);
+
     plutovg_path_iterator_t it;
-    plutovg_path_iterator_init(&it, path);
+    plutovg_path_iterator_init(&it, flat);
 
     plutovg_point_t points[3];
-    PVG_FT_Outline* outline = ft_outline_create(path->num_points, path->num_contours);
+    PVG_FT_Outline* outline = ft_outline_create(flat->num_points, flat->num_contours);
     while(plutovg_path_iterator_has_next(&it)) {
         switch(plutovg_path_iterator_next(&it, points)) {
         case PLUTOVG_PATH_COMMAND_MOVE_TO:
-            plutovg_matrix_map_points(matrix, points, points, 1);
             ft_outline_move_to(outline, points[0].x, points[0].y);
             break;
         case PLUTOVG_PATH_COMMAND_LINE_TO:
-            plutovg_matrix_map_points(matrix, points, points, 1);
             ft_outline_line_to(outline, points[0].x, points[0].y);
             break;
         case PLUTOVG_PATH_COMMAND_CUBIC_TO:
-            plutovg_matrix_map_points(matrix, points, points, 3);
             ft_outline_cubic_to(outline, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x, points[2].y);
             break;
         case PLUTOVG_PATH_COMMAND_CLOSE:
@@ -284,6 +292,7 @@ static PVG_FT_Outline* ft_outline_convert(const plutovg_path_t* path, const plut
     }
 
     ft_outline_end(outline);
+    plutovg_path_destroy(flat);
     return outline;
 }
 
@@ -299,6 +308,13 @@ static PVG_FT_Outline* ft_outline_convert_dash(const plutovg_path_t* path, const
 
 static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data)
 {
+    if(stroke_data->dash.array.size == 0) {
+        plutovg_path_t* outline_path = plutovg_stroker_outline(path, matrix, &stroke_data->style);
+        PVG_FT_Outline* outline = ft_outline_convert_flat(outline_path ? plutovg_stroker_flatten_outline(outline_path, matrix) : NULL);
+        plutovg_path_destroy(outline_path);
+        return outline;
+    }
+
     double scale_x = sqrt(matrix->a * matrix->a + matrix->b * matrix->b);
     double scale_y = sqrt(matrix->c * matrix->c + matrix->d * matrix->d);
 

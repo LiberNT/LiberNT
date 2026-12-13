@@ -217,7 +217,7 @@
 227 stub -version=0x600+ -noname FileMenu_CreateFromMenu # shunimpl.RETIRED_FileMenu_CreateFromMenu # ->34
 230 stdcall -noname FirstUserLogon(wstr wstr)
 231 stdcall -noname SHSetFolderPathA(long ptr long str)
-232 stdcall -noname SHSetFolderPathW(long ptr long wstr)
+232 stdcall -noname SHSetFolderPathW(long ptr long wstr) SHELL32_SHSetFolderPathW
 233 stdcall -noname SHGetUserPicturePathW(wstr long ptr)
 234 stdcall -noname SHSetUserPicturePathW(wstr long ptr)
 235 stdcall -noname SHOpenEffectiveToken(ptr)

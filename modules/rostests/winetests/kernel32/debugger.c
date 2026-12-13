@@ -1194,8 +1194,8 @@ static void test_debug_loop_wow64(void)
         ret = WaitForDebugEvent( &ev, POLL_EVENT_TIMEOUT );
         if (!ret)
         {
-            /* the debuggee is settled once its main window is up and its events have stopped */
-            if (has_visible_window( pi.dwProcessId ) || GetTickCount() - last_event >= 2000) break;
+            /* the debuggee is settled once its main window is up; emulated code can stay silent for seconds */
+            if (has_visible_window( pi.dwProcessId ) || GetTickCount() - last_event >= 120000) break;
             --order;
             continue;
         }

@@ -298,6 +298,12 @@ WritePageFileSettings(PVIRTMEM pVirtMem)
         }
     }
 
+    if (nPos == 0)
+    {
+        szPagingFiles[nPos++] = _T('\0');
+        szPagingFiles[nPos++] = _T('\0');
+    }
+
     if (RegCreateKeyEx(HKEY_LOCAL_MACHINE,
                        lpKey,
                        0,

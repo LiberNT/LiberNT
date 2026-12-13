@@ -384,6 +384,7 @@ NtSetInformationThread(
     Status = PspCheckInformationClass(&PspSetThreadClasses[ThreadInformationClass],
                                       ThreadInformation,
                                       ThreadInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -601,7 +602,8 @@ NtSetInformationThread(
                                                     sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value == 0));
+            ASSERT(ThreadInformationLength == sizeof(ULONG));
+            KeSetDisableBoostThread(&Thread->Tcb, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 
@@ -701,7 +703,7 @@ NtSetInformationThread(
                 break;
             }
 
-            Thread->ThreadIoPriority = Value;
+            PspSetThreadIoPriority(Thread, Value);
             Status = STATUS_SUCCESS;
             break;
 
@@ -719,7 +721,7 @@ NtSetInformationThread(
                 break;
             }
 
-            Thread->ThreadPagePriority = Value;
+            PspSetThreadPagePriority(Thread, Value);
             Status = STATUS_SUCCESS;
             break;
 

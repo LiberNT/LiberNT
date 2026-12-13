@@ -95,6 +95,9 @@ void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         identifier->driver[identifier->driver_size - 1] = 0;
     }
 
+    if (type.SoftwareDevice && identifier->driver_size)
+        lstrcpynA(identifier->driver, "d3d10warp.dll", identifier->driver_size);
+
     query.Type = KMTQAITYPE_UMD_DRIVER_VERSION;
     query.pPrivateDriverData = &version;
     query.PrivateDriverDataSize = sizeof(version);

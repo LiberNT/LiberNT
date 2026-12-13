@@ -76,6 +76,27 @@ UINT TaLengthOfTransportAddress( PTRANSPORT_ADDRESS Addr )
     return AddrLen;
 }
 
+BOOLEAN TaIsValidTransportAddress( PTRANSPORT_ADDRESS Addr, ULONG Length )
+{
+    ULONG Needed = FIELD_OFFSET(TRANSPORT_ADDRESS, Address) + FIELD_OFFSET(TA_ADDRESS, Address);
+    PTA_ADDRESS Next;
+
+    if (Length < Needed || Addr->Address[0].AddressLength > Length - Needed)
+        return FALSE;
+
+    if (Addr->TAAddressCount != 2)
+        return TRUE;
+
+    Needed += Addr->Address[0].AddressLength;
+    if (Length - Needed < FIELD_OFFSET(TA_ADDRESS, Address))
+        return FALSE;
+
+    Next = (PTA_ADDRESS)((PUCHAR)Addr + Needed);
+    Needed += FIELD_OFFSET(TA_ADDRESS, Address);
+
+    return Next->AddressLength <= Length - Needed;
+}
+
 UINT TaLengthOfTransportAddressByType(UINT AddressType)
 {
     UINT AddrLen = TdiAddressSizeFromType(AddressType);
@@ -242,7 +263,8 @@ TdiBuildConnectionInfoInPlace
     _SEH2_TRY {
         RtlCopyMemory( ConnectionInfo->RemoteAddress,
                        Address,
-                       ConnectionInfo->RemoteAddressLength );
+                       min( (ULONG)ConnectionInfo->RemoteAddressLength,
+                            TaLengthOfTransportAddress( Address ) ) );
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Status = _SEH2_GetExceptionCode();
     } _SEH2_END;

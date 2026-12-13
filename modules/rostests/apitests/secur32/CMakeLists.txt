@@ -1,10 +1,13 @@
 
 list(APPEND SOURCE
     LogonFailure.c
+    LogonLocalGroups.c
     LogonRights.c
     LogonTypes.c
     Negotiate.c
     S4ULogon.c
+    SchannelAlgs.c
+    TargetInfo.c
     testlist.c)
 
 add_executable(secur32_apitest ${SOURCE})

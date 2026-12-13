@@ -83,7 +83,7 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
     [ProcessEnableAlignmentFaultFixup] = PSP_INFO_WRONG_DIRECTION,
     [ProcessPriorityClass] = PSP_INFO_EXACT_ALIGNED(sizeof(PROCESS_PRIORITY_CLASS), sizeof(UCHAR)),
     [ProcessWx86Information] = PSP_INFO_EXACT(sizeof(ULONG)),
-    [ProcessHandleCount] = PSP_INFO_MINIMUM(sizeof(ULONG)),
+    [ProcessHandleCount] = PSP_INFO_EXACT_OR(sizeof(ULONG), sizeof(ULONG) * 2),
     [ProcessAffinityMask] = PSP_INFO_EXACT(sizeof(KAFFINITY)),
     [ProcessPriorityBoost] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDeviceMap] = PSP_INFO_EXACT_OR(RTL_FIELD_SIZE(PROCESS_DEVICEMAP_INFORMATION, Query),
@@ -132,8 +132,8 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
 /*
  * Checks the arguments the way every information class does before the
  * object is looked up: where the buffer is and how it is aligned first,
- * without reading or writing it, then whether the class goes this way and
- * whether the length is one it accepts.
+ * without reading or writing it, then the returned length's pointer, then
+ * whether the class goes this way and whether the length is one it accepts.
  */
 NTSTATUS
 NTAPI
@@ -141,6 +141,7 @@ PspCheckInformationClass(
     _In_ const PSP_INFORMATION_CLASS *Class,
     _In_reads_bytes_opt_(Length) PVOID Buffer,
     _In_ ULONG Length,
+    _Out_opt_ PULONG ReturnLength,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ULONG Alignment = (Class->Alignment != 0) ? Class->Alignment : sizeof(ULONG);
@@ -150,6 +151,8 @@ PspCheckInformationClass(
         _SEH2_TRY
         {
             ProbeForRead(Buffer, Length, Alignment);
+            if (ReturnLength != NULL)
+                ProbeForWriteUlong(ReturnLength);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -241,7 +244,16 @@ PspReturnInformation(
 
     if (Length < DataLength) return STATUS_INFO_LENGTH_MISMATCH;
 
-    RtlCopyMemory(Buffer, Data, DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Data, DataLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
     return STATUS_SUCCESS;
 }
 
@@ -789,21 +801,9 @@ NtQueryInformationProcess(
     Status = PspCheckInformationClass(&PspQueryProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      ReturnLength,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
-
-    if ((PreviousMode != KernelMode) && (ReturnLength != NULL))
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(ReturnLength);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
 
     /*
      * A few of the classes say only what the process is, not what it is
@@ -829,7 +829,8 @@ NtQueryInformationProcess(
         ProcessInformationClass == ProcessCommandLineInformation ||
         ProcessInformationClass == ProcessPowerThrottlingState ||
         ProcessInformationClass == ProcessInPrivate ||
-        ProcessInformationClass == ProcessWow64Information)
+        ProcessInformationClass == ProcessWow64Information ||
+        ProcessInformationClass == ProcessBreakOnTermination)
     {
         Access = PROCESS_QUERY_LIMITED_INFORMATION;
     }
@@ -934,6 +935,15 @@ NtQueryInformationProcess(
             break;
 
         case ProcessVmCounters:
+            if ((ProcessInformationLength != sizeof(VM_COUNTERS)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX2)))
+            {
+                ObDereferenceObject(Process);
+                return STATUS_INFO_LENGTH_MISMATCH;
+            }
+
+            MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
             Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
@@ -944,14 +954,14 @@ NtQueryInformationProcess(
                 (SIZE_T)Process->Vm.Instance.PeakWorkingSetSize << PAGE_SHIFT;
             Counters.CountersEx.WorkingSetSize =
                 (SIZE_T)Process->Vm.Instance.WorkingSetSize << PAGE_SHIFT;
-            Counters.CountersEx.QuotaPeakPagedPoolUsage =
-                Process->ProcessQuotaPeak[1];
             Counters.CountersEx.QuotaPagedPoolUsage =
-                Process->ProcessQuotaUsage[1];
-            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
-                Process->ProcessQuotaPeak[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[1]);
+            Counters.CountersEx.QuotaPeakPagedPoolUsage =
+                max(Counters.CountersEx.QuotaPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[1]));
             Counters.CountersEx.QuotaNonPagedPoolUsage =
-                Process->ProcessQuotaUsage[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[0]);
+            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
+                max(Counters.CountersEx.QuotaNonPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[0]));
             Counters.CountersEx.PagefileUsage =
                 Process->CommitCharge << PAGE_SHIFT;
             Counters.CountersEx.PeakPagefileUsage =
@@ -959,7 +969,7 @@ NtQueryInformationProcess(
             Counters.CountersEx.PrivateUsage =
                 Counters.CountersEx.PagefileUsage;
             Counters.PrivateWorkingSetSize =
-                Process->Vm.Instance.WorkingSetPrivateSize;
+                (SIZE_T)Process->Vm.Instance.WorkingSetPrivateSize << PAGE_SHIFT;
             Counters.SharedCommitUsage = Process->SharedCommitCharge;
 
             /*
@@ -1089,6 +1099,11 @@ NtQueryInformationProcess(
                          ProcessInformation,
                          ProcessInformationLength,
                          &Length);
+            if (!NT_SUCCESS(Status) && (Status != STATUS_INFO_LENGTH_MISMATCH))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
             break;
 
         case ProcessCommandLineInformation:
@@ -1110,13 +1125,15 @@ NtQueryInformationProcess(
             break;
 
         case ProcessPriorityBoost:
-            Value = Process->Pcb.DisableBoost ? 0 : 1;
+            Value = Process->Pcb.DisableBoost ? 1 : 0;
 
             Status = PspReturnInformation(ProcessInformation,
                                           ProcessInformationLength,
                                           &Value,
                                           sizeof(Value),
                                           &Length);
+            ASSERT(Length == sizeof(ULONG));
+            ASSERT(!NT_SUCCESS(Status) || (ProcessInformationLength >= sizeof(ULONG)));
             break;
 
         case ProcessAffinityMask:

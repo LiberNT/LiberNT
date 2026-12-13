@@ -3,10 +3,12 @@ list(APPEND SOURCE
     clientimc.c
     coinit.c
     CompositionFollowsFocus.c
+    CompositionKeepsAcrossLayouts.c
     cuas.cpp
     cuascompwnd.cpp
     ../msctf/testtip.cpp
     himc.c
+    ImeProperty.c
     imcc.c
     ImmEnumInputContext.c
     ImmGetImeInfoEx.c

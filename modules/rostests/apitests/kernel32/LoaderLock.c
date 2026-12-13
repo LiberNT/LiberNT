@@ -57,6 +57,36 @@ static BOOL CallGetModuleHandleExAddress(void)
            Module == GetModuleHandleW(NULL);
 }
 
+static BOOL CallGetModuleHandleExReference(void)
+{
+    HMODULE Module = NULL;
+
+    if (!GetModuleHandleExW(0, L"kernel32.dll", &Module) || Module != GetModuleHandleW(L"kernel32.dll"))
+        return FALSE;
+    return FreeLibrary(Module);
+}
+
+static BOOL CallGetModuleHandleExAddressReference(void)
+{
+    HMODULE Module = NULL;
+
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "Sleep"),
+                            &Module) ||
+        Module != GetModuleHandleW(L"kernel32.dll"))
+    {
+        return FALSE;
+    }
+    return FreeLibrary(Module);
+}
+
+static BOOL CallGetModuleHandleExPin(void)
+{
+    HMODULE Module = NULL;
+
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"kernel32.dll", &Module) &&
+           Module == GetModuleHandleW(L"kernel32.dll");
+}
+
 static BOOL CallGetModuleFileName(void)
 {
     WCHAR Name[MAX_PATH];
@@ -296,6 +326,9 @@ START_TEST(LoaderLock)
     TestCall(Lock, Unlock, CallGetModuleHandle, "GetModuleHandle", TRUE);
     TestCall(Lock, Unlock, CallGetModuleHandleMissing, "GetModuleHandle missing", TRUE);
     TestCall(Lock, Unlock, CallGetModuleHandleExAddress, "GetModuleHandleEx address", TRUE);
+    TestCall(Lock, Unlock, CallGetModuleHandleExReference, "GetModuleHandleEx reference", TRUE);
+    TestCall(Lock, Unlock, CallGetModuleHandleExAddressReference, "GetModuleHandleEx address reference", TRUE);
+    TestCall(Lock, Unlock, CallGetModuleHandleExPin, "GetModuleHandleEx pin", TRUE);
     TestCall(Lock, Unlock, CallGetModuleFileName, "GetModuleFileName", TRUE);
     TestCall(Lock, Unlock, CallRaiseException, "RaiseException", TRUE);
     TestCall(Lock, Unlock, CallLoadLibraryLoaded, "LoadLibrary loaded", TRUE);

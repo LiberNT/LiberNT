@@ -25,6 +25,7 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
     INT i, c = 0, c2, length;
     INT width = Size.cx, height = y;
     BYTE *begin = CompressedBits;
+    BYTE *end = CompressedBits + cjSizeImage;
     BYTE *bits = CompressedBits;
     BYTE *temp;
     BOOL is4bpp = FALSE;
@@ -36,7 +37,7 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
 
     _SEH2_TRY
     {
-        while (y >= 0 && (bits - begin) <= cjSizeImage)
+        while (y >= 0 && (end - bits) >= 2)
         {
             length = *bits++;
             if (length)
@@ -78,10 +79,14 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
                 case RLE_END:
                     _SEH2_YIELD(return);
                 case RLE_DELTA:
+                    if ((end - bits) < 2)
+                        _SEH2_YIELD(return);
                     x += *bits++;
                     y -= *bits++;
                     break;
                 default:
+                    if ((end - bits) < (is4bpp ? (length + 1) / 2 : length))
+                        _SEH2_YIELD(return);
                     for (i = 0; i < length; i++)
                     {
                         if (!(is4bpp && i & 1))
@@ -110,7 +115,7 @@ VOID DecompressBitmap(SIZEL Size, BYTE *CompressedBits, BYTE *UncompressedBits,
                             x++;
                         }
                     }
-                    if ((bits - begin) & 1)
+                    if (((bits - begin) & 1) && (bits < end))
                     {
                         bits++;
                     }

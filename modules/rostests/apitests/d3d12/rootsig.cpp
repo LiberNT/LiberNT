@@ -491,6 +491,52 @@ done:
     d3d12_test_destroy(&context);
 }
 
+static void TestRangeConversion(void)
+{
+    ID3D12VersionedRootSignatureDeserializer *deserializer = NULL;
+    const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *converted = NULL;
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {};
+    D3D12_ROOT_PARAMETER parameters[2] = {};
+    D3D12_ROOT_SIGNATURE_DESC desc = {};
+    ID3DBlob *blob = NULL;
+    HRESULT hr;
+
+    ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    ranges[0].NumDescriptors = 1;
+    ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+    ranges[1].NumDescriptors = 1;
+    for (UINT i = 0; i < 2; ++i)
+    {
+        parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameters[i].DescriptorTable.NumDescriptorRanges = 1;
+        parameters[i].DescriptorTable.pDescriptorRanges = &ranges[i];
+    }
+    desc.NumParameters = 2;
+    desc.pParameters = parameters;
+    hr = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, NULL);
+    ok(hr == S_OK, "version 1.0 tables: %#lx\n", hr);
+    if (!blob) return;
+    hr = D3D12CreateVersionedRootSignatureDeserializer(blob->GetBufferPointer(), blob->GetBufferSize(),
+            __uuidof(ID3D12VersionedRootSignatureDeserializer), reinterpret_cast<void **>(&deserializer));
+    ok(hr == S_OK, "versioned deserializer of version 1.0: %#lx\n", hr);
+    if (deserializer)
+    {
+        hr = deserializer->GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1, &converted);
+        ok(hr == S_OK && converted && converted->Desc_1_1.NumParameters == 2, "version 1.0 at version 1.1: %#lx\n", hr);
+        if (hr == S_OK && converted && converted->Desc_1_1.NumParameters == 2)
+        {
+            D3D12_DESCRIPTOR_RANGE_FLAGS view = converted->Desc_1_1.pParameters[0].DescriptorTable.pDescriptorRanges[0].Flags;
+            D3D12_DESCRIPTOR_RANGE_FLAGS sampler = converted->Desc_1_1.pParameters[1].DescriptorTable.pDescriptorRanges[0].Flags;
+
+            ok(view == (D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE),
+                    "converted view range flags %#x\n", view);
+            ok(sampler == D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, "converted sampler range flags %#x\n", sampler);
+        }
+        deserializer->Release();
+    }
+    blob->Release();
+}
+
 static void RunRootSignature(void *)
 {
     ID3D12Device *device;
@@ -499,6 +545,7 @@ static void RunRootSignature(void *)
     TestNullDescription();
     TestValidation();
     TestSamplerValidation();
+    TestRangeConversion();
     if (!(device = d3d12_test_create_device())) return;
     TestFeature(device);
     TestCreation(device);

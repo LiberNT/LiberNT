@@ -654,7 +654,7 @@ int __cdecl iswalnum(wint_t c)
  */
 int __cdecl __isascii(int c)
 {
-   return ((unsigned char)c <= 0x7f);
+   return ((unsigned int)c < 0x80);
 }
 
 /*

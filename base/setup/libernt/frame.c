@@ -10,6 +10,9 @@
 
 #include "resource.h"
 
+#include <shellapi.h>
+#include <uxtheme.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -26,9 +29,40 @@ typedef struct _SETUP_FRAME
     HBITMAP hWatermark;
     SIZE Watermark;
     INT Corner;
+    HICON hShellIcon;
+    HICON hShellSmallIcon;
 } SETUP_FRAME;
 
 static SETUP_FRAME Frame;
+
+static VOID
+FrameSetIcons(HWND hwnd)
+{
+    HICON hIcon = LoadIconW(Frame.SetupData->hInstance, MAKEINTRESOURCEW(IDI_MAIN));
+    HICON hSmallIcon = hIcon;
+    HICON hShellIcon = NULL;
+    HICON hShellSmallIcon = NULL;
+    WCHAR Path[MAX_PATH];
+    SHFILEINFOW Info;
+    DWORD Length;
+
+    Length = IsThemeActive() ? 0 : GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (Length && Length < ARRAYSIZE(Path))
+    {
+        if (SHGetFileInfoW(Path, 0, &Info, sizeof(Info), SHGFI_ICON | SHGFI_LARGEICON))
+            hIcon = hShellIcon = Info.hIcon;
+        if (SHGetFileInfoW(Path, 0, &Info, sizeof(Info), SHGFI_ICON | SHGFI_SMALLICON))
+            hSmallIcon = hShellSmallIcon = Info.hIcon;
+    }
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hSmallIcon);
+    if (Frame.hShellIcon)
+        DestroyIcon(Frame.hShellIcon);
+    if (Frame.hShellSmallIcon)
+        DestroyIcon(Frame.hShellSmallIcon);
+    Frame.hShellIcon = hShellIcon;
+    Frame.hShellSmallIcon = hShellSmallIcon;
+}
 
 VOID
 LoadPrintfW(
@@ -91,6 +125,7 @@ CreateFrameFont(
 
     Font = Metrics.lfMessageFont;
     Font.lfWeight = Weight;
+    Font.lfQuality = ANTIALIASED_QUALITY;
     FaceName = SetupUiFaceName();
     if (FaceName)
     {
@@ -457,6 +492,68 @@ FramePaintPanelEdge(
     DeleteObject(hbm);
 }
 
+static HBITMAP
+LoadAlphaWatermark(
+    _In_ HINSTANCE hInstance,
+    _In_ UINT ResourceId,
+    _Out_ PSIZE OutSize)
+{
+    HBITMAP hSrc, hDst = NULL;
+    BITMAP bm;
+    BITMAPINFO bmi;
+    PULONG Bits = NULL;
+    HDC hdc;
+
+    OutSize->cx = 0;
+    OutSize->cy = 0;
+    hSrc = LoadImageW(hInstance, MAKEINTRESOURCEW(ResourceId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    if (!hSrc)
+        return NULL;
+    if (!GetObjectW(hSrc, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 ||
+        bm.bmWidth > 8192 || bm.bmHeight > 8192)
+    {
+        DeleteObject(hSrc);
+        return NULL;
+    }
+
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = bm.bmWidth;
+    bmi.bmiHeader.biHeight = -bm.bmHeight;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    hDst = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    hdc = CreateCompatibleDC(NULL);
+    if (hDst && Bits && hdc &&
+        GetDIBits(hdc, hSrc, 0, (UINT)bm.bmHeight, Bits, &bmi, DIB_RGB_COLORS) == bm.bmHeight)
+    {
+        SIZE_T Count = (SIZE_T)bm.bmWidth * (SIZE_T)bm.bmHeight;
+        SIZE_T i;
+
+        for (i = 0; i < Count; ++i)
+        {
+            ULONG Px = Bits[i] & 0x00FFFFFFu;
+            Bits[i] = (Px != 0) ? (0xFF000000u | Px) : 0u;
+        }
+        OutSize->cx = bm.bmWidth;
+        OutSize->cy = bm.bmHeight;
+    }
+    else
+    {
+        if (hDst)
+        {
+            DeleteObject(hDst);
+            hDst = NULL;
+        }
+    }
+    if (hdc)
+        DeleteDC(hdc);
+    DeleteObject(hSrc);
+    return hDst;
+}
+
 static VOID
 FramePaintColumn(
     _In_ HWND hwnd)
@@ -519,8 +616,6 @@ SetupFrameProc(
         {
             PSETUPDATA pSetupData = (PSETUPDATA)lParam;
             MARGINS Margins = {0, 0, 0, 0};
-            HICON hIcon;
-            BITMAP bm;
             RECT rc;
             INT Page;
 
@@ -528,10 +623,8 @@ SetupFrameProc(
             Frame.hwnd = hwnd;
             Frame.Current = -1;
 
-            hIcon = LoadIconW(pSetupData->hInstance, MAKEINTRESOURCEW(IDI_MAIN));
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
-            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIcon);
-            if (!pSetupData->hBodyFont && SetupUiFaceName())
+            FrameSetIcons(hwnd);
+            if (!pSetupData->hBodyFont)
                 pSetupData->hBodyFont = CreateFrameFont(8, FW_NORMAL);
             if (!pSetupData->hTitleFont)
                 pSetupData->hTitleFont = CreateFrameFont(12, FW_BOLD);
@@ -539,13 +632,7 @@ SetupFrameProc(
                 pSetupData->hBoldFont = CreateFrameFont(0, FW_BOLD);
             SetDlgItemFont(hwnd, IDC_FRAME_TITLE, pSetupData->hTitleFont, FALSE);
 
-            Frame.hWatermark = LoadImageW(pSetupData->hInstance, MAKEINTRESOURCEW(IDB_WATERMARK),
-                                          IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-            if (Frame.hWatermark && GetObjectW(Frame.hWatermark, sizeof(bm), &bm))
-            {
-                Frame.Watermark.cx = bm.bmWidth;
-                Frame.Watermark.cy = bm.bmHeight;
-            }
+            Frame.hWatermark = LoadAlphaWatermark(pSetupData->hInstance, IDB_WATERMARK, &Frame.Watermark);
             {
                 HDC hdc = GetDC(hwnd);
                 Frame.Corner = MulDiv(8, hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96, 96);
@@ -588,6 +675,10 @@ SetupFrameProc(
             FramePaintColumn(hwnd);
             return TRUE;
 
+        case WM_THEMECHANGED:
+            FrameSetIcons(hwnd);
+            break;
+
         case WM_ACTIVATE:
             if (Frame.Current >= 0)
                 SendMessageW(Frame.Pages[Frame.Current], WM_ACTIVATE, wParam, lParam);
@@ -622,6 +713,11 @@ SetupFrameProc(
             if (Frame.hWatermark)
                 DeleteObject(Frame.hWatermark);
             Frame.hWatermark = NULL;
+            if (Frame.hShellIcon)
+                DestroyIcon(Frame.hShellIcon);
+            if (Frame.hShellSmallIcon)
+                DestroyIcon(Frame.hShellSmallIcon);
+            Frame.hShellIcon = Frame.hShellSmallIcon = NULL;
             break;
     }
 

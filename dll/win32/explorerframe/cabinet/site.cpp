@@ -107,6 +107,8 @@ public:
     STDMETHODIMP OnNavigationPending(PCIDLIST_ABSOLUTE pidl) override
     {
         UNREFERENCED_PARAMETER(pidl);
+        if (m_Window)
+            m_Window->OnNavigationPending(m_Browser);
         return S_OK;
     }
 
@@ -293,12 +295,9 @@ public:
     STDMETHODIMP ItemPrePaint(HDC hdc, RECT *prc, NSTCCUSTOMDRAW *item, COLORREF *text, COLORREF *textBack,
                               LRESULT *plres) override
     {
-        UNREFERENCED_PARAMETER(hdc);
-        UNREFERENCED_PARAMETER(prc);
-        UNREFERENCED_PARAMETER(item);
         UNREFERENCED_PARAMETER(text);
         UNREFERENCED_PARAMETER(textBack);
-        *plres = CDRF_DODEFAULT;
+        *plres = m_Window && prc && m_Window->DrawNavigationItem(hdc, *prc, item) ? CDRF_SKIPDEFAULT : CDRF_DODEFAULT;
         return S_OK;
     }
 

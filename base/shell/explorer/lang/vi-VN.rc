@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Điều &chỉnh Ngày/Giờ", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Tùy chỉnh Thông báo...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Sắp xếp cửa sổ dạng &thác nước", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Sắp xếp cửa sổ theo chiều &ngang", ID_SHELL_CMD_TILE_WND_H
@@ -47,6 +46,7 @@ BEGIN
         END
         POPUP "&Cài đặt", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Cài đặt", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Bảng điều khiển", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Bảo mật...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

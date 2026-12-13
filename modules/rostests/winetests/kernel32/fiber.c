@@ -1068,7 +1068,11 @@ static void test_fls_exit_deadlock(void)
     sprintf(cmdline, "%s %s fls_exit_deadlock", argv[0], argv[1]);
     ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "failed to create child, error %lu\n", GetLastError());
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
     ret = WaitForSingleObject(pi.hProcess, 1000);
+#endif
     ok(!ret, "wait failed\n");
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);

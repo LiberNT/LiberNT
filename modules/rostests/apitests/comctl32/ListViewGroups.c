@@ -573,3 +573,580 @@ START_TEST(ListViewGroups)
     TestMetrics();
     TestPaint();
 }
+
+static UINT TileChanging;
+static UINT TileChanged;
+static UINT TileRequests;
+static UINT *TileColumnsOutput;
+static INT *TileFormatsOutput;
+
+static LRESULT CALLBACK TileColumnParentProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NOTIFYFORMAT)
+        return NFR_UNICODE;
+    if (message == WM_NOTIFY)
+    {
+        NMHDR *header = (NMHDR *)lParam;
+        if (header->code == LVN_ITEMCHANGING)
+            TileChanging = ((NMLISTVIEW *)header)->uChanged;
+        else if (header->code == LVN_ITEMCHANGED)
+            TileChanged = ((NMLISTVIEW *)header)->uChanged;
+        else if (header->code == LVN_GETDISPINFOW)
+        {
+            LVITEMW *item = &((NMLVDISPINFOW *)header)->item;
+            ++TileRequests;
+            if ((item->mask & LVIF_COLUMNS) && item->cColumns >= 2 && item->puColumns)
+            {
+                ok(item->puColumns != TileColumnsOutput, "The callback received the caller's column buffer\n");
+                item->puColumns[0] = 3;
+                item->puColumns[1] = 1;
+                if ((item->mask & LVIF_COLFMT) && item->piColFmt)
+                {
+                    ok(item->piColFmt != TileFormatsOutput, "The callback received the caller's format buffer\n");
+                    item->piColFmt[0] = LVCFMT_FILL;
+                    item->piColFmt[1] = LVCFMT_LINE_BREAK;
+                }
+            }
+            item->cColumns = 2;
+        }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+static void TestTileColumnNotifications(void)
+{
+    const WCHAR name[] = L"ListViewTileColumnParent";
+    WNDCLASSW cls = {0};
+    cls.lpfnWndProc = TileColumnParentProc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = name;
+    ATOM registered = RegisterClassW(&cls);
+    ok(registered != 0, "Could not register the tile test parent\n");
+    if (!registered)
+        return;
+
+    HWND parent = CreateWindowW(name, L"Tile columns", WS_OVERLAPPED, 0, 0, 300, 300,
+                                NULL, NULL, cls.hInstance, NULL);
+    ok(parent != NULL, "Could not create the tile test parent\n");
+    if (parent)
+    {
+        HWND window = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | LVS_REPORT, 0, 0, 300, 300,
+                                    parent, NULL, cls.hInstance, NULL);
+        ok(window != NULL, "Could not create the list view\n");
+        if (window)
+        {
+            static const struct
+            {
+                UINT mask;
+                UINT capacity;
+                BOOL success;
+                UINT count;
+                UINT notifications;
+                BOOL written;
+            } queries[] =
+            {
+                {LVIF_COLUMNS | LVIF_COLFMT, 4, TRUE, 2, 1, TRUE},
+                {LVIF_COLUMNS | LVIF_COLFMT, 1, FALSE, 1, 1, FALSE},
+                {LVIF_COLUMNS, 0, FALSE, 0, 1, FALSE},
+                {LVIF_COLFMT, 4, TRUE, 4, 1, FALSE},
+                {LVIF_COLUMNS | LVIF_NORECOMPUTE, 4, TRUE, I_COLUMNSCALLBACK, 0, FALSE},
+            };
+            UINT columns[] = {2, 1};
+            INT formats[] = {LVCFMT_FILL, LVCFMT_LINE_BREAK};
+            UINT actual[] = {101, 102, 103, 104};
+            INT actualFormats[] = {201, 202, 203, 204};
+            LVITEMW item = {0};
+            LVTILEINFO tile = {sizeof(tile), 0, ARRAYSIZE(columns), columns, formats};
+
+            item.mask = LVIF_TEXT;
+            item.pszText = L"Tile";
+            ok_int((int)SendMessageW(window, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+
+            TileChanging = TileChanged = 0;
+            ok_int((int)SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            ok_hex(TileChanging, LVIF_COLUMNS | LVIF_COLFMT);
+            ok_hex(TileChanged, LVIF_COLUMNS);
+
+            tile.cbSize = LVTILEINFO_V5_SIZE;
+            columns[0] = 3;
+            ok_int((int)SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            tile.cColumns = ARRAYSIZE(actual);
+            tile.puColumns = actual;
+            tile.piColFmt = actualFormats;
+            ok_int((int)SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            ok_int(tile.cColumns, 2);
+            ok_int(actual[0], 3);
+            ok_int(actual[1], 1);
+            ok_int(actualFormats[0], 201);
+
+            item.mask = LVIF_COLUMNS;
+            item.cColumns = I_COLUMNSCALLBACK;
+            TileChanging = TileChanged = 0;
+            ok_int((int)SendMessageW(window, LVM_SETITEMW, 0, (LPARAM)&item), TRUE);
+            ok_hex(TileChanging, LVIF_COLUMNS);
+            ok_hex(TileChanged, LVIF_COLUMNS);
+
+            TileColumnsOutput = actual;
+            TileFormatsOutput = actualFormats;
+            for (UINT i = 0; i < ARRAYSIZE(queries); ++i)
+            {
+                actual[0] = 101;
+                actualFormats[0] = 201;
+                TileRequests = 0;
+                item.mask = queries[i].mask;
+                item.cColumns = queries[i].capacity;
+                item.puColumns = actual;
+                item.piColFmt = actualFormats;
+                ok_int((int)SendMessageW(window, LVM_GETITEMW, 0, (LPARAM)&item), queries[i].success);
+                ok_hex(item.cColumns, queries[i].count);
+                ok_int(TileRequests, queries[i].notifications);
+                ok_int(actual[0], queries[i].written ? 3 : 101);
+                ok_int(actualFormats[0], queries[i].written ? LVCFMT_FILL : 201);
+                ok_ptr(item.puColumns, actual);
+                ok_ptr(item.piColFmt, actualFormats);
+            }
+            TileColumnsOutput = NULL;
+            TileFormatsOutput = NULL;
+        }
+        DestroyWindow(parent);
+    }
+    UnregisterClassW(name, cls.hInstance);
+}
+
+START_TEST(ListViewTileColumns)
+{
+    InitCommonControls();
+    TestTileColumnNotifications();
+    HWND window = CreateList(LVS_REPORT);
+    ok(window != NULL, "Could not create the list view\n");
+    if (!window)
+        return;
+
+    UINT columns[] = {2, 1, 3};
+    int formats[] = {LVCFMT_WRAP, LVCFMT_FILL, LVCFMT_LINE_BREAK};
+    LVITEMW item = {0};
+    item.mask = LVIF_TEXT | LVIF_COLUMNS | LVIF_COLFMT;
+    item.pszText = L"Tile";
+    item.cColumns = ARRAYSIZE(columns);
+    item.puColumns = columns;
+    item.piColFmt = formats;
+    ok_int((int)SendMessageW(window, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+
+    UINT actual[] = {101, 102, 103, 104};
+    int actualFormats[] = {201, 202, 203, 204};
+    LVTILEINFO result = {sizeof(result), 0, 1, actual, actualFormats};
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 1);
+    ok_int(actual[0], 101);
+    ok_int(actualFormats[0], 201);
+
+    result.cColumns = ARRAYSIZE(actual);
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 3);
+    ok_int(actual[0], 2);
+    ok_int(actual[1], 1);
+    ok_int(actual[2], 3);
+    ok_int(actual[3], 104);
+    ok_int(actualFormats[0], 0);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+    ok_int(actualFormats[2], LVCFMT_LINE_BREAK);
+    ok_int(actualFormats[3], 204);
+
+    LVTILEINFO update = {sizeof(update), 0, 2, columns, formats};
+    columns[0] = 3;
+    columns[1] = 2;
+    ok(SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&update), "Could not set tile columns\n");
+    columns[0] = 1;
+
+    item.mask = LVIF_COLUMNS | LVIF_COLFMT;
+    item.cColumns = ARRAYSIZE(actual);
+    item.puColumns = actual;
+    item.piColFmt = actualFormats;
+    ok(SendMessageW(window, LVM_GETITEMW, 0, (LPARAM)&item), "Could not get tile columns through LVITEM\n");
+    ok_int(item.cColumns, 2);
+    ok_int(actual[0], 3);
+    ok_int(actual[1], 2);
+    ok_int(actualFormats[0], 0);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+
+    update.cColumns = 0;
+    ok(SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&update), "Could not clear tile columns\n");
+    result.cColumns = ARRAYSIZE(actual);
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 0);
+    ok_int(actual[0], 3);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+    DestroyWindow(window);
+}
+
+static LVTILEVIEWINFO
+GetTileViewSettings(HWND hWnd, DWORD Mask)
+{
+    LVTILEVIEWINFO Info = {
+        sizeof(Info), Mask, 0x1234, {101, 102}, 103, {104, 105, 106, 107}
+    };
+
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Info), TRUE);
+    return Info;
+}
+
+START_TEST(ListViewTileViewSettings)
+{
+    static const RECT Margins = {3, 4, 5, 6};
+    LVTILEVIEWINFO Info, Request = {sizeof(Request)};
+    HWND hWnd, Other;
+    SIZE Automatic;
+
+    InitCommonControls();
+    hWnd = CreateList(LVS_REPORT);
+    ok(hWnd != NULL, "could not create a list view\n");
+    if (!hWnd)
+        return;
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, 0);
+    ok_long(Info.sizeTile.cy, 0);
+    ok_long(Info.cLines, 1);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "default margins are not empty\n");
+
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 120;
+    Request.sizeTile.cy = 48;
+    Request.cLines = 2;
+    Request.rcLabelMargin = Margins;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 103);
+    ok_long(Info.rcLabelMargin.left, 104);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "label margins changed\n");
+    ok_long(Info.dwFlags, 0x1234);
+    ok_long(Info.sizeTile.cx, 101);
+    ok_long(Info.sizeTile.cy, 102);
+
+    Request.dwMask = 0;
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    Request.sizeTile.cx = 0;
+    Request.sizeTile.cy = 0;
+    Request.cLines = 0;
+    SetRectEmpty(&Request.rcLabelMargin);
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "unmasked margins changed\n");
+
+    Request.dwMask = LVTVIM_TILESIZE;
+    Request.dwFlags = LVTVIF_FIXEDWIDTH;
+    Request.sizeTile.cx = 100;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDWIDTH);
+    ok_long(Info.sizeTile.cx, 100);
+    Automatic.cy = Info.sizeTile.cy;
+    ok(Automatic.cy > Margins.top + Margins.bottom, "invalid automatic height %ld\n", Automatic.cy);
+
+    Request.dwFlags = LVTVIF_FIXEDHEIGHT;
+    Request.sizeTile.cy = 52;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDHEIGHT);
+    ok_long(Info.sizeTile.cy, 52);
+    Automatic.cx = Info.sizeTile.cx;
+    ok(Automatic.cx > Margins.left + Margins.right, "invalid automatic width %ld\n", Automatic.cx);
+
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, Automatic.cx);
+    ok_long(Info.sizeTile.cy, Automatic.cy);
+
+    Request.dwMask = LVTVIM_LABELMARGIN;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.sizeTile.cx, Automatic.cx - Margins.left - Margins.right);
+    ok_long(Info.sizeTile.cy, Automatic.cy - Margins.top - Margins.bottom);
+    ok_long(Info.cLines, 2);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "margins were not cleared\n");
+
+    Request.cbSize = FIELD_OFFSET(LVTILEVIEWINFO, rcLabelMargin);
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 99;
+    Request.sizeTile.cy = 111;
+    Request.cLines = 17;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), FALSE);
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    ok_long(Request.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Request.sizeTile.cx, 99);
+    ok_long(Request.sizeTile.cy, 111);
+    ok_long(Request.cLines, 17);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.cLines, 2);
+
+    Other = CreateList(LVS_REPORT);
+    ok(Other != NULL, "could not create a second list view\n");
+    if (Other)
+    {
+        Info = GetTileViewSettings(Other, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+        ok_long(Info.sizeTile.cx, 0);
+        ok_long(Info.sizeTile.cy, 0);
+        ok_long(Info.cLines, 1);
+        DestroyWindow(Other);
+    }
+    DestroyWindow(hWnd);
+}
+
+
+static RECT
+GetTileBounds(HWND hWnd, INT Index, LONG Kind)
+{
+    RECT Rect = {Kind};
+
+    ok_long(SendMessageW(hWnd, LVM_GETITEMRECT, Index, (LPARAM)&Rect), TRUE);
+    return Rect;
+}
+
+static void
+CheckTileHit(HWND hWnd, LONG X, LONG Y, INT Index, UINT Flags)
+{
+    LVHITTESTINFO Hit = {{X, Y}, 0, -1, -1};
+
+    ok_long(SendMessageW(hWnd, LVM_HITTEST, 0, (LPARAM)&Hit), Index);
+    ok_long(Hit.iItem, Index);
+    ok_hex(Hit.flags, Flags);
+}
+
+START_TEST(ListViewFixedTileLayout)
+{
+    static const COLORREF Color = RGB(231, 38, 141);
+    LVTILEVIEWINFO Tile = {sizeof(Tile), LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN,
+                           LVTVIF_FIXEDSIZE, {120, 48}, 2, {3, 4, 5, 6}};
+    RECT ImageBox = {0, 0, 32, 32}, First, Second, Third, Icon, Label, Select, Distant, Client;
+    SCROLLINFO Scroll = {sizeof(Scroll), SIF_POS};
+    HWND hWnd;
+    HDC Compatible, Surface;
+    HBITMAP Pixels, Image;
+    HGDIOBJ Previous;
+    HBRUSH Brush;
+    HIMAGELIST Images;
+    LVITEMW Item = {0};
+    LRESULT View;
+    INT Index;
+
+    InitCommonControls();
+    hWnd = CreateList(LVS_REPORT);
+    ok(hWnd != NULL, "could not create the list view\n");
+    if (!hWnd)
+        return;
+
+    Compatible = GetDC(hWnd);
+    Surface = CreateCompatibleDC(Compatible);
+    Pixels = CreateCompatibleBitmap(Compatible, 420, 200);
+    Image = CreateCompatibleBitmap(Compatible, 32, 32);
+    Brush = CreateSolidBrush(Color);
+    Images = ImageList_Create(32, 32, ILC_COLOR24, 1, 1);
+    ok(Surface && Pixels && Image && Brush && Images, "could not allocate paint surfaces\n");
+    if (!Surface || !Pixels || !Image || !Brush || !Images)
+        goto Cleanup;
+
+    Previous = SelectObject(Surface, Image);
+    FillRect(Surface, &ImageBox, Brush);
+    SelectObject(Surface, Pixels);
+    ok_long(ImageList_Add(Images, Image, NULL), 0);
+    SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)Images);
+    Item.mask = LVIF_TEXT | LVIF_IMAGE;
+    Item.pszText = L"Tile title";
+    for (Index = 0; Index < 12; ++Index)
+    {
+        Item.iItem = Index;
+        ok_long(SendMessageW(hWnd, LVM_INSERTITEMW, 0, (LPARAM)&Item), Index);
+    }
+
+    ok(SetWindowPos(hWnd, NULL, 0, 0, 300, 134, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "could not size the list view\n");
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Tile), TRUE);
+    View = SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_TILE, 0);
+    ok_long(View, 1);
+    if (View == 1)
+    {
+        ok_long(SendMessageW(hWnd, LVM_GETVIEW, 0, 0), LV_VIEW_TILE);
+        First = GetTileBounds(hWnd, 0, LVIR_BOUNDS);
+        Second = GetTileBounds(hWnd, 1, LVIR_BOUNDS);
+        Third = GetTileBounds(hWnd, 2, LVIR_BOUNDS);
+        ok_long(First.right - First.left, 116);
+        ok_long(First.bottom - First.top, 46);
+        ok_long(Second.left - First.left, 120);
+        ok_long(Second.top, First.top);
+        ok_long(Third.left, First.left);
+        ok_long(Third.top - First.top, 48);
+        ok_int(ListView_GetNextItem(hWnd, -1, LVNI_TORIGHT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 0, LVNI_TORIGHT), 1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_TORIGHT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_TOLEFT), 0);
+        ok_int(ListView_GetNextItem(hWnd, 2, LVNI_TOLEFT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_BELOW), 3);
+        ok_int(ListView_GetNextItem(hWnd, 3, LVNI_ABOVE), 1);
+        ok_int(ListView_GetNextItem(hWnd, 11, LVNI_BELOW), -1);
+        ListView_SetItemState(hWnd, 7, LVIS_SELECTED, LVIS_SELECTED);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_BELOW | LVNI_SELECTED), 7);
+        ok_int(ListView_GetNextItem(hWnd, 0, LVNI_BELOW | LVNI_SELECTED), -1);
+        ListView_SetItemState(hWnd, 7, 0, LVIS_SELECTED);
+
+        Icon = GetTileBounds(hWnd, 0, LVIR_ICON);
+        Label = GetTileBounds(hWnd, 0, LVIR_LABEL);
+        Select = GetTileBounds(hWnd, 0, LVIR_SELECTBOUNDS);
+        ok_long(Icon.left, First.left);
+        ok_long(Icon.right - Icon.left, 38);
+        ok_long(Label.left, Icon.right);
+        ok_long(Label.right, First.right);
+        ok(EqualRect(&Select, &First), "selection bounds differ from the tile\n");
+
+        CheckTileHit(hWnd, Icon.left + 2, Icon.top + 3, 0, LVHT_ONITEMICON);
+        CheckTileHit(hWnd, (Label.left + Label.right) / 2, (Label.top + Label.bottom) / 2, 0, LVHT_ONITEMLABEL);
+        CheckTileHit(hWnd, First.right + 1, (First.top + First.bottom) / 2, -1, LVHT_NOWHERE);
+        SendMessageW(hWnd, WM_PRINTCLIENT, (WPARAM)Surface, PRF_CLIENT);
+        ok_hex(GetPixel(Surface, (Icon.left + Icon.right) / 2, (Icon.top + Icon.bottom) / 2), Color);
+
+        GetClientRect(hWnd, &Client);
+        Distant = GetTileBounds(hWnd, 8, LVIR_BOUNDS);
+        ok(Distant.top >= Client.bottom, "distant tile initially visible\n");
+        ok_long(SendMessageW(hWnd, LVM_ENSUREVISIBLE, 8, FALSE), TRUE);
+        Distant = GetTileBounds(hWnd, 8, LVIR_BOUNDS);
+        GetClientRect(hWnd, &Client);
+        ok(Distant.top >= Client.top && Distant.bottom <= Client.bottom, "distant tile was not brought into view\n");
+        ok(GetScrollInfo(hWnd, SB_VERT, &Scroll) && Scroll.nPos > 0, "vertical scrolling did not move\n");
+        ok(ListView_DeleteItem(hWnd, 11), "could not remove the last tile\n");
+        ok_int(ListView_GetNextItem(hWnd, 10, LVNI_TORIGHT), 9);
+        ok_int(ListView_GetNextItem(hWnd, 9, LVNI_BELOW), -1);
+        ok_long(SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0), 1);
+        ok_long(SendMessageW(hWnd, LVM_GETVIEW, 0, 0), LV_VIEW_DETAILS);
+        ok_long(SendMessageW(hWnd, LVM_GETITEMCOUNT, 0, 0), 11);
+    }
+
+    SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
+    SelectObject(Surface, Previous);
+Cleanup:
+    if (Images) ImageList_Destroy(Images);
+    if (Brush) DeleteObject(Brush);
+    if (Image) DeleteObject(Image);
+    if (Pixels) DeleteObject(Pixels);
+    if (Surface) DeleteDC(Surface);
+    ReleaseDC(hWnd, Compatible);
+    DestroyWindow(hWnd);
+}
+
+static UINT TilePaintRequests;
+static BOOL TileChangeView;
+
+static LRESULT CALLBACK TilePaintParentProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NOTIFYFORMAT)
+        return NFR_UNICODE;
+    if (message == WM_NOTIFY && ((NMHDR *)lParam)->code == LVN_GETDISPINFOW)
+    {
+        LVITEMW *item = &((NMLVDISPINFOW *)lParam)->item;
+
+        if ((item->mask & LVIF_TEXT) && item->iSubItem >= 1 && item->iSubItem <= 3)
+        {
+            TilePaintRequests |= 1U << item->iSubItem;
+            if (TileChangeView)
+            {
+                TileChangeView = FALSE;
+                SendMessageW(((NMHDR *)lParam)->hwndFrom, LVM_SETVIEW, LV_VIEW_ICON, 0);
+            }
+            if (item->pszText && item->cchTextMax > 0)
+                lstrcpynW(item->pszText, L"Secondary text", item->cchTextMax);
+        }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+START_TEST(ListViewTilePaint)
+{
+    static const WCHAR name[] = L"ListViewTilePaintParent";
+    WNDCLASSW cls = {0};
+    HWND parent, list;
+    HDC screen, surface;
+    HBITMAP bitmap;
+    HGDIOBJ original;
+    LVCOLUMNW column = {LVCF_WIDTH | LVCF_TEXT, 0, 185, L"Column"};
+    LVITEMW item = {LVIF_TEXT};
+    UINT columns[] = {2, 1};
+    LVTILEINFO tile = {sizeof(tile), 0, ARRAYSIZE(columns), columns};
+    LVTILEVIEWINFO layout = {sizeof(layout), LVTVIM_TILESIZE | LVTVIM_COLUMNS,
+                             LVTVIF_FIXEDWIDTH, {240, 0}, 2};
+
+    InitCommonControls();
+    cls.lpfnWndProc = TilePaintParentProc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = name;
+    ok(RegisterClassW(&cls) != 0, "Could not register the tile parent\n");
+    parent = CreateWindowW(name, L"", WS_OVERLAPPED, 0, 0, 300, 200,
+                           NULL, NULL, cls.hInstance, NULL);
+    ok(parent != NULL, "Could not create the tile parent\n");
+    if (!parent)
+        goto cleanup_class;
+    list = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                         0, 0, 300, 180, parent, NULL, cls.hInstance, NULL);
+    ok(list != NULL, "Could not create the list view\n");
+    if (!list)
+        goto cleanup_parent;
+
+    for (INT i = 0; i <= 3; ++i)
+        ok_long(SendMessageW(list, LVM_INSERTCOLUMNW, i, (LPARAM)&column), i);
+    item.pszText = L"Tile title";
+    ok_long(SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+    for (INT i = 1; i <= 3; ++i)
+    {
+        item.iSubItem = i;
+        item.pszText = LPSTR_TEXTCALLBACKW;
+        ok_long(SendMessageW(list, LVM_SETITEMW, 0, (LPARAM)&item), TRUE);
+    }
+    ok_long(SendMessageW(list, LVM_SETTILEVIEWINFO, 0, (LPARAM)&layout), TRUE);
+    ok_long(SendMessageW(list, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+    ok_long(SendMessageW(list, LVM_SETVIEW, LV_VIEW_TILE, 0), 1);
+
+    screen = GetDC(list);
+    surface = CreateCompatibleDC(screen);
+    bitmap = CreateCompatibleBitmap(screen, 300, 180);
+    ok(surface && bitmap, "Could not allocate a tile paint surface\n");
+    if (surface && bitmap)
+    {
+        original = SelectObject(surface, bitmap);
+        TilePaintRequests = 0;
+        TileChangeView = TRUE;
+        SendMessageW(list, WM_PRINTCLIENT, (WPARAM)surface, PRF_CLIENT);
+        ok_hex(TilePaintRequests, (1U << 1) | (1U << 2));
+        ok_long(SendMessageW(list, LVM_GETVIEW, 0, 0), LV_VIEW_ICON);
+        ok_long(SendMessageW(list, LVM_SETVIEW, LV_VIEW_TILE, 0), 1);
+
+        columns[0] = 3;
+        tile.cColumns = 1;
+        ok_long(SendMessageW(list, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+        TilePaintRequests = 0;
+        SendMessageW(list, WM_PRINTCLIENT, (WPARAM)surface, PRF_CLIENT);
+        ok_hex(TilePaintRequests, 1U << 3);
+        SelectObject(surface, original);
+    }
+    if (bitmap) DeleteObject(bitmap);
+    if (surface) DeleteDC(surface);
+    ReleaseDC(list, screen);
+cleanup_parent:
+    DestroyWindow(parent);
+cleanup_class:
+    UnregisterClassW(name, cls.hInstance);
+}

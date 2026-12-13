@@ -31,6 +31,13 @@ HalpInitPhase1(VOID)
 {
 }
 
+BOOLEAN
+NTAPI
+HalpIsCmosRtcPresent(VOID)
+{
+    return TRUE;
+}
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI

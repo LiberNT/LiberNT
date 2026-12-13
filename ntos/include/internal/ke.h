@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchInitializeProcess
+#define KiArchInitializeProcess(Process) ((VOID)(Process))
+#endif
+
 #ifndef KiArchIdleProcessorNeedsWake
 #define KiArchIdleProcessorNeedsWake(Prcb) ((VOID)(Prcb), TRUE)
 #endif
@@ -1108,6 +1112,14 @@ VOID
 NTAPI
 KiInitializeBugCheck(VOID);
 
+#define KE_BOOT_CRASH_DRIVER_CHARS 64
+
+BOOLEAN
+NTAPI
+KeTakeBootCrashDriver(
+    _Out_writes_z_(KE_BOOT_CRASH_DRIVER_CHARS) PWSTR Driver,
+    _Out_ PULONG BugCheckCode);
+
 BOOLEAN
 KiIsBugCheckEntryOwner(
     PKPRCB Prcb);
@@ -1903,5 +1915,9 @@ KiExtTimerPeriodToMilliseconds(
 
     return PeriodMs;
 }
+
+ULONG64
+NTAPI
+KiReadTimeStampCounter(VOID);
 
 #include "ke_x.h"

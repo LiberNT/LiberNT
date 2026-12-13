@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Ver&ander Datum/Tijd", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Meldingen aanpassen...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Ca&scade Windows", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Tile Windows &Horizontally", ID_SHELL_CMD_TILE_WND_H
@@ -48,6 +47,7 @@ BEGIN
         END
         POPUP "&Instellingen", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Instellingen", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Configuratiescherm", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Beveiliging...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

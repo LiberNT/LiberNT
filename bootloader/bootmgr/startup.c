@@ -16,15 +16,20 @@
 
 static PCSTR BmStartupNames[] =
 {
+    "Safe mode",
+    "Safe mode with networking",
     "Debugging",
     "Debugging (isolated)",
 #ifdef REMOTE_ASSISTANCE
-    "Remote debugging"
+    "Remote assistance"
 #endif
 };
 
 static PCSTR BmStartupDescriptions[] =
 {
+    "Starts LiberNT with only the drivers it needs to reach the desktop. Use it when LiberNT "
+    "stops starting after a driver was installed, then remove or disable that driver.",
+    "Like Safe mode, with the network drivers and services as well.",
     "Starts LiberNT with the kernel debugger. The log shows on the screen and goes to a log file, "
     "the serial port and the network cable without encryption. A debugger at the other end can "
     "read it and break in. LiberNT maintainers have one.",
@@ -40,6 +45,8 @@ static PCSTR BmStartupDescriptions[] =
 
 static const ULONG BmStartupProfiles[] =
 {
+    BM_PROFILE_SAFE_MODE,
+    BM_PROFILE_SAFE_MODE_NETWORK,
     BM_PROFILE_DEBUGGING,
     BM_PROFILE_ISOLATED_DEBUGGING,
 #ifdef REMOTE_ASSISTANCE
@@ -49,6 +56,67 @@ static const ULONG BmStartupProfiles[] =
 
 C_ASSERT(RTL_NUMBER_OF(BmStartupNames) == RTL_NUMBER_OF(BmStartupProfiles));
 C_ASSERT(RTL_NUMBER_OF(BmStartupDescriptions) == RTL_NUMBER_OF(BmStartupProfiles));
+
+PCSTR
+BmStartupName(
+    _In_ ULONG Profile)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(BmStartupProfiles); i++)
+    {
+        if (BmStartupProfiles[i] == Profile)
+            return BmStartupNames[i];
+    }
+
+    return NULL;
+}
+
+BOOLEAN
+BmEditBootOptions(
+    _In_ BOOLEAN Graphical,
+    _Inout_ PBM_ENTRY Entry,
+    _Out_writes_z_(BM_LOAD_OPTIONS_CHARS) PWSTR EditedOptions)
+{
+    OSL_PARAMETERS Parameters;
+    CHAR Text[BM_LOAD_OPTIONS_CHARS];
+    CHAR Prompt[BM_DESCRIPTION_CHARS + 80];
+
+    if (Entry->FirmwareDevice)
+        return FALSE;
+
+    if (!OslGetParameters(Entry, &Parameters) ||
+        !OslNarrow(Text, RTL_NUMBER_OF(Text), Parameters.LoadOptions))
+    {
+        if (Graphical)
+            UiMessageBox("The load options for this entry could not be read.");
+        else
+        {
+            FwPrint(L"The load options for this entry could not be read. Press any key to return.\r\n");
+            if (FwReadKey() == KEY_EXTENDED)
+                FwReadKey();
+        }
+        return FALSE;
+    }
+
+    if (Graphical)
+    {
+        RtlStringCbPrintfA(Prompt, sizeof(Prompt), "Edit boot options for %ls\nEnter starts this boot. Esc cancels.",
+                           Entry->Description);
+        if (!FbGuiVtbl.EditBox(Prompt, Text, RTL_NUMBER_OF(Text)))
+            return FALSE;
+    }
+    else if (!BmUiEditOptions(Entry->Description, Text, RTL_NUMBER_OF(Text)))
+    {
+        return FALSE;
+    }
+
+    if (!NT_SUCCESS(RtlStringCchPrintfW(EditedOptions, BM_LOAD_OPTIONS_CHARS, L"%hs", Text)))
+        return FALSE;
+
+    Entry->EditedOptions = EditedOptions;
+    return TRUE;
+}
 
 BOOLEAN
 BmChooseStartupSettings(

@@ -249,12 +249,13 @@ typedef struct _NDIS6_ADAPTER_EXT
 
     /* Interrupt registration. Wired in Phase 2:
      *   NdisMRegisterInterruptEx -> IoConnectInterrupt with Ndis6IsrWrapper.
-     *   InterruptHandler runs at DIRQL, queues InterruptDpc which then calls
+     *   InterruptHandler runs at DIRQL, queues one of InterruptDpcs which then calls
      *   the miniport's InterruptDpcHandler at DISPATCH_LEVEL. */
     PKINTERRUPT                     InterruptObject;
     KSPIN_LOCK                      IsrLock;
-    KDPC                            InterruptDpc;
-    KDPC                            QueuedInterruptDpcs[MAXIMUM_PROCESSORS];
+    PKDPC                           InterruptDpcs;
+    ULONG                           InterruptDpcMessages;
+    ULONG                           InterruptDpcProcessors;
     NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS IntChars;
     NDIS_HANDLE                     MiniportInterruptContext;
     /* High bit closes the gate; low bits count queued/running ISR-DPC work. */
@@ -504,6 +505,14 @@ Ndis6DereferenceAdapterLifecycle(
 
 /* 60driver.c */
 VOID Ndis6DriverInit(VOID);
+
+/* 60nbl.c */
+VOID Ndis6InitializeNblLookasides(VOID);
+VOID Ndis6DeleteNblLookasides(VOID);
+
+/* 60thunk_rx.c */
+VOID Ndis6RxInitializeLookasides(VOID);
+VOID Ndis6RxDeleteLookasides(VOID);
 
 NDIS_STATUS
 Ndis6RegisterMiniportDriverInternal(
@@ -1074,6 +1083,9 @@ typedef struct _NDIS6_PROTOCOL_DRIVER_BLOCK
  *  and uses it for all subsequent operations on that binding (NdisOidRequest,
  *  NdisSendNetBufferLists, etc.).
  * ============================================================================ */
+/* TODO: INFO_NEEDED: NDIS_MAX_FRAME_TYPES_PER_OPEN; a longer list is not used as a receive hint */
+#define NDIS6_BINDING_FRAME_TYPES 8
+
 typedef struct _NDIS6_PROTOCOL_BINDING
 {
     ULONG                                   Signature;
@@ -1094,6 +1106,11 @@ typedef struct _NDIS6_PROTOCOL_BINDING
     EX_RUNDOWN_REF                          RundownRef;
     volatile LONG                           Closing;
     volatile LONG                           State;
+    /* Frame types the protocol named at open, kept as a receive hint; none receives every frame */
+    ULONG                                   FrameTypeCount;
+    NET_FRAME_TYPE                          FrameTypes[NDIS6_BINDING_FRAME_TYPES];
+    /* The packet filter this open set; the miniport gets the union of every open's filter */
+    ULONG                                   PacketFilter;
 } NDIS6_PROTOCOL_BINDING, *PNDIS6_PROTOCOL_BINDING;
 
 #define NDIS6_PROTOCOL_BINDING_SIGNATURE 'bPNn'
@@ -1155,7 +1172,17 @@ typedef struct _NDIS6_PROTOCOL_PENDING_OID
     volatile LONG                           References;
     BOOLEAN                                 Listed;
     BOOLEAN                                 DirectRequest;
+    /* A packet filter set travels down as the union of every open's filter; the open's own buffer comes back at completion */
+    PVOID                                   CallerPacketFilterBuffer;
+    ULONG                                   PreviousPacketFilter;
+    ULONG                                   CombinedPacketFilter;
 } NDIS6_PROTOCOL_PENDING_OID, *PNDIS6_PROTOCOL_PENDING_OID;
+
+VOID
+Ndis6CompleteOpenPacketFilter(
+    _In_ PNDIS6_PROTOCOL_PENDING_OID Pending,
+    _Inout_ PNDIS_OID_REQUEST OidRequest,
+    _In_ NDIS_STATUS Status);
 
 #define NDIS6_PROTOCOL_PENDING_OID_SIGNATURE 'dOPn'
 #define NDIS6_PROTOCOL_PENDING_OID_TAG       'dOPn'

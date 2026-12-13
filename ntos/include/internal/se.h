@@ -593,6 +593,22 @@ NTAPI
 SepGetSidFromAce(
     _In_ PACE Ace);
 
+BOOLEAN
+SepTrustSidDominates(
+    _In_opt_ PSID TokenTrustSid,
+    _In_opt_ PSID LabelSid);
+
+PACE
+SepGetTrustLabelAce(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor);
+
+VOID
+SepCheckAccessFilter(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PTOKEN Token,
+    _Out_ PACCESS_MASK AllowedAccess,
+    _Out_ PBOOLEAN TrustProtected);
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
@@ -624,6 +640,12 @@ NTSTATUS
 NTAPI
 SeGetLogonIdDeviceMap(
     _In_ PLUID LogonId,
+    _Out_ PDEVICE_MAP *DeviceMap);
+
+NTSTATUS
+NTAPI
+SeGetTokenDeviceMap(
+    _In_ PACCESS_TOKEN Token,
     _Out_ PDEVICE_MAP *DeviceMap);
 
 BOOLEAN

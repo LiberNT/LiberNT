@@ -4850,6 +4850,11 @@ CryptGetAsyncParam(
 
 BOOL
 WINAPI
+CryptCloseAsyncHandle(
+  _In_opt_ HCRYPTASYNC hAsync);
+
+BOOL
+WINAPI
 CryptRegisterDefaultOIDFunction(
   _In_ DWORD,
   _In_ LPCSTR,

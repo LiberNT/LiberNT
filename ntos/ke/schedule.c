@@ -317,6 +317,71 @@ KiProcessorsNotRunningDpcs(
     return Any;
 }
 
+volatile ULONG KiProcessorServiceLoad[MAXIMUM_PROCESSORS];
+
+/* An idle processor whose recent ticks went this much to interrupts and DPCs is passed over for a lighter idle one */
+#define KI_SERVICE_LOAD_HEAVY (KI_SERVICE_LOAD_SCALE / 4)
+
+VOID
+FASTCALL
+KiAccountServiceLoad(
+    _In_ PKPRCB Prcb,
+    _In_ BOOLEAN Service,
+    _In_ ULONG Ticks)
+{
+    ULONG Load;
+    ULONG Tick;
+
+    ASSERT(Prcb == KeGetCurrentPrcb());
+    ASSERT(Prcb->Number < MAXIMUM_PROCESSORS);
+    ASSERT(Ticks != 0);
+
+    /* Only this processor writes its entry: an exponential average over about 16 ticks */
+    Load = KiProcessorServiceLoad[Prcb->Number];
+    ASSERT(Load <= KI_SERVICE_LOAD_SCALE);
+    for (Tick = 0; Tick < Ticks && Tick < 64; Tick++)
+    {
+        Load -= Load / 16;
+        if (Service)
+            Load += KI_SERVICE_LOAD_SCALE / 16;
+    }
+    ASSERT(Load <= KI_SERVICE_LOAD_SCALE);
+    KiProcessorServiceLoad[Prcb->Number] = Load;
+}
+
+static
+ULONG
+KiPreferLightProcessor(
+    _In_ ULONG Chosen,
+    _In_ const KAFFINITY *IdleSet)
+{
+    ULONG Best = Chosen;
+    ULONG BestLoad;
+    ULONG Processor;
+    ULONG Load;
+    BOOLEAN Found;
+
+    ASSERT(Chosen < MAXIMUM_PROCESSORS);
+    BestLoad = KiProcessorServiceLoad[Chosen];
+    if (BestLoad <= KI_SERVICE_LOAD_HEAVY)
+        return Chosen;
+
+    for (Found = KiFindProcessorInSet(IdleSet, 0, &Processor);
+         Found;
+         Found = KiFindProcessorInSet(IdleSet, Processor + 1, &Processor))
+    {
+        ASSERT(Processor < MAXIMUM_PROCESSORS);
+        Load = KiProcessorServiceLoad[Processor];
+        if (Load < BestLoad / 2)
+        {
+            Best = Processor;
+            BestLoad = Load;
+        }
+    }
+
+    return Best;
+}
+
 static
 ULONG
 KiSelectTargetProcessor(
@@ -337,14 +402,12 @@ KiSelectTargetProcessor(
     if (KiAndProcessorSets(IdleSet, Affinity, KiIdleSummary))
     {
         ULONG Current = KeGetCurrentPrcb()->Number;
+        BOOLEAN CurrentIdle;
+        ULONG Chosen;
 
-        /* An idle processor readying a thread from its own interrupt or DPC runs it next, without waking another */
-        if (KiIsProcessorInSet(IdleSet, Current) &&
-            (!KiDoProcessorSetsIntersect(IdleSet, KiHeteroPerformanceSet) ||
-             KiIsProcessorInSet(KiHeteroPerformanceSet, Current)))
-        {
-            return Current;
-        }
+        CurrentIdle = KiIsProcessorInSet(IdleSet, Current) &&
+                      (!KiDoProcessorSetsIntersect(IdleSet, KiHeteroPerformanceSet) ||
+                       KiIsProcessorInSet(KiHeteroPerformanceSet, Current));
 
         /* A processor in the middle of a DPC is idle only in name: a thread sent there waits for the routine to end */
         if (KiProcessorsNotRunningDpcs(Narrowed, IdleSet))
@@ -353,13 +416,17 @@ KiSelectTargetProcessor(
         if (KiAndProcessorSets(Narrowed, IdleSet, KiHeteroPerformanceSet))
             KiCopyProcessorSet(IdleSet, Narrowed);
 
-        if (KiIsProcessorInSet(IdleSet, Ideal))
-            return Ideal;
+        /* An idle processor readying a thread from its own interrupt or DPC runs it next, without waking another */
+        if (CurrentIdle)
+            Chosen = Current;
+        else if (KiIsProcessorInSet(IdleSet, Ideal))
+            Chosen = Ideal;
+        else if (KiAndProcessorSets(Narrowed, IdleSet, KiIdleSMTSummary))
+            Chosen = KiFirstSetProcessor(Narrowed);
+        else
+            Chosen = KiFirstSetProcessor(IdleSet);
 
-        if (KiAndProcessorSets(Narrowed, IdleSet, KiIdleSMTSummary))
-            return KiFirstSetProcessor(Narrowed);
-
-        return KiFirstSetProcessor(IdleSet);
+        return KiPreferLightProcessor(Chosen, IdleSet);
     }
 
     KiCheckProcessorUnpark(Thread);
@@ -622,6 +689,13 @@ KiReadyThread(
  *
  * Entered with the PRCB lock held.
  */
+_Requires_lock_held_(Prcb->PrcbLock)
+static
+PKTHREAD
+KiStealReadyThread(
+    _Inout_ PKPRCB Prcb,
+    _In_ KPRIORITY MinimumPriority);
+
 PKTHREAD
 FASTCALL
 KiSelectNextThread(
@@ -630,6 +704,25 @@ KiSelectNextThread(
     PKTHREAD Thread;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+
+    /* A thread queued elsewhere that outranks everything queued here runs here first */
+    if (Prcb->ReadySummary != 0)
+    {
+        LONG Highest;
+
+        BitScanReverse((PULONG)&Highest, Prcb->ReadySummary);
+        if (Highest < HIGH_PRIORITY)
+        {
+            Thread = KiStealReadyThread(Prcb, Highest + 1);
+            if (Thread != NULL)
+            {
+                ASSERT(Thread->State == Standby);
+                ASSERT(Thread->NextProcessor == Prcb->Number);
+                KiMarkProcessorBusy(Prcb);
+                return Thread;
+            }
+        }
+    }
 
     Thread = KiSelectReadyThread(0, Prcb);
     if (Thread != NULL)

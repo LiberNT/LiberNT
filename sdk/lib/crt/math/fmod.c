@@ -16,6 +16,11 @@
 
 #include <math.h>
 #include <stdint.h>
+#include "libm_sse2/libm.h"
+#include "libm_sse2/libm_util.h"
+#define USE_HANDLE_ERROR
+#include "libm_sse2/libm_inlines.h"
+#undef USE_HANDLE_ERROR
 
 double fmod(double x, double y)
 {
@@ -28,7 +33,12 @@ double fmod(double x, double y)
 
     /* y == 0, or y is NaN, or x is inf/NaN -> return NaN (x*y)/(x*y) */
     if (uy.i << 1 == 0 || (ey == 0x7ff && (uy.i << 12) != 0) || ex == 0x7ff)
+    {
+        /* An infinite x or a zero y is a domain error; a NaN is only passed on */
+        if (uxi << 1 <= 0x7ffULL << 53 && uy.i << 1 <= 0x7ffULL << 53)
+            return _handle_error("fmod", OP_FMOD, INDEFBITPATT_DP64, _DOMAIN, AMD_F_INVALID, EDOM, x, y, 2);
         return (x * y) / (x * y);
+    }
 
     if (uxi << 1 <= uy.i << 1) {
         if (uxi << 1 == uy.i << 1)

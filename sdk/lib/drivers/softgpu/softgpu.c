@@ -605,6 +605,7 @@ SoftGpuDdiAddDevice(
     Device->PhysicalDeviceObject = PhysicalDeviceObject;
 
     KeInitializeSpinLock(&Device->FenceLock);
+    InitializeListHead(&Device->ProcessListHead);
     KeInitializeSpinLock(&Device->ShadowPresentInterfaceLock);
     KeInitializeEvent(&Device->ShadowPresentInterfaceZeroEvent,
                       NotificationEvent,
@@ -1214,100 +1215,122 @@ SoftGpuStartDevice(
         goto CleanupStart;
     }
 
-    if (PlatformConfig.Width == 0 ||
-        PlatformConfig.Height == 0 ||
-        PlatformConfig.Width > SOFTGPU_MAX_DISPLAY_WIDTH ||
-        PlatformConfig.Height > SOFTGPU_MAX_DISPLAY_HEIGHT ||
-        PlatformConfig.Width >
-            MAXULONG / SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
-        (PlatformConfig.Format != D3DDDIFMT_X8R8G8B8 &&
-         PlatformConfig.Format != D3DDDIFMT_A8R8G8B8) ||
-        !SoftGpuValidatePlatformModes(&PlatformConfig))
+    if (PlatformConfig.RenderOnly)
     {
-        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-        goto CleanupStart;
+        Device->RenderOnly = TRUE;
+        Device->HighestDmaAddress = PlatformConfig.HighestFrameBufferAddress;
+        RequiredFrameBufferSize = max((SIZE_T)(256 * 1024),
+                                      PlatformConfig.MinimumAllocationSlabSize);
+        PreferredFrameBufferSize = RequiredFrameBufferSize;
+        Status = SoftGpuAllocateFrameBuffer(Device,
+                                            PreferredFrameBufferSize,
+                                            PlatformConfig.HighestFrameBufferAddress);
+        if (!NT_SUCCESS(Status))
+            goto CleanupStart;
     }
+    else
+    {
+        if (PlatformConfig.Width == 0 ||
+            PlatformConfig.Height == 0 ||
+            PlatformConfig.Width > SOFTGPU_MAX_DISPLAY_WIDTH ||
+            PlatformConfig.Height > SOFTGPU_MAX_DISPLAY_HEIGHT ||
+            PlatformConfig.Width >
+                MAXULONG / SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||
+            (PlatformConfig.Format != D3DDDIFMT_X8R8G8B8 &&
+             PlatformConfig.Format != D3DDDIFMT_A8R8G8B8) ||
+            !SoftGpuValidatePlatformModes(&PlatformConfig))
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto CleanupStart;
+        }
 
-    Status = SoftGpu2dComputeAllocationSlabSize(
-                 PlatformConfig.Width,
-                 PlatformConfig.Height,
-                 SOFTGPU_2D_WORKING_SURFACE_COUNT,
-                 SOFTGPU_MAX_ALLOCATION_SLAB_SIZE,
-                 &RequiredFrameBufferSize);
-    if (!NT_SUCCESS(Status))
-        goto CleanupStart;
-    if (PlatformConfig.MinimumAllocationSlabSize >
-            SOFTGPU_MAX_ALLOCATION_SLAB_SIZE)
-    {
-        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-        goto CleanupStart;
-    }
-    RequiredFrameBufferSize = max(
-        RequiredFrameBufferSize,
-        PlatformConfig.MinimumAllocationSlabSize);
-    PreferredFrameBufferSize = RequiredFrameBufferSize;
-    for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
-    {
+        Status = SoftGpu2dComputeAllocationSlabSize(
+                     PlatformConfig.Width,
+                     PlatformConfig.Height,
+                     SOFTGPU_2D_WORKING_SURFACE_COUNT,
+                     SOFTGPU_MAX_ALLOCATION_SLAB_SIZE,
+                     &RequiredFrameBufferSize);
+        if (!NT_SUCCESS(Status))
+            goto CleanupStart;
+        if (PlatformConfig.MinimumAllocationSlabSize >
+                SOFTGPU_MAX_ALLOCATION_SLAB_SIZE)
+        {
+            Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            goto CleanupStart;
+        }
+        RequiredFrameBufferSize = max(
+            RequiredFrameBufferSize,
+            PlatformConfig.MinimumAllocationSlabSize);
         PreferredFrameBufferSize = max(
-            PreferredFrameBufferSize,
-            PlatformConfig.Modes[Index].AllocationSlabSize);
-    }
-
-    Device->Width = PlatformConfig.Width;
-    Device->Height = PlatformConfig.Height;
-    Device->Format = PlatformConfig.Format;
-    Device->ModeCount = PlatformConfig.ModeCount;
-    Device->CurrentMode = PlatformConfig.CurrentMode;
-    Device->PreferredMode = PlatformConfig.CurrentMode;
-    Device->PlatformSetMode = PlatformConfig.SetMode;
-    Device->PlatformSystemDisplay = PlatformConfig.SystemDisplayDirect;
-    RtlCopyMemory(Device->Modes, PlatformConfig.Modes, sizeof(Device->Modes));
-    RtlCopyMemory(Device->Edid, PlatformConfig.Edid, sizeof(Device->Edid));
-    Device->EdidLength = min(PlatformConfig.EdidLength, (ULONG)sizeof(Device->Edid));
-    SoftGpuQueryAcpiPanel(Device, DxgkInterface);
-    Device->HighestDmaAddress =
-        PlatformConfig.HighestFrameBufferAddress;
-
-    Status = SoftGpuScanoutStart(Device, &PlatformConfig);
-    if (!NT_SUCCESS(Status))
-        goto CleanupStart;
-
-    Status = SoftGpuAllocateFrameBuffer(
-                 Device,
-                 PreferredFrameBufferSize,
-                 PlatformConfig.HighestFrameBufferAddress);
-    while (Status == STATUS_INSUFFICIENT_RESOURCES &&
-           PreferredFrameBufferSize > RequiredFrameBufferSize)
-    {
-        SIZE_T NextFrameBufferSize = RequiredFrameBufferSize;
-
+            RequiredFrameBufferSize,
+            min(PlatformConfig.PreferredAllocationSlabSize,
+                SOFTGPU_MAX_ALLOCATION_SLAB_SIZE));
         for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
         {
-            SIZE_T SlabSize = PlatformConfig.Modes[Index].AllocationSlabSize;
-
-            if (SlabSize < PreferredFrameBufferSize && SlabSize > NextFrameBufferSize)
-                NextFrameBufferSize = SlabSize;
+            PreferredFrameBufferSize = max(
+                PreferredFrameBufferSize,
+                PlatformConfig.Modes[Index].AllocationSlabSize);
         }
-        ASSERT(NextFrameBufferSize < PreferredFrameBufferSize);
-        PreferredFrameBufferSize = NextFrameBufferSize;
+
+        Device->Width = PlatformConfig.Width;
+        Device->Height = PlatformConfig.Height;
+        Device->Format = PlatformConfig.Format;
+        Device->ModeCount = PlatformConfig.ModeCount;
+        Device->CurrentMode = PlatformConfig.CurrentMode;
+        Device->PreferredMode = PlatformConfig.CurrentMode;
+        Device->PlatformSetMode = PlatformConfig.SetMode;
+        Device->PlatformSystemDisplay = PlatformConfig.SystemDisplayDirect;
+        RtlCopyMemory(Device->Modes, PlatformConfig.Modes, sizeof(Device->Modes));
+        RtlCopyMemory(Device->Edid, PlatformConfig.Edid, sizeof(Device->Edid));
+        Device->EdidLength = min(PlatformConfig.EdidLength, (ULONG)sizeof(Device->Edid));
+        SoftGpuQueryAcpiPanel(Device, DxgkInterface);
+        Device->HighestDmaAddress =
+            PlatformConfig.HighestFrameBufferAddress;
+
+        Status = SoftGpuScanoutStart(Device, &PlatformConfig);
+        if (!NT_SUCCESS(Status))
+            goto CleanupStart;
+
         Status = SoftGpuAllocateFrameBuffer(
                      Device,
                      PreferredFrameBufferSize,
                      PlatformConfig.HighestFrameBufferAddress);
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("SOFTGPU: no framebuffer of %Iu bytes or more could be allocated (0x%08lX)\n",
-                RequiredFrameBufferSize, Status);
-        goto CleanupStart;
-    }
-    SoftGpuDropUnbackedModes(Device);
+        while (Status == STATUS_INSUFFICIENT_RESOURCES &&
+               PreferredFrameBufferSize > RequiredFrameBufferSize)
+        {
+            SIZE_T NextFrameBufferSize = max(
+                RequiredFrameBufferSize,
+                (PreferredFrameBufferSize - PreferredFrameBufferSize / 4) &
+                    ~((SIZE_T)PAGE_SIZE - 1));
 
-    Status = SoftGpuPlatformStartScanout(Device);
-    if (Status == STATUS_NOT_SUPPORTED)
-        Status = STATUS_SUCCESS;
-    if (!NT_SUCCESS(Status))
-        goto CleanupStart;
+            for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
+            {
+                SIZE_T SlabSize = PlatformConfig.Modes[Index].AllocationSlabSize;
+
+                if (SlabSize < PreferredFrameBufferSize && SlabSize > NextFrameBufferSize)
+                    NextFrameBufferSize = SlabSize;
+            }
+            ASSERT(NextFrameBufferSize < PreferredFrameBufferSize);
+            PreferredFrameBufferSize = NextFrameBufferSize;
+            Status = SoftGpuAllocateFrameBuffer(
+                         Device,
+                         PreferredFrameBufferSize,
+                         PlatformConfig.HighestFrameBufferAddress);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("SOFTGPU: no framebuffer of %Iu bytes or more could be allocated (0x%08lX)\n",
+                    RequiredFrameBufferSize, Status);
+            goto CleanupStart;
+        }
+        SoftGpuDropUnbackedModes(Device);
+
+        Status = SoftGpuPlatformStartScanout(Device);
+        if (Status == STATUS_NOT_SUPPORTED)
+            Status = STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+            goto CleanupStart;
+    }
 
     /*
      * Save only the prefix the OS advertised.  Older WDDM levels pass a
@@ -1455,9 +1478,8 @@ SoftGpuStartDevice(
     }
 #endif
 
-    /* One display output source, one child device (the monitor). */
-    Device->NumSources   = 1;
-    Device->NumChildren  = 1;
+    Device->NumSources   = Device->RenderOnly ? 0 : 1;
+    Device->NumChildren  = Device->RenderOnly ? 0 : 1;
 
     *NumberOfVideoPresentSources = Device->NumSources;
     *NumberOfChildren            = Device->NumChildren;
@@ -1481,7 +1503,9 @@ SoftGpuStartDevice(
             Engine->DpcInitialized = TRUE;
         }
     }
-    Device->VsyncTimer = ExAllocateTimer(SoftGpuVsyncTimerCallback, Device, EX_TIMER_HIGH_RESOLUTION);
+    Device->VsyncTimer = Device->RenderOnly ?
+                             NULL :
+                             ExAllocateTimer(SoftGpuVsyncTimerCallback, Device, EX_TIMER_HIGH_RESOLUTION);
     Device->VsyncTimerInitialized = Device->VsyncTimer != NULL;
     Device->VsyncTimerRunning = FALSE;
     Device->VsyncPhaseOrigin = 0;
@@ -1869,7 +1893,10 @@ SoftGpuDdiQueryAdapterInfo(
         Desc = (DXGK_PAGE_TABLE_LEVEL_DESC *)pQueryAdapterInfo->pOutputData;
         RtlZeroMemory(Desc, sizeof(*Desc));
         Desc->PageTableIndexBitCount = SOFTGPU_GPUVA_INDEX_BITS;
-        Desc->PageTableSegmentId = 0;
+        /* BasicRender's small local slab is for DMA allocations. Its CPU
+         * page-table walker can use system memory directly. Keep the display
+         * adapter's tables local so an adapter reset still exercises rebuild. */
+        Desc->PageTableSegmentId = Device->RenderOnly ? 0 : SOFTGPU_SEGMENT_ID;
         Desc->PagingProcessPageTableSegmentId = 0;
         Desc->PageTableSizeInBytes = (1u << SOFTGPU_GPUVA_INDEX_BITS) * (UINT)sizeof(DXGK_PTE);
         Desc->PageTableAlignmentInBytes = PAGE_SIZE;
@@ -1934,6 +1961,10 @@ SoftGpuDdiQueryAdapterInfo(
         RtlCopyMemory(pQueryAdapterInfo->pOutputData,
                       &SOFTGPU_DRIVER_CAPS,
                       sizeof(DXGK_DRIVERCAPS));
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WIN8) && !defined(SOFTGPU_PLATFORM_HARDWARE_3D)
+        ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)
+            ->PresentationCaps.SupportSoftwareDeviceBitmaps = 1;
+#endif
         if (Device->HighestDmaAddress.QuadPart != 0)
         {
             ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)
@@ -2135,6 +2166,7 @@ SoftGpuDdiCreateDevice(
     KmdDevice->Magic = SOFTGPU_KMD_DEVICE_MAGIC;
     KmdDevice->Adapter = Device;
     KmdDevice->Process = Process;
+    CreateDevice->pInfo = NULL;
     CreateDevice->hDevice = KmdDevice;
 
     DPRINT("SOFTGPU: CreateDevice process=%p -> hDevice=%p\n",
@@ -2497,6 +2529,47 @@ SoftGpuDdiGetStandardAllocationDriverData(
     if (Pitch == 0)
         Pitch = Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
 
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WIN7) && !defined(SOFTGPU_PLATFORM_HARDWARE_3D)
+    if (GetStandardAllocationDriverData->StandardAllocationType == DXGK_STDALLOCATION_GDISURFACE &&
+        GetStandardAllocationDriverData->pCreateGdiSurfaceData != NULL &&
+        GetStandardAllocationDriverData->pCreateGdiSurfaceData->Type == D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE)
+    {
+        SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+        ULONGLONG TotalBytes = (ULONGLONG)Pitch * Height;
+
+        if (TotalBytes == 0 || TotalBytes > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE)
+            return STATUS_GRAPHICS_NO_VIDEO_MEMORY;
+
+        RtlZeroMemory(&SwData, sizeof(SwData));
+        SwData.Width = Width;
+        SwData.Height = Height;
+        SwData.BitsPerPixel = SOFTGPU_DISPLAY_BITS_PER_PIXEL;
+        SwData.Magic = SOFTGPU_SWD3D_ALLOCATION_MAGIC;
+        SwData.Version = SOFTGPU_SWD3D_ALLOCATION_VERSION;
+        SwData.ByteSize = (ULONG)TotalBytes;
+        SwData.Stride = Pitch;
+        SwData.ResourceDimension = 3u;
+        SwData.Usage = 0u;
+        SwData.BindFlags = 0x8u | 0x20u;
+        SwData.MiscFlags = 0x2u;
+        SwData.Format = 87u;
+        SwData.SampleCount = 1u;
+        SwData.MipLevels = 1u;
+        SwData.ArraySize = 1u;
+        SwData.Depth = 1u;
+
+        SuppliedPrivateSize = GetStandardAllocationDriverData->AllocationPrivateDriverDataSize;
+        GetStandardAllocationDriverData->AllocationPrivateDriverDataSize = sizeof(SwData);
+        GetStandardAllocationDriverData->ResourcePrivateDriverDataSize = 0;
+        if (GetStandardAllocationDriverData->pAllocationPrivateDriverData == NULL)
+            return STATUS_SUCCESS;
+        if (SuppliedPrivateSize < sizeof(SwData))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlCopyMemory(GetStandardAllocationDriverData->pAllocationPrivateDriverData, &SwData, sizeof(SwData));
+        return STATUS_SUCCESS;
+    }
+#endif
+
     RtlZeroMemory(&PrivateData, sizeof(PrivateData));
     PrivateData.Width = Width;
     PrivateData.Height = Height;
@@ -2598,6 +2671,7 @@ SoftGpuDdiCreateAllocation(
     {
         ULONGLONG RequiredSize = 0;
         SIZE_T RequestedSize;
+        BOOLEAN IsSwD3d = FALSE;
 
         pInfo = &CreateAllocation->pAllocationInfo[i];
 
@@ -2607,7 +2681,14 @@ SoftGpuDdiCreateAllocation(
             Status = STATUS_INVALID_PARAMETER;
             goto Rollback;
         }
-        if (pInfo->Size > Device->FrameBufferSize)
+        if (pInfo->pPrivateDriverData != NULL &&
+            pInfo->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+            ((const SOFTGPU_SWD3D_ALLOCATION_DATA *)pInfo->pPrivateDriverData)->Magic ==
+                SOFTGPU_SWD3D_ALLOCATION_MAGIC)
+        {
+            IsSwD3d = TRUE;
+        }
+        if (!IsSwD3d && pInfo->Size > Device->FrameBufferSize)
         {
             Status = STATUS_GRAPHICS_NO_VIDEO_MEMORY;
             goto Rollback;
@@ -2628,6 +2709,45 @@ SoftGpuDdiCreateAllocation(
         Alloc->Magic = SOFTGPU_ALLOC_MAGIC;
 
         Alloc->Format = D3DDDIFMT_A8R8G8B8;    /* default */
+
+        if (IsSwD3d)
+        {
+            SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+            ULONG EffectivePitch;
+
+            RtlCopyMemory(&SwData, pInfo->pPrivateDriverData, sizeof(SwData));
+            if (SwData.Version != SOFTGPU_SWD3D_ALLOCATION_VERSION ||
+                SwData.ByteSize == 0 ||
+                SwData.ByteSize > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE ||
+                SwData.Width == 0 || SwData.Height == 0 || SwData.Depth == 0 ||
+                SwData.ArraySize == 0 || SwData.MipLevels == 0 || SwData.SampleCount == 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                goto Rollback;
+            }
+            EffectivePitch = SwData.Stride != 0 ?
+                                 SwData.Stride :
+                                 SwData.Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
+            Alloc->Width         = SwData.Width;
+            Alloc->Height        = SwData.Height;
+            Alloc->Pitch         = EffectivePitch;
+            Alloc->StorageHeight = SwData.Height;
+            Alloc->Format        = (SwData.Format == 88u) ?
+                                       D3DDDIFMT_X8R8G8B8 :
+                                       D3DDDIFMT_A8R8G8B8;
+            Alloc->Size = ((SIZE_T)SwData.ByteSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+            ASSERT(Alloc->Size >= SwData.ByteSize);
+            pInfo->Size                    = Alloc->Size;
+            pInfo->Alignment               = PAGE_SIZE;
+            pInfo->SupportedReadSegmentSet = 0;
+            pInfo->SupportedWriteSegmentSet= 0;
+            pInfo->EvictionSegmentSet      = 0;
+            pInfo->Flags.CpuVisible        = 1;
+            pInfo->Flags.Cached            = 1;
+            pInfo->hAllocation             = (HANDLE)Alloc;
+            Alloc = NULL;
+            continue;
+        }
 
         if (pInfo->pPrivateDriverData != NULL &&
             pInfo->PrivateDriverDataSize >=
@@ -2897,6 +3017,33 @@ SoftGpuRollbackOpenedAllocations(
     }
 }
 
+/* A compact or empty private record carries no size: use the allocation this adapter created */
+static
+SIZE_T
+SoftGpuCreatedAllocationSize(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ D3DKMT_HANDLE hAllocation)
+{
+    DXGKARGCB_GETHANDLEDATA HandleData;
+    PSOFTGPU_ALLOC Alloc;
+
+    PAGED_CODE();
+
+    if (Device->DxgkInterface.DxgkCbGetHandleData == NULL)
+        return 0;
+
+    RtlZeroMemory(&HandleData, sizeof(HandleData));
+    HandleData.hObject = hAllocation;
+    HandleData.Type = DXGK_HANDLE_ALLOCATION;
+    Alloc = (PSOFTGPU_ALLOC)Device->DxgkInterface.DxgkCbGetHandleData(&HandleData);
+    if (Alloc == NULL || Alloc->Magic != SOFTGPU_ALLOC_MAGIC)
+        return 0;
+
+    ASSERT(Alloc->Size != 0);
+    ASSERT(Alloc->Size <= Device->FrameBufferSize);
+    return Alloc->Size;
+}
+
 NTSTATUS
 APIENTRY
 SoftGpuDdiOpenAllocation(
@@ -2967,7 +3114,37 @@ SoftGpuDdiOpenAllocation(
         Open->Device = KmdDevice;
         Open->hAllocation = pInfo->hAllocation;
 
-        if (pInfo->PrivateDriverDataSize >=
+        if (pInfo->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+            ((const SOFTGPU_SWD3D_ALLOCATION_DATA *)pInfo->pPrivateDriverData)->Magic ==
+                SOFTGPU_SWD3D_ALLOCATION_MAGIC)
+        {
+            SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+            ULONG EffectivePitch;
+
+            RtlCopyMemory(&SwData, pInfo->pPrivateDriverData, sizeof(SwData));
+            if (SwData.Version != SOFTGPU_SWD3D_ALLOCATION_VERSION ||
+                SwData.ByteSize == 0 ||
+                SwData.ByteSize > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE ||
+                SwData.Width == 0 || SwData.Height == 0 || SwData.Depth == 0 ||
+                SwData.ArraySize == 0 || SwData.MipLevels == 0 || SwData.SampleCount == 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                goto Rollback;
+            }
+            EffectivePitch = SwData.Stride != 0 ?
+                                 SwData.Stride :
+                                 SwData.Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
+            Open->Width         = SwData.Width;
+            Open->Height        = SwData.Height;
+            Open->Pitch         = EffectivePitch;
+            Open->StorageHeight = SwData.Height;
+            Open->Format        = (SwData.Format == 88u) ?
+                                      D3DDDIFMT_X8R8G8B8 :
+                                      D3DDDIFMT_A8R8G8B8;
+            Open->Size = ((SIZE_T)SwData.ByteSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+            ASSERT(Open->Size >= SwData.ByteSize);
+        }
+        else if (pInfo->PrivateDriverDataSize >=
                 SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE)
         {
             ULONGLONG RequiredSize;
@@ -3025,6 +3202,8 @@ SoftGpuDdiOpenAllocation(
              * for BLT/FILL until a surface geometry record is supplied. */
             Open->Size = PAGE_SIZE;
         }
+        if (Open->Size == 0)
+            Open->Size = SoftGpuCreatedAllocationSize(Device, pInfo->hAllocation);
 #if defined(SOFTGPU_PLATFORM_HARDWARE_3D)
         Status = SoftGpuPlatformOpenAllocation(Open);
         if (!NT_SUCCESS(Status))
@@ -3154,6 +3333,8 @@ SoftGpuDdiQueryChildRelations(
      * field (the .Type union now holds the video-output capabilities).
      */
     RtlZeroMemory(ChildRelations, sizeof(DXGK_CHILD_DESCRIPTOR));
+    if (Device->NumChildren == 0)
+        return STATUS_SUCCESS;
     ChildRelations[0].ChildDeviceType                = TypeVideoOutput;
     ChildRelations[0].ChildCapabilities.HpdAwareness = HpdAwarenessAlwaysConnected;
     ChildRelations[0].ChildCapabilities.Type.VideoOutput.InterfaceTechnology = Device->ChildOutputTechnology;
@@ -3170,7 +3351,12 @@ SoftGpuDdiQueryChildStatus(
     _Inout_ PDXGK_CHILD_STATUS ChildStatus,
     _In_    BOOLEAN            NonDestructiveOnly)
 {
-    if (ChildStatus == NULL)
+    PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)MiniportDeviceContext;
+
+    UNREFERENCED_PARAMETER(NonDestructiveOnly);
+
+    if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC ||
+        Device->NumChildren == 0 || ChildStatus == NULL)
         return STATUS_INVALID_PARAMETER;
 
     DPRINT("SOFTGPU: QueryChildStatus ChildUid=%lu Type=%d\n",
@@ -3200,6 +3386,7 @@ SoftGpuDdiResetFromTimeout(
     _In_ PVOID MiniportDeviceContext)
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)MiniportDeviceContext;
+    PLIST_ENTRY ProcessEntry;
     KIRQL OldIrql;
     ULONG NodeOrdinal;
 
@@ -3227,6 +3414,20 @@ SoftGpuDdiResetFromTimeout(
         Engine->CompletedFence = Engine->CurrentFence;
         Engine->NotifiedFence = Engine->CurrentFence;
         Engine->EngineActive = 0;
+    }
+
+    /* Page tables in local memory do not survive an adapter reset; VidMm rewrites them. */
+    for (ProcessEntry = Device->ProcessListHead.Flink;
+         ProcessEntry != &Device->ProcessListHead;
+         ProcessEntry = ProcessEntry->Flink)
+    {
+        PSOFTGPU_PROCESS Process = CONTAINING_RECORD(ProcessEntry, SOFTGPU_PROCESS, ListEntry);
+
+        ASSERT(Process->Magic == SOFTGPU_PROCESS_MAGIC);
+        ASSERT(Process->Adapter == Device);
+        SoftGpuDiscardLocalPageTables(Device,
+                                      Process->Root.PhysicalAddress,
+                                      Process->Root.EntryCount);
     }
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 
@@ -3546,7 +3747,7 @@ SoftGpuDdiControlInterrupt3(
 
     if (InterruptControl->InterruptType == DXGK_INTERRUPT_CRTC_VSYNC)
     {
-        if (InterruptControl->VidPnSourceId != 0)
+        if (!SoftGpuVsyncControlSourceValid(InterruptControl->VidPnSourceId, 1))
             return STATUS_INVALID_PARAMETER;
         return SoftGpuSetVsyncState(Device, InterruptControl->CrtcVsyncState);
     }

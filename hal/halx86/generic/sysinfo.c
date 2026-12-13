@@ -112,7 +112,8 @@ HaliQuerySystemInformation(IN HAL_QUERY_INFORMATION_CLASS InformationClass,
     switch (InformationClass)
     {
         REPORT_THIS_CASE(HalInstalledBusInformation);
-        REPORT_THIS_CASE(HalProfileSourceInformation);
+        case HalProfileSourceInformation:
+            return HalpQueryProfileSourceInformation(BufferSize, Buffer, ReturnedLength);
         REPORT_THIS_CASE(HalInformationClassUnused1);
         REPORT_THIS_CASE(HalPowerInformation);
         REPORT_THIS_CASE(HalProcessorSpeedInformation);

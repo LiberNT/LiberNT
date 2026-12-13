@@ -156,6 +156,10 @@ TestDirty(void)
     CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
     CcMapInitialize(&Other, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
 
+    Cache.TotalDirtyPages = (LONG64)MAXULONG + 1;
+    CHECK(CcDirtyLazyTarget(&Cache) == MAXULONG);
+    Cache.TotalDirtyPages = 0;
+    CHECK(CcDirtyLazyTarget(&Cache) == 0);
     CHECK(CcDirtyNextMap(&Cache) == NULL);
     CHECK(CcCopyRange(&Map, MB - 100, 2 * MB, TRUE, MoveFromBuffer, &Move, NULL) == STATUS_SUCCESS);
     CHECK(Map.DirtyPages == (LONG64)((((ULONG64)3 * MB - 101) >> PAGE_SHIFT) - (((ULONG64)MB - 100) >> PAGE_SHIFT) + 1));
@@ -179,14 +183,7 @@ TestDirty(void)
     CHECK(!CcDirtyCanWrite(&Cache, &Map, PAGE_SIZE));
     CHECK(CcDirtyCanWrite(&Cache, &Other, PAGE_SIZE));
     Map.DirtyPageThreshold = 0;
-    {
-        LONG64 Total = Cache.TotalDirtyPages;
-        LONG64 Want = Total / CC_LAZY_DIVISOR;
-
-        if (Want < CC_LAZY_MIN_PAGES)
-            Want = (Total < CC_LAZY_MIN_PAGES) ? Total : CC_LAZY_MIN_PAGES;
-        CHECK(CcDirtyLazyTarget(&Cache) == (ULONG)Want);
-    }
+    CHECK(CcDirtyLazyTarget(&Cache) == (ULONG)Map.DirtyPages);
 
     {
         LONG64 Before = Map.DirtyPages;

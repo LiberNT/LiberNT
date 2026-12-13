@@ -640,8 +640,9 @@ open_client_event(DWORD endpoint_index, DWORD process_id, DWORD slot_index, BOOL
     WCHAR name[112];
 
     /* The slot identity survives Reset, which changes the queued-data token. */
-    swprintf(name, ARRAY_SIZE(name), L"Local\\ReactOS.CoreAudio.Render.%lu.v2.Client.%lu.%lu", endpoint_index, process_id, slot_index);
-    return create ? CreateEventW(NULL, FALSE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.Render.%lu.v2.Client.%lu.%lu", endpoint_index, process_id, slot_index);
+    return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
+                  : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
 
 static void
@@ -1052,16 +1053,17 @@ create_local_endpoint(
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\ReactOS.CoreAudio.Render.%lu.v3", endpoint_index);
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.Render.%lu.v3", endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     swprintf(wake_name, ARRAY_SIZE(wake_name), L"%s.Wake", mapping_name);
 
-    endpoint->mutex = CreateMutexW(NULL, FALSE, mutex_name);
-    endpoint->wake_event = CreateEventW(NULL, FALSE, FALSE, wake_name);
+    endpoint->mutex = CreateMutexW(reactos_shared_object_security(), FALSE, mutex_name);
+    endpoint->wake_event = CreateEventW(reactos_shared_object_security(), FALSE, FALSE, wake_name);
     endpoint->completion_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     endpoint->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     endpoint->mapping =
-        CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*endpoint->region), mapping_name);
+        CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
+                           sizeof(*endpoint->region), mapping_name);
     if (!endpoint->mutex || !endpoint->wake_event || !endpoint->completion_event || !endpoint->stop_event || !endpoint->mapping)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());

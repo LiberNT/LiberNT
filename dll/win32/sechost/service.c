@@ -675,6 +675,7 @@ done:
     return ret;
 }
 
+#ifndef __REACTOS__
 static DWORD move_string_to_buffer(BYTE **buf, WCHAR **string_ptr)
 {
     DWORD cb;
@@ -767,6 +768,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigW( SC_HANDLE service, QUERY_SERV
 
     return TRUE;
 }
+#endif
 
 /******************************************************************************
  *     QueryServiceConfig2A   (sechost.@)
@@ -1322,6 +1324,22 @@ static DWORD WINAPI notify_thread(void *user)
                 sizeof(SERVICE_STATUS_PROCESS));
         data->notify_buffer->dwNotificationTriggered = cparams->dwNotificationTriggered;
         data->notify_buffer->pszServiceNames = NULL;
+#ifdef __REACTOS__
+        if (cparams->pszServiceNames)
+        {
+            SIZE_T len = wcslen(cparams->pszServiceNames);
+            WCHAR *names = LocalAlloc(LMEM_FIXED, (len + 2) * sizeof(WCHAR));
+
+            if (names)
+            {
+                memcpy(names, cparams->pszServiceNames, len * sizeof(WCHAR));
+                names[len] = 0;
+                names[len + 1] = 0;
+                data->notify_buffer->pszServiceNames = names;
+            }
+            MIDL_user_free(cparams->pszServiceNames);
+        }
+#endif
 
         QueueUserAPC((PAPCFUNC)data->notify_buffer->pfnNotifyCallback,
                 data->calling_thread, (ULONG_PTR)data->notify_buffer);
@@ -2089,7 +2107,17 @@ static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR 
         return IsEqualGUID( &filter_iface->dbcc_classguid, &event_iface->dbcc_classguid );
     }
 
+#ifdef __REACTOS__
+    if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
+    {
+        size_t length = wcslen(event_path);
+
+        /* FIXME: match the target device relation of the handle; this matches handles opened below the PDO's name */
+        return length && !_wcsnicmp(path, event_path, length) && (path[length] == '\\' || !path[length]);
+    }
+#else
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE) return !wcscmp(path, event_path);
+#endif
 
     FIXME( "Filter dbch_devicetype %lu not implemented\n", filter->dbch_devicetype );
     return TRUE;

@@ -185,8 +185,7 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
 #endif
 
   /* The sqrt can introduce another half ulp error. */
-  /* VC++ intrinsic call */
-  _mm_store_sd(&retval, _mm_sqrt_sd(_mm_setzero_pd(), _mm_load_sd(&r)));
+  retval = sqrt(r);
 
   /* If necessary scale the result back. This may lead to
      overflow but if so that's the correct result. */

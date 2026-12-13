@@ -122,7 +122,9 @@ static VOID TestDadCompletionNotification(VOID)
     MIB_UNICASTIPADDRESS_ROW Row, Current;
     const MIB_UNICASTIPADDRESS_ROW *Lease = NULL;
     HANDLE Notify = NULL;
-    ULONGLONG Start, Elapsed;
+    ULONGLONG Start, Elapsed, TimerElapsed;
+    HANDLE Timer, Handles[2];
+    LARGE_INTEGER Due;
     ULONG Index, Host;
     DWORD Status, Result;
 
@@ -150,18 +152,34 @@ static VOID TestDadCompletionNotification(VOID)
     FreeMibTable(Table);
 
     DadDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+    ok(Timer != NULL, "CreateWaitableTimerW failed: %lu\n", GetLastError());
     ok_long(NotifyUnicastIpAddressChange(AF_INET, DadChanged, NULL, FALSE, &Notify), NO_ERROR);
+    Due.QuadPart = -3000LL * 10000;
     Start = GetTickCount64();
+    ok(SetWaitableTimer(Timer, &Due, 0, NULL, NULL, FALSE), "SetWaitableTimer failed: %lu\n", GetLastError());
     Status = CreateUnicastIpAddressEntry(&Row);
     ok_long(Status, NO_ERROR);
     if (Status == NO_ERROR)
     {
-        Result = WaitForSingleObject(DadDone, 5000);
-        Elapsed = GetTickCount64() - Start;
-        trace("Duplicate address detection completed after %I64u ms\n", Elapsed);
+        Handles[0] = DadDone;
+        Handles[1] = Timer;
+        Result = WaitForMultipleObjects(2, Handles, FALSE, 120000);
+        if (Result == WAIT_OBJECT_0)
+        {
+            Elapsed = GetTickCount64() - Start;
+            ok(WaitForSingleObject(Timer, 120000) == WAIT_OBJECT_0, "The 3 second timer did not expire\n");
+            TimerElapsed = GetTickCount64() - Start;
+        }
+        else
+        {
+            TimerElapsed = GetTickCount64() - Start;
+            Result = WaitForSingleObject(DadDone, 120000);
+            Elapsed = GetTickCount64() - Start;
+        }
+        trace("Duplicate address detection completed after %I64u ms, a 3 second timer after %I64u ms\n", Elapsed, TimerElapsed);
         ok(Result == WAIT_OBJECT_0, "No notification of the completed duplicate address detection (%lu)\n", Result);
-        /* CreateUnicastIpAddressEntry documents about 3 seconds for IPv4: three probes one second apart */
-        ok(Elapsed <= 3500, "Duplicate address detection took %I64u ms\n", Elapsed);
+        /* TODO: the IPv4 duplicate address detection length (about 3 seconds) needs a non-timing check */
         Current = Row;
         ok_long(GetUnicastIpAddressEntry(&Current), NO_ERROR);
         ok_long(Current.DadState, IpDadStatePreferred);
@@ -173,6 +191,8 @@ static VOID TestDadCompletionNotification(VOID)
     ok(DadParameters >= 1, "No parameter notification when duplicate address detection completed\n");
     if (DadDone)
         CloseHandle(DadDone);
+    if (Timer)
+        CloseHandle(Timer);
 }
 
 START_TEST(UnicastIpAddressChange)

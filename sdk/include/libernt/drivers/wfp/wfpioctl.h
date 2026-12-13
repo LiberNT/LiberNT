@@ -28,6 +28,7 @@
 #define IOCTL_WFP_FILTER_ADD          WFP_IOCTL(11)
 #define IOCTL_WFP_FILTER_DELETE_KEY   WFP_IOCTL(12)
 #define IOCTL_WFP_FILTER_DELETE_ID    WFP_IOCTL(13)
+#define IOCTL_WFP_FILTER_GET          WFP_IOCTL(14)
 
 typedef struct _WFP_IOCTL_OPEN
 {
@@ -75,7 +76,24 @@ typedef struct _WFP_IOCTL_FILTER
     ULONG64 Weight;
     ULONG64 RawContext;
     BOOLEAN HasProvider;
+    WFP_IOCTL_VALUE Name;
+    WFP_IOCTL_VALUE Description;
+    WFP_IOCTL_VALUE ProviderData;
     WFP_IOCTL_CONDITION Conditions[ANYSIZE_ARRAY];
 } WFP_IOCTL_FILTER, *PWFP_IOCTL_FILTER;
+
+typedef struct _WFP_IOCTL_FILTER_QUERY
+{
+    GUID Key;
+    ULONG64 Id;
+    BOOLEAN ByKey;
+} WFP_IOCTL_FILTER_QUERY, *PWFP_IOCTL_FILTER_QUERY;
+
+typedef struct _WFP_IOCTL_BLOCK
+{
+    ULONG Size;
+    ULONG Count;
+    ULONG64 Data[ANYSIZE_ARRAY];
+} WFP_IOCTL_BLOCK, *PWFP_IOCTL_BLOCK;
 
 #endif

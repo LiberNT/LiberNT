@@ -380,6 +380,78 @@ static void Test_SetLocaleInfoVisible(void)
        ret, ret ? value : L"(none)");
 }
 
+typedef struct _DATE_FORMAT_LIST
+{
+    UINT Count;
+    WCHAR Formats[16][80];
+} DATE_FORMAT_LIST;
+
+static BOOL CALLBACK CollectGregorianFormat(LPWSTR Format, CALID Calendar, LPARAM Param)
+{
+    DATE_FORMAT_LIST *List = (DATE_FORMAT_LIST *)Param;
+
+    if (Calendar == CAL_GREGORIAN && List->Count < ARRAYSIZE(List->Formats))
+        wcscpy_s(List->Formats[List->Count++], ARRAYSIZE(List->Formats[0]), Format);
+    return TRUE;
+}
+
+static void CheckJapaneseFormats(LPCWSTR Locale, DWORD Flags, LCTYPE Type, const LPCWSTR *Expected, UINT Count)
+{
+    DATE_FORMAT_LIST List = { 0 };
+    WCHAR Value[80];
+    UINT i;
+
+    Value[0] = UNICODE_NULL;
+    pGetLocaleInfoEx(Locale, Type | LOCALE_NOUSEROVERRIDE, Value, ARRAYSIZE(Value));
+    ok(!wcscmp(Value, Expected[0]), "%ls %#lx: %s\n", Locale, Type, wine_dbgstr_w(Value));
+
+    ok(EnumDateFormatsExEx(CollectGregorianFormat, Locale, Flags, (LPARAM)&List),
+       "EnumDateFormatsExEx(%ls, %#lx) failed with %lu\n", Locale, Flags, GetLastError());
+    ok(List.Count == Count, "%ls %#lx: %u Gregorian formats\n", Locale, Flags, List.Count);
+    for (i = 0; i < min(List.Count, Count); i++)
+    {
+        ok(!wcscmp(List.Formats[i], Expected[i]), "%ls %#lx format %u: %s\n",
+           Locale, Flags, i, wine_dbgstr_w(List.Formats[i]));
+    }
+}
+
+static void Test_JapaneseDateFormats(void)
+{
+    static const LPCWSTR ShortDates[] =
+    {
+        L"yyyy/MM/dd", L"yy/MM/dd", L"yy/M/d", L"yyyy/M/d", L"yyyy-MM-dd"
+    };
+    static const LPCWSTR LongDates[] =
+    {
+        L"yyyy'\x5e74'M'\x6708'd'\x65e5'", L"yyyy'\x5e74'MM'\x6708'dd'\x65e5'",
+        L"yyyy'\x5e74'M'\x6708'd'\x65e5 'dddd", L"yyyy'\x5e74'MM'\x6708'dd'\x65e5 'dddd",
+        L"yyyy'\x5e74'MMM'\x6708'd'\x65e5'", L"yyyy'\x5e74'MMM'\x6708'd'\x65e5 'dddd",
+        L"yyyy'\x5e74'MMMMd'\x65e5'", L"yyyy'\x5e74'MMMMd'\x65e5 'dddd"
+    };
+    static const LPCWSTR YearMonths[] =
+    {
+        L"yyyy'\x5e74'M'\x6708'", L"yyyy'\x5e74'MMM'\x6708'", L"yyyy'\x5e74'MMMM"
+    };
+    static const LPCWSTR Locales[] = { L"ja-JP", L"ja" };
+    static const SYSTEMTIME Date = { 2026, 11, 0, 5, 0, 0, 0, 0 };
+    WCHAR Buffer[80];
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); i++)
+    {
+        CheckJapaneseFormats(Locales[i], DATE_SHORTDATE, LOCALE_SSHORTDATE, ShortDates, ARRAYSIZE(ShortDates));
+        CheckJapaneseFormats(Locales[i], DATE_LONGDATE, LOCALE_SLONGDATE, LongDates, ARRAYSIZE(LongDates));
+        CheckJapaneseFormats(Locales[i], DATE_YEARMONTH, LOCALE_SYEARMONTH, YearMonths, ARRAYSIZE(YearMonths));
+    }
+
+    Buffer[0] = UNICODE_NULL;
+    GetDateFormatEx(L"ja-JP", DATE_LONGDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(!wcscmp(Buffer, L"2026\x5e74" L"11\x6708" L"5\x65e5"), "Long date %s\n", wine_dbgstr_w(Buffer));
+    Buffer[0] = UNICODE_NULL;
+    GetDateFormatEx(L"ja-JP", DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(!wcscmp(Buffer, L"2026/11/05"), "Short date %s\n", wine_dbgstr_w(Buffer));
+}
+
 #undef GetLocaleInfo
 START_TEST(GetLocaleInfo)
 {
@@ -392,4 +464,73 @@ START_TEST(GetLocaleInfo)
     Test_InvalidLCType();
     Test_DefaultLocaleNames();
     Test_SetLocaleInfoVisible();
+}
+
+static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_ex)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        LCID lcid;
+        const WCHAR *profiles;
+    } cases[] =
+    {
+        {L"en-US", 0x0409, L"0409:00000409"},
+        {L"fr-FR", 0x040c, L"040c:0000040c"},
+        {L"fr-CA", 0x0c0c, L"0c0c:00001009;1009:00001009"},
+        {L"fr-CH", 0x100c, L"100c:0000100c;0807:00000807"},
+        {L"fr-CM", 0x2c0c, L"2c0c:0000040c"},
+    };
+    const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        WCHAR buffer[32];
+        int expected = lstrlenW(cases[i].profiles) + 1;
+        int ret;
+        DWORD error;
+
+        ret = get_locale_info_ex ? get_locale_info_ex(cases[i].name, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0)
+                                 : GetLocaleInfoW(cases[i].lcid, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0);
+        ok(ret == expected, "%s %S size query returned %d, expected %d\n", api, cases[i].name, ret, expected);
+
+        memset(buffer, 0xcc, sizeof(buffer));
+        ret = get_locale_info_ex ? get_locale_info_ex(cases[i].name, LOCALE_SKEYBOARDSTOINSTALL, buffer, expected)
+                                 : GetLocaleInfoW(cases[i].lcid, LOCALE_SKEYBOARDSTOINSTALL, buffer, expected);
+        ok(ret == expected, "%s %S exact buffer returned %d, expected %d\n", api, cases[i].name, ret, expected);
+        ok(ret != expected || !memcmp(buffer, cases[i].profiles, expected * sizeof(WCHAR)),
+           "%s %S returned the wrong keyboard profiles\n", api, cases[i].name);
+        ok(buffer[expected] == 0xcccc, "%s %S wrote beyond capacity\n", api, cases[i].name);
+
+        SetLastError(0xdeadbeef);
+        ret = get_locale_info_ex ? get_locale_info_ex(cases[i].name, LOCALE_SKEYBOARDSTOINSTALL, buffer, expected - 1)
+                                 : GetLocaleInfoW(cases[i].lcid, LOCALE_SKEYBOARDSTOINSTALL, buffer, expected - 1);
+        error = GetLastError();
+        ok(ret == 0 && error == ERROR_INSUFFICIENT_BUFFER, "%s %S short buffer returned %d, error %lu\n",
+           api, cases[i].name, ret, error);
+    }
+}
+
+START_TEST(GetLocaleKeyboardProfiles)
+{
+    FN_GetLocaleInfoEx *get_locale_info_ex;
+
+    Test_GetLocaleKeyboardProfiles(NULL);
+    get_locale_info_ex = (FN_GetLocaleInfoEx *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetLocaleInfoEx");
+    if (get_locale_info_ex)
+        Test_GetLocaleKeyboardProfiles(get_locale_info_ex);
+    else
+        skip("GetLocaleInfoEx not found in kernel32.dll\n");
+}
+
+START_TEST(GetLocaleDateFormats)
+{
+    pGetLocaleInfoEx = (FN_GetLocaleInfoEx*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetLocaleInfoEx");
+    if (!pGetLocaleInfoEx)
+    {
+        skip("GetLocaleInfoEx is not available\n");
+        return;
+    }
+    Test_JapaneseDateFormats();
 }

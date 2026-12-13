@@ -19,6 +19,7 @@ Abstract:
 
 #ifdef __REACTOS__
 #include <ntddk.h>
+#include "rpi_audio_platform.h"
 #endif
 #include <rpiwav.h>
 
@@ -37,6 +38,13 @@ RpiWavIsRpi3Platform()
     if (HalGetCachedAcpiTable == NULL)
     {
         return FALSE;
+    }
+
+    /* Without ACPI devices, the only parent is the PWM node of a device tree */
+    if (HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, NULL, NULL) == NULL ||
+        HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, "LBRNT", "DTPLATFM") != NULL)
+    {
+        return TRUE;
     }
 
     return HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, "BC2836", "RPI3") != NULL;
@@ -164,9 +172,9 @@ Return Value:
     /* The combined Raspberry Pi image also contains the Pi 3 root devnode.
      * Do not expose its PWM endpoint on systems such as the Pi 5, where the
      * backing hardware is absent and every stream open would fail. */
-    if (!RpiWavIsRpi3Platform())
+    if (!RpiWavIsRpi3Platform() && !RpiAudioIsPi4())
     {
-        DPF(D_TERSE, ("[DriverEntry] not a Raspberry Pi 3; declining device"));
+        DPF(D_TERSE, ("[DriverEntry] unsupported Raspberry Pi audio platform"));
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 #endif

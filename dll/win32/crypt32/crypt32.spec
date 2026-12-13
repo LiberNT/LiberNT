@@ -48,7 +48,7 @@
 @ stdcall CertFindChainInStore(ptr long long long ptr ptr)
 @ stdcall CertFindExtension(str long ptr)
 @ stdcall CertFindRDNAttr(str ptr)
-@ stub CertFindSubjectInCTL
+@ stdcall CertFindSubjectInCTL(long long ptr ptr long)
 @ stdcall CertFreeCRLContext(ptr)
 @ stdcall CertFreeCTLContext(ptr)
 @ stdcall CertFreeCertificateChain(ptr)
@@ -108,29 +108,29 @@
 @ stdcall CryptAcquireContextU(ptr wstr wstr long long) advapi32.CryptAcquireContextW
 @ stdcall CryptBinaryToStringA(ptr long long ptr ptr)
 @ stdcall CryptBinaryToStringW(ptr long long ptr ptr)
-@ stub CryptCloseAsyncHandle
-@ stub CryptCreateAsyncHandle
-@ stub CryptDecodeMessage
+@ stdcall CryptCloseAsyncHandle(ptr)
+@ stdcall CryptCreateAsyncHandle(long ptr)
+@ stdcall CryptDecodeMessage(long ptr ptr long ptr long long ptr ptr ptr ptr ptr ptr)
 @ stdcall CryptDecodeObject(long str ptr long long ptr ptr)
 @ stdcall CryptDecodeObjectEx(long str ptr long long ptr ptr ptr)
-@ stub CryptDecryptAndVerifyMessageSignature
-@ stub CryptDecryptMessage
+@ stdcall CryptDecryptAndVerifyMessageSignature(ptr ptr long ptr long ptr ptr ptr ptr)
+@ stdcall CryptDecryptMessage(ptr ptr long ptr ptr ptr)
 @ stdcall CryptEncodeObject(long str ptr ptr ptr)
 @ stdcall CryptEncodeObjectEx(long str ptr long ptr ptr ptr)
 @ stdcall CryptEncryptMessage(ptr long ptr ptr long ptr ptr)
-@ stub CryptEnumOIDFunction
+@ stdcall CryptEnumOIDFunction(long str str long ptr ptr)
 @ stdcall CryptEnumOIDInfo(long long ptr ptr)
 @ stub CryptEnumProvidersU
-@ stub CryptExportPKCS8
+@ stdcall CryptExportPKCS8(long long str long ptr ptr ptr)
 @ stdcall CryptExportPublicKeyInfo(long long long ptr ptr)
 @ stdcall CryptExportPublicKeyInfoEx(long long long str long ptr ptr ptr)
-@ stdcall -stub CryptExportPublicKeyInfoFromBCryptKeyHandle(ptr long str long ptr ptr ptr)
+@ stdcall CryptExportPublicKeyInfoFromBCryptKeyHandle(ptr long str long ptr ptr ptr)
 @ stdcall CryptFindCertificateKeyProvInfo(ptr long ptr)
 @ stdcall CryptFindLocalizedName(wstr)
 @ stdcall CryptFindOIDInfo(long ptr long)
 @ stdcall CryptFormatObject(long long long ptr str ptr long ptr ptr)
 @ stdcall CryptFreeOIDFunctionAddress(long long)
-@ stub CryptGetAsyncParam
+@ stdcall CryptGetAsyncParam(ptr str ptr ptr)
 @ stdcall CryptGetDefaultOIDDllList(long long ptr ptr)
 @ stdcall CryptGetDefaultOIDFunctionAddress(long long wstr long ptr ptr)
 @ stdcall CryptGetMessageCertificates(long ptr long ptr long)
@@ -142,7 +142,7 @@
 @ stdcall CryptHashMessage(ptr long long ptr ptr ptr ptr ptr ptr)
 @ stdcall CryptHashPublicKeyInfo(long long long long ptr ptr ptr)
 @ stdcall CryptHashToBeSigned(ptr long ptr long ptr ptr)
-@ stub CryptImportPKCS8
+@ stdcall CryptImportPKCS8(long ptr ptr ptr ptr ptr long ptr ptr)
 @ stdcall CryptImportPublicKeyInfo(long long ptr ptr)
 @ stdcall CryptImportPublicKeyInfoEx(long long ptr long long ptr ptr)
 @ stdcall CryptImportPublicKeyInfoEx2(long ptr long ptr ptr)
@@ -185,16 +185,16 @@
 @ stdcall CryptSIPRetrieveSubjectGuid(wstr long ptr)
 @ stdcall CryptSIPRetrieveSubjectGuidForCatalogFile(wstr long ptr)
 @ stdcall CryptSIPVerifyIndirectData(ptr ptr)
-@ stub CryptSetAsyncParam
+@ stdcall CryptSetAsyncParam(ptr str ptr ptr)
 @ stdcall CryptSetKeyIdentifierProperty(ptr long long wstr ptr ptr)
 @ stdcall CryptSetOIDFunctionValue(long str str wstr long ptr long)
 @ stub CryptSetProviderU
 @ stdcall CryptSignAndEncodeCertificate(long long long str ptr ptr ptr ptr ptr)
-@ stub CryptSignAndEncryptMessage
+@ stdcall CryptSignAndEncryptMessage(ptr ptr long ptr ptr long ptr ptr)
 @ stdcall CryptSignCertificate(long long long ptr long ptr ptr ptr ptr)
 @ stub CryptSignHashU
 @ stdcall CryptSignMessage(ptr long long ptr ptr ptr ptr)
-@ stub CryptSignMessageWithKey
+@ stdcall CryptSignMessageWithKey(ptr ptr long ptr ptr)
 @ stdcall CryptStringToBinaryA(str long long ptr ptr ptr ptr)
 @ stdcall CryptStringToBinaryW (wstr long long ptr ptr ptr ptr)
 @ stdcall CryptUnprotectData(ptr ptr ptr ptr ptr long ptr)
@@ -208,7 +208,7 @@
 @ stdcall CryptVerifyDetachedMessageSignature(ptr long ptr long long ptr ptr ptr)
 @ stdcall CryptVerifyMessageHash(ptr ptr long ptr ptr ptr ptr)
 @ stdcall CryptVerifyMessageSignature(ptr long ptr long ptr ptr ptr)
-@ stub CryptVerifyMessageSignatureWithKey
+@ stdcall CryptVerifyMessageSignatureWithKey(ptr ptr ptr long ptr ptr)
 @ stub CryptVerifySignatureU
 @ stdcall -stub CryptVerifyTimeStampSignature(ptr long ptr long ptr ptr ptr ptr)
 @ stdcall I_CertUpdateStore(ptr ptr long long)

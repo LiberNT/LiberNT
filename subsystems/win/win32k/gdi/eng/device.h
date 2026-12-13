@@ -57,11 +57,21 @@ NTAPI
 EngpCaptureListedMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ ULONG iModeNum,
+    _In_ BOOL bAllOrientations,
+    _In_ DWORD dmOrientation,
     _Outptr_ PDEVMODEW *ppdm);
 
 VOID
 NTAPI
 EngpReleaseRemovedGraphicsDevices(VOID);
+
+VOID
+NTAPI
+EngpReleaseUnusedGraphicsDevices(VOID);
+
+PGRAPHICS_DEVICE
+NTAPI
+EngpGetDisconnectedGraphicsDevice(VOID);
 
 VOID
 NTAPI

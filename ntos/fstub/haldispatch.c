@@ -333,6 +333,34 @@ xKdUnmapVirtualAddress(
     UNREFERENCED_PARAMETER(FlushCurrentTLB);
 }
 
+static
+NTSTATUS
+NTAPI
+xHalTimerQueryAuxiliaryCounterFrequency(
+    _Out_opt_ PULONG64 AuxiliaryCounterFrequency)
+{
+    if (AuxiliaryCounterFrequency != NULL)
+        *AuxiliaryCounterFrequency = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+static
+NTSTATUS
+NTAPI
+xHalTimerConvertCounter(
+    _In_ ULONG64 Value,
+    _Out_ PULONG64 Converted,
+    _Out_opt_ PULONG64 ConversionError)
+{
+    UNREFERENCED_PARAMETER(Value);
+
+    if (Converted != NULL)
+        *Converted = 0;
+    if (ConversionError != NULL)
+        *ConversionError = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
 /* GLOBALS ********************************************************************/
 
 /* Each callback's name is also a macro that reaches through the table */
@@ -363,6 +391,9 @@ xKdUnmapVirtualAddress(
 #undef HalVectorToIDTEntry
 #undef KdMapPhysicalMemory64
 #undef KdUnmapVirtualAddress
+#undef HalTimerConvertPerformanceCounterToAuxiliaryCounter
+#undef HalTimerConvertAuxiliaryCounterToPerformanceCounter
+#undef HalTimerQueryAuxiliaryCounterFrequency
 
 HAL_DISPATCH HalDispatchTable =
 {
@@ -403,7 +434,10 @@ HAL_PRIVATE_DISPATCH HalPrivateDispatchTable =
     .KdGetAcpiTablePhase0 = xKdGetAcpiTablePhase,
     .HalVectorToIDTEntry = xHalVectorToIDTEntry,
     .KdMapPhysicalMemory64 = xKdMapPhysicalMemory64,
-    .KdUnmapVirtualAddress = xKdUnmapVirtualAddress
+    .KdUnmapVirtualAddress = xKdUnmapVirtualAddress,
+    .HalTimerConvertPerformanceCounterToAuxiliaryCounter = xHalTimerConvertCounter,
+    .HalTimerConvertAuxiliaryCounterToPerformanceCounter = xHalTimerConvertCounter,
+    .HalTimerQueryAuxiliaryCounterFrequency = xHalTimerQueryAuxiliaryCounterFrequency
 };
 
 /* EOF */

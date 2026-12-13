@@ -22,6 +22,16 @@ SIZE_T MmTotalCommittedPages;
 SIZE_T MmSharedCommit;
 SIZE_T MmPeakCommitment;
 
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID)
+{
+    PFN_NUMBER Available = (PFN_NUMBER)MiPfnAvailablePages(&MiSystem.Pfn);
+
+    MmAvailablePages = Available;
+    return Available;
+}
+
 SIZE_T
 NTAPI
 MmQuerySystemCommitCharge(
@@ -173,13 +183,23 @@ MiSyncProcessCounters(
 
     MiProcessQueryCounters(Native, &Counters);
     Process->Vm.Instance.PageFaultCount = (ULONG)Counters.PageFaultCount;
+    Process->Vm.Instance.HardFaultCount = (ULONG)Counters.HardFaultCount;
     Process->Vm.Instance.WorkingSetSize = (SIZE_T)(Counters.WorkingSetSize >> PAGE_SHIFT);
+    Process->Vm.Instance.WorkingSetPrivateSize = (SIZE_T)(Counters.PrivateWorkingSetSize >> PAGE_SHIFT);
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);
 
     if (Process->CommitCharge > Process->CommitChargePeak)
         Process->CommitChargePeak = Process->CommitCharge;
+}
+
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process)
+{
+    MiSyncProcessCounters(Process);
 }
 
 static
@@ -343,7 +363,7 @@ MiAllocateVirtualMemoryNt(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     BOOLEAN DenyDynamicCode;
-    BOOLEAN Relieved = FALSE;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -544,9 +564,8 @@ MiAllocateVirtualMemoryNt(
 
         if (Type & MI_MEM_LARGE_PAGES)
         {
-            if (Relieved || MiRelieveFragmentation(&MiSystem, &MiProcessManager) == 0)
+            if (!MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
                 break;
-            Relieved = TRUE;
         }
         else if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
         {
@@ -1623,6 +1642,9 @@ MiCopyAddressSpace(
 {
     PMI_MDL Mdl;
     NTSTATUS _SEH2_VOLATILE Status;
+    ULONG Attempts = 0;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
 
     Mdl = MiMdlAllocate(Space, (ULONG64)(ULONG_PTR)Address, Size);
     if (Mdl == NULL)
@@ -1630,7 +1652,20 @@ MiCopyAddressSpace(
 
     _SEH2_TRY
     {
-        Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+        for (;;)
+        {
+            Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+            if (Status != STATUS_NO_MEMORY)
+                break;
+
+            ASSERT(!Mdl->Locked);
+            ASSERT(Mdl->MappedSystemVa == 0);
+            if (MiPfnAvailablePages(&MiSystem.Pfn) < MiProcessManager.AvailableLow)
+                Attempts = 0;
+            if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
+                break;
+        }
+
         if (NT_SUCCESS(Status))
         {
             PVOID Mapping = (PVOID)(ULONG_PTR)(Mdl->MappedSystemVa + Mdl->ByteOffset);
@@ -2033,7 +2068,7 @@ MiLockUnlockVirtualMemory(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     NTSTATUS Status;
-    ULONG64 Va, Start, End, Pages, Locked;
+    ULONG64 Va, Start, End, Pages;
 
     PAGED_CODE();
 
@@ -2118,20 +2153,7 @@ MiLockUnlockVirtualMemory(
     }
     else
     {
-        MI_RW_ACQUIRE_SHARED(&Space->Lock);
-        Locked = MiLockRangePages(Space, Start, End);
-        MI_RW_RELEASE_SHARED(&Space->Lock);
-
-        if (Locked != Pages)
-        {
-            MiTrimRange(Space, Start, End);
-            Status = STATUS_NOT_LOCKED;
-        }
-
-        MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
-        if (!NT_SUCCESS(MiLockRangeRemove(Space, Start, End)))
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-        MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+        Status = MiUnlockVirtualRange(Space, Start, End);
     }
 
     MiReleaseTargetProcess(&Target);

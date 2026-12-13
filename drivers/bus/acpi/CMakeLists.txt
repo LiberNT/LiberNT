@@ -197,7 +197,6 @@ list(APPEND ACPI_SOURCE
     busmgr/button.c
     busmgr/ec.c
     busmgr/fan.c
-    busmgr/thermal.c
     busmgr/power.c
     busmgr/acpi_pci_routing.c
     busmgr/pci_root.c
@@ -206,7 +205,6 @@ list(APPEND ACPI_SOURCE
     osl.c
     acpienum.c
     eval.c
-    ged.c
     interface.c
     opregion.c
     cmos.c

@@ -4,6 +4,7 @@ list(APPEND SOURCE_CRTDLL
     ../crt/_mbsncat.c
     ../crt/_mbsncmp.c
     ../crt/_mbsstr.c
+    ../crt/_strnset.c
     ../crt/setjmp.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
@@ -17,6 +18,7 @@ list(APPEND SOURCE_CRTDLL
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/wcstombs.c
+    ../crt/wcsstr.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
 )

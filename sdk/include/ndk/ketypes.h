@@ -1718,17 +1718,17 @@ typedef struct _KTHREAD
             ULONG WaitNext:1;
             ULONG SystemAffinityActive:1;
             ULONG Alertable:1;
-            ULONG ProcessReadyQueue:1;                   // Win11 name: Reserved1 [ReactOS]
+            ULONG Reserved1:1;
             ULONG ApcInterruptRequest:1;
             ULONG QuantumEndMigrate:1;
             ULONG SecureThread:1;
             ULONG TimerActive:1;
             ULONG SystemThread:1;
             ULONG ProcessDetachActive:1;
-            ULONG GdiFlushActive:1;                      // Win11 name: Reserved2 [ReactOS]
+            ULONG Reserved2:1;
             ULONG ScbReadyQueue:1;
             ULONG ApcQueueable:1;
-            ULONG CycleChargePending:1;                  // Win11 name: Reserved3 [ReactOS]
+            ULONG Reserved3:1;
             ULONG WaitNextClearWobPriorityFloor:1;
             ULONG TimerSuspended:1;
             ULONG SuspendedWaitMode:1;
@@ -1767,9 +1767,8 @@ typedef struct _KTHREAD
             ULONG ProcessStackCountDecremented:1;
             ULONG RestrictedGuiThread:1;
             ULONG VpBackingThread:1;
-            ULONG EtwStackTraceApc1Inserted:1;           // Win11 name: EtwStackTraceCrimsonApcDisabled [ReactOS]
-            ULONG EtwStackTraceApc2Inserted:1;           // Win11: EtwStackTraceApcInserted:8 [ReactOS]
-            ULONG ThreadFlagsReserved:7;
+            ULONG EtwStackTraceCrimsonApcDisabled:1;
+            ULONG EtwStackTraceApcInserted:8;
         };
         volatile LONG ThreadFlags;                       // 0x070
     };
@@ -1785,7 +1784,7 @@ typedef struct _KTHREAD
         };
         CHAR SameThreadTransientFlags;
     };
-    volatile UCHAR SwapBusy;                             // 0x076 Win11 name: Spare0 [ReactOS]
+    UCHAR Spare0;
     UCHAR ChpeSuspendDeferred;                           // 0x077 [ReactOS]
     ULONG SystemCallNumber;                              // 0x078
     ULONG ReadyTime;                                     // 0x07C
@@ -1802,11 +1801,7 @@ typedef struct _KTHREAD
         };
     };
     LONG_PTR WaitStatus;                                 // 0x0C0
-    union
-    {
-        PKWAIT_BLOCK WaitBlockList;                      // 0x0C8
-        PKGATE GateObject;                               // [ReactOS]
-    };
+    PKWAIT_BLOCK WaitBlockList;
     union
     {
         LIST_ENTRY WaitListEntry;                        // 0x0D0
@@ -1873,11 +1868,7 @@ typedef struct _KTHREAD
         struct
         {
             UCHAR WaitBlockFill13[3 * sizeof(KWAIT_BLOCK) + FIELD_OFFSET(KWAIT_BLOCK, SparePtr)];
-            union
-            {
-                ULONG64 Spare19;                         // 0x1F0
-                volatile ULONG DeferredProcessor;        // [ReactOS]
-            };
+            ULONG64 Spare19;
         };
     };
     volatile LONG ThreadFlags2;                          // 0x1F8
@@ -1920,7 +1911,6 @@ typedef struct _KTHREAD
     union
     {
         KAPC SchedulerApc;                               // 0x2A8
-        KAPC SuspendApc;                                 // [ReactOS] alias
         struct
         {
             UCHAR SchedulerApcFill1[3];
@@ -1948,11 +1938,7 @@ typedef struct _KTHREAD
             ULONG UserTime;                              // 0x2FC
         };
     };
-    union
-    {
-        KEVENT SuspendEvent;                             // 0x300
-        KEVENT SuspendSemaphore;                         // [ReactOS] alias, KEVENT-sized (was KSEMAPHORE)
-    };
+    KEVENT SuspendEvent;
     LIST_ENTRY ThreadListEntry;                          // 0x318
     LIST_ENTRY MutantListHead;                           // 0x328
     UCHAR AbEntryCounts[2];                              // 0x338
@@ -2072,17 +2058,17 @@ typedef struct _KTHREAD
             ULONG WaitNext:1;
             ULONG SystemAffinityActive:1;
             ULONG Alertable:1;
-            ULONG ProcessReadyQueue:1;                   // Win11 name: Reserved1 [ReactOS]
+            ULONG Reserved1:1;
             ULONG ApcInterruptRequest:1;
             ULONG QuantumEndMigrate:1;
             ULONG SecureThread:1;
             ULONG TimerActive:1;
             ULONG SystemThread:1;
             ULONG ProcessDetachActive:1;
-            ULONG GdiFlushActive:1;                      // Win11 name: Reserved2 [ReactOS]
+            ULONG Reserved2:1;
             ULONG ScbReadyQueue:1;
             ULONG ApcQueueable:1;
-            ULONG CycleChargePending:1;                  // Win11 name: Reserved3 [ReactOS]
+            ULONG Reserved3:1;
             ULONG WaitNextClearWobPriorityFloor:1;
             ULONG TimerSuspended:1;
             ULONG SuspendedWaitMode:1;
@@ -2296,7 +2282,6 @@ typedef struct _KTHREAD
     union
     {
         KAPC SchedulerApc;                               // 0x288
-        KAPC SuspendApc;                                 // [ReactOS] alias
         struct
         {
             UCHAR SchedulerApcFill1[FIELD_OFFSET(KAPC, SpareByte1)]; // 0x03
@@ -2324,11 +2309,7 @@ typedef struct _KTHREAD
             ULONG UserTime;                              // 0x2DC
         };
     };
-    union
-    {
-        KEVENT SuspendEvent;                             // 0x2E0
-        KEVENT SuspendSemaphore;                         // [ReactOS] alias, KEVENT-sized
-    };
+    KEVENT SuspendEvent;
     LIST_ENTRY ThreadListEntry;                          // 0x2F8
     LIST_ENTRY MutantListHead;                           // 0x308
     union
@@ -2502,8 +2483,7 @@ typedef struct _KTHREAD
             ULONG SuspendSchedulerApcWait : 1;
             ULONG CetUserShadowStack : 1;
             ULONG BypassProcessFreeze : 1;
-            ULONG ProcessReadyQueue : 1;             // Windows: Reserved bit 22 [ReactOS]
-            ULONG Reserved : 9;
+            ULONG Reserved : 10;
         };
         LONG MiscFlags;
     };
@@ -2732,9 +2712,6 @@ typedef struct _KTHREAD
     union
     {
         KAPC SchedulerApc;
-#if defined(__REACTOS__) && !defined(_WIN64)
-        KAPC SuspendApc;
-#endif
         struct
         {
             UCHAR SchedulerApcFill0[FIELD_OFFSET(KAPC, SpareByte0)]; // 32bit:  1/0x01, 64bit: 1/0x01
@@ -2768,13 +2745,7 @@ typedef struct _KTHREAD
         };
     };
 
-    union
-    {
-        KEVENT SuspendEvent;
-#if defined(__REACTOS__) && !defined(_WIN64)
-        KEVENT SuspendSemaphore;
-#endif
-    };
+    KEVENT SuspendEvent;
     LIST_ENTRY ThreadListEntry;
     LIST_ENTRY MutantListHead;
 
@@ -2879,7 +2850,7 @@ C_ASSERT(FIELD_OFFSET(KTHREAD, KernelStack) == 0x058);
 C_ASSERT(FIELD_OFFSET(KTHREAD, WaitRegister) == 0x068);
 C_ASSERT(FIELD_OFFSET(KTHREAD, MiscFlags) == 0x06C);
 C_ASSERT(FIELD_OFFSET(KTHREAD, ThreadFlags) == 0x070);
-C_ASSERT(FIELD_OFFSET(KTHREAD, SwapBusy) == 0x076);
+C_ASSERT(FIELD_OFFSET(KTHREAD, Spare0) == 0x076);
 C_ASSERT(FIELD_OFFSET(KTHREAD, SystemCallNumber) == 0x078);
 C_ASSERT(FIELD_OFFSET(KTHREAD, FirstArgument) == 0x080);
 C_ASSERT(FIELD_OFFSET(KTHREAD, TrapFrame) == 0x088);
@@ -3086,11 +3057,10 @@ typedef struct _KPROCESS
     PVOID IdealProcessorAssignmentBlock;                 // 0x0C0
     // Win11 Padding[6] region: ReactOS private members
     ULONG_PTR Unused0;                                   // 0x0C8 [ReactOS]
-    PVOID VdmTrapcHandler;                               // 0x0D0 [ReactOS]
-    USHORT IopmOffset;                                   // 0x0D8 [ReactOS]
-    UCHAR State;                                         // 0x0DA [ReactOS]
+    ULONG64 SpareD0;
+    UCHAR SpareD8[3];
     UCHAR ThreadSeed;                                    // 0x0DB [ReactOS]
-    UCHAR PowerState;                                    // 0x0DC [ReactOS]
+    UCHAR SpareDC;
     UCHAR IdealNode;                                     // 0x0DD [ReactOS]
     USHORT SpareDE;                                      // 0x0DE
     ULONG64 SpareE0[3];                                  // 0x0E0
@@ -3177,11 +3147,10 @@ typedef struct _KPROCESS
     ULONG64 ActiveGroupPadding[2];                       // 0x0A8
     PVOID IdealProcessorAssignmentBlock;                 // 0x0B8
     ULONG_PTR Unused0;                                   // 0x0C0 [ReactOS]
-    PVOID VdmTrapcHandler;                               // 0x0C8 [ReactOS]
-    USHORT IopmOffset;                                   // 0x0D0 [ReactOS]
-    UCHAR State;                                         // 0x0D2 [ReactOS]
+    ULONG64 SpareC8;
+    UCHAR SpareD0[3];
     UCHAR ThreadSeed;                                    // 0x0D3 [ReactOS]
-    UCHAR PowerState;                                    // 0x0D4 [ReactOS]
+    UCHAR SpareD4;
     UCHAR IdealNode;                                     // 0x0D5 [ReactOS]
     USHORT SpareD6;                                      // 0x0D6
     KGDTENTRY64 LdtSystemDescriptor;                     // 0x0D8 [ReactOS]

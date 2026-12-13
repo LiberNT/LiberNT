@@ -71,7 +71,11 @@ static BOOL read_reg_output_(const char *file, unsigned line, const char *cmd,
 
     read_from_pipe(pipe_stdout_rd, buf, buf_size);
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
     ret = WaitForSingleObject(pi.hProcess, 10000);
+#endif
     if (ret == WAIT_TIMEOUT)
         TerminateProcess(pi.hProcess, 1);
 

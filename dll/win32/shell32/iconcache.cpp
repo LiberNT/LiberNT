@@ -25,6 +25,10 @@ typedef struct
     DWORD dwAccessTime;
 } SIC_ENTRY, * LPSIC_ENTRY;
 
+enum { SicEmpty, SicInitializing, SicReady, SicStopping };
+static LONG s_IconCacheState;
+static INT CALLBACK sic_free(LPVOID ptr, LPVOID lparam);
+
 static HDPA        sic_hdpa = 0;
 
 static HIMAGELIST ShellSmallIconList;
@@ -32,6 +36,18 @@ static HIMAGELIST ShellBigIconList;
 static HIMAGELIST ShellExtraLargeIconList;
 static HIMAGELIST ShellJumboIconList;
 static DWORD ShellIconListFlags;
+
+struct ViewIconList
+{
+    INT size;
+    HIMAGELIST icons;
+    UINT users;
+    ViewIconList *next;
+    INT width, height, x, y;
+    HIMAGELIST base;
+};
+
+static ViewIconList *s_ViewIconLists;
 INT ShellSmallIconSize = 0;
 INT ShellLargeIconSize = 0;
 INT ShellIconBPP = 0; // Bits Per Pixel
@@ -365,6 +381,18 @@ fail:
     return NULL;
 }
 
+static BOOL s_ClassicIcons;
+
+static UINT
+SIC_ExtractIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
+{
+    INT classic = s_ClassicIcons ? SHELL32_ClassicIconIndex(file, index) : 0;
+
+    if (classic)
+        return PrivateExtractIconsW(swShell32Name, classic, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
+    return PrivateExtractIconsW(file, index, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
+}
+
 static HICON
 SIC_LoadSizedIcon(
     _In_ LPCWSTR sSourceFile,
@@ -380,7 +408,7 @@ SIC_LoadSizedIcon(
     if (!wcscmp(sSourceFile, L"*"))
         hIcon = ImageList_GetIcon(hList, dwSourceIndex, ILD_NORMAL);
     else
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, cx, cy, &hIcon, NULL, 1, LR_COPYFROMRESOURCE);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, cx, cy, &hIcon);
     if (hIcon && (dwFlags & GIL_FORSHORTCUT))
     {
         hShortcut = SIC_OverlayShortcutImage(hIcon, hList);
@@ -407,6 +435,147 @@ SIC_AppendSizedIcon(
     if (hIcon)
         DestroyIcon(hIcon);
     return index;
+}
+
+static VOID
+SIC_ReplaceSizedIcon(HIMAGELIST hList, const SIC_ENTRY *entry)
+{
+    HICON hIcon = hList ? SIC_LoadSizedIcon(entry->sSourceFile, (INT)entry->dwSourceIndex, entry->dwFlags, hList) : NULL;
+
+    if (!hIcon)
+        return;
+    ImageList_ReplaceIcon(hList, entry->dwListIndex, hIcon);
+    DestroyIcon(hIcon);
+}
+
+static INT
+SIC_PutPaddedIcon(const ViewIconList *list, INT index, BOOL replace)
+{
+    BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), list->width, -list->height, 1, 32, BI_RGB } };
+    BITMAPINFO square = { { sizeof(BITMAPINFOHEADER), list->size, -list->size, 1, 32, BI_RGB } };
+    HICON icon = ImageList_GetIcon(list->base, index, ILD_TRANSPARENT);
+    ICONINFO parts = {};
+    DWORD *pixels = NULL, *color, *mask;
+    HBITMAP bitmap;
+    HDC dc;
+    INT result = -1;
+
+    if (!icon)
+        return -1;
+    color = (DWORD *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, list->size * list->size * sizeof(DWORD));
+    mask = (DWORD *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, list->size * list->size * sizeof(DWORD));
+    dc = CreateCompatibleDC(NULL);
+    bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    if (color && mask && dc && bitmap && GetIconInfo(icon, &parts) && parts.hbmColor &&
+        GetDIBits(dc, parts.hbmColor, 0, list->size, color, &square, DIB_RGB_COLORS) &&
+        GetDIBits(dc, parts.hbmMask, 0, list->size, mask, &square, DIB_RGB_COLORS))
+    {
+        BOOL alpha = FALSE;
+
+        for (INT i = 0; i < list->size * list->size && !alpha; i++)
+            alpha = (color[i] >> 24) != 0;
+        for (INT row = 0; row < list->size && row + list->y < list->height; row++)
+        {
+            for (INT column = 0; column < list->size && column + list->x < list->width; column++)
+            {
+                DWORD value = color[row * list->size + column];
+
+                if (!alpha)
+                    value = (mask[row * list->size + column] & 0xFFFFFF) ? 0 : (value | 0xFF000000);
+                pixels[(row + list->y) * list->width + column + list->x] = value;
+            }
+        }
+        result = replace ? (ImageList_Replace(list->icons, index, bitmap, NULL) ? index : -1)
+                         : ImageList_Add(list->icons, bitmap, NULL);
+    }
+    if (parts.hbmColor)
+        DeleteObject(parts.hbmColor);
+    if (parts.hbmMask)
+        DeleteObject(parts.hbmMask);
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (dc)
+        DeleteDC(dc);
+    if (color)
+        HeapFree(GetProcessHeap(), 0, color);
+    if (mask)
+        HeapFree(GetProcessHeap(), 0, mask);
+    DestroyIcon(icon);
+    return result;
+}
+
+static VOID
+SIC_ReplaceIcons(BOOL derived)
+{
+    for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
+    {
+        const SIC_ENTRY *entry = (const SIC_ENTRY *)DPA_FastGetPtr(sic_hdpa, i);
+
+        if (derived != !wcscmp(entry->sSourceFile, L"*") ||
+            (!derived && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex)))
+        {
+            continue;
+        }
+        SIC_ReplaceSizedIcon(ShellSmallIconList, entry);
+        SIC_ReplaceSizedIcon(ShellBigIconList, entry);
+        SIC_ReplaceSizedIcon(ShellExtraLargeIconList, entry);
+        SIC_ReplaceSizedIcon(ShellJumboIconList, entry);
+        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+        {
+            if (!list->base)
+                SIC_ReplaceSizedIcon(list->icons, entry);
+        }
+        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+        {
+            if (list->base)
+                SIC_PutPaddedIcon(list, (INT)entry->dwListIndex, TRUE);
+        }
+    }
+}
+
+static VOID
+SIC_SyncTheme(VOID)
+{
+    BOOL classic = SHELL32_UsesClassicIcons();
+
+    if (classic == s_ClassicIcons || !sic_hdpa)
+        return;
+    s_ClassicIcons = classic;
+    SIC_ReplaceIcons(FALSE);
+    SIC_ReplaceIcons(TRUE);
+}
+
+static BOOL
+SIC_AppendViewIcons(INT index, LPCWSTR file, INT source, DWORD flags, HICON fallback)
+{
+    for (INT pass = 0; pass < 2; pass++)
+    {
+        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+        {
+            INT added;
+
+            if (!list->base != !pass)
+                continue;
+            added = pass ? SIC_PutPaddedIcon(list, index, FALSE)
+                         : SIC_AppendSizedIcon(list->icons, file, source, flags, fallback);
+            if (added == index)
+                continue;
+
+            if (added >= 0)
+                ImageList_Remove(list->icons, added);
+            for (INT undo = 0; undo <= pass; undo++)
+            {
+                for (ViewIconList *previous = s_ViewIconLists; previous; previous = previous->next)
+                {
+                    if (previous != list && !previous->base == !undo &&
+                        ImageList_GetImageCount(previous->icons) > index)
+                        ImageList_Remove(previous->icons, index);
+                }
+            }
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /*****************************************************************************
@@ -452,7 +621,8 @@ static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallI
              SIC_AppendSizedIcon(ShellJumboIconList, sSourceFile, dwSourceIndex, dwFlags, hBigIcon) : index;
 
     /* Something went wrong when allocating a new image in the list. Abort. */
-    if((index == -1) || (index1 == -1) || (index2 == -1) || (index3 == -1))
+    if (index == -1 || index1 == -1 || index2 == -1 || index3 == -1 ||
+        !SIC_AppendViewIcons(index, sSourceFile, dwSourceIndex, dwFlags, hBigIcon))
     {
         WARN("Something went wrong when adding the icon to the list: small - 0x%x, big - 0x%x.\n",
             index, index1);
@@ -500,10 +670,8 @@ static INT SIC_LoadIcon (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags)
     }
     else
     {
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, ShellLargeIconSize, ShellLargeIconSize,
-                             &hiconLarge, NULL, 1, LR_COPYFROMRESOURCE);
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, ShellSmallIconSize, ShellSmallIconSize,
-                             &hiconSmall, NULL, 1, LR_COPYFROMRESOURCE);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, ShellLargeIconSize, ShellLargeIconSize, &hiconLarge);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, ShellSmallIconSize, ShellSmallIconSize, &hiconSmall);
     }
 
     if (!hiconLarge || !hiconSmall)
@@ -572,10 +740,11 @@ INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags )
     sice.dwSourceIndex = dwSourceIndex;
     sice.dwFlags = dwFlags;
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    if (!SIC_Initialize())
+        return INVALID_INDEX;
 
     EnterCriticalSection(&SHELL32_SicCS);
+    SIC_SyncTheme();
 
     if (NULL != DPA_GetPtr (sic_hdpa, 0))
     {
@@ -609,17 +778,15 @@ BOOL SIC_Initialize(void)
 
     TRACE("Entered SIC_Initialize\n");
 
-    if (sic_hdpa)
-    {
-        TRACE("Icon cache already initialized\n");
-        return TRUE;
-    }
+    LONG state = ReadAcquire(&s_IconCacheState);
+    if (state == SicEmpty)
+        state = InterlockedCompareExchange(&s_IconCacheState, SicInitializing, SicEmpty);
+    if (state != SicEmpty)
+        return state == SicReady;
 
     sic_hdpa = DPA_Create(16);
     if (!sic_hdpa)
-    {
-        return FALSE;
-    }
+        goto end;
 
     ShellSmallIconSize = SIC_GetSmallIconSize();
     ShellLargeIconSize = SIC_GetLargeIconSize();
@@ -696,7 +863,7 @@ end:
     /* Clean everything if something went wrong */
     if(!result)
     {
-        if(sic_hdpa) DPA_Destroy(sic_hdpa);
+        if(sic_hdpa) DPA_DestroyCallback(sic_hdpa, sic_free, NULL);
         if(ShellSmallIconList) ImageList_Destroy(ShellSmallIconList);
         if(ShellBigIconList) ImageList_Destroy(ShellBigIconList);
         sic_hdpa = NULL;
@@ -706,7 +873,17 @@ end:
 
     TRACE("hIconSmall=%p hIconBig=%p\n",ShellSmallIconList, ShellBigIconList);
 
-    return result;
+    state = InterlockedCompareExchange(&s_IconCacheState, result ? SicReady : SicEmpty, SicInitializing);
+    return state == SicInitializing && result;
+}
+
+VOID SIC_ThemeChanged(VOID)
+{
+    if (ReadAcquire(&s_IconCacheState) != SicReady)
+        return;
+    EnterCriticalSection(&SHELL32_SicCS);
+    SIC_SyncTheme();
+    LeaveCriticalSection(&SHELL32_SicCS);
 }
 
 /*************************************************************************
@@ -725,6 +902,7 @@ void SIC_Destroy(void)
 {
     TRACE("\n");
 
+    InterlockedExchange(&s_IconCacheState, SicStopping);
     EnterCriticalSection(&SHELL32_SicCS);
 
     if (sic_hdpa) DPA_DestroyCallback(sic_hdpa, sic_free, NULL );
@@ -740,6 +918,13 @@ void SIC_Destroy(void)
     if (ShellJumboIconList)
         ImageList_Destroy(ShellJumboIconList);
     ShellJumboIconList = NULL;
+    while (s_ViewIconLists)
+    {
+        ViewIconList *list = s_ViewIconLists;
+        s_ViewIconLists = list->next;
+        ImageList_Destroy(list->icons);
+        HeapFree(GetProcessHeap(), 0, list);
+    }
 
     LeaveCriticalSection(&SHELL32_SicCS);
     //DeleteCriticalSection(&SHELL32_SicCS); //static
@@ -768,8 +953,8 @@ static int SIC_LoadOverlayIcon(int icon_idx)
         WARN("Failed to load icon with index %d, using default one\n", icon_idx);
     }
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    if (!SIC_Initialize())
+        return INVALID_INDEX;
 
     return SIC_LoadIcon(iconPath, iconIdx, 0);
 }
@@ -785,16 +970,15 @@ BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList
 {
     TRACE("(%p,%p)\n",lpBigList,lpSmallList);
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    BOOL ready = SIC_Initialize();
 
     if (lpBigList)
-        *lpBigList = ShellBigIconList;
+        *lpBigList = ready ? ShellBigIconList : NULL;
 
     if (lpSmallList)
-        *lpSmallList = ShellSmallIconList;
+        *lpSmallList = ready ? ShellSmallIconList : NULL;
 
-    return TRUE;
+    return ready;
 }
 /*************************************************************************
  * PidlToSicIndex            [INTERNAL]
@@ -825,8 +1009,8 @@ BOOL PidlToSicIndex (
 
     *pIndex = INVALID_INDEX;
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    if (!SIC_Initialize())
+        return FALSE;
 
     if (SUCCEEDED (sh->GetUIObjectOf(0, 1, &pidl, IID_NULL_PPV_ARG(IExtractIconW, &ei))))
     {
@@ -1236,11 +1420,10 @@ static VOID SIC_BlendPixels(PULONG pDest, INT cxDest, const ULONG *pSrc, INT cxS
 
 static HICON SIC_GetDocumentIcon(INT cx)
 {
-    if (!sic_hdpa)
-        SIC_Initialize();
-    if (cx == ShellLargeIconSize && ShellBigIconList)
+    BOOL ready = SIC_Initialize();
+    if (ready && cx == ShellLargeIconSize && ShellBigIconList)
         return ImageList_GetIcon(ShellBigIconList, 0, ILD_TRANSPARENT);
-    if (cx == ShellSmallIconSize && ShellSmallIconList)
+    if (ready && cx == ShellSmallIconSize && ShellSmallIconList)
         return ImageList_GetIcon(ShellSmallIconList, 0, ILD_TRANSPARENT);
     return (HICON)LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(IDI_SHELL_DOCUMENT), IMAGE_ICON, cx, cx, 0);
 }
@@ -1406,10 +1589,19 @@ static INT SIC_FindOverlay(LPCWSTR pszIconPath, INT iIconIndex)
 static BOOL SIC_SetOverlayImage(INT iImage, UINT slot)
 {
     ASSERT(slot >= 1 && slot <= SIC_MAX_OVERLAYS);
-    return ImageList_SetOverlayImage(ShellSmallIconList, iImage, slot) &&
-           ImageList_SetOverlayImage(ShellBigIconList, iImage, slot) &&
-           (!ShellExtraLargeIconList || ImageList_SetOverlayImage(ShellExtraLargeIconList, iImage, slot)) &&
-           (!ShellJumboIconList || ImageList_SetOverlayImage(ShellJumboIconList, iImage, slot));
+    if (!ImageList_SetOverlayImage(ShellSmallIconList, iImage, slot) ||
+        !ImageList_SetOverlayImage(ShellBigIconList, iImage, slot) ||
+        (ShellExtraLargeIconList && !ImageList_SetOverlayImage(ShellExtraLargeIconList, iImage, slot)) ||
+        (ShellJumboIconList && !ImageList_SetOverlayImage(ShellJumboIconList, iImage, slot)))
+    {
+        return FALSE;
+    }
+    for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+    {
+        if (!ImageList_SetOverlayImage(list->icons, iImage, slot))
+            return FALSE;
+    }
+    return TRUE;
 }
 
 INT SIC_GetOverlayImage(INT iSlot)
@@ -1452,8 +1644,8 @@ EXTERN_C INT WINAPI SHGetIconOverlayIndexW(LPCWSTR pszIconPath, INT iIconIndex)
         }
     }
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    if (!SIC_Initialize())
+        return -1;
 
     EnterCriticalSection(&SHELL32_SicCS);
     if (pszIconPath)
@@ -1557,13 +1749,138 @@ SIC_CreateSizedList(
 }
 
 EXTERN_C HIMAGELIST
+SIC_AcquireViewImageList(INT size)
+{
+    if (!SIC_Initialize())
+        return NULL;
+
+    EnterCriticalSection(&SHELL32_SicCS);
+    HIMAGELIST icons = NULL;
+    ViewIconList *list = s_ViewIconLists;
+    while (list && (list->size != size || list->base))
+        list = list->next;
+    if (list)
+    {
+        ++list->users;
+        icons = list->icons;
+    }
+    else if (ShellSmallIconList && ShellBigIconList)
+    {
+        list = static_cast<ViewIconList *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*list)));
+        if (list)
+        {
+            icons = SIC_CreateSizedList(size);
+            if (icons)
+            {
+                list->size = size;
+                list->icons = icons;
+                list->users = 1;
+                list->next = s_ViewIconLists;
+                s_ViewIconLists = list;
+            }
+            else
+            {
+                HeapFree(GetProcessHeap(), 0, list);
+            }
+        }
+    }
+    LeaveCriticalSection(&SHELL32_SicCS);
+    return icons;
+}
+
+EXTERN_C HIMAGELIST
+SIC_AcquirePaddedViewImageList(INT width, INT height, INT x, INT y, INT size)
+{
+    HIMAGELIST icons = NULL, base;
+    ViewIconList *list;
+
+    if (width < size + x || height < size + y || !(base = SIC_AcquireViewImageList(size)))
+        return NULL;
+    EnterCriticalSection(&SHELL32_SicCS);
+    for (list = s_ViewIconLists; list; list = list->next)
+    {
+        if (list->base == base && list->width == width && list->height == height && list->x == x && list->y == y)
+            break;
+    }
+    if (list)
+    {
+        ++list->users;
+        icons = list->icons;
+    }
+    else if ((list = static_cast<ViewIconList *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*list)))))
+    {
+        INT count = ImageList_GetImageCount(base);
+
+        list->size = size;
+        list->width = width;
+        list->height = height;
+        list->x = x;
+        list->y = y;
+        list->base = base;
+        list->users = 1;
+        list->icons = ImageList_Create(width, height, ILC_COLOR32, max(count, 1), 0x20);
+        for (INT i = 0; list->icons && i < count; i++)
+        {
+            if (SIC_PutPaddedIcon(list, i, FALSE) != i)
+            {
+                ImageList_Destroy(list->icons);
+                list->icons = NULL;
+            }
+        }
+        for (INT i = 0; list->icons && i < SIC_MAX_OVERLAYS; i++)
+        {
+            if (s_OverlayUsed[i])
+                ImageList_SetOverlayImage(list->icons, s_OverlayImages[i], i + 1);
+        }
+        if (list->icons)
+        {
+            icons = list->icons;
+            list->next = s_ViewIconLists;
+            s_ViewIconLists = list;
+        }
+        else
+        {
+            HeapFree(GetProcessHeap(), 0, list);
+        }
+    }
+    LeaveCriticalSection(&SHELL32_SicCS);
+    if (!icons)
+        SIC_ReleaseViewImageList(base);
+    else if (list && list->users > 1)
+        SIC_ReleaseViewImageList(base);
+    return icons;
+}
+
+EXTERN_C void
+SIC_ReleaseViewImageList(HIMAGELIST icons)
+{
+    HIMAGELIST base = NULL;
+
+    EnterCriticalSection(&SHELL32_SicCS);
+    ViewIconList **link = &s_ViewIconLists;
+    while (*link && (*link)->icons != icons)
+        link = &(*link)->next;
+    if (*link && !--(*link)->users)
+    {
+        ViewIconList *list = *link;
+        *link = list->next;
+        base = list->base;
+        ImageList_Destroy(list->icons);
+        HeapFree(GetProcessHeap(), 0, list);
+    }
+    LeaveCriticalSection(&SHELL32_SicCS);
+    if (base)
+        SIC_ReleaseViewImageList(base);
+}
+
+EXTERN_C HIMAGELIST
 SIC_GetImageList(
     _In_ INT iImageList)
 {
     HIMAGELIST *phList, hList;
 
-    if (!sic_hdpa)
-        SIC_Initialize();
+    if (!SIC_Initialize())
+        return NULL;
 
     switch (iImageList)
     {

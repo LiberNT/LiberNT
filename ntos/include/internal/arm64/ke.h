@@ -45,6 +45,9 @@
 #define KI_ARM64_TLBI_VA_MASK 0x00000FFFFFFFFFFFULL
 /* The process tag is TTBR1[63:48]; with TCR_EL1.AS clear its upper byte is zero. */
 #define KI_ARM64_TLBI_ASID_MASK 0xFFFF000000000000ULL
+#define KI_ARM64_TLBI_USER_ASID (1ULL << 48)
+
+extern BOOLEAN KiArm64KvaShadow;
 
 #define KI_ARM64_IDLE_POLLING 2
 
@@ -243,6 +246,8 @@ KiArm64InvalidateUserTlbEntry(
     if (Asid != 0)
     {
         ARM64_TLBI(VAE1IS, Operand);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(VAE1IS, Operand | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -320,6 +325,8 @@ KiArm64InvalidateUserTlbRange(
     if (PageCount >= KI_ARM64_TLBI_RANGE_FULL_THRESHOLD)
     {
         ARM64_TLBI(ASIDE1IS, Asid);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(ASIDE1IS, Asid | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -328,6 +335,8 @@ KiArm64InvalidateUserTlbRange(
         for (Index = 0; Index < PageCount; Index++, Operand++)
         {
             ARM64_TLBI(VAE1IS, Operand);
+            if (KiArm64KvaShadow)
+                ARM64_TLBI(VAE1IS, Operand | KI_ARM64_TLBI_USER_ASID);
         }
     }
 
@@ -345,6 +354,8 @@ KeFlushProcessTb(VOID)
     if (Asid != 0)
     {
         ARM64_TLBI(ASIDE1IS, Asid);
+        if (KiArm64KvaShadow)
+            ARM64_TLBI(ASIDE1IS, Asid | KI_ARM64_TLBI_USER_ASID);
     }
     else
     {
@@ -463,6 +474,18 @@ VOID
 NTAPI
 KiArm64InitializeAsidSpace(
     _In_ ULONG AsidBits);
+
+VOID
+NTAPI
+KiArm64EnableKvaShadow(VOID);
+
+BOOLEAN
+NTAPI
+KiArm64CpuNeedsKvaShadow(VOID);
+
+VOID
+NTAPI
+KiArm64NoteKvaShadowNeed(VOID);
 
 FORCEINLINE
 ULONGLONG

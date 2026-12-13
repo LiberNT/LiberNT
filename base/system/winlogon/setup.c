@@ -51,6 +51,40 @@ GetSetupType(VOID)
 }
 
 
+BOOL
+IsLiveSystem(VOID)
+{
+    PWSTR Options = NULL, Option, Next;
+    DWORD Type, Size = 0;
+    BOOL Live = FALSE;
+    HKEY hKey;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+
+    if (RegQueryValueExW(hKey, L"SystemStartOptions", NULL, &Type, NULL, &Size) == ERROR_SUCCESS && Type == REG_SZ)
+        Options = HeapAlloc(GetProcessHeap(), 0, Size + sizeof(WCHAR));
+    if (Options && RegQueryValueExW(hKey, L"SystemStartOptions", NULL, &Type, (LPBYTE)Options, &Size) == ERROR_SUCCESS &&
+        Type == REG_SZ)
+    {
+        Options[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        for (Option = Options; Option && !Live; Option = Next)
+        {
+            Next = wcschr(Option, L' ');
+            if (Next)
+                *Next++ = UNICODE_NULL;
+            Live = (_wcsicmp(Option, L"MININT") == 0);
+        }
+    }
+    RegCloseKey(hKey);
+
+    if (Options)
+        HeapFree(GetProcessHeap(), 0, Options);
+    TRACE("IsLiveSystem() returns %d\n", Live);
+    return Live;
+}
+
+
 static
 DWORD
 WINAPI

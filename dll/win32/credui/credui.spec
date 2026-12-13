@@ -1,10 +1,10 @@
 @ stdcall CredPackAuthenticationBufferW(long wstr ptr ptr ptr)
-@ stub CredUICmdLinePromptForCredentialsA
-@ stub CredUICmdLinePromptForCredentialsW
-@ stub CredUIConfirmCredentialsA
+@ stdcall CredUICmdLinePromptForCredentialsA(str ptr long ptr long ptr long ptr long)
+@ stdcall CredUICmdLinePromptForCredentialsW(wstr ptr long ptr long ptr long ptr long)
+@ stdcall CredUIConfirmCredentialsA(str long)
 @ stdcall CredUIConfirmCredentialsW(wstr long)
 @ stdcall CredUIInitControls()
-@ stub CredUIParseUserNameA
+@ stdcall CredUIParseUserNameA(str ptr long ptr long)
 @ stdcall CredUIParseUserNameW(wstr ptr long ptr long)
 @ stub CredUIPromptForCredentialsA
 @ stdcall CredUIPromptForCredentialsW(ptr wstr ptr long ptr long ptr long ptr long)

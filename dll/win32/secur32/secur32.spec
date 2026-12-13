@@ -7,8 +7,8 @@
 @ stdcall AddSecurityPackageW(wstr ptr)
 @ stdcall ApplyControlToken(ptr ptr)
 @ stdcall CompleteAuthToken(ptr ptr)
-@ stub CredMarshalTargetInfo
-@ stub CredUnmarshalTargetInfo
+@ cdecl CredMarshalTargetInfo(ptr ptr ptr) sspicli.CredMarshalTargetInfo
+@ cdecl CredUnmarshalTargetInfo(ptr long ptr ptr) sspicli.CredUnmarshalTargetInfo
 @ stdcall DecryptMessage(ptr ptr long ptr)
 @ stdcall DeleteSecurityContext(ptr)
 @ stdcall DeleteSecurityPackageA(str)

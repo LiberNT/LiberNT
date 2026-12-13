@@ -44,6 +44,13 @@ BeginTextUpdate(VOID);
 VOID
 EndTextUpdate(VOID);
 
+#define HAS_MULTI_ROW_SCROLL
+
+VOID
+RestoreRegionRow(
+    _In_ ULONG CurrentTop,
+    _In_ ULONG Height);
+
 BOOLEAN
 VidBufferToScreenBltNative(
     _In_reads_bytes_(Delta * Height) PUCHAR Buffer,

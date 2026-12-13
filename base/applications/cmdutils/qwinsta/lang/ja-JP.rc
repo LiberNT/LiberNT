@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT qwinsta
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Japanese resource file
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "リモート デスクトップ サービスのセッションを一覧にします。\n\nQUERY SESSION [セッション名 | ユーザー名 | セッション ID]\n              [/SERVER:サーバー名] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\n  セッション名        一覧にするセッションの名前。\n  ユーザー名          一覧にするユーザーの名前。\n  セッション ID       一覧にするセッションの ID。\n  /SERVER:サーバー名  問い合わせるサーバー (既定は今のサーバー)。\n  /MODE               回線の設定を一覧にします。\n  /FLOW               フロー制御の設定を一覧にします。\n  /CONNECT            接続の設定を一覧にします。\n  /COUNTER            リモート デスクトップ サービスのカウンターを一覧にします。\n  /VM                 仮想マシンの中のセッションを一覧にします。\n\n"
+    IDS_INVALID "パラメーターが正しくありません\n"
+    IDS_HEADER " セッション名              ユーザー名               ID  状態    種類        デバイス \n"
+    IDS_NO_SESSION "%s に当たるセッションはありません\n"
+    IDS_ENUM_ERROR "セッション名を取得できませんでした (エラー %lu)\n"
+    IDS_ERROR "エラー [%lu]: "
+    IDS_HEADER_MODE " セッション名               状態    デバイス    種類             ボー パリティ データ 停止\n"
+    IDS_HEADER_FLOW " セッション名               状態    デバイス  種類               フロー制御\n"
+    IDS_HEADER_CONNECT " セッション名               状態    デバイス    種類           接続\n"
+    IDS_HEADER_FLOW_CONNECT " セッション名               デバイス    フロー制御               接続\n"
+    IDS_HEADER_VM "   #  セッション名      ユーザー名       セッションID 状態     ホスト名 \n"
+    IDS_COUNTER_CREATED "作成したセッションの合計: %lu\n"
+    IDS_COUNTER_DISCONNECTED "切断したセッションの合計: %lu\n"
+    IDS_COUNTER_RECONNECTED "再接続したセッションの合計: %lu\n"
+END

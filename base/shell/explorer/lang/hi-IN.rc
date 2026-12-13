@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&तारीख/समय समायोजित करें", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&सूचनाएं कस्टमाइज़ करें...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&केस्केड विंडो", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "टाइल विंडो &हॉरिज़ॉन्टली", ID_SHELL_CMD_TILE_WND_H
@@ -47,6 +46,7 @@ BEGIN
         END
         POPUP "&सेटिंग्स", IDM_SETTINGS
         BEGIN
+            MENUITEM "&सेटिंग्स", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&कंट्रोल पैनल", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&सुरक्षा...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

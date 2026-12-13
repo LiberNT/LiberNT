@@ -770,7 +770,7 @@ HaliAcpiTimerInit(IN ULONG TimerPort,
         }
         else
         {
-            DPRINT1("ACPI Timer resource unavailable (EXT: %u)\n", TimerExtended ? 1U : 0U);
+            DPRINT("ACPI Timer resource unavailable (EXT: %u)\n", TimerExtended ? 1U : 0U);
             return;
         }
     }

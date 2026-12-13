@@ -57,6 +57,8 @@ NTSTATUS ResetHDAController(PFDO_CONTEXT fdoCtx, BOOLEAN wakeup) {
 		return STATUS_DEVICE_POWER_FAILURE;
 	}
 
+	hda_write32(fdoCtx, GCTL, gctl | HDA_GCTL_UNSOL);
+
 	//Wait for codecs to finish their own reset sequence. Delay from VoodooHDA so it resets properly
 	udelay(1000);
 
@@ -455,6 +457,15 @@ hda_interrupt(
 
 	handled = TRUE;
 
+	if (fdoCtx->CodecWakeMask) {
+		UINT16 stateChange = hda_read16(fdoCtx, STATESTS) & fdoCtx->CodecWakeMask;
+		if (stateChange) {
+			hda_write16(fdoCtx, STATESTS, stateChange);
+			InterlockedOr(&fdoCtx->CodecStateChange, stateChange);
+			WdfInterruptQueueDpcForIsr(Interrupt);
+		}
+	}
+
 	if (hda_stream_interrupt(fdoCtx, status)) {
 		WdfInterruptQueueDpcForIsr(Interrupt);
 	}
@@ -505,5 +516,10 @@ hda_dpc(
 	if (fdoCtx->processRirb) {
 		fdoCtx->processRirb = FALSE;
 		HDAFlushRIRB(fdoCtx);
+	}
+
+	LONG stateChange = InterlockedExchange(&fdoCtx->CodecStateChange, 0);
+	if (fdoCtx->UseSGPCCodec && (stateChange & (1L << fdoCtx->GraphicsCodecAddress))) {
+		HDAGraphicsCodecStateChange(fdoCtx);
 	}
 }

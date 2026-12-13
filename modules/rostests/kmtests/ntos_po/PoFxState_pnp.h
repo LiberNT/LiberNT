@@ -27,4 +27,6 @@ VOID KmtPoFxInitializePnp(PDRIVER_OBJECT DriverObject, PDEVICE_OBJECT ControlDev
 PDEVICE_OBJECT KmtPoFxAcquireDevice(PDEVICE_OBJECT *Pdo);
 VOID KmtPoFxReleaseDevice(PDEVICE_OBJECT Fdo);
 VOID KmtPoFxSetIrpHook(PDRIVER_DISPATCH Hook);
+typedef VOID KMT_PO_FX_POWER_OBSERVER(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+VOID KmtPoFxSetPowerObserver(KMT_PO_FX_POWER_OBSERVER *Observer);
 #endif

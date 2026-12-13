@@ -423,14 +423,18 @@ tcp_close_shutdown_fin(struct tcp_pcb *pcb)
     case ESTABLISHED:
       err = tcp_send_fin(pcb);
       if (err == ERR_OK) {
+#ifndef __REACTOS__
         MIB2_STATS_INC(mib2.tcpestabresets);
+#endif
         pcb->state = FIN_WAIT_1;
       }
       break;
     case CLOSE_WAIT:
       err = tcp_send_fin(pcb);
       if (err == ERR_OK) {
+#ifndef __REACTOS__
         MIB2_STATS_INC(mib2.tcpestabresets);
+#endif
         pcb->state = LAST_ACK;
       }
       break;
@@ -597,6 +601,11 @@ tcp_abandon(struct tcp_pcb *pcb, int reset)
         TCP_RMV(&tcp_bound_pcbs, pcb);
       }
     } else {
+#ifdef __REACTOS__
+      if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT) {
+        MIB2_STATS_INC(mib2.tcpestabresets);
+      }
+#endif
       send_rst = reset;
       local_port = pcb->local_port;
       TCP_PCB_REMOVE_ACTIVE(pcb);

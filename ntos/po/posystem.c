@@ -810,6 +810,7 @@ PoInitSystem(
         PopInitializeVolumes();
         PopInitializeEventSupport();
         PopInitializeThermalRequests();
+        PopInitializeEffectivePowerMode();
         if (!PopInitializePowerRequests()) return FALSE;
         PopInitShutdownList();
 
@@ -835,6 +836,7 @@ PoInitSystem(
 
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeThermalZones();
         return TRUE;
     }
 
@@ -920,6 +922,50 @@ PopRequestUserShutdown(
     PopLeaveConsoleSession(Session, &ApcState);
 
     return NT_SUCCESS(Status);
+}
+
+/* The value the power source in use has for a setting, after a header: record size, a field left 0, data length */
+/* FIXME: Windows returns a 36-byte record for a 4-byte value; only the data length (offset 8) and the data (offset 12) match */
+static
+NTSTATUS
+PopQueryPowerSettingValue(
+    _In_reads_bytes_opt_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength)
+{
+    UCHAR Value[POP_MAX_POWER_SETTING_VALUE_LENGTH];
+    PPOP_CACHED_SETTING Cached;
+    ULONG Length = 0, Needed;
+    GUID Setting;
+
+    PAGED_CODE();
+
+    if (Output == NULL || OutputLength == 0)
+        return STATUS_INVALID_PARAMETER;
+    if (Input == NULL || InputLength < sizeof(GUID))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(&Setting, Input, sizeof(Setting));
+
+    KeAcquireGuardedMutex(&PopSettingLock);
+    Cached = PopFindCachedSetting(&Setting);
+    if (Cached != NULL && Cached->Value[PopPowerSource] != NULL && Cached->Length[PopPowerSource] <= sizeof(Value))
+    {
+        Length = Cached->Length[PopPowerSource];
+        RtlCopyMemory(Value, Cached->Value[PopPowerSource], Length);
+    }
+    KeReleaseGuardedMutex(&PopSettingLock);
+
+    if (Length == 0)
+        return STATUS_INVALID_PARAMETER;
+    Needed = 3 * sizeof(ULONG) + Length;
+    if (OutputLength < Needed)
+        return STATUS_BUFFER_TOO_SMALL;
+    ((PULONG)Output)[0] = Needed;
+    ((PULONG)Output)[1] = 0;
+    ((PULONG)Output)[2] = Length;
+    RtlCopyMemory((PUCHAR)Output + 3 * sizeof(ULONG), Value, Length);
+    return STATUS_SUCCESS;
 }
 
 /* SYSTEM CALLS ***************************************************************/
@@ -1376,7 +1422,6 @@ PopReadBattery(
     return Read;
 }
 
-static
 VOID
 PopQueryBatteryState(
     _Inout_ PSYSTEM_BATTERY_STATE State)
@@ -1598,6 +1643,10 @@ NtPowerInformation(
                                                        InputBufferLength,
                                                        OutputBuffer,
                                                        OutputBufferLength);
+                break;
+
+            case GetPowerSettingValue:
+                Status = PopQueryPowerSettingValue(InputBuffer, InputBufferLength, OutputBuffer, OutputBufferLength);
                 break;
 
             case LastSleepTime:

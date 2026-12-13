@@ -203,7 +203,7 @@ HidBthReportControl(
         return;
     if ((Data[0] & HIDP_TYPE_MASK) == HIDP_CONTROL && (Data[0] & 0x0F) == HIDP_CONTROL_UNPLUG)
     {
-        DPRINT1("HIDBTH: %012I64x sent virtual cable unplug\n", Extension->Address);
+        DPRINT("HIDBTH: %012I64x sent virtual cable unplug\n", Extension->Address);
         return;
     }
     KeAcquireSpinLock(&Extension->Lock, &OldIrql);
@@ -413,7 +413,7 @@ HidBthStartReads(
 {
     ULONG Index;
 
-    DPRINT1("HIDBTH: %012I64x connected\n", Extension->Address);
+    DPRINT("HIDBTH: %012I64x connected\n", Extension->Address);
     HidBthStartRead(&Extension->ControlRead);
     for (Index = 0; Index < HIDBTH_INTERRUPT_READS; Index++)
         HidBthStartRead(&Extension->InterruptReads[Index]);
@@ -568,7 +568,7 @@ HidBthChannelIndication(
     KeReleaseSpinLock(&Extension->Lock, OldIrql);
     if (!Handle)
         return;
-    DPRINT1("HIDBTH: %012I64x disconnected a channel\n", Extension->Address);
+    DPRINT("HIDBTH: %012I64x disconnected a channel\n", Extension->Address);
     HidBthCloseHandle(Extension, Handle);
 }
 
@@ -1120,7 +1120,7 @@ HidBthStart(
         HidBthStop(Extension);
         return Status;
     }
-    DPRINT1("HIDBTH: %012I64x started, report descriptor %u bytes, VID %04x PID %04x\n",
+    DPRINT("HIDBTH: %012I64x started, report descriptor %u bytes, VID %04x PID %04x\n",
             Extension->Address, Extension->ReportDescriptorLength, Extension->VendorId, Extension->ProductId);
     HidBthOpenChannel(Extension, HidBthControl);
     return STATUS_SUCCESS;

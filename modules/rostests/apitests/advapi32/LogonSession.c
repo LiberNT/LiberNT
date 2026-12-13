@@ -12,9 +12,37 @@
 #include <sddl.h>
 #include <lm.h>
 #include <userenv.h>
+#define _NTDEF_
+#include <ntsecapi.h>
 
 #define TEST_USER L"LntLogonTest"
 #define TEST_PASSWORD L"Lnt!Logon#2026q"
+
+/* "." names the local account database, so the logon session belongs to the computer's account domain */
+static void TestLogonDomain(HANDLE hToken)
+{
+    WCHAR szComputer[MAX_COMPUTERNAME_LENGTH + 1];
+    PSECURITY_LOGON_SESSION_DATA pData = NULL;
+    TOKEN_STATISTICS stat;
+    DWORD cb = ARRAYSIZE(szComputer);
+    NTSTATUS Status;
+
+    ok(GetComputerNameW(szComputer, &cb), "GetComputerNameW failed %lu\n", GetLastError());
+    ok(GetTokenInformation(hToken, TokenStatistics, &stat, sizeof(stat), &cb), "TokenStatistics failed %lu\n",
+       GetLastError());
+    Status = LsaGetLogonSessionData(&stat.AuthenticationId, &pData);
+    ok(Status == STATUS_SUCCESS, "LsaGetLogonSessionData returned 0x%lx\n", Status);
+    if (Status != STATUS_SUCCESS)
+        return;
+    ok(pData->LogonDomain.Length == wcslen(szComputer) * sizeof(WCHAR) &&
+       !_wcsnicmp(pData->LogonDomain.Buffer, szComputer, wcslen(szComputer)),
+       "the logon domain is '%.*ls', expected '%ls'\n", (int)(pData->LogonDomain.Length / sizeof(WCHAR)),
+       pData->LogonDomain.Buffer, szComputer);
+    ok(pData->UserName.Length == wcslen(TEST_USER) * sizeof(WCHAR) &&
+       !_wcsnicmp(pData->UserName.Buffer, TEST_USER, wcslen(TEST_USER)),
+       "the user name is '%.*ls'\n", (int)(pData->UserName.Length / sizeof(WCHAR)), pData->UserName.Buffer);
+    LsaFreeReturnBuffer(pData);
+}
 
 /* The child runs as another user, so the files go where any user may create one, not next to the test */
 static void GetDataPath(LPWSTR psz, SIZE_T cch, LPCWSTR pszName)
@@ -343,6 +371,7 @@ START_TEST(LogonSession)
         GetTokenInformation(hTokenB, TokenStatistics, &statB, sizeof(statB), &cb);
         ok(memcmp(&statA.AuthenticationId, &statB.AuthenticationId, sizeof(LUID)) != 0,
            "the two logons share a logon session\n");
+        TestLogonDomain(hTokenA);
         TestLogonDefaultDacl(hTokenA);
         TestProfile(hTokenA);
         TestOtherLogonSession(hTokenA, hTokenB);

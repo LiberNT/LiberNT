@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     asn.cpp
+    base64.cpp
     certutil.cpp
     decodehex.cpp
     hashfile.cpp

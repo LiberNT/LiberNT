@@ -327,6 +327,9 @@ typedef struct {
 } DNS_PTR_DATAA, *PDNS_PTR_DATAA;
 
 typedef struct {
+#if defined(__midl) || defined(__WIDL__)
+  [unique, string]
+#endif
   LPWSTR pNameHost;
 } DNS_PTR_DATAW, *PDNS_PTR_DATAW;
 

@@ -239,7 +239,8 @@ KdpDeleteBreakpointRange(
         if (Entry->Flags == 0)
             continue;
 
-        if ((Entry->Address >= Base) && (Entry->Address <= Limit))
+        if ((Entry->Address >= Base) && (Entry->Address <= Limit) &&
+            KdpBreakpointIsForCurrentProcess(Entry))
         {
             KdpDeleteBreakpoint(Index + 1);
             Deleted = TRUE;

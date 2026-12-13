@@ -6,10 +6,12 @@ include_directories(
 #
 # subdirectories containing special-purpose drivers
 #
+add_subdirectory(directx)
 add_subdirectory(example)
 add_subdirectory(fltmgr)
 add_subdirectory(hidparse)
 add_subdirectory(kernel32)
+add_subdirectory(ks)
 add_subdirectory(kmtwow64)
 add_subdirectory(ndis)
 add_subdirectory(ntfs)
@@ -24,6 +26,7 @@ add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
+add_subdirectory(win32ss)
 
 list(APPEND COMMON_SOURCE
     example/GuardedMemory.c
@@ -111,6 +114,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
     directx/DxgkNodeStatistics.c
+    directx/DxgkSharedPower.c
     directx/DxgkTdrPolicy.c
     directx/DxgkKeyedMutex.c
     directx/DxgkFenceConcurrency.c
@@ -124,6 +128,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkTrackedWork.c
     directx/DxgkVidMmDestroy.c
     directx/DxgkVidMmWorkerDrain.c
+    directx/DxgkHostAperture.c
     directx/DxgkrnlPublicExports.c
     directx/Dxgmms2ContextStream.c
     directx/Dxgmms2Scheduler.c
@@ -133,6 +138,7 @@ list(APPEND KMTEST_DRV_SOURCE
     example/KernelType.c
     hal/AcpiPciLinkRouting.c
     hal/HalBusData.c
+    hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
@@ -163,8 +169,11 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_etw/EtwRegisterKM.c
     ntos_etw/EtwSessionKM.c
     ntos_wmi/PcwKM.c
+    ntos_etw/EtwWriteIrqlKM.c
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
+    ntos_ex/ExExtras.c
+    ntos_ex/ExWorkerOnDemand.c
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c
@@ -177,6 +186,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExPoolBench.c
     ntos_ex/ExPool2.c
     ntos_ex/ExPools.c
+    ntos_ex/ExProbeForWrite.c
     ntos_ex/ExPushLock.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c
@@ -205,8 +215,16 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlPerFileObjectContext.c
     ntos_fsrtl/FsRtlQueryFileLock.c
     ntos_fsrtl/FsRtlTunnel.c
+    ntos_fsrtl/FsRtlVolumeNotify.c
     ntos_io/IoDevicePropertyData.c
+    ntos_io/IoExtras.c
+    rtl/RtlExtras.c
+    ntos_fsrtl/FsRtlExtras.c
+    ntos_ex/WheaApi.c
+    ntos_ps/PsAvailableCpus.c
+    ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
+    ntos_io/IoFileSystemPriority.c
     ntos_io/IoLargeMemoryResource.c
     ntos_io/IoArbiter.c
     ntos_io/IoCancelKM.c
@@ -223,6 +241,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
@@ -255,22 +274,28 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciRemoveUnstarted.c
+    ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
     ntos_io/IoPciExpressInterfaces.c
     ntos_io/IoPciEnumeration.c
     ntos_io/IoPciBridgeWindow.c
+    ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
     ntos_io/IoStackLimits.c
     ntos_io/IoVpb.c
+    ntos_io/IoWdmVersion.c
     ntos_io/IoMdl.c
     ntos_io/IoModern.c
     ntos_io/IoNullDeviceKM.c
     ntos_io/IoVolume.c
+    ntos_io/IoVolumeFullSizeEx.c
     ntos_io/IoWmiAcpi.c
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
     ntos_kd/KdBreakContinue.c
+    ntos_kd/KdFreezeThaw.c
     ntos_kd/KdTimeSlipEvent.c
     ntos_kd/KdbCliCommands.c
     ntos_kd/KdbContextCommands.c
@@ -284,6 +309,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_kd/KdShutdownCrash.c
     ntos_kd/KdbThreadApc.c
     ntos_kd/KdChangeOption.c
+    ntos_kd/KdBootDebugger.c
     ntos_kd/KdComPortInUse.c
     ntos_kd/KdDebuggerPresent.c
     ntos_kd/KdPrintComponent.c
@@ -293,6 +319,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ksecdd/KsecBcrypt.c
     ksecdd/KsecBcryptKeyPair.c
     ntos_ke/KeDpcWatchdog.c
+    ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
     ntos_ke/KeAffinityKM.c
     ntos_ke/KeApc.c
@@ -309,6 +336,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeUnhandledException.c
     ntos_ke/KeDevQueue.c
     ntos_ke/KeCriticalRegionKM.c
+    ntos_ke/KeCrashDumpHeader.c
     ntos_ke/KeDpc.c
     ntos_ke/KeDpcFlush.c
     ntos_ke/KeDpcInsertRace.c
@@ -328,6 +356,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeModern.c
     ntos_ke/KeMutex.c
     ntos_ke/KePcr.c
+    ntos_ke/KePerformanceCounter.c
     ntos_ke/KePulseWaiter.c
     ntos_ke/KeQueue.c
     ntos_ke/KeProcessStackCount.c
@@ -345,8 +374,12 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeUnalignedAccess.c
     ntos_ke/KeWaitMultiple.c
     ntos_mm/MmAllocateContiguousNode.c
+    ntos_mm/MmExtras.c
+    ntos_mm/MmAllocatePagesReclaim.c
+    ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
     ntos_mm/MmDriverMemory.c
+    ntos_mm/MmMapIoSpaceLowMemory.c
     ntos_mm/MmMemoryNotification.c
     ntos_mm/MmMdl.c
     ntos_mm/MmMdlDispatch.c
@@ -361,6 +394,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmSecureKM.c
     ntos_mm/MmSection.c
     ntos_mm/MmSystemViewCache.c
+    ntos_mm/MmSystemViewSpace.c
     ntos_mm/MmWddm.c
     ntos_mm/MmPhysicalAddressRace.c
     ntos_mm/ZwAllocateVirtualMemory.c
@@ -370,6 +404,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwCreateSection.c
     ntos_mm/ZwMapViewOfSection.c
     ntos_ob/ObCallbacks.c
+    ntos_ob/ObTagged.c
     ntos_ob/ObHandle.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
@@ -383,16 +418,22 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ob/ObTypes.cpp
     ntos_ob/ObWait.c
     smclib/SmcLib.c
+    storage/StorAhciPortStart.c
     ntos_po/PoDisplayState.c
+    ntos_po/PoExtras.c
     ntos_po/PoPepVersions.c
     ntos_po/PoSleepInformation.c
     ntos_po/PoBatteryState.c
     ntos_po/PoFxState.c
     ntos_po/PoFxState_pnp.c
+    ntos_po/PoRequestPowerIrp.c
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
     ntos_po/PoPowerSettings.c
+    ntos_po/PoThermalZone.c
+    ntos_po/PoEffectivePowerMode.c
+    ntos_po/PoEnergySaver.c
     ntos_po/PoPpmProcessor.c
     ntos_po/PoKernelPowerRequest.c
     ntos_po/PoLockConsoleOnWake.c
@@ -406,12 +447,14 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsModern.c
     ntos_ps/PsWddm.c
     ntos_ps/PsProcessInfo.c
+    ntos_ps/PsSilo.c
     ntos_ps/PsQuota.c
     ntos_ps/PsGetVersion.c
     ntos_ps/PsSystemThread.c
     ntos_ps/PsPico.c
     ntos_ps/PsJobCommit.c
     ntos_se/SeAccessCheck.c
+    ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
     ntos_se/SeInheritance.c
     ntos_se/SeLogonSession.c
@@ -430,6 +473,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlGuidKM.c
     rtl/RtlImageKM.c
     rtl/CrtSecureKM.c
+    rtl/CrtSecureKMNarrow.c
     rtl/RtlQueryRegistryKM.c
     rtl/RtlHashTableKM.c
     rtl/RtlTimeKM.c
@@ -466,7 +510,9 @@ list(APPEND KMTEST_DRV_SOURCE
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sync_wait_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
+    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/host_aperture_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
+    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
@@ -490,12 +536,22 @@ if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
     set(KMTEST_SOFTGPU_GPUVA_ISOLATION TRUE)
 endif()
 
+if(ENABLE_KERNEL_KCSAN)
+    list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceLookaside.c ksan/KernelRaceSampling.c)
+endif()
+if(ENABLE_KERNEL_ASAN)
+    list(APPEND KMTEST_DRV_SOURCE ksan/KernelPoolShadow.c)
+endif()
+
 if(ENABLE_KERNEL_UBSAN)
     list(APPEND KMTEST_DRV_SOURCE kubsan/KubsanHandlers.c)
 endif()
 
 if(ARCH STREQUAL "amd64")
     list(APPEND KMTEST_DRV_SOURCE ntos_ke/amd64/KeSwitchHandoff.c ntos_ke/amd64/KeTrapDebugRegisters.c ntos_ke/amd64/KeTrapFilterX87.c ntos_ke/amd64/KeXState.c)
+    if(ENABLE_KERNEL_UBSAN)
+        set_source_files_properties(ntos_ke/amd64/KeTrapDebugRegisters.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=integer-divide-by-zero")
+    endif()
 endif()
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
@@ -512,6 +568,7 @@ if(ARCH STREQUAL "arm64")
     add_asm_files(KMTEST_ARM64_CONTEXT_ASM kmArm64/RtlArm64Context-asm.S)
     list(APPEND KMTEST_DRV_SOURCE
         ${KMTEST_ARM64_CONTEXT_ASM}
+        hal/HalCrashDumpRegisters.c
         kmArm64/HalArm64Ipi.c
         kmArm64/HalArm64Layout.c
         kmArm64/KdArm64Layout.c
@@ -526,7 +583,8 @@ if(ARCH STREQUAL "arm64")
         kmArm64/KeArm64Profile.c
         kmArm64/RtlArm64Context.c
         kmArm64/RtlArm64UnwindLayout.c
-        kmArm64/KeArm64DpcIpi.c)
+        kmArm64/KeArm64DpcIpi.c
+        kmArm64/UsbXhciArm64DmaMemory.c)
 endif()
 
 if(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
@@ -575,6 +633,12 @@ if(KMTEST_DXGK_WDDM_ABI)
     target_compile_definitions(kmtest_drv PRIVATE
         KMT_DXGK_WDDM_ABI)
 endif()
+if(ENABLE_KERNEL_KCSAN)
+    target_compile_definitions(kmtest_drv PRIVATE KMT_KCSAN)
+endif()
+if(ENABLE_KERNEL_ASAN)
+    target_compile_definitions(kmtest_drv PRIVATE KMT_KASAN)
+endif()
 if(ENABLE_KERNEL_UBSAN)
     target_compile_definitions(kmtest_drv PRIVATE KMT_KUBSAN)
 endif()
@@ -603,7 +667,7 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
@@ -664,6 +728,8 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_scan/fltmgr_scan_user.c
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
     fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
+    fltmgr/fltmgr_extras/fltmgr_extras_user.c
+    fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 
@@ -690,9 +756,15 @@ list(APPEND KMTEST_SOURCE
     ntos_ps/PsTerminateWait_user.c
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
+    ntos_io/IoStartStateOrder_user.c
+    directx/DxgkAsyncStart_user.c
+    directx/DisplayClassInstall_user.c
+    ntos_io/IoAsyncStart_user.c
+    ntos_io/IoAsyncEnum_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
+    ntos_io/IoClassRemove_user.c
     ntos_io/IoRemoveUnload_user.c
     ntos_io/IoSwDeviceInUse_user.c
     ntos_io/IoCreateFile_user.c
@@ -702,10 +774,13 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoDeviceTree_user.c
+    ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c
+    ntos_etw/EtwWriteIrql_user.c
     ntos_io/IoMessageRestart_user.c
+    ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c
     ntos_io/IoReadWrite_user.c
@@ -722,6 +797,7 @@ list(APPEND KMTEST_SOURCE
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
+    ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
     ntos_po/PoDisplayState_user.c
     ntos_po/PoHibernate_user.c
@@ -764,10 +840,22 @@ configure_file(ntos_po/kmtest_pofx.inf kmtest_pofx.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_pofx.inf")
 configure_file(ntos_io/kmtest_addfail.inf kmtest_addfail.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_addfail.inf")
+configure_file(ntos_io/kmtest_startstate.inf kmtest_startstate.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_startstate.inf")
+configure_file(directx/kmtest_dxgkasyncstart.inf kmtest_dxgkasyncstart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dxgkasyncstart.inf")
+configure_file(directx/kmtest_dispclass.inf kmtest_dispclass.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dispclass.inf")
+configure_file(ntos_io/kmtest_asyncstart.inf kmtest_asyncstart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncstart.inf")
+configure_file(ntos_io/kmtest_asyncenum.inf kmtest_asyncenum.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_asyncenum.inf")
 configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_remchild.inf")
+configure_file(ntos_io/kmtest_mouremove.inf kmtest_mouremove.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_mouremove.inf")
 configure_file(ntos_io/kmtest_rmunload.inf kmtest_rmunload.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_rmunload.inf")
 configure_file(ntos_io/kmtest_swdinuse.inf kmtest_swdinuse.inf COPYONLY)
@@ -787,15 +875,21 @@ add_dependencies(kmtest_drivers
     fltmgrvolinfo_drv
     fltmgr_create
     fltmgrreg_drv
+    ntfscase_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
+    iostartstate_drv
+    dxgkasyncstart_mp
+    dxgkasyncstart_filter
+    dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv
     iodeviceobject_drv
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
+    ioclassremove_drv
     ioremovechild_drv
     ioremoveunload_drv
     ioswdeviceinuse_drv
@@ -803,6 +897,7 @@ add_dependencies(kmtest_drivers
     mmmaplockedpagesspecifycache_drv
     ntcreatesection_drv
     batteryclassnotify_drv
+    kspin_drv
     poirp_drv
     tcpip_drv
     cccopyread_drv

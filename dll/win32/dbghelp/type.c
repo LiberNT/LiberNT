@@ -1265,3 +1265,43 @@ BOOL WINAPI SymGetTypeFromName(HANDLE hProcess, ULONG64 BaseOfDll,
 
     return TRUE;
 }
+
+#ifdef __REACTOS__
+BOOL WINAPI SymGetTypeFromNameW(HANDLE hProcess, ULONG64 BaseOfDll, PCWSTR Name, PSYMBOL_INFOW Symbol)
+{
+    SYMBOL_INFO *info;
+    char *name;
+    int length;
+    BOOL ret;
+
+    if (!(length = WideCharToMultiByte(CP_ACP, 0, Name, -1, NULL, 0, NULL, NULL))) return FALSE;
+    if (!(name = HeapAlloc(GetProcessHeap(), 0, length))) return FALSE;
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, name, length, NULL, NULL);
+    if (!(info = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*info) + Symbol->MaxNameLen)))
+    {
+        HeapFree(GetProcessHeap(), 0, name);
+        return FALSE;
+    }
+    info->SizeOfStruct = sizeof(*info);
+    info->MaxNameLen = Symbol->MaxNameLen;
+    if ((ret = SymGetTypeFromName(hProcess, BaseOfDll, name, info)))
+    {
+        Symbol->TypeIndex = info->TypeIndex;
+        Symbol->Index = info->Index;
+        Symbol->Size = info->Size;
+        Symbol->ModBase = info->ModBase;
+        Symbol->Flags = info->Flags;
+        Symbol->Value = info->Value;
+        Symbol->Address = info->Address;
+        Symbol->Register = info->Register;
+        Symbol->Scope = info->Scope;
+        Symbol->Tag = info->Tag;
+        Symbol->NameLen = info->NameLen;
+        if (Symbol->MaxNameLen)
+            MultiByteToWideChar(CP_ACP, 0, info->Name, -1, Symbol->Name, Symbol->MaxNameLen);
+    }
+    HeapFree(GetProcessHeap(), 0, info);
+    HeapFree(GetProcessHeap(), 0, name);
+    return ret;
+}
+#endif

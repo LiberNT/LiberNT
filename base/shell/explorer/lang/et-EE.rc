@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Sea kuupäeva/kellaaeg", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "Kohanda &teatised...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Vi&rnasta aknaid", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Tee aknad &horisontaalpaanideks", ID_SHELL_CMD_TILE_WND_H
@@ -47,6 +46,7 @@ BEGIN
         END
         POPUP "&Seaded", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Seaded", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Juhtpaneel", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Turvalisus...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

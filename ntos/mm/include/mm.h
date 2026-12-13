@@ -39,6 +39,7 @@ struct _MI_SECTION_VIEW;
 #define MI_EMPTY_TABLE_CACHE_SIZE 8
 #define MI_VAD_CACHE_SIZE 16
 #define MI_STALE_VIEW_LIMIT 32
+#define MI_MAXIMUM_SEGMENT_PAGES (1ULL << 42)
 
 #define MI_TLB_INVALIDATE_RANGES 0
 #define MI_TLB_INVALIDATE_NONE   1
@@ -103,6 +104,7 @@ typedef struct _MI_ADDRESS_SPACE
 
     MI_CACHE_ALIGNED volatile LONG64 CommittedPages;
     volatile LONG64 ResidentPages;
+    volatile LONG64 ResidentPrivatePages;
     volatile LONG64 PageTablePages;
     volatile LONG64 Faults;
     volatile LONG64 DemandZeroFaults;
@@ -111,6 +113,7 @@ typedef struct _MI_ADDRESS_SPACE
     volatile LONG64 LargePages;
     volatile LONG64 AwePages;
     volatile LONG64 PageFileFaults;
+    volatile LONG64 HardFaults;
     volatile LONG64 PageFileGeneration;
     PMI_TLB_BATCH TlbBatch;
     volatile LONG64 PrototypeFaults;
@@ -405,6 +408,8 @@ typedef struct _MI_PAGEFILE_OPS
     NTSTATUS (*Write)(_In_opt_ PVOID Context, _In_ ULONG64 Slot, _In_ PVOID PageBuffer);
     NTSTATUS (*WriteFrames)(_In_opt_ PVOID Context, _In_ ULONG64 Slot, _In_ const ULONG *Frames,
                             _In_ ULONG PageCount);
+    NTSTATUS (*ReadFrames)(_In_opt_ PVOID Context, _In_ ULONG64 Slot, _In_ const ULONG *Frames,
+                           _In_ ULONG PageCount);
 } MI_PAGEFILE_OPS, *PMI_PAGEFILE_OPS;
 
 typedef struct _MI_PAGEFILE
@@ -420,6 +425,8 @@ typedef struct _MI_PAGEFILE
     volatile LONG64 PagesWritten;
     volatile LONG64 PagesRead;
 } MI_PAGEFILE, *PMI_PAGEFILE;
+
+#define MI_PAGEFILE_SLOT_LIMIT (((ULONG64)(MI_PTE)~(MI_PTE)0 >> MI_SOFT_VALUE_SHIFT) + 1)
 
 FORCEINLINE
 ULONG64
@@ -741,7 +748,8 @@ BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ UL
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentMakeResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
-NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead);
+NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead,
+                          _Out_opt_ PBOOLEAN InPage);
 NTSTATUS MiSegmentMakeResidentBeyond(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length,
                                      _In_ ULONG64 ValidDataLength);
 NTSTATUS MiSegmentPrefetch(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
@@ -763,6 +771,10 @@ NTSTATUS MiMapViewEx(_Inout_ PMI_ADDRESS_SPACE Space, _Inout_ PMI_SEGMENT Segmen
                      _In_ ULONG64 SectionOffset, _Inout_ PULONG64 ViewSize, _In_ ULONG Protection,
                      _In_ ULONG AllocationType, _In_ ULONG64 HighestAddress, _In_ ULONG MaximumProtection,
                      _In_ BOOLEAN Inherit);
+NTSTATUS MiMapViewBounded(_Inout_ PMI_ADDRESS_SPACE Space, _Inout_ PMI_SEGMENT Segment, _Inout_ PULONG64 BaseAddress,
+                          _In_ ULONG64 SectionOffset, _Inout_ PULONG64 ViewSize, _In_ ULONG Protection,
+                          _In_ ULONG AllocationType, _In_ ULONG64 LowestAddress, _In_ ULONG64 HighestAddress,
+                          _In_ ULONG MaximumProtection, _In_ BOOLEAN Inherit);
 NTSTATUS MiUnmapView(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 BaseAddress);
 VOID MiFlushStaleViewsLocked(_Inout_ PMI_ADDRESS_SPACE Space);
 VOID MiFlushStaleViews(_Inout_ PMI_ADDRESS_SPACE Space);
@@ -796,6 +808,7 @@ BOOLEAN MiLockRangeLocked(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddr
 ULONG64 MiLockRangePages(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 NTSTATUS MiLockRangeAdd(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 NTSTATUS MiLockRangeRemove(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
+NTSTATUS MiUnlockVirtualRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 VOID MiLockRangeReset(_Inout_ PMI_ADDRESS_SPACE Space);
 ULONG MiWriteModifiedPages(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumPages);
 

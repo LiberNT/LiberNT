@@ -172,11 +172,13 @@ typedef struct _EHCI_HC_RESOURCES {
 
 #define EHCI_FLAGS_CONTROLLER_SUSPEND 0x01
 #define EHCI_FLAGS_IDLE_SUPPORT       0x20
+#define EHCI_FLAGS_INTEGRATED_TT      0x40
 
 /* EHCI Extension follows USBPORT Extension */
 typedef struct _EHCI_EXTENSION {
   ULONG Reserved;
   ULONG Flags;
+  PHYSICAL_ADDRESS RegisterBase;
   PEHCI_HC_CAPABILITY_REGISTERS CapabilityRegisters;
   PEHCI_HW_REGISTERS OperationalRegs;
   EHCI_HC_STRUCTURAL_PARAMS StructuralParameters;

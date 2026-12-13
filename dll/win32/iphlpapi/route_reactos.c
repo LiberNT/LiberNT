@@ -68,14 +68,13 @@ DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
             rte->ire_metric4 = pRoute->dwForwardMetric4;
             rte->ire_metric5 = pRoute->dwForwardMetric5;
 
-            status = DeviceIoControl( tcpFile,
-                                      IOCTL_TCP_SET_INFORMATION_EX,
-                                      &req,
-                                      sizeof(req),
-                                      NULL,
-                                      0,
-                                      &returnSize,
-                                      NULL );
+            if (!DeviceIoControl(tcpFile, IOCTL_TCP_SET_INFORMATION_EX, &req, sizeof(req),
+                                 NULL, 0, &returnSize, NULL))
+            {
+                DWORD error = GetLastError();
+                closeTcpFile(tcpFile);
+                return error;
+            }
         }
 
         closeTcpFile( tcpFile );
@@ -86,7 +85,7 @@ DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
     if( NT_SUCCESS(status) )
 	return NO_ERROR;
     else
-	return status;
+	return RtlNtStatusToDosError(status);
 }
 
 DWORD setIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
@@ -121,7 +120,7 @@ DWORD deleteIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
             // dwForwardPolicy
             // dwForwardNextHopAS
             rte->ire_dest    = pRoute->dwForwardDest;
-            rte->ire_mask    = INADDR_NONE;
+            rte->ire_mask    = pRoute->dwForwardMask;
             rte->ire_gw      = pRoute->dwForwardNextHop;
             rte->ire_index   = pRoute->dwForwardIfIndex;
             rte->ire_type    = IP_FORWARD_DEL;
@@ -133,14 +132,13 @@ DWORD deleteIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
             rte->ire_metric4 = INADDR_NONE;
             rte->ire_metric5 = INADDR_NONE;
 
-            status = DeviceIoControl( tcpFile,
-                                      IOCTL_TCP_SET_INFORMATION_EX,
-                                      &req,
-                                      sizeof(req),
-                                      NULL,
-                                      0,
-                                      &returnSize,
-                                      NULL );
+            if (!DeviceIoControl(tcpFile, IOCTL_TCP_SET_INFORMATION_EX, &req, sizeof(req),
+                                 NULL, 0, &returnSize, NULL))
+            {
+                DWORD error = GetLastError();
+                closeTcpFile(tcpFile);
+                return error;
+            }
         }
 
         closeTcpFile( tcpFile );
@@ -151,5 +149,5 @@ DWORD deleteIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
     if( NT_SUCCESS(status) )
 	return NO_ERROR;
     else
-	return status;
+	return RtlNtStatusToDosError(status);
 }

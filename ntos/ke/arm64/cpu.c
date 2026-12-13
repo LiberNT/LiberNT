@@ -1212,3 +1212,10 @@ KiUnwindFrame(
 
     return TRUE;
 }
+
+ULONG64
+NTAPI
+KiReadTimeStampCounter(VOID)
+{
+    return ReadTimeStampCounter();
+}

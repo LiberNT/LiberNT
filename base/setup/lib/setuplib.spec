@@ -31,6 +31,8 @@
 @ stdcall CreatePartition(ptr ptr int64 ptr)
 @ stdcall CreateGptSystemPartitions(ptr ptr ptr ptr)
 @ stdcall GptDiskNeedsSystemPartitions(ptr)
+@ stdcall MbrDiskNeedsEfiPartition(ptr)
+@ stdcall CreateMbrEfiPartition(ptr ptr ptr)
 @ stdcall DeletePartition(ptr ptr ptr)
 @ stdcall EraseDisk(ptr ptr ptr)
 @ stdcall DestroyPartitionList(ptr)

@@ -842,7 +842,7 @@ BthTdiRegister(
     if (NT_SUCCESS(Status))
     {
         Address->Channel = Address->Servers[Slot]->Channel;
-        DPRINT1("BTHMINI: RFCOMM socket bound to channel %u on radio %012I64x\n", Address->Channel, Dev->Address);
+        DPRINT("BTHMINI: RFCOMM socket bound to channel %u on radio %012I64x\n", Address->Channel, Dev->Address);
     }
     return Status;
 }

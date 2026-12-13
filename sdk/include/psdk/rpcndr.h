@@ -911,7 +911,7 @@ typedef void *PMIDL_XMIT_TYPE;
 
 typedef unsigned short *PPARAM_OFFSETTABLE;
 
-typedef void *RPC_CLIENT_ALLOC(size_t);
+typedef void * __RPC_API RPC_CLIENT_ALLOC(size_t);
 
 typedef void __RPC_API RPC_CLIENT_FREE(void *);
 

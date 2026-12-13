@@ -703,6 +703,18 @@ STDMETHODIMP CFontExt::GetDisplayNameOf(PCUITEMID_CHILD pidl, DWORD dwFlags, LPS
         return SHSetStrRet(strRet, fileName);
     }
 
+    if ((dwFlags & SHGDN_FORADDRESSBAR) && !(dwFlags & SHGDN_INFOLDER) && m_Folder)
+    {
+        // The name for the address bar starts with the name of the folder, as on Windows 11
+        CComHeapPtr<WCHAR> folderName;
+        if (SUCCEEDED(SHGetNameFromIDList(m_Folder, SIGDN_NORMALDISPLAY, &folderName)))
+        {
+            CStringW name;
+            name.Format(L"%s\\%s", static_cast<PCWSTR>(folderName), static_cast<PCWSTR>(fontEntry->Name()));
+            return SHSetStrRet(strRet, name);
+        }
+    }
+
     return SHSetStrRet(strRet, fontEntry->Name());
 }
 

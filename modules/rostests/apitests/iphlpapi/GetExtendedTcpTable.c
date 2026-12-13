@@ -79,6 +79,29 @@ static void TestEstablishedPorts(void)
         goto Cleanup;
     }
 
+    Error = GetExtendedTcpTableWithAlloc((PVOID *)&TcpTable, FALSE, AF_INET,
+                                         TCP_TABLE_OWNER_PID_LISTENER);
+    ok(Error == ERROR_SUCCESS, "listener table query failed: %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        goto Cleanup;
+    for (Index = 0; Index < TcpTable->dwNumEntries; Index++)
+    {
+        MIB_TCPROW_OWNER_PID *Row = &TcpTable->table[Index];
+        if (Row->dwOwningPid == GetCurrentProcessId() &&
+            Row->dwLocalAddr == Address.sin_addr.s_addr && Row->dwLocalPort == Address.sin_port)
+        {
+            Found = TRUE;
+            ok(Row->dwState == MIB_TCP_STATE_LISTEN, "unexpected listener state %lu\n", Row->dwState);
+            ok(Row->dwRemoteAddr == 0 && Row->dwRemotePort == 0,
+               "loopback listener has peer %#lx port %#lx\n", Row->dwRemoteAddr, Row->dwRemotePort);
+            break;
+        }
+    }
+    ok(Found, "loopback listener missing from the owner table\n");
+    HeapFree(GetProcessHeap(), 0, TcpTable);
+    TcpTable = NULL;
+    Found = FALSE;
+
     Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     ok(Client != INVALID_SOCKET, "socket failed: %d\n", WSAGetLastError());
     if (Client == INVALID_SOCKET)

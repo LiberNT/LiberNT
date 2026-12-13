@@ -19,6 +19,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 /*
  * Start menu button context menu
@@ -120,21 +121,11 @@ class CStartMenuBtnCtxMenu :
                                    ID_SHELL_CMD_OPEN_ALL_USERS,
                                    szBuf);
                     }
-
-                    /* Add the "Explore All Users" menu item */
-                    if (LoadStringW(hExplorerInstance,
-                                    IDS_EXPLORE_ALL_USERS,
-                                    szBuf,
-                                    _countof(szBuf)))
-                    {
-                        AppendMenu(hPopup,
-                                   MF_STRING,
-                                   ID_SHELL_CMD_EXPLORE_ALL_USERS,
-                                   szBuf);
-                    }
                 }
             }
         }
+        ShellFrame::SetMenuGlyph(hPopup, ID_SHELL_CMD_PROPERTIES, FALSE, L"settings_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, ID_SHELL_CMD_OPEN_ALL_USERS, FALSE, L"folder_open_16_regular");
     }
 
 public:

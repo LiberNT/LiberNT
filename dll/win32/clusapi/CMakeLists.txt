@@ -2,7 +2,7 @@
 spec2def(clusapi.dll clusapi.spec)
 
 list(APPEND SOURCE
-    clusapi.c
+    nocluster.c
     ${CMAKE_CURRENT_BINARY_DIR}/clusapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/clusapi.def)
 
@@ -15,6 +15,6 @@ endif()
 
 set_module_type(clusapi win32dll)
 target_link_libraries(clusapi wine)
-add_importlibs(clusapi msvcrt kernel32 ntdll)
+add_importlibs(clusapi advapi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET clusapi DESTINATION reactos/system32 FOR all)
 set_wine_module(clusapi)
