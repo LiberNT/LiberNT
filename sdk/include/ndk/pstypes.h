@@ -86,6 +86,7 @@ extern POBJECT_TYPE NTSYSAPI PsJobType;
 #define PROCESS_CREATE_FLAGS_OVERRIDE_ADDRESS_SPACE 0x00000008
 #define PROCESS_CREATE_FLAGS_LARGE_PAGES            0x00000010
 #define PROCESS_CREATE_FLAGS_ALL_LARGE_PAGE_FLAGS   PROCESS_CREATE_FLAGS_LARGE_PAGES
+#define PROCESS_CREATE_FLAGS_PROTECTED_PROCESS      0x00000040
 #define PROCESS_CREATE_FLAGS_LEGAL_MASK             (PROCESS_CREATE_FLAGS_BREAKAWAY | \
                                                      PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT | \
                                                      PROCESS_CREATE_FLAGS_INHERIT_HANDLES | \
@@ -1557,6 +1558,42 @@ typedef struct _THREAD_POWER_THROTTLING_STATE
 #endif
 typedef THREAD_POWER_THROTTLING_STATE *PTHREAD_POWER_THROTTLING_STATE;
 
+typedef enum _PS_PROTECTED_TYPE
+{
+    PsProtectedTypeNone = 0,
+    PsProtectedTypeProtectedLight = 1,
+    PsProtectedTypeProtected = 2,
+    PsProtectedTypeMax = 3
+} PS_PROTECTED_TYPE;
+
+typedef enum _PS_PROTECTED_SIGNER
+{
+    PsProtectedSignerNone = 0,
+    PsProtectedSignerAuthenticode = 1,
+    PsProtectedSignerCodeGen = 2,
+    PsProtectedSignerAntimalware = 3,
+    PsProtectedSignerLsa = 4,
+    PsProtectedSignerWindows = 5,
+    PsProtectedSignerWinTcb = 6,
+    PsProtectedSignerWinSystem = 7,
+    PsProtectedSignerApp = 8,
+    PsProtectedSignerMax = 9
+} PS_PROTECTED_SIGNER;
+
+typedef struct _PS_PROTECTION
+{
+    union
+    {
+        UCHAR Level;
+        struct
+        {
+            UCHAR Type:3;
+            UCHAR Audit:1;
+            UCHAR Signer:4;
+        };
+    };
+} PS_PROTECTION, *PPS_PROTECTION;
+
 #ifndef NTOS_MODE_USER
 
 //
@@ -1841,42 +1878,6 @@ C_ASSERT(FIELD_OFFSET(ETHREAD, UserGsBase) == 0x680);
 C_ASSERT(FIELD_OFFSET(ETHREAD, Silo) == 0x698);
 C_ASSERT(FIELD_OFFSET(ETHREAD, ThreadName) == 0x6A0);
 #endif
-
-typedef enum _PS_PROTECTED_TYPE
-{
-    PsProtectedTypeNone = 0,
-    PsProtectedTypeProtectedLight = 1,
-    PsProtectedTypeProtected = 2,
-    PsProtectedTypeMax = 3
-} PS_PROTECTED_TYPE;
-
-typedef enum _PS_PROTECTED_SIGNER
-{
-    PsProtectedSignerNone = 0,
-    PsProtectedSignerAuthenticode = 1,
-    PsProtectedSignerCodeGen = 2,
-    PsProtectedSignerAntimalware = 3,
-    PsProtectedSignerLsa = 4,
-    PsProtectedSignerWindows = 5,
-    PsProtectedSignerWinTcb = 6,
-    PsProtectedSignerWinSystem = 7,
-    PsProtectedSignerApp = 8,
-    PsProtectedSignerMax = 9
-} PS_PROTECTED_SIGNER;
-
-typedef struct _PS_PROTECTION
-{
-    union
-    {
-        UCHAR Level;
-        struct
-        {
-            UCHAR Type:3;
-            UCHAR Audit:1;
-            UCHAR Signer:4;
-        };
-    };
-} PS_PROTECTION, *PPS_PROTECTION;
 
 typedef enum _SYSTEM_DLL_TYPE
 {

@@ -296,7 +296,7 @@ SmpLoadSubSystem(IN PUNICODE_STRING FileName,
                                  Directory,
                                  CommandLine,
                                  MuSessionId,
-                                 Flags | SMP_DEFERRED_FLAG,
+                                 Flags | SMP_DEFERRED_FLAG | SMP_PROTECTED_FLAG,
                                  &ProcessInformation);
         if (!NT_SUCCESS(Status))
         {
@@ -581,7 +581,7 @@ SmpLoadSubSystemsForSystemSession(OUT PHANDLE ProcessId)
         UNICODE_STRING Wininit = RTL_CONSTANT_STRING(L"wininit.exe");
 
         ASSERT(!SmpWininitProcess);
-        Status = SmpExecuteInitialCommand(SessionId, &Wininit, &SmpWininitProcess, NULL);
+        Status = SmpExecuteInitialCommand(SessionId, &Wininit, SMP_PROTECTED_FLAG, &SmpWininitProcess, NULL);
         if (!NT_SUCCESS(Status))
             DPRINT1("SMSS: Execute of wininit failed (%lx)\n", Status);
     }
