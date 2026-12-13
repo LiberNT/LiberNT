@@ -1941,18 +1941,25 @@ VOID
 HidClassFDO_ArmWake(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
+    PDEVICE_OBJECT PhysicalDeviceObject = FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
 
     if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_ARMED, HIDCLASS_WAKE_IDLE) != HIDCLASS_WAKE_IDLE)
         return;
 
     PowerState.SystemState = FDODeviceExtension->Capabilities.SystemWake;
-    PoRequestPowerIrp(FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject,
-                      IRP_MN_WAIT_WAKE,
-                      PowerState,
-                      HidClassFDO_WakeComplete,
-                      FDODeviceExtension,
-                      &FDODeviceExtension->WakeIrp);
+    IoStatus.Information = 0;
+    IoStatus.Status = PoRequestPowerIrp(PhysicalDeviceObject,
+                                        IRP_MN_WAIT_WAKE,
+                                        PowerState,
+                                        HidClassFDO_WakeComplete,
+                                        FDODeviceExtension,
+                                        &FDODeviceExtension->WakeIrp);
+
+    /* Nobody else calls it for a request that was not sent */
+    if (!NT_SUCCESS(IoStatus.Status))
+        HidClassFDO_WakeComplete(PhysicalDeviceObject, IRP_MN_WAIT_WAKE, PowerState, FDODeviceExtension, &IoStatus);
 }
 
 VOID
