@@ -62,6 +62,7 @@ list(APPEND SOURCE
     RtlEncodableLength.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
+    ImageRelocationPages.c
     CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
