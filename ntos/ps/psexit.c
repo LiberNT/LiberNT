@@ -382,7 +382,7 @@ PspExitProcess(
     {
         PspClearProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
         PspSetProcessFlag2(Process, PSF2_EXIT_PROCESS_REPORTED_BIT);
-        PspRunCreateProcessNotifyRoutines(Process, FALSE);
+        PspRunCreateProcessNotifyRoutines(Process, NULL);
     }
 
     ObKillProcess(Process);
