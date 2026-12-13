@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ChangeNotification.c
     ClosePrinter.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c

@@ -412,6 +412,8 @@ ClosePrinterWorker(PSPOOLER_HANDLE pHandle)
 {
     DWORD dwErrorCode;
 
+    ForgetPrinterChange(pHandle);
+
     // Do the RPC call.
     RpcTryExcept
     {
