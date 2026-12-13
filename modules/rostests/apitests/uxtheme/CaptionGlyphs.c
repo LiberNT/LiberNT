@@ -605,7 +605,7 @@ static void TestCaptionButtons(void)
     TITLEBARINFOEX Info = {sizeof(Info)};
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
-    BOOL NoTransition = TRUE;
+    BOOL NoTransition = TRUE, Composed = FALSE;
     HRESULT Hr;
     HWND Wnd;
     MSG Msg;
@@ -641,10 +641,18 @@ static void TestCaptionButtons(void)
     UpdateWindow(Wnd);
     while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
         DispatchMessageW(&Msg);
-    Hr = DwmFlush();
-    ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
+    /* Without a compositor the window already drew on the screen */
+    Hr = DwmIsCompositionEnabled(&Composed);
+    ok(Hr == S_OK, "DwmIsCompositionEnabled failed: %#lx\n", Hr);
+    if (Composed)
+    {
+        Hr = DwmFlush();
+        ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
+    }
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
-    if (Dpi <= 96)
+    if (Hr != S_OK)
+        skip("The window is not on the screen\n");
+    else if (Dpi <= 96)
     {
         HTHEME Theme = OpenThemeData(Wnd, L"WINDOW");
 
