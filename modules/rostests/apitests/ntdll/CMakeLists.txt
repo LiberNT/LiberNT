@@ -276,6 +276,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
+    RtlAddMandatoryAce.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
