@@ -3608,8 +3608,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             }
             scalar_result_written = TRUE;
         }
-        else if (vex_operands && (operation == _FpCodeFmin || operation == _FpCodeFmax) &&
-                 !(result_flags & 1))
+        else if (vex_operands && !(result_flags & 1) &&
+                 (operation == _FpCodeAdd || operation == _FpCodeSubtract ||
+                  operation == _FpCodeMultiply || operation == _FpCodeDivide ||
+                  operation == _FpCodeFmin || operation == _FpCodeFmax))
         {
             if (single_float_operands)
             {

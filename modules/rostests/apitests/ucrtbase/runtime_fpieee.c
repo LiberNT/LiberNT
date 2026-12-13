@@ -2256,6 +2256,124 @@ static void TriggerScalarMinMaxDoubleInvalid(int Max, int DestinationNan, int Me
 #endif
 }
 
+#define TRIGGER_VEX_ARITHMETIC_SINGLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t" \
+                                 "vmovdqa %[first], %%xmm1\n\t" \
+                                 #instruction " %[value], %%xmm1, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D32[0]), [first] "m" (First32[0]), \
+                                   [value] "m" (*(const volatile unsigned int *)Input) \
+                                 : "xmm0", "xmm1", "memory"); \
+        else \
+            __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t" \
+                                 "vmovdqa %[first], %%xmm1\n\t" \
+                                 "movss %[value], %%xmm2\n\t" \
+                                 #instruction " %%xmm2, %%xmm1, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D32[0]), [first] "m" (First32[0]), \
+                                   [value] "m" (*(const volatile unsigned int *)Input) \
+                                 : "xmm0", "xmm1", "xmm2", "memory"); \
+    } while (0)
+
+#define TRIGGER_VEX_ARITHMETIC_DOUBLE(instruction) \
+    do \
+    { \
+        if (Memory) \
+            __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t" \
+                                 "vmovdqa %[first], %%xmm1\n\t" \
+                                 #instruction " %[value], %%xmm1, %%xmm0\n\t" \
+                                 "pshufd $0xd, %%xmm0, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D64[0]), [first] "m" (First64[0]), \
+                                   [value] "m" (*(const volatile unsigned long long *)Input) \
+                                 : "xmm0", "xmm1", "memory"); \
+        else \
+            __asm__ __volatile__("vmovdqa %[destination], %%xmm0\n\t" \
+                                 "vmovdqa %[first], %%xmm1\n\t" \
+                                 "movsd %[value], %%xmm2\n\t" \
+                                 #instruction " %%xmm2, %%xmm1, %%xmm0\n\t" \
+                                 "pshufd $0xd, %%xmm0, %%xmm0\n\t" \
+                                 "movq %%xmm0, %[sink]" \
+                                 : [sink] "=m" (DivideSink) \
+                                 : [destination] "m" (D64[0]), [first] "m" (First64[0]), \
+                                   [value] "m" (*(const volatile unsigned long long *)Input) \
+                                 : "xmm0", "xmm1", "xmm2", "memory"); \
+    } while (0)
+
+DECLSPEC_NOINLINE
+static void TriggerVexArithmeticInvalid(int Single, int Operation, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int SinglePositiveInfinity = 0x7f800000U;
+    static volatile unsigned int SingleNegativeInfinity = 0xff800000U;
+    static volatile unsigned int SingleZero = 0;
+    static volatile unsigned long long DoublePositiveInfinity = 0x7ff0000000000000ULL;
+    static volatile unsigned long long DoubleNegativeInfinity = 0xfff0000000000000ULL;
+    static volatile unsigned long long DoubleZero = 0;
+    static volatile unsigned int D32[4] __attribute__((aligned(16))) =
+        { 0x3f800000U, 0xdeadbeefU, 0xdeadbeefU, 0xdeadbeefU };
+    static volatile unsigned long long D64[2] __attribute__((aligned(16))) =
+        { 0x3ff0000000000000ULL, 0xdeadbeefdeadbeefULL };
+    unsigned int FirstScalar32 = Operation == 0 || Operation == 1 ? 0x7f800000U : 0;
+    unsigned long long FirstScalar64 = Operation == 0 || Operation == 1 ?
+                                       0x7ff0000000000000ULL : 0;
+    volatile unsigned int First32[4] __attribute__((aligned(16))) =
+        { FirstScalar32, 0x11223344U, 0x55667788U, 0x99aabbccU };
+    volatile unsigned long long First64[2] __attribute__((aligned(16))) =
+        { FirstScalar64, 0x1122334455667788ULL };
+    const volatile void *Input;
+
+    if (Single)
+    {
+        Input = Operation == 0 ? (const volatile void *)&SingleNegativeInfinity :
+                Operation == 1 ? (const volatile void *)&SinglePositiveInfinity :
+                Operation == 2 ? (const volatile void *)&SinglePositiveInfinity :
+                                 (const volatile void *)&SingleZero;
+    }
+    else
+    {
+        Input = Operation == 0 ? (const volatile void *)&DoubleNegativeInfinity :
+                Operation == 1 ? (const volatile void *)&DoublePositiveInfinity :
+                Operation == 2 ? (const volatile void *)&DoublePositiveInfinity :
+                                 (const volatile void *)&DoubleZero;
+    }
+
+    if (Single)
+    {
+        if (Operation == 0)
+            TRIGGER_VEX_ARITHMETIC_SINGLE(vaddss);
+        else if (Operation == 1)
+            TRIGGER_VEX_ARITHMETIC_SINGLE(vsubss);
+        else if (Operation == 2)
+            TRIGGER_VEX_ARITHMETIC_SINGLE(vmulss);
+        else
+            TRIGGER_VEX_ARITHMETIC_SINGLE(vdivss);
+    }
+    else
+    {
+        if (Operation == 0)
+            TRIGGER_VEX_ARITHMETIC_DOUBLE(vaddsd);
+        else if (Operation == 1)
+            TRIGGER_VEX_ARITHMETIC_DOUBLE(vsubsd);
+        else if (Operation == 2)
+            TRIGGER_VEX_ARITHMETIC_DOUBLE(vmulsd);
+        else
+            TRIGGER_VEX_ARITHMETIC_DOUBLE(vdivsd);
+    }
+#else
+    (void)Single;
+    (void)Operation;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerVexMinMaxScalar(int Single, int Max, int FirstNan, int Memory)
 {
@@ -10031,6 +10149,18 @@ START_TEST(runtime_fpieee_child)
         {
             TriggerX87AddInexact(strstr(Mode, "unmask") != NULL);
         }
+        else if ((strstr(Mode, "vaddss") != NULL || strstr(Mode, "vaddsd") != NULL ||
+                  strstr(Mode, "vsubss") != NULL || strstr(Mode, "vsubsd") != NULL ||
+                  strstr(Mode, "vmulss") != NULL || strstr(Mode, "vmulsd") != NULL ||
+                  strstr(Mode, "vdivss") != NULL || strstr(Mode, "vdivsd") != NULL) && InvalidMode)
+        {
+            int Single = strstr(Mode, "ss") != NULL;
+            int Operation = strstr(Mode, "vadds") != NULL ? 0 :
+                            strstr(Mode, "vsubs") != NULL ? 1 :
+                            strstr(Mode, "vmuls") != NULL ? 2 : 3;
+
+            TriggerVexArithmeticInvalid(Single, Operation, MemoryMode);
+        }
         else if (strstr(Mode, "vsubps") != NULL || strstr(Mode, "vmulps") != NULL ||
                  strstr(Mode, "vdivps") != NULL)
         {
@@ -13504,6 +13634,30 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "divovfnegupresume", "fp:c0000091:0:0:-1:1:2:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:9ff5555555555543:0;");
     RunFpieeeCase(ExePath, "divovfnegchopexecute", "fp:c0000091:0:0:1:1:3:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:0:1;");
     RunFpieeeCase(ExePath, "divovfnegchopresume", "fp:c0000091:0:0:-1:1:3:0:4:4:c:5:1:1:ffefffffffffffff:0:0:0:0:10:0:9ff5555555555543:0;");
+    RunFpieeeCase(ExePath, "vaddssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200000001000000018000000100000000000807f00000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:112233447f800000:0;");
+    RunFpieeeCase(ExePath, "memvaddssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200000001000000018000000100000000000807f00000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:112233447f800000:0;");
+    RunFpieeeCase(ExePath, "vaddssfixinvalidrawresume", "raw:c0000090:0:0:-1:1:200000001000000018000000100000000000807f00000000000000000000000001000000000000000000000000000000000080ff000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:1122334440600000:0;");
+    RunFpieeeCase(ExePath, "vsubssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:400000001000000018000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:112233447f800000:0;");
+    RunFpieeeCase(ExePath, "memvsubssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:400000001000000018000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:112233447f800000:0;");
+    RunFpieeeCase(ExePath, "vsubssfixinvalidrawresume", "raw:c0000090:0:0:-1:1:400000001000000018000000100000000000807f000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000807f00000000000000000000000000000000000000000000000000000000:1122334440600000:0;");
+    RunFpieeeCase(ExePath, "vmulssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:6000000010000000180000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "memvmulssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:6000000010000000180000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "vmulssfixinvalidrawresume", "raw:c0000090:0:0:-1:1:6000000010000000180000001000000000000000000000000000000000000000010000000000000000000000000000000000807f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334440600000:0;");
+    RunFpieeeCase(ExePath, "vdivssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "memvdivssinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "vdivssfixinvalidrawresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:1122334440600000:0;");
+    RunFpieeeCase(ExePath, "vaddsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:20000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f0ff000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:112233447ff00000:0;");
+    RunFpieeeCase(ExePath, "memvaddsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:20000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f0ff000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:112233447ff00000:0;");
+    RunFpieeeCase(ExePath, "vaddsdfixinvalidrawresume", "raw:c0000090:0:0:-1:1:20000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f0ff000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:1122334440040000:0;");
+    RunFpieeeCase(ExePath, "vsubsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:40000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:112233447ff00000:0;");
+    RunFpieeeCase(ExePath, "memvsubsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:40000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:112233447ff00000:0;");
+    RunFpieeeCase(ExePath, "vsubsdfixinvalidrawresume", "raw:c0000090:0:0:-1:1:40000000100000001800000010000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000003000000000000000000000000000000000000000000f07f000000000000000002000000000000000000000000000000:1122334440040000:0;");
+    RunFpieeeCase(ExePath, "vmulsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:600000001000000018000000100000000000000000000000000000000000000003000000000000000000000000000000000000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "memvmulsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:600000001000000018000000100000000000000000000000000000000000000003000000000000000000000000000000000000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "vmulsdfixinvalidrawresume", "raw:c0000090:0:0:-1:1:600000001000000018000000100000000000000000000000000000000000000003000000000000000000000000000000000000000000f07f0000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334440040000:0;");
+    RunFpieeeCase(ExePath, "vdivsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "memvdivsdinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334400000000:0;");
+    RunFpieeeCase(ExePath, "vdivsdfixinvalidrawresume", "raw:c0000090:0:0:-1:1:80000000100000001800000010000000000000000000000000000000000000000300000000000000000000000000000000000000000000000000000000000000030000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000:1122334440040000:0;");
     RunFpieeeCase(ExePath, "vaddsdrawinexactexecute", "raw:c000008f:0:0:1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "memvaddsdrawinexactexecute", "raw:c000008f:0:0:1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "vaddpdrawinexactexecute", "raw:c000008f:0:0:1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:0:1;");
