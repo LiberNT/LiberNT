@@ -44,7 +44,9 @@ static DWORD (WINAPI *pCreateVirtualDisk)(PVIRTUAL_STORAGE_TYPE, PCWSTR, VIRTUAL
                                           CREATE_VIRTUAL_DISK_FLAG, ULONG, PCREATE_VIRTUAL_DISK_PARAMETERS, LPOVERLAPPED,
                                           PHANDLE);
 static const GUID VendorMicrosoft = { 0xEC984AEC, 0xA0F9, 0x47E9, { 0x90, 0x1F, 0x71, 0x41, 0x5A, 0x66, 0x34, 0x5B } };
+static const WCHAR PartmgrKey[] = L"SYSTEM\\CurrentControlSet\\Services\\Partmgr";
 static BOOLEAN FormatSucceeded;
+static ULONG TestDisk = MAXDWORD;
 
 static BOOLEAN NTAPI FormatCallback(ULONG Command, ULONG SubAction, PVOID ActionInfo)
 {
@@ -315,6 +317,24 @@ static BOOL FillLogFile(HANDLE Volume, const LOG_EXTENT *Extents, ULONG Count, U
     return Ret && Left == 0 && Count != 0;
 }
 
+/* Nothing is formatted or written unless the volume is the one partition of the attached test disk */
+static BOOL IsTestVolume(HANDLE Volume)
+{
+    VOLUME_DISK_EXTENTS Extents;
+    DWORD Returned;
+    BOOL Ret;
+
+    Ret = DeviceIoControl(Volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, &Extents, sizeof(Extents), &Returned, NULL);
+    ok(Ret, "volume extents: error %lu\n", GetLastError());
+    if (!Ret)
+        return FALSE;
+    Ret = TestDisk != MAXDWORD && Extents.NumberOfDiskExtents == 1 && Extents.Extents[0].DiskNumber == TestDisk &&
+          Extents.Extents[0].StartingOffset.QuadPart == LOG_PARTITION_OFFSET &&
+          Extents.Extents[0].ExtentLength.QuadPart == LOG_DISK_SIZE - 2 * LOG_PARTITION_OFFSET;
+    ok(Ret, "the volume is on disk %lu, not on the test disk %lu\n", Extents.Extents[0].DiskNumber, TestDisk);
+    return Ret;
+}
+
 static HANDLE OpenVolume(WCHAR Letter)
 {
     WCHAR Path[] = L"\\\\.\\A:";
@@ -324,16 +344,26 @@ static HANDLE OpenVolume(WCHAR Letter)
     Volume = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
                          NULL);
     ok(Volume != INVALID_HANDLE_VALUE, "open the volume: error %lu\n", GetLastError());
+    if (Volume != INVALID_HANDLE_VALUE && !IsTestVolume(Volume))
+    {
+        CloseHandle(Volume);
+        Volume = INVALID_HANDLE_VALUE;
+    }
     return Volume;
 }
 
-static VOID LockAndDismount(HANDLE Volume)
+static BOOL LockAndDismount(HANDLE Volume)
 {
     DWORD Returned;
+    BOOL Ret;
 
-    ok(DeviceIoControl(Volume, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &Returned, NULL), "lock: error %lu\n", GetLastError());
-    ok(DeviceIoControl(Volume, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &Returned, NULL), "dismount: error %lu\n",
-       GetLastError());
+    Ret = DeviceIoControl(Volume, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &Returned, NULL);
+    ok(Ret, "lock: error %lu\n", GetLastError());
+    if (!Ret)
+        return FALSE;
+    Ret = DeviceIoControl(Volume, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &Returned, NULL);
+    ok(Ret, "dismount: error %lu\n", GetLastError());
+    return Ret;
 }
 
 /* An all-0xFF $LogFile is the empty journal mkntfs and ntfs-3g write */
@@ -350,8 +380,7 @@ static BOOL EmptyLogFile(WCHAR Letter, PULONGLONG LogSize)
 
     Count = FindSystemFile(Volume, 2, &ClusterSize, &RecordSize, Extents, LogSize);
     ok(Count != 0, "no $LogFile extents found\n");
-    LockAndDismount(Volume);
-    Ret = FillLogFile(Volume, Extents, Count, ClusterSize, *LogSize);
+    Ret = Count != 0 && LockAndDismount(Volume) && FillLogFile(Volume, Extents, Count, ClusterSize, *LogSize);
     CloseHandle(Volume);
     return Ret;
 }
@@ -613,8 +642,7 @@ static BOOL LeaveLogOpen(WCHAR Letter, ULONG FileRecord, PCSTR OldText, PCSTR Ne
     Volume = OpenVolume(Letter);
     if (Volume == INVALID_HANDLE_VALUE)
         return FALSE;
-    LockAndDismount(Volume);
-    Ret = WriteOpenLog(Volume, FileRecord, OldText, NewText);
+    Ret = LockAndDismount(Volume) && WriteOpenLog(Volume, FileRecord, OldText, NewText);
     CloseHandle(Volume);
     return Ret;
 }
@@ -665,17 +693,104 @@ static VOID TestReplay(WCHAR Letter, PCWSTR Device)
         CloseHandle(File);
 }
 
-static VOID RunOnNtfsVolume(VOID (*Test)(WCHAR Letter, PCWSTR Device))
+static BOOL FormatVolume(PLOG_FORMAT_EX pFormatEx, WCHAR Letter, PCWSTR Directory)
 {
-    WCHAR Path[MAX_PATH], Device[MAX_PATH], Root[] = L"A:\\";
+    WCHAR Root[] = L"A:\\", LogPath[MAX_PATH];
+    HANDLE Volume;
+
+    Volume = OpenVolume(Letter);
+    if (Volume == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(Volume);
+
+    Root[0] = Letter;
+    FormatSucceeded = FALSE;
+    pFormatEx(Root, 0xC, L"NTFS", L"LNTLOG", TRUE, 0, FormatCallback);
+    if (!FormatSucceeded)
+    {
+        lstrcpyW(LogPath, Directory);
+        lstrcatW(LogPath, L"\\format.txt");
+        FormatSucceeded = FormatWithCommand(Letter, LogPath);
+    }
+    ok(FormatSucceeded, "formatting %ls failed\n", Root);
+    return FormatSucceeded;
+}
+
+/* Returns whether the disk is detached again, so that its file can go */
+static BOOL RunOnAttachedDisk(HANDLE Disk, PLOG_FORMAT_EX pFormatEx, PCWSTR Directory, VOID (*Test)(WCHAR, PCWSTR))
+{
+    static const WCHAR Prefix[] = L"\\\\.\\PhysicalDrive";
+    WCHAR Device[MAX_PATH] = L"";
+    ULONG Size = sizeof(Device);
+    WCHAR Letter;
+    DWORD Error;
+    BOOL Ret;
+
+    Error = pAttachVirtualDisk(Disk, NULL, ATTACH_VIRTUAL_DISK_FLAG_NONE, 0, NULL, NULL);
+    ok(Error == ERROR_SUCCESS, "attach: got %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return TRUE;
+
+    Error = pGetVirtualDiskPhysicalPath(Disk, &Size, Device);
+    Ret = Error == ERROR_SUCCESS && !_wcsnicmp(Device, Prefix, RTL_NUMBER_OF(Prefix) - 1);
+    ok(Ret, "physical path: got %lu, '%ls'\n", Error, Device);
+    if (Ret)
+    {
+        TestDisk = wcstoul(Device + RTL_NUMBER_OF(Prefix) - 1, NULL, 10);
+        if (Partition(Device))
+        {
+            Letter = FindLetter(TestDisk);
+            ok(Letter != 0, "no drive letter for the partition\n");
+            if (Letter && FormatVolume(pFormatEx, Letter, Directory))
+                Test(Letter, Device);
+        }
+        TestDisk = MAXDWORD;
+    }
+
+    Error = pDetachVirtualDisk(Disk, DETACH_VIRTUAL_DISK_FLAG_NONE, 0);
+    ok(Error == ERROR_SUCCESS, "detach: got %lu\n", Error);
+    if (Error != ERROR_SUCCESS || !Ret)
+        return Error == ERROR_SUCCESS;
+    Ret = WaitDevice(Device, FALSE);
+    ok(Ret, "%ls is still there after the detach\n", Device);
+    return Ret;
+}
+
+static VOID RunInDirectory(PCWSTR Directory, PLOG_FORMAT_EX pFormatEx, VOID (*Test)(WCHAR, PCWSTR))
+{
     CREATE_VIRTUAL_DISK_PARAMETERS Parameters;
     VIRTUAL_STORAGE_TYPE Type;
-    PLOG_FORMAT_EX pFormatEx;
-    ULONG Size, Number;
-    HMODULE Fmifs;
+    WCHAR Path[MAX_PATH];
     HANDLE Handle;
-    WCHAR Letter;
-    DWORD Error, Counter;
+    BOOL Detached;
+    DWORD Error;
+
+    lstrcpyW(Path, Directory);
+    lstrcatW(Path, L"\\log.vhd");
+    Type.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_VHD;
+    Type.VendorId = VendorMicrosoft;
+    memset(&Parameters, 0, sizeof(Parameters));
+    Parameters.Version = CREATE_VIRTUAL_DISK_VERSION_2;
+    Parameters.Version2.MaximumSize = LOG_DISK_SIZE;
+    Error = pCreateVirtualDisk(&Type, Path, VIRTUAL_DISK_ACCESS_NONE, NULL, CREATE_VIRTUAL_DISK_FLAG_NONE, 0, &Parameters,
+                               NULL, &Handle);
+    ok(Error == ERROR_SUCCESS, "create: got %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+
+    Detached = RunOnAttachedDisk(Handle, pFormatEx, Directory, Test);
+    CloseHandle(Handle);
+    if (Detached)
+        ok(DeleteFileW(Path), "delete %ls: error %lu\n", Path, GetLastError());
+}
+
+static VOID RunOnNtfsVolume(VOID (*Test)(WCHAR Letter, PCWSTR Device))
+{
+    WCHAR Temp[MAX_PATH], Directory[MAX_PATH];
+    DWORD Counter = 1, OldCounter = 0, Size = sizeof(OldCounter);
+    PLOG_FORMAT_EX pFormatEx;
+    LSTATUS OldStatus;
+    HMODULE Fmifs;
 
     if (!LoadVirtDisk())
     {
@@ -689,58 +804,32 @@ static VOID RunOnNtfsVolume(VOID (*Test)(WCHAR Letter, PCWSTR Device))
     if (!pCreateVirtualDisk || !pFormatEx)
         return;
 
-    /* Disk counters answer IOCTL_DISK_PERFORMANCE only once they are enabled for it (diskperf -y) */
-    Counter = 1;
-    RegSetKeyValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Partmgr",
-                    L"EnableCounterForIoctl", REG_DWORD, &Counter, sizeof(Counter));
-
-    GetTempPathW(MAX_PATH, Path);
-    lstrcatW(Path, L"lntntfslog.vhd");
-    DeleteFileW(Path);
-    Type.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_VHD;
-    Type.VendorId = VendorMicrosoft;
-    memset(&Parameters, 0, sizeof(Parameters));
-    Parameters.Version = CREATE_VIRTUAL_DISK_VERSION_2;
-    Parameters.Version2.MaximumSize = LOG_DISK_SIZE;
-    Error = pCreateVirtualDisk(&Type, Path, VIRTUAL_DISK_ACCESS_NONE, NULL, CREATE_VIRTUAL_DISK_FLAG_NONE, 0, &Parameters,
-                               NULL, &Handle);
-    ok(Error == ERROR_SUCCESS, "create: got %lu\n", Error);
-    if (Error != ERROR_SUCCESS)
+    OldStatus = RegGetValueW(HKEY_LOCAL_MACHINE, PartmgrKey, L"EnableCounterForIoctl", RRF_RT_REG_DWORD, NULL, &OldCounter,
+                             &Size);
+    ok(OldStatus == ERROR_SUCCESS || OldStatus == ERROR_FILE_NOT_FOUND, "read EnableCounterForIoctl: got %ld\n", OldStatus);
+    if (OldStatus != ERROR_SUCCESS && OldStatus != ERROR_FILE_NOT_FOUND)
         return;
 
-    Error = pAttachVirtualDisk(Handle, NULL, ATTACH_VIRTUAL_DISK_FLAG_NONE, 0, NULL, NULL);
-    ok(Error == ERROR_SUCCESS, "attach: got %lu\n", Error);
-    if (Error == ERROR_SUCCESS)
+    /* The unique file only reserves a name for the directory of this run */
+    if (!GetTempPathW(RTL_NUMBER_OF(Temp), Temp) || !GetTempFileNameW(Temp, L"ntl", 0, Directory) ||
+        !DeleteFileW(Directory) || !CreateDirectoryW(Directory, NULL))
     {
-        Size = sizeof(Device);
-        Error = pGetVirtualDiskPhysicalPath(Handle, &Size, Device);
-        ok(Error == ERROR_SUCCESS, "physical path: got %lu\n", Error);
-        if (Error == ERROR_SUCCESS && Partition(Device))
-        {
-            Number = wcstoul(Device + 17, NULL, 10);
-            Letter = FindLetter(Number);
-            ok(Letter != 0, "no drive letter for the partition\n");
-            if (Letter)
-            {
-                Root[0] = Letter;
-                FormatSucceeded = FALSE;
-                pFormatEx(Root, 0xC, L"NTFS", L"LNTLOG", TRUE, 0, FormatCallback);
-                if (!FormatSucceeded)
-                {
-                    lstrcpyW(wcsrchr(Path, L'\\') + 1, L"lntntfslog.txt");
-                    FormatSucceeded = FormatWithCommand(Letter, Path);
-                    lstrcpyW(wcsrchr(Path, L'\\') + 1, L"lntntfslog.vhd");
-                }
-                ok(FormatSucceeded, "formatting %ls failed\n", Root);
-                if (FormatSucceeded)
-                    Test(Letter, Device);
-            }
-        }
-        pDetachVirtualDisk(Handle, DETACH_VIRTUAL_DISK_FLAG_NONE, 0);
-        WaitDevice(Device, FALSE);
+        ok(FALSE, "create a directory for the test: error %lu\n", GetLastError());
+        return;
     }
-    CloseHandle(Handle);
-    DeleteFileW(Path);
+
+    /* Disk counters answer IOCTL_DISK_PERFORMANCE only once they are enabled for it (diskperf -y) */
+    ok_long(RegSetKeyValueW(HKEY_LOCAL_MACHINE, PartmgrKey, L"EnableCounterForIoctl", REG_DWORD, &Counter, sizeof(Counter)),
+            ERROR_SUCCESS);
+
+    RunInDirectory(Directory, pFormatEx, Test);
+
+    if (OldStatus == ERROR_SUCCESS)
+        ok_long(RegSetKeyValueW(HKEY_LOCAL_MACHINE, PartmgrKey, L"EnableCounterForIoctl", REG_DWORD, &OldCounter,
+                                sizeof(OldCounter)), ERROR_SUCCESS);
+    else
+        ok_long(RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, PartmgrKey, L"EnableCounterForIoctl"), ERROR_SUCCESS);
+    ok(RemoveDirectoryW(Directory), "remove %ls: error %lu\n", Directory, GetLastError());
 }
 
 START_TEST(NtfsLogMount)
