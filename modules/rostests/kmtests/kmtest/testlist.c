@@ -132,6 +132,7 @@ KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpTcp;
 KMT_TESTFUNC Test_WfpUdp;
+KMT_TESTFUNC Test_WfpState;
 KMT_TESTFUNC Test_WfpUser;
 
 /* tests with a leading '-' will not be listed */
@@ -258,6 +259,7 @@ const KMT_TEST TestList[] =
     { "WskName",                      Test_WskName },
     { "WfpTcp",                       Test_WfpTcp },
     { "WfpUdp",                       Test_WfpUdp },
+    { "WfpState",                     Test_WfpState },
     { "WfpUser",                      Test_WfpUser },
 #ifdef _M_AMD64
     { "KeContextSegments",            Test_KeContextSegments },
