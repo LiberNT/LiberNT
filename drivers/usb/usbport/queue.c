@@ -548,6 +548,7 @@ USBPORT_CancelActiveTransferIrp(IN PDEVICE_OBJECT DeviceObject,
     PUSBPORT_ENDPOINT Endpoint;
     PIRP irp;
     PUSBPORT_TRANSFER SplitTransfer;
+    PUSBPORT_DEVICE_HANDLE MapDeviceHandle = NULL;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
     BOOLEAN CompleteNonSubmitted;
@@ -604,15 +605,26 @@ USBPORT_CancelActiveTransferIrp(IN PDEVICE_OBJECT DeviceObject,
         KeReleaseSpinLockFromDpcLevel(&Transfer->TransferSpinLock);
     }
 
-    if (!(Transfer->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_PARENT)) &&
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->MapTransferSpinLock);
+
+    /* A completed transfer belongs to USBPORT_FlushDoneTransfers, and one that
+     * is being mapped is on no list: USBPORT_MapTransfer completes it. */
+    if (!(Transfer->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_PARENT | TRANSFER_FLAG_COMPLETED)) &&
         Transfer->TransferLink.Flink &&
         Transfer->TransferLink.Blink)
     {
+        if (Transfer->Flags & TRANSFER_FLAG_MAP_QUEUED)
+        {
+            InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_MAP_QUEUED);
+            MapDeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+        }
+
         RemoveEntryList(&Transfer->TransferLink);
         InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
         CompleteNonSubmitted = TRUE;
     }
 
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->MapTransferSpinLock);
     KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
     KeReleaseSpinLock(&FdoExtension->FlushTransferSpinLock, OldIrql);
 
@@ -622,7 +634,10 @@ USBPORT_CancelActiveTransferIrp(IN PDEVICE_OBJECT DeviceObject,
     USBPORT_InvalidateEndpointHandler(FdoDevice,
                                       Endpoint,
                                       INVALIDATE_ENDPOINT_WORKER_THREAD);
-    return;
+
+    /* The transfer held the device for a mapping that does not happen any more */
+    if (MapDeviceHandle)
+        InterlockedDecrement(&MapDeviceHandle->DeviceHandleLock);
 }
 
 VOID
@@ -1113,6 +1128,7 @@ USBPORT_QueueActiveUrbToEndpoint(IN PUSBPORT_ENDPOINT Endpoint,
 
     KeAcquireSpinLock(&FdoExtension->MapTransferSpinLock, &OldIrql);
 
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_MAP_QUEUED);
     InsertTailList(&FdoExtension->MapTransferList, &Transfer->TransferLink);
 
     DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;

@@ -213,6 +213,7 @@ typedef struct _USBPORT_TIMESYNC_CONTEXT {
 #define TRANSFER_FLAG_ALLOCATED_MDL 0x00002000
 #define TRANSFER_FLAG_DUMP       0x00004000
 #define TRANSFER_FLAG_TIMED_OUT  0x00008000
+#define TRANSFER_FLAG_MAP_QUEUED 0x00010000 // TransferLink is on MapTransferList, guarded by MapTransferSpinLock
 
 extern KSPIN_LOCK USBPORT_SpinLock;
 extern LIST_ENTRY USBPORT_MiniPortDrivers;

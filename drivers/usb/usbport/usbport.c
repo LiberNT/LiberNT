@@ -3800,6 +3800,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
      * mutating Endpoint->TransferList under the wrong lock.
      */
     KeAcquireSpinLock(&FdoExtension->MapTransferSpinLock, &OldIrql);
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_MAP_QUEUED);
     InsertTailList(&FdoExtension->MapTransferList, &Transfer->TransferLink);
     KeReleaseSpinLock(&FdoExtension->MapTransferSpinLock, OldIrql);
 
@@ -4280,6 +4281,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     Transfer = Context;
 
     Urb = Transfer->Urb;
+    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
     Endpoint = Transfer->Endpoint;
     TransferLength = Transfer->TransferParameters.TransferBufferLength;
 
@@ -4410,7 +4412,16 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
 
-        USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
+        if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
+        {
+            /* Cancelled while it was on no list */
+            InitializeListHead(&List);
+            USBPORT_QueueDoneTransfer(Transfer, USBD_STATUS_CANCELED, TRUE);
+        }
+        else
+        {
+            USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
+        }
 
         while (!IsListEmpty(&List))
         {
@@ -4446,14 +4457,16 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
             KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                               &Endpoint->EndpointOldIrql);
 
-            InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
+            if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
+                USBPORT_FlushIsoTransfer(Transfer);
+            else
+                InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
 
             KeReleaseSpinLock(&Endpoint->EndpointSpinLock,
                               Endpoint->EndpointOldIrql);
         }
     }
 
-    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
     InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 
     if (USBPORT_EndpointWorker(Endpoint, 0))
@@ -4514,6 +4527,7 @@ USBPORT_SubmitMapTransfer(IN PDEVICE_OBJECT FdoDevice)
                                      TransferLink);
 
         RemoveHeadList(MapTransferList);
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_MAP_QUEUED);
         Transfer->TransferLink.Flink = NULL;
         Transfer->TransferLink.Blink = NULL;
 
