@@ -6574,14 +6574,28 @@ DrainTaskProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
-/* Shell hooks reach the task band as posted messages. The band asks a task it adds for its icon, so a task posted
- * behind the queued notifications and asked for its icon proves they are all laid out; it is then dropped again */
+/* Posts a notification about the drain task and waits until the band asks that task for its icon */
 static VOID
-DrainTaskBand(HWND TaskSwitch, UINT ShellHook)
+NotifyDrainTask(HWND TaskSwitch, UINT ShellHook, UINT Event, HWND Drain)
+{
+    MSG Message;
+
+    s_DrainAsked = FALSE;
+    PostMessageW(TaskSwitch, ShellHook, Event, (LPARAM)Drain);
+    while (!s_DrainAsked && GetMessageW(&Message, NULL, 0, 0))
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+}
+
+/* Shell hooks reach the task band as posted messages, and a redraw of a task asks it for its icon without changing the
+ * layout. So the band handled every notification posted before a redraw that asks the drain task */
+static HWND
+CreateDrainTask(HWND TaskSwitch, UINT ShellHook)
 {
     WNDCLASSW Class = { 0, DrainTaskProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"LntTaskDrain" };
     HWND Drain;
-    MSG Message;
 
     RegisterClassW(&Class);
     Drain = CreateWindowExW(0, Class.lpszClassName, L"Task drain", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL,
@@ -6606,17 +6620,10 @@ DrainTaskBand(HWND TaskSwitch, UINT ShellHook)
             Store->lpVtbl->SetValue(Store, &KeyAppId, &Value);
             Store->lpVtbl->Release(Store);
         }
-        s_DrainAsked = FALSE;
-        PostMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Drain);
-        while (!s_DrainAsked && GetMessageW(&Message, NULL, 0, 0))
-        {
-            TranslateMessage(&Message);
-            DispatchMessageW(&Message);
-        }
-        DestroyWindow(Drain);
-        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Drain);
+        NotifyDrainTask(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, Drain);
+        NotifyDrainTask(TaskSwitch, ShellHook, HSHELL_REDRAW, Drain);
     }
-    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    return Drain;
 }
 
 static VOID
@@ -6696,11 +6703,11 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
         WCHAR AppId[] = L"LiberNT.Test.SolidPlateTask";
         IPropertyStore *Store = NULL;
         PROPVARIANT Value;
-        HWND Second;
+        HWND Second, Drain;
         RECT Band, Grown, Shrunk;
 
         /* The band eases to a new width: every read below waits for the queued notifications and ends the ease */
-        DrainTaskBand(TaskSwitch, ShellHook);
+        Drain = CreateDrainTask(TaskSwitch, ShellHook);
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         GetWindowRect(TaskSwitch, &Band);
         Second = CreateWindowExW(0, L"STATIC", L"Dock task", WS_OVERLAPPEDWINDOW, 40, 40, 200, 100, NULL, NULL, NULL,
@@ -6716,7 +6723,8 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &KeyAppId, &Value)), "The task window got no app id\n");
             Store->lpVtbl->Release(Store);
         }
-        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Second);
+        PostMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWCREATED, (LPARAM)Second);
+        NotifyDrainTask(TaskSwitch, ShellHook, HSHELL_REDRAW, Drain);
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         GetWindowRect(TaskSwitch, &Grown);
 
@@ -6726,13 +6734,17 @@ TestTaskbarDockSolid(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
                abs((Rect.left - Monitor->rcMonitor.left) - (Monitor->rcMonitor.right - Content.right)) <= 1,
            "A task added on the solid plate left the task band %ld wide (was %ld) and the cells at %ld-%ld\n",
            Grown.right - Grown.left, Band.right - Band.left, Rect.left, Content.right);
+        PostMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Second);
+        NotifyDrainTask(TaskSwitch, ShellHook, HSHELL_REDRAW, Drain);
         DestroyWindow(Second);
-        SendMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Second);
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         GetWindowRect(TaskSwitch, &Shrunk);
         ok(Shrunk.right - Shrunk.left == Band.right - Band.left,
            "Closing the task on the solid plate left the task band %ld wide instead of %ld\n", Shrunk.right - Shrunk.left,
            Band.right - Band.left);
+        PostMessageW(TaskSwitch, ShellHook, HSHELL_WINDOWDESTROYED, (LPARAM)Drain);
+        DestroyWindow(Drain);
+        UnregisterClassW(L"LntTaskDrain", GetModuleHandleW(NULL));
     }
 
     SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
