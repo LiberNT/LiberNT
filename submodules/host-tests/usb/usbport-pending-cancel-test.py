@@ -26,6 +26,8 @@ PREFIX = r'''
 #define FALSE 0
 #define ASSERT(x) ((void)0)
 #define DPRINT_CORE(...) ((void)0)
+#define DPRINT_URB(...) ((void)0)
+#define DPRINT(...) ((void)0)
 #define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
 #define STATUS_PENDING 0x103
 #define BUGCODE_USB_DRIVER 0xFE
@@ -33,6 +35,15 @@ PREFIX = r'''
 #define NonPagedPool 0
 #define DISPATCH_LEVEL 2
 #define RtlZeroMemory(p, n) memset(p, 0, n)
+#define RtlCopyMemory memcpy
+#define URB_FUNCTION_CONTROL_TRANSFER 8
+#define USBD_TRANSFER_DIRECTION_IN 1
+#define USBD_DEFAULT_PIPE_TRANSFER 8
+#define USBPORT_DMA_DIRECTION_FROM_DEVICE 1
+#define USBPORT_DMA_DIRECTION_TO_DEVICE 2
+#define USBPORT_TRANSFER_TYPE_CONTROL 1
+#define USBPORT_TRANSFER_TYPE_BULK 3
+#define KeFlushIoBuffers(m, r, d) ((void)(Flushed = (r) ? 1 : 2))
 #define KeBugCheckEx(...) Fail("stops the system")
 enum { USBD_STATUS_SUCCESS, USBD_STATUS_PENDING, USBD_STATUS_CANCELED, INVALIDATE_ENDPOINT_WORKER_THREAD };
 typedef void *PVOID;
@@ -42,7 +53,10 @@ typedef uint64_t ULONGLONG;
 typedef int32_t NTSTATUS, LONG, *PLONG, USBD_STATUS;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef int KSPIN_LOCK;
-typedef struct { struct { USBD_STATUS Status; } UrbHeader; struct { struct { PVOID Reserved8[8]; } hca; } UrbControlTransfer; } URB, *PURB;
+typedef uint64_t USB_DEFAULT_PIPE_SETUP_PACKET;
+typedef struct { LONG DeviceHandleLock; } USBPORT_DEVICE_HANDLE, *PUSBPORT_DEVICE_HANDLE;
+typedef struct { ULONG TransferFlags, TransferBufferLength; USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket; } USBPORT_TRANSFER_PARAMETERS, *PUSBPORT_TRANSFER_PARAMETERS;
+typedef struct { struct { int Function; USBD_STATUS Status; PVOID UsbdDeviceHandle; } UrbHeader; struct { ULONG TransferFlags, TransferBufferLength; PVOID TransferBuffer, TransferBufferMDL; struct { PVOID Reserved8[8]; } hca; uint8_t SetupPacket[8]; } UrbControlTransfer; } URB, *PURB;
 typedef struct { PVOID DeviceExtension; } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct _IRP { KIRQL CancelIrql; BOOLEAN Cancel; PURB Urb; void (*CancelRoutine)(PDEVICE_OBJECT, struct _IRP *); struct { NTSTATUS Status; } IoStatus; int Marked; } IRP, *PIRP;
 #define URB_FROM_IRP(i) ((i)->Urb)
@@ -50,8 +64,8 @@ typedef struct _USBPORT_IRP_TABLE { struct _USBPORT_IRP_TABLE *LinkNextTable; PI
 typedef struct { BOOLEAN IsPDO; } USBPORT_COMMON_DEVICE_EXTENSION, *PUSBPORT_COMMON_DEVICE_EXTENSION;
 typedef struct { USBPORT_COMMON_DEVICE_EXTENSION CommonExtension; ULONG Flags; KSPIN_LOCK FlushPendingTransferSpinLock, FlushTransferSpinLock; BOOLEAN PendingTransfersStopped; PUSBPORT_IRP_TABLE PendingIrpTable, ActiveIrpTable; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 typedef struct { USBPORT_COMMON_DEVICE_EXTENSION CommonExtension; PDEVICE_OBJECT FdoDevice; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
-typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock; LIST_ENTRY PendingTransferList, TransferList; LONG FlushPendingLock; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
-typedef struct { ULONG Flags, TimeOut; struct { ULONGLONG QuadPart; } Time; PIRP Irp; PURB Urb; PUSBPORT_ENDPOINT Endpoint; LIST_ENTRY TransferLink; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
+typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; struct { ULONG TransferType, Direction; } EndpointProperties; KSPIN_LOCK EndpointSpinLock; LIST_ENTRY PendingTransferList, TransferList; LONG FlushPendingLock; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
+typedef struct { ULONG Flags, TimeOut; struct { ULONGLONG QuadPart; } Time; PIRP Irp; PURB Urb; PUSBPORT_ENDPOINT Endpoint; LIST_ENTRY TransferLink; USBPORT_TRANSFER_PARAMETERS TransferParameters; ULONG Direction; PVOID TransferBufferMDL; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
 
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
 static USBPORT_IRP_TABLE PendingTable, ActiveTable;
@@ -61,6 +75,8 @@ static USBPORT_RHDEVICE_EXTENSION RootHub = {{TRUE}, &Device};
 static DEVICE_OBJECT RootHubDevice = {&RootHub};
 static PDEVICE_OBJECT CancelDevice = &RootHubDevice;
 static USBPORT_ENDPOINT Endpoint;
+static USBPORT_DEVICE_HANDLE Handle = {-1};
+static int Flushed, HoldsDevice;
 
 /* What another processor does at one step of the code that is tested. If it
  * needs the lock of the pending requests, it waits until the lock is free. */
@@ -112,10 +128,11 @@ static void RemoveEntryList(PLIST_ENTRY e)
     e->Blink->Flink = e->Flink; e->Flink->Blink = e->Blink;
 }
 static void Link(PLIST_ENTRY h, PLIST_ENTRY e) { e->Flink = h; e->Blink = h->Blink; h->Blink->Flink = e; h->Blink = e; }
-static void ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, KSPIN_LOCK *l) { Lock(l); Link(h, e); Unlock(l); Reached(OnList); }
+static void ExInterlockedInsertTailList(PLIST_ENTRY h, PLIST_ENTRY e, KSPIN_LOCK *l) { if (HoldsDevice && Handle.DeviceHandleLock) Fail("queues a request without holding the device"); Lock(l); Link(h, e); Unlock(l); Reached(OnList); }
 static PVOID ExAllocatePoolWithTag(int p, size_t n, int t) { return malloc(n); }
 
-/* Request n of the test. Nobody can touch its transfer and its URB once it is completed. */
+/* Request n of the test. Nobody can touch its transfer and its URB once it is completed.
+ * Without an IRP the URB belongs to a thread that waits, which cannot free it yet. */
 static struct { PUSBPORT_TRANSFER Transfer; PURB Urb; IRP Irp; int Done; USBD_STATUS Status; } Log[3];
 static int Has(PUSBPORT_IRP_TABLE t, PIRP i) { int n, Found = 0; for (n = 0; n < 0x200; n++) Found += t->irp[n] == i; return Found; }
 static void USBPORT_CompleteTransferSafe(PUSBPORT_TRANSFER t, USBD_STATUS s)
@@ -126,10 +143,10 @@ static void USBPORT_CompleteTransferSafe(PUSBPORT_TRANSFER t, USBD_STATUS s)
     if (Fdo.FlushPendingTransferSpinLock || Fdo.FlushTransferSpinLock || Endpoint.EndpointSpinLock || CancelLock) Fail("completes a request with a lock held");
     if (Log[n].Irp.CancelRoutine) Fail("a completed request can still be cancelled");
     if (Has(&PendingTable, &Log[n].Irp) || Has(&ActiveTable, &Log[n].Irp) || On(&Endpoint.PendingTransferList, &t->TransferLink)) Fail("a completed request is still queued");
-    if (!Log[n].Irp.Marked || Log[n].Irp.IoStatus.Status != STATUS_PENDING) Fail("the request was not marked pending");
+    if (t->Irp && (!Log[n].Irp.Marked || Log[n].Irp.IoStatus.Status != STATUS_PENDING)) Fail("the request was not marked pending");
     Log[n].Status = s;
+    if (t->Irp) mprotect(Log[n].Urb, getpagesize(), PROT_NONE);
     mprotect(t, getpagesize(), PROT_NONE);
-    mprotect(Log[n].Urb, getpagesize(), PROT_NONE);
 }
 static void USBPORT_ResetEndpointIdle(PUSBPORT_ENDPOINT e) { }
 static void USBPORT_InvalidateEndpointHandler(PDEVICE_OBJECT d, PUSBPORT_ENDPOINT e, int t) { }
@@ -165,15 +182,31 @@ static PIRP Remove(PUSBPORT_IRP_TABLE t, PIRP i)
 
 MAIN = r'''
 static PVOID NewPage(void) { return mmap(NULL, getpagesize(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); }
-static void Queue(int n)
+static void Prepare(int n)
 {
     PUSBPORT_TRANSFER t = Log[n].Transfer = NewPage();
     PURB u = Log[n].Urb = NewPage();
     u->UrbControlTransfer.hca.Reserved8[0] = t;
     t->Urb = u; t->Irp = &Log[n].Irp; t->Endpoint = &Endpoint; t->TimeOut = 5;
     Log[n].Irp.Urb = u;
-    USBPORT_QueuePendingTransferIrp(&Log[n].Irp);
 }
+static void Queue(int n) { Prepare(n); USBPORT_QueuePendingTransferIrp(&Log[n].Irp); }
+/* The same, the way the driver gets it. The caller holds the device for the routine. */
+static void Submit(int n)
+{
+    PURB u = Log[n].Urb;
+    u->UrbHeader.UsbdDeviceHandle = &Handle;
+    u->UrbControlTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN | USBD_DEFAULT_PIPE_TRANSFER;
+    u->UrbControlTransfer.TransferBufferLength = 18;
+    u->UrbControlTransfer.TransferBufferMDL = &Device;
+    memcpy(u->UrbControlTransfer.SetupPacket, "\x80\6\0\1\0\0\x12\0", 8);
+    Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_CONTROL;
+    Handle.DeviceHandleLock = 0; HoldsDevice = 1;
+    USBPORT_QueueTransferUrb(u);
+    HoldsDevice = 0;
+    if (Handle.DeviceHandleLock != -1) Fail("does not release the device once");
+}
+static void QueueUrb(int n) { Prepare(n); Submit(n); }
 static void Flush(void) { USBPORT_FlushPendingTransfers(&Endpoint); }
 /* The two halves of IoCancelIrp for the first request */
 static CANCEL Routine;
@@ -223,6 +256,35 @@ static int WhileRoutineWaits(void) { Queue(0); SetFlag(); Routine = Log[0].Irp.C
 /* Nothing is started while the controller is being suspended, but it can still be cancelled */
 static int WhileStopped(void) { Fdo.PendingTransfersStopped = TRUE; Queue(0); Queue(2); Flush(); if (!Pending(0) || !Pending(2)) return 0; Cancel(); Flush(); if (!Cancelled(0) || !Pending(2)) return 0; Fdo.PendingTransfersStopped = FALSE; Flush(); return Started(2) && Idle(); }
 static int TableLocked(void) { TableNeedsLock = 1; Queue(0); Flush(); return Started(0) && Idle(); }
+
+static int UrbStarted(void)
+{
+    PUSBPORT_TRANSFER t;
+    QueueUrb(0); t = Log[0].Transfer;
+    if (t->TransferParameters.TransferBufferLength != 18 || t->Direction != USBPORT_DMA_DIRECTION_FROM_DEVICE || t->TransferBufferMDL != &Device || Flushed != 1) return 0;
+    if (memcmp(&t->TransferParameters.SetupPacket, "\x80\6\0\1\0\0\x12\0", 8) || Log[0].Urb->UrbHeader.Function != URB_FUNCTION_CONTROL_TRANSFER) return 0;
+    return Started(0) && Idle();
+}
+static int UrbBefore(void) { SetFlag(); QueueUrb(0); return GoesOn(); }
+static int UrbAfterRoutine(void) { At(RoutineSet, Cancel); QueueUrb(0); return GoesOn(); }
+static int UrbAfterTable(void) { At(InTable, Cancel); QueueUrb(0); return GoesOn(); }
+static int UrbAfterList(void) { At(OnList, Cancel); QueueUrb(0); return GoesOn(); }
+/* Another processor starts the request and the device answers at once */
+static void Answer(void)
+{
+    PUSBPORT_TRANSFER t = Log[0].Transfer;
+    Flush();
+    if (!On(&Endpoint.TransferList, &t->TransferLink)) Fail("the request was not started");
+    InitializeListHead(&Endpoint.TransferList);
+    Log[0].Irp.CancelRoutine = NULL;
+    if (t->Irp) USBPORT_RemoveIrpFromTable(&ActiveTable, &Log[0].Irp);
+    USBPORT_CompleteTransferSafe(t, USBD_STATUS_SUCCESS);
+}
+static void AnswerWithLock(void) { WithPendingLock(Answer); }
+static int Answered(void) { if (Log[0].Done != 1 || Log[0].Status != USBD_STATUS_SUCCESS) return 0; QueueUrb(1); return Started(1) && Idle(); }
+static int UrbAnswered(void) { At(OnList, AnswerWithLock); QueueUrb(0); return Answered(); }
+static int WithoutIrp(void) { Prepare(0); Log[0].Transfer->Irp = NULL; Submit(0); return !Log[0].Done && On(&Endpoint.TransferList, &Log[0].Transfer->TransferLink) && !Log[0].Irp.Marked && Idle(); }
+static int WithoutIrpAnswered(void) { At(OnList, AnswerWithLock); Prepare(0); Log[0].Transfer->Irp = NULL; Submit(0); return Answered(); }
 
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
@@ -279,6 +341,14 @@ int main(void)
     Case("flushed before the cancel routine runs", WhileRoutineWaits);
     Case("queued and cancelled while the controller is being suspended", WhileStopped);
     Case("the table is only changed with its lock", TableLocked);
+    Case("an URB is queued and started", UrbStarted);
+    Case("an URB is cancelled before it is queued", UrbBefore);
+    Case("an URB is cancelled once it has a cancel routine", UrbAfterRoutine);
+    Case("an URB is cancelled once it is in the table", UrbAfterTable);
+    Case("an URB is cancelled once it is on the list", UrbAfterList);
+    Case("an URB is answered before the routine that queues it returns", UrbAnswered);
+    Case("an URB without an IRP is queued and started", WithoutIrp);
+    Case("an URB without an IRP is answered before the routine that queues it returns", WithoutIrpAnswered);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }
@@ -299,7 +369,7 @@ def function(name):
 
 code = re.findall(r'(?m)^#define (?:TRANSFER_FLAG_|ENDPOINT_FLAG_|USBPORT_FLAG_HC_SUSPEND).*$', header) + [PREFIX]
 code += [function(n) for n in ('InsertIrpInTable', 'RemoveIrpFromTable')] + [TABLE]
-code += [function(n) for n in ('RemovePendingTransferIrp', 'CancelPendingTransferIrp', 'FlushPendingTransfers', 'QueuePendingUrbToEndpoint', 'QueuePendingTransferIrp')] + [MAIN]
+code += [function(n) for n in ('RemovePendingTransferIrp', 'CancelPendingTransferIrp', 'FlushPendingTransfers', 'QueuePendingUrbToEndpoint', 'QueuePendingTransferIrp', 'QueueTransferUrb')] + [MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text('\n'.join(code))
