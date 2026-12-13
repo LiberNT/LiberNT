@@ -2419,7 +2419,8 @@ FileRecord::EnsureAttributeListForMappingGrowth(
             return STATUS_SUCCESS;
         Status = CreateInitialAttributeList(
             AttrType == TypeData &&
-            (*TargetAttribute)->Flags == 0 &&
+            ((*TargetAttribute)->Flags == 0 ||
+             ((*TargetAttribute)->IsNonResident && (*TargetAttribute)->Flags == ATTR_SPARSE)) &&
             (!(*TargetAttribute)->IsNonResident ||
              (*TargetAttribute)->NonResident.FirstVCN == 0)
             ? *TargetAttribute
@@ -2884,11 +2885,35 @@ RestoreResident:
         }
         if (SparseFile)
         {
+            BOOLEAN ListCreated;
+
             Status = WriteSparseData(
                 TargetAttribute,
                 Buffer,
                 Length,
                 (ULONGLONG)Offset->QuadPart);
+            if (Status == STATUS_BUFFER_TOO_SMALL)
+            {
+                Status = EnsureAttributeListForMappingGrowth(
+                    AttrType,
+                    StreamName,
+                    &TargetAttribute,
+                    &AttributeOwner,
+                    &ListCreated);
+                if (NT_SUCCESS(Status) && ListCreated)
+                {
+                    *Length = RequestedLength;
+                    Status = WriteSparseData(
+                        TargetAttribute,
+                        Buffer,
+                        Length,
+                        (ULONGLONG)Offset->QuadPart);
+                }
+                else if (NT_SUCCESS(Status))
+                {
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                }
+            }
             if (NT_SUCCESS(Status))
                 *Length = RequestedLength;
             return Status;
@@ -5152,9 +5177,7 @@ FileRecord::ResizeSparseData(
         !TargetAttribute->IsNonResident ||
         !AttributeOwner ||
         (AttributeOwner != this &&
-         (TargetAttribute->AttributeType !=
-              TypeData ||
-          TargetAttribute->NameLength == 0)))
+         TargetAttribute->AttributeType != TypeData))
     {
         return STATUS_NOT_IMPLEMENTED;
     }
@@ -6224,9 +6247,7 @@ FileRecord::WriteSparseData(
         GetAttributeOwner(TargetAttribute);
     if (!AttributeOwner ||
         (AttributeOwner != this &&
-         (TargetAttribute->AttributeType !=
-              TypeData ||
-          TargetAttribute->NameLength == 0)))
+         TargetAttribute->AttributeType != TypeData))
     {
         return STATUS_NOT_IMPLEMENTED;
     }

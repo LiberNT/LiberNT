@@ -111,13 +111,16 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
+    KIRQL OldIrql;
 
     DPRINT("USBPORT_SuspendController \n");
 
     FdoExtension = FdoDevice->DeviceExtension;
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
     FdoExtension->TimerFlags |= USBPORT_TMFLAG_RH_SUSPENDED;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
     USBPORT_FlushController(FdoDevice);
 
@@ -126,7 +129,9 @@ USBPORT_SuspendController(IN PDEVICE_OBJECT FdoDevice)
         return;
     }
 
+    KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
     FdoExtension->TimerFlags |= USBPORT_TMFLAG_HC_SUSPENDED;
+    KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
     if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
     {
@@ -238,6 +243,7 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
     PIO_STACK_LOCATION IoStack;
     NTSTATUS Status = STATUS_SUCCESS;
     POWER_STATE State;
+    KIRQL OldIrql;
 
     PdoExtension = PdoDevice->DeviceExtension;
     FdoDevice = PdoExtension->FdoDevice;
@@ -297,7 +303,9 @@ USBPORT_PdoDevicePowerState(IN PDEVICE_OBJECT PdoDevice,
              State.DeviceState  == PowerDeviceD2 ||
              State.DeviceState  == PowerDeviceD3)
     {
+        KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
         FdoExtension->TimerFlags |= USBPORT_TMFLAG_WAKE;
+        KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
         USBPORT_SuspendController(FdoDevice);
         PdoExtension->CommonExtension.DevicePowerState = State.DeviceState;
     }
@@ -442,6 +450,7 @@ USBPORT_PdoPower(IN PDEVICE_OBJECT PdoDevice,
 
           DPRINT("USBPORT_PdoPower: IRP_MN_SET_POWER/SystemPowerState \n");
 
+          KeAcquireSpinLock(&FdoExtension->TimerFlagsSpinLock, &OldIrql);
           if (IoStack->Parameters.Power.State.SystemState == PowerSystemWorking)
           {
               FdoExtension->TimerFlags |= USBPORT_TMFLAG_WAKE;
@@ -450,6 +459,7 @@ USBPORT_PdoPower(IN PDEVICE_OBJECT PdoDevice,
           {
               FdoExtension->TimerFlags &= ~USBPORT_TMFLAG_WAKE;
           }
+          KeReleaseSpinLock(&FdoExtension->TimerFlagsSpinLock, OldIrql);
 
           Status = STATUS_SUCCESS;
 

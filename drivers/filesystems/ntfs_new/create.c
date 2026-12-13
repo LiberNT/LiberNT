@@ -379,6 +379,7 @@ NtfsTranslateNotFoundStatus(
     _In_ PUNICODE_STRING Name)
 {
     UNICODE_STRING ParentName;
+    UNICODE_STRING TrimmedName;
     PNtfsFileRecord ParentFile = NULL;
     PWCHAR LeafName;
     USHORT ParentLength;
@@ -388,7 +389,18 @@ NtfsTranslateNotFoundStatus(
     USHORT Index;
     NTSTATUS Status;
 
-    if (!NtfsSplitParentName(Name, &ParentLength, &LeafName, &LeafLength))
+    /*
+     * Trailing separators only constrain the object type, they are not part
+     * of the name hierarchy: classify the path by its last real component,
+     * so that a missing intermediate directory reports as an object path
+     * failure rather than a missing leaf.
+     */
+    TrimmedName = *Name;
+    while (TrimmedName.Length > sizeof(WCHAR) &&
+           TrimmedName.Buffer[TrimmedName.Length / sizeof(WCHAR) - 1] == L'\\')
+        TrimmedName.Length -= sizeof(WCHAR);
+
+    if (!NtfsSplitParentName(&TrimmedName, &ParentLength, &LeafName, &LeafLength))
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     for (Index = 0; Index < LeafLength; Index++)
@@ -1107,6 +1119,7 @@ NtfsRememberLookupParent(
     _In_ PUNICODE_STRING Name)
 {
     PNtfsFileRecord Parent = NULL;
+    WCHAR ParentPath[RTL_NUMBER_OF(VolCB->CachedLookupParentPath)];
     PWCHAR LeafName;
     USHORT LeafLength;
     USHORT ParentLength;
@@ -1118,7 +1131,7 @@ NtfsRememberLookupParent(
                              &ParentLength,
                              &LeafName,
                              &LeafLength) ||
-        ParentLength > RTL_NUMBER_OF(VolCB->CachedLookupParentPath))
+        ParentLength > RTL_NUMBER_OF(ParentPath))
     {
         return;
     }
@@ -1136,14 +1149,15 @@ NtfsRememberLookupParent(
         return;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(
+    RtlCopyMemory(ParentPath, Name->Buffer, ParentLength * sizeof(WCHAR));
+    Status = NtfsMasterFileTableGetFileRecordFromQueryCanonical(
         Mft,
-        Name->Buffer,
+        ParentPath,
         ParentLength,
         FALSE,
         &RemainingNameLength,
         &Parent);
-    if (!NT_SUCCESS(Status) ||
+    if (Status != STATUS_SUCCESS ||
         !Parent ||
         !(NtfsFileRecordGetHeader(Parent)->Flags & FR_IS_DIRECTORY))
     {
@@ -1158,7 +1172,7 @@ NtfsRememberLookupParent(
     VolCB->CachedLookupParentGeneration = VolCB->DirGeneration;
     VolCB->CachedLookupParentPathLength = ParentLength;
     RtlCopyMemory(VolCB->CachedLookupParentPath,
-                  Name->Buffer,
+                  ParentPath,
                   ParentLength * sizeof(WCHAR));
 }
 
