@@ -249,16 +249,14 @@ IntLayeredCompose(PLRD_PROP pLrdProp, HDC hdc, HDC hdcPicture, HDC hdcBeneath)
    return Ret;
 }
 
-BOOL FASTCALL
-IntLayeredDraw(PWND pWnd)
+/* Draws the window to the screen, or the given part of it to another DC */
+static BOOL
+IntLayeredRender(PWND pWnd, PLRD_PROP pLrdProp, HDC hdcDest, const RECTL *Part)
 {
-   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
    HBITMAP hbmBuffer, hbmOldBuffer, hbmOldPicture, hbmOldBeneath;
    HDC hdc, hdcBuffer = NULL, hdcPicture = NULL, hdcBeneath = NULL;
    BOOL Ret = FALSE;
 
-   if (!pLrdProp || pLrdProp->Aside || !IntIsWindowVisible(pWnd))
-      return TRUE;
    hdc = IntLayeredGetDC(pWnd);
    if (!hdc)
       return FALSE;
@@ -271,7 +269,8 @@ IntLayeredDraw(PWND pWnd)
       if (hdcBuffer && hdcPicture && hdcBeneath &&
           IntLayeredCompose(pLrdProp, hdcBuffer, hdcPicture, hdcBeneath))
       {
-         Ret = NtGdiBitBlt(hdc, 0, 0, pLrdProp->Size.cx, pLrdProp->Size.cy, hdcBuffer, 0, 0, SRCCOPY, CLR_INVALID, 0);
+         Ret = NtGdiBitBlt(hdcDest ? hdcDest : hdc, 0, 0, Part->right - Part->left, Part->bottom - Part->top,
+                           hdcBuffer, Part->left, Part->top, SRCCOPY, CLR_INVALID, 0);
       }
    }
    if (hdcBeneath)
@@ -283,6 +282,40 @@ IntLayeredDraw(PWND pWnd)
    if (hbmBuffer)
       GreDeleteObject(hbmBuffer);
    IntLayeredReleaseDC(pWnd, hdc);
+   return Ret;
+}
+
+BOOL FASTCALL
+IntLayeredDraw(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+   RECTL Whole = { 0 };
+
+   if (!pLrdProp || pLrdProp->Aside || !IntIsWindowVisible(pWnd))
+      return TRUE;
+   Whole.right = pLrdProp->Size.cx;
+   Whole.bottom = pLrdProp->Size.cy;
+   return IntLayeredRender(pWnd, pLrdProp, NULL, &Whole);
+}
+
+/* The screen does not show a window that has stepped aside, so PrintWindow gets its picture from here */
+BOOL FASTCALL
+IntLayeredIsAside(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+
+   return pLrdProp && pLrdProp->Aside;
+}
+
+BOOL FASTCALL
+IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+   BOOL Ret;
+
+   ASSERT(pLrdProp && pLrdProp->Aside && pLrdProp->hbmBeneath == NULL);
+   Ret = IntLayeredRender(pWnd, pLrdProp, hdcDest, Part);
+   IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
    return Ret;
 }
 

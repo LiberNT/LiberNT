@@ -179,6 +179,8 @@ VOID FASTCALL IntLayeredStepAside(PWND pWnd);
 VOID FASTCALL IntLayeredChangeBegin(PWND pWnd);
 VOID FASTCALL IntLayeredChangeEnd(PWND pWnd);
 BOOL FASTCALL IntLayeredDraw(PWND pWnd);
+BOOL FASTCALL IntLayeredIsAside(PWND pWnd);
+BOOL FASTCALL IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part);
 VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
