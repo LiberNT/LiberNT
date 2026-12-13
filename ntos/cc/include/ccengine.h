@@ -227,6 +227,9 @@ NTSTATUS CcDirtyFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64
                       _In_ ULONG MaximumPages, _Out_opt_ PULONG PagesFlushed);
 VOID CcDirtyDiscard(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 BOOLEAN CcDirtyQuery(_In_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
+typedef VOID (*PCC_DIRTY_PAGE_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG64 OldestLsn,
+                                      _In_ ULONG64 NewestLsn);
+ULONG64 CcDirtyEnumerate(_Inout_ PCC_MAP Map, _In_ PCC_DIRTY_PAGE_ROUTINE Routine, _In_opt_ PVOID Context);
 BOOLEAN CcDirtyCanWrite(_In_ PCC_CACHE Cache, _In_opt_ PCC_MAP Map, _In_ ULONG BytesToWrite);
 PCC_MAP CcDirtyNextMap(_Inout_ PCC_CACHE Cache);
 PCC_MAP CcDirtyNextMapAccept(_Inout_ PCC_CACHE Cache, _In_ BOOLEAN (*Accept)(_In_ PCC_MAP Map), _Out_ PBOOLEAN Accepted);

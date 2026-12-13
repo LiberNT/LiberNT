@@ -346,6 +346,32 @@ CcGetLsnForFileObject(
     return Result;
 }
 
+typedef struct _CC_NT_DIRTY_SCAN
+{
+    PFILE_OBJECT FileObject;
+    PDIRTY_PAGE_ROUTINE Routine;
+    PVOID Context1;
+    PVOID Context2;
+} CC_NT_DIRTY_SCAN, *PCC_NT_DIRTY_SCAN;
+
+static
+VOID
+CcNtReportDirtyPage(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG64 OldestLsn,
+    _In_ ULONG64 NewestLsn)
+{
+    PCC_NT_DIRTY_SCAN Scan = Context;
+    LARGE_INTEGER Offset, Oldest, Newest;
+
+    ASSERT(Scan != NULL && Scan->FileObject != NULL);
+    Offset.QuadPart = (LONGLONG)FileOffset;
+    Oldest.QuadPart = (LONGLONG)OldestLsn;
+    Newest.QuadPart = (LONGLONG)NewestLsn;
+    Scan->Routine(Scan->FileObject, &Offset, PAGE_SIZE, &Oldest, &Newest, Scan->Context1, Scan->Context2);
+}
+
 LARGE_INTEGER
 NTAPI
 CcGetDirtyPages(
@@ -371,8 +397,8 @@ CcGetDirtyPages(
         while (Entry != &Bucket->List)
         {
             PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
-            ULONG64 Oldest, Newest;
-            ULONG DirtyBcbs;
+            CC_NT_DIRTY_SCAN Scan;
+            ULONG64 Oldest;
 
             if (NtMap->LogHandle != LogHandle)
             {
@@ -388,19 +414,13 @@ CcGetDirtyPages(
 
             Previous = NtMap;
 
-            if (CcBcbDirtyLsns(&NtMap->Map, &Oldest, &Newest, &DirtyBcbs) && DirtyBcbs != 0)
-            {
-                LARGE_INTEGER Offset, OldestLsn, NewestLsn;
-
-                Offset.QuadPart = 0;
-                OldestLsn.QuadPart = (LONGLONG)Oldest;
-                NewestLsn.QuadPart = (LONGLONG)Newest;
-                DirtyPageRoutine(NtMap->FileObject, &Offset, (ULONG)min(NtMap->Map.FileSize, 0xFFFFFFFFULL),
-                                 &OldestLsn, &NewestLsn, Context1, Context2);
-
-                if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
-                    OldestOverall = Oldest;
-            }
+            Scan.FileObject = NtMap->FileObject;
+            Scan.Routine = DirtyPageRoutine;
+            Scan.Context1 = Context1;
+            Scan.Context2 = Context2;
+            Oldest = CcDirtyEnumerate(&NtMap->Map, CcNtReportDirtyPage, &Scan);
+            if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
+                OldestOverall = Oldest;
 
             KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
             Entry = NtMap->Link.Flink;
