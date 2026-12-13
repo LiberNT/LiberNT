@@ -57,7 +57,7 @@ PREFIX = r'''
 typedef void VOID, *PVOID, *HANDLE, **PHANDLE;
 typedef unsigned char BOOLEAN, KIRQL;
 typedef unsigned int ULONG, *PULONG, ACCESS_MASK, *PACCESS_MASK, DWORD;
-typedef int NTSTATUS, LONG, KSSTATE, KSPIN_LOCK, *PRKEVENT;
+typedef int NTSTATUS, LONG, KSSTATE, KSPIN_LOCK, *PKSPIN_LOCK, *PRKEVENT;
 typedef unsigned long long ULONGLONG;
 typedef uintptr_t ULONG_PTR;
 typedef enum { KernelMode, UserMode } MODE;
@@ -67,7 +67,10 @@ typedef enum { MIXER_DEVICE_TYPE = 1, WAVE_IN_DEVICE_TYPE, WAVE_OUT_DEVICE_TYPE 
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 static void InitializeListHead(PLIST_ENTRY h) { h->Flink = h->Blink = h; }
 static void InsertTailList(PLIST_ENTRY h, PLIST_ENTRY e) { e->Flink = h; e->Blink = h->Blink; h->Blink->Flink = e; h->Blink = e; }
+static int IsListEmpty(PLIST_ENTRY h) { return h->Flink == h; }
+static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY h);
 static void RemoveEntryList(PLIST_ENTRY e) { e->Blink->Flink = e->Flink; e->Flink->Blink = e->Blink; }
+static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY h) { PLIST_ENTRY e = h->Flink; RemoveEntryList(e); return e; }
 /* Processes and files are the only objects; both start with the number of references */
 typedef struct { LONG References; } EPROCESS, *PEPROCESS;
 typedef struct { LONG References; int Requests; PVOID FsContext; } FILE_OBJECT, *PFILE_OBJECT;
@@ -170,7 +173,6 @@ static WDMAUD_DEVICE_EXTENSION Extension;
 static DEVICE_OBJECT Device = {&Extension};
 static IRP Irp;
 static WDMAUD_DEVICE_INFO Info;
-static void WdmAudCloseMixer(PWDMAUD_CLIENT c, ULONG i) {}
 static NTSTATUS Close_(PWDMAUD_CLIENT c, HANDLE h) { Info.hDevice = h; return WdmAudIoctlClose(&Device, &Irp, &Info, c); }
 static PWDMAUD_CLIENT Client(int Process)
 {
@@ -190,6 +192,7 @@ static void Cleanup(PWDMAUD_CLIENT c)
     memset(&Irp, 0, sizeof(Irp));
     Irp.Stack.FileObject = &f;
     WdmAudCleanup(&Device, &Irp);
+    WdmAudClose(&Device, &Irp);
 }
 enum { STATE, FRAME, RESET, POSITION, DUPLICATE, WRITE, READ, REQUESTS };
 static NTSTATUS Send(PWDMAUD_CLIENT c, int What, HANDLE h)
@@ -325,15 +328,17 @@ def function(source, name, kind='NTSTATUS'):
 
 header, control, support = read('wdmaud.h'), read('control.c'), read('sup.c')
 types = [re.search(r'typedef struct\s*\{[^}]*\}\s*' + name + r',[^;]*;\n', header).group(0)
-         for name in ('WDMAUD_COMPLETION_CONTEXT', 'WDMAUD_HANDLE', 'WDMAUD_CLIENT')]
+         for name in ('WDMAUD_COMPLETION_CONTEXT', 'WDMAUD_HANDLE', 'WDMAUD_CLIENT', 'EVENT_ENTRY')]
 new = 'ReferencePin(' in support
 code = [PREFIX, *types]
 if new:
     code.append(function(support, 'ReferencePin', 'PFILE_OBJECT'))
 code += [function(support, 'InsertPinHandle'), function(support, 'SetIrpIoStatus'), function(read('deviface.c'), 'WdmAudOpenSysaudio'),
-         'static NTSTATUS WdmAudControlCloseMixer(PIRP i, PWDMAUD_CLIENT c, ULONG n) { return STATUS_SUCCESS; }\nstatic void WdmAudCloseMixer(PWDMAUD_CLIENT c, ULONG i);\n',
+         # No case opens a mixer
+         '#define WdmAudControlCloseMixer(...) STATUS_SUCCESS\n#define WdmAudCloseMixer(...) TRUE\n',
+         *(function(support, name, kind) for name, kind in (('WdmAudCloseHandle', 'BOOLEAN'), ('WdmAudCloseHandles', 'VOID')) if name + '(' in support),
          *(function(control, name) for name in ('WdmAudControlDeviceState', 'WdmAudFrameSize', 'WdmAudResetStream', 'WdmAudDuplicatePinHandle', 'WdmAudIoctlClose', 'WdmAudReadWrite')),
-         function(read('mmixer.c'), 'WdmAudGetPosition'), function(read('entry.c'), 'WdmAudCleanup')]
+         function(read('mmixer.c'), 'WdmAudGetPosition'), *(function(read('entry.c'), name) for name in ('WdmAudCleanup', 'WdmAudClose'))]
 # Master passes no client to some routines
 calls = {'RESETSTREAM': ('WdmAudResetStream', 'd, i, n'), 'POSITIONOF': ('WdmAudGetPosition', 'd, i, n'), 'DUPLICATEPIN': ('WdmAudDuplicatePinHandle', 'i, n, c')}
 for macro, (name, old) in calls.items():
