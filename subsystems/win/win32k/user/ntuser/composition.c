@@ -853,6 +853,7 @@ typedef struct _DWM_FLUSH_WAITER
 typedef struct _DWM_FLUSH_TARGET
 {
     PWND Wnd;
+    PDESKTOP Desktop;
     ULONG SurfaceId;
     ULONG DxGeneration;
     ULONG BackGeneration;
@@ -1046,6 +1047,9 @@ IntCompositionDwmFlush(VOID)
 
         if (SourceWnd == NULL || SourceWnd->head.pti == NULL || IntCompositionFrontAwaitsPaint(Entry))
             continue;
+        /* A frame holds only the windows of the shown desktop */
+        if (SourceWnd->head.rpdesk != IntGetActiveDesktop())
+            continue;
         /* GETFRAME does not publish a window that never drew */
         Back = Entry->Wnd != NULL && Redirect->BackDirtyValid && Redirect->psurfFront != NULL &&
                (Redirect->FrontValid || InterlockedCompareExchange(&Entry->BackingDrawn, FALSE, FALSE)) &&
@@ -1055,6 +1059,7 @@ IntCompositionDwmFlush(VOID)
             Redirect->GdiAdmittedUpdateId <= Redirect->GdiConsumedUpdateId)
             continue;
         Target->Wnd = Entry->Wnd;
+        Target->Desktop = SourceWnd->head.rpdesk;
         Target->SurfaceId = Index;
         Target->DxGeneration = Redirect->DxGeneration;
         Target->BackGeneration = Redirect->BackGeneration;
@@ -1119,6 +1124,8 @@ IntCompositionDwmFlush(VOID)
             ASSERT(Target->SurfaceId < g_RedirectHighWater);
             /* A window destroyed since the snapshot has nothing left to present */
             if (g_Redirects[Target->SurfaceId].Wnd != Target->Wnd)
+                continue;
+            if (Target->Desktop != IntGetActiveDesktop())
                 continue;
             /* Another process that starts a new paint has not submitted it: waiting would tie the caller to that thread */
             if (Target->Foreign && IntCompositionPaintOpen(&g_Redirects[Target->SurfaceId], (LONGLONG)KeQueryInterruptTime()))
