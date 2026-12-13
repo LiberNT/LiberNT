@@ -26,6 +26,7 @@ add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
+add_subdirectory(win32ss)
 
 list(APPEND COMMON_SOURCE
     example/GuardedMemory.c
@@ -223,6 +224,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsAvailableCpus.c
     ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
+    ntos_io/IoFileSystemPriority.c
     ntos_io/IoLargeMemoryResource.c
     ntos_io/IoArbiter.c
     ntos_io/IoCancelKM.c
@@ -664,7 +666,7 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
@@ -726,6 +728,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
     fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
     fltmgr/fltmgr_extras/fltmgr_extras_user.c
+    fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 

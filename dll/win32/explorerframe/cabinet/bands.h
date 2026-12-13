@@ -17,6 +17,8 @@ void CabinetGetPalette(CabinetPalette *palette);
 BOOL CabinetComposedFrame(VOID);
 HIMAGELIST CabinetGlyphImages(const LPCWSTR *names, UINT count, int size, COLORREF color);
 void CabinetFillRound(HDC dc, const RECT &rc, int radius, COLORREF color);
+void CabinetPaintField(HDC dc, const RECT &rc, BOOL focus, COLORREF *fill);
+COLORREF CabinetFieldFill(BOOL focus);
 LRESULT CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base);
 
 class ICabinetBandHost : public ShellFrame::TabBandHost
@@ -64,6 +66,7 @@ public:
     BOOL Create(HWND parent, ICabinetBandHost *host, HFONT font);
     void SetTabs(const CabinetTabItem *tabs, int count, int active);
     void SetShadeBottom(int bottom) { m_Band.SetShadeBottom(bottom); }
+    void SetFont(HFONT font) { m_Band.SetFont(font); }
     HWND Window() const { return m_Band.Window(); }
     STDMETHODIMP GetWindow(HWND *window) override;
 
@@ -86,6 +89,7 @@ public:
     void EndEdit();
     BOOL IsEditing() const { return m_Editing; }
     void RefreshGlyphs();
+    void SetFont(HFONT font);
     HWND EditWindow() const { return m_Edit; }
 
 protected:
@@ -123,6 +127,7 @@ public:
     BOOL Create(HWND parent, HFONT font);
     HWND EditWindow() const { return m_Edit; }
     void RefreshGlyphs();
+    void SetFont(HFONT font);
 
 protected:
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) override;

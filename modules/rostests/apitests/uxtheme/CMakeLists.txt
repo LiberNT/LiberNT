@@ -2,11 +2,13 @@
 list(APPEND SOURCE
     ButtonTheme.c
     CaptionGlyphs.c
+    ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
     ColorPreference.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
+    FrameMica.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
@@ -31,7 +33,7 @@ list(APPEND SOURCE
     testlist.c)
 
 add_executable(uxtheme_apitest ${SOURCE})
-target_link_libraries(uxtheme_apitest wine ${PSEH_LIB})
+target_link_libraries(uxtheme_apitest wine uuid ${PSEH_LIB})
 set_module_type(uxtheme_apitest win32cui)
-add_importlibs(uxtheme_apitest uxtheme dwmapi comctl32 user32 gdi32 advapi32 msvcrt kernel32)
+add_importlibs(uxtheme_apitest uxtheme dwmapi comctl32 shell32 ole32 winmm user32 gdi32 advapi32 msvcrt kernel32)
 add_rostests_file(TARGET uxtheme_apitest)

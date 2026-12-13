@@ -12,12 +12,14 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <gdiplus.h>
+#include "menuglyphs.h"
 
 #ifndef SHELLFRAME_CUSTOM_CAPTION_BUTTONS
 #define SHELLFRAME_CUSTOM_CAPTION_BUTTONS 0
 #endif
 
 #define SHELLFRAME_TRANSPARENT ((COLORREF)0x01000000u)
+struct _LNT_SHELL_COLORS;
 
 namespace ShellFrame
 {
@@ -59,6 +61,11 @@ struct Palette
     COLORREF TabSelected;
     COLORREF ToolbarBand;
     COLORREF Content;
+    COLORREF Link;
+    COLORREF InputGlassFill;
+    BYTE InputGlassFillOpacity;
+    COLORREF InputGlassStroke;
+    BYTE InputGlassStrokeOpacity;
 };
 
 class Theme
@@ -73,8 +80,18 @@ public:
     void SetDarkPreference(int preference) { m_DarkPreference = preference; }
     BOOL UpdateMaterial(HWND hwnd);
 
-    BOOL IsDark() const { return m_HighContrast ? m_HighContrastDark : m_Material ? m_MaterialDark : m_Dark; }
-    BOOL HasMaterial() const { return m_Material && !m_HighContrast; }
+    BOOL IsDark() const
+    {
+        return m_HighContrast ? m_HighContrastDark : m_ThemePalette ? m_ThemeDark : m_Material ? m_MaterialDark : m_Dark;
+    }
+    BOOL HasMaterial() const { return m_Material && !m_HighContrast && !m_ThemePalette; }
+    BOOL HasThemePalette() const { return m_ThemePalette && !m_HighContrast; }
+    BOOL SchemeSelection() const { return m_ThemePalette && m_SchemeSelection && !m_HighContrast; }
+    BOOL SpecSelection() const { return m_ThemePalette && m_SpecSelection && !m_HighContrast; }
+    int SidebarWidth() const { return Scale(m_SidebarWidth); }
+    int CaptionHeight() const { return Scale(m_CaptionHeight); }
+    int PaneRadius() const { return m_HighContrast ? 0 : Scale(m_PaneRadius); }
+    BOOL CaptionGlass() const { return m_CaptionGlass && !m_HighContrast; }
     BOOL IsHighContrast() const { return m_HighContrast; }
     UINT Dpi() const { return m_Dpi; }
     int Scale(int value) const { return MulDiv(value, (int)m_Dpi, 96); }
@@ -86,6 +103,7 @@ private:
     void CreateFonts();
     void DestroyFonts();
     void BuildPalette();
+    void ReadFrameMetrics(const ::_LNT_SHELL_COLORS *Shell);
 
     BOOL m_Dark;
     BOOL m_FollowSystem;
@@ -94,6 +112,14 @@ private:
     BOOL m_HighContrastDark;
     BOOL m_Material;
     BOOL m_MaterialDark;
+    BOOL m_ThemePalette;
+    BOOL m_ThemeDark;
+    BOOL m_SchemeSelection;
+    BOOL m_SpecSelection;
+    int m_SidebarWidth;
+    int m_CaptionHeight;
+    int m_PaneRadius;
+    BOOL m_CaptionGlass;
     COLORREF m_MaterialKey;
     UINT m_Dpi;
     Palette m_Colors;
@@ -115,10 +141,24 @@ public:
     void FillEllipse(const RECT &rc, COLORREF color);
     void Line(int x1, int y1, int x2, int y2, COLORREF color);
     void Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
+    void GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
+    void GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity);
+    void GlassIcon(HIMAGELIST list, int index, int x, int y);
     SIZE MeasureText(LPCWSTR text, HFONT font);
     void Icon(LPCWSTR name, const RECT &rc, COLORREF color);
+    void ReplaceColor(const RECT &rc, COLORREF from, COLORREF to);
+    void ClearGlassKey();
 
 private:
+    struct GlassTextOp
+    {
+        LPWSTR Text;
+        RECT Rc;
+        HFONT Font;
+        COLORREF Color;
+        UINT Format;
+    };
+
     HDC m_Target;
     RECT m_Bounds;
     HDC m_Dc;
@@ -129,13 +169,49 @@ private:
     int m_Height;
     Gdiplus::Bitmap *m_Surface;
     Gdiplus::Graphics *m_Graphics;
+    struct GlassFillOp
+    {
+        RECT Rc;
+        float Radius;
+        COLORREF Color;
+        BYTE Opacity;
+    };
+
+    GlassTextOp m_GlassText[8];
+    UINT m_GlassTextCount;
+    struct GlassIconOp
+    {
+        HIMAGELIST List;
+        int Index;
+        int X;
+        int Y;
+    };
+
+    GlassFillOp m_GlassFill[4];
+    UINT m_GlassFillCount;
+    GlassIconOp m_GlassIcon[4];
+    UINT m_GlassIconCount;
 };
 
 BOOL Startup();
 void Shutdown();
 Gdiplus::GraphicsPath *IconPath(LPCWSTR name, float *viewBox);
+/* Figures are sub-paths of the glyph's path data, by position; Area is in view box units */
+struct GlyphTone
+{
+    UINT Figures;
+    BOOL Round;
+    float Area[2][4];
+};
+
 HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color);
+HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color, COLORREF accent, const GlyphTone *tone);
+COLORREF AccentFromPalette(BOOL dark);
+COLORREF SystemAccent(BOOL dark);
+COLORREF AccentSubtle(COLORREF surface, BOOL dark, BOOL hot);
 void FillRoundSmooth(HDC hdc, const RECT &rc, float radius, COLORREF color);
+void MarkGlassContent(HDC hdc, const RECT &rc);
+void ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast);
 void FillRoundGlass(HDC hdc, const RECT &rc, float radius, COLORREF color, BYTE opacity);
 void FillIcon(Gdiplus::Graphics &graphics, LPCWSTR name, const Gdiplus::RectF &rc, COLORREF color);
 
@@ -178,6 +254,9 @@ enum class GlassTone
     Stroke,
     Clear,
 };
+
+COLORREF GlassToneColor(const Theme &theme, COLORREF key, GlassTone tone);
+COLORREF GlassTintColor(const Theme &theme, COLORREF key, BYTE opacity);
 
 enum class CaptionButton
 {
@@ -232,9 +311,6 @@ private:
     CaptionButton ButtonFromHit(LRESULT hit) const;
     void SetHotButton(CaptionButton button);
     void ApplyFrameAttributes();
-#if !SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-    void ClearCaptionButtons(Canvas &canvas);
-#endif
 
     CaptionButton m_HotButton;
     CaptionButton m_PressedButton;
@@ -263,9 +339,18 @@ struct BandPalette
     COLORREF Window;
     COLORREF Body;
     COLORREF PanelLine;
+    COLORREF GlyphAccent;
+    COLORREF GlyphAccentDisabled;
+    COLORREF TextTertiary;
+    COLORREF Selection;
+    COLORREF SelectionText;
+    BOOL SchemeSelection;
+    BOOL SpecSelection;
 };
 
 void GetBandPalette(BandPalette *palette);
+BOOL ThemeShellColors(::_LNT_SHELL_COLORS *Colors);
+UINT ThemeGlassTextContrast();
 
 struct TabBandItem
 {

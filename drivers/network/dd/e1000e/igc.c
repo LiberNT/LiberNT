@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Intel Gigabit Ethernet Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Intel I225 and I226 2.5 Gigabit Ethernet controllers: reset, queue start and link
+ * PURPOSE:     Intel 82576 and I225/I226 Ethernet controllers: reset, queue start and link
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,11 +11,18 @@
 #define E1000_IGC_AUTO_READ_POLL_COUNT  100
 #define E1000_IGC_QUEUE_POLL_COUNT      1000
 #define E1000_IGC_PCI_MSIX_ENABLE       0x8000
+#define E1000_IGB_PHY_POLL_COUNT        64
 
 static const USHORT E1000IgcDevices[] =
 {
     0x0D9F, 0x125B, 0x125C, 0x125D, 0x125E, 0x15F2, 0x15F3, 0x15F7,
     0x15F8, 0x3100, 0x3101, 0x3102, 0x5502, 0x5503
+};
+
+/* TODO: the fiber and SerDes 82576 (0x10E6, 0x10E7, 0x150D, 0x1518) and the 82575 */
+static const USHORT E1000IgbDevices[] =
+{
+    0x10C9, 0x10E8, 0x150A, 0x1526
 };
 
 static
@@ -58,8 +65,60 @@ E1000IgcEnableQueue(
         NdisStallExecution(10);
     }
 
-    DPRINT1("E1000: I225/I226 queue control 0x%x did not enable\n", Register);
+    DPRINT1("E1000: Queue control 0x%x did not enable\n", Register);
     return FALSE;
+}
+
+static
+BOOLEAN
+E1000IgbAccessPhy(
+    _In_ PE1000_ADAPTER Adapter,
+    _In_ ULONG Register,
+    _In_ ULONG Operation,
+    _Inout_ PUSHORT Data)
+{
+    ULONG Value;
+    ULONG Poll;
+
+    ASSERT(Adapter->IsIgb);
+    ASSERT(Operation == E1000_MDIC_OP_READ || Operation == E1000_MDIC_OP_WRITE);
+
+    /* TODO: hold the PHY through SW_FW_SYNC while a management controller shares it */
+    Value = Operation | (Register << E1000_MDIC_REGADD_SHIFT) |
+            (E1000_MDIC_PHYADD_GIGABIT << E1000_MDIC_PHYADD_SHIFT);
+    if (Operation == E1000_MDIC_OP_WRITE)
+        Value |= *Data;
+    E1000_WRITE_REG(Adapter, E1000_REG_MDIC, Value);
+    for (Poll = 0; Poll < E1000_IGB_PHY_POLL_COUNT; Poll++)
+    {
+        NdisStallExecution(50);
+        Value = E1000_READ_REG(Adapter, E1000_REG_MDIC);
+        if (Value & E1000_MDIC_R)
+            break;
+    }
+    if (!(Value & E1000_MDIC_R) || (Value & E1000_MDIC_E))
+    {
+        DPRINT1("E1000: 82576 PHY register %lu access failed\n", Register);
+        return FALSE;
+    }
+
+    if (Operation == E1000_MDIC_OP_READ)
+        *Data = (USHORT)(Value & E1000_MDIC_DATA_MASK);
+    return TRUE;
+}
+
+static
+VOID
+E1000IgbStartLink(
+    _In_ PE1000_ADAPTER Adapter)
+{
+    USHORT Control;
+
+    if (!E1000IgbAccessPhy(Adapter, E1000_IGB_PHY_CONTROL, E1000_MDIC_OP_READ, &Control))
+        return;
+    Control &= ~E1000_IGB_PHY_CONTROL_POWER_DOWN;
+    Control |= E1000_IGB_PHY_CONTROL_AUTONEG | E1000_IGB_PHY_CONTROL_RESTART;
+    E1000IgbAccessPhy(Adapter, E1000_IGB_PHY_CONTROL, E1000_MDIC_OP_WRITE, &Control);
 }
 
 BOOLEAN
@@ -69,6 +128,17 @@ E1000IgcRecognize(
     ULONG Index;
 
     Adapter->IsIgc = FALSE;
+    Adapter->IsIgb = FALSE;
+    for (Index = 0; Index < ARRAYSIZE(E1000IgbDevices); Index++)
+    {
+        if (E1000IgbDevices[Index] == Adapter->DeviceId)
+        {
+            Adapter->IsIgc = TRUE;
+            Adapter->IsIgb = TRUE;
+            Adapter->IsPCIe = FALSE;
+            return TRUE;
+        }
+    }
     for (Index = 0; Index < ARRAYSIZE(E1000IgcDevices); Index++)
     {
         if (E1000IgcDevices[Index] == Adapter->DeviceId)
@@ -86,6 +156,7 @@ NDIS_STATUS
 E1000IgcResetHardware(
     _Inout_ PE1000_ADAPTER Adapter)
 {
+    const ULONG Reset = Adapter->IsIgb ? E1000_CTRL_RST : E1000_IGC_CTRL_DEV_RST;
     ULONG Value;
     ULONG Poll;
 
@@ -99,17 +170,17 @@ E1000IgcResetHardware(
     E1000IgcDelay(10000);
 
     Value = E1000_READ_REG(Adapter, E1000_REG_CTRL);
-    E1000_WRITE_REG(Adapter, E1000_REG_CTRL, Value | E1000_IGC_CTRL_DEV_RST);
+    E1000_WRITE_REG(Adapter, E1000_REG_CTRL, Value | Reset);
     E1000IgcDelay(5000);
     for (Poll = 0; Poll < E1000_IGC_RESET_POLL_COUNT; Poll++)
     {
-        if (!(E1000_READ_REG(Adapter, E1000_REG_CTRL) & E1000_IGC_CTRL_DEV_RST))
+        if (!(E1000_READ_REG(Adapter, E1000_REG_CTRL) & Reset))
             break;
         E1000IgcDelay(1000);
     }
     if (Poll == E1000_IGC_RESET_POLL_COUNT)
     {
-        DPRINT1("E1000: I225/I226 device reset did not complete\n");
+        DPRINT1("E1000: Device 0x%04x reset did not complete\n", Adapter->DeviceId);
         return NDIS_STATUS_HARD_ERRORS;
     }
 
@@ -120,7 +191,7 @@ E1000IgcResetHardware(
         E1000IgcDelay(1000);
     }
     if (Poll == E1000_IGC_AUTO_READ_POLL_COUNT)
-        DPRINT1("E1000: I225/I226 NVM auto-read did not complete\n");
+        DPRINT1("E1000: Device 0x%04x NVM auto-read did not complete\n", Adapter->DeviceId);
 
     E1000_WRITE_REG(Adapter, E1000_REG_IGC_EIMC, 0xFFFFFFFF);
     E1000_WRITE_REG(Adapter, E1000_REG_IMC, 0xFFFFFFFF);
@@ -130,8 +201,15 @@ E1000IgcResetHardware(
     Value &= ~(E1000_CTRL_LRST | E1000_CTRL_VME | E1000_CTRL_FRCSPD | E1000_CTRL_FRCDPLX);
     Value |= E1000_CTRL_ASDE | E1000_CTRL_SLU;
     E1000_WRITE_REG(Adapter, E1000_REG_CTRL, Value);
-    E1000_WRITE_REG(Adapter, E1000_REG_IGC_PHPM,
-                    E1000_READ_REG(Adapter, E1000_REG_IGC_PHPM) & ~E1000_IGC_PHPM_GO_LINKD);
+    if (Adapter->IsIgb)
+    {
+        E1000IgbStartLink(Adapter);
+    }
+    else
+    {
+        E1000_WRITE_REG(Adapter, E1000_REG_IGC_PHPM,
+                        E1000_READ_REG(Adapter, E1000_REG_IGC_PHPM) & ~E1000_IGC_PHPM_GO_LINKD);
+    }
 
     Adapter->CurrentPowerState = E1000PowerStateD0;
     Adapter->NdisPowerState = NdisDeviceStateD0;
@@ -178,7 +256,8 @@ E1000IgcStartQueues(
     Value &= ~(E1000_IGC_SRRCTL_BSIZEPKT_MASK | E1000_IGC_SRRCTL_DESCTYPE_MASK);
     Value |= E1000_IGC_SRRCTL_BSIZEPKT_2K | E1000_IGC_SRRCTL_DESCTYPE_ADV1;
     E1000_WRITE_REG(Adapter, E1000_REG_IGC_SRRCTL, Value);
-    if (!E1000IgcEnableQueue(Adapter, E1000_REG_IGC_RXDCTL, E1000_IGC_RXDCTL_THRESHOLDS))
+    if (!E1000IgcEnableQueue(Adapter, E1000_REG_IGC_RXDCTL,
+                              Adapter->IsIgb ? E1000_IGB_RXDCTL_THRESHOLDS : E1000_IGC_RXDCTL_THRESHOLDS))
         return NDIS_STATUS_HARD_ERRORS;
     E1000_WRITE_REG(Adapter, E1000_REG_RDT, RxQueue->Tail);
 
