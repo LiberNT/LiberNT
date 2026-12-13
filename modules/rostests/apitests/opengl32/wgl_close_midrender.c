@@ -25,6 +25,7 @@
 #define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE_VALUE 0x00020016
 #define BENCHMARK_RUN_MS 800
 #define GEARS_RUN_MS 300
+#define CHILD_COMMAND_LINE (MAX_PATH + 128)
 
 static LRESULT CALLBACK
 WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
@@ -145,6 +146,16 @@ RenderUntilExitFromThread(const char *ReadyName)
 }
 
 static void
+RenderAfterSignal(const char *Name)
+{
+    HANDLE Show = OpenEventA(SYNCHRONIZE, FALSE, Name);
+
+    if (Show == NULL || WaitForSingleObject(Show, INFINITE) != WAIT_OBJECT_0)
+        ExitProcess(2);
+    RenderUntilClosed(Name);
+}
+
+static void
 RenderFewFrames(void)
 {
     HWND Window;
@@ -162,16 +173,23 @@ RenderFewFrames(void)
     ExitProcess(0);
 }
 
+static void
+GetChildCommandLine(char CommandLine[CHILD_COMMAND_LINE], const char *Arguments)
+{
+    char **Argv;
+
+    winetest_get_mainargs(&Argv);
+    _snprintf(CommandLine, CHILD_COMMAND_LINE, "\"%s\" wgl_close_midrender %s", Argv[0], Arguments);
+    CommandLine[CHILD_COMMAND_LINE - 1] = 0;
+}
+
 static BOOL
 StartChild(const char *Arguments, PROCESS_INFORMATION *Process)
 {
-    char **Argv;
-    char CommandLine[MAX_PATH + 128];
+    char CommandLine[CHILD_COMMAND_LINE];
     STARTUPINFOA Startup = { sizeof(Startup) };
 
-    winetest_get_mainargs(&Argv);
-    _snprintf(CommandLine, sizeof(CommandLine), "\"%s\" wgl_close_midrender %s", Argv[0], Arguments);
-    CommandLine[sizeof(CommandLine) - 1] = 0;
+    GetChildCommandLine(CommandLine, Arguments);
     return CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process);
 }
 
@@ -185,6 +203,18 @@ PostCloseToWindow(HWND Window, LPARAM Param)
 
 /* Only a program that hangs before it shows a window reaches this limit */
 #define SHOW_LIMIT_MS 60000
+#define PUMP_BATCH 32
+#define PUMPS_BEFORE_WINDOW (4 * PUMP_BATCH)
+#define EARLY_EXIT_CODE 5
+
+typedef enum _START_RESULT
+{
+    START_FAILED,
+    START_EXITED,
+    START_WAIT_FAILED,
+    START_TIMED_OUT,
+    START_SHOWN
+} START_RESULT;
 
 static DWORD ShownThread;
 static HWND ShownWindow;
@@ -202,13 +232,23 @@ WindowShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chil
     }
 }
 
+static void
+PumpBatch(void)
+{
+    MSG Message;
+    ULONG Count;
+
+    for (Count = 0; Count < PUMP_BATCH && PeekMessageA(&Message, NULL, 0, 0, PM_REMOVE); ++Count)
+        DispatchMessageA(&Message);
+}
+
 /* A close posted before the program has a window reaches nobody: wait until it shows one */
-static BOOL
-StartAndWaitForWindow(const char *Path, PROCESS_INFORMATION *Process)
+static START_RESULT
+StartAndWaitForWindow(char *CommandLine, DWORD Limit, PROCESS_INFORMATION *Process, DWORD *ExitCode)
 {
     STARTUPINFOA Startup = { sizeof(Startup) };
+    START_RESULT Result = START_FAILED;
     HWINEVENTHOOK Hook;
-    MSG Message;
     DWORD Wait, Start, Passed;
 
     ShownThread = 0;
@@ -216,25 +256,67 @@ StartAndWaitForWindow(const char *Path, PROCESS_INFORMATION *Process)
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, 0, 0, WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
     if (Hook == NULL)
-        return FALSE;
-    ok(CreateProcessA(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process),
-       "%s failed to start: %lu\n", Path, GetLastError());
-    if (Process->hProcess != NULL)
+        return START_FAILED;
+    if (CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process))
     {
         ShownThread = Process->dwThreadId;
         Start = GetTickCount();
-        while (ShownWindow == NULL && (Passed = GetTickCount() - Start) < SHOW_LIMIT_MS)
+        for (;;)
         {
-            Wait = MsgWaitForMultipleObjects(1, &Process->hProcess, FALSE, SHOW_LIMIT_MS - Passed, QS_ALLINPUT);
-            if (Wait != WAIT_OBJECT_0 + 1)
+            PumpBatch();
+            if (ShownWindow != NULL)
+            {
+                Result = START_SHOWN;
                 break;
-            while (PeekMessageA(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageA(&Message);
+            }
+            Passed = GetTickCount() - Start;
+            Wait = MsgWaitForMultipleObjectsEx(1, &Process->hProcess, Passed < Limit ? Limit - Passed : 0,
+                                               QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                GetExitCodeProcess(Process->hProcess, ExitCode);
+                Result = START_EXITED;
+                break;
+            }
+            if (Wait == WAIT_FAILED)
+            {
+                Result = START_WAIT_FAILED;
+                break;
+            }
+            if (Passed >= Limit)
+            {
+                Result = START_TIMED_OUT;
+                break;
+            }
         }
-        ok(ShownWindow != NULL, "%s showed no window\n", Path);
+        if (Result != START_SHOWN)
+        {
+            if (Result != START_EXITED)
+            {
+                TerminateProcess(Process->hProcess, 3);
+                WaitForSingleObject(Process->hProcess, EXIT_LIMIT_MS);
+            }
+            CloseHandle(Process->hThread);
+            CloseHandle(Process->hProcess);
+            ZeroMemory(Process, sizeof(*Process));
+        }
     }
     UnhookWinEvent(Hook);
-    return Process->hProcess != NULL;
+    return Result;
+}
+
+static BOOL
+StartProgram(const char *Path, PROCESS_INFORMATION *Process)
+{
+    char CommandLine[MAX_PATH + 2];
+    START_RESULT Result;
+    DWORD ExitCode = 0;
+
+    _snprintf(CommandLine, sizeof(CommandLine), "\"%s\"", Path);
+    CommandLine[sizeof(CommandLine) - 1] = 0;
+    Result = StartAndWaitForWindow(CommandLine, SHOW_LIMIT_MS, Process, &ExitCode);
+    ok(Result == START_SHOWN, "%s showed no window: result %d, exit code %lu\n", Path, Result, ExitCode);
+    return Result == START_SHOWN;
 }
 
 static void
@@ -393,7 +475,7 @@ RunGearsCloseRound(ULONG Round)
         skip("glgears is not installed\n");
         return;
     }
-    if (!StartAndWaitForWindow(Path, &Process))
+    if (!StartProgram(Path, &Process))
         return;
     Sleep(GEARS_RUN_MS);
     Start = GetTickCount();
@@ -501,6 +583,96 @@ RunGearsPseudoConsoleRound(ULONG Round, BOOL CtrlC)
     CheckGpuStillRenders(Round);
 }
 
+static HANDLE ShowChild;
+static ULONG Pumps;
+
+/* Keeps the queue from ever getting empty */
+static LRESULT CALLBACK
+BusyWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_APP)
+    {
+        PostMessageA(Window, WM_APP, 0, 0);
+        if (++Pumps == PUMPS_BEFORE_WINDOW && ShowChild != NULL)
+            SetEvent(ShowChild);
+        return 0;
+    }
+    return DefWindowProcA(Window, Message, WParam, LParam);
+}
+
+static void
+TestWindowWait(void)
+{
+    PROCESS_INFORMATION Process = {0};
+    WNDCLASSA Class = {0};
+    char Name[64], Arguments[96], CommandLine[CHILD_COMMAND_LINE];
+    START_RESULT Result;
+    DWORD Wait, Code;
+    HANDLE Event;
+    HWND Busy;
+
+    Class.lpfnWndProc = BusyWindowProc;
+    Class.hInstance = GetModuleHandleA(NULL);
+    Class.lpszClassName = "wgl_close_midrender_busy";
+    RegisterClassA(&Class);
+    Busy = CreateWindowA(Class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Class.hInstance, NULL);
+    _snprintf(Name, sizeof(Name), "wgl_close_midrender_show_%lu", GetCurrentProcessId());
+    Name[sizeof(Name) - 1] = 0;
+    Event = CreateEventA(NULL, TRUE, FALSE, Name);
+    ok(Busy != NULL && Event != NULL, "setup failed: %lu\n", GetLastError());
+    if (Busy == NULL || Event == NULL)
+        goto Done;
+    PostMessageA(Busy, WM_APP, 0, 0);
+
+    /* The window comes only after the wait has handled several batches of messages */
+    _snprintf(Arguments, sizeof(Arguments), "late %s", Name);
+    Arguments[sizeof(Arguments) - 1] = 0;
+    GetChildCommandLine(CommandLine, Arguments);
+    Pumps = 0;
+    ShowChild = Event;
+    Code = 0;
+    Result = StartAndWaitForWindow(CommandLine, SHOW_LIMIT_MS, &Process, &Code);
+    ShowChild = NULL;
+    ok(Result == START_SHOWN, "late window: result %d, exit code %lu\n", Result, Code);
+    ok(Pumps >= PUMPS_BEFORE_WINDOW, "the window came after %lu messages\n", Pumps);
+    if (Result == START_SHOWN)
+    {
+        EnumThreadWindows(Process.dwThreadId, PostCloseToWindow, 0);
+        Wait = WaitForSingleObject(Process.hProcess, EXIT_LIMIT_MS);
+        ok(Wait == WAIT_OBJECT_0, "late window: process did not exit after close: %lu\n", Wait);
+        Code = 1;
+        if (Wait != WAIT_OBJECT_0)
+            TerminateProcess(Process.hProcess, 3);
+        else if (GetExitCodeProcess(Process.hProcess, &Code))
+            ok(Code == 0, "late window: exit code %lu\n", Code);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+    }
+    ResetEvent(Event);
+
+    GetChildCommandLine(CommandLine, "leave");
+    Code = 0;
+    Result = StartAndWaitForWindow(CommandLine, SHOW_LIMIT_MS, &Process, &Code);
+    ok(Result == START_EXITED && Code == EARLY_EXIT_CODE, "early exit: result %d, exit code %lu\n", Result, Code);
+    ok(Process.hProcess == NULL, "early exit: the process is still open\n");
+
+    /* Nobody signals this child, and the limit has passed from the start */
+    GetChildCommandLine(CommandLine, Arguments);
+    Result = StartAndWaitForWindow(CommandLine, 0, &Process, &Code);
+    ok(Result == START_TIMED_OUT, "no window: result %d\n", Result);
+    ok(Process.hProcess == NULL, "no window: the process is still open\n");
+
+    strcpy(CommandLine, "wgl_close_midrender_missing.exe");
+    Result = StartAndWaitForWindow(CommandLine, SHOW_LIMIT_MS, &Process, &Code);
+    ok(Result == START_FAILED, "missing program: result %d\n", Result);
+
+Done:
+    if (Event != NULL)
+        CloseHandle(Event);
+    if (Busy != NULL)
+        DestroyWindow(Busy);
+}
+
 static void
 RunBenchmarkRound(void)
 {
@@ -515,7 +687,7 @@ RunBenchmarkRound(void)
         skip("glmark2 is not installed\n");
         return;
     }
-    if (!StartAndWaitForWindow(Path, &Process))
+    if (!StartProgram(Path, &Process))
         return;
     Sleep(BENCHMARK_RUN_MS);
     Start = GetTickCount();
@@ -546,11 +718,19 @@ START_TEST(wgl_close_midrender)
         RenderUntilExitFromThread(Argv[3]);
         return;
     }
+    if (Argc >= 4 && strcmp(Argv[2], "late") == 0)
+    {
+        RenderAfterSignal(Argv[3]);
+        return;
+    }
+    if (Argc >= 3 && strcmp(Argv[2], "leave") == 0)
+        ExitProcess(EARLY_EXIT_CODE);
     if (Argc >= 3 && strcmp(Argv[2], "frames") == 0)
     {
         RenderFewFrames();
         return;
     }
+    TestWindowWait();
     for (Round = 0; Round < ROUNDS; ++Round)
         RunRound(Round, (Round & 1) != 0);
     RunBenchmarkRound();
