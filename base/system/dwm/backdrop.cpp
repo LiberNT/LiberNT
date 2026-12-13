@@ -295,6 +295,20 @@ BuildMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     return Count;
 }
 
+static BOOL
+FilterShown(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *Plan, LONG OriginX, LONG OriginY, const RECT &Capture)
+{
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+    RECT Bands[4], Shown = {};
+    ULONG Count = 0;
+
+    if (Plan->Mask == DwmBackdropMaskNonClient && DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+        Count = BuildMaskBands(Window, &Geometry, Plan->Mask, Bands);
+    for (ULONG Index = 0; Index < Count; ++Index)
+        DwmGpuDamageUnion(&Shown, &Bands[Index]);
+    return DwmGpuInternalFilterCapture(Capture, Plan->Filter, Count != 0 ? &Shown : NULL, &g_Backdrop.PendingCapture);
+}
+
 } // namespace
 
 extern "C" void
@@ -340,7 +354,7 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return TRUE;
     }
 
-    if (!DwmGpuInternalFilterCapture(Capture, Plan.Filter, &g_Backdrop.PendingCapture))
+    if (!FilterShown(Window, &Plan, OriginX, OriginY, Capture))
         return FALSE;
 
     g_Backdrop.PendingSurfaceId = Window->SurfaceId;
@@ -427,7 +441,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             {
                 return TRUE;
             }
-            if (!DwmGpuInternalFilterCapture(Capture, Plan.Filter, &g_Backdrop.PendingCapture))
+            if (!FilterShown(Window, &Plan, OriginX, OriginY, Capture))
                 return FALSE;
         }
         const DwmGpuBlurResult &Blur = g_Backdrop.PendingCapture;
