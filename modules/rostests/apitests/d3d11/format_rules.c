@@ -7,7 +7,7 @@
 
 #define COBJMACROS
 #include <apitest.h>
-#include <d3d11.h>
+#include <d3d11_2.h>
 #include <dxgi.h>
 
 static HRESULT Support2(ID3D11Device *device, DXGI_FORMAT format, UINT *support2)
@@ -39,6 +39,105 @@ static BOOL Shares(ID3D11Device *device)
     return handle != NULL;
 }
 
+static BOOL KnownFormat(UINT format)
+{
+    return format <= DXGI_FORMAT_B4G4R4A4_UNORM && format != DXGI_FORMAT_R1_UNORM;
+}
+
+static BOOL PartialDepthFormat(UINT format)
+{
+    return format == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS || format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT
+            || format == DXGI_FORMAT_R24_UNORM_X8_TYPELESS || format == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+}
+
+static BOOL TypelessOrSrgbFormat(UINT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS: case DXGI_FORMAT_R32G32B32_TYPELESS:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS: case DXGI_FORMAT_R32G32_TYPELESS:
+        case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        case DXGI_FORMAT_R16G16_TYPELESS: case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_R24G8_TYPELESS:
+        case DXGI_FORMAT_R8G8_TYPELESS: case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_R8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static void CheckFormatNumber(ID3D11Device *device, ID3D11Device2 *device2, const char *name, UINT format)
+{
+    const BOOL known = KnownFormat(format);
+    UINT support = 0xcdcdcdcd, samples, levels;
+    HRESULT hr;
+
+    if (!known)
+    {
+        hr = ID3D11Device_CheckFormatSupport(device, format, &support);
+        ok(hr == E_FAIL && !support, "%s format %#x support: %#lx, %#x\n", name, format, hr, support);
+        levels = 0xcdcdcdcd;
+        hr = ID3D11Device2_CheckMultisampleQualityLevels1(device2, format, 4, 0, &levels);
+        ok(hr == E_INVALIDARG && levels == 0xcdcdcdcd, "%s format %#x: %#lx, %#x levels\n", name, format, hr, levels);
+        levels = 0xcdcdcdcd;
+        hr = ID3D11Device2_CheckMultisampleQualityLevels1(device2, format, 4,
+                D3D11_CHECK_MULTISAMPLE_QUALITY_LEVELS_TILED_RESOURCE, &levels);
+        ok(hr == E_INVALIDARG && levels == 0xcdcdcdcd, "%s tiled format %#x: %#lx, %#x levels\n", name, format, hr,
+           levels);
+    }
+    if (TypelessOrSrgbFormat(format))
+    {
+        ID3D11Device_CheckFormatSupport(device, format, &support);
+        ok(!(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW), "%s format %#x: typed UAV in %#x\n", name,
+           format, support);
+    }
+    for (samples = 1; samples <= D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT; samples *= 2)
+    {
+        levels = 0xcdcdcdcd;
+        hr = ID3D11Device_CheckMultisampleQualityLevels(device, format, samples, &levels);
+        if (!known)
+            ok(hr == E_INVALIDARG && levels == 0xcdcdcdcd, "%s format %#x, %u samples: %#lx, %#x levels\n", name, format, samples, hr,
+               levels);
+        else if (samples == 1)
+            ok(hr == S_OK && levels == 1, "%s format %#x, 1 sample: %#lx, %#x levels\n", name, format, hr, levels);
+        else if (PartialDepthFormat(format))
+            ok(hr == S_OK && !levels, "%s format %#x, %u samples: %#lx, %#x levels\n", name, format, samples, hr,
+               levels);
+        else
+            ok(hr == S_OK && levels != 0xcdcdcdcd, "%s format %#x, %u samples: %#lx, %#x levels\n", name, format,
+               samples, hr, levels);
+    }
+}
+
+static void CheckFormatNumbers(D3D_DRIVER_TYPE type, const char *name)
+{
+    ID3D11Device *device = NULL;
+    ID3D11Device2 *device2 = NULL;
+    UINT format;
+    HRESULT hr;
+
+    hr = D3D11CreateDevice(NULL, type, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL, NULL);
+    if (FAILED(hr))
+    {
+        skip("no %s device: %#lx\n", name, hr);
+        return;
+    }
+    hr = ID3D11Device_QueryInterface(device, &IID_ID3D11Device2, (void **)&device2);
+    ok(hr == S_OK, "%s: ID3D11Device2: %#lx\n", name, hr);
+    if (FAILED(hr))
+    {
+        ID3D11Device_Release(device);
+        return;
+    }
+    for (format = 1; format <= DXGI_FORMAT_A4B4G4R4_UNORM + 1; ++format)
+        CheckFormatNumber(device, device2, name, format);
+    CheckFormatNumber(device, device2, name, 0x7fffffff);
+    ID3D11Device2_Release(device2);
+    ID3D11Device_Release(device);
+}
+
 START_TEST(format_rules)
 {
     static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -47,6 +146,9 @@ START_TEST(format_rules)
     ID3D11Device *device = NULL;
     UINT support2;
     HRESULT hr;
+
+    CheckFormatNumbers(D3D_DRIVER_TYPE_WARP, "WARP");
+    CheckFormatNumbers(D3D_DRIVER_TYPE_HARDWARE, "hardware");
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL);
     if (FAILED(hr))

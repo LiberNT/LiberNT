@@ -437,7 +437,7 @@ SIZE_T Native12PipelineLibrary::SerializedSize()
 {
     SIZE_T size = sizeof(Native12LibraryHeader) + count * sizeof(Native12LibraryRecord);
     for (UINT i = 0; i < count; ++i) size += (wcslen(entries[i].name) + 1) * sizeof(WCHAR);
-    if (driver_created && device->functions.pfnCalcSerializedLibrarySize)
+    if (count && driver_created && device->functions.pfnCalcSerializedLibrarySize)
         size += device->functions.pfnCalcSerializedLibrarySize(device->driver_device, driver);
     return size;
 }
@@ -449,7 +449,7 @@ HRESULT Native12PipelineLibrary::SerializeInto(BYTE *data, SIZE_T size)
     HRESULT hr;
 
     for (UINT i = 0; i < count; ++i) names_size += (wcslen(entries[i].name) + 1) * sizeof(WCHAR);
-    if (driver_created && device->functions.pfnCalcSerializedLibrarySize && device->functions.pfnSerializeLibrary)
+    if (count && driver_created && device->functions.pfnCalcSerializedLibrarySize && device->functions.pfnSerializeLibrary)
         driver_size = device->functions.pfnCalcSerializedLibrarySize(device->driver_device, driver);
     SIZE_T total = sizeof(header) + count * sizeof(Native12LibraryRecord) + names_size + driver_size;
     if (!data || size < total) return E_INVALIDARG;

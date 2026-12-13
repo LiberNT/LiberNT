@@ -304,6 +304,7 @@ windows/system32/ctfmon.exe
 windows/system32/d2d1.dll
 windows/system32/d3d10.dll
 windows/system32/d3d10_1.dll
+windows/system32/d3d10_1core.dll
 windows/system32/d3d10core.dll
 windows/system32/d3d11.dll
 windows/system32/d3d12.dll
@@ -1108,6 +1109,7 @@ windows/syswow64/ctfmon.exe
 windows/syswow64/d2d1.dll
 windows/syswow64/d3d10.dll
 windows/syswow64/d3d10_1.dll
+windows/syswow64/d3d10_1core.dll
 windows/syswow64/d3d10core.dll
 windows/syswow64/d3d11.dll
 windows/syswow64/d3d12.dll
