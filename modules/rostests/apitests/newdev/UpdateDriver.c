@@ -199,22 +199,36 @@ CheckUpdate(LPCWSTR HardwareId, LPCWSTR Inf, DWORD Flags, DWORD Expected, BOOL E
     ok_(__FILE__, Line)(Reboot == ExpectedReboot, "reboot %d, expected %d\n", Reboot, ExpectedReboot);
 }
 
-START_TEST(UpdateDriver)
+/* Every file of the test is in this directory, so nothing else can own or replace one of them */
+static
+BOOL
+CreateTestDirectory(LPWSTR Directory)
 {
-    WCHAR TempDir[MAX_PATH], Inf[MAX_PATH], Missing[MAX_PATH];
-    HANDLE File;
-    DWORD Written;
-    BOOL Wow64 = FALSE;
+    WCHAR Temp[MAX_PATH];
+    DWORD Length;
 
-    GetTempPathW(RTL_NUMBER_OF(TempDir), TempDir);
-    swprintf(Inf, RTL_NUMBER_OF(Inf), L"%lslntnewdev.inf", TempDir);
-    swprintf(Missing, RTL_NUMBER_OF(Missing), L"%lslntnewdev-missing.inf", TempDir);
-    File = CreateFileW(Inf, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
+    Length = GetTempPathW(RTL_NUMBER_OF(Temp), Temp);
+    return Length != 0 && Length < RTL_NUMBER_OF(Temp) && GetTempFileNameW(Temp, L"lnt", 0, Directory) != 0 &&
+           DeleteFileW(Directory) && CreateDirectoryW(Directory, NULL);
+}
+
+static
+VOID
+TestUpdateErrors(LPCWSTR Directory)
+{
+    WCHAR Prefix[MAX_PATH], Inf[MAX_PATH], Missing[MAX_PATH];
+    BOOL Wow64 = FALSE, Ret;
+
+    if (_snwprintf(Prefix, RTL_NUMBER_OF(Prefix), L"%ls\\", Directory) < 0 ||
+        !FormatTestPath(Inf, RTL_NUMBER_OF(Inf), Prefix, L"other", L"") ||
+        !FormatTestPath(Missing, RTL_NUMBER_OF(Missing), Prefix, L"missing", L""))
+    {
         return;
-    ok(WriteFile(File, TestInf, sizeof(TestInf) - 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-    CloseHandle(File);
+    }
+    Ret = CreateTestFile(Inf, TestInf, sizeof(TestInf) - 1);
+    ok(Ret, "could not create %ls, error %lu\n", Inf, GetLastError());
+    if (!Ret)
+        return;
 
     IsWow64Process(GetCurrentProcess(), &Wow64);
     if (Wow64)
@@ -230,8 +244,21 @@ START_TEST(UpdateDriver)
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, INSTALLFLAG_FORCE, ERROR_NO_SUCH_DEVINST, FALSE, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Missing, 0, ERROR_FILE_NOT_FOUND, 7, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, 0x8, ERROR_INVALID_FLAGS, 7, __LINE__);
-        TestPresentDevice(TempDir, Inf);
+        TestPresentDevice(Prefix, Inf);
     }
 
-    DeleteFileW(Inf);
+    ok(DeleteFileW(Inf), "could not delete %ls, error %lu\n", Inf, GetLastError());
+}
+
+START_TEST(UpdateDriver)
+{
+    WCHAR Directory[MAX_PATH];
+    BOOL Ret;
+
+    Ret = CreateTestDirectory(Directory);
+    ok(Ret, "could not create a directory for the test, error %lu\n", GetLastError());
+    if (!Ret)
+        return;
+    TestUpdateErrors(Directory);
+    ok(RemoveDirectoryW(Directory), "could not remove %ls, error %lu\n", Directory, GetLastError());
 }
