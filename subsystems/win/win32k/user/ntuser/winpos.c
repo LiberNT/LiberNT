@@ -2361,6 +2361,12 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       WinPos.flags &= ~SWP_NOZORDER;
    }
 
+   bLayeredChange = (WinPos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !(WinPos.flags & SWP_NOZORDER) ||
+                    NewWindowRect.left != Window->rcWindow.left || NewWindowRect.top != Window->rcWindow.top ||
+                    NewWindowRect.right != Window->rcWindow.right || NewWindowRect.bottom != Window->rcWindow.bottom;
+   if (bLayeredChange)
+      IntLayeredChangeBegin(Window);
+
    CompositionSurfaceBefore = IntCompositionGetRedirectSurface(Window);
    bCompositedPureMove =
       CompositionSurfaceBefore != NULL &&
@@ -2440,11 +2446,6 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
 
    OldPrev = Window->spwndPrev;
    OldTopmost = Window->ExStyle & WS_EX_TOPMOST;
-   bLayeredChange = (WinPos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !(WinPos.flags & SWP_NOZORDER) ||
-                    NewWindowRect.left != Window->rcWindow.left || NewWindowRect.top != Window->rcWindow.top ||
-                    NewWindowRect.right != Window->rcWindow.right || NewWindowRect.bottom != Window->rcWindow.bottom;
-   if (bLayeredChange)
-      IntLayeredLeaveScreen(Window);
 
    /* Validate link windows. (also take into account shell window in hwndShellWindow) */
    if (!(WinPos.flags & SWP_NOZORDER) && WinPos.hwnd != UserGetShellWindow())
@@ -2581,7 +2582,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       DceResetActiveDCEs(Window); // For WS_VISIBLE changes.
    }
    if (bLayeredChange)
-      IntLayeredDraw(Window);
+      IntLayeredStepAside(Window);
 
    // Change or update, set send non-client paint flag.
    if ( !Entry->bSilent && Window->style & WS_VISIBLE &&
@@ -2909,6 +2910,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
    }
+   if (bLayeredChange)
+      IntLayeredChangeEnd(Window);
 
    if ((Window->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
    {

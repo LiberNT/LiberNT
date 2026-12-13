@@ -23,11 +23,21 @@ typedef struct _LRD_PROP
    SIZE     Size;
    HBITMAP  hbmPicture;
    HBITMAP  hbmBeneath;
-   HWND     hwndPainter;
-   BYTE     PainterFound;
+   ULONG    Changes;
+   BYTE     Aside;
+   BYTE     DrawFailed;
 } LRD_PROP, *PLRD_PROP;
 
+typedef struct _LAYERED_PAINTER
+{
+   struct _LAYERED_PAINTER *Next;
+   HWND hWnd;
+   BOOL Change;
+} LAYERED_PAINTER, *PLAYERED_PAINTER;
+
 PWND g_UpdateLayeredDrawWnd = NULL;
+static PLAYERED_PAINTER g_LayeredPainters = NULL;
+static BOOL g_LayeredSkipPictures = FALSE;
 
 static PLRD_PROP
 IntGetLayeredProp(PWND pWnd, BOOL Create)
@@ -118,7 +128,7 @@ IntLayeredGetPicture(PWND pWnd)
 }
 
 /* Without composition a layered window shows nothing before it gets its attributes or its picture,
-   and while a window beneath it paints */
+   and while a window beneath it paints or changes */
 BOOL FASTCALL
 IntLayeredHasNoContent(PWND pWnd)
 {
@@ -127,7 +137,8 @@ IntLayeredHasNoContent(PWND pWnd)
    if (!(pWnd->ExStyle & WS_EX_LAYERED) || IntCompositionIsEnabled())
       return FALSE;
    pLrdProp = IntGetLayeredProp(pWnd, FALSE);
-   return !pLrdProp || pLrdProp->hwndPainter || (!pLrdProp->is_Layered && !pLrdProp->UpdateLayered && !pLrdProp->KeepsContent);
+   return !pLrdProp || pLrdProp->Aside || (g_LayeredSkipPictures && pLrdProp->UpdateLayered) ||
+          (!pLrdProp->is_Layered && !pLrdProp->UpdateLayered && !pLrdProp->KeepsContent);
 }
 
 VOID FASTCALL
@@ -145,8 +156,8 @@ IntLayeredOnStyleChange(PWND pWnd)
    DceResetActiveDCEs(pWnd);
 }
 
-/* Puts back what the window covers. Call it before the window moves, hides or changes its place in the Z-order */
-VOID FASTCALL
+/* Puts back what the window covers */
+static VOID
 IntLayeredLeaveScreen(PWND pWnd)
 {
    PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
@@ -169,7 +180,8 @@ IntLayeredLeaveScreen(PWND pWnd)
    IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
 }
 
-/* TODO: the copy of the screen beneath is only renewed for windows that paint between BeginPaint and EndPaint */
+/* TODO: a window beneath that draws outside BeginPaint and EndPaint does not renew this copy, and while one paints
+   between them the layered window is off the screen */
 static BOOL
 IntLayeredCopyBeneath(PLRD_PROP pLrdProp, HDC hdc)
 {
@@ -245,7 +257,7 @@ IntLayeredDraw(PWND pWnd)
    HDC hdc, hdcBuffer = NULL, hdcPicture = NULL, hdcBeneath = NULL;
    BOOL Ret = FALSE;
 
-   if (!pLrdProp || pLrdProp->hwndPainter || !IntIsWindowVisible(pWnd))
+   if (!pLrdProp || pLrdProp->Aside || !IntIsWindowVisible(pWnd))
       return TRUE;
    hdc = IntLayeredGetDC(pWnd);
    if (!hdc)
@@ -274,75 +286,233 @@ IntLayeredDraw(PWND pWnd)
    return Ret;
 }
 
-/* The layered windows above what can be seen of a window step aside while it paints, so that it can paint beneath them */
-VOID FASTCALL
-IntLayeredPaintBegin(PWND pWnd)
+static PLAYERED_PAINTER *
+IntLayeredFindPainter(HWND hWnd, BOOL Change)
 {
-   PWND Root, Window;
-   PLRD_PROP pLrdProp;
+   PLAYERED_PAINTER *Link;
+
+   for (Link = &g_LayeredPainters; *Link; Link = &(*Link)->Next)
+   {
+      if ((*Link)->hWnd == hWnd && (*Link)->Change == Change)
+         return Link;
+   }
+   return NULL;
+}
+
+static VOID
+IntLayeredAddPainter(HWND hWnd, BOOL Change)
+{
+   PLAYERED_PAINTER Painter = ExAllocatePoolWithTag(PagedPool, sizeof(*Painter), USERTAG_REDIRECT);
+
+   if (!Painter)
+      return;
+   Painter->hWnd = hWnd;
+   Painter->Change = Change;
+   Painter->Next = g_LayeredPainters;
+   g_LayeredPainters = Painter;
+}
+
+static BOOL
+IntLayeredRemovePainter(HWND hWnd, BOOL Change)
+{
+   PLAYERED_PAINTER *Link = IntLayeredFindPainter(hWnd, Change), Painter;
+
+   if (!Link)
+      return FALSE;
+   Painter = *Link;
+   *Link = Painter->Next;
+   ExFreePoolWithTag(Painter, USERTAG_REDIRECT);
+   return TRUE;
+}
+
+static BOOL
+IntLayeredIsAbove(PWND pWnd, PWND Lower)
+{
+   PWND Window;
+
+   for (Window = pWnd->spwndNext; Window; Window = Window->spwndNext)
+   {
+      if (Window == Lower)
+         return TRUE;
+   }
+   return FALSE;
+}
+
+static BOOL
+IntLayeredHasPainterBeneath(PWND pWnd)
+{
+   PLAYERED_PAINTER Painter;
+   PWND Window, Root;
    PREGION VisRgn;
-   BOOL Found = FALSE;
+   BOOL Ret = FALSE;
    RECTL Rect;
 
-   if (IntCompositionIsEnabled())
-      return;
-   Root = UserGetAncestor(pWnd, GA_ROOT);
-   if (!Root || !Root->spwndParent || !IntIsWindowVisible(pWnd))
-      return;
-   for (Window = Root->spwndParent->spwndChild; Window && Window != Root; Window = Window->spwndNext)
+   ASSERT(!g_LayeredSkipPictures);
+   for (Painter = g_LayeredPainters; Painter && !Ret; Painter = Painter->Next)
    {
-      pLrdProp = IntLayeredGetPicture(Window);
-      if (!pLrdProp || pLrdProp->hwndPainter || !IntIsWindowVisible(Window) ||
-          !RECTL_bIntersectRect(&Rect, &Window->rcWindow, &pWnd->rcWindow))
+      Window = ValidateHwndNoErr(Painter->hWnd);
+      Root = Window ? UserGetAncestor(Window, GA_ROOT) : NULL;
+      if (!Root || !IntIsWindowVisible(Window) || !RECTL_bIntersectRect(&Rect, &pWnd->rcWindow, &Window->rcWindow) ||
+          !IntLayeredIsAbove(pWnd, Root))
       {
          continue;
       }
-      pLrdProp->hwndPainter = UserHMGetHandle(pWnd);
-      pLrdProp->PainterFound = TRUE;
-      Found = TRUE;
+      g_LayeredSkipPictures = TRUE;
+      VisRgn = VIS_ComputeVisibleRegion(Window, FALSE, FALSE, FALSE);
+      g_LayeredSkipPictures = FALSE;
+      if (VisRgn)
+      {
+         Ret = REGION_RectInRegion(VisRgn, &pWnd->rcWindow);
+         REGION_Delete(VisRgn);
+      }
    }
-   if (!Found)
-      return;
+   return Ret;
+}
 
-   /* None of them clips this region, because a layered window has no content while it has a painter */
-   VisRgn = VIS_ComputeVisibleRegion(pWnd, FALSE, FALSE, FALSE);
-   for (Window = Root->spwndParent->spwndChild; Window && Window != Root; Window = Window->spwndNext)
+static BOOL
+IntLayeredMustStepAside(PWND pWnd, PLRD_PROP pLrdProp)
+{
+   PLRD_PROP pLowerProp;
+   PWND Lower;
+   RECTL Rect;
+
+   if (pLrdProp->Changes)
+      return TRUE;
+   if (!IntIsWindowVisible(pWnd))
+      return FALSE;
+   for (Lower = pWnd->spwndNext; Lower; Lower = Lower->spwndNext)
    {
-      pLrdProp = IntLayeredGetPicture(Window);
-      if (!pLrdProp || !pLrdProp->PainterFound)
-         continue;
-      ASSERT(pLrdProp->hwndPainter == UserHMGetHandle(pWnd));
-      pLrdProp->PainterFound = FALSE;
-      if (!VisRgn || !REGION_RectInRegion(VisRgn, &Window->rcWindow))
-         pLrdProp->hwndPainter = NULL;
+      pLowerProp = IntLayeredGetPicture(Lower);
+      if (pLowerProp && pLowerProp->Aside && IntIsWindowVisible(Lower) &&
+          RECTL_bIntersectRect(&Rect, &pWnd->rcWindow, &Lower->rcWindow))
+      {
+         return TRUE;
+      }
    }
-   if (VisRgn)
-      REGION_Delete(VisRgn);
-   for (Window = Root->spwndParent->spwndChild; Window && Window != Root; Window = Window->spwndNext)
+   return IntLayeredHasPainterBeneath(pWnd);
+}
+
+static PWND
+IntLayeredGetBottom(PWND Parent)
+{
+   PWND Window = Parent ? Parent->spwndChild : NULL;
+
+   while (Window && Window->spwndNext)
+      Window = Window->spwndNext;
+   return Window;
+}
+
+/* The lowest window is checked first, because a layered window takes along those above it that overlap it.
+   The highest one leaves first, because its copy of the screen shows the ones beneath it */
+static VOID
+IntLayeredLeaveParent(PWND Parent)
+{
+   PLRD_PROP pLrdProp;
+   BOOL Found = FALSE;
+   PWND Window;
+
+   for (Window = IntLayeredGetBottom(Parent); Window; Window = Window->spwndPrev)
    {
       pLrdProp = IntLayeredGetPicture(Window);
-      if (!pLrdProp || pLrdProp->hwndPainter != UserHMGetHandle(pWnd))
+      if (pLrdProp && !pLrdProp->Aside && IntLayeredMustStepAside(Window, pLrdProp))
+      {
+         pLrdProp->Aside = TRUE;
+         Found = TRUE;
+      }
+   }
+   for (Window = Found ? Parent->spwndChild : NULL; Window; Window = Window->spwndNext)
+   {
+      pLrdProp = IntLayeredGetPicture(Window);
+      if (pLrdProp && pLrdProp->Aside && pLrdProp->hbmBeneath)
+      {
+         IntLayeredLeaveScreen(Window);
+         DceResetActiveDCEs(Window);
+      }
+   }
+}
+
+/* The lowest window returns first, so that the ones above it copy and cover its new picture */
+static VOID
+IntLayeredReturnParent(PWND Parent)
+{
+   PLRD_PROP pLrdProp;
+   PWND Window;
+
+   for (Window = IntLayeredGetBottom(Parent); Window; Window = Window->spwndPrev)
+   {
+      pLrdProp = IntLayeredGetPicture(Window);
+      if (!pLrdProp || !pLrdProp->Aside || IntLayeredMustStepAside(Window, pLrdProp))
          continue;
-      IntLayeredLeaveScreen(Window);
+      ASSERT(pLrdProp->hbmBeneath == NULL);
+      pLrdProp->Aside = FALSE;
       DceResetActiveDCEs(Window);
+      pLrdProp->DrawFailed = !IntLayeredDraw(Window);
    }
+}
+
+static PWND
+IntLayeredGetRootParent(PWND pWnd)
+{
+   PWND Root = UserGetAncestor(pWnd, GA_ROOT);
+
+   return Root && Root->spwndParent != pWnd->spwndParent ? Root->spwndParent : NULL;
+}
+
+/* Takes the layered windows off the screen that cover a window which paints or changes, at its current place */
+VOID FASTCALL
+IntLayeredStepAside(PWND pWnd)
+{
+   ASSERT(UserIsEnteredExclusive());
+   if (IntCompositionIsEnabled())
+      return;
+   IntLayeredLeaveParent(IntLayeredGetRootParent(pWnd));
+   IntLayeredLeaveParent(pWnd->spwndParent);
+}
+
+VOID FASTCALL
+IntLayeredPaintBegin(PWND pWnd)
+{
+   if (IntCompositionIsEnabled() || !IntIsWindowVisible(pWnd))
+      return;
+   if (!IntLayeredFindPainter(UserHMGetHandle(pWnd), FALSE))
+      IntLayeredAddPainter(UserHMGetHandle(pWnd), FALSE);
+   IntLayeredStepAside(pWnd);
 }
 
 VOID FASTCALL
 IntLayeredPaintEnd(HWND hWnd)
 {
-   PWND Desktop = UserGetDesktopWindow(), Window;
-   PLRD_PROP pLrdProp;
+   ASSERT(UserIsEnteredExclusive());
+   IntLayeredRemovePainter(hWnd, FALSE);
+   IntLayeredReturnParent(UserGetDesktopWindow());
+}
 
-   for (Window = Desktop ? Desktop->spwndChild : NULL; Window; Window = Window->spwndNext)
-   {
-      pLrdProp = (Window->ExStyle & WS_EX_LAYERED) ? IntGetLayeredProp(Window, FALSE) : NULL;
-      if (!pLrdProp || pLrdProp->hwndPainter != hWnd)
-         continue;
-      pLrdProp->hwndPainter = NULL;
-      DceResetActiveDCEs(Window);
-      IntLayeredDraw(Window);
-   }
+/* Call it before a window moves, hides, gets a new picture or changes its place in the Z-order, and
+   IntLayeredChangeEnd afterwards. The calls can be nested */
+VOID FASTCALL
+IntLayeredChangeBegin(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+
+   if (IntCompositionIsEnabled())
+      return;
+   IntLayeredAddPainter(UserHMGetHandle(pWnd), TRUE);
+   if (pLrdProp)
+      pLrdProp->Changes++;
+   IntLayeredStepAside(pWnd);
+}
+
+VOID FASTCALL
+IntLayeredChangeEnd(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+
+   IntLayeredStepAside(pWnd);
+   IntLayeredRemovePainter(UserHMGetHandle(pWnd), TRUE);
+   if (pLrdProp && pLrdProp->Changes)
+      pLrdProp->Changes--;
+   IntLayeredReturnParent(pWnd->spwndParent);
+   IntLayeredReturnParent(IntLayeredGetRootParent(pWnd));
 }
 
 /* The picture of a DIB section must not be one too: other processes draw it, and they cannot reach its memory */
@@ -419,6 +589,7 @@ IntLayeredFreePicture(PLRD_PROP pLrdProp)
 {
    IntLayeredFreeBitmap(&pLrdProp->hbmPicture);
    IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
+   pLrdProp->Aside = FALSE;
 }
 
 VOID FASTCALL
@@ -426,11 +597,14 @@ IntLayeredOnWindowDestroy(PWND pWnd)
 {
    PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
 
-   if (!pLrdProp)
-      return;
-   IntLayeredFreePicture(pLrdProp);
-   UserRemoveProp(pWnd, AtomLayer, TRUE);
-   ExFreePoolWithTag(pLrdProp, USERTAG_REDIRECT);
+   while (IntLayeredRemovePainter(UserHMGetHandle(pWnd), FALSE) || IntLayeredRemovePainter(UserHMGetHandle(pWnd), TRUE));
+   if (pLrdProp)
+   {
+      IntLayeredFreePicture(pLrdProp);
+      UserRemoveProp(pWnd, AtomLayer, TRUE);
+      ExFreePoolWithTag(pLrdProp, USERTAG_REDIRECT);
+   }
+   IntLayeredReturnParent(UserGetDesktopWindow());
 }
 
 BOOL FASTCALL
@@ -619,39 +793,42 @@ IntLayeredUpdatePicture(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const SI
       return FALSE;
    }
 
+   IntLayeredChangeBegin(pWnd);
    co_WinPosSetWindowPosSilent(pWnd, NewRect->left, NewRect->top, NewRect->right - NewRect->left,
                                NewRect->bottom - NewRect->top, flags);
    if (!hbmPicture && !pLrdProp->UpdateLayered)
+   {
+      IntLayeredChangeEnd(pWnd);
       return TRUE;
+   }
 
-   if (hbmPicture)
-      IntLayeredLeaveScreen(pWnd);
+   ASSERT(pLrdProp->hbmBeneath == NULL);
    Old = *pLrdProp;
    if (hbmPicture)
    {
-      IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
       pLrdProp->hbmPicture = hbmPicture;
       pLrdProp->Size = *Size;
    }
    IntSetUpdateLayeredAttributes(pWnd, info);
-   DceResetActiveDCEs(pWnd);
-   if (IntLayeredDraw(pWnd))
+   pLrdProp->DrawFailed = FALSE;
+   IntLayeredChangeEnd(pWnd);
+   if (!pLrdProp->DrawFailed)
    {
       if (hbmPicture)
          IntLayeredFreeBitmap(&Old.hbmPicture);
       return TRUE;
    }
 
-   IntLayeredLeaveScreen(pWnd);
-   IntLayeredFreeBitmap(&pLrdProp->hbmBeneath);
+   IntLayeredChangeBegin(pWnd);
+   ASSERT(pLrdProp->hbmBeneath == NULL);
    if (hbmPicture)
       IntLayeredFreeBitmap(&pLrdProp->hbmPicture);
-   Old.hbmBeneath = NULL;
+   Old.Aside = pLrdProp->Aside;
+   Old.Changes = pLrdProp->Changes;
    *pLrdProp = Old;
-   DceResetActiveDCEs(pWnd);
    co_WinPosSetWindowPosSilent(pWnd, OldRect->left, OldRect->top, OldRect->right - OldRect->left,
                                OldRect->bottom - OldRect->top, flags);
-   IntLayeredDraw(pWnd);
+   IntLayeredChangeEnd(pWnd);
    EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
    return FALSE;
 }
