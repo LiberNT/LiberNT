@@ -1556,6 +1556,9 @@ HRESULT CMenuSFToolbar::InternalHasSubMenu(INT iItem, INT index, DWORD_PTR dwDat
     HRESULT hr;
     LPCITEMIDLIST pidl = reinterpret_cast<LPITEMIDLIST>(dwData);
 
+    if (!pidl)
+        return S_FALSE;
+
     SFGAOF attrs = SFGAO_FOLDER;
     hr = m_shellFolder->GetAttributesOf(1, &pidl, &attrs);
     if (FAILED_UNEXPECTEDLY(hr))
