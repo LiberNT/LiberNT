@@ -57,6 +57,7 @@ option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_WINED3D "Build native Direct3D runtime tests" ON)
 option(HOST_TEST_BUILDSYS "Run build system helper tests" ON)
+option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -152,6 +153,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
     add_subdirectory(sdbus)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PCI)
+    add_subdirectory(pci)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BUILDSYS)
