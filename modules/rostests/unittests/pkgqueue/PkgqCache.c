@@ -117,6 +117,40 @@ TestDiscardStaysInTheCache(VOID)
 }
 
 static VOID
+TestDiscardFolder(VOID)
+{
+    WCHAR Path[MAX_PATH], Folder[MAX_PATH], Nested[MAX_PATH], Outside[MAX_PATH];
+    PWSTR Last;
+
+    ok(PkgqCachePath(TestUrl[0], L"setup.exe", Path, ARRAYSIZE(Path)) == ERROR_SUCCESS, "path failed\n");
+    ok(WriteTestFile(Path), "cannot write %S\n", Path);
+    StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s.d", Path);
+    StringCchPrintfW(Nested, ARRAYSIZE(Nested), L"%s\\sub", Folder);
+    ok(CreateDirectoryW(Folder, NULL) && CreateDirectoryW(Nested, NULL), "cannot create %S\n", Nested);
+    StringCchCatW(Nested, ARRAYSIZE(Nested), L"\\inner.msi");
+    ok(WriteTestFile(Nested), "cannot write %S\n", Nested);
+    ok(SetFileAttributesW(Nested, FILE_ATTRIBUTE_READONLY), "cannot protect %S\n", Nested);
+
+    PkgqCacheDiscardFolder(Folder);
+    ok(!Exists(Folder), "the extracted folder %S is left\n", Folder);
+    ok(Exists(Path), "the package was removed with its extracted folder\n");
+
+    Last = wcsrchr(Path, L'\\');
+    *Last = UNICODE_NULL;
+    PkgqCacheDiscardFolder(Path);
+    ok(Exists(Path), "an entry was removed as an extracted folder\n");
+    *Last = L'\\';
+    PkgqCacheDiscard(Path);
+
+    GetTempPathW(ARRAYSIZE(Outside), Outside);
+    StringCchCatW(Outside, ARRAYSIZE(Outside), L"pkgqcache-outside");
+    ok(CreateDirectoryW(Outside, NULL), "cannot create %S\n", Outside);
+    PkgqCacheDiscardFolder(Outside);
+    ok(Exists(Outside), "a folder outside the cache was removed\n");
+    RemoveDirectoryW(Outside);
+}
+
+static VOID
 TestRootAccess(VOID)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
@@ -228,6 +262,7 @@ START_TEST(PkgqCache)
     TestRejectsFileNames();
     TestCommitReadyDiscard();
     TestDiscardStaysInTheCache();
+    TestDiscardFolder();
     TestRootAccess();
     TestCleanupKeepsRecentEntries();
     TestCleanupDropsLeftDownloads();

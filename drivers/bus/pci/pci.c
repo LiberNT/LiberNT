@@ -1184,6 +1184,8 @@ PciAddDevice(
     DeviceExtension->PhysicalDeviceObject = PhysicalDeviceObject;
     InitializeListHead(&DeviceExtension->SlotNotifyListHead);
     InitializeListHead(&DeviceExtension->ArbiterListHead);
+    InitializeListHead(&DeviceExtension->DeviceListHead);
+    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
 
     DeviceExtension->State = PciNotStarted;
 

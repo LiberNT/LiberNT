@@ -226,6 +226,26 @@ PkgqCacheDiscard(
     PkgqDeleteTree(Entry);
 }
 
+VOID
+PkgqCacheDiscardFolder(
+    _In_ PCWSTR Folder)
+{
+    WCHAR Root[MAX_PATH];
+    SIZE_T RootLength;
+    PCWSTR Name;
+
+    assert(Folder != NULL);
+    if (PkgqCacheRoot(Root, ARRAYSIZE(Root)) != ERROR_SUCCESS)
+        return;
+    RootLength = wcslen(Root);
+    if (_wcsnicmp(Folder, Root, RootLength) != 0 || Folder[RootLength] != L'\\' || wcsstr(Folder, L".."))
+        return;
+    Name = wcschr(Folder + RootLength + 1, L'\\');
+    if (!Name || (SIZE_T)(Name - (Folder + RootLength + 1)) != PKGQ_KEY_CHARS || !Name[1] || wcschr(Name + 1, L'\\'))
+        return;
+    PkgqDeleteTree(Folder);
+}
+
 static ULONGLONG
 PkgqDaysAgo(
     _In_ const FILETIME *Now,
