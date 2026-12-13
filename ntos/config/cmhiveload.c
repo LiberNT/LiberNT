@@ -477,7 +477,8 @@ CmpCmdHiveOpen(
                                  0,
                                  NewHive,
                                  Allocate,
-                                 CheckFlags);
+                                 CheckFlags,
+                                 FALSE);
 
     if (ImpersonationContext != NULL) PsRevertToSelf();
 
@@ -659,6 +660,86 @@ CmpOpenHiveRootByName(
 }
 
 static
+BOOLEAN
+CmpIsAppHiveName(
+    _In_ PCUNICODE_STRING Name)
+{
+    UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\REGISTRY\\A\\");
+    UNICODE_STRING Leaf;
+    USHORT Index;
+
+    if (!RtlPrefixUnicodeString(&Prefix, Name, TRUE)) return FALSE;
+
+    Leaf.Buffer = Name->Buffer + Prefix.Length / sizeof(WCHAR);
+    Leaf.Length = Name->Length - Prefix.Length;
+    Leaf.MaximumLength = Leaf.Length;
+    if (Leaf.Length == 0) return FALSE;
+
+    for (Index = 0; Index < Leaf.Length / sizeof(WCHAR); Index++)
+    {
+        if (Leaf.Buffer[Index] == OBJ_NAME_PATH_SEPARATOR) return FALSE;
+    }
+
+    return TRUE;
+}
+
+static
+NTSTATUS
+CmpCheckHiveFileAccess(
+    _In_ PCMHIVE CmHive,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    SECURITY_SUBJECT_CONTEXT Subject;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PFILE_OBJECT FileObject;
+    ACCESS_MASK Granted;
+    BOOLEAN Allocated;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (AccessMode == KernelMode) return STATUS_SUCCESS;
+    if (CmHive->FileHandles[HFILE_TYPE_PRIMARY] == NULL) return STATUS_ACCESS_DENIED;
+
+    Status = ObReferenceObjectByHandle(CmHive->FileHandles[HFILE_TYPE_PRIMARY],
+                                       0,
+                                       IoFileObjectType,
+                                       KernelMode,
+                                       (PVOID*)&FileObject,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = ObGetObjectSecurity(FileObject, &Descriptor, &Allocated);
+    if (NT_SUCCESS(Status))
+    {
+        if (Descriptor != NULL)
+        {
+            SeCaptureSubjectContext(&Subject);
+            SeLockSubjectContext(&Subject);
+            if (!SeAccessCheck(Descriptor,
+                               &Subject,
+                               TRUE,
+                               FILE_READ_DATA | FILE_WRITE_DATA,
+                               0,
+                               NULL,
+                               IoGetFileObjectGenericMapping(),
+                               AccessMode,
+                               &Granted,
+                               &Status))
+            {
+                ASSERT(!NT_SUCCESS(Status));
+            }
+            SeUnlockSubjectContext(&Subject);
+            SeReleaseSubjectContext(&Subject);
+        }
+        ObReleaseObjectSecurity(Descriptor, Allocated);
+    }
+
+    ObDereferenceObject(FileObject);
+    return Status;
+}
+
+static
 PCMHIVE
 CmpFindSharedAppHive(
     _In_ PCUNICODE_STRING FilePath)
@@ -709,6 +790,7 @@ CmpLoadHiveAtName(
 {
     UNICODE_STRING FilePath;
     BOOLEAN Allocate = TRUE;
+    BOOLEAN ForceAccessCheck;
     PCMHIVE CmHive = NULL;
     NTSTATUS Status;
 
@@ -721,11 +803,17 @@ CmpLoadHiveAtName(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if ((Flags & REG_APP_HIVE) == 0 &&
-        !SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
+    if (Flags & REG_APP_HIVE)
+    {
+        if (TargetKey->RootDirectory != NULL) return STATUS_INVALID_PARAMETER_1;
+        if (!CmpIsAppHiveName(TargetKey->ObjectName)) return STATUS_ACCESS_DENIED;
+    }
+    else if (!SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }
+
+    ForceAccessCheck = ((Flags & REG_APP_HIVE) != 0 && AccessMode != KernelMode);
 
     Status = CmpBuildHiveFilePath(SourceFile, AccessMode, &FilePath);
     if (!NT_SUCCESS(Status)) return Status;
@@ -738,8 +826,8 @@ CmpLoadHiveAtName(
         CmHive = CmpFindSharedAppHive(&FilePath);
         if (CmHive != NULL)
         {
-            Status = STATUS_SUCCESS;
-            if (RootHandle != NULL || RootBody != NULL)
+            Status = CmpCheckHiveFileAccess(CmHive, AccessMode);
+            if (NT_SUCCESS(Status) && (RootHandle != NULL || RootBody != NULL))
             {
                 Status = CmpOpenHiveRootByName(&CmHive->HiveRootPath,
                                                NULL,
@@ -764,7 +852,8 @@ CmpLoadHiveAtName(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 ForceAccessCheck);
     if (!NT_SUCCESS(Status))
     {
         ExReleasePushLockExclusive(&CmpLoadHiveLock);
@@ -1564,7 +1653,8 @@ CmpLoadHiveThread(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 FALSE);
     if (NT_SUCCESS(Status))
     {
         CmHive->Flags |= ListEntry->CmHiveFlags;
