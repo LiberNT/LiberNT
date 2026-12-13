@@ -2463,6 +2463,7 @@ DxgkpVidMmAttachUserSystemBacking(
     PVOID SystemVa;
 
     PAGED_CODE();
+    ASSERT(AccessMode == KernelMode || AccessMode == UserMode);
 
     if (Allocation == NULL || UserSystemMem == NULL ||
         Allocation->Size == 0 || Allocation->Size > MAXULONG ||
@@ -9369,7 +9370,7 @@ static NTSTATUS
 DxgkpCreateAllocationCaptured(
     _Inout_ D3DKMT_CREATEALLOCATION *pCreateAllocation,
     _In_ DXGKP_ALLOCATION_INFO_VERSION InfoVersion,
-    _In_ KPROCESSOR_MODE EmbeddedBufferMode)
+    _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
     PDXGKRNL_ADAPTER Adapter;
     PDXGKRNL_DEVICE Device;
@@ -9740,7 +9741,7 @@ DxgkpCreateAllocationCaptured(
         {
             Status = DxgkpVidMmAttachUserSystemBacking(TrackedAlloc,
                                                        AllocationInfo.pSystemMem,
-                                                       EmbeddedBufferMode);
+                                                       SystemMemoryMode);
             if (!NT_SUCCESS(Status))
             {
                 DxgkVidMmDereferenceAllocation(TrackedAlloc);
@@ -9978,6 +9979,7 @@ static NTSTATUS
 DxgkpCreateAllocationWithAccessModeVariant(
     _Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation,
     _In_ KPROCESSOR_MODE EmbeddedBufferMode,
+    _In_ KPROCESSOR_MODE SystemMemoryMode,
     _In_ DXGKP_ALLOCATION_INFO_VERSION InfoVersion)
 {
     D3DKMT_CREATEALLOCATION Captured;
@@ -10171,7 +10173,7 @@ DxgkpCreateAllocationWithAccessModeVariant(
 
     Status = DxgkpCreateAllocationCaptured(&Captured,
                                             InfoVersion,
-                                            EmbeddedBufferMode);
+                                            SystemMemoryMode);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     CoreSucceeded = TRUE;
@@ -10319,32 +10321,36 @@ NTSTATUS
 NTAPI
 DxgkpCreateAllocationWithAccessMode(
     _Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation,
-    _In_ KPROCESSOR_MODE EmbeddedBufferMode)
+    _In_ KPROCESSOR_MODE EmbeddedBufferMode,
+    _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
-    return DxgkpCreateAllocationWithAccessModeVariant(CreateAllocation, EmbeddedBufferMode, DxgkpAllocationInfoVersion1);
+    return DxgkpCreateAllocationWithAccessModeVariant(CreateAllocation, EmbeddedBufferMode, SystemMemoryMode,
+                                                      DxgkpAllocationInfoVersion1);
 }
 
 NTSTATUS
 NTAPI
 DxgkpCreateAllocation2WithAccessMode(
     _Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation,
-    _In_ KPROCESSOR_MODE EmbeddedBufferMode)
+    _In_ KPROCESSOR_MODE EmbeddedBufferMode,
+    _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
-    return DxgkpCreateAllocationWithAccessModeVariant(CreateAllocation, EmbeddedBufferMode, DxgkpAllocationInfoVersion2);
+    return DxgkpCreateAllocationWithAccessModeVariant(CreateAllocation, EmbeddedBufferMode, SystemMemoryMode,
+                                                      DxgkpAllocationInfoVersion2);
 }
 
 NTSTATUS
 DxgkCreateAllocation(
     _Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation)
 {
-    return DxgkpCreateAllocationWithAccessMode(CreateAllocation, KernelMode);
+    return DxgkpCreateAllocationWithAccessMode(CreateAllocation, KernelMode, KernelMode);
 }
 
 NTSTATUS
 DxgkCreateAllocation2(
     _Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation)
 {
-    return DxgkpCreateAllocation2WithAccessMode(CreateAllocation, KernelMode);
+    return DxgkpCreateAllocation2WithAccessMode(CreateAllocation, KernelMode, KernelMode);
 }
 
 static NTSTATUS
