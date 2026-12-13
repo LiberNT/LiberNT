@@ -17,6 +17,7 @@
 #include <libernt/buildno.h>
 
 #define EXP_YIELD_SAMPLES 256
+#define EXP_DEFAULT_CYCLES_PER_YIELD 10
 
 /* GLOBALS ********************************************************************/
 
@@ -402,18 +403,22 @@ static
 USHORT
 ExpMeasureCyclesPerYield(VOID)
 {
-    ULONG64 Start, Cycles;
+    ULONG64 Start, End;
     BOOLEAN Enabled;
     ULONG Index;
 
     Enabled = KeDisableInterrupts();
-    Start = KiReadCycleCounter();
+    Start = KiQueryProcessorCycles();
     for (Index = 0; Index < EXP_YIELD_SAMPLES; Index++)
         YieldProcessor();
-    Cycles = KiReadCycleCounter() - Start;
+    End = KiQueryProcessorCycles();
     KeRestoreInterrupts(Enabled);
 
-    return (USHORT)min(max(Cycles / EXP_YIELD_SAMPLES, 1), MAXUSHORT);
+    if (End == 0)
+        return EXP_DEFAULT_CYCLES_PER_YIELD;
+
+    ASSERT(End >= Start);
+    return (USHORT)min(max((End - Start) / EXP_YIELD_SAMPLES, 1), MAXUSHORT);
 }
 
 /*

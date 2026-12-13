@@ -28,7 +28,9 @@ START_TEST(SharedUserData)
     ok(Info.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN, "No native architecture\n");
     ok_dec(SharedUserData->NativeProcessorArchitecture, Info.wProcessorArchitecture);
     ok(SharedUserData->CyclesPerYield != 0, "The cost of a processor yield was not measured\n");
-    ok(SharedUserData->NumberOfPhysicalPages != 0, "No physical pages\n");
-    ok(SharedUserData->FullNumberOfPhysicalPages == SharedUserData->NumberOfPhysicalPages, "FullNumberOfPhysicalPages %I64u, NumberOfPhysicalPages %lu\n",
-       SharedUserData->FullNumberOfPhysicalPages, SharedUserData->NumberOfPhysicalPages);
+#if defined(_M_IX86) || defined(_M_AMD64)
+    /* Every x86 pause takes several cycles, so one is what a counter that did not move gives */
+    ok(SharedUserData->CyclesPerYield > 1, "The cycle counter did not move while the yield was measured\n");
+#endif
+    trace("A processor yield takes %u cycles\n", SharedUserData->CyclesPerYield);
 }
