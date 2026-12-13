@@ -401,7 +401,53 @@ void Test_GetSystemMetrics()
 
 }
 
+static
+VOID
+CheckFullScreenMetrics(
+    _In_ PCSTR Tag)
+{
+    RECT Work = { 0 };
+
+    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0), "%s: the work area is unknown\n", Tag);
+    ok(GetSystemMetrics(SM_CXFULLSCREEN) == Work.right - Work.left, "%s: SM_CXFULLSCREEN is %d in a work area %ld wide\n",
+       Tag, GetSystemMetrics(SM_CXFULLSCREEN), Work.right - Work.left);
+}
+
+static
+VOID
+TestModeChange(VOID)
+{
+    DEVMODEW Current = { 0 }, Mode = { 0 };
+    LONG Result;
+    DWORD i;
+
+    Current.dmSize = Mode.dmSize = sizeof(DEVMODEW);
+    ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode is unknown\n");
+    for (i = 0; EnumDisplaySettingsW(NULL, i, &Mode); i++)
+    {
+        if (Mode.dmBitsPerPel == Current.dmBitsPerPel && Mode.dmPelsWidth < Current.dmPelsWidth &&
+            Mode.dmPelsHeight <= Current.dmPelsHeight)
+            break;
+        Mode.dmPelsWidth = 0;
+    }
+    if (!Mode.dmPelsWidth)
+    {
+        skip("The display has no narrower mode\n");
+        return;
+    }
+    Result = ChangeDisplaySettingsW(&Mode, CDS_FULLSCREEN);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "Changing to %lux%lu returned %ld\n", Mode.dmPelsWidth, Mode.dmPelsHeight, Result);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return;
+    CheckFullScreenMetrics("Narrower mode");
+    Result = ChangeDisplaySettingsW(NULL, 0);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "Restoring the mode returned %ld\n", Result);
+    CheckFullScreenMetrics("Restored mode");
+}
+
 START_TEST(GetSystemMetrics)
 {
     Test_GetSystemMetrics();
+
+    TestModeChange();
 }
