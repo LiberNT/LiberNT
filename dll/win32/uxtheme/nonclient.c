@@ -1935,9 +1935,26 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
     return HTNOWHERE;
 }
 
+static BOOL
+ThemeFrameIsUnthemed(HWND hWnd, UINT Msg)
+{
+    DWORD Style = GetWindowLongW(hWnd, GWL_STYLE);
+    DWORD Error = GetLastError();
+    BOOL Unthemed;
+
+    if (Msg == WM_NCDESTROY || (Style & WS_CAPTION) != WS_CAPTION)
+        return FALSE;
+    Unthemed = GetNCCaptionTheme(hWnd, Style) == NULL;
+    SetLastError(Error);
+    return Unthemed;
+}
+
 LRESULT CALLBACK
 ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndProc)
 {
+    if (ThemeFrameIsUnthemed(hWnd, Msg))
+        return DefWndProc(hWnd, Msg, wParam, lParam);
+
     switch(Msg)
     {
     case WM_NCPAINT:
