@@ -58,6 +58,8 @@ foreach(_target IN LISTS EMU_AMD64_TARGETS)
     _emu_amd64_collect_linked_modules("${_target}")
 endforeach()
 
+compat_runtime_check_dynamic_modules("AMD64 guest" ${EMU_AMD64_TARGETS})
+
 get_property(_emu_amd64_linked_modules GLOBAL PROPERTY EMU_AMD64_LINKED_MODULES)
 set(_emu_amd64_missing_modules)
 foreach(_module IN LISTS _emu_amd64_linked_modules)
