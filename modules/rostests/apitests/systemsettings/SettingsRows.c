@@ -55,7 +55,7 @@ ContentGutter(HWND Window)
     return 0;
 }
 
-static VOID
+static BOOL
 MeasureSettings(SETTINGS *Settings)
 {
     UINT Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
@@ -63,26 +63,35 @@ MeasureSettings(SETTINGS *Settings)
     LONG Space, Width;
     HDC Dc;
 
-    GetClientRect(Settings->Window, &Client);
+    if (!Dpi || !GetClientRect(Settings->Window, &Client))
+    {
+        ok(0, "The Settings window could not be measured: %lu\n", GetLastError());
+        return FALSE;
+    }
     Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
     Width = min(Space, DIP(800));
     Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
     Settings->Right = Settings->Left + Width;
     RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     Dc = GetDC(Settings->Window);
-    Settings->Page = GetPixel(Dc, Settings->Left - DIP(20), DIP(200));
-    ReleaseDC(Settings->Window, Dc);
+    Settings->Page = Dc ? GetPixel(Dc, Settings->Left - DIP(20), DIP(200)) : CLR_INVALID;
+    if (Dc)
+        ReleaseDC(Settings->Window, Dc);
+    ok(Settings->Page != CLR_INVALID, "The page colour of the Settings window could not be read\n");
+    return Settings->Page != CLR_INVALID;
 }
 
 /* The window is larger on a larger screen: there the texts don't wrap and the pages don't scroll */
-static VOID
+static BOOL
 ShrinkSettings(SETTINGS *Settings)
 {
     UINT Dpi = Settings->Dpi;
+    BOOL Shrunk;
 
-    ok(SetWindowPos(Settings->Window, NULL, 0, 0, DIP(760), DIP(560), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
-       "The Settings window could not be made smaller: %lu\n", GetLastError());
-    MeasureSettings(Settings);
+    Shrunk = SetWindowPos(Settings->Window, NULL, 0, 0, DIP(760), DIP(560),
+                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(Shrunk, "The Settings window could not be made smaller: %lu\n", GetLastError());
+    return Shrunk && MeasureSettings(Settings);
 }
 
 static BOOL
@@ -112,8 +121,7 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
     ok(Settings->Window != NULL, "The Settings window for %ls is missing\n", Uri);
     if (!Settings->Window)
         return TRUE;
-    MeasureSettings(Settings);
-    return TRUE;
+    return MeasureSettings(Settings);
 }
 
 static VOID
@@ -875,7 +883,8 @@ TestBreadcrumb(VOID)
         ROWS Rows;
         INT Display;
 
-        MeasureSettings(&Settings);
+        if (!MeasureSettings(&Settings))
+            goto Done;
         ListRows(&Settings, &Rows);
         Display = FindRow(&Rows, L"Display");
         ok(Display >= 0, "The System page lists no Display row\n");
@@ -1103,6 +1112,8 @@ TestGroupTitle(VOID)
     ROWS Rows;
     UINT Dpi;
     INT Last, Link;
+    UINT Try;
+    BOOL Stable = FALSE;
     COLORREF LastBottom, LinkTop, LinkBottom;
 
     if (!OpenSettings(L"ms-settings:apps", &Settings) || !Settings.Window)
@@ -1111,18 +1122,26 @@ TestGroupTitle(VOID)
     Last = 2;
     Link = 3;
     /* A device or settings change makes the app create its rows again */
-    do
+    for (Try = 0; Try < 10 && !Stable; Try++)
     {
-        SendMessageW(Settings.Window, WM_NULL, 0, 0);
+        if (!SendMessageTimeoutW(Settings.Window, WM_NULL, 0, 0, SMTO_NORMAL, GUARD_TIME, NULL))
+        {
+            ok(0, "The Settings window does not answer: %lu\n", GetLastError());
+            goto Done;
+        }
         ListRows(&Settings, &Rows);
         if (Rows.Count != 4)
-            break;
+            continue;
         LastBottom = RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2);
         LinkTop = RowPixel(Rows.Row[Link], 1, 1);
         LinkBottom = RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2);
-    } while (!IsWindow(Rows.Row[Last]) || !IsWindow(Rows.Row[Link]));
+        Stable = IsWindow(Rows.Row[Last]) && IsWindow(Rows.Row[Link]);
+    }
     ok(Rows.Count == 4, "The Apps page shows %u full rows instead of three pages and a link\n", Rows.Count);
     if (Rows.Count != 4)
+        goto Done;
+    ok(Stable, "The rows were created again during each of %u reads\n", Try);
+    if (!Stable)
         goto Done;
     ok(Rows.Box[0].top == DIP(112), "The first group starts at %ld instead of 112\n", Rows.Box[0].top);
     ok(Rows.Box[Link].top == Rows.Box[Last].bottom + DIP(24) + DIP(20) + DIP(8),
@@ -1174,7 +1193,8 @@ TestContentGutter(VOID)
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
-    ShrinkSettings(&Settings);
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     GetClientRect(Settings.Window, &Client);
     while ((Bar = FindWindowExW(Settings.Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
@@ -1341,7 +1361,8 @@ TestWrappedTitle(VOID)
 
     if (!OpenSettings(L"ms-settings:powersleep", &Settings) || !Settings.Window)
         goto Done;
-    ShrinkSettings(&Settings);
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     while (!Select && (Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
     {
@@ -1413,7 +1434,8 @@ TestWrappedDetail(VOID)
 
     if (!OpenSettings(L"ms-settings:taskbar", &Settings) || !Settings.Window)
         goto Done;
-    ShrinkSettings(&Settings);
+    if (!ShrinkSettings(&Settings))
+        goto Done;
     Dpi = Settings.Dpi;
     Switch = FindWindowExW(Settings.Window, NULL, L"Button", L"Centre the Start menu");
     ok(Switch != NULL, "The Taskbar page has no Start menu switch\n");
