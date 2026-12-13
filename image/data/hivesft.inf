@@ -6360,6 +6360,9 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalService",0x000
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalServiceAndNoImpersonation",0x00010000,"QWAVE"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","LocalServiceNetworkRestricted",0x00010000,"EventLog"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","NetworkService",0x00010000,"CryptSvc","DnsCache","LanmanWorkstation"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost","netprofm",0x00010000,"netprofm"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\netprofm","AuthenticationCapabilities",0x00010001,0x00002000
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\netprofm","CoInitializeSecurityParam",0x00010001,0x00000001
 
 ; Win32 config
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows",,0x00000012
