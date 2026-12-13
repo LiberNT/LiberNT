@@ -47,6 +47,9 @@ void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
 void DwmGpuComposePrepareWindow(const struct _DWM_WIN *Window, ULONG Index);
 void DwmGpuComposeBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
+/* Moves the last drawn pictures of a closed window to KeptId, where a new window cannot replace them */
+BOOL DwmGpuComposeKeepClosedWindow(struct _DWM_WIN *Window, ULONG KeptId);
+BOOL DwmGpuComposeHasClosedWindow(const struct _DWM_WIN *Window);
 
 /*
  * Draws the window base and optional shared client content. Supply the raw

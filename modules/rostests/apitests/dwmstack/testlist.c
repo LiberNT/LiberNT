@@ -28,6 +28,7 @@ extern void func_dwm_restart(void);
 extern void func_rim_light(void);
 extern void func_caption_cache(void);
 extern void func_client_format(void);
+extern void func_gpu_transition(void);
 extern void func_close_transition(void);
 extern void func_close_transition_exit(void);
 extern void func_close_transition_order(void);
@@ -94,6 +95,7 @@ const struct test winetest_testlist[] =
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },
     { "client_format", func_client_format },
+    { "gpu_transition", func_gpu_transition },
     { "close_transition", func_close_transition },
     { "close_transition_exit", func_close_transition_exit },
     { "close_transition_order", func_close_transition_order },

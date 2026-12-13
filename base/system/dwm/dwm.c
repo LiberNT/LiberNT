@@ -215,7 +215,8 @@ DwmSweepViews(void)
 typedef struct _DWM_GHOST
 {
     DWM_WIN Window;
-    DWM_SURFACE *View;
+    BOOL Used;
+    DWM_SURFACE *View; /* NULL: the GPU compositor keeps its pictures */
     ULONG Start;
     ULONG Duration;
     ULONG Scale;
@@ -225,21 +226,14 @@ typedef struct _DWM_GHOST
 } DWM_GHOST;
 
 static DWM_GHOST g_ghosts[DWM_MAX_CLOSED_WINDOWS];
-static ULONG g_stackId[DWM_MAX_WINDOWS];
-static ULONG g_stackGeneration[DWM_MAX_WINDOWS];
+static DWM_WIN g_stack[DWM_MAX_WINDOWS];
 static ULONG g_stackCount;
 
 static VOID
 DwmRememberStack(const DWM_WIN *Windows, ULONG Count)
 {
-    ULONG Index;
-
     g_stackCount = min(Count, (ULONG)DWM_MAX_WINDOWS);
-    for (Index = 0; Index < g_stackCount; ++Index)
-    {
-        g_stackId[Index] = Windows[Index].SurfaceId;
-        g_stackGeneration[Index] = Windows[Index].Generation;
-    }
+    RtlCopyMemory(g_stack, Windows, g_stackCount * sizeof(DWM_WIN));
 }
 
 static double
@@ -266,46 +260,54 @@ DwmCurveAt(double Progress, ULONG Curve)
 static void
 DwmGhostIntake(const DWM_FRAME_HEADER *Header)
 {
-    ULONG Index, View, Slot;
+    ULONG Index, View, Slot, Last;
 
     for (Index = 0; Index < Header->ClosedCount && Index < DWM_MAX_CLOSED_WINDOWS; ++Index)
     {
         const DWM_CLOSED_WINDOW *Closed = &Header->Closed[Index];
         DWM_SURFACE *Found = NULL;
 
+        for (Slot = 0; Slot < ARRAYSIZE(g_ghosts) && g_ghosts[Slot].Used; ++Slot)
+            ;
+        if (Slot == ARRAYSIZE(g_ghosts))
+            return;
+        for (Last = 0; Last < g_stackCount; ++Last)
+        {
+            if (g_stack[Last].SurfaceId == Closed->SurfaceId && g_stack[Last].Generation == Closed->Generation)
+                break;
+        }
         for (View = 0; View < DWM_VIEW_CACHE_SIZE && Found == NULL; ++View)
         {
             if (g_views[View].Used && g_views[View].View != NULL && g_views[View].Id == Closed->SurfaceId &&
                 g_views[View].Generation == Closed->Generation)
                 Found = &g_views[View];
         }
-        /* FIXME: windows drawn by the GPU play no close transition */
-        if (Found == NULL || Found->Pinned || Found->Window.BaseGlobalShare != 0 || Found->Window.DxGlobalShare != 0)
-            continue;
-        for (Slot = 0; Slot < ARRAYSIZE(g_ghosts) && g_ghosts[Slot].View != NULL; ++Slot)
-            ;
-        if (Slot == ARRAYSIZE(g_ghosts))
-            return;
-        g_ghosts[Slot].Window = Found->Window;
+        if (Last < g_stackCount && (g_stack[Last].BaseGlobalShare != 0 || g_stack[Last].DxGlobalShare != 0))
+        {
+            g_ghosts[Slot].Window = g_stack[Last];
+            if (!DwmGpuComposeKeepClosedWindow(&g_ghosts[Slot].Window, DWM_MAX_SURFACES + Slot))
+                continue;
+            Found = NULL;
+        }
+        else
+        {
+            if (Found == NULL || Found->Pinned || Found->Window.BaseGlobalShare != 0 || Found->Window.DxGlobalShare != 0)
+                continue;
+            g_ghosts[Slot].Window = Found->Window;
+            Found->Pinned = TRUE;
+        }
+        g_ghosts[Slot].Used = TRUE;
         g_ghosts[Slot].View = Found;
         g_ghosts[Slot].Start = GetTickCount();
         g_ghosts[Slot].Duration = ((Closed->Transition >> 10) & 0xFFu) * DWM_TRANSITION_UNIT_MS;
         g_ghosts[Slot].Scale = Closed->Transition & 0x3FFu;
         g_ghosts[Slot].Curve = Closed->Curve;
         g_ghosts[Slot].AboveId = g_ghosts[Slot].AboveGeneration = 0;
-        for (View = 0; View < g_stackCount; ++View)
+        if (Last + 1 < g_stackCount)
         {
-            if (g_stackId[View] == Closed->SurfaceId && g_stackGeneration[View] == Closed->Generation)
-            {
-                if (View + 1 < g_stackCount)
-                {
-                    g_ghosts[Slot].AboveId = g_stackId[View + 1];
-                    g_ghosts[Slot].AboveGeneration = g_stackGeneration[View + 1];
-                }
-                break;
-            }
+            g_ghosts[Slot].AboveId = g_stack[Last + 1].SurfaceId;
+            g_ghosts[Slot].AboveGeneration = g_stack[Last + 1].Generation;
         }
-        Found->Pinned = TRUE;
     }
 }
 
@@ -322,17 +324,20 @@ DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
         double Progress, Eased, Scale;
         LONG Width, Height;
 
-        if (Ghost->View == NULL)
+        if (!Ghost->Used)
             continue;
         Shown = TRUE;
         if (Driven >= 1 && Driven <= 1001)
             Progress = (Driven - 1) / 1000.0;
         else
             Progress = Ghost->Duration != 0 ? (GetTickCount() - Ghost->Start) / (double)Ghost->Duration : 1.0;
-        if (Progress >= 1.0 || *Count >= DWM_MAX_WINDOWS)
+        if (Progress >= 1.0 || *Count >= DWM_MAX_WINDOWS ||
+            (Ghost->View == NULL && !DwmGpuComposeHasClosedWindow(&Ghost->Window)))
         {
-            Ghost->View->Pinned = FALSE;
+            if (Ghost->View != NULL)
+                Ghost->View->Pinned = FALSE;
             Ghost->View = NULL;
+            Ghost->Used = FALSE;
             continue;
         }
         Eased = DwmCurveAt(Progress, Ghost->Curve);

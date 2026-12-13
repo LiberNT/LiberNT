@@ -1702,8 +1702,57 @@ Texture *ImportRetained(const DWM_WIN *Window)
     return &Source->Sampled;
 }
 
+/* The picture the last frame drew for a window, while it is still the one the window reports. */
+Surface *DrawnSurface(const DWM_WIN *Window, BOOL Client)
+{
+    Surface *Slot = FindSurface(Window, Client);
+    if (Slot->Image.Resource == NULL || Slot->UpdateId != (Client ? Window->DxUpdateId : Window->BaseUpdateId))
+        return NULL;
+    if (!Client && Window->BaseGlobalShare == 0)
+        return SurfaceCurrent(Slot, Window) ? Slot : NULL;
+    return Slot->Share == (Client ? Window->DxGlobalShare : Window->BaseGlobalShare) &&
+           Slot->Generation == (Client ? Window->DxGeneration : Window->BaseGeneration) ? Slot : NULL;
+}
+
+/* A retained frame belongs to its producer, so a window that closes leaves a copy of it. */
+Surface *CopyRetained(const DWM_WIN *Window, ULONG KeptId)
+{
+    ClientSource *Source = NULL;
+    for (ULONG Index = 0; Source == NULL && Index < ARRAYSIZE(State.ClientSources); ++Index)
+        if (State.ClientSources[Index].Resource != NULL && State.ClientSources[Index].SurfaceId == Window->SurfaceId &&
+            State.ClientSources[Index].Share == Window->DxGlobalShare)
+            Source = &State.ClientSources[Index];
+    DWM_WIN Kept = *Window;
+    Kept.SurfaceId = KeptId;
+    Surface *Slot = Source != NULL ? FindSurface(&Kept, TRUE) : NULL;
+    D3D11_TEXTURE2D_DESC Desc;
+    if (Slot == NULL)
+        return NULL;
+    Source->Resource->GetDesc(&Desc);
+    if (Desc.Width != Window->DxWidth || Desc.Height != Window->DxHeight || Desc.Format != (DXGI_FORMAT)Window->DxFormat ||
+        !EnsureTexture(Slot->Image, (LONG)Desc.Width, (LONG)Desc.Height, FALSE, Desc.Format))
+        return NULL;
+    UnbindTextures();
+    State.Context->CopyResource(Slot->Image.Resource, Source->Resource);
+    State.WorkPending = TRUE;
+    Slot->Share = Window->DxGlobalShare;
+    Slot->Generation = Window->DxGeneration;
+    Slot->UpdateId = Window->DxUpdateId;
+    Slot->Client = TRUE;
+    Slot->LastFrame = State.Frame;
+    return Slot;
+}
+
 Texture *Import(const DWM_WIN *Window, BOOL Client)
 {
+    if (Window->SurfaceId >= DWM_MAX_SURFACES && Window->SurfaceId < DWM_MAX_SURFACES + DWM_MAX_CLOSED_WINDOWS)
+    {
+        Surface *Kept = DrawnSurface(Window, Client);
+        if (Kept == NULL)
+            return NULL;
+        Kept->LastFrame = State.Frame;
+        return &Kept->Image;
+    }
     ULONG Share = Client ? Window->DxGlobalShare : Window->BaseGlobalShare;
     ULONG Generation = Client ? Window->DxGeneration : Window->BaseGeneration;
     ULONG Width = Client ? Window->DxWidth : Window->BaseWidth;
@@ -2212,7 +2261,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.SourceOrigin[3] = (FLOAT)Window->BaseHeight;
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
-    /* FIXME: a Direct3D client that paints the theme glass key stays opaque */
+    /* Direct3D pixels are a picture of their own: one that has the colour of the theme glass key is no glass */
     BOOL Glass = !Client && DwmBackdropIsThemeGlass(Window);
     if (Frame || Glass)
     {
@@ -2940,6 +2989,37 @@ DwmD3dNeedsSurfacePixels(const DWM_WIN *Window)
     return !SurfaceCurrent(Slot, Window) || Slot->UpdateId != Window->BaseUpdateId;
 }
 
+BOOL
+DwmD3dHasClosedWindow(const DWM_WIN *Window)
+{
+    return State.Active && (Window->BaseUpdateId == 0 || DrawnSurface(Window, FALSE) != NULL) &&
+           (Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || DrawnSurface(Window, TRUE) != NULL);
+}
+
+BOOL
+DwmD3dKeepClosedWindow(DWM_WIN *Window, ULONG KeptId)
+{
+    Surface *Base = NULL, *Client = NULL;
+
+    if (!State.Active || KeptId < DWM_MAX_SURFACES || !FinishGpuReads())
+        return FALSE;
+    if (Window->BaseUpdateId != 0 && (Base = DrawnSurface(Window, FALSE)) == NULL)
+        return FALSE;
+    if (Window->DxGlobalShare != 0 && Window->DxUpdateId != 0)
+    {
+        Client = (Window->LayerFlags & DWM_WINDOW_DX_RETAINED) && !ForeignAdapter(Window) ?
+            CopyRetained(Window, KeptId) : DrawnSurface(Window, TRUE);
+        if (Client == NULL)
+            return FALSE;
+        Client->SurfaceId = KeptId;
+    }
+    if (Base != NULL)
+        Base->SurfaceId = KeptId;
+    Window->SurfaceId = KeptId;
+    Window->LayerFlags &= ~DWM_WINDOW_DX_RETAINED;
+    return Base != NULL || Client != NULL;
+}
+
 /* A published client drawn without blending, glass, colour key or animation
  * overwrites its whole client rectangle. */
 static BOOL
@@ -3316,13 +3396,45 @@ DwmD3dRedrawnPixels(void)
     return Pixels;
 }
 
+/* The canvas an opaque client covers, where the base below it must not show through a fading window. */
+static BOOL
+FadingClientRect(const DWM_WIN *Window, LONG OriginX, LONG OriginY, RECT *Rect)
+{
+    DWM_GPU_WINDOW_GEOMETRY Owner, Client;
+
+    return (Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255 &&
+           !(Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) &&
+           DwmGpuWindowGeometry(Window, OriginX, OriginY, &Owner) && DwmGpuClientGeometry(Window, &Owner, &Client) &&
+           DwmGpuDamageBounds(Rect, State.Width, State.Height, Client.Left, Client.Top, Client.Left + Client.Width,
+                              Client.Top + Client.Height) &&
+           DwmGpuClipClient(Window, &Owner, Rect);
+}
+
+static BOOL
+DrawBaseLayer(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY, const Texture *Client)
+{
+    RECT Covered;
+
+    if (Client == NULL || !FadingClientRect(Window, OriginX, OriginY, &Covered))
+        return DrawLayer(Window, Pixels, FALSE, OriginX, OriginY);
+    const RECT Around[] = {{0, 0, State.Width, Covered.top},
+                           {0, Covered.top, Covered.left, Covered.bottom},
+                           {Covered.right, Covered.top, State.Width, Covered.bottom},
+                           {0, Covered.bottom, State.Width, State.Height}};
+    for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
+        if (!IsRectEmpty(&Around[Index]) &&
+            !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY, NULL, &Around[Index]))
+            return FALSE;
+    return TRUE;
+}
+
 static BOOL
 DrawWindowLayers(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY, Texture *Client)
 {
     /* An occluding base layer draws whole. */
     if (State.OccluderBase && State.WindowIndex >= State.OccluderIndex)
         State.OccluderActive = FALSE;
-    if (Window->BaseUpdateId != 0 && !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY))
+    if (Window->BaseUpdateId != 0 && !DrawBaseLayer(Window, Pixels, OriginX, OriginY, Client))
         return FALSE;
     /* A client capture also sees its owner's newly drawn base pixels. */
     State.BlurOwnerValid = FALSE;
