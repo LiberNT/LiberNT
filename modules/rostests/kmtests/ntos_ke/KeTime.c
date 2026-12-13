@@ -215,6 +215,7 @@ TestPreciseTimeAcrossDebuggerStop(VOID)
 
     KeQueryPerformanceCounter(&Frequency);
 
+    /* With the debugger enabled KdRefreshDebuggerNotPresent always enters it, which holds every processor */
     /* One of the processors updates the time, and no update can come while that one is at CLOCK_LEVEL */
     for (Processor = 0; Processor < KeQueryActiveProcessorCount(NULL); Processor++)
     {
@@ -241,17 +242,18 @@ TestPreciseTimeAcrossDebuggerStop(VOID)
 
         LeftOutHeld = TimeLeftOut(Start, CounterStart, Held, CounterHeld, Frequency.QuadPart);
         LeftOutTick = TimeLeftOut(Start, CounterStart, Tick, CounterTick, Frequency.QuadPart);
-        trace("Processor %lu: left out %I64d after the stop, %I64d after the next clock update%s\n",
-              Processor, LeftOutHeld, LeftOutTick, SamePeriod ? "" : ", clock updated during the stop");
+        trace("Processor %lu: left out %I64d after the stop, %I64d after the next clock update\n", Processor, LeftOutHeld, LeftOutTick);
 
         ok(Held >= Start, "precise InterruptTime went back from %I64u to %I64u over the stop\n", Start, Held);
         ok(Tick >= Held, "precise InterruptTime went back from %I64u to %I64u at the clock update after the stop\n", Held, Tick);
 
         /* Each conversion drops less than one unit */
-        if (skip(LeftOutTick > 2, "Processor %lu: the debugger did not hold the machine\n", Processor))
+        ok(LeftOutHeld > 2, "the first read after the stop counted it as time, %I64d left out\n", LeftOutHeld);
+
+        if (skip(SamePeriod, "Processor %lu: the clock was updated during every stop\n", Processor))
             continue;
-        ok(LeftOutHeld > 2, "the stop is left out of the time after the clock update, %I64d, and not before it, %I64d\n", LeftOutTick, LeftOutHeld);
         ok(LeftOutTick + 2 >= LeftOutHeld, "the clock update put back the stop: %I64d left out before it, %I64d after\n", LeftOutHeld, LeftOutTick);
+        ok(LeftOutHeld + 2 >= LeftOutTick, "the clock update left out more than the read before it: %I64d, then %I64d\n", LeftOutHeld, LeftOutTick);
     }
     KeRevertToUserAffinityThread();
 }
