@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     See COPYING in the top-level directory
-# PURPOSE:     Verify generated screen-only BCD entries without debugger transports
+# PURPOSE:     Verify which generated BCD stores carry the screen-only boot entry
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 
 import argparse
@@ -22,6 +22,12 @@ def read_objects(path):
         if match:
             objects.setdefault(match[1], {})[match[2].lower()] = fields[4:]
     return objects
+
+
+def menu_entries(path):
+    objects = read_objects(path)
+    manager = objects["{9dea862c-5cdd-4e70-acc1-f32b344d4795}"]
+    return [objects[entry]["12000004"][0] for entry in manager["24000001"]]
 
 
 def check_store(path):
@@ -62,25 +68,41 @@ def main():
             'project(screen_boot_log NONE)\n'
             f'set(REACTOS_SOURCE_DIR "{args.root.as_posix()}")\n'
             'set(REACTOS_BINARY_DIR "${CMAKE_BINARY_DIR}")\n'
-            'add_executable(bootmgfw IMPORTED GLOBAL)\n'
-            'set_property(TARGET bootmgfw PROPERTY IMPORTED_LOCATION "${CMAKE_COMMAND}")\n'
+            'function(add_cd_file)\nendfunction()\n'
+            'foreach(_target bootmgfw winload native-wimage)\n'
+            '    add_executable(${_target} IMPORTED GLOBAL)\n'
+            '    set_property(TARGET ${_target} PROPERTY IMPORTED_LOCATION "${CMAKE_COMMAND}")\n'
+            'endforeach()\n'
+            'add_custom_target(livecd_files)\n'
+            'add_custom_target(livecd_hives)\n'
+            'set_property(GLOBAL PROPERTY LIBERNT_STANDARD_SIGNATURE 4C4E5431)\n'
+            'set_property(GLOBAL PROPERTY LIBERNT_STANDARD_SYSTEM_START 2048)\n'
             f'add_subdirectory("{args.root.as_posix()}/image/bcd" bcd)\n'
         )
-        for arch, debug in (("arm64", "ON"), ("amd64", "ON"),
-                            ("i386", "ON"), ("arm64", "OFF")):
-            build = source / f"{arch}-{debug}"
+        for arch, debug, entry in (("arm64", "ON", None), ("amd64", "ON", None),
+                                   ("i386", "ON", None), ("arm64", "OFF", None),
+                                   ("arm64", "ON", "ON"), ("arm64", "OFF", "ON")):
+            build = source / f"{arch}-{debug}-{entry}"
+            options = [f"-DBOOTLOADER_SCREEN_LOG_ENTRY={entry}"] if entry else []
             result = subprocess.run(
                 [args.cmake, "-S", str(source), "-B", str(build),
                  f"-DARCH={arch}", f"-DDBG={debug}",
-                 "-DBOOTLOADER_KERNEL_DEBUG=ON", "-DBOOTLOADER_DEBUG_PORT=NET"],
+                 "-DBOOTLOADER_KERNEL_DEBUG=ON", "-DBOOTLOADER_DEBUG_PORT=NET", *options],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True,
             )
             if result.returncode:
                 print(result.stdout, end="")
                 result.check_returncode()
-            check_store(build / "bcd" / "bcd.inf")
-    print("Screen-only BCD entry preserves normal boot on all tested targets")
+            stores = {store.parent.relative_to(build).as_posix(): store
+                      for store in (build / "bcd").rglob("bcd.inf")}
+            assert stores.keys() == {"bcd", "bcd/media", "bcd/mediawim", "bcd/standard", "bcd/template"}, stores
+            for name, store in stores.items():
+                if entry and name in ("bcd", "bcd/standard"):
+                    check_store(store)
+                else:
+                    assert menu_entries(store) == ["LiberNT"], (arch, debug, name, menu_entries(store))
+    print("Only the disk image stores of a build that asks for the screen-only entry have it")
 
 
 if __name__ == "__main__":
