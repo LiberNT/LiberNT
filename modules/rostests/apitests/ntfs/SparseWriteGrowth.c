@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test sparse data-run growth beyond the base file record
- * COPYRIGHT:   Copyright 2026 LiberNT Project
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
  */
 
 #define WIN32_NO_STATUS
@@ -61,7 +61,7 @@ START_TEST(SparseWriteGrowth)
     DWORD Written;
     ULONG PieceIndex;
     ULONG ByteIndex;
-    ULONG FailedPiece;
+    BOOL WriteFailed;
     ULONG Attempt;
     BOOL SizeResult;
     BOOL Result;
@@ -103,7 +103,7 @@ START_TEST(SparseWriteGrowth)
         return;
     }
 
-    FailedPiece = 0;
+    WriteFailed = FALSE;
     for (PieceIndex = 0; PieceIndex < PIECE_COUNT; PieceIndex += 2)
     {
         OVERLAPPED Overlapped;
@@ -121,7 +121,7 @@ START_TEST(SparseWriteGrowth)
            PieceIndex, Offset, GetLastError(), Written);
         if (!Result || Written != PIECE_SIZE)
         {
-            FailedPiece = PieceIndex;
+            WriteFailed = TRUE;
             break;
         }
     }
@@ -129,7 +129,7 @@ START_TEST(SparseWriteGrowth)
     ExpectedSize = (ULONGLONG)(PIECE_COUNT - 1) * PIECE_SIZE;
     ok(FlushFileBuffers(File), "FlushFileBuffers failed: %lu\n", GetLastError());
     SizeResult = GetFileSizeEx(File, &FinalSize);
-    if (FailedPiece == 0)
+    if (!WriteFailed)
     {
         ok(SizeResult && (ULONGLONG)FinalSize.QuadPart == ExpectedSize,
            "Final size %I64d, expected %I64u\n",
@@ -137,7 +137,7 @@ START_TEST(SparseWriteGrowth)
            ExpectedSize);
     }
 
-    if (FailedPiece == 0)
+    if (!WriteFailed)
     {
         ULONG BadPiece = PIECE_COUNT;
         ULONGLONG BadByte = 0;
