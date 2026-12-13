@@ -196,5 +196,6 @@ namespace LntTheme
 
 std::shared_ptr<SvgImage> StyleImage(HLNTSTYLE Style, const std::wstring &Image, LNT_COLOR_SET Set,
                                      LNT_SVG_STATUS Status);
+void WallpaperLumaCells(HLNTSTYLE Style, const RECT *Screen, const std::vector<RECT> &Cells, std::vector<ULONG> &Luma);
 
 }
