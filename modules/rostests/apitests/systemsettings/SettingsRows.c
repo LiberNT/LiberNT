@@ -705,6 +705,96 @@ InkContrast(HWND Window, LONG Left, LONG Right, LONG Top, LONG Bottom, COLORREF 
     return Best;
 }
 
+static HWND
+CreateHost(const SETTINGS *Settings, PCWSTR Class, WNDPROC Proc)
+{
+    WNDCLASSW Host = { 0 };
+    DPI_AWARENESS_CONTEXT Context;
+    HWND Window;
+
+    Host.lpfnWndProc = Proc;
+    Host.hInstance = GetModuleHandleW(NULL);
+    Host.lpszClassName = Class;
+    if (!RegisterClassW(&Host))
+    {
+        ok(0, "The window class could not be registered: %lu\n", GetLastError());
+        return NULL;
+    }
+    /* A button takes over the DPI awareness of its new parent and can't go back to Settings with another one */
+    Context = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Settings->Window));
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, Class, L"Host", WS_POPUP | WS_VISIBLE, 0, 0, 400, 200,
+                             NULL, NULL, Host.hInstance, NULL);
+    ok(Window != NULL, "The window could not be created: %lu\n", GetLastError());
+    SetThreadDpiAwarenessContext(Context);
+    if (!Window)
+        UnregisterClassW(Class, Host.hInstance);
+    return Window;
+}
+
+static VOID
+DestroyHost(HWND Window, PCWSTR Class)
+{
+    DestroyWindow(Window);
+    UnregisterClassW(Class, GetModuleHandleW(NULL));
+}
+
+static HWND HoverRow, HoverCrumb;
+static POINT HoverPoint;
+static COLORREF HoverInside, HoverCorner;
+
+/* The Settings thread waits for this procedure, so it can't handle the WM_MOUSELEAVE that a sent move makes it post */
+static LRESULT CALLBACK
+HoverHostProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_DRAWITEM && HoverCrumb && ((const DRAWITEMSTRUCT *)LParam)->hwndItem == HoverRow)
+    {
+        HWND Crumb = HoverCrumb;
+
+        HoverCrumb = NULL;
+        SendMessageW(Crumb, WM_MOUSEMOVE, 0, MAKELPARAM(HoverPoint.x, HoverPoint.y));
+        RedrawWindow(Crumb, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        HoverInside = RowPixel(Crumb, HoverPoint.x, HoverPoint.y);
+        HoverCorner = RowPixel(Crumb, 0, 0);
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static VOID
+HoverCrumbOf(const SETTINGS *Settings, HWND Crumb, LONG X, LONG Y)
+{
+    static const WCHAR Class[] = L"LiberNTSettingsHover";
+    HWND Host;
+    ROWS Rows;
+    BOOL Moved;
+
+    HoverInside = HoverCorner = CLR_INVALID;
+    ListRows(Settings, &Rows);
+    ok(Rows.Count > 0, "The page lists no rows\n");
+    if (!Rows.Count)
+        return;
+    Host = CreateHost(Settings, Class, HoverHostProc);
+    if (!Host)
+        return;
+    HoverRow = Rows.Row[0];
+    HoverPoint.x = X;
+    HoverPoint.y = Y;
+    Moved = SetParent(HoverRow, Host) == Settings->Window;
+    ok(Moved, "The row could not be moved: %lu\n", GetLastError());
+    if (Moved)
+    {
+        ok(SetWindowPos(HoverRow, NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+           "The row could not be placed: %lu\n", GetLastError());
+        HoverCrumb = Crumb;
+        RedrawWindow(HoverRow, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        ok(HoverCrumb == NULL, "The row was not drawn\n");
+        HoverCrumb = NULL;
+        ok(SetParent(HoverRow, Settings->Window) == Host && GetParent(HoverRow) == Settings->Window,
+           "The row could not be put back: %lu\n", GetLastError());
+    }
+    HoverRow = NULL;
+    DestroyHost(Host, Class);
+}
+
 static VOID
 TestBreadcrumb(VOID)
 {
@@ -720,6 +810,7 @@ TestBreadcrumb(VOID)
     COLORREF Before;
     UINT Dpi;
 
+    SetCursorPos(0, 0);
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
@@ -767,21 +858,10 @@ TestBreadcrumb(VOID)
     Dc = GetDC(Crumbs.Tile[0]);
     Before = GetPixel(Dc, DIP(4), Height / 2);
     ReleaseDC(Crumbs.Tile[0], Dc);
-    SetCursorPos(0, 0);
-    {
-        POINT Inside = { (Box.left + Box.right) / 2, Box.top + DIP(4) };
-
-        ClientToScreen(Settings.Window, &Inside);
-        SetCursorPos(Inside.x, Inside.y);
-    }
-    do
-    {
-        RedrawWindow(Crumbs.Tile[0], NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-    } while (IsWindow(Crumbs.Tile[0]) && RowPixel(Crumbs.Tile[0], DIP(4), Height / 2) == Before);
-    Dc = GetDC(Crumbs.Tile[0]);
-    ok(Before == Settings.Page && GetPixel(Dc, DIP(4), Height / 2) != Settings.Page && GetPixel(Dc, 0, 0) == Settings.Page,
-       "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover\n");
-    ReleaseDC(Crumbs.Tile[0], Dc);
+    HoverCrumbOf(&Settings, Crumbs.Tile[0], DIP(4), Height / 2);
+    ok(Before == Settings.Page && HoverInside != CLR_INVALID && HoverInside != Settings.Page && HoverCorner == Settings.Page,
+       "Hovering the parent crumb does not fill its radius 8 box with fill-subtle-hover: 0x%06lx became 0x%06lx, the "
+       "corner is 0x%06lx and the page 0x%06lx\n", Before, HoverInside, HoverCorner, Settings.Page);
 
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, Settings.Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
@@ -841,26 +921,17 @@ EraseParentProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 static VOID
 TestCrumbErase(VOID)
 {
-    WNDCLASSW Class = { 0 };
+    static const WCHAR Class[] = L"LiberNTSettingsErase";
     SETTINGS Settings;
     TILES Crumbs;
     HWND Parent = NULL;
     HBRUSH Brush;
     BOOL Moved = FALSE, Marked;
-    DPI_AWARENESS_CONTEXT Context;
     RECT Box;
     HDC Dc;
     UINT Dpi;
 
-    Class.lpfnWndProc = EraseParentProc;
-    Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"LiberNTSettingsErase";
     ErasePixel = CLR_INVALID;
-    if (!RegisterClassW(&Class))
-    {
-        ok(0, "The window class could not be registered: %lu\n", GetLastError());
-        return;
-    }
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
@@ -872,12 +943,7 @@ TestCrumbErase(VOID)
     ok(Crumbs.Count == 1, "The Display page shows %u parent crumbs\n", Crumbs.Count);
     if (Crumbs.Count != 1)
         goto Done;
-    /* The crumb takes over the DPI awareness of its new parent and can't go back to Settings with another one */
-    Context = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Settings.Window));
-    Parent = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, Class.lpszClassName, L"Erase", WS_POPUP | WS_VISIBLE, 0,
-                             0, 400, 200, NULL, NULL, Class.hInstance, NULL);
-    SetThreadDpiAwarenessContext(Context);
-    ok(Parent != NULL, "The window could not be created: %lu\n", GetLastError());
+    Parent = CreateHost(&Settings, Class, EraseParentProc);
     if (!Parent)
         goto Done;
     ErasedButton = Crumbs.Tile[0];
@@ -911,8 +977,7 @@ Done:
     CloseSettings(&Settings);
     ErasedButton = NULL;
     if (Parent)
-        DestroyWindow(Parent);
-    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+        DestroyHost(Parent, Class);
 }
 
 static VOID
