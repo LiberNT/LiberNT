@@ -113,6 +113,7 @@ typedef struct _CC_MAP
     BOOLEAN OnDirtyList;
     volatile LONG64 DirtyPages;
     volatile LONG FlushesInProgress;
+    CC_RESOURCE FlushResource;
     LONG64 DirtyPageThreshold;
     ULONG ReclaimsInProgress;
     BOOLEAN ReclaimsDraining;

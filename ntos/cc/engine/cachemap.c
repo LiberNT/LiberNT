@@ -31,6 +31,8 @@ CcMapInitialize(
     CC_LOCK_INIT(&Map->BcbLock);
     InitializeListHead(&Map->BcbList);
     InitializeListHead(&Map->DirtyLink);
+    if (!CC_RESOURCE_INIT(&Map->FlushResource))
+        CC_ASSERT(FALSE);
 }
 
 VOID
@@ -92,5 +94,6 @@ CcMapUninitialize(
 
     Map->Leaf = NULL;
     CC_ATOMIC_WRITE32(&Map->LeafCount, 0);
+    CC_RESOURCE_DELETE(&Map->FlushResource);
     return TRUE;
 }

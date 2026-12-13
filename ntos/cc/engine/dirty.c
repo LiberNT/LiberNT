@@ -300,6 +300,7 @@ CcDirtyFlush(
     Batch.Pages = 0;
     Batch.End = 0;
 
+    CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, 1);
 
     Limit = CcDirtySlotLimit(Map, End);
@@ -380,6 +381,7 @@ CcDirtyFlush(
     CC_ASSERT(Batch.Count == 0);
 
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, -1);
+    CC_RESOURCE_RELEASE(&Map->FlushResource);
 
     if (PagesFlushed != NULL)
         *PagesFlushed = Flushed;
