@@ -20,6 +20,7 @@ list(APPEND SOURCE
     testlist.c)
 
 add_executable(systemsettings_apitest ${SOURCE})
+target_include_directories(systemsettings_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/systemsettings)
 target_link_libraries(systemsettings_apitest wine uuid)
 set_module_type(systemsettings_apitest win32cui)
 add_importlibs(systemsettings_apitest advapi32 ole32 oleaut32 user32 gdi32 comctl32 shlwapi powrprof uxtheme dwmapi msvcrt kernel32 netapi32)

@@ -11,6 +11,7 @@ KMT_TESTFUNC Test_CcCopyWrite;
 KMT_TESTFUNC Test_CcMapData;
 KMT_TESTFUNC Test_CcPinMappedData;
 KMT_TESTFUNC Test_CcPinRead;
+KMT_TESTFUNC Test_PsProcessNotify;
 KMT_TESTFUNC Test_PsTerminateWait;
 KMT_TESTFUNC Test_CcSetFileSizes;
 KMT_TESTFUNC Test_Example;
@@ -132,6 +133,7 @@ KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpTcp;
 KMT_TESTFUNC Test_WfpUdp;
+KMT_TESTFUNC Test_WfpState;
 KMT_TESTFUNC Test_WfpUser;
 
 /* tests with a leading '-' will not be listed */
@@ -142,6 +144,7 @@ const KMT_TEST TestList[] =
     { "CcMapData",                     Test_CcMapData },
     { "CcPinMappedData",               Test_CcPinMappedData },
     { "CcPinRead",                     Test_CcPinRead },
+    { "PsProcessNotify",               Test_PsProcessNotify },
     { "PsTerminateWait",               Test_PsTerminateWait },
     { "CcSetFileSizes",                Test_CcSetFileSizes },
     { "-Example",                     Test_Example },
@@ -258,6 +261,7 @@ const KMT_TEST TestList[] =
     { "WskName",                      Test_WskName },
     { "WfpTcp",                       Test_WfpTcp },
     { "WfpUdp",                       Test_WfpUdp },
+    { "WfpState",                     Test_WfpState },
     { "WfpUser",                      Test_WfpUser },
 #ifdef _M_AMD64
     { "KeContextSegments",            Test_KeContextSegments },

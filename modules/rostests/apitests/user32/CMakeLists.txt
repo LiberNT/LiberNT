@@ -129,6 +129,7 @@ list(APPEND SOURCE
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
+    MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
     MenuKeyboardCues.c
@@ -176,6 +177,8 @@ list(APPEND SOURCE
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
+    SendMessageTimeoutBuffer.c
+    SendMessageInvalidNestedPointer.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c

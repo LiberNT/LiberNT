@@ -525,8 +525,7 @@ HRESULT ShutdownShellServices(HDPA hdpa);
 VOID ReleaseStartupMutex();
 VOID ProcessRunOnceItems();
 BOOL DoStartStartupItems(ITrayWindow *Tray);
-INT ProcessStartupItems(BOOL bRunOnce);
-static inline INT ProcessStartupItems() { return ProcessStartupItems(FALSE); }
+INT ProcessStartupItems();
 static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
 
 /*

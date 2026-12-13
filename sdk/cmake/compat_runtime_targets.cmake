@@ -365,6 +365,7 @@ set(COMPAT_RUNTIME_MODULES
     twinapi
     tzres
     ucrtbase
+    uianimation
     uiautomationcore
     url
     urlmon

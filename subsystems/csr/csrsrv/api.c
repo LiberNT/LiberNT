@@ -1236,8 +1236,8 @@ CsrApiPortInitialize(VOID)
         CsrApiPortSacl = RtlAllocateHeap(CsrHeap, 0, SaclSize);
         if (!CsrApiPortSacl) return STATUS_NO_MEMORY;
         RtlCreateAcl(CsrApiPortSacl, SaclSize, ACL_REVISION);
-        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+        RtlAddMandatoryAce(CsrApiPortSacl, ACL_REVISION, 0, UntrustedSid,
+                           SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         RtlCreateSecurityDescriptor(&CsrApiPortSd, SECURITY_DESCRIPTOR_REVISION);
         RtlSetDaclSecurityDescriptor(&CsrApiPortSd, TRUE, NULL, FALSE);
         RtlSetSaclSecurityDescriptor(&CsrApiPortSd, TRUE, CsrApiPortSacl, FALSE);

@@ -42,6 +42,7 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewClosing.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
