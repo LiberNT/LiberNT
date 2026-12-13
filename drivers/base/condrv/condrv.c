@@ -1705,14 +1705,15 @@ static
 VOID
 CdAbortRequest(
     _In_ PCD_REQUEST Request,
+    _In_ NTSTATUS Status,
     _Inout_ PCD_DEFERRED Deferred)
 {
     if (Request->Fast)
     {
-        CdFinishFastRequest(Request, STATUS_CANCELLED, 0);
+        CdFinishFastRequest(Request, Status, 0);
         return;
     }
-    CdDetachIrp(Request, STATUS_CANCELLED, 0, Deferred);
+    CdDetachIrp(Request, Status, 0, Deferred);
     CdFreeRequest(Request);
 }
 
@@ -1760,12 +1761,13 @@ CdDisconnectServer(
 
         if (Request->Async && !Request->Delivered)
             Pending++;
-        CdAbortRequest(Request, Deferred);
+        CdAbortRequest(Request, Request->Code == CD_IO_CONNECT && !Request->Delivered ? STATUS_PIPE_DISCONNECTED : STATUS_CANCELLED,
+                       Deferred);
     }
     while (!IsListEmpty(&Server->ReadQueue))
-        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->ReadQueue), CD_REQUEST, Entry), Deferred);
+        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->ReadQueue), CD_REQUEST, Entry), STATUS_CANCELLED, Deferred);
     while (!IsListEmpty(&Server->Pending))
-        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->Pending), CD_REQUEST, Entry), Deferred);
+        CdAbortRequest(CONTAINING_RECORD(RemoveHeadList(&Server->Pending), CD_REQUEST, Entry), STATUS_CANCELLED, Deferred);
     for (;;)
     {
         PIRP Irp = CdWinTakeReadIo(Server);

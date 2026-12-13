@@ -6544,6 +6544,7 @@ DxgkpCreateGdiSurface(
 
     if (Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsDisplayOnlyDriver ||
+        !DxgkAdapterHasUserModeDriver(Adapter) ||
         Adapter->MiniportContext->IsBasicDisplayFallback ||
         DXGK_CB_FULL(Adapter, DxgkDdiGetStandardAllocationDriverData) == NULL)
     {

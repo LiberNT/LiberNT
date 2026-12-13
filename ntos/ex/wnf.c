@@ -706,6 +706,89 @@ ExpWnfReadChangeStamp(PWNF_NAME_INSTANCE Instance)
     return ChangeStamp;
 }
 
+/* Entered with the subscription list lock held exclusively */
+static
+BOOLEAN
+ExpWnfDetachProcessSubscriptions(PWNF_NAME_INSTANCE Instance,
+                                 PEPROCESS Process,
+                                 PLIST_ENTRY ReapList)
+{
+    PWNF_SUBSCRIPTION Subscription;
+    PLIST_ENTRY Entry, NextEntry;
+    BOOLEAN Found = FALSE;
+
+    for (Entry = Instance->SubscriptionListHead.Flink;
+         Entry != &Instance->SubscriptionListHead;
+         Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Subscription = CONTAINING_RECORD(Entry,
+                                         WNF_SUBSCRIPTION,
+                                         SubscriptionListEntry);
+        if ((Subscription->Process == Process) &&
+            (Subscription->Callback == NULL))
+        {
+            ExpWnfDetachSubscription(Subscription, ReapList);
+            Found = TRUE;
+        }
+    }
+
+    return Found;
+}
+
+VOID
+NTAPI
+ExpWnfExitProcess(PEPROCESS Process)
+{
+    PWNF_NAME_BUCKET Bucket;
+    PWNF_NAME_INSTANCE Instance;
+    LIST_ENTRY ReapList, NameList;
+    PLIST_ENTRY Entry, NextEntry;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    if (!ExpWnfInitialized)
+        return;
+
+    InitializeListHead(&ReapList);
+    InitializeListHead(&NameList);
+
+    for (Index = 0; Index < WNF_NAME_BUCKET_COUNT; Index++)
+    {
+        Bucket = &ExpWnfNameBuckets[Index];
+        ExpWnfLockBucketExclusive(Bucket);
+        for (Entry = Bucket->ListHead.Flink; Entry != &Bucket->ListHead; Entry = NextEntry)
+        {
+            NextEntry = Entry->Flink;
+            Instance = CONTAINING_RECORD(Entry, WNF_NAME_INSTANCE, NameListEntry);
+
+            ExpWnfLockExclusive(&Instance->SubscriptionListLock);
+            ExpWnfDetachProcessSubscriptions(Instance, Process, &ReapList);
+            ExpWnfUnlockExclusive(&Instance->SubscriptionListLock);
+
+            if (Instance->CreatorProcess != Process)
+                continue;
+
+            Instance->CreatorProcess = NULL;
+            if (Instance->Lifetime == WnfTemporaryStateName)
+            {
+                RemoveEntryList(&Instance->NameListEntry);
+                InsertTailList(&NameList, &Instance->NameListEntry);
+            }
+        }
+        ExpWnfUnlockBucketExclusive(Bucket);
+    }
+
+    ExpWnfReapSubscriptionList(&ReapList);
+
+    while (!IsListEmpty(&NameList))
+    {
+        Entry = RemoveHeadList(&NameList);
+        ExpWnfDestroyNameInstance(CONTAINING_RECORD(Entry, WNF_NAME_INSTANCE, NameListEntry));
+    }
+}
+
 /* SYSTEM CALLS **************************************************************/
 
 NTSTATUS
@@ -1202,6 +1285,7 @@ NtSubscribeWnfStateChange(PCWNF_STATE_NAME StateName,
         return Status;
     }
 
+    InterlockedIncrement(&Subscription->RefCount);
     ExpWnfAttachSubscription(Instance, Subscription, &InternalName);
     Id = Subscription->SubscriptionId;
 
@@ -1221,15 +1305,17 @@ NtSubscribeWnfStateChange(PCWNF_STATE_NAME StateName,
         _SEH2_END;
     }
 
+    InitializeListHead(&ReapList);
     if (!NT_SUCCESS(Status))
     {
-        InitializeListHead(&ReapList);
         ExpWnfLockExclusive(&Instance->SubscriptionListLock);
-        ExpWnfDetachSubscription(Subscription, &ReapList);
+        if (!Subscription->Removed)
+            ExpWnfDetachSubscription(Subscription, &ReapList);
         ExpWnfUnlockExclusive(&Instance->SubscriptionListLock);
-        ExpWnfReapSubscriptionList(&ReapList);
     }
 
+    ExpWnfDereferenceSubscription(Subscription);
+    ExpWnfReapSubscriptionList(&ReapList);
     ExpWnfDereferenceNameInstance(Instance);
     return Status;
 }
@@ -1241,11 +1327,8 @@ NtUnsubscribeWnfStateChange(PCWNF_STATE_NAME StateName)
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     WNF_STATE_NAME_INTERNAL InternalName;
     PWNF_NAME_INSTANCE Instance;
-    PWNF_SUBSCRIPTION Subscription;
-    PEPROCESS Process = PsGetCurrentProcess();
     LIST_ENTRY ReapList;
-    PLIST_ENTRY Entry, NextEntry;
-    BOOLEAN Found = FALSE;
+    BOOLEAN Found;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1261,21 +1344,7 @@ NtUnsubscribeWnfStateChange(PCWNF_STATE_NAME StateName)
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     ExpWnfLockExclusive(&Instance->SubscriptionListLock);
-    for (Entry = Instance->SubscriptionListHead.Flink;
-         Entry != &Instance->SubscriptionListHead;
-         Entry = NextEntry)
-    {
-        NextEntry = Entry->Flink;
-        Subscription = CONTAINING_RECORD(Entry,
-                                         WNF_SUBSCRIPTION,
-                                         SubscriptionListEntry);
-        if ((Subscription->Process == Process) &&
-            (Subscription->Callback == NULL))
-        {
-            ExpWnfDetachSubscription(Subscription, &ReapList);
-            Found = TRUE;
-        }
-    }
+    Found = ExpWnfDetachProcessSubscriptions(Instance, PsGetCurrentProcess(), &ReapList);
     ExpWnfUnlockExclusive(&Instance->SubscriptionListLock);
     ExpWnfDereferenceNameInstance(Instance);
 

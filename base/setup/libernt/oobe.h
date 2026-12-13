@@ -13,6 +13,8 @@ typedef struct _OOBE_APP
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
     WCHAR Arguments[256];
+    WCHAR Extract[64];
+    WCHAR Package[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;

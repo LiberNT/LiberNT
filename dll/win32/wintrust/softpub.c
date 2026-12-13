@@ -520,6 +520,13 @@ error:
 }
 
 #ifdef __REACTOS__
+static BOOL SOFTPUB_IsCatalogSubject(CRYPT_PROVIDER_DATA *data)
+{
+    static const GUID catalogSubject = { 0xDE351A43, 0x8E59, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
+
+    return IsEqualGUID(&data->pPDSip->gSubject, &catalogSubject);
+}
+
 static BOOL SOFTPUB_HasIndirectData(CRYPT_PROVIDER_DATA *data)
 {
     char oid[sizeof(SPC_INDIRECT_DATA_OBJID)];
@@ -621,6 +628,8 @@ static DWORD SOFTPUB_LoadFileMessage(CRYPT_PROVIDER_DATA *data)
 #ifdef __REACTOS__
     if (SOFTPUB_HasIndirectData(data))
         err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
+    else if (!SOFTPUB_IsCatalogSubject(data))
+        err = TRUST_E_BAD_DIGEST;
 #else
     err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
 #endif
