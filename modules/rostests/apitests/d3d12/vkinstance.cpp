@@ -10,14 +10,36 @@
 
 typedef void *(CDECL *PFN_INSTANCE_FROM_DEVICE)(ID3D12Device *);
 
+struct first_use
+{
+    IDXGIFactory1 *factory;
+    HANDLE go;
+    ID3D12Device *device;
+    HRESULT hr;
+};
+
+static DWORD WINAPI
+FirstUseThread(void *argument)
+{
+    struct first_use *use = static_cast<struct first_use *>(argument);
+
+    WaitForSingleObject(use->go, INFINITE);
+    use->hr = CreateBridgeDevice(use->factory, &use->device);
+    return 0;
+}
+
 START_TEST(vkinstance)
 {
     HMODULE d3dwine = LoadLibraryW(L"d3dwine.dll");
     PFN_INSTANCE_FROM_DEVICE instance_from_device = NULL;
-    ID3D12Device *devices[2] = {};
+    struct first_use uses[4] = {};
+    HANDLE threads[ARRAYSIZE(uses)] = {};
+    ID3D12Device *device = NULL;
     IDXGIFactory1 *factory = NULL;
+    UINT i, started = 0;
+    void *shared = NULL, *instance;
+    HANDLE go;
     HRESULT hr;
-    UINT i;
 
     if (d3dwine)
         instance_from_device = reinterpret_cast<PFN_INSTANCE_FROM_DEVICE>(
@@ -29,29 +51,65 @@ START_TEST(vkinstance)
     }
     hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory));
     ok(hr == S_OK && factory, "CreateDXGIFactory1 %#lx\n", hr);
-    if (!factory)
+    go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(go != NULL, "CreateEvent: %lu\n", GetLastError());
+    if (!factory || !go)
         return;
-    hr = CreateBridgeDevice(factory, &devices[0]);
-    if (hr == DXGI_ERROR_UNSUPPORTED)
+
+    for (i = 0; i < ARRAYSIZE(uses); i++)
+    {
+        uses[i].factory = factory;
+        uses[i].go = go;
+        threads[started] = CreateThread(NULL, 0, FirstUseThread, &uses[i], 0, NULL);
+        ok(threads[started] != NULL, "CreateThread: %lu\n", GetLastError());
+        if (threads[started])
+            started++;
+        else
+            uses[i].hr = E_FAIL;
+    }
+    SetEvent(go);
+    for (i = 0; i < started; i++)
+    {
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    }
+    CloseHandle(go);
+
+    if (uses[0].hr == DXGI_ERROR_UNSUPPORTED)
+    {
         skip("No Vulkan driver\n");
-    else
-        ok(hr == S_OK && devices[0], "The first device failed with %#lx\n", hr);
-    if (devices[0])
-    {
-        hr = CreateBridgeDevice(factory, &devices[1]);
-        ok(hr == S_OK && devices[1], "The second device failed with %#lx\n", hr);
+        factory->Release();
+        return;
     }
-    if (devices[1])
+    for (i = 0; i < ARRAYSIZE(uses); i++)
     {
-        ok(devices[0] != devices[1], "Both calls returned the same device\n");
-        ok(instance_from_device(devices[0]) == instance_from_device(devices[1]),
-           "The devices use the instances %p and %p\n", instance_from_device(devices[0]),
-           instance_from_device(devices[1]));
+        ok(uses[i].hr == S_OK && uses[i].device, "Device %u failed with %#lx\n", i, uses[i].hr);
+        if (!uses[i].device)
+            continue;
+        instance = instance_from_device(uses[i].device);
+        ok(instance != NULL, "Device %u has no instance\n", i);
+        if (!shared)
+            shared = instance;
+        ok(instance == shared, "Device %u uses the instance %p instead of %p\n", i, instance, shared);
     }
-    for (i = 0; i < ARRAYSIZE(devices); i++)
+    ok(uses[0].device != uses[1].device, "Two calls returned the same device\n");
+    for (i = 0; i < ARRAYSIZE(uses); i++)
     {
-        if (devices[i])
-            devices[i]->Release();
+        if (uses[i].device)
+            uses[i].device->Release();
+    }
+
+    /* Each device loaded the bridge once */
+    for (i = 0; i < ARRAYSIZE(uses) && GetModuleHandleW(D3D12VK_DLL_NAME); i++)
+        FreeLibrary(GetModuleHandleW(D3D12VK_DLL_NAME));
+    ok(GetModuleHandleW(D3D12VK_DLL_NAME) != NULL, "The bridge was unloaded while it keeps the instance\n");
+    hr = CreateBridgeDevice(factory, &device);
+    ok(hr == S_OK && device, "The device after the unload failed with %#lx\n", hr);
+    if (device)
+    {
+        instance = instance_from_device(device);
+        ok(instance == shared, "The device after the unload uses the instance %p instead of %p\n", instance, shared);
+        device->Release();
     }
     factory->Release();
 }
