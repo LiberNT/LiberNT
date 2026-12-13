@@ -1954,9 +1954,10 @@ static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDevice
         if(wrapper->client == client){
             list_remove(&wrapper->entry);
             wrapper->removed = TRUE;
+            wrapper->ref++;
             while(wrapper->busy && !is_notif_thread())
                 SleepConditionVariableCS(&g_notif_idle, &g_notif_lock, INFINITE);
-            if(!wrapper->ref)
+            if(!--wrapper->ref)
                 free(wrapper);
             LeaveCriticalSection(&g_notif_lock);
             return S_OK;
