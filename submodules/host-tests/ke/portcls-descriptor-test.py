@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 PREFIX = r'''
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -82,11 +83,13 @@ static NTSTATUS PcEventSupportHandler(void) { return 0; }
 static NTSTATUS PropertyItemDispatch(void) { return 0; }
 
 /* Every block is known; one that is released stays, so that its use or a second release is seen */
-static struct { void *p; size_t n; int Live; } Blocks[64];
+#define MAX_BLOCKS 64
+static struct { void *p; size_t n; int Live; } Blocks[MAX_BLOCKS];
 static int Asked, NoMemoryAt, Wrong;
 static PVOID AllocateItem(int Type, size_t n, ULONG Tag)
 {
     if (Asked + 1 == NoMemoryAt) { NoMemoryAt = -1; return NULL; }
+    if (Asked == MAX_BLOCKS) abort();
     Blocks[Asked].n = n;
     Blocks[Asked].Live = 1;
     return Blocks[Asked++].p = calloc(1, n);
@@ -153,13 +156,26 @@ static int WrongEvent(void) { FilterEvents[1].Handler = NULL; return Create(&Ful
 static int WrongEventMemory(void) { FilterEvents[1].Handler = NULL; Create(&Full); return !Left() && !Wrong && Intact(); }
 
 static int Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, int (*Test)(void))
 {
     int Result = 0;
     fflush(stdout);
     pid_t Child = fork();
     if (!Child) { Result = Test() ? 0 : 1; fflush(stdout); _exit(Result); }
-    waitpid(Child, &Result, 0);
+    Result = WaitForCase(Child);
     Cases++;
     if (!Result) return;
     Failures++;
@@ -172,8 +188,13 @@ static void Steps(const char *What, PCFILTER_DESCRIPTOR *f)
     int Result = 0, Before;
     Filter = f;
     pid_t Child = fork();
-    if (!Child) _exit(Allocations());
-    waitpid(Child, &Result, 0);
+    if (!Child) { Result = Allocations(); _exit(Result <= MAX_BLOCKS ? Result : 0); }
+    Result = WaitForCase(Child);
+    if (!WIFEXITED(Result) || !WEXITSTATUS(Result))
+    {
+        printf("the allocations of %s could not be counted\n", What);
+        exit(2);
+    }
     for (int Check = 0; Check < 2; Check++)
     {
         Before = Failures;
