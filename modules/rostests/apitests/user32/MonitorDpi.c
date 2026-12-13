@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <winreg.h>
 #include <libernt/monitordpi.h>
 
 static BOOL (WINAPI *pGetDpiForMonitorInternal)(HMONITOR, UINT, UINT *, UINT *);
@@ -332,6 +333,103 @@ Done:
            "restoring the resolution of %ls failed\n", Pair.Device[1]);
 }
 
+static BOOL
+SavedScale(DWORD Serial, DWORD *Dpi)
+{
+    WCHAR Name[256], Text[12];
+    DWORD Index, NameLength, Size, Type;
+    BOOL Found = FALSE;
+    HKEY Key;
+
+    wsprintfW(Text, L"_%08lX_", Serial);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\PerMonitorSettings", 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    for (Index = 0; !Found; Index++)
+    {
+        NameLength = ARRAYSIZE(Name);
+        Size = sizeof(*Dpi);
+        if (RegEnumValueW(Key, Index, Name, &NameLength, NULL, &Type, (BYTE *)Dpi, &Size) != ERROR_SUCCESS)
+            break;
+        Found = Type == REG_DWORD && wcsstr(Name, Text) != NULL;
+    }
+    if (Found)
+        RegDeleteValueW(Key, Name);
+    RegCloseKey(Key);
+    return Found;
+}
+
+/* Two monitors of one model that take turns on an output keep a scale each */
+static VOID
+TestIdenticalMonitors(HMONITOR Monitor, UINT Saved)
+{
+    static const BYTE Header[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+    static const DWORD Serials[2] = { 0x4C4E5401, 0x4C4E5402 };
+    static const UINT Dpis[2] = { 144, 120 };
+    MONITORINFOEXW Info;
+    DISPLAY_DEVICEW Device;
+    WCHAR Path[MAX_PATH], *Cut;
+    BYTE Edid[1024], Changed[1024];
+    DWORD Size = sizeof(Edid), OldSize, Type = 0, Dpi, Index;
+    LONG Error;
+    HKEY Key;
+
+    Info.cbSize = sizeof(Info);
+    ZeroMemory(&Device, sizeof(Device));
+    Device.cb = sizeof(Device);
+    if (!GetMonitorInfoW(Monitor, (MONITORINFO *)&Info) ||
+        !EnumDisplayDevicesW(Info.szDevice, 0, &Device, EDD_GET_DEVICE_INTERFACE_NAME) || wcslen(Device.DeviceID) < 5)
+    {
+        skip("the display has no monitor device\n");
+        return;
+    }
+    if (wcslen(Device.DeviceID) > ARRAYSIZE(Path) - 64)
+    {
+        skip("the monitor device has the long name %ls\n", Device.DeviceID);
+        return;
+    }
+    lstrcpyW(Path, L"SYSTEM\\CurrentControlSet\\Enum\\");
+    lstrcatW(Path, Device.DeviceID + 4);
+    Cut = wcsrchr(Path, L'#');
+    if (Cut != NULL)
+        *Cut = UNICODE_NULL;
+    for (Cut = Path; *Cut; Cut++)
+    {
+        if (*Cut == L'#')
+            *Cut = L'\\';
+    }
+    lstrcatW(Path, L"\\Device Parameters");
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_READ | KEY_SET_VALUE, &Key);
+    if (Error != ERROR_SUCCESS)
+    {
+        skip("%ls does not open: %ld\n", Path, Error);
+        return;
+    }
+    Error = RegQueryValueExW(Key, L"EDID", NULL, &Type, Edid, &Size);
+    OldSize = Error == ERROR_SUCCESS ? Size : 0;
+    ZeroMemory(Changed, sizeof(Changed));
+    CopyMemory(Changed, Edid, OldSize);
+    CopyMemory(Changed, Header, sizeof(Header));
+    for (Index = 0; Index < ARRAYSIZE(Serials); Index++)
+    {
+        CopyMemory(&Changed[12], &Serials[Index], sizeof(Serials[Index]));
+        Error = RegSetValueExW(Key, L"EDID", 0, REG_BINARY, Changed, max(OldSize, 128));
+        ok(Error == ERROR_SUCCESS, "writing the EDID failed with %ld\n", Error);
+        ok(SetMonitorScale(Monitor, Dpis[Index]), "choosing %u DPI failed: %lu\n", Dpis[Index], GetLastError());
+    }
+    for (Index = 0; Index < ARRAYSIZE(Serials); Index++)
+    {
+        Dpi = 0;
+        ok(SavedScale(Serials[Index], &Dpi), "no scale is kept for the monitor with the serial number %08lX\n", Serials[Index]);
+        ok(Dpi == Dpis[Index], "the monitor with the serial number %08lX keeps %lu DPI, chose %u\n", Serials[Index], Dpi, Dpis[Index]);
+    }
+    if (OldSize != 0)
+        RegSetValueExW(Key, L"EDID", 0, Type, Edid, OldSize);
+    else
+        RegDeleteValueW(Key, L"EDID");
+    RegCloseKey(Key);
+    ok(SetMonitorScale(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
+}
+
 START_TEST(MonitorDpi)
 {
     HMODULE User32 = GetModuleHandleW(L"user32.dll");
@@ -381,5 +479,6 @@ START_TEST(MonitorDpi)
     TestWindowDpi(Monitor, Saved, Chosen, SystemDpi);
     TestDescendantDpi(Monitor, Saved, Chosen, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, TRUE);
     TestDescendantDpi(Monitor, Saved, Chosen, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, FALSE);
+    TestIdenticalMonitors(Monitor, Saved);
     TestMoveAcrossMonitors();
 }

@@ -131,6 +131,39 @@ UserGetMonitorFromHDev(HDEV hDev)
 
 #define MONITOR_DPI_KEY L"Control Panel\\Desktop\\PerMonitorSettings"
 
+/* The serial number in the base EDID block of a monitor, 0 when it has none */
+static ULONG
+IntGetMonitorSerial(
+    _In_ PDEVICE_OBJECT pdo)
+{
+    static const UCHAR ajHeader[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
+    UNICODE_STRING ustrEdid = RTL_CONSTANT_STRING(L"EDID");
+    PKEY_VALUE_PARTIAL_INFORMATION pInfo;
+    ULONG cbInfo = 0, ulSerial = 0;
+    NTSTATUS Status;
+    HANDLE hKey;
+
+    PAGED_CODE();
+    ASSERT(pdo != NULL);
+    Status = IoOpenDeviceRegistryKey(pdo, PLUGPLAY_REGKEY_DEVICE, KEY_QUERY_VALUE, &hKey);
+    if (!NT_SUCCESS(Status))
+        return 0;
+    Status = ZwQueryValueKey(hKey, &ustrEdid, KeyValuePartialInformation, NULL, 0, &cbInfo);
+    if ((Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_BUFFER_OVERFLOW) && cbInfo != 0 &&
+        (pInfo = ExAllocatePoolWithTag(PagedPool, cbInfo, USERTAG_DISPLAYINFO)) != NULL)
+    {
+        Status = ZwQueryValueKey(hKey, &ustrEdid, KeyValuePartialInformation, pInfo, cbInfo, &cbInfo);
+        if (NT_SUCCESS(Status) && pInfo->Type == REG_BINARY && pInfo->DataLength >= 128 &&
+            RtlEqualMemory(pInfo->Data, ajHeader, sizeof(ajHeader)))
+        {
+            ulSerial = pInfo->Data[12] | (pInfo->Data[13] << 8) | (pInfo->Data[14] << 16) | ((ULONG)pInfo->Data[15] << 24);
+        }
+        ExFreePoolWithTag(pInfo, USERTAG_DISPLAYINFO);
+    }
+    ZwClose(hKey);
+    return ulSerial;
+}
+
 static BOOL
 IntGetMonitorDpiKey(
     _In_ PMONITOR pMonitor,
@@ -142,7 +175,7 @@ IntGetMonitorDpiKey(
     VIDEO_MONITOR_DEVICE MonitorDevice;
     WCHAR awcHardwareId[64];
     PCWSTR pwszDisplay, pwszModel = L"Default_Monitor";
-    ULONG cbHardwareId = 0;
+    ULONG cbHardwareId = 0, ulSerial = 0;
 
     if (ppdev == NULL || ppdev->pGraphicsDevice == NULL)
         return FALSE;
@@ -159,9 +192,11 @@ IntGetMonitorDpiKey(
         {
             pwszModel = wcschr(awcHardwareId, L'\\') != NULL ? wcschr(awcHardwareId, L'\\') + 1 : awcHardwareId;
         }
+        ulSerial = IntGetMonitorSerial(MonitorDevice.pdo);
         ObDereferenceObject(MonitorDevice.pdo);
     }
-    /* TODO: tell identical monitors on one output apart by their EDID serial number */
+    if (ulSerial != 0)
+        return NT_SUCCESS(RtlStringCchPrintfW(pwszKey, cchKey, L"%ws_%08lX_%ws", pwszModel, ulSerial, pwszDisplay));
     return NT_SUCCESS(RtlStringCchPrintfW(pwszKey, cchKey, L"%ws_%ws", pwszModel, pwszDisplay));
 }
 
