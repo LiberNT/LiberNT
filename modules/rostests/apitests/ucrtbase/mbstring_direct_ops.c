@@ -62,7 +62,7 @@ static void CheckInvalidCompare(const char *Name, int Result, int Error)
         CheckInvalidCompare(#Call, Result, Error); \
     } while (0)
 
-START_TEST(mbstring_direct_ops)
+static void TestMbstringDirectOps(void)
 {
     MBSTRING_LEGACY_STATE State;
     unsigned char Buffer[24];
@@ -166,4 +166,16 @@ START_TEST(mbstring_direct_ops)
     ok(errno == EINVAL, "_mbsnset null errno %d\n", errno);
     ok(InvalidParameters == 3, "invalid handlers %u expected 3\n", InvalidParameters);
     LeaveMbstringLegacyState(&State, "mbstring_direct_ops");
+}
+
+START_TEST(mbstring_direct_ops_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringDirectOps();
+}
+
+START_TEST(mbstring_direct_ops)
+{
+    RunMbstringLegacyIsolated("mbstring_direct_ops", "mbstring_direct_ops_child");
 }

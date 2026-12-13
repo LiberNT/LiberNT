@@ -54,7 +54,7 @@ static void CheckLength(const char *String, size_t Count, size_t Expected)
     ok(Error == 7, "_mbstrnlen count %lu errno %d\n", (unsigned long)Count, Error);
 }
 
-START_TEST(mbstring_direct)
+static void TestMbstringDirect(void)
 {
     static const unsigned char Text[] = "abcdef";
     static const unsigned char Empty[] = "";
@@ -178,4 +178,16 @@ START_TEST(mbstring_direct)
     ok(Error == EINVAL, "_mbccpy null destination errno %d\n", Error);
     ok(InvalidParameters == 5, "invalid handlers %u expected 5\n", InvalidParameters);
     LeaveMbstringLegacyState(&State, "mbstring_direct");
+}
+
+START_TEST(mbstring_direct_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringDirect();
+}
+
+START_TEST(mbstring_direct)
+{
+    RunMbstringLegacyIsolated("mbstring_direct", "mbstring_direct_child");
 }

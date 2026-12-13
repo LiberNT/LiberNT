@@ -68,7 +68,7 @@ static const STR_ROW StrRows[] =
     { 8, 0 },
 };
 
-START_TEST(mbstring_locale_search)
+static void TestMbstringLocaleSearch(void)
 {
     MBSTRING_LEGACY_STATE State;
     _locale_t CLocale = NULL;
@@ -147,4 +147,16 @@ START_TEST(mbstring_locale_search)
     _free_locale(Japanese);
     _free_locale(CLocale);
     LeaveMbstringLegacyState(&State, "mbstring_locale_search");
+}
+
+START_TEST(mbstring_locale_search_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringLocaleSearch();
+}
+
+START_TEST(mbstring_locale_search)
+{
+    RunMbstringLegacyIsolated("mbstring_locale_search", "mbstring_locale_search_child");
 }
