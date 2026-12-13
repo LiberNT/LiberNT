@@ -89,6 +89,18 @@ DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 }
 
 BOOL
+DwmGpuComposeKeepClosedWindow(DWM_WIN *Window, ULONG KeptId)
+{
+    return DwmD3dIsActive() && DwmD3dKeepClosedWindow(Window, KeptId);
+}
+
+BOOL
+DwmGpuComposeHasClosedWindow(const DWM_WIN *Window)
+{
+    return DwmD3dIsActive() && DwmD3dHasClosedWindow(Window);
+}
+
+BOOL
 DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                    BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount)
 {
