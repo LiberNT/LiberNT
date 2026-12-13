@@ -21,6 +21,7 @@
 #define HEADER_HAS_HELP_DLL 0x100
 #define SEGMENT_DWORDS 4
 #define SEGMENT_VALUES 11
+#define NO_SEGMENT 0xffffffff
 
 typedef struct
 {
@@ -83,31 +84,43 @@ CheckBytes(const VALUE_TEST *Test, PCWSTR Path)
 {
     static UCHAR File[0x4000];
     CHAR Text[3 * 64 + 1] = "";
-    ULONG Index, Offset, Length;
+    ULONG Index, Offset, Length, Count;
     const ULONG *Header = (const ULONG *)File, *Segment;
     HANDLE Handle;
     DWORD Read = 0;
+    BOOL Success;
 
     Handle = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     ok(Handle != INVALID_HANDLE_VALUE, "cannot open the library: %lu\n", GetLastError());
     if (Handle == INVALID_HANDLE_VALUE)
         return;
-    ok(ReadFile(Handle, File, sizeof(File), &Read, NULL), "cannot read the library: %lu\n", GetLastError());
+    Success = ReadFile(Handle, File, sizeof(File), &Read, NULL);
+    ok(Success, "cannot read the library: %lu\n", GetLastError());
     CloseHandle(Handle);
-    Index = HEADER_DWORDS + ((Header[HEADER_VARFLAGS] & HEADER_HAS_HELP_DLL) ? 1 : 0) + Header[HEADER_TYPES];
-    Segment = &Header[Index + SEGMENT_VALUES * SEGMENT_DWORDS];
-    if ((Index + (SEGMENT_VALUES + 1) * SEGMENT_DWORDS) * sizeof(ULONG) > Read)
-    {
-        ok(FALSE, "the library has %lu bytes\n", Read);
+    if (!Success)
         return;
-    }
+    Count = Read / sizeof(ULONG);
+    ok(Count >= HEADER_DWORDS, "the library has %lu bytes\n", Read);
+    if (Count < HEADER_DWORDS)
+        return;
+    Index = HEADER_DWORDS + ((Header[HEADER_VARFLAGS] & HEADER_HAS_HELP_DLL) ? 1 : 0);
+    Success = Index <= Count && Header[HEADER_TYPES] <= Count - Index &&
+              Count - Index - Header[HEADER_TYPES] >= (SEGMENT_VALUES + 1) * SEGMENT_DWORDS;
+    ok(Success, "%lu types, the library has %lu bytes\n", Header[HEADER_TYPES], Read);
+    if (!Success)
+        return;
+    Segment = &Header[Index + Header[HEADER_TYPES] + SEGMENT_VALUES * SEGMENT_DWORDS];
     Offset = Segment[0];
-    Length = Offset == 0xffffffff ? 0 : Segment[1];
-    if (Length && (Offset > Read || Length > Read - Offset))
+    if (Offset == NO_SEGMENT)
     {
-        ok(FALSE, "values at 0x%lx, length 0x%lx, the library has 0x%lx bytes\n", Offset, Length, Read);
+        ok(Test->Length == 0, "type %u: no values, expected %lu bytes\n", Test->Type, Test->Length);
         return;
     }
+    Length = Segment[1];
+    Success = Offset <= Read && Length <= Read - Offset;
+    ok(Success, "values at 0x%lx, length 0x%lx, the library has 0x%lx bytes\n", Offset, Length, Read);
+    if (!Success)
+        return;
     for (Index = 0; Index < min(Length, 64); Index++)
         sprintf(Text + 3 * Index, "%02x ", File[Offset + Index]);
     ok(Length == Test->Length && !memcmp(&File[Offset], Test->Bytes, Length), "type %u: %lu bytes: %s\n", Test->Type, Length, Text);
@@ -210,10 +223,16 @@ CheckValue(const VALUE_TEST *Test, HRESULT AddStatus, PCWSTR Path)
 START_TEST(TypeLibValues)
 {
     WCHAR Folder[MAX_PATH], Path[MAX_PATH];
-    ULONG Index;
+    ULONG Index, Length;
 
-    ok(GetTempPathW(RTL_NUMBER_OF(Folder), Folder) != 0, "no folder for the library\n");
-    ok(GetTempFileNameW(Folder, L"tlv", 0, Path) != 0, "no name for the library\n");
+    Length = GetTempPathW(RTL_NUMBER_OF(Folder), Folder);
+    ok(Length != 0 && Length < RTL_NUMBER_OF(Folder), "no folder for the library: %lu, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= RTL_NUMBER_OF(Folder))
+        return;
+    Length = GetTempFileNameW(Folder, L"tlv", 0, Path);
+    ok(Length != 0, "no name for the library: %lu\n", GetLastError());
+    if (Length == 0)
+        return;
     for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
         CheckValue(&Tests[Index], S_OK, Path);
     for (Index = 0; Index < RTL_NUMBER_OF(BadTypes); Index++)
