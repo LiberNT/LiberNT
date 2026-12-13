@@ -10444,9 +10444,10 @@ CheckPublishedLumaGrid(HMODULE Engine)
     PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle");
     PFN_PUBLISH pPublish = (PFN_PUBLISH)GetProcAddress(Engine, "LntThemePublishDesktopEffects");
     LNTMENUGLASS *Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
-    WCHAR Wallpaper[MAX_PATH] = L"", Path[MAX_PATH], Saved[2][16] = { L"" };
-    DWORD Size, Type[2];
-    BOOL Had[2];
+    WCHAR Wallpaper[MAX_PATH] = L"", Folder[MAX_PATH], Path[MAX_PATH] = L"";
+    BYTE Saved[2][64];
+    DWORD Size[2], Type[2], Length;
+    BOOL Had[2], WallpaperChanged = FALSE, Changed[2] = { FALSE, FALSE };
     HLNTSTYLE Style = NULL;
     ULONG Luma, Mismatch, Failed, Lowest, Highest;
     LONG Error;
@@ -10468,8 +10469,8 @@ CheckPublishedLumaGrid(HMODULE Engine)
     }
     for (UINT i = 0; i < _countof(Names); i++)
     {
-        Size = sizeof(Saved[i]);
-        Error = RegQueryValueExW(Key, Names[i], NULL, &Type[i], (LPBYTE)Saved[i], &Size);
+        Size[i] = sizeof(Saved[i]);
+        Error = RegQueryValueExW(Key, Names[i], NULL, &Type[i], Saved[i], &Size[i]);
         Had[i] = Error == ERROR_SUCCESS;
         ok(Had[i] || Error == ERROR_FILE_NOT_FOUND, "%ls could not be read: %ld\n", Names[i], Error);
         if (!Had[i] && Error != ERROR_FILE_NOT_FOUND)
@@ -10479,21 +10480,47 @@ CheckPublishedLumaGrid(HMODULE Engine)
             return;
         }
     }
-    GetTempPathW(_countof(Path) - 32, Path);
-    wsprintfW(Path + lstrlenW(Path), L"lntuneven%lu.bmp", GetCurrentProcessId());
-    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Wallpaper), Wallpaper, 0) || !WriteUnevenWallpaper(Path) ||
-        !SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE))
+    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Wallpaper), Wallpaper, 0))
+    {
+        ok(0, "The wallpaper could not be read: %lu\n", GetLastError());
+        goto Done;
+    }
+    Length = GetTempPathW(_countof(Folder), Folder);
+    if (!Length || Length >= _countof(Folder) || !GetTempFileNameW(Folder, L"lnt", 0, Path))
+    {
+        ok(0, "The file of the uneven wallpaper could not be reserved: %lu\n", GetLastError());
+        Path[0] = 0;
+        goto Done;
+    }
+    if (!WriteUnevenWallpaper(Path))
+    {
+        ok(0, "The uneven wallpaper could not be written: %lu\n", GetLastError());
+        goto Done;
+    }
+    WallpaperChanged = TRUE;
+    if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE))
     {
         ok(0, "The uneven wallpaper could not be set: %lu\n", GetLastError());
         goto Done;
     }
-    RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)L"0", sizeof(L"0"));
+    Error = RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)L"0", sizeof(L"0"));
+    ok(Error == ERROR_SUCCESS, "The tiling could not be turned off: %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+        goto Done;
+    Changed[1] = TRUE;
     for (UINT Mode = 0; Mode < _countof(Modes); Mode++)
     {
         Error = RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE *)Modes[Mode].Style,
                                (lstrlenW(Modes[Mode].Style) + 1) * sizeof(WCHAR));
         ok(Error == ERROR_SUCCESS, "%s: the mode could not be set: %ld\n", Modes[Mode].Name, Error);
-        ok(pPublish() == S_OK, "%s: the desktop effects were not published\n", Modes[Mode].Name);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Changed[0] = TRUE;
+        if (pPublish() != S_OK)
+        {
+            ok(0, "%s: the desktop effects were not published\n", Modes[Mode].Name);
+            break;
+        }
         ZeroMemory(Glass, sizeof(*Glass));
         Glass->cbSize = sizeof(*Glass);
         if (!SystemParametersInfoW(SPI_GETLNTMENUGLASS, 0, Glass, 0) ||
@@ -10537,19 +10564,20 @@ CheckPublishedLumaGrid(HMODULE Engine)
 Done:
     for (UINT i = 0; i < _countof(Names); i++)
     {
-        if (Had[i])
-            Error = RegSetValueExW(Key, Names[i], 0, Type[i], (const BYTE *)Saved[i],
-                                   (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
-        else
-            Error = RegDeleteValueW(Key, Names[i]);
-        ok(Error == ERROR_SUCCESS || (!Had[i] && Error == ERROR_FILE_NOT_FOUND), "%ls could not be restored: %ld\n",
-           Names[i], Error);
+        if (!Changed[i])
+            continue;
+        Error = Had[i] ? RegSetValueExW(Key, Names[i], 0, Type[i], Saved[i], Size[i]) : RegDeleteValueW(Key, Names[i]);
+        ok(Error == ERROR_SUCCESS, "%ls could not be restored: %ld\n", Names[i], Error);
     }
     RegCloseKey(Key);
-    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Wallpaper, SPIF_UPDATEINIFILE),
-       "The wallpaper could not be restored: %lu\n", GetLastError());
-    DeleteFileW(Path);
-    ok(pPublish() == S_OK, "The desktop effects were not published again\n");
+    if (WallpaperChanged)
+    {
+        ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Wallpaper, SPIF_UPDATEINIFILE),
+           "The wallpaper could not be restored: %lu\n", GetLastError());
+        ok(pPublish() == S_OK, "The desktop effects were not published again\n");
+    }
+    if (Path[0])
+        ok(DeleteFileW(Path), "The file of the uneven wallpaper could not be deleted: %lu\n", GetLastError());
     free(Glass);
 }
 
