@@ -388,6 +388,23 @@ CleanupLocked:
     return Status;
 }
 
+/* A retired value the fence already reached was published by another processor, so it is current rather than refused. */
+NTSTATUS
+DxgkSyncWaitCoreRetiredStatus(
+    _In_ NTSTATUS PublishStatus,
+    _In_ volatile LONG64 *FenceValue,
+    _In_ UINT64 RetiredValue)
+{
+    ASSERT(FenceValue != NULL);
+
+    if (PublishStatus == STATUS_INVALID_PARAMETER &&
+        (UINT64)InterlockedCompareExchange64(FenceValue, 0, 0) >= RetiredValue)
+    {
+        return STATUS_SUCCESS;
+    }
+    return PublishStatus;
+}
+
 /* Completes requests an update published under another registry satisfied. */
 VOID
 DxgkSyncWaitCoreReevaluate(

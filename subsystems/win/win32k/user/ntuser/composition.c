@@ -1249,8 +1249,8 @@ IntCompositionDwmFlush(VOID)
             Status = STATUS_DEVICE_NOT_READY;
             break;
         }
-        /* An occluded output presents nothing: queued damage waits for the output, not for this caller. */
-        if (Count == 0 && g_DwmOutputOccluded)
+        /* An occluded output presents nothing: queued damage and updates wait for the output, not for this caller. */
+        if (g_DwmOutputOccluded)
             break;
         for (Index = 0; Complete && Index < Count; ++Index)
         {

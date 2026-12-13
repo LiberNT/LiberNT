@@ -1256,6 +1256,7 @@ struct _DXGKRNL_ADAPTER
     PVOID                       SourceGammaBuffer[DXGKP_GAMMA_SOURCES];
     D3DDDI_GAMMARAMP_TYPE       SourceGammaType[DXGKP_GAMMA_SOURCES];
     SIZE_T                      SourceGammaSize[DXGKP_GAMMA_SOURCES];
+    PDXGKRNL_DEVICE             SourceGammaDevice[DXGKP_GAMMA_SOURCES];
 
     /*
      * Advanced colour (HDR), per target.  Requested is what the user asked
@@ -2284,6 +2285,8 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* Direct destroy and device cleanup race for this final-owner claim. */
     volatile LONG               TeardownClaimed;
     volatile LONG64             FenceValue;
+    /* The highest monitored fence value a context signal was admitted for. */
+    volatile LONG64             FenceQueuedValue;
     volatile LONG               TdrAffected;
     volatile LONG               MutexOwned;
     volatile LONG64             SemaphoreCount;
@@ -3664,6 +3667,17 @@ DxgkSyncShareNtObject(
     _Out_ PHANDLE NtHandle);
 
 NTSTATUS
+DxgkSyncReferenceNtShared(
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _Out_ PDXGKRNL_SYNC_OBJECT *SyncObj);
+
+NTSTATUS
+DxgkSyncOpenNtShared(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DKMT_HANDLE hDevice,
+    _Out_ D3DKMT_HANDLE *hSyncObject);
+
+NTSTATUS
 DxgkSyncOpenFromNtHandle(
     _In_ HANDLE NtHandle,
     _Out_ D3DKMT_HANDLE *hSyncObject);
@@ -4990,6 +5004,12 @@ DxgkCreatePagingSystemContext(
 NTSTATUS
 DxgkDestroyPagingSystemContext(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+#if DBG
+VOID
+DxgkAssertNoAdapterProcesses(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+#endif
 
 NTSTATUS
 NTAPI

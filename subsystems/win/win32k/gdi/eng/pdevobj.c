@@ -913,6 +913,8 @@ PDEVOBJ_bDynamicModeChange(
     /* Switch DirectDraw mode */
     PDEVOBJ_vSwitchDirectDraw(ppdev, ppdev2);
 
+    InterlockedIncrement((PLONG)&GdiHandleTable->flDeviceUniq);
+
     EngReleaseSemaphore(ppdevSecond->hsemPointer);
     EngReleaseSemaphore(ppdevFirst->hsemPointer);
     return TRUE;

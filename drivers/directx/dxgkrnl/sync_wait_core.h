@@ -95,6 +95,12 @@ DxgkSyncWaitCorePublishBatch(
     _In_opt_ PDXGK_SYNC_WAIT_CORE_PUBLISH_ADMISSION AdmissionRoutine,
     _In_opt_ PVOID AdmissionContext);
 
+NTSTATUS
+DxgkSyncWaitCoreRetiredStatus(
+    _In_ NTSTATUS PublishStatus,
+    _In_ volatile LONG64 *FenceValue,
+    _In_ UINT64 RetiredValue);
+
 VOID
 DxgkSyncWaitCoreReevaluate(
     _Inout_ PDXGK_SYNC_WAIT_CORE_REGISTRY Registry);
