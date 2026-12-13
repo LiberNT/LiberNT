@@ -767,7 +767,17 @@ WerpNotifyMain(VOID)
         return ERROR_SUCCESS;
     }
 
-    SetTimer(Window, WER_NOTIFY_TIMER, WER_NOTIFY_CAP_MS, NULL);
+    if (!SetTimer(Window, WER_NOTIFY_TIMER, WER_NOTIFY_CAP_MS, NULL))
+    {
+        /*
+         * The shell accepted the icon but never supplies the balloon
+         * callback on every tray; without the cap timer the helper
+         * would wait forever, so keep its lifetime bounded.
+         */
+        Shell_NotifyIconW(NIM_DELETE, &IconData);
+        DestroyWindow(Window);
+        return ERROR_SUCCESS;
+    }
     while (GetMessageW(&Message, NULL, 0, 0) > 0)
     {
         TranslateMessage(&Message);

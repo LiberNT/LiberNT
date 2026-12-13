@@ -12,6 +12,7 @@
 #include <werapi.h>
 #include <errorrep.h>
 #include "werhandler/werhandler.h"
+#include <ndk/psfuncs.h>
 
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
@@ -21,6 +22,7 @@
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
 #define LOCAL_DUMPS_KEY         L"Software\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps"
+#define LOCAL_DUMPS_BACKUP_KEY  L"Software\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps.lntbackup"
 #define LOCAL_DUMP_FLAGS        (MiniDumpWithDataSegs | MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData)
 
 typedef HRESULT (WINAPI *FN_WerReportCreate)(PCWSTR, WER_REPORT_TYPE, PWER_REPORT_INFORMATION, HREPORT *);
@@ -1628,7 +1630,9 @@ START_TEST(WerHangReport)
 
 typedef struct _PROMPT_SEARCH
 {
+    DWORD ChildId;
     DWORD WerFaultId;
+    DWORD ForeignFaults;
     HWND Dialog;
 } PROMPT_SEARCH, *PPROMPT_SEARCH;
 
@@ -1659,20 +1663,135 @@ FindCrashPrompt(
     if (!IsWerFault)
         return TRUE;
 
+    /*
+     * Correlate the reporter with the child under test before blaming it:
+     * werfault.exe is spawned by the faulting process itself through
+     * faultrep, so its parent process id is the crashed process id.
+     * Any other crash in the session is not this test's business.
+     */
+    {
+        PROCESS_BASIC_INFORMATION BasicInfo;
+
+        BasicInfo.InheritedFromUniqueProcessId = 0;
+        Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+        if (Process)
+        {
+            NtQueryInformationProcess(Process, ProcessBasicInformation, &BasicInfo,
+                                      sizeof(BasicInfo), NULL);
+            CloseHandle(Process);
+        }
+        if ((DWORD)(ULONG_PTR)BasicInfo.InheritedFromUniqueProcessId != Search->ChildId)
+        {
+            Search->ForeignFaults++;
+            return TRUE;
+        }
+    }
+
     Search->WerFaultId = ProcessId;
     Search->Dialog = Window;
     return FALSE;
 }
 
-START_TEST(WerCrashPrompt)
+
+static
+BOOL
+BackupLocalDumpsTree(VOID)
 {
-    CHAR Path[MAX_PATH], CommandLine[MAX_PATH * 2];
+    HKEY Root, Backup;
+    DWORD Disposition;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Root) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(Root);
+
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_BACKUP_KEY);
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_BACKUP_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
+                        &Backup, &Disposition) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_ALL_ACCESS, &Root) != ERROR_SUCCESS ||
+        RegCopyTreeW(Root, NULL, Backup) != ERROR_SUCCESS)
+    {
+        RegCloseKey(Backup);
+        return FALSE;
+    }
+    RegCloseKey(Root);
+    RegCloseKey(Backup);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+    return TRUE;
+}
+
+static
+VOID
+RestoreLocalDumpsTree(
+    _In_ BOOL BackedUp)
+{
+    HKEY Root, Backup;
+
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+    if (!BackedUp)
+        return;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Root, NULL) != ERROR_SUCCESS)
+        return;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_BACKUP_KEY, 0, KEY_READ, &Backup) == ERROR_SUCCESS)
+    {
+        RegCopyTreeW(Backup, NULL, Root);
+        RegCloseKey(Backup);
+    }
+    RegCloseKey(Root);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_BACKUP_KEY);
+}
+
+static
+DWORD
+RunPromptCrash(
+    _In_ PCSTR Path,
+    _Inout_ PPROMPT_SEARCH Search,
+    _Out_ PBOOL Exited)
+{
+    CHAR CommandLine[MAX_PATH * 2];
     STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
     PROCESS_INFORMATION ProcessInfo;
-    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH];
-    PROMPT_SEARCH Search = { 0 };
     DWORD Start, ExitCode = 0xDEADBEEF;
-    BOOL Exited = FALSE, LocalDumpsKey;
+
+    *Exited = FALSE;
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        return ExitCode;
+    }
+    CloseHandle(ProcessInfo.hThread);
+    Search->ChildId = ProcessInfo.dwProcessId;
+
+    for (Start = GetTickCount(); GetTickCount() - Start < CRASH_UI_WAIT_MS;)
+    {
+        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
+        {
+            *Exited = TRUE;
+            break;
+        }
+        EnumWindows(FindCrashPrompt, (LPARAM)Search);
+    }
+
+    if (*Exited)
+        GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    else
+        TerminateProcess(ProcessInfo.hProcess, 0xDEAD);
+
+    CloseHandle(ProcessInfo.hProcess);
+    return ExitCode;
+}
+
+START_TEST(WerCrashPrompt)
+{
+    CHAR Path[MAX_PATH];
+    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH], Folder[MAX_PATH], Temp[MAX_PATH];
+    PROMPT_SEARCH Search = { 0 };
+    DWORD ExitCode;
+    BOOL Exited = FALSE, BackedUp, LocalDumps, CreatedRoot = FALSE;
     char **Arguments;
     int ArgumentCount;
     HKEY Key;
@@ -1687,48 +1806,63 @@ START_TEST(WerCrashPrompt)
     }
 
     if (!GetModuleFileNameA(NULL, Path, ARRAYSIZE(Path)) ||
-        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)))
+        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)) ||
+        !GetTempPathW(ARRAYSIZE(Temp), Temp))
     {
         skip("cannot locate the test or the dump folder\n");
         return;
     }
 
-    LocalDumpsKey = RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS;
-    if (LocalDumpsKey)
-        RegCloseKey(Key);
-
-    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
-    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
-                        &StartupInfo, &ProcessInfo))
+    /*
+     * Controlled configuration for both directions: move any ambient
+     * LocalDumps tree aside so the absent case is conclusive on every
+     * machine, then request a dump per-application and expect it in the
+     * folder the test controls.  Everything is restored afterwards.
+     */
+    BackedUp = BackupLocalDumpsTree();
+    if (!BackedUp && RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
     {
-        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        RegCloseKey(Key);
+        skip("LocalDumps is configured and cannot be moved aside without elevation\n");
         return;
     }
-    CloseHandle(ProcessInfo.hThread);
 
-    for (Start = GetTickCount(); GetTickCount() - Start < CRASH_UI_WAIT_MS;)
-    {
-        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
-        {
-            Exited = TRUE;
-            break;
-        }
-        EnumWindows(FindCrashPrompt, (LPARAM)&Search);
-    }
-
-    if (Exited)
-        GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
-    else
-        TerminateProcess(ProcessInfo.hProcess, 0xDEAD);
-
+    /* Absent: no LocalDumps configuration exists at all. */
+    RtlZeroMemory(&Search, sizeof(Search));
+    ExitCode = RunPromptCrash(Path, &Search, &Exited);
     ok(Exited, "unattended crash child did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
     ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
     ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
-    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, ProcessInfo.dwProcessId);
-    if (!LocalDumpsKey)
-        ok(GetFileAttributesW(DumpPath) == INVALID_FILE_ATTRIBUTES, "local dump at %S without a LocalDumps key\n", DumpPath);
-    else
-        skip("LocalDumps key exists, the absence of a local dump cannot be checked\n");
+    if (Search.ForeignFaults)
+        trace("%lu unrelated crash windows were ignored\n", Search.ForeignFaults);
+    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, Search.ChildId);
+    ok(GetFileAttributesW(DumpPath) == INVALID_FILE_ATTRIBUTES,
+       "local dump at %S without any LocalDumps configuration\n", DumpPath);
     DeleteFileW(DumpPath);
-    CloseHandle(ProcessInfo.hProcess);
+
+    /* Requested: the application asks for a dump through its own subkey. */
+    StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%slntwerprompt_%lu", Temp, GetCurrentProcessId());
+    CreateDirectoryW(Folder, NULL);
+    LocalDumps = EnableLocalDumps(Folder, &CreatedRoot);
+    if (!LocalDumps)
+    {
+        skip("cannot configure per-application LocalDumps\n");
+        RestoreLocalDumpsTree(BackedUp);
+        RemoveDirectoryW(Folder);
+        return;
+    }
+
+    RtlZeroMemory(&Search, sizeof(Search));
+    ExitCode = RunPromptCrash(Path, &Search, &Exited);
+    ok(Exited, "crash child with a requested dump did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
+    ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
+    ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
+    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Folder, Search.ChildId);
+    ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES,
+       "requested per-application dump missing at %S\n", DumpPath);
+
+    DeleteFileW(DumpPath);
+    DisableLocalDumps(CreatedRoot);
+    RestoreLocalDumpsTree(BackedUp);
+    RemoveDirectoryW(Folder);
 }
