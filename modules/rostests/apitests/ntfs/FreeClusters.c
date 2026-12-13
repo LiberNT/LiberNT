@@ -303,20 +303,10 @@ SignalRemovalReady(_In_ PCWSTR ControlPath)
     return Written;
 }
 
-static BOOL
-TestVolumeVisible(VOID)
-{
-    WCHAR Drive[] = L"?:";
-    WCHAR Target[MAX_PATH];
-
-    Drive[0] = VolumeRoot[0];
-    return QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)) != 0;
-}
-
 START_TEST(SurpriseRemovalWrite)
 {
     WCHAR ControlPath[MAX_PATH], Path[MAX_PATH];
-    HANDLE File;
+    HANDLE File, Volume = INVALID_HANDLE_VALUE;
     DWORD Length, Bytes, Error, Attempt;
     BYTE Block[4096] = {0x41};
     BOOL Ready, Done, Removed = FALSE;
@@ -352,6 +342,14 @@ START_TEST(SurpriseRemovalWrite)
     if (!Ready)
         goto Cleanup;
 
+    Volume = CreateFileW(VolumeDevice, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+    Ready = Volume != INVALID_HANDLE_VALUE &&
+            DeviceIoControl(Volume, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Bytes, NULL);
+    ok(Ready, "Initial mount query failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+
     Ready = SignalRemovalReady(ControlPath);
     ok(Ready, "Signalling removal readiness failed: %lu\n", GetLastError());
     if (!Ready)
@@ -359,28 +357,32 @@ START_TEST(SurpriseRemovalWrite)
     trace("Waiting for the test volume to disappear\n");
     for (Attempt = 0; Attempt < 300; ++Attempt)
     {
-        if (!TestVolumeVisible())
+        if (!DeviceIoControl(Volume, FSCTL_IS_VOLUME_MOUNTED, NULL, 0, NULL, 0, &Bytes, NULL))
         {
-            Removed = TRUE;
+            Error = GetLastError();
+            trace("Mount query after removal returned %lu\n", Error);
+            Removed = Error == ERROR_NOT_READY || Error == ERROR_DEVICE_NOT_CONNECTED;
             break;
         }
         Sleep(100);
     }
-    ok(Removed, "Timed out waiting for the test volume to disappear.\n");
+    ok(Removed, "Driver did not confirm volume removal.\n");
     if (Removed)
     {
-        Sleep(5000); /* Let PnP finish tearing down the removed volume. */
         Block[0] = 0x42;
         Bytes = 0;
         SetLastError(ERROR_SUCCESS);
         Done = WriteFile(File, Block, sizeof(Block), &Bytes, NULL);
         Error = GetLastError();
+        trace("Buffered write returned %d, error %lu, bytes %lu\n", Done, Error, Bytes);
         ok(!Done, "Old handle write after removal succeeded, %lu bytes, error %lu\n", Bytes, Error);
         ok(Bytes == 0, "Old handle write after removal reported %lu bytes\n", Bytes);
         ok(Error == ERROR_NOT_READY, "Old handle write after removal failed with error %lu, expected %lu\n",
            Error, (DWORD)ERROR_NOT_READY);
     }
 Cleanup:
+    if (Volume != INVALID_HANDLE_VALUE)
+        CloseHandle(Volume);
     CloseHandle(File);
     if (!Removed)
         DeleteFileW(Path);
