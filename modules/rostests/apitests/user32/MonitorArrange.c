@@ -910,6 +910,54 @@ TestDuplicatedMain(ARRANGE_SET *Set)
     FreePaths(Paths, Modes);
 }
 
+static void
+TestTopologyIsKept(ARRANGE_SET *Set)
+{
+    static const struct
+    {
+        UINT32 Topology;
+        PCSTR Name;
+        BOOL First, Second, Wide;
+    } Tests[] =
+    {
+        { SDC_TOPOLOGY_INTERNAL, "internal", TRUE, FALSE, FALSE },
+        { SDC_TOPOLOGY_EXTEND, "extend", TRUE, TRUE, TRUE },
+        { SDC_TOPOLOGY_EXTERNAL, "external", FALSE, TRUE, FALSE },
+        { SDC_TOPOLOGY_CLONE, "clone", TRUE, TRUE, FALSE },
+        { SDC_TOPOLOGY_INTERNAL, "internal again", TRUE, FALSE, FALSE },
+    };
+    STORED_SETTINGS MainStored, SideStored;
+    PCWSTR First, Second;
+    ULONG Index;
+    LONG Result;
+
+    SaveStoredSettings(Set->MainName, &MainStored);
+    SaveStoredSettings(Set->SideName, &SideStored);
+    Result = pSetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL);
+    ok(Result == ERROR_SUCCESS, "the internal topology returned %ld\n", Result);
+    First = (DeviceState(Set->MainName) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ? Set->MainName : Set->SideName;
+    Second = First == Set->MainName ? Set->SideName : Set->MainName;
+
+    for (Index = 0; Index < ARRAYSIZE(Tests); Index++)
+    {
+        Result = pSetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | Tests[Index].Topology);
+        ok(Result == ERROR_SUCCESS, "%s: SetDisplayConfig returned %ld\n", Tests[Index].Name, Result);
+        PumpMessages();
+        Result = ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
+        ok(Result == DISP_CHANGE_SUCCESSFUL, "%s: the stored settings returned %ld\n", Tests[Index].Name, Result);
+        PumpMessages();
+        ok(!!(DeviceState(First) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == Tests[Index].First,
+           "%s: the stored settings left %ls with the state %#lx\n", Tests[Index].Name, First, DeviceState(First));
+        ok(!!(DeviceState(Second) & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) == Tests[Index].Second,
+           "%s: the stored settings left %ls with the state %#lx\n", Tests[Index].Name, Second, DeviceState(Second));
+        ok((GetSystemMetrics(SM_CXVIRTUALSCREEN) > GetSystemMetrics(SM_CXSCREEN)) == Tests[Index].Wide,
+           "%s: the stored settings made a desktop %d wide on a main display %d wide\n", Tests[Index].Name,
+           GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CXSCREEN));
+    }
+    RestoreStoredSettings(Set->MainName, &MainStored);
+    RestoreStoredSettings(Set->SideName, &SideStored);
+}
+
 START_TEST(MonitorArrange)
 {
     DESKTOP_STATE Before, After;
@@ -960,6 +1008,7 @@ START_TEST(MonitorArrange)
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
         TestSideLeaves(&Set);
         TestDuplicatedMain(&Set);
+        TestTopologyIsKept(&Set);
     }
     FreePaths(Set.Paths, Set.Modes);
 

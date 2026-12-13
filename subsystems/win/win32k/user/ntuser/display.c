@@ -2296,21 +2296,23 @@ UserSharedDisplaySize(
 }
 
 /* The first connected display counts as the internal one */
-/* TODO: keep the chosen layout for the next start, until then it lasts until the stored settings are applied */
 static LONG
 UserSetSpanningTopology(
     _In_ UINT32 Topology,
-    _In_ BOOL bApply)
+    _In_ BOOL bApply,
+    _In_ BOOL bStore)
 {
+    PGRAPHICS_DEVICE apgdOff[MULTI_LAYOUT_MAX_DISPLAYS];
     STORED_DISPLAY *aStored;
     PGRAPHICS_DEVICE pGraphicsDevice, pgdMain;
     UNICODE_STRING ustrName;
     PDEVMODEW pdm;
     PPDEVOBJ ppdev, ppdevMain;
-    ULONG i, cx, cy, cStored = 0;
+    ULONG i, cx, cy, cStored = 0, cOff = 0;
     LONG lRet = ERROR_SUCCESS, lResult, x = 0;
 
     ASSERT(gpmdev != NULL);
+    ASSERT(bApply || !bStore);
     aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
     if (aStored == NULL)
         return ERROR_NOT_ENOUGH_MEMORY;
@@ -2372,11 +2374,18 @@ UserSetSpanningTopology(
         /* A trial joins no display, so in one no display can hand over and leave either */
         if (!aStored[i].bAttach && (ppdev == NULL || !bApply))
         {
+            ASSERT(cOff < RTL_NUMBER_OF(apgdOff));
+            apgdOff[cOff++] = aStored[i].pGraphicsDevice;
             RtlMoveMemory(&aStored[i], &aStored[i + 1], (cStored - i - 1) * sizeof(*aStored));
             cStored--;
         }
     }
-    lResult = UserApplyDisplaySettings(aStored, cStored, bApply ? 0 : CDS_TEST, pgdMain);
+    lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
+    for (i = 0; bStore && lResult == DISP_CHANGE_SUCCESSFUL && i < cOff; i++)
+    {
+        RtlInitUnicodeString(&ustrName, apgdOff[i]->szWinDeviceName);
+        lResult = UserStoreDisplayTopology(&ustrName, NULL, FALSE, 0);
+    }
     if (lResult != DISP_CHANGE_SUCCESSFUL)
         lRet = lResult == DISP_CHANGE_BADMODE ? ERROR_BAD_CONFIGURATION : ERROR_GEN_FAILURE;
     ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
@@ -2387,7 +2396,8 @@ static
 LONG
 UserSetDisplayTopology(
     _In_ UINT32 Topology,
-    _In_ BOOL bApply)
+    _In_ BOOL bApply,
+    _In_ BOOL bStore)
 {
     PGRAPHICS_DEVICE pGraphicsDevice = NULL;
     PDEVMODEW pdm;
@@ -2399,7 +2409,7 @@ UserSetDisplayTopology(
     if (ppdev && gbConsoleSession && !gppdevDetached &&
         (gpmdev->cDev > 1 || Topology != SDC_TOPOLOGY_EXTERNAL || UserGetRemoteDisplayDevice() == NULL))
     {
-        lRet = UserSetSpanningTopology(Topology, bApply);
+        lRet = UserSetSpanningTopology(Topology, bApply, bStore);
         goto leave;
     }
     if (!ppdev || !ppdev->pGraphicsDevice || gpmdev->cDev != 1)
@@ -2826,6 +2836,7 @@ NtUserSetDisplayConfig(
 {
     const UINT32 TopologyFlags = SDC_TOPOLOGY_INTERNAL | SDC_TOPOLOGY_CLONE | SDC_TOPOLOGY_EXTEND | SDC_TOPOLOGY_EXTERNAL;
     UINT32 Topology = flags & TopologyFlags;
+    BOOL bStore;
     LONG lRet;
 
     if (!(flags & (SDC_APPLY | SDC_VALIDATE)) || ((flags & SDC_APPLY) && (flags & SDC_VALIDATE)))
@@ -2845,10 +2856,12 @@ NtUserSetDisplayConfig(
         return ERROR_ACCESS_DENIED;
 
     UserEnterExclusive();
+    /* The logon process moves the desktop for a remote session, which is nobody's choice of a layout */
+    bStore = (flags & SDC_APPLY) && !UserIsLogonProcess(PsGetCurrentProcessId());
     if (UserGetRemoteDisplayDevice())
         lRet = ERROR_SUCCESS;
     else
-        lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0);
+        lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0, bStore);
     UserLeave();
     return lRet;
 }
@@ -2984,7 +2997,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
     {
-        lResult = UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE);
+        lResult = UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
         if (lResult != ERROR_SUCCESS)
             ERR("Could not move the desktop off a removed display: %ld\n", lResult);
         EngpReleaseRemovedGraphicsDevices();
