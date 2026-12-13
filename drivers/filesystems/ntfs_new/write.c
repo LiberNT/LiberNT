@@ -172,7 +172,11 @@ NtfsWritePagingRuns(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock FileC
     return NtfsEndDirectExtendLocked(VolCB, FileCB, Stream, Offset + Length > Valid ? Offset + Length : 0, Status);
 }
 
-/* The sparse-file attribute can be set while the data attribute still has no sparse header */
+/*
+ * ntfslib keeps sparseness per file: FSCTL_SET_SPARSE sets the sparse-file
+ * attribute only, and with it set SetFileAllocationSize reserves nothing for
+ * any $DATA stream of the file. Follow the same rule here.
+ */
 static
 BOOLEAN
 NtfsIsSparseStream(_In_ PFileContextBlock FileCB,
