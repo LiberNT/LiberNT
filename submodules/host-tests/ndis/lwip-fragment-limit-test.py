@@ -28,8 +28,9 @@ typedef struct { void *Flink, *Blink; } LIST_ENTRY;
 #define SYS_ARCH_UNPROTECT(l) ((void)(l))
 void *Take(size_t n);
 void Give(void *p);
-#define mem_clib_malloc Take
-#define mem_clib_free Give
+/* Whatever name lwIP has for its allocator, it ends up here */
+#define malloc(n) Take(n)
+#define free(p) Give(p)
 '''
 
 MAIN = r'''
@@ -44,7 +45,7 @@ MAIN = r'''
 static int Buffers, Most, Bound = MANY;
 static unsigned char Byte(unsigned i) { return (i * 7 + i / 251) & 0xFF; }
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
-static int Few(void) { if (Most > Bound) printf("  %d buffers held at a time\n", Most); return Most <= Bound; }
+static int Few(void) { if (!Most) Fail("no buffer was counted"); if (Most > Bound) printf("  %d buffers held at a time\n", Most); return Most <= Bound; }
 
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
@@ -84,6 +85,8 @@ static void Case(const char *What, int (*Test)(void))
 #include "lwip/nd6.h"
 #include "lwip/tcpip.h"
 #include "lwip/priv/tcp_priv.h"
+#undef malloc
+#undef free
 /* One block is a fragment or a datagram */
 void *Take(size_t n) { if (++Buffers > Most) Most = Buffers; return malloc(n); }
 void Give(void *p) { if (p) Buffers--; free(p); }
