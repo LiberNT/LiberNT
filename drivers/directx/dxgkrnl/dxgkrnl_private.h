@@ -1064,6 +1064,7 @@ struct _DXGKRNL_ADAPTER
      * it is started and the query is on the ICD's per-present path. */
     D3DKMT_OPENGLINFO           CachedOpenGlInfo[2];
     volatile LONG               OpenGlInfoCached[2];
+    volatile LONG               UserModeDriverState;
     /* TDR diagnostics: paging-buffer build accounting per operation type. */
     volatile LONG               PagingBuildCount[16];
     volatile LONG               PagingZeroByteBuildCount[16];
@@ -3984,6 +3985,10 @@ NTSTATUS
 NTAPI
 DxgkGetShadowSurface(
     _Inout_ DXGKMT_GETSHADOWSURFACE *pGetShadowSurface);
+
+BOOLEAN
+DxgkAdapterHasUserModeDriver(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
 DxgkIsDisplayAdapter(

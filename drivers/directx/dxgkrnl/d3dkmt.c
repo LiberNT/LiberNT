@@ -813,6 +813,47 @@ DxgkpGetReportedDriverVersion(
     return (D3DKMT_DRIVERVERSION)DxgkCapsCoreReportedVersion(&Input);
 }
 
+static NTSTATUS
+DxgkpQueryDriverStringValue(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG MultiSzIndex,
+    _Out_writes_(BufferCount) PWSTR Buffer,
+    _In_ ULONG BufferCount);
+
+/* Only a user-mode driver or an OpenGL driver builds the streams that D3DKMTRender takes */
+BOOLEAN
+DxgkAdapterHasUserModeDriver(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    WCHAR Name[MAX_PATH];
+    ULONG Index;
+    LONG State;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL && Adapter->MiniportContext != NULL);
+
+    if (Adapter->MiniportContext->IsBasicRenderAdapter)
+        return TRUE;
+    State = InterlockedCompareExchange(&Adapter->UserModeDriverState, 0, 0);
+    if (State != 0)
+        return State > 0;
+    State = -1;
+    for (Index = 0; Index <= NUM_KMTUMDVERSIONS && State < 0; ++Index)
+    {
+        BOOLEAN OpenGl = Index == NUM_KMTUMDVERSIONS;
+
+        if (NT_SUCCESS(DxgkpQueryDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
+                                                   OpenGl ? 0 : Index, Name, ARRAYSIZE(Name))) &&
+            Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0)
+        {
+            State = 1;
+        }
+    }
+    InterlockedExchange(&Adapter->UserModeDriverState, State);
+    return State > 0;
+}
+
 static BOOLEAN
 DxgkpAdapterSupportsRender(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -829,7 +870,8 @@ DxgkpAdapterSupportsRender(
     return DXGK_CB_FULL(Adapter, DxgkDdiRender) != NULL &&
            DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL &&
            DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand) != NULL &&
-           DXGK_CB_FULL(Adapter, DxgkDdiCreateContext) != NULL;
+           DXGK_CB_FULL(Adapter, DxgkDdiCreateContext) != NULL &&
+           DxgkAdapterHasUserModeDriver(Adapter);
 }
 
 static VOID
@@ -841,7 +883,8 @@ DxgkpQueryWddmCapsInput(
     Input->RenderCapable = Adapter->MiniportContext != NULL &&
                            !Adapter->MiniportContext->UseDodLayout &&
                            !Adapter->MiniportContext->IsDisplayOnlyDriver &&
-                           !Adapter->MiniportContext->IsBasicDisplayFallback;
+                           !Adapter->MiniportContext->IsBasicDisplayFallback &&
+                           DxgkAdapterHasUserModeDriver(Adapter);
     Input->HwSchSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWSCH];
     Input->HwFlipQueueSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWFLIPQUEUE];
     Input->IndependentVidPnVSyncControl = Adapter->IndependentVidPnVSyncControl;
