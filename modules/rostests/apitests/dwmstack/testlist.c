@@ -15,6 +15,9 @@ extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
 extern void func_motion_cost(void);
 extern void func_opaque_layers(void);
+extern void func_partial_redraw(void);
+extern void func_repair_set(void);
+extern void func_web_page(void);
 extern void func_present_cost(void);
 extern void func_resize_frames(void);
 extern void func_background_effect(void);
@@ -86,6 +89,9 @@ const struct test winetest_testlist[] =
     { "destroy_frames", func_destroy_frames },
     { "motion_cost", func_motion_cost },
     { "opaque_layers", func_opaque_layers },
+    { "partial_redraw", func_partial_redraw },
+    { "repair_set", func_repair_set },
+    { "web_page", func_web_page },
     { "present_cost", func_present_cost },
     { "resize_frames", func_resize_frames },
     { "background_effect", func_background_effect },
