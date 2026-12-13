@@ -281,9 +281,6 @@ UserSendMouseInputWorker(MOUSEINPUT *pmi, BOOL bInjected)
 
     gppiInputProvider = ((PTHREADINFO)PsGetCurrentThreadWin32Thread())->ppi;
 
-    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
-        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
-
     if (bInjected)
         RawInputProcessMouseInput(pmi);
 
