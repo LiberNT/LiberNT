@@ -56,20 +56,20 @@ static ULONG_PTR SendCopyData(HWND hwnd, DWORD cbData, LONG *copies)
 
 static void TestSizes(HWND hwnd)
 {
+    static const DWORD sizes[] = { 0xFFFFFFF4, 0xFFFFFFF5, 0xFFFFFFFF };
     LONG copies;
     DWORD error;
+    ULONG i;
 
     ok(SendCopyData(hwnd, 16, &copies) == 7 && copies == 1, "%p: a small copy is delivered: %ld\n", hwnd, copies);
 
-    SendCopyData(hwnd, 0xFFFFFFF5, &copies);
-    error = GetLastError();
-    ok(copies == 0 && error == ERROR_INVALID_PARAMETER, "%p: a size of 0xFFFFFFF5 is refused: %ld %lu\n", hwnd, copies,
-       error);
-
-    SendCopyData(hwnd, 0xFFFFFFFF, &copies);
-    error = GetLastError();
-    ok(copies == 0 && error == ERROR_INVALID_PARAMETER, "%p: a size of 0xFFFFFFFF is refused: %ld %lu\n", hwnd, copies,
-       error);
+    for (i = 0; i < ARRAYSIZE(sizes); i++)
+    {
+        SendCopyData(hwnd, sizes[i], &copies);
+        error = GetLastError();
+        ok(copies == 0 && error == ERROR_INVALID_PARAMETER, "%p: a size of 0x%lX is refused: %ld %lu\n", hwnd, sizes[i],
+           copies, error);
+    }
 
     ok(SendCopyData(hwnd, 16, &copies) == 7 && copies == 1, "%p: the next copy is delivered: %ld\n", hwnd, copies);
 }
