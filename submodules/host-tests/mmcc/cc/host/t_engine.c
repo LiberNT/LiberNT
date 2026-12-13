@@ -467,6 +467,8 @@ typedef struct _FLUSH_THREAD
 {
     PCC_MAP Map;
     NTSTATUS Status;
+    ULONG Flushed;
+    volatile LONG Done;
 } FLUSH_THREAD;
 
 static
@@ -476,9 +478,12 @@ FlushThread(void *Context)
     FLUSH_THREAD *Flush = Context;
     ULONG64 Generation = CcBcbBeginFlush(Flush->Map);
 
-    Flush->Status = CcDirtyFlush(Flush->Map, 0, (ULONG64)-1, ~0u, NULL);
-    if (!NT_SUCCESS(Flush->Status))
+    Flush->Status = CcDirtyFlush(Flush->Map, 0, (ULONG64)-1, ~0u, &Flush->Flushed);
+    if (NT_SUCCESS(Flush->Status))
+        CcBcbCompleteFlush(Flush->Map, 0, (ULONG64)-1, Generation);
+    else
         CcBcbFailFlush(Flush->Map, 0, (ULONG64)-1, Generation);
+    __atomic_store_n(&Flush->Done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -573,13 +578,12 @@ TestBcbCompleteFlushDuringFlush(void)
     CC_MAP Map;
     PCC_BCB Bcb;
     BOOLEAN Created;
-    FLUSH_THREAD Flush;
-    pthread_t Thread;
+    FLUSH_THREAD First = { 0 }, Second = { 0 }, Third = { 0 };
+    pthread_t FirstThread, SecondThread;
     DIRTY_REPORT Report = { 0 };
     ULONG64 Generation;
     ULONG64 Oldest, Newest;
     ULONG Count;
-    ULONG Flushed;
 
     FileCreate(&File, 8 * MB);
     CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
@@ -594,13 +598,20 @@ TestBcbCompleteFlushDuringFlush(void)
 
     File.PauseNextFlush = 1;
     File.FlushFailuresLeft = 1;
-    Flush.Map = &Map;
-    CHECK(pthread_create(&Thread, NULL, FlushThread, &Flush) == 0);
+    First.Map = &Map;
+    Second.Map = &Map;
+    Third.Map = &Map;
+    CHECK(pthread_create(&FirstThread, NULL, FlushThread, &First) == 0);
     while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
         sched_yield();
 
     Generation = CcBcbBeginFlush(&Map);
-    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS && Flushed == 0);
+    CHECK(pthread_create(&SecondThread, NULL, FlushThread, &Second) == 0);
+    while (__atomic_load_n(&CcHostResourceWaiters, __ATOMIC_ACQUIRE) == 0 &&
+           !__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE))
+        sched_yield();
+    CHECK(!__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE));
+
     CHECK(CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
     CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 9 && Newest == 9);
     CHECK(Map.DirtyPages == 0);
@@ -608,17 +619,10 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Oldest[0] == 9 && Report.Newest[0] == 9);
 
     __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
-    CHECK(pthread_join(Thread, NULL) == 0);
-    CHECK(Flush.Status == STATUS_UNEXPECTED_IO_ERROR);
-    CHECK(Map.DirtyPages == 1 && File.DiskWrites == 0);
-    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 0 && Newest == 0);
-    Report.Count = 0;
-    CHECK(CcDirtyEnumerate(&Map, CollectDirtyPage, &Report) == 0 && Report.Count == 1);
-    CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Oldest[0] == 0 && Report.Newest[0] == 0);
-
-    Generation = CcBcbBeginFlush(&Map);
-    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_SUCCESS && Flushed == 1);
-    CHECK(!CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
+    CHECK(pthread_join(FirstThread, NULL) == 0);
+    CHECK(pthread_join(SecondThread, NULL) == 0);
+    CHECK(First.Status == STATUS_UNEXPECTED_IO_ERROR);
+    CHECK(Second.Status == STATUS_SUCCESS && Second.Flushed == 1);
     CHECK(IsListEmpty(&Map.BcbList) && !CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count));
     CHECK(Map.DirtyPages == 0 && File.DiskWrites == 1);
 
@@ -628,7 +632,12 @@ TestBcbCompleteFlushDuringFlush(void)
     CcBcbUnpin(Bcb);
     CcBcbDereference(Bcb);
     File.FlushFailuresLeft = 1;
-    CHECK(CcDirtyFlush(&Map, 0, (ULONG64)-1, ~0u, &Flushed) == STATUS_UNEXPECTED_IO_ERROR && Map.DirtyPages == 1);
+    FlushThread(&Third);
+    CHECK(Third.Status == STATUS_UNEXPECTED_IO_ERROR && Third.Flushed == 0 && Map.DirtyPages == 1);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 0 && Newest == 0);
+    Report.Count = 0;
+    CHECK(CcDirtyEnumerate(&Map, CollectDirtyPage, &Report) == 0 && Report.Count == 1);
+    CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Oldest[0] == 0 && Report.Newest[0] == 0);
 
     CHECK(CcMapUninitialize(&Map));
     CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);

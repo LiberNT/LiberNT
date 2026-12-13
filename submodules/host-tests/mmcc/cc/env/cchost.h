@@ -105,6 +105,8 @@ typedef union _CC_RESOURCE
     ULONG64 Layout[13];
 } CC_RESOURCE;
 
+extern volatile LONG CcHostResourceWaiters;
+
 static inline BOOLEAN CcHostResourceInitialize(CC_RESOURCE *Resource)
 {
     Resource->Native = malloc(sizeof(*Resource->Native));
@@ -131,16 +133,20 @@ static inline void CcHostResourceDelete(CC_RESOURCE *Resource)
 static inline void CcHostResourceAcquireShared(CC_RESOURCE *Resource)
 {
     __sync_fetch_and_add(&Resource->Waiters, 1);
+    __sync_fetch_and_add(&CcHostResourceWaiters, 1);
     if (pthread_rwlock_rdlock(Resource->Native) != 0)
         abort();
+    __sync_fetch_and_add(&CcHostResourceWaiters, -1);
     __sync_fetch_and_add(&Resource->Waiters, -1);
 }
 
 static inline void CcHostResourceAcquireExclusive(CC_RESOURCE *Resource)
 {
     __sync_fetch_and_add(&Resource->Waiters, 1);
+    __sync_fetch_and_add(&CcHostResourceWaiters, 1);
     if (pthread_rwlock_wrlock(Resource->Native) != 0)
         abort();
+    __sync_fetch_and_add(&CcHostResourceWaiters, -1);
     __sync_fetch_and_add(&Resource->Waiters, -1);
 }
 

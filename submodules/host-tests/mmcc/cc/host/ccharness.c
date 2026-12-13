@@ -11,6 +11,7 @@
 
 _Thread_local ULONG CcHostProcessor;
 _Thread_local SIZE_T CcHostFailAllocationSize;
+volatile LONG CcHostResourceWaiters;
 int TestFailures;
 int TestChecks;
 
