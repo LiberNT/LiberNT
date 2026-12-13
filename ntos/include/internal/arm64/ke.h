@@ -943,6 +943,10 @@ KiArm64QueryEffectiveClockMHz(
     _In_ ULONG ProcessorNumber);
 #define KiQueryEffectiveProcessorMhz(Number) KiArm64QueryEffectiveClockMHz(Number)
 
+ULONG64
+NTAPI
+KiArm64QueryProcessorCycles(VOID);
+
 /* Current page table root, as recorded in a crash dump header. */
 FORCEINLINE
 ULONG64
@@ -1375,6 +1379,7 @@ KiClearDpcThreadState(
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KiQueryProcessorCycles() KiArm64QueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) (!KiArm64ClockTimerState(Prcb)->ClockActive)
 #define KiClockTimerInserted(DueTime) KiArm64ClockTimerInserted(DueTime)
 #define KiRefreshProcessorRunTime(Prcb) KiArm64RefreshProcessorRunTime(Prcb)
