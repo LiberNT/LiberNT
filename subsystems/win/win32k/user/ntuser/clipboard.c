@@ -1079,7 +1079,7 @@ NtUserGetPriorityClipboardFormat(UINT *paFormatPriorityList, INT cFormats)
     {
         _SEH2_TRY
         {
-            ProbeForRead(paFormatPriorityList, cFormats * sizeof(UINT), sizeof(UINT));
+            ProbeArrayForRead(paFormatPriorityList, sizeof(UINT), cFormats, sizeof(UINT));
 
             iRet = -1;
 
