@@ -1695,9 +1695,8 @@ void Native12VideoListCore::CoreWriteBufferImmediate(UINT count, const D3D12_WRI
         const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
 {
     if (!count || !parameters || !table.write_buffer_immediate) return;
-    table.write_buffer_immediate(driver, count,
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    const HRESULT hr = Native12WriteBufferImmediate(table.write_buffer_immediate, driver, count, parameters, modes);
+    if (FAILED(hr) && SUCCEEDED(error)) error = hr;
 }
 
 HRESULT Native12VideoDecodeCommandList::Initialize(Native12CommandAllocator *pool)

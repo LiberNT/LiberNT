@@ -3486,8 +3486,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             {
                 if (data->Format != DXGI_FORMAT_UNKNOWN)
                     WARN("Unhandled format %#x.\n", data->Format);
-                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE,
-                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
+                return d3d12_runtime_format_support(data, TRUE, 0, 0, FALSE,
+                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, FALSE, 0);
             }
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
@@ -3541,9 +3541,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             vkd3d_restrict_format_support_for_feature_level(data);
 
-            hr = d3d12_runtime_format_support(data, TRUE, data->Support1, data->Support2,
+            hr = d3d12_runtime_format_support(data, FALSE, data->Support1, data->Support2,
                     device->feature_options.OutputMergerLogicOp,
-                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, FALSE, 0);
             TRACE("Format %#x, support1 %#x, support2 %#x.\n", data->Format, data->Support1, data->Support2);
             return hr;
         }
@@ -4980,6 +4980,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Devic
     return device->removed_reason;
 }
 
+static BOOL d3d12_is_sampler_feedback_format(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
+
 static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 *iface,
         const D3D12_RESOURCE_DESC *desc, UINT first_sub_resource, UINT sub_resource_count,
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
@@ -4990,8 +4996,9 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc, first_sub_resource,
-            sub_resource_count, base_offset, layouts, row_counts, row_sizes, total_bytes);
+    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc,
+            desc && !d3d12_is_sampler_feedback_format(desc->Format), first_sub_resource, sub_resource_count,
+            base_offset, layouts, row_counts, row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *iface,
@@ -5632,6 +5639,7 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
         UINT64 *row_sizes, UINT64 *total_bytes)
 {
     D3D12_RESOURCE_DESC desc0;
+    BOOL valid_mip_region;
 
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
@@ -5640,7 +5648,9 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
 
     if (desc)
         memcpy(&desc0, desc, sizeof(desc0));
-    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc ? &desc0 : NULL,
+    valid_mip_region = desc && !d3d12_is_sampler_feedback_format(desc->Format) && !desc->SamplerFeedbackMipRegion.Width
+            && !desc->SamplerFeedbackMipRegion.Height && !desc->SamplerFeedbackMipRegion.Depth;
+    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc ? &desc0 : NULL, valid_mip_region,
             first_sub_resource, sub_resource_count, base_offset, layouts, row_counts, row_sizes, total_bytes);
 }
 

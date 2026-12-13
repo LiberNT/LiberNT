@@ -1,4 +1,3 @@
-
 list(APPEND SOURCE
     allocator.cpp
     barrier.cpp
@@ -90,6 +89,8 @@ list(APPEND SOURCE
     video.cpp
     viewinst.cpp
     vkinstance.cpp
+    clear_state.cpp
+    shading_rates.cpp
     vkswapchain.cpp
     vrs.cpp
     word_views.cpp

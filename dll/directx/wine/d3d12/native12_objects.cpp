@@ -338,6 +338,50 @@ HRESULT STDMETHODCALLTYPE Native12CommandList::Close()
     return error;
 }
 
+void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
+{
+    static const FLOAT blend_factor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    static const D3D12DDI_VERTEX_BUFFER_VIEW vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+    static const D3D12DDI_STREAM_OUTPUT_BUFFER_VIEW stream_buffers[D3D12_SO_BUFFER_SLOT_COUNT] = {};
+    static const D3D12DDI_SHADING_RATE_COMBINER_0062 combiners[D3D12_RS_SET_SHADING_RATE_COMBINER_COUNT] = {};
+    const D3D12DDI_HRESOURCE no_resource = {};
+
+    assert(recording);
+    if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE
+            && type != D3D12_COMMAND_LIST_TYPE_COMPUTE)
+        return;
+    ZeroMemory(bound_heaps, sizeof(bound_heaps));
+    ZeroMemory(root_arguments, sizeof(root_arguments));
+    graphics_bound = compute_bound = false;
+    if (type != D3D12_COMMAND_LIST_TYPE_COMPUTE)
+        table->pfnIaSetTopology(driver, static_cast<D3D12DDI_PRIMITIVE_TOPOLOGY>(D3D_PRIMITIVE_TOPOLOGY_UNDEFINED));
+    table->pfnSetDescriptorHeaps(driver, 0, NULL);
+    if (type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+    {
+        table->pfnIASetVertexBuffers(driver, 0, ARRAYSIZE(vertex_buffers), vertex_buffers);
+        table->pfnIASetIndexBuffer(driver, NULL);
+        table->pfnSOSetTargets(driver, 0, ARRAYSIZE(stream_buffers), stream_buffers);
+        table->pfnOMSetRenderTargets(driver, 0, NULL, FALSE, NULL);
+        table->pfnRsSetViewports(driver, 0, NULL);
+        table->pfnRsSetScissorRects(driver, 0, NULL);
+        table->pfnOmSetBlendFactor(driver, blend_factor);
+        table->pfnOmSetStencilRef(driver, 0);
+        if (device->options.DepthBoundsTestSupported)
+            table->pfnOMSetDepthBounds(driver, 0.0f, 1.0f);
+        if (device->options.VariableShadingRateTier != D3D12DDI_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED)
+            table->pfnRSSetShadingRate(driver, D3D12DDI_SHADING_RATE_0062_1X1, combiners);
+        if (device->options.VariableShadingRateTier == D3D12DDI_VARIABLE_SHADING_RATE_TIER_2)
+            table->pfnRSSetShadingRateImage(driver, no_resource);
+    }
+    if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
+    {
+        table->pfnSetPredication(driver, no_resource, 0, D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
+        table->pfnClearRootArguments(driver);
+    }
+    if (pipeline_state) SetPipelineState(pipeline_state);
+    else SetDefaultPipelineState();
+}
+
 HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *pool,
         ID3D12PipelineState *initial_state)
 {
@@ -354,7 +398,6 @@ HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *poo
     table = driver_table;
     pass_open = pass_suspended = pass_resumed = false;
     open_queries = 0;
-    ZeroMemory(bound_heaps, sizeof(bound_heaps));
     device->functions.pfnCommandRecorderSetCommandPoolAsTarget(device->driver_device, recorder, target->driver);
     D3D12DDIARG_RESETCOMMANDLIST_0040 args = {};
     args.hDrvCommandRecorder = recorder;
@@ -369,27 +412,16 @@ HRESULT STDMETHODCALLTYPE Native12CommandList::Reset(ID3D12CommandAllocator *poo
         table->pfnWriteBufferImmediate(driver, 1, &parameter, &mode);
     }
     if (previous) previous->ReleaseInternal();
-    if (type != D3D12_COMMAND_LIST_TYPE_BUNDLE)
-    {
-        D3D12DDI_HRESOURCE no_buffer = {};
-        table->pfnSetPredication(driver, no_buffer, 0, D3D12DDI_PREDICATION_OP_EQUAL_ZERO);
-    }
-    graphics_bound = compute_bound = pipeline_set = false;
+    pipeline_set = false;
     pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-    ZeroMemory(root_arguments, sizeof(root_arguments));
-    if (initial_state) SetPipelineState(initial_state);
-    else SetDefaultPipelineState();
+    SetDefaultState(initial_state);
     return error;
 }
 
 void STDMETHODCALLTYPE Native12CommandList::ClearState(ID3D12PipelineState *pipeline_state)
 {
     if (!Enter(LIST_COMPUTE, PASS_CLOSED)) return;
-    table->pfnClearRootArguments(driver);
-    graphics_bound = compute_bound = false;
-    ZeroMemory(root_arguments, sizeof(root_arguments));
-    if (pipeline_state) SetPipelineState(pipeline_state);
-    else SetDefaultPipelineState();
+    SetDefaultState(pipeline_state);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::DrawInstanced(UINT vertex_count, UINT instance_count,
@@ -1166,6 +1198,28 @@ void STDMETHODCALLTYPE Native12CommandList::SetViewInstanceMask(UINT mask)
     if (table->pfnSetViewInstanceMask) table->pfnSetViewInstanceMask(driver, mask);
 }
 
+HRESULT Native12WriteBufferImmediate(PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032 write, D3D12DDI_HCOMMANDLIST list, UINT count,
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
+{
+    /* NULL means DEFAULT for every write, but drivers read the array the spec makes optional. */
+    static const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 defaults[16] = {};
+
+    for (UINT i = 0; modes && i < count; ++i)
+    {
+        if (parameters[i].Dest % sizeof(UINT) || (modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT
+                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN
+                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT))
+            return E_INVALIDARG;
+    }
+    if (modes)
+        write(list, count, reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
+                reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    for (UINT done = 0; !modes && done < count; done += ARRAYSIZE(defaults))
+        write(list, min(count - done, (UINT)ARRAYSIZE(defaults)),
+                reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters + done), defaults);
+    return S_OK;
+}
+
 void STDMETHODCALLTYPE Native12CommandList::WriteBufferImmediate(UINT count,
         const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes)
 {
@@ -1176,28 +1230,8 @@ void STDMETHODCALLTYPE Native12CommandList::WriteBufferImmediate(UINT count,
         return;
     }
     if (!count || !parameters || !table->pfnWriteBufferImmediate) return;
-    for (UINT i = 0; modes && i < count; ++i)
-    {
-        if (parameters[i].Dest % sizeof(UINT) || (modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT
-                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN
-                && modes[i] != D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT))
-        {
-            Fail(E_INVALIDARG);
-            return;
-        }
-    }
-    /* NULL means DEFAULT for every write, but drivers read the array the spec makes optional. */
-    if (!modes)
-    {
-        static const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 defaults[16] = {};
-        for (UINT done = 0; done < count; done += ARRAYSIZE(defaults))
-            table->pfnWriteBufferImmediate(driver, min(count - done, (UINT)ARRAYSIZE(defaults)),
-                    reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters + done), defaults);
-        return;
-    }
-    table->pfnWriteBufferImmediate(driver, count,
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_PARAMETER_0032 *>(parameters),
-            reinterpret_cast<const D3D12DDI_WRITEBUFFERIMMEDIATE_MODE_0032 *>(modes));
+    const HRESULT hr = Native12WriteBufferImmediate(table->pfnWriteBufferImmediate, driver, count, parameters, modes);
+    if (FAILED(hr)) Fail(hr);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::SetProtectedResourceSession(ID3D12ProtectedResourceSession *session)
@@ -1420,9 +1454,22 @@ void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRate(D3D12_SHADING_RATE 
                 reinterpret_cast<const D3D12DDI_SHADING_RATE_COMBINER_0062 *>(combiners));
 }
 
-void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRateImage(ID3D12Resource *)
+void STDMETHODCALLTYPE Native12CommandList::RSSetShadingRateImage(ID3D12Resource *shading_rate_image)
 {
-    Fail(E_FAIL);
+    const Native12Resource *image = shading_rate_image ? Native12UnwrapResource(shading_rate_image) : NULL;
+    D3D12DDI_HRESOURCE handle = {};
+
+    if (!Enter(LIST_GRAPHICS)) return;
+    if (shading_rate_image && (!image || image->desc.Format != DXGI_FORMAT_R8_UINT
+            || image->desc.DepthOrArraySize != 1 || image->desc.MipLevels != 1
+            || image->desc.SampleDesc.Count != 1 || image->desc.SampleDesc.Quality))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    if (image) handle = image->driver;
+    if (table->pfnRSSetShadingRateImage) table->pfnRSSetShadingRateImage(driver, handle);
+    else Fail(E_FAIL);
 }
 
 void STDMETHODCALLTYPE Native12CommandList::DispatchMesh(UINT x, UINT y, UINT z)
@@ -1641,6 +1688,7 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
             heap ? static_cast<Native12Heap *>(heap)->desc.Flags : D3D12_HEAP_FLAG_NONE, desc, initial_state,
             clear_value, out);
     if (FAILED(hr)) return hr;
+    if (!mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     if (mip_region) resource->mip_region = *mip_region;
@@ -1666,6 +1714,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
 {
     HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
+    if (Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     resource->creation_layout = layout;

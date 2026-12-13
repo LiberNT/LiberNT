@@ -143,8 +143,15 @@ START_TEST(vertex_fetch)
 
     if (Init(&Test))
     {
-        for (UINT Number = 0; FetchNext(Number, &Case); Number++)
-            Check(&Test, &Case, Number);
+        if (d3d12_test_is_software(Test.Context.device))
+        {
+            for (UINT Number = 0; FetchNext(Number, &Case); Number++)
+                Check(&Test, &Case, Number);
+        }
+        else
+        {
+            skip("fetches outside the buffer are undefined on hardware\n");
+        }
         ok(Test.Context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Context.device->GetDeviceRemovedReason());
     }
     free(Test.Data);

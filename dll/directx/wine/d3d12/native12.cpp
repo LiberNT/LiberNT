@@ -808,6 +808,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     }
     if (FAILED(hr = FillListTables(list_table_size))) return hr;
 
+    D3D12DDI_TEXTURE_LAYOUT_CAPS_0026 layouts = {};
     QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
     validation.mesh_shaders = options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED;
     validation.dynamic_pipeline_flags = ddi_build >= D3D12DDI_BUILD_VERSION_0099;
@@ -837,6 +838,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
+    if (FAILED(QueryCaps(D3D12DDICAPS_TYPE_0022_TEXTURE_LAYOUT, NULL, &layouts, sizeof(layouts))))
+        layouts.SupportsRowMajorTexture = FALSE;
+    validation.cross_adapter_row_major = !!layouts.SupportsRowMajorTexture;
     validation.resource_heap_tier = options.ResourceHeapTier;
     validation.uma = memory.UMA;
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
@@ -869,6 +873,12 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     }
     if (highest_shader_model > D3D_HIGHEST_SHADER_MODEL) highest_shader_model = D3D_HIGHEST_SHADER_MODEL;
     validation.sampler_feedback_tier = SamplerFeedbackTier();
+    if (highest_shader_model >= D3D_SHADER_MODEL_6_7)
+    {
+        D3D12DDI_OPTIONS_DATA_0093 texture_ops = {};
+        if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0093, NULL, &texture_ops, sizeof(texture_ops))))
+            validation.writeable_msaa = texture_ops.WriteableMSAATexturesSupported;
+    }
 
     adapter = selected_adapter;
     adapter->AddRef();
@@ -1403,8 +1413,8 @@ HRESULT Native12Device::GetFormatSupport(D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps
         functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
         Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
     }
-    return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
-            options.TiledResourcesTier != 0, video);
+    return d3d12_runtime_format_support(caps, ddi_support == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED, support1, support2,
+            !!options.OutputMergerLogicOp, options.TiledResourcesTier != 0, SamplerFeedbackTier() != D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED, video);
 }
 
 void Native12Device::FillFormatSupport()
@@ -1439,7 +1449,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->MaxGPUVirtualAddressBitsPerResource = gpuva.MaxGPUVirtualAddressBitsPerResource;
             caps->StandardSwizzle64KBSupported = FALSE;
             caps->CrossNodeSharingTier = D3D12_CROSS_NODE_SHARING_TIER_NOT_SUPPORTED;
-            caps->CrossAdapterRowMajorTextureSupported = TRUE;
+            caps->CrossAdapterRowMajorTextureSupported = validation.cross_adapter_row_major;
             caps->VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation =
                     !!options.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation;
             caps->ResourceHeapTier = static_cast<D3D12_RESOURCE_HEAP_TIER>(options.ResourceHeapTier);
@@ -1513,6 +1523,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
                     | (EnsureVideoProcess() ? D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
                             | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT : 0)
                     | (EnsureVideoEncode() ? D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER : 0);
+            if (video) video |= D3D12_RUNTIME_FORMAT_CAPTURE;
             return GetFormatSupport(caps, video);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
@@ -1581,6 +1592,12 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
                 caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE;
             if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_COPY)
                 caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
+            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_DECODE)
+                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_DECODE;
+            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_PROCESS)
+                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_PROCESS;
+            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0053_VIDEO_ENCODE)
+                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_ENCODE;
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS4:
@@ -1598,7 +1615,8 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_D3D12_OPTIONS5 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             ZeroMemory(caps, sizeof(*caps));
-            caps->SRVOnlyTiledResourceTier3 = !!options.SRVOnlyTiledResourceTier3;
+            caps->SRVOnlyTiledResourceTier3 = options.SRVOnlyTiledResourceTier3
+                    || options.TiledResourcesTier >= D3D12DDI_TILED_RESOURCES_TIER_3;
             caps->RenderPassesTier = D3D12_RENDER_PASS_TIER_0;
             caps->RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
             return S_OK;
@@ -1608,11 +1626,10 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_D3D12_OPTIONS6 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             ZeroMemory(caps, sizeof(*caps));
-            if (options.VariableShadingRateTier != D3D12DDI_VARIABLE_SHADING_RATE_TIER_NOT_SUPPORTED)
-            {
-                caps->VariableShadingRateTier = D3D12_VARIABLE_SHADING_RATE_TIER_1;
-                caps->AdditionalShadingRatesSupported = !!options.AdditionalShadingRatesSupported;
-            }
+            caps->AdditionalShadingRatesSupported = !!options.AdditionalShadingRatesSupported;
+            caps->PerPrimitiveShadingRateSupportedWithViewportIndexing = !!options.PerPrimitiveShadingRateSupportedWithViewportIndexing;
+            caps->VariableShadingRateTier = static_cast<D3D12_VARIABLE_SHADING_RATE_TIER>(options.VariableShadingRateTier);
+            caps->ShadingRateImageTileSize = options.ShadingRateImageTileSize;
             caps->BackgroundProcessingSupported = background_supported;
             return S_OK;
         }
@@ -1725,9 +1742,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         }
         case D3D12_FEATURE_D3D12_OPTIONS10:
         {
+            const bool image_rates = options.VariableShadingRateTier >= D3D12DDI_VARIABLE_SHADING_RATE_TIER_2;
             D3D12_FEATURE_DATA_D3D12_OPTIONS10 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            ZeroMemory(caps, sizeof(*caps));
+            caps->VariableRateShadingSumCombinerSupported = image_rates && options.VariableRateShadingSumCombinerSupported;
+            caps->MeshShaderPerPrimitiveShadingRateSupported = image_rates
+                    && options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED
+                    && options.MeshShaderPerPrimitiveShadingRateSupported;
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS11:
@@ -1741,7 +1762,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_D3D12_OPTIONS12 *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = D3D12_TRI_STATE_UNKNOWN;
+            caps->MSPrimitivesPipelineStatisticIncludesCulledPrimitives = ddi_build < D3D12DDI_BUILD_VERSION_0086
+                    ? D3D12_TRI_STATE_UNKNOWN : options.MSPrimitivesPipelineStatisticIncludesCulledPrimitives
+                    ? D3D12_TRI_STATE_TRUE : D3D12_TRI_STATE_FALSE;
             caps->EnhancedBarriersSupported = EnhancedBarriersSupported();
             caps->RelaxedFormatCastingSupported = EnhancedBarriersSupported() && relaxed_casting.RelaxedFormatCastingSupported;
             return S_OK;

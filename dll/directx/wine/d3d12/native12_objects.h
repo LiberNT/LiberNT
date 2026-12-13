@@ -792,6 +792,7 @@ public:
     HRESULT Initialize(D3D12_COMMAND_LIST_TYPE list_type, Native12CommandAllocator *pool,
             ID3D12PipelineState *initial_state);
     void SetDefaultPipelineState();
+    void SetDefaultState(ID3D12PipelineState *pipeline_state);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
     D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override;
     HRESULT STDMETHODCALLTYPE Close() override;
@@ -946,9 +947,17 @@ public:
 
 void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1, UINT *support2);
 D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
+HRESULT Native12WriteBufferImmediate(PFND3D12DDI_WRITEBUFFERIMMEDIATE_0032 write, D3D12DDI_HCOMMANDLIST list, UINT count,
+        const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER *parameters, const D3D12_WRITEBUFFERIMMEDIATE_MODE *modes);
 bool Native12VideoListError(HANDLE handle, HRESULT hr);
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,
         D3D12DDIARG_RESOURCE_BARRIER_0022 *converted);
+
+static inline bool Native12FeedbackFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
 
 static inline Native12Resource *Native12UnwrapResource(ID3D12Resource *resource)
 {

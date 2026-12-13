@@ -30,7 +30,7 @@ typedef struct
 
 static const UINT d3d12_video_support = D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT
         | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT
-        | D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
+        | D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER | D3D12_RUNTIME_FORMAT_CAPTURE;
 static const UINT d3d12_unlisted_support = D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER | D3D12_FORMAT_SUPPORT1_BACK_BUFFER_CAST
         | D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
 static const UINT d3d12_d3d11_only_support = D3D11_FORMAT_SUPPORT_MIP_AUTOGEN | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
@@ -137,8 +137,8 @@ static BOOL d3d12_srgb_format(DXGI_FORMAT format)
     }
 }
 
-HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL known, UINT support1,
-        UINT support2, BOOL logic_op, BOOL tiled, UINT video)
+HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL refused, UINT support1,
+        UINT support2, BOOL logic_op, BOOL tiled, BOOL feedback, UINT video)
 {
     const NATIVE_FORMAT_REQUIREMENT *found;
     DXGI_FORMAT format = data->Format;
@@ -154,8 +154,16 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
             data->Support2 = D3D12_FORMAT_SUPPORT2_TILED;
         return S_OK;
     }
-    if (!known || !d3d12_runtime_known_format(format))
+    if (!d3d12_runtime_known_format(format))
         return E_FAIL;
+    if (format > DXGI_FORMAT_B4G4R4A4_UNORM)
+    {
+        if (!feedback)
+            return E_FAIL;
+        data->Support1 = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_MIP;
+        data->Support2 = D3D12_FORMAT_SUPPORT2_SAMPLER_FEEDBACK;
+        return S_OK;
+    }
 
     assert(!(video & ~d3d12_video_support));
     first &= ~(d3d12_video_support & ~video);
@@ -169,10 +177,13 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
         first |= D3D12_FORMAT_SUPPORT1_IA_INDEX_BUFFER;
 
     found = d3d12_format_requirement(format);
-    if (format <= DXGI_FORMAT_B4G4R4A4_UNORM)
-        first &= d3d12_unlisted_support | (found ? found->Allowed[D3D12_LEVEL_11_COLUMN] : 0);
-    if (found && (first || (found->RequiredLevels & (1u << D3D12_LEVEL_11_COLUMN))))
-        first |= found->Support[D3D12_LEVEL_11_COLUMN] & ~d3d12_video_support;
+    if (refused && !(found && (found->RequiredLevels & (1u << D3D12_LEVEL_11_COLUMN))))
+        return E_FAIL;
+    first &= d3d12_unlisted_support | (found ? found->Allowed[D3D12_LEVEL_11_COLUMN] : 0);
+    if (found)
+        first |= found->Support[D3D12_LEVEL_11_COLUMN] & ~(d3d12_video_support & ~video);
+    if (!(first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
+        first &= ~D3D12_FORMAT_SUPPORT1_BLENDABLE;
     first &= ~d3d12_d3d11_only_support;
 
     if (first & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)
@@ -183,9 +194,7 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
         second &= ~D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
     if (format == DXGI_FORMAT_R32_FLOAT && (second & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))
         second |= D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE;
-    if (!logic_op)
-        second &= ~D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
-    else if (d3d12_logic_op_format(format) && (first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
+    if (logic_op && d3d12_logic_op_format(format))
         second |= D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
     if (tiled && d3d12_tiled_format(format))
         second |= D3D12_FORMAT_SUPPORT2_TILED;
