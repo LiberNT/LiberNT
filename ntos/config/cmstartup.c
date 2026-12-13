@@ -281,6 +281,7 @@ CmpAttachHiveFile(
                               TRUE,
                               TRUE,
                               FALSE,
+                              FALSE,
                               NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -1077,7 +1078,8 @@ CmpInitializeHiveList(VOID)
                                      &Hive,
                                      &Allocate,
                                      CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                     CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                     CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                     FALSE);
         if (!NT_SUCCESS(Status))
         {
             CmpMachineHiveNotLoaded(&HiveName, Status);
