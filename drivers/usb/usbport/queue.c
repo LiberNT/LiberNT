@@ -1384,6 +1384,19 @@ USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
         ActiveList = Transfer->TransferLink.Flink;
     }
 
+    /* These are cancelled once they are mapped, so the caller has to wait for them */
+    for (ActiveList = Endpoint->MappingTransferList.Flink;
+         ActiveList != &Endpoint->MappingTransferList;
+         ActiveList = ActiveList->Flink)
+    {
+        Transfer = CONTAINING_RECORD(ActiveList,
+                                     USBPORT_TRANSFER,
+                                     MappingLink);
+
+        ++KilledTransfers;
+        InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_ABORTED);
+    }
+
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
     USBPORT_FlushPendingTransfers(Endpoint);
