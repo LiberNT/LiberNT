@@ -96,17 +96,30 @@ RegisterWithApi(void)
 static void
 CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
 {
-    static const WCHAR Root[] = L"Software\\LiberNT_DecoderEnum";
     static const WCHAR Decoder[] = L"MediaFoundation\\Transforms\\62ce7e72-4c71-4d20-b15d-452831a87d9d";
-    DWORD Value = 0x1234, Size = sizeof(Value);
+    DWORD Value = 0x1234, Size = sizeof(Value), Disposition = 0;
+    WCHAR Root[64];
     HKEY Classes, Key;
     HRESULT hr;
     LONG Error;
+    GUID Id;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Classes, NULL);
-    ok(Error == ERROR_SUCCESS, "%s: no private key, error %ld\n", Name, Error);
+    hr = CoCreateGuid(&Id);
+    ok(hr == S_OK, "%s: CoCreateGuid returned 0x%lx\n", Name, hr);
+    if (FAILED(hr))
+        return;
+    lstrcpyW(Root, L"Software\\");
+    StringFromGUID2(&Id, Root + lstrlenW(Root), 39);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Classes, &Disposition);
+    ok(Error == ERROR_SUCCESS && Disposition == REG_CREATED_NEW_KEY, "%s: no private key, error %ld, disposition %lu\n", Name,
+       Error, Disposition);
     if (Error != ERROR_SUCCESS)
         return;
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(Classes);
+        return;
+    }
 
     Error = RegCreateKeyExW(Classes, Decoder, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL);
     ok(Error == ERROR_SUCCESS, "%s: no decoder key, error %ld\n", Name, Error);
@@ -121,7 +134,15 @@ CheckRegisteredAgain(HRESULT (WINAPI *Register)(void), const char *Name)
         if (Error == ERROR_SUCCESS)
         {
             hr = Register();
-            RegOverridePredefKey(HKEY_CLASSES_ROOT, NULL);
+            Error = RegOverridePredefKey(HKEY_CLASSES_ROOT, NULL);
+            ok(Error == ERROR_SUCCESS, "%s: the classes are still redirected, error %ld\n", Name, Error);
+            if (Error != ERROR_SUCCESS)
+            {
+                RegCloseKey(Classes);
+                return;
+            }
+            Error = RegGetValueW(HKEY_CLASSES_ROOT, Decoder, L"Added", RRF_RT_REG_DWORD, NULL, NULL, NULL);
+            ok(Error == ERROR_FILE_NOT_FOUND, "%s: the private value shows in the classes, error %ld\n", Name, Error);
             ok(hr == S_OK, "%s: the registration returned 0x%lx\n", Name, hr);
 
             Error = RegGetValueW(Classes, Decoder, L"InputTypes", RRF_RT_REG_BINARY, NULL, NULL, NULL);
