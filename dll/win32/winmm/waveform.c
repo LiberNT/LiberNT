@@ -308,11 +308,21 @@ static inline void WINMM_DecomposeHWAVE(HWAVE hwave, UINT *mmdevice_index,
     *junk = l >> 15;
 }
 
+#ifdef __REACTOS__
+static BOOL WINMM_InitDevice(WINMM_Device *device)
+{
+    if(!InitializeCriticalSectionEx(&device->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO))
+        return FALSE;
+    device->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": WINMM_Device.lock");
+    return TRUE;
+}
+#else
 static void WINMM_InitDevice(WINMM_Device *device)
 {
     InitializeCriticalSectionEx(&device->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     device->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": WINMM_Device.lock");
 }
+#endif
 
 static inline WINMM_MMDevice *read_map(WINMM_MMDevice **map, UINT index)
 {
@@ -342,7 +352,15 @@ static WINMM_Device *WINMM_FindUnusedDevice(WINMM_Device **devices,
             if(!device)
                 return NULL;
 
+#ifdef __REACTOS__
+            if(!WINMM_InitDevice(device)){
+                devices[i] = NULL;
+                free(device);
+                return NULL;
+            }
+#else
             WINMM_InitDevice(device);
+#endif
             EnterCriticalSection(&device->lock);
         }else
             EnterCriticalSection(&device->lock);
@@ -529,7 +547,16 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
 
     dev->index = index;
 
+#ifdef __REACTOS__
+    if(!InitializeCriticalSectionEx(&dev->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO)){
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        CoTaskMemFree(dev->dev_id);
+        dev->dev_id = NULL;
+        return hr;
+    }
+#else
     InitializeCriticalSectionEx(&dev->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+#endif
     dev->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": WINMM_Device.lock");
 
     return S_OK;
