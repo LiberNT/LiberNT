@@ -147,6 +147,7 @@ extern void func_ModernUser32(void);
 extern void func_MonitorFromRect(void);
 extern void func_NestedActivation(void);
 extern void func_NestedWindowPos(void);
+extern void func_NcMetricsNoWait(void);
 extern void func_NcPaintRgn(void);
 extern void func_PrintWindowContent(void);
 extern void func_NestedDialogKeys(void);
@@ -377,6 +378,7 @@ const struct test winetest_testlist[] =
     { "MonitorFromRect", func_MonitorFromRect },
     { "NestedActivation", func_NestedActivation },
     { "NestedWindowPos", func_NestedWindowPos },
+    { "NcMetricsNoWait", func_NcMetricsNoWait },
     { "NcPaintRgn", func_NcPaintRgn },
     { "PrintWindowContent", func_PrintWindowContent },
     { "NestedDialogKeys", func_NestedDialogKeys },

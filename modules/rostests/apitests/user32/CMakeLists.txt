@@ -145,6 +145,7 @@ list(APPEND SOURCE
     MonitorFromRect.c
     NestedActivation.c
     NestedWindowPos.c
+    NcMetricsNoWait.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
