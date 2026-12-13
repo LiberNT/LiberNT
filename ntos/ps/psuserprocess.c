@@ -905,6 +905,7 @@ static
 NTSTATUS
 PspOpenImageSection(
     _In_ PUNICODE_STRING ImageName,
+    _In_ KPROCESSOR_MODE PreviousMode,
     _In_ ACCESS_MASK AdditionalFileAccess,
     _Out_ PHANDLE FileHandle,
     _Outptr_ PVOID *Section,
@@ -914,6 +915,7 @@ PspOpenImageSection(
     IO_STATUS_BLOCK IoStatusBlock;
     HANDLE SectionHandle;
     HANDLE Handle;
+    ULONG Options;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -922,19 +924,47 @@ PspOpenImageSection(
     *Section = NULL;
     *FailState = PsCreateInitialState;
 
+    Options = IO_NO_PARAMETER_CHECKING;
+    if (PreviousMode != KernelMode) Options |= IO_FORCE_ACCESS_CHECK;
+
     InitializeObjectAttributes(&ObjectAttributes,
                                ImageName,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
                                NULL,
                                NULL);
 
-    Status = ZwOpenFile(&Handle,
-                        SYNCHRONIZE | FILE_EXECUTE | FILE_READ_ATTRIBUTES |
-                            AdditionalFileAccess,
-                        &ObjectAttributes,
-                        &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_DELETE,
-                        FILE_NON_DIRECTORY_FILE);
+    Status = IoCreateFile(&Handle,
+                          SYNCHRONIZE | FILE_EXECUTE | AdditionalFileAccess,
+                          &ObjectAttributes,
+                          &IoStatusBlock,
+                          NULL,
+                          0,
+                          FILE_SHARE_READ | FILE_SHARE_DELETE,
+                          FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE,
+                          NULL,
+                          0,
+                          CreateFileTypeNone,
+                          NULL,
+                          Options);
+    if (Status == STATUS_ACCESS_DENIED && AdditionalFileAccess != 0)
+    {
+        /* The additional access is a request, not a condition of starting the image */
+        Status = IoCreateFile(&Handle,
+                              SYNCHRONIZE | FILE_EXECUTE,
+                              &ObjectAttributes,
+                              &IoStatusBlock,
+                              NULL,
+                              0,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE,
+                              FILE_OPEN,
+                              FILE_NON_DIRECTORY_FILE,
+                              NULL,
+                              0,
+                              CreateFileTypeNone,
+                              NULL,
+                              Options);
+    }
     if (!NT_SUCCESS(Status))
     {
         *FailState = PsCreateFailOnFileOpen;
@@ -1570,6 +1600,7 @@ NtCreateUserProcess(
     ASSERT(PreviousMode == KernelMode || ImageName.Length == 0 || ImageName.Buffer == NameBuffer);
 
     Status = PspOpenImageSection(&ImageName,
+                                 PreviousMode,
                                  Info.InitState.AdditionalFileAccess,
                                  &FileHandle,
                                  &Section,

@@ -326,6 +326,7 @@ extern void func_SectionCommitRelease(void);
 extern void func_SectionReserveCommit(void);
 extern void func_SehHandlerLocals(void);
 extern void func_UserHiveLinks(void);
+extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_UserModeException(void);
@@ -664,6 +665,7 @@ const struct test winetest_testlist[] =
     { "SectionReserveCommit",           func_SectionReserveCommit },
     { "SehHandlerLocals",               func_SehHandlerLocals },
     { "UserHiveLinks",                  func_UserHiveLinks },
+    { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "UserModeException",              func_UserModeException },
