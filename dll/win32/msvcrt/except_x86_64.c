@@ -2553,7 +2553,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeMultiply && *operation != _FpCodeSubtract &&
         *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
         *operation != _FpCodeFmax && *operation != _FpCodeCompare &&
-        *operation != _FpCodeRound)
+        *operation != _FpCodeRound && *operation != _FpCodeConvert)
+        return FALSE;
+    if (have_vex && *operation == _FpCodeConvert &&
+        !(opcode == 0x5a && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeCompare &&
         !(*packed_double_operands || *packed_single_operands) && opcode != 0xc2)
@@ -3374,6 +3377,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             }
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
                    sizeof(continued_result));
+            if (vex_operands)
+                merge_vex_scalar_upper(context, destination, operand1_source, sizeof(continued_result));
             context->Rip += instruction_length;
         }
         return ret;
@@ -3615,7 +3620,6 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
             result = continued_result;
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
-            scalar_result_written = TRUE;
         }
         else if (packed_single_operands)
         {
