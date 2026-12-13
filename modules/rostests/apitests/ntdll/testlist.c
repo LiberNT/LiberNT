@@ -270,6 +270,7 @@ extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlAddressInSectionTable(void);
+extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlCompareAltitudes(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
@@ -614,6 +615,7 @@ const struct test winetest_testlist[] =
     { "RtlMemoryStream",                func_RtlMemoryStream },
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
+    { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlCompareAltitudes", func_RtlCompareAltitudes },
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
