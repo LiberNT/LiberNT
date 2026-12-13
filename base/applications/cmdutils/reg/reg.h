@@ -59,6 +59,10 @@ int reg_export(int argc, WCHAR *argvW[]);
 /* import.c */
 int reg_import(int argc, WCHAR *argvW[]);
 
+/* load.c */
+int reg_load(int argc, WCHAR *argvW[]);
+int reg_unload(int argc, WCHAR *argvW[]);
+
 /* query.c */
 int reg_query(int argc, WCHAR *argvW[]);
 
