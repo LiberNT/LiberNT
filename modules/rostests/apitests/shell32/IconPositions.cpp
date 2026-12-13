@@ -145,16 +145,6 @@ static void TestHostedView(IShellFolder *psf, DWORD fFlags)
     psv->DestroyViewWindow();
 }
 
-static void PumpPendingMessages(void)
-{
-    MSG msg;
-    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-    {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-}
-
 static void MoveItem(IFolderView2 *pfv, PCUITEMID_CHILD pidl, POINT target)
 {
     POINT pt = { -1, -1 };
@@ -185,10 +175,12 @@ public:
     POINT m_Target;
     int m_Total;
     BOOL m_Armed, m_Done, m_Skipped;
+    LONG m_Escaped;
 
     CSteppedFolder() :
         m_pfv(NULL), m_Paused(CreateEventW(NULL, FALSE, FALSE, NULL)), m_Resume(CreateEventW(NULL, FALSE, FALSE, NULL)),
-        m_Step(MoveWhileFilling), m_Total(0), m_Armed(FALSE), m_Done(FALSE), m_Skipped(FALSE), m_PauseAfter(0),
+        m_Step(MoveWhileFilling), m_Total(0), m_Armed(FALSE), m_Done(FALSE), m_Skipped(FALSE), m_Escaped(0),
+        m_PauseAfter(0),
         m_Thread(GetCurrentThreadId()), m_OtherThread(FALSE), m_Refs(1)
     {
         m_Target.x = m_Target.y = 0;
@@ -256,7 +248,8 @@ public:
             return;
         }
         SetEvent(m_Paused);
-        WaitForSingleObject(m_Resume, WAIT_MS);
+        if (WaitForSingleObject(m_Resume, WAIT_MS) != WAIT_OBJECT_0)
+            InterlockedExchange(&m_Escaped, 1);
     }
 
     /* Dispatches messages until the view lists all items and an armed step is done */
@@ -264,19 +257,28 @@ public:
     {
         const DWORD start = GetTickCount();
         DWORD elapsed, wait;
-        int count;
+        int count = -1;
+        MSG msg;
 
         for (;;)
         {
-            PumpPendingMessages();
+            elapsed = GetTickCount() - start;
+            if (elapsed >= WAIT_MS)
+                break;
+            if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
             count = -1;
             if (FAILED(pfv->ItemCount(SVGIO_ALLVIEW, &count)))
                 break;
             if (!m_Armed && count >= m_Total)
-                return TRUE;
-            elapsed = GetTickCount() - start;
-            if (elapsed >= WAIT_MS)
-                break;
+            {
+                ok(!m_Escaped, "The refresh went on before the step of the test was done\n");
+                return !m_Escaped;
+            }
             wait = MsgWaitForMultipleObjects(1, &m_Paused, FALSE, WAIT_MS - elapsed, QS_ALLINPUT);
             if (wait == WAIT_OBJECT_0)
             {
@@ -512,7 +514,6 @@ static void CheckRefresh(IShellView *psv, IFolderView2 *pfv, CSteppedFolder *fol
     ok_hex(psv->Refresh(), S_OK);
     if (!folder->WaitForItems(pfv) || folder->m_Skipped)
         return;
-    PumpPendingMessages();
     ok_hex(pfv->GetItemPosition(folder->m_First, &pt), S_OK);
     ok(pt.x == target.x && pt.y == target.y, "Step %d: after the refresh the item is at (%ld,%ld) instead of (%ld,%ld)\n",
        step, pt.x, pt.y, target.x, target.y);

@@ -2783,9 +2783,10 @@ void CDefView::UpdateSavedItemPosition(INT nItem)
     if (!pidl || !m_ListView.GetItemPosition(nItem, &position.point))
         return;
 
+    const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
     for (int i = 0; i < m_SavedItemPositions.GetSize(); ++i)
     {
-        if (LV_FindItemByPidl(m_SavedItemPositions[i].pidl) == nItem)
+        if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
         {
             m_SavedItemPositions[i].point = position.point;
             return;
