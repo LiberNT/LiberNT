@@ -183,6 +183,9 @@ PostCloseToWindow(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+/* Only a program that hangs before it shows a window reaches this limit */
+#define SHOW_LIMIT_MS 60000
+
 static DWORD ShownThread;
 static HWND ShownWindow;
 
@@ -206,7 +209,7 @@ StartAndWaitForWindow(const char *Path, PROCESS_INFORMATION *Process)
     STARTUPINFOA Startup = { sizeof(Startup) };
     HWINEVENTHOOK Hook;
     MSG Message;
-    DWORD Wait;
+    DWORD Wait, Start, Passed;
 
     ShownThread = 0;
     ShownWindow = NULL;
@@ -219,9 +222,10 @@ StartAndWaitForWindow(const char *Path, PROCESS_INFORMATION *Process)
     if (Process->hProcess != NULL)
     {
         ShownThread = Process->dwThreadId;
-        while (ShownWindow == NULL)
+        Start = GetTickCount();
+        while (ShownWindow == NULL && (Passed = GetTickCount() - Start) < SHOW_LIMIT_MS)
         {
-            Wait = MsgWaitForMultipleObjects(1, &Process->hProcess, FALSE, INFINITE, QS_ALLINPUT);
+            Wait = MsgWaitForMultipleObjects(1, &Process->hProcess, FALSE, SHOW_LIMIT_MS - Passed, QS_ALLINPUT);
             if (Wait != WAIT_OBJECT_0 + 1)
                 break;
             while (PeekMessageA(&Message, NULL, 0, 0, PM_REMOVE))
