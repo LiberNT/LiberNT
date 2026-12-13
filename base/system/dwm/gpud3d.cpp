@@ -124,7 +124,7 @@ struct BlurTarget
 {
     Texture Horizontal, Result;
     DWM_WIN Owner;
-    RECT Bounds;
+    RECT Bounds, Shown; /* Result holds only what Shown samples */
     LONG Width, Height; /* filtered texels in Result */
     ULONG Radius, Call, Frame;
     ULONG ValidFrame; /* last frame whose lower scene the result matches */
@@ -1879,7 +1879,7 @@ void BuildWeights(ULONG Radius, Constants &Data)
 
 /* An earlier result of this capture that still matches this frame's lower
  * scene. */
-BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
+BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
 {
     if (!State.BlurOwnerValid)
         return NULL;
@@ -1888,7 +1888,7 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
         BlurTarget *Target = &State.Blurs[Index];
         /* A later capture also samples the layers its owner drew first. */
         if (Target->Valid && Target->ValidFrame == State.Frame && Target->Call == Call &&
-            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) &&
+            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) && EqualRect(&Target->Shown, &Shown) &&
             memcmp(&Target->Owner, &State.BlurOwner, sizeof(Target->Owner)) == 0 &&
             (Call == 0 || (Target->OwnerBase == State.BlurOwnerBase &&
                            Target->OwnerClient == State.BlurOwnerClient)))
@@ -1982,10 +1982,26 @@ void BuildGaussian(FLOAT Sigma, Constants &Data)
     Data.Filter[2] = (FLOAT)Count;
 }
 
-BOOL FilterCopy(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region)
+/* The texels of a Width x Height picture of Bounds that show Part, with Margin more on each side */
+RECT FilterPart(const RECT &Part, const RECT &Bounds, LONG Width, LONG Height, LONG Margin)
+{
+    LONG FromWidth = Bounds.right - Bounds.left, FromHeight = Bounds.bottom - Bounds.top;
+    RECT Texels = {max(MulDiv(Part.left - Bounds.left, Width, FromWidth) - Margin, 0),
+                   max(MulDiv(Part.top - Bounds.top, Height, FromHeight) - Margin, 0),
+                   min(MulDiv(Part.right - Bounds.left, Width, FromWidth) + Margin, Width),
+                   min(MulDiv(Part.bottom - Bounds.top, Height, FromHeight) + Margin, Height)};
+
+    return Texels;
+}
+
+BOOL FilterCopy(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region,
+                const RECT *Part = NULL)
 {
     Constants Data = {};
     RECT Clip = {0, 0, Width, Height};
+
+    if (Part != NULL)
+        Clip = *Part;
 
     if (!EnsureScratch(Target, Width, Height, TRUE))
         return FALSE;
@@ -2092,24 +2108,31 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
     return TRUE;
 }
 
-BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL Mirror)
+BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL Mirror, const RECT &Shown)
 {
     LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
     ULONG Scale = DwmGaussianScale(Radius);
     LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
     const Texture *Source = &State.Canvas;
     RECT Region = Bounds;
+    LONG Reach = (LONG)((Radius + Scale - 1) / Scale) + 2;
+    RECT Clip = FilterPart(Shown, Bounds, FilterWidth, FilterHeight, 2);
+    RECT Rows = {Clip.left, max(Clip.top - Reach, 0L), Clip.right, min(Clip.bottom + Reach, FilterHeight)};
 
     /* The first pass already halves its source: a smaller target needs the canvas halved before it */
     if (Scale > 2)
     {
         LONG HalfWidth = (Width + 1) / 2, HalfHeight = (Height + 1) / 2;
+        const RECT Whole = {0, 0, FilterWidth, FilterHeight};
+        const RECT Read = {max(Clip.left - Reach - 2, 0L), max(Rows.top - 2, 0L),
+                           min(Clip.right + Reach + 2, FilterWidth), min(Rows.bottom + 2, FilterHeight)};
+        const RECT HalfRead = FilterPart(Read, Whole, HalfWidth, HalfHeight, 2);
 
-        if (!FilterCopy(State.FilterLevels[0], HalfWidth, HalfHeight, *Source, Region))
+        if (!FilterCopy(State.FilterLevels[0], HalfWidth, HalfHeight, *Source, Region, &HalfRead))
             return FALSE;
         Source = &State.FilterLevels[0];
         SetRect(&Region, 0, 0, HalfWidth, HalfHeight);
-        if (!FilterCopy(State.FilterLevels[1], FilterWidth, FilterHeight, *Source, Region))
+        if (!FilterCopy(State.FilterLevels[1], FilterWidth, FilterHeight, *Source, Region, &Read))
             return FALSE;
         Source = &State.FilterLevels[1];
         SetRect(&Region, 0, 0, FilterWidth, FilterHeight);
@@ -2121,13 +2144,11 @@ BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL M
      * copy; nothing draws over it before this capture is filtered. */
     Constants Data = {};
     SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
-    RECT Clip = {0, 0, FilterWidth, FilterHeight};
-    LONG Reach = (LONG)((Radius + Scale - 1) / Scale) + 2;
     BuildWeights((Radius + Scale - 1) / Scale, Data);
     SetSampleRegion(Data, *Source, Region);
     Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
-    if (Mirror ? !DrawMirrored(Target->Horizontal, Clip, FilterWidth, Reach, FALSE, Data, *Source) :
-                 !Draw(Target->Horizontal, Filter, Clip, Data, Source->View))
+    if (Mirror ? !DrawMirrored(Target->Horizontal, Rows, FilterWidth, Reach, FALSE, Data, *Source) :
+                 !Draw(Target->Horizontal, Filter, Rows, Data, Source->View))
         return FALSE;
     SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
     Data.Filter[0] = 0;
@@ -2140,7 +2161,7 @@ BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL M
     return TRUE;
 }
 
-BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
+BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
 {
     BlurTarget *Oldest = NULL, *Reusable = NULL;
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
@@ -2163,10 +2184,11 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     BOOL Filtered = (Radius & DWM_BACKDROP_FILTER_KAWASE) ? FilterKawase(Target, Bounds) :
                     (Radius & DWM_BACKDROP_FILTER_PROGRESSIVE) ? FilterProgressive(Target, Bounds) :
                     FilterGaussian(Target, Bounds, Radius & DWM_BACKDROP_FILTER_RADIUS,
-                                   (Radius & DWM_BACKDROP_FILTER_MIRROR) != 0);
+                                   (Radius & DWM_BACKDROP_FILTER_MIRROR) != 0, Shown);
     if (!Filtered)
         return NULL;
     Target->Bounds = Bounds;
+    Target->Shown = Shown;
     Target->Radius = Radius;
     Target->Call = Call;
     Target->Frame = State.Frame;
@@ -2179,10 +2201,13 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     return Target;
 }
 
-BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
+BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Part = NULL)
 {
     ULONG Call = State.BlurCall++;
-    BlurTarget *Target = CachedBlur(Bounds, Radius, Call);
+    RECT Shown = Bounds;
+    if (Part != NULL && !IntersectRect(&Shown, &Bounds, Part))
+        Shown = Bounds;
+    BlurTarget *Target = CachedBlur(Bounds, Radius, Call, Shown);
     if (Target != NULL)
     {
         DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT,
@@ -2190,7 +2215,7 @@ BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
         return Target;
     }
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR_FILTER);
-    Target = FilterCaptureImpl(Bounds, Radius, Call);
+    Target = FilterCaptureImpl(Bounds, Radius, Call, Shown);
     DptEnd(&g_DwmPresentTrace, Trace, Target != NULL,
            Target != NULL ? (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4 : 0);
     return Target;
@@ -4199,11 +4224,11 @@ DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT &Clip
 }
 
 BOOL
-DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, DwmGpuBlurResult *Out)
+DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, DwmGpuBlurResult *Out)
 {
     if (State.Canvas.View == NULL)
         return FALSE;
-    BlurTarget *Blur = FilterCapture(Bounds, Radius);
+    BlurTarget *Blur = FilterCapture(Bounds, Radius, Shown);
     if (Blur == NULL)
         return FALSE;
     Out->Texture = &Blur->Result;
