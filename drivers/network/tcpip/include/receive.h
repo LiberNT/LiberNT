@@ -10,15 +10,16 @@
 #include <ip.h>
 
 /* Number of seconds before destroying the IPDR */
-#define MAX_TIMEOUT_COUNT 3
+#define MAX_TIMEOUT_COUNT 60
+
+#define MAX_OUT_OF_ORDER_FRAGMENTS 32
 
 /* IP datagram fragment descriptor. Used to store IP datagram fragments */
 typedef struct IP_FRAGMENT {
     LIST_ENTRY ListEntry; /* Entry on list */
-    PNDIS_PACKET Packet;  /* NDIS packet containing fragment data */
-    UINT PacketOffset;    /* Offset into NDIS packet where data is */
     UINT Offset;          /* Offset into datagram where this fragment is */
     UINT Size;            /* Size of this fragment */
+    UCHAR Data[ANYSIZE_ARRAY]; /* Fragment data */
 } IP_FRAGMENT, *PIP_FRAGMENT;
 
 /* IP datagram hole descriptor. Used to reassemble IP datagrams */
@@ -42,6 +43,10 @@ typedef struct IPDATAGRAM_REASSEMBLY {
     PIP_HEADER IPv4Header;       /* Pointer to IP header */
     UINT HeaderSize;             /* Length of IP header */
     LIST_ENTRY FragmentListHead; /* IP fragment list */
+    LIST_ENTRY OutOfOrderListHead; /* Fragments past the first hole */
+    UINT OutOfOrderCount;        /* Number of fragments past the first hole */
+    UINT PrefixEnd;              /* End of the data received from offset 0 */
+    ULONGLONG Bytes;             /* Memory charged for the fragments */
     LIST_ENTRY HoleListHead;     /* IP datagram hole list */
     UINT TimeoutCount;           /* Timeout counter */
 } IPDATAGRAM_REASSEMBLY, *PIPDATAGRAM_REASSEMBLY;
@@ -50,8 +55,8 @@ typedef struct IPDATAGRAM_REASSEMBLY {
 extern LIST_ENTRY ReassemblyListHead;
 extern KSPIN_LOCK ReassemblyListLock;
 extern NPAGED_LOOKASIDE_LIST IPDRList;
-extern NPAGED_LOOKASIDE_LIST IPFragmentList;
 extern NPAGED_LOOKASIDE_LIST IPHoleList;
+extern ULONGLONG ReassemblyLimit;
 
 
 VOID IPFreeReassemblyList(
