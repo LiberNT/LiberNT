@@ -106,10 +106,72 @@ TestShrink(PCWSTR Device, DEVMODEW *Larger, DEVMODEW *Smaller)
     DeleteDC(Created);
 }
 
+static BOOL
+FindModeOfHeight(PCWSTR Device, DWORD Width, DWORD MinHeight, DWORD MaxHeight, LONG Left, DEVMODEW *Mode)
+{
+    DWORD Index;
+
+    for (Index = 0;; Index++)
+    {
+        ZeroMemory(Mode, sizeof(*Mode));
+        Mode->dmSize = sizeof(*Mode);
+        if (!EnumDisplaySettingsW(Device, Index, Mode))
+            return FALSE;
+        if (Mode->dmPelsWidth == Width && Mode->dmPelsHeight >= MinHeight && Mode->dmPelsHeight <= MaxHeight && Mode->dmBitsPerPel == 32)
+        {
+            Mode->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+            Mode->dmPosition.x = Left;
+            Mode->dmPosition.y = 0;
+            return TRUE;
+        }
+    }
+}
+
+/* The main display is the taller one, so the desktop keeps its size while the second display grows */
+static VOID
+TestGrowInsideDesktop(PCWSTR Device, const DEVMODEW *Main)
+{
+    DEVMODEW Taller, Lower;
+    INT Width, Height;
+    LONG Result;
+    HDC Created;
+
+    if (!FindModeOfHeight(Device, Main->dmPelsWidth, 600, Main->dmPelsHeight, Main->dmPelsWidth, &Taller) ||
+        (!FindModeOfHeight(Device, Main->dmPelsWidth, Taller.dmPelsHeight + BLOCK, Main->dmPelsHeight, Main->dmPelsWidth, &Lower) &&
+         !FindModeOfHeight(Device, Main->dmPelsWidth, 400, Taller.dmPelsHeight - BLOCK, Main->dmPelsWidth, &Lower)))
+    {
+        skip("%ls has no two heights for one width\n", Device);
+        return;
+    }
+    if (Lower.dmPelsHeight > Taller.dmPelsHeight)
+    {
+        DEVMODEW Swap = Lower;
+
+        Lower = Taller;
+        Taller = Swap;
+    }
+
+    Result = ChangeDisplaySettingsExW(Device, &Lower, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%lux%lu returned %ld\n", Lower.dmPelsWidth, Lower.dmPelsHeight, Result);
+    Width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    Height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    Created = CreateDCW(Device, NULL, NULL, NULL);
+    ok(Created != NULL, "no DC for %ls, error %lu\n", Device, GetLastError());
+    ok(GetPixel(Created, BLOCK, Lower.dmPelsHeight - 1) != CLR_INVALID, "no pixel in the last row of %lu\n", Lower.dmPelsHeight);
+    ok(GetPixel(Created, BLOCK, Taller.dmPelsHeight - 1) == CLR_INVALID, "a pixel in row %lu of %lu\n", Taller.dmPelsHeight - 1, Lower.dmPelsHeight);
+
+    Result = ChangeDisplaySettingsExW(Device, &Taller, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%lux%lu returned %ld\n", Taller.dmPelsWidth, Taller.dmPelsHeight, Result);
+    ok(GetSystemMetrics(SM_CXVIRTUALSCREEN) == Width && GetSystemMetrics(SM_CYVIRTUALSCREEN) == Height,
+       "the desktop went from %dx%d to %dx%d\n", Width, Height, GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    ok(GetPixel(Created, BLOCK, Taller.dmPelsHeight - 1) != CLR_INVALID, "no pixel in the last row of %lu after the display grew\n", Taller.dmPelsHeight);
+    DeleteDC(Created);
+}
+
 START_TEST(DisplayDcAfterShrink)
 {
     DISPLAY_DEVICEW Second;
-    DEVMODEW Current, Smaller, Before;
+    DEVMODEW Current, Smaller, Before, Main;
     LONG Result;
 
     ZeroMemory(&Current, sizeof(Current));
@@ -120,6 +182,7 @@ START_TEST(DisplayDcAfterShrink)
     {
         LONG Right = (LONG)Current.dmPelsWidth;
 
+        Main = Current;
         /* The second display sits right of the main one, so its mode alone decides where the desktop ends */
         ZeroMemory(&Current, sizeof(Current));
         Current.dmSize = sizeof(Current);
@@ -136,6 +199,7 @@ START_TEST(DisplayDcAfterShrink)
         Smaller.dmFields |= DM_POSITION;
         Smaller.dmPosition = Current.dmPosition;
         TestShrink(Second.DeviceName, &Current, &Smaller);
+        TestGrowInsideDesktop(Second.DeviceName, &Main);
         Result = ChangeDisplaySettingsExW(Second.DeviceName, &Before, NULL, 0, NULL);
         ok(Result == DISP_CHANGE_SUCCESSFUL, "putting %ls back returned %ld\n", Second.DeviceName, Result);
     }

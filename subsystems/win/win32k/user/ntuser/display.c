@@ -8,8 +8,8 @@
 
 #include <win32k.h>
 #include "drivers/wddm/wddm_bridge.h"
-#include "../../gdi/eng/multilayout.h"
-#include "../../gdi/eng/displayattach.h"
+#include "gdi/eng/multilayout.h"
+#include "gdi/eng/displayattach.h"
 DBG_DEFAULT_CHANNEL(UserDisplay);
 
 BOOL gbBaseVideo = FALSE;
@@ -1927,6 +1927,9 @@ UserNotifyDisplayChange(
 
     if (gpDisplaySession)
         UserForEachSessionDesktop(gpDisplaySession, co_UserResizeDesktopForDisplayChange);
+
+    /* A display can change its mode without a change of the desktop's size */
+    DceResetActiveDCEs(UserGetInputDesktopWindow());
 
     /* FIXME: the spot Windows gives a pointer whose display is gone is unknown, it goes to the nearest display */
     if (UserMonitorFromPoint(gpsi->ptCursor, MONITOR_DEFAULTTONULL) == NULL)
