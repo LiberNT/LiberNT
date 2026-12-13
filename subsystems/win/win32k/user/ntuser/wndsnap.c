@@ -267,7 +267,7 @@ NtUserIsWindowArranged(HWND hWnd)
 UINT FASTCALL
 IntGetWindowSnapEdge(PWND Wnd)
 {
-    UINT Side;
+    UINT Side, Quarter;
     RECT wa;
     PMONITOR Monitor;
 
@@ -277,15 +277,30 @@ IntGetWindowSnapEdge(PWND Wnd)
         Side = HTRIGHT;
     else
         return HTNOWHERE;
-    /* FIXME: no field holds a quarter snap, so it is read from the rect; a minimized quarter restores as a half */
     if (Wnd->style & WS_MINIMIZE)
-        return Side;
+    {
+        Quarter = PtrToUlong(UserGetProp(Wnd, AtomSnapQuarter, TRUE));
+        return (Quarter != HTNOWHERE && UserSnapIsLeft(Quarter) == (Side == HTLEFT)) ? Quarter : Side;
+    }
     Monitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
     if (Monitor)
         wa = Monitor->rcWork;
     else
         UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
     return UserSnapEdgeFromRect(Side, &Wnd->rcWindow, &wa);
+}
+
+/* A quarter is read from the place of the window, which a minimized window does not have */
+VOID FASTCALL
+IntRememberSnapQuarter(PWND Wnd)
+{
+    UINT Edge = IntGetWindowSnapEdge(Wnd);
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if (UserSnapIsQuarter(Edge))
+        UserSetProp(Wnd, AtomSnapQuarter, UlongToHandle(Edge), TRUE);
+    else
+        UserRemoveProp(Wnd, AtomSnapQuarter, TRUE);
 }
 
 VOID FASTCALL

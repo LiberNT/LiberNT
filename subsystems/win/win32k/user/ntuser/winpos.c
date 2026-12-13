@@ -3423,6 +3423,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                      co_UserSetFocus(NULL);
                }
 
+               if (!(Wnd->style & WS_MINIMIZE))
+                  IntRememberSnapQuarter(Wnd);
                old_style = IntSetStyle( Wnd, WS_MINIMIZE, WS_MAXIMIZE );
 
                co_UserRedrawWindow(Wnd, NULL, 0, RDW_VALIDATE | RDW_NOERASE | RDW_NOINTERNALPAINT);
@@ -3481,6 +3483,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
          case SW_SHOWDEFAULT: /* FIXME: should have its own handler */
             {
                //ERR("MinMaximize Restore\n");
+               UINT edge = IntGetWindowSnapEdge(Wnd);
+
                if (Wnd->style & WS_MINIMIZE)
                   IntCompositionQueryMinimizeRect(Wnd);
                old_style = IntSetStyle( Wnd, 0, WS_MINIMIZE | WS_MAXIMIZE );
@@ -3502,7 +3506,6 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                      *NewPos = wpl.rcNormalPosition;
                      if (ShowFlag != SW_SHOWNORMAL && ShowFlag != SW_SHOWDEFAULT)
                      {
-                        UINT edge = IntGetWindowSnapEdge(Wnd);
                         if (edge)
                            co_IntCalculateSnapPosition(Wnd, edge, NewPos);
                      }
