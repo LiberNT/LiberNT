@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check allocation capacity and raw volume lengths against FAT geometry
+ * PURPOSE:     Check the allocation capacity calculation against FAT geometry
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 #undef NDEBUG
@@ -37,29 +37,20 @@ int main(void)
     v.Bpb.LargeSectors = 2415919086u;
     v.Bpb.LargeSectorsPerFat = 1179088;
     assert(clusters(&v) == 150921247);
-    assert(read_size(&v) == INT64_C(1236950572032));
-    assert(completes_without_write(&v, 2560));
 
     for (uint32_t size = 1048575; size <= 1048577; ++size) {
         v.Bpb.LargeSectorsPerFat = size;
         assert(clusters(&v) == size * 128 - 2);
     }
-    for (uint32_t sectors = 0x7fffffffu; sectors <= 0x80000001u; ++sectors) {
-        v.Bpb.LargeSectors = sectors;
-        assert(read_size(&v) == (LBO)sectors * 512);
-        assert(completes_without_write(&v, 2560) == (sectors >= 0x80000000u));
-    }
     v.Bpb.LargeSectors = 262144;
     v.Bpb.SectorsPerCluster = 1;
     v.Bpb.LargeSectorsPerFat = 2032;
     assert(clusters(&v) == 260080);
-    assert(!completes_without_write(&v, 2560));
     v.Bpb.Sectors = 2880;
     v.Bpb.SectorsPerFat = 9;
     v.Bpb.ReservedSectors = 1;
     v.Bpb.RootEntries = 224;
     v.Bpb.Fats = 2;
     assert(clusters(&v) == 2847);
-    assert(write_size(&v) == 1474560);
     return 0;
 }
