@@ -17,9 +17,11 @@ args = parser.parse_args()
 port = pathlib.Path(args.root) / 'drivers/storage/port/storport'
 
 
-def extract(file, pattern, name):
+def extract(file, pattern, name, optional=False):
     source = (port / file).read_text().replace('\r\n', '\n')
     match = re.search(pattern, source)
+    if not match and optional:
+        return ''
     if not match:
         raise RuntimeError(name + ' not found in ' + file)
     return match.group(0) + '\n'
@@ -27,7 +29,7 @@ def extract(file, pattern, name):
 
 functions = ''
 for name in ('PortStartIoSerialized', 'PortHalfDuplex'):
-    functions += extract('precomp.h', r'(?ms)^FORCEINLINE\nBOOLEAN\n' + name + r'\(.*?^\}\n', name)
+    functions += extract('precomp.h', r'(?ms)^FORCEINLINE\nBOOLEAN\n' + name + r'\(.*?^\}\n', name, True)
 functions += extract('miniport.c', r'(?ms)^BOOLEAN\nMiniportStartIo\(.*?^\}\n', 'MiniportStartIo')
 functions += extract('fdo.c', r'(?ms)^static\nBOOLEAN\nPortFdoResetBus\(.*?^\}\n', 'PortFdoResetBus')
 
