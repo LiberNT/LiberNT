@@ -401,6 +401,16 @@ static Shader PlainVariant(Shader Program, const Constants &Data)
     if (Program == DwmShaderWindow && Data.Flags[0] == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
         Data.Extra[2] == 0 && Data.Extra[3] == 0)
         return DwmShaderWindowPlain;
+    if (Program == DwmShaderWindow && Data.Extra[3] != 0 && Data.Flags[3] == 0 && Data.SourceSize[3] == 0)
+        return DwmShaderPictureLayer;
+    /* Only the blurred picture itself, inside a shape without round corners */
+    if (Program == DwmShaderBackdrop && Data.Extra[0] == 0 && Data.Extra[1] == 1 && Data.Extra[2] == 0 &&
+        Data.Extra[3] == 1 && Data.Brush[3] == 0 && Data.SourceSize[3] == 0 &&
+        Data.Rectangle[0] >= Data.ClientRect[0] - Data.ClientRect[2] &&
+        Data.Rectangle[1] >= Data.ClientRect[1] - Data.ClientRect[3] &&
+        Data.Rectangle[2] <= Data.ClientRect[0] + Data.ClientRect[2] &&
+        Data.Rectangle[3] <= Data.ClientRect[1] + Data.ClientRect[3])
+        return DwmShaderBackdropPlain;
     return Program;
 }
 
@@ -749,7 +759,7 @@ BOOL CreateShaders()
         "QuadVS", "VisualVS",
         "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "VisualPS",
         "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS",
-        "KawasePS", "ProgressivePS", "FilterInnerPS"
+        "KawasePS", "ProgressivePS", "FilterInnerPS", "PictureLayerPS", "BackdropPlainPS"
     };
     static_assert(ARRAYSIZE(Entries) == 2 + ShaderCount, "one entry point per shader");
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
@@ -1923,6 +1933,29 @@ BOOL FilterCopy(Texture &Target, LONG Width, LONG Height, const Texture &Source,
     return Draw(Target, Filter, Clip, Data, Source.View);
 }
 
+/* Averages Step x Step texels of Region into each texel of a picture of 1/Step the size, two texels a read */
+BOOL FilterReduce(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region, ULONG Step)
+{
+    const RECT Clip = {0, 0, Width, Height};
+    const ULONG Reads = Step / 2;
+    Constants Data = {};
+
+    if (!EnsureScratch(Target, Width, Height, TRUE))
+        return FALSE;
+    SetRectangle(Data, 0, 0, Width, Height);
+    SetSampleRegion(Data, Source, Region);
+    Data.Filter[0] = 1.0f / Source.Width;
+    Data.Filter[1] = 1.0f / Source.Height;
+    Data.Filter[2] = (FLOAT)(Reads * Reads);
+    for (ULONG Tap = 0; Tap < Reads * Reads; ++Tap)
+    {
+        Data.Taps[Tap][0] = 2.0f * (Tap % Reads) + 1.0f - Reads;
+        Data.Taps[Tap][1] = 2.0f * (Tap / Reads) + 1.0f - Reads;
+        Data.Taps[Tap][2] = 1.0f / (Reads * Reads);
+    }
+    return Draw(Target, DwmShaderKawase, Clip, Data, Source.View);
+}
+
 /* Only the taps that can leave the filtered region pay for the mirror at its edges. */
 BOOL DrawMirrored(Texture &Target, const RECT &Clip, LONG Extent, LONG Reach, BOOL Vertical, Constants &Data,
                   const Texture &Source)
@@ -1974,16 +2007,18 @@ BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
         if (First >= End)
             continue;
 
-        static_assert(ARRAYSIZE(State.FilterLevels) > DWM_PROGRESSIVE_HALVINGS, "one texture per halving and one for the result");
+        static_assert((1u << (2 * DWM_PROGRESSIVE_HALVINGS - 2)) <= ARRAYSIZE(Data.Taps), "one tap per read of a reduced texel");
         ULONG Halvings = DwmGaussianHalvings(Sigma, DWM_PROGRESSIVE_HALVINGS);
 
-        for (ULONG Level = 0; Level < Halvings; ++Level)
+        if (Halvings != 0)
         {
-            W = (W + 1) / 2;
-            H = (H + 1) / 2;
-            if (!FilterCopy(State.FilterLevels[Level], W, H, *Source, Region))
+            ULONG Step = 1u << Halvings;
+
+            W = (W + Step - 1) / Step;
+            H = (H + Step - 1) / Step;
+            if (!FilterReduce(State.FilterLevels[0], W, H, *Source, Region, Step))
                 return FALSE;
-            Source = &State.FilterLevels[Level];
+            Source = &State.FilterLevels[0];
             SetRect(&Region, 0, 0, W, H);
         }
         Sigma = sqrt(Sigma * Sigma - DwmGaussianHalvedVariance(Halvings)) / (double)(1u << Halvings);
@@ -2493,6 +2528,9 @@ static const struct
     {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, TRUE},
     {DwmShaderBackdrop, BlendPremultiplied, FALSE, TRUE, TRUE},
     {DwmShaderBackdrop, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderBackdropPlain, BlendPremultiplied, FALSE, TRUE, TRUE},
+    {DwmShaderPictureLayer, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderPictureLayer, BlendPremultiplied, TRUE, TRUE, FALSE},
     {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
     {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
 };
