@@ -2138,6 +2138,15 @@ IntCompositionGetRedirectSurface(_In_ PWND Wnd)
 }
 
 BOOL
+IntCompositionCanHoldWindow(_In_ PWND Wnd, _In_ LONG cx, _In_ LONG cy)
+{
+    ULONG Stride, Bytes;
+
+    return !gbCompositionEnabled || Wnd->spwndParent != co_GetDesktopWindow(Wnd) ||
+           IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes);
+}
+
+BOOL
 IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY)
 {
     REDIRECT_ENTRY *e;
