@@ -145,6 +145,14 @@ START_TEST(web_page)
         return;
     }
     ok_hr(OleInitialize(NULL), S_OK);
+    if (FAILED(CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IUnknown, (void **)&Control)))
+    {
+        skip("No engine draws web pages\n");
+        OleUninitialize();
+        return;
+    }
+    IUnknown_Release(Control);
+    Control = NULL;
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = PageClass;
