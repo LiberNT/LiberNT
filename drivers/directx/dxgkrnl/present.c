@@ -2524,8 +2524,7 @@ DxgkpCaptureDesktop(
     RtlZeroMemory(&Entry, sizeof(Entry));
     RtlZeroMemory(&SharedSurface, sizeof(SharedSurface));
     Status = STATUS_SUCCESS;
-    if (Adapter->MiniportContext == NULL ||
-        Adapter->MiniportContext->IsDisplayOnlyDriver)
+    if (Adapter->MiniportContext == NULL)
         goto Cleanup;
     Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &SharedSurface);
     if (!NT_SUCCESS(Status))
@@ -2536,6 +2535,12 @@ DxgkpCaptureDesktop(
     if (SharedSurface.HeadlessDesktop)
     {
         ASSERT(!SharedSurface.VidPnCommitted);
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        goto Cleanup;
+    }
+    if (Adapter->MiniportContext->IsDisplayOnlyDriver)
+    {
+        /* A display-only miniport has no engine to copy the presented frame back. */
         Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
         goto Cleanup;
     }
