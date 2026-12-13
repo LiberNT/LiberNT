@@ -46,6 +46,7 @@ DxgkpContextSyncInitializeCoreObject(
     CoreObject->ObjectFlags = SyncObject->Flags.Value;
     CoreObject->Destroying = &SyncObject->Destroying;
     CoreObject->FenceValue = &SyncObject->FenceValue;
+    CoreObject->FenceQueuedValue = &SyncObject->FenceQueuedValue;
     CoreObject->MutexOwned = &SyncObject->MutexOwned;
     CoreObject->SemaphoreCount = &SyncObject->SemaphoreCount;
     CoreObject->SemaphoreLimit = SyncObject->SemaphoreLimit;
@@ -221,6 +222,7 @@ DxgkContextSyncExecute(
     KIRQL CaptureOldIrql;
     KIRQL OldIrql;
     NTSTATUS Status;
+    ULONG Index;
 
     if (Capture == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -251,10 +253,14 @@ DxgkContextSyncExecute(
         Capture->Executed = 1;
         KeReleaseSpinLock(&Capture->Lock, CaptureOldIrql);
 
-        Status = DxgkSyncPublishFenceBatch(Capture->Objects, Capture->PayloadValues,
-                                           Capture->ObjectCount,
-                                           (Capture->SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0,
-                                           FALSE);
+        Status = STATUS_SUCCESS;
+        for (Index = 0; NT_SUCCESS(Status) && Index < Capture->ObjectCount; ++Index)
+        {
+            Status = DxgkSyncPublishFenceBatch(&Capture->Objects[Index], &Capture->PayloadValues[Index], 1,
+                                               (Capture->SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0,
+                                               FALSE);
+            Status = DxgkSyncWaitCoreRetiredStatus(Status, &Capture->Objects[Index]->FenceValue, Capture->PayloadValues[Index]);
+        }
         if (!NT_SUCCESS(Status) && Status != STATUS_PENDING)
         {
             KeAcquireSpinLock(&Capture->Lock, &CaptureOldIrql);
@@ -311,6 +317,14 @@ DxgkContextSyncCancelWaitState(
     if (Capture->ObjectCount != 0 && Capture->WaitAdmitted)
         DxgkContextSyncCoreCancelWait(Capture->CoreObjects, Capture->ObjectCount, Capture);
     Capture->WaitAdmitted = FALSE;
+}
+
+NTSTATUS
+DxgkContextSyncAdmitFenceValues(
+    _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
+{
+    return DxgkContextSyncCoreAdmitFenceValues(Capture->CoreObjects, Capture->ObjectCount, Capture->SignalFlags,
+                                               Capture->PerObjectValues ? Capture->PayloadValues : NULL);
 }
 
 VOID

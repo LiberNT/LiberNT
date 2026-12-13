@@ -1062,6 +1062,27 @@ DxgkpAcquireProcessRecordKind(
     }
 }
 
+#if DBG
+/* Records are found by adapter address, so one left behind would be taken for the next adapter placed there. */
+VOID
+DxgkAssertNoAdapterProcesses(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&DxgkProcessListLock);
+    for (Entry = DxgkProcessListHead.Flink;
+         Entry != &DxgkProcessListHead;
+         Entry = Entry->Flink)
+    {
+        ASSERT(CONTAINING_RECORD(Entry, DXGKRNL_PROCESS, GlobalProcessListEntry)->Adapter != Adapter);
+    }
+    ExReleaseFastMutex(&DxgkProcessListLock);
+}
+#endif
+
 NTSTATUS
 DxgkAcquireProcessRecord(
     _In_ PDXGKRNL_ADAPTER Adapter,

@@ -951,6 +951,9 @@ static NTSTATUS DxgkpContextOrderAdmitSignalOnce(_In_reads_(ContextCount) PDXGKR
         StreamHandles[ContextIndex] = Contexts[ContextIndex]->Mms2ContextStream;
         Sequences[ContextIndex] = 0;
     }
+    Status = DxgkContextSyncAdmitFenceValues(Capture);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
     /* A signal directly behind unretired work of its only context does not
      * need a stream entry. Queued there, it would hold every later packet of
      * the context until that work retired, one GPU job in flight at a time. */

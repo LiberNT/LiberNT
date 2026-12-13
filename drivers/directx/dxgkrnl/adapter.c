@@ -17224,6 +17224,10 @@ DxgkAdapterRemove(
             DxgkpBugCheckMms2Lifecycle(Adapter, CleanupStatus, DXGKP_MMS2_FAILURE_FINAL_RETIREMENT);
         DxgkWaitForAdapterRundown(Adapter);
     }
+    /* A stop that could not finish leaves the paging context here. No callback is left to refuse its release. */
+    CleanupStatus = DxgkDestroyPagingSystemContext(Adapter);
+    if (!NT_SUCCESS(CleanupStatus))
+        DxgkpBugCheckMms2Lifecycle(Adapter, CleanupStatus, DXGKP_MMS2_FAILURE_FINAL_RETIREMENT);
 
     {
         DXGMMS2_STOP_REASON FinalReason;
@@ -17324,6 +17328,9 @@ DxgkAdapterRemove(
     InitializeListHead(&Adapter->GlobalAdapterListEntry);
     KeReleaseSpinLock(&DxgkAdapterGlobalListLock, OldIrql);
 
+#if DBG
+    DxgkAssertNoAdapterProcesses(Adapter);
+#endif
     Adapter->State = DxgkAdapterStateRemoved;
     DXGKRNL_TRACE("DxgkAdapterRemove: teardown complete\n");
 }

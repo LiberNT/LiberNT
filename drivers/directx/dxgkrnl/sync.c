@@ -2591,6 +2591,66 @@ DxgkSyncSharedObjectsInitialize(VOID)
 }
 
 /*
+ * DxgkSyncReferenceNtShared
+ *
+ * References the authoritative object behind a handle of the calling process
+ * when it was created for NT-handle sharing.
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkSyncReferenceNtShared(
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _Out_ PDXGKRNL_SYNC_OBJECT *SyncObj)
+{
+    PAGED_CODE();
+    if (!NT_SUCCESS(DxgkpReferenceSyncObjectByHandle(hSyncObject, PsGetCurrentProcess(), SyncObj)))
+        return STATUS_INVALID_PARAMETER;
+    if (!(*SyncObj)->Flags.NtSecuritySharing)
+    {
+        DxgkpDereferenceSyncObject(*SyncObj);
+        *SyncObj = NULL;
+        return STATUS_INVALID_PARAMETER;
+    }
+    ASSERT((*SyncObj)->BackingSyncObject == NULL);
+    ASSERT((*SyncObj)->CoreAdapter != NULL);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * DxgkSyncOpenNtShared
+ *
+ * Opens on hDevice the object an NT handle carries next to a resource.  The
+ * NT handle keeps its own reference.
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkSyncOpenNtShared(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DKMT_HANDLE hDevice,
+    _Out_ D3DKMT_HANDLE *hSyncObject)
+{
+    D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS Flags;
+    PDXGKRNL_ADAPTER Adapter;
+    PDXGKRNL_DEVICE Device;
+
+    PAGED_CODE();
+    *hSyncObject = 0;
+    ASSERT(SyncObj->Flags.NtSecuritySharing);
+    if (!NT_SUCCESS(DxgkReferenceOwnedDeviceByHandle(hDevice, PsGetCurrentProcess(), &Adapter, &Device)))
+        return STATUS_INVALID_PARAMETER;
+    if (!DxgkSyncObjectOnAdapter(SyncObj, Adapter) || !DxgkpReferenceSyncObject(SyncObj))
+    {
+        DxgkDereferenceDevice(Device);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Flags = SyncObj->Flags;
+    Flags.Shared = 0;
+    return DxgkpSyncCreateView(SyncObj, Device, Flags, FALSE, hSyncObject, NULL, NULL);
+}
+
+/*
  * DxgkSyncShareNtObject
  *
  * D3DKMTShareObjects for one sync object handle of the calling process.
@@ -2612,14 +2672,9 @@ DxgkSyncShareNtObject(
     *NtHandle = NULL;
     if (DxgkSharedSyncObjectType == NULL)
         return STATUS_DEVICE_NOT_READY;
-    Status = DxgkpReferenceSyncObjectByHandle(hSyncObject, PsGetCurrentProcess(), &SyncObj);
+    Status = DxgkSyncReferenceNtShared(hSyncObject, &SyncObj);
     if (!NT_SUCCESS(Status))
-        return STATUS_INVALID_PARAMETER;
-    if (!SyncObj->Flags.NtSecuritySharing)
-    {
-        DxgkpDereferenceSyncObject(SyncObj);
-        return STATUS_INVALID_PARAMETER;
-    }
+        return Status;
     Status = ObCreateObject(KernelMode, DxgkSharedSyncObjectType, ObjectAttributes, KernelMode, NULL,
                             sizeof(*SharedObject), 0, 0, (PVOID *)&SharedObject);
     if (!NT_SUCCESS(Status))
@@ -3049,6 +3104,8 @@ DxgkpSyncPublishDeviceBatch(
     {
         for (Index = 0; Index < ObjectCount; ++Index)
         {
+            if (PublicCpuSignal && AllowFenceRewind)
+                InterlockedExchange64(&Objects[Index]->FenceQueuedValue, (LONG64)FenceValues[Index]);
             KeSetEvent(&Objects[Index]->CpuEvent, IO_NO_INCREMENT, FALSE);
             DxgkSyncWakeViews(Objects[Index]);
         }
@@ -3131,6 +3188,9 @@ DxgkpSyncObjectPublishRetiredFence(
 {
     DPT_SCOPE Trace = DptBegin(&g_DxgPresentTrace, DPT_SIGNAL);
     NTSTATUS Result = DxgkpSyncObjectPublishRetiredFenceMeasured(SyncObj, FenceValue);
+
+    if (SyncObj->MonitoredValueKernelVa != NULL)
+        Result = DxgkSyncWaitCoreRetiredStatus(Result, &SyncObj->FenceValue, FenceValue);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Result), 0);
     /* A context stream may be parked on this fence, and nothing else may wake it. */
     if (NT_SUCCESS(Result))

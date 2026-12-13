@@ -20,6 +20,7 @@ typedef struct _DXGK_RESIDENCY_BUDGET
     ULONGLONG Budget;             /* current working-set budget */
     ULONGLONG Maximum;            /* hard limit, even when trimming is exhausted */
     ULONGLONG Reservation;        /* what it is guaranteed */
+    ULONGLONG MaximumReservation;
     ULONGLONG CurrentUsage;
     BOOLEAN   Initialized;
 } DXGK_RESIDENCY_BUDGET, *PDXGK_RESIDENCY_BUDGET;
@@ -38,7 +39,21 @@ DxgkResidencyCoreSegmentBudgetGroup(
     _In_ BOOLEAN Aperture,
     _In_ BOOLEAN AdapterDeclaresGroups);
 
-NTSTATUS DxgkResidencyCoreBudgetInitialize(_Out_ PDXGK_RESIDENCY_BUDGET Budget, _In_ ULONGLONG BudgetBytes, _In_ ULONGLONG MaximumBytes, _In_ ULONGLONG ReservationBytes);
+typedef struct _DXGK_RESIDENCY_GROUP_LIMITS
+{
+    ULONGLONG Budget;
+    ULONGLONG Reservation;        /* the most one process may reserve */
+} DXGK_RESIDENCY_GROUP_LIMITS, *PDXGK_RESIDENCY_GROUP_LIMITS;
+
+/* What a process may use of a segment group of GroupBytes: a buffer against
+ * fragmentation stays free, and a second one keeps any process under the cap. */
+VOID
+DxgkResidencyCoreGroupLimits(
+    _In_ ULONGLONG GroupBytes,
+    _In_ BOOLEAN SystemMemory,
+    _Out_ PDXGK_RESIDENCY_GROUP_LIMITS Limits);
+
+NTSTATUS DxgkResidencyCoreBudgetInitialize(_Out_ PDXGK_RESIDENCY_BUDGET Budget, _In_ ULONGLONG BudgetBytes, _In_ ULONGLONG MaximumBytes, _In_ ULONGLONG MaximumReservationBytes);
 NTSTATUS DxgkResidencyCoreBudgetSetLimits(_Inout_ PDXGK_RESIDENCY_BUDGET Budget, _In_ ULONGLONG BudgetBytes, _In_ ULONGLONG MaximumBytes);
 NTSTATUS DxgkResidencyCoreBudgetSetReservation(_Inout_ PDXGK_RESIDENCY_BUDGET Budget, _In_ ULONGLONG ReservationBytes);
 NTSTATUS DxgkResidencyCoreBudgetPlanCharge(_In_ const DXGK_RESIDENCY_BUDGET *Budget, _In_ ULONGLONG Bytes, _In_ BOOLEAN CantTrimFurther, _Out_ PULONGLONG NumBytesToTrim);

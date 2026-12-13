@@ -1580,6 +1580,7 @@ D3DKMTDestroyAllocation(
     _In_ CONST D3DKMT_DESTROYALLOCATION *pData)
 {
     D3DKMT_DESTROYALLOCATION Captured;
+    D3DKMT_DESTROYALLOCATION2 DestroyAllocation;
     D3DKMT_HANDLE *AllocationList = NULL;
     SIZE_T AllocationListSize = 0;
     NTSTATUS Status;
@@ -1594,8 +1595,13 @@ D3DKMTDestroyAllocation(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Captured.phAllocationList = AllocationList;
-    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_DESTROYALLOCATION, &Captured, sizeof(Captured), NULL, 0);
+    /* The first form's tail padding overlaps the second form's flags. */
+    DestroyAllocation.hDevice = Captured.hDevice;
+    DestroyAllocation.hResource = Captured.hResource;
+    DestroyAllocation.phAllocationList = AllocationList;
+    DestroyAllocation.AllocationCount = Captured.AllocationCount;
+    DestroyAllocation.Flags.Value = 0;
+    Status = WddmBridgeSendIoctl(IOCTL_D3DKMT_DESTROYALLOCATION, &DestroyAllocation, sizeof(DestroyAllocation), NULL, 0);
     if (AllocationList != NULL)
         ExFreePoolWithTag(AllocationList, TAG_WDDM_BRIDGE);
     return Status;
@@ -5348,6 +5354,45 @@ D3DKMTOpenKeyedMutex2(
         Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyTo(pData, &Captured, sizeof(Captured)));
     }
     return Status;
+}
+
+/* Opens the keyed mutex and synchronization object Open->hNtHandle carries next to its resource.
+ * Open is a kernel copy whose private data pointer still belongs to the caller. */
+NTSTATUS
+WddmBridgeOpenSharedBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    RXGK_OPENSHAREDBUNDLE_PACKET Packet;
+    PVOID PrivateData = NULL;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT((PVOID)Open > MmHighestUserAddress);
+    Open->hKeyedMutex = 0;
+    Open->hSyncObject = 0;
+    Status = WddmBridgeCaptureRuntimeData(Open->pKeyedMutexPrivateRuntimeData, Open->KeyedMutexPrivateRuntimeDataSize, &PrivateData);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    if (!NT_SUCCESS(Status))
+        PrivateData = NULL;
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)Open->hNtHandle;
+    Packet.hDevice = Open->hDevice;
+    Packet.PrivateRuntimeData = (ULONGLONG)(ULONG_PTR)PrivateData;
+    Packet.PrivateRuntimeDataSize = Open->KeyedMutexPrivateRuntimeDataSize;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_OPENSHAREDBUNDLE, &Packet, sizeof(Packet), &Packet, sizeof(Packet), &Information);
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Information == sizeof(Packet));
+    ASSERT((Packet.hKeyedMutex == 0) == (Packet.hSyncObject == 0));
+    Open->hKeyedMutex = Packet.hKeyedMutex;
+    Open->hSyncObject = Packet.hSyncObject;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
