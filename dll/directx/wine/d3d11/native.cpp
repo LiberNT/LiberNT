@@ -5210,15 +5210,24 @@ static bool NativeTiledFormat(DXGI_FORMAT format)
     }
 }
 
-static bool NativeShareableFormat(DXGI_FORMAT format)
+static bool NativeShareableFormat(DXGI_FORMAT format, D3D_FEATURE_LEVEL level)
 {
+    if (level < D3D_FEATURE_LEVEL_10_0)
+        return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+                || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                || format == DXGI_FORMAT_R8G8_UNORM || format == DXGI_FORMAT_R8_UNORM || format == DXGI_FORMAT_A8_UNORM
+                || format == DXGI_FORMAT_BC1_UNORM || format == DXGI_FORMAT_BC1_UNORM_SRGB
+                || format == DXGI_FORMAT_BC2_UNORM || format == DXGI_FORMAT_BC2_UNORM_SRGB
+                || format == DXGI_FORMAT_BC3_UNORM || format == DXGI_FORMAT_BC3_UNORM_SRGB
+                || format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM
+                || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
     return (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_R32G32B32A32_SINT)
             || (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
             || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
             || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
             || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
             || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_NV12)
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_P010)
             || (format >= DXGI_FORMAT_420_OPAQUE && format <= DXGI_FORMAT_Y216);
 }
 
@@ -5226,7 +5235,7 @@ static bool NativeDisplayableFormat(DXGI_FORMAT format)
 {
     return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
             || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
-            || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_YUY2;
+            || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_YUY2;
 }
 
 static bool NativeIntegerFormat(DXGI_FORMAT format)
@@ -5343,6 +5352,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFormatSupport(DXGI_FORMAT format, U
     if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT) *support |= D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT;
     *support = NativeListedFormatSupport(format, feature_level, *support,
             ddi_support == D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED, software_render);
+    if (!(*support & D3D11_FORMAT_SUPPORT_RENDER_TARGET)) *support &= ~D3D11_FORMAT_SUPPORT_BLENDABLE;
     const bool video_format = format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_NV11;
     const bool encoder_format = video_format || (feature_level >= D3D_FEATURE_LEVEL_11_1 && NativeDisplayFormat(format));
     if ((ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_ENCODER) && encoder_format) *support |= D3D11_FORMAT_SUPPORT_VIDEO_ENCODER;
@@ -5357,7 +5367,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFormatSupport(DXGI_FORMAT format, U
 
 HRESULT STDMETHODCALLTYPE NativeDevice::CheckMultisampleQualityLevels(DXGI_FORMAT format, UINT samples, UINT *quality)
 {
-    if (!quality || !NativeKnownFormat(format)) return E_INVALIDARG;
+    if (!quality || !NativeKnownFormat(format) || (feature_level < D3D_FEATURE_LEVEL_11_0
+            && format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB)) return E_INVALIDARG;
     if (samples == 1) { *quality = 1; return S_OK; }
     *quality = 0;
     if (!samples || samples > D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT) return E_FAIL;
@@ -5437,13 +5448,15 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
             DXGI_FORMAT format = caps->InFormat;
             caps->OutFormatSupport2 = 0;
             UINT support = 0, ddi_support = 0, second = 0;
-            if (format == DXGI_FORMAT_UNKNOWN || FAILED(CheckFormatSupport(format, &support)) || !support) return E_FAIL;
+            if (format == DXGI_FORMAT_UNKNOWN || !NativeKnownFormat(format)) return E_FAIL;
+            CheckFormatSupport(format, &support);
             {
                 NativeLock guard(this);
                 BeginCall();
                 functions.pfnCheckFormatSupport(driver_device, format, &ddi_support);
                 if (FAILED(operation_error)) return operation_error;
             }
+            if (!support && (ddi_support & D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED)) return E_FAIL;
             if (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
             {
                 second |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
@@ -5459,14 +5472,13 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
                         | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
             if (feature_level >= D3D_FEATURE_LEVEL_11_0 && (integer32 || format == DXGI_FORMAT_R32_FLOAT))
                 second |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
-            if (options_caps.OutputMergerLogicOp && NativeLogicOpFormat(format)
-                    && (support & D3D11_FORMAT_SUPPORT_RENDER_TARGET))
+            if (options_caps.OutputMergerLogicOp && NativeLogicOpFormat(format) && feature_level >= D3D_FEATURE_LEVEL_10_0)
                 second |= D3D11_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
             if (TiledResourcesTier() != D3D11_TILED_RESOURCES_NOT_SUPPORTED && NativeTiledFormat(format))
                 second |= D3D11_FORMAT_SUPPORT2_TILED;
             if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_MULTIPLANE_OVERLAY)
                 second |= D3D11_FORMAT_SUPPORT2_MULTIPLANE_OVERLAY;
-            if (NativeShareableFormat(format))
+            if (NativeShareableFormat(format, feature_level))
                 second |= D3D11_FORMAT_SUPPORT2_SHAREABLE;
             if (NativeDisplayableFormat(format))
                 second |= D3D11_FORMAT_SUPPORT2_DISPLAYABLE;
@@ -5548,6 +5560,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
         }
         case D3D11_FEATURE_MARKER_SUPPORT:
             if (!NativeFeatureData(data, size, sizeof(D3D11_FEATURE_DATA_MARKER_SUPPORT))) return E_INVALIDARG;
+            /* TODO: profile markers, the runtime never sets the driver's marker mode */
             ZeroMemory(data, size);
             return S_OK;
         case D3D11_FEATURE_D3D9_OPTIONS1:
@@ -5600,18 +5613,17 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
             return S_OK;
         case D3D11_FEATURE_D3D11_OPTIONS5:
             if (!NativeFeatureData(data, size, sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS5))) return E_INVALIDARG;
-            /* FIXME: Windows 11 reports shared resource tier 3 */
-            ZeroMemory(data, size);
+            static_cast<D3D11_FEATURE_DATA_D3D11_OPTIONS5 *>(data)->SharedResourceTier = D3D11_SHARED_RESOURCE_TIER_3;
             return S_OK;
         case D3D11_FEATURE_D3D11_OPTIONS4:
             if (!NativeFeatureData(data, size, sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS4))) return E_INVALIDARG;
-            /* FIXME: Windows 11 reports ExtendedNV12SharedTextureSupported */
-            ZeroMemory(data, size);
+            static_cast<D3D11_FEATURE_DATA_D3D11_OPTIONS4 *>(data)->ExtendedNV12SharedTextureSupported = TRUE;
             return S_OK;
         case D3D11_FEATURE_DISPLAYABLE:
             if (!NativeFeatureData(data, size, sizeof(D3D11_FEATURE_DATA_DISPLAYABLE))) return E_INVALIDARG;
-            /* FIXME: Windows 11 reports displayable textures on display adapters and shared resource tier 3 */
+            /* TODO: displayable textures */
             ZeroMemory(data, size);
+            static_cast<D3D11_FEATURE_DATA_DISPLAYABLE *>(data)->SharedResourceTier = D3D11_SHARED_RESOURCE_TIER_3;
             return S_OK;
         default:
             return E_INVALIDARG;

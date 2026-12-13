@@ -40,6 +40,7 @@ extern void func_sampling_lod(void);
 extern void func_shader_cache(void);
 extern void func_hlsl_pow_folding(void);
 extern void func_shared_flags(void);
+extern void func_shared_formats(void);
 extern void func_creation_rules(void);
 extern void func_cube_sampling(void);
 extern void func_d3d10_core(void);
@@ -129,6 +130,7 @@ const struct test winetest_testlist[] =
     { "shader_cache", func_shader_cache },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "shared_flags", func_shared_flags },
+    { "shared_formats", func_shared_formats },
     { "creation_rules", func_creation_rules },
     { "cube_sampling", func_cube_sampling },
     { "d3d10_core", func_d3d10_core },
