@@ -102,6 +102,59 @@ public:
     }
 };
 
+/* vkd3d refuses software Vulkan devices too. The stand-in has to be the first vulkan-1.dll of the process. */
+static inline BOOL
+UseHardwareVulkan(void)
+{
+    typedef void (CDECL *PFN_SET_HARDWARE_LUID)(const LUID *);
+    WCHAR source[MAX_PATH], target[MAX_PATH];
+    PFN_SET_HARDWARE_LUID set_luid = NULL;
+    IDXGIFactory1 *factory = NULL;
+    IDXGIAdapter1 *adapter = NULL;
+    DXGI_ADAPTER_DESC1 desc = {};
+    HMODULE module;
+    WCHAR *name;
+    UINT length;
+
+    length = GetSystemDirectoryW(target, MAX_PATH);
+    if (!length || length + sizeof("\\vulkan-1.dll") > MAX_PATH)
+        return FALSE;
+    lstrcatW(target, L"\\vulkan-1.dll");
+    if (GetFileAttributesW(target) == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+
+    length = GetModuleFileNameW(NULL, source, MAX_PATH);
+    name = length && length < MAX_PATH ? wcsrchr(source, L'\\') : NULL;
+    if (!name || name - source + sizeof("\\vkhardware.dll") > MAX_PATH)
+        return FALSE;
+    lstrcpyW(name, L"\\vkhardware.dll");
+    length = GetTempPathW(MAX_PATH, target);
+    if (!length || length + sizeof("vkhardware\\vulkan-1.dll") > MAX_PATH)
+        return FALSE;
+    lstrcatW(target, L"vkhardware");
+    CreateDirectoryW(target, NULL);
+    lstrcatW(target, L"\\vulkan-1.dll");
+    ok(CopyFileW(source, target, FALSE), "The stand-in for Vulkan could not be copied: %lu\n", GetLastError());
+    module = LoadLibraryW(target);
+    ok(module != NULL, "The stand-in for Vulkan could not be loaded: %lu\n", GetLastError());
+    if (module)
+        set_luid = reinterpret_cast<PFN_SET_HARDWARE_LUID>(GetProcAddress(module, "SetHardwareLuid"));
+    MoveFileExW(target, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    ok(GetModuleHandleW(L"vulkan-1.dll") == module, "Another Vulkan loader came first\n");
+
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))
+            && SUCCEEDED(factory->EnumAdapters1(0, &adapter)))
+        adapter->GetDesc1(&desc);
+    if (adapter)
+        adapter->Release();
+    if (factory)
+        factory->Release();
+    if (!set_luid || !adapter)
+        return FALSE;
+    set_luid(&desc.AdapterLuid);
+    return TRUE;
+}
+
 static inline HRESULT
 CreateBridgeDevice(IDXGIFactory1 *factory, ID3D12Device **device)
 {

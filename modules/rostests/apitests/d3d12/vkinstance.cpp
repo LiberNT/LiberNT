@@ -44,9 +44,9 @@ START_TEST(vkinstance)
     if (d3dwine)
         instance_from_device = reinterpret_cast<PFN_INSTANCE_FROM_DEVICE>(
                 GetProcAddress(d3dwine, "vkd3d_instance_from_device"));
-    if (!instance_from_device)
+    if (!instance_from_device || !UseHardwareVulkan())
     {
-        skip("No vkd3d\n");
+        skip("No vkd3d or no Vulkan\n");
         return;
     }
     hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory));
