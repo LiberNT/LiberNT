@@ -847,6 +847,7 @@ TestCrumbErase(VOID)
     HWND Parent = NULL;
     HBRUSH Brush;
     BOOL Moved = FALSE, Marked;
+    DPI_AWARENESS_CONTEXT Context;
     RECT Box;
     HDC Dc;
     UINT Dpi;
@@ -871,8 +872,11 @@ TestCrumbErase(VOID)
     ok(Crumbs.Count == 1, "The Display page shows %u parent crumbs\n", Crumbs.Count);
     if (Crumbs.Count != 1)
         goto Done;
+    /* The crumb takes over the DPI awareness of its new parent and can't go back to Settings with another one */
+    Context = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(Settings.Window));
     Parent = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, Class.lpszClassName, L"Erase", WS_POPUP | WS_VISIBLE, 0,
                              0, 400, 200, NULL, NULL, Class.hInstance, NULL);
+    SetThreadDpiAwarenessContext(Context);
     ok(Parent != NULL, "The window could not be created: %lu\n", GetLastError());
     if (!Parent)
         goto Done;
