@@ -113,10 +113,24 @@ static SIZE_T WrittenBytes(void)
     return Size;
 }
 
-static void TestLists(PCSTR Where)
+/* Another thread gets the value of an item as if it were text: up to its first null, and with a null of its own */
+static SIZE_T ValueAsText(ULONG_PTR Value, BOOL Ansi, BYTE *Text)
+{
+    SIZE_T Unit = Ansi ? sizeof(CHAR) : sizeof(WCHAR), Size;
+    static const BYTE Null[sizeof(WCHAR)];
+
+    memcpy(Text, &Value, sizeof(Value));
+    for (Size = 0; Size < sizeof(Value) && memcmp(Text + Size, Null, Unit); Size += Unit);
+    memset(Text + Size, 0, Unit);
+    return Size + Unit;
+}
+
+static void TestLists(PCSTR Where, BOOL OtherThread)
 {
     const BYTE *Expected;
+    BYTE Text[sizeof(ULONG_PTR) + sizeof(WCHAR)];
     CHAR Ansi[8];
+    BOOL IsAnsi;
     LRESULT Result, Length;
     SIZE_T Size;
     UINT i, j, Method, Count;
@@ -126,6 +140,7 @@ static void TestLists(PCSTR Where)
         Count = Lists[i].HasStrings ? _countof(Strings) : _countof(Data);
         for (Method = SendW; Method < SendMethods; Method++)
         {
+            IsAnsi = Method == SendA || Method == SendTimeoutA;
             for (j = 0; j < Count; j++)
             {
                 if (!Lists[i].HasStrings)
@@ -133,8 +148,15 @@ static void TestLists(PCSTR Where)
                     Expected = (const BYTE *)&Data[j];
                     Size = sizeof(Data[j]);
                     Length = sizeof(Data[j]);
+                    if (OtherThread)
+                    {
+                        Expected = Text;
+                        Size = ValueAsText(Data[j], IsAnsi, Text);
+                        if (Method == SendW)
+                            Length = sizeof(Data[j]) / sizeof(WCHAR);
+                    }
                 }
-                else if (Method == SendA || Method == SendTimeoutA)
+                else if (IsAnsi)
                 {
                     Length = WideCharToMultiByte(CP_ACP, 0, Strings[j], -1, Ansi, sizeof(Ansi), NULL, NULL) - 1;
                     Expected = (const BYTE *)Ansi;
@@ -181,7 +203,7 @@ static void TestDefWindowProc(void)
 
 static DWORD WINAPI OtherThread(PVOID Parameter)
 {
-    TestLists("other thread");
+    TestLists("other thread", TRUE);
     return 0;
 }
 
@@ -194,7 +216,7 @@ START_TEST(ListTextReply)
 
     if (!CreateLists())
         return;
-    TestLists("same thread");
+    TestLists("same thread", FALSE);
     TestDefWindowProc();
 
     Thread = CreateThread(NULL, 0, OtherThread, NULL, 0, NULL);
