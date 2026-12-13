@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a repaint inside a window does not build its shadow again
+ * PURPOSE:     Test that a repaint inside a window builds no shadow again, its own or that of a window it covers
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -30,28 +30,14 @@ PaintSquare(HWND Window, ULONG Step)
     GdiFlush();
 }
 
-START_TEST(shadow_reuse)
+static VOID
+CheckRepaints(PROFILE_START Start, PROFILE_STOP Stop, HWND Window, const char *What)
 {
     static DPT_SNAPSHOT Snapshot;
     const DPT_DOMAIN *Dwm = &Snapshot.Domain[0];
-    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
-    PROFILE_START Start = Profiler ? (PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
-    PROFILE_STOP Stop = Profiler ? (PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
     ULONGLONG Uploaded = MAXULONGLONG;
     ULONG Session = 0, Step;
-    BOOL Enabled = FALSE;
-    HWND Window;
 
-    if (!Start || !Stop || FAILED(DwmIsCompositionEnabled(&Enabled)) || !Enabled)
-    {
-        skip("The compositor or its profiler is not available\n");
-        return;
-    }
-    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"shadow reuse", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                             40, 40, WIDTH, HEIGHT, NULL, NULL, GetModuleHandleW(NULL), NULL);
-    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
-    if (!Window)
-        return;
     for (Step = 0; Step < 4; ++Step)
     {
         PaintSquare(Window, Step);
@@ -69,11 +55,43 @@ START_TEST(shadow_reuse)
         ok(Snapshot.Available & 1, "The compositor returned no counters\n");
         ok(Dwm->Counter[DPT_BEGIN].Bytes != 0, "The compositor drew nothing for repaint %lu\n", Step);
         Bytes = Dwm->Counter[DPT_CPU_UPLOAD].Bytes;
-        trace("%I64u bytes in %I64u uploads and %I64u frames for repaint %lu\n", Bytes,
+        trace("%s: %I64u bytes in %I64u uploads and %I64u frames for repaint %lu\n", What, Bytes,
               Dwm->Counter[DPT_CPU_UPLOAD].Entered, Dwm->Counter[DPT_BEGIN].Entered, Step);
         Uploaded = min(Uploaded, Bytes);
     }
     /* Other windows can only add to a repaint, so the least of them is the repaint alone. */
-    ok(Uploaded < TABLE_BYTES, "Every repaint of a 4x16 square uploaded at least %I64u bytes\n", Uploaded);
+    ok(Uploaded < TABLE_BYTES, "%s: every repaint of a 4x16 square uploaded at least %I64u bytes\n", What, Uploaded);
+}
+
+START_TEST(shadow_reuse)
+{
+    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
+    PROFILE_START Start = Profiler ? (PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    PROFILE_STOP Stop = Profiler ? (PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    BOOL Enabled = FALSE;
+    HWND Window, Covered;
+
+    if (!Start || !Stop || FAILED(DwmIsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("The compositor or its profiler is not available\n");
+        return;
+    }
+    Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"shadow reuse", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             40, 40, WIDTH, HEIGHT, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    CheckRepaints(Start, Stop, Window, "Alone");
+
+    /* The left edge of this window, and the shadow beside it, pass under the square. */
+    Covered = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"covered", WS_OVERLAPPEDWINDOW, 40 + WIDTH / 2 + 20,
+                              60, WIDTH, HEIGHT - 40, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Covered != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (Covered)
+    {
+        ShowWindow(Covered, SW_SHOWNOACTIVATE);
+        CheckRepaints(Start, Stop, Window, "Over the shadow of another window");
+        DestroyWindow(Covered);
+    }
     DestroyWindow(Window);
 }
