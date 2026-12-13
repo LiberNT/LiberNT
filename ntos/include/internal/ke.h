@@ -990,7 +990,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     ULONG Increment,
-    BOOLEAN UpdateSystem);
+    BOOLEAN UpdateSystem,
+    PLARGE_INTEGER TickCounter);
 
 VOID
 FASTCALL
