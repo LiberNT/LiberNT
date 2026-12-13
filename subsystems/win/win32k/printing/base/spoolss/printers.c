@@ -180,7 +180,7 @@ ClosePrinter(HANDLE hPrinter)
         return FALSE;
     }
 
-    // FIXME: Call FindClosePrinterChangeNotification for all created change notifications (according to MSDN).
+    SpoolerFindClosePrinterChangeNotification(hPrinter);
 
     // Call CloseHandle of the Print Provider.
     bReturnValue = pHandle->pPrintProvider->PrintProvider.fpClosePrinter(pHandle->hPrinter);

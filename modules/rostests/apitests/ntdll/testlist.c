@@ -271,6 +271,7 @@ extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlAddressInSectionTable(void);
+extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlCompareAltitudes(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
@@ -316,6 +317,7 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
@@ -616,6 +618,7 @@ const struct test winetest_testlist[] =
     { "RtlMemoryStream",                func_RtlMemoryStream },
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
+    { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlCompareAltitudes", func_RtlCompareAltitudes },
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
@@ -658,6 +661,7 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
     { "SystemProcessExtension",         func_SystemProcessExtension },

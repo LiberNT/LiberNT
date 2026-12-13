@@ -769,6 +769,7 @@ ExpLoadInitialProcess(
 
     Parameters->Environment = Environment;
     Parameters->EnvironmentSize = EnvironmentSize;
+    Parameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PROTECTED_PROCESS;
 
     Status = RtlCreateUserProcess(&ImageName,
                                   OBJ_CASE_INSENSITIVE,

@@ -179,6 +179,8 @@ extern void func_ScrollRangeDefault(void);
 extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
+extern void func_SendMessageTimeoutBuffer(void);
+extern void func_SendMessageInvalidNestedPointer(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
@@ -407,6 +409,8 @@ const struct test winetest_testlist[] =
     { "ScrollWindowEx", func_ScrollWindowEx },
     { "UnhookWinEvent", func_UnhookWinEvent },
     { "SendMessageTimeout", func_SendMessageTimeout },
+    { "SendMessageTimeoutBuffer", func_SendMessageTimeoutBuffer },
+    { "SendMessageInvalidNestedPointer", func_SendMessageInvalidNestedPointer },
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },

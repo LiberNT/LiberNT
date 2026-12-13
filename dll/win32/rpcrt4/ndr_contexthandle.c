@@ -365,7 +365,7 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
     RPC_STATUS status;
     const ndr_context_handle *context_ndr = pBuff;
 #ifdef __REACTOS__
-    BOOL allocated;
+    BOOL locked = TRUE;
 #endif
 
     TRACE("(%p %p %08lx %p %lu)\n",
@@ -375,8 +375,7 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
         RpcRaiseException(RPC_S_INVALID_BINDING);
 
 #ifdef __REACTOS__
-    allocated = !pBuff || (!context_ndr->attributes && UuidIsNil((UUID *)&context_ndr->uuid, &status));
-    if (allocated)
+    if (!pBuff || (!context_ndr->attributes && UuidIsNil((UUID *)&context_ndr->uuid, &status)))
 #else
     if (!pBuff || (!context_ndr->attributes &&
                    UuidIsNil((UUID *)&context_ndr->uuid, &status)))
@@ -393,15 +392,15 @@ NDR_SCONTEXT WINAPI NDRSContextUnmarshall2(RPC_BINDING_HANDLE hBinding,
         else
             status = RpcServerAssoc_FindContextHandle(binding->Assoc,
                                                       &context_ndr->uuid,
-                                                      CtxGuard, Flags,
-                                                      &SContext);
+                                                      CtxGuard, !(Flags & RPC_CONTEXT_HANDLE_DONT_SERIALIZE),
+                                                      &SContext, &locked);
     }
 
     if (status != RPC_S_OK)
         RpcRaiseException(status);
 
 #ifdef __REACTOS__
-    RPCRT4_PushThreadContextHandle(SContext, allocated || !(Flags & RPC_CONTEXT_HANDLE_DONT_SERIALIZE));
+    RPCRT4_PushThreadContextHandle(SContext, locked);
 #else
     RPCRT4_PushThreadContextHandle(SContext);
 #endif

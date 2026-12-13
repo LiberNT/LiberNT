@@ -55,7 +55,8 @@ _HandleAddPort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* pdw
 
     if ( res == ERROR_SUCCESS )
     {
-        CreatePortEntry( pPortName, pPrintMonitor );
+        if ( CreatePortEntry( pPortName, pPrintMonitor ) )
+            NotifyChange(PRINTER_CHANGE_ADD_PORT, NULL, 0, NULL, 0);
     }
 
     FIXME("=> %u\n", res);
@@ -127,6 +128,8 @@ _HandleDeletePort(HANDLE hXcv, PBYTE pInputData, PDWORD pcbOutputNeeded, DWORD* 
             RemoveEntryList(&pPort->Entry);
 
             DllFreeSplMem(pPort);
+
+            NotifyChange(PRINTER_CHANGE_DELETE_PORT, NULL, 0, NULL, 0);
         }
         FIXME("=> %u with %u\n", res, GetLastError() );
     }

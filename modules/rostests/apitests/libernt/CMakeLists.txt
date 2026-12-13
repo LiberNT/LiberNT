@@ -2,8 +2,10 @@
 list(APPEND SOURCE
     imageroot.c
     setupfont.c
+    stagedir.c
     timezone.c
-    testlist.c)
+    testlist.c
+    ${REACTOS_SOURCE_DIR}/base/setup/libernt/updstage.c)
 
 add_executable(libernt_apitest ${SOURCE})
 set_module_type(libernt_apitest win32cui)
