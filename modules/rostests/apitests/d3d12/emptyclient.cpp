@@ -107,6 +107,11 @@ static void TestBridge(void)
     IDXGIFactory1 *factory = NULL;
     HRESULT hr;
 
+    if (!UseHardwareVulkan())
+    {
+        skip("No Vulkan\n");
+        return;
+    }
     hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory));
     ok(hr == S_OK && factory, "CreateDXGIFactory1: %#lx\n", hr);
     if (!factory)
