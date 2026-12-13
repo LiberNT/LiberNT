@@ -35,6 +35,12 @@ START_TEST(gpu_layout)
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(FALSE, FALSE, TRUE), FALSE);
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(TRUE, TRUE, FALSE), TRUE);
     ok_int(DwmGpuOutputNeedsSoftwareRenderer(FALSE, FALSE, FALSE), TRUE);
+    ok_int(DwmGpuScansOutMainDisplay(TRUE, L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1"), TRUE);
+    ok_int(DwmGpuScansOutMainDisplay(TRUE, L"\\\\.\\display1", L"\\\\.\\DISPLAY1"), TRUE);
+    ok_int(DwmGpuScansOutMainDisplay(FALSE, L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1"), FALSE);
+    ok(!DwmGpuScansOutMainDisplay(TRUE, L"\\\\.\\DISPLAY2", L"\\\\.\\DISPLAY1"),
+       "an adapter that scans out a duplicate of the main display took the main display\n");
+    ok_int(DwmGpuScansOutMainDisplay(FALSE, L"\\\\.\\DISPLAY2", L"\\\\.\\DISPLAY1"), FALSE);
     ok(DwmGpuComposesForScanoutDevice(FALSE, 24576), "a GPU with its own memory left the main display it lists to software composition\n");
     ok_int(DwmGpuComposesForScanoutDevice(FALSE, 0), FALSE);
     ok_int(DwmGpuComposesForScanoutDevice(TRUE, 24576), FALSE);

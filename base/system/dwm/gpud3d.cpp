@@ -991,14 +991,27 @@ static BOOL ScansOutWithoutRenderer(const WCHAR *DeviceName)
     return DwmGpuOutputNeedsSoftwareRenderer(Status >= 0, Type.RenderSupported, HasNativeDriver(Open.AdapterLuid));
 }
 
+/* The monitor of duplicated displays carries one display's name, so the main display is asked for by its flag */
+static BOOL QueryMainDisplay(WCHAR (&DeviceName)[CCHDEVICENAME])
+{
+    DISPLAY_DEVICEW Device = {};
+    Device.cb = sizeof(Device);
+    for (DWORD Index = 0; EnumDisplayDevicesW(NULL, Index, &Device, 0); ++Index)
+    {
+        if ((Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            lstrcpynW(DeviceName, Device.DeviceName, ARRAYSIZE(DeviceName));
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 BOOL QueryPrimaryOutputAdapter(LUID *Luid)
 {
-    MONITORINFOEXW Info = {};
-    Info.cbSize = sizeof(Info);
-    if (!GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&Info)))
-        return FALSE;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
-    lstrcpynW(Open.DeviceName, Info.szDevice, ARRAYSIZE(Open.DeviceName));
+    if (!QueryMainDisplay(Open.DeviceName))
+        return FALSE;
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
         return FALSE;
     D3DKMT_CLOSEADAPTER Close = {};
@@ -1108,6 +1121,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
         return FALSE;
     const HMONITOR Monitor = MonitorFromWindow(State.Window, MONITOR_DEFAULTTOPRIMARY);
     BOOL Success = FALSE;
+    WCHAR MainDevice[CCHDEVICENAME] = L"";
+    QueryMainDisplay(MainDevice);
     LUID Owner;
     BOOL SkippedOwner = QueryPrimaryOutputAdapter(&Owner) && !HasNativeDriver(Owner);
     for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
@@ -1125,7 +1140,6 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
             BOOL OwnsOutput = FALSE;
             BOOL ScansOut = TRUE;
-            WCHAR OwnedDevice[CCHDEVICENAME] = L"";
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&
                 (Pass != 3 || SkippedOwner) &&
@@ -1142,9 +1156,9 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     DXGI_OUTPUT_DESC OutputDesc = {};
                     if (SUCCEEDED(Output->GetDesc(&OutputDesc)) && OutputDesc.AttachedToDesktop && OutputDesc.Monitor == Monitor)
                     {
-                        ScansOut = ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid);
+                        ScansOut = DwmGpuScansOutMainDisplay(ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid),
+                                                             OutputDesc.DeviceName, MainDevice);
                         OwnsOutput = Pass != 0 || ScansOut;
-                        lstrcpynW(OwnedDevice, OutputDesc.DeviceName, ARRAYSIZE(OwnedDevice));
                     }
                     Release(Output);
                     if (OwnsOutput)
@@ -1177,7 +1191,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     if (Success && ScanoutCopy)
                     {
                         assert(State.ScanoutAdapter == NULL && State.ScanoutDevice == NULL);
-                        State.ScanoutAdapter = CreateScanoutDevice(OwnedDevice, &State.ScanoutDevice, &State.ScanoutContext);
+                        State.ScanoutAdapter = CreateScanoutDevice(MainDevice, &State.ScanoutDevice, &State.ScanoutContext);
                         Success = State.ScanoutAdapter != NULL;
                     }
                     if (!Success)

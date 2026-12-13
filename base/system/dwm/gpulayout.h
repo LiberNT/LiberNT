@@ -32,6 +32,13 @@ DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const R
     return TRUE;
 }
 
+/* Duplicated displays are one monitor: an adapter scans the main display out only when the output it lists is that display. */
+static __inline BOOL
+DwmGpuScansOutMainDisplay(BOOL ScansOut, const WCHAR *OutputDevice, const WCHAR *MainDevice)
+{
+    return ScansOut && lstrcmpiW(OutputDevice, MainDevice) == 0;
+}
+
 /* A GPU with its own memory composes a main display it lists but does not scan out, and that display's adapter presents a copy */
 static __inline BOOL
 DwmGpuComposesForScanoutDevice(BOOL ScansOut, ULONGLONG DedicatedVideoMemory)
