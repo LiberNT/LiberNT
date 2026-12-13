@@ -356,6 +356,24 @@ TestEmptyCorner(PCSTR Name, const RECT *Virtual)
     }
 }
 
+/* Absolute input over the whole desktop starts at its top left corner, which a display left of or above the main one moves */
+static void
+TestAbsoluteInput(PCSTR Name, const RECT *Virtual, const RECT *Display)
+{
+    LONG x = (Display->left + Display->right) / 2, y = (Display->top + Display->bottom) / 2;
+    POINT Cursor = { -1, -1 };
+    INPUT Input;
+
+    ZeroMemory(&Input, sizeof(Input));
+    Input.type = INPUT_MOUSE;
+    Input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    Input.mi.dx = MulDiv(x - Virtual->left, 65535, Virtual->right - Virtual->left - 1);
+    Input.mi.dy = MulDiv(y - Virtual->top, 65535, Virtual->bottom - Virtual->top - 1);
+    ok(SendInput(1, &Input, sizeof(Input)) == 1, "%s: SendInput failed with %lu\n", Name, GetLastError());
+    ok(GetCursorPos(&Cursor) && abs(Cursor.x - x) <= 1 && abs(Cursor.y - y) <= 1,
+       "%s: absolute input for (%ld,%ld) put the pointer at (%ld,%ld)\n", Name, x, y, Cursor.x, Cursor.y);
+}
+
 static void
 TestClick(PCSTR Name, const RECT *Display)
 {
@@ -480,6 +498,8 @@ TestArrangement(ARRANGE_SET *Set, PCSTR Name, LONG MainX, LONG MainY, LONG SideX
 
     TestCrossing(Name, &Main, MainMonitor, &Side, SideMonitor);
     TestEmptyCorner(Name, &Virtual);
+    TestAbsoluteInput(Name, &Virtual, &Main);
+    TestAbsoluteInput(Name, &Virtual, &Side);
     TestClick(Name, SideX == 0 && SideY == 0 ? &Main : &Side);
     TestMaximize(Name, SideX == 0 && SideY == 0 ? &Main : &Side, SideX == 0 && SideY == 0 ? MainMonitor : SideMonitor);
 }
