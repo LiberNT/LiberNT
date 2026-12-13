@@ -25,43 +25,103 @@ static BOOL SameDay(const FILETIME *Time, WORD Year, WORD Month, WORD Day)
     return FileTimeToSystemTime(Time, &System) && System.wYear == Year && System.wMonth == Month && System.wDay == Day;
 }
 
-START_TEST(UrlCacheSyncTime)
+static BOOL WriteCacheFile(PCWSTR File)
 {
-    static const WCHAR Url[] = L"http://www.libernt.test/urlcache-synctime.html";
-    INTERNET_CACHE_ENTRY_INFOW Set, *Got;
-    WCHAR File[MAX_PATH] = L"";
-    FILETIME Zero = { 0 };
     HANDLE Handle;
-    DWORD Written, Size = 0;
+    DWORD Written = 0;
+    BOOL Result;
 
-    DeleteUrlCacheEntryW(Url);
-    ok(CreateUrlCacheEntryW(Url, 0, L"html", File, 0), "CreateUrlCacheEntryW failed: %lu\n", GetLastError());
     Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(Handle != INVALID_HANDLE_VALUE, "cannot create the cache file %ls\n", File);
+    ok(Handle != INVALID_HANDLE_VALUE, "cannot create the cache file %ls: %lu\n", File, GetLastError());
     if (Handle == INVALID_HANDLE_VALUE)
-        return;
-    WriteFile(Handle, Content, sizeof(Content) - 1, &Written, NULL);
+        return FALSE;
+    Result = WriteFile(Handle, Content, sizeof(Content) - 1, &Written, NULL);
+    ok(Result && Written == sizeof(Content) - 1, "WriteFile returned %d after %lu bytes: %lu\n", Result, Written,
+       GetLastError());
     CloseHandle(Handle);
-    ok(CommitUrlCacheEntryW(Url, File, Zero, Zero, NORMAL_CACHE_ENTRY, NULL, 0, NULL, NULL),
-       "CommitUrlCacheEntryW failed: %lu\n", GetLastError());
+    return Result && Written == sizeof(Content) - 1;
+}
+
+static INTERNET_CACHE_ENTRY_INFOW *GetEntry(PCWSTR Url)
+{
+    INTERNET_CACHE_ENTRY_INFOW *Info;
+    DWORD Size = 0;
+    BOOL Result;
+
+    Result = GetUrlCacheEntryInfoW(Url, NULL, &Size);
+    ok(!Result && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "the size query returned %d: %lu\n", Result,
+       GetLastError());
+    if (Result || !Size)
+        return NULL;
+    Info = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+    ok(Info != NULL, "out of memory\n");
+    if (!Info)
+        return NULL;
+    Result = GetUrlCacheEntryInfoW(Url, Info, &Size);
+    ok(Result, "GetUrlCacheEntryInfoW failed: %lu\n", GetLastError());
+    if (!Result)
+    {
+        HeapFree(GetProcessHeap(), 0, Info);
+        return NULL;
+    }
+    return Info;
+}
+
+static void TestSyncTime(PCWSTR Url)
+{
+    INTERNET_CACHE_ENTRY_INFOW Set, *Before, *After;
+    BOOL Result;
 
     ZeroMemory(&Set, sizeof(Set));
     Set.dwStructSize = sizeof(Set);
-    ok(MakeTime(2003, 4, 5, 12, &Set.LastSyncTime), "cannot build the sync time\n");
-    ok(MakeTime(2011, 9, 10, 12, &Set.LastAccessTime), "cannot build the access time\n");
-    ok(SetUrlCacheEntryInfoW(Url, &Set, CACHE_ENTRY_SYNCTIME_FC), "SetUrlCacheEntryInfoW failed: %lu\n", GetLastError());
+    Result = MakeTime(2003, 4, 5, 12, &Set.LastSyncTime) && MakeTime(2011, 9, 10, 12, &Set.LastAccessTime);
+    ok(Result, "cannot build the times\n");
+    if (!Result)
+        return;
 
-    ok(!GetUrlCacheEntryInfoW(Url, NULL, &Size) && GetLastError() == ERROR_INSUFFICIENT_BUFFER,
-       "GetUrlCacheEntryInfoW size query failed: %lu\n", GetLastError());
-    Got = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
-    ok(Got != NULL, "out of memory\n");
-    if (Got)
+    Before = GetEntry(Url);
+    if (!Before)
+        return;
+    Result = SetUrlCacheEntryInfoW(Url, &Set, CACHE_ENTRY_SYNCTIME_FC);
+    ok(Result, "SetUrlCacheEntryInfoW failed: %lu\n", GetLastError());
+    After = Result ? GetEntry(Url) : NULL;
+    if (After)
     {
-        ok(GetUrlCacheEntryInfoW(Url, Got, &Size), "GetUrlCacheEntryInfoW failed: %lu\n", GetLastError());
-        ok(SameDay(&Got->LastSyncTime, 2003, 4, 5), "LastSyncTime is %08lx%08lx, not the 2003-04-05 that was set\n",
-           Got->LastSyncTime.dwHighDateTime, Got->LastSyncTime.dwLowDateTime);
-        ok(!SameDay(&Got->LastAccessTime, 2003, 4, 5), "LastAccessTime took the sync time\n");
-        HeapFree(GetProcessHeap(), 0, Got);
+        ok(SameDay(&After->LastSyncTime, 2003, 4, 5), "LastSyncTime is %08lx%08lx, not the 2003-04-05 that was set\n",
+           After->LastSyncTime.dwHighDateTime, After->LastSyncTime.dwLowDateTime);
+        ok(CompareFileTime(&After->LastAccessTime, &Before->LastAccessTime) == 0,
+           "LastAccessTime changed from %08lx%08lx to %08lx%08lx\n", Before->LastAccessTime.dwHighDateTime,
+           Before->LastAccessTime.dwLowDateTime, After->LastAccessTime.dwHighDateTime,
+           After->LastAccessTime.dwLowDateTime);
+        HeapFree(GetProcessHeap(), 0, After);
     }
-    ok(DeleteUrlCacheEntryW(Url), "DeleteUrlCacheEntryW failed: %lu\n", GetLastError());
+    HeapFree(GetProcessHeap(), 0, Before);
+}
+
+START_TEST(UrlCacheSyncTime)
+{
+    WCHAR Url[128], File[MAX_PATH] = L"";
+    FILETIME Zero = { 0 };
+    LARGE_INTEGER Counter;
+    BOOL Result;
+
+    QueryPerformanceCounter(&Counter);
+    wsprintfW(Url, L"http://www.libernt.test/urlcache-synctime-%lx-%08lx%08lx.html", GetCurrentProcessId(),
+              Counter.HighPart, Counter.LowPart);
+    Result = CreateUrlCacheEntryW(Url, 0, L"html", File, 0);
+    ok(Result, "CreateUrlCacheEntryW failed: %lu\n", GetLastError());
+    if (!Result)
+        return;
+    if (WriteCacheFile(File))
+    {
+        Result = CommitUrlCacheEntryW(Url, File, Zero, Zero, NORMAL_CACHE_ENTRY, NULL, 0, NULL, NULL);
+        ok(Result, "CommitUrlCacheEntryW failed: %lu\n", GetLastError());
+        if (Result)
+        {
+            TestSyncTime(Url);
+            ok(DeleteUrlCacheEntryW(Url), "DeleteUrlCacheEntryW failed: %lu\n", GetLastError());
+            return;
+        }
+    }
+    ok(DeleteFileW(File), "cannot delete the cache file %ls: %lu\n", File, GetLastError());
 }
