@@ -956,6 +956,15 @@ static ULONG evaluate_convert_to_single_result( ULONG64 integer_bits, ULONG *exc
     return fpieee_fp32_low32(result);
 }
 
+static BOOL evaluate_cmp_invalid( ULONG predicate, BOOL left_nan, BOOL right_nan,
+                                  BOOL left_signaling, BOOL right_signaling )
+{
+    if (left_signaling || right_signaling)
+        return TRUE;
+    return (left_nan || right_nan) &&
+           ((0x99996666U >> (predicate & 31)) & 1);
+}
+
 static ULONG evaluate_cmp_single_lane( ULONG predicate, ULONG64 left_bits, ULONG64 right_bits,
                                        ULONG *exception_flags )
 {
@@ -966,8 +975,23 @@ static ULONG evaluate_cmp_single_lane( ULONG predicate, ULONG64 left_bits, ULONG
     __m128 right = fpieee_fp32_vector32((ULONG)right_bits);
     __m128 result;
 
+    if (predicate > 7)
+    {
+        ULONG left32 = (ULONG)left_bits;
+        ULONG right32 = (ULONG)right_bits;
+        BOOL left_nan = (left32 & 0x7f800000U) == 0x7f800000U && (left32 & 0x007fffffU) != 0;
+        BOOL right_nan = (right32 & 0x7f800000U) == 0x7f800000U && (right32 & 0x007fffffU) != 0;
+        BOOL left_signaling = left_nan && !(left32 & 0x00400000U);
+        BOOL right_signaling = right_nan && !(right32 & 0x00400000U);
+        BOOL invalid = evaluate_cmp_invalid(predicate, left_nan, right_nan,
+                                            left_signaling, right_signaling);
+
+        *exception_flags = fpieee_status_flags(invalid ? 1 : 0);
+        return 0xffffffffU;
+    }
+
     fpieee_set_mxcsr(masked_mxcsr);
-    switch (predicate & 7)
+    switch (predicate)
     {
     case 0:
         result = _mm_cmpeq_ss(left, right);
@@ -1010,8 +1034,23 @@ static ULONG64 evaluate_cmp_double_lane( ULONG predicate, ULONG64 left_bits, ULO
     __m128d right = fpieee_fp64_vector(right_bits);
     __m128d result;
 
+    if (predicate > 7)
+    {
+        BOOL left_nan = (left_bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                        (left_bits & 0x000fffffffffffffULL) != 0;
+        BOOL right_nan = (right_bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+                         (right_bits & 0x000fffffffffffffULL) != 0;
+        BOOL left_signaling = left_nan && !(left_bits & 0x0008000000000000ULL);
+        BOOL right_signaling = right_nan && !(right_bits & 0x0008000000000000ULL);
+        BOOL invalid = evaluate_cmp_invalid(predicate, left_nan, right_nan,
+                                            left_signaling, right_signaling);
+
+        *exception_flags = fpieee_status_flags(invalid ? 1 : 0);
+        return 0xffffffffffffffffULL;
+    }
+
     fpieee_set_mxcsr(masked_mxcsr);
-    switch (predicate & 7)
+    switch (predicate)
     {
     case 0:
         result = _mm_cmpeq_sd(left, right);
