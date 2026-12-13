@@ -1449,7 +1449,7 @@ static void ThemeDrawScrollBarsGrip(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 
     rcPart.top = rcPart.bottom - GetSystemMetrics(SM_CYHSCROLL);
 
-    FillRect(pcontext->hDC, &rcPart, GetSysColorBrush(COLOR_BTNFACE));
+    ThemeDrawScrollBarCorner(pcontext, &rcPart);
 
     hwndParent = GetParent(pcontext->hWnd);
     GetClientRect(hwndParent, &ParentClientRect);

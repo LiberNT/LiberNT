@@ -3997,17 +3997,17 @@ TestUxthemeButton(VOID)
         RegisterClassW(&Class);
         Host = CreateWindowExW(0, L"LntBlankParent", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, 0, 0, 300, 200, NULL,
                                NULL, GetModuleHandleW(NULL), NULL);
-        View = Host ? CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE,
-                                      0, 0, 200, 150, Host, NULL, NULL, NULL)
+        View = Host ? CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                      WS_CHILD | WS_VISIBLE | WS_HSCROLL | WS_VSCROLL | ES_MULTILINE, 0, 0, 200, 150, Host, NULL, NULL, NULL)
                     : NULL;
         ok(View != NULL, "The edit control in a parent that paints nothing could not be created\n");
         if (View)
         {
             SCROLLBARINFO NonClient = { sizeof(NonClient) };
             HBRUSH Poison = CreateSolidBrush(RGB(255, 0, 255));
-            RECT Window, Bar;
+            RECT Window, Bar, Corner;
             HDC Dc;
-            COLORREF Track;
+            COLORREF Track, Between;
 
             ShowWindow(Host, SW_MAXIMIZE);
             UpdateWindow(Host);
@@ -4015,17 +4015,22 @@ TestUxthemeButton(VOID)
             GetWindowRect(View, &Window);
             Bar = NonClient.rcScrollBar;
             OffsetRect(&Bar, -Window.left, -Window.top);
+            SetRect(&Corner, Bar.left, Bar.bottom, Bar.right, Bar.bottom + GetSystemMetrics(SM_CYHSCROLL));
             Dc = GetWindowDC(View);
             FillRect(Dc, &Bar, Poison);
+            FillRect(Dc, &Corner, Poison);
             ReleaseDC(View, Dc);
             DeleteObject(Poison);
             RedrawWindow(View, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
             Dc = GetWindowDC(View);
             Track = GetPixel(Dc, (Bar.left + Bar.right) / 2, Bar.top + (Bar.bottom - Bar.top) * 3 / 4);
+            Between = GetPixel(Dc, (Corner.left + Corner.right) / 2, (Corner.top + Corner.bottom) / 2);
             ReleaseDC(View, Dc);
             ok(Track == GetSysColor(COLOR_WINDOW),
                "The transparent Earzu track of an edit control whose parent paints nothing is 0x%06lx instead of the "
                "view background 0x%06lx\n", Track, GetSysColor(COLOR_WINDOW));
+            ok(Between == Track, "The corner between the Earzu scroll bars is 0x%06lx instead of the track's 0x%06lx\n",
+               Between, Track);
         }
         if (Host)
             DestroyWindow(Host);
