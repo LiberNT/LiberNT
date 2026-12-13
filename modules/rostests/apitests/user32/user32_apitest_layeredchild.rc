@@ -1,0 +1,4 @@
+#include <windef.h>
+#include <winuser.h>
+
+1 RT_MANIFEST "user32_apitest_layeredchild.manifest"

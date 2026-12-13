@@ -1344,7 +1344,7 @@ co_IntPrintWindow(
     UINT nFlags)
 {
     HDC hdcSrc;
-    PWND pwndRoot;
+    PWND pwndRoot, pwndAside;
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
@@ -1394,14 +1394,14 @@ co_IntPrintWindow(
     {
         Ret = TRUE;
     }
-    else if (pwndRoot != NULL && IntLayeredIsAside(pwndRoot))
+    else if ((pwndAside = IntLayeredGetAside(pwnd)) != NULL)
     {
         RECTL Part;
 
         RECTL_vSetRect(&Part, xSrc, ySrc, xSrc + cx, ySrc + cy);
-        RECTL_vOffsetRect(&Part, pwnd->rcWindow.left - pwndRoot->rcWindow.left,
-                          pwnd->rcWindow.top - pwndRoot->rcWindow.top);
-        Ret = IntLayeredPrintAside(pwndRoot, hdcBlt, &Part);
+        RECTL_vOffsetRect(&Part, pwnd->rcWindow.left - pwndAside->rcWindow.left,
+                          pwnd->rcWindow.top - pwndAside->rcWindow.top);
+        Ret = IntLayeredPrintAside(pwndAside, hdcBlt, &Part);
     }
     else
     {

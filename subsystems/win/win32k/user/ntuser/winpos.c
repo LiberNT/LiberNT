@@ -2582,7 +2582,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       DceResetActiveDCEs(Window); // For WS_VISIBLE changes.
    }
    if (bLayeredChange)
-      IntLayeredStepAside(Window);
+      IntLayeredStepAside();
 
    // Change or update, set send non-client paint flag.
    if ( !Entry->bSilent && Window->style & WS_VISIBLE &&

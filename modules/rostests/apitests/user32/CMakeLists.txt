@@ -245,6 +245,12 @@ add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcr
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 
+add_executable(user32_apitest_layeredchild user32_apitest_layeredchild.c user32_apitest_layeredchild.rc)
+target_link_libraries(user32_apitest_layeredchild wine ${PSEH_LIB})
+set_module_type(user32_apitest_layeredchild win32cui)
+add_importlibs(user32_apitest_layeredchild gdi32 user32 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET user32_apitest_layeredchild)
+
 add_executable(user32_apitest_menuui user32_apitest_menuui.c)
 set_module_type(user32_apitest_menuui win32gui UNICODE)
 add_importlibs(user32_apitest_menuui user32 msvcrt kernel32)
