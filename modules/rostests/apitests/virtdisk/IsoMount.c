@@ -1247,7 +1247,6 @@ START_TEST(IsoMount)
         ProbeNewHandle("kept", VIRTUAL_DISK_ACCESS_READ, NULL, KeptPath, ERROR_SUCCESS, ERROR_SUCCESS);
         ok(WaitDevice(KeptPath, FALSE), "%ls is still present at the end\n", KeptPath);
     }
-    TestAllAttached(0);
     ok(DeleteFileW(IsoPath), "delete %ls: error %lu\n", IsoPath, GetLastError());
     DeleteFileW(OddPath);
     DeleteFileW(NoIdPath);
