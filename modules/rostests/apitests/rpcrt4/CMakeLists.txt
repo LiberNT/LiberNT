@@ -8,6 +8,7 @@ add_rpc_files(client pickle.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
+    AsyncCall.c
     CertPrincipal.c
     ClientLocal.c
     ContextBinding.c
