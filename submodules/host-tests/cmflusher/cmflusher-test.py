@@ -227,6 +227,7 @@ BOOLEAN CmpWasSetupBoot = FALSE;
 static volatile LONGLONG CmpLazyFlushHoldDeadline;
 static volatile LONG64 CmpLazyFlushHoldState;
 static PLIST_ENTRY CmpLazyFlushScanHint;
+static BOOLEAN CmpLazyFlushRetryPass;
 '''
 
 BODY = r'''
@@ -354,6 +355,30 @@ int main(void) {
         CmpLazyFlushWorker(NULL);
     CHECK(FlushAttempts[8] + LazyAttempts[8] > 0);
     CHECK(Hives[8].DiskFileBad == 0);
+
+    /*
+     * Steady writes: seven healthy hives are dirty again at the start of every
+     * pass, exactly filling the per-pass budget, while one previously failed
+     * hive behind them has its disk back. Preferring healthy hives alone leaves
+     * the retry waiting forever; the retry class must still progress within a
+     * bounded number of passes.
+     */
+    Scenario = "a recovered hive progresses under steady healthy writes";
+    ResetWorld();
+    for (i = 0; i < 7; i++) {
+        AddHive(i, 5, 0);   /* healthy, re-dirtied before every pass */
+        WriteOutcome[i] = 0;
+    }
+    AddHive(7, 5, 1);       /* bad, but the disk is back: writes succeed */
+    WriteOutcome[7] = 0;
+    Hives[7].DiskFileBad = 1;
+    for (Pass = 0; Pass < 8; Pass++) {
+        for (i = 0; i < 7; i++)
+            Hives[i].Hive.DirtyCount = 5;
+        CmpLazyFlushWorker(NULL);
+    }
+    CHECK(FlushAttempts[7] + LazyAttempts[7] > 0);
+    CHECK(Hives[7].DiskFileBad == 0);
 
     /*
      * A hold is published and its timer expires, but before the queued callback

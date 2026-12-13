@@ -34,6 +34,7 @@ KDPC CmpEnableLazyFlushDpc;
 static volatile LONG64 CmpLazyFlushHoldState = CMP_LAZY_FLUSH_HELD_FOREVER;
 
 static PLIST_ENTRY CmpLazyFlushScanHint;
+static BOOLEAN CmpLazyFlushRetryPass;
 
 static BOOLEAN CmpFlusherStarted = FALSE;
 static LONG CmpLazyWorkItemActive = 0;
@@ -143,7 +144,7 @@ CmpDoFlushNextHive(
             }
             if (Index != *TriedCount) continue;
 
-            if (!ForceFlush && Candidate->DiskFileBad)
+            if (!ForceFlush && Candidate->DiskFileBad && !CmpLazyFlushRetryPass)
             {
                 if (FailedHive == NULL) FailedHive = Candidate;
                 continue;
@@ -232,6 +233,8 @@ CmpLazyFlushWorker(
     InterlockedExchange(&CmpLazyFlushPending, 0);
 
     CmpFlushSelfHealQueue();
+
+    CmpLazyFlushRetryPass = !CmpLazyFlushRetryPass;
 
     {
         PCMHIVE TriedHives[CMP_LAZY_FLUSH_HIVES];
