@@ -77,6 +77,25 @@ PrintPixel(HWND hWnd, UINT Flags, INT x, INT y, COLORREF *Pixel, DWORD *Error)
     return Ret;
 }
 
+static COLORREF
+ScreenPixel(INT x, INT y)
+{
+    HRESULT (WINAPI *pDwmFlush)(void);
+    HMODULE hDwm = LoadLibraryW(L"dwmapi.dll");
+    COLORREF Pixel;
+    HDC hdcScreen;
+
+    pDwmFlush = hDwm ? (PVOID)GetProcAddress(hDwm, "DwmFlush") : NULL;
+    if (pDwmFlush)
+        pDwmFlush();
+    if (hDwm)
+        FreeLibrary(hDwm);
+    hdcScreen = GetDC(NULL);
+    Pixel = GetPixel(hdcScreen, x, y);
+    ReleaseDC(NULL, hdcScreen);
+    return Pixel;
+}
+
 static void
 TestUpdateLayered(LPCWSTR ClassName)
 {
@@ -98,7 +117,7 @@ TestUpdateLayered(LPCWSTR ClassName)
     BOOL Ret;
 
     FillColor = RGB(200, 0, 0);
-    hBeneath = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Beneath", WS_POPUP | WS_VISIBLE,
+    hBeneath = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE | SS_WHITERECT,
                                50, 50, 300, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(hBeneath != NULL, "Creating the window beneath failed: %lu\n", GetLastError());
     PumpMessages();
@@ -112,12 +131,17 @@ TestUpdateLayered(LPCWSTR ClassName)
         for (Index = 0; Index < 200 * 200; Index++)
             Bits[Index] = 0xFF00C800;
         hOld = SelectObject(hdcMem, hbm);
-        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+        ok(SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW),
+           "SetWindowPos failed: %lu\n", GetLastError());
         for (Index = 0; Index < 2; Index++)
         {
             Ret = UpdateLayeredWindow(hWnd, NULL, &Dest, &Size, hdcMem, &Source, 0, &Blend, ULW_ALPHA);
             ok(Ret, "UpdateLayeredWindow failed: %lu\n", GetLastError());
             PumpMessages();
+            Pixel = ScreenPixel(200, 200);
+            ok(Pixel == RGB(0, 200, 0), "The screen shows pixel 0x%06lx at the layered window\n", Pixel);
+            Pixel = ScreenPixel(75, 75);
+            ok(Pixel == GetSysColor(COLOR_WINDOW), "The screen shows pixel 0x%06lx beside the layered window\n", Pixel);
             Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
             ok(Ret, "PrintWindow of the layered window failed: %lu\n", Error);
             ok(Pixel == RGB(0, 200, 0), "The layered window copied pixel 0x%06lx\n", Pixel);
