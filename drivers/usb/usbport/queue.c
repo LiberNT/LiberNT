@@ -1304,9 +1304,10 @@ USBPORT_QueueTransferUrb(IN PURB Urb)
         USBPORT_QueuePendingUrbToEndpoint(Endpoint, Urb);
     }
 
-    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
-
     USBPORT_FlushPendingTransfers(Endpoint);
+
+    /* The removal of the device frees the endpoint once nothing holds the device */
+    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 }
 
 VOID

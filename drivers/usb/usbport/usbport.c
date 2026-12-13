@@ -4476,14 +4476,15 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         }
     }
 
-    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
-
     if (USBPORT_EndpointWorker(Endpoint, 0))
     {
         USBPORT_InvalidateEndpointHandler(FdoDevice,
                                           Endpoint,
                                           INVALIDATE_ENDPOINT_WORKER_THREAD);
     }
+
+    /* The removal of the device frees the endpoint once nothing holds the device */
+    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 
     CallbackState = InterlockedExchange(&FdoExtension->MapTransferCallbackState,
                                         USBPORT_MAP_CALLBACK_DONE);
