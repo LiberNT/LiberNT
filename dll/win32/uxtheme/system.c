@@ -280,10 +280,8 @@ static BOOL UXTHEME_GetSystemMetrics(struct system_metrics *metrics)
 {
     DPI_AWARENESS_CONTEXT old_context;
     BOOL ret = FALSE;
-    int i;
 
-    for (i = 0; i < NUM_SYS_COLORS; ++i)
-        metrics->system_colors[i] = GetSysColor(i);
+    UserGetSysColorTable(FALSE, NUM_SYS_COLORS, metrics->system_colors);
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 

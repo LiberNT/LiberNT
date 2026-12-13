@@ -65,7 +65,7 @@ START_TEST(SystemStyleColors)
     PFN_SET_TABLE pSet = (PFN_SET_TABLE)GetProcAddress(User32, "UserSetSysColorTable");
     PFN_SET_STYLE pSetStyle =
         (PFN_SET_STYLE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
-    COLORREF Live[COLOR_MENUBAR + 1], Defaults[COLOR_MENUBAR + 1];
+    COLORREF Live[COLOR_MENUBAR + 1], Defaults[COLOR_MENUBAR + 1], Classic[COLOR_MENUBAR + 1], Again[COLOR_MENUBAR + 1];
     WCHAR Path[MAX_PATH], Color[MAX_PATH], Size[MAX_PATH];
     INT Elements[COLOR_MENUBAR + 1];
     HTHEME Theme;
@@ -96,8 +96,16 @@ START_TEST(SystemStyleColors)
 
     ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
     CheckDefaults(pGet, Defaults, L"after the visual style was turned off");
+    ok(pGet(FALSE, _countof(Classic), Classic), "The classic colors could not be read\n");
     ok_hr(pSetStyle(Path, Color, Size, 0), S_OK);
     CheckDefaults(pGet, Defaults, L"after the visual style was turned on again");
+
+    ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
+    ok(pGet(FALSE, _countof(Again), Again), "The classic colors could not be read again\n");
+    for (INT Index = 0; Index < _countof(Again); Index++)
+        ok(Again[Index] == Classic[Index], "Classic color %d is %06lx instead of %06lx after a second switch\n", Index,
+           Again[Index], Classic[Index]);
+    ok_hr(pSetStyle(Path, Color, Size, 0), S_OK);
 
     pSet(FALSE, _countof(Live), Elements, Live);
     pSet(TRUE, _countof(Defaults), Elements, Defaults);
