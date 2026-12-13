@@ -526,14 +526,17 @@ KiCounterOffsetInPeriod(
     return Rebase + (ULONGLONG)Offset;
 }
 
-/* The counter reading the clock owner measured the interrupt time to, and what the conversion left over */
+/* The counter reading the clock owner measured the interrupt time to, what the conversion left over, and the stops already left out */
 VOID
 NTAPI
 KiQueryClockCatchUpBaseline(
     _Out_ PLARGE_INTEGER Counter,
-    _Out_ PULONGLONG Remainder)
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped)
 {
     ASSERT(KeGetCurrentIrql() >= CLOCK_LEVEL);
+
+    *Stopped = KiClockCatchUpStopped;
 
     if (KiClockCatchUpCounter == 0)
     {
@@ -553,14 +556,15 @@ KiWriteInterruptTime(
 {
     LARGE_INTEGER Counter;
     ULONGLONG Remainder;
+    LONGLONG Stopped;
 
-    KiQueryClockTickBaseline(&Counter, &Remainder);
+    KiQueryClockTickBaseline(&Counter, &Remainder, &Stopped);
 
     InterlockedIncrement(&KiTickSnapshotSequence);
     KiTickSnapshotTime = (ULONGLONG)Interrupt.QuadPart;
     KiTickSnapshotCounter = Counter.QuadPart;
     KiTickSnapshotRemainder = Remainder;
-    KiTickSnapshotStopped = KiClockCatchUpStopped;
+    KiTickSnapshotStopped = Stopped;
     KiTickSnapshotOwed = KiClockCatchUpOwed;
     KiTickSnapshotIncrement = KeTimeIncrement;
     InterlockedIncrement(&KiTickSnapshotSequence);
@@ -590,12 +594,12 @@ KeQuerySystemTimePrecise(
     {
         Interrupt = KiGetInterruptTime();
         System = KiGetSystemTime();
-        Held = KdTimerDifference.QuadPart;
+        Held = KiQueryClockStoppedTicks();
 
         Counter = KeQueryPerformanceCounter(&Frequency);
 
         /* A debugger stop in between would be taken out of a counter read before it */
-        if ((KiGetInterruptTime() == Interrupt) && (KdTimerDifference.QuadPart == Held))
+        if ((KiGetInterruptTime() == Interrupt) && (KiQueryClockStoppedTicks() == Held))
             break;
     }
 
@@ -628,10 +632,10 @@ KiQueryInterruptTimePrecise(
     for (;;)
     {
         Interrupt = KiGetInterruptTime();
-        Held = KdTimerDifference.QuadPart;
+        Held = KiQueryClockStoppedTicks();
         Counter = KeQueryPerformanceCounter(&Frequency);
 
-        if ((KiGetInterruptTime() == Interrupt) && (KdTimerDifference.QuadPart == Held))
+        if ((KiGetInterruptTime() == Interrupt) && (KiQueryClockStoppedTicks() == Held))
             break;
     }
 

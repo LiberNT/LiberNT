@@ -568,7 +568,8 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KiClockTickSuspended(Prcb) ((Prcb)->Sleeping != FALSE)
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) KiRiscvRefreshProcessorRunTime(Prcb)
-#define KiQueryClockTickBaseline(Counter, Remainder) KiQueryClockCatchUpBaseline(Counter, Remainder)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
 
 #ifdef __cplusplus
 extern "C" {

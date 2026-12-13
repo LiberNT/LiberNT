@@ -181,11 +181,31 @@ TestPreciseTimeAcrossRateChange(VOID)
 }
 
 static
+LONGLONG
+TimeLeftOut(
+    _In_ ULONGLONG Time1,
+    _In_ ULONG64 Counter1,
+    _In_ ULONGLONG Time2,
+    _In_ ULONG64 Counter2,
+    _In_ LONGLONG Frequency)
+{
+    LONGLONG Ticks = (LONGLONG)(Counter2 - Counter1);
+    LONGLONG Real = (Ticks / Frequency) * 10000000 + (Ticks % Frequency) * 10000000 / Frequency;
+
+    return Real - (LONGLONG)(Time2 - Time1);
+}
+
+static
 VOID
 TestPreciseTimeAcrossDebuggerStop(VOID)
 {
-    ULONG Increment = KeQueryTimeIncrement(), Stop, Entry, Backwards = 0;
-    ULONGLONG Last, Worst = 0;
+    ULONG64 CounterStart, CounterHeld, CounterTick;
+    ULONGLONG Plain, Start, Held, Tick;
+    LONGLONG LeftOutHeld, LeftOutTick;
+    ULONG Processor, Attempt;
+    LARGE_INTEGER Frequency;
+    BOOLEAN SamePeriod;
+    KIRQL OldIrql;
 
     if (!KD_DEBUGGER_ENABLED)
     {
@@ -193,18 +213,47 @@ TestPreciseTimeAcrossDebuggerStop(VOID)
         return;
     }
 
-    Last = PreciseInterruptTime();
-    for (Stop = 0; Stop < 4; Stop++)
+    KeQueryPerformanceCounter(&Frequency);
+
+    /* One of the processors updates the time, and no update can come while that one is at CLOCK_LEVEL */
+    for (Processor = 0; Processor < KeQueryActiveProcessorCount(NULL); Processor++)
     {
-        WatchPreciseTime(1, &Last, &Backwards, &Worst);
+        KeSetSystemAffinityThread((KAFFINITY)1 << Processor);
 
-        /* Looking for the debugger holds the machine each time */
-        for (Entry = 0; Entry < 16; Entry++)
+        for (Attempt = 0, SamePeriod = FALSE; Attempt < 8 && !SamePeriod; Attempt++)
+        {
+            Plain = KeQueryInterruptTime();
+            while (KeQueryInterruptTime() == Plain)
+                YieldProcessor();
+
+            KeRaiseIrql(CLOCK_LEVEL, &OldIrql);
+            Plain = KeQueryInterruptTime();
+            Start = KeQueryInterruptTimePrecise(&CounterStart);
             KdRefreshDebuggerNotPresent();
-        WatchPreciseTime(2 * Increment, &Last, &Backwards, &Worst);
-    }
+            Held = KeQueryInterruptTimePrecise(&CounterHeld);
+            SamePeriod = (KeQueryInterruptTime() == Plain);
+            KeLowerIrql(OldIrql);
 
-    ok(Backwards == 0, "precise InterruptTime went back %lu times, by up to %I64u, after the debugger held the machine\n", Backwards, Worst);
+            while (KeQueryInterruptTime() == Plain)
+                YieldProcessor();
+            Tick = KeQueryInterruptTimePrecise(&CounterTick);
+        }
+
+        LeftOutHeld = TimeLeftOut(Start, CounterStart, Held, CounterHeld, Frequency.QuadPart);
+        LeftOutTick = TimeLeftOut(Start, CounterStart, Tick, CounterTick, Frequency.QuadPart);
+        trace("Processor %lu: left out %I64d after the stop, %I64d after the next clock update%s\n",
+              Processor, LeftOutHeld, LeftOutTick, SamePeriod ? "" : ", clock updated during the stop");
+
+        ok(Held >= Start, "precise InterruptTime went back from %I64u to %I64u over the stop\n", Start, Held);
+        ok(Tick >= Held, "precise InterruptTime went back from %I64u to %I64u at the clock update after the stop\n", Held, Tick);
+
+        /* Each conversion drops less than one unit */
+        if (skip(LeftOutTick > 2, "Processor %lu: the debugger did not hold the machine\n", Processor))
+            continue;
+        ok(LeftOutHeld > 2, "the stop is left out of the time after the clock update, %I64d, and not before it, %I64d\n", LeftOutTick, LeftOutHeld);
+        ok(LeftOutTick + 2 >= LeftOutHeld, "the clock update put back the stop: %I64d left out before it, %I64d after\n", LeftOutHeld, LeftOutTick);
+    }
+    KeRevertToUserAffinityThread();
 }
 
 START_TEST(KeTime)
