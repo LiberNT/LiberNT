@@ -124,6 +124,7 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    ListTextReply.c
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
