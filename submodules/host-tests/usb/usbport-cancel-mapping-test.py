@@ -33,6 +33,8 @@ PREFIX = r'''
 #define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 #define STATUS_SUCCESS 0
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
+#define RtlZeroMemory(p, n) memset(p, 0, n)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define PAGE_SIZE 4096
 #define USBPORT_ENDPOINT_ACTIVE 3
@@ -68,9 +70,10 @@ struct _DMA_ADAPTER;
 typedef IO_ALLOCATION_ACTION (*CALLBACK)(PDEVICE_OBJECT, PIRP, PVOID, PVOID);
 typedef struct { PHYSICAL_ADDRESS (*MapTransfer)(struct _DMA_ADAPTER *, PMDL, PVOID, PVOID, ULONG *, BOOLEAN); NTSTATUS (*AllocateAdapterChannel)(struct _DMA_ADAPTER *, PDEVICE_OBJECT, ULONG, CALLBACK, PVOID); } DMA_OPERATIONS, *PDMA_OPERATIONS;
 typedef struct _DMA_ADAPTER { PDMA_OPERATIONS DmaOperations; } DMA_ADAPTER, *PDMA_ADAPTER;
-typedef struct { ULONG MiniPortFlags; ULONG (*Get32BitFrameNumber)(PVOID); void (*AbortTransfer)(PVOID, PVOID, PVOID, PULONG); } USBPORT_REGISTRATION_PACKET, *PUSBPORT_REGISTRATION_PACKET;
+typedef int MPSTATUS;
+typedef struct { ULONG MiniPortFlags; ULONG (*Get32BitFrameNumber)(PVOID); void (*AbortTransfer)(PVOID, PVOID, PVOID, PULONG); void (*SuspendController)(PVOID); MPSTATUS (*ResumeController)(PVOID); void (*StopController)(PVOID, BOOLEAN); MPSTATUS (*StartController)(PVOID, PVOID); ULONG MiniPortExtensionSize, MiniPortResourcesSize; } USBPORT_REGISTRATION_PACKET, *PUSBPORT_REGISTRATION_PACKET;
 typedef struct { USBPORT_REGISTRATION_PACKET Packet; } USBPORT_MINIPORT_INTERFACE;
-typedef struct { struct { PVOID DumpContext, KeyboardContext; } Aux; USBPORT_MINIPORT_INTERFACE *MiniPortInterface; PVOID MiniPortExt; ULONG Flags, Bandwidth[32]; PVOID ActiveIrpTable; KSPIN_LOCK FlushPendingTransferSpinLock, MiniportSpinLock, EndpointListSpinLock, TtSpinLock; KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList, EndpointList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
+typedef struct { struct { PVOID DumpContext, KeyboardContext; } Aux; USBPORT_MINIPORT_INTERFACE *MiniPortInterface; PVOID MiniPortExt; ULONG Flags, TimerFlags, MiniPortFlags, Bandwidth[32]; PVOID ActiveIrpTable; KSPIN_LOCK FlushPendingTransferSpinLock, MiniportSpinLock, EndpointListSpinLock, TtSpinLock, TimerFlagsSpinLock; BOOLEAN PendingTransfersStopped; struct { PVOID StartVA; BOOLEAN IsChirpHandled; } UsbPortResources; KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList, EndpointList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 typedef struct { int IsPDO; PDEVICE_OBJECT FdoDevice; PVOID Endpoint; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
 typedef struct { ULONG Flags, MaxBandwidth; LIST_ENTRY EndpointList; } USB2_TT_EXTENSION, *PUSB2_TT_EXTENSION;
 typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock, StateChangeSpinLock; KIRQL EndpointOldIrql; PUSB2_TT_EXTENSION TtExtension; LIST_ENTRY PendingTransferList, MappingTransferList, TransferList, CancelList, AbortList, TtLink, EndpointLink, FlushControllerLink; PUSBPORT_DEVICE_HANDLE DeviceHandle; LONG LockCounter, FlushPendingLock; ULONG StateLast, StateNext; struct { ULONG TransferType, MaxTransferSize, TotalMaxPacketSize, DeviceSpeed, EndpointAddress, DeviceAddress, PortNumber; } EndpointProperties; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
@@ -88,18 +91,24 @@ static USBPORT_DEVICE_HANDLE Handle;
 static USBPORT_ENDPOINT Endpoint;
 static MDL Mdl;
 static ULONG Frame(PVOID x) { return 0; }
-static void NotSubmitted(PVOID x, PVOID e, PVOID t, PULONG l) { Fail("aborts a transfer that the controller never got"); }
-static USBPORT_MINIPORT_INTERFACE Interface = {{0, Frame, NotSubmitted}};
+static int Submits; /* the endpoint worker gives mapped transfers to the controller */
+static void NotSubmitted(PVOID x, PVOID e, PVOID t, PULONG l) { if (!Submits) Fail("aborts a transfer that the controller never got"); }
+static void Suspend(PVOID);
+static MPSTATUS Resume(PVOID), Start(PVOID, PVOID);
+static void Stop(PVOID, BOOLEAN);
+static USBPORT_MINIPORT_INTERFACE Interface = {{0, Frame, NotSubmitted, Suspend, Resume, Stop, Start}};
 
 /* Another processor gets its turn once the lock it waits for is free */
 static KSPIN_LOCK CancelLock, *OtherLock;
 static void (*Other)(void);
+static void Step(void);
 static void Lock(KSPIN_LOCK *l) { if ((*l)++) Fail("waits for a lock it holds"); }
 static void Unlock(KSPIN_LOCK *l)
 {
     if (!*l) Fail("releases a lock it does not hold");
     *l = 0;
     if (Other && l == OtherLock) { void (*Run)(void) = Other; Other = NULL; Run(); }
+    Step();
 }
 #define KeAcquireSpinLock(l, i) (*(i) = 0, Lock(l))
 #define KeReleaseSpinLock(l, i) Unlock(l)
@@ -188,7 +197,18 @@ static PIRP USBPORT_RemovePendingTransferIrp(PDEVICE_OBJECT d, PIRP i) { if (!i-
 #define USBPORT_InsertIrpInTable(t, i) ((i)->Active = 1)
 static void USBPORT_FreeReusableTransfer(PUSBPORT_ENDPOINT e) { }
 static void USBPORT_InvalidateEndpointHandler(PDEVICE_OBJECT d, PUSBPORT_ENDPOINT e, int t) { Woken++; }
-static BOOLEAN USBPORT_EndpointWorker(PUSBPORT_ENDPOINT e, BOOLEAN l) { USBPORT_FlushAbortList(e); return FALSE; }
+static int Worked; /* it has seen an aborted transfer, so it asks the controller to pause the endpoint */
+static BOOLEAN USBPORT_EndpointWorker(PUSBPORT_ENDPOINT e, BOOLEAN l)
+{
+    for (PLIST_ENTRY i = e->TransferList.Flink; i != &e->TransferList; i = i->Flink)
+    {
+        PUSBPORT_TRANSFER t = CONTAINING_RECORD(i, USBPORT_TRANSFER, TransferLink);
+        if (t->Flags & TRANSFER_FLAG_ABORTED) Worked = 1;
+        else if (Submits && t->Flags & TRANSFER_FLAG_DMA_MAPPED) t->Flags |= TRANSFER_FLAG_SUBMITED;
+    }
+    USBPORT_FlushAbortList(e);
+    return FALSE;
+}
 static PVOID MmGetSystemAddressForMdlSafe(PMDL m, int p) { return m; }
 #define MmGetMdlVirtualAddress(m) ((PVOID)(m))
 #define USBPORT_RETURN_ADDRESS() NULL
@@ -202,7 +222,8 @@ static void ExFreePool(PVOID p) { Parts--; free(p); }
 #define USBPORT_InitializeMiniportTransfer(t) ((void)0)
 /* Closing a pipe */
 static void (*WhileWaiting)(void);
-static void USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { void (*Run)(void) = WhileWaiting; if (Endpoint.EndpointSpinLock || Fdo.EndpointListSpinLock) Fail("waits with a lock held"); if (!Run) Fail("waits for ever"); WhileWaiting = NULL; Run(); }
+static void (*EveryWait)(void);
+static NTSTATUS USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { void (*Run)(void) = WhileWaiting; if (EveryWait) { EveryWait(); return STATUS_SUCCESS; } if (Endpoint.EndpointSpinLock || Fdo.EndpointListSpinLock) Fail("waits with a lock held"); if (!Run) Fail("waits for ever"); WhileWaiting = NULL; Run(); return STATUS_SUCCESS; }
 static int Closed;
 static void USBPORT_SetEndpointState(PUSBPORT_ENDPOINT e, ULONG s) { if (s == USBPORT_ENDPOINT_REMOVE) Closed++; }
 static ULONG USBPORT_GetEndpointState(PUSBPORT_ENDPOINT e) { return e->StateLast; }
@@ -213,6 +234,10 @@ static ULONG USBPORT_GetEndpointState(PUSBPORT_ENDPOINT e) { return e->StateLast
 #define USBPORT_FreeBandwidth(f, e) ((void)0)
 #define USBPORT_UpdateAllocatedBwTt(t) ((void)0)
 #define USBPORT_SignalWorkerThread(f) ((void)0)
+#define USBPORT_MiniportInterrupts(d, e) ((void)0)
+#define USBPORT_StopIsrDpcRundown(f) ((void)0)
+#define USBPORT_StartIsrDpcRundown(f) ((void)0)
+#define USBPORT_NukeAllEndpoints(d) ((void)0)
 static BOOLEAN USBPORT_QueueDoneTransfer(PUSBPORT_TRANSFER, USBD_STATUS, BOOLEAN);
 static USBD_STATUS USBPORT_InitializeIsoTransfer(PDEVICE_OBJECT d, PVOID u, PUSBPORT_TRANSFER t) { return t->IsoBroken ? USBD_STATUS_REQUEST_FAILED : USBD_STATUS_SUCCESS; }
 static void USBPORT_FlushIsoTransfer(PUSBPORT_TRANSFER t) { USBPORT_QueueDoneTransfer(t, USBD_STATUS_CANCELED, TRUE); }
@@ -441,6 +466,64 @@ static int FlushInBetween(void) { Pend(0); OtherLock = &Fdo.FlushPendingTransfer
 static int FlushBehindCancelled(void) { Pend(0); Pend(1); Log[0].Irp.CancelRoutine = NULL; FlushNow(NULL); return IsPending(0) && IsPending(1) && !Maps; }
 /* Nothing is started while the controller is suspended either */
 static int FlushSuspended(void) { Pend(0); Fdo.Flags = USBPORT_FLAG_HC_SUSPEND; FlushNow(NULL); return IsPending(0) && !Maps; }
+/* Another processor that has already got past the checks for new requests
+ * queues one and starts it. It does so at step n of the suspension: whenever a
+ * lock was released and none is held, during each wait and in the miniport. */
+static int StepOf, Steps, Suspends, Restarts, RefuseResume;
+static void Step(void)
+{
+    if (!StepOf || Fdo.FlushPendingTransferSpinLock || Fdo.FlushTransferSpinLock || Fdo.MapTransferSpinLock || Fdo.EndpointListSpinLock || Fdo.DoneTransferSpinLock || Fdo.TimerFlagsSpinLock || Fdo.MiniportSpinLock || Endpoint.EndpointSpinLock || CancelLock) return;
+    if (++Steps != StepOf) return;
+    Pend(2);
+    USBPORT_FlushPendingTransfers(&Endpoint);
+}
+static int AnyStarted(void) { return !IsListEmpty(&Endpoint.TransferList) || !IsListEmpty(&Endpoint.MappingTransferList) || !IsListEmpty(&Endpoint.CancelList) || !IsListEmpty(&Fdo.MapTransferList); }
+static void Suspend(PVOID x) { Suspends++; Step(); if (AnyStarted()) Fail("the controller is suspended with a transfer"); }
+static MPSTATUS Resume(PVOID x) { return RefuseResume; }
+static void Stop(PVOID x, BOOLEAN b) { Restarts++; }
+static MPSTATUS Start(PVOID x, PVOID r) { return 0; }
+static void PauseWorked(void) { Step(); if (Worked) { Worked = 0; Paused(); } }
+static void SuspendNow(void) { EveryWait = PauseWorked; Endpoint.StateLast = USBPORT_ENDPOINT_ACTIVE; Fdo.MiniPortFlags |= USBPORT_MPFLAG_INTERRUPTS_ENABLED; USBPORT_SuspendController(&Device); }
+static int IsSuspended(void) { return Suspends == 1 && Fdo.Flags & USBPORT_FLAG_HC_SUSPEND && Fdo.MiniPortFlags & USBPORT_MPFLAG_SUSPENDED && Fdo.TimerFlags & USBPORT_TMFLAG_HC_SUSPENDED && Fdo.TimerFlags & USBPORT_TMFLAG_RH_SUSPENDED && !AnyStarted() && Endpoint.LockCounter == -1 && !Endpoint.FlushPendingLock && Free(); }
+static int SuspendIdle(void) { SuspendNow(); return IsSuspended(); }
+static int SuspendBusy(void) { Queue(0, 64, 0); Map(); Pend(1); SuspendNow(); return IsSuspended() && Ended(0, USBD_STATUS_CANCELED) && Ended(1, USBD_STATUS_CANCELED); }
+/* The same for each step. Either the transfer is cancelled, or it waits for the resume. */
+static int SuspendAtEachStep(int Busy, int Submitted)
+{
+    int n, Result, Wrong = 0;
+    for (n = 1; n < 500; n++)
+    {
+        pid_t Child;
+        fflush(stdout);
+        Child = fork();
+        if (!Child)
+        {
+            alarm(5);
+            if (Busy) { Queue(0, 64, 0); Map(); Pend(1); }
+            StepOf = n; Submits = Submitted;
+            SuspendNow();
+            if (Steps < n) _exit(3);
+            StepOf = 0;
+            if (!IsSuspended() || !(Ended(2, USBD_STATUS_CANCELED) || IsPending(2))) _exit(1);
+            USBPORT_FlushPendingTransfers(&Endpoint);
+            _exit(AnyStarted());
+        }
+        if (Child < 0 || waitpid(Child, &Result, 0) != Child) Fail("a step could not run");
+        if (WIFEXITED(Result) && WEXITSTATUS(Result) == 3) break;
+        Wrong += Result != 0;
+    }
+    if (Wrong || n < 5 || n == 500) printf("  wrong at %d of %d steps\n", Wrong, n - 1);
+    return !Wrong && n > 5 && n < 500;
+}
+static int SuspendIdleSteps(void) { return SuspendAtEachStep(0, 0); }
+static int SuspendBusySteps(void) { return SuspendAtEachStep(1, 0); }
+static int SuspendSubmittedSteps(void) { return SuspendAtEachStep(0, 1); }
+/* A transfer that waited for the resume is started by the next flush of its endpoint */
+static int Resumed(NTSTATUS s) { USBPORT_FlushPendingTransfers(&Endpoint); if (!IsPending(0)) return 0; if (USBPORT_ResumeController(&Device) != s || Fdo.Flags & USBPORT_FLAG_HC_SUSPEND || Fdo.TimerFlags & (USBPORT_TMFLAG_HC_SUSPENDED | USBPORT_TMFLAG_RH_SUSPENDED)) return 0; USBPORT_FlushPendingTransfers(&Endpoint); return Ready(0) && Free(); }
+static int ResumeStarts(void) { SuspendNow(); Pend(0); return Resumed(STATUS_SUCCESS) && !Restarts; }
+static int RestartStarts(void) { RefuseResume = 1; SuspendNow(); Pend(0); return Resumed(STATUS_SUCCESS) && Restarts == 1; }
+static int ResumeWithoutInterrupts(void) { EveryWait = PauseWorked; USBPORT_SuspendController(&Device); Pend(0); return !Suspends && Resumed(STATUS_UNSUCCESSFUL); }
+static int SuspendTwice(void) { SuspendNow(); USBPORT_SuspendController(&Device); Pend(0); return IsSuspended() && Resumed(STATUS_SUCCESS); }
 static int SplitInParts(void)
 {
     SIZE_T Length = 0;
@@ -551,6 +634,15 @@ int main(void)
     Case("flushed while another processor starts it", FlushInBetween);
     Case("flushed while the one before it is cancelled", FlushBehindCancelled);
     Case("pending while the controller is suspended", FlushSuspended);
+    Case("suspended without a transfer", SuspendIdle);
+    Case("suspended with a started and a pending transfer", SuspendBusy);
+    Case("one is started late while an idle controller is suspended", SuspendIdleSteps);
+    Case("one is started late while a busy controller is suspended", SuspendBusySteps);
+    Case("the controller gets one late while it is suspended", SuspendSubmittedSteps);
+    Case("started after the resume", ResumeStarts);
+    Case("started after a resume that restarts the controller", RestartStarts);
+    Case("started after a resume without interrupts", ResumeWithoutInterrupts);
+    Case("suspended twice, then started after the resume", SuspendTwice);
     Case("split into parts", SplitInParts);
     Case("no memory for any part", NoPart);
     Case("no memory for the last part", LastPartMissing);
@@ -565,7 +657,7 @@ parser.add_argument('--root', type=Path, required=True)
 parser.add_argument('--cc', required=True)
 options = parser.parse_args()
 folder = options.root / 'drivers/usb/usbport'
-header, queue, usbport, endpoint, split = ((folder / n).read_text(errors='replace').replace('\r\n', '\n') for n in ('usbport.h', 'queue.c', 'usbport.c', 'endpoint.c', 'trfsplit.c'))
+header, queue, usbport, endpoint, split, power = ((folder / n).read_text(errors='replace').replace('\r\n', '\n') for n in ('usbport.h', 'queue.c', 'usbport.c', 'endpoint.c', 'trfsplit.c', 'power.c'))
 
 
 def function(source, name):
@@ -573,11 +665,12 @@ def function(source, name):
     return 'static ' + found.group(1) + ' ' + found.group(2)
 
 
-code = re.findall(r'(?m)^#define (?:(?:TRANSFER|ENDPOINT|PIPE_HANDLE|USB2_TT_EXTENSION)_FLAG_|USB2_FRAMES|USBPORT_FLAG_HC_SUSPEND).*$', header) + re.findall(r'(?m)^#define USBPORT_MAP_CALLBACK_.*$', usbport) + [PREFIX]
+code = re.findall(r'(?m)^#define (?:(?:TRANSFER|ENDPOINT|PIPE_HANDLE|USB2_TT_EXTENSION)_FLAG_|USB2_FRAMES|USBPORT_FLAG_HC_SUSPEND|USBPORT_TMFLAG_|USBPORT_MPFLAG_).*$', header) + re.findall(r'(?m)^#define USBPORT_MAP_CALLBACK_.*$', usbport) + [PREFIX]
 code += [function(queue, 'USBPORT_' + n) for n in ('FlushAbortList', 'FlushCancelList', 'CancelActiveTransferIrp', 'QueueActiveUrbToEndpoint', 'FlushPendingTransfers', 'AbortEndpoint', 'MarkStartedTransfers', 'KillEndpointActiveTransfers', 'FlushController') if n != 'MarkStartedTransfers' or 'USBPORT_' + n in queue]
 code += [function(split, 'USBPORT_' + n) for n in ('MakeSplitTransfer', 'SplitBulkInterruptTransfer', 'SplitTransfer', 'CancelSplitTransfer')]
 code += [function(endpoint, 'USBPORT_' + n) for n in ('EndpointHasQueuedTransfers', 'ClosePipe', 'DmaEndpointPaused')]
-code += [function(usbport, 'USBPORT_' + n) for n in ('QueueDoneTransfer', 'DoneTransfer', 'MapTransfer', 'SubmitMapTransfer', 'FlushMapTransfers')] + [MAIN]
+code += [function(usbport, 'USBPORT_' + n) for n in ('QueueDoneTransfer', 'DoneTransfer', 'MapTransfer', 'SubmitMapTransfer', 'FlushMapTransfers')]
+code += [function(power, 'USBPORT_' + n) for n in ('SuspendController', 'ResumeController')] + [MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text('\n'.join(code))

@@ -48,14 +48,14 @@ typedef struct _IRP { KIRQL CancelIrql; BOOLEAN Cancel; PURB Urb; void (*CancelR
 #define URB_FROM_IRP(i) ((i)->Urb)
 typedef struct _USBPORT_IRP_TABLE { struct _USBPORT_IRP_TABLE *LinkNextTable; PIRP irp[0x200]; } USBPORT_IRP_TABLE, *PUSBPORT_IRP_TABLE;
 typedef struct { BOOLEAN IsPDO; } USBPORT_COMMON_DEVICE_EXTENSION, *PUSBPORT_COMMON_DEVICE_EXTENSION;
-typedef struct { USBPORT_COMMON_DEVICE_EXTENSION CommonExtension; ULONG Flags; KSPIN_LOCK FlushPendingTransferSpinLock, FlushTransferSpinLock; PUSBPORT_IRP_TABLE PendingIrpTable, ActiveIrpTable; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
+typedef struct { USBPORT_COMMON_DEVICE_EXTENSION CommonExtension; ULONG Flags; KSPIN_LOCK FlushPendingTransferSpinLock, FlushTransferSpinLock; BOOLEAN PendingTransfersStopped; PUSBPORT_IRP_TABLE PendingIrpTable, ActiveIrpTable; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 typedef struct { USBPORT_COMMON_DEVICE_EXTENSION CommonExtension; PDEVICE_OBJECT FdoDevice; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
 typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock; LIST_ENTRY PendingTransferList, TransferList; LONG FlushPendingLock; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
 typedef struct { ULONG Flags, TimeOut; struct { ULONGLONG QuadPart; } Time; PIRP Irp; PURB Urb; PUSBPORT_ENDPOINT Endpoint; LIST_ENTRY TransferLink; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
 
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
 static USBPORT_IRP_TABLE PendingTable, ActiveTable;
-static USBPORT_DEVICE_EXTENSION Fdo = {{FALSE}, 0, 0, 0, &PendingTable, &ActiveTable};
+static USBPORT_DEVICE_EXTENSION Fdo = {{FALSE}, 0, 0, 0, FALSE, &PendingTable, &ActiveTable};
 static DEVICE_OBJECT Device = {&Fdo};
 static USBPORT_RHDEVICE_EXTENSION RootHub = {{TRUE}, &Device};
 static DEVICE_OBJECT RootHubDevice = {&RootHub};
@@ -220,6 +220,8 @@ static int FlushAfterList(void) { At(OnList, FlushWithLock); Queue(0); Flush(); 
 static int WhileStarted(void) { Queue(0); At(RoutineTaken, Cancel); Flush(); return GoesOn(); }
 /* The cancel routine was taken, but has not run yet: the flush leaves the request to it */
 static int WhileRoutineWaits(void) { Queue(0); SetFlag(); Routine = Log[0].Irp.CancelRoutine; Log[0].Irp.CancelRoutine = NULL; Flush(); if (Log[0].Done || !IsListEmpty(&Endpoint.TransferList)) return 0; CallRoutine(); return GoesOn(); }
+/* Nothing is started while the controller is being suspended, but it can still be cancelled */
+static int WhileStopped(void) { Fdo.PendingTransfersStopped = TRUE; Queue(0); Queue(2); Flush(); if (!Pending(0) || !Pending(2)) return 0; Cancel(); Flush(); if (!Cancelled(0) || !Pending(2)) return 0; Fdo.PendingTransfersStopped = FALSE; Flush(); return Started(2) && Idle(); }
 static int TableLocked(void) { TableNeedsLock = 1; Queue(0); Flush(); return Started(0) && Idle(); }
 
 static int Cases, Failures;
@@ -275,6 +277,7 @@ int main(void)
     Case("another processor flushes once it is on the list", FlushAfterList);
     Case("cancelled while it is started", WhileStarted);
     Case("flushed before the cancel routine runs", WhileRoutineWaits);
+    Case("queued and cancelled while the controller is being suspended", WhileStopped);
     Case("the table is only changed with its lock", TableLocked);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
