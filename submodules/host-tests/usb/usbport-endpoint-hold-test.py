@@ -154,7 +154,9 @@ static void Give(int To)
     pthread_mutex_unlock(&Mutex);
 }
 static void RemoveTheDevice(void), CloseThePipe(void);
-static int ClosesPipe;
+static int ClosesPipe, Late, Busy, Interrupts;
+static void Interrupt(void);
+static int OutsideFlush(void);
 static PVOID SecondProcessor(PVOID c)
 {
     pthread_mutex_lock(&Mutex); while (Turn != Second) pthread_cond_wait(&Changed, &Mutex); pthread_mutex_unlock(&Mutex);
@@ -165,8 +167,8 @@ static PVOID SecondProcessor(PVOID c)
 static void Start(void) { pthread_t t; Started = 1; if (pthread_create(&t, NULL, SecondProcessor, NULL)) _exit(4); }
 static void Released(void)
 {
-    if (Turn != First || !Armed) return;
-    if (!Started) { if (++Steps != StartAt) return; Start(); }
+    if (Turn != First || !Armed || (Busy && OutsideFlush())) return;
+    if (!Started) { if (++Steps != StartAt) return; if (Interrupts) Interrupt(); Start(); }
     Give(Second);
 }
 
@@ -289,13 +291,14 @@ static BOOLEAN USBPORT_QueueDoneTransfer(PUSBPORT_TRANSFER t, USBD_STATUS s, BOO
     ExInterlockedInsertTailList(&Fdo.DoneTransferList, &t->DoneLink, &Fdo.DoneTransferSpinLock);
     return KeInsertQueueDpc(&Fdo.TransferFlushDpc, NULL, NULL);
 }
-/* The controller gets every transfer that waits for it, and the device answers at once */
+/* The controller gets every transfer that waits for it, and the device answers at once, or only an abort ends the transfer */
 static void USBPORT_FlushCancelList(PUSBPORT_ENDPOINT);
+static int Silent;
 static void USBPORT_DmaEndpointWorker(PUSBPORT_ENDPOINT e)
 {
     PLIST_ENTRY i;
     Lock(&e->EndpointSpinLock);
-    for (i = e->TransferList.Flink; i != &e->TransferList; i = i->Flink) { PUSBPORT_TRANSFER t = CONTAINING_RECORD(i, USBPORT_TRANSFER, TransferLink); InterlockedOr(&t->Flags, TRANSFER_FLAG_SUBMITED); USBPORT_QueueDoneTransfer(t, t->Flags & TRANSFER_FLAG_ABORTED ? USBD_STATUS_CANCELED : USBD_STATUS_SUCCESS, TRUE); }
+    for (i = e->TransferList.Flink; i != &e->TransferList; i = i->Flink) { PUSBPORT_TRANSFER t = CONTAINING_RECORD(i, USBPORT_TRANSFER, TransferLink); InterlockedOr(&t->Flags, TRANSFER_FLAG_SUBMITED); if (!Silent || t->Flags & TRANSFER_FLAG_ABORTED) USBPORT_QueueDoneTransfer(t, t->Flags & TRANSFER_FLAG_ABORTED ? USBD_STATUS_CANCELED : USBD_STATUS_SUCCESS, TRUE); }
     Unlock(&e->EndpointSpinLock);
     USBPORT_FlushCancelList(e);
 }
@@ -313,7 +316,9 @@ static void RunOthers(void)
         if (Fdo.WorkerRequestDpc || Fdo.WorkerThreadEvent) { Fdo.WorkerRequestDpc = Fdo.WorkerThreadEvent = 0; USBPORT_WorkerThreadHandler(&Device); }
     }
 }
-static void USBPORT_Wait(PVOID d, ULONG Milliseconds) { static int Waits; if (++Waits > 2000) Fail("the device can never be removed"); RunOthers(); Give(First); }
+static int OutsideFlush(void) { return !Freed[TheEndpoint] && ((PUSBPORT_ENDPOINT)Object[TheEndpoint])->StateNext == USBPORT_ENDPOINT_ACTIVE && !((PUSBPORT_ENDPOINT)Object[TheEndpoint])->FlushPendingLock; }
+static PURB AddRequest(int n);
+static void USBPORT_Wait(PVOID d, ULONG Milliseconds) { static int Waits; if (Late && Turn == Second) { Late = 0; USBPORT_QueueTransferUrb(AddRequest(TheNext)); } if (++Waits > 2000) Fail("the device can never be removed"); RunOthers(); Give(First); }
 /* A driver aborts what still waits and selects another interface once it has its requests back. That closes the pipe and leaves the device. */
 static void CloseThePipe(void)
 {
@@ -325,6 +330,16 @@ static void CloseThePipe(void)
 }
 /* The worker thread does not sleep while an endpoint is pinned, so it can keep a thread that it preempted from going on */
 static void Preempted(void) { if (!Freed[TheEndpoint] && ((PUSBPORT_ENDPOINT)Object[TheEndpoint])->TimeoutPin && Irql[First] < DISPATCH_LEVEL) Fail("a thread that can be preempted pins the endpoint"); }
+/* A DPC can interrupt the first processor below DISPATCH_LEVEL, and flushes the same endpoint there */
+static void Interrupt(void)
+{
+    PUSBPORT_ENDPOINT e = (PVOID)Object[TheEndpoint];
+    KIRQL Old = Irql[First];
+    if (Old >= DISPATCH_LEVEL) return;
+    Armed = 0; Irql[First] = DISPATCH_LEVEL; InterlockedIncrement(&e->TimeoutPin);
+    USBPORT_FlushPendingTransfers(e); RunOthers();
+    InterlockedDecrement(&e->TimeoutPin); Irql[First] = Old; Armed = 1;
+}
 static void RemoveTheDevice(void) { USBPORT_RemoveDevice(&Device, (PVOID)Object[TheDevice], 0); RunOthers(); }
 
 static int Another;
@@ -359,7 +374,7 @@ static int AllGone(void)
 {
     int n;
     Armed = 0; Routine = "the second processor";
-    if (!Started) { if (StartAt) _exit(5); RunOthers(); if (!Freed[TheRequest + 2]) Fail("the request is not completed while the device is there"); Start(); }
+    if (!Started) { if (StartAt) _exit(5); RunOthers(); if (!Freed[TheRequest + 2]) Fail("the request is not completed while the device is there"); if (((PUSBPORT_ENDPOINT)Object[TheEndpoint])->FlushPendingLock) Fail("the endpoint can never be flushed again"); Start(); }
     while (!Finished) Give(Second);
     for (n = 0; n < Objects; n++) if (Object[n] && !(n == TheDevice && ClosesPipe) && Freed[n] != 1) { printf("  the %s is never freed\n", Name[n]); return 0; }
     return 1;
@@ -367,6 +382,7 @@ static int AllGone(void)
 static int Queue(int Type, ULONG Flags) { PURB u = Prepare(Type, Flags); Armed = 1; Submit(u); return AllGone(); }
 static int Control(void) { return Queue(USBPORT_TRANSFER_TYPE_CONTROL, 0); }
 static int Bulk(void) { return Queue(USBPORT_TRANSFER_TYPE_BULK, ENDPOINT_FLAG_DMA_TYPE); }
+static int Interrupted(void) { Interrupts = 1; return Control(); }
 /* The transfer is mapped later, by a processor that does not hold the device itself */
 static int Changing;
 static int MapLater(void)
@@ -384,18 +400,39 @@ static int MapWhileChanging(void) { Changing = 1; return MapLater(); }
 static int MapFails(void) { Mapping = NoProgress; return MapLater(); }
 static int NoMapRegisters(void) { Mapping = NoRegisters; return MapLater(); }
 
+static int Cancelled, Unplugged;
 /* The request is done, and the DPC takes it off the endpoint. Its driver may have sent the next one already. */
 static int Done(void)
 {
     PURB u = Prepare(USBPORT_TRANSFER_TYPE_CONTROL, 0);
     Submit(u);
     if (Freed[TheRequest] || !Fdo.TransferFlushDpc) Fail("the transfer is not done");
-    if (Another) { AddRequest(TheNext); USBPORT_QueuePendingTransferIrp((PVOID)Object[TheNext + 2]); }
-    Fdo.TransferFlushDpc = 0; Armed = 1; Routine = "USBPORT_FlushDoneTransfers";
+    if (Another) { AddRequest(TheNext); USBPORT_QueuePendingTransferIrp((PVOID)Object[TheNext + 2]); ((PIRP)Object[TheNext + 2])->Cancel = Cancelled; }
+    Silent = Unplugged; Fdo.TransferFlushDpc = 0; Armed = 1; Routine = "USBPORT_FlushDoneTransfers";
     USBPORT_FlushDoneTransfers(&Device);
     return AllGone();
 }
 static int DoneAndNext(void) { Another = 1; return Done(); }
+/* The device was pulled out and does not answer any more */
+static int DoneAndUnplugged(void) { Unplugged = 1; return DoneAndNext(); }
+/* The driver has just asked to cancel the next one, and the flush takes it first */
+static int DoneAndCancelled(void) { Cancelled = TRUE; return DoneAndNext(); }
+/* The DPC flushes each active endpoint on every interrupt, and pins it meanwhile */
+static int FlushEndpoint(int Again)
+{
+    PUSBPORT_ENDPOINT e;
+    Submit(Prepare(USBPORT_TRANSFER_TYPE_CONTROL, 0)); RunOthers();
+    e = (PVOID)Object[TheEndpoint];
+    if (Late) InterlockedIncrement(&e->DeviceHandle->DeviceHandleLock);
+    InterlockedIncrement(&e->TimeoutPin); Irql[First] = DISPATCH_LEVEL; Armed = 1; Routine = "USBPORT_FlushPendingTransfers";
+    do USBPORT_FlushPendingTransfers(e); while (Again && e->StateNext == USBPORT_ENDPOINT_ACTIVE && (Started || (Steps < StartAt && StartAt < 60)));
+    InterlockedDecrement(&e->TimeoutPin); Irql[First] = 0;
+    return AllGone();
+}
+/* A request that holds the device already is queued when the removal waits for it */
+static int FlushLate(void) { Late = 1; return FlushEndpoint(FALSE); }
+/* The removal only gets to look at the endpoint while it is being flushed */
+static int FlushAgain(void) { Busy = 1; return FlushEndpoint(TRUE); }
 /* The driver aborts the pipe, and its request holds the device */
 static PURB AbortRequest(void)
 {
@@ -480,10 +517,15 @@ int main(void)
     for (Closes = 0; Closes < 2; Closes++)
     {
         EachController("a transfer is done", Done, Closes);
-        if (Closes) EachController("a transfer is done and another one waits", DoneAndNext, Closes);
+        EachController("a transfer is done and another one waits", DoneAndNext, Closes);
+        EachController("a transfer is done and another one is cancelled", DoneAndCancelled, Closes);
         EachController("a pipe without transfers is aborted", Abort, Closes);
         EachController("a pipe with a transfer is aborted", AbortNext, Closes);
     }
+    EachController("a transfer is done and another one is never answered", DoneAndUnplugged, FALSE);
+    EachController("a DPC flushes the endpoint while a transfer is queued", Interrupted, FALSE);
+    EachController("a late transfer is queued during a flush", FlushLate, FALSE);
+    EachController("an endpoint is flushed again and again", FlushAgain, FALSE);
     EachController("a driver sends a transfer", SendTransfer, FALSE);
     EachController("a driver aborts a pipe", SendAbort, FALSE);
     printf("%d cases, %d failures\n", Cases, Failures);
