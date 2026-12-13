@@ -4898,6 +4898,17 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (g_DwmClosedCount != 0)
         Frame.Dirty = 1;
     ASSERT(Frame.IdleRetryMs == 0 || InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) != FALSE);
+    /* The damage was on no shown window: dwm's copy still shows the screen and answers the read */
+    if (Frame.ScreenReadRequest != 0 && Frame.Dirty == 0 &&
+        InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE)
+    {
+        ASSERT(UserIsEnteredExclusive());
+        ASSERT(g_ScreenReadEvent != NULL);
+        ASSERT((LONG)(Frame.ScreenReadRequest - (ULONG)g_ScreenReadServed) > 0);
+        InterlockedExchange(&g_ScreenReadServed, (LONG)Frame.ScreenReadRequest);
+        KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
+        Frame.ScreenReadRequest = 0;
+    }
     Frame.DmgL = rcDmg.left;
     Frame.DmgT = rcDmg.top;
     Frame.DmgR = rcDmg.right;
