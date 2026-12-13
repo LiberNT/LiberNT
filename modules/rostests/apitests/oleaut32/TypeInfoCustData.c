@@ -244,32 +244,14 @@ CheckSaved(PCWSTR Path)
     ITypeLib_Release(Library);
 }
 
-START_TEST(TypeInfoCustData)
+static HRESULT
+FillLibrary(ICreateTypeLib2 *Library, ICreateTypeInfo2 *Interface, ITypeInfo2 *InterfaceInfo, ICreateTypeInfo2 *Enum,
+            ITypeInfo2 *EnumInfo, ICreateTypeInfo2 *Class, ITypeInfo2 *ClassInfo)
 {
-    ICreateTypeInfo2 *Interface, *Enum, *Class;
-    ITypeInfo2 *InterfaceInfo, *EnumInfo, *ClassInfo;
-    ICreateTypeLib2 *Library = NULL;
-    WCHAR Folder[MAX_PATH], Path[MAX_PATH];
     HREFTYPE Reference = 0;
     VARIANT Value;
     UINT Index;
     HRESULT hr;
-
-    ok(GetTempPathW(RTL_NUMBER_OF(Folder), Folder) != 0, "no folder for the library\n");
-    ok(GetTempFileNameW(Folder, L"tcd", 0, Path) != 0, "no name for the library\n");
-    hr = CreateTypeLib2(TEST_SYSKIND, Path, &Library);
-    ok(hr == S_OK, "CreateTypeLib2 returned 0x%lx\n", hr);
-    if (hr != S_OK)
-        return;
-
-    Interface = CreateInfo(Library, L"ITest", TKIND_INTERFACE, &InterfaceId, &InterfaceInfo);
-    Enum = CreateInfo(Library, L"Constants", TKIND_ENUM, NULL, &EnumInfo);
-    Class = CreateInfo(Library, L"Test", TKIND_COCLASS, &ClassId, &ClassInfo);
-    if (!Interface || !Enum || !Class)
-    {
-        skip("no type to fill\n");
-        return;
-    }
 
     Set(Interface, SetFuncCustData, &FirstId, L"none", TYPE_E_ELEMENTNOTFOUND, 0);
     Set(Interface, SetParamCustData, &FirstId, L"none", TYPE_E_ELEMENTNOTFOUND, 0, 0);
@@ -313,15 +295,60 @@ START_TEST(TypeInfoCustData)
 
     hr = ICreateTypeLib2_SaveAllChanges(Library);
     ok(hr == S_OK, "SaveAllChanges returned 0x%lx\n", hr);
-    ITypeInfo2_Release(InterfaceInfo);
-    ITypeInfo2_Release(EnumInfo);
-    ITypeInfo2_Release(ClassInfo);
-    ICreateTypeInfo2_Release(Interface);
-    ICreateTypeInfo2_Release(Enum);
-    ICreateTypeInfo2_Release(Class);
+    return hr;
+}
+
+static void
+ReleaseInfo(ICreateTypeInfo2 *Create, ITypeInfo2 *Info)
+{
+    if (Info)
+        ITypeInfo2_Release(Info);
+    if (Create)
+        ICreateTypeInfo2_Release(Create);
+}
+
+static void
+CheckLibraryFile(PCWSTR Path)
+{
+    ICreateTypeInfo2 *Interface, *Enum, *Class;
+    ITypeInfo2 *InterfaceInfo, *EnumInfo, *ClassInfo;
+    ICreateTypeLib2 *Library = NULL;
+    HRESULT hr;
+
+    hr = CreateTypeLib2(TEST_SYSKIND, Path, &Library);
+    ok(hr == S_OK, "CreateTypeLib2 returned 0x%lx\n", hr);
+    if (hr != S_OK)
+        return;
+
+    Interface = CreateInfo(Library, L"ITest", TKIND_INTERFACE, &InterfaceId, &InterfaceInfo);
+    Enum = CreateInfo(Library, L"Constants", TKIND_ENUM, NULL, &EnumInfo);
+    Class = CreateInfo(Library, L"Test", TKIND_COCLASS, &ClassId, &ClassInfo);
+    if (Interface && Enum && Class)
+        hr = FillLibrary(Library, Interface, InterfaceInfo, Enum, EnumInfo, Class, ClassInfo);
+    else
+        hr = E_FAIL;
+    ReleaseInfo(Interface, InterfaceInfo);
+    ReleaseInfo(Enum, EnumInfo);
+    ReleaseInfo(Class, ClassInfo);
     ICreateTypeLib2_Release(Library);
 
     if (hr == S_OK)
         CheckSaved(Path);
+}
+
+START_TEST(TypeInfoCustData)
+{
+    WCHAR Folder[MAX_PATH], Path[MAX_PATH];
+    ULONG Length;
+
+    Length = GetTempPathW(RTL_NUMBER_OF(Folder), Folder);
+    ok(Length != 0 && Length < RTL_NUMBER_OF(Folder), "no folder for the library: %lu, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= RTL_NUMBER_OF(Folder))
+        return;
+    Length = GetTempFileNameW(Folder, L"tcd", 0, Path);
+    ok(Length != 0, "no name for the library: %lu\n", GetLastError());
+    if (Length == 0)
+        return;
+    CheckLibraryFile(Path);
     ok(DeleteFileW(Path), "the library stays: %lu\n", GetLastError());
 }
