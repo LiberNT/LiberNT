@@ -307,11 +307,12 @@ struct Backdrop
 {
     Fit Mode;
     RECT Area;
+    bool Dims;
     double Dim;
 };
 
 void
-PrepareBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
+ReadBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
 {
     MONITORINFO Monitor = { sizeof(Monitor) };
     Config Settings;
@@ -319,7 +320,7 @@ PrepareBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
     InterlockedIncrement(&g_BackdropReads);
     Settings.LoadFile(Style->Root + L"\\plasmarc");
     Target.Mode = ReadFit();
-    Target.Dim = 0.0;
+    Target.Dims = Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false);
     if (Target.Mode == Fit::Span)
     {
         SetRect(&Target.Area, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
@@ -335,8 +336,14 @@ PrepareBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
     {
         SetRect(&Target.Area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
     }
+}
+
+void
+RefreshBackdrop(Backdrop &Target)
+{
     RefreshGrid();
-    if (Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false))
+    Target.Dim = 0.0;
+    if (Target.Dims)
         Target.Dim = floor((std::min)(0.5, (std::max)(0.0, (g_Grid.Overall - 0.32) * 0.9)) * 1000.0 + 0.5) / 1000.0;
 }
 
@@ -384,9 +391,10 @@ BackdropLuma(HLNTSTYLE Style, const RECT *Screen, const std::vector<Occluder> &O
     *Luma = 500;
     if (Screen->right - Screen->left < 2 || Screen->bottom - Screen->top < 2)
         return E_INVALIDARG;
+    ReadBackdrop(Style, Screen, Target);
     GridLock Lock;
 
-    PrepareBackdrop(Style, Screen, Target);
+    RefreshBackdrop(Target);
     *Luma = SampleBackdrop(Target, Screen, Occluders);
     return S_OK;
 }
@@ -398,10 +406,12 @@ LntTheme::WallpaperLumaCells(HLNTSTYLE Style, const RECT *Screen, const std::vec
 {
     const std::vector<Occluder> None;
     Backdrop Target;
-    GridLock Lock;
 
     Luma.assign(Cells.size(), 500);
-    PrepareBackdrop(Style, Screen, Target);
+    ReadBackdrop(Style, Screen, Target);
+    GridLock Lock;
+
+    RefreshBackdrop(Target);
     for (size_t Index = 0; Index < Cells.size(); Index++)
     {
         if (Cells[Index].right - Cells[Index].left >= 2 && Cells[Index].bottom - Cells[Index].top >= 2)
