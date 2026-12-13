@@ -2555,7 +2555,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeFmax && *operation != _FpCodeCompare &&
         *operation != _FpCodeRound)
         return FALSE;
-    if (have_vex && (*operation == _FpCodeCompare || *operation == _FpCodeRound) &&
+    if (have_vex && *operation == _FpCodeCompare &&
         !(*packed_double_operands || *packed_single_operands))
         return FALSE;
     if (*vex_256 && !(*packed_double_operands || *packed_single_operands))
@@ -2566,7 +2566,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     mode = modrm >> 6;
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
-    *operand1_source = have_vex && *operation != _FpCodeRound ? vex_vvvv : *destination;
+    *operand1_source = have_vex &&
+                       (*operation != _FpCodeRound ||
+                        (!*packed_double_operands && !*packed_single_operands)) ?
+                       vex_vvvv : *destination;
     *instruction_length = decode_modrm_operand_length(ip, opcode_pos - 1, modrm);
     if (opcode == 0xc2)
     {
@@ -3435,7 +3438,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         result_format = integer_destination ? _FpFormatI32 :
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
         result = integer_destination ? 0 :
-                 operation == _FpCodeSquareRoot && (cause_flags & 16) ? destination_operand : operand1;
+                 operation == _FpCodeSquareRoot && (cause_flags & 16) ? destination_operand :
+                 operation == _FpCodeRound && vex_operands && (cause_flags & 16) ? destination_operand :
+                 operand1;
         if (compare_flags_operation)
         {
             result = source_memory ? operand1 : 0;
