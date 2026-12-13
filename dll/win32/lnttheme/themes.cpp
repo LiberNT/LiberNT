@@ -1002,6 +1002,12 @@ struct CompositionHold
     }
 };
 
+struct ThemeChange
+{
+    WPARAM Name;
+    bool Hold;
+};
+
 BOOL CALLBACK
 TellChildThemeChanged(HWND Window, LPARAM)
 {
@@ -1010,15 +1016,17 @@ TellChildThemeChanged(HWND Window, LPARAM)
 }
 
 BOOL CALLBACK
-TellThemeChanged(HWND Window, LPARAM Hold)
+TellThemeChanged(HWND Window, LPARAM Param)
 {
-    if (Hold)
+    const ThemeChange *Change = (const ThemeChange *)Param;
+
+    if (Change->Hold)
         CompositionHold::Renew();
     /* A request that times out is taken back from a window that did not read it yet */
-    if (!SendMessageTimeoutW(Window, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL) &&
+    if (!SendMessageTimeoutW(Window, WM_THEMECHANGED, Change->Name, 0, SMTO_ABORTIFHUNG, 2000, NULL) &&
         GetLastError() == ERROR_TIMEOUT)
     {
-        SendNotifyMessageW(Window, WM_THEMECHANGED, 0, 0);
+        SendNotifyMessageW(Window, WM_THEMECHANGED, Change->Name, 0);
     }
     if (Window != GetDesktopWindow())
         EnumChildWindows(Window, TellChildThemeChanged, 0);
@@ -1028,6 +1036,7 @@ TellThemeChanged(HWND Window, LPARAM Hold)
 void
 BroadcastThemeChange(bool Hold = false)
 {
+    LARGE_INTEGER Now;
     UINT Fonts = 0;
     HKEY Key;
 
@@ -1042,8 +1051,10 @@ BroadcastThemeChange(bool Hold = false)
         RegCloseKey(Key);
     }
     DwmSettingsNotifyThemeChange();
-    TellThemeChanged(GetDesktopWindow(), Hold);
-    EnumWindows(TellThemeChanged, Hold);
+    QueryPerformanceCounter(&Now);
+    const ThemeChange Change = { LNT_THEME_CHANGE_NAMED | Now.LowPart, Hold };
+    TellThemeChanged(GetDesktopWindow(), (LPARAM)&Change);
+    EnumWindows(TellThemeChanged, (LPARAM)&Change);
     if (Hold)
         CompositionHold::Renew();
     if (Fonts & 1)
