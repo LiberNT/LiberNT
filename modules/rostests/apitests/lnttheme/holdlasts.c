@@ -22,7 +22,8 @@ HoldProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
         ULONG Start = (ULONG)(ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
 
         Heard++;
-        if (Start == 0 || GetTickCount() - Start >= 2 * DWM_COMPOSITION_HOLD_MS)
+        /* A start can be one tick ahead of the clock */
+        if (Start == 0 || GetTickCount() - Start + DWM_COMPOSITION_HOLD_MS >= 3 * DWM_COMPOSITION_HOLD_MS)
             Expired++;
         /* Stands for a window that takes longer to repaint than one hold lasts */
         SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD,
