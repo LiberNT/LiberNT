@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Cancel a transfer of the USB port driver before, while and after its buffer is mapped
+# PURPOSE:     Cancel, abort or split a transfer of the USB port driver before, while and after its buffer is mapped
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 from pathlib import Path
@@ -15,6 +15,7 @@ PREFIX = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -33,13 +34,22 @@ PREFIX = r'''
 #define STATUS_SUCCESS 0
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
 #define PAGE_SIZE 4096
+#define USBPORT_ENDPOINT_ACTIVE 3
+#define USBPORT_ENDPOINT_REMOVE 4
+#define USB_MINIPORT_FLAGS_USB2 0x10
+#define BUGCODE_USB_DRIVER 0xFE
+#define IO_NO_INCREMENT 0
+#define USB_PORT_TAG 0
+#define NonPagedPool 0
+#define RtlCopyMemory memcpy
 #define ADDRESS_AND_SIZE_TO_SPAN_PAGES(a, l) (((l) + PAGE_SIZE - 1) / PAGE_SIZE)
 enum { USBD_STATUS_SUCCESS, USBD_STATUS_CANCELED, USBD_STATUS_TIMEOUT, USBD_STATUS_DEVICE_GONE, USBD_STATUS_INTERNAL_HC_ERROR, USBD_STATUS_INSUFFICIENT_RESOURCES, USBD_STATUS_REQUEST_FAILED };
-enum { USBPORT_TRANSFER_TYPE_BULK = 2, USBPORT_DMA_DIRECTION_TO_DEVICE = 1, UsbFullSpeed = 1, UsbHighSpeed, UsbSuperSpeed, INVALIDATE_ENDPOINT_WORKER_THREAD, NormalPagePriority, DeallocateObjectKeepRegisters };
+enum { USBPORT_TRANSFER_TYPE_CONTROL, USBPORT_TRANSFER_TYPE_ISOCHRONOUS, USBPORT_TRANSFER_TYPE_BULK, USBPORT_TRANSFER_TYPE_INTERRUPT };
+enum { USBPORT_DMA_DIRECTION_TO_DEVICE = 1, UsbFullSpeed = 1, UsbHighSpeed, UsbSuperSpeed, INVALIDATE_ENDPOINT_WORKER_THREAD, INVALIDATE_ENDPOINT_INT_NEXT_SOF, NormalPagePriority, DeallocateObjectKeepRegisters };
 typedef int IO_ALLOCATION_ACTION;
 typedef void *PVOID;
 typedef uint8_t BOOLEAN, KIRQL;
-typedef uint32_t ULONG;
+typedef uint32_t ULONG, *PULONG;
 typedef int32_t NTSTATUS, LONG, *PLONG, USBD_STATUS;
 typedef uintptr_t ULONG_PTR;
 typedef size_t SIZE_T;
@@ -48,20 +58,24 @@ typedef struct { uint64_t QuadPart; } PHYSICAL_ADDRESS;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef int KSPIN_LOCK, KDPC, MDL, *PMDL;
 typedef struct { LONG DeviceHandleLock; ULONG DeviceAddress, PortNumber; } USBPORT_DEVICE_HANDLE, *PUSBPORT_DEVICE_HANDLE;
-typedef struct { struct { PUSBPORT_DEVICE_HANDLE UsbdDeviceHandle; USBD_STATUS Status; } UrbHeader; struct { struct { PVOID Reserved8[8]; } hca; PMDL TransferBufferMDL; } UrbControlTransfer; int UrbIsochronousTransfer; } URB, *PURB;
+typedef struct { struct { PUSBPORT_DEVICE_HANDLE UsbdDeviceHandle; USBD_STATUS Status; } UrbHeader; struct { struct { PVOID Reserved8[8]; } hca; PMDL TransferBufferMDL; } UrbControlTransfer; struct { ULONG StartFrame, NumberOfPackets; } UrbIsochronousTransfer; } URB, *PURB;
 typedef struct { PVOID DeviceExtension; } DEVICE_OBJECT, *PDEVICE_OBJECT;
-typedef struct { KIRQL CancelIrql; PURB Urb; int Active; PVOID CancelRoutine; } IRP, *PIRP;
+typedef struct { KIRQL CancelIrql; PURB Urb; int Active; PVOID CancelRoutine; struct { struct { LIST_ENTRY ListEntry; } Overlay; } Tail; struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus; } IRP, *PIRP;
 #define URB_FROM_IRP(i) ((i)->Urb)
 struct _DMA_ADAPTER;
 typedef IO_ALLOCATION_ACTION (*CALLBACK)(PDEVICE_OBJECT, PIRP, PVOID, PVOID);
 typedef struct { PHYSICAL_ADDRESS (*MapTransfer)(struct _DMA_ADAPTER *, PMDL, PVOID, PVOID, ULONG *, BOOLEAN); NTSTATUS (*AllocateAdapterChannel)(struct _DMA_ADAPTER *, PDEVICE_OBJECT, ULONG, CALLBACK, PVOID); } DMA_OPERATIONS, *PDMA_OPERATIONS;
 typedef struct _DMA_ADAPTER { PDMA_OPERATIONS DmaOperations; } DMA_ADAPTER, *PDMA_ADAPTER;
-typedef struct { KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
-typedef struct { int IsPDO; PDEVICE_OBJECT FdoDevice; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
-typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock; KIRQL EndpointOldIrql; LIST_ENTRY TransferList, CancelList; PUSBPORT_DEVICE_HANDLE DeviceHandle; LONG LockCounter; ULONG StateLast, StateNext; struct { ULONG TransferType, DeviceSpeed, EndpointAddress, DeviceAddress, PortNumber; } EndpointProperties; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
-typedef struct { PHYSICAL_ADDRESS SgPhysicalAddress; SIZE_T SgTransferLength, SgOffset; } USBPORT_SCATTER_GATHER_ELEMENT;
+typedef struct { ULONG MiniPortFlags; ULONG (*Get32BitFrameNumber)(PVOID); void (*AbortTransfer)(PVOID, PVOID, PVOID, PULONG); } USBPORT_REGISTRATION_PACKET, *PUSBPORT_REGISTRATION_PACKET;
+typedef struct { USBPORT_REGISTRATION_PACKET Packet; } USBPORT_MINIPORT_INTERFACE;
+typedef struct { struct { PVOID DumpContext, KeyboardContext; } Aux; USBPORT_MINIPORT_INTERFACE *MiniPortInterface; PVOID MiniPortExt; ULONG Bandwidth[32]; KSPIN_LOCK MiniportSpinLock, EndpointListSpinLock, TtSpinLock; KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
+typedef struct { int IsPDO; PDEVICE_OBJECT FdoDevice; PVOID Endpoint; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
+typedef struct { ULONG Flags, MaxBandwidth; LIST_ENTRY EndpointList; } USB2_TT_EXTENSION, *PUSB2_TT_EXTENSION;
+typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock, StateChangeSpinLock; KIRQL EndpointOldIrql; PUSB2_TT_EXTENSION TtExtension; LIST_ENTRY PendingTransferList, MappingTransferList, TransferList, CancelList, AbortList, TtLink; PUSBPORT_DEVICE_HANDLE DeviceHandle; LONG LockCounter; ULONG StateLast, StateNext; struct { ULONG TransferType, MaxTransferSize, TotalMaxPacketSize, DeviceSpeed, EndpointAddress, DeviceAddress, PortNumber; } EndpointProperties; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
+typedef struct _USBPORT_PIPE_HANDLE { ULONG Flags, StreamCount; PUSBPORT_ENDPOINT Endpoint; struct _USBPORT_PIPE_HANDLE *BasePipe; LIST_ENTRY StreamList, StreamLink; } USBPORT_PIPE_HANDLE, *PUSBPORT_PIPE_HANDLE;
+typedef struct { PHYSICAL_ADDRESS SgPhysicalAddress; SIZE_T SgTransferLength, SgOffset; } USBPORT_SCATTER_GATHER_ELEMENT, *PUSBPORT_SCATTER_GATHER_ELEMENT;
 typedef struct { ULONG Flags; ULONG_PTR CurrentVa; PVOID MappedSystemVa; ULONG SgElementCount; USBPORT_SCATTER_GATHER_ELEMENT SgElement[4]; } USBPORT_SCATTER_GATHER_LIST, *PUSBPORT_SCATTER_GATHER_LIST;
-typedef struct _USBPORT_TRANSFER { ULONG Flags; PIRP Irp; PURB Urb; PUSBPORT_ENDPOINT Endpoint; PDEVICE_OBJECT FdoDevice; struct { SIZE_T TransferBufferLength; ULONG TransferFlags; } TransferParameters; PMDL TransferBufferMDL; struct { uint64_t PhysicalAddress; } *BounceBuffer; ULONG Direction; LIST_ENTRY TransferLink, SplitTransfersList, SplitLink, DoneLink; KSPIN_LOCK TransferSpinLock; USBD_STATUS USBDStatus; ULONG CompletedTransferLen, NumberOfMapRegisters; PVOID MapRegisterBase; int IsoBroken; USBPORT_SCATTER_GATHER_LIST SgList; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
+typedef struct _USBPORT_TRANSFER { ULONG Flags; PIRP Irp; PURB Urb; PUSBPORT_ENDPOINT Endpoint; PDEVICE_OBJECT FdoDevice; struct { SIZE_T TransferBufferLength; ULONG TransferFlags; BOOLEAN IsTransferSplited; } TransferParameters; SIZE_T FullTransferLength; struct _USBPORT_TRANSFER *ParentTransfer; PVOID MiniportTransfer; PMDL TransferBufferMDL; struct { uint64_t PhysicalAddress; } *BounceBuffer; ULONG Direction; LIST_ENTRY TransferLink, MappingLink, SplitTransfersList, SplitLink, DoneLink; KSPIN_LOCK TransferSpinLock; USBD_STATUS USBDStatus; ULONG CompletedTransferLen, NumberOfMapRegisters; PVOID MapRegisterBase; int IsoBroken; USBPORT_SCATTER_GATHER_LIST SgList; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
 
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
 static USBPORT_DEVICE_EXTENSION Fdo;
@@ -71,6 +85,9 @@ static DEVICE_OBJECT RootHubDevice = {&RootHub};
 static USBPORT_DEVICE_HANDLE Handle;
 static USBPORT_ENDPOINT Endpoint;
 static MDL Mdl;
+static ULONG Frame(PVOID x) { return 0; }
+static void NotSubmitted(PVOID x, PVOID e, PVOID t, PULONG l) { Fail("aborts a transfer that the controller never got"); }
+static USBPORT_MINIPORT_INTERFACE Interface = {{0, Frame, NotSubmitted}};
 
 /* Another processor gets its turn once the lock it waits for is free */
 static KSPIN_LOCK CancelLock, *OtherLock;
@@ -104,7 +121,7 @@ static int On(PLIST_ENTRY Head, PLIST_ENTRY e) { for (PLIST_ENTRY i = Head->Flin
 static void Owned(PLIST_ENTRY e)
 {
     if ((e == &Fdo.MapTransferList || On(&Fdo.MapTransferList, e)) && !Fdo.MapTransferSpinLock) Fail("changes the mapping list without its lock");
-    if ((e == &Endpoint.TransferList || On(&Endpoint.TransferList, e) || e == &Endpoint.CancelList || On(&Endpoint.CancelList, e)) && !Endpoint.EndpointSpinLock) Fail("changes a list of the endpoint without its lock");
+    if ((e == &Endpoint.TransferList || On(&Endpoint.TransferList, e) || e == &Endpoint.CancelList || On(&Endpoint.CancelList, e) || e == &Endpoint.MappingTransferList || On(&Endpoint.MappingTransferList, e) || e == &Endpoint.AbortList || On(&Endpoint.AbortList, e)) && !Endpoint.EndpointSpinLock) Fail("changes a list of the endpoint without its lock");
 }
 static void InitializeListHead(PLIST_ENTRY h) { h->Flink = h->Blink = h; }
 static int IsListEmpty(PLIST_ENTRY h) { return h->Flink == h; }
@@ -120,7 +137,7 @@ static void InsertTailList(PLIST_ENTRY h, PLIST_ENTRY e)
 {
     Owned(h);
 #ifdef TRANSFER_FLAG_MAP_QUEUED
-    if (!(CONTAINING_RECORD(e, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_MAP_QUEUED) != (h != &Fdo.MapTransferList)) Fail("the flags do not tell which list the transfer is on");
+    if ((h == &Fdo.MapTransferList || h == &Endpoint.TransferList || h == &Endpoint.CancelList) && !(CONTAINING_RECORD(e, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_MAP_QUEUED) != (h != &Fdo.MapTransferList)) Fail("the flags do not tell which list the transfer is on");
 #endif
     Link(h, e);
 }
@@ -137,7 +154,7 @@ static void USBPORT_CompleteTransfer(PURB Urb, USBD_STATUS Status)
     if (Log[n].Done++) Fail("a transfer is completed twice");
     if (Log[n].Irp.Active || Log[n].Irp.CancelRoutine) Fail("a completed request can still be cancelled");
     if (Fdo.FlushTransferSpinLock || Fdo.MapTransferSpinLock || Endpoint.EndpointSpinLock || CancelLock) Fail("completes a transfer with a lock held");
-    if (On(&Fdo.MapTransferList, &Log[n].Transfer->TransferLink) || On(&Endpoint.TransferList, &Log[n].Transfer->TransferLink)) Fail("completes a transfer that is still on a list");
+    if (On(&Fdo.MapTransferList, &Log[n].Transfer->TransferLink) || On(&Endpoint.TransferList, &Log[n].Transfer->TransferLink) || On(&Endpoint.MappingTransferList, &Log[n].Transfer->MappingLink)) Fail("completes a transfer that is still on a list");
     if (On(&Fdo.DoneTransferList, &Log[n].Transfer->DoneLink)) Fail("frees a transfer that still waits for its completion");
     Log[n].Status = Status;
     mprotect(Log[n].Transfer, getpagesize(), PROT_NONE);
@@ -145,21 +162,48 @@ static void USBPORT_CompleteTransfer(PURB Urb, USBD_STATUS Status)
 }
 static void USBPORT_CompleteTransferSafe(PUSBPORT_TRANSFER t, USBD_STATUS s) { USBPORT_CompleteTransfer(t->Urb, s); }
 static void USBPORT_CleanupTransferOnBadUrb(PUSBPORT_TRANSFER t, USBD_STATUS s) { Fail("the transfer lost its URB"); }
-static void USBPORT_USBDStatusToNtStatus(PURB u, USBD_STATUS s) { u->UrbHeader.Status = s; }
+static NTSTATUS USBPORT_USBDStatusToNtStatus(PURB u, USBD_STATUS s) { u->UrbHeader.Status = s; return STATUS_SUCCESS; }
 static PIRP USBPORT_FindActiveTransferIrp(PDEVICE_OBJECT d, PIRP i) { return i->Active ? i : NULL; }
 static void USBPORT_RemoveActiveTransferIrp(PDEVICE_OBJECT d, PIRP i) { i->Active = 0; }
-static void USBPORT_FlushAbortList(PUSBPORT_ENDPOINT e) { }
-static int Woken;
+static void USBPORT_FlushAbortList(PUSBPORT_ENDPOINT);
+static URB AbortUrb = {{&Handle}};
+static IRP AbortIrp = {0, &AbortUrb};
+static int Aborted, Woken;
+static void IoCompleteRequest(PIRP i, int b)
+{
+    if (i != &AbortIrp || Aborted++) Fail("completes an abort twice");
+    if (Endpoint.EndpointSpinLock) Fail("completes an abort with a lock held");
+}
+static void USBPORT_FlushPendingTransfers(PUSBPORT_ENDPOINT e) { }
+static void USBPORT_FreeReusableTransfer(PUSBPORT_ENDPOINT e) { }
 static void USBPORT_InvalidateEndpointHandler(PDEVICE_OBJECT d, PUSBPORT_ENDPOINT e, int t) { Woken++; }
-static BOOLEAN USBPORT_EndpointWorker(PUSBPORT_ENDPOINT e, BOOLEAN l) { return FALSE; }
+static BOOLEAN USBPORT_EndpointWorker(PUSBPORT_ENDPOINT e, BOOLEAN l) { USBPORT_FlushAbortList(e); return FALSE; }
 static PVOID MmGetSystemAddressForMdlSafe(PMDL m, int p) { return m; }
 #define MmGetMdlVirtualAddress(m) ((PVOID)(m))
 #define USBPORT_RETURN_ADDRESS() NULL
 static volatile LONG USBPORT_DuplicateDoneTransferCount;
-/* Nothing in here is large enough to be split */
-static void USBPORT_SplitTransfer(PDEVICE_OBJECT d, PUSBPORT_ENDPOINT e, PUSBPORT_TRANSFER t, PLIST_ENTRY l) { InitializeListHead(l); InsertTailList(l, &t->TransferLink); }
+/* The parts of a split transfer, of which only so many can be allocated */
+static int Parts, MemoryFor = 100;
+static PVOID ExAllocatePoolWithTag(int p, SIZE_T n, int t) { if (!MemoryFor) return NULL; MemoryFor--; Parts++; return malloc(n); }
+static void ExFreePool(PVOID p) { Parts--; free(p); }
+#define ExFreePoolWithTag(p, t) ExFreePool(p)
+#define KeBugCheckEx(...) Fail("stops the system")
+#define USBPORT_InitializeMiniportTransfer(t) ((void)0)
+/* Closing a pipe */
+static void (*WhileWaiting)(void);
+static void USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { void (*Run)(void) = WhileWaiting; if (!Run) Fail("waits for ever"); WhileWaiting = NULL; Run(); }
+static int Closed;
+static void USBPORT_SetEndpointState(PUSBPORT_ENDPOINT e, ULONG s) { if (s == USBPORT_ENDPOINT_REMOVE) Closed++; }
+static ULONG USBPORT_GetEndpointState(PUSBPORT_ENDPOINT e) { return e->StateLast; }
+#define USBPORT_GetRootHubExtension(f) (&RootHub)
+#define USBPORT_RemovePipeHandle(d, p) ((void)0)
+#define USBPORT_DetachDumpEndpoint(c, e) ((void)0)
+#define USBPORT_FreeBandwidthUSB2(f, e) ((void)0)
+#define USBPORT_FreeBandwidth(f, e) ((void)0)
+#define USBPORT_UpdateAllocatedBwTt(t) ((void)0)
+#define USBPORT_SignalWorkerThread(f) ((void)0)
 static BOOLEAN USBPORT_QueueDoneTransfer(PUSBPORT_TRANSFER, USBD_STATUS, BOOLEAN);
-static USBD_STATUS USBPORT_InitializeIsoTransfer(PDEVICE_OBJECT d, int *u, PUSBPORT_TRANSFER t) { return t->IsoBroken ? USBD_STATUS_REQUEST_FAILED : USBD_STATUS_SUCCESS; }
+static USBD_STATUS USBPORT_InitializeIsoTransfer(PDEVICE_OBJECT d, PVOID u, PUSBPORT_TRANSFER t) { return t->IsoBroken ? USBD_STATUS_REQUEST_FAILED : USBD_STATUS_SUCCESS; }
 static void USBPORT_FlushIsoTransfer(PUSBPORT_TRANSFER t) { USBPORT_QueueDoneTransfer(t, USBD_STATUS_CANCELED, TRUE); }
 
 /* The adapter: it can be out of map registers, or have none for now */
@@ -193,7 +237,7 @@ static void Queue(int n, size_t Length, ULONG Flags)
     u->UrbHeader.UsbdDeviceHandle = &Handle;
     u->UrbControlTransfer.hca.Reserved8[0] = t;
     u->UrbControlTransfer.TransferBufferMDL = &Mdl;
-    t->Flags = Flags; t->Urb = u; t->Irp = &Log[n].Irp; t->Endpoint = &Endpoint; t->FdoDevice = &Device;
+    t->Flags = Flags; t->Urb = u; t->Irp = &Log[n].Irp; t->Endpoint = &Endpoint; t->FdoDevice = &Device; t->ParentTransfer = t; t->FullTransferLength = sizeof(*t);
     t->TransferParameters.TransferBufferLength = Length; t->Direction = USBPORT_DMA_DIRECTION_TO_DEVICE;
     Log[n].Irp.Urb = u; Log[n].Irp.Active = 1; Log[n].Irp.CancelRoutine = (PVOID)USBPORT_CancelActiveTransferIrp;
     Lock(&Fdo.FlushTransferSpinLock);
@@ -264,6 +308,59 @@ static int IsoFails(void) { Queue(0, 64, TRANSFER_FLAG_ISO); Log[0].Transfer->Is
 static void FinishFirst(void) { Finish(0, USBD_STATUS_SUCCESS); RunDpc(); }
 static int EndsEarly(void) { Queue(0, 64, 0); OtherLock = &Endpoint.EndpointSpinLock; Other = FinishFirst; Map(); return Ended(0, USBD_STATUS_SUCCESS) && Free(); }
 
+/* An abort of the pipe holds the device until it is complete */
+static void Abort(void) { Handle.DeviceHandleLock++; USBPORT_AbortEndpoint(&Device, &Endpoint, &AbortIrp); Woken = 0; }
+/* The part of the endpoint worker that runs once the controller has paused the endpoint */
+static void Paused(void) { ULONG s; Lock(&Endpoint.EndpointSpinLock); s = USBPORT_DmaEndpointPaused(&Device, &Endpoint); Unlock(&Endpoint.EndpointSpinLock); if (s != USBPORT_ENDPOINT_ACTIVE) Fail("the endpoint does not go on"); USBPORT_FlushCancelList(&Endpoint); }
+static int AbortQueued(ULONG Flags) { Queue(0, 64, Flags); Abort(); if (Aborted || Log[0].Done) return 0; Map(); if (Aborted) return 0; Paused(); return Ended(0, USBD_STATUS_CANCELED) && Aborted == 1 && Free(); }
+static int AbortWaiting(void) { return AbortQueued(0); }
+static int AbortWaitingIso(void) { return AbortQueued(TRANSFER_FLAG_ISO); }
+static int AbortWithoutRegisters(void) { NoRegisters = 1; Queue(0, 64, 0); Map(); Abort(); if (Aborted) return 0; RunMapping(); Paused(); return Ended(0, USBD_STATUS_CANCELED) && Aborted == 1 && Free(); }
+static int AbortNothing(void) { Abort(); return Aborted == 1 && Free(); }
+static int AbortMapped(void) { Queue(0, 64, 0); Map(); Abort(); if (Aborted) return 0; Paused(); return Ended(0, USBD_STATUS_CANCELED) && Aborted == 1 && Free(); }
+static int AbortRemoved(void) { InterlockedOr((PLONG)&Endpoint.Flags, ENDPOINT_FLAG_ABORTING); Queue(0, 64, 0); USBPORT_AbortEndpoint(&Device, &Endpoint, NULL); Map(); Paused(); return Ended(0, USBD_STATUS_DEVICE_GONE) && Free(); }
+/* Only what was there at the time of the abort is aborted */
+static int QueuedAfterAbort(void) { Queue(0, 64, 0); Abort(); Map(); Queue(1, 64, 0); Paused(); if (!Ended(0, USBD_STATUS_CANCELED) || Aborted != 1) return 0; Map(); Paused(); return Ready(1) && Free(); }
+static int AbortThenCancel(void) { Queue(0, 64, 0); Abort(); Cancel(0); Map(); return Ended(0, USBD_STATUS_CANCELED) && Aborted == 1 && !Maps && Free(); }
+static int AbortNoChannel(void) { NoRegisters = 2; Queue(0, 64, 0); Abort(); if (Aborted) return 0; Map(); RunDpc(); if (!Woken) return 0; Paused(); return Ended(0, USBD_STATUS_INSUFFICIENT_RESOURCES) && Aborted == 1 && Free(); }
+static int AbortMappingFails(void) { NoMapping = 1; Queue(0, 64, 0); Abort(); if (Aborted) return 0; Map(); RunDpc(); return Ended(0, USBD_STATUS_INTERNAL_HC_ERROR) && Aborted == 1 && Free(); }
+static int AbortIsoFails(void) { Queue(0, 64, TRANSFER_FLAG_ISO); Log[0].Transfer->IsoBroken = 1; Abort(); if (Aborted) return 0; Map(); RunDpc(); return Ended(0, USBD_STATUS_REQUEST_FAILED) && Aborted == 1 && Free(); }
+static int AbortSplit(void) { Queue(0, 10000, 0); Abort(); if (Aborted) return 0; Map(); if (Parts != 3) return 0; Paused(); return Ended(0, USBD_STATUS_CANCELED) && !Parts && Aborted == 1 && Free(); }
+/* Whoever removes the device or closes the pipe has to wait for the mapping */
+static int HasTransfers(void)
+{
+    ULONG Count = 0;
+    if (USBPORT_EndpointHasQueuedTransfers(&Device, &Endpoint, &Count)) return 0;
+    NoRegisters = 1; Queue(0, 64, 0); Queue(1, 64, 0);
+    if (!USBPORT_EndpointHasQueuedTransfers(&Device, &Endpoint, &Count) || Count) return 0;
+    Map(); Cancel(1);
+    if (!Log[1].Done || !USBPORT_EndpointHasQueuedTransfers(&Device, &Endpoint, &Count)) return 0;
+    Cancel(0); RunMapping(); RunDpc();
+    return Log[0].Done && !USBPORT_EndpointHasQueuedTransfers(&Device, &Endpoint, &Count);
+}
+static void EndOfMapping(void) { if (Closed) Fail("the pipe is closed already"); Cancel(0); RunMapping(); RunDpc(); }
+static int CloseWhileMapped(void)
+{
+    USBPORT_PIPE_HANDLE Pipe = {0, 0, &Endpoint};
+    NoRegisters = 1; Queue(0, 64, 0); Map();
+    WhileWaiting = EndOfMapping;
+    USBPORT_ClosePipe(&Handle, &Device, &Pipe);
+    return Closed == 1 && Ended(0, USBD_STATUS_CANCELED) && Free();
+}
+static int SplitInParts(void)
+{
+    SIZE_T Length = 0;
+    PLIST_ENTRY e;
+    Queue(0, 10000, 0); Map();
+    for (e = Endpoint.TransferList.Flink; e != &Endpoint.TransferList; e = e->Flink) { PUSBPORT_TRANSFER t = CONTAINING_RECORD(e, USBPORT_TRANSFER, TransferLink); Length += t->TransferParameters.TransferBufferLength; if (t->ParentTransfer != Log[0].Transfer || !(t->Flags & TRANSFER_FLAG_SPLITED)) return 0; }
+    return Parts == 3 && Length == 10000 && Log[0].Transfer->Flags & TRANSFER_FLAG_PARENT && IsListEmpty(&Fdo.DoneTransferList) && Free();
+}
+/* The transfer ends with an error, also when it is cancelled before the DPC runs */
+static int NoMemory(int Available, int Cancelled) { MemoryFor = Available; Queue(0, 10000, 0); Map(); if (Cancelled) Cancel(0); if (!IsListEmpty(&Endpoint.TransferList)) return 0; RunDpc(); return Ended(0, USBD_STATUS_INSUFFICIENT_RESOURCES) && !Parts && Free(); }
+static int NoPart(void) { return NoMemory(0, 0); }
+static int LastPartMissing(void) { return NoMemory(2, 0); }
+static int NoPartCancelled(void) { return NoMemory(0, 1); }
+
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
 static int WaitForCase(pid_t Child)
@@ -288,7 +385,10 @@ static void Case(const char *What, int (*Test)(void))
     {
         InitializeListHead(&Fdo.MapTransferList); InitializeListHead(&Fdo.DoneTransferList);
         InitializeListHead(&Endpoint.TransferList); InitializeListHead(&Endpoint.CancelList);
-        Fdo.DmaAdapter = &Adapter; Endpoint.FdoDevice = &Device; Endpoint.Flags = ENDPOINT_FLAG_DMA_TYPE;
+        InitializeListHead(&Endpoint.PendingTransferList); InitializeListHead(&Endpoint.MappingTransferList); InitializeListHead(&Endpoint.AbortList);
+        Endpoint.LockCounter = -1; Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_BULK;
+        Endpoint.EndpointProperties.MaxTransferSize = 4096; Endpoint.EndpointProperties.TotalMaxPacketSize = 512;
+        Fdo.MiniPortInterface = &Interface; Fdo.DmaAdapter = &Adapter; Endpoint.FdoDevice = &Device; Endpoint.Flags = ENDPOINT_FLAG_DMA_TYPE;
         Result = Test() ? 0 : 1;
         fflush(stdout);
         _exit(Result);
@@ -319,6 +419,24 @@ int main(void)
     Case("cannot be mapped", MappingFails);
     Case("isochronous and cannot be set up", IsoFails);
     Case("ends before the mapping routine does", EndsEarly);
+    Case("aborted while it waits to be mapped", AbortWaiting);
+    Case("isochronous, aborted while it waits to be mapped", AbortWaitingIso);
+    Case("aborted while it waits for map registers", AbortWithoutRegisters);
+    Case("aborted after it was mapped", AbortMapped);
+    Case("nothing to abort", AbortNothing);
+    Case("aborted because the device is gone", AbortRemoved);
+    Case("queued after the abort", QueuedAfterAbort);
+    Case("aborted and cancelled while it waits to be mapped", AbortThenCancel);
+    Case("aborted, then it gets no adapter channel", AbortNoChannel);
+    Case("aborted, then it cannot be mapped", AbortMappingFails);
+    Case("isochronous, aborted, then it cannot be set up", AbortIsoFails);
+    Case("aborted before it is split", AbortSplit);
+    Case("the endpoint has transfers while they are mapped", HasTransfers);
+    Case("the pipe is closed while a transfer is mapped", CloseWhileMapped);
+    Case("split into parts", SplitInParts);
+    Case("no memory for any part", NoPart);
+    Case("no memory for the last part", LastPartMissing);
+    Case("no memory for any part, then cancelled", NoPartCancelled);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }
@@ -329,16 +447,18 @@ parser.add_argument('--root', type=Path, required=True)
 parser.add_argument('--cc', required=True)
 options = parser.parse_args()
 folder = options.root / 'drivers/usb/usbport'
-header, queue, usbport = ((folder / n).read_text(errors='replace').replace('\r\n', '\n') for n in ('usbport.h', 'queue.c', 'usbport.c'))
+header, queue, usbport, endpoint, split = ((folder / n).read_text(errors='replace').replace('\r\n', '\n') for n in ('usbport.h', 'queue.c', 'usbport.c', 'endpoint.c', 'trfsplit.c'))
 
 
 def function(source, name):
-    found = re.search(r'(?m)^(NTSTATUS|VOID|BOOLEAN|IO_ALLOCATION_ACTION)\n(?:NTAPI\n)?(' + name + r'\([^;{]*?\)\s*\{.*?^\}\n)', source, re.S)
+    found = re.search(r'(?m)^(NTSTATUS|VOID|BOOLEAN|ULONG|IO_ALLOCATION_ACTION)\n(?:NTAPI\n)?(' + name + r'\([^;{]*?\)\s*\{.*?^\}\n)', source, re.S)
     return 'static ' + found.group(1) + ' ' + found.group(2)
 
 
-code = re.findall(r'(?m)^#define (?:TRANSFER|ENDPOINT)_FLAG_.*$', header) + re.findall(r'(?m)^#define USBPORT_MAP_CALLBACK_.*$', usbport) + [PREFIX]
-code += [function(queue, 'USBPORT_' + n) for n in ('FlushCancelList', 'CancelActiveTransferIrp', 'QueueActiveUrbToEndpoint')]
+code = re.findall(r'(?m)^#define (?:(?:TRANSFER|ENDPOINT|PIPE_HANDLE|USB2_TT_EXTENSION)_FLAG_|USB2_FRAMES).*$', header) + re.findall(r'(?m)^#define USBPORT_MAP_CALLBACK_.*$', usbport) + [PREFIX]
+code += [function(queue, 'USBPORT_' + n) for n in ('FlushAbortList', 'FlushCancelList', 'CancelActiveTransferIrp', 'QueueActiveUrbToEndpoint', 'AbortEndpoint')]
+code += [function(split, 'USBPORT_' + n) for n in ('MakeSplitTransfer', 'SplitBulkInterruptTransfer', 'SplitTransfer', 'CancelSplitTransfer')]
+code += [function(endpoint, 'USBPORT_' + n) for n in ('EndpointHasQueuedTransfers', 'ClosePipe', 'DmaEndpointPaused')]
 code += [function(usbport, 'USBPORT_' + n) for n in ('QueueDoneTransfer', 'DoneTransfer', 'MapTransfer', 'SubmitMapTransfer')] + [MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
