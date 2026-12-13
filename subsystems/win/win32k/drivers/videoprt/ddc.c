@@ -37,8 +37,26 @@
 #define WRITE_SDA(state)  (i2c->WriteDataLine(HwDeviceExtension, state))
 #define WRITE_SCL(state)  (i2c->WriteClockLine(HwDeviceExtension, state))
 
-static LARGE_INTEGER HalfPeriodDelay = {{0, 70}};
-#define DELAY_HALF()      KeDelayExecutionThread(KernelMode, FALSE, &HalfPeriodDelay)
+#define EDID_BLOCK_SIZE   128
+#define CLOCK_WAIT_LIMIT  1000
+#define DELAY_HALF()      KeStallExecutionProcessor(7)
+
+
+static BOOL
+I2CWaitForClock(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c)
+{
+   ULONG i;
+
+   for (i = 0; i < CLOCK_WAIT_LIMIT; i++)
+     {
+        DELAY_HALF();
+        if (READ_SCL() == HIGH)
+          return TRUE;
+     }
+
+   WARN_(VIDEOPRT, "I2CWaitForClock: the device holds the clock\n");
+   return FALSE;
+}
 
 
 static BOOL
@@ -62,11 +80,8 @@ I2CWrite(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, UCHAR Data)
    WRITE_SDA(HIGH);
    DELAY_HALF();
    WRITE_SCL(HIGH);
-   do
-     {
-        DELAY_HALF();
-     }
-   while (READ_SCL() != HIGH);
+   if (!I2CWaitForClock(HwDeviceExtension, i2c))
+     return FALSE;
    Ack = (READ_SDA() == LOW);
    DELAY_HALF();
 
@@ -75,8 +90,8 @@ I2CWrite(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, UCHAR Data)
 }
 
 
-static UCHAR
-I2CRead(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, BOOL Ack)
+static BOOL
+I2CRead(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, BOOL Ack, PUCHAR Byte)
 {
    INT Bit = 0x80;
    UCHAR Data = 0;
@@ -101,13 +116,11 @@ I2CRead(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, BOOL Ack)
    WRITE_SDA(Ack ? LOW : HIGH);
    DELAY_HALF();
    WRITE_SCL(HIGH);
-   do
-     {
-        DELAY_HALF();
-     }
-   while (READ_SCL() != HIGH);
+   if (!I2CWaitForClock(HwDeviceExtension, i2c))
+     return FALSE;
 
-   return Data;
+   *Byte = Data;
+   return TRUE;
 }
 
 
@@ -186,28 +199,37 @@ VideoPortDDCMonitorHelper(
    TRACE_(VIDEOPRT, "VideoPortDDCMonitorHelper()\n");
 
    ASSERT_IRQL_LESS_OR_EQUAL(PASSIVE_LEVEL);
-   if (ddc->Size != sizeof (ddc))
+   if (ddc->Size != sizeof(*ddc))
      {
-        WARN_(VIDEOPRT, "ddc->Size != %d (%d)\n", sizeof (ddc), ddc->Size);
+        WARN_(VIDEOPRT, "ddc->Size != %d (%d)\n", sizeof(*ddc), ddc->Size);
         return FALSE;
      }
+   if (EdidBufferSize < EDID_BLOCK_SIZE)
+     return FALSE;
 
    /* select eeprom */
    if (!I2CStart(HwDeviceExtension, i2c, DDC_EEPROM_ADDRESS | WRITE))
      return FALSE;
    /* set address */
    if (!I2CWrite(HwDeviceExtension, i2c, 0x00))
-     return FALSE;
+     {
+        I2CStop(HwDeviceExtension, i2c);
+        return FALSE;
+     }
    /* change into read mode */
    if (!I2CRepStart(HwDeviceExtension, i2c, DDC_EEPROM_ADDRESS | READ))
      return FALSE;
    /* read eeprom */
    RtlZeroMemory(pEdidBuffer, EdidBufferSize);
-   Count = min(128, EdidBufferSize);
+   Count = EDID_BLOCK_SIZE;
    for (i = 0; i < Count; i++)
      {
         Ack = ((i + 1) < Count);
-        pBuffer[i] = I2CRead(HwDeviceExtension, i2c, Ack);
+        if (!I2CRead(HwDeviceExtension, i2c, Ack, &pBuffer[i]))
+          {
+             I2CStop(HwDeviceExtension, i2c);
+             return FALSE;
+          }
      }
    I2CStop(HwDeviceExtension, i2c);
 
