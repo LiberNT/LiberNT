@@ -9,26 +9,30 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
+#include <ndk/exfuncs.h>
+#include <ndk/rtlfuncs.h>
 #include <libernt/dwmprof.h>
 
 typedef HRESULT(WINAPI *PFN_PROFILE_START)(ULONG *);
 typedef HRESULT(WINAPI *PFN_PROFILE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
 
 #define READS 32
-/* Only a compositor that does not end or start again reaches this limit */
-#define RESTART_LIMIT 60000
+/* Only a thread or a compositor that is stuck reaches this limit */
+#define GUARD_TIME 60000
 
-static VOID
+static BOOL
 Paint(HWND Window, COLORREF Color)
 {
     RECT Client;
     HBRUSH Brush = CreateSolidBrush(Color);
     HDC Dc = GetDC(Window);
+    BOOL Painted = Brush && Dc && GetClientRect(Window, &Client) && !IsRectEmpty(&Client) && FillRect(Dc, &Client, Brush);
 
-    GetClientRect(Window, &Client);
-    FillRect(Dc, &Client, Brush);
-    ReleaseDC(Window, Dc);
-    DeleteObject(Brush);
+    if (Dc)
+        ReleaseDC(Window, Dc);
+    if (Brush)
+        DeleteObject(Brush);
+    return GdiFlush() && Painted;
 }
 
 static VOID
@@ -36,7 +40,7 @@ CheckDraw(HDC Screen, HWND Window, COLORREF Color, PCSTR When)
 {
     COLORREF Pixel;
 
-    Paint(Window, Color);
+    ok(Paint(Window, Color), "%s, the window could not be drawn\n", When);
     Pixel = GetPixel(Screen, 250, 250);
     ok(Pixel == Color, "%s, the screen shows 0x%06lx after the window drew 0x%06lx\n", When, Pixel, Color);
 }
@@ -49,6 +53,8 @@ typedef struct _FRAME_PROFILE
     HANDLE Begun, End;
     HRESULT StartResult, StopResult;
     DPT_SNAPSHOT Snapshot;
+    /* A thread that did not end still uses the profile */
+    BOOL Stuck;
 } FRAME_PROFILE;
 
 /* The profiler looks for the compositor's window on the desktop of its thread, and only a new thread is on that one */
@@ -67,21 +73,35 @@ ProfileThread(LPVOID Parameter)
     return 0;
 }
 
+static BOOL
+EndThread(HANDLE Thread)
+{
+    BOOL Ended = WaitForSingleObject(Thread, GUARD_TIME) == WAIT_OBJECT_0;
+
+    ok(Ended, "A thread of the test did not end\n");
+    CloseHandle(Thread);
+    return Ended;
+}
+
 static HANDLE
 BeginProfile(FRAME_PROFILE *Profile)
 {
     HANDLE Thread = CreateThread(NULL, 0, ProfileThread, Profile, 0, NULL);
+    BOOL Begun;
 
     ok(Thread != NULL, "The profiler thread could not be started, error %lu\n", GetLastError());
     if (!Thread)
         return NULL;
-    WaitForSingleObject(Profile->Begun, INFINITE);
-    ok(Profile->StartResult == S_OK, "The compositor profile could not be started: %#lx\n", Profile->StartResult);
-    if (Profile->StartResult == S_OK)
-        return Thread;
+    Begun = WaitForSingleObject(Profile->Begun, GUARD_TIME) == WAIT_OBJECT_0;
+    ok(Begun, "The compositor profile did not start\n");
+    if (Begun)
+    {
+        ok(Profile->StartResult == S_OK, "The compositor profile could not be started: %#lx\n", Profile->StartResult);
+        if (Profile->StartResult == S_OK)
+            return Thread;
+    }
     SetEvent(Profile->End);
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    Profile->Stuck = !EndThread(Thread);
     return NULL;
 }
 
@@ -91,8 +111,9 @@ EndProfile(FRAME_PROFILE *Profile, HANDLE Thread, ULONGLONG *Frames)
     BOOL Read;
 
     SetEvent(Profile->End);
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    Profile->Stuck = !EndThread(Thread);
+    if (Profile->Stuck)
+        return FALSE;
     Read = Profile->StopResult == S_OK && (Profile->Snapshot.Available & 1);
     ok(Read, "The compositor profile could not be read: %#lx\n", Profile->StopResult);
     if (Read)
@@ -107,18 +128,20 @@ CountFrames(FRAME_PROFILE *Profile, HDC Screen, HWND Window, COLORREF Color, BOO
     HANDLE Thread = BeginProfile(Profile);
     COLORREF Pixel;
     HRESULT Flush;
+    BOOL Painted = TRUE;
 
     if (!Thread)
         return FALSE;
     if (Draw)
-        Paint(Window, Color);
+        Painted = Paint(Window, Color);
     /* A flush makes the compositor look for a new frame */
     Flush = DwmFlush();
     Pixel = GetPixel(Screen, 250, 250);
     if (!EndProfile(Profile, Thread, Frames))
         return FALSE;
+    ok(Painted, "The window could not be drawn\n");
     ok(Flush == S_OK && Pixel == Color, "DwmFlush gave %#lx and the read 0x%06lx, expected 0x%06lx\n", Flush, Pixel, Color);
-    return Flush == S_OK && Pixel == Color;
+    return Painted && Flush == S_OK && Pixel == Color;
 }
 
 static DWORD FindCompositor(VOID);
@@ -126,7 +149,7 @@ static DWORD FindCompositor(VOID);
 typedef struct _HIDDEN_DRAW
 {
     HANDLE Ready, Draw, Drawn, End;
-    BOOL Shown;
+    BOOL Shown, Painted;
     HANDLE Threads[64];
     UINT Count;
 } HIDDEN_DRAW;
@@ -143,17 +166,11 @@ HiddenThread(LPVOID Parameter)
     {
         ShowWindow(Window, SW_SHOWNOACTIVATE);
         UpdateWindow(Window);
-        Paint(Window, RGB(128, 0, 0));
-        GdiFlush();
-        Hidden->Shown = IsWindowVisible(Window);
+        Hidden->Shown = Paint(Window, RGB(128, 0, 0)) && IsWindowVisible(Window);
     }
     SetEvent(Hidden->Ready);
     WaitForSingleObject(Hidden->Draw, INFINITE);
-    if (Window)
-    {
-        Paint(Window, RGB(0, 128, 0));
-        GdiFlush();
-    }
+    Hidden->Painted = Window && Paint(Window, RGB(0, 128, 0));
     SetEvent(Hidden->Drawn);
     WaitForSingleObject(Hidden->End, INFINITE);
     if (Window)
@@ -214,42 +231,99 @@ SuspendCompositor(HIDDEN_DRAW *Hidden)
     return TRUE;
 }
 
-static DWORD WINAPI
-ResumeThreadProc(LPVOID Parameter)
+typedef struct _SCREEN_READ
 {
-    ResumeCompositor(Parameter);
+    HDC Screen;
+    COLORREF Pixel;
+} SCREEN_READ;
+
+static DWORD WINAPI
+ReadThread(LPVOID Parameter)
+{
+    SCREEN_READ *Read = Parameter;
+
+    Read->Pixel = GetPixel(Read->Screen, 250, 250);
     return 0;
 }
 
-/* Reads while the damage of a hidden window waits for the compositor. Both threads share one processor, so the idle one
- * lets the compositor go on only when the read waits for it. */
-static COLORREF
-ReadWithHiddenDamage(HIDDEN_DRAW *Hidden, HDC Screen)
+static BOOL
+IsThreadWaiting(PSYSTEM_PROCESS_INFORMATION Process, DWORD ThreadId)
 {
-    HANDLE Resumer = CreateThread(NULL, 0, ResumeThreadProc, Hidden, CREATE_SUSPENDED, NULL);
-    DWORD_PTR Affinity = SetThreadAffinityMask(GetCurrentThread(), 1);
-    int Priority = GetThreadPriority(GetCurrentThread());
-    COLORREF Pixel = CLR_INVALID;
-    BOOL Pinned;
+    PSYSTEM_THREAD_INFORMATION Threads;
+    ULONG Index;
 
-    Pinned = Resumer && Affinity && SetThreadAffinityMask(Resumer, 1) && SetThreadPriority(Resumer, THREAD_PRIORITY_IDLE) &&
-             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    ok(Pinned, "The threads could not be set up, error %lu\n", GetLastError());
-    if (!Pinned)
-        ResumeCompositor(Hidden);
-    if (Resumer)
-        ResumeThread(Resumer);
-    if (Pinned)
-        Pixel = GetPixel(Screen, 250, 250);
-    SetThreadPriority(GetCurrentThread(), Priority);
-    if (Resumer)
+    while (Process->UniqueProcessId != UlongToHandle(GetCurrentProcessId()))
     {
-        WaitForSingleObject(Resumer, INFINITE);
-        CloseHandle(Resumer);
+        if (!Process->NextEntryOffset)
+            return FALSE;
+        Process = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Process + Process->NextEntryOffset);
     }
-    if (Affinity)
-        SetThreadAffinityMask(GetCurrentThread(), Affinity);
-    return Pixel;
+    Threads = (PSYSTEM_THREAD_INFORMATION)(Process + 1);
+    for (Index = 0; Index < Process->NumberOfThreads; Index++)
+    {
+        if (Threads[Index].ClientId.UniqueThread == UlongToHandle(ThreadId))
+            return Threads[Index].ThreadState == Waiting && Threads[Index].WaitReason == Executive;
+    }
+    return FALSE;
+}
+
+/* A screen read waits for the compositor in an executive wait. Returns FALSE when the read ends without one */
+static BOOL
+WaitForWaitingRead(HANDLE Thread, DWORD ThreadId)
+{
+    ULONG Size = 0x40000, Start = GetTickCount();
+    PVOID Buffer = NULL;
+    BOOL Found = FALSE;
+    NTSTATUS Status;
+
+    while (!Found && WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT && GetTickCount() - Start < GUARD_TIME)
+    {
+        if (!Buffer)
+            Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Buffer)
+            break;
+        Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Size, NULL);
+        if (Status == STATUS_INFO_LENGTH_MISMATCH)
+        {
+            HeapFree(GetProcessHeap(), 0, Buffer);
+            Buffer = NULL;
+            Size *= 2;
+            continue;
+        }
+        if (!NT_SUCCESS(Status))
+            break;
+        Found = IsThreadWaiting(Buffer, ThreadId);
+    }
+    if (Buffer)
+        HeapFree(GetProcessHeap(), 0, Buffer);
+    return Found;
+}
+
+/* Reads while the damage of a hidden window waits for the compositor, which goes on once the read waits for it */
+static BOOL
+ReadWithHiddenDamage(HIDDEN_DRAW *Hidden, HDC Screen, COLORREF *Pixel)
+{
+    static SCREEN_READ Read;
+    DWORD ThreadId;
+    HANDLE Thread;
+    BOOL Waited;
+
+    Read.Screen = Screen;
+    Read.Pixel = CLR_INVALID;
+    Thread = CreateThread(NULL, 0, ReadThread, &Read, 0, &ThreadId);
+    if (!Thread)
+    {
+        ResumeCompositor(Hidden);
+        ok(FALSE, "The reading thread could not be started\n");
+        return FALSE;
+    }
+    Waited = WaitForWaitingRead(Thread, ThreadId);
+    ResumeCompositor(Hidden);
+    ok(Waited, "The read did not wait for the compositor\n");
+    if (!EndThread(Thread))
+        return FALSE;
+    *Pixel = Read.Pixel;
+    return Waited;
 }
 
 static VOID
@@ -259,7 +333,7 @@ CheckHiddenDraw(FRAME_PROFILE *Profile, HDC Screen, HWND Window)
     HANDLE Thread = NULL, Profiler;
     ULONGLONG Frames = 0;
     COLORREF Pixel = CLR_INVALID;
-    BOOL Suspended;
+    BOOL Suspended, Drawn, Read = FALSE;
 
     ZeroMemory(&Hidden, sizeof(Hidden));
     Hidden.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -271,31 +345,39 @@ CheckHiddenDraw(FRAME_PROFILE *Profile, HDC Screen, HWND Window)
     ok(Thread != NULL, "The hidden window's thread could not be started, error %lu\n", GetLastError());
     if (Thread)
     {
-        WaitForSingleObject(Hidden.Ready, INFINITE);
-        ok(Hidden.Shown, "The hidden desktop has no window\n");
+        Drawn = WaitForSingleObject(Hidden.Ready, GUARD_TIME) == WAIT_OBJECT_0 && Hidden.Shown;
+        ok(Drawn, "The hidden desktop has no drawn window\n");
         CheckDraw(Screen, Window, RGB(0, 255, 255), "Before a hidden window draws");
         ok(DwmFlush() == S_OK, "DwmFlush failed\n");
         ok(GetPixel(Screen, 250, 250) == RGB(0, 255, 255), "The screen lost its picture\n");
-        Profiler = Hidden.Shown ? BeginProfile(Profile) : NULL;
+        Profiler = Drawn ? BeginProfile(Profile) : NULL;
         if (Profiler)
         {
             Suspended = SuspendCompositor(&Hidden);
-            SetEvent(Hidden.Draw);
-            WaitForSingleObject(Hidden.Drawn, INFINITE);
             if (Suspended)
-                Pixel = ReadWithHiddenDamage(&Hidden, Screen);
-            if (EndProfile(Profile, Profiler, &Frames) && Suspended)
+            {
+                SetEvent(Hidden.Draw);
+                Drawn = WaitForSingleObject(Hidden.Drawn, GUARD_TIME) == WAIT_OBJECT_0 && Hidden.Painted;
+                if (Drawn)
+                    Read = ReadWithHiddenDamage(&Hidden, Screen, &Pixel);
+                ResumeCompositor(&Hidden);
+                ok(Drawn, "The hidden window could not be drawn\n");
+            }
+            else
+            {
+                skip("The compositor can't be suspended\n");
+            }
+            if (EndProfile(Profile, Profiler, &Frames) && Read)
             {
                 ok(Pixel == RGB(0, 255, 255), "The read gave 0x%06lx after a hidden window drew\n", Pixel);
                 ok(Frames == 0, "A read composed %I64u frames after a hidden window drew\n", Frames);
             }
-            if (!Suspended)
-                skip("The compositor can't be suspended\n");
         }
         SetEvent(Hidden.Draw);
         SetEvent(Hidden.End);
-        WaitForSingleObject(Thread, INFINITE);
-        CloseHandle(Thread);
+        /* A thread that did not end still uses the events */
+        if (!EndThread(Thread))
+            return;
     }
     if (Hidden.End)
         CloseHandle(Hidden.End);
@@ -341,6 +423,8 @@ CheckFrames(HDC Screen, HWND Window)
         }
         CheckHiddenDraw(&Profile, Screen, Window);
     }
+    if (Profile.Stuck)
+        return;
     if (Profile.End)
         CloseHandle(Profile.End);
     if (Profile.Begun)
@@ -376,7 +460,7 @@ FindCompositor(VOID)
 static BOOL
 WaitForRestart(HWND Window)
 {
-    UINT_PTR Watchdog = SetTimer(NULL, 0, RESTART_LIMIT, NULL);
+    UINT_PTR Watchdog = SetTimer(NULL, 0, GUARD_TIME, NULL);
     BOOL Presented = FALSE;
     MSG Message;
 
@@ -411,7 +495,7 @@ CheckRestart(HDC Screen, HWND Window)
     ok(Ended, "The compositor could not be ended, error %lu\n", GetLastError());
     if (Ended)
     {
-        Ended = WaitForSingleObject(Process, RESTART_LIMIT) == WAIT_OBJECT_0;
+        Ended = WaitForSingleObject(Process, GUARD_TIME) == WAIT_OBJECT_0;
         ok(Ended, "The compositor did not exit\n");
     }
     CloseHandle(Process);
@@ -481,9 +565,17 @@ START_TEST(screen_reads)
     RunOnOwnDesktop(CheckReads);
 }
 
-/* Ends the compositor of the session, so this one is for a LiberNT that can be thrown away */
+/* Ends the compositor of the session, so it runs only when the command line allows that */
 START_TEST(screen_reads_restart)
 {
+    char **Arguments;
+    int Count = winetest_get_mainargs(&Arguments);
+
+    if (Count < 3 || strcmp(Arguments[2], "end-compositor"))
+    {
+        skip("Add end-compositor to the command line to end the compositor of this session\n");
+        return;
+    }
     if (!is_reactos())
     {
         skip("Only LiberNT's compositor is ended\n");
