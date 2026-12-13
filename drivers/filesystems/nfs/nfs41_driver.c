@@ -1528,6 +1528,8 @@ NTSTATUS nfs41_UpcallWaitForReply(
         ExAcquireFastMutex(&entry->lock);
         if (entry->state == NFS41_DONE_PROCESSING) {
             ExReleaseFastMutex(&entry->lock);
+            status = KeWaitForSingleObject(&entry->cond, Executive,
+                        KernelMode, FALSE, NULL);
             break;
         }
         DbgP("[upcall] abandoning %s entry=%p xid=%lld\n",
