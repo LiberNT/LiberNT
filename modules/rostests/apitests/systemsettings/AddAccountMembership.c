@@ -17,27 +17,53 @@
 #include <lmerr.h>
 #include <sddl.h>
 #include <stdio.h>
+#include <resource.h>
+
+/* main.cpp of Settings numbers the buttons of the page path and the first control of the rows like this */
+#define PATH_BUTTON 105
+#define FIRST_ROW_CONTROL 1000
 
 typedef struct _SEARCH
 {
     DWORD ProcessId;
     HWND Button;
+    HWND PathButton;
     HWND Dialog;
+    WCHAR AddText[128];
+    WCHAR ParentText[128];
+    WCHAR DialogTitle[128];
 } SEARCH;
 
+static BOOL
+LoadSettingsTexts(PCWSTR Path, SEARCH *Search)
+{
+    HMODULE Module = LoadLibraryExW(Path, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    BOOL Loaded;
+
+    if (!Module)
+        return FALSE;
+    Loaded = LoadStringW(Module, IDS_ADD, Search->AddText, _countof(Search->AddText)) &&
+             LoadStringW(Module, IDS_PAGE_ACCOUNTS, Search->ParentText, _countof(Search->ParentText)) &&
+             LoadStringW(Module, IDS_ADD_ACCOUNT, Search->DialogTitle, _countof(Search->DialogTitle));
+    FreeLibrary(Module);
+    return Loaded;
+}
+
 static BOOL CALLBACK
-FindButton(HWND Window, LPARAM Param)
+FindButtons(HWND Window, LPARAM Param)
 {
     SEARCH *Search = (SEARCH *)Param;
-    WCHAR Class[64];
+    WCHAR Class[64], Text[128];
+    int Id = GetDlgCtrlID(Window);
 
-    if (!IsWindowVisible(Window) || !IsWindowEnabled(Window))
+    if (!IsWindowVisible(Window) || !IsWindowEnabled(Window) ||
+        !GetClassNameW(Window, Class, _countof(Class)) || lstrcmpiW(Class, L"Button") ||
+        !GetWindowTextW(Window, Text, _countof(Text)))
         return TRUE;
-    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button"))
-    {
+    if (Id == PATH_BUTTON && !lstrcmpW(Text, Search->ParentText))
+        Search->PathButton = Window;
+    else if (Id >= FIRST_ROW_CONTROL && !lstrcmpW(Text, Search->AddText))
         Search->Button = Window;
-        return FALSE;
-    }
     return TRUE;
 }
 
@@ -259,6 +285,11 @@ RunSettings(BOOL LoseCompletion)
     }
     _snwprintf(Command, _countof(Command) - 1, L"\"%s\" ms-settings:otherusers", Path);
     Command[_countof(Command) - 1] = UNICODE_NULL;
+    if (!LoadSettingsTexts(Path, &Search))
+    {
+        skip("the texts of systemsettings.exe are missing: %lu\n", GetLastError());
+        return;
+    }
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
@@ -266,7 +297,7 @@ RunSettings(BOOL LoseCompletion)
     }
     Search.ProcessId = Info.dwProcessId;
 
-    for (i = 0; i < 100 && !Search.Button; i++)
+    for (i = 0; i < 100 && (!Search.Button || !Search.PathButton); i++)
     {
         HWND Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
         DWORD ProcessId = 0;
@@ -278,9 +309,9 @@ RunSettings(BOOL LoseCompletion)
             Sleep(200);
             continue;
         }
-        Search.Button = NULL;
-        EnumChildWindows(Window, FindButton, (LPARAM)&Search);
-        if (!Search.Button)
+        Search.Button = Search.PathButton = NULL;
+        EnumChildWindows(Window, FindButtons, (LPARAM)&Search);
+        if (!Search.Button || !Search.PathButton)
             Sleep(200);
     }
     if (!Search.Button && !FindWindowW(L"LiberNTSettingsWindow", NULL))
@@ -289,6 +320,7 @@ RunSettings(BOOL LoseCompletion)
         goto done;
     }
     ok(Search.Button != NULL, "the Add button on the Other users page was not found\n");
+    ok(Search.PathButton != NULL, "the page path does not show %ls\n", Search.ParentText);
     if (!Search.Button)
         goto done;
     PostMessageW(Search.Button, BM_CLICK, 0, 0);
@@ -303,6 +335,9 @@ RunSettings(BOOL LoseCompletion)
     ok(Search.Dialog != NULL, "the Add account dialog was not found\n");
     if (!Search.Dialog)
         goto done;
+    GetWindowTextW(Search.Dialog, Text, _countof(Text));
+    ok(!lstrcmpW(Text, Search.DialogTitle), "the button opened %ls instead of %ls\n", Text, Search.DialogTitle);
+    ok(IsWindowVisible(Search.PathButton), "the page path is gone while the dialog is open\n");
     if (!ChooseUniqueName(&UserName))
     {
         ok(FALSE, "no unused account name was found\n");
