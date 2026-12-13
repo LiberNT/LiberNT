@@ -138,6 +138,8 @@ NavLane(BOOL Live)
         ok(Edge.x == Bar.rcScrollBar.left, "The navigation list's client ends at %ld instead of meeting its lane at %ld\n",
            Edge.x, Bar.rcScrollBar.left);
     }
+    /* DwmFlush leaves out a window whose thread has not finished its paint */
+    SendMessageW(Window, WM_NULL, 0, 0);
     ok(pFlush() == S_OK, "The painted frame could not be flushed\n");
     {
         LONG Center = (Bar.rcScrollBar.left + Bar.rcScrollBar.right) / 2;
