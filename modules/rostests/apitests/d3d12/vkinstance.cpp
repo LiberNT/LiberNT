@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that the devices of the D3D12 on Vulkan bridge share one vkd3d instance
- * COPYRIGHT:   Copyright 2026 Eitan Hadar
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
 #include "d3d12_apitest.h"
