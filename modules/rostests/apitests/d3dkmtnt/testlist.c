@@ -22,6 +22,7 @@ extern void func_allocabi(void);
 extern void func_nestedptr(void);
 extern void func_win32kserved(void);
 extern void func_gdidisplayname(void);
+extern void func_sysmemaddr(void);
 
 const struct test winetest_testlist[] =
 {
@@ -39,5 +40,6 @@ const struct test winetest_testlist[] =
     { "nestedptr",    func_nestedptr },
     { "win32kserved", func_win32kserved },
     { "gdidisplayname", func_gdidisplayname },
+    { "sysmemaddr",   func_sysmemaddr },
     { 0, 0 }
 };
