@@ -175,6 +175,7 @@ BOOL FASTCALL SetLayeredStatus(PWND pWnd, BYTE set);
 BOOL FASTCALL GetLayeredStatus(PWND pWnd);
 BOOL FASTCALL IntSetLayeredWindowAttributes(PWND pWnd, COLORREF crKey, BYTE bAlpha, DWORD dwFlags);
 BOOL FASTCALL IntLayeredHasNoContent(PWND pWnd);
+BOOL FASTCALL IntLayeredHidesChildDrawing(PWND pWnd);
 BOOL FASTCALL IntLayeredHidesDrawing(PWND pWnd);
 VOID FASTCALL IntLayeredStepAside(VOID);
 VOID FASTCALL IntLayeredChangeBegin(PWND pWnd);

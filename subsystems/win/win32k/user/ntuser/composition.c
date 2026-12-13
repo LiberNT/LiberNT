@@ -2138,12 +2138,11 @@ IntCompositionGetRedirectSurface(_In_ PWND Wnd)
 }
 
 BOOL
-IntCompositionCanHoldWindow(_In_ PWND Wnd, _In_ LONG cx, _In_ LONG cy)
+IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy)
 {
     ULONG Stride, Bytes;
 
-    return !gbCompositionEnabled || Wnd->spwndParent != co_GetDesktopWindow(Wnd) ||
-           IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes);
+    return IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes);
 }
 
 BOOL
@@ -6375,7 +6374,8 @@ IntCompositionVisRgnBounded(
             while (CurrentSibling != NULL && CurrentSibling != PreviousWindow)
             {
                 if ((CurrentSibling->style & WS_VISIBLE) &&
-                    !(CurrentSibling->ExStyle & WS_EX_TRANSPARENT))
+                    !(CurrentSibling->ExStyle & WS_EX_TRANSPARENT) &&
+                    !IntLayeredHasNoContent(CurrentSibling))
                 {
                     IntCompositionClipOutWindow(VisRgn, CurrentSibling);
                 }
@@ -6393,7 +6393,8 @@ IntCompositionVisRgnBounded(
         while (CurrentWindow != NULL)
         {
             if ((CurrentWindow->style & WS_VISIBLE) &&
-                !(CurrentWindow->ExStyle & WS_EX_TRANSPARENT))
+                !(CurrentWindow->ExStyle & WS_EX_TRANSPARENT) &&
+                !IntLayeredHasNoContent(CurrentWindow))
             {
                 IntCompositionClipOutWindow(VisRgn, CurrentWindow);
             }
@@ -6677,7 +6678,7 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         prgn = IntSysCreateRectpRgn(0, 0, 0, 0);
     if (prgn == NULL)
         return;
-    if (ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor))
+    if ((ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor)) || IntLayeredHidesChildDrawing(Wnd))
         REGION_SetRectRgn(prgn, 0, 0, 0, 0);
     if (Virtual)
     {
