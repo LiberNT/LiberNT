@@ -11,8 +11,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "srw/rtl_native.h"
+#include "../../../sdk/lib/rtl/srw.c"
 
-#define SRW_MAX_THREADS 64
+#define SRW_MAX_THREADS 96
 
 unsigned long SrwAsserts;
 static unsigned long Checks, Failures;
@@ -57,6 +58,11 @@ NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
     struct timespec Sleep = { (time_t)(Hundreds / 10000000), (long)((Hundreds % 10000000) * 100) };
 
     (void)Alertable;
+    if (RtlpWaitCouldDeadlock())
+    {
+        CHECK(!"the shutdown waits for a bucket whose owner has ended");
+        pthread_exit((void *)(intptr_t)STATUS_RESOURCE_NOT_OWNED);
+    }
     nanosleep(&Sleep, NULL);
     return 0;
 }
@@ -136,7 +142,7 @@ static void *ShutdownAcquire(void *Argument)
     return (void *)(intptr_t)0;
 }
 
-static void ShutdownCase(int HeldShared, int Shared, int Held)
+static void ShutdownCase(int HeldShared, int Shared, int Held, int BucketHeld)
 {
     RTL_SRWLOCK Lock = { NULL };
     SHUTDOWN_ACQUIRE Acquire = { &Lock, Shared, 1, 0 };
@@ -147,11 +153,15 @@ static void ShutdownCase(int HeldShared, int Shared, int Held)
         RtlAcquireSRWLockShared(&Lock);
     else if (Held)
         RtlAcquireSRWLockExclusive(&Lock);
+    if (BucketHeld)
+        RtlpSrwLockBucket(RtlpSrwBucket(&Lock));
     ShutdownInProgress = TRUE;
     CHECK(pthread_create(&Thread, NULL, ShutdownAcquire, &Acquire) == 0);
     CHECK(pthread_join(Thread, &Status) == 0);
     ShutdownInProgress = FALSE;
     ShutdownThreadId = NULL;
+    if (BucketHeld)
+        RtlpSrwUnlockBucket(RtlpSrwBucket(&Lock));
     if (Held && !(HeldShared && Shared))
     {
         CHECK((intptr_t)Status == STATUS_THREAD_IS_TERMINATING);
@@ -176,14 +186,65 @@ static void ShutdownCase(int HeldShared, int Shared, int Held)
     CHECK(Lock.Ptr == NULL);
 }
 
+static void *ShutdownRelease(void *Argument)
+{
+    SHUTDOWN_ACQUIRE *Release = Argument;
+
+    ShutdownThreadId = NtCurrentTeb()->ClientId.UniqueThread;
+    if (Release->Shared)
+        RtlReleaseSRWLockShared(Release->Lock);
+    else
+        RtlReleaseSRWLockExclusive(Release->Lock);
+    return (void *)(intptr_t)0;
+}
+
+static void ShutdownReleaseCase(int Shared, int BucketHeld)
+{
+    RTL_SRWLOCK Lock = { NULL };
+    SHUTDOWN_ACQUIRE Release = { &Lock, Shared, 1, 0 };
+    PRTLP_SRWLOCK_BUCKET Bucket = RtlpSrwBucket(&Lock);
+    RTLP_SRWLOCK_WAITER Ended = { .Lock = &Lock, .ThreadId = NtCurrentTeb()->ClientId.UniqueThread, .Exclusive = TRUE };
+    pthread_t Thread;
+    void *Status;
+
+    if (Shared)
+        RtlAcquireSRWLockShared(&Lock);
+    else
+        RtlAcquireSRWLockExclusive(&Lock);
+    RtlpSrwLockBucket(Bucket);
+    RtlpSrwOr(&Lock, RTL_SRWLOCK_CONTENDED);
+    InsertTailList(&Bucket->Waiters, &Ended.Link);
+    if (!BucketHeld)
+        RtlpSrwUnlockBucket(Bucket);
+    ShutdownInProgress = TRUE;
+    CHECK(pthread_create(&Thread, NULL, ShutdownRelease, &Release) == 0);
+    CHECK(pthread_join(Thread, &Status) == 0);
+    ShutdownInProgress = FALSE;
+    ShutdownThreadId = NULL;
+    CHECK((intptr_t)Status == 0);
+    CHECK(Lock.Ptr == NULL);
+    CHECK(Ended.Woken == 0);
+    CHECK(Bucket->Waiters.Flink == &Ended.Link);
+    InitializeListHead(&Bucket->Waiters);
+    if (BucketHeld)
+        RtlpSrwUnlockBucket(Bucket);
+}
+
 static void TestShutdownWait(void)
 {
-    ShutdownCase(0, 0, 1);
-    ShutdownCase(0, 1, 1);
-    ShutdownCase(1, 0, 1);
-    ShutdownCase(1, 1, 1);
-    ShutdownCase(0, 0, 0);
-    ShutdownCase(0, 1, 0);
+    int BucketHeld;
+
+    for (BucketHeld = 0; BucketHeld <= 1; BucketHeld++)
+    {
+        ShutdownCase(0, 0, 1, BucketHeld);
+        ShutdownCase(0, 1, 1, BucketHeld);
+        ShutdownCase(1, 0, 1, BucketHeld);
+        ShutdownCase(1, 1, 1, BucketHeld);
+        ShutdownCase(0, 0, 0, BucketHeld);
+        ShutdownCase(0, 1, 0, BucketHeld);
+        ShutdownReleaseCase(0, BucketHeld);
+        ShutdownReleaseCase(1, BucketHeld);
+    }
     printf("  shutdown waits checked\n");
 }
 
