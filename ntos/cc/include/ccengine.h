@@ -224,9 +224,16 @@ NTSTATUS CcCopyRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 
 NTSTATUS CcPrefetchRange(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 
 NTSTATUS CcDirtyMark(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length);
+NTSTATUS CcDirtyMarkPrepare(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length);
+LONG64 CcDirtyMarkBits(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG Length, _Out_ LONG64 *Before);
+VOID CcDirtyPublish(_Inout_ PCC_MAP Map, _In_ LONG64 Before, _In_ LONG64 Pages);
 NTSTATUS CcDirtyFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length,
                       _In_ ULONG MaximumPages, _Out_opt_ PULONG PagesFlushed);
 VOID CcDirtyDiscard(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
+typedef VOID (*PCC_FLUSH_LOG_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 Lsn);
+NTSTATUS CcMapFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length, _In_ ULONG MaximumPages,
+                    _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext,
+                    _Out_opt_ PULONG PagesFlushed);
 BOOLEAN CcDirtyQuery(_In_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 BOOLEAN CcDirtyCanWrite(_In_ PCC_CACHE Cache, _In_opt_ PCC_MAP Map, _In_ ULONG BytesToWrite);
 PCC_MAP CcDirtyNextMap(_Inout_ PCC_CACHE Cache);
@@ -248,6 +255,7 @@ VOID CcBcbRetireWritten(_Inout_ PCC_MAP Map, _In_ ULONG64 Generation);
 VOID CcBcbFailFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ ULONG64 Generation);
 VOID CcBcbDiscard(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbRangeBusy(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
+ULONG64 CcBcbNewestLsn(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
 typedef VOID (*PCC_DIRTY_BCB_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG Length,
                                       _In_ ULONG64 OldestLsn, _In_ ULONG64 NewestLsn);
 ULONG64 CcBcbEnumerateDirty(_Inout_ PCC_MAP Map, _In_ PCC_DIRTY_BCB_ROUTINE Routine, _In_opt_ PVOID Context);

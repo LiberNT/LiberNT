@@ -442,9 +442,11 @@ CcBcbSetDirty(
 {
     PCC_MAP Map = Bcb->Map;
     NTSTATUS Status;
+    LONG64 Before = 0;
+    LONG64 Added = 0;
     KIRQL OldIrql;
 
-    Status = CcDirtyMark(Map, Bcb->FileOffset, Bcb->Length);
+    Status = CcDirtyMarkPrepare(Map, Bcb->FileOffset, Bcb->Length);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -460,8 +462,10 @@ CcBcbSetDirty(
         if (Lsn > Bcb->NewestLsn)
             Bcb->NewestLsn = Lsn;
     }
+    Added = CcDirtyMarkBits(Map, Bcb->FileOffset, Bcb->Length, &Before);
     CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
 
+    CcDirtyPublish(Map, Before, Added);
     return Status;
 }
 
@@ -491,6 +495,7 @@ CcBcbCompleteFlush(
     BOOLEAN StillDirty = FALSE;
     KIRQL OldIrql;
 
+    CC_ASSERT(CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0);
     InitializeListHead(&Retired);
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
 
@@ -507,8 +512,7 @@ CcBcbCompleteFlush(
             continue;
 
         if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation &&
-            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0 && !CcDirtyQuery(Map, Bcb->FileOffset, Bcb->Length) &&
-            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0)
+            !CcDirtyQuery(Map, Bcb->FileOffset, Bcb->Length))
         {
             Bcb->Dirty = FALSE;
             Bcb->OldestLsn = 0;
@@ -546,6 +550,7 @@ CcBcbRetireWritten(
     PLIST_ENTRY Next;
     KIRQL OldIrql;
 
+    CC_ASSERT(CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0);
     InitializeListHead(&Retired);
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
 
@@ -560,15 +565,8 @@ CcBcbRetireWritten(
         if (!Bcb->Dirty || Bcb->PinCount != 0 || Bcb->DirtyGeneration > Generation)
             continue;
 
-        if (CC_ATOMIC_READ32(&Map->FlushesInProgress) != 0)
-            break;
-
         if (CcDirtyQuery(Map, Bcb->FileOffset, Bcb->Length))
             continue;
-
-        /* A flush that took these pages after the first check may still be writing them. */
-        if (CC_ATOMIC_READ32(&Map->FlushesInProgress) != 0)
-            break;
 
         CC_ASSERT(Bcb->Pinned);
         Bcb->Dirty = FALSE;
@@ -691,6 +689,33 @@ CcBcbRangeBusy(
 
     CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
     return Busy;
+}
+
+ULONG64
+CcBcbNewestLsn(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    ULONG64 Newest = 0;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    CC_ASSERT(Start < End);
+    CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+
+    for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+    {
+        PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+        CC_ASSERT(Bcb->Map == Map && Bcb->ReferenceCount >= 0);
+        CC_ASSERT(Bcb->OldestLsn <= Bcb->NewestLsn);
+        if (Bcb->Dirty && Bcb->FileOffset < End && Bcb->FileOffset + Bcb->Length > Start && Bcb->NewestLsn > Newest)
+            Newest = Bcb->NewestLsn;
+    }
+
+    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+    return Newest;
 }
 
 ULONG64

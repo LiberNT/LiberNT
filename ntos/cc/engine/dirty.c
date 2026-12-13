@@ -54,7 +54,6 @@ CcDirtyCount(
     return Before;
 }
 
-static
 VOID
 CcDirtyPublish(
     _Inout_ PCC_MAP Map,
@@ -84,27 +83,22 @@ CcDirtyPublish(
 }
 
 NTSTATUS
-CcDirtyMark(
+CcDirtyMarkPrepare(
     _Inout_ PCC_MAP Map,
     _In_ ULONG64 FileOffset,
     _In_ ULONG Length)
 {
-    ULONG64 End = FileOffset + Length;
-    ULONG64 First = FileOffset >> CC_VIEW_SHIFT;
-    ULONG64 Last;
     ULONG64 Number;
-    LONG64 Added = 0;
-    LONG64 Before;
-    NTSTATUS Status;
+    ULONG64 Last;
     KIRQL OldIrql;
 
     if (Length == 0)
         return STATUS_SUCCESS;
 
-    Last = (End - 1) >> CC_VIEW_SHIFT;
+    Last = (FileOffset + Length - 1) >> CC_VIEW_SHIFT;
 
     CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
-    for (Number = First; Number <= Last; Number++)
+    for (Number = FileOffset >> CC_VIEW_SHIFT; Number <= Last; Number++)
     {
         if (CcMapSlot(Map, Number, TRUE) == NULL)
         {
@@ -114,13 +108,28 @@ CcDirtyMark(
     }
     CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
 
-    Status = Map->Ops.MarkDirty(Map->Context, FileOffset, Length);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    return Map->Ops.MarkDirty(Map->Context, FileOffset, Length);
+}
+
+LONG64
+CcDirtyMarkBits(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG Length,
+    _Out_ LONG64 *Before)
+{
+    ULONG64 End = FileOffset + Length;
+    ULONG64 Number;
+    LONG64 Added = 0;
+    KIRQL OldIrql;
+
+    *Before = 0;
+    if (Length == 0)
+        return 0;
 
     CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
 
-    for (Number = First; Number <= Last; Number++)
+    for (Number = FileOffset >> CC_VIEW_SHIFT; Number <= ((End - 1) >> CC_VIEW_SHIFT); Number++)
     {
         PCC_SLOT Slot = CcMapSlot(Map, Number, FALSE);
         ULONG64 Bits;
@@ -131,12 +140,28 @@ CcDirtyMark(
         Added += CC_POPCOUNT64(Bits);
     }
 
-    Before = (Added != 0) ? CcDirtyCount(Map, Added) : 0;
+    if (Added != 0)
+        *Before = CcDirtyCount(Map, Added);
     CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
 
-    if (Added != 0)
-        CcDirtyPublish(Map, Before, Added);
+    return Added;
+}
 
+NTSTATUS
+CcDirtyMark(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG Length)
+{
+    NTSTATUS Status = CcDirtyMarkPrepare(Map, FileOffset, Length);
+    LONG64 Before;
+    LONG64 Added;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Added = CcDirtyMarkBits(Map, FileOffset, Length, &Before);
+    CcDirtyPublish(Map, Before, Added);
     return STATUS_SUCCESS;
 }
 
@@ -231,6 +256,9 @@ typedef struct _CC_FLUSH_BATCH
     ULONG64 Number[CC_FLUSH_BATCH_VIEWS];
     ULONG64 Bits[CC_FLUSH_BATCH_VIEWS];
     CC_VIEW_RANGE Range[CC_FLUSH_BATCH_VIEWS];
+    PCC_FLUSH_LOG_ROUTINE LogRoutine;
+    PVOID LogContext;
+    ULONG64 LoggedLsn;
 } CC_FLUSH_BATCH, *PCC_FLUSH_BATCH;
 
 static
@@ -253,6 +281,17 @@ CcDirtyFlushBatch(
     Start = Batch->Range[0].FileOffset;
     CC_ASSERT(Batch->End > Start && Batch->End - Start <= (ULONG64)CC_FLUSH_BATCH_VIEWS * CC_VIEW_SIZE);
     CC_ASSERT(Batch->End - Start == (ULONG64)Batch->Pages << PAGE_SHIFT);
+
+    if (Batch->LogRoutine != NULL)
+    {
+        ULONG64 Lsn = CcBcbNewestLsn(Map, Start, Batch->End);
+
+        if (Lsn > Batch->LoggedLsn)
+        {
+            Batch->LogRoutine(Batch->LogContext, Lsn);
+            Batch->LoggedLsn = Lsn;
+        }
+    }
 
     Status = Map->Ops.Flush(Map->Context, Start, (ULONG)(Batch->End - Start));
     for (i = Batch->Count; i-- > 0;)
@@ -279,12 +318,15 @@ CcDirtyFlushBatch(
     Batch->Pages = 0;
 }
 
+static
 NTSTATUS
-CcDirtyFlush(
+CcDirtyFlushHeld(
     _Inout_ PCC_MAP Map,
     _In_ ULONG64 FileOffset,
     _In_ ULONG64 Length,
     _In_ ULONG MaximumPages,
+    _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
+    _In_opt_ PVOID LogContext,
     _Out_opt_ PULONG PagesFlushed)
 {
     PCC_CACHE Cache = Map->Cache;
@@ -299,8 +341,10 @@ CcDirtyFlush(
     Batch.Count = 0;
     Batch.Pages = 0;
     Batch.End = 0;
+    Batch.LogRoutine = LogRoutine;
+    Batch.LogContext = LogContext;
+    Batch.LoggedLsn = 0;
 
-    CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, 1);
 
     Limit = CcDirtySlotLimit(Map, End);
@@ -381,12 +425,66 @@ CcDirtyFlush(
     CC_ASSERT(Batch.Count == 0);
 
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, -1);
-    CC_RESOURCE_RELEASE(&Map->FlushResource);
 
     if (PagesFlushed != NULL)
         *PagesFlushed = Flushed;
 
     return FirstError;
+}
+
+NTSTATUS
+CcDirtyFlush(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG64 Length,
+    _In_ ULONG MaximumPages,
+    _Out_opt_ PULONG PagesFlushed)
+{
+    NTSTATUS Status;
+
+    CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
+    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, NULL, NULL, PagesFlushed);
+    CC_RESOURCE_RELEASE(&Map->FlushResource);
+    return Status;
+}
+
+NTSTATUS
+CcMapFlush(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG64 Length,
+    _In_ ULONG MaximumPages,
+    _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
+    _In_opt_ PVOID LogContext,
+    _Out_opt_ PULONG PagesFlushed)
+{
+    ULONG64 End = (Length == (ULONG64)-1 || FileOffset + Length < FileOffset) ? (ULONG64)-1
+                                                                              : FileOffset + Length;
+    ULONG64 Generation;
+    ULONG Flushed = 0;
+    NTSTATUS Status;
+
+    CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
+    Generation = CcBcbBeginFlush(Map);
+    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, LogRoutine, LogContext, &Flushed);
+
+    if (NT_SUCCESS(Status) && MaximumPages == ~0u)
+    {
+        CcBcbCompleteFlush(Map, FileOffset, End, Generation);
+    }
+    else
+    {
+        if (Flushed != 0)
+            CcBcbRetireWritten(Map, Generation);
+        if (!NT_SUCCESS(Status) && MaximumPages == ~0u && LogRoutine != NULL)
+            CcBcbFailFlush(Map, FileOffset, End, Generation);
+    }
+    CC_RESOURCE_RELEASE(&Map->FlushResource);
+
+    if (PagesFlushed != NULL)
+        *PagesFlushed = Flushed;
+
+    return Status;
 }
 
 VOID

@@ -68,6 +68,20 @@ static KSPIN_LOCK CcNtLazyWaitLock;
 static BOOLEAN CcNtReady;
 static volatile LONG CcNtLazyScans;
 
+static
+VOID
+CcNtFlushLog(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 Lsn)
+{
+    PCC_NT_MAP NtMap = Context;
+    LARGE_INTEGER Value;
+
+    ASSERT(NtMap != NULL && NtMap->FlushToLsn != NULL);
+    Value.QuadPart = (LONGLONG)Lsn;
+    NtMap->FlushToLsn(NtMap->LogHandle, Value);
+}
+
 NTSTATUS
 CcNtFlushMap(
     _Inout_ PCC_NT_MAP NtMap,
@@ -76,39 +90,11 @@ CcNtFlushMap(
     _In_ ULONG MaximumPages,
     _Out_opt_ PULONG PagesFlushed)
 {
-    ULONG64 End = (Length == (ULONG64)-1 || Offset + Length < Offset) ? (ULONG64)-1 : Offset + Length;
-    ULONG64 Generation = CcBcbBeginFlush(&NtMap->Map);
     BOOLEAN Logged = (NtMap->FlushToLsn != NULL && NtMap->LogHandle != NULL);
     ULONG Flushed = 0;
     NTSTATUS Status;
 
-    if (Logged)
-    {
-        ULONG64 Oldest, Newest;
-        ULONG DirtyBcbs;
-
-        if (CcBcbDirtyLsns(&NtMap->Map, &Oldest, &Newest, &DirtyBcbs) && Newest != 0)
-        {
-            LARGE_INTEGER Lsn;
-
-            Lsn.QuadPart = (LONGLONG)Newest;
-            NtMap->FlushToLsn(NtMap->LogHandle, Lsn);
-        }
-    }
-
-    Status = CcDirtyFlush(&NtMap->Map, Offset, Length, MaximumPages, &Flushed);
-
-    if (NT_SUCCESS(Status) && MaximumPages == ~0u)
-    {
-        CcBcbCompleteFlush(&NtMap->Map, Offset, End, Generation);
-    }
-    else
-    {
-        if (Flushed != 0)
-            CcBcbRetireWritten(&NtMap->Map, Generation);
-        if (!NT_SUCCESS(Status) && MaximumPages == ~0u && Logged)
-            CcBcbFailFlush(&NtMap->Map, Offset, End, Generation);
-    }
+    Status = CcMapFlush(&NtMap->Map, Offset, Length, MaximumPages, Logged ? CcNtFlushLog : NULL, NtMap, &Flushed);
 
     if (Flushed != 0)
     {

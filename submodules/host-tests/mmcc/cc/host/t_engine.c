@@ -463,9 +463,32 @@ TestBcbPinnedExactRange(void)
     FileDestroy(&File);
 }
 
+typedef struct _FLUSH_LOG
+{
+    TEST_FILE *File;
+    volatile LONG Count;
+    ULONG64 Lsn[8];
+    LONG64 WritesBefore[8];
+} FLUSH_LOG;
+
+static
+VOID
+RecordFlushLog(PVOID Context, ULONG64 Lsn)
+{
+    FLUSH_LOG *Log = Context;
+    LONG Index = __sync_fetch_and_add(&Log->Count, 1);
+
+    if (Index < 8)
+    {
+        Log->Lsn[Index] = Lsn;
+        Log->WritesBefore[Index] = __atomic_load_n(&Log->File->DiskWrites, __ATOMIC_SEQ_CST);
+    }
+}
+
 typedef struct _FLUSH_THREAD
 {
     PCC_MAP Map;
+    FLUSH_LOG *Log;
     NTSTATUS Status;
     ULONG Flushed;
     volatile LONG Done;
@@ -476,13 +499,8 @@ void *
 FlushThread(void *Context)
 {
     FLUSH_THREAD *Flush = Context;
-    ULONG64 Generation = CcBcbBeginFlush(Flush->Map);
 
-    Flush->Status = CcDirtyFlush(Flush->Map, 0, (ULONG64)-1, ~0u, &Flush->Flushed);
-    if (NT_SUCCESS(Flush->Status))
-        CcBcbCompleteFlush(Flush->Map, 0, (ULONG64)-1, Generation);
-    else
-        CcBcbFailFlush(Flush->Map, 0, (ULONG64)-1, Generation);
+    Flush->Status = CcMapFlush(Flush->Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, Flush->Log, &Flush->Flushed);
     __atomic_store_n(&Flush->Done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
@@ -594,9 +612,9 @@ TestBcbCompleteFlushDuringFlush(void)
     PCC_BCB Bcb;
     BOOLEAN Created;
     FLUSH_THREAD First = { 0 }, Second = { 0 }, Third = { 0 };
+    FLUSH_LOG Log = { 0 };
     pthread_t FirstThread, SecondThread;
     DIRTY_REPORT Report = { 0 };
-    ULONG64 Generation;
     ULONG64 Oldest, Newest;
     ULONG Count;
     int Error;
@@ -614,9 +632,13 @@ TestBcbCompleteFlushDuringFlush(void)
 
     File.PauseNextFlush = 1;
     File.FlushFailuresLeft = 1;
+    Log.File = &File;
     First.Map = &Map;
+    First.Log = &Log;
     Second.Map = &Map;
+    Second.Log = &Log;
     Third.Map = &Map;
+    Third.Log = &Log;
     Error = pthread_create(&FirstThread, NULL, FlushThread, &First);
     CHECK(Error == 0);
     if (Error != 0)
@@ -624,7 +646,6 @@ TestBcbCompleteFlushDuringFlush(void)
     while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
         sched_yield();
 
-    Generation = CcBcbBeginFlush(&Map);
     Error = pthread_create(&SecondThread, NULL, FlushThread, &Second);
     CHECK(Error == 0);
     if (Error != 0)
@@ -633,12 +654,11 @@ TestBcbCompleteFlushDuringFlush(void)
         CHECK(pthread_join(FirstThread, NULL) == 0);
         goto Release;
     }
-    while (__atomic_load_n(&CcHostResourceWaiters, __ATOMIC_ACQUIRE) == 0 &&
+    while (__atomic_load_n(&Map.FlushResource.Waiters, __ATOMIC_ACQUIRE) == 0 &&
            !__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE))
         sched_yield();
     CHECK(!__atomic_load_n(&Second.Done, __ATOMIC_ACQUIRE));
 
-    CHECK(CcBcbCompleteFlush(&Map, 0, (ULONG64)-1, Generation));
     CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 9 && Newest == 9);
     CHECK(Map.DirtyPages == 0);
     Report.Map = &Map;
@@ -653,6 +673,7 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(Second.Status == STATUS_SUCCESS && Second.Flushed == 1);
     CHECK(IsListEmpty(&Map.BcbList) && !CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count));
     CHECK(Map.DirtyPages == 0 && File.DiskWrites == 1);
+    CHECK(Log.Count == 1 && Log.Lsn[0] == 9 && Log.WritesBefore[0] == 0);
 
     CHECK(CcBcbAcquire(&Map, 3 * PAGE_SIZE + 64, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
     CcBcbPin(Bcb);
@@ -662,6 +683,7 @@ TestBcbCompleteFlushDuringFlush(void)
     File.FlushFailuresLeft = 1;
     FlushThread(&Third);
     CHECK(Third.Status == STATUS_UNEXPECTED_IO_ERROR && Third.Flushed == 0 && Map.DirtyPages == 1);
+    CHECK(Log.Count == 2 && Log.Lsn[1] == 11 && Log.WritesBefore[1] == 1);
     CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 0 && Newest == 0);
     Report.Count = 0;
     CHECK(CcBcbEnumerateDirty(&Map, CollectDirtyBcb, &Report) == 0 && Report.Count == 1);
@@ -673,6 +695,74 @@ Release:
     File.FlushFailuresLeft = 0;
     CHECK(CcMapUninitialize(&Map));
     CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+    CHECK(File.MappedViews == 0 && File.Errors == 0);
+    CcCacheUninitialize(&Cache);
+    FileDestroy(&File);
+}
+
+static
+void
+TestFlushLogOrder(void)
+{
+    TEST_FILE File;
+    CC_CACHE Cache;
+    CC_MAP Map;
+    FLUSH_LOG Log = { 0 };
+    FLUSH_THREAD First = { 0 }, Second = { 0 };
+    pthread_t FirstThread, SecondThread;
+    LONG64 Writes;
+    LONG i;
+    int Error;
+
+    FileCreate(&File, 8 * MB);
+    CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+    DirtyBcb(&Map, 64, 32, 100);
+
+    Log.File = &File;
+    First.Map = &Map;
+    First.Log = &Log;
+    Second.Map = &Map;
+    Second.Log = &Log;
+    Writes = File.DiskWrites;
+    File.PauseNextFlush = 1;
+    Error = pthread_create(&FirstThread, NULL, FlushThread, &First);
+    CHECK(Error == 0);
+    if (Error != 0)
+        goto Release;
+    while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
+        sched_yield();
+
+    Error = pthread_create(&SecondThread, NULL, FlushThread, &Second);
+    CHECK(Error == 0);
+    if (Error != 0)
+    {
+        __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
+        CHECK(pthread_join(FirstThread, NULL) == 0);
+        goto Release;
+    }
+    while (__atomic_load_n(&Map.FlushResource.Waiters, __ATOMIC_ACQUIRE) == 0)
+        sched_yield();
+
+    DirtyBcb(&Map, PAGE_SIZE + 64, 32, 200);
+    __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(FirstThread, NULL) == 0);
+    CHECK(pthread_join(SecondThread, NULL) == 0);
+
+    CHECK(First.Status == STATUS_SUCCESS && First.Flushed == 1);
+    CHECK(Second.Status == STATUS_SUCCESS && Second.Flushed == 1);
+    CHECK(File.DiskWrites == Writes + 2);
+    for (i = 0; i < Log.Count && i < 8; i++)
+    {
+        if (Log.Lsn[i] >= 200)
+            break;
+    }
+    CHECK(i < Log.Count && i < 8 && Log.WritesBefore[i] == Writes + 1);
+    CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0);
+
+Release:
+    File.PauseNextFlush = 0;
+    CHECK(CcMapUninitialize(&Map));
     CHECK(File.MappedViews == 0 && File.Errors == 0);
     CcCacheUninitialize(&Cache);
     FileDestroy(&File);
@@ -788,6 +878,7 @@ TestBcb(void)
     TestBcbPinnedExactRange();
     TestBcbCompleteFlushDuringFlush();
     TestDirtyEnumerate();
+    TestFlushLogOrder();
 }
 
 void
