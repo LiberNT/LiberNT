@@ -9,8 +9,10 @@ import subprocess
 import tempfile
 
 PREFIX = r'''
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -108,6 +110,19 @@ static int NotQueued(void) { Setup(0, 1); return !Abort(3) && Left("abbcc") && T
 static int Nothing(void) { Setup(2, 2); Transfer[0].TransferLen = 200; return Abort(0) == 200 && Left("bbcc") && Endpoint.HcdHeadP == &Td[2]; }
 
 static int Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, int (*Test)(void))
 {
     int Status = 0;
@@ -115,7 +130,7 @@ static void Case(const char *What, int (*Test)(void))
     fflush(stdout);
     Child = fork();
     if (!Child) { alarm(5); _exit(Test() ? 0 : 1); }
-    waitpid(Child, &Status, 0);
+    Status = WaitForCase(Child);
     Cases++;
     if (!Status) return;
     Failures++;
