@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include <assert.h>
 #include "native12_viewid.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -38,6 +39,11 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
         return hr;
     }
     flags = source->Flags;
+    if (FAILED(hr = ReadRanges(source)))
+    {
+        deserializer->Release();
+        return hr;
+    }
     UINT constant_offset = 0;
     parameter_count = source->NumParameters < D3D12_MAX_ROOT_COST ? source->NumParameters : D3D12_MAX_ROOT_COST;
     for (UINT i = 0; i < parameter_count; ++i)
@@ -138,6 +144,56 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
     return hr;
 }
 
+HRESULT Native12RootSignature::ReadRanges(const D3D12_ROOT_SIGNATURE_DESC2 *source)
+{
+    UINT count = source->NumStaticSamplers;
+
+    for (UINT i = 0; i < source->NumParameters; ++i)
+        count += source->pParameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
+                ? source->pParameters[i].DescriptorTable.NumDescriptorRanges : 1;
+    if (!count) return S_OK;
+    if (!(ranges = static_cast<Range *>(HeapAlloc(GetProcessHeap(), 0, count * sizeof(*ranges))))) return E_OUTOFMEMORY;
+    for (UINT i = 0; i < source->NumParameters; ++i)
+    {
+        const D3D12_ROOT_PARAMETER1 &parameter = source->pParameters[i];
+        switch (parameter.ParameterType)
+        {
+            case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE:
+                for (UINT j = 0; j < parameter.DescriptorTable.NumDescriptorRanges; ++j)
+                {
+                    const D3D12_DESCRIPTOR_RANGE1 &range = parameter.DescriptorTable.pDescriptorRanges[j];
+                    ranges[range_count++] = { static_cast<UINT>(range.RangeType), range.RegisterSpace,
+                            range.BaseShaderRegister, range.NumDescriptors };
+                }
+                break;
+            case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
+                ranges[range_count++] = { D3D12_DESCRIPTOR_RANGE_TYPE_CBV, parameter.Constants.RegisterSpace,
+                        parameter.Constants.ShaderRegister, 1 };
+                break;
+            default:
+                ranges[range_count++] = { static_cast<UINT>(parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_CBV
+                        ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV : parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV
+                        ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV),
+                        parameter.Descriptor.RegisterSpace, parameter.Descriptor.ShaderRegister, 1 };
+                break;
+        }
+    }
+    for (UINT i = 0; i < source->NumStaticSamplers; ++i)
+        ranges[range_count++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, source->pStaticSamplers[i].RegisterSpace,
+                source->pStaticSamplers[i].ShaderRegister, 1 };
+    assert(range_count == count);
+    return S_OK;
+}
+
+bool Native12RootSignature::Binds(UINT type, UINT space, UINT first, UINT last) const
+{
+    for (UINT i = 0; i < range_count; ++i)
+        if (ranges[i].type == type && ranges[i].space == space && first >= ranges[i].base
+                && (ranges[i].count == UINT_MAX || static_cast<UINT64>(last) < static_cast<UINT64>(ranges[i].base) + ranges[i].count))
+            return true;
+    return false;
+}
+
 HRESULT Native12RootSignature::CreateDriver0013(const D3D12DDI_ROOT_SIGNATURE_0100 &signature)
 {
     D3D12DDI_STATIC_SAMPLER *samplers = NULL;
@@ -199,6 +255,7 @@ Native12RootSignature::~Native12RootSignature()
         ReleaseSRWLockExclusive(&device->root_signature_lock);
         HeapFree(GetProcessHeap(), 0, cached_bytecode);
     }
+    if (ranges) HeapFree(GetProcessHeap(), 0, ranges);
     if (driver_created) device->functions.pfnDestroyRootSignature(device->driver_device, driver);
     if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
 }
@@ -893,6 +950,7 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
             root_signature = Native12EmbeddedRootSignature(device, amplification_bytecode);
         if (!root_signature) return E_INVALIDARG;
     }
+    if (root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE) return E_INVALIDARG;
     if (stream_output && !(root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT)) return E_INVALIDARG;
 
     for (UINT i = 0; i < ARRAYSIZE(stages); ++i)
@@ -1187,6 +1245,7 @@ HRESULT Native12PipelineState::InitializeCompute(const D3D12_COMPUTE_PIPELINE_ST
     {
         return E_INVALIDARG;
     }
+    if (root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE) return E_INVALIDARG;
     if (FAILED(hr = shader.Parse(input->CS))) return hr;
     if (FAILED(hr = shader.ConvertToDxil(device->highest_shader_model, input->CS))) return hr;
     if (FAILED(hr = Native12CreateShader(this, Native12StageCompute, shader))) return hr;

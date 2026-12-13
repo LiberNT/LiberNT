@@ -352,7 +352,7 @@ void Native12CommandList::SetDefaultState(ID3D12PipelineState *pipeline_state)
         return;
     ZeroMemory(bound_heaps, sizeof(bound_heaps));
     ZeroMemory(root_arguments, sizeof(root_arguments));
-    graphics_bound = compute_bound = false;
+    graphics_bound = compute_bound = raytracing_bound = false;
     if (type != D3D12_COMMAND_LIST_TYPE_COMPUTE)
         table->pfnIaSetTopology(driver, static_cast<D3D12DDI_PRIMITIVE_TOPOLOGY>(D3D_PRIMITIVE_TOPOLOGY_UNDEFINED));
     table->pfnSetDescriptorHeaps(driver, 0, NULL);
@@ -585,6 +585,7 @@ void STDMETHODCALLTYPE Native12CommandList::SetPipelineState(ID3D12PipelineState
     Native12PipelineState *pipeline = static_cast<Native12PipelineState *>(pipeline_state);
     compute_bound = pipeline->compute;
     graphics_bound = !pipeline->compute;
+    raytracing_bound = false;
     pipeline_set = true;
     pipeline_flags = pipeline->flags;
     table->pfnSetPipelineState(driver, pipeline->driver);
@@ -689,6 +690,7 @@ void STDMETHODCALLTYPE Native12CommandList::ExecuteBundle(ID3D12GraphicsCommandL
     {
         graphics_bound = bundle->graphics_bound;
         compute_bound = bundle->compute_bound;
+        raytracing_bound = bundle->raytracing_bound;
         pipeline_flags = bundle->pipeline_flags;
     }
 }
@@ -1073,7 +1075,8 @@ void STDMETHODCALLTYPE Native12CommandList::EndEvent()
 void Native12CommandList::ResetIndirectArguments(const Native12CommandSignature *commands)
 {
     static const UINT zeros[D3D12_MAX_ROOT_COST] = {};
-    bool compute = commands->arguments[commands->desc.NumArgumentDescs - 1].Type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    D3D12_INDIRECT_ARGUMENT_TYPE action = commands->arguments[commands->desc.NumArgumentDescs - 1].Type;
+    bool compute = action == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || action == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS;
 
     for (UINT i = 0; i < commands->desc.NumArgumentDescs; ++i)
     {
@@ -1405,15 +1408,96 @@ void STDMETHODCALLTYPE Native12CommandList::EndRenderPass()
 
 void STDMETHODCALLTYPE Native12CommandList::InitializeMetaCommand(ID3D12MetaCommand *, const void *, SIZE_T) {}
 void STDMETHODCALLTYPE Native12CommandList::ExecuteMetaCommand(ID3D12MetaCommand *, const void *, SIZE_T) {}
+
+bool Native12CommandList::EnterRaytracing(UINT lists, UINT pass_rules)
+{
+    if (!Enter(lists, pass_rules)) return false;
+    if (device->validation.raytracing_tier) return true;
+    Fail(E_FAIL);
+    return false;
+}
+
 void STDMETHODCALLTYPE Native12CommandList::BuildRaytracingAccelerationStructure(
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC *, UINT,
-        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *) {}
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC *desc, UINT count,
+        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *infos)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_BUILDRAYTRACINGACCELERATIONSTRUCTURE);
+    D3D12DDIARG_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    if (!desc || (count && !infos))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    args.DestAccelerationStructureData = desc->DestAccelerationStructureData;
+    args.Inputs = reinterpret_cast<const D3D12DDI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0054 &>(desc->Inputs);
+    args.SourceAccelerationStructureData = desc->SourceAccelerationStructureData;
+    args.ScratchAccelerationStructureData = desc->ScratchAccelerationStructureData;
+    args.NumPostbuildInfoDescs = count;
+    args.pPostbuildInfoDescs
+            = reinterpret_cast<const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054 *>(infos);
+    table->pfnBuildRaytracingAccelerationStructure(driver, &args);
+}
+
 void STDMETHODCALLTYPE Native12CommandList::EmitRaytracingAccelerationStructurePostbuildInfo(
-        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *, UINT, const D3D12_GPU_VIRTUAL_ADDRESS *) {}
-void STDMETHODCALLTYPE Native12CommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS,
-        D3D12_GPU_VIRTUAL_ADDRESS, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE) {}
-void STDMETHODCALLTYPE Native12CommandList::SetPipelineState1(ID3D12StateObject *) {}
-void STDMETHODCALLTYPE Native12CommandList::DispatchRays(const D3D12_DISPATCH_RAYS_DESC *) {}
+        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC *desc, UINT count,
+        const D3D12_GPU_VIRTUAL_ADDRESS *sources)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_EMITRAYTRACINGACCELERATIONSTRUCTUREPOSTBUILDINFO);
+    D3D12DDIARG_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    if (!desc || (count && !sources))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    args.Desc = reinterpret_cast<const D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC_0054 &>(*desc);
+    args.NumSourceAccelerationStructures = count;
+    args.pSourceAccelerationStructureData = sources;
+    table->pfnEmitRaytracingAccelerationStructurePostbuildInfo(driver, &args);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::CopyRaytracingAccelerationStructure(D3D12_GPU_VIRTUAL_ADDRESS destination,
+        D3D12_GPU_VIRTUAL_ADDRESS source, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE mode)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_COPYRAYTRACINGACCELERATIONSTRUCTURE);
+    D3D12DDIARG_COPY_RAYTRACING_ACCELERATION_STRUCTURE_0054 args = {};
+
+    if (!EnterRaytracing(LIST_COMPUTE, PASS_WORK)) return;
+    args.DestAccelerationStructureData = destination;
+    args.SourceAccelerationStructureData = source;
+    args.Mode = static_cast<D3D12DDI_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE>(mode);
+    table->pfnCopyRaytracingAccelerationStructure(driver, &args);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::SetPipelineState1(ID3D12StateObject *state_object)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_SETPIPELINESTATE1);
+    Native12StateObject *object = static_cast<Native12StateObject *>(state_object);
+
+    if (!EnterRaytracing(LIST_SHADER)) return;
+    if (!object) return;
+    if (!object->IsRaytracingPipeline())
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
+    graphics_bound = compute_bound = false;
+    raytracing_bound = pipeline_set = true;
+    pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    table->pfnSetPipelineState1(driver, object->driver);
+}
+
+void STDMETHODCALLTYPE Native12CommandList::DispatchRays(const D3D12_DISPATCH_RAYS_DESC *desc)
+{
+    Native12Crumb crumb(this, D3D12_AUTO_BREADCRUMB_OP_DISPATCHRAYS);
+
+    if (!EnterRaytracing(LIST_SHADER, PASS_WORK)) return;
+    if (!desc || (type != D3D12_COMMAND_LIST_TYPE_BUNDLE && !raytracing_bound)) return;
+    table->pfnDispatchRays(driver, reinterpret_cast<const D3D12DDIARG_DISPATCH_RAYS_0054 *>(desc));
+}
 
 static bool Native12ShadingRateValid(D3D12_SHADING_RATE rate, bool additional)
 {
@@ -2124,7 +2208,8 @@ HRESULT Native12CommandSignature::Initialize(const D3D12_COMMAND_SIGNATURE_DESC 
     {
         D3D12_INDIRECT_ARGUMENT_TYPE type = input->pArgumentDescs[i].Type;
         if ((type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW || type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED
-                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
+                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH
+                || type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS)
                 && i != input->NumArgumentDescs - 1)
             return E_INVALIDARG;
     }

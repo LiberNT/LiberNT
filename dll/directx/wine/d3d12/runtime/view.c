@@ -89,7 +89,7 @@ static BOOL d3d12_valid_buffer_srv(const struct d3d12_runtime_resource *resource
     return buffer->FirstElement <= count && buffer->NumElements <= count - buffer->FirstElement;
 }
 
-static BOOL d3d12_valid_srv(const struct d3d12_runtime_resource *resource,
+static BOOL d3d12_valid_srv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
         const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
 {
     D3D12_RESOURCE_DIMENSION dimension;
@@ -116,7 +116,10 @@ static BOOL d3d12_valid_srv(const struct d3d12_runtime_resource *resource,
         case D3D12_SRV_DIMENSION_TEXTURE3D:
             dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
             break;
-        /* TODO: accept acceleration structure views once raytracing is reported */
+        case D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE:
+            return runtime->raytracing_tier && !resource && !desc->Format
+                    && desc->Shader4ComponentMapping == D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING
+                    && !(desc->RaytracingAccelerationStructure.Location % D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
         default:
             return FALSE;
     }
@@ -446,7 +449,7 @@ static BOOL d3d12_valid_sampler(const D3D12_SAMPLER_DESC *desc, BOOL point_mip_a
 BOOL d3d12_runtime_check_srv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
         const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
 {
-    if (d3d12_valid_srv(resource, desc))
+    if (d3d12_valid_srv(runtime, resource, desc))
         return TRUE;
     d3d12_runtime_invalid_view(runtime, "shader resource view");
     return FALSE;

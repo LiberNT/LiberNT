@@ -294,9 +294,20 @@ public:
     BYTE parameter_types[D3D12_MAX_ROOT_COST] = {};
     BYTE parameter_constants[D3D12_MAX_ROOT_COST] = {};
     BYTE constant_offsets[D3D12_MAX_ROOT_COST] = {};
+    struct Range
+    {
+        UINT type;
+        UINT space;
+        UINT base;
+        UINT count;
+    };
+    Range *ranges = NULL;
+    UINT range_count = 0;
 
     using Native12Child::Native12Child;
     ~Native12RootSignature();
+    HRESULT ReadRanges(const D3D12_ROOT_SIGNATURE_DESC2 *source);
+    bool Binds(UINT type, UINT space, UINT first, UINT last) const;
     HRESULT CreateDriver0013(const D3D12DDI_ROOT_SIGNATURE_0100 &signature);
     HRESULT Initialize(const void *bytecode, SIZE_T length);
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
@@ -628,6 +639,28 @@ HRESULT Native12CreateDefaultPipelineState(Native12Device *device, bool compute,
 
 class Native12PipelineLibrary;
 
+class Native12StateDescription;
+
+class Native12StateObject final : public Native12Child<ID3D12StateObject>, public ID3D12StateObjectProperties
+{
+public:
+    D3D12DDI_HSTATEOBJECT_0054 driver = {};
+    bool driver_created = false;
+    Native12StateDescription *description = NULL;
+
+    using Native12Child::Native12Child;
+    ~Native12StateObject();
+    HRESULT Initialize(const D3D12_STATE_OBJECT_DESC *input, Native12StateObject *grown_from);
+    bool IsRaytracingPipeline() const;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void **) override;
+    ULONG STDMETHODCALLTYPE AddRef() override { return Native12Child::AddRef(); }
+    ULONG STDMETHODCALLTYPE Release() override { return Native12Child::Release(); }
+    void *STDMETHODCALLTYPE GetShaderIdentifier(const WCHAR *export_name) override;
+    UINT64 STDMETHODCALLTYPE GetShaderStackSize(const WCHAR *export_name) override;
+    UINT64 STDMETHODCALLTYPE GetPipelineStackSize() override;
+    void STDMETHODCALLTYPE SetPipelineStackSize(UINT64 size) override;
+};
+
 class Native12PipelineState final : public Native12Child<ID3D12PipelineState>
 {
 public:
@@ -781,8 +814,9 @@ public:
     void Fail(HRESULT hr);
     bool Refused(HRESULT hr);
     bool Enter(UINT lists, UINT pass_rules = 0);
+    bool EnterRaytracing(UINT lists, UINT pass_rules = 0);
     void ResetIndirectArguments(const Native12CommandSignature *commands);
-    bool graphics_bound = false, compute_bound = false, pipeline_set = false;
+    bool graphics_bound = false, compute_bound = false, raytracing_bound = false, pipeline_set = false;
     D3D12_PIPELINE_STATE_FLAGS pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
     ID3D12PipelineState *default_states[2] = {};
     UINT64 id = 0;

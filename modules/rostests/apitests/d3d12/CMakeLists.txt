@@ -90,6 +90,8 @@ list(APPEND SOURCE
     viewinst.cpp
     vkinstance.cpp
     clear_state.cpp
+    raytracing.cpp
+    state_objects.cpp
     shading_rates.cpp
     vkswapchain.cpp
     vrs.cpp

@@ -104,6 +104,8 @@ extern void func_viewinst(void);
 extern void func_vkinstance(void);
 extern void func_vkinstance_failed(void);
 extern void func_clear_state(void);
+extern void func_raytracing(void);
+extern void func_state_objects(void);
 extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
 extern void func_vrs(void);
@@ -207,6 +209,8 @@ const struct test winetest_testlist[] =
     { "vkinstance", func_vkinstance },
     { "vkinstance_failed", func_vkinstance_failed },
     { "clear_state", func_clear_state },
+    { "raytracing", func_raytracing },
+    { "state_objects", func_state_objects },
     { "shading_rates", func_shading_rates },
     { "vkswapchain", func_vkswapchain },
     { "vrs", func_vrs },

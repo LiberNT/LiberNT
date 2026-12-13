@@ -36,6 +36,7 @@ struct d3d12_runtime
     UINT sampler_feedback_tier;
     BOOL writeable_msaa;
     BOOL cross_adapter_row_major;
+    UINT raytracing_tier;
     UINT format_support[DXGI_FORMAT_B4G4R4A4_UNORM + 1];
 };
 

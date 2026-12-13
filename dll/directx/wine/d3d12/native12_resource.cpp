@@ -94,7 +94,8 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
     *support2 = second;
 }
 
-static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(const D3D12_RESOURCE_DESC *desc)
+static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
+        D3D12_RESOURCE_STATES state)
 {
     UINT flags = D3D12DDI_RESOURCE_FLAG_0003_NONE;
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) flags |= D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET;
@@ -106,6 +107,9 @@ static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(const D3D12_RESOURCE_D
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) flags |= D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER;
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
         flags |= D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS;
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0088 && (state == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+            || (desc->Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE)))
+        flags |= D3D12DDI_RESOURCE_FLAG_0088_RAYTRACING_ACCELERATION_STRUCTURE;
     return static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(flags);
 }
 
@@ -200,7 +204,7 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
     args->Format = desc->Format;
     args->SampleDesc = desc->SampleDesc;
     args->Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(desc->Layout);
-    args->Flags = Native12ResourceFlags(desc);
+    args->Flags = Native12ResourceFlags(ddi_build, desc, initial_state);
     args->InitialBarrierLayout = Native12InitialSlot(ddi_build, Native12InitialLayout(desc, initial_state),
             desc->Dimension, initial_state);
 }
@@ -1616,6 +1620,10 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
             args.TexCube.First2DArrayFace = desc->TextureCubeArray.First2DArrayFace;
             args.TexCube.NumCubes = desc->TextureCubeArray.NumCubes;
             args.TexCube.ResourceMinLODClamp = desc->TextureCubeArray.ResourceMinLODClamp;
+            break;
+        case D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE:
+            args.ResourceDimension = D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042;
+            args.RaytracingAccelerationStructure.Location = desc->RaytracingAccelerationStructure.Location;
             break;
         default:
             args.ResourceDimension = D3D12DDI_RD_TEXTURE2D;
