@@ -887,6 +887,115 @@ public:
     END_MSG_MAP()
 };
 
+#define TRAY_PANEL_KEY RGB(0, 0, 0)
+
+class CTrayPanelWindow :
+    public CWindowImpl<CTrayPanelWindow, CWindow, CControlWinTraits>
+{
+    HWND m_hwndTray;
+    RECT m_rcBox;
+    RECT m_rcPeek;
+
+public:
+    CTrayPanelWindow() : m_hwndTray(NULL)
+    {
+        SetRectEmpty(&m_rcBox);
+        SetRectEmpty(&m_rcPeek);
+    }
+
+    VOID SetInteractive(const RECT *prcBox, const RECT *prcPeek)
+    {
+        m_rcBox = *prcBox;
+        m_rcPeek = *prcPeek;
+    }
+
+    LRESULT OnNcHitTest(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+
+        ScreenToClient(&pt);
+        return (PtInRect(&m_rcBox, pt) || PtInRect(&m_rcPeek, pt)) ? HTCLIENT : HTTRANSPARENT;
+    }
+
+    VOID SetSolid(BOOL bSolid)
+    {
+        ATLASSERT(m_hWnd != NULL);
+        if (bSolid)
+            SetPropW(m_hWnd, SHELL_TRAY_PANEL_SOLID, (HANDLE)1);
+        else
+            RemovePropW(m_hWnd, SHELL_TRAY_PANEL_SOLID);
+        RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+
+    HWND Open(HWND hwndTray)
+    {
+        DWORD ExStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (g_TaskbarSettings.sr.AlwaysOnTop ? WS_EX_TOPMOST : 0);
+        RECT rcPanel = { 0, 0, 0, 0 };
+
+        ATLASSERT(::IsWindow(hwndTray));
+        ATLASSERT(m_hWnd == NULL);
+        m_hwndTray = hwndTray;
+        if (!Create(hwndTray, rcPanel, NULL, WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, ExStyle))
+            return NULL;
+        ATLASSERT(GetWindow(GW_OWNER) == hwndTray);
+        SetPropW(m_hWnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT);
+        SetPropW(m_hWnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_WINDOW);
+        SetPropW(m_hWnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(TRAY_PANEL_KEY + 1));
+        SetPropW(m_hWnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)(TRAY_PANEL_KEY + 1));
+        SetPropW(m_hWnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)1);
+        SetPropW(m_hWnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(0, 100));
+        return m_hWnd;
+    }
+
+    LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        HBRUSH hbr = CreateSolidBrush(TRAY_PANEL_KEY);
+        RECT rcClient;
+
+        GetClientRect(&rcClient);
+        if (hbr)
+        {
+            FillRect((HDC)wParam, &rcClient, hbr);
+            DeleteObject(hbr);
+        }
+        if (ShellTrayOnWallpaper(m_hWnd))
+        {
+            HWND hwndNotify = FindWindowExW(m_hWnd, NULL, L"TrayNotifyWnd", NULL);
+            HWND hwndClock = FindWindowExW(hwndNotify ? hwndNotify : m_hWnd, NULL, L"TrayClockWClass", NULL);
+            POINT pt = { 0, 0 };
+
+            if (hwndClock && ::IsWindowVisible(hwndClock))
+            {
+                ::MapWindowPoints(hwndClock, m_hWnd, &pt, 1);
+                ::SendMessageW(hwndClock, TNWM_DRAWTEXTSHADOW, wParam, (LPARAM)&pt);
+            }
+        }
+        return TRUE;
+    }
+
+    LRESULT OnForward(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        ATLASSERT(::IsWindow(m_hwndTray));
+        return ::SendMessageW(m_hwndTray, uMsg, wParam, lParam);
+    }
+
+    LRESULT OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        return MA_NOACTIVATE;
+    }
+
+    DECLARE_WND_CLASS_EX(SHELL_TRAY_PANEL_CLASS, CS_DBLCLKS, COLOR_3DFACE)
+
+    BEGIN_MSG_MAP(CTrayPanelWindow)
+        MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBackground)
+        MESSAGE_HANDLER(WM_NCHITTEST, OnNcHitTest)
+        MESSAGE_HANDLER(WM_NOTIFY, OnForward)
+        MESSAGE_HANDLER(WM_CONTEXTMENU, OnForward)
+        MESSAGE_HANDLER(WM_COMMAND, OnForward)
+        MESSAGE_HANDLER(WM_MOUSEACTIVATE, OnMouseActivate)
+    END_MSG_MAP()
+};
+
 #define TRAY_MAX_SECONDARY 7
 
 /* The taskbar of a monitor that does not hold the main taskbar. It shows the main taskbar's task buttons and the
@@ -898,6 +1007,7 @@ class CSecondaryTrayWindow :
     public ITrayWindow
 {
     CStartButton m_StartButton;
+    CTrayPanelWindow m_ClockPanel;
     CComPtr<IUnknown> m_TaskSwitchInstance;
     CComPtr<IUnknown> m_ClockInstance;
     HWND m_TaskSwitch;
@@ -957,6 +1067,16 @@ class CSecondaryTrayWindow :
         return Size.cx;
     }
 
+    INT ClockPanelWidth(SIZE *Clock)
+    {
+        Clock->cx = 0;
+        Clock->cy = DockScale(36);
+        if (m_ClockPanel.m_hWnd == NULL || GetHideClock())
+            return 0;
+        ::SendMessageW(m_Clock, TNWM_GETMINIMUMSIZE, TNWM_MINSIZE_MODERN, (LPARAM)Clock);
+        return 2 * DockScale(8) + Clock->cx + DockScale(12);
+    }
+
     INT TasksWidth()
     {
         return m_TaskSwitch ? (INT)::SendMessageW(m_TaskSwitch, TSWM_GETIDEALWIDTH, 0, 0) : 0;
@@ -980,12 +1100,16 @@ class CSecondaryTrayWindow :
 
     VOID TrayRect(RECT *prc)
     {
-        INT Available = m_rcMonitor.right - m_rcMonitor.left, Width;
+        INT Available = m_rcMonitor.right - m_rcMonitor.left, Width, Panel;
+        SIZE Clock;
 
         SetRect(prc, m_rcMonitor.left, m_rcMonitor.bottom - Band(), m_rcMonitor.right, m_rcMonitor.bottom);
         if (!DockFloats())
             return;
-        Width = min(DockContentWidth(), Available);
+        Panel = ClockPanelWidth(&Clock);
+        if (Panel > 0)
+            Panel += DockGap();
+        Width = min(DockContentWidth(), max(0, Available - (m_Layout.Alignment == LntPanelAlignCenter ? 2 : 1) * Panel));
         prc->left += DockLeft(Available, Width, DockGap());
         prc->right = prc->left + Width;
         InflateRect(prc, 0, -DockGap());
@@ -1011,8 +1135,7 @@ class CSecondaryTrayWindow :
             ShellClearBackdrop(m_hWnd);
             return;
         }
-        /* TODO: the clock gets its own corner panel beside a floating dock, as on the main taskbar */
-        m_ClockSplit = !DockFloats() && ShellTrayPanelSplit();
+        m_ClockSplit = ShellTrayPanelSplit();
         if (m_ClockSplit && Engine->ActiveWidgetPanel(L"org.kde.plasma.systemtray", &Tray, &Panel) == S_OK)
             m_ClockLeft = Tray.Alignment == LntPanelAlignLeft;
         if (ShellPlasmaComposited() && Engine->StyleBlurBehind(m_PlasmaStyle) == S_OK)
@@ -1030,6 +1153,63 @@ class CSecondaryTrayWindow :
         }
         if (!m_DockGlass)
             ShellClearBackdrop(m_hWnd);
+    }
+
+    /* Beside a floating dock the clock has a panel of its own in the corner, as on the main taskbar */
+    VOID UpdateClockPanel()
+    {
+        BOOL bPanel = m_ClockSplit && DockFloats();
+        HWND hwndHost;
+
+        if (m_Clock == NULL)
+            return;
+        if (bPanel && m_ClockPanel.m_hWnd == NULL && !m_ClockPanel.Open(m_hWnd))
+            bPanel = m_ClockSplit = FALSE;
+        hwndHost = bPanel ? m_ClockPanel.m_hWnd : m_hWnd;
+        if (::GetParent(m_Clock) != hwndHost)
+            ::SetParent(m_Clock, hwndHost);
+        if (!bPanel && m_ClockPanel.m_hWnd != NULL)
+            m_ClockPanel.DestroyWindow();
+        ATLASSERT(::GetParent(m_Clock) == hwndHost);
+        ATLASSERT(bPanel == (m_ClockPanel.m_hWnd != NULL));
+    }
+
+    VOID AlignClockPanel()
+    {
+        INT Height = Band(), Box = DockScale(48), Edge = DockScale(12), Spread = DockScale(SHELL_TEXT_SHADOW_SPREAD);
+        INT Width, Left, Top = (Height - Box) / 2;
+        RECT rcBox, rcSpread, rcPeek = { 0, 0, 0, 0 };
+        HRGN hRgn, hSpread;
+        SIZE Clock;
+
+        Width = ClockPanelWidth(&Clock);
+        if (Width == 0)
+        {
+            m_ClockPanel.ShowWindow(SW_HIDE);
+            return;
+        }
+        Left = (m_ClockLeft ? Edge : 0) + DockScale(8);
+        ::SetWindowPos(m_Clock, NULL, Left, Top + (Box - Clock.cy) / 2, Clock.cx, Clock.cy,
+                       SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetRect(&rcBox, m_ClockLeft ? Edge : 0, Top, m_ClockLeft ? Width : Width - Edge, Top + Box);
+        m_ClockPanel.SetInteractive(&rcBox, &rcPeek);
+        SetRect(&rcSpread, Left, Top + (Box - Clock.cy) / 2, Left + Clock.cx, Top + (Box - Clock.cy) / 2 + Clock.cy);
+        InflateRect(&rcSpread, Spread, Spread);
+        hRgn = CreateRectRgnIndirect(&rcBox);
+        hSpread = CreateRectRgn(max(0L, rcSpread.left), max(0L, rcSpread.top), min((LONG)Width, rcSpread.right),
+                                min((LONG)Height, rcSpread.bottom));
+        if (hRgn && hSpread && CombineRgn(hRgn, hRgn, hSpread, RGN_OR) != ERROR)
+        {
+            m_ClockPanel.SetWindowRgn(hRgn, FALSE);
+            hRgn = NULL;
+        }
+        if (hRgn)
+            DeleteObject(hRgn);
+        if (hSpread)
+            DeleteObject(hSpread);
+        m_ClockPanel.SetWindowPos(NULL, m_ClockLeft ? m_rcMonitor.left : m_rcMonitor.right - Width, m_rcMonitor.bottom - Height,
+                                  Width, Height, SWP_NOZORDER | SWP_NOACTIVATE | (IsWindowVisible() ? SWP_SHOWWINDOW : 0));
+        m_ClockPanel.RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     }
 
     VOID ShapeDock()
@@ -1085,7 +1265,7 @@ class CSecondaryTrayWindow :
     VOID AlignDock(const RECT *prcClient)
     {
         INT Cell = DockCellSize(), Inset = DockInset(), Top = (prcClient->bottom - Cell) / 2;
-        INT Clock = ClockWidth(TRUE), Tasks = TasksWidth(), Left = Inset, Right, ClockX;
+        INT Clock = m_ClockPanel.m_hWnd ? 0 : ClockWidth(TRUE), Tasks = TasksWidth(), Left = Inset, Right, ClockX;
 
         if (!DockFloats())
             Left += DockLeft(prcClient->right, min(DockContentWidth(), (INT)prcClient->right), DockGap());
@@ -1101,7 +1281,11 @@ class CSecondaryTrayWindow :
             ClockX = min(Left + Tasks, (INT)prcClient->right - Clock);
         else
             ClockX = m_ClockLeft ? 0 : prcClient->right - Clock;
-        if (m_Clock != NULL)
+        if (m_ClockPanel.m_hWnd != NULL)
+        {
+            AlignClockPanel();
+        }
+        else if (m_Clock != NULL)
         {
             ::SetWindowPos(m_Clock, NULL, ClockX, 0, Clock, prcClient->bottom,
                            SWP_NOZORDER | SWP_NOACTIVATE | (GetHideClock() ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
@@ -1194,8 +1378,10 @@ public:
         if (Create(NULL, rcTray, NULL, WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, ExStyle) == NULL)
             return E_FAIL;
         ReloadStyle();
+        UpdateClockPanel();
         Place();
         ShowWindow(SW_SHOWNOACTIVATE);
+        AlignControls();
         SetWorkArea(TRUE);
         return S_OK;
     }
@@ -1228,7 +1414,7 @@ public:
     BOOL STDMETHODCALLTYPE IsSpecialHWND(IN HWND hWnd) override
     {
         return hWnd == m_hWnd || hWnd == m_StartButton.m_hWnd || hWnd == m_TaskSwitch || hWnd == m_Clock ||
-               m_Primary->IsSpecialHWND(hWnd);
+               (hWnd != NULL && hWnd == m_ClockPanel.m_hWnd) || m_Primary->IsSpecialHWND(hWnd);
     }
 
     BOOL STDMETHODCALLTYPE IsHorizontal() override
@@ -1362,6 +1548,7 @@ public:
         if (m_StartButton.m_hWnd == NULL)
             return 0;
         ReloadStyle();
+        UpdateClockPanel();
         m_StartButton.SendMessage(WM_THEMECHANGED, 0, 0);
         if (!IsRectEmpty(&m_rcMonitor) && m_Height > 0)
         {
@@ -1452,115 +1639,6 @@ public:
     DECLARE_PROTECT_FINAL_CONSTRUCT()
     BEGIN_COM_MAP(CSecondaryTrayWindow)
     END_COM_MAP()
-};
-
-#define TRAY_PANEL_KEY RGB(0, 0, 0)
-
-class CTrayPanelWindow :
-    public CWindowImpl<CTrayPanelWindow, CWindow, CControlWinTraits>
-{
-    HWND m_hwndTray;
-    RECT m_rcBox;
-    RECT m_rcPeek;
-
-public:
-    CTrayPanelWindow() : m_hwndTray(NULL)
-    {
-        SetRectEmpty(&m_rcBox);
-        SetRectEmpty(&m_rcPeek);
-    }
-
-    VOID SetInteractive(const RECT *prcBox, const RECT *prcPeek)
-    {
-        m_rcBox = *prcBox;
-        m_rcPeek = *prcPeek;
-    }
-
-    LRESULT OnNcHitTest(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-    {
-        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-
-        ScreenToClient(&pt);
-        return (PtInRect(&m_rcBox, pt) || PtInRect(&m_rcPeek, pt)) ? HTCLIENT : HTTRANSPARENT;
-    }
-
-    VOID SetSolid(BOOL bSolid)
-    {
-        ATLASSERT(m_hWnd != NULL);
-        if (bSolid)
-            SetPropW(m_hWnd, SHELL_TRAY_PANEL_SOLID, (HANDLE)1);
-        else
-            RemovePropW(m_hWnd, SHELL_TRAY_PANEL_SOLID);
-        RedrawWindow(NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-    }
-
-    HWND Open(HWND hwndTray)
-    {
-        DWORD ExStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (g_TaskbarSettings.sr.AlwaysOnTop ? WS_EX_TOPMOST : 0);
-        RECT rcPanel = { 0, 0, 0, 0 };
-
-        ATLASSERT(::IsWindow(hwndTray));
-        ATLASSERT(m_hWnd == NULL);
-        m_hwndTray = hwndTray;
-        if (!Create(hwndTray, rcPanel, NULL, WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, ExStyle))
-            return NULL;
-        ATLASSERT(GetWindow(GW_OWNER) == hwndTray);
-        SetPropW(m_hWnd, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT);
-        SetPropW(m_hWnd, DWM_PROP_BACKDROP_REGION, (HANDLE)(ULONG_PTR)DWM_BACKDROP_REGION_WINDOW);
-        SetPropW(m_hWnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(TRAY_PANEL_KEY + 1));
-        SetPropW(m_hWnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)(TRAY_PANEL_KEY + 1));
-        SetPropW(m_hWnd, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)1);
-        SetPropW(m_hWnd, DWM_PROP_BACKDROP_GLASS, (HANDLE)(ULONG_PTR)DWM_BACKDROP_GLASS(0, 100));
-        return m_hWnd;
-    }
-
-    LRESULT OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-    {
-        HBRUSH hbr = CreateSolidBrush(TRAY_PANEL_KEY);
-        RECT rcClient;
-
-        GetClientRect(&rcClient);
-        if (hbr)
-        {
-            FillRect((HDC)wParam, &rcClient, hbr);
-            DeleteObject(hbr);
-        }
-        if (ShellTrayOnWallpaper(m_hWnd))
-        {
-            HWND hwndNotify = FindWindowExW(m_hWnd, NULL, L"TrayNotifyWnd", NULL);
-            HWND hwndClock = hwndNotify ? FindWindowExW(hwndNotify, NULL, L"TrayClockWClass", NULL) : NULL;
-            POINT pt = { 0, 0 };
-
-            if (hwndClock && ::IsWindowVisible(hwndClock))
-            {
-                ::MapWindowPoints(hwndClock, m_hWnd, &pt, 1);
-                ::SendMessageW(hwndClock, TNWM_DRAWTEXTSHADOW, wParam, (LPARAM)&pt);
-            }
-        }
-        return TRUE;
-    }
-
-    LRESULT OnForward(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-    {
-        ATLASSERT(::IsWindow(m_hwndTray));
-        return ::SendMessageW(m_hwndTray, uMsg, wParam, lParam);
-    }
-
-    LRESULT OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
-    {
-        return MA_NOACTIVATE;
-    }
-
-    DECLARE_WND_CLASS_EX(SHELL_TRAY_PANEL_CLASS, CS_DBLCLKS, COLOR_3DFACE)
-
-    BEGIN_MSG_MAP(CTrayPanelWindow)
-        MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBackground)
-        MESSAGE_HANDLER(WM_NCHITTEST, OnNcHitTest)
-        MESSAGE_HANDLER(WM_NOTIFY, OnForward)
-        MESSAGE_HANDLER(WM_CONTEXTMENU, OnForward)
-        MESSAGE_HANDLER(WM_COMMAND, OnForward)
-        MESSAGE_HANDLER(WM_MOUSEACTIVATE, OnMouseActivate)
-    END_MSG_MAP()
 };
 
 class CTrayGlassWindow :
