@@ -126,6 +126,43 @@ if(BUILD_TESTING)
         add_test(NAME ntfs_driver_flush COMMAND ntfs_flush_test)
     endif()
 
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
+        add_executable(ntfs_fastio_test "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
+        target_compile_features(ntfs_fastio_test PRIVATE cxx_std_17)
+        target_compile_definitions(ntfs_fastio_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_include_directories(ntfs_fastio_test PRIVATE
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux")
+        add_test(NAME ntfs_driver_fastio COMMAND ntfs_fastio_test)
+    endif()
+
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/read.cpp")
+        add_executable(ntfs_read_test "${NTFS_DRIVER_DIR}/tests/read.cpp")
+        target_compile_features(ntfs_read_test PRIVATE cxx_std_17)
+        target_compile_definitions(ntfs_read_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_include_directories(ntfs_read_test PRIVATE
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux")
+        add_test(NAME ntfs_driver_read COMMAND ntfs_read_test)
+    endif()
+
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+        add_executable(ntfs_fileinfo_test "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+        target_compile_features(ntfs_fileinfo_test PRIVATE cxx_std_17)
+        target_compile_definitions(ntfs_fileinfo_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_fileinfo_test PRIVATE
+            -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
+        target_link_options(ntfs_fileinfo_test PRIVATE -Wl,--gc-sections)
+        target_include_directories(ntfs_fileinfo_test PRIVATE
+            "${NTFS_DRIVER_DIR}/tests/hostinc"
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux"
+            "${NTFSLIB_ROOT}/env/km")
+        add_test(NAME ntfs_driver_fileinfo COMMAND ntfs_fileinfo_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)

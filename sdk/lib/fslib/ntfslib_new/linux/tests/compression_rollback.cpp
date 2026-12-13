@@ -339,6 +339,8 @@ static void CheckUnconfirmedOpenHandle(PNtfsVolume Volume, PNtfsFileRecord File)
     PNtfsFileRecord Root = NULL;
     BOOLEAN RecordDeleted = FALSE;
 
+    Check(NtfsFileRecordCheckDurableState(File) == STATUS_FILE_CORRUPT_ERROR,
+          "unconfirmed open record hides its unresolved durable state");
     Check(NtfsFileRecordGetCompression(File, nullptr, &Compressed) == STATUS_FILE_CORRUPT_ERROR,
           "unconfirmed open record rejects compression queries");
     Check(NtfsFileRecordQueryRetrievalPointers(File, TypeData, nullptr, 0, &Vcn, Extents, &Count) ==
