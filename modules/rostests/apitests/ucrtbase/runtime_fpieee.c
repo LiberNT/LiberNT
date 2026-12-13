@@ -24,7 +24,6 @@ typedef int (__cdecl *FPIEEE_FLT_FN)(unsigned long, EXCEPTION_POINTERS *, _Fpiee
 static const char TraceName[] = "ucrtbase-fpieee.trace";
 static volatile double DivideSink;
 
-#if !defined(_M_AMD64)
 static void StoreDivideSinkBits( unsigned long long Output )
 {
     double Value;
@@ -32,7 +31,6 @@ static void StoreDivideSinkBits( unsigned long long Output )
     memcpy(&Value, &Output, sizeof(Value));
     DivideSink = Value;
 }
-#endif
 static unsigned int HandlerCount;
 static unsigned int HandlerRounding;
 static unsigned int HandlerPrecision;
@@ -7626,20 +7624,16 @@ static void TriggerVexPackedAddSingle256UpperInexact(int Lane)
     static volatile unsigned int Source[8] __attribute__((aligned(32))) =
         { 0x3e4ccccdU, 0x3f800000U, 0x40000000U, 0x40400000U,
           0x40800000U, 0x40a00000U, 0x40c00000U, 0x40e00000U };
-    unsigned long long LaneOffset = Lane * sizeof(unsigned int);
+    static volatile unsigned int Result[8] __attribute__((aligned(32)));
 
-    __asm__ __volatile__("subq $32, %%rsp\n\t"
-                         "vmovups %[destination], %%ymm0\n\t"
+    __asm__ __volatile__("vmovups %[destination], %%ymm0\n\t"
                          "vmovups %[source], %%ymm1\n\t"
                          "vaddps %%ymm1, %%ymm0, %%ymm2\n\t"
-                         "vmovups %%ymm2, (%%rsp)\n\t"
-                         "movq %[laneoffset], %%rax\n\t"
-                         "movl (%%rsp,%%rax), %%eax\n\t"
-                         "movq %%rax, %[sink]\n\t"
-                         "addq $32, %%rsp\n\t"
-                         : [sink] "=m" (DivideSink), [laneoffset] "+r" (LaneOffset)
+                         "vmovups %%ymm2, %[result]"
+                         : [result] "=m" (Result)
                          : [destination] "m" (Destination[0]), [source] "m" (Source[0])
-                         : "rax", "xmm0", "xmm1", "xmm2", "memory");
+                         : "xmm0", "xmm1", "xmm2", "memory");
+    StoreDivideSinkBits(Result[Lane]);
 #else
     if (Lane == 7)
         StoreDivideSinkBits(0x41700000ULL);
