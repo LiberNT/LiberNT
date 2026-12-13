@@ -294,10 +294,20 @@ Done:
     RemoveDirectoryW(Folder);
 }
 
+static COLORREF
+ExplorerSysColor(INT Index)
+{
+    typedef BOOL(WINAPI * PFN_GET_TABLE)(BOOL, INT, COLORREF *);
+    PFN_GET_TABLE pGet = (PFN_GET_TABLE)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
+    COLORREF Colors[COLOR_MENUBAR + 1];
+
+    return pGet && pGet(FALSE, _countof(Colors), Colors) ? Colors[Index] : GetSysColor(Index);
+}
+
 static VOID
 CheckPixel(PCSTR Name, HDC Dc, LONG X, LONG Y, INT Index)
 {
-    const COLORREF Pixel = GetPixel(Dc, X, Y), Expected = GetSysColor(Index);
+    const COLORREF Pixel = GetPixel(Dc, X, Y), Expected = ExplorerSysColor(Index);
 
     ok(Pixel == Expected, "The %s is %06lx at %ld,%ld instead of the system color %d, %06lx\n", Name, Pixel, X, Y, Index,
        Expected);
