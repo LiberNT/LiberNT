@@ -2499,7 +2499,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeFmax)
         return FALSE;
     if (*vex_256 && (!(*packed_double_operands || *packed_single_operands) ||
-                     *operation == _FpCodeSquareRoot || *addsub_operands || *horizontal_operands))
+                     *addsub_operands || *horizontal_operands))
         return FALSE;
 
     modrm_pos = opcode_pos + 1;
