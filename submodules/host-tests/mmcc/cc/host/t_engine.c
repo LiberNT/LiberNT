@@ -545,6 +545,8 @@ TestDirtyEnumerate(void)
 {
     static const ULONG64 Lsn[3] = { 100, 200, 150 };
     static const ULONG64 Offset[3] = { 64, PAGE_SIZE + 64, 3 * PAGE_SIZE - 16 };
+    static const ULONG64 PageOffset[3] = { 0, PAGE_SIZE, 2 * PAGE_SIZE };
+    static const ULONG PageLength[3] = { PAGE_SIZE, PAGE_SIZE, 2 * PAGE_SIZE };
     TEST_FILE File;
     CC_CACHE Cache;
     CC_MAP Map;
@@ -565,7 +567,7 @@ TestDirtyEnumerate(void)
     CHECK(Report.Count == 3);
     for (i = 0; i < 3 && i < Report.Count; i++)
     {
-        CHECK(Report.Offset[i] == Offset[i] && Report.Length[i] == 32);
+        CHECK(Report.Offset[i] == PageOffset[i] && Report.Length[i] == PageLength[i]);
         CHECK(Report.Oldest[i] == Lsn[i] && Report.Newest[i] == Lsn[i]);
     }
 
@@ -641,7 +643,7 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(Map.DirtyPages == 0);
     Report.Map = &Map;
     CHECK(CcBcbEnumerateDirty(&Map, CollectDirtyBcb, &Report) == 9 && Report.Count == 1);
-    CHECK(Report.Offset[0] == 3 * PAGE_SIZE + 64 && Report.Length[0] == 32);
+    CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Length[0] == PAGE_SIZE);
     CHECK(Report.Oldest[0] == 9 && Report.Newest[0] == 9);
 
     __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
@@ -663,7 +665,7 @@ TestBcbCompleteFlushDuringFlush(void)
     CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 0 && Newest == 0);
     Report.Count = 0;
     CHECK(CcBcbEnumerateDirty(&Map, CollectDirtyBcb, &Report) == 0 && Report.Count == 1);
-    CHECK(Report.Offset[0] == 3 * PAGE_SIZE + 64 && Report.Length[0] == 32);
+    CHECK(Report.Offset[0] == 3 * PAGE_SIZE && Report.Length[0] == PAGE_SIZE);
     CHECK(Report.Oldest[0] == 0 && Report.Newest[0] == 0);
 
 Release:

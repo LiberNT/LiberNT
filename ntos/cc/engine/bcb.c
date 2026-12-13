@@ -734,8 +734,9 @@ CcBcbEnumerateDirty(
 
         CC_ASSERT(Bcb->ReferenceCount < 0x7fffffffL);
         Bcb->ReferenceCount++;
-        FileOffset = Bcb->FileOffset;
-        Length = Bcb->Length;
+        FileOffset = Bcb->FileOffset & ~((ULONG64)PAGE_SIZE - 1);
+        CC_ASSERT(Bcb->FileOffset + Bcb->Length + PAGE_SIZE - 1 - FileOffset <= MAXULONG);
+        Length = (ULONG)(((Bcb->FileOffset + Bcb->Length + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1)) - FileOffset);
         Oldest = Bcb->OldestLsn;
         Newest = Bcb->NewestLsn;
         CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
