@@ -1702,6 +1702,10 @@ Texture *ImportRetained(const DWM_WIN *Window)
         !Result(State.Device->CreateShaderResourceView(Source->Resource, NULL, &Source->Sampled.View),
                 "CreateShaderResourceView client"))
         return NULL;
+    Source->Sampled.Resource = Source->Resource;
+    Source->Sampled.Width = (LONG)Window->DxWidth;
+    Source->Sampled.Height = (LONG)Window->DxHeight;
+    Source->Sampled.Format = (DXGI_FORMAT)Window->DxFormat;
     return &Source->Sampled;
 }
 
