@@ -138,6 +138,120 @@ static void CheckFormatNumbers(D3D_DRIVER_TYPE type, const char *name)
     ID3D11Device_Release(device);
 }
 
+static BOOL ShareableFormat(UINT format, D3D_FEATURE_LEVEL level)
+{
+    if (level < D3D_FEATURE_LEVEL_10_0)
+    {
+        switch (format)
+        {
+            case DXGI_FORMAT_R16G16B16A16_FLOAT: case DXGI_FORMAT_R10G10B10A2_UNORM:
+            case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            case DXGI_FORMAT_R8G8_UNORM: case DXGI_FORMAT_R8_UNORM: case DXGI_FORMAT_A8_UNORM:
+            case DXGI_FORMAT_BC1_UNORM: case DXGI_FORMAT_BC1_UNORM_SRGB:
+            case DXGI_FORMAT_BC2_UNORM: case DXGI_FORMAT_BC2_UNORM_SRGB:
+            case DXGI_FORMAT_BC3_UNORM: case DXGI_FORMAT_BC3_UNORM_SRGB:
+            case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8X8_UNORM:
+            case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+                return TRUE;
+            default:
+                return FALSE;
+        }
+    }
+    return (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_R32G32B32A32_SINT)
+            || (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
+            || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
+            || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
+            || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
+            || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_P010)
+            || (format >= DXGI_FORMAT_420_OPAQUE && format <= DXGI_FORMAT_Y216);
+}
+
+static BOOL DisplayableFormat(UINT format)
+{
+    return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+            || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
+            || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_YUY2;
+}
+
+static BOOL LogicOpFormat(UINT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32_UINT: case DXGI_FORMAT_R16G16B16A16_UINT:
+        case DXGI_FORMAT_R32G32_UINT: case DXGI_FORMAT_R10G10B10A2_UINT: case DXGI_FORMAT_R8G8B8A8_UINT:
+        case DXGI_FORMAT_R16G16_UINT: case DXGI_FORMAT_R32_UINT: case DXGI_FORMAT_R8G8_UINT:
+        case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R8_UINT:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static void CheckLevel(D3D_DRIVER_TYPE type, D3D_FEATURE_LEVEL level)
+{
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options = {0};
+    ID3D11Device *device = NULL;
+    UINT format, support2;
+    HRESULT hr;
+
+    hr = D3D11CreateDevice(NULL, type, NULL, 0, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL);
+    if (FAILED(hr))
+    {
+        skip("driver type %u has no level %#x: %#lx\n", type, level, hr);
+        return;
+    }
+    ID3D11Device_CheckFeatureSupport(device, D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options));
+    for (format = 1; format <= DXGI_FORMAT_B4G4R4A4_UNORM; ++format)
+    {
+        const BOOL compressed11 = format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB;
+        UINT support = 0, levels = 0xcdcdcdcd;
+
+        if (!KnownFormat(format)) continue;
+        ID3D11Device_CheckFormatSupport(device, format, &support);
+        ok(!(support & D3D11_FORMAT_SUPPORT_BLENDABLE) || (support & D3D11_FORMAT_SUPPORT_RENDER_TARGET),
+           "type %u, level %#x, format %u: blendable, no target in %#x\n", type, level, format, support);
+        hr = Support2(device, format, &support2);
+        ok(hr == (support2 ? S_OK : E_FAIL), "type %u, level %#x, format %u: %#lx, %#x\n", type, level, format, hr,
+           support2);
+        if (support)
+            ok(!!(support2 & D3D11_FORMAT_SUPPORT2_SHAREABLE) == ShareableFormat(format, level),
+               "type %u, level %#x, format %u: shareable in %#x\n", type, level, format, support2);
+        if (support)
+            ok(!!(support2 & D3D11_FORMAT_SUPPORT2_DISPLAYABLE) == DisplayableFormat(format),
+               "type %u, level %#x, format %u: displayable in %#x\n", type, level, format, support2);
+        if (support)
+            ok(!!(support2 & D3D11_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP) == (options.OutputMergerLogicOp
+                    && level >= D3D_FEATURE_LEVEL_10_0 && LogicOpFormat(format)),
+               "type %u, level %#x, format %u: logic op in %#x\n", type, level, format, support2);
+        hr = ID3D11Device_CheckMultisampleQualityLevels(device, format, 1, &levels);
+        if (compressed11 && level < D3D_FEATURE_LEVEL_11_0)
+            ok(hr == E_INVALIDARG && levels == 0xcdcdcdcd, "type %u, level %#x, format %u: %#lx, %#x levels\n", type,
+               level, format, hr, levels);
+        else
+            ok(hr == S_OK && levels == 1, "type %u, level %#x, format %u: %#lx, %#x levels\n", type, level, format, hr,
+               levels);
+    }
+    if (level < D3D_FEATURE_LEVEL_10_0)
+    {
+        hr = Support2(device, DXGI_FORMAT_R10G10B10A2_UNORM, &support2);
+        ok(hr == S_OK && (support2 & D3D11_FORMAT_SUPPORT2_DISPLAYABLE) && (support2 & D3D11_FORMAT_SUPPORT2_SHAREABLE),
+           "type %u, level %#x, R10G10B10A2_UNORM: %#lx, %#x\n", type, level, hr, support2);
+    }
+    ID3D11Device_Release(device);
+}
+
+static void CheckLevels(D3D_DRIVER_TYPE type)
+{
+    static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_11_1,
+            D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3,
+            D3D_FEATURE_LEVEL_9_2, D3D_FEATURE_LEVEL_9_1};
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(levels); ++i)
+        CheckLevel(type, levels[i]);
+}
+
 START_TEST(format_rules)
 {
     static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -149,6 +263,8 @@ START_TEST(format_rules)
 
     CheckFormatNumbers(D3D_DRIVER_TYPE_WARP, "WARP");
     CheckFormatNumbers(D3D_DRIVER_TYPE_HARDWARE, "hardware");
+    CheckLevels(D3D_DRIVER_TYPE_WARP);
+    CheckLevels(D3D_DRIVER_TYPE_HARDWARE);
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1, D3D11_SDK_VERSION, &device, NULL, NULL);
     if (FAILED(hr))
