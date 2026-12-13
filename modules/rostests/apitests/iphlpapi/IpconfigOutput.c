@@ -10,6 +10,7 @@
 #include <iphlpapi.h>
 #include <stdio.h>
 
+/* Fails when ipconfig does, or when its output does not fit */
 static
 BOOL
 CaptureIpconfig(PCHAR Output, DWORD Size)
@@ -19,15 +20,18 @@ CaptureIpconfig(PCHAR Output, DWORD Size)
     PROCESS_INFORMATION Process;
     WCHAR Command[MAX_PATH];
     HANDLE Read, Write;
-    DWORD Total = 0, Count;
+    DWORD Total = 0, Count, Length, ExitCode = ERROR_GEN_FAILURE;
     BOOL Ret;
+
+    Length = GetSystemDirectoryW(Command, RTL_NUMBER_OF(Command) - 20);
+    if (Length == 0 || Length >= RTL_NUMBER_OF(Command) - 20)
+        return FALSE;
+    wcscat(Command, L"\\ipconfig.exe /all");
 
     if (!CreatePipe(&Read, &Write, &Attributes, 0))
         return FALSE;
     SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
 
-    GetSystemDirectoryW(Command, RTL_NUMBER_OF(Command) - 20);
-    wcscat(Command, L"\\ipconfig.exe /all");
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdOutput = Write;
     Startup.hStdError = Write;
@@ -37,12 +41,47 @@ CaptureIpconfig(PCHAR Output, DWORD Size)
     {
         while (Total < Size - 1 && ReadFile(Read, Output + Total, Size - 1 - Total, &Count, NULL) && Count != 0)
             Total += Count;
+        /* A full buffer may miss the end of the output, and closing the pipe ends a child that still writes */
+        CloseHandle(Read);
+        Read = NULL;
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        if (!GetExitCodeProcess(Process.hProcess, &ExitCode))
+            ExitCode = ERROR_GEN_FAILURE;
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
     }
-    CloseHandle(Read);
+    if (Read != NULL)
+        CloseHandle(Read);
     Output[Total] = ANSI_NULL;
-    return Ret;
+    ok(!Ret || ExitCode == 0, "ipconfig returned %lu\n", ExitCode);
+    ok(Total < Size - 1, "The output of ipconfig does not fit in %lu bytes\n", Size);
+    return Ret && ExitCode == 0 && Total < Size - 1;
+}
+
+/* The list can grow between asking for its size and reading it */
+static
+PIP_ADAPTER_INFO
+GetAdapterList(PULONG Error)
+{
+    PIP_ADAPTER_INFO Adapters = NULL, Larger;
+    ULONG Size = 0;
+
+    while ((*Error = GetAdaptersInfo(Adapters, &Size)) == ERROR_BUFFER_OVERFLOW)
+    {
+        Larger = Adapters ? HeapReAlloc(GetProcessHeap(), 0, Adapters, Size) : HeapAlloc(GetProcessHeap(), 0, Size);
+        if (Larger == NULL)
+        {
+            *Error = ERROR_NOT_ENOUGH_MEMORY;
+            break;
+        }
+        Adapters = Larger;
+    }
+    if (*Error != ERROR_SUCCESS && Adapters != NULL)
+    {
+        HeapFree(GetProcessHeap(), 0, Adapters);
+        Adapters = NULL;
+    }
+    return Adapters;
 }
 
 START_TEST(IpconfigOutput)
@@ -51,19 +90,23 @@ START_TEST(IpconfigOutput)
     PIP_ADAPTER_INFO Adapters, Adapter;
     PCHAR Mac, Line, Found;
     CHAR Address[32];
-    ULONG Size = 0, Checked = 0;
+    ULONG Error, Checked = 0;
 
-    if (GetAdaptersInfo(NULL, &Size) != ERROR_BUFFER_OVERFLOW)
+    Adapters = GetAdapterList(&Error);
+    if (Error == ERROR_NO_DATA)
     {
         skip("No network adapter\n");
         return;
     }
-    Adapters = HeapAlloc(GetProcessHeap(), 0, Size);
-    ok(Adapters != NULL, "No memory\n");
+    ok_dec(Error, ERROR_SUCCESS);
     if (Adapters == NULL)
         return;
-    ok_dec(GetAdaptersInfo(Adapters, &Size), ERROR_SUCCESS);
-    ok(CaptureIpconfig(Output, sizeof(Output)), "ipconfig did not start, error %lu\n", GetLastError());
+    if (!CaptureIpconfig(Output, sizeof(Output)))
+    {
+        ok(FALSE, "No complete output from ipconfig\n");
+        HeapFree(GetProcessHeap(), 0, Adapters);
+        return;
+    }
 
     for (Adapter = Adapters; Adapter != NULL; Adapter = Adapter->Next)
     {
