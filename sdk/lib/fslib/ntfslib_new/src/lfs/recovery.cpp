@@ -236,6 +236,7 @@ private:
     }
 
     NTSTATUS Prepare();
+    void PlaceTailCopy(_In_ ULONG Index);
     BOOLEAN ReadLogPage(_In_ ULONGLONG Offset, _Out_writes_bytes_(PageSize) PUCHAR Page);
     PUCHAR HomePage(_In_ ULONGLONG Home);
     PUCHAR FindStartPage(_In_ ULONGLONG Lsn, _In_ ULONGLONG Home, _In_ ULONG InPage, _Out_ LONG* Source);
@@ -429,6 +430,12 @@ LogRecovery::Prepare()
         if (!BufferValid[Index])
             continue;
 
+        if (BufferPageCount == LfsV1BufferPageCount)
+        {
+            PlaceTailCopy(Index);
+            continue;
+        }
+
         Offset = LsnToOffset(Header->LastLsnOrFileOffset);
         InPage = (ULONG)(Offset & (PageSize - 1));
         if (InPage >= PageDataOffset &&
@@ -440,6 +447,28 @@ LogRecovery::Prepare()
     }
 
     return STATUS_SUCCESS;
+}
+
+/* A 1.1 tail copy names the file offset of the page it stands for where every other page carries its last LSN */
+void
+LogRecovery::PlaceTailCopy(_In_ ULONG Index)
+{
+    PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Buffers + Index * PageSize);
+    ULONGLONG Home = Header->LastLsnOrFileOffset;
+
+    ASSERT(BufferValid[Index]);
+    ASSERT(BufferHome[Index] == NoLsn);
+
+    if (Home < FirstLogPage || Home >= LogSize || (Home & (PageSize - 1)) != 0 ||
+        !(Header->Flags & LfsPageRecordEnd) ||
+        Header->NextRecordOffset < PageDataOffset || Header->NextRecordOffset > PageSize)
+    {
+        BufferValid[Index] = FALSE;
+        return;
+    }
+
+    BufferHome[Index] = Home;
+    Header->LastLsnOrFileOffset = Header->LastEndLsn;
 }
 
 PUCHAR
