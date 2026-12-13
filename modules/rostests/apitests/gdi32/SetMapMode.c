@@ -297,8 +297,6 @@ typedef struct _EXTENT_READER
     ULONG WrongCount;
 } EXTENT_READER;
 
-static EXTENT_READER Reader;
-
 static void Check_Extents(HDC hDC, const char *When, const char *Name)
 {
     SIZE Extent = { 0, 0 };
@@ -372,44 +370,48 @@ static BOOL ReadScreenExtent(SIZE *Extent)
 
 static DWORD WINAPI ExtentReader(LPVOID Parameter)
 {
+    EXTENT_READER *Reader = Parameter;
     SIZE Extent;
 
     do
     {
         if (!ReadScreenExtent(&Extent))
         {
-            Reader.FailedCount++;
+            Reader->FailedCount++;
         }
         else
         {
-            Reader.ReadCount++;
-            if ((Extent.cx != Reader.Modes[0].cx || Extent.cy != -Reader.Modes[0].cy) &&
-                (Extent.cx != Reader.Modes[1].cx || Extent.cy != -Reader.Modes[1].cy))
+            Reader->ReadCount++;
+            if ((Extent.cx != Reader->Modes[0].cx || Extent.cy != -Reader->Modes[0].cy) &&
+                (Extent.cx != Reader->Modes[1].cx || Extent.cy != -Reader->Modes[1].cy))
             {
-                Reader.Wrong = Extent;
-                Reader.WrongCount++;
+                Reader->Wrong = Extent;
+                Reader->WrongCount++;
             }
         }
-        SetEvent(Reader.Started);
-    } while (!InterlockedCompareExchange(&Reader.Stop, 0, 0));
+        SetEvent(Reader->Started);
+    } while (!InterlockedCompareExchange(&Reader->Stop, 0, 0));
     return 0;
 }
 
 /* Returns whether the mode was changed */
 static BOOL Change_Mode(DEVMODEW *From, DEVMODEW *To, const char *When)
 {
+    EXTENT_READER *Reader = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Reader));
     HANDLE Waits[2] = { NULL, NULL };
     DWORD Wait = WAIT_FAILED;
     LONG Result;
 
-    ZeroMemory(&Reader, sizeof(Reader));
-    Reader.Modes[0].cx = From->dmPelsWidth;
-    Reader.Modes[0].cy = From->dmPelsHeight;
-    Reader.Modes[1].cx = To->dmPelsWidth;
-    Reader.Modes[1].cy = To->dmPelsHeight;
-    Reader.Started = Waits[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Reader != NULL, "%s: no memory for the reader\n", When);
+    if (!Reader)
+        return FALSE;
+    Reader->Modes[0].cx = From->dmPelsWidth;
+    Reader->Modes[0].cy = From->dmPelsHeight;
+    Reader->Modes[1].cx = To->dmPelsWidth;
+    Reader->Modes[1].cy = To->dmPelsHeight;
+    Reader->Started = Waits[0] = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (Waits[0])
-        Waits[1] = CreateThread(NULL, 0, ExtentReader, NULL, 0, NULL);
+        Waits[1] = CreateThread(NULL, 0, ExtentReader, Reader, 0, NULL);
     ok(Waits[1] != NULL, "%s: the reader could not be started, error %lu\n", When, GetLastError());
     if (Waits[1])
     {
@@ -420,21 +422,25 @@ static BOOL Change_Mode(DEVMODEW *From, DEVMODEW *To, const char *When)
     ok(Result == DISP_CHANGE_SUCCESSFUL, "%s: the mode change gave %ld\n", When, Result);
     if (Waits[1])
     {
-        InterlockedExchange(&Reader.Stop, TRUE);
+        InterlockedExchange(&Reader->Stop, TRUE);
         Wait = WaitForSingleObject(Waits[1], GUARD_TIME);
         ok(Wait == WAIT_OBJECT_0, "%s: the reader did not end, wait %lu\n", When, Wait);
         if (Wait == WAIT_OBJECT_0)
         {
-            ok(Reader.FailedCount == 0 && Reader.ReadCount != 0, "%s: %lu of %lu reads failed\n", When,
-               Reader.FailedCount, Reader.FailedCount + Reader.ReadCount);
-            ok(Reader.WrongCount == 0, "%s: %lu reads during the change gave the size of neither mode, the last one %ldx%ld\n",
-               When, Reader.WrongCount, Reader.Wrong.cx, -Reader.Wrong.cy);
+            ok(Reader->FailedCount == 0 && Reader->ReadCount != 0, "%s: %lu of %lu reads failed\n", When,
+               Reader->FailedCount, Reader->FailedCount + Reader->ReadCount);
+            ok(Reader->WrongCount == 0, "%s: %lu reads during the change gave the size of neither mode, the last one %ldx%ld\n",
+               When, Reader->WrongCount, Reader->Wrong.cx, -Reader->Wrong.cy);
         }
         CloseHandle(Waits[1]);
     }
-    /* A reader that did not end still uses the event */
-    if (Waits[0] && (!Waits[1] || Wait == WAIT_OBJECT_0))
-        CloseHandle(Waits[0]);
+    /* A reader that did not end still uses its event and its data */
+    if (!Waits[1] || Wait == WAIT_OBJECT_0)
+    {
+        if (Waits[0])
+            CloseHandle(Waits[0]);
+        HeapFree(GetProcessHeap(), 0, Reader);
+    }
     return Result == DISP_CHANGE_SUCCESSFUL;
 }
 
