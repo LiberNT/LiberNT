@@ -999,7 +999,13 @@ IntListReplySize(PCWSTR Reply, BOOL HasStrings, LRESULT Result)
     if (Result < 0)
         return 0;
     if (!HasStrings)
-        return PsGetCurrentProcessWow64Process() ? sizeof(ULONG) : sizeof(ULONG_PTR);
+    {
+#ifdef _WIN64
+        if (PsGetCurrentProcessWow64Process())
+            return sizeof(ULONG);
+#endif
+        return sizeof(ULONG_PTR);
+    }
     return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
 }
 
