@@ -2379,7 +2379,7 @@ RamdiskCreateRamdisk(IN PDEVICE_OBJECT DeviceObject,
     if (DiskType <= RAMDISK_MEMORY_MAPPED_DISK)
     {
         /* Validate the file name */
-        FileNameStart = (PWCHAR)((ULONG_PTR)Input + Length);
+        FileNameStart = (PWCHAR)((ULONG_PTR)Input + (Length & ~(sizeof(WCHAR) - 1)));
         FileNameEnd = Input->FileName + 1;
         while ((FileNameEnd < FileNameStart) && *(FileNameEnd)) FileNameEnd++;
         if (FileNameEnd == FileNameStart) return STATUS_INVALID_PARAMETER;

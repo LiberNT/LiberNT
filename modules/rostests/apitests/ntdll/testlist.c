@@ -328,6 +328,7 @@ extern void func_SehHandlerLocals(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
+extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_UserModeException(void);
 #endif
@@ -667,6 +668,7 @@ const struct test winetest_testlist[] =
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
+    { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "UserModeException",              func_UserModeException },
 #endif

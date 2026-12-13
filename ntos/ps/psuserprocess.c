@@ -1113,6 +1113,34 @@ C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS32, EnvironmentSize) == 0x290);
 C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS32, LoaderThreads) == 0x2A0);
 
 static
+ULONG
+PspProcessParameters32Size(
+    _In_ PRTL_USER_PROCESS_PARAMETERS Captured)
+{
+    PUNICODE_STRING Strings[] =
+    {
+        &Captured->CurrentDirectory.DosPath,
+        &Captured->DllPath,
+        &Captured->ImagePathName,
+        &Captured->CommandLine,
+        &Captured->WindowTitle,
+        &Captured->DesktopInfo,
+        &Captured->ShellInfo,
+        &Captured->RuntimeData,
+    };
+    ULONG Size = sizeof(RTL_USER_PROCESS_PARAMETERS32);
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Strings); Index++)
+    {
+        if (Strings[Index]->Buffer == NULL) continue;
+        Size += ALIGN_UP_BY(Strings[Index]->MaximumLength, sizeof(ULONG));
+    }
+
+    return Size;
+}
+
+static
 BOOLEAN
 PspCopyParameterString32(
     _Out_ PUNICODE_STRING32 Target,
@@ -1120,6 +1148,7 @@ PspCopyParameterString32(
     _In_ PRTL_USER_PROCESS_PARAMETERS Captured,
     _In_ SIZE_T Length,
     _Inout_ PUCHAR Block32,
+    _In_ ULONG Size32,
     _In_ ULONG Base32,
     _Inout_ PULONG Offset32)
 {
@@ -1130,7 +1159,9 @@ PspCopyParameterString32(
 
     if (Offset > Length ||
         Source->MaximumLength > Length - Offset ||
-        Source->Length > Source->MaximumLength)
+        Source->Length > Source->MaximumLength ||
+        *Offset32 > Size32 ||
+        ALIGN_UP_BY(Source->MaximumLength, sizeof(ULONG)) > Size32 - *Offset32)
     {
         return FALSE;
     }
@@ -1182,21 +1213,21 @@ PspBuildProcessParameters32(
     Parameters32->LoaderThreads = Captured->LoaderThreads;
 
     if (!PspCopyParameterString32(&Parameters32->CurrentDirectory.DosPath, &Captured->CurrentDirectory.DosPath,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->DllPath, &Captured->DllPath,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->ImagePathName, &Captured->ImagePathName,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->CommandLine, &Captured->CommandLine,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->WindowTitle, &Captured->WindowTitle,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->DesktopInfo, &Captured->DesktopInfo,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->ShellInfo, &Captured->ShellInfo,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->RuntimeData, &Captured->RuntimeData,
-                                  Captured, Length, Block32, Base32, &Offset32))
+                                  Captured, Length, Block32, Size32, Base32, &Offset32))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1373,7 +1404,7 @@ PspWriteProcessParameters(
     if (NT_SUCCESS(Status) && Process->WoW64Process != NULL)
     {
         ZeroBits = MAXLONG;
-        Size32 = sizeof(RTL_USER_PROCESS_PARAMETERS32) + ALIGN_UP_BY(Length, sizeof(ULONG));
+        Size32 = PspProcessParameters32Size(Captured);
         Block32 = ExAllocatePoolWithTag(PagedPool, Size32, TAG_PS_PROCESS_PARAMETERS);
         if (Block32 == NULL) Status = STATUS_INSUFFICIENT_RESOURCES;
     }
