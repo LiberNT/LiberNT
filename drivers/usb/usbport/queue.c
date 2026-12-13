@@ -1550,8 +1550,13 @@ USBPORT_AbortEndpoint(IN PDEVICE_OBJECT FdoDevice,
     PUSBPORT_TRANSFER PendingTransfer;
     PLIST_ENTRY ActiveList;
     PUSBPORT_TRANSFER ActiveTransfer;
+    KIRQL OldIrql;
 
     DPRINT_CORE("USBPORT_AbortEndpoint: Irp - %p\n", Irp);
+
+    /* Once the abort request is completed, the pipe can be closed and the endpoint freed */
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    InterlockedIncrement(&Endpoint->TimeoutPin);
 
     KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
 
@@ -1634,4 +1639,7 @@ USBPORT_AbortEndpoint(IN PDEVICE_OBJECT FdoDevice,
 
     USBPORT_FlushPendingTransfers(Endpoint);
     USBPORT_FlushCancelList(Endpoint);
+
+    InterlockedDecrement(&Endpoint->TimeoutPin);
+    KeLowerIrql(OldIrql);
 }
