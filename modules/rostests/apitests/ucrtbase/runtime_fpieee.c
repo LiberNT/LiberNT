@@ -9646,7 +9646,7 @@ static void TriggerVexPackedMinMaxDoubleInvalid(int Max, int Wide, int Memory)
 }
 
 DECLSPEC_NOINLINE
-static void TriggerVexPackedAddsubSingle256UpperInexact(int Lane1)
+static void TriggerVexPackedAddsubSingle256UpperInexact(int Lane1, int Memory)
 {
 #if defined(_M_AMD64)
     unsigned int Destination[8];
@@ -9663,23 +9663,34 @@ static void TriggerVexPackedAddsubSingle256UpperInexact(int Lane1)
     }
     Left[Lane] = 0x3f8ccccdU;
     Right[Lane] = 0x3e4ccccdU;
-    __asm__ __volatile__("vmovups %[destination], %%ymm2\n\t"
-                         "vmovups %[left], %%ymm0\n\t"
-                         "vmovups %[right], %%ymm1\n\t"
-                         "vaddsubps %%ymm1, %%ymm0, %%ymm2\n\t"
-                         "vextractf128 $1, %%ymm2, %%xmm4\n\t"
-                         "movq %%xmm4, %[sink]"
-                         : [sink] "=m" (DivideSink)
-                         : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
-                         : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
+    if (Memory)
+        __asm__ __volatile__("vmovups %[destination], %%ymm2\n\t"
+                             "vmovups %[left], %%ymm0\n\t"
+                             "vaddsubps %[right], %%ymm0, %%ymm2\n\t"
+                             "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                             "movq %%xmm4, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "xmm0", "xmm2", "xmm4", "memory");
+    else
+        __asm__ __volatile__("vmovups %[destination], %%ymm2\n\t"
+                             "vmovups %[left], %%ymm0\n\t"
+                             "vmovups %[right], %%ymm1\n\t"
+                             "vaddsubps %%ymm1, %%ymm0, %%ymm2\n\t"
+                             "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                             "movq %%xmm4, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
 #else
     (void)Lane1;
+    (void)Memory;
     StoreDivideSinkBits(0);
 #endif
 }
 
 DECLSPEC_NOINLINE
-static void TriggerVexPackedAddsubDouble256UpperInexact(int Lane1)
+static void TriggerVexPackedAddsubDouble256UpperInexact(int Lane1, int Memory)
 {
 #if defined(_M_AMD64)
     unsigned long long Destination[4];
@@ -9696,18 +9707,30 @@ static void TriggerVexPackedAddsubDouble256UpperInexact(int Lane1)
     }
     Left[Lane] = 0x3ff199999999999aULL;
     Right[Lane] = 0x3fc999999999999aULL;
-    __asm__ __volatile__("vmovupd %[destination], %%ymm2\n\t"
-                         "vmovupd %[left], %%ymm0\n\t"
-                         "vmovupd %[right], %%ymm1\n\t"
-                         "vaddsubpd %%ymm1, %%ymm0, %%ymm2\n\t"
-                         "vextractf128 $1, %%ymm2, %%xmm4\n\t"
-                         "pshufd $0xd, %%xmm4, %%xmm4\n\t"
-                         "movq %%xmm4, %[sink]"
-                         : [sink] "=m" (DivideSink)
-                         : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
-                         : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
+    if (Memory)
+        __asm__ __volatile__("vmovupd %[destination], %%ymm2\n\t"
+                             "vmovupd %[left], %%ymm0\n\t"
+                             "vaddsubpd %[right], %%ymm0, %%ymm2\n\t"
+                             "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                             "pshufd $0xd, %%xmm4, %%xmm4\n\t"
+                             "movq %%xmm4, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "xmm0", "xmm2", "xmm4", "memory");
+    else
+        __asm__ __volatile__("vmovupd %[destination], %%ymm2\n\t"
+                             "vmovupd %[left], %%ymm0\n\t"
+                             "vmovupd %[right], %%ymm1\n\t"
+                             "vaddsubpd %%ymm1, %%ymm0, %%ymm2\n\t"
+                             "vextractf128 $1, %%ymm2, %%xmm4\n\t"
+                             "pshufd $0xd, %%xmm4, %%xmm4\n\t"
+                             "movq %%xmm4, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (Destination[0]), [left] "m" (Left[0]), [right] "m" (Right[0])
+                             : "xmm0", "xmm1", "xmm2", "xmm4", "memory");
 #else
     (void)Lane1;
+    (void)Memory;
     StoreDivideSinkBits(0);
 #endif
 }
@@ -11231,9 +11254,9 @@ START_TEST(runtime_fpieee_child)
             int Lane1 = strstr(Mode, "lane5") != NULL || strstr(Mode, "lane3") != NULL;
 
             if (strstr(Mode, "vaddsubps256") != NULL)
-                TriggerVexPackedAddsubSingle256UpperInexact(Lane1);
+                TriggerVexPackedAddsubSingle256UpperInexact(Lane1, MemoryMode);
             else
-                TriggerVexPackedAddsubDouble256UpperInexact(Lane1);
+                TriggerVexPackedAddsubDouble256UpperInexact(Lane1, MemoryMode);
         }
         else if (strstr(Mode, "addsubps") != NULL || strstr(Mode, "addsubpd") != NULL)
         {
@@ -15006,9 +15029,13 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "vmaxpd256invalidrawkeepresume", "raw:c0000090:0:0:-1:1:20050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
     RunFpieeeCase(ExePath, "memvmaxpd256invalidrawkeepresume", "raw:c0000090:0:0:-1:1:20050000100000001800000010000000000000000000f83f000000000000000003000000000000000000000000000000010000000000f07f000000000000000003000000000000000000000000000000000000000000f83f000000000000000002000000000000000000000000000000:3ff8000000000000:0;");
     RunFpieeeCase(ExePath, "vaddsubps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:400000003f666667:0;");
+    RunFpieeeCase(ExePath, "memvaddsubps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:40000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766663f00000000000000000000000001000000000000000000000000000000:400000003f666667:0;");
     RunFpieeeCase(ExePath, "vaddsubps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:3fa6666700000000:0;");
+    RunFpieeeCase(ExePath, "memvaddsubps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:3fa6666700000000:0;");
     RunFpieeeCase(ExePath, "vaddsubpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:400000003feccccc:0;");
+    RunFpieeeCase(ExePath, "memvaddsubpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:400000003feccccc:0;");
     RunFpieeeCase(ExePath, "vaddsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:3ff4cccc00000000:0;");
+    RunFpieeeCase(ExePath, "memvaddsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:200000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000cdccccccccccf43f000000000000000003000000000000000000000000000000:3ff4cccc00000000:0;");
     RunFpieeeCase(ExePath, "vhaddps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:400000003fa66667:0;");
     RunFpieeeCase(ExePath, "memvhaddps256lane4inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:400000003fa66667:0;");
     RunFpieeeCase(ExePath, "vhaddps256lane5inexactrawkeepresume", "raw:c000008f:0:0:-1:1:20000000010000000900000001000000cdcc8c3f00000000000000000000000001000000000000000000000000000000cdcc4c3e000000000000000000000000010000000000000000000000000000006766a63f00000000000000000000000001000000000000000000000000000000:3fa6666740000000:0;");
