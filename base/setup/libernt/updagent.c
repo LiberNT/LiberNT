@@ -1024,17 +1024,10 @@ RestartToInstall(VOID)
     }
 }
 
-static VOID
-ShowError(
-    _In_ HWND hwndDlg,
-    _In_ UINT MessageId,
-    _In_ DWORD Error)
+static const UINT StageActivities[] =
 {
-    WCHAR Text[512];
-
-    LoadPrintfW(Text, ARRAYSIZE(Text), MessageId, Error);
-    SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL, Text);
-}
+    IDS_UPDATE_DOWNLOADING, IDS_UPDATE_VERIFYING, IDS_UPDATE_EXTRACTING, IDS_UPDATE_PREPARING
+};
 
 static INT_PTR
 CALLBACK
@@ -1134,15 +1127,11 @@ ShowStageProgress(
     _In_ STAGE_STEP Step,
     _In_ LPARAM Value)
 {
-    static const UINT Activities[] =
-    {
-        IDS_UPDATE_DOWNLOADING, IDS_UPDATE_VERIFYING, IDS_UPDATE_EXTRACTING, IDS_UPDATE_PREPARING
-    };
     WCHAR Text[256], Done[32], Total[32];
     ULONG Percent = (ULONG)Value >> 24;
     ULONGLONG Megabytes = (ULONG)Value & 0xFFFFFF;
 
-    LoadPrintfW(Text, ARRAYSIZE(Text), Activities[Step], Update.TagName);
+    LoadPrintfW(Text, ARRAYSIZE(Text), StageActivities[Step], Update.TagName);
     SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, Text);
     if (Step == StageDownload)
     {
@@ -1166,11 +1155,28 @@ DownloadPageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam)
 {
+    static PROCESS_PAGE_LAYOUT Layout;
+    static STAGE_STEP LastStep;
+    static BOOL Failed;
     HANDLE hThread;
 
     switch (uMsg)
     {
+        case WM_INITDIALOG:
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
+            return FALSE;
+
+        case WM_SIZE:
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
+
         case SPN_SETACTIVE:
+            Failed = FALSE;
+            LastStep = StageDownload;
+            SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, L"");
+            ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_HIDE);
+            ShowDlgItem(hwndDlg, IDC_ITEM, SW_SHOW);
+            SendDlgItemMessageW(hwndDlg, IDC_PROCESSPROGRESS, PBM_SETSTATE, PBST_NORMAL, 0);
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, TRUE);
             SendDlgItemMessageW(hwndDlg, IDC_PROCESSPROGRESS, PBM_SETRANGE32, 0, 100);
             ShowStageProgress(hwndDlg, StageDownload, 0);
@@ -1184,6 +1190,8 @@ DownloadPageProc(
             return TRUE;
 
         case PM_STAGE_PROGRESS:
+            if ((STAGE_STEP)wParam < ARRAYSIZE(StageActivities))
+                LastStep = (STAGE_STEP)wParam;
             ShowStageProgress(hwndDlg, (STAGE_STEP)wParam, lParam);
             return TRUE;
 
@@ -1193,22 +1201,48 @@ DownloadPageProc(
                 Update.Staged = TRUE;
                 SetupFrameGoTo(hwndDlg, UPDATE_PAGE_READY);
             }
+            else if (wParam == ERROR_CANCELLED)
+            {
+                EndDialog(GetParent(hwndDlg), IDCANCEL);
+            }
             else
             {
-                if (wParam != ERROR_CANCELLED)
-                    ShowError(hwndDlg, IDS_UPDATE_STAGEFAILED, (DWORD)wParam);
-                EndDialog(GetParent(hwndDlg), IDCANCEL);
+                WCHAR Step[256], Activity[512], Failures[1024];
+
+                Failures[0] = UNICODE_NULL;
+                LoadPrintfW(Step, ARRAYSIZE(Step), StageActivities[LastStep], Update.TagName);
+                SetupAppendFailureLine(Failures, ARRAYSIZE(Failures), Step, (DWORD)wParam);
+                DPRINT1("Update stage failed: %S\n", Failures);
+                Failed = TRUE;
+                SetupFinishProcessPage(hwndDlg, FALSE, 0, Failures, IDS_CLOSEBTN);
+                LoadPrintfW(Activity, ARRAYSIZE(Activity), IDS_UPDATE_STAGEFAILED, (DWORD)wParam);
+                SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, Activity);
+                EnableSetupCancel(GetParent(hwndDlg), TRUE);
             }
             return TRUE;
 
         case SPN_QUERYCANCEL:
+            if (Failed)
+            {
+                EndDialog(GetParent(hwndDlg), IDCANCEL);
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+                return TRUE;
+            }
             InterlockedExchange(&Stage.Cancel, 1);
             EnableSetupCancel(GetParent(hwndDlg), FALSE);
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
             return TRUE;
 
-        case SPN_WIZBACK:
         case SPN_WIZNEXT:
+            if (Failed)
+            {
+                EndDialog(GetParent(hwndDlg), IDCANCEL);
+                return TRUE;
+            }
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+            return TRUE;
+
+        case SPN_WIZBACK:
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
             return TRUE;
     }
@@ -1809,13 +1843,30 @@ CompletePageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam)
 {
+    static PROCESS_PAGE_LAYOUT Layout;
+    static UINT LastStep;
+    static BOOL Failed;
     HWND hProgress = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
     HANDLE hThread;
     WCHAR Text[512];
 
     switch (uMsg)
     {
+        case WM_INITDIALOG:
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
+            return FALSE;
+
+        case WM_SIZE:
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
+
         case SPN_SETACTIVE:
+            Failed = FALSE;
+            LastStep = IDS_UPDATE_COMPLETETITLE;
+            SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, L"");
+            ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_HIDE);
+            ShowDlgItem(hwndDlg, IDC_ITEM, SW_SHOW);
+            SendMessageW(hProgress, PBM_SETSTATE, PBST_NORMAL, 0);
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, FALSE);
             SetWindowLongPtrW(hProgress, GWL_STYLE, GetWindowLongPtrW(hProgress, GWL_STYLE) | PBS_MARQUEE);
             SendMessageW(hProgress, PBM_SETMARQUEE, TRUE, 0);
@@ -1828,23 +1879,51 @@ CompletePageProc(
             return TRUE;
 
         case PM_COMPLETE_STEP:
-            SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), (UINT)wParam);
+            LastStep = (UINT)wParam;
+            SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), LastStep);
             return TRUE;
 
         case PM_COMPLETE_DONE:
-            SendMessageW(hProgress, PBM_SETMARQUEE, FALSE, 0);
-            if (wParam != ERROR_SUCCESS)
+            if (wParam == ERROR_SUCCESS)
             {
-                LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_COMPLETE_RETRYLOGON, Update.TagName);
-                SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL, Text);
+                SendMessageW(hProgress, PBM_SETMARQUEE, FALSE, 0);
+                EndDialog(GetParent(hwndDlg), IDOK);
+                return TRUE;
             }
-            EndDialog(GetParent(hwndDlg), wParam == ERROR_SUCCESS ? IDOK : IDCANCEL);
-            return TRUE;
+            else
+            {
+                WCHAR Step[256], Failures[1024];
+
+                Failures[0] = UNICODE_NULL;
+                Step[0] = UNICODE_NULL;
+                LoadStringW(GetModuleHandleW(NULL), LastStep, Step, ARRAYSIZE(Step));
+                SetupAppendFailureLine(Failures, ARRAYSIZE(Failures), Step, (DWORD)wParam);
+                DPRINT1("Update completion failed: %S\n", Failures);
+                Failed = TRUE;
+                SetupFinishProcessPage(hwndDlg, FALSE, 0, Failures, IDS_CLOSEBTN);
+                LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPDATE_COMPLETE_RETRYLOGON, Update.TagName);
+                SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, Text);
+                EnableSetupCancel(GetParent(hwndDlg), TRUE);
+                return TRUE;
+            }
 
         case SPN_QUERYCANCEL:
-        case SPN_WIZBACK:
+            if (Failed)
+                EndDialog(GetParent(hwndDlg), IDCANCEL);
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+            return TRUE;
+
         case SPN_WIZNEXT:
-            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, uMsg == SPN_QUERYCANCEL ? TRUE : -1);
+            if (Failed)
+            {
+                EndDialog(GetParent(hwndDlg), IDCANCEL);
+                return TRUE;
+            }
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+            return TRUE;
+
+        case SPN_WIZBACK:
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
             return TRUE;
     }
 

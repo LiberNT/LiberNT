@@ -348,6 +348,7 @@ DonePageProc(
         case SPN_SETACTIVE:
         {
             BOOL Success = pSetupData->bInstalled;
+            BOOL HasFailures = (pSetupData->FailureLog[0] != UNICODE_NULL);
             UINT TextId;
 
             pSetupData->bMustReboot = pSetupData->bUnattend || !GetShellWindow();
@@ -359,6 +360,18 @@ DonePageProc(
             SetupFrameSetTitle(hwndDlg,
                                Success ? (pSetupData->bUpgrade ? IDS_UPGRADE_DONETITLE : IDS_DONETITLE) : IDS_ABORTTITLE,
                                0);
+            if (HasFailures)
+            {
+                SetDlgItemTextW(hwndDlg, IDC_FINISH_FAILURES, pSetupData->FailureLog);
+                ShowDlgItem(hwndDlg, IDC_FINISHLOGO, SW_HIDE);
+                ShowDlgItem(hwndDlg, IDC_FINISH_FAILURES, SW_SHOW);
+            }
+            else
+            {
+                SetDlgItemTextW(hwndDlg, IDC_FINISH_FAILURES, L"");
+                ShowDlgItem(hwndDlg, IDC_FINISH_FAILURES, SW_HIDE);
+                ShowDlgItem(hwndDlg, IDC_FINISHLOGO, SW_SHOW);
+            }
             SetResText(GetDlgItem(hwndDlg, IDC_FINISHTEXT), TextId);
             SetupFrameSetButtonText(hwndDlg, IDC_FRAME_NEXT, IDS_RESTARTBTN);
             SetupFrameSetButtonText(hwndDlg, IDCANCEL, Success ? IDS_POSTPONEBTN : IDS_CLOSEBTN);
