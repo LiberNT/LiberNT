@@ -1938,11 +1938,29 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
 static BOOL
 ThemeFrameIsUnthemed(HWND hWnd, UINT Msg)
 {
-    DWORD Style = GetWindowLongW(hWnd, GWL_STYLE);
     DWORD Error = GetLastError();
+    DWORD Style;
     BOOL Unthemed;
 
-    if (Msg == WM_NCDESTROY || (Style & WS_CAPTION) != WS_CAPTION)
+    switch (Msg)
+    {
+    case WM_NCPAINT:
+    case WM_NCUAHDRAWCAPTION:
+    case WM_NCUAHDRAWFRAME:
+    case WM_NCACTIVATE:
+    case WM_NCMOUSEMOVE:
+    case WM_NCMOUSELEAVE:
+    case WM_NCLBUTTONDOWN:
+    case WM_NCHITTEST:
+    case WM_GETTITLEBARINFOEX:
+    case WM_SYSCOMMAND:
+        break;
+    default:
+        return FALSE;
+    }
+
+    Style = GetWindowLongW(hWnd, GWL_STYLE);
+    if ((Style & WS_CAPTION) != WS_CAPTION)
         return FALSE;
     Unthemed = GetNCCaptionTheme(hWnd, Style) == NULL;
     SetLastError(Error);

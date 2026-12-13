@@ -87,6 +87,68 @@ static LONG CALLBACK CountFaults(PEXCEPTION_POINTERS Info)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+static BOOL CaptureCaption(HWND hwnd, ULONG *Pixels, LONG Width, LONG Height, RECT *Close)
+{
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), Width, -Height, 1, 32, BI_RGB } };
+    TITLEBARINFOEX Title = { sizeof(Title) };
+    HDC Source, Memory;
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+    PVOID Bits;
+    BOOL Copied = FALSE;
+
+    DefWindowProcW(hwnd, WM_NCACTIVATE, TRUE, 0);
+    DefWindowProcW(hwnd, WM_NCPAINT, 1, 0);
+    SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Title);
+    *Close = Title.rgrect[5];
+    Source = GetWindowDC(hwnd);
+    Memory = CreateCompatibleDC(Source);
+    Bitmap = CreateDIBSection(Source, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    if (Source && Memory && Bitmap)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        Copied = BitBlt(Memory, 0, 0, Width, Height, Source, 0, 0, SRCCOPY);
+        GdiFlush();
+        memcpy(Pixels, Bits, Width * Height * sizeof(*Pixels));
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Memory)
+        DeleteDC(Memory);
+    if (Source)
+        ReleaseDC(hwnd, Source);
+    return Copied;
+}
+
+static void TestRestoredFrame(void)
+{
+    static ULONG Before[300 * 24], Without[300 * 24], After[300 * 24];
+    RECT CloseBefore, CloseWithout, CloseAfter;
+    HWND hwnd;
+    HRESULT hr;
+
+    hwnd = CreateWindowW(L"static", L"Restored", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 300, 200, 0, NULL, NULL, NULL);
+    ok(hwnd != NULL, "CreateWindowW failed, error %lu\n", GetLastError());
+    if (!hwnd)
+        return;
+
+    ok(CaptureCaption(hwnd, Before, 300, 24, &CloseBefore), "The first frame was not captured\n");
+    hr = SetWindowTheme(hwnd, L"", L"");
+    ok(hr == S_OK, "SetWindowTheme returned 0x%lx\n", hr);
+    ok(CaptureCaption(hwnd, Without, 300, 24, &CloseWithout), "The frame without a theme was not captured\n");
+    hr = SetWindowTheme(hwnd, NULL, NULL);
+    ok(hr == S_OK, "SetWindowTheme returned 0x%lx\n", hr);
+    ok(CaptureCaption(hwnd, After, 300, 24, &CloseAfter), "The restored frame was not captured\n");
+
+    ok(EqualRect(&CloseBefore, &CloseAfter), "The close button moved from %s to %s\n",
+       wine_dbgstr_rect(&CloseBefore), wine_dbgstr_rect(&CloseAfter));
+    ok(memcmp(Before, After, sizeof(Before)) == 0, "The themed frame did not come back\n");
+    if (memcmp(Before, Without, sizeof(Before)) == 0)
+        trace("The frame looks the same without a theme\n");
+    DestroyWindow(hwnd);
+}
+
 static void TestUnthemedFrame(void)
 {
     static const struct
@@ -151,4 +213,5 @@ START_TEST(SetWindowTheme)
 
     DestroyWindow(hwnd);
     TestUnthemedFrame();
+    TestRestoredFrame();
 }
