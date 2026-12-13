@@ -180,10 +180,10 @@ START_TEST(privateioctl)
     TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_PRESENT, &Present, sizeof(Present), "IOCTL_D3DKMT_PRESENT");
     CloseHandle(Device);
 
-    Device = CreateFileW(L"\\\\.\\DISPLAY1", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    Device = CreateFileW(L"\\\\?\\GLOBALROOT\\Device\\Video0", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (Device == INVALID_HANDLE_VALUE)
     {
-        skip("Cannot open \\\\.\\DISPLAY1 for private IOCTL isolation tests (error %lu)\n", GetLastError());
+        skip("Cannot open \\Device\\Video0 for private IOCTL isolation tests (error %lu)\n", GetLastError());
         return;
     }
     TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_GETDISPLAYMODELIST, &ModeList, sizeof(ModeList), "IOCTL_D3DKMT_GETDISPLAYMODELIST on the display device");
