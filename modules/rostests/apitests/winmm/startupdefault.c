@@ -508,8 +508,12 @@ static void check_failed_open(void)
     fail_lock = TRUE;
     mr = waveOutOpen(&wave_out, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
     ok(mr == MMSYSERR_ALLOCATED, "waveOutOpen without a lock: %u\n", mr);
+    if (mr == MMSYSERR_NOERROR)
+        waveOutClose(wave_out);
     mr = waveInOpen(&wave_in, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
     ok(mr == MMSYSERR_ALLOCATED, "waveInOpen without a lock: %u\n", mr);
+    if (mr == MMSYSERR_NOERROR)
+        waveInClose(wave_in);
     fail_lock = FALSE;
     ok(opened == NULL, "winmm opened %ls without a lock\n", opened ? opened->name : L"nothing");
 }
@@ -767,7 +771,7 @@ START_TEST(startupdefault)
     UINT count, i;
     char **argv;
     int argc = winetest_get_mainargs(&argv);
-    BOOL hooked;
+    BOOL hooked = FALSE;
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx %08lx\n", hr);
@@ -820,7 +824,8 @@ START_TEST(startupdefault)
         ok(winmm_client != NULL, "winmm registered no notification client\n");
         if (count == 2 && winmm_client)
         {
-            check_failed_open();
+            if (hooked)
+                check_failed_open();
             check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eRender, eConsole, endpoints[eRender][0].id);
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eCapture, eConsole, endpoints[eCapture][0].id);
