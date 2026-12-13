@@ -519,6 +519,7 @@ USBPORT_ArmHcWake(IN PDEVICE_OBJECT FdoDevice)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
 
     if (FdoExtension->Capabilities.SystemWake <= PowerSystemWorking ||
         FdoExtension->Capabilities.DeviceWake == PowerDeviceUnspecified ||
@@ -528,12 +529,23 @@ USBPORT_ArmHcWake(IN PDEVICE_OBJECT FdoDevice)
     }
 
     PowerState.SystemState = FdoExtension->Capabilities.SystemWake;
-    PoRequestPowerIrp(FdoExtension->CommonExtension.LowerPdoDevice,
-                      IRP_MN_WAIT_WAKE,
-                      PowerState,
-                      USBPORT_HcWakeComplete,
-                      FdoDevice,
-                      &FdoExtension->HcWakeIrp);
+    IoStatus.Information = 0;
+    IoStatus.Status = PoRequestPowerIrp(FdoExtension->CommonExtension.LowerPdoDevice,
+                                        IRP_MN_WAIT_WAKE,
+                                        PowerState,
+                                        USBPORT_HcWakeComplete,
+                                        FdoDevice,
+                                        &FdoExtension->HcWakeIrp);
+
+    /* Nobody else calls it for a request that was not sent */
+    if (!NT_SUCCESS(IoStatus.Status))
+    {
+        USBPORT_HcWakeComplete(FdoExtension->CommonExtension.LowerPdoDevice,
+                               IRP_MN_WAIT_WAKE,
+                               PowerState,
+                               FdoDevice,
+                               &IoStatus);
+    }
 }
 
 VOID
