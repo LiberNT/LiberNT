@@ -1107,6 +1107,7 @@ NtfsRememberLookupParent(
     _In_ PUNICODE_STRING Name)
 {
     PNtfsFileRecord Parent = NULL;
+    WCHAR ParentPath[RTL_NUMBER_OF(VolCB->CachedLookupParentPath)];
     PWCHAR LeafName;
     USHORT LeafLength;
     USHORT ParentLength;
@@ -1118,7 +1119,7 @@ NtfsRememberLookupParent(
                              &ParentLength,
                              &LeafName,
                              &LeafLength) ||
-        ParentLength > RTL_NUMBER_OF(VolCB->CachedLookupParentPath))
+        ParentLength > RTL_NUMBER_OF(ParentPath))
     {
         return;
     }
@@ -1136,14 +1137,15 @@ NtfsRememberLookupParent(
         return;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(
+    RtlCopyMemory(ParentPath, Name->Buffer, ParentLength * sizeof(WCHAR));
+    Status = NtfsMasterFileTableGetFileRecordFromQueryCanonical(
         Mft,
-        Name->Buffer,
+        ParentPath,
         ParentLength,
         FALSE,
         &RemainingNameLength,
         &Parent);
-    if (!NT_SUCCESS(Status) ||
+    if (Status != STATUS_SUCCESS ||
         !Parent ||
         !(NtfsFileRecordGetHeader(Parent)->Flags & FR_IS_DIRECTORY))
     {
@@ -1158,7 +1160,7 @@ NtfsRememberLookupParent(
     VolCB->CachedLookupParentGeneration = VolCB->DirGeneration;
     VolCB->CachedLookupParentPathLength = ParentLength;
     RtlCopyMemory(VolCB->CachedLookupParentPath,
-                  Name->Buffer,
+                  ParentPath,
                   ParentLength * sizeof(WCHAR));
 }
 
