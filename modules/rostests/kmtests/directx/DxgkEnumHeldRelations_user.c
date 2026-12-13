@@ -27,11 +27,21 @@ typedef struct _FIXTURE_EVENTS
     HANDLE ReleaseRelations;
 } FIXTURE_EVENTS, *PFIXTURE_EVENTS;
 
+typedef struct _ENUM_RESULT
+{
+    DWORD Displays;
+    BOOL AdapterFound;
+    DWORD AdapterMonitors;
+} ENUM_RESULT, *PENUM_RESULT;
+
 static DWORD WINAPI EnumThread(PVOID Parameter)
 {
     DISPLAY_DEVICEW Display, Monitor;
-    PDWORD Count = Parameter;
+    PENUM_RESULT Result = Parameter;
     DWORD Index, MonitorIndex;
+
+    Result->AdapterFound = FALSE;
+    Result->AdapterMonitors = 0;
 
     for (Index = 0;; Index++)
     {
@@ -46,8 +56,13 @@ static DWORD WINAPI EnumThread(PVOID Parameter)
             if (!EnumDisplayDevicesW(Display.DeviceName, MonitorIndex, &Monitor, 0))
                 break;
         }
+        if (_wcsnicmp(Display.DeviceID, AdapterIds, wcslen(AdapterIds)) == 0)
+        {
+            Result->AdapterFound = TRUE;
+            Result->AdapterMonitors += MonitorIndex;
+        }
     }
-    *Count = Index;
+    Result->Displays = Index;
     return 0;
 }
 
@@ -124,7 +139,7 @@ static BOOL RegisterAdapter(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PWSTR Ins
     if (!SetupDiGetDeviceInstanceIdW(Devices, Device, Instance, InstanceLength, NULL))
     {
         ok(FALSE, "SetupDiGetDeviceInstanceId failed: %lu\n", GetLastError());
-        return FALSE;
+        Instance[0] = UNICODE_NULL;
     }
     return TRUE;
 }
@@ -171,13 +186,30 @@ static BOOL IsStarted(PCWSTR Instance)
     return Cr == CR_SUCCESS && (Status & DN_STARTED);
 }
 
-static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events)
+static VOID CheckMonitorDevice(DEVINST Adapter)
 {
-    DWORD Count = MAXDWORD, Wait;
+    WCHAR Instance[MAX_DEVICE_ID_LEN] = L"";
+    DEVINST Monitor;
+    CONFIGRET Cr;
+
+    Cr = CM_Get_Child(&Monitor, Adapter, 0);
+    ok(Cr == CR_SUCCESS, "The test adapter has no child device: %lu\n", Cr);
+    if (Cr != CR_SUCCESS)
+        return;
+    ok_eq_ulong(CM_Get_Device_IDW(Monitor, Instance, RTL_NUMBER_OF(Instance), 0), CR_SUCCESS);
+    ok(_wcsnicmp(Instance, L"DISPLAY\\", 8) == 0, "The adapter's child %ls is not a monitor\n", Instance);
+}
+
+static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events, DEVINST Adapter)
+{
+    /* Static, because a worker that is still held outlives this function */
+    static ENUM_RESULT Held;
+    ENUM_RESULT After;
     HANDLE Thread;
+    DWORD Wait;
 
     SetEvent(Events->HoldRelations);
-    Thread = CreateThread(NULL, 0, EnumThread, &Count, 0, NULL);
+    Thread = CreateThread(NULL, 0, EnumThread, &Held, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Thread)
     {
@@ -193,9 +225,19 @@ static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events)
     {
         Wait = WaitForSingleObject(Thread, 30000);
         ok_eq_ulong(Wait, WAIT_OBJECT_0);
-        ok(Count != 0 && Count != MAXDWORD, "No display device was enumerated: %lu\n", Count);
+        if (Wait == WAIT_OBJECT_0)
+            ok(Held.Displays != 0, "No display device was enumerated\n");
         CloseHandle(Thread);
+        if (Wait != WAIT_OBJECT_0)
+            return;
     }
+
+    /* The released query and a complete one have ended when this returns */
+    ok_eq_ulong(CM_Reenumerate_DevNode(Adapter, CM_REENUMERATE_SYNCHRONOUS), CR_SUCCESS);
+    EnumThread(&After);
+    ok(After.AdapterFound, "The test adapter is not among the %lu display devices\n", After.Displays);
+    trace("Monitors listed for the test adapter: %lu\n", After.AdapterMonitors);
+    CheckMonitorDevice(Adapter);
 }
 
 START_TEST(DxgkEnumHeldRelations)
@@ -206,7 +248,7 @@ START_TEST(DxgkEnumHeldRelations)
     SC_HANDLE Manager;
     HANDLE *Event;
     HDEVINFO Devices;
-    BOOL Success;
+    BOOL Success, Started;
 
     if (!LocateDirectory(Directory, RTL_NUMBER_OF(Directory)))
         return;
@@ -234,15 +276,16 @@ START_TEST(DxgkEnumHeldRelations)
             if (RegisterAdapter(Devices, &Device, Instance, RTL_NUMBER_OF(Instance)))
             {
                 /* The start completes after the state query; a synchronous enumeration drains what PnP still has queued */
-                if (BindAndStart(Devices, &Device) &&
-                    WaitForSingleObject(Events.Queried, 10000) == WAIT_OBJECT_0 &&
-                    CM_Reenumerate_DevNode(Device.DevInst, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS &&
+                Started = Instance[0] != UNICODE_NULL && BindAndStart(Devices, &Device) &&
+                          WaitForSingleObject(Events.Queried, 10000) == WAIT_OBJECT_0;
+                if (Started && CM_Reenumerate_DevNode(Device.DevInst, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS &&
                     IsStarted(Instance))
-                    EnumerateWhileHeld(&Events);
+                    EnumerateWhileHeld(&Events, Device.DevInst);
 
                 Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
                 ok(Success, "Removing the test devnode failed: %lu\n", GetLastError());
-                ok_eq_ulong(WaitForSingleObject(Events.Removed, 10000), WAIT_OBJECT_0);
+                if (Started)
+                    ok_eq_ulong(WaitForSingleObject(Events.Removed, 10000), WAIT_OBJECT_0);
             }
             Success = SetupDiDestroyDeviceInfoList(Devices);
             ok(Success, "SetupDiDestroyDeviceInfoList failed: %lu\n", GetLastError());

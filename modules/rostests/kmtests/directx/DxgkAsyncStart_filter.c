@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include <ntddk.h>
+#include <ntifs.h>
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -37,10 +37,27 @@ static VOID FilterCloseEvents(PFILTER_EXTENSION Extension)
 
 static PKEVENT FilterOpenEvent(PCWSTR Name, PHANDLE Handle)
 {
+    OBJECT_ATTRIBUTES Attributes;
     UNICODE_STRING EventName;
+    PKEVENT Event;
+    NTSTATUS Status;
 
+    /* An event the test did not create starts reset, so it asks for nothing */
     RtlInitUnicodeString(&EventName, Name);
-    return IoCreateNotificationEvent(&EventName, Handle);
+    InitializeObjectAttributes(&Attributes, &EventName, OBJ_OPENIF | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(Handle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        *Handle = NULL;
+        return NULL;
+    }
+    Status = ObReferenceObjectByHandle(*Handle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode, (PVOID *)&Event, NULL);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    /* The open handle keeps the event */
+    ObDereferenceObject(Event);
+    return Event;
 }
 
 static NTSTATUS NTAPI FilterPassThrough(PDEVICE_OBJECT DeviceObject, PIRP Irp)
