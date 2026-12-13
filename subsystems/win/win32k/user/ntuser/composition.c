@@ -6657,10 +6657,102 @@ static PWND g_PrintRedirectWnd = NULL;
 /* The window paints in here when its own backing holds a picture from UpdateLayeredWindow */
 static WND_REDIRECT g_PrintRedirect;
 
+/* GDI drawing clears the alpha byte, so this black pixel is one that the window did not paint */
+#define PRINT_UNPAINTED_PIXEL 0x01000000
+
+static PULONG
+IntCompositionGetPrintRow(_In_ LONG y)
+{
+    PSURFACE psurf = g_PrintRedirect.psurf;
+
+    ASSERT(psurf != NULL && psurf->SurfObj.iBitmapFormat == BMF_32BPP);
+    ASSERT(y >= 0 && y < g_PrintRedirect.cy);
+    return (PULONG)((PUCHAR)psurf->SurfObj.pvScan0 + (LONG_PTR)y * psurf->SurfObj.lDelta);
+}
+
+static BOOL
+IntCompositionCopyPrintRect(_In_ PSURFACE psurfDst, _In_ XLATEOBJ *pxlo, _In_ const RECTL *Rect)
+{
+    RECTL rcDst = *Rect;
+    POINTL ptSrc = { Rect->left, Rect->top };
+
+    if (RECTL_bIsEmptyRect(&rcDst))
+        return TRUE;
+    return IntEngCopyBits(&psurfDst->SurfObj, &g_PrintRedirect.psurf->SurfObj, NULL, pxlo, &rcDst, &ptSrc);
+}
+
+BOOL
+IntCompositionMergePrint(_In_ PWND Wnd, _In_opt_ PSURFACE psurfPicture)
+{
+    PSURFACE psurfDst = psurfPicture;
+    REDIRECT_ENTRY *e;
+    EXLATEOBJ exlo;
+    RECTL Part = { 0 }, Painted = { 0 };
+    PPDEVOBJ ppdev;
+    PULONG Row;
+    LONG x, y, Start, cx, cy;
+    BOOL Ret = TRUE;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_PrintRedirectWnd == Wnd && g_PrintRedirect.psurf != NULL);
+
+    if (psurfDst == NULL && gbCompositionEnabled && IntIsUpdateLayeredWindow(Wnd))
+    {
+        e = IntCompositionFind(Wnd);
+        if (e != NULL && e->Redirect.Virtual == g_PrintRedirect.Virtual)
+            psurfDst = e->Redirect.psurf;
+    }
+    cx = psurfDst != NULL ? min(g_PrintRedirect.cx, psurfDst->SurfObj.sizlBitmap.cx) : 0;
+    cy = psurfDst != NULL ? min(g_PrintRedirect.cy, psurfDst->SurfObj.sizlBitmap.cy) : 0;
+
+    ppdev = IntCompositionLockDevice();
+    if (psurfDst != NULL)
+        EXLATEOBJ_vInitialize(&exlo, g_PrintRedirect.psurf->ppal, psurfDst->ppal, 0xffffff, 0xffffff, 0);
+    for (y = 0; y < cy; y++)
+    {
+        Row = IntCompositionGetPrintRow(y);
+        for (x = 0; x < cx; x++)
+        {
+            if (Row[x] == PRINT_UNPAINTED_PIXEL)
+                continue;
+            for (Start = x; x < cx && Row[x] != PRINT_UNPAINTED_PIXEL; x++);
+            if (Part.left != Start || Part.right != x || Part.bottom != y)
+            {
+                Ret = IntCompositionCopyPrintRect(psurfDst, &exlo.xlo, &Part) && Ret;
+                RECTL_bUnionRect(&Painted, &Painted, &Part);
+                RECTL_vSetRect(&Part, Start, y, x, y);
+            }
+            Part.bottom = y + 1;
+        }
+    }
+    if (psurfDst != NULL)
+    {
+        Ret = IntCompositionCopyPrintRect(psurfDst, &exlo.xlo, &Part) && Ret;
+        RECTL_bUnionRect(&Painted, &Painted, &Part);
+        if (psurfPicture == NULL && !RECTL_bIsEmptyRect(&Painted))
+            IntCompositionDamageBacking(psurfDst, &Painted);
+        EXLATEOBJ_vCleanup(&exlo);
+    }
+    for (y = 0; y < g_PrintRedirect.cy; y++)
+    {
+        Row = IntCompositionGetPrintRow(y);
+        for (x = 0; x < g_PrintRedirect.cx; x++)
+        {
+            if (Row[x] == PRINT_UNPAINTED_PIXEL)
+                Row[x] = 0;
+        }
+    }
+    IntCompositionUnlockDevice(ppdev);
+    return Ret;
+}
+
 BOOL
 IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
+    PPDEVOBJ ppdev;
+    PULONG Row;
+    LONG x, y;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Wnd != NULL);
@@ -6679,6 +6771,14 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
             RtlZeroMemory(&g_PrintRedirect, sizeof(g_PrintRedirect));
             return FALSE;
         }
+        ppdev = IntCompositionLockDevice();
+        for (y = 0; y < g_PrintRedirect.cy; y++)
+        {
+            Row = IntCompositionGetPrintRow(y);
+            for (x = 0; x < g_PrintRedirect.cx; x++)
+                Row[x] = PRINT_UNPAINTED_PIXEL;
+        }
+        IntCompositionUnlockDevice(ppdev);
         g_PrintRedirectWnd = Wnd;
         DceResetActiveDCEs(Wnd);
         return TRUE;

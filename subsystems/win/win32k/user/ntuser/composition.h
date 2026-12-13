@@ -162,6 +162,7 @@ PREGION IntCompositionComputeVisibleRegion(_In_ PWND Wnd, _In_ BOOLEAN ClientAre
  * VisRgn rebuild is skipped — the existing clip is still valid. */
 VOID IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _In_opt_ HRGN hrgnClip, _In_ BOOL Revalidate);
 BOOL IntCompositionBeginPrintRedirect(_In_ PWND Wnd);
+BOOL IntCompositionMergePrint(_In_ PWND Wnd, _In_opt_ PSURFACE psurfPicture);
 VOID IntCompositionEndPrintRedirect(_In_ PWND Wnd);
 
 /* Undo a DC redirect (release the backing ref, restore the primary). Called
