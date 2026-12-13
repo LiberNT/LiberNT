@@ -4,6 +4,7 @@
 
 extern void func_BatteriesPresent(void);
 extern void func_EnergySaver(void);
+extern void func_HibernateFileCleanup(void);
 extern void func_HibernateUnsupported(void);
 extern void func_PlatformRole(void);
 extern void func_power(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
 {
     { "BatteriesPresent", func_BatteriesPresent },
     { "EnergySaver", func_EnergySaver },
+    { "HibernateFileCleanup", func_HibernateFileCleanup },
     { "HibernateUnsupported", func_HibernateUnsupported },
     { "PlatformRole", func_PlatformRole },
     { "power", func_power },

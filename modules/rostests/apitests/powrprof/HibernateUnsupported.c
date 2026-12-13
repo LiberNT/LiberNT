@@ -30,24 +30,37 @@ static void CheckHibernateEnabled(DWORD Expected)
     ok_long(Value, Expected);
 }
 
-static void CheckNoHibernationFile(PCSTR When)
+static BOOL HibernationFileExists(void)
 {
-    SYSTEM_POWER_CAPABILITIES Capabilities = {0};
     WCHAR Path[MAX_PATH];
     WIN32_FIND_DATAW Data;
     HANDLE Find;
 
-    ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
-    ok(!Capabilities.HiberFilePresent, "A hibernation file is reported %s\n", When);
-
     ok(GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path)) > 3, "GetWindowsDirectoryW failed with %lu\n", GetLastError());
     lstrcpyW(Path + 3, L"hiberfil.sys");
-    SetLastError(0xdeadbeef);
     Find = FindFirstFileW(Path, &Data);
-    ok(Find == INVALID_HANDLE_VALUE, "%ls exists %s\n", Path, When);
-    ok_long(GetLastError(), ERROR_FILE_NOT_FOUND);
-    if (Find != INVALID_HANDLE_VALUE)
-        FindClose(Find);
+    if (Find == INVALID_HANDLE_VALUE)
+    {
+        ok_long(GetLastError(), ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    FindClose(Find);
+    return TRUE;
+}
+
+static void CheckNotReady(PCSTR When)
+{
+    SYSTEM_POWER_CAPABILITIES Capabilities = {0};
+
+    ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
+    ok(!Capabilities.HiberFilePresent, "A hibernation file is reported %s\n", When);
+}
+
+/* Windows can leave an unused file of an earlier configuration on the disk, HibernateFileCleanup has what LiberNT does with it */
+static void CheckNoNewHibernationFile(BOOL Before, PCSTR When)
+{
+    CheckNotReady(When);
+    ok(!HibernationFileExists() || Before, "A hibernation file was created %s\n", When);
 }
 
 static BOOL EnablePrivilege(PCSTR Name)
@@ -84,7 +97,7 @@ START_TEST(HibernateUnsupported)
     SYSTEM_POWER_CAPABILITIES Capabilities = {0};
     LSTATUS OriginalStatus;
     BOOLEAN Reserve;
-    BOOL Success;
+    BOOL Success, Before;
     DWORD Original, Value;
 
     Success = GetPwrCapabilities(&Capabilities);
@@ -97,7 +110,8 @@ START_TEST(HibernateUnsupported)
         return;
     }
 
-    CheckNoHibernationFile("after the start of the system");
+    CheckNotReady("after the start of the system");
+    Before = HibernationFileExists();
     ok(!IsPwrHibernateAllowed(), "Hibernation is allowed\n");
 
     OriginalStatus = QueryHibernateEnabled(&Original);
@@ -110,13 +124,13 @@ START_TEST(HibernateUnsupported)
 
     Reserve = TRUE;
     ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0), STATUS_NOT_SUPPORTED);
-    CheckNoHibernationFile("after the refused request");
+    CheckNoNewHibernationFile(Before, "after the refused request");
     CheckHibernateEnabled(1);
 
     Reserve = FALSE;
     ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0),
                 IsWindowsPE() ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS);
-    CheckNoHibernationFile("after it was turned off");
+    CheckNoNewHibernationFile(Before, "after it was turned off");
     CheckHibernateEnabled(0);
 
     if (OriginalStatus == ERROR_SUCCESS)
