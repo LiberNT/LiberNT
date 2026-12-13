@@ -25,6 +25,11 @@ MSI_ARCH = {
 }
 UPGRADE_NAMESPACE = uuid.UUID("9a4c2f7e-51d3-4b8a-8e16-7c0d3f5b2a91")
 MSOGL = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL"
+BASIC_RENDER_KEYS = (
+    r"SYSTEM\CurrentControlSet\Services\BasicRender",
+    r"SYSTEM\CurrentControlSet\Services\BasicRender\Device0",
+    r"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender",
+)
 DIRECTORIES = []
 
 
@@ -63,6 +68,10 @@ def write_msi(stage, arch, release, version, output, work):
     refs = "\n".join(f'      <ComponentRef Id="{c}"/>' for c in system_components + license_components)
     system_lines = "\n".join(system_lines)
     license_lines = "\n".join(license_lines)
+    basic_render = "\n".join(
+        f'          <RegistryValue Root="HKLM" Key={quoteattr(key)} Name="OpenGLDriverName" '
+        'Type="string" Value="mesa_llvmpipe.dll"/>'
+        for key in BASIC_RENDER_KEYS)
     wxs = work / "llvmpipe.wxs"
     wxs.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -76,6 +85,7 @@ def write_msi(stage, arch, release, version, output, work):
 {system_lines}
         <Component Id="registration" Guid="*" Win64="{win64}">
           <RegistryValue Root="HKLM" Key={quoteattr(MSOGL)} Name="DLL" Type="string" Value="mesa_llvmpipe.dll" KeyPath="yes"/>
+{basic_render}
           <RegistryValue Root="HKLM" Key={quoteattr(MSOGL)} Name="Version" Type="integer" Value="2"/>
           <RegistryValue Root="HKLM" Key={quoteattr(MSOGL)} Name="DriverVersion" Type="integer" Value="1"/>
           <RegistryValue Root="HKLM" Key={quoteattr(MSOGL)} Name="Flags" Type="integer" Value="1"/>
