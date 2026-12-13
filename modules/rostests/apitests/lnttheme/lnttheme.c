@@ -345,6 +345,43 @@ typedef HRESULT(WINAPI *PFN_DRAWELEMENT)(HLNTSTYLE, HDC, const RECT *, PCWSTR, P
 typedef HRESULT(WINAPI *PFN_ELEMENTSIZE)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, SIZE *);
 
 static VOID
+TestTurnedBackLines(HLNTSTYLE Style, HDC Dc, PFN_DRAWELEMENT pDrawElement)
+{
+    static const PCWSTR Elements[2] = { L"turnright", L"turnleft" };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 20, -10, 1, 32, BI_RGB } };
+    RECT Rect = { 0, 0, 20, 10 };
+    ULONG Pixels[2][10][20];
+    UINT Differences = 0;
+
+    for (UINT i = 0; i < _countof(Elements); i++)
+    {
+        ULONG *Bits = NULL;
+        HBITMAP Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        HBITMAP Old;
+        HRESULT Result;
+
+        ok(Bitmap && Bits, "Element %ls: the bitmap could not be created\n", Elements[i]);
+        if (!Bitmap || !Bits)
+            return;
+        ZeroMemory(Bits, sizeof(Pixels[i]));
+        Old = SelectObject(Dc, Bitmap);
+        Result = pDrawElement(Style, Dc, &Rect, L"widgets/elements", Elements[i], LntColorSetWindow, LntSvgStatusNormal);
+        ok(Result == S_OK, "Element %ls: drawing returned 0x%lx\n", Elements[i], Result);
+        GdiFlush();
+        CopyMemory(Pixels[i], Bits, sizeof(Pixels[i]));
+        SelectObject(Dc, Old);
+        DeleteObject(Bitmap);
+    }
+    ok(Pixels[0][5][15] == 0xFF232629, "The round end of a line that turns back is 0x%08lx\n", Pixels[0][5][15]);
+    for (UINT Y = 0; Y < 10; Y++)
+    {
+        for (UINT X = 0; X < 20; X++)
+            Differences += ChannelDistance(Pixels[0][Y][X], Pixels[1][Y][19 - X]) > 1;
+    }
+    ok(Differences == 0, "A line that turns back on the left differs from one on the right in %u pixels\n", Differences);
+}
+
+static VOID
 TestElements(VOID)
 {
     HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
@@ -421,6 +458,7 @@ TestElements(VOID)
         Result = pDrawElement(Style, Dc, &Rect, L"widgets/elements", L"broken", LntColorSetWindow, LntSvgStatusNormal);
         ok(Result == S_FALSE, "A path KDE rejects was drawn, 0x%lx\n", Result);
     }
+    TestTurnedBackLines(Style, Dc, pDrawElement);
     DeleteDC(Dc);
     pCloseStyle(Style);
 }

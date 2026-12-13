@@ -370,9 +370,14 @@ static void emit_join(stroker_t* stroker, dpoint_t vertex, dpoint_t t1, dpoint_t
     }
 
     case PLUTOVG_LINE_JOIN_ROUND: {
+        double quarter = STROKE_PI / 2.0;
         double from = atan2(n1.y, n1.x);
-        double sweep = atan2(cross, dot);
-        emit_arc(stroker, vertex, d, from, sweep);
+        double end = from + atan2(fabs(cross), dot);
+        while(from < end) {
+            double to = plutovg_min(end, (floor(from / quarter + STROKE_EPSILON) + 1.0) * quarter);
+            emit_arc(stroker, vertex, d, from, to - from);
+            from = to;
+        }
         out_line_to(stroker, start);
         break;
     }
