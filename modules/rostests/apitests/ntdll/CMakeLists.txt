@@ -67,6 +67,7 @@ list(APPEND SOURCE
     AppendOnlyWrite.c
     BootLog.c
     ConDrvRelativeOpen.c
+    CsrPortHeapState.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c

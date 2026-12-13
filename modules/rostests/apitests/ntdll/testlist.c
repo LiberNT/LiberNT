@@ -39,6 +39,7 @@ extern void func_ApiSetMap(void);
 extern void func_AppendOnlyWrite(void);
 extern void func_BootLog(void);
 extern void func_ConDrvRelativeOpen(void);
+extern void func_CsrPortHeapState(void);
 extern void func_DbgCommandString(void);
 extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
@@ -387,6 +388,7 @@ const struct test winetest_testlist[] =
     { "AppendOnlyWrite",                func_AppendOnlyWrite },
     { "BootLog",                        func_BootLog },
     { "ConDrvRelativeOpen",             func_ConDrvRelativeOpen },
+    { "CsrPortHeapState",               func_CsrPortHeapState },
     { "DbgCommandString",               func_DbgCommandString },
     { "DebugRegisters",                 func_DebugRegisters },
     { "DllLoadNotification",            func_DllLoadNotification },
