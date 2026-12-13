@@ -2395,7 +2395,7 @@ IntCompositionOnWindowHide(_In_ PWND Wnd)
     if ((Close & 0x3FFu) == 0 || (Close & 0x3FFu) > 1000 || ((Close >> 10) & 0xFFu) == 0)
         return;
     e = IntCompositionFind(Wnd);
-    if (e == NULL || !e->Redirect.FrontValid || e->Redirect.DxGlobalShare != 0 || e->Redirect.FrontGlobalShare != 0 ||
+    if (e == NULL || !e->Redirect.FrontValid ||
         g_DwmClosedCount >= DWM_MAX_CLOSED_WINDOWS)
         return;
     g_DwmClosed[g_DwmClosedCount].SurfaceId = (ULONG)(e - g_Redirects);

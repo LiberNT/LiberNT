@@ -664,7 +664,7 @@ DwmDxAcknowledgeSurface(const DWM_WIN *Window)
     DWM_DX_SURFACE_EXCHANGE Exchange;
     ULONG Index;
 
-    if (Window == NULL || Window->DxGlobalShare == 0 ||
+    if (Window == NULL || Window->SurfaceId >= DWM_MAX_SURFACES || Window->DxGlobalShare == 0 ||
         Window->DxGeneration == 0 || Window->DxUpdateId == 0)
     {
         return;
