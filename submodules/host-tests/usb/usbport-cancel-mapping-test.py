@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Cancel, abort or split a transfer of the USB port driver before, while and after its buffer is mapped
+# PURPOSE:     Cancel, abort, split or flush a transfer of the USB port driver before, while and after its buffer is mapped
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 from pathlib import Path
@@ -11,6 +11,7 @@ import tempfile
 # A transfer and its URB cannot be touched any more once they are completed
 PREFIX = r'''
 #include <errno.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@ PREFIX = r'''
 #define PAGE_SIZE 4096
 #define USBPORT_ENDPOINT_ACTIVE 3
 #define USBPORT_ENDPOINT_REMOVE 4
+#define USBPORT_ENDPOINT_CLOSED 5
 #define USB_MINIPORT_FLAGS_USB2 0x10
 #define BUGCODE_USB_DRIVER 0xFE
 #define IO_NO_INCREMENT 0
@@ -68,10 +70,10 @@ typedef struct { PHYSICAL_ADDRESS (*MapTransfer)(struct _DMA_ADAPTER *, PMDL, PV
 typedef struct _DMA_ADAPTER { PDMA_OPERATIONS DmaOperations; } DMA_ADAPTER, *PDMA_ADAPTER;
 typedef struct { ULONG MiniPortFlags; ULONG (*Get32BitFrameNumber)(PVOID); void (*AbortTransfer)(PVOID, PVOID, PVOID, PULONG); } USBPORT_REGISTRATION_PACKET, *PUSBPORT_REGISTRATION_PACKET;
 typedef struct { USBPORT_REGISTRATION_PACKET Packet; } USBPORT_MINIPORT_INTERFACE;
-typedef struct { struct { PVOID DumpContext, KeyboardContext; } Aux; USBPORT_MINIPORT_INTERFACE *MiniPortInterface; PVOID MiniPortExt; ULONG Bandwidth[32]; KSPIN_LOCK MiniportSpinLock, EndpointListSpinLock, TtSpinLock; KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
+typedef struct { struct { PVOID DumpContext, KeyboardContext; } Aux; USBPORT_MINIPORT_INTERFACE *MiniPortInterface; PVOID MiniPortExt; ULONG Bandwidth[32]; KSPIN_LOCK MiniportSpinLock, EndpointListSpinLock, TtSpinLock; KSPIN_LOCK FlushTransferSpinLock, MapTransferSpinLock, DoneTransferSpinLock; LIST_ENTRY MapTransferList, DoneTransferList, EndpointList; volatile LONG MapTransferBusy, MapTransferCallbackState; KDPC MapTransferDpc, TransferFlushDpc; PDMA_ADAPTER DmaAdapter; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 typedef struct { int IsPDO; PDEVICE_OBJECT FdoDevice; PVOID Endpoint; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
 typedef struct { ULONG Flags, MaxBandwidth; LIST_ENTRY EndpointList; } USB2_TT_EXTENSION, *PUSB2_TT_EXTENSION;
-typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock, StateChangeSpinLock; KIRQL EndpointOldIrql; PUSB2_TT_EXTENSION TtExtension; LIST_ENTRY PendingTransferList, MappingTransferList, TransferList, CancelList, AbortList, TtLink; PUSBPORT_DEVICE_HANDLE DeviceHandle; LONG LockCounter; ULONG StateLast, StateNext; struct { ULONG TransferType, MaxTransferSize, TotalMaxPacketSize, DeviceSpeed, EndpointAddress, DeviceAddress, PortNumber; } EndpointProperties; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
+typedef struct { PDEVICE_OBJECT FdoDevice; ULONG Flags; KSPIN_LOCK EndpointSpinLock, StateChangeSpinLock; KIRQL EndpointOldIrql; PUSB2_TT_EXTENSION TtExtension; LIST_ENTRY PendingTransferList, MappingTransferList, TransferList, CancelList, AbortList, TtLink, EndpointLink, FlushControllerLink; PUSBPORT_DEVICE_HANDLE DeviceHandle; LONG LockCounter; ULONG StateLast, StateNext; struct { ULONG TransferType, MaxTransferSize, TotalMaxPacketSize, DeviceSpeed, EndpointAddress, DeviceAddress, PortNumber; } EndpointProperties; } USBPORT_ENDPOINT, *PUSBPORT_ENDPOINT;
 typedef struct _USBPORT_PIPE_HANDLE { ULONG Flags, StreamCount; PUSBPORT_ENDPOINT Endpoint; struct _USBPORT_PIPE_HANDLE *BasePipe; LIST_ENTRY StreamList, StreamLink; } USBPORT_PIPE_HANDLE, *PUSBPORT_PIPE_HANDLE;
 typedef struct { PHYSICAL_ADDRESS SgPhysicalAddress; SIZE_T SgTransferLength, SgOffset; } USBPORT_SCATTER_GATHER_ELEMENT, *PUSBPORT_SCATTER_GATHER_ELEMENT;
 typedef struct { ULONG Flags; ULONG_PTR CurrentVa; PVOID MappedSystemVa; ULONG SgElementCount; USBPORT_SCATTER_GATHER_ELEMENT SgElement[4]; } USBPORT_SCATTER_GATHER_LIST, *PUSBPORT_SCATTER_GATHER_LIST;
@@ -108,7 +110,10 @@ static void Unlock(KSPIN_LOCK *l)
 #define IoSetCancelRoutine(i, r) ((i)->CancelRoutine = (PVOID)(r))
 #define KeGetCurrentIrql() 2
 #define DISPATCH_LEVEL 2
-static LONG InterlockedOr(volatile LONG *p, LONG v) { return __sync_fetch_and_or(p, v); }
+/* A DPC runs right after the first transfer is marked, or once the lock it needs is free */
+static void (*Dpc)(void);
+static void RunDpcNow(void) { void (*Run)(void) = Dpc; Dpc = NULL; if (!Run) return; if (Endpoint.EndpointSpinLock) { OtherLock = &Endpoint.EndpointSpinLock; Other = Run; } else Run(); }
+static LONG InterlockedOr(volatile LONG *p, LONG v) { LONG Old = __sync_fetch_and_or(p, v); RunDpcNow(); return Old; }
 static LONG InterlockedAnd(volatile LONG *p, LONG v) { return __sync_fetch_and_and(p, v); }
 static LONG InterlockedIncrement(volatile LONG *p) { return __sync_add_and_fetch(p, 1); }
 static LONG InterlockedDecrement(volatile LONG *p) { return __sync_sub_and_fetch(p, 1); }
@@ -174,7 +179,7 @@ static void IoCompleteRequest(PIRP i, int b)
     if (i != &AbortIrp || Aborted++) Fail("completes an abort twice");
     if (Endpoint.EndpointSpinLock) Fail("completes an abort with a lock held");
 }
-static void USBPORT_FlushPendingTransfers(PUSBPORT_ENDPOINT e) { }
+static void USBPORT_FlushPendingTransfers(PUSBPORT_ENDPOINT e) { if (e->EndpointSpinLock) Fail("starts the next transfer with a lock held"); }
 static void USBPORT_FreeReusableTransfer(PUSBPORT_ENDPOINT e) { }
 static void USBPORT_InvalidateEndpointHandler(PDEVICE_OBJECT d, PUSBPORT_ENDPOINT e, int t) { Woken++; }
 static BOOLEAN USBPORT_EndpointWorker(PUSBPORT_ENDPOINT e, BOOLEAN l) { USBPORT_FlushAbortList(e); return FALSE; }
@@ -191,7 +196,7 @@ static void ExFreePool(PVOID p) { Parts--; free(p); }
 #define USBPORT_InitializeMiniportTransfer(t) ((void)0)
 /* Closing a pipe */
 static void (*WhileWaiting)(void);
-static void USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { void (*Run)(void) = WhileWaiting; if (!Run) Fail("waits for ever"); WhileWaiting = NULL; Run(); }
+static void USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { void (*Run)(void) = WhileWaiting; if (Endpoint.EndpointSpinLock || Fdo.EndpointListSpinLock) Fail("waits with a lock held"); if (!Run) Fail("waits for ever"); WhileWaiting = NULL; Run(); }
 static int Closed;
 static void USBPORT_SetEndpointState(PUSBPORT_ENDPOINT e, ULONG s) { if (s == USBPORT_ENDPOINT_REMOVE) Closed++; }
 static ULONG USBPORT_GetEndpointState(PUSBPORT_ENDPOINT e) { return e->StateLast; }
@@ -347,6 +352,26 @@ static int CloseWhileMapped(void)
     USBPORT_ClosePipe(&Handle, &Device, &Pipe);
     return Closed == 1 && Ended(0, USBD_STATUS_CANCELED) && Free();
 }
+/* The controller is about to be suspended: all that it has is aborted */
+static int IsAborted(int n) { return !Log[n].Done && On(&Endpoint.TransferList, &Log[n].Transfer->TransferLink) && Log[n].Transfer->Flags & TRANSFER_FLAG_ABORTED; }
+static void QueueThree(void) { Queue(0, 64, 0); Queue(1, 64, 0); Queue(2, 64, 0); Map(); }
+static ULONG Kill(void) { return USBPORT_KillEndpointActiveTransfers(&Device, &Endpoint); }
+static int FlushNothing(void) { return !Kill() && !Endpoint.EndpointSpinLock; }
+static int FlushAll(void) { QueueThree(); return Kill() == 3 && IsAborted(0) && IsAborted(1) && IsAborted(2); }
+static int FlushSkipsDone(void) { QueueThree(); Finish(1, USBD_STATUS_SUCCESS); if (Kill() != 2 || !IsAborted(0) || !IsAborted(2)) return 0; RunDpc(); return Ended(1, USBD_STATUS_SUCCESS); }
+static int FlushWhileEnding(void) { QueueThree(); Dpc = FinishFirst; return Kill() == 3 && Ended(0, USBD_STATUS_SUCCESS) && IsAborted(1) && IsAborted(2) && Free(); }
+static int FlushWhileCancelled(void) { QueueThree(); Dpc = CancelFirst; return Kill() == 3 && Ended(0, USBD_STATUS_CANCELED) && IsAborted(1) && IsAborted(2) && Free(); }
+/* The timer moves the first one to the cancel list, and completes it later */
+static void TimeOut(void) { Lock(&Endpoint.EndpointSpinLock); RemoveEntryList(&Log[0].Transfer->TransferLink); InsertTailList(&Endpoint.CancelList, &Log[0].Transfer->TransferLink); Unlock(&Endpoint.EndpointSpinLock); }
+static int FlushWhileTimingOut(void) { QueueThree(); Dpc = TimeOut; return Kill() == 3 && Ended(0, USBD_STATUS_CANCELED) && IsAborted(1) && IsAborted(2) && Free(); }
+static int FlushController(void)
+{
+    QueueThree();
+    Endpoint.StateLast = USBPORT_ENDPOINT_ACTIVE;
+    Dpc = FinishFirst; WhileWaiting = Paused;
+    USBPORT_FlushController(&Device);
+    return !WhileWaiting && Ended(0, USBD_STATUS_SUCCESS) && Ended(1, USBD_STATUS_CANCELED) && Ended(2, USBD_STATUS_CANCELED) && Endpoint.LockCounter == -1 && Free();
+}
 static int SplitInParts(void)
 {
     SIZE_T Length = 0;
@@ -383,7 +408,8 @@ static void Case(const char *What, int (*Test)(void))
     Child = fork();
     if (!Child)
     {
-        InitializeListHead(&Fdo.MapTransferList); InitializeListHead(&Fdo.DoneTransferList);
+        alarm(10); /* a walk that leaves its list may never end */
+        InitializeListHead(&Fdo.MapTransferList); InitializeListHead(&Fdo.DoneTransferList); InitializeListHead(&Fdo.EndpointList); Link(&Fdo.EndpointList, &Endpoint.EndpointLink);
         InitializeListHead(&Endpoint.TransferList); InitializeListHead(&Endpoint.CancelList);
         InitializeListHead(&Endpoint.PendingTransferList); InitializeListHead(&Endpoint.MappingTransferList); InitializeListHead(&Endpoint.AbortList);
         Endpoint.LockCounter = -1; Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_BULK;
@@ -397,7 +423,7 @@ static void Case(const char *What, int (*Test)(void))
     Cases++;
     if (!Result) return;
     Failures++;
-    printf("FAIL %s%s\n", What, WIFSIGNALED(Result) || WEXITSTATUS(Result) > 1 ? " (uses memory that is not its own)" : "");
+    printf("FAIL %s%s\n", What, WIFSIGNALED(Result) && WTERMSIG(Result) == SIGALRM ? " (never ends)" : WIFSIGNALED(Result) || WEXITSTATUS(Result) > 1 ? " (uses memory that is not its own)" : "");
 }
 int main(void)
 {
@@ -433,6 +459,13 @@ int main(void)
     Case("aborted before it is split", AbortSplit);
     Case("the endpoint has transfers while they are mapped", HasTransfers);
     Case("the pipe is closed while a transfer is mapped", CloseWhileMapped);
+    Case("flushed without a transfer", FlushNothing);
+    Case("all are flushed", FlushAll);
+    Case("flushed, but one is done already", FlushSkipsDone);
+    Case("one ends while the controller is flushed", FlushWhileEnding);
+    Case("one is cancelled while the controller is flushed", FlushWhileCancelled);
+    Case("one times out while the controller is flushed", FlushWhileTimingOut);
+    Case("flushed until the controller has nothing left", FlushController);
     Case("split into parts", SplitInParts);
     Case("no memory for any part", NoPart);
     Case("no memory for the last part", LastPartMissing);
@@ -456,7 +489,7 @@ def function(source, name):
 
 
 code = re.findall(r'(?m)^#define (?:(?:TRANSFER|ENDPOINT|PIPE_HANDLE|USB2_TT_EXTENSION)_FLAG_|USB2_FRAMES).*$', header) + re.findall(r'(?m)^#define USBPORT_MAP_CALLBACK_.*$', usbport) + [PREFIX]
-code += [function(queue, 'USBPORT_' + n) for n in ('FlushAbortList', 'FlushCancelList', 'CancelActiveTransferIrp', 'QueueActiveUrbToEndpoint', 'AbortEndpoint')]
+code += [function(queue, 'USBPORT_' + n) for n in ('FlushAbortList', 'FlushCancelList', 'CancelActiveTransferIrp', 'QueueActiveUrbToEndpoint', 'AbortEndpoint', 'KillEndpointActiveTransfers', 'FlushController')]
 code += [function(split, 'USBPORT_' + n) for n in ('MakeSplitTransfer', 'SplitBulkInterruptTransfer', 'SplitTransfer', 'CancelSplitTransfer')]
 code += [function(endpoint, 'USBPORT_' + n) for n in ('EndpointHasQueuedTransfers', 'ClosePipe', 'DmaEndpointPaused')]
 code += [function(usbport, 'USBPORT_' + n) for n in ('QueueDoneTransfer', 'DoneTransfer', 'MapTransfer', 'SubmitMapTransfer')] + [MAIN]
