@@ -315,6 +315,7 @@ list(APPEND SOURCE
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
+    UserProcessImageAccess.c
     precomp.h)
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
