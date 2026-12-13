@@ -700,6 +700,10 @@ USBPORT_GetRegistryKeyValueFullInfo(IN PDEVICE_OBJECT FdoDevice,
 
             ExFreePoolWithTag(KeyValue, USB_PORT_TAG);
         }
+        else
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
 
         ZwClose(KeyHandle);
     }
