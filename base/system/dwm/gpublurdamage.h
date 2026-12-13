@@ -124,6 +124,34 @@ DwmGpuServableCapture(const DWM_WIN *Window, const RECTL *BlurRects, ULONG BlurR
     return DwmGpuBackdropCapture(Window, &Plan, BlurRects, OriginX, OriginY, Width, Height, Capture);
 }
 
+/* The canvas areas a window's backdrop reads, at most one for its frame and one for its client */
+static inline ULONG
+DwmGpuWindowCaptures(const DWM_WIN *Window, LONG Width, LONG Height, LONG OriginX, LONG OriginY, ULONG BlurRadius,
+                     RECT Captures[2])
+{
+    DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
+    ULONG CaptureRadius = 0, Count = 0;
+    LONG Radius;
+
+    if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, &CaptureRadius) ||
+        !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+        return 0;
+    Radius = (LONG)CaptureRadius;
+    if (DwmGpuDamageBounds(&Captures[Count], Width, Height,
+            Geometry.Left - Radius, Geometry.Top - Radius,
+            Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
+        ++Count;
+    if (Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
+        Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
+        Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
+        DwmGpuClientGeometry(Window, &Geometry, &Client) &&
+        DwmGpuDamageBounds(&Captures[Count], Width, Height,
+            Client.Left - Radius, Client.Top - Radius,
+            Client.Left + Client.Width + Radius, Client.Top + Client.Height + Radius))
+        ++Count;
+    return Count;
+}
+
 static inline void
 DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
                        const DWM_WIN *Windows, ULONG Count,
@@ -142,34 +170,16 @@ DwmGpuDamageExpandBlur(RECT *Damage, LONG Width, LONG Height,
         Changed = FALSE;
         for (Index = 0; Index < Count; ++Index)
         {
-            const DWM_WIN *Window = &Windows[Index];
-            ULONG CaptureRadius = 0;
-            LONG Radius;
-            DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
-            RECT Capture;
+            RECT Captures[2];
+            ULONG Capture, CaptureCount;
 
             /* The caller retains this exact filtered result for the whole
              * frame, so drawing it does not sample the composition buffer. */
             if (CachedCapture != NULL && CachedCapture[Index])
                 continue;
-            if (!DwmBackdropPlanNeedsLowerSceneCapture(Window, BlurRadius, &CaptureRadius) ||
-                !DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
-                continue;
-            Radius = (LONG)CaptureRadius;
-            if (DwmGpuDamageBounds(&Capture, Width, Height,
-                    Geometry.Left - Radius, Geometry.Top - Radius,
-                    Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
-                Changed |= DwmGpuDamageIncludeCapture(Damage, &Capture);
-            if (Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
-                Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
-                Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
-                DwmGpuClientGeometry(Window, &Geometry, &Client) &&
-                DwmGpuDamageBounds(&Capture, Width, Height,
-                    Client.Left - Radius,
-                    Client.Top - Radius,
-                    Client.Left + Client.Width + Radius,
-                    Client.Top + Client.Height + Radius))
-                Changed |= DwmGpuDamageIncludeCapture(Damage, &Capture);
+            CaptureCount = DwmGpuWindowCaptures(&Windows[Index], Width, Height, OriginX, OriginY, BlurRadius, Captures);
+            for (Capture = 0; Capture < CaptureCount; ++Capture)
+                Changed |= DwmGpuDamageIncludeCapture(Damage, &Captures[Capture]);
         }
     } while (Changed);
 }
