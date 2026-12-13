@@ -482,7 +482,7 @@ TestPfn(void)
     CHECK(Db->Pfn[Frames[16]].Flags & MI_PFN_FLAG_MODIFIED);
 
     {
-        ULONG Writing = MiPfnTakeModified(Db);
+        ULONG Writing = MiPfnTakeModified(Db, FALSE);
         KIRQL OldIrql;
 
         CHECK(Writing != MI_FRAME_INVALID && (Db->Pfn[Writing].Flags & MI_PFN_FLAG_IN_FLIGHT));
@@ -497,7 +497,7 @@ TestPfn(void)
         MiPfnShareDecrement(Db, Writing, FALSE);
         CHECK(Db->Pfn[Writing].State == MiPageStandby);
 
-        Writing = MiPfnTakeModified(Db);
+        Writing = MiPfnTakeModified(Db, FALSE);
         CHECK(Writing != MI_FRAME_INVALID);
         MiPfnWriteComplete(Db, Writing, 0, FALSE);
         CHECK(Db->Pfn[Writing].State == MiPageModified);

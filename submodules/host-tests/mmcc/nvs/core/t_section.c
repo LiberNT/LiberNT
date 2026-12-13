@@ -2247,7 +2247,7 @@ SectionPurgeWaitsForWriter(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
@@ -2317,7 +2317,7 @@ SectionPurgeFlushWriterNoCycle(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
