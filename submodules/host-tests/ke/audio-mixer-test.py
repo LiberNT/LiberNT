@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 PREFIX = r'''
+#include <errno.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -508,6 +509,19 @@ static int CleanupInNotification(int x)
 }
 
 static int Count[2], Cases, Failures;
+/* A case that could not run must not count as one that passed */
+static int WaitForCase(pid_t Child)
+{
+    int Result = 0;
+    pid_t Ended = -1;
+    if (Child > 0) while ((Ended = waitpid(Child, &Result, 0)) < 0 && errno == EINTR) ;
+    if (Child <= 0 || Ended != Child)
+    {
+        printf("a case could not run\n");
+        exit(2);
+    }
+    return Result;
+}
 static void Case(const char *What, const char *Request, int (*Test)(int), int Argument)
 {
     int Result = 0;
@@ -520,7 +534,7 @@ static void Case(const char *What, const char *Request, int (*Test)(int), int Ar
         Setup();
         _exit(Test(Argument) && !Wrong && !Locked && !MutexHeld ? 0 : 1);
     }
-    waitpid(Child, &Result, 0);
+    Result = WaitForCase(Child);
     Cases++; Count[0]++;
     if (!Result) return;
     Failures++; Count[1]++;
