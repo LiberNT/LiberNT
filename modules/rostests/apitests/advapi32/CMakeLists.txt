@@ -26,6 +26,7 @@ list(APPEND SOURCE
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
+    LsaAccountRights.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
     LsaPolicyAccess.c

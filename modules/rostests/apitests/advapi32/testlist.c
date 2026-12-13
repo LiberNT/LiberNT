@@ -76,6 +76,7 @@ extern void func_ServiceProcessAccess(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
+extern void func_LsaAccountRights(void);
 extern void func_LsaLookupPolicy(void);
 extern void func_LsaPipeSecurity(void);
 extern void func_LsaPipeSecurityChild(void);
@@ -181,6 +182,7 @@ const struct test winetest_testlist[] =
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
+    { "LsaAccountRights", func_LsaAccountRights },
     { "LsaLookupPolicy", func_LsaLookupPolicy },
     { "LsaPipeSecurity", func_LsaPipeSecurity },
     { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },
