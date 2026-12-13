@@ -15,7 +15,24 @@ LocalGetSpoolFileInfo(
     HANDLE hSpoolerProcess,
     HANDLE hAppProcess )
 {
-    FIXME("LocalGetSpoolFileInfo(%p, %S, %p, %p, %p)\n", hPrinter, pSpoolDir, phFile, hSpoolerProcess, hAppProcess);
+    PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
+
+    TRACE("LocalGetSpoolFileInfo(%p, %p, %p, %p, %p)\n", hPrinter, pSpoolDir, phFile, hSpoolerProcess, hAppProcess);
+
+    if (!pHandle || pHandle->HandleType != HandleType_Printer)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    if (!((PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle)->bStartedDoc)
+    {
+        SetLastError(ERROR_SPL_NO_STARTDOC);
+        return FALSE;
+    }
+
+    /* TODO: Hand out the spool file of the started document */
+    SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 }
 

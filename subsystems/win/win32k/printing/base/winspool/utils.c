@@ -115,7 +115,7 @@ IntProtectHandle( HANDLE hSpooler, BOOL Close )
     _SEH2_TRY
     {
         pHandle = (PSPOOLER_HANDLE)hSpooler;
-        if ( pHandle && pHandle->Sig == SPOOLER_HANDLE_SIG )
+        if ( pHandle && pHandle->Sig == SPOOLER_HANDLE_SIG && !pHandle->bShared && !pHandle->bClosed )
         {
             Bad = FALSE; // Not bad.
         }
@@ -136,7 +136,7 @@ IntProtectHandle( HANDLE hSpooler, BOOL Close )
     {
         if ( Close )
         {
-            if ( pHandle->bShared || pHandle->cCount != 0 )
+            if ( pHandle->cCount != 0 )
             {
                 pHandle->bShared = TRUE;
                 Ret = 2; // Return a high level and we are shared.
@@ -173,17 +173,16 @@ IntUnprotectHandle( HANDLE hSpooler )
     BOOL Ret = FALSE;
     PSPOOLER_HANDLE pHandle = (PSPOOLER_HANDLE)hSpooler;
     EnterCriticalSection(&rtlCritSec);
-    if ( pHandle->bShared && --pHandle->cCount == 0 )
+    ASSERT( pHandle->cCount != 0 );
+    if ( --pHandle->cCount == 0 && pHandle->bShared )
     {
         pHandle->bClosed = TRUE;
-        pHandle->bShared = FALSE;
         Ret = TRUE;
     }
     LeaveCriticalSection(&rtlCritSec);
-    FIXME("IUH : Count %d\n",pHandle->cCount);
     if ( Ret )
     {
-//        ClosePrinterWorker( pHandle );
+        ClosePrinterWorker( pHandle );
     }
     return Ret;
 }

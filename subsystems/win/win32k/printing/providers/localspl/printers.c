@@ -1862,8 +1862,6 @@ Cleanup:
 static VOID
 _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 {
-    WCHAR wszFullPath[MAX_PATH];
-
     ASSERT(pPrinterHandle->bStartedDoc);
     ASSERT(pPrinterHandle->pJob);
 
@@ -1873,10 +1871,7 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
     }
 
-    GetJobFilePath(L"SPL", pPrinterHandle->pJob->dwJobID, wszFullPath);
-    DeleteFileW(wszFullPath);
-
-    FreeJob(pPrinterHandle->pJob);
+    DeleteSpooledJob(pPrinterHandle->pJob);
     pPrinterHandle->pJob = NULL;
     pPrinterHandle->bStartedDoc = FALSE;
 }
