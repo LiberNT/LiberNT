@@ -65,13 +65,16 @@ CallerThread(PVOID Parameter)
     return SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(NONCLIENTMETRICSW), Parameter, 0);
 }
 
-static void
+/* FALSE: a thread still runs and uses the static data, so only the end of the process may clean up */
+static BOOL
 TestStyle(DWORD Style, const NONCLIENTMETRICSW *Saved, INT Change)
 {
-    NONCLIENTMETRICSW Metrics = *Saved;
+    static NONCLIENTMETRICSW Metrics;
     HANDLE Thread = NULL, Caller = NULL;
     DWORD Changed = FALSE;
+    BOOL Stopped;
 
+    Metrics = *Saved;
     Metrics.iCaptionHeight += Change;
     ZeroMemory(&Owner, sizeof(Owner));
     Owner.Style = Style;
@@ -86,7 +89,11 @@ TestStyle(DWORD Style, const NONCLIENTMETRICSW *Saved, INT Change)
     }
     if (Thread)
     {
-        WaitForSingleObject(Owner.Ready, INFINITE);
+        if (WaitForSingleObject(Owner.Ready, DEADLINE) != WAIT_OBJECT_0)
+        {
+            ok(0, "Style %lx: the window's thread did not get ready\n", Style);
+            return FALSE;
+        }
         ok(Owner.Window != NULL, "The window could not be created\n");
     }
     if (Thread && Owner.Window)
@@ -98,11 +105,15 @@ TestStyle(DWORD Style, const NONCLIENTMETRICSW *Saved, INT Change)
             ok(WaitForSingleObject(Caller, DEADLINE) == WAIT_OBJECT_0,
                "Style %lx: the caller waits for a window whose thread reads no messages\n", Style);
         }
-        SetEvent(Owner.Resume);
+        ok(SetEvent(Owner.Resume), "The window's thread could not be released: %lu\n", GetLastError());
         if (Caller)
         {
-            WaitForSingleObject(Caller, INFINITE);
-            GetExitCodeThread(Caller, &Changed);
+            if (WaitForSingleObject(Caller, DEADLINE) != WAIT_OBJECT_0)
+            {
+                ok(0, "Style %lx: the caller did not return after the window's thread was released\n", Style);
+                return FALSE;
+            }
+            ok(GetExitCodeThread(Caller, &Changed), "The caller's result could not be read: %lu\n", GetLastError());
             CloseHandle(Caller);
             ok(Changed, "Style %lx: the metrics could not be changed\n", Style);
         }
@@ -115,7 +126,10 @@ TestStyle(DWORD Style, const NONCLIENTMETRICSW *Saved, INT Change)
     }
     if (Thread)
     {
-        WaitForSingleObject(Thread, INFINITE);
+        Stopped = WaitForSingleObject(Thread, DEADLINE) == WAIT_OBJECT_0;
+        ok(Stopped, "Style %lx: the window's thread did not end\n", Style);
+        if (!Stopped)
+            return FALSE;
         CloseHandle(Thread);
     }
     if (Changed)
@@ -130,28 +144,64 @@ TestStyle(DWORD Style, const NONCLIENTMETRICSW *Saved, INT Change)
         CloseHandle(Owner.Resume);
     if (Owner.Calculated)
         CloseHandle(Owner.Calculated);
+    return TRUE;
+}
+
+static void
+TestStyles(const NONCLIENTMETRICSW *Saved)
+{
+    WNDCLASSW Class = { 0 };
+    ATOM Registered;
+
+    Class.lpfnWndProc = WindowProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"NcMetricsNoWait";
+    Registered = RegisterClassW(&Class);
+    ok(Registered != 0, "The window class could not be registered: %lu\n", GetLastError());
+    if (!Registered)
+        return;
+    if (TestStyle(WS_OVERLAPPEDWINDOW | WS_VISIBLE, Saved, 4) &&
+        TestStyle(WS_OVERLAPPEDWINDOW | WS_VISIBLE, Saved, 0) &&
+        TestStyle(WS_POPUP, Saved, 4) &&
+        TestStyle(WS_POPUP, Saved, 0))
+    {
+        UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    }
 }
 
 START_TEST(NcMetricsNoWait)
 {
-    NONCLIENTMETRICSW Saved = { sizeof(Saved) }, Restore;
-    WNDCLASSW Class = { 0 };
-    BOOL Read;
+    NONCLIENTMETRICSW Saved = { sizeof(Saved) };
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    CHAR Command[MAX_PATH + 32];
+    char **Arguments;
+    DWORD Code = MAXDWORD;
+    BOOL Result;
 
-    Read = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0);
-    ok(Read, "The metrics could not be read: %lu\n", GetLastError());
-    if (!Read)
+    Result = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0);
+    ok(Result, "The metrics could not be read: %lu\n", GetLastError());
+    if (!Result)
         return;
-    Class.lpfnWndProc = WindowProc;
-    Class.hInstance = GetModuleHandleW(NULL);
-    Class.lpszClassName = L"NcMetricsNoWait";
-    ok(RegisterClassW(&Class) != 0, "The window class could not be registered: %lu\n", GetLastError());
-    TestStyle(WS_OVERLAPPEDWINDOW | WS_VISIBLE, &Saved, 4);
-    TestStyle(WS_OVERLAPPEDWINDOW | WS_VISIBLE, &Saved, 0);
-    TestStyle(WS_POPUP, &Saved, 4);
-    TestStyle(WS_POPUP, &Saved, 0);
-    Restore = Saved;
-    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Restore), &Restore, 0),
+    if (winetest_get_mainargs(&Arguments) >= 3)
+    {
+        TestStyles(&Saved);
+        return;
+    }
+    sprintf(Command, "\"%s\" NcMetricsNoWait child", Arguments[0]);
+    Result = CreateProcessA(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    ok(Result, "The test process could not be started: %lu\n", GetLastError());
+    if (!Result)
+        return;
+    if (WaitForSingleObject(Process.hProcess, 5 * DEADLINE) != WAIT_OBJECT_0)
+    {
+        ok(0, "The test process did not end\n");
+        ok(TerminateProcess(Process.hProcess, MAXDWORD), "The test process could not be ended: %lu\n", GetLastError());
+        ok(WaitForSingleObject(Process.hProcess, DEADLINE) == WAIT_OBJECT_0, "The test process is still there\n");
+    }
+    ok(GetExitCodeProcess(Process.hProcess, &Code) && Code == 0, "The test process returned %lu\n", Code);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0),
        "The metrics could not be restored: %lu\n", GetLastError());
-    UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
