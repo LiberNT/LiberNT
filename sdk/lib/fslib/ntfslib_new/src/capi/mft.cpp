@@ -76,7 +76,7 @@ NtfsMasterFileTableGetFileRecordInDirectoryInternal(
             TerminatedName,
             reinterpret_cast<PFileRecord*>(File),
             CanonicalizeName);
-    if (CanonicalizeName)
+    if (CanonicalizeName && Status == STATUS_SUCCESS)
     {
         RtlCopyMemory(Name, TerminatedName, NameLength * sizeof(WCHAR));
     }
@@ -157,7 +157,7 @@ NtfsMasterFileTableGetFileRecordFromQueryInternal(
             OpenFinalReparsePoint,
             RemainingNameLength,
             CanonicalizeName);
-    if (CanonicalizeName)
+    if (CanonicalizeName && (Status == STATUS_SUCCESS || Status == STATUS_REPARSE))
     {
         RtlCopyMemory(Query, TerminatedQuery, QueryLength * sizeof(WCHAR));
     }
