@@ -41,6 +41,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(localspl);
 // Constants
 #define SHD_WIN2003_SIGNATURE   0x4968
 
+#define NOTIFY_FIELD(Field)     (1u << (Field))
+#define NOTIFY_ALL_FIELDS       0xFFFFFFFF
+#define NOTIFY_JOB_COUNT        NOTIFY_FIELD(PRINTER_NOTIFY_FIELD_CJOBS)
+#define NOTIFY_JOB_STATUS       NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS)
+#define NOTIFY_JOB_SIZE         (NOTIFY_FIELD(JOB_NOTIFY_FIELD_TOTAL_PAGES) | NOTIFY_FIELD(JOB_NOTIFY_FIELD_TOTAL_BYTES))
+
 // Function pointers
 typedef BOOL (WINAPI *PClosePrintProcessor)(HANDLE);
 typedef BOOL (WINAPI *PControlPrintProcessor)(HANDLE, DWORD);
@@ -128,6 +134,7 @@ struct _LOCAL_PRINTER
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;
     PLOCAL_PORT pPort;
     SKIPLIST JobList;
+    DWORD dwNotifyID;                           /** Identifies this printer in the change notifications of a Print Server handle. */
 };
 
 /**
@@ -257,6 +264,7 @@ BOOL WINAPI LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pF
 extern SKIPLIST GlobalJobList;
 DWORD WINAPI CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle);
 void FreeJob(PLOCAL_JOB pJob);
+void DeleteSpooledJob(PLOCAL_JOB pJob);
 DWORD GetJobFilePath(PCWSTR pwszExtension, DWORD dwJobID, PWSTR pwszOutput);
 BOOL InitializeGlobalJobList(VOID);
 void InitializePrinterJobList(PLOCAL_PRINTER pPrinter);
@@ -290,6 +298,13 @@ BOOL InitializePrintMonitorList(void);
 BOOL WINAPI LocalEnumMonitors(PWSTR pName, DWORD Level, PBYTE pMonitors, DWORD cbBuf, PDWORD pcbNeeded, PDWORD pcReturned);
 BOOL WINAPI LocalAddMonitor(PWSTR pName, DWORD Level, PBYTE pMonitors);
 BOOL WINAPI LocalDeleteMonitor(PWSTR pName, PWSTR pEnvironment, PWSTR pMonitorName);
+
+// notifications.c
+void InitializeNotifications(void);
+void NotifyChange(DWORD fdwChange, PLOCAL_PRINTER pPrinter, DWORD dwPrinterFields, PLOCAL_JOB pJob, DWORD dwJobFields);
+BOOL WINAPI LocalFindFirstPrinterChangeNotification(HANDLE hPrinter, DWORD fdwFlags, DWORD fdwOptions, HANDLE hNotify, PDWORD pfdwStatus, PVOID pPrinterNotifyOptions, PVOID pPrinterNotifyInit);
+BOOL WINAPI LocalFindClosePrinterChangeNotification(HANDLE hPrinter);
+BOOL WINAPI LocalRefreshPrinterChangeNotification(HANDLE hPrinter, DWORD Reserved, PVOID pvReserved, PVOID pPrinterNotifyInfo);
 
 // ports.c
 PLOCAL_PORT FindPort(PCWSTR pwszName);

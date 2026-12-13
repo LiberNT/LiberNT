@@ -652,6 +652,7 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
     NTSTATUS Status;
 
     TRACE("(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
 
     PackageId = RequestMsg->CallAuthenticationPackage.Request.AuthenticationPackage;
 
@@ -1769,6 +1770,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
 
     TRACE("LsapLogonUser(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
 
     C_ASSERT(FIELD_OFFSET(LSA_LOGON_USER_MSG, Reply.SubStatus) >=
              sizeof(((PLSA_LOGON_USER_MSG)NULL)->Request));

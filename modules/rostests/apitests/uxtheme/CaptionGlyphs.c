@@ -506,14 +506,14 @@ static void TestNoRedirectionGeometry(void)
         Row = (ULONG_PTR)GetPropW(Wnd, DWM_PROP_CAPTION_ROW);
         Close = (ULONG_PTR)GetPropW(Wnd, DWM_PROP_CAPTION_CLOSE);
         ok((State & DWM_CAPTION_STATE_VALID) != 0, "A window without redirection published no caption state (0x%Ix)\n",
-           State);
+           (size_t)State);
         ok(Row != 0 && LOWORD(Row) == Info.rgrect[5].top - Window.top &&
                HIWORD(Row) == Info.rgrect[5].bottom - Window.top,
-           "The published caption row 0x%Ix is not the close button's %ld..%ld\n", Row,
+           "The published caption row 0x%Ix is not the close button's %ld..%ld\n", (size_t)Row,
            Info.rgrect[5].top - Window.top, Info.rgrect[5].bottom - Window.top);
         ok(Close != 0 && LOWORD(Close) == Window.right - Info.rgrect[5].right &&
                HIWORD(Close) == Window.right - Info.rgrect[5].left,
-           "The published close span 0x%Ix is not the close button's %ld..%ld from the right\n", Close,
+           "The published close span 0x%Ix is not the close button's %ld..%ld from the right\n", (size_t)Close,
            Window.right - Info.rgrect[5].right, Window.right - Info.rgrect[5].left);
         DestroyWindow(Wnd);
     }

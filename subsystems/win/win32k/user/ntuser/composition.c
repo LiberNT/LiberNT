@@ -15,6 +15,7 @@
 #include "dcomposition.h"
 #include <libernt/dwmframe.h>
 #include "captioncache.h"
+#include "flushwait.h"
 #if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
 #endif
@@ -853,6 +854,7 @@ typedef struct _DWM_FLUSH_WAITER
 typedef struct _DWM_FLUSH_TARGET
 {
     PWND Wnd;
+    PDESKTOP Desktop;
     ULONG SurfaceId;
     ULONG DxGeneration;
     ULONG BackGeneration;
@@ -1017,7 +1019,8 @@ IntCompositionDwmFlush(VOID)
     DWM_FLUSH_TARGET *Targets;
     DWM_FLUSH_WAITER Waiter;
     ULONG Index, Count = 0;
-    ULONGLONG Frame, Deadline;
+    DWM_FLUSH_CLOCK Clock;
+    ULONGLONG Frame;
     LONGLONG Now = (LONGLONG)KeQueryInterruptTime();
     PEPROCESS Compositor;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -1045,6 +1048,9 @@ IntCompositionDwmFlush(VOID)
 
         if (SourceWnd == NULL || SourceWnd->head.pti == NULL || IntCompositionFrontAwaitsPaint(Entry))
             continue;
+        /* A frame holds only the windows of the shown desktop */
+        if (SourceWnd->head.rpdesk != IntGetActiveDesktop())
+            continue;
         /* GETFRAME does not publish a window that never drew */
         Back = Entry->Wnd != NULL && Redirect->BackDirtyValid && Redirect->psurfFront != NULL &&
                (Redirect->FrontValid || InterlockedCompareExchange(&Entry->BackingDrawn, FALSE, FALSE)) &&
@@ -1054,6 +1060,7 @@ IntCompositionDwmFlush(VOID)
             Redirect->GdiAdmittedUpdateId <= Redirect->GdiConsumedUpdateId)
             continue;
         Target->Wnd = Entry->Wnd;
+        Target->Desktop = SourceWnd->head.rpdesk;
         Target->SurfaceId = Index;
         Target->DxGeneration = Redirect->DxGeneration;
         Target->BackGeneration = Redirect->BackGeneration;
@@ -1091,7 +1098,7 @@ IntCompositionDwmFlush(VOID)
     ASSERT(Frame > g_DwmFramePresented);
     Compositor = g_DwmProcess;
     ObReferenceObject(Compositor);
-    Deadline = KeQueryInterruptTime() + 5 * 10000000ULL;
+    DwmFlushClockStart(&Clock, Frame, g_DwmFramePresented, KeQueryInterruptTime());
     KeInitializeEvent(&Waiter.Event, NotificationEvent, FALSE);
     InsertTailList(&g_DwmFlushWaiters, &Waiter.Entry);
     if (Count != 0)
@@ -1119,6 +1126,8 @@ IntCompositionDwmFlush(VOID)
             /* A window destroyed since the snapshot has nothing left to present */
             if (g_Redirects[Target->SurfaceId].Wnd != Target->Wnd)
                 continue;
+            if (Target->Desktop != IntGetActiveDesktop())
+                continue;
             /* Another process that starts a new paint has not submitted it: waiting would tie the caller to that thread */
             if (Target->Foreign && IntCompositionPaintOpen(&g_Redirects[Target->SurfaceId], (LONGLONG)KeQueryInterruptTime()))
                 continue;
@@ -1136,18 +1145,20 @@ IntCompositionDwmFlush(VOID)
         if (Complete)
             break;
         Now = KeQueryInterruptTime();
-        if (Now >= Deadline)
+        if (DwmFlushClockExpired(&Clock, g_DwmFrameIssued, g_DwmFramePresented, Now))
         {
             Status = STATUS_TIMEOUT;
             break;
         }
-        Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+        ASSERT(Now < Clock.Deadline);
+        Timeout.QuadPart = -(LONGLONG)(Clock.Deadline - Now);
         KeClearEvent(&Waiter.Event);
         UserLeave();
         Status = KeWaitForSingleObject(&Waiter.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
         UserEnterExclusive();
-        if (Status == STATUS_TIMEOUT || !NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status))
             break;
+        Status = STATUS_SUCCESS;
     }
     RemoveEntryList(&Waiter.Entry);
     ObDereferenceObject(Compositor);

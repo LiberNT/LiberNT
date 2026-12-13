@@ -746,6 +746,8 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONGLONG BatchSeq;
     ULONG HasMore;
     ULONG TimeoutMs;
+    ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
+    ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
@@ -774,6 +776,8 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD

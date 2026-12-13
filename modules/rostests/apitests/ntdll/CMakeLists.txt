@@ -276,6 +276,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
+    RtlAddMandatoryAce.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
@@ -312,6 +313,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessProtection.c
     SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c

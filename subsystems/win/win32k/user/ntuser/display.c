@@ -613,6 +613,21 @@ NtUserEnumDisplayDevices(
     return Status;
 }
 
+/* Without a name the settings are those of the main display, not of the PDEV that spans all of them */
+static PPDEVOBJ
+UserGetDisplaySettingsPDEV(
+    _In_opt_ PUNICODE_STRING pustrDevice)
+{
+    PPDEVOBJ ppdev;
+
+    if (pustrDevice != NULL || gpmdev == NULL || gpmdev->cDev < 2)
+        return EngpGetPDEV(pustrDevice);
+    ppdev = MultiPrimaryDisplay(gpmdev);
+    ASSERT(ppdev != NULL && ppdev->pGraphicsDevice != NULL);
+    PDEVOBJ_vReference(ppdev);
+    return ppdev;
+}
+
 NTSTATUS
 NTAPI
 UserEnumCurrentDisplaySettings(
@@ -631,7 +646,7 @@ UserEnumCurrentDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
 
     /* Get the PDEV for the device */
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (!ppdev)
     {
         /* No device found */
@@ -692,7 +707,7 @@ UserEnumDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
     }
 
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (ppdev)
     {
         /* let's politely ask the driver for an updated mode list,
@@ -1228,11 +1243,11 @@ UserUpdateDisplayInfo(
 {
     TEXTMETRICW tmw;
 
-    /* Update the system metrics */
-    InitMetrics();
-
     /* Set new size of the monitor */
     UserUpdateMonitorSize((HDEV)ppdev);
+
+    /* Update the system metrics */
+    InitMetrics();
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
