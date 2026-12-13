@@ -293,9 +293,62 @@ static VOID
 ClassArmWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
 
-static VOID
+static BOOLEAN
 ClassCancelWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
+
+static IO_COMPLETION_ROUTINE ClassWaitWakeEnded;
+
+static NTSTATUS NTAPI
+ClassWaitWakeEnded(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp,
+	IN PVOID Context)
+{
+	PPORT_DEVICE_EXTENSION DeviceExtension = Context;
+
+	UNREFERENCED_PARAMETER(DeviceObject);
+	UNREFERENCED_PARAMETER(Irp);
+
+	/* A cancelled request that ends now is kept until IoCancelIrp has returned */
+	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_ARMED, CLASS_WAKE_SENT) == CLASS_WAKE_STOPPING &&
+		InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_HELD, CLASS_WAKE_STOPPING) == CLASS_WAKE_STOPPING)
+	{
+		return STATUS_MORE_PROCESSING_REQUIRED;
+	}
+
+	return STATUS_CONTINUE_COMPLETION;
+}
+
+static NTSTATUS
+ClassPassWaitWake(
+	IN PPORT_DEVICE_EXTENSION DeviceExtension,
+	IN PIRP Irp)
+{
+	LONG WakeState = CLASS_WAKE_IDLE;
+
+	if (Irp == DeviceExtension->WakeIrp)
+		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_SENT, CLASS_WAKE_ARMED);
+
+	if (WakeState == CLASS_WAKE_CANCELLING)
+	{
+		Irp->IoStatus.Status = STATUS_CANCELLED;
+		IoCompleteRequest(Irp, IO_NO_INCREMENT);
+		return STATUS_CANCELLED;
+	}
+
+	if (WakeState != CLASS_WAKE_ARMED)
+	{
+		IoSkipCurrentIrpStackLocation(Irp);
+		return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+	}
+
+	IoMarkIrpPending(Irp);
+	IoCopyCurrentIrpStackLocationToNext(Irp);
+	IoSetCompletionRoutine(Irp, ClassWaitWakeEnded, DeviceExtension, TRUE, TRUE, TRUE);
+	PoCallDriver(DeviceExtension->LowerDevice, Irp);
+	return STATUS_PENDING;
+}
 
 static IO_COMPLETION_ROUTINE ClassSystemPowerUpComplete;
 
@@ -329,6 +382,9 @@ ClassPower(
 	if (!DeviceExtension->Common.IsClassDO)
 	{
 		Stack = IoGetCurrentIrpStackLocation(Irp);
+		if (Stack->MinorFunction == IRP_MN_WAIT_WAKE)
+			return ClassPassWaitWake(DeviceExtension, Irp);
+
 		if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
 		{
 			if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
@@ -984,12 +1040,25 @@ ClassWaitWakeComplete(
 		ClassArmWaitWake(DeviceExtension);
 }
 
-static VOID
+/* Returns TRUE if ClassWaitWakeComplete is going to set WakeDone */
+static BOOLEAN
 ClassCancelWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {
-	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED) == CLASS_WAKE_ARMED)
-		IoCancelIrp(DeviceExtension->WakeIrp);
+	LONG WakeState;
+
+	do
+	{
+		/* The request is not here yet, and is turned back when it comes, or it has ended already */
+		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED);
+		if (WakeState != CLASS_WAKE_SENT)
+			return WakeState == CLASS_WAKE_ARMED;
+	} while (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_STOPPING, CLASS_WAKE_SENT) != CLASS_WAKE_SENT);
+
+	IoCancelIrp(DeviceExtension->WakeIrp);
+	if (InterlockedExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING) == CLASS_WAKE_HELD)
+		IoCompleteRequest(DeviceExtension->WakeIrp, IO_NO_INCREMENT);
+	return TRUE;
 }
 
 static VOID
@@ -998,11 +1067,8 @@ ClassDisarmWaitWake(
 {
 	DeviceExtension->WakeAllowed = FALSE;
 	KeClearEvent(&DeviceExtension->WakeDone);
-	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED) == CLASS_WAKE_ARMED)
-	{
-		IoCancelIrp(DeviceExtension->WakeIrp);
+	if (ClassCancelWaitWake(DeviceExtension))
 		KeWaitForSingleObject(&DeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
-	}
 }
 
 static VOID
