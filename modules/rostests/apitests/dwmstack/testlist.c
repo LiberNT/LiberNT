@@ -38,6 +38,7 @@ extern void func_fallback_visibility(void);
 extern void func_gpu_prepare(void);
 extern void func_flush_alpha(void);
 extern void func_flush_dc(void);
+extern void func_first_use(void);
 extern void func_flush_gdi(void);
 extern void func_flush_gone(void);
 extern void func_flush_held(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "gpu_prepare", func_gpu_prepare },
     { "flush_alpha", func_flush_alpha },
     { "flush_dc", func_flush_dc },
+    { "first_use", func_first_use },
     { "flush_gdi", func_flush_gdi },
     { "flush_gone", func_flush_gone },
     { "flush_held", func_flush_held },
