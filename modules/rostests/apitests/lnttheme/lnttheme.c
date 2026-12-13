@@ -4233,7 +4233,7 @@ RenderThemeMetrics(PCWSTR Output)
     char Line[64];
     DWORD Written;
     BOOL Flat = FALSE, Switch;
-    COLOR_TABLES Saved;
+    COLOR_TABLES Saved, Applied;
     HRESULT Result;
 
     if (File == INVALID_HANDLE_VALUE || !pReapply)
@@ -4273,9 +4273,11 @@ RenderThemeMetrics(PCWSTR Output)
     SystemParametersInfoW(SPI_GETFLATMENU, 0, &Flat, 0);
     wsprintfA(Line, "result %08lx flat %d\n", Result, Flat);
     WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    if (!ReadColorTables(&Applied))
+        ExitProcess(4);
     for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
     {
-        wsprintfA(Line, "color %d %06lx\n", Index, GetSysColor(Index));
+        wsprintfA(Line, "color %d %06lx\n", Index, Applied.Live[Index]);
         WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
     }
     wsprintfA(Line, "values %lu\n", pCount ? pCount() - Before : 0);

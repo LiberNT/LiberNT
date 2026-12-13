@@ -34,6 +34,7 @@
 #include "resource.h"
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
+#include <undocuser.h>
 #include <dwmapi.h>
 #include <stdlib.h>
 #include "immersive.h"
@@ -432,7 +433,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
         for (i = 0; i < NUM_SYS_COLORS; ++i)
             index[i] = i;
 
-        SetSysColors(NUM_SYS_COLORS, index, metrics->system_colors);
+        UserSetSysColorTable(FALSE, NUM_SYS_COLORS, index, metrics->system_colors);
     }
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
