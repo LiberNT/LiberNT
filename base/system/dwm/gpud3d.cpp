@@ -79,6 +79,15 @@ const Shader PointerSprite = DwmShaderPointerSprite;
 const Shader Visual = DwmShaderVisual;
 const ULONG ShaderCount = DwmShaderCount;
 
+enum BlendMode
+{
+    BlendNone,
+    BlendAlpha,
+    BlendPremultiplied,
+    BlendInvert,
+    BlendModeCount
+};
+
 struct Surface
 {
     Texture Image;
@@ -227,6 +236,8 @@ struct Compositor
     ID3D11PixelShader *PixelShaders[ShaderCount];
     ID3D11VertexShader *LayerVertexShader;
     ConstantBuffer *ConstantsHead, *ConstantsTail, *NextConstants;
+    BYTE Drawn[ShaderCount][BlendModeCount][2]; /* pipelines that drew on this device */
+    ULONG LatePipelines;
     ID3D11SamplerState *Sampler, *PointSampler;
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
@@ -469,7 +480,8 @@ BOOL Draw(Texture &Target,
     State.Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     State.Context->VSSetShader(Program == Visual ? State.VisualVertexShader :
                                Program == DwmShaderWindowOpaque ? State.LayerVertexShader : State.VertexShader, NULL, 0);
-    State.Context->PSSetShader(State.PixelShaders[PlainVariant(Program, Data)], NULL, 0);
+    Program = PlainVariant(Program, Data);
+    State.Context->PSSetShader(State.PixelShaders[Program], NULL, 0);
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
     ID3D11SamplerState *Samplers[2] = {Exact ? State.PointSampler : State.Sampler, State.PointSampler};
@@ -485,6 +497,13 @@ BOOL Draw(Texture &Target,
     {
         State.Context->RSSetScissorRects(1, &Scissors[Index]);
         State.Context->Draw(4, 0);
+    }
+    BlendMode Mode = BlendOverride ? BlendInvert : Premultiplied ? BlendPremultiplied : Blend ? BlendAlpha : BlendNone;
+    if (!State.Drawn[Program][Mode][Exact != FALSE])
+    {
+        State.Drawn[Program][Mode][Exact != FALSE] = TRUE;
+        if (State.Active)
+            DwmPublishLatePipelines(HKEY_CURRENT_USER, ++State.LatePipelines);
     }
     State.WorkPending = TRUE;
     UnbindTextures();
@@ -2411,6 +2430,81 @@ FinishPrepare(void)
     return FALSE;
 }
 
+/* The pipelines a frame can draw with */
+static const struct
+{
+    Shader Program;
+    BlendMode Blend;
+    BOOL Exact;
+    BOOL Source, Backdrop;
+} FramePipelines[] =
+{
+    {DwmShaderSolid, BlendNone, FALSE, FALSE, FALSE},
+    {DwmShaderSolid, BlendAlpha, FALSE, FALSE, FALSE},
+    {DwmShaderCopy, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderCopy, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderCopyPlain, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderCopyPlain, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendAlpha, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendPremultiplied, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendAlpha, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendPremultiplied, TRUE, TRUE, FALSE},
+    {DwmShaderWindowOpaque, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindowOpaque, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderFilter, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderFilterInner, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderKawase, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderProgressive, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderShadow, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderBlurCopy, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderPointerSprite, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderPointerSprite, BlendInvert, FALSE, TRUE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, TRUE},
+    {DwmShaderBackdrop, BlendPremultiplied, FALSE, TRUE, TRUE},
+    {DwmShaderBackdrop, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
+};
+
+/* A software renderer builds the code of a pipeline when the pipeline first draws, which would hold up the frame */
+static BOOL DrawFramePipelines(void)
+{
+    Texture Target = {}, Image = {}, Table = {};
+    const LONG Width = 96, Height = 96;
+    BOOL Success = CreateTexture(Target, Width, Height, TRUE) && CreateTexture(Image, Width, Height, TRUE) &&
+                   CreateTexture(Table, 256, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT);
+
+    for (ULONG Index = 0; Success && Index < ARRAYSIZE(FramePipelines); ++Index)
+    {
+        Constants Data = {};
+        const RECT Clip = {0, 0, 1, 1};
+        ID3D11ShaderResourceView *Source = FramePipelines[Index].Program == DwmShaderShadow ? Table.View : Image.View;
+
+        SetRectangle(Data, 0, 0, Width, Height);
+        SetSampleExtent(Data, Image, Width, Height);
+        Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+        Success = Draw(Target, FramePipelines[Index].Program, Clip, Data, FramePipelines[Index].Source ? Source : NULL,
+                       FramePipelines[Index].Backdrop ? Image.View : NULL, FramePipelines[Index].Blend == BlendAlpha,
+                       FramePipelines[Index].Blend == BlendPremultiplied, NULL,
+                       FramePipelines[Index].Blend == BlendInvert ? State.InvertBlend : NULL, FramePipelines[Index].Exact);
+    }
+    Success = Success && FinishGpuReads();
+    Target.Reset();
+    Image.Reset();
+    Table.Reset();
+    return Success;
+}
+
 static BOOL
 PrepareDevice(void *Context)
 {
@@ -2422,7 +2516,7 @@ PrepareDevice(void *Context)
     static const BYTE ZeroPixel[4] = {};
     IDXGIAdapter1 *Adapter = NULL;
     if (State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CreateShaders() &&
-        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)))
+        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)) && DrawFramePipelines())
     {
         State.PreparedAdapter = Adapter;
         return TRUE;
@@ -2510,6 +2604,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     }
     State.Active = TRUE;
     PublishCompositionInfo();
+    DwmPublishLatePipelines(HKEY_CURRENT_USER, State.LatePipelines);
     char Message[224];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
@@ -2560,6 +2655,8 @@ struct PersistentDeviceState
     ID3D11VertexShader *VertexShader, *VisualVertexShader, *LayerVertexShader;
     ID3D11PixelShader *PixelShaders[ShaderCount];
     ConstantBuffer *ConstantsHead, *ConstantsTail;
+    BYTE Drawn[ShaderCount][BlendModeCount][2];
+    ULONG LatePipelines;
     ID3D11SamplerState *Sampler, *PointSampler;
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
@@ -2590,6 +2687,8 @@ static void SavePersistentDevice(PersistentDeviceState &Out)
     Out.VisualVertexShader = State.VisualVertexShader;
     Out.LayerVertexShader = State.LayerVertexShader;
     CopyMemory(Out.PixelShaders, State.PixelShaders, sizeof(Out.PixelShaders));
+    CopyMemory(Out.Drawn, State.Drawn, sizeof(Out.Drawn));
+    Out.LatePipelines = State.LatePipelines;
     Out.ConstantsHead = State.ConstantsHead;
     Out.ConstantsTail = State.ConstantsTail;
     Out.Sampler = State.Sampler;
@@ -2626,6 +2725,8 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
     State.VisualVertexShader = In.VisualVertexShader;
     State.LayerVertexShader = In.LayerVertexShader;
     CopyMemory(State.PixelShaders, In.PixelShaders, sizeof(State.PixelShaders));
+    CopyMemory(State.Drawn, In.Drawn, sizeof(State.Drawn));
+    State.LatePipelines = In.LatePipelines;
     State.ConstantsHead = In.ConstantsHead;
     State.ConstantsTail = In.ConstantsTail;
     State.NextConstants = In.ConstantsHead;
