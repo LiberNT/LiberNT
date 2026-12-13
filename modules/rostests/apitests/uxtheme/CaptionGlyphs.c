@@ -606,6 +606,7 @@ static void TestCaptionButtons(void)
     DPI_AWARENESS_CONTEXT OldContext;
     WNDCLASSW Class = {0};
     BOOL NoTransition = TRUE;
+    HRESULT Hr;
     HWND Wnd;
     UINT Dpi;
 
@@ -631,12 +632,14 @@ static void TestCaptionButtons(void)
         pSetThreadDpiAwarenessContext(OldContext);
         return;
     }
-    DwmSetWindowAttribute(Wnd, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    Hr = DwmSetWindowAttribute(Wnd, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
+    ok(Hr == S_OK, "The opening animation could not be turned off: %#lx\n", Hr);
     ShowWindow(Wnd, SW_SHOWNORMAL);
     SetForegroundWindow(Wnd);
     SetCursorPos(MulDiv(220, Dpi, 96), MulDiv(180, Dpi, 96));
     Pump(800);
-    DwmFlush();
+    Hr = DwmFlush();
+    ok(Hr == S_OK, "DwmFlush failed: %#lx\n", Hr);
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
     if (Dpi <= 96)
     {
