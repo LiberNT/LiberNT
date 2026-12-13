@@ -758,6 +758,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
+    directx/DxgkEnumHeldRelations_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c
@@ -882,6 +883,7 @@ add_dependencies(kmtest_drivers
     iostartstate_drv
     dxgkasyncstart_mp
     dxgkasyncstart_filter
+    dxgkdisplay_mp
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv
