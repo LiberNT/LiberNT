@@ -619,6 +619,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;
+    ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

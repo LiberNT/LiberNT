@@ -814,6 +814,34 @@ IsMainMonitor(HMONITOR Monitor, PCWSTR MainName, WCHAR *Name)
     return (Info.dwFlags & MONITORINFOF_PRIMARY) && !lstrcmpiW(Info.szDevice, MainName);
 }
 
+typedef struct _MONITOR_COUNT
+{
+    HMONITOR Last;
+    INT Count;
+} MONITOR_COUNT;
+
+static BOOL CALLBACK
+CountMonitor(HMONITOR Monitor, HDC Dc, LPRECT Rect, LPARAM Context)
+{
+    MONITOR_COUNT *Found = (MONITOR_COUNT *)Context;
+
+    Found->Last = Monitor;
+    Found->Count++;
+    return TRUE;
+}
+
+static void
+TestDuplicatedCount(PCWSTR MainName)
+{
+    MONITOR_COUNT Found = { NULL, 0 };
+    WCHAR Name[CCHDEVICENAME];
+
+    ok(EnumDisplayMonitors(NULL, NULL, CountMonitor, (LPARAM)&Found), "EnumDisplayMonitors failed with %lu\n", GetLastError());
+    ok(Found.Count == 1, "duplicated, %ls main: %d monitors are enumerated\n", MainName, Found.Count);
+    ok(IsMainMonitor(Found.Last, MainName, Name), "duplicated, %ls main: the monitor is %ls\n", MainName, Name);
+    ok(GetSystemMetrics(SM_CMONITORS) == 1, "duplicated, %ls main: SM_CMONITORS is %d\n", MainName, GetSystemMetrics(SM_CMONITORS));
+}
+
 static void
 TestDuplicatedLookups(ARRANGE_SET *Set, PCWSTR MainName)
 {
@@ -863,12 +891,14 @@ TestDuplicatedMain(ARRANGE_SET *Set)
     ok(DeviceState(Set->MainName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
        "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->MainName);
     TestDuplicatedLookups(Set, Set->MainName);
+    TestDuplicatedCount(Set->MainName);
 
     Result = ApplyDuplicated(Set, Set->SideMode, Set->MainMode);
     ok(Result == ERROR_SUCCESS, "listing %ls first returned %ld\n", Set->SideName, Result);
     ok(DeviceState(Set->SideName) & DISPLAY_DEVICE_PRIMARY_DEVICE,
        "%ls, the first of two duplicated displays in the paths, is not the main display\n", Set->SideName);
     TestDuplicatedLookups(Set, Set->SideName);
+    TestDuplicatedCount(Set->SideName);
 
     if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
         return;

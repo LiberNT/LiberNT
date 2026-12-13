@@ -222,10 +222,11 @@ CheckMonitors(PCSTR Step, const LAYOUT *Layout, MONITOR_SET *Set)
     ZeroMemory(Set, sizeof(*Set));
     EnumDisplayMonitors(NULL, NULL, CollectMonitor, (LPARAM)Set);
     Expected = (Layout->Displays[DISPLAY_A].On ? 1 : 0) + (Layout->Displays[DISPLAY_B].On ? 1 : 0);
-    /* Windows 11 shows a duplicated pair as one monitor, LiberNT as two that cover the same area */
-    ok(Set->Count == Expected || (Layout->Duplicated && Set->Count == 1), "%s: %lu monitors, expected %lu\n", Step,
+    if (Layout->Duplicated)
+        Expected = 1;
+    ok(Set->Count == Expected, "%s: %lu monitors, expected %lu\n", Step,
        Set->Count, Expected);
-    ok(GetSystemMetrics(SM_CMONITORS) == (INT)Set->Count || Layout->Duplicated, "%s: SM_CMONITORS is %d of %lu\n", Step,
+    ok(GetSystemMetrics(SM_CMONITORS) == (INT)Set->Count, "%s: SM_CMONITORS is %d of %lu\n", Step,
        GetSystemMetrics(SM_CMONITORS), Set->Count);
 
     for (Index = 0; Index < Set->Count; Index++)

@@ -86,6 +86,30 @@ MultiDisplaySurfaceRect(
     ASSERT(prcl->bottom <= pmultidev->rclDesktop.bottom - pmultidev->rclDesktop.top);
 }
 
+ULONG
+MultiMonitorCount(
+    _In_ PMDEVOBJ pmdev)
+{
+    ULONG i, j, cMonitors = 0;
+    RECTL rcl, rclOther;
+
+    ASSERT(pmdev->cDev >= 1);
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        MultiDisplayRect(pmdev->dev[i].ppdev, &rcl);
+        for (j = 0; j < i; j++)
+        {
+            MultiDisplayRect(pmdev->dev[j].ppdev, &rclOther);
+            if (RtlEqualMemory(&rcl, &rclOther, sizeof(rcl)))
+                break;
+        }
+        if (j == i)
+            cMonitors++;
+    }
+    ASSERT(cMonitors >= 1 && cMonitors <= pmdev->cDev);
+    return cMonitors;
+}
+
 PPDEVOBJ
 MultiPrimaryDisplay(
     _In_ PMDEVOBJ pmdev)

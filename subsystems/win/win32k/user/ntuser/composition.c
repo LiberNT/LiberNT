@@ -5363,6 +5363,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (UserGetDesktopWindow() != NULL && AtomDwmCloseTransitionProgress != 0)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
+    Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));

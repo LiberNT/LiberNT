@@ -59,6 +59,11 @@ MultiDisplayRect(
     _In_ PPDEVOBJ ppdev,
     _Out_ PRECTL prcl);
 
+/* Monitors of an MDEV; displays duplicated over each other are one */
+ULONG
+MultiMonitorCount(
+    _In_ PMDEVOBJ pmdev);
+
 /* The display of an MDEV at the desktop origin */
 PPDEVOBJ
 MultiPrimaryDisplay(

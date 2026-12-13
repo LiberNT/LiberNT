@@ -587,6 +587,11 @@ DisplayMonitor(const std::wstring &name)
     std::pair<const std::wstring *, HMONITOR> search(&name, NULL);
 
     EnumDisplayMonitors(NULL, NULL, FindDisplayMonitor, (LPARAM)&search);
+    /* A display duplicated over another one is on the monitor of that one */
+    DEVMODEW mode = { };
+    mode.dmSize = sizeof(mode);
+    if (search.second == NULL && EnumDisplaySettingsW(name.c_str(), ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth != 0)
+        search.second = MonitorFromPoint({ mode.dmPosition.x, mode.dmPosition.y }, MONITOR_DEFAULTTONULL);
     return search.second;
 }
 
@@ -780,46 +785,11 @@ ApplyDisplayMode(HWND owner, const std::wstring &device, DEVMODEW mode)
     }
 }
 
-void
-BuildDisplay(PageBuilder &page)
+static void
+DisplayModes(const std::wstring &device, DEVMODEW &current, std::vector<DisplayMode> &modes,
+             std::vector<DisplayMode> &sizes)
 {
-    std::vector<std::wstring> names, options;
-    std::vector<DisplayMode> modes, sizes;
-    std::wstring device;
-    DEVMODEW current = { };
-    DISPLAY_DEVICEW adapter = { sizeof(adapter) };
-    SettingsHost *host = page.Host;
-    int selected = 0, sizeIndex = -1, frequencyIndex = -1;
-    DWORD logPixels;
-
-    if (page.Indexing)
-    {
-        page.Group(Str(IDS_SCALE_LAYOUT));
-        page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
-        page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
-        page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
-        return;
-    }
-    DisplayDevices(names);
-    RefreshDisplayDraft(page.Param);
-    for (size_t i = 0; i < names.size(); i++)
-    {
-        if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size() &&
-            names[i] == DisplayDraft.Names[DisplayDraft.Selected])
-        {
-            selected = (int)i;
-        }
-    }
-    if (names.empty())
-    {
-        page.Group();
-        page.Text(Str(IDS_NO_DISPLAY));
-        return;
-    }
-    device = names[selected];
+    current = { };
     current.dmSize = sizeof(current);
     EnumDisplaySettingsExW(device.c_str(), ENUM_CURRENT_SETTINGS, &current, 0);
     for (DWORD i = 0; ; i++)
@@ -850,14 +820,17 @@ BuildDisplay(PageBuilder &page)
 }
 
 static void
-AddScaleRow(PageBuilder &page)
+AddScaleRow(PageBuilder &page, const std::wstring &device)
 {
     std::vector<std::wstring> options;
     SettingsHost *host = page.Host;
-    DWORD logPixels = ReadDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
-                                L"LogPixels", GetDpiForSystem());
+    DWORD logPixels;
     int sizeIndex = -1;
 
+    logPixels = DisplayDpi(device);
+    if (logPixels == 0)
+        logPixels = ReadDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI", L"LogPixels",
+                              GetDpiForSystem());
     for (UINT i = 0; i < _countof(ScaleSteps); i++)
     {
         options.push_back(Printf(L"%u%%", ScaleSteps[i]));
@@ -865,9 +838,21 @@ AddScaleRow(PageBuilder &page)
             sizeIndex = (int)i;
     }
     page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
-                [host](int index)
+                [host, device](int index)
                 {
                     DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
+                    LONG result = SetDisplayScale(device, ScaleSteps[index]);
+
+                    if (result != ERROR_SUCCESS)
+                    {
+                        ShowError(host->Window(), (DWORD)result);
+                        return;
+                    }
+                    if (DisplayMonitor(device) != MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) || !IsAdmin())
+                    {
+                        host->Refresh();
+                        return;
+                    }
                     if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
                                     L"LogPixels", dpi) ||
                         !WriteDword(HKEY_LOCAL_MACHINE,
@@ -879,7 +864,7 @@ AddScaleRow(PageBuilder &page)
                     }
                     WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
                     PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
-                }).Enabled = IsAdmin();
+                }).Enabled = DisplayMonitor(device) != NULL;
 }
 
 static void
@@ -979,7 +964,7 @@ PrimaryDisplay()
 void
 BuildDisplay(PageBuilder &page)
 {
-    std::vector<std::wstring> names, labels, options;
+    std::vector<std::wstring> names, options;
     std::vector<DisplayMode> modes, sizes;
     std::wstring device;
     DEVMODEW current = { };
@@ -994,14 +979,19 @@ BuildDisplay(PageBuilder &page)
         page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
         page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
         return;
     }
-    labels = DisplayDevices(names);
+    DisplayDevices(names);
+    RefreshDisplayDraft(page.Param);
     for (size_t i = 0; i < names.size(); i++)
     {
-        if (names[i] == page.Param)
+        if (DisplayDraft.Selected >= 0 && (size_t)DisplayDraft.Selected < DisplayDraft.Names.size() &&
+            names[i] == DisplayDraft.Names[DisplayDraft.Selected])
+        {
             selected = (int)i;
+        }
     }
     if (names.empty())
     {
@@ -1119,62 +1109,8 @@ BuildDisplay(PageBuilder &page)
     }
 
     page.Group(Str(IDS_SCALE_LAYOUT));
-    logPixels = DisplayDpi(device);
-    if (logPixels == 0)
-        logPixels = GetDpiForSystem();
-    options.clear();
-    for (UINT i = 0; i < _countof(ScaleSteps); i++)
-    {
-        options.push_back(Printf(L"%u%%", ScaleSteps[i]));
-        if (MulDiv(96, ScaleSteps[i], 100) == (int)logPixels)
-            sizeIndex = (int)i;
-    }
-    page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, sizeIndex,
-                [host, device](int index)
-                {
-                    DWORD dpi = (DWORD)MulDiv(96, ScaleSteps[index], 100);
-                    LONG result = SetDisplayScale(device, ScaleSteps[index]);
-
-                    if (result != ERROR_SUCCESS)
-                    {
-                        ShowError(host->Window(), (DWORD)result);
-                        return;
-                    }
-                    if (DisplayMonitor(device) != MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) || !IsAdmin())
-                    {
-                        host->Refresh();
-                        return;
-                    }
-                    if (!WriteDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
-                                    L"LogPixels", dpi) ||
-                        !WriteDword(HKEY_LOCAL_MACHINE,
-                                    L"SYSTEM\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts",
-                                    L"LogPixels", dpi))
-                    {
-                        ShowError(host->Window(), ERROR_ACCESS_DENIED);
-                        return;
-                    }
-                    WriteDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"AppliedDPI", dpi);
-                    PromptRestart(host->Window(), Str(IDS_RESTART_SCALE));
-                }).Enabled = DisplayMonitor(device) != NULL;
-
-    options.clear();
-    sizeIndex = -1;
-    for (size_t i = 0; i < sizes.size(); i++)
-    {
-        options.push_back(Printf(L"%lu \x00D7 %lu", sizes[i].Width, sizes[i].Height));
-        if (sizes[i].Width == current.dmPelsWidth && sizes[i].Height == current.dmPelsHeight)
-            sizeIndex = (int)i;
-    }
-    page.Choice(Str(IDS_RESOLUTION), Str(IDS_RESOLUTION_DESC), L"desktop_20_regular", options, sizeIndex,
-                [host, device, sizes, current](int index)
-                {
-                    DEVMODEW mode = current;
-                    mode.dmPelsWidth = sizes[index].Width;
-                    mode.dmPelsHeight = sizes[index].Height;
-                    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-                    ApplyDisplayMode(host->Window(), device, mode);
-                });
+    AddScaleRow(page, device);
+    AddResolutionRow(page, device, current, sizes);
 
     options.clear();
     options.push_back(Str(IDS_LANDSCAPE));
@@ -1616,7 +1552,7 @@ BuildSystem(PageBuilder &page)
             row.Live = true;
             row.Label = [](int value) { return Printf(L"%d%%", value); };
         }
-        AddScaleRow(page);
+        AddScaleRow(page, device);
         if (!device.empty())
         {
             DisplayModes(device, current, modes, sizes);

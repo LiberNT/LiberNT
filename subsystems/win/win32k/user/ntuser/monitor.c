@@ -433,6 +433,28 @@ UserUpdateMonitorSize(IN HDEV hDev)
     return STATUS_SUCCESS;
 }
 
+/* Displays duplicated over each other are one monitor: that of the main display, or of the first one attached */
+static BOOL
+IntIsDuplicateMonitor(
+    _In_ PMONITOR pMonitor)
+{
+    PMONITOR pOther;
+    BOOL bBefore = TRUE;
+
+    if (pMonitor->IsPrimary)
+        return FALSE;
+    for (pOther = gMonitorList; pOther != NULL; pOther = pOther->pMonitorNext)
+    {
+        if (pOther == pMonitor)
+            bBefore = FALSE;
+        else if ((bBefore || pOther->IsPrimary) &&
+                 RtlEqualMemory(&pOther->rcMonitor, &pMonitor->rcMonitor, sizeof(RECTL)))
+            return TRUE;
+    }
+    ASSERT(!bBefore);
+    return FALSE;
+}
+
 /* The rectangle of each monitor of the desktop, up to cMax of them; returns how many there are */
 UINT
 NTAPI
@@ -555,6 +577,8 @@ IntGetMonitorsFromRect(OPTIONAL IN LPCRECTL pRect,
     {
         RECTL MonitorRect, IntersectionRect;
 
+        if (IntIsDuplicateMonitor(pMonitor))
+            continue;
         MonitorRect = pMonitor->rcMonitor;
 
         TRACE("MonitorRect: left = %d, top = %d, right = %d, bottom = %d\n",

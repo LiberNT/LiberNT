@@ -1286,17 +1286,26 @@ struct MonitorScan
     ULONG Count;
 };
 
-static BOOL CALLBACK AddMonitor(HMONITOR Monitor, HDC, LPRECT, LPARAM Param)
+/* Displays duplicated over each other are one monitor and an output each */
+static void AddDisplays(MonitorScan &Scan)
 {
-    MonitorScan *Scan = (MonitorScan *)Param;
-    if (Scan->Count == ARRAYSIZE(Scan->Found))
-        return FALSE;
-    MONITORINFOEXW &Info = Scan->Found[Scan->Count];
-    ZeroMemory(&Info, sizeof(Info));
-    Info.cbSize = sizeof(Info);
-    if (GetMonitorInfoW(Monitor, (MONITORINFO *)&Info))
-        ++Scan->Count;
-    return TRUE;
+    DISPLAY_DEVICEW Device = {};
+    Device.cb = sizeof(Device);
+    for (DWORD Index = 0; Scan.Count < ARRAYSIZE(Scan.Found) && EnumDisplayDevicesW(NULL, Index, &Device, 0); ++Index)
+    {
+        DEVMODEW Mode = {};
+        Mode.dmSize = sizeof(Mode);
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ||
+            !EnumDisplaySettingsExW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Mode, 0))
+            continue;
+        MONITORINFOEXW &Info = Scan.Found[Scan.Count++];
+        ZeroMemory(&Info, sizeof(Info));
+        Info.cbSize = sizeof(Info);
+        SetRect(&Info.rcMonitor, Mode.dmPosition.x, Mode.dmPosition.y, Mode.dmPosition.x + (LONG)Mode.dmPelsWidth,
+                Mode.dmPosition.y + (LONG)Mode.dmPelsHeight);
+        Info.dwFlags = Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE ? MONITORINFOF_PRIMARY : 0;
+        lstrcpynW(Info.szDevice, Device.DeviceName, ARRAYSIZE(Info.szDevice));
+    }
 }
 
 static void AddLayoutMonitor(MonitorLayout &Layout, const MONITORINFOEXW &Info, LONG OriginX, LONG OriginY)
@@ -1322,7 +1331,7 @@ static void ReadMonitorLayout(MonitorLayout &Layout)
     {
         OriginX = GetSystemMetrics(SM_XVIRTUALSCREEN);
         OriginY = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        EnumDisplayMonitors(NULL, NULL, AddMonitor, (LPARAM)&Scan);
+        AddDisplays(Scan);
     }
     for (ULONG Index = 0; Index < Scan.Count; ++Index)
         if (Scan.Found[Index].dwFlags & MONITORINFOF_PRIMARY)
