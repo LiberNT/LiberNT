@@ -7,11 +7,33 @@
 
 #include "precomp.h"
 
+static
+USHORT
+ArchitectureOfMachine(
+    _In_ USHORT Machine)
+{
+    switch (Machine)
+    {
+        case IMAGE_FILE_MACHINE_I386:
+            return PROCESSOR_ARCHITECTURE_INTEL;
+        case IMAGE_FILE_MACHINE_AMD64:
+            return PROCESSOR_ARCHITECTURE_AMD64;
+        case IMAGE_FILE_MACHINE_ARM64:
+            return PROCESSOR_ARCHITECTURE_ARM64;
+        case IMAGE_FILE_MACHINE_ARMNT:
+            return PROCESSOR_ARCHITECTURE_ARM;
+        case IMAGE_FILE_MACHINE_RISCV64:
+            return PROCESSOR_ARCHITECTURE_RISCV64;
+        default:
+            return PROCESSOR_ARCHITECTURE_UNKNOWN;
+    }
+}
+
 START_TEST(SharedUserData)
 {
     PPEB Peb = NtCurrentPeb();
     RTL_OSVERSIONINFOEXW Version;
-    SYSTEM_INFO Info;
+    USHORT ProcessMachine = 0, NativeMachine = 0;
 
     ok_dec(SharedUserData->NtMajorVersion, Peb->OSMajorVersion);
     ok_dec(SharedUserData->NtMinorVersion, Peb->OSMinorVersion);
@@ -24,13 +46,14 @@ START_TEST(SharedUserData)
     ok_ntstatus(RtlGetVersion((PRTL_OSVERSIONINFOW)&Version), STATUS_SUCCESS);
     ok_hex(Version.wSuiteMask, VER_SUITE_SINGLEUSERTS);
 
-    GetNativeSystemInfo(&Info);
-    ok(Info.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_UNKNOWN, "No native architecture\n");
-    ok_dec(SharedUserData->NativeProcessorArchitecture, Info.wProcessorArchitecture);
+    /* GetNativeSystemInfo describes the emulated processor to a program that runs under emulation */
+    ok(IsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine), "IsWow64Process2 failed: %lu\n", GetLastError());
+    ok_dec(SharedUserData->NativeProcessorArchitecture, ArchitectureOfMachine(NativeMachine));
     ok(SharedUserData->CyclesPerYield != 0, "The cost of a processor yield was not measured\n");
-#if defined(_M_IX86) || defined(_M_AMD64)
-    /* Every x86 pause takes several cycles, so one is what a counter that did not move gives */
-    ok(SharedUserData->CyclesPerYield > 1, "The cycle counter did not move while the yield was measured\n");
-#endif
-    trace("A processor yield takes %u cycles\n", SharedUserData->CyclesPerYield);
+    /* Every x86 pause takes several cycles, so on an x86 processor one is what a counter that did not move gives */
+    if (SharedUserData->NativeProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL ||
+        SharedUserData->NativeProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64)
+        ok(SharedUserData->CyclesPerYield > 1, "The cycle counter did not move while the yield was measured\n");
+    trace("A processor yield takes %u cycles on native architecture %u\n", SharedUserData->CyclesPerYield,
+          SharedUserData->NativeProcessorArchitecture);
 }
