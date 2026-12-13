@@ -117,6 +117,8 @@ EFI_STATUS
 SnpHttpDownload(
     _In_ PCSTR Url,
     _In_opt_ PCSTR StaticIp,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PVOID* Image,
     _Out_ PULONG ImageSize);
 
