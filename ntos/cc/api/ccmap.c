@@ -356,9 +356,10 @@ typedef struct _CC_NT_DIRTY_SCAN
 
 static
 VOID
-CcNtReportDirtyPage(
+CcNtReportDirtyBcb(
     _In_opt_ PVOID Context,
     _In_ ULONG64 FileOffset,
+    _In_ ULONG Length,
     _In_ ULONG64 OldestLsn,
     _In_ ULONG64 NewestLsn)
 {
@@ -369,7 +370,7 @@ CcNtReportDirtyPage(
     Offset.QuadPart = (LONGLONG)FileOffset;
     Oldest.QuadPart = (LONGLONG)OldestLsn;
     Newest.QuadPart = (LONGLONG)NewestLsn;
-    Scan->Routine(Scan->FileObject, &Offset, PAGE_SIZE, &Oldest, &Newest, Scan->Context1, Scan->Context2);
+    Scan->Routine(Scan->FileObject, &Offset, Length, &Oldest, &Newest, Scan->Context1, Scan->Context2);
 }
 
 LARGE_INTEGER
@@ -418,7 +419,7 @@ CcGetDirtyPages(
             Scan.Routine = DirtyPageRoutine;
             Scan.Context1 = Context1;
             Scan.Context2 = Context2;
-            Oldest = CcDirtyEnumerate(&NtMap->Map, CcNtReportDirtyPage, &Scan);
+            Oldest = CcBcbEnumerateDirty(&NtMap->Map, CcNtReportDirtyBcb, &Scan);
             if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
                 OldestOverall = Oldest;
 

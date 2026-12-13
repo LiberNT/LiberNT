@@ -693,6 +693,74 @@ CcBcbRangeBusy(
     return Busy;
 }
 
+ULONG64
+CcBcbEnumerateDirty(
+    _Inout_ PCC_MAP Map,
+    _In_ PCC_DIRTY_BCB_ROUTINE Routine,
+    _In_opt_ PVOID Context)
+{
+    ULONG64 OldestOverall = 0;
+    PCC_BCB Previous = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+    Entry = Map->BcbList.Flink;
+
+    for (;;)
+    {
+        PCC_BCB Bcb = NULL;
+        ULONG64 FileOffset;
+        ULONG64 Oldest;
+        ULONG64 Newest;
+        ULONG Length;
+
+        for (; Entry != &Map->BcbList; Entry = Entry->Flink)
+        {
+            PCC_BCB Candidate = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+            CC_ASSERT(Candidate->Map == Map && Candidate->ReferenceCount >= 0);
+            CC_ASSERT(Candidate->ReferenceCount != 0 || Candidate->Dirty);
+            CC_ASSERT(Candidate->OldestLsn <= Candidate->NewestLsn);
+            if (Candidate->Dirty)
+            {
+                Bcb = Candidate;
+                break;
+            }
+        }
+
+        if (Bcb == NULL)
+            break;
+
+        CC_ASSERT(Bcb->ReferenceCount < 0x7fffffffL);
+        Bcb->ReferenceCount++;
+        FileOffset = Bcb->FileOffset;
+        Length = Bcb->Length;
+        Oldest = Bcb->OldestLsn;
+        Newest = Bcb->NewestLsn;
+        CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+
+        if (Previous != NULL)
+            CcBcbDereference(Previous);
+        Previous = Bcb;
+
+        Routine(Context, FileOffset, Length, Oldest, Newest);
+        if (Oldest != 0 && (OldestOverall == 0 || Oldest < OldestOverall))
+            OldestOverall = Oldest;
+
+        CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+        CC_ASSERT(Bcb->ReferenceCount > 0);
+        Entry = Bcb->Link.Flink;
+    }
+
+    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+
+    if (Previous != NULL)
+        CcBcbDereference(Previous);
+
+    return OldestOverall;
+}
+
 BOOLEAN
 CcBcbDirtyLsns(
     _Inout_ PCC_MAP Map,
