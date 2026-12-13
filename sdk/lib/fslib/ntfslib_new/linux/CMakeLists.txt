@@ -236,7 +236,9 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
     if(MKNTFS_EXECUTABLE AND NTFSCP_EXECUTABLE AND NTFSCAT_EXECUTABLE)
         add_executable(ntfslib_compression_rollback_test tests/compression_rollback.cpp)
         target_link_libraries(ntfslib_compression_rollback_test PRIVATE ntfslib_linux)
-        target_link_options(ntfslib_compression_rollback_test PRIVATE -Wl,--wrap=NtfsWriteVolumeContext)
+        target_link_options(ntfslib_compression_rollback_test PRIVATE
+            -Wl,--wrap=NtfsWriteVolumeContext
+            -Wl,--wrap=NtfsReadVolumeContext)
         add_test(NAME ntfslib_linux_compression_rollback COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/compression_rollback.sh"
             "$<TARGET_FILE:ntfslib_compression_rollback_test>" "${MKNTFS_EXECUTABLE}"

@@ -3,7 +3,7 @@
 # PROJECT:     LiberNT NTFS tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check on-disk allocation when changing compression fails
-# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+# COPYRIGHT:   Copyright 2026 LiberNT
 #
 set -eu
 work=$(mktemp -d)
@@ -27,6 +27,14 @@ for operation in compress decompress rewrite; do
         fi
         cmp "$expected" "$work/reopened"
     done
+    if [ "$operation" != rewrite ]; then
+        for recovery in uncertain-written unreadable; do
+            cp --sparse=always "$work/base" "$work/test"
+            "$1" "$work/test" "$recovery" "$operation"
+            "$4" "$work/test" /payload > "$work/reopened"
+            cmp "$work/payload" "$work/reopened"
+        done
+    fi
 done
 
 separate=$work/separate-owner
@@ -63,7 +71,7 @@ for operation in compress decompress; do
         matrix_base=$work/separate-compressed
     fi
     for target in 27 28; do
-        for recovery in recovered uncertain uncertain-written; do
+        for recovery in recovered uncertain uncertain-written unreadable; do
             cp --sparse=always "$matrix_base" "$work/test"
             "$1" "$work/test" "$recovery" "$operation" "$target"
             "$4" "$work/test" /payload > "$work/reopened"
