@@ -1605,6 +1605,8 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
         req.Info.Width = desc.Width;
         req.Info.Height = desc.Height;
         req.Info.Format = desc.Format;
+        req.SourceWidth = source_width;
+        req.SourceHeight = source_height;
         req.Flags = DWM_DCOMP_SURFACE_RETAINED;
         if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
             req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
