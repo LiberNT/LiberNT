@@ -10,6 +10,7 @@
 #include <winreg.h>
 #include <wingdi.h>
 #include <winuser.h>
+#include <uxtheme.h>
 #include <vsstyle.h>
 #include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
@@ -462,6 +463,7 @@ TestStatusBars(VOID)
     HRESULT(WINAPI *pDraw)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *) =
         (void *)GetProcAddress(Engine, "LntThemeDrawWidgetPart");
     VOID(WINAPI *pClose)(HLNTWIDGETSTYLE) = (void *)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
+    VOID(WINAPI *pReload)(VOID) = (void *)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), "ThemeDwmReloadWidgets");
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 40, -20, 1, 32, BI_RGB } };
     RECT Rect = { 0, 0, 40, 20 };
     HDC Memory = CreateCompatibleDC(NULL);
@@ -491,6 +493,21 @@ TestStatusBars(VOID)
                    "%ls draws status bar part %d (0x%08lx) as 0x%06lx instead of the window colour 0x%06lx\n",
                    Names[Index], Parts[Part], Result, GetPixel(Memory, 20, 10), Window);
             }
+            pReload();
+            HTHEME Theme = OpenThemeData(NULL, L"STATUS");
+            ok(Theme != NULL, "%ls has no status bar theme data\n", Names[Index]);
+            for (UINT Part = 0; Theme && Part < _countof(Parts); Part++)
+            {
+                HRESULT Result;
+
+                FillRect(Memory, &Rect, GetStockObject(WHITE_BRUSH));
+                Result = DrawThemeBackground(Theme, Memory, Parts[Part], 0, &Rect, NULL);
+                ok(Result == S_OK && GetPixel(Memory, 20, 10) == Window && GetPixel(Memory, 0, 0) == Window,
+                   "%ls: DrawThemeBackground draws status bar part %d (0x%08lx) as 0x%06lx instead of 0x%06lx\n",
+                   Names[Index], Parts[Part], Result, GetPixel(Memory, 20, 10), Window);
+            }
+            if (Theme)
+                CloseThemeData(Theme);
         }
         if (Style)
             pClose(Style);
