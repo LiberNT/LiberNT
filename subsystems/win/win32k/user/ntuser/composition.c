@@ -531,6 +531,10 @@ static BOOL            g_DwmPointerComposed = FALSE;
 static BOOL            g_DwmScreenMirror = FALSE;
 static volatile LONG   g_ScreenReadRequest = 0;
 static volatile LONG   g_ScreenReadServed = 0;
+/* dwm's copy of the composed desktop shows what the screen shows */
+static volatile LONG   g_ScreenMirrorCurrent = FALSE;
+/* The frame dwm composes now already went into that copy */
+static volatile LONG   g_ScreenMirrorInFrame = FALSE;
 /* Waited on with a timeout, so its wait list is touched outside the session: nonpaged pool, not session data */
 static PKEVENT         g_ScreenReadEvent = NULL;
 /* The attached compositor process: every DWM entry point is rejected for
@@ -903,6 +907,9 @@ IntCompositionFrameIssued(
     ASSERT(g_DwmFramePresented <= g_DwmFrameIssued);
     Settled = g_DwmFramePresented == g_DwmFrameIssued;
     ++g_DwmFrameIssued;
+    InterlockedExchange(&g_ScreenMirrorInFrame, FALSE);
+    if (Dirty)
+        InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
     /* A frame with nothing to draw, fetched once every earlier frame was presented, is what the screen already shows */
     if (!Dirty && Settled)
         IntCompositionFramePresented();
@@ -924,6 +931,8 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
     if (Param != DWM_PRESENTED_FRAME)
         return STATUS_INVALID_PARAMETER;
     g_DwmOutputOccluded = FALSE;
+    if (!InterlockedExchange(&g_ScreenMirrorInFrame, FALSE))
+        InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
     IntCompositionFramePresented();
     return STATUS_SUCCESS;
 }
@@ -934,6 +943,8 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
 {
     if (Request == 0 || g_ScreenReadEvent == NULL)
         return;
+    InterlockedExchange(&g_ScreenMirrorCurrent, TRUE);
+    InterlockedExchange(&g_ScreenMirrorInFrame, TRUE);
     InterlockedExchange(&g_ScreenReadServed, (LONG)Request);
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
@@ -942,7 +953,6 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
 VOID
 IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
 {
-    static ULONGLONG s_MirroredFrame = MAXULONGLONG;
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
     PKEVENT Event;
@@ -961,10 +971,11 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
              pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
     DC_UnlockDc(pdc);
-    /* dwm's copy is current as long as it fetched no newer frame and no damage waits for one; an occluded
+    /* dwm's copy is current as long as it drew no newer frame and no damage waits for one; an occluded
      * output composes for the read. */
     if (!Screen ||
-        (s_MirroredFrame == g_DwmFrameIssued && InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
+        (InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE &&
+         InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -978,10 +989,7 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         ASSERT(g_ScreenReadEvent == Event);
         KeClearEvent(Event);
         if ((LONG)(g_ScreenReadServed - Target) >= 0)
-        {
-            s_MirroredFrame = g_DwmFrameIssued;
             return;
-        }
         if (!g_DwmAttached || !g_DwmScreenMirror)
             return;
         /* The timeout only recovers a wakeup another reader's clear consumed. */
@@ -4074,6 +4082,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     g_DwmScreenMirror = Input.ScreenMirror != 0;
     if (Input.ScreenReadServed != 0)
     {
+        InterlockedExchange(&g_ScreenMirrorCurrent, TRUE);
         InterlockedExchange(&g_ScreenReadServed, (LONG)Input.ScreenReadServed);
         ASSERT(g_ScreenReadEvent != NULL);
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
@@ -5028,6 +5037,7 @@ IntCompositionDwmTeardown(VOID)
     g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
+    InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
     ASSERT(!g_DwmAttached);
     if (g_ScreenReadEvent != NULL)
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
