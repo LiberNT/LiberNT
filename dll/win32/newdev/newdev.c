@@ -358,6 +358,7 @@ UpdateDriverForPlugAndPlayDevicesW(
         if (!SearchDriver(&DevInstData, NULL, FullInfPath))
         {
             TRACE("SearchDriver() failed with error 0x%x\n", GetLastError());
+            FoundCurrentDriver = TRUE;
             continue;
         }
 
@@ -400,7 +401,9 @@ UpdateDriverForPlugAndPlayDevicesW(
         //if (!InstallCurrentDriver(&DevInstData))
         if (!Installed && GetLastError() != ERROR_PRIVILEGE_NOT_HELD)
         {
-            InstallError = GetLastError();
+            /* FIXME: the first failure should end the update and be its result, even after another device was updated */
+            if (InstallError == ERROR_SUCCESS)
+                InstallError = GetLastError();
             continue;
         }
 

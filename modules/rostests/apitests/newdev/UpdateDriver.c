@@ -9,6 +9,7 @@
 
 #include <winreg.h>
 #include <winuser.h>
+#include <cfgmgr32.h>
 #include <setupapi.h>
 #include <newdev.h>
 #include <stdio.h>
@@ -26,83 +27,123 @@ static const char PresentInf[] =
     "[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=System\r\n"
     "ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}\r\nProvider=LiberNT\r\nDriverVer=01/01/2026,1.0.0.0\r\n"
     "[Manufacturer]\r\nLiberNT=Models,NTamd64,NTarm64,NTx86\r\n"
-    "[Models.NTamd64]\r\nDevice=Install,ROOT\\LNTNEWDEV_PRESENT\r\n"
-    "[Models.NTarm64]\r\nDevice=Install,ROOT\\LNTNEWDEV_PRESENT\r\n"
-    "[Models.NTx86]\r\nDevice=Install,ROOT\\LNTNEWDEV_PRESENT\r\n"
+    "[Models.NTamd64]\r\nDevice=Install,%ls\r\n"
+    "[Models.NTarm64]\r\nDevice=Install,%ls\r\n"
+    "[Models.NTx86]\r\nDevice=Install,%ls\r\n"
     "[Install.NT]\r\n[Install.NT.Services]\r\nAddService=,2\r\n";
 
 static const GUID SystemClass = { 0x4d36e97d, 0xe325, 0x11ce, { 0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18 } };
-static const WCHAR PresentId[] = L"ROOT\\LNTNEWDEV_PRESENT\0";
+
+typedef struct _PRESENT_DEVICE
+{
+    HDEVINFO Set;
+    SP_DEVINFO_DATA Data;
+    WCHAR HardwareId[64];
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+} PRESENT_DEVICE, *PPRESENT_DEVICE;
+
+static
+BOOL
+CreatePresentDevice(PPRESENT_DEVICE Device)
+{
+    WCHAR Ids[RTL_NUMBER_OF(Device->HardwareId) + 1];
+    DWORD Error, Size;
+
+    ZeroMemory(Device, sizeof(*Device));
+    swprintf(Device->HardwareId, RTL_NUMBER_OF(Device->HardwareId), L"ROOT\\LNTNEWDEV_%08lX_%08lX",
+             GetCurrentProcessId(), GetTickCount());
+    wcscpy(Ids, Device->HardwareId);
+    Size = (DWORD)wcslen(Ids) + 2;
+    Ids[Size - 1] = UNICODE_NULL;
+
+    Device->Data.cbSize = sizeof(Device->Data);
+    Device->Set = SetupDiCreateDeviceInfoList(&SystemClass, NULL);
+    if (Device->Set == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (SetupDiCreateDeviceInfoW(Device->Set, L"LNTNEWDEV_PRESENT", &SystemClass, NULL, NULL, DICD_GENERATE_ID, &Device->Data) &&
+        SetupDiSetDeviceRegistryPropertyW(Device->Set, &Device->Data, SPDRP_HARDWAREID, (const BYTE *)Ids, Size * sizeof(WCHAR)) &&
+        SetupDiGetDeviceInstanceIdW(Device->Set, &Device->Data, Device->InstanceId, RTL_NUMBER_OF(Device->InstanceId), NULL) &&
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, Device->Set, &Device->Data))
+    {
+        return TRUE;
+    }
+    Error = GetLastError();
+    SetupDiDestroyDeviceInfoList(Device->Set);
+    SetLastError(Error);
+    return FALSE;
+}
 
 static
 VOID
-RemovePresentDevices(VOID)
+RemovePresentDevice(PPRESENT_DEVICE Device)
 {
-    HDEVINFO Set = SetupDiGetClassDevsW(&SystemClass, L"ROOT", NULL, 0);
     SP_DEVINFO_DATA Data = { sizeof(Data) };
-    WCHAR Ids[64];
-    DWORD Index;
+    HDEVINFO Set;
 
+    ok(SetupDiCallClassInstaller(DIF_REMOVE, Device->Set, &Device->Data), "%ls: not removed, error 0x%lx\n",
+       Device->InstanceId, GetLastError());
+    SetupDiDestroyDeviceInfoList(Device->Set);
+
+    Set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    ok(Set != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed with 0x%lx\n", GetLastError());
     if (Set == INVALID_HANDLE_VALUE)
         return;
-    for (Index = 0; SetupDiEnumDeviceInfo(Set, Index, &Data); Index++)
-    {
-        if (SetupDiGetDeviceRegistryPropertyW(Set, &Data, SPDRP_HARDWAREID, NULL, (PBYTE)Ids, sizeof(Ids) - sizeof(WCHAR), NULL) &&
-            !_wcsicmp(Ids, PresentId))
-        {
-            SetupDiCallClassInstaller(DIF_REMOVE, Set, &Data);
-        }
-    }
+    ok(!SetupDiOpenDeviceInfoW(Set, Device->InstanceId, NULL, 0, &Data), "%ls is still there\n", Device->InstanceId);
     SetupDiDestroyDeviceInfoList(Set);
 }
 
 static
 BOOL
-CreatePresentDevice(VOID)
+WritePresentInf(LPCWSTR Path, LPCWSTR HardwareId)
 {
-    HDEVINFO Set = SetupDiCreateDeviceInfoList(&SystemClass, NULL);
-    SP_DEVINFO_DATA Data = { sizeof(Data) };
-    BOOL Created;
+    CHAR Text[1024];
+    HANDLE File;
+    DWORD Written = 0;
+    int Length;
+    BOOL Ret;
 
-    if (Set == INVALID_HANDLE_VALUE)
+    Length = _snprintf(Text, sizeof(Text), PresentInf, HardwareId, HardwareId, HardwareId);
+    if (Length <= 0 || Length >= (int)sizeof(Text))
         return FALSE;
-    Created = SetupDiCreateDeviceInfoW(Set, L"LNTNEWDEV_PRESENT", &SystemClass, NULL, NULL, DICD_GENERATE_ID, &Data) &&
-              SetupDiSetDeviceRegistryPropertyW(Set, &Data, SPDRP_HARDWAREID, (const BYTE *)PresentId, sizeof(PresentId)) &&
-              SetupDiCallClassInstaller(DIF_REGISTERDEVICE, Set, &Data);
-    SetupDiDestroyDeviceInfoList(Set);
-    return Created;
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ret = WriteFile(File, Text, Length, &Written, NULL) && Written == (DWORD)Length;
+    CloseHandle(File);
+    return Ret;
 }
 
 static
 VOID
-TestPresentDevice(LPCWSTR TempDir)
+TestPresentDevice(LPCWSTR TempDir, LPCWSTR OtherInf)
 {
+    PRESENT_DEVICE Device;
     WCHAR Inf[MAX_PATH];
-    HANDLE File;
-    DWORD Written;
     BOOL Ret;
 
-    swprintf(Inf, RTL_NUMBER_OF(Inf), L"%lslntnewdev-present.inf", TempDir);
-    File = CreateFileW(Inf, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
-        return;
-    ok(WriteFile(File, PresentInf, sizeof(PresentInf) - 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-    CloseHandle(File);
-
-    RemovePresentDevices();
-    if (!CreatePresentDevice())
+    if (!CreatePresentDevice(&Device))
     {
-        skip("cannot create a root device (error %lu)\n", GetLastError());
-        DeleteFileW(Inf);
+        skip("cannot create a root device (error 0x%lx)\n", GetLastError());
         return;
     }
-    SetLastError(0xdeadbeef);
-    Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, L"ROOT\\LNTNEWDEV_PRESENT", Inf, INSTALLFLAG_NONINTERACTIVE, NULL);
-    ok(!Ret, "an unsigned driver was installed without a prompt\n");
-    ok(GetLastError() == ERROR_NO_CATALOG_FOR_OEM_INF, "error is 0x%lx\n", GetLastError());
-    RemovePresentDevices();
+    swprintf(Inf, RTL_NUMBER_OF(Inf), L"%ls%ls.inf", TempDir, Device.HardwareId + sizeof("ROOT"));
+    Ret = WritePresentInf(Inf, Device.HardwareId);
+    ok(Ret, "could not write %ls, error %lu\n", Inf, GetLastError());
+    if (Ret)
+    {
+        SetLastError(0xdeadbeef);
+        Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, Device.HardwareId, Inf, INSTALLFLAG_NONINTERACTIVE, NULL);
+        ok(!Ret, "an unsigned driver was installed without a prompt\n");
+        ok(GetLastError() == ERROR_NO_CATALOG_FOR_OEM_INF, "error is 0x%lx\n", GetLastError());
+
+        /* A present device without a driver in the INF is not a missing device */
+        SetLastError(0xdeadbeef);
+        Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, Device.HardwareId, OtherInf, INSTALLFLAG_NONINTERACTIVE, NULL);
+        ok(!Ret, "a driver for another device was installed\n");
+        ok(GetLastError() == ERROR_NO_MORE_ITEMS, "error is 0x%lx\n", GetLastError());
+    }
     DeleteFileW(Inf);
+    RemovePresentDevice(&Device);
 }
 
 static
@@ -149,7 +190,7 @@ START_TEST(UpdateDriver)
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, INSTALLFLAG_FORCE, ERROR_NO_SUCH_DEVINST, FALSE, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Missing, 0, ERROR_FILE_NOT_FOUND, 7, __LINE__);
         CheckUpdate(L"ROOT\\LNTNEWDEV_MISSING", Inf, 0x8, ERROR_INVALID_FLAGS, 7, __LINE__);
-        TestPresentDevice(TempDir);
+        TestPresentDevice(TempDir, Inf);
     }
 
     DeleteFileW(Inf);
