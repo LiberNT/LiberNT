@@ -535,6 +535,25 @@ static HRESULT WINMM_InitMMDevice(EDataFlow flow, IMMDevice *device,
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **map, UINT count)
+{
+    UINT i;
+
+    for(i = 0; i < count; ++i){
+        if(!map[i])
+            continue;
+        CoTaskMemFree(map[i]->dev_id);
+        if(map[i]->lock.DebugInfo){
+            map[i]->lock.DebugInfo->Spare[0] = 0;
+            DeleteCriticalSection(&map[i]->lock);
+        }
+    }
+    free(map);
+    free(devices);
+}
+#endif
+
 static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
         WINMM_MMDevice ***map, UINT *devcount, UINT *voicecom_id, EDataFlow flow,
         IMMDeviceEnumerator *devenum)
@@ -556,7 +575,12 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
     *voicecom_id = -1;
 
     if(*devcount > 0){
+#ifdef __REACTOS__
+        UINT n, def_idx = -1;
+        WINMM_MMDevice *def_mmdevice;
+#else
         UINT n, idx, count = 1;
+#endif
         IMMDevice *def_dev = NULL;
         IMMDevice *voicecom_dev = NULL;
 
@@ -583,6 +607,48 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
             IMMDevice *device;
 
             hr = IMMDeviceCollection_Item(devcoll, n, &device);
+#ifdef __REACTOS__
+            if(FAILED(hr))
+                break;
+            hr = WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
+            if(SUCCEEDED(hr)){
+                (*map)[n] = &(*devices)[n];
+                if(device == def_dev)
+                    def_idx = n;
+                if(device == voicecom_dev)
+                    *voicecom_id = n;
+            }
+            IMMDevice_Release(device);
+            if(FAILED(hr))
+                break;
+        }
+
+        if(voicecom_dev)
+            IMMDevice_Release(voicecom_dev);
+        if(def_dev)
+            IMMDevice_Release(def_dev);
+
+        if(FAILED(hr)){
+            free_unpublished_devices(*devices, *map, *devcount);
+            *devices = NULL;
+            *map = NULL;
+            *devcount = 0;
+            *voicecom_id = -1;
+            IMMDeviceCollection_Release(devcoll);
+            return hr;
+        }
+
+        if(def_idx < *devcount){
+            def_mmdevice = (*map)[def_idx];
+            for(n = def_idx; n; --n)
+                (*map)[n] = (*map)[n - 1];
+            (*map)[0] = def_mmdevice;
+            if(*voicecom_id == def_idx)
+                *voicecom_id = 0;
+            else if(*voicecom_id < def_idx)
+                ++*voicecom_id;
+        }
+#else
             if(SUCCEEDED(hr)){
                 WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
 
@@ -599,6 +665,7 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
         IMMDevice_Release(def_dev);
 
         *devcount = count;
+#endif
     }
 
     IMMDeviceCollection_Release(devcoll);
@@ -886,25 +953,6 @@ static IMMNotificationClientVtbl g_notif_vtbl = {
 };
 
 static IMMNotificationClient g_notif = { &g_notif_vtbl };
-
-#ifdef __REACTOS__
-static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **map, UINT count)
-{
-    UINT i;
-
-    for(i = 0; i < count; ++i){
-        if(!map[i])
-            continue;
-        CoTaskMemFree(map[i]->dev_id);
-        if(map[i]->lock.DebugInfo){
-            map[i]->lock.DebugInfo->Spare[0] = 0;
-            DeleteCriticalSection(&map[i]->lock);
-        }
-    }
-    free(map);
-    free(devices);
-}
-#endif
 
 static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **context)
 {
