@@ -930,7 +930,12 @@ VOID
 NTAPI
 KiArm64QueryClockTickBaseline(
     _Out_ PLARGE_INTEGER Counter,
-    _Out_ PULONGLONG Remainder);
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
+
+LONGLONG
+NTAPI
+KiArm64QueryClockStoppedTicks(VOID);
 
 VOID
 NTAPI
@@ -1383,6 +1388,7 @@ KiClearDpcThreadState(
 #define KiClockTickSuspended(Prcb) (!KiArm64ClockTimerState(Prcb)->ClockActive)
 #define KiClockTimerInserted(DueTime) KiArm64ClockTimerInserted(DueTime)
 #define KiRefreshProcessorRunTime(Prcb) KiArm64RefreshProcessorRunTime(Prcb)
-#define KiQueryClockTickBaseline(Counter, Remainder) KiArm64QueryClockTickBaseline(Counter, Remainder)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiArm64QueryClockTickBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() KiArm64QueryClockStoppedTicks()
 
 #define KiIsUserModeTrap(TrapFrame) ((TrapFrame)->PreviousMode == UserMode)

@@ -403,4 +403,5 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) ((VOID)(Prcb))
 #define KiQueryEffectiveProcessorMhz(Number) (KiProcessorBlock[(Number)]->MHz)
-#define KiQueryClockTickBaseline(Counter, Remainder) KiQueryClockCatchUpBaseline(Counter, Remainder)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
