@@ -5,8 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
+#define WIN32_NO_STATUS
 #include <apitest.h>
 #include <windows.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 #include <uxtheme.h>
 
 typedef BOOL(WINAPI *PFN_GET_TABLE)(BOOL, INT, COLORREF *);
@@ -122,6 +125,7 @@ START_TEST(SystemStyleColors)
     WCHAR Path[MAX_PATH], Color[MAX_PATH], Size[MAX_PATH];
     INT Elements[COLOR_MENUBAR + 1];
     BOOL Tables = pGet && pSet, Read, ReadClassic = FALSE;
+    HRESULT Result;
     HTHEME Theme;
     char **Arguments;
 
@@ -161,7 +165,11 @@ START_TEST(SystemStyleColors)
     else
         skip("The system has no functions for a separate table of light colors\n");
 
-    ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
+    Result = pSetStyle(NULL, NULL, NULL, 0);
+    if (!Tables && Result == HRESULT_FROM_NT(STATUS_ACCESS_DENIED))
+        skip("Windows 11 does not turn the visual style off\n");
+    else
+        ok_hr(Result, S_OK);
     if (Tables)
     {
         CheckDefaults(pGet, Defaults, L"after the visual style was turned off");
