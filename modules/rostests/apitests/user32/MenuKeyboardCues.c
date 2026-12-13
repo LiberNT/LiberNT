@@ -9,6 +9,7 @@
 
 #define CUE_WIDTH  120
 #define CUE_HEIGHT 24
+#define TOUCH_LIMIT 60000
 
 static HMENU s_hMenu;
 static UINT s_DrawState;
@@ -134,6 +135,8 @@ SendTouchTap(HWND hwnd)
 {
     POINTER_TOUCH_INFO Touch = { { PT_TOUCH } };
     INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE };
+    UINT_PTR Limit;
+    BOOL Arrived = FALSE;
     MSG Msg;
 
     if (!InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE))
@@ -154,18 +157,24 @@ SendTouchTap(HWND hwnd)
         ok(0, "The touch up could not be sent, error %lu\n", GetLastError());
         return FALSE;
     }
-    while (GetMessageW(&Msg, NULL, 0, 0) > 0)
+    /* Only a lost button-up reaches this limit */
+    Limit = SetTimer(NULL, 0, TOUCH_LIMIT, NULL);
+    ok(Limit != 0, "The limit for the touch could not be set, error %lu\n", GetLastError());
+    while (Limit && !Arrived && GetMessageW(&Msg, NULL, 0, 0) > 0 &&
+           !(Msg.hwnd == NULL && Msg.message == WM_TIMER && Msg.wParam == Limit))
     {
         if (Msg.hwnd == hwnd && Msg.message == WM_LBUTTONUP)
         {
-            ok(GetCurrentInputMessageSource(&Source), "The input source is unknown, error %lu\n", GetLastError());
-            ok(Source.deviceType == IMDT_TOUCH, "The button-up came from device type %d\n", Source.deviceType);
-            return TRUE;
+            Arrived = GetCurrentInputMessageSource(&Source) && Source.deviceType == IMDT_TOUCH;
+            ok(Arrived, "A button-up came from device type %d\n", Source.deviceType);
         }
         TranslateMessage(&Msg);
         DispatchMessageW(&Msg);
     }
-    return FALSE;
+    if (Limit)
+        KillTimer(NULL, Limit);
+    ok(Arrived, "The touch tap sent no button-up to the window\n");
+    return Arrived;
 }
 
 START_TEST(MenuKeyboardCues)
