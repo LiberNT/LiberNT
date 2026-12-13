@@ -9,6 +9,7 @@ list(APPEND SOURCE
     main.c
     memory.c
     monitors.c
+    notifications.c
     ports.c
     printerdata.c
     printerdrivers.c

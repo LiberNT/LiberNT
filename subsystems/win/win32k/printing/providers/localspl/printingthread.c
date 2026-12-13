@@ -89,6 +89,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     // Printing starts here.
     pJob->dwStatus |= JOB_STATUS_PRINTING;
+    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // Print the document.
     // Note that pJob is freed after this function, so we may not access it anymore.
