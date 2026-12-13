@@ -1196,22 +1196,6 @@ FindUserArpByPackageId(PCWSTR PackageId, PWSTR ProductCode, DWORD ProductCodeCha
 }
 
 static BOOL
-IsProcessElevated(void)
-{
-    HANDLE Token = NULL;
-    TOKEN_ELEVATION Elevation;
-    DWORD Returned = 0;
-    BOOL Elevated = FALSE;
-
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
-        return FALSE;
-    if (GetTokenInformation(Token, TokenElevation, &Elevation, sizeof(Elevation), &Returned))
-        Elevated = Elevation.TokenIsElevated != 0;
-    CloseHandle(Token);
-    return Elevated;
-}
-
-static BOOL
 CanCreateSymlink(PCWSTR Directory)
 {
     WCHAR Target[MAX_PATH], Link[MAX_PATH];
@@ -1374,6 +1358,8 @@ WriteUtf8File(PCWSTR Path, PCSTR Text)
 typedef struct _ZIP_HTTP_SERVER
 {
     SOCKET ListenSocket;
+    SOCKET Client;
+    CRITICAL_SECTION Lock;
     HANDLE Thread;
     const BYTE *Data;
     DWORD Size;
@@ -1410,6 +1396,15 @@ ZipHttpServerProc(LPVOID Parameter)
 
         if (Client == INVALID_SOCKET)
             break;
+        EnterCriticalSection(&Server->Lock);
+        if (InterlockedCompareExchange(&Server->Stop, 0, 0))
+        {
+            LeaveCriticalSection(&Server->Lock);
+            closesocket(Client);
+            break;
+        }
+        Server->Client = Client;
+        LeaveCriticalSection(&Server->Lock);
         setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
         recv(Client, Request, sizeof(Request), 0);
         HeaderLength = 0;
@@ -1426,6 +1421,9 @@ ZipHttpServerProc(LPVOID Parameter)
             SendAllBytes(Client, Server->Data, Server->Size);
         }
         shutdown(Client, SD_SEND);
+        EnterCriticalSection(&Server->Lock);
+        Server->Client = INVALID_SOCKET;
+        LeaveCriticalSection(&Server->Lock);
         closesocket(Client);
     }
     return 0;
@@ -1440,6 +1438,8 @@ StartZipHttpServer(ZIP_HTTP_SERVER *Server, const BYTE *Data, DWORD Size)
 
     ZeroMemory(Server, sizeof(*Server));
     Server->ListenSocket = INVALID_SOCKET;
+    Server->Client = INVALID_SOCKET;
+    InitializeCriticalSection(&Server->Lock);
     Server->Data = Data;
     Server->Size = Size;
     if (WSAStartup(MAKEWORD(2, 2), &Wsa) != 0)
@@ -1473,13 +1473,20 @@ Fail:
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
+    DeleteCriticalSection(&Server->Lock);
     return FALSE;
 }
 
 static void
 StopZipHttpServer(ZIP_HTTP_SERVER *Server)
 {
+    DWORD Wait;
+
+    EnterCriticalSection(&Server->Lock);
     InterlockedExchange(&Server->Stop, 1);
+    if (Server->Client != INVALID_SOCKET)
+        shutdown(Server->Client, SD_BOTH);
+    LeaveCriticalSection(&Server->Lock);
     if (Server->ListenSocket != INVALID_SOCKET)
     {
         closesocket(Server->ListenSocket);
@@ -1487,7 +1494,8 @@ StopZipHttpServer(ZIP_HTTP_SERVER *Server)
     }
     if (Server->Thread)
     {
-        WaitForSingleObject(Server->Thread, 5000);
+        Wait = WaitForSingleObject(Server->Thread, INFINITE);
+        ok(Wait == WAIT_OBJECT_0, "HTTP server thread wait returned %lu\n", Wait);
         CloseHandle(Server->Thread);
         Server->Thread = NULL;
     }
@@ -1496,6 +1504,7 @@ StopZipHttpServer(ZIP_HTTP_SERVER *Server)
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
+    DeleteCriticalSection(&Server->Lock);
 }
 
 START_TEST(portablepathtransition)
@@ -1509,8 +1518,7 @@ START_TEST(portablepathtransition)
     BYTE *ZipBytes = NULL;
     DWORD ZipSize = 0, ExitCode = 0, AddedToPath = 0, Pid, Tick;
     ZIP_HTTP_SERVER Server;
-    BOOL ServerStarted = FALSE, EnabledLocalManifest = FALSE, EnabledScanOverride = FALSE;
-    BOOL HasScanOverride = FALSE, UseScanOverride = FALSE, Elevated, HasOriginalPath;
+    BOOL ServerStarted = FALSE, HasOriginalPath;
     SIZE_T DirLength;
 
     HasOriginalPath = ReadUserPathSnapshot(&OriginalPath);
@@ -1536,16 +1544,10 @@ START_TEST(portablepathtransition)
         skip("winget settings export failed: 0x%08lx\n%s\n", ExitCode, Output);
         goto Cleanup;
     }
-    Elevated = IsProcessElevated();
-    HasScanOverride = strstr(Output, "\"LocalArchiveMalwareScanOverride\":true") != NULL;
     if (!strstr(Output, "\"LocalManifestFiles\":true"))
     {
-        if (!Elevated || !RunTool(L"settings --enable LocalManifestFiles", &ExitCode) || ExitCode != 0)
-        {
-            skip("winget LocalManifestFiles setting is disabled\n");
-            goto Cleanup;
-        }
-        EnabledLocalManifest = TRUE;
+        skip("winget LocalManifestFiles setting is disabled\n");
+        goto Cleanup;
     }
 
     Pid = GetCurrentProcessId();
@@ -1650,19 +1652,8 @@ START_TEST(portablepathtransition)
         goto Cleanup;
     if (ExitCode != 0 && strstr(Output, "--ignore-local-archive-malware-scan"))
     {
-        if (!HasScanOverride && Elevated && RunTool(L"settings --enable LocalArchiveMalwareScanOverride", &ExitCode) && ExitCode == 0)
-            EnabledScanOverride = TRUE;
-        if (!HasScanOverride && !EnabledScanOverride)
-        {
-            skip("winget archive malware scan rejected the fixture and LocalArchiveMalwareScanOverride is disabled\n");
-            goto Cleanup;
-        }
-        UseScanOverride = TRUE;
-        StringCchPrintfW(Arguments, _countof(Arguments),
-                         L"install -m \"%s\" --ignore-local-archive-malware-scan --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
-                         V1Path);
-        if (!RunTool(Arguments, &ExitCode))
-            goto Cleanup;
+        skip("winget archive malware scan rejected the fixture\n");
+        goto Cleanup;
     }
 
     ok(ExitCode == 0, "v1 install returned 0x%08lx:\n%s\n", ExitCode, Output);
@@ -1677,8 +1668,8 @@ START_TEST(portablepathtransition)
         goto Cleanup;
 
     StringCchPrintfW(Arguments, _countof(Arguments),
-                     L"upgrade -m \"%s\"%s --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
-                     V2Path, UseScanOverride ? L" --ignore-local-archive-malware-scan" : L"");
+                     L"upgrade -m \"%s\" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                     V2Path);
     if (!RunTool(Arguments, &ExitCode))
         goto Cleanup;
     ok(ExitCode == 0, "v2 upgrade returned 0x%08lx:\n%s\n", ExitCode, Output);
@@ -1728,9 +1719,5 @@ Cleanup:
             ok(RestoreUserPathSnapshot(&OriginalPath), "cannot restore the user PATH after cleanup\n");
         ok(UserPathMatchesSnapshot(&OriginalPath), "user PATH was not restored after cleanup\n");
     }
-    if (EnabledScanOverride)
-        RunTool(L"settings --disable LocalArchiveMalwareScanOverride", &ExitCode);
-    if (EnabledLocalManifest)
-        RunTool(L"settings --disable LocalManifestFiles", &ExitCode);
     FreeUserPathSnapshot(&OriginalPath);
 }
