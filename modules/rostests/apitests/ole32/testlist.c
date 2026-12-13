@@ -17,6 +17,7 @@ extern void func_BitmapMarshal(void);
 extern void func_HandleMarshal(void);
 extern void func_HStringMarshal(void);
 extern void func_ProxyThunks(void);
+extern void func_ServerEndpoint(void);
 extern void func_MtaCallTeardown(void);
 extern void func_ObjectCollectionMta(void);
 const struct test winetest_testlist[] =
@@ -38,5 +39,6 @@ const struct test winetest_testlist[] =
     { "HandleMarshal", func_HandleMarshal },
     { "HStringMarshal", func_HStringMarshal },
     { "ProxyThunks", func_ProxyThunks },
+    { "ServerEndpoint", func_ServerEndpoint },
     { 0, 0 }
 };
