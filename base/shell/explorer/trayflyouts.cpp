@@ -595,7 +595,7 @@ TfyCaptureThumb(HWND hwnd, int maxW, int maxH, SIZE *pSize)
         }
 
         if (!bCaptured)
-            bCaptured = ::PrintWindow(hwnd, hdcSrc, 0);
+            bCaptured = ::PrintWindow(hwnd, hdcSrc, PW_RENDERFULLCONTENT);
 
         if (!bCaptured)
         {
