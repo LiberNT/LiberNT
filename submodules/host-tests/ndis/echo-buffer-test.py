@@ -88,6 +88,8 @@ static void CloseHandle(HANDLE h) { Events--; }
 /* What the request has to look like when the driver gets it */
 static UINT8 Data[65535];
 static WORD DataSize;
+static PVOID ReplyTo;
+static DWORD ReplyRoom;
 static PIP_OPTION_INFORMATION Sent;
 static int Requests;
 static NTSTATUS NtDeviceIoControlFile(HANDLE h, HANDLE e, PVOID r, PVOID c, PIO_STATUS_BLOCK s, ULONG Code, PVOID In, ULONG InSize, PVOID Out, ULONG OutSize)
@@ -96,6 +98,7 @@ static NTSTATUS NtDeviceIoControlFile(HANDLE h, HANDLE e, PVOID r, PVOID c, PIO_
     PICMP_ECHO_REPLY a = Out;
     UINT8 Options = Sent ? Sent->OptionsSize : 0;
     Requests++;
+    if (Out != ReplyTo || OutSize != ReplyRoom) Fail("gives the driver another reply buffer than the one of the caller");
     if (InSize > Block[Find(In)].Size) Fail("gives the driver more memory than it has");
     if (InSize < sizeof(*q) || q->OptionsOffset + q->OptionsSize > InSize || q->DataOffset + q->DataSize > InSize) Fail("the driver refuses the request");
     if (q->Address != 0x0100007f || q->Timeout != 1000 || q->HasOptions != (Sent != NULL)) Fail("wrong request");
@@ -120,6 +123,7 @@ static int Send(int How, WORD Size, int OptionsSize, DWORD ReplySize)
     size_t i;
     for (i = 0; i < sizeof(Data); i++) Data[i] = (UINT8)(i * 7 + 1);
     for (i = 0; i < sizeof(Options); i++) Options[i] = (UINT8)(i * 5 + 3);
+    ReplyTo = &Reply; ReplyRoom = ReplySize;
     DataSize = Size; Sent = OptionsSize < 0 ? NULL : &o; LastError = 0;
     if (How == Echo) n = IcmpSendEcho(&Reply, 0x0100007f, Data, Size, Sent, &Reply, ReplySize, 1000);
     else n = IcmpSendEcho2(&Reply, How == Echo2Event ? &Events : NULL, NULL, NULL, 0x0100007f, Data, Size, Sent, &Reply, ReplySize, 1000);
@@ -139,6 +143,7 @@ static int LargeReply(void) { return Send(How, 32, 40, 100000); }
 /* The driver refuses these, not the function */
 static int TooManyOptions(void) { return Send(How, 32, 255, Smallest(32)); }
 static int MuchData(void) { return Send(How, 60000, 40, Smallest(60000)); }
+static int Largest(void) { return Send(How, 65535, 255, Smallest(65535)); }
 static int EachSize(void)
 {
     int Size, OptionsSize;
@@ -189,6 +194,7 @@ int main(void)
     Case("40 bytes of options and a large reply buffer", LargeReply);
     Case("255 bytes of options", TooManyOptions);
     Case("40 bytes of options and 60000 bytes of data", MuchData);
+    Case("the most data and options that the parameters can hold", Largest);
     Case("each small size", EachSize);
     Case("out of memory", OutOfMemory);
     Case("the reply buffer is too small", SmallReply);
