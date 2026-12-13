@@ -1828,8 +1828,9 @@ SnpHttpDownload(
         Elapsed = SnpNow() - Start;
         if (Attempt < SNP_HTTP_ATTEMPTS && !SnpNet.Http.Failed)
         {
-            FwPrint(L"\rDownloaded %lu MiB in %lu.%02lu s (%lu MiB/s).\r\n",
-                    SnpNet.Http.ImageSize >> 20,
+            FwPrint(L"\rDownloaded %lu %hs in %lu.%02lu s (%lu MiB/s).\r\n",
+                    SnpNet.Http.ImageSize >> (SnpNet.Http.ImageSize < (1 << 20) ? 10 : 20),
+                    SnpNet.Http.ImageSize < (1 << 20) ? "KiB" : "MiB",
                     Elapsed / SNP_TICKS_PER_SECOND,
                     Elapsed % SNP_TICKS_PER_SECOND,
                     (ULONG)(((ULONGLONG)SnpNet.Http.ImageSize * SNP_TICKS_PER_SECOND / max(Elapsed, 1)) >> 20));
