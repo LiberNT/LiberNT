@@ -748,6 +748,18 @@ BOOL DrawIntersects(const RECT &Bounds)
     return FALSE;
 }
 
+/* Whether this frame draws canvas pixels of Bounds that the occluder leaves. */
+BOOL DrawVisible(const RECT &Bounds)
+{
+    RECT Parts[4];
+    ULONG Count = SplitAroundOccluder(State.Canvas, Bounds, Parts);
+
+    for (ULONG Index = 0; Index < Count; ++Index)
+        if (DrawIntersects(Parts[Index]))
+            return TRUE;
+    return FALSE;
+}
+
 BOOL CreateShaders()
 {
     typedef HRESULT (WINAPI *CompileProc)(const void *, SIZE_T, const char *, const D3D_SHADER_MACRO *,
@@ -3070,8 +3082,8 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
     return TRUE;
 }
 
-/* A base layer drawn without blending, glass, colour key, frame alpha or
- * animation overwrites its window outside the rounded corners. */
+/* A base layer drawn without blending, colour key or animation overwrites its
+ * window outside the rounded corners, or the interior of a frame that blends. */
 static BOOL
 OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
 {
@@ -3079,9 +3091,9 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
 
     if (Window->Generation == 0 || Window->BaseUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
-        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA |
-                               DWM_WINDOW_SHAPED)) ||
-        (Window->BlurFlags & DWM_BLUR_ENABLE) || DwmBackdropIsThemeGlass(Window) ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
+        (Window->BlurFlags & DWM_BLUR_ENABLE) ||
+        (DwmBackdropIsThemeGlass(Window) && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
@@ -3090,6 +3102,18 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
     }
     LONG Inset = (LONG)min(Window->CornerRadius, (ULONG)min(max(Owner.Width, 0L) / 2, max(Owner.Height, 0L) / 2));
     InflateRect(Rect, -Inset, -Inset);
+    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) || DwmBackdropIsThemeGlass(Window))
+    {
+        RECTL Interior;
+        RECT Content;
+
+        if (Owner.Width != (LONG)Window->cx || Owner.Height != (LONG)Window->cy)
+            return FALSE;
+        DwmFrameInterior(Window, &Interior);
+        SetRect(&Content, Interior.left, Interior.top, Interior.right, Interior.bottom);
+        OffsetRect(&Content, Owner.Left, Owner.Top);
+        return IntersectRect(Rect, Rect, &Content);
+    }
     return Rect->right > Rect->left && Rect->bottom > Rect->top;
 }
 
@@ -4323,9 +4347,9 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     BOOL Visible = FALSE;
     for (ULONG Index = 0; !Visible && Index < ARRAYSIZE(Parts); ++Index)
         Visible = Parts[Index].left < Parts[Index].right && Parts[Index].top < Parts[Index].bottom &&
-                  DrawIntersects(Parts[Index]);
+                  DrawVisible(Parts[Index]);
     for (ULONG Index = 0; !Visible && Index < CornerCount; ++Index)
-        Visible = DrawIntersects(Corners[Index]);
+        Visible = DrawVisible(Corners[Index]);
     if (!Visible)
         return TRUE;
     const FLOAT Sigma[2] = {WideSigma, TightSigma};
