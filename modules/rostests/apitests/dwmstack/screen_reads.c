@@ -20,6 +20,10 @@ typedef HRESULT(WINAPI *PFN_PROFILE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
 /* Only a thread or a compositor that is stuck reaches this limit */
 #define GUARD_TIME 60000
 
+/* Set when a read did not end or the compositor could not go on. Nothing reads the screen after that, and its DC and
+ * desktop stay open for the thread that may still use them */
+static BOOL ScreenStuck;
+
 static BOOL
 Paint(HWND Window, COLORREF Color)
 {
@@ -181,10 +185,20 @@ HiddenThread(LPVOID Parameter)
 static VOID
 ResumeCompositor(HIDDEN_DRAW *Hidden)
 {
+    BOOL Resumed;
+    DWORD Error;
+
     while (Hidden->Count)
     {
         Hidden->Count--;
-        ResumeThread(Hidden->Threads[Hidden->Count]);
+        Resumed = ResumeThread(Hidden->Threads[Hidden->Count]) != (DWORD)-1;
+        Error = GetLastError();
+        /* A thread that has exited needs no resume */
+        if (!Resumed)
+            Resumed = WaitForSingleObject(Hidden->Threads[Hidden->Count], 0) == WAIT_OBJECT_0;
+        ok(Resumed, "Thread %u of the compositor stays suspended, error %lu\n", Hidden->Count, Error);
+        if (!Resumed)
+            ScreenStuck = TRUE;
         CloseHandle(Hidden->Threads[Hidden->Count]);
     }
 }
@@ -207,7 +221,8 @@ SuspendCompositor(HIDDEN_DRAW *Hidden)
         if (Entry.th32OwnerProcessID != Compositor)
             continue;
         Thread = Hidden->Count < _countof(Hidden->Threads) ?
-                     OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, Entry.th32ThreadID) : NULL;
+                     OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | SYNCHRONIZE, FALSE, Entry.th32ThreadID) :
+                     NULL;
         if (Thread && SuspendThread(Thread) != (DWORD)-1)
         {
             Hidden->Threads[Hidden->Count++] = Thread;
@@ -321,7 +336,10 @@ ReadWithHiddenDamage(HIDDEN_DRAW *Hidden, HDC Screen, COLORREF *Pixel)
     ResumeCompositor(Hidden);
     ok(Waited, "The read did not wait for the compositor\n");
     if (!EndThread(Thread))
+    {
+        ScreenStuck = TRUE;
         return FALSE;
+    }
     *Pixel = Read.Pixel;
     return Waited;
 }
@@ -525,7 +543,8 @@ CheckReads(HDC Screen, HWND Window)
     ok(GetPixel(Screen, 250, 250) == RGB(0, 255, 0), "The screen lost its picture\n");
     CheckDraw(Screen, Window, RGB(0, 0, 255), "After a flush and a read");
     CheckFrames(Screen, Window);
-    CheckDraw(Screen, Window, RGB(255, 0, 255), "After reads of the unchanged screen");
+    if (!ScreenStuck)
+        CheckDraw(Screen, Window, RGB(255, 0, 255), "After reads of the unchanged screen");
 }
 
 static VOID
@@ -556,14 +575,15 @@ RunOnOwnDesktop(VOID (*Check)(HDC Screen, HWND Window))
             ok(DwmFlush() == S_OK, "DwmFlush failed\n");
             Check(Screen, Window);
         }
-        if (Screen)
+        if (Screen && !ScreenStuck)
             ReleaseDC(NULL, Screen);
         if (Window)
             DestroyWindow(Window);
     }
     ok(SwitchDesktop(Own), "The first desktop could not be shown again, error %lu\n", GetLastError());
     ok(SetThreadDesktop(Own), "The thread could not go back to its desktop, error %lu\n", GetLastError());
-    CloseDesktop(Desktop);
+    if (!ScreenStuck)
+        CloseDesktop(Desktop);
 }
 
 START_TEST(screen_reads)
