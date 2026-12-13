@@ -1044,7 +1044,9 @@ IntCompositionDwmFlush(VOID)
 
         if (SourceWnd == NULL || SourceWnd->head.pti == NULL || IntCompositionFrontAwaitsPaint(Entry))
             continue;
+        /* GETFRAME does not publish a window that never drew */
         Back = Entry->Wnd != NULL && Redirect->BackDirtyValid && Redirect->psurfFront != NULL &&
+               (Redirect->FrontValid || InterlockedCompareExchange(&Entry->BackingDrawn, FALSE, FALSE)) &&
                (Entry->Wnd->style & WS_VISIBLE) && !(Entry->Wnd->style & WS_MINIMIZE) &&
                !IntCompositionPaintOpen(Entry, Now);
         if (!Back && Redirect->DxPublishedUpdateId <= Redirect->DxConsumedUpdateId &&

@@ -298,7 +298,7 @@ PspExitThread(
 
     if (LastThread)
     {
-        Process->ProcessExiting = TRUE;
+        PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
         if (Process->ExitStatus == STATUS_PENDING)
             Process->ExitStatus = ExitStatus;
     }
@@ -364,7 +364,7 @@ PspExitProcess(
 
     PAGED_CODE();
 
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     KeQuerySystemTime(&Process->ExitTime);
 
     if (!LastThread) return;
@@ -380,12 +380,13 @@ PspExitProcess(
 
     if (Process->CreateReported)
     {
-        Process->CreateReported = FALSE;
-        Process->ExitProcessReported = TRUE;
+        PspClearProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
+        PspSetProcessFlag2(Process, PSF2_EXIT_PROCESS_REPORTED_BIT);
         PspRunCreateProcessNotifyRoutines(Process, FALSE);
     }
 
     ObKillProcess(Process);
+    ExpWnfExitProcess(Process);
 
     if (Process->DebugPort != NULL) DbgkExitProcess(Process->ExitStatus);
 
@@ -579,7 +580,7 @@ PspTerminateProcessThreads(
     if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
         Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();
 
