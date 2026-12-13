@@ -10403,6 +10403,156 @@ CheckEarzuMenuGlass(HMODULE Engine)
     free(Glass);
 }
 
+static BOOL
+WriteUnevenWallpaper(PCWSTR Path)
+{
+    BYTE File[54 + 64 * 64 * 4] = { 'B', 'M' };
+    BITMAPFILEHEADER *Header = (BITMAPFILEHEADER *)File;
+    BITMAPINFOHEADER *Info = (BITMAPINFOHEADER *)(File + sizeof(BITMAPFILEHEADER));
+    BYTE *Pixel = File + 54;
+
+    Header->bfSize = sizeof(File);
+    Header->bfOffBits = 54;
+    Info->biSize = sizeof(*Info);
+    Info->biWidth = 64;
+    Info->biHeight = 64;
+    Info->biPlanes = 1;
+    Info->biBitCount = 32;
+    for (UINT Y = 0; Y < 64; Y++)
+    {
+        for (UINT X = 0; X < 64; X++, Pixel += 4)
+            Pixel[0] = Pixel[1] = Pixel[2] = (BYTE)(X * 3 + Y);
+    }
+    return WriteFile2(Path, File, sizeof(File));
+}
+
+static VOID
+CheckPublishedLumaGrid(HMODULE Engine)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN_ACTIVE)(DWORD, HLNTSTYLE *);
+    typedef HRESULT(WINAPI * PFN_LUMA)(HLNTSTYLE, const RECT *, PULONG);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTSTYLE);
+    typedef HRESULT(WINAPI * PFN_PUBLISH)(VOID);
+    static const struct
+    {
+        PCWSTR Style;
+        PCSTR Name;
+    } Modes[] = { { L"10", "fill" }, { L"22", "span" } };
+    static const PCWSTR Names[] = { L"WallpaperStyle", L"TileWallpaper" };
+    PFN_OPEN_ACTIVE pOpen = (PFN_OPEN_ACTIVE)GetProcAddress(Engine, "LntThemeOpenActiveStyle");
+    PFN_LUMA pLuma = (PFN_LUMA)GetProcAddress(Engine, "LntThemeGetWallpaperLuma");
+    PFN_CLOSE pClose = (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseStyle");
+    PFN_PUBLISH pPublish = (PFN_PUBLISH)GetProcAddress(Engine, "LntThemePublishDesktopEffects");
+    LNTMENUGLASS *Glass = (LNTMENUGLASS *)calloc(1, sizeof(LNTMENUGLASS));
+    WCHAR Wallpaper[MAX_PATH] = L"", Path[MAX_PATH], Saved[2][16] = { L"" };
+    DWORD Size, Type[2];
+    BOOL Had[2];
+    HLNTSTYLE Style = NULL;
+    ULONG Luma, Mismatch, Failed, Lowest, Highest;
+    LONG Error;
+    RECT Cell;
+    HKEY Key;
+
+    if (!pOpen || !pLuma || !pClose || !pPublish || !Glass)
+    {
+        ok(0, "The published grid can't be read\n");
+        free(Glass);
+        return;
+    }
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key);
+    ok(Error == ERROR_SUCCESS, "The desktop settings could not be opened: %ld\n", Error);
+    if (Error != ERROR_SUCCESS)
+    {
+        free(Glass);
+        return;
+    }
+    for (UINT i = 0; i < _countof(Names); i++)
+    {
+        Size = sizeof(Saved[i]);
+        Error = RegQueryValueExW(Key, Names[i], NULL, &Type[i], (LPBYTE)Saved[i], &Size);
+        Had[i] = Error == ERROR_SUCCESS;
+        ok(Had[i] || Error == ERROR_FILE_NOT_FOUND, "%ls could not be read: %ld\n", Names[i], Error);
+        if (!Had[i] && Error != ERROR_FILE_NOT_FOUND)
+        {
+            RegCloseKey(Key);
+            free(Glass);
+            return;
+        }
+    }
+    GetTempPathW(_countof(Path) - 32, Path);
+    wsprintfW(Path + lstrlenW(Path), L"lntuneven%lu.bmp", GetCurrentProcessId());
+    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Wallpaper), Wallpaper, 0) || !WriteUnevenWallpaper(Path) ||
+        !SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE))
+    {
+        ok(0, "The uneven wallpaper could not be set: %lu\n", GetLastError());
+        goto Done;
+    }
+    RegSetValueExW(Key, L"TileWallpaper", 0, REG_SZ, (const BYTE *)L"0", sizeof(L"0"));
+    for (UINT Mode = 0; Mode < _countof(Modes); Mode++)
+    {
+        Error = RegSetValueExW(Key, L"WallpaperStyle", 0, REG_SZ, (const BYTE *)Modes[Mode].Style,
+                               (lstrlenW(Modes[Mode].Style) + 1) * sizeof(WCHAR));
+        ok(Error == ERROR_SUCCESS, "%s: the mode could not be set: %ld\n", Modes[Mode].Name, Error);
+        ok(pPublish() == S_OK, "%s: the desktop effects were not published\n", Modes[Mode].Name);
+        ZeroMemory(Glass, sizeof(*Glass));
+        Glass->cbSize = sizeof(*Glass);
+        if (!SystemParametersInfoW(SPI_GETLNTMENUGLASS, 0, Glass, 0) ||
+            pOpen(LNT_STYLE_TRANSLUCENT, &Style) != S_OK || !Style)
+        {
+            ok(0, "%s: the published grid or the style could not be read\n", Modes[Mode].Name);
+            break;
+        }
+        Mismatch = Failed = Highest = 0;
+        Lowest = MAXDWORD;
+        for (LONG Row = 0; Row < LNT_GLASS_GRID_ROWS; Row++)
+        {
+            for (LONG Column = 0; Column < LNT_GLASS_GRID_COLUMNS; Column++)
+            {
+                Cell.left = Glass->rcGrid.left + MulDiv(Glass->rcGrid.right - Glass->rcGrid.left, Column,
+                                                        LNT_GLASS_GRID_COLUMNS);
+                Cell.right = Glass->rcGrid.left + MulDiv(Glass->rcGrid.right - Glass->rcGrid.left, Column + 1,
+                                                         LNT_GLASS_GRID_COLUMNS);
+                Cell.top = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, Row,
+                                                      LNT_GLASS_GRID_ROWS);
+                Cell.bottom = Glass->rcGrid.top + MulDiv(Glass->rcGrid.bottom - Glass->rcGrid.top, Row + 1,
+                                                         LNT_GLASS_GRID_ROWS);
+                if (pLuma(Style, &Cell, &Luma) != S_OK)
+                {
+                    Failed++;
+                    continue;
+                }
+                if (Glass->bLuma[Row][Column] != Luma / 4)
+                    Mismatch++;
+                Lowest = min(Lowest, Luma);
+                Highest = max(Highest, Luma);
+            }
+        }
+        pClose(Style);
+        Style = NULL;
+        ok(Failed == 0, "%s: %lu cells could not be read one by one\n", Modes[Mode].Name, Failed);
+        ok(Mismatch == 0, "%s: %lu published cells differ from the cells read one by one\n", Modes[Mode].Name, Mismatch);
+        ok(Lowest < Highest, "%s: the uneven wallpaper gives %lu everywhere\n", Modes[Mode].Name, Lowest);
+    }
+
+Done:
+    for (UINT i = 0; i < _countof(Names); i++)
+    {
+        if (Had[i])
+            Error = RegSetValueExW(Key, Names[i], 0, Type[i], (const BYTE *)Saved[i],
+                                   (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        else
+            Error = RegDeleteValueW(Key, Names[i]);
+        ok(Error == ERROR_SUCCESS || (!Had[i] && Error == ERROR_FILE_NOT_FOUND), "%ls could not be restored: %ld\n",
+           Names[i], Error);
+    }
+    RegCloseKey(Key);
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Wallpaper, SPIF_UPDATEINIFILE),
+       "The wallpaper could not be restored: %lu\n", GetLastError());
+    DeleteFileW(Path);
+    ok(pPublish() == S_OK, "The desktop effects were not published again\n");
+    free(Glass);
+}
+
 /* The spec's --shadow-64 for the active window and --shadow-window-inactive, as "0 y blur alpha" CSS layers */
 static VOID
 CheckWindowShadow(PCSTR Theme, const LNTSHADOWLAYER Expected[2 * LNT_SHADOW_LAYERS])
@@ -10463,6 +10613,7 @@ TestEarzuMenuMetrics(VOID)
        "4 px up, on its ease-out\n", (size_t)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION),
        (size_t)GetPropW(GetDesktopWindow(), DWM_PROP_MENU_TRANSITION_CURVE));
     CheckEarzuMenuGlass(Engine);
+    CheckPublishedLumaGrid(Engine);
     {
         LNTMENUARROW *Arrow = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Arrow));
         INT Size = MulDiv(16, GetDpiForSystem(), 96), Tip, Mid;
