@@ -27,6 +27,7 @@ typedef struct _TEST_FILE
     volatile LONG64 DiskReads;
     volatile LONG64 DiskWrites;
     volatile LONG64 FlushFailuresLeft;
+    volatile LONG MarkDirtyFailuresLeft;
     volatile LONG PauseNextFlush;
     volatile LONG FlushPaused;
     volatile LONG FlushResume;

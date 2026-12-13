@@ -9,6 +9,8 @@
 
 #include "../include/ccengine.h"
 
+#define CC_BCB_UNMARKED_GENERATION ((ULONG64)-1)
+
 C_ASSERT((CC_PINNED_BCB_HASH_SIZE & (CC_PINNED_BCB_HASH_SIZE - 1)) == 0);
 
 static
@@ -447,14 +449,13 @@ CcBcbSetDirty(
     KIRQL OldIrql;
 
     Status = CcDirtyMarkPrepare(Map, Bcb->FileOffset, Bcb->Length);
-    if (!NT_SUCCESS(Status))
-        return Status;
 
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
     CC_ASSERT(Bcb->ReferenceCount > 0);
     CC_ASSERT(Bcb->PinCount <= (ULONG)Bcb->ReferenceCount);
+    CC_ASSERT(Map->BcbGeneration < CC_BCB_UNMARKED_GENERATION - 1);
     Bcb->Dirty = TRUE;
-    Bcb->DirtyGeneration = ++Map->BcbGeneration;
+    Bcb->DirtyGeneration = NT_SUCCESS(Status) ? ++Map->BcbGeneration : CC_BCB_UNMARKED_GENERATION;
     if (Lsn != 0)
     {
         if (Bcb->OldestLsn == 0 || Lsn < Bcb->OldestLsn)
@@ -462,7 +463,8 @@ CcBcbSetDirty(
         if (Lsn > Bcb->NewestLsn)
             Bcb->NewestLsn = Lsn;
     }
-    Added = CcDirtyMarkBits(Map, Bcb->FileOffset, Bcb->Length, &Before);
+    if (NT_SUCCESS(Status))
+        Added = CcDirtyMarkBits(Map, Bcb->FileOffset, Bcb->Length, &Before);
     CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
 
     CcDirtyPublish(Map, Before, Added);

@@ -108,6 +108,12 @@ FileMarkDirty(PVOID Context, ULONG64 Offset, ULONG Length)
     TEST_FILE *File = Context;
     ULONG64 Page;
 
+    if (__atomic_load_n(&File->MarkDirtyFailuresLeft, __ATOMIC_SEQ_CST) > 0)
+    {
+        __sync_fetch_and_add(&File->MarkDirtyFailuresLeft, -1);
+        return STATUS_NO_MEMORY;
+    }
+
     for (Page = Offset >> PAGE_SHIFT; Page <= (Offset + Length - 1) >> PAGE_SHIFT && Page < File->PageCount; Page++)
     {
         if (__atomic_load_n(&File->Resident[Page], __ATOMIC_SEQ_CST) != 2)
