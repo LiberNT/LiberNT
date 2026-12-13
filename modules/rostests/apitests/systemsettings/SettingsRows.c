@@ -899,25 +899,36 @@ TestGroupTitle(VOID)
     ROWS Rows;
     UINT Dpi;
     INT Last, Link;
+    COLORREF LastBottom, LinkTop, LinkBottom;
 
     if (!OpenSettings(L"ms-settings:apps", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
-    ListRows(&Settings, &Rows);
+    Last = 2;
+    Link = 3;
+    /* A device or settings change makes the app create its rows again */
+    do
+    {
+        SendMessageW(Settings.Window, WM_NULL, 0, 0);
+        ListRows(&Settings, &Rows);
+        if (Rows.Count != 4)
+            break;
+        LastBottom = RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2);
+        LinkTop = RowPixel(Rows.Row[Link], 1, 1);
+        LinkBottom = RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2);
+    } while (!IsWindow(Rows.Row[Last]) || !IsWindow(Rows.Row[Link]));
     ok(Rows.Count == 4, "The Apps page shows %u full rows instead of three pages and a link\n", Rows.Count);
     if (Rows.Count != 4)
         goto Done;
-    Last = 2;
-    Link = 3;
     ok(Rows.Box[0].top == DIP(112), "The first group starts at %ld instead of 112\n", Rows.Box[0].top);
     ok(Rows.Box[Link].top == Rows.Box[Last].bottom + DIP(24) + DIP(20) + DIP(8),
        "A titled group starts %ld below the previous group instead of 24 + a 20 pixel title + 8\n",
        Rows.Box[Link].top - Rows.Box[Last].bottom);
-    ok(RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2) == Settings.Page,
+    ok(LastBottom == Settings.Page,
        "The last row's bottom corner is not rounded by 10\n");
-    ok(RowPixel(Rows.Row[Link], 1, 1) == Settings.Page &&
-           RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2) == Settings.Page,
-       "A group of one row is not rounded by 10 at both ends\n");
+    ok(LinkTop == Settings.Page && LinkBottom == Settings.Page,
+       "A group of one row is not rounded by 10 at both ends: 0x%06lx and 0x%06lx on the page 0x%06lx\n", LinkTop,
+       LinkBottom, Settings.Page);
     {
         HDC Dc = GetDC(Settings.Window);
         LONG X, Y, First = -1, Final = -1, Column = -1;
