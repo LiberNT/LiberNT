@@ -2556,7 +2556,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeRound)
         return FALSE;
     if (have_vex && *operation == _FpCodeCompare &&
-        !(*packed_double_operands || *packed_single_operands))
+        !(*packed_double_operands || *packed_single_operands) && opcode != 0xc2)
         return FALSE;
     if (*vex_256 && !(*packed_double_operands || *packed_single_operands))
         return FALSE;
@@ -3569,6 +3569,24 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
                 scalar_result_written = TRUE;
             }
+        }
+        else if (operation == _FpCodeCompare && vex_operands && !compare_flags_operation &&
+                 !(result_flags & 1))
+        {
+            if (single_float_operands)
+            {
+                ULONG64 continued_result = 0;
+
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(ULONG));
+                memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
+                       sizeof(continued_result));
+            }
+            else
+            {
+                memcpy(&context->FltSave.XmmRegisters[destination].Low,
+                       rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+            }
+            scalar_result_written = TRUE;
         }
         else if (integer_destination)
         {
