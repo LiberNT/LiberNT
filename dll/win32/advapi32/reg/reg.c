@@ -417,6 +417,20 @@ RegOverridePredefKey(IN HKEY hKey,
 
             ASSERT(hNewHKey != NULL);
         }
+        else
+        {
+            NTSTATUS Status = NtDuplicateObject(NtCurrentProcess(),
+                                                hNewHKey,
+                                                NtCurrentProcess(),
+                                                (PHANDLE)&hNewHKey,
+                                                0,
+                                                0,
+                                                DUPLICATE_SAME_ACCESS);
+            if (!NT_SUCCESS(Status))
+            {
+                return RtlNtStatusToDosError(Status);
+            }
+        }
         RegInitialize(); /* HACK until delay-loading is implemented */
         RtlEnterCriticalSection(&HandleTableCS);
 
