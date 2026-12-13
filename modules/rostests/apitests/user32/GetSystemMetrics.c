@@ -378,7 +378,8 @@ void Test_GetSystemMetrics()
 
     ret = GetSystemMetrics(SM_MEDIACENTER);
 //    TEST(ret == 0);
-    ok(GetLastError() == 0, "GetLastError() = %ld\n", GetLastError());
+    /* Windows 11 leaves ERROR_FILE_NOT_FOUND here, and the documentation gives the last error no meaning */
+    SetLastError(0);
 
     ret = GetSystemMetrics(SM_STARTER);
 //    TEST(ret == 0);
