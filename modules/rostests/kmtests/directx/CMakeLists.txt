@@ -16,6 +16,11 @@ target_link_libraries(dxgkdisplay_mp displib)
 add_importlibs(dxgkdisplay_mp ntoskrnl hal)
 add_rostests_file(TARGET dxgkdisplay_mp)
 
+add_executable(dxgkenum_child DxgkEnumHeldRelations_child.c)
+set_module_type(dxgkenum_child win32cui)
+add_importlibs(dxgkenum_child user32 msvcrt kernel32)
+add_rostests_file(TARGET dxgkenum_child)
+
 #
 # DxgkAsyncStart
 #

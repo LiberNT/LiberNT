@@ -11,9 +11,10 @@
 #include <winsvc.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
+#include "DxgkEnumHeldRelations.h"
 
 static const GUID TestClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
-static const WCHAR AdapterIds[] = L"ROOT\\KMTESTDXGKDISPLAY\0";
+static const WCHAR AdapterIds[] = TEST_ADAPTER_ID L"\0";
 static const WCHAR MiniportService[] = L"KmtestDxgkDisplay";
 static const WCHAR FilterService[] = L"KmtestDxgkStartFilter";
 static const WCHAR LowerFilters[] = L"KmtestDxgkStartFilter\0";
@@ -26,45 +27,6 @@ typedef struct _FIXTURE_EVENTS
     HANDLE RelationsHeld;
     HANDLE ReleaseRelations;
 } FIXTURE_EVENTS, *PFIXTURE_EVENTS;
-
-typedef struct _ENUM_RESULT
-{
-    DWORD Displays;
-    BOOL AdapterFound;
-    DWORD AdapterMonitors;
-} ENUM_RESULT, *PENUM_RESULT;
-
-static DWORD WINAPI EnumThread(PVOID Parameter)
-{
-    DISPLAY_DEVICEW Display, Monitor;
-    PENUM_RESULT Result = Parameter;
-    DWORD Index, MonitorIndex;
-
-    Result->AdapterFound = FALSE;
-    Result->AdapterMonitors = 0;
-
-    for (Index = 0;; Index++)
-    {
-        ZeroMemory(&Display, sizeof(Display));
-        Display.cb = sizeof(Display);
-        if (!EnumDisplayDevicesW(NULL, Index, &Display, 0))
-            break;
-        for (MonitorIndex = 0;; MonitorIndex++)
-        {
-            ZeroMemory(&Monitor, sizeof(Monitor));
-            Monitor.cb = sizeof(Monitor);
-            if (!EnumDisplayDevicesW(Display.DeviceName, MonitorIndex, &Monitor, 0))
-                break;
-        }
-        if (_wcsnicmp(Display.DeviceID, AdapterIds, wcslen(AdapterIds)) == 0)
-        {
-            Result->AdapterFound = TRUE;
-            Result->AdapterMonitors += MonitorIndex;
-        }
-    }
-    Result->Displays = Index;
-    return 0;
-}
 
 static BOOL LocateDirectory(PWSTR Directory, DWORD DirectoryLength)
 {
@@ -200,43 +162,66 @@ static VOID CheckMonitorDevice(DEVINST Adapter)
     ok(_wcsnicmp(Instance, L"DISPLAY\\", 8) == 0, "The adapter's child %ls is not a monitor\n", Instance);
 }
 
-static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events, DEVINST Adapter)
+static BOOL StartEnumeration(PCWSTR Directory, PPROCESS_INFORMATION Child)
 {
-    /* Static, because a worker that is still held outlives this function */
-    static ENUM_RESULT Held;
-    ENUM_RESULT After;
-    HANDLE Thread;
-    DWORD Wait;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    WCHAR Path[MAX_PATH];
+    BOOL Success;
 
-    SetEvent(Events->HoldRelations);
-    Thread = CreateThread(NULL, 0, EnumThread, &Held, 0, NULL);
-    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
-    if (Thread)
+    if (_snwprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\dxgkenum_child.exe", Directory) < 0)
+        return FALSE;
+    Path[RTL_NUMBER_OF(Path) - 1] = UNICODE_NULL;
+    Success = CreateProcessW(Path, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, Child);
+    ok(Success, "Starting %ls failed: %lu\n", Path, GetLastError());
+    return Success;
+}
+
+/* The bus relations query is free by now, so the child ends by itself; it is ended if it does not */
+static VOID FinishEnumeration(PPROCESS_INFORMATION Child, DWORD Expected)
+{
+    DWORD Wait, Result = 0;
+
+    Wait = WaitForSingleObject(Child->hProcess, 30000);
+    ok(Wait == WAIT_OBJECT_0, "The enumeration did not end: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
     {
-        Wait = WaitForSingleObject(Thread, 10000);
-        ok(Wait == WAIT_OBJECT_0, "Enumerating display devices waited for the new adapter's bus relations\n");
-        trace("Bus relations query held during the enumeration: %s\n",
-              WaitForSingleObject(Events->RelationsHeld, 0) == WAIT_OBJECT_0 ? "yes" : "no");
+        TerminateProcess(Child->hProcess, 0);
+        ok_eq_ulong(WaitForSingleObject(Child->hProcess, 10000), WAIT_OBJECT_0);
+    }
+    ok(GetExitCodeProcess(Child->hProcess, &Result), "GetExitCodeProcess failed: %lu\n", GetLastError());
+    ok((Result & Expected) == Expected, "The enumeration found 0x%lx, expected 0x%lx\n", Result, Expected);
+    CloseHandle(Child->hThread);
+    CloseHandle(Child->hProcess);
+}
+
+static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events, DEVINST Adapter, PCWSTR Directory)
+{
+    PROCESS_INFORMATION Child;
+    BOOL Held, Started = FALSE;
+
+    /* The filter keeps the query that this enumeration of the adapter sends */
+    SetEvent(Events->HoldRelations);
+    ok_eq_ulong(CM_Reenumerate_DevNode(Adapter, CM_REENUMERATE_ASYNCHRONOUS), CR_SUCCESS);
+    Held = WaitForSingleObject(Events->RelationsHeld, 10000) == WAIT_OBJECT_0;
+    ok(Held, "The adapter was not asked for its bus relations\n");
+    if (Held)
+        Started = StartEnumeration(Directory, &Child);
+    if (Started)
+    {
+        ok(WaitForSingleObject(Child.hProcess, 10000) == WAIT_OBJECT_0,
+           "Enumerating display devices waited for the new adapter's bus relations\n");
+        ok(WaitForSingleObject(Events->RelationsHeld, 0) == WAIT_OBJECT_0, "The query was not held to the end\n");
     }
 
     ResetEvent(Events->HoldRelations);
     SetEvent(Events->ReleaseRelations);
-    if (Thread)
-    {
-        Wait = WaitForSingleObject(Thread, 30000);
-        ok_eq_ulong(Wait, WAIT_OBJECT_0);
-        if (Wait == WAIT_OBJECT_0)
-            ok(Held.Displays != 0, "No display device was enumerated\n");
-        CloseHandle(Thread);
-        if (Wait != WAIT_OBJECT_0)
-            return;
-    }
+    if (Started)
+        FinishEnumeration(&Child, ENUM_FINISHED | ENUM_FOUND_DISPLAYS);
 
     /* The released query and a complete one have ended when this returns */
     ok_eq_ulong(CM_Reenumerate_DevNode(Adapter, CM_REENUMERATE_SYNCHRONOUS), CR_SUCCESS);
-    EnumThread(&After);
-    ok(After.AdapterFound, "The test adapter is not among the %lu display devices\n", After.Displays);
-    trace("Monitors listed for the test adapter: %lu\n", After.AdapterMonitors);
+    if (StartEnumeration(Directory, &Child))
+        FinishEnumeration(&Child, ENUM_FINISHED | ENUM_FOUND_DISPLAYS | ENUM_FOUND_ADAPTER);
     CheckMonitorDevice(Adapter);
 }
 
@@ -280,7 +265,7 @@ START_TEST(DxgkEnumHeldRelations)
                           WaitForSingleObject(Events.Queried, 10000) == WAIT_OBJECT_0;
                 if (Started && CM_Reenumerate_DevNode(Device.DevInst, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS &&
                     IsStarted(Instance))
-                    EnumerateWhileHeld(&Events, Device.DevInst);
+                    EnumerateWhileHeld(&Events, Device.DevInst, Directory);
 
                 Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
                 ok(Success, "Removing the test devnode failed: %lu\n", GetLastError());

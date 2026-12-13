@@ -7,6 +7,9 @@
 
 #include <ntifs.h>
 
+/* A test releases the query long before this; it frees the PnP thread when a test was interrupted */
+#define HOLD_TIMEOUT_100NS (-60LL * 10 * 1000 * 1000)
+
 DRIVER_INITIALIZE DriverEntry;
 
 typedef struct _FILTER_EXTENSION
@@ -82,6 +85,7 @@ static NTSTATUS NTAPI FilterPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     PFILTER_EXTENSION Extension = DeviceObject->DeviceExtension;
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PDEVICE_OBJECT Lower = Extension->LowerDevice;
+    LARGE_INTEGER Timeout;
     NTSTATUS Status;
 
     /* The device state is queried only once the start request has completed */
@@ -96,7 +100,9 @@ static NTSTATUS NTAPI FilterPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         KeReadStateEvent(Extension->HoldRelations))
     {
         KeSetEvent(Extension->RelationsHeld, IO_NO_INCREMENT, FALSE);
-        KeWaitForSingleObject(Extension->ReleaseRelations, Executive, KernelMode, FALSE, NULL);
+        Timeout.QuadPart = HOLD_TIMEOUT_100NS;
+        KeWaitForSingleObject(Extension->ReleaseRelations, Executive, KernelMode, FALSE, &Timeout);
+        KeClearEvent(Extension->RelationsHeld);
     }
 
     if (Stack->MinorFunction != IRP_MN_REMOVE_DEVICE)
