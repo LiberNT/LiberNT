@@ -4274,7 +4274,12 @@ RenderThemeMetrics(PCWSTR Output)
     wsprintfA(Line, "result %08lx flat %d\n", Result, Flat);
     WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
     if (!ReadColorTables(&Applied))
+    {
+        CloseHandle(File);
+        if (Switch)
+            WriteColorTables(&Saved);
         ExitProcess(4);
+    }
     for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
     {
         wsprintfA(Line, "color %d %06lx\n", Index, Applied.Live[Index]);
@@ -9621,7 +9626,10 @@ RenderClassic(PCWSTR Output)
         ExitProcess(3);
     pSetStyle(NULL, NULL, NULL, 0);
     if (!ReadColorTables(&Classic))
+    {
+        WriteColorTables(&Saved);
         ExitProcess(4);
+    }
     CopyMemory(Classic.Defaults, Classic.Live, sizeof(Classic.Defaults));
     WriteColorTables(&Classic);
     wsprintfA(Line, "active %d\n", IsThemeActive());

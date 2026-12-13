@@ -48,14 +48,66 @@ static VOID
 CheckDefaults(PFN_GET_TABLE pGet, const COLORREF *Expected, PCWSTR When)
 {
     COLORREF Colors[COLOR_MENUBAR + 1];
+    BOOL Read = pGet(TRUE, _countof(Colors), Colors);
 
-    ok(pGet(TRUE, _countof(Colors), Colors), "The light colors could not be read %ls\n", When);
+    ok(Read, "The light colors could not be read %ls\n", When);
+    if (!Read)
+        return;
     for (INT Index = 0; Index < _countof(Colors); Index++)
     {
         if (!IsFrameColor(Index))
             ok(Colors[Index] == Expected[Index], "Light color %d is %06lx instead of %06lx %ls\n", Index,
                Colors[Index], Expected[Index], When);
     }
+}
+
+static VOID
+ReportColors(PCSTR Name)
+{
+    HANDLE Section = OpenFileMappingA(FILE_MAP_WRITE, FALSE, Name);
+    COLORREF *Colors = Section ? MapViewOfFile(Section, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+
+    if (!Colors)
+        ExitProcess(1);
+    for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
+        Colors[Index] = GetSysColor(Index);
+    UnmapViewOfFile(Colors);
+    CloseHandle(Section);
+    ExitProcess(0);
+}
+
+/* The colors a program started now gets */
+static BOOL
+ReadInNewProcess(COLORREF *Colors)
+{
+    WCHAR Self[MAX_PATH], Command[MAX_PATH + 64], Name[32];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD Code = 1;
+    HANDLE Section;
+    COLORREF *View;
+
+    wsprintfW(Name, L"SystemStyleColors%lu", GetCurrentProcessId());
+    Section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
+                                 (COLOR_MENUBAR + 1) * sizeof(COLORREF), Name);
+    View = Section ? MapViewOfFile(Section, FILE_MAP_READ, 0, 0, 0) : NULL;
+    GetModuleFileNameW(NULL, Self, _countof(Self));
+    wsprintfW(Command, L"\"%s\" SystemStyleColors %s", Self, Name);
+    if (View && CreateProcessW(Self, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    {
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        GetExitCodeProcess(Process.hProcess, &Code);
+        CloseHandle(Process.hThread);
+        CloseHandle(Process.hProcess);
+        if (!Code)
+            CopyMemory(Colors, View, (COLOR_MENUBAR + 1) * sizeof(COLORREF));
+    }
+    if (View)
+        UnmapViewOfFile(View);
+    if (Section)
+        CloseHandle(Section);
+    ok(!Code, "The colors of a new process could not be read\n");
+    return !Code;
 }
 
 START_TEST(SystemStyleColors)
@@ -66,13 +118,18 @@ START_TEST(SystemStyleColors)
     PFN_SET_STYLE pSetStyle =
         (PFN_SET_STYLE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
     COLORREF Live[COLOR_MENUBAR + 1], Defaults[COLOR_MENUBAR + 1], Classic[COLOR_MENUBAR + 1], Again[COLOR_MENUBAR + 1];
+    COLORREF Before[COLOR_MENUBAR + 1], After[COLOR_MENUBAR + 1];
     WCHAR Path[MAX_PATH], Color[MAX_PATH], Size[MAX_PATH];
     INT Elements[COLOR_MENUBAR + 1];
+    BOOL Tables = pGet && pSet, Read, ReadClassic = FALSE;
     HTHEME Theme;
+    char **Arguments;
 
-    if (!pGet || !pSet || !pSetStyle)
+    if (winetest_get_mainargs(&Arguments) >= 3)
+        ReportColors(Arguments[2]);
+    if (!pSetStyle)
     {
-        skip("The system keeps no separate light colors\n");
+        skip("The visual style can't be switched\n");
         return;
     }
     if (!IsThemeActive() || FAILED(GetCurrentThemeName(Path, _countof(Path), Color, _countof(Color), Size,
@@ -92,21 +149,48 @@ START_TEST(SystemStyleColors)
         CloseThemeData(Theme);
     for (INT Index = 0; Index < _countof(Elements); Index++)
         Elements[Index] = Index;
-    ok(pGet(FALSE, _countof(Live), Live) && pGet(TRUE, _countof(Defaults), Defaults), "The colors could not be read\n");
+    if (!ReadInNewProcess(Before))
+        return;
+    if (Tables)
+    {
+        Read = pGet(FALSE, _countof(Live), Live) && pGet(TRUE, _countof(Defaults), Defaults);
+        ok(Read, "The colors could not be read\n");
+        if (!Read)
+            return;
+    }
+    else
+        skip("The system has no functions for a separate table of light colors\n");
 
     ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
-    CheckDefaults(pGet, Defaults, L"after the visual style was turned off");
-    ok(pGet(FALSE, _countof(Classic), Classic), "The classic colors could not be read\n");
+    if (Tables)
+    {
+        CheckDefaults(pGet, Defaults, L"after the visual style was turned off");
+        ReadClassic = pGet(FALSE, _countof(Classic), Classic);
+        ok(ReadClassic, "The classic colors could not be read\n");
+    }
     ok_hr(pSetStyle(Path, Color, Size, 0), S_OK);
-    CheckDefaults(pGet, Defaults, L"after the visual style was turned on again");
+    if (Tables)
+        CheckDefaults(pGet, Defaults, L"after the visual style was turned on again");
+    if (ReadInNewProcess(After))
+    {
+        for (INT Index = 0; Index < _countof(After); Index++)
+        {
+            if (!IsFrameColor(Index))
+                ok(After[Index] == Before[Index], "A new process gets %06lx instead of %06lx for color %d\n",
+                   After[Index], Before[Index], Index);
+        }
+    }
 
-    ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
-    ok(pGet(FALSE, _countof(Again), Again), "The classic colors could not be read again\n");
-    for (INT Index = 0; Index < _countof(Again); Index++)
-        ok(Again[Index] == Classic[Index], "Classic color %d is %06lx instead of %06lx after a second switch\n", Index,
-           Again[Index], Classic[Index]);
-    ok_hr(pSetStyle(Path, Color, Size, 0), S_OK);
-
-    pSet(FALSE, _countof(Live), Elements, Live);
-    pSet(TRUE, _countof(Defaults), Elements, Defaults);
+    if (Tables)
+    {
+        ok_hr(pSetStyle(NULL, NULL, NULL, 0), S_OK);
+        Read = pGet(FALSE, _countof(Again), Again);
+        ok(Read, "The classic colors could not be read again\n");
+        for (INT Index = 0; ReadClassic && Read && Index < _countof(Again); Index++)
+            ok(Again[Index] == Classic[Index], "Classic color %d is %06lx instead of %06lx after a second switch\n", Index,
+               Again[Index], Classic[Index]);
+        ok_hr(pSetStyle(Path, Color, Size, 0), S_OK);
+        ok(pSet(FALSE, _countof(Live), Elements, Live), "The live colors could not be restored\n");
+        ok(pSet(TRUE, _countof(Defaults), Elements, Defaults), "The light colors could not be restored\n");
+    }
 }
