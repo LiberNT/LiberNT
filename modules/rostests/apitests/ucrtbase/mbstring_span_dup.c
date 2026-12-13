@@ -46,7 +46,7 @@ static const SPAN_ROW Rows[] =
     { 3, 0, -1, -1 },
 };
 
-START_TEST(mbstring_span_dup)
+static void TestMbstringSpanDup(void)
 {
     MBSTRING_LEGACY_STATE State;
     _locale_t CLocale = NULL;
@@ -117,4 +117,16 @@ START_TEST(mbstring_span_dup)
     _free_locale(Japanese);
     _free_locale(CLocale);
     LeaveMbstringLegacyState(&State, "mbstring_span_dup");
+}
+
+START_TEST(mbstring_span_dup_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringSpanDup();
+}
+
+START_TEST(mbstring_span_dup)
+{
+    RunMbstringLegacyIsolated("mbstring_span_dup", "mbstring_span_dup_child");
 }

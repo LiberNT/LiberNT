@@ -78,7 +78,7 @@ static void CheckPair(const CONTEXT_ROW *Row, _locale_t Locale, const char *Name
     ok(TrailError == 7, "%s row %d/%d trail errno %d\n", Name, Row->String, Row->Offset, TrailError);
 }
 
-START_TEST(mbstring_context_class)
+static void TestMbstringContextClass(void)
 {
     MBSTRING_LEGACY_STATE State;
     _locale_t CLocale = NULL;
@@ -138,4 +138,16 @@ START_TEST(mbstring_context_class)
     _free_locale(Japanese);
     _free_locale(CLocale);
     LeaveMbstringLegacyState(&State, "mbstring_context_class");
+}
+
+START_TEST(mbstring_context_class_child)
+{
+    if (getenv("UCRTBASE_MBSTRING_LEGACY_ISOLATED") == NULL)
+        return;
+    TestMbstringContextClass();
+}
+
+START_TEST(mbstring_context_class)
+{
+    RunMbstringLegacyIsolated("mbstring_context_class", "mbstring_context_class_child");
 }

@@ -11,6 +11,8 @@
 #include <apitest.h>
 #include <locale.h>
 #include <mbctype.h>
+#include <process.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -115,6 +117,43 @@ static void LeaveMbstringLegacyState(MBSTRING_LEGACY_STATE *State, const char *N
     free(State->CTypeLocale);
     free(State->CollateLocale);
     memset(State, 0, sizeof(*State));
+}
+
+static void RunMbstringLegacyIsolated(const char *TestName, const char *ChildName)
+{
+    char ExePath[MAX_PATH];
+    char CommandLine[MAX_PATH + 64];
+    intptr_t Result;
+    DWORD Length;
+    int IncomingMbcp;
+    int IncomingLowerC4;
+    int IncomingLower8E;
+
+    Length = GetModuleFileNameA(NULL, ExePath, ARRAY_SIZE(ExePath));
+    ok(Length != 0 && Length < ARRAY_SIZE(ExePath),
+       "%s executable path query failed\n", TestName);
+    if (!Length || Length >= ARRAY_SIZE(ExePath))
+        return;
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" %s", ExePath, ChildName);
+    IncomingMbcp = _getmbcp();
+    IncomingLowerC4 = _mbctolower(0xc4);
+    IncomingLower8E = _mbctolower(0x8e);
+    if (!SetEnvironmentVariableA("UCRTBASE_MBSTRING_LEGACY_ISOLATED", "1"))
+    {
+        ok(0, "%s isolation environment setup failed\n", TestName);
+        return;
+    }
+    Result = _spawnl(_P_WAIT, ExePath, CommandLine, NULL);
+    SetEnvironmentVariableA("UCRTBASE_MBSTRING_LEGACY_ISOLATED", NULL);
+    ok(Result != -1, "%s isolated child spawn failed with errno %d\n", TestName, errno);
+    if (Result != -1)
+        ok_int((int)Result, 0);
+    ok(_getmbcp() == IncomingMbcp,
+       "%s parent code page changed from %d to %d\n", TestName, IncomingMbcp, _getmbcp());
+    ok(_mbctolower(0xc4) == IncomingLowerC4,
+       "%s parent c4 mapping changed from 0x%x to 0x%x\n", TestName, IncomingLowerC4, _mbctolower(0xc4));
+    ok(_mbctolower(0x8e) == IncomingLower8E,
+       "%s parent 8e mapping changed from 0x%x to 0x%x\n", TestName, IncomingLower8E, _mbctolower(0x8e));
 }
 
 static inline void CheckMbstringPointer(const char *Label,
