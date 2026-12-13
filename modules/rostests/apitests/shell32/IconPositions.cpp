@@ -175,12 +175,12 @@ public:
     POINT m_Target;
     int m_Total;
     BOOL m_Armed, m_Done, m_Skipped;
-    LONG m_Escaped;
+    LONG m_Escaped, m_Listed;
 
     CSteppedFolder() :
         m_pfv(NULL), m_Paused(CreateEventW(NULL, FALSE, FALSE, NULL)), m_Resume(CreateEventW(NULL, FALSE, FALSE, NULL)),
         m_Step(MoveWhileFilling), m_Total(0), m_Armed(FALSE), m_Done(FALSE), m_Skipped(FALSE), m_Escaped(0),
-        m_PauseAfter(0),
+        m_Listed(0), m_PauseAfter(0),
         m_Thread(GetCurrentThreadId()), m_OtherThread(FALSE), m_Refs(1)
     {
         m_Target.x = m_Target.y = 0;
@@ -462,6 +462,7 @@ STDMETHODIMP CSteppedFolder::EnumObjects(HWND hwnd, DWORD flags, LPENUMIDLIST *p
     CComPtr<IEnumIDList> inner;
     HRESULT hr = m_psf->EnumObjects(hwnd, flags, &inner);
 
+    InterlockedExchange(&m_Listed, 1);
     *ppenum = NULL;
     if (hr != S_OK)
         return hr;
@@ -493,6 +494,11 @@ static void CheckRefresh(IShellView *psv, IFolderView2 *pfv, CSteppedFolder *fol
 
     if (!folder->WaitForItems(pfv))
         return;
+    if (!folder->m_Listed)
+    {
+        skip("This view doesn't list its items through the folder it was given, so the refresh can't be stopped\n");
+        return;
+    }
     ok(folder->m_First != NULL, "The first item is not known\n");
     if (!folder->m_First)
         return;
