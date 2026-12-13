@@ -29,6 +29,8 @@ def extract(pattern, what, required=True):
 defines = ''.join(line + '\n' for line in source.splitlines() if line.startswith('#define FW_'))
 transform = extract(r'^typedef struct _FW_GOP_TRANSFORM\n\{.*?^\} FW_GOP_TRANSFORM, \*PFW_GOP_TRANSFORM;', 'FW_GOP_TRANSFORM')
 measure = extract(r'^static\nUINT32\nFwMeasureScanLine\(.*?^\}\n', 'FwMeasureScanLine', required=False)
+select = ''.join(extract(r'^static\nEFI_GRAPHICS_OUTPUT_PROTOCOL\*\n' + name + r'\(.*?^\}\n', name, required=False)
+                 for name in ('FwGetLinearGop', 'FwFindLinearGop'))
 handoff = extract(r'^BOOLEAN\nFwGetFrameBuffer\(.*?^\}\n', 'FwGetFrameBuffer')
 
 fixture = r'''
@@ -77,7 +79,15 @@ struct _EFI_GRAPHICS_OUTPUT_PROTOCOL
                              UINTN, UINTN, UINTN, UINTN, UINTN, UINTN, UINTN);
     EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE* Mode;
 };
-typedef struct { EFI_STATUS (EFIAPI* LocateProtocol)(EFI_GUID*, VOID*, VOID**); } EFI_BOOT_SERVICES;
+typedef void* EFI_HANDLE;
+typedef enum { AllHandles, ByRegisterNotify, ByProtocol } EFI_LOCATE_SEARCH_TYPE;
+typedef struct
+{
+    EFI_STATUS (EFIAPI* LocateProtocol)(EFI_GUID*, VOID*, VOID**);
+    EFI_STATUS (EFIAPI* HandleProtocol)(EFI_HANDLE, EFI_GUID*, VOID**);
+    EFI_STATUS (EFIAPI* LocateHandleBuffer)(EFI_LOCATE_SEARCH_TYPE, EFI_GUID*, VOID*, UINTN*, EFI_HANDLE**);
+    EFI_STATUS (EFIAPI* FreePool)(VOID*);
+} EFI_BOOT_SERVICES;
 typedef struct { EFI_BOOT_SERVICES* BootServices; } EFI_SYSTEM_TABLE;
 typedef struct { ULONG RedMask, GreenMask, BlueMask, ReservedMask; } PIXEL_BITMASK;
 typedef struct { ULONG ScreenWidth, ScreenHeight, PixelsPerScanLine, BitsPerPixel; PIXEL_BITMASK PixelMasks;
@@ -118,12 +128,48 @@ typedef struct
 } FAKE_GOP;
 
 static FAKE_GOP* Current;
+static FAKE_GOP* Listed[4];
+static UINTN ListedCount;
+static int Allocations;
 
 static EFI_STATUS EFIAPI FakeLocate(EFI_GUID* Guid, VOID* Registration, VOID** Interface)
 {
     (void)Guid;
     (void)Registration;
     *Interface = &Current->Protocol;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI FakeLocateHandleBuffer(EFI_LOCATE_SEARCH_TYPE Type, EFI_GUID* Guid, VOID* Key, UINTN* Count,
+                                                EFI_HANDLE** Buffer)
+{
+    UINTN i;
+
+    (void)Key;
+    if (Type != ByProtocol || Guid != &FwGraphicsOutputGuid)
+        abort();
+    if (ListedCount == 0)
+        return EFI_DEVICE_ERROR;
+    *Buffer = malloc(ListedCount * sizeof(EFI_HANDLE));
+    for (i = 0; i < ListedCount; i++)
+        (*Buffer)[i] = Listed[i];
+    *Count = ListedCount;
+    Allocations++;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI FakeHandleProtocol(EFI_HANDLE Handle, EFI_GUID* Guid, VOID** Interface)
+{
+    if (Guid != &FwGraphicsOutputGuid)
+        abort();
+    *Interface = &((FAKE_GOP*)Handle)->Protocol;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI FakeFreePool(VOID* Buffer)
+{
+    free(Buffer);
+    Allocations--;
     return EFI_SUCCESS;
 }
 
@@ -235,6 +281,31 @@ static void Run(const char* Case, FAKE_GOP* Gop, UINT32 Expected, unsigned Expec
     Check(memcmp(Before, Gop->Memory, Gop->Mode.FrameBufferSize) == 0, Case, "the screen is left as it was");
 }
 
+static void RunSelect(const char* Case, FAKE_GOP* First, FAKE_GOP* Second, FAKE_GOP* Expected)
+{
+    CM_FRAMEBUF_DEVICE_DATA Data;
+    ULONGLONG Base = 0;
+    ULONG Size = 0;
+    BOOLEAN Found;
+
+    Current = First;
+    Listed[0] = First;
+    Listed[1] = Second;
+    ListedCount = 2;
+    LocatedGop = NULL;
+    Found = FwGetFrameBuffer(&Data, &Base, &Size);
+    Check(Found == (Expected != NULL), Case, Expected ? "a display's frame buffer is handed off" : "nothing is handed off");
+    if (Found && Expected)
+    {
+        Check(Base == Expected->Mode.FrameBufferBase && Size == Expected->Mode.FrameBufferSize, Case, "base and size are the display's");
+        Check(Data.ScreenWidth == Expected->Info.HorizontalResolution && Data.ScreenHeight == Expected->Info.VerticalResolution,
+              Case, "the visible size is the display's mode");
+        Check(LocatedGop == &Expected->Protocol, Case, "the PCI location is looked up for the display");
+    }
+    Check(Allocations == 0, Case, "the handle list is freed");
+    ListedCount = 0;
+}
+
 static UINT8* Snapshot(FAKE_GOP* Gop)
 {
     UINT8* Copy = malloc(Gop->Mode.FrameBufferSize);
@@ -253,9 +324,9 @@ static void Release(FAKE_GOP* Gop, UINT8* Before)
 
 int main(void)
 {
-    EFI_BOOT_SERVICES BootServices = { FakeLocate };
+    EFI_BOOT_SERVICES BootServices = { FakeLocate, FakeHandleProtocol, FakeLocateHandleBuffer, FakeFreePool };
     EFI_SYSTEM_TABLE SystemTable = { &BootServices };
-    FAKE_GOP Gop;
+    FAKE_GOP Gop, Splitter, Other;
     UINT8* Before;
     UINT32 Magenta = 0x00FF00FF;
     UINTN i;
@@ -329,6 +400,30 @@ int main(void)
     Run("single row", &Gop, 1366, 0, Before);
     Release(&Gop, Before);
 
+    Setup(&Gop, 1920, 1080, 1920, 1920, 1920 * 1080 * 4, PixelBlueGreenRedReserved8BitPerColor);
+    Setup(&Other, 640, 480, 640, 640, 640 * 480 * 4, PixelBlueGreenRedReserved8BitPerColor);
+    RunSelect("the first GOP has a frame buffer", &Gop, &Other, &Gop);
+
+    /* A console split over two displays: a virtual GOP that only draws through Blt */
+    Setup(&Splitter, 800, 600, 800, 800, 800 * 600 * 4, PixelBltOnly);
+    Splitter.Mode.FrameBufferBase = 0;
+    Splitter.Mode.FrameBufferSize = 0;
+    RunSelect("the first GOP only draws through Blt", &Splitter, &Gop, &Gop);
+    Splitter.Info.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
+    RunSelect("the first GOP has no frame buffer address", &Splitter, &Gop, &Gop);
+    Splitter.Mode.FrameBufferBase = (EFI_PHYSICAL_ADDRESS)(ULONG_PTR)Splitter.Memory;
+    Splitter.Mode.FrameBufferSize = (UINTN)MAXULONG + 1;
+    RunSelect("the first GOP's frame buffer is too large to describe", &Splitter, &Gop, &Gop);
+    Splitter.Mode.Info = NULL;
+    RunSelect("the first GOP has no mode information", &Splitter, &Gop, &Gop);
+    Splitter.Protocol.Mode = NULL;
+    RunSelect("the first GOP has no mode", &Splitter, &Gop, &Gop);
+    Gop.Mode.FrameBufferBase = 0;
+    RunSelect("no GOP has a frame buffer", &Splitter, &Gop, NULL);
+    free(Splitter.Memory);
+    free(Other.Memory);
+    free(Gop.Memory);
+
     printf("%s: %d failure(s)\n", Failures ? "FAIL" : "PASS", Failures);
     return Failures != 0;
 }
@@ -337,7 +432,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as work:
     program = pathlib.Path(work) / 'gop-scanline'
     unit = pathlib.Path(work) / 'gop-scanline.c'
-    unit.write_text(fixture + defines + transform + stub + measure + handoff + harness)
+    unit.write_text(fixture + defines + transform + stub + measure + select + handoff + harness)
     subprocess.run([args.cc, '-std=c11', '-Wall', '-Werror', '-g', '-O1', '-fsanitize=address,undefined',
                     '-fno-omit-frame-pointer', str(unit), '-o', str(program)], check=True)
     sys.exit(subprocess.run([str(program)]).returncode)
