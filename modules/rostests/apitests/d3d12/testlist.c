@@ -39,6 +39,7 @@ extern void func_packedyuv(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
 extern void func_placedres(void);
+extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
 extern void func_queue(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
     { "placedres", func_placedres },
+    { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },
     { "queue", func_queue },
