@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <dwmapi.h>
 
+#define GUARD_TIME 60000
+
 typedef struct _HIDDEN_WINDOW
 {
     HDESK Desktop;
@@ -16,16 +18,20 @@ typedef struct _HIDDEN_WINDOW
     BOOL Ready;
 } HIDDEN_WINDOW;
 
-static VOID
+static HIDDEN_WINDOW Hidden;
+
+static BOOL
 Paint(HWND Window, int Color)
 {
     RECT Client;
     HDC Dc = GetDC(Window);
+    BOOL Painted;
 
-    GetClientRect(Window, &Client);
-    FillRect(Dc, &Client, GetStockObject(Color));
+    if (!Dc)
+        return FALSE;
+    Painted = GetClientRect(Window, &Client) && !IsRectEmpty(&Client) && FillRect(Dc, &Client, GetStockObject(Color));
     ReleaseDC(Window, Dc);
-    GdiFlush();
+    return GdiFlush() && Painted;
 }
 
 static HWND
@@ -45,50 +51,50 @@ CreateShownWindow(VOID)
 static DWORD WINAPI
 HiddenThread(LPVOID Parameter)
 {
-    HIDDEN_WINDOW *Hidden = Parameter;
-    HWND Window = SetThreadDesktop(Hidden->Desktop) ? CreateShownWindow() : NULL;
+    HWND Window = SetThreadDesktop(Hidden.Desktop) ? CreateShownWindow() : NULL;
 
     if (Window)
-    {
-        Paint(Window, WHITE_BRUSH);
-        Hidden->Ready = IsWindowVisible(Window);
-    }
-    SetEvent(Hidden->Drawn);
-    WaitForSingleObject(Hidden->Finish, INFINITE);
+        Hidden.Ready = Paint(Window, WHITE_BRUSH) && IsWindowVisible(Window);
+    SetEvent(Hidden.Drawn);
+    WaitForSingleObject(Hidden.Finish, INFINITE);
     if (Window)
         DestroyWindow(Window);
     return 0;
 }
 
-static VOID
-CheckFlush(HIDDEN_WINDOW *Hidden, HWND Window)
+/* Returns whether the thread is done with the fixture */
+static BOOL
+CheckFlush(HWND Window)
 {
-    HANDLE Thread = CreateThread(NULL, 0, HiddenThread, Hidden, 0, NULL);
+    HANDLE Waits[2] = { Hidden.Drawn, CreateThread(NULL, 0, HiddenThread, NULL, 0, NULL) };
+    DWORD Wait;
     HRESULT Result;
 
-    ok(Thread != NULL, "The thread could not be started, error %lu\n", GetLastError());
-    if (!Thread)
-        return;
-    WaitForSingleObject(Hidden->Drawn, INFINITE);
-    ok(Hidden->Ready, "The other desktop has no window\n");
-    if (Hidden->Ready)
+    ok(Waits[1] != NULL, "The thread could not be started, error %lu\n", GetLastError());
+    if (!Waits[1])
+        return TRUE;
+    Wait = WaitForMultipleObjects(2, Waits, FALSE, GUARD_TIME);
+    ok(Wait == WAIT_OBJECT_0 && Hidden.Ready, "The other desktop has no drawn window, wait %lu\n", Wait);
+    if (Wait == WAIT_OBJECT_0 && Hidden.Ready)
     {
-        Paint(Window, BLACK_BRUSH);
+        ok(Paint(Window, BLACK_BRUSH), "The shown window could not be drawn\n");
         Result = DwmFlush();
         ok(Result == S_OK, "DwmFlush gave %#lx after a window of a hidden desktop drew\n", Result);
-        Paint(Window, WHITE_BRUSH);
+        ok(Paint(Window, WHITE_BRUSH), "The shown window could not be drawn again\n");
         Result = DwmFlush();
         ok(Result == S_OK, "The second DwmFlush gave %#lx\n", Result);
     }
-    SetEvent(Hidden->Finish);
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    SetEvent(Hidden.Finish);
+    Wait = WaitForSingleObject(Waits[1], GUARD_TIME);
+    ok(Wait == WAIT_OBJECT_0, "The thread of the other desktop did not end, wait %lu\n", Wait);
+    CloseHandle(Waits[1]);
+    return Wait == WAIT_OBJECT_0;
 }
 
 START_TEST(flush_desktop)
 {
-    HIDDEN_WINDOW Hidden = { 0 };
-    BOOL Composed = FALSE;
+    BOOL Composed = FALSE, Ended = TRUE;
+    WCHAR Name[32];
     HWND Window;
 
     if (DwmIsCompositionEnabled(&Composed) != S_OK || !Composed)
@@ -96,7 +102,8 @@ START_TEST(flush_desktop)
         skip("The desktop is not composed\n");
         return;
     }
-    Hidden.Desktop = CreateDesktopW(L"FlushDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
+    wsprintfW(Name, L"FlushDesktop%lu", GetCurrentProcessId());
+    Hidden.Desktop = CreateDesktopW(Name, NULL, NULL, 0, GENERIC_ALL, NULL);
     Hidden.Drawn = CreateEventW(NULL, TRUE, FALSE, NULL);
     Hidden.Finish = CreateEventW(NULL, TRUE, FALSE, NULL);
     Window = CreateShownWindow();
@@ -105,10 +112,13 @@ START_TEST(flush_desktop)
     if (Hidden.Desktop && Hidden.Drawn && Hidden.Finish && Window)
     {
         ok(DwmFlush() == S_OK, "The first DwmFlush failed\n");
-        CheckFlush(&Hidden, Window);
+        Ended = CheckFlush(Window);
     }
     if (Window)
         DestroyWindow(Window);
+    /* A thread that did not end still uses the rest */
+    if (!Ended)
+        return;
     if (Hidden.Finish)
         CloseHandle(Hidden.Finish);
     if (Hidden.Drawn)
