@@ -2765,6 +2765,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
     if (have_vex && *operation == _FpCodeConvert &&
         opcode != 0x5a &&
+        !(opcode == 0x5b && !have_66_prefix && !have_f3_prefix) &&
         !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeConvertTrunc &&
@@ -3170,50 +3171,63 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (packed_dword_source)
     {
-        ULONG lane_exception_flags[4] = { 0, 0, 0, 0 };
-        ULONG lane_results[4];
+        ULONG lane_exception_flags[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        ULONG lane_results[8];
+        ULONG lane_count = vex_256 ? 8 : 4;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32];
 
-        for (lane = 0; lane < 4; lane++)
+        memset(packed_result, 0, sizeof(packed_result));
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG source_lane;
 
             memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG), sizeof(source_lane));
             lane_results[lane] = evaluate_cvtdq2ps_lane(source_lane, &lane_exception_flags[lane]);
-            memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
         }
 
         if (!source_memory)
         {
-            ULONG result = lane_results[0];
-            ULONG source_lane;
-            ULONG lane_cause_flags = lane_exception_flags[0] & enable_flags;
+            ULONG half_count = vex_256 ? 2 : 1;
+            ULONG half;
 
-            memcpy(&source_lane, packed_operand2, sizeof(source_lane));
             ret = EXCEPTION_CONTINUE_EXECUTION;
-            if (lane_cause_flags)
+            for (half = 0; half < half_count; half++)
             {
-                ULONG result_flags;
+                ULONG source_lane;
+                ULONG result;
 
-                memset(&rec, 0, sizeof(rec));
-                write_cvtdq2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags,
-                                      status_flags, source_lane, result);
-                ret = handler((_FPIEEE_RECORD *)rec.Bytes);
-                if (ret != EXCEPTION_CONTINUE_EXECUTION)
-                    return ret;
-                result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
-                if (result_flags & 1)
-                    memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+                lane = half * 4;
+                result = lane_results[lane];
+                memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG), sizeof(source_lane));
+                if (lane_exception_flags[lane] & enable_flags)
+                {
+                    ULONG lane_cause_flags = lane_exception_flags[lane] & enable_flags;
+                    ULONG result_flags;
+
+                    memset(&rec, 0, sizeof(rec));
+                    write_cvtdq2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags,
+                                          status_flags, source_lane, result);
+                    ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+                    if (ret != EXCEPTION_CONTINUE_EXECUTION)
+                        return ret;
+                    result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
+                    if (result_flags & 1)
+                        memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+                }
+                memcpy(packed_result + lane * sizeof(ULONG), &result, sizeof(result));
             }
-            memset(&context->FltSave.XmmRegisters[destination].Low, 0, 16);
-            memcpy(&context->FltSave.XmmRegisters[destination].Low, &result, sizeof(result));
+            memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+            if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+                return EXCEPTION_CONTINUE_SEARCH;
             context->Rip += instruction_length;
             return ret;
         }
 
+        for (lane = 0; lane < lane_count; lane++)
+            memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
         ret = EXCEPTION_CONTINUE_EXECUTION;
-        for (lane = 0; lane < 4; lane++)
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG source_lane;
             ULONG lane_cause_flags = lane_exception_flags[lane] & enable_flags;
@@ -3233,8 +3247,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
