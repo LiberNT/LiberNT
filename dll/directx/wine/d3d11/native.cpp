@@ -7315,7 +7315,7 @@ void STDMETHODCALLTYPE NativeContext::End(ID3D11Asynchronous *async)
     if (!query->active && query->desc.Query != D3D11_QUERY_EVENT && query->desc.Query != D3D11_QUERY_TIMESTAMP)
     {
         if (query->ended || !device->functions.pfnQueryBegin) return;
-        device->functions.pfnQueryBegin(device->driver_device, query->handle);
+        Begin(async);
     }
     device->functions.pfnQueryEnd(device->driver_device, query->handle);
     query->ended = true;
