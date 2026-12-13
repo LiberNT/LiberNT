@@ -318,7 +318,7 @@ static void Test_DefaultLocaleNames(void)
     SetLastError(0xdeadbeef);
     ret = pGetUserDefaultLocaleName(name, 1);
     ok(ret == 0, "GetUserDefaultLocaleName with 1 character returned %d\n", ret);
-    ok(GetLastError() == ERROR_INSUFFICIENT_BUFFER, "GetUserDefaultLocaleName with 1 character error %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_CANNOT_COPY, "GetUserDefaultLocaleName with 1 character error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
     ret = pGetUserDefaultLocaleName(NULL, sizeof(name) / sizeof(name[0]));
@@ -344,6 +344,469 @@ static void Test_DefaultLocaleNames(void)
     ret = pGetSystemDefaultLocaleName(NULL, sizeof(name) / sizeof(name[0]));
     ok(ret == 0, "GetSystemDefaultLocaleName(NULL) returned %d\n", ret);
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "GetSystemDefaultLocaleName(NULL) error %lu\n", GetLastError());
+}
+
+START_TEST(DefaultLocaleNameBuffers)
+{
+    WCHAR Expected[LOCALE_NAME_MAX_LENGTH];
+    WCHAR Prefix[LOCALE_NAME_MAX_LENGTH];
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH + 1];
+    INT Counts[3];
+    INT FullLength, Length;
+    UINT i;
+
+    FullLength = GetUserDefaultLocaleName(Expected, ARRAYSIZE(Expected));
+    ok(FullLength > 2 && FullLength <= (INT)ARRAYSIZE(Expected),
+       "GetUserDefaultLocaleName returned %d\n", FullLength);
+    if (FullLength <= 2 || FullLength > (INT)ARRAYSIZE(Expected)) return;
+    ok_eq_int(FullLength, lstrlenW(Expected) + 1);
+
+    Name[0] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(Name, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_CANNOT_COPY);
+    ok_eq_int(Name[0], L'X');
+
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(NULL, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_CANNOT_COPY);
+
+    Counts[0] = 1;
+    Counts[1] = 2;
+    Counts[2] = FullLength - 1;
+    for (i = 0; i < ARRAYSIZE(Counts); ++i)
+    {
+        INT Count = Counts[i];
+
+        lstrcpynW(Prefix, Expected, Count);
+        lstrcpyW(Name, Expected);
+        Name[Count] = L'X';
+        Name[Count + 1] = 0;
+        SetLastError(0xdeadbeef);
+        Length = GetUserDefaultLocaleName(Name, Count);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_CANNOT_COPY);
+        ok_eq_wstr(Name, Prefix);
+        ok_eq_int(Name[Count], L'X');
+    }
+
+    Name[0] = 0;
+    Name[FullLength] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(Name, FullLength);
+    ok_eq_int(Length, FullLength);
+    ok_err(0xdeadbeef);
+    ok_eq_wstr(Name, Expected);
+    ok_eq_int(Name[FullLength], L'X');
+
+    FullLength = GetSystemDefaultLocaleName(Expected, ARRAYSIZE(Expected));
+    ok(FullLength > 1 && FullLength <= (INT)ARRAYSIZE(Expected),
+       "GetSystemDefaultLocaleName returned %d\n", FullLength);
+    if (FullLength <= 1 || FullLength > (INT)ARRAYSIZE(Expected)) return;
+    ok_eq_int(FullLength, lstrlenW(Expected) + 1);
+
+    Name[0] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(Name, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+    ok_eq_int(Name[0], L'X');
+
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(NULL, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+
+    Name[0] = 0;
+    Name[FullLength] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(Name, FullLength);
+    ok_eq_int(Length, FullLength);
+    ok_err(0xdeadbeef);
+    ok_eq_wstr(Name, Expected);
+    ok_eq_int(Name[FullLength], L'X');
+
+    Counts[0] = 1;
+    Counts[1] = FullLength - 2;
+    Counts[2] = FullLength - 1;
+    for (i = 0; i < ARRAYSIZE(Counts); ++i)
+    {
+        INT Count = Counts[i];
+
+        if (Count < 1 || (i == 1 && Count == Counts[0])) continue;
+        memset(Name, 'X', sizeof(Name));
+        memset(Prefix, 'X', sizeof(Prefix));
+        if (Count == FullLength - 1) lstrcpynW(Prefix, Expected, Count);
+        SetLastError(0xdeadbeef);
+        Length = GetSystemDefaultLocaleName(Name, Count);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_INSUFFICIENT_BUFFER);
+        ok(!memcmp(Name, Prefix, sizeof(Prefix)), "Unexpected buffer contents at length %d\n", Count);
+        ok_eq_int(Name[ARRAYSIZE(Prefix)], 0x5858);
+    }
+}
+
+static UINT SystemLocaleCalls;
+
+static BOOL CALLBACK StopSystemLocaleA(LPSTR Name)
+{
+    ++SystemLocaleCalls;
+    ok_eq_int(lstrlenA(Name), 8);
+    return FALSE;
+}
+
+static BOOL CALLBACK StopSystemLocaleW(LPWSTR Name)
+{
+    ++SystemLocaleCalls;
+    ok_eq_int(lstrlenW(Name), 8);
+    return FALSE;
+}
+
+static BOOL CALLBACK StopSystemLocaleEx(LPWSTR Name, DWORD Flags, LPARAM Param)
+{
+    ++SystemLocaleCalls;
+    ok(!!Name, "Expected a locale name\n");
+    ok(Param == (LPARAM)&SystemLocaleCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+START_TEST(SystemLocaleEnumerationFlags)
+{
+    static const DWORD InvalidLegacyFlags[] =
+    {
+        LCID_INSTALLED | LCID_SUPPORTED,
+        LCID_INSTALLED | LCID_SUPPORTED | LCID_ALTERNATE_SORTS,
+        0x80000000,
+        LCID_SUPPORTED | 0x80000000
+    };
+    static const DWORD ValidLegacyFlags[] =
+    {
+        0, LCID_INSTALLED, LCID_SUPPORTED, LCID_ALTERNATE_SORTS,
+        LCID_INSTALLED | LCID_ALTERNATE_SORTS, LCID_SUPPORTED | LCID_ALTERNATE_SORTS
+    };
+    static const DWORD InvalidNameFlags[] = {LOCALE_REPLACEMENT, 0x80000000, LOCALE_WINDOWS | 0x80000000};
+    static const DWORD ValidNameFlags[] =
+    {
+        LOCALE_ALL, LOCALE_WINDOWS, LOCALE_ALTERNATE_SORTS, LOCALE_NEUTRALDATA, LOCALE_SPECIFICDATA,
+        LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA
+    };
+    BOOL Result;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(InvalidLegacyFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesA(StopSystemLocaleA, InvalidLegacyFlags[i]);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesW(StopSystemLocaleW, InvalidLegacyFlags[i]);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+    }
+
+    for (i = 0; i < ARRAYSIZE(ValidLegacyFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesA(StopSystemLocaleA, ValidLegacyFlags[i]);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesW(StopSystemLocaleW, ValidLegacyFlags[i]);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+    }
+
+    for (i = 0; i < ARRAYSIZE(InvalidNameFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(StopSystemLocaleEx, InvalidNameFlags[i], (LPARAM)&SystemLocaleCalls, NULL);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+    }
+
+    for (i = 0; i < ARRAYSIZE(ValidNameFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(StopSystemLocaleEx, ValidNameFlags[i], (LPARAM)&SystemLocaleCalls, NULL);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+    }
+
+    SystemLocaleCalls = 0;
+    SetLastError(0xdeadbeef);
+    Result = EnumSystemLocalesEx(StopSystemLocaleEx, LOCALE_REPLACEMENT, (LPARAM)&SystemLocaleCalls, &SystemLocaleCalls);
+    ok_eq_int(Result, FALSE);
+    ok_err(ERROR_INVALID_PARAMETER);
+    ok_eq_int(SystemLocaleCalls, 0);
+}
+
+typedef struct
+{
+    UINT Calls;
+    DWORD Flags;
+} INVARIANT_ENUM_CONTEXT;
+
+static BOOL CALLBACK FindInvariantLocale(LPWSTR Name, DWORD Flags, LPARAM Param)
+{
+    INVARIANT_ENUM_CONTEXT *Context = (INVARIANT_ENUM_CONTEXT *)Param;
+
+    if (*Name) return TRUE;
+    ++Context->Calls;
+    Context->Flags = Flags;
+    return FALSE;
+}
+
+START_TEST(SystemLocaleInvariantEnumeration)
+{
+    static const struct
+    {
+        DWORD Filter;
+        BOOL IncludesInvariant;
+    } Cases[] =
+    {
+        {LOCALE_ALL, TRUE},
+        {LOCALE_WINDOWS, TRUE},
+        {LOCALE_NEUTRALDATA, TRUE},
+        {LOCALE_SPECIFICDATA, FALSE},
+        {LOCALE_ALTERNATE_SORTS, FALSE},
+        {LOCALE_SUPPLEMENTAL, FALSE},
+        {LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA, TRUE}
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        INVARIANT_ENUM_CONTEXT Context = {0};
+        BOOL Result;
+
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(FindInvariantLocale, Cases[i].Filter, (LPARAM)&Context, NULL);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(Context.Calls, Cases[i].IncludesInvariant);
+        ok_eq_hex(Context.Flags, Cases[i].IncludesInvariant ? LOCALE_WINDOWS | LOCALE_SPECIFICDATA : 0);
+    }
+}
+
+typedef struct
+{
+    WCHAR Expected[LOCALE_NAME_MAX_LENGTH];
+    UINT Calls;
+    BOOL Found;
+} UI_LANGUAGE_ENUM_CONTEXT;
+
+static BOOL CALLBACK FindUILanguageA(LPSTR Name, LONG_PTR Param)
+{
+    UI_LANGUAGE_ENUM_CONTEXT *Context = (UI_LANGUAGE_ENUM_CONTEXT *)Param;
+    WCHAR WideName[LOCALE_NAME_MAX_LENGTH];
+    DWORD Error = GetLastError();
+    INT Length;
+
+    ++Context->Calls;
+    Length = MultiByteToWideChar(CP_ACP, 0, Name, -1, WideName, ARRAYSIZE(WideName));
+    ok(Length > 0, "Could not convert UI language %s\n", Name);
+    Context->Found = Length > 0 && !lstrcmpiW(WideName, Context->Expected);
+    SetLastError(Error);
+    return !Context->Found;
+}
+
+static BOOL CALLBACK FindUILanguageW(LPWSTR Name, LONG_PTR Param)
+{
+    UI_LANGUAGE_ENUM_CONTEXT *Context = (UI_LANGUAGE_ENUM_CONTEXT *)Param;
+    DWORD Error = GetLastError();
+
+    ++Context->Calls;
+    Context->Found = !lstrcmpiW(Name, Context->Expected);
+    SetLastError(Error);
+    return !Context->Found;
+}
+
+START_TEST(InstalledUILanguageEnumeration)
+{
+    static const DWORD Flags[] = {0, MUI_LANGUAGE_ID, MUI_LANGUAGE_NAME, MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME, 0x80000000};
+    UI_LANGUAGE_ENUM_CONTEXT Context;
+    LANGID Language = GetSystemDefaultUILanguage();
+    UINT i;
+    BOOL Valid, Result;
+
+    for (i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        Valid = i < 3;
+        if (Flags[i] == MUI_LANGUAGE_NAME)
+        {
+            INT Length = LCIDToLocaleName(MAKELCID(Language, SORT_DEFAULT), Context.Expected,
+                                          ARRAYSIZE(Context.Expected), LOCALE_ALLOW_NEUTRAL_NAMES);
+            ok(Length > 1, "Could not find name for installed UI language %04x\n", Language);
+            if (Length <= 1) continue;
+        }
+        else
+        {
+            swprintf(Context.Expected, ARRAYSIZE(Context.Expected), L"%04x", (UINT)Language);
+        }
+
+        Context.Calls = 0;
+        Context.Found = FALSE;
+        SetLastError(0xdeadbeef);
+        Result = EnumUILanguagesA(FindUILanguageA, Flags[i], (LONG_PTR)&Context);
+        ok_eq_int(Result, Valid);
+        ok_err(Valid ? 0xdeadbeef : ERROR_INVALID_FLAGS);
+        ok_eq_int(Context.Calls > 0, Valid);
+        ok_eq_int(Context.Found, Valid);
+
+        Context.Calls = 0;
+        Context.Found = FALSE;
+        SetLastError(0xdeadbeef);
+        Result = EnumUILanguagesW(FindUILanguageW, Flags[i], (LONG_PTR)&Context);
+        ok_eq_int(Result, Valid);
+        ok_err(Valid ? 0xdeadbeef : ERROR_INVALID_FLAGS);
+        ok_eq_int(Context.Calls > 0, Valid);
+        ok_eq_int(Context.Found, Valid);
+    }
+}
+
+static UINT LanguageGroupCalls;
+
+static BOOL CALLBACK CheckLanguageGroupA(LGRPID Group, LPSTR Number, LPSTR Name, DWORD Flags, LONG_PTR Param)
+{
+    DWORD Expected = IsValidLanguageGroup(Group, LGRPID_INSTALLED) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+
+    ++LanguageGroupCalls;
+    ok_eq_hex(Flags, Expected);
+    ok(Param == (LONG_PTR)&LanguageGroupCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+static BOOL CALLBACK CheckLanguageGroupW(LGRPID Group, LPWSTR Number, LPWSTR Name, DWORD Flags, LONG_PTR Param)
+{
+    DWORD Expected = IsValidLanguageGroup(Group, LGRPID_INSTALLED) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+
+    ++LanguageGroupCalls;
+    ok_eq_hex(Flags, Expected);
+    ok(Param == (LONG_PTR)&LanguageGroupCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+START_TEST(LanguageGroupStatus)
+{
+    const LONG_PTR Param = (LONG_PTR)&LanguageGroupCalls;
+    BOOL Result;
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(LGRPID_WESTERN_EUROPE, 0);
+    ok_eq_int(Result, TRUE);
+    ok_err(0xdeadbeef);
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(0, 0);
+    ok_eq_int(Result, FALSE);
+    ok_err(0xdeadbeef);
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(LGRPID_WESTERN_EUROPE, LGRPID_INSTALLED | LGRPID_SUPPORTED);
+    ok_eq_int(Result, FALSE);
+    ok_err(0xdeadbeef);
+
+    LanguageGroupCalls = 0;
+    Result = EnumSystemLanguageGroupsA(CheckLanguageGroupA, LGRPID_SUPPORTED, Param);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(LanguageGroupCalls, 1);
+
+    LanguageGroupCalls = 0;
+    Result = EnumSystemLanguageGroupsW(CheckLanguageGroupW, LGRPID_SUPPORTED, Param);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(LanguageGroupCalls, 1);
+}
+
+typedef struct
+{
+    LGRPID Group;
+    UINT Calls;
+    UINT Matches;
+    LCID Last;
+} GROUP_LOCALE_CONTEXT;
+
+static BOOL CALLBACK StopGroupLocaleA(LGRPID Group, LCID Locale, LPSTR Number, LONG_PTR Param)
+{
+    GROUP_LOCALE_CONTEXT *Context = (GROUP_LOCALE_CONTEXT *)Param;
+
+    ++Context->Calls;
+    if (Group == Context->Group && lstrlenA(Number) == 8) ++Context->Matches;
+    Context->Last = Locale;
+    return FALSE;
+}
+
+static BOOL CALLBACK StopGroupLocaleW(LGRPID Group, LCID Locale, LPWSTR Number, LONG_PTR Param)
+{
+    GROUP_LOCALE_CONTEXT *Context = (GROUP_LOCALE_CONTEXT *)Param;
+
+    ++Context->Calls;
+    if (Group == Context->Group && lstrlenW(Number) == 8) ++Context->Matches;
+    Context->Last = Locale;
+    return FALSE;
+}
+
+START_TEST(LanguageGroupLocaleCallbackStop)
+{
+    const LCID HungarianTechnical = MAKELCID(MAKELANGID(LANG_HUNGARIAN, SUBLANG_DEFAULT), 1);
+    const LCID SpanishTraditional = MAKELCID(MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH), SORT_DEFAULT);
+    GROUP_LOCALE_CONTEXT Context;
+    BOOL Result;
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CENTRAL_EUROPE};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, HungarianTechnical);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CENTRAL_EUROPE};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, HungarianTechnical);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_WESTERN_EUROPE};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, SpanishTraditional);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_WESTERN_EUROPE};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, SpanishTraditional);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CYRILLIC};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 1);
+    ok_eq_int(Context.Matches, 1);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CYRILLIC};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 1);
+    ok_eq_int(Context.Matches, 1);
 }
 
 static void Test_SetLocaleInfoVisible(void)

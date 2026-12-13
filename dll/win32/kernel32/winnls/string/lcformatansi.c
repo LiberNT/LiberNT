@@ -34,6 +34,10 @@ DEBUG_CHANNEL(nls);
 #define CAL_SABBREVERASTRING 0x00000039
 #endif
 
+#ifndef CAL_SRELATIVELONGDATE
+#define CAL_SRELATIVELONGDATE 0x0000003A
+#endif
+
 /**************************************************************************
  *              GetNumberFormatA	(KERNEL32.@)
  *
@@ -295,10 +299,17 @@ int WINAPI GetCalendarInfoA(LCID lcid, CALID Calendar, CALTYPE CalType,
                             (LPWSTR)&cp, sizeof(cp) / sizeof(WCHAR)))
             return 0;
     }
-    if ((CalType & 0xFFFF) == CAL_SABBREVERASTRING)
+    if (CalType & CAL_RETURN_GENITIVE_NAMES)
     {
-        /* NOTE: CAL_SABBREVERASTRING is not supported in GetCalendarInfoA */
-        SetLastError(ERROR_INVALID_PARAMETER);
+        SetLastError(ERROR_INVALID_FLAGS);
+        return 0;
+    }
+    if (LOWORD(CalType) == CAL_SMONTHDAY || LOWORD(CalType) == CAL_SABBREVERASTRING ||
+        LOWORD(CalType) == CAL_SRELATIVELONGDATE ||
+        LOWORD(CalType) == CAL_SENGLISHERANAME ||
+        LOWORD(CalType) == CAL_SENGLISHABBREVERANAME)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
         return 0;
     }
 #endif

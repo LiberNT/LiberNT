@@ -8,6 +8,7 @@
 #include <k32.h>
 #include <math.h>
 #include "japanese.h"
+#include "lcformat_private.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -52,6 +53,7 @@ int WINAPI GetCalendarInfoEx(LPCWSTR lpLocaleName, CALID Calendar, LPCWSTR lpRes
 #define CAL_SECONDS_PER_DAY 86400.0
 #define CAL_PERSIAN_MERIDIAN 52.5
 #define CAL_HEBREW_EPOCH_RD (-1373427)
+#define CAL_HEBREW_FIRST_YEAR 5343
 #define CAL_UMALQURA_FIRST_YEAR 1318
 
 /* FIXME: the documented ERROR_DATE_OUT_OF_RANGE has no published value; out-of-range dates report ERROR_INVALID_PARAMETER */
@@ -139,38 +141,6 @@ static ULONG CAL_DaysInMonth(ULONG Year, ULONG Month)
     return Days[Month - 1];
 }
 
-static LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
-{
-    ULONG Years = Year - CAL_FIRST_YEAR;
-    ULONG i;
-    LONG Days;
-
-    Days = (LONG)(Years * 365 + Years / 4 - Years / 100 + Years / 400);
-    for (i = 1; i < Month; i++)
-        Days += (LONG)CAL_DaysInMonth(Year, i);
-    return Days + (LONG)Day - 1;
-}
-
-static VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
-{
-    ULONG Remaining = (ULONG)Days;
-    ULONG Cycles400, Cycles100, Cycles4, Years;
-
-    Cycles400 = Remaining / 146097;
-    Remaining %= 146097;
-    Cycles100 = min(Remaining / 36524, 3);
-    Remaining -= Cycles100 * 36524;
-    Cycles4 = Remaining / 1461;
-    Remaining %= 1461;
-    Years = min(Remaining / 365, 3);
-    Remaining -= Years * 365;
-
-    *Year = CAL_FIRST_YEAR + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
-    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
-        Remaining -= CAL_DaysInMonth(*Year, *Month);
-    *Day = Remaining + 1;
-}
-
 static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
 {
     LONG PriorYears = Year - 1;
@@ -182,9 +152,34 @@ static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
     return Rd + (LONG)Day;
 }
 
+static LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
+{
+    return CAL_RdFromGregorian((LONG)Year, Month, Day) - CAL_RD_FIRST_DAY;
+}
+
+static VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
+{
+    ULONG Remaining = (ULONG)(Days + CAL_RD_FIRST_DAY - 1);
+    ULONG Cycles400, Cycles100, Cycles4, Years;
+
+    Cycles400 = Remaining / 146097;
+    Remaining %= 146097;
+    Cycles100 = min(Remaining / 36524, 3);
+    Remaining -= Cycles100 * 36524;
+    Cycles4 = Remaining / 1461;
+    Remaining %= 1461;
+    Years = min(Remaining / 365, 3);
+    Remaining -= Years * 365;
+
+    *Year = 1 + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
+    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
+        Remaining -= CAL_DaysInMonth(*Year, *Month);
+    *Day = Remaining + 1;
+}
+
 static UINT CAL_DayOfWeek(LONG Days)
 {
-    return (UINT)((Days + 1) % 7);
+    return (UINT)((Days + CAL_RD_FIRST_DAY) % 7);
 }
 
 static BOOL CAL_IsGregorianFamily(CALID CalId)
@@ -243,7 +238,7 @@ static LONG CAL_GetHijriAdjustment(VOID)
     while (Count && !Value.Buffer[Count - 1])
         Count--;
     Value.Length = Value.MaximumLength = (USHORT)(Count * sizeof(WCHAR));
-    if (!RtlPrefixUnicodeString(&Prefix, &Value, TRUE))
+    if (!RtlPrefixUnicodeString(&Prefix, &Value, FALSE))
         return 0;
 
     i = Prefix.Length / sizeof(WCHAR);
@@ -456,22 +451,6 @@ static ULONG CAL_UmAlQuraYearLength(LONG Year)
     return Length;
 }
 
-static VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, PLONG MinDays, PLONG MaxDays)
-{
-    *MinDays = 0;
-    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
-
-    if (Context->CalId == CAL_HEBREW)
-    {
-        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
-    }
-    else if (Context->CalId == CAL_UMALQURA)
-    {
-        *MinDays = CAL_DaysFromDate(1900, 4, 30);
-        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
-    }
-}
-
 static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
 {
     LONG Days, i;
@@ -493,6 +472,26 @@ static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
             Days += (LONG)CAL_UmAlQuraYearLength(i);
         return Days;
     }
+}
+
+static VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinDays, PLONG MaxDays)
+{
+    *MinDays = 0;
+    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
+
+    if (Context->CalId == CAL_HEBREW)
+    {
+        if (MinimumYear == 1)
+            *MinDays = CAL_OwnYearStart(Context, CAL_HEBREW_FIRST_YEAR);
+        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
+    }
+    else if (Context->CalId == CAL_UMALQURA)
+    {
+        *MinDays = CAL_DaysFromDate(1900, 4, 30);
+        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
+    }
+    else if (MinimumYear == 1)
+        *MinDays = CAL_OwnYearStart(Context, 1);
 }
 
 static ULONG CAL_OwnMonthsInYear(const CAL_CONTEXT *Context, LONG Year)
@@ -591,11 +590,11 @@ static LONG CAL_OwnDateToDays(const CAL_CONTEXT *Context, LONG Year, ULONG Month
     return Days + (LONG)Day - 1;
 }
 
-static VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, PLONG MinYear, PLONG MaxYear)
+static VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinYear, PLONG MaxYear)
 {
     LONG MinDays, MaxDays;
 
-    CAL_OwnDayRange(Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(Context, MinimumYear, &MinDays, &MaxDays);
     *MinYear = CAL_OwnYearOf(Context, MinDays);
     *MaxYear = CAL_OwnYearOf(Context, MaxDays);
 }
@@ -624,14 +623,14 @@ static VOID CAL_OwnFromMonthIndex(const CAL_CONTEXT *Context, LONGLONG Index, PL
     *Month = (ULONG)(Index - CAL_HebrewMonthsBefore(*Year)) + 1;
 }
 
-static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
+static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, MinYear, MaxYear, Result;
 
     CAL_InitContext(&Context, CalDateTime->CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
-    CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
+    CAL_OwnYearRange(&Context, MinimumYear, &MinYear, &MaxYear);
 
     if (CalDateTime->Era != 1)
     {
@@ -641,7 +640,8 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
 
     if ((LONGLONG)CalDateTime->Year < MinYear || (LONGLONG)CalDateTime->Year > MaxYear)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(MinimumYear == 1 && CalDateTime->CalId != CAL_PERSIAN ?
+                     ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
 
@@ -665,14 +665,14 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
-static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+static BOOL CAL_OwnFromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, Year, Remaining;
     ULONG Month;
 
     CAL_InitContext(&Context, CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
     if (Days < MinDays || Days > MaxDays)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
@@ -693,15 +693,15 @@ static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
     return TRUE;
 }
 
-static ULONG CAL_GetEras(CALID CalId, CAL_ERA_RANGE *Eras, ULONG MaxEras)
+static ULONG CAL_GetEras(CALID CalId, ULONG MinimumYear, CAL_ERA_RANGE *Eras, ULONG MaxEras)
 {
     PCJAPANESE_ERA Table;
     DWORD Count = 0, i;
 
     if (CAL_IsGregorianFamily(CalId) || CalId == CAL_KOREA || CalId == CAL_THAI)
     {
-        Eras[0].FirstDay = 0;
-        Eras[0].FirstYear = CAL_FIRST_YEAR;
+        Eras[0].FirstDay = CAL_DaysFromDate(MinimumYear, 1, 1);
+        Eras[0].FirstYear = MinimumYear;
         return 1;
     }
 
@@ -739,32 +739,32 @@ static LONG CAL_YearOffset(CALID CalId)
     case CAL_KOREA:
         return 2333;
     case CAL_THAI:
-        return 543;
+        return NLS_THAI_YEAR_OFFSET;
     default:
         return 0;
     }
 }
 
-static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULONG GregorianYear)
+static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
+                                          ULONG MinimumYear, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
-    ULONG Count, LastYear;
+    ULONG Count;
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count || Era < 1 || Era > Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    LastYear = (Era < Count) ? Eras[Era].FirstYear : CAL_LAST_YEAR;
     if (CalId == CAL_KOREA || CalId == CAL_THAI)
     {
         if (Year <= (ULONG)CAL_YearOffset(CalId) ||
-            Year - (ULONG)CAL_YearOffset(CalId) < CAL_FIRST_YEAR ||
+            Year - (ULONG)CAL_YearOffset(CalId) < MinimumYear ||
             Year - (ULONG)CAL_YearOffset(CalId) > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year - (ULONG)CAL_YearOffset(CalId);
@@ -773,25 +773,25 @@ static BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULO
 
     if (CAL_IsGregorianFamily(CalId))
     {
-        if (Year < CAL_FIRST_YEAR || Year > CAL_LAST_YEAR)
+        if (Year < MinimumYear || Year > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year;
         return TRUE;
     }
 
-    if (Year < 1 || Year > LastYear - Eras[Era - 1].FirstYear + 1)
+    if (Year < 1 || Year > CAL_LAST_YEAR - Eras[Era - 1].FirstYear + 1)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
     *GregorianYear = Eras[Era - 1].FirstYear + Year - 1;
     return TRUE;
 }
 
-static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
+static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG GregorianYear;
@@ -804,9 +804,10 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     }
 
     if (CAL_HasOwnMonths(CalDateTime->CalId))
-        return CAL_OwnToDays(CalDateTime, Days);
+        return CAL_OwnToDays(CalDateTime, MinimumYear, Days);
 
-    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year,
+                                         MinimumYear, &GregorianYear))
         return FALSE;
 
     if (CalDateTime->Month < 1 || CalDateTime->Month > 12 ||
@@ -819,7 +820,7 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     }
 
     Result = CAL_DaysFromDate(GregorianYear, CalDateTime->Month, CalDateTime->Day);
-    if (CAL_GetEras(CalDateTime->CalId, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
+    if (CAL_GetEras(CalDateTime->CalId, MinimumYear, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
@@ -829,15 +830,42 @@ static BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
-static BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+static BOOL CAL_ToDaysAllowDayZero(const CALDATETIME *CalDateTime, PLONG Days)
+{
+    CALDATETIME First;
+    BOOL DayZero = CalDateTime && !CalDateTime->Day && !CAL_HasOwnMonths(CalDateTime->CalId);
+
+    if (DayZero)
+    {
+        First = *CalDateTime;
+        First.Day = 1;
+        CalDateTime = &First;
+    }
+    if (!CAL_ToDays(CalDateTime, 1, Days))
+        return FALSE;
+    *Days -= DayZero;
+    return TRUE;
+}
+
+static BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days)
+{
+    if (CalDateTime->DayOfWeek == CAL_DayOfWeek(Days))
+        return TRUE;
+
+    SetLastError(CAL_IsGregorianFamily(CalDateTime->CalId) || CAL_HasOwnMonths(CalDateTime->CalId) ?
+                 ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+    return FALSE;
+}
+
+static BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count, Era, Year, Month, Day;
 
     if (CAL_HasOwnMonths(CalId))
-        return CAL_OwnFromDays(CalId, Days, CalDateTime);
+        return CAL_OwnFromDays(CalId, MinimumYear, Days, CalDateTime);
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -872,16 +900,33 @@ static BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
 static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME SystemTime)
 {
     ULONG Year, Month, Day;
-    LONG Days;
+    LONG Days, DateDays;
 
-    if (!CAL_ToDays(CalDateTime, &Days))
+    if (!CAL_ToDaysAllowDayZero(CalDateTime, &Days))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
 
-    CAL_DateFromDays(Days, &Year, &Month, &Day);
+    DateDays = Days + !CalDateTime->Day;
+    if (DateDays < 0)
+    {
+        SetLastError(CalDateTime->CalId != CAL_PERSIAN && CalDateTime->DayOfWeek == CAL_DayOfWeek(Days) ?
+                     ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (CalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    CAL_DateFromDays(DateDays, &Year, &Month, &Day);
     SystemTime->wYear = (WORD)Year;
     SystemTime->wMonth = (WORD)Month;
     SystemTime->wDayOfWeek = (WORD)CAL_DayOfWeek(Days);
-    SystemTime->wDay = (WORD)Day;
+    SystemTime->wDay = CalDateTime->Day ? (WORD)Day : 0;
     SystemTime->wHour = (WORD)CalDateTime->Hour;
     SystemTime->wMinute = (WORD)CalDateTime->Minute;
     SystemTime->wSecond = (WORD)CalDateTime->Second;
@@ -892,13 +937,14 @@ static BOOL CAL_ToSystemTime(const CALDATETIME *CalDateTime, LPSYSTEMTIME System
 static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATEUNIT Unit, INT Amount, PLONG NewDays)
 {
     CAL_CONTEXT Context;
+    DWORD RangeError = CalDateTime->CalId == CAL_PERSIAN ? ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER;
     LONG MinDays, MaxDays, MinYear, MaxYear, Year;
     LONGLONG Index, Target;
     ULONG Month, Day;
 
     CAL_InitContext(&Context, CalDateTime->CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
-    CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+    CAL_OwnDayRange(&Context, 1, &MinDays, &MaxDays);
+    CAL_OwnYearRange(&Context, 1, &MinYear, &MaxYear);
 
     switch (Unit)
     {
@@ -906,7 +952,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         Target = (LONGLONG)CalDateTime->Year + Amount;
         if (Target < MinYear || Target > MaxYear)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         Year = (LONG)Target;
@@ -918,7 +964,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
         if (Index < CAL_OwnMonthIndex(&Context, MinYear, 1) ||
             Index > CAL_OwnMonthIndex(&Context, MaxYear, CAL_OwnMonthsInYear(&Context, MaxYear)))
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         CAL_OwnFromMonthIndex(&Context, Index, &Year, &Month);
@@ -926,17 +972,21 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
 
     case WeekUnit:
     case DayUnit:
+        if (CalDateTime->CalId == CAL_HEBREW)
+            MinDays = CAL_DaysFromDate(1583, 1, 1);
         Target = (LONGLONG)Days + ((Unit == WeekUnit) ? (LONGLONG)Amount * 7 : Amount);
         if (Target < MinDays || Target > MaxDays)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(RangeError);
             return FALSE;
         }
         *NewDays = (LONG)Target;
         return TRUE;
 
     default:
-        SetLastError(ERROR_INVALID_PARAMETER);
+        if (CalDateTime->CalId != CAL_PERSIAN &&
+            (CalDateTime->CalId != CAL_HIJRI || CalDateTime->Month == 12))
+            SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
 
@@ -944,7 +994,7 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
     *NewDays = CAL_OwnDateToDays(&Context, Year, Month, Day);
     if (*NewDays < MinDays || *NewDays > MaxDays)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(RangeError);
         return FALSE;
     }
     return TRUE;
@@ -952,21 +1002,14 @@ static BOOL CAL_OwnAdjust(LPCALDATETIME CalDateTime, LONG Days, CALDATETIME_DATE
 
 static VOID CAL_Append(CAL_OUTPUT *Output, LPCWSTR String, int Count)
 {
-    int i;
-
-    for (i = 0; i < Count; i++)
+    if (Count > Output->Size - Output->Length)
     {
-        if (Output->Size)
-        {
-            if (Output->Length >= Output->Size)
-            {
-                Output->Overflow = TRUE;
-                return;
-            }
-            Output->Buffer[Output->Length] = String[i];
-        }
-        Output->Length++;
+        Output->Overflow = TRUE;
+        return;
     }
+    if (Output->Buffer)
+        memcpy(Output->Buffer + Output->Length, String, Count * sizeof(WCHAR));
+    Output->Length += Count;
 }
 
 static VOID CAL_AppendNumber(CAL_OUTPUT *Output, ULONG Value, ULONG MinDigits)
@@ -981,6 +1024,14 @@ static VOID CAL_AppendNumber(CAL_OUTPUT *Output, ULONG Value, ULONG MinDigits)
     } while (Value || Count < MinDigits);
 
     CAL_Append(Output, &Digits[ARRAYSIZE(Digits) - Count], (int)Count);
+}
+
+static VOID CAL_AppendHebrewNumber(CAL_OUTPUT *Output, ULONG Value)
+{
+    WCHAR Number[16];
+
+    NLS_FormatHebrewNumber(Number, Value);
+    CAL_Append(Output, Number, (int)wcslen(Number));
 }
 
 static VOID CAL_AppendCalendarString(CAL_OUTPUT *Output, LPCWSTR Locale, CALID CalId, CALTYPE Type)
@@ -1007,28 +1058,38 @@ static VOID CAL_AppendEra(CAL_OUTPUT *Output, LPCWSTR Locale, const CALDATETIME 
         CAL_Append(Output, Table[CalDateTime->Era - 1].szEraName, (int)wcslen(Table[CalDateTime->Era - 1].szEraName));
 }
 
-static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, int Count)
+static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, int Count, LPCWSTR Suffix)
 {
     static const WCHAR Gannen[] = { 0x5143 };
 
-    if (CalDateTime->CalId == CAL_JAPAN || CalDateTime->CalId == CAL_TAIWAN)
+    if (CalDateTime->CalId == CAL_HEBREW)
     {
-        if (CalDateTime->CalId == CAL_JAPAN && CalDateTime->Year == 1 && JapaneseEra_IsFirstYearGannen())
-            CAL_Append(Output, Gannen, ARRAYSIZE(Gannen));
-        else
-            CAL_AppendNumber(Output, CalDateTime->Year, (Count >= 2) ? 2 : 1);
+        CAL_AppendHebrewNumber(Output, CalDateTime->Year % 1000);
         return;
     }
 
-    if (Count >= 4)
-        CAL_AppendNumber(Output, CalDateTime->Year, 4);
+    if (CalDateTime->CalId == CAL_JAPAN || CalDateTime->CalId == CAL_TAIWAN)
+    {
+        ULONG Year = CalDateTime->CalId == CAL_JAPAN && Count < 3 ? CalDateTime->Year % 100 : CalDateTime->Year;
+
+        if (CalDateTime->CalId == CAL_JAPAN && CalDateTime->Year == 1 &&
+            (*Suffix == 0x5e74 || (*Suffix == L'\'' && Suffix[1] == 0x5e74)) &&
+            JapaneseEra_IsFirstYearGannen())
+            CAL_Append(Output, Gannen, ARRAYSIZE(Gannen));
+        else
+            CAL_AppendNumber(Output, Year, (Count >= 2) ? 2 : 1);
+        return;
+    }
+
+    if (Count >= 3)
+        CAL_AppendNumber(Output, CalDateTime->Year, 2);
     else
         CAL_AppendNumber(Output, CalDateTime->Year % 100, (Count >= 2) ? 2 : 1);
 }
 
 static ULONG CAL_MonthNameIndex(const CALDATETIME *CalDateTime)
 {
-    if (CalDateTime->CalId == CAL_HEBREW && !CAL_HebrewIsLeapYear((LONG)CalDateTime->Year) && CalDateTime->Month >= 6)
+    if (CalDateTime->CalId == CAL_HEBREW && !CAL_HebrewIsLeapYear((LONG)CalDateTime->Year) && CalDateTime->Month > 6)
         return CalDateTime->Month + 1;
     return CalDateTime->Month;
 }
@@ -1038,28 +1099,43 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 {
     WCHAR Picture[CAL_MAX_STRING];
     CAL_OUTPUT Output = { Buffer, Size, 0, FALSE };
-    DWORD Value;
     ULONG DayIndex;
-    WCHAR Character;
+    WCHAR Character, ReadingMark = 0;
     int Count;
+    BOOL ExplicitPicture = Format != NULL;
 
-    if (!GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER, NULL, 0, &Value))
+    if (!Size)
     {
-        SetLastError(ERROR_INVALID_PARAMETER);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return 0;
     }
 
     if (!Format)
     {
-        if ((CurrentCalendar &&
-             !GetLocaleInfoEx(Locale, ((Flags & DATE_LONGDATE) ? LOCALE_SLONGDATE :
-                                       (Flags & DATE_YEARMONTH) ? LOCALE_SYEARMONTH : LOCALE_SSHORTDATE) |
-                                      (Flags & LOCALE_NOUSEROVERRIDE),
-                              Picture, ARRAYSIZE(Picture))) ||
-            (!CurrentCalendar &&
-             !GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL,
-                                (Flags & DATE_LONGDATE) ? CAL_SLONGDATE : (Flags & DATE_YEARMONTH) ? CAL_SYEARMONTH : CAL_SSHORTDATE,
-                                Picture, ARRAYSIZE(Picture), NULL)))
+        DWORD Error = GetLastError();
+        BOOL UseUserPicture = CurrentCalendar && !(Flags & LOCALE_NOUSEROVERRIDE) &&
+                              LocaleNameToLCID(Locale, 0) == GetUserDefaultLCID();
+        int Length;
+
+        SetLastError(Error);
+        if (UseUserPicture)
+        {
+            LCTYPE Type = (Flags & DATE_LONGDATE) ? LOCALE_SLONGDATE :
+                          (Flags & DATE_YEARMONTH) ? LOCALE_SYEARMONTH : LOCALE_SSHORTDATE;
+
+            Length = GetLocaleInfoEx(Locale, Type, Picture, ARRAYSIZE(Picture));
+        }
+        else
+        {
+            CALTYPE Type = (Flags & DATE_LONGDATE) ? CAL_SLONGDATE :
+                           (Flags & DATE_YEARMONTH) ? CAL_SYEARMONTH : CAL_SSHORTDATE;
+
+            if (Flags & LOCALE_NOUSEROVERRIDE)
+                Type |= CAL_NOUSEROVERRIDE;
+            Length = GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL, Type, Picture, ARRAYSIZE(Picture), NULL);
+        }
+
+        if (!Length)
         {
             SetLastError(ERROR_INVALID_PARAMETER);
             return 0;
@@ -1067,13 +1143,19 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
         Format = Picture;
     }
 
-    /* FIXME: DATE_LTRREADING and DATE_RTLREADING are accepted but no reading-order marks are inserted */
+    if (Flags & DATE_LTRREADING)
+        ReadingMark = 0x200e;
+    else if (Flags & DATE_RTLREADING)
+        ReadingMark = 0x200f;
+
     DayIndex = (CalDateTime->DayOfWeek + 6) % 7;
     while (*Format && !Output.Overflow)
     {
         Character = *Format;
         if (Character == L'\'')
         {
+            if (ReadingMark)
+                CAL_Append(&Output, &ReadingMark, 1);
             for (Format++; *Format; Format++)
             {
                 if (*Format == L'\'')
@@ -1092,10 +1174,14 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 
         if (Character != L'd' && Character != L'M' && Character != L'y' && Character != L'g')
         {
-            CAL_Append(&Output, Format++, 1);
+            if (ExplicitPicture || !ReadingMark || (Character != 0x200e && Character != 0x200f))
+                CAL_Append(&Output, Format, 1);
+            Format++;
             continue;
         }
 
+        if (ReadingMark)
+            CAL_Append(&Output, &ReadingMark, 1);
         for (Count = 0; *Format == Character; Format++)
             Count++;
 
@@ -1106,6 +1192,8 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SDAYNAME1 + DayIndex);
             else if (Count == 3)
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SABBREVDAYNAME1 + DayIndex);
+            else if (CalDateTime->CalId == CAL_HEBREW)
+                CAL_AppendHebrewNumber(&Output, CalDateTime->Day);
             else
                 CAL_AppendNumber(&Output, CalDateTime->Day, (ULONG)Count);
             break;
@@ -1115,12 +1203,14 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SMONTHNAME1 + CAL_MonthNameIndex(CalDateTime) - 1);
             else if (Count == 3)
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SABBREVMONTHNAME1 + CAL_MonthNameIndex(CalDateTime) - 1);
+            else if (CalDateTime->CalId == CAL_HEBREW)
+                CAL_AppendHebrewNumber(&Output, CalDateTime->Month);
             else
                 CAL_AppendNumber(&Output, CalDateTime->Month, (ULONG)Count);
             break;
 
         case L'y':
-            CAL_AppendYear(&Output, CalDateTime, Count);
+            CAL_AppendYear(&Output, CalDateTime, Count, Format);
             break;
 
         default:
@@ -1152,21 +1242,29 @@ IsCalendarLeapYear(
     if (CAL_HasOwnMonths(calId))
     {
         CAL_InitContext(&Context, calId);
-        CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+        CAL_OwnYearRange(&Context, CAL_FIRST_YEAR, &MinYear, &MaxYear);
+        if (calId == CAL_HEBREW)
+            MinYear = CAL_HEBREW_FIRST_YEAR;
+        else if (calId == CAL_HIJRI || calId == CAL_PERSIAN)
+            MinYear = 1;
         if (era != 1 || (LONGLONG)year < MinYear || (LONGLONG)year > MaxYear)
         {
-            SetLastError(ERROR_INVALID_PARAMETER);
+            SetLastError(era == 1 && calId != CAL_PERSIAN ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
             return FALSE;
         }
+        if (calId != CAL_PERSIAN)
+            SetLastError(ERROR_SUCCESS);
         return CAL_OwnIsLeapYear(&Context, (LONG)year);
     }
 
-    if (!CAL_GregorianYearFromCalendar(calId, era, year, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(calId, era, year, 1, &GregorianYear))
     {
-        SetLastError(ERROR_INVALID_PARAMETER);
+        if (calId == CAL_JAPAN)
+            SetLastError(ERROR_NOT_OWNER);
         return FALSE;
     }
 
+    SetLastError(ERROR_SUCCESS);
     return CAL_IsLeapYear(GregorianYear);
 }
 
@@ -1175,12 +1273,36 @@ WINAPI
 UpdateCalendarDayOfWeek(
     _Inout_ LPCALDATETIME lpCalDateTime)
 {
+    const CALDATETIME *Input = lpCalDateTime;
+    CALDATETIME Date;
     LONG Days;
 
-    if (!CAL_ToDays(lpCalDateTime, &Days))
+    if (!lpCalDateTime)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (lpCalDateTime->CalId == CAL_PERSIAN)
+    {
+        Date = *lpCalDateTime;
+        Date.Hour = Date.Minute = Date.Second = Date.Tick = 0;
+        Input = &Date;
+    }
+
+    if (!CAL_ToDaysAllowDayZero(Input, &Days))
         return FALSE;
 
+    if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
+    {
+        SetLastError(ERROR_NOT_OWNER);
+        return FALSE;
+    }
+
     lpCalDateTime->DayOfWeek = CAL_DayOfWeek(Days);
+    if (lpCalDateTime->CalId != CAL_PERSIAN &&
+        (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12))
+        SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
@@ -1201,19 +1323,23 @@ ConvertCalDateTimeToSystemTime(
     if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
         return FALSE;
 
+    if (lpCalDateTime->DayOfWeek != SystemTime.wDayOfWeek)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     *lpSysTime = SystemTime;
+    if (lpCalDateTime->CalId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
-BOOL
-WINAPI
-ConvertSystemTimeToCalDateTime(
-    _In_ const SYSTEMTIME *lpSysTime,
-    _In_ CALID calId,
-    _Out_ LPCALDATETIME lpCalDateTime)
+static BOOL CAL_FromSystemTime(const SYSTEMTIME *lpSysTime, CALID calId, LPCALDATETIME lpCalDateTime)
 {
     CALDATETIME CalDateTime;
     LONG Days;
+    BOOL Converted;
 
     if (!lpSysTime || !lpCalDateTime ||
         lpSysTime->wYear < CAL_FIRST_YEAR || lpSysTime->wYear > CAL_LAST_YEAR ||
@@ -1227,8 +1353,35 @@ ConvertSystemTimeToCalDateTime(
     }
 
     Days = CAL_DaysFromDate(lpSysTime->wYear, lpSysTime->wMonth, lpSysTime->wDay);
-    if (!CAL_FromDays(calId, Days, &CalDateTime))
+    Converted = CAL_FromDays(calId, CAL_FIRST_YEAR, Days, &CalDateTime);
+    if (!Converted)
     {
+        BOOL RestrictedRange = calId == CAL_JAPAN || calId == CAL_TAIWAN ||
+                               calId == CAL_HEBREW || calId == CAL_UMALQURA;
+
+        BOOL ValidWeekday = lpSysTime->wDayOfWeek == CAL_DayOfWeek(Days);
+
+        if (!ValidWeekday || (calId != CAL_JAPAN && calId != CAL_TAIWAN))
+        {
+            if (RestrictedRange)
+                lpCalDateTime->CalId = calId;
+            SetLastError(RestrictedRange && ValidWeekday ? ERROR_NOT_OWNER : ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+
+        CalDateTime.CalId = calId;
+        CalDateTime.Era = 1;
+        CalDateTime.Year = lpSysTime->wYear;
+        CalDateTime.Month = lpSysTime->wMonth;
+        CalDateTime.Day = lpSysTime->wDay;
+        CalDateTime.DayOfWeek = lpSysTime->wDayOfWeek;
+    }
+
+    if (calId == CAL_HIJRI)
+        CalDateTime.DayOfWeek = lpSysTime->wDayOfWeek;
+    else if (calId != CAL_PERSIAN && CalDateTime.DayOfWeek != lpSysTime->wDayOfWeek)
+    {
+        lpCalDateTime->CalId = calId;
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -1238,6 +1391,37 @@ ConvertSystemTimeToCalDateTime(
     CalDateTime.Second = lpSysTime->wSecond;
     CalDateTime.Tick = (ULONG)lpSysTime->wMilliseconds * CAL_TICKS_PER_MS;
     *lpCalDateTime = CalDateTime;
+    if (!Converted)
+        SetLastError(ERROR_NOT_OWNER);
+    return Converted;
+}
+
+BOOL
+WINAPI
+ConvertSystemTimeToCalDateTime(
+    _In_ const SYSTEMTIME *lpSysTime,
+    _In_ CALID calId,
+    _Out_ LPCALDATETIME lpCalDateTime)
+{
+    if (!CAL_FromSystemTime(lpSysTime, calId, lpCalDateTime))
+        return FALSE;
+
+    if (calId != CAL_PERSIAN)
+        SetLastError(ERROR_SUCCESS);
+    return TRUE;
+}
+
+BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar, WORD *MonthName)
+{
+    CALDATETIME Converted;
+
+    if (!CAL_FromSystemTime(Date, Calendar, &Converted))
+        return FALSE;
+
+    Date->wYear = Converted.Year;
+    Date->wMonth = Converted.Month;
+    Date->wDay = Converted.Day;
+    *MonthName = (WORD)CAL_MonthNameIndex(&Converted);
     return TRUE;
 }
 
@@ -1250,10 +1434,14 @@ AdjustCalendarDate(
 {
     CALDATETIME Result;
     ULONG Year, Month, Day;
+    BOOL KeepZeroDay = FALSE;
     LONGLONG NewDays, NewYear, Months;
-    LONG Days, OwnDays;
+    LONG Days, OwnDays, FirstDay = 1 - CAL_RD_FIRST_DAY;
 
-    if (!CAL_ToDays(lpCalDateTime, &Days))
+    if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
+        return FALSE;
+
+    if (!CAL_ValidateWeekday(lpCalDateTime, Days))
         return FALSE;
 
     if (CAL_HasOwnMonths(lpCalDateTime->CalId))
@@ -1262,23 +1450,39 @@ AdjustCalendarDate(
             return FALSE;
 
         Result = *lpCalDateTime;
-        if (!CAL_FromDays(lpCalDateTime->CalId, OwnDays, &Result))
+        if (!CAL_FromDays(lpCalDateTime->CalId, 1, OwnDays, &Result))
             return FALSE;
+
+        if (lpCalDateTime->CalId != CAL_PERSIAN &&
+            (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12 ||
+             calUnit == DayUnit || calUnit == WeekUnit))
+            SetLastError(ERROR_SUCCESS);
 
         *lpCalDateTime = Result;
         return TRUE;
+    }
+
+    if (lpCalDateTime->CalId == CAL_JAPAN)
+    {
+        FirstDay = CAL_DaysFromDate(1868, 9, 8);
+        if (Days < FirstDay)
+        {
+            SetLastError(ERROR_NOT_OWNER);
+            return FALSE;
+        }
     }
 
     switch (calUnit)
     {
     case YearUnit:
     case MonthUnit:
-        CAL_DateFromDays(Days, &Year, &Month, &Day);
+        KeepZeroDay = !lpCalDateTime->Day;
+        CAL_DateFromDays(Days + KeepZeroDay, &Year, &Month, &Day);
         Months = (LONGLONG)Year * 12 + (Month - 1) + ((calUnit == YearUnit) ? (LONGLONG)amount * 12 : amount);
         NewYear = Months / 12;
-        if (Months < 0 || NewYear < CAL_FIRST_YEAR || NewYear > CAL_LAST_YEAR)
+        if (NewYear < 1 || NewYear > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(ERROR_NOT_OWNER);
             return FALSE;
         }
         Year = (ULONG)NewYear;
@@ -1296,21 +1500,52 @@ AdjustCalendarDate(
         break;
 
     default:
-        SetLastError(ERROR_INVALID_PARAMETER);
+        SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
 
-    if (NewDays < 0 || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
+    if (KeepZeroDay && (lpCalDateTime->CalId == CAL_JAPAN || lpCalDateTime->CalId == CAL_TAIWAN))
+        --NewDays;
+    if (NewDays < FirstDay || NewDays > CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31))
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        if (lpCalDateTime->CalId == CAL_JAPAN &&
+            NewDays >= CAL_DaysFromDate(1868, 1, 1) && NewDays < FirstDay)
+        {
+            if (!KeepZeroDay)
+                CAL_DateFromDays((LONG)NewDays, &Year, &Month, &Day);
+            else
+                Day = 0;
+            lpCalDateTime->Era = 1;
+            lpCalDateTime->Year = Year - 1868 + 1;
+            lpCalDateTime->Month = Month;
+            lpCalDateTime->Day = Day;
+            lpCalDateTime->DayOfWeek = CAL_DayOfWeek((LONG)NewDays);
+        }
+        SetLastError(ERROR_NOT_OWNER);
         return FALSE;
     }
 
     Result = *lpCalDateTime;
-    if (!CAL_FromDays(lpCalDateTime->CalId, (LONG)NewDays, &Result))
+    if (!CAL_FromDays(lpCalDateTime->CalId, 1, (LONG)NewDays, &Result))
+    {
+        SetLastError(ERROR_NOT_OWNER);
         return FALSE;
+    }
 
+    if (KeepZeroDay)
+    {
+        if (lpCalDateTime->CalId == CAL_JAPAN || lpCalDateTime->CalId == CAL_TAIWAN)
+        {
+            if (Month == 1)
+                Result.Year++;
+            Result.Month = Month;
+        }
+        else
+            Result.DayOfWeek = CAL_DayOfWeek((LONG)NewDays - 1);
+        Result.Day = 0;
+    }
     *lpCalDateTime = Result;
+    SetLastError(ERROR_SUCCESS);
     return TRUE;
 }
 
@@ -1335,11 +1570,13 @@ GetCalendarSupportedDateRange(
     if (CAL_HasOwnMonths(Calendar))
     {
         CAL_InitContext(&Context, Calendar);
-        CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
+        CAL_OwnDayRange(&Context, 1, &MinDays, &MaxDays);
+        if (Calendar == CAL_HEBREW)
+            MinDays = CAL_DaysFromDate(1583, 1, 1);
     }
-    else if (CAL_GetEras(Calendar, Eras, ARRAYSIZE(Eras)))
+    else if (CAL_GetEras(Calendar, 1, Eras, ARRAYSIZE(Eras)))
     {
-        MinDays = Eras[0].FirstDay;
+        MinDays = (Calendar == CAL_JAPAN) ? CAL_DaysFromDate(1868, 9, 8) : Eras[0].FirstDay;
         MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
     }
     else
@@ -1348,8 +1585,8 @@ GetCalendarSupportedDateRange(
         return FALSE;
     }
 
-    if (!CAL_FromDays(Calendar, MinDays, &MinDateTime) ||
-        !CAL_FromDays(Calendar, MaxDays, &MaxDateTime))
+    if (!CAL_FromDays(Calendar, 1, MinDays, &MinDateTime) ||
+        !CAL_FromDays(Calendar, 1, MaxDays, &MaxDateTime))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1383,32 +1620,31 @@ GetCalendarDateFormatEx(
     static const DWORD ReadingFlags = DATE_LTRREADING | DATE_RTLREADING;
     CALDATETIME CalDateTime;
     SYSTEMTIME SystemTime;
-    DWORD CalendarType;
+    DWORD CalendarType, CalendarValue;
     LONG Days;
+    BOOL Gregorian;
+    WCHAR StackBuffer[CAL_MAX_STRING];
+    LPWSTR Buffer = StackBuffer;
+    int Length, Result;
+    DWORD Error = GetLastError();
 
-    if (cchDate < 0)
+    if (cchDate < 0 || (cchDate && !lpDateStr))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    if (cchDate && !lpDateStr)
+    if (!CAL_ToDaysAllowDayZero(lpCalDateTime, &Days))
+        return FALSE;
+
+    if (!CAL_ValidateWeekday(lpCalDateTime, Days))
+        return FALSE;
+
+    if (lpCalDateTime->CalId == CAL_JAPAN && Days < CAL_DaysFromDate(1868, 9, 8))
     {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        SetLastError(ERROR_NOT_OWNER);
         return FALSE;
     }
-
-    if ((lpFormat && dwFlags) ||
-        (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
-        ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
-        (dwFlags & ReadingFlags) == ReadingFlags)
-    {
-        SetLastError(ERROR_INVALID_FLAGS);
-        return FALSE;
-    }
-
-    if (!CAL_ToDays(lpCalDateTime, &Days))
-        return FALSE;
 
     if (!GetLocaleInfoEx(lpszLocale, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                          (LPWSTR)&CalendarType, sizeof(CalendarType) / sizeof(WCHAR)))
@@ -1417,17 +1653,80 @@ GetCalendarDateFormatEx(
         return FALSE;
     }
 
-    if (CalendarType == lpCalDateTime->CalId && CAL_IsGregorianFamily(CalendarType))
+    Gregorian = Days >= 0 && lpCalDateTime->Day && CalendarType == lpCalDateTime->CalId &&
+                CAL_IsGregorianFamily(CalendarType);
+    if (!Gregorian &&
+        !GetCalendarInfoEx(lpszLocale, lpCalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                           NULL, 0, &CalendarValue))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    dwFlags &= ~LOCALE_USE_CP_ACP;
+    if ((lpFormat && (dwFlags & ~ReadingFlags)) ||
+        (dwFlags & ~(FormatFlags | ReadingFlags | LOCALE_NOUSEROVERRIDE)) ||
+        ((dwFlags & FormatFlags) & ((dwFlags & FormatFlags) - 1)) ||
+        (dwFlags & ReadingFlags) == ReadingFlags)
+    {
+        SetLastError(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+
+    if (Gregorian)
     {
         if (!CAL_ToSystemTime(lpCalDateTime, &SystemTime))
             return FALSE;
-        return GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, lpDateStr, cchDate, NULL);
+        if (!cchDate)
+        {
+            SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return FALSE;
+        }
+        Length = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, NULL, 0, NULL);
+    }
+    else
+    {
+        CalDateTime = *lpCalDateTime;
+        if (lpCalDateTime->Day && lpCalDateTime->CalId != CAL_JAPAN &&
+            !CAL_FromDays(lpCalDateTime->CalId, 1, Days, &CalDateTime))
+            return FALSE;
+
+        Length = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
+                                lpFormat, NULL, cchDate);
     }
 
-    CalDateTime = *lpCalDateTime;
-    if (!CAL_FromDays(lpCalDateTime->CalId, Days, &CalDateTime))
+    if (!Length)
         return FALSE;
+    if (Length > cchDate)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (Length > ARRAYSIZE(StackBuffer))
+    {
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
+        if (!Buffer)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+    }
 
-    return CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
-                          lpFormat, lpDateStr, cchDate);
+    SetLastError(Error);
+    if (Gregorian)
+        Result = GetDateFormatEx(lpszLocale, dwFlags, &SystemTime, lpFormat, Buffer, Length, NULL);
+    else
+        Result = CAL_FormatDate(lpszLocale, dwFlags, CalendarType == lpCalDateTime->CalId, &CalDateTime,
+                                lpFormat, Buffer, Length);
+
+    Error = GetLastError();
+    if (Result)
+        memcpy(lpDateStr, Buffer, Result * sizeof(WCHAR));
+    if (Buffer != StackBuffer)
+        HeapFree(GetProcessHeap(), 0, Buffer);
+    if (Result && lpCalDateTime->CalId != CAL_PERSIAN &&
+        (lpCalDateTime->CalId != CAL_HIJRI || lpCalDateTime->Month == 12))
+        Error = ERROR_SUCCESS;
+    SetLastError(Error);
+    return Result != 0;
 }
