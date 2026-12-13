@@ -3674,6 +3674,125 @@ static void TriggerDivideSingleInvalid(void)
 #endif
 }
 
+static unsigned int ApproximateSingleSourceBits(const char *Mode)
+{
+    if (strstr(Mode, "negzero") != NULL)
+        return 0x80000000U;
+    if (strstr(Mode, "zero") != NULL)
+        return 0x00000000U;
+    if (strstr(Mode, "neg") != NULL)
+        return 0xc0000000U;
+    return 0x7f800001U;
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRcpSingle(unsigned int SourceBits)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f800000ULL;
+    volatile unsigned int Source = SourceBits;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movss %[source], %%xmm1\n\t"
+                         "rcpss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [source] "m" (Source)
+                         : "xmm0", "xmm1", "memory");
+#else
+    (void)SourceBits;
+    StoreDivideSinkBits(0x111111113f800000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerRsqrtSingle(unsigned int SourceBits)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left = 0x111111113f800000ULL;
+    volatile unsigned int Source = SourceBits;
+
+    __asm__ __volatile__("movsd %[left], %%xmm0\n\t"
+                         "movss %[source], %%xmm1\n\t"
+                         "rsqrtss %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left), [source] "m" (Source)
+                         : "xmm0", "xmm1", "memory");
+#else
+    (void)SourceBits;
+    StoreDivideSinkBits(0x111111113f800000ULL);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedRcpSingle(int Lane, unsigned int SourceBits)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int D[4] __attribute__((aligned(16))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    volatile unsigned int S[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U };
+
+    S[Lane] = SourceBits;
+    if (Lane == 2)
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "rcpps %%xmm1, %%xmm0\n\t"
+                             "psrldq $8, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "rcpps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Lane;
+    (void)SourceBits;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
+static void TriggerPackedRsqrtSingle(int Lane, unsigned int SourceBits)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int D[4] __attribute__((aligned(16))) =
+        { 0x3f800000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    volatile unsigned int S[4] __attribute__((aligned(16))) =
+        { 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U };
+
+    S[Lane] = SourceBits;
+    if (Lane == 2)
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "rsqrtps %%xmm1, %%xmm0\n\t"
+                             "psrldq $8, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "rsqrtps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Lane;
+    (void)SourceBits;
+    StoreDivideSinkBits(0);
+#endif
+}
+
 DECLSPEC_NOINLINE
 static void TriggerSqrtSingleInvalid(void)
 {
@@ -8805,6 +8924,20 @@ START_TEST(runtime_fpieee_child)
             else
                 TriggerConvertInexact();
         }
+        else if (strstr(Mode, "rcp") != NULL || strstr(Mode, "rsqrt") != NULL)
+        {
+            int Lane = strstr(Mode, "lane2") != NULL ? 2 : 0;
+            unsigned int SourceBits = ApproximateSingleSourceBits(Mode);
+
+            if (strstr(Mode, "rcpps") != NULL)
+                TriggerPackedRcpSingle(Lane, SourceBits);
+            else if (strstr(Mode, "rsqrtps") != NULL)
+                TriggerPackedRsqrtSingle(Lane, SourceBits);
+            else if (strstr(Mode, "rsqrtss") != NULL)
+                TriggerRsqrtSingle(SourceBits);
+            else
+                TriggerRcpSingle(SourceBits);
+        }
         else if (strstr(Mode, "sqrt") != NULL)
         {
             if (strstr(Mode, "sqrtpd") != NULL)
@@ -10773,6 +10906,17 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "memroundpdlane0snaninvalidexecute", "fp:c0000090:0:0:1:1:0:0:9:10:18:10:1:1:7ff0000000000001:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "memroundpdlane0snansdfixinvalidresume", "fp:c0000090:0:0:-1:1:0:0:9:10:18:10:1:1:7ff0000000000001:0:0:0:0:0:0:4004000000000000:0;");
     RunFpieeeCase(ExePath, "memroundpdlane0snansdfixcompactinvalidresume", "fp:c0000090:0:0:-1:1:0:0:9:10:18:10:1:1:7ff0000000000001:0:0:0:0:0:0:4000000000000000:0;");
+    RunFpieeeCase(ExePath, "rcpsssnaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "rcpsszeroinvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:111111117f800000:0;");
+    RunFpieeeCase(ExePath, "rcpssnegzeroinvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:11111111ff800000:0;");
+    RunFpieeeCase(ExePath, "rcppslane0snaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:7f8000007fc00001:0;");
+    RunFpieeeCase(ExePath, "rcppslane2snaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:7f8000007fc00001:0;");
+    RunFpieeeCase(ExePath, "rsqrtsssnaninvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:111111117fc00001:0;");
+    RunFpieeeCase(ExePath, "rsqrtssneginvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:11111111ffc00000:0;");
+    RunFpieeeCase(ExePath, "rsqrtsszeroinvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:111111117f800000:0;");
+    RunFpieeeCase(ExePath, "rsqrtssnegzeroinvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:11111111ff800000:0;");
+    RunFpieeeCase(ExePath, "rsqrtpslane0neginvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:7f800000ffc00000:0;");
+    RunFpieeeCase(ExePath, "rsqrtpslane2neginvalidrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:7f800000ffc00000:0;");
     RunFpieeeCase(ExePath, "cmpssltinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:111111113fc00000:0;");
     RunFpieeeCase(ExePath, "cmpssltqnaninvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100c07f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "cmpsseqsnaninvalidrawexecute", "raw:c0000090:0:0:1:1:e00000001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
