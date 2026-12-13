@@ -751,6 +751,9 @@ IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
 
    HadPaintMessage = IntIsWindowDirty(Wnd);
 
+   if (Flags & RDW_INVALIDATE)
+      IntLayeredDraw(Wnd);
+
    /*
     * Update the region and flags
     */

@@ -94,7 +94,8 @@ DceGetVisRgn(PWND Window, ULONG Flags, HWND hWndChild, ULONG CFlags)
     PWND Root = UserGetAncestor(Window, GA_ROOT);
 
     ASSERT(UserIsEntered());
-    if (Root != NULL && Root != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(Root))
+    if (Root != NULL && Root != g_UpdateLayeredDrawWnd &&
+        (IntIsUpdateLayeredWindow(Root) || IntLayeredHasNoContent(Root)))
         return IntSysCreateRectpRgn(0, 0, 0, 0);
     Rgn = VIS_ComputeVisibleRegion( Window,
                                     0 == (Flags & DCX_WINDOW),
