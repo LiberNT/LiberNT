@@ -112,6 +112,8 @@ IntGdiPolygon(PDC    dc,
 
                 /* Begin a path */
                 pPath = PATH_CreatePath(Count + 1);
+                if (!pPath)
+                    return FALSE;
                 dc->dclevel.flPath |= DCPATH_ACTIVE;
                 dc->dclevel.hPath = pPath->BaseObject.hHmgr;
                 pPath->pos = Points[0];
@@ -758,6 +760,11 @@ IntRectangle(PDC dc,
 
             /* Begin a path */
             pPath = PATH_CreatePath(5);
+            if (!pPath)
+            {
+                ret = FALSE;
+                goto cleanup;
+            }
             dc->dclevel.flPath |= DCPATH_ACTIVE;
             dc->dclevel.hPath = pPath->BaseObject.hHmgr;
             pPath->pos.x = LeftRect;
