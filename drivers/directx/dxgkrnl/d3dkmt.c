@@ -827,31 +827,35 @@ DxgkAdapterHasUserModeDriver(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     WCHAR Name[MAX_PATH];
-    ULONG Index;
-    LONG State;
+    BOOLEAN Named = FALSE, Answered = TRUE;
+    ULONG Generation, Index;
+    LONG64 State;
+    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL && Adapter->MiniportContext != NULL);
 
     if (Adapter->MiniportContext->IsBasicRenderAdapter)
         return TRUE;
-    State = InterlockedCompareExchange(&Adapter->UserModeDriverState, 0, 0);
-    if (State != 0)
-        return State > 0;
-    State = -1;
-    for (Index = 0; Index <= NUM_KMTUMDVERSIONS && State < 0; ++Index)
+    Generation = ReadULongAcquire(&Adapter->AdapterStartGeneration);
+    State = InterlockedCompareExchange64(&Adapter->UserModeDriverState, 0, 0);
+    if (State != 0 && (ULONG)(State >> 32) == Generation)
+        return (State & 2) != 0;
+    for (Index = 0; Index <= NUM_KMTUMDVERSIONS && !Named; ++Index)
     {
         BOOLEAN OpenGl = Index == NUM_KMTUMDVERSIONS;
 
-        if (NT_SUCCESS(DxgkpQueryDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
-                                                   OpenGl ? 0 : Index, Name, ARRAYSIZE(Name))) &&
-            Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0)
-        {
-            State = 1;
-        }
+        Status = DxgkpQueryDriverStringValue(Adapter, OpenGl ? L"OpenGLDriverName" : L"UserModeDriverName",
+                                             OpenGl ? 0 : Index, Name, ARRAYSIZE(Name));
+        if (NT_SUCCESS(Status))
+            Named = Name[0] != UNICODE_NULL && wcscmp(Name, L"<>") != 0;
+        else if (Status != STATUS_OBJECT_NAME_NOT_FOUND && Status != STATUS_OBJECT_TYPE_MISMATCH)
+            Answered = FALSE;
     }
-    InterlockedExchange(&Adapter->UserModeDriverState, State);
-    return State > 0;
+    /* The start that the answer belongs to is in the upper half, so a later start asks again */
+    if (Named || Answered)
+        InterlockedExchange64(&Adapter->UserModeDriverState, ((LONG64)Generation << 32) | (Named ? 2 : 1));
+    return Named;
 }
 
 static BOOLEAN
@@ -1157,15 +1161,17 @@ DxgkpQueryDriverStringValue(
 
     if (!NT_SUCCESS(Status))
     {
+        NTSTATUS DriverStatus = Status;
+
         OpenStatus = DxgkpOpenMiniportServiceKey(Adapter, &KeyHandle);
         if (!NT_SUCCESS(OpenStatus))
-            return Status;
+            return OpenStatus == STATUS_INSUFFICIENT_RESOURCES ? OpenStatus : Status;
 
         Status = DxgkpQueryRegistryValue(KeyHandle, ValueName, &ValueInfo);
         if (!NT_SUCCESS(Status))
         {
             ZwClose(KeyHandle);
-            return Status;
+            return DriverStatus == STATUS_INSUFFICIENT_RESOURCES ? DriverStatus : Status;
         }
     }
 
