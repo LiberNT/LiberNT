@@ -70,7 +70,7 @@ typedef struct { PLAIN Flags; } USBPORT_TRANSFER, *PUSBPORT_TRANSFER;
 
 MAIN = r'''
 static int Updates, Failures;
-static void Run(const char *What, ULONG Mask, ULONG (*Expected)(ULONG), void (*Update)(void *, ULONG))
+static void Run(const char *What, int Index, ULONG Mask, ULONG (*Expected)(ULONG), void (*Update)(void *, ULONG))
 {
     int Lost = 0, Wrong = 0;
     for (ULONG Value = 0; Value < 2; Value++)
@@ -82,7 +82,7 @@ static void Run(const char *What, ULONG Mask, ULONG (*Expected)(ULONG), void (*U
             Fired = 0;
             Others = ~Mask;
             Update(Memory, Value);
-            if (!Word) { Wrong++; continue; }
+            if (Word != &Memory[Index]) { Wrong++; continue; }
             Lost += (*Word & ~Mask) != (~Start & ~Mask);
             Wrong += (*Word & Mask) != Expected(Value) * (Mask & -Mask);
         }
@@ -117,7 +117,7 @@ SITES = [
     (PS + 'pshandletrace.c', 'PspSetHandleTracing', P, [('RefTraceEnabled', OFF), ('RefTraceEnabled', ON)]),
     (PS + 'pssecurity.c', 'PspSetPrimaryToken', P, [('PrimaryTokenFrozen', ON)]),
     (PS + 'psthread.c', 'PspInsertThread', T, [('ThreadInserted', ON)]),
-    (PS + 'psthread.c', 'PspUserThreadStartup', P, [('CreateReported', ON)]),
+    (PS + 'psthread.c', 'PspReportThreadCreation', P, [('CreateReported', ON)]),
     (PS + 'psthread.c', 'PspCreateThread', T, [('SystemThread', ON), ('HideFromDebugger', ON), ('PicoNotifyExit', ON), ('Terminated', ON)]),
     ('ntos/io/iomgr/ioerrlog.c', 'IoSetThreadHardErrorMode', T, [('HardErrorsAreDisabled', NOT)]),
     ('ntos/ke/procctrl.c', 'KeSetDisableBoostProcess', K, [('DisableBoost', VALUE)]),
@@ -172,8 +172,9 @@ hard = 'VOID ' + function(read(PS + 'psaccessors.c'), 'PsSetThreadHardErrorsAreD
 code = [PREFIX, TYPES % tuple(' '.join(f'FIELD<{s}, {w}> {n};' for n, (s, w) in layout.items()) for layout in layouts),
         defines, *inlines, hard]
 
+# One flag is set inside a condition that asks for its old value, so a call can end without a semicolon
 WRITE = (r'(?:\w+->(?:' + '|'.join(names) + r') = [^;]+;|\w+->Flags (?:\||&)= [^;]+;|'
-         r'(?:Psp(?:Set|Clear)(?:ProcessFlag2?|CrossThreadFlag|ProcessPriorityField)|PsSetThreadHardErrorsAreDisabled)\([^;]+;|'
+         r'(?:Psp(?:Set|Clear)(?:ProcessFlag2?|CrossThreadFlag|ProcessPriorityField)|PsSetThreadHardErrorsAreDisabled)\((?:[^();]|\([^()]*\))*\);?|'
          r'Interlocked(?:Or|And)\((?:\(PLONG\)&\w*Transfer->Flags|&Process->ProcessFlags), [^;]+;)')
 UNIT = re.compile(r'if \([^\n]*\)\n\s*' + WRITE + r'\s*else\n\s*' + WRITE + '|' + WRITE)
 runs = []
@@ -189,8 +190,8 @@ for path, name, declaration, expected in SITES:
         update = re.sub(r'\b(?:Split|Pending|Active)Transfer\b', 'Transfer', update)
         code.append(f'static void Update{len(runs)}(void *Memory, ULONG Value)\n{{\n    {variable[0]} {variable[1]} = ({variable[0]})Memory;\n{thread}'
                     '    ULONG Pair[2] = {0, Value};\n    BOOLEAN Boolean = Value, Enable = Value, Disable = Value, EnableHardErrors = Value;\n'
-                    f'    {update}\n}}\n')
-        runs.append(f'Run("{name}: {field}", {mask:#x}u, [](ULONG Value) -> ULONG {{ return {value}; }}, Update{len(runs)});')
+                    f'    {update};\n}}\n')
+        runs.append(f'Run("{name}: {field}", {int(declaration == P and field in layouts[1])}, {mask:#x}u, [](ULONG Value) -> ULONG {{ return {value}; }}, Update{len(runs)});')
 code.append(MAIN % '\n    '.join(runs))
 
 with tempfile.TemporaryDirectory() as temp:
