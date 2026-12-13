@@ -1008,6 +1008,14 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             // TODO: All open handles associated with the job need to be invalidated.
             // This certainly needs handle tracking...
         }
+        else if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
+        {
+            // The job goes away when it is scheduled or when the printing thread is done with it.
+            pJob->dwStatus |= JOB_STATUS_DELETING;
+
+            if (pJob->hPrintProcessor)
+                pJob->pPrintProcessor->pfnControlPrintProcessor(pJob->hPrintProcessor, JOB_CONTROL_CANCEL);
+        }
         else
         {
             ERR("Unimplemented SetJob Command: %lu!\n", Command);
@@ -1119,6 +1127,12 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 
     ASSERT(pJob);
 
+    if (pJob->dwStatus & JOB_STATUS_DELETING)
+    {
+        DeleteSpooledJob(pJob);
+        return ERROR_SUCCESS;
+    }
+
     GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
 
     dwAttributes = GetFileAttributesW(wszFullPath);
@@ -1177,6 +1191,13 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
     dwErrorCode = ScheduleSpooledJob(pJob);
+
+    // The printing thread owns a scheduled job.
+    if (dwErrorCode == ERROR_SUCCESS && pPrinterHandle->pJob == pJob)
+    {
+        pPrinterHandle->bStartedDoc = FALSE;
+        pPrinterHandle->pJob = NULL;
+    }
 
 Cleanup:
     SetLastError(dwErrorCode);
@@ -1446,6 +1467,17 @@ Cleanup:
         CloseHandle(hSPLFile);
 
     return bReturnValue;
+}
+
+void
+DeleteSpooledJob(PLOCAL_JOB pJob)
+{
+    WCHAR wszFullPath[MAX_PATH];
+
+    GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
+    DeleteFileW(wszFullPath);
+
+    FreeJob(pJob);
 }
 
 void

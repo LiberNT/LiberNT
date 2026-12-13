@@ -65,6 +65,7 @@ DWORD UnicodeToAnsiZZInPlace(PWSTR pwszzField);
 SECURITY_DESCRIPTOR * get_sd(SECURITY_DESCRIPTOR *sd, DWORD *size);
 LONG WINAPI IntProtectHandle(HANDLE,BOOL);
 BOOL WINAPI IntUnprotectHandle(HANDLE);
+BOOL ClosePrinterWorker(PSPOOLER_HANDLE pHandle);
 VOID UpdateTrayIcon(HANDLE hPrinter, DWORD JobId);
 
 // devmode.c

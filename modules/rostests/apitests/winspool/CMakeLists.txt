@@ -10,6 +10,7 @@ list(APPEND SOURCE
     IsValidDevmode.c
     OpenPrinter.c
     OpenPrinter2.c
+    PrinterHandle.c
     StartDocPrinter.c
     testlist.c)
 
