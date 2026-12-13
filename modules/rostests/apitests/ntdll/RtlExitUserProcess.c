@@ -122,8 +122,8 @@ ExitTlsCallback(PVOID Module, DWORD Reason, PVOID Reserved)
     }
     if (Reason != DLL_PROCESS_DETACH || Result == NULL || SpinThread == NULL)
         return;
-    Result->SpinState = WaitForSingleObject(SpinThread, 0);
-    Result->SleepState = WaitForSingleObject(SleepThread, 0);
+    Result->SpinState = WaitForSingleObject(SpinThread, INFINITE);
+    Result->SleepState = WaitForSingleObject(SleepThread, INFINITE);
     Before = SpinCounter;
     Sleep(50);
     Result->SpinAdvanced = (SpinCounter != Before);
