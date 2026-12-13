@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Render the Papirus icons in papirus/, the Fluent icons in fluent/, the
 Adwaita icons in adwaita/, the MoreWaita icons in morewaita/, the Fluent UI
-System Icons in fluentui/ and the Oxygen icons in oxygen/ as Windows icon
-resources.
+System Icons in fluentui/, the Oxygen icons in oxygen/ and the ClassicOS 2000
+icons in classicos/ as Windows icon resources.
 
 Requires Pillow, NumPy and resvg-py. Each frame is rasterized from the
 Papirus design size nearest above it. BADGED icons draw a Papirus emblem,
@@ -10,7 +10,9 @@ unmodified, over the bottom-right quarter of another Papirus icon; ON_SCREEN
 icons draw the stroked lines of another Papirus icon, without its filled
 background tile, centered on the screen of the Papirus computer at the screen
 height. Oxygen frames use the Oxygen PNG of the frame size, or the scalable
-Oxygen SVG where Oxygen has no PNG of that size.
+Oxygen SVG where Oxygen has no PNG of that size. ClassicOS frames use the
+design of the frame size, else the largest design of at least 24 pixels that
+divides it, else the nearest design above it.
 """
 
 import gzip
@@ -30,14 +32,13 @@ ICONS = (
     ("folder-yellow", ("dll/win32/shell32/res/icons/4.ico",)),
     ("folder-yellow-open", ("dll/win32/shell32/res/icons/5.ico",)),
     ("drive-harddisk", ("dll/win32/shell32/res/icons/9.ico",)),
-    ("computer", ("dll/win32/shell32/res/icons/16.ico",)),
     ("network-workgroup", ("dll/win32/shell32/res/icons/18.ico",)),
     ("user-trash", ("dll/win32/shell32/res/icons/32.ico",)),
     ("user-trash-full", ("dll/win32/shell32/res/icons/33.ico",)),
     ("user-teal-home", ("dll/win32/shell32/res/icons/35.ico",)),
     ("user-yellow-home", ("dll/win32/windows.storage/res/usersfiles.ico",)),
     ("folder-blue-development", ("dll/win32/shell32/res/icons/137.ico",)),
-    ("text-x-readme", ("dll/win32/shell32/res/icons/152.ico",)),
+    ("text-x-generic", ("dll/win32/shell32/res/icons/152.ico",)),
     ("folder-blue-documents", ("dll/win32/shell32/res/icons/235.ico",)),
     ("folder-cyan-pictures", ("dll/win32/shell32/res/icons/236.ico",)),
     ("folder-deeporange-music", ("dll/win32/shell32/res/icons/237.ico",)),
@@ -85,7 +86,7 @@ FLUENT = (
     ("drive-harddisk", ("dll/win32/setupapi/res/53.ico",)),
 )
 ADWAITA = (
-    ("computer", ("dll/win32/setupapi/res/13.ico",)),
+    ("computer", ("dll/win32/shell32/res/icons/16.ico", "dll/win32/setupapi/res/13.ico")),
 )
 MOREWAITA = (
     ("device_pci", ("dll/win32/setupapi/res/1.ico",)),
@@ -102,6 +103,22 @@ OXYGEN_BITMAPS = (
 FLUENT_STRIPS = (
     (("application-info", "preferences-system-search", "emblem-checked", "emblem-remove", "emblem-downloads", "user-trash"),
      16, "dll/win32/devmgr/resources/toolbar.bmp"),
+)
+CLASSICOS = (
+    "file", "application-default-icon", "folder", "folder-visiting", "media-floppy", "drive-removable-media",
+    "drive-harddisk", "network_fs", "media-optical", "printer", "printer-remote", "folder-recent",
+    "preferences-desktop", "magnifier", "help", "trash-empty", "trash-full", "desktop", "text", "ini", "script",
+    "application-object", "terminal", "image-bitmap", "audio-x-generic", "folder-documents", "folder-pictures",
+    "folder-music", "folder-videos", "folder-downloads", "folder-home", "installer", "speaker", "keyboard", "people",
+)
+CLASSICOS_SIZES = (16, 20, 24, 32, 40, 48, 64, 96)
+CLASSICOS_TRAY = (
+    ("speaker", "dll/shellext/stobject/resources/tray/classic/speaker.ico"),
+    ("audio-volume-muted", "dll/shellext/stobject/resources/tray/classic/speaker_mute.ico"),
+)
+CLASSICOS_TRAY_SIZES = (16, 17, 18, 20, 22, 24, 26, 28, 32, 35, 40, 44, 48)
+LIBERNT_CLASSIC = (
+    ("computer", "dll/win32/shell32/res/icons/classic/computer.ico"),
 )
 BADGED = (
     ("computer", "emblem-system", ("base/applications/mscutils/devmgmt/devmgmt.ico",)),
@@ -157,6 +174,41 @@ def render(svg, size, strokes_only=False):
     png = bytes(resvg_py.svg_to_bytes(svg_string=text, width=size, height=size))
     with Image.open(io.BytesIO(png)) as image:
         return image.convert("RGBA")
+
+
+def render_classicos(assets, root):
+    designs = {}
+    for source in json.loads((assets / "classicos/sources.json").read_text()):
+        designs.setdefault(source["name"], {})[source["size"]] = assets / "classicos" / source["file"]
+
+    def pick(name, size):
+        available = sorted(designs[name])
+        if size in available:
+            return size
+        whole = [design for design in available if design >= 24 and size % design == 0]
+        if whole:
+            return whole[-1]
+        return next((design for design in available if design > size), available[-1])
+
+    for name in CLASSICOS:
+        target = f"dll/win32/shell32/res/icons/classic/{name}.ico"
+        write_frames([render(designs[name][pick(name, size)], size) for size in CLASSICOS_SIZES], root / target)
+        print(f"classicos {name} -> {target}")
+    for name, target in CLASSICOS_TRAY:
+        (root / target).parent.mkdir(parents=True, exist_ok=True)
+        write_frames([render(designs[name][max(designs[name])], size) for size in CLASSICOS_TRAY_SIZES], root / target)
+        print(f"classicos {name} -> {target}")
+
+
+def render_libernt_classic(assets, root):
+    """The drawings are 64 pixel art: that frame is the drawing itself, the others are resampled from it."""
+    for name, target in LIBERNT_CLASSIC:
+        with Image.open(assets / "libernt" / f"{name}.png") as image:
+            art = image.convert("RGBA")
+        frames = [art if size == art.width else art.resize((size, size), Image.Resampling.LANCZOS)
+                  for size in CLASSICOS_SIZES]
+        write_frames(frames, root / target)
+        print(f"libernt {name} -> {target}")
 
 
 def main():
@@ -260,6 +312,8 @@ def main():
             strip.alpha_composite(render(fluent[name], size), (index * size, 0))
         write_bitmap(strip, root / target)
         print(f"fluent {', '.join(names)} -> {target}")
+    render_classicos(assets, root)
+    render_libernt_classic(assets, root)
 
 
 if __name__ == "__main__":

@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "टिप्पणियाँ"
     IDS_SHV_COLUMN_LOCATION "स्थान"
     IDS_SHV_COLUMN_MODEL "मॉडल"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "डिवाइस और ड्राइव (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "सिस्टम स्थान (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "डिवाइस और ड्राइव"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "सिस्टम स्थान"
     IDS_COMPUTER_FREE_SPACE "%s खाली, कुल %s"
-    IDS_COMPUTER_FOLDERS "फ़ोल्डर (%u)"
+    IDS_COMPUTER_FOLDERS "फ़ोल्डर"
 
     /* special folders */
     IDS_DESKTOP "डेस्कटॉप"
@@ -943,6 +943,7 @@ BEGIN
 
     IDS_OPEN_VERB "&ओपन"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "यह फ़ोल्डर खाली है."
     IDS_EXPLORE_VERB "&इक्स्प्लॉर"
     IDS_RUNAS_VERB "रन ऐज़..."
     IDS_EDIT_VERB "संपादित करें"
@@ -1057,4 +1058,17 @@ BEGIN
     IDS_FILE_EXPLORER "फ़ाइल एक्सप्लोरर"
     IDS_SEARCHBAND_COMMAND "खोजें"
     IDS_FOLDERSHORTCUT_TYPE "फ़ोल्डर शॉर्टकट"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

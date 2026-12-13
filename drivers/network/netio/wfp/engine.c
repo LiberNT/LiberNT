@@ -17,14 +17,22 @@ typedef struct _WFP_MATCH
     BOOLEAN Call;
 } WFP_MATCH, *PWFP_MATCH;
 
-typedef struct _WFP_FILTER_ENUM
+typedef enum _WFP_ENUM_KIND
+{
+    WfpEnumFilter,
+    WfpEnumCallout,
+    WfpEnumSubLayer
+} WFP_ENUM_KIND;
+
+typedef struct _WFP_ENUM
 {
     LIST_ENTRY Link;
     PWFP_SESSION Owner;
+    WFP_ENUM_KIND Kind;
     ULONG Count;
     ULONG Next;
     UINT64 Ids[ANYSIZE_ARRAY];
-} WFP_FILTER_ENUM, *PWFP_FILTER_ENUM;
+} WFP_ENUM, *PWFP_ENUM;
 
 static const GUID WfpUniversalSubLayerKey =
     { 0xeebecc03, 0xced4, 0x4380, { 0x81, 0x9a, 0x27, 0x34, 0x39, 0x7b, 0x2b, 0x74 } };
@@ -38,11 +46,12 @@ static LIST_ENTRY WfpSessions = { &WfpSessions, &WfpSessions };
 static LIST_ENTRY WfpProviders = { &WfpProviders, &WfpProviders };
 static LIST_ENTRY WfpSubLayers = { &WfpSubLayers, &WfpSubLayers };
 static LIST_ENTRY WfpFilters = { &WfpFilters, &WfpFilters };
-static LIST_ENTRY WfpFilterEnums = { &WfpFilterEnums, &WfpFilterEnums };
+static LIST_ENTRY WfpEnums = { &WfpEnums, &WfpEnums };
 static WFP_SUBLAYER WfpUniversalSubLayer;
 static KSEMAPHORE WfpTransactionLock;
 static LONG WfpInitState;
 static UINT32 WfpNextCalloutId;
+static UINT64 WfpNextSubLayerId;
 static UINT64 WfpNextFilterId;
 static UINT64 WfpFilterSequence;
 
@@ -83,7 +92,9 @@ WfpInitialize(VOID)
     WfpNblPool = NdisAllocateNetBufferListPool(NULL, &Parameters);
 
     WfpUniversalSubLayer.Key = WfpUniversalSubLayerKey;
+    /* TODO: the built-in universal sublayer has no display data */
     KeAcquireSpinLock(&WfpLock, &OldIrql);
+    WfpUniversalSubLayer.Id = ++WfpNextSubLayerId;
     InsertTailList(&WfpSubLayers, &WfpUniversalSubLayer.Link);
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
@@ -283,6 +294,7 @@ WfpDereferenceCallout(
     KeReleaseSpinLock(&WfpLock, OldIrql);
     if (Free)
     {
+        ASSERT(Callout->Management == NULL);
         ExFreePoolWithTag(Callout, WFP_TAG);
     }
 }
@@ -439,6 +451,9 @@ WfpCommit(VOID)
             Callout->State = 0;
             Callout->Added = FALSE;
             Callout->Owner = NULL;
+            ASSERT(Callout->Management != NULL);
+            ExFreePoolWithTag(Callout->Management, WFP_TAG);
+            Callout->Management = NULL;
             if (WfpReleaseCalloutLocked(Callout))
             {
                 InsertTailList(&FreeList, &Callout->Link);
@@ -539,6 +554,9 @@ WfpAbort(VOID)
             Callout->State = 0;
             Callout->Added = FALSE;
             Callout->Owner = NULL;
+            ASSERT(Callout->Management != NULL);
+            ExFreePoolWithTag(Callout->Management, WFP_TAG);
+            Callout->Management = NULL;
             if (WfpReleaseCalloutLocked(Callout))
             {
                 InsertTailList(&FreeList, &Callout->Link);
@@ -727,17 +745,17 @@ VOID
 WfpFreeSessionEnums(
     _In_ PWFP_SESSION Session)
 {
-    PWFP_FILTER_ENUM Enum;
+    PWFP_ENUM Enum;
     PLIST_ENTRY Entry, Next;
     LIST_ENTRY Closed;
     KIRQL OldIrql;
 
     InitializeListHead(&Closed);
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    for (Entry = WfpFilterEnums.Flink; Entry != &WfpFilterEnums; Entry = Next)
+    for (Entry = WfpEnums.Flink; Entry != &WfpEnums; Entry = Next)
     {
         Next = Entry->Flink;
-        Enum = CONTAINING_RECORD(Entry, WFP_FILTER_ENUM, Link);
+        Enum = CONTAINING_RECORD(Entry, WFP_ENUM, Link);
         if (Enum->Owner == Session)
         {
             RemoveEntryList(&Enum->Link);
@@ -749,7 +767,7 @@ WfpFreeSessionEnums(
     while (!IsListEmpty(&Closed))
     {
         Entry = RemoveHeadList(&Closed);
-        ExFreePoolWithTag(CONTAINING_RECORD(Entry, WFP_FILTER_ENUM, Link), WFP_TAG);
+        ExFreePoolWithTag(CONTAINING_RECORD(Entry, WFP_ENUM, Link), WFP_TAG);
     }
 }
 
@@ -1012,6 +1030,134 @@ FwpmProviderDeleteByKey0(
     return WfpEndOperation(Implicit, Status);
 }
 
+static
+SIZE_T
+WfpManagementSize(
+    _In_ const FWPM_DISPLAY_DATA0 *DisplayData,
+    _In_ const FWP_BYTE_BLOB *ProviderData)
+{
+    SIZE_T Size = 0;
+
+    if (DisplayData->name != NULL)
+    {
+        Size += ALIGN_UP_BY((wcslen(DisplayData->name) + 1) * sizeof(WCHAR), sizeof(UINT64));
+    }
+    if (DisplayData->description != NULL)
+    {
+        Size += ALIGN_UP_BY((wcslen(DisplayData->description) + 1) * sizeof(WCHAR), sizeof(UINT64));
+    }
+    if (ProviderData->data != NULL && ProviderData->size != 0)
+    {
+        Size += ALIGN_UP_BY(ProviderData->size, sizeof(UINT64));
+    }
+    return Size;
+}
+
+static
+VOID
+WfpCopyManagementData(
+    _In_opt_ PCWSTR Name,
+    _In_opt_ PCWSTR Description,
+    _In_ const FWP_BYTE_BLOB *Data,
+    _Out_ FWPM_DISPLAY_DATA0 *DisplayCopy,
+    _Out_ FWP_BYTE_BLOB *DataCopy,
+    _Inout_ PUCHAR *Cursor)
+{
+    SIZE_T Length;
+
+    ASSERT(((ULONG_PTR)*Cursor & (sizeof(UINT64) - 1)) == 0);
+
+    DisplayCopy->name = NULL;
+    DisplayCopy->description = NULL;
+    DataCopy->size = 0;
+    DataCopy->data = NULL;
+    if (Name != NULL)
+    {
+        Length = (wcslen(Name) + 1) * sizeof(WCHAR);
+        DisplayCopy->name = (PWSTR)*Cursor;
+        RtlCopyMemory(*Cursor, Name, Length);
+        *Cursor += ALIGN_UP_BY(Length, sizeof(UINT64));
+    }
+    if (Description != NULL)
+    {
+        Length = (wcslen(Description) + 1) * sizeof(WCHAR);
+        DisplayCopy->description = (PWSTR)*Cursor;
+        RtlCopyMemory(*Cursor, Description, Length);
+        *Cursor += ALIGN_UP_BY(Length, sizeof(UINT64));
+    }
+    if (Data->data != NULL && Data->size != 0)
+    {
+        DataCopy->size = Data->size;
+        DataCopy->data = *Cursor;
+        RtlCopyMemory(*Cursor, Data->data, Data->size);
+        *Cursor += ALIGN_UP_BY(Data->size, sizeof(UINT64));
+    }
+}
+
+static
+VOID
+WfpFillManagement(
+    _Out_ PWFP_MANAGEMENT Management,
+    _Out_writes_bytes_(Size) PUCHAR Cursor,
+    _In_ SIZE_T Size,
+    _In_ const FWPM_DISPLAY_DATA0 *DisplayData,
+    _In_ UINT32 Flags,
+    _In_opt_ const GUID *ProviderKey,
+    _In_ const FWP_BYTE_BLOB *ProviderData)
+{
+    FWPM_DISPLAY_DATA0 Display;
+    PUCHAR End = Cursor + Size;
+
+    ASSERT(Size == WfpManagementSize(DisplayData, ProviderData));
+
+    RtlZeroMemory(Management, sizeof(*Management));
+    Management->Flags = Flags;
+    if (ProviderKey != NULL)
+    {
+        Management->HasProvider = TRUE;
+        Management->ProviderKey = *ProviderKey;
+    }
+    WfpCopyManagementData(DisplayData->name, DisplayData->description, ProviderData,
+                          &Display, &Management->ProviderData, &Cursor);
+    Management->Name = Display.name;
+    Management->Description = Display.description;
+    ASSERT(Cursor == End);
+}
+
+static
+SIZE_T
+WfpManagementCopySize(
+    _In_ const WFP_MANAGEMENT *Management)
+{
+    FWPM_DISPLAY_DATA0 Display;
+
+    Display.name = Management->Name;
+    Display.description = Management->Description;
+    return (Management->HasProvider ? sizeof(GUID) : 0) + WfpManagementSize(&Display, &Management->ProviderData);
+}
+
+static
+VOID
+WfpCopyManagement(
+    _In_ const WFP_MANAGEMENT *Management,
+    _Out_ FWPM_DISPLAY_DATA0 *DisplayCopy,
+    _Out_ GUID **ProviderKeyCopy,
+    _Out_ FWP_BYTE_BLOB *DataCopy,
+    _Inout_ PUCHAR *Cursor)
+{
+    C_ASSERT(sizeof(GUID) % sizeof(UINT64) == 0);
+
+    *ProviderKeyCopy = NULL;
+    if (Management->HasProvider)
+    {
+        *ProviderKeyCopy = (GUID *)*Cursor;
+        **ProviderKeyCopy = Management->ProviderKey;
+        *Cursor += sizeof(GUID);
+    }
+    WfpCopyManagementData(Management->Name, Management->Description, &Management->ProviderData,
+                          DisplayCopy, DataCopy, Cursor);
+}
+
 NTSTATUS
 NTAPI
 FwpmSubLayerAdd0(
@@ -1023,6 +1169,7 @@ FwpmSubLayerAdd0(
     PWFP_SESSION Session;
     BOOLEAN Implicit;
     NTSTATUS Status;
+    SIZE_T Size;
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(sd);
@@ -1038,13 +1185,21 @@ FwpmSubLayerAdd0(
         return Status;
     }
 
-    SubLayer = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*SubLayer), WFP_TAG);
+    Size = WfpManagementSize(&subLayer->displayData, &subLayer->providerData);
+    SubLayer = ExAllocatePoolWithTag(NonPagedPoolNx, ALIGN_UP_BY(sizeof(*SubLayer), sizeof(UINT64)) + Size, WFP_TAG);
     if (SubLayer == NULL)
     {
         return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
     }
 
     RtlZeroMemory(SubLayer, sizeof(*SubLayer));
+    WfpFillManagement(&SubLayer->Management,
+                      (PUCHAR)SubLayer + ALIGN_UP_BY(sizeof(*SubLayer), sizeof(UINT64)),
+                      Size,
+                      &subLayer->displayData,
+                      subLayer->flags,
+                      subLayer->providerKey,
+                      &subLayer->providerData);
     SubLayer->Key = subLayer->subLayerKey;
     SubLayer->Weight = subLayer->weight;
     SubLayer->State = WFP_STATE_UNCOMMITTED;
@@ -1061,6 +1216,7 @@ FwpmSubLayerAdd0(
     }
     else
     {
+        SubLayer->Id = ++WfpNextSubLayerId;
         InsertTailList(&WfpSubLayers, &SubLayer->Link);
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -1127,10 +1283,12 @@ FwpmCalloutAdd0(
     _Out_opt_ UINT32 *id)
 {
     PWFP_CALLOUT Callout, New;
+    PWFP_MANAGEMENT Management;
     PWFP_SESSION Session;
     BOOLEAN Implicit;
     UINT16 LayerId;
     NTSTATUS Status;
+    SIZE_T Size;
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(sd);
@@ -1159,6 +1317,21 @@ FwpmCalloutAdd0(
     RtlZeroMemory(New, sizeof(*New));
     New->Key = callout->calloutKey;
 
+    Size = WfpManagementSize(&callout->displayData, &callout->providerData);
+    Management = ExAllocatePoolWithTag(NonPagedPoolNx, ALIGN_UP_BY(sizeof(*Management), sizeof(UINT64)) + Size, WFP_TAG);
+    if (Management == NULL)
+    {
+        ExFreePoolWithTag(New, WFP_TAG);
+        return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
+    }
+    WfpFillManagement(Management,
+                      (PUCHAR)Management + ALIGN_UP_BY(sizeof(*Management), sizeof(UINT64)),
+                      Size,
+                      &callout->displayData,
+                      callout->flags & ~FWPM_CALLOUT_FLAG_REGISTERED,
+                      callout->providerKey,
+                      &callout->providerData);
+
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Callout = WfpFindCalloutByKeyLocked(&callout->calloutKey);
     if (callout->providerKey != NULL && WfpFindProviderLocked(callout->providerKey) == NULL)
@@ -1182,6 +1355,9 @@ FwpmCalloutAdd0(
         Callout->Added = TRUE;
         Callout->State = WFP_STATE_UNCOMMITTED;
         Callout->LayerId = LayerId;
+        ASSERT(Callout->Management == NULL);
+        Callout->Management = Management;
+        Management = NULL;
         Callout->Owner = (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ? Session : NULL;
         if (id != NULL)
         {
@@ -1193,6 +1369,10 @@ FwpmCalloutAdd0(
     if (New != NULL)
     {
         ExFreePoolWithTag(New, WFP_TAG);
+    }
+    if (Management != NULL)
+    {
+        ExFreePoolWithTag(Management, WFP_TAG);
     }
     return WfpEndOperation(Implicit, Status);
 }
@@ -2099,22 +2279,23 @@ WfpFilterMatchesEnumLocked(
 }
 
 static
-PWFP_FILTER_ENUM
-WfpFindFilterEnumLocked(
+PWFP_ENUM
+WfpFindEnumLocked(
     _In_ PWFP_SESSION Session,
-    _In_ HANDLE Handle)
+    _In_ HANDLE Handle,
+    _In_ WFP_ENUM_KIND Kind)
 {
-    PWFP_FILTER_ENUM Enum;
+    PWFP_ENUM Enum;
     PLIST_ENTRY Entry;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    for (Entry = WfpFilterEnums.Flink; Entry != &WfpFilterEnums; Entry = Entry->Flink)
+    for (Entry = WfpEnums.Flink; Entry != &WfpEnums; Entry = Entry->Flink)
     {
-        Enum = CONTAINING_RECORD(Entry, WFP_FILTER_ENUM, Link);
+        Enum = CONTAINING_RECORD(Entry, WFP_ENUM, Link);
         if ((HANDLE)Enum == Handle)
         {
-            return Enum->Owner == Session ? Enum : NULL;
+            return Enum->Owner == Session && Enum->Kind == Kind ? Enum : NULL;
         }
     }
     return NULL;
@@ -2127,7 +2308,7 @@ FwpmFilterCreateEnumHandle0(
     _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *enumTemplate,
     _Out_ HANDLE *enumHandle)
 {
-    PWFP_FILTER_ENUM Enum;
+    PWFP_ENUM Enum;
     PWFP_SESSION Session;
     PWFP_FILTER Filter;
     PLIST_ENTRY Entry;
@@ -2161,13 +2342,14 @@ FwpmFilterCreateEnumHandle0(
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
     Enum = ExAllocatePoolWithTag(NonPagedPoolNx,
-                                 FIELD_OFFSET(WFP_FILTER_ENUM, Ids) + max(Count, 1UL) * sizeof(UINT64),
+                                 FIELD_OFFSET(WFP_ENUM, Ids) + max(Count, 1UL) * sizeof(UINT64),
                                  WFP_TAG);
     if (Enum == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     Enum->Owner = Session;
+    Enum->Kind = WfpEnumFilter;
     Enum->Count = 0;
     Enum->Next = 0;
 
@@ -2186,7 +2368,7 @@ FwpmFilterCreateEnumHandle0(
         ExFreePoolWithTag(Enum, WFP_TAG);
         return STATUS_INVALID_HANDLE;
     }
-    InsertTailList(&WfpFilterEnums, &Enum->Link);
+    InsertTailList(&WfpEnums, &Enum->Link);
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
     ASSERT(Enum->Count <= Count);
@@ -2204,7 +2386,7 @@ FwpmFilterEnum0(
     _Out_ UINT32 *numEntriesReturned)
 {
     PWFP_FILTER *Filters = NULL;
-    PWFP_FILTER_ENUM Enum;
+    PWFP_ENUM Enum;
     PWFP_SESSION Session;
     PWFP_FILTER Filter;
     FWPM_FILTER0 **Array;
@@ -2231,7 +2413,7 @@ FwpmFilterEnum0(
     }
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    Enum = WfpFindFilterEnumLocked(Session, enumHandle);
+    Enum = WfpFindEnumLocked(Session, enumHandle, WfpEnumFilter);
     if (Enum == NULL)
     {
         Status = STATUS_INVALID_HANDLE;
@@ -2302,27 +2484,28 @@ FwpmFilterEnum0(
     return Status;
 }
 
+static
 NTSTATUS
-NTAPI
-FwpmFilterDestroyEnumHandle0(
-    _In_ HANDLE engineHandle,
-    _Inout_ HANDLE enumHandle)
+WfpDestroyEnum(
+    _In_ HANDLE EngineHandle,
+    _In_ HANDLE EnumHandle,
+    _In_ WFP_ENUM_KIND Kind)
 {
-    PWFP_FILTER_ENUM Enum;
+    PWFP_ENUM Enum;
     PWFP_SESSION Session;
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
     WfpInitialize();
-    Session = WfpFindSession(engineHandle);
+    Session = WfpFindSession(EngineHandle);
     if (Session == NULL)
     {
         return STATUS_INVALID_HANDLE;
     }
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    Enum = WfpFindFilterEnumLocked(Session, enumHandle);
+    Enum = WfpFindEnumLocked(Session, EnumHandle, Kind);
     if (Enum != NULL)
     {
         RemoveEntryList(&Enum->Link);
@@ -2335,6 +2518,419 @@ FwpmFilterDestroyEnumHandle0(
 
     ExFreePoolWithTag(Enum, WFP_TAG);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+FwpmFilterDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle)
+{
+    return WfpDestroyEnum(engineHandle, enumHandle, WfpEnumFilter);
+}
+
+static
+BOOLEAN
+WfpCalloutMatchesEnumLocked(
+    _In_ PWFP_CALLOUT Callout,
+    _In_opt_ const FWPM_CALLOUT_ENUM_TEMPLATE0 *Template)
+{
+    static const GUID NullKey;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    if (!Callout->Added || (Callout->State & (WFP_STATE_DELETE_PENDING | WFP_STATE_UNCOMMITTED)))
+    {
+        return FALSE;
+    }
+    ASSERT(Callout->Management != NULL);
+    ASSERT(Callout->LayerId < WfpLayerCount);
+    if (Template == NULL)
+    {
+        return TRUE;
+    }
+    if (Template->providerKey != NULL &&
+        (!Callout->Management->HasProvider || !IsEqualGUID(&Callout->Management->ProviderKey, Template->providerKey)))
+    {
+        return FALSE;
+    }
+    return IsEqualGUID(&Template->layerKey, &NullKey) || IsEqualGUID(&WfpLayers[Callout->LayerId].Key, &Template->layerKey);
+}
+
+static
+BOOLEAN
+WfpSubLayerMatchesEnumLocked(
+    _In_ PWFP_SUBLAYER SubLayer,
+    _In_opt_ const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    if (SubLayer->State & (WFP_STATE_DELETE_PENDING | WFP_STATE_UNCOMMITTED))
+    {
+        return FALSE;
+    }
+    return Template == NULL ||
+           Template->providerKey == NULL ||
+           (SubLayer->Management.HasProvider && IsEqualGUID(&SubLayer->Management.ProviderKey, Template->providerKey));
+}
+
+static
+ULONG
+WfpCollectEnumLocked(
+    _In_ WFP_ENUM_KIND Kind,
+    _In_opt_ const VOID *Template,
+    _Out_writes_opt_(Max) PUINT64 Ids,
+    _In_ ULONG Max)
+{
+    PWFP_SUBLAYER SubLayer;
+    PWFP_CALLOUT Callout;
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Kind == WfpEnumCallout || Kind == WfpEnumSubLayer);
+
+    if (Kind == WfpEnumCallout)
+    {
+        for (Entry = WfpCallouts.Flink; Entry != &WfpCallouts && (Ids == NULL || Count < Max); Entry = Entry->Flink)
+        {
+            Callout = CONTAINING_RECORD(Entry, WFP_CALLOUT, Link);
+            if (WfpCalloutMatchesEnumLocked(Callout, Template))
+            {
+                if (Ids != NULL)
+                {
+                    Ids[Count] = Callout->Id;
+                }
+                Count++;
+            }
+        }
+        return Count;
+    }
+
+    for (Entry = WfpSubLayers.Flink; Entry != &WfpSubLayers && (Ids == NULL || Count < Max); Entry = Entry->Flink)
+    {
+        SubLayer = CONTAINING_RECORD(Entry, WFP_SUBLAYER, Link);
+        if (WfpSubLayerMatchesEnumLocked(SubLayer, Template))
+        {
+            if (Ids != NULL)
+            {
+                Ids[Count] = SubLayer->Id;
+            }
+            Count++;
+        }
+    }
+    return Count;
+}
+
+static
+PVOID
+WfpFindEnumObjectLocked(
+    _In_ WFP_ENUM_KIND Kind,
+    _In_ UINT64 Id)
+{
+    PWFP_SUBLAYER SubLayer;
+    PWFP_CALLOUT Callout;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Kind == WfpEnumCallout || Kind == WfpEnumSubLayer);
+
+    if (Kind == WfpEnumCallout)
+    {
+        Callout = Id <= MAXUINT32 ? WfpFindCalloutById((UINT32)Id) : NULL;
+        return Callout != NULL && WfpCalloutMatchesEnumLocked(Callout, NULL) ? Callout : NULL;
+    }
+
+    for (Entry = WfpSubLayers.Flink; Entry != &WfpSubLayers; Entry = Entry->Flink)
+    {
+        SubLayer = CONTAINING_RECORD(Entry, WFP_SUBLAYER, Link);
+        if (SubLayer->Id == Id)
+        {
+            return WfpSubLayerMatchesEnumLocked(SubLayer, NULL) ? SubLayer : NULL;
+        }
+    }
+    return NULL;
+}
+
+static
+SIZE_T
+WfpEnumEntrySizeLocked(
+    _In_ WFP_ENUM_KIND Kind,
+    _In_ PVOID Object)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    if (Kind == WfpEnumCallout)
+    {
+        return ALIGN_UP_BY(sizeof(FWPM_CALLOUT0), sizeof(UINT64)) +
+               WfpManagementCopySize(((PWFP_CALLOUT)Object)->Management);
+    }
+    ASSERT(Kind == WfpEnumSubLayer);
+    return ALIGN_UP_BY(sizeof(FWPM_SUBLAYER0), sizeof(UINT64)) +
+           WfpManagementCopySize(&((PWFP_SUBLAYER)Object)->Management);
+}
+
+static
+VOID
+WfpBuildEnumEntryLocked(
+    _In_ WFP_ENUM_KIND Kind,
+    _In_ PVOID Object,
+    _Out_writes_bytes_(Size) PVOID Copy,
+    _In_ SIZE_T Size)
+{
+    FWPM_SUBLAYER0 *SubLayerCopy;
+    FWPM_CALLOUT0 *CalloutCopy;
+    PWFP_SUBLAYER SubLayer;
+    PWFP_CALLOUT Callout;
+    PUCHAR Cursor;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Size == WfpEnumEntrySizeLocked(Kind, Object));
+
+    RtlZeroMemory(Copy, Size);
+    if (Kind == WfpEnumCallout)
+    {
+        Callout = Object;
+        CalloutCopy = Copy;
+        Cursor = (PUCHAR)Copy + ALIGN_UP_BY(sizeof(*CalloutCopy), sizeof(UINT64));
+        CalloutCopy->calloutKey = Callout->Key;
+        CalloutCopy->flags = Callout->Management->Flags | (Callout->Registered ? FWPM_CALLOUT_FLAG_REGISTERED : 0);
+        CalloutCopy->applicableLayer = WfpLayers[Callout->LayerId].Key;
+        CalloutCopy->calloutId = Callout->Id;
+        WfpCopyManagement(Callout->Management, &CalloutCopy->displayData, &CalloutCopy->providerKey,
+                          &CalloutCopy->providerData, &Cursor);
+    }
+    else
+    {
+        ASSERT(Kind == WfpEnumSubLayer);
+        SubLayer = Object;
+        SubLayerCopy = Copy;
+        Cursor = (PUCHAR)Copy + ALIGN_UP_BY(sizeof(*SubLayerCopy), sizeof(UINT64));
+        SubLayerCopy->subLayerKey = SubLayer->Key;
+        SubLayerCopy->flags = SubLayer->Management.Flags;
+        SubLayerCopy->weight = SubLayer->Weight;
+        WfpCopyManagement(&SubLayer->Management, &SubLayerCopy->displayData, &SubLayerCopy->providerKey,
+                          &SubLayerCopy->providerData, &Cursor);
+    }
+    ASSERT(Cursor == (PUCHAR)Copy + Size);
+}
+
+static
+NTSTATUS
+WfpCreateEnum(
+    _In_ HANDLE EngineHandle,
+    _In_ WFP_ENUM_KIND Kind,
+    _In_opt_ const VOID *Template,
+    _Out_ HANDLE *EnumHandle)
+{
+    PWFP_SESSION Session;
+    PWFP_ENUM Enum;
+    ULONG Count;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (EnumHandle == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    *EnumHandle = NULL;
+
+    WfpInitialize();
+    Session = WfpFindSession(EngineHandle);
+    if (Session == NULL)
+    {
+        return STATUS_INVALID_HANDLE;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Count = WfpCollectEnumLocked(Kind, Template, NULL, 0);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    Enum = ExAllocatePoolWithTag(NonPagedPoolNx,
+                                 FIELD_OFFSET(WFP_ENUM, Ids) + max(Count, 1UL) * sizeof(UINT64),
+                                 WFP_TAG);
+    if (Enum == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Enum->Owner = Session;
+    Enum->Kind = Kind;
+    Enum->Next = 0;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Enum->Count = WfpCollectEnumLocked(Kind, Template, Enum->Ids, Count);
+    if (WfpFindSessionLocked(EngineHandle) != Session)
+    {
+        KeReleaseSpinLock(&WfpLock, OldIrql);
+        ExFreePoolWithTag(Enum, WFP_TAG);
+        return STATUS_INVALID_HANDLE;
+    }
+    InsertTailList(&WfpEnums, &Enum->Link);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    ASSERT(Enum->Count <= Count);
+    *EnumHandle = (HANDLE)Enum;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+WfpEnumObjects(
+    _In_ HANDLE EngineHandle,
+    _In_ HANDLE EnumHandle,
+    _In_ WFP_ENUM_KIND Kind,
+    _In_ UINT32 Requested,
+    _Out_ PVOID **Entries,
+    _Out_ UINT32 *Returned)
+{
+    PWFP_SESSION Session;
+    PWFP_ENUM Enum;
+    PVOID *Array = NULL;
+    PVOID Object;
+    PUCHAR Cursor;
+    SIZE_T Size = 0, EntrySize;
+    ULONG Count = 0, Index, End;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (Entries == NULL || Returned == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    *Entries = NULL;
+    *Returned = 0;
+
+    WfpInitialize();
+    Session = WfpFindSession(EngineHandle);
+    if (Session == NULL)
+    {
+        return STATUS_INVALID_HANDLE;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Enum = WfpFindEnumLocked(Session, EnumHandle, Kind);
+    if (Enum == NULL)
+    {
+        KeReleaseSpinLock(&WfpLock, OldIrql);
+        return STATUS_INVALID_HANDLE;
+    }
+
+    ASSERT(Enum->Next <= Enum->Count);
+    for (End = Enum->Next; End < Enum->Count && Count < Requested; End++)
+    {
+        Object = WfpFindEnumObjectLocked(Kind, Enum->Ids[End]);
+        if (Object != NULL)
+        {
+            Size += ALIGN_UP_BY(WfpEnumEntrySizeLocked(Kind, Object), sizeof(UINT64));
+            Count++;
+        }
+    }
+
+    if (Count != 0)
+    {
+        Size += ALIGN_UP_BY(Count * sizeof(*Array), sizeof(UINT64));
+        Array = ExAllocatePoolWithTag(NonPagedPoolNx, Size, WFP_TAG);
+    }
+    if (Count != 0 && Array == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    else if (Count != 0)
+    {
+        Cursor = (PUCHAR)Array + ALIGN_UP_BY(Count * sizeof(*Array), sizeof(UINT64));
+        Count = 0;
+        for (Index = Enum->Next; Index < End; Index++)
+        {
+            Object = WfpFindEnumObjectLocked(Kind, Enum->Ids[Index]);
+            if (Object != NULL)
+            {
+                EntrySize = WfpEnumEntrySizeLocked(Kind, Object);
+                Array[Count++] = Cursor;
+                WfpBuildEnumEntryLocked(Kind, Object, Cursor, EntrySize);
+                Cursor += ALIGN_UP_BY(EntrySize, sizeof(UINT64));
+            }
+        }
+        ASSERT(Cursor == (PUCHAR)Array + Size);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Enum->Next = End;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (NT_SUCCESS(Status) && Count != 0)
+    {
+        *Entries = Array;
+        *Returned = Count;
+    }
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+FwpmCalloutCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_CALLOUT_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle)
+{
+    return WfpCreateEnum(engineHandle, WfpEnumCallout, enumTemplate, enumHandle);
+}
+
+NTSTATUS
+NTAPI
+FwpmCalloutEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_CALLOUT0 ***entries,
+    _Out_ UINT32 *numEntriesReturned)
+{
+    return WfpEnumObjects(engineHandle, enumHandle, WfpEnumCallout, numEntriesRequested,
+                          (PVOID **)entries, numEntriesReturned);
+}
+
+NTSTATUS
+NTAPI
+FwpmCalloutDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle)
+{
+    return WfpDestroyEnum(engineHandle, enumHandle, WfpEnumCallout);
+}
+
+NTSTATUS
+NTAPI
+FwpmSubLayerCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_SUBLAYER_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle)
+{
+    return WfpCreateEnum(engineHandle, WfpEnumSubLayer, enumTemplate, enumHandle);
+}
+
+NTSTATUS
+NTAPI
+FwpmSubLayerEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_SUBLAYER0 ***entries,
+    _Out_ UINT32 *numEntriesReturned)
+{
+    return WfpEnumObjects(engineHandle, enumHandle, WfpEnumSubLayer, numEntriesRequested,
+                          (PVOID **)entries, numEntriesReturned);
+}
+
+NTSTATUS
+NTAPI
+FwpmSubLayerDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle)
+{
+    return WfpDestroyEnum(engineHandle, enumHandle, WfpEnumSubLayer);
 }
 
 static

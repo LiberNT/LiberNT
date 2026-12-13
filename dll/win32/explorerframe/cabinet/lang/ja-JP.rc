@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "クイック アクセスを表示する"
     IDS_CAB_TITLE "エクスプローラー"
     IDS_CAB_TITLE_FORMAT "%s - エクスプローラー"
+    IDS_CAB_HOME "ホーム"
+    IDS_CAB_PINNED "ピン留め"
+    IDS_CAB_LOCATION "場所"
+    IDS_CAB_NEW_FOLDER "新しいフォルダー"
 END

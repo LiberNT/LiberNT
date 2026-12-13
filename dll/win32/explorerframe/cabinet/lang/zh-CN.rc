@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "显示快速访问"
     IDS_CAB_TITLE "文件资源管理器"
     IDS_CAB_TITLE_FORMAT "%s - 文件资源管理器"
+    IDS_CAB_HOME "主页"
+    IDS_CAB_PINNED "已固定"
+    IDS_CAB_LOCATION "位置"
+    IDS_CAB_NEW_FOLDER "新建文件夹"
 END

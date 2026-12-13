@@ -204,6 +204,7 @@ IntSetUpdateLayeredAttributes(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info)
    pLrdProp->PixelAlpha = PixelAlpha;
    pLrdProp->UpdateLayered = TRUE;
    pLrdProp->Flags = Flags;
+   pLrdProp->InputTransparent = (Flags & ULW_ALPHA) && Alpha == 0;
    if (Changed)
       IntCompositionDamageWindowMetadata(pWnd);
    return TRUE;
@@ -259,6 +260,8 @@ IntUpdateLayeredWindowI( PWND pWnd,
       Window.bottom += Offset.cy;
       flags &= ~SWP_NOSIZE;
    }
+
+   co_WinPosSetWindowPosSilent(pWnd, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, flags);
 
    if (info->hdcSrc)
    {
@@ -397,9 +400,15 @@ IntUpdateLayeredWindowI( PWND pWnd,
          DceResetActiveDCEs(pWnd);
    }
    else
+   {
       ret = TRUE;
+      if (IntIsUpdateLayeredWindow(pWnd) && !IntSetUpdateLayeredAttributes(pWnd, info))
+      {
+         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+         ret = FALSE;
+      }
+   }
 
-   co_WinPosSetWindowPosSilent(pWnd, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, flags);
    return ret;
 }
 
@@ -523,7 +532,7 @@ NtUserUpdateLayeredWindow(
 {
    UPDATELAYEREDWINDOWINFO info;
    POINT Dst, Src; 
-   SIZE Size;
+   SIZE Size = { 0, 0 };
    RECT Dirty;
    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, 0 };
    PWND pWnd;
@@ -549,8 +558,11 @@ NtUserUpdateLayeredWindow(
          ProbeForRead(pptSrc, sizeof(POINT), 1);
          Src = *pptSrc;
       }
-      ProbeForRead(psize, sizeof(SIZE), 1);
-      Size = *psize;
+      if (psize)
+      {
+         ProbeForRead(psize, sizeof(SIZE), 1);
+         Size = *psize;
+      }
       if (pblend)
       {
          ProbeForRead(pblend, sizeof(BLENDFUNCTION), 1);
@@ -582,7 +594,8 @@ NtUserUpdateLayeredWindow(
    {
       INT X = pptDst ? Dst.x : 0, Y = pptDst ? Dst.y : 0;
 
-      UserDpiWindowPosToPhysical(pWnd, &X, &Y, (PINT)&Size.cx, (PINT)&Size.cy, pptDst ? 0 : SWP_NOMOVE);
+      UserDpiWindowPosToPhysical(pWnd, &X, &Y, (PINT)&Size.cx, (PINT)&Size.cy,
+                                 (pptDst ? 0 : SWP_NOMOVE) | (psize ? 0 : SWP_NOSIZE));
       Dst.x = X;
       Dst.y = Y;
    }
@@ -590,7 +603,7 @@ NtUserUpdateLayeredWindow(
    info.cbSize   = sizeof(info);
    info.hdcDst   = hdcDst;
    info.pptDst   = pptDst? &Dst : NULL;
-   info.psize    = &Size;
+   info.psize    = psize ? &Size : NULL;
    info.hdcSrc   = hdcSrc;
    info.pptSrc   = pptSrc ? &Src : NULL;
    info.crKey    = crKey;

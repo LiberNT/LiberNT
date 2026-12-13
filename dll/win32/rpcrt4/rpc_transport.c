@@ -224,20 +224,6 @@ rpcrt4_create_pipe_security(PSECURITY_DESCRIPTOR *SecDesc)
         goto Quit;
     }
 
-    if (!SetSecurityDescriptorOwner(AbsSD, AdminsSid, FALSE))
-    {
-        ErrCode = GetLastError();
-        ERR("rpcrt4_create_pipe_security(): Failed to set SD owner (error %lu)\n", ErrCode);
-        goto Quit;
-    }
-
-    if (!SetSecurityDescriptorGroup(AbsSD, AdminsSid, FALSE))
-    {
-        ErrCode = GetLastError();
-        ERR("rpcrt4_create_pipe_security(): Failed to set SD group (error %lu)\n", ErrCode);
-        goto Quit;
-    }
-
     if (MakeSelfRelativeSD(AbsSD, NULL, &RelSDSize) ||
         (GetLastError() != ERROR_INSUFFICIENT_BUFFER))
     {

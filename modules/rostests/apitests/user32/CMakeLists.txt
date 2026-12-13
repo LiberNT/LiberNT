@@ -88,6 +88,7 @@ list(APPEND SOURCE
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
     RetainedDCResize.c
+    ScreenDcShrink.c
     WindowRegionDC.c
     GetIconInfo.c
     GetKeyboardLayoutName.c
@@ -99,6 +100,7 @@ list(APPEND SOURCE
     GetPeekMessage.c
     GetPointerDevices.c
     GetSetWindowInt.c
+    GetPropRace.c
     GetSystemMetrics.c
     GetTitleBarInfo.c
     GetTitleBarInfoEx.c
@@ -122,11 +124,14 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    LntMenuMetrics.c
+    LntScrollMetrics.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
@@ -163,6 +168,7 @@ list(APPEND SOURCE
     RegisterHotKey.c
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
+    ScrollWidthChildren.c
     ScrollDC.c
     ScrollBarValueRedraw.c
     ScrollRangeDefault.c
@@ -197,8 +203,10 @@ list(APPEND SOURCE
     SystemMenu.c
     TopmostBand.c
     SystemParametersInfo.c
+    WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    TrackPopupMenuPlacement.c
     UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c

@@ -1368,7 +1368,8 @@ co_IntPrintWindow(
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
 
     /* Without composition the window paints into a backing of its own, so windows above it do not show through */
-    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd))
+    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd) &&
+        !IntIsUpdateLayeredWindow(pwndRoot))
     {
         UserRefObjectCo(pwndRoot, &RootRef);
         Redirected = IntCompositionBeginPrintRedirect(pwndRoot);
@@ -2320,8 +2321,8 @@ UserDrawCaptionText(
       r.right -= UserGetSystemMetrics(SM_CYCAPTION) - 1;
       if ((pWnd->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) && !(pWnd->ExStyle & WS_EX_TOOLWINDOW))
       {
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
       }
    }
 

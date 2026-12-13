@@ -9,6 +9,7 @@
 
 #include <commoncontrols.h>
 #include <uxtheme.h>
+#include <shellframe.h>
 
 #define NAMESPACE_TREE_CLASS L"ReactOS Namespace Tree Control"
 
@@ -776,6 +777,20 @@ private:
         return Color == (COLORREF)-1 ? GetSysColor(COLOR_WINDOWTEXT) : Color;
     }
 
+    static BOOL SchemeHighlight(UINT State, COLORREF *Back, COLORREF *Ink)
+    {
+        ShellFrame::BandPalette Palette;
+
+        if (!(State & CDIS_SELECTED))
+            return FALSE;
+        ShellFrame::GetBandPalette(&Palette);
+        if (!Palette.SchemeSelection)
+            return FALSE;
+        *Back = Palette.Selection;
+        *Ink = Palette.SelectionText;
+        return TRUE;
+    }
+
     UINT TreeHighlightAmount(UINT State) const
     {
         BOOL Focus = ::GetFocus() == m_Tree;
@@ -900,8 +915,11 @@ private:
                 if (Amount)
                 {
                     SelectObject(Draw->nmcd.hdc, (HFONT)::SendMessageW(m_Tree, WM_GETFONT, 0, 0));
-                    Draw->clrText = TreeTextColor();
-                    Draw->clrTextBk = BlendTreeColor(TreeBackColor(), Draw->clrText, Amount);
+                    if (!SchemeHighlight(Draw->nmcd.uItemState, &Draw->clrTextBk, &Draw->clrText))
+                    {
+                        Draw->clrText = TreeTextColor();
+                        Draw->clrTextBk = BlendTreeColor(TreeBackColor(), Draw->clrText, Amount);
+                    }
                     Result |= CDRF_NEWFONT;
                 }
                 for (Position = m_Events.GetHeadPosition(); Position;)
@@ -921,6 +939,12 @@ private:
                 Amount = TreeHighlightAmount(Draw->nmcd.uItemState);
                 Fill = Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT) ?
                        BlendTreeColor(TreeBackColor(), TreeTextColor(), Amount) : TreeBackColor();
+                if (Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
+                {
+                    COLORREF Ink;
+
+                    SchemeHighlight(Draw->nmcd.uItemState, &Fill, &Ink);
+                }
                 if (Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
                     RoundTreeHighlight(Draw->nmcd.hdc, Draw->nmcd.rc, Fill, TreeBackColor());
                 for (Position = m_Events.GetHeadPosition(); Position;)

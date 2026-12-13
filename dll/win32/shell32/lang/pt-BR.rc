@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Comentários"
     IDS_SHV_COLUMN_LOCATION "Local"
     IDS_SHV_COLUMN_MODEL "Modelo"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositivos e unidades (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Locais do sistema (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositivos e unidades"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Locais do sistema"
     IDS_COMPUTER_FREE_SPACE "%s livres de %s"
-    IDS_COMPUTER_FOLDERS "Pastas (%u)"
+    IDS_COMPUTER_FOLDERS "Pastas"
 
     /* special folders */
     IDS_DESKTOP "Área de Trabalho"
@@ -941,6 +941,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Abrir"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Esta pasta está vazia."
     IDS_EXPLORE_VERB "E&xplorar"
     IDS_RUNAS_VERB "Executar como..."
     IDS_EDIT_VERB "Editar"
@@ -1055,4 +1056,17 @@ BEGIN
     IDS_FILE_EXPLORER "Explorador de Arquivos"
     IDS_SEARCHBAND_COMMAND "Pesquisar"
     IDS_FOLDERSHORTCUT_TYPE "Atalho de pasta"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

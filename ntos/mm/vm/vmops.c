@@ -1156,6 +1156,11 @@ MiAllocateVirtualMemoryBounded(
             MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
             return Status;
         }
+        if (!MiViewProtectionCompatible(Vad, Protection))
+        {
+            MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+            return STATUS_SECTION_PROTECTION;
+        }
 
         MiSegmentReference(Segment);
         MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);

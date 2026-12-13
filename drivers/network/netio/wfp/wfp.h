@@ -45,6 +45,16 @@ typedef struct _WFP_PROVIDER
     UCHAR State;
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
+typedef struct _WFP_MANAGEMENT
+{
+    PWSTR Name;
+    PWSTR Description;
+    UINT32 Flags;
+    BOOLEAN HasProvider;
+    GUID ProviderKey;
+    FWP_BYTE_BLOB ProviderData;
+} WFP_MANAGEMENT, *PWFP_MANAGEMENT;
+
 typedef struct _WFP_SUBLAYER
 {
     LIST_ENTRY Link;
@@ -52,6 +62,8 @@ typedef struct _WFP_SUBLAYER
     UINT16 Weight;
     PWFP_SESSION Owner;
     UCHAR State;
+    UINT64 Id;
+    WFP_MANAGEMENT Management;
 } WFP_SUBLAYER, *PWFP_SUBLAYER;
 
 typedef struct _WFP_CALLOUT
@@ -72,6 +84,7 @@ typedef struct _WFP_CALLOUT
     FWPS_CALLOUT_FLOW_DELETE_NOTIFY_FN0 FlowDeleteFn;
     LONG FlowContexts;
     LONG Active;
+    PWFP_MANAGEMENT Management;
 } WFP_CALLOUT, *PWFP_CALLOUT;
 
 typedef struct _WFP_FILTER

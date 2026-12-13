@@ -533,6 +533,104 @@ START_TEST(menu)
     test_CShellMenu_with_DeskBar(shellFolder, hmenu);
 }
 
+START_TEST(ShellMergeMenusBitmap)
+{
+    HMENU source = CreatePopupMenu(), target = CreatePopupMenu();
+    HBITMAP bitmap = CreateBitmap(16, 16, 1, 32, NULL);
+    MENUITEMINFOW item = { sizeof(item) };
+    WCHAR text[32] = L"";
+
+    ok(source && target && bitmap, "Setup failed\n");
+    item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP;
+    item.wID = 1;
+    item.dwTypeData = const_cast<LPWSTR>(L"Item");
+    item.hbmpItem = bitmap;
+    ok(InsertMenuItemW(source, 0, TRUE, &item), "InsertMenuItemW failed\n");
+    Shell_MergeMenus(target, source, 0, 100, 0x7FFF, 0);
+    ok_int(GetMenuItemCount(target), 1);
+
+    ZeroMemory(&item, sizeof(item));
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP;
+    item.dwTypeData = text;
+    item.cch = _countof(text);
+    ok(GetMenuItemInfoW(target, 0, TRUE, &item), "GetMenuItemInfoW failed\n");
+    ok_int(item.wID, 101);
+    ok_wstr(text, L"Item");
+    ok_ptr(item.hbmpItem, bitmap);
+
+    DestroyMenu(source);
+    DestroyMenu(target);
+    DeleteObject(bitmap);
+}
+
+START_TEST(StaticVerbIcon)
+{
+    static const WCHAR verbKey[] = L".lntverbicon\\shell\\lntverbicon";
+    WCHAR icon[MAX_PATH + 8], path[MAX_PATH];
+    HKEY key;
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L".lntverbicon\\shell\\lntverbicon\\command", 0, NULL, 0, KEY_WRITE, NULL,
+                        &key, NULL) != ERROR_SUCCESS)
+    {
+        skip("Cannot register the test class\n");
+        return;
+    }
+    RegSetValueExW(key, NULL, 0, REG_SZ, (const BYTE *)L"cmd.exe /c rem", sizeof(L"cmd.exe /c rem"));
+    RegCloseKey(key);
+    GetSystemDirectoryW(icon, MAX_PATH);
+    lstrcatW(icon, L"\\shell32.dll,0");
+    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, verbKey, L"Icon", REG_SZ, icon, (lstrlenW(icon) + 1) * sizeof(WCHAR)),
+            ERROR_SUCCESS);
+
+    GetTempPathW(_countof(path), path);
+    lstrcatW(path, L"verbicon.lntverbicon");
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileW failed\n");
+    CloseHandle(file);
+
+    {
+        CComHeapPtr<ITEMIDLIST_ABSOLUTE> pidl;
+        CComPtr<IShellFolder> folder;
+        CComPtr<IContextMenu> contextMenu;
+        PCUITEMID_CHILD child = NULL;
+        HMENU menu = CreatePopupMenu();
+        BOOL found = FALSE;
+
+        ok_hr(SHParseDisplayName(path, NULL, &pidl, 0, NULL), S_OK);
+        ok_hr(SHBindToParent(pidl, IID_IShellFolder, (void **)&folder, &child), S_OK);
+        if (folder)
+            ok_hr(folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, (void **)&contextMenu), S_OK);
+        if (contextMenu)
+        {
+            HRESULT hr = contextMenu->QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+            ok(SUCCEEDED(hr), "QueryContextMenu returned 0x%lx\n", hr);
+            for (int i = 0; i < GetMenuItemCount(menu); i++)
+            {
+                MENUITEMINFOW item = { sizeof(item), MIIM_ID | MIIM_FTYPE | MIIM_BITMAP };
+                WCHAR verb[64] = L"";
+
+                if (!GetMenuItemInfoW(menu, i, TRUE, &item) || (item.fType & MFT_SEPARATOR) || item.wID < 1 ||
+                    FAILED(contextMenu->GetCommandString(item.wID - 1, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb))) ||
+                    lstrcmpiW(verb, L"lntverbicon"))
+                {
+                    continue;
+                }
+                found = TRUE;
+                ok(item.hbmpItem != NULL, "The verb with an Icon value has no bitmap\n");
+            }
+        }
+        ok(found, "The test verb is not in the menu\n");
+        DestroyMenu(menu);
+    }
+
+    DeleteFileW(path);
+    SHDeleteKeyW(HKEY_CLASSES_ROOT, L".lntverbicon");
+    if (SUCCEEDED(init))
+        CoUninitialize();
+}
+
 struct StartButtonMenuObservation
 {
     DWORD shellProcess;

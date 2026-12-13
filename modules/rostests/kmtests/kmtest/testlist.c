@@ -27,6 +27,7 @@ KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
 KMT_TESTFUNC Test_FltMgrVolInfo;
 KMT_TESTFUNC Test_FltMgrExtras;
+KMT_TESTFUNC Test_FltMgrNames;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
@@ -157,6 +158,7 @@ const KMT_TEST TestList[] =
     { "FltMgrIo",                     Test_FltMgrIo },
     { "FltMgrVolInfo",                Test_FltMgrVolInfo },
     { "FltMgrExtras",                 Test_FltMgrExtras },
+    { "FltMgrNames",                  Test_FltMgrNames },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },

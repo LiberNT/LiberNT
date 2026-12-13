@@ -172,6 +172,7 @@ list(APPEND SOURCE
     NtSetSecurityObjectStatus.c
     PageFileReadAhead.c
     SectionCommitRelease.c
+    SectionReserveCommit.c
     PipeMailslotSecurity.c
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
