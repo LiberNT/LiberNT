@@ -67,27 +67,43 @@ START_TEST(ExitCode)
     WCHAR Temp[MAX_PATH], Package[MAX_PATH];
     DWORD Result, Unapplied;
 
-    GetTempPathW(ARRAYSIZE(Temp), Temp);
-    _snwprintf(Package, ARRAYSIZE(Package), L"%lswusa_apitest.msu", Temp);
-    Package[ARRAYSIZE(Package) - 1] = 0;
-    DeleteFileW(Package);
+    if (!GetTempPathW(ARRAYSIZE(Temp), Temp) || !GetTempFileNameW(Temp, L"msu", 0, Package))
+    {
+        ok(FALSE, "No temporary file, error %lu\n", GetLastError());
+        return;
+    }
+    ok(DeleteFileW(Package), "Could not delete the package, error %lu\n", GetLastError());
 
     Result = RunWusa(Package, L"/quiet /norestart");
     ok(Result == ERROR_FILE_NOT_FOUND, "A missing package returned 0x%lx\n", Result);
 
-    ok(WritePackage(Package, Text, sizeof(Text) - 1), "Could not write the text file, error %lu\n", GetLastError());
-    Result = RunWusa(Package, L"/quiet /norestart");
-    ok(Result == ERROR_INVALID_PARAMETER, "A text file returned 0x%lx\n", Result);
-
-    ok(WritePackage(Package, CabinetWithoutUpdate, sizeof(CabinetWithoutUpdate)), "Could not write the cabinet, error %lu\n", GetLastError());
-    Unapplied = RunWusa(Package, L"/quiet /norestart");
-    ok(Unapplied != ERROR_SUCCESS && Unapplied != ERROR_SUCCESS_REBOOT_REQUIRED, "A cabinet without an update returned 0x%lx\n", Unapplied);
-
     Result = RunWusa(NULL, L"/quiet /norestart");
     ok(Result == ERROR_INVALID_PARAMETER, "No package returned 0x%lx\n", Result);
 
-    Result = RunWusa(Package, L"/bogus /quiet");
-    ok(Result == Unapplied, "An unknown switch changed the result from 0x%lx to 0x%lx\n", Unapplied, Result);
+    if (WritePackage(Package, Text, sizeof(Text) - 1))
+    {
+        Result = RunWusa(Package, L"/quiet /norestart");
+        ok(Result == ERROR_INVALID_DATA || broken(!is_reactos() && Result == ERROR_INVALID_PARAMETER) /* before 24H2 */,
+           "A text file returned 0x%lx\n", Result);
+    }
+    else
+    {
+        ok(FALSE, "Could not write the text file, error %lu\n", GetLastError());
+    }
+
+    if (WritePackage(Package, CabinetWithoutUpdate, sizeof(CabinetWithoutUpdate)))
+    {
+        Unapplied = RunWusa(Package, L"/quiet /norestart");
+        ok(Unapplied == ERROR_FILE_NOT_FOUND || broken(!is_reactos() && Unapplied == (DWORD)REGDB_E_CLASSNOTREG) /* no update service */,
+           "A cabinet without an update returned 0x%lx\n", Unapplied);
+
+        Result = RunWusa(Package, L"/bogus /quiet");
+        ok(Result == Unapplied, "An unknown switch changed the result from 0x%lx to 0x%lx\n", Unapplied, Result);
+    }
+    else
+    {
+        ok(FALSE, "Could not write the cabinet, error %lu\n", GetLastError());
+    }
 
     DeleteFileW(Package);
 }

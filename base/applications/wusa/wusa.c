@@ -2,7 +2,8 @@
  * PROJECT:     LiberNT Standalone Update Installer
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check a standalone update package and report why it is not installed
- * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2018 Denis Malikov (filedem@gmail.com)
+ *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "wusa.h"
@@ -34,6 +35,23 @@ ParseOptions(
     }
 }
 
+static UINT
+CALLBACK
+FindScanCabinet(
+    _In_ PVOID Context,
+    _In_ UINT Notification,
+    _In_ UINT_PTR Param1,
+    _In_ UINT_PTR Param2)
+{
+    PFILE_IN_CABINET_INFO_W Info = (PFILE_IN_CABINET_INFO_W)Param1;
+
+    if (Notification != SPFILENOTIFY_FILEINCABINET)
+        return NO_ERROR;
+    if (_wcsicmp(Info->NameInCabinet, L"WSUSSCAN.cab") == 0)
+        *(PBOOL)Context = TRUE;
+    return FILEOP_SKIP;
+}
+
 static DWORD
 CheckPackage(
     _In_ PCWSTR Package)
@@ -41,6 +59,7 @@ CheckPackage(
     static const BYTE Cabinet[] = { 'M', 'S', 'C', 'F' };
     BYTE Signature[sizeof(Cabinet)];
     DWORD Error, Read = 0;
+    BOOL HasScanCabinet = FALSE;
     HANDLE File;
 
     File = CreateFileW(Package, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -51,7 +70,13 @@ CheckPackage(
     if (Error != ERROR_SUCCESS)
         return Error;
     if (Read != sizeof(Signature) || memcmp(Signature, Cabinet, sizeof(Cabinet)) != 0)
-        return ERROR_INVALID_PARAMETER;
+        return ERROR_INVALID_DATA;
+
+    /* The scan cabinet describes the update, and every package has one */
+    if (!SetupIterateCabinetW(Package, 0, FindScanCabinet, &HasScanCabinet))
+        return GetLastError();
+    if (!HasScanCabinet)
+        return ERROR_FILE_NOT_FOUND;
 
     /* TODO: install the packages of an update that applies to this system */
     return (DWORD)WU_E_NOT_APPLICABLE;
