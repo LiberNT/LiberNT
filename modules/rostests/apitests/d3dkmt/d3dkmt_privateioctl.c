@@ -179,4 +179,16 @@ START_TEST(privateioctl)
     Present.Flags.ColorFill = 1;
     TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_PRESENT, &Present, sizeof(Present), "IOCTL_D3DKMT_PRESENT");
     CloseHandle(Device);
+
+    Device = CreateFileW(L"\\\\?\\GLOBALROOT\\Device\\Video0", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (Device == INVALID_HANDLE_VALUE)
+    {
+        skip("Cannot open \\Device\\Video0 for private IOCTL isolation tests (error %lu)\n", GetLastError());
+        return;
+    }
+    TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_GETDISPLAYMODELIST, &ModeList, sizeof(ModeList), "IOCTL_D3DKMT_GETDISPLAYMODELIST on the display device");
+    TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_QUERYRESOURCEINFO, &ResourceInfo, sizeof(ResourceInfo), "IOCTL_D3DKMT_QUERYRESOURCEINFO on the display device");
+    TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_OPENRESOURCE, &OpenResource, sizeof(OpenResource), "IOCTL_D3DKMT_OPENRESOURCE on the display device");
+    TestD3dkmtIoctlDenied(Device, IOCTL_D3DKMT_PRESENT, &Present, sizeof(Present), "IOCTL_D3DKMT_PRESENT on the display device");
+    CloseHandle(Device);
 }

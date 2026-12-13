@@ -129,6 +129,7 @@ list(APPEND SOURCE
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
+    MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
     MenuKeyboardCues.c
