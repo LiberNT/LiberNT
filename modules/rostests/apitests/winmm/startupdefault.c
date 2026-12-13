@@ -16,6 +16,8 @@
 #include <ndk/exfuncs.h>
 #include <ndk/ketypes.h>
 
+#define GUARD_TIMEOUT 60000
+
 struct endpoint
 {
     IMMDevice IMMDevice_iface;
@@ -31,10 +33,12 @@ static const struct failure
 {
     const char *name;
     EDataFlow flow;
-    enum { FAIL_ENUMERATION = 1, FAIL_ITEM, FAIL_ID, FAIL_NAME } step;
+    enum { FAIL_ENUMERATION = 1, FAIL_ITEM, FAIL_ID, FAIL_NAME, FAIL_LOCK } step;
     UINT index;
 } *failure;
-static const struct endpoint *opened;
+static const struct endpoint *opened, *initialized;
+static WCHAR *live_ids[16];
+static BOOL fail_lock;
 
 static struct endpoint *impl_from_device(IMMDevice *iface)
 {
@@ -145,10 +149,19 @@ static HRESULT WINAPI device_OpenPropertyStore(IMMDevice *iface, DWORD access, I
 
 static HRESULT WINAPI device_GetId(IMMDevice *iface, WCHAR **id)
 {
+    HRESULT hr;
+    UINT i;
+
     *id = NULL;
     if (fails_at(impl_from_device(iface), FAIL_ID))
         return E_FAIL;
-    return copy_string(impl_from_device(iface)->id, id);
+    initialized = impl_from_device(iface);
+    hr = copy_string(initialized->id, id);
+    for (i = 0; i < ARRAYSIZE(live_ids) && live_ids[i]; i++)
+        ;
+    if (SUCCEEDED(hr) && i < ARRAYSIZE(live_ids))
+        live_ids[i] = *id;
+    return hr;
 }
 
 static HRESULT WINAPI device_GetState(IMMDevice *iface, DWORD *state)
@@ -184,6 +197,60 @@ static struct endpoint endpoints[2][2] =
 static BOOL fails_at(const struct endpoint *endpoint, int step)
 {
     return failure && failure->step == step && endpoint == &endpoints[failure->flow][failure->index];
+}
+
+/* winmm gets no lock for the endpoint whose id it has just read, or for a device that it opens */
+static BOOL WINAPI init_lock(CRITICAL_SECTION *lock, DWORD spin, DWORD flags)
+{
+    if (fail_lock || (initialized && fails_at(initialized, FAIL_LOCK)))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    return InitializeCriticalSectionEx(lock, spin, flags);
+}
+
+static void WINAPI free_id(void *memory)
+{
+    UINT i;
+
+    for (i = 0; memory && i < ARRAYSIZE(live_ids); i++)
+    {
+        if (live_ids[i] == memory)
+            live_ids[i] = NULL;
+    }
+    CoTaskMemFree(memory);
+}
+
+static BOOL hook_winmm_import(const char *name, void *function)
+{
+    BYTE *base = (BYTE *)GetModuleHandleW(L"winmm.dll");
+    const IMAGE_NT_HEADERS *headers = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const IMAGE_IMPORT_DESCRIPTOR *import;
+    const IMAGE_THUNK_DATA *names;
+    IMAGE_THUNK_DATA *thunk;
+    DWORD old;
+
+    import = (IMAGE_IMPORT_DESCRIPTOR *)(base +
+             headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; import->Name; import++)
+    {
+        if (!import->OriginalFirstThunk)
+            continue;
+        names = (IMAGE_THUNK_DATA *)(base + import->OriginalFirstThunk);
+        thunk = (IMAGE_THUNK_DATA *)(base + import->FirstThunk);
+        for (; names->u1.AddressOfData; names++, thunk++)
+        {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) ||
+                strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(base + names->u1.AddressOfData))->Name, name))
+                continue;
+            if (!VirtualProtect(thunk, sizeof(*thunk), PAGE_READWRITE, &old))
+                return FALSE;
+            thunk->u1.Function = (ULONG_PTR)function;
+            return VirtualProtect(thunk, sizeof(*thunk), old, &old);
+        }
+    }
+    return FALSE;
 }
 
 struct collection
@@ -414,6 +481,9 @@ static void check_failed_start(void)
 {
     WCHAR id[128];
     MMRESULT mr;
+    UINT i;
+
+    memset(live_ids, 0, sizeof(live_ids));
 
     ok(waveOutGetNumDevs() == 0, "%s: waveOutGetNumDevs returned devices\n", failure->name);
     ok(waveInGetNumDevs() == 0, "%s: waveInGetNumDevs returned devices\n", failure->name);
@@ -422,6 +492,26 @@ static void check_failed_start(void)
     ok(mr == MMSYSERR_INVALHANDLE, "%s: output 0: %u\n", failure->name, mr);
     mr = waveInMessage((HWAVEIN)0, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
     ok(mr == MMSYSERR_INVALHANDLE, "%s: input 0: %u\n", failure->name, mr);
+    for (i = 0; i < ARRAYSIZE(live_ids); i++)
+        ok(!live_ids[i], "%s: winmm kept the id %ls\n", failure->name, live_ids[i]);
+}
+
+/* The open fails before winmm reaches the endpoint, and the next one works */
+static void check_failed_open(void)
+{
+    WAVEFORMATEX format = { WAVE_FORMAT_PCM, 2, 48000, 48000 * 4, 4, 16, 0 };
+    HWAVEOUT wave_out;
+    HWAVEIN wave_in;
+    MMRESULT mr;
+
+    opened = NULL;
+    fail_lock = TRUE;
+    mr = waveOutOpen(&wave_out, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    ok(mr == MMSYSERR_ALLOCATED, "waveOutOpen without a lock: %u\n", mr);
+    mr = waveInOpen(&wave_in, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL);
+    ok(mr == MMSYSERR_ALLOCATED, "waveInOpen without a lock: %u\n", mr);
+    fail_lock = FALSE;
+    ok(opened == NULL, "winmm opened %ls without a lock\n", opened ? opened->name : L"nothing");
 }
 
 static const struct failure failures[] =
@@ -431,10 +521,12 @@ static const struct failure failures[] =
     { "no default output", eRender, FAIL_ITEM, 0 },
     { "second output without an id", eRender, FAIL_ID, 1 },
     { "second output without a name", eRender, FAIL_NAME, 1 },
+    { "second output without a lock", eRender, FAIL_LOCK, 1 },
     { "no second input", eCapture, FAIL_ITEM, 1 },
     { "no default input", eCapture, FAIL_ITEM, 0 },
     { "second input without an id", eCapture, FAIL_ID, 1 },
     { "second input without a name", eCapture, FAIL_NAME, 1 },
+    { "second input without a lock", eCapture, FAIL_LOCK, 1 },
 };
 
 /* Without a default device the endpoints keep the order in which they were enumerated */
@@ -515,7 +607,7 @@ static DWORD WINAPI voicecom_reader(void *param)
 
 static DWORD WINAPI default_changer(void *param)
 {
-    EDataFlow flow = *(EDataFlow *)param;
+    EDataFlow flow = (EDataFlow)(ULONG_PTR)param;
 
     IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, flow, eConsole, faulting_id);
     return 0;
@@ -569,17 +661,21 @@ static NTSTATUS query_lock_wait(void *buffer, ULONG size, DWORD id, BOOL *waits)
     return STATUS_NOT_FOUND;
 }
 
-/* The index of the communications device belongs to the map: nobody reads it in the middle of an update */
-static void check_read_during_update(EDataFlow flow, const struct endpoint *new_default, DWORD expected)
+/* The index of the communications device belongs to the map: nobody reads it in the middle of an update.
+   Returns FALSE when a thread still runs, which then keeps using the events and the memory of this check */
+static BOOL check_read_during_update(EDataFlow flow, const struct endpoint *new_default, DWORD expected)
 {
-    struct voicecom_read read = { flow == eRender };
+    static struct voicecom_read read;
     HANDLE reader = NULL, changer = NULL, waits[2];
     ULONG size = 4 * 1024 * 1024;
-    BOOL returned = FALSE, waiting = FALSE;
+    BOOL returned = FALSE, waiting = FALSE, ready, paused = FALSE, ended = TRUE;
     NTSTATUS status = STATUS_SUCCESS;
     void *buffer, *handler;
     DWORD reader_id, old;
+    ULONGLONG deadline;
 
+    memset(&read, 0, sizeof(read));
+    read.is_out = flow == eRender;
     reader_reads = FALSE;
     update_paused = CreateEventW(NULL, TRUE, FALSE, NULL);
     update_continue = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -603,33 +699,42 @@ static void check_read_during_update(EDataFlow flow, const struct endpoint *new_
     ok(reader != NULL, "flow %u: CreateThread failed, error %lu\n", flow, GetLastError());
     if (!reader)
         goto done;
-    WaitForSingleObject(reader_ready, INFINITE);
-    changer = CreateThread(NULL, 0, default_changer, &flow, 0, NULL);
-    ok(changer != NULL, "flow %u: CreateThread failed, error %lu\n", flow, GetLastError());
+    ready = WaitForSingleObject(reader_ready, GUARD_TIMEOUT) == WAIT_OBJECT_0;
+    ok(ready, "flow %u: the reader did not get the communications device\n", flow);
+    if (ready)
+    {
+        changer = CreateThread(NULL, 0, default_changer, (void *)(ULONG_PTR)flow, 0, NULL);
+        ok(changer != NULL, "flow %u: CreateThread failed, error %lu\n", flow, GetLastError());
+    }
     if (changer)
     {
         waits[0] = update_paused;
         waits[1] = changer;
-        ok(WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0, "flow %u: the update did not stop\n", flow);
+        paused = WaitForMultipleObjects(2, waits, FALSE, GUARD_TIMEOUT) == WAIT_OBJECT_0;
+        ok(paused, "flow %u: the update did not stop\n", flow);
     }
     SetEvent(reader_start);
-    while (changer && NT_SUCCESS(status) && !waiting)
+    if (paused)
     {
-        if (InterlockedCompareExchange(&reader_reads, 0, 0))
-            status = query_lock_wait(buffer, size, reader_id, &waiting);
-        if (WaitForSingleObject(reader, 0) != WAIT_TIMEOUT)
+        deadline = GetTickCount64() + GUARD_TIMEOUT;
+        while (NT_SUCCESS(status) && !waiting && !returned && GetTickCount64() < deadline)
         {
-            returned = TRUE;
-            break;
+            if (InterlockedCompareExchange(&reader_reads, 0, 0))
+                status = query_lock_wait(buffer, size, reader_id, &waiting);
+            returned = WaitForSingleObject(reader, 0) != WAIT_TIMEOUT;
+            SwitchToThread();
         }
-        SwitchToThread();
+        ok(returned || waiting, "flow %u: the state of the reader is unknown, status %#lx\n", flow, status);
+        ok(!returned, "flow %u: the communications device was read during an update of the device map\n", flow);
     }
-    ok(returned || NT_SUCCESS(status), "flow %u: the state of the reader is unknown, status %#lx\n", flow, status);
-    ok(!returned, "flow %u: the communications device was read during an update of the device map\n", flow);
     SetEvent(update_continue);
-    if (changer)
-        WaitForSingleObject(changer, INFINITE);
-    WaitForSingleObject(reader, INFINITE);
+    if (changer && WaitForSingleObject(changer, GUARD_TIMEOUT) != WAIT_OBJECT_0)
+        ended = FALSE;
+    if (WaitForSingleObject(reader, GUARD_TIMEOUT) != WAIT_OBJECT_0)
+        ended = FALSE;
+    ok(ended, "flow %u: a thread did not end\n", flow);
+    if (!ended)
+        return FALSE;
     ok(read.mr == MMSYSERR_NOERROR && read.device == expected, "flow %u: result %u, device %ld, expected %lu\n", flow,
        read.mr, (LONG)read.device, expected);
 
@@ -652,6 +757,7 @@ done:
         CloseHandle(update_continue);
     if (update_paused)
         CloseHandle(update_paused);
+    return TRUE;
 }
 
 START_TEST(startupdefault)
@@ -661,6 +767,7 @@ START_TEST(startupdefault)
     UINT count, i;
     char **argv;
     int argc = winetest_get_mainargs(&argv);
+    BOOL hooked;
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx %08lx\n", hr);
@@ -688,10 +795,13 @@ START_TEST(startupdefault)
     if (enumerators_created)
     {
         ok(count == 0, "waveOutGetNumDevs %u after a failed start\n", count);
+        hooked = hook_winmm_import("InitializeCriticalSectionEx", init_lock) && hook_winmm_import("CoTaskMemFree", free_id);
+        ok(hooked, "winmm's imports could not be replaced, error %lu\n", GetLastError());
         for (i = 0; i < ARRAYSIZE(failures); i++)
         {
             failure = &failures[i];
-            check_failed_start();
+            if (hooked)
+                check_failed_start();
         }
         failure = NULL;
         run_no_default(argv[0]);
@@ -710,13 +820,16 @@ START_TEST(startupdefault)
         ok(winmm_client != NULL, "winmm registered no notification client\n");
         if (count == 2 && winmm_client)
         {
+            check_failed_open();
             check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eRender, eConsole, endpoints[eRender][0].id);
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eCapture, eConsole, endpoints[eCapture][0].id);
             check_default(&endpoints[eRender][0], &endpoints[eCapture][0]);
-            check_read_during_update(eRender, &endpoints[eRender][1], 1);
-            check_read_during_update(eCapture, &endpoints[eCapture][1], 1);
-            check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
+            if (check_read_during_update(eRender, &endpoints[eRender][1], 1) &&
+                check_read_during_update(eCapture, &endpoints[eCapture][1], 1))
+            {
+                check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
+            }
         }
     }
 
