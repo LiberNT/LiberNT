@@ -547,6 +547,8 @@ void ApplySurfaceUpdate(const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec)
     S->Desc.Height = Rec->Height;
     S->Desc.Format = Rec->Format;
     S->Desc.Flags = Rec->Flags;
+    S->Desc.SourceWidth = Rec->SourceWidth;
+    S->Desc.SourceHeight = Rec->SourceHeight;
     S->HasData = Rec->GlobalShare != 0 && Rec->Width != 0 && Rec->Height != 0;
     if (S->HasData)
         S->HasRetained = FALSE;
@@ -715,6 +717,8 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                                                 NewSurf->Desc.UpdateId = 0;
                                                 NewSurf->Desc.Width = OldDesc.Width;
                                                 NewSurf->Desc.Height = OldDesc.Height;
+                                                NewSurf->Desc.SourceWidth = OldDesc.SourceWidth;
+                                                NewSurf->Desc.SourceHeight = OldDesc.SourceHeight;
                                                 NewSurf->Desc.Format = OldDesc.Format;
                                                 NewSurf->Desc.Flags = OldDesc.Flags;
                                                 NewSurf->HasRetained = TRUE;

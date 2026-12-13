@@ -282,6 +282,8 @@ CmBattUnload(IN PDRIVER_OBJECT DriverObject)
         /* Get rid of it */
         ExUnregisterCallback(CmBattPowerCallBackRegistration);
         ObDereferenceObject(CmBattPowerCallBackObject);
+        KeCancelTimer(&CmBattWakeDpcTimerObject);
+        KeFlushQueuedDpcs();
     }
 
     /* Free the registry buffer if it exists */
@@ -1843,6 +1845,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
         else
         {
             ObDereferenceObject(CmBattPowerCallBackObject);
+            CmBattPowerCallBackObject = NULL;
             if (CmBattDebug & CMBATT_GENERIC_WARNING)
                 DbgPrint("CmBattRegisterPowerCallBack: ExRegisterCallback failed.\n");
         }
