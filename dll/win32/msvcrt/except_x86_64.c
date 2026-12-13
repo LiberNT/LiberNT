@@ -203,6 +203,8 @@ void __cdecl _local_unwind( void *frame, void *target )
 }
 
 #define FPIEEE_RECORD64_SIZE 112
+#define FPIEEE_XSTATE_AVX 2
+
 #define FPIEEE_OPERAND1_OFFSET 16
 #define FPIEEE_OPERAND2_OFFSET 48
 #define FPIEEE_RESULT_OFFSET 80
@@ -1256,11 +1258,12 @@ static ULONG64 evaluate_packed_double_lane( ULONG operation, ULONG64 left_bits, 
 }
 
 static void evaluate_packed_double_result( ULONG operation, const unsigned char *left,
-                                           const unsigned char *right, unsigned char *result )
+                                           const unsigned char *right, unsigned char *result,
+                                           ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 left_lane;
         ULONG64 right_lane;
@@ -1275,11 +1278,12 @@ static void evaluate_packed_double_result( ULONG operation, const unsigned char 
 }
 
 static void collect_packed_double_lane_flags( ULONG operation, const unsigned char *left,
-                                               const unsigned char *right, ULONG *lane_flags )
+                                               const unsigned char *right, ULONG *lane_flags,
+                                               ULONG lane_count )
 {
     ULONG lane;
 
-    for (lane = 0; lane < 2; lane++)
+    for (lane = 0; lane < lane_count; lane++)
     {
         ULONG64 left_lane;
         ULONG64 right_lane;
@@ -1292,13 +1296,14 @@ static void collect_packed_double_lane_flags( ULONG operation, const unsigned ch
 }
 
 static ULONG select_packed_double_lane( ULONG operation, const unsigned char *left,
-                                        const unsigned char *right, ULONG cause_flags )
+                                        const unsigned char *right, ULONG cause_flags,
+                                        ULONG lane_count )
 {
-    ULONG lane_flags[2];
+    ULONG lane_flags[4];
     ULONG lane;
 
-    collect_packed_double_lane_flags(operation, left, right, lane_flags);
-    for (lane = 0; lane < 2; lane++)
+    collect_packed_double_lane_flags(operation, left, right, lane_flags, lane_count);
+    for (lane = 0; lane < lane_count; lane++)
     {
         if (lane_flags[lane] & cause_flags)
             return lane;
@@ -2138,6 +2143,30 @@ static void write_context_gp_register( CONTEXT *context, ULONG index, ULONG64 va
     }
 }
 
+static BOOL read_vex256_xmm( CONTEXT *context, ULONG xmm, unsigned char *bytes )
+{
+    DWORD length = 0;
+    unsigned char *upper;
+
+    memcpy(bytes, &context->FltSave.XmmRegisters[xmm].Low, 16);
+    upper = LocateXStateFeature(context, FPIEEE_XSTATE_AVX, &length);
+    if (!upper || length < (xmm + 1) * 16)
+        return FALSE;
+    memcpy(bytes + 16, upper + xmm * 16, 16);
+    return TRUE;
+}
+
+static BOOL write_vex256_upper_xmm( CONTEXT *context, ULONG xmm, const unsigned char *bytes )
+{
+    DWORD length = 0;
+    unsigned char *upper = LocateXStateFeature(context, FPIEEE_XSTATE_AVX, &length);
+
+    if (!upper || length < (xmm + 1) * 16)
+        return FALSE;
+    memcpy(upper + xmm * 16, bytes, 16);
+    return TRUE;
+}
+
 static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
                                   ULONG64 *operand2, ULONG *instruction_length,
                                   BOOL *integer_destination, BOOL *integer_source,
@@ -2151,7 +2180,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
                                   BOOL *source_memory, ULONG *prefix_length,
                                   ULONG *compare_predicate, BOOL *addsub_operands,
                                   BOOL *horizontal_operands, ULONG *round_mode,
-                                  ULONG *operand1_source, BOOL *vex_operands )
+                                  ULONG *operand1_source, BOOL *vex_operands,
+                                  BOOL *vex_256 )
 {
     const unsigned char *ip = (const unsigned char *)context->Rip;
     unsigned int pos = 0;
@@ -2190,7 +2220,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *horizontal_operands = FALSE;
     *operand1_source = 0;
     *vex_operands = FALSE;
-    memset(packed_operand2, 0, 16);
+    *vex_256 = FALSE;
+    memset(packed_operand2, 0, 32);
     *source_memory = FALSE;
     if (ip[0] == 0xc5 || ip[0] == 0xc4)
     {
@@ -2198,9 +2229,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         ULONG vex2 = ip[0] == 0xc4 ? ip[2] : vex1;
         ULONG pp = vex2 & 3;
 
-        if (vex2 & 4)
-            return FALSE;
         have_vex = TRUE;
+        *vex_256 = (vex2 & 4) != 0;
         *vex_operands = TRUE;
         vex_vvvv = ((~vex2) >> 3) & 15;
         if (ip[0] == 0xc4)
@@ -2451,12 +2481,6 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     else
         return FALSE;
 
-    if (have_vex && *operation != _FpCodeSquareRoot && *operation != _FpCodeAdd &&
-        *operation != _FpCodeMultiply && *operation != _FpCodeSubtract &&
-        *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
-        *operation != _FpCodeFmax)
-        return FALSE;
-
     if (!three_byte_opcode && !have_f2_prefix && !have_f3_prefix &&
         opcode != 0x2e && opcode != 0x2f && opcode != 0xc2 && opcode != 0xe6)
     {
@@ -2465,6 +2489,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         else
             *packed_single_operands = TRUE;
     }
+
+    if (have_vex && *operation != _FpCodeSquareRoot && *operation != _FpCodeAdd &&
+        *operation != _FpCodeMultiply && *operation != _FpCodeSubtract &&
+        *operation != _FpCodeFmin && *operation != _FpCodeDivide &&
+        *operation != _FpCodeFmax)
+        return FALSE;
+    if (*vex_256 && (!*packed_double_operands || *operation == _FpCodeSquareRoot ||
+                     *addsub_operands || *horizontal_operands))
+        return FALSE;
 
     modrm_pos = opcode_pos + 1;
     modrm = ip[modrm_pos];
@@ -2500,7 +2533,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         else
             memcpy(operand2, &context->FltSave.XmmRegisters[source].Low, sizeof(*operand2));
         if (*packed_double_operands || *packed_single_operands || *packed_double_integer_source)
-            memcpy(packed_operand2, &context->FltSave.XmmRegisters[source].Low, 16);
+        {
+            if (*vex_256)
+            {
+                if (!read_vex256_xmm(context, source, packed_operand2))
+                    return FALSE;
+            }
+            else
+                memcpy(packed_operand2, &context->FltSave.XmmRegisters[source].Low, 16);
+        }
         return TRUE;
     }
 
@@ -2568,7 +2609,9 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         }
         else
             memcpy(operand2, (const void *)(ULONG_PTR)address, sizeof(*operand2));
-        if (*packed_double_operands || *packed_double_integer_source)
+        if (*vex_256)
+            memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 32);
+        else if (*packed_double_operands || *packed_double_integer_source)
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address, 16);
         else if (*packed_single_operands)
             memcpy(packed_operand2, (const void *)(ULONG_PTR)address,
@@ -2612,8 +2655,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     BOOL packed_double_integer_source;
     BOOL packed_double_operands;
     BOOL packed_single_operands;
-    unsigned char packed_operand1[16];
-    unsigned char packed_operand2[16];
+    unsigned char packed_operand1[32];
+    unsigned char packed_operand2[32];
     ULONG packed_lane = 0;
     BOOL source_memory;
     ULONG prefix_length;
@@ -2639,6 +2682,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG round_mode;
     ULONG operand1_source;
     BOOL vex_operands;
+    BOOL vex_256;
     BOOL scalar_result_written = FALSE;
     FPIEEE_RECORD64_BYTES rec;
     int ret;
@@ -2655,7 +2699,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                               packed_operand2, &source_memory, &prefix_length,
                               &compare_predicate, &addsub_operands,
                               &horizontal_operands, &round_mode,
-                              &operand1_source, &vex_operands))
+                              &operand1_source, &vex_operands, &vex_256))
     {
         FIXME("unsupported opcode at %p\n", (void *)context->Rip);
         return EXCEPTION_CONTINUE_SEARCH;
@@ -2666,8 +2710,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     compare_flags_operation = operation == _FpCodeCompare && compare_predicate == ~0ul;
-    memcpy(packed_operand1, &context->FltSave.XmmRegisters[operand1_source].Low,
-           sizeof(packed_operand1));
+    if (vex_256)
+    {
+        if (!read_vex256_xmm(context, operand1_source, packed_operand1))
+            return EXCEPTION_CONTINUE_SEARCH;
+    }
+    else
+        memcpy(packed_operand1, &context->FltSave.XmmRegisters[operand1_source].Low, 16);
     memcpy(&operand1, &context->FltSave.XmmRegisters[operand1_source].Low, sizeof(operand1));
     if (packed_double_operands && operation != _FpCodeConvert)
     {
@@ -2681,8 +2730,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                            operation, cause_flags) :
                       operation == _FpCodeRound ?
                       select_round_packed_double_lane(packed_operand2, round_mode, cause_flags) :
+                      vex_256 ?
                       select_packed_double_lane(operation, packed_operand1, packed_operand2,
-                                                cause_flags);
+                                                cause_flags, 4) :
+                      select_packed_double_lane(operation, packed_operand1, packed_operand2,
+                                                cause_flags, 2);
         memcpy(&operand1, packed_operand1 + packed_lane * sizeof(ULONG64), sizeof(operand1));
         memcpy(&operand2, packed_operand2 + packed_lane * sizeof(ULONG64), sizeof(operand2));
     }
@@ -3001,10 +3053,11 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     }
     if (packed_double_operands)
     {
-        ULONG lane_exception_flags[2];
+        ULONG lane_exception_flags[4];
+        ULONG lane_count = vex_256 ? 4 : 2;
         ULONG lane_mask = 0;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32];
 
         if (operation == _FpCodeCompare)
             collect_cmp_packed_double_lane_flags(compare_predicate, packed_operand1, packed_operand2,
@@ -3018,10 +3071,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         else if (operation == _FpCodeRound)
             collect_round_packed_double_lane_flags(packed_operand2, round_mode,
                                                    lane_exception_flags);
+        else if (vex_256)
+            collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
+                                             lane_exception_flags, lane_count);
         else
             collect_packed_double_lane_flags(operation, packed_operand1, packed_operand2,
-                                             lane_exception_flags);
-        for (lane = 0; lane < 2; lane++)
+                                             lane_exception_flags, 2);
+        for (lane = 0; lane < lane_count; lane++)
         {
             if (lane_exception_flags[lane] & enable_flags)
                 lane_mask |= 1U << lane;
@@ -3038,10 +3094,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                      operation, packed_result);
         else if (operation == _FpCodeRound)
             evaluate_round_packed_double_result(packed_operand2, _FpRoundNearest, packed_result);
+        else if (vex_256)
+            evaluate_packed_double_result(operation, packed_operand1, packed_operand2,
+                                           packed_result, lane_count);
         else
-            evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result);
+            evaluate_packed_double_result(operation, packed_operand1, packed_operand2, packed_result, 2);
         memset(&rec, 0, sizeof(rec));
-        for (lane = 0; lane < 2; lane++)
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG64 lane_operand1;
             ULONG64 lane_operand2;
@@ -3094,8 +3153,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        copy_size);
             }
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
