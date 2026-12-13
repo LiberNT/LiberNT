@@ -698,6 +698,16 @@ static void change_default_device(EDataFlow flow, const WCHAR *default_id)
 
     LeaveCriticalSection(&g_map_lock);
 }
+
+static UINT get_voicecom_id(const UINT *voicecom_id)
+{
+    UINT id;
+
+    EnterCriticalSection(&g_map_lock);
+    id = *voicecom_id;
+    LeaveCriticalSection(&g_map_lock);
+    return id;
+}
 #else
 static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
         const WCHAR *default_id)
@@ -3490,7 +3500,11 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
             return MMSYSERR_NODRIVER;
 
         /* Device ID */
+#ifdef __REACTOS__
+        *(DWORD *)dwParam1 = get_voicecom_id(&g_out_voicecom_id);
+#else
         *(DWORD *)dwParam1 = g_out_voicecom_id;
+#endif
         /* Status flags */
         *(DWORD *)dwParam2 = 0;
 
@@ -3911,7 +3925,11 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
             return MMSYSERR_NODRIVER;
 
         /* Device ID */
+#ifdef __REACTOS__
+        *(DWORD *)dwParam1 = get_voicecom_id(&g_in_voicecom_id);
+#else
         *(DWORD *)dwParam1 = g_in_voicecom_id;
+#endif
         /* Status flags */
         *(DWORD *)dwParam2 = 0;
 

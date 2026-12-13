@@ -11,6 +11,10 @@
 #include <mmdeviceapi.h>
 #include <mmsystem.h>
 #include <mmddk.h>
+#include <ndk/umtypes.h>
+#include <ndk/extypes.h>
+#include <ndk/exfuncs.h>
+#include <ndk/ketypes.h>
 
 struct endpoint
 {
@@ -394,6 +398,169 @@ static void check_failed_start(void)
     ok(mr == MMSYSERR_INVALHANDLE, "input 0 after a failed start: %u\n", mr);
 }
 
+static WCHAR *faulting_id;
+static HANDLE update_paused, update_continue, reader_ready, reader_start;
+static LONG reader_reads;
+
+struct voicecom_read
+{
+    BOOL is_out;
+    MMRESULT mr;
+    DWORD device;
+};
+
+static MMRESULT read_voicecom(BOOL is_out, DWORD *device)
+{
+    DWORD flags;
+
+    if (is_out)
+        return waveOutMessage((HWAVEOUT)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_CONSOLEVOICECOM_GET, (DWORD_PTR)device,
+                              (DWORD_PTR)&flags);
+    return waveInMessage((HWAVEIN)(UINT_PTR)WAVE_MAPPER, DRVM_MAPPER_CONSOLEVOICECOM_GET, (DWORD_PTR)device,
+                         (DWORD_PTR)&flags);
+}
+
+static DWORD WINAPI voicecom_reader(void *param)
+{
+    struct voicecom_read *read = param;
+
+    read->mr = read_voicecom(read->is_out, &read->device);
+    SetEvent(reader_ready);
+    WaitForSingleObject(reader_start, INFINITE);
+    InterlockedExchange(&reader_reads, TRUE);
+    read->mr = read_voicecom(read->is_out, &read->device);
+    return 0;
+}
+
+static DWORD WINAPI default_changer(void *param)
+{
+    EDataFlow flow = *(EDataFlow *)param;
+
+    IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, flow, eConsole, faulting_id);
+    return 0;
+}
+
+/* Stops winmm where it first reads the new default's id, which is inside its update of the device map */
+static LONG WINAPI pause_update(EXCEPTION_POINTERS *info)
+{
+    DWORD old;
+
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
+        info->ExceptionRecord->ExceptionInformation[1] != (ULONG_PTR)faulting_id)
+        return EXCEPTION_CONTINUE_SEARCH;
+    SetEvent(update_paused);
+    WaitForSingleObject(update_continue, INFINITE);
+    VirtualProtect(faulting_id, 1, PAGE_READWRITE, &old);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static BOOL thread_waits_for_lock(void *buffer, ULONG size, DWORD id)
+{
+    SYSTEM_PROCESS_INFORMATION *process = buffer;
+    ULONG i;
+
+    if (!NT_SUCCESS(NtQuerySystemInformation(SystemProcessInformation, buffer, size, NULL)))
+        return FALSE;
+    while ((ULONG_PTR)process->UniqueProcessId != GetCurrentProcessId())
+    {
+        if (!process->NextEntryOffset)
+            return FALSE;
+        process = (SYSTEM_PROCESS_INFORMATION *)((BYTE *)process + process->NextEntryOffset);
+    }
+    for (i = 0; i < process->NumberOfThreads; i++)
+    {
+        const SYSTEM_THREAD_INFORMATION *thread = (SYSTEM_THREAD_INFORMATION *)(process + 1) + i;
+
+        if ((ULONG_PTR)thread->ClientId.UniqueThread == id)
+            return thread->ThreadState == Waiting && (thread->WaitReason == UserRequest || thread->WaitReason == WrKeyedEvent ||
+                                                     thread->WaitReason == WrAlertByThreadId);
+    }
+    return FALSE;
+}
+
+/* The index of the communications device belongs to the map: nobody reads it in the middle of an update */
+static void check_read_during_update(EDataFlow flow, const struct endpoint *new_default, DWORD expected)
+{
+    struct voicecom_read read = { flow == eRender };
+    HANDLE reader = NULL, changer = NULL, waits[2];
+    ULONG size = 4 * 1024 * 1024;
+    BOOL returned = FALSE;
+    void *buffer, *handler;
+    DWORD reader_id, old;
+
+    reader_reads = FALSE;
+    update_paused = CreateEventW(NULL, TRUE, FALSE, NULL);
+    update_continue = CreateEventW(NULL, TRUE, FALSE, NULL);
+    reader_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    reader_start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    buffer = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    faulting_id = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    handler = AddVectoredExceptionHandler(TRUE, pause_update);
+    ok(update_paused && update_continue && reader_ready && reader_start && buffer && faulting_id && handler,
+       "flow %u: setup failed, error %lu\n", flow, GetLastError());
+    if (!update_paused || !update_continue || !reader_ready || !reader_start || !buffer || !faulting_id || !handler)
+        goto done;
+    wcscpy(faulting_id, new_default->id);
+    if (!VirtualProtect(faulting_id, 1, PAGE_NOACCESS, &old))
+    {
+        ok(FALSE, "flow %u: VirtualProtect failed, error %lu\n", flow, GetLastError());
+        goto done;
+    }
+
+    reader = CreateThread(NULL, 0, voicecom_reader, &read, 0, &reader_id);
+    ok(reader != NULL, "flow %u: CreateThread failed, error %lu\n", flow, GetLastError());
+    if (!reader)
+        goto done;
+    WaitForSingleObject(reader_ready, INFINITE);
+    changer = CreateThread(NULL, 0, default_changer, &flow, 0, NULL);
+    ok(changer != NULL, "flow %u: CreateThread failed, error %lu\n", flow, GetLastError());
+    if (changer)
+    {
+        waits[0] = update_paused;
+        waits[1] = changer;
+        ok(WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0, "flow %u: the update did not stop\n", flow);
+    }
+    SetEvent(reader_start);
+    while (changer)
+    {
+        if (WaitForSingleObject(reader, 0) == WAIT_OBJECT_0)
+        {
+            returned = TRUE;
+            break;
+        }
+        if (InterlockedCompareExchange(&reader_reads, 0, 0) && thread_waits_for_lock(buffer, size, reader_id))
+            break;
+        SwitchToThread();
+    }
+    ok(!returned, "flow %u: the communications device was read during an update of the device map\n", flow);
+    SetEvent(update_continue);
+    if (changer)
+        WaitForSingleObject(changer, INFINITE);
+    WaitForSingleObject(reader, INFINITE);
+    ok(read.mr == MMSYSERR_NOERROR && read.device == expected, "flow %u: result %u, device %ld, expected %lu\n", flow,
+       read.mr, (LONG)read.device, expected);
+
+done:
+    if (handler)
+        RemoveVectoredExceptionHandler(handler);
+    if (changer)
+        CloseHandle(changer);
+    if (reader)
+        CloseHandle(reader);
+    if (faulting_id)
+        VirtualFree(faulting_id, 0, MEM_RELEASE);
+    if (buffer)
+        VirtualFree(buffer, 0, MEM_RELEASE);
+    if (reader_start)
+        CloseHandle(reader_start);
+    if (reader_ready)
+        CloseHandle(reader_ready);
+    if (update_continue)
+        CloseHandle(update_continue);
+    if (update_paused)
+        CloseHandle(update_paused);
+}
+
 START_TEST(startupdefault)
 {
     DWORD cookie;
@@ -439,6 +606,9 @@ START_TEST(startupdefault)
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eRender, eConsole, endpoints[eRender][0].id);
             IMMNotificationClient_OnDefaultDeviceChanged(winmm_client, eCapture, eConsole, endpoints[eCapture][0].id);
             check_default(&endpoints[eRender][0], &endpoints[eCapture][0]);
+            check_read_during_update(eRender, &endpoints[eRender][1], 1);
+            check_read_during_update(eCapture, &endpoints[eCapture][1], 1);
+            check_default(&endpoints[eRender][1], &endpoints[eCapture][1]);
         }
     }
 
