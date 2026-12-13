@@ -1651,7 +1651,7 @@ MiPfnTakeModified(
             continue;
 
         OldIrql = MiPfnLock(Db, Frame);
-        if (MiPfnListRemove(Db, Frame, MiPageModified))
+        if (MiPfnListIndex(&Db->Pfn[Frame], MiPageModified) == List && MiPfnListRemove(Db, Frame, MiPageModified))
         {
             MI_ASSERT(Db->Pfn[Frame].ReferenceCount != 0xFFFF);
             Db->Pfn[Frame].ReferenceCount++;
