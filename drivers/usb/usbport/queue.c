@@ -1292,6 +1292,9 @@ USBPORT_QueueTransferUrb(IN PURB Urb)
 
     Irp = Transfer->Irp;
 
+    /* The URB can be gone as soon as the request is queued */
+    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
+
     if (Irp)
     {
         USBPORT_QueuePendingTransferIrp(Irp);
@@ -1301,7 +1304,6 @@ USBPORT_QueueTransferUrb(IN PURB Urb)
         USBPORT_QueuePendingUrbToEndpoint(Endpoint, Urb);
     }
 
-    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
     InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 
     USBPORT_FlushPendingTransfers(Endpoint);
