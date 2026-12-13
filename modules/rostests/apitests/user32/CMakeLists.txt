@@ -221,6 +221,7 @@ list(APPEND SOURCE
     SetScrollInfo.c
     SetScrollRange.c
     SetWorkAreaBuffer.c
+    SnapOtherDisplay.c
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c

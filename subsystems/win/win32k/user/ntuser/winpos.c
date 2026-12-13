@@ -3533,6 +3533,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
 
                if (!(Wnd->style & WS_MINIMIZE))
                   IntRememberSnapQuarter(Wnd);
+               if (!(Wnd->style & WS_MINIMIZE))
+                  IntRememberSnapPlace(Wnd);
                old_style = IntSetStyle( Wnd, WS_MINIMIZE, WS_MAXIMIZE );
 
                co_UserRedrawWindow(Wnd, NULL, 0, RDW_VALIDATE | RDW_NOERASE | RDW_NOINTERNALPAINT);
@@ -3617,6 +3619,7 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                         if (edge)
                            co_IntCalculateSnapPosition(Wnd, edge, NewPos);
                      }
+                     IntForgetSnapPlace(Wnd);
                      NewPos->right -= NewPos->left;
                      NewPos->bottom -= NewPos->top;
                      break;

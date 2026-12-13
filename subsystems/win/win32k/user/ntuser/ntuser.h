@@ -44,6 +44,7 @@ extern ATOM AtomQOS;
 extern ATOM AtomImeLevel;
 extern ATOM AtomTouchWindow;
 extern ATOM AtomSnapQuarter;
+extern ATOM AtomSnapPlace;
 extern ATOM AtomDwmDarkMode;
 extern ATOM AtomDwmSystemBackdropType;
 extern ATOM AtomDwmUxthemeBackdropType;

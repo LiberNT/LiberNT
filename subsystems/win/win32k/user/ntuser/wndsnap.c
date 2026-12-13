@@ -305,12 +305,51 @@ IntRememberSnapQuarter(PWND Wnd)
         UserRemoveProp(Wnd, AtomSnapQuarter, TRUE);
 }
 
+/* A minimized window lies on the main display, so the display it is snapped on is kept beside it */
+VOID FASTCALL
+IntRememberSnapPlace(PWND Wnd)
+{
+    const RECT *Normal = &Wnd->InternalPos.NormalRect;
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if (!IntIsWindowSnapped(Wnd))
+    {
+        IntForgetSnapPlace(Wnd);
+        return;
+    }
+    UserSetProp(Wnd, AtomSnapPlace,
+                UlongToHandle(MAKELONG(((Wnd->rcWindow.left + Wnd->rcWindow.right) / 2 - Normal->left) | 1,
+                                       (Wnd->rcWindow.top + Wnd->rcWindow.bottom) / 2 - Normal->top)), TRUE);
+}
+
+VOID FASTCALL
+IntForgetSnapPlace(PWND Wnd)
+{
+    UserRemoveProp(Wnd, AtomSnapPlace, TRUE);
+}
+
+static PMONITOR
+IntGetSnapMonitor(PWND Wnd)
+{
+    ULONG Place = PtrToUlong(UserGetProp(Wnd, AtomSnapPlace, TRUE));
+    RECTL Rect = Wnd->rcWindow;
+
+    if (Place != 0)
+    {
+        Rect.left = Wnd->InternalPos.NormalRect.left + (SHORT)LOWORD(Place);
+        Rect.top = Wnd->InternalPos.NormalRect.top + (SHORT)HIWORD(Place);
+        Rect.right = Rect.left + 1;
+        Rect.bottom = Rect.top + 1;
+    }
+    return UserMonitorFromRect(&Rect, MONITOR_DEFAULTTONEAREST);
+}
+
 VOID FASTCALL
 co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos)
 {
     POINT maxs, mint, maxt;
     UINT width, height;
-    PMONITOR pMonitor = UserMonitorFromRect((PRECTL)&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    PMONITOR pMonitor = IntGetSnapMonitor(Wnd);
 
     if (pMonitor != NULL)
         *Pos = pMonitor->rcWork;
