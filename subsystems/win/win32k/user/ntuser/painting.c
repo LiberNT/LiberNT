@@ -1348,6 +1348,7 @@ co_IntPrintWindow(
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
+    BOOL Layered;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1371,10 +1372,11 @@ co_IntPrintWindow(
 
     /* TODO: PW_RENDERFULLCONTENT does not capture DirectComposition or flip-model swap chain content */
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
+    Layered = pwndRoot != NULL && IntIsUpdateLayeredWindow(pwndRoot);
 
     /* Without composition the window paints into a backing of its own, so windows above it do not show through */
-    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd) &&
-        !IntIsUpdateLayeredWindow(pwndRoot))
+    if (pwndRoot != NULL && IntIsWindowVisible(pwnd) &&
+        (Layered ? !(nFlags & PW_RENDERFULLCONTENT) : !IntCompositionIsEnabled()))
     {
         UserRefObjectCo(pwndRoot, &RootRef);
         Redirected = IntCompositionBeginPrintRedirect(pwndRoot);
@@ -1394,7 +1396,7 @@ co_IntPrintWindow(
     {
         Ret = TRUE;
     }
-    else if ((pwndAside = IntLayeredGetAside(pwnd)) != NULL)
+    else if ((pwndAside = IntLayeredGetAside(pwnd)) != NULL && !(Redirected && pwndAside == pwndRoot))
     {
         RECTL Part;
 
@@ -1417,7 +1419,8 @@ co_IntPrintWindow(
     {
         IntCompositionEndPrintRedirect(pwndRoot);
         /* The redirected paint used up the window's update region; the screen still needs its own */
-        co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        if (!Layered)
+            co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         UserDerefObjectCo(pwndRoot);
     }
 
