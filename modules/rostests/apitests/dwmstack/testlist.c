@@ -51,6 +51,7 @@ extern void func_glass_tint(void);
 extern void func_remote_materials(void);
 extern void func_scene_cache(void);
 extern void func_screen_reads(void);
+extern void func_screen_reads_restart(void);
 extern void func_theme_glass(void);
 extern void func_theme_tint(void);
 extern void func_wallpaper_dim(void);
@@ -112,5 +113,6 @@ const struct test winetest_testlist[] =
     { "glass_edge", func_glass_edge },
     { "window_region", func_window_region },
     { "dwm_restart", func_dwm_restart },
+    { "screen_reads_restart", func_screen_reads_restart },
     { 0, 0 }
 };
