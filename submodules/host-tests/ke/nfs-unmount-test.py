@@ -206,12 +206,8 @@ code = [PREFIX, piece(r'^typedef enum _nfs41_updowncall_state \{.*?^\}[^;]*;\n')
         MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
-    command = [options.cc, '-std=gnu11', '-w', '-Werror=implicit-function-declaration', '-fno-strict-aliasing', '-o', str(binary), str(path)]
-    # A pointer that nothing set must not happen to be zero
-    pattern = '-ftrivial-auto-var-init=pattern'
-    path.write_text('int main(void) { return 0; }\n')
-    if not subprocess.run([*command, pattern, '-Werror'], capture_output=True).returncode:
-        command.append(pattern)
     path.write_text('\n'.join(code))
-    subprocess.run(command, check=True)
+    # A pointer that nothing set must not happen to be zero
+    subprocess.run([options.cc, '-std=gnu11', '-w', '-Werror=implicit-function-declaration', '-fno-strict-aliasing', '-ftrivial-auto-var-init=pattern',
+                    '-o', str(binary), str(path)], check=True)
     raise SystemExit(subprocess.run([str(binary)]).returncode)
