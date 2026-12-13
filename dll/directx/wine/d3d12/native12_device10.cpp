@@ -74,13 +74,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::SetBackgroundProcessingMode(D3D12_BACK
     return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE Native12Device::AddToStateObject(const D3D12_STATE_OBJECT_DESC *, ID3D12StateObject *,
-        REFIID, void **out)
-{
-    if (out) *out = NULL;
-    return E_NOTIMPL;
-}
-
 HRESULT STDMETHODCALLTYPE Native12Device::CreateProtectedResourceSession1(const D3D12_PROTECTED_RESOURCE_SESSION_DESC1 *,
         REFIID, void **)
 {

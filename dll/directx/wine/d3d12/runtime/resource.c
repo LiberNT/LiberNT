@@ -53,7 +53,8 @@ static BOOL d3d12_valid_texture_state(const D3D12_RESOURCE_DESC *desc, D3D12_RES
     return !(value & ~reads) || (!(value & ~writes) && !(value & (value - 1)));
 }
 
-static BOOL d3d12_valid_initial_state(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state)
+static BOOL d3d12_valid_initial_state(const struct d3d12_runtime *runtime, D3D12_HEAP_TYPE heap_type,
+        const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state)
 {
     const UINT shader = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
@@ -62,9 +63,9 @@ static BOOL d3d12_valid_initial_state(D3D12_HEAP_TYPE heap_type, const D3D12_RES
     if (heap_type == D3D12_HEAP_TYPE_UPLOAD)
         return !(state & ~D3D12_RESOURCE_STATE_GENERIC_READ) && (state == D3D12_RESOURCE_STATE_GENERIC_READ
                 || !(desc->Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) || !(state & shader));
-    /* TODO: buffers start in this state on adapters with ray tracing. */
     if (state == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE)
-        return FALSE;
+        return runtime->raytracing_tier && desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
+                && (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     /* These are promoted from and decay to the common state, so any other one stands for it. */
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS))
         return TRUE;
@@ -334,7 +335,7 @@ HRESULT d3d12_runtime_validate_resource(const struct d3d12_runtime *runtime, D3D
         if (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
             return E_INVALIDARG;
     }
-    if (!d3d12_valid_initial_state(heap_type, desc, state)) return E_INVALIDARG;
+    if (!d3d12_valid_initial_state(runtime, heap_type, desc, state)) return E_INVALIDARG;
     if (clear_value && buffer) return E_INVALIDARG;
     if ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) && !(heap_flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
         return E_INVALIDARG;

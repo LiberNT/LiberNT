@@ -465,22 +465,3 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateMetaCommand(REFGUID, UINT, const
     if (out) *out = NULL;
     return E_INVALIDARG;
 }
-
-HRESULT STDMETHODCALLTYPE Native12Device::CreateStateObject(const D3D12_STATE_OBJECT_DESC *, REFIID, void **out)
-{
-    if (out) *out = NULL;
-    return E_NOTIMPL;
-}
-
-void STDMETHODCALLTYPE Native12Device::GetRaytracingAccelerationStructurePrebuildInfo(
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS *,
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO *info)
-{
-    if (info) ZeroMemory(info, sizeof(*info));
-}
-
-D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS STDMETHODCALLTYPE Native12Device::CheckDriverMatchingIdentifier(
-        D3D12_SERIALIZED_DATA_TYPE, const D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER *)
-{
-    return D3D12_DRIVER_MATCHING_IDENTIFIER_UNSUPPORTED_TYPE;
-}

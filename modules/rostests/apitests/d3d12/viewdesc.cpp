@@ -996,13 +996,17 @@ static void TestAccelerationStructureViews(void)
         const char *name;
         BOOL with_resource;
         UINT offset;
+        DXGI_FORMAT format;
+        UINT mapping;
         BOOL valid;
     }
     tests[] =
     {
-        { "aligned", FALSE, 0x100, TRUE },
-        { "misaligned", FALSE, 0x80, FALSE },
-        { "with resource", TRUE, 0x100, FALSE },
+        { "aligned", FALSE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, TRUE },
+        { "misaligned", FALSE, 0x80, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with resource", TRUE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with a format", FALSE, 0x100, DXGI_FORMAT_R32_UINT, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, FALSE },
+        { "with a mapping", FALSE, 0x100, DXGI_FORMAT_UNKNOWN, D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(3, 2, 1, 0), FALSE },
     };
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
     D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
@@ -1016,7 +1020,8 @@ static void TestAccelerationStructureViews(void)
         raytracing = SUCCEEDED(env.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)))
                 && options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
         desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
-        desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        desc.Format = tests[i].format;
+        desc.Shader4ComponentMapping = tests[i].mapping;
         desc.RaytracingAccelerationStructure.Location = env.upload->GetGPUVirtualAddress() + tests[i].offset;
         env.device->CreateShaderResourceView(tests[i].with_resource ? env.upload : NULL, &desc,
                 env.views->GetCPUDescriptorHandleForHeapStart());

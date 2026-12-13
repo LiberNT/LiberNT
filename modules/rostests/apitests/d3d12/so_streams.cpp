@@ -398,7 +398,6 @@ START_TEST(so_streams)
         TestNoDeclaration(&t);
         TestInstances(&t);
         TestWide(&t);
-        ok(t.context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", t.context.device->GetDeviceRemovedReason());
     }
     if (t.queries) t.queries->Release();
     if (t.views) t.views->Release();

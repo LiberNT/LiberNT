@@ -842,6 +842,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         layouts.SupportsRowMajorTexture = FALSE;
     validation.cross_adapter_row_major = !!layouts.SupportsRowMajorTexture;
     validation.resource_heap_tier = options.ResourceHeapTier;
+    validation.raytracing_tier = options.RaytracingTier;
     validation.uma = memory.UMA;
     validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
     validation.sample_positions_tier = options.ProgrammableSamplePositionsTier;
@@ -1618,7 +1619,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->SRVOnlyTiledResourceTier3 = options.SRVOnlyTiledResourceTier3
                     || options.TiledResourcesTier >= D3D12DDI_TILED_RESOURCES_TIER_3;
             caps->RenderPassesTier = D3D12_RENDER_PASS_TIER_0;
-            caps->RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+            caps->RaytracingTier = static_cast<D3D12_RAYTRACING_TIER>(validation.raytracing_tier);
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS6:
