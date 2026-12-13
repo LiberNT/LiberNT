@@ -833,6 +833,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredPaintEnd(UserHMGetHandle(Window));
    IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {

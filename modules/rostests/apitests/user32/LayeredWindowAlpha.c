@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <strsafe.h>
 #include <versionhelpers.h>
 
 #define LAYER_X 160
@@ -260,12 +261,13 @@ TestContentWithNewSize(
        "show first %d: the layered window is %ldx%ld, expected %dx%d\n", ShowFirst, Rect.right - Rect.left,
        Rect.bottom - Rect.top, LAYER_WIDTH, LAYER_HEIGHT);
     ok(PrintWindow(Window, PrintDc, 0), "show first %d: PrintWindow failed, error %lu\n", ShowFirst, GetLastError());
+    LayerFlush();
     for (i = 0; i < (LONG)_countof(Points); i++)
     {
-        ULONG Pixel = Printed[Points[i].y * LAYER_WIDTH + Points[i].x];
+        COLORREF Pixel = LayerScreenPixel(LAYER_X + Points[i].x, LAYER_Y + Points[i].y);
 
-        ok((Pixel & 0xFFFFFF) == 0xFF0000,
-           "show first %d: the layered window shows %08lx at (%ld,%ld), expected the red it was given with its new size\n",
+        ok(LayerColorNear(Pixel, RGB(255, 0, 0)),
+           "show first %d: the layered window shows %#lx at (%ld,%ld), expected the red it was given with its new size\n",
            ShowFirst, Pixel, Points[i].x, Points[i].y);
     }
 
@@ -297,6 +299,9 @@ IsComposed(VOID)
 
 #define BACKDROP_COLOR RGB(0, 160, 0)
 #define BLENDED_COLOR RGB(128, 80, 0)
+#define CHANGED_COLOR RGB(0, 0, 160)
+#define CHANGED_BLENDED_COLOR RGB(128, 0, 80)
+#define HUGE_SIZE 30000
 
 static void
 CheckLayerPixel(
@@ -354,6 +359,109 @@ CreateLayer(VOID)
     return Window;
 }
 
+/* A picture with one bit per pixel fits in memory at this size, the copy with the screen's format does not have to.
+   Windows may accept or refuse the update, but the window has to match the result */
+static void
+TestHugeUpdate(
+    _In_ HWND Window)
+{
+    RECT Expected, Rect;
+    POINT Source = {0, 0};
+    SIZE Size = {HUGE_SIZE, HUGE_SIZE};
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateBitmap(64, 64, 1, 1, NULL);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+    BOOL Result;
+
+    ok(PatBlt(Memory, 0, 0, 64, 64, BLACKNESS), "PatBlt failed\n");
+    GetWindowRect(Window, &Expected);
+    SetLastError(0xdeadbeef);
+    Result = UpdateLayeredWindow(Window, NULL, NULL, &Size, Memory, &Source, 0, NULL, ULW_OPAQUE);
+    trace("The huge update returned %d, error %lu\n", Result, GetLastError());
+    if (Result)
+        SetRect(&Expected, Expected.left, Expected.top, Expected.left + HUGE_SIZE, Expected.top + HUGE_SIZE);
+    GetWindowRect(Window, &Rect);
+    ok(EqualRect(&Rect, &Expected), "The window is at %ld,%ld-%ld,%ld after the huge update\n", Rect.left, Rect.top,
+       Rect.right, Rect.bottom);
+    CheckLayerPixel(230, 180, Result ? RGB(0, 0, 0) : BLENDED_COLOR, "huge update");
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ShowWindow(Window, SW_HIDE);
+    CheckLayerPixel(230, 180, BACKDROP_COLOR, "hidden after the huge update");
+    ShowWindow(Window, SW_SHOWNOACTIVATE);
+    UpdateHalfRed(Window, 180, 140);
+    CheckLayerPixel(230, 180, BLENDED_COLOR, "updated after the huge update");
+    CheckLayerPixel(300, 180, BACKDROP_COLOR, "beside the window after the huge update");
+}
+
+static void
+TestChangedBackdrop(
+    _In_ HWND Backdrop)
+{
+    HBRUSH Changed = CreateSolidBrush(CHANGED_COLOR), Old;
+
+    Old = (HBRUSH)SetClassLongPtrW(Backdrop, GCLP_HBRBACKGROUND, (LONG_PTR)Changed);
+    InvalidateRect(Backdrop, NULL, TRUE);
+    UpdateWindow(Backdrop);
+    CheckLayerPixel(300, 180, CHANGED_COLOR, "backdrop changed, beside the window");
+    CheckLayerPixel(230, 180, CHANGED_BLENDED_COLOR, "backdrop changed");
+    SetClassLongPtrW(Backdrop, GCLP_HBRBACKGROUND, (LONG_PTR)Old);
+    InvalidateRect(Backdrop, NULL, TRUE);
+    UpdateWindow(Backdrop);
+    CheckLayerPixel(230, 180, BLENDED_COLOR, "backdrop changed back");
+    DeleteObject(Changed);
+}
+
+/* A window that nobody can see paints beneath the layered window without touching the screen */
+static void
+TestCoveredPainter(VOID)
+{
+    PAINTSTRUCT Paint;
+    HWND Covered = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"LayeredWindowBackdrop", NULL, WS_POPUP, 180, 140,
+                                   100, 80, NULL, NULL, GetModuleHandleW(NULL), NULL);
+
+    ok(Covered != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Covered)
+        return;
+    ShowWindow(Covered, SW_SHOWNOACTIVATE);
+    ok(BeginPaint(Covered, &Paint) != NULL, "BeginPaint failed, error %lu\n", GetLastError());
+    CheckLayerPixel(230, 180, BLENDED_COLOR, "a covered window paints");
+    EndPaint(Covered, &Paint);
+    CheckLayerPixel(230, 180, BLENDED_COLOR, "a covered window has painted");
+    DestroyWindow(Covered);
+}
+
+static void
+TestMovedByAnotherProcess(
+    _In_ HWND Window)
+{
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
+    STARTUPINFOW Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Info;
+    DWORD ExitCode = 0;
+    MSG Message;
+
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%ls\" LayeredWindowAlpha move %Iu", Path, (UINT_PTR)Window);
+    if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
+    {
+        ok(FALSE, "CreateProcessW failed, error %lu\n", GetLastError());
+        return;
+    }
+    while (MsgWaitForMultipleObjects(1, &Info.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+    ok(GetExitCodeProcess(Info.hProcess, &ExitCode) && ExitCode == TRUE, "The other process did not move the window\n");
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+    CheckLayerPixel(200, 260, BACKDROP_COLOR, "moved by another process, old place");
+    CheckLayerPixel(200, 180, BLENDED_COLOR, "moved by another process, new place");
+    UpdateHalfRed(Window, 180, 200);
+}
+
 /* The window keeps its picture, and what lies beneath it stays intact, when it is updated, moved and hidden */
 static void
 TestLayeredPicture(VOID)
@@ -396,6 +504,9 @@ TestLayeredPicture(VOID)
                 CheckLayerPixel(230, 180, BLENDED_COLOR, "first update");
                 UpdateHalfRed(Window, 180, 140);
                 CheckLayerPixel(230, 180, BLENDED_COLOR, "second update");
+                TestChangedBackdrop(Backdrop);
+                TestCoveredPainter();
+                TestHugeUpdate(Window);
                 SetWindowPos(Window, NULL, 220, 140, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 CheckLayerPixel(200, 180, BACKDROP_COLOR, "moved, old place");
                 CheckLayerPixel(250, 180, BLENDED_COLOR, "moved, shared place");
@@ -403,6 +514,7 @@ TestLayeredPicture(VOID)
                 UpdateHalfRed(Window, 180, 200);
                 CheckLayerPixel(300, 180, BACKDROP_COLOR, "moved by an update, old place");
                 CheckLayerPixel(200, 260, BLENDED_COLOR, "moved by an update, new place");
+                TestMovedByAnotherProcess(Window);
                 ShowWindow(Window, SW_HIDE);
                 CheckLayerPixel(200, 260, BACKDROP_COLOR, "hidden");
                 ShowWindow(Window, SW_SHOWNOACTIVATE);
@@ -435,6 +547,14 @@ TestLayeredPicture(VOID)
 
 START_TEST(LayeredWindowAlpha)
 {
+    char **Arguments;
+
+    if (winetest_get_mainargs(&Arguments) >= 4 && !strcmp(Arguments[2], "move"))
+    {
+        ExitProcess(SetWindowPos((HWND)(UINT_PTR)_strtoui64(Arguments[3], NULL, 10), NULL, 180, 140, 0, 0,
+                                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) ? TRUE : FALSE);
+    }
+
     TestContentWithNewSize(FALSE);
     TestContentWithNewSize(TRUE);
     TestBlendWithoutSource();
