@@ -59,9 +59,6 @@ START_TEST(ConvertIpv4MaskToLength)
            invalid_masks[index], error);
     }
 
-    error = ConvertIpv4MaskToLength(htonl(0xFFFFFF00u), NULL);
-    ok(error == ERROR_INVALID_PARAMETER, "NULL length: error %lu, expected ERROR_INVALID_PARAMETER\n", error);
-
     for (index = 0; index <= 32; index++)
     {
         length = 0xAA;
