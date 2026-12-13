@@ -1978,6 +1978,12 @@ NtDuplicateToken(
         {
             Status = STATUS_BAD_IMPERSONATION_LEVEL;
         }
+        else if (Token->TokenType == TokenImpersonation &&
+                 TokenType == TokenPrimary &&
+                 Token->ImpersonationLevel < SecurityImpersonation)
+        {
+            Status = STATUS_BAD_IMPERSONATION_LEVEL;
+        }
         else
         {
             Status = SepCloneToken(Token,
