@@ -45,7 +45,8 @@ RecordEventHook(INT Code, WPARAM wParam, LPARAM lParam)
             Events->Events[Events->Count].Message = Msg->message;
             Events->Events[Events->Count].Visible = IsWindowVisible(Msg->hwnd);
             Events->Events[Events->Count].Child = Root != Msg->hwnd;
-            Events->Events[Events->Count].Held = GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) != NULL;
+            Events->Events[Events->Count].Held = GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) != NULL ||
+                                                 GetPropW(GetDesktopWindow(), DWM_PROP_SHELL_HOLD) != NULL;
             SetRectEmpty(&Events->Events[Events->Count].Region);
             GetWindowRgnBox(Msg->hwnd, &Events->Events[Events->Count].Region);
             Events->Count++;

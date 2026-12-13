@@ -6996,6 +6996,13 @@ CheckDockMotion(HWND Tray, HWND Panel, const MONITORINFO *Monitor, UINT Dpi, BOO
     }
 }
 
+static BOOL
+IsCompositionHeld(VOID)
+{
+    return GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) != NULL ||
+           GetPropW(GetDesktopWindow(), DWM_PROP_SHELL_HOLD) != NULL;
+}
+
 static VOID
 TestTaskbarDockStepHold(HWND Tray, HWND Panel, HWND Window, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -7052,7 +7059,7 @@ TestTaskbarDockStepHold(HWND Tray, HWND Panel, HWND Window, const MONITORINFO *M
                "An animation step resized the tray panel %ld times before giving it its region %ld,%ld-%ld,%ld, so a "
                "frame shows the panel outside its shape\n", Stale, Final.left, Final.top, Final.right, Final.bottom);
         }
-        ok(GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) == NULL,
+        ok(!IsCompositionHeld(),
            "An animation step of the dock left the composition held\n");
         SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
         SetWindowPos(Window, NULL, 40, Bottom - MulDiv(100, Dpi, 96) - 200, 0, 0,
@@ -7168,7 +7175,7 @@ TestTaskbarDockFloatSettle(HWND Tray, HWND Window, const MONITORINFO *Monitor, U
                    "could show it half settled\n", Event->Tag, i);
         }
         ok(Hidden >= 0, "Settling the switch to floating never hid the cross-fade glass\n");
-        ok(GetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD) == NULL,
+        ok(!IsCompositionHeld(),
            "Settling the switch to floating left the composition held\n");
         {
             HWND Notify = FindWindowExW(NULL, NULL, L"Shell_TrayWnd", NULL), Panel = NULL, Scrim;
