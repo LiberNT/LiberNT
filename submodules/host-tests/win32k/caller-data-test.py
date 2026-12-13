@@ -15,7 +15,7 @@ parser.add_argument('--cc', required=True)
 args = parser.parse_args()
 root = pathlib.Path(args.root)
 sources = {name: (root / 'subsystems/win/win32k/user/ntuser' / name).read_text(encoding='latin-1')
-           for name in ('class.c', 'display.c', 'scrollex.c', 'sysparams.c')}
+           for name in ('class.c', 'clipboard.c', 'display.c', 'ime.c', 'scrollex.c', 'sysparams.c')}
 probe = (root / 'sdk/include/libernt/probe.h').read_text(encoding='latin-1')
 
 
@@ -30,6 +30,13 @@ def macro(title):
     found = re.search(r'(?m)^#define ' + title + r'\((?:.*\\\n)*.*\n', probe)
     if found is None:
         raise SystemExit(f'probe.h: {title} not found')
+    return found.group(0)
+
+
+def probe_array(name):
+    found = re.search(r'(?ms)^static __inline\nVOID\nProbeArrayFor' + name + r'\(.*?^\}\n', probe)
+    if found is None:
+        raise SystemExit(f'probe.h: ProbeArrayFor{name} not found')
     return found.group(0)
 
 
@@ -139,6 +146,9 @@ static struct
     NONCLIENTMETRICSW ncm; MINIMIZEDMETRICS mm; ICONMETRICSW im;
 } gspv;
 static const UNICODE_STRING __emptyUnicodeString;
+typedef UINT HIMC;
+typedef DWORD *PDWORD;
+typedef struct { PVOID pClipBase; } WINSTATION_OBJECT, *PWINSTATION_OBJECT;
 
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s: %s\n", Title, #c); fflush(stdout); _exit(1); } } while (0)
 static const char *Title = "";
@@ -253,6 +263,33 @@ static BOOL SpiNotifyNCMetricsChanged(void) { return TRUE; }
 static WCHAR gawcHighContrastScheme[8];
 static BOOL SpiCopyHighContrastScheme(PWSTR Target, FLONG fl) { return TRUE; }
 static BOOL SpiCaptureHighContrastScheme(PWSTR Source, FLONG fl) { return TRUE; }
+
+#define IN
+#define OUT
+#define _In_
+#define _Out_
+#define _PRAGMA_WARNING_SUPPRESS(x)
+#define INVALID_THREAD_ID 0xFFFFFFFFU
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
+#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
+#define ERROR_CALL_NOT_IMPLEMENTED 120
+#define IS_IMM_MODE() TRUE
+#define UlongToHandle(x) ((PVOID)(ULONG_PTR)(x))
+#define ExRaiseStatus(s) ExRaiseAccessViolation()
+static PTHREADINFO gptiCurrent;
+static PTHREADINFO IntTID2PTI(PVOID Id) { return NULL; }
+static DWORD UserBuildHimcList(PTHREADINFO Thread, DWORD Count, HIMC *List)
+{
+    DWORD n;
+    for (n = 0; n < Count && n < 2; n++)
+        ((volatile HIMC *)List)[n] = 0x100 + n;
+    return n;
+}
+static volatile int Asked;
+static WINSTATION_OBJECT Station = { &Station };
+static PWINSTATION_OBJECT IntGetWinStaForCbAccess(void) { References++; return &Station; }
+static void ObDereferenceObject(PVOID Object) { References--; }
+static BOOL IntIsFormatAvailable(PWINSTATION_OBJECT Object, UINT Format) { Asked++; return Format == 13; }
 
 static DEVMODEW PassedMode;
 static int Changes;
@@ -410,6 +447,41 @@ static void ClassMenuMoves(void)
 #define CALL(a) SpiGetSet(a, 0, User, SPIF_PROTECT)
 static int Cases, Failures;
 static void FillActions(ULONG Size) { memset(User, 0x33, Page); *(ULONG *)User = Size; memset(&gspv, 0x44, sizeof(gspv)); }
+static void ListGood(void)
+{
+    HIMC *List = (HIMC *)User;
+    DWORD *Count = (DWORD *)(User + 64);
+
+    memset(User, 0, Page);
+    CHECK(NtUserBuildHimcList(0, 5, List, Count) == STATUS_SUCCESS);
+    CHECK(*Count == 2 && List[0] == 0x100 && List[1] == 0x101 && !List[2]);
+}
+static void ListWraps(void)
+{
+    memset(Kernel, 0xEE, Page);
+    NTSTATUS Status = NtUserBuildHimcList(0, 0x40000000, (HIMC *)Kernel, (DWORD *)User);
+    for (size_t n = 0; n < Page; n++)
+        CHECK(Kernel[n] == 0xEE);
+    CHECK(Status == STATUS_UNSUCCESSFUL);
+}
+static void FormatsGood(void)
+{
+    UINT *Formats = (UINT *)User;
+
+    Formats[0] = 1;
+    Formats[1] = 13;
+    CHECK(NtUserGetPriorityClipboardFormat(Formats, 2) == 13 && NtUserGetPriorityClipboardFormat(Formats, 1) == -1);
+}
+static void FormatsNone(void)
+{
+    CHECK(NtUserGetPriorityClipboardFormat((UINT *)User, 0) == -1 && !Asked);
+}
+static void FormatsWrap(void)
+{
+    memset(Kernel, 0, Page);
+    CHECK(NtUserGetPriorityClipboardFormat((UINT *)Kernel, 0x40000000) == 0 && !Asked);
+}
+
 static void Run(const char *Name, void (*Case)(void))
 {
     pid_t Child = fork();
@@ -503,6 +575,11 @@ int main(void)
     Run("class: freed", ClassFreed);
     Run("class: name in the kernel", ClassKernelName);
     Run("class: menu name moves during the call", ClassMenuMoves);
+    Run("context list: good", ListGood);
+    Run("context list: size wraps", ListWraps);
+    Run("format list: good", FormatsGood);
+    Run("format list: empty", FormatsNone);
+    Run("format list: size wraps", FormatsWrap);
     for (size_t n = 0; n < sizeof(Actions) / sizeof(Actions[0]); n++)
     {
         Current = &Actions[n];
@@ -545,6 +622,9 @@ parts += [function('display.c', r'LONG\nAPIENTRY\nNtUserChangeDisplaySettings'),
           function('display.c', r'NTSTATUS\nNTAPI\nNtUserEnumDisplayDevices'),
           function('scrollex.c', r'DWORD APIENTRY\nNtUserScrollWindowEx'),
           function('class.c', r'RTL_ATOM\nAPIENTRY\nNtUserRegisterClassExWOW')]
+parts += [probe_array('Read'), probe_array('Write'), '#define sizeof (ULONG)sizeof\n',
+          function('ime.c', r'NTSTATUS\s+(?:APIENTRY|NTAPI)\nNtUserBuildHimcList'),
+          function('clipboard.c', r'INT APIENTRY\nNtUserGetPriorityClipboardFormat'), '#undef sizeof\n']
 table = ', '.join('{ "%s", %s, sizeof(%s), &gspv.%s }' % (name, name, TYPES.get(name[7:], name[7:]), MEMBERS[name[7:]]) for name in ACTIONS)
 parts += [DRIVER.replace('ACTIONS', table, 1)]
 
