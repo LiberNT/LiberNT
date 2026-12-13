@@ -60,6 +60,7 @@ list(APPEND SOURCE
     viewdesc.cpp
     video.cpp
     viewinst.cpp
+    vkinstance.cpp
     vrs.cpp
     testlist.c)
 
