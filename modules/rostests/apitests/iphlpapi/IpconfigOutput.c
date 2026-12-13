@@ -10,52 +10,95 @@
 #include <iphlpapi.h>
 #include <stdio.h>
 
-/* Fails when ipconfig does, or when its output does not fit */
+/* The output goes to a file, so ipconfig never waits for a reader and the file is complete once it has ended */
+static
+BOOL
+RunIpconfig(HANDLE File)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    DWORD Length, Wait, ExitCode = 0;
+    WCHAR Command[MAX_PATH];
+    BOOL Ret;
+
+    Length = GetSystemDirectoryW(Command, RTL_NUMBER_OF(Command) - 20);
+    ok(Length != 0 && Length < RTL_NUMBER_OF(Command) - 20, "No system directory, error %lu\n", GetLastError());
+    if (Length == 0 || Length >= RTL_NUMBER_OF(Command) - 20)
+        return FALSE;
+    wcscat(Command, L"\\ipconfig.exe /all");
+
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdOutput = File;
+    Startup.hStdError = File;
+    Ret = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
+    ok(Ret, "Could not start ipconfig, error %lu\n", GetLastError());
+    if (!Ret)
+        return FALSE;
+
+    Wait = WaitForSingleObject(Process.hProcess, 30000);
+    ok(Wait == WAIT_OBJECT_0, "ipconfig did not end, wait %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(Process.hProcess, 5000);
+    }
+    Ret = GetExitCodeProcess(Process.hProcess, &ExitCode);
+    ok(Ret, "No exit code, error %lu\n", GetLastError());
+    ok(ExitCode == 0, "ipconfig returned %lu\n", ExitCode);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return Wait == WAIT_OBJECT_0 && Ret && ExitCode == 0;
+}
+
+static
+BOOL
+ReadOutput(HANDLE File, PCHAR Output, DWORD Size)
+{
+    LARGE_INTEGER Length;
+    DWORD Read = 0;
+    BOOL Ret;
+
+    Ret = GetFileSizeEx(File, &Length);
+    ok(Ret, "No output size, error %lu\n", GetLastError());
+    if (!Ret)
+        return FALSE;
+    ok(Length.QuadPart > 0 && Length.QuadPart < Size, "The output of ipconfig has %I64d bytes\n", Length.QuadPart);
+    if (Length.QuadPart <= 0 || Length.QuadPart >= Size)
+        return FALSE;
+    Ret = SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0 && ReadFile(File, Output, Length.LowPart, &Read, NULL);
+    ok(Ret && Read == Length.LowPart, "Read %lu of %lu bytes, error %lu\n", Read, Length.LowPart, GetLastError());
+    if (!Ret || Read != Length.LowPart)
+        return FALSE;
+    Output[Read] = ANSI_NULL;
+    return TRUE;
+}
+
 static
 BOOL
 CaptureIpconfig(PCHAR Output, DWORD Size)
 {
     SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, TRUE };
-    STARTUPINFOW Startup = { sizeof(Startup) };
-    PROCESS_INFORMATION Process;
-    WCHAR Command[MAX_PATH];
-    HANDLE Read, Write;
-    DWORD Total = 0, Count, Length, ExitCode = ERROR_GEN_FAILURE;
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    DWORD Length;
+    HANDLE File;
     BOOL Ret;
 
-    Length = GetSystemDirectoryW(Command, RTL_NUMBER_OF(Command) - 20);
-    if (Length == 0 || Length >= RTL_NUMBER_OF(Command) - 20)
+    Length = GetTempPathW(RTL_NUMBER_OF(Directory), Directory);
+    Ret = Length != 0 && Length < RTL_NUMBER_OF(Directory) && GetTempFileNameW(Directory, L"ipc", 0, Path) != 0;
+    ok(Ret, "No temporary file, error %lu\n", GetLastError());
+    if (!Ret)
         return FALSE;
-    wcscat(Command, L"\\ipconfig.exe /all");
 
-    if (!CreatePipe(&Read, &Write, &Attributes, 0))
-        return FALSE;
-    SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
-
-    Startup.dwFlags = STARTF_USESTDHANDLES;
-    Startup.hStdOutput = Write;
-    Startup.hStdError = Write;
-    Ret = CreateProcessW(NULL, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
-    CloseHandle(Write);
-    if (Ret)
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, &Attributes, TRUNCATE_EXISTING, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Could not open %ls, error %lu\n", Path, GetLastError());
+    Ret = FALSE;
+    if (File != INVALID_HANDLE_VALUE)
     {
-        while (Total < Size - 1 && ReadFile(Read, Output + Total, Size - 1 - Total, &Count, NULL) && Count != 0)
-            Total += Count;
-        /* A full buffer may miss the end of the output, and closing the pipe ends a child that still writes */
-        CloseHandle(Read);
-        Read = NULL;
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        if (!GetExitCodeProcess(Process.hProcess, &ExitCode))
-            ExitCode = ERROR_GEN_FAILURE;
-        CloseHandle(Process.hThread);
-        CloseHandle(Process.hProcess);
+        Ret = RunIpconfig(File) && ReadOutput(File, Output, Size);
+        CloseHandle(File);
     }
-    if (Read != NULL)
-        CloseHandle(Read);
-    Output[Total] = ANSI_NULL;
-    ok(!Ret || ExitCode == 0, "ipconfig returned %lu\n", ExitCode);
-    ok(Total < Size - 1, "The output of ipconfig does not fit in %lu bytes\n", Size);
-    return Ret && ExitCode == 0 && Total < Size - 1;
+    ok(DeleteFileW(Path), "Could not delete %ls, error %lu\n", Path, GetLastError());
+    return Ret;
 }
 
 /* The list can grow between asking for its size and reading it */
@@ -103,7 +146,6 @@ START_TEST(IpconfigOutput)
         return;
     if (!CaptureIpconfig(Output, sizeof(Output)))
     {
-        ok(FALSE, "No complete output from ipconfig\n");
         HeapFree(GetProcessHeap(), 0, Adapters);
         return;
     }
