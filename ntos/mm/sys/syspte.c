@@ -529,6 +529,43 @@ MiReserveSystemPtes(
     return Base;
 }
 
+BOOLEAN
+MiFindSystemPteReservation(
+    _In_ PMI_SYSTEM System,
+    _In_ ULONG64 VirtualAddress,
+    _Out_ PULONG64 Base,
+    _Out_opt_ PULONG PageCount)
+{
+    PMI_SYSTEM_PTES Ptes = System->SystemPtes;
+    PMI_SYSPTE_CHUNK Chunk;
+    PMI_VAD_NODE Node;
+    ULONG64 Page = VirtualAddress & ~(ULONG64)(PAGE_SIZE - 1);
+    BOOLEAN Found = FALSE;
+    KIRQL OldIrql;
+
+    *Base = 0;
+    if (PageCount != NULL)
+        *PageCount = 0;
+    if (Ptes == NULL)
+        return FALSE;
+
+    MI_SPIN_ACQUIRE(&Ptes->Lock, &OldIrql);
+    Chunk = MiSysPteChunkOf(Ptes, Page, 1);
+    if (Chunk != NULL)
+    {
+        Node = MiVadFind(&Chunk->Allocations, (Page - Chunk->Base) >> PAGE_SHIFT);
+        if (Node != NULL)
+        {
+            *Base = Chunk->Base + (Node->StartingVpn << PAGE_SHIFT);
+            if (PageCount != NULL)
+                *PageCount = (ULONG)(Node->EndingVpn - Node->StartingVpn + 1);
+            Found = TRUE;
+        }
+    }
+    MI_SPIN_RELEASE(&Ptes->Lock, OldIrql);
+    return Found;
+}
+
 VOID
 MiReleaseSystemPtes(
     _Inout_ PMI_SYSTEM System,
