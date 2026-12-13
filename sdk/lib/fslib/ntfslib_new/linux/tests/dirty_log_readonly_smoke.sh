@@ -8,7 +8,7 @@ driver=$1
 mkntfs=$2
 ntfsinfo=$3
 ntfscp=$4
-ntfscat=$(command -v ntfscat)
+ntfscat=$5
 
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/ntfslib-dirtylog.XXXXXX")
 trap 'rm -rf "$workdir"' EXIT HUP INT TERM
@@ -75,8 +75,12 @@ make_image "$image"
 write_log "$image" 0 1
 result=$(state "$image")
 [ "$result" = writable ] || { echo "unclean 1.1 log with nothing to redo: $result, expected writable"; exit 1; }
-first=$("$ntfscat" -f -i 2 "$image" 2>/dev/null | head -c 8192 | od -An -v -tx1 | tr -d ' \n' | tr -d f)
-[ -z "$first" ] || { echo "unclean 1.1 log was not reset after its replay"; exit 1; }
+log="$workdir/logfile"
+"$ntfscat" -f -i 2 "$image" > "$log" 2>/dev/null || { echo "unclean 1.1 log could not be read after its replay"; exit 1; }
+head -c 8192 "$log" > "$log.start"
+size=$(stat -c %s "$log.start")
+[ "$size" = 8192 ] || { echo "only $size bytes of the replayed 1.1 log were read, expected 8192"; exit 1; }
+[ -z "$(LC_ALL=C tr -d '\377' < "$log.start" | od -An -v -tx1)" ] || { echo "unclean 1.1 log was not reset after its replay"; exit 1; }
 
 image="$workdir/hibernated.ntfs"
 make_image "$image"
