@@ -411,6 +411,19 @@ static const MI_TRIM_STEP MiTrimSteps[] =
 };
 
 ULONG
+MiWriteBackPages(
+    _Inout_ PMI_SYSTEM System,
+    _In_ PMI_PROCESS_MANAGER Manager,
+    _In_ ULONG MaximumPages)
+{
+    MI_ASSERT(Manager->AvailableLow <= Manager->AvailableHigh);
+    if (MiPfnAvailablePages(&System->Pfn) >= Manager->AvailableHigh)
+        return MiWriteModifiedFilePages(System, MaximumPages);
+
+    return MiWriteModifiedPages(System, MaximumPages);
+}
+
+ULONG
 MiBalanceMemory(
     _Inout_ PMI_SYSTEM System,
     _Inout_ PMI_PROCESS_MANAGER Manager)
@@ -424,7 +437,7 @@ MiBalanceMemory(
 
     if (Available >= Manager->AvailableLow)
     {
-        MiWriteModifiedPages(System, 64);
+        MiWriteBackPages(System, Manager, 64);
         return 0;
     }
 
