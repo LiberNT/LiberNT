@@ -10,6 +10,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
@@ -521,7 +522,11 @@ static LRESULT CALLBACK
 ThemeOrderProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
     if (Message == WM_THEMECHANGED && OrderMeasure && OrderLuma < 0)
+    {
+        /* Under the engine's hold a screen read gets the frame from before the change */
+        RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
         OrderLuma = CloseGlyphLuma(Window, OrderFlush);
+    }
     return ClientCaptionProc(Window, Message, WParam, LParam);
 }
 
