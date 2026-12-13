@@ -14,73 +14,118 @@
 
 static const WCHAR PowerKey[] = L"SYSTEM\\CurrentControlSet\\Control\\Power";
 
-static DWORD HibernateEnabled(void)
+static LSTATUS QueryHibernateEnabled(DWORD *Value)
 {
-    DWORD Value = 0, Size = sizeof(Value);
+    DWORD Size = sizeof(*Value);
 
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled", RRF_RT_REG_DWORD, NULL, &Value, &Size) !=
-        ERROR_SUCCESS)
-    {
-        return MAXDWORD;
-    }
-    return Value;
+    *Value = MAXDWORD;
+    return RegGetValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled", RRF_RT_REG_DWORD, NULL, Value, &Size);
 }
 
-static BOOLEAN HiberFilePresent(void)
+static void CheckHibernateEnabled(DWORD Expected)
+{
+    DWORD Value;
+
+    ok_long(QueryHibernateEnabled(&Value), ERROR_SUCCESS);
+    ok_long(Value, Expected);
+}
+
+static void CheckNoHibernationFile(PCSTR When)
 {
     SYSTEM_POWER_CAPABILITIES Capabilities = {0};
+    WCHAR Path[MAX_PATH];
+    WIN32_FIND_DATAW Data;
+    HANDLE Find;
 
     ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
-    return Capabilities.HiberFilePresent;
+    ok(!Capabilities.HiberFilePresent, "A hibernation file is reported %s\n", When);
+
+    ok(GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path)) > 3, "GetWindowsDirectoryW failed with %lu\n", GetLastError());
+    lstrcpyW(Path + 3, L"hiberfil.sys");
+    SetLastError(0xdeadbeef);
+    Find = FindFirstFileW(Path, &Data);
+    ok(Find == INVALID_HANDLE_VALUE, "%ls exists %s\n", Path, When);
+    ok_long(GetLastError(), ERROR_FILE_NOT_FOUND);
+    if (Find != INVALID_HANDLE_VALUE)
+        FindClose(Find);
 }
 
-static void EnablePrivilege(PCSTR Name)
+static BOOL EnablePrivilege(PCSTR Name)
 {
     TOKEN_PRIVILEGES Privileges = {1};
+    BOOL Enabled;
     HANDLE Token;
 
-    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &Token), "OpenProcessToken failed with %lu\n",
-       GetLastError());
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &Token))
+        return FALSE;
     Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    ok(LookupPrivilegeValueA(NULL, Name, &Privileges.Privileges[0].Luid), "LookupPrivilegeValueA failed with %lu\n",
-       GetLastError());
-    ok(AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS,
-       "enabling %s failed with %lu\n", Name, GetLastError());
+    Enabled = LookupPrivilegeValueA(NULL, Name, &Privileges.Privileges[0].Luid) &&
+              AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL) && GetLastError() == ERROR_SUCCESS;
     CloseHandle(Token);
+    return Enabled;
+}
+
+/* Windows PE refuses every change of the hibernation file */
+static BOOL IsWindowsPE(void)
+{
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\MiniNT", 0, KEY_QUERY_VALUE, &Key) !=
+        ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    RegCloseKey(Key);
+    return TRUE;
 }
 
 START_TEST(HibernateUnsupported)
 {
     SYSTEM_POWER_CAPABILITIES Capabilities = {0};
+    LSTATUS OriginalStatus;
     BOOLEAN Reserve;
-    DWORD Original;
+    BOOL Success;
+    DWORD Original, Value;
 
-    ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
+    Success = GetPwrCapabilities(&Capabilities);
+    ok(Success, "GetPwrCapabilities failed with %lu\n", GetLastError());
+    if (!Success)
+        return;
     if (Capabilities.SystemS4)
     {
         skip("The system offers S4\n");
         return;
     }
 
-    EnablePrivilege(SE_CREATE_PAGEFILE_NAME);
-    EnablePrivilege(SE_SHUTDOWN_NAME);
-    ok(!Capabilities.HiberFilePresent, "A hibernation file is present\n");
+    CheckNoHibernationFile("after the start of the system");
     ok(!IsPwrHibernateAllowed(), "Hibernation is allowed\n");
 
-    Original = HibernateEnabled();
+    OriginalStatus = QueryHibernateEnabled(&Original);
+    ok(OriginalStatus == ERROR_SUCCESS || OriginalStatus == ERROR_FILE_NOT_FOUND,
+       "Reading HibernateEnabled failed with %ld\n", OriginalStatus);
+    Success = EnablePrivilege(SE_CREATE_PAGEFILE_NAME) && EnablePrivilege(SE_SHUTDOWN_NAME);
+    ok(Success, "The privileges could not be enabled: %lu\n", GetLastError());
+    if (!Success || (OriginalStatus != ERROR_SUCCESS && OriginalStatus != ERROR_FILE_NOT_FOUND))
+        return;
+
     Reserve = TRUE;
     ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0), STATUS_NOT_SUPPORTED);
-    ok(!HiberFilePresent(), "The refused request created the hibernation file\n");
-    ok_long(HibernateEnabled(), 1);
+    CheckNoHibernationFile("after the refused request");
+    CheckHibernateEnabled(1);
 
     Reserve = FALSE;
-    ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0), STATUS_NOT_SUPPORTED);
-    ok(!HiberFilePresent(), "The hibernation file is present after it was turned off\n");
-    ok_long(HibernateEnabled(), 0);
-    if (Original == MAXDWORD)
-        RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled");
+    ok_ntstatus(CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0),
+                IsWindowsPE() ? STATUS_NOT_SUPPORTED : STATUS_SUCCESS);
+    CheckNoHibernationFile("after it was turned off");
+    CheckHibernateEnabled(0);
+
+    if (OriginalStatus == ERROR_SUCCESS)
+        ok_long(RegSetKeyValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled", REG_DWORD, &Original, sizeof(Original)),
+                ERROR_SUCCESS);
     else
-        RegSetKeyValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled", REG_DWORD, &Original, sizeof(Original));
+        ok_long(RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, PowerKey, L"HibernateEnabled"), ERROR_SUCCESS);
+    ok_long(QueryHibernateEnabled(&Value), OriginalStatus);
+    ok_long(Value, Original);
 
     SetLastError(0xdeadbeef);
     ok(!SetSuspendState(TRUE, FALSE, FALSE), "The system hibernated\n");
