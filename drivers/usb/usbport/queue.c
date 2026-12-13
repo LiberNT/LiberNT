@@ -1346,17 +1346,14 @@ USBPORT_FlushAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
     DPRINT_CORE("USBPORT_FlushAllEndpoints: exit\n");
 }
 
+static
 ULONG
-NTAPI
-USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
-                                    IN PUSBPORT_ENDPOINT Endpoint)
+USBPORT_MarkStartedTransfers(IN PUSBPORT_ENDPOINT Endpoint)
 {
     PLIST_ENTRY ActiveList;
     PUSBPORT_TRANSFER Transfer;
     ULONG KilledTransfers = 0;
     KIRQL OldIrql;
-
-    DPRINT_CORE("USBPORT_KillEndpointActiveTransfers \n");
 
     /* A transfer can end, or move to the CancelList, as soon as the lock is free */
     KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
@@ -1399,8 +1396,31 @@ USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
 
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
+    return KilledTransfers;
+}
+
+ULONG
+NTAPI
+USBPORT_KillEndpointActiveTransfers(IN PDEVICE_OBJECT FdoDevice,
+                                    IN PUSBPORT_ENDPOINT Endpoint)
+{
+    ULONG KilledTransfers;
+
+    DPRINT_CORE("USBPORT_KillEndpointActiveTransfers \n");
+
+    KilledTransfers = USBPORT_MarkStartedTransfers(Endpoint);
+
     USBPORT_FlushPendingTransfers(Endpoint);
     USBPORT_FlushCancelList(Endpoint);
+
+    if (!KilledTransfers)
+    {
+        /* This can have started a pending transfer. Another processor that is
+         * starting one holds FlushPendingLock until the transfer is on a list,
+         * so read the lock before the lists. */
+        KilledTransfers = InterlockedCompareExchange(&Endpoint->FlushPendingLock, 0, 0);
+        KilledTransfers += USBPORT_MarkStartedTransfers(Endpoint);
+    }
 
     return KilledTransfers;
 }
