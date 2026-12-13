@@ -12,6 +12,7 @@
 #include <libernt/dwmframe.h>
 #include <libernt/monitordpi.h>
 #include <libernt/usertouch.h>
+#include <libernt/windowrefit.h>
 #include <libernt/wtssession.h>
 
 DBG_DEFAULT_CHANNEL(UserMisc);
@@ -1379,6 +1380,18 @@ NtUserCallHwnd(
                 Dpi = UserDpiGetWindowDpi(Window);
             UserLeave();
             return Dpi;
+        }
+
+        case ROS_REFIT_MAXIMIZED:
+        {
+            PWND Window;
+
+            UserEnterExclusive();
+            Window = UserGetWindowObject(hWnd);
+            if (Window && (Window->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) == WS_MAXIMIZE)
+                co_IntSendMessageNoWait(hWnd, WM_ASYNC_UPDATEMAXIMIZED, 0, 0);
+            UserLeave();
+            return Window != NULL;
         }
 
         case HWND_ROUTINE_ROS_ENABLENCDPISCALING:

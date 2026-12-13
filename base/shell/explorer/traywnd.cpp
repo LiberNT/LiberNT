@@ -17,6 +17,7 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 #include <libernt/shelltoast.h>
+#include <libernt/windowrefit.h>
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
@@ -3396,46 +3397,14 @@ ChangePos:
 #endif
     }
 
-    /* Places a maximized window by the work area its monitor has now, the way win32k places it */
+    /* The window's own thread places it, after the moves of its display that it has not seen yet */
     static BOOL CALLBACK RefitZoomedProc(HWND hwnd, LPARAM lParam)
     {
-        MONITORINFO mi = { sizeof(mi) };
-        WINDOWINFO wi = { sizeof(wi) };
-        MINMAXINFO Default, Wanted;
-        DWORD_PTR Result;
-        RECT rc;
+        DWORD Style = (DWORD)::GetWindowLongPtrW(hwnd, GWL_STYLE);
 
-        if (!::IsWindowVisible(hwnd) || !::IsZoomed(hwnd) || ::IsIconic(hwnd) || !::GetWindowInfo(hwnd, &wi) ||
-            (wi.dwStyle & (WS_CAPTION | WS_MAXIMIZEBOX)) != (WS_CAPTION | WS_MAXIMIZEBOX))
-            return TRUE;
-        ZeroMemory(&Default, sizeof(Default));
-        Default.ptReserved.x = wi.rcWindow.left;
-        Default.ptReserved.y = wi.rcWindow.top;
-        Default.ptMaxPosition.x = -(LONG)wi.cxWindowBorders;
-        Default.ptMaxPosition.y = -(LONG)wi.cyWindowBorders;
-        Default.ptMaxSize.x = GetSystemMetrics(SM_CXSCREEN) + 2 * (LONG)wi.cxWindowBorders;
-        Default.ptMaxSize.y = GetSystemMetrics(SM_CYSCREEN) + 2 * (LONG)wi.cyWindowBorders;
-        Default.ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK);
-        Default.ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
-        Default.ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK);
-        Default.ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
-        Wanted = Default;
-        if (!::SendMessageTimeoutW(hwnd, WM_GETMINMAXINFO, 0, (LPARAM)&Wanted, SMTO_ABORTIFHUNG, 1000, &Result) ||
-            !::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
-            return TRUE;
-
-        /* A window that changes its size or its place keeps all of it */
-        rc = mi.rcWork;
-        InflateRect(&rc, wi.cxWindowBorders, wi.cyWindowBorders);
-        if (Wanted.ptMaxSize.x != Default.ptMaxSize.x || Wanted.ptMaxSize.y != Default.ptMaxSize.y)
-        {
-            rc.right = rc.left + Wanted.ptMaxSize.x;
-            rc.bottom = rc.top + Wanted.ptMaxSize.y;
-        }
-        if (Wanted.ptMaxPosition.x != Default.ptMaxPosition.x || Wanted.ptMaxPosition.y != Default.ptMaxPosition.y)
-            OffsetRect(&rc, Wanted.ptMaxPosition.x - rc.left, Wanted.ptMaxPosition.y - rc.top);
-        ::SetWindowPos(hwnd, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-                       SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        if (::IsWindowVisible(hwnd) && ::IsZoomed(hwnd) && !::IsIconic(hwnd) &&
+            (Style & (WS_CAPTION | WS_MAXIMIZEBOX)) == (WS_CAPTION | WS_MAXIMIZEBOX))
+            NtUserCallHwnd(hwnd, ROS_REFIT_MAXIMIZED);
         return TRUE;
     }
 

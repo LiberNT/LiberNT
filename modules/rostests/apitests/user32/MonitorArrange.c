@@ -597,6 +597,150 @@ TestClosedLayout(ARRANGE_SET *Set, PCSTR Name, LONG SideX, LONG SideY, LONG Clos
     TestPlaced(Name, Set->SideName, &Side, FALSE);
 }
 
+static ARRANGE_SET *LateSet;
+static HWND LateTray, LateMarker;
+static HANDLE LateReady, LateMoved, LatePassed;
+static volatile LONG LateArmed;
+
+/* The taskbar takes the windows in their order, so it is done with the window in front of this one */
+static LRESULT CALLBACK
+LateMarkerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    ARRANGE_SET *Set = (ARRANGE_SET *)lParam;
+    LONG Result;
+
+    if (Message == WM_APP)
+    {
+        Result = pSetDisplayConfig(Set->PathCount, Set->Paths, Set->ModeCount, Set->Modes,
+                                   SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+        ok(Result == ERROR_SUCCESS, "late: placing the other display below the main one returned %ld\n", Result);
+        PumpMessages();
+        InterlockedExchange(&LateArmed, TRUE);
+        SendNotifyMessageW(LateTray, WM_DISPLAYCHANGE, 32,
+                           MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+        SetEvent(LateMoved);
+        return 0;
+    }
+    if (Message == WM_GETMINMAXINFO && InterlockedExchange(&LateArmed, FALSE))
+        SetEvent(LatePassed);
+    if (Message == WM_DESTROY)
+        PostQuitMessage(0);
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static DWORD WINAPI
+LateMarkerThread(PVOID Parameter)
+{
+    MSG Message;
+
+    LateMarker = CreateWindowExW(0, L"MonitorArrangeLateMarker", L"", WS_OVERLAPPEDWINDOW, 120, 120, 300, 200, NULL, NULL,
+                                 GetModuleHandleW(NULL), NULL);
+    if (LateMarker != NULL)
+        ShowWindow(LateMarker, SW_SHOWMAXIMIZED);
+    SetEvent(LateReady);
+    while (LateMarker != NULL && GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    return 0;
+}
+
+/* Moves the display while the taskbar places the window and keeps the window from following until that is done */
+static LRESULT CALLBACK
+LateProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    ARRANGE_SET *Set = LateSet;
+
+    if (Message == WM_GETMINMAXINFO && Set != NULL)
+    {
+        LateSet = NULL;
+        PostMessageW(LateMarker, WM_APP, 0, (LPARAM)Set);
+        WaitForSingleObject(LateMoved, INFINITE);
+        ReplyMessage(0);
+        WaitForSingleObject(LatePassed, INFINITE);
+        PostMessageW(Window, WM_NULL, 0, 0);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static void
+TestFollowLate(ARRANGE_SET *Set)
+{
+    WNDCLASSW Class = { 0, LateProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"MonitorArrangeLate" };
+    WNDCLASSW MarkerClass = { 0, LateMarkerProc, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL,
+                              L"MonitorArrangeLateMarker" };
+    RECT Side, Moved, Window;
+    HWND Maximized;
+    HANDLE Thread;
+    LONG Result;
+    MSG Message;
+
+    if (!is_reactos())
+    {
+        skip("the taskbar of Windows does not place maximized windows while it handles WM_DISPLAYCHANGE\n");
+        return;
+    }
+    LateTray = FindWindowW(L"Shell_TrayWnd", NULL);
+    if (LateTray == NULL)
+    {
+        skip("no taskbar\n");
+        return;
+    }
+    Set->Modes[Set->MainMode].sourceMode.position.x = 0;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = Set->MainWidth;
+    Set->Modes[Set->SideMode].sourceMode.position.y = 0;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "late: placing the other display right of the main one returned %ld\n", Result);
+    SetRect(&Side, Set->MainWidth, 0, Set->MainWidth + Set->SideWidth, Set->SideHeight);
+    SetRect(&Moved, 0, Set->MainHeight, Set->SideWidth, Set->MainHeight + Set->SideHeight);
+    RegisterClassW(&Class);
+    RegisterClassW(&MarkerClass);
+    LateReady = CreateEventW(NULL, FALSE, FALSE, NULL);
+    LateMoved = CreateEventW(NULL, FALSE, FALSE, NULL);
+    LatePassed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, LateMarkerThread, NULL, 0, NULL);
+    ok(LateReady != NULL && LateMoved != NULL && LatePassed != NULL && Thread != NULL, "late: no helper thread, error %lu\n", GetLastError());
+    if (LateReady == NULL || LateMoved == NULL || LatePassed == NULL || Thread == NULL)
+        return;
+    WaitForSingleObject(LateReady, INFINITE);
+    ok(LateMarker != NULL, "late: no helper window\n");
+    if (LateMarker == NULL)
+        return;
+    Maximized = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, Side.left + 120, Side.top + 120, 300, 200,
+                                NULL, NULL, Class.hInstance, NULL);
+    ok(Maximized != NULL, "late: CreateWindowEx failed with %lu\n", GetLastError());
+    if (Maximized == NULL)
+        return;
+    ShowWindow(Maximized, SW_SHOWMAXIMIZED);
+    SetWindowPos(Maximized, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    SendMessageW(LateTray, WM_NULL, 0, 0);
+    PumpMessages();
+
+    Set->Modes[Set->SideMode].sourceMode.position.x = Moved.left;
+    Set->Modes[Set->SideMode].sourceMode.position.y = Moved.top;
+    LateSet = Set;
+    SendMessageW(LateTray, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+    while (LateSet != NULL && GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    SendMessageW(LateTray, WM_NULL, 0, 0);
+    SendMessageW(LateTray, WM_NULL, 0, 0);
+    PumpMessages();
+    GetWindowRect(Maximized, &Window);
+    ok(MonitorFromWindow(Maximized, MONITOR_DEFAULTTONULL) == MonitorFromRect(&Moved, MONITOR_DEFAULTTONULL),
+       "late: a maximized window of the display that moved from %s to %s is at %s\n", wine_dbgstr_rect(&Side),
+       wine_dbgstr_rect(&Moved), wine_dbgstr_rect(&Window));
+    DestroyWindow(Maximized);
+    SendMessageW(LateMarker, WM_CLOSE, 0, 0);
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+    CloseHandle(LateReady);
+    CloseHandle(LateMoved);
+    CloseHandle(LatePassed);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    UnregisterClassW(MarkerClass.lpszClassName, MarkerClass.hInstance);
+    PumpMessages();
+}
+
 typedef struct _DESKTOP_STATE
 {
     ULONG Count;
@@ -1005,6 +1149,7 @@ START_TEST(MonitorArrange)
         TestClosedLayout(&Set, "gap", Set.MainWidth + 64, 0, Set.MainWidth, 0);
         TestClosedLayout(&Set, "overlap", Set.MainWidth / 2, 0, Set.MainWidth, 0);
         TestWindowsFollow(&Set);
+        TestFollowLate(&Set);
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
         TestSideLeaves(&Set);
         TestDuplicatedMain(&Set);
