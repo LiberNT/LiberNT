@@ -3562,8 +3562,10 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
     OffsetVisualWorldMatrix(State.VisualData.WorldMatrix, OffX, OffY);
     Data.CaptureRect[0] = (FLOAT)OffX;
     Data.CaptureRect[1] = (FLOAT)OffY;
-    Data.SourceSize[0] = (FLOAT)SurfaceDesc->Width;
-    Data.SourceSize[1] = (FLOAT)SurfaceDesc->Height;
+    Data.SourceSize[0] = (FLOAT)SurfaceDesc->SourceWidth;
+    Data.SourceSize[1] = (FLOAT)SurfaceDesc->SourceHeight;
+    Data.SourceScale[0] = (FLOAT)SurfaceDesc->SourceWidth / SurfaceDesc->Width;
+    Data.SourceScale[1] = (FLOAT)SurfaceDesc->SourceHeight / SurfaceDesc->Height;
     Data.SourceSize[2] = Opacity;
     Data.SourceScale[2] = SurfaceDesc->Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT && !GpuSurf->Foreign ? 1.0f : 0.0f;
     Data.Flags[0] = 0.0f;
