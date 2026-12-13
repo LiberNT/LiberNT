@@ -70,11 +70,20 @@ static IFolderView *ClosingFolderView;
 static PCSTR Step;
 static UINT Reached, Dialogs;
 
+static VOID
+CheckNoItems(UINT Flags)
+{
+    int Count = -1;
+    HRESULT hr = ClosingFolderView->ItemCount(Flags, &Count);
+
+    ok(hr == E_FAIL, "ItemCount(%#x) gave %#lx\n", Flags, hr);
+    ok(Count == 0, "ItemCount(%#x) counted %d items\n", Flags, Count);
+}
+
 static LRESULT CALLBACK
 CbtProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
     WCHAR Class[32];
-    int Count;
 
     if (nCode == HCBT_CREATEWND && Step && GetClassNameW((HWND)wParam, Class, _countof(Class)) &&
         !wcscmp(Class, L"#32770"))
@@ -94,8 +103,8 @@ CbtProc(int nCode, WPARAM wParam, LPARAM lParam)
         Step = "WM_THEMECHANGED";
         SendMessageW((HWND)wParam, WM_THEMECHANGED, 0, 0);
         Step = "IFolderView::ItemCount";
-        ClosingFolderView->ItemCount(SVGIO_ALLVIEW, &Count);
-        ClosingFolderView->ItemCount(SVGIO_SELECTION, &Count);
+        CheckNoItems(SVGIO_ALLVIEW);
+        CheckNoItems(SVGIO_SELECTION);
         Step = NULL;
     }
     return CallNextHookEx(NULL, nCode, wParam, lParam);
@@ -116,11 +125,14 @@ START_TEST(FolderViewClosing)
 
     hr = CoInitialize(NULL);
     ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
     GetWindowsDirectoryW(Dir, _countof(Dir));
     {
         CHostBrowser Browser;
 
-        hr = SHGetDesktopFolder(&Desktop);
+        ok(Browser.m_hwnd != NULL, "The host window could not be created: %lu\n", GetLastError());
+        hr = Browser.m_hwnd ? SHGetDesktopFolder(&Desktop) : E_FAIL;
         ok_hex(hr, S_OK);
         if (Desktop)
             hr = Desktop->ParseDisplayName(NULL, NULL, Dir, NULL, &Pidl, NULL);
@@ -145,9 +157,13 @@ START_TEST(FolderViewClosing)
         {
             ClosingView = ViewWindow;
             ClosingFolderView = View;
-            ShellView->DestroyViewWindow();
-            ok_int(Reached, 1);
-            ok_int(Dialogs, 0);
+            hr = ShellView->DestroyViewWindow();
+            ok_hex(hr, S_OK);
+            if (SUCCEEDED(hr))
+            {
+                ok_int(Reached, 1);
+                ok_int(Dialogs, 0);
+            }
         }
         else if (ViewWindow)
         {
