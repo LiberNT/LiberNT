@@ -188,6 +188,7 @@ static volatile LONG KiArm64DynamicTickEnabled;
 static ULONGLONG KiArm64ClockOwnerCounter;
 static ULONGLONG KiArm64ClockOwnerRemainder;
 static ULONGLONG KiArm64ClockStopCounter;
+static LONGLONG KiArm64ClockStoppedTicks;
 static KDPC KiArm64ClockDeadlineDpc[MAXIMUM_PROCESSORS];
 
 /* Include nested and secondary dispatches in interrupt-object rundown. */
@@ -673,6 +674,7 @@ KiArm64RestartClockAccounting(
     {
         ASSERT(KiArm64ClockOwnerCounter + Stopped <= Counter);
         KiArm64ClockOwnerCounter += Stopped;
+        WriteNoFence64(&KiArm64ClockStoppedTicks, KiArm64ClockStoppedTicks + (LONGLONG)Stopped);
     }
     KeMemoryBarrier();
 }
@@ -936,8 +938,10 @@ VOID
 NTAPI
 KiArm64QueryClockTickBaseline(
     _Out_ PLARGE_INTEGER Counter,
-    _Out_ PULONGLONG Remainder)
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped)
 {
+    *Stopped = KiArm64ClockStoppedTicks;
     if (KiArm64ClockOwnerCounter == 0)
     {
         *Counter = KeQueryPerformanceCounter(NULL);
@@ -948,6 +952,14 @@ KiArm64QueryClockTickBaseline(
     ASSERT(KiArm64ClockOwnerRemainder < KiArm64TimerFrequency);
     Counter->QuadPart = (LONGLONG)KiArm64ClockOwnerCounter;
     *Remainder = KiArm64ClockOwnerRemainder;
+}
+
+/* Every stop the clock owner's baseline was moved past */
+LONGLONG
+NTAPI
+KiArm64QueryClockStoppedTicks(VOID)
+{
+    return ReadNoFence64(&KiArm64ClockStoppedTicks);
 }
 
 static
