@@ -7389,6 +7389,106 @@ TestTaskbarDockAdaptive(HWND Tray)
 }
 
 static VOID
+MoveDockWindow(HWND Tray, HWND Window, LONG Bottom, LONG Distance)
+{
+    SetWindowPos(Window, NULL, 40, Bottom - Distance - 200, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(Tray, WM_APP + 0x104, 0, 0);
+}
+
+static VOID
+TestTaskbarDockStepCost(HWND Tray, HWND Panel, HWND Window, const MONITORINFO *Monitor, UINT Dpi)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC RecordProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "RecordEventHook") : NULL;
+    HOOKPROC HoldProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "HoldMessagesHook") : NULL;
+    HANDLE Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LNT_TEST_EVENTS),
+                                        LNT_TEST_EVENT_MAPPING);
+    LNT_TEST_EVENTS *Events = Mapping ? MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Events)) : NULL;
+    DWORD Thread = GetWindowThreadProcessId(Tray, NULL);
+    LONG Bottom = Monitor->rcMonitor.bottom, Solid = MulDiv(50, Dpi, 96), Floating = MulDiv(100, Dpi, 96);
+    HHOOK Hook;
+
+    ok(RecordProc && HoldProc && Events && Panel, "The message recorder could not be set up\n");
+    if (!RecordProc || !HoldProc || !Events || !Panel)
+        goto Done;
+
+    for (UINT Direction = 0; Direction < 2; Direction++)
+    {
+        PCSTR Name = Direction ? "floating" : "solid";
+        LONG Moves = 0, Sizes = 0, Paints = 0, Changes = 0;
+
+        MoveDockWindow(Tray, Window, Bottom, Direction ? Floating : Solid);
+        ok(SendMessageW(Tray, WM_APP + 0x105, 20, 0) != 0, "The switch to %s took no animation progress\n", Name);
+        SetPropW(Tray, LNT_TEST_EVENT_PROP, (HANDLE)1);
+        SetPropW(Panel, LNT_TEST_EVENT_PROP, (HANDLE)4);
+        Events->Count = 0;
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, Thread);
+        ok(Hook != NULL, "The message recorder could not be hooked, error %lu\n", GetLastError());
+        SendMessageW(Tray, WM_APP + 0x105, 200, 0);
+        UnhookWindowsHookEx(Hook);
+        for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+        {
+            const LNT_TEST_EVENT *Event = &Events->Events[i];
+
+            Moves += Event->Tag == 4 && !Event->Child && Event->Message == WM_WINDOWPOSCHANGED;
+            Sizes += Event->Message == WM_SIZE;
+            Paints += Event->Message == WM_PAINT || Event->Message == WM_ERASEBKGND;
+        }
+        ok(Moves == 1 && Sizes == 0 && Paints == 0,
+           "A step of the switch to %s moved the tray panel %ld times, resized %ld windows and painted %ld times instead "
+           "of only moving it\n", Name, Moves, Sizes, Paints);
+
+        Events->Count = 0;
+        Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, RecordProc, Hold, Thread);
+        ok(Hook != NULL, "The message recorder could not be hooked, error %lu\n", GetLastError());
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        UnhookWindowsHookEx(Hook);
+        for (LONG i = 0; i < min(Events->Count, LNT_TEST_EVENT_MAX); i++)
+            Changes += Events->Events[i].Tag == 4 && !Events->Events[i].Child &&
+                       Events->Events[i].Message == WM_WINDOWPOSCHANGED;
+        ok(Changes > 0 && Changes <= 2,
+           "The last step of the switch to %s changed the tray panel %ld times instead of setting its region and size "
+           "once\n", Name, Changes);
+        RemovePropW(Tray, LNT_TEST_EVENT_PROP);
+        RemovePropW(Panel, LNT_TEST_EVENT_PROP);
+    }
+
+    /* The time the switch itself takes must not be taken from the animation */
+    Hook = SetWindowsHookExW(WH_GETMESSAGE, HoldProc, Hold, Thread);
+    ok(Hook != NULL, "The timers could not be held, error %lu\n", GetLastError());
+    if (Hook)
+    {
+        DOCK_GLASS Found = { Monitor->rcMonitor.right - Monitor->rcMonitor.left, NULL, NULL };
+        BYTE Plate = 255;
+        DWORD Flags;
+        ULONGLONG Tick;
+
+        SetPropW(Tray, L"LiberNT.Test.HoldTimers", (HANDLE)1);
+        SendMessageW(Tray, WM_APP + 0x106, FALSE, 0);
+        MoveDockWindow(Tray, Window, Bottom, Solid);
+        for (Tick = GetTickCount64(); GetTickCount64() == Tick;)
+            ;
+        SendMessageW(Tray, WM_TIMER, 3, 0);
+        EnumWindows(FindDockGlass, (LPARAM)&Found);
+        ok(Found.Plate && GetLayeredWindowAttributes(Found.Plate, NULL, &Plate, &Flags) && Plate == 0,
+           "The first step after the switch shows the bar (%p) at alpha %u: the animation ran before its first frame\n",
+           Found.Plate, Plate);
+        SendMessageW(Tray, WM_APP + 0x106, TRUE, 0);
+        SendMessageW(Tray, WM_APP + 0x105, 1000, 0);
+        RemovePropW(Tray, L"LiberNT.Test.HoldTimers");
+        UnhookWindowsHookEx(Hook);
+    }
+
+Done:
+    if (Events)
+        UnmapViewOfFile(Events);
+    if (Mapping)
+        CloseHandle(Mapping);
+    if (Hold)
+        FreeLibrary(Hold);
+}
+
+static VOID
 TestTaskbarDockMotion(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
     static const UINT Steps[] = { 0, 250, 500, 750, 1000 };
@@ -7433,6 +7533,7 @@ TestTaskbarDockMotion(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
     TestTaskbarDockSettleGap(Tray, Window, Monitor, Dpi);
     TestTaskbarDockFloatSettle(Tray, Window, Monitor, Dpi);
     TestTaskbarDockStepHold(Tray, Panel, Window, Monitor, Dpi);
+    TestTaskbarDockStepCost(Tray, Panel, Window, Monitor, Dpi);
 
     ok(SendMessageW(Tray, WM_APP + 0x106, FALSE, 0) == TRUE, "The dock animation hold was lost\n");
     DestroyWindow(Window);
