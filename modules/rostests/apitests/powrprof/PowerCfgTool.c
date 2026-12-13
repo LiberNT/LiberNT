@@ -90,7 +90,7 @@ START_TEST(PowerCfgTool)
     ULONG Index, Marks = 0;
     PCSTR Mark;
     SYSTEM_POWER_CAPABILITIES Capabilities;
-    BOOLEAN HiberFileWasPresent;
+    BOOLEAN HiberFileWasPresent, HibernateOffered;
     BOOL Queried;
 
     Original = ActiveScheme();
@@ -205,6 +205,7 @@ START_TEST(PowerCfgTool)
     Queried = GetPwrCapabilities(&Capabilities);
     ok(Queried, "GetPwrCapabilities failed with %lu\n", GetLastError());
     HiberFileWasPresent = !Queried || Capabilities.HiberFilePresent;
+    HibernateOffered = Queried && Capabilities.SystemS4;
     Value = RunPowerCfg("/hibernate on");
     ok((Value == 0 && Output[0] == '\0') ||
        (Value == 1 && !strncmp(Output, HibernateFailed, sizeof(HibernateFailed) - 1)),
@@ -226,8 +227,10 @@ START_TEST(PowerCfgTool)
 
     if (!HiberFileWasPresent)
     {
-        ok_long(RunPowerCfg("/hibernate off"), 0);
-        ok(Output[0] == '\0', "/hibernate off printed \"%s\"\n", Output);
+        Value = RunPowerCfg("/hibernate off");
+        ok(Value == (HibernateOffered ? 0 : 1), "/hibernate off returned %lu\n", Value);
+        ok(HibernateOffered ? Output[0] == '\0' : !strncmp(Output, HibernateFailed, sizeof(HibernateFailed) - 1),
+           "/hibernate off printed \"%s\"\n", Output);
         ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
         ok(!Capabilities.HiberFilePresent, "The hibernation file is still present\n");
     }
