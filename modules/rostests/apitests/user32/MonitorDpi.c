@@ -43,9 +43,41 @@ CurrentMonitorDpi(HMONITOR Monitor)
     return MonitorDpiAs(Monitor, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 }
 
+#define DPI_LOG_MAX 32
+
+static struct
+{
+    HWND hWnd;
+    UINT Msg;
+    WPARAM wParam;
+    LPARAM lParam;
+} DpiLog[DPI_LOG_MAX];
+static ULONG DpiLogCount;
+
+static LONG
+DpiLogIndex(HWND hWnd, UINT Msg)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < DpiLogCount; Index++)
+    {
+        if (DpiLog[Index].hWnd == hWnd && DpiLog[Index].Msg == Msg)
+            return (LONG)Index;
+    }
+    return -1;
+}
+
 static LRESULT CALLBACK
 DpiWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
+    if ((Msg == WM_DPICHANGED || Msg == WM_DPICHANGED_BEFOREPARENT || Msg == WM_DPICHANGED_AFTERPARENT) &&
+        DpiLogCount < DPI_LOG_MAX)
+    {
+        DpiLog[DpiLogCount].hWnd = hWnd;
+        DpiLog[DpiLogCount].Msg = Msg;
+        DpiLog[DpiLogCount].wParam = wParam;
+        DpiLog[DpiLogCount++].lParam = lParam;
+    }
     if (Msg == WM_DPICHANGED)
     {
         DpiChangedCount++;
@@ -69,6 +101,67 @@ CreateDpiWindow(DPI_AWARENESS_CONTEXT Context, HWND Parent)
     ok(hWnd != NULL, "creating a window failed: %lu\n", GetLastError());
     pSetThreadDpiAwarenessContext(Old);
     return hWnd;
+}
+
+static VOID
+TestDescendantDpi(HMONITOR Monitor, UINT Saved, UINT Chosen, DPI_AWARENESS_CONTEXT Context, BOOL Told)
+{
+    static const UINT Messages[2] = { WM_DPICHANGED_BEFOREPARENT, WM_DPICHANGED_AFTERPARENT };
+    LONG First, Second, Grandchild, Top;
+    WNDCLASSW Class = { 0 };
+    HWND Windows[4] = { NULL };
+    ULONG Index;
+
+    Class.lpfnWndProc = DpiWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"MonitorDpiTest";
+    RegisterClassW(&Class);
+    Windows[0] = CreateDpiWindow(Context, NULL);
+    if (Windows[0])
+        Windows[1] = CreateDpiWindow(Context, Windows[0]);
+    if (Windows[1])
+        Windows[2] = CreateDpiWindow(Context, Windows[1]);
+    if (Windows[2])
+        Windows[3] = CreateDpiWindow(Context, Windows[0]);
+    if (Windows[3])
+    {
+        DpiLogCount = 0;
+        ok(SetMonitorScale(Monitor, Chosen), "choosing %u DPI failed: %lu\n", Chosen, GetLastError());
+        ok(DpiLogCount == (Told ? 7 : 1), "the windows got %lu DPI messages\n", DpiLogCount);
+        Top = DpiLogIndex(Windows[0], WM_DPICHANGED);
+        ok(Top == (Told ? 3 : 0), "the top-level window was told as number %ld\n", Top);
+        for (Index = 0; Index < ARRAYSIZE(Messages); Index++)
+        {
+            First = DpiLogIndex(Windows[1], Messages[Index]);
+            Grandchild = DpiLogIndex(Windows[2], Messages[Index]);
+            Second = DpiLogIndex(Windows[3], Messages[Index]);
+            ok(DpiLogIndex(Windows[0], Messages[Index]) == -1, "the top-level window got message %#x\n", Messages[Index]);
+            if (!Told)
+            {
+                ok(First == -1 && Grandchild == -1 && Second == -1, "message %#x came as number %ld, %ld, %ld\n",
+                   Messages[Index], First, Grandchild, Second);
+                continue;
+            }
+            ok(First != -1 && Grandchild != -1 && Second != -1, "message %#x came as number %ld, %ld, %ld\n",
+               Messages[Index], First, Grandchild, Second);
+            if (Messages[Index] == WM_DPICHANGED_BEFOREPARENT)
+                ok(Grandchild < First && First < Top && Second < Top, "before the parent the order is %ld, %ld, %ld, parent %ld\n",
+                   Grandchild, First, Second, Top);
+            else
+                ok(Top < First && First < Grandchild && Top < Second, "after the parent the order is %ld, %ld, %ld, parent %ld\n",
+                   First, Grandchild, Second, Top);
+        }
+        for (Index = 0; Index < DpiLogCount; Index++)
+        {
+            ok(DpiLog[Index].Msg == WM_DPICHANGED || (DpiLog[Index].wParam == 0 && DpiLog[Index].lParam == 0),
+               "message %#x has the parameters %Ix, %Ix\n", DpiLog[Index].Msg, DpiLog[Index].wParam,
+               (WPARAM)DpiLog[Index].lParam);
+        }
+        ok(SetMonitorScale(Monitor, Saved), "restoring %u DPI failed: %lu\n", Saved, GetLastError());
+    }
+    if (Windows[0])
+        DestroyWindow(Windows[0]);
+    UnregisterClassW(L"MonitorDpiTest", GetModuleHandleW(NULL));
 }
 
 static VOID
@@ -286,5 +379,7 @@ START_TEST(MonitorDpi)
     ok(CurrentMonitorDpi(Monitor) == Saved, "the monitor kept %u DPI after restoring %u\n", CurrentMonitorDpi(Monitor), Saved);
 
     TestWindowDpi(Monitor, Saved, Chosen, SystemDpi);
+    TestDescendantDpi(Monitor, Saved, Chosen, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, TRUE);
+    TestDescendantDpi(Monitor, Saved, Chosen, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, FALSE);
     TestMoveAcrossMonitors();
 }

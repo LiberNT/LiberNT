@@ -923,6 +923,66 @@ UserDpiGetWindowDpi(_In_ PWND Wnd)
     return Wnd->Dpi != 0 ? Wnd->Dpi : UserGetSystemDpi();
 }
 
+/* The windows below Wnd, each one after its parent */
+static HWND *
+UserDpiListDescendants(_In_ PWND Wnd, _Out_ PULONG Count)
+{
+    PWND Next;
+    HWND *List = NULL;
+    ULONG Pass, Total = 0;
+
+    *Count = 0;
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        ULONG Index = 0;
+
+        Next = Wnd->spwndChild;
+        while (Next != NULL)
+        {
+            if (List != NULL)
+                List[Index] = UserHMGetHandle(Next);
+            Index++;
+            if (Next->spwndChild != NULL)
+            {
+                Next = Next->spwndChild;
+                continue;
+            }
+            while (Next != Wnd && Next->spwndNext == NULL)
+                Next = Next->spwndParent;
+            Next = Next != Wnd ? Next->spwndNext : NULL;
+        }
+        ASSERT(Pass == 0 || Index == Total);
+        Total = Index;
+        if (Total == 0)
+            return NULL;
+        if (Pass == 0)
+        {
+            List = ExAllocatePoolWithTag(PagedPool, Total * sizeof(*List), USERTAG_WINDOWLIST);
+            if (List == NULL)
+                return NULL;
+        }
+    }
+    *Count = Total;
+    return List;
+}
+
+static VOID
+co_UserDpiTellDescendants(_In_ PWND Wnd, _In_ UINT Message)
+{
+    ULONG Count, i;
+    HWND *List;
+
+    ASSERT_REFS_CO(Wnd);
+    ASSERT(Message == WM_DPICHANGED_BEFOREPARENT || Message == WM_DPICHANGED_AFTERPARENT);
+    if (NTUSER_DPI_CONTEXT_GET_VERSION(Wnd->DpiContext) != 2)
+        return;
+    List = UserDpiListDescendants(Wnd, &Count);
+    for (i = 0; i < Count; i++)
+        co_IntSendMessage(List[Message == WM_DPICHANGED_BEFOREPARENT ? Count - 1 - i : i], Message, 0, 0);
+    if (List != NULL)
+        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}
+
 VOID
 co_UserDpiFollowMonitor(_In_ PWND Wnd)
 {
@@ -947,8 +1007,9 @@ co_UserDpiFollowMonitor(_In_ PWND Wnd)
     Suggested.top = Wnd->rcWindow.top;
     Suggested.right = Suggested.left + UserDpiMulDiv(Wnd->rcWindow.right - Wnd->rcWindow.left, NewDpi, OldDpi);
     Suggested.bottom = Suggested.top + UserDpiMulDiv(Wnd->rcWindow.bottom - Wnd->rcWindow.top, NewDpi, OldDpi);
-    /* TODO: WM_DPICHANGED_BEFOREPARENT and WM_DPICHANGED_AFTERPARENT for per-monitor v2 children */
+    co_UserDpiTellDescendants(Wnd, WM_DPICHANGED_BEFOREPARENT);
     co_IntSendMessage(UserHMGetHandle(Wnd), WM_DPICHANGED, MAKEWPARAM(NewDpi, NewDpi), (LPARAM)&Suggested);
+    co_UserDpiTellDescendants(Wnd, WM_DPICHANGED_AFTERPARENT);
 }
 
 VOID
