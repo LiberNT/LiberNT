@@ -116,6 +116,9 @@ typedef struct _LNT_FRAME_MARGINS
     INT Bottom;
 } LNT_FRAME_MARGINS, *PLNT_FRAME_MARGINS;
 
+/* WM_THEMECHANGED: wParam with this bit names the change, so that a process loads it once */
+#define LNT_THEME_CHANGE_NAMED 0x80000000u
+
 #define LNT_THEME_KEY L"Software\\LiberNT\\Theme"
 #define LNT_THEME_VALUE_STYLE L"PlasmaStyle"
 #define LNT_THEME_VALUE_COLORS L"ColorScheme"
