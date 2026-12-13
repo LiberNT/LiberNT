@@ -2024,7 +2024,7 @@ BOOL WINAPI MiniDumpWriteDump(HANDLE hProcess, DWORD pid, HANDLE hFile,
     dc.hFile = hFile;
     dc.pid = pid;
     dc.writer_tid = GetCurrentThreadId();
-    dc.writer_context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    dc.writer_context.ContextFlags = CONTEXT_ALL;
     GetThreadContext(GetCurrentThread(), &dc.writer_context);
     RtlCaptureContext(&dc.writer_context);
     dc.writer_context.ContextFlags |= CONTEXT_ALL;
