@@ -93,6 +93,7 @@ list(APPEND SOURCE
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
+    LoadAppHive.c
     locale.c
     memmove.c
     memset.c
