@@ -10,6 +10,7 @@ list(APPEND SOURCE
     cmdsig.cpp
     committed.cpp
     composition.cpp
+    contexts.cpp
     createlayout.cpp
     ddibuild.cpp
     descheap.cpp
