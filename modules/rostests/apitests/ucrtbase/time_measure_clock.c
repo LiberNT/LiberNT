@@ -15,11 +15,16 @@ TickResolution(void)
 {
     unsigned long long First = GetTickCount64();
     unsigned long long Second;
+    unsigned int Iterations = 0;
 
     do
     {
         Second = GetTickCount64();
-    } while (Second == First);
+        Iterations++;
+    } while (Second == First && Iterations < 100000000);
+    ok(Second != First, "tick count advanced after %u iterations\n", Iterations);
+    if (Second == First)
+        return 0;
     return Second - First;
 }
 
