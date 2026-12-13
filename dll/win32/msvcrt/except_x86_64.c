@@ -3608,6 +3608,24 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             }
             scalar_result_written = TRUE;
         }
+        else if (vex_operands && (operation == _FpCodeFmin || operation == _FpCodeFmax) &&
+                 !(result_flags & 1))
+        {
+            if (single_float_operands)
+            {
+                ULONG continued_result;
+
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
+                memcpy(&context->FltSave.XmmRegisters[destination].Low, &continued_result,
+                       sizeof(continued_result));
+            }
+            else
+            {
+                memcpy(&context->FltSave.XmmRegisters[destination].Low,
+                       rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
+            }
+            scalar_result_written = TRUE;
+        }
         else if (integer_destination)
         {
             if ((result_flags & 1) && ((result_flags >> 1) & 15) == result_format)
