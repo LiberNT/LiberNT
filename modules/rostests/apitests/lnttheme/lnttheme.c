@@ -809,7 +809,7 @@ CountWindowColor(HWND Window, ULONG Color)
     Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
     Memory = CreateCompatibleDC(Screen);
     Old = SelectObject(Memory, Bitmap);
-    if (Bitmap && PrintWindow(Window, Memory, PW_CLIENTONLY))
+    if (Bitmap && PrintWindow(Window, Memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT))
     {
         for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
         {
@@ -944,7 +944,7 @@ PrintLauncher(HWND Menu, const RECT *Rect, HBITMAP *Bitmap)
 
     *Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
     Old = SelectObject(Memory, *Bitmap);
-    if (!*Bitmap || !PrintWindow(Menu, Memory, PW_CLIENTONLY))
+    if (!*Bitmap || !PrintWindow(Menu, Memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT))
         Bits = NULL;
     SelectObject(Memory, Old);
     DeleteDC(Memory);
@@ -5847,7 +5847,7 @@ ReadSurfaceInk(HWND Window, LONG Exclude, SURFACE_INK *Ink)
     if (Bitmap && Bits)
     {
         Old = SelectObject(Memory, Bitmap);
-        Printed = PrintWindow(Window, Memory, 0);
+        Printed = PrintWindow(Window, Memory, PW_RENDERFULLCONTENT);
         GdiFlush();
         for (LONG i = 0; Printed && i < (Rect.right - Rect.left) * (Rect.bottom - Rect.top); i++)
         {
@@ -5911,7 +5911,7 @@ ReadInkSpan(HWND Window, PLONG Left, PLONG Right, PLONG Hole)
     if (Bitmap && Bits)
     {
         Old = SelectObject(Memory, Bitmap);
-        Printed = PrintWindow(Window, Memory, 0);
+        Printed = PrintWindow(Window, Memory, PW_RENDERFULLCONTENT);
         GdiFlush();
         for (LONG y = 0; Printed && y < Height; y++)
         {
@@ -5961,7 +5961,7 @@ ReadWindowPixel(HWND Window, LONG x, LONG y)
     if (Bitmap && Bits && x >= 0 && y >= 0 && x < Rect.right - Rect.left && y < Rect.bottom - Rect.top)
     {
         Old = SelectObject(Memory, Bitmap);
-        if (PrintWindow(Window, Memory, 0))
+        if (PrintWindow(Window, Memory, PW_RENDERFULLCONTENT))
         {
             GdiFlush();
             Pixel = Bits[y * (Rect.right - Rect.left) + x];
@@ -6604,7 +6604,7 @@ OpaqueBlackRows(HWND Window, PULONG LongestRun, PULONG BlackAlpha)
     if (Bitmap && Bits)
     {
         Old = SelectObject(Memory, Bitmap);
-        if (PrintWindow(Window, Memory, 0))
+        if (PrintWindow(Window, Memory, PW_RENDERFULLCONTENT))
         {
             GdiFlush();
             for (LONG y = 0; y < Height; y++)
@@ -7220,7 +7220,7 @@ ReadLayerColumn(HWND Window, LONG x, PULONG Top, PULONG Middle, PULONG Bottom)
     if (Bitmap && Bits && x < Width && Height > 2)
     {
         Old = SelectObject(Memory, Bitmap);
-        Printed = PrintWindow(Window, Memory, 0);
+        Printed = PrintWindow(Window, Memory, PW_RENDERFULLCONTENT);
         GdiFlush();
         *Top = Bits[x];
         *Middle = Bits[(Height / 2) * Width + x];
@@ -9654,7 +9654,7 @@ RenderClassic(PCWSTR Output)
     {
         SetRect(&Rect, 0, 0, 200, 120);
         FillRect(Memory, &Rect, GetSysColorBrush(COLOR_WINDOW));
-        PrintWindow(Window, Memory, 0);
+        PrintWindow(Window, Memory, PW_RENDERFULLCONTENT);
         wsprintfA(Line, "window %08lx\n", HashDib(Memory, Bitmap, Bits, 200 * 120));
         WriteLine(File, Line);
         DestroyWindow(Window);
