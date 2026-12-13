@@ -166,6 +166,11 @@ VOID
 PkgqCacheDiscard(
     _In_ PCWSTR Path);
 
+/* Removes a folder a cached package was extracted to, inside its cache entry. */
+VOID
+PkgqCacheDiscardFolder(
+    _In_ PCWSTR Folder);
+
 VOID
 PkgqCacheCleanup(
     _In_ ULONG Days);

@@ -156,6 +156,7 @@ list(APPEND SOURCE
     OwnerDrawButtonCues.c
     PersianLayout.c
     ArabicText.c
+    AsyncWindowOrder.c
     WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c

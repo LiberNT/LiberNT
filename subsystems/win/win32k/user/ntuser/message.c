@@ -2197,6 +2197,7 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     LRESULT Ret = FALSE;
     USER_REFERENCE_ENTRY Ref;
     PUSER_SENT_MESSAGE Message;
+    PLIST_ENTRY Entry;
     BOOL DoCallBack = TRUE;
 
     if (!(Window = UserGetWindowObject(hWnd)))
@@ -2350,7 +2351,15 @@ co_IntSendMessageWithCallBack(HWND hWnd,
     Message->flags = SMF_RECEIVERFREE;
 
     if (Msg & 0x80000000) // Higher priority event message!
-        InsertHeadList(&ptiSendTo->SentMessagesListHead, &Message->ListEntry);
+    {
+        Entry = ptiSendTo->SentMessagesListHead.Flink;
+        while (Entry != &ptiSendTo->SentMessagesListHead &&
+               (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry)->Msg.message & 0x80000000))
+        {
+            Entry = Entry->Flink;
+        }
+        InsertTailList(Entry, &Message->ListEntry);
+    }
     else
         InsertTailList(&ptiSendTo->SentMessagesListHead, &Message->ListEntry);
     MsqWakeQueue(ptiSendTo, QS_SENDMESSAGE, TRUE);

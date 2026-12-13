@@ -16,6 +16,7 @@ extern void func_BitmapMarshal(void);
 extern void func_HandleMarshal(void);
 extern void func_HStringMarshal(void);
 extern void func_ProxyThunks(void);
+extern void func_MtaCallTeardown(void);
 extern void func_ObjectCollectionMta(void);
 const struct test winetest_testlist[] =
 {
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "CancelObject", func_CancelObject },
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "MtaCallTeardown", func_MtaCallTeardown },
     { "ObjectCollectionMta", func_ObjectCollectionMta },
     { "BitmapMarshal", func_BitmapMarshal },
     { "HandleMarshal", func_HandleMarshal },
