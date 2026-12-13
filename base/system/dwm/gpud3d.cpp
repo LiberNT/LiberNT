@@ -2314,10 +2314,17 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
+    /* The content of a frame window is opaque: only its frame blends. */
+    Constants Inner = Data;
+    Inner.Flags[0] = Inner.Extra[2] = 0;
+    BOOL Content = (Frame || Glass) && Data.Flags[1] == 0 && Alpha == 1.0f && Window->AnimFlags == 0 &&
+                   Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Premultiplied &&
+                   Width == Geometry.Width && Height == Geometry.Height && Width == (LONG)Window->cx &&
+                   Height == (LONG)Window->cy && PlainVariant(DwmShaderWindow, Inner) == DwmShaderWindowPlain;
     /* The texel offsets of the two opaque mappings, where they are one to one. */
     BOOL WindowCopy = FALSE, PlainCopy = FALSE;
     LONGLONG WindowX = 0, WindowY = 0;
-    if (Opaque && State.Software && Image->Format == State.Canvas.Format &&
+    if ((Opaque || Content) && State.Software && Image->Format == State.Canvas.Format &&
         Width == Geometry.Width && Height == Geometry.Height)
     {
         if (Data.SourceOrigin[2] > 0)
@@ -2367,6 +2374,27 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                       NULL, TRUE, TRUE, NULL, NULL, Exact))
                 return FALSE;
         }
+        return TRUE;
+    }
+    RECT Plain = {(LONG)(Geometry.Left + Data.ClientRect[0]),
+                  (LONG)(Geometry.Top + max(Data.ClientRect[1], Data.SourceSize[3])),
+                  (LONG)(Geometry.Left + Data.ClientRect[2]),
+                  (LONG)(Geometry.Top + min(Data.ClientRect[3], Height - Data.SourceSize[3]))};
+    if (Content && IntersectRect(&Plain, &Plain, &Bounds))
+    {
+        const RECT Around[4] = {{Bounds.left, Bounds.top, Bounds.right, Plain.top},
+                                {Bounds.left, Plain.bottom, Bounds.right, Bounds.bottom},
+                                {Bounds.left, Plain.top, Plain.left, Plain.bottom},
+                                {Plain.right, Plain.top, Bounds.right, Plain.bottom}};
+        if (WindowCopy ? !CopyLayer(*Image, WindowX, WindowY, ClipDraw(Plain)) :
+                         !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Plain), Inner, Image->View,
+                               NULL, FALSE, FALSE, NULL, NULL, Exact))
+            return FALSE;
+        for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
+            if (Around[Index].left < Around[Index].right && Around[Index].top < Around[Index].bottom &&
+                !Draw(State.Canvas, Program, ClipDraw(Around[Index]), Data, Image->View, NULL, Blend, Blend, NULL, NULL,
+                      Exact))
+                return FALSE;
         return TRUE;
     }
     return Draw(State.Canvas,
