@@ -16,8 +16,8 @@
 static const GUID TestClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 static const WCHAR AdapterIds[] = TEST_ADAPTER_ID L"\0";
 static const WCHAR MiniportService[] = L"KmtestDxgkDisplay";
-static const WCHAR FilterService[] = L"KmtestDxgkStartFilter";
-static const WCHAR LowerFilters[] = L"KmtestDxgkStartFilter\0";
+static const WCHAR FilterService[] = L"KmtestDxgkEnumHeldFilter";
+static const WCHAR LowerFilters[] = L"KmtestDxgkEnumHeldFilter\0";
 
 typedef struct _FIXTURE_EVENTS
 {
@@ -176,8 +176,8 @@ static BOOL StartEnumeration(PCWSTR Directory, PPROCESS_INFORMATION Child)
     return Success;
 }
 
-/* The bus relations query is free by now, so the child ends by itself; it is ended if it does not */
-static VOID FinishEnumeration(PPROCESS_INFORMATION Child, DWORD Expected)
+/* The bus relations query is free by now, so the child ends by itself; it is ended if it does not. Returns whether it is gone */
+static BOOL FinishEnumeration(PPROCESS_INFORMATION Child, DWORD Expected)
 {
     DWORD Wait, Result = 0;
 
@@ -186,12 +186,29 @@ static VOID FinishEnumeration(PPROCESS_INFORMATION Child, DWORD Expected)
     if (Wait != WAIT_OBJECT_0)
     {
         TerminateProcess(Child->hProcess, 0);
-        ok_eq_ulong(WaitForSingleObject(Child->hProcess, 10000), WAIT_OBJECT_0);
+        Wait = WaitForSingleObject(Child->hProcess, 10000);
+        ok(Wait == WAIT_OBJECT_0, "The enumeration could not be ended: %lu\n", Wait);
     }
     ok(GetExitCodeProcess(Child->hProcess, &Result), "GetExitCodeProcess failed: %lu\n", GetLastError());
     ok((Result & Expected) == Expected, "The enumeration found 0x%lx, expected 0x%lx\n", Result, Expected);
     CloseHandle(Child->hThread);
     CloseHandle(Child->hProcess);
+    return Wait == WAIT_OBJECT_0;
+}
+
+/* The start completes after the state query; a synchronous enumeration drains what PnP still has queued */
+static BOOL WaitForStart(PFIXTURE_EVENTS Events, DEVINST Adapter, PCWSTR Instance)
+{
+    CONFIGRET Cr;
+    DWORD Wait;
+
+    Wait = WaitForSingleObject(Events->Queried, 10000);
+    ok(Wait == WAIT_OBJECT_0, "The adapter was not asked for its state: %lu\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        return FALSE;
+    Cr = CM_Reenumerate_DevNode(Adapter, CM_REENUMERATE_SYNCHRONOUS);
+    ok_eq_ulong(Cr, CR_SUCCESS);
+    return Cr == CR_SUCCESS && IsStarted(Instance);
 }
 
 static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events, DEVINST Adapter, PCWSTR Directory)
@@ -215,8 +232,8 @@ static VOID EnumerateWhileHeld(PFIXTURE_EVENTS Events, DEVINST Adapter, PCWSTR D
 
     ResetEvent(Events->HoldRelations);
     SetEvent(Events->ReleaseRelations);
-    if (Started)
-        FinishEnumeration(&Child, ENUM_FINISHED | ENUM_FOUND_DISPLAYS);
+    if (Started && !FinishEnumeration(&Child, ENUM_FINISHED | ENUM_FOUND_DISPLAYS))
+        return;
 
     /* The released query and a complete one have ended when this returns */
     ok_eq_ulong(CM_Reenumerate_DevNode(Adapter, CM_REENUMERATE_SYNCHRONOUS), CR_SUCCESS);
@@ -252,7 +269,7 @@ START_TEST(DxgkEnumHeldRelations)
 
     if (Events.Removed && Events.Queried && Events.HoldRelations && Events.RelationsHeld && Events.ReleaseRelations &&
         CreateDriverService(Manager, MiniportService, Directory, L"dxgkdisplay_mp.sys") &&
-        CreateDriverService(Manager, FilterService, Directory, L"dxgkasyncstart_filter.sys"))
+        CreateDriverService(Manager, FilterService, Directory, L"dxgkenumheld_filter.sys"))
     {
         Devices = SetupDiCreateDeviceInfoList(&TestClass, NULL);
         ok(Devices != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
@@ -260,11 +277,8 @@ START_TEST(DxgkEnumHeldRelations)
         {
             if (RegisterAdapter(Devices, &Device, Instance, RTL_NUMBER_OF(Instance)))
             {
-                /* The start completes after the state query; a synchronous enumeration drains what PnP still has queued */
-                Started = Instance[0] != UNICODE_NULL && BindAndStart(Devices, &Device) &&
-                          WaitForSingleObject(Events.Queried, 10000) == WAIT_OBJECT_0;
-                if (Started && CM_Reenumerate_DevNode(Device.DevInst, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS &&
-                    IsStarted(Instance))
+                Started = Instance[0] != UNICODE_NULL && BindAndStart(Devices, &Device);
+                if (Started && WaitForStart(&Events, Device.DevInst, Instance))
                     EnumerateWhileHeld(&Events, Device.DevInst, Directory);
 
                 Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);

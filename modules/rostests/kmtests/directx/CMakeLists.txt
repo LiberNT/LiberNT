@@ -21,6 +21,11 @@ set_module_type(dxgkenum_child win32cui)
 add_importlibs(dxgkenum_child user32 msvcrt kernel32)
 add_rostests_file(TARGET dxgkenum_child)
 
+add_library(dxgkenumheld_filter MODULE DxgkAsyncStart_filter.c)
+set_module_type(dxgkenumheld_filter kernelmodedriver)
+add_importlibs(dxgkenumheld_filter ntoskrnl hal)
+add_rostests_file(TARGET dxgkenumheld_filter)
+
 #
 # DxgkAsyncStart
 #
