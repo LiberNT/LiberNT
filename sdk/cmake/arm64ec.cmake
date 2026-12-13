@@ -23,6 +23,8 @@ foreach(_target IN LISTS ARM64EC_RUNTIME_BUILD_MODULES)
     endif()
 endforeach()
 
+compat_runtime_check_dynamic_modules("ARM64EC" ${ARM64EC_RUNTIME_BUILD_MODULES})
+
 # A nested build mirrors the primary tree, so target output paths can be
 # derived from the already configured primary target without hard-coded paths.
 function(_arm64ec_get_target_file _target _output)
