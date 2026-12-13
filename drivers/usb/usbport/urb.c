@@ -1126,8 +1126,8 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
         Urb->UrbHeader.UsbdDeviceHandle = DeviceHandle;
     }
 
-    if (!USBPORT_ValidateDeviceHandle(PdoExtension->FdoDevice,
-                                      DeviceHandle))
+    if (!USBPORT_HoldDeviceHandle(PdoExtension->FdoDevice,
+                                  DeviceHandle))
     {
         DPRINT1("USBPORT_HandleSubmitURB: Not valid device handle\n");
 
@@ -1137,8 +1137,6 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
 
         return STATUS_PENDING;
     }
-
-    InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
 
     DPRINT_URB("USBPORT_HandleSubmitURB: Function - 0x%02X, DeviceHandle - %p\n",
                Function,
