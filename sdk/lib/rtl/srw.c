@@ -352,6 +352,16 @@ RtlpSrwWait(
     RTLP_SRWLOCK_WAITER Waiter;
     LONG_PTR Value;
 
+    /* The other threads have ended, maybe one of them with the bucket locked, so the word can't change anymore */
+    if (RtlpWaitCouldDeadlock())
+    {
+        if (!RtlpSrwMustWait(RtlpSrwRead(SRWLock), Exclusive))
+            return;
+        NtTerminateProcess(NtCurrentProcess(), STATUS_THREAD_IS_TERMINATING);
+        ASSERT(FALSE);
+        return;
+    }
+
     Waiter.Lock = SRWLock;
     Waiter.ThreadId = NtCurrentTeb()->ClientId.UniqueThread;
     Waiter.NextWake = NULL;
@@ -365,13 +375,6 @@ RtlpSrwWait(
         if (!RtlpSrwMustWait(Value, Exclusive))
         {
             RtlpSrwUnlockBucket(Bucket);
-            return;
-        }
-        if (RtlpWaitCouldDeadlock())
-        {
-            RtlpSrwUnlockBucket(Bucket);
-            NtTerminateProcess(NtCurrentProcess(), STATUS_THREAD_IS_TERMINATING);
-            ASSERT(FALSE);
             return;
         }
         if ((Value & RTL_SRWLOCK_CONTENDED) ||
@@ -401,6 +404,17 @@ RtlpSrwReleaseContended(
     BOOLEAN WakeShared = FALSE;
     BOOLEAN Remaining = FALSE;
     LONG_PTR Previous;
+
+    /* The waiters have ended with their stacks, and one of them may have left the bucket locked */
+    if (RtlpWaitCouldDeadlock())
+    {
+        if (Owned != 0)
+        {
+            Previous = (LONG_PTR)InterlockedExchangePointer(&SRWLock->Ptr, NULL);
+            ASSERT(Previous == (Owned | RTL_SRWLOCK_CONTENDED));
+        }
+        return;
+    }
 
     RtlpSrwLockBucket(Bucket);
     if (Owned != 0 && RtlpSrwRead(SRWLock) != (Owned | RTL_SRWLOCK_CONTENDED))
