@@ -3,6 +3,8 @@
  * SPDX-FileCopyrightText: 2026 Earzu Chan <contact@earzuchan.me>
  */
 
+#include "material.h"
+
 /* Coordinates and shared textures use top-down D3D window space.
  * Registers b0, t0..t2, s0..s1 belong to the compositor core; b1, t4+, s2+
  * are reserved for future private custom backdrop shaders. */
@@ -97,6 +99,17 @@ static const char DwmD3dShaderSource[] =
     "  float through = (1.0-extra.x)*weight;\n"
     "  return float4(s.rgb-brush.rgb*through+(colorization.rgb-brush.rgb)*extra.x*weight, 1.0-through);\n"
     "}\n"
+    "float3 materialColor(float3 c, float2 screen) {\n"
+    "  float3 key = distanceRGB(c,colorization.rgb) < distanceRGB(c,brush.rgb) ? colorization.rgb : brush.rgb;\n"
+    "  float3 d = abs(c-key), e = lerp(key,1-key,step(key,c));\n"
+    "  float3 w = saturate((e-d)/max(e-48.0/255.0,1.0/255.0));\n"
+    "  w = lerp(w,1,step(d,48.0/255.0));\n"
+    "  float3 base = backdrop.SampleLevel(linearClamp,extentUV((screen-captureRect.xy)/captureRect.zw),0).rgb;\n"
+    "  float luma = dot(base,float3(77,151,28)/256);\n"
+    "  base = saturate(luma+(base-luma)*extra.y);\n"
+    "  base = " DWM_MATERIAL_GLASS_EXPRESSION("float3", "brush.rgb", "colorization.rgb") ";\n"
+    "  return saturate(c+(base-brush.rgb)*(1-brush.a)*min(w.r,min(w.g,w.b)));\n"
+    "}\n"
     /* GDI leaves alpha zero: a frame pixel it painted in any colour but black is opaque */
     "float4 frameContent(float4 s) {\n"
     "  if (s.a < 0.5/255.0 && max(s.r,max(s.g,s.b)) >= 0.5/255.0) s.a = 1.0;\n"
@@ -109,8 +122,9 @@ static const char DwmD3dShaderSource[] =
     "  float coverage = 1.0;\n"
     "  if (sourceSize.w > 0) {\n"
     "    float4 r = sourceSize.wwww;\n"
-    "    float2 wp = captureRect.z > 0 ? (v.screenPos - captureRect.xy) : p;\n"
-    "    float2 ws = captureRect.z > 0 ? captureRect.zw : sourceSize.xy;\n"
+    "    bool owner = captureRect.z > 0 && flags.x < 1.5;\n"
+    "    float2 wp = owner ? (v.screenPos - captureRect.xy) : p;\n"
+    "    float2 ws = owner ? captureRect.zw : sourceSize.xy;\n"
     "    coverage = roundedRectCoverage(wp, float4(0, 0, ws), r, r);\n"
     "    if (coverage <= 0.0) discard;\n"
     "  }\n"
@@ -119,12 +133,17 @@ static const char DwmD3dShaderSource[] =
     "    return float4(s.rgb * wAlpha, s.a * wAlpha);\n"
     "  }\n"
     "  if (flags.x != 0) {\n"
+    "    float rim = 0; float2 rimBend = 0;\n"
+    DWM_MATERIAL_RIM_SOURCE("float2", "float4", "sourceSize.xy", "sourceSize.w", "flags.x > 1.5 && flags.y != 0",
+                            "float4(rectangle.x>0,rectangle.y>0,rectangle.z<targetSize.x,rectangle.w<targetSize.y)")
     "    bool inside = p.x >= clientRect.x && p.y >= clientRect.y && p.x < clientRect.z && p.y < clientRect.w;\n"
     "    bool content = p.x >= frameClient.x && p.y >= frameClient.y && p.x < frameClient.z && p.y < frameClient.w;\n"
     "    if (extra.z != 0 && !inside && (content || frameClient.y <= 0.5)) {\n"
     "      s = frameContent(s);\n"
-    "      return float4(s.rgb+colorization.rgb*extra.x*(1.0-s.a), s.a+extra.x*(1.0-s.a))*wAlpha;\n"
+    "      return float4(s.rgb+colorization.rgb*extra.x*(1.0-s.a)+rim, s.a+extra.x*(1.0-s.a))*wAlpha;\n"
     "    }\n"
+    "    if (flags.x > 1.5 && (flags.y != 0 || !inside))\n"
+    "      return float4(saturate(materialColor(s.rgb, v.screenPos+rimBend)+rim), 1.0)*wAlpha;\n"
     "    if (flags.y != 0 || !inside) return themeGlass(s)*wAlpha;\n"
     "  }\n"
     "  if (extra.z != 0) {\n"

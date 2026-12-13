@@ -14,7 +14,7 @@
 
 #define REPAINTS 12
 #define WIDTH    800
-#define HEIGHT   600
+#define HEIGHT   440
 #define CAPTION  40
 #define TINT     RGB(238, 245, 254)
 

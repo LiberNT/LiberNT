@@ -2253,7 +2253,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
     /* Direct3D pixels are a picture of their own: one that has the colour of the theme glass key is no glass */
-    BOOL Glass = !Client && DwmBackdropIsThemeGlass(Window);
+    BOOL Glass = !Client && DwmBackdropShowsThroughKey(Window);
+    BOOL Material = Glass && DwmBackdropIsKeyMaterial(Window);
+    DwmGpuBlurResult Blur = {};
     if (Frame || Glass)
     {
         RECTL Interior;
@@ -2280,7 +2282,13 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         SetColor(Data.Brush, FrameFill);
         Data.Brush[3] = 1.0f;
     }
-    if (Glass)
+    if (Material)
+    {
+        if (!DwmBackdropKeyMaterial(Window, OriginX, OriginY, Data, &Blur))
+            return FALSE;
+        Glass = Material = Blur.Texture != NULL;
+    }
+    else if (Glass)
     {
         SetColor(Data.Brush, Window->BackdropColor);
         SetColor(Data.Colorization, Window->BackdropColorization);
@@ -2294,8 +2302,9 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                         Program == DwmShaderCopy ? Window->BaseWidth : (ULONGLONG)Window->cx;
     ULONGLONG TexelsY = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceHeight : Window->DxHeight) :
                         Program == DwmShaderCopy ? Window->BaseHeight : (ULONGLONG)Window->cy;
-    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 &&
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
+    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The content of a frame window is opaque: only its frame blends. */
@@ -2376,8 +2385,8 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
             return FALSE;
         for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
             if (Around[Index].left < Around[Index].right && Around[Index].top < Around[Index].bottom &&
-                !Draw(State.Canvas, Program, ClipDraw(Around[Index]), Data, Image->View, NULL, Blend, Blend, NULL, NULL,
-                      Exact))
+                !Draw(State.Canvas, Program, ClipDraw(Around[Index]), Data, Image->View, Backdrop, Blend, Blend, NULL,
+                      NULL, Exact))
                 return FALSE;
         return TRUE;
     }
@@ -2386,7 +2395,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                 ClipDraw(Bounds),
                 Data,
                 Image->View,
-                NULL,
+                Backdrop,
                 Blend,
                 Blend,
                 NULL,
@@ -3093,7 +3102,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
-        (DwmBackdropIsThemeGlass(Window) && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
+        (DwmBackdropShowsThroughKey(Window) && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
@@ -3102,7 +3111,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
     }
     LONG Inset = (LONG)min(Window->CornerRadius, (ULONG)min(max(Owner.Width, 0L) / 2, max(Owner.Height, 0L) / 2));
     InflateRect(Rect, -Inset, -Inset);
-    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) || DwmBackdropIsThemeGlass(Window))
+    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) || DwmBackdropShowsThroughKey(Window))
     {
         RECTL Interior;
         RECT Content;

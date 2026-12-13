@@ -84,21 +84,36 @@ DwmBackdropIsThemeGlass(const DWM_WIN *Window)
 }
 
 static inline BOOL
+DwmBackdropIsKeyMaterial(const DWM_WIN *Window)
+{
+    return Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
+           Window->BackdropGlass == 0 && Window->BackdropOpacity < 255 &&
+           !(Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) &&
+           (Window->CaptionColor == DWM_COLOR_DEFAULT || Window->BackdropRegion != DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+static inline BOOL
+DwmBackdropShowsThroughKey(const DWM_WIN *Window)
+{
+    return DwmBackdropIsThemeGlass(Window) || DwmBackdropIsKeyMaterial(Window);
+}
+
+static inline BOOL
+DwmBackdropWindowBlends(const DWM_WIN *Window)
+{
+    return Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0 ||
+           (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY)) != 0 ||
+           (Window->BlurFlags & DWM_BLUR_ENABLE) != 0;
+}
+
+static inline BOOL
 DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 {
     if (Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
     if ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0)
         return FALSE;
-    if (Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
-        return TRUE;
-    if (DwmBackdropIsThemeGlass(Window))
-        return TRUE;
-    if (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY))
-        return TRUE;
-    if (Window->BlurFlags & DWM_BLUR_ENABLE)
-        return TRUE;
-    return FALSE;
+    return DwmBackdropWindowBlends(Window) || DwmBackdropShowsThroughKey(Window);
 }
 
 static inline void
