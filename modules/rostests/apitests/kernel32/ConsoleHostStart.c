@@ -256,10 +256,7 @@ START_TEST(ConsoleHostStart)
         ok(Run.HostEnded, "The console host is still there\n");
         ok(Run.Finished, "AllocConsole still waits for a console host that never answered\n");
         if (Run.Finished)
-        {
-            trace("AllocConsole without an answer ended with error %lu\n", Run.ExitCode);
-            ok(Run.ExitCode != ERROR_SUCCESS, "AllocConsole succeeded without a console host\n");
-        }
+            ok(Run.ExitCode == ERROR_PIPE_NOT_CONNECTED, "AllocConsole ended with error %lu\n", Run.ExitCode);
     }
     if (RunChild(L"regular", &Run))
     {
