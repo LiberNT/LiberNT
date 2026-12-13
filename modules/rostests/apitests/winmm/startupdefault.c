@@ -26,7 +26,14 @@ struct endpoint
 
 static IMMNotificationClient *winmm_client;
 static ULONG enumerators_created;
-static BOOL fail_capture;
+static BOOL no_default;
+static const struct failure
+{
+    const char *name;
+    EDataFlow flow;
+    enum { FAIL_ENUMERATION = 1, FAIL_ITEM, FAIL_ID, FAIL_NAME } step;
+    UINT index;
+} *failure;
 static const struct endpoint *opened;
 
 static struct endpoint *impl_from_device(IMMDevice *iface)
@@ -49,6 +56,8 @@ static HRESULT copy_string(const WCHAR *string, WCHAR **copy)
     memcpy(*copy, string, size);
     return S_OK;
 }
+
+static BOOL fails_at(const struct endpoint *endpoint, int step);
 
 static HRESULT WINAPI store_QueryInterface(IPropertyStore *iface, REFIID riid, void **ppv)
 {
@@ -78,6 +87,8 @@ static HRESULT WINAPI store_GetAt(IPropertyStore *iface, DWORD index, PROPERTYKE
 
 static HRESULT WINAPI store_GetValue(IPropertyStore *iface, REFPROPERTYKEY key, PROPVARIANT *value)
 {
+    if (fails_at(impl_from_store(iface), FAIL_NAME))
+        return E_FAIL;
     value->vt = VT_LPWSTR;
     return copy_string(impl_from_store(iface)->name, &value->pwszVal);
 }
@@ -134,6 +145,9 @@ static HRESULT WINAPI device_OpenPropertyStore(IMMDevice *iface, DWORD access, I
 
 static HRESULT WINAPI device_GetId(IMMDevice *iface, WCHAR **id)
 {
+    *id = NULL;
+    if (fails_at(impl_from_device(iface), FAIL_ID))
+        return E_FAIL;
     return copy_string(impl_from_device(iface)->id, id);
 }
 
@@ -166,6 +180,11 @@ static struct endpoint endpoints[2][2] =
         { { &device_vtbl }, { &store_vtbl }, L"{0.0.1.00000000}.{00000000-0000-0000-0000-000000000004}", L"Input 2" },
     },
 };
+
+static BOOL fails_at(const struct endpoint *endpoint, int step)
+{
+    return failure && failure->step == step && endpoint == &endpoints[failure->flow][failure->index];
+}
 
 struct collection
 {
@@ -201,6 +220,9 @@ static HRESULT WINAPI collection_Item(IMMDeviceCollection *iface, UINT index, IM
 
     if (index >= ARRAYSIZE(endpoints[0]))
         return E_INVALIDARG;
+    *device = NULL;
+    if (fails_at(&endpoints[collection->flow][index], FAIL_ITEM))
+        return E_FAIL;
     *device = &endpoints[collection->flow][index].IMMDevice_iface;
     return S_OK;
 }
@@ -242,7 +264,7 @@ static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, 
 {
     if (flow != eRender && flow != eCapture)
         return E_INVALIDARG;
-    if (flow == eCapture && fail_capture)
+    if (fails_at(&endpoints[flow][0], FAIL_ENUMERATION))
     {
         *devices = NULL;
         return E_FAIL;
@@ -256,6 +278,9 @@ static HRESULT WINAPI enumerator_GetDefaultAudioEndpoint(IMMDeviceEnumerator *if
 {
     if (flow != eRender && flow != eCapture)
         return E_INVALIDARG;
+    *device = NULL;
+    if (no_default)
+        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     *device = &endpoints[flow][0].IMMDevice_iface;
     /* winmm has already looked up the console default here, and has not published its devices yet */
     if (role == eCommunications && winmm_client)
@@ -384,18 +409,74 @@ static void check_default(const struct endpoint *out, const struct endpoint *in)
     ok(opened == in, "WAVE_MAPPER selected %ls, expected %ls\n", opened ? opened->name : L"no input", in->name);
 }
 
-/* winmm found the outputs, but not the inputs, so it starts over the next time it is used */
+/* winmm could not enumerate all endpoints, so it publishes none and starts over the next time it is used */
 static void check_failed_start(void)
 {
     WCHAR id[128];
     MMRESULT mr;
 
-    ok(waveInGetNumDevs() == 0, "waveInGetNumDevs returned devices after a failed start\n");
-    ok(winmm_client == NULL, "winmm left its notification client registered\n");
+    ok(waveOutGetNumDevs() == 0, "%s: waveOutGetNumDevs returned devices\n", failure->name);
+    ok(waveInGetNumDevs() == 0, "%s: waveInGetNumDevs returned devices\n", failure->name);
+    ok(winmm_client == NULL, "%s: winmm left its notification client registered\n", failure->name);
     mr = waveOutMessage((HWAVEOUT)0, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
-    ok(mr == MMSYSERR_INVALHANDLE, "output 0 after a failed start: %u\n", mr);
+    ok(mr == MMSYSERR_INVALHANDLE, "%s: output 0: %u\n", failure->name, mr);
     mr = waveInMessage((HWAVEIN)0, DRV_QUERYFUNCTIONINSTANCEID, (DWORD_PTR)id, sizeof(id));
-    ok(mr == MMSYSERR_INVALHANDLE, "input 0 after a failed start: %u\n", mr);
+    ok(mr == MMSYSERR_INVALHANDLE, "%s: input 0: %u\n", failure->name, mr);
+}
+
+static const struct failure failures[] =
+{
+    { "no inputs", eCapture, FAIL_ENUMERATION },
+    { "no second output", eRender, FAIL_ITEM, 1 },
+    { "no default output", eRender, FAIL_ITEM, 0 },
+    { "second output without an id", eRender, FAIL_ID, 1 },
+    { "second output without a name", eRender, FAIL_NAME, 1 },
+    { "no second input", eCapture, FAIL_ITEM, 1 },
+    { "no default input", eCapture, FAIL_ITEM, 0 },
+    { "second input without an id", eCapture, FAIL_ID, 1 },
+    { "second input without a name", eCapture, FAIL_NAME, 1 },
+};
+
+/* Without a default device the endpoints keep the order in which they were enumerated */
+static void check_no_default(void)
+{
+    WAVEOUTCAPSW out_caps;
+    WAVEINCAPSW in_caps;
+    MMRESULT mr;
+    UINT i;
+
+    no_default = TRUE;
+    ok(waveOutGetNumDevs() == ARRAYSIZE(endpoints[eRender]), "waveOutGetNumDevs %u\n", waveOutGetNumDevs());
+    if (!enumerators_created)
+    {
+        skip("winmm does not create its device enumerator through COM in this process\n");
+        return;
+    }
+    ok(waveInGetNumDevs() == ARRAYSIZE(endpoints[eCapture]), "waveInGetNumDevs %u\n", waveInGetNumDevs());
+    for (i = 0; i < ARRAYSIZE(endpoints[eRender]); i++)
+    {
+        mr = waveOutGetDevCapsW(i, &out_caps, sizeof(out_caps));
+        ok(mr == MMSYSERR_NOERROR && !wcscmp(out_caps.szPname, endpoints[eRender][i].name), "output %u: %u\n", i, mr);
+        mr = waveInGetDevCapsW(i, &in_caps, sizeof(in_caps));
+        ok(mr == MMSYSERR_NOERROR && !wcscmp(in_caps.szPname, endpoints[eCapture][i].name), "input %u: %u\n", i, mr);
+    }
+}
+
+static void run_no_default(const char *path)
+{
+    char command[MAX_PATH + 64];
+    STARTUPINFOA startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    BOOL ret;
+
+    sprintf(command, "\"%s\" startupdefault nodefault", path);
+    ret = CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+    ok(ret, "CreateProcess failed, error %lu\n", GetLastError());
+    if (!ret)
+        return;
+    winetest_wait_child_process(process.hProcess);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
 }
 
 static WCHAR *faulting_id;
@@ -577,7 +658,9 @@ START_TEST(startupdefault)
 {
     DWORD cookie;
     HRESULT hr;
-    UINT count;
+    UINT count, i;
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx %08lx\n", hr);
@@ -592,13 +675,26 @@ START_TEST(startupdefault)
         return;
     }
 
-    fail_capture = TRUE;
+    if (argc >= 3 && !strcmp(argv[2], "nodefault"))
+    {
+        check_no_default();
+        CoRevokeClassObject(cookie);
+        CoUninitialize();
+        return;
+    }
+
+    failure = &failures[0];
     count = waveOutGetNumDevs();
     if (enumerators_created)
     {
         ok(count == 0, "waveOutGetNumDevs %u after a failed start\n", count);
-        check_failed_start();
-        fail_capture = FALSE;
+        for (i = 0; i < ARRAYSIZE(failures); i++)
+        {
+            failure = &failures[i];
+            check_failed_start();
+        }
+        failure = NULL;
+        run_no_default(argv[0]);
         enumerators_created = 0;
         count = waveOutGetNumDevs();
         ok(enumerators_created == 1, "winmm created %lu device enumerators for the retry\n", enumerators_created);
