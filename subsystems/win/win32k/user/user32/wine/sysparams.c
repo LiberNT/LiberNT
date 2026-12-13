@@ -11,6 +11,7 @@
 #include <libernt/rddm/rxgkadvcolor.h>
 #include <libernt/rddm/rxgktarget.h>
 #include "wine/debug.h"
+#include "displaysource.h"
 
 #ifndef NT_SUCCESS
 #define NT_SUCCESS(status) ((NTSTATUS)(status) >= 0)
@@ -41,7 +42,7 @@ NtUserSetDisplayConfig(
  */
 
 #define DISPLAYCONFIG_MAX_PATHS 16
-#define DISPLAYCONFIG_MAX_ALL_PATHS 64
+#define DISPLAYCONFIG_MAX_ALL_PATHS 256
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -223,11 +224,31 @@ DisplayConfigFindSourceDevice(
     }
 }
 
+static VOID
+DisplayConfigNameSource(
+    DISPLAYCONFIG_LOCAL_PATH *Path,
+    const DISPLAYCONFIG_LOCAL_PATH *Named,
+    D3DKMT_HANDLE Adapter)
+{
+    for (; Named < Path; Named++)
+    {
+        if (Named->AdapterId.LowPart == Path->AdapterId.LowPart &&
+            Named->AdapterId.HighPart == Path->AdapterId.HighPart && Named->SourceId == Path->SourceId)
+        {
+            memcpy(Path->GdiDeviceName, Named->GdiDeviceName, sizeof(Path->GdiDeviceName));
+            memcpy(Path->AdapterDeviceId, Named->AdapterDeviceId, sizeof(Path->AdapterDeviceId));
+            return;
+        }
+    }
+    DisplayConfigFindSourceDevice(Path, Adapter);
+}
+
 static UINT32
 DisplayConfigCollectInactivePaths(
     DISPLAYCONFIG_LOCAL_PATH *Paths,
     UINT32 ActiveCount,
-    UINT32 Capacity)
+    UINT32 Capacity,
+    BOOL ActiveTargets)
 {
     D3DKMT_ENUMADAPTERS2 Enum;
     D3DKMT_ADAPTERINFO *Adapters;
@@ -236,7 +257,8 @@ DisplayConfigCollectInactivePaths(
     RXGK_TARGET_ENUM_PACKET Target;
     UINT32 Count = ActiveCount;
     ULONG Adapter;
-    UINT32 Cursor, Source;
+    UINT32 Cursor, Source, Active;
+    BOOL Driven;
 
     memset(&Enum, 0, sizeof(Enum));
     if (!NT_SUCCESS(D3DKMTEnumAdapters2(&Enum)) || Enum.NumAdapters == 0)
@@ -263,12 +285,25 @@ DisplayConfigCollectInactivePaths(
             Escape.PrivateDriverDataSize = sizeof(Target);
             if (!NT_SUCCESS(D3DKMTEscape(&Escape)) || Target.VidPnTargetId < Cursor || Target.VidPnTargetId == ~0U)
                 break;
-            if (DisplayConfigTargetIsActive(Paths, ActiveCount, Adapters[Adapter].AdapterLuid, Target.VidPnTargetId))
+            Driven = DisplayConfigTargetIsActive(Paths, ActiveCount, Adapters[Adapter].AdapterLuid, Target.VidPnTargetId);
+            if (Driven && !ActiveTargets)
                 continue;
             for (Source = 0; Source < Adapters[Adapter].NumOfSources && Count < Capacity; Source++)
             {
-                DISPLAYCONFIG_LOCAL_PATH *Path = &Paths[Count++];
+                DISPLAYCONFIG_LOCAL_PATH *Path;
 
+                for (Active = 0; Driven && Active < ActiveCount; Active++)
+                {
+                    if (Paths[Active].AdapterId.LowPart == Adapters[Adapter].AdapterLuid.LowPart &&
+                        Paths[Active].AdapterId.HighPart == Adapters[Adapter].AdapterLuid.HighPart &&
+                        Paths[Active].SourceId == Source && Paths[Active].TargetId == Target.VidPnTargetId)
+                    {
+                        break;
+                    }
+                }
+                if (Driven && Active < ActiveCount)
+                    continue;
+                Path = &Paths[Count++];
                 memset(Path, 0, sizeof(*Path));
                 Path->AdapterId = Adapters[Adapter].AdapterLuid;
                 Path->SourceId = Source;
@@ -277,7 +312,7 @@ DisplayConfigCollectInactivePaths(
                 Path->ConnectorInstance = Target.ConnectorInstance;
                 Path->TargetFlags = Target.Flags;
                 memcpy(Path->Edid, Target.Edid, sizeof(Path->Edid));
-                DisplayConfigFindSourceDevice(Path, Adapters[Adapter].hAdapter);
+                DisplayConfigNameSource(Path, &Paths[ActiveCount], Adapters[Adapter].hAdapter);
             }
         }
         Close.hAdapter = Adapters[Adapter].hAdapter;
@@ -372,7 +407,7 @@ GetDisplayConfigBufferSizes(
         DisplayConfigFreePaths(Paths);
         return ERROR_GEN_FAILURE;
     }
-    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS) : (UINT32)Count;
+    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS, TRUE) : (UINT32)Count;
     DisplayConfigFreePaths(Paths);
     *numPathArrayElements = Total;
     *numModeInfoArrayElements = Count * ((flags & QDC_VIRTUAL_MODE_AWARE) ? 3 : 2);
@@ -417,7 +452,7 @@ QueryDisplayConfig(
         Result = ERROR_GEN_FAILURE;
         goto Done;
     }
-    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS) : (UINT32)Count;
+    Total = (flags & QDC_ALL_PATHS) ? DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS, TRUE) : (UINT32)Count;
     if (*numPathArrayElements < Total || *numModeInfoArrayElements < (UINT32)Count * ModesPerPath)
     {
         Result = ERROR_INSUFFICIENT_BUFFER;
@@ -679,6 +714,36 @@ DisplayConfigTargetMonitorPath(
     D3DKMTCloseAdapter(&Close);
 }
 
+static const DISPLAYCONFIG_LOCAL_PATH *
+DisplayConfigFindPath(
+    const DISPLAYCONFIG_DEVICE_INFO_HEADER *packet,
+    const DISPLAYCONFIG_LOCAL_PATH *Paths,
+    int Count,
+    BOOL *AdapterFound)
+{
+    int Index;
+
+    *AdapterFound = FALSE;
+    for (Index = 0; Index < Count; Index++)
+    {
+        UINT32 Id = (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME ||
+                     packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE) ?
+            Paths[Index].SourceId : Paths[Index].TargetId;
+
+        if (Paths[Index].AdapterId.LowPart != packet->adapterId.LowPart ||
+            Paths[Index].AdapterId.HighPart != packet->adapterId.HighPart)
+        {
+            continue;
+        }
+        *AdapterFound = TRUE;
+        if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME && Paths[Index].GdiDeviceName[0] == 0)
+            continue;
+        if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME || Id == packet->id)
+            return &Paths[Index];
+    }
+    return NULL;
+}
+
 /***********************************************************************
  *              DisplayConfigGetDeviceInfo (USER32.@)
  */
@@ -688,10 +753,9 @@ DisplayConfigAnswerDeviceInfo(
     const DISPLAYCONFIG_LOCAL_PATH *Paths,
     int Count)
 {
-    const DISPLAYCONFIG_LOCAL_PATH *Local = NULL;
-    BOOL AdapterFound = FALSE;
+    const DISPLAYCONFIG_LOCAL_PATH *Local;
+    BOOL AdapterFound;
     UINT32 ExpectedSize;
-    int Index;
 
     if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE)
         ExpectedSize = sizeof(DISPLAYCONFIG_GET_SOURCE_DPI_SCALE);
@@ -725,26 +789,7 @@ DisplayConfigAnswerDeviceInfo(
     if (packet->size != ExpectedSize)
         return ERROR_INVALID_PARAMETER;
 
-    for (Index = 0; Index < Count; Index++)
-    {
-        UINT32 Id = (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME ||
-                     packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE) ?
-            Paths[Index].SourceId : Paths[Index].TargetId;
-
-        if (Paths[Index].AdapterId.LowPart != packet->adapterId.LowPart ||
-            Paths[Index].AdapterId.HighPart != packet->adapterId.HighPart)
-        {
-            continue;
-        }
-        AdapterFound = TRUE;
-        if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME && Paths[Index].GdiDeviceName[0] == 0)
-            continue;
-        if (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME || Id == packet->id)
-        {
-            Local = &Paths[Index];
-            break;
-        }
-    }
+    Local = DisplayConfigFindPath(packet, Paths, Count, &AdapterFound);
     if (Local == NULL && AdapterFound &&
         (packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME ||
          packet->type == DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_BASE_TYPE))
@@ -876,7 +921,7 @@ DisplayConfigAnswerDeviceInfo(
 LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
 {
     DISPLAYCONFIG_LOCAL_PATH *Paths;
-    UINT32 Total;
+    BOOL AdapterFound;
     LONG Result;
     int Count;
 
@@ -892,8 +937,9 @@ LONG WINAPI DisplayConfigGetDeviceInfo(DISPLAYCONFIG_DEVICE_INFO_HEADER *packet)
         DisplayConfigFreePaths(Paths);
         return ERROR_GEN_FAILURE;
     }
-    Total = DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS);
-    Result = DisplayConfigAnswerDeviceInfo(packet, Paths, (int)Total);
+    if (DisplayConfigFindPath(packet, Paths, Count, &AdapterFound) == NULL)
+        Count = (int)DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS, TRUE);
+    Result = DisplayConfigAnswerDeviceInfo(packet, Paths, Count);
     DisplayConfigFreePaths(Paths);
     return Result;
 }
@@ -1022,27 +1068,6 @@ DisplayConfigApplySource(
     return ERROR_GEN_FAILURE;
 }
 
-static const DISPLAYCONFIG_LOCAL_PATH *
-DisplayConfigFindLocal(
-    const DISPLAYCONFIG_LOCAL_PATH *Paths,
-    UINT32 Count,
-    LUID AdapterId,
-    UINT32 SourceId,
-    UINT32 TargetId)
-{
-    UINT32 Index;
-
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (Paths[Index].AdapterId.LowPart == AdapterId.LowPart && Paths[Index].AdapterId.HighPart == AdapterId.HighPart &&
-            Paths[Index].SourceId == SourceId && Paths[Index].TargetId == TargetId && Paths[Index].GdiDeviceName[0])
-        {
-            return &Paths[Index];
-        }
-    }
-    return NULL;
-}
-
 static LONG
 DisplayConfigDetach(
     PCWSTR GdiDeviceName,
@@ -1136,9 +1161,12 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     DISPLAYCONFIG_LOCAL_PATH *Paths;
     const DISPLAYCONFIG_LOCAL_PATH **Chosen = NULL;
     const DISPLAYCONFIG_MODE_INFO **Sources = NULL;
+    DISPLAYCONFIG_PATH_INFO *Supplied = NULL;
+    DISPLAY_SOURCE_PATH *Choices = NULL, Wanted;
+    ULONG *ChosenIndex = NULL;
     DEVMODEW *Saved = NULL;
     DWORD ChangeFlags;
-    UINT32 Index, Other, ModeIndex, Total;
+    UINT32 Index, ModeIndex, Total;
     LONG Result = ERROR_SUCCESS;
     BOOL bJoinsWithoutMode = FALSE;
     int Count, Local;
@@ -1166,18 +1194,37 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     Paths = DisplayConfigAllocatePaths();
     Chosen = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, path_info_count * sizeof(*Chosen));
     Sources = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, path_info_count * sizeof(*Sources));
-    if (Paths == NULL || Chosen == NULL || Sources == NULL)
+    Supplied = HeapAlloc(GetProcessHeap(), 0, path_info_count * sizeof(*Supplied));
+    if (Paths == NULL || Chosen == NULL || Sources == NULL || Supplied == NULL)
     {
         Result = ERROR_NOT_ENOUGH_MEMORY;
         goto Done;
     }
+    memcpy(Supplied, path_info, path_info_count * sizeof(*Supplied));
     Count = DisplayConfigCollectPaths(Paths, DISPLAYCONFIG_MAX_ALL_PATHS);
     if (Count < 0)
     {
         Result = ERROR_GEN_FAILURE;
         goto Done;
     }
-    Total = DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS);
+    Total = DisplayConfigCollectInactivePaths(Paths, Count, DISPLAYCONFIG_MAX_ALL_PATHS, FALSE);
+    Choices = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, max(Total, 1) * sizeof(*Choices));
+    ChosenIndex = HeapAlloc(GetProcessHeap(), 0, path_info_count * sizeof(*ChosenIndex));
+    if (Choices == NULL || ChosenIndex == NULL)
+    {
+        Result = ERROR_NOT_ENOUGH_MEMORY;
+        goto Done;
+    }
+    for (Index = 0; Index < Total; Index++)
+    {
+        Choices[Index].AdapterId = Paths[Index].AdapterId;
+        Choices[Index].SourceId = Paths[Index].SourceId;
+        Choices[Index].TargetId = Paths[Index].TargetId;
+        Choices[Index].Active = Paths[Index].Active;
+        Choices[Index].Usable = Paths[Index].GdiDeviceName[0] != 0;
+    }
+    for (Index = 0; Index < path_info_count; Index++)
+        ChosenIndex[Index] = DISPLAY_SOURCE_NONE;
 
     if (flags & SDC_VALIDATE)
         ChangeFlags = CDS_TEST;
@@ -1186,7 +1233,7 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
 
     for (Index = 0; Index < path_info_count; Index++)
     {
-        const DISPLAYCONFIG_PATH_INFO *Path = &path_info[Index];
+        const DISPLAYCONFIG_PATH_INFO *Path = &Supplied[Index];
 
         if (!(Path->flags & DISPLAYCONFIG_PATH_ACTIVE))
             continue;
@@ -1196,22 +1243,14 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
             Result = ERROR_INVALID_PARAMETER;
             goto Done;
         }
-        Chosen[Index] = DisplayConfigFindLocal(Paths, Total, Path->sourceInfo.adapterId, Path->sourceInfo.id, Path->targetInfo.id);
-        if (Chosen[Index] == NULL)
-        {
-            /* TODO: a source moved to another output of its adapter */
-            Result = ERROR_INVALID_PARAMETER;
+        Wanted.AdapterId = Path->sourceInfo.adapterId;
+        Wanted.SourceId = Path->sourceInfo.id;
+        Wanted.TargetId = Path->targetInfo.id;
+        Result = DisplaySourceChoose(Choices, Total, &Wanted, ChosenIndex, Index, &ChosenIndex[Index]);
+        if (Result != ERROR_SUCCESS)
             goto Done;
-        }
-        for (Other = 0; Other < Index; Other++)
-        {
-            if (Chosen[Other] != NULL && lstrcmpiW(Chosen[Other]->GdiDeviceName, Chosen[Index]->GdiDeviceName) == 0)
-            {
-                /* TODO: a source cloned to several outputs */
-                Result = ERROR_BAD_CONFIGURATION;
-                goto Done;
-            }
-        }
+        Chosen[Index] = &Paths[ChosenIndex[Index]];
+        Supplied[Index].sourceInfo.id = Chosen[Index]->SourceId;
 
         ModeIndex = (flags & SDC_VIRTUAL_MODE_AWARE) ? Path->sourceInfo.sourceModeInfoIdx : Path->sourceInfo.modeInfoIdx;
         if (ModeIndex == ((flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID : DISPLAYCONFIG_PATH_MODE_IDX_INVALID))
@@ -1236,7 +1275,7 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
     if (flags & SDC_VALIDATE)
     {
         if (bJoinsWithoutMode)
-            Result = NtUserSetDisplayConfig(path_info_count, path_info, mode_info_count, mode_info, flags);
+            Result = NtUserSetDisplayConfig(path_info_count, Supplied, mode_info_count, mode_info, flags);
         else
             Result = DisplayConfigApplyAll(Paths, Count, Chosen, Sources, path_info_count, ChangeFlags, TRUE);
         goto Done;
@@ -1258,12 +1297,15 @@ LONG WINAPI SetDisplayConfig(UINT32 path_info_count, DISPLAYCONFIG_PATH_INFO *pa
         else
             Saved[Local].dmFields |= DM_POSITION;
     }
-    Result = NtUserSetDisplayConfig(path_info_count, path_info, mode_info_count, mode_info, flags);
+    Result = NtUserSetDisplayConfig(path_info_count, Supplied, mode_info_count, mode_info, flags);
     if (Result != ERROR_SUCCESS)
         DisplayConfigRestore(Paths, Count, Saved, Chosen, path_info_count, ChangeFlags);
 
 Done:
     HeapFree(GetProcessHeap(), 0, Saved);
+    HeapFree(GetProcessHeap(), 0, Supplied);
+    HeapFree(GetProcessHeap(), 0, ChosenIndex);
+    HeapFree(GetProcessHeap(), 0, Choices);
     HeapFree(GetProcessHeap(), 0, Sources);
     HeapFree(GetProcessHeap(), 0, Chosen);
     DisplayConfigFreePaths(Paths);

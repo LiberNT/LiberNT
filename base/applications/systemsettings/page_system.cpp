@@ -188,21 +188,15 @@ ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
         for (const DISPLAYCONFIG_PATH_INFO &path : all)
         {
             DISPLAYCONFIG_SOURCE_DEVICE_NAME source = { };
-            bool used = false;
 
             if (!path.targetInfo.targetAvailable)
                 continue;
-            for (const DISPLAYCONFIG_PATH_INFO &other : paths)
-            {
-                used = used || (other.targetInfo.adapterId.LowPart == path.targetInfo.adapterId.LowPart &&
-                                other.targetInfo.adapterId.HighPart == path.targetInfo.adapterId.HighPart &&
-                                other.targetInfo.id == path.targetInfo.id);
-            }
             source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
             source.header.size = sizeof(source);
             source.header.adapterId = path.sourceInfo.adapterId;
             source.header.id = path.sourceInfo.id;
-            if (used || DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+            if (ArrangeTargetTaken(&path, all.data(), (UINT32)all.size(), paths.data(), (UINT32)paths.size()) ||
+                DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
                 lstrcmpiW(source.viewGdiDeviceName, display.Name.c_str()))
                 continue;
             if (found == NULL || (path.flags & DISPLAYCONFIG_PATH_ACTIVE))

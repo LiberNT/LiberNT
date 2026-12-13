@@ -1102,6 +1102,101 @@ TestTopologyIsKept(ARRANGE_SET *Set)
     RestoreStoredSettings(Set->SideName, &SideStored);
 }
 
+static UINT32
+CountTarget(const DISPLAYCONFIG_PATH_INFO *Path, UINT32 *Total)
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount, Index, Found = 0;
+
+    *Total = 0;
+    if (!QueryPaths(QDC_ONLY_ACTIVE_PATHS, &Paths, &PathCount, &Modes, &ModeCount))
+        return 0;
+    for (Index = 0; Index < PathCount; Index++)
+    {
+        Found += SameLuid(Paths[Index].targetInfo.adapterId, Path->targetInfo.adapterId) &&
+                 Paths[Index].targetInfo.id == Path->targetInfo.id;
+    }
+    *Total = PathCount;
+    FreePaths(Paths, Modes);
+    return Found;
+}
+
+/* A source belongs to no output: a layout can show it on another one, on several, or exchange two of them */
+static void
+TestSourceOnOtherOutputs(ARRANGE_SET *Set)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2], *Main = NULL, *Side = NULL;
+    UINT32 Path, Total;
+    LONG Result;
+
+    for (Path = 0; Path < Set->PathCount; Path++)
+    {
+        if (!(Set->Paths[Path].flags & DISPLAYCONFIG_PATH_ACTIVE))
+            continue;
+        if (Set->Paths[Path].sourceInfo.modeInfoIdx == Set->MainMode)
+            Main = &Set->Paths[Path];
+        else if (Set->Paths[Path].sourceInfo.modeInfoIdx == Set->SideMode)
+            Side = &Set->Paths[Path];
+    }
+    ok(Main != NULL && Side != NULL, "sources: the two paths are missing\n");
+    if (Main == NULL || Side == NULL)
+        return;
+    if (!SameLuid(Main->sourceInfo.adapterId, Side->sourceInfo.adapterId) || Set->MainWidth != Set->SideWidth ||
+        Set->MainHeight != Set->SideHeight)
+    {
+        skip("the displays are on two adapters or differ in size\n");
+        return;
+    }
+    Set->Modes[Set->MainMode].sourceMode.position.x = 0;
+    Set->Modes[Set->MainMode].sourceMode.position.y = 0;
+    Set->Modes[Set->SideMode].sourceMode.position.x = Set->MainWidth;
+    Set->Modes[Set->SideMode].sourceMode.position.y = 0;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "sources: extending the desktop returned %ld\n", Result);
+
+    Paths[0] = *Main;
+    Paths[1] = *Side;
+    Paths[0].targetInfo.modeInfoIdx = Paths[1].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    Paths[1].sourceInfo = Paths[0].sourceInfo;
+    Result = pSetDisplayConfig(2, Paths, Set->ModeCount, Set->Modes, SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "sources: checking one source on both outputs returned %ld\n", Result);
+    Result = pSetDisplayConfig(2, Paths, Set->ModeCount, Set->Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "sources: one source on both outputs returned %ld\n", Result);
+    PumpMessages();
+    ok(CountTarget(Main, &Total) == 1 && CountTarget(Side, &Total) == 1 && Total == 2,
+       "sources: one source on both outputs left %u active paths\n", Total);
+    ok(GetSystemMetrics(SM_CXVIRTUALSCREEN) == Set->MainWidth && GetSystemMetrics(SM_CMONITORS) == 1,
+       "sources: one source on both outputs made %d monitors on a desktop %d wide\n", GetSystemMetrics(SM_CMONITORS),
+       GetSystemMetrics(SM_CXVIRTUALSCREEN));
+
+    Result = pSetDisplayConfig(1, &Paths[0], Set->ModeCount, Set->Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "sources: only the main output returned %ld\n", Result);
+    Result = pSetDisplayConfig(1, &Paths[1], Set->ModeCount, Set->Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "sources: moving the source to the other output returned %ld\n", Result);
+    PumpMessages();
+    ok(CountTarget(Main, &Total) == 0 && CountTarget(Side, &Total) == 1 && Total == 1,
+       "sources: the moved source left %u active paths\n", Total);
+
+    Paths[0] = *Main;
+    Paths[1] = *Side;
+    Paths[0].targetInfo.modeInfoIdx = Paths[1].targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    Paths[0].sourceInfo = Side->sourceInfo;
+    Paths[1].sourceInfo = Main->sourceInfo;
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "sources: extending the desktop again returned %ld\n", Result);
+    Result = pSetDisplayConfig(2, Paths, Set->ModeCount, Set->Modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG);
+    ok(Result == ERROR_SUCCESS, "sources: exchanging the sources returned %ld\n", Result);
+    PumpMessages();
+    ok(CountTarget(Main, &Total) == 1 && CountTarget(Side, &Total) == 1 && Total == 2,
+       "sources: the exchanged sources left %u active paths\n", Total);
+    ok(GetSystemMetrics(SM_CXVIRTUALSCREEN) == Set->MainWidth + Set->SideWidth,
+       "sources: the exchanged sources made a desktop %d wide\n", GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    Result = ApplyCounted(Set);
+    ok(Result == ERROR_SUCCESS, "sources: putting the sources back returned %ld\n", Result);
+    PumpMessages();
+}
+
 START_TEST(MonitorArrange)
 {
     DESKTOP_STATE Before, After;
@@ -1153,6 +1248,7 @@ START_TEST(MonitorArrange)
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);
         TestSideLeaves(&Set);
         TestDuplicatedMain(&Set);
+        TestSourceOnOtherOutputs(&Set);
         TestTopologyIsKept(&Set);
     }
     FreePaths(Set.Paths, Set.Modes);

@@ -12,6 +12,7 @@
 #include "gdi/eng/displayattach.h"
 #include "gdi/eng/multilayout.h"
 #include "user/ntuser/multiwork.h"
+#include "user/user32/wine/displaysource.h"
 
 #define MAX_MONITORS 16
 #define SNAP_RELEASE_SLACK_TEST 12
@@ -2069,6 +2070,60 @@ TestCloneModeChoice(void)
 }
 
 static void
+TestSourceChoice(void)
+{
+    /* Output 10 shows source 0, output 11 shows source 1, the idle output 12 can take any of the four */
+    static const DISPLAY_SOURCE_PATH Paths[] =
+    {
+        { { 1, 0 }, 0, 10, TRUE, TRUE },
+        { { 1, 0 }, 1, 11, TRUE, TRUE },
+        { { 1, 0 }, 0, 12, FALSE, TRUE },
+        { { 1, 0 }, 1, 12, FALSE, TRUE },
+        { { 1, 0 }, 2, 12, FALSE, TRUE },
+        { { 1, 0 }, 3, 12, FALSE, TRUE },
+        { { 2, 0 }, 0, 20, TRUE, TRUE },
+    };
+    static const struct
+    {
+        PCSTR Name;
+        ULONG Count;
+        DISPLAY_SOURCE_PATH Wanted[3];
+        LONG Result;
+        ULONG Found[3];
+    } Tests[] =
+    {
+        { "as it is", 2, { { { 1, 0 }, 0, 10 }, { { 1, 0 }, 1, 11 } }, ERROR_SUCCESS, { 0, 1 } },
+        { "exchanged", 2, { { { 1, 0 }, 1, 10 }, { { 1, 0 }, 0, 11 } }, ERROR_SUCCESS, { 0, 1 } },
+        { "one source on two outputs", 2, { { { 1, 0 }, 0, 10 }, { { 1, 0 }, 0, 11 } }, ERROR_SUCCESS, { 0, 1 } },
+        { "one source on an idle output too", 2, { { { 1, 0 }, 0, 10 }, { { 1, 0 }, 0, 12 } }, ERROR_SUCCESS, { 0, 4 } },
+        { "one source on three outputs", 3, { { { 1, 0 }, 0, 10 }, { { 1, 0 }, 0, 11 }, { { 1, 0 }, 0, 12 } }, ERROR_SUCCESS, { 0, 1, 4 } },
+        { "moved to an idle output", 1, { { { 1, 0 }, 0, 12 } }, ERROR_SUCCESS, { 4 } },
+        { "idle source", 1, { { { 1, 0 }, 3, 12 } }, ERROR_SUCCESS, { 5 } },
+        { "same output twice", 2, { { { 1, 0 }, 0, 10 }, { { 1, 0 }, 1, 10 } }, ERROR_INVALID_PARAMETER },
+        { "unknown source", 1, { { { 1, 0 }, 4, 10 } }, ERROR_INVALID_PARAMETER },
+        { "unknown output", 1, { { { 1, 0 }, 0, 13 } }, ERROR_INVALID_PARAMETER },
+        { "output of another adapter", 1, { { { 2, 0 }, 0, 10 } }, ERROR_INVALID_PARAMETER },
+    };
+    ULONG Test, Path, Chosen[3];
+    LONG Result;
+
+    for (Test = 0; Test < ARRAYSIZE(Tests); Test++)
+    {
+        Result = ERROR_SUCCESS;
+        for (Path = 0; Path < Tests[Test].Count && Result == ERROR_SUCCESS; Path++)
+        {
+            Result = DisplaySourceChoose(Paths, ARRAYSIZE(Paths), &Tests[Test].Wanted[Path], Chosen, Path, &Chosen[Path]);
+            if (Tests[Test].Result == ERROR_SUCCESS)
+                ok(Chosen[Path] == Tests[Test].Found[Path], "%s: path %lu took entry %lu instead of %lu\n", Tests[Test].Name,
+                   Path, Chosen[Path], Tests[Test].Found[Path]);
+        }
+        ok(Result == Tests[Test].Result, "%s: returned %ld instead of %ld\n", Tests[Test].Name, Result, Tests[Test].Result);
+    }
+    Result = DisplaySourceChoose(Paths, 4, &Tests[5].Wanted[0], Chosen, 0, &Chosen[0]);
+    ok(Result == ERROR_BAD_CONFIGURATION, "no free source: returned %ld\n", Result);
+}
+
+static void
 TestBootLayoutRepair(void)
 {
     RECTL Valid[2] = { { 0, 0, 3840, 2160 }, { 3840, 0, 5760, 1080 } };
@@ -2250,6 +2305,7 @@ START_TEST(MultiMonitor)
     TestSessionDetachStays();
     TestBootLayoutToOrigin();
     TestBootLayoutRepair();
+    TestSourceChoice();
     TestNewDisplayDuplicates();
     TestNewDisplayBeside();
     TestCloneModeChoice();

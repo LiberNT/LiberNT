@@ -22,6 +22,29 @@ typedef struct _ARRANGE_FIT
     POINTL Offset;
 } ARRANGE_FIT;
 
+/* A chosen path has the monitor of this one, or the monitor shows another source now */
+static __inline BOOL
+ArrangeTargetTaken(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_PATH_INFO *All, UINT32 AllCount,
+                   const DISPLAYCONFIG_PATH_INFO *Chosen, UINT32 ChosenCount)
+{
+    UINT32 i;
+
+    for (i = 0; i < AllCount + ChosenCount; i++)
+    {
+        const DISPLAYCONFIG_PATH_INFO *Other = i < AllCount ? &All[i] : &Chosen[i - AllCount];
+
+        if (i < AllCount && ((Path->flags & DISPLAYCONFIG_PATH_ACTIVE) || !(Other->flags & DISPLAYCONFIG_PATH_ACTIVE)))
+            continue;
+        if (Other->targetInfo.adapterId.LowPart == Path->targetInfo.adapterId.LowPart &&
+            Other->targetInfo.adapterId.HighPart == Path->targetInfo.adapterId.HighPart &&
+            Other->targetInfo.id == Path->targetInfo.id)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static __inline LONG
 ArrangeScale(LONG Value, LONG Num, LONG Den)
 {

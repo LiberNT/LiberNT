@@ -204,8 +204,46 @@ TestMoveHolds(void)
     ok(!ArrangeMoveHolds(Moved, Lower, 2), "a move keeps the old height of a display\n");
 }
 
+static void
+TestTargetTaken(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        UINT32 Adapter, Target;
+        BOOL Active, Taken, TakenOnceChosen;
+    } Cases[] =
+    {
+        { "the monitor a display is on", 10, 0, TRUE, FALSE, FALSE },
+        { "that monitor for another display", 10, 0, FALSE, TRUE, TRUE },
+        { "a free monitor", 10, 1, FALSE, FALSE, TRUE },
+        { "another free monitor", 10, 2, FALSE, FALSE, FALSE },
+        { "a monitor of another card with the same number", 20, 1, FALSE, FALSE, FALSE },
+    };
+    DISPLAYCONFIG_PATH_INFO All[ARRAYSIZE(Cases)], Chosen;
+    BOOL Taken;
+    ULONG i;
+
+    ZeroMemory(All, sizeof(All));
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        All[i].targetInfo.adapterId.LowPart = Cases[i].Adapter;
+        All[i].targetInfo.id = Cases[i].Target;
+        All[i].flags = Cases[i].Active ? DISPLAYCONFIG_PATH_ACTIVE : 0;
+    }
+    Chosen = All[2];
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        Taken = ArrangeTargetTaken(&All[i], All, ARRAYSIZE(All), NULL, 0);
+        ok(Taken == Cases[i].Taken, "%s: taken is %d\n", Cases[i].Name, Taken);
+        Taken = ArrangeTargetTaken(&All[i], All, ARRAYSIZE(All), &Chosen, 1);
+        ok(Taken == Cases[i].TakenOnceChosen, "%s: taken is %d once the free monitor is chosen\n", Cases[i].Name, Taken);
+    }
+}
+
 START_TEST(ArrangeLayout)
 {
+    TestTargetTaken();
     TestFit();
     TestPlace();
     TestNudge();
