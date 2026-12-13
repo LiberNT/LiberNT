@@ -92,33 +92,59 @@ RemovePresentDevice(PPRESENT_DEVICE Device)
     SetupDiDestroyDeviceInfoList(Set);
 }
 
+/* Creates a file that did not exist, and leaves nothing behind when it cannot be written */
 static
 BOOL
-WritePresentInf(LPCWSTR Path, LPCWSTR HardwareId)
+CreateTestFile(LPCWSTR Path, const char *Text, DWORD Length)
 {
-    CHAR Text[1024];
+    DWORD Written = 0, Error;
     HANDLE File;
-    DWORD Written = 0;
-    int Length;
     BOOL Ret;
 
-    Length = _snprintf(Text, sizeof(Text), PresentInf, HardwareId, HardwareId, HardwareId);
-    if (Length <= 0 || Length >= (int)sizeof(Text))
-        return FALSE;
     File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return FALSE;
-    Ret = WriteFile(File, Text, Length, &Written, NULL) && Written == (DWORD)Length;
+    Ret = WriteFile(File, Text, Length, &Written, NULL) && Written == Length;
+    Error = GetLastError();
     CloseHandle(File);
+    if (!Ret)
+        DeleteFileW(Path);
+    SetLastError(Error);
     return Ret;
+}
+
+static
+BOOL
+FormatTestPath(LPWSTR Path, SIZE_T Size, LPCWSTR TempDir, LPCWSTR Name, LPCWSTR Suffix)
+{
+    int Length = _snwprintf(Path, Size, L"%ls%ls%ls.inf", TempDir, Name, Suffix);
+
+    ok(Length > 0 && (SIZE_T)Length < Size, "the path of %ls%ls.inf is too long\n", Name, Suffix);
+    return Length > 0 && (SIZE_T)Length < Size;
+}
+
+static
+VOID
+CheckPresentDevice(LPCWSTR HardwareId, LPCWSTR Inf, DWORD Expected, ULONG Line)
+{
+    BOOL Ret;
+
+    SetLastError(0xdeadbeef);
+    Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareId, Inf, INSTALLFLAG_NONINTERACTIVE, NULL);
+    ok_(__FILE__, Line)(!Ret, "a driver was installed\n");
+    ok_(__FILE__, Line)(GetLastError() == Expected, "error 0x%lx, expected 0x%lx\n", GetLastError(), Expected);
 }
 
 static
 VOID
 TestPresentDevice(LPCWSTR TempDir, LPCWSTR OtherInf)
 {
+    static const char NoInf[] = "This is not an INF\r\n";
+    WCHAR Inf[MAX_PATH], Damaged[MAX_PATH];
     PRESENT_DEVICE Device;
-    WCHAR Inf[MAX_PATH];
+    CHAR Text[1024];
+    LPCWSTR Name;
+    int Length;
     BOOL Ret;
 
     if (!CreatePresentDevice(&Device))
@@ -126,23 +152,37 @@ TestPresentDevice(LPCWSTR TempDir, LPCWSTR OtherInf)
         skip("cannot create a root device (error 0x%lx)\n", GetLastError());
         return;
     }
-    swprintf(Inf, RTL_NUMBER_OF(Inf), L"%ls%ls.inf", TempDir, Device.HardwareId + sizeof("ROOT"));
-    Ret = WritePresentInf(Inf, Device.HardwareId);
-    ok(Ret, "could not write %ls, error %lu\n", Inf, GetLastError());
-    if (Ret)
-    {
-        SetLastError(0xdeadbeef);
-        Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, Device.HardwareId, Inf, INSTALLFLAG_NONINTERACTIVE, NULL);
-        ok(!Ret, "an unsigned driver was installed without a prompt\n");
-        ok(GetLastError() == ERROR_NO_CATALOG_FOR_OEM_INF, "error is 0x%lx\n", GetLastError());
+    Name = Device.HardwareId + sizeof("ROOT");
 
-        /* A present device without a driver in the INF is not a missing device */
-        SetLastError(0xdeadbeef);
-        Ret = UpdateDriverForPlugAndPlayDevicesW(NULL, Device.HardwareId, OtherInf, INSTALLFLAG_NONINTERACTIVE, NULL);
-        ok(!Ret, "a driver for another device was installed\n");
-        ok(GetLastError() == ERROR_NO_MORE_ITEMS, "error is 0x%lx\n", GetLastError());
+    /* Nobody signed this driver, and nobody can be asked about it */
+    Length = _snprintf(Text, sizeof(Text), PresentInf, Device.HardwareId, Device.HardwareId, Device.HardwareId);
+    ok(Length > 0 && Length < (int)sizeof(Text), "the INF is too long\n");
+    if (Length > 0 && Length < (int)sizeof(Text) && FormatTestPath(Inf, RTL_NUMBER_OF(Inf), TempDir, Name, L""))
+    {
+        Ret = CreateTestFile(Inf, Text, Length);
+        ok(Ret, "could not create %ls, error %lu\n", Inf, GetLastError());
+        if (Ret)
+        {
+            CheckPresentDevice(Device.HardwareId, Inf, ERROR_NO_CATALOG_FOR_OEM_INF, __LINE__);
+            ok(DeleteFileW(Inf), "could not delete %ls, error %lu\n", Inf, GetLastError());
+        }
     }
-    DeleteFileW(Inf);
+
+    /* A present device without a driver in the INF is not a missing device */
+    CheckPresentDevice(Device.HardwareId, OtherInf, ERROR_NO_MORE_ITEMS, __LINE__);
+
+    /* A search that fails selects no driver either, and only that is reported */
+    if (FormatTestPath(Damaged, RTL_NUMBER_OF(Damaged), TempDir, Name, L"-damaged"))
+    {
+        Ret = CreateTestFile(Damaged, NoInf, sizeof(NoInf) - 1);
+        ok(Ret, "could not create %ls, error %lu\n", Damaged, GetLastError());
+        if (Ret)
+        {
+            CheckPresentDevice(Device.HardwareId, Damaged, ERROR_NO_MORE_ITEMS, __LINE__);
+            ok(DeleteFileW(Damaged), "could not delete %ls, error %lu\n", Damaged, GetLastError());
+        }
+    }
+
     RemovePresentDevice(&Device);
 }
 
