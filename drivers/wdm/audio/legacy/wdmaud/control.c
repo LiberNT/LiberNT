@@ -465,35 +465,25 @@ WdmAudIoctlClose(
     IN  PWDMAUD_CLIENT ClientInfo)
 {
     PWDMAUD_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
-    PFILE_OBJECT FileObject;
+    WDMAUD_HANDLE Handle;
     KIRQL OldIrql;
     ULONG Index;
 
     KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
     for(Index = 0; Index < ClientInfo->NumPins; Index++)
     {
-        if (ClientInfo->hPins[Index].Handle == DeviceInfo->hDevice && ClientInfo->hPins[Index].Type != MIXER_DEVICE_TYPE)
+        Handle = ClientInfo->hPins[Index];
+        if (Handle.Handle && Handle.Handle == DeviceInfo->hDevice)
         {
-            /* nobody else can find the pin once the lock is released */
-            FileObject = ClientInfo->hPins[Index].FileObject;
-            ClientInfo->hPins[Index].FileObject = NULL;
-            ClientInfo->hPins[Index].Handle = NULL;
+            /* nobody else can find the handle once the lock is released */
+            RtlZeroMemory(&ClientInfo->hPins[Index], sizeof(WDMAUD_HANDLE));
             KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
 
             DPRINT1("Closing device %p\n", DeviceInfo->hDevice);
-            if (FileObject)
-            {
-                ZwClose(DeviceInfo->hDevice);
-                ObDereferenceObject(FileObject);
-            }
-            SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
-            return STATUS_SUCCESS;
-        }
-        else if (ClientInfo->hPins[Index].Handle == DeviceInfo->hDevice && ClientInfo->hPins[Index].Type == MIXER_DEVICE_TYPE)
-        {
-            KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
-            DPRINT1("Closing mixer %p\n", DeviceInfo->hDevice);
-            return WdmAudControlCloseMixer(Irp, ClientInfo, Index);
+            if (!WdmAudCloseHandle(ClientInfo, &Handle))
+                return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
+
+            return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
         }
     }
     KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);

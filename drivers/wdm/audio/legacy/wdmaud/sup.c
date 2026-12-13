@@ -178,6 +178,46 @@ InsertPinHandle(
     return STATUS_SUCCESS;
 }
 
+/* The handle must no longer be in the list of the client */
+BOOLEAN
+WdmAudCloseHandle(
+    IN PWDMAUD_CLIENT ClientInfo,
+    IN PWDMAUD_HANDLE Handle)
+{
+    if (Handle->Type == MIXER_DEVICE_TYPE)
+        return WdmAudCloseMixer(ClientInfo, Handle);
+
+    ZwClose(Handle->Handle);
+    ObDereferenceObject(Handle->FileObject);
+    return TRUE;
+}
+
+VOID
+WdmAudCloseHandles(
+    IN PWDMAUD_CLIENT ClientInfo)
+{
+    WDMAUD_HANDLE Handle;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
+    for (Index = 0; Index < ClientInfo->NumPins; Index++)
+    {
+        Handle = ClientInfo->hPins[Index];
+        if (!Handle.Handle)
+            continue;
+
+        /* nobody else can find the handle once the lock is released */
+        RtlZeroMemory(&ClientInfo->hPins[Index], sizeof(WDMAUD_HANDLE));
+        KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
+
+        WdmAudCloseHandle(ClientInfo, &Handle);
+
+        KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
+    }
+    KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
+}
+
 PKEY_VALUE_PARTIAL_INFORMATION
 ReadKeyValue(
     IN HANDLE hSubKey,
