@@ -382,11 +382,19 @@ START_TEST(NdisMessageDpc)
     Value = 0;
     ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
     Value = 0;
-    ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
-    Value = 0;
-    ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
-    Value = 0;
-    ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    ok(NdisSgRead(Key, L"MessageQueueDpc", &Value), "The test miniport did not look NdisMQueueDpc up\n");
+#if defined(_M_IX86) || defined(_M_AMD64)
+    ok(Value == 1, "NDIS does not export NdisMQueueDpc\n");
+#endif
+    if (!skip(Value != 0, "NDIS does not export NdisMQueueDpc on this architecture\n"))
+    {
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
+        Value = 0;
+        ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    }
     NdisSgCheckMsix(Key);
     RegCloseKey(Key);
 }

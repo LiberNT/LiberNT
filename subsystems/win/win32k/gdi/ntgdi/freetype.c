@@ -3343,7 +3343,7 @@ IntApplyGaspRenderMode(FT_Face face, BYTE RenderMode)
 
 /* pmat may be NULL when the transform is known to be identity */
 static FT_Render_Mode
-IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
+IntGetFontRenderModeForTransform(FT_Face face, LOGFONTW *logfont, const FT_Matrix *pmat)
 {
     FT_Render_Mode RenderMode;
 
@@ -3352,6 +3352,8 @@ IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
 
     UNREFERENCED_PARAMETER(pmat);
     RenderMode = IntGetFontRenderMode(logfont);
+    if (RenderMode == FT_RENDER_MODE_LCD && face->family_name && !_stricmp(face->family_name, "Marlett"))
+        return FT_RENDER_MODE_MONO;
 
     return RenderMode;
 }
@@ -7149,7 +7151,7 @@ TextIntGetTextExtentPoint(
     bVerticalWriting = ((nTenthsOfDegrees == 90 * 10) || (nTenthsOfDegrees == 270 * 10));
 
     /* The transform stays identity below, so pass no matrix */
-    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(plf, NULL);
+    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(Cache.Hashed.Face, plf, NULL);
 
     // NOTE: GetTextExtentPoint32 simply ignores lfEscapement and XFORM.
     IntLockFreeType();
@@ -9601,7 +9603,7 @@ IntExtTextOutW(
     FT_Set_Transform(face, &Cache.Hashed.matTransform, NULL);
 
     Cache.Hashed.Aspect.RenderMode =
-        (BYTE)IntGetFontRenderModeForTransform(plf, &Cache.Hashed.matTransform);
+        (BYTE)IntGetFontRenderModeForTransform(face, plf, &Cache.Hashed.matTransform);
     Cache.Hashed.Aspect.RenderMode = IntApplyGaspRenderMode(face, Cache.Hashed.Aspect.RenderMode);
     if (BitsPerFormat(psoDest->iBitmapFormat) <= 8)
         Cache.Hashed.Aspect.RenderMode = FT_RENDER_MODE_MONO;

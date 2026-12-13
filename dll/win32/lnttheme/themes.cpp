@@ -1106,9 +1106,9 @@ static COLORREF
 SpecDarkAccent(COLORREF Accent)
 {
     const double R = OklabLinear(GetRValue(Accent)), G = OklabLinear(GetGValue(Accent)), B = OklabLinear(GetBValue(Accent));
-    const double L1 = cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
-    const double M1 = cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
-    const double S1 = cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+    const double L1 = std::cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+    const double M1 = std::cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+    const double S1 = std::cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
     const double A = (1.9779984951 * L1 - 2.4285922050 * M1 + 0.4505937099 * S1) * 0.72;
     const double Bb = (0.0259040371 * L1 + 0.7827717662 * M1 - 0.8086757660 * S1) * 0.72;
     const double L2 = pow(0.78 + 0.3963377774 * A + 0.2158037573 * Bb, 3);
