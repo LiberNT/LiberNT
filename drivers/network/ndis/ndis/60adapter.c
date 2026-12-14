@@ -1991,7 +1991,8 @@ Ndis6ReadLwmInterface(
 
         HivePrefix = Hive == 0 ? L"\\Registry\\Machine\\System\\CurrentControlSet\\" :
                      Hive == 1 ? L"\\Registry\\Machine\\DEVICES\\" : NULL;
-        if (HivePrefix != NULL && PathLength != 0)
+        if (HivePrefix != NULL && PathLength != 0 &&
+            (wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR) <= UNICODE_STRING_MAX_BYTES)
         {
             USHORT Size = (USHORT)((wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR));
 
