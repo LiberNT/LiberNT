@@ -9,7 +9,10 @@
 
 static WCHAR ServiceName[] = L"LntControlPipeTest";
 static WCHAR BusyServiceName[] = L"LntControlPipeBusyTest";
+static WCHAR InstanceServiceName[] = L"LntControlPipeInstanceTest";
+static WCHAR InstanceEventName[] = L"Global\\LntControlPipeInstanceTest";
 static SERVICE_STATUS_HANDLE StatusHandle;
+static DWORD InstanceResult;
 
 typedef struct _CALL_RESULT
 {
@@ -49,6 +52,52 @@ ServiceMainW(
     StatusHandle = RegisterServiceCtrlHandlerExW(ServiceName, Handler, NULL);
     if (StatusHandle)
         SetServiceStatus(StatusHandle, &Status);
+}
+
+static
+DWORD
+TryAddControlPipeInstance(VOID)
+{
+    WCHAR PipeName[64];
+    HANDLE Pipe;
+
+    StringCchPrintfW(PipeName, _countof(PipeName), L"\\\\.\\pipe\\net\\NtControlPipe%lu", GetCurrentProcessId());
+
+    Pipe = CreateNamedPipeW(PipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES, 8000, 4, 0,
+                            NULL);
+    if (Pipe != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(Pipe);
+        return ERROR_NOT_FOUND;
+    }
+
+    Pipe = CreateNamedPipeW(PipeName, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                            PIPE_UNLIMITED_INSTANCES, 8000, 4, 0, NULL);
+    if (Pipe == INVALID_HANDLE_VALUE)
+        return GetLastError();
+
+    CloseHandle(Pipe);
+    return NO_ERROR;
+}
+
+static
+VOID
+WINAPI
+InstanceServiceMainW(
+    DWORD Argc,
+    LPWSTR *Argv)
+{
+    SERVICE_STATUS Status = { SERVICE_WIN32_OWN_PROCESS, SERVICE_STOPPED, 0, ERROR_SERVICE_SPECIFIC_ERROR, 0, 0, 0 };
+    SERVICE_STATUS_HANDLE Handle;
+
+    UNREFERENCED_PARAMETER(Argc);
+    UNREFERENCED_PARAMETER(Argv);
+
+    Status.dwServiceSpecificExitCode = InstanceResult;
+    Handle = RegisterServiceCtrlHandlerExW(InstanceServiceName, Handler, NULL);
+    if (Handle)
+        SetServiceStatus(Handle, &Status);
 }
 
 static
@@ -181,6 +230,67 @@ TestBusyControlPipe(
     CloseServiceHandle(Service);
 }
 
+static
+VOID
+TestControlPipeInstance(
+    SC_HANDLE Manager)
+{
+    WCHAR Command[MAX_PATH + 64];
+    SERVICE_STATUS Status;
+    SC_HANDLE Service;
+    HANDLE Event;
+    BOOL Result;
+
+    Service = OpenServiceW(Manager, InstanceServiceName, SERVICE_ALL_ACCESS);
+    if (Service)
+    {
+        DeleteService(Service);
+        CloseServiceHandle(Service);
+    }
+
+    Event = CreateEventW(NULL, TRUE, FALSE, InstanceEventName);
+    ok(Event != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    if (!Event)
+        return;
+
+    Command[0] = L'"';
+    GetModuleFileNameW(NULL, Command + 1, MAX_PATH);
+    StringCchCatW(Command, _countof(Command), L"\" ServiceControlPipe service-instance");
+    Service = CreateServiceW(Manager, InstanceServiceName, InstanceServiceName, SERVICE_ALL_ACCESS,
+                             SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, Command, NULL, NULL,
+                             NULL, NULL, NULL);
+    if (!Service)
+    {
+        skip("Cannot create the pipe instance test service: %lu\n", GetLastError());
+        CloseHandle(Event);
+        return;
+    }
+
+    Result = StartServiceW(Service, 0, NULL);
+    ok(Result, "StartServiceW failed: %lu\n", GetLastError());
+    if (Result)
+    {
+        ok(WaitForSingleObject(Event, 40000) == WAIT_OBJECT_0, "The service process did not report\n");
+        Result = QueryServiceStatus(Service, &Status);
+        ok(Result, "QueryServiceStatus failed: %lu\n", GetLastError());
+        if (Result && Status.dwServiceSpecificExitCode == ERROR_NOT_FOUND)
+        {
+            skip("The service process has no control pipe named by its process ID\n");
+        }
+        else if (Result)
+        {
+            ok(Status.dwCurrentState == SERVICE_STOPPED, "State %lu\n", Status.dwCurrentState);
+            ok(Status.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR, "Exit code %lu\n", Status.dwWin32ExitCode);
+            ok(Status.dwServiceSpecificExitCode == ERROR_ACCESS_DENIED,
+               "Adding an instance to the control pipe: error %lu\n", Status.dwServiceSpecificExitCode);
+        }
+    }
+
+    DeleteService(Service);
+    CloseServiceHandle(Service);
+    CloseHandle(Event);
+}
+
 START_TEST(ServiceControlPipe)
 {
     SERVICE_TABLE_ENTRYW Table[] = { { ServiceName, ServiceMainW }, { NULL, NULL } };
@@ -206,6 +316,21 @@ START_TEST(ServiceControlPipe)
         /* Connect while the test holds the pipe (it takes it at once and keeps it for 1.5 s). */
         Sleep(500);
         StartServiceCtrlDispatcherW(BusyTable);
+        return;
+    }
+    if (Argc >= 3 && !strcmp(Argv[2], "service-instance"))
+    {
+        SERVICE_TABLE_ENTRYW InstanceTable[] = { { InstanceServiceName, InstanceServiceMainW }, { NULL, NULL } };
+        HANDLE Event;
+
+        InstanceResult = TryAddControlPipeInstance();
+        StartServiceCtrlDispatcherW(InstanceTable);
+        Event = OpenEventW(EVENT_MODIFY_STATE, FALSE, InstanceEventName);
+        if (Event)
+        {
+            SetEvent(Event);
+            CloseHandle(Event);
+        }
         return;
     }
 
@@ -265,6 +390,7 @@ START_TEST(ServiceControlPipe)
     DeleteService(Service);
     CloseServiceHandle(Service);
     TestBusyControlPipe(Manager);
+    TestControlPipeInstance(Manager);
     CloseServiceHandle(Manager);
     if (Threads[0])
         CloseHandle(Threads[0]);
