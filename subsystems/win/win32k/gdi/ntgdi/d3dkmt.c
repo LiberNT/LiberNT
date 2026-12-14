@@ -2008,20 +2008,25 @@ D3dkmtCloseSharedBundle(
     D3DKMT_DESTROYSYNCHRONIZATIONOBJECT SyncObject;
     D3DKMT_DESTROYKEYEDMUTEX KeyedMutex;
     WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    NTSTATUS Status;
 
     if (Open->hSyncObject != 0)
     {
         SyncObject.hSyncObject = Open->hSyncObject;
         WddmBridgeTrustKernelBuffer(&Trusted, &SyncObject, sizeof(SyncObject));
-        (VOID)D3DKMTDestroySynchronizationObject(&SyncObject);
+        Status = D3DKMTDestroySynchronizationObject(&SyncObject);
         WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("Cannot destroy synchronization object 0x%x: 0x%08lx\n", Open->hSyncObject, Status);
     }
     if (Open->hKeyedMutex != 0)
     {
         KeyedMutex.hKeyedMutex = Open->hKeyedMutex;
         WddmBridgeTrustKernelBuffer(&Trusted, &KeyedMutex, sizeof(KeyedMutex));
-        (VOID)D3DKMTDestroyKeyedMutex(&KeyedMutex);
+        Status = D3DKMTDestroyKeyedMutex(&KeyedMutex);
         WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("Cannot destroy keyed mutex 0x%x: 0x%08lx\n", Open->hKeyedMutex, Status);
     }
 }
 
