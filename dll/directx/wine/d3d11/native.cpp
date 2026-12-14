@@ -1486,6 +1486,9 @@ HRESULT STDMETHODCALLTYPE NativeKeyedMutex::AcquireSync(UINT64 key, DWORD millis
     fence_value = acquire.FenceValue;
     if (sync && fence_value)
     {
+        NativeLock guard(device);
+        /* Work recorded before the wait does not depend on it, and work recorded after it has to follow it. */
+        device->context->Flush();
         HRESULT hr = device->wait_fence ? device->wait_fence(device->runtime_device, sync, fence_value) : E_NOTIMPL;
         if (FAILED(hr))
         {
