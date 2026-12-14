@@ -3602,7 +3602,7 @@ static void test_run_history_case(ITaskFolder *root, history_sync *sync, const W
     DATE before, after, date;
     SYSTEMTIME st;
     HANDLE child;
-    DWORD code;
+    DWORD code, i;
     LONG value;
     HRESULT hr;
 
@@ -3651,8 +3651,14 @@ static void test_run_history_case(ITaskFolder *root, history_sync *sync, const W
         CloseHandle(child);
     }
 
+    /* Windows 11 reports SCHED_S_TASK_RUNNING or 0 until its service has recorded the exit code */
     value = 0xdead;
     hr = IRegisteredTask_get_LastTaskResult(task, &value);
+    for (i = 0; i < 1000 && hr == S_OK && value != HISTORY_CHILD_EXIT_CODE; i++)
+    {
+        Sleep(10);
+        hr = IRegisteredTask_get_LastTaskResult(task, &value);
+    }
     ok(hr == S_OK, "get_LastTaskResult error %#lx\n", hr);
     ok(value == HISTORY_CHILD_EXIT_CODE, "got last result %#lx\n", value);
 
