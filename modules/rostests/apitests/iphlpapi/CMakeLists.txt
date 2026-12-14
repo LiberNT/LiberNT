@@ -17,11 +17,11 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
-    IcmpReplyFlags.c
     IfPacketCounters.c
     icmp.c
     icmp_echo.c
     icmp6_echo.c
+    IcmpReplyFlags.c
     InitializeIpInterfaceEntry.c
     IpRenewAddress.c
     IpconfigOutput.c
