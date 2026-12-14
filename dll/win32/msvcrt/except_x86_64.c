@@ -2769,7 +2769,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
         return FALSE;
     if (have_vex && *operation == _FpCodeConvertTrunc &&
-        !(opcode == 0x2c && (have_f2_prefix || have_f3_prefix)))
+        !(opcode == 0x2c && (have_f2_prefix || have_f3_prefix)) &&
+        !(opcode == 0x5b && have_f3_prefix))
         return FALSE;
     if (have_vex && *operation == _FpCodeCompare &&
         !(*packed_double_operands || *packed_single_operands) && opcode != 0xc2 &&
@@ -2784,7 +2785,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
     *operand1_source = have_vex &&
-                       ((*operation != _FpCodeRound && *operation != _FpCodeConvert) ||
+                       ((*operation != _FpCodeRound && *operation != _FpCodeConvert &&
+                         *operation != _FpCodeConvertTrunc) ||
                         (!*packed_double_operands && !*packed_single_operands)) ?
                        vex_vvvv : *destination;
     if (have_vex && *operation == _FpCodeCompare &&
