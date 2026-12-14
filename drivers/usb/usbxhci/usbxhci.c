@@ -6470,9 +6470,11 @@ XHCI_ServiceEventRing(
     {
         ULONG ErdpLow;
         BOOLEAN SetBusy = (Processed != 0) || AcknowledgeInterrupt;
+        ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
 
+        ASSERT(Segment < Extension->ErstEntryCount);
         Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF);
+        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment;
         if (SetBusy)
             ErdpLow |= XHCI_ERDP_BUSY;
 
