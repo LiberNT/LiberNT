@@ -684,9 +684,13 @@ ObpIncrementHandleCount(
     NTSTATUS Status, AccessStatus;
     ULONG ProcessHandleCount = 0;
     ACCESS_MASK Granted = 0;
+    KPROCESSOR_MODE CheckMode;
     KIRQL CalloutIrql;
 
     PAGED_CODE();
+
+    CheckMode = (HandleAttributes & OBJ_FORCE_ACCESS_CHECK) ? UserMode : AccessMode;
+    ASSERT(CheckMode == AccessMode || AccessMode == KernelMode);
 
     /*
      * The access check comes first and without the object lock, because
@@ -694,15 +698,13 @@ ObpIncrementHandleCount(
      */
     if (AccessState != NULL)
     {
-        /* FIXME: OBJ_FORCE_ACCESS_CHECK does not run the descriptor access check for a kernel-mode open */
         Status = ObpValidateAccessMask(ObjectType,
                                        AccessState,
                                        (BOOLEAN)(OpenReason == ObCreateHandle),
                                        (BOOLEAN)(OpenReason != ObCreateHandle &&
-                                                 AccessMode != KernelMode &&
+                                                 CheckMode != KernelMode &&
                                                  CheckObjectAccess),
-                                       (HandleAttributes & OBJ_FORCE_ACCESS_CHECK) ?
-                                       UserMode : AccessMode);
+                                       CheckMode);
         if (!NT_SUCCESS(Status)) return Status;
 
         if (OpenReason == ObCreateHandle)
@@ -719,7 +721,7 @@ ObpIncrementHandleCount(
                 (ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY);
             AccessState->RemainingDesiredAccess = 0;
         }
-        else if (AccessMode != KernelMode && CheckObjectAccess &&
+        else if (CheckMode != KernelMode && CheckObjectAccess &&
                  OpenReason == ObOpenHandle &&
                  AccessState->RemainingDesiredAccess == 0 &&
                  AccessState->PreviouslyGrantedAccess == 0 &&
@@ -729,7 +731,7 @@ ObpIncrementHandleCount(
             /* An open for no access at all is refused unless nothing secures the object; a duplicate may carry none */
             return STATUS_ACCESS_DENIED;
         }
-        else if (AccessMode != KernelMode && CheckObjectAccess &&
+        else if (CheckMode != KernelMode && CheckObjectAccess &&
                  AccessState->RemainingDesiredAccess != 0)
         {
             /*
@@ -740,11 +742,14 @@ ObpIncrementHandleCount(
             if (!ObCheckObjectAccess(Object,
                                      AccessState,
                                      FALSE,
-                                     AccessMode,
+                                     CheckMode,
                                      &AccessStatus))
             {
+                ASSERT(!NT_SUCCESS(AccessStatus));
                 return AccessStatus;
             }
+
+            ASSERT((AccessState->RemainingDesiredAccess & ~MAXIMUM_ALLOWED) == 0);
         }
         else
         {
