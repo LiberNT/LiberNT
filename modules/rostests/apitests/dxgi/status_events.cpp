@@ -430,6 +430,10 @@ static void TestAdapterArrival(IDXGIFactory7 *Factory, HANDLE Event, ULONG (WINA
     {
         ok(Population && Population() != Before, "an adapter arrived and the counter stayed at %lu\n", Before);
         ok(!Factory->IsCurrent(), "the factory is current after an adapter arrived\n");
+        ResetEvent(Event);
+        SwDeviceClose(Device);
+        Device = NULL;
+        ok(WaitForSingleObject(Event, ADAPTER_EVENT_LIMIT) == WAIT_OBJECT_0, "the departure did not signal the event\n");
     }
     else
     {
