@@ -35,6 +35,7 @@ list(APPEND SOURCE
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
+    FolderItemsEnum.c
     FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
