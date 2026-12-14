@@ -58,6 +58,82 @@ static PVOID ExAllocatePoolWithTag(int Pool, size_t Size, ULONG Tag) { return ma
 static void ExFreePoolWithTag(PVOID p, ULONG Tag) { free(p); }
 '''
 
+# What the routines that put a datagram together ask for
+REASSEMBLY = r'''
+#include <assert.h>
+#include <stddef.h>
+#define ASSERT assert
+#define PAGED_CODE()
+#define UNREFERENCED_PARAMETER(x) ((void)(x))
+#define DISPLAY_IP_PACKET(x) ((void)0)
+#define IP_ADDRESS_V4 4
+#define MAXUINT 0xffffffffu
+#define ANYSIZE_ARRAY 1
+#define PACKET_BUFFER_TAG 0
+#define DATAGRAM_FRAGMENT_TAG 0
+#define FIELD_OFFSET offsetof
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
+#define RtlZeroMemory(p, n) memset(p, 0, n)
+#define InterlockedIncrement(p) __sync_add_and_fetch(p, 1)
+#define InterlockedDecrement(p) __sync_sub_and_fetch(p, 1)
+#define InterlockedExchangeAdd64(p, n) __sync_fetch_and_add(p, n)
+#define InterlockedCompareExchange64(p, n, o) __sync_val_compare_and_swap(p, o, n)
+#define TcpipInitializeSpinLock(l) (*(l) = 0)
+#define TcpipAcquireSpinLock(l, i) ((void)(i), Take(l))
+#define TcpipReleaseSpinLock(l, i) ((void)(i), Give(l))
+#define TcpipAcquireSpinLockAtDpcLevel Take
+#define TcpipReleaseSpinLockFromDpcLevel Give
+#define ExFreeToNPagedLookasideList(l, p) free(p)
+#define AddrInitIPv4(a, v) ((a)->Type = IP_ADDRESS_V4, (a)->Address.IPv4Address = (v))
+#define AddrIsEqual(a, b) ((a)->Address.IPv4Address == (b)->Address.IPv4Address)
+typedef unsigned int UINT, NDIS_STATUS;
+typedef int *PKSPIN_LOCK;
+typedef KIRQL *PKIRQL;
+typedef char *PCHAR;
+typedef size_t SIZE_T;
+typedef uintptr_t ULONG_PTR;
+typedef long long LONG64;
+typedef unsigned long long ULONGLONG;
+typedef struct LIST_ENTRY { struct LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+typedef USHORT IPv6_RAW_ADDRESS[8];
+typedef int WFP_SHIM_TAG, IP_INTERFACE, *PIP_INTERFACE;
+typedef void *PNDIS_PACKET, *PIP_HEADER;
+typedef void (*OBJECT_FREE_ROUTINE)(PVOID Object);
+static size_t IPDRList, IPHoleList;
+static USHORT IPv4Checksum(const void *Data, UINT Size, ULONG Sum) { const USHORT *w = Data; for (; Size; Size -= 2) Sum += *w++; while (Sum >> 16) Sum = (Sum & 0xffff) + (Sum >> 16); return ~Sum; }
+static void Take(KSPIN_LOCK *Lock) { if ((*Lock)++) _exit(3); }
+static void Give(KSPIN_LOCK *Lock) { if (--*Lock) _exit(3); }
+static PVOID ExAllocateFromNPagedLookasideList(size_t *List) { return malloc(*List); }
+static void InitializeListHead(PLIST_ENTRY l) { l->Flink = l->Blink = l; }
+static BOOLEAN IsListEmpty(PLIST_ENTRY l) { return l->Flink == l; }
+static void RemoveEntryList(PLIST_ENTRY e) { e->Blink->Flink = e->Flink; e->Flink->Blink = e->Blink; }
+static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY l) { PLIST_ENTRY e = l->Flink; RemoveEntryList(e); return e; }
+static void InsertTailList(PLIST_ENTRY l, PLIST_ENTRY e) { e->Flink = l; e->Blink = l->Blink; l->Blink->Flink = e; l->Blink = e; }
+static UINT CopyPacketToBuffer(PCHAR To, PNDIS_PACKET From, UINT Offset, UINT Size) { memcpy(To, (PCHAR)From + Offset, Size); return Size; }
+'''
+
+RECEIVED = r'''
+static ICMP_PACKET_CONTEXT Context;
+static LIST_ENTRY ReassemblyListHead = {&ReassemblyListHead, &ReassemblyListHead};
+static KSPIN_LOCK ReassemblyListLock;
+static ULONGLONG ReassemblyLimit = 1 << 20;
+static volatile LONG64 ReassemblyBytes;
+static BOOLEAN ForUs = TRUE;
+static int Forwarded = -1, ValidHeader;
+static void FreeDatagram(PVOID Packet) { free(((PIP_PACKET)Packet)->Header); }
+static void IPInitializePacket(PIP_PACKET Packet, ULONG Type) { memset(Packet, 0, sizeof(*Packet)); Packet->Type = Type; Packet->Free = FreeDatagram; }
+static BOOLEAN IPv4AcceptDestination(PIP_INTERFACE IF, IP_ADDRESS *Address, BOOLEAN *Forward) { *Forward = !ForUs; return ForUs; }
+static void IPv4Forward(PIP_INTERFACE IF, PIP_PACKET Packet) { Forwarded = WN2H(((PIPv4_HEADER)Packet->Header)->FlagsFragOfs); }
+static void IPDispatchProtocol(PIP_INTERFACE IF, PIP_PACKET Packet)
+{
+    ULONG Taken, Address = Packet->SrcAddr.Address.IPv4Address;
+    PIPv4_HEADER Header = Packet->Header;
+    ValidHeader = WN2H(Header->TotalLength) == Packet->TotalSize && !IPv4Checksum(Header, Packet->HeaderSize, 0);
+    ReceiveDatagram(&Context, 4, &Address, 0, NULL, 0, Packet->TotalSize, Packet->TotalSize, &Taken, Packet->Header, NULL);
+}
+'''
+
 MAIN = r'''
 /* The caller asks host 1 and has a buffer of its own, the driver works in the system buffer */
 static union { unsigned long long Align; UCHAR Bytes[512]; } System, User;
@@ -118,6 +194,40 @@ static int TwoReplies(void) { PICMP_ECHO_REPLY r; Start(); Receive(ICMP_TYPE_ECH
 /* The header of the error itself counts, not the one that it quotes */
 static int Expired(void) { PICMP_ECHO_REPLY r; Start(); Receive(ICMP_TYPE_TIME_EXCEEDED, 0, 250, 0xc0, NULL, 0, ""); r = End(); return r->Status == IP_TTL_EXPIRED_TRANSIT && !r->Options.Flags && r->Options.Ttl == 250 && r->Options.Tos == 0xc0; }
 static int ExpiredDontFragment(void) { Start(); Receive(ICMP_TYPE_TIME_EXCEEDED, 0x4000, 250, 0, NULL, 0, ""); return End()->Options.Flags == IP_FLAG_DF; }
+/* A reply in two fragments, as the second half of the driver's receive path gets them */
+static void Fragment(USHORT FlagsFragOfs, const void *Data, ULONG Size)
+{
+    _Alignas(8) UCHAR Bytes[64] = {0x45};
+    IP_PACKET Packet = {0};
+    IP_INTERFACE Interface = 0;
+    ULONG Address = 0x0100000a;
+    Bytes[6] = FlagsFragOfs >> 8; Bytes[7] = (UCHAR)FlagsFragOfs; Bytes[8] = 64; Bytes[9] = IPPROTO_ICMP;
+    memcpy(Bytes + 12, &Address, 4);
+    memcpy(Bytes + 20, Data, Size);
+    Packet.Header = Packet.NdisPacket = Bytes; Packet.HeaderSize = 20; Packet.TotalSize = 20 + Size;
+    AddrInitIPv4(&Packet.SrcAddr, Address);
+    ProcessFragment(&Interface, &Packet);
+}
+static void TwoFragments(USHORT Flags, BOOLEAN LastFirst)
+{
+    struct { ICMP_HEADER Echo; char Data[12]; } Reply = {{ICMP_TYPE_ECHO_REPLY, 0, 0, 0x1234, 0x5678}, "in two parts"};
+    IPDRList = sizeof(IPDATAGRAM_REASSEMBLY); IPHoleList = sizeof(IPDATAGRAM_HOLE);
+    Start();
+    if (LastFirst) Fragment(Flags | 2, (PUCHAR)&Reply + 16, 4);
+    Fragment(Flags | 0x2000, &Reply, 16);
+    if (!LastFirst) Fragment(Flags | 2, (PUCHAR)&Reply + 16, 4);
+}
+static int InFragments(USHORT Flags, BOOLEAN LastFirst)
+{
+    PICMP_ECHO_REPLY r;
+    TwoFragments(Flags, LastFirst); r = End();
+    return Context.nReplies == 1 && Finished == 1 && r->DataSize == 12 && !memcmp(r->Data, "in two parts", 12) && r->Options.Ttl == 64 && !r->Options.Flags && ValidHeader && !ReassemblyBytes;
+}
+static int Fragments(void) { return InFragments(0, FALSE); }
+static int FragmentsDontFragment(void) { return InFragments(0x4000, FALSE); }
+static int FragmentsLastFirst(void) { return InFragments(0x4000, TRUE); }
+/* A datagram for another host keeps the flag of its sender */
+static int FragmentsForwarded(void) { ForUs = FALSE; TwoFragments(0x4000, FALSE); return !Context.nReplies && Forwarded >= 0 && (Forwarded & 0x4000); }
 
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
@@ -159,6 +269,10 @@ int main(void)
     Case("two replies with different headers", TwoReplies);
     Case("the time to live ran out", Expired);
     Case("the time to live ran out, don't fragment", ExpiredDontFragment);
+    Case("in fragments", Fragments);
+    Case("in fragments with don't fragment", FragmentsDontFragment);
+    Case("in fragments with don't fragment, the last one first", FragmentsLastFirst);
+    Case("in fragments with don't fragment for another host", FragmentsForwarded);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }
@@ -184,11 +298,15 @@ def function(name):
 
 driver = 'drivers/network/tcpip/'
 source, ip, icmp, tcpip, export = (read(p) for p in (driver + 'tcpip/icmp.c', driver + 'include/ip.h', driver + 'include/icmp.h', driver + 'include/tcpip.h', 'sdk/include/psdk/ipexport.h'))
+receive, fragments = read(driver + 'ip/network/receive.c'), read(driver + 'include/receive.h')
 code = [PREFIX, part(export, r'^typedef ULONG IPAddr;$'), part(export, r'^typedef struct ip_option_information\n.*?^\} IP_OPTION_INFORMATION.*?;$'),
         part(export, r'^typedef struct icmp_echo_reply\n.*?^\} ICMP_ECHO_REPLY.*?;$')]
 code += re.findall(r'(?m)^#define (?:IP_[A-Z_]+|MAX_OPT_SIZE) .*$', export) + re.findall(r'(?m)^#define ICMP_(?:TYPE|CODE)_.*$', icmp) + re.findall(r'(?m)^#define IPv4_\w+_MASK .*$', ip)
-code += [part(ip, r'^typedef struct IPv4_HEADER \{.*?^\} IPv4_HEADER.*?;$'), part(icmp, r'^typedef struct ICMP_HEADER \{.*?^\} ICMP_HEADER.*?;$'), part(tcpip, r'^#define WN2H\(w\) .*?[^\\]$')]
-code += [MIDDLE] + [function(n) for n in ('GetReplyStatus', 'IcmpPackReplies', 'IcmpMatchesRequest', 'ReceiveDatagram')] + [MAIN]
+code += [part(ip, r'^typedef struct IPv4_HEADER \{.*?^\} IPv4_HEADER.*?;$'), part(icmp, r'^typedef struct ICMP_HEADER \{.*?^\} ICMP_HEADER.*?;$'), part(tcpip, r'^#define WN2H\(w\) .*?[^\\]$'), part(tcpip, r'^#define WH2N\(w\) .*?[^\\]$')]
+code += [MIDDLE] + [function(n) for n in ('GetReplyStatus', 'IcmpPackReplies', 'IcmpMatchesRequest', 'ReceiveDatagram')]
+code += [REASSEMBLY, part(ip, r'^typedef struct IP_ADDRESS \{.*?^\} IP_ADDRESS.*?;$'), part(ip, r'^typedef struct _IP_PACKET \{.*?^\} IP_PACKET.*?;$'), part(fragments, r'^#define MAX_OUT_OF_ORDER_FRAGMENTS .*?$')]
+code += [part(fragments, r'^typedef struct ' + n + r' \{.*?^\} ' + n + r'.*?;$') for n in ('IP_FRAGMENT', 'IPDATAGRAM_HOLE', 'IPDATAGRAM_REASSEMBLY')]
+code += [RECEIVED, part(receive, r'^PIPDATAGRAM_HOLE CreateHoleDescriptor\(.*?^VOID ProcessFragment\(.*?^\}\n'), MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text('\n'.join(code))
