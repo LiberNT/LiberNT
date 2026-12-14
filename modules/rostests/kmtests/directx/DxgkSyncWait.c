@@ -404,6 +404,186 @@ static VOID DxgkSyncWaitTestReevaluateOtherRegistry(VOID)
     ok_eq_long(Context.CompletionCount, 1);
 }
 
+static VOID
+DxgkSyncWaitTestPublishKeepsGpuProgress(VOID)
+{
+    DXGK_SYNC_WAIT_CORE_REGISTRY Registry;
+    DXGK_SYNC_WAIT_CORE_REQUEST WaitRequest;
+    DXGK_SYNC_WAIT_CORE_REQUEST Wait64Request;
+    DXGK_SYNC_WAIT_CORE_TARGET WaitTarget;
+    DXGK_SYNC_WAIT_CORE_TARGET Wait64Target;
+    DXGK_SYNC_WAIT_CORE_UPDATE Update;
+    DXGK_SYNC_WAIT_TEST_CONTEXT WaitContext;
+    DXGK_SYNC_WAIT_TEST_CONTEXT Wait64Context;
+    volatile LONG64 FenceValue = 2;
+    volatile UINT64 PublishedValue = 2;
+    ULONG Object = 1;
+    NTSTATUS Status;
+
+    DxgkSyncWaitCoreInitializeRegistry(&Registry);
+    DxgkSyncWaitTestInitializeContext(&WaitContext);
+    DxgkSyncWaitTestInitializeTarget(&WaitTarget, &Object, &FenceValue, 10);
+    DxgkSyncWaitCoreInitializeRequest(&WaitRequest, &WaitTarget, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &WaitContext);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &WaitRequest);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(WaitContext.CompletionCount, 0);
+    ok_bool_false(DxgkSyncWaitCoreIsEmpty(&Registry), "waiter for 10 stayed parked");
+
+    /* GPU writes 10 directly to the monitored page before a stale retire publishes 5. */
+    PublishedValue = 10;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "publish below the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(WaitContext.CompletionCount, 1);
+    ok_eq_hex(WaitContext.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "stale retire reconciled FenceValue and woke waiter for 10");
+
+    /* Publishing a sample equal to what the page already holds still advances FenceValue. */
+    FenceValue = 5;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "publish at the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 11);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 11 && PublishedValue == 11, "publish above the page left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    /* Internal retirement below an already-higher cached value must still reconcile newer GPU page progress. */
+    FenceValue = 7;
+    PublishedValue = 10;
+    DxgkSyncWaitTestInitializeContext(&WaitContext);
+    DxgkSyncWaitTestInitializeTarget(&WaitTarget, &Object, &FenceValue, 10);
+    DxgkSyncWaitCoreInitializeRequest(&WaitRequest, &WaitTarget, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &WaitContext);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &WaitRequest);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(WaitContext.CompletionCount, 0);
+    ok_bool_false(DxgkSyncWaitCoreIsEmpty(&Registry), "waiter for 10 stayed parked when cached FenceValue is 7");
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 5);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 10 && PublishedValue == 10, "retire 5 with cached 7 and page 10 left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(WaitContext.CompletionCount, 1);
+    ok_eq_hex(WaitContext.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "stale retire below cached 7 reconciled page 10 and woke waiter");
+    if (WaitContext.CompletionCount == 0)
+        DxgkSyncWaitCoreCancelObject(&Registry, &Object, STATUS_CANCELLED);
+
+    /* Once cached progress matches the page at 10, retiring 5 offers no new progress and is refused. */
+    FenceValue = 10;
+    PublishedValue = 10;
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok(FenceValue == 10 && PublishedValue == 10, "refused stale retire mutated %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE Batch[2];
+        volatile LONG64 SecondFence = 20;
+        volatile UINT64 SecondPage = 20;
+        ULONG SecondObject = 2;
+
+        FenceValue = 7;
+        PublishedValue = 10;
+        DxgkSyncWaitTestInitializeUpdate(&Batch[0], &Object, &FenceValue, &PublishedValue, 5);
+        DxgkSyncWaitTestInitializeUpdate(&Batch[1], &SecondObject, &SecondFence, &SecondPage, 15);
+        Status = DxgkSyncWaitCorePublishBatch(&Registry, Batch, RTL_NUMBER_OF(Batch), FALSE, NULL, NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(FenceValue == 7 && PublishedValue == 10, "refused mixed batch mutated first fence %I64d/%I64u\n", FenceValue, PublishedValue);
+        ok(SecondFence == 20 && SecondPage == 20, "refused mixed batch mutated second fence %I64d/%I64u\n", SecondFence, SecondPage);
+    }
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE SameFenceBatch[2];
+        volatile LONG64 MonotonicFence = 4;
+        volatile UINT64 MonotonicPage = 4;
+
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[0], &Object, &MonotonicFence, &MonotonicPage, 10);
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[1], &Object, &MonotonicFence, &MonotonicPage, 5);
+        Status = DxgkSyncWaitCorePublishBatch(&Registry, SameFenceBatch, RTL_NUMBER_OF(SameFenceBatch), FALSE, NULL, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(MonotonicFence == 10 && MonotonicPage == 10,
+           "descending duplicate batch left %I64d/%I64u\n",
+           MonotonicFence,
+           MonotonicPage);
+    }
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE BoundedBatch[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile LONG64 BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile UINT64 BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BoundedObjects[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BatchIndex;
+
+        for (BatchIndex = 0; BatchIndex < RTL_NUMBER_OF(BoundedBatch); ++BatchIndex)
+        {
+            BoundedObjects[BatchIndex] = 100 + BatchIndex;
+            BoundedFences[BatchIndex] = 7;
+            BoundedPages[BatchIndex] = 10;
+            DxgkSyncWaitTestInitializeUpdate(&BoundedBatch[BatchIndex],
+                                             &BoundedObjects[BatchIndex],
+                                             &BoundedFences[BatchIndex],
+                                             &BoundedPages[BatchIndex],
+                                             5);
+        }
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(BoundedFences[0] == 7 && BoundedPages[0] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7 &&
+           BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 10,
+           "over-limit batch mutated fences\n");
+
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(BoundedFences[0] == 10 && BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7,
+           "max-batch publish left %I64d/%I64d/%I64d\n",
+           BoundedFences[0],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH]);
+    }
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 3);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, TRUE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == 3 && PublishedValue == 3, "permitted rewind left %I64d/%I64u\n", FenceValue, PublishedValue);
+
+    DxgkSyncWaitTestInitializeContext(&Wait64Context);
+    DxgkSyncWaitTestInitializeTarget(&Wait64Target, &Object, &FenceValue, 0x0000000100000002ULL);
+    DxgkSyncWaitCoreInitializeRequest(&Wait64Request, &Wait64Target, 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Wait64Context);
+    Status = DxgkSyncWaitCoreRegister(&Registry, &Wait64Request);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Wait64Context.CompletionCount, 0);
+
+    PublishedValue = 0x0000000100000002ULL;
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x00000000FFFFFFFFULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x0000000100000002ULL && PublishedValue == 0x0000000100000002ULL,
+       "publish below 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+    ok_eq_long(Wait64Context.CompletionCount, 1);
+    ok_eq_hex(Wait64Context.CompletionStatus, STATUS_SUCCESS);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "32-bit boundary stale retire woke high-word waiter");
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 0x0000000100000005ULL);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(FenceValue == (LONG64)0x0000000100000005ULL && PublishedValue == 0x0000000100000005ULL,
+       "publish above 32-bit boundary left %I64d/%I64u\n", FenceValue, PublishedValue);
+}
+
 START_TEST(DxgkSyncWait)
 {
     DxgkSyncWaitTestWaitAllAtomicBatch();
@@ -412,4 +592,5 @@ START_TEST(DxgkSyncWait)
     DxgkSyncWaitTestCancelAndShutdown();
     DxgkSyncWaitTestDispatchPublish();
     DxgkSyncWaitTestReevaluateOtherRegistry();
+    DxgkSyncWaitTestPublishKeepsGpuProgress();
 }

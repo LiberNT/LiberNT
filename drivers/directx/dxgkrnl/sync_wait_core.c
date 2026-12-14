@@ -10,6 +10,50 @@
 #define DXGK_SYNC_WAIT_STATE_REGISTERED 1
 #define DXGK_SYNC_WAIT_STATE_COMPLETED 2
 
+static UINT64
+DxgkpSyncWaitReadEffectivePage(
+    _In_ const DXGK_SYNC_WAIT_CORE_UPDATE *Update)
+{
+    UINT64 Effective = Update->NewValue;
+
+    if (Update->PublishedValue != NULL)
+    {
+        UINT64 PageNow = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Update->PublishedValue, 0, 0);
+
+        if (PageNow > Effective)
+            Effective = PageNow;
+    }
+    return Effective;
+}
+
+static UINT64
+DxgkpSyncWaitPublishMax64(
+    _Inout_ volatile LONG64 *Target,
+    _In_ UINT64 FloorValue)
+{
+    UINT64 Current;
+
+    ASSERT(Target != NULL);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    Current = (UINT64)InterlockedCompareExchange64(Target, 0, 0);
+    while (Current < FloorValue)
+    {
+        UINT64 Observed = (UINT64)InterlockedCompareExchange64(Target,
+                                                               (LONG64)FloorValue,
+                                                               (LONG64)Current);
+
+        if (Observed == Current)
+        {
+            Current = FloorValue;
+            break;
+        }
+        Current = Observed;
+    }
+    ASSERT(Current >= FloorValue);
+    return Current;
+}
+
 static BOOLEAN
 DxgkpSyncWaitConditionSatisfiedLocked(
     _In_ PDXGK_SYNC_WAIT_CORE_REQUEST Request)
@@ -151,30 +195,27 @@ DxgkSyncWaitCorePublishBatch(
     _In_opt_ PDXGK_SYNC_WAIT_CORE_PUBLISH_ADMISSION AdmissionRoutine,
     _In_opt_ PVOID AdmissionContext)
 {
+    UINT64 ValidatedFloors[DXGK_SYNC_WAIT_CORE_MAX_BATCH];
     LIST_ENTRY CompletionList;
     KIRQL OldIrql;
     ULONG Index;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Registry == NULL || Updates == NULL || UpdateCount == 0)
+    if (Registry == NULL || Updates == NULL || UpdateCount == 0 ||
+        UpdateCount > DXGK_SYNC_WAIT_CORE_MAX_BATCH)
         return STATUS_INVALID_PARAMETER;
     InitializeListHead(&CompletionList);
     KeAcquireSpinLock(&Registry->Lock, &OldIrql);
     if (Registry->ShuttingDown)
     {
-        NTSTATUS Status = Registry->ShutdownStatus;
-
-        KeReleaseSpinLock(&Registry->Lock, OldIrql);
-        return Status;
+        Status = Registry->ShutdownStatus;
+        goto CleanupLocked;
     }
     if (AdmissionRoutine != NULL)
     {
-        NTSTATUS Status = AdmissionRoutine(AdmissionContext);
-
+        Status = AdmissionRoutine(AdmissionContext);
         if (!NT_SUCCESS(Status))
-        {
-            KeReleaseSpinLock(&Registry->Lock, OldIrql);
-            return Status;
-        }
+            goto CleanupLocked;
     }
     /*
      * A monitored fence only moves forward unless the caller says otherwise.
@@ -192,25 +233,60 @@ DxgkSyncWaitCorePublishBatch(
     {
         for (Index = 0; Index < UpdateCount; ++Index)
         {
-            if (Updates[Index].NewValue <= (UINT64)*Updates[Index].FenceValue)
+            UINT64 CachedNow;
+            UINT64 EffectiveValue;
+
+            ASSERT(Updates[Index].FenceValue != NULL);
+            CachedNow = (UINT64)InterlockedCompareExchange64(Updates[Index].FenceValue, 0, 0);
+            EffectiveValue = DxgkpSyncWaitReadEffectivePage(&Updates[Index]);
+            if (EffectiveValue <= CachedNow)
             {
-                KeReleaseSpinLock(&Registry->Lock, OldIrql);
-                return STATUS_INVALID_PARAMETER;
+                Status = STATUS_INVALID_PARAMETER;
+                goto CleanupLocked;
             }
+            ASSERT(EffectiveValue > CachedNow);
+            ValidatedFloors[Index] = EffectiveValue;
         }
     }
 
     for (Index = 0; Index < UpdateCount; ++Index)
     {
-        InterlockedExchange64(Updates[Index].FenceValue, (LONG64)Updates[Index].NewValue);
-        if (Updates[Index].PublishedValue != NULL)
-            InterlockedExchange64((volatile LONG64 *)Updates[Index].PublishedValue, (LONG64)Updates[Index].NewValue);
+        ASSERT(Updates[Index].FenceValue != NULL);
+        if (AllowFenceRewind)
+        {
+            InterlockedExchange64(Updates[Index].FenceValue, (LONG64)Updates[Index].NewValue);
+            if (Updates[Index].PublishedValue != NULL)
+                InterlockedExchange64((volatile LONG64 *)Updates[Index].PublishedValue, (LONG64)Updates[Index].NewValue);
+        }
+        else
+        {
+            UINT64 EffectiveValue = ValidatedFloors[Index];
+            UINT64 PublishedFence;
+
+            /*
+             * Validation already committed EffectiveValue (> CachedNow) as the floor
+             * for this entry.  If the GPU overwrote the shared page between validation
+             * and publication, advance both the page and FenceValue to at least that
+             * floor (or higher if the GPU progressed further) so progress never regresses
+             * and satisfied waiters still complete.
+             */
+            if (Updates[Index].PublishedValue != NULL)
+                EffectiveValue = DxgkpSyncWaitPublishMax64((volatile LONG64 *)Updates[Index].PublishedValue,
+                                                           EffectiveValue);
+            PublishedFence = DxgkpSyncWaitPublishMax64(Updates[Index].FenceValue, EffectiveValue);
+            ASSERT(PublishedFence >= ValidatedFloors[Index]);
+            UNREFERENCED_PARAMETER(PublishedFence);
+        }
     }
     KeMemoryBarrier();
     DxgkpSyncWaitCollectSatisfiedLocked(Registry, &CompletionList);
+    Status = STATUS_SUCCESS;
+
+CleanupLocked:
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
-    DxgkpSyncWaitCompleteList(&CompletionList);
-    return STATUS_SUCCESS;
+    if (NT_SUCCESS(Status))
+        DxgkpSyncWaitCompleteList(&CompletionList);
+    return Status;
 }
 
 /* Completes requests an update published under another registry satisfied. */
