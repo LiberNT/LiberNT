@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Software-adapter presentation and NULL-device presentation tests
+ * PURPOSE:     Software-adapter presentation and shared-resource rollback tests
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -1835,6 +1835,14 @@ __declspec(dllexport) HRESULT APIENTRY OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *
 }
 
 
+typedef HRESULT (WINAPI *GETRESOURCEHANDLES)(HANDLE, HANDLE, D3DKMT_HANDLE *, D3DKMT_HANDLE *);
+
+static GETRESOURCEHANDLES mock_get_handles(void)
+{
+    HMODULE runtime = GetModuleHandleW(L"d3dumdrt.dll");
+    return runtime ? (GETRESOURCEHANDLES)GetProcAddress(runtime, "D3DUmdRtGetResourceHandles") : NULL;
+}
+
 static ID3D11Device *mock_create_device_level(HMODULE self_mod, D3D_FEATURE_LEVEL level,
         ID3D11DeviceContext **ctx_out, HRESULT *hr_out)
 {
@@ -2285,6 +2293,228 @@ out:
     if (device) ID3D11Device_Release(device);
 }
 
+static void mock_check_rollback(const char *shape, HANDLE failed_rt, UINT destroys_before,
+        UINT deallocations_before)
+{
+    GETRESOURCEHANDLES get_handles = mock_get_handles();
+    D3DKMT_HANDLE kernel_resource = 0;
+    HRESULT query_hr;
+
+    ok(g_mock.destroy_resource_calls == destroys_before,
+            "%s: UMD DestroyResource ran for the rejected open (%u -> %u)\n",
+            shape, destroys_before, g_mock.destroy_resource_calls);
+
+    if (is_reactos() && !g_mock.deallocate_hooked)
+    {
+        skip("deallocation hook unavailable on this runtime\n");
+    }
+    else
+    {
+        ok(g_mock.deallocate_count == deallocations_before + 1,
+                "%s: expected exactly one deallocation of the adopted resource, got %u\n",
+                shape, g_mock.deallocate_count - deallocations_before);
+    }
+
+    ok(failed_rt != NULL, "%s: failed-open runtime handle was not captured\n", shape);
+    if (!get_handles)
+    {
+        skip("D3DUmdRtGetResourceHandles unavailable on this runtime\n");
+    }
+    else
+    {
+        if (g_mock.shared_runtime_resource)
+        {
+            query_hr = get_handles(g_mock.runtime_device, g_mock.shared_runtime_resource,
+                    &kernel_resource, NULL);
+            ok(SUCCEEDED(query_hr) && kernel_resource != 0,
+                    "%s: source resource lost its kernel resource in the failed open: 0x%08lx\n",
+                    shape, (ULONG)query_hr);
+        }
+        else
+        {
+            ok(g_mock.shared_runtime_resource != NULL, "%s: shared source runtime handle missing\n", shape);
+        }
+        if (failed_rt)
+        {
+            kernel_resource = 0;
+            query_hr = get_handles(g_mock.runtime_device, failed_rt, &kernel_resource, NULL);
+            ok(FAILED(query_hr), "%s: failed open runtime resource remained registered: 0x%08lx\n",
+                    shape, (ULONG)query_hr);
+        }
+    }
+}
+
+static void test_failed_open_resource_cleanup(ID3D11Device *device)
+{
+    ID3D11Texture2D *texture = NULL;
+    ID3D11Texture2D *opened = NULL;
+    IDXGIResource *dxgi = NULL;
+    HANDLE share = NULL;
+    HRESULT hr;
+
+    mock_reset_observations();
+
+    D3D11_TEXTURE2D_DESC desc = {0};
+    desc.Width = desc.Height = 1;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture);
+    ok(SUCCEEDED(hr), "shared texture creation failed: 0x%08lx\n", (ULONG)hr);
+    ok(g_mock.allocate_resource_calls != 0, "source allocation callback did not run\n");
+    ok(SUCCEEDED(g_mock.allocate_resource_hr), "mock shared allocation failed: 0x%08lx\n",
+            (ULONG)g_mock.allocate_resource_hr);
+    if (FAILED(hr) || FAILED(g_mock.allocate_resource_hr))
+        goto out;
+
+    hr = ID3D11Texture2D_QueryInterface(texture, &IID_IDXGIResource, (void **)&dxgi);
+    ok(SUCCEEDED(hr), "IDXGIResource query failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
+        hr = IDXGIResource_GetSharedHandle(dxgi, &share);
+    ok(SUCCEEDED(hr) && share != NULL, "shared handle unavailable: hr=0x%08lx handle=%p\n", (ULONG)hr, share);
+    if (!share)
+        goto out;
+
+    opened = (ID3D11Texture2D *)(ULONG_PTR)0xdeadbeef;
+    g_mock.fail_open = TRUE;
+    HANDLE failed_rt;
+    UINT destroys_before = g_mock.destroy_resource_calls;
+    UINT deallocations_before = g_mock.deallocate_count;
+    hr = ID3D11Device_OpenSharedResource(device, share, &IID_ID3D11Texture2D, (void **)&opened);
+    ok(FAILED(hr), "forced OpenResource failure did not surface: 0x%08lx\n", (ULONG)hr);
+    ok(opened == NULL, "failed OpenSharedResource returned object %p\n", opened);
+    ok(g_mock.open_resource_calls == 1, "expected one UMD OpenResource call, got %u\n", g_mock.open_resource_calls);
+    if (opened && opened != (ID3D11Texture2D *)(ULONG_PTR)0xdeadbeef)
+    {
+        ID3D11Texture2D_Release(opened);
+        opened = NULL;
+    }
+    else if (opened)
+    {
+        /* the implementation left the output untouched: no object exists to release */
+        opened = NULL;
+    }
+    failed_rt = g_mock.opened_runtime_resource;
+
+    /* the failed open must not disturb the source resource */
+    {
+        D3D11_TEXTURE2D_DESC again = {0};
+        ID3D11Texture2D_GetDesc(texture, &again);
+        ok(again.Width == 1 && again.Format == DXGI_FORMAT_B8G8R8A8_UNORM,
+                "original resource damaged by the failed open: width=%u format=%u\n", again.Width, again.Format);
+    }
+
+    mock_check_rollback("texture", failed_rt, destroys_before, deallocations_before);
+
+    /* The shared resource itself survived the rolled-back open: opening it
+     * again with a cooperating driver succeeds and yields a usable object. */
+    trace("texture rollback: before reopen\n");
+    g_mock.fail_open = FALSE;
+    opened = NULL;
+    g_mock.opened_runtime_resource = NULL;
+    hr = ID3D11Device_OpenSharedResource(device, share, &IID_ID3D11Texture2D, (void **)&opened);
+    trace("texture rollback: reopen hr=0x%08lx opened=%p\n", (ULONG)hr, opened);
+    ok(SUCCEEDED(hr), "reopen of the shared handle after the rolled-back open failed: 0x%08lx\n", (ULONG)hr);
+    ok(opened != NULL, "reopened texture object missing\n");
+    if (opened)
+    {
+        D3D11_TEXTURE2D_DESC reopen_desc = {0};
+        ID3D11Texture2D_GetDesc(opened, &reopen_desc);
+        ok(reopen_desc.Width == 1 && reopen_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM,
+                "reopened texture damaged: width=%u format=%u\n", reopen_desc.Width, reopen_desc.Format);
+        trace("texture rollback: before reopened release\n");
+        ID3D11Texture2D_Release(opened);
+        opened = NULL;
+        trace("texture rollback: after reopened release\n");
+    }
+
+out:
+    if (opened && opened != (ID3D11Texture2D *)(ULONG_PTR)0xdeadbeef) ID3D11Texture2D_Release(opened);
+    if (dxgi) IDXGIResource_Release(dxgi);
+    if (texture) ID3D11Texture2D_Release(texture);
+}
+
+static void test_failed_open_buffer_cleanup(ID3D11Device *device)
+{
+    ID3D11Buffer *buffer = NULL;
+    ID3D11Buffer *opened = NULL;
+    IDXGIResource *dxgi = NULL;
+    HANDLE share = NULL;
+    HRESULT hr;
+
+    mock_reset_observations();
+
+    D3D11_BUFFER_DESC desc = {0};
+    desc.ByteWidth = 16;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    hr = ID3D11Device_CreateBuffer(device, &desc, NULL, &buffer);
+    ok(SUCCEEDED(hr), "shared buffer creation failed: 0x%08lx\n", (ULONG)hr);
+    ok(g_mock.allocate_resource_calls != 0, "source allocation callback did not run\n");
+    ok(SUCCEEDED(g_mock.allocate_resource_hr), "mock shared allocation failed: 0x%08lx\n",
+            (ULONG)g_mock.allocate_resource_hr);
+    if (FAILED(hr) || FAILED(g_mock.allocate_resource_hr))
+        goto out;
+
+    hr = ID3D11Buffer_QueryInterface(buffer, &IID_IDXGIResource, (void **)&dxgi);
+    ok(SUCCEEDED(hr), "IDXGIResource query failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
+        hr = IDXGIResource_GetSharedHandle(dxgi, &share);
+    ok(SUCCEEDED(hr) && share != NULL, "shared handle unavailable: hr=0x%08lx handle=%p\n", (ULONG)hr, share);
+    if (!share)
+        goto out;
+
+    opened = (ID3D11Buffer *)(ULONG_PTR)0xdeadbeef;
+    g_mock.fail_open = TRUE;
+    HANDLE failed_rt;
+    UINT destroys_before = g_mock.destroy_resource_calls;
+    UINT deallocations_before = g_mock.deallocate_count;
+    hr = ID3D11Device_OpenSharedResource(device, share, &IID_ID3D11Buffer, (void **)&opened);
+    ok(FAILED(hr), "forced OpenResource failure did not surface: 0x%08lx\n", (ULONG)hr);
+    ok(opened == NULL, "failed OpenSharedResource returned object %p\n", opened);
+    ok(g_mock.open_resource_calls == 1, "expected one UMD OpenResource call, got %u\n", g_mock.open_resource_calls);
+    if (opened && opened != (ID3D11Buffer *)(ULONG_PTR)0xdeadbeef)
+    {
+        ID3D11Buffer_Release(opened);
+        opened = NULL;
+    }
+    else if (opened)
+    {
+        opened = NULL;
+    }
+    failed_rt = g_mock.opened_runtime_resource;
+
+    /* the failed buffer open must not disturb the source resource either */
+    {
+        D3D11_BUFFER_DESC again = {0};
+        ID3D11Buffer_GetDesc(buffer, &again);
+        ok(again.ByteWidth == 16, "original buffer damaged by the failed open: width=%u\n", again.ByteWidth);
+    }
+
+    mock_check_rollback("buffer", failed_rt, destroys_before, deallocations_before);
+
+    /* the shared resource survives: reopening with a cooperating driver works */
+    g_mock.fail_open = FALSE;
+    opened = NULL;
+    g_mock.opened_runtime_resource = NULL;
+    hr = ID3D11Device_OpenSharedResource(device, share, &IID_ID3D11Buffer, (void **)&opened);
+    ok(SUCCEEDED(hr), "reopen of the shared handle after the rolled-back open failed: 0x%08lx\n", (ULONG)hr);
+    ok(opened != NULL, "reopened buffer object missing\n");
+    if (opened)
+    {
+        ID3D11Buffer_Release(opened);
+        opened = NULL;
+    }
+
+out:
+    if (opened && opened != (ID3D11Buffer *)(ULONG_PTR)0xdeadbeef) ID3D11Buffer_Release(opened);
+    if (dxgi) IDXGIResource_Release(dxgi);
+    if (buffer) ID3D11Buffer_Release(buffer);
+}
+
 START_TEST(d3d10_ddi)
 {
     HMODULE self_mod = GetModuleHandleW(NULL);
@@ -2301,7 +2531,11 @@ START_TEST(d3d10_ddi)
     test_null_driver_present();
     device = mock_create_device_level(self_mod, D3D_FEATURE_LEVEL_11_0, &ctx, &software_hr);
     if (device)
+    {
         test_software_present_transport(device, ctx);
+        test_failed_open_resource_cleanup(device);
+        test_failed_open_buffer_cleanup(device);
+    }
     if (ctx) ID3D11DeviceContext_Release(ctx);
     if (device) ID3D11Device_Release(device);
 }
