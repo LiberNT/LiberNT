@@ -4215,7 +4215,7 @@ StartScan:
                                             lpProcessAttributes, lpThreadAttributes, ParameterFlags,
                                             Flags, ParentProcess, InheritHandleList,
                                             InheritHandleCount, &PriorityClass, &ExtendedAttributes,
-                                            lpProcessInformation);
+                                            NULL, 0, lpProcessInformation);
             goto Quickie;
         }
     }
