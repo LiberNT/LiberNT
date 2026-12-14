@@ -70,7 +70,7 @@ START_TEST(SystemMenuDestroy)
        g_DestroyWindowResult, GetLastError());
     ok(g_DestroyMessageCount == 1, "got %u WM_DESTROY messages\n", g_DestroyMessageCount);
     ok(!IsWindowResult, "owner window still exists after system-menu tracking\n");
-    ok(Result == 0, "WM_SYSCOMMAND/SC_KEYMENU returned %ld\n", (LONG)Result);
+    ok(Result == 0, "WM_SYSCOMMAND/SC_KEYMENU returned %Id\n", (ptrdiff_t)Result);
 
     if (IsWindowResult)
         DestroyWindow(g_OwnerWindow);
