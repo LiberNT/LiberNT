@@ -465,32 +465,145 @@ ScmGetServiceFromHandle(SC_RPC_HANDLE Handle)
 
 
 static DWORD
+ScmCheckClientAccess(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ DWORD dwDesiredAccess,
+    _Out_ PDWORD pdwGrantedAccess)
+{
+    PRIVILEGE_SET PrivilegeSet[8];
+    DWORD dwPrivilegeSetLength = sizeof(PrivilegeSet);
+    DWORD dwGrantedAccess = 0;
+    BOOL bAccessStatus = FALSE;
+    BOOL bImpersonating = FALSE;
+    HANDLE hToken = NULL;
+    DWORD dwError = ERROR_SUCCESS;
+
+    *pdwGrantedAccess = 0;
+
+    if (SecurityDescriptor == NULL)
+    {
+        DPRINT1("No security descriptor, denying access\n");
+        return ERROR_ACCESS_DENIED;
+    }
+
+    /* Impersonate the client so the access check runs against the caller's
+       token.  Handles opened on behalf of the server itself have no client
+       context; there the server token is SYSTEM and the full mapping is
+       granted. */
+    if (RpcImpersonateClient(NULL) == RPC_S_OK)
+        bImpersonating = TRUE;
+
+    if (bImpersonating)
+    {
+        if (!OpenThreadToken(GetCurrentThread(),
+                             TOKEN_QUERY,
+                             TRUE,
+                             &hToken))
+        {
+            dwError = GetLastError();
+            DPRINT1("OpenThreadToken() failed (Error %lu)\n", dwError);
+            goto done;
+        }
+
+        if (!AccessCheck(SecurityDescriptor,
+                         hToken,
+                         dwDesiredAccess,
+                         GenericMapping,
+                         PrivilegeSet,
+                         &dwPrivilegeSetLength,
+                         &dwGrantedAccess,
+                         &bAccessStatus))
+        {
+            dwError = GetLastError();
+            DPRINT1("AccessCheck() failed (Error %lu)\n", dwError);
+            goto done;
+        }
+
+        if (!bAccessStatus)
+        {
+            DPRINT("Access denied (desired %lx, granted %lx)\n",
+                   dwDesiredAccess, dwGrantedAccess);
+            dwError = ERROR_ACCESS_DENIED;
+            goto done;
+        }
+    }
+    else
+    {
+        /* No client context: the server itself is SYSTEM. */
+        if (dwDesiredAccess & MAXIMUM_ALLOWED)
+            dwGrantedAccess = GenericMapping->GenericAll;
+        else
+            dwGrantedAccess = dwDesiredAccess;
+        RtlMapGenericMask(&dwGrantedAccess, GenericMapping);
+    }
+
+    *pdwGrantedAccess = dwGrantedAccess;
+
+done:
+    if (hToken != NULL)
+        CloseHandle(hToken);
+
+    if (bImpersonating)
+        RpcRevertToSelf();
+
+    return dwError;
+}
+
+
+static DWORD
 ScmCheckAccess(SC_HANDLE Handle,
                DWORD dwDesiredAccess)
 {
     PMANAGER_HANDLE hMgr;
+    PSECURITY_DESCRIPTOR pSecurityDescriptor;
+    PGENERIC_MAPPING pGenericMapping;
+    DWORD dwGrantedAccess = 0;
+    DWORD dwError;
 
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmManagerMapping);
-
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
-
-        return ERROR_SUCCESS;
+        /* The manager object is protected by the default security descriptor.
+           Its DACL expresses rights in the shared low bits which overlap the
+           SC_MANAGER query/connect semantics; a dedicated manager DACL remains
+           follow-up work. */
+        pSecurityDescriptor = ScmGetDefaultSD();
+        pGenericMapping = &ScmManagerMapping;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
     {
-        RtlMapGenericMask(&dwDesiredAccess,
-                          &ScmServiceMapping);
+        PSERVICE_HANDLE hSvc = (PSERVICE_HANDLE)Handle;
 
-        hMgr->Handle.DesiredAccess = dwDesiredAccess;
+        if (hSvc->ServiceEntry == NULL ||
+            hSvc->ServiceEntry->pSecurityDescriptor == NULL)
+        {
+            DPRINT1("Service handle without a security descriptor\n");
+            return ERROR_INVALID_HANDLE;
+        }
 
-        return ERROR_SUCCESS;
+        pSecurityDescriptor = hSvc->ServiceEntry->pSecurityDescriptor;
+        pGenericMapping = &ScmServiceMapping;
+    }
+    else
+    {
+        return ERROR_INVALID_HANDLE;
     }
 
-    return ERROR_INVALID_HANDLE;
+    /* AccessCheck resolves MAXIMUM_ALLOWED natively: the granted mask then
+       holds the maximal subset the security descriptor allows the caller,
+       while plain requested rights are mandatory and deny the open. */
+    dwError = ScmCheckClientAccess(pSecurityDescriptor,
+                                   pGenericMapping,
+                                   dwDesiredAccess,
+                                   &dwGrantedAccess);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    RtlMapGenericMask(&dwGrantedAccess, pGenericMapping);
+    hMgr->Handle.DesiredAccess = dwGrantedAccess;
+
+    return ERROR_SUCCESS;
 }
 
 
