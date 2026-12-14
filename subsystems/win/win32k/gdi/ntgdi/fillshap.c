@@ -1208,6 +1208,9 @@ NtGdiGradientFill(
         return FALSE;
     }
 
+    if (nVertex > MAXULONG / 2 / sizeof(TRIVERTEX) || nMesh > MAXULONG / 2 / sizeof(GRADIENT_TRIANGLE))
+        return FALSE;
+
     switch (ulMode)
     {
         case GRADIENT_FILL_RECT_H:
@@ -1222,12 +1225,7 @@ NtGdiGradientFill(
             return FALSE;
     }
 
-    cbVertex = nVertex * sizeof(TRIVERTEX) ;
-    if(cbVertex + cbMesh <= cbVertex)
-    {
-        /* Overflow */
-        return FALSE ;
-    }
+    cbVertex = nVertex * sizeof(TRIVERTEX);
 
     /* Allocate a kernel mode buffer */
     SafeVertex = ExAllocatePoolWithTag(PagedPool, cbVertex + cbMesh, TAG_SHAPE);
