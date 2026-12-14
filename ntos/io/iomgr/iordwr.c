@@ -1995,12 +1995,13 @@ IopCaptureDirectoryPattern(
 
 static
 VOID
-IopAbortDirectoryRequest(
+IopAbortOwnedRequest(
     _In_ PIOP_REQUEST Request,
-    _In_opt_ PUNICODE_STRING Pattern)
+    _In_opt_ PVOID CapturedInput,
+    _In_ ULONG Tag)
 {
     IopAbortRequest(Request);
-    if (Pattern != NULL) ExFreePoolWithTag(Pattern, TAG_IO_DIRECTORY_PATTERN);
+    if (CapturedInput != NULL) ExFreePoolWithTag(CapturedInput, Tag);
 }
 
 static
@@ -2081,7 +2082,7 @@ IopQueryDirectoryFile(
                                                                      TAG_IOBUF);
         if (Irp->AssociatedIrp.SystemBuffer == NULL)
         {
-            IopAbortDirectoryRequest(&Request, Pattern);
+            IopAbortOwnedRequest(&Request, Pattern, TAG_IO_DIRECTORY_PATTERN);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         Irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER | IRP_INPUT_OPERATION | IRP_DEFER_IO_COMPLETION;
@@ -2091,7 +2092,7 @@ IopQueryDirectoryFile(
         Mdl = IoAllocateMdl(FileInformation, Length, FALSE, TRUE, Irp);
         if (Mdl == NULL)
         {
-            IopAbortDirectoryRequest(&Request, Pattern);
+            IopAbortOwnedRequest(&Request, Pattern, TAG_IO_DIRECTORY_PATTERN);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2107,7 +2108,7 @@ IopQueryDirectoryFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortDirectoryRequest(&Request, Pattern);
+            IopAbortOwnedRequest(&Request, Pattern, TAG_IO_DIRECTORY_PATTERN);
             return Status;
         }
     }
@@ -2125,7 +2126,7 @@ IopQueryDirectoryFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortDirectoryRequest(&Request, Pattern);
+            IopAbortOwnedRequest(&Request, Pattern, TAG_IO_DIRECTORY_PATTERN);
             return Status;
         }
     }
@@ -2200,6 +2201,114 @@ NtQueryDirectoryFileEx(
                                  FileName);
 }
 
+static
+NTSTATUS
+IopCheckEaNameList(
+    _In_reads_bytes_(Length) PFILE_GET_EA_INFORMATION List,
+    _In_ ULONG Length,
+    _Out_ PULONG ErrorOffset)
+{
+    PFILE_GET_EA_INFORMATION Entry;
+    ULONG Offset = 0;
+    ULONG Remaining, EntryLength;
+
+    PAGED_CODE();
+
+    for (;;)
+    {
+        ASSERT(Offset <= Length);
+        Remaining = Length - Offset;
+        *ErrorOffset = Offset;
+
+        if (Remaining < RTL_SIZEOF_THROUGH_FIELD(FILE_GET_EA_INFORMATION, EaNameLength))
+        {
+            *ErrorOffset = 0;
+            return STATUS_EA_LIST_INCONSISTENT;
+        }
+
+        Entry = (PFILE_GET_EA_INFORMATION)((PUCHAR)List + Offset);
+        EntryLength = FIELD_OFFSET(FILE_GET_EA_INFORMATION, EaName) + Entry->EaNameLength + sizeof(ANSI_NULL);
+        if (EntryLength > Remaining) return STATUS_EA_LIST_INCONSISTENT;
+        if (Entry->NextEntryOffset == 0) return STATUS_SUCCESS;
+
+        if (Entry->NextEntryOffset != ALIGN_UP_BY(EntryLength, sizeof(ULONG)) ||
+            Entry->NextEntryOffset > Remaining)
+        {
+            return STATUS_EA_LIST_INCONSISTENT;
+        }
+
+        Offset += Entry->NextEntryOffset;
+    }
+}
+
+static
+NTSTATUS
+IopCaptureEaNameList(
+    _In_reads_bytes_opt_(Length) PVOID List,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Outptr_result_maybenull_ PVOID *CapturedList)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG ErrorOffset;
+    PVOID Buffer;
+
+    PAGED_CODE();
+
+    *CapturedList = NULL;
+
+    if (List == NULL || Length == 0) return STATUS_SUCCESS;
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWriteIoStatusBlock(IoStatusBlock);
+            ProbeForRead(List, Length, sizeof(ULONG));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+
+    Buffer = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
+                                        Length,
+                                        TAG_IO_EA_NAME_LIST);
+    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, List, Length);
+
+        if (PreviousMode != KernelMode)
+        {
+            Status = IopCheckEaNameList(Buffer, Length, &ErrorOffset);
+            if (!NT_SUCCESS(Status))
+            {
+                IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ErrorOffset;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (Status != STATUS_SUCCESS)
+    {
+        ExFreePoolWithTag(Buffer, TAG_IO_EA_NAME_LIST);
+        return Status;
+    }
+
+    *CapturedList = Buffer;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtQueryEaFile(
@@ -2215,11 +2324,15 @@ NtQueryEaFile(
 {
     IOP_REQUEST Request;
     ULONG CapturedIndex = 0;
+    PVOID NameList;
     NTSTATUS Status;
     PIRP Irp;
     PMDL Mdl;
 
     PAGED_CODE();
+
+    Status = IopCaptureEaNameList(EaList, EaListLength, ExGetPreviousMode(), IoStatusBlock, &NameList);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = IopBeginRequest(&Request,
                              FileHandle,
@@ -2228,7 +2341,11 @@ NtQueryEaFile(
                              IoStatusBlock,
                              IRP_MJ_QUERY_EA,
                              TRUE);
-    if (Status != STATUS_SUCCESS) return Status;
+    if (Status != STATUS_SUCCESS)
+    {
+        if (NameList != NULL) ExFreePoolWithTag(NameList, TAG_IO_EA_NAME_LIST);
+        return Status;
+    }
 
     Irp = Request.Irp;
 
@@ -2248,7 +2365,7 @@ NtQueryEaFile(
 
             if (!NT_SUCCESS(Status))
             {
-                IopAbortRequest(&Request);
+                IopAbortOwnedRequest(&Request, NameList, TAG_IO_EA_NAME_LIST);
                 return Status;
             }
         }
@@ -2266,8 +2383,8 @@ NtQueryEaFile(
     if (EaIndex != NULL) Request.StackPtr->Flags |= SL_INDEX_SPECIFIED;
 
     Request.StackPtr->Parameters.QueryEa.Length = Length;
-    Request.StackPtr->Parameters.QueryEa.EaList = EaList;
-    Request.StackPtr->Parameters.QueryEa.EaListLength = EaListLength;
+    Request.StackPtr->Parameters.QueryEa.EaList = NameList;
+    Request.StackPtr->Parameters.QueryEa.EaListLength = (NameList != NULL) ? EaListLength : 0;
     Request.StackPtr->Parameters.QueryEa.EaIndex = CapturedIndex;
 
     Irp->UserBuffer = Buffer;
@@ -2277,7 +2394,7 @@ NtQueryEaFile(
         Mdl = IoAllocateMdl(Buffer, Length, FALSE, TRUE, Irp);
         if (Mdl == NULL)
         {
-            IopAbortRequest(&Request);
+            IopAbortOwnedRequest(&Request, NameList, TAG_IO_EA_NAME_LIST);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2293,10 +2410,13 @@ NtQueryEaFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortRequest(&Request);
+            IopAbortOwnedRequest(&Request, NameList, TAG_IO_EA_NAME_LIST);
             return Status;
         }
     }
+
+    ASSERT(Irp->Tail.Overlay.AuxiliaryBuffer == NULL);
+    Irp->Tail.Overlay.AuxiliaryBuffer = (PVOID)NameList;
 
     return IopIssueRequest(&Request, IopOtherTransfer);
 }

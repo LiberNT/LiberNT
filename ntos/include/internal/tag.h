@@ -65,6 +65,8 @@
 
 #define TAG_IO_DIRECTORY_PATTERN 'iDoI'
 
+#define TAG_IO_EA_NAME_LIST     'aEoI'
+
 #define TAG_MDL                 ' LDM'
 
 #define TAG_IO_DEVNODE          'donD'
