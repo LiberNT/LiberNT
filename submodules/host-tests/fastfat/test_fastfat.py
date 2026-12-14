@@ -8,7 +8,7 @@ import sys
 
 
 def definition(source, name):
-    match = re.search(r"^(?:NTSTATUS|VOID|BOOLEAN)\n(?:NTAPI\n)?" + name +
+    match = re.search(r"^(?:static\n)?(?:NTSTATUS|VOID|BOOLEAN)\n(?:NTAPI\n)?" + name +
                       r"\s*\([^;{}]*?\)\s*(?:/\*.*?\*/\s*)?\{.*?^\}\n", source, re.M | re.S)
     if not match:
         raise ValueError(f"missing definition of {name}")
@@ -47,14 +47,18 @@ def generate(driver, suite):
     if suite == "cache":
         return definition((driver.parents[2] / "ntos/cc/api/ccmap.c").read_text(), "CcIsThereDirtyData")
     if suite == "deferred":
-        return definition(read("verfysup.c"), "FatDeferredCleanVolume")
+        verify = read("verfysup.c")
+        return (definition(verify, "FatUnpinRepinnedBcbsSafe") +
+                definition(verify, "FatDeferredCleanVolume"))
     if suite == "flush":
         flush = read("flush.c")
         return definition(flush, "FatFlushCompletionRoutine") + definition(flush, "FatCommonFlushBuffers")
     if suite == "removal":
+        verify = read("verfysup.c")
         return (definition(read("fsctrl.c"), "FatFlushAndCleanVolume") +
                 definition(read("pnp.c"), "FatPnpQueryRemove") +
-                definition(read("verfysup.c"), "FatDeferredCleanVolume"))
+                definition(verify, "FatUnpinRepinnedBcbsSafe") +
+                definition(verify, "FatDeferredCleanVolume"))
     raise ValueError(f"unknown suite {suite}")
 
 
