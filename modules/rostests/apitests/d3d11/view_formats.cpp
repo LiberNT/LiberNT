@@ -65,7 +65,7 @@ static BOOL ModelView(UINT Format, UINT View, UINT Kind)
         if (Video[Index].Format != Format)
             continue;
         if (Kind == ACCESS && View == DXGI_FORMAT_R32_UINT)
-            return Format == DXGI_FORMAT_AYUV || Format == DXGI_FORMAT_Y410 || Format == DXGI_FORMAT_YUY2;
+            return Format == DXGI_FORMAT_AYUV || Format == DXGI_FORMAT_Y410 || Format == DXGI_FORMAT_YUY2 || Format == DXGI_FORMAT_P010 || Format == DXGI_FORMAT_P016;
         for (UINT Entry = 0; Entry < 5 && View; Entry++)
             if (Video[Index].Views[Entry] == View)
                 return !!(Support[View] & Needs[Kind]);

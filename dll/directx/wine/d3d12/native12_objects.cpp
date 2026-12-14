@@ -1232,6 +1232,11 @@ void STDMETHODCALLTYPE Native12CommandList::WriteBufferImmediate(UINT count,
         Fail(E_FAIL);
         return;
     }
+    if (recording && !(device->ImmediateWriteLists() & (1u << type)))
+    {
+        Fail(E_INVALIDARG);
+        return;
+    }
     if (!count || !parameters || !table->pfnWriteBufferImmediate) return;
     const HRESULT hr = Native12WriteBufferImmediate(table->pfnWriteBufferImmediate, driver, count, parameters, modes);
     if (FAILED(hr)) Fail(hr);

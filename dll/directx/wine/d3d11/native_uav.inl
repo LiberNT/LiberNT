@@ -104,7 +104,8 @@ HRESULT NativeDevice::CreateAccessView(ID3D11Resource *resource,
         }
         if (desc.Format == DXGI_FORMAT_UNKNOWN) desc.Format = info.desc.Format;
         UINT support = 0;
-        if ((!NativeViewFormatCompatible(info, desc.Format) && !NativeWordViewCompatible(info.desc.Format, desc.Format)) || FAILED(CheckFormatSupport(desc.Format, &support))
+        if ((!NativeViewFormatCompatible(info, desc.Format) && !NativeWordViewCompatible(info.desc.Format, desc.Format)
+                && !NativeChromaWordView(info.desc.Format, desc.Format)) || FAILED(CheckFormatSupport(desc.Format, &support))
                 || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
                 || !NativeViewPlane(info.desc.Format, desc.Format, plane, &plane)) return E_INVALIDARG;
         UINT mip = desc.Texture2D.MipSlice;

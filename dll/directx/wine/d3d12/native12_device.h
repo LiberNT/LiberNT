@@ -148,6 +148,7 @@ public:
     void BeginCreation(CreationError *creation);
     HRESULT EndCreation(CreationError *creation);
     void ReportError(HRESULT hr);
+    D3D12_COMMAND_LIST_SUPPORT_FLAGS ImmediateWriteLists() const;
     struct d3d12_runtime validation = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
