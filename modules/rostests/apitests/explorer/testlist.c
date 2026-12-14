@@ -44,6 +44,7 @@ extern void func_TaskIconWait(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
+extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
 
@@ -92,6 +93,7 @@ const struct test winetest_testlist[] =
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },
+    { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
     { 0, 0 }

@@ -21,6 +21,7 @@ list(APPEND SOURCE
     TaskIconWait.c
     TaskbarGrouping.c
     TrayChevron.c
+    TrayPanelFullScreen.c
     VolumeOsd.c
     testlist.c)
 
