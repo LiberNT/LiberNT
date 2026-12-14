@@ -20,6 +20,8 @@
 #define FW_MASK_BLUE   0x00FF0000
 #define FW_MASK_UNUSED 0xFF000000
 
+#define FW_EDID_BLOCK_SIZE              128
+#define FW_EDID_TIMING_OFFSET           54
 #define FW_GOP_TRANSFORM_VERSION        1
 #define FW_GOP_TRANSFORM_FIXED_SCANOUT  0x00000001
 
@@ -329,6 +331,94 @@ FwGetLinearGop(
 
 static
 BOOLEAN
+FwGetPreferredSize(
+    _In_ EFI_HANDLE Handle,
+    _Out_ PUINT32 Width,
+    _Out_ PUINT32 Height)
+{
+    static const UINT8 Header[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+    EFI_EDID_ACTIVE_PROTOCOL* EdidActive = NULL;
+    const UINT8* Timing;
+    UINT8 Sum = 0;
+    UINTN i;
+
+    if (EFI_ERROR(GlobalSystemTable->BootServices->HandleProtocol(Handle, &FwEdidActiveGuid, (VOID**)&EdidActive)) ||
+        !EdidActive ||
+        !EdidActive->Edid ||
+        EdidActive->SizeOfEdid < FW_EDID_BLOCK_SIZE)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < FW_EDID_BLOCK_SIZE; i++)
+        Sum = (UINT8)(Sum + EdidActive->Edid[i]);
+    if (Sum != 0 || !RtlEqualMemory(EdidActive->Edid, Header, sizeof(Header)))
+        return FALSE;
+
+    Timing = EdidActive->Edid + FW_EDID_TIMING_OFFSET;
+    *Width = Timing[2] | ((Timing[4] & 0xF0) << 4);
+    *Height = Timing[5] | ((Timing[7] & 0xF0) << 4);
+    return (Timing[0] != 0 || Timing[1] != 0) && *Width != 0 && *Height != 0;
+}
+
+/* Firmware can start a monitor below its own size, and a display without a driver keeps the mode it is handed. */
+static
+VOID
+FwRaiseGopMode(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0, InfoSize, i;
+    UINT32 Width, Height, Mode, Previous;
+    BOOLEAN Preferred = FALSE, Matches = FALSE;
+
+    if (!ConsoleGop->Mode ||
+        !ConsoleGop->Mode->Info ||
+        FwGetGopTransform(ConsoleGop) ||
+        EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwGraphicsOutputGuid, NULL, &HandleCount, &Handles)) ||
+        !Handles)
+    {
+        return;
+    }
+
+    for (i = 0; i < HandleCount && !Preferred; i++)
+    {
+        HandleGop = NULL;
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&HandleGop)) &&
+            HandleGop == ConsoleGop)
+        {
+            Preferred = FwGetPreferredSize(Handles[i], &Width, &Height);
+        }
+    }
+    BootServices->FreePool(Handles);
+
+    if (!Preferred ||
+        ConsoleGop->Mode->Info->HorizontalResolution >= Width ||
+        ConsoleGop->Mode->Info->VerticalResolution >= Height)
+    {
+        return;
+    }
+
+    Previous = ConsoleGop->Mode->Mode;
+    for (Mode = 0; Mode < ConsoleGop->Mode->MaxMode && !Matches; Mode++)
+    {
+        Info = NULL;
+        if (EFI_ERROR(ConsoleGop->QueryMode(ConsoleGop, Mode, &InfoSize, &Info)) || !Info)
+            continue;
+        Matches = Info->HorizontalResolution == Width &&
+                  Info->VerticalResolution == Height &&
+                  Info->PixelFormat < PixelBltOnly;
+        BootServices->FreePool(Info);
+        if (Matches && EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)))
+            ConsoleGop->SetMode(ConsoleGop, Previous);
+    }
+}
+
+static
+BOOLEAN
 FwDescribeGop(
     _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
     _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
@@ -339,6 +429,10 @@ FwDescribeGop(
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     PFW_GOP_TRANSFORM Transform;
 
+    if (!FwGetLinearGop(ConsoleGop, &Transform))
+        return FALSE;
+
+    FwRaiseGopMode(ConsoleGop);
     Gop = FwGetLinearGop(ConsoleGop, &Transform);
     if (!Gop)
         return FALSE;
