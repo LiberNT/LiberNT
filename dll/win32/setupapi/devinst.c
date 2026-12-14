@@ -3511,6 +3511,7 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
         if (!DeviceInterfaceDetailDataW)
         {
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
         }
         DeviceInterfaceDetailDataW->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
     }
