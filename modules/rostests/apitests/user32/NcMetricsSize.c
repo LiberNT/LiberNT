@@ -58,7 +58,13 @@ static const STEP Steps[] =
     { "all together", 4, 0, 6, 0, 3 },
 };
 
+static const INT SizeMetrics[] =
+{
+    SM_CYCAPTION, SM_CYSMCAPTION, SM_CYMENU, SM_CXVSCROLL, SM_CYHSCROLL, SM_CXSIZEFRAME, SM_CXPADDEDBORDER,
+};
+
 static NONCLIENTMETRICSW Saved;
+static INT SavedSizes[_countof(SizeMetrics)];
 
 static VOID
 HandleMessages(VOID)
@@ -86,6 +92,22 @@ SetMetrics(const STEP *Step)
     return SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
 }
 
+static BOOL
+RestoreMetrics(VOID)
+{
+    BOOL Restored = SetMetrics(NULL);
+    UINT i;
+
+    ok(Restored, "The metrics could not be restored: %lu\n", GetLastError());
+    for (i = 0; i < _countof(SizeMetrics) && Restored; i++)
+    {
+        Restored = GetSystemMetrics(SizeMetrics[i]) == SavedSizes[i];
+        ok(Restored, "The system metric %d is %d after the restore, expected %d\n", SizeMetrics[i],
+           GetSystemMetrics(SizeMetrics[i]), SavedSizes[i]);
+    }
+    return Restored;
+}
+
 static HWND
 OpenWindow(const KIND *Kind, HWND Parent)
 {
@@ -98,7 +120,12 @@ OpenWindow(const KIND *Kind, HWND Parent)
         ok(Menu != NULL, "The menu could not be created: %lu\n", GetLastError());
         if (!Menu)
             return NULL;
-        ok(AppendMenuW(Menu, MF_STRING, 1, L"Item"), "The menu item could not be added: %lu\n", GetLastError());
+        if (!AppendMenuW(Menu, MF_STRING, 1, L"Item"))
+        {
+            ok(0, "The menu item could not be added: %lu\n", GetLastError());
+            DestroyMenu(Menu);
+            return NULL;
+        }
     }
     Window = CreateWindowExW(Kind->ExStyle | WS_EX_NOACTIVATE, L"NcMetricsSize", L"Window", Kind->Style,
                              50, 50, 300, 200, (Kind->Style & WS_CHILD) ? Parent : NULL, Menu, GetModuleHandleW(NULL), NULL);
@@ -121,12 +148,12 @@ CheckRect(const KIND *Kind, PCSTR When, HWND Window, const RECT *Expected)
        Expected->bottom);
 }
 
-static VOID
+static BOOL
 TestStep(const STEP *Step, HWND Parent)
 {
     HWND Windows[_countof(Kinds)] = { NULL };
     RECT Before[_countof(Kinds)] = { { 0 } }, Expected;
-    BOOL Ready = TRUE;
+    BOOL Ready = TRUE, Restored = TRUE;
     UINT i;
 
     for (i = 0; i < _countof(Kinds) && Ready; i++)
@@ -159,7 +186,9 @@ TestStep(const STEP *Step, HWND Parent)
             Expected.bottom += Step->Menu;
         CheckRect(&Kinds[i], Step->Name, Windows[i], &Expected);
     }
-    ok(SetMetrics(NULL), "The metrics could not be restored: %lu\n", GetLastError());
+    Restored = RestoreMetrics();
+    if (!Restored)
+        goto Cleanup;
     HandleMessages();
     for (i = 0; i < _countof(Kinds); i++)
     {
@@ -173,6 +202,7 @@ Cleanup:
         if (Windows[i])
             DestroyWindow(Windows[i]);
     }
+    return Restored;
 }
 
 typedef struct _OWNER
@@ -188,21 +218,37 @@ static DWORD WINAPI
 OwnerThread(PVOID Parameter)
 {
     OWNER *Owner = Parameter;
+    DWORD Result = ERROR_SUCCESS;
 
     Owner->Window = OpenWindow(&Kinds[0], NULL);
     HandleMessages();
-    SetEvent(Owner->Ready);
-    WaitForSingleObject(Owner->Resume, INFINITE);
+    if (!SetEvent(Owner->Ready) || WaitForSingleObject(Owner->Resume, INFINITE) != WAIT_OBJECT_0)
+    {
+        Result = GetLastError();
+        goto Cleanup;
+    }
     HandleMessages();
-    SetEvent(Owner->Handled);
-    WaitForSingleObject(Owner->Finish, INFINITE);
+    if (!SetEvent(Owner->Handled) || WaitForSingleObject(Owner->Finish, INFINITE) != WAIT_OBJECT_0)
+        Result = GetLastError();
+
+Cleanup:
     if (Owner->Window)
         DestroyWindow(Owner->Window);
-    return 0;
+    return Result;
 }
 
-static VOID
-CheckOtherThread(OWNER *Owner, const STEP *First, BOOL Restore)
+static BOOL
+WaitForOwner(HANDLE Signal, HANDLE Thread)
+{
+    HANDLE Handles[] = { Signal, Thread };
+    DWORD Wait = WaitForMultipleObjects(_countof(Handles), Handles, FALSE, INFINITE);
+
+    ok(Wait == WAIT_OBJECT_0, "The thread ended before its signal, or the wait failed: %lu, %lu\n", Wait, GetLastError());
+    return Wait == WAIT_OBJECT_0;
+}
+
+static BOOL
+CheckOtherThread(OWNER *Owner, HANDLE Thread, const STEP *First, BOOL Restore)
 {
     RECT Expected, Rect = { 0 };
     BOOL Changed, Known;
@@ -210,25 +256,21 @@ CheckOtherThread(OWNER *Owner, const STEP *First, BOOL Restore)
     Known = GetWindowRect(Owner->Window, &Expected);
     ok(Known, "The window of another thread has no size: %lu\n", GetLastError());
     if (!Known)
-        return;
+        return TRUE;
     Changed = SetMetrics(First);
     ok(Changed, "The metrics could not be changed: %lu\n", GetLastError());
     if (!Changed)
-        return;
+        return TRUE;
     if (Restore)
     {
-        Changed = !SetMetrics(NULL);
-        ok(!Changed, "The metrics could not be restored at once: %lu\n", GetLastError());
+        if (!RestoreMetrics())
+            return FALSE;
+        Changed = FALSE;
     }
-    if (Restore && Changed)
-        goto Cleanup;
 
     ok(SetEvent(Owner->Resume), "The thread could not be resumed: %lu\n", GetLastError());
-    if (WaitForSingleObject(Owner->Handled, INFINITE) != WAIT_OBJECT_0)
-    {
-        ok(0, "The wait for the messages of the thread failed: %lu\n", GetLastError());
+    if (!WaitForOwner(Owner->Handled, Thread))
         goto Cleanup;
-    }
     if (!Restore)
     {
         InflateRect(&Expected, First->Border, First->Border);
@@ -247,8 +289,7 @@ CheckOtherThread(OWNER *Owner, const STEP *First, BOOL Restore)
     }
 
 Cleanup:
-    if (Changed)
-        ok(SetMetrics(NULL), "The metrics could not be restored: %lu\n", GetLastError());
+    return !Changed || RestoreMetrics();
 }
 
 static BOOL
@@ -256,7 +297,8 @@ TestOtherThread(const STEP *First, BOOL Restore)
 {
     static OWNER Owner;
     HANDLE Thread = NULL;
-    BOOL Joined = TRUE;
+    BOOL Joined = TRUE, Restored = TRUE;
+    DWORD Result = ERROR_SUCCESS;
 
     ZeroMemory(&Owner, sizeof(Owner));
     Owner.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -271,14 +313,14 @@ TestOtherThread(const STEP *First, BOOL Restore)
     }
     if (Thread)
     {
-        if (WaitForSingleObject(Owner.Ready, INFINITE) != WAIT_OBJECT_0)
-            ok(0, "The wait for the window of the thread failed: %lu\n", GetLastError());
-        else if (Owner.Window)
-            CheckOtherThread(&Owner, First, Restore);
+        if (WaitForOwner(Owner.Ready, Thread) && Owner.Window)
+            Restored = CheckOtherThread(&Owner, Thread, First, Restore);
         SetEvent(Owner.Resume);
         SetEvent(Owner.Finish);
         Joined = WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0;
         ok(Joined, "The wait for the end of the thread failed: %lu\n", GetLastError());
+        if (Joined)
+            ok(GetExitCodeThread(Thread, &Result) && Result == ERROR_SUCCESS, "The thread failed: %lu\n", Result);
         CloseHandle(Thread);
     }
     if (!Joined)
@@ -291,7 +333,7 @@ TestOtherThread(const STEP *First, BOOL Restore)
         CloseHandle(Owner.Handled);
     if (Owner.Finish)
         CloseHandle(Owner.Finish);
-    return TRUE;
+    return Restored;
 }
 
 static
@@ -316,6 +358,7 @@ ReadStoredCaptionWidth(VOID)
 START_TEST(NcMetricsSize)
 {
     WNDCLASSW Class = { 0 };
+    BOOL Restored = TRUE;
     HWND Parent;
     UINT i;
 
@@ -325,6 +368,8 @@ START_TEST(NcMetricsSize)
     if (!Saved.iCaptionHeight)
         return;
     ReadStoredCaptionWidth();
+    for (i = 0; i < _countof(SizeMetrics); i++)
+        SavedSizes[i] = GetSystemMetrics(SizeMetrics[i]);
     Class.lpfnWndProc = DefWindowProcW;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"NcMetricsSize";
@@ -334,10 +379,10 @@ START_TEST(NcMetricsSize)
     ok(Parent != NULL, "The parent window could not be created: %lu\n", GetLastError());
     if (Parent)
     {
-        for (i = 0; i < _countof(Steps); i++)
-            TestStep(&Steps[i], Parent);
+        for (i = 0; i < _countof(Steps) && Restored; i++)
+            Restored = TestStep(&Steps[i], Parent);
         DestroyWindow(Parent);
-        if (TestOtherThread(&Steps[1], FALSE) && TestOtherThread(&Steps[7], FALSE))
+        if (Restored && TestOtherThread(&Steps[1], FALSE) && TestOtherThread(&Steps[7], FALSE))
             TestOtherThread(&Steps[1], TRUE);
     }
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
