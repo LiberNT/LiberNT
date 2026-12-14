@@ -39,6 +39,8 @@ if(Python3_Interpreter_FOUND)
     endforeach()
     add_test(NAME ke.arm64_ttbr_switch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-ttbr-switch-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME ke.arm_abort_status COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm-abort-status-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME ke.usbhub_strings COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/usbhub-strings-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     add_test(NAME ke.arm64_cache_maintenance COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-cache-maintenance-test.py

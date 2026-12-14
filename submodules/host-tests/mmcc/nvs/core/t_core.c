@@ -111,7 +111,9 @@ PfnRegionRotation(VOID)
         if ((Frames[i] >> Db->RegionShift) == (Frames[i - 1] >> Db->RegionShift))
         {
             if (Db->DirectFrames == Db->FrameCount)
-                CHECK(Frames[i] == Frames[i - 1] + 1);
+                CHECK(Frames[i] == Frames[i - 1] + 1 ||
+                      (Frames[i - 1] + 1 == World.System.SystemSpace.RootFrame &&
+                       Frames[i] == World.System.SystemSpace.RootFrame + MiPtRootFrames(World.System.Arch)));
             Streak++;
             CHECK(Streak <= MI_PFN_CACHE_RUN);
         }
@@ -482,7 +484,7 @@ TestPfn(void)
     Db = &World.System.Pfn;
     CHECK(MiPfnDbCheck(Db) == 0);
     Baseline = (LONG64)MiPfnAvailablePages(Db);
-    CHECK(Baseline == 4096 - 1 - 1 - (LONG64)World.WindowPages);
+    CHECK(Baseline == 4096 - WORLD_RESERVED_FRAMES - (LONG64)World.WindowPages);
     PfnLockIrql(Db);
 
     for (i = 0; i < 64; i++)

@@ -97,7 +97,7 @@ WorldExpectClean(TEST_WORLD *World, ULONG Frames)
     CHECK(WorldCheck(World) == 0);
     CHECK(MI_ATOMIC_READ64(&World->System.CommittedPages) == 0);
     CHECK(MiPfnListCount(&World->System.Pfn, MiPageModified) == 0);
-    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - 2 - World->WindowPages);
+    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - WORLD_RESERVED_FRAMES - World->WindowPages);
     if (World->System.PageFile != NULL)
         CHECK(World->System.PageFile->SlotsInUse == 0);
 }
