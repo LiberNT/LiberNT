@@ -815,7 +815,12 @@ IntSetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
 
    if ( Flags & PLACE_MIN) make_point_onscreen( &wpl->ptMinPosition );
    if ( Flags & PLACE_MAX) make_point_onscreen( &wpl->ptMaxPosition );
-   if ( Flags & PLACE_RECT) make_rect_onscreen( &wpl->rcNormalPosition );
+   if ( Flags & PLACE_RECT)
+   {
+      if (Wnd != NULL)
+         UserPlaceDepartedWindow(Wnd, (PRECTL)&wpl->rcNormalPosition);
+      make_rect_onscreen( &wpl->rcNormalPosition );
+   }
 
    if (!Wnd || Wnd == Wnd->head.rpdesk->pDeskInfo->spwnd) return FALSE;
 
@@ -828,7 +833,12 @@ IntSetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
       Wnd->InternalPos.MaxPos = wpl->ptMaxPosition;
       IntUpdateMaximizedPos(Wnd);
    }
-   if ( Flags & PLACE_RECT) Wnd->InternalPos.NormalRect = wpl->rcNormalPosition;
+   if ( Flags & PLACE_RECT)
+   {
+      if (Wnd->style & WS_MINIMIZE)
+         UserForgetDepartedWindow(UserHMGetHandle(Wnd));
+      Wnd->InternalPos.NormalRect = wpl->rcNormalPosition;
+   }
 
    SWP_Flags = SWP_NOZORDER | SWP_NOACTIVATE | ((wpl->flags & WPF_ASYNCWINDOWPLACEMENT) ? SWP_ASYNCWINDOWPOS : 0);
 
@@ -2471,7 +2481,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       Window->spwndParent == UserGetDesktopWindow() &&
       (WinPos.flags & SWP_NOZORDER) &&
       !(WinPos.flags & (SWP_NOMOVE | SWP_HIDEWINDOW | SWP_SHOWWINDOW |
-                        SWP_FRAMECHANGED)) &&
+                        SWP_FRAMECHANGED | SWP_NOCOPYBITS)) &&
       (NewWindowRect.left != Window->rcWindow.left ||
        NewWindowRect.top != Window->rcWindow.top) &&
       NewWindowRect.right - NewWindowRect.left ==
@@ -3482,6 +3492,7 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
 {
    POINT Size;
    WINDOWPLACEMENT wpl;
+   RECTL Departed;
    LONG old_style;
    UINT SwpFlags = 0;
 
@@ -3512,6 +3523,12 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
          if (Wnd == Wnd->head.pti->MessageQueue->spwndActive)
             co_IntSetForegroundWindow(Wnd);
          SwpFlags |= SWP_NOCOPYBITS;
+         if (UserGetDepartedRect(Wnd, &Departed))
+         {
+            UserForgetDepartedWindow(UserHMGetHandle(Wnd));
+            Wnd->InternalPos.NormalRect = Departed;
+            IntGetWindowPlacement(Wnd, &wpl);
+         }
       }
       switch (ShowFlag)
       {
@@ -3679,7 +3696,7 @@ void IntForceMinimizeWindow(PWND pWnd)
 }
 
 BOOL FASTCALL
-co_WinPosUpdateMaximized(PWND Wnd)
+co_WinPosUpdateMaximized(PWND Wnd, UINT Flags)
 {
    POINT Size, Pos;
 
@@ -3687,30 +3704,47 @@ co_WinPosUpdateMaximized(PWND Wnd)
    if ((Wnd->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) != WS_MAXIMIZE)
       return FALSE;
    co_WinPosGetMinMaxInfo(Wnd, &Size, &Pos, NULL, NULL);
-   return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, SWP_NOZORDER | SWP_NOACTIVATE);
+   return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, SWP_NOZORDER | SWP_NOACTIVATE | Flags);
+}
+
+static BOOL
+WinPosRectOntoMonitor(_Inout_ PRECTL Window)
+{
+   RECTL Work;
+   PMONITOR Monitor;
+   LONG Width, Height, X, Y;
+
+   if (UserMonitorFromRect(Window, MONITOR_DEFAULTTONULL) != NULL ||
+       (Monitor = UserMonitorFromRect(Window, MONITOR_DEFAULTTONEAREST)) == NULL)
+      return FALSE;
+   Work = Monitor->rcWork;
+   ASSERT(Work.right > Work.left);
+   ASSERT(Work.bottom > Work.top);
+   Width = min(Window->right - Window->left, Work.right - Work.left);
+   Height = min(Window->bottom - Window->top, Work.bottom - Work.top);
+   X = max(Work.left, min(Window->left, Work.right - Width));
+   Y = max(Work.top, min(Window->top, Work.bottom - Height));
+   RECTL_vSetRect(Window, X, Y, X + Width, Y + Height);
+   return TRUE;
 }
 
 BOOL FASTCALL
 co_WinPosMoveOntoMonitor(PWND Wnd)
 {
-   RECTL Window, Work;
-   PMONITOR Monitor;
-   LONG Width, Height, X, Y;
+   RECTL Window;
 
    ASSERT_REFS_CO(Wnd);
    if (Wnd->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD))
-      return co_WinPosUpdateMaximized(Wnd);
+   {
+      if (!(Wnd->style & WS_CHILD) && Wnd->InternalPosInitialized)
+         (VOID)WinPosRectOntoMonitor(&Wnd->InternalPos.NormalRect);
+      return co_WinPosUpdateMaximized(Wnd, SWP_NOCOPYBITS);
+   }
    Window = Wnd->rcWindow;
-   if (UserMonitorFromRect(&Window, MONITOR_DEFAULTTONULL) != NULL ||
-       (Monitor = UserMonitorFromRect(&Window, MONITOR_DEFAULTTONEAREST)) == NULL)
+   if (!WinPosRectOntoMonitor(&Window))
       return FALSE;
-   Work = Monitor->rcWork;
-   ASSERT(Work.right > Work.left && Work.bottom > Work.top);
-   Width = min(Window.right - Window.left, Work.right - Work.left);
-   Height = min(Window.bottom - Window.top, Work.bottom - Work.top);
-   X = max(Work.left, min(Window.left, Work.right - Width));
-   Y = max(Work.top, min(Window.top, Work.bottom - Height));
-   return co_WinPosSetWindowPos(Wnd, NULL, X, Y, Width, Height, SWP_NOZORDER | SWP_NOACTIVATE);
+   return co_WinPosSetWindowPos(Wnd, NULL, Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
 }
 
 BOOL FASTCALL
@@ -3725,15 +3759,16 @@ co_WinPosFollowMonitor(PWND Wnd, LONG Dx, LONG Dy)
    if (Wnd->InternalPosInitialized)
       RECTL_vOffsetRect(&Wnd->InternalPos.NormalRect, Dx, Dy);
    if (Wnd->style & WS_MINIMIZE)
+   {
+      co_WinPosMoveOntoMonitor(Wnd);
       return TRUE;
+   }
    Window = Wnd->rcWindow;
    RECTL_vOffsetRect(&Window, Dx, Dy);
-   if (!co_WinPosSetWindowPos(Wnd, NULL, Window.left, Window.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+   if (!co_WinPosSetWindowPos(Wnd, NULL, Window.left, Window.top, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS))
       return FALSE;
-   if (Wnd->style & WS_MAXIMIZE)
-      co_WinPosUpdateMaximized(Wnd);
-   else
-      co_WinPosMoveOntoMonitor(Wnd);
+   co_WinPosMoveOntoMonitor(Wnd);
    return TRUE;
 }
 

@@ -528,9 +528,11 @@ RestoreRect(HWND Wnd)
 static void
 TestWindowsFollow(ARRANGE_SET *Set)
 {
-    HWND Normal, Maximized, Minimized;
-    RECT Side, Moved, Window, Expected, MaximizedRestore, MinimizedRestore;
-    HMONITOR SideMonitor;
+    HWND Normal, Maximized, Minimized, Placed;
+    RECT Side, Moved, Window, Expected, MaximizedRestore, MinimizedBefore;
+    WINDOWPLACEMENT Placement;
+    HMONITOR SideMonitor, Nearest;
+    static const POINT Origin = { 0, 0 };
     LONG Result;
 
     Set->Modes[Set->MainMode].sourceMode.position.x = 0;
@@ -546,17 +548,17 @@ TestWindowsFollow(ARRANGE_SET *Set)
     Normal = CreateOnDisplay(&Side, 100, SW_SHOWNORMAL);
     Maximized = CreateOnDisplay(&Side, 120, SW_SHOWMAXIMIZED);
     Minimized = CreateOnDisplay(&Side, 140, SW_SHOWMINIMIZED);
-    ok(Normal != NULL && Maximized != NULL && Minimized != NULL, "windows follow: CreateWindowEx failed with %lu\n",
+    Placed = CreateOnDisplay(&Side, 140, SW_SHOWMINIMIZED);
+    ok(Normal != NULL && Maximized != NULL && Minimized != NULL && Placed != NULL, "windows follow: CreateWindowEx failed with %lu\n",
        GetLastError());
-    if (Normal == NULL || Maximized == NULL || Minimized == NULL)
+    if (Normal == NULL || Maximized == NULL || Minimized == NULL || Placed == NULL)
         goto Cleanup;
     PumpMessages();
     GetWindowRect(Normal, &Expected);
     OffsetRect(&Expected, Moved.left - Side.left, Moved.top - Side.top);
     MaximizedRestore = RestoreRect(Maximized);
     OffsetRect(&MaximizedRestore, Moved.left - Side.left, Moved.top - Side.top);
-    MinimizedRestore = RestoreRect(Minimized);
-    OffsetRect(&MinimizedRestore, Moved.left - Side.left, Moved.top - Side.top);
+    MinimizedBefore = RestoreRect(Minimized);
 
     Set->Modes[Set->SideMode].sourceMode.position.x = Moved.left;
     Set->Modes[Set->SideMode].sourceMode.position.y = Moved.top;
@@ -578,16 +580,46 @@ TestWindowsFollow(ARRANGE_SET *Set)
     ok(EqualRect(&Window, &MaximizedRestore), "windows follow: the maximized window restores to %s, expected %s\n",
        wine_dbgstr_rect(&Window), wine_dbgstr_rect(&MaximizedRestore));
     Window = RestoreRect(Minimized);
-    ok(IsIconic(Minimized) && EqualRect(&Window, &MinimizedRestore),
-       "windows follow: the minimized window restores to %s, expected %s\n", wine_dbgstr_rect(&Window),
-       wine_dbgstr_rect(&MinimizedRestore));
+    ok(IsIconic(Minimized) && EqualRect(&Window, &MinimizedBefore),
+       "windows follow: the minimized window has the normal position %s, expected %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&MinimizedBefore));
+    Nearest = MonitorFromWindow(Minimized, MONITOR_DEFAULTTONULL);
+    ok(Nearest == NULL, "windows follow: the minimized window at %s is on monitor %p\n", wine_dbgstr_rect(&Window), Nearest);
+    Nearest = MonitorFromWindow(Minimized, MONITOR_DEFAULTTONEAREST);
+    ok(Nearest == MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), "windows follow: monitor %p is nearest to the minimized window\n",
+       Nearest);
+    Expected = MinimizedBefore;
+    OffsetRect(&Expected, Moved.left - Side.left, Moved.top - Side.top);
     ShowWindow(Minimized, SW_RESTORE);
+    GetWindowRect(Minimized, &Window);
+    ok(EqualRect(&Window, &Expected), "windows follow: the minimized window restored to %s, expected %s\n",
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Expected));
+    Window = RestoreRect(Minimized);
+    ok(EqualRect(&Window, &Expected), "windows follow: the restored window has the normal position %s, expected %s\n",
+       wine_dbgstr_rect(&Window), wine_dbgstr_rect(&Expected));
     GetWindowRect(Minimized, &Window);
     ok(MonitorFromWindow(Minimized, MONITOR_DEFAULTTONULL) == SideMonitor,
        "windows follow: the minimized window restored to %s, off the display at %s\n", wine_dbgstr_rect(&Window),
        wine_dbgstr_rect(&Moved));
 
+    Placement.length = sizeof(Placement);
+    ok(GetWindowPlacement(Placed, &Placement), "windows follow: GetWindowPlacement failed with %lu\n", GetLastError());
+    Expected = Placement.rcNormalPosition;
+    OffsetRect(&Expected, min(Moved.right - Expected.right, 0), Moved.top);
+    Placement.showCmd = SW_SHOWMINIMIZED;
+    ok(SetWindowPlacement(Placed, &Placement), "windows follow: SetWindowPlacement failed with %lu\n", GetLastError());
+    Window = RestoreRect(Placed);
+    ok(IsIconic(Placed) && EqualRect(&Window, &Expected),
+       "windows follow: the window placed at its old position while minimized is at %s, expected %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&Expected));
+    ShowWindow(Placed, SW_RESTORE);
+    GetWindowRect(Placed, &Window);
+    ok(EqualRect(&Window, &Expected), "windows follow: the placed window restored to %s, expected %s\n", wine_dbgstr_rect(&Window),
+       wine_dbgstr_rect(&Expected));
+
 Cleanup:
+    if (Placed != NULL)
+        DestroyWindow(Placed);
     if (Normal != NULL)
         DestroyWindow(Normal);
     if (Maximized != NULL)

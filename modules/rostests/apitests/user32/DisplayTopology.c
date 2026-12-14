@@ -272,6 +272,42 @@ CountAttached(VOID)
     return Count;
 }
 
+/* A display can be listed while nothing is connected to it, and then there is nothing to extend the desktop to */
+static ULONG
+CountConnectedTargets(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount = 0, ModeCount = 0, Path, Other;
+    ULONG Count = 0;
+
+    if (GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &PathCount, &ModeCount) != ERROR_SUCCESS)
+        return 0;
+    Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (PathCount + 1) * sizeof(*Paths));
+    Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (ModeCount + 1) * sizeof(*Modes));
+    if (Paths && Modes && QueryDisplayConfig(QDC_ALL_PATHS, &PathCount, Paths, &ModeCount, Modes, NULL) == ERROR_SUCCESS)
+    {
+        for (Path = 0; Path < PathCount; Path++)
+        {
+            const DISPLAYCONFIG_PATH_TARGET_INFO *Target = &Paths[Path].targetInfo;
+
+            for (Other = 0; Other < Path; Other++)
+            {
+                if (Paths[Other].targetInfo.targetAvailable && Paths[Other].targetInfo.id == Target->id &&
+                    Paths[Other].targetInfo.adapterId.LowPart == Target->adapterId.LowPart &&
+                    Paths[Other].targetInfo.adapterId.HighPart == Target->adapterId.HighPart)
+                {
+                    break;
+                }
+            }
+            Count += Target->targetAvailable && Other == Path;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Paths);
+    HeapFree(GetProcessHeap(), 0, Modes);
+    return Count;
+}
+
 /* Both displays show the same part of the desktop */
 static BOOL
 AllDisplaysHaveSize(ULONG Width, ULONG Height)
@@ -536,6 +572,61 @@ TestSpanning(
     }
 }
 
+static HANDLE g_StartChanges;
+
+static DWORD WINAPI
+ChangeTopologies(PVOID Failures)
+{
+    LONG Round, Result;
+
+    WaitForSingleObject(g_StartChanges, INFINITE);
+    for (Round = 0; Round < 10; Round++)
+    {
+        Result = SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | ((Round & 1) ? SDC_TOPOLOGY_EXTEND : SDC_TOPOLOGY_INTERNAL));
+        if (Result != ERROR_SUCCESS)
+            InterlockedIncrement((LONG *)Failures);
+    }
+    return 0;
+}
+
+/* A change that starts while another one runs waits for it */
+static void
+TestChangesOfTwoThreads(void)
+{
+    HANDLE Threads[2];
+    LONG Failures = 0;
+    DWORD Left, Wait;
+    MSG Msg;
+
+    g_StartChanges = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Threads[0] = CreateThread(NULL, 0, ChangeTopologies, &Failures, 0, NULL);
+    Threads[1] = CreateThread(NULL, 0, ChangeTopologies, &Failures, 0, NULL);
+    ok(g_StartChanges != NULL && Threads[0] != NULL && Threads[1] != NULL, "no threads: %lu\n", GetLastError());
+    SetEvent(g_StartChanges);
+    for (Left = 2; Left != 0;)
+    {
+        Wait = MsgWaitForMultipleObjects(Left, Threads, FALSE, INFINITE, QS_ALLINPUT);
+        if (Wait < WAIT_OBJECT_0 + Left)
+        {
+            CloseHandle(Threads[Wait - WAIT_OBJECT_0]);
+            Threads[Wait - WAIT_OBJECT_0] = Threads[--Left];
+            continue;
+        }
+        if (Wait != WAIT_OBJECT_0 + Left)
+        {
+            ok(0, "waiting returned %lu, error %lu\n", Wait, GetLastError());
+            break;
+        }
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Msg);
+    }
+    CloseHandle(g_StartChanges);
+    ok(Failures == 0, "%ld of 20 changes failed\n", Failures);
+    ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND), ERROR_SUCCESS);
+    ok(CountAttached() >= 2, "%lu displays are on the desktop after the changes of two threads\n", CountAttached());
+    ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
+}
+
 START_TEST(DisplayTopology)
 {
     DISPLAY_DEVICEW Internal, External;
@@ -565,8 +656,14 @@ START_TEST(DisplayTopology)
     }
     if (FindDevice(Internal.DeviceName, FALSE, TRUE, &External))
     {
+        if (CountConnectedTargets() < 2)
+        {
+            skip("%ls is listed, but only %lu targets are connected\n", External.DeviceName, CountConnectedTargets());
+            goto done;
+        }
         TestSpanning(&Internal, &External);
         TestScaledDuplicate(&Internal, &External);
+        TestChangesOfTwoThreads();
     }
     else
     {

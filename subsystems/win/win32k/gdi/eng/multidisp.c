@@ -811,7 +811,7 @@ MultiSetPointerShape(
     ULONG i;
 
     InterlockedExchange(&pmultidev->PointerDisplays, 0);
-    for (i = 0; i < pmultidev->pmdev->cDev && Result == SPS_ACCEPT_NOEXCLUDE; i++)
+    for (i = 0; i < pmultidev->pmdev->cDev && i < MULTI_LAYOUT_MAX_DISPLAYS && Result == SPS_ACCEPT_NOEXCLUDE; i++)
     {
         ppdev = pmultidev->pmdev->dev[i].ppdev;
         if (ppdev->DriverFunctions.SetPointerShape == NULL || ppdev->DriverFunctions.MovePointer == NULL ||

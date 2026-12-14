@@ -700,12 +700,13 @@ PDEVOBJ_bGraphicsDeviceInUse(
     return bInUse;
 }
 
-PPDEVOBJ
-PDEVOBJ_Create(
+static PPDEVOBJ
+PDEVOBJ_CreateOrReuse(
     _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_opt_ PDEVMODEW pdm,
     _In_ ULONG dwAccelerationLevel,
-    _In_ ULONG ldevtype)
+    _In_ ULONG ldevtype,
+    _In_ BOOL bReuse)
 {
     PPDEVOBJ ppdev, ppdevMatch = NULL;
     PLDEVOBJ pldev;
@@ -733,7 +734,7 @@ PDEVOBJ_Create(
             {
                 PDEVOBJ_vReference(ppdev);
 
-                if (RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
+                if (bReuse && RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
                     ppdev->dwAccelerationLevel == dwAccelerationLevel)
                 {
                     PDEVOBJ_vReference(ppdev);
@@ -878,6 +879,16 @@ PDEVOBJ_Create(
 
     /* Return the PDEV */
     return ppdev;
+}
+
+PPDEVOBJ
+PDEVOBJ_Create(
+    _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_opt_ PDEVMODEW pdm,
+    _In_ ULONG dwAccelerationLevel,
+    _In_ ULONG ldevtype)
+{
+    return PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
 }
 
 FORCEINLINE
@@ -1085,8 +1096,9 @@ PDEVOBJ_bAttachDisplay(
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
-    ppdevDisplay = PDEVOBJ_Create(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
-                                  LDEV_DEVICE_DISPLAY);
+    /* A PDEV still open from before the display left was not disabled, and its mode is no longer set on the device */
+    ppdevDisplay = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
+                                         LDEV_DEVICE_DISPLAY, FALSE);
     if (ppdevDisplay != NULL && PDEVOBJ_pSurface(ppdevDisplay) != NULL)
     {
         for (i = 0; i < pmdevOld->cDev; i++)

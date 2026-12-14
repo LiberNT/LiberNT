@@ -26,11 +26,11 @@ EngpUnarrangedDisplay(BOOL bSaved, DWORD dwSavedAttach, BOOL bSavedMode)
     return !bSaved || (dwSavedAttach != 0 && !bSavedMode);
 }
 
-/* A monitor event brings back a display the user kept on, unless it was taken off for this session */
+/* A monitor event brings back a display the user kept on, unless it was taken off for this session or has no monitor */
 static __inline BOOL
-EngpDetachedDisplayRejoins(BOOL bSavedOnDesktop, BOOL bSessionDetachHolds)
+EngpDetachedDisplayRejoins(BOOL bSavedOnDesktop, BOOL bSessionDetachHolds, BOOL bLostMonitor)
 {
-    return bSavedOnDesktop && !bSessionDetachHolds;
+    return bSavedOnDesktop && !bSessionDetachHolds && !bLostMonitor;
 }
 
 /* A display leaves the desktop when its device was removed or its source reports no monitor */

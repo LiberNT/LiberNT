@@ -645,6 +645,7 @@ LRESULT co_UserFreeWindow(PWND Window,
       }
 
       Window->state2 |= WNDS2_INDESTROY;
+      UserForgetDepartedWindow(UserHMGetHandle(Window));
       IntUpdatePaintCountVisibility(Window, FALSE);
       Window->style &= ~WS_VISIBLE;
       IntUipiFreeWindowFilters(Window);

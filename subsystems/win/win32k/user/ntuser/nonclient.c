@@ -757,6 +757,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    /* window moved or resized */
    if (moved)
    {
+      UserForgetDepartedWindow(UserHMGetHandle(pwnd));
       BOOL forceSizing = !iconic && hittest == HTCAPTION && (!!orgSnap != !!snap);
       UINT swp = (!forceSizing && hittest == HTCAPTION) ? SWP_NOSIZE : 0;
 

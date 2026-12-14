@@ -1077,13 +1077,27 @@ EngpHasSavedDisplayMode(
     return NT_SUCCESS(EngpGetDisplayDriverParameters(pGraphicsDevice, &dm)) && dm.dmPelsWidth != 0 && dm.dmPelsHeight != 0;
 }
 
+/* The monitor device of an unplugged monitor can outlive the cable, so the source is asked first */
+static
+BOOL
+EngpQuerySourceMonitor(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PULONG pulMonitor)
+{
+    ULONG cbReturned = 0;
+
+    *pulMonitor = 0;
+    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
+                              pulMonitor, sizeof(*pulMonitor), &cbReturned) == ERROR_SUCCESS &&
+           cbReturned == sizeof(*pulMonitor);
+}
+
 BOOL
 EngpIsNewDisplay(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
     DWORD dwAttached;
-    ULONG ulFreeMonitor = 0;
-    ULONG cbReturned;
+    ULONG ulMonitor;
     BOOL bSaved = EngpQuerySavedDisplayAttach(pGraphicsDevice, &dwAttached);
 
     if ((pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_MIRRORING_DRIVER)) ||
@@ -1091,11 +1105,9 @@ EngpIsNewDisplay(
         !EngpUnarrangedDisplay(bSaved, dwAttached, EngpHasSavedDisplayMode(pGraphicsDevice)) ||
         EngpHasVgaDriver(pGraphicsDevice))
         return FALSE;
-    if (ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
-        return TRUE;
-    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
-                              &ulFreeMonitor, sizeof(ulFreeMonitor), &cbReturned) == ERROR_SUCCESS &&
-           cbReturned == sizeof(ulFreeMonitor) && ulFreeMonitor != 0;
+    if (!EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor))
+        return ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0;
+    return ulMonitor != 0;
 }
 
 static
@@ -1103,17 +1115,11 @@ BOOL
 EngpHasNoMonitor(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
-    ULONG ulMonitor = 0;
-    ULONG cbReturned;
+    ULONG ulMonitor;
 
-    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice) ||
-        ReadULongAcquire(&pGraphicsDevice->dwMonCnt) != 0)
-    {
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) || EngpHasVgaDriver(pGraphicsDevice))
         return FALSE;
-    }
-    return EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
-                              &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
-           cbReturned == sizeof(ulMonitor) && ulMonitor == 0;
+    return EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor) && ulMonitor == 0;
 }
 
 static
@@ -1144,16 +1150,12 @@ EngpDisplayLostMonitor(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
     ULONG ulMonitor = 1;
-    ULONG cbReturned = 0;
     BOOL bAnswered = FALSE;
     BOOL bRemoved = EngpGraphicsDeviceRemoved(pGraphicsDevice);
 
-    /* The monitor device of an unplugged monitor can outlive the cable, so only the source's path is asked */
     if (!bRemoved && !EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) && !EngpHasVgaDriver(pGraphicsDevice))
     {
-        bAnswered = EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0,
-                                       &ulMonitor, sizeof(ulMonitor), &cbReturned) == ERROR_SUCCESS &&
-                    cbReturned == sizeof(ulMonitor);
+        bAnswered = EngpQuerySourceMonitor(pGraphicsDevice, &ulMonitor);
     }
     return EngpDisplayLeavesDesktop(bRemoved, bAnswered, ulMonitor);
 }

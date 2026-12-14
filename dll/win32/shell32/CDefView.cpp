@@ -2944,8 +2944,10 @@ static BOOL PointInWorkAreas(const RECT *prcAreas, UINT nAreas, POINT pt)
 void CDefView::PlaceItemsInWorkAreas()
 {
     RECT rcAreas[LV_MAX_WORKAREAS];
-    const UINT nAreas = GetListWorkAreas(rcAreas);
+    UINT nAreas = GetListWorkAreas(rcAreas);
 
+    if (!nAreas && IsDesktop() && m_ListView && m_ListView.GetClientRect(&rcAreas[0]))
+        nAreas = 1;
     if (!nAreas || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
     for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
@@ -2993,7 +2995,7 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
 
     RECT rcAreas[LV_MAX_WORKAREAS];
     UINT nAreas = GetListWorkAreas(rcAreas);
-    if (!desired && IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
+    if (!desired && IsFree(ptItem) && PointInWorkAreas(nAreas ? rcAreas : &rcClient, nAreas ? nAreas : 1, ptItem))
         return;
 
     RECT rcBounds;

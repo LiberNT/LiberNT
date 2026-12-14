@@ -303,8 +303,9 @@ DxgkpDisplaySeedDesktopSettings(
         {L"DefaultSettings.FixedOutput", 0},
         {L"Attach.RelativeX", 0},
         {L"Attach.RelativeY", 0},
-        {L"Attach.ToDesktop", Adapter->PostDisplayWidth && Adapter->PostDisplayHeight}
+        {L"Attach.ToDesktop", 1}
     };
+    ULONG Count = RTL_NUMBER_OF(Defaults);
     ULONG Index;
     NTSTATUS Status;
 
@@ -318,7 +319,11 @@ DxgkpDisplaySeedDesktopSettings(
                         Adapter->PostDisplayHeight ? Adapter->PostDisplayHeight : 768;
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
 
-    for (Index = 0; Index < RTL_NUMBER_OF(Defaults); ++Index)
+    /* A stored 0 means that the user took the display off, so a display the firmware did not start stores nothing */
+    if (Adapter->PostDisplayWidth == 0 || Adapter->PostDisplayHeight == 0)
+        Count--;
+
+    for (Index = 0; Index < Count; ++Index)
     {
         if (Preserve)
         {

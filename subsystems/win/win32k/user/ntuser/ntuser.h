@@ -161,4 +161,22 @@ VOID
 NTAPI
 UserQueueDisplayDetach(VOID);
 
+VOID
+UserForgetDepartedWindow(
+    _In_ HWND hwnd);
+
+BOOL
+UserGetDepartedRect(
+    _In_ PWND pWnd,
+    _Out_ PRECTL prcl);
+
+VOID
+UserPlaceDepartedWindow(
+    _In_ PWND pWnd,
+    _Inout_ PRECTL prcl);
+
+BOOL
+co_UserReturnWindowToMonitor(
+    _In_ PWND pWnd);
+
 /* EOF */
