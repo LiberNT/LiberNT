@@ -414,10 +414,124 @@ TestSizes(void)
     ok(Result.MetaFile == NULL, "A metafile of 16 bytes was loaded\n");
 }
 
+static void
+TestPalette(void)
+{
+    static const struct { PCSTR Name; DWORD Header, Count, Offset, Wanted; UINT Asked, Got; } Palettes[] =
+    {
+        { "whole palette", 4, 4, 16, 4, 4, 4 },
+        { "part of a palette", 4, 4, 16, 2, 4, 2 },
+        { "more than a palette", 4, 4, 16, 9, 4, 4 },
+        { "no palette", 0, 0, 16, 4, 0, 0 },
+        { "palette that the header does not know", 0, 4, 16, 4, 0, 0 },
+        { "palette with more entries than the record", 4, 0x100, 16, 9, 4, 4 },
+        { "palette outside", 4, 4, 0x10000, 4, GDI_ERROR, GDI_ERROR }
+    };
+    ULONG i, k;
+
+    for (i = 0; i < _countof(Palettes); i++)
+    {
+        PALETTEENTRY Entries[16];
+        PENHMETAHEADER Header = (PENHMETAHEADER)File;
+        HENHMETAFILE MetaFile;
+        PDWORD End;
+        UINT Count;
+
+        Begin(Palettes[i].Name);
+        Header->nPalEntries = Palettes[i].Header;
+        End = Add(EMR_EOF, 9 * sizeof(DWORD));
+        End[2] = Palettes[i].Count;
+        End[3] = Palettes[i].Offset;
+        for (k = 4; k < 8; k++)
+            End[k] = k;
+        End[8] = 9 * sizeof(DWORD);
+        Header->nBytes = FileSize;
+        Header->nRecords = Records;
+
+        MetaFile = SetEnhMetaFileBits(FileSize, File);
+        ok(MetaFile != NULL, "%s: no metafile, error %lu\n", Name, GetLastError());
+        Count = GetEnhMetaFilePaletteEntries(MetaFile, 0, NULL);
+        ok(Count == Palettes[i].Asked, "%s: %d entries instead of %d\n", Name, (int)Count, (int)Palettes[i].Asked);
+        FillMemory(Entries, sizeof(Entries), 0xcc);
+        Count = GetEnhMetaFilePaletteEntries(MetaFile, Palettes[i].Wanted, Entries);
+        ok(Count == Palettes[i].Got, "%s: got %d entries instead of %d\n", Name, (int)Count, (int)Palettes[i].Got);
+        for (k = 0; k < 4; k++)
+        {
+            DWORD Expected = Palettes[i].Got != GDI_ERROR && k < Palettes[i].Got ? 4 + k : 0xcccccccc;
+
+            ok(*(PDWORD)&Entries[k] == Expected, "%s: entry %lu is %08lx instead of %08lx\n", Name, k, *(PDWORD)&Entries[k], Expected);
+        }
+        DeleteEnhMetaFile(MetaFile);
+    }
+}
+
+static int CALLBACK
+OnRecord(HDC Context, HANDLETABLE *Table, const ENHMETARECORD *Record, int Handles, LPARAM Parameter)
+{
+    return TRUE;
+}
+
+static void
+TestDescription(void)
+{
+    static const struct { PCSTR Name; DWORD Length, Offset; UINT Expected; } Descriptions[] =
+    {
+        { "whole description", 5, sizeof(ENHMETAHEADER), 5 },
+        { "description longer than the header", 0x100, sizeof(ENHMETAHEADER), GDI_ERROR },
+        { "length that wraps", 0x80000001, sizeof(ENHMETAHEADER), GDI_ERROR },
+        { "description outside", 5, 0x10000000, GDI_ERROR }
+    };
+    HENHMETAFILE MetaFile;
+    ULONG i;
+
+    for (i = 0; i < _countof(Descriptions); i++)
+    {
+        PENHMETAHEADER Head = (PENHMETAHEADER)File;
+        CHAR TextA[8] = "";
+        WCHAR Text[8] = L"";
+        PDWORD End;
+        UINT Count;
+
+        Begin(Descriptions[i].Name);
+        CopyMemory(Head + 1, L"abcd", sizeof(L"abcd"));
+        Head->nSize += 12;
+        FileSize += 12;
+        Head->nDescription = Descriptions[i].Length;
+        Head->offDescription = Descriptions[i].Offset;
+        End = Add(EMR_EOF, 5 * sizeof(DWORD));
+        End[3] = 4 * sizeof(DWORD);
+        End[4] = 5 * sizeof(DWORD);
+        Head->nBytes = FileSize;
+        Head->nRecords = Records;
+
+        MetaFile = SetEnhMetaFileBits(FileSize, File);
+        ok(MetaFile != NULL, "%s: no metafile, error %lu\n", Name, GetLastError());
+        Count = GetEnhMetaFileDescriptionW(MetaFile, 0, NULL);
+        ok(Count == Descriptions[i].Expected, "%s: %d characters instead of %d\n", Name, (int)Count, (int)Descriptions[i].Expected);
+        Count = GetEnhMetaFileDescriptionW(MetaFile, _countof(Text), Text);
+        ok(Count == Descriptions[i].Expected, "%s: got %d characters instead of %d\n", Name, (int)Count, (int)Descriptions[i].Expected);
+        ok(!wcscmp(Text, Descriptions[i].Expected == GDI_ERROR ? L"" : L"abcd"), "%s: got another text\n", Name);
+        Count = GetEnhMetaFileDescriptionA(MetaFile, _countof(TextA), TextA);
+        ok(Count == Descriptions[i].Expected, "%s: got %d ANSI characters instead of %d\n", Name, (int)Count, (int)Descriptions[i].Expected);
+        ok(!strcmp(TextA, Descriptions[i].Expected == GDI_ERROR ? "" : "abcd"), "%s: got another ANSI text\n", Name);
+        DeleteEnhMetaFile(MetaFile);
+    }
+
+    Begin("header longer than the file");
+    ((PENHMETAHEADER)File)->nSize = 0x10000000;
+    ((PENHMETAHEADER)File)->nBytes = FileSize;
+    MetaFile = SetEnhMetaFileBits(FileSize, File);
+    ok(MetaFile != NULL, "%s: no metafile, error %lu\n", Name, GetLastError());
+    ok(!EnumEnhMetaFile(NULL, MetaFile, OnRecord, NULL, NULL), "%s: all records were enumerated\n", Name);
+    DeleteEnhMetaFile(MetaFile);
+}
+
 START_TEST(PlayDamagedMetaFile)
 {
     TestObjects();
     TestCounts();
     TestBitmaps();
     TestSizes();
+    TestPalette();
+    TestDescription();
 }
