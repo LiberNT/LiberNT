@@ -1710,6 +1710,12 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
+      if (!IntIsThreadInCurrentSession(Thread))
+      {
+         Count = 0;
+         goto CopyList;
+      }
+
       pti = (PTHREADINFO)Thread->Tcb.Win32Thread;
       if (!pti || !pti->rpdesk)
       {
@@ -1828,6 +1834,9 @@ NtUserBuildHwndList(
    Count = (ULONG)(pwl->phwndLast - pwl->ahwnd);
    if (pwlMessage)
       MessageCount = (ULONG)(pwlMessage->phwndLast - pwlMessage->ahwnd);
+
+CopyList:
+   ASSERT(pwl || (Count == 0 && MessageCount == 0));
    Required = Count + MessageCount + 1;
 
    Status = MmCopyToCaller(pcHwndNeeded, &Required, sizeof(Required));
