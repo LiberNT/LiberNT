@@ -400,7 +400,7 @@ IcmpCheckOptions(
     ULONG Position = 0;
 
     if (Size > MAX_OPT_SIZE)
-        return IP_OPTION_TOO_BIG;
+        return IP_GENERAL_FAILURE;
 
     while (Position < Size && Options[Position] != IP_OPT_EOL)
     {
@@ -411,7 +411,7 @@ IcmpCheckOptions(
         }
 
         if (Size - Position < 2 || Options[Position + 1] < 2 || Options[Position + 1] > Size - Position)
-            return IP_BAD_OPTION;
+            return IP_GENERAL_FAILURE;
 
         /* FIXME: Send a source routed request to the first hop of its route */
         if (Options[Position] == IP_OPT_LSRR || Options[Position] == IP_OPT_SSRR)
