@@ -79,9 +79,21 @@ DirectoryHandler(
     UNREFERENCED_PARAMETER(DeviceObject);
 
     ok_irql(PASSIVE_LEVEL);
-    ok_eq_uint(IoStackLocation->MinorFunction, IRP_MN_QUERY_DIRECTORY);
 
     State.Calls++;
+    State.BufferFlags = Irp->Flags & (IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER | IRP_INPUT_OPERATION);
+    State.HasSystemBuffer = Irp->AssociatedIrp.SystemBuffer != NULL;
+    State.HasMdl = Irp->MdlAddress != NULL;
+
+    if (IoStackLocation->MinorFunction != IRP_MN_QUERY_DIRECTORY)
+    {
+        ok_eq_uint(IoStackLocation->MinorFunction, IRP_MN_NOTIFY_CHANGE_DIRECTORY);
+        Irp->IoStatus.Status = STATUS_NO_MORE_FILES;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_NO_MORE_FILES;
+    }
+
     State.HasName = Name != NULL;
     if (Name != NULL)
     {
@@ -197,6 +209,19 @@ ControlHandler(
         case IOCTL_QUERYDIR_RELEASE:
             HoldNext = FALSE;
             ReleaseHeldRequest();
+            break;
+
+        case IOCTL_QUERYDIR_MODE:
+            if (IoStackLocation->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            TestDevice->Flags &= ~(DO_BUFFERED_IO | DO_DIRECT_IO);
+            if (*(PULONG)Irp->AssociatedIrp.SystemBuffer == QUERYDIR_MODE_BUFFERED)
+                TestDevice->Flags |= DO_BUFFERED_IO;
+            else if (*(PULONG)Irp->AssociatedIrp.SystemBuffer == QUERYDIR_MODE_DIRECT)
+                TestDevice->Flags |= DO_DIRECT_IO;
             break;
 
         case IOCTL_QUERYDIR_KERNEL:

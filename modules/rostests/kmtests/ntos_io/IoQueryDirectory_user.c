@@ -181,6 +181,38 @@ TestHeldPattern(
         CloseHandle(AsyncDevice);
 }
 
+static
+VOID
+TestBufferMode(
+    _In_ HANDLE Device,
+    _In_ ULONG Mode)
+{
+    ULONG Expected = (Mode == QUERYDIR_MODE_BUFFERED) ? 0x70 : 0;
+    QUERYDIR_STATE State;
+    IO_STATUS_BLOCK IoStatus;
+    ULONG Buffer[16];
+    DWORD Returned;
+
+    trace("Buffer mode %lu\n", Mode);
+    ok(DeviceIoControl(Device, IOCTL_QUERYDIR_MODE, &Mode, sizeof(Mode), NULL, 0, &Returned, NULL),
+       "Setting the mode failed with %lu\n", GetLastError());
+
+    ok_eq_hex(Query(Device, NULL), STATUS_NO_MORE_FILES);
+    GetState(Device, &State);
+    ok_eq_ulong(State.Calls, 1UL);
+    ok_eq_hex(State.BufferFlags, Expected);
+    ok_eq_ulong(State.HasSystemBuffer, (ULONG)(Mode == QUERYDIR_MODE_BUFFERED));
+    ok_eq_ulong(State.HasMdl, (ULONG)(Mode == QUERYDIR_MODE_DIRECT));
+
+    ok_eq_hex(NtNotifyChangeDirectoryFile(Device, NULL, NULL, NULL, &IoStatus, Buffer, sizeof(Buffer),
+                                          FILE_NOTIFY_CHANGE_FILE_NAME, FALSE), STATUS_NO_MORE_FILES);
+    GetState(Device, &State);
+    ok_eq_ulong(State.Calls, 1UL);
+    ok_eq_hex(State.BufferFlags, State.HasSystemBuffer ? 0x70UL : 0UL);
+    if (Mode == QUERYDIR_MODE_DIRECT)
+        ok_eq_ulong(State.HasMdl, 1UL);
+}
+
 START_TEST(IoQueryDirectory)
 {
     QUERYDIR_STATE State;
@@ -201,6 +233,9 @@ START_TEST(IoQueryDirectory)
         TestPattern(Device);
         TestKernelPattern(Device);
         TestHeldPattern(Device);
+        TestBufferMode(Device, QUERYDIR_MODE_BUFFERED);
+        TestBufferMode(Device, QUERYDIR_MODE_DIRECT);
+        TestBufferMode(Device, QUERYDIR_MODE_NEITHER);
         CloseHandle(Device);
     }
 

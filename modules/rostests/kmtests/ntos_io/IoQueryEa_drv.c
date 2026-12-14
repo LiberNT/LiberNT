@@ -77,6 +77,8 @@ QueryEaHandler(
     ok_irql(PASSIVE_LEVEL);
 
     State.Calls++;
+    State.BufferFlags = Irp->Flags & (IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER | IRP_INPUT_OPERATION);
+    State.HasSystemBuffer = Irp->AssociatedIrp.SystemBuffer != NULL;
     State.HasList = List != NULL;
     State.ListInSystemSpace = List > MmHighestUserAddress;
     State.ListIsCallersBuffer = List == KernelList;

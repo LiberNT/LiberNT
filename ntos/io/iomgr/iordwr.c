@@ -1817,7 +1817,7 @@ IopNotifyChangeDirectory(
     if (!NT_SUCCESS(Status)) return Status;
 
     Irp = Request.Irp;
-    Irp->Flags = IRP_BUFFERED_IO;
+    Irp->Flags = 0;
 
     Request.StackPtr->MinorFunction = IRP_MN_NOTIFY_CHANGE_DIRECTORY;
     Request.StackPtr->Flags = WatchTree ? SL_WATCH_TREE : 0;
@@ -1831,6 +1831,7 @@ IopNotifyChangeDirectory(
             IRP_MN_NOTIFY_CHANGE_DIRECTORY_EX;
     }
 
+    /* TODO: pass the buffer in the mode of the device; FsRtl writes its result through the locked pages */
     Irp->UserBuffer = Buffer;
 
     if (BufferSize != 0)
@@ -2062,7 +2063,7 @@ IopQueryDirectoryFile(
 
     Irp = Request.Irp;
 
-    Irp->Flags = IRP_BUFFERED_IO | IRP_DEFER_IO_COMPLETION;
+    Irp->Flags = IRP_DEFER_IO_COMPLETION;
 
     Request.StackPtr->MinorFunction = IRP_MN_QUERY_DIRECTORY;
     Request.StackPtr->Flags = (UCHAR)QueryFlags;
@@ -2375,7 +2376,7 @@ NtQueryEaFile(
         }
     }
 
-    Irp->Flags = IRP_BUFFERED_IO | IRP_SYNCHRONOUS_API;
+    Irp->Flags = IRP_SYNCHRONOUS_API;
 
     Request.StackPtr->Flags = 0;
     if (ReturnSingleEntry) Request.StackPtr->Flags |= SL_RETURN_SINGLE_ENTRY;
@@ -2511,7 +2512,7 @@ NtQueryQuotaInformationFile(
     if (Status != STATUS_SUCCESS) return Status;
 
     Irp = Request.Irp;
-    Irp->Flags = IRP_BUFFERED_IO | IRP_SYNCHRONOUS_API;
+    Irp->Flags = IRP_SYNCHRONOUS_API;
 
     Request.StackPtr->Flags = 0;
     if (ReturnSingleEntry) Request.StackPtr->Flags |= SL_RETURN_SINGLE_ENTRY;

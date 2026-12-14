@@ -15,6 +15,8 @@
 typedef struct _QUERYEA_STATE
 {
     ULONG Calls;
+    ULONG BufferFlags;
+    ULONG HasSystemBuffer;
     ULONG HasList;
     ULONG ListInSystemSpace;
     ULONG ListIsCallersBuffer;

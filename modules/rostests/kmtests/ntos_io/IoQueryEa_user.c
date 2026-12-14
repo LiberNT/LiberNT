@@ -107,6 +107,8 @@ TestEaList(
     ok_eq_ulong(State.ListLength, Length);
     ok_eq_hex(State.ReadStatus, STATUS_SUCCESS);
     ok(!memcmp(State.List, Storage, Length), "The driver read another list\n");
+    ok_eq_hex(State.BufferFlags, 0UL);
+    ok_eq_ulong(State.HasSystemBuffer, 0UL);
 
     ExpectRefused(Device, Storage, 4, STATUS_EA_LIST_INCONSISTENT, 0);
     ExpectRefused(Device, Storage, ENTRY_LENGTH(5) - 1, STATUS_EA_LIST_INCONSISTENT, 0);
