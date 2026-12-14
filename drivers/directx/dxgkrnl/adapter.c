@@ -16669,8 +16669,12 @@ DxgkEndKmdExclusive(
     if (ReopenAdmission)
     {
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
-        if (InterlockedExchange(&Adapter->VsyncEnableBlocked, 0) != 0)
+        if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+        {
             DxgkVsyncPowerDemand(Adapter);
+            if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+                DxgkRearmVsyncInterrupt(Adapter);
+        }
     }
 }
 
@@ -16862,6 +16866,7 @@ DxgkpAdapterStopInternal(
     DxgkpStopRuntimePowerManagement(Adapter);
 
     InterlockedExchange(&Adapter->VsyncEnableDeferred, 0);
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
     VsyncStatus =
         DxgkpSetVsyncInterruptState(
             Adapter,

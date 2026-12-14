@@ -78,7 +78,8 @@ typedef struct
     DXGK_VSYNC_POWER_CORE VsyncPower;
     volatile LONG VsyncInterruptEnabled, VsyncEnableDeferred, VsyncEnableBlocked, KmdCallsBlocked;
     struct { ULONG VSyncPowerSaveAware; } SchedulingCaps;
-    BOOLEAN TimerActive, TimerParked, VsyncOn;
+    BOOLEAN TimerActive, TimerParked, VsyncOn, BlockAgain;
+    int Enables;
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 
 static int Failures, Checks;
@@ -93,6 +94,7 @@ static NTSTATUS DxgkpCallVsyncControl(PDXGKRNL_ADAPTER Adapter, DXGK_CRTC_VSYNC_
         return STATUS_DELETE_PENDING;
     }
     Adapter->VsyncOn = State == DXGK_VSYNC_ENABLE;
+    Adapter->Enables += Adapter->VsyncOn;
     return STATUS_SUCCESS;
 }
 static BOOLEAN DxgkpParkPresentTimer(PDXGKRNL_ADAPTER Adapter)
@@ -109,8 +111,15 @@ static BOOLEAN DxgkpResumePresentTimer(PDXGKRNL_ADAPTER Adapter)
     Adapter->TimerParked = FALSE;
     return Parked;
 }
-static void DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; }
-''' + extract('DxgkpEnableVsyncLocked', False) + extract('DxgkpSetVsyncInterruptState') + extract('DxgkVsyncPowerDemand') + extract('DxgkVsyncPowerIdle') + extract('DxgkEndKmdExclusive') + r'''
+/* Runs between the reopening of the calls and the repeated request */
+static void DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER Adapter)
+{
+    if (!Adapter->BlockAgain)
+        return;
+    Adapter->BlockAgain = FALSE;
+    InterlockedExchange(&Adapter->KmdCallsBlocked, 1);
+}
+''' + extract('DxgkpEnableVsyncLocked', False) + extract('DxgkpSetVsyncInterruptState') + extract('DxgkVsyncPowerDemand') + extract('DxgkVsyncPowerIdle') + extract('DxgkRearmVsyncInterrupt') + extract('DxgkEndKmdExclusive') + r'''
 static void Block(PDXGKRNL_ADAPTER Adapter)
 {
     KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
@@ -191,6 +200,49 @@ int main(void)
     Block(&Adapter);
     DxgkEndKmdExclusive(&Adapter, TRUE);
     CHECK(Adapter.VsyncOn && !Adapter.VsyncPower.Saved, "a running vsync was turned off");
+    CHECK(Adapter.VsyncControlMutex == 0, "the vsync mutex is still held");
+
+    Adapter.VsyncOn = FALSE;
+    Adapter.Enables = 0;
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.Enables == 0, "vsync was turned on again without a request");
+    Block(&Adapter);
+    CHECK(DxgkRearmVsyncInterrupt(&Adapter) == STATUS_DELETE_PENDING, "the rearm after link training was not refused");
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && Adapter.Enables == 1, "the refused rearm of an enabled vsync was not repeated once");
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.Enables == 1, "the rearm was repeated twice");
+
+    Adapter.VsyncOn = FALSE;
+    Block(&Adapter);
+    DxgkRearmVsyncInterrupt(&Adapter);
+    Adapter.BlockAgain = TRUE;
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(!Adapter.VsyncOn, "the rearm ran while another owner blocked the calls");
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && Adapter.Enables == 2, "the rearm was forgotten when another owner blocked the calls");
+
+    GoIdle(&Adapter);
+    Block(&Adapter);
+    DxgkVsyncPowerDemand(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && Adapter.Enables == 3, "a wait on a saved vsync did not turn it on once");
+
+    Start(&Adapter);
+    Adapter.VsyncOn = FALSE;
+    Adapter.VsyncInterruptEnabled = 0;
+    Adapter.VsyncEnableDeferred = 1;
+    Block(&Adapter);
+    DxgkVsyncPowerDemand(&Adapter);
+    Adapter.BlockAgain = TRUE;
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(!Adapter.VsyncOn && Adapter.VsyncEnableDeferred, "the deferred enable ran while another owner blocked the calls");
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && !Adapter.VsyncEnableDeferred, "the deferred enable was forgotten when another owner blocked the calls");
     CHECK(Adapter.VsyncControlMutex == 0, "the vsync mutex is still held");
 
     printf("%d checks, %d failures\n", Checks, Failures);
