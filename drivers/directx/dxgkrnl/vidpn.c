@@ -8673,6 +8673,7 @@ typedef struct _DXGKP_DISPLAY_MODE_ENTRY
     D3DKMDT_VIDEO_SIGNAL_INFO Target;
     D3DKMT_DISPLAYMODE Mode;
     D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
+    BOOLEAN Rotate180;
 } DXGKP_DISPLAY_MODE_ENTRY;
 
 /* The top two VIDEO_MODE bits belong to the caller, not the mode index. */
@@ -8791,6 +8792,7 @@ DxgkpAppendDisplayMode(
     Cache->Entries[Cache->Count].Source = *Source;
     Cache->Entries[Cache->Count].Target = *Target;
     Cache->Entries[Cache->Count].Rotation = Rotation;
+    Cache->Entries[Cache->Count].Rotate180 = FALSE;
     Cache->Entries[Cache->Count++].Mode = Mode;
     return STATUS_SUCCESS;
 }
@@ -8857,7 +8859,7 @@ DxgkpEnsureDisplayModeCacheLocked(
     CONST D3DKMDT_VIDPN_TARGET_MODE *PinnedTarget = NULL;
     LONG64 Generation = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
     ULONG SourceId, TargetIndex;
-    SIZE_T SourceCount, SourceIndex, TargetModeIndex;
+    SIZE_T SourceCount, SourceIndex, TargetModeIndex, EntryIndex;
     BOOLEAN Transaction = FALSE;
     BOOLEAN Rotate180 = FALSE;
     NTSTATUS Status;
@@ -9007,6 +9009,14 @@ DxgkpEnsureDisplayModeCacheLocked(
                 if (!NT_SUCCESS(Status))
                     goto Cleanup;
             }
+            if (!Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180)
+                continue;
+            for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
+            {
+                if (RtlEqualMemory(&Cache->Entries[EntryIndex].Source.Format.Graphics,
+                                   &SourceModes[SourceIndex].Format.Graphics, sizeof(SourceModes[SourceIndex].Format.Graphics)))
+                    Cache->Entries[EntryIndex].Rotate180 = TRUE;
+            }
         }
     }
     else if (PinnedSource != NULL && PinnedTarget != NULL && Adapter->MiniportContext != NULL &&
@@ -9023,10 +9033,12 @@ DxgkpEnsureDisplayModeCacheLocked(
                     Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
     }
     /* TODO: 90 and 270 degree modes, whose source mode swaps the target size */
-    for (SourceIndex = 0, SourceCount = Cache->Count; Rotate180 && SourceIndex < SourceCount; ++SourceIndex)
+    for (SourceIndex = 0, SourceCount = Cache->Count; SourceIndex < SourceCount; ++SourceIndex)
     {
         DXGKP_DISPLAY_MODE_ENTRY Listed = Cache->Entries[SourceIndex];
 
+        if (!Rotate180 && !Listed.Rotate180)
+            continue;
         ASSERT(Listed.Rotation == D3DKMDT_VPPR_IDENTITY || Listed.Rotation == D3DKMDT_VPPR_ROTATE180);
         Status = DxgkpAppendDisplayMode(Cache, &Listed.Source, &Listed.Target,
                                         Listed.Rotation == D3DKMDT_VPPR_ROTATE180 ? D3DKMDT_VPPR_IDENTITY :
