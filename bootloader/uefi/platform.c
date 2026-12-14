@@ -21,6 +21,10 @@
 #define FW_MASK_UNUSED 0xFF000000
 
 #define FW_EDID_BLOCK_SIZE              128
+#define FW_EDID_VERSION_OFFSET          18
+#define FW_EDID_REVISION_OFFSET         19
+#define FW_EDID_FEATURE_OFFSET          24
+#define FW_EDID_FEATURE_PREFERRED       0x02
 #define FW_EDID_TIMING_OFFSET           54
 #define FW_GOP_TRANSFORM_VERSION        1
 #define FW_GOP_TRANSFORM_FIXED_SCANOUT  0x00000001
@@ -355,6 +359,14 @@ FwGetPreferredSize(
     if (Sum != 0 || !RtlEqualMemory(EdidActive->Edid, Header, sizeof(Header)))
         return FALSE;
 
+    /* Before revision 1.4 the first timing is the preferred one only when the feature byte says so. */
+    if (EdidActive->Edid[FW_EDID_VERSION_OFFSET] != 1 ||
+        (EdidActive->Edid[FW_EDID_REVISION_OFFSET] < 4 &&
+         !(EdidActive->Edid[FW_EDID_FEATURE_OFFSET] & FW_EDID_FEATURE_PREFERRED)))
+    {
+        return FALSE;
+    }
+
     Timing = EdidActive->Edid + FW_EDID_TIMING_OFFSET;
     *Width = Timing[2] | ((Timing[4] & 0xF0) << 4);
     *Height = Timing[5] | ((Timing[7] & 0xF0) << 4);
@@ -370,6 +382,7 @@ FwRaiseGopMode(
     EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
+    PFW_GOP_TRANSFORM Transform;
     EFI_HANDLE* Handles = NULL;
     UINTN HandleCount = 0, InfoSize, i;
     UINT32 Width, Height, Mode, Previous;
@@ -412,8 +425,15 @@ FwRaiseGopMode(
                   Info->VerticalResolution == Height &&
                   Info->PixelFormat < PixelBltOnly;
         BootServices->FreePool(Info);
-        if (Matches && EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)))
+        if (!Matches)
+            continue;
+        if (EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)) ||
+            !FwGetLinearGop(ConsoleGop, &Transform) ||
+            (ULONGLONG)ConsoleGop->Mode->Info->HorizontalResolution * ConsoleGop->Mode->Info->VerticalResolution *
+            (FW_COLOR_BITS / 8) > ConsoleGop->Mode->FrameBufferSize)
+        {
             ConsoleGop->SetMode(ConsoleGop, Previous);
+        }
     }
 }
 
