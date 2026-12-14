@@ -33,6 +33,12 @@ Volume::LoadUpcaseTable()
     if (!NT_SUCCESS(Status))
         return Status;
 
+    if (GetAttributeDataSize(UpCaseData) > NTFS_MAX_UPCASE_LENGTH)
+    {
+        delete UpCaseFile;
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
+
     // Get $DATA attribute contents from $UpCase
     Status = UpCaseFile->ReadAttributeAlloc(UpCaseData,
                                             (PUCHAR*)&Table,
