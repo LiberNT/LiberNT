@@ -8,7 +8,7 @@
 
 #define DWM_GPU_RETRY_FIRST_MS 200u
 #define DWM_GPU_RETRY_MAX_DOUBLINGS 6u
-#define DWM_GPU_START_MAX_FAILURES 6u
+#define DWM_GPU_START_MAX_FAILURES 4u
 
 typedef enum _DWM_GPU_INITIALIZE_RESULT
 {
@@ -54,7 +54,7 @@ DwmGpuStartContinues(DWM_GPU_START *Start, DWM_GPU_INITIALIZE_RESULT Result, DWO
     }
     if (Result == DWM_GPU_INITIALIZE_OUTPUT_FAILED)
         Start->DeviceWorked = TRUE;
-    if (Start->Failures < DWM_GPU_START_MAX_FAILURES)
+    if (Start->Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
         ++Start->Failures;
     return Start->Started || (Start->DeviceWorked && Start->Failures < DWM_GPU_START_MAX_FAILURES);
 }
