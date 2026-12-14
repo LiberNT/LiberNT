@@ -47,6 +47,7 @@ option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
 option(HOST_TEST_WIN32K "Run native window manager message queue tests" ON)
 option(HOST_TEST_SETUP "Build native Setup helper tests" ON)
+option(HOST_TEST_EXFAT "Run native exFAT driver tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_BTHMINI "Run native Bluetooth stack tests" ON)
@@ -91,6 +92,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SETUP)
     add_subdirectory(setup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_EXFAT)
+    add_subdirectory(exfat)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXT4)
