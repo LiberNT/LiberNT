@@ -17,6 +17,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 
@@ -422,12 +425,30 @@ static BOOL local_to_utc(const SYSTEMTIME *local, SYSTEMTIME *utc)
     return TzSpecificLocalTimeToSystemTime(NULL, local, utc);
 }
 
+static BOOL next_millisecond(SYSTEMTIME *time)
+{
+    ULARGE_INTEGER value;
+    FILETIME ft;
+
+    if (!SystemTimeToFileTime(time, &ft)) return FALSE;
+    value.LowPart = ft.dwLowDateTime;
+    value.HighPart = ft.dwHighDateTime;
+    value.QuadPart += 10000;
+    ft.dwLowDateTime = value.LowPart;
+    ft.dwHighDateTime = value.HighPart;
+    return FileTimeToSystemTime(&ft, time);
+}
+
+/* Windows 11 returns at most this many run times when the caller gives no count */
+#define RUN_TIMES_WITHOUT_COUNT 4062
+
 static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEMTIME start, const LPSYSTEMTIME end,
                                           DWORD *count, LPSYSTEMTIME *time)
 {
     RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
-    SYSTEMTIME start_utc, end_utc, *runtimes = NULL, *local;
-    DWORD requested, returned = 0, i;
+    SYSTEMTIME start_utc, end_utc, *runtimes = NULL, *local = NULL, *grown;
+    DWORD remaining, returned, total = 0, i;
+    BOOL from_start = start != NULL;
     HRESULT hr;
 
     TRACE("%p,%p,%p,%p,%p\n", iface, start, end, count, time);
@@ -435,45 +456,55 @@ static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEM
     if (!count || !time) return E_POINTER;
     if (!local_to_utc(start, &start_utc) || !local_to_utc(end, &end_utc)) return E_INVALIDARG;
 
-    requested = *count ? *count : 64;
+    remaining = *count ? *count : RUN_TIMES_WITHOUT_COUNT;
     for (;;)
     {
-        hr = SchRpcScheduledRuntimes(regtask->path, start ? &start_utc : NULL, end ? &end_utc : NULL, 0,
-                                     requested, &returned, &runtimes);
-        if (*count || hr != S_FALSE || returned < requested) break;
+        returned = 0;
+        hr = SchRpcScheduledRuntimes(regtask->path, from_start ? &start_utc : NULL, end ? &end_utc : NULL, 0,
+                                     remaining, &returned, &runtimes);
+        if (FAILED(hr) || !returned) break;
+        assert(returned <= remaining);
+
+        grown = NULL;
+        if (returned <= MAXDWORD / sizeof(*local) - total)
+            grown = CoTaskMemRealloc(local, (total + returned) * sizeof(*local));
+        if (!grown)
+        {
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+        local = grown;
+        for (i = 0; i < returned; i++)
+        {
+            if (!SystemTimeToTzSpecificLocalTime(NULL, &runtimes[i], &local[total + i]))
+            {
+                hr = E_FAIL;
+                break;
+            }
+        }
+        if (FAILED(hr)) break;
+
+        total += returned;
+        remaining -= returned;
+        start_utc = runtimes[returned - 1];
+        from_start = TRUE;
+        if (hr != S_FALSE || !remaining || !next_millisecond(&start_utc)) break;
         MIDL_user_free(runtimes);
         runtimes = NULL;
-        requested *= 2;
-    }
-
-    *count = 0;
-    *time = NULL;
-    if (FAILED(hr) || !returned)
-    {
-        MIDL_user_free(runtimes);
-        return hr;
-    }
-
-    local = CoTaskMemAlloc(returned * sizeof(*local));
-    if (!local)
-    {
-        MIDL_user_free(runtimes);
-        return E_OUTOFMEMORY;
-    }
-    for (i = 0; i < returned; i++)
-    {
-        if (!SystemTimeToTzSpecificLocalTime(NULL, &runtimes[i], &local[i]))
-        {
-            CoTaskMemFree(local);
-            MIDL_user_free(runtimes);
-            return E_FAIL;
-        }
     }
     MIDL_user_free(runtimes);
 
-    *count = returned;
+    *count = 0;
+    *time = NULL;
+    if (FAILED(hr) || !total)
+    {
+        CoTaskMemFree(local);
+        return hr;
+    }
+
+    *count = total;
     *time = local;
-    return hr;
+    return hr == S_FALSE ? S_FALSE : S_OK;
 }
 #else
 static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEMTIME start, const LPSYSTEMTIME end,

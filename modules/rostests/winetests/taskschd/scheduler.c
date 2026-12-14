@@ -2371,7 +2371,7 @@ static void check_run_times(IRegisteredTask *task, SYSTEMTIME *start, SYSTEMTIME
 static void test_run_times(void)
 {
     static const WCHAR name[] = L"winetest_run_times";
-    SYSTEMTIME now, start, end, past, next;
+    SYSTEMTIME now, start, end, far_end, past, next;
     WCHAR triggers[512], past_text[32], *xml;
     IRegisteredTask *task;
     ITaskService *service;
@@ -2404,6 +2404,8 @@ static void test_run_times(void)
     start = now;
     end = now;
     shift_local_time(&end, 5 * 24 * 60);
+    far_end = now;
+    shift_local_time(&far_end, 5000 * 24 * 60);
 
     task = register_run_info_task(root, L"", TRUE);
     if (task)
@@ -2425,8 +2427,9 @@ static void test_run_times(void)
         check_run_times(task, &start, &end, 0, S_OK, &next, 5, __LINE__);
         check_run_times(task, NULL, &end, 1, S_FALSE, &past, 1, __LINE__);
         check_run_times(task, &start, NULL, 1, S_FALSE, &next, 1, __LINE__);
-        check_run_times(task, &start, NULL, 5000, S_FALSE, &next, 4096, __LINE__);
-        check_run_times(task, &start, NULL, 0, S_FALSE, &next, 4096, __LINE__);
+        check_run_times(task, &start, NULL, 5000, S_FALSE, &next, 5000, __LINE__);
+        check_run_times(task, &start, &far_end, 10000, S_OK, &next, 5000, __LINE__);
+        check_run_times(task, &start, NULL, 0, S_FALSE, &next, 4062, __LINE__);
 
         count = 1;
         hr = IRegisteredTask_GetRunTimes(task, &start, &end, NULL, NULL);
