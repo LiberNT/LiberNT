@@ -1092,6 +1092,13 @@ EngpUpdateMonitorDevices(
     NTSTATUS Status;
     HANDLE hkRegistry;
 
+    /* FIXME: a session on the disconnected display should list no display device at all */
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+    {
+        ASSERT(pGraphicsDevice->dwMonCnt == 0);
+        return STATUS_SUCCESS;
+    }
+
     /* Request right PDO for device relations */
     Status = EngpPnPTargetRelationRequest(pGraphicsDevice->DeviceObject, &pDeviceRelations);
     if (!NT_SUCCESS(Status))
