@@ -26,44 +26,62 @@ def extract(path, pattern):
 
 config = "sdk/cmake/config.cmake"
 options = "\n".join(extract(config, rf"^cmake_dependent_option\({name}\n.*?\" (?:ON|OFF)\)$")
-                    for name in ("MESA_LLVMPIPE_FROM_SOURCE", "MESA_SOFTGPU_D3D", "SOFTGPU_D3D_PAYLOAD"))
+                    for name in ("MESA_LLVMPIPE_FROM_SOURCE", "MESA_GALLIUM_FROM_SOURCE", "MESA_SOFTGPU_D3D"))
+available = re.search(r"^set\(_mesa_softgpu_d3d_from_source FALSE\)\n.*?^endif\(\)$",
+                      (args.root / config).read_text(encoding="utf-8"), re.M | re.S)
+payload_option = extract(config, r"^cmake_dependent_option\(SOFTGPU_D3D_PAYLOAD\n.*?\" (?:ON|OFF)\)$")
+options += "\n" + (available.group(0) if available else "") + "\n" + payload_option
+reached = extract("dll/opengl/CMakeLists.txt",
+                  r"^if\([^\n]*\)\n    if\(EXISTS [^\n]*\)\n(?=        add_subdirectory\(mesa_gallium\)\n)")
 built = extract("dll/opengl/mesa_gallium/CMakeLists.txt",
                 r"^set\(_mesa_llvmpipe_from_source OFF\)\n.*?^if\(MESA_SOFTGPU_D3D\)\n.*?^endif\(\)$")
 included = extract("submodules/CMakeLists.txt",
                    r"^if\([^\n]*\)\n(?=    include\(mesa-llvmpipe-payload\.cmake\)\n)")
-packaged = extract("submodules/mesa-llvmpipe-payload.cmake", r"^    if\(NOT MESA_SOFTGPU_D3D AND EXISTS [^\n]*\)\n")
+packaged = extract("submodules/mesa-llvmpipe-payload.cmake", r"^    if\(NOT \w+ AND EXISTS [^\n]*\)\n")
 packaged = re.sub(r" AND EXISTS [^\n]*", ")", packaged)
 
 failures = 0
-for llvmpipe, source, d3d, payload in itertools.product(("OFF", "ON"), ("OFF", "ON"), ("OFF", "ON"), (None, "OFF", "ON")):
+switch = ("OFF", "ON")
+configurations = list(itertools.product(switch, switch, switch, switch, switch, (None, "OFF", "ON")))
+for feed, gallium, llvmpipe, source, d3d, payload in configurations:
     script = f"""include(CMakeDependentOption)
 set(ARCH amd64)
 set(CMAKE_C_COMPILER_ID Clang)
+set(_mesa_gallium_source_arch TRUE)
 option(ENABLE_MESA_LLVMPIPE "" OFF)
 {options}
-{built}
+set(_mesa_softgpu_d3d OFF)
+{reached}{built}
+    endif()
+endif()
 set(_packaged OFF)
 {included}{packaged}        set(_packaged ON)
     endif()
 endif()
 message(STATUS "built=${{_mesa_softgpu_d3d}} packaged=${{_packaged}}")
 """
-    defines = [f"-DENABLE_MESA_LLVMPIPE:BOOL={llvmpipe}", f"-DMESA_LLVMPIPE_FROM_SOURCE:BOOL={source}",
+    defines = [f"-DMESA_GALLIUM_FROM_SOURCE:BOOL={gallium}", f"-DENABLE_MESA_LLVMPIPE:BOOL={llvmpipe}", f"-DMESA_LLVMPIPE_FROM_SOURCE:BOOL={source}",
                f"-DMESA_SOFTGPU_D3D:BOOL={d3d}"]
     if payload:
         defines.append(f"-DSOFTGPU_D3D_PAYLOAD:BOOL={payload}")
     with tempfile.TemporaryDirectory() as directory:
         path = pathlib.Path(directory) / "options.cmake"
         path.write_text(script, encoding="utf-8")
-        result = subprocess.run([args.cmake, *defines, "-P", str(path)], check=True, capture_output=True, text=True)
+        if feed == "ON":
+            mesa = pathlib.Path(directory) / "submodules/mesa"
+            mesa.mkdir(parents=True)
+            (mesa / "CMakeLists.txt").touch()
+        result = subprocess.run([args.cmake, f"-DREACTOS_SOURCE_DIR:PATH={directory}", *defines, "-P", str(path)],
+                                check=True, capture_output=True, text=True)
     match = re.search(r"built=(ON|OFF) packaged=(ON|OFF)", result.stdout + result.stderr)
     copies = match.groups().count("ON")
-    expected = d3d == "ON" or (llvmpipe == "ON" and source == "ON")
-    wanted = ("ON", "OFF") if expected else ("OFF", "OFF" if payload == "OFF" and llvmpipe == "OFF" else "ON")
+    from_source = feed == "ON" and (d3d == "ON" or (gallium == "ON" and llvmpipe == "ON" and source == "ON"))
+    from_payload = not from_source and (payload != "OFF" or (llvmpipe == "ON" and source == "OFF"))
+    wanted = ("ON" if from_source else "OFF", "ON" if from_payload else "OFF")
     if match.groups() != wanted:
         failures += 1
-        print(f"FAIL {' '.join(defines)}: built={match.group(1)} packaged={match.group(2)}, {copies} copies")
+        print(f"FAIL feed={feed} {' '.join(defines)}: built={match.group(1)} packaged={match.group(2)}, {copies} copies")
 
 if failures:
-    raise SystemExit(f"{failures} of 24 configurations package the wrong software Direct3D drivers")
+    raise SystemExit(f"{failures} of {len(configurations)} configurations package the wrong software Direct3D drivers")
 print("ok: every configuration has the software Direct3D drivers at most once, its own build first")
