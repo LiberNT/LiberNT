@@ -3010,6 +3010,8 @@ DxgkpSyncPublishDeviceBatch(
     NTSTATUS Status;
     ULONG Index;
 
+    C_ASSERT(DXGK_SYNC_WAIT_CORE_MAX_BATCH >= D3DDDI_MAX_OBJECT_SIGNALED);
+
     for (Index = 0; Index < ObjectCount; ++Index)
     {
         Updates[Index].Object = Objects[Index];

@@ -495,6 +495,66 @@ DxgkSyncWaitTestPublishKeepsGpuProgress(VOID)
         ok(SecondFence == 20 && SecondPage == 20, "refused mixed batch mutated second fence %I64d/%I64u\n", SecondFence, SecondPage);
     }
 
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE SameFenceBatch[2];
+        volatile LONG64 MonotonicFence = 4;
+        volatile UINT64 MonotonicPage = 4;
+
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[0], &Object, &MonotonicFence, &MonotonicPage, 10);
+        DxgkSyncWaitTestInitializeUpdate(&SameFenceBatch[1], &Object, &MonotonicFence, &MonotonicPage, 5);
+        Status = DxgkSyncWaitCorePublishBatch(&Registry, SameFenceBatch, RTL_NUMBER_OF(SameFenceBatch), FALSE, NULL, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(MonotonicFence == 10 && MonotonicPage == 10,
+           "descending duplicate batch left %I64d/%I64u\n",
+           MonotonicFence,
+           MonotonicPage);
+    }
+
+    {
+        DXGK_SYNC_WAIT_CORE_UPDATE BoundedBatch[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile LONG64 BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        volatile UINT64 BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BoundedObjects[DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1];
+        ULONG BatchIndex;
+
+        for (BatchIndex = 0; BatchIndex < RTL_NUMBER_OF(BoundedBatch); ++BatchIndex)
+        {
+            BoundedObjects[BatchIndex] = 100 + BatchIndex;
+            BoundedFences[BatchIndex] = 7;
+            BoundedPages[BatchIndex] = 10;
+            DxgkSyncWaitTestInitializeUpdate(&BoundedBatch[BatchIndex],
+                                             &BoundedObjects[BatchIndex],
+                                             &BoundedFences[BatchIndex],
+                                             &BoundedPages[BatchIndex],
+                                             5);
+        }
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH + 1,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok(BoundedFences[0] == 7 && BoundedPages[0] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7 &&
+           BoundedPages[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 10,
+           "over-limit batch mutated fences\n");
+
+        Status = DxgkSyncWaitCorePublishBatch(&Registry,
+                                              BoundedBatch,
+                                              DXGK_SYNC_WAIT_CORE_MAX_BATCH,
+                                              FALSE,
+                                              NULL,
+                                              NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok(BoundedFences[0] == 10 && BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1] == 10 &&
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH] == 7,
+           "max-batch publish left %I64d/%I64d/%I64d\n",
+           BoundedFences[0],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH - 1],
+           BoundedFences[DXGK_SYNC_WAIT_CORE_MAX_BATCH]);
+    }
+
     DxgkSyncWaitTestInitializeUpdate(&Update, &Object, &FenceValue, &PublishedValue, 3);
     Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, TRUE, NULL, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
