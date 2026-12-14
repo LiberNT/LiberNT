@@ -707,15 +707,20 @@ Return Value:
 
         FatReleaseGlobal( &IrpContext );
 
-        FatUnpinRepinnedBcbsSafe( &IrpContext );
+        _SEH2_TRY {
 
-        IoSetTopLevelIrp( NULL );
+            FatUnpinRepinnedBcbsSafe( &IrpContext );
 
-        //
-        //  and finally free the packet.
-        //
+        } _SEH2_FINALLY {
 
-        ExFreePool( Packet );
+            IoSetTopLevelIrp( NULL );
+
+            //
+            //  and finally free the packet.
+            //
+
+            ExFreePool( Packet );
+        } _SEH2_END;
     } _SEH2_END;
 
     return;

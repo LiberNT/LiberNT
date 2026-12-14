@@ -174,5 +174,12 @@ int main(void)
     assert(!(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY));
     assert_balanced();
 
+    reset_deferred();
+    unpin_exception = STATUS_ACCESS_VIOLATION;
+    assert(run_worker_catching() == STATUS_ACCESS_VIOLATION);
+    assert(device_calls == 1 && !retries && marks == 1 && ejects == 1);
+    assert(!(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY));
+    assert_balanced();
+
     return 0;
 }
