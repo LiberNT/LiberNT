@@ -15123,6 +15123,7 @@ DxgkAdapterStart(
     DXGK_ADAPTER_START_ROLE Role;
     DXGKP_ADAPTER_START_PROGRESS Progress;
     DXGK_BOOT_SCREEN_ACTION BootScreenAction;
+    BOOLEAN         GpuMmuDeclared = FALSE;
     BOOLEAN         Restartable;
 
     PAGED_CODE();
@@ -15673,6 +15674,7 @@ DxgkAdapterStart(
                     Adapter->HighestAcceptableAddress = Caps->HighestAcceptableAddress;
                     DXGKRNL_TRACE("DxgkAdapterStart: driver caps: HighestAcceptableAddress=0x%I64x nodes=%lu scheduling=0x%08x\n",
                                 (ULONGLONG)Caps->HighestAcceptableAddress.QuadPart, Adapter->NodeCount, Caps->SchedulingCaps.Value);
+                    GpuMmuDeclared = DxgkAdapterStartDeclaresGpuMmu(Caps->MemoryManagementCaps.Value);
                     Adapter->SchedulingCaps.Value = Caps->SchedulingCaps.Value;
                     Adapter->FlipCaps.Value = Caps->FlipCaps.Value;
                     Adapter->FlipCaps.FlipImmediateMmIo =
@@ -15724,6 +15726,7 @@ DxgkAdapterStart(
     RtlZeroMemory(Adapter->PageTableLevels, sizeof(Adapter->PageTableLevels));
     if (DXGKP_GPUMMU_END_TO_END &&
         !Adapter->MiniportContext->IsDisplayOnlyDriver &&
+        GpuMmuDeclared &&
         DxgkCapsCoreInterfaceVersionAtLeast(
             Adapter->MiniportContext->InitData.s.Version,
             DXGK_CAPS_CORE_LEVEL_WDDM_2_0))
