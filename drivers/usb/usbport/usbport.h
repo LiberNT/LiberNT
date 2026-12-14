@@ -213,6 +213,7 @@ typedef struct _USBPORT_TIMESYNC_CONTEXT {
 #define TRANSFER_FLAG_ALLOCATED_MDL 0x00002000
 #define TRANSFER_FLAG_DUMP       0x00004000
 #define TRANSFER_FLAG_TIMED_OUT  0x00008000
+#define TRANSFER_FLAG_MAP_QUEUED 0x00010000 // TransferLink is on MapTransferList, guarded by MapTransferSpinLock
 
 extern KSPIN_LOCK USBPORT_SpinLock;
 extern LIST_ENTRY USBPORT_MiniPortDrivers;
@@ -329,6 +330,7 @@ typedef struct _USBPORT_ENDPOINT {
   KSPIN_LOCK StateChangeSpinLock;
   /* Transfer lists */
   LIST_ENTRY PendingTransferList;
+  LIST_ENTRY MappingTransferList; // MappingLink, from PendingTransferList until it is mapped
   LIST_ENTRY TransferList;
   LIST_ENTRY CancelList;
   LIST_ENTRY AbortList;
@@ -391,6 +393,7 @@ typedef struct _USBPORT_TRANSFER {
   LIST_ENTRY SplitLink; // for splitted transfers
   ULONG Period;
   PUSBPORT_ISO_BLOCK IsoBlockPtr; // pointer on IsoBlock
+  LIST_ENTRY MappingLink; // for Endpoint->MappingTransferList, guarded by EndpointSpinLock
   LIST_ENTRY DoneLink; // separate link for DoneTransferList (avoids conflict with TransferLink)
   PVOID DumpContext;
   // SgList should be LAST field
@@ -531,6 +534,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
   KDPC TransferFlushDpc;
   KSPIN_LOCK FlushTransferSpinLock;
   KSPIN_LOCK FlushPendingTransferSpinLock;
+  BOOLEAN PendingTransfersStopped; // FlushPendingTransferSpinLock
   /* Timer */
   ULONG TimerValue; // Timer period (500) msec. default
   ULONG TimerFlags;
@@ -1209,6 +1213,12 @@ USBPORT_NotifyMiniportRemoveDevice(
 BOOLEAN
 NTAPI
 USBPORT_ValidateDeviceHandle(
+  IN PDEVICE_OBJECT FdoDevice,
+  IN PUSBPORT_DEVICE_HANDLE DeviceHandle);
+
+BOOLEAN
+NTAPI
+USBPORT_HoldDeviceHandle(
   IN PDEVICE_OBJECT FdoDevice,
   IN PUSBPORT_DEVICE_HANDLE DeviceHandle);
 
