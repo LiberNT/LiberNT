@@ -37,11 +37,12 @@
 #define BASICNET_MAC_OPTIONS (NDIS_MAC_OPTION_TRANSFERS_NOT_PEND | \
                               NDIS_MAC_OPTION_COPY_LOOKAHEAD_DATA | \
                               NDIS_MAC_OPTION_NO_LOOPBACK)
-/* TODO: receive multicast frames; the shared adapter drivers only pass unicast and broadcast */
 #define BASICNET_SUPPORTED_FILTERS (NDIS_PACKET_TYPE_DIRECTED | \
                                     NDIS_PACKET_TYPE_MULTICAST | \
+                                    NDIS_PACKET_TYPE_ALL_MULTICAST | \
                                     NDIS_PACKET_TYPE_BROADCAST)
 #define BASICNET_SUPPORTED_STATISTICS (NDIS_STATISTICS_FLAGS_VALID_DIRECTED_FRAMES_RCV | \
+                                       NDIS_STATISTICS_FLAGS_VALID_MULTICAST_FRAMES_RCV | \
                                        NDIS_STATISTICS_FLAGS_VALID_BROADCAST_FRAMES_RCV | \
                                        NDIS_STATISTICS_FLAGS_VALID_BYTES_RCV | \
                                        NDIS_STATISTICS_FLAGS_VALID_RCV_ERROR | \
@@ -82,6 +83,8 @@ typedef struct _BASICNET_ADAPTER
     ULONG IdlePolls;
     ULONG PacketFilter;
     ULONG Lookahead;
+    ULONG MulticastCount;
+    UCHAR MulticastList[BASICNET_MAX_MULTICAST][MAC_ADDRESS_SIZE];
     PNET_BUFFER_LIST SendHead;
     PNET_BUFFER_LIST SendTail;
     PNET_BUFFER SendBuffer;

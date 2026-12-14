@@ -6,6 +6,7 @@
  */
 
 #include "kd8086.h"
+#include "basicnic.h"
 
 static const USHORT E100DeviceIds[] =
 {
@@ -490,6 +491,9 @@ E100Configure(
 
     for (i = 0; i < E100_CONFIG_SIZE; i++)
         Adapter->Action->Data[i] = Config[i];
+
+    if (BasicNicMulticast)
+        Adapter->Action->Data[E100_CONFIG_FILTER] |= E100_CONFIG_ALL_MULTICAST;
 
     if (Adapter->Class == E100Class82557 && !Adapter->Mii)
     {

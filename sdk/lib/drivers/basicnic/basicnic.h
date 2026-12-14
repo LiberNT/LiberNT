@@ -7,6 +7,9 @@
 
 #pragma once
 
+/* Set before an adapter starts, it lets every multicast frame in as well as unicast and broadcast. */
+extern BOOLEAN BasicNicMulticast;
+
 typedef
 BOOLEAN
 (*PBASICNIC_BIND)(

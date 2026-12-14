@@ -12,6 +12,7 @@
 
 PKDNET_EXTENSIBILITY_IMPORTS KdNetExtensibilityImports;
 BOOLEAN KdNetLocalBroadcast;
+BOOLEAN BasicNicMulticast;
 
 #if DBG
 static

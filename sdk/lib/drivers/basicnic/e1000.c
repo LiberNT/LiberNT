@@ -944,7 +944,8 @@ E1kInitializeController(
     if (Adapter->Class == E1kClassIgb && !E1kEnableQueue(Adapter, Adapter->TxBase, 0))
         return STATUS_IO_TIMEOUT;
 
-    E1kWrite(Adapter, E1K_REG_RCTL, E1K_RCTL_EN | E1K_RCTL_BAM | E1K_RCTL_SECRC);
+    E1kWrite(Adapter, E1K_REG_RCTL, E1K_RCTL_EN | E1K_RCTL_BAM | E1K_RCTL_SECRC |
+             (BasicNicMulticast ? E1K_RCTL_MPE : 0));
 
     if (Adapter->Class == E1kClassPch || Adapter->Class == E1kClassIgc)
         E1kWrite(Adapter, E1K_REG_CTRL_EXT, E1kRead(Adapter, E1K_REG_CTRL_EXT) | E1K_CTRL_EXT_DRV_LOAD);

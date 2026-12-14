@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AdapterMulticastList(void);
 extern void func_AdapterPacketFilter(void);
 extern void func_AdapterStart(void);
 extern void func_DeleteIpForwardEntry(void);
@@ -37,6 +38,7 @@ extern void func_UnicastIpAddressTimeChange(void);
 extern void func_PacketFilter(void);
 const struct test winetest_testlist[] =
 {
+    { "AdapterMulticastList",       func_AdapterMulticastList },
     { "AdapterPacketFilter",        func_AdapterPacketFilter },
     { "AdapterStart",               func_AdapterStart },
     { "DeleteIpForwardEntry",       func_DeleteIpForwardEntry },

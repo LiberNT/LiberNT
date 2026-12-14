@@ -60,6 +60,7 @@
 #define RTL_TCR_ID_MASK         0x00000FCF
 
 #define RTL_RCR_APM             0x00000002
+#define RTL_RCR_AM              0x00000004
 #define RTL_RCR_AB              0x00000008
 #define RTL_RCR_MXDMA           0x00000700
 #define RTL_RCR_EARLY_OFF       0x00000800

@@ -658,7 +658,10 @@ RtlInitializeController(
     BOOLEAN Mapped = FALSE;
     ULONG64 Physical;
     USHORT Command;
-    ULONG Configuration, i;
+    ULONG Configuration, Filter = RTL_RCR_AB | RTL_RCR_APM, i;
+
+    if (BasicNicMulticast)
+        Filter |= RTL_RCR_AM;
 
     for (i = 0; i < MAXIMUM_DEBUG_BARS; i++)
     {
@@ -807,18 +810,18 @@ RtlInitializeController(
         RtlWrite32(Adapter, RTL_REG_TCR, RTL_TCR_DEFAULT);
         RtlWrite32(Adapter, RTL_REG_RCR,
                    (RtlRead32(Adapter, RTL_REG_RCR) & ~RTL_RCR_FILTER) |
-                   RTL_RCR_RXFTH | RTL_RCR_MXDMA | RTL_RCR_AB | RTL_RCR_APM);
+                   RTL_RCR_RXFTH | RTL_RCR_MXDMA | Filter);
     }
     else
     {
         RtlWrite32(Adapter, RTL_REG_TCR,
                    RTL_TCR_DEFAULT |
                    ((Adapter->ChipFlags & (RTL_CHIP_EXTENDED | RTL_CHIP_8125)) ? RTL_TCR_AUTO_FIFO : 0));
-        RtlWrite32(Adapter, RTL_REG_RCR, Configuration | RTL_RCR_AB | RTL_RCR_APM);
+        RtlWrite32(Adapter, RTL_REG_RCR, Configuration | Filter);
     }
 
-    RtlWrite32(Adapter, RTL_REG_MAR0, 0);
-    RtlWrite32(Adapter, RTL_REG_MAR0 + 4, 0);
+    RtlWrite32(Adapter, RTL_REG_MAR0, BasicNicMulticast ? MAXULONG : 0);
+    RtlWrite32(Adapter, RTL_REG_MAR0 + 4, BasicNicMulticast ? MAXULONG : 0);
 
     RtlWrite8(Adapter, RTL_REG_9346CR, RTL_9346CR_LOCK);
     RtlDisableInterrupts(Adapter);
