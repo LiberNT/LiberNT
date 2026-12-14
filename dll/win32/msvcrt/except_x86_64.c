@@ -3170,6 +3170,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane_exception_flags[2] = { 0, 0 };
         ULONG lane_results[2];
         ULONG initial_results[2];
+        ULONG single_result_residue = 0;
         ULONG lane;
         unsigned char packed_result[sizeof(ULONG64)];
         unsigned char packed_source[sizeof(operand2)];
@@ -3212,7 +3213,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (lane_cause_flags & 16)
             {
                 invalid_result = initial_results[lane];
-                memcpy(packed_result + lane * sizeof(ULONG), &invalid_result, sizeof(ULONG));
+                if (!packed_mmx_double_source || lane == 0)
+                    memcpy(packed_result + lane * sizeof(ULONG), &invalid_result, sizeof(ULONG));
             }
             memset(&rec, 0, sizeof(rec));
             if (packed_mmx_double_source)
@@ -3241,8 +3243,12 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 write_cvtps2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
                                       enable_flags, status_flags, source_lane,
                                       (lane_cause_flags & 16) ? invalid_result : lane_results[lane]);
+                write_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG),
+                               single_result_residue);
             }
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+            if (!packed_mmx_double_source)
+                single_result_residue = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG));
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
