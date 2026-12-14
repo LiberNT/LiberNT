@@ -3711,12 +3711,17 @@ NtUserGetThreadDesktop(DWORD dwThreadId, HDESK hConsoleDesktop)
 
     if (NT_SUCCESS(Status))
     {
-        /*
-         * Lookup our handle table if we can find a handle to the desktop object.
-         * If not, create one.
-         * QUESTION: Do we really need to create a handle in case it doesn't exist??
-         */
-        hDesk = IntGetDesktopObjectHandle(DesktopObject);
+        ASSERT(Process != PsGetCurrentProcess());
+        ASSERT(UserIsEntered());
+
+        if (!ObFindHandleForObject(PsGetCurrentProcess(),
+                                   DesktopObject,
+                                   ExDesktopObjectType,
+                                   NULL,
+                                   (PHANDLE)&hDesk))
+        {
+            hDesk = NULL;
+        }
 
         /* All done, we got a valid handle to the desktop */
         ObDereferenceObject(DesktopObject);
