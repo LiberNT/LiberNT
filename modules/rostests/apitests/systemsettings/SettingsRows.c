@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <shlwapi.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include "builtintheme.h"
 
 #define DIP(x) MulDiv((x), (int)Dpi, 96)
@@ -1236,6 +1237,63 @@ Done:
     CloseSettings(&Settings);
 }
 
+static HWND
+NextVisibleWindow(HWND Window)
+{
+    do
+    {
+        Window = GetWindow(Window, GW_HWNDNEXT);
+    } while (Window && !IsWindowVisible(Window));
+    return Window;
+}
+
+static HWND
+PlaceBackdrop(HWND Window, LONG Margin)
+{
+    RECT Box;
+    HWND Backdrop;
+
+    if (!GetWindowRect(Window, &Box))
+    {
+        ok(FALSE, "The Settings window has no rectangle: %lu\n", GetLastError());
+        return NULL;
+    }
+    InflateRect(&Box, Margin, Margin);
+    Backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", NULL, WS_POPUP | SS_BLACKRECT,
+                               Box.left, Box.top, Box.right - Box.left, Box.bottom - Box.top, NULL, NULL, NULL, NULL);
+    if (!Backdrop)
+    {
+        ok(FALSE, "The plain window could not be created: %lu\n", GetLastError());
+        return NULL;
+    }
+    if (!SetWindowPos(Backdrop, Window, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW))
+        ok(FALSE, "The plain window could not be shown behind Settings: %lu\n", GetLastError());
+    else if (NextVisibleWindow(Window) != Backdrop)
+        ok(FALSE, "The plain window is not visible right behind Settings\n");
+    else if (!UpdateWindow(Backdrop))
+        ok(FALSE, "The plain window could not be painted: %lu\n", GetLastError());
+    else
+        return Backdrop;
+    DestroyWindow(Backdrop);
+    return NULL;
+}
+
+static BOOL
+WaitForFrames(VOID)
+{
+    BOOL Composed = FALSE;
+    HRESULT Hr = DwmIsCompositionEnabled(&Composed);
+
+    if (SUCCEEDED(Hr) && Composed)
+    {
+        Hr = DwmFlush();
+        if (SUCCEEDED(Hr))
+            Hr = DwmFlush();
+    }
+    ok(SUCCEEDED(Hr), "The compositor did not finish a frame: 0x%08lx\n", Hr);
+    return SUCCEEDED(Hr);
+}
+
 static VOID
 TestContentGutter(VOID)
 {
@@ -1270,11 +1328,9 @@ TestContentGutter(VOID)
     ok(Tree != NULL, "The navigation list is missing\n");
     if (Tree && (GetWindowLongW(Tree, GWL_STYLE) & WS_VSCROLL))
     {
-        typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
-        PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
         LONG Y = DIP(19), X, Right = -1, Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
         COLORREF Last = CLR_INVALID, Below = CLR_INVALID;
-        RECT TreeClient, Window;
+        RECT TreeClient;
         HWND Backdrop;
         POINT Origin = { 0, 0 };
         HDC Dc;
@@ -1284,19 +1340,14 @@ TestContentGutter(VOID)
         GetClientRect(Tree, &TreeClient);
         SetWindowPos(Settings.Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         /* The navigation list is glass: one plain colour behind the window keeps its rows comparable */
-        GetWindowRect(Settings.Window, &Window);
-        InflateRect(&Window, DIP(100), DIP(100));
-        Backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", NULL, WS_POPUP | SS_BLACKRECT,
-                                   Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, NULL, NULL,
-                                   NULL, NULL);
-        ok(Backdrop != NULL, "The plain window could not be created: %lu\n", GetLastError());
-        SetWindowPos(Backdrop, Settings.Window, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        UpdateWindow(Backdrop);
+        Backdrop = PlaceBackdrop(Settings.Window, DIP(100));
+        if (!Backdrop)
+            goto Done;
         RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        if (pFlush)
+        if (!WaitForFrames())
         {
-            pFlush();
-            pFlush();
+            DestroyWindow(Backdrop);
+            goto Done;
         }
         ClientToScreen(Tree, &Origin);
         Dc = GetDC(NULL);
@@ -1316,8 +1367,7 @@ TestContentGutter(VOID)
         ok(TreeBox.left + Right + 1 == DIP(248) - GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi) - DIP(8),
            "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter, with 0x%06lx over 0x%06lx\n",
            TreeBox.left + Right + 1, Last, Below);
-        if (Backdrop)
-            DestroyWindow(Backdrop);
+        DestroyWindow(Backdrop);
     }
 Done:
     CloseSettings(&Settings);
