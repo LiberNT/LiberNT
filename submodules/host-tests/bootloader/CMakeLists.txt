@@ -45,6 +45,23 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.boot_menu_logo_key COMMAND bootloader_boot_menu_logo_key)
     set_tests_properties(bootloader.boot_menu_logo_key PROPERTIES TIMEOUT 30)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h SOURCE ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/arc/arc.h
+            BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_KSEG0_SIZE ")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            BLOCKS "#define ARM_PTE_XN " "} ARM_LOADER_STATE")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS VaToPa PaToVa ArmIsRamType ArmAllocateTable ArmGetLeaf ArmMapPages ArmAllocateTables ArmMapKseg0
+                      ArmMapSwitchPage? ArmMapHandoff ArmMapIdentity OslArchStartKernel)
+        add_executable(bootloader_arm_page_tables t_arm_page_tables.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h)
+        target_compile_features(bootloader_arm_page_tables PRIVATE c_std_11)
+        target_compile_options(bootloader_arm_page_tables PRIVATE -g -O1 -Wall -Wno-unused-function)
+        target_include_directories(bootloader_arm_page_tables PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_page_tables COMMAND bootloader_arm_page_tables)
+        set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 30)
+    endif()
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c
