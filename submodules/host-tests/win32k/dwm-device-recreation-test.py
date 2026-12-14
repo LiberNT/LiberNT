@@ -168,10 +168,20 @@ int main(void)
 }
 '''
 
+
+def sanitizers(work):
+    """The sanitizer flags, none for a compiler without their runtime"""
+    flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
+    probe = pathlib.Path(work) / 'probe.c'
+    probe.write_text('int main(void) { return 0; }\n')
+    built = subprocess.run([args.cc, *flags, str(probe), '-o', str(probe.with_suffix(''))], capture_output=True)
+    return flags if built.returncode == 0 else []
+
+
 with tempfile.TemporaryDirectory() as work:
     unit = pathlib.Path(work) / 'device-recreation.c'
     program = pathlib.Path(work) / 'device-recreation'
     unit.write_text(fixture + match.group(0) + harness)
-    subprocess.run([args.cc, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-but-set-variable', '-g', '-O1', '-fsanitize=address,undefined',
+    subprocess.run([args.cc, '-std=gnu11', '-Wall', '-Werror', '-Wno-unused-but-set-variable', '-g', '-O1', *sanitizers(work),
                     '-I', str(dwm), str(unit), '-o', str(program)], check=True)
     sys.exit(subprocess.run([str(program)]).returncode)
