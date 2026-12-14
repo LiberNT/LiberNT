@@ -313,6 +313,7 @@ extern void func_RtlVirtualUnwind(void);
 extern void func_RtlVirtualUnwindChainedHandler(void);
 extern void func_RtlxUnicodeStringToAnsiSize(void);
 extern void func_RtlxUnicodeStringToOemSize(void);
+extern void func_ChildDeviceMap(void);
 extern void func_NtProcessDeviceMap(void);
 extern void func_NtQueryDirectoryObject(void);
 extern void func_NtDuplicateTokenQos(void);
@@ -661,6 +662,7 @@ const struct test winetest_testlist[] =
     { "RtlWaitOnAddress",               func_RtlWaitOnAddress },
     { "RtlWaitOnAddressPriority",       func_RtlWaitOnAddressPriority },
     { "RtlWow64EnableFsRedirectionEx",  func_RtlWow64EnableFsRedirectionEx },
+    { "ChildDeviceMap",                    func_ChildDeviceMap },
     { "NtProcessDeviceMap",                func_NtProcessDeviceMap },
     { "NtQueryDirectoryObject",            func_NtQueryDirectoryObject },
     { "NtDuplicateTokenQos",               func_NtDuplicateTokenQos },
