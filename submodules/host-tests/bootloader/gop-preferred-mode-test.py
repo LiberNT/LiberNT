@@ -122,7 +122,7 @@ typedef struct
     EFI_EDID_ACTIVE_PROTOCOL EdidActive;
     UINT8 Edid[128];
     BOOLEAN HasEdid;
-    UINT32 FailQuery, FailSet;
+    UINT32 FailQuery, FailSet, NoFrameBuffer, SmallFrameBuffer;
     unsigned Sets;
 } FAKE_GOP;
 
@@ -135,7 +135,10 @@ static void Enter(FAKE_GOP* Gop, UINT32 Mode)
 {
     Gop->Mode.Mode = Mode;
     Gop->Info = Gop->Modes[Mode];
+    Gop->Mode.FrameBufferBase = (Mode == Gop->NoFrameBuffer) ? 0 : 0x70800000;
     Gop->Mode.FrameBufferSize = (UINTN)Gop->Info.PixelsPerScanLine * Gop->Info.VerticalResolution * 4;
+    if (Mode == Gop->SmallFrameBuffer)
+        Gop->Mode.FrameBufferSize /= 2;
 }
 
 static EFI_STATUS EFIAPI FakeQueryMode(EFI_GRAPHICS_OUTPUT_PROTOCOL* This, UINT32 Mode, UINTN* Size,
@@ -212,11 +215,27 @@ static EFI_STATUS EFIAPI FakeFreePool(VOID* Buffer)
     return EFI_SUCCESS;
 }
 
+static void SetChecksum(FAKE_GOP* Gop)
+{
+    UINT8 Sum = 0;
+    unsigned i;
+
+    for (i = 0; i < 127; i++)
+        Sum = (UINT8)(Sum + Gop->Edid[i]);
+    Gop->Edid[127] = (UINT8)(0x100 - Sum);
+}
+
+static void SetRevision(FAKE_GOP* Gop, UINT8 Version, UINT8 Revision, UINT8 Features)
+{
+    Gop->Edid[18] = Version;
+    Gop->Edid[19] = Revision;
+    Gop->Edid[24] = Features;
+    SetChecksum(Gop);
+}
+
 static void Describe(FAKE_GOP* Gop, UINT32 Width, UINT32 Height)
 {
     static const UINT8 Header[8] = { 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00 };
-    UINT8 Sum = 0;
-    unsigned i;
 
     memset(Gop->Edid, 0, sizeof(Gop->Edid));
     memcpy(Gop->Edid, Header, sizeof(Header));
@@ -226,9 +245,7 @@ static void Describe(FAKE_GOP* Gop, UINT32 Width, UINT32 Height)
     Gop->Edid[58] = (UINT8)((Width >> 4) & 0xF0);
     Gop->Edid[59] = (UINT8)Height;
     Gop->Edid[61] = (UINT8)((Height >> 4) & 0xF0);
-    for (i = 0; i < 127; i++)
-        Sum = (UINT8)(Sum + Gop->Edid[i]);
-    Gop->Edid[127] = (UINT8)(0x100 - Sum);
+    SetRevision(Gop, 1, 4, 0);
     Gop->EdidActive.SizeOfEdid = sizeof(Gop->Edid);
     Gop->EdidActive.Edid = Gop->Edid;
     Gop->HasEdid = TRUE;
@@ -245,8 +262,7 @@ static void SetupGop(FAKE_GOP* Gop)
     Gop->Protocol.Mode = &Gop->Mode;
     Gop->Mode.Info = &Gop->Info;
     Gop->Mode.MaxMode = MAX_MODES;
-    Gop->Mode.FrameBufferBase = 0x70800000;
-    Gop->FailQuery = Gop->FailSet = MAX_MODES;
+    Gop->FailQuery = Gop->FailSet = Gop->NoFrameBuffer = Gop->SmallFrameBuffer = MAX_MODES;
     for (i = 0; i < MAX_MODES; i++)
     {
         Gop->Modes[i].HorizontalResolution = Gop->Modes[i].PixelsPerScanLine = Sizes[i][0];
@@ -266,20 +282,26 @@ static void Setup(void)
     Transform = NULL;
 }
 
-static void Expect(const char* Case, UINT32 Width, UINT32 Height, unsigned Sets)
+static void ExpectFrom(const char* Case, FAKE_GOP* Gop, UINT32 Width, UINT32 Height, unsigned Sets)
 {
+    FAKE_GOP* Other = (Gop == &Gops[0]) ? &Gops[1] : &Gops[0];
     CM_FRAMEBUF_DEVICE_DATA Data;
     ULONGLONG Base = 0;
     ULONG Size = 0;
 
     memset(&Data, 0, sizeof(Data));
     if (!FwGetFrameBuffer(&Data, &Base, &Size) || Data.ScreenWidth != Width || Data.ScreenHeight != Height ||
-        Size != Width * Height * 4 || Gops[0].Sets != Sets || Gops[1].Sets != 0 || Allocations != 0)
+        Base == 0 || Size != Width * Height * 4 || Gop->Sets != Sets || Other->Sets != 0 || Allocations != 0)
     {
         printf("FAIL %s: %ux%u, %u bytes, %u and %u mode changes, %d buffers left; expected %ux%u and %u\n", Case, Data.ScreenWidth,
-               Data.ScreenHeight, Size, Gops[0].Sets, Gops[1].Sets, Allocations, Width, Height, Sets);
+               Data.ScreenHeight, Size, Gop->Sets, Other->Sets, Allocations, Width, Height, Sets);
         Failures++;
     }
+}
+
+static void Expect(const char* Case, UINT32 Width, UINT32 Height, unsigned Sets)
+{
+    ExpectFrom(Case, &Gops[0], Width, Height, Sets);
 }
 
 int main(void)
@@ -348,6 +370,36 @@ int main(void)
     Setup();
     Gops[0].FailSet = 2;
     Expect("the firmware refuses the mode", 640, 480, 2);
+
+    Setup();
+    Gops[0].NoFrameBuffer = 2;
+    Expect("the mode comes without a frame buffer", 640, 480, 2);
+
+    Setup();
+    Gops[0].SmallFrameBuffer = 2;
+    Expect("the frame buffer of the mode is too small", 640, 480, 2);
+
+    Setup();
+    SetRevision(&Gops[0], 1, 2, 0);
+    Expect("EDID 1.2 that does not call its first timing preferred", 640, 480, 0);
+
+    Setup();
+    SetRevision(&Gops[0], 1, 2, 0x02);
+    Expect("EDID 1.2 that calls its first timing preferred", 1920, 1080, 1);
+
+    Setup();
+    SetRevision(&Gops[0], 1, 3, 0x02);
+    Expect("EDID 1.3 that calls its first timing preferred", 1920, 1080, 1);
+
+    Setup();
+    SetRevision(&Gops[0], 2, 0, 0x02);
+    Expect("another EDID version", 640, 480, 0);
+
+    Setup();
+    GopCount = 2;
+    Gops[0].NoFrameBuffer = 0;
+    Enter(&Gops[0], 0);
+    ExpectFrom("a display without a frame buffer is listed first", &Gops[1], 800, 600, 1);
 
     Setup();
     GopCount = 0;
