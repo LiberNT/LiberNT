@@ -272,6 +272,17 @@ static void TestLocales(void)
         { L"en", L"ja-JP", FALSE },
         { L"", L"ja-JP", TRUE },
         { L"ja-JP", L"", FALSE },
+        { L"de", L"de-DE-u-co-phonebk", TRUE },
+        { L"de-DE", L"de-DE-u-co-phonebk", TRUE },
+        { L"en", L"en-US-u-ca-gregory", TRUE },
+        { L"en", L"en-Latn-US-u-ca-gregory", TRUE },
+        { L"en-Latn", L"en-Latn-US-u-ca-gregory", TRUE },
+        { L"zh", L"zh-Hans-CN-u-nu-hanidec", TRUE },
+        { L"zh-Hans", L"zh-Hans-CN-u-nu-hanidec", TRUE },
+        { L"zh-Hans", L"zh-CN-u-nu-hanidec", TRUE },
+        { L"zh-Hant", L"zh-TW-u-nu-hanidec", TRUE },
+        { L"en-U", L"en-US", FALSE },
+        { L"en-US-u", L"en-US", FALSE },
     };
     IDWriteFontFallbackBuilder *builder;
     IDWriteFontFallback *fallback;

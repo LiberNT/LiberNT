@@ -777,11 +777,11 @@ struct fallback_mapping
     float scale;
 };
 
-/* The locale of the text, followed by its parents. */
 struct fallback_locale
 {
-    WCHAR names[4][LOCALE_NAME_MAX_LENGTH];
-    unsigned int count;
+    const WCHAR *name;
+    /* The script that a Chinese locale implies. */
+    const WCHAR *script;
 };
 
 struct fallback_data
@@ -846,17 +846,20 @@ static BOOL fallback_mapping_contains_character(const struct fallback_mapping *m
     return FALSE;
 }
 
+static BOOL fallback_locale_is_within(const WCHAR *name, const WCHAR *parent)
+{
+    size_t length = wcslen(parent);
+
+    return !wcsnicmp(name, parent, length) && (!name[length] || name[length] == '-');
+}
+
+/* A mapping covers the locale it names and the locales below it. */
 static BOOL fallback_mapping_matches_locale(const struct fallback_mapping *mapping, const struct fallback_locale *locale)
 {
-    unsigned int i;
-
     if (!mapping->locale) return TRUE;
-    for (i = 0; i < locale->count; ++i)
-    {
-        if (!wcsicmp(mapping->locale, locale->names[i])) return TRUE;
-    }
+    if (locale->script && !wcsicmp(mapping->locale, locale->script)) return TRUE;
 
-    return FALSE;
+    return fallback_locale_is_within(locale->name, mapping->locale);
 }
 
 /* The first mapping that was added for the character and the locale is used, a neutral mapping covers every locale. */
@@ -2858,41 +2861,25 @@ static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTe
 
 static BOOL fallback_is_simplified_chinese(const WCHAR *name)
 {
-    return !wcsicmp(name, L"zh") || !wcsicmp(name, L"zh-CN") || !wcsicmp(name, L"zh-SG") ||
-            !wcsnicmp(name, L"zh-Hans", 7);
+    return !wcsicmp(name, L"zh") || fallback_locale_is_within(name, L"zh-CN") ||
+            fallback_locale_is_within(name, L"zh-SG") || fallback_locale_is_within(name, L"zh-Hans");
 }
 
 static BOOL fallback_is_traditional_chinese(const WCHAR *name)
 {
-    return !wcsicmp(name, L"zh-TW") || !wcsicmp(name, L"zh-HK") || !wcsicmp(name, L"zh-MO") ||
-            !wcsnicmp(name, L"zh-Hant", 7);
-}
-
-static void fallback_locale_add_name(struct fallback_locale *locale, const WCHAR *name, size_t length)
-{
-    if (!length || length >= LOCALE_NAME_MAX_LENGTH || locale->count == ARRAY_SIZE(locale->names)) return;
-    memcpy(locale->names[locale->count], name, length * sizeof(*name));
-    locale->names[locale->count++][length] = 0;
+    return fallback_locale_is_within(name, L"zh-TW") || fallback_locale_is_within(name, L"zh-HK") ||
+            fallback_locale_is_within(name, L"zh-MO") || fallback_locale_is_within(name, L"zh-Hant");
 }
 
 static void fallback_locale_init(struct fallback_locale *locale, const WCHAR *name)
 {
-    size_t length;
-
-    locale->count = 0;
-    if (!name) return;
-
-    length = wcslen(name);
-    fallback_locale_add_name(locale, name, length);
-    if (fallback_is_simplified_chinese(name))
-        fallback_locale_add_name(locale, L"zh-Hans", 7);
-    else if (fallback_is_traditional_chinese(name))
-        fallback_locale_add_name(locale, L"zh-Hant", 7);
-    while (length)
-    {
-        if (name[--length] == '-')
-            fallback_locale_add_name(locale, name, length);
-    }
+    locale->name = name ? name : L"";
+    if (fallback_is_simplified_chinese(locale->name))
+        locale->script = L"zh-Hans";
+    else if (fallback_is_traditional_chinese(locale->name))
+        locale->script = L"zh-Hant";
+    else
+        locale->script = NULL;
 }
 
 static HRESULT fallback_get_mapping_span(const struct fallback_data *data, const struct fallback_locale *locale,
