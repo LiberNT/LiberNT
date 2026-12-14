@@ -252,7 +252,7 @@ IntCompositionCompleteRedirectedBltPresent(
  * paint): the whole frame is re-asserted on the next compose. */
 VOID IntCompositionDamageFromGdi(VOID);
 BOOL IntCompositionIsAttachedProcess(VOID);
-BOOL IntCompositionIsGpuOutputWindow(_In_opt_ PWND Window);
+BOOL IntCompositionOwnsWindow(_In_opt_ PWND Window);
 HWND IntCompositionGetGpuOutputWindow(VOID);
 NTSTATUS D3dkmtQueryDisplayDeviceSource(_In_ PCWSTR DeviceName,
                                         _Out_ LUID *AdapterLuid,

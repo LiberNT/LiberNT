@@ -1545,7 +1545,7 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
      * carrier.  Redirecting or returning it in GETFRAME would make DWM
      * compose its own previous output and can also force the ICD back through
      * a CPU/GDI present. */
-    if (IntCompositionIsGpuOutputWindow(Wnd))
+    if (IntCompositionOwnsWindow(Wnd))
         return FALSE;
     if (!(Wnd->style & WS_VISIBLE))
         return FALSE;
@@ -3630,23 +3630,13 @@ IntCompositionIsAttachedProcess(VOID)
         (PVOID volatile *)&g_DwmProcess, NULL, NULL);
 }
 
+/* The compositor's windows carry the composed picture and its own messages: none is input or content.
+ * Its output window is on the screen before the output is claimed, so ownership decides, not the claim. */
 BOOL
-IntCompositionIsGpuOutputWindow(_In_opt_ PWND Window)
+IntCompositionOwnsWindow(_In_opt_ PWND Window)
 {
-    ULONG_PTR Registered;
-    ULONG Index;
-
-    if (Window == NULL || !g_DwmAttached)
-        return FALSE;
-
-    for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; ++Index)
-    {
-        Registered = (ULONG_PTR)InterlockedCompareExchangePointer(
-            (PVOID volatile *)&g_DwmGpuOutputs[Index].Window, NULL, NULL);
-        if (Registered != 0 && Registered == (ULONG_PTR)UserHMGetHandle(Window))
-            return TRUE;
-    }
-    return FALSE;
+    return Window != NULL && Window->head.pti != NULL &&
+           IntCompositionIsCompositorProcess(Window->head.pti->ppi->peProcess);
 }
 
 /* The attached compositor's primary output window, for that compositor
