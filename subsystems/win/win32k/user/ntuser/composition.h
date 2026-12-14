@@ -194,6 +194,7 @@ VOID IntCompositionDamageWindow(_In_opt_ PWND Wnd);
 VOID IntCompositionPointerChanged(VOID);
 VOID IntCompositionPrepareScreenRead(_In_opt_ HDC hDC);
 VOID IntCompositionScreenReadServed(_In_ ULONG Request);
+VOID IntCompositionContentTaken(VOID);
 VOID IntCompositionAnimateMove(_In_opt_ PWND Wnd, _In_opt_ const RECTL *From);
 VOID IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd);
 VOID IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom);

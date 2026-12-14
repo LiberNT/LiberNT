@@ -70,6 +70,7 @@ extern void func_pointer_image(void);
 extern void func_glass_tint(void);
 extern void func_remote_materials(void);
 extern void func_scene_cache(void);
+extern void func_screen_copy(void);
 extern void func_screen_reads(void);
 extern void func_screen_reads_restart(void);
 extern void func_material_key(void);
@@ -144,6 +145,7 @@ const struct test winetest_testlist[] =
     { "glass_tint", func_glass_tint },
     { "remote_materials", func_remote_materials },
     { "scene_cache", func_scene_cache },
+    { "screen_copy", func_screen_copy },
     { "screen_reads", func_screen_reads },
     { "material_key", func_material_key },
     { "theme_glass", func_theme_glass },
