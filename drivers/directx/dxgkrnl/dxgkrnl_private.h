@@ -2348,6 +2348,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     LIST_ENTRY                  ViewListHead;
     LIST_ENTRY                  ViewListEntry;
     volatile LONG               ViewCount;
+    LIST_ENTRY                  StreamWaiterListHead;
     /* A shared object's state lives in a core that belongs to no device; every holder, the creator included, holds a view of it. */
     PDXGKRNL_ADAPTER            CoreAdapter;
     LUID                        CoreAdapterLuid;
@@ -2368,6 +2369,13 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     KSPIN_LOCK                  PeriodicSignalLock;
     LIST_ENTRY                  PeriodicListEntry;
 } DXGKRNL_SYNC_OBJECT, *PDXGKRNL_SYNC_OBJECT;
+
+/* A context stream that waits for a shared fence, on whichever device. */
+typedef struct _DXGKRNL_SYNC_STREAM_WAITER
+{
+    LIST_ENTRY Link;
+    PDXGKRNL_DEVICE Device;
+} DXGKRNL_SYNC_STREAM_WAITER, *PDXGKRNL_SYNC_STREAM_WAITER;
 
 #include "context_sync.h"
 
@@ -3613,6 +3621,24 @@ DxgkpReferenceSyncObjectView(
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObj,
     _Out_opt_ PDXGKRNL_DEVICE *ViewDevice,
     _Out_opt_ D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS *ViewFlags);
+
+BOOLEAN
+DxgkSyncObjectIsSharedFence(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
+
+VOID
+DxgkSyncLinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_SYNC_STREAM_WAITER Waiter);
+
+VOID
+DxgkSyncUnlinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_STREAM_WAITER Waiter);
+
+VOID
+DxgkSyncWakeStreamWaiters(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
 
 VOID
 DxgkSyncWakeViews(

@@ -1,11 +1,45 @@
 /*
  * PROJECT:     LiberNT Direct3D 12 runtime
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Runtime data of the resources and heaps Direct3D 12 shares, read by both runtimes
+ * PURPOSE:     Runtime data of the resources and heaps Direct3D 11 and 12 share, read by both runtimes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
+
+/* The runtime data of a shared 2D texture, as Direct3D 11 lays it out. */
+static const UINT native_shared_texture_signature = 0x54313144;
+
+struct NativeSharedTextureData
+{
+    UINT signature;
+    UINT version;
+    D3D11_TEXTURE2D_DESC desc;
+    D3DKMT_HANDLE keyed_mutex;
+    D3DKMT_HANDLE keyed_sync;
+};
+
+static_assert(sizeof(NativeSharedTextureData) == 60, "32-bit and 64-bit processes share this data");
+
+/* The same for a shared buffer, 1D or 3D texture. */
+static const UINT native_shared_resource_signature = 0x52313144;
+
+struct NativeSharedResourceData
+{
+    UINT signature;
+    UINT version;
+    D3D11_RESOURCE_DIMENSION dimension;
+    union
+    {
+        D3D11_BUFFER_DESC buffer;
+        D3D11_TEXTURE1D_DESC texture1d;
+        D3D11_TEXTURE3D_DESC texture3d;
+    } desc;
+    D3DKMT_HANDLE keyed_mutex;
+    D3DKMT_HANDLE keyed_sync;
+};
+
+static_assert(sizeof(NativeSharedResourceData) == 56, "32-bit and 64-bit processes share this data");
 
 static const UINT native12_shared_object_signature = 0x53323144;
 

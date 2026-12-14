@@ -139,6 +139,12 @@ DxgkContextSyncCoreAdmitFenceValues(
     _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray);
 
 VOID
+DxgkContextSyncCoreAdvanceFence(
+    _Inout_ PDXGK_CONTEXT_SYNC_CORE_OBJECT Object,
+    _In_ UINT64 Value,
+    _In_ BOOLEAN AllowRewind);
+
+VOID
 DxgkContextSyncCoreAdmitSignal(
     _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
     _In_ ULONG ObjectCount);

@@ -64,6 +64,7 @@ extern void func_update_rules(void);
 extern void func_video_textures(void);
 extern void func_va_bits(void);
 extern void func_variant_heap(void);
+extern void func_keyed_release(void);
 extern void func_video_decode(void);
 extern void func_video_process(void);
 extern void func_vertex_fetch(void);
@@ -154,6 +155,7 @@ const struct test winetest_testlist[] =
     { "video_textures", func_video_textures },
     { "va_bits", func_va_bits },
     { "variant_heap", func_variant_heap },
+    { "keyed_release", func_keyed_release },
     { "video_decode", func_video_decode },
     { "video_process", func_video_process },
     { "vertex_fetch", func_vertex_fetch },

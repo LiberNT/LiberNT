@@ -177,31 +177,6 @@ static DXGI_FORMAT NativeDepthResourceFormat(DXGI_FORMAT format)
     }
 }
 
-struct NativeSharedTextureData
-{
-    UINT signature;
-    UINT version;
-    D3D11_TEXTURE2D_DESC desc;
-    D3DKMT_HANDLE keyed_mutex;
-};
-
-static const UINT native_shared_texture_signature = 0x54313144;
-
-struct NativeSharedResourceData
-{
-    UINT signature;
-    UINT version;
-    D3D11_RESOURCE_DIMENSION dimension;
-    union
-    {
-        D3D11_BUFFER_DESC buffer;
-        D3D11_TEXTURE1D_DESC texture1d;
-        D3D11_TEXTURE3D_DESC texture3d;
-    } desc;
-    D3DKMT_HANDLE keyed_mutex;
-};
-
-static const UINT native_shared_resource_signature = 0x52313144;
 static_assert(sizeof(Native12SharedObjectData) != sizeof(NativeSharedTextureData)
         && sizeof(Native12SharedObjectData) != sizeof(NativeSharedResourceData)
         && sizeof(Native12SharedObjectData) != sizeof(DWM_DX_SHARED_SURFACE_INFO), "Shared runtime data sizes must differ");
@@ -1157,8 +1132,8 @@ class NativeKeyedMutex final : public IDXGIKeyedMutex
     bool *held;
     UINT64 fence_value = 0;
 public:
-    /* The fence a shared NT handle carries next to the mutex: whoever releases
-     * the mutex names the value its rendering signals. */
+    /* The fence shared next to the mutex: whoever releases the mutex names the
+     * value its rendering signals. */
     D3DKMT_HANDLE sync = 0;
     NativeKeyedMutex(ID3D11Resource *r, NativeDevice *d, NativeTextureResource *x, D3DKMT_HANDLE *k, bool *h)
         : resource(r), device(d), dxgi(x), keyed_mutex(k), held(h) {}
@@ -1198,6 +1173,38 @@ static HRESULT NativeCreateNtKeyedMutex(D3DKMT_HANDLE km_device, D3DKMT_HANDLE *
     return hr;
 }
 
+static HRESULT NativeCreateKeyedMutex(D3DKMT_HANDLE km_device, D3DKMT_HANDLE *mutex, D3DKMT_HANDLE *sync,
+        D3DKMT_HANDLE *shared_mutex, D3DKMT_HANDLE *shared_sync)
+{
+    D3DKMT_CREATEKEYEDMUTEX keyed = {};
+    HRESULT hr = StatusToHresult(D3DKMTCreateKeyedMutex(&keyed));
+    if (FAILED(hr)) return hr;
+    *mutex = keyed.hKeyedMutex;
+    *shared_mutex = keyed.hSharedHandle;
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 fence = {};
+    fence.hDevice = km_device;
+    fence.Info.Type = D3DDDI_FENCE;
+    fence.Info.Flags.Shared = 1;
+    if (FAILED(hr = StatusToHresult(D3DKMTCreateSynchronizationObject2(&fence)))) return hr;
+    *sync = fence.hSyncObject;
+    *shared_sync = fence.Info.SharedHandle;
+    return S_OK;
+}
+
+static HRESULT NativeOpenKeyedMutex(D3DKMT_HANDLE shared_mutex, D3DKMT_HANDLE shared_sync, D3DKMT_HANDLE *mutex,
+        D3DKMT_HANDLE *sync)
+{
+    D3DKMT_OPENKEYEDMUTEX keyed = {};
+    keyed.hSharedHandle = shared_mutex;
+    HRESULT hr = StatusToHresult(D3DKMTOpenKeyedMutex(&keyed));
+    if (FAILED(hr)) return hr;
+    *mutex = keyed.hKeyedMutex;
+    D3DKMT_OPENSYNCHRONIZATIONOBJECT fence = {};
+    fence.hSharedHandle = shared_sync;
+    if (SUCCEEDED(hr = StatusToHresult(D3DKMTOpenSynchronizationObject(&fence)))) *sync = fence.hSyncObject;
+    return hr;
+}
+
 static DXGI_USAGE NativeCpuUsage(D3D11_USAGE usage)
 {
     return usage == D3D11_USAGE_DYNAMIC ? DXGI_CPU_ACCESS_DYNAMIC : usage == D3D11_USAGE_STAGING ? DXGI_CPU_ACCESS_SCRATCH : DXGI_CPU_ACCESS_NONE;
@@ -1218,8 +1225,9 @@ static HRESULT NativeLegacySharedHandle(NativeDevice *device, D3D10DDI_HRTRESOUR
 }
 
 static void NativeReleaseSharedState(NativeDevice *device, D3D10DDI_HRTRESOURCE runtime_handle, bool registered,
-        D3DKMT_HANDLE keyed_mutex)
+        D3DKMT_HANDLE keyed_mutex, D3DKMT_HANDLE keyed_sync)
 {
+    NativeDestroySync(keyed_sync);
     if (keyed_mutex)
     {
         D3DKMT_DESTROYKEYEDMUTEX destroy = {};
@@ -1254,7 +1262,7 @@ public:
     {
         NativeLock guard(device);
         if (created) device->functions.pfnDestroyResource(device->driver_device, handle);
-        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex);
+        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex, dxgi_keyed_mutex.sync);
         HeapFree(GetProcessHeap(), 0, handle.pDrvPrivate);
         HeapFree(GetProcessHeap(), 0, mapped);
     }
@@ -1461,12 +1469,21 @@ HRESULT STDMETHODCALLTYPE NativeKeyedMutex::AcquireSync(UINT64 key, DWORD millis
 HRESULT STDMETHODCALLTYPE NativeKeyedMutex::ReleaseSync(UINT64 key)
 {
     if (!*held) return DXGI_ERROR_INVALID_CALL;
-    device->context->Flush();
-    /* TODO: signal the fence from the GPU instead of waiting for it; a context torn down drops its queued signals and would strand the next owner */
-    D3DKMT_WAITFORIDLE idle = {};
-    idle.hDevice = device->km_device;
-    NTSTATUS status = D3DKMTWaitForIdle(&idle);
-    if (status != STATUS_SUCCESS) return StatusToHresult(status);
+    HRESULT hr = E_NOTIMPL;
+    NTSTATUS status;
+    {
+        NativeLock guard(device);
+        device->context->Flush();
+        if (sync && device->signal_fence) hr = device->signal_fence(device->runtime_device, sync, fence_value + 1);
+    }
+    if (SUCCEEDED(hr)) ++fence_value;
+    else
+    {
+        D3DKMT_WAITFORIDLE idle = {};
+        idle.hDevice = device->km_device;
+        status = D3DKMTWaitForIdle(&idle);
+        if (status != STATUS_SUCCESS) return StatusToHresult(status);
+    }
     D3DKMT_RELEASEKEYEDMUTEX release = {};
     release.hKeyedMutex = *keyed_mutex;
     release.Key = key;
@@ -1514,7 +1531,7 @@ public:
     {
         NativeLock guard(device);
         if (created) device->functions.pfnDestroyResource(device->driver_device, handle);
-        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex);
+        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex, dxgi_keyed_mutex.sync);
         HeapFree(GetProcessHeap(), 0, handle.pDrvPrivate);
         HeapFree(GetProcessHeap(), 0, mapped);
         if (tile_pool) NativeDropResource(tile_pool);
@@ -3230,7 +3247,7 @@ public:
         NativeLock guard(device);
         if (map_shadow) map_shadow->Release();
         if (created) device->functions.pfnDestroyResource(device->driver_device, handle);
-        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex);
+        NativeReleaseSharedState(device, runtime_handle, registered, keyed_mutex, dxgi_keyed_mutex.sync);
         HeapFree(GetProcessHeap(), 0, handle.pDrvPrivate);
         if (tile_pool) NativeDropResource(tile_pool);
     }
@@ -3737,7 +3754,8 @@ static bool NativeTextureFlagsValid(D3D_FEATURE_LEVEL feature_level, UINT misc, 
 }
 
 static HRESULT NativeRegisterSharedResource(NativeDevice *device, D3D10DDI_HRTRESOURCE runtime_handle,
-        D3D11_RESOURCE_DIMENSION dimension, const void *desc, SIZE_T size, UINT misc, D3DKMT_HANDLE *keyed_mutex)
+        D3D11_RESOURCE_DIMENSION dimension, const void *desc, SIZE_T size, UINT misc, D3DKMT_HANDLE *keyed_mutex,
+        D3DKMT_HANDLE *keyed_sync)
 {
     NativeSharedResourceData data = {};
     data.signature = native_shared_resource_signature;
@@ -3746,11 +3764,8 @@ static HRESULT NativeRegisterSharedResource(NativeDevice *device, D3D10DDI_HRTRE
     memcpy(&data.desc, desc, size);
     if (misc & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)
     {
-        D3DKMT_CREATEKEYEDMUTEX keyed = {};
-        HRESULT hr = StatusToHresult(D3DKMTCreateKeyedMutex(&keyed));
+        HRESULT hr = NativeCreateKeyedMutex(device->km_device, keyed_mutex, keyed_sync, &data.keyed_mutex, &data.keyed_sync);
         if (FAILED(hr)) return hr;
-        *keyed_mutex = keyed.hKeyedMutex;
-        data.keyed_mutex = keyed.hSharedHandle;
     }
     D3DKMT_CREATEALLOCATIONFLAGS flags = {};
     flags.CreateShared = 1;
@@ -3861,7 +3876,8 @@ HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
     if (normalized.MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
     {
         hr = NativeRegisterSharedResource(this, buffer->runtime_handle, D3D11_RESOURCE_DIMENSION_BUFFER,
-                &buffer->desc, sizeof(buffer->desc), normalized.MiscFlags, &buffer->keyed_mutex);
+                &buffer->desc, sizeof(buffer->desc), normalized.MiscFlags, &buffer->keyed_mutex,
+                &buffer->dxgi_keyed_mutex.sync);
         if (FAILED(hr)) { buffer->Release(); return hr; }
         buffer->registered = true;
     }
@@ -4168,7 +4184,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateTexture1D(const D3D11_TEXTURE1D_DE
     if (input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
     {
         hr = NativeRegisterSharedResource(this, texture->runtime_handle, D3D11_RESOURCE_DIMENSION_TEXTURE1D,
-                &texture->desc, sizeof(texture->desc), input->MiscFlags, &texture->keyed_mutex);
+                &texture->desc, sizeof(texture->desc), input->MiscFlags, &texture->keyed_mutex,
+                &texture->dxgi_keyed_mutex.sync);
         if (FAILED(hr)) { texture->Release(); return hr; }
         texture->registered = true;
     }
@@ -4243,7 +4260,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateTexture3D(const D3D11_TEXTURE3D_DE
     if (input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
     {
         hr = NativeRegisterSharedResource(this, texture->runtime_handle, D3D11_RESOURCE_DIMENSION_TEXTURE3D,
-                &texture->desc, sizeof(texture->desc), input->MiscFlags, &texture->keyed_mutex);
+                &texture->desc, sizeof(texture->desc), input->MiscFlags, &texture->keyed_mutex,
+                &texture->dxgi_keyed_mutex.sync);
         if (FAILED(hr)) { texture->Release(); return hr; }
         texture->registered = true;
     }
@@ -4430,11 +4448,9 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     }
     else if (input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)
     {
-        D3DKMT_CREATEKEYEDMUTEX keyed = {};
-        HRESULT keyed_hr = StatusToHresult(D3DKMTCreateKeyedMutex(&keyed));
+        HRESULT keyed_hr = NativeCreateKeyedMutex(km_device, &texture->keyed_mutex, &texture->dxgi_keyed_mutex.sync,
+                &shared_data.keyed_mutex, &shared_data.keyed_sync);
         if (FAILED(keyed_hr)) { texture->Release(); return keyed_hr; }
-        texture->keyed_mutex = keyed.hKeyedMutex;
-        shared_data.keyed_mutex = keyed.hSharedHandle;
     }
     HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &shared_data, sizeof(shared_data));
     if (FAILED(hr))
@@ -4476,7 +4492,7 @@ static bool NativeAllocateMapped(NativeBuffer *, UINT) { return true; }
 
 template<class Object, class Desc>
 static HRESULT NativeOpenSharedObject(NativeDevice *device, D3DKMT_OPENRESOURCE &open, const Desc &desc,
-        UINT subresources, D3DKMT_HANDLE keyed_mutex, REFIID iid, void **out)
+        UINT subresources, D3DKMT_HANDLE keyed_mutex, D3DKMT_HANDLE keyed_sync, REFIID iid, void **out)
 {
     Object *object = new Object(device);
     if (!object) return E_OUTOFMEMORY;
@@ -4505,12 +4521,7 @@ static HRESULT NativeOpenSharedObject(NativeDevice *device, D3DKMT_OPENRESOURCE 
     {
         object->created = true;
         if (keyed_mutex)
-        {
-            D3DKMT_OPENKEYEDMUTEX keyed = {};
-            keyed.hSharedHandle = keyed_mutex;
-            if (SUCCEEDED(hr = StatusToHresult(D3DKMTOpenKeyedMutex(&keyed))))
-                object->keyed_mutex = keyed.hKeyedMutex;
-        }
+            hr = NativeOpenKeyedMutex(keyed_mutex, keyed_sync, &object->keyed_mutex, &object->dxgi_keyed_mutex.sync);
         if (SUCCEEDED(hr)) hr = object->QueryInterface(iid, out);
     }
     object->Release();
@@ -4524,13 +4535,13 @@ HRESULT NativeDevice::OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const Na
     switch (data.dimension)
     {
         case D3D11_RESOURCE_DIMENSION_BUFFER:
-            return NativeOpenSharedObject<NativeBuffer>(this, open, data.desc.buffer, 1, data.keyed_mutex, iid, out);
+            return NativeOpenSharedObject<NativeBuffer>(this, open, data.desc.buffer, 1, data.keyed_mutex, data.keyed_sync, iid, out);
         case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
             return NativeOpenSharedObject<NativeTexture1D>(this, open, data.desc.texture1d,
-                    data.desc.texture1d.MipLevels * data.desc.texture1d.ArraySize, data.keyed_mutex, iid, out);
+                    data.desc.texture1d.MipLevels * data.desc.texture1d.ArraySize, data.keyed_mutex, data.keyed_sync, iid, out);
         case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
             return NativeOpenSharedObject<NativeTexture3D>(this, open, data.desc.texture3d,
-                    data.desc.texture3d.MipLevels, data.keyed_mutex, iid, out);
+                    data.desc.texture3d.MipLevels, data.keyed_mutex, data.keyed_sync, iid, out);
         default:
             return DXGI_ERROR_UNSUPPORTED;
     }
@@ -4771,10 +4782,8 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
                     }
                     else if (data.keyed_mutex)
                     {
-                        D3DKMT_OPENKEYEDMUTEX keyed = {};
-                        keyed.hSharedHandle = data.keyed_mutex;
-                        if (SUCCEEDED(hr = StatusToHresult(D3DKMTOpenKeyedMutex(&keyed))))
-                            texture->keyed_mutex = keyed.hKeyedMutex;
+                        hr = NativeOpenKeyedMutex(data.keyed_mutex, data.keyed_sync, &texture->keyed_mutex,
+                                &texture->dxgi_keyed_mutex.sync);
                     }
                     if (SUCCEEDED(hr)) hr = texture->QueryInterface(iid, out);
                 }

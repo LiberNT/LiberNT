@@ -3252,6 +3252,25 @@ D3DUmdRtWaitLegacyFence(D3DKMT_HANDLE hContext, D3DKMT_HANDLE hSyncObject, UINT6
     Wait.Fence.FenceValue = Value;
     return D3DUmdRtStatusToHresult(pfnWaitForSynchronizationObject2(&Wait));
 }
+
+static HRESULT
+D3DUmdRtSignalLegacyFence(const D3DKMT_HANDLE *Contexts, UINT Count, D3DKMT_HANDLE hSyncObject, UINT64 Value)
+{
+    D3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 Signal;
+    UINT Index;
+
+    if (pfnSignalSynchronizationObject2 == NULL || Count == 0)
+        return E_NOTIMPL;
+    ZeroMemory(&Signal, sizeof(Signal));
+    Signal.hContext = Contexts[0];
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray[0] = hSyncObject;
+    Signal.BroadcastContextCount = Count - 1;
+    for (Index = 1; Index < Count; ++Index)
+        Signal.BroadcastContext[Index - 1] = Contexts[Index];
+    Signal.Fence.FenceValue = Value;
+    return D3DUmdRtStatusToHresult(pfnSignalSynchronizationObject2(&Signal));
+}
 #endif
 
 static HRESULT
@@ -3268,9 +3287,6 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
     if (Device == NULL || hSyncObject == 0)
         return E_INVALIDARG;
     Monitored = D3DUmdRtIsMonitoredFence(Device, hSyncObject);
-    /* TODO: signal a fence that is not monitored */
-    if (!Monitored && !Wait)
-        return E_NOTIMPL;
     EnterCriticalSection(&D3DUmdRtDeviceLock);
     for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
     {
@@ -3306,6 +3322,10 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
             Result = D3DUmdRtStatusToHresult(
                          pfnWaitForSynchronizationObjectFromGpu(&WaitData));
         }
+    }
+    else if (!Monitored)
+    {
+        Result = D3DUmdRtSignalLegacyFence(Contexts, Count, hSyncObject, Value);
     }
     else if (Count != 0)
     {

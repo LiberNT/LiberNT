@@ -1481,8 +1481,8 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     texture.SampleDesc.Count = 1;
     texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
 
-    Native12SharedTextureData shared = {};
-    shared.signature = 0x54313144;
+    NativeSharedTextureData shared = {};
+    shared.signature = native_shared_texture_signature;
     shared.version = 1;
     shared.desc.Width = requested.Width;
     shared.desc.Height = requested.Height;
