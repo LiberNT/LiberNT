@@ -3712,6 +3712,28 @@ CdServerIoctl(
 
 static
 NTSTATUS
+CdCheckBindAccess(
+    _In_ PEPROCESS Process,
+    _In_ KPROCESSOR_MODE RequestorMode)
+{
+    HANDLE ProcessHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Process);
+
+    if (RequestorMode == KernelMode)
+        return STATUS_SUCCESS;
+
+    Status = ObOpenObjectByPointer(Process, 0, NULL, PROCESS_DUP_HANDLE, *PsProcessType, UserMode, &ProcessHandle);
+    if (!NT_SUCCESS(Status))
+        return STATUS_ACCESS_DENIED;
+    ZwClose(ProcessHandle);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 CdConnectionIoctl(
     _In_ PFILE_OBJECT FileObject,
     _In_ PIRP Irp,
@@ -3740,6 +3762,14 @@ CdConnectionIoctl(
             if (!NT_SUCCESS(Status))
                 return STATUS_INVALID_PARAMETER;
 
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            Status = CdCheckBindAccess(Process, Irp->RequestorMode);
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
+
             OldIrql = ExAcquireSpinLockExclusive(&CdLock);
             if (CdFindProcess(PsGetCurrentProcess()))
             {
@@ -3751,7 +3781,7 @@ CdConnectionIoctl(
                 if (Target)
                     Status = CdAttachProcess(PsGetCurrentProcess(), Target->Console, FileObject);
                 else
-                    Status = STATUS_ACCESS_DENIED;
+                    Status = STATUS_INVALID_HANDLE;
                 if (NT_SUCCESS(Status) && Target->Console->Server && Target->Console->Server->Windows)
                 {
                     WinConsole = Target->Console;

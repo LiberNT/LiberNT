@@ -203,6 +203,9 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         return TRUE;
 #endif
     case STATUS_INVALID_PARAMETER:
+#ifdef __REACTOS__
+    case STATUS_ACCESS_DENIED:
+#endif
         break;
     default:
         status = STATUS_INVALID_HANDLE;

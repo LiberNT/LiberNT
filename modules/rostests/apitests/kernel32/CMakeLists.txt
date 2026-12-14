@@ -34,6 +34,7 @@ list(APPEND SOURCE
     TermsrvAppInstallMode.c
     ConsoleAlias.c
     ConsoleAllocHandles.c
+    ConsoleAttachAccess.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
