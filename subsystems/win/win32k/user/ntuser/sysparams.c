@@ -1333,7 +1333,7 @@ ReplaceWallpaper:
     gspv.bBootScreenWallpaper = FALSE;
     gspv.bWallpaperApplied = TRUE;
 
-    NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+    NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     IntCompositionDamageWindow(UserGetInputDesktopWindow());
 
 
