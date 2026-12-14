@@ -58,6 +58,7 @@ list(APPEND SOURCE
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c
