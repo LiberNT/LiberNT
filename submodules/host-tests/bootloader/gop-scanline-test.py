@@ -29,8 +29,9 @@ def extract(pattern, what, required=True):
 defines = ''.join(line + '\n' for line in source.splitlines() if line.startswith('#define FW_'))
 transform = extract(r'^typedef struct _FW_GOP_TRANSFORM\n\{.*?^\} FW_GOP_TRANSFORM, \*PFW_GOP_TRANSFORM;', 'FW_GOP_TRANSFORM')
 measure = extract(r'^static\nUINT32\nFwMeasureScanLine\(.*?^\}\n', 'FwMeasureScanLine', required=False)
-select = ''.join(extract(r'^static\nEFI_GRAPHICS_OUTPUT_PROTOCOL\*\n' + name + r'\(.*?^\}\n', name, required=False)
-                 for name in ('FwGetLinearGop', 'FwFindLinearGop'))
+select = ''.join(extract(r'^static\n' + kind + r'\n' + name + r'\(.*?^\}\n', name, required=False)
+                 for kind, name in ((r'EFI_GRAPHICS_OUTPUT_PROTOCOL\*', 'FwGetLinearGop'),
+                                    ('BOOLEAN', 'FwDescribeGop'), ('BOOLEAN', 'FwFindFrameBuffer')))
 handoff = extract(r'^BOOLEAN\nFwGetFrameBuffer\(.*?^\}\n', 'FwGetFrameBuffer')
 
 fixture = r'''
@@ -99,10 +100,12 @@ static EFI_GUID FwGraphicsOutputGuid;
 '''
 
 stub = r'''
+static EFI_GRAPHICS_OUTPUT_PROTOCOL* TransformedGop;
+static FW_GOP_TRANSFORM Transformed;
+
 static PFW_GOP_TRANSFORM FwGetGopTransform(EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop)
 {
-    (void)Gop;
-    return NULL;
+    return Gop == TransformedGop ? &Transformed : NULL;
 }
 
 static EFI_GRAPHICS_OUTPUT_PROTOCOL* LocatedGop;
@@ -301,6 +304,9 @@ static void RunSelect(const char* Case, FAKE_GOP* First, FAKE_GOP* Second, FAKE_
         Check(Data.ScreenWidth == Expected->Info.HorizontalResolution && Data.ScreenHeight == Expected->Info.VerticalResolution,
               Case, "the visible size is the display's mode");
         Check(LocatedGop == &Expected->Protocol, Case, "the PCI location is looked up for the display");
+        Check(Data.LogicalWidth == Expected->Info.HorizontalResolution && Data.LogicalHeight == Expected->Info.VerticalResolution &&
+              Data.Rotation == LoaderFramebufferRotationIdentity && Data.TransformFlags == 0,
+              Case, "the display is not rotated");
     }
     Check(Allocations == 0, Case, "the handle list is freed");
     ListedCount = 0;
@@ -326,7 +332,7 @@ int main(void)
 {
     EFI_BOOT_SERVICES BootServices = { FakeLocate, FakeHandleProtocol, FakeLocateHandleBuffer, FakeFreePool };
     EFI_SYSTEM_TABLE SystemTable = { &BootServices };
-    FAKE_GOP Gop, Splitter, Other;
+    FAKE_GOP Gop, Splitter, Other, Linear;
     UINT8* Before;
     UINT32 Magenta = 0x00FF00FF;
     UINTN i;
@@ -418,6 +424,31 @@ int main(void)
     RunSelect("the first GOP has no mode information", &Splitter, &Gop, &Gop);
     Splitter.Protocol.Mode = NULL;
     RunSelect("the first GOP has no mode", &Splitter, &Gop, &Gop);
+
+    /* A rotated console whose mode no longer matches the linear GOP behind it */
+    Setup(&Linear, 800, 1280, 800, 800, 800 * 1280 * 4, PixelBlueGreenRedReserved8BitPerColor);
+    Splitter.Protocol.Mode = &Splitter.Mode;
+    Splitter.Mode.Info = &Splitter.Info;
+    TransformedGop = &Splitter.Protocol;
+    Transformed.LinearGop = &Linear.Protocol;
+    Transformed.Flags = FW_GOP_TRANSFORM_FIXED_SCANOUT;
+    Transformed.Rotation = LoaderFramebufferRotation90;
+    Transformed.LogicalWidth = 800;
+    Transformed.LogicalHeight = 600;
+    RunSelect("the first GOP's rotated mode does not match its frame buffer", &Splitter, &Gop, &Gop);
+    Transformed.Rotation = LoaderFramebufferRotation180;
+    RunSelect("the first GOP's turned mode does not match its frame buffer", &Splitter, &Gop, &Gop);
+    Transformed.Rotation = LoaderFramebufferRotation90;
+    Transformed.LogicalWidth = 1280;
+    Transformed.LogicalHeight = 800;
+    Linear.Mode.FrameBufferSize = 800 * 1279 * 4;
+    RunSelect("the first GOP's rotated mode does not fit its frame buffer", &Splitter, &Gop, &Gop);
+    Linear.Info.PixelFormat = PixelBltOnly;
+    RunSelect("the linear GOP behind the first GOP only draws through Blt", &Splitter, &Gop, &Gop);
+    TransformedGop = NULL;
+    free(Linear.Memory);
+
+    Splitter.Protocol.Mode = NULL;
     Gop.Mode.FrameBufferBase = 0;
     RunSelect("no GOP has a frame buffer", &Splitter, &Gop, NULL);
     free(Splitter.Memory);
