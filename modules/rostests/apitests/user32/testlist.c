@@ -204,6 +204,7 @@ extern void func_SetProp(void);
 extern void func_StructPadding(void);
 extern void func_SetScrollInfo(void);
 extern void func_SetScrollRange(void);
+extern void func_SetWorkAreaBuffer(void);
 extern void func_SetWindowPlacement(void);
 extern void func_SharedInputLanguage(void);
 extern void func_ShellHookDestroy(void);
@@ -451,6 +452,7 @@ const struct test winetest_testlist[] =
     { "StructPadding", func_StructPadding },
     { "SetScrollInfo", func_SetScrollInfo },
     { "SetScrollRange", func_SetScrollRange },
+    { "SetWorkAreaBuffer", func_SetWorkAreaBuffer },
     { "SetWindowPlacement", func_SetWindowPlacement },
     { "SharedInputLanguage", func_SharedInputLanguage },
     { "ShellHookDestroy", func_ShellHookDestroy },
