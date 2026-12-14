@@ -115,6 +115,11 @@ static VOID FwGetGopPciLocation(EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop, PCM_FR
     (void)Data;
     LocatedGop = ConsoleGop;
 }
+
+__attribute__((unused)) static VOID FwRaiseGopMode(EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop)
+{
+    (void)ConsoleGop;
+}
 '''
 
 harness = r'''
