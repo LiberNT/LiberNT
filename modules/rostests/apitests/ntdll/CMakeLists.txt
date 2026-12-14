@@ -84,6 +84,7 @@ list(APPEND SOURCE
     LdrForwarderPath.c
     LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
+    LdrImageFileOptions.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
