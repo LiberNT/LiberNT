@@ -749,13 +749,13 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
             return TRUE;
         }
 
-        if (monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
+        if (!g_shadowTheme && monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
             shadowLeft = workLeft;
-        if (monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
+        if (!g_shadowTheme && monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
             shadowTop = workTop;
-        if (monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
+        if (!g_shadowTheme && monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
             shadowRight = workRight;
-        if (monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
+        if (!g_shadowTheme && monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
             shadowBottom = workBottom;
     }
 
