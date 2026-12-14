@@ -34,6 +34,7 @@ option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
+option(HOST_TEST_SAMSRV "Run native security account manager tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
@@ -148,6 +149,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALEXT)
     add_subdirectory(halext)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SAMSRV)
+    add_subdirectory(samsrv)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
