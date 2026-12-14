@@ -453,7 +453,7 @@ SampSetupCreateUserAccount(HANDLE hDomainKey,
                               KEY_ALL_ACCESS,
                               &hAccountKey);
     if (!NT_SUCCESS(Status))
-        return Status;
+        goto done;
 
     Status = SampRegSetValue(hAccountKey,
                              L"F",
