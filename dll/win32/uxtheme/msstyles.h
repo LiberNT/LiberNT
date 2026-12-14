@@ -93,6 +93,7 @@ typedef struct _THEME_FILE {
     struct _LNT_MSSTYLES *style;
     struct _THEME_VALUE **values;
     BOOL loaded;
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
 #endif
 } THEME_FILE, *PTHEME_FILE;
 

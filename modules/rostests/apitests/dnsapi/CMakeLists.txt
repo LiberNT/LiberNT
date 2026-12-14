@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AddressName.c
     DnsQuery.c
     HostsFile.c
     ResolverCore.c

@@ -88,6 +88,38 @@ RemoveRight(LSA_HANDLE Policy, PSID Sid, ULONG Index)
     return LsaRemoveAccountRights(Policy, Sid, FALSE, &Right, 1);
 }
 
+static
+VOID
+TestAccountMissing(VOID)
+{
+    LSA_OBJECT_ATTRIBUTES Attributes = { 0 };
+    LSA_UNICODE_STRING Right;
+    LSA_HANDLE Policy = NULL;
+    PSID Sid = NULL;
+    NTSTATUS Status;
+
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES, &Policy);
+    ok(Status == STATUS_SUCCESS, "LsaOpenPolicy for lookup returned 0x%lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    if (!ConvertStringSidToSidW(L"S-1-5-21-1-2-3-4244", &Sid))
+    {
+        ok(FALSE, "ConvertStringSidToSid failed with %lu\n", GetLastError());
+        LsaClose(Policy);
+        return;
+    }
+
+    RtlInitUnicodeString((PUNICODE_STRING)&Right, TestPrivileges[0]);
+    Status = LsaRemoveAccountRights(Policy, Sid, FALSE, &Right, 1);
+    ok(Status == STATUS_OBJECT_NAME_NOT_FOUND, "Removing from a SID without an account returned 0x%lx\n", Status);
+
+    Status = LsaRemoveAccountRights(Policy, Sid, FALSE, &Right, 1);
+    ok(Status == STATUS_OBJECT_NAME_NOT_FOUND, "Removing again returned 0x%lx\n", Status);
+
+    LocalFree(Sid);
+    LsaClose(Policy);
+}
+
 START_TEST(LsaAccountRights)
 {
     LSA_OBJECT_ATTRIBUTES Attributes = { 0 };
@@ -147,4 +179,5 @@ Cleanup:
     RemoveExistingRights(Policy, Sid);
     LocalFree(Sid);
     LsaClose(Policy);
+    TestAccountMissing();
 }

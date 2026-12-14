@@ -97,7 +97,7 @@ WorldExpectClean(TEST_WORLD *World, ULONG Frames)
     CHECK(WorldCheck(World) == 0);
     CHECK(MI_ATOMIC_READ64(&World->System.CommittedPages) == 0);
     CHECK(MiPfnListCount(&World->System.Pfn, MiPageModified) == 0);
-    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - 2 - World->WindowPages);
+    CHECK(MiPfnAvailablePages(&World->System.Pfn) == Frames - WORLD_RESERVED_FRAMES - World->WindowPages);
     if (World->System.PageFile != NULL)
         CHECK(World->System.PageFile->SlotsInUse == 0);
 }
@@ -2008,6 +2008,42 @@ PagingAgingAndSoftFaults(void)
 
 static
 void
+PagingAgingFlushesOnce(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE Space;
+    ULONG64 Base = 0;
+    LONG64 Invalidations;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 2048, 1, 100000);
+    World.Machine.StrictTlb = TRUE;
+    WorldAttachPageFile(&World, 1200);
+    ProcessCreate(&World, &Space);
+
+    CHECK(NT_SUCCESS(Alloc(&Space, &Base, 1100 * 4096, MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE)));
+    for (i = 0; i < 1100; i++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, i + 100)));
+
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(MiTrimAddressSpace(&Space, 1100, FALSE) == 0);
+    CHECK(World.Machine.TlbInvalidations - Invalidations == 1);
+
+    for (i = 0; i < 1100; i += 100)
+        CHECK(UserRead64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, &Status) == i + 100);
+    CHECK(MiTrimAddressSpace(&Space, 1100, FALSE) == 1089);
+    CHECK(MI_ATOMIC_READ64(&Space.ResidentPages) == 11);
+    for (i = 0; i < 1100; i++)
+        CHECK(UserRead64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, &Status) == i + 100);
+
+    ProcessDestroy(&World, &Space);
+    WorldExpectClean(&World, 2048);
+    WorldDestroy(&World);
+}
+
+static
+void
 PagingInPageError(void)
 {
     TEST_WORLD World;
@@ -2300,6 +2336,7 @@ TestPaging(void)
 {
     PagingRoundTrip();
     PagingAgingAndSoftFaults();
+    PagingAgingFlushesOnce();
     PagingInPageError();
     PagingCleanPrivateAccounting();
     PagingCommitExpansion();

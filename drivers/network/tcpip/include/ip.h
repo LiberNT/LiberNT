@@ -87,6 +87,7 @@ typedef struct _IP_PACKET {
     PVOID Data;                         /* Current pointer into packet data */
     UINT TotalSize;                     /* Total amount of data in packet (IP header and data) */
     UINT Position;                      /* Current logical offset into packet */
+    UINT LargestFragment;               /* Largest fragment it was received in, 0 if it was not reassembled */
     PNDIS_PACKET NdisPacket;            /* Pointer to NDIS packet */
     IP_ADDRESS SrcAddr;                 /* Source address */
     IP_ADDRESS DstAddr;                 /* Destination address */

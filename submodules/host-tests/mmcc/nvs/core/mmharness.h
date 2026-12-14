@@ -14,6 +14,9 @@
 #include <pthread.h>
 #include <time.h>
 
+/* Frame 0 stays out of the database; system space owns the root. */
+#define WORLD_RESERVED_FRAMES (1 + MiPtRootFrames(MiArchDescribe()))
+
 extern int TestFailures;
 extern int TestChecks;
 extern _Thread_local ULONG64 MiHostIrqlRaises;

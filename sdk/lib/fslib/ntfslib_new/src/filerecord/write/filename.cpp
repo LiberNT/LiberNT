@@ -483,7 +483,6 @@ FileRecord::SynchronizeFileNameInformation(
     if (Header->BaseFileRecord != 0)
     {
         /* An extension record holds no names; its base record carries them. */
-        ASSERT(BaseRecordOwner);
         return BaseRecordOwner
             ? BaseRecordOwner->SynchronizeFileNameInformation(Fields,
                                                               AllocatedSize,
@@ -491,7 +490,7 @@ FileRecord::SynchronizeFileNameInformation(
                                                               EaInformation,
                                                               ReparseTag,
                                                               StorageFlags)
-            : STATUS_SUCCESS;
+            : STATUS_FILE_CORRUPT_ERROR;
     }
     if (FileNameUpdatesDeferred)
     {

@@ -738,8 +738,13 @@ LsapCopyLocalGroups(
     ULONG i;
     NTSTATUS Status;
 
-    LocalGroupsLength = sizeof(TOKEN_GROUPS) +
-                        (ClientGroupsCount - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
+    ASSERT(ClientGroupsCount != 0);
+
+    if (ClientGroupsCount > (MAXULONG - FIELD_OFFSET(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        return STATUS_INVALID_PARAMETER;
+
+    LocalGroupsLength = FIELD_OFFSET(TOKEN_GROUPS, Groups) +
+                        ClientGroupsCount * sizeof(SID_AND_ATTRIBUTES);
     LocalGroups = RtlAllocateHeap(RtlGetProcessHeap(),
                                   HEAP_ZERO_MEMORY,
                                   LocalGroupsLength);
@@ -757,6 +762,11 @@ LsapCopyLocalGroups(
     if (!NT_SUCCESS(Status))
         goto done;
 
+    if (LocalGroups->GroupCount != ClientGroupsCount)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto done;
+    }
 
     SidHeaderLength  = RtlLengthRequiredSid(0);
     SidHeader = RtlAllocateHeap(RtlGetProcessHeap(),
@@ -780,6 +790,12 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
             goto done;
 
+        if (!RtlValidSid(SidHeader))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto done;
+        }
+
         SidLength = RtlLengthSid(SidHeader);
         TRACE("Sid %lu: Length %lu\n", i, SidLength);
 
@@ -800,6 +816,13 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            goto done;
+        }
+
+        if (!RtlValidSid(DstSid) || RtlLengthSid(DstSid) != SidLength)
+        {
+            RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            Status = STATUS_INVALID_PARAMETER;
             goto done;
         }
 
@@ -1077,6 +1100,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1106,6 +1130,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 

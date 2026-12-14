@@ -341,6 +341,8 @@ SampCreateAccountSid(IN PSAM_DB_OBJECT DomainObject,
 
     *AccountSid = AppendRidToSid(DomainSid,
                                  ulRelativeId);
+    if (*AccountSid == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
 
 done:
     if (DomainSid != NULL)

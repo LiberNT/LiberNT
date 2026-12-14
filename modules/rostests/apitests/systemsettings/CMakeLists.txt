@@ -1,10 +1,12 @@
 
 list(APPEND SOURCE
     AddAccountMembership.c
+    Backdrop.c
     DefaultAppPage.c
     BackgroundGallery.c
     ContentScrollBar.c
     RemoteDesktopPage.c
+    SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c
     SettingsColdFocus.c

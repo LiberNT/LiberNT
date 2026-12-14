@@ -74,6 +74,7 @@ struct wined3d_adapter
     char wddm_driver[512];
     char wddm_description[512];
     BOOL wddm_identifier_queried;
+    BOOL software_rasterizer;
 };
 
 static int Queries;
@@ -122,7 +123,7 @@ static void Base(struct wined3d_adapter_identifier *Identifier, char *Driver, un
 
 int main(void)
 {
-    static struct wined3d_adapter First, Second, Silent;
+    static struct wined3d_adapter First, Second, Silent, Software;
     struct wined3d_adapter_identifier Identifier;
     char Driver[64], Description[64], Small[8];
 
@@ -133,6 +134,9 @@ int main(void)
     Second.kmt_adapter = 2;
     Silent = First;
     Silent.kmt_adapter = 3;
+    Software = First;
+    Software.kmt_adapter = 4;
+    Software.software_rasterizer = TRUE;
 
     Base(&Identifier, Driver, sizeof(Driver), Description, sizeof(Description));
     wined3d_adapter_apply_wddm_identifier(&First, &Identifier);
@@ -161,6 +165,15 @@ int main(void)
     Check(Queries == 2, "another adapter asks for its own identity");
     Check(Identifier.device_id == 0x27bc && !strcmp(Description, "Kernel adapter 2"), "another adapter reports its own identity");
 
+    Base(&Identifier, Driver, sizeof(Driver), Description, sizeof(Description));
+    wined3d_adapter_apply_wddm_identifier(&Software, &Identifier);
+    Check(Identifier.vendor_id == 0x1234 && Identifier.device_id == 0x1111, "a software rasterizer doesn't take the identity of the display hardware");
+    Software.wddm_identifier.vendor_id = 0x1414;
+    Software.wddm_identifier.device_id = 0x008c;
+    wined3d_adapter_apply_wddm_identifier(&Software, &Identifier);
+    Check(Identifier.vendor_id == 0x1414 && Identifier.device_id == 0x008c, "a software rasterizer on the software adapter takes its identity");
+
+    Queries = 2;
     KernelAnswers = 0;
     Base(&Identifier, Driver, sizeof(Driver), Description, sizeof(Description));
     wined3d_adapter_apply_wddm_identifier(&Silent, &Identifier);

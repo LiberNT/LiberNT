@@ -60,6 +60,7 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     RtlEncodableLength.c
+    RtlUserHeapBoundary.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
@@ -67,11 +68,14 @@ list(APPEND SOURCE
     AppendOnlyWrite.c
     BootLog.c
     ConDrvRelativeOpen.c
+    CsrPortHeapState.c
+    CsrProcessCommit.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ExFatRename.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
@@ -84,6 +88,7 @@ list(APPEND SOURCE
     LdrForwarderPath.c
     LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
+    LdrImageFileOptions.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
@@ -94,6 +99,7 @@ list(APPEND SOURCE
     FastFail.c
     load_notifications.c
     LoadAppHive.c
+    LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
@@ -138,6 +144,8 @@ list(APPEND SOURCE
     NtKeDispatcherTransitions.c
     NtKeHandoff.c
     NtKeyedEvent.c
+    ChildDeviceMap.c
+    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
     NtDuplicateTokenQos.c
@@ -191,6 +199,7 @@ list(APPEND SOURCE
     NtSaveKey.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
+    NtSetInformationFile_Rename.c
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c

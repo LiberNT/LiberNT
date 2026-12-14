@@ -1629,6 +1629,7 @@ FT_BEGIN_HEADER
     FT_ULong              glyf_offset;    /* since 2.7.1 */
 
     FT_Bool               is_cff2;        /* since 2.7.1 */
+    FT_Bool               ignore_vvar;
 
 #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
     FT_Bool               doblend;
@@ -1797,6 +1798,9 @@ FT_BEGIN_HEADER
     FT_Bool          linear_def;
     FT_Vector        pp1;
     FT_Vector        pp2;
+#ifdef __REACTOS__
+    FT_Pos           hint_advance_delta;
+#endif
 
     /* the zone where we load our glyphs */
     TT_GlyphZoneRec  base;

@@ -135,13 +135,16 @@ typedef struct _TRAYNOTIFYICONGETRECTRESULT
  * Taskbar WM_COMMAND identifiers
  */
 #define TWM_DOEXITWINDOWS (WM_USER + 342)
+#define TWM_DESKTOPSTATE (WM_USER + 344) /* lParam is 0 when the desktop is raised, 1 when it is not */
 #define TWM_CYCLEFOCUS (WM_USER + 348)
+#define TWM_ISDESKTOPRAISED (WM_USER + 454)
 
 /****************************************************************************
  * ProgMan messages
  */
 #define WM_PROGMAN_OPENSHELLSETTINGS (WM_USER + 22) /* wParam specifies the dialog (and tab page) */
 #define WM_PROGMAN_SAVESTATE         (WM_USER + 77)
+#define WM_PROGMAN_RAISEDESKTOP      (WM_USER + 83) /* wParam is the taskbar to answer, lParam 0 raises and 1 lowers */
 
 /****************************************************************************
  *  IDList Functions

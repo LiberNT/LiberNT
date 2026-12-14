@@ -1484,6 +1484,9 @@
                       FT_UInt  gindex,
                       FT_Int  *avalue )
   {
+    if ( ( (TT_Face)face )->ignore_vvar )
+      return FT_Err_Ok;
+
     return tt_hvadvance_adjust( (TT_Face)face, gindex, avalue, 1 );
   }
 

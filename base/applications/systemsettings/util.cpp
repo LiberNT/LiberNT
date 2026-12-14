@@ -323,6 +323,9 @@ WriteString(HKEY root, LPCWSTR key, LPCWSTR value, const std::wstring &data)
            ERROR_SUCCESS;
 }
 
+static SRWLOCK BroadcastLock = SRWLOCK_INIT;
+static std::vector<HANDLE> Broadcasts;
+
 static DWORD WINAPI
 BroadcastThread(LPVOID parameter)
 {
@@ -344,10 +347,40 @@ BroadcastSetting(LPCWSTR area)
         return;
     CopyMemory(copy, area ? area : L"", size);
     thread = CreateThread(NULL, 0, BroadcastThread, copy, 0, NULL);
-    if (thread)
-        CloseHandle(thread);
-    else
+    if (!thread)
+    {
         BroadcastThread(copy);
+        return;
+    }
+    AcquireSRWLockExclusive(&BroadcastLock);
+    for (size_t i = Broadcasts.size(); i-- > 0;)
+    {
+        if (WaitForSingleObject(Broadcasts[i], 0) != WAIT_OBJECT_0)
+            continue;
+        CloseHandle(Broadcasts[i]);
+        Broadcasts.erase(Broadcasts.begin() + i);
+    }
+    Broadcasts.push_back(thread);
+    ReleaseSRWLockExclusive(&BroadcastLock);
+}
+
+/* The broadcast threads end with the process, so it has to outlive them */
+void
+FinishBroadcasts()
+{
+    std::vector<HANDLE> pending;
+    MSG msg;
+
+    AcquireSRWLockExclusive(&BroadcastLock);
+    pending.swap(Broadcasts);
+    ReleaseSRWLockExclusive(&BroadcastLock);
+    for (HANDLE thread : pending)
+    {
+        /* The broadcast waits on the windows of this thread too */
+        while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1)
+            PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        CloseHandle(thread);
+    }
 }
 
 void

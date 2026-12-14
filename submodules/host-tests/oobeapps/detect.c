@@ -100,22 +100,47 @@ TouchFile(const char *Directory, const char *Name)
         fclose(File);
 }
 
+/* Like Setup, which takes a component as installed when every file of its Detect entry is there */
 static int
 DetectedIn(const char *Directory, const char *Detect)
 {
-    char Path[MAX_LINE];
-    size_t Length;
+    char Files[MAX_LINE], Path[MAX_LINE * 2];
+    char *File;
 
-    if (strncmp(Detect, "%11%\\", 5) != 0)
-        return -1;
-    snprintf(Path, sizeof(Path), "%s/%s", Directory, Detect + 5);
-    Length = strlen(Path);
-    while (Length && (Path[Length - 1] == '"' || isspace((unsigned char)Path[Length - 1])))
-        Path[--Length] = '\0';
-    return access(Path, F_OK) == 0;
+    snprintf(Files, sizeof(Files), "%s", Detect);
+    for (File = strtok(Files, "\", "); File; File = strtok(NULL, "\", "))
+    {
+        if (strncmp(File, "%11%\\", 5) != 0)
+            return -1;
+        snprintf(Path, sizeof(Path), "%s/%s", Directory, File + 5);
+        if (access(Path, F_OK) != 0)
+            return 0;
+    }
+    return 1;
 }
 
-/* An image that ships the Basic Render Direct3D drivers without the software graphics package still offers it */
+static void
+CheckLlvmpipeDetection(const char *Directory, int Expected, const char *State)
+{
+    int Index;
+
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Detect;
+
+        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
+            continue;
+        Detect = SectionValue(Index, "Detect");
+        if (!Detect || DetectedIn(Directory, Detect) != Expected)
+        {
+            printf("%s: %s with %s\n", Lines[Index], Expected ? "not detected" : "detected as installed", State);
+            Failures++;
+        }
+    }
+}
+
+/* An image that ships the Basic Render Direct3D drivers without the software graphics package still offers it,
+ * and so does a system with a package from before it carried the Direct3D drivers */
 static void
 CheckSoftwareGraphicsPackage(void)
 {
@@ -129,33 +154,23 @@ CheckSoftwareGraphicsPackage(void)
         Failures++;
         return;
     }
+    TouchFile(Directory, "mesa_llvmpipe.dll");
+    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers");
     TouchFile(Directory, "softgpud3d.dll");
+    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers on an image with the base driver");
     TouchFile(Directory, "softgpud3d12.dll");
+    CheckLlvmpipeDetection(Directory, 1, "the whole package");
+    snprintf(Path, sizeof(Path), "%s/mesa_llvmpipe.dll", Directory);
+    unlink(Path);
+    CheckLlvmpipeDetection(Directory, 0, "only the base Direct3D drivers");
     for (Index = 0; Index < LineCount; Index++)
     {
-        const char *Detect;
-
         if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
             continue;
         Found++;
-        Detect = SectionValue(Index, "Detect");
-        if (!Detect || DetectedIn(Directory, Detect) != 0)
+        if (!SectionHasKey(Index, "SoftwareGraphics"))
         {
-            printf("%s: detected as installed with only the base Direct3D drivers present\n", Lines[Index]);
-            Failures++;
-        }
-    }
-    TouchFile(Directory, "mesa_llvmpipe.dll");
-    for (Index = 0; Index < LineCount; Index++)
-    {
-        const char *Detect;
-
-        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
-            continue;
-        Detect = SectionValue(Index, "Detect");
-        if (!Detect || DetectedIn(Directory, Detect) != 1)
-        {
-            printf("%s: not detected once the package is installed\n", Lines[Index]);
+            printf("%s: Setup does not warn when it is cleared\n", Lines[Index]);
             Failures++;
         }
     }
@@ -167,8 +182,6 @@ CheckSoftwareGraphicsPackage(void)
     snprintf(Path, sizeof(Path), "%s/softgpud3d.dll", Directory);
     unlink(Path);
     snprintf(Path, sizeof(Path), "%s/softgpud3d12.dll", Directory);
-    unlink(Path);
-    snprintf(Path, sizeof(Path), "%s/mesa_llvmpipe.dll", Directory);
     unlink(Path);
     rmdir(Directory);
 }
