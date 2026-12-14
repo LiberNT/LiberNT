@@ -302,6 +302,17 @@ TestSpan(
         RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
 }
 
+/* Windows 11 shows these colors one step off in a channel */
+static
+BOOL
+IsShownAs(
+    _In_ COLORREF Color,
+    _In_ COLORREF Expected)
+{
+    return abs(GetRValue(Color) - GetRValue(Expected)) <= 1 && abs(GetGValue(Color) - GetGValue(Expected)) <= 1 &&
+           abs(GetBValue(Color) - GetBValue(Expected)) <= 1;
+}
+
 /* PaintDesktop places the wallpaper by the screen, whatever window the DC belongs to */
 static
 VOID
@@ -355,8 +366,8 @@ TestPaintDesktopScreenAligned(
         ok(PaintDesktop(Dc), "PaintDesktop failed\n");
         Left = GetPixel(Dc, 20, 20);
         Right = GetPixel(Dc, 380, 20);
-        ok(Left == RGB(0xFF, 0, 0), "the window's left side, left of the screen's middle, shows 0x%06lx, expected red\n", Left);
-        ok(Right == RGB(0, 0, 0xFF), "the window's right side, right of the screen's middle, shows 0x%06lx, expected blue\n", Right);
+        ok(IsShownAs(Left, RGB(0xFF, 0, 0)), "the window's left side, left of the screen's middle, shows 0x%06lx, expected red\n", Left);
+        ok(IsShownAs(Right, RGB(0, 0, 0xFF)), "the window's right side, right of the screen's middle, shows 0x%06lx, expected blue\n", Right);
         ReleaseDC(Wnd, Dc);
         DestroyWindow(Wnd);
     }
@@ -420,7 +431,7 @@ TestShownWithoutBroadcast(
        GetSysColor(COLOR_BACKGROUND));
     ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) failed\n", Path);
     Shown = ShownDesktopColor(Shell, Probe);
-    ok(Shown == RGB(0xFF, 0, 0), "after the wallpaper changed without WM_SETTINGCHANGE the desktop shows 0x%06lx, expected red\n",
+    ok(IsShownAs(Shown, RGB(0xFF, 0, 0)), "after the wallpaper changed without WM_SETTINGCHANGE the desktop shows 0x%06lx, expected red\n",
        Shown);
     if (Style[0])
         RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
