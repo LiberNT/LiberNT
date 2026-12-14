@@ -1209,8 +1209,8 @@ IntDefWindowProc(
 
                 if (wParam == VK_F4) /* Try to close the window */
                 {
-                   PWND top = UserGetAncestor(Wnd, GA_ROOT);
-                   if (!(top->pcls->style & CS_NOCLOSE))
+                   PWND top = pti->MessageQueue->spwndActive;
+                   if (top && !(top->pcls->style & CS_NOCLOSE))
                       UserPostMessage(UserHMGetHandle(top), WM_SYSCOMMAND, SC_CLOSE, 0);
                 }
                 else if (wParam == VK_SNAPSHOT) // Alt-VK_SNAPSHOT?
@@ -1254,7 +1254,11 @@ IntDefWindowProc(
             if (((wParam == VK_MENU || wParam == VK_LMENU || wParam == VK_RMENU)
                  && (pti->MessageQueue->QF_flags & (QF_FMENUSTATUS|QF_FMENUSTATUSBREAK)) == QF_FMENUSTATUS /*iMenuSysKey*/) ||
                  ((wParam == VK_F10) && pti->MessageQueue->QF_flags & QF_FF10STATUS /*iF10Key*/))
-                co_IntSendMessage( UserHMGetHandle(UserGetAncestor( Wnd, GA_ROOT )), WM_SYSCOMMAND, SC_KEYMENU, 0L );
+            {
+                PWND top = UserGetAncestor(Wnd, GA_ROOT);
+                if (top)
+                    co_IntSendMessage(UserHMGetHandle(top), WM_SYSCOMMAND, SC_KEYMENU, 0L);
+            }
             pti->MessageQueue->QF_flags &= ~(QF_FMENUSTATUS|QF_FMENUSTATUSBREAK|QF_FF10STATUS); //iMenuSysKey = iF10Key = 0;
             break;
       }
