@@ -8,6 +8,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME dwm.caption_edge COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-caption-edge-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(dwm.caption_edge PROPERTIES TIMEOUT 60)
+    add_test(NAME win32k.gdi_allocation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gdi-allocation-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(win32k.gdi_allocation PROPERTIES TIMEOUT 300)
     find_program(DWM_GLSLANG glslangValidator)
     if(DWM_GLSLANG)
         add_test(NAME dwm.caption_edge_hlsl COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-caption-edge-test.py
@@ -17,11 +20,27 @@ if(Python3_Interpreter_FOUND)
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
 if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.hook_thread COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hook-thread-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.flush_idle_frame COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/flush-idle-frame-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
 if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.clipboard_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/clipboard-data-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.same_mode_reset COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/same-mode-reset-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.caller_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/caller-data-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.gdi_caller_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gdi-caller-data-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
 if(Python3_Interpreter_FOUND)

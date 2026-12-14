@@ -81,6 +81,7 @@ extern ATOM AtomDwmOpenTransitionCurve;
 extern ATOM AtomDwmMenuTransition;
 extern ATOM AtomDwmMenuTransitionCurve;
 extern ATOM AtomDwmCompositionHold;
+extern ATOM AtomDwmAnimationScale;
 extern ATOM AtomDwmWallpaperDim;
 extern ATOM AtomDwmGlassClip;
 extern ATOM AtomDwmCloseTransition;

@@ -825,6 +825,8 @@ IntGdiLineTo(DC  *dc,
 
                 /* Begin a path */
                 pPath = PATH_CreatePath(2);
+                if (!pPath)
+                    return FALSE;
                 dc->dclevel.flPath |= DCPATH_ACTIVE;
                 dc->dclevel.hPath = pPath->BaseObject.hHmgr;
                 IntGetCurrentPositionEx(dc, &pPath->pos);
@@ -995,6 +997,12 @@ IntGdiPolyline(DC      *dc,
 
                 /* Begin a path */
                 pPath = PATH_CreatePath(Count);
+                if (!pPath)
+                {
+                    EngFreeMem(Points);
+                    DC_vFinishBlit(dc, NULL);
+                    return FALSE;
+                }
                 dc->dclevel.flPath |= DCPATH_ACTIVE;
                 dc->dclevel.hPath = pPath->BaseObject.hHmgr;
                 pPath->pos = pt[0];

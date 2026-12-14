@@ -1406,6 +1406,14 @@ out:
     return status;
 }
 
+VOID nfs41_FreeEntry(
+    IN nfs41_updowncall_entry *entry)
+{
+    if (entry->psec_ctx == &entry->sec_ctx)
+        SeDeleteClientSecurity(&entry->sec_ctx);
+    RxFreePool(entry);
+}
+
 NTSTATUS nfs41_UpcallCreate(
     IN DWORD opcode,
     IN PSECURITY_CLIENT_CONTEXT clnt_sec_ctx,
@@ -1520,6 +1528,8 @@ NTSTATUS nfs41_UpcallWaitForReply(
         ExAcquireFastMutex(&entry->lock);
         if (entry->state == NFS41_DONE_PROCESSING) {
             ExReleaseFastMutex(&entry->lock);
+            status = KeWaitForSingleObject(&entry->cond, Executive,
+                        KernelMode, FALSE, NULL);
             break;
         }
         DbgP("[upcall] abandoning %s entry=%p xid=%lld\n",
@@ -1888,7 +1898,7 @@ NTSTATUS nfs41_downcall(
         }
         ExReleaseFastMutex(&cur->lock);
         nfs41_RemoveEntry(downcallLock, cur);
-        RxFreePool(cur);
+        nfs41_FreeEntry(cur);
         status = STATUS_UNSUCCESSFUL;
         goto out_free;
     }
@@ -1973,10 +1983,9 @@ NTSTATUS nfs41_shutdown_daemon(
     if (status) goto out;
 
     status = nfs41_UpcallWaitForReply(entry, UPCALL_TIMEOUT_DEFAULT);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
 
-    RxFreePool(entry);
+    nfs41_FreeEntry(entry);
 out:
     DbgEx();
     return status;
@@ -2244,11 +2253,12 @@ NTSTATUS nfs41_unmount(
 #endif
     status = nfs41_UpcallCreate(NFS41_UNMOUNT, NULL, session,
         INVALID_HANDLE_VALUE, version, NULL, &entry);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
 
-    nfs41_UpcallWaitForReply(entry, timeout);
-    RxFreePool(entry);
+    status = nfs41_UpcallWaitForReply(entry, timeout);
+    if (status) goto out;
+
+    nfs41_FreeEntry(entry);
 out:
 #ifdef ENABLE_TIMINGS
     print_op_stat("lookup", &lookup, 1);
@@ -2756,7 +2766,6 @@ NTSTATUS nfs41_mount(
     entry->u.Mount.FsAttrs = FsAttrs;
 
     status = nfs41_UpcallWaitForReply(entry, config->timeout);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
     *session = entry->session;
     if (entry->u.Mount.lease_time > config->timeout)
@@ -2766,7 +2775,7 @@ NTSTATUS nfs41_mount(
     status = map_mount_errors(entry->status);
     if (status == STATUS_SUCCESS)
         *version = entry->version;
-    RxFreePool(entry);
+    nfs41_FreeEntry(entry);
 out:
 #ifdef DEBUG_MOUNT
     DbgEx();
@@ -3830,7 +3839,7 @@ retry_on_link:
             FALSE, FALSE, NULL);
         if (entry->u.Open.EaMdl == NULL) {
             status = STATUS_INTERNAL_ERROR;
-            RxFreePool(entry);
+            nfs41_FreeEntry(entry);
             goto out;
         }
         entry->u.Open.EaMdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
@@ -3838,9 +3847,6 @@ retry_on_link:
     }
 
     status = nfs41_UpcallWaitForReply(entry, pVNetRootContext->timeout);
-#ifndef USE_MOUNT_SEC_CONTEXT
-    SeDeleteClientSecurity(&entry->sec_ctx);
-#endif
     if (status) goto out;
 
     if (entry->u.Open.EaMdl) {
@@ -4071,7 +4077,7 @@ retry_on_link:
 
 out_free:
     if (entry)
-        RxFreePool(entry);
+        nfs41_FreeEntry(entry);
 out:
 #ifdef ENABLE_TIMINGS
     t2 = KeQueryPerformanceCounter(NULL);
