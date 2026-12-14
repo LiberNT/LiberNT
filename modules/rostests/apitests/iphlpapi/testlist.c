@@ -55,7 +55,7 @@ const struct test winetest_testlist[] =
     { "GetTcpStatistics",           func_GetTcpStatistics },
     { "GetUdpStatistics",           func_GetUdpStatistics },
     { "IcmpEchoTimeChange",         func_IcmpEchoTimeChange },
-    { "IcmpRequestFlags",         func_IcmpRequestFlags },
+    { "IcmpRequestFlags",           func_IcmpRequestFlags },
     { "icmp",                       func_icmp },
     { "icmp_echo",                  func_icmp_echo },
     { "icmp6_echo",                 func_icmp6_echo },
