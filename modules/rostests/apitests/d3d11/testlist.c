@@ -43,6 +43,8 @@ extern void func_render_formats(void);
 extern void func_sampling(void);
 extern void func_sampling_lod(void);
 extern void func_shader_cache(void);
+extern void func_shader_inputs(void);
+extern void func_shader_methods(void);
 extern void func_hlsl_pow_folding(void);
 extern void func_shared_flags(void);
 extern void func_shared_formats(void);
@@ -139,6 +141,8 @@ const struct test winetest_testlist[] =
     { "sampling", func_sampling },
     { "sampling_lod", func_sampling_lod },
     { "shader_cache", func_shader_cache },
+    { "shader_inputs", func_shader_inputs },
+    { "shader_methods", func_shader_methods },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "shared_flags", func_shared_flags },
     { "shared_formats", func_shared_formats },
