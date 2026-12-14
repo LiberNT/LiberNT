@@ -29,3 +29,16 @@ target_compile_options(halext_tegra30_timer PRIVATE -std=gnu11 -g -Wall -Wextra 
 target_link_options(halext_tegra30_timer PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_tegra30_timer PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.tegra30_timer COMMAND halext_tegra30_timer)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arm64/acpi.h
+    BLOCKS "typedef struct _ARM64_ACPI_MADT_SUBTABLE" "} ARM64_ACPI_MADT,"
+           "typedef struct _ARM64_ACPI_MADT_GENERIC_INTERRUPT" "} ARM64_ACPI_MADT_GENERIC_INTERRUPT,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_code.h SOURCE ${HALEXT_ARMCOMMON}/acpi/arm64.c
+    FUNCTIONS HalpReadUnalignedU64 HalpArm64ParseMadtGicc)
+add_executable(halext_madt_gicc t_madt_gicc.c ${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/madt_gicc_code.h)
+target_compile_options(halext_madt_gicc PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_madt_gicc PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_madt_gicc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.madt_gicc COMMAND halext_madt_gicc)
