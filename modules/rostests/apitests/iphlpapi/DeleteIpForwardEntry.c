@@ -51,6 +51,53 @@ FindRoute(
     return Found;
 }
 
+/*
+ * Calls SetIpForwardEntry2 with an unchanged (MAXDWORD) metric under a token
+ * whose Administrators group is deny-only, and reports the status back.
+ * The unchanged-metric path must not need the writable provider handle,
+ * so a caller without administrator privileges must get the same status
+ * as an administrator - Windows 11 is the reference for which one that is.
+ */
+static
+DWORD
+SetUnchangedMetricAsRestrictedUser(
+    _In_ const MIB_IPFORWARD_ROW2 *Row)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = SECURITY_NT_AUTHORITY;
+    PSID AdminsSid = NULL;
+    SID_AND_ATTRIBUTES DenyOnly = {0};
+    HANDLE Token = NULL, Restricted = NULL;
+    MIB_IPFORWARD_ROW2 Copy = *Row;
+    DWORD Error = (DWORD)-1;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &Token))
+        return (DWORD)-1;
+    if (!AllocateAndInitializeSid(&NtAuthority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                  DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &AdminsSid))
+    {
+        CloseHandle(Token);
+        return (DWORD)-1;
+    }
+    DenyOnly.Sid = AdminsSid;
+    DenyOnly.Attributes = 0;
+    if (!CreateRestrictedToken(Token, 0, 1, &DenyOnly, 0, NULL, 0, NULL, &Restricted))
+    {
+        FreeSid(AdminsSid);
+        CloseHandle(Token);
+        return (DWORD)-1;
+    }
+    Copy.Metric = MAXDWORD;
+    if (ImpersonateLoggedOnUser(Restricted))
+    {
+        Error = SetIpForwardEntry2(&Copy);
+        RevertToSelf();
+    }
+    CloseHandle(Restricted);
+    FreeSid(AdminsSid);
+    CloseHandle(Token);
+    return Error;
+}
+
 static
 VOID
 TestMaskedRoutes(
@@ -142,6 +189,18 @@ static VOID TestRouteMetrics(MIB_IPFORWARDROW Route)
     ok(Error == NO_ERROR, "Leaving the metric unchanged returned %lu\n", Error);
     ok(FindRoute(&Route, &Metric, NULL) && Metric == Iface.Metric + 12,
        "Combined metric after modern updates is %lu, expected %lu\n", Metric, Iface.Metric + 12);
+
+    /*
+     * The unchanged-metric update returns before opening the writable
+     * provider handle, so a caller without administrator privileges must
+     * observe the same status as the administrator above.
+     */
+    {
+        DWORD RestrictedError = SetUnchangedMetricAsRestrictedUser(&Row);
+        ok(RestrictedError == Error,
+           "unchanged-metric update without administrator privileges returned %lu, expected %lu\n",
+           RestrictedError, Error);
+    }
 }
 
 static VOID TestDirectMetric(DWORD IfIndex)
