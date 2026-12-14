@@ -523,6 +523,23 @@ DxgkPresentGetFrameCount(
     return Count;
 }
 
+/* A frame that comes in while a commit defers its source either finds the bit or is seen here */
+BOOLEAN
+DxgkPresentDeferVisibility(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    LONG SourceBit;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(VidPnSourceId < 32);
+    SourceBit = (LONG)(1UL << VidPnSourceId);
+    InterlockedOr(&Adapter->DeferredVisibleSourceMask, SourceBit);
+    if (DxgkPresentGetFrameCount(Adapter, VidPnSourceId) == 0)
+        return TRUE;
+    return (InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~SourceBit) & SourceBit) == 0;
+}
+
 VOID
 DxgkPresentSetVisibilityIfDeferred(
     _In_ PDXGKRNL_ADAPTER Adapter,
