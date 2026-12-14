@@ -266,7 +266,8 @@ Windows 11 baseline also remain untested. These results use the firmware's
 3 GB RAM limit. Disabling it also crashes ordinary boots, not just boots with
 the USB network debugger; that failure remains unresolved.
 
-Installed images include a separate `LiberNT (screen boot log)` boot entry.
+The disk images of the ARM64 Raspberry Pi profiles include a separate
+`LiberNT (screen boot log)` boot entry (`BOOTLOADER_SCREEN_LOG_ENTRY`).
 It preserves the normal default and uses `KDWATCHDOG=0 DEBUGPORT=SCREEN`, verbose
 driver loading and no inherited debugger settings. It uses the kernel's debug
 output infrastructure without selecting a USB/network or serial debugger

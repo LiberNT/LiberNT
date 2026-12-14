@@ -10707,40 +10707,31 @@ DxgkCreatePagingQueue(
     InitializeListHead(&Queue->ListEntry);
     DxgkPagingFenceQueueCoreInitialize(&Queue->FenceQueue, 0);
 
-    Status = DxgkCreateOwnedHandle(DxgkHandleTypePagingQueue, Queue, Adapter, Queue->OwnerProcess, &Queue->Destroying, &Queue->TeardownClaimed, &Queue->Handle);
+    ExAcquireFastMutex(&DxgkPagingQueueListLock);
+    Status = STATUS_DELETE_PENDING;
+    /* The queue can be destroyed through its handle, which waits for DxgkPagingQueueListLock */
+    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0)
+        Status = DxgkCreateOwnedHandle(DxgkHandleTypePagingQueue, Queue, Adapter, Queue->OwnerProcess, &Queue->Destroying, &Queue->TeardownClaimed, &Queue->Handle);
     if (!NT_SUCCESS(Status))
     {
         D3DKMT_DESTROYSYNCHRONIZATIONOBJECT DestroySync;
 
+        ExReleaseFastMutex(&DxgkPagingQueueListLock);
+        InterlockedExchange(&Queue->Destroying, 1);
         RtlZeroMemory(&DestroySync, sizeof(DestroySync));
         DestroySync.hSyncObject = Queue->hSyncObject;
         DxgkDestroySynchronizationObject(&DestroySync);
         DxgkpDereferencePagingQueue(Queue);
         return Status;
     }
-
-    ExAcquireFastMutex(&DxgkPagingQueueListLock);
-    if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0)
-    {
-        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT DestroySync;
-
-        ExReleaseFastMutex(&DxgkPagingQueueListLock);
-        DxgkRemoveOwnedHandleObject(DxgkHandleTypePagingQueue, Queue);
-        InterlockedExchange(&Queue->Destroying, 1);
-        RtlZeroMemory(&DestroySync, sizeof(DestroySync));
-        DestroySync.hSyncObject = Queue->hSyncObject;
-        DxgkDestroySynchronizationObject(&DestroySync);
-        DxgkpDereferencePagingQueue(Queue);
-        return STATUS_DELETE_PENDING;
-    }
     InsertTailList(&DxgkPagingQueueListHead, &Queue->ListEntry);
+    pData->hPagingQueue = Queue->Handle;
     ExReleaseFastMutex(&DxgkPagingQueueListLock);
 
-    pData->hPagingQueue = Queue->Handle;
-    pData->hSyncObject = Queue->hSyncObject;
+    pData->hSyncObject = CreateSync.hSyncObject;
     pData->FenceValueCPUVirtualAddress = CreateSync.Info.MonitoredFence.FenceValueCPUVirtualAddress;
 
-    DXGKRNL_TRACE("DxgkCreatePagingQueue: queue=0x%X sync=0x%X\n", Queue->Handle, Queue->hSyncObject);
+    DXGKRNL_TRACE("DxgkCreatePagingQueue: queue=0x%X sync=0x%X\n", pData->hPagingQueue, pData->hSyncObject);
     return STATUS_SUCCESS;
 }
 

@@ -179,11 +179,8 @@ BOOL FASTCALL IntCheckFullscreen(PWND Window)
         return FALSE;
 
     hWnd = UserHMGetHandle(Window);
-    if (ghwndOldFullscreen != hWnd)
-    {
-        co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
-        ghwndOldFullscreen = hWnd;
-    }
+    co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
+    ghwndOldFullscreen = hWnd;
     return TRUE;
 }
 

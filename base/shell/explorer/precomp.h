@@ -71,6 +71,8 @@ typedef HRESULT(WINAPI *PFN_LNT_ADAPTIVE_GLASS)(HLNTSTYLE, PCWSTR, ULONG, COLORR
 typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAUNCHER)(LNT_LAUNCHER *);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_PANEL_LAYOUT)(PLNT_PANEL_LAYOUT);
+typedef HRESULT(WINAPI *PFN_LNT_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_WIDGET_PANEL)(PCWSTR, PLNT_PANEL_LAYOUT, PUINT);
 typedef HRESULT(WINAPI *PFN_LNT_ACTIVE_LAYOUT)(LNT_LAYOUT *);
 typedef HRESULT(WINAPI *PFN_LNT_OPEN_LAYOUT_STYLE)(DWORD, HLNTSTYLE *);
 #define TWM_DOCKCONTENTCHANGED (WM_APP + 0x102)
@@ -94,6 +96,8 @@ typedef struct _SHELL_THEME_ENGINE
     PFN_LNT_STYLE_RUNNING_DOTS StyleRunningDots;
     PFN_LNT_ACTIVE_LAUNCHER ActiveLauncher;
     PFN_LNT_ACTIVE_PANEL_LAYOUT ActivePanelLayout;
+    PFN_LNT_ACTIVE_WIDGET_PANEL ActiveWidgetPanel;
+    PFN_LNT_GET_OPTION GetOption;
     PFN_LNT_ACTIVE_LAYOUT ActiveLayout;
     PFN_LNT_OPEN_LAYOUT_STYLE OpenLayoutStyle;
     PFN_LNT_BACKDROP_LUMA BackdropLuma;
@@ -106,10 +110,30 @@ const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
 HRESULT ShellOpenTaskbarStyle(DWORD Flags, HLNTSTYLE *Style);
 
 static inline BOOL
-ShellPanelIsDock(const LNT_PANEL_LAYOUT *Layout)
+ShellActiveDock(PLNT_PANEL_LAYOUT Layout)
 {
-    return Layout->Location == LntPanelBottom && Layout->LengthMode == LntPanelLengthFit &&
-           Layout->Alignment == LntPanelAlignCenter && Layout->Height > 0;
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+    return Engine && Engine->ActivePanelLayout(Layout) == S_OK && LntPanelIsDock(Layout);
+}
+
+static inline INT
+ShellThemeOption(LNT_THEME_OPTION Option, INT Default)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    ULONG Value;
+
+    return Engine && Engine->GetOption(Option, &Value) == S_OK ? (INT)Value : Default;
+}
+
+static inline LONG
+ShellPopupLeft(const RECT *prcScreen, const RECT *prcAnchor, LONG Width, LONG Gap)
+{
+    LONG Center = (prcAnchor->left + prcAnchor->right) / 2;
+
+    if (Center < prcScreen->left + (prcScreen->right - prcScreen->left) / 3)
+        return prcScreen->left + Gap;
+    return prcScreen->right - Gap - Width;
 }
 
 static inline BOOL
@@ -190,6 +214,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(explorernew);
 
 HIMAGELIST CreateStartOrbImageList(INT Size);
 HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId);
+HICON CreateTaskIcon(HICON Icon, INT Size);
+HICON LoadTaskIcon(PCWSTR Path, INT Size);
 INT GetStartOrbExtent(HBITMAP Bitmap);
 BOOL DrawStartOrbBitmap(HDC hdc, HBITMAP Source, INT x, INT y, INT Size, double Scale);
 
@@ -296,9 +322,12 @@ static inline HWND
 ShellTrayNotifyWindow(HWND hwndTray)
 {
     HWND hwndNotify = FindWindowExW(hwndTray, NULL, L"TrayNotifyWnd", NULL);
-    HWND hwndPanel = hwndNotify ? NULL : FindWindowW(SHELL_TRAY_PANEL_CLASS, NULL);
+    HWND hwndPanel = NULL;
 
-    return hwndPanel ? FindWindowExW(hwndPanel, NULL, L"TrayNotifyWnd", NULL) : hwndNotify;
+    /* The panels of other taskbars hold a clock only */
+    while (!hwndNotify && (hwndPanel = FindWindowExW(NULL, hwndPanel, SHELL_TRAY_PANEL_CLASS, NULL)) != NULL)
+        hwndNotify = FindWindowExW(hwndPanel, NULL, L"TrayNotifyWnd", NULL);
+    return hwndNotify;
 }
 
 #define ASSERT(cond) \
@@ -400,6 +429,7 @@ HRESULT WINAPI _CBandSite_CreateInstance(LPUNKNOWN pUnkOuter, REFIID riid, void 
 #define TWM_SETTINGSCHANGED (WM_USER + 300)
 #define TWM_SETZORDER (WM_USER + 338)
 #define TWM_UPDATESECONDARYTRAYS (WM_USER + 339)
+#define TWM_WINDOWACTIVATED (WM_USER + 340)
 
 extern const GUID IID_IShellDesktopTray;
 
@@ -525,8 +555,7 @@ HRESULT ShutdownShellServices(HDPA hdpa);
 VOID ReleaseStartupMutex();
 VOID ProcessRunOnceItems();
 BOOL DoStartStartupItems(ITrayWindow *Tray);
-INT ProcessStartupItems(BOOL bRunOnce);
-static inline INT ProcessStartupItems() { return ProcessStartupItems(FALSE); }
+INT ProcessStartupItems();
 static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
 
 /*
@@ -718,6 +747,7 @@ HRESULT CSysPagerWnd_CreateInstance(HWND hwndParent, REFIID riid, void **ppv);
 #define TSWM_UPDATETASKBARPOS   (WM_USER + 2)
 #define TSWM_ACTIVATETASKINDEX  (WM_USER + 8)
 #define TSWM_GETIDEALWIDTH      (WM_USER + 9)
+#define TSWM_ICONANSWERED       (WM_USER + 10)
 
 HRESULT CTaskSwitchWnd_CreateInstance(IN HWND hWndParent, IN OUT ITrayWindow *Tray, REFIID riid, void **ppv);
 

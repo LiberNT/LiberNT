@@ -34,6 +34,7 @@
 #include "resource.h"
 #include <libernt/dwmframe.h>
 #include <libernt/colorscheme.h>
+#include <undocuser.h>
 #include <dwmapi.h>
 #include <stdlib.h>
 #include "immersive.h"
@@ -279,10 +280,8 @@ static BOOL UXTHEME_GetSystemMetrics(struct system_metrics *metrics)
 {
     DPI_AWARENESS_CONTEXT old_context;
     BOOL ret = FALSE;
-    int i;
 
-    for (i = 0; i < NUM_SYS_COLORS; ++i)
-        metrics->system_colors[i] = GetSysColor(i);
+    UserGetSysColorTable(FALSE, NUM_SYS_COLORS, metrics->system_colors);
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 
@@ -432,7 +431,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
         for (i = 0; i < NUM_SYS_COLORS; ++i)
             index[i] = i;
 
-        SetSysColors(NUM_SYS_COLORS, index, metrics->system_colors);
+        UserSetSysColorTable(FALSE, NUM_SYS_COLORS, index, metrics->system_colors);
     }
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
@@ -598,8 +597,9 @@ void UXTHEME_UninitSystem(void)
 void UXTHEME_ReloadTheme(BOOL load)
 {
     UXTHEME_ReloadWidgets();
+    UXTHEME_ResetDecorations();
     if (load)
-        UXTHEME_LoadTheme(FALSE);
+        UXTHEME_LoadTheme(TRUE);
     else
         MSSTYLES_SetActiveTheme(NULL, FALSE);
 }

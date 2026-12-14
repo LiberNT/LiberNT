@@ -903,8 +903,8 @@ CmpWriteVersionData(
         CmpWriteStringValue(KeyHandle, L"CurrentVersion", &Text);
     }
 
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber);
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber & 0xFFFF);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber & 0xFFFF);
     CmpWriteDwordValue(KeyHandle, L"CurrentMajorVersionNumber", NtMajorVersion);
     CmpWriteDwordValue(KeyHandle, L"CurrentMinorVersionNumber", NtMinorVersion);
     CmpWriteStringValue(KeyHandle, L"CurrentType", &KernelType);

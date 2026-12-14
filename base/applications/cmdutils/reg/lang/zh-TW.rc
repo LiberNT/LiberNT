@@ -14,7 +14,8 @@ STRINGTABLE
     STRING_USAGE, "用法:\n\
   REG [操作] [參數]\n\n\
 支援的操作:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
+  QUERY | UNLOAD\n\n\
 要取得指定操作的說明，請輸入:\n\
   REG [操作] /?\n\n"
 

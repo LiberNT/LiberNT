@@ -591,6 +591,9 @@ IsStageIntact(VOID)
     WCHAR Path[MAX_PATH];
     ULONG Index;
 
+    StagePath(NULL, Path);
+    if (!IsStageDirectoryTrusted(Path))
+        return FALSE;
     for (Index = 0; Index < ARRAYSIZE(Files); Index++)
     {
         StagePath(Files[Index], Path);
@@ -903,12 +906,14 @@ StageUpdate(
     if (!IsSha256(Update.Sha256) || Update.Size == 0)
         return ERROR_INVALID_DATA;
 
-    Error = RemoveStage();
+    StagePath(NULL, Path);
+    Error = DiscardUntrustedStage(Path);
+    if (Error == ERROR_SUCCESS)
+        Error = RemoveStage();
+    if (Error == ERROR_SUCCESS)
+        Error = CreateStageDirectory(Path);
     if (Error != ERROR_SUCCESS)
         return Error;
-    StagePath(NULL, Path);
-    if (!CreateDirectoryW(Path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
-        return GetLastError();
     SetFileAttributesW(Path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
     if (GetDiskFreeSpaceExW(Path, &FreeBytes, NULL, NULL) &&
         FreeBytes.QuadPart < Update.Size + STAGE_SPACE_MARGIN)

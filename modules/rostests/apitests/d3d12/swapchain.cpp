@@ -14,6 +14,8 @@
 #define SOURCE_WIDTH 64u
 #define SOURCE_HEIGHT 48u
 #define TEARING_FRAMES 60u
+#define TEARING_SUSTAINED_FRAMES 240u
+#define TEARING_BURST_SLOTS 3u
 
 static void CheckSourceSize(IDXGISwapChain3 *chain, UINT width, UINT height, HRESULT expected,
         UINT expected_width, UINT expected_height)
@@ -129,6 +131,154 @@ static void TracePresents(struct d3d12_test_context *context, IDXGIFactory2 *fac
     chain->Release();
 }
 
+/* Keep copy surfaces busy without waiting for the queue on every present. */
+static void TestSustainedTearingPresents(struct d3d12_test_context *context, IDXGIFactory2 *factory,
+        HWND window, HDC screen, POINT origin)
+{
+    static const FLOAT blue[4] = {0.0f, 0.0f, 1.0f, 1.0f}, green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    static const FLOAT red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    D3D12_RECT quadrant = {0, 0, (LONG)SOURCE_WIDTH, (LONG)SOURCE_HEIGHT};
+    ID3D12CommandAllocator *allocators[TEARING_BURST_SLOTS] = {};
+    ID3D12GraphicsCommandList *lists[TEARING_BURST_SLOTS] = {};
+    ID3D12Fence *burst_fence = NULL;
+    IDXGISwapChain3 *chain = NULL;
+    LARGE_INTEGER start, end, frequency;
+    HANDLE burst_event = NULL;
+    ULONG elapsed_ms;
+    UINT frames = 0, i;
+    HRESULT hr = S_OK;
+
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
+    if (!chain)
+        return;
+
+    burst_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(burst_event != NULL, "CreateEventW: %lu\n", GetLastError());
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+                                      reinterpret_cast<void **>(&burst_fence));
+    ok(hr == S_OK && burst_fence, "CreateFence: %#lx\n", hr);
+    for (i = 0; i < TEARING_BURST_SLOTS && SUCCEEDED(hr); ++i)
+    {
+        hr = context->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                     __uuidof(ID3D12CommandAllocator),
+                                                     reinterpret_cast<void **>(&allocators[i]));
+        ok(hr == S_OK && allocators[i], "CreateCommandAllocator %u: %#lx\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = context->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[i], NULL,
+                                                    __uuidof(ID3D12GraphicsCommandList),
+                                                    reinterpret_cast<void **>(&lists[i]));
+            ok(hr == S_OK && lists[i], "CreateCommandList %u: %#lx\n", i, hr);
+            if (SUCCEEDED(hr))
+                hr = lists[i]->Close();
+        }
+    }
+
+    if (burst_event && burst_fence && SUCCEEDED(hr))
+    {
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&start);
+        while (frames < TEARING_SUSTAINED_FRAMES)
+        {
+            UINT slot = frames % TEARING_BURST_SLOTS;
+            D3D12_CPU_DESCRIPTOR_HANDLE rtv = d3d12_test_rtv(context, 1 + slot);
+            ID3D12Resource *buffer = NULL;
+            ID3D12CommandList *cmd_list;
+
+            if (frames >= TEARING_BURST_SLOTS)
+            {
+                UINT64 needed = frames - TEARING_BURST_SLOTS + 1;
+                if (burst_fence->GetCompletedValue() < needed)
+                {
+                    hr = burst_fence->SetEventOnCompletion(needed, burst_event);
+                    ok(hr == S_OK, "SetEventOnCompletion: %#lx\n", hr);
+                    if (FAILED(hr) || WaitForSingleObject(burst_event, D3D12_TEST_WAIT) != WAIT_OBJECT_0)
+                        break;
+                }
+            }
+
+            hr = chain->GetBuffer(chain->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource),
+                                  reinterpret_cast<void **>(&buffer));
+            ok(hr == S_OK && buffer, "GetBuffer %u: %#lx\n", frames, hr);
+            if (!buffer)
+                break;
+
+            hr = allocators[slot]->Reset();
+            ok(hr == S_OK, "allocator Reset %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+            {
+                buffer->Release();
+                break;
+            }
+            hr = lists[slot]->Reset(allocators[slot], NULL);
+            ok(hr == S_OK, "list Reset %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+            {
+                buffer->Release();
+                break;
+            }
+
+            context->device->CreateRenderTargetView(buffer, NULL, rtv);
+            d3d12_test_transition(lists[slot], buffer, D3D12_RESOURCE_STATE_PRESENT,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET);
+            if (frames + 1 == TEARING_SUSTAINED_FRAMES)
+            {
+                lists[slot]->ClearRenderTargetView(rtv, green, 0, NULL);
+                lists[slot]->ClearRenderTargetView(rtv, red, 1, &quadrant);
+            }
+            else
+            {
+                lists[slot]->ClearRenderTargetView(rtv, blue, 0, NULL);
+            }
+            d3d12_test_transition(lists[slot], buffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                  D3D12_RESOURCE_STATE_PRESENT);
+            buffer->Release();
+
+            hr = lists[slot]->Close();
+            ok(hr == S_OK, "list Close %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+
+            cmd_list = lists[slot];
+            context->queue->ExecuteCommandLists(1, &cmd_list);
+            hr = context->queue->Signal(burst_fence, frames + 1);
+            ok(hr == S_OK, "Signal %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+
+            hr = chain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
+            ok(hr == S_OK, "Sustained tearing Present %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+            ++frames;
+        }
+        QueryPerformanceCounter(&end);
+        elapsed_ms = (ULONG)((end.QuadPart - start.QuadPart) * 1000 / frequency.QuadPart);
+        ok(frames == TEARING_SUSTAINED_FRAMES, "%u of %u sustained tearing presents succeeded\n",
+           frames, TEARING_SUSTAINED_FRAMES);
+        trace("%u sustained tearing presents took %lu ms\n", frames, elapsed_ms);
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT),
+           "The queue did not go idle after sustained tearing presents\n");
+        if (frames == TEARING_SUSTAINED_FRAMES)
+        {
+            ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH * 3 / 4, SWAPCHAIN_HEIGHT * 3 / 4, RGB(0, 255, 0)),
+               "The final sustained tearing present never reached the screen\n");
+            ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH / 4, SWAPCHAIN_HEIGHT / 4, RGB(255, 0, 0)),
+               "The final sustained tearing present quadrant never reached the screen\n");
+        }
+    }
+
+    d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    for (i = 0; i < TEARING_BURST_SLOTS; ++i)
+    {
+        if (lists[i]) lists[i]->Release();
+        if (allocators[i]) allocators[i]->Release();
+    }
+    if (burst_fence) burst_fence->Release();
+    if (burst_event) CloseHandle(burst_event);
+    chain->Release();
+}
+
 /* DXGI_PRESENT_ALLOW_TEARING needs a swap chain created for it and a sync interval of 0; such presents are not held
  * to the refresh rate, keep the back buffer order and reach the screen. */
 static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory2 *factory, HDC screen)
@@ -201,6 +351,7 @@ static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory
         d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
         chain->Release();
     }
+    TestSustainedTearingPresents(context, factory, window, screen, origin);
     DestroyWindow(window);
 }
 

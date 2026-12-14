@@ -1460,7 +1460,7 @@ MiSegmentCopyResident(
         ULONG Same;
 
         if (Proto != NULL && (Kind == MiSoftResident || Kind == MiSoftTransition) &&
-            NT_SUCCESS(MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame)))
+            MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame) == STATUS_SUCCESS)
         {
             PUCHAR Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
 

@@ -16,7 +16,6 @@
  */
 
 #include "dxgkrnl_private.h"
-#include <libernt/dwmframe.h>
 #include "present.h"
 #include "vidmm.h"
 #include "vidpn.h"
@@ -1167,11 +1166,77 @@ DxgkpAdmitPresentOverlays(
     return Status;
 }
 
+NTSTATUS
+DxgkpResolveCrossAdapterSource(
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+    _Out_ PVOID *SourceVa,
+    _Out_ PULONG SourcePitch)
+{
+    PDXGKVMM_ALLOCATION Source = Entry->SourceAllocation;
+    const ULONG Width = Entry->CrossAdapterWidth;
+    const ULONG Height = Entry->CrossAdapterHeight;
+    ULONG Pitch;
+    PVOID Address;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Source != NULL);
+    ASSERT(Entry->CompositorGeneration != 0);
+
+    *SourceVa = NULL;
+    *SourcePitch = 0;
+    Address = Source->CpuAddress != NULL ? Source->CpuAddress : Source->SystemMemory;
+    if (Address == NULL)
+    {
+        Status = DxgkVidMmMapAllocationCpu(Source, &Address);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Pitch = Width * sizeof(ULONG);
+    if (Source->PrivateDriverData != NULL &&
+        Source->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA))
+    {
+        const SOFTGPU_SWD3D_ALLOCATION_DATA *SwData =
+            (const SOFTGPU_SWD3D_ALLOCATION_DATA *)Source->PrivateDriverData;
+        if (SwData->Magic == SOFTGPU_SWD3D_ALLOCATION_MAGIC &&
+            SwData->Version == SOFTGPU_SWD3D_ALLOCATION_VERSION &&
+            SwData->Stride != 0)
+        {
+            Pitch = SwData->Stride;
+        }
+    }
+    else if (Source->PrivateDriverData != NULL &&
+             Source->PrivateDriverDataSize >= SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE)
+    {
+        const SOFTGPU_ALLOCATION_PRIVATE_DATA *PrivData =
+            (const SOFTGPU_ALLOCATION_PRIVATE_DATA *)Source->PrivateDriverData;
+        if (PrivData->Magic == SOFTGPU_ALLOCATION_PRIVATE_MAGIC &&
+            PrivData->Pitch != 0)
+        {
+            Pitch = PrivData->Pitch;
+        }
+    }
+
+    if (Width == 0 || Height == 0 ||
+        Width > MAXULONG / sizeof(ULONG) ||
+        Pitch < Width * sizeof(ULONG) ||
+        Source->Size < ((SIZE_T)(Height - 1) * Pitch) + ((SIZE_T)Width * sizeof(ULONG)))
+    {
+        return STATUS_INVALID_BUFFER_SIZE;
+    }
+
+    *SourceVa = Address;
+    *SourcePitch = Pitch;
+    return STATUS_SUCCESS;
+}
+
+/* Takes ownership of Entry when it reports it handled. */
 static NTSTATUS
 DxgkpPresentCrossAdapterCompositor(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device,
-    _In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
     _In_opt_ const D3DKMT_PRESENT_RGNS *Regions,
     _Out_ PBOOLEAN Handled)
 {
@@ -1179,10 +1244,7 @@ DxgkpPresentCrossAdapterCompositor(
     ULONG64 CrossGeneration = 0;
     ULONG OutputWidth = 0;
     ULONG OutputHeight = 0;
-    ULONG SourcePitch;
-    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
-    ULONG MoveCount = 0;
-    PVOID SourceVa;
+    ULONG Index;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1210,105 +1272,38 @@ DxgkpPresentCrossAdapterCompositor(
 
     *Handled = TRUE;
 
+    Status = STATUS_SUCCESS;
     if (DxgkVidPnCompositorOccluded(DisplayAdapter, Device, Entry->VidPnSourceId))
-    {
-        DxgkDereferenceAdapter(DisplayAdapter);
-        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-    }
-
-    if (Adapter->MiniportContext == NULL || !Adapter->MiniportContext->IsBasicRenderAdapter)
-    {
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    else if (Adapter->MiniportContext == NULL || !Adapter->MiniportContext->IsBasicRenderAdapter)
         Status = DxgkDeviceWaitForIdle(Device);
-        if (!NT_SUCCESS(Status))
-        {
-            DxgkDereferenceAdapter(DisplayAdapter);
-            return Status;
-        }
-    }
-
-    SourceVa = Entry->SourceAllocation->CpuAddress != NULL ?
-               Entry->SourceAllocation->CpuAddress :
-               Entry->SourceAllocation->SystemMemory;
-    if (SourceVa == NULL)
+    if (!NT_SUCCESS(Status))
     {
-        Status = DxgkVidMmMapAllocationCpu(Entry->SourceAllocation, &SourceVa);
-        if (!NT_SUCCESS(Status))
-        {
-            DxgkDereferenceAdapter(DisplayAdapter);
-            return Status;
-        }
-    }
-
-    SourcePitch = OutputWidth * sizeof(ULONG);
-    if (Entry->SourceAllocation->PrivateDriverData != NULL &&
-        Entry->SourceAllocation->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA))
-    {
-        const SOFTGPU_SWD3D_ALLOCATION_DATA *SwData =
-            (const SOFTGPU_SWD3D_ALLOCATION_DATA *)Entry->SourceAllocation->PrivateDriverData;
-        if (SwData->Magic == SOFTGPU_SWD3D_ALLOCATION_MAGIC &&
-            SwData->Version == SOFTGPU_SWD3D_ALLOCATION_VERSION &&
-            SwData->Stride != 0)
-        {
-            SourcePitch = SwData->Stride;
-        }
-    }
-    else if (Entry->SourceAllocation->PrivateDriverData != NULL &&
-             Entry->SourceAllocation->PrivateDriverDataSize >= SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE)
-    {
-        const SOFTGPU_ALLOCATION_PRIVATE_DATA *PrivData =
-            (const SOFTGPU_ALLOCATION_PRIVATE_DATA *)Entry->SourceAllocation->PrivateDriverData;
-        if (PrivData->Magic == SOFTGPU_ALLOCATION_PRIVATE_MAGIC &&
-            PrivData->Pitch != 0)
-        {
-            SourcePitch = PrivData->Pitch;
-        }
-    }
-
-    if (OutputWidth == 0 || OutputHeight == 0 ||
-        OutputWidth > MAXULONG / sizeof(ULONG) ||
-        SourcePitch < OutputWidth * sizeof(ULONG) ||
-        Entry->SourceAllocation->Size <
-            ((SIZE_T)(OutputHeight - 1) * SourcePitch) + ((SIZE_T)OutputWidth * sizeof(ULONG)))
-    {
+        DxgkpReleasePresentEntry(Entry);
         DxgkDereferenceAdapter(DisplayAdapter);
-        return STATUS_INVALID_BUFFER_SIZE;
+        return Status;
     }
 
     if (Regions != NULL && Regions->pMoveRects != NULL &&
         Regions->MoveRectCount <= DWM_PRESENT_MAX_MOVES && DxgkpIsRemoteDisplayAdapter(DisplayAdapter))
     {
-        for (MoveCount = 0; MoveCount < Regions->MoveRectCount; ++MoveCount)
+        Entry->CrossAdapterMoveCount = Regions->MoveRectCount;
+        for (Index = 0; Index < Regions->MoveRectCount; ++Index)
         {
-            const D3DKMT_MOVE_RECT *Move = &Regions->pMoveRects[MoveCount];
-            Moves[MoveCount].SourcePoint.x = Move->SourcePoint.x;
-            Moves[MoveCount].SourcePoint.y = Move->SourcePoint.y;
-            Moves[MoveCount].DestRect.left = Move->DestRect.left;
-            Moves[MoveCount].DestRect.top = Move->DestRect.top;
-            Moves[MoveCount].DestRect.right = Move->DestRect.right;
-            Moves[MoveCount].DestRect.bottom = Move->DestRect.bottom;
+            const D3DKMT_MOVE_RECT *Move = &Regions->pMoveRects[Index];
+            Entry->CrossAdapterMoves[Index].SourcePoint.x = Move->SourcePoint.x;
+            Entry->CrossAdapterMoves[Index].SourcePoint.y = Move->SourcePoint.y;
+            Entry->CrossAdapterMoves[Index].DestRect.left = Move->DestRect.left;
+            Entry->CrossAdapterMoves[Index].DestRect.top = Move->DestRect.top;
+            Entry->CrossAdapterMoves[Index].DestRect.right = Move->DestRect.right;
+            Entry->CrossAdapterMoves[Index].DestRect.bottom = Move->DestRect.bottom;
         }
     }
-    Status = DxgkDisplayPresentCrossAdapter(DisplayAdapter,
-                                            Entry->VidPnSourceId,
-                                            SourceVa,
-                                            SourcePitch,
-                                            Entry->SourceAllocation->Size,
-                                            Entry->DstSubRects,
-                                            Entry->DstSubRectCount,
-                                            Moves,
-                                            MoveCount,
-                                            CrossGeneration);
-    /* DWM already paces remote presents that carry move rectangles. */
-    if (NT_SUCCESS(Status) && Entry->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE &&
-        MoveCount == 0)
-    {
-        ULONG WaitCount = min((ULONG)Entry->FlipInterval, 4UL);
-        ULONG WaitIndex;
 
-        for (WaitIndex = 0; WaitIndex < WaitCount; ++WaitIndex)
-            (VOID)DxgkpWaitForVerticalBlank(DisplayAdapter, NULL, Entry->VidPnSourceId, 0, NULL);
-    }
-
+    Entry->CompositorGeneration = CrossGeneration;
+    Entry->CrossAdapterWidth = OutputWidth;
+    Entry->CrossAdapterHeight = OutputHeight;
+    Status = DxgkPresentCrossAdapter(DisplayAdapter, Entry);
     DxgkDereferenceAdapter(DisplayAdapter);
     return Status;
 }
@@ -1634,10 +1629,7 @@ DxgkpPresent(
 
             Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, Regions, &CrossHandled);
             if (CrossHandled)
-            {
-                DxgkpReleasePresentEntry(&Entry);
                 return Status;
-            }
         }
         Status = DxgkQueryWindowPresentState(Entry.Window);
         if (!NT_SUCCESS(Status))

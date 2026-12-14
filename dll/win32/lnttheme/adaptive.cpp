@@ -22,6 +22,7 @@ namespace
 
 const LONG GridWidth = 64, GridHeight = 36;
 SRWLOCK g_GridLock = SRWLOCK_INIT;
+LONG g_BackdropReads;
 
 enum class Fit
 {
@@ -302,75 +303,126 @@ CollectOccluder(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+struct Backdrop
+{
+    Fit Mode;
+    RECT Area;
+    bool Dims;
+    double Dim;
+};
+
+void
+ReadBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
+{
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    Config Settings;
+
+    InterlockedIncrement(&g_BackdropReads);
+    Settings.LoadFile(Style->Root + L"\\plasmarc");
+    Target.Mode = ReadFit();
+    Target.Dims = Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false);
+    if (Target.Mode == Fit::Span)
+    {
+        SetRect(&Target.Area, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        Target.Mode = Fit::Fill;
+    }
+    else if (GetMonitorInfoW(MonitorFromRect(Screen, MONITOR_DEFAULTTONEAREST), &Monitor))
+    {
+        Target.Area = Monitor.rcMonitor;
+    }
+    else
+    {
+        SetRect(&Target.Area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    }
+}
+
+void
+RefreshBackdrop(Backdrop &Target)
+{
+    RefreshGrid();
+    Target.Dim = 0.0;
+    if (Target.Dims)
+        Target.Dim = floor((std::min)(0.5, (std::max)(0.0, (g_Grid.Overall - 0.32) * 0.9)) * 1000.0 + 0.5) / 1000.0;
+}
+
+ULONG
+SampleBackdrop(const Backdrop &Target, const RECT *Screen, const std::vector<Occluder> &Occluders)
+{
+    LONG Width = Screen->right - Screen->left, Height = Screen->bottom - Screen->top;
+    LONG Columns = SampleCount(Width), Rows = SampleCount(Height);
+    double ScreenWidth = (std::max)(1L, Target.Area.right - Target.Area.left);
+    double ScreenHeight = (std::max)(1L, Target.Area.bottom - Target.Area.top);
+    double Sum = 0.0;
+
+    for (LONG Row = 0; Row < Rows; Row++)
+    {
+        double Y = Screen->top + (Row + 0.5) / Rows * Height;
+
+        for (LONG Column = 0; Column < Columns; Column++)
+        {
+            double X = Screen->left + (Column + 0.5) / Columns * Width, Sample = -1.0;
+
+            for (const Occluder &Entry : Occluders)
+            {
+                if (X >= Entry.Rect.left && X <= Entry.Rect.right && Y >= Entry.Rect.top && Y <= Entry.Rect.bottom)
+                {
+                    Sample = Entry.Luma;
+                    break;
+                }
+            }
+            Sum += Sample >= 0.0 ? Sample
+                                 : SampleGrid(Target.Mode, X - Target.Area.left, Y - Target.Area.top, ScreenWidth,
+                                              ScreenHeight, Target.Dim);
+        }
+    }
+    return (ULONG)floor(Sum / (Columns * Rows) * 50.0 + 0.5) * 20;
+}
+
 /* Spec wallpaperSync R(): the backdrop luminance of a surface over the wallpaper and the app windows below it */
 HRESULT
 BackdropLuma(HLNTSTYLE Style, const RECT *Screen, const std::vector<Occluder> &Occluders, PULONG Luma)
 {
-    MONITORINFO Monitor = { sizeof(Monitor) };
-    Config Settings;
-    RECT Area;
-    double Dim = 0.0, Sum = 0.0, ScreenWidth, ScreenHeight;
-    LONG Columns, Rows, Width, Height;
-    Fit Mode;
+    Backdrop Target;
 
     if (!Style || !Screen || !Luma)
         return E_INVALIDARG;
     *Luma = 500;
-    Width = Screen->right - Screen->left;
-    Height = Screen->bottom - Screen->top;
-    if (Width < 2 || Height < 2)
+    if (Screen->right - Screen->left < 2 || Screen->bottom - Screen->top < 2)
         return E_INVALIDARG;
-    Settings.LoadFile(Style->Root + L"\\plasmarc");
-    Mode = ReadFit();
-    if (Mode == Fit::Span)
-    {
-        SetRect(&Area, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        Mode = Fit::Fill;
-    }
-    else if (GetMonitorInfoW(MonitorFromRect(Screen, MONITOR_DEFAULTTONEAREST), &Monitor))
-    {
-        Area = Monitor.rcMonitor;
-    }
-    else
-    {
-        SetRect(&Area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    }
-    ScreenWidth = (std::max)(1L, Area.right - Area.left);
-    ScreenHeight = (std::max)(1L, Area.bottom - Area.top);
-    Columns = SampleCount(Width);
-    Rows = SampleCount(Height);
-    {
-        GridLock Lock;
+    ReadBackdrop(Style, Screen, Target);
+    GridLock Lock;
 
-        RefreshGrid();
-        if (Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false))
-            Dim = floor((std::min)(0.5, (std::max)(0.0, (g_Grid.Overall - 0.32) * 0.9)) * 1000.0 + 0.5) / 1000.0;
-        for (LONG Row = 0; Row < Rows; Row++)
-        {
-            double Y = Screen->top + (Row + 0.5) / Rows * Height;
-
-            for (LONG Column = 0; Column < Columns; Column++)
-            {
-                double X = Screen->left + (Column + 0.5) / Columns * Width, Sample = -1.0;
-
-                for (const Occluder &Entry : Occluders)
-                {
-                    if (X >= Entry.Rect.left && X <= Entry.Rect.right && Y >= Entry.Rect.top && Y <= Entry.Rect.bottom)
-                    {
-                        Sample = Entry.Luma;
-                        break;
-                    }
-                }
-                Sum += Sample >= 0.0 ? Sample : SampleGrid(Mode, X - Area.left, Y - Area.top, ScreenWidth, ScreenHeight, Dim);
-            }
-        }
-    }
-    *Luma = (ULONG)floor(Sum / (Columns * Rows) * 50.0 + 0.5) * 20;
+    RefreshBackdrop(Target);
+    *Luma = SampleBackdrop(Target, Screen, Occluders);
     return S_OK;
 }
 
+}
+
+void
+LntTheme::WallpaperLumaCells(HLNTSTYLE Style, const RECT *Screen, const std::vector<RECT> &Cells, std::vector<ULONG> &Luma)
+{
+    const std::vector<Occluder> None;
+    Backdrop Target;
+
+    Luma.assign(Cells.size(), 500);
+    ReadBackdrop(Style, Screen, Target);
+    GridLock Lock;
+
+    RefreshBackdrop(Target);
+    for (size_t Index = 0; Index < Cells.size(); Index++)
+    {
+        if (Cells[Index].right - Cells[Index].left >= 2 && Cells[Index].bottom - Cells[Index].top >= 2)
+            Luma[Index] = SampleBackdrop(Target, &Cells[Index], None);
+    }
+}
+
+extern "C" ULONG WINAPI
+LntThemeGetBackdropReadCount(VOID)
+{
+    return (ULONG)g_BackdropReads;
 }
 
 extern "C" HRESULT WINAPI
@@ -429,6 +481,10 @@ LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Ti
         LoadAccentShift(Settings, Shift);
         *Tint = OklchToRgb(Value[0] + (Value[1] - Value[0]) * Level, Settings.Number("LiberNT:Glass", "tint-chroma", 0.0),
                            ShiftHue(Shift, Settings.Number("LiberNT:Glass", "tint-hue", 0.0)));
+        int R = GetRValue(*Tint), G = GetGValue(*Tint), B = GetBValue(*Tint);
+
+        if (TintSurface(R, G, B))
+            *Tint = RGB(R, G, B);
     }
     *Alpha = (ULONG)floor(Opacity * 255.0 + 0.5);
     return S_OK;

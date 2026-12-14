@@ -18,6 +18,7 @@ extern void func_capsuse(void);
 extern void func_cmdsig(void);
 extern void func_committed(void);
 extern void func_composition(void);
+extern void func_contexts(void);
 extern void func_createlayout(void);
 extern void func_ddibuild(void);
 extern void func_descheap(void);
@@ -39,6 +40,7 @@ extern void func_packedyuv(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
 extern void func_placedres(void);
+extern void func_presentwait(void);
 extern void func_psodesc(void);
 extern void func_queryheap(void);
 extern void func_queue(void);
@@ -68,6 +70,9 @@ extern void func_viewdesc_uav(void);
 extern void func_viewdesc_targets(void);
 extern void func_video(void);
 extern void func_viewinst(void);
+extern void func_vkinstance(void);
+extern void func_vkinstance_failed(void);
+extern void func_vkswapchain(void);
 extern void func_vrs(void);
 
 const struct test winetest_testlist[] =
@@ -82,6 +87,7 @@ const struct test winetest_testlist[] =
     { "cmdsig", func_cmdsig },
     { "committed", func_committed },
     { "composition", func_composition },
+    { "contexts", func_contexts },
     { "createlayout", func_createlayout },
     { "ddibuild", func_ddibuild },
     { "descheap", func_descheap },
@@ -103,6 +109,7 @@ const struct test winetest_testlist[] =
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
     { "placedres", func_placedres },
+    { "presentwait", func_presentwait },
     { "psodesc", func_psodesc },
     { "queryheap", func_queryheap },
     { "queue", func_queue },
@@ -132,6 +139,9 @@ const struct test winetest_testlist[] =
     { "viewdesc_targets", func_viewdesc_targets },
     { "video", func_video },
     { "viewinst", func_viewinst },
+    { "vkinstance", func_vkinstance },
+    { "vkinstance_failed", func_vkinstance_failed },
+    { "vkswapchain", func_vkswapchain },
     { "vrs", func_vrs },
     { 0, 0 }
 };

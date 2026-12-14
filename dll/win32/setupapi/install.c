@@ -1815,7 +1815,7 @@ static BOOL needs_callback( HINF hinf, PCWSTR field, void *arg )
     switch (info->type)
     {
         case 0:
-            return SetupInstallFromInfSectionW(info->owner, hinf, field, info->flags,
+            return SETUPAPI_InstallFromInfSectionWithIncludes(info->owner, hinf, field, info->flags,
                info->key_root, info->src_root, info->copy_flags, info->callback,
                info->context, info->devinfo, info->devinfo_data);
         case 1:
@@ -2999,6 +2999,39 @@ static int compare_files( HANDLE file1, HANDLE file2 )
     return 0;
 }
 
+static void install_oem_inf_catalog( PCWSTR source_inf, PCWSTR published_name )
+{
+    WCHAR catalog[MAX_PATH], name[MAX_PATH], path[MAX_PATH];
+    WCHAR *dir, *extension;
+    HINF hinf;
+    DWORD error;
+    BOOL found;
+
+    ASSERT(source_inf != NULL);
+    ASSERT(published_name != NULL && !strchrW( published_name, '\\' ));
+
+    hinf = SetupOpenInfFileW( source_inf, NULL, INF_STYLE_WIN4, NULL );
+    if (hinf == INVALID_HANDLE_VALUE) return;
+    found = SETUPAPI_GetInfCatalogFile( hinf, catalog, ARRAY_SIZE(catalog) );
+    SetupCloseInfFile( hinf );
+    if (!found || !(dir = get_package_dir( source_inf ))) return;
+
+    if (lstrlenW( dir ) + lstrlenW( catalog ) + 2 > ARRAY_SIZE(path))
+    {
+        MyFree( dir );
+        return;
+    }
+    swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, catalog );
+    MyFree( dir );
+
+    lstrcpynW( name, published_name, ARRAY_SIZE(name) - 4 );
+    if ((extension = strrchrW( name, '.' ))) *extension = 0;
+    strcatW( name, L".cat" );
+
+    if ((error = pSetupInstallCatalog( path, name, NULL )))
+        WARN( "catalog %s was not installed as %s (%lu)\n", debugstr_w(path), debugstr_w(name), error );
+}
+
 static BOOL copy_oem_inf(
         IN PCWSTR SourceInfFileName,
         IN PCWSTR OEMSourceMediaLocation,
@@ -3027,11 +3060,6 @@ static BOOL copy_oem_inf(
     }
     else if (!DestinationInfFileName && DestinationInfFileNameSize > 0)
         SetLastError(ERROR_INVALID_PARAMETER);
-    else if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
-    {
-        FIXME("CopyStyle 0x%x not supported\n", SP_COPY_OEMINF_CATALOG_ONLY);
-        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    }
     else
     {
         HANDLE hSearch = INVALID_HANDLE_VALUE;
@@ -3215,7 +3243,9 @@ static BOOL copy_oem_inf(
 
             SETUPAPI_RecordPublishedDriverPackage(pFullFileName, SourceInfFileName);
 
-            if ((CopyStyle & SP_COPY_DELETESOURCE) && !DeleteFileW(SourceInfFileName))
+            if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
+                install_oem_inf_catalog(SourceInfFileName, pFileName);
+            else if ((CopyStyle & SP_COPY_DELETESOURCE) && !DeleteFileW(SourceInfFileName))
                 goto cleanup;
 
             ret = TRUE;
@@ -3290,7 +3320,11 @@ static BOOL copy_oem_inf(
             }
         }
 
-        if (CopyStyle & SP_COPY_DELETESOURCE)
+        if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
+        {
+            install_oem_inf_catalog(SourceInfFileName, pFileName);
+        }
+        else if (CopyStyle & SP_COPY_DELETESOURCE)
         {
             if (!DeleteFileW(SourceInfFileName))
             {

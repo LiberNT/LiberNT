@@ -1,6 +1,6 @@
 file(READ "${NTMDL_SOURCE}" SOURCE)
 file(READ "${FIXTURE}" TEST)
-string(FIND "${SOURCE}" "PMDL\nNTAPI\nMmAllocatePagesForMdlEx(" BEGIN)
+string(FIND "${SOURCE}" "static\nBOOLEAN\nMiMdlAllocationFails(" BEGIN)
 string(FIND "${SOURCE}" "\nPMDL\nNTAPI\nMmAllocatePagesForMdl(" END)
 if(BEGIN LESS 0 OR END LESS BEGIN)
     message(FATAL_ERROR "Unable to find the MDL allocation routine")

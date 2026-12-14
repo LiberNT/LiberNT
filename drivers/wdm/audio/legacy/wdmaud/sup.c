@@ -70,53 +70,152 @@ SetIrpIoStatus(
     return Status;
 }
 
+/*
+ * Pin handles are kernel handles, so a handle that a client passes must be one of the pins it opened.
+ * mmdevapi opens a pin and streams to it through two opens of this device, so all clients of the process count.
+ */
+PFILE_OBJECT
+ReferencePin(
+    IN  PDEVICE_OBJECT DeviceObject,
+    IN  PWDMAUD_CLIENT ClientInfo,
+    IN  HANDLE PinHandle,
+    OUT PACCESS_MASK GrantedAccess OPTIONAL)
+{
+    PWDMAUD_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PFILE_OBJECT FileObject = NULL;
+    PWDMAUD_CLIENT Client;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
+    for (Entry = DeviceExtension->WdmAudClientList.Flink;
+         Entry != &DeviceExtension->WdmAudClientList && !FileObject;
+         Entry = Entry->Flink)
+    {
+        Client = CONTAINING_RECORD(Entry, WDMAUD_CLIENT, Entry);
+        if (Client->Process != ClientInfo->Process)
+            continue;
+
+        for (Index = 0; Index < Client->NumPins; Index++)
+        {
+            if (Client->hPins[Index].FileObject && Client->hPins[Index].Handle == PinHandle)
+            {
+                FileObject = Client->hPins[Index].FileObject;
+                ObReferenceObject(FileObject);
+                if (GrantedAccess)
+                    *GrantedAccess = Client->hPins[Index].GrantedAccess;
+                break;
+            }
+        }
+    }
+    KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
+
+    return FileObject;
+}
+
 NTSTATUS
 InsertPinHandle(
+    IN  PWDMAUD_DEVICE_EXTENSION DeviceExtension,
     IN  PWDMAUD_CLIENT ClientInfo,
     IN  ULONG FilterId,
     IN  ULONG PinId,
     IN  SOUND_DEVICE_TYPE DeviceType,
     IN  HANDLE PinHandle)
 {
+    OBJECT_HANDLE_INFORMATION HandleInformation;
+    PFILE_OBJECT FileObject;
     PWDMAUD_HANDLE Handles;
+    NTSTATUS Status;
+    KIRQL OldIrql;
     ULONG Index;
 
     ASSERT(PinHandle);
 
+    Status = ObReferenceObjectByHandle(PinHandle, 0, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, &HandleInformation);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
+
+    /* re-use a free index */
     for (Index = 0; Index < ClientInfo->NumPins; Index++)
     {
         if (!ClientInfo->hPins[Index].Handle)
-        {
-            /* re-use a free index */
-            ASSERT(!ClientInfo->hPins[Index].NotifyEvent);
-            ClientInfo->hPins[Index].Handle = PinHandle;
-            ClientInfo->hPins[Index].FilterId = FilterId;
-            ClientInfo->hPins[Index].PinId = PinId;
-            ClientInfo->hPins[Index].Type = DeviceType;
-
-            return STATUS_SUCCESS;
-        }
+            break;
     }
 
-    Handles = AllocateItem(NonPagedPool, sizeof(WDMAUD_HANDLE) * (ClientInfo->NumPins+1));
-
-    if (!Handles)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    if (ClientInfo->NumPins)
+    if (Index == ClientInfo->NumPins)
     {
-        RtlMoveMemory(Handles, ClientInfo->hPins, sizeof(WDMAUD_HANDLE) * ClientInfo->NumPins);
-        FreeItem(ClientInfo->hPins);
+        Handles = AllocateItem(NonPagedPool, sizeof(WDMAUD_HANDLE) * (ClientInfo->NumPins+1));
+        if (!Handles)
+        {
+            KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
+            ObDereferenceObject(FileObject);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        if (ClientInfo->NumPins)
+        {
+            RtlMoveMemory(Handles, ClientInfo->hPins, sizeof(WDMAUD_HANDLE) * ClientInfo->NumPins);
+            FreeItem(ClientInfo->hPins);
+        }
+
+        ClientInfo->hPins = Handles;
+        ClientInfo->NumPins++;
     }
 
-    ClientInfo->hPins = Handles;
-    ClientInfo->hPins[ClientInfo->NumPins].Handle = PinHandle;
-    ClientInfo->hPins[ClientInfo->NumPins].Type = DeviceType;
-    ClientInfo->hPins[ClientInfo->NumPins].FilterId = FilterId;
-    ClientInfo->hPins[ClientInfo->NumPins].PinId = PinId;
-    ClientInfo->NumPins++;
+    ASSERT(!ClientInfo->hPins[Index].NotifyEvent);
+    ClientInfo->hPins[Index].Handle = PinHandle;
+    ClientInfo->hPins[Index].FileObject = FileObject;
+    ClientInfo->hPins[Index].GrantedAccess = HandleInformation.GrantedAccess;
+    ClientInfo->hPins[Index].Type = DeviceType;
+    ClientInfo->hPins[Index].FilterId = FilterId;
+    ClientInfo->hPins[Index].PinId = PinId;
+
+    KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
 
     return STATUS_SUCCESS;
+}
+
+/* The handle must no longer be in the list of the client */
+BOOLEAN
+WdmAudCloseHandle(
+    IN PWDMAUD_CLIENT ClientInfo,
+    IN PWDMAUD_HANDLE Handle)
+{
+    if (Handle->Type == MIXER_DEVICE_TYPE)
+        return WdmAudCloseMixer(ClientInfo, Handle);
+
+    ZwClose(Handle->Handle);
+    ObDereferenceObject(Handle->FileObject);
+    return TRUE;
+}
+
+VOID
+WdmAudCloseHandles(
+    IN PWDMAUD_CLIENT ClientInfo)
+{
+    WDMAUD_HANDLE Handle;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
+    for (Index = 0; Index < ClientInfo->NumPins; Index++)
+    {
+        Handle = ClientInfo->hPins[Index];
+        if (!Handle.Handle)
+            continue;
+
+        /* nobody else can find the handle once the lock is released */
+        RtlZeroMemory(&ClientInfo->hPins[Index], sizeof(WDMAUD_HANDLE));
+        KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
+
+        WdmAudCloseHandle(ClientInfo, &Handle);
+
+        KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
+    }
+    KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
 }
 
 PKEY_VALUE_PARTIAL_INFORMATION
