@@ -2766,7 +2766,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     if (have_vex && *operation == _FpCodeConvert &&
         opcode != 0x5a &&
         !(opcode == 0x5b && !have_f3_prefix) &&
-        !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)))
+        !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)) &&
+        !(opcode == 0xe6 && have_f2_prefix))
         return FALSE;
     if (have_vex && *operation == _FpCodeConvertTrunc &&
         !(opcode == 0x2c && (have_f2_prefix || have_f3_prefix)) &&
@@ -2776,7 +2777,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         !(*packed_double_operands || *packed_single_operands) && opcode != 0xc2 &&
         opcode != 0x2e && opcode != 0x2f)
         return FALSE;
-    if (*vex_256 && !(*packed_double_operands || *packed_single_operands))
+    if (*vex_256 && !(*packed_double_operands || *packed_single_operands ||
+                      *packed_double_integer_source))
         return FALSE;
 
     modrm_pos = opcode_pos + 1;
@@ -2787,7 +2789,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     *operand1_source = have_vex &&
                        ((*operation != _FpCodeRound && *operation != _FpCodeConvert &&
                          *operation != _FpCodeConvertTrunc) ||
-                        (!*packed_double_operands && !*packed_single_operands)) ?
+                        (!*packed_double_operands && !*packed_single_operands &&
+                         !*packed_double_integer_source)) ?
                        vex_vvvv : *destination;
     if (have_vex && *operation == _FpCodeCompare &&
         !(*packed_double_operands || *packed_single_operands) &&
@@ -3069,13 +3072,14 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     destination_operand = operand1;
     if (packed_double_integer_source)
     {
-        ULONG lane_exception_flags[2] = { 0, 0 };
-        ULONG lane_results[2];
+        ULONG lane_exception_flags[4] = { 0, 0, 0, 0 };
+        ULONG lane_results[4];
+        ULONG lane_count = vex_256 ? 4 : 2;
         ULONG lane;
-        unsigned char packed_result[16];
+        unsigned char packed_result[32];
 
         memset(packed_result, 0, sizeof(packed_result));
-        for (lane = 0; lane < 2; lane++)
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG64 source_lane;
 
@@ -3084,10 +3088,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                                         &lane_exception_flags[lane]);
         }
 
-        for (lane = 0; lane < 2; lane++)
+        for (lane = 0; lane < lane_count; lane++)
             memcpy(packed_result + lane * sizeof(ULONG64), &lane_results[lane], sizeof(ULONG));
         ret = EXCEPTION_CONTINUE_EXECUTION;
-        for (lane = 0; lane < 2; lane++)
+        for (lane = 0; lane < lane_count; lane++)
         {
             ULONG64 source_lane;
             ULONG invalid_result = 0;
@@ -3097,8 +3101,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (!lane_cause_flags)
                 continue;
             memcpy(&source_lane, packed_operand2 + lane * sizeof(ULONG64), sizeof(source_lane));
-            if ((lane_cause_flags & 16) && lane == 0)
-                memcpy(&invalid_result, packed_operand1, sizeof(invalid_result));
+            if ((lane_cause_flags & 16) && (lane == 0 || lane == 2))
+                memcpy(&invalid_result, packed_operand1 + lane * sizeof(ULONG64), sizeof(invalid_result));
             if (lane_cause_flags & 16)
                 memcpy(packed_result + lane * sizeof(ULONG64), &invalid_result, sizeof(ULONG));
             memset(&rec, 0, sizeof(rec));
@@ -3117,8 +3121,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        replacement_format == _FpFormatFp64 ? sizeof(ULONG64) : sizeof(ULONG));
             }
         }
-        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result,
-               sizeof(packed_result));
+        memcpy(&context->FltSave.XmmRegisters[destination].Low, packed_result, 16);
+        if (vex_256 && !write_vex256_upper_xmm(context, destination, packed_result + 16))
+            return EXCEPTION_CONTINUE_SEARCH;
         context->Rip += instruction_length;
         return ret;
     }
