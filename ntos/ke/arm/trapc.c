@@ -90,6 +90,8 @@ KiArmHandleAbort(
 
     if (!FSR_TRANSLATION(Fsr) && !FSR_ACCESS_FLAG(Fsr) && !FSR_PERMISSION(Fsr))
     {
+        if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+            return;
         KeBugCheckEx(KERNEL_DATA_INPAGE_ERROR, Status, Address, TrapFrame->Pc, Instruction);
     }
 
@@ -106,6 +108,9 @@ KiArmHandleAbort(
         KeInvalidateTlbEntry((PVOID)(ULONG_PTR)Address);
         return;
     }
+
+    if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+        return;
 
     if (Irql > APC_LEVEL)
         KeBugCheckEx(IRQL_NOT_LESS_OR_EQUAL, Address, Irql, Write, TrapFrame->Pc);
