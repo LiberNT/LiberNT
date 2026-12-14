@@ -61,13 +61,15 @@ START_TEST(ClipCursor)
     if (GetSystemMetrics(SM_CMONITORS) > 1)
         return;
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &PathCount, Paths, &ModeCount, Modes, NULL) != ERROR_SUCCESS ||
-        SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND) != ERROR_SUCCESS ||
-        GetSystemMetrics(SM_CMONITORS) < 2)
+        SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND) != ERROR_SUCCESS)
     {
-        skip("one display only\n");
+        skip("the displays cannot be extended\n");
         return;
     }
-    CheckDesktop();
+    if (GetSystemMetrics(SM_CMONITORS) > 1)
+        CheckDesktop();
+    else
+        skip("one display only\n");
     Result = SetDisplayConfig(PathCount, Paths, ModeCount, Modes,
                               SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
     ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
