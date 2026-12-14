@@ -233,13 +233,17 @@ static BOOL d3d12_check_tiled_texture(const struct d3d12_runtime *runtime, const
     return last < 16 && desc->Width >> last >= tile_width && desc->Height >> last >= tile_height;
 }
 
-static BOOL d3d12_check_video_reference(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc, UINT support1)
+static BOOL d3d12_check_video_reference(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc, UINT use)
 {
     D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {desc->Format};
 
-    return (desc->Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)
+    return desc->Flags == (use | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)
+            && desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc->Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN
+            && d3d12_resource_mip_levels(desc) == 1
+            && runtime->callbacks->video_list_type_supported
+            && runtime->callbacks->video_list_type_supported(runtime->context, D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE, FALSE)
             && SUCCEEDED(runtime->callbacks->check_feature(runtime->context, D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)))
-            && (support.Support1 & support1);
+            && (use != D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY || (support.Support1 & D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT));
 }
 
 HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc)
@@ -298,10 +302,10 @@ HRESULT d3d12_runtime_check_resource_desc(const struct d3d12_runtime *runtime, c
     if ((flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) && !(flags & (D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | references)))
         return E_INVALIDARG;
     if ((flags & D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY)
-            && !d3d12_check_video_reference(runtime, desc, D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT))
+            && !d3d12_check_video_reference(runtime, desc, D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY))
         return E_INVALIDARG;
     if ((flags & D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY)
-            && !d3d12_check_video_reference(runtime, desc, D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER))
+            && !d3d12_check_video_reference(runtime, desc, D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY))
         return E_INVALIDARG;
     if (desc->SampleDesc.Count > 1 && (!(flags & targets) || (flags & sampled_writes)
             || desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1
