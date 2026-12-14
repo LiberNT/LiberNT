@@ -66,6 +66,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    LongFamilyName.c
     LPtoDP.c
     MaskBlt.c
     NtGdiAddFontResource.c
