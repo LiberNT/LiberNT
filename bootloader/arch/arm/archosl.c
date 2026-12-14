@@ -47,11 +47,13 @@
 #define ARM_KSEG0_ALIGNMENT  0x200000ULL
 #define ARM_MAX_PHYSICAL     0x100000000ULL
 #define ARM_EXTRA_TABLES     18
+#define ARM_SWITCH_PAGES     (2 * ARM_ROOT_PAGES)
 
 typedef struct _ARM_LOADER_STATE
 {
     ULONGLONG Kseg0PhysicalBase;
     PULONG Root;
+    PULONG SwitchRoot;
     PULONG Pool;
     ULONG PoolCount;
     ULONG PoolUsed;
@@ -78,7 +80,9 @@ ArmEnterKernel(
     _In_ ULONG LoaderBlock,
     _In_ ULONG KernelStack,
     _In_ ULONG Root,
-    _In_ ULONG Stub);
+    _In_ ULONG Stub,
+    _In_ ULONG SwitchRoot,
+    _In_ ULONG StubAlias);
 
 extern UCHAR ArmEnterKernelStart[];
 extern UCHAR ArmEnterKernelEnd[];
@@ -446,6 +450,12 @@ ArmAllocateTables(VOID)
 
     ArmLoader.Root = (PULONG)ALIGN_UP_POINTER_BY(ArmLoader.Pool, ARM_ROOT_ALIGNMENT);
     ASSERT(ArmLoader.Root + ARM_ROOT_WORDS <= ArmLoader.Pool + (SIZE_T)ArmLoader.PoolCount * ARM_TABLE_ENTRIES);
+
+    /* The switch root and the page after it, which holds its second-level tables; used only until the kernel runs. */
+    ArmLoader.SwitchRoot = ArmAllocateResident(ARM_SWITCH_PAGES * MM_PAGE_SIZE, LoaderLoadedProgram);
+    if (!ArmLoader.SwitchRoot)
+        return FALSE;
+    ArmLoader.SwitchRoot = (PULONG)ALIGN_UP_POINTER_BY(ArmLoader.SwitchRoot, ARM_ROOT_ALIGNMENT);
     return TRUE;
 }
 
@@ -538,25 +548,55 @@ ArmMapKseg0(VOID)
     return TRUE;
 }
 
-/* The stub turns translation on where it runs, so its page is mapped at its physical address. */
+static
+VOID
+ArmMapSwitchPage(
+    _In_ ULONG VirtualAddress,
+    _In_ ULONG PhysicalAddress,
+    _In_ ULONG TableIndex)
+{
+    PULONG Entry = &ArmLoader.SwitchRoot[VirtualAddress / ARM_SECTION_SIZE];
+    PULONG Table;
+
+    ASSERT((VirtualAddress & (MM_PAGE_SIZE - 1)) == 0);
+    ASSERT((PhysicalAddress & (MM_PAGE_SIZE - 1)) == 0);
+    ASSERT(TableIndex < MM_PAGE_SIZE / ARM_L2_TABLE_BYTES);
+    if ((*Entry & ARM_PDE_TYPE_MASK) == 0)
+    {
+        Table = ArmLoader.SwitchRoot + ARM_ROOT_WORDS + TableIndex * (ARM_L2_TABLE_BYTES / sizeof(ULONG));
+        *Entry = (ULONG_PTR)Table | ARM_PDE_TABLE;
+    }
+
+    ASSERT((*Entry & ~ARM_PDE_TABLE_BASE) == ARM_PDE_TABLE);
+    Table = (PULONG)(ULONG_PTR)(*Entry & ARM_PDE_TABLE_BASE);
+    Entry = &Table[(VirtualAddress / MM_PAGE_SIZE) % (ARM_L2_TABLE_BYTES / sizeof(ULONG))];
+    ASSERT(*Entry == 0 || *Entry == (ARM_PTE_HANDOFF | PhysicalAddress));
+    *Entry = ARM_PTE_HANDOFF | PhysicalAddress;
+}
+
+/* The stub turns translation on where it runs (ARM ARM B3.2.4) through a root mapping only its page there and at its KSEG0 alias. */
 static
 BOOLEAN
 ArmMapHandoff(VOID)
 {
-    ULONG_PTR Stub = (ULONG_PTR)ArmLoader.Handoff;
+    ULONG Stub = (ULONG)(ULONG_PTR)ArmLoader.Handoff;
+    ULONG Alias = (ULONG)(ULONG_PTR)PaToVa((PVOID)(ULONG_PTR)Stub);
     /* The address of a label in Thumb code has its low bit set. */
     PUCHAR Code = (PUCHAR)((ULONG_PTR)ArmEnterKernelStart & ~(ULONG_PTR)1);
     SIZE_T Length = (SIZE_T)(((ULONG_PTR)ArmEnterKernelEnd & ~(ULONG_PTR)1) - (ULONG_PTR)Code);
 
     ASSERT(Length != 0 && Length <= MM_PAGE_SIZE);
     ASSERT((Stub & (MM_PAGE_SIZE - 1)) == 0);
-
-    /* TODO: a machine whose memory starts at or above the KSEG0 base has no page below it for the stub */
-    if (Stub + MM_PAGE_SIZE > ARM_LOADER_KSEG0_BASE)
-        return FALSE;
+    ASSERT(((ULONG_PTR)ArmLoader.SwitchRoot & (ARM_ROOT_ALIGNMENT - 1)) == 0);
+    ASSERT(Alias - ARM_LOADER_KSEG0_BASE < ARM_LOADER_KSEG0_SIZE);
+    /* KSEG0 moves addresses by a multiple of its 2 MB alignment: the two pages share a section only when they are one. */
+    ASSERT((Alias / ARM_SECTION_SIZE != Stub / ARM_SECTION_SIZE) || (Alias == Stub));
 
     RtlCopyMemory(ArmLoader.Handoff, Code, Length);
-    return ArmMapPages((ULONG)Stub, Stub, 1, ARM_PTE_HANDOFF);
+    RtlZeroMemory(ArmLoader.SwitchRoot, ARM_ROOT_ALIGNMENT + MM_PAGE_SIZE);
+    ArmMapSwitchPage(Stub, Stub, 0);
+    ArmMapSwitchPage(Alias, Stub, 1);
+    return ArmMapPages(Alias, Stub, 1, ARM_PTE_KERNEL);
 }
 
 /* Until the HAL has mapped its devices and firmware tables it reaches them at their physical addresses. */
@@ -664,11 +704,14 @@ OslArchStartKernel(
 
     ArmCleanRange((ULONG_PTR)ArmLoader.Pool, (SIZE_T)ArmLoader.PoolCount * MM_PAGE_SIZE);
     ArmCleanRange((ULONG_PTR)ArmLoader.Handoff, MM_PAGE_SIZE);
+    ArmCleanRange((ULONG_PTR)ArmLoader.SwitchRoot, ARM_ROOT_ALIGNMENT + MM_PAGE_SIZE);
     ArmEnterKernel((ULONG)(ULONG_PTR)EntryPoint,
                    (ULONG)(ULONG_PTR)LoaderBlock,
                    (ULONG)Physical->KernelStack,
                    (ULONG)(ULONG_PTR)ArmLoader.Root,
-                   (ULONG)(ULONG_PTR)ArmLoader.Handoff);
+                   (ULONG)(ULONG_PTR)ArmLoader.Handoff,
+                   (ULONG)(ULONG_PTR)ArmLoader.SwitchRoot,
+                   (ULONG)(ULONG_PTR)PaToVa(ArmLoader.Handoff));
 }
 
 BOOLEAN
