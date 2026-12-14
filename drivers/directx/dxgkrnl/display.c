@@ -3881,6 +3881,17 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         }
     }
 
+    if (!ForceDodPresentOnlyPath && !TopologyEmpty)
+    {
+        for (i = 0; i < VidPn->NumPaths; i++)
+        {
+            D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId = VidPn->Paths[i].VidPnSourceId;
+
+            if (SourceId < RTL_NUMBER_OF(Adapter->ScanoutModeSetGeneration))
+                InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
+        }
+    }
+
     /* The new mode's primary is programmed before the source becomes visible. */
     if (!ForceDodPresentOnlyPath && !TopologyEmpty)
     {

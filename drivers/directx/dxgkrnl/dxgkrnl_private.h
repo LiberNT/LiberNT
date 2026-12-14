@@ -1387,6 +1387,8 @@ struct _DXGKRNL_ADAPTER
      * close admission without racing a DIRQL callback. */
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutAddress[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
+    /* Mode sets the miniport accepted for each source. */
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
     /* How the latest v-sync notification on each source identified the flip
      * it latched: by address (DXGK_INTERRUPT_CRTC_VSYNC) or by present id
