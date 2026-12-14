@@ -83,3 +83,19 @@ endforeach()
 host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
+
+find_program(BOOTLOADER_ARM_CLANG NAMES clang)
+find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)
+if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
+    add_custom_command(OUTPUT arm_par_probe.o
+        COMMAND ${BOOTLOADER_ARM_CLANG} --target=armv7-windows-msvc -mcpu=cortex-a9 -fms-extensions -O2
+                -I${CMAKE_CURRENT_BINARY_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c -o arm_par_probe.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        VERBATIM)
+    add_custom_target(bootloader_arm_par_probe ALL DEPENDS arm_par_probe.o)
+    add_executable(bootloader_arm_par_access t_arm_par_access.c)
+    target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
+    add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
+endif()
