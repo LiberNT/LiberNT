@@ -2813,15 +2813,15 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     if (*vex_256 && !(*packed_double_operands || *packed_single_operands ||
                       *packed_double_integer_source))
         return FALSE;
-    if (have_vex && *integer_destination)
-        *integer_invalid_result_bits = have_f3_prefix ? ((rex & 8) ? 4 : 0x1c) :
-                                         ((rex & 8) ? 8 : 0);
-
     modrm_pos = opcode_pos + 1;
     modrm = ip[modrm_pos];
     mode = modrm >> 6;
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
+    if (have_vex && *integer_destination)
+        *integer_invalid_result_bits = *single_float_integer_source ?
+                                       (ULONG)context->Rax :
+                                       context_gp_register(context, *destination);
     *operand1_source = have_vex &&
                        ((*operation != _FpCodeRound && *operation != _FpCodeConvert &&
                          *operation != _FpCodeConvertTrunc) ||
