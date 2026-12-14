@@ -52,6 +52,7 @@ KMT_TESTFUNC Test_IoI8042StartInformation;
 KMT_TESTFUNC Test_IoDeviceObject;
 KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
+KMT_TESTFUNC Test_IoQueryDirectory;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
 KMT_TESTFUNC Test_IoPlugPlayEvent;
 KMT_TESTFUNC Test_IoDeviceTree;
@@ -187,6 +188,7 @@ const KMT_TEST TestList[] =
     { "IoDeviceObject",               Test_IoDeviceObject },
     { "IoHandleAccess",               Test_IoHandleAccess },
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
+    { "IoQueryDirectory",             Test_IoQueryDirectory },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
     { "IoPlugPlayEvent",              Test_IoPlugPlayEvent },
     { "-IoDeviceTree",                Test_IoDeviceTree },

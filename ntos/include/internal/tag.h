@@ -63,6 +63,8 @@
 
 #define TAG_IO_INTERRUPT        'nioI'
 
+#define TAG_IO_DIRECTORY_PATTERN 'iDoI'
+
 #define TAG_MDL                 ' LDM'
 
 #define TAG_IO_DEVNODE          'donD'

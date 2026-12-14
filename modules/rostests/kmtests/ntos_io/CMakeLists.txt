@@ -62,6 +62,20 @@ target_compile_definitions(iois32bitprocess_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iois32bitprocess_drv)
 
 #
+# IoQueryDirectory
+#
+list(APPEND IOQUERYDIRECTORY_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoQueryDirectory_drv.c)
+
+add_library(ioquerydirectory_drv MODULE ${IOQUERYDIRECTORY_DRV_SOURCE})
+set_module_type(ioquerydirectory_drv kernelmodedriver)
+target_link_libraries(ioquerydirectory_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(ioquerydirectory_drv ntoskrnl hal)
+target_compile_definitions(ioquerydirectory_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET ioquerydirectory_drv)
+
+#
 # IoAddDeviceUnload
 #
 add_library(ioadddeviceunload_drv MODULE IoAddDeviceUnload_drv.c)
