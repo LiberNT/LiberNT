@@ -71,6 +71,18 @@ target_compile_options(ke_arm64_counter_read PRIVATE -std=gnu11 -O1 -Wall -Wextr
 target_include_directories(ke_arm64_counter_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm64_counter_read COMMAND ke_arm64_counter_read)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ke.h
+    BLOCKS "typedef enum _KI_BOOT_MARK" "} KI_BOOT_MARK")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/kiinit.c
+    BLOCKS "#define KI_BOOT_MARK_COLUMNS" "static ULONG KiBootMarkPitch" FUNCTIONS KiArmBootMarkStart KiArmBootMark)
+add_executable(ke_arm_boot_mark t_arm_boot_mark.c ${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark_enum.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm_boot_mark.h)
+target_compile_options(ke_arm_boot_mark PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(ke_arm_boot_mark PRIVATE -fsanitize=address,undefined)
+target_include_directories(ke_arm_boot_mark PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm_boot_mark COMMAND ke_arm_boot_mark)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h

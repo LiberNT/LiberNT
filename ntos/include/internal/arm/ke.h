@@ -140,6 +140,9 @@ VOID NTAPI KiArmExitToUserMode(_Inout_ PKTRAP_FRAME TrapFrame);
 }
 #endif
 
+VOID NTAPI KiArmBootMark(_In_ ULONG Mark);
+#define KiArchBootMark(Mark) KiArmBootMark(Mark)
+
 /* The trap code reports a UDF breakpoint at the instruction itself. */
 #define KI_BREAKPOINT_PC_ADJUST 0
 
