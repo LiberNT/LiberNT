@@ -365,8 +365,7 @@ DrvDisableSurface(IN DHPDEV PDev)
         EngFreeMem(pdsurf->BankInfo2RW);
     if (pdsurf->BankBufferPlane0 != NULL)
         EngFreeMem(pdsurf->BankBufferPlane0);
-    if (ppdev->pPointerAttributes != NULL)
-        EngFreeMem(ppdev->pPointerAttributes);
+    FreePointer(ppdev);
 
     /* free any pending saved screen bit blocks */
 #if 0
@@ -504,6 +503,7 @@ DrvEnableSurface(IN DHPDEV PDev)
     EngDeleteSurface(hsurf);
 
 error_clean:
+    FreePointer(ppdev);
     EngFreeMem(dhsurf);
 
 error_done:

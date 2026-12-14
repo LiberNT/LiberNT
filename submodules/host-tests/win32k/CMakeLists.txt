@@ -43,3 +43,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.gdi_caller_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gdi-caller-data-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.vga_pointer_memory COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vga-pointer-memory-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

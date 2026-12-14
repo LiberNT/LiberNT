@@ -275,6 +275,7 @@ VOID
 VGADDI_InitializeOffScreenMem(ULONG Start, ULONG Length);
 
 BOOL InitPointer(PPDEV ppdev);
+VOID FreePointer(PPDEV ppdev);
 DWORD getAvailableModes(HANDLE Driver,
                         PVIDEO_MODE_INFORMATION *modeInformation,
                         DWORD *ModeSize);
