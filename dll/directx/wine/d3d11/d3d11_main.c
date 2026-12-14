@@ -371,7 +371,8 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     }
 #if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
     if (driver_type == D3D_DRIVER_TYPE_HARDWARE || driver_type == D3D_DRIVER_TYPE_UNKNOWN
-            || driver_type == D3D_DRIVER_TYPE_WARP || driver_type == D3D_DRIVER_TYPE_NULL)
+            || driver_type == D3D_DRIVER_TYPE_WARP || driver_type == D3D_DRIVER_TYPE_NULL
+            || driver_type == D3D_DRIVER_TYPE_SOFTWARE)
     {
         if (driver_type == D3D_DRIVER_TYPE_WARP && !d3d11_native_adapter_is_software_render(adapter))
             hr = DXGI_ERROR_UNSUPPORTED;
