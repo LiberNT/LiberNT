@@ -3247,8 +3247,17 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
             if ((result_flags & 1) && !(packed_mmx_double_source && lane == 1))
+            {
+                ULONG replacement_size = sizeof(ULONG);
+
+                if (packed_mmx_double_source && lane == 0 &&
+                    ((result_flags >> 1) & 15) == _FpFormatFp64)
+                {
+                    replacement_size = sizeof(ULONG64);
+                }
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
-                       sizeof(ULONG));
+                       replacement_size);
+            }
         }
         memcpy(&context->FltSave.FloatRegisters[destination].Low, packed_result,
                sizeof(packed_result));
