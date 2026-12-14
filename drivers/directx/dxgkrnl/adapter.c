@@ -16650,7 +16650,11 @@ DxgkEndKmdExclusive(
         InterlockedExchange(&Adapter->KmdCallsBlocked, 0);
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
     if (ReopenAdmission)
+    {
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
+        /* A wait that began while calls were blocked could not turn the vsync interrupt back on. */
+        DxgkVsyncPowerDemand(Adapter);
+    }
 }
 
 static VOID
