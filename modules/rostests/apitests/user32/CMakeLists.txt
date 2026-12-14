@@ -172,6 +172,7 @@ list(APPEND SOURCE
     PrivateExtractIcons.c
     RealGetWindowClass.c
     RedrawWindow.c
+    RemoveSubMenu.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
