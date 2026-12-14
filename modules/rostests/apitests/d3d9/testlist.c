@@ -11,6 +11,8 @@ extern void func_lockable(void);
 extern void func_presentparams(void);
 extern void func_updatetexture(void);
 
+extern void func_fallback_gate(void);
+
 const struct test winetest_testlist[] =
 {
     { "createflags", func_createflags },
@@ -23,5 +25,6 @@ const struct test winetest_testlist[] =
     { "presentparams", func_presentparams },
     { "updatetexture", func_updatetexture },
 
+    { "fallback_gate", func_fallback_gate },
     { 0, 0 }
 };

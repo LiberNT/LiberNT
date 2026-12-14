@@ -41,6 +41,8 @@ extern void func_warp_fl11(void);
 extern void func_winrt_interop(void);
 
 extern void func_kmt_forwards(void);
+extern void func_fallback_gate(void);
+
 const struct test winetest_testlist[] =
 {
     { "adapter_selection", func_adapter_selection },
@@ -83,5 +85,6 @@ const struct test winetest_testlist[] =
     { "winrt_interop", func_winrt_interop },
 
     { "kmt_forwards", func_kmt_forwards },
+    { "fallback_gate", func_fallback_gate },
     { 0, 0 }
 };

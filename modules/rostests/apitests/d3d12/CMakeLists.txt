@@ -63,6 +63,7 @@ list(APPEND SOURCE
     viewinst.cpp
     vkinstance.cpp
     vrs.cpp
+    fallback_gate.c
     testlist.c)
 
 set_source_files_properties(ddibuild.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")

@@ -74,6 +74,8 @@ extern void func_vkinstance(void);
 extern void func_vkinstance_failed(void);
 extern void func_vrs(void);
 
+extern void func_fallback_gate(void);
+
 const struct test winetest_testlist[] =
 {
     { "allocator", func_allocator },
@@ -141,5 +143,6 @@ const struct test winetest_testlist[] =
     { "vkinstance", func_vkinstance },
     { "vkinstance_failed", func_vkinstance_failed },
     { "vrs", func_vrs },
+    { "fallback_gate", func_fallback_gate },
     { 0, 0 }
 };
