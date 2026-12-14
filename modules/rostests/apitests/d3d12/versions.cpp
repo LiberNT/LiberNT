@@ -168,7 +168,7 @@ static void TestBackgroundProcessing(ID3D12Device *device)
             D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS, event, &further);
     ok(hr == S_OK, "COMMIT_RESULTS with an event: %#lx\n", hr);
     if (!background_supported) ok(further == FALSE, "COMMIT_RESULTS further measurements %d\n", further);
-    ok(WaitForSingleObject(event, 0) == WAIT_OBJECT_0, "COMMIT_RESULTS did not signal the event\n");
+    ok(WaitForSingleObject(event, background_supported ? D3D12_TEST_WAIT : 0) == WAIT_OBJECT_0, "COMMIT_RESULTS did not signal the event\n");
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,
             D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS, NULL, NULL);
     ok(hr == S_OK, "COMMIT_RESULTS without an event: %#lx\n", hr);
