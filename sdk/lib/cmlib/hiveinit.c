@@ -1045,6 +1045,13 @@ HvpRecoverDataFromLog(
         return SelfHeal;
     }
 
+    StorageLength = BaseBlock->Length / HBLOCK_SIZE;
+    if (StorageLength > sizeof(DirtyVector) - sizeof(HV_LOG_DIRTY_SIGNATURE))
+    {
+        DPRINT1("The hive has more blocks than its log can name (%u)\n", StorageLength);
+        return Fail;
+    }
+
     Buffer = Hive->Allocate(HBLOCK_SIZE, TRUE, TAG_CM);
     if (!Buffer)
     {
@@ -1054,7 +1061,6 @@ HvpRecoverDataFromLog(
 
     /* Now read each data individually and write it back to hive */
     LogIndex = 0;
-    StorageLength = BaseBlock->Length / HBLOCK_SIZE;
     for (BlockIndex = 0; BlockIndex < StorageLength && Result == HiveSuccess; BlockIndex++)
     {
         /* Skip this block if it's not dirty and go to the next one */
