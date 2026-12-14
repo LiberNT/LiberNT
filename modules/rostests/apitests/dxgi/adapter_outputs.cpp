@@ -87,6 +87,34 @@ static void CheckOutputs(CREATE_FACTORY1 Create)
     Factory->Release();
 }
 
+static UINT HoldAdapters(CREATE_FACTORY1 Create, IDXGIAdapter1 **Held, UINT Count)
+{
+    IDXGIFactory1 *Factory = NULL;
+    UINT i = 0;
+
+    if (FAILED(Create(IID_IDXGIFactory1, reinterpret_cast<void **>(&Factory))))
+        return 0;
+    while (i < Count && SUCCEEDED(Factory->EnumAdapters1(i, &Held[i])))
+        ++i;
+    Factory->Release();
+    return i;
+}
+
+static void CheckHeldAdapters(IDXGIAdapter1 **Held, UINT Count)
+{
+    WCHAR Primary[32];
+    UINT Found = 0;
+
+    if (!GetPrimaryDisplay(Primary, ARRAYSIZE(Primary)))
+    {
+        skip("no primary display\n");
+        return;
+    }
+    for (UINT i = 0; i < Count; ++i)
+        Found += CountPrimary(Held[i], i, Primary);
+    ok(Found == 1, "%ls enumerated %u times by the adapters from before\n", Primary, Found);
+}
+
 static LONG ApplyLayout(DISPLAY_LAYOUT *Layout)
 {
     return SetDisplayConfig(Layout->PathCount, Layout->Paths, Layout->ModeCount, Layout->Modes,
@@ -125,6 +153,9 @@ START_TEST(adapter_outputs)
     CREATE_FACTORY1 Create = Dxgi ? reinterpret_cast<CREATE_FACTORY1>(GetProcAddress(Dxgi, "CreateDXGIFactory1")) : NULL;
     WCHAR Before[32] = {}, After[32] = {};
     DISPLAY_LAYOUT Layout, Extended;
+    IDXGIAdapter1 *Held[16];
+    UINT HeldCount;
+    BOOL Applied = FALSE, Known = TRUE;
     LONG Result;
 
     if (!Create)
@@ -145,23 +176,42 @@ START_TEST(adapter_outputs)
     Extended = Layout;
     if (GetSystemMetrics(SM_CMONITORS) < 2)
     {
-        SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+        Applied = SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND) == ERROR_SUCCESS;
         Extended.PathCount = ARRAYSIZE(Extended.Paths);
         Extended.ModeCount = ARRAYSIZE(Extended.Modes);
         Result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &Extended.PathCount, Extended.Paths, &Extended.ModeCount, Extended.Modes, NULL);
         ok(Result == ERROR_SUCCESS, "reading the extended layout returned %ld\n", Result);
+        Known = Result == ERROR_SUCCESS;
     }
     if (GetSystemMetrics(SM_CMONITORS) < 2)
     {
         skip("one display only\n");
     }
+    else if (!Known)
+    {
+        skip("the extended layout is not known\n");
+    }
     else
     {
         CheckOutputs(Create);
+        HeldCount = HoldAdapters(Create, Held, ARRAYSIZE(Held));
+        ok(HeldCount != 0, "no adapter\n");
+        CheckHeldAdapters(Held, HeldCount);
+        Applied = TRUE;
         if (MakeOtherDisplayPrimary(Extended) && GetPrimaryDisplay(After, ARRAYSIZE(After)) && lstrcmpiW(Before, After))
+        {
             CheckOutputs(Create);
+            CheckHeldAdapters(Held, HeldCount);
+        }
         else
+        {
             skip("%ls stays the primary display\n", Before);
+        }
+        for (UINT i = 0; i < HeldCount; ++i)
+            Held[i]->Release();
+    }
+    if (Applied)
+    {
         Result = ApplyLayout(&Layout);
         ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
         ok(GetPrimaryDisplay(After, ARRAYSIZE(After)) && !lstrcmpiW(Before, After), "%ls is the primary display, it was %ls\n", After, Before);
