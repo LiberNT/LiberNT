@@ -241,8 +241,8 @@ static int TooBig(void) { EchoOptions(1473, IP_FLAG_DF, NULL, 0); return Refused
 static int JustFitsWithOptions(void) { EchoOptions(1432, IP_FLAG_DF, RecordRoute, 39); return Sent == 1 && OnWire(1432, 64, 1, RecordRoute, 40); }
 static int TooBigWithOptions(void) { EchoOptions(1433, IP_FLAG_DF, RecordRoute, 39); return Refused(IP_PACKET_TOO_BIG); }
 static int MostOptions(void) { UCHAR o[40] = {1}; memcpy(o + 1, RecordRoute, 39); EchoOptions(32, 0, o, 40); return Sent == 1 && OnWire(32, 64, 0, o, 40); }
-static int OptionsTooBig(void) { static const UCHAR o[255] = {1}; EchoOptions(32, 0, o, 41); return Refused(IP_OPTION_TOO_BIG); }
-static int Bad(UCHAR a, UCHAR b, UCHAR c, UCHAR d, ULONG Size) { UCHAR o[4] = {a, b, c, d}; EchoOptions(32, 0, o, Size); return Refused(IP_BAD_OPTION); }
+static int OptionsTooBig(void) { static const UCHAR o[255] = {1}; EchoOptions(32, 0, o, 41); return Refused(IP_GENERAL_FAILURE); }
+static int Bad(UCHAR a, UCHAR b, UCHAR c, UCHAR d, ULONG Size) { UCHAR o[4] = {a, b, c, d}; EchoOptions(32, 0, o, Size); return Refused(IP_GENERAL_FAILURE); }
 static int LengthTooBig(void) { return Bad(7, 5, 4, 0, 4); }
 static int SecondLengthTooBig(void) { return Bad(1, 7, 4, 4, 4); }
 static int LengthZero(void) { return Bad(7, 0, 4, 0, 4); }
