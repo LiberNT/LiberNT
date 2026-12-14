@@ -11,5 +11,6 @@ add_executable(rpcss_apitest
     ${CMAKE_CURRENT_BINARY_DIR}/epm_c.c)
 
 set_module_type(rpcss_apitest win32cui)
+target_link_libraries(rpcss_apitest ${PSEH_LIB})
 add_importlibs(rpcss_apitest rpcrt4 msvcrt kernel32)
 add_rostests_file(TARGET rpcss_apitest)
