@@ -41,6 +41,7 @@ KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
+KMT_TESTFUNC Test_DxgkPowerStart;
 KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
@@ -176,6 +177,7 @@ const KMT_TEST TestList[] =
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
+    { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },

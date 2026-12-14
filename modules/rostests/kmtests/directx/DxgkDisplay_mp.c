@@ -7,7 +7,10 @@
 
 #include <ntifs.h>
 #include <windef.h>
+#include <initguid.h>
 #include <dispmprt.h>
+#include <d3dkmthk.h>
+#include "DxgkPowerStart.h"
 
 #define MODE_WIDTH  1024
 #define MODE_HEIGHT 768
@@ -19,10 +22,141 @@ static HANDLE AdapterRemovedHandle;
 static DXGKRNL_INTERFACE Dxgk;
 static ULONG MiniportContext;
 
+static ULONG PowerComponents;
+static WCHAR ServicePath[260];
+static PKEVENT SharedReached;
+static HANDLE SharedReachedHandle;
+static volatile LONG PowerSteps;
+static volatile LONG SharedRequested;
+static PIO_WORKITEM ActivateWork;
+static KEVENT ActivateDone;
+
+static VOID RecordValue(PCWSTR Name, ULONG Value)
+{
+    RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ServicePath, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static VOID ReadPowerRequest(PUNICODE_STRING RegistryPath)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Value = 0;
+
+    if (RegistryPath->Length >= sizeof(ServicePath))
+        return;
+    RtlCopyMemory(ServicePath, RegistryPath->Buffer, RegistryPath->Length);
+    ServicePath[RegistryPath->Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[0].Name = POWER_VALUE_REQUEST;
+    Table[0].EntryContext = &Value;
+    Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    Table[0].DefaultData = &Value;
+    Table[0].DefaultLength = sizeof(Value);
+    RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ServicePath, Table, NULL, NULL);
+    PowerComponents = Value;
+}
+
+static NTSTATUS DescribePowerComponent(IN_CONST_PDXGKARG_QUERYADAPTERINFO Query)
+{
+    DXGK_POWER_RUNTIME_COMPONENT *Component = Query->pOutputData;
+    UINT Index;
+
+    if (Query->InputDataSize < sizeof(UINT) || Query->OutputDataSize < sizeof(*Component))
+        return STATUS_BUFFER_TOO_SMALL;
+    Index = *(const UINT *)Query->pInputData;
+    if (Index >= POWER_COMPONENT_COUNT)
+        return STATUS_INVALID_PARAMETER;
+
+    RtlZeroMemory(Component, sizeof(*Component));
+    Component->StateCount = 2;
+    Component->States[0].NominalPower = 2;
+    Component->States[1].NominalPower = 1;
+    Component->States[1].TransitionLatency = 1;
+    Component->ComponentGuid.Data1 = 0x4b4d5400 + Index;
+    if (Index == POWER_COMPONENT_OTHER)
+    {
+        Component->ComponentMapping.ComponentType = DXGK_POWER_COMPONENT_OTHER;
+        RtlCopyMemory(Component->ComponentName, "Kmtest other", sizeof("Kmtest other"));
+    }
+    else
+    {
+        Component->ComponentMapping.ComponentType = DXGK_POWER_COMPONENT_SHARED;
+        Component->ComponentMapping.SharedDesc.SharedType = DXGKMT_POWER_SHARED_TYPE_AUDIO;
+        RtlCopyMemory(Component->ComponentName, "Kmtest shared", sizeof("Kmtest shared"));
+    }
+    return STATUS_SUCCESS;
+}
+
+static IO_WORKITEM_ROUTINE ActivateShared;
+static VOID NTAPI ActivateShared(_In_ PDEVICE_OBJECT DeviceObject, _In_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Context);
+
+    Dxgk.DxgkCbSetPowerComponentActive(Dxgk.DeviceHandle, POWER_COMPONENT_SHARED);
+    KeSetEvent(&ActivateDone, IO_NO_INCREMENT, FALSE);
+}
+
+/* The shared component has no user yet, so it goes idle once power management runs */
+static NTSTATUS APIENTRY MpSetPowerComponentFState(IN_CONST_HANDLE hAdapter, UINT ComponentIndex, UINT FState)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+
+    if (ComponentIndex != POWER_COMPONENT_SHARED || InterlockedCompareExchange(&PowerSteps, 0, 0) < 2)
+        return STATUS_SUCCESS;
+    if (FState != 0)
+    {
+        if (PowerComponents == POWER_REQUEST_LEAVE)
+        {
+            KeSetEvent(SharedReached, IO_NO_INCREMENT, FALSE);
+        }
+        else if (InterlockedExchange(&SharedRequested, 1) == 0)
+        {
+            KeClearEvent(&ActivateDone);
+            IoQueueWorkItem(ActivateWork, ActivateShared, DelayedWorkQueue, NULL);
+        }
+    }
+    else if (InterlockedCompareExchange(&SharedRequested, 0, 0) != 0)
+    {
+        KeSetEvent(SharedReached, IO_NO_INCREMENT, FALSE);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY MpPowerRuntimeControlRequest(IN_CONST_HANDLE hAdapter, IN LPCGUID PowerControlCode,
+                                                      IN OPTIONAL PVOID InBuffer, IN SIZE_T InBufferSize,
+                                                      OUT OPTIONAL PVOID OutBuffer, IN SIZE_T OutBufferSize,
+                                                      OUT OPTIONAL PSIZE_T BytesReturned)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(InBuffer);
+    UNREFERENCED_PARAMETER(InBufferSize);
+    UNREFERENCED_PARAMETER(OutBuffer);
+    UNREFERENCED_PARAMETER(OutBufferSize);
+    UNREFERENCED_PARAMETER(BytesReturned);
+
+    if (IsEqualGUID(PowerControlCode, &GUID_DXGKDDI_POWER_MANAGEMENT_PREPARE_TO_START))
+    {
+        RecordValue(POWER_VALUE_PREPARE, InterlockedIncrement(&PowerSteps));
+        return STATUS_SUCCESS;
+    }
+    if (IsEqualGUID(PowerControlCode, &GUID_DXGKDDI_POWER_MANAGEMENT_STARTED))
+    {
+        RecordValue(POWER_VALUE_STARTED, InterlockedIncrement(&PowerSteps));
+        return STATUS_SUCCESS;
+    }
+    return STATUS_NOT_SUPPORTED;
+}
+
 static NTSTATUS APIENTRY MpAddDevice(_In_ PDEVICE_OBJECT PhysicalDeviceObject, _Out_ PVOID *MiniportDeviceContext)
 {
-    UNREFERENCED_PARAMETER(PhysicalDeviceObject);
-
+    if (PowerComponents)
+    {
+        ActivateWork = IoAllocateWorkItem(PhysicalDeviceObject);
+        if (!ActivateWork)
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
     *MiniportDeviceContext = &MiniportContext;
     return STATUS_SUCCESS;
 }
@@ -43,6 +177,8 @@ static NTSTATUS APIENTRY MpStartDevice(_In_ PVOID MiniportDeviceContext, _In_ PD
 static NTSTATUS APIENTRY MpStopDevice(_In_ PVOID MiniportDeviceContext)
 {
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
+
+    KeWaitForSingleObject(&ActivateDone, Executive, KernelMode, FALSE, NULL);
     return STATUS_SUCCESS;
 }
 
@@ -50,6 +186,9 @@ static NTSTATUS APIENTRY MpRemoveDevice(_In_ PVOID MiniportDeviceContext)
 {
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
 
+    if (ActivateWork)
+        IoFreeWorkItem(ActivateWork);
+    ActivateWork = NULL;
     if (AdapterRemoved)
         KeSetEvent(AdapterRemoved, IO_NO_INCREMENT, FALSE);
     return STATUS_SUCCESS;
@@ -133,6 +272,10 @@ static VOID APIENTRY MpUnload(VOID)
     if (AdapterRemovedHandle)
         ZwClose(AdapterRemovedHandle);
     AdapterRemovedHandle = NULL;
+    SharedReached = NULL;
+    if (SharedReachedHandle)
+        ZwClose(SharedReachedHandle);
+    SharedReachedHandle = NULL;
 }
 
 static NTSTATUS APIENTRY MpQueryAdapterInfo(IN_CONST_HANDLE hAdapter,
@@ -158,6 +301,7 @@ static NTSTATUS APIENTRY MpQueryAdapterInfo(IN_CONST_HANDLE hAdapter,
             Caps->SupportNonVGA = TRUE;
             Caps->SupportSmoothRotation = TRUE;
             Caps->WDDMVersion = DXGKDDI_WDDMv2;
+            Caps->SupportRuntimePowerManagement = PowerComponents != 0;
             return STATUS_SUCCESS;
 
         case DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION:
@@ -165,6 +309,17 @@ static NTSTATUS APIENTRY MpQueryAdapterInfo(IN_CONST_HANDLE hAdapter,
                 return STATUS_BUFFER_TOO_SMALL;
             RtlZeroMemory(pQueryAdapterInfo->pOutputData, sizeof(DXGK_DISPLAY_DRIVERCAPS_EXTENSION));
             return STATUS_SUCCESS;
+
+        case DXGKQAITYPE_NUMPOWERCOMPONENTS:
+            if (!PowerComponents)
+                return STATUS_NOT_SUPPORTED;
+            if (pQueryAdapterInfo->OutputDataSize < sizeof(UINT))
+                return STATUS_BUFFER_TOO_SMALL;
+            *(UINT *)pQueryAdapterInfo->pOutputData = POWER_COMPONENT_COUNT;
+            return STATUS_SUCCESS;
+
+        case DXGKQAITYPE_POWERCOMPONENTINFO:
+            return PowerComponents ? DescribePowerComponent(pQueryAdapterInfo) : STATUS_NOT_SUPPORTED;
 
         default:
             return STATUS_NOT_SUPPORTED;
@@ -451,11 +606,24 @@ static NTSTATUS APIENTRY MpStopDeviceAndReleasePostDisplayOwnership(_In_ PVOID M
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     UNICODE_STRING EventName = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\KmtestDxgkDisplayRemoved");
+    UNICODE_STRING SharedName = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\" POWER_EVENT_SHARED);
     KMDDOD_INITIALIZATION_DATA InitData;
+    NTSTATUS Status;
 
     AdapterRemoved = IoCreateNotificationEvent(&EventName, &AdapterRemovedHandle);
     if (!AdapterRemoved)
         return STATUS_INSUFFICIENT_RESOURCES;
+    KeInitializeEvent(&ActivateDone, NotificationEvent, TRUE);
+    ReadPowerRequest(RegistryPath);
+    if (PowerComponents)
+    {
+        SharedReached = IoCreateNotificationEvent(&SharedName, &SharedReachedHandle);
+        if (!SharedReached)
+        {
+            MpUnload();
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
 
     RtlZeroMemory(&InitData, sizeof(InitData));
     InitData.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
@@ -484,5 +652,14 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
     InitData.DxgkDdiQueryVidPnHWCapability = MpQueryVidPnHWCapability;
     InitData.DxgkDdiPresentDisplayOnly = MpPresentDisplayOnly;
     InitData.DxgkDdiStopDeviceAndReleasePostDisplayOwnership = MpStopDeviceAndReleasePostDisplayOwnership;
-    return DxgkInitializeDisplayOnlyDriver(DriverObject, RegistryPath, &InitData);
+    if (PowerComponents)
+    {
+        InitData.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_4;
+        InitData.DxgkDdiSetPowerComponentFState = MpSetPowerComponentFState;
+        InitData.DxgkDdiPowerRuntimeControlRequest = MpPowerRuntimeControlRequest;
+    }
+    Status = DxgkInitializeDisplayOnlyDriver(DriverObject, RegistryPath, &InitData);
+    if (!NT_SUCCESS(Status))
+        MpUnload();
+    return Status;
 }
