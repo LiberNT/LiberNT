@@ -64,6 +64,13 @@
 /* Longest a flip deadline is held while its link is being configured. */
 #define DXGK_MMIO_LINK_CONFIG_GRACE_100NS  (10000ULL * 10000ULL)
 
+typedef struct _DXGKP_UNCONFIRMED_FLIP
+{
+    LIST_ENTRY ListEntry;
+    PDXGKVMM_ALLOCATION Allocation;
+    DXGKRNL_PRESENT_OVERLAY Overlays[RXGK_PRESENT_MAX_OVERLAYS];
+} DXGKP_UNCONFIRMED_FLIP, *PDXGKP_UNCONFIRMED_FLIP;
+
 static volatile LONG g_DodPresentTraceCount = 0;
 static volatile LONG g_SharedPrimaryPresentTraceCount = 0;
 static volatile LONG g_PresentOpenTraceCount = 0;
@@ -3168,6 +3175,7 @@ DxgkPresentInit(
         KeInitializeEvent(&Queues[i].SpaceAvailableEvent, NotificationEvent, TRUE);
         KeInitializeSpinLock(&Queues[i].VBlankWaitLock);
         KeInitializeMutex(&Queues[i].MmioPresentMutex, 0);
+        InitializeListHead(&Queues[i].MmioUnconfirmedList);
         KeInitializeEvent(&Queues[i].MmioVSyncEvent, SynchronizationEvent, FALSE);
         KeInitializeSpinLock(&Queues[i].MmioFlipLock);
         InitializeListHead(&Queues[i].MmioFlipList);
@@ -3216,7 +3224,8 @@ DxgkPresentHasScanoutPins(
     for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)
     {
         if (Queues[Index].MmioCurrentAllocation != NULL ||
-            Queues[Index].MmioPendingAllocation != NULL)
+            Queues[Index].MmioPendingAllocation != NULL ||
+            !IsListEmpty(&Queues[Index].MmioUnconfirmedList))
         {
             return TRUE;
         }
@@ -3230,6 +3239,7 @@ DxgkPresentGetScanoutPinCount(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
     PDXGKRNL_PRESENT_QUEUE Queues = Adapter->PresentQueues;
+    PLIST_ENTRY Link;
     ULONG Index;
     ULONG Pins = 0;
 
@@ -3241,6 +3251,8 @@ DxgkPresentGetScanoutPinCount(
     {
         Pins += Queues[Index].MmioCurrentAllocation == Allocation;
         Pins += Queues[Index].MmioPendingAllocation == Allocation;
+        for (Link = Queues[Index].MmioUnconfirmedList.Flink; Link != &Queues[Index].MmioUnconfirmedList; Link = Link->Flink)
+            Pins += CONTAINING_RECORD(Link, DXGKP_UNCONFIRMED_FLIP, ListEntry)->Allocation == Allocation;
     }
     return Pins;
 }
@@ -3254,6 +3266,52 @@ DxgkpReleaseScanoutAllocation(
         DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
         DxgkVidMmDereferenceAllocation(Allocation);
     }
+}
+
+static VOID
+DxgkpReleaseUnconfirmedFlips(
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
+    ULONG Overlay;
+
+    while (!IsListEmpty(&Queue->MmioUnconfirmedList))
+    {
+        Unconfirmed = CONTAINING_RECORD(RemoveHeadList(&Queue->MmioUnconfirmedList), DXGKP_UNCONFIRMED_FLIP, ListEntry);
+        DxgkpReleaseScanoutAllocation(Unconfirmed->Allocation);
+        for (Overlay = 0; Overlay < RXGK_PRESENT_MAX_OVERLAYS; ++Overlay)
+            DxgkpReleaseScanoutAllocation(Unconfirmed->Overlays[Overlay].Allocation);
+        ExFreePoolWithTag(Unconfirmed, TAG_DXGK_PRESENT);
+    }
+}
+
+/* The hardware may still latch the flip that closed the queue, so its storage
+ * stays pinned; the slot is free for the first flip of the new mode. */
+static NTSTATUS
+DxgkpReopenMmioQueue(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    LONG64 ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
+    PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
+
+    if (!DxgkFlipCoreFaultSuperseded(&Queue->MmioFault, ModeSetGeneration))
+        return Queue->MmioFault.Status;
+    ASSERT(Queue->MmioPendingAllocation != NULL);
+    Unconfirmed = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Unconfirmed), TAG_DXGK_PRESENT);
+    if (Unconfirmed == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Unconfirmed->Allocation = Queue->MmioPendingAllocation;
+    RtlCopyMemory(Unconfirmed->Overlays, Queue->MmioPendingOverlays, sizeof(Unconfirmed->Overlays));
+    InsertTailList(&Queue->MmioUnconfirmedList, &Unconfirmed->ListEntry);
+    Queue->MmioPendingAllocation = NULL;
+    Queue->MmioPendingHandle = 0;
+    RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
+    DxgkpReleaseScanoutOwner(&Queue->MmioPendingOwner);
+    DXGKRNL_INFO("DxgkpReopenMmioQueue: source %u continues after a mode set, its last flip failed 0x%08lX\n",
+                 Queue->VidPnSourceId, Queue->MmioFault.Status);
+    RtlZeroMemory(&Queue->MmioFault, sizeof(Queue->MmioFault));
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -3293,11 +3351,12 @@ DxgkPresentRetireScanout(
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioPendingOwner);
         RtlZeroMemory(Queues[Index].MmioCurrentOverlays, sizeof(Queues[Index].MmioCurrentOverlays));
         RtlZeroMemory(Queues[Index].MmioPendingOverlays, sizeof(Queues[Index].MmioPendingOverlays));
-        Queues[Index].MmioFailureStatus = STATUS_SUCCESS;
+        RtlZeroMemory(&Queues[Index].MmioFault, sizeof(Queues[Index].MmioFault));
         Queues[Index].MmioLastFlipSequence = 0;
         /* The reset discarded the configurations those notices were about. */
         if (Index < 32)
             InterlockedExchange(&Adapter->MpoPostPresentLayers[Index], 0);
+        DxgkpReleaseUnconfirmedFlips(&Queues[Index]);
         KeReleaseMutex(&Queues[Index].MmioPresentMutex, FALSE);
         DxgkpReleaseScanoutAllocation(Pending);
         DxgkpReleaseScanoutAllocation(Current);
@@ -5339,6 +5398,7 @@ DxgkpWaitForMmioScanout(
         {
             Start = KeQueryInterruptTime();
         }
+        /* FIXME: a flip that a mode set overtakes waits out the limit and its device is lost; it should be flushed before the mode set */
         if (KeQueryInterruptTime() - Start >= DXGK_MMIO_FLIP_TIMEOUT_100NS)
             return STATUS_IO_TIMEOUT;
         Status = KeWaitForSingleObject(&Queue->MmioVSyncEvent, Executive, KernelMode, FALSE, &Timeout);
@@ -6080,6 +6140,7 @@ DxgkpExecuteMmioFlip(
     LONG64 ResetGeneration;
     LONG64 ObservedSequence;
     LONG64 TargetSequence;
+    LONG64 ModeSetGeneration = 0;
     PHYSICAL_ADDRESS Address;
     BOOLEAN PinOwned = FALSE;
     BOOLEAN KmdTransaction = FALSE;
@@ -6109,7 +6170,7 @@ DxgkpExecuteMmioFlip(
     KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
     Binding = Entry->MmioFlipBinding;
     Entry->MmioFlipBinding = NULL;
-    Status = Queue->MmioFailureStatus;
+    Status = DxgkpReopenMmioQueue(Adapter, Queue);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     ASSERT(Queue->MmioPendingAllocation == NULL);
@@ -6187,6 +6248,7 @@ DxgkpExecuteMmioFlip(
         Status = STATUS_DEVICE_REMOVED;
         goto Cleanup;
     }
+    ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
     Queue->MmioPendingAllocation = Allocation;
     Queue->MmioPendingHandle = Entry->hSource;
     DxgkpAssignScanoutOwner(&Queue->MmioPendingOwner, Entry->Context);
@@ -6420,6 +6482,7 @@ DxgkpExecuteMmioFlip(
         DxgkpReleaseScanoutAllocation(Displaced);
         for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
             DxgkpReleaseScanoutAllocation(DisplacedOverlays[OverlayIndex].Allocation);
+        DxgkpReleaseUnconfirmedFlips(Queue);
         InterlockedIncrement(&Queue->PresentedFrameCount);
         DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
         /* A composed frame is on screen: overlays withdrawn by the miniport
@@ -6436,7 +6499,7 @@ Cleanup:
         /* STATUS_RETRY is the driver saying "not now"; this present fails,
          * but the queue stays open for the next one. */
         if (Status != STATUS_RETRY)
-            Queue->MmioFailureStatus = Status;
+            DxgkFlipCoreRecordFault(&Queue->MmioFault, Status, ModeSetGeneration);
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
         DXGKRNL_WARN("DxgkpExecuteMmioFlip: PresentId=%llu failed 0x%08lX "
                      "source=0x%X address=0x%I64x observed=0x%I64x "
