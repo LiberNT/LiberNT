@@ -6961,21 +6961,25 @@ public:
     }
     bool level9 = false;
 
-    /* Entries without a stream number describe the stream that is drawn; the others describe every stream. */
+    /* A driver sees the outputs of the stream that is drawn, and none when no stream is. */
     void KeepOutputStream(UINT stream)
     {
         auto *entries = const_cast<D3D10DDIARG_SIGNATURE_ENTRY *>(signatures.pOutputSignature);
-        const auto *modern = modern_signatures.pOutputSignature;
+        auto *modern = const_cast<D3D11_1DDIARG_SIGNATURE_ENTRY2 *>(modern_signatures.pOutputSignature);
         const UINT count = signatures.NumOutputSignatureEntries;
         UINT kept = 0;
 
         assert(count == modern_signatures.NumOutputSignatureEntries);
         for (UINT i = 0; i < count; ++i)
         {
-            if (modern[i].Stream == stream) entries[kept++] = entries[i];
+            if (modern[i].Stream != stream) continue;
+            entries[kept] = entries[i];
+            modern[kept] = modern[i];
+            modern[kept++].Stream = 0;
         }
         assert(kept <= count);
         signatures.NumOutputSignatureEntries = kept;
+        modern_signatures.NumOutputSignatureEntries = kept;
     }
 
     HRESULT Parse(const void *code, SIZE_T length, UINT shader_type)

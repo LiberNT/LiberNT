@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     A driver that is told the stream of each geometry shader output gets the outputs of every stream
+# PURPOSE:     A driver gets the geometry shader outputs of the stream that is drawn, and none when no stream is
 # COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
 import argparse
 import pathlib
@@ -59,20 +59,19 @@ static void Run(UINT stream)
     code.modern_signatures = { modern, COUNT };
     code.KeepOutputStream(stream);
 
-    CHECK(code.modern_signatures.NumOutputSignatureEntries == COUNT, "stream %u: %u of %u outputs with a stream number", stream,
-          code.modern_signatures.NumOutputSignatureEntries, (UINT)COUNT);
-    for (UINT i = 0; i < COUNT; ++i)
-        CHECK(modern[i].SystemValue == i + 20 && modern[i].Register == i + 40 && modern[i].Mask == i + 1 && modern[i].Stream == Streams[i],
-              "stream %u: output %u became register %u of stream %u", stream, i, modern[i].Register, modern[i].Stream);
     for (UINT i = 0; i < COUNT; ++i)
     {
         if (Streams[i] != stream) continue;
         CHECK(entries[kept].SystemValue == i + 20 && entries[kept].Register == i + 40 && entries[kept].Mask == i + 1,
               "stream %u: output %u without a stream number is register %u", stream, kept, entries[kept].Register);
+        CHECK(modern[kept].SystemValue == i + 20 && modern[kept].Register == i + 40 && modern[kept].Mask == i + 1 && modern[kept].Stream == 0,
+              "stream %u: output %u is register %u of stream %u", stream, kept, modern[kept].Register, modern[kept].Stream);
         ++kept;
     }
     CHECK(code.signatures.NumOutputSignatureEntries == kept, "stream %u: %u outputs without a stream number instead of %u", stream,
           code.signatures.NumOutputSignatureEntries, kept);
+    CHECK(code.modern_signatures.NumOutputSignatureEntries == kept, "stream %u: %u outputs with a stream number instead of %u", stream,
+          code.modern_signatures.NumOutputSignatureEntries, kept);
 }
 
 int main()
