@@ -1274,7 +1274,8 @@ TestContentGutter(VOID)
         PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
         LONG Y = DIP(19), X, Right = -1, Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
         COLORREF Last = CLR_INVALID, Below = CLR_INVALID;
-        RECT TreeClient;
+        RECT TreeClient, Window;
+        HWND Backdrop;
         POINT Origin = { 0, 0 };
         HDC Dc;
 
@@ -1282,9 +1283,21 @@ TestContentGutter(VOID)
         MapWindowPoints(NULL, Settings.Window, (POINT *)&TreeBox, 2);
         GetClientRect(Tree, &TreeClient);
         SetWindowPos(Settings.Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        /* The navigation list is glass: one plain colour behind the window keeps its rows comparable */
+        GetWindowRect(Settings.Window, &Window);
+        InflateRect(&Window, DIP(100), DIP(100));
+        Backdrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"Static", NULL, WS_POPUP | SS_BLACKRECT,
+                                   Window.left, Window.top, Window.right - Window.left, Window.bottom - Window.top, NULL, NULL,
+                                   NULL, NULL);
+        ok(Backdrop != NULL, "The plain window could not be created: %lu\n", GetLastError());
+        SetWindowPos(Backdrop, Settings.Window, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        UpdateWindow(Backdrop);
         RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
         if (pFlush)
+        {
             pFlush();
+            pFlush();
+        }
         ClientToScreen(Tree, &Origin);
         Dc = GetDC(NULL);
         for (X = 0; X < TreeClient.right; X++)
@@ -1303,6 +1316,8 @@ TestContentGutter(VOID)
         ok(TreeBox.left + Right + 1 == DIP(248) - GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi) - DIP(8),
            "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter, with 0x%06lx over 0x%06lx\n",
            TreeBox.left + Right + 1, Last, Below);
+        if (Backdrop)
+            DestroyWindow(Backdrop);
     }
 Done:
     CloseSettings(&Settings);
@@ -1697,7 +1712,8 @@ CheckNavSelection(PCWSTR Theme, BOOL Highlight, BOOL Exact)
             {
                 typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
                 PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
-                POINT Pill = { Box.left + DIP(30), Y }, Side = { Box.left + DIP(30), Y + (Box.bottom - Box.top) };
+                /* What lies behind the glass differs from row to row, so compare the two lines at the pill's lower edge */
+                POINT Pill = { Box.left + DIP(30), Box.bottom - DIP(2) - 1 }, Side = { Box.left + DIP(30), Box.bottom - DIP(2) };
                 COLORREF Under, Beside, Want;
                 HDC Screen;
 
