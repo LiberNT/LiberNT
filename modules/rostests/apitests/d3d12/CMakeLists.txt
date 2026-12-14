@@ -65,6 +65,7 @@ list(APPEND SOURCE
     forced_samples.cpp
     depth_rules.cpp
     shared_shapes.cpp
+    hull_index.cpp
     sharedfence.cpp
     sample_rate.cpp
     indexed_resources.cpp

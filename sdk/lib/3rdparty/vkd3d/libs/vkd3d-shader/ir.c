@@ -16312,8 +16312,9 @@ static bool vsir_program_copy_propagate_relative_addresses(struct vsir_copy_prop
         if (!rel_addr || rel_addr->reg.type != VKD3DSPR_SSA)
             continue;
 
+        /* Byte code takes no other index than a temporary register. */
         if ((mov = state->ssa_sources[rel_addr->reg.idx[0].offset])
-                && vsir_rel_addr_reg_type_is_valid(mov->src[0].reg.type))
+                && vsir_rel_addr_reg_type_is_valid(mov->src[0].reg.type) && mov->src[0].reg.type != VKD3DSPR_OUTPOINTID)
         {
             *reg->idx[i].rel_addr = mov->src[0];
             TRACE("Propagating write to sr%u into relative address.\n", mov->src[0].reg.idx[0].offset);
