@@ -158,7 +158,9 @@ enum REFRESH_STEP
 {
     MoveWhileFilling,
     ReadWhileFilling,
-    MoveWhenListed
+    MoveWhenListed,
+    MoveBeforeListed,
+    AddWhileFilling
 };
 
 /* Passes a folder through, and stops its enumeration after some items until the test has done its step */
@@ -168,7 +170,7 @@ class CSteppedFolder :
 {
 public:
     CComPtr<IShellFolder2> m_psf;
-    CComHeapPtr<ITEMID_CHILD> m_First;
+    CComHeapPtr<ITEMID_CHILD> m_Item;
     IFolderView2 *m_pfv;
     HANDLE m_Paused, m_Resume;
     REFRESH_STEP m_Step;
@@ -206,11 +208,11 @@ public:
 
     void RunStep()
     {
+        const BOOL listed = m_Step != MoveBeforeListed && m_Step != AddWhileFilling;
         int count = -1;
         POINT pt = { -1, -1 };
 
         m_Armed = FALSE;
-        m_Done = TRUE;
         if (m_Step != MoveWhenListed)
         {
             ok_hex(m_pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
@@ -224,17 +226,46 @@ public:
             if (count <= 0 || count >= m_Total)
                 return;
         }
-        if (m_Step == ReadWhileFilling)
+        if (SUCCEEDED(m_pfv->GetItemPosition(m_Item, &pt)) != listed)
         {
-            ok_hex(m_pfv->GetItemPosition(m_First, &pt), S_OK);
-            ok(pt.x == m_Target.x && pt.y == m_Target.y,
-               "While the view refills the item is at (%ld,%ld) instead of (%ld,%ld)\n",
-               pt.x, pt.y, m_Target.x, m_Target.y);
+            ok(0, "Step %d: the item is %s\n", m_Step, listed ? "not listed yet" : "already listed");
+            return;
         }
-        else
+        m_Done = TRUE;
+        switch (m_Step)
         {
-            MoveItem(m_pfv, m_First, m_Target);
+            case ReadWhileFilling:
+                CheckPosition(pt);
+                break;
+            case MoveBeforeListed:
+            {
+                PCUITEMID_CHILD pidl = m_Item;
+                ok_hex(m_pfv->SelectAndPositionItems(1, &pidl, &m_Target, SVSI_POSITIONITEM), S_OK);
+                break;
+            }
+            case AddWhileFilling:
+            {
+                CComPtr<IShellFolderView> view;
+                UINT index = ~0u;
+                ok_hex(m_pfv->QueryInterface(IID_PPV_ARG(IShellFolderView, &view)), S_OK);
+                if (!view)
+                    break;
+                ok_hex(view->AddObject(m_Item, &index), S_OK);
+                ok_hex(m_pfv->GetItemPosition(m_Item, &pt), S_OK);
+                CheckPosition(pt);
+                break;
+            }
+            default:
+                MoveItem(m_pfv, m_Item, m_Target);
+                break;
         }
+    }
+
+    void CheckPosition(POINT pt)
+    {
+        ok(pt.x == m_Target.x && pt.y == m_Target.y,
+           "Step %d: while the view refills the item is at (%ld,%ld) instead of (%ld,%ld)\n",
+           m_Step, pt.x, pt.y, m_Target.x, m_Target.y);
     }
 
     void BeforeItem(UINT index)
@@ -283,7 +314,7 @@ public:
             if (wait == WAIT_OBJECT_0)
             {
                 RunStep();
-                SetEvent(m_Resume);
+                ok(SetEvent(m_Resume), "The refresh could not go on: %lu\n", GetLastError());
             }
             else if (wait != WAIT_OBJECT_0 + 1)
             {
@@ -431,8 +462,6 @@ public:
             hr = m_Inner->Next(1, &rgelt[count], NULL);
             if (hr != S_OK)
                 break;
-            if (!m_Index && !m_Folder->m_First)
-                m_Folder->m_First.Attach(static_cast<PITEMID_CHILD>(ILClone(rgelt[count])));
             ++m_Index;
             ++count;
         }
@@ -491,22 +520,23 @@ static BOOL MoveAllItemsOffTheGrid(IFolderView2 *pfv, int total)
 static void CheckRefresh(IShellView *psv, IFolderView2 *pfv, CSteppedFolder *folder, REFRESH_STEP step)
 {
     POINT spacing = { 0, 0 }, target = { 0, 0 }, pt = { -1, -1 };
+    int count = -1;
 
     if (!folder->WaitForItems(pfv))
         return;
-    if (!folder->m_Listed)
+    if (!folder->m_Listed && step != MoveWhileFilling)
     {
-        skip("This view doesn't list its items through the folder it was given, so the refresh can't be stopped\n");
+        skip("Step %d: this view doesn't list its items through the folder it was given, so the refresh can't be stopped\n", step);
         return;
     }
-    ok(folder->m_First != NULL, "The first item is not known\n");
-    if (!folder->m_First)
+    ok_hex(pfv->Item(step == MoveBeforeListed || step == AddWhileFilling ? folder->m_Total - 1 : 0, &folder->m_Item), S_OK);
+    if (!folder->m_Item)
         return;
-    if (step == ReadWhileFilling)
+    if (step == ReadWhileFilling || step == AddWhileFilling)
     {
         if (!MoveAllItemsOffTheGrid(pfv, folder->m_Total))
             return;
-        ok_hex(pfv->GetItemPosition(folder->m_First, &target), S_OK);
+        ok_hex(pfv->GetItemPosition(folder->m_Item, &target), S_OK);
     }
     else
     {
@@ -516,11 +546,18 @@ static void CheckRefresh(IShellView *psv, IFolderView2 *pfv, CSteppedFolder *fol
         target.y = spacing.y * 3 / 2;
     }
 
-    folder->Arm(pfv, step, target);
+    if (folder->m_Listed)
+        folder->Arm(pfv, step, target);
     ok_hex(psv->Refresh(), S_OK);
     if (!folder->WaitForItems(pfv) || folder->m_Skipped)
         return;
-    ok_hex(pfv->GetItemPosition(folder->m_First, &pt), S_OK);
+    if (!folder->m_Listed)
+        MoveItem(pfv, folder->m_Item, target);
+    else if (!folder->m_Done)
+        return;
+    ok_hex(pfv->ItemCount(SVGIO_ALLVIEW, &count), S_OK);
+    ok_int(count, folder->m_Total);
+    ok_hex(pfv->GetItemPosition(folder->m_Item, &pt), S_OK);
     ok(pt.x == target.x && pt.y == target.y, "Step %d: after the refresh the item is at (%ld,%ld) instead of (%ld,%ld)\n",
        step, pt.x, pt.y, target.x, target.y);
 }
@@ -643,7 +680,7 @@ static void TestFolderViews(void)
     while (files < _countof(szFiles))
     {
         WCHAR szName[32];
-        StringCchPrintfW(szName, _countof(szName), L"item%u.txt", files);
+        StringCchPrintfW(szName, _countof(szName), L"item%02u.txt", files);
         if (!CreateTestFile(szDir, szName, szFiles[files], _countof(szFiles[files])))
         {
             ok(0, "%ls could not be created (%lu)\n", szName, GetLastError());
@@ -671,6 +708,8 @@ static void TestFolderViews(void)
         TestRefresh(psf, _countof(szFiles), MoveWhileFilling);
         TestRefresh(psf, _countof(szFiles), ReadWhileFilling);
         TestRefresh(psf, _countof(szFiles), MoveWhenListed);
+        TestRefresh(psf, _countof(szFiles), MoveBeforeListed);
+        TestRefresh(psf, _countof(szFiles), AddWhileFilling);
         TestFileDialog(pidl);
     }
 

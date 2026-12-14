@@ -475,7 +475,9 @@ private:
     void CaptureItemPositions();
     void ApplySavedItemPositions();
     void UpdateSavedItemPosition(INT nItem);
-    void RestoreItemPosition(INT nItem);
+    void SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point);
+    int AddChangedItem(PCUITEMID_CHILD pidl);
+    BOOL RestoreItemPosition(INT nItem);
     void SetExactItemPosition(INT nItem, POINT *ppt);
     void MoveItemToFreeSlot(INT nItem, const POINT *desired = NULL);
     UINT GetListWorkAreas(RECT *prcAreas);
@@ -2775,12 +2777,15 @@ void CDefView::CaptureItemPositions()
 
 void CDefView::UpdateSavedItemPosition(INT nItem)
 {
-    if ((m_FillComplete && !m_SavedItemPositions.GetSize()) || GetAutoArrange() == S_OK || IsComputerTileView())
-        return;
-
-    ITEM_POSITION position;
+    POINT point;
     PCUITEMID_CHILD pidl = _PidlByItem(nItem);
-    if (!pidl || !m_ListView.GetItemPosition(nItem, &position.point))
+    if (pidl && m_ListView.GetItemPosition(nItem, &point))
+        SaveItemPosition(pidl, point);
+}
+
+void CDefView::SaveItemPosition(PCUITEMID_CHILD pidl, const POINT &point)
+{
+    if ((m_FillComplete && !m_SavedItemPositions.GetSize()) || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
 
     const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
@@ -2788,11 +2793,13 @@ void CDefView::UpdateSavedItemPosition(INT nItem)
     {
         if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
         {
-            m_SavedItemPositions[i].point = position.point;
+            m_SavedItemPositions[i].point = point;
             return;
         }
     }
 
+    ITEM_POSITION position;
+    position.point = point;
     position.pidl = ILClone(pidl);
     if (position.pidl && !m_SavedItemPositions.Add(position))
         ILFree(position.pidl);
@@ -2806,13 +2813,13 @@ void CDefView::SetExactItemPosition(INT nItem, POINT *ppt)
         m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
 }
 
-void CDefView::RestoreItemPosition(INT nItem)
+BOOL CDefView::RestoreItemPosition(INT nItem)
 {
     PCUITEMID_CHILD pidl = nItem >= 0 && m_SavedItemPositions.GetSize() ? _PidlByItem(nItem) : NULL;
     if (!pidl || GetAutoArrange() == S_OK || IsComputerTileView() ||
         (m_FolderSettings.ViewMode != FVM_ICON && m_FolderSettings.ViewMode != FVM_SMALLICON))
     {
-        return;
+        return FALSE;
     }
 
     const LPARAM lParam = m_pSF2Parent ? SHCIDS_CANONICALONLY : 0;
@@ -2821,9 +2828,21 @@ void CDefView::RestoreItemPosition(INT nItem)
         if (m_pSFParent->CompareIDs(lParam, m_SavedItemPositions[i].pidl, pidl) == S_EQUAL)
         {
             SetExactItemPosition(nItem, &m_SavedItemPositions[i].point);
-            return;
+            return TRUE;
         }
     }
+    return FALSE;
+}
+
+int CDefView::AddChangedItem(PCUITEMID_CHILD pidl)
+{
+    if (m_pEnumIDList)
+        m_ChangeAddedDuringFill = TRUE;
+
+    const int nItem = LV_AddItem(pidl);
+    if (!RestoreItemPosition(nItem))
+        MoveItemToFreeSlot(nItem);
+    return nItem;
 }
 
 void CDefView::ApplySavedItemPositions()
@@ -4915,9 +4934,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 break;
             if (LV_FindItemByPidl(child0) < 0)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child0));
+                AddChangedItem(child0);
             }
             else
             {
@@ -4938,9 +4955,7 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 LV_DeleteItem(child0);
             else if (child1)
             {
-                if (m_pEnumIDList)
-                    m_ChangeAddedDuringFill = TRUE;
-                MoveItemToFreeSlot(LV_AddItem(child1));
+                AddChangedItem(child1);
             }
             break;
         case SHCNE_UPDATEITEM:
@@ -6721,6 +6736,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectAndPositionItems(UINT cidl, PCUITEMID_
         int lvIndex = LV_FindItemByPidl(apidl[i]);
         if (lvIndex != -1)
             SelectAndPositionItem(lvIndex, dwFlags, apt ? &apt[i] : NULL);
+        else if (apt && !m_FillComplete)
+            SaveItemPosition(apidl[i], apt[i]);
     }
     return S_OK;
 }
@@ -7236,7 +7253,7 @@ HRESULT STDMETHODCALLTYPE CDefView::AddObject(PITEMID_CHILD pidl, UINT *item)
         ERR("!m_ListView\n");
         return E_FAIL;
     }
-    *item = LV_AddItem(pidl);
+    *item = AddChangedItem(pidl);
     return (int)*item >= 0 ? S_OK : E_OUTOFMEMORY;
 }
 
