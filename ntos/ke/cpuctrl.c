@@ -47,10 +47,13 @@ KAFFINITY KiHeteroPerformanceSet[KE_MAXIMUM_GROUPS];
 #define KI_PARKING_CONTAIN_INTERVALS 6
 #define KI_PARKING_PARK_PERCENT 50
 #define KI_PARKING_UNPARK_PERCENT 75
+#define KI_PARKING_CORE_PARK_PERCENT 25
+#define KI_PARKING_CORE_UNPARK_PERCENT 60
 #define KI_PARKING_PERFORMANCE_SCALE 2
 #define KI_PARKING_HINT_HOLDOFF_MS 200
 
 C_ASSERT(KI_PARKING_PARK_PERCENT < KI_PARKING_UNPARK_PERCENT);
+C_ASSERT(KI_PARKING_CORE_PARK_PERCENT < KI_PARKING_CORE_UNPARK_PERCENT);
 
 typedef enum _KI_PARKING_TIMER_MODE
 {
@@ -569,7 +572,6 @@ KiCheckProcessorUnpark(
     KiGetNonParkedProcessorSet(NonParkedSet);
     if (!KiAndProcessorSets(NonParkedSet, NonParkedSet, Affinity) ||
         !KiDoProcessorSetsIntersect(Affinity, KiHeteroParkedSet) ||
-        KiDoProcessorSetsIntersect(NonParkedSet, KiIdleSummary) ||
         ((LONG64)KeQueryInterruptTime() < InterlockedCompareExchange64(&KiParkingHintHoldoff, 0, 0)) ||
         KiThreadPrefersEfficiency(Thread))
     {
@@ -652,7 +654,8 @@ static
 VOID
 KiParkingSampleLoad(
     _Out_ PULONG EfficientBusy,
-    _Out_ PULONG PerformanceBusy)
+    _Out_ PULONG PerformanceBusy,
+    _Out_ PULONG BusiestCore)
 {
     ULONG64 CycleTime, IdleCycleTime, Cycles, IdleCycles;
     ULONG Processor, BusyPercent;
@@ -661,6 +664,7 @@ KiParkingSampleLoad(
 
     *EfficientBusy = 0;
     *PerformanceBusy = 0;
+    *BusiestCore = 0;
     for (Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, 0, &Processor);
          Found;
          Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, Processor + 1, &Processor))
@@ -676,9 +680,15 @@ KiParkingSampleLoad(
         BusyPercent = ((Cycles != 0) && (IdleCycles < Cycles)) ? (ULONG)(((Cycles - IdleCycles) * 100) / Cycles) : 0;
         ASSERT(BusyPercent <= 100);
         if (KiIsProcessorInSet(KiHeteroEfficientSet, Processor))
+        {
             *EfficientBusy += BusyPercent;
+        }
         else
+        {
             *PerformanceBusy += BusyPercent;
+            BusyPercent *= KI_PARKING_PERFORMANCE_SCALE;
+        }
+        *BusiestCore = max(*BusiestCore, BusyPercent);
     }
 }
 
@@ -717,7 +727,7 @@ KiParkingDpcRoutine(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    ULONG EfficientBusy, PerformanceBusy, EfficientCapacity;
+    ULONG EfficientBusy, PerformanceBusy, BusiestCore, EfficientCapacity;
     KI_PROCESSOR_SET EfficientSet;
     ULONG64 Now;
 
@@ -747,15 +757,16 @@ KiParkingDpcRoutine(
     else if ((KiParkingTimerMode != KiParkingTimerIdle) &&
              (Now - KiParkingSampleTime >= (ULONG64)KI_PARKING_PERIOD_MS * 10000 / 2))
     {
-        KiParkingSampleLoad(&EfficientBusy, &PerformanceBusy);
+        KiParkingSampleLoad(&EfficientBusy, &PerformanceBusy, &BusiestCore);
         KiParkingSampleTime = Now;
         if (KiParkingTimerMode == KiParkingTimerChecking)
         {
             KiParkingTimerMode = KiParkingTimerIdle;
-            if (EfficientBusy * 100 >= EfficientCapacity * KI_PARKING_UNPARK_PERCENT)
+            if ((BusiestCore >= KI_PARKING_CORE_UNPARK_PERCENT) ||
+                (EfficientBusy * 100 >= EfficientCapacity * KI_PARKING_UNPARK_PERCENT))
             {
-                DPRINT1("Unparking %lu performance processors: efficiency processors are %lu%% busy\n",
-                        KiCountProcessorSet(KiHeteroParkedSet), EfficientBusy * 100 / EfficientCapacity);
+                DPRINT1("Unparking %lu performance processors: efficiency processors are %lu%% busy, the busiest one %lu%%\n",
+                        KiCountProcessorSet(KiHeteroParkedSet), EfficientBusy * 100 / EfficientCapacity, BusiestCore);
                 KiClearProcessorSet(KiHeteroParkedSet);
                 InterlockedExchange(&KiParkingContained, 0);
                 KiPublishParkedProcessors();
@@ -770,8 +781,9 @@ KiParkingDpcRoutine(
         }
         else
         {
-            if ((EfficientBusy + KI_PARKING_PERFORMANCE_SCALE * PerformanceBusy) * 100 <=
-                EfficientCapacity * KI_PARKING_PARK_PERCENT)
+            if ((BusiestCore < KI_PARKING_CORE_PARK_PERCENT) &&
+                ((EfficientBusy + KI_PARKING_PERFORMANCE_SCALE * PerformanceBusy) * 100 <=
+                 EfficientCapacity * KI_PARKING_PARK_PERCENT))
             {
                 KiParkingQuietIntervals++;
             }
