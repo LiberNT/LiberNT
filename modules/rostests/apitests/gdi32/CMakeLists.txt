@@ -74,6 +74,7 @@ list(APPEND SOURCE
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
+    PolyDraw.c
     PenDelete.c
     PlayDamagedMetaFile.c
     PlayDamagedWinMetaFile.c
