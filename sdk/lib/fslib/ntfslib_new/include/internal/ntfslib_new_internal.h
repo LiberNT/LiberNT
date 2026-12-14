@@ -299,7 +299,7 @@ struct _BTreeKey
 /* Private macros */
 #define NTFS_METADATA_BLOCK_SIZE 4096u
 #define NTFS_MAX_ATTRIBUTE_LIST_LENGTH (256u * 1024u)
-#define NTFS_MAX_UPCASE_LENGTH (65536u * sizeof(WCHAR))
+#define NTFS_UPCASE_CHARACTERS 65536u
 #define BytesPerCluster(Volume) (Volume->BytesPerSector * Volume->SectorsPerCluster)
 
 #define FileRef(Key) ((Key)->Entry->Data.Directory.IndexedFile)
