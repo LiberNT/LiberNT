@@ -2764,6 +2764,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         *operation != _FpCodeConvertTrunc)
         return FALSE;
     if (have_vex && *operation == _FpCodeConvert &&
+        opcode != 0x2a &&
         opcode != 0x5a &&
         !(opcode == 0x5b && !have_f3_prefix) &&
         !(opcode == 0x2d && (have_f2_prefix || have_f3_prefix)) &&
