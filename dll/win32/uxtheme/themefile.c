@@ -13,6 +13,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <libernt/user32_compat.h>
+#include <undocuser.h>
 #include <winnls.h>
 #include <vfwmsgs.h>
 #include <uxtheme.h>
@@ -327,7 +328,7 @@ ApplyFirstMetrics(PTHEME_FILE ThemeFile)
     SetThreadDpiAwarenessContext(OldContext);
     UXTHEME_EnumDefaultMetrics(ThemeFile, CollectFirstMetric, State);
     if (State->Count > 0)
-        SetSysColors(State->Count, State->Elements, State->Colors);
+        UserSetSysColorTable(FALSE, State->Count, State->Elements, State->Colors);
     UXTHEME_ApplySchemeColors();
     if (State->CaptionColors == 0xf)
         SystemParametersInfoW(SPI_SETGRADIENTCAPTIONS, 0, (PVOID)TRUE, 0);

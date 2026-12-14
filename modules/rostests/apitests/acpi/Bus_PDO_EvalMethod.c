@@ -1594,6 +1594,34 @@ DrvTestUnknownMethod(VOID)
     ok_eq_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
 }
 
+static
+VOID
+DrvTestNoArguments(VOID)
+{
+    UCHAR Output[FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) + ACPI_METHOD_ARGUMENT_LENGTH(sizeof("\\_SB_"))];
+    const ULONG HeaderSize = FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX, Argument);
+    PACPI_EVAL_OUTPUT_BUFFER OutputBuffer = (PACPI_EVAL_OUTPUT_BUFFER)Output;
+    ACPI_EVAL_INPUT_BUFFER_COMPLEX InputBuffer;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&InputBuffer, sizeof(InputBuffer));
+    RtlZeroMemory(Output, sizeof(Output));
+    InputBuffer.MethodNameAsUlong = 'LCP_'; // _PCL
+    InputBuffer.Signature = ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE;
+    InputBuffer.Size = HeaderSize;
+
+    /* A buffer without arguments ends where the first argument would begin */
+    Status = DrvCallAcpiDriver(&InputBuffer, HeaderSize, OutputBuffer, sizeof(Output));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(OutputBuffer->Signature, ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE);
+    ok_eq_ulong(OutputBuffer->Count, 1UL);
+
+    /* An announced argument has to be there */
+    InputBuffer.ArgumentCount = 1;
+    Status = DrvCallAcpiDriver(&InputBuffer, HeaderSize, OutputBuffer, sizeof(Output));
+    ok(!NT_SUCCESS(Status), "a missing argument was accepted, 0x%08lx\n", Status);
+}
+
 START_TEST(Bus_PDO_EvalMethod)
 {
     DrvTestComplexBuffer();
@@ -1603,6 +1631,7 @@ START_TEST(Bus_PDO_EvalMethod)
     DrvTestNestedPackageReturnValue();
     DrvTestPackageInputValue();
     DrvTestUnknownMethod();
+    DrvTestNoArguments();
 
     ok(DrvpBlocksAllocated == 0, "Leaking memory %ld blocks\n", DrvpBlocksAllocated);
 }

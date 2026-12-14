@@ -14,11 +14,13 @@
 #include <winuser.h>
 #include <winreg.h>
 #include <commctrl.h>
+#include <libernt/colorscheme.h>
 
 #include "resource.h"
 
 #define PERFORMANCE_TAB 2
 #define KERNEL_TIMES_SWITCHES 20
+#define COLOR_COUNT (COLOR_3DHILIGHT + 1)
 #define BACK_COLOR RGB(0, 0, 0)
 #define GRID_COLOR RGB(0, 128, 64)
 #define PLOT_COLOR RGB(0, 255, 0)
@@ -44,6 +46,10 @@ static HWND g_Graph;
 static PBYTE g_Settings;
 static DWORD g_SettingsSize;
 static volatile LONG g_Spin;
+static WCHAR g_Path[MAX_PATH];
+static COLORREF g_Colors[COLOR_COUNT];
+static BOOL (WINAPI *g_GetColorTable)(BOOL, INT, COLORREF *);
+static BOOL (WINAPI *g_SetColorTable)(BOOL, INT, const INT *, const COLORREF *);
 
 static VOID
 SaveSettings(VOID)
@@ -124,30 +130,47 @@ FindGraphWindow(HWND Window, LPARAM Param)
 }
 
 static BOOL
-StartTaskManager(VOID)
+FindTaskManager(VOID)
 {
-    WCHAR Path[MAX_PATH];
-    STARTUPINFOW Startup = { sizeof(Startup) };
     PWCHAR Name;
     DWORD Length;
-    UINT Try;
 
-    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    Name = Length && Length < ARRAYSIZE(Path) ? wcsrchr(Path, L'\\') : NULL;
-    if (!Name || (Name - Path) + ARRAYSIZE(L"\\taskmgr.exe") > ARRAYSIZE(Path))
+    Length = GetModuleFileNameW(NULL, g_Path, ARRAYSIZE(g_Path));
+    Name = Length && Length < ARRAYSIZE(g_Path) ? wcsrchr(g_Path, L'\\') : NULL;
+    if (!Name || (Name - g_Path) + ARRAYSIZE(L"\\taskmgr.exe") > ARRAYSIZE(g_Path))
         return FALSE;
 
     wcscpy(Name, L"\\taskmgr.exe");
-    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+    if (GetFileAttributesW(g_Path) == INVALID_FILE_ATTRIBUTES)
     {
-        Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
-        if (!Length || Length + ARRAYSIZE(L"\\taskmgr.exe") > ARRAYSIZE(Path))
+        Length = GetSystemDirectoryW(g_Path, ARRAYSIZE(g_Path));
+        if (!Length || Length + ARRAYSIZE(L"\\taskmgr.exe") > ARRAYSIZE(g_Path))
             return FALSE;
 
-        wcscat(Path, L"\\taskmgr.exe");
+        wcscat(g_Path, L"\\taskmgr.exe");
     }
+    return GetFileAttributesW(g_Path) != INVALID_FILE_ATTRIBUTES;
+}
 
-    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &g_Process))
+/* A program of the system uses the colors of the theme. All others, and a light color scheme, use the default colors */
+static BOOL
+TaskManagerUsesDefaults(VOID)
+{
+    WCHAR System[MAX_PATH];
+    UINT Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
+
+    return !Length || Length >= ARRAYSIZE(System) || _wcsnicmp(g_Path, System, Length) != 0 ||
+           g_Path[Length] != L'\\' || DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT;
+}
+
+static BOOL
+StartTaskManager(VOID)
+{
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    UINT Try;
+
+    g_Main = g_Graph = NULL;
+    if (!CreateProcessW(g_Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &g_Process))
         return FALSE;
 
     WaitForInputIdle(g_Process.hProcess, 10000);
@@ -208,7 +231,7 @@ ShowPerformancePage(VOID)
 static VOID
 Capture(SHOT *Shot)
 {
-    COLORREF Face = GetSysColor(COLOR_3DFACE);
+    COLORREF Face = g_Colors[COLOR_3DFACE];
     RECT Client;
     HDC Window, Memory;
     HBITMAP Bitmap, Previous;
@@ -346,27 +369,19 @@ ResizeMainWindow(INT Wider, INT Taller)
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-START_TEST(cpuhistory)
+static VOID
+TestLayouts(DWORD Processors, BOOL EdgesAreVisible)
 {
-    SYSTEM_INFO System;
     SHOT Shot;
     INT PerCpuGaps, PerCpuEdges, Width, Height;
     UINT i, Damaged = 0;
 
-    GetSystemInfo(&System);
-    if (System.dwNumberOfProcessors < 2)
-    {
-        skip("Task Manager has one layout of the CPU usage history on a single processor\n");
-        return;
-    }
-
-    SaveSettings();
+    ZeroMemory(&g_Process, sizeof(g_Process));
     if (!StartTaskManager())
     {
         skip("no Task Manager with a Performance tab\n");
         if (g_Process.hProcess)
             StopTaskManager();
-        RestoreSettings();
         return;
     }
 
@@ -375,7 +390,6 @@ START_TEST(cpuhistory)
     if (!g_Graph)
     {
         StopTaskManager();
-        RestoreSettings();
         return;
     }
 
@@ -385,13 +399,13 @@ START_TEST(cpuhistory)
     PerCpuGaps = Shot.Gaps;
     PerCpuEdges = Shot.Edges;
     ok(!Shot.LeftIsGap, "one graph per CPU: the first graph does not start at the left edge\n");
-    ok(PerCpuEdges != 0, "one graph per CPU: the graphs have no edge\n");
+    ok((PerCpuEdges != 0) == EdgesAreVisible, "one graph per CPU: the graphs have %d pixels of edges\n", PerCpuEdges);
 
     if (!KernelTimesShown())
         Command(ID_VIEW_SHOWKERNELTIMES);
     ok(KernelTimesShown(), "the kernel times are not shown\n");
 
-    RecordBusyProcessors(System.dwNumberOfProcessors);
+    RecordBusyProcessors(Processors);
     Capture(&Shot);
     ok(Shot.KernelPlot, "one graph per CPU: the kernel times of busy processors are not drawn\n");
 
@@ -430,5 +444,67 @@ START_TEST(cpuhistory)
     ok(!Shot.LeftIsGap, "one graph per CPU, wider: the first graph does not start at the left edge\n");
 
     StopTaskManager();
+}
+
+static VOID
+TestPalette(DWORD Processors, BOOL Dark)
+{
+    static const INT Elements[] = { COLOR_3DFACE, COLOR_3DSHADOW, COLOR_3DHILIGHT };
+    static const COLORREF Light[] = { RGB(240, 240, 240), RGB(160, 160, 160), RGB(255, 255, 255) };
+    static const COLORREF Flat[] = { RGB(32, 32, 32), RGB(32, 32, 32), RGB(32, 32, 32) };
+    const BOOL Defaults = TaskManagerUsesDefaults();
+    COLORREF Saved[2][COLOR_COUNT], Restore[2][ARRAYSIZE(Elements)];
+    BOOL Result;
+    UINT i, Table;
+
+    for (Table = 0; Table < 2; Table++)
+    {
+        Result = g_GetColorTable(Table, COLOR_COUNT, Saved[Table]);
+        ok(Result, "the colors can not be read: %lu\n", GetLastError());
+        if (!Result)
+            return;
+        for (i = 0; i < ARRAYSIZE(Elements); i++)
+            Restore[Table][i] = Saved[Table][Elements[i]];
+    }
+
+    /* The other table has the opposite colors, so a test that reads the wrong one fails */
+    Result = g_SetColorTable(Defaults, ARRAYSIZE(Elements), Elements, Dark ? Flat : Light) &&
+             g_SetColorTable(!Defaults, ARRAYSIZE(Elements), Elements, Dark ? Light : Flat) &&
+             g_GetColorTable(Defaults, COLOR_COUNT, g_Colors) &&
+             g_Colors[COLOR_3DFACE] == (Dark ? Flat : Light)[0] &&
+             (g_Colors[COLOR_3DSHADOW] != g_Colors[COLOR_3DFACE]) == !Dark;
+    ok(Result, "the %s colors can not be set\n", Dark ? "dark" : "light");
+    if (Result)
+    {
+        trace("%s colors\n", Dark ? "dark" : "light");
+        TestLayouts(Processors, !Dark);
+    }
+
+    for (Table = 0; Table < 2; Table++)
+        ok(g_SetColorTable(Table, ARRAYSIZE(Elements), Elements, Restore[Table]), "the colors can not be restored\n");
+}
+
+START_TEST(cpuhistory)
+{
+    HMODULE User = GetModuleHandleW(L"user32.dll");
+    SYSTEM_INFO System;
+
+    GetSystemInfo(&System);
+    if (System.dwNumberOfProcessors < 2)
+    {
+        skip("Task Manager has one layout of the CPU usage history on a single processor\n");
+        return;
+    }
+    g_GetColorTable = (PVOID)GetProcAddress(User, "UserGetSysColorTable");
+    g_SetColorTable = (PVOID)GetProcAddress(User, "UserSetSysColorTable");
+    if (!g_GetColorTable || !g_SetColorTable || !FindTaskManager())
+    {
+        skip("no Task Manager of LiberNT\n");
+        return;
+    }
+
+    SaveSettings();
+    TestPalette(System.dwNumberOfProcessors, FALSE);
+    TestPalette(System.dwNumberOfProcessors, TRUE);
     RestoreSettings();
 }

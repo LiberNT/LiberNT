@@ -455,6 +455,14 @@ typedef struct _USBPORT_TT_CLEAR_RUNDOWN {
   BOOLEAN WorkerActive;
 } USBPORT_TT_CLEAR_RUNDOWN, *PUSBPORT_TT_CLEAR_RUNDOWN;
 
+/* HcWakeState */
+#define USBPORT_HC_WAKE_IDLE       0
+#define USBPORT_HC_WAKE_ARMED      1
+#define USBPORT_HC_WAKE_CANCELLING 2
+#define USBPORT_HC_WAKE_SENT       3 /* passed down, the IRP can be cancelled */
+#define USBPORT_HC_WAKE_STOPPING   4 /* IoCancelIrp is called for it */
+#define USBPORT_HC_WAKE_HELD       5 /* it ended meanwhile, whoever cancels completes it */
+
 typedef struct _USBPORT_DEVICE_EXTENSION {
   USBPORT_COMMON_DEVICE_EXTENSION CommonExtension;
   ULONG Flags;

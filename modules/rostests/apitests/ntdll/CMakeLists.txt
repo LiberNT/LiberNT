@@ -94,6 +94,7 @@ list(APPEND SOURCE
     FastFail.c
     load_notifications.c
     LoadAppHive.c
+    LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c

@@ -14,6 +14,7 @@ DRIVER_INITIALIZE DriverEntry;
 static PKEVENT StartEntered, StartRelease, StartReturned, AdapterRemoved;
 static HANDLE StartEnteredHandle, StartReleaseHandle, StartReturnedHandle, AdapterRemovedHandle;
 static ULONG MiniportContext;
+static WCHAR ServicePath[260];
 
 static VOID CloseEvent(PKEVENT *Event, PHANDLE Handle)
 {
@@ -48,13 +49,36 @@ static NTSTATUS APIENTRY MpAddDevice(_In_ PDEVICE_OBJECT PhysicalDeviceObject, _
     return STATUS_SUCCESS;
 }
 
+static VOID RecordStatus(PCWSTR Name, NTSTATUS Status)
+{
+    ULONG Value = (ULONG)Status;
+
+    RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ServicePath, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static NTSTATUS EvaluateAcpi(PDXGK_INTERFACE DxgkInterface, ULONG InputLength)
+{
+    ACPI_EVAL_INPUT_BUFFER_COMPLEX Input;
+    ACPI_EVAL_OUTPUT_BUFFER Output;
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    RtlZeroMemory(&Output, sizeof(Output));
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_COMPLEX_SIGNATURE;
+    Input.MethodNameAsUlong = 'SOD_';
+    Input.Size = InputLength;
+    return DxgkInterface->DxgkCbEvalAcpiMethod(DxgkInterface->DeviceHandle, DISPLAY_ADAPTER_HW_ID, &Input, InputLength,
+                                               &Output, sizeof(Output));
+}
+
 static NTSTATUS APIENTRY MpStartDevice(_In_ PVOID MiniportDeviceContext, _In_ PDXGK_START_INFO DxgkStartInfo,
                                        _In_ PDXGK_INTERFACE DxgkInterface, _Out_ PULONG NumberOfVideoPresentSources,
                                        _Out_ PULONG NumberOfChildren)
 {
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
     UNREFERENCED_PARAMETER(DxgkStartInfo);
-    UNREFERENCED_PARAMETER(DxgkInterface);
+
+    RecordStatus(L"AcpiHeaderStatus", EvaluateAcpi(DxgkInterface, FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX, Argument)));
+    RecordStatus(L"AcpiFullStatus", EvaluateAcpi(DxgkInterface, sizeof(ACPI_EVAL_INPUT_BUFFER_COMPLEX)));
 
     *NumberOfVideoPresentSources = 0;
     *NumberOfChildren = 0;
@@ -278,22 +302,14 @@ static VOID APIENTRY MpSystemDisplayWrite(_In_ PVOID MiniportDeviceContext, _In_
     UNREFERENCED_PARAMETER(PositionY);
 }
 
-static VOID RecordInitStatus(PUNICODE_STRING RegistryPath, NTSTATUS Status)
-{
-    WCHAR Path[260];
-    ULONG Value = (ULONG)Status;
-
-    if (RegistryPath->Length >= sizeof(Path))
-        return;
-    RtlCopyMemory(Path, RegistryPath->Buffer, RegistryPath->Length);
-    Path[RegistryPath->Length / sizeof(WCHAR)] = UNICODE_NULL;
-    RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Path, L"InitStatus", REG_DWORD, &Value, sizeof(Value));
-}
-
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     KMDDOD_INITIALIZATION_DATA InitData;
     NTSTATUS Status;
+
+    if (RegistryPath->Length >= sizeof(ServicePath))
+        return STATUS_NAME_TOO_LONG;
+    RtlCopyMemory(ServicePath, RegistryPath->Buffer, RegistryPath->Length);
 
     Status = OpenEvent(L"\\BaseNamedObjects\\KmtestDxgkStartEntered", &StartEntered, &StartEnteredHandle);
     if (NT_SUCCESS(Status))
@@ -305,7 +321,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
     if (!NT_SUCCESS(Status))
     {
         CloseEvents();
-        RecordInitStatus(RegistryPath, Status);
+        RecordStatus(L"InitStatus", Status);
         return Status;
     }
 
@@ -342,6 +358,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
     Status = DxgkInitializeDisplayOnlyDriver(DriverObject, RegistryPath, &InitData);
     if (!NT_SUCCESS(Status))
         CloseEvents();
-    RecordInitStatus(RegistryPath, Status);
+    RecordStatus(L"InitStatus", Status);
     return Status;
 }

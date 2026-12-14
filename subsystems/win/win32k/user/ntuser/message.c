@@ -976,8 +976,64 @@ CopyFailed:
     return STATUS_SUCCESS;
 }
 
+static BOOL
+IntIsListTextMessage(UINT Msg)
+{
+    return Msg == CB_GETLBTEXT || Msg == LB_GETTEXT;
+}
+
+static BOOL
+IntListHasStrings(PWND Window, UINT Msg)
+{
+    ASSERT(IntIsListTextMessage(Msg));
+    if (!Window)
+        return TRUE;
+    if (Msg == CB_GETLBTEXT)
+        return !(Window->style & (CBS_OWNERDRAWFIXED | CBS_OWNERDRAWVARIABLE)) || (Window->style & CBS_HASSTRINGS);
+    return !(Window->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (Window->style & LBS_HASSTRINGS);
+}
+
+static SIZE_T
+IntListValueSize(VOID)
+{
+#ifdef _WIN64
+    if (PsGetCurrentProcessWow64Process())
+        return sizeof(ULONG);
+#endif
+    return sizeof(ULONG_PTR);
+}
+
+/* The value of an item goes to another thread as if it were text: up to its first null, and with a null of its own */
+static SIZE_T
+IntListValueReplySize(PVOID Reply, BOOL OtherThread, BOOL Ansi)
+{
+    SIZE_T Size = IntListValueSize();
+
+    if (!OtherThread)
+        return Size;
+    if (Ansi)
+    {
+        Size = strnlen(Reply, Size);
+        ((PCHAR)Reply)[Size] = ANSI_NULL;
+        return Size + sizeof(CHAR);
+    }
+    Size = wcsnlen(Reply, Size / sizeof(WCHAR));
+    ((PWSTR)Reply)[Size] = UNICODE_NULL;
+    return (Size + 1) * sizeof(WCHAR);
+}
+
+static SIZE_T
+IntListReplySize(PWSTR Reply, BOOL HasStrings, BOOL OtherThread, BOOL Ansi, LRESULT Result)
+{
+    if (Result < 0)
+        return 0;
+    if (!HasStrings)
+        return IntListValueReplySize(Reply, OtherThread, Ansi);
+    return min(wcsnlen(Reply, 1024) + 1, 1024) * sizeof(WCHAR);
+}
+
 static NTSTATUS FASTCALL
-CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
+CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T ReplySize)
 {
     NTSTATUS Status;
     PMSGMEMORY MsgMemoryEntry;
@@ -997,8 +1053,9 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
             UserModeMsg->message != WM_CREATE &&
             UserModeMsg->message != WM_NCCREATE)
         {
-            SIZE_T CopySize = CapturedSize;
+            SIZE_T CopySize = ReplySize;
 
+            ASSERT(ReplySize <= CapturedSize);
             if (UserModeMsg->message == WM_GETTEXT ||
                 UserModeMsg->message == WM_ASKCBFORMATNAME)
             {
@@ -2643,7 +2700,8 @@ co_IntDoSendMessage( HWND hWnd,
                      UINT Msg,
                      WPARAM wParam,
                      LPARAM lParam,
-                     PDOSENDMESSAGE dsm)
+                     PDOSENDMESSAGE dsm,
+                     BOOL Ansi)
 {
     LRESULT Result = TRUE;
     NTSTATUS Status;
@@ -2651,8 +2709,9 @@ co_IntDoSendMessage( HWND hWnd,
     MSG UserModeMsg, KernelModeMsg;
     PMSGMEMORY MsgMemoryEntry;
     PTHREADINFO ptiSendTo;
-    BOOL Capture;
+    BOOL Capture, HasStrings = TRUE;
     UINT CapturedSize = 0;
+    SIZE_T ReplySize;
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
@@ -2672,6 +2731,8 @@ co_IntDoSendMessage( HWND hWnd,
     /* See if the current thread can handle this message */
     ptiSendTo = IntSendTo(Window, gptiCurrent, Msg);
     MsgMemoryEntry = FindMsgMemory(Msg);
+    if (IntIsListTextMessage(Msg))
+        HasStrings = IntListHasStrings(Window, Msg);
     Capture = (!Window || ptiSendTo ||
                (MsgMemoryEntry != NULL &&
                 ((Window->state & WNDS_SERVERSIDEWINDOWPROC) ||
@@ -2720,7 +2781,16 @@ co_IntDoSendMessage( HWND hWnd,
 
     if (Capture)
     {
-       Status = CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize);
+       ReplySize = CapturedSize;
+       if (CapturedSize && IntIsListTextMessage(Msg))
+       {
+          ReplySize = dsm && !Result ? 0 : IntListReplySize((PWSTR)KernelModeMsg.lParam,
+                                                            HasStrings,
+                                                            ptiSendTo != NULL,
+                                                            Ansi,
+                                                            dsm ? (LRESULT)dsm->Result : Result);
+       }
+       Status = CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize, ReplySize);
        if (!NT_SUCCESS(Status))
        {
           EngSetLastError(ERROR_INVALID_PARAMETER);
@@ -3521,9 +3591,14 @@ IntSendGetLbText(
     ULONG CopyCharacters, Bytes = 0;
     PWSTR Buffer;
     NTSTATUS Status;
+    BOOL HasStrings, OtherThread;
+    PWND Window;
 
     if (!lParam)
         return CB_ERR;
+    Window = UserGetWindowObject(hWnd);
+    HasStrings = IntListHasStrings(Window, Msg);
+    OtherThread = Window != NULL && IntSendTo(Window, gptiCurrent, Msg) != NULL;
 
     Length = co_IntSendMessage(hWnd,
                                Msg == CB_GETLBTEXT ? CB_GETLBTEXTLEN : LB_GETTEXTLEN,
@@ -3547,7 +3622,11 @@ IntSendGetLbText(
     CopyCharacters = (ULONG)wcsnlen(Buffer, 1024) + 1;
     CopyCharacters = min(CopyCharacters, min((ULONG)Length + 1, 1024));
 
-    if (Ansi)
+    if (!HasStrings)
+    {
+        Status = MmCopyToCaller((PVOID)lParam, Buffer, IntListValueReplySize(Buffer, OtherThread, Ansi));
+    }
+    else if (Ansi)
     {
         Status = IntCopyUnicodeToAnsiCaller(Buffer,
                                             CopyCharacters,
@@ -3571,6 +3650,8 @@ IntSendGetLbText(
         SetLastNtError(Status);
         return CB_ERR;
     }
+    if (!HasStrings)
+        return OtherThread && !Ansi ? Result / sizeof(WCHAR) : Result;
     return min(Result, (LRESULT)CopyCharacters);
 }
 
@@ -3710,7 +3791,7 @@ IntDoSendMessageAnsi(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
             return Result;
 
         default:
-            return co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+            return co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, FALSE);
     }
 
     SetLastNtError(Status);
@@ -3970,12 +4051,12 @@ NtUserMessageCall( HWND hWnd,
 
             if (!Allowed)
                 lResult = 0;
-            else if (Msg == CB_GETLBTEXT || Msg == LB_GETTEXT)
+            else if (IntIsListTextMessage(Msg))
                 lResult = IntSendGetLbText(hWnd, Msg, wParam, lParam, Ansi);
             else if (Ansi)
                 lResult = IntDoSendMessageAnsi(hWnd, Msg, wParam, lParam);
             else
-                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, FALSE);
             Ret = TRUE;
 
             if (ResultInfo)
@@ -4016,14 +4097,14 @@ NtUserMessageCall( HWND hWnd,
 
             if (pdsm)
             {
-                Ret = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, &dsm);
+                Ret = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, &dsm, Ansi);
                 MessageResult = dsm.Result;
                 dsm.Result = Ret;
                 lResult = MessageResult;
             }
             else
             {
-                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL);
+                lResult = co_IntDoSendMessage(hWnd, Msg, wParam, lParam, NULL, Ansi);
                 Ret = TRUE;
             }
 
@@ -4173,7 +4254,10 @@ NtUserMessageCall( HWND hWnd,
         }
         else
         {
-            CopyMsgToUserMem(&UserModeMsg, &KernelModeMsg, CapturedSize);
+            CopyMsgToUserMem(&UserModeMsg,
+                             &KernelModeMsg,
+                             CapturedSize,
+                             IntIsListTextMessage(Msg) ? 0 : CapturedSize);
         }
     }
 
