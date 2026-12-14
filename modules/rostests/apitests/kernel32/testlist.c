@@ -280,6 +280,7 @@ extern void func_YieldStealSwitch(void);
 extern void func_ThreadPowerThrottling(void);
 extern void func_ThreadPreferredUILanguages(void);
 extern void func_TimeZoneKeepsTime(void);
+extern void func_TimeZoneKeyNameType(void);
 extern void func_FileTimeOrdering(void);
 extern void func_CalendarInfoOutput(void);
 extern void func_LocalFileTimeConversion(void);
@@ -600,6 +601,7 @@ const struct test winetest_testlist[] =
     { "ThreadPowerThrottling",       func_ThreadPowerThrottling },
     { "ThreadPreferredUILanguages",  func_ThreadPreferredUILanguages },
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
+    { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
     { "FileTimeOrdering",             func_FileTimeOrdering },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
