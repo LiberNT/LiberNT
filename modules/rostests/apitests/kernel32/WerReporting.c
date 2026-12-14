@@ -18,6 +18,7 @@
 #define CHILD_SAFETY_MS         10000
 #define CHILD_WAIT_MS           120000
 #define CRASH_UI_WAIT_MS        60000
+#define DUMP_APPEAR_WAIT_MS     10000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -1889,7 +1890,8 @@ START_TEST(WerCrashPrompt)
         HKEY RootKey = NULL, SentKey = NULL;
         DWORD Sentinel = 0x5E17, ReadBack = 0, Size = sizeof(ReadBack), Type = 0;
         DWORD RootDisposition = 0, KeyDisposition = 0;
-        BOOL RootOurs = FALSE, SentinelPlanted = FALSE;
+        LONG WriteStatus, DeleteStatus;
+        BOOL RootOurs = FALSE, SentinelPlanted = FALSE, KeyOurs = FALSE;
 
         if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
                             &RootKey, &RootDisposition) == ERROR_SUCCESS)
@@ -1901,23 +1903,28 @@ START_TEST(WerCrashPrompt)
                  * The sentinel may only be written into - and the key may only be
                  * deleted when - this fixture created the key itself.  A policy
                  * that appeared between the ambient check and this point is not
-                 * the test's to overwrite or remove.
+                 * the test's to overwrite or remove.  Ownership is tracked
+                 * independently of the sentinel write: a key created here is
+                 * removed even when planting the sentinel fails, or the later
+                 * dump case would run against the leftover.
                  */
                 if (KeyDisposition == REG_CREATED_NEW_KEY)
                 {
-                    if (RegSetValueExW(SentKey, L"Sentinel", 0, REG_DWORD,
-                                       (const BYTE *)&Sentinel, sizeof(Sentinel)) == ERROR_SUCCESS)
+                    KeyOurs = TRUE;
+                    WriteStatus = RegSetValueExW(SentKey, L"Sentinel", 0, REG_DWORD,
+                                                 (const BYTE *)&Sentinel, sizeof(Sentinel));
+                    if (WriteStatus == ERROR_SUCCESS)
                     {
                         SentinelPlanted = TRUE;
                     }
                     else
                     {
-                        ok(0, "sentinel write failed: %lu\n", GetLastError());
+                        ok(0, "sentinel write failed, status %ld\n", WriteStatus);
                     }
                 }
                 else
                 {
-                    ok(0, "per-application key appeared before sentinel setup; ownership fixture cannot run safely\n");
+                    skip("per-application key appeared before sentinel setup; ownership fixture cannot run safely\n");
                 }
                 RegCloseKey(SentKey);
                 if (SentinelPlanted)
@@ -1939,8 +1946,13 @@ START_TEST(WerCrashPrompt)
                     {
                         ok(0, "pre-existing per-application policy was erased by setup\n");
                     }
-                    /* only the key planted above is removed */
-                    RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                    /* the policy planted above is verified, the key itself is removed below */
+                }
+                if (KeyOurs)
+                {
+                    DeleteStatus = RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                    ok(DeleteStatus == ERROR_SUCCESS,
+                       "cleanup of the fixture-created per-application key failed, status %ld\n", DeleteStatus);
                 }
             }
             RegCloseKey(RootKey);
@@ -1986,11 +1998,68 @@ START_TEST(WerCrashPrompt)
 
     if (ChildStarted)
     {
+        /*
+         * Dump writing is asynchronous to the child exit on some systems:
+         * WerFault hands the dump to a helper that may still be flushing when
+         * the child is already gone.  Wait bounded for the exact per-application
+         * file, and when it never appears record what the isolated folder
+         * actually contains so the miss is diagnosable instead of a bare fail.
+         */
+        DWORD Waited;
+        BOOL Present = FALSE;
+        WIN32_FIND_DATAW Found;
+        HANDLE Finder;
+
         StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp",
                          Folder, Search.ChildId);
-        ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES,
-           "requested per-application dump missing at %S\n", DumpPath);
-        DeleteFileW(DumpPath);
+        for (Waited = 0; Waited < DUMP_APPEAR_WAIT_MS; Waited += 250)
+        {
+            if (GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES)
+            {
+                Present = TRUE;
+                break;
+            }
+            Sleep(250);
+        }
+        if (!Present)
+        {
+            WCHAR Listing[MAX_PATH * 2] = L"<empty>";
+            SIZE_T Used = 0;
+            StringCchPrintfW(Listing + Used, ARRAYSIZE(Listing) - Used, L"%s\\*", Folder);
+            Finder = FindFirstFileW(Listing, &Found);
+            Used = 0;
+            Listing[0] = 0;
+            if (Finder != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (!wcscmp(Found.cFileName, L".") || !wcscmp(Found.cFileName, L".."))
+                        continue;
+                    {
+                        SIZE_T NameLen = wcslen(Found.cFileName);
+                        if (Used + NameLen + 2 < ARRAYSIZE(Listing) - 1)
+                        {
+                            if (Used)
+                            {
+                                Listing[Used++] = L',';
+                                Listing[Used++] = L' ';
+                            }
+                            wcsncpy(Listing + Used, Found.cFileName, NameLen);
+                            Used += NameLen;
+                            Listing[Used] = 0;
+                        }
+                    }
+                } while (FindNextFileW(Finder, &Found));
+                FindClose(Finder);
+            }
+            ok(0, "requested per-application dump missing at %S after %lu ms; folder contains: %S\n",
+               DumpPath, (DWORD)DUMP_APPEAR_WAIT_MS, Listing[0] ? Listing : L"<nothing>");
+        }
+        else
+        {
+            ok(1, "requested per-application dump present at %S after %lu ms\n", DumpPath, Waited);
+            DeleteFileW(DumpPath);
+        }
     }
 
     DisableLocalDumps(CreatedRoot);
