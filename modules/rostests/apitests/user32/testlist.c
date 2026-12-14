@@ -190,6 +190,7 @@ extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
 extern void func_SendMessageTimeoutBuffer(void);
 extern void func_SendMessageInvalidNestedPointer(void);
+extern void func_SendMessageNoStructure(void);
 extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
@@ -434,6 +435,7 @@ const struct test winetest_testlist[] =
     { "SendMessageTimeout", func_SendMessageTimeout },
     { "SendMessageTimeoutBuffer", func_SendMessageTimeoutBuffer },
     { "SendMessageInvalidNestedPointer", func_SendMessageInvalidNestedPointer },
+    { "SendMessageNoStructure", func_SendMessageNoStructure },
     { "SendMessageTimeoutHung", func_SendMessageTimeoutHung },
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
