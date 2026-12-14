@@ -2033,6 +2033,13 @@ DdQueryDisplaySettingsUniqueness(VOID)
     return GdiSharedHandleTable->flDeviceUniq;
 }
 
+ULONG
+WINAPI
+DrvQueryAdapterPopulationUniqueness(VOID)
+{
+    return GdiSharedHandleTable->ulAdapterUniq;
+}
+
 /*
  * @implemented
  *

@@ -166,6 +166,13 @@ SURFACE_AllocSurface(
     /* Get bits per pixel from the format */
     cBitsPixel = gajBitsPerFormat[iFormat];
 
+    /* Make sure the size of a line fits into 32 bits */
+    if ((ULONGLONG)cx * cBitsPixel > MAXULONG - 31)
+    {
+        DPRINT1("Overflow calculating the line size: cx %lu, bpp %lu\n", cx, cBitsPixel);
+        return NULL;
+    }
+
     /* Are bits and a width in bytes given? */
     if (pvBits && cjWidth)
     {

@@ -195,6 +195,26 @@ typedef enum _SOFTGPU_GPUVA_ACCESS
 
 #define SOFTGPU_SUBMIT_RING_SIZE 1024
 
+#define SOFTGPU_APERTURE_BASE    0xC0000000UL
+
+typedef struct _SOFTGPU_APERTURE_RANGE
+{
+    LIST_ENTRY Link;
+    ULONGLONG  Address;
+    SIZE_T     Size;
+    PUCHAR     SystemVa;
+    LONG       References;
+    KEVENT     ZeroEvent;
+} SOFTGPU_APERTURE_RANGE, *PSOFTGPU_APERTURE_RANGE;
+
+/* CPU access to a run of segment addresses, held from acquire to release. */
+typedef struct _SOFTGPU_SEGMENT_VIEW
+{
+    PUCHAR                  Base;
+    SIZE_T                  Size;
+    PSOFTGPU_APERTURE_RANGE Range;
+} SOFTGPU_SEGMENT_VIEW, *PSOFTGPU_SEGMENT_VIEW;
+
 typedef struct _SOFTGPU_SUBMIT
 {
     PHYSICAL_ADDRESS DmaPhys;
@@ -274,6 +294,10 @@ typedef struct _SOFTGPU_DEVICE
     PHYSICAL_ADDRESS    FrameBufferPhys;
     SIZE_T              FrameBufferSize;
     MEMORY_CACHING_TYPE FrameBufferCacheType;
+    /* Render-only adapters: the aperture segment and the system pages mapped into it. */
+    SIZE_T              ApertureSize;
+    KSPIN_LOCK          ApertureLock;
+    LIST_ENTRY          ApertureRanges;
     /* Optional platform-owned segment for constrained DMA workspaces. */
     PHYSICAL_ADDRESS    DmaWorkspacePhysical;
     SIZE_T              DmaWorkspaceSize;
@@ -1071,6 +1095,14 @@ SoftGpuValidateGpuVaRange(
     _In_ ULONGLONG Va,
     _In_ ULONGLONG SizeInBytes,
     _In_ SOFTGPU_GPUVA_ACCESS Access);
+
+SIZE_T
+SoftGpuSegmentSize(
+    _In_ PSOFTGPU_DEVICE Device);
+
+VOID
+SoftGpuReleaseApertureRanges(
+    _Inout_ PSOFTGPU_DEVICE Device);
 
 NTSTATUS
 APIENTRY

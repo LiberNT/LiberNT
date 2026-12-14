@@ -39,6 +39,8 @@ extern void func_ApiSetMap(void);
 extern void func_AppendOnlyWrite(void);
 extern void func_BootLog(void);
 extern void func_ConDrvRelativeOpen(void);
+extern void func_CsrPortHeapState(void);
+extern void func_CsrProcessCommit(void);
 extern void func_DbgCommandString(void);
 extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
@@ -348,6 +350,7 @@ extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
 extern void func_RtlEncodableLength(void);
+extern void func_RtlUserHeapBoundary(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
@@ -387,6 +390,8 @@ const struct test winetest_testlist[] =
     { "AppendOnlyWrite",                func_AppendOnlyWrite },
     { "BootLog",                        func_BootLog },
     { "ConDrvRelativeOpen",             func_ConDrvRelativeOpen },
+    { "CsrPortHeapState",               func_CsrPortHeapState },
+    { "CsrProcessCommit",               func_CsrProcessCommit },
     { "DbgCommandString",               func_DbgCommandString },
     { "DebugRegisters",                 func_DebugRegisters },
     { "DllLoadNotification",            func_DllLoadNotification },
@@ -699,5 +704,6 @@ const struct test winetest_testlist[] =
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
     { "RtlEncodableLength", func_RtlEncodableLength },
+    { "RtlUserHeapBoundary",            func_RtlUserHeapBoundary },
     { 0, 0 }
 };

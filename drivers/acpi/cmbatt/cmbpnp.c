@@ -20,33 +20,103 @@ CmBattWaitWakeLoop(IN PDEVICE_OBJECT DeviceObject,
                    IN PVOID Context,
                    IN PIO_STATUS_BLOCK IoStatusBlock)
 {
-    NTSTATUS Status;
     PCMBATT_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     if (CmBattDebug & 0x20) DbgPrint("CmBattWaitWakeLoop: Entered.\n");
+
+    if (InterlockedExchange(&DeviceExtension->WakeState, CMBATT_WAKE_IDLE) == CMBATT_WAKE_CANCELLING)
+    {
+        KeSetEvent(&DeviceExtension->WakeDone, IO_NO_INCREMENT, FALSE);
+        return;
+    }
 
     /* Check for success */
     if ((NT_SUCCESS(IoStatusBlock->Status)) && (DeviceExtension->WaitWakeEnable))
     {
         /* Request a new power IRP */
         if (CmBattDebug & 2) DbgPrint("CmBattWaitWakeLoop: completed successfully\n");
-        Status = PoRequestPowerIrp(DeviceObject,
-                                   MinorFunction,
-                                   PowerState,
-                                   CmBattWaitWakeLoop,
-                                   Context,
-                                   &DeviceExtension->PowerIrp);
-        if (CmBattDebug & 2)
-            DbgPrint("CmBattWaitWakeLoop: PoRequestPowerIrp: status = 0x%08x.\n",
-                     Status);
+        CmBattArmWake(DeviceExtension);
     }
     else
     {
-        /* Clear the power IRP, we failed */
         if (CmBattDebug & 0xC)
             DbgPrint("CmBattWaitWakeLoop: failed: status = 0x%08x.\n",
                      IoStatusBlock->Status);
-        DeviceExtension->PowerIrp = NULL;
     }
+}
+
+VOID
+NTAPI
+CmBattArmWake(IN PCMBATT_DEVICE_EXTENSION DeviceExtension)
+{
+    NTSTATUS Status;
+
+    if (InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_ARMED, CMBATT_WAKE_IDLE) != CMBATT_WAKE_IDLE)
+        return;
+
+    Status = PoRequestPowerIrp(DeviceExtension->DeviceObject,
+                               IRP_MN_WAIT_WAKE,
+                               DeviceExtension->PowerState,
+                               CmBattWaitWakeLoop,
+                               NULL,
+                               &DeviceExtension->PowerIrp);
+    if (CmBattDebug & 2)
+        DbgPrint("CmBattArmWake: PoRequestPowerIrp: status = 0x%08x.\n",
+                 Status);
+
+    /* CmBattWaitWakeLoop is not called for a request that was not sent */
+    if (!NT_SUCCESS(Status) &&
+        InterlockedExchange(&DeviceExtension->WakeState, CMBATT_WAKE_IDLE) == CMBATT_WAKE_CANCELLING)
+    {
+        KeSetEvent(&DeviceExtension->WakeDone, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+VOID
+NTAPI
+CmBattDisarmWake(IN PCMBATT_DEVICE_EXTENSION DeviceExtension)
+{
+    LONG WakeState;
+
+    KeClearEvent(&DeviceExtension->WakeDone);
+    do
+    {
+        /* The request is not here yet, and is turned back when it comes, or it has ended already */
+        WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_CANCELLING, CMBATT_WAKE_ARMED);
+        if (WakeState != CMBATT_WAKE_SENT)
+            break;
+    } while (InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_STOPPING, CMBATT_WAKE_SENT) != CMBATT_WAKE_SENT);
+
+    if (WakeState == CMBATT_WAKE_SENT)
+    {
+        IoCancelIrp(DeviceExtension->PowerIrp);
+        if (InterlockedExchange(&DeviceExtension->WakeState, CMBATT_WAKE_CANCELLING) == CMBATT_WAKE_HELD)
+            IoCompleteRequest(DeviceExtension->PowerIrp, IO_NO_INCREMENT);
+    }
+
+    if (WakeState == CMBATT_WAKE_SENT || WakeState == CMBATT_WAKE_ARMED)
+        KeWaitForSingleObject(&DeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
+}
+
+static
+NTSTATUS
+NTAPI
+CmBattWakeEnded(IN PDEVICE_OBJECT DeviceObject,
+                IN PIRP Irp,
+                IN PVOID Context)
+{
+    PCMBATT_DEVICE_EXTENSION DeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    /* A cancelled request that ends now is kept until IoCancelIrp has returned */
+    if (InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_ARMED, CMBATT_WAKE_SENT) == CMBATT_WAKE_STOPPING &&
+        InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_HELD, CMBATT_WAKE_STOPPING) == CMBATT_WAKE_STOPPING)
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
+    return STATUS_CONTINUE_COMPLETION;
 }
 
 NTSTATUS
@@ -162,12 +232,8 @@ CmBattRemoveDevice(IN PDEVICE_OBJECT DeviceObject,
     IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, 0);
 
     /* Check for pending power IRP */
-    if (DeviceExtension->PowerIrp)
-    {
-        /* Cancel and clear */
-        IoCancelIrp(DeviceExtension->PowerIrp);
-        DeviceExtension->PowerIrp = NULL;
-    }
+    DeviceExtension->WaitWakeEnable = FALSE;
+    CmBattDisarmWake(DeviceExtension);
 
     /* Check what type of FDO is being removed */
     Context = DeviceExtension->AcpiInterface.Context;
@@ -202,6 +268,7 @@ CmBattPowerDispatch(IN PDEVICE_OBJECT DeviceObject,
     PIO_STACK_LOCATION IoStackLocation;
     PCMBATT_DEVICE_EXTENSION DeviceExtension;
     NTSTATUS Status;
+    LONG WakeState = CMBATT_WAKE_IDLE;
     if (CmBattDebug & 0x210) DbgPrint("CmBattPowerDispatch\n");
 
     /* Get stack location and device extension */
@@ -212,6 +279,8 @@ CmBattPowerDispatch(IN PDEVICE_OBJECT DeviceObject,
         case IRP_MN_WAIT_WAKE:
             if (CmBattDebug & 0x10)
                 DbgPrint("CmBattPowerDispatch: IRP_MN_WAIT_WAKE\n");
+            if (Irp == DeviceExtension->PowerIrp)
+                WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CMBATT_WAKE_SENT, CMBATT_WAKE_ARMED);
             break;
 
         case IRP_MN_POWER_SEQUENCE:
@@ -240,7 +309,23 @@ CmBattPowerDispatch(IN PDEVICE_OBJECT DeviceObject,
 
     /* Start the next IRP and see if we're attached */
     PoStartNextPowerIrp(Irp);
-    if (DeviceExtension->AttachedDevice)
+    if (WakeState == CMBATT_WAKE_CANCELLING)
+    {
+        /* Nobody wants our request any more */
+        Status = STATUS_CANCELLED;
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
+    else if (WakeState == CMBATT_WAKE_ARMED)
+    {
+        /* Our own request, which CmBattDisarmWake can cancel from now on */
+        IoMarkIrpPending(Irp);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, CmBattWakeEnded, DeviceExtension, TRUE, TRUE, TRUE);
+        PoCallDriver(DeviceExtension->AttachedDevice, Irp);
+        Status = STATUS_PENDING;
+    }
+    else if (DeviceExtension->AttachedDevice)
     {
         /* Call ACPI */
         IoSkipCurrentIrpStackLocation(Irp);
@@ -470,16 +555,10 @@ CmBattPnpDispatch(IN PDEVICE_OBJECT DeviceObject,
                 if (CmBattDebug & 0x20)
                     DbgPrint("CmBattPnpDispatch: IRP_MN_QUERY_CAPABILITIES Wake not supported.\n");
             }
-            else if (!(DeviceExtension->PowerIrp) &&
-                     (DeviceExtension->WaitWakeEnable))
+            else if (DeviceExtension->WaitWakeEnable)
             {
                 /* If it was requested in the registry, request the power IRP for it */
-                PoRequestPowerIrp(DeviceExtension->DeviceObject,
-                                  0,
-                                  DeviceExtension->PowerState,
-                                  CmBattWaitWakeLoop,
-                                  0,
-                                  &DeviceExtension->PowerIrp);
+                CmBattArmWake(DeviceExtension);
                 if (CmBattDebug & 0x20)
                     DbgPrint("CmBattPnpDispatch: IRP_MN_QUERY_CAPABILITIES wait/Wake irp sent.\n");
             }
@@ -608,6 +687,7 @@ CmBattCreateFdo(IN PDRIVER_OBJECT DriverObject,
     IoInitializeRemoveLock(&FdoExtension->RemoveLock, 'RbmC', 0, 0);
     FdoExtension->HandleCount = 0;
     FdoExtension->WaitWakeEnable = FALSE;
+    KeInitializeEvent(&FdoExtension->WakeDone, NotificationEvent, FALSE);
     FdoExtension->DeviceId = UniqueId;
     FdoExtension->DeviceName = NULL;
     FdoExtension->DelayNotification = FALSE;

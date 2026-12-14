@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
+    DeviceListLowIntegrity.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
@@ -37,6 +38,7 @@ list(APPEND SOURCE
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c
+    NestedNeedsSection.c
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c

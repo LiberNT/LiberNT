@@ -612,6 +612,9 @@ FdoRemoveAdapter(
         ExFreePoolWithTag(ptr, TAG_SCSIPORT);
     }
 
+    if (DeviceExtension->Common.LowerDevice)
+        IoDetachDevice(DeviceExtension->Common.LowerDevice);
+
     IoDeleteDevice(DeviceExtension->Common.DeviceObject);
 
     return STATUS_SUCCESS;

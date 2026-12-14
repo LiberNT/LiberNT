@@ -235,6 +235,7 @@ ReassembleDatagram(
 {
   PLIST_ENTRY CurrentEntry;
   PIP_FRAGMENT Fragment;
+  PIPv4_HEADER Header;
   PCHAR Data;
 
   PAGED_CODE();
@@ -245,6 +246,7 @@ ReassembleDatagram(
 
   IPPacket->TotalSize  = IPDR->HeaderSize + IPDR->DataSize;
   IPPacket->HeaderSize = IPDR->HeaderSize;
+  IPPacket->LargestFragment = IPDR->LargestFragment;
 
   RtlCopyMemory(&IPPacket->SrcAddr, &IPDR->SrcAddr, sizeof(IP_ADDRESS));
   RtlCopyMemory(&IPPacket->DstAddr, &IPDR->DstAddr, sizeof(IP_ADDRESS));
@@ -260,6 +262,13 @@ ReassembleDatagram(
 
   /* Copy the header into the buffer */
   RtlCopyMemory(IPPacket->Header, IPDR->IPv4Header, IPDR->HeaderSize);
+
+  /* It is the header of the first fragment: let it describe the whole datagram */
+  Header = IPPacket->Header;
+  Header->TotalLength = WH2N((USHORT)IPPacket->TotalSize);
+  Header->FlagsFragOfs &= ~WH2N(IPv4_FRAGOFS_MASK | IPv4_MF_MASK);
+  Header->Checksum = 0;
+  Header->Checksum = (USHORT)IPv4Checksum(Header, IPPacket->HeaderSize, 0);
 
   Data = (PVOID)((ULONG_PTR)IPPacket->Header + IPDR->HeaderSize);
   IPPacket->Data = Data;
@@ -429,6 +438,8 @@ VOID ProcessFragment(
 
     IPDR->DataSize = FragEnd;
   }
+
+  IPDR->LargestFragment = max(IPDR->LargestFragment, IPPacket->TotalSize);
 
   Overlap = FALSE;
   Contained = FALSE;
@@ -731,6 +742,7 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     IP_PACKET NewPacket;
     PCHAR Buffer = NULL;
     UINT BufferSize = 0;
+    UINT LargestPiece = IPPacket->LargestFragment ? IPPacket->LargestFragment : IPPacket->TotalSize;
 
     if (((PIPv4_HEADER)IPPacket->Header)->Ttl <= 1 || IPPacket->TotalSize < IPPacket->HeaderSize)
         return;
@@ -744,7 +756,7 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
         return;
     }
     if ((WN2H(((PIPv4_HEADER)IPPacket->Header)->FlagsFragOfs) & IPv4_DF_MASK) &&
-        IPPacket->TotalSize > NCE->Interface->MTU)
+        LargestPiece > NCE->Interface->MTU)
     {
         ICMPSendFragmentationNeeded(IF, IPPacket, NCE->Interface->MTU);
         NBDereferenceNeighbor(NCE);
@@ -762,6 +774,10 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     RtlCopyMemory(Buffer, IPPacket->Header, IPPacket->HeaderSize);
     RtlCopyMemory(Buffer + IPPacket->HeaderSize, IPPacket->Data, IPPacket->TotalSize - IPPacket->HeaderSize);
     ((PIPv4_HEADER)Buffer)->Ttl--;
+
+    /* It came in fragments that fit the next link, so it can leave in fragments too */
+    if (NewPacket.TotalSize > NCE->Interface->MTU)
+        ((PIPv4_HEADER)Buffer)->FlagsFragOfs &= ~WH2N(IPv4_DF_MASK);
 
     NewPacket.Header = Buffer;
     NewPacket.MappedHeader = TRUE;

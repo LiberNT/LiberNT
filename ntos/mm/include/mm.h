@@ -231,6 +231,42 @@ NTSTATUS MiPtPinSystemRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Virtua
                             _Inout_updates_opt_(*SpareCount) PULONG SpareFrames, _Inout_opt_ PULONG SpareCount);
 VOID MiPtUnpinRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _In_ ULONG64 Length);
 
+FORCEINLINE
+ULONG64
+MiPtSlotOffset(
+    _In_ const MI_ARCH_DESCRIPTOR *Arch,
+    _In_ ULONG Level,
+    _In_ ULONG Index)
+{
+    MI_ASSERT(Level < Arch->PagingLevels);
+    MI_ASSERT(Index < Arch->Level[Level].EntryCount);
+    MI_ASSERT(Arch->Level[Level].SlotPtes != 0);
+    return (ULONG64)Index * Arch->Level[Level].SlotPtes * sizeof(MI_PTE);
+}
+
+FORCEINLINE
+PMI_PTE
+MiPtSlot(
+    _In_ const MI_ARCH_DESCRIPTOR *Arch,
+    _In_ PVOID Table,
+    _In_ ULONG Level,
+    _In_ ULONG Index)
+{
+    MI_ASSERT(Table != NULL);
+    return (PMI_PTE)((PUCHAR)Table + (SIZE_T)MiPtSlotOffset(Arch, Level, Index));
+}
+
+FORCEINLINE
+ULONG
+MiPtRootFrames(
+    _In_ const MI_ARCH_DESCRIPTOR *Arch)
+{
+    const MI_LEVEL_DESCRIPTOR *Top = &Arch->Level[Arch->PagingLevels - 1];
+
+    MI_ASSERT(Top->SlotPtes != 0);
+    return (ULONG)((Top->EntryCount * Top->SlotPtes * sizeof(MI_PTE) + Arch->PageSize - 1) >> Arch->PageShift);
+}
+
 #define MI_ALLOCATION_GRANULARITY   0x10000ULL
 
 #define MI_MEM_COMMIT               0x00001000
@@ -811,6 +847,7 @@ NTSTATUS MiLockRangeRemove(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, 
 NTSTATUS MiUnlockVirtualRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 VOID MiLockRangeReset(_Inout_ PMI_ADDRESS_SPACE Space);
 ULONG MiWriteModifiedPages(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumPages);
+ULONG MiWriteModifiedFilePages(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumPages);
 
 NTSTATUS MiPageFileInitialize(_Out_ PMI_PAGEFILE PageFile, _In_ PMI_PAGEFILE_OPS Ops, _In_opt_ PVOID Context,
                               _In_ ULONG64 SlotCount);

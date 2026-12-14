@@ -25,19 +25,36 @@ DxgkResidencyCoreSegmentBudgetGroup(
 
 /* --- budgets --------------------------------------------------------- */
 
+VOID
+DxgkResidencyCoreGroupLimits(
+    _In_ ULONGLONG GroupBytes,
+    _In_ BOOLEAN SystemMemory,
+    _Out_ PDXGK_RESIDENCY_GROUP_LIMITS Limits)
+{
+    ULONGLONG Percent = GroupBytes / 100;
+    ULONGLONG Rest = GroupBytes % 100;
+    ULONGLONG FragmentationShare = SystemMemory ? 5 : 10;
+    ULONGLONG Fragmentation = min(Percent * FragmentationShare + Rest * FragmentationShare / 100, 512ULL << 20);
+    ULONGLONG Cap = min(Percent * 5 + Rest * 5 / 100, 256ULL << 20);
+
+    ASSERT(Fragmentation + Cap <= GroupBytes);
+    Limits->Budget = GroupBytes - Fragmentation - Cap;
+    Limits->Reservation = (GroupBytes - Fragmentation) / 2;
+}
+
 NTSTATUS
 DxgkResidencyCoreBudgetInitialize(
     _Out_ PDXGK_RESIDENCY_BUDGET Budget,
     _In_ ULONGLONG BudgetBytes,
     _In_ ULONGLONG MaximumBytes,
-    _In_ ULONGLONG ReservationBytes)
+    _In_ ULONGLONG MaximumReservationBytes)
 {
     RtlZeroMemory(Budget, sizeof(*Budget));
-    if (BudgetBytes > MaximumBytes || ReservationBytes > MaximumBytes)
+    if (BudgetBytes > MaximumBytes || MaximumReservationBytes > MaximumBytes)
         return STATUS_INVALID_PARAMETER;
     Budget->Budget = BudgetBytes;
     Budget->Maximum = MaximumBytes;
-    Budget->Reservation = ReservationBytes;
+    Budget->MaximumReservation = MaximumReservationBytes;
     Budget->Initialized = TRUE;
     return STATUS_SUCCESS;
 }
@@ -66,7 +83,7 @@ DxgkResidencyCoreBudgetSetReservation(
 {
     if (!Budget->Initialized)
         return STATUS_INVALID_DEVICE_STATE;
-    if (ReservationBytes > Budget->Maximum)
+    if (ReservationBytes > Budget->MaximumReservation)
         return STATUS_INVALID_PARAMETER;
     Budget->Reservation = ReservationBytes;
     return STATUS_SUCCESS;

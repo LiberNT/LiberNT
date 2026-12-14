@@ -3931,9 +3931,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                 InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VisArgs.VidPnSourceId));
             /* TODO: defer every SetTimingsFromVidPn activation and present the CDD primary of unowned sources (Win11 SetVidPnSourceActive) */
             if (VisArgs.Visible && UseSetTimings && VisArgs.VidPnSourceId < 32 &&
-                DxgkPresentGetFrameCount(Adapter, VisArgs.VidPnSourceId) == 0)
+                DxgkPresentDeferVisibility(Adapter, VisArgs.VidPnSourceId))
             {
-                InterlockedOr(&Adapter->DeferredVisibleSourceMask, (LONG)(1UL << VisArgs.VidPnSourceId));
                 DXGKRNL_TRACE("DxgkpCommitVidPnToMiniport: source %u becomes visible with its first frame\n",
                               VisArgs.VidPnSourceId);
                 continue;
@@ -7739,7 +7738,7 @@ DxgkDisplayDispatchPnp(
 }
 
 static BOOLEAN
-DxgkpDisplayRefusesMapping(
+DxgkpDisplayRefusesRequest(
     _In_ PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -7747,7 +7746,8 @@ DxgkpDisplayRefusesMapping(
 
     if (Stack->MajorFunction != IRP_MJ_DEVICE_CONTROL || Irp->RequestorMode != UserMode)
         return FALSE;
-    return IoCode == IOCTL_VIDEO_MAP_VIDEO_MEMORY || IoCode == IOCTL_VIDEO_UNMAP_VIDEO_MEMORY;
+    return IoCode == IOCTL_VIDEO_MAP_VIDEO_MEMORY || IoCode == IOCTL_VIDEO_UNMAP_VIDEO_MEMORY ||
+           IoCode == IOCTL_VIDEO_ENUM_MONITOR_PDO || IoCode == IOCTL_VIDEO_INIT_WIN32K_CALLBACKS;
 }
 
 /* ========================================================================
@@ -7774,7 +7774,7 @@ DxgkDisplayDispatchIoctl(
         if (Bridge == NULL)
             return FALSE;
     }
-    if (DxgkpDisplayRefusesMapping(Irp))
+    if (DxgkpDisplayRefusesRequest(Irp))
     {
         *Status = STATUS_ACCESS_DENIED;
         Irp->IoStatus.Status = STATUS_ACCESS_DENIED;

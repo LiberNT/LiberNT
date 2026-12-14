@@ -16,6 +16,7 @@
 #define SRW_MAX_THREADS 96
 
 unsigned long SrwAsserts;
+const HOST_USER_SHARED_DATA HostUserSharedData = { 64 };
 static unsigned long Checks, Failures;
 
 #define CHECK(c) do { __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED); fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)

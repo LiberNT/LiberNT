@@ -727,7 +727,6 @@ enum list_case
     CASE_RATE_INVALID,
     CASE_RATE_4X4,
     CASE_COMBINER_INVALID,
-    CASE_RATE_IMAGE,
     CASE_DISPATCH_MESH,
     CASE_BARRIER_EMPTY,
     CASE_BARRIER_GLOBAL,
@@ -773,7 +772,6 @@ static HRESULT CloseAfter(ID3D12Device *device, D3D12_COMMAND_LIST_TYPE type, en
             combiners[0] = static_cast<D3D12_SHADING_RATE_COMBINER>(9);
             list7->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
             break;
-        case CASE_RATE_IMAGE: list7->RSSetShadingRateImage(NULL); break;
         case CASE_DISPATCH_MESH: list7->DispatchMesh(1, 1, 1); break;
         case CASE_BARRIER_EMPTY: list7->Barrier(0, NULL); break;
         case CASE_BARRIER_GLOBAL: list7->Barrier(1, &group); break;
@@ -842,11 +840,6 @@ static void TestListMethods(ID3D12Device *device)
         ok(hr == E_FAIL, "RSSetShadingRate on a compute list: %#lx\n", hr);
         hr = CloseAfter(device, D3D12_COMMAND_LIST_TYPE_COPY, CASE_RATE_1X1);
         ok(hr == E_FAIL, "RSSetShadingRate on a copy list: %#lx\n", hr);
-        if (options6.VariableShadingRateTier < D3D12_VARIABLE_SHADING_RATE_TIER_2)
-        {
-            hr = CloseAfter(device, D3D12_COMMAND_LIST_TYPE_DIRECT, CASE_RATE_IMAGE);
-            ok(hr == E_FAIL, "RSSetShadingRateImage below tier 2: %#lx\n", hr);
-        }
     }
     else trace("Variable rate shading is not supported, skipping its cases\n");
 

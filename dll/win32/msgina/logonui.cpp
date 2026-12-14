@@ -2409,6 +2409,16 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
             return TRUE;
         }
 
+        case WM_GETDLGCODE:
+            if (Screen->Current != Page::Options && Screen->Current != Page::Power)
+                return FALSE;
+            SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, DLGC_WANTARROWS | DLGC_WANTTAB);
+            return TRUE;
+
+        case WM_SETFOCUS:
+            /* The dialog manager would hand the focus to the hidden password fields */
+            return Screen->Current == Page::Options || Screen->Current == Page::Power;
+
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
             Screen->Key(wParam);

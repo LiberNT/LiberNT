@@ -12,6 +12,9 @@
 #include <ntstatus.h>
 #include <uxtheme.h>
 
+/* Only a process that hangs reaches this limit */
+#define GUARD_TIME 60000
+
 typedef BOOL(WINAPI *PFN_GET_TABLE)(BOOL, INT, COLORREF *);
 typedef BOOL(WINAPI *PFN_SET_TABLE)(BOOL, INT, const INT *, const COLORREF *);
 typedef HRESULT(WINAPI *PFN_SET_STYLE)(PCWSTR, PCWSTR, PCWSTR, DWORD);
@@ -86,20 +89,39 @@ ReadInNewProcess(COLORREF *Colors)
     WCHAR Self[MAX_PATH], Command[MAX_PATH + 64], Name[32];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
-    DWORD Code = 1;
+    DWORD Length, Wait, Code = 1;
+    BOOL Started;
     HANDLE Section;
-    COLORREF *View;
+    COLORREF *View = NULL;
 
+    Length = GetModuleFileNameW(NULL, Self, _countof(Self));
+    ok(Length && Length < _countof(Self), "The path of the test could not be read: %lu\n", GetLastError());
+    if (!Length || Length >= _countof(Self))
+        return FALSE;
     wsprintfW(Name, L"SystemStyleColors%lu", GetCurrentProcessId());
     Section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0,
                                  (COLOR_MENUBAR + 1) * sizeof(COLORREF), Name);
-    View = Section ? MapViewOfFile(Section, FILE_MAP_READ, 0, 0, 0) : NULL;
-    GetModuleFileNameW(NULL, Self, _countof(Self));
+    if (Section && GetLastError() != ERROR_ALREADY_EXISTS)
+        View = MapViewOfFile(Section, FILE_MAP_READ, 0, 0, 0);
+    ok(View != NULL, "The memory for the colors could not be created: %lu\n", GetLastError());
     wsprintfW(Command, L"\"%s\" SystemStyleColors %s", Self, Name);
-    if (View && CreateProcessW(Self, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    Started = View && CreateProcessW(Self, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
+    ok(!View || Started, "A new process could not be started: %lu\n", GetLastError());
+    if (Started)
     {
-        WaitForSingleObject(Process.hProcess, INFINITE);
-        GetExitCodeProcess(Process.hProcess, &Code);
+        Wait = WaitForSingleObject(Process.hProcess, GUARD_TIME);
+        ok(Wait == WAIT_OBJECT_0, "The new process did not end: %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+        {
+            TerminateProcess(Process.hProcess, 1);
+            Wait = WaitForSingleObject(Process.hProcess, GUARD_TIME);
+            ok(Wait == WAIT_OBJECT_0, "The new process is still there after it was ended: %lu\n", Wait);
+        }
+        else
+        {
+            GetExitCodeProcess(Process.hProcess, &Code);
+            ok(!Code, "The new process could not report its colors: %lu\n", Code);
+        }
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
         if (!Code)
@@ -109,7 +131,6 @@ ReadInNewProcess(COLORREF *Colors)
         UnmapViewOfFile(View);
     if (Section)
         CloseHandle(Section);
-    ok(!Code, "The colors of a new process could not be read\n");
     return !Code;
 }
 

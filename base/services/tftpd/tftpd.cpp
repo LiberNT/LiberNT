@@ -327,9 +327,9 @@ void printWindowsError()
 
     if (dw)
     {
-        LPVOID lpMsgBuf;
+        LPVOID lpMsgBuf = NULL;
 
-        FormatMessage(
+        if (FormatMessage(
             FORMAT_MESSAGE_ALLOCATE_BUFFER |
             FORMAT_MESSAGE_FROM_SYSTEM |
             FORMAT_MESSAGE_IGNORE_INSERTS,
@@ -337,9 +337,15 @@ void printWindowsError()
             dw,
             MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
             (LPTSTR) &lpMsgBuf,
-            0, NULL );
-
-        printf("Error: %s\nPress Enter..\n", (LPTSTR)lpMsgBuf);
+            0, NULL ) && lpMsgBuf)
+        {
+            printf("Error: %s\nPress Enter..\n", (LPTSTR)lpMsgBuf);
+            LocalFree(lpMsgBuf);
+        }
+        else
+        {
+            printf("Error: %u\nPress Enter..\n", dw);
+        }
         getchar();
     }
 }
@@ -491,6 +497,9 @@ void processRequest(void *lpParam)
     //printf("New Thread %u\n",GetCurrentThreadId());
 
     request req;
+
+    memset(&req, 0, sizeof(request));
+    req.sock = INVALID_SOCKET;
 
     WaitForSingleObject(cEvent, INFINITE);
     totalThreads++;
@@ -1508,19 +1517,29 @@ bool cleanReq(request* req)
     //printf("cleaning\n");
 
     if (req->file)
+    {
         fclose(req->file);
+        req->file = NULL;
+    }
 
     if (!(req->sock == INVALID_SOCKET))
     {
         //printf("Here\n");
         closesocket(req->sock);
+        req->sock = INVALID_SOCKET;
     }
 
     if (req->pkt[0])
+    {
         free(req->pkt[0]);
+        req->pkt[0] = NULL;
+    }
 
     if (req->pkt[1])
+    {
         free(req->pkt[1]);
+        req->pkt[1] = NULL;
+    }
 
     WaitForSingleObject(cEvent, INFINITE);
     activeThreads--;
