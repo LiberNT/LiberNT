@@ -359,7 +359,8 @@ static const DXGK_DRIVERCAPS SOFTGPU_DRIVER_CAPS =
     .MaxOverlays                = SOFTGPU_MAX_OVERLAYS,
     .GammaRampCaps.Value        = 0,
     .SchedulingCaps.VSyncPowerSaveAware = 1,
-    .MemoryManagementCaps.Value = 0,
+    .MemoryManagementCaps.VirtualAddressingSupported = SOFTGPU_GPUMMU_END_TO_END,
+    .MemoryManagementCaps.GpuMmuSupported = SOFTGPU_GPUMMU_END_TO_END,
     .GpuEngineTopology.NbAsymetricProcessingNodes = SOFTGPU_ENGINE_COUNT,
     .WDDMVersion                = SOFTGPU_DECLARED_WDDM_VERSION,
 };
