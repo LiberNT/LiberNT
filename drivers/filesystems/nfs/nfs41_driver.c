@@ -5237,6 +5237,7 @@ NTSTATUS nfs41_QuerySecurityInformation(
     SECURITY_INFORMATION info_class =
         RxContext->CurrentIrpSp->Parameters.QuerySecurity.SecurityInformation;
 #ifdef ENABLE_TIMINGS
+    BOOLEAN made_upcall = FALSE;
     LARGE_INTEGER t1, t2;
     t1 = KeQueryPerformanceCounter(NULL);
 #endif
@@ -5251,13 +5252,15 @@ NTSTATUS nfs41_QuerySecurityInformation(
     if (status) goto out;
 
     if (nfs41_fobx->acl && nfs41_fobx->acl_len) {
+        BOOLEAN fresh;
         LARGE_INTEGER current_time;
         KeQuerySystemTime(&current_time);
 #ifdef DEBUG_ACL_QUERY
         DbgP("CurrentTime %lx Saved Acl time %lx\n",
             current_time.QuadPart, nfs41_fobx->time.QuadPart);
 #endif
-        if (current_time.QuadPart - nfs41_fobx->time.QuadPart <= 20*1000) {
+        fresh = current_time.QuadPart - nfs41_fobx->time.QuadPart <= 20*1000;
+        if (fresh) {
             if (RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length >=
                     nfs41_fobx->acl_len) {
                 PSECURITY_DESCRIPTOR sec_desc = (PSECURITY_DESCRIPTOR)
@@ -5274,11 +5277,11 @@ NTSTATUS nfs41_QuerySecurityInformation(
                 status = STATUS_BUFFER_OVERFLOW;
                 RxContext->InformationToReturn = nfs41_fobx->acl_len;
             }
-        } else status = 1;
+        }
         RxFreePool(nfs41_fobx->acl);
         nfs41_fobx->acl = NULL;
         nfs41_fobx->acl_len = 0;
-        if (status != 1)
+        if (fresh)
             goto out;
     }
 
@@ -5293,6 +5296,9 @@ NTSTATUS nfs41_QuerySecurityInformation(
      */
     entry->buf_len = RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length;
 
+#ifdef ENABLE_TIMINGS
+    made_upcall = TRUE;
+#endif
     status = nfs41_UpcallWaitForReply(entry, pVNetRootContext->timeout);
     if (status) goto out;
 
@@ -5337,7 +5343,7 @@ out:
 #ifdef ENABLE_TIMINGS
     t2 = KeQueryPerformanceCounter(NULL);
     /* only count getacl that we made an upcall for */
-    if (status == STATUS_BUFFER_OVERFLOW) {
+    if (made_upcall && status == STATUS_BUFFER_OVERFLOW) {
         InterlockedIncrement(&getacl.tops);
         InterlockedAdd64(&getacl.ticks, t2.QuadPart - t1.QuadPart);
     }
