@@ -567,6 +567,8 @@ Cleanup:
 #define BACKOFF_CYCLES 10
 #define BACKOFF_FAILURES 9
 #define BACKOFF_ROUNDS 16
+#define STEPS_PER_PAUSE 16
+#define STEPS_OUTSIDE 0x4000
 
 typedef struct _SRW_STEP_CONTEXT
 {
@@ -577,9 +579,11 @@ typedef struct _SRW_STEP_CONTEXT
     ULONG Wanted;
     ULONG Failures;
     ULONG Limit;
+    ULONG Budget;
     BOOLEAN Inside;
     BOOLEAN Restore;
     BOOLEAN Exchanged;
+    BOOLEAN Expired;
     ULONG Pauses[BACKOFF_FAILURES];
 } SRW_STEP_CONTEXT, *PSRW_STEP_CONTEXT;
 
@@ -596,7 +600,8 @@ BackoffPauses(
 /*
  * Executes the acquisition one instruction at a time. The lock is owned only
  * while a locked instruction executes, so every exchange fails although the
- * acquirer has just read a free lock.
+ * acquirer has just read a free lock. An acquisition that uses up its budget
+ * gets the lock back and runs on without the trap flag.
  */
 static
 LONG
@@ -628,6 +633,18 @@ StepHandler(
 #endif
     Bytes = (const UCHAR *)Pc;
 
+    if (Step.Restore)
+    {
+        Step.Restore = FALSE;
+        Step.Lock.Ptr = NULL;
+    }
+    if (Step.Budget == 0)
+    {
+        Step.Expired = TRUE;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    Step.Budget--;
+
     if (!Step.Inside)
     {
         if (Pc == Step.Entry)
@@ -641,11 +658,6 @@ StepHandler(
     if (Pc == Step.Return)
         return EXCEPTION_CONTINUE_EXECUTION;
 
-    if (Step.Restore)
-    {
-        Step.Restore = FALSE;
-        Step.Lock.Ptr = NULL;
-    }
     if (Bytes[0] == 0xF0 && Step.Failures < Step.Wanted)
     {
         Step.Exchanged = TRUE;
@@ -658,29 +670,37 @@ StepHandler(
             Step.Failures++;
         Step.Exchanged = FALSE;
         if (++Step.Pauses[Step.Failures - 1] > Step.Limit)
+        {
+            Step.Expired = TRUE;
             return EXCEPTION_CONTINUE_EXECUTION;
+        }
     }
     Context->EFlags |= TRAP_FLAG;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 static
-VOID
+BOOLEAN
 StepAcquire(
     _In_ ULONG Failures)
 {
     RtlZeroMemory(Step.Pauses, sizeof(Step.Pauses));
+    Step.Budget = STEPS_OUTSIDE + Failures * (Step.Limit + 1) * STEPS_PER_PAUSE;
     Step.Wanted = Failures;
     Step.Failures = 0;
     Step.Inside = FALSE;
     Step.Restore = FALSE;
     Step.Exchanged = FALSE;
+    Step.Expired = FALSE;
     RtlInitializeSRWLock(&Step.Lock);
     RaiseException(STEP_BEGIN_CODE, 0, 0, NULL);
     RtlAcquireSRWLockExclusive(&Step.Lock);
     ok(Step.Lock.Ptr == (PVOID)1, "The lock is not owned after the acquisition: %p\n", Step.Lock.Ptr);
     RtlReleaseSRWLockExclusive(&Step.Lock);
     ok(Step.Lock.Ptr == NULL, "The lock is not idle after the release: %p\n", Step.Lock.Ptr);
+    ok(Step.Inside, "The acquisition was not followed\n");
+    ok(!Step.Expired, "The acquisition used up its budget after %lu back-offs\n", Step.Failures);
+    return Step.Inside && !Step.Expired;
 }
 
 static
@@ -696,8 +716,16 @@ TestExclusiveBackoff(VOID)
         skip("No back-off without a yield cost or on one processor\n");
         return;
     }
+    if (BackoffPauses(BACKOFF_FIRST) == 0)
+    {
+        skip("The first window is shorter than one yield\n");
+        return;
+    }
     Step.ThreadId = GetCurrentThreadId();
     Step.Entry = (ULONG_PTR)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlAcquireSRWLockExclusive");
+    ok(Step.Entry != 0, "RtlAcquireSRWLockExclusive was not found\n");
+    if (Step.Entry == 0)
+        return;
     Step.Limit = BackoffPauses(2 * BACKOFF_LAST);
     Handler = AddVectoredExceptionHandler(1, StepHandler);
     ok(Handler != NULL, "AddVectoredExceptionHandler failed with %lu\n", GetLastError());
@@ -705,7 +733,11 @@ TestExclusiveBackoff(VOID)
         return;
 
     /* Each failure in one acquisition doubles the window up to its limit. */
-    StepAcquire(BACKOFF_FAILURES);
+    if (!StepAcquire(BACKOFF_FAILURES))
+    {
+        RemoveVectoredExceptionHandler(Handler);
+        return;
+    }
     ok(Step.Failures == BACKOFF_FAILURES, "The acquirer backed off %lu times\n", Step.Failures);
     for (Index = 0; Index < BACKOFF_FAILURES; Index++)
     {
@@ -721,7 +753,8 @@ TestExclusiveBackoff(VOID)
     High = BackoffPauses(2 * BACKOFF_FIRST - 1);
     for (Index = 0; Index < BACKOFF_ROUNDS; Index++)
     {
-        StepAcquire(1);
+        if (!StepAcquire(1))
+            break;
         ok(Step.Pauses[0] >= Low && Step.Pauses[0] <= High,
            "Round %lu paused %lu times, expected %lu to %lu\n", Index, Step.Pauses[0], Low, High);
     }
