@@ -16,3 +16,16 @@ target_compile_options(halext_timer_select PRIVATE -std=gnu11 -g -Wall -Wextra -
 target_link_options(halext_timer_select PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_timer_select PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.timer_select COMMAND halext_timer_select)
+
+set(HALEXT_TEGRA30 ${REACTOS_HOST_SOURCE_ROOT}/hal/halext/tegra30)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_defines.h SOURCE ${HALEXT_TEGRA30}/tegra30.h
+    BLOCKS "#define TEGRA30_CSRT_VENDOR_NVDA" "#define TEGRA30_CLOCK_COUNT")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_counter.h SOURCE ${HALEXT_TEGRA30}/tegra30_timer.c
+    BLOCKS "static volatile LONG64 Tegra30CounterBase" "/* End of the counter. */")
+add_executable(halext_tegra30_timer t_tegra30_timer.c ${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_defines.h
+    ${CMAKE_CURRENT_BINARY_DIR}/tegra30_timer_counter.h)
+target_compile_options(halext_tegra30_timer PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_tegra30_timer PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_tegra30_timer PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.tegra30_timer COMMAND halext_tegra30_timer)
