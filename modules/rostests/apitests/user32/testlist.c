@@ -207,6 +207,7 @@ extern void func_SizeMoveTrack(void);
 extern void func_ShellHookShowActive(void);
 extern void func_SetWindowPosOwnerTree(void);
 extern void func_SetWindowPosZOrder(void);
+extern void func_ShellDisplayChange(void);
 extern void func_WindowDisplayAffinity(void);
 extern void func_WindowRegionFrame(void);
 extern void func_ShellWindowQueries(void);
@@ -449,6 +450,7 @@ const struct test winetest_testlist[] =
     { "ShellHookShowActive", func_ShellHookShowActive },
     { "SetWindowPosOwnerTree", func_SetWindowPosOwnerTree },
     { "SetWindowPosZOrder", func_SetWindowPosZOrder },
+    { "ShellDisplayChange", func_ShellDisplayChange },
     { "WindowDisplayAffinity", func_WindowDisplayAffinity },
     { "WindowRegionFrame", func_WindowRegionFrame },
     { "ShellWindowQueries", func_ShellWindowQueries },

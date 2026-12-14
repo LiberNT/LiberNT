@@ -205,6 +205,7 @@ list(APPEND SOURCE
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c
+    ShellDisplayChange.c
     WindowDisplayAffinity.c
     WindowRegionFrame.c
     ShellWindowQueries.c
