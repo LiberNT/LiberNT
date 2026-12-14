@@ -66,8 +66,11 @@ public:
     STDMETHODIMP SetToolbarItems(LPTBBUTTONSB, UINT, UINT) override { return E_NOTIMPL; }
 };
 
+#define MAX_NESTED 100
+
 static HWND ViewWindow;
 static UINT NestedMessage, Nested;
+static BOOL Repeat, Inside;
 
 static LRESULT CALLBACK
 WatchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data)
@@ -78,12 +81,20 @@ WatchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_
         Nested++;
         SetWindowPos(ViewWindow, NULL, 0, 0, 220, 260, SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    else if (Repeat && msg == WM_WINDOWPOSCHANGING && !Inside && Nested < MAX_NESTED)
+    {
+        Inside = TRUE;
+        Nested++;
+        SetWindowPos(ViewWindow, NULL, 0, 0, 220 + (Nested & 1), 260, SWP_NOZORDER | SWP_NOACTIVATE);
+        Inside = FALSE;
+    }
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
 static void
-CheckFilled(HWND Child, PCSTR When, LONG Width, LONG Height)
+CheckFilled(HWND Child, PCSTR When, LONG Width, LONG Height, BOOL KeepsFirstSize)
 {
+    const RECT First = { 0, 0, 340, 180 };
     RECT View, Box;
 
     GetClientRect(ViewWindow, &View);
@@ -91,15 +102,16 @@ CheckFilled(HWND Child, PCSTR When, LONG Width, LONG Height)
     MapWindowPoints(NULL, ViewWindow, (POINT *)&Box, 2);
     ok(View.right == Width && View.bottom == Height, "%s: the view is %ldx%ld instead of %ldx%ld\n", When, View.right,
        View.bottom, Width, Height);
-    ok(EqualRect(&View, &Box), "%s: the control is at %ld,%ld-%ld,%ld in a view of %ldx%ld\n", When, Box.left, Box.top,
-       Box.right, Box.bottom, View.right, View.bottom);
+    ok(EqualRect(&View, &Box) || broken(KeepsFirstSize && EqualRect(&First, &Box)) /* Windows 11 */,
+       "%s: the control is at %ld,%ld-%ld,%ld in a view of %ldx%ld\n", When, Box.left, Box.top, Box.right,
+       Box.bottom, View.right, View.bottom);
 }
 
 static void
-CheckNested(HWND Child, HWND Watched, UINT Message, PCSTR When)
+CheckNested(HWND Child, HWND Watched, UINT Message, PCSTR When, BOOL KeepsFirstSize)
 {
     SetWindowPos(ViewWindow, NULL, 0, 0, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
-    CheckFilled(Child, "Before", 300, 200);
+    CheckFilled(Child, "Before", 300, 200, FALSE);
     Nested = 0;
     NestedMessage = Message;
     ok(SetWindowSubclass(Watched, WatchProc, 1, 0), "%s: SetWindowSubclass failed\n", When);
@@ -107,15 +119,28 @@ CheckNested(HWND Child, HWND Watched, UINT Message, PCSTR When)
     RemoveWindowSubclass(Watched, WatchProc, 1);
     ok(Nested == 1, "%s: the view was resized again %u times\n", When, Nested);
     NestedMessage = 0;
-    CheckFilled(Child, When, 220, 260);
+    CheckFilled(Child, When, 220, 260, KeepsFirstSize);
 }
 
 static void
-CheckControl(HWND Child)
+CheckEnds(HWND Child)
 {
-    CheckNested(Child, ViewWindow, WM_SIZE, "Resized again before the view handles WM_SIZE");
-    CheckNested(Child, Child, WM_WINDOWPOSCHANGING, "Resized again while the control is moved");
-    CheckNested(Child, Child, WM_SIZE, "Resized again while the control handles WM_SIZE");
+    Nested = 0;
+    Repeat = TRUE;
+    ok(SetWindowSubclass(Child, WatchProc, 1, 0), "SetWindowSubclass failed\n");
+    SetWindowPos(ViewWindow, NULL, 0, 0, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+    RemoveWindowSubclass(Child, WatchProc, 1);
+    Repeat = FALSE;
+    ok(Nested != 0 && Nested < MAX_NESTED, "The control was moved %u times for one resize\n", Nested);
+}
+
+static void
+CheckControl(HWND Child, BOOL IsTree)
+{
+    CheckNested(Child, ViewWindow, WM_SIZE, "Resized again before the view handles WM_SIZE", IsTree);
+    CheckNested(Child, Child, WM_WINDOWPOSCHANGING, "Resized again while the control is moved", TRUE);
+    CheckNested(Child, Child, WM_SIZE, "Resized again while the control handles WM_SIZE", FALSE);
+    CheckEnds(Child);
 }
 
 static void
@@ -141,7 +166,7 @@ TestTree(HWND Host)
     ok_hex(hr, S_OK);
     Tree = SUCCEEDED(hr) ? FindWindowExW(ViewWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
     if (Tree)
-        CheckControl(Tree);
+        CheckControl(Tree, TRUE);
     else
         skip("The folder tree has no tree view control\n");
     if (ViewWindow)
@@ -187,7 +212,7 @@ START_TEST(FolderViewResize)
             HWND List = FindWindowExW(ViewWindow, NULL, WC_LISTVIEWW, NULL);
 
             if (List)
-                CheckControl(List);
+                CheckControl(List, FALSE);
             else
                 skip("The view has no list view control\n");
             ShellView->DestroyViewWindow();
