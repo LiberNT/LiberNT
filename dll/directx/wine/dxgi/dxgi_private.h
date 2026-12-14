@@ -254,6 +254,7 @@ struct dxgi_output
     WCHAR device_name[CCHDEVICENAME];
     LONG owned;
     struct dxgi_output_gamma *gamma;
+    DXGI_OUTPUT_DESC attached_desc;
 #else
     struct wined3d_output *wined3d_output;
 #endif
@@ -275,6 +276,14 @@ HRESULT dxgi_output_duplication_create(IDXGIOutput *output, IUnknown *device,
 struct dxgi_output *unsafe_impl_from_IDXGIOutput(IDXGIOutput *iface);
 
 /* IDXGIAdapter */
+#ifdef __REACTOS__
+struct dxgi_adapter_output
+{
+    WCHAR device_name[CCHDEVICENAME];
+    BOOL enumerated;
+};
+#endif
+
 struct dxgi_adapter
 {
     IWineDXGIAdapter IWineDXGIAdapter_iface;
@@ -292,6 +301,9 @@ struct dxgi_adapter
     LONG wddm_memory_adapter;
     struct dxgi_status_list budget_changed;
     struct dxgi_status_list protection_teardown;
+    SRWLOCK wddm_outputs_lock;
+    struct dxgi_adapter_output *wddm_outputs;
+    unsigned int wddm_output_count;
 #endif
 };
 
@@ -360,6 +372,7 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
 DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void);
 HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
         UINT output_idx, WCHAR device_name[CCHDEVICENAME]);
+BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name);
 HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name);
 BOOL dxgi_wddm_gamma_supported(const WCHAR *device_name);
 HRESULT dxgi_set_wddm_gamma(const WCHAR *device_name, struct dxgi_output_gamma *gamma);

@@ -85,6 +85,12 @@ static HRESULT dxgi_query_output_desc(struct dxgi_output *output, DXGI_OUTPUT_DE
         memset(&display_dev, 0, sizeof(display_dev));
         display_dev.cb = sizeof(display_dev);
     }
+    if (!desc->AttachedToDesktop)
+    {
+        *desc = output->attached_desc;
+        desc->AttachedToDesktop = FALSE;
+        return S_OK;
+    }
 
     memset(&dm, 0, sizeof(dm));
     dm.dmSize = sizeof(dm);
@@ -858,6 +864,7 @@ HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *devic
         struct dxgi_output **output)
 {
     struct dxgi_output *obj;
+    DXGI_OUTPUT_DESC desc;
 
     if (!device_name || !output)
         return E_INVALIDARG;
@@ -867,6 +874,10 @@ HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *devic
     obj->IDXGIOutput6_iface.lpVtbl = &dxgi_output_vtbl;
     obj->refcount = 1;
     lstrcpynW(obj->device_name, device_name, ARRAY_SIZE(obj->device_name));
+    lstrcpynW(obj->attached_desc.DeviceName, device_name, ARRAY_SIZE(obj->attached_desc.DeviceName));
+    obj->attached_desc.Rotation = DXGI_MODE_ROTATION_IDENTITY;
+    if (SUCCEEDED(dxgi_query_output_desc(obj, &desc)))
+        obj->attached_desc = desc;
     dxgi_private_store_init(&obj->private_store);
     obj->adapter = adapter;
     IWineDXGIAdapter_AddRef(&adapter->IWineDXGIAdapter_iface);
