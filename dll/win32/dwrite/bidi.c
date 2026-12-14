@@ -109,6 +109,22 @@ enum directions
     NI = ON,  /* alias, where ON, WS, S  and Isolates are treated the same */
 };
 
+enum dwrite_number_context bidi_get_number_context(UINT8 bidi_class, enum dwrite_number_context current)
+{
+    switch (bidi_class)
+    {
+    case AL:
+        return DWRITE_NUMBER_CONTEXT_ARABIC;
+    case L:
+    case R:
+        return DWRITE_NUMBER_CONTEXT_OTHER;
+    case B:
+        return DWRITE_NUMBER_CONTEXT_DEFAULT;
+    default:
+        return current;
+    }
+}
+
 static const char debug_type[][4] =
 {
     "ON",      /* Other Neutral */

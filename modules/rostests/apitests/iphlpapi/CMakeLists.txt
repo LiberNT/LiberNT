@@ -24,6 +24,7 @@ list(APPEND SOURCE
     IcmpReplyFlags.c
     InitializeIpInterfaceEntry.c
     IpRenewAddress.c
+    IpconfigOutput.c
     NotifyIpInterfaceChange.c
     PacketFilter.c
     SendARP.c

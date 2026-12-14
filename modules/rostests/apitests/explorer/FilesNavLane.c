@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that the Earzu Files navigation scrollbar is a transparent 14 px lane with a 3 px thumb, also after a live switch
+ * PURPOSE:     Test that the Earzu Files navigation scrollbar is a transparent 14 px lane with a 3 px thumb, also after a live switch, and that the status bar follows theme switches
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -62,6 +62,85 @@ LaneDarkened(COLORREF Color, LONG Alpha)
                GetBValue(Color) * (255 - Alpha) / 255);
 }
 
+static HWND
+OpenLaneWindow(HWINEVENTHOOK *Hook)
+{
+    WCHAR Root[MAX_PATH];
+    MSG Message;
+
+    GetWindowsDirectoryW(Root, _countof(Root));
+    Root[3] = 0;
+    *Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, LaneHeaderShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(*Hook != NULL, "The folder window could not be watched\n");
+    if (!*Hook)
+        return NULL;
+    ShellExecuteW(NULL, L"open", L"explorer.exe", Root, NULL, SW_SHOWNORMAL);
+    while (!LaneRoot && GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
+    ok(LaneRoot != NULL, "The %ls window did not open\n", Root);
+    return LaneRoot;
+}
+
+static VOID
+StatusBarEdges(HWND Window, HWND Status, PRECT Edges, PRECT Client)
+{
+    SendMessageW(Window, WM_NULL, 0, 0);
+    GetClientRect(Window, Client);
+    GetWindowRect(Status, Edges);
+    MapWindowPoints(NULL, Window, (POINT *)Edges, 2);
+}
+
+static VOID
+StatusBarSwitch(VOID)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    WCHAR Previous[MAX_PATH] = L"";
+    DWORD Size = sizeof(Previous);
+    HWINEVENTHOOK Hook = NULL;
+    HWND Window, Status;
+    RECT Edges, Client, Styled;
+
+    if (!pApply || !pClear)
+    {
+        skip("The theme engine is not available\n");
+        return;
+    }
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
+        ERROR_SUCCESS)
+        Previous[0] = 0;
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
+    Window = OpenLaneWindow(&Hook);
+    Status = Window ? FindWindowExW(Window, NULL, STATUSCLASSNAMEW, NULL) : NULL;
+    ok(Status != NULL, "The folder window has no status bar\n");
+    if (Status)
+    {
+        StatusBarEdges(Window, Status, &Styled, &Client);
+        ok(Styled.left > 0 && Styled.right == Client.right && Styled.bottom == Client.bottom,
+           "The Earzu status bar covers %ld-%ld down to %ld in a %ldx%ld window\n", Styled.left, Styled.right,
+           Styled.bottom, Client.right, Client.bottom);
+        ok(pApply(L"org.kde.breeze.desktop") == S_OK, "The Breeze global theme could not be applied\n");
+        StatusBarEdges(Window, Status, &Edges, &Client);
+        ok(Edges.left == 0 && Edges.right == Client.right && Edges.bottom == Client.bottom,
+           "After the switch to Breeze the status bar covers %ld-%ld down to %ld in a %ldx%ld window\n", Edges.left,
+           Edges.right, Edges.bottom, Client.right, Client.bottom);
+        ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied again\n");
+        StatusBarEdges(Window, Status, &Edges, &Client);
+        ok(EqualRect(&Edges, &Styled), "Back on Earzu the status bar is at %s instead of %s\n", wine_dbgstr_rect(&Edges),
+           wine_dbgstr_rect(&Styled));
+    }
+    if (Window)
+        SendMessageW(Window, WM_CLOSE, 0, 0);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (Previous[0])
+        pApply(Previous);
+    else
+        pClear();
+    LaneRoot = NULL;
+}
+
 static VOID
 NavLane(BOOL Live)
 {
@@ -69,13 +148,12 @@ NavLane(BOOL Live)
     PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
     PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
     PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
-    WCHAR Previous[MAX_PATH] = L"", Root[MAX_PATH];
+    WCHAR Previous[MAX_PATH] = L"";
     DWORD Size = sizeof(Previous);
-    HWINEVENTHOOK Hook;
-    HWND Window = NULL, Host, Tree;
+    HWINEVENTHOOK Hook = NULL;
+    HWND Window, Host, Tree;
     SCROLLBARINFO Bar = { sizeof(Bar) };
     ANIMATIONINFO Saved = { sizeof(Saved) }, Still = { sizeof(Still), 0 };
-    MSG Message;
 
     if (!pApply || !pClear || !pFlush)
     {
@@ -92,17 +170,7 @@ NavLane(BOOL Live)
         ok(pClear() == S_OK, "The default theme could not be selected\n");
     else
         ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
-    GetWindowsDirectoryW(Root, _countof(Root));
-    Root[3] = 0;
-    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, LaneHeaderShown, 0, 0, WINEVENT_OUTOFCONTEXT);
-    ok(Hook != NULL, "The folder window could not be watched\n");
-    if (!Hook)
-        goto Done;
-    ShellExecuteW(NULL, L"open", L"explorer.exe", Root, NULL, SW_SHOWNORMAL);
-    while (!LaneRoot && GetMessageW(&Message, NULL, 0, 0))
-        DispatchMessageW(&Message);
-    Window = LaneRoot;
-    ok(Window != NULL, "The %ls window did not open\n", Root);
+    Window = OpenLaneWindow(&Hook);
     if (!Window)
         goto Done;
     SetWindowPos(Window, HWND_TOPMOST, 0, 8, 800, 320, SWP_NOACTIVATE);
@@ -138,6 +206,8 @@ NavLane(BOOL Live)
         ok(Edge.x == Bar.rcScrollBar.left, "The navigation list's client ends at %ld instead of meeting its lane at %ld\n",
            Edge.x, Bar.rcScrollBar.left);
     }
+    /* DwmFlush leaves out a window whose thread has not finished its paint */
+    SendMessageW(Window, WM_NULL, 0, 0);
     ok(pFlush() == S_OK, "The painted frame could not be flushed\n");
     {
         LONG Center = (Bar.rcScrollBar.left + Bar.rcScrollBar.right) / 2;
@@ -186,4 +256,5 @@ START_TEST(FilesNavLane)
 {
     NavLane(FALSE);
     NavLane(TRUE);
+    StatusBarSwitch();
 }

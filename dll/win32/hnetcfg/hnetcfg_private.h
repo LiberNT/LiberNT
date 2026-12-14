@@ -47,4 +47,13 @@ HRESULT NetFwOpenPorts_create(IUnknown *, LPVOID *);
 HRESULT NetFwOpenPort_create(IUnknown *, LPVOID *);
 HRESULT NetFwServices_create(IUnknown *, LPVOID *);
 HRESULT NetFwRule_create(IUnknown *, void **);
+
+extern const WCHAR FirewallRulesKey[];
+extern const WCHAR ServiceRulesKey[];
+HRESULT NetFwRules_create(PCWSTR, INetFwRules **);
+HRESULT EnableRuleGroup(LONG, PCWSTR, VARIANT_BOOL);
+HRESULT QueryRuleGroup(LONG, PCWSTR, VARIANT_BOOL *);
+HRESULT GetProfileSetting(NET_FW_PROFILE_TYPE2, PCWSTR, DWORD, DWORD *);
+HRESULT PutProfileSetting(NET_FW_PROFILE_TYPE2, PCWSTR, DWORD);
+
 HRESULT IUPnPNAT_create(IUnknown *, void **);

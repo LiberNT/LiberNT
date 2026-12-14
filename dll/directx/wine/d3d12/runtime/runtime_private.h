@@ -18,3 +18,5 @@
 #include <wine/debug.h>
 
 #include "d3d12_runtime.h"
+
+BOOL d3d12_tiled_format(DXGI_FORMAT format);

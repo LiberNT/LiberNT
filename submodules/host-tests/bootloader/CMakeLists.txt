@@ -16,6 +16,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME bootloader.gop_pci_location COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-pci-location-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(bootloader.gop_pci_location PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.gop_preferred_mode COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-preferred-mode-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.gop_preferred_mode PROPERTIES TIMEOUT 60)
     add_test(NAME bootloader.exit_boot_services COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/exit-boot-services-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(bootloader.exit_boot_services PROPERTIES TIMEOUT 60)
@@ -25,6 +28,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME bootloader.uas_boot_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/uas-boot-driver-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT})
     set_tests_properties(bootloader.uas_boot_driver PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.arm_page_tables COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm-page-tables-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 60)
     if(NOT CMAKE_HOST_WIN32)
         add_test(NAME bootloader.wim_media_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-media-list-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})

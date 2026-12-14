@@ -103,7 +103,7 @@ IntTopLevelWindowFromPoint(INT x, INT y)
         }
 
         /* The compositor carrier must not own the mouse queue or cursor. */
-        if (!IntCompositionIsGpuOutputWindow(pWnd) &&
+        if (!IntCompositionOwnsWindow(pWnd) &&
             (pWnd->style & WS_VISIBLE) &&
             (pWnd->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) != (WS_EX_LAYERED|WS_EX_TRANSPARENT) &&
             IntPtInWindow(pWnd, x, y))

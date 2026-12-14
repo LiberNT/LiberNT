@@ -152,6 +152,45 @@ static void TestContainer(ID3D12Device *device, const struct root_blob *base)
     first->Release();
 }
 
+static void TestLocal(ID3D12Device *device, const struct root_blob *base)
+{
+    static const struct
+    {
+        const char *name;
+        UINT flags;
+        UINT visibility;
+        UINT constants;
+        HRESULT expected;
+    }
+    tests[] =
+    {
+        { "local", 0, D3D12_SHADER_VISIBILITY_ALL, 8, S_OK },
+        { "local, vertex table", 0, D3D12_SHADER_VISIBILITY_VERTEX, 8, E_FAIL },
+        { "local without vertex access", D3D12_ROOT_SIGNATURE_FLAG_DENY_VERTEX_SHADER_ROOT_ACCESS,
+          D3D12_SHADER_VISIBILITY_ALL, 8, E_FAIL },
+        { "local with indexed heaps", D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED,
+          D3D12_SHADER_VISIBILITY_ALL, 8, E_FAIL },
+        { "local, more than a global signature holds", 0, D3D12_SHADER_VISIBILITY_ALL, D3D12_MAX_ROOT_COST + 1, S_OK },
+    };
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
+    ID3D12RootSignature *signature;
+    struct root_blob blob;
+    HRESULT hr, expected;
+
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        blob = *base;
+        WriteValue(blob.data, PartData(&blob) + 20, tests[i].flags | D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE);
+        WriteValue(blob.data, Parameter(&blob, 0) + 4, tests[i].visibility);
+        WriteValue(blob.data, Payload(&blob, 2) + 8, tests[i].constants);
+        expected = options.RaytracingTier == D3D12_RAYTRACING_TIER_NOT_SUPPORTED ? E_FAIL : tests[i].expected;
+        hr = Create(device, &blob, &signature);
+        ok(hr == expected, "%s: CreateRootSignature returned %#lx, expected %#lx\n", tests[i].name, hr, expected);
+        if (signature) signature->Release();
+    }
+}
+
 static BOOL MeshShaders(ID3D12Device *device)
 {
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
@@ -182,7 +221,7 @@ static void TestContents(ID3D12Device *device, const struct root_blob *base)
         { "directly indexed heaps", ROOT_FLAGS,
           static_cast<UINT>(D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED)
           | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED, S_OK },
-        { "local root signature", ROOT_FLAGS, D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE, E_FAIL },
+        { "local root signature, pixel table", ROOT_FLAGS, D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE, E_FAIL },
         { "root flag bit 16", ROOT_FLAGS, 0x10000, E_FAIL },
         { "root flag bit 30", ROOT_FLAGS, 0x40000000, E_FAIL },
         { "root flag bit 31", ROOT_FLAGS, 0x80000000, S_OK },
@@ -245,6 +284,7 @@ START_TEST(rootblob)
     if (!(device = d3d12_test_create_device())) return;
     TestContainer(device, &base);
     TestContents(device, &base);
+    TestLocal(device, &base);
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);
     device->Release();

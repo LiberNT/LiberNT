@@ -1228,7 +1228,9 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
+#ifndef __REACTOS__
     if (bgtype == BT_NONE) return S_OK;
+#endif
 
     /* Ensure we have a DTBGOPTS structure available, simplifies some of the code */
     opts = pOptions;
@@ -1245,7 +1247,7 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     rt = *pRect;
 
 #ifdef __REACTOS__
-    if (UXTHEME_DrawWidgetBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt))
+    if (UXTHEME_DrawWidgetBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt) || bgtype == BT_NONE)
         hr = S_OK;
     else if ((hr = UXTHEME_DrawDefaultBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt, opts->dwFlags)) == S_FALSE)
         hr = E_FAIL;

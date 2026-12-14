@@ -149,6 +149,12 @@ if(BUILD_TESTING)
     target_link_libraries(ntfslib_corrupt_mft_test PRIVATE ntfslib_linux ntfslib_format_host)
     add_test(NAME ntfslib_linux_corrupt_mft COMMAND ntfslib_corrupt_mft_test)
 
+    add_executable(ntfslib_damaged_sizes_test tests/damaged_sizes.cpp)
+    target_include_directories(ntfslib_damaged_sizes_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_damaged_sizes_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_damaged_sizes COMMAND ntfslib_damaged_sizes_test)
+
     add_executable(ntfslib_format_image
         tests/format_image.cpp
     )
@@ -736,15 +742,18 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
                 "${NTFSINFO_EXECUTABLE}"
                 "${NTFSFIX_EXECUTABLE}"
         )
-        add_test(
-            NAME ntfslib_linux_dirty_log_readonly
-            COMMAND /bin/sh
-                "${CMAKE_CURRENT_LIST_DIR}/tests/dirty_log_readonly_smoke.sh"
-                "$<TARGET_FILE:ntfslib_fuse>"
-                "${MKNTFS_EXECUTABLE}"
-                "${NTFSINFO_EXECUTABLE}"
-                "${NTFSCP_EXECUTABLE}"
-        )
+        if(NTFSCAT_EXECUTABLE)
+            add_test(
+                NAME ntfslib_linux_dirty_log_readonly
+                COMMAND /bin/sh
+                    "${CMAKE_CURRENT_LIST_DIR}/tests/dirty_log_readonly_smoke.sh"
+                    "$<TARGET_FILE:ntfslib_fuse>"
+                    "${MKNTFS_EXECUTABLE}"
+                    "${NTFSINFO_EXECUTABLE}"
+                    "${NTFSCP_EXECUTABLE}"
+                    "${NTFSCAT_EXECUTABLE}"
+            )
+        endif()
         add_test(
             NAME ntfslib_linux_legacy_record
             COMMAND /bin/sh

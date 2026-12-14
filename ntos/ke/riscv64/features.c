@@ -359,6 +359,20 @@ KiRiscvSaveProcessorClock(_In_ PKPRCB Prcb)
     DPRINT1("[riscv64] CPU%u clock %u MHz\n", Prcb->Number, Prcb->MHz);
 }
 
+/* Zero where the processor has no cycle counter */
+ULONG64
+NTAPI
+KiRiscvQueryProcessorCycles(VOID)
+{
+    ULONG64 Cycles;
+
+    if (!(KiRiscvProcessorFeatures.Flags & KI_RISCV_FEATURE_ZICNTR))
+        return 0;
+
+    __asm__ __volatile__("rdcycle %0" : "=r"(Cycles));
+    return Cycles;
+}
+
 VOID
 NTAPI
 KiRiscvReportProcessorFeatures(VOID)

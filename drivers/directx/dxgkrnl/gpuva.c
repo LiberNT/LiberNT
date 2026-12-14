@@ -5239,7 +5239,7 @@ DxgkGpuVaMapFencePage(
         GpuVaFreeRange(Range);
         return Status;
     }
-    ActualAddress = GpuVaFindFreeRegion(Process, GPUVA_START_ADDRESS,
+    ActualAddress = GpuVaFindUserRegion(Process, GPUVA_START_ADDRESS,
                                         GpuVaAddressSpaceEnd(Process), GPUVA_PAGE_SIZE,
                                         GPUVA_RESERVATION_ALIGNMENT);
     if (ActualAddress == 0)
