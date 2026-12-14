@@ -1323,7 +1323,10 @@ CreatePortConfig:
             SrbData = ExAllocatePoolWithTag(
                 NonPagedPool, Count * sizeof(SCSI_REQUEST_BLOCK_INFO), TAG_SCSIPORT);
             if (SrbData == NULL)
-                return STATUS_INSUFFICIENT_RESOURCES;
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
 
             RtlZeroMemory(SrbData, Count * sizeof(SCSI_REQUEST_BLOCK_INFO));
 
@@ -1372,7 +1375,15 @@ CreatePortConfig:
             }
         }
 
-        FdoCallHWInitialize(DeviceExtension);
+        Status = FdoCallHWInitialize(DeviceExtension);
+
+        if (!NT_SUCCESS(Status))
+        {
+            /* Leave this adapter out, the next one may work */
+            DPRINT1("Failed to initialize the adapter. Status 0x%x\n", Status);
+            FdoRemoveAdapter(DeviceExtension);
+            goto NextAdapter;
+        }
 
         Status = FdoStartAdapter(DeviceExtension);
 
@@ -1384,6 +1395,10 @@ CreatePortConfig:
 
         FdoScanAdapter(DeviceExtension);
 
+        DeviceFound = TRUE;
+
+NextAdapter:
+
         FirstConfigCall = FALSE;
 
         /* Increase adapter number and bus number respectively */
@@ -1393,8 +1408,6 @@ CreatePortConfig:
             ConfigInfo.BusNumber++;
 
         DPRINT("  Bus: %lu\n", ConfigInfo.BusNumber);
-
-        DeviceFound = TRUE;
     }
 
     /* Clean up the mess */
