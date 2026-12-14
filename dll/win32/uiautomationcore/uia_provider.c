@@ -2070,14 +2070,11 @@ static ULONG WINAPI base_hwnd_fragment_Release(IRawElementProviderFragment *ifac
     return IRawElementProviderSimple_Release(&base_hwnd_prov->IRawElementProviderSimple_iface);
 }
 
+#ifdef __REACTOS__
 static HWND base_hwnd_get_uia_parent(HWND hwnd)
 {
     HWND owner;
 
-    /*
-     * Top level owned windows have their owner window as a parent instead
-     * of the desktop window.
-     */
     if (uia_is_top_level_hwnd(hwnd) && (owner = GetWindow(hwnd, GW_OWNER)))
         return owner;
 
@@ -2092,9 +2089,9 @@ static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, 
     *ret_children = NULL;
     *ret_count = 0;
 
-    source_roots[source_count++] = parent;
     if (parent != GetDesktopWindow())
         source_roots[source_count++] = GetDesktopWindow();
+    source_roots[source_count++] = parent;
 
     for (i = 0; i < source_count; i++)
     {
@@ -2168,6 +2165,7 @@ static HRESULT base_hwnd_get_navigation_target(HWND hwnd, enum NavigateDirection
     free(children);
     return S_OK;
 }
+#endif
 
 static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *iface,
         enum NavigateDirection direction, IRawElementProviderFragment **ret_val)
@@ -2184,7 +2182,16 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     {
     case NavigateDirection_Parent:
     {
-        HWND parent = base_hwnd_get_uia_parent(base_hwnd_prov->hwnd);
+        HWND parent, owner;
+
+        /*
+         * Top level owned windows have their owner window as a parent instead
+         * of the desktop window.
+         */
+        if (uia_is_top_level_hwnd(base_hwnd_prov->hwnd) && (owner = GetWindow(base_hwnd_prov->hwnd, GW_OWNER)))
+            parent = owner;
+        else
+            parent = GetAncestor(base_hwnd_prov->hwnd, GA_PARENT);
 
         if (parent)
             hr = create_base_hwnd_provider(parent, &elprov);
@@ -2195,6 +2202,7 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     case NavigateDirection_LastChild:
     case NavigateDirection_PreviousSibling:
     case NavigateDirection_NextSibling:
+#ifdef __REACTOS__
     {
         HWND target = NULL;
 
@@ -2206,6 +2214,10 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
             hr = create_base_hwnd_provider(target, &elprov);
         break;
     }
+#else
+        FIXME("Unimplemented NavigateDirection %d\n", direction);
+        return E_NOTIMPL;
+#endif
 
     default:
         FIXME("Invalid NavigateDirection %d\n", direction);
