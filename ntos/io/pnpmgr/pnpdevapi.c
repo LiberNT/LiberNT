@@ -81,6 +81,44 @@ PnpDevApiGetPresentInterfaces(
 
 static
 NTSTATUS
+PnpDevApiGetDeviceStatus(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack)
+{
+    ULONG InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    PWSTR Instance = Irp->AssociatedIrp.SystemBuffer;
+    PLUGPLAY_CONTROL_STATUS_DATA Data = { 0 };
+    PCMAPI_DEVICE_STATUS Result;
+    NTSTATUS Status;
+
+    if (Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Result)) return STATUS_BUFFER_TOO_SMALL;
+
+    if (InputLength < 2 * sizeof(WCHAR) ||
+        InputLength > CMAPI_MAX_DEVICE_ID_CHARS * sizeof(WCHAR) ||
+        InputLength % sizeof(WCHAR) != 0 ||
+        wcsnlen(Instance, InputLength / sizeof(WCHAR)) != InputLength / sizeof(WCHAR) - 1)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RtlInitUnicodeString(&Data.DeviceInstance, Instance);
+    Data.Operation = PNP_GET_DEVICE_STATUS;
+    if (!PiPlugPlayControlDevice(PlugPlayControlDeviceStatus, &Data, sizeof(Data), KernelMode, &Status))
+    {
+        ASSERT(FALSE);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Result = Irp->AssociatedIrp.SystemBuffer;
+    Result->Status = Data.DeviceStatus;
+    Result->Problem = Data.DeviceProblem;
+    Irp->IoStatus.Information = sizeof(*Result);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NTAPI
 PnpDevApiDeviceControl(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -98,6 +136,10 @@ PnpDevApiDeviceControl(
     {
         case IOCTL_CMAPI_GET_PRESENT_INTERFACES:
             Status = PnpDevApiGetPresentInterfaces(Irp, Stack);
+            break;
+
+        case IOCTL_CMAPI_GET_DEVICE_STATUS:
+            Status = PnpDevApiGetDeviceStatus(Irp, Stack);
             break;
 
         /* TODO: the other configuration manager queries (device properties, the device tree, notifications) */
