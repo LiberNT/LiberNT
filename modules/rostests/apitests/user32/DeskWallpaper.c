@@ -265,12 +265,42 @@ PaintWithStyle(
 }
 
 static
+BOOL
+SaveDesktopValue(
+    _In_ PCWSTR Name,
+    _Out_writes_bytes_(Size) PWSTR Value,
+    _In_ DWORD Size,
+    _Out_ PBOOL Existed)
+{
+    LSTATUS Status = RegGetValueW(HKEY_CURRENT_USER, DesktopKey, Name, RRF_RT_REG_SZ, NULL, Value, &Size);
+
+    *Existed = Status == ERROR_SUCCESS;
+    return Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND;
+}
+
+static
+VOID
+RestoreDesktopValue(
+    _In_ PCWSTR Name,
+    _In_ PCWSTR Value,
+    _In_ BOOL Existed)
+{
+    LSTATUS Status;
+
+    if (Existed)
+        Status = RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, Name, REG_SZ, Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        Status = RegDeleteKeyValueW(HKEY_CURRENT_USER, DesktopKey, Name);
+    ok(Status == ERROR_SUCCESS, "restoring %S failed with %ld\n", Name, Status);
+}
+
+static
 VOID
 TestSpan(
     _In_ PCWSTR Path)
 {
     WCHAR Style[16] = L"", Tile[16] = L"";
-    DWORD Size;
+    BOOL HadStyle, HadTile;
     int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
     PUINT32 Fill, Span, Center;
 
@@ -279,10 +309,12 @@ TestSpan(
         skip("Span equals Fill only on one monitor, there are %d\n", GetSystemMetrics(SM_CMONITORS));
         return;
     }
-    Size = sizeof(Style);
-    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", RRF_RT_REG_SZ, NULL, Style, &Size);
-    Size = sizeof(Tile);
-    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", RRF_RT_REG_SZ, NULL, Tile, &Size);
+    if (!SaveDesktopValue(L"WallpaperStyle", Style, sizeof(Style), &HadStyle) ||
+        !SaveDesktopValue(L"TileWallpaper", Tile, sizeof(Tile), &HadTile))
+    {
+        skip("cannot save how the wallpaper is placed\n");
+        return;
+    }
     Fill = PaintWithStyle(Path, L"10", Width, Height);
     Span = PaintWithStyle(Path, L"22", Width, Height);
     Center = PaintWithStyle(Path, L"0", Width, Height);
@@ -296,10 +328,8 @@ TestSpan(
     HeapFree(GetProcessHeap(), 0, Fill);
     HeapFree(GetProcessHeap(), 0, Span);
     HeapFree(GetProcessHeap(), 0, Center);
-    if (Style[0])
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
-    if (Tile[0])
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
+    RestoreDesktopValue(L"WallpaperStyle", Style, HadStyle);
+    RestoreDesktopValue(L"TileWallpaper", Tile, HadTile);
 }
 
 /* Windows 11 shows these colors one step off in a channel */
@@ -389,7 +419,8 @@ ShownDesktopColor(
     _In_ HWND Shell,
     _In_ POINT Probe)
 {
-    HRESULT (WINAPI *pDwmFlush)(VOID) = (PVOID)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    HRESULT (WINAPI *pDwmFlush)(VOID) = DwmApi ? (PVOID)GetProcAddress(DwmApi, "DwmFlush") : NULL;
     COLORREF Color;
     HDC Dc;
 
@@ -397,6 +428,8 @@ ShownDesktopColor(
     SendMessageW(Shell, WM_NULL, 0, 0);
     if (pDwmFlush)
         pDwmFlush();
+    if (DwmApi)
+        FreeLibrary(DwmApi);
     Dc = GetDC(NULL);
     Color = GetPixel(Dc, Probe.x, Probe.y);
     ReleaseDC(NULL, Dc);
@@ -411,7 +444,7 @@ TestShownWithoutBroadcast(
     POINT Probe = { GetSystemMetrics(SM_CXSCREEN) - 40, 40 };
     HWND Shell = GetShellWindow();
     WCHAR Style[16] = L"", Tile[16] = L"";
-    DWORD Size;
+    BOOL HadStyle, HadTile;
     COLORREF Empty, Shown;
 
     if (!Shell || GetAncestor(WindowFromPoint(Probe), GA_ROOT) != Shell)
@@ -419,10 +452,12 @@ TestShownWithoutBroadcast(
         skip("the desktop is not visible at %ld,%ld\n", Probe.x, Probe.y);
         return;
     }
-    Size = sizeof(Style);
-    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", RRF_RT_REG_SZ, NULL, Style, &Size);
-    Size = sizeof(Tile);
-    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", RRF_RT_REG_SZ, NULL, Tile, &Size);
+    if (!SaveDesktopValue(L"WallpaperStyle", Style, sizeof(Style), &HadStyle) ||
+        !SaveDesktopValue(L"TileWallpaper", Tile, sizeof(Tile), &HadTile))
+    {
+        skip("cannot save how the wallpaper is placed\n");
+        return;
+    }
     RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, L"2", sizeof(L"2"));
     RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
     ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)L"", 0), "SPI_SETDESKWALLPAPER('') failed\n");
@@ -433,10 +468,8 @@ TestShownWithoutBroadcast(
     Shown = ShownDesktopColor(Shell, Probe);
     ok(IsShownAs(Shown, RGB(0xFF, 0, 0)), "after the wallpaper changed without WM_SETTINGCHANGE the desktop shows 0x%06lx, expected red\n",
        Shown);
-    if (Style[0])
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
-    if (Tile[0])
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
+    RestoreDesktopValue(L"WallpaperStyle", Style, HadStyle);
+    RestoreDesktopValue(L"TileWallpaper", Tile, HadTile);
 }
 
 START_TEST(DeskWallpaper)
