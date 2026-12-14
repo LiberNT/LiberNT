@@ -8,32 +8,56 @@
 #include <apitest.h>
 #include <iphlpapi.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #define LINK_POLL_MS 500
 #define LINK_DOWN_DEADLINE_MS 150000
 #define LINK_UP_DEADLINE_MS 150000
 
 static
-DWORD
-ReadOperStatus(
-    _In_ DWORD Index)
+BOOL
+WaitForLink(
+    _In_ DWORD Index,
+    _In_ BOOL WantDown)
 {
+    DWORD Waited, Error;
+    DWORD Deadline = WantDown ? LINK_DOWN_DEADLINE_MS : LINK_UP_DEADLINE_MS;
     MIB_IFROW Row;
 
-    ZeroMemory(&Row, sizeof(Row));
-    Row.dwIndex = Index;
-    if (GetIfEntry(&Row) != NO_ERROR)
-        return MIB_IF_OPER_STATUS_NON_OPERATIONAL;
-    return Row.dwOperStatus;
+    for (Waited = 0; Waited < Deadline; Waited += LINK_POLL_MS)
+    {
+        ZeroMemory(&Row, sizeof(Row));
+        Row.dwIndex = Index;
+        Error = GetIfEntry(&Row);
+        if (Error != NO_ERROR)
+        {
+            ok(FALSE, "GetIfEntry(%lu) failed with %lu\\n", Index, Error);
+            return FALSE;
+        }
+        if (WantDown)
+        {
+            if (Row.dwOperStatus == MIB_IF_OPER_STATUS_DISCONNECTED ||
+                Row.dwOperStatus == MIB_IF_OPER_STATUS_NON_OPERATIONAL)
+                return TRUE;
+        }
+        else if (Row.dwOperStatus == MIB_IF_OPER_STATUS_OPERATIONAL ||
+                 Row.dwOperStatus == MIB_IF_OPER_STATUS_CONNECTED)
+        {
+            return TRUE;
+        }
+        Sleep(LINK_POLL_MS);
+    }
+    ok(FALSE, "interface %lu never went %s within %lu ms\\n",
+       Index, WantDown ? "down" : "up", Deadline);
+    return FALSE;
 }
 
 static
-BOOL
-IsLinkDown(
-    _In_ DWORD Status)
+VOID
+AcknowledgePhase(const char *Phase)
 {
-    return Status == MIB_IF_OPER_STATUS_DISCONNECTED ||
-           Status == MIB_IF_OPER_STATUS_NON_OPERATIONAL;
+    printf("GetIpForwardTable phase %s complete\\n", Phase);
+    fflush(stdout);
 }
 
 /*
@@ -150,121 +174,64 @@ CountRoutesFor(
 
 START_TEST(GetIpForwardTable)
 {
-    DWORD LinkIndex, OtherIndex, Status, Total, LinkRoutes, OtherRoutes;
-    DWORD Waited;
-    BOOL SawDown = FALSE, DownLinkChecked = FALSE, DownOtherChecked = FALSE;
+    DWORD LinkIndex, OtherIndex, Total, LinkRoutes, OtherRoutes, Waited;
 
-    /* DHCP may still be configuring when the test starts: retry selection */
     for (Waited = 0; Waited < 90000; Waited += LINK_POLL_MS)
     {
         if (SelectInterfaces(&LinkIndex, &OtherIndex))
             break;
         Sleep(LINK_POLL_MS);
     }
-    if (!SelectInterfaces(&LinkIndex, &OtherIndex))
+    if (Waited >= 90000)
     {
-        skip("Set LIBERNT_TEST_LINK_IFINDEX and LIBERNT_TEST_OTHER_IFINDEX, or run in the two-NIC qemu layout (10.0.2.x toggled, 10.0.3.x control)\n");
+        skip("Set LIBERNT_TEST_LINK_IFINDEX and LIBERNT_TEST_OTHER_IFINDEX or use the two-NIC QEMU fixture\\n");
         return;
     }
-    ok(LinkIndex != OtherIndex, "link and control interfaces must differ (%lu)\n", LinkIndex);
+    ok(LinkIndex != OtherIndex, "link and control interfaces must differ (%lu)\\n", LinkIndex);
+    if (LinkIndex == OtherIndex || !WaitForLink(LinkIndex, FALSE))
+        return;
 
-    /*
-     * Phase 1, baseline before the disconnect: both interfaces carry routes.
-     * Everything is state-driven with bounded waits: the boot may still be
-     * configuring DHCP when the test starts, and the harness may already have
-     * dropped the link once, so first wait for the link to be up, then for
-     * the routes to appear.
-     */
-    for (Waited = 0; Waited < LINK_UP_DEADLINE_MS; Waited += LINK_POLL_MS)
-    {
-        Status = ReadOperStatus(LinkIndex);
-        if (!IsLinkDown(Status))
-            break;
-        Sleep(LINK_POLL_MS);
-    }
-    ok(!IsLinkDown(Status), "link interface %lu never came up for the baseline within %lu ms\n",
-       LinkIndex, (DWORD)LINK_UP_DEADLINE_MS);
-    if (IsLinkDown(Status))
-    {
-        skip("link interface %lu stays down, the lifecycle cannot be driven\n", LinkIndex);
-        return;
-    }
+    /* Wait for DHCP before allowing the fixture to disconnect the adapter. */
     for (Waited = 0; Waited < 90000; Waited += LINK_POLL_MS)
     {
         LinkRoutes = CountRoutesFor(LinkIndex, &Total);
         OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-        if (LinkRoutes != (DWORD)-1 && OtherRoutes != (DWORD)-1 && LinkRoutes >= 1 && OtherRoutes >= 1)
+        if (LinkRoutes != (DWORD)-1 && OtherRoutes != (DWORD)-1 && LinkRoutes && OtherRoutes)
             break;
         Sleep(LINK_POLL_MS);
     }
-    ok(LinkRoutes != (DWORD)-1, "baseline route enumeration failed\n");
-    ok(LinkRoutes >= 1, "baseline: link interface %lu has %lu routes before disconnect\n", LinkIndex, LinkRoutes);
-    ok(OtherRoutes != (DWORD)-1, "baseline route enumeration for the second interface failed\n");
-    ok(OtherRoutes >= 1, "baseline: second interface %lu has %lu routes before disconnect\n", OtherIndex, OtherRoutes);
-    if (!LinkRoutes || !OtherRoutes)
-    {
-        skip("baseline routes are missing, the lifecycle result would not mean anything\n");
+    ok(LinkRoutes != (DWORD)-1, "baseline route enumeration failed\\n");
+    ok(OtherRoutes != (DWORD)-1, "baseline control route enumeration failed\\n");
+    if (LinkRoutes == (DWORD)-1 || OtherRoutes == (DWORD)-1)
         return;
-    }
+    ok(LinkRoutes > 0, "baseline interface %lu has no routes\\n", LinkIndex);
+    ok(OtherRoutes > 0, "baseline control %lu has no routes\\n", OtherIndex);
+    if (!LinkRoutes || !OtherRoutes)
+        return;
+    AcknowledgePhase("baseline");
 
-    /*
-     * Phase 2: wait for the link to go down (the harness drops it, or a cable
-     * is unplugged), then verify enumeration while it is down.
-     */
-    for (Waited = 0; Waited < LINK_DOWN_DEADLINE_MS; Waited += LINK_POLL_MS)
+    if (!WaitForLink(LinkIndex, TRUE))
+        return;
+    LinkRoutes = CountRoutesFor(LinkIndex, &Total);
+    OtherRoutes = CountRoutesFor(OtherIndex, &Total);
+    ok(LinkRoutes == 0, "down interface %lu returned route count %lu\\n", LinkIndex, LinkRoutes);
+    ok(OtherRoutes != (DWORD)-1 && OtherRoutes > 0,
+       "down control %lu returned route count %lu\\n", OtherIndex, OtherRoutes);
+    AcknowledgePhase("down");
+
+    if (!WaitForLink(LinkIndex, FALSE))
+        return;
+    for (Waited = 0; Waited < 30000; Waited += LINK_POLL_MS)
     {
-        Status = ReadOperStatus(LinkIndex);
-        if (IsLinkDown(Status))
-        {
-            SawDown = TRUE;
+        LinkRoutes = CountRoutesFor(LinkIndex, &Total);
+        if (LinkRoutes != (DWORD)-1 && LinkRoutes > 0)
             break;
-        }
         Sleep(LINK_POLL_MS);
     }
-    ok(SawDown, "link interface %lu never went down within %lu ms\n", LinkIndex, (DWORD)LINK_DOWN_DEADLINE_MS);
-    if (SawDown)
-    {
-        /* sample route visibility immediately, inside the down window */
-        LinkRoutes = CountRoutesFor(LinkIndex, &Total);
-        ok(LinkRoutes == 0, "down: link interface %lu still exposes %lu routes\n", LinkIndex, LinkRoutes);
-        DownLinkChecked = TRUE;
-        OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-        /* (DWORD)-1 is the enumeration-failure sentinel and numerically passes a >= 1 test */
-        ok(OtherRoutes != (DWORD)-1, "down: route enumeration for the second interface failed\n");
-        ok(OtherRoutes != (DWORD)-1 && OtherRoutes >= 1,
-           "down: second interface %lu lost visibility with %lu routes while the first is down\n",
-           OtherIndex, OtherRoutes);
-        DownOtherChecked = TRUE;
-
-        /* Phase 3: wait for the link to return, then verify enumeration resumes. */
-        for (Waited = 0; Waited < LINK_UP_DEADLINE_MS; Waited += LINK_POLL_MS)
-        {
-            Status = ReadOperStatus(LinkIndex);
-            if (!IsLinkDown(Status))
-                break;
-            Sleep(LINK_POLL_MS);
-        }
-        ok(!IsLinkDown(Status), "link interface %lu never came back within %lu ms\n", LinkIndex, (DWORD)LINK_UP_DEADLINE_MS);
-        if (!IsLinkDown(Status))
-        {
-            /* DHCP can need a moment before the routes are re-created */
-            for (Waited = 0; Waited < 30000; Waited += LINK_POLL_MS)
-            {
-                LinkRoutes = CountRoutesFor(LinkIndex, &Total);
-                if (LinkRoutes != (DWORD)-1 && LinkRoutes >= 1)
-                    break;
-                Sleep(LINK_POLL_MS);
-            }
-            ok(LinkRoutes != (DWORD)-1, "restored: route enumeration for the link interface failed\n");
-            ok(LinkRoutes != (DWORD)-1 && LinkRoutes >= 1,
-               "restored: link interface %lu has %lu routes after reconnect\n", LinkIndex, LinkRoutes);
-            OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-            ok(OtherRoutes != (DWORD)-1, "restored: route enumeration for the second interface failed\n");
-            ok(OtherRoutes != (DWORD)-1 && OtherRoutes >= 1,
-               "restored: second interface %lu has %lu routes after reconnect\n", OtherIndex, OtherRoutes);
-        }
-    }
-
-    ok(DownLinkChecked, "down-state route suppression was never checked\n");
-    ok(DownOtherChecked, "down-state second-interface visibility was never checked\n");
+    OtherRoutes = CountRoutesFor(OtherIndex, &Total);
+    ok(LinkRoutes != (DWORD)-1 && LinkRoutes > 0,
+       "restored interface %lu returned route count %lu\\n", LinkIndex, LinkRoutes);
+    ok(OtherRoutes != (DWORD)-1 && OtherRoutes > 0,
+       "restored control %lu returned route count %lu\\n", OtherIndex, OtherRoutes);
+    AcknowledgePhase("restored");
 }
