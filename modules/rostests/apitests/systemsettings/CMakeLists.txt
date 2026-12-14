@@ -5,6 +5,7 @@ list(APPEND SOURCE
     DefaultAppPage.c
     BackgroundGallery.c
     ContentScrollBar.c
+    InputPrompt.c
     RemoteDesktopPage.c
     SettingsBroadcast.c
     SettingsChoiceCommit.c
