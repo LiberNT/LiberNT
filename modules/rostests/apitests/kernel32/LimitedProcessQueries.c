@@ -13,6 +13,7 @@ START_TEST(LimitedProcessQueries)
     USHORT Groups[4];
     USHORT Count = ARRAYSIZE(Groups);
     HANDLE Process;
+    DWORD HandleCount;
 
     Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
     ok(Process != NULL, "OpenProcess failed %lu\n", GetLastError());
@@ -26,5 +27,17 @@ START_TEST(LimitedProcessQueries)
        "ProcessMemoryPriority failed %lu\n", GetLastError());
     ok(Priority.MemoryPriority == MEMORY_PRIORITY_NORMAL, "memory priority %lu\n", Priority.MemoryPriority);
 
+    HandleCount = 0;
+    ok(GetProcessHandleCount(Process, &HandleCount), "GetProcessHandleCount failed %lu\n", GetLastError());
+    ok(HandleCount != 0, "handle count %lu\n", HandleCount);
+
+    CloseHandle(Process);
+
+    Process = OpenProcess(SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    ok(Process != NULL, "OpenProcess(SYNCHRONIZE) failed %lu\n", GetLastError());
+    if (!Process) return;
+    SetLastError(0xdeadbeef);
+    ok(!GetProcessHandleCount(Process, &HandleCount), "GetProcessHandleCount succeeded without query access\n");
+    ok(GetLastError() == ERROR_ACCESS_DENIED, "error %lu\n", GetLastError());
     CloseHandle(Process);
 }
