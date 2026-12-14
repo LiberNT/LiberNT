@@ -1502,9 +1502,10 @@ NxRxXlat::ValidateFragmentAndInitializeMdl(
                 VirtualAddress->VirtualAddress,
                 Fragment->Capacity);
 
-        // if the memory is wrong, but we're not verifying the driver, we drop the fragment
-        // if the driver is verifying, we still attempt to build the MDL and let it bugcheck        
-        isFragmentValid = isFragmentValid && (subrangeIsValid || m_adapterProperties.DriverIsVerifying);
+        // Verifier can diagnose an invalid range only when a source MDL exists.
+        // Keep the return context below even when dropping the fragment.
+        isFragmentValid = isFragmentValid && nxMemoryMdl != nullptr &&
+            (subrangeIsValid || m_adapterProperties.DriverIsVerifying);
 
         if (isFragmentValid)
         {
