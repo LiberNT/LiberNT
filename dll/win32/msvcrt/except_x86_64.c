@@ -3196,7 +3196,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, operation == _FpCodeConvertTrunc,
                                                             &lane_exception_flags[lane]);
             }
-            if (!packed_mmx_double_source)
+            if (!packed_mmx_double_source || lane == 0)
                 memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
         }
         ret = EXCEPTION_CONTINUE_EXECUTION;
@@ -3221,10 +3221,17 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 ULONG64 record_result;
 
                 memcpy(&source_lane64, packed_operand2 + lane * sizeof(ULONG64), sizeof(source_lane64));
-                memcpy(&record_result, packed_result, sizeof(record_result));
-                if (!(lane_cause_flags & 16))
-                    memcpy((unsigned char *)&record_result + lane * sizeof(ULONG),
-                           &lane_results[lane], sizeof(ULONG));
+                if (lane == 1)
+                {
+                    record_result = (lane_cause_flags & 16) ? 0 : lane_results[lane];
+                }
+                else
+                {
+                    memcpy(&record_result, packed_result, sizeof(record_result));
+                    if (!(lane_cause_flags & 16))
+                        memcpy((unsigned char *)&record_result + lane * sizeof(ULONG),
+                               &lane_results[lane], sizeof(ULONG));
+                }
                 write_cvtpd2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
                                       enable_flags, status_flags, source_lane64, record_result);
             }
@@ -3239,7 +3246,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
-            if (result_flags & 1)
+            if ((result_flags & 1) && !(packed_mmx_double_source && lane == 1))
                 memcpy(packed_result + lane * sizeof(ULONG), rec.Bytes + FPIEEE_RESULT_OFFSET,
                        sizeof(ULONG));
         }
