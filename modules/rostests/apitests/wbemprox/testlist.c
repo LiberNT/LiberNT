@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ClassDefinition(void);
 extern void func_Decoupled(void);
 extern void func_Firmware(void);
 extern void func_Marshal(void);
@@ -20,6 +21,7 @@ extern void func_USBHub(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ClassDefinition", func_ClassDefinition },
     { "Decoupled", func_Decoupled },
     { "Firmware", func_Firmware },
     { "Marshal", func_Marshal },

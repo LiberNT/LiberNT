@@ -696,12 +696,16 @@ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassO
 #endif
         return hr;
     }
-    hr = IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, obj, &count );
 #ifdef __REACTOS__
-    /* FIXME: a class path with instances returns the first instance instead of the class definition */
-    if (hr == WBEM_S_FALSE && !path->filter)
-        hr = create_class_object( ns, path->class, iter, 0, NULL, obj );
+    if (!path->filter)
+    {
+        hr = create_class_definition( ns, path->class, iter, obj );
+        IEnumWbemClassObject_Release( iter );
+        free_path( path );
+        return hr;
+    }
 #endif
+    hr = IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, obj, &count );
     if (hr == WBEM_S_FALSE)
     {
         hr = WBEM_E_NOT_FOUND;

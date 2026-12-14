@@ -285,6 +285,9 @@ HRESULT WbemServices_create(const WCHAR *, IWbemContext *, LPVOID *);
 HRESULT WbemContext_create(void **, REFIID);
 HRESULT create_class_object(enum wbm_namespace ns, const WCHAR *, IEnumWbemClassObject *, UINT,
                             struct record *, IWbemClassObject **);
+#ifdef __REACTOS__
+HRESULT create_class_definition( enum wbm_namespace, const WCHAR *, IEnumWbemClassObject *, IWbemClassObject ** );
+#endif
 HRESULT EnumWbemClassObject_create(struct query *, LPVOID *);
 HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *, LPVOID *);
 
