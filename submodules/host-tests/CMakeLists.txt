@@ -45,6 +45,7 @@ option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
+option(HOST_TEST_COMBASE "Run native component category tests" ON)
 option(HOST_TEST_WIN32K "Run native window manager message queue tests" ON)
 option(HOST_TEST_SETUP "Build native Setup helper tests" ON)
 option(HOST_TEST_EXFAT "Run native exFAT driver tests" ON)
@@ -84,6 +85,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXPLORER)
     add_subdirectory(explorer)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_COMBASE)
+    add_subdirectory(combase)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIN32K)
