@@ -40,6 +40,7 @@ option(HOST_TEST_SAMSRV "Run native security account manager tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
+option(HOST_TEST_LSASRV "Run native local security authority tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_KDNET "Run native network debugger transport tests" ON)
@@ -151,6 +152,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINED3D)
     add_subdirectory(wined3d)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LSASRV)
+    add_subdirectory(lsasrv)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_D3D12)
