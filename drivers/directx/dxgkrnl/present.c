@@ -481,6 +481,9 @@ DxgkPresentAccountFrame(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
 {
     PDXGKRNL_PRESENT_QUEUE Queues;
+    BOOLEAN Counted = FALSE;
+
+    PAGED_CODE();
 
     if (Adapter == NULL)
         return;
@@ -490,9 +493,15 @@ DxgkPresentAccountFrame(
 
     Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
     if (Queues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+    {
         InterlockedIncrement(&Queues[VidPnSourceId].PresentedFrameCount);
+        Counted = TRUE;
+    }
 
     DxgkpReleasePresentQueues(Adapter);
+
+    if (Counted)
+        DxgkPresentSetVisibilityIfDeferred(Adapter, VidPnSourceId);
 }
 
 LONG
@@ -7213,6 +7222,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
         else if (Entry.DestinationIsSharedPrimary)
             Queue->DmaFlipActive = FALSE;
         InterlockedIncrement(&Queue->PresentedFrameCount);
+        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
         /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
         if (Entry.Device != NULL && Queue->VidPnSourceId < DXGKP_PRESENT_STATS_SOURCES)
         {
