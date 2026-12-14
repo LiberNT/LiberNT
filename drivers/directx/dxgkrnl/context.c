@@ -2491,7 +2491,6 @@ DxgkpDestroyDetachedDevice(
         DxgkRemoveDeviceHandleObject(Device);
         DxgkVidPnCleanupDeviceOwners(Device);
         DxgkD3dkmtDeviceCleanup(Device);
-        DxgkCleanupDeviceSynchronizationObjects(Device);
     }
 
     for (;;)
@@ -2530,6 +2529,8 @@ DxgkpDestroyDetachedDevice(
         }
     }
 
+    /* The GPU reads and writes the fences of the device until its contexts are gone. */
+    DxgkCleanupDeviceSynchronizationObjects(Device);
     Status = DxgkOverlayCleanupDevice(Device);
     /* Virtual DMA pool entries retain this device so their GPUVA address
      * space remains valid. Destroy those entries before waiting for the last
