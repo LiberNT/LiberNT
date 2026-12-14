@@ -171,6 +171,7 @@
 #define E1K_DCTL_ENABLE     0x02000000
 
 #define E1K_RCTL_EN         0x00000002
+#define E1K_RCTL_MPE        0x00000010
 #define E1K_RCTL_BAM        0x00008000
 #define E1K_RCTL_SECRC      0x04000000
 
@@ -402,6 +403,8 @@ E1kGetPacketLength(
 #define E100_CB_IA_SETUP    0x0001
 #define E100_CB_CONFIGURE   0x0002
 #define E100_CB_MULTICAST   0x0003
+#define E100_CONFIG_FILTER  21
+#define E100_CONFIG_ALL_MULTICAST 0x08
 #define E100_CB_TRANSMIT    0x0004
 
 #define E100_CB_STATUS_C    0x8000

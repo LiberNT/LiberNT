@@ -337,6 +337,28 @@ BasicNetIsBroadcast(
 
 static
 BOOLEAN
+BasicNetAcceptMulticast(
+    _In_ PBASICNET_ADAPTER Adapter,
+    _In_reads_(MAC_ADDRESS_SIZE) const UCHAR *Address)
+{
+    ULONG i;
+
+    if (Adapter->PacketFilter & NDIS_PACKET_TYPE_ALL_MULTICAST)
+        return TRUE;
+    if (!(Adapter->PacketFilter & NDIS_PACKET_TYPE_MULTICAST))
+        return FALSE;
+
+    for (i = 0; i < Adapter->MulticastCount; i++)
+    {
+        if (RtlEqualMemory(Adapter->MulticastList[i], Address, MAC_ADDRESS_SIZE))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+BOOLEAN
 BasicNetAcceptFrame(
     _Inout_ PBASICNET_ADAPTER Adapter,
     _In_reads_(Length) const UCHAR *Frame,
@@ -358,6 +380,14 @@ BasicNetAcceptFrame(
 
         Adapter->Statistics.ifHCInBroadcastPkts++;
         Adapter->Statistics.ifHCInBroadcastOctets += Length;
+    }
+    else if (Frame[0] & 1)
+    {
+        if (!BasicNetAcceptMulticast(Adapter, Frame))
+            return FALSE;
+
+        Adapter->Statistics.ifHCInMulticastPkts++;
+        Adapter->Statistics.ifHCInMulticastOctets += Length;
     }
     else
     {
@@ -1150,7 +1180,8 @@ BasicNetQueryInformation(
                                                 Statistics.ifHCOutBroadcastPkts);
 
         case OID_GEN_RCV_OK:
-            return BasicNetCopyCounter(Request, Statistics.ifHCInUcastPkts + Statistics.ifHCInBroadcastPkts);
+            return BasicNetCopyCounter(Request, Statistics.ifHCInUcastPkts + Statistics.ifHCInMulticastPkts +
+                                                Statistics.ifHCInBroadcastPkts);
 
         case OID_GEN_XMIT_ERROR:
             return BasicNetCopyCounter(Request, Statistics.ifOutErrors);
@@ -1164,6 +1195,9 @@ BasicNetQueryInformation(
         case OID_802_3_PERMANENT_ADDRESS:
         case OID_802_3_CURRENT_ADDRESS:
             return BasicNetCopyQuery(Request, Adapter->MacAddress, MAC_ADDRESS_SIZE);
+
+        case OID_802_3_MULTICAST_LIST:
+            return BasicNetCopyQuery(Request, Adapter->MulticastList, Adapter->MulticastCount * MAC_ADDRESS_SIZE);
 
         case OID_802_3_MAXIMUM_LIST_SIZE:
             Value = BASICNET_MAX_MULTICAST;
@@ -1210,6 +1244,10 @@ BasicNetSetInformation(
         if (Length > BASICNET_MAX_MULTICAST * MAC_ADDRESS_SIZE)
             return NDIS_STATUS_MULTICAST_FULL;
 
+        NdisAcquireSpinLock(&Adapter->Lock);
+        RtlCopyMemory(Adapter->MulticastList, Buffer, Length);
+        Adapter->MulticastCount = Length / MAC_ADDRESS_SIZE;
+        NdisReleaseSpinLock(&Adapter->Lock);
         Request->DATA.SET_INFORMATION.BytesRead = Length;
         return NDIS_STATUS_SUCCESS;
     }
@@ -1333,6 +1371,7 @@ DriverEntry(
     KeInitializeSpinLock(&BasicNetSlotLock);
     ExInitializeFastMutex(&BasicNetBindMutex);
     BasicNetBuildImports();
+    BasicNicMulticast = TRUE;
 
     RtlZeroMemory(&Characteristics, sizeof(Characteristics));
     Characteristics.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_DRIVER_CHARACTERISTICS;
