@@ -184,7 +184,7 @@ TestPackedSize(VOID)
         Result = pRender(Style, Cases[Index].Image, NULL, LNT_FRAME_BORDER_ALL, 40, 40, 96, LntColorSetWindow,
                          LntSvgStatusNormal, &Bitmap);
         ok((Result == S_OK && Bitmap) == Cases[Index].Loads, "An image with %Iu bytes more than needed gave 0x%lx\n",
-           Cases[Index].Padding, Result);
+           (size_t)Cases[Index].Padding, Result);
         if (Bitmap)
             DeleteObject(Bitmap);
         wsprintfW(Path, L"%s\\%s", FixtureRoot, Cases[Index].File);
