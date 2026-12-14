@@ -15,6 +15,7 @@ extern void func_clear_view(void);
 extern void func_fence_flags(void);
 extern void func_fence_order(void);
 extern void func_format_rules(void);
+extern void func_geometry_patches(void);
 extern void func_device_commit(void);
 extern void func_coverage(void);
 extern void func_depth_views(void);
@@ -113,6 +114,7 @@ const struct test winetest_testlist[] =
     { "fence_flags", func_fence_flags },
     { "fence_order", func_fence_order },
     { "format_rules", func_format_rules },
+    { "geometry_patches", func_geometry_patches },
     { "device_commit", func_device_commit },
     { "coverage", func_coverage },
     { "depth_views", func_depth_views },
