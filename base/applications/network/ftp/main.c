@@ -305,28 +305,37 @@ tail(char *filename)
 	return (filename);
 }
 */
-char *ftp_gets(char *buffer, int size)
+FTP_INPUT_STATUS ftp_gets(char *buffer, int size)
 {
 	size_t len;
 	int ch;
 
-	if (size <= 0)
-		return NULL;
+	if (size <= 1)
+		return FTP_INPUT_ERROR;
+	buffer[0] = '\0';
 	if (!fgets(buffer, size, stdin))
-		return NULL;
+		return feof(stdin) ? FTP_INPUT_EOF : FTP_INPUT_ERROR;
 
 	len = strlen(buffer);
 	if (len && buffer[len - 1] == '\n') {
 		buffer[len - 1] = '\0';
-	} else {
-		/* input longer than the buffer: drain the rest of the line and
-		 * discard the truncated prefix, a partial command must never run */
-		while ((ch = getchar()) != EOF && ch != '\n')
-			;
-		buffer[0] = '\0';
+		return FTP_INPUT_LINE;
 	}
+	if (ferror(stdin))
+		return FTP_INPUT_ERROR;
+	if (len + 1 < (size_t)size)
+		return FTP_INPUT_LINE;
 
-	return buffer;
+	ch = getchar();
+	if (ch == '\n')
+		return FTP_INPUT_LINE;
+	if (ch == EOF)
+		return feof(stdin) ? FTP_INPUT_LINE : FTP_INPUT_ERROR;
+
+	while ((ch = getchar()) != EOF && ch != '\n')
+		;
+	buffer[0] = '\0';
+	return FTP_INPUT_TRUNCATED;
 }
 
 /*
@@ -335,6 +344,7 @@ char *ftp_gets(char *buffer, int size)
 void cmdscanner(int top)
 {
 	register struct cmd *c;
+	FTP_INPUT_STATUS status;
 
 	if (!top)
 		(void) putchar('\n');
@@ -344,7 +354,8 @@ void cmdscanner(int top)
 			printf("ftp> ");
 			(void) fflush(stdout);
 		}
-		if (ftp_gets(line, sizeof(line)) == 0) {
+		status = ftp_gets(line, sizeof(line));
+		if (status == FTP_INPUT_EOF || status == FTP_INPUT_ERROR) {
 			if (feof(stdin) || ferror(stdin))
 				quit(0, NULL);
 			break;

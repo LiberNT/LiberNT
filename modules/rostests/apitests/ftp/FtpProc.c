@@ -12,6 +12,199 @@
 
 #include "FtpTest.h"
 
+INT FtpTestWaitReadable(SOCKET Socket, DWORD Milliseconds)
+{
+    fd_set ReadSet;
+    struct timeval Timeout;
+    INT Result;
+
+    FD_ZERO(&ReadSet);
+    FD_SET(Socket, &ReadSet);
+    Timeout.tv_sec = (LONG)(Milliseconds / 1000);
+    Timeout.tv_usec = (LONG)((Milliseconds % 1000) * 1000);
+    Result = select(0, &ReadSet, NULL, NULL, &Timeout);
+    if (Result == SOCKET_ERROR)
+        return -1;
+    return Result > 0 ? 1 : 0;
+}
+
+BOOL FtpTestSendAll(SOCKET Socket, PCSTR Data, SIZE_T Length)
+{
+    SIZE_T Sent = 0;
+
+    while (Sent < Length)
+    {
+        INT Done = send(Socket, Data + Sent, (INT)(Length - Sent), 0);
+        if (Done <= 0)
+            return FALSE;
+        Sent += Done;
+    }
+    return TRUE;
+}
+
+BOOL FtpTestSendControl(SOCKET Socket, PCSTR Text)
+{
+    return FtpTestSendAll(Socket, Text, strlen(Text));
+}
+
+INT FtpTestReceiveLine(SOCKET Socket, PSTR Buffer, SIZE_T Size)
+{
+    SIZE_T Length = 0;
+
+    if (!Size)
+        return -1;
+
+    for (;;)
+    {
+        CHAR Ch;
+        INT Ready = FtpTestWaitReadable(Socket, 250);
+        INT Done;
+
+        if (Ready == 0)
+            return 0;
+        if (Ready < 0)
+            return -1;
+
+        Done = recv(Socket, &Ch, 1, 0);
+        if (Done == 0)
+            return -1;
+        if (Done == SOCKET_ERROR)
+            return -1;
+
+        if (Ch == '\n')
+        {
+            if (Length && Buffer[Length - 1] == '\r')
+                Length--;
+            Buffer[Length] = '\0';
+            return 1;
+        }
+        if (Length + 1 < Size)
+            Buffer[Length++] = Ch;
+    }
+}
+
+SOCKET FtpTestCreateLoopbackListener(PUSHORT Port)
+{
+    SOCKET Listener;
+    UINT Attempt;
+    DWORD Base = 20000 + (GetCurrentProcessId() % 1000);
+
+    for (Attempt = 0; Attempt < 1000; Attempt++)
+    {
+        struct sockaddr_in Address;
+        INT Length;
+        USHORT Candidate = (USHORT)(Base + Attempt);
+
+        Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (Listener == INVALID_SOCKET)
+            return INVALID_SOCKET;
+
+        ZeroMemory(&Address, sizeof(Address));
+        Address.sin_family = AF_INET;
+        Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        Address.sin_port = htons(Candidate);
+        if (bind(Listener, (struct sockaddr *)&Address, sizeof(Address)) != SOCKET_ERROR &&
+            listen(Listener, 4) != SOCKET_ERROR)
+        {
+            Length = sizeof(Address);
+            if (getsockname(Listener, (struct sockaddr *)&Address, &Length) != SOCKET_ERROR)
+            {
+                *Port = ntohs(Address.sin_port);
+                return Listener;
+            }
+        }
+        closesocket(Listener);
+    }
+    return INVALID_SOCKET;
+}
+
+BOOL FtpTestRunRecordingServer(SOCKET ControlListen, DWORD TimeoutMs,
+                               FTP_RECORDED_SERVER *Server)
+{
+    SOCKET Control = INVALID_SOCKET;
+    DWORD Deadline = GetTickCount() + TimeoutMs;
+    BOOL Success = FALSE;
+    CHAR Line[FTP_SERVER_LINE_CHARS];
+
+    ZeroMemory(Server, sizeof(*Server));
+    while ((LONG)(Deadline - GetTickCount()) > 0)
+    {
+        INT Ready = FtpTestWaitReadable(ControlListen, 200);
+        if (Ready < 0)
+            return FALSE;
+        if (Ready == 1)
+        {
+            Control = accept(ControlListen, NULL, NULL);
+            break;
+        }
+    }
+    if (Control == INVALID_SOCKET)
+        return FALSE;
+
+    if (!FtpTestSendControl(Control, "220 Fake FTP service ready\r\n"))
+        goto out;
+
+    while ((LONG)(Deadline - GetTickCount()) > 0)
+    {
+        INT LineStatus = FtpTestReceiveLine(Control, Line, sizeof(Line));
+        if (LineStatus == 0)
+            continue;
+        if (LineStatus < 0)
+        {
+            Server->ControlClosed = TRUE;
+            Success = TRUE;
+            break;
+        }
+
+        Server->LineCount++;
+        if (Server->StoredLineCount < FTP_SERVER_RECORDED_LINES)
+        {
+            lstrcpynA(Server->Lines[Server->StoredLineCount], Line,
+                      FTP_SERVER_LINE_CHARS);
+            Server->StoredLineCount++;
+        }
+
+        if (!_strnicmp(Line, "USER ", 5))
+        {
+            if (!FtpTestSendControl(Control, "331 Password required\r\n"))
+                break;
+        }
+        else if (!_strnicmp(Line, "PASS ", 5))
+        {
+            if (!FtpTestSendControl(Control, "230 User logged in\r\n"))
+                break;
+        }
+        else if (!_strnicmp(Line, "SYST", 4))
+        {
+            if (!FtpTestSendControl(Control, "215 UNIX Type: L8\r\n"))
+                break;
+        }
+        else if (!_strnicmp(Line, "DELE ", 5))
+        {
+            if (!FtpTestSendControl(Control, "250 Delete command successful\r\n"))
+                break;
+        }
+        else if (!_strnicmp(Line, "QUIT", 4))
+        {
+            if (FtpTestSendControl(Control, "221 Goodbye\r\n"))
+            {
+                Server->SawQuit = TRUE;
+                Success = TRUE;
+            }
+            break;
+        }
+        else
+        {
+            if (!FtpTestSendControl(Control, "200 Command okay\r\n"))
+                break;
+        }
+    }
+
+out:
+    closesocket(Control);
+    return Success;
+}
+
 static BOOL FileExistsA(PCSTR Path)
 {
     DWORD Attributes = GetFileAttributesA(Path);
