@@ -24,6 +24,7 @@ static const struct
     { 0x10407, L"German, phone book order" },
     { 0x1040e, L"Hungarian, technical order" },
     { 0x30404, L"Chinese, bopomofo order" },
+    { 0x7fffffff, L"The longest identifier" },
 };
 
 START_TEST(CategoryDescription)
