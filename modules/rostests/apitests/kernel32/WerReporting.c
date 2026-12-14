@@ -1842,6 +1842,16 @@ START_TEST(WerCrashPrompt)
         ExitCode = RunPromptCrash(Path, &Search, &Exited, &Stopped);
         ChildStarted = Search.ChildId != 0;
         ok(Exited, "unattended crash child did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
+        if (!Stopped)
+        {
+            /*
+             * The absent-policy child may still be running.  Configuring a
+             * dump policy now would change the state under a live process,
+             * so the test stops before creating any per-application key.
+             */
+            ok(0, "cleanup failure: absent-policy child not confirmed stopped; dump-policy case not started\n");
+            return;
+        }
         ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
         ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
         if (Search.ForeignFaults)
@@ -1877,36 +1887,66 @@ START_TEST(WerCrashPrompt)
      */
     {
         HKEY RootKey = NULL, SentKey = NULL;
-        DWORD Sentinel = 0x5E17, ReadBack = 0, Size = sizeof(ReadBack), Type = 0, Disposition = 0;
-        BOOL RootOurs = FALSE;
+        DWORD Sentinel = 0x5E17, ReadBack = 0, Size = sizeof(ReadBack), Type = 0;
+        DWORD RootDisposition = 0, KeyDisposition = 0;
+        BOOL RootOurs = FALSE, SentinelPlanted = FALSE;
 
         if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
-                            &RootKey, &Disposition) == ERROR_SUCCESS)
+                            &RootKey, &RootDisposition) == ERROR_SUCCESS)
         {
             if (RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0, KEY_ALL_ACCESS, NULL,
-                                &SentKey, &Disposition) == ERROR_SUCCESS)
+                                &SentKey, &KeyDisposition) == ERROR_SUCCESS)
             {
-                RegSetValueExW(SentKey, L"Sentinel", 0, REG_DWORD, (const BYTE *)&Sentinel, sizeof(Sentinel));
-                RegCloseKey(SentKey);
-                ok(!EnableLocalDumps(Folder, &RootOurs),
-                   "setup unexpectedly succeeded over a pre-existing per-application policy\n");
-                if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
-                                  KEY_QUERY_VALUE, &SentKey) == ERROR_SUCCESS)
+                /*
+                 * The sentinel may only be written into - and the key may only be
+                 * deleted when - this fixture created the key itself.  A policy
+                 * that appeared between the ambient check and this point is not
+                 * the test's to overwrite or remove.
+                 */
+                if (KeyDisposition == REG_CREATED_NEW_KEY)
                 {
-                    if (RegQueryValueExW(SentKey, L"Sentinel", NULL, &Type, (BYTE *)&ReadBack, &Size) == ERROR_SUCCESS)
-                        ok(ReadBack == Sentinel && Type == REG_DWORD,
-                           "pre-existing per-application policy damaged by setup: %lx\n", ReadBack);
+                    if (RegSetValueExW(SentKey, L"Sentinel", 0, REG_DWORD,
+                                       (const BYTE *)&Sentinel, sizeof(Sentinel)) == ERROR_SUCCESS)
+                    {
+                        SentinelPlanted = TRUE;
+                    }
                     else
-                        ok(0, "sentinel value lost: pre-existing policy damaged by setup\n");
-                    RegCloseKey(SentKey);
+                    {
+                        ok(0, "sentinel write failed: %lu\n", GetLastError());
+                    }
                 }
                 else
                 {
-                    ok(0, "pre-existing per-application policy was erased by setup\n");
+                    ok(0, "per-application key appeared before sentinel setup; ownership fixture cannot run safely\n");
                 }
-                RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                RegCloseKey(SentKey);
+                if (SentinelPlanted)
+                {
+                    ok(!EnableLocalDumps(Folder, &RootOurs),
+                       "setup unexpectedly succeeded over a pre-existing per-application policy\n");
+                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                                      KEY_QUERY_VALUE, &SentKey) == ERROR_SUCCESS)
+                    {
+                        Size = sizeof(ReadBack);
+                        if (RegQueryValueExW(SentKey, L"Sentinel", NULL, &Type, (BYTE *)&ReadBack, &Size) == ERROR_SUCCESS)
+                            ok(ReadBack == Sentinel && Type == REG_DWORD,
+                               "pre-existing per-application policy damaged by setup: %lx\n", ReadBack);
+                        else
+                            ok(0, "sentinel value lost: pre-existing policy damaged by setup\n");
+                        RegCloseKey(SentKey);
+                    }
+                    else
+                    {
+                        ok(0, "pre-existing per-application policy was erased by setup\n");
+                    }
+                    /* only the key planted above is removed */
+                    RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                }
             }
             RegCloseKey(RootKey);
+            /* the root key is removed only when this fixture created it */
+            if (RootDisposition == REG_CREATED_NEW_KEY)
+                RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
         }
     }
 
@@ -1931,6 +1971,19 @@ START_TEST(WerCrashPrompt)
     ok(Exited, "crash child with a requested dump did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
     ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
     ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
+    if (!Stopped)
+    {
+        /*
+         * The child may still be running with these settings in effect:
+         * touching its dump output or removing the configuration now would
+         * corrupt the very state under test.  The fixture stays in place,
+         * the dump output is not inspected or removed, and the cleanup
+         * failure is reported.
+         */
+        ok(0, "cleanup failure: dump settings left in place because the crash child was not confirmed stopped\n");
+        return;
+    }
+
     if (ChildStarted)
     {
         StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp",
@@ -1938,17 +1991,6 @@ START_TEST(WerCrashPrompt)
         ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES,
            "requested per-application dump missing at %S\n", DumpPath);
         DeleteFileW(DumpPath);
-    }
-
-    if (!Stopped)
-    {
-        /*
-         * The child may still be running with these settings in effect:
-         * removing them now would corrupt the very state under test.
-         * The fixture stays in place and the cleanup failure is reported.
-         */
-        ok(0, "cleanup failure: dump settings left in place because the crash child was not confirmed stopped\n");
-        return;
     }
 
     DisableLocalDumps(CreatedRoot);
