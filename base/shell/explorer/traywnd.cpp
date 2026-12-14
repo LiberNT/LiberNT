@@ -5924,11 +5924,15 @@ HandleTrayContextMenu:
     // TWM_SETZORDER
     LRESULT OnSetZOrder(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        BOOL bMoved = ::SetWindowPos(m_hWnd, (HWND)wParam, 0, 0, 0, 0,
-                                     SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        const UINT Flags = SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        BOOL bMoved = ::SetWindowPos(m_hWnd, (HWND)wParam, 0, 0, 0, 0, Flags);
+        HWND hwndAfter = (HWND)wParam;
 
-        if (m_TrayPanel.m_hWnd)
-            m_TrayPanel.SetWindowPos((HWND)wParam, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        /* The panel goes right above the taskbar, never below it */
+        if (hwndAfter == HWND_BOTTOM)
+            hwndAfter = ::GetWindow(m_hWnd, GW_HWNDPREV);
+        if (m_TrayPanel.m_hWnd && hwndAfter != m_TrayPanel.m_hWnd)
+            m_TrayPanel.SetWindowPos(hwndAfter, 0, 0, 0, 0, Flags);
         if (m_Scrim.m_hWnd && m_Scrim.IsWindowVisible())
             m_Scrim.SetWindowPos(m_hWnd, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
         return bMoved;

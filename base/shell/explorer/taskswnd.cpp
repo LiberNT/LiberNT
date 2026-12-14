@@ -4747,19 +4747,18 @@ public:
         Data.pTray = m_Tray;
         ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
 
-        UINT uFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
         HWND hwndTray = m_Tray->GetHWND();
         if (!hwndRude && m_bTrayLoweredForRude)
         {
             m_bTrayLoweredForRude = FALSE;
             if (g_TaskbarSettings.sr.AlwaysOnTop)
-                ::SetWindowPos(hwndTray, HWND_TOPMOST, 0, 0, 0, 0, uFlags);
+                ::SendMessageW(hwndTray, TWM_SETZORDER, (WPARAM)HWND_TOPMOST, 0);
         }
 
         if (hwndRude)
         {
             // Make the taskbar bottom
-            ::SetWindowPos(hwndTray, HWND_BOTTOM, 0, 0, 0, 0, uFlags);
+            ::SendMessageW(hwndTray, TWM_SETZORDER, (WPARAM)HWND_BOTTOM, 0);
             m_bTrayLoweredForRude = TRUE;
 
             // Switch to the rude app if necessary
