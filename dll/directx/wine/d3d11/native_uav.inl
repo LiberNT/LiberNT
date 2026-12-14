@@ -420,9 +420,85 @@ void STDMETHODCALLTYPE NativeContext::OMGetRenderTargetsAndUnorderedAccessViews(
     NativeGetSlots(device, pixel_uavs, start, uav_count, uavs);
 }
 
-static void NativeClearBits(const UINT values[4], UINT value[4])
+/* A clear copies the low bits of each value, as many as the channel of the view has */
+static void NativeClearBits(DXGI_FORMAT format, const UINT values[4], UINT value[4])
 {
-    memcpy(value, values, 4 * sizeof(*value));
+    UINT bits[4] = {32, 32, 32, 32};
+    bool sign = false;
+
+    switch (format)
+    {
+        case DXGI_FORMAT_R16G16B16A16_SINT:
+        case DXGI_FORMAT_R16G16_SINT:
+        case DXGI_FORMAT_R16_SINT:
+            bits[0] = bits[1] = bits[2] = bits[3] = 16;
+            sign = true;
+            break;
+        case DXGI_FORMAT_R8G8B8A8_SINT:
+        case DXGI_FORMAT_R8G8_SINT:
+        case DXGI_FORMAT_R8_SINT:
+            bits[0] = bits[1] = bits[2] = bits[3] = 8;
+            sign = true;
+            break;
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        case DXGI_FORMAT_R16G16B16A16_UNORM:
+        case DXGI_FORMAT_R16G16B16A16_UINT:
+        case DXGI_FORMAT_R16G16B16A16_SNORM:
+        case DXGI_FORMAT_R16G16_FLOAT:
+        case DXGI_FORMAT_R16G16_UNORM:
+        case DXGI_FORMAT_R16G16_UINT:
+        case DXGI_FORMAT_R16G16_SNORM:
+        case DXGI_FORMAT_R16_FLOAT:
+        case DXGI_FORMAT_R16_UNORM:
+        case DXGI_FORMAT_R16_UINT:
+        case DXGI_FORMAT_R16_SNORM:
+            bits[0] = bits[1] = bits[2] = bits[3] = 16;
+            break;
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UINT:
+        case DXGI_FORMAT_R8G8B8A8_SNORM:
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+        case DXGI_FORMAT_B8G8R8X8_UNORM:
+        case DXGI_FORMAT_R8G8_UNORM:
+        case DXGI_FORMAT_R8G8_UINT:
+        case DXGI_FORMAT_R8G8_SNORM:
+        case DXGI_FORMAT_R8_UNORM:
+        case DXGI_FORMAT_R8_UINT:
+        case DXGI_FORMAT_R8_SNORM:
+        case DXGI_FORMAT_A8_UNORM:
+            bits[0] = bits[1] = bits[2] = bits[3] = 8;
+            break;
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+        case DXGI_FORMAT_R10G10B10A2_UINT:
+            bits[0] = bits[1] = bits[2] = 10;
+            bits[3] = 2;
+            break;
+        case DXGI_FORMAT_R11G11B10_FLOAT:
+            bits[0] = bits[1] = 11;
+            bits[2] = 10;
+            break;
+        case DXGI_FORMAT_B5G6R5_UNORM:
+            bits[0] = bits[2] = 5;
+            bits[1] = 6;
+            break;
+        case DXGI_FORMAT_B5G5R5A1_UNORM:
+            bits[0] = bits[1] = bits[2] = 5;
+            bits[3] = 1;
+            break;
+        case DXGI_FORMAT_B4G4R4A4_UNORM:
+            bits[0] = bits[1] = bits[2] = bits[3] = 4;
+            break;
+        default:
+            break;
+    }
+    for (UINT i = 0; i < 4; ++i)
+    {
+        const UINT mask = ~0u >> (32 - bits[i]);
+
+        value[i] = values[i] & mask;
+        if (sign && (value[i] & (1u << (bits[i] - 1))))
+            value[i] |= ~mask;
+    }
 }
 
 #define NATIVE_CLEAR_UAV(Suffix, ValueType, Convert) \
@@ -441,11 +517,11 @@ void STDMETHODCALLTYPE NativeContext::ClearUnorderedAccessView##Suffix(ID3D11Uno
     } \
     NativeWaitPendingRelease(view->texture, device); \
     ValueType value[4]; \
-    Convert(values, value); \
+    Convert; \
     device->functions.pfnClearUnorderedAccessView##Suffix(device->driver_device, view->handle, value); \
 }
-NATIVE_CLEAR_UAV(Uint, UINT, NativeClearBits)
-NATIVE_CLEAR_UAV(Float, FLOAT, NativeClearColor)
+NATIVE_CLEAR_UAV(Uint, UINT, NativeClearBits(view->desc.Format, values, value))
+NATIVE_CLEAR_UAV(Float, FLOAT, NativeClearColor(values, value))
 #undef NATIVE_CLEAR_UAV
 
 void STDMETHODCALLTYPE NativeContext::Dispatch(UINT x, UINT y, UINT z)
