@@ -222,7 +222,14 @@ FwpsAllocateCloneNetBufferList0(
                                                     netBufferListPoolHandle,
                                                     netBufferPoolHandle,
                                                     allocateCloneFlags);
-    return *netBufferList != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    if (*netBufferList == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    (*netBufferList)->ParentNetBufferList = originalNetBufferList;
+    InterlockedIncrement(&originalNetBufferList->ChildRefCount);
+    return STATUS_SUCCESS;
 }
 
 VOID
@@ -231,6 +238,7 @@ FwpsFreeCloneNetBufferList0(
     _In_ NET_BUFFER_LIST *netBufferList,
     _In_ ULONG freeCloneFlags)
 {
+    PNET_BUFFER_LIST Parent = netBufferList->ParentNetBufferList;
     PLIST_ENTRY Entry;
     PWFP_STREAM_CLONE Clone = NULL;
     KIRQL OldIrql;
@@ -247,6 +255,11 @@ FwpsFreeCloneNetBufferList0(
         }
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Parent != NULL)
+    {
+        netBufferList->ParentNetBufferList = NULL;
+        InterlockedDecrement(&Parent->ChildRefCount);
+    }
     NdisFreeCloneNetBufferList(netBufferList, freeCloneFlags);
     if (Clone != NULL)
     {
