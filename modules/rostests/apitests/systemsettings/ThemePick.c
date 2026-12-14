@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <libernt/lnttheme.h>
+#include "backdrop.h"
 
 typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
@@ -132,6 +133,75 @@ OpenThemeMenu(HWND Window, HWND *Combo)
     return MenuShownWindow;
 }
 
+static ULONG *
+CaptureScreen(const RECT *Area)
+{
+    const LONG Width = Area->right - Area->left, Height = Area->bottom - Area->top;
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    ULONG *Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Width * Height * sizeof(ULONG));
+    HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap = CreateCompatibleBitmap(Screen, Width, Height);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+    BOOL Copied;
+
+    WaitForFrames();
+    Copied = BitBlt(Memory, 0, 0, Width, Height, Screen, Area->left, Area->top, SRCCOPY);
+    SelectObject(Memory, Old);
+    Copied = Copied && Pixels && GetDIBits(Memory, Bitmap, 0, Height, Pixels, &Info, DIB_RGB_COLORS) == Height;
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+    ok(Copied, "The screen could not be read\n");
+    if (Copied)
+        return Pixels;
+    if (Pixels)
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    return NULL;
+}
+
+static VOID
+CheckMenuShadow(HWND Menu, LONG Margin, const RECT *Area, const ULONG *Closed, LONG X, LONG Y)
+{
+    const LONG Width = Area->right - Area->left;
+    ULONG *Opened = CaptureScreen(Area), *Moved = NULL;
+    UINT Darker = 0, Outside = 0, Inside = 0;
+    POINT Point = { X, Y };
+    RECT Body;
+
+    GetWindowRect(Menu, &Body);
+    InflateRect(&Body, -Margin, -Margin);
+    SetCursorPos(X, Y);
+    ScreenToClient(Menu, &Point);
+    SendMessageW(Menu, WM_MOUSEMOVE, 0, MAKELPARAM(Point.x, Point.y));
+    if (Opened)
+        Moved = CaptureScreen(Area);
+    for (LONG i = 0; Moved && i < Width * (Area->bottom - Area->top); i++)
+    {
+        const POINT At = { Area->left + i % Width, Area->top + i / Width };
+        const ULONG Change = (Opened[i] ^ Moved[i]) & 0xFFFFFF;
+
+        if (PtInRect(&Body, At))
+        {
+            if (Change && At.x < (Body.left + X) / 2)
+                Inside++;
+            continue;
+        }
+        if (Change)
+            Outside++;
+        if (Closed && GetGValue(Opened[i]) < GetGValue(Closed[i]))
+            Darker++;
+    }
+    if (Moved)
+    {
+        ok(Darker != 0, "The open list has no shadow\n");
+        ok(Inside != 0, "Pointing at an item did not highlight it\n");
+        ok(Outside == 0, "Pointing at an item changed %u pixels around the list\n", Outside);
+        HeapFree(GetProcessHeap(), 0, Moved);
+    }
+    if (Opened)
+        HeapFree(GetProcessHeap(), 0, Opened);
+}
+
 static VOID
 WaitGlobalTheme(HKEY Key, HANDLE Changed, BOOL WantEmpty, PCWSTR Before)
 {
@@ -161,9 +231,10 @@ TestPickByInput(VOID)
     HANDLE Changed = CreateEventW(NULL, TRUE, FALSE, NULL);
     HKEY Key = NULL;
     HWND Window, Combo, Menu;
-    RECT Box;
+    RECT Box, Client;
     UINT Dpi;
     LONG Count, Target, Margin, X, Y, Children = 0;
+    ULONG *Closed = NULL;
     DWORD Size;
 
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL, &Key, NULL) !=
@@ -197,6 +268,12 @@ TestPickByInput(VOID)
     if (!Hook || !CreateHook)
         goto Done;
 
+    GetClientRect(Window, &Client);
+    MapWindowPoints(Window, NULL, (POINT *)&Client, 2);
+    Client.left += MulDiv(300, Dpi, 96);
+    SetRect(&Box, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    IntersectRect(&Client, &Client, &Box);
+    Closed = CaptureScreen(&Client);
     Menu = OpenThemeMenu(Window, &Combo);
     ok(Combo != NULL, "The Theme drop-down is missing\n");
     ok(Menu != NULL, "Clicking the Theme drop-down did not open its list\n");
@@ -216,6 +293,7 @@ TestPickByInput(VOID)
     Size = sizeof(Before);
     if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Before, &Size) != ERROR_SUCCESS)
         Before[0] = 0;
+    CheckMenuShadow(Menu, Margin, &Client, Closed, X, Y);
     EnumChildWindows(Window, CountChild, (LPARAM)&Children);
     ChildrenCreated = 0;
     ClickAt(X, Y);
@@ -238,6 +316,8 @@ TestPickByInput(VOID)
        "The keyboard pick left item %ld shown instead of LiberNT\n", (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0));
 
 Done:
+    if (Closed)
+        HeapFree(GetProcessHeap(), 0, Closed);
     if (Hook)
         UnhookWinEvent(Hook);
     if (CreateHook)
@@ -258,6 +338,7 @@ START_TEST(ThemePick)
     PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
     WCHAR Saved[MAX_PATH];
     DWORD Size = sizeof(Saved);
+    BOOL Animation = FALSE;
 
     ok(Engine != NULL, "lnttheme.dll is missing\n");
     if (!pClear || !pApply)
@@ -265,9 +346,12 @@ START_TEST(ThemePick)
     if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Saved, &Size) !=
         ERROR_SUCCESS)
         Saved[0] = 0;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Animation, 0);
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, NULL, 0);
     pClear();
     TestPickByInput();
     pClear();
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Animation, 0);
     if (Saved[0])
         pApply(Saved);
 }
