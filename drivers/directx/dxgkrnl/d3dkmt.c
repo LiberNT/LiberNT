@@ -9116,7 +9116,7 @@ DxgkWaitForIdle(
     Status = DxgkpValidateDeviceHandleForIoctl(pData->hDevice, NULL, &Device);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, ExGetPreviousMode(), NULL);
+    Status = DxgkDeviceWaitForIdle(Device);
     DxgkDereferenceDevice(Device);
     return Status;
 }

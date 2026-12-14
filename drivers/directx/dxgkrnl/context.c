@@ -548,7 +548,7 @@ DxgkDeviceWaitForIdle(
     PAGED_CODE();
     if (Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    return DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, KernelMode, NULL);
+    return DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, NULL);
 }
 
 static VOID
