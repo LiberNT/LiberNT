@@ -1077,6 +1077,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1106,6 +1107,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
