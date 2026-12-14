@@ -519,6 +519,10 @@ TestMenu(VOID)
     ok(Screen(Left + 6, Item + Checked * 32 + 16) == Hot,
        "The keyboard-opened menu does not highlight the checked item: 0x%06lx instead of 0x%06lx\n",
        Screen(Left + 6, Item + Checked * 32 + 16), Hot);
+    MenuMouse(Menu, WM_MOUSEMOVE, 0, 0);
+    ok(Screen(Left + 6, Item + Checked * 32 + 16) == Hot,
+       "A pointer that did not move takes the highlight from the checked item: 0x%06lx instead of 0x%06lx\n",
+       Screen(Left + 6, Item + Checked * 32 + 16), Hot);
     ok(ScreenInked(Left + 14, Left + 30, Item + Checked * 32, Item + Checked * 32 + 32, Hot),
        "The checked item has no check mark in its 16 pixel icon column\n");
     ok(!ScreenInked(Left + 14, Left + 30, Item + Other * 32, Item + Other * 32 + 32, Body),
