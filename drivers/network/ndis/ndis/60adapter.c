@@ -1751,8 +1751,8 @@ Ndis6CreateImInstance(
 
     *AdapterOut = NULL;
 
-    /* Duplicate the supplied (NUL-terminated) device name for the FDO. */
-    if (!RtlCreateUnicodeString(&AdapterName, DeviceName->Buffer))
+    /* Duplicate the supplied device name for the FDO. */
+    if (!NT_SUCCESS(RtlDuplicateUnicodeString(RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, DeviceName, &AdapterName)))
         return NDIS_STATUS_RESOURCES;
 
     Status = IoCreateDevice(DriverObject, sizeof(LOGICAL_ADAPTER),
