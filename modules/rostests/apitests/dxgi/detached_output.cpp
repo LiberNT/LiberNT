@@ -113,7 +113,7 @@ static void CheckDetached(IDXGIAdapter1 *Adapter, IDXGIOutput *Output, UINT Inde
 static void TestDetach(IDXGIFactory1 *Factory)
 {
     DXGI_OUTPUT_DESC Attached, Desc = {};
-    DEVMODEW Original = {}, Detach = {}, Smaller;
+    DEVMODEW Original = {}, Detach = {}, Current = {}, Smaller;
     static TOPOLOGY Extended;
     IDXGIAdapter1 *Adapter;
     IDXGIOutput *Output;
@@ -146,8 +146,19 @@ static void TestDetach(IDXGIFactory1 *Factory)
     {
         Result = ChangeDisplaySettingsExW(Attached.DeviceName, &Smaller, NULL, 0, NULL);
         ok(Result == DISP_CHANGE_SUCCESSFUL, "changing the mode of %ls returned %ld\n", Attached.DeviceName, Result);
+        Current.dmSize = sizeof(Current);
+        if (!EnumDisplaySettingsW(Attached.DeviceName, ENUM_CURRENT_SETTINGS, &Current) ||
+            Current.dmPelsWidth != Smaller.dmPelsWidth || Current.dmPelsHeight != Smaller.dmPelsHeight)
+        {
+            ok(FALSE, "%ls has the mode %lux%lu, expected %lux%lu\n", Attached.DeviceName, Current.dmPelsWidth,
+               Current.dmPelsHeight, Smaller.dmPelsWidth, Smaller.dmPelsHeight);
+            RestoreTopology(&Extended);
+            Output->Release();
+            Adapter->Release();
+            return;
+        }
         trace("%ls changed from %lux%lu to %lux%lu after its output was made\n", Attached.DeviceName, Original.dmPelsWidth,
-              Original.dmPelsHeight, Smaller.dmPelsWidth, Smaller.dmPelsHeight);
+              Original.dmPelsHeight, Current.dmPelsWidth, Current.dmPelsHeight);
     }
     else
     {
