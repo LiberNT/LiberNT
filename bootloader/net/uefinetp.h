@@ -76,6 +76,12 @@ UefiLattePandaPrepareNic(VOID);
 BOOLEAN
 UefiNetLoadNicDrivers(VOID);
 
+BOOLEAN
+NicSnpAttach(VOID);
+
+VOID
+NicSnpDetach(VOID);
+
 VOID
 UefiLattePandaFixMac(
     _In_ EFI_SIMPLE_NETWORK_PROTOCOL *Snp);
