@@ -613,7 +613,7 @@ MmShutdownSystem(
 
     for (Rounds = 0; Rounds < 64; Rounds++)
     {
-        if (MiWriteModifiedPages(&MiSystem, 1024) == 0)
+        if (MiWriteModifiedFilePages(&MiSystem, 1024) == 0)
             break;
     }
 }

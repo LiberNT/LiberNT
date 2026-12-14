@@ -44,7 +44,7 @@ typedef struct { KQUEUE WorkerQueue; LONG DynamicThreadCount; ULONG WorkItemsPro
 typedef void (*PWORKER_THREAD_ROUTINE)(PVOID);
 typedef struct { LIST_ENTRY List; PWORKER_THREAD_ROUTINE WorkerRoutine; PVOID Parameter; } WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
 typedef struct { UCHAR ApcStateIndex; } KTHREAD, *PKTHREAD;
-typedef struct { WORK_QUEUE_TYPE QueueType; BOOLEAN Dynamic; } EXP_WORKER_THREAD_CONTEXT, *PEXP_WORKER_THREAD_CONTEXT;
+typedef struct { WORK_QUEUE_TYPE QueueType; BOOLEAN Dynamic, OnDemand; } EXP_WORKER_THREAD_CONTEXT, *PEXP_WORKER_THREAD_CONTEXT;
 typedef struct { int Unused; } EXP_WORKER_THREAD, *PEXP_WORKER_THREAD;
 typedef union { long long QuadPart; } LARGE_INTEGER;
 #define CriticalWorkQueue 0
@@ -52,6 +52,8 @@ typedef union { long long QuadPart; } LARGE_INTEGER;
 #define HyperCriticalWorkQueue 2
 #define MaximumWorkQueue 3
 #define KernelMode 0
+#define FALSE 0
+#define IO_NO_INCREMENT 0
 #define PASSIVE_LEVEL 0
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
 #define STATUS_USER_APC ((NTSTATUS)0x000000C0)
@@ -66,6 +68,10 @@ static ULONG ExpAdditionalCriticalWorkerThreads, ExpAdditionalDelayedWorkerThrea
 static KTHREAD CurrentThread;
 static WORK_QUEUE_ITEM Item;
 static int Removals, Ran, Registered;
+static volatile LONG ExpWorkerStarting[MaximumWorkQueue];
+static int ExpThreadSetManagerEvent;
+static BOOLEAN ExpWorkQueueNeedsThread(WORK_QUEUE_TYPE QueueType) { (void)QueueType; return FALSE; }
+static void KeSetEvent(int *e, int increment, BOOLEAN wait) { (void)e; (void)increment; (void)wait; assert(0); }
 static PKTHREAD KeGetCurrentThread(void) { return &CurrentThread; }
 static KIRQL KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
 static void ExFreePoolWithTag(PVOID p, ULONG tag) { (void)tag; free(p); }
@@ -87,20 +93,25 @@ static void KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULON
 }
 static void Worker(PVOID p) { (void)p; Ran++; }
 static void ExpWorkerThreadEntryPoint(PVOID Context) { @ENTRY@ }
-static void RunDynamicWorker(WORK_QUEUE_TYPE QueueType) {
+static void RunDynamicWorker(WORK_QUEUE_TYPE QueueType, BOOLEAN OnDemand) {
     PEXP_WORKER_THREAD_CONTEXT Context = malloc(sizeof(*Context));
     Context->QueueType = QueueType;
     Context->Dynamic = 1;
+    Context->OnDemand = OnDemand;
+    ExpWorkerStarting[QueueType] = 1;
     Removals = 0;
     Item.WorkerRoutine = Worker;
     ExWorkerQueue[QueueType].DynamicThreadCount = 1;
     ExpWorkerThreadEntryPoint(Context);
     assert(ExWorkerQueue[QueueType].DynamicThreadCount == 0);
+    assert(ExpWorkerStarting[QueueType] == (OnDemand ? 0 : 1));
 }
 int main(void) {
-    RunDynamicWorker(CriticalWorkQueue);
-    RunDynamicWorker(DelayedWorkQueue);
-    assert(Ran == 2 && Registered == 0);
+    RunDynamicWorker(CriticalWorkQueue, 0);
+    RunDynamicWorker(DelayedWorkQueue, 0);
+    RunDynamicWorker(CriticalWorkQueue, 1);
+    RunDynamicWorker(DelayedWorkQueue, 1);
+    assert(Ran == 4 && Registered == 0);
     assert(ExpAdditionalCriticalWorkerThreads == 0);
     assert(ExpAdditionalDelayedWorkerThreads == 0);
     return 0;

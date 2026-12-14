@@ -481,6 +481,10 @@ LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Ti
         LoadAccentShift(Settings, Shift);
         *Tint = OklchToRgb(Value[0] + (Value[1] - Value[0]) * Level, Settings.Number("LiberNT:Glass", "tint-chroma", 0.0),
                            ShiftHue(Shift, Settings.Number("LiberNT:Glass", "tint-hue", 0.0)));
+        int R = GetRValue(*Tint), G = GetGValue(*Tint), B = GetBValue(*Tint);
+
+        if (TintSurface(R, G, B))
+            *Tint = RGB(R, G, B);
     }
     *Alpha = (ULONG)floor(Opacity * 255.0 + 0.5);
     return S_OK;

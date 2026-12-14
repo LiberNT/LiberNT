@@ -140,6 +140,12 @@ Overlay(COLORREF base, COLORREF ink, int alpha)
                (GetBValue(base) * (255 - alpha) + GetBValue(ink) * alpha) / 255);
 }
 
+static COLORREF
+FieldInk(const CabinetPalette &palette, COLORREF color)
+{
+    return palette.Classic ? GetSysColor(COLOR_WINDOWTEXT) : color;
+}
+
 COLORREF
 CabinetFieldFill(BOOL focus)
 {
@@ -148,6 +154,8 @@ CabinetFieldFill(BOOL focus)
     COLORREF white = RGB(255, 255, 255);
 
     CabinetGetPalette(&palette);
+    if (palette.Classic)
+        return palette.Window;
     if (palette.SchemeSelection)
         return palette.Body;
     dark = GetRValue(palette.Body) * 299 + GetGValue(palette.Body) * 587 + GetBValue(palette.Body) * 114 < 128000;
@@ -166,6 +174,14 @@ CabinetPaintField(HDC dc, const RECT &rc, BOOL focus, COLORREF *fill)
     HTHEME theme;
 
     CabinetGetPalette(&palette);
+    if (palette.Classic)
+    {
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_WINDOW));
+        DrawEdge(dc, &inner, EDGE_SUNKEN, BF_RECT);
+        if (fill)
+            *fill = palette.Window;
+        return;
+    }
     if (palette.SchemeSelection && (theme = OpenThemeData(WindowFromDC(dc), L"Edit")) != NULL)
     {
         DrawThemeBackground(theme, dc, EP_EDITTEXT, focus ? ETS_FOCUSED : ETS_NORMAL, &rc, NULL);
@@ -210,8 +226,12 @@ CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base)
     if (amount)
     {
         CabinetGetPalette(&palette);
-        CabinetFillRound(draw->nmcd.hdc, draw->nmcd.rc, MulDiv(4, GetDpiForWindow(draw->nmcd.hdr.hwndFrom), 96),
-                         BlendColor(base, palette.Text, amount));
+        if (palette.Classic)
+            DrawEdge(draw->nmcd.hdc, &draw->nmcd.rc,
+                     (state & (CDIS_SELECTED | CDIS_CHECKED)) ? BDR_SUNKENOUTER : BDR_RAISEDINNER, BF_RECT);
+        else
+            CabinetFillRound(draw->nmcd.hdc, draw->nmcd.rc, MulDiv(4, GetDpiForWindow(draw->nmcd.hdr.hwndFrom), 96),
+                             BlendColor(base, palette.Text, amount));
     }
     return TBCDRF_NOBACKGROUND | TBCDRF_NOEDGES | TBCDRF_NOOFFSET;
 }
@@ -459,19 +479,20 @@ CCabinetAddressBand::RefreshGlyphs()
 
     CabinetGetPalette(&palette);
     size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd));
-    m_Images = CabinetGlyphImages(Glyphs, _countof(Glyphs), size, palette.Glyph);
+    m_Images = CabinetGlyphImages(Glyphs, _countof(Glyphs), size, FieldInk(palette, palette.Glyph));
     if (m_Images)
     {
         ImageList_SetImageCount(m_Images, 2);
         for (int frame = 1; frame <= 3; frame++)
         {
-            HICON icon = RotatedGlyphIcon(Glyphs[0], size, palette.Glyph, 30.0f * frame);
+            HICON icon = RotatedGlyphIcon(Glyphs[0], size, FieldInk(palette, palette.Glyph), 30.0f * frame);
             ImageList_AddIcon(m_Images, icon);
             if (icon)
                 DestroyIcon(icon);
         }
         {
-            HICON icon = ShellFrame::CreateGlyphIcon(L"more_horizontal_20_regular", size, palette.Glyph);
+            HICON icon = ShellFrame::CreateGlyphIcon(L"more_horizontal_20_regular", size,
+                                                       FieldInk(palette, palette.Glyph));
             ImageList_AddIcon(m_Images, icon);
             if (icon)
                 DestroyIcon(icon);
@@ -601,7 +622,7 @@ CCabinetAddressBand::Layout()
             CabinetGetPalette(&palette);
             root = ShellFrame::CreateGlyphIcon(L"desktop_16_regular",
                                                GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd)),
-                                               palette.Glyph);
+                                               FieldInk(palette, palette.Glyph));
         }
         else
             root = ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[m_CrumbCount - 1]), ILD_TRANSPARENT);
@@ -976,7 +997,7 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                         text[0] = UNICODE_NULL;
                     old = SelectObject(draw->nmcd.hdc, m_Font);
                     SetBkMode(draw->nmcd.hdc, TRANSPARENT);
-                    SetTextColor(draw->nmcd.hdc, palette.Text);
+                    SetTextColor(draw->nmcd.hdc, FieldInk(palette, palette.Text));
                     DrawTextW(draw->nmcd.hdc, text, -1, &rc,
                               DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
                     SelectObject(draw->nmcd.hdc, old);
@@ -992,7 +1013,7 @@ CCabinetAddressBand::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_BoxBrush)
                 DeleteObject(m_BoxBrush);
             m_BoxBrush = CreateSolidBrush(palette.Window);
-            SetTextColor((HDC)wParam, palette.Text);
+            SetTextColor((HDC)wParam, FieldInk(palette, palette.Text));
             SetBkColor((HDC)wParam, palette.Window);
             return (LRESULT)m_BoxBrush;
         }
@@ -1061,7 +1082,7 @@ CCabinetSearchBox::RefreshGlyphs()
     if (m_Glyph)
         DestroyIcon(m_Glyph);
     CabinetGetPalette(&palette);
-    m_Glyph = ShellFrame::CreateGlyphIcon(L"search_16_regular", Scale(16), palette.Glyph);
+    m_Glyph = ShellFrame::CreateGlyphIcon(L"search_16_regular", Scale(16), FieldInk(palette, palette.Glyph));
     if (m_hwnd)
         InvalidateRect(m_hwnd, NULL, TRUE);
 }
@@ -1139,7 +1160,7 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_BoxBrush)
                 DeleteObject(m_BoxBrush);
             m_BoxBrush = CreateSolidBrush(back);
-            SetTextColor((HDC)wParam, palette.Text);
+            SetTextColor((HDC)wParam, FieldInk(palette, palette.Text));
             SetBkColor((HDC)wParam, back);
             return (LRESULT)m_BoxBrush;
         }

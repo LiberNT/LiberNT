@@ -288,6 +288,8 @@ typedef struct _AFD_FCB {
     AFD_IN_FLIGHT_REQUEST ConnectIrp, ListenIrp, ReceiveIrp, SendIrp, DisconnectIrp;
     PIO_WORKITEM ReceiveWorkItem;
     AFD_DATA_WINDOW Send, Recv;
+    PCHAR PendingSendWindow;
+    UINT PendingSendWindowSize;
     UINT ReceiveWindowAllocationSize, PendingReceiveWindowSize, ReportedReceiveWindowSize;
     KMUTEX Mutex;
     PKEVENT TdiRundownEvent;
@@ -490,6 +492,9 @@ VOID KillSelectsForFCB( PAFD_DEVICE_EXTENSION DeviceExt,
 VOID ZeroEvents( PAFD_HANDLE HandleArray,
 		 UINT HandleCount );
 BOOLEAN SignalSocket(PAFD_ACTIVE_POLL Poll OPTIONAL, PIRP _Irp OPTIONAL, PAFD_POLL_INFO PollReq OPTIONAL, NTSTATUS Status, BOOLEAN CancelOwner);
+
+NTSTATUS AfdSetSendWindowSize(PAFD_FCB FCB, ULONG Size);
+VOID AfdApplySendWindow(PAFD_FCB FCB);
 
 /* write.c */
 

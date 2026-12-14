@@ -1079,7 +1079,7 @@ SectionSystemSpaceView(void)
 
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
     FileDestroy(&File);
     WorldDestroy(&World);
 }
@@ -1307,7 +1307,6 @@ SectionUnusedCache(void)
     memset(Owned, 0, sizeof(Owned));
     WorldCreate(&World, 512, 1, 1000);
     World.System.UnusedSegmentLimit = 2;
-    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
     SectionUnusedExceededCalls = 0;
     SpaceCreate(&World, 0, &A);
 
@@ -1320,6 +1319,7 @@ SectionUnusedCache(void)
 
     MiSegmentDereference(Segment[3]);
     CHECK(Owned[3].Released == 1 && World.System.UnusedSegmentCount == 0);
+    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
 
     Base = 0;
     CHECK(NT_SUCCESS(Map(&A, Segment[0], &Base, 0, 0, MI_PROT_READWRITE)));
@@ -2247,7 +2247,7 @@ SectionPurgeWaitsForWriter(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
@@ -2317,7 +2317,7 @@ SectionPurgeFlushWriterNoCycle(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
@@ -2537,6 +2537,65 @@ SectionPrefetchClusters(void)
     WorldDestroy(&World);
 }
 
+static
+void
+SectionCacheViewPrefault(void)
+{
+    static const MI_FAULT_ACCESS Access[2] = { MiFaultRead, MiFaultWrite };
+    TEST_WORLD World;
+    TEST_FILE File;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    ULONG64 Base[3] = { 0, 0, 0 };
+    ULONG64 Value;
+    ULONG64 Frame, Leaf, Expected;
+    LONG64 Reads;
+    ULONG i, v;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    World.Machine.StrictTlb = TRUE;
+    FileCreate(&File, 8 * PAGE_SIZE);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * PAGE_SIZE, MI_PROT_READWRITE,
+                                     &TestFileOps, &File, NULL, 0, &Segment)));
+    for (v = 0; v < 3; v++)
+        CHECK(NT_SUCCESS(Map(System, Segment, &Base[v], 0, 8 * PAGE_SIZE, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, 0, 4 * PAGE_SIZE)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 4 * PAGE_SIZE)));
+    for (i = 0; i < 4; i++)
+    {
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base[0] + i * PAGE_SIZE, &Value, 8, MachineRead,
+                                             FALSE)));
+    }
+
+    Reads = File.Reads;
+    for (v = 0; v < 2; v++)
+    {
+        MiPrefaultCacheView(System, Base[v + 1] + 8, 16 * PAGE_SIZE, Access[v]);
+        CHECK(File.Reads == Reads);
+        for (i = 0; i < 8; i++)
+        {
+            BOOLEAN Mapped = MachineProbe(&World.Machine, 0, Base[v + 1] + i * PAGE_SIZE, &Frame, &Leaf);
+
+            CHECK(Mapped == (i < 4));
+            if (!Mapped)
+                continue;
+            CHECK(MiArchPteIsDirty(Leaf) == (Access[v] == MiFaultWrite));
+            CHECK(MachineProbe(&World.Machine, 0, Base[0] + i * PAGE_SIZE, &Expected, &Leaf) && Frame == Expected);
+        }
+    }
+
+    for (v = 0; v < 3; v++)
+        CHECK(NT_SUCCESS(MiUnmapView(System, Base[v])));
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
 void
 TestSection(void)
 {
@@ -2567,8 +2626,11 @@ TestSection(void)
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
-    SectionSplitBootMapping();
-    SectionUncachedLargePages();
+    if (MiArchDescribe()->SupportsLargePages)
+    {
+        SectionSplitBootMapping();
+        SectionUncachedLargePages();
+    }
     SectionUncachedPageFile();
     SectionImageWindow();
     SectionImageWindowTopDown();

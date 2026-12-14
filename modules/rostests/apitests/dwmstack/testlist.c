@@ -9,6 +9,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
 extern void func_dcomp_detach(void);
@@ -158,5 +159,6 @@ const struct test winetest_testlist[] =
     { "window_region", func_window_region },
     { "dwm_restart", func_dwm_restart },
     { "screen_reads_restart", func_screen_reads_restart },
+    { "dx_client_extent", func_dx_client_extent },
     { 0, 0 }
 };

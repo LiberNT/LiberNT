@@ -207,6 +207,8 @@ static VOID DxgkpContextOrderReleaseSync(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION O
     if (!NT_SUCCESS(Operation->TerminalStatus) && Capture->EnqueueEvent != NULL &&
         InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+    else if (!NT_SUCCESS(Operation->TerminalStatus))
+        DxgkContextSyncAbandonSignal(Capture);
     DxgkContextSyncRelease(Capture);
     ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);
 }
@@ -272,6 +274,10 @@ static VOID DxgkpContextOrderRunRetireSignals(_Inout_ PDXGKRNL_CONTEXT Context, 
                  InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         {
             KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+        }
+        else
+        {
+            DxgkContextSyncAbandonSignal(Capture);
         }
         DxgkContextSyncRelease(Capture);
         ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);
@@ -951,6 +957,9 @@ static NTSTATUS DxgkpContextOrderAdmitSignalOnce(_In_reads_(ContextCount) PDXGKR
         StreamHandles[ContextIndex] = Contexts[ContextIndex]->Mms2ContextStream;
         Sequences[ContextIndex] = 0;
     }
+    Status = DxgkContextSyncAdmitFenceValues(Capture);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
     /* A signal directly behind unretired work of its only context does not
      * need a stream entry. Queued there, it would hold every later packet of
      * the context until that work retired, one GPU job in flight at a time. */

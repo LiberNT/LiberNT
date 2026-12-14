@@ -21,6 +21,7 @@ list(APPEND SOURCE
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
     CharFuncs.c
+    CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
     ClipboardAccess.c
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     ControlColorOtherThread.c
     CopyImage.c
     CopyImage_Icon.c
+    CursorDisplayChange.c
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
@@ -143,12 +145,15 @@ list(APPEND SOURCE
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
+    SnapRestore.c
+    SnapZones.c
     MinimizedPosition.c
     ModernUser32.c
     MonitorFromRect.c
     NestedActivation.c
     NestedWindowPos.c
     NcMetricsNoWait.c
+    NcMetricsSize.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
@@ -197,6 +202,7 @@ list(APPEND SOURCE
     SetWindowPlacement.c
     SharedInputLanguage.c
     ShellHookDestroy.c
+    ShellHookFullScreen.c
     SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
@@ -209,6 +215,7 @@ list(APPEND SOURCE
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
     SystemMenu.c
+    SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c
     WorkAreaMaximized.c
@@ -224,6 +231,7 @@ list(APPEND SOURCE
     WaitForInputIdle.c
     WindowBand.c
     WindowStationErrors.c
+    WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
     WindowPosInsertAfter.c

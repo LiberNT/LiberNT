@@ -39,6 +39,11 @@ def generate(driver, suite):
         parts += ["static ULONG clusters(PVCB Vcb) {", geometry,
                   "return Vcb->AllocationSupport.NumberOfClusters; }"]
         return "\n".join(parts)
+    if suite == "relocate":
+        locate = read("dirsup.c").split("\nFatLocateDirent (", 1)[1]
+        block = re.search(r"^    if \(\*Bcb != NULL\) \{\n.*?^    \}\n", locate, re.M | re.S)[0]
+        return ("static VOID relocate(PIRP_CONTEXT IrpContext, VBO OffsetToStartSearchFrom, "
+                "PDIRENT *Dirent, PBCB *Bcb, PVBO ByteOffset) {\n" + block + "}")
     raise ValueError(f"unknown suite {suite}")
 
 

@@ -783,23 +783,31 @@ typedef struct _PTS_REMOTE
 {
     WCHAR Key[SHELL_TOAST_KEY_LENGTH];
     HWND hwndReply;
+    DWORD dwProcess;
 } PTS_REMOTE;
 
 static CAtlArray<PTS_REMOTE *> g_PtsRemote;
 
 static PTS_REMOTE *
-PtsFindRemote(PCWSTR Key, SIZE_T *pIndex)
+PtsFindRemote(PCWSTR Key, DWORD dwProcess)
 {
     for (SIZE_T i = 0; i < g_PtsRemote.GetCount(); i++)
     {
-        if (!wcscmp(g_PtsRemote[i]->Key, Key))
-        {
-            if (pIndex)
-                *pIndex = i;
+        if (g_PtsRemote[i]->dwProcess == dwProcess && !wcscmp(g_PtsRemote[i]->Key, Key))
             return g_PtsRemote[i];
-        }
     }
     return NULL;
+}
+
+static BOOL
+PtsIsLocalFile(PCWSTR Path)
+{
+    WCHAR Root[] = L"?:\\";
+
+    if (PathGetDriveNumberW(Path) < 0 || Path[1] != L':' || Path[2] != L'\\')
+        return FALSE;
+    Root[0] = Path[0];
+    return GetDriveTypeW(Root) != DRIVE_REMOTE;
 }
 
 static VOID
@@ -842,6 +850,7 @@ PtsRemoteShow(HWND hwndTray, const SHELL_TOAST_SHOW_DATA *pData)
     PTS_REMOTE *pRemote;
     HWND hwndReply;
     HICON hIcon = NULL;
+    DWORD dwProcess = 0;
     BOOL bNew, bShown;
 
     if (!pShow)
@@ -852,12 +861,12 @@ PtsRemoteShow(HWND hwndTray, const SHELL_TOAST_SHOW_DATA *pData)
     pShow->Title[_countof(pShow->Title) - 1] = UNICODE_NULL;
     pShow->Text[_countof(pShow->Text) - 1] = UNICODE_NULL;
     hwndReply = (HWND)(ULONG_PTR)pShow->Reply;
-    if (!pShow->Key[0] || !::IsWindow(hwndReply) || !PlasmaToast_Available())
+    if (!pShow->Key[0] || !GetWindowThreadProcessId(hwndReply, &dwProcess) || !PlasmaToast_Available())
     {
         delete pShow;
         return FALSE;
     }
-    pRemote = PtsFindRemote(pShow->Key, NULL);
+    pRemote = PtsFindRemote(pShow->Key, dwProcess);
     bNew = pRemote == NULL;
     if (bNew)
     {
@@ -868,10 +877,11 @@ PtsRemoteShow(HWND hwndTray, const SHELL_TOAST_SHOW_DATA *pData)
             return FALSE;
         }
         StringCchCopyW(pRemote->Key, _countof(pRemote->Key), pShow->Key);
+        pRemote->dwProcess = dwProcess;
         g_PtsRemote.Add(pRemote);
     }
     pRemote->hwndReply = hwndReply;
-    if (pShow->IconPath[0] && ExtractIconExW(pShow->IconPath, pShow->IconIndex, NULL, &hIcon, 1) != 1)
+    if (PtsIsLocalFile(pShow->IconPath) && ExtractIconExW(pShow->IconPath, pShow->IconIndex, NULL, &hIcon, 1) != 1)
         hIcon = NULL;
     bShown = PlasmaToast_Show(PtsRemoteClosed, hwndTray, pRemote, pShow->App, hIcon, pShow->Title, pShow->Text, 0);
     if (hIcon)
@@ -883,10 +893,11 @@ PtsRemoteShow(HWND hwndTray, const SHELL_TOAST_SHOW_DATA *pData)
 }
 
 LRESULT
-PlasmaToast_CopyData(IN HWND hwndTray, IN const COPYDATASTRUCT *pData)
+PlasmaToast_CopyData(IN HWND hwndTray, IN HWND hwndSender, IN const COPYDATASTRUCT *pData)
 {
     SHELL_TOAST_KEY_DATA Request;
     PTS_REMOTE *pRemote;
+    DWORD dwProcess = 0;
 
     if (!pData || !pData->lpData)
         return FALSE;
@@ -901,7 +912,9 @@ PlasmaToast_CopyData(IN HWND hwndTray, IN const COPYDATASTRUCT *pData)
                 return FALSE;
             Request = *static_cast<const SHELL_TOAST_KEY_DATA *>(pData->lpData);
             Request.Key[_countof(Request.Key) - 1] = UNICODE_NULL;
-            pRemote = PtsFindRemote(Request.Key, NULL);
+            if (!GetWindowThreadProcessId(hwndSender, &dwProcess))
+                return FALSE;
+            pRemote = PtsFindRemote(Request.Key, dwProcess);
             if (pRemote)
             {
                 PlasmaToast_Close(pRemote);

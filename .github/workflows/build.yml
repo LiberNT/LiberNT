@@ -13,9 +13,9 @@ on:
         type: boolean
         default: false
 
-# Master pushes run one at a time and every one of them waits its turn, so each run restores the ccache the previous one saved
+# Every master push has its own group: a shared one refuses a push once 100 runs wait in it
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
   queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 

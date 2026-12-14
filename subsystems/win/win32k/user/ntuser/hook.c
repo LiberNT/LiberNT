@@ -1284,8 +1284,8 @@ co_HOOK_CallHooks( INT HookId,
        Hook->phkNext = NULL;
        UserDomainUnlockExclusive(DLT_HOOK, bDom3);
        UserDerefObjectCo(Hook);
-       IntDereferenceThreadInfo(pti);
        ObDereferenceObject(pti->pEThread);
+       IntDereferenceThreadInfo(pti);
 
        if (Result)
           goto Exit;
@@ -1352,8 +1352,8 @@ co_HOOK_CallHooks( INT HookId,
                                              Hook->offPfn,
                                              Hook->Ansi,
                                             &Hook->ModuleName);
-                IntDereferenceThreadInfo(ptiHook);
                 ObDereferenceObject(ptiHook->pEThread);
+                IntDereferenceThreadInfo(ptiHook);
              }
           }
           else
@@ -1377,8 +1377,8 @@ co_HOOK_CallHooks( INT HookId,
                                              Hook->Ansi,
                                             &Hook->ModuleName);
              }
-             IntDereferenceThreadInfo(pti);
              ObDereferenceObject(pti->pEThread);
+             IntDereferenceThreadInfo(pti);
           }
           UserDerefObjectCo(Hook);
           if (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL)

@@ -3604,6 +3604,7 @@ private:
         m_MenuChecked = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
         m_MenuHot = keyboard ? m_MenuChecked : -1;
         m_MenuPressed = -1;
+        GetCursorPos(&m_MenuCursor);
         MenuColors();
         GetWindowRect(combo, &anchor);
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -3728,6 +3729,10 @@ private:
         switch (msg)
         {
             case WM_MOUSEMOVE:
+                /* The system also sends this when a window appears under a pointer that stays where it is */
+                if (pt.x == m_MenuCursor.x && pt.y == m_MenuCursor.y)
+                    return;
+                m_MenuCursor = pt;
                 hot = index;
                 break;
             case WM_LBUTTONDOWN:
@@ -4169,6 +4174,8 @@ private:
         SettingsWindow *window = (SettingsWindow *)data;
 
         UNREFERENCED_PARAMETER(id);
+        if (msg == WM_ERASEBKGND)
+            return 1;
         if (msg == WM_MOUSEMOVE && window->m_HotRow != hwnd)
         {
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
@@ -4981,6 +4988,7 @@ private:
     int m_MenuMargin = 0;
     int m_MenuChecked = -1;
     int m_MenuHot = -1;
+    POINT m_MenuCursor = { 0, 0 };
     int m_MenuPressed = -1;
     bool m_MenuAbove = false;
     bool m_MenuRight = false;
@@ -5305,6 +5313,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         }
 
         LocalFree(argv);
+        FinishBroadcasts();
         return failures;
     }
     if (argv)
@@ -5343,6 +5352,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    FinishBroadcasts();
     Shutdown();
     CoUninitialize();
     return (int)msg.wParam;

@@ -341,6 +341,106 @@ FaultProtectConcurrent(void)
     WorldDestroy(&World);
 }
 
+typedef struct _FAULT_WRITER
+{
+    TEST_WORLD *World;
+    PMI_ADDRESS_SPACE Space;
+    ULONG64 Base;
+    ULONG Frames[2];
+    ULONG64 Va;
+    pthread_t Thread;
+    ULONG Writes;
+    int Done;
+} FAULT_WRITER;
+
+static FAULT_WRITER *FaultActiveWriter;
+
+static
+void *
+FaultTakeBack(void *Argument)
+{
+    FAULT_WRITER *Writer = Argument;
+
+    MiHostCpu = 1;
+    MachineCpu = 1;
+    CHECK(NT_SUCCESS(MiFault(Writer->Space, Writer->Va, MiFaultRead, TRUE)));
+    __atomic_store_n(&Writer->Done, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+
+/* The flag is relaxed on purpose: it gives the two threads an order that ThreadSanitizer does not see as a lock */
+static
+NTSTATUS
+FaultWriteFrames(PVOID Context, ULONG64 Slot, const ULONG *Frames, ULONG PageCount)
+{
+    FAULT_WRITER *Writer = FaultActiveWriter;
+
+    if (Writer->Writes++ == 0)
+    {
+        ULONG Other = Frames[0] == Writer->Frames[0] ? 1 : 0;
+
+        CHECK(PageCount == 1 && Frames[0] == Writer->Frames[1 - Other]);
+        CHECK(MI_PFN_FLAGS(&Writer->World->System.Pfn.Pfn[Writer->Frames[Other]]) & MI_PFN_FLAG_IN_FLIGHT);
+        Writer->Va = Writer->Base + Other * PAGE_SIZE;
+        MI_ASSERT(pthread_create(&Writer->Thread, NULL, FaultTakeBack, Writer) == 0);
+        while (!__atomic_load_n(&Writer->Done, __ATOMIC_RELAXED))
+            sched_yield();
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+void
+FaultDuringWrite(void)
+{
+    static TEST_WORLD World;
+    MI_ADDRESS_SPACE Space;
+    FAULT_WRITER Writer;
+    ULONG64 Base = USER_BASE, Size = 2 * PAGE_SIZE;
+    ULONG64 Slots[3];
+    ULONG i;
+
+    WorldCreate(&World, 256, 2, 100000);
+    ProcessCreate(&World, &Space);
+    WorldAttachPageFile(&World, 256);
+    World.Paging.PageFile.Ops.WriteFrames = FaultWriteFrames;
+    for (i = 0; i < RTL_NUMBER_OF(Slots); i++)
+        Slots[i] = MiPageFileReserveSlot(&World.Paging.PageFile);
+    MiPageFileReleaseSlot(&World.Paging.PageFile, Slots[1]);
+    World.Paging.PageFile.Hint = Slots[1];
+
+    memset(&Writer, 0, sizeof(Writer));
+    Writer.World = &World;
+    Writer.Space = &Space;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &Base, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE)));
+    Writer.Base = Base;
+    WorldAttach(&World, 0, &Space);
+    WorldAttach(&World, 1, &Space);
+    for (i = 0; i < 2; i++)
+    {
+        CHECK(NT_SUCCESS(MiFault(&Space, Base + i * PAGE_SIZE, MiFaultWrite, TRUE)));
+        Writer.Frames[i] = (ULONG)MiArchPteFrame(MiArchPteRead(MiPtLookup(&Space, Base + i * PAGE_SIZE, NULL)));
+    }
+    CHECK(MiTrimAddressSpace(&Space, 2, TRUE) == 2);
+
+    FaultActiveWriter = &Writer;
+    CHECK(MiWriteModifiedPages(&World.System, 8) == 2);
+    CHECK(Writer.Writes == 2);
+    if (Writer.Writes != 0)
+        MI_ASSERT(pthread_join(Writer.Thread, NULL) == 0);
+    FaultActiveWriter = NULL;
+
+    CHECK(Space.TransitionFaults == 1);
+    CHECK(MiPtCheck(&Space) == 0);
+    MiPageFileReleaseSlot(&World.Paging.PageFile, Slots[0]);
+    MiPageFileReleaseSlot(&World.Paging.PageFile, Slots[2]);
+    WorldAttach(&World, 0, NULL);
+    WorldAttach(&World, 1, NULL);
+    ProcessDestroy(&World, &Space);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+}
+
 void
 TestFaultSmp(void)
 {
@@ -350,4 +450,5 @@ TestFaultSmp(void)
         FaultSharedPte(Mode);
     FaultParallelTables();
     FaultProtectConcurrent();
+    FaultDuringWrite();
 }

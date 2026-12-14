@@ -1423,6 +1423,8 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
             if (Endpoint)
             {
                 KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+                /* The endpoint can be closed and freed once its last transfer is off the list */
+                InterlockedIncrement(&Endpoint->TimeoutPin);
                 if (Transfer->TransferLink.Flink != NULL &&
                     Transfer->TransferLink.Blink != NULL)
                 {
@@ -1476,6 +1478,9 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
                                                   Endpoint,
                                                   INVALIDATE_ENDPOINT_WORKER_DPC);
             }
+
+            if (Endpoint)
+                InterlockedDecrement(&Endpoint->TimeoutPin);
         }
     }
 
@@ -3795,6 +3800,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
         return;
     }
 
+    InsertTailList(&Endpoint->MappingTransferList, &Transfer->MappingLink);
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
 
     /*
@@ -3804,6 +3810,7 @@ USBPORT_ResubmitInterruptTransfer(IN PUSBPORT_TRANSFER Transfer)
      * mutating Endpoint->TransferList under the wrong lock.
      */
     KeAcquireSpinLock(&FdoExtension->MapTransferSpinLock, &OldIrql);
+    InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_MAP_QUEUED);
     InsertTailList(&FdoExtension->MapTransferList, &Transfer->TransferLink);
     KeReleaseSpinLock(&FdoExtension->MapTransferSpinLock, OldIrql);
 
@@ -4284,6 +4291,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     Transfer = Context;
 
     Urb = Transfer->Urb;
+    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
     Endpoint = Transfer->Endpoint;
     TransferLength = Transfer->TransferParameters.TransferBufferLength;
 
@@ -4405,6 +4413,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     {
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
+        RemoveEntryList(&Transfer->MappingLink);
         USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock,
                           Endpoint->EndpointOldIrql);
@@ -4413,8 +4422,18 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
     {
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
+        RemoveEntryList(&Transfer->MappingLink);
 
-        USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
+        if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
+        {
+            /* Cancelled while it was on no list */
+            InitializeListHead(&List);
+            USBPORT_QueueDoneTransfer(Transfer, USBD_STATUS_CANCELED, TRUE);
+        }
+        else
+        {
+            USBPORT_SplitTransfer(FdoDevice, Endpoint, Transfer, &List);
+        }
 
         while (!IsListEmpty(&List))
         {
@@ -4439,6 +4458,7 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         {
             KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                               &Endpoint->EndpointOldIrql);
+            RemoveEntryList(&Transfer->MappingLink);
 
             USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
 
@@ -4449,16 +4469,17 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
         {
             KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                               &Endpoint->EndpointOldIrql);
+            RemoveEntryList(&Transfer->MappingLink);
 
-            InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
+            if (Transfer->Flags & TRANSFER_FLAG_CANCELED)
+                USBPORT_FlushIsoTransfer(Transfer);
+            else
+                InsertTailList(&Endpoint->TransferList, &Transfer->TransferLink);
 
             KeReleaseSpinLock(&Endpoint->EndpointSpinLock,
                               Endpoint->EndpointOldIrql);
         }
     }
-
-    DeviceHandle = Urb->UrbHeader.UsbdDeviceHandle;
-    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 
     if (USBPORT_EndpointWorker(Endpoint, 0))
     {
@@ -4466,6 +4487,9 @@ USBPORT_MapTransfer(IN PDEVICE_OBJECT FdoDevice,
                                           Endpoint,
                                           INVALIDATE_ENDPOINT_WORKER_THREAD);
     }
+
+    /* The removal of the device frees the endpoint once nothing holds the device */
+    InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
 
     CallbackState = InterlockedExchange(&FdoExtension->MapTransferCallbackState,
                                         USBPORT_MAP_CALLBACK_DONE);
@@ -4518,6 +4542,7 @@ USBPORT_SubmitMapTransfer(IN PDEVICE_OBJECT FdoDevice)
                                      TransferLink);
 
         RemoveHeadList(MapTransferList);
+        InterlockedAnd((PLONG)&Transfer->Flags, ~TRANSFER_FLAG_MAP_QUEUED);
         Transfer->TransferLink.Flink = NULL;
         Transfer->TransferLink.Blink = NULL;
 
@@ -4556,14 +4581,23 @@ USBPORT_SubmitMapTransfer(IN PDEVICE_OBJECT FdoDevice)
         if (!NT_SUCCESS(Status))
         {
             PUSBPORT_DEVICE_HANDLE DeviceHandle = Transfer->Urb->UrbHeader.UsbdDeviceHandle;
+            PUSBPORT_ENDPOINT Endpoint = Transfer->Endpoint;
 
             DPRINT1("USBPORT_FlushMapTransfers: AllocateAdapterChannel failed (0x%lx)\n", Status);
             if (NT_SUCCESS(FlushStatus))
                 FlushStatus = Status;
 
+            KeAcquireSpinLockAtDpcLevel(&Endpoint->EndpointSpinLock);
+            RemoveEntryList(&Transfer->MappingLink);
             USBPORT_QueueDoneTransfer(Transfer,
                                       USBD_STATUS_INSUFFICIENT_RESOURCES,
                                       TRUE);
+            KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
+
+            /* An abort of the pipe can wait for this transfer */
+            USBPORT_InvalidateEndpointHandler(FdoDevice,
+                                              Endpoint,
+                                              INVALIDATE_ENDPOINT_WORKER_THREAD);
             InterlockedDecrement(&DeviceHandle->DeviceHandleLock);
             continue;
         }

@@ -386,6 +386,7 @@ bool WriteDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD data);
 std::wstring ReadString(HKEY root, LPCWSTR key, LPCWSTR value);
 bool WriteString(HKEY root, LPCWSTR key, LPCWSTR value, const std::wstring &data);
 void BroadcastSetting(LPCWSTR area);
+void FinishBroadcasts();
 void Launch(LPCWSTR program, LPCWSTR arguments = NULL);
 void ShowError(HWND owner, DWORD error);
 bool IsAdmin();

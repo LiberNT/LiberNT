@@ -23,9 +23,12 @@ def fail(what):
     sys.exit(1)
 
 
-function = re.search(r'(?ms)^LONG\nAPIENTRY\nUserChangeDisplaySettings\(.*?^\}\n', display)
-if function is None:
-    fail('UserChangeDisplaySettings found')
+functions = ''
+for pattern in (r'^static\nLONG\nIntChangeDisplaySettings\(.*?^\}\n', r'^LONG\nAPIENTRY\nUserChangeDisplaySettings\(.*?^\}\n'):
+    function = re.search('(?ms)' + pattern, display)
+    if function is None:
+        fail('the display settings functions found')
+    functions += function.group(0)
 
 fixture = r'''
 #include <stdio.h>
@@ -47,6 +50,7 @@ typedef struct _DEVMODEW
     DWORD dmBitsPerPel;
     DWORD dmPelsWidth;
     DWORD dmPelsHeight;
+    DWORD dmDisplayOrientation;
     DWORD dmDisplayFlags;
     DWORD dmDisplayFrequency;
     DWORD dmICMMethod;
@@ -80,6 +84,7 @@ typedef struct { WORD BitCount; } SERVERINFO;
 #define DISP_CHANGE_BADPARAM (-5)
 #define GDITAG_DEVMODE 0
 #define ERR(...)
+#define UNREFERENCED_PARAMETER(p) ((void)(p))
 static int Failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
 #define ASSERT(c) CHECK(c)
@@ -120,6 +125,7 @@ static VOID RegWriteDisplaySettings(HKEY Key, PDEVMODEW Mode) { }
 static VOID ZwClose(HKEY Key) { }
 static PVOID Cursor = &Cursor;
 static PVOID UserSetCursor(PVOID New, BOOL ForceChange) { PVOID Old = Cursor; Cursor = New; return Old; }
+static VOID IntRestorePointerShape(VOID) { }
 static VOID IntCompositionOnDisplayChangeBegin(VOID) { Begins++; }
 static VOID IntCompositionOnDisplayChangeEnd(VOID) { Ends++; }
 static BOOL PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW Mode) { Switches++; return TRUE; }
@@ -227,7 +233,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as tmp:
     src = pathlib.Path(tmp) / 'same-mode-reset.c'
     exe = pathlib.Path(tmp) / 'same-mode-reset'
-    src.write_text(fixture + function.group(0) + driver)
+    src.write_text(fixture + functions + driver)
     build = subprocess.run([args.cc, '-std=gnu99', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
                             '-Wno-unused-but-set-variable', '-fsanitize=address,undefined', '-o', str(exe), str(src)],
                            capture_output=True, text=True)
