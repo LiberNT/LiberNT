@@ -17,6 +17,7 @@
 
 #define CREATE_LIMIT 15000
 #define CHANGE_LIMIT 15000
+#define DRAIN_LIMIT 1000
 
 typedef struct _CREATE_CONTEXT
 {
@@ -34,6 +35,10 @@ typedef struct _DISPLAY_TOPOLOGY
 
 static BOOL DisplayChanged;
 
+/* The worker of a mode change reads this one: it may outlive a wait that failed */
+static DEVMODEW WorkerMode;
+static BOOL WorkerRunning;
+
 static LRESULT CALLBACK
 WindowProc(
     _In_ HWND hWnd,
@@ -49,10 +54,35 @@ WindowProc(
 static VOID
 PumpMessages(VOID)
 {
+    ULONG Count;
     MSG Msg;
 
-    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+    for (Count = 0; Count < DRAIN_LIMIT && PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE); Count++)
         DispatchMessageW(&Msg);
+}
+
+/* Dispatches messages until the handle is signaled or, without a handle, until the display change was announced */
+static BOOL
+WaitForChange(
+    _In_opt_ HANDLE Handle)
+{
+    ULONGLONG Limit = GetTickCount64() + CHANGE_LIMIT, Now;
+    DWORD Count = Handle ? 1 : 0, Wait;
+
+    for (;;)
+    {
+        PumpMessages();
+        if (!Handle && DisplayChanged)
+            return TRUE;
+        Now = GetTickCount64();
+        if (Now >= Limit)
+            return FALSE;
+        Wait = MsgWaitForMultipleObjectsEx(Count, &Handle, (DWORD)(Limit - Now), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (Handle && Wait == WAIT_OBJECT_0)
+            return TRUE;
+        if (Wait != WAIT_OBJECT_0 + Count)
+            return FALSE;
+    }
 }
 
 static VOID WINAPI
@@ -182,23 +212,25 @@ static DWORD WINAPI
 ChangeModeThread(
     _In_ PVOID Parameter)
 {
-    return (DWORD)ChangeDisplaySettingsExW(NULL, Parameter, NULL, 0, NULL);
+    UNREFERENCED_PARAMETER(Parameter);
+    return (DWORD)ChangeDisplaySettingsExW(NULL, &WorkerMode, NULL, 0, NULL);
 }
 
 static LONG
 ChangeModeFromAnotherThread(
     _In_ DEVMODEW *Mode)
 {
-    DWORD Result = (DWORD)DISP_CHANGE_FAILED, Wait;
-    HANDLE Thread = CreateThread(NULL, 0, ChangeModeThread, Mode, 0, NULL);
+    DWORD Result = (DWORD)DISP_CHANGE_FAILED;
+    HANDLE Thread;
 
+    WorkerMode = *Mode;
+    Thread = CreateThread(NULL, 0, ChangeModeThread, NULL, 0, NULL);
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (!Thread)
         return DISP_CHANGE_FAILED;
-    while ((Wait = MsgWaitForMultipleObjects(1, &Thread, FALSE, CHANGE_LIMIT, QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
-        PumpMessages();
-    ok_long(Wait, WAIT_OBJECT_0);
-    if (Wait == WAIT_OBJECT_0)
+    WorkerRunning = !WaitForChange(Thread);
+    ok(!WorkerRunning, "The mode change did not return\n");
+    if (!WorkerRunning)
         GetExitCodeThread(Thread, &Result);
     CloseHandle(Thread);
     return (LONG)Result;
@@ -215,6 +247,7 @@ ResizeRemoteDisplay(
     NTSTATUS (APIENTRY *pCloseAdapter)(const D3DKMT_CLOSEADAPTER *);
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = { 0 };
     MONITORINFOEXW Monitor;
+    BOOL Known;
     D3DKMT_ESCAPE Escape = { 0 };
     D3DKMT_CLOSEADAPTER Close;
     HMODULE Gdi = GetModuleHandleW(L"gdi32.dll");
@@ -229,8 +262,10 @@ ResizeRemoteDisplay(
         return DISP_CHANGE_FAILED;
 
     Monitor.cbSize = sizeof(Monitor);
-    ok(GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (LPMONITORINFO)&Monitor),
-       "GetMonitorInfoW failed with %lu\n", GetLastError());
+    Known = GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (LPMONITORINFO)&Monitor);
+    ok(Known, "GetMonitorInfoW failed with %lu\n", GetLastError());
+    if (!Known)
+        return DISP_CHANGE_FAILED;
     lstrcpynW(Open.DeviceName, Monitor.szDevice, ARRAYSIZE(Open.DeviceName));
     Status = pOpenAdapter(&Open);
     ok_hex(Status, STATUS_SUCCESS);
@@ -248,9 +283,7 @@ ResizeRemoteDisplay(
     ok_hex(pCloseAdapter(&Close), STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return DISP_CHANGE_FAILED;
-    PumpMessages();
-    while (!DisplayChanged && MsgWaitForMultipleObjects(0, NULL, FALSE, CHANGE_LIMIT, QS_ALLINPUT) == WAIT_OBJECT_0)
-        PumpMessages();
+    WaitForChange(NULL);
     ok(DisplayChanged, "The display change was not announced\n");
     return DisplayChanged ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_FAILED;
 }
@@ -293,6 +326,8 @@ TestModeChange(
 
     Before = CountPointerShapes();
     ok_long(Remote ? ResizeRemoteDisplay(Mode) : ChangeModeFromAnotherThread(Mode), DISP_CHANGE_SUCCESSFUL);
+    if (WorkerRunning)
+        return;
     After = CountPointerShapes();
     ok_int(GetSystemMetrics(SM_CXSCREEN), (INT)Mode->dmPelsWidth);
     ok_int(GetSystemMetrics(SM_CYSCREEN), (INT)Mode->dmPelsHeight);
@@ -332,7 +367,8 @@ TestModeChanges(
         return;
     }
     TestModeChange(Cursor, &Other, Remote);
-    TestModeChange(Cursor, &Mode, Remote);
+    if (!WorkerRunning)
+        TestModeChange(Cursor, &Mode, Remote);
 }
 
 START_TEST(CursorDisplayChange)
@@ -364,6 +400,13 @@ START_TEST(CursorDisplayChange)
         PumpMessages();
     }
     TestModeChanges(Class.hCursor, Moved);
+    if (WorkerRunning)
+    {
+        /* Another change would race with the one that is still going on */
+        trace("The display keeps the mode of the unfinished change\n");
+        FreeTopology(&Topology);
+        return;
+    }
 
     if (Moved && Topology.PathCount == 1)
         ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
