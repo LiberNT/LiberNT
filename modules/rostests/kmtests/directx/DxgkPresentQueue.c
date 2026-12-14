@@ -816,6 +816,22 @@ TestGdiCommandDdi(VOID)
     }
 }
 
+static
+VOID
+TestFlipWaitStatus(VOID)
+{
+    /* A flip that the miniport has not seen yet is dropped with its presenter */
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, FALSE, FALSE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, FALSE, TRUE), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, TRUE, FALSE), STATUS_DEVICE_REMOVED);
+
+    /* One that it was given reaches the screen, and only the end of the adapter stops the wait */
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, FALSE, FALSE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, FALSE, TRUE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, TRUE, FALSE), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, TRUE, TRUE), STATUS_DEVICE_REMOVED);
+}
+
 START_TEST(DxgkPresentQueue)
 {
     PVOID DeviceA = (PVOID)(ULONG_PTR)0x1000;
@@ -951,4 +967,5 @@ START_TEST(DxgkPresentQueue)
     ok_eq_long(InterlockedCompareExchange(&Queue.MatchOutsideLock, 0, 0), 0);
     ok_eq_long(InterlockedCompareExchange(&Queue.ReleaseInsideLock, 0, 0), 0);
     DxgkPresentQueueTestContextless();
+    TestFlipWaitStatus();
 }
