@@ -631,22 +631,48 @@ KiPublishParkedProcessors(VOID)
     }
 }
 
+/* A processor is only charged when it switches threads, so the turn in progress has to be added */
+static
+VOID
+KiParkingReadSample(
+    _In_ PKPRCB Prcb,
+    _Out_ PKI_PARKING_SAMPLE Sample)
+{
+    ULONG64 StartCycles, Now;
+    BOOLEAN Idle;
+
+    ASSERT((Prcb != NULL) && (Prcb->IdleThread != NULL));
+    do
+    {
+        StartCycles = *(volatile ULONG64 *)&Prcb->StartCycles;
+        KeMemoryBarrier();
+        Sample->CycleTime = *(volatile ULONG64 *)&Prcb->CycleTime;
+        Sample->IdleCycleTime = *(volatile ULONG64 *)&Prcb->IdleThread->CycleTime;
+        Idle = *(PKTHREAD volatile *)&Prcb->CurrentThread == Prcb->IdleThread;
+        KeMemoryBarrier();
+    } while (StartCycles != *(volatile ULONG64 *)&Prcb->StartCycles);
+
+    Now = KiReadCycleCounter();
+    if (Now > StartCycles)
+    {
+        Sample->CycleTime += Now - StartCycles;
+        if (Idle)
+            Sample->IdleCycleTime += Now - StartCycles;
+    }
+}
+
 static
 VOID
 KiParkingResetSamples(VOID)
 {
     ULONG Processor;
     BOOLEAN Found;
-    PKPRCB Prcb;
 
     for (Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, 0, &Processor);
          Found;
          Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, Processor + 1, &Processor))
     {
-        Prcb = KiProcessorBlock[Processor];
-        ASSERT((Prcb != NULL) && (Prcb->IdleThread != NULL));
-        KiParkingSamples[Processor].CycleTime = *(volatile ULONG64 *)&Prcb->CycleTime;
-        KiParkingSamples[Processor].IdleCycleTime = *(volatile ULONG64 *)&Prcb->IdleThread->CycleTime;
+        KiParkingReadSample(KiProcessorBlock[Processor], &KiParkingSamples[Processor]);
     }
 }
 
@@ -657,10 +683,11 @@ KiParkingSampleLoad(
     _Out_ PULONG PerformanceBusy,
     _Out_ PULONG BusiestCore)
 {
-    ULONG64 CycleTime, IdleCycleTime, Cycles, IdleCycles;
+    KI_PARKING_SAMPLE Sample;
+    PKI_PARKING_SAMPLE Last;
+    ULONG64 Cycles, IdleCycles;
     ULONG Processor, BusyPercent;
     BOOLEAN Found;
-    PKPRCB Prcb;
 
     *EfficientBusy = 0;
     *PerformanceBusy = 0;
@@ -669,14 +696,11 @@ KiParkingSampleLoad(
          Found;
          Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, Processor + 1, &Processor))
     {
-        Prcb = KiProcessorBlock[Processor];
-        ASSERT((Prcb != NULL) && (Prcb->IdleThread != NULL));
-        CycleTime = *(volatile ULONG64 *)&Prcb->CycleTime;
-        IdleCycleTime = *(volatile ULONG64 *)&Prcb->IdleThread->CycleTime;
-        Cycles = CycleTime - KiParkingSamples[Processor].CycleTime;
-        IdleCycles = IdleCycleTime - KiParkingSamples[Processor].IdleCycleTime;
-        KiParkingSamples[Processor].CycleTime = CycleTime;
-        KiParkingSamples[Processor].IdleCycleTime = IdleCycleTime;
+        KiParkingReadSample(KiProcessorBlock[Processor], &Sample);
+        Last = &KiParkingSamples[Processor];
+        Cycles = (Sample.CycleTime > Last->CycleTime) ? Sample.CycleTime - Last->CycleTime : 0;
+        IdleCycles = (Sample.IdleCycleTime > Last->IdleCycleTime) ? Sample.IdleCycleTime - Last->IdleCycleTime : 0;
+        *Last = Sample;
         BusyPercent = ((Cycles != 0) && (IdleCycles < Cycles)) ? (ULONG)(((Cycles - IdleCycles) * 100) / Cycles) : 0;
         ASSERT(BusyPercent <= 100);
         if (KiIsProcessorInSet(KiHeteroEfficientSet, Processor))
@@ -762,6 +786,7 @@ KiParkingDpcRoutine(
         if (KiParkingTimerMode == KiParkingTimerChecking)
         {
             KiParkingTimerMode = KiParkingTimerIdle;
+            /* TODO: leave out the load of EcoQoS threads, which never run on the performance processors */
             if ((BusiestCore >= KI_PARKING_CORE_UNPARK_PERCENT) ||
                 (EfficientBusy * 100 >= EfficientCapacity * KI_PARKING_UNPARK_PERCENT))
             {
