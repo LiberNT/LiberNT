@@ -6,6 +6,7 @@
  */
 
 #include "d3d12_apitest.h"
+#include "vkbridge.h"
 
 #define GROWN_WIDTH 200u
 #define GROWN_HEIGHT 100u
@@ -98,11 +99,62 @@ static void TestWindow(struct d3d12_test_context *context, IDXGIFactory *factory
     DestroyWindow(window);
 }
 
+/* Adapters that have a Vulkan driver but no D3D12 driver */
+static void TestBridge(void)
+{
+    struct d3d12_test_context context = {};
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {};
+    IDXGIFactory1 *factory = NULL;
+    HMODULE bridge = NULL;
+    HRESULT hr;
+
+    if (!UseHardwareVulkan())
+    {
+        skip("No Vulkan\n");
+        return;
+    }
+    hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory));
+    ok(hr == S_OK && factory, "CreateDXGIFactory1: %#lx\n", hr);
+    if (!factory)
+        return;
+    hr = CreateBridgeDevice(factory, &context.device, &bridge);
+    if (hr == DXGI_ERROR_UNSUPPORTED)
+        skip("No D3D12 on Vulkan bridge\n");
+    else
+        ok(hr == S_OK && context.device, "CreateBridgeDevice: %#lx\n", hr);
+    if (context.device)
+    {
+        queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        hr = context.device->CreateCommandQueue(&queue_desc, __uuidof(ID3D12CommandQueue),
+                reinterpret_cast<void **>(&context.queue));
+        ok(hr == S_OK && context.queue, "CreateCommandQueue: %#lx\n", hr);
+    }
+    if (context.queue)
+    {
+        TestWindow(&context, factory, 100, 0, 100, 8);
+        TestWindow(&context, factory, 0, 50, 8, 50);
+        TestWindow(&context, factory, 0, 0, 8, 8);
+        context.queue->Release();
+    }
+    if (context.device)
+        context.device->Release();
+    if (bridge)
+        FreeLibrary(bridge);
+    factory->Release();
+}
+
 START_TEST(emptyclient)
 {
     struct d3d12_test_context context;
     IDXGIFactory *factory = NULL;
     HRESULT hr;
+
+    if (IsBridgeChild())
+    {
+        TestBridge();
+        return;
+    }
+    RunBridgeChild("emptyclient");
 
     if (!d3d12_test_init(&context))
     {

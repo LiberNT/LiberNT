@@ -820,6 +820,15 @@ SpiMemCopy(PVOID pvDst, PVOID pvSrc, ULONG cbSize, BOOL bProtect)
     return NT_SUCCESS(Status);
 }
 
+static
+BOOL
+SpiCheckSize(PVOID pvParam, ULONG cbExpected, FLONG fl)
+{
+    ULONG cbSize;
+
+    return pvParam && SpiMemCopy(&cbSize, pvParam, sizeof(cbSize), fl & SPIF_PROTECT) && cbSize == cbExpected;
+}
+
 /* A call that came through the system service is held to its window station access; win32k's own calls are not */
 static inline
 BOOL
@@ -1378,6 +1387,7 @@ SpiSetBootScreenWallpaper(VOID)
 static BOOL
 SpiRecalcChildrenNC(PWND pwndParent)
 {
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
     PWND pwndCurrent;
     HWND *ahwnd;
     USER_REFERENCE_ENTRY Ref;
@@ -1398,7 +1408,8 @@ SpiRecalcChildrenNC(PWND pwndParent)
                                               pwndCurrent->rcWindow.right-pwndCurrent->rcWindow.left
                                               ,pwndCurrent->rcWindow.bottom - pwndCurrent->rcWindow.top,
                               SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_NOCOPYBITS|
-                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW);
+                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW|
+                              (pwndCurrent->head.pti != pti ? SWP_ASYNCWINDOWPOS : 0));
         if (!(pwndCurrent->state & WNDS_DESTROYED))
             SpiRecalcChildrenNC(pwndCurrent);
         UserDerefObjectCo(pwndCurrent);
@@ -1749,14 +1760,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETNONCLIENTMETRICS:
         {
-            LPNONCLIENTMETRICSW metrics = (LPNONCLIENTMETRICSW)pvParam;
-
-            /* Fixup user's structure size */
-            metrics->cbSize = sizeof(NONCLIENTMETRICSW);
-
             /* FIXME: Windows 11 leaves a padded border of 0 after this call whatever the structure holds; uxtheme applies themes through it, so the value is kept here */
-            if (!SpiSet(&gspv.ncm, metrics, sizeof(NONCLIENTMETRICSW), fl))
+            if (!SpiSet(&gspv.ncm, pvParam, sizeof(NONCLIENTMETRICSW), fl))
                 return 0;
+            gspv.ncm.cbSize = sizeof(NONCLIENTMETRICSW);
 
             if (fl & SPIF_UPDATEINIFILE)
             {
@@ -1793,13 +1800,9 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETMINIMIZEDMETRICS:
         {
-            LPMINIMIZEDMETRICS metrics = (LPMINIMIZEDMETRICS)pvParam;
-
-            /* Fixup user's structure size */
-            metrics->cbSize = sizeof(MINIMIZEDMETRICS);
-
-            if (!SpiSet(&gspv.mm, metrics, sizeof(MINIMIZEDMETRICS), fl))
+            if (!SpiSet(&gspv.mm, pvParam, sizeof(MINIMIZEDMETRICS), fl))
                 return 0;
+            gspv.mm.cbSize = sizeof(MINIMIZEDMETRICS);
 
             gspv.mm.iWidth = max(0, gspv.mm.iWidth);
             gspv.mm.iHorzGap = max(0, gspv.mm.iHorzGap);
@@ -1824,13 +1827,9 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETICONMETRICS:
         {
-            LPICONMETRICSW metrics = (LPICONMETRICSW)pvParam;
-
-            /* Fixup user's structure size */
-            metrics->cbSize = sizeof(ICONMETRICSW);
-
-            if (!SpiSet(&gspv.im, metrics, sizeof(ICONMETRICSW), fl))
+            if (!SpiSet(&gspv.im, pvParam, sizeof(ICONMETRICSW), fl))
                 return 0;
+            gspv.im.cbSize = sizeof(ICONMETRICSW);
 
             if (fl & SPIF_UPDATEINIFILE)
             {
@@ -1894,12 +1893,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETFILTERKEYS:
         {
-            LPFILTERKEYS FilterKeys = (LPFILTERKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(FILTERKEYS))
                 return 0;
 
-            if (!FilterKeys || FilterKeys->cbSize != sizeof(FILTERKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(FILTERKEYS), fl))
                 return 0;
 
             return SpiGet(pvParam, &gspv.filterkeys, sizeof(FILTERKEYS), fl);
@@ -1907,12 +1904,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETFILTERKEYS:
         {
-            LPFILTERKEYS FilterKeys = (LPFILTERKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(FILTERKEYS))
                 return 0;
 
-            if (!FilterKeys || FilterKeys->cbSize != sizeof(FILTERKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(FILTERKEYS), fl))
                 return 0;
 
             if (!SpiSet(&gspv.filterkeys, pvParam, sizeof(FILTERKEYS), fl))
@@ -1932,12 +1927,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETTOGGLEKEYS:
         {
-            LPTOGGLEKEYS ToggleKeys = (LPTOGGLEKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(TOGGLEKEYS))
                 return 0;
 
-            if (!ToggleKeys || ToggleKeys->cbSize != sizeof(TOGGLEKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(TOGGLEKEYS), fl))
                 return 0;
 
             return SpiGet(pvParam, &gspv.togglekeys, sizeof(TOGGLEKEYS), fl);
@@ -1945,12 +1938,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETTOGGLEKEYS:
         {
-            LPTOGGLEKEYS ToggleKeys = (LPTOGGLEKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(TOGGLEKEYS))
                 return 0;
 
-            if (!ToggleKeys || ToggleKeys->cbSize != sizeof(TOGGLEKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(TOGGLEKEYS), fl))
                 return 0;
 
             if (!SpiSet(&gspv.togglekeys, pvParam, sizeof(TOGGLEKEYS), fl))
@@ -1965,12 +1956,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETMOUSEKEYS:
         {
-            LPMOUSEKEYS MouseKeys = (LPMOUSEKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(MOUSEKEYS))
                 return 0;
 
-            if (!MouseKeys || MouseKeys->cbSize != sizeof(MOUSEKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(MOUSEKEYS), fl))
                 return 0;
 
             return SpiGet(pvParam, &gspv.mousekeys, sizeof(MOUSEKEYS), fl);
@@ -1978,13 +1967,12 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETMOUSEKEYS:
         {
-            LPMOUSEKEYS MouseKeys = (LPMOUSEKEYS)pvParam;
             DWORD State;
 
             if (uiParam != 0 && uiParam != sizeof(MOUSEKEYS))
                 return 0;
 
-            if (!MouseKeys || MouseKeys->cbSize != sizeof(MOUSEKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(MOUSEKEYS), fl))
                 return 0;
 
             State = gspv.mousekeys.dwFlags & (MKF_LEFTBUTTONDOWN | MKF_LEFTBUTTONSEL | MKF_MOUSEMODE |
@@ -2013,12 +2001,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETSTICKYKEYS:
         {
-            LPSTICKYKEYS StickyKeys = (LPSTICKYKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(STICKYKEYS))
                 return 0;
 
-            if (!StickyKeys || StickyKeys->cbSize != sizeof(STICKYKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(STICKYKEYS), fl))
                 return 0;
 
             return SpiGetEx(pvParam, &gspv.stickykeys, sizeof(STICKYKEYS), fl);
@@ -2026,13 +2012,12 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETSTICKYKEYS:
         {
-            LPSTICKYKEYS StickyKeys = (LPSTICKYKEYS)pvParam;
             DWORD State;
 
             if (uiParam != 0 && uiParam != sizeof(STICKYKEYS))
                 return 0;
 
-            if (!StickyKeys || StickyKeys->cbSize != sizeof(STICKYKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(STICKYKEYS), fl))
                 return 0;
 
             State = gspv.stickykeys.dwFlags & 0xFFFF0000;
@@ -2050,12 +2035,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETACCESSTIMEOUT:
         {
-            LPACCESSTIMEOUT AccessTimeout = (LPACCESSTIMEOUT)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(ACCESSTIMEOUT))
                 return 0;
 
-            if (!AccessTimeout || AccessTimeout->cbSize != sizeof(ACCESSTIMEOUT))
+            if (!SpiCheckSize(pvParam, sizeof(ACCESSTIMEOUT), fl))
                 return 0;
 
             return SpiGetEx(pvParam, &gspv.accesstimeout, sizeof(ACCESSTIMEOUT), fl);
@@ -2063,14 +2046,12 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETACCESSTIMEOUT:
         {
-            LPACCESSTIMEOUT AccessTimeout = (LPACCESSTIMEOUT)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(ACCESSTIMEOUT))
             {
                 return 0;
             }
 
-            if (!AccessTimeout || AccessTimeout->cbSize != sizeof(ACCESSTIMEOUT))
+            if (!SpiCheckSize(pvParam, sizeof(ACCESSTIMEOUT), fl))
             {
                 return 0;
             }
@@ -2087,12 +2068,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETSERIALKEYS:
         {
-            LPSERIALKEYS SerialKeys = (LPSERIALKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(SERIALKEYS))
                 return 0;
 
-            if (!SerialKeys || SerialKeys->cbSize != sizeof(SERIALKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(SERIALKEYS), fl))
                 return 0;
 
             return SpiGet(pvParam, &gspv.serialkeys, sizeof(SERIALKEYS), fl);
@@ -2100,12 +2079,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETSERIALKEYS:
         {
-            LPSERIALKEYS SerialKeys = (LPSERIALKEYS)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(SERIALKEYS))
                 return 0;
 
-            if (!SerialKeys || SerialKeys->cbSize != sizeof(SERIALKEYS))
+            if (!SpiCheckSize(pvParam, sizeof(SERIALKEYS), fl))
                 return 0;
 
             if (!SpiSet(&gspv.serialkeys, pvParam, sizeof(SERIALKEYS), fl))
@@ -2120,12 +2097,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETSOUNDSENTRY:
         {
-            LPSOUNDSENTRYW SoundsEntry = (LPSOUNDSENTRYW)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(SOUNDSENTRYW))
                 return 0;
 
-            if (!SoundsEntry || SoundsEntry->cbSize != sizeof(SOUNDSENTRYW))
+            if (!SpiCheckSize(pvParam, sizeof(SOUNDSENTRYW), fl))
                 return 0;
 
             return SpiGet(pvParam, &gspv.soundsentry, sizeof(SOUNDSENTRYW), fl);
@@ -2133,12 +2108,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETSOUNDSENTRY:
         {
-            LPSOUNDSENTRYW SoundsEntry = (LPSOUNDSENTRYW)pvParam;
-
             if (uiParam != 0 && uiParam != sizeof(SOUNDSENTRYW))
                 return 0;
 
-            if (!SoundsEntry || SoundsEntry->cbSize != sizeof(SOUNDSENTRYW))
+            if (!SpiCheckSize(pvParam, sizeof(SOUNDSENTRYW), fl))
                 return 0;
 
             if (!SpiSet(&gspv.soundsentry, pvParam, sizeof(SOUNDSENTRYW), fl))
@@ -2153,13 +2126,12 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_GETHIGHCONTRAST:
         {
-            LPHIGHCONTRASTW highcontrast = (LPHIGHCONTRASTW)pvParam;
             HIGHCONTRASTW Request;
 
             if (uiParam != 0 && uiParam != sizeof(HIGHCONTRASTW))
                 return 0;
 
-            if (!highcontrast || highcontrast->cbSize != sizeof(HIGHCONTRASTW))
+            if (!SpiCheckSize(pvParam, sizeof(HIGHCONTRASTW), fl))
                 return 0;
 
             if (!SpiSet(&Request, pvParam, sizeof(Request), fl))
@@ -2172,13 +2144,12 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETHIGHCONTRAST:
         {
-            LPHIGHCONTRASTW highcontrast = (LPHIGHCONTRASTW)pvParam;
             HIGHCONTRASTW Request;
 
             if (uiParam != 0 && uiParam != sizeof(HIGHCONTRASTW))
                 return 0;
 
-            if (!highcontrast || highcontrast->cbSize != sizeof(HIGHCONTRASTW))
+            if (!SpiCheckSize(pvParam, sizeof(HIGHCONTRASTW), fl))
                 return 0;
 
             if (!SpiSet(&Request, pvParam, sizeof(Request), fl))

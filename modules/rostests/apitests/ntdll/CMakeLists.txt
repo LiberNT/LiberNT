@@ -94,6 +94,7 @@ list(APPEND SOURCE
     FastFail.c
     load_notifications.c
     LoadAppHive.c
+    LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
@@ -276,6 +277,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
+    RtlAddMandatoryAce.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
@@ -312,6 +314,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessProtection.c
     SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c

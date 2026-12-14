@@ -255,6 +255,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoResourceSearch.c
     ntos_io/IoMessageInterruptClaim.c
     ntos_io/IoCreateDriverContext.c
+    ntos_io/IoBuildFsdRequest.c
     ntos_io/IoDefaultDispatch.c
     ntos_io/PciLineInterrupt.c
     ntos_io/IoStorageDumpPath.c
@@ -753,11 +754,13 @@ list(APPEND KMTEST_SOURCE
     ntos_cc/CcMapData_user.c
     ntos_cc/CcPinMappedData_user.c
     ntos_cc/CcPinRead_user.c
+    ntos_ps/PsProcessNotify_user.c
     ntos_ps/PsTerminateWait_user.c
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
+    directx/DxgkEnumHeldRelations_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c
@@ -813,6 +816,7 @@ list(APPEND KMTEST_SOURCE
     tcpip/TcpIp_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
+    wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
     wfp/wfp_udp/wfp_udp_user.c
     wfp/wfp_user/wfp_user_user.c
@@ -882,6 +886,7 @@ add_dependencies(kmtest_drivers
     iostartstate_drv
     dxgkasyncstart_mp
     dxgkasyncstart_filter
+    dxgkdisplay_mp
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv

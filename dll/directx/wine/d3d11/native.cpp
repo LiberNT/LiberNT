@@ -7311,8 +7311,12 @@ void STDMETHODCALLTYPE NativeContext::End(ID3D11Asynchronous *async)
     NativeQuery *query = static_cast<NativeQuery *>(static_cast<ID3D11Query *>(async));
     if (query->device != device) return;
     NativeLock guard(device);
-    /* End without Begin never reaches the driver for a query that counts between the two */
-    if (!query->active && query->desc.Query != D3D11_QUERY_EVENT && query->desc.Query != D3D11_QUERY_TIMESTAMP) return;
+    /* The driver counts between Begin and End, so End on a query that never began completes an empty interval */
+    if (!query->active && query->desc.Query != D3D11_QUERY_EVENT && query->desc.Query != D3D11_QUERY_TIMESTAMP)
+    {
+        if (query->ended || !device->functions.pfnQueryBegin) return;
+        Begin(async);
+    }
     device->functions.pfnQueryEnd(device->driver_device, query->handle);
     query->ended = true;
     query->pending_polls = 0;
@@ -8026,6 +8030,8 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
     req.Info.Width = desc.Width;
     req.Info.Height = desc.Height;
     req.Info.Format = format;
+    req.SourceWidth = source_width;
+    req.SourceHeight = source_height;
     req.Flags = DWM_DCOMP_SURFACE_RETAINED;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;

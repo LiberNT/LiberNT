@@ -16,6 +16,9 @@
 #include <debug.h>
 #include <libernt/buildno.h>
 
+#define EXP_YIELD_SAMPLES 256
+#define EXP_DEFAULT_CYCLES_PER_YIELD 10
+
 /* GLOBALS ********************************************************************/
 
 ULONG ExpInitializationPhase = 0;
@@ -395,6 +398,29 @@ ExpCreateSystemRootLink(
     return TRUE;
 }
 
+CODE_SEG("INIT")
+static
+USHORT
+ExpMeasureCyclesPerYield(VOID)
+{
+    ULONG64 Start, End;
+    BOOLEAN Enabled;
+    ULONG Index;
+
+    Enabled = KeDisableInterrupts();
+    Start = KiQueryProcessorCycles();
+    for (Index = 0; Index < EXP_YIELD_SAMPLES; Index++)
+        YieldProcessor();
+    End = KiQueryProcessorCycles();
+    KeRestoreInterrupts(Enabled);
+
+    if (End == 0)
+        return EXP_DEFAULT_CYCLES_PER_YIELD;
+
+    ASSERT(End >= Start);
+    return (USHORT)min(max((End - Start) / EXP_YIELD_SAMPLES, 1), MAXUSHORT);
+}
+
 /*
  * The machine whose images this system runs natively, read from the kernel's
  * own image so that it names whatever processor the kernel was built for.
@@ -769,6 +795,7 @@ ExpLoadInitialProcess(
 
     Parameters->Environment = Environment;
     Parameters->EnvironmentSize = EnvironmentSize;
+    Parameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PROTECTED_PROCESS;
 
     Status = RtlCreateUserProcess(&ImageName,
                                   OBJ_CASE_INSENSITIVE,
@@ -983,6 +1010,8 @@ ExpInitializeExecutive(
     ASSERT(KeMaximumIncrement != 0);
     ExpTickCountMultiplier = ExComputeTickCountMultiplier(KeMaximumIncrement);
     SharedUserData->TickCountMultiplier = ExpTickCountMultiplier;
+
+    SharedUserData->CyclesPerYield = ExpMeasureCyclesPerYield();
 
     KiArchBootMark(BootMarkHal);
     ExArchPostHalInitSystemPhase0();

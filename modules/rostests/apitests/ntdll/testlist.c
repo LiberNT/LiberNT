@@ -62,6 +62,7 @@ extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
 extern void func_LoadAppHive(void);
+extern void func_LoadKeyTarget(void);
 extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
@@ -271,6 +272,7 @@ extern void func_RtlLocateExtendedFeature(void);
 extern void func_RtlMemoryStream(void);
 extern void func_PfxPrefixTable(void);
 extern void func_RtlAddressInSectionTable(void);
+extern void func_RtlAddMandatoryAce(void);
 extern void func_RtlCompareAltitudes(void);
 extern void func_CountedUnicodeCompare(void);
 extern void func_RtlHashUnicodeString(void);
@@ -316,6 +318,7 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SystemProcessProtection(void);
 extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
@@ -405,6 +408,7 @@ const struct test winetest_testlist[] =
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
     { "LoadAppHive",                    func_LoadAppHive },
+    { "LoadKeyTarget",                  func_LoadKeyTarget },
     { "memmove",                        func_memmove },
     { "memset",                         func_memset },
     { "ApiSetMap",                      func_ApiSetMap },
@@ -616,6 +620,7 @@ const struct test winetest_testlist[] =
     { "RtlMemoryStream",                func_RtlMemoryStream },
     { "PfxPrefixTable", func_PfxPrefixTable },
     { "RtlAddressInSectionTable", func_RtlAddressInSectionTable },
+    { "RtlAddMandatoryAce", func_RtlAddMandatoryAce },
     { "RtlCompareAltitudes", func_RtlCompareAltitudes },
     { "CountedUnicodeCompare", func_CountedUnicodeCompare },
     { "RtlHashUnicodeString", func_RtlHashUnicodeString },
@@ -658,6 +663,7 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SystemProcessProtection",        func_SystemProcessProtection },
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
     { "SystemProcessExtension",         func_SystemProcessExtension },

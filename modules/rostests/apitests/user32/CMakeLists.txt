@@ -124,11 +124,13 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    ListTextReply.c
     LntMenuMetrics.c
     LntScrollMetrics.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
+    MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
     MenuKeyboardCues.c
@@ -144,6 +146,7 @@ list(APPEND SOURCE
     MonitorFromRect.c
     NestedActivation.c
     NestedWindowPos.c
+    NcMetricsNoWait.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
@@ -176,6 +179,8 @@ list(APPEND SOURCE
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
+    SendMessageTimeoutBuffer.c
+    SendMessageInvalidNestedPointer.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c
@@ -239,6 +244,12 @@ add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setup
 add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
+
+add_executable(user32_apitest_layeredchild user32_apitest_layeredchild.c user32_apitest_layeredchild.rc)
+target_link_libraries(user32_apitest_layeredchild wine ${PSEH_LIB})
+set_module_type(user32_apitest_layeredchild win32cui)
+add_importlibs(user32_apitest_layeredchild gdi32 user32 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET user32_apitest_layeredchild)
 
 add_executable(user32_apitest_menuui user32_apitest_menuui.c)
 set_module_type(user32_apitest_menuui win32gui UNICODE)

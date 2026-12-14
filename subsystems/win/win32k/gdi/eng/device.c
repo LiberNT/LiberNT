@@ -1118,7 +1118,7 @@ EngpUpdateMonitorDevices(
         if (NT_SUCCESS(Status))
         {
             ZwClose(hkRegistry);
-            IoSynchronousInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
+            IoInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
         }
         else
         {

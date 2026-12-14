@@ -54,6 +54,36 @@ DrawExpectedButton(ULONG *Pixels)
 }
 
 static VOID
+BlendButton(ULONG *Pixels, const ULONG *Image)
+{
+    for (UINT i = 0; i < FRAME_BUTTON_PIXELS; i++)
+    {
+        ULONG Under = 255 - (Image[i] >> 24);
+
+        Pixels[i] = 0;
+        for (UINT Shift = 0; Shift < 24; Shift += 8)
+        {
+            ULONG Channel = ((Image[i] >> Shift) & 0xFF) +
+                            (((FRAME_BUTTON_BACKGROUND >> Shift) & 0xFF) * Under + 127) / 255;
+
+            Pixels[i] |= min(Channel, 255) << Shift;
+        }
+    }
+}
+
+/* The image keeps one alpha for three channels, so a blended channel may round one step away */
+static BOOL
+SamePixel(ULONG First, ULONG Second)
+{
+    for (UINT Shift = 0; Shift < 24; Shift += 8)
+    {
+        if (abs((INT)((First >> Shift) & 0xFF) - (INT)((Second >> Shift) & 0xFF)) > 1)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID
 ThemeSelectionChanged(VOID)
 {
     HWND Window = CreateWindowExW(0, L"STATIC", L"Theme change", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL,
@@ -69,7 +99,7 @@ ThemeSelectionChanged(VOID)
 START_TEST(frame_buttons)
 {
     static const PCWSTR Names[2] = { LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
-    static ULONG Before[FRAME_BUTTON_PIXELS], Expected[FRAME_BUTTON_PIXELS];
+    static ULONG Before[FRAME_BUTTON_PIXELS], Expected[FRAME_BUTTON_PIXELS], Blended[FRAME_BUTTON_PIXELS];
     WCHAR Saved[2][MAX_PATH];
     DWM_WIN Window;
     const ULONG *Image;
@@ -98,29 +128,30 @@ START_TEST(frame_buttons)
     Window.CaptionState = DWM_CAPTION_STATE_VALID;
     Window.LayerFlags = DWM_WINDOW_ACTIVE;
 
-    Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE, FRAME_BUTTON_BACKGROUND);
+    Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE);
     ok(Image != NULL, "No close button image before the change\n");
     if (Image)
-        CopyMemory(Before, Image, sizeof(Before));
-    Signature = DwmFrameButtonSignature(&Window, FRAME_BUTTON_BACKGROUND);
+        BlendButton(Before, Image);
+    Signature = DwmFrameButtonSignature(&Window);
 
     RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
     ThemeSelectionChanged();
     ok(DrawExpectedButton(Expected), "uxtheme drew no Breeze close button\n");
     ok(memcmp(Before, Expected, sizeof(Before)) != 0, "The Breeze close button looks like the default one\n");
 
-    Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE, FRAME_BUTTON_BACKGROUND);
+    Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE);
     ok(Image != NULL, "No close button image after the change\n");
     if (Image)
     {
         ULONG Mismatch = 0;
 
+        BlendButton(Blended, Image);
         for (UINT i = 0; i < FRAME_BUTTON_PIXELS; i++)
-            Mismatch += Image[i] != Expected[i];
+            Mismatch += !SamePixel(Blended[i], Expected[i]);
         ok(Mismatch == 0, "The compositor kept %lu pixels of the old close button after Breeze was selected\n",
            Mismatch);
     }
-    ok(DwmFrameButtonSignature(&Window, FRAME_BUTTON_BACKGROUND) != Signature,
+    ok(DwmFrameButtonSignature(&Window) != Signature,
        "The caption button atlas signature did not change with the theme selection\n");
 
     for (UINT i = 0; i < 2; i++)

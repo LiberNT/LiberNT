@@ -3012,6 +3012,10 @@ USBPORT_PdoPnP(IN PDEVICE_OBJECT PdoDevice,
                            Id,
                            Length);
                 }
+                else
+                {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                }
 
                 Irp->IoStatus.Information = (ULONG_PTR)Id;
                 break;
@@ -3023,6 +3027,8 @@ USBPORT_PdoPnP(IN PDEVICE_OBJECT PdoDevice,
                                             FdoExtension->VendorID,
                                             FdoExtension->DeviceID,
                                             FdoExtension->RevisionID);
+                if (!Id)
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
 
                 Irp->IoStatus.Information = (ULONG_PTR)Id;
                 break;

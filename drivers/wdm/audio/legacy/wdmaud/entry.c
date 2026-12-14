@@ -309,7 +309,25 @@ WdmAudClose(
     IN  PDEVICE_OBJECT DeviceObject,
     IN  PIRP Irp)
 {
-    /* nothing to do complete request */
+    PWDMAUD_CLIENT pClient = IoGetCurrentIrpStackLocation(Irp)->FileObject->FsContext;
+
+    if (pClient)
+    {
+        /* a request that ran during the cleanup can have opened another handle */
+        WdmAudCloseHandles(pClient);
+
+        while (!IsListEmpty(&pClient->MixerEventList))
+            FreeItem(CONTAINING_RECORD(RemoveHeadList(&pClient->MixerEventList), EVENT_ENTRY, Entry));
+
+        /* free pin array */
+        if (pClient->hPins)
+            FreeItem(pClient->hPins);
+
+        /* free client context struct */
+        ObDereferenceObject(pClient->Process);
+        FreeItem(pClient);
+    }
+
 #if KS_IMPLEMENTED
     Status = KsDereferenceSoftwareBusObject(DeviceExtension->DeviceHeader);
 
@@ -337,7 +355,6 @@ WdmAudCleanup(
     PIO_STACK_LOCATION IoStack;
     PWDMAUD_CLIENT pClient;
     PWDMAUD_DEVICE_EXTENSION DeviceExtension;
-    ULONG Index;
     KIRQL OldIrql;
 
     /* get device extension */
@@ -364,30 +381,8 @@ WdmAudCleanup(
     /* release lock */
     KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
 
-    /* check if all audio pins have been closed */
-    for (Index = 0; Index < pClient->NumPins; Index++)
-    {
-       DPRINT("Index %u Pin %p Type %x\n", Index, pClient->hPins[Index].Handle, pClient->hPins[Index].Type);
-       if (pClient->hPins[Index].Type == MIXER_DEVICE_TYPE)
-       {
-           WdmAudCloseMixer(pClient, Index);
-       }
-       else if (pClient->hPins[Index].Handle)
-       {
-           /* found an still open audio pin */
-           ZwClose(pClient->hPins[Index].Handle);
-       }
-    }
-
-    /* free pin array */
-    if (pClient->hPins)
-        FreeItem(pClient->hPins);
-
-    /* free client context struct */
-    FreeItem(pClient);
-
-    /* clear old client pointer */
-    IoStack->FileObject->FsContext = NULL;
+    /* a request can still use the client, so it is freed when the file is closed */
+    WdmAudCloseHandles(pClient);
 
     /* complete request */
     Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -406,6 +401,8 @@ DriverEntry(
 )
 {
     DPRINT("Wdmaud.sys loaded\n");
+
+    WdmAudInitializeMixerLock();
 
     Driver->DriverUnload = WdmAudUnload;
 

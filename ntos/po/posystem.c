@@ -834,6 +834,9 @@ PoInitSystem(
         if (KeLoaderBlock != NULL)
             PopHiberCaptureLoaderBlock(KeLoaderBlock);
 
+        /* The boot drivers have registered their sleep states by now; without S4 this deletes an old file */
+        PopHiberStart();
+
         PopInitializeButtons();
         PopInitializePowerSource();
         PopInitializeThermalZones();

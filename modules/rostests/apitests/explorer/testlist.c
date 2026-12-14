@@ -27,11 +27,16 @@ extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
 extern void func_LiveTheme(void);
 extern void func_RoundShapes(void);
+extern void func_RunOnceCommand(void);
+extern void func_RunOnceEntries(void);
+extern void func_RunOnceLogon(void);
+extern void func_RunOnceSetup(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_DockRunningDots(void);
+extern void func_TaskPreview(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
@@ -66,11 +71,16 @@ const struct test winetest_testlist[] =
     { "OpenFolderHotkey", func_OpenFolderHotkey },
     { "LiveTheme", func_LiveTheme },
     { "RoundShapes", func_RoundShapes },
+    { "RunOnceCommand", func_RunOnceCommand },
+    { "RunOnceEntries", func_RunOnceEntries },
+    { "RunOnceLogon", func_RunOnceLogon },
+    { "RunOnceSetup", func_RunOnceSetup },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
     { "DockRunningDots", func_DockRunningDots },
+    { "TaskPreview", func_TaskPreview },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },

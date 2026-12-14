@@ -653,7 +653,6 @@ VpCreateSecondaryAdapter(
         ERR_(VIDEOPRT, "Secondary adapter enumeration failed: 0x%08x\n", Status);
         if (RootExtension->NumberOfSecondaryDisplays > 0)
             RootExtension->NumberOfSecondaryDisplays--;
-        IoDeleteDevice(NewDeviceObject);
         return Status;
     }
 

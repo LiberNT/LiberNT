@@ -1081,7 +1081,7 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     USHORT Function;
     PUSBPORT_DEVICE_HANDLE DeviceHandle;
-    NTSTATUS Status = STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
 
     ASSERT(Urb);
 
@@ -1101,6 +1101,9 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
 
         DPRINT1("USBPORT_HandleSubmitURB: Unknown URB function - %x !!!\n",
                Function);
+
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
         return Status;
     }
@@ -1217,8 +1220,9 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
 
         case URB_FUNCTION_GET_MS_FEATURE_DESCRIPTOR:
             DPRINT1("USBPORT_HandleSubmitURB: URB_FUNCTION_GET_MS_FEATURE_DESCRIPTOR (0x2A) NOT_SUPPORTED\n");
-            return USBPORT_USBDStatusToNtStatus(Urb,
-                                                USBD_STATUS_INVALID_URB_FUNCTION);
+            Status = USBPORT_USBDStatusToNtStatus(Urb,
+                                                  USBD_STATUS_INVALID_URB_FUNCTION);
+            break;
 
         case URB_FUNCTION_GET_STATUS_FROM_DEVICE:
         case URB_FUNCTION_GET_STATUS_FROM_INTERFACE:
@@ -1283,7 +1287,8 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
         case URB_FUNCTION_ISOCH_TRANSFER_USING_CHAINED_MDL:
             DPRINT1("USBPORT_HandleSubmitURB: stream/chained-MDL URB function 0x%02X NOT_SUPPORTED\n",
                     Function);
-            return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            Status = USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            break;
 
         case URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL:
             Status = USBPORT_SyncResetPipeAndClearStall(PdoExtension->FdoDevice,
@@ -1340,19 +1345,23 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
 
         case URB_FUNCTION_TAKE_FRAME_LENGTH_CONTROL:
             DPRINT1("USBPORT_HandleSubmitURB: URB_FUNCTION_TAKE_FRAME_LENGTH_CONTROL (0x03) NOT_SUPPORTED\n");
-            return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            Status = USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            break;
 
         case URB_FUNCTION_RELEASE_FRAME_LENGTH_CONTROL:
             DPRINT1("USBPORT_HandleSubmitURB: URB_FUNCTION_RELEASE_FRAME_LENGTH_CONTROL (0x04) NOT_SUPPORTED\n");
-            return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            Status = USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            break;
 
         case URB_FUNCTION_GET_FRAME_LENGTH:
             DPRINT1("USBPORT_HandleSubmitURB: URB_FUNCTION_GET_FRAME_LENGTH (0x05) NOT_SUPPORTED\n");
-            return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            Status = USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            break;
 
         case URB_FUNCTION_SET_FRAME_LENGTH:
             DPRINT1("USBPORT_HandleSubmitURB: URB_FUNCTION_SET_FRAME_LENGTH (0x06) NOT_SUPPORTED\n");
-            return USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            Status = USBPORT_USBDStatusToNtStatus(Urb, USBD_STATUS_NOT_SUPPORTED);
+            break;
 
         default:
             DPRINT1("USBPORT_HandleSubmitURB: Unknown URB Function - %x\n",
@@ -1364,6 +1373,8 @@ USBPORT_HandleSubmitURB(IN PDEVICE_OBJECT PdoDevice,
             //URB_FUNCTION_RESERVE_0X002D
             //URB_FUNCTION_RESERVE_0X002E
             //URB_FUNCTION_RESERVE_0X002F
+            Status = USBPORT_USBDStatusToNtStatus(Urb,
+                                                  USBD_STATUS_INVALID_URB_FUNCTION);
             break;
     }
 

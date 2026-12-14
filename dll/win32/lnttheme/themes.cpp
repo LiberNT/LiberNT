@@ -657,7 +657,9 @@ PublishMenuGlass(VOID)
     HLNTSTYLE Style = NULL;
     HBITMAP Frame = NULL;
     BITMAP Bitmap;
-    ULONG Blur = 0, Saturation = 0, Alpha = 0, Pixel = 0, Luma = 0;
+    ULONG Blur = 0, Saturation = 0, Alpha = 0, Pixel = 0;
+    std::vector<RECT> Cells;
+    std::vector<ULONG> Luma;
     COLORREF Tint;
 
     if (!Glass)
@@ -703,11 +705,13 @@ PublishMenuGlass(VOID)
                                                           LNT_GLASS_GRID_ROWS);
                 Cell.bottom = Monitor.rcMonitor.top + MulDiv(Monitor.rcMonitor.bottom - Monitor.rcMonitor.top, Row + 1,
                                                              LNT_GLASS_GRID_ROWS);
-                Luma = 500;
-                LntThemeGetWallpaperLuma(Style, &Cell, &Luma);
-                Glass->bLuma[Row][Column] = (BYTE)((std::min)((ULONG)LNT_GLASS_LUMA_MAX, Luma) / 4);
+                Cells.push_back(Cell);
             }
         }
+        WallpaperLumaCells(Style, &Monitor.rcMonitor, Cells, Luma);
+        for (size_t Index = 0; Index < Luma.size(); Index++)
+            Glass->bLuma[Index / LNT_GLASS_GRID_COLUMNS][Index % LNT_GLASS_GRID_COLUMNS] =
+                (BYTE)((std::min)((ULONG)LNT_GLASS_LUMA_MAX, Luma[Index]) / 4);
     }
     if (Frame)
         DeleteObject(Frame);

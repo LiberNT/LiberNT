@@ -754,7 +754,7 @@ User32DefWindowProc(HWND hWnd,
                     }
                     else
                     {
-                        ButtonWidth = GetSystemMetrics(SM_CXSIZE);
+                        ButtonWidth = GetSystemMetrics(SM_CYSIZE);
                         ButtonHeight = GetSystemMetrics(SM_CYSIZE) - 2;
                     }
 

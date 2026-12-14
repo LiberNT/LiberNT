@@ -540,6 +540,7 @@ NtUserEnumDisplayDevices(
     TRACE("Enter NtUserEnumDisplayDevices(%wZ, %lu)\n",
           pustrDevice, iDevNum);
 
+    RtlZeroMemory(&dispdev, sizeof(dispdev));
     dispdev.cb = sizeof(dispdev);
 
     if (pustrDevice)
@@ -588,7 +589,8 @@ NtUserEnumDisplayDevices(
             ProbeForWrite(&pDisplayDevice->cb, sizeof(DWORD), 1);
 
             /* Check the buffer size */
-            cbOut = min(pDisplayDevice->cb, sizeof(dispdev));
+            cbOut = ReadULongNoFence(&pDisplayDevice->cb);
+            cbOut = min(cbOut, sizeof(dispdev));
             if (cbOut)
             {
                 /* Probe the output buffer */
@@ -613,6 +615,21 @@ NtUserEnumDisplayDevices(
     return Status;
 }
 
+/* Without a name the settings are those of the main display, not of the PDEV that spans all of them */
+static PPDEVOBJ
+UserGetDisplaySettingsPDEV(
+    _In_opt_ PUNICODE_STRING pustrDevice)
+{
+    PPDEVOBJ ppdev;
+
+    if (pustrDevice != NULL || gpmdev == NULL || gpmdev->cDev < 2)
+        return EngpGetPDEV(pustrDevice);
+    ppdev = MultiPrimaryDisplay(gpmdev);
+    ASSERT(ppdev != NULL && ppdev->pGraphicsDevice != NULL);
+    PDEVOBJ_vReference(ppdev);
+    return ppdev;
+}
+
 NTSTATUS
 NTAPI
 UserEnumCurrentDisplaySettings(
@@ -631,7 +648,7 @@ UserEnumCurrentDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
 
     /* Get the PDEV for the device */
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (!ppdev)
     {
         /* No device found */
@@ -692,7 +709,7 @@ UserEnumDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
     }
 
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (ppdev)
     {
         /* let's politely ask the driver for an updated mode list,
@@ -1228,11 +1245,11 @@ UserUpdateDisplayInfo(
 {
     TEXTMETRICW tmw;
 
-    /* Update the system metrics */
-    InitMetrics();
-
     /* Set new size of the monitor */
     UserUpdateMonitorSize((HDEV)ppdev);
+
+    /* Update the system metrics */
+    InitMetrics();
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
@@ -1979,6 +1996,7 @@ NtUserChangeDisplaySettings(
     UNICODE_STRING ustrDevice;
     UNICODE_STRING ustrCaptured;
     DEVMODEW dmLocal;
+    WORD wSize;
     LONG lRet;
 
     if (IntIsJobUiLimited(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
@@ -2038,14 +2056,16 @@ NtUserChangeDisplaySettings(
         _SEH2_TRY
         {
             /* Probe the size field of the structure */
-            ProbeForRead(lpDevMode, sizeof(dmLocal.dmSize), 1);
+            wSize = ProbeForReadUshort(&lpDevMode->dmSize);
 
             /* Calculate usable size */
-            dmLocal.dmSize = min(sizeof(dmLocal), lpDevMode->dmSize);
+            wSize = min(wSize, sizeof(dmLocal));
 
             /* Probe and copy the full DEVMODE */
-            ProbeForRead(lpDevMode, dmLocal.dmSize, 1);
-            RtlCopyMemory(&dmLocal, lpDevMode, dmLocal.dmSize);
+            ProbeForRead(lpDevMode, wSize, 1);
+            RtlZeroMemory(&dmLocal, sizeof(dmLocal));
+            RtlCopyMemory(&dmLocal, lpDevMode, wSize);
+            dmLocal.dmSize = wSize;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {

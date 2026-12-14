@@ -20,7 +20,7 @@ def function(result, name):
     return match.group(0) if match else ''
 
 
-gate = function('static BOOLEAN', 'DxgkpDisplayRefusesMapping')
+gate = function('static BOOLEAN', r'DxgkpDisplayRefuses\w+')
 entry = function('BOOLEAN', 'DxgkDisplayDispatchIoctl')
 if not entry:
     raise RuntimeError('DxgkDisplayDispatchIoctl was not found in display.c')
@@ -49,6 +49,8 @@ typedef struct { int Kind; } DEVICE_OBJECT, *PDEVICE_OBJECT, *PDXGKP_SOURCE_DISP
 #define STATUS_SUCCESS 0
 #define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
 #define IOCTL_VIDEO_QUERY_CURRENT_MODE 0x230408
+#define IOCTL_VIDEO_ENUM_MONITOR_PDO 0x230018
+#define IOCTL_VIDEO_INIT_WIN32K_CALLBACKS 0x23001C
 #define IOCTL_VIDEO_MAP_VIDEO_MEMORY 0x230458
 #define IOCTL_VIDEO_UNMAP_VIDEO_MEMORY 0x23045C
 #define IoGetCurrentIrpStackLocation(i) ((i)->Stack)
@@ -103,6 +105,10 @@ int main(void)
     {
         Case("a program maps the framebuffer", Kind, IOCTL_VIDEO_MAP_VIDEO_MEMORY, IRP_MJ_DEVICE_CONTROL, UserMode, 0);
         Case("a program unmaps the framebuffer", Kind, IOCTL_VIDEO_UNMAP_VIDEO_MEMORY, IRP_MJ_DEVICE_CONTROL, UserMode, 0);
+        Case("a program asks for the monitor devices", Kind, IOCTL_VIDEO_ENUM_MONITOR_PDO, IRP_MJ_DEVICE_CONTROL, UserMode, 0);
+        Case("a program registers as win32k", Kind, IOCTL_VIDEO_INIT_WIN32K_CALLBACKS, IRP_MJ_DEVICE_CONTROL, UserMode, 0);
+        Case("win32k asks for the monitor devices", Kind, IOCTL_VIDEO_ENUM_MONITOR_PDO, IRP_MJ_DEVICE_CONTROL, KernelMode, 1);
+        Case("win32k registers", Kind, IOCTL_VIDEO_INIT_WIN32K_CALLBACKS, IRP_MJ_DEVICE_CONTROL, KernelMode, 1);
         Case("a program reads the display mode", Kind, IOCTL_VIDEO_QUERY_CURRENT_MODE, IRP_MJ_DEVICE_CONTROL, UserMode, 1);
         Case("the display driver unmaps the framebuffer", Kind, IOCTL_VIDEO_UNMAP_VIDEO_MEMORY, IRP_MJ_DEVICE_CONTROL, KernelMode, 1);
         Case("the display driver maps the framebuffer", Kind, IOCTL_VIDEO_MAP_VIDEO_MEMORY, IRP_MJ_DEVICE_CONTROL, KernelMode, 1);

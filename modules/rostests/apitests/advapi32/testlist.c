@@ -4,6 +4,7 @@
 
 extern void func_TraceCallback(void);
 extern void func_BcdStoreAccess(void);
+extern void func_SamHiveAccess(void);
 extern void func_AddMandatoryAce(void);
 extern void func_ControlServiceEx(void);
 extern void func_CopySid(void);
@@ -60,6 +61,7 @@ extern void func_RegLoadAppKey(void);
 extern void func_RegLoadMUIString(void);
 extern void func_RegOpenKeyExW(void);
 extern void func_RegOpenKeyTransacted(void);
+extern void func_RegOverridePredefKey(void);
 extern void func_RegQueryInfoKey(void);
 extern void func_PerfData(void);
 extern void func_RegQueryValueExW(void);
@@ -76,6 +78,7 @@ extern void func_ServiceProcessAccess(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
+extern void func_LsaAccountRights(void);
 extern void func_LsaLookupPolicy(void);
 extern void func_LsaPipeSecurity(void);
 extern void func_LsaPipeSecurityChild(void);
@@ -109,6 +112,7 @@ const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
     { "BcdStoreAccess", func_BcdStoreAccess },
+    { "SamHiveAccess", func_SamHiveAccess },
     { "AddMandatoryAce", func_AddMandatoryAce },
     { "ControlServiceEx", func_ControlServiceEx },
     { "CopySid", func_CopySid },
@@ -166,6 +170,7 @@ const struct test winetest_testlist[] =
     { "RegQueryInfoKey", func_RegQueryInfoKey },
     { "RegOpenKeyExW", func_RegOpenKeyExW },
     { "RegOpenKeyTransacted", func_RegOpenKeyTransacted },
+    { "RegOverridePredefKey", func_RegOverridePredefKey },
     { "PerfData", func_PerfData },
     { "RegQueryValueExW", func_RegQueryValueExW },
     { "RestrictedTokenUser", func_RestrictedTokenUser },
@@ -181,6 +186,7 @@ const struct test winetest_testlist[] =
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
+    { "LsaAccountRights", func_LsaAccountRights },
     { "LsaLookupPolicy", func_LsaLookupPolicy },
     { "LsaPipeSecurity", func_LsaPipeSecurity },
     { "LsaPipeSecurityChild", func_LsaPipeSecurityChild },

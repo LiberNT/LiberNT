@@ -11,9 +11,11 @@ list(APPEND SOURCE
     OpenFolderHotkey.c
     LiveTheme.c
     RoundShapes.c
+    RunOnce.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c
+    TaskPreview.c
     TaskbarGrouping.c
     TrayChevron.c
     VolumeOsd.c
