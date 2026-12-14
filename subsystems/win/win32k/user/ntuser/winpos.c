@@ -3963,7 +3963,7 @@ co_WinPosSearchChildren(
     /* DWM's visible fullscreen GPU output is a scanout carrier rather than
      * an input surface.  Let hit testing continue to the real application
      * windows below it. */
-    if (IntCompositionIsGpuOutputWindow(ScopeWin))
+    if (IntCompositionOwnsWindow(ScopeWin))
     {
         return NULL;
     }
