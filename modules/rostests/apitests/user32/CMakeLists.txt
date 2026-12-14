@@ -186,6 +186,7 @@ list(APPEND SOURCE
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
     SendMessageInvalidNestedPointer.c
+    SendMessageNoStructure.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c
