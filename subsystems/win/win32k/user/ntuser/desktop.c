@@ -3906,7 +3906,8 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     }
 
     /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground)
+    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground &&
+        pti->MessageQueue->cThreads == 1)
     {
         // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
         IntSetFocusMessageQueue(NULL);

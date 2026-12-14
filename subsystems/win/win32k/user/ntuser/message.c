@@ -3285,6 +3285,12 @@ NtUserPostThreadMessage(DWORD idThread,
 
     if ( Status == STATUS_SUCCESS )
     {
+        if (!IntIsThreadInCurrentSession(peThread))
+        {
+            ObDereferenceObject( peThread );
+            EngSetLastError(ERROR_INVALID_THREAD_ID);
+            goto exit;
+        }
         pThread = (PTHREADINFO)peThread->Tcb.Win32Thread;
         if( !pThread ||
             !pThread->MessageQueue ||
