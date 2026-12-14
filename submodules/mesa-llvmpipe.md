@@ -38,8 +38,13 @@ downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
   user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
   Lavapipe. The adapter's registration names them; without them, Direct3D
   devices on Basic Render and WARP are refused.
-- The Mesa, LLVM and DirectX-Headers licenses under
-  `reactos/3rdParty/mesa-llvmpipe`.
+- The Mesa, LLVM and DirectX-Headers licenses in
+  `reactos/3rdParty/mesa-llvmpipe-licenses.zip`.
+
+Amd64 and arm64 Clang builds package the two Direct3D drivers and the licenses
+by default (`SOFTGPU_D3D_PAYLOAD`), with or without `ENABLE_MESA_LLVMPIPE`:
+the desktop compositor draws with Direct3D. `MESA_SOFTGPU_D3D=ON` builds them
+from source instead.
 
 `mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
 uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`

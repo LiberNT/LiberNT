@@ -4557,10 +4557,10 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
             IDXGIOutput_Release(output);
             return DXGI_ERROR_INVALID_CALL;
         }
-        if (!swapchain->desc.Width)
-            swapchain->desc.Width = client_rect.right;
-        if (!swapchain->desc.Height)
-            swapchain->desc.Height = client_rect.bottom;
+        if (!swapchain->desc.Width && !(swapchain->desc.Width = client_rect.right))
+            swapchain->desc.Width = 8;
+        if (!swapchain->desc.Height && !(swapchain->desc.Height = client_rect.bottom))
+            swapchain->desc.Height = 8;
         swapchain->backend_desc.Width = swapchain->desc.Width;
         swapchain->backend_desc.Height = swapchain->desc.Height;
     }
