@@ -58,12 +58,13 @@ static int create_unknownsid(WELL_KNOWN_SID_TYPE type, PSID *sid,
     *sid = NULL;
 
     status = CreateWellKnownSid(type, NULL, *sid, sid_len);
+    error = GetLastError();
     dprintf(ACLLVL, "create_unknownsid: CreateWellKnownSid type %d returned %d "
             "GetLastError %d sid len %d needed\n", type, status, 
-            GetLastError(), *sid_len); 
+            error, *sid_len); 
     if (status) 
         return ERROR_INTERNAL_ERROR;
-    status = GetLastError();
+    status = error;
     if (status != ERROR_INSUFFICIENT_BUFFER) 
         return status;
     *sid = malloc(*sid_len);
@@ -102,13 +103,14 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
 
     *sid = NULL;
     status = LookupAccountName(NULL, name, NULL, sid_len, NULL, &tmp, &sid_type);
+    lookup_error = GetLastError();
     dprintf(ACLLVL, "map_name_2_sid: LookupAccountName for %s returned %d "
             "GetLastError %d name len %d domain len %d\n", name, status, 
-            GetLastError(), *sid_len, tmp); 
+            lookup_error, *sid_len, tmp); 
     if (status)
         return ERROR_INTERNAL_ERROR;
 
-    status = GetLastError();
+    status = lookup_error;
     switch(status) {
     case ERROR_INSUFFICIENT_BUFFER:
         *sid = malloc(*sid_len);
