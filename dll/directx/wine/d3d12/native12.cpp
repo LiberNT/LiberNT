@@ -722,10 +722,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
         return DXGI_ERROR_UNSUPPORTED;
-    D3D12DDI_3DPIPELINESUPPORT1_DATA_0081 support = { D3D12DDI_3DPIPELINELEVEL_12_2, pipeline_level };
-    if (SUCCEEDED(QueryCaps(D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1, NULL, &support, sizeof(support)))
-            && support.MaximumDriverSupportedFeatureLevel > pipeline_level)
-        pipeline_level = support.MaximumDriverSupportedFeatureLevel;
+    D3D12DDI_3DPIPELINESUPPORT1_DATA_0081 support = { NATIVE12_MAXIMUM_PIPELINE_LEVEL, pipeline_level };
+    hr = QueryCaps(D3D12DDICAPS_TYPE_0081_3DPIPELINESUPPORT1, NULL, &support, sizeof(support));
+    pipeline_level = Native12SelectPipelineLevel(pipeline_level, hr, support.MaximumDriverSupportedFeatureLevel);
     feature_level = Native12LevelFromPipeline(pipeline_level);
     if (!feature_level || feature_level < minimum_level) return DXGI_ERROR_UNSUPPORTED;
 

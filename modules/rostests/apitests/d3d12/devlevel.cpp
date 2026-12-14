@@ -22,15 +22,34 @@ static BOOL MeetsLevel122(ID3D12Device *Device)
     const UINT Immediate = D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT | D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE
             | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE;
 
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &Options1, sizeof(Options1));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS2, &Options2, sizeof(Options2));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &Options3, sizeof(Options3));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &Options5, sizeof(Options5));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &Options6, sizeof(Options6));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &Options7, sizeof(Options7));
-    Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS8, &Options8, sizeof(Options8));
-    Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &Model, sizeof(Model));
+    const struct
+    {
+        D3D12_FEATURE Feature;
+        void *Data;
+        UINT Size;
+    }
+    Queries[] =
+    {
+        { D3D12_FEATURE_D3D12_OPTIONS, &Options, sizeof(Options) },
+        { D3D12_FEATURE_D3D12_OPTIONS1, &Options1, sizeof(Options1) },
+        { D3D12_FEATURE_D3D12_OPTIONS2, &Options2, sizeof(Options2) },
+        { D3D12_FEATURE_D3D12_OPTIONS3, &Options3, sizeof(Options3) },
+        { D3D12_FEATURE_D3D12_OPTIONS5, &Options5, sizeof(Options5) },
+        { D3D12_FEATURE_D3D12_OPTIONS6, &Options6, sizeof(Options6) },
+        { D3D12_FEATURE_D3D12_OPTIONS7, &Options7, sizeof(Options7) },
+        { D3D12_FEATURE_D3D12_OPTIONS8, &Options8, sizeof(Options8) },
+        { D3D12_FEATURE_SHADER_MODEL, &Model, sizeof(Model) },
+    };
+    BOOL Answered = TRUE;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Queries); ++Index)
+    {
+        HRESULT Hr = Device->CheckFeatureSupport(Queries[Index].Feature, Queries[Index].Data, Queries[Index].Size);
+
+        ok(Hr == S_OK, "feature %d: CheckFeatureSupport returned %#lx\n", Queries[Index].Feature, Hr);
+        Answered &= Hr == S_OK;
+    }
+    if (!Answered) return FALSE;
     return Options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3 && Options.TiledResourcesTier >= D3D12_TILED_RESOURCES_TIER_3
             && Options.ConservativeRasterizationTier >= D3D12_CONSERVATIVE_RASTERIZATION_TIER_3 && Options.OutputMergerLogicOp
             && Options.VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation
@@ -122,6 +141,7 @@ START_TEST(devlevel)
         if (device) device->Release();
         hr = S_OK;
     }
+    else skip("the adapter does not meet level 12_2\n");
     for (UINT i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(levels); ++i)
     {
         HRESULT above;
