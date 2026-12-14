@@ -200,6 +200,7 @@ list(APPEND SOURCE
     SetWindowPlacement.c
     SharedInputLanguage.c
     ShellHookDestroy.c
+    ShellHookFullScreen.c
     SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
