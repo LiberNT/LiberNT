@@ -746,6 +746,9 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VidMmDestroyWorkerCount;
     volatile LONG               VidMmDestroyQueuesBlocked;
     KEVENT                      VidMmDestroyWorkersDrainedEvent;
+    /* Devices that a worker is finishing, and the event that tells there are none. Protected by AdapterMutex. */
+    ULONG                       DeviceFinisherCount;
+    KEVENT                      DeviceFinishersDrainedEvent;
 
     /* Current adapter lifecycle state. */
     DXGKRNL_ADAPTER_STATE       State;
@@ -1582,6 +1585,16 @@ C_ASSERT((DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY & (DXGK_SUBMITTED_FENCE_IDENTIT
 #define DXGKRNL_ADAPTER_FROM_DEVOBJ(DevObj) \
     ((PDXGKRNL_ADAPTER)((DevObj)->DeviceExtension))
 
+/* A destroyed allocation goes through these before its memory is given back. */
+typedef enum _DXGKVMM_RETIREMENT_STATE
+{
+    DxgkVmmRetirementNone = 0,
+    DxgkVmmRetirementHeld,     /* behind work that was queued before the request */
+    DxgkVmmRetirementDeferred, /* the work has ended, but the adapter admits no destroy worker */
+    DxgkVmmRetirementCounted,  /* admitted: draining the workers waits for it */
+    DxgkVmmRetirementStates
+} DXGKVMM_RETIREMENT_STATE;
+
 /* ========================================================================
  * DXGKRNL_DEVICE — Per-D3D logical device
  *
@@ -1710,6 +1723,14 @@ struct _DXGKRNL_DEVICE
     ULONG                       WindowBltShare;
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
+
+    /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
+     * The event is set on every change; the device stays until no batch is admitted. */
+    ULONG                       RetirementCounts[DxgkVmmRetirementStates];
+    KEVENT                      RetirementEvent;
+    /* Destroyed, but its memory stands behind queued work: the last destroy batch finishes it. Protected by AdapterMutex. */
+    BOOLEAN                     LeftToDestroyBatches;
+    WORK_QUEUE_ITEM             FinishWorkItem;
 };
 
 /* A published overlay owns its device and displayed-allocation references. */
@@ -5008,6 +5029,25 @@ NTSTATUS
 DxgkProcessWaitForQueuedWork(
     _In_ PDXGKRNL_PROCESS ProcessRecord,
     _In_ ULONG TimeoutMs);
+
+/* AdapterMutex is held and the device is off the adapter's list. */
+VOID
+DxgkQueueDeviceFinisher(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
+ULONG
+DxgkProcessDeviceCount(
+    _In_ PDXGKRNL_PROCESS ProcessRecord);
+
+/* Counts in Pending every marker that is placed; Reached takes it off again. */
+VOID
+DxgkProcessPlaceWorkMarkers(
+    _In_ PDXGKRNL_PROCESS ProcessRecord,
+    _Out_writes_(Capacity) PDXGK_DEVICE_WORK_MARKER Markers,
+    _In_ ULONG Capacity,
+    _In_ PDXGK_DEVICE_WORK_REACHED Reached,
+    _In_ PVOID Context,
+    _Inout_ volatile LONG *Pending);
 
 VOID
 DxgkDeviceBeginDestroy(

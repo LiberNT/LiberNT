@@ -18,6 +18,7 @@ extern void func_format_rules(void);
 extern void func_device_commit(void);
 extern void func_coverage(void);
 extern void func_depth_views(void);
+extern void func_destroy_queued(void);
 extern void func_device_flags(void);
 extern void func_draw_auto(void);
 extern void func_draw_cost(void);
@@ -113,6 +114,7 @@ const struct test winetest_testlist[] =
     { "device_commit", func_device_commit },
     { "coverage", func_coverage },
     { "depth_views", func_depth_views },
+    { "destroy_queued", func_destroy_queued },
     { "device_flags", func_device_flags },
     { "draw_auto", func_draw_auto },
     { "draw_cost", func_draw_cost },
