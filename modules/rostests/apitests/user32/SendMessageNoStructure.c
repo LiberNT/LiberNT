@@ -140,7 +140,7 @@ static VOID TestDelivery(PCSTR Name, HWND hWnd, BOOL OtherThread)
         s_Calls = 0;
         Reply = 0;
         Result = SendMessageTimeoutW(hWnd, s_Msg, s_Messages[i].wParam, 0, SMTO_NORMAL, 5000, &Reply);
-        ok(Result == Expected, "%s: %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, Result);
+        ok(Result == Expected, "%s: %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, (ptrdiff_t)Result);
         ok(s_Calls == (ULONG)Expected, "%s: %s wParam 0x%Ix delivered %lu times\n", Name, s_Messages[i].Name,
            s_Messages[i].wParam, s_Calls);
         s_Msg = 0;
@@ -158,12 +158,12 @@ static VOID TestSystemWindow(PCSTR Name, HWND hWnd)
         if (s_Messages[i].SameThread || s_Messages[i].Msg == LB_GETSELITEMS || s_Messages[i].Msg == LB_GETITEMRECT)
             continue;
         Result = SendMessageW(hWnd, s_Messages[i].Msg, s_Messages[i].wParam, 0);
-        ok(Result == 0, "%s: %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, Result);
+        ok(Result == 0, "%s: %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, (ptrdiff_t)Result);
         Result = SendMessageA(hWnd, s_Messages[i].Msg, s_Messages[i].wParam, 0);
-        ok(Result == 0, "%s: ANSI %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, Result);
+        ok(Result == 0, "%s: ANSI %s wParam 0x%Ix returned %Id\n", Name, s_Messages[i].Name, s_Messages[i].wParam, (ptrdiff_t)Result);
     }
     Result = SendMessageW(hWnd, WM_CREATE, 0, 0);
-    ok(Result == 0, "%s: WM_CREATE returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: WM_CREATE returned %Id\n", Name, (ptrdiff_t)Result);
     ok(IsWindow(hWnd), "%s: the window is gone\n", Name);
 }
 
