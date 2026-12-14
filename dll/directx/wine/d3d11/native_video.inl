@@ -203,6 +203,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::GetVideoDecoderProfile(UINT index, GUID 
 {
     if (!profile || !video_decoding) return E_INVALIDARG;
     NativeLock guard(this);
+    const UINT count = GetVideoDecoderProfileCount();
+    if (index > count) return E_INVALIDARG;
+    /* The index one past the last profile is accepted, but names none. */
+    *profile = GUID_NULL;
+    if (index == count) return S_OK;
     BeginCall();
     video_functions.pfnGetVideoDecoderProfile(driver_device, index, profile);
     return operation_error;
@@ -349,7 +354,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetDecoderBuffer(ID3D11VideoDecoder *de
     if (!native || !size || !data || !NativeDecoderBufferSlot(type, &slot)) return E_INVALIDARG;
     NativeLock guard(device);
     NativeBuffer *buffer = native->buffers[slot];
-    if (!buffer || native->mapped[slot]) return E_INVALIDARG;
+    if (!buffer) return E_INVALIDARG;
+    if (native->mapped[slot]) return DXGI_ERROR_INVALID_CALL;
     D3D10DDI_MAPPED_SUBRESOURCE result = {};
     device->BeginCall();
     if (native->staging[slot])
@@ -372,7 +378,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::ReleaseDecoderBuffer(ID3D11VideoDecoder
     UINT slot;
     if (!native || !NativeDecoderBufferSlot(type, &slot)) return E_INVALIDARG;
     NativeLock guard(device);
-    if (!native->buffers[slot] || !native->mapped[slot]) return E_INVALIDARG;
+    if (!native->buffers[slot]) return E_INVALIDARG;
+    if (!native->mapped[slot]) return DXGI_ERROR_INVALID_CALL;
     device->BeginCall();
     native->Unmap(slot);
     return device->operation_error;

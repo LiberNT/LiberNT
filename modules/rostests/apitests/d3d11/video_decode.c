@@ -321,6 +321,8 @@ static BOOL HasProfile(const GUID *Profile)
     UINT i;
     HRESULT hr;
 
+    hr = ID3D11VideoDevice_GetVideoDecoderProfile(Video, Count + 1, &Guid);
+    ok(hr == E_INVALIDARG, "GetVideoDecoderProfile(%u) past the end returned 0x%08lx\n", Count + 1, hr);
     for (i = 0; i < Count; ++i)
     {
         hr = ID3D11VideoDevice_GetVideoDecoderProfile(Video, i, &Guid);
@@ -408,8 +410,8 @@ static void FillPictureParameters(DXVA_PicParams_H264 *Params)
 static BOOL FillBuffer(ID3D11VideoDecoder *Decoder, D3D11_VIDEO_DECODER_BUFFER_TYPE Type, const void *Data,
                        UINT Size, UINT Padded, D3D11_VIDEO_DECODER_BUFFER_DESC *Desc)
 {
-    void *Buffer = NULL;
-    UINT BufferSize = 0;
+    void *Buffer = NULL, *Again = NULL;
+    UINT BufferSize = 0, AgainSize = 0;
     HRESULT hr;
 
     hr = ID3D11VideoContext_GetDecoderBuffer(VideoContext, Decoder, Type, &BufferSize, &Buffer);
@@ -423,8 +425,12 @@ static BOOL FillBuffer(ID3D11VideoDecoder *Decoder, D3D11_VIDEO_DECODER_BUFFER_T
         ZeroMemory(Buffer, Padded);
         memcpy(Buffer, Data, Size);
     }
+    hr = ID3D11VideoContext_GetDecoderBuffer(VideoContext, Decoder, Type, &AgainSize, &Again);
+    ok(hr == DXGI_ERROR_INVALID_CALL, "GetDecoderBuffer(%u) of a mapped buffer returned 0x%08lx\n", Type, hr);
     hr = ID3D11VideoContext_ReleaseDecoderBuffer(VideoContext, Decoder, Type);
     ok(hr == S_OK, "ReleaseDecoderBuffer(%u) returned 0x%08lx\n", Type, hr);
+    hr = ID3D11VideoContext_ReleaseDecoderBuffer(VideoContext, Decoder, Type);
+    ok(hr == DXGI_ERROR_INVALID_CALL, "second ReleaseDecoderBuffer(%u) returned 0x%08lx\n", Type, hr);
     ZeroMemory(Desc, sizeof(*Desc));
     Desc->BufferType = Type;
     Desc->DataSize = Padded;
