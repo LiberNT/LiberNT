@@ -39,6 +39,9 @@ included = extract("submodules/CMakeLists.txt",
                    r"^if\([^\n]*\)\n(?=    include\(mesa-llvmpipe-payload\.cmake\)\n)")
 packaged = extract("submodules/mesa-llvmpipe-payload.cmake", r"^    if\(NOT \w+ AND EXISTS [^\n]*\)\n")
 packaged = re.sub(r" AND EXISTS [^\n]*", ")", packaged)
+files = re.search(r"^set\(_payload_d3d_files .*?^endif\(\)$",
+                  (args.root / "submodules/mesa-llvmpipe-payload.cmake").read_text(encoding="utf-8"), re.M | re.S)
+files = files.group(0) if files else "set(_payload_d3d_files softgpud3d.dll softgpud3d12.dll)"
 
 failures = 0
 switch = ("OFF", "ON")
@@ -55,7 +58,8 @@ set(_mesa_softgpu_d3d OFF)
     endif()
 endif()
 set(_packaged OFF)
-{included}{packaged}        set(_packaged ON)
+{files}
+{included}{packaged}        set(_packaged "${{_payload_d3d_files}}")
     endif()
 endif()
 message(STATUS "built=${{_mesa_softgpu_d3d}} packaged=${{_packaged}}")
@@ -73,15 +77,15 @@ message(STATUS "built=${{_mesa_softgpu_d3d}} packaged=${{_packaged}}")
             (mesa / "CMakeLists.txt").touch()
         result = subprocess.run([args.cmake, f"-DREACTOS_SOURCE_DIR:PATH={directory}", *defines, "-P", str(path)],
                                 check=True, capture_output=True, text=True)
-    match = re.search(r"built=(ON|OFF) packaged=(ON|OFF)", result.stdout + result.stderr)
-    copies = match.groups().count("ON")
+    match = re.search(r"built=(ON|OFF) packaged=([\w.;]+)", result.stdout + result.stderr)
     from_source = feed == "ON" and (d3d == "ON" or (gallium == "ON" and llvmpipe == "ON" and source == "ON"))
     from_payload = not from_source and (payload != "OFF" or (llvmpipe == "ON" and source == "OFF"))
-    wanted = ("ON" if from_source else "OFF", "ON" if from_payload else "OFF")
+    payload_files = "softgpud3d.dll" + (";softgpud3d12.dll" if "ON" in (llvmpipe, d3d) else "")
+    wanted = ("ON" if from_source else "OFF", payload_files if from_payload else "OFF")
     if match.groups() != wanted:
         failures += 1
-        print(f"FAIL feed={feed} {' '.join(defines)}: built={match.group(1)} packaged={match.group(2)}, {copies} copies")
+        print(f"FAIL feed={feed} {' '.join(defines)}: built={match.group(1)} packaged={match.group(2)}, wanted {wanted}")
 
 if failures:
     raise SystemExit(f"{failures} of {len(configurations)} configurations package the wrong software Direct3D drivers")
-print("ok: every configuration has the software Direct3D drivers at most once, its own build first")
+print("ok: every configuration has the software Direct3D drivers it asks for at most once, its own build first")

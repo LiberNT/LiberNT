@@ -273,7 +273,7 @@ if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)
 endif()
 # TODO: images built with neither option have no WARP device
 cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
-                       "Package softgpud3d.dll and softgpud3d12.dll from the LiberNT release payload instead of building them" ON
+                       "Package softgpud3d.dll, the Basic Render Direct3D 10/11 driver, from the LiberNT release payload instead of building it" ON
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
