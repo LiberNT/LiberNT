@@ -396,6 +396,7 @@ KMT_TESTFUNC Test_IoCsqKM;
 KMT_TESTFUNC Test_IoNullDeviceKM;
 KMT_TESTFUNC Test_ZwDuplicateKM;
 KMT_TESTFUNC Test_ZwFileKM;
+KMT_TESTFUNC Test_ZwStubLayout;
 KMT_TESTFUNC Test_KeIpiKM;
 KMT_TESTFUNC Test_KeIrql;
 KMT_TESTFUNC Test_KeMutex;
@@ -1112,6 +1113,7 @@ const KMT_TEST TestList[] =
     { "RtlRandomKM",                        Test_RtlRandomKM },
     { "ZwDuplicateKM",                      Test_ZwDuplicateKM },
     { "ZwFileKM",                           Test_ZwFileKM },
+    { "ZwStubLayout",                       Test_ZwStubLayout },
     { "ZwSystemInfoKM",                     Test_ZwSystemInfoKM },
     { "RtlHashTableKM",                     Test_RtlHashTableKM },
     { "RtlMemoryKM",                        Test_RtlMemory },
