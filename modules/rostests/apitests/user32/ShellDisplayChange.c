@@ -10,16 +10,30 @@
 
 static const WCHAR DesktopKey[] = L"Control Panel\\Desktop";
 
+typedef struct _DESKTOP_PROBE
+{
+    POINT Point;
+    COLORREF Wallpaper;
+} DESKTOP_PROBE;
+
+typedef struct _DESKTOP_PROBES
+{
+    HWND Shell;
+    UINT Count;
+    DESKTOP_PROBE Probe[36];
+} DESKTOP_PROBES;
+
 static
 BOOL
-CreateRedBitmap(
-    _In_ PCWSTR Path)
+CreateBitmapFile(
+    _In_ PCWSTR Path,
+    _In_ DWORD Color)
 {
     struct
     {
         BITMAPINFOHEADER Info;
         DWORD Pixels[4];
-    } Image = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB }, { 0xFF0000, 0xFF0000, 0xFF0000, 0xFF0000 } };
+    } Image = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB }, { Color, Color, Color, Color } };
     BITMAPFILEHEADER Header = { 0x4D42, sizeof(Header) + sizeof(Image), 0, 0, sizeof(Header) + sizeof(Image.Info) };
     HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     DWORD Written;
@@ -56,84 +70,157 @@ ShownColor(
 }
 
 static
-UINT
-CheckDesktopIsRed(
-    _In_ HWND Shell,
-    _In_ PCSTR When)
+BOOL
+CALLBACK
+AddMonitorProbes(
+    _In_ HMONITOR Monitor,
+    _In_opt_ HDC Dc,
+    _In_ PRECT Rect,
+    _In_ LPARAM Context)
 {
-    int Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
-    UINT Index, Checked = 0;
+    DESKTOP_PROBES *Probes = (DESKTOP_PROBES *)Context;
+    UINT Index;
 
-    for (Index = 0; Index < 9; Index++)
+    for (Index = 0; Index < 9 && Probes->Count < ARRAYSIZE(Probes->Probe); Index++)
     {
-        POINT Probe = { Width * (1 + 4 * (Index % 3)) / 10, Height * (1 + 4 * (Index / 3)) / 10 };
-        COLORREF Color;
+        POINT Point = { Rect->left + (Rect->right - Rect->left) * (LONG)(1 + 4 * (Index % 3)) / 10,
+                        Rect->top + (Rect->bottom - Rect->top) * (LONG)(1 + 4 * (Index / 3)) / 10 };
 
-        if (GetAncestor(WindowFromPoint(Probe), GA_ROOT) != Shell)
-            continue;
-        Color = ShownColor(Shell, Probe);
-        /* Windows 11 shows colors up to one step off in a channel */
-        ok(GetRValue(Color) >= 0xFE && GetGValue(Color) <= 1 && GetBValue(Color) <= 1,
-           "%s the desktop shows 0x%06lx at %ld,%ld, expected red\n", When, Color, Probe.x, Probe.y);
-        Checked++;
+        if (GetAncestor(WindowFromPoint(Point), GA_ROOT) == Probes->Shell)
+            Probes->Probe[Probes->Count++].Point = Point;
     }
-    return Checked;
+    return TRUE;
+}
+
+static
+BOOL
+ShowWallpaper(
+    _In_ HWND Shell,
+    _In_ PCWSTR Path)
+{
+    if (!SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, SPIF_SENDCHANGE))
+        return FALSE;
+    return RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+/* Keeps the points whose color comes from the wallpaper: an icon or a text shows the same color on both wallpapers */
+static
+VOID
+KeepWallpaperProbes(
+    _Inout_ DESKTOP_PROBES *Probes)
+{
+    UINT Index, Kept = 0;
+
+    for (Index = 0; Index < Probes->Count; Index++)
+    {
+        COLORREF Color = ShownColor(Probes->Shell, Probes->Probe[Index].Point);
+
+        if (Color == CLR_INVALID || Color == Probes->Probe[Index].Wallpaper)
+            continue;
+        Probes->Probe[Kept].Point = Probes->Probe[Index].Point;
+        Probes->Probe[Kept++].Wallpaper = Color;
+    }
+    Probes->Count = Kept;
+}
+
+static
+LSTATUS
+ReadDesktopValue(
+    _In_ PCWSTR Name,
+    _Out_writes_bytes_(Size) PWSTR Value,
+    _In_ DWORD Size)
+{
+    return RegGetValueW(HKEY_CURRENT_USER, DesktopKey, Name, RRF_RT_REG_SZ, NULL, Value, &Size);
+}
+
+static
+VOID
+RestoreDesktopValue(
+    _In_ PCWSTR Name,
+    _In_ LSTATUS Had,
+    _In_ PCWSTR Value)
+{
+    LSTATUS Status;
+
+    if (Had == ERROR_SUCCESS)
+        Status = RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, Name, REG_SZ, Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        Status = RegDeleteKeyValueW(HKEY_CURRENT_USER, DesktopKey, Name);
+    ok(Status == ERROR_SUCCESS, "Restoring %S failed with %ld\n", Name, Status);
 }
 
 START_TEST(ShellDisplayChange)
 {
-    HWND Shell = GetShellWindow();
-    WCHAR Original[MAX_PATH + 1] = L"", Path[MAX_PATH], Style[16] = L"", Tile[16] = L"";
-    DWORD StyleSize = sizeof(Style), TileSize = sizeof(Tile);
+    static DESKTOP_PROBES Probes;
+    WCHAR Original[MAX_PATH + 1] = L"", Red[MAX_PATH], Blue[MAX_PATH], Style[64] = L"", Tile[64] = L"";
     LSTATUS HadStyle, HadTile;
     RECT Before, After;
     POINT Cursor;
-    UINT Checked;
+    UINT Index, Missing = 0;
 
-    if (!Shell || !GetWindowRect(Shell, &Before))
+    Probes.Shell = GetShellWindow();
+    if (!Probes.Shell || !GetWindowRect(Probes.Shell, &Before))
     {
         skip("There is no desktop window\n");
         return;
     }
-    if (!GetTempPathW(ARRAYSIZE(Path) - 16, Path) || !CreateRedBitmap(lstrcatW(Path, L"lnt_red.bmp")))
+    HadStyle = ReadDesktopValue(L"WallpaperStyle", Style, sizeof(Style));
+    HadTile = ReadDesktopValue(L"TileWallpaper", Tile, sizeof(Tile));
+    if ((HadStyle != ERROR_SUCCESS && HadStyle != ERROR_FILE_NOT_FOUND) || (HadTile != ERROR_SUCCESS && HadTile != ERROR_FILE_NOT_FOUND) ||
+        !SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(Original), Original, 0))
     {
-        skip("Cannot create the wallpaper\n");
+        skip("The wallpaper settings cannot be read and put back, %ld %ld\n", HadStyle, HadTile);
         return;
     }
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(Original), Original, 0);
-    HadStyle = RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", RRF_RT_REG_SZ, NULL, Style, &StyleSize);
-    HadTile = RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", RRF_RT_REG_SZ, NULL, Tile, &TileSize);
-    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, L"2", sizeof(L"2"));
-    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
+    if (!GetTempPathW(ARRAYSIZE(Red) - 16, Red) || !lstrcpyW(Blue, Red) || !CreateBitmapFile(lstrcatW(Red, L"lnt_red.bmp"), 0xFF0000) ||
+        !CreateBitmapFile(lstrcatW(Blue, L"lnt_blue.bmp"), 0x0000FF))
+    {
+        skip("Cannot create the wallpapers\n");
+        return;
+    }
     GetCursorPos(&Cursor);
     SetCursorPos(0, 0);
-    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_SENDCHANGE), "SPI_SETDESKWALLPAPER failed with %lu\n", GetLastError());
-    RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
-    Checked = CheckDesktopIsRed(Shell, "Before the display change");
+    ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, L"2", sizeof(L"2")), ERROR_SUCCESS);
+    ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0")), ERROR_SUCCESS);
 
-    /* The desktop paints while it still is where the old layout had it, outside every monitor of the new one */
-    ok(SetWindowPos(Shell, NULL, Before.left + GetSystemMetrics(SM_CXVIRTUALSCREEN), Before.top, 0, 0,
+    EnumDisplayMonitors(NULL, NULL, AddMonitorProbes, (LPARAM)&Probes);
+    ok(ShowWallpaper(Probes.Shell, Blue), "Showing the blue wallpaper failed with %lu\n", GetLastError());
+    for (Index = 0; Index < Probes.Count; Index++)
+        Probes.Probe[Index].Wallpaper = ShownColor(Probes.Shell, Probes.Probe[Index].Point);
+    ok(ShowWallpaper(Probes.Shell, Red), "Showing the red wallpaper failed with %lu\n", GetLastError());
+    KeepWallpaperProbes(&Probes);
+    trace("%d monitors, %u points show the wallpaper\n", GetSystemMetrics(SM_CMONITORS), Probes.Count);
+
+    /* The desktop paints outside every monitor, as it does when the layout changed before the desktop has followed it */
+    ok(SetWindowPos(Probes.Shell, NULL, Before.left + GetSystemMetrics(SM_CXVIRTUALSCREEN), Before.top, 0, 0,
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE), "SetWindowPos failed with %lu\n", GetLastError());
-    RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
-    SendMessageW(Shell, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
-    GetWindowRect(Shell, &After);
+    RedrawWindow(Probes.Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    ok(SetWindowPos(Probes.Shell, NULL, Before.left, Before.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW),
+       "SetWindowPos failed with %lu\n", GetLastError());
+    for (Index = 0; Index < Probes.Count; Index++)
+        Missing += ShownColor(Probes.Shell, Probes.Probe[Index].Point) != Probes.Probe[Index].Wallpaper;
+    if (!Missing)
+        skip("The wallpaper is not missing anywhere, %u points\n", Probes.Count);
+
+    SendMessageW(Probes.Shell, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+    GetWindowRect(Probes.Shell, &After);
     ok(EqualRect(&Before, &After), "The desktop window is at %ld,%ld-%ld,%ld, expected %ld,%ld-%ld,%ld\n", After.left, After.top,
        After.right, After.bottom, Before.left, Before.top, Before.right, Before.bottom);
-    ok_int(CheckDesktopIsRed(Shell, "After the display change"), Checked);
-    if (!Checked)
-        skip("Other windows cover the desktop\n");
+    for (Index = 0; Index < Probes.Count; Index++)
+    {
+        COLORREF Color = ShownColor(Probes.Shell, Probes.Probe[Index].Point);
 
-    if (HadStyle == ERROR_SUCCESS)
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, StyleSize);
-    else
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle");
-    if (HadTile == ERROR_SUCCESS)
-        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, TileSize);
-    else
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper");
-    SetWindowPos(Shell, NULL, Before.left, Before.top, Before.right - Before.left, Before.bottom - Before.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_SENDCHANGE);
-    RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+        ok(Color == Probes.Probe[Index].Wallpaper, "The desktop shows 0x%06lx at %ld,%ld, the wallpaper was 0x%06lx there\n", Color,
+           Probes.Probe[Index].Point.x, Probes.Probe[Index].Point.y, Probes.Probe[Index].Wallpaper);
+    }
+    trace("The wallpaper was missing at %u points\n", Missing);
+
+    RestoreDesktopValue(L"WallpaperStyle", HadStyle, Style);
+    RestoreDesktopValue(L"TileWallpaper", HadTile, Tile);
+    SetWindowPos(Probes.Shell, NULL, Before.left, Before.top, Before.right - Before.left, Before.bottom - Before.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    ok(ShowWallpaper(Probes.Shell, Original), "Restoring the wallpaper failed with %lu\n", GetLastError());
     SetCursorPos(Cursor.x, Cursor.y);
-    DeleteFileW(Path);
+    DeleteFileW(Red);
+    DeleteFileW(Blue);
 }
