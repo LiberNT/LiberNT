@@ -176,6 +176,7 @@ extern void func_LogicalToPhysicalPoint(void);
 extern void func_PrivateExtractIcons(void);
 extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
+extern void func_RemoveSubMenu(void);
 extern void func_RegisterHotKey(void);
 extern void func_RegisterClassEx(void);
 extern void func_RegisterDeviceNotification(void);
@@ -421,6 +422,7 @@ const struct test winetest_testlist[] =
     { "PrivateExtractIcons", func_PrivateExtractIcons },
     { "RealGetWindowClass", func_RealGetWindowClass },
     { "RedrawWindow", func_RedrawWindow },
+    { "RemoveSubMenu", func_RemoveSubMenu },
     { "RegisterHotKey", func_RegisterHotKey },
     { "RegisterClassEx", func_RegisterClassEx },
     { "RegisterDeviceNotification", func_RegisterDeviceNotification },
