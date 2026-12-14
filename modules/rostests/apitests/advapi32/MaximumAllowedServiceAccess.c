@@ -96,6 +96,34 @@ static void TestRestrictedMaximumAllowed(void)
         return;
     }
 
+    /* Check generic mapping separately from MAXIMUM_ALLOWED. */
+    {
+        SC_HANDLE hScm = OpenSCManagerW(NULL, NULL, GENERIC_READ);
+        ok(hScm != NULL, "restricted manager GENERIC_READ failed, error %lu\n", GetLastError());
+        if (hScm)
+        {
+            hService = OpenServiceW(hScm, ProbeName, GENERIC_READ);
+            ok(hService != NULL, "restricted service GENERIC_READ failed, error %lu\n", GetLastError());
+            if (hService)
+                CloseServiceHandle(hService);
+
+            hService = OpenServiceW(hScm, ProbeName, GENERIC_WRITE);
+            Error = GetLastError();
+            ok(!hService && Error == ERROR_ACCESS_DENIED,
+               "restricted service GENERIC_WRITE returned %p, error %lu\n", hService, Error);
+            if (hService)
+                CloseServiceHandle(hService);
+            CloseServiceHandle(hScm);
+        }
+
+        hScm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
+        Error = GetLastError();
+        ok(!hScm && Error == ERROR_ACCESS_DENIED,
+           "restricted manager create access returned %p, error %lu\n", hScm, Error);
+        if (hScm)
+            CloseServiceHandle(hScm);
+    }
+
     /* a restricted caller must not create services through a MAXIMUM_ALLOWED handle */
     {
         SC_HANDLE hScm = OpenSCManagerW(NULL, NULL, MAXIMUM_ALLOWED);

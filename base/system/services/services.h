@@ -329,7 +329,7 @@ DWORD ScmInitializeSecurity(VOID);
 VOID ScmShutdownSecurity(VOID);
 
 PSECURITY_DESCRIPTOR
-ScmGetDefaultSD(VOID);
+ScmGetManagerSD(VOID);
 
 DWORD
 ScmCreateDefaultServiceSD(
