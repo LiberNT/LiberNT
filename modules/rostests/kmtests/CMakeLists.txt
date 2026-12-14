@@ -402,6 +402,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwAllocateVirtualMemory.c
     ntos_zw/ZwDuplicateKM.c
     ntos_zw/ZwFileKM.c
+    ntos_zw/ZwStubLayout.c
     ntos_zw/ZwSystemInfoKM.c
     ntos_mm/ZwCreateSection.c
     ntos_mm/ZwMapViewOfSection.c
