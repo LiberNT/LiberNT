@@ -15,6 +15,7 @@ parser.add_argument('--root', required=True)
 parser.add_argument('--cc', required=True)
 args = parser.parse_args()
 source = (pathlib.Path(args.root) / 'drivers/directx/dxgkrnl/present.c').read_text()
+commit = (pathlib.Path(args.root) / 'drivers/directx/dxgkrnl/display.c').read_text()
 
 
 def extract(name):
@@ -38,6 +39,14 @@ def counted(name):
     if 'DxgkPresentSetVisibilityIfDeferred(' in lines[at[0] + 1]:
         result.append(lines[at[0] + 1])
     return '\n'.join(result) + '\n'
+
+
+def deferral():
+    """The statements with which a commit leaves a source invisible until its first frame"""
+    match = re.search(r'^            if \(VisArgs\.Visible && UseSetTimings.*?^            \}\n', commit, re.M | re.S)
+    if not match or 'continue;' not in match.group(0):
+        raise RuntimeError('DxgkpCommitVidPnToMiniport does not defer a source')
+    return match.group(0)
 
 
 fixture = r'''
@@ -71,26 +80,55 @@ typedef struct
     NTSTATUS (*DxgkDdiSetVidPnSourceVisibility)(void*, const DXGKARG_SETVIDPNSOURCEVISIBILITY*);
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 
-static int Transactions, KmdCalls, QueueHolds;
+static int Transactions, KmdCalls, QueueHolds, ExecutionHeld;
+static BOOLEAN Committing, FrameWaits, Stopping;
+static VOID CommitStep(void);
 
 static LONG InterlockedAnd(volatile LONG* Target, LONG Value)
 {
-    LONG Previous = *Target;
+    LONG Previous;
 
+    CommitStep();
+    Previous = *Target;
     *Target &= Value;
+    return Previous;
+}
+
+static LONG InterlockedOr(volatile LONG* Target, LONG Value)
+{
+    LONG Previous;
+
+    CommitStep();
+    Previous = *Target;
+    *Target |= Value;
     return Previous;
 }
 
 static LONG InterlockedCompareExchange(volatile LONG* Target, LONG Exchange, LONG Comparand)
 {
-    LONG Previous = *Target;
+    LONG Previous;
 
+    CommitStep();
+    Previous = *Target;
     if (Previous == Comparand)
         *Target = Exchange;
     return Previous;
 }
 
-static BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; Transactions++; return TRUE; }
+static BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter)
+{
+    (void)Adapter;
+    if (Stopping)
+        return FALSE;
+    if (Committing)
+    {
+        FrameWaits = TRUE;
+        return FALSE;
+    }
+    Transactions++;
+    return TRUE;
+}
+
 static VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; Transactions--; }
 static BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; KmdCalls++; return TRUE; }
 static VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; KmdCalls--; }
@@ -109,7 +147,7 @@ static NTSTATUS SetVisibility(void* Context, const DXGKARG_SETVIDPNSOURCEVISIBIL
     ASSERT(Context == &Calls);
     ASSERT(KmdCalls == 1);
     ASSERT(Transactions == 1);
-    ASSERT(QueueHolds == 0);
+    ASSERT(QueueHolds == ExecutionHeld);
     Last = *Args;
     Calls++;
     return STATUS_SUCCESS;
@@ -149,11 +187,95 @@ static void Run(const char* Case, VOID (*Frame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESE
     }
 }
 
+static PDXGKRNL_ADAPTER StepAdapter;
+static PDXGKRNL_PRESENT_QUEUE StepQueue;
+static VOID (*StepFrame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESENT_QUEUE);
+static int Step, FrameStep;
+
+/* The frame of another thread comes in before one of the commit's accesses to the shared state */
+static VOID CommitStep(void)
+{
+    VOID (*Frame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESENT_QUEUE) = StepFrame;
+    int Holds = QueueHolds;
+
+    if (!Committing || Frame == NULL || Step++ != FrameStep)
+        return;
+    StepFrame = NULL;
+    QueueHolds = 0;
+    Frame(StepAdapter, StepQueue);
+    QueueHolds = Holds;
+}
+
+/* Both hold the KMD transaction: a frame that finds its source deferred waits for the commit to end */
+static void RunCommit(const char* Case, VOID (*Frame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESENT_QUEUE))
+{
+    for (FrameStep = 0; FrameStep < 6; FrameStep++)
+    {
+        DXGKRNL_PRESENT_QUEUE Queues[2] = { { 0, 0 }, { 1, 0 } };
+        DXGKRNL_ADAPTER Adapter = { Queues, 2, 0, &Calls, SetVisibility };
+        BOOLEAN Deferred;
+
+        Calls = Step = 0;
+        memset(&Last, 0, sizeof(Last));
+        StepAdapter = &Adapter;
+        StepQueue = &Queues[1];
+        StepFrame = Frame;
+        FrameWaits = FALSE;
+        Committing = TRUE;
+        Deferred = CommitDefers(&Adapter, 1);
+        Committing = FALSE;
+        if (StepFrame != NULL)
+        {
+            StepFrame = NULL;
+            Frame(&Adapter, &Queues[1]);
+        }
+        else if (FrameWaits)
+        {
+            DxgkPresentSetVisibilityIfDeferred(&Adapter, 1);
+        }
+        if (Deferred != (Calls == 1) || Calls > 1 || Adapter.DeferredVisibleSourceMask != 0)
+        {
+            printf("FAIL %s during step %d of a commit: the commit %s the source, the frame made %d visibility calls, "
+                   "deferred sources 0x%x\n", Case, FrameStep, Deferred ? "deferred" : "showed", Calls,
+                   (unsigned)Adapter.DeferredVisibleSourceMask);
+            Failures++;
+        }
+    }
+}
+
+static void RunStopped(const char* Case, VOID (*Frame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESENT_QUEUE))
+{
+    DXGKRNL_PRESENT_QUEUE Queues[2] = { { 0, 0 }, { 1, 0 } };
+    DXGKRNL_ADAPTER Adapter = { Queues, 2, 0x2, &Calls, SetVisibility };
+
+    Calls = 0;
+    Stopping = TRUE;
+    Frame(&Adapter, &Queues[1]);
+    Stopping = FALSE;
+    if (Calls != 0 || Adapter.DeferredVisibleSourceMask != 0x2 || Transactions != 0 || KmdCalls != 0 || QueueHolds != 0)
+    {
+        printf("FAIL %s while the adapter stops: %d visibility calls, deferred sources 0x%x\n", Case, Calls,
+               (unsigned)Adapter.DeferredVisibleSourceMask);
+        Failures++;
+    }
+}
+
 int main(void)
 {
-    Run("a flip that reached the screen", LatchedFlip);
-    Run("a frame of the present queue", QueuedFrame);
-    Run("a frame from outside the present queue", OutsideQueue);
+    static const struct { const char* Name; VOID (*Frame)(PDXGKRNL_ADAPTER, PDXGKRNL_PRESENT_QUEUE); } Frames[] =
+    {
+        { "a flip that reached the screen", LatchedFlip },
+        { "a frame of the present queue", QueuedFrame },
+        { "a frame from outside the present queue", OutsideQueue },
+    };
+    unsigned i;
+
+    for (i = 0; i < sizeof(Frames) / sizeof(Frames[0]); i++)
+    {
+        Run(Frames[i].Name, Frames[i].Frame);
+        RunCommit(Frames[i].Name, Frames[i].Frame);
+        RunStopped(Frames[i].Name, Frames[i].Frame);
+    }
     printf("%s: %d failure(s)\n", Failures ? "FAIL" : "PASS", Failures);
     return Failures != 0;
 }
@@ -161,14 +283,23 @@ int main(void)
 
 
 def wrap(name, body):
-    return ('static VOID ' + name + '(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PRESENT_QUEUE Queue)\n{\n    (void)Adapter;\n' + body + '}\n\n')
+    return ('/* The caller holds a reference to the present queues and the ExecutionMutex of the queue */\n'
+            'static VOID ' + name + '(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PRESENT_QUEUE Queue)\n{\n    (void)Adapter;\n'
+            '    QueueHolds++;\n    ExecutionHeld++;\n' + body + '    ExecutionHeld--;\n    QueueHolds--;\n}\n\n')
+
+
+def commits():
+    return ('static BOOLEAN CommitDefers(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)\n{\n'
+            '    DXGKARG_SETVIDPNSOURCEVISIBILITY VisArgs = { VidPnSourceId, TRUE };\n    BOOLEAN UseSetTimings = TRUE;\n\n'
+            '    do\n    {\n' + deferral() + '            return FALSE;\n    } while (0);\n    return TRUE;\n}\n\n')
 
 
 if len(re.findall(r'InterlockedIncrement\([^;]*PresentedFrameCount\)', source)) != 3:
     raise RuntimeError('the test does not know every place that counts a frame')
 
-code = (fixture + extract('DxgkPresentAccountFrame') +
-        extract('DxgkPresentSetVisibilityIfDeferred') + wrap('LatchedFlip', counted('DxgkpExecuteMmioFlip')) +
+code = (fixture + extract('DxgkPresentAccountFrame') + extract('DxgkPresentGetFrameCount') +
+        extract('DxgkPresentSetVisibilityIfDeferred') +
+        (extract('DxgkPresentDeferVisibility') if 'DxgkPresentDeferVisibility(' in source else '') + commits() + wrap('LatchedFlip', counted('DxgkpExecuteMmioFlip')) +
         wrap('QueuedFrame', counted('DxgkpProcessPresentQueueLocked')) + harness)
 
 with tempfile.TemporaryDirectory() as work:

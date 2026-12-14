@@ -4472,6 +4472,11 @@ DxgkPresentGetFrameCount(
     _In_ PDXGKRNL_ADAPTER               Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
+BOOLEAN
+DxgkPresentDeferVisibility(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 VOID
 DxgkPresentSetVisibilityIfDeferred(
     _In_ PDXGKRNL_ADAPTER Adapter,
