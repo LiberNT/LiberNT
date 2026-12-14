@@ -189,7 +189,7 @@ typedef struct { void (*SuspendController)(void *); } USBPORT_REGISTRATION_PACKE
 typedef struct { USBPORT_REGISTRATION_PACKET Packet; } USBPORT_MINIPORT_INTERFACE;
 typedef struct { ULONG DeviceState, SystemState; } POWER_STATE;
 typedef struct { struct { struct { POWER_STATE State; } Power; } Parameters; } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
-typedef struct { ULONG TimerFlagsStore[1], TimerFlagsSpinLock, Flags, MiniPortFlags; USBPORT_MINIPORT_INTERFACE *MiniPortInterface;
+typedef struct { ULONG TimerFlagsStore[1], TimerFlagsSpinLock, FlushPendingTransferSpinLock, Flags, MiniPortFlags; BOOLEAN PendingTransfersStopped; USBPORT_MINIPORT_INTERFACE *MiniPortInterface;
                  void *MiniPortExt; } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 typedef struct { struct { ULONG DevicePowerState; } CommonExtension; } USBPORT_RHDEVICE_EXTENSION, *PUSBPORT_RHDEVICE_EXTENSION;
 typedef struct { void *DeviceExtension; } DEVICE_OBJECT, *PDEVICE_OBJECT;
@@ -200,7 +200,8 @@ static int Access(void) { Unlocked += !Held; return 0; }
 #define KeReleaseSpinLock(l, i) (Held -= 1 + 0 * (*(l) + (i)))
 static void USBPORT_Wait(PDEVICE_OBJECT d, ULONG ms) { WaitedLocked += Held; }
 static void USBPORT_FlushController(PDEVICE_OBJECT d) { WaitedLocked += Held; }
-static void Suspend(void *Ext) { WaitedLocked += Held; }
+static int SuspendedRunning;
+static void Suspend(void *Ext) { WaitedLocked += Held; SuspendedRunning += !((USBPORT_DEVICE_EXTENSION *)Ext)->PendingTransfersStopped; }
 '''
 USBPORT_MAIN = r'''
 int main(void)
@@ -210,7 +211,9 @@ int main(void)
     USBPORT_RHDEVICE_EXTENSION Pdo = { { PowerDeviceD0 } };
     IO_STACK_LOCATION Stack = { { { { PowerDeviceD3, PowerSystemWorking } } } };
     DEVICE_OBJECT Device = { &Fdo };
+    Fdo.MiniPortExt = &Fdo;
     USBPORT_SuspendController(&Device);
+    Check(!SuspendedRunning && !Fdo.PendingTransfersStopped, "no transfer starts while the controller is suspended");
     Check(!Unlocked, "suspending the controller changes the timer flags under their lock");
     Check((Fdo.TimerFlagsStore[0] & 10) == 10, "suspending sets both flags");
     Check(!WaitedLocked, "the lock is not held while the controller is flushed and stopped");
