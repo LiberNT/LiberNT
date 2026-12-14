@@ -764,6 +764,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
     directx/DxgkEnumHeldRelations_user.c
+    directx/DxgkPowerStart_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c

@@ -678,6 +678,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       PowerMemoryRefreshComponent;
     BOOLEAN                     PowerD3TransitionTwoStates;
     volatile LONG               PowerManagementStarted;
+    BOOLEAN                     RuntimePowerManagement;
     UNICODE_STRING              GraphicsPowerInterfaceName;
     BOOLEAN                     GraphicsPowerInterfaceEnabled;
     BOOLEAN                     SharedPowerOpen;
@@ -688,6 +689,7 @@ struct _DXGKRNL_ADAPTER
     /* Held by a queued F-state worker until its final component-table access,
      * which follows the release of the queue slot. */
     EX_RUNDOWN_REF              PowerFStateRundownRef;
+    EX_RUNDOWN_REF              PowerHandleRundownRef;  /* Miniport calls that use PoFxHandle */
 
     /*
      * Full registry path of the display adapter's PnP software key
