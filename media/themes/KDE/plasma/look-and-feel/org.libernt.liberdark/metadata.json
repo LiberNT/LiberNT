@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF",
+                "Email": "arif.ing@outlook.com"
+            },
+            {
+                "Name": "Eitan Hadar"
+            }
+        ],
+        "Category": "",
+        "Description": "Liber desktop look, derived from the Earzu theme",
+        "Id": "org.libernt.liberdark",
+        "License": "GPL-2.0-or-later",
+        "Name": "Liber Dark",
+        "Version": "26.11",
+        "Website": "https://liber.earzuchan.me/spec"
+    },
+    "X-Plasma-APIVersion": "2"
+}

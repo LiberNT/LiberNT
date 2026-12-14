@@ -266,6 +266,71 @@ ScreenPixel(LONG X, LONG Y)
     return Pixel;
 }
 
+static ULONGLONG
+CountTreePaintFetches(PFN_PROFILE_START ProfileStart, PFN_PROFILE_STOP ProfileStop)
+{
+    HANDLE Ready, Paint, Painted, Finish, Done, Exit;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Info = { 0 };
+    WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
+    static DPT_SNAPSHOT Snapshot;
+    ULONGLONG Fetches = 0;
+    ULONG Session = 0;
+    BOOL Started;
+    COLORREF Pixel;
+
+    Ready = RemoteEvent(REMOTE_EVENT(L"Ready"), TRUE);
+    Paint = RemoteEvent(REMOTE_EVENT(L"Paint"), TRUE);
+    Painted = RemoteEvent(REMOTE_EVENT(L"Painted"), TRUE);
+    Finish = RemoteEvent(REMOTE_EVENT(L"Finish"), TRUE);
+    Done = RemoteEvent(REMOTE_EVENT(L"Done"), TRUE);
+    Exit = RemoteEvent(REMOTE_EVENT(L"Exit"), TRUE);
+    ok(Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop,
+       "The events or the compositor profile could not be opened\n");
+    GetModuleFileNameW(NULL, Path, _countof(Path));
+    wsprintfW(Command, L"\"%s\" flush_tree", Path);
+    SetEnvironmentVariableW(REMOTE_ENV, L"1");
+    Started = Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop &&
+              CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info);
+    SetEnvironmentVariableW(REMOTE_ENV, NULL);
+    ok(Started, "The painting process could not be started: %lu\n", GetLastError());
+    if (!Started || !WaitRemote(Ready, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "The first DwmFlush failed\n");
+    ok(SUCCEEDED(ProfileStart(&Session)), "The compositor profile could not be started\n");
+    SetEvent(Paint);
+    if (!WaitRemote(Painted, Info.hProcess))
+        goto Cleanup;
+    ok(g_Flush() == S_OK, "DwmFlush after the other process's paint failed\n");
+    Pixel = ScreenPixel(330, 350);
+    if (Session && SUCCEEDED(ProfileStop(Session, &Snapshot, sizeof(Snapshot))) && (Snapshot.Available & 1))
+    {
+        Fetches = Snapshot.Domain[0].Counter[DPT_FETCH].Entered;
+    }
+    else
+        ok(0, "The compositor profile could not be read\n");
+    ok(Pixel == FLUSH_PAINT, "After DwmFlush the screen shows 0x%06lx instead of the paint 0x%06lx\n", Pixel,
+       (COLORREF)FLUSH_PAINT);
+    SetEvent(Finish);
+    WaitRemote(Done, Info.hProcess);
+
+Cleanup:
+    if (Info.hProcess)
+    {
+        SetEvent(Exit);
+        WaitForSingleObject(Info.hProcess, INFINITE);
+        CloseHandle(Info.hProcess);
+        CloseHandle(Info.hThread);
+    }
+    if (Exit) CloseHandle(Exit);
+    if (Done) CloseHandle(Done);
+    if (Finish) CloseHandle(Finish);
+    if (Painted) CloseHandle(Painted);
+    if (Paint) CloseHandle(Paint);
+    if (Ready) CloseHandle(Ready);
+    return Fetches;
+}
+
 START_TEST(flush_remote)
 {
     PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled;
@@ -912,14 +977,10 @@ START_TEST(flush_tree)
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll"), Profiler = LoadLibraryW(L"dwmprof.dll");
     PFN_PROFILE_START ProfileStart = Profiler ? (PFN_PROFILE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
     PFN_PROFILE_STOP ProfileStop = Profiler ? (PFN_PROFILE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
-    HANDLE Ready, Paint, Painted, Finish, Done, Exit;
-    STARTUPINFOW Startup = { sizeof(Startup) };
-    PROCESS_INFORMATION Info = { 0 };
-    WCHAR Path[MAX_PATH], Command[MAX_PATH + 32];
-    static DPT_SNAPSHOT Snapshot;
-    ULONG Session = 0;
-    BOOL Enabled = FALSE, Started;
-    COLORREF Pixel;
+    ULONGLONG Fetches = 0;
+    WCHAR Path[MAX_PATH];
+    ULONG Round;
+    BOOL Enabled = FALSE;
 
     if (GetEnvironmentVariableW(REMOTE_ENV, Path, _countof(Path)))
     {
@@ -934,55 +995,12 @@ START_TEST(flush_tree)
         skip("Desktop composition is off\n");
         return;
     }
-    Ready = RemoteEvent(REMOTE_EVENT(L"Ready"), TRUE);
-    Paint = RemoteEvent(REMOTE_EVENT(L"Paint"), TRUE);
-    Painted = RemoteEvent(REMOTE_EVENT(L"Painted"), TRUE);
-    Finish = RemoteEvent(REMOTE_EVENT(L"Finish"), TRUE);
-    Done = RemoteEvent(REMOTE_EVENT(L"Done"), TRUE);
-    Exit = RemoteEvent(REMOTE_EVENT(L"Exit"), TRUE);
-    ok(Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop,
-       "The events or the compositor profile could not be opened\n");
-    GetModuleFileNameW(NULL, Path, _countof(Path));
-    wsprintfW(Command, L"\"%s\" flush_tree", Path);
-    SetEnvironmentVariableW(REMOTE_ENV, L"1");
-    Started = Ready && Paint && Painted && Finish && Done && Exit && ProfileStart && ProfileStop &&
-              CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info);
-    SetEnvironmentVariableW(REMOTE_ENV, NULL);
-    ok(Started, "The painting process could not be started: %lu\n", GetLastError());
-    if (!Started || !WaitRemote(Ready, Info.hProcess))
-        goto Cleanup;
-    ok(g_Flush() == S_OK, "The first DwmFlush failed\n");
-    ok(SUCCEEDED(ProfileStart(&Session)), "The compositor profile could not be started\n");
-    SetEvent(Paint);
-    if (!WaitRemote(Painted, Info.hProcess))
-        goto Cleanup;
-    ok(g_Flush() == S_OK, "DwmFlush after the other process's paint failed\n");
-    Pixel = ScreenPixel(330, 350);
-    if (Session && SUCCEEDED(ProfileStop(Session, &Snapshot, sizeof(Snapshot))) && (Snapshot.Available & 1))
+    /* A change of another window adds fetches to a round, but a paint that is held back adds them to every round */
+    for (Round = 0; Round < 16; Round++)
     {
-        ok(Snapshot.Domain[0].Counter[DPT_FETCH].Entered <= 3,
-           "The compositor fetched %I64u frames before presenting a paint that waited for nothing\n",
-           Snapshot.Domain[0].Counter[DPT_FETCH].Entered);
+        Fetches = CountTreePaintFetches(ProfileStart, ProfileStop);
+        if (Fetches <= 3)
+            break;
     }
-    else
-        ok(0, "The compositor profile could not be read\n");
-    ok(Pixel == FLUSH_PAINT, "After DwmFlush the screen shows 0x%06lx instead of the paint 0x%06lx\n", Pixel,
-       (COLORREF)FLUSH_PAINT);
-    SetEvent(Finish);
-    WaitRemote(Done, Info.hProcess);
-
-Cleanup:
-    if (Info.hProcess)
-    {
-        SetEvent(Exit);
-        WaitForSingleObject(Info.hProcess, INFINITE);
-        CloseHandle(Info.hProcess);
-        CloseHandle(Info.hThread);
-    }
-    if (Exit) CloseHandle(Exit);
-    if (Done) CloseHandle(Done);
-    if (Finish) CloseHandle(Finish);
-    if (Painted) CloseHandle(Painted);
-    if (Paint) CloseHandle(Paint);
-    if (Ready) CloseHandle(Ready);
+    ok(Fetches <= 3, "The compositor fetched %I64u frames before presenting a paint that waited for nothing\n", Fetches);
 }

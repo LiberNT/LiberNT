@@ -833,6 +833,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);
@@ -4383,6 +4384,7 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
    PWINSTATION_OBJECT WindowStation;
    LONG_PTR OldValue;
    STYLESTRUCT Style;
+   BOOL bLayeredChange;
    USER_REFERENCE_ENTRY Ref;
 
    if (!(Window = UserGetWindowObject(hWnd)))
@@ -4497,12 +4499,18 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             else
                Style.styleNew &= ~WS_EX_WINDOWEDGE;
 
-            if (!(Window->ExStyle & WS_EX_LAYERED))
+            if ((Window->ExStyle & WS_EX_LAYERED) && !(Style.styleNew & WS_EX_LAYERED))
             {
-               SetLayeredStatus(Window, 0);
+               IntLayeredChangeBegin(Window);
             }
-
+            bLayeredChange = ((Window->ExStyle ^ Style.styleNew) & WS_EX_LAYERED) != 0;
             Window->ExStyle = (DWORD)Style.styleNew;
+            if (bLayeredChange)
+            {
+               IntLayeredOnStyleChange(Window);
+               if (!(Window->ExStyle & WS_EX_LAYERED))
+                  IntLayeredChangeEnd(Window);
+            }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);
             break;
@@ -5537,7 +5545,7 @@ UserCaptureRestoreExcluded(
     for (; pwnd != NULL; pwnd = pwnd->spwndPrev)
     {
         /* The compositor's GPU output window carries the composed desktop; it is no part of it */
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         Affinity = IntGetWindowDisplayAffinity(pwnd);
         if (Affinity == WDA_EXCLUDEFROMCAPTURE)
@@ -5594,7 +5602,7 @@ UserCaptureExcludedPixel(
     pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         if (x < pwnd->rcWindow.left || x >= pwnd->rcWindow.right || y < pwnd->rcWindow.top || y >= pwnd->rcWindow.bottom)
             continue;

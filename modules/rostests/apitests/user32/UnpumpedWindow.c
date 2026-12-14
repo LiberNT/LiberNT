@@ -12,20 +12,21 @@
 
 static HWND Probe;
 static RECT ProbeRect;
+static HRESULT (WINAPI *pDwmFlush)(void);
 
-static COLORREF WaitScreenPixel(int x, int y, COLORREF Expected)
+static COLORREF ScreenPixel(int x, int y)
 {
-    HDC Screen = GetDC(NULL);
-    DWORD Start = GetTickCount();
+    HDC Screen;
     COLORREF Pixel;
 
-    for (;;)
+    GdiFlush();
+    if (pDwmFlush != NULL)
     {
-        Pixel = GetPixel(Screen, x, y);
-        if (Pixel == Expected || GetTickCount() - Start >= 2000)
-            break;
-        Sleep(10);
+        while (pDwmFlush() == HRESULT_FROM_WIN32(ERROR_TIMEOUT))
+            ;
     }
+    Screen = GetDC(NULL);
+    Pixel = GetPixel(Screen, x, y);
     ReleaseDC(NULL, Screen);
     return Pixel;
 }
@@ -98,15 +99,15 @@ static void TestUnpumpedWindow(void)
         ok(WaitForSingleObject(Thread, 5000) == WAIT_OBJECT_0, "the drawing thread did not end\n");
         CloseHandle(Thread);
     }
-    Pixel = WaitScreenPixel(LeftX, Y, RGB(0, 0, 255));
+    Pixel = ScreenPixel(LeftX, Y);
     ok(Pixel == RGB(0, 0, 255), "SetDIBitsToDevice from another thread: screen pixel %06lx\n", Pixel);
-    Pixel = WaitScreenPixel(RightX, Y, RGB(0, 255, 0));
+    Pixel = ScreenPixel(RightX, Y);
     ok(Pixel == RGB(0, 255, 0), "FillRect from another thread: screen pixel %06lx\n", Pixel);
 
     ok(FillProbe(0, PROBE_CX / 2, RGB(255, 0, 0)), "FillRect failed\n");
-    Pixel = WaitScreenPixel(LeftX, Y, RGB(255, 0, 0));
+    Pixel = ScreenPixel(LeftX, Y);
     ok(Pixel == RGB(255, 0, 0), "FillRect from the owner thread: screen pixel %06lx\n", Pixel);
-    Pixel = WaitScreenPixel(RightX, Y, RGB(0, 255, 0));
+    Pixel = ScreenPixel(RightX, Y);
     ok(Pixel == RGB(0, 255, 0), "content drawn earlier: screen pixel %06lx\n", Pixel);
 
     DestroyWindow(Probe);
@@ -123,6 +124,11 @@ START_TEST(UnpumpedWindow)
     pDwmIsCompositionEnabled = dwmapi ? (void *)GetProcAddress(dwmapi, "DwmIsCompositionEnabled") : NULL;
     if (pDwmIsCompositionEnabled != NULL && FAILED(pDwmIsCompositionEnabled(&composition)))
         composition = FALSE;
+    if (composition)
+    {
+        pDwmFlush = (void *)GetProcAddress(dwmapi, "DwmFlush");
+        ok(pDwmFlush != NULL, "dwmapi.dll misses DwmFlush\n");
+    }
     trace("desktop composition %s\n", composition ? "on" : "off");
     TestUnpumpedWindow();
 

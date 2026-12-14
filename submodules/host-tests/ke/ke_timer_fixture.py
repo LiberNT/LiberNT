@@ -22,6 +22,8 @@ class Sources:
         """The whole definition of a function: its return type lines, signature and body."""
         source = self.text[file]
         index = source.index('\n' + name + '(')
+        while ';' in source[index:source.index('{', index)]:
+            index = source.index('\n' + name + '(', index + 1)
         start = index
         while True:
             line_start = source.rfind('\n', 0, start) + 1
@@ -133,6 +135,7 @@ static volatile int DispatcherContended;
 static volatile KSYSTEM_TIME KiSystemTimeValue;
 static KSPIN_LOCK KiSystemTimeLock __attribute__((unused));
 static LARGE_INTEGER KeBootTime;
+__attribute__((unused)) static BOOLEAN KiSystemTimeKnown = TRUE;
 static ULONGLONG KeBootTimeBias;
 static ULONGLONG InterruptTimeNow = 100;
 static ULONG KeMaximumIncrement __attribute__((unused)) = 100000, KeTimeIncrement __attribute__((unused)) = 100000, KiTickPhase __attribute__((unused));

@@ -85,6 +85,9 @@ static LARGE_INTEGER NewTime = {.QuadPart = 0x01DC000000000000LL}, *SetTime = &N
 static LARGE_INTEGER KiReadSystemTime(volatile KSYSTEM_TIME *Time) { LARGE_INTEGER r; r.QuadPart = *(volatile LONGLONG *)Time; return r; }
 static void KiWriteSystemTime(volatile KSYSTEM_TIME *Time, LARGE_INTEGER Value) { Time->High2Time = Value.HighPart; __atomic_store_n((LONGLONG *)Time, Value.QuadPart, __ATOMIC_RELEASE); }
 static ULONGLONG KiGetInterruptTime(void) { return (ULONGLONG)KiReadSystemTime(&KiInterruptTimeValue).QuadPart; }
+static LARGE_INTEGER KdTimerDifference;
+static ULONGLONG KiClockCatchUpCounter;
+static LONGLONG KiClockCatchUpStopped, KiClockCatchUpOwed;
 static void KiWriteInterruptTime(LARGE_INTEGER Interrupt, PLARGE_INTEGER TickCounter) { (void)TickCounter; KiWriteSystemTime(&KiInterruptTimeValue, Interrupt); }
 static void KiPublishSharedTime(ULONG Offset, LARGE_INTEGER Value) { (void)Offset; (void)Value; }
 static void KiPublishSystemTimeWithBaseline(LARGE_INTEGER Interrupt, LARGE_INTEGER System) { (void)Interrupt; (void)System; }

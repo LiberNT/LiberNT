@@ -453,15 +453,18 @@ STDMETHODIMP CContext::RequestEditSession(
         return S_OK;
     }
 
-    if (m_lockFlags && (dwFlags & TF_ES_SYNC))
+    if (m_lockFlags && !(dwFlags & TF_ES_ASYNC))
     {
-        if ((m_lockFlags & lock) != lock)
+        if ((m_lockFlags & lock) == lock)
+        {
+            *phrSession = RunSession(pes, tid, lock);
+            return S_OK;
+        }
+        if (dwFlags & TF_ES_SYNC)
         {
             *phrSession = TF_E_LOCKED;
             return TF_E_LOCKED;
         }
-        *phrSession = RunSession(pes, tid, lock);
-        return S_OK;
     }
 
     if (m_lockFlags || m_currentEditSession || (dwFlags & TF_ES_ASYNC))

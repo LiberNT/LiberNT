@@ -95,6 +95,7 @@ VOID MiProcessSetCritical(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Critical);
 MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);
 ULONG MiProcessEmptyWorkingSet(_Inout_ PMI_PROCESS Process);
 
+ULONG MiWriteBackPages(_Inout_ PMI_SYSTEM System, _In_ PMI_PROCESS_MANAGER Manager, _In_ ULONG MaximumPages);
 ULONG MiBalanceMemory(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
 BOOLEAN MiRelieveFragmentation(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager,
                                _Inout_ PULONG Pass);

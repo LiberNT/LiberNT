@@ -1136,6 +1136,13 @@ ThemeGetGlassKey(HWND hWnd, COLORREF *pcrKey)
     return TRUE;
 }
 
+static BOOL
+ThemeHasGlassFrame(PDRAW_CONTEXT pcontext)
+{
+    return GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL &&
+           ThemeHasCustomTopCaption(&pcontext->wi);
+}
+
 /* Used only from mouse event handlers */
 static void
 ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
@@ -1195,6 +1202,8 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
                  (ULONG_PTR)GetPropW(pcontext->hWnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_NONCLIENT &&
                  ThemeGetGlassKey(pcontext->hWnd, &crKey))
             ThemeFillSolidRect(pcontext->hDC, &rcPart, crKey);
+        else if (ThemeHasGlassFrame(pcontext))
+            FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
         else if (pcontext->DarkMode)
             ThemeDrawDarkPart(pcontext, frameActive, iPart, frameActive ? FS_ACTIVE : FS_INACTIVE, &rcPart);
         else
@@ -1440,7 +1449,7 @@ static void ThemeDrawScrollBarsGrip(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 
     rcPart.top = rcPart.bottom - GetSystemMetrics(SM_CYHSCROLL);
 
-    FillRect(pcontext->hDC, &rcPart, GetSysColorBrush(COLOR_BTNFACE));
+    ThemeDrawScrollBarCorner(pcontext, &rcPart);
 
     hwndParent = GetParent(pcontext->hWnd);
     GetClientRect(hwndParent, &ParentClientRect);

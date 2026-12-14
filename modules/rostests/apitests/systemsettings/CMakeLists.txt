@@ -5,6 +5,7 @@ list(APPEND SOURCE
     BackgroundGallery.c
     ContentScrollBar.c
     RemoteDesktopPage.c
+    SettingsBroadcast.c
     SettingsChoiceCommit.c
     SettingsChrome.c
     SettingsColdFocus.c
