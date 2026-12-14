@@ -114,7 +114,8 @@ ReadInNewProcess(COLORREF *Colors)
         if (Wait != WAIT_OBJECT_0)
         {
             TerminateProcess(Process.hProcess, 1);
-            WaitForSingleObject(Process.hProcess, GUARD_TIME);
+            Wait = WaitForSingleObject(Process.hProcess, GUARD_TIME);
+            ok(Wait == WAIT_OBJECT_0, "The new process is still there after it was ended: %lu\n", Wait);
         }
         else
         {
