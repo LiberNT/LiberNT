@@ -2436,6 +2436,7 @@ static BOOL write_vex256_upper_xmm( CONTEXT *context, ULONG xmm, const unsigned 
 static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *destination,
                                   ULONG64 *operand2, ULONG *instruction_length,
                                   BOOL *integer_destination, BOOL *integer_source,
+                                  ULONG64 *integer_invalid_result_bits,
                                   BOOL *single_integer_source, BOOL *single_float_source,
                                   BOOL *single_to_double_source, BOOL *single_float_integer_source,
                                   BOOL *single_float_operands, BOOL *packed_dword_source,
@@ -2470,6 +2471,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
 
     *integer_destination = FALSE;
     *integer_source = FALSE;
+    *integer_invalid_result_bits = 0;
     *single_integer_source = FALSE;
     *single_float_source = FALSE;
     *single_to_double_source = FALSE;
@@ -2811,6 +2813,9 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     if (*vex_256 && !(*packed_double_operands || *packed_single_operands ||
                       *packed_double_integer_source))
         return FALSE;
+    if (have_vex && *integer_destination)
+        *integer_invalid_result_bits = have_f3_prefix ? ((rex & 8) ? 4 : 0x1c) :
+                                         ((rex & 8) ? 8 : 0);
 
     modrm_pos = opcode_pos + 1;
     modrm = ip[modrm_pos];
@@ -2971,6 +2976,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     ULONG instruction_length;
     BOOL integer_destination;
     BOOL integer_source;
+    ULONG64 integer_invalid_result_bits;
     BOOL single_integer_source;
     BOOL single_float_source;
     BOOL single_to_double_source;
@@ -3022,8 +3028,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         return EXCEPTION_CONTINUE_EXECUTION;
 
     if (!decode_scalar_sse_sd(context, &operation, &destination, &operand2, &instruction_length,
-                              &integer_destination, &integer_source, &single_integer_source,
-                              &single_float_source, &single_to_double_source, &single_float_integer_source,
+                              &integer_destination, &integer_source, &integer_invalid_result_bits,
+                              &single_integer_source, &single_float_source, &single_to_double_source, &single_float_integer_source,
                               &single_float_operands, &packed_dword_source, &packed_integer_destination,
                               &packed_integer_truncate, &packed_mmx_integer_destination,
                               &packed_mmx_double_source, &packed_double_integer_source, &packed_mmx_integer_source,
@@ -3933,7 +3939,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 
         result_format = integer_destination ? _FpFormatI32 :
                         single_float_operands ? _FpFormatFp32 : _FpFormatFp64;
-        result = integer_destination ? 0 :
+        result = integer_destination && (cause_flags & 16) ? integer_invalid_result_bits :
+                 integer_destination ? 0 :
                  operation == _FpCodeSquareRoot && (cause_flags & 16) ? original_destination_operand :
                  operation == _FpCodeRound && vex_operands && (cause_flags & 16) ? destination_operand :
                  operand1;
