@@ -229,7 +229,10 @@ START_TEST(GetIpForwardTable)
         ok(LinkRoutes == 0, "down: link interface %lu still exposes %lu routes\n", LinkIndex, LinkRoutes);
         DownLinkChecked = TRUE;
         OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-        ok(OtherRoutes >= 1, "down: second interface %lu lost visibility with %lu routes while the first is down\n",
+        /* (DWORD)-1 is the enumeration-failure sentinel and numerically passes a >= 1 test */
+        ok(OtherRoutes != (DWORD)-1, "down: route enumeration for the second interface failed\n");
+        ok(OtherRoutes != (DWORD)-1 && OtherRoutes >= 1,
+           "down: second interface %lu lost visibility with %lu routes while the first is down\n",
            OtherIndex, OtherRoutes);
         DownOtherChecked = TRUE;
 
@@ -252,9 +255,13 @@ START_TEST(GetIpForwardTable)
                     break;
                 Sleep(LINK_POLL_MS);
             }
-            ok(LinkRoutes >= 1, "restored: link interface %lu has %lu routes after reconnect\n", LinkIndex, LinkRoutes);
+            ok(LinkRoutes != (DWORD)-1, "restored: route enumeration for the link interface failed\n");
+            ok(LinkRoutes != (DWORD)-1 && LinkRoutes >= 1,
+               "restored: link interface %lu has %lu routes after reconnect\n", LinkIndex, LinkRoutes);
             OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-            ok(OtherRoutes >= 1, "restored: second interface %lu has %lu routes after reconnect\n", OtherIndex, OtherRoutes);
+            ok(OtherRoutes != (DWORD)-1, "restored: route enumeration for the second interface failed\n");
+            ok(OtherRoutes != (DWORD)-1 && OtherRoutes >= 1,
+               "restored: second interface %lu has %lu routes after reconnect\n", OtherIndex, OtherRoutes);
         }
     }
 
