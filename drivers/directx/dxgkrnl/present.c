@@ -6614,12 +6614,17 @@ DxgkpCheckPresentAdmission(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PRESENT_ENTRY Entry)
 {
+    ASSERT(Adapter->MiniportContext != NULL);
     if (PsIsThreadTerminating(PsGetCurrentThread()))
         return STATUS_THREAD_IS_TERMINATING;
+    /* A display-only adapter never starts submitting DMA; it is shown the frames of other adapters as copies */
     if (Adapter->State != DxgkAdapterStateStarted ||
         InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
-        InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
+        (!Adapter->MiniportContext->IsDisplayOnlyDriver &&
+         InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0))
+    {
         return STATUS_DELETE_PENDING;
+    }
     if (InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
         InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
         (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
