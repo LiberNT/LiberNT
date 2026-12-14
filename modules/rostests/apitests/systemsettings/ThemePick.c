@@ -60,6 +60,22 @@ MenuShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
     }
 }
 
+static LONG ChildrenCreated;
+
+static VOID CALLBACK
+WindowCreated(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    if (Object == OBJID_WINDOW && Child == CHILDID_SELF)
+        ChildrenCreated++;
+}
+
+static BOOL CALLBACK
+CountChild(HWND Window, LPARAM Param)
+{
+    (*(LONG *)Param)++;
+    return TRUE;
+}
+
 static VOID
 ClickAt(LONG X, LONG Y)
 {
@@ -141,13 +157,13 @@ TestPickByInput(VOID)
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2], Before[MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
-    HWINEVENTHOOK Hook = NULL;
+    HWINEVENTHOOK Hook = NULL, CreateHook = NULL;
     HANDLE Changed = CreateEventW(NULL, TRUE, FALSE, NULL);
     HKEY Key = NULL;
     HWND Window, Combo, Menu;
     RECT Box;
     UINT Dpi;
-    LONG Count, Target, Margin, X, Y;
+    LONG Count, Target, Margin, X, Y, Children = 0;
     DWORD Size;
 
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL, &Key, NULL) !=
@@ -175,7 +191,10 @@ TestPickByInput(VOID)
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, MenuShown, Info.dwProcessId, 0,
                            WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "The menu could not be watched\n");
-    if (!Hook)
+    CreateHook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, NULL, WindowCreated, Info.dwProcessId, 0,
+                                 WINEVENT_OUTOFCONTEXT);
+    ok(CreateHook != NULL, "New windows could not be watched\n");
+    if (!Hook || !CreateHook)
         goto Done;
 
     Menu = OpenThemeMenu(Window, &Combo);
@@ -197,6 +216,8 @@ TestPickByInput(VOID)
     Size = sizeof(Before);
     if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Before, &Size) != ERROR_SUCCESS)
         Before[0] = 0;
+    EnumChildWindows(Window, CountChild, (LPARAM)&Children);
+    ChildrenCreated = 0;
     ClickAt(X, Y);
     WaitGlobalTheme(Key, Changed, FALSE, Before);
     ok(!FindWindowW(L"LiberNTSettingsMenu", NULL) || !IsWindowVisible(FindWindowW(L"LiberNTSettingsMenu", NULL)),
@@ -208,6 +229,9 @@ TestPickByInput(VOID)
     ok(Menu != NULL, "Clicking the Theme drop-down a second time did not open its list\n");
     if (!Menu)
         goto Done;
+    /* The list opens after the theme is applied, and the events arrive in order */
+    ok(ChildrenCreated > 0 && ChildrenCreated < 2 * Children,
+       "Picking a theme created %ld windows on a page of %ld: the page was built more than once\n", ChildrenCreated, Children);
     PressKeys(PickFirst, _countof(PickFirst));
     WaitGlobalTheme(Key, Changed, TRUE, NULL);
     ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == 0 || !IsWindow(Combo),
@@ -216,6 +240,8 @@ TestPickByInput(VOID)
 Done:
     if (Hook)
         UnhookWinEvent(Hook);
+    if (CreateHook)
+        UnhookWinEvent(CreateHook);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
     WaitForSingleObject(Info.hProcess, INFINITE);
