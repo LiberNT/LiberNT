@@ -15,12 +15,29 @@ case "$LAYOUT" in
     ext2) ARGS="-t ext2" ;;
     bs1k) ARGS="-b 1024" ;;
     groups) ARGS="-b 4096 -g 8192" ;;
+    staged) ARGS="-b 1024 -g 8192 -I 256 -O has_journal,extent,64bit,flex_bg,metadata_csum,resize_inode,sparse_super,^sparse_super2,^meta_bg,^bigalloc" ;;
     *) exit 2 ;;
 esac
 DIR="$(mktemp -d)" || exit 2
 trap 'rm -rf "$DIR"' EXIT
 cd "$DIR" || exit 2
 truncate -s 128M image && mkfs.ext4 -q -F $ARGS image 2> /dev/null || exit 2
+# The groups past the first that hold a copy of the descriptor table and have no bitmap yet
+unbuilt() {
+    dumpe2fs image 2> /dev/null | awk '/^Group [0-9]+:/ { Group = $2 + 0; Unbuilt = /BLOCK_UNINIT/ } / superblock at / && Group && Unbuilt { printf "%s ", Group }'
+}
+if [ "$LAYOUT" = staged ]; then
+    # 49 groups take four descriptor blocks and 40 take three: groups 25 and 27 lose one while they have no bitmap
+    for BLOCKS in 398216 327681; do
+        "$TOOL" image resize $BLOCKS > /dev/null || exit 1
+        case " $(unbuilt)" in
+            *" 25 27 "*) ;;
+            *) echo "groups 25 and 27 have a bitmap at $BLOCKS blocks"; exit 1 ;;
+        esac
+        e2fsck -fn image || exit 1
+    done
+    exit 0
+fi
 E4_NAME="$LAYOUT" "$TOOL" image stress 7 1500 150 || exit 1
 e2fsck -fn image > /dev/null 2>&1 || exit 1
 # The volume grows into a partial last group, then shrinks as far as it can; the files must stay what they were.
