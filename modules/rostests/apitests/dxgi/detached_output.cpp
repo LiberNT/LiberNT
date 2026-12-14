@@ -29,6 +29,45 @@ static BOOL FindSecondOutput(IDXGIFactory1 *Factory, IDXGIAdapter1 **Adapter, ID
     return FALSE;
 }
 
+struct TOPOLOGY
+{
+    DISPLAYCONFIG_PATH_INFO Paths[16];
+    DISPLAYCONFIG_MODE_INFO Modes[32];
+    UINT32 PathCount, ModeCount;
+};
+
+static BOOL SaveTopology(TOPOLOGY *Topology)
+{
+    Topology->PathCount = _countof(Topology->Paths);
+    Topology->ModeCount = _countof(Topology->Modes);
+    return QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &Topology->PathCount, Topology->Paths, &Topology->ModeCount,
+                              Topology->Modes, NULL) == ERROR_SUCCESS;
+}
+
+static void RestoreTopology(TOPOLOGY *Topology)
+{
+    LONG Result = SetDisplayConfig(Topology->PathCount, Topology->Paths, Topology->ModeCount, Topology->Modes,
+                                   SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_SAVE_TO_DATABASE | SDC_ALLOW_CHANGES);
+
+    ok(Result == ERROR_SUCCESS, "restoring the displays returned %ld\n", Result);
+}
+
+static BOOL FindOtherSize(const WCHAR *Device, const DEVMODEW *Current, DEVMODEW *Other)
+{
+    ZeroMemory(Other, sizeof(*Other));
+    Other->dmSize = sizeof(*Other);
+    for (DWORD i = 0; EnumDisplaySettingsW(Device, i, Other); ++i)
+    {
+        if (Other->dmBitsPerPel == Current->dmBitsPerPel && Other->dmPelsWidth < Current->dmPelsWidth &&
+            Other->dmPelsHeight < Current->dmPelsHeight)
+        {
+            Other->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static LONG ApplyStored(const WCHAR *Device, DEVMODEW *Mode)
 {
     LONG Result = ChangeDisplaySettingsExW(Device, Mode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
@@ -48,6 +87,12 @@ static void CheckDetached(IDXGIAdapter1 *Adapter, IDXGIOutput *Output, UINT Inde
     ok(!lstrcmpiW(Desc.DeviceName, Attached->DeviceName), "the old output is now %ls\n", Desc.DeviceName);
     ok(!Desc.AttachedToDesktop, "the old output is still on the desktop\n");
     ok(Desc.Rotation == Attached->Rotation, "the old output has rotation %d, it was %d\n", Desc.Rotation, Attached->Rotation);
+    ok(EqualRect(&Desc.DesktopCoordinates, &Attached->DesktopCoordinates),
+       "the old output is at %ld,%ld-%ld,%ld, it was at %ld,%ld-%ld,%ld\n", Desc.DesktopCoordinates.left,
+       Desc.DesktopCoordinates.top, Desc.DesktopCoordinates.right, Desc.DesktopCoordinates.bottom,
+       Attached->DesktopCoordinates.left, Attached->DesktopCoordinates.top, Attached->DesktopCoordinates.right,
+       Attached->DesktopCoordinates.bottom);
+    trace("the old output has monitor %p, it was %p\n", Desc.Monitor, Attached->Monitor);
 
     Hr = Adapter->EnumOutputs(Index, &Again);
     ok(Hr == S_OK, "EnumOutputs(%u) returned %#lx after %ls left the desktop\n", Index, Hr, Attached->DeviceName);
@@ -68,7 +113,7 @@ static void CheckDetached(IDXGIAdapter1 *Adapter, IDXGIOutput *Output, UINT Inde
 static void TestDetach(IDXGIFactory1 *Factory)
 {
     DXGI_OUTPUT_DESC Attached, Desc = {};
-    DEVMODEW Original = {}, Detach = {};
+    DEVMODEW Original = {}, Detach = {}, Smaller;
     IDXGIAdapter1 *Adapter;
     IDXGIOutput *Output;
     UINT Index;
@@ -81,13 +126,34 @@ static void TestDetach(IDXGIFactory1 *Factory)
         return;
     }
     Original.dmSize = Detach.dmSize = sizeof(Original);
-    ok(EnumDisplaySettingsW(Attached.DeviceName, ENUM_CURRENT_SETTINGS, &Original), "%ls has no current mode\n", Attached.DeviceName);
+    if (!EnumDisplaySettingsW(Attached.DeviceName, ENUM_CURRENT_SETTINGS, &Original))
+    {
+        ok(FALSE, "%ls has no current mode\n", Attached.DeviceName);
+        Output->Release();
+        Adapter->Release();
+        return;
+    }
+    ok(Factory->IsCurrent(), "the factory is out of date before a change\n");
+    if (FindOtherSize(Attached.DeviceName, &Original, &Smaller))
+    {
+        Result = ChangeDisplaySettingsExW(Attached.DeviceName, &Smaller, NULL, 0, NULL);
+        ok(Result == DISP_CHANGE_SUCCESSFUL, "changing the mode of %ls returned %ld\n", Attached.DeviceName, Result);
+        trace("%ls changed from %lux%lu to %lux%lu after its output was made\n", Attached.DeviceName, Original.dmPelsWidth,
+              Original.dmPelsHeight, Smaller.dmPelsWidth, Smaller.dmPelsHeight);
+    }
+    else
+    {
+        skip("%ls has no smaller mode\n", Attached.DeviceName);
+    }
     Original.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     Detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
     Result = ApplyStored(Attached.DeviceName, &Detach);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Attached.DeviceName, Result);
     if (Result == DISP_CHANGE_SUCCESSFUL)
+    {
+        ok(!Factory->IsCurrent(), "the factory is still up to date after %ls left the desktop\n", Attached.DeviceName);
         CheckDetached(Adapter, Output, Index, &Attached);
+    }
 
     Result = ApplyStored(Attached.DeviceName, &Original);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching %ls again returned %ld\n", Attached.DeviceName, Result);
@@ -104,18 +170,24 @@ START_TEST(detached_output)
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
     CREATE_FACTORY1 Create = Dxgi ? reinterpret_cast<CREATE_FACTORY1>(GetProcAddress(Dxgi, "CreateDXGIFactory1")) : NULL;
     IDXGIFactory1 *Factory = NULL;
+    static TOPOLOGY Original;
     LONG Result;
 
-    if (!Create || FAILED(Create(IID_IDXGIFactory1, reinterpret_cast<void **>(&Factory))))
+    if (!SaveTopology(&Original))
     {
-        skip("no DXGI factory\n");
+        skip("the displays could not be queried\n");
         return;
     }
     Result = SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
     if (Result != ERROR_SUCCESS || GetSystemMetrics(SM_CMONITORS) < 2)
         skip("the desktop does not extend to a second display: %ld\n", Result);
+    else if (!Create || FAILED(Create(IID_IDXGIFactory1, reinterpret_cast<void **>(&Factory))))
+        skip("no DXGI factory\n");
     else
         TestDetach(Factory);
-    Factory->Release();
-    FreeLibrary(Dxgi);
+    RestoreTopology(&Original);
+    if (Factory)
+        Factory->Release();
+    if (Dxgi)
+        FreeLibrary(Dxgi);
 }
