@@ -372,6 +372,62 @@ TestPaintDesktopScreenAligned(
     RegCloseKey(Key);
 }
 
+static
+COLORREF
+ShownDesktopColor(
+    _In_ HWND Shell,
+    _In_ POINT Probe)
+{
+    HRESULT (WINAPI *pDwmFlush)(VOID) = (PVOID)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
+    COLORREF Color;
+    HDC Dc;
+
+    RedrawWindow(Shell, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    SendMessageW(Shell, WM_NULL, 0, 0);
+    if (pDwmFlush)
+        pDwmFlush();
+    Dc = GetDC(NULL);
+    Color = GetPixel(Dc, Probe.x, Probe.y);
+    ReleaseDC(NULL, Dc);
+    return Color;
+}
+
+static
+VOID
+TestShownWithoutBroadcast(
+    _In_ PCWSTR Path)
+{
+    POINT Probe = { GetSystemMetrics(SM_CXSCREEN) - 40, 40 };
+    HWND Shell = GetShellWindow();
+    WCHAR Style[16] = L"", Tile[16] = L"";
+    DWORD Size;
+    COLORREF Empty, Shown;
+
+    if (!Shell || GetAncestor(WindowFromPoint(Probe), GA_ROOT) != Shell)
+    {
+        skip("the desktop is not visible at %ld,%ld\n", Probe.x, Probe.y);
+        return;
+    }
+    Size = sizeof(Style);
+    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", RRF_RT_REG_SZ, NULL, Style, &Size);
+    Size = sizeof(Tile);
+    RegGetValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", RRF_RT_REG_SZ, NULL, Tile, &Size);
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, L"2", sizeof(L"2"));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, L"0", sizeof(L"0"));
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)L"", 0), "SPI_SETDESKWALLPAPER('') failed\n");
+    Empty = ShownDesktopColor(Shell, Probe);
+    ok(Empty == GetSysColor(COLOR_BACKGROUND), "without a wallpaper the desktop shows 0x%06lx, expected 0x%06lx\n", Empty,
+       GetSysColor(COLOR_BACKGROUND));
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) failed\n", Path);
+    Shown = ShownDesktopColor(Shell, Probe);
+    ok(Shown == RGB(0xFF, 0, 0), "after the wallpaper changed without WM_SETTINGCHANGE the desktop shows 0x%06lx, expected red\n",
+       Shown);
+    if (Style[0])
+        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle", REG_SZ, Style, (lstrlenW(Style) + 1) * sizeof(WCHAR));
+    if (Tile[0])
+        RegSetKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"TileWallpaper", REG_SZ, Tile, (lstrlenW(Tile) + 1) * sizeof(WCHAR));
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -406,6 +462,7 @@ START_TEST(DeskWallpaper)
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
     TestGetBuffer(Bmp);
     TestSpan(Bmp);
+    TestShownWithoutBroadcast(Bmp);
     TestPaintDesktopScreenAligned(Bmp);
 
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
