@@ -25,10 +25,10 @@ IopReadCrashControl(VOID)
     ULONG DefaultAutoReboot = 0;
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"AutoReboot";
     QueryTable[0].EntryContext = &IopAutoReboot;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultAutoReboot;
     QueryTable[0].DefaultLength = sizeof(DefaultAutoReboot);
     RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"CrashControl", QueryTable, NULL, NULL);
