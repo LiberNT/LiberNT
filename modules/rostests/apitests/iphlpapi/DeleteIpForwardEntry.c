@@ -89,7 +89,15 @@ SetUnchangedMetricAsRestrictedUser(
     if (ImpersonateLoggedOnUser(Restricted))
     {
         Error = SetIpForwardEntry2(&Copy);
-        RevertToSelf();
+        if (!RevertToSelf())
+        {
+            /* The thread is still running under the restricted token: every
+               further route operation would execute under an uncertain
+               identity, so the test process cannot continue meaningfully. */
+            ok(0, "RevertToSelf failed, error %lu; stopping the test process\n",
+               GetLastError());
+            ExitProcess(1);
+        }
     }
     CloseHandle(Restricted);
     FreeSid(AdminsSid);
