@@ -56,6 +56,7 @@ extern void func_GetClipRgn(void);
 extern void func_GetCurrentObject(void);
 extern void func_GetDIBColorTable(void);
 extern void func_GetDIBits(void);
+extern void func_GetDIBitsCorePal(void);
 extern void func_GetFontResourceInfoW(void);
 extern void func_GetGlyphIndices(void);
 extern void func_GetGlyphOutline(void);
@@ -74,6 +75,8 @@ extern void func_OffsetRgn(void);
 extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
 extern void func_PenDelete(void);
+extern void func_PlayDamagedMetaFile(void);
+extern void func_PlayDamagedWinMetaFile(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
 extern void func_RegionLockRace(void);
@@ -156,6 +159,7 @@ const struct test winetest_testlist[] =
     { "GetCurrentObject", func_GetCurrentObject },
     { "GetDIBColorTable", func_GetDIBColorTable },
     { "GetDIBits", func_GetDIBits },
+    { "GetDIBitsCorePal", func_GetDIBitsCorePal },
     { "GetFontResourceInfoW", func_GetFontResourceInfoW },
     { "GetGlyphIndices", func_GetGlyphIndices },
     { "GetGlyphOutline", func_GetGlyphOutline },
@@ -174,6 +178,8 @@ const struct test winetest_testlist[] =
     { "PaintRgn", func_PaintRgn },
     { "PatBlt", func_PatBlt },
     { "PenDelete", func_PenDelete },
+    { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
+    { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
     { "RegionLockRace", func_RegionLockRace },

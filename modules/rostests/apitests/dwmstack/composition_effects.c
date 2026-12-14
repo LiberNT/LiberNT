@@ -186,6 +186,30 @@ ReadScreenColor(LONG X, LONG Y, BYTE Rgb[3])
     Rgb[2] = GetBValue(Color);
 }
 
+static BOOL
+ReadTransparency(DWORD *Value)
+{
+    DWORD Size = sizeof(*Value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                        RRF_RT_REG_DWORD, NULL, Value, &Size) == ERROR_SUCCESS;
+}
+
+static void
+WriteTransparency(BOOL Present, DWORD Value)
+{
+    DWORD_PTR Reply;
+
+    if (Present)
+        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                                REG_DWORD, &Value, sizeof(Value)), ERROR_SUCCESS);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency");
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
+                        SMTO_ABORTIFHUNG, 5000, &Reply);
+    Compose();
+}
+
 static void
 CheckMaterialResizeBorder(HWND Lower, HWND Framed)
 {
@@ -194,7 +218,9 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     RECT Window;
     POINT Origin = {0, 0};
     LONG Y;
-    BYTE Border[3], Upper[3], Below[3], Material[3];
+    BYTE Border[3], Upper[3], Below[3], Material[3], SolidBorder[3], Solid[3];
+    DWORD Saved = 1;
+    BOOL Present = ReadTransparency(&Saved);
 
     ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
     ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
@@ -221,9 +247,18 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
            abs(Border[0] - Below[0]) <= 2 && abs(Border[1] - Below[1]) <= 2 && abs(Border[2] - Below[2]) <= 2,
        "resize border is not one solid frame color: %u, %u, %u over %u, %u, %u over %u, %u, %u\n", Upper[0], Upper[1],
        Upper[2], Border[0], Border[1], Border[2], Below[0], Below[1], Below[2]);
-    ok(abs(Border[0] - Material[0]) > 4 || abs(Border[1] - Material[1]) > 4 || abs(Border[2] - Material[2]) > 4,
-       "resize border shows the backdrop material: %u, %u, %u inside %u, %u, %u\n",
-       Border[0], Border[1], Border[2], Material[0], Material[1], Material[2]);
+
+    /* A frame color can be close to the material: without transparency effects the material turns solid and the border stays */
+    WriteTransparency(TRUE, 0);
+    ReadScreenColor(Window.left + 2, Y, SolidBorder);
+    ReadScreenColor((Window.left + Window.right) / 2, Y, Solid);
+    WriteTransparency(Present, Saved);
+    ok(abs(Material[0] - Solid[0]) > 4 || abs(Material[1] - Solid[1]) > 4 || abs(Material[2] - Solid[2]) > 4,
+       "the material %u, %u, %u does not turn solid without transparency effects: %u, %u, %u\n",
+       Material[0], Material[1], Material[2], Solid[0], Solid[1], Solid[2]);
+    ok(abs(Border[0] - SolidBorder[0]) <= 2 && abs(Border[1] - SolidBorder[1]) <= 2 && abs(Border[2] - SolidBorder[2]) <= 2,
+       "resize border follows the backdrop material: %u, %u, %u, without transparency effects %u, %u, %u\n",
+       Border[0], Border[1], Border[2], SolidBorder[0], SolidBorder[1], SolidBorder[2]);
 }
 
 static void
@@ -243,30 +278,6 @@ TestMaterialResizeBorder(PCWSTR ClassName, PCWSTR FramedClassName)
     }
     if (Lower)
         DestroyWindow(Lower);
-    Compose();
-}
-
-static BOOL
-ReadTransparency(DWORD *Value)
-{
-    DWORD Size = sizeof(*Value);
-
-    return RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
-                        RRF_RT_REG_DWORD, NULL, Value, &Size) == ERROR_SUCCESS;
-}
-
-static void
-WriteTransparency(BOOL Present, DWORD Value)
-{
-    DWORD_PTR Reply;
-
-    if (Present)
-        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
-                                REG_DWORD, &Value, sizeof(Value)), ERROR_SUCCESS);
-    else
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency");
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
-                        SMTO_ABORTIFHUNG, 5000, &Reply);
     Compose();
 }
 

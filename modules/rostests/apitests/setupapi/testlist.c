@@ -15,6 +15,7 @@ extern void func_DeviceInterfaceAlias(void);
 extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
+extern void func_DeviceListLowIntegrity(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
@@ -38,6 +39,7 @@ extern void func_SetupDiGetActualModelsSection(void);
 extern void func_SetupDiGetDeviceInterfaceDetail(void);
 extern void func_InvalidDeviceInfoSet(void);
 extern void func_LegacyDeviceParent(void);
+extern void func_NestedNeedsSection(void);
 extern void func_NetInterfaceNames(void);
 extern void func_NewDeviceInstall(void);
 extern void func_ParentIdPrefix(void);
@@ -82,6 +84,7 @@ const struct test winetest_testlist[] =
     { "DeviceSecurityAlias", func_DeviceSecurityAlias },
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
+    { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },
@@ -105,6 +108,7 @@ const struct test winetest_testlist[] =
     { "SetupDiGetDeviceInterfaceDetail", func_SetupDiGetDeviceInterfaceDetail },
     { "InvalidDeviceInfoSet", func_InvalidDeviceInfoSet },
     { "LegacyDeviceParent", func_LegacyDeviceParent },
+    { "NestedNeedsSection", func_NestedNeedsSection },
     { "NetInterfaceNames", func_NetInterfaceNames },
     { "NewDeviceInstall", func_NewDeviceInstall },
     { "ParentIdPrefix", func_ParentIdPrefix },

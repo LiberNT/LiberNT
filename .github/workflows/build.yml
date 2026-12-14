@@ -13,9 +13,9 @@ on:
         type: boolean
         default: false
 
-# Master pushes run one at a time and every one of them waits its turn, so each run restores the ccache the previous one saved
+# Every master push has its own group: a shared one refuses a push once 100 runs wait in it
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
   queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
@@ -47,11 +47,7 @@ jobs:
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_orangepi_rv2
-            variant: -orangepi-rv2
+            boards: BPI-F3 and Orange Pi RV2
             build: debug
           - compiler: clang
             arch: ppc
@@ -268,7 +264,7 @@ jobs:
       id: images
       run: |
         [ "$BUILD_TYPE" = "release" ] && TYPE=-release || TYPE=
-        echo "tag=${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
+        echo "tag=${{matrix.compiler}}-${{matrix.arch}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
 
     - name: Name the CD image
       if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}

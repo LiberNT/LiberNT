@@ -510,6 +510,7 @@ static ATOM *const g_ComposedAtoms[] =
     &AtomDwmTransitionCurve,
     &AtomDwmTransitionProgress,
     &AtomDwmCompositionHold,
+    &AtomDwmShellHold,
     &AtomDwmWallpaperDim,
     &AtomDwmGlassClip,
     &AtomDwmCloseTransitionProgress,
@@ -1059,7 +1060,8 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
 
-/* A driver that cannot capture the composed desktop reads dwm's copy instead: have dwm refresh it before a screen read. */
+/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
+ * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
 VOID
 IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
 {
@@ -1070,8 +1072,8 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     PDC pdc;
     BOOL Screen;
 
-    if (!g_DwmScreenMirror || g_ScreenReadEvent == NULL || hDC == NULL || ExGetPreviousMode() != UserMode ||
-        UserIsEntered() || IntCompositionIsAttachedProcess())
+    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
+        IntCompositionIsAttachedProcess())
     {
         return;
     }
@@ -1081,9 +1083,18 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
              pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
     DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    if (!g_DwmScreenMirror)
+    {
+        UserEnterExclusive();
+        (VOID)IntCompositionDwmFlush();
+        UserLeave();
+        return;
+    }
     /* dwm's copy is current as long as it drew no newer frame and no damage waits for one; an occluded
      * output composes for the read. */
-    if (!Screen ||
+    if (g_ScreenReadEvent == NULL ||
         (InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE &&
          InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
@@ -1120,14 +1131,21 @@ IntCompositionFrontAwaitsPaint(_In_ REDIRECT_ENTRY *Entry)
 }
 
 static BOOLEAN
-IntCompositionHeld(VOID)
+IntCompositionHoldRuns(_In_ PWND Desktop, _In_ ATOM Atom)
 {
-    PWND Desktop = UserGetDesktopWindow();
-    ULONG Start = Desktop != NULL && AtomDwmCompositionHold != 0 ?
-                  (ULONG)(ULONG_PTR)UserGetProp(Desktop, AtomDwmCompositionHold, FALSE) : 0;
+    ULONG Start = Atom != 0 ? (ULONG)(ULONG_PTR)UserGetProp(Desktop, Atom, FALSE) : 0;
 
     /* The owner's clock can run a tick ahead of this one: a start up to one hold length ahead counts as held */
     return Start != 0 && EngGetTickCount32() - Start + DWM_COMPOSITION_HOLD_MS < 2 * DWM_COMPOSITION_HOLD_MS;
+}
+
+static BOOLEAN
+IntCompositionHeld(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+
+    return Desktop != NULL && (IntCompositionHoldRuns(Desktop, AtomDwmCompositionHold) ||
+                               IntCompositionHoldRuns(Desktop, AtomDwmShellHold));
 }
 
 NTSTATUS
@@ -1231,8 +1249,8 @@ IntCompositionDwmFlush(VOID)
             Status = STATUS_DEVICE_NOT_READY;
             break;
         }
-        /* An occluded output presents nothing: queued damage waits for the output, not for this caller. */
-        if (Count == 0 && g_DwmOutputOccluded)
+        /* An occluded output presents nothing: queued damage and updates wait for the output, not for this caller. */
+        if (g_DwmOutputOccluded)
             break;
         for (Index = 0; Complete && Index < Count; ++Index)
         {
@@ -1537,7 +1555,7 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
      * carrier.  Redirecting or returning it in GETFRAME would make DWM
      * compose its own previous output and can also force the ICD back through
      * a CPU/GDI present. */
-    if (IntCompositionIsGpuOutputWindow(Wnd))
+    if (IntCompositionOwnsWindow(Wnd))
         return FALSE;
     if (!(Wnd->style & WS_VISIBLE))
         return FALSE;
@@ -3174,7 +3192,7 @@ VOID
 IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom)
 {
     ASSERT(UserIsEnteredExclusive());
-    if (Atom == AtomDwmCompositionHold && Wnd == UserGetDesktopWindow())
+    if ((Atom == AtomDwmCompositionHold || Atom == AtomDwmShellHold) && Wnd == UserGetDesktopWindow())
     {
         if (gbCompositionEnabled)
             IntCompositionDwmWake();
@@ -3622,23 +3640,13 @@ IntCompositionIsAttachedProcess(VOID)
         (PVOID volatile *)&g_DwmProcess, NULL, NULL);
 }
 
+/* The compositor's windows carry the composed picture and its own messages: none is input or content.
+ * Its output window is on the screen before the output is claimed, so ownership decides, not the claim. */
 BOOL
-IntCompositionIsGpuOutputWindow(_In_opt_ PWND Window)
+IntCompositionOwnsWindow(_In_opt_ PWND Window)
 {
-    ULONG_PTR Registered;
-    ULONG Index;
-
-    if (Window == NULL || !g_DwmAttached)
-        return FALSE;
-
-    for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; ++Index)
-    {
-        Registered = (ULONG_PTR)InterlockedCompareExchangePointer(
-            (PVOID volatile *)&g_DwmGpuOutputs[Index].Window, NULL, NULL);
-        if (Registered != 0 && Registered == (ULONG_PTR)UserHMGetHandle(Window))
-            return TRUE;
-    }
-    return FALSE;
+    return Window != NULL && Window->head.pti != NULL &&
+           IntCompositionIsCompositorProcess(Window->head.pti->ppi->peProcess);
 }
 
 /* The attached compositor's primary output window, for that compositor
@@ -4991,47 +4999,52 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         /* A publication alone replaces only the client layer; the frame,
          * shadow and placement it is composed with are unchanged. A resized
          * or moved client layer also uncovers base pixels. */
-        if (wasDamaged && DxPending && !EntryDamaged && !BackingChanged &&
-            !(Held && e->Redirect.FrontScaled) &&
-            e->Redirect.DxFrameWidth == e->Redirect.DxInfo.Width &&
-            e->Redirect.DxFrameHeight == e->Redirect.DxInfo.Height &&
-            e->Redirect.DxFrameClientX == e->Redirect.DxClientX &&
-            e->Redirect.DxFrameClientY == e->Redirect.DxClientY)
         {
-            RECTL Bounds;
+            ULONG DxDrawWidth = e->Redirect.DxDrawWidth ? e->Redirect.DxDrawWidth : e->Redirect.DxInfo.Width;
+            ULONG DxDrawHeight = e->Redirect.DxDrawHeight ? e->Redirect.DxDrawHeight : e->Redirect.DxInfo.Height;
 
-            Bounds.left = Shown.left + e->Redirect.DxClientX;
-            Bounds.top = Shown.top + e->Redirect.DxClientY;
-            Bounds.right = Bounds.left + (LONG)e->Redirect.DxInfo.Width;
-            Bounds.bottom = Bounds.top + (LONG)e->Redirect.DxInfo.Height;
-            RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
-        }
-        else if (wasDamaged)
-        {
-            RECTL Bounds = Shown;
-            PRECTL Damage = &rcDmg;
-
-            /* BACK->FRONT already records the exact pixels published. A small
-             * GDI update must not invalidate its entire top-level window.
-             * Position/metadata damage is accumulated independently above;
-             * DX publications still cover the complete client layer. */
-            if (BackingChanged && !DxPending)
+            if (wasDamaged && DxPending && !EntryDamaged && !BackingChanged &&
+                !(Held && e->Redirect.FrontScaled) &&
+                e->Redirect.DxFrameWidth == DxDrawWidth &&
+                e->Redirect.DxFrameHeight == DxDrawHeight &&
+                e->Redirect.DxFrameClientX == e->Redirect.DxClientX &&
+                e->Redirect.DxFrameClientY == e->Redirect.DxClientY)
             {
-                Bounds = e->Redirect.BaseDirtyRect;
-                /* Only a whole new front can show a window whose shadow is not composed yet. */
-                if (Bounds.left > 0 || Bounds.top > 0 ||
-                    Bounds.right < e->Redirect.FrontCx || Bounds.bottom < e->Redirect.FrontCy)
-                    Damage = &rcContent;
-                RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
+                RECTL Bounds;
+
+                Bounds.left = Shown.left + e->Redirect.DxClientX;
+                Bounds.top = Shown.top + e->Redirect.DxClientY;
+                Bounds.right = Bounds.left + (LONG)DxDrawWidth;
+                Bounds.bottom = Bounds.top + (LONG)DxDrawHeight;
+                RECTL_bUnionRect(&rcContent, &rcContent, &Bounds);
             }
-            RECTL_bUnionRect(Damage, Damage, &Bounds);
-        }
-        if (wasDamaged)
-        {
-            e->Redirect.DxFrameWidth = e->Redirect.DxInfo.Width;
-            e->Redirect.DxFrameHeight = e->Redirect.DxInfo.Height;
-            e->Redirect.DxFrameClientX = e->Redirect.DxClientX;
-            e->Redirect.DxFrameClientY = e->Redirect.DxClientY;
+            else if (wasDamaged)
+            {
+                RECTL Bounds = Shown;
+                PRECTL Damage = &rcDmg;
+
+                /* BACK->FRONT already records the exact pixels published. A small
+                 * GDI update must not invalidate its entire top-level window.
+                 * Position/metadata damage is accumulated independently above;
+                 * DX publications still cover the complete client layer. */
+                if (BackingChanged && !DxPending)
+                {
+                    Bounds = e->Redirect.BaseDirtyRect;
+                    /* Only a whole new front can show a window whose shadow is not composed yet. */
+                    if (Bounds.left > 0 || Bounds.top > 0 ||
+                        Bounds.right < e->Redirect.FrontCx || Bounds.bottom < e->Redirect.FrontCy)
+                        Damage = &rcContent;
+                    RECTL_vOffsetRect(&Bounds, w->rcWindow.left, w->rcWindow.top);
+                }
+                RECTL_bUnionRect(Damage, Damage, &Bounds);
+            }
+            if (wasDamaged)
+            {
+                e->Redirect.DxFrameWidth = DxDrawWidth;
+                e->Redirect.DxFrameHeight = DxDrawHeight;
+                e->Redirect.DxFrameClientX = e->Redirect.DxClientX;
+                e->Redirect.DxFrameClientY = e->Redirect.DxClientY;
+            }
         }
     }
 
@@ -6654,10 +6667,102 @@ static PWND g_PrintRedirectWnd = NULL;
 /* The window paints in here when its own backing holds a picture from UpdateLayeredWindow */
 static WND_REDIRECT g_PrintRedirect;
 
+/* GDI drawing clears the alpha byte, so this black pixel is one that the window did not paint */
+#define PRINT_UNPAINTED_PIXEL 0x01000000
+
+static PULONG
+IntCompositionGetPrintRow(_In_ LONG y)
+{
+    PSURFACE psurf = g_PrintRedirect.psurf;
+
+    ASSERT(psurf != NULL && psurf->SurfObj.iBitmapFormat == BMF_32BPP);
+    ASSERT(y >= 0 && y < g_PrintRedirect.cy);
+    return (PULONG)((PUCHAR)psurf->SurfObj.pvScan0 + (LONG_PTR)y * psurf->SurfObj.lDelta);
+}
+
+static BOOL
+IntCompositionCopyPrintRect(_In_ PSURFACE psurfDst, _In_ XLATEOBJ *pxlo, _In_ const RECTL *Rect)
+{
+    RECTL rcDst = *Rect;
+    POINTL ptSrc = { Rect->left, Rect->top };
+
+    if (RECTL_bIsEmptyRect(&rcDst))
+        return TRUE;
+    return IntEngCopyBits(&psurfDst->SurfObj, &g_PrintRedirect.psurf->SurfObj, NULL, pxlo, &rcDst, &ptSrc);
+}
+
+BOOL
+IntCompositionMergePrint(_In_ PWND Wnd, _In_opt_ PSURFACE psurfPicture)
+{
+    PSURFACE psurfDst = psurfPicture;
+    REDIRECT_ENTRY *e;
+    EXLATEOBJ exlo;
+    RECTL Part = { 0 }, Painted = { 0 };
+    PPDEVOBJ ppdev;
+    PULONG Row;
+    LONG x, y, Start, cx, cy;
+    BOOL Ret = TRUE;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_PrintRedirectWnd == Wnd && g_PrintRedirect.psurf != NULL);
+
+    if (psurfDst == NULL && gbCompositionEnabled && IntIsUpdateLayeredWindow(Wnd))
+    {
+        e = IntCompositionFind(Wnd);
+        if (e != NULL && e->Redirect.Virtual == g_PrintRedirect.Virtual)
+            psurfDst = e->Redirect.psurf;
+    }
+    cx = psurfDst != NULL ? min(g_PrintRedirect.cx, psurfDst->SurfObj.sizlBitmap.cx) : 0;
+    cy = psurfDst != NULL ? min(g_PrintRedirect.cy, psurfDst->SurfObj.sizlBitmap.cy) : 0;
+
+    ppdev = IntCompositionLockDevice();
+    if (psurfDst != NULL)
+        EXLATEOBJ_vInitialize(&exlo, g_PrintRedirect.psurf->ppal, psurfDst->ppal, 0xffffff, 0xffffff, 0);
+    for (y = 0; y < cy; y++)
+    {
+        Row = IntCompositionGetPrintRow(y);
+        for (x = 0; x < cx; x++)
+        {
+            if (Row[x] == PRINT_UNPAINTED_PIXEL)
+                continue;
+            for (Start = x; x < cx && Row[x] != PRINT_UNPAINTED_PIXEL; x++);
+            if (Part.left != Start || Part.right != x || Part.bottom != y)
+            {
+                Ret = IntCompositionCopyPrintRect(psurfDst, &exlo.xlo, &Part) && Ret;
+                RECTL_bUnionRect(&Painted, &Painted, &Part);
+                RECTL_vSetRect(&Part, Start, y, x, y);
+            }
+            Part.bottom = y + 1;
+        }
+    }
+    if (psurfDst != NULL)
+    {
+        Ret = IntCompositionCopyPrintRect(psurfDst, &exlo.xlo, &Part) && Ret;
+        RECTL_bUnionRect(&Painted, &Painted, &Part);
+        if (psurfPicture == NULL && !RECTL_bIsEmptyRect(&Painted))
+            IntCompositionDamageBacking(psurfDst, &Painted);
+        EXLATEOBJ_vCleanup(&exlo);
+    }
+    for (y = 0; y < g_PrintRedirect.cy; y++)
+    {
+        Row = IntCompositionGetPrintRow(y);
+        for (x = 0; x < g_PrintRedirect.cx; x++)
+        {
+            if (Row[x] == PRINT_UNPAINTED_PIXEL)
+                Row[x] = 0;
+        }
+    }
+    IntCompositionUnlockDevice(ppdev);
+    return Ret;
+}
+
 BOOL
 IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
+    PPDEVOBJ ppdev;
+    PULONG Row;
+    LONG x, y;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Wnd != NULL);
@@ -6676,6 +6781,14 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
             RtlZeroMemory(&g_PrintRedirect, sizeof(g_PrintRedirect));
             return FALSE;
         }
+        ppdev = IntCompositionLockDevice();
+        for (y = 0; y < g_PrintRedirect.cy; y++)
+        {
+            Row = IntCompositionGetPrintRow(y);
+            for (x = 0; x < g_PrintRedirect.cx; x++)
+                Row[x] = PRINT_UNPAINTED_PIXEL;
+        }
+        IntCompositionUnlockDevice(ppdev);
         g_PrintRedirectWnd = Wnd;
         DceResetActiveDCEs(Wnd);
         return TRUE;

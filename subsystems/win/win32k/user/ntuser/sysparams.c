@@ -1385,7 +1385,7 @@ SpiSetBootScreenWallpaper(VOID)
 }
 
 static BOOL
-SpiRecalcChildrenNC(PWND pwndParent)
+SpiRecalcChildrenNC(PWND pwndParent, INT Caption, INT Menu, INT Border)
 {
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
     PWND pwndCurrent;
@@ -1404,14 +1404,12 @@ SpiRecalcChildrenNC(PWND pwndParent)
             continue;
 
         UserRefObjectCo(pwndCurrent, &Ref);
-        co_WinPosSetWindowPos(pwndCurrent, 0, pwndCurrent->rcWindow.left,pwndCurrent->rcWindow.top,
-                                              pwndCurrent->rcWindow.right-pwndCurrent->rcWindow.left
-                                              ,pwndCurrent->rcWindow.bottom - pwndCurrent->rcWindow.top,
-                              SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_NOCOPYBITS|
-                              SWP_NOMOVE|SWP_NOZORDER|SWP_NOREDRAW|
-                              (pwndCurrent->head.pti != pti ? SWP_ASYNCWINDOWPOS : 0));
+        if (pwndCurrent->head.pti == pti)
+            co_WinPosUpdateFrame(pwndCurrent, Caption, Menu, Border);
+        else
+            co_IntSendMessageNoWait(ahwnd[i], WM_ASYNC_UPDATEFRAME, MAKEWPARAM(Caption, Menu), Border);
         if (!(pwndCurrent->state & WNDS_DESTROYED))
-            SpiRecalcChildrenNC(pwndCurrent);
+            SpiRecalcChildrenNC(pwndCurrent, Caption, Menu, Border);
         UserDerefObjectCo(pwndCurrent);
     }
 
@@ -1421,7 +1419,7 @@ SpiRecalcChildrenNC(PWND pwndParent)
 }
 
 static BOOL
-SpiNotifyNCMetricsChanged(VOID)
+SpiNotifyNCMetricsChanged(INT Caption, INT Menu, INT Border)
 {
     PWND pwndDesktop;
 
@@ -1431,7 +1429,7 @@ SpiNotifyNCMetricsChanged(VOID)
     pwndDesktop = UserGetDesktopWindow();
     ASSERT(pwndDesktop);
 
-    return SpiRecalcChildrenNC(pwndDesktop);
+    return SpiRecalcChildrenNC(pwndDesktop, Caption, Menu, Border);
 }
 
 static
@@ -1760,6 +1758,9 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
 
         case SPI_SETNONCLIENTMETRICS:
         {
+            INT Caption = UserGetSystemMetrics(SM_CYCAPTION), Menu = UserGetSystemMetrics(SM_CYMENU);
+            INT Border = UserGetSystemMetrics(SM_CXSIZEFRAME) + UserGetSystemMetrics(SM_CXPADDEDBORDER);
+
             /* FIXME: Windows 11 leaves a padded border of 0 after this call whatever the structure holds; uxtheme applies themes through it, so the value is kept here */
             if (!SpiSet(&gspv.ncm, pvParam, sizeof(NONCLIENTMETRICSW), fl))
                 return 0;
@@ -1787,7 +1788,10 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             SpiFixupValues();
             InitMetrics();
 
-            if(!SpiNotifyNCMetricsChanged())
+            Caption = UserGetSystemMetrics(SM_CYCAPTION) - Caption;
+            Menu = UserGetSystemMetrics(SM_CYMENU) - Menu;
+            Border = UserGetSystemMetrics(SM_CXSIZEFRAME) + UserGetSystemMetrics(SM_CXPADDEDBORDER) - Border;
+            if (!SpiNotifyNCMetricsChanged(Caption, Menu, Border))
                 return 0;
 
             return (UINT_PTR)KEY_METRIC;

@@ -6,8 +6,6 @@
 
 #include "softgpu.h"
 
-#define BASICRENDER_DMA_SLAB_SIZE (256UL * 1024UL)
-
 NTSTATUS
 SoftGpuPlatformValidatePdo(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
@@ -28,7 +26,6 @@ SoftGpuPlatformQueryStart(
 
     RtlZeroMemory(Config, sizeof(*Config));
     Config->RenderOnly = TRUE;
-    Config->MinimumAllocationSlabSize = BASICRENDER_DMA_SLAB_SIZE;
     return STATUS_SUCCESS;
 }
 

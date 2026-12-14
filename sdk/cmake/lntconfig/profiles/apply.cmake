@@ -13,6 +13,10 @@ if(_lntconfig_profile_arch STREQUAL "arm64" AND LNTCONFIG_PROFILE MATCHES "^rpi[
     set(LNTCONFIG_PROFILE "profile_raspberry" CACHE STRING "Target profile" FORCE)
 endif()
 
+if(_lntconfig_profile_arch STREQUAL "riscv64" AND LNTCONFIG_PROFILE STREQUAL "profile_orangepi_rv2")
+    set(LNTCONFIG_PROFILE "profile_spacemit_k1" CACHE STRING "Target profile" FORCE)
+endif()
+
 if(DEFINED LNTCONFIG_PROFILE AND NOT LNTCONFIG_PROFILE STREQUAL "")
     if(_lntconfig_profile_arch STREQUAL "")
         message(FATAL_ERROR "LNTCONFIG_PROFILE requires ARCH to be selected")

@@ -314,6 +314,7 @@ typedef struct _BASE_PSEUDO_CONSOLE
 #define COOKIE_INPUT   ((ULONG_PTR)0x2000)
 #define COOKIE_OUTPUT  ((ULONG_PTR)0x3000)
 #define COOKIE_OBJECT  ((ULONG_PTR)0x4000)
+#define FIRST_SHARE_OBJECT 2
 
 static const WCHAR Text[] = L"condrv-server-protocol";
 
@@ -370,7 +371,7 @@ RunChildBufferSteps(HANDLE Output)
 {
     HANDLE Buffer;
 
-    Buffer = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    Buffer = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, FILE_SHARE_WRITE, NULL,
                                        CONSOLE_TEXTMODE_BUFFER, NULL);
     if (Buffer == INVALID_HANDLE_VALUE)
         return 60;
@@ -475,6 +476,49 @@ CtrlHandler(DWORD Type)
     return TRUE;
 }
 
+static const struct
+{
+    PCWSTR Name;
+    DWORD ShareMode;
+}
+ShareOpens[] =
+{
+    { L"CONOUT$", 0 },
+    { L"CONOUT$", FILE_SHARE_READ },
+    { L"CONOUT$", FILE_SHARE_WRITE },
+    { L"CONIN$", 0 },
+    { L"CONIN$", FILE_SHARE_READ },
+    { L"CONIN$", FILE_SHARE_WRITE },
+};
+
+static UINT
+RunChildShareSteps(VOID)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Name;
+    HANDLE Handle;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(ShareOpens); i++)
+    {
+        Handle = CreateFileW(ShareOpens[i].Name, GENERIC_READ | GENERIC_WRITE, ShareOpens[i].ShareMode, NULL, OPEN_EXISTING, 0, NULL);
+        if (Handle == INVALID_HANDLE_VALUE)
+            return 200 + i;
+        CloseHandle(Handle);
+    }
+    RtlInitUnicodeString(&Name, L"\\Device\\ConDrv\\CurrentOut");
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(NtOpenFile(&Handle, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &ObjectAttributes, &IoStatus, 0, FILE_SYNCHRONOUS_IO_NONALERT)))
+        return 206;
+    CloseHandle(Handle);
+    SetLastError(0xdeadbeef);
+    Handle = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (Handle != INVALID_HANDLE_VALUE)
+        return 210;
+    return GetLastError() == ERROR_SHARING_VIOLATION ? 0 : 1000 + GetLastError();
+}
+
 static UINT
 RunChildSteps(VOID)
 {
@@ -499,6 +543,9 @@ RunChildSteps(VOID)
     Input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (Input == INVALID_HANDLE_VALUE)
         return 5;
+    Count = RunChildShareSteps();
+    if (Count)
+        return Count;
     if (!GetConsoleMode(Output, &Mode) || Mode != 0x1234)
         return 10;
     if (!GetConsoleMode(Input, &Mode) || Mode != 0x5678)
@@ -645,7 +692,7 @@ typedef struct _SERVER_STATE
     HANDLE Server;
     HANDLE Event;
     ULONG Objects;
-    ULONG ObjectTypes[16];
+    ULONG ObjectTypes[32];
     ULONG Seen;
     BOOL Wrote;
     HANDLE Child;
@@ -1397,6 +1444,7 @@ RunServer(HANDLE Server)
             case CONSOLE_IO_CREATE_OBJECT:
             {
                 CD_CREATE_OBJECT_INFORMATION *Create = (PVOID)(Descriptor + 1);
+                NTSTATUS Result = STATUS_SUCCESS;
 
                 ok(Descriptor->Process == COOKIE_PROCESS, "CREATE_OBJECT carries process %I64u\n", (ULONGLONG)Descriptor->Process);
                 ok(Create->DesiredAccess == (GENERIC_READ | GENERIC_WRITE), "CREATE_OBJECT type %lu carries access 0x%08lx\n",
@@ -1405,8 +1453,12 @@ RunServer(HANDLE Server)
                     State.Seen |= SEEN_NEWBUFFER;
                 if (State.Objects < ARRAYSIZE(State.ObjectTypes))
                     State.ObjectTypes[State.Objects] = Create->ObjectType;
+                ok(Create->ShareMode == (Create->ObjectType == 3 ? FILE_SHARE_WRITE : FILE_SHARE_READ | FILE_SHARE_WRITE),
+                   "CREATE_OBJECT %lu type %lu carries share mode 0x%lx\n", State.Objects, Create->ObjectType, Create->ShareMode);
+                if (State.Objects == FIRST_SHARE_OBJECT + ARRAYSIZE(ShareOpens) + 1)
+                    Result = (NTSTATUS)0xC0070020;
                 State.Objects++;
-                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, STATUS_SUCCESS, COOKIE_OBJECT + State.Objects, NULL, 0);
+                Status = Complete(State.Server, State.Event, &Descriptor->Identifier, Result, COOKIE_OBJECT + State.Objects, NULL, 0);
                 ok_ntstatus(Status, STATUS_SUCCESS);
                 break;
             }

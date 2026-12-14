@@ -125,6 +125,7 @@ MSSTYLES_OpenThemeFile(LPCWSTR lpThemeFile, LPCWSTR pszColorName, LPCWSTR pszSiz
     }
     (*tf)->hTheme = Module;
     GetFullPathNameW(lpThemeFile, MAX_PATH, (*tf)->szThemeFile, NULL);
+    GetFileAttributesExW((*tf)->szThemeFile, GetFileExInfoStandard, &(*tf)->attributes);
     (*tf)->pszAvailColors = Colors;
     (*tf)->pszAvailSizes = Sizes;
     (*tf)->pszSelectedColor = Color;
@@ -193,6 +194,17 @@ MSSTYLES_CloseThemeFile(PTHEME_FILE tf)
     free(tf);
 }
 
+static BOOL
+FileUnchanged(PTHEME_FILE ThemeFile)
+{
+    WIN32_FILE_ATTRIBUTE_DATA Now;
+
+    return GetFileAttributesExW(ThemeFile->szThemeFile, GetFileExInfoStandard, &Now) &&
+           !CompareFileTime(&Now.ftLastWriteTime, &ThemeFile->attributes.ftLastWriteTime) &&
+           Now.nFileSizeLow == ThemeFile->attributes.nFileSizeLow &&
+           Now.nFileSizeHigh == ThemeFile->attributes.nFileSizeHigh;
+}
+
 BOOL
 MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSizeName, LPWSTR pszSelectedColor,
                        int cchColor, LPWSTR pszSelectedSize, int cchSize)
@@ -206,7 +218,8 @@ MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSi
     Active = ThemeFile->loaded && GetFullPathNameW(pszThemeFile, ARRAY_SIZE(FullPath), FullPath, NULL) &&
              !lstrcmpiW(FullPath, ThemeFile->szThemeFile) &&
              !lstrcmpiW(pszColorName ? pszColorName : ThemeFile->pszAvailColors, ThemeFile->pszSelectedColor) &&
-             !lstrcmpiW(pszSizeName ? pszSizeName : ThemeFile->pszAvailSizes, ThemeFile->pszSelectedSize);
+             !lstrcmpiW(pszSizeName ? pszSizeName : ThemeFile->pszAvailSizes, ThemeFile->pszSelectedSize) &&
+             FileUnchanged(ThemeFile);
     if (Active)
     {
         lstrcpynW(pszSelectedColor, ThemeFile->pszSelectedColor, cchColor);

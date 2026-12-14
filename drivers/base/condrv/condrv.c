@@ -2853,7 +2853,9 @@ CdWinCreateObject(
 
     ASSERT(Stack->Parameters.Create.SecurityContext);
     Information.ObjectType = ObjectType;
-    Information.ShareMode = Stack->Parameters.Create.ShareAccess;
+    /* Only the creator of a new screen buffer chooses how it is shared */
+    Information.ShareMode = (ObjectType == CD_IO_OBJECT_NEW_OUTPUT) ? Stack->Parameters.Create.ShareAccess
+                                                                    : FILE_SHARE_READ | FILE_SHARE_WRITE;
     Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     Information.DesiredAccess = ((Access & (GENERIC_READ | FILE_READ_DATA)) ? GENERIC_READ : 0) |
                                 ((Access & (GENERIC_WRITE | FILE_WRITE_DATA)) ? GENERIC_WRITE : 0);
@@ -3712,6 +3714,28 @@ CdServerIoctl(
 
 static
 NTSTATUS
+CdCheckBindAccess(
+    _In_ PEPROCESS Process,
+    _In_ KPROCESSOR_MODE RequestorMode)
+{
+    HANDLE ProcessHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Process);
+
+    if (RequestorMode == KernelMode)
+        return STATUS_SUCCESS;
+
+    Status = ObOpenObjectByPointer(Process, 0, NULL, PROCESS_DUP_HANDLE, *PsProcessType, UserMode, &ProcessHandle);
+    if (!NT_SUCCESS(Status))
+        return STATUS_ACCESS_DENIED;
+    ZwClose(ProcessHandle);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 CdConnectionIoctl(
     _In_ PFILE_OBJECT FileObject,
     _In_ PIRP Irp,
@@ -3740,6 +3764,14 @@ CdConnectionIoctl(
             if (!NT_SUCCESS(Status))
                 return STATUS_INVALID_PARAMETER;
 
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            Status = CdCheckBindAccess(Process, Irp->RequestorMode);
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
+
             OldIrql = ExAcquireSpinLockExclusive(&CdLock);
             if (CdFindProcess(PsGetCurrentProcess()))
             {
@@ -3751,7 +3783,7 @@ CdConnectionIoctl(
                 if (Target)
                     Status = CdAttachProcess(PsGetCurrentProcess(), Target->Console, FileObject);
                 else
-                    Status = STATUS_ACCESS_DENIED;
+                    Status = STATUS_INVALID_HANDLE;
                 if (NT_SUCCESS(Status) && Target->Console->Server && Target->Console->Server->Windows)
                 {
                     WinConsole = Target->Console;

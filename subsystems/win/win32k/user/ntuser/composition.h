@@ -162,6 +162,7 @@ PREGION IntCompositionComputeVisibleRegion(_In_ PWND Wnd, _In_ BOOLEAN ClientAre
  * VisRgn rebuild is skipped — the existing clip is still valid. */
 VOID IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _In_opt_ HRGN hrgnClip, _In_ BOOL Revalidate);
 BOOL IntCompositionBeginPrintRedirect(_In_ PWND Wnd);
+BOOL IntCompositionMergePrint(_In_ PWND Wnd, _In_opt_ PSURFACE psurfPicture);
 VOID IntCompositionEndPrintRedirect(_In_ PWND Wnd);
 
 /* Undo a DC redirect (release the backing ref, restore the primary). Called
@@ -252,7 +253,7 @@ IntCompositionCompleteRedirectedBltPresent(
  * paint): the whole frame is re-asserted on the next compose. */
 VOID IntCompositionDamageFromGdi(VOID);
 BOOL IntCompositionIsAttachedProcess(VOID);
-BOOL IntCompositionIsGpuOutputWindow(_In_opt_ PWND Window);
+BOOL IntCompositionOwnsWindow(_In_opt_ PWND Window);
 HWND IntCompositionGetGpuOutputWindow(VOID);
 NTSTATUS D3dkmtQueryDisplayDeviceSource(_In_ PCWSTR DeviceName,
                                         _Out_ LUID *AdapterLuid,

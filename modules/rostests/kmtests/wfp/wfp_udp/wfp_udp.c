@@ -123,6 +123,9 @@ static NTSTATUS CompleteStatus[4];
 static NTSTATUS CloneStatus[2];
 static NTSTATUS ConstructStatus;
 static USHORT ClonedPort[2];
+static BOOLEAN CloneHasParent[2];
+static LONG CloneAdded[2];
+static LONG CloneRemoved[4];
 static UINT64 FlowHandles[8];
 static volatile LONG FlowHandleCount;
 static BOOLEAN Redirect;
@@ -138,6 +141,7 @@ InjectComplete(
 {
     PPENDED_PACKET Packet = Context;
     LONG Index = InterlockedIncrement(&InjectCompleteCount) - 1;
+    LONG Children = Packet->NetBufferList->ChildRefCount;
 
     if (Index < (LONG)RTL_NUMBER_OF(CompleteStatus))
     {
@@ -145,6 +149,10 @@ InjectComplete(
     }
 
     FwpsFreeCloneNetBufferList0(NetBufferList, 0);
+    if (Index < (LONG)RTL_NUMBER_OF(CloneRemoved))
+    {
+        CloneRemoved[Index] = Children - Packet->NetBufferList->ChildRefCount;
+    }
     FwpsDereferenceNetBufferList0(Packet->NetBufferList, DispatchLevel);
     ExFreePoolWithTag(Packet, TEST_TAG);
     InterlockedDecrement(&PendingPackets);
@@ -164,6 +172,7 @@ RedirectWorker(
     UINT32 Remote, Local;
     NTSTATUS Status;
     ULONG Slot = Packet->Direction == FWP_DIRECTION_OUTBOUND ? 0 : 1;
+    LONG Children = Packet->NetBufferList->ChildRefCount;
 
     if (Packet->Direction == FWP_DIRECTION_OUTBOUND)
     {
@@ -171,6 +180,8 @@ RedirectWorker(
         CloneStatus[Slot] = Status;
         if (NT_SUCCESS(Status))
         {
+            CloneHasParent[Slot] = Clone->ParentNetBufferList == Packet->NetBufferList;
+            CloneAdded[Slot] = Packet->NetBufferList->ChildRefCount - Children;
             Udp = NdisGetDataBuffer(NET_BUFFER_LIST_FIRST_NB(Clone), sizeof(UDP_HEADER), NULL, sizeof(UINT16), 0);
             if (Udp != NULL)
             {
@@ -219,6 +230,8 @@ RedirectWorker(
         CloneStatus[Slot] = Status;
         if (NT_SUCCESS(Status))
         {
+            CloneHasParent[Slot] = Clone->ParentNetBufferList == Packet->NetBufferList;
+            CloneAdded[Slot] = Packet->NetBufferList->ChildRefCount - Children;
             NetBuffer = NET_BUFFER_LIST_FIRST_NB(Clone);
             NdisAdvanceNetBufferDataStart(NetBuffer, Packet->IpHeaderSize, FALSE, NULL);
             Udp = NdisGetDataBuffer(NetBuffer, sizeof(UDP_HEADER), NULL, sizeof(UINT16), 0);
@@ -779,6 +792,56 @@ TestManagementErrors(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
 }
 
+/* The parent and the child count of a clone are left to the caller of NDIS */
+static
+VOID
+TestCloneReferences(
+    _In_ NDIS_HANDLE Pool)
+{
+    PNET_BUFFER_LIST Parent = NULL, Clone;
+    NTSTATUS Status;
+    PVOID Data;
+    PMDL Mdl = NULL;
+
+    Data = ExAllocatePoolWithTag(NonPagedPoolNx, 64, 'UdpW');
+    if (Data != NULL)
+        Mdl = IoAllocateMdl(Data, 64, FALSE, FALSE, NULL);
+    if (Mdl != NULL)
+    {
+        MmBuildMdlForNonPagedPool(Mdl);
+        Status = FwpsAllocateNetBufferAndNetBufferList0(Pool, 0, 0, Mdl, 0, 64, &Parent);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    ok(Parent != NULL, "Could not allocate the parent\n");
+    if (Parent == NULL)
+    {
+        if (Mdl != NULL)
+            IoFreeMdl(Mdl);
+        if (Data != NULL)
+            ExFreePoolWithTag(Data, 'UdpW');
+        return;
+    }
+    ok(Parent->ParentNetBufferList == NULL, "A new list has the parent %p\n", Parent->ParentNetBufferList);
+    ok_eq_long(Parent->ChildRefCount, 0L);
+
+    Clone = NdisAllocateCloneNetBufferList(Parent, Pool, NULL, 0);
+    ok(Clone != NULL, "Could not allocate the NDIS clone\n");
+    if (Clone != NULL)
+    {
+        ok(Clone->ParentNetBufferList == NULL, "The NDIS clone has the parent %p\n", Clone->ParentNetBufferList);
+        ok_eq_long(Parent->ChildRefCount, 0L);
+        Clone->ParentNetBufferList = Parent;
+        Parent->ChildRefCount = 5;
+        NdisFreeCloneNetBufferList(Clone, 0);
+        ok_eq_long(Parent->ChildRefCount, 5L);
+        Parent->ChildRefCount = 0;
+    }
+
+    FwpsFreeNetBufferList0(Parent);
+    IoFreeMdl(Mdl);
+    ExFreePoolWithTag(Data, 'UdpW');
+}
+
 static
 VOID
 TestPacketSecurityInformation(VOID)
@@ -838,6 +901,7 @@ TestPacketSecurityInformation(VOID)
         ok_eq_hex(Status, STATUS_FWP_NULL_POINTER);
         NdisFreeNetBufferList(Packet);
     }
+    TestCloneReferences(Pool);
     NdisFreeNetBufferListPool(Pool);
 }
 
@@ -1183,6 +1247,12 @@ TestRedirected(VOID)
 
     ok_eq_hex(CloneStatus[0], STATUS_SUCCESS);
     ok_eq_hex(CloneStatus[1], STATUS_SUCCESS);
+    ok_eq_bool(CloneHasParent[0], TRUE);
+    ok_eq_bool(CloneHasParent[1], TRUE);
+    ok_eq_long(CloneAdded[0], 1L);
+    ok_eq_long(CloneAdded[1], 1L);
+    ok_eq_long(CloneRemoved[0], 1L);
+    ok_eq_long(CloneRemoved[1], 1L);
     ok_eq_uint(ClonedPort[0], WFPUDP_PROXY_PORT);
     ok_eq_uint(ClonedPort[1], WFPUDP_SERVER_PORT);
     ok_eq_hex(InjectStatus[0], STATUS_SUCCESS);

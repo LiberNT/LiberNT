@@ -24,6 +24,7 @@ list(APPEND SOURCE
     settings.cpp
     shellservice.cpp
     startbutton.cpp
+    taskicon.cpp
     startctxmnu.cpp
     startmnu.cpp
     startmnu2.cpp

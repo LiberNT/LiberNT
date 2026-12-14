@@ -9,6 +9,12 @@
 
 #include <mm/include/mm.h>
 
+typedef struct _MI_AGED_RANGE
+{
+    ULONG64 Start;
+    ULONG64 End;
+} MI_AGED_RANGE, *PMI_AGED_RANGE;
+
 static
 BOOLEAN
 MiTrimPage(
@@ -17,7 +23,7 @@ MiTrimPage(
     _In_ ULONG64 VirtualAddress,
     _Inout_ PMI_PTE Slot,
     _In_ ULONG TableFrame,
-    _In_ BOOLEAN Aggressive)
+    _Inout_opt_ PMI_AGED_RANGE Aged)
 {
     PMI_SYSTEM System = Space->System;
     MI_PTE Pte = MiArchPteRead(Slot);
@@ -39,14 +45,18 @@ MiTrimPage(
     if (MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PAGE_TABLE)
         return FALSE;
 
-    if (!Aggressive && MiArchPteIsAccessed(Pte))
+    if (Aged != NULL && MiArchPteIsAccessed(Pte))
     {
         while (!MiArchPteCompareExchange(Slot, Pte, MiArchPteSetAccessed(Pte, FALSE)))
         {
             Pte = MiArchPteRead(Slot);
             MI_ASSERT(MiArchPteIsValid(Pte) && MiArchPteFrame(Pte) == Frame);
         }
-        MiArchTlbInvalidate(VirtualAddress, 1, TRUE);
+        if (VirtualAddress < Aged->Start)
+            Aged->Start = VirtualAddress;
+        if (VirtualAddress + PAGE_SIZE > Aged->End)
+            Aged->End = VirtualAddress + PAGE_SIZE;
+        MI_ASSERT(Aged->Start < Aged->End);
         return FALSE;
     }
 
@@ -90,6 +100,7 @@ MiTrimAddressSpace(
     _In_ ULONG PageTarget,
     _In_ BOOLEAN Aggressive)
 {
+    MI_AGED_RANGE Aged = {~0ULL, 0};
     ULONG Trimmed = 0;
     ULONG64 Origin;
     ULONG Pass;
@@ -140,7 +151,7 @@ MiTrimAddressSpace(
                     continue;
                 }
 
-                if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, Aggressive))
+                if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, Aggressive ? NULL : &Aged))
                     Trimmed++;
 
                 Va += PAGE_SIZE;
@@ -157,6 +168,9 @@ MiTrimAddressSpace(
                 Space->TrimCursor = Origin;
         }
     }
+
+    if (Aged.End != 0)
+        MiArchTlbInvalidate(Aged.Start, (Aged.End - Aged.Start) >> PAGE_SHIFT, TRUE);
 
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
     return Trimmed;
@@ -212,7 +226,7 @@ MiTrimRange(
                 continue;
             }
 
-            if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, TRUE))
+            if (MiTrimPage(Space, Vad, Va, Slot, TableFrame, NULL))
                 Trimmed++;
 
             Va += PAGE_SIZE;
