@@ -475,7 +475,6 @@ ScmCheckClientAccess(
     DWORD dwPrivilegeSetLength = sizeof(PrivilegeSet);
     DWORD dwGrantedAccess = 0;
     BOOL bAccessStatus = FALSE;
-    BOOL bImpersonating = FALSE;
     HANDLE hToken = NULL;
     DWORD dwError = ERROR_SUCCESS;
 
@@ -487,65 +486,56 @@ ScmCheckClientAccess(
         return ERROR_ACCESS_DENIED;
     }
 
-    /* Impersonate the client so the access check runs against the caller's
-       token.  Handles opened on behalf of the server itself have no client
-       context; there the server token is SYSTEM and the full mapping is
-       granted. */
-    if (RpcImpersonateClient(NULL) == RPC_S_OK)
-        bImpersonating = TRUE;
+    RtlMapGenericMask(&dwDesiredAccess, GenericMapping);
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+        return ERROR_ACCESS_DENIED;
 
-    if (bImpersonating)
+    if (!OpenThreadToken(GetCurrentThread(),
+                         TOKEN_QUERY,
+                         TRUE,
+                         &hToken))
     {
-        if (!OpenThreadToken(GetCurrentThread(),
-                             TOKEN_QUERY,
-                             TRUE,
-                             &hToken))
-        {
-            dwError = GetLastError();
-            DPRINT1("OpenThreadToken() failed (Error %lu)\n", dwError);
-            goto done;
-        }
-
-        if (!AccessCheck(SecurityDescriptor,
-                         hToken,
-                         dwDesiredAccess,
-                         GenericMapping,
-                         PrivilegeSet,
-                         &dwPrivilegeSetLength,
-                         &dwGrantedAccess,
-                         &bAccessStatus))
-        {
-            dwError = GetLastError();
-            DPRINT1("AccessCheck() failed (Error %lu)\n", dwError);
-            goto done;
-        }
-
-        if (!bAccessStatus)
-        {
-            DPRINT("Access denied (desired %lx, granted %lx)\n",
-                   dwDesiredAccess, dwGrantedAccess);
-            dwError = ERROR_ACCESS_DENIED;
-            goto done;
-        }
-    }
-    else
-    {
-        /* No client context: the server itself is SYSTEM. */
-        if (dwDesiredAccess & MAXIMUM_ALLOWED)
-            dwGrantedAccess = GenericMapping->GenericAll;
-        else
-            dwGrantedAccess = dwDesiredAccess;
-        RtlMapGenericMask(&dwGrantedAccess, GenericMapping);
+        dwError = GetLastError();
+        DPRINT1("OpenThreadToken() failed (Error %lu)\n", dwError);
+        goto done;
     }
 
-    *pdwGrantedAccess = dwGrantedAccess;
+    if (!AccessCheck(SecurityDescriptor,
+                     hToken,
+                     dwDesiredAccess,
+                     GenericMapping,
+                     PrivilegeSet,
+                     &dwPrivilegeSetLength,
+                     &dwGrantedAccess,
+                     &bAccessStatus))
+    {
+        dwError = GetLastError();
+        DPRINT1("AccessCheck() failed (Error %lu)\n", dwError);
+        goto done;
+    }
+
+    if (!bAccessStatus)
+    {
+        DPRINT("Access denied (desired %lx, granted %lx)\n",
+               dwDesiredAccess, dwGrantedAccess);
+        dwError = ERROR_ACCESS_DENIED;
+        goto done;
+    }
 
 done:
     if (hToken != NULL)
         CloseHandle(hToken);
 
-    if (bImpersonating)
-        RpcRevertToSelf();
+    if (RpcRevertToSelf() != RPC_S_OK)
+    {
+        /* Never return an impersonating worker to the RPC thread pool. */
+        if (!RevertToSelf())
+            RtlRaiseStatus(STATUS_CANNOT_IMPERSONATE);
+        return ERROR_ACCESS_DENIED;
+    }
+
+    if (dwError == ERROR_SUCCESS)
+        *pdwGrantedAccess = dwGrantedAccess;
 
     return dwError;
 }
@@ -564,11 +554,7 @@ ScmCheckAccess(SC_HANDLE Handle,
     hMgr = (PMANAGER_HANDLE)Handle;
     if (hMgr->Handle.Tag == MANAGER_TAG)
     {
-        /* The manager object is protected by the default security descriptor.
-           Its DACL expresses rights in the shared low bits which overlap the
-           SC_MANAGER query/connect semantics; a dedicated manager DACL remains
-           follow-up work. */
-        pSecurityDescriptor = ScmGetDefaultSD();
+        pSecurityDescriptor = ScmGetManagerSD();
         pGenericMapping = &ScmManagerMapping;
     }
     else if (hMgr->Handle.Tag == SERVICE_TAG)
@@ -600,7 +586,6 @@ ScmCheckAccess(SC_HANDLE Handle,
     if (dwError != ERROR_SUCCESS)
         return dwError;
 
-    RtlMapGenericMask(&dwGrantedAccess, pGenericMapping);
     hMgr->Handle.DesiredAccess = dwGrantedAccess;
 
     return ERROR_SUCCESS;
@@ -2933,13 +2918,10 @@ RCreateServiceW(
             goto done;
     }
 
-    /* Assign the default security descriptor */
-    if (dwServiceType & SERVICE_WIN32)
-    {
-        dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
-    }
+    /* Both driver and Win32 service handles undergo the same access check. */
+    dwError = ScmCreateDefaultServiceSD(&lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     /* Write service data to the registry */
     /* Create the service key */
@@ -3080,13 +3062,12 @@ RCreateServiceW(
             if (dwError != ERROR_SUCCESS)
                 goto done;
         }
-
-        /* Write the security descriptor */
-        dwError = ScmWriteSecurityDescriptor(hServiceKey,
-                                             lpService->pSecurityDescriptor);
-        if (dwError != ERROR_SUCCESS)
-            goto done;
     }
+
+    dwError = ScmWriteSecurityDescriptor(hServiceKey,
+                                         lpService->pSecurityDescriptor);
+    if (dwError != ERROR_SUCCESS)
+        goto done;
 
     dwError = ScmCreateServiceHandle(lpService,
                                      &hServiceHandle);
