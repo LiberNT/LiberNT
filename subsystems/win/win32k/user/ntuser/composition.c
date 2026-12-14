@@ -1060,7 +1060,8 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
 
-/* A driver that cannot capture the composed desktop reads dwm's copy instead: have dwm refresh it before a screen read. */
+/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
+ * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
 VOID
 IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
 {
@@ -1071,8 +1072,8 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     PDC pdc;
     BOOL Screen;
 
-    if (!g_DwmScreenMirror || g_ScreenReadEvent == NULL || hDC == NULL || ExGetPreviousMode() != UserMode ||
-        UserIsEntered() || IntCompositionIsAttachedProcess())
+    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
+        IntCompositionIsAttachedProcess())
     {
         return;
     }
@@ -1082,9 +1083,18 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
              pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
     DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    if (!g_DwmScreenMirror)
+    {
+        UserEnterExclusive();
+        (VOID)IntCompositionDwmFlush();
+        UserLeave();
+        return;
+    }
     /* dwm's copy is current as long as it drew no newer frame and no damage waits for one; an occluded
      * output composes for the read. */
-    if (!Screen ||
+    if (g_ScreenReadEvent == NULL ||
         (InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE &&
          InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
