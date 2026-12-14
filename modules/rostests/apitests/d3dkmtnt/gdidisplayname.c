@@ -121,7 +121,7 @@ START_TEST(gdidisplayname)
     BOOLEAN Raised;
     PVOID NoAccess;
     PWCHAR Char;
-    UINT Index;
+    UINT Index, Attached;
 
     PFN_ENUMDISPLAYDEVICESW pEnumDisplayDevicesW = (PFN_ENUMDISPLAYDEVICESW)GetProcAddress(LoadLibraryA("user32.dll"), "EnumDisplayDevicesW");
     PFN_CREATEDCW pCreateDCW = (PFN_CREATEDCW)GetProcAddress(LoadLibraryA("gdi32.dll"), "CreateDCW");
@@ -144,6 +144,26 @@ START_TEST(gdidisplayname)
     {
         Status = GdiNameGuarded(pOpenName, NoAccess, &Raised);
         ok(Status == STATUS_ACCESS_VIOLATION && Raised, "inaccessible descriptor: status 0x%08lx%s\n", Status, Raised ? " raised" : "");
+    }
+
+    for (Index = Attached = 0;; ++Index)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!pEnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            ++Attached;
+    }
+    if (Attached > 1)
+    {
+        D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+
+        Status = GdiNameOpen(pOpenName, L"DISPLAY", &Open, &Raised);
+        ok(Status == STATUS_INVALID_PARAMETER && !Raised, "'DISPLAY' over %u displays: status 0x%08lx%s\n", Attached, Status,
+           Raised ? " raised" : "");
+        if (NT_SUCCESS(Status))
+            GdiNameClose(Open.hAdapter);
     }
 
     for (Index = 0; Index < 4; ++Index)
@@ -174,7 +194,8 @@ START_TEST(gdidisplayname)
         GdiNameOpens(pOpenName, Device.DeviceName, OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
         if (Index == 0)
         {
-            GdiNameOpens(pOpenName, L"DISPLAY", OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
+            if (Attached == 1)
+                GdiNameOpens(pOpenName, L"DISPLAY", OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
             for (Char = Device.DeviceName; *Char != L'\0'; ++Char)
             {
                 if (*Char >= L'A' && *Char <= L'Z')
