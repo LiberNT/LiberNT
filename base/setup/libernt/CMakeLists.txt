@@ -49,6 +49,7 @@ list(APPEND OOBE_SOURCE
     account.c
     applang.c
     apps.c
+    appsdetect.c
     frame.c
     langpage.c
     oobe.c

@@ -1275,6 +1275,7 @@ HostProcessPageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam)
 {
+    static PROCESS_PAGE_LAYOUT Layout;
     PSETUPDATA pSetupData = (PSETUPDATA)GetWindowLongPtrW(hwndDlg, GWLP_USERDATA);
     WCHAR Text[128];
     HANDLE Thread;
@@ -1287,7 +1288,12 @@ HostProcessPageProc(
             SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, L"");
             SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
             SendDlgItemMessageW(hwndDlg, IDC_PROCESSPROGRESS, PBM_SETRANGE32, 0, 100);
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
             return FALSE;
+
+        case WM_SIZE:
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
 
         case SPN_SETACTIVE:
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, FALSE);
@@ -1385,13 +1391,23 @@ HostDonePageProc(
             {
                 SetupFrameSetTitle(hwndDlg, Host.Upgrade ? IDS_HOST_UPGRADEDONETITLE :
                                    Host.InstallImage ? IDS_HOST_INSTALLEDTITLE : IDS_HOST_DONETITLE, 0);
+                SetDlgItemTextW(hwndDlg, IDC_FINISH_FAILURES, L"");
+                ShowDlgItem(hwndDlg, IDC_FINISH_FAILURES, SW_HIDE);
+                ShowDlgItem(hwndDlg, IDC_FINISHLOGO, SW_SHOW);
                 SetResText(GetDlgItem(hwndDlg, IDC_FINISHTEXT), Host.Upgrade ? IDS_HOST_UPGRADEDONE :
                            Host.InstallImage ? IDS_HOST_INSTALLED : IDS_HOST_DONE);
             }
             else
             {
+                WCHAR Failures[1024];
+
+                Failures[0] = UNICODE_NULL;
                 SetupFrameSetTitle(hwndDlg, IDS_HOST_FAILEDTITLE, 0);
                 LoadPrintfW(Step, ARRAYSIZE(Step), Host.Step ? Host.Step : IDS_HOST_STEP_STAGE, pSetupData->WindowsName);
+                SetupAppendFailureLine(Failures, ARRAYSIZE(Failures), Step, Host.Error);
+                SetDlgItemTextW(hwndDlg, IDC_FINISH_FAILURES, Failures);
+                ShowDlgItem(hwndDlg, IDC_FINISHLOGO, SW_HIDE);
+                ShowDlgItem(hwndDlg, IDC_FINISH_FAILURES, SW_SHOW);
                 LoadPrintfW(Text, ARRAYSIZE(Text), IDS_HOST_FAILED, Step, Host.Error, Host.Error);
                 SetDlgItemTextW(hwndDlg, IDC_FINISHTEXT, Text);
             }
