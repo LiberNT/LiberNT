@@ -1414,9 +1414,86 @@ CountInk(const ULONG *Bits, LONG Stride, LONG Left, LONG Top, LONG Right, LONG B
     return Count;
 }
 
+#define POPUP_LIMIT 60000
+
+static BOOL g_PopupHangs;
+
+static BOOL
+TellPopup(HWND Popup, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (!g_PopupHangs && !SendMessageTimeoutW(Popup, Message, wParam, lParam, SMTO_NORMAL, POPUP_LIMIT, NULL))
+    {
+        g_PopupHangs = TRUE;
+        ok(0, "The system tray does not answer message 0x%x, error %lu\n", Message, GetLastError());
+    }
+    return !g_PopupHangs;
+}
+
+static BOOL
+ClickPopup(HWND Popup, INT X, INT Y)
+{
+    return TellPopup(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(X, Y)) &&
+           TellPopup(Popup, WM_LBUTTONUP, 0, MAKELPARAM(X, Y));
+}
+
+/* Identifies the top notification by the start of its title. The line above the title shows an age, which changes. */
+static ULONG
+TopNotification(HWND Popup, INT Dpi, INT ListTop)
+{
+    LONG Left = MulDiv(8, Dpi, 96), Top = ListTop + MulDiv(30, Dpi, 96);
+    ULONG Hash = 2166136261u, *Bits = NULL;
+    HBITMAP Bitmap = NULL;
+    RECT Rect;
+
+    GetClientRect(Popup, &Rect);
+    if (TellPopup(Popup, WM_NULL, 0, 0))
+        Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    ok(Bits != NULL, "The notification page could not be printed\n");
+    for (LONG Y = Top; Bits && Y < Top + MulDiv(20, Dpi, 96); Y++)
+    {
+        for (LONG X = Left; X < Left + MulDiv(160, Dpi, 96); X++)
+            Hash = (Hash ^ (Bits[Y * Rect.right + X] & 0xFFFFFF)) * 16777619u;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Bits ? Hash : 0;
+}
+
+static VOID
+CloseTopNotification(HWND Popup, INT Dpi, INT ListTop, ULONG Own, ULONG Below, PCWSTR Name)
+{
+    RECT Rect;
+    ULONG Top = TopNotification(Popup, Dpi, ListTop);
+
+    ok(Top == Own, "The %ls notification is not at the top of the page any more\n", Name);
+    if (!Own || Top != Own)
+        return;
+    GetClientRect(Popup, &Rect);
+    if (!ClickPopup(Popup, Rect.right - MulDiv(8, Dpi, 96) - MulDiv(15, Dpi, 96), ListTop + MulDiv(15, Dpi, 96)))
+        return;
+    Top = TopNotification(Popup, Dpi, ListTop);
+    ok(Top != Own, "The closed %ls notification is still drawn\n", Name);
+    ok(Top == Below, "Closing the %ls notification did not bring back the one below it\n", Name);
+}
+
+static VOID
+FillNotification(NOTIFYICONDATAW *Data, HWND Owner, UINT Id, PCWSTR Text)
+{
+    ZeroMemory(Data, sizeof(*Data));
+    Data->cbSize = sizeof(*Data);
+    Data->hWnd = Owner;
+    Data->uID = Id;
+    Data->uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+    Data->hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
+    lstrcpyW(Data->szTip, L"lnttheme");
+    wsprintfW(Data->szInfoTitle, L"%u.%lu", Id, GetTickCount());
+    lstrcpyW(Data->szInfo, Text);
+    Data->dwInfoFlags = NIIF_INFO;
+}
+
 static HWND g_ArrivalPage;
-static RECT g_ArrivalList;
-static UINT g_ArrivalInk;
+static INT g_ArrivalDpi, g_ArrivalTop;
+static ULONG g_ArrivalRow;
 static BOOL g_ArrivalSeen;
 
 static LRESULT CALLBACK
@@ -1424,26 +1501,17 @@ ArrivalOwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     if (Message == WM_APP + 9 && LOWORD(lParam) == NIN_BALLOONSHOW && !g_ArrivalSeen)
     {
-        RECT Rect;
-        HBITMAP Bitmap;
-        ULONG *Bits;
-
         g_ArrivalSeen = TRUE;
-        GetClientRect(g_ArrivalPage, &Rect);
-        Bits = PrintLauncher(g_ArrivalPage, &Rect, &Bitmap);
-        g_ArrivalInk = CountInk(Bits, Rect.right, g_ArrivalList.left, g_ArrivalList.top, g_ArrivalList.right,
-                                g_ArrivalList.bottom, 0x5030C0);
-        if (Bitmap)
-            DeleteObject(Bitmap);
+        g_ArrivalRow = TopNotification(g_ArrivalPage, g_ArrivalDpi, g_ArrivalTop);
         return 0;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
 static VOID
-TestPlasmaNotificationArrival(HWND Popup, UINT InkBefore, INT Left, INT Top, INT Right, INT Bottom)
+TestPlasmaNotificationArrival(HWND Popup, INT Dpi, INT ListTop, ULONG Below)
 {
-    NOTIFYICONDATAW Data = { sizeof(Data) };
+    NOTIFYICONDATAW Data;
     WNDCLASSW Class = { 0 };
     HWND Owner;
 
@@ -1456,24 +1524,19 @@ TestPlasmaNotificationArrival(HWND Popup, UINT InkBefore, INT Left, INT Top, INT
     if (!Owner)
         return;
     g_ArrivalPage = Popup;
-    SetRect(&g_ArrivalList, Left, Top, Right, Bottom);
-    g_ArrivalInk = 0;
+    g_ArrivalDpi = Dpi;
+    g_ArrivalTop = ListTop;
+    g_ArrivalRow = 0;
     g_ArrivalSeen = FALSE;
-    Data.hWnd = Owner;
-    Data.uID = 8;
-    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO | NIF_MESSAGE;
+    FillNotification(&Data, Owner, 8, L"Restart to finish.");
+    Data.uFlags |= NIF_MESSAGE;
     Data.uCallbackMessage = WM_APP + 9;
-    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
-    lstrcpyW(Data.szTip, L"lnttheme");
-    lstrcpyW(Data.szInfoTitle, L"Update ready");
-    lstrcpyW(Data.szInfo, L"Restart to finish.");
-    Data.dwInfoFlags = NIIF_INFO;
     ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
     ok(g_ArrivalSeen, "The owner was not told synchronously that its balloon is shown\n");
-    ok(g_ArrivalInk > InkBefore,
-       "A notification that arrives while the page is open is not listed by the time its owner hears of it: "
-       "%u pixels of ink at the top of the list, %u before\n",
-       g_ArrivalInk, InkBefore);
+    ok(g_ArrivalRow && g_ArrivalRow != Below,
+       "A notification that arrives while the page is open is not listed by the time its owner hears of it\n");
+    if (g_ArrivalRow && g_ArrivalRow != Below)
+        CloseTopNotification(Popup, Dpi, ListTop, g_ArrivalRow, Below, L"arriving");
     Shell_NotifyIconW(NIM_DELETE, &Data);
     DestroyWindow(Owner);
     UnregisterClassW(L"LntArrivalOwner", GetModuleHandleW(NULL));
@@ -1482,13 +1545,14 @@ TestPlasmaNotificationArrival(HWND Popup, UINT InkBefore, INT Left, INT Top, INT
 static VOID
 TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW)
 {
-    NOTIFYICONDATAW Data = { sizeof(Data) };
+    NOTIFYICONDATAW Data, Seed;
     HWND Owner, Calendar, Clock;
     HBITMAP Bitmap;
     ULONG *Bits;
     RECT Rect;
     INT Dpi, Band = DT + RowH + DB, Header, ListTop, Tool;
-    UINT HeadingRows = 0, Ink;
+    UINT HeadingRows = 0;
+    ULONG First, Below, Own;
     HDC Screen = GetDC(NULL);
 
     Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
@@ -1496,19 +1560,25 @@ TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTo
     Header = MulDiv(22, Dpi, 96) + MulDiv(4, Dpi, 96);
     ListTop = Band + Header + MulDiv(8, Dpi, 96);
     Tool = MulDiv(22, Dpi, 96);
+    g_PopupHangs = FALSE;
     Owner = CreateWindowExW(0, L"STATIC", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
-    Data.hWnd = Owner;
-    Data.uID = 7;
-    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
-    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
-    lstrcpyW(Data.szTip, L"lnttheme");
-    lstrcpyW(Data.szInfoTitle, L"Backup finished");
-    lstrcpyW(Data.szInfo, L"All files were copied.");
-    Data.dwInfoFlags = NIIF_INFO;
-    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    ok(Owner != NULL, "The notification owner could not be created\n");
+    if (!Owner)
+        return;
+    FillNotification(&Seed, Owner, 6, L"This one has to stay.");
+    FillNotification(&Data, Owner, 7, L"All files were copied.");
 
-    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + 10, GridTop + 4));
-    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + 10, GridTop + 4));
+    if (!ClickPopup(Popup, DL + 10, GridTop + 4))
+        goto Cleanup;
+    First = TopNotification(Popup, Dpi, ListTop);
+    ok(Shell_NotifyIconW(NIM_ADD, &Seed), "The earlier notification could not be sent\n");
+    Below = TopNotification(Popup, Dpi, ListTop);
+    ok(First && Below && Below != First, "The earlier notification is not listed at the top of the page\n");
+    if (!First || !Below || Below == First || !ClickPopup(Popup, DL + Tool / 2, DT + RowH / 2))
+        goto Cleanup;
+    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    if (!ClickPopup(Popup, DL + 10, GridTop + 4))
+        goto Cleanup;
     Calendar = FindWindowW(L"TrayCalendar", NULL);
     Clock = FindWindowW(L"PlasmaDigitalClock", NULL);
     ok((!Calendar || !IsWindowVisible(Calendar)) && (!Clock || !IsWindowVisible(Clock)),
@@ -1523,27 +1593,19 @@ TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTo
     ok(HeadingRows == (UINT)(Band + Header),
        "%u rows show the Plasma heading, expected the title row and the do-not-disturb row, %d\n", HeadingRows,
        Band + Header);
-    Ink = CountInk(Bits, Rect.right, MulDiv(8, Dpi, 96), ListTop, Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96),
-                   ListTop + MulDiv(30, Dpi, 96), 0x5030C0);
-    ok(Ink > 0, "The notification is not listed at the top of the page\n");
     if (Bitmap)
         DeleteObject(Bitmap);
+    Own = TopNotification(Popup, Dpi, ListTop);
+    ok(Own && Own != Below, "The notification is not listed at the top of the page\n");
+    if (Own && Own != Below)
+        CloseTopNotification(Popup, Dpi, ListTop, Own, Below, L"new");
+    TestPlasmaNotificationArrival(Popup, Dpi, ListTop, Below);
+    CloseTopNotification(Popup, Dpi, ListTop, Below, First, L"earlier");
+    if (g_PopupHangs)
+        goto Cleanup;
 
-    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON,
-                 MAKELPARAM(Rect.right - MulDiv(8, Dpi, 96) - MulDiv(15, Dpi, 96), ListTop + MulDiv(15, Dpi, 96)));
-    SendMessageW(Popup, WM_LBUTTONUP, 0,
-                 MAKELPARAM(Rect.right - MulDiv(8, Dpi, 96) - MulDiv(15, Dpi, 96), ListTop + MulDiv(15, Dpi, 96)));
-    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
-    Ink = CountInk(Bits, Rect.right, MulDiv(8, Dpi, 96), ListTop, Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96),
-                   ListTop + MulDiv(30, Dpi, 96), 0x5030C0);
-    ok(Bits && Ink == 0, "%u pixels of the closed notification are still drawn\n", Ink);
-    if (Bitmap)
-        DeleteObject(Bitmap);
-    TestPlasmaNotificationArrival(Popup, Ink, MulDiv(8, Dpi, 96), ListTop,
-                                  Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96), ListTop + MulDiv(30, Dpi, 96));
-
-    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
-    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    if (!ClickPopup(Popup, DL + Tool / 2, DT + RowH / 2))
+        goto Cleanup;
     Bits = PrintLauncher(Popup, &Rect, &Bitmap);
     HeadingRows = 0;
     for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
@@ -1556,6 +1618,7 @@ TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTo
         DeleteObject(Bitmap);
 
 Cleanup:
+    Shell_NotifyIconW(NIM_DELETE, &Seed);
     Shell_NotifyIconW(NIM_DELETE, &Data);
     DestroyWindow(Owner);
 }
@@ -1602,6 +1665,7 @@ TestPlasmaAudio(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT C
        "Clicking the Applications tab did not make it current\n");
     if (Bitmap)
         DeleteObject(Bitmap);
+    ClickPopup(Popup, DL + 4, Band + FontH / 2);
 
     SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
     SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
