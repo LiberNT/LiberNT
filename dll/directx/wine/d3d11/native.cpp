@@ -2669,6 +2669,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     adapter_luid = desc.AdapterLuid;
+    HMODULE software_umd = NULL;
     if (HMODULE dxgi_mod = GetModuleHandleW(L"dxgi.dll"))
     {
         auto is_null_fn = reinterpret_cast<BOOL (WINAPI *)(IDXGIAdapter *)>(
@@ -2677,25 +2678,33 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         {
             null_render = true;
             software_render = true;
-            if (!adapter_luid.LowPart && !adapter_luid.HighPart)
+        }
+        auto get_sw_fn = reinterpret_cast<HMODULE (WINAPI *)(IDXGIAdapter *)>(
+                GetProcAddress(dxgi_mod, "RosDxgiGetSoftwareModule"));
+        if (get_sw_fn)
+        {
+            software_umd = get_sw_fn(selected_adapter);
+            if (software_umd) software_render = true;
+        }
+        /* no kernel adapter of their own: bind either to the system's software render adapter */
+        if ((null_render || software_umd) && !adapter_luid.LowPart && !adapter_luid.HighPart)
+        {
+            IDXGIFactory4 *factory4 = NULL;
+            IDXGIAdapter *warp_adapter = NULL;
+            if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
             {
-                IDXGIFactory4 *factory4 = NULL;
-                IDXGIAdapter *warp_adapter = NULL;
-                if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
+                if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
                 {
-                    if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
-                    {
-                        DXGI_ADAPTER_DESC warp_desc = {};
-                        if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
-                            adapter_luid = warp_desc.AdapterLuid;
-                        warp_adapter->Release();
-                    }
-                    factory4->Release();
+                    DXGI_ADAPTER_DESC warp_desc = {};
+                    if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
+                        adapter_luid = warp_desc.AdapterLuid;
+                    warp_adapter->Release();
                 }
+                factory4->Release();
             }
         }
     }
-    if (!null_render)
+    if (!null_render && !software_umd)
         software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
     hr = NativeOpenRenderAdapter(&adapter_luid, &km_adapter);
     if (FAILED(hr)) return hr;
@@ -2706,7 +2715,19 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     }
     PFND3D10DDI_OPENADAPTER open_adapter = NULL;
     D3DKMT_UMDFILENAMEINFO name = {};
-    if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
+    if (software_umd)
+    {
+        /* The software adapter module itself is the user-mode driver. */
+        open_adapter = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
+                GetProcAddress(software_umd, "OpenAdapter10_2"));
+        if (!open_adapter) return DXGI_ERROR_UNSUPPORTED;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCWSTR>(open_adapter), &umd))
+            return HRESULT_FROM_WIN32(GetLastError());
+        GetModuleFileNameW(umd, name.UmdFileName, ARRAYSIZE(name.UmdFileName));
+        name.UmdFileName[ARRAYSIZE(name.UmdFileName) - 1] = 0;
+    }
+    else if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
         return hr;
     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
