@@ -24,9 +24,18 @@ typedef struct _DESKTOP_PROBES
 } DESKTOP_PROBES;
 
 static
+VOID
+DeleteBitmapFile(
+    _In_ PCWSTR Path)
+{
+    if (Path[0])
+        ok(DeleteFileW(Path), "Deleting %S failed with %lu\n", Path, GetLastError());
+}
+
+static
 BOOL
 CreateBitmapFile(
-    _In_ PCWSTR Path,
+    _Out_writes_(MAX_PATH) PWSTR Path,
     _In_ DWORD Color)
 {
     struct
@@ -35,14 +44,37 @@ CreateBitmapFile(
         DWORD Pixels[4];
     } Image = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 32, BI_RGB }, { Color, Color, Color, Color } };
     BITMAPFILEHEADER Header = { 0x4D42, sizeof(Header) + sizeof(Image), 0, 0, sizeof(Header) + sizeof(Image.Info) };
-    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    DWORD Written;
+    HANDLE File = INVALID_HANDLE_VALUE;
+    WCHAR Directory[MAX_PATH];
+    UINT Unique;
+    DWORD Length, Written;
     BOOL Success;
 
-    if (File == INVALID_HANDLE_VALUE)
+    Path[0] = UNICODE_NULL;
+    Length = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    if (!Length || Length >= ARRAYSIZE(Directory))
         return FALSE;
+    for (Unique = 1; Unique <= MAXWORD && File == INVALID_HANDLE_VALUE; Unique++)
+    {
+        if (!GetTempFileNameW(Directory, L"lnt", Unique, Path))
+            break;
+        lstrcpyW(Path + lstrlenW(Path) - 4, L".bmp");
+        File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+        if (File == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
+            break;
+    }
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        Path[0] = UNICODE_NULL;
+        return FALSE;
+    }
     Success = WriteFile(File, &Header, sizeof(Header), &Written, NULL) && WriteFile(File, &Image, sizeof(Image), &Written, NULL);
     CloseHandle(File);
+    if (!Success)
+    {
+        DeleteBitmapFile(Path);
+        Path[0] = UNICODE_NULL;
+    }
     return Success;
 }
 
@@ -152,7 +184,7 @@ RestoreDesktopValue(
 START_TEST(ShellDisplayChange)
 {
     static DESKTOP_PROBES Probes;
-    WCHAR Original[MAX_PATH + 1] = L"", Red[MAX_PATH], Blue[MAX_PATH], Style[64] = L"", Tile[64] = L"";
+    WCHAR Original[MAX_PATH + 1] = L"", Red[MAX_PATH] = L"", Blue[MAX_PATH] = L"", Style[64] = L"", Tile[64] = L"";
     LSTATUS HadStyle, HadTile;
     RECT Before, After;
     POINT Cursor;
@@ -172,10 +204,11 @@ START_TEST(ShellDisplayChange)
         skip("The wallpaper settings cannot be read and put back, %ld %ld\n", HadStyle, HadTile);
         return;
     }
-    if (!GetTempPathW(ARRAYSIZE(Red) - 16, Red) || !lstrcpyW(Blue, Red) || !CreateBitmapFile(lstrcatW(Red, L"lnt_red.bmp"), 0xFF0000) ||
-        !CreateBitmapFile(lstrcatW(Blue, L"lnt_blue.bmp"), 0x0000FF))
+    if (!CreateBitmapFile(Red, 0xFF0000) || !CreateBitmapFile(Blue, 0x0000FF))
     {
         skip("Cannot create the wallpapers\n");
+        DeleteBitmapFile(Red);
+        DeleteBitmapFile(Blue);
         return;
     }
     GetCursorPos(&Cursor);
@@ -221,6 +254,6 @@ START_TEST(ShellDisplayChange)
                  SWP_NOZORDER | SWP_NOACTIVATE);
     ok(ShowWallpaper(Probes.Shell, Original), "Restoring the wallpaper failed with %lu\n", GetLastError());
     SetCursorPos(Cursor.x, Cursor.y);
-    DeleteFileW(Red);
-    DeleteFileW(Blue);
+    DeleteBitmapFile(Red);
+    DeleteBitmapFile(Blue);
 }
