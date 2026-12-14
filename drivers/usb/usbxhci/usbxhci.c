@@ -15588,7 +15588,7 @@ XHCI_SubmitIsochronousTransfer(
                                                  PacketEnd - PacketOffset,
                                                  (PacketEnd - PacketOffset) - PacketRemaining,
                                                  Chunk);
-                Control = (XHCI_TRB_TYPE_ISOCH << XHCI_TRB_TYPE_SHIFT) |
+                Control = ((PacketProgrammed ? XHCI_TRB_TYPE_NORMAL : XHCI_TRB_TYPE_ISOCH) << XHCI_TRB_TYPE_SHIFT) |
                           (Ring->CycleState & XHCI_TRB_CYCLE);
                 if (DataIn)
                     Control |= XHCI_TRB_ISP;
@@ -15676,7 +15676,7 @@ XHCI_SubmitIsochronousTransfer(
                                                  PacketEnd - PacketOffset,
                                                  (PacketEnd - PacketOffset) - PacketRemaining,
                                                  Chunk);
-                    Control = (XHCI_TRB_TYPE_ISOCH << XHCI_TRB_TYPE_SHIFT) |
+                    Control = ((PacketProgrammed ? XHCI_TRB_TYPE_NORMAL : XHCI_TRB_TYPE_ISOCH) << XHCI_TRB_TYPE_SHIFT) |
                               (Ring->CycleState & XHCI_TRB_CYCLE);
                     if (DataIn)
                         Control |= XHCI_TRB_ISP;
