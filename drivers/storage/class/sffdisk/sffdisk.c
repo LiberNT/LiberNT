@@ -11,6 +11,7 @@
 
 #include "sffdisk.h"
 #include <mountmgr.h>
+#include <devpkey.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -19,6 +20,7 @@
 
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(INIT, DriverEntry)
+#pragma alloc_text(PAGE, SffdiskSetFriendlyName)
 #pragma alloc_text(PAGE, SffdiskAddDevice)
 #pragma alloc_text(PAGE, SffdiskPnp)
 #pragma alloc_text(PAGE, SffdiskStartDevice)
@@ -40,6 +42,11 @@ static
 NTSTATUS
 SffdiskOpenBusInterface(
     _Inout_ PSFFDISK_DEVICE_EXTENSION DeviceExtension);
+
+static
+VOID
+SffdiskSetFriendlyName(
+    _In_ PDEVICE_OBJECT Pdo);
 
 static
 VOID
@@ -1305,6 +1312,35 @@ SffdiskCleanupDevice(
 
 /* DISPATCH FUNCTIONS *********************************************************/
 
+static
+VOID
+SffdiskSetFriendlyName(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    WCHAR Name[256];
+    DEVPROPTYPE Type = DEVPROP_TYPE_EMPTY;
+    ULONG Required = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Pdo != NULL);
+
+    Status = IoGetDevicePropertyData(Pdo, &DEVPKEY_Device_FriendlyName, 0, 0, 0, NULL, &Required, &Type);
+    if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+        return;
+
+    RtlZeroMemory(Name, sizeof(Name));
+    Status = IoGetDevicePropertyData(Pdo, &DEVPKEY_Device_BusReportedDeviceDesc, 0, 0, sizeof(Name) - sizeof(WCHAR),
+                                     Name, &Required, &Type);
+    if (!NT_SUCCESS(Status) || Type != DEVPROP_TYPE_STRING || Name[0] == UNICODE_NULL)
+        return;
+
+    Status = IoSetDevicePropertyData(Pdo, &DEVPKEY_Device_FriendlyName, 0, 0, DEVPROP_TYPE_STRING,
+                                     (ULONG)((wcslen(Name) + 1) * sizeof(WCHAR)), Name);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Setting the friendly name of the disk failed 0x%08lx\n", Status);
+}
+
 /**
  * @brief Creates the functional device object (FDO) and attaches it to the
  *        device stack for an SD memory card.
@@ -1494,6 +1530,8 @@ SffdiskAddDevice(
             return IfStatus;
         }
     }
+
+    SffdiskSetFriendlyName(PhysicalDeviceObject);
 
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
