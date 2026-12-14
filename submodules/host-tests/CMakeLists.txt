@@ -33,6 +33,7 @@ option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
+option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
@@ -170,6 +171,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
     add_subdirectory(msgina)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RDPSERVER)
+    add_subdirectory(rdpserver)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)
