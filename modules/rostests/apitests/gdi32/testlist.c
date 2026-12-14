@@ -76,6 +76,7 @@ extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
 extern void func_PenDelete(void);
 extern void func_PlayDamagedMetaFile(void);
+extern void func_PlayDamagedWinMetaFile(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
 extern void func_RegionLockRace(void);
@@ -178,6 +179,7 @@ const struct test winetest_testlist[] =
     { "PatBlt", func_PatBlt },
     { "PenDelete", func_PenDelete },
     { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
+    { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
     { "RegionLockRace", func_RegionLockRace },

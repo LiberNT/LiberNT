@@ -75,6 +75,7 @@ list(APPEND SOURCE
     PatBlt.c
     PenDelete.c
     PlayDamagedMetaFile.c
+    PlayDamagedWinMetaFile.c
     Rectangle.c
     RealizePalette.c
     RegionLockRace.c
