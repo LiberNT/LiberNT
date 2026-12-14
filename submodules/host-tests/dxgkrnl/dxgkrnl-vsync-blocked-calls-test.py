@@ -18,8 +18,10 @@ dxgkrnl = pathlib.Path(args.root) / 'drivers/directx/dxgkrnl'
 adapter = (dxgkrnl / 'adapter.c').read_text()
 
 
-def extract(name):
+def extract(name, required=True):
     match = re.search(r'(?ms)^(?:static )?[A-Z]+\n' + name + r'\([^;{]*?\)\n\{\n.*?^\}\n', adapter)
+    if match is None and not required:
+        return ''
     if match is None:
         sys.exit('FAIL %s not found in adapter.c' % name)
     return match.group(0) + '\n'
@@ -57,6 +59,7 @@ typedef void *PVOID;
 #define DXGKRNL_ERR(...) ((void)0)
 #define KeWaitForSingleObject(m, a, b, c, d) (assert(*(m) == 0), *(m) = 1)
 #define KeReleaseMutex(m, w) (assert(*(m) == 1), *(m) = 0)
+#define KeReadStateMutex(m) (1 - *(m))
 
 static int Thread;
 static LONG InterlockedIncrement(volatile LONG *p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
@@ -73,7 +76,7 @@ typedef struct
     PVOID MiniportContext, KmdExclusiveOwnerThread;
     KMUTEX VsyncControlMutex, KmdExclusiveMutex;
     DXGK_VSYNC_POWER_CORE VsyncPower;
-    volatile LONG VsyncInterruptEnabled, VsyncEnableDeferred, KmdCallsBlocked;
+    volatile LONG VsyncInterruptEnabled, VsyncEnableDeferred, VsyncEnableBlocked, KmdCallsBlocked;
     struct { ULONG VSyncPowerSaveAware; } SchedulingCaps;
     BOOLEAN TimerActive, TimerParked, VsyncOn;
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
@@ -84,7 +87,11 @@ static int Failures, Checks;
 static NTSTATUS DxgkpCallVsyncControl(PDXGKRNL_ADAPTER Adapter, DXGK_CRTC_VSYNC_STATE State)
 {
     if (Adapter->KmdCallsBlocked)
+    {
+        if (State == DXGK_VSYNC_ENABLE)
+            CHECK(Adapter->VsyncEnableBlocked, "a refused request is not recorded before the call");
         return STATUS_DELETE_PENDING;
+    }
     Adapter->VsyncOn = State == DXGK_VSYNC_ENABLE;
     return STATUS_SUCCESS;
 }
@@ -103,7 +110,7 @@ static BOOLEAN DxgkpResumePresentTimer(PDXGKRNL_ADAPTER Adapter)
     return Parked;
 }
 static void DxgkVidMmKickDeferredDestroyBatches(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; }
-''' + extract('DxgkpSetVsyncInterruptState') + extract('DxgkVsyncPowerDemand') + extract('DxgkVsyncPowerIdle') + extract('DxgkEndKmdExclusive') + r'''
+''' + extract('DxgkpEnableVsyncLocked', False) + extract('DxgkpSetVsyncInterruptState') + extract('DxgkVsyncPowerDemand') + extract('DxgkVsyncPowerIdle') + extract('DxgkEndKmdExclusive') + r'''
 static void Block(PDXGKRNL_ADAPTER Adapter)
 {
     KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
@@ -157,6 +164,28 @@ int main(void)
     DxgkVsyncPowerDemand(&Adapter);
     DxgkEndKmdExclusive(&Adapter, FALSE);
     CHECK(Adapter.KmdCallsBlocked != 0 && !Adapter.VsyncOn && Adapter.VsyncPower.Saved, "the miniport was called with its calls still blocked");
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && !Adapter.VsyncPower.Saved, "the refused request was forgotten when the calls stayed blocked");
+
+    GoIdle(&Adapter);
+    CHECK(!Adapter.VsyncOn && Adapter.VsyncPower.Saved, "the display did not go idle");
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(!Adapter.VsyncOn && Adapter.VsyncPower.Saved, "vsync came on for an idle display that nobody waits for");
+
+    Start(&Adapter);
+    Adapter.VsyncOn = FALSE;
+    Adapter.VsyncInterruptEnabled = 0;
+    Adapter.VsyncEnableDeferred = 1;
+    Block(&Adapter);
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(!Adapter.VsyncOn && Adapter.VsyncEnableDeferred, "the deferred enable ran without a request");
+    Block(&Adapter);
+    DxgkVsyncPowerDemand(&Adapter);
+    CHECK(!Adapter.VsyncOn && Adapter.VsyncEnableDeferred, "the deferred enable ran while calls were blocked");
+    DxgkEndKmdExclusive(&Adapter, TRUE);
+    CHECK(Adapter.VsyncOn && !Adapter.VsyncEnableDeferred, "the deferred enable was not repeated");
 
     Start(&Adapter);
     Block(&Adapter);
