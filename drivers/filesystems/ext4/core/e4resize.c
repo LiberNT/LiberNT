@@ -841,6 +841,46 @@ E4MoveInodeBlocks(
     return Result;
 }
 
+static
+int
+E4CountUnbuiltGroups(
+    E4_RESIZE *Resize,
+    uint32_t Groups)
+{
+    struct ext4_sblock *Sb = Resize->Sb;
+    uint32_t Before = Resize->OldGdt;
+    uint32_t Group;
+
+    if (ext4_sb_feature_com(Sb, EXT4_FCOM_RESIZE_INODE))
+        Before += Resize->OldReserved;
+
+    for (Group = 0; Group < Groups; Group++)
+    {
+        struct ext4_block_group_ref GroupRef;
+        int Result;
+
+        if (!ext4_sb_is_super_in_bg(Sb, Group))
+            continue;
+        Result = ext4_fs_peek_block_group_ref(Resize->Fs, Group, &GroupRef);
+        if (Result != EOK)
+            return Result;
+        if (ext4_bg_has_flag(GroupRef.block_group, EXT4_BLOCK_GROUP_BLOCK_UNINIT))
+        {
+            uint32_t Free = ext4_bg_get_free_blocks_count(GroupRef.block_group, Sb);
+
+            ext4_assert(Free + Before >= Resize->NewGdt);
+            ext4_assert(Free + Before - Resize->NewGdt < Resize->BlocksPerGroup);
+            ext4_bg_set_free_blocks_count(GroupRef.block_group, Sb, Free + Before - Resize->NewGdt);
+            ext4_sb_set_free_blocks_cnt(Sb, ext4_sb_get_free_blocks_cnt(Sb) + Before - Resize->NewGdt);
+            GroupRef.dirty = true;
+        }
+        Result = ext4_fs_put_block_group_ref(&GroupRef);
+        if (Result != EOK)
+            return Result;
+    }
+    return EOK;
+}
+
 /* The inode that owns the blocks reserved for a growing descriptor table is given up, and the blocks with it:
  * a table that changes its size no longer matches what the inode maps */
 static
@@ -854,6 +894,10 @@ E4DropResizeInode(
     uint32_t Group;
     uint64_t Dind;
     int Result;
+
+    Result = E4CountUnbuiltGroups(Resize, Groups);
+    if (Result != EOK)
+        return Result;
 
     if (!ext4_sb_feature_com(Sb, EXT4_FCOM_RESIZE_INODE))
         return EOK;

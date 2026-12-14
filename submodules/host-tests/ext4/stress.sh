@@ -14,6 +14,7 @@ case "$LAYOUT" in
     ext3) ARGS="-t ext3" ;;
     ext2) ARGS="-t ext2" ;;
     bs1k) ARGS="-b 1024" ;;
+    groups) ARGS="-b 4096 -g 8192" ;;
     *) exit 2 ;;
 esac
 DIR="$(mktemp -d)" || exit 2
