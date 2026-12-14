@@ -1641,12 +1641,15 @@ void disconnect(int argc, const char *argv[])
 int confirm(const char *cmd, const char *file)
 {
 	char line[BUFSIZ];
+	FTP_INPUT_STATUS status;
 
 	if (!interactive)
 		return (1);
 	printf("%s %s? ", cmd, file);
 	(void) fflush(stdout);
-	(void) ftp_gets(line, sizeof(line));
+	status = ftp_gets(line, sizeof(line));
+	if (status != FTP_INPUT_LINE)
+		return (0);
 	return (*line != 'n' && *line != 'N');
 }
 

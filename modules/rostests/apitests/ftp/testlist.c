@@ -9,6 +9,7 @@
 #include <apitest.h>
 
 extern void func_CaseMapping(void);
+extern void func_Confirmation(void);
 extern void func_GetItOwnership(void);
 extern void func_LongInput(void);
 extern void func_UserAccountOwnership(void);
@@ -16,6 +17,7 @@ extern void func_UserAccountOwnership(void);
 const struct test winetest_testlist[] =
 {
     { "CaseMapping", func_CaseMapping },
+    { "Confirmation", func_Confirmation },
     { "GetItOwnership", func_GetItOwnership },
     { "LongInput", func_LongInput },
     { "UserAccountOwnership", func_UserAccountOwnership },

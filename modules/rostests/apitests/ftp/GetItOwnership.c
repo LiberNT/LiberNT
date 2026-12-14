@@ -143,11 +143,11 @@ char *getpass(const char *prompt)
     return (char *)"password";
 }
 
-char *ftp_gets(char *buffer, int size)
+FTP_INPUT_STATUS ftp_gets(char *buffer, int size)
 {
     if (size > 0)
         buffer[0] = '\0';
-    return buffer;
+    return FTP_INPUT_LINE;
 }
 
 void makeargv(void)
