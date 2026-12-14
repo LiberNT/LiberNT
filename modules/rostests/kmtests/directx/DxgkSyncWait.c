@@ -706,6 +706,35 @@ DxgkSyncWaitTestOrderedBuckets(VOID)
     ok_eq_long(Contexts[1].CompletionCount, 1);
     ok_eq_hex(Contexts[1].CompletionStatus, STATUS_DELETE_PENDING);
     ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "object cancel drains bucketed wait");
+
+    /* Registering 10, 5, 5 then publishing 10 once must complete target-5 waiters FIFO before 10. */
+    FenceValues[0] = 0;
+    Sequence = 0;
+    for (i = 0; i < 3; ++i)
+    {
+        DxgkSyncWaitTestInitializeContext(&Contexts[i]);
+        Contexts[i].CompletionSequenceCounter = &Sequence;
+    }
+    DxgkSyncWaitTestInitializeTarget(&Targets[0], &Objects[0], &FenceValues[0], 10);
+    DxgkSyncWaitTestInitializeTarget(&Targets[1], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitTestInitializeTarget(&Targets[2], &Objects[0], &FenceValues[0], 5);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[0], &Targets[0], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[0]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[1], &Targets[1], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[1]);
+    DxgkSyncWaitCoreInitializeRequest(&Requests[2], &Targets[2], 1, FALSE, NULL, DxgkSyncWaitTestComplete, &Contexts[2]);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[0]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[1]), STATUS_SUCCESS);
+    ok_eq_hex(DxgkSyncWaitCoreRegister(&Registry, &Requests[2]), STATUS_SUCCESS);
+
+    DxgkSyncWaitTestInitializeUpdate(&Update, &Objects[0], &FenceValues[0], NULL, 10);
+    Status = DxgkSyncWaitCorePublishBatch(&Registry, &Update, 1, FALSE, NULL, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(Contexts[0].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionCount, 1);
+    ok_eq_long(Contexts[2].CompletionCount, 1);
+    ok_eq_long(Contexts[1].CompletionOrder, 1);
+    ok_eq_long(Contexts[2].CompletionOrder, 2);
+    ok_eq_long(Contexts[0].CompletionOrder, 3);
+    ok_bool_true(DxgkSyncWaitCoreIsEmpty(&Registry), "simultaneous 10, 5, 5 waits drained cleanly");
 }
 
 START_TEST(DxgkSyncWait)

@@ -1375,7 +1375,7 @@ DxgkpDereferenceSyncObject(
         ASSERT(SyncObj->HomeView == NULL);
         ASSERT(InterlockedCompareExchange(&SyncObj->ViewCount, 0, 0) == 0);
         ASSERT(SyncObj->CoreAdapter == NULL || Device == NULL);
-        ASSERT(SyncObj->CoreAdapter == NULL || IsListEmpty(&SyncObj->CoreWaitRegistry.RequestList));
+        ASSERT(SyncObj->CoreAdapter == NULL || DxgkSyncWaitCoreIsEmpty(&SyncObj->CoreWaitRegistry));
         DxgkpSyncUnlinkView(SyncObj);
         DxgkpSyncUnpublishShare(SyncObj);
         DxgkpSyncDestroyPeriodicNotification(SyncObj);
