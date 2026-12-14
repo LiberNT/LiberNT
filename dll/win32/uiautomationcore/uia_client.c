@@ -1852,6 +1852,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
+#ifdef __REACTOS__
     case UIA_ValueValuePropertyId:
     {
         BSTR val;
@@ -1864,6 +1865,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         }
         break;
     }
+#endif
 
     case UIA_ValueIsReadOnlyPropertyId:
     {
@@ -1895,6 +1897,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         break;
     }
 
+#ifdef __REACTOS__
     case UIA_ScrollHorizontalScrollPercentPropertyId:
     {
         double val;
@@ -1976,6 +1979,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
             variant_init_bool(ret_val, val);
         break;
     }
+#endif
 
     default:
         break;
@@ -1985,6 +1989,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     return S_OK;
 }
 
+#ifdef __REACTOS__
 static HRESULT uia_provider_get_pattern_prov(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -2009,6 +2014,7 @@ static HRESULT uia_provider_get_pattern_prov(struct uia_provider *prov,
     V_UNKNOWN(ret_val) = pattern_prov;
     return S_OK;
 }
+#endif
 
 static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
@@ -2029,8 +2035,10 @@ static HRESULT WINAPI uia_provider_get_prop_val(IWineUiaProvider *iface,
     case PROP_TYPE_PATTERN_PROP:
         return uia_provider_get_pattern_prop_val(prov, prop_info, ret_val);
 
+#ifdef __REACTOS__
     case PROP_TYPE_PATTERN_PROV:
         return uia_provider_get_pattern_prov(prov, prop_info, ret_val);
+#endif
 
     default:
         break;
@@ -2667,11 +2675,13 @@ static HRESULT WINAPI uia_nested_node_provider_get_prop_val(IWineUiaProvider *if
         return E_NOTIMPL;
     }
 
+#ifdef __REACTOS__
     if (prop_info->prop_type == PROP_TYPE_PATTERN_PROV)
     {
         FIXME("Pattern providers currently unsupported for nested nodes.\n");
         return S_OK;
     }
+#endif
 
     hr = IWineUiaNode_get_prop_val(prov->nested_node, prop_info->guid, &v);
     if (FAILED(hr))
@@ -3257,6 +3267,7 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
     return hr;
 }
 
+#ifdef __REACTOS__
 HRESULT uia_node_get_pattern_prov(HUIANODE huianode, PATTERNID pattern_id, IUnknown **out_prov)
 {
     struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
@@ -3286,6 +3297,7 @@ HRESULT uia_node_get_pattern_prov(HUIANODE huianode, PATTERNID pattern_id, IUnkn
 
     return E_NOINTERFACE;
 }
+#endif
 
 /***********************************************************************
  *          UiaGetPropertyValue (uiautomationcore.@)
