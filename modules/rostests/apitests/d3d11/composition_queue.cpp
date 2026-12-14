@@ -10,6 +10,8 @@
 #include <d3d11_4.h>
 #include <dxgi1_3.h>
 
+#include "software_adapter.h"
+
 /* Only a failing run waits this long; it lets a blocked call finish. */
 #define GUARD_MS 2000
 #define BUFFERS 3
@@ -111,7 +113,9 @@ START_TEST(composition_queue)
 
     State.Signaller = Signaller;
     State.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, GuardThread, &State, 0, NULL);
+    Thread = State.Done ? CreateThread(NULL, 0, GuardThread, &State, 0, NULL) : NULL;
+    ok(Thread != NULL, "guard thread: %lu\n", GetLastError());
+    if (!Thread) return;
     Hr = Context->Wait(Hold, 1);
     ok(Hr == S_OK, "holding the queue: %#lx\n", Hr);
     Hr = Draw(Device, Context, Chain);
@@ -121,7 +125,9 @@ START_TEST(composition_queue)
     {
         Hr = Chain->Present(0, 0);
         ok(Hr == S_OK, "Present: %#lx\n", Hr);
-        ok(Hold->GetCompletedValue() == 0, "Present waited for the GPU\n");
+        /* TODO: the software adapter finishes the frame within the present */
+        todo_if(is_reactos() && IsSoftwareDevice(Device))
+            ok(Hold->GetCompletedValue() == 0, "Present waited for the GPU\n");
     }
     else
     {
