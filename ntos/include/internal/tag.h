@@ -67,6 +67,8 @@
 
 #define TAG_IO_EA_NAME_LIST     'aEoI'
 
+#define TAG_IO_QUOTA_SID_LIST   'qSoI'
+
 #define TAG_MDL                 ' LDM'
 
 #define TAG_IO_DEVNODE          'donD'
