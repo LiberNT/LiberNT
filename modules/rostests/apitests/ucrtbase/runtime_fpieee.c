@@ -6301,6 +6301,41 @@ static void TriggerMemoryConvertToSingleFromInt64Inexact(void)
 
 
 DECLSPEC_NOINLINE
+static void TriggerVexConvertIntegerToSingleExactLow(int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Input = 0x0000000100000001ULL;
+    static volatile unsigned long long FirstSource[2] __attribute__((aligned(16))) =
+        { 0x3ff0000000000000ULL, 0 };
+    static volatile unsigned long long DirtyDestination[2] __attribute__((aligned(16))) =
+        { 0x1122334455667788ULL, 0x99aabbccddeeff00ULL };
+    volatile unsigned long long Output[2] __attribute__((aligned(16))) = { 0, 0 };
+
+    if (Memory)
+        __asm__ __volatile__("vmovdqa %[first], %%xmm1\n\t"
+                             "vmovdqa %[dirty], %%xmm5\n\t"
+                             "vcvtsi2ssq (%[source]), %%xmm1, %%xmm5\n\t"
+                             "vmovdqu %%xmm5, %[output]"
+                             : [output] "=m" (Output[0])
+                             : [first] "m" (FirstSource[0]), [dirty] "m" (DirtyDestination[0]), [source] "r" (&Input)
+                             : "xmm1", "xmm5", "memory");
+    else
+        __asm__ __volatile__("movq %[source], %%rax\n\t"
+                             "vmovdqa %[first], %%xmm1\n\t"
+                             "vmovdqa %[dirty], %%xmm5\n\t"
+                             "vcvtsi2ss %%rax, %%xmm1, %%xmm5\n\t"
+                             "vmovdqu %%xmm5, %[output]"
+                             : [output] "=m" (Output[0])
+                             : [source] "m" (Input), [first] "m" (FirstSource[0]), [dirty] "m" (DirtyDestination[0])
+                             : "rax", "xmm1", "xmm5", "memory");
+    StoreDivideSinkBits(Output[0]);
+#else
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerVexConvertIntegerToSingleInexact(int Wide, int Memory)
 {
 #if defined(_M_AMD64)
@@ -12435,7 +12470,12 @@ START_TEST(runtime_fpieee_child)
                 if (strstr(Mode, "cvtsi2ss") != NULL)
                 {
                     if (strstr(Mode, "vcvtsi2ss") != NULL)
-                        TriggerVexConvertIntegerToSingleInexact(strstr(Mode, "64") != NULL, MemoryMode);
+                    {
+                        if (strstr(Mode, "exactlow") != NULL)
+                            TriggerVexConvertIntegerToSingleExactLow(MemoryMode);
+                        else
+                            TriggerVexConvertIntegerToSingleInexact(strstr(Mode, "64") != NULL, MemoryMode);
+                    }
                     else if (strstr(Mode, "exactlow") != NULL)
                     {
                         if (MemoryMode)
@@ -14410,6 +14450,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "memvcvtsi2ss64sdfixinexactrawresume", "raw:c000008f:0:0:-1:1:00010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000804b00000000000000000000000001000000000000000000000000000000:3ff0000000000000:0;");
     RunFpieeeCase(ExePath, "vcvtsi2ss64fixinexactrawresume", "raw:c000008f:0:0:-1:1:00010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000804b00000000000000000000000001000000000000000000000000000000:3ff0000092345678:0;");
     RunFpieeeCase(ExePath, "memvcvtsi2ss64fixinexactrawresume", "raw:c000008f:0:0:-1:1:00010000010000000900000001000000010000010000000000000000000000000b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000804b00000000000000000000000001000000000000000000000000000000:3ff0000092345678:0;");
+    RunFpieeeCase(ExePath, "vcvtsi2ss64exactlowinexactrawexecute", "raw:c000008f:0:0:-1:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvtsi2ss64exactlowinexactrawexecute", "raw:c000008f:0:0:-1:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvtsi2ss64exactlowinexactrawkeepresume", "raw:c000008f:0:0:-1:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:3ff000003f800000:0;");
+    RunFpieeeCase(ExePath, "memvcvtsi2ss64exactlowinexactrawkeepresume", "raw:c000008f:0:0:-1:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:3ff000003f800000:0;");
     RunFpieeeCase(ExePath, "cvtsi2ss64exactlowinexactexecute", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
     RunFpieeeCase(ExePath, "cvtsi2ss64exactlowinexactkeepresume", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:3ff000003f800000:0;");
     RunFpieeeCase(ExePath, "memcvtsi2ss64exactlowinexactexecute", "fp:c000008f:0:0:-1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:1;");
