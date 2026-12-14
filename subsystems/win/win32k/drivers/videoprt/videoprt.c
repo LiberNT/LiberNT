@@ -67,7 +67,7 @@ IntVideoPortHasEarlierVideoDevice(
 
     for (i = 0; i < DeviceNumber; ++i)
     {
-        WCHAR DeviceBuffer[20];
+        WCHAR DeviceBuffer[24];
         UNICODE_STRING DeviceName;
         PFILE_OBJECT FileObject;
         PDEVICE_OBJECT DeviceObject;
@@ -127,9 +127,9 @@ IntVideoPortAddDeviceMapLink(
     PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
 {
     PUNICODE_STRING RegistryPath;
-    WCHAR DeviceBuffer[20];
+    WCHAR DeviceBuffer[24];
     UNICODE_STRING DeviceName;
-    WCHAR SymlinkBuffer[20];
+    WCHAR SymlinkBuffer[24];
     UNICODE_STRING SymlinkName;
     ULONG DeviceNumber;
     NTSTATUS Status;
@@ -197,8 +197,8 @@ VOID
 IntVideoPortRemoveDeviceMapLink(
     _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
 {
-    WCHAR DeviceBuffer[20];
-    WCHAR SymlinkBuffer[20];
+    WCHAR DeviceBuffer[24];
+    WCHAR SymlinkBuffer[24];
     UNICODE_STRING SymlinkName;
     ULONG DeviceNumber;
 
@@ -274,7 +274,7 @@ IntVideoPortCreateAdapterDeviceObject(
     PCI_SLOT_NUMBER SlotNumber;
     ULONG Size;
     NTSTATUS Status;
-    WCHAR DeviceBuffer[20];
+    WCHAR DeviceBuffer[24];
     UNICODE_STRING DeviceName;
     PDEVICE_OBJECT DeviceObject_;
     ULONG RegisteredMaxObjectNumber = (ULONG)-1;
