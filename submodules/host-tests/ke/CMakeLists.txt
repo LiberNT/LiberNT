@@ -210,3 +210,5 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
             --nm ${KE_ARM64_NM} --objdump ${KE_ARM64_OBJDUMP})
     endif()
 endif()
+        add_test(NAME ke.btrfs_chunk_count COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/btrfs-chunk-count-test.py
+            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
