@@ -401,9 +401,10 @@ Ndis6ReadExportName(
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].Flags        = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_DIRECT |
-                                 RTL_QUERY_REGISTRY_NOEXPAND;
+                                 RTL_QUERY_REGISTRY_NOEXPAND | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name         = L"Export";
     QueryTable[0].EntryContext = ExportName;
+    QueryTable[0].DefaultType  = (REG_MULTI_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, LinkageKeyBuffer,
                                     QueryTable, NULL, NULL);
