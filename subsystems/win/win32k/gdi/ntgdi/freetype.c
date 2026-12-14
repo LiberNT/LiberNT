@@ -4516,6 +4516,7 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     INT i, Count, FamilyIndex = -1, SecondIndex = -1;
     BOOL bPrimarySeen = FALSE, bEnglishSeen = FALSE, bMatch = FALSE;
     UNICODE_STRING SecondW, NameW, FamilyW;
+    WCHAR SecondName[LF_FACESIZE - 1];
 
     Count = FT_Get_Sfnt_Name_Count(Face);
     for (i = 0; i < Count; ++i)
@@ -4561,24 +4562,17 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     if (SecondIndex < 0 || FT_Get_Sfnt_Name(Face, SecondIndex, &Name))
         return FALSE;
 
-    SecondW.Length = 0;
-    SecondW.MaximumLength = Name.string_len + sizeof(WCHAR);
-    SecondW.Buffer = ExAllocatePoolWithTag(PagedPool, SecondW.MaximumLength, TAG_USTR);
-    if (!SecondW.Buffer)
-        return FALSE;
-
-    RtlCopyMemory(SecondW.Buffer, Name.string, Name.string_len);
-    SecondW.Length = (USHORT)Name.string_len;
+    SecondW.Buffer = SecondName;
+    SecondW.MaximumLength = sizeof(SecondName);
+    SecondW.Length = (USHORT)min(Name.string_len & ~1, sizeof(SecondName));
+    RtlCopyMemory(SecondW.Buffer, Name.string, SecondW.Length);
     IntSwapEndian(SecondW.Buffer, SecondW.Length);
-    if (SecondW.Length > (LF_FACESIZE - 1) * sizeof(WCHAR))
-        SecondW.Length = (LF_FACESIZE - 1) * sizeof(WCHAR);
 
     RtlInitUnicodeString(&FamilyW, pszFamily);
     RtlInitUnicodeString(&NameW, pszName);
     if (!RtlEqualUnicodeString(&SecondW, &FamilyW, TRUE))
         bMatch = RtlEqualUnicodeString(&SecondW, &NameW, TRUE);
 
-    ExFreePoolWithTag(SecondW.Buffer, TAG_USTR);
     return bMatch;
 }
 
