@@ -5266,6 +5266,69 @@ DxgkpUnmapRetiredShadowFbLocked(
     return FALSE;
 }
 
+/* The window surface requests of the display driver, the same for every display device */
+static NTSTATUS
+DxgkpRedirectionSurfaceControl(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG IoControlCode,
+    _In_ KPROCESSOR_MODE RequestorMode,
+    _Inout_opt_ PVOID Buffer,
+    _In_ ULONG InputLength,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG_PTR BytesReturned)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *BytesReturned = 0;
+    if (RequestorMode != KernelMode)
+        return STATUS_ACCESS_DENIED;
+
+    switch (IoControlCode)
+    {
+        case IOCTL_VIDEO_DXGK_CREATE_REDIRECTION_SURFACE:
+            if (Buffer == NULL || InputLength != sizeof(DXGK_REDIRECTION_SURFACE_CREATE) ||
+                OutputLength < sizeof(DXGK_REDIRECTION_SURFACE_CREATE))
+            {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            if (Adapter == NULL)
+                return STATUS_DEVICE_NOT_READY;
+            Status = DxgkCreateRedirectionSurface(Adapter, NULL, (PDXGK_REDIRECTION_SURFACE_CREATE)Buffer);
+            if (NT_SUCCESS(Status))
+                *BytesReturned = sizeof(DXGK_REDIRECTION_SURFACE_CREATE);
+            return Status;
+
+        case IOCTL_VIDEO_DXGK_DESTROY_REDIRECTION_SURFACE:
+            if (Buffer == NULL || InputLength != sizeof(DXGK_REDIRECTION_SURFACE_DESTROY))
+                return STATUS_BUFFER_TOO_SMALL;
+            if (Adapter == NULL)
+                return STATUS_DEVICE_NOT_READY;
+            return DxgkDestroyRedirectionSurface(Adapter, (PDXGK_REDIRECTION_SURFACE_DESTROY)Buffer);
+
+        case IOCTL_VIDEO_DXGK_ASSOCIATE_REDIRECTION_SURFACE:
+            if (Buffer == NULL || InputLength != sizeof(DXGK_REDIRECTION_SURFACE_ASSOCIATE) || OutputLength != 0)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (Adapter == NULL)
+                return STATUS_DEVICE_NOT_READY;
+            return DxgkAssociateRedirectionSurface(Adapter, (PDXGK_REDIRECTION_SURFACE_ASSOCIATE)Buffer);
+
+        case IOCTL_VIDEO_DXGK_SYNCHRONIZE_REDIRECTION_SURFACES:
+            if (Buffer == NULL || OutputLength != InputLength)
+                return STATUS_INFO_LENGTH_MISMATCH;
+            if (Adapter == NULL)
+                return STATUS_DEVICE_NOT_READY;
+            Status = DxgkSynchronizeRedirectionSurfaces(Adapter, (PDXGK_REDIRECTION_SURFACES_SYNC)Buffer, InputLength);
+            if (NT_SUCCESS(Status))
+                *BytesReturned = ((PDXGK_REDIRECTION_SURFACES_SYNC)Buffer)->StructSize;
+            return Status;
+
+        default:
+            ASSERT(FALSE);
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
 /* ========================================================================
  * DxgkpDisplayDispatch -- IRP_MJ_DEVICE_CONTROL handler for \Device\Video0
  *
@@ -5966,120 +6029,20 @@ DxgkpDisplayDispatch(
         }
 
         case IOCTL_VIDEO_DXGK_CREATE_REDIRECTION_SURFACE:
-        {
-            PDXGK_REDIRECTION_SURFACE_CREATE Create =
-                (PDXGK_REDIRECTION_SURFACE_CREATE)Irp->AssociatedIrp.SystemBuffer;
-
-            if (Irp->RequestorMode != KernelMode)
-            {
-                Status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            if (Create == NULL ||
-                Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(*Create) ||
-                Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Create))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-            if (Adapter == NULL)
-            {
-                Status = STATUS_DEVICE_NOT_READY;
-                break;
-            }
-
-            Status = DxgkCreateRedirectionSurface(Adapter, NULL, Create);
-            if (NT_SUCCESS(Status))
-                BytesReturned = sizeof(*Create);
-            break;
-        }
-
         case IOCTL_VIDEO_DXGK_DESTROY_REDIRECTION_SURFACE:
-        {
-            PDXGK_REDIRECTION_SURFACE_DESTROY Destroy =
-                (PDXGK_REDIRECTION_SURFACE_DESTROY)Irp->AssociatedIrp.SystemBuffer;
-
-            if (Irp->RequestorMode != KernelMode)
-            {
-                Status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            if (Destroy == NULL ||
-                Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(*Destroy))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-            if (Adapter == NULL)
-            {
-                Status = STATUS_DEVICE_NOT_READY;
-                break;
-            }
-
-            Status = DxgkDestroyRedirectionSurface(Adapter, Destroy);
-            break;
-        }
-
         case IOCTL_VIDEO_DXGK_ASSOCIATE_REDIRECTION_SURFACE:
-        {
-            PDXGK_REDIRECTION_SURFACE_ASSOCIATE Associate =
-                (PDXGK_REDIRECTION_SURFACE_ASSOCIATE)
-                    Irp->AssociatedIrp.SystemBuffer;
-
-            if (Irp->RequestorMode != KernelMode)
-            {
-                Status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            if (Associate == NULL ||
-                Stack->Parameters.DeviceIoControl.InputBufferLength !=
-                    sizeof(*Associate) ||
-                Stack->Parameters.DeviceIoControl.OutputBufferLength != 0)
-            {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                break;
-            }
-            if (Adapter == NULL)
-            {
-                Status = STATUS_DEVICE_NOT_READY;
-                break;
-            }
-
-            Status = DxgkAssociateRedirectionSurface(
-                         Adapter, Associate);
-            break;
-        }
-
         case IOCTL_VIDEO_DXGK_SYNCHRONIZE_REDIRECTION_SURFACES:
         {
-            PDXGK_REDIRECTION_SURFACES_SYNC Sync =
-                (PDXGK_REDIRECTION_SURFACES_SYNC)
-                    Irp->AssociatedIrp.SystemBuffer;
-            ULONG InputLength =
-                Stack->Parameters.DeviceIoControl.InputBufferLength;
+            ULONG_PTR Returned;
 
-            if (Irp->RequestorMode != KernelMode)
-            {
-                Status = STATUS_ACCESS_DENIED;
-                break;
-            }
-            if (Sync == NULL ||
-                Stack->Parameters.DeviceIoControl.OutputBufferLength !=
-                    InputLength)
-            {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                break;
-            }
-            if (Adapter == NULL)
-            {
-                Status = STATUS_DEVICE_NOT_READY;
-                break;
-            }
-
-            Status = DxgkSynchronizeRedirectionSurfaces(
-                         Adapter, Sync, InputLength);
-            if (NT_SUCCESS(Status))
-                BytesReturned = Sync->StructSize;
+            Status = DxgkpRedirectionSurfaceControl(Adapter,
+                                                    Stack->Parameters.DeviceIoControl.IoControlCode,
+                                                    Irp->RequestorMode,
+                                                    Irp->AssociatedIrp.SystemBuffer,
+                                                    Stack->Parameters.DeviceIoControl.InputBufferLength,
+                                                    Stack->Parameters.DeviceIoControl.OutputBufferLength,
+                                                    &Returned);
+            BytesReturned = (ULONG)Returned;
             break;
         }
 
@@ -6375,6 +6338,8 @@ typedef struct _DXGKP_SOURCE_DISPLAY
     ULONG Signature;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId;
     ULONG DeviceNumber;
+    /* Taken under the mutex by a window surface request, which then runs without it: it can wait for the GPU */
+    EX_RUNDOWN_REF Rundown;
     BOOLEAN Published;
     /* Guards every field below; held across each request */
     KMUTEX Mutex;
@@ -6688,6 +6653,8 @@ DxgkpSourceDisplayDispatch(
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     ULONG_PTR BytesReturned = 0;
+    PDXGKRNL_ADAPTER SurfaceAdapter = NULL;
+    BOOLEAN Protected;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -6705,6 +6672,18 @@ DxgkpSourceDisplayDispatch(
     {
         Status = STATUS_DEVICE_REMOVED;
     }
+    else if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_DXGK_CREATE_REDIRECTION_SURFACE ||
+             Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_DXGK_DESTROY_REDIRECTION_SURFACE ||
+             Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_DXGK_ASSOCIATE_REDIRECTION_SURFACE ||
+             Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_DXGK_SYNCHRONIZE_REDIRECTION_SURFACES)
+    {
+        SurfaceAdapter = Display->Adapter;
+        Protected = ExAcquireRundownProtection(&Display->Rundown);
+        ASSERT(Protected);
+        Status = Protected ? STATUS_SUCCESS : STATUS_DEVICE_REMOVED;
+        if (!Protected)
+            SurfaceAdapter = NULL;
+    }
     else
     {
         Status = DxgkpSourceDisplayControl(Display,
@@ -6716,6 +6695,17 @@ DxgkpSourceDisplayDispatch(
                                            &BytesReturned);
     }
     KeReleaseMutex(&Display->Mutex, FALSE);
+    if (SurfaceAdapter != NULL)
+    {
+        Status = DxgkpRedirectionSurfaceControl(SurfaceAdapter,
+                                                Stack->Parameters.DeviceIoControl.IoControlCode,
+                                                Irp->RequestorMode,
+                                                Irp->AssociatedIrp.SystemBuffer,
+                                                Stack->Parameters.DeviceIoControl.InputBufferLength,
+                                                Stack->Parameters.DeviceIoControl.OutputBufferLength,
+                                                &BytesReturned);
+        ExReleaseRundownProtection(&Display->Rundown);
+    }
     ASSERT(NT_SUCCESS(Status) || BytesReturned == 0);
     Irp->IoStatus.Status = Status;
     Irp->IoStatus.Information = BytesReturned;
@@ -6800,6 +6790,7 @@ DxgkpSourceDisplayCreateDevice(
     Display->VidPnSourceId = VidPnSourceId;
     Display->DeviceNumber = DeviceNumber;
     KeInitializeMutex(&Display->Mutex, 0);
+    ExInitializeRundownProtection(&Display->Rundown);
     (*DeviceObject)->Flags |= DO_BUFFERED_IO;
     (*DeviceObject)->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
@@ -7135,6 +7126,7 @@ DxgkpSourceDisplayUnregisterAll(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGKP_SOURCE_DISPLAY Display;
+    BOOLEAN Left;
     ULONG Index;
 
     PAGED_CODE();
@@ -7145,7 +7137,8 @@ DxgkpSourceDisplayUnregisterAll(
             continue;
         Display = (PDXGKP_SOURCE_DISPLAY)g_SourceDisplayDevices[Index]->DeviceExtension;
         (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
-        if (Display->Adapter == Adapter)
+        Left = Display->Adapter == Adapter;
+        if (Left)
         {
             /* The display driver keeps its mappings until it disables the PDEV; they go with the device */
             if (Display->Published)
@@ -7154,6 +7147,11 @@ DxgkpSourceDisplayUnregisterAll(
             Display->Adapter = NULL;
         }
         KeReleaseMutex(&Display->Mutex, FALSE);
+        if (Left)
+        {
+            ExWaitForRundownProtectionRelease(&Display->Rundown);
+            ExReInitializeRundownProtection(&Display->Rundown);
+        }
     }
     KeReleaseMutex(&g_SourceDisplayTableMutex, FALSE);
 }
