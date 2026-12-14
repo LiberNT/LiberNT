@@ -184,9 +184,12 @@ static VOID DxgkHotPlugWorkTestDisplayChangeNotice(VOID)
 
 static VOID DxgkHotPlugWorkTestMonitorDeparture(VOID)
 {
-    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, FALSE), "an announced monitor that is unplugged is announced as gone");
-    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, TRUE), "a monitor still connected has not left");
-    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, FALSE), "a monitor never announced is not announced as gone");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, TRUE, FALSE), "an announced monitor that is unplugged is announced as gone");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, TRUE, TRUE), "a monitor still connected has not left");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(TRUE, FALSE, FALSE), "an announced monitor whose output is off is announced as gone");
+    ok_bool_true(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, TRUE, FALSE), "a monitor that was there since the adapter started is announced as gone");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, TRUE, TRUE), "a monitor that was there since the adapter started and stays has not left");
+    ok_bool_false(DxgkHotPlugWorkCoreMonitorDeparted(FALSE, FALSE, FALSE), "a monitor never announced nor driven is not announced as gone");
     ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, TRUE), "an adapter left with no output still tells its session");
     ok_bool_true(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(TRUE, FALSE), "an adapter with a committed VidPN tells its session");
     ok_bool_false(DxgkHotPlugWorkCoreSessionHearsMonitorEvent(FALSE, FALSE), "an adapter without a desktop has nothing to tell");

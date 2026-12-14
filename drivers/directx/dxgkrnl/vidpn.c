@@ -3933,6 +3933,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN PathsChanged = FALSE;
     BOOLEAN MonitorArrived = FALSE;
     BOOLEAN MonitorDeparted = FALSE;
+    BOOLEAN OutputDriven = FALSE;
     BOOLEAN PathHeldOff = FALSE;
     NTSTATUS Status;
 
@@ -4079,6 +4080,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         SIZE_T OldIndex, NewIndex;
 
         /* An output joining or leaving the desktop changes the display devices win32k attaches */
+        OutputDriven = Adapter->VidPnCommitted && OutgoingVidPn != NULL && OutgoingVidPn->NumPaths != 0;
         PathsChanged = OutgoingVidPn == NULL || CandidateObject == NULL ||
                        OutgoingVidPn->NumPaths != CandidateObject->NumPaths;
 
@@ -4115,7 +4117,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         Adapter->MonitorEventChildUid = Snapshot->ChildUid;
         Adapter->MonitorEventConnectSequence = Snapshot->NewestConnectSequence;
     }
-    MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, Snapshot->Connected);
+    MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, OutputDriven, Snapshot->Connected);
     if (MonitorDeparted)
         Adapter->MonitorEventValid = FALSE;
     if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 && !PathHeldOff &&

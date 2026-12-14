@@ -226,9 +226,10 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorEventGoesToDesktop(
 /* An unplugged monitor that was announced is announced again as gone, so the desktop can drop its display. */
 FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreMonitorDeparted(
     _In_ BOOLEAN MonitorAnnounced,
+    _In_ BOOLEAN OutputDriven,
     _In_ BOOLEAN Connected)
 {
-    return MonitorAnnounced && !Connected;
+    return (MonitorAnnounced || OutputDriven) && !Connected;
 }
 
 /* A source that leaves the desktop stops showing its last frame; one without a committed path shows nothing already. */
