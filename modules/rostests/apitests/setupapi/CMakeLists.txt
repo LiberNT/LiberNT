@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
+    DeviceListLowIntegrity.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
@@ -33,9 +34,11 @@ list(APPEND SOURCE
     HostBridgeStart.c
     InboxClasses.c
     InboxDriverDate.c
+    InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c
+    NestedNeedsSection.c
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
@@ -66,5 +69,5 @@ list(APPEND SOURCE
 
 add_executable(setupapi_apitest ${SOURCE})
 set_module_type(setupapi_apitest win32cui)
-add_importlibs(setupapi_apitest advapi32 cfgmgr32 newdev setupapi user32 ole32 msvcrt kernel32)
+add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 msvcrt kernel32)
 add_rostests_file(TARGET setupapi_apitest)

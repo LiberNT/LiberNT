@@ -16,7 +16,7 @@ GetSpoolFileHandle( HANDLE hPrinter )
     WINSPOOL_FILE_INFO_CONTAINER FileInfoContainer;
     WINSPOOL_FILE_INFO_1 wsplfi;
     PSPOOLER_HANDLE pHandle = (PSPOOLER_HANDLE)hPrinter;
-    HANDLE hHandle = NULL;
+    HANDLE hHandle = INVALID_HANDLE_VALUE;
 
     FIXME("GetSpoolFileHandle(%p)\n", hPrinter);
 
@@ -40,7 +40,7 @@ GetSpoolFileHandle( HANDLE hPrinter )
             // Do the RPC call.
             RpcTryExcept
             {
-                dwErrorCode = _RpcGetSpoolFileInfo2( &pHandle->hPrinter, cpid, 1, &FileInfoContainer );
+                dwErrorCode = _RpcGetSpoolFileInfo2( pHandle->hPrinter, cpid, 1, &FileInfoContainer );
             }
             RpcExcept(EXCEPTION_EXECUTE_HANDLER)
             {
@@ -92,7 +92,7 @@ CommitSpoolData( HANDLE hPrinter, HANDLE hSpoolFile, DWORD cbCommit )
         // Do the RPC call.
         RpcTryExcept
         {
-            dwErrorCode = _RpcCommitSpoolData2( &pHandle->hPrinter, cpid, cbCommit, 1, &FileInfoContainer );
+            dwErrorCode = _RpcCommitSpoolData2( pHandle->hPrinter, cpid, cbCommit, 1, &FileInfoContainer );
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -110,8 +110,8 @@ CommitSpoolData( HANDLE hPrinter, HANDLE hSpoolFile, DWORD cbCommit )
             }
             hHandle = pHandle->hSpoolFileHandle;
         }
-        IntUnprotectHandle(pHandle);
     }
+    IntUnprotectHandle(pHandle);
     SetLastError(dwErrorCode);
     return hHandle;
 }
@@ -136,7 +136,7 @@ CloseSpoolFileHandle( HANDLE hPrinter, HANDLE hSpoolFile )
         // Do the RPC call.
         RpcTryExcept
         {
-            dwErrorCode = _RpcCloseSpoolFileHandle( &pHandle->hPrinter );
+            dwErrorCode = _RpcCloseSpoolFileHandle( pHandle->hPrinter );
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {

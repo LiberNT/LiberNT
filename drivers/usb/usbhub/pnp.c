@@ -2813,15 +2813,16 @@ USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
             }
 
             if (!NT_SUCCESS(Status) ||
-                Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+                Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
             {
                 Status = STATUS_UNSUCCESSFUL;
             }
 
             if (NT_SUCCESS(Status))
             {
-                Length = Descriptor->bLength -
-                         FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+                /* An odd length ends with half a character, which is left out */
+                Length = (Descriptor->bLength -
+                          FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
                 DeviceText = ExAllocatePoolWithTag(PagedPool,
                                                    Length + sizeof(UNICODE_NULL),

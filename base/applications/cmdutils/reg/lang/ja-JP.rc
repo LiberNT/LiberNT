@@ -5,7 +5,8 @@ STRINGTABLE
     STRING_USAGE, "使い方:\n\
   REG [操作] [引数]\n\n\
 サポートされた操作:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
+  QUERY | UNLOAD\n\n\
 特定の操作に関するヘルプを表示するには、次のように入力します。\n\
   REG [操作] /?\n\n"
 

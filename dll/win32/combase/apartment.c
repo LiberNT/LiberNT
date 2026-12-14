@@ -130,9 +130,15 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
     hLibrary = LoadLibraryExW(library_name, 0, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!hLibrary)
     {
+#ifdef __REACTOS__
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        ERR("couldn't load in-process dll %s, hr %#lx\n", debugstr_w(library_name), hr);
+        return hr;
+#else
         ERR("couldn't load in-process dll %s\n", debugstr_w(library_name));
         /* failure: DLL could not be loaded */
         return E_ACCESSDENIED; /* FIXME: or should this be CO_E_DLLNOTFOUND? */
+#endif
     }
 
     /* DllCanUnloadNow is optional */
@@ -147,7 +153,11 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
         /* failure: the dll did not export DllGetClassObject */
         ERR("couldn't find function DllGetClassObject in %s\n", debugstr_w(library_name));
         FreeLibrary(hLibrary);
+#ifdef __REACTOS__
+        return CO_E_ERRORINDLL;
+#else
         return CO_E_DLLNOTFOUND;
+#endif
     }
 
     EnterCriticalSection(&dlls_cs);

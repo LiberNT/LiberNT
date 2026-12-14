@@ -92,7 +92,8 @@ BtrfsAddChunk(
     for (Stripe = 0; Stripe < Chunk->StripeCount; Stripe++)
         Map->StripeOffsets[Stripe] = Chunk->Stripes[Stripe].Offset;
 
-    for (Insert = 0; Insert < Vcb->ChunkCount && Vcb->Chunks[Insert]->Logical < Logical; Insert++);
+    /* The chunk tree is sorted, so a chunk nearly always goes to the end */
+    for (Insert = Vcb->ChunkCount; Insert > 0 && Vcb->Chunks[Insert - 1]->Logical > Logical; Insert--);
     for (Index = Vcb->ChunkCount; Index > Insert; Index--)
         Vcb->Chunks[Index] = Vcb->Chunks[Index - 1];
     Vcb->Chunks[Insert] = Map;

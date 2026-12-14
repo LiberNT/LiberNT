@@ -431,6 +431,8 @@ SETUPAPI_RecordDriverDatabasePackage(
     IN PCWSTR InfName,
     IN PCWSTR OemPath OPTIONAL);
 
+DWORD WINAPI pSetupInstallCatalog(LPCWSTR catalog, LPCWSTR basename, LPWSTR fullname);
+
 BOOL
 SETUPAPI_GetInfCatalogFile(
     IN HINF hInf,

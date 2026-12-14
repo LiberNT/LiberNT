@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AdapterPacketFilter.c
     AdapterStart.c
     DeleteIpForwardEntry.c
+    GetBestRoute.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
@@ -21,6 +22,8 @@ list(APPEND SOURCE
     icmp_echo.c
     icmp6_echo.c
     InitializeIpInterfaceEntry.c
+    IpRenewAddress.c
+    IpconfigOutput.c
     NotifyIpInterfaceChange.c
     PacketFilter.c
     SendARP.c

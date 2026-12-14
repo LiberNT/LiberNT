@@ -82,7 +82,7 @@ static inline void get_rpc_endpoint(LPWSTR endpoint, const OXID *oxid)
 {
     /* FIXME: should get endpoint from rpcss */
     /* One endpoint per process: RPC endpoints are never unregistered, calls are routed to the apartment by IPID. */
-    wsprintfW(endpoint, L"\\pipe\\OLE_%08lx", (DWORD)(*oxid >> 32));
+    wsprintfW(endpoint, L"OLE%08lX", (DWORD)(*oxid >> 32));
 }
 
 typedef struct

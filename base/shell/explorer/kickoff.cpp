@@ -6,13 +6,14 @@
  */
 
 #include "precomp.h"
+#include <libernt/startpins.h>
 #include <commctrl.h>
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
 #include "plasmapopup.h"
 #include "taskbarpin.h"
 
-#define KO_KEY L"Software\\LiberNT\\Kickoff"
+#define KO_KEY START_PINS_KEY
 
 enum KOHIT
 {
@@ -54,6 +55,8 @@ enum
     KO_LOCK = 1,
     KO_LOGOUT,
     KO_FAVORITE = 0x200,
+    KO_MOVELEFT = 0x300,
+    KO_MOVERIGHT,
     KO_DESKTOP,
     KO_TASKBAR,
     KO_EDIT,
@@ -257,6 +260,7 @@ public:
     INT m_TabW;
     INT m_SideW;
     INT m_Columns;
+    INT m_GridRows;
     INT m_HeaderH;
     INT m_ContentH;
     INT m_FooterH;
@@ -320,7 +324,7 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL),
         m_hFont(NULL), m_hHeading(NULL), m_hSection(NULL), m_hEditBrush(NULL), m_FontH(0), m_Descent(0),
         m_ToolHover(NULL), m_ToolPressed(NULL), m_Cell(0), m_CategoryH(0), m_ListH(0), m_CompactH(0), m_ToolW(0),
-        m_ToolH(0), m_SearchH(0), m_LeaveH(0), m_TabW(0), m_SideW(0), m_Columns(4), m_HeaderH(0), m_ContentH(0),
+        m_ToolH(0), m_SearchH(0), m_LeaveH(0), m_TabW(0), m_SideW(0), m_Columns(4), m_GridRows(4), m_HeaderH(0), m_ContentH(0),
         m_FooterH(0), m_bCollapseButtons(FALSE), m_bCollapseOverflow(FALSE), m_Page(0), m_Category(0),
         m_Current(-1), m_Scroll(0), m_HotKind(KOH_NONE), m_HotIndex(-1), m_PressKind(KOH_NONE), m_PressIndex(-1),
         m_bPinned(FALSE), m_bTracking(FALSE), m_bInMenu(FALSE), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0),
@@ -640,6 +644,12 @@ public:
                     m_Pad.Right;
         m_SideW = max(TabBarW, CategoryW);
         m_Columns = min(rcWork.right - rcWork.left, rcWork.bottom - rcWork.top) < 4 * m_Cell + m_SideW ? 2 : 4;
+        m_GridRows = ShellThemeOption(LntOptionStartRows, m_Columns);
+        m_Columns = ShellThemeOption(LntOptionStartColumns, m_Columns);
+        while (m_Columns > 2 && m_Columns * m_Cell + m_SideW > (rcWork.right - rcWork.left) * 9 / 10)
+            m_Columns--;
+        while (m_GridRows > 1 && m_GridRows * m_Cell > (rcWork.bottom - rcWork.top) * 7 / 10)
+            m_GridRows--;
 
         m_HeaderH = max(m_SearchH, m_ToolH) + m_Pad.Top + m_Pad.Bottom + m_Dialog.Bottom;
         m_FooterH = 2 * Small + m_LeaveH + 2 * Small;
@@ -924,7 +934,7 @@ public:
         InitialSideH = m_ListItem.Top + m_ListItem.Bottom;
         for (SIZE_T i = 0; i < m_Categories.GetCount(); i++)
             InitialSideH += m_CategoryH + (i ? Small : 0);
-        m_ContentH = max(m_ListItem.Top + m_Cell * m_Columns + m_ListItem.Bottom,
+        m_ContentH = max(m_ListItem.Top + m_Cell * m_GridRows + m_ListItem.Bottom,
                          min(InitialSideH, (Monitor.rcWork.bottom - Monitor.rcWork.top) * 3 / 4));
         m_Size.cy = m_Dialog.Top + m_HeaderH + m_ContentH + m_FooterH + (m_Dialog.Bottom - m_Pad.Bottom);
 
@@ -1620,6 +1630,11 @@ public:
             return;
         LoadStringW(hExplorerInstance, Favorite >= 0 ? IDS_KO_REMOVEFAV : IDS_KO_ADDFAV, szText, _countof(szText));
         AppendMenuW(hMenu, MF_STRING, KO_FAVORITE, szText);
+        if (Favorite > 0 && LoadStringW(hExplorerInstance, IDS_SM2_MOVELEFT, szText, _countof(szText)))
+            AppendMenuW(hMenu, MF_STRING, KO_MOVELEFT, szText);
+        if (Favorite >= 0 && (SIZE_T)Favorite + 1 < m_Favorites.GetCount() &&
+            LoadStringW(hExplorerInstance, IDS_SM2_MOVERIGHT, szText, _countof(szText)))
+            AppendMenuW(hMenu, MF_STRING, KO_MOVERIGHT, szText);
         LoadStringW(hExplorerInstance, IDS_KO_ADDDESKTOP, szText, _countof(szText));
         AppendMenuW(hMenu, MF_STRING, KO_DESKTOP, szText);
         if (!TaskbarPin_IsDisabled() && TaskbarPin_IsPinnable(pItem->szPath, &Target) && FAILED(TaskbarPin_Find(Target)))
@@ -1651,6 +1666,18 @@ public:
                 if (m_Query.IsEmpty() && m_Page == 0 && m_Category == 0)
                     RefreshEntries();
                 break;
+            case KO_MOVELEFT:
+            case KO_MOVERIGHT:
+            {
+                INT Other = uCmd == KO_MOVELEFT ? Favorite - 1 : Favorite + 1;
+
+                m_Favorites[Favorite] = m_Favorites[Other];
+                m_Favorites[Other] = pItem;
+                SaveFavorites();
+                if (m_Query.IsEmpty() && m_Page == 0 && m_Category == 0)
+                    RefreshEntries();
+                break;
+            }
             case KO_DESKTOP:
                 CreateDesktopShortcut(pItem);
                 break;
@@ -2303,14 +2330,14 @@ public:
         return 0;
     }
 
-    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, const RECT *prcBtn, UINT uPos)
+    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
     {
         MONITORINFO Monitor = { sizeof(Monitor) };
         RECT rcTray, rcFinal;
         POINT ptRef = { prcBtn->left, prcBtn->top };
         INT x, y;
 
-        if (IsWindowVisible() || GetTickCount64() - m_LastDismiss < 300)
+        if (IsWindowVisible() || (bFromClick && GetTickCount64() - m_LastDismiss < 300))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;
@@ -2382,6 +2409,7 @@ public:
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hwndEdit);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         UpdateWindow();
         if (m_SlideValue < 1.0)
             SetTimer(KO_TIMER_ANIM, 10, NULL);
@@ -2411,6 +2439,8 @@ public:
     {
         WCHAR szSettings[MAX_PATH];
 
+        if (!IsWindowVisible())
+            return 0;
         SettingsPath(szSettings, _countof(szSettings));
         for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
         {
@@ -2457,7 +2487,8 @@ public:
 
 static CKickoffWnd *g_pKickoff;
 
-HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition)
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition,
+                      IN BOOL bFromClick)
 {
     HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
@@ -2479,7 +2510,7 @@ HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prc
             return E_FAIL;
         }
     }
-    return g_pKickoff->Popup(Style, Tray, hwndTray, prcStartBtn, uPosition);
+    return g_pKickoff->Popup(Style, Tray, hwndTray, prcStartBtn, uPosition, bFromClick);
 }
 
 BOOL Kickoff_IsVisible(VOID)

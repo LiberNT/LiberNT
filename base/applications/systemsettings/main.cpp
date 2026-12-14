@@ -4169,6 +4169,8 @@ private:
         SettingsWindow *window = (SettingsWindow *)data;
 
         UNREFERENCED_PARAMETER(id);
+        if (msg == WM_ERASEBKGND)
+            return 1;
         if (msg == WM_MOUSEMOVE && window->m_HotRow != hwnd)
         {
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
@@ -5305,6 +5307,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         }
 
         LocalFree(argv);
+        FinishBroadcasts();
         return failures;
     }
     if (argv)
@@ -5343,6 +5346,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    FinishBroadcasts();
     Shutdown();
     CoUninitialize();
     return (int)msg.wParam;

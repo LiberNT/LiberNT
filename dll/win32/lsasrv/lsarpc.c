@@ -3319,7 +3319,7 @@ LsarRemoveAccountRights(
                               (((PrivilegesToRemove > 0) ? ACCOUNT_ADJUST_PRIVILEGES : 0) |
                                ((RightsToRemove > 0) ? ACCOUNT_ADJUST_SYSTEM_ACCESS : 0)),
                               &AccountObject);
-    if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    if (!NT_SUCCESS(Status))
     {
         ERR("LsarpOpenAccount returned 0x%08lx\n", Status);
         goto done;
@@ -3343,7 +3343,10 @@ LsarRemoveAccountRights(
                                            HEAP_ZERO_MEMORY,
                                            Size);
             if (PrivilegeSet == NULL)
-                return STATUS_NO_MEMORY;
+            {
+                Status = STATUS_NO_MEMORY;
+                goto done;
+            }
 
             /* Get the privilege set */
             Status = LsapGetObjectAttribute(AccountObject,
@@ -3381,11 +3384,11 @@ LsarRemoveAccountRights(
                         (Index < PrivilegeSet->PrivilegeCount - 1))
                         RtlMoveMemory(&(PrivilegeSet->Privilege[Index]),
                                       &(PrivilegeSet->Privilege[Index + 1]),
-                                      (Index - PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID));
+                                      (PrivilegeSet->PrivilegeCount - Index - 1) * sizeof(LUID_AND_ATTRIBUTES));
 
                     /* Wipe the last entry */
                     RtlZeroMemory(&(PrivilegeSet->Privilege[PrivilegeSet->PrivilegeCount - 1]),
-                                  sizeof(LUID));
+                                  sizeof(LUID_AND_ATTRIBUTES));
 
                     PrivilegeSet->PrivilegeCount--;
                 }
@@ -3417,6 +3420,7 @@ LsarRemoveAccountRights(
                                         &Size);
         if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
             goto done;
+        Status = STATUS_SUCCESS;
 
         if ((Size != 0) && (RightsToRemove != 0))
         {

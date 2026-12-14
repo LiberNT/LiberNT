@@ -9,6 +9,7 @@ list(APPEND SOURCE
     EventAccess.c
     CredProtect.c
     BcdStoreAccess.c
+    SamHiveAccess.c
     AddMandatoryAce.c
     ControlServiceEx.c
     CopySid.c
@@ -26,6 +27,7 @@ list(APPEND SOURCE
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
+    LsaAccountRights.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
     LsaPolicyAccess.c
@@ -73,6 +75,7 @@ list(APPEND SOURCE
     RegLoadMUIString.c
     RegOpenKeyExW.c
     RegOpenKeyTransacted.c
+    RegOverridePredefKey.c
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c

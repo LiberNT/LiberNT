@@ -284,6 +284,7 @@ BOOLEAN NTAPI KiRiscvConsoleGetByte(_Out_ PUCHAR Byte);
 VOID NTAPI KiRiscvIdentifyProcessor(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
 VOID NTAPI KiRiscvReportProcessorFeatures(VOID);
 VOID NTAPI KiRiscvSaveProcessorClock(_In_ PKPRCB Prcb);
+ULONG64 NTAPI KiRiscvQueryProcessorCycles(VOID);
 extern ULONG64 KiRiscvVectorLength;
 VOID NTAPI KiRiscvInitializeVector(VOID);
 PVOID NTAPI KiRiscvInitializeVectorArea(_Inout_ PKTHREAD Thread, _In_ PVOID StackTop);
@@ -563,10 +564,12 @@ extern PCONTEXT KiProcessorContext[MAXIMUM_PROCESSORS];
 #define KI_PRCB_CPU_TYPE_OFFSET 0
 #define KI_PRCB_VENDOR_STRING_OFFSET 0
 #define KI_PRCB_CONTEXT_OFFSET 0
+#define KiQueryProcessorCycles() KiRiscvQueryProcessorCycles()
 #define KiClockTickSuspended(Prcb) ((Prcb)->Sleeping != FALSE)
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) KiRiscvRefreshProcessorRunTime(Prcb)
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
 
 #ifdef __cplusplus
 extern "C" {

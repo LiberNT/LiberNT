@@ -609,6 +609,80 @@ RunGuardChild(const char *Exe, ULONG Policy, BOOL Reject)
     HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
 }
 
+/* No image may be given an address inside ntdll's range, the page mapped after the image included.
+ * A large image takes the first gap it fits in, so one of many starts right after ntdll. */
+static VOID
+CheckSystemDllNeighbours(PCWSTR Path)
+{
+    const DWORD ImageSize = 0x4000000;
+    PUCHAR Ntdll = (PUCHAR)GetModuleHandleW(L"ntdll.dll");
+    PUCHAR End = Ntdll + RtlImageNtHeader(Ntdll)->OptionalHeader.SizeOfImage;
+    MEMORY_IMAGE_EXTENSION_INFORMATION Extension = {MemoryImageExtensionCfgScp};
+    ULONG Round, Overlaps = 0, Failures = 0;
+    PUCHAR First = NULL;
+    NTSTATUS Status;
+
+    Status = NtQueryVirtualMemory(NtCurrentProcess(), Ntdll, MemoryImageExtensionInformation,
+                                  &Extension, sizeof(Extension), NULL);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        End += Extension.ExtensionSize;
+
+    for (Round = 0; Round < 3000; ++Round)
+    {
+        const DWORD VirtualSize = ImageSize - SECTION_RVA;
+        SECTION_IMAGE_INFORMATION Information;
+        HANDLE File, Section;
+        PUCHAR Base;
+        DWORD Bytes;
+        BOOL Success;
+
+        /* A rewritten file is a new image, which gets an address of its own */
+        if (!WriteFixture(Path, FALSE, ValidOverride))
+        {
+            Failures++;
+            continue;
+        }
+        File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (File == INVALID_HANDLE_VALUE)
+        {
+            Failures++;
+            continue;
+        }
+        Success = SetFilePointer(File, 0x80 + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.SizeOfImage), NULL,
+                                 FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+                  WriteFile(File, &ImageSize, sizeof(ImageSize), &Bytes, NULL) &&
+                  SetFilePointer(File, 0x80 + sizeof(IMAGE_NT_HEADERS64) +
+                                 FIELD_OFFSET(IMAGE_SECTION_HEADER, Misc.VirtualSize), NULL,
+                                 FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+                  WriteFile(File, &VirtualSize, sizeof(VirtualSize), &Bytes, NULL);
+        Status = Success ? NtCreateSection(&Section, SECTION_ALL_ACCESS, NULL, NULL, PAGE_READONLY, SEC_IMAGE, File)
+                         : STATUS_UNSUCCESSFUL;
+        if (NT_SUCCESS(Status))
+        {
+            Status = NtQuerySection(Section, SectionImageInformation, &Information, sizeof(Information), NULL);
+            NtClose(Section);
+        }
+        CloseHandle(File);
+        if (!NT_SUCCESS(Status))
+        {
+            Failures++;
+            continue;
+        }
+
+        Base = Information.TransferAddress;
+        if (Base < End && Base + ImageSize > Ntdll)
+        {
+            Overlaps++;
+            First = Base;
+        }
+    }
+
+    ok(Failures == 0, "%lu of %lu images could not be created, last status %#lx\n", Failures, Round, Status);
+    ok(Overlaps == 0, "%lu of %lu images were placed over ntdll at %p-%p, one at %p\n", Overlaps, Round, Ntdll, End,
+       First);
+}
+
 START_TEST(LdrScp)
 {
     WCHAR Directory[MAX_PATH], Path[MAX_PATH];
@@ -680,5 +754,6 @@ START_TEST(LdrScp)
         CheckSection(Path, TRUE, FALSE, TRUE);
         CheckSection(Path, TRUE, TRUE, TRUE);
     }
+    CheckSystemDllNeighbours(Path);
     DeleteFileW(Path);
 }

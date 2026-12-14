@@ -179,6 +179,31 @@ Leave(HWND Control)
     Repaint(Control);
 }
 
+/* The theme rows at the top of the Taskbar page can push the rows under test out of the window */
+static VOID
+ShowControl(HWND Window, HWND Control)
+{
+    HWND Bar = NULL;
+    RECT Client, Box = { 0 }, Last;
+
+    while ((Bar = FindWindowExW(Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
+        ;
+    if (!Bar)
+        return;
+    GetClientRect(Window, &Client);
+    do
+    {
+        Last = Box;
+        GetWindowRect(Control, &Box);
+        MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
+        if (Box.bottom + (Box.bottom - Box.top) * 2 <= Client.bottom || EqualRect(&Box, &Last))
+            break;
+        SendMessageW(Window, WM_VSCROLL, SB_LINEDOWN, (LPARAM)Bar);
+        UpdateWindow(Window);
+    } while (TRUE);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+}
+
 static VOID
 TestSwitches(VOID)
 {
@@ -197,7 +222,7 @@ TestSwitches(VOID)
     for (UINT i = 0; i < Found.Count && i < 2; i++)
     {
         HWND Switch = Found.Item[i];
-        RECT Box = ClientBox(Settings.Window, Switch);
+        RECT Box = (ShowControl(Settings.Window, Switch), ClientBox(Settings.Window, Switch));
         BOOL On = SendMessageW(Switch, BM_GETCHECK, 0, 0) == BST_CHECKED;
         COLORREF Card = Pixel(Settings.Window, Box.left - 4, (Box.top + Box.bottom) / 2), Track, Knob;
         WCHAR Name[128] = L"";

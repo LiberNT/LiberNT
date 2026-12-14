@@ -60,6 +60,7 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     RtlEncodableLength.c
+    RtlUserHeapBoundary.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
@@ -67,6 +68,8 @@ list(APPEND SOURCE
     AppendOnlyWrite.c
     BootLog.c
     ConDrvRelativeOpen.c
+    CsrPortHeapState.c
+    CsrProcessCommit.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
@@ -94,6 +97,7 @@ list(APPEND SOURCE
     FastFail.c
     load_notifications.c
     LoadAppHive.c
+    LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
@@ -276,6 +280,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
+    RtlAddMandatoryAce.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
@@ -312,6 +317,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessProtection.c
     SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c

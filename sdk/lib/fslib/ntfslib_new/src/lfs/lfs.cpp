@@ -41,6 +41,14 @@ GetRestartPageLsn(_In_ PLfsRestartPage Page)
         reinterpret_cast<PUCHAR>(Page) + Page->RestartOffset)->CurrentLsn;
 }
 
+static BOOLEAN
+IsRestartAreaClean(_In_ PLfsRestartPage Page)
+{
+    PLfsRestartArea Area = reinterpret_cast<PLfsRestartArea>(reinterpret_cast<PUCHAR>(Page) + Page->RestartOffset);
+
+    return Area->ClientInUseList == 0xffff || (Area->Flags & LFS_RESTART_AREA_CLEAN) != 0;
+}
+
 /* A page of the log can start at the offsets probed; an empty log has an empty record header at every one of them */
 static NTSTATUS
 IsLogFileEmpty(_In_ PFileRecord LogFile,
@@ -256,7 +264,8 @@ LogFileService::InitializeLFS()
     ClientMajorVersion = SelectedPage->MajorVersion;
     ClientMinorVersion = SelectedPage->MinorVersion;
 
-    if (ClientMajorVersion == 2 && ClientMinorVersion == 0)
+    if ((ClientMajorVersion == 2 && ClientMinorVersion == 0) ||
+        (ClientMajorVersion == 1 && ClientMinorVersion == 1 && !IsRestartAreaClean(SelectedPage)))
     {
         SelectedRestartPage = SelectedPage;
         Status = PerformFileSystemRecovery();
@@ -287,18 +296,12 @@ LogFileService::InitializeLFS()
         goto Done;
     }
 
-    /* Only a 2.0 log is replayed: an older one is written to only if it says its volume was closed cleanly */
+    if (!IsRestartAreaClean(SelectedPage))
     {
-        PLfsRestartArea Area = reinterpret_cast<PLfsRestartArea>(
-            reinterpret_cast<PUCHAR>(SelectedPage) + SelectedPage->RestartOffset);
-
-        if (Area->ClientInUseList != 0xffff && !(Area->Flags & LFS_RESTART_AREA_CLEAN))
-        {
-            DPRINT1("Log %ld.%ld was not closed cleanly and cannot be replayed\n",
-                    ClientMajorVersion, ClientMinorVersion);
-            Status = STATUS_VOLUME_DIRTY;
-            goto Done;
-        }
+        DPRINT1("Log %ld.%ld was not closed cleanly and cannot be replayed\n",
+                ClientMajorVersion, ClientMinorVersion);
+        Status = STATUS_VOLUME_DIRTY;
+        goto Done;
     }
 
 Done:

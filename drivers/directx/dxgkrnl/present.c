@@ -1015,6 +1015,11 @@ DxgkpReleasePresentEntry(
             DxgkPresentLimitCoreRelease(&Entry->Device->PresentLimit);
         Entry->PresentLimitReservationOwned = FALSE;
     }
+    if (Entry->CrossAdapterQueue != NULL)
+    {
+        DxgkPresentLimitCoreRelease(&Entry->CrossAdapterQueue->CrossAdapterLimit);
+        Entry->CrossAdapterQueue = NULL;
+    }
     if (Entry->MmioFlipBinding != NULL)
     {
         (VOID)DxgkVidMmDestroyPresentBinding(Entry->Device, Entry->MmioFlipBinding);
@@ -2524,8 +2529,7 @@ DxgkpCaptureDesktop(
     RtlZeroMemory(&Entry, sizeof(Entry));
     RtlZeroMemory(&SharedSurface, sizeof(SharedSurface));
     Status = STATUS_SUCCESS;
-    if (Adapter->MiniportContext == NULL ||
-        Adapter->MiniportContext->IsDisplayOnlyDriver)
+    if (Adapter->MiniportContext == NULL)
         goto Cleanup;
     Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &SharedSurface);
     if (!NT_SUCCESS(Status))
@@ -2536,6 +2540,12 @@ DxgkpCaptureDesktop(
     if (SharedSurface.HeadlessDesktop)
     {
         ASSERT(!SharedSurface.VidPnCommitted);
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        goto Cleanup;
+    }
+    if (Adapter->MiniportContext->IsDisplayOnlyDriver)
+    {
+        /* A display-only miniport has no engine to copy the presented frame back. */
         Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
         goto Cleanup;
     }
@@ -3137,6 +3147,7 @@ DxgkPresentInit(
         InitializeListHead(&Queues[i].MmioFlipList);
         Queues[i].MmioFlipWorkQueued = 0;
         InitializeListHead(&Queues[i].VBlankWaiterList);
+        DxgkPresentLimitCoreInitialize(&Queues[i].CrossAdapterLimit, DXGK_CROSS_PRESENT_QUEUE_LIMIT);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
         Status = DxgkpCreateDwmVBlankEvent(&Queues[i].DwmVBlankEvent);
         if (!NT_SUCCESS(Status))
@@ -3338,6 +3349,31 @@ DxgkpCancelQueuedPresents(
     return Canceled;
 }
 
+/* A compositor device's frames wait in the queue of the adapter that displays them. */
+static VOID
+DxgkpCancelCrossAdapterPresents(
+    _In_ PDXGKRNL_ADAPTER RenderAdapter,
+    _In_opt_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_CONTEXT Context)
+{
+    PDXGKRNL_ADAPTER Adapters[16];
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL || Context != NULL);
+    Count = DxgkReferenceStartedAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Adapters[Index] != RenderAdapter && DxgkpAcquirePresentQueues(Adapters[Index]))
+        {
+            (VOID)DxgkpCancelQueuedPresents(Adapters[Index], Device, Context);
+            DxgkpReleasePresentQueues(Adapters[Index]);
+        }
+        DxgkDereferenceAdapter(Adapters[Index]);
+    }
+}
+
 VOID
 DxgkPresentCancelDevice(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -3346,6 +3382,8 @@ DxgkPresentCancelDevice(
     ULONG Canceled;
 
     PAGED_CODE();
+    if (Adapter != NULL && Device != NULL)
+        DxgkpCancelCrossAdapterPresents(Adapter, Device, NULL);
     if (Adapter == NULL || Device == NULL || !DxgkpAcquirePresentQueues(Adapter))
         return;
     Canceled = DxgkpCancelQueuedPresents(Adapter, Device, NULL);
@@ -3362,6 +3400,8 @@ DxgkPresentCancelContext(
     ULONG Canceled;
 
     PAGED_CODE();
+    if (Adapter != NULL && Context != NULL)
+        DxgkpCancelCrossAdapterPresents(Adapter, NULL, Context);
     if (Adapter == NULL || Context == NULL || !DxgkpAcquirePresentQueues(Adapter))
         return;
     Canceled = DxgkpCancelQueuedPresents(Adapter, NULL, Context);
@@ -5195,6 +5235,7 @@ DxgkpWaitForMmioScanout(
     _In_ PDXGKRNL_PRESENT_QUEUE Queue,
     _In_ PDXGKRNL_PRESENT_ENTRY Entry,
     _In_ LONG64 ResetGeneration,
+    _In_ BOOLEAN Armed,
     _In_ LONG64 TargetSequence,
     _In_ BOOLEAN MatchAddress,
     _In_ PHYSICAL_ADDRESS Address,
@@ -5211,6 +5252,8 @@ DxgkpWaitForMmioScanout(
     LONG64 EffectivePresentId;
     BOOLEAN AddressReported;
     BOOLEAN PresentIdReported;
+    BOOLEAN AdapterStopped;
+    BOOLEAN PresenterGone;
     NTSTATUS Status;
 
     DxgkVsyncPowerDemand(Adapter);
@@ -5219,15 +5262,15 @@ DxgkpWaitForMmioScanout(
     Timeout.QuadPart = -(100 * 10000LL);
     for (;;)
     {
-        if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
-            InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
-            InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) != ResetGeneration ||
-            InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
-            InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
-            (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
-        {
-            return STATUS_DEVICE_REMOVED;
-        }
+        AdapterStopped = InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
+                         InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
+                         InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) != ResetGeneration;
+        PresenterGone = InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
+                        InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
+                        (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0);
+        Status = DxgkFlipCoreWaitStatus(Armed, AdapterStopped, PresenterGone);
+        if (!NT_SUCCESS(Status))
+            return Status;
 
         Sequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0);
         EffectiveAddress = InterlockedCompareExchange64(&Adapter->VsyncScanoutAddress[SourceId], 0, 0);
@@ -6055,7 +6098,7 @@ DxgkpExecuteMmioFlip(
     TargetSequence = Queue->MmioLastFlipSequence;
     if (Entry->FlipInterval > D3DDDI_FLIPINTERVAL_ONE)
         TargetSequence += Entry->FlipInterval - 1;
-    Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, TargetSequence, FALSE, Address, 0, &ObservedSequence);
+    Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, FALSE, TargetSequence, FALSE, Address, 0, &ObservedSequence);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
 
@@ -6328,7 +6371,7 @@ DxgkpExecuteMmioFlip(
     }
     else
     {
-        Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, FlipCall.ArmSequence + 1, TRUE, Address, WaitPresentId, &ObservedSequence);
+        Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, TRUE, FlipCall.ArmSequence + 1, TRUE, Address, WaitPresentId, &ObservedSequence);
     }
     if (NT_SUCCESS(Status))
     {
@@ -6885,6 +6928,181 @@ RejectPresent:
     return Status;
 }
 
+static NTSTATUS
+DxgkpCopyCrossAdapterPresent(
+    _In_ PDXGKRNL_ADAPTER DisplayAdapter,
+    _In_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    ULONG SourcePitch;
+    PVOID SourceVa;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->Device != NULL);
+    ASSERT(Entry->SourceAllocation != NULL);
+
+    if (DxgkVidPnCompositorOccluded(DisplayAdapter, Entry->Device, Entry->VidPnSourceId))
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    Status = DxgkpResolveCrossAdapterSource(Entry, &SourceVa, &SourcePitch);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkDisplayPresentCrossAdapter(DisplayAdapter,
+                                          Entry->VidPnSourceId,
+                                          SourceVa,
+                                          SourcePitch,
+                                          Entry->SourceAllocation->Size,
+                                          Entry->DstSubRects,
+                                          Entry->DstSubRectCount,
+                                          Entry->CompositorGeneration);
+}
+
+static BOOLEAN
+DxgkpSourceVBlankDelivered(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    ULONGLONG SynthesizedPeriod;
+
+    return NT_SUCCESS(DxgkpValidateVBlankSource(Adapter, VidPnSourceId, &SynthesizedPeriod)) && SynthesizedPeriod == 0;
+}
+
+/* Waits until the display source has no frame of another adapter left, then takes its slot for Entry. */
+static NTSTATUS
+DxgkpReserveCrossAdapterSlot(
+    _In_ PDXGKRNL_ADAPTER DisplayAdapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    PVOID WaitObjects[2] = { &Queue->CrossAdapterLimit.AvailableEvent, &DisplayAdapter->PresentStopEvent };
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->CrossAdapterQueue == NULL);
+    Timeout.QuadPart = -100 * 10000;
+    for (;;)
+    {
+        Status = DxgkpCheckPresentAdmission(DisplayAdapter, Entry);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (DxgkPresentLimitCoreTryReserve(&Queue->CrossAdapterLimit))
+            break;
+        if (Entry->DoNotWait)
+            return STATUS_DEVICE_BUSY;
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &Timeout, NULL);
+        /* The source lost its v-blank with a frame queued: this frame replaces it. */
+        if (Status == STATUS_TIMEOUT && !DxgkpSourceVBlankDelivered(DisplayAdapter, Entry->VidPnSourceId))
+            (VOID)DxgkpCancelQueuedPresents(DisplayAdapter, Entry->Device, NULL);
+    }
+    Entry->CrossAdapterQueue = Queue;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DxgkpEnqueueCrossAdapterPresent(
+    _In_ PDXGKRNL_ADAPTER DisplayAdapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    PVOID WaitObjects[2] = { &Queue->SpaceAvailableEvent, &DisplayAdapter->PresentStopEvent };
+    LARGE_INTEGER Timeout;
+    ULONG SourcePitch;
+    PVOID SourceVa;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->CrossAdapterQueue == Queue);
+    ASSERT(Entry->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE);
+
+    Status = DxgkpResolveCrossAdapterSource(Entry, &SourceVa, &SourcePitch);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Timeout.QuadPart = -100 * 10000;
+    for (;;)
+    {
+        KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+        /* Device teardown cancels under this lock after it marked the device */
+        Status = DxgkpCheckPresentAdmission(DisplayAdapter, Entry);
+        if (!NT_SUCCESS(Status))
+        {
+            KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+            return Status;
+        }
+        if (Queue->Count < DXGKRNL_PRESENT_QUEUE_DEPTH)
+            break;
+        KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+        KeWaitForMultipleObjects(RTL_NUMBER_OF(WaitObjects), WaitObjects, WaitAny, Executive, KernelMode, FALSE, &Timeout, NULL);
+    }
+    Entry->PresentId = InterlockedIncrement64(&Queue->NextPresentId);
+    Queue->Entries[Queue->Tail] = *Entry;
+    Queue->Tail = (Queue->Tail + 1) % DXGKRNL_PRESENT_QUEUE_DEPTH;
+    Queue->Count++;
+    if (Queue->Count == DXGKRNL_PRESENT_QUEUE_DEPTH)
+        KeClearEvent(&Queue->SpaceAvailableEvent);
+    KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    /* The queue owns every reference of the entry now */
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    DxgkVsyncPowerDemand(DisplayAdapter);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * DxgkPresentCrossAdapter
+ *
+ * Shows a compositor frame rendered on another adapter.  A synchronized frame
+ * is copied by the source's v-blank worker, so the compositor draws its next
+ * frame meanwhile; it waits here only while the frame before this one is still
+ * queued, because that frame's buffer is the next one it draws into.
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER DisplayAdapter,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry)
+{
+    const D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId = Entry->VidPnSourceId;
+    const ULONG FlipInterval = min((ULONG)Entry->FlipInterval, 4UL);
+    DXGK_CROSS_PRESENT_ACTION Action = DxgkCrossPresentCopy;
+    PDXGKRNL_PRESENT_QUEUE Queue;
+    ULONG Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Entry->Device != NULL);
+    ASSERT(Entry->Device->Adapter != DisplayAdapter);
+
+    if (!DxgkpAcquirePresentQueues(DisplayAdapter))
+    {
+        DxgkpReleasePresentEntry(Entry);
+        return STATUS_DELETE_PENDING;
+    }
+    if (DisplayAdapter->PresentQueues == NULL || VidPnSourceId >= DisplayAdapter->PresentQueueCount)
+    {
+        Status = DisplayAdapter->PresentQueues == NULL ? STATUS_DEVICE_NOT_READY : STATUS_INVALID_PARAMETER;
+        DxgkpReleasePresentEntry(Entry);
+        DxgkpReleasePresentQueues(DisplayAdapter);
+        return Status;
+    }
+    Queue = &((PDXGKRNL_PRESENT_QUEUE)DisplayAdapter->PresentQueues)[VidPnSourceId];
+
+    Status = DxgkpReserveCrossAdapterSlot(DisplayAdapter, Queue, Entry);
+    if (NT_SUCCESS(Status))
+    {
+        Action = DxgkPresentCrossAdapterAction(FlipInterval, DxgkpSourceVBlankDelivered(DisplayAdapter, VidPnSourceId));
+        if (Action == DxgkCrossPresentQueue)
+            Status = DxgkpEnqueueCrossAdapterPresent(DisplayAdapter, Queue, Entry);
+        else
+            Status = DxgkpCopyCrossAdapterPresent(DisplayAdapter, Entry);
+    }
+    DxgkpReleasePresentEntry(Entry);
+    for (Index = 0; NT_SUCCESS(Status) && Action == DxgkCrossPresentCopyThenWait && Index < FlipInterval; ++Index)
+        (VOID)DxgkpWaitForVerticalBlank(DisplayAdapter, NULL, VidPnSourceId, 0, NULL);
+    DxgkpReleasePresentQueues(DisplayAdapter);
+    return Status;
+}
+
 /* ========================================================================
  * DxgkpProcessPresentQueue
  *
@@ -6928,10 +7146,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
         if (Head->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE)
         {
-            LONG64 TargetVBlank = Queue->LastPresentVBlank +
-                                  (LONG64)Head->FlipInterval;
-
-            if (Queue->VBlankCount < TargetVBlank)
+            if (!DxgkPresentIntervalElapsed(Queue->VBlankCount, Queue->LastPresentVBlank, (ULONG)Head->FlipInterval))
             {
                 /* Not time yet — leave the entry queued. */
                 KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
@@ -6955,6 +7170,17 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     if (Entry.Device == NULL || InterlockedCompareExchange(&Entry.Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Entry.Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE || (Entry.Context != NULL && InterlockedCompareExchange(&Entry.Context->Destroying, 0, 0) != 0))
     {
         Status = STATUS_DEVICE_REMOVED;
+    }
+    else if (Entry.CrossAdapterQueue != NULL)
+    {
+        ASSERT(Entry.CrossAdapterQueue == Queue);
+        ASSERT(Entry.Device->Adapter != Adapter);
+        Status = DxgkpCopyCrossAdapterPresent(Adapter, &Entry);
+        if (!NT_SUCCESS(Status))
+            DXGKRNL_TRACE("DxgkpProcessPresentQueue: cross-adapter frame %I64u not shown, 0x%08lX\n", Entry.PresentId, Status);
+        /* A frame that lost its output is dropped; it does not fault the device that rendered it. */
+        DxgkpReleasePresentEntry(&Entry);
+        return Status;
     }
     else if (Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
