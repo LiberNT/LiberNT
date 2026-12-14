@@ -88,8 +88,8 @@ static PDXGK_SYNC_WAIT_CORE_REGISTRY
 DxgkpSyncHomeRegistry(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
 {
-    ASSERT(SyncObj->Device != NULL || SyncObj->CoreAdapter != NULL);
-    return SyncObj->Device != NULL ? &SyncObj->Device->SyncWaitRegistry : &SyncObj->CoreWaitRegistry;
+    ASSERT(SyncObj->Device != NULL || (SyncObj->CoreAdapter != NULL && SyncObj->CoreWaitRegistry != NULL));
+    return SyncObj->Device != NULL ? &SyncObj->Device->SyncWaitRegistry : SyncObj->CoreWaitRegistry;
 }
 
 static PDXGKRNL_ADAPTER
@@ -1375,7 +1375,9 @@ DxgkpDereferenceSyncObject(
         ASSERT(SyncObj->HomeView == NULL);
         ASSERT(InterlockedCompareExchange(&SyncObj->ViewCount, 0, 0) == 0);
         ASSERT(SyncObj->CoreAdapter == NULL || Device == NULL);
-        ASSERT(SyncObj->CoreAdapter == NULL || IsListEmpty(&SyncObj->CoreWaitRegistry.RequestList));
+        ASSERT(SyncObj->CoreAdapter != NULL || SyncObj->CoreWaitRegistry == NULL);
+        ASSERT(SyncObj->CoreAdapter == NULL || SyncObj->CoreWaitRegistry != NULL);
+        ASSERT(SyncObj->CoreAdapter == NULL || DxgkSyncWaitCoreIsEmpty(SyncObj->CoreWaitRegistry));
         DxgkpSyncUnlinkView(SyncObj);
         DxgkpSyncUnpublishShare(SyncObj);
         DxgkpSyncDestroyPeriodicNotification(SyncObj);
@@ -1386,6 +1388,11 @@ DxgkpDereferenceSyncObject(
 #endif
         if (SyncObj->CpuNotificationEventReferenced)
             ObDereferenceObject(SyncObj->CpuNotificationEvent);
+        if (SyncObj->CoreWaitRegistry != NULL)
+        {
+            ExFreePoolWithTag(SyncObj->CoreWaitRegistry, TAG_DXGK_SYNC);
+            SyncObj->CoreWaitRegistry = NULL;
+        }
         SyncObj->BackingSyncObject = NULL;
         ExFreePoolWithTag(SyncObj, TAG_DXGK_SYNC);
         if (Backing != NULL)
@@ -1795,6 +1802,7 @@ DxgkpSyncCreateShared(
     _In_ PDXGKRNL_DEVICE Device,
     _Out_ D3DKMT_HANDLE *SyncObjectHandle)
 {
+    PDXGK_SYNC_WAIT_CORE_REGISTRY CoreWaitRegistry;
     NTSTATUS Status;
     LONG RefCount;
 
@@ -1804,12 +1812,22 @@ DxgkpSyncCreateShared(
     ASSERT(Core->PublicType != D3DDDI_CPU_NOTIFICATION);
     ASSERT(!Core->Periodic);
     ASSERT(Core->BackingSyncObject == NULL);
+    ASSERT(Core->CoreWaitRegistry == NULL);
     ASSERT(InterlockedCompareExchange(&Core->RefCount, 0, 0) == 1);
+    CoreWaitRegistry = (PDXGK_SYNC_WAIT_CORE_REGISTRY)ExAllocatePoolWithTag(NonPagedPool,
+                                                                            sizeof(*CoreWaitRegistry),
+                                                                            TAG_DXGK_SYNC);
+    if (CoreWaitRegistry == NULL)
+    {
+        DxgkpDereferenceSyncObject(Core);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    DxgkSyncWaitCoreInitializeRegistry(CoreWaitRegistry);
     Core->Device = NULL;
     Core->hDevice = 0;
     Core->CoreAdapter = Device->Adapter;
     Core->CoreAdapterLuid = Device->Adapter->AdapterLuid;
-    DxgkSyncWaitCoreInitializeRegistry(&Core->CoreWaitRegistry);
+    Core->CoreWaitRegistry = CoreWaitRegistry;
     RefCount = InterlockedIncrement(&Core->RefCount);
     ASSERT(RefCount == 2);
     Status = DxgkpSyncCreateView(Core, Device, Core->Flags, TRUE, SyncObjectHandle, NULL, NULL);
