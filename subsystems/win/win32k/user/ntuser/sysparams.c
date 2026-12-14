@@ -1861,9 +1861,13 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             RECTL rcWorkArea, rcIntersect;
 
             if (!pvParam)
+            {
+                EngSetLastError(ERROR_NOACCESS);
                 return 0;
+            }
 
-            RtlCopyMemory(&rcWorkArea, pvParam, sizeof(rcWorkArea));
+            if (!SpiMemCopy(&rcWorkArea, pvParam, sizeof(rcWorkArea), fl & SPIF_PROTECT))
+                return 0;
 
             /* fail if empty */
             if (RECTL_bIsEmptyRect(&rcWorkArea))
