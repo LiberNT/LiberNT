@@ -118,10 +118,12 @@ IsOobeAppPresent(
         return FALSE;
     }
 
-    if (GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
-        GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+    if (SetupFindFirstLineW(hInf, Section, L"Detect", &Context))
     {
-        return TRUE;
+        for (Index = 1; SetupGetStringFieldW(&Context, Index, Path, ARRAYSIZE(Path), NULL) &&
+                        GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES; ++Index);
+        if (Index > SetupGetFieldCount(&Context) && Index > 1)
+            return TRUE;
     }
 
     if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
