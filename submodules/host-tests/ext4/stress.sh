@@ -6,7 +6,7 @@
 # usage: stress.sh TOOL LAYOUT
 TOOL="$1"; LAYOUT="$2"
 PATH="$PATH:/usr/sbin:/sbin"
-command -v mkfs.ext4 > /dev/null && command -v e2fsck > /dev/null || exit 77
+command -v mkfs.ext4 > /dev/null && command -v e2fsck > /dev/null && command -v debugfs > /dev/null || exit 77
 case "$LAYOUT" in
     default) ARGS="" ;;
     nojournal) ARGS="-O ^has_journal" ;;
@@ -26,8 +26,23 @@ truncate -s 128M image && mkfs.ext4 -q -F $ARGS image 2> /dev/null || exit 2
 unbuilt() {
     dumpe2fs image 2> /dev/null | awk '/^Group [0-9]+:/ { Group = $2 + 0; Unbuilt = /BLOCK_UNINIT/ } / superblock at / && Group && Unbuilt { printf "%s ", Group }'
 }
+# The size, the features and every group; mounting alone counts the free blocks in the superblock again
+state() {
+    dumpe2fs image 2> /dev/null | grep '^Filesystem features:\|^Block count:\|^Reserved GDT blocks:\|^Group \|^  '
+}
+# refused GROUP BLOCKS: while GROUP claims more free blocks than it can have, a resize to BLOCKS fails and leaves the volume as it was
+refused() {
+    cp image whole && printf 'set_bg %s free_blocks_count 8192\nset_bg %s checksum calc\n' "$1" "$1" | debugfs -w -f - image > /dev/null 2>&1
+    state > before
+    grep -A 8 "^Group $1:.*BLOCK_UNINIT" before | grep -q "^  8192 free blocks" || { echo "group $1 has a bitmap or did not take the count"; exit 1; }
+    "$TOOL" image resize "$2" > output 2>&1
+    grep -q "^resize: error 5$" output || { echo "a resize to $2 blocks with 8192 free blocks in group $1:"; cat output; exit 1; }
+    state | diff before - || exit 1
+    mv whole image
+}
 if [ "$LAYOUT" = staged ]; then
     # 49 groups take four descriptor blocks and 40 take three: groups 25 and 27 lose one while they have no bitmap
+    refused 9 398216
     for BLOCKS in 398216 327681; do
         "$TOOL" image resize $BLOCKS > /dev/null || exit 1
         case " $(unbuilt)" in
@@ -35,6 +50,7 @@ if [ "$LAYOUT" = staged ]; then
             *) echo "groups 25 and 27 have a bitmap at $BLOCKS blocks"; exit 1 ;;
         esac
         e2fsck -fn image || exit 1
+        [ $BLOCKS = 327681 ] || refused 25 327681
     done
     exit 0
 fi

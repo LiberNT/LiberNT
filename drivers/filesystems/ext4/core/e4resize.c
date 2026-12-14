@@ -842,17 +842,55 @@ E4MoveInodeBlocks(
 }
 
 static
+uint32_t
+E4OldTableBlocks(
+    E4_RESIZE *Resize)
+{
+    return Resize->OldGdt + (ext4_sb_feature_com(Resize->Sb, EXT4_FCOM_RESIZE_INODE) ? Resize->OldReserved : 0);
+}
+
+static
+int
+E4CheckUnbuiltGroups(
+    E4_RESIZE *Resize,
+    uint32_t Groups)
+{
+    struct ext4_sblock *Sb = Resize->Sb;
+    uint32_t Before = E4OldTableBlocks(Resize);
+    uint32_t Group;
+
+    for (Group = 0; Group < Groups; Group++)
+    {
+        struct ext4_block_group_ref GroupRef;
+        uint64_t Free;
+        bool Unbuilt;
+        int Result;
+
+        if (!ext4_sb_is_super_in_bg(Sb, Group))
+            continue;
+        Result = ext4_fs_peek_block_group_ref(Resize->Fs, Group, &GroupRef);
+        if (Result != EOK)
+            return Result;
+        Unbuilt = ext4_bg_has_flag(GroupRef.block_group, EXT4_BLOCK_GROUP_BLOCK_UNINIT);
+        Free = ext4_bg_get_free_blocks_count(GroupRef.block_group, Sb);
+        Result = ext4_fs_put_block_group_ref(&GroupRef);
+        if (Result != EOK)
+            return Result;
+        if (Unbuilt && (Free + Before >= Resize->BlocksPerGroup))
+            return EIO;
+    }
+    return EOK;
+}
+
+static
 int
 E4CountUnbuiltGroups(
     E4_RESIZE *Resize,
     uint32_t Groups)
 {
     struct ext4_sblock *Sb = Resize->Sb;
-    uint32_t Before = Resize->OldGdt;
+    uint32_t Before = E4OldTableBlocks(Resize);
     uint32_t Group;
-
-    if (ext4_sb_feature_com(Sb, EXT4_FCOM_RESIZE_INODE))
-        Before += Resize->OldReserved;
 
     for (Group = 0; Group < Groups; Group++)
     {
@@ -868,8 +906,7 @@ E4CountUnbuiltGroups(
         {
             uint32_t Free = ext4_bg_get_free_blocks_count(GroupRef.block_group, Sb);
 
-            ext4_assert(Free + Before >= Resize->NewGdt);
-            ext4_assert(Free + Before - Resize->NewGdt < Resize->BlocksPerGroup);
+            ext4_assert(Before >= Resize->NewGdt);
             ext4_bg_set_free_blocks_count(GroupRef.block_group, Sb, Free + Before - Resize->NewGdt);
             ext4_sb_set_free_blocks_cnt(Sb, ext4_sb_get_free_blocks_cnt(Sb) + Before - Resize->NewGdt);
             GroupRef.dirty = true;
@@ -1083,7 +1120,9 @@ E4Shrink(
     if (ext4_get32(Sb, journal_inode_number) > Resize->NewGroups * Resize->InodesPerGroup)
         return ENOTSUP;
 
-    Result = E4ForEachInode(Resize, 0, Resize->OldGroups, E4CheckInode);
+    Result = E4CheckUnbuiltGroups(Resize, Resize->NewGroups);
+    if (Result == EOK)
+        Result = E4ForEachInode(Resize, 0, Resize->OldGroups, E4CheckInode);
     if (Result != EOK)
         return Result;
 
@@ -1181,6 +1220,10 @@ E4Extend(
 
     if (Resize->NewGroups != Resize->OldGroups)
     {
+        Result = E4CheckUnbuiltGroups(Resize, Resize->OldGroups);
+        if (Result != EOK)
+            return Result;
+
         /* The table of a larger volume takes the blocks that follow it in every group with a copy: they are the
          * reserved ones, or they have to be free */
         for (Group = 0; (Resize->NewGdt > Resize->OldGdt) && (Group < Resize->OldGroups); Group++)
