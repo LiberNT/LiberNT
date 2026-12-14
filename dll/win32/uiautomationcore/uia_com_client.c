@@ -2111,6 +2111,7 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
     return S_OK;
 }
 
+#ifdef __REACTOS__
 struct uia_value_pattern
 {
     IUIAutomationValuePattern IUIAutomationValuePattern_iface;
@@ -2797,6 +2798,14 @@ static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *ifa
     IUnknown_Release(unk);
     return hr;
 }
+#else
+static HRESULT WINAPI uia_element_GetCurrentPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
+        REFIID riid, void **out_pattern)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+#endif
 
 static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         REFIID riid, void **out_pattern)
@@ -2804,6 +2813,15 @@ static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *ifac
     FIXME("%p: stub\n", iface);
     return E_NOTIMPL;
 }
+
+#ifndef __REACTOS__
+static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
+        IUnknown **out_pattern)
+{
+    FIXME("%p: stub\n", iface);
+    return E_NOTIMPL;
+}
+#endif
 
 static HRESULT WINAPI uia_element_GetCachedPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown **patternObject)

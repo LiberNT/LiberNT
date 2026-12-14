@@ -31,7 +31,9 @@ enum uia_prop_type {
     PROP_TYPE_ELEM_PROP,
     PROP_TYPE_SPECIAL,
     PROP_TYPE_PATTERN_PROP,
+#ifdef __REACTOS__
     PROP_TYPE_PATTERN_PROV,
+#endif
 };
 
 /*
@@ -229,7 +231,9 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
+#ifdef __REACTOS__
 HRESULT uia_node_get_pattern_prov(HUIANODE node, PATTERNID pattern_id, IUnknown **out_prov);
+#endif
 HRESULT uia_condition_check(HUIANODE node, struct UiaCondition *condition);
 BOOL uia_condition_matched(HRESULT hr);
 
