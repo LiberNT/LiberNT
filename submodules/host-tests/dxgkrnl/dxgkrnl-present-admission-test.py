@@ -101,11 +101,19 @@ typedef struct { volatile LONG Destroying; } DXGKRNL_CONTEXT;
 typedef struct { DXGKRNL_DEVICE *Device; DXGKRNL_CONTEXT *Context; } DXGKRNL_PRESENT_ENTRY, *PDXGKRNL_PRESENT_ENTRY;
 typedef NTSTATUS (NTAPI *PROCESS_ROUTINE)(PVOID);
 
-static int Processed, QueuesHeld;
+static int Processed, QueuesHeld, StopInMutexWait;
 
 static BOOLEAN DxgkpAcquirePresentQueues(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; QueuesHeld++; return TRUE; }
 static void DxgkpReleasePresentQueues(PDXGKRNL_ADAPTER Adapter) { (void)Adapter; QueuesHeld--; }
-static NTSTATUS DxgkPresentQueueCoreProcess(KMUTEX *Mutex, PROCESS_ROUTINE Routine, PVOID Context) { (void)Mutex; return Routine(Context); }
+
+/* A stop can begin while the worker, which already holds its queue reference, waits for the mutex */
+static NTSTATUS DxgkPresentQueueCoreProcess(KMUTEX *Mutex, PROCESS_ROUTINE Routine, PVOID Context)
+{
+    (void)Mutex;
+    if (StopInMutexWait)
+        ((PDXGKRNL_PRESENT_QUEUE)Context)->Adapter->PresentQueueStopping = 1;
+    return Routine(Context);
+}
 
 static LONG InterlockedExchange(volatile LONG *Target, LONG Value)
 {
@@ -176,6 +184,10 @@ static void Test(const char *Kind, BOOLEAN DisplayOnly, ULONG Sources)
 
     Adapter.PresentQueueStopping = 1;
     Check(Kind, "presents stopping", DxgkpCheckPresentAdmission(&Adapter, &Entry), STATUS_DELETE_PENDING);
+    Adapter.PresentQueueStopping = 0;
+    StopInMutexWait = 1;
+    Check(Kind, "a queued frame whose worker waits while presents stop", ProcessQueue(&Adapter), STATUS_DELETE_PENDING);
+    StopInMutexWait = 0;
     Adapter.PresentQueueStopping = 0;
     if (!DisplayOnly)
     {

@@ -7160,7 +7160,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     /* Admission may have closed while this caller waited for the executor. */
 
     ASSERT(Context != NULL);
-    if (DxgkpPresentSubmitStopping(Adapter))
+    if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 || DxgkpPresentSubmitStopping(Adapter))
         return STATUS_DELETE_PENDING;
 
     /* --- Dequeue the head entry under the spinlock ---------------------- */
