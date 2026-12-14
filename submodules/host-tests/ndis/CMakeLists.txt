@@ -41,6 +41,11 @@ if(Python3_Interpreter_FOUND)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ndis-adapter-name-test.py
                 --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${NDIS_NAME_CASE})
     endforeach()
+    foreach(NDIS_REGISTRY_CASE export_name add_device)
+        add_test(NAME ndis.registry_type.${NDIS_REGISTRY_CASE}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ndis-registry-type-test.py
+                --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${NDIS_REGISTRY_CASE})
+    endforeach()
     add_test(NAME iphlpapi.echo_buffer
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/echo-buffer-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
