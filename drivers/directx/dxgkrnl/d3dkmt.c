@@ -13176,7 +13176,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 return Status;
             }
             if (UserMappingCaller)
-                Status = DxgkVidMmMapAllocationUser(LockAlloc, &LockVa);
+                Status = DxgkVidMmMapAllocationUser(LockAlloc, pLock->hDevice, &LockVa);
             else
                 Status = DxgkVidMmMapAllocationCpu(LockAlloc, &LockVa);
             DxgkEndKmdTransaction(LockAdapter);
