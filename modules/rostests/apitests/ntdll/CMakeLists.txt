@@ -192,6 +192,7 @@ list(APPEND SOURCE
     NtSaveKey.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
+    NtSetInformationFile_Rename.c
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c
