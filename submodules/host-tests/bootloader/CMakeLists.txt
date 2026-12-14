@@ -33,6 +33,18 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
     set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/console.c
+        FUNCTIONS FwGetTextInputEx? FwReadKeyStroke? FwKeyAvailable FwTranslateScanCode FwReadKey
+        BLOCKS "static EFI_GUID FwGopGuid " "static int FwPendingExtended")
+    add_executable(bootloader_boot_menu_logo_key t_boot_menu_logo_key.c ${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h)
+    target_compile_features(bootloader_boot_menu_logo_key PRIVATE c_std_11)
+    target_compile_options(bootloader_boot_menu_logo_key PRIVATE
+        -g -O1 -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_boot_menu_logo_key PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_boot_menu_logo_key PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_menu_logo_key COMMAND bootloader_boot_menu_logo_key)
+    set_tests_properties(bootloader.boot_menu_logo_key PROPERTIES TIMEOUT 30)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c
