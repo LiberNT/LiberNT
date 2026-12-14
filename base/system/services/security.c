@@ -316,6 +316,13 @@ ScmFreePipeSD(VOID)
 }
 
 
+PSECURITY_DESCRIPTOR
+ScmGetDefaultSD(VOID)
+{
+    return pDefaultSD;
+}
+
+
 DWORD
 ScmCreateDefaultServiceSD(
     PSECURITY_DESCRIPTOR *ppSecurityDescriptor)
