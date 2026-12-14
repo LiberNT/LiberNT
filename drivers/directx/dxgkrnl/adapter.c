@@ -130,8 +130,8 @@ InbvSetDisplayWriteRoutine(
 
 VOID
 NTAPI
-InbvNotifyDisplayOwnershipChange(
-    _In_ BOOLEAN DisplayOwned);
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
 
 /* ========================================================================
  * POST (boot) display ownership
@@ -15358,8 +15358,7 @@ DxgkAdapterStart(
         BootScreenAction = DxgkBootScreenRelease;
     if (BootScreenAction == DxgkBootScreenDrawToCopy && !Adapter->MiniportContext->IsBasicDisplayFallback)
     {
-        InbvNotifyDisplayOwnershipLost(DxgkpInbvResetDisplay);
-        InbvNotifyDisplayOwnershipChange(TRUE);
+        InbvSetResetDisplayRoutine(DxgkpInbvResetDisplay);
     }
     if (BootScreenAction == DxgkBootScreenRelease)
     {

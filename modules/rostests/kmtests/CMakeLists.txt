@@ -83,6 +83,7 @@ list(APPEND KMTEST_DRV_SOURCE
     kmtest_drv/testlist.c
     kmtest_drv/vm_detect.c
 
+    directx/DxgkBootDisplayOwner.c
     directx/DxgkDeviceWork.c
     directx/DxgkHotPlugWork.c
     directx/DxgkChildDescriptor.c
@@ -761,6 +762,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
+    directx/DxgkBootDisplayOwner_user.c
     directx/DxgkEnumHeldRelations_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
