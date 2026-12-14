@@ -163,8 +163,7 @@ static BOOL ShareableFormat(UINT format, D3D_FEATURE_LEVEL level)
             || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
             || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
             || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_P010)
-            || (format >= DXGI_FORMAT_420_OPAQUE && format <= DXGI_FORMAT_Y216);
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_NV11);
 }
 
 static BOOL DisplayableFormat(UINT format)

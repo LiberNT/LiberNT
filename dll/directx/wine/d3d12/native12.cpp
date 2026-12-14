@@ -1469,6 +1469,28 @@ void Native12Device::FillFormatSupport()
     }
 }
 
+D3D12_COMMAND_LIST_SUPPORT_FLAGS Native12Device::ImmediateWriteLists() const
+{
+    static const struct
+    {
+        UINT queue;
+        UINT lists;
+    } lists[] =
+    {
+        { D3D12DDI_COMMAND_QUEUE_FLAG_3D, D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE, D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_COPY, D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_DECODE, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_DECODE },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_PROCESS, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_PROCESS },
+        { D3D12DDI_COMMAND_QUEUE_FLAG_0053_VIDEO_ENCODE, D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_ENCODE },
+    };
+    UINT flags = D3D12_COMMAND_LIST_SUPPORT_FLAG_NONE;
+
+    for (UINT i = 0; i < ARRAYSIZE(lists); ++i)
+        if (options.WriteBufferImmediateQueueFlags & lists[i].queue) flags |= lists[i].lists;
+    return static_cast<D3D12_COMMAND_LIST_SUPPORT_FLAGS>(flags);
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size)
 {
     switch (feature)
@@ -1627,19 +1649,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->CastingFullyTypedFormatSupported = TRUE;
             caps->BarycentricsSupported = !!options.BarycentricsSupported;
             caps->ViewInstancingTier = static_cast<D3D12_VIEW_INSTANCING_TIER>(options.ViewInstancingTier);
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_3D)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT
-                        | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_COMPUTE)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_COPY)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_DECODE)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_DECODE;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0022_VIDEO_PROCESS)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_PROCESS;
-            if (options.WriteBufferImmediateQueueFlags & D3D12DDI_COMMAND_QUEUE_FLAG_0053_VIDEO_ENCODE)
-                caps->WriteBufferImmediateSupportFlags |= D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_ENCODE;
+            caps->WriteBufferImmediateSupportFlags = ImmediateWriteLists();
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS4:

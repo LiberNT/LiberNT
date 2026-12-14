@@ -4028,6 +4028,12 @@ static bool NativeWordViewCompatible(DXGI_FORMAT texture, DXGI_FORMAT format)
     }
 }
 
+/* The chroma pairs of these formats, which an unordered access view may also take as one word. */
+static bool NativeChromaWordView(DXGI_FORMAT texture, DXGI_FORMAT format)
+{
+    return (texture == DXGI_FORMAT_P010 || texture == DXGI_FORMAT_P016) && format == DXGI_FORMAT_R32_UINT;
+}
+
 HRESULT NativeDevice::ValidateTextureBindings(DXGI_FORMAT format, UINT bind, D3D10DDIRESOURCE_TYPE dimension)
 {
     UINT allowed = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET
@@ -4251,15 +4257,24 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateTexture3D(const D3D11_TEXTURE3D_DE
 }
 
 /* The format families a texture shared through an NT handle can use. */
-static bool NativeNamedShareFormat(DXGI_FORMAT format)
+static bool NativeShareableFormat(DXGI_FORMAT format, D3D_FEATURE_LEVEL level)
 {
+    if (level < D3D_FEATURE_LEVEL_10_0)
+        return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+                || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                || format == DXGI_FORMAT_R8G8_UNORM || format == DXGI_FORMAT_R8_UNORM || format == DXGI_FORMAT_A8_UNORM
+                || format == DXGI_FORMAT_BC1_UNORM || format == DXGI_FORMAT_BC1_UNORM_SRGB
+                || format == DXGI_FORMAT_BC2_UNORM || format == DXGI_FORMAT_BC2_UNORM_SRGB
+                || format == DXGI_FORMAT_BC3_UNORM || format == DXGI_FORMAT_BC3_UNORM_SRGB
+                || format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM
+                || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
     return (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_R32G32B32A32_SINT)
             || (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
             || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
             || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
             || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
             || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8);
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_NV11);
 }
 
 HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
@@ -4315,7 +4330,7 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
             || input->Usage != D3D11_USAGE_DEFAULT || !(input->BindFlags & D3D11_BIND_RENDER_TARGET)
             || input->MipLevels != 1 || input->SampleDesc.Count != 1
             || (input->MiscFlags & (D3D11_RESOURCE_MISC_RESOURCE_CLAMP | D3D11_RESOURCE_MISC_HW_PROTECTED)))) return E_INVALIDARG;
-    if ((input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) && (!NativeNamedShareFormat(input->Format)
+    if ((input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) && (!NativeShareableFormat(input->Format, feature_level)
             || input->Usage != D3D11_USAGE_DEFAULT
             || (input->MiscFlags & (D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_RESOURCE_CLAMP))
             || input->SampleDesc.Count != 1 || input->SampleDesc.Quality)) return E_INVALIDARG;
@@ -4866,7 +4881,8 @@ static bool NativeViewPlane(DXGI_FORMAT texture, DXGI_FORMAT view, UINT requeste
     bool planar = texture == DXGI_FORMAT_NV12 || texture == DXGI_FORMAT_NV11
             || texture == DXGI_FORMAT_P010 || texture == DXGI_FORMAT_P016;
     *plane = planar && (view == DXGI_FORMAT_R8G8_UNORM || view == DXGI_FORMAT_R8G8_UINT
-            || view == DXGI_FORMAT_R16G16_UNORM || view == DXGI_FORMAT_R16G16_UINT);
+            || view == DXGI_FORMAT_R16G16_UNORM || view == DXGI_FORMAT_R16G16_UINT
+            || NativeChromaWordView(texture, view));
     return requested == NATIVE_PLANE_OF_FORMAT || requested == *plane;
 }
 
@@ -5208,27 +5224,6 @@ static bool NativeTiledFormat(DXGI_FORMAT format)
         default:
             return true;
     }
-}
-
-static bool NativeShareableFormat(DXGI_FORMAT format, D3D_FEATURE_LEVEL level)
-{
-    if (level < D3D_FEATURE_LEVEL_10_0)
-        return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
-                || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                || format == DXGI_FORMAT_R8G8_UNORM || format == DXGI_FORMAT_R8_UNORM || format == DXGI_FORMAT_A8_UNORM
-                || format == DXGI_FORMAT_BC1_UNORM || format == DXGI_FORMAT_BC1_UNORM_SRGB
-                || format == DXGI_FORMAT_BC2_UNORM || format == DXGI_FORMAT_BC2_UNORM_SRGB
-                || format == DXGI_FORMAT_BC3_UNORM || format == DXGI_FORMAT_BC3_UNORM_SRGB
-                || format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM
-                || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
-    return (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_R32G32B32A32_SINT)
-            || (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
-            || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
-            || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
-            || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_P010)
-            || (format >= DXGI_FORMAT_420_OPAQUE && format <= DXGI_FORMAT_Y216);
 }
 
 static bool NativeDisplayableFormat(DXGI_FORMAT format)
