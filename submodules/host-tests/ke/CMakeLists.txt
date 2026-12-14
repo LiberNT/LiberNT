@@ -83,6 +83,32 @@ target_link_options(ke_arm_boot_mark PRIVATE -fsanitize=address,undefined)
 target_include_directories(ke_arm_boot_mark PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm_boot_mark COMMAND ke_arm_boot_mark)
 
+set(KE_ARM_ABORT_HEADERS ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_faults.h ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_fsr.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm_abort_handler.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_faults.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/arm/mm.h
+    BLOCKS "#define MI_ARM_FAULT_PRESENT " "#define MI_ARM_FAULT_EXECUTE ")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_fsr.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/trapc.c
+    BLOCKS "#define FSR_STATUS(s)" "#define FSR_DEBUG ")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_abort_handler.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/trapc.c
+    FUNCTIONS KiArmHandleAbort)
+add_executable(ke_arm_abort_status t_arm_abort_status.c ${KE_ARM_ABORT_HEADERS})
+target_compile_options(ke_arm_abort_status PRIVATE -std=c11 -g -Wall -Wno-unused-function)
+target_include_directories(ke_arm_abort_status PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm_abort_status COMMAND ke_arm_abort_status)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_ke.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/arm/ke.h
+    BLOCKS "#define CPSR_MODE_MASK " "#define CPSR_FLAGS_MASK "
+           "#define KI_ARM_FIRMWARE_ARGUMENTS " "#define KI_ARM_FIRMWARE_ARGUMENTS "
+           "typedef struct _KI_ARM_FIRMWARE_CALL" "} KI_ARM_FIRMWARE_CALL")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_call.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/firmware.c
+    BLOCKS "#define KI_ARM_FIRMWARE_CALL_SLOTS " "static PKI_ARM_FIRMWARE_CALL KiArmFirmwareCalls"
+    FUNCTIONS KiArmRecoverFirmwareFault KiArmCallFirmware)
+add_executable(ke_arm_firmware_call t_arm_firmware_call.c ${KE_ARM_ABORT_HEADERS} ${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_ke.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm_firmware_call.h)
+target_compile_options(ke_arm_firmware_call PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
+target_include_directories(ke_arm_firmware_call PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm_firmware_call COMMAND ke_arm_firmware_call)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h

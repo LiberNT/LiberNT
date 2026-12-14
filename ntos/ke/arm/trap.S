@@ -441,6 +441,48 @@ KiArmCallUserMode:
 1:  udf #0xfe
     b 1b
 
+/*
+ * BOOLEAN KiArmCallFirmwareThunk(PKI_ARM_FIRMWARE_CALL Call): calls Call->Function with
+ * Call->Arguments, stores its result and returns TRUE. RecoveryStack holds the stack with
+ * the caller's r4-r11 and d8-d15 while the firmware runs, for KiArmFirmwareRecover.
+ */
+    .global KiArmCallFirmwareThunk
+    .thumb_func
+KiArmCallFirmwareThunk:
+    push {r4-r11, r12, lr}
+    vpush {d8-d15}
+    mov r4, r0
+    mov r5, sp
+    str r5, [r4, #KI_FC_STACK]
+    sub sp, sp, #8
+    ldr r0, [r4, #(KI_FC_ARGUMENTS + 16)]
+    str r0, [sp]
+    ldr r0, [r4, #KI_FC_ARGUMENTS]
+    ldr r1, [r4, #(KI_FC_ARGUMENTS + 4)]
+    ldr r2, [r4, #(KI_FC_ARGUMENTS + 8)]
+    ldr r3, [r4, #(KI_FC_ARGUMENTS + 12)]
+    ldr r12, [r4, #KI_FC_FUNCTION]
+    blx r12
+    add sp, sp, #8
+    mov r5, #0
+    str r5, [r4, #KI_FC_STACK]
+    str r0, [r4, #KI_FC_RESULT]
+    mov r0, #1
+    vpop {d8-d15}
+    pop {r4-r11, r12, pc}
+
+/* Entered through a trap frame with r0 = the faulting call: return FALSE from KiArmCallFirmwareThunk. */
+    .global KiArmFirmwareRecover
+    .thumb_func
+KiArmFirmwareRecover:
+    ldr r1, [r0, #KI_FC_STACK]
+    mov sp, r1
+    mov r1, #0
+    str r1, [r0, #KI_FC_STACK]
+    mov r0, #0
+    vpop {d8-d15}
+    pop {r4-r11, r12, pc}
+
 /* VOID KiCallbackReturn(PVOID Stack, NTSTATUS Status): resume KiArmCallUserMode's caller. */
     .global KiCallbackReturn
     .thumb_func
