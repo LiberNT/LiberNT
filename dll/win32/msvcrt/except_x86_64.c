@@ -4102,10 +4102,15 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         else if (integer_destination)
         {
-            if ((result_flags & 1) && ((result_flags >> 1) & 15) == result_format)
+            if ((result_flags & 1) &&
+                (((result_flags >> 1) & 15) == _FpFormatFp32 ||
+                 ((result_flags >> 1) & 15) == _FpFormatFp64 ||
+                 ((result_flags >> 1) & 15) == _FpFormatI32))
             {
-                memcpy(&result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(result));
-                write_context_gp_register(context, destination, result);
+                ULONG continued_result;
+
+                memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
+                write_context_gp_register(context, destination, continued_result);
             }
         }
         else if (single_integer_source)
