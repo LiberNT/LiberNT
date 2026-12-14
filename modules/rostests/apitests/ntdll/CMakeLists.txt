@@ -60,6 +60,7 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     RtlEncodableLength.c
+    RtlUserHeapBoundary.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
@@ -67,6 +68,8 @@ list(APPEND SOURCE
     AppendOnlyWrite.c
     BootLog.c
     ConDrvRelativeOpen.c
+    CsrPortHeapState.c
+    CsrProcessCommit.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c

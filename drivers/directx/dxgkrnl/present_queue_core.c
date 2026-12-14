@@ -240,3 +240,14 @@ DxgkPresentIntervalElapsed(
     ASSERT(VBlankCount >= LastPresentVBlank);
     return FlipInterval == 0 || VBlankCount - LastPresentVBlank >= (LONG64)FlipInterval;
 }
+
+NTSTATUS
+DxgkFlipCoreWaitStatus(
+    _In_ BOOLEAN Armed,
+    _In_ BOOLEAN AdapterStopped,
+    _In_ BOOLEAN PresenterGone)
+{
+    if (AdapterStopped || (PresenterGone && !Armed))
+        return STATUS_DEVICE_REMOVED;
+    return STATUS_SUCCESS;
+}

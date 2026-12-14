@@ -2354,6 +2354,7 @@
 @ stdcall -arch=win64 HvlUnregisterWheaErrorNotification(ptr)
 @ stub -arch=win64 HvlUpdatePerformanceStateCountersForLp
 @ stdcall InbvNotifyDisplayOwnershipChange(long)
+@ stdcall InbvSetResetDisplayRoutine(ptr)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
 @ stdcall InbvSetDisplayWriteRoutine(ptr)
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)

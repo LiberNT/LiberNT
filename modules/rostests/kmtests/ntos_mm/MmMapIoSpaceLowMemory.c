@@ -12,7 +12,7 @@
 #define MAP_PAGES (MAP_BYTES / PAGE_SIZE - 1)
 #define MAPS 64
 #define DRAIN_BYTES (16 * 1024 * 1024)
-#define DRAIN_MDLS 256
+#define DRAIN_SPARE 256
 
 typedef PVOID (NTAPI *PMM_MAP_IO_SPACE_EX)(PHYSICAL_ADDRESS, SIZE_T, ULONG);
 
@@ -73,7 +73,7 @@ START_TEST(MmMapIoSpaceLowMemory)
     PHYSICAL_ADDRESS Low, High, Skip, Physical;
     PMM_MAP_IO_SPACE_EX pMmMapIoSpaceEx;
     PUCHAR Va[MAPS];
-    ULONG Mapped;
+    ULONG Mapped, Limit;
     ULONG Before, After, Count, i;
     ULONG64 Drained = 0;
     PUCHAR Target;
@@ -95,17 +95,19 @@ START_TEST(MmMapIoSpaceLowMemory)
     Target[MAP_BYTES - 1] = 0x5A;
     Physical = MmGetPhysicalAddress(Target + PAGE_SIZE);
 
-    Mdls = ExAllocatePoolWithTag(NonPagedPoolNx, DRAIN_MDLS * sizeof(PMDL), TAG_MIL);
+    Before = AvailablePages();
+    ok(Before != 0, "No available pages\n");
+    Limit = Before / (DRAIN_BYTES / PAGE_SIZE) + DRAIN_SPARE;
+    Mdls = ExAllocatePoolWithTag(NonPagedPoolNx, Limit * sizeof(PMDL), TAG_MIL);
     ok(Mdls != NULL, "no MDL array\n");
     if (Mdls == NULL)
     {
         MmFreeContiguousMemorySpecifyCache(Target, MAP_BYTES, MmCached);
         return;
     }
-    RtlZeroMemory(Mdls, DRAIN_MDLS * sizeof(PMDL));
+    RtlZeroMemory(Mdls, Limit * sizeof(PMDL));
 
-    Before = AvailablePages();
-    for (Count = 0; Count < DRAIN_MDLS; Count++)
+    for (Count = 0; Count < Limit; Count++)
     {
         Mdls[Count] = MmAllocatePagesForMdlEx(Low, High, Skip, DRAIN_BYTES, MmCached, MM_DONT_ZERO_ALLOCATION);
         if (Mdls[Count] == NULL)
@@ -113,7 +115,7 @@ START_TEST(MmMapIoSpaceLowMemory)
         Drained += MmGetMdlByteCount(Mdls[Count]) >> PAGE_SHIFT;
     }
     After = AvailablePages();
-    ok(Count < DRAIN_MDLS, "MmAllocatePagesForMdlEx never ran out\n");
+    ok(Count < Limit, "MmAllocatePagesForMdlEx never ran out\n");
     ok(Drained != 0, "MmAllocatePagesForMdlEx returned no page\n");
 
     Mapped = MapMany(pMmMapIoSpaceEx, Physical, Va, MAPS);
