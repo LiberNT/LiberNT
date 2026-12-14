@@ -8135,6 +8135,14 @@ WriteDockEarzuTheme(VOID)
     WriteFile2(Path, Layout, sizeof(Layout) - 1);
 }
 
+/* The notification panel opens above the calendar panel when a card fits there: 389 + 4 of calendar, two gaps of 12 and
+ * 126 of panel */
+static BOOL
+DockNotificationsFit(const RECT *Work, UINT Dpi)
+{
+    return Work->bottom - Work->top >= MulDiv(389 + 4 + 2 * 12 + 126, Dpi, 96);
+}
+
 static VOID
 TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
 {
@@ -8150,6 +8158,7 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
     BOOL Had[3];
     HWND Backdrop, Flyout, Notify = NULL, Clock = NULL, Center, Owner, Start;
     RECT Work, Behind;
+    BOOL Fits;
     UINT i;
 
     for (i = 0; i < 3; i++)
@@ -8166,6 +8175,7 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
     SendMessageW(Tray, WM_APP + 0x101, 0, 0);
 
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    Fits = DockNotificationsFit(&Work, Dpi);
     SetRect(&Behind, (Work.left + Work.right) / 2, Work.top, Work.right, Work.bottom);
     Backdrop = CreateBackdropFill(&Behind);
     ok(Backdrop != NULL, "The backdrop window could not be created\n");
@@ -8192,8 +8202,9 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
     lstrcpyW(Data.szTip, L"lnttheme");
     lstrcpyW(Data.szInfoTitle, L"Backup finished");
     lstrcpyW(Data.szInfo, L"All files were copied.");
-    ok(Owner && Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
-    for (i = 0; i < 8; i++)
+    if (Fits)
+        ok(Owner && Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    for (i = 0; Fits && i < 8; i++)
         ok(Shell_NotifyIconW(NIM_MODIFY, &Data), "Notification %u could not be sent\n", i);
     EnumWindows(FindTrayNotify, (LPARAM)&Notify);
     if (Notify)
@@ -8205,8 +8216,9 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
         SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
         SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
         Center = FindWindowW(L"TrayNotificationCenter", NULL);
-        ok(Center && IsWindowVisible(Center), "The Earzu clock opened no notification panel\n");
-        if (Center && GetWindowRect(Center, &Behind))
+        ok((Center && IsWindowVisible(Center)) == Fits, "The Earzu clock %s\n",
+           Fits ? "opened no notification panel" : "opened a notification panel that does not fit above the calendar");
+        if (Fits && Center && GetWindowRect(Center, &Behind))
         {
             ok(Behind.top >= Work.top, "The notification panel starts at %ld, above the work area that starts at %ld\n",
                Behind.top, Work.top);
@@ -8225,7 +8237,7 @@ TestTaskbarDockMaterial(HWND Tray, UINT Dpi)
             CheckEarzuOpenMotion(FindWindowW(L"TrayCalendar", NULL), "calendar panel", Dpi);
             CheckAdaptiveGlass(FindWindowW(L"TrayCalendar", NULL), "calendar panel");
         }
-        if (Center && GetWindowRect(Center, &Behind))
+        if (Fits && Center && GetWindowRect(Center, &Behind))
         {
             RECT Tall = { 0 };
 
@@ -8452,8 +8464,9 @@ TestTaskbarDockCalendar(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
     NOTIFYICONDATAW Data = { sizeof(Data) };
     WNDCLASSW Class = { 0 };
-    HWND Notify = NULL, Clock = NULL, Calendar, Center, Owner;
+    HWND Notify = NULL, Clock = NULL, Calendar, Center, Owner = NULL;
     RECT Work, Cal, Notes;
+    BOOL Fits;
 
     SetGlobalThemeValue(L"org.lnttest.docktray");
     SendMessageW(Tray, WM_THEMECHANGED, 0, 0);
@@ -8462,8 +8475,11 @@ TestTaskbarDockCalendar(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"LntToastOwner";
     RegisterClassW(&Class);
-    Owner = CreateWindowExW(0, L"LntToastOwner", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
-    ok(Owner != NULL, "The notification owner could not be created\n");
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    Fits = DockNotificationsFit(&Work, Dpi);
+    if (Fits)
+        Owner = CreateWindowExW(0, L"LntToastOwner", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(Owner != NULL || !Fits, "The notification owner could not be created\n");
     if (Owner)
     {
         g_cToastEvents = 0;
@@ -8477,7 +8493,6 @@ TestTaskbarDockCalendar(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
         lstrcpyW(Data.szInfo, L"All files were copied.");
         ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
     }
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
     EnumWindows(FindTrayNotify, (LPARAM)&Notify);
     if (Notify)
         Clock = FindWindowExW(Notify, NULL, L"TrayClockWClass", NULL);
@@ -8492,7 +8507,9 @@ TestTaskbarDockCalendar(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
         ok(!IsWindowVisible(FindWindowW(L"PlasmaDigitalClock", NULL)),
            "The clock of the dock layout opened the Plasma calendar\n");
         ok(Calendar && IsWindowVisible(Calendar), "The clock of the dock layout opened no calendar panel\n");
-        ok(Center && IsWindowVisible(Center), "The clock of the dock layout opened no notification panel\n");
+        ok((Center && IsWindowVisible(Center)) == Fits,
+           "The clock of the dock layout %s\n", Fits ? "opened no notification panel" :
+                                                       "opened a notification panel that does not fit above the calendar");
         if (Calendar && IsWindowVisible(Calendar))
         {
             GetWindowRect(Calendar, &Cal);

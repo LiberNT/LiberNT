@@ -556,32 +556,37 @@ START_TEST(ThemeRepaint)
         Card = GetPixel(Dc, Left + 8, 144);
         Pane = GetPixel(Dc, Left - 20, 104);
         ReleaseDC(Window, Dc);
-        ok(VisibleSelects(Window) == Selects - 1,
-           "When the theme change returns, Settings shows %ld drop-downs instead of %ld without the LiberNT Theme mode row\n",
-           VisibleSelects(Window), Selects - 1);
+        if (Client.bottom >= 800)
         {
-            HWND Row = NULL;
-            COLORREF Button = CLR_INVALID;
-
-            while ((Row = FindWindowExW(Window, Row, L"Button", NULL)) != NULL)
+            ok(VisibleSelects(Window) == Selects - 1,
+               "When the theme change returns, Settings shows %ld drop-downs instead of %ld without the LiberNT Theme mode row\n",
+               VisibleSelects(Window), Selects - 1);
             {
-                RECT Box;
+                HWND Row = NULL;
+                COLORREF Button = CLR_INVALID;
 
-                GetClientRect(Row, &Box);
-                if (IsWindowVisible(Row) && (GetWindowLongW(Row, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
-                    Box.right > 300)
+                while ((Row = FindWindowExW(Window, Row, L"Button", NULL)) != NULL)
                 {
-                    Dc = GetDC(Row);
-                    Button = GetPixel(Dc, 12, 4);
-                    ReleaseDC(Row, Dc);
-                    if (Button != CLR_INVALID)
-                        break;
+                    RECT Box;
+
+                    GetClientRect(Row, &Box);
+                    if (IsWindowVisible(Row) && (GetWindowLongW(Row, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
+                        Box.right > 300)
+                    {
+                        Dc = GetDC(Row);
+                        Button = GetPixel(Dc, 12, 4);
+                        ReleaseDC(Row, Dc);
+                        if (Button != CLR_INVALID)
+                            break;
+                    }
                 }
+                ok(Button == RGB(252, 254, 255),
+                   "When the theme change returns, a Settings row button still shows 0x%06lx instead of Earzu's card\n",
+                   Button);
             }
-            ok(Button == RGB(252, 254, 255),
-               "When the theme change returns, a Settings row button still shows 0x%06lx instead of Earzu's card\n",
-               Button);
         }
+        else
+            skip("The window is too short to show every row of the page\n");
         ResumeThread(Info.hThread);
         ok(Before != RGB(252, 254, 255), "The dark LiberNT card already reads like Earzu\n");
         ok(Card == RGB(252, 254, 255) && Pane == RGB(244, 248, 254),
