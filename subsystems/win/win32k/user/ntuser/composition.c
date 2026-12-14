@@ -1493,6 +1493,29 @@ IntCompositionDereferenceDevice(_In_opt_ PPDEVOBJ ppdev)
         PDEVOBJ_vRelease(ppdev);
 }
 
+/* The combined driver of several displays creates no shared bitmaps; the driver of the main display does. */
+static PPDEVOBJ
+IntCompositionReferenceBitmapDevice(VOID)
+{
+    PPDEVOBJ ppdev = IntCompositionReferenceDevice();
+    PPDEVOBJ ppdevPrimary;
+
+    ASSERT(UserIsEntered());
+    if (ppdev == NULL || gpmdev == NULL || ppdev != gpmdev->ppdevGlobal ||
+        ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
+    {
+        return ppdev;
+    }
+
+    ppdevPrimary = MultiPrimaryDisplay(gpmdev);
+    ASSERT(ppdevPrimary != NULL);
+    if (ppdevPrimary->flFlags & PDEV_DISABLED)
+        return ppdev;
+    PDEVOBJ_vReference(ppdevPrimary);
+    IntCompositionDereferenceDevice(ppdev);
+    return ppdevPrimary;
+}
+
 static VOID
 IntCompositionUpdateCursorSuppression(_In_ BOOL Composed)
 {
@@ -1923,7 +1946,7 @@ IntCompositionCreateSharedBuffer(_In_ LONG cx, _In_ LONG cy,
     if (!IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes))
         return NULL;
 
-    ppdev = IntCompositionReferenceDevice();
+    ppdev = IntCompositionReferenceBitmapDevice();
     if (DeviceBacked && ppdev != NULL &&
         ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
     {
