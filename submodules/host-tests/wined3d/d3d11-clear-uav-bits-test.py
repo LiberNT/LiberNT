@@ -154,10 +154,19 @@ int main()
 }
 '''
 
+def sanitizers(work):
+    """The sanitizer flags, none for a compiler without their runtime"""
+    flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
+    probe = pathlib.Path(work) / 'probe.c'
+    probe.write_text('int main(void) { return 0; }\n')
+    built = subprocess.run([args.cc, *flags, str(probe), '-o', str(probe.with_suffix(''))], capture_output=True)
+    return flags if built.returncode == 0 else []
+
+
 with tempfile.TemporaryDirectory() as work:
     unit = pathlib.Path(work) / 'clear-uav-bits.cpp'
     program = pathlib.Path(work) / 'clear-uav-bits'
     unit.write_text(formats.group(0) + fixture + clear.group(0) + harness)
-    subprocess.run([args.cc, '-x', 'c++', '-std=c++17', '-Wall', '-Werror', '-g', '-O1', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
+    subprocess.run([args.cc, '-x', 'c++', '-std=c++17', '-Wall', '-Werror', '-g', '-O1', *sanitizers(work),
                     str(unit), '-o', str(program), '-lstdc++'], check=True)
     sys.exit(subprocess.run([str(program)]).returncode)
