@@ -8859,9 +8859,9 @@ DxgkpEnsureDisplayModeCacheLocked(
     CONST D3DKMDT_VIDPN_TARGET_MODE *PinnedTarget = NULL;
     LONG64 Generation = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
     ULONG SourceId, TargetIndex;
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT RotationSupport;
     SIZE_T SourceCount, SourceIndex, TargetModeIndex, EntryIndex;
     BOOLEAN Transaction = FALSE;
-    BOOLEAN Rotate180 = FALSE;
     NTSTATUS Status;
 
     if (Adapter->DisplayModeCache != NULL && Adapter->DisplayModeCache->HotPlugGeneration == Generation)
@@ -8971,7 +8971,9 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
-        Rotate180 = Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+        RotationSupport = Candidate->Paths[0].ContentTransformation.RotationSupport;
+        for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
+            Cache->Entries[EntryIndex].Rotate180 = RotationSupport.Rotate180 != 0;
         Sources = Candidate->SourceModeSets[SourceId];
         SourceCount = Sources->NumModes;
         if (SourceCount != 0)
@@ -8998,6 +9000,8 @@ DxgkpEnsureDisplayModeCacheLocked(
             Targets->PinnedModeId = (UINT)-1;
             Targets->NextModeId = 0;
             DxgkpResetCloneTargetModeSets(Candidate, SourceId);
+            /* A driver that does not answer for this source mode keeps its answer for any source mode. */
+            Candidate->Paths[0].ContentTransformation.RotationSupport = RotationSupport;
             Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, TRUE);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
@@ -9009,13 +9013,11 @@ DxgkpEnsureDisplayModeCacheLocked(
                 if (!NT_SUCCESS(Status))
                     goto Cleanup;
             }
-            if (!Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180)
-                continue;
             for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
             {
                 if (RtlEqualMemory(&Cache->Entries[EntryIndex].Source.Format.Graphics,
                                    &SourceModes[SourceIndex].Format.Graphics, sizeof(SourceModes[SourceIndex].Format.Graphics)))
-                    Cache->Entries[EntryIndex].Rotate180 = TRUE;
+                    Cache->Entries[EntryIndex].Rotate180 = Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
             }
         }
     }
@@ -9029,15 +9031,16 @@ DxgkpEnsureDisplayModeCacheLocked(
         Candidate->Paths[0].ContentTransformation.Rotation = D3DKMDT_VPPR_UNPINNED;
         RtlZeroMemory(&Candidate->Paths[0].ContentTransformation.RotationSupport,
                       sizeof(Candidate->Paths[0].ContentTransformation.RotationSupport));
-        Rotate180 = NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)) &&
-                    Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
+        ASSERT(Cache->Count == 1);
+        Cache->Entries[0].Rotate180 = NT_SUCCESS(DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE)) &&
+                                      Candidate->Paths[0].ContentTransformation.RotationSupport.Rotate180 != 0;
     }
     /* TODO: 90 and 270 degree modes, whose source mode swaps the target size */
     for (SourceIndex = 0, SourceCount = Cache->Count; SourceIndex < SourceCount; ++SourceIndex)
     {
         DXGKP_DISPLAY_MODE_ENTRY Listed = Cache->Entries[SourceIndex];
 
-        if (!Rotate180 && !Listed.Rotate180)
+        if (!Listed.Rotate180)
             continue;
         ASSERT(Listed.Rotation == D3DKMDT_VPPR_IDENTITY || Listed.Rotation == D3DKMDT_VPPR_ROTATE180);
         Status = DxgkpAppendDisplayMode(Cache, &Listed.Source, &Listed.Target,

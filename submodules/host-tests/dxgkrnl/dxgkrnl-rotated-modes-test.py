@@ -92,7 +92,7 @@ typedef struct { UINT Id; D3DKMDT_VIDEO_SIGNAL_INFO VideoSignalInfo; } D3DKMDT_V
 typedef struct { UINT Width, Height; int Format; UINT IntegerRefreshRate; RATE RefreshRate; int ScanLineOrdering, DisplayOrientation; } D3DKMT_DISPLAYMODE;
 typedef struct { SIZE_T NumModes; D3DKMDT_VIDPN_SOURCE_MODE Modes[DXGKP_MAX_MODES]; UINT PinnedModeId, NextModeId; } DXGKP_VIDPN_SOURCE_MODESET, *PDXGKP_VIDPN_SOURCE_MODESET;
 typedef struct { SIZE_T NumModes; D3DKMDT_VIDPN_TARGET_MODE Modes[DXGKP_MAX_MODES]; UINT PinnedModeId, NextModeId; } DXGKP_VIDPN_TARGET_MODESET, *PDXGKP_VIDPN_TARGET_MODESET;
-typedef struct { UINT Identity : 1, Rotate90 : 1, Rotate180 : 1, Rotate270 : 1; } SUPPORT;
+typedef struct { UINT Identity : 1, Rotate90 : 1, Rotate180 : 1, Rotate270 : 1; } SUPPORT, D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT;
 typedef struct { ULONG VidPnSourceId, VidPnTargetId; struct { D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation; SUPPORT RotationSupport; } ContentTransformation; } PATH;
 typedef struct { SIZE_T NumPaths; PATH Paths[2]; PDXGKP_VIDPN_SOURCE_MODESET SourceModeSets[DXGKP_MAX_SOURCES];
                  PDXGKP_VIDPN_TARGET_MODESET TargetModeSets[DXGKP_MAX_TARGETS]; DXGKP_VIDPN_SOURCE_MODESET S; DXGKP_VIDPN_TARGET_MODESET T; } DXGKP_VIDPN, *PDXGKP_VIDPN;
@@ -127,6 +127,7 @@ static NTSTATUS Driver(PVOID Context, DXGKARG_ENUMVIDPNCOFUNCMODALITY *Args);
 harness = r'''
 /* Support to report with no pinned source mode, and for each of the two source modes */
 static SUPPORT Unpinned, Pinned[2];
+static BOOLEAN Answers[2];
 static const LONG Widths[2] = { 1920, 1280 }, Heights[2] = { 1080, 720 };
 
 static NTSTATUS Driver(PVOID Context, DXGKARG_ENUMVIDPNCOFUNCMODALITY *Args)
@@ -149,7 +150,9 @@ static NTSTATUS Driver(PVOID Context, DXGKARG_ENUMVIDPNCOFUNCMODALITY *Args)
         v->T.Modes[1] = (D3DKMDT_VIDPN_TARGET_MODE){ 1, { { 75, 1 }, 1 } };
         v->T.NumModes = 2;
     }
-    v->Paths[0].ContentTransformation.RotationSupport = Pinned[v->S.Modes[0].Format.Graphics.PrimSurfSize.cx == Widths[0] ? 0 : 1];
+    i = v->S.Modes[0].Format.Graphics.PrimSurfSize.cx == Widths[0] ? 0 : 1;
+    if (Answers[i])
+        v->Paths[0].ContentTransformation.RotationSupport = Pinned[i];
     return 0;
 }
 
@@ -162,6 +165,7 @@ static void Check(const char *Case, const char *What, ULONG Value, ULONG Expecte
     Failures++;
 }
 
+/* First and Second are -1 when the driver leaves the support as it is for that source mode */
 static void Run(const char *Case, int AnyMode, int First, int Second, D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Current, BOOLEAN Fixed)
 {
     MINIPORT Miniport = { Fixed, FALSE };
@@ -176,6 +180,10 @@ static void Run(const char *Case, int AnyMode, int First, int Second, D3DKMDT_VI
     Live.T.Modes[0] = (D3DKMDT_VIDPN_TARGET_MODE){ 0, { { 60, 1 }, 1 } };
     Live.S.NumModes = Live.T.NumModes = 1;
     Unpinned = (SUPPORT){ AnyMode, 0, AnyMode, 0 };
+    Answers[0] = First >= 0;
+    Answers[1] = Second >= 0;
+    First = First < 0 ? AnyMode : First;
+    Second = Second < 0 ? AnyMode : Second;
     Pinned[0] = (SUPPORT){ 1, 1, First, 1 };
     Pinned[1] = (SUPPORT){ 1, 1, Second, 1 };
     Adapter.VidPn = &Live;
@@ -201,9 +209,9 @@ static void Run(const char *Case, int AnyMode, int First, int Second, D3DKMDT_VI
         DxgkpFreeDisplayModeCache(Cache);
     }
     Check(Case, "large modes", Count[0][0], Fixed ? 1 : 2);
-    Check(Case, "rotated large modes", Count[0][1], AnyMode || First ? (Fixed ? 1 : 2) : Current == D3DKMDT_VPPR_ROTATE180);
+    Check(Case, "rotated large modes", Count[0][1], First ? (Fixed ? 1 : 2) : Current == D3DKMDT_VPPR_ROTATE180);
     Check(Case, "small modes", Count[1][0], Fixed ? 0 : 2);
-    Check(Case, "rotated small modes", Count[1][1], !Fixed && (AnyMode || Second) ? 2 : 0);
+    Check(Case, "rotated small modes", Count[1][1], !Fixed && Second ? 2 : 0);
     Check(Case, "modes listed twice", Twice, 0);
     Check(Case, "pool blocks left", Pool, 0);
     Check(Case, "VidPNs left", Objects, 0);
@@ -214,7 +222,12 @@ static void Run(const char *Case, int AnyMode, int First, int Second, D3DKMDT_VI
 int main(void)
 {
     Run("no rotation", 0, 0, 0, D3DKMDT_VPPR_IDENTITY, FALSE);
-    Run("reported without a pinned mode", 1, 0, 0, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("reported without a pinned mode only", 1, -1, -1, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("withdrawn for each pinned mode", 1, 0, 0, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("withdrawn for the small mode", 1, 1, 0, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("withdrawn for the large mode", 1, 0, 1, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("withdrawn for the large mode, no answer for the small mode", 1, 0, -1, D3DKMDT_VPPR_IDENTITY, FALSE);
+    Run("reported for the large mode, no answer for the small mode", 0, 1, -1, D3DKMDT_VPPR_IDENTITY, FALSE);
     Run("reported for each pinned mode", 0, 1, 1, D3DKMDT_VPPR_IDENTITY, FALSE);
     Run("reported for the large mode", 0, 1, 0, D3DKMDT_VPPR_IDENTITY, FALSE);
     Run("reported for the small mode", 0, 0, 1, D3DKMDT_VPPR_IDENTITY, FALSE);
