@@ -905,6 +905,29 @@ static ULONG64 evaluate_convert_result( ULONG64 operand_bits, BOOL truncate )
     return result;
 }
 
+static long long evaluate_convert_result64( ULONG64 operand_bits, BOOL truncate )
+{
+    ULONG saved_mxcsr = fpieee_get_mxcsr();
+    ULONG masked_mxcsr = saved_mxcsr | 0x1f80;
+    __m128d operand = fpieee_fp64_vector(operand_bits);
+    long long result;
+
+    fpieee_set_mxcsr(masked_mxcsr);
+    if (truncate)
+        result = _mm_cvttsd_si64(operand);
+    else
+        result = _mm_cvtsd_si64(operand);
+    fpieee_set_mxcsr(saved_mxcsr);
+    return result;
+}
+
+static BOOL convert_result_outside_i32( ULONG64 operand_bits, BOOL truncate )
+{
+    long long result = evaluate_convert_result64(operand_bits, truncate);
+
+    return result < -2147483647LL - 1 || result > 2147483647LL;
+}
+
 static ULONG64 evaluate_convert_single_result( ULONG operand_bits, BOOL truncate )
 {
     ULONG saved_mxcsr = fpieee_get_mxcsr();
@@ -3045,6 +3068,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
     if (integer_source && !single_integer_source) /* Windows resumes cvtsi2sd after its prefixes. */
     {
         context->Rip += prefix_length;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (vex_operands && integer_destination && !single_float_integer_source &&
+        (cause_flags & 1) && convert_result_outside_i32(operand2, operation == _FpCodeConvertTrunc))
+    {
+        write_context_gp_register(context, destination, 0x80000000);
+        context->Rip += instruction_length;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     compare_flags_operation = operation == _FpCodeCompare && compare_predicate == ~0ul;
