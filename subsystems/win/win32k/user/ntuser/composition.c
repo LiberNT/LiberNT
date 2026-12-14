@@ -6016,6 +6016,13 @@ IntCompositionIssueGdiUpdate(
         Entry->Redirect.GdiPublishedUpdateId !=
         Entry->Redirect.GdiIssuedUpdateId)
     {
+        /* Nothing was sent for this frame, or its present was refused: Windows 11 returns the same frame */
+        if (Entry->Redirect.GdiAdmittedUpdateId != Entry->Redirect.GdiIssuedUpdateId)
+        {
+            ASSERT(Entry->Redirect.GdiAdmittedUpdateId < Entry->Redirect.GdiIssuedUpdateId);
+            *UpdateId = Entry->Redirect.GdiIssuedUpdateId;
+            return STATUS_SUCCESS;
+        }
         return STATUS_DEVICE_BUSY;
     }
 
