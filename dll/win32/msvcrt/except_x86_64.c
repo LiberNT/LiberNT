@@ -3922,7 +3922,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         }
         else if (single_integer_source)
         {
-            if ((result_flags & 1) && ((result_flags >> 1) & 15) == _FpFormatFp32)
+            if ((result_flags & 1) &&
+                (((result_flags >> 1) & 15) == _FpFormatFp32 ||
+                 ((result_flags >> 1) & 15) == _FpFormatFp64 ||
+                 ((result_flags >> 1) & 15) == _FpFormatI32))
             {
                 ULONG continued_result;
 
