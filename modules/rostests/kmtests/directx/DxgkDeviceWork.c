@@ -572,6 +572,55 @@ static VOID DxgkDeviceWorkTestItemWait(VOID)
     ok_bool_true(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger drained after item waits");
 }
 
+static VOID DxgkDeviceWorkTestIdleOnlyItem(VOID)
+{
+    DXGK_DEVICE_WORK_TEST_OWNER Owner;
+    DXGK_DEVICE_WORK_ITEM Held, Work;
+    DXGK_DEVICE_WORK_SNAPSHOT Snapshot;
+    DXGK_DEVICE_WORK_WAIT_CONTEXT Wait;
+    LARGE_INTEGER Expired;
+    HANDLE Thread = NULL;
+    NTSTATUS Status;
+
+    DxgkDeviceWorkTestInitializeOwner(&Owner);
+    DxgkDeviceWorkCoreInitializeIdleItem(&Held, &Owner.Ledger);
+    DxgkDeviceWorkCoreInitializeItem(&Work, &Owner.Ledger);
+    KeQuerySystemTime(&Expired);
+
+    Status = DxgkDeviceWorkCoreActivate(&Held);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_bool_false(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger with a held queue is empty");
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Owner.Ledger, &Snapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = DxgkDeviceWorkCoreActivate(&Work);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Owner.Ledger, &Snapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_TIMEOUT);
+    DxgkDeviceWorkCoreComplete(&Work);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = DxgkDeviceWorkTestStartWait(&Wait, &Owner.Ledger, NULL, &Thread);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkDeviceWorkCoreComplete(&Held);
+        return;
+    }
+    Status = DxgkDeviceWorkTestWaitForEvent(&Wait.ArmedEvent);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(KeReadStateEvent(&Wait.DoneEvent), 0);
+    DxgkDeviceWorkCoreComplete(&Held);
+    DxgkDeviceWorkTestJoin(&Wait, &Thread);
+    ok_eq_hex((NTSTATUS)InterlockedCompareExchange(&Wait.Status, 0, 0), STATUS_SUCCESS);
+    ok_bool_true(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger drained after the held queue");
+}
+
 START_TEST(DxgkDeviceWork)
 {
     DxgkDeviceWorkTestDormantIdempotentOverflow();
@@ -586,4 +635,5 @@ START_TEST(DxgkDeviceWork)
     DxgkDeviceWorkTestConditionalTerminalTransition();
     DxgkDeviceWorkTestBoundedSnapshotWait();
     DxgkDeviceWorkTestItemWait();
+    DxgkDeviceWorkTestIdleOnlyItem();
 }

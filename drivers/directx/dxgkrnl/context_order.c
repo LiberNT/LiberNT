@@ -49,6 +49,7 @@ struct _DXGK_CONTEXT_ORDER_OPERATION
      * the work retires, so later work need not wait behind a stream entry. */
     ULONG RetireSignalCount;
     PDXGKRNL_CONTEXT_SYNC_CAPTURE RetireSignals[DXGK_CONTEXT_ORDER_MAX_RETIRE_SIGNALS];
+    DXGK_DEVICE_WORK_ITEM IdleItem;
     DXGK_CONTEXT_ORDER_MARKER Markers[ANYSIZE_ARRAY];
 };
 
@@ -837,6 +838,9 @@ NTSTATUS DxgkContextOrderAdmitWait(_Inout_ PDXGKRNL_CONTEXT Context, _In_ DXGK_C
         return Status;
     }
     QueuedStateClaimed = TRUE;
+    DxgkDeviceWorkCoreInitializeIdleItem(&Operation->IdleItem, &Context->Device->WorkLedger);
+    /* A device that is already stopped has nobody left to wait for its idle state. */
+    (VOID)DxgkDeviceWorkCoreActivate(&Operation->IdleItem);
 
 RetryAdmission:
     Status = Interface.AdmitWait(Interface.AdapterHandle, Context->Mms2ContextStream, &Info, &Sequence);
@@ -888,6 +892,7 @@ RetryAdmission:
     return STATUS_SUCCESS;
 
 Failure:
+    DxgkDeviceWorkCoreComplete(&Operation->IdleItem);
     if (QueuedStateClaimed)
         DxgkContextSyncCancelWaitState(Capture);
     KeReleaseMutex(&Context->StreamAdmissionMutex, FALSE);
@@ -1624,6 +1629,8 @@ DxgkContextOrderRetire(
         DxgPresentTraceContextEnd(Operation->TraceStream, Context->NodeOrdinal,
                                  Operation->Type == DXGK_CONTEXT_ORDER_TYPE_WAIT ? 1 : 2);
     Marker->Context = NULL;
+    /* The context reference below keeps the ledger's device. */
+    DxgkDeviceWorkCoreComplete(&Operation->IdleItem);
     if (!NT_SUCCESS(Retirement->TerminalStatus) && NT_SUCCESS(Operation->TerminalStatus))
         Operation->TerminalStatus = Retirement->TerminalStatus;
     if (Operation->RetireCallback != NULL)
