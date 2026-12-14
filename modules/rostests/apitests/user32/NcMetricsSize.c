@@ -95,13 +95,18 @@ OpenWindow(const KIND *Kind, HWND Parent)
     if (Kind->Menu)
     {
         Menu = CreateMenu();
-        AppendMenuW(Menu, MF_STRING, 1, L"Item");
+        ok(Menu != NULL, "The menu could not be created: %lu\n", GetLastError());
+        if (!Menu)
+            return NULL;
+        ok(AppendMenuW(Menu, MF_STRING, 1, L"Item"), "The menu item could not be added: %lu\n", GetLastError());
     }
     Window = CreateWindowExW(Kind->ExStyle | WS_EX_NOACTIVATE, L"NcMetricsSize", L"Window", Kind->Style,
                              50, 50, 300, 200, (Kind->Style & WS_CHILD) ? Parent : NULL, Menu, GetModuleHandleW(NULL), NULL);
     ok(Window != NULL, "The %s window could not be created: %lu\n", Kind->Name, GetLastError());
     if (Window)
         ShowWindow(Window, Kind->Show);
+    else if (Menu)
+        DestroyMenu(Menu);
     return Window;
 }
 
@@ -119,16 +124,29 @@ CheckRect(const KIND *Kind, PCSTR When, HWND Window, const RECT *Expected)
 static VOID
 TestStep(const STEP *Step, HWND Parent)
 {
-    HWND Windows[_countof(Kinds)];
-    RECT Before[_countof(Kinds)], Expected;
+    HWND Windows[_countof(Kinds)] = { NULL };
+    RECT Before[_countof(Kinds)] = { { 0 } }, Expected;
+    BOOL Ready = TRUE;
     UINT i;
 
-    for (i = 0; i < _countof(Kinds); i++)
+    for (i = 0; i < _countof(Kinds) && Ready; i++)
+    {
         Windows[i] = OpenWindow(&Kinds[i], Parent);
+        Ready = Windows[i] != NULL;
+    }
     HandleMessages();
-    for (i = 0; i < _countof(Kinds); i++)
-        GetWindowRect(Windows[i], &Before[i]);
-    ok(SetMetrics(Step), "The metrics could not be changed: %lu\n", GetLastError());
+    for (i = 0; i < _countof(Kinds) && Ready; i++)
+    {
+        Ready = GetWindowRect(Windows[i], &Before[i]);
+        ok(Ready, "The %s window has no size: %lu\n", Kinds[i].Name, GetLastError());
+    }
+    if (Ready)
+    {
+        Ready = SetMetrics(Step);
+        ok(Ready, "%s: the metrics could not be changed: %lu\n", Step->Name, GetLastError());
+    }
+    if (!Ready)
+        goto Cleanup;
     HandleMessages();
     for (i = 0; i < _countof(Kinds); i++)
     {
@@ -147,7 +165,13 @@ TestStep(const STEP *Step, HWND Parent)
     {
         if (Kinds[i].Show != SW_SHOWMAXIMIZED)
             CheckRect(&Kinds[i], "The metrics are restored", Windows[i], &Before[i]);
-        DestroyWindow(Windows[i]);
+    }
+
+Cleanup:
+    for (i = 0; i < _countof(Kinds); i++)
+    {
+        if (Windows[i])
+            DestroyWindow(Windows[i]);
     }
 }
 
@@ -178,54 +202,96 @@ OwnerThread(PVOID Parameter)
 }
 
 static VOID
+CheckOtherThread(OWNER *Owner, const STEP *First, BOOL Restore)
+{
+    RECT Expected, Rect = { 0 };
+    BOOL Changed, Known;
+
+    Known = GetWindowRect(Owner->Window, &Expected);
+    ok(Known, "The window of another thread has no size: %lu\n", GetLastError());
+    if (!Known)
+        return;
+    Changed = SetMetrics(First);
+    ok(Changed, "The metrics could not be changed: %lu\n", GetLastError());
+    if (!Changed)
+        return;
+    if (Restore)
+    {
+        Changed = !SetMetrics(NULL);
+        ok(!Changed, "The metrics could not be restored at once: %lu\n", GetLastError());
+    }
+    if (Restore && Changed)
+        goto Cleanup;
+
+    ok(SetEvent(Owner->Resume), "The thread could not be resumed: %lu\n", GetLastError());
+    if (WaitForSingleObject(Owner->Handled, INFINITE) != WAIT_OBJECT_0)
+    {
+        ok(0, "The wait for the messages of the thread failed: %lu\n", GetLastError());
+        goto Cleanup;
+    }
+    if (!Restore)
+    {
+        InflateRect(&Expected, First->Border, First->Border);
+        Expected.bottom += First->Caption;
+        CheckRect(&Kinds[0], "The window of another thread", Owner->Window, &Expected);
+        goto Cleanup;
+    }
+    GetWindowRect(Owner->Window, &Rect);
+    Expected.bottom -= First->Caption;
+    if (broken(EqualRect(&Rect, &Expected)))
+        trace("Windows 11 calculates the second change from the size before the first one\n");
+    else
+    {
+        Expected.bottom += First->Caption;
+        CheckRect(&Kinds[0], "Changed and restored before the window's thread reads its messages", Owner->Window, &Expected);
+    }
+
+Cleanup:
+    if (Changed)
+        ok(SetMetrics(NULL), "The metrics could not be restored: %lu\n", GetLastError());
+}
+
+static BOOL
 TestOtherThread(const STEP *First, BOOL Restore)
 {
-    OWNER Owner = { 0 };
-    HANDLE Thread;
-    RECT Expected, Rect = { 0 };
+    static OWNER Owner;
+    HANDLE Thread = NULL;
+    BOOL Joined = TRUE;
 
+    ZeroMemory(&Owner, sizeof(Owner));
     Owner.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     Owner.Resume = CreateEventW(NULL, TRUE, FALSE, NULL);
     Owner.Handled = CreateEventW(NULL, TRUE, FALSE, NULL);
     Owner.Finish = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Thread = CreateThread(NULL, 0, OwnerThread, &Owner, 0, NULL);
-    ok(Thread != NULL, "The thread could not be started: %lu\n", GetLastError());
+    ok(Owner.Ready && Owner.Resume && Owner.Handled && Owner.Finish, "The events could not be created: %lu\n", GetLastError());
+    if (Owner.Ready && Owner.Resume && Owner.Handled && Owner.Finish)
+    {
+        Thread = CreateThread(NULL, 0, OwnerThread, &Owner, 0, NULL);
+        ok(Thread != NULL, "The thread could not be started: %lu\n", GetLastError());
+    }
     if (Thread)
     {
-        WaitForSingleObject(Owner.Ready, INFINITE);
-        GetWindowRect(Owner.Window, &Expected);
-        ok(SetMetrics(First), "The metrics could not be changed: %lu\n", GetLastError());
-        if (Restore)
-            ok(SetMetrics(NULL), "The metrics could not be restored at once: %lu\n", GetLastError());
+        if (WaitForSingleObject(Owner.Ready, INFINITE) != WAIT_OBJECT_0)
+            ok(0, "The wait for the window of the thread failed: %lu\n", GetLastError());
+        else if (Owner.Window)
+            CheckOtherThread(&Owner, First, Restore);
         SetEvent(Owner.Resume);
-        WaitForSingleObject(Owner.Handled, INFINITE);
-        if (Restore)
-        {
-            GetWindowRect(Owner.Window, &Rect);
-            Expected.bottom -= First->Caption;
-            if (broken(EqualRect(&Rect, &Expected)))
-                trace("Windows 11 calculates the second change from the size before the first one\n");
-            else
-            {
-                Expected.bottom += First->Caption;
-                CheckRect(&Kinds[0], "Changed and restored before the window's thread reads its messages", Owner.Window, &Expected);
-            }
-        }
-        else
-        {
-            InflateRect(&Expected, First->Border, First->Border);
-            Expected.bottom += First->Caption;
-            CheckRect(&Kinds[0], "The window of another thread", Owner.Window, &Expected);
-        }
         SetEvent(Owner.Finish);
-        WaitForSingleObject(Thread, INFINITE);
+        Joined = WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0;
+        ok(Joined, "The wait for the end of the thread failed: %lu\n", GetLastError());
         CloseHandle(Thread);
     }
-    CloseHandle(Owner.Ready);
-    CloseHandle(Owner.Resume);
-    CloseHandle(Owner.Handled);
-    CloseHandle(Owner.Finish);
-    ok(SetMetrics(NULL), "The metrics could not be restored: %lu\n", GetLastError());
+    if (!Joined)
+        return FALSE;
+    if (Owner.Ready)
+        CloseHandle(Owner.Ready);
+    if (Owner.Resume)
+        CloseHandle(Owner.Resume);
+    if (Owner.Handled)
+        CloseHandle(Owner.Handled);
+    if (Owner.Finish)
+        CloseHandle(Owner.Finish);
+    return TRUE;
 }
 
 static
@@ -271,9 +337,8 @@ START_TEST(NcMetricsSize)
         for (i = 0; i < _countof(Steps); i++)
             TestStep(&Steps[i], Parent);
         DestroyWindow(Parent);
-        TestOtherThread(&Steps[1], FALSE);
-        TestOtherThread(&Steps[7], FALSE);
-        TestOtherThread(&Steps[1], TRUE);
+        if (TestOtherThread(&Steps[1], FALSE) && TestOtherThread(&Steps[7], FALSE))
+            TestOtherThread(&Steps[1], TRUE);
     }
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
