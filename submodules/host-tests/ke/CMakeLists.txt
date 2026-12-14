@@ -58,3 +58,18 @@ host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT 
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
+        BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_DACR ")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_block.h SOURCE ${KE_ARM_SOURCE}/mproc.c
+        BLOCKS "#define KI_ARM_SECTION " "} KI_ARM_STARTUP_BLOCK")
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_code.h SOURCE ${KE_ARM_SOURCE}/mproc.c
+        FUNCTIONS KiArmMapSystemRoot? KiArmPrepareStartupBlock)
+    add_executable(ke_arm_startup_root t_arm_startup_root.c ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h
+        ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_block.h ${CMAKE_CURRENT_BINARY_DIR}/arm_startup_code.h)
+    target_compile_options(ke_arm_startup_root PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-unused-variable)
+    target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
+endif()

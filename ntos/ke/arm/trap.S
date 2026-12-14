@@ -195,9 +195,9 @@ KiSystemStartup:
 /*
  * KiArmSecondaryTrampoline: PSCI CPU_ON entry of a secondary processor, in SVC
  * mode with the MMU and caches off; r0 = physical address of its startup block.
- * The temporary root maps this code one to one and the kernel half like the
- * system root, so the MMU can be turned on here and execution moved to the
- * kernel address of KiArmSecondaryEntry.
+ * The temporary root maps only this code, one to one and at its kernel address,
+ * so the MMU can be turned on here, execution moved to the kernel address and
+ * the system root loaded before anything else is touched.
  */
     .global KiArmSecondaryTrampoline
     .thumb_func
@@ -247,8 +247,22 @@ KiArmSecondaryTrampoline:
     isb
     ldr r4, [r0, #KI_SB_SELF]
     ldr r5, [r0, #KI_SB_CONTINUATION]
+    ldr r6, [r0, #KI_SB_SYSTEM_TTBR0]
+    ldr r7, 4f
+    orr r7, r7, #1
     ldr r1, [r0, #KI_SB_SCTLR]
     mcr p15, 0, r1, c1, c0, 0
+    isb
+    bx r7
+    .balign 4
+4:  .word 5f
+5:
+    mcr p15, 0, r6, c2, c0, 0
+    isb
+    mov r1, #0
+    mcr p15, 0, r1, c8, c7, 0
+    mcr p15, 0, r1, c7, c5, 6
+    dsb
     isb
     mov r0, r4
     bx r5
