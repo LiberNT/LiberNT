@@ -4156,6 +4156,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&continued_result, rec.Bytes + FPIEEE_RESULT_OFFSET, sizeof(continued_result));
                 write_context_gp_register(context, destination, continued_result);
             }
+            else if (!(result_flags & 1) && (cause_flags & 16))
+                write_context_gp_register(context, destination, (ULONG)integer_destination_initial_bits);
         }
         else if (single_integer_source)
         {
