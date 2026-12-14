@@ -3275,6 +3275,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         ULONG lane_exception_flags[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
         ULONG lane_results[8];
         ULONG lane_count = vex_256 ? 8 : 4;
+        ULONG single_result_residue = 0;
         ULONG lane;
         unsigned char packed_result[32];
 
@@ -3308,7 +3309,10 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             write_cvtps2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
                                   enable_flags, status_flags, source_lane,
                                   (lane_cause_flags & 16) ? invalid_result : lane_results[lane]);
+            write_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG),
+                           single_result_residue);
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
+            single_result_residue = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG));
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
                 return ret;
             result_flags = read_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + 16);
