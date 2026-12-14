@@ -3,10 +3,12 @@
 # PURPOSE:     Copy C functions and blocks of lines out of a real source, for a test that cannot include the whole file
 # COPYRIGHT:   Copyright 2026 LiberNT
 #
-# cmake -DSOURCE=<file> -DOUTPUT=<file> [-DFUNCTIONS=<names>] [-DBLOCKS=<first line>;<last line>;...] -P extract.cmake
-# A block runs from the line that starts with <first line> to the next line that starts with <last line>. A function
-# runs from the blank line before its definition to its closing brace in column 0; a name ending in ? is copied only if
-# the source has it. Blocks come first, then functions, and each piece starts with a #line of its source.
+# cmake -DSOURCE=<file> -DOUTPUT=<file> [-DFUNCTIONS=<names>] [-DBLOCKS=<first line>;<last line>;...] [-DFROM=<first line>]
+#       -P extract.cmake
+# A block runs from the line that starts with <first line> to the first line from there that starts with <last line>. A
+# function runs from the blank line before the unindented line that names its definition to its closing brace in column 0;
+# a name ending in ? is copied only if the source has it. FROM runs from the line that starts with <first line> to the end of the source. Blocks come first,
+# then functions, then FROM, and each piece starts with a #line of its source.
 
 file(READ "${SOURCE}" Text)
 string(REPLACE "\r\n" "\n" Text "${Text}")
@@ -33,13 +35,13 @@ while(Index LESS Count)
     if(Begin LESS 0)
         message(FATAL_ERROR "extract: ${SOURCE} has no line '${First}'")
     endif()
-    math(EXPR Begin "${Begin} + 1")
     string(SUBSTRING "${Text}" ${Begin} -1 Rest)
     string(FIND "${Rest}" "\n${Last}" End)
     if(End LESS 0)
         message(FATAL_ERROR "extract: ${SOURCE} has no line '${Last}' after '${First}'")
     endif()
     math(EXPR End "${Begin} + ${End} + 1")
+    math(EXPR Begin "${Begin} + 1")
     string(SUBSTRING "${Text}" ${End} -1 Rest)
     string(FIND "${Rest}" "\n" Length)
     math(EXPR End "${End} + ${Length} + 1")
@@ -56,18 +58,25 @@ foreach(Name IN LISTS FUNCTIONS)
     set(Found -1)
     while(Found LESS 0)
         string(SUBSTRING "${Text}" ${Offset} -1 Rest)
-        string(FIND "${Rest}" "\n${Name}(" Position)
+        string(FIND "${Rest}" "${Name}(" Position)
         if(Position LESS 0)
             break()
         endif()
         math(EXPR Position "${Offset} + ${Position}")
+        math(EXPR Offset "${Position} + 1")
+        string(SUBSTRING "${Text}" 0 ${Position} Before)
+        string(FIND "${Before}" "\n" LineStart REVERSE)
+        math(EXPR LineStart "${LineStart} + 1")
+        math(EXPR Length "${Position} - ${LineStart}")
+        string(SUBSTRING "${Text}" ${LineStart} ${Length} Prefix)
+        if(NOT Prefix STREQUAL "" AND NOT Prefix MATCHES "^[A-Za-z_][A-Za-z0-9_ *]*[ *]$")
+            continue()
+        endif()
         string(SUBSTRING "${Text}" ${Position} -1 Rest)
         string(FIND "${Rest}" "{" Brace)
         string(FIND "${Rest}" ";" Semicolon)
         if(Brace GREATER_EQUAL 0 AND (Semicolon LESS 0 OR Brace LESS Semicolon))
-            set(Found ${Position})
-        else()
-            math(EXPR Offset "${Position} + 1")
+            set(Found ${LineStart})
         endif()
     endwhile()
     if(Found LESS 0)
@@ -87,6 +96,16 @@ foreach(Name IN LISTS FUNCTIONS)
     math(EXPR End "${Found} + ${End} + 3")
     append_piece(${Begin} ${End})
 endforeach()
+
+if(DEFINED FROM AND NOT FROM STREQUAL "")
+    string(FIND "${Text}" "\n${FROM}" Begin)
+    if(Begin LESS 0)
+        message(FATAL_ERROR "extract: ${SOURCE} has no line '${FROM}'")
+    endif()
+    math(EXPR Begin "${Begin} + 1")
+    string(LENGTH "${Text}" End)
+    append_piece(${Begin} ${End})
+endif()
 
 file(WRITE "${OUTPUT}.tmp" "${Result}")
 file(COPY_FILE "${OUTPUT}.tmp" "${OUTPUT}" ONLY_IF_DIFFERENT)

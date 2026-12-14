@@ -20,14 +20,14 @@ foreach(Component IN LISTS HOSTWDK_COMPONENTS)
     set(Unused "${HOSTWDK_${Component}_DEFINES}${HOSTWDK_${Component}_INCLUDES}${HOSTWDK_${Component}_PCH}${HOSTWDK_${Component}_SOURCE_DIR}")
 endforeach()
 
-# host_extract(<output> SOURCE <file> [FUNCTIONS <names>] [BLOCKS <first line> <last line> ...])
+# host_extract(<output> SOURCE <file> [FUNCTIONS <names>] [BLOCKS <first line> <last line> ...] [FROM <first line>])
 # Copies functions and blocks of lines of a real source into <output> at build time (extract.cmake), for a test that
 # cannot include the whole file: an architecture-specific source, or code a cross compiler builds.
 function(host_extract OUTPUT)
-    cmake_parse_arguments(E "" "SOURCE" "FUNCTIONS;BLOCKS" ${ARGN})
+    cmake_parse_arguments(E "" "SOURCE;FROM" "FUNCTIONS;BLOCKS" ${ARGN})
     add_custom_command(OUTPUT ${OUTPUT}
         COMMAND ${CMAKE_COMMAND} -DSOURCE=${E_SOURCE} -DOUTPUT=${OUTPUT} "-DFUNCTIONS=${E_FUNCTIONS}" "-DBLOCKS=${E_BLOCKS}"
-                -P ${HOSTWDK_DIR}/extract.cmake
+                "-DFROM=${E_FROM}" -P ${HOSTWDK_DIR}/extract.cmake
         DEPENDS ${E_SOURCE} ${HOSTWDK_DIR}/extract.cmake
         VERBATIM)
 endfunction()
