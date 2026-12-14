@@ -319,6 +319,7 @@ extern void func_RtlxUnicodeStringToOemSize(void);
 extern void func_ChildDeviceMap(void);
 extern void func_NtProcessDeviceMap(void);
 extern void func_NtQueryDirectoryObject(void);
+extern void func_QueryDirectoryBufferProtect(void);
 extern void func_NtDuplicateTokenQos(void);
 extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
@@ -671,6 +672,7 @@ const struct test winetest_testlist[] =
     { "ChildDeviceMap",                    func_ChildDeviceMap },
     { "NtProcessDeviceMap",                func_NtProcessDeviceMap },
     { "NtQueryDirectoryObject",            func_NtQueryDirectoryObject },
+    { "QueryDirectoryBufferProtect",       func_QueryDirectoryBufferProtect },
     { "NtDuplicateTokenQos",               func_NtDuplicateTokenQos },
     { "NtWaitForObjects",                  func_NtWaitForObjects },
     { "SatisfiedWait",                  func_SatisfiedWait },
