@@ -42,7 +42,10 @@ refused() {
 }
 if [ "$LAYOUT" = staged ]; then
     # 49 groups take four descriptor blocks and 40 take three: groups 25 and 27 lose one while they have no bitmap
-    refused 9 398216
+    # A fresh volume need not have such a group, so the refused growth starts from one that has grown before
+    cp image fresh && "$TOOL" image resize 327681 > /dev/null || exit 1
+    refused 25 398216
+    mv fresh image
     for BLOCKS in 398216 327681; do
         "$TOOL" image resize $BLOCKS > /dev/null || exit 1
         case " $(unbuilt)" in
