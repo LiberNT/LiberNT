@@ -3518,6 +3518,7 @@ public:
 
         case HSHELL_RUDEAPPACTIVATED:
         case HSHELL_WINDOWACTIVATED:
+            ::SendMessageW(m_Tray->GetHWND(), TWM_WINDOWACTIVATED, 0, lParam);
             OnWindowActivated((HWND)lParam);
             ActivateTask((HWND)lParam);
             if (FindTaskItem((HWND)lParam))

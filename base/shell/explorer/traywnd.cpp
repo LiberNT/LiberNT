@@ -111,9 +111,35 @@ VOID RestoreWindowPos()
     g_WindowPosBackup.RemoveAll();
 }
 
+static BOOL IsRaisedDesktop(HWND hwnd)
+{
+    return ::GetPropW(hwnd, L"DesktopWindow") != NULL;
+}
+
+static BOOL ShouldMinimize(HWND hwnd)
+{
+    if (!::IsWindowVisible(hwnd) || ::IsIconic(hwnd) || !::IsWindowEnabled(hwnd) || ::IsHungAppWindow(hwnd) ||
+        ShellTrayOnPanel(hwnd))
+    {
+        return FALSE;
+    }
+
+    DWORD style = (DWORD)::GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (!(style & WS_MINIMIZEBOX))
+        return FALSE;
+    if ((style & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
+        return TRUE;
+
+    HMENU hMenu = ::GetSystemMenu(hwnd, FALSE);
+    if (!hMenu)
+        return FALSE;
+    UINT state = ::GetMenuState(hMenu, SC_MINIMIZE, MF_BYCOMMAND);
+    return state == (UINT)-1 || !(state & MF_DISABLED);
+}
+
 BOOL CanBeMinimized(HWND hwnd)
 {
-    if (::IsWindowVisible(hwnd) && !::IsIconic(hwnd) && ::IsWindowEnabled(hwnd) &&
+    if (!IsRaisedDesktop(hwnd) && ::IsWindowVisible(hwnd) && !::IsIconic(hwnd) && ::IsWindowEnabled(hwnd) &&
         !::IsHungAppWindow(hwnd) && !ShellTrayOnPanel(hwnd))
     {
         if (::GetClassLongPtrW(hwnd, GCW_ATOM) == (ULONG_PTR)WC_DIALOG)
@@ -1897,6 +1923,11 @@ class CTrayWindow :
     HFONT m_Font;
 
     HWND m_DesktopWnd;
+    HWND m_RaiseForeground;
+    HWND m_ActivatedWhileRaising;
+    BOOL m_DesktopRaised;
+    BOOL m_DesktopRaising;
+    BOOL m_ToggleDesktopAgain;
     HWND m_Rebar;
     HWND m_TaskSwitch;
     HWND m_TrayNotify;
@@ -1976,6 +2007,11 @@ public:
         m_DockLumaStart(0),
         m_Font(NULL),
         m_DesktopWnd(NULL),
+        m_RaiseForeground(NULL),
+        m_ActivatedWhileRaising(NULL),
+        m_DesktopRaised(FALSE),
+        m_DesktopRaising(FALSE),
+        m_ToggleDesktopAgain(FALSE),
         m_Rebar(NULL),
         m_TaskSwitch(NULL),
         m_TrayNotify(NULL),
@@ -2250,14 +2286,10 @@ public:
 
     VOID ToggleDesktop()
     {
-        if (::IsThereAnyEffectiveWindow(TRUE))
-        {
-            ShowDesktop();
-        }
+        if (m_DesktopRaising)
+            m_ToggleDesktopAgain = !m_ToggleDesktopAgain;
         else
-        {
-            RestoreAll();
-        }
+            RaiseDesktop(!m_DesktopRaised, m_DesktopRaised);
     }
 
     BOOL STDMETHODCALLTYPE ExecContextMenuCmd(IN UINT uiCmd) override
@@ -6054,7 +6086,7 @@ HandleTrayContextMenu:
                 return TRUE;
         }
 
-        if (CanBeMinimized(hwnd))
+        if (ShouldMinimize(hwnd))
         {
             MINWNDPOS mwp = { hwnd, { sizeof(mwp.wndpl) } };
             if (::GetWindowPlacement(hwnd, &mwp.wndpl) && // Save the position and status
@@ -6081,12 +6113,87 @@ HandleTrayContextMenu:
         ::SetFocus(m_DesktopWnd);
     }
 
+    VOID RaiseDesktop(BOOL bRaise, BOOL bRestore)
+    {
+        if (!m_DesktopWnd || m_DesktopRaising || bRaise == m_DesktopRaised)
+            return;
+
+        m_DesktopRaising = TRUE;
+        m_ActivatedWhileRaising = NULL;
+        if (bRaise)
+        {
+            m_RaiseForeground = ::GetForegroundWindow();
+            g_MinimizedAll.RemoveAll();
+            MinimizeAll(TRUE);
+        }
+        else
+        {
+            if (bRestore)
+            {
+                RestoreMinimized();
+                ::SetForegroundWindow(m_RaiseForeground);
+            }
+            g_MinimizedAll.RemoveAll();
+            m_RaiseForeground = NULL;
+        }
+
+        if (!::PostMessageW(m_DesktopWnd, WM_PROGMAN_RAISEDESKTOP, (WPARAM)m_hWnd, !bRaise))
+            m_DesktopRaising = FALSE;
+    }
+
     VOID ShowDesktop()
     {
-        MinimizeAll(TRUE);
+        RaiseDesktop(TRUE, FALSE);
+    }
+
+    LRESULT OnDesktopState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        BOOL bAgain = m_ToggleDesktopAgain;
+
+        m_DesktopRaised = !(lParam & 1);
+        m_DesktopRaising = FALSE;
+        m_ToggleDesktopAgain = FALSE;
+        if (m_DesktopRaised && IsAlwaysOnTop())
+            SetWindowPos(HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (bAgain)
+            ToggleDesktop();
+        else if (m_DesktopRaised && m_ActivatedWhileRaising && m_ActivatedWhileRaising == ::GetForegroundWindow())
+            RaiseDesktop(FALSE, FALSE);
+        return 0;
+    }
+
+    LRESULT OnIsDesktopRaised(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        return m_DesktopRaised;
+    }
+
+    LRESULT OnWindowActivated(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        HWND hwnd = (HWND)lParam;
+        HWND hwndForeground = ::GetForegroundWindow();
+
+        if (!hwnd || hwnd == m_hWnd || hwnd == m_DesktopWnd || ShellTrayOnPanel(hwnd) || IsRaisedDesktop(hwnd))
+            return 0;
+        if (hwndForeground == m_DesktopWnd || (hwndForeground && IsRaisedDesktop(hwndForeground)))
+            return 0;
+        if (m_DesktopRaising)
+        {
+            m_ActivatedWhileRaising = hwnd;
+            return 0;
+        }
+        RaiseDesktop(FALSE, FALSE);
+        return 0;
     }
 
     VOID RestoreAll()
+    {
+        if (m_DesktopRaised)
+            RaiseDesktop(FALSE, TRUE);
+        else
+            RestoreMinimized();
+    }
+
+    VOID RestoreMinimized()
     {
         for (INT i = g_MinimizedAll.GetSize() - 1; i >= 0; --i)
         {
@@ -6406,6 +6513,9 @@ HandleTrayContextMenu:
         MESSAGE_HANDLER(TWM_SHOWCALENDARFLYOUT, OnShowCalendarFlyout)
         MESSAGE_HANDLER(TWM_SHOWPOWERFLYOUT, OnShowPowerFlyout)
         MESSAGE_HANDLER(TWM_DOEXITWINDOWS, OnDoExitWindows)
+        MESSAGE_HANDLER(TWM_DESKTOPSTATE, OnDesktopState)
+        MESSAGE_HANDLER(TWM_ISDESKTOPRAISED, OnIsDesktopRaised)
+        MESSAGE_HANDLER(TWM_WINDOWACTIVATED, OnWindowActivated)
         MESSAGE_HANDLER(TWM_GETTASKSWITCH, OnGetTaskSwitch)
         MESSAGE_HANDLER(TWM_SETZORDER, OnSetZOrder)
         MESSAGE_HANDLER(TWM_UPDATESECONDARYTRAYS, OnUpdateSecondaryTrays)
@@ -6497,6 +6607,11 @@ HandleTrayContextMenu:
     {
         TRACE("IShellDesktopTray::Unknown(%u,%u) unimplemented!\n", dwUnknown1, dwUnknown2);
         return S_OK;
+    }
+
+    BOOL IsDesktopRaised() const
+    {
+        return m_DesktopRaised;
     }
 
     virtual HRESULT RaiseStartButton()
@@ -6616,7 +6731,7 @@ public:
         if (!hMenuBase)
             return HResultFromWin32(GetLastError());
 
-        if (g_MinimizedAll.GetSize() != 0 && !::IsThereAnyEffectiveWindow(TRUE))
+        if (TrayWnd->IsDesktopRaised())
         {
             CStringW strRestoreAll(MAKEINTRESOURCEW(IDS_RESTORE_ALL));
             MENUITEMINFOW mii = { sizeof(mii) };

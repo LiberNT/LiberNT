@@ -14,6 +14,7 @@ list(APPEND SOURCE
     RunOnce.c
     SecondaryClockPanel.c
     SecondaryTaskbars.c
+    ShowDesktopHotkey.c
     StartButton.c
     StartSearchCommand.c
     TaskPreview.c
