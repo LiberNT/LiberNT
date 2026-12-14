@@ -5178,6 +5178,11 @@ ChooseSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR option)
         {
             for (const SettingRow &row : group.Rows)
             {
+                if (row.Kind == RowKind::Toggle && row.Title == title && row.Change)
+                {
+                    row.Change(!lstrcmpiW(option, L"on"));
+                    return 0;
+                }
                 if (row.Kind != RowKind::Choice || row.Title != title || !row.Change)
                     continue;
                 for (size_t option_index = 0; option_index < row.Options.size(); option_index++)
