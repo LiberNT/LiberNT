@@ -6,6 +6,7 @@
  */
 
 #include "kd1af4.h"
+#include "basicnic.h"
 
 #define VIO_VENDOR                  0x1AF4
 #define VIO_DEVICE_TRANSITIONAL     0x1000
@@ -545,4 +546,25 @@ VioGetPacketLength(
         return VIO_MAX_FRAME;
 
     return Index < VIO_RX_COUNT ? Adapter->RxLength[Index] : 0;
+}
+
+BOOLEAN
+BasicNicBindVirtio(
+    _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device,
+    _Inout_ PKDNET_EXTENSIBILITY_EXPORTS Exports)
+{
+    if (!VioIsSupportedDevice(Device))
+        return FALSE;
+
+    Exports->KdInitializeController = VioInitializeController;
+    Exports->KdShutdownController = VioShutdownController;
+    Exports->KdGetRxPacket = VioGetRxPacket;
+    Exports->KdReleaseRxPacket = VioReleaseRxPacket;
+    Exports->KdGetTxPacket = VioGetTxPacket;
+    Exports->KdSendTxPacket = VioSendTxPacket;
+    Exports->KdGetPacketAddress = VioGetPacketAddress;
+    Exports->KdGetPacketLength = VioGetPacketLength;
+    Exports->KdGetHardwareContextSize = VioGetHardwareContextSize;
+    Device->Memory.Length = VioGetHardwareContextSize(Device);
+    return TRUE;
 }

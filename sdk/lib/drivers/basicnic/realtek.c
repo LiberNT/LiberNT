@@ -6,6 +6,7 @@
  */
 
 #include "kd10ec.h"
+#include "basicnic.h"
 
 #define RTL_REVISION_8139_CPLUS 0x20
 
@@ -1017,4 +1018,25 @@ RtlGetPacketLength(
         return RTL_MAX_FRAME;
 
     return Index < RTL_RX_COUNT ? Adapter->RxLength[Index] : 0;
+}
+
+BOOLEAN
+BasicNicBindRealtek(
+    _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device,
+    _Inout_ PKDNET_EXTENSIBILITY_EXPORTS Exports)
+{
+    if (RtlIdentifyDevice(Device) == RtlFamilyNone)
+        return FALSE;
+
+    Exports->KdInitializeController = RtlInitializeController;
+    Exports->KdShutdownController = RtlShutdownController;
+    Exports->KdGetRxPacket = RtlGetRxPacket;
+    Exports->KdReleaseRxPacket = RtlReleaseRxPacket;
+    Exports->KdGetTxPacket = RtlGetTxPacket;
+    Exports->KdSendTxPacket = RtlSendTxPacket;
+    Exports->KdGetPacketAddress = RtlGetPacketAddress;
+    Exports->KdGetPacketLength = RtlGetPacketLength;
+    Exports->KdGetHardwareContextSize = RtlGetHardwareContextSize;
+    Device->Memory.Length = RtlGetHardwareContextSize(Device);
+    return TRUE;
 }
