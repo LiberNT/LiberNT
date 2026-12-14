@@ -60,6 +60,20 @@ if(NOT CMAKE_HOST_WIN32)
         target_include_directories(bootloader_arm_page_tables PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
         add_test(NAME bootloader.arm_page_tables COMMAND bootloader_arm_page_tables)
         set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 30)
+
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS ArmAcpiPointer? ArmAcpiAddress? ArmIsInKseg0? ArmAcpiChecksum? ArmAcpiEntry? ArmAcpiDsdt?
+                      OslArchPlaceAcpiTables?)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/hw.c
+            FUNCTIONS OslAddAcpi)
+        add_executable(bootloader_arm_acpi_place t_arm_acpi_place.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h)
+        target_compile_options(bootloader_arm_acpi_place PRIVATE
+            -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-multichar -Wno-pragma-pack -Wno-unused-variable
+            "SHELL:-iquote ${BOOTLOADER_TEST_ROOT}")
+        target_include_directories(bootloader_arm_acpi_place PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_acpi_place COMMAND bootloader_arm_acpi_place)
+        set_tests_properties(bootloader.arm_acpi_place PROPERTIES TIMEOUT 30)
     endif()
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)

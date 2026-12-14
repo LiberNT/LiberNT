@@ -156,6 +156,190 @@ OslArchInitialize(VOID)
     FwDescribeDeviceTreePlatform();
 }
 
+static
+BOOLEAN
+ArmIsInKseg0(
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length)
+{
+    return Address >= ArmLoader.Kseg0PhysicalBase && Length <= ARM_LOADER_KSEG0_SIZE &&
+           Address - ArmLoader.Kseg0PhysicalBase <= ARM_LOADER_KSEG0_SIZE - Length;
+}
+
+static
+PVOID
+ArmAcpiPointer(
+    _In_ ULONGLONG Address)
+{
+    return (PVOID)(ULONG_PTR)Address;
+}
+
+static
+ULONGLONG
+ArmAcpiAddress(
+    _In_ PVOID Pointer)
+{
+    return (ULONG_PTR)Pointer;
+}
+
+static
+VOID
+ArmAcpiChecksum(
+    _In_ PVOID Table,
+    _In_ ULONG Length,
+    _Out_ PUCHAR Checksum)
+{
+    PUCHAR Byte = Table;
+    UCHAR Sum = 0;
+    ULONG Index;
+
+    ASSERT(Checksum >= Byte && Checksum < Byte + Length);
+    *Checksum = 0;
+    for (Index = 0; Index < Length; Index++)
+        Sum += Byte[Index];
+    *Checksum = (UCHAR)(0 - Sum);
+}
+
+static
+ULONGLONG
+ArmAcpiEntry(
+    _In_ PDESCRIPTION_HEADER Root,
+    _In_ BOOLEAN Extended,
+    _In_ ULONG Index)
+{
+    PUCHAR Entry = (PUCHAR)(Root + 1) + Index * (Extended ? sizeof(ULONGLONG) : sizeof(ULONG));
+    ULONGLONG Address = 0;
+
+    RtlCopyMemory(&Address, Entry, Extended ? sizeof(ULONGLONG) : sizeof(ULONG));
+    return Address;
+}
+
+static
+ULONGLONG
+ArmAcpiDsdt(
+    _In_ PFADT Fadt)
+{
+    if (Fadt->Header.Length >= FIELD_OFFSET(FADT, x_dsdt) + sizeof(Fadt->x_dsdt) && Fadt->x_dsdt.QuadPart != 0)
+        return Fadt->x_dsdt.QuadPart;
+    return Fadt->dsdt;
+}
+
+/* The HAL reads the ACPI tables through KSEG0 until the memory manager runs; tables left above it are copied into it. */
+PRSDP
+OslArchPlaceAcpiTables(
+    _In_opt_ PRSDP Rsdp)
+{
+    BOOLEAN Extended, Outside;
+    ULONG RsdpLength, Count, Index, Size;
+    ULONGLONG RootAddress, Address, DsdtAddress = 0, DsdtCopy = 0;
+    PDESCRIPTION_HEADER Root, Table, NewRoot;
+    PUCHAR Copy, Next;
+    PRSDP NewRsdp;
+    PFADT Fadt;
+
+    if (!Rsdp)
+        return NULL;
+
+    Extended = Rsdp->Revision > 0;
+    RsdpLength = Extended ? Rsdp->Length : FIELD_OFFSET(RSDP, Length);
+    RootAddress = Extended ? (ULONGLONG)Rsdp->XsdtAddress.QuadPart : Rsdp->RsdtAddress;
+    if (RsdpLength < FIELD_OFFSET(RSDP, Length) || (Extended && RsdpLength < FIELD_OFFSET(RSDP, XChecksum) + 1) ||
+        RootAddress == 0 || RootAddress >= ARM_MAX_PHYSICAL)
+    {
+        return Rsdp;
+    }
+
+    Root = ArmAcpiPointer(RootAddress);
+    if (Root->Length < sizeof(*Root))
+        return Rsdp;
+    Count = (Root->Length - sizeof(*Root)) / (Extended ? sizeof(ULONGLONG) : sizeof(ULONG));
+    Outside = !ArmIsInKseg0(ArmAcpiAddress(Rsdp), RsdpLength) || !ArmIsInKseg0(RootAddress, Root->Length);
+    Size = ROUND_UP(RsdpLength, 8) + ROUND_UP(Root->Length, 8);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Address = ArmAcpiEntry(Root, Extended, Index);
+        if (Address == 0 || Address >= ARM_MAX_PHYSICAL)
+            return Rsdp;
+        Table = ArmAcpiPointer(Address);
+        if (Table->Length < sizeof(*Table))
+            return Rsdp;
+        Outside |= !ArmIsInKseg0(Address, Table->Length);
+        Size += ROUND_UP(Table->Length, 8);
+        if (Table->Signature != FADT_SIGNATURE || DsdtAddress != 0)
+            continue;
+
+        DsdtAddress = ArmAcpiDsdt((PFADT)Table);
+        if (DsdtAddress == 0)
+            continue;
+        if (DsdtAddress >= ARM_MAX_PHYSICAL || ((PDESCRIPTION_HEADER)ArmAcpiPointer(DsdtAddress))->Length < sizeof(*Table))
+            return Rsdp;
+        Table = ArmAcpiPointer(DsdtAddress);
+        Outside |= !ArmIsInKseg0(DsdtAddress, Table->Length);
+        Size += ROUND_UP(Table->Length, 8);
+    }
+
+    if (!Outside)
+        return Rsdp;
+
+    Copy = MmAllocateMemoryWithType(Size, LoaderSpecialMemory);
+    if (!Copy)
+    {
+        OslTrace("OS loader: no memory to copy the ACPI tables into KSEG0");
+        return Rsdp;
+    }
+    ASSERT(ArmIsInKseg0(ArmAcpiAddress(Copy), Size));
+
+    NewRsdp = (PRSDP)Copy;
+    RtlCopyMemory(NewRsdp, Rsdp, RsdpLength);
+    NewRoot = (PDESCRIPTION_HEADER)(Copy + ROUND_UP(RsdpLength, 8));
+    RtlCopyMemory(NewRoot, Root, Root->Length);
+    Next = (PUCHAR)NewRoot + ROUND_UP(Root->Length, 8);
+    if (DsdtAddress != 0)
+    {
+        Table = ArmAcpiPointer(DsdtAddress);
+        RtlCopyMemory(Next, Table, Table->Length);
+        DsdtCopy = ArmAcpiAddress(Next);
+        Next += ROUND_UP(Table->Length, 8);
+    }
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Table = ArmAcpiPointer(ArmAcpiEntry(Root, Extended, Index));
+        RtlCopyMemory(Next, Table, Table->Length);
+        Address = ArmAcpiAddress(Next);
+        RtlCopyMemory((PUCHAR)(NewRoot + 1) + Index * (Extended ? sizeof(ULONGLONG) : sizeof(ULONG)),
+                      &Address,
+                      Extended ? sizeof(ULONGLONG) : sizeof(ULONG));
+
+        Fadt = (PFADT)Next;
+        if (Fadt->Header.Signature == FADT_SIGNATURE && ArmAcpiDsdt(Fadt) == DsdtAddress && DsdtAddress != 0)
+        {
+            if (Fadt->dsdt == DsdtAddress)
+                Fadt->dsdt = (ULONG)DsdtCopy;
+            if (Fadt->Header.Length >= FIELD_OFFSET(FADT, x_dsdt) + sizeof(Fadt->x_dsdt) &&
+                Fadt->x_dsdt.QuadPart != 0)
+            {
+                Fadt->x_dsdt.QuadPart = (LONGLONG)DsdtCopy;
+            }
+            ArmAcpiChecksum(Fadt, Fadt->Header.Length, &Fadt->Header.Checksum);
+        }
+        Next += ROUND_UP(Table->Length, 8);
+    }
+    ASSERT(Next == Copy + Size);
+
+    ArmAcpiChecksum(NewRoot, NewRoot->Length, &NewRoot->Checksum);
+    if (Extended)
+        NewRsdp->XsdtAddress.QuadPart = (LONGLONG)ArmAcpiAddress(NewRoot);
+    else
+        NewRsdp->RsdtAddress = (ULONG)ArmAcpiAddress(NewRoot);
+    ArmAcpiChecksum(NewRsdp, FIELD_OFFSET(RSDP, Length), &NewRsdp->Checksum);
+    if (Extended)
+        ArmAcpiChecksum(NewRsdp, RsdpLength, &NewRsdp->XChecksum);
+
+    OslTrace("OS loader: ACPI tables copied into KSEG0 at %I64x", ArmAcpiAddress(Copy));
+    return NewRsdp;
+}
+
 VOID
 OslArchAddConfiguration(
     _In_ PCONFIGURATION_COMPONENT_DATA System)

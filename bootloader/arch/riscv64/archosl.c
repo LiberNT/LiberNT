@@ -70,6 +70,13 @@ OslArchPlaceRamdisk(VOID)
     OslPlanRamdiskMove(RISCV_DMA32_LIMIT);
 }
 
+PRSDP
+OslArchPlaceAcpiTables(
+    _In_opt_ PRSDP Rsdp)
+{
+    return Rsdp;
+}
+
 VOID
 OslArchReserveFirmwareMemory(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
