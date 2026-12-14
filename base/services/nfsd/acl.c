@@ -98,6 +98,7 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
     SID_NAME_USE sid_type;
     LPSTR tmp_buf = NULL;
     DWORD tmp = 0;
+    DWORD lookup_error = ERROR_INTERNAL_ERROR;
 
     *sid = NULL;
     status = LookupAccountName(NULL, name, NULL, sid_len, NULL, &tmp, &sid_type);
@@ -122,9 +123,11 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
         }
         status = LookupAccountName(NULL, name, *sid, sid_len, tmp_buf, 
                                     &tmp, &sid_type);
+        if (!status)
+            lookup_error = GetLastError();
         free(tmp_buf);
         if (!status) {
-            status = GetLastError();
+            status = lookup_error;
             eprintf("map_name_2_sid: LookupAccountName for %s failed "
                     "with %d\n", name, status);
             goto out_free_sid;

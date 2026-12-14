@@ -329,6 +329,38 @@ static void TestAllocationFailure(void)
     ok(FreeCalls == 0, "malloc failure: %d frees\n", FreeCalls);
 }
 
+/*
+ * The second LookupAccountName call fails after the domain buffer was
+ * allocated. The failure status must reach the caller even when free()
+ * clobbers the last-error value, so it has to be captured before free().
+ */
+static void TestSecondLookupFailure(BOOL clearLastError)
+{
+    DWORD sidLen = 0;
+    PSID sid = (PSID)(ULONG_PTR)0xdeadbeef;
+    int status;
+
+    ResetFakes();
+    LookupFirstError = ERROR_INSUFFICIENT_BUFFER;
+    LookupSecondSucceeds = FALSE;
+    LookupSecondError = ERROR_ACCESS_DENIED;
+    FreeClearsLastError = clearLastError;
+
+    status = map_name_2_sid(&sidLen, &sid, "failing-lookup-account");
+    ok(status == ERROR_ACCESS_DENIED,
+       "clear-last-error %d: status %d, expected %d - the lookup error must survive free()\n",
+       clearLastError, status, ERROR_ACCESS_DENIED);
+    ok(sid == NULL,
+       "clear-last-error %d: output SID is %p\n", clearLastError, sid);
+    ok(FreeCalls == 2,
+       "clear-last-error %d: %d frees, expected the domain buffer and the SID\n",
+       clearLastError, FreeCalls);
+    ok(DoubleFreeCalls == 0,
+       "clear-last-error %d: %d double frees\n", clearLastError, DoubleFreeCalls);
+    ok(UnknownFreeCalls == 0,
+       "clear-last-error %d: %d unknown frees\n", clearLastError, UnknownFreeCalls);
+}
+
 static void TestLookupSuccess(void)
 {
     DWORD sidLen = 0;
@@ -369,6 +401,8 @@ START_TEST(AclMap)
 {
     TestCreateSidFailure(TRUE);
     TestCreateSidFailure(FALSE);
+    TestSecondLookupFailure(TRUE);
+    TestSecondLookupFailure(FALSE);
     TestAllocationFailure();
     TestLookupSuccess();
     TestUnknownSidSuccess();
