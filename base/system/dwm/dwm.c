@@ -1507,6 +1507,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 {
                     for (i = 0; i < hdr->Count; ++i)
                         DwmDxAcknowledgeSurface(&wins[i]);
+                    DwmDxIdleFrames(NULL, 0);
                     DwmVisualTreeAcknowledge(dcompBatchSeq);
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
@@ -1521,6 +1522,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
+            DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,

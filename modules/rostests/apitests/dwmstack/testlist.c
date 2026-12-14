@@ -40,6 +40,7 @@ extern void func_close_transition(void);
 extern void func_close_transition_exit(void);
 extern void func_close_transition_order(void);
 extern void func_composition_hold(void);
+extern void func_replaced_buffer(void);
 extern void func_desktop_erase(void);
 extern void func_event_poll(void);
 extern void func_fallback_visibility(void);
@@ -115,6 +116,7 @@ const struct test winetest_testlist[] =
     { "close_transition_exit", func_close_transition_exit },
     { "close_transition_order", func_close_transition_order },
     { "composition_hold", func_composition_hold },
+    { "replaced_buffer", func_replaced_buffer },
     { "desktop_erase", func_desktop_erase },
     { "event_poll", func_event_poll },
     { "fallback_visibility", func_fallback_visibility },

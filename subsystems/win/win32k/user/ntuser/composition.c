@@ -856,6 +856,7 @@ typedef struct _DWM_DX_PUBLICATION
     BOOL Retired;
     BOOL Retained;  /* DWM_DX_PUBLISH_RETAINED: released only by RELEASE */
     BOOL Delivered; /* reported to the compositor by GETFRAME */
+    BOOL Idle;      /* not read since: released as soon as it is superseded */
 } DWM_DX_PUBLICATION;
 
 static DWM_DX_PUBLICATION g_DxPublications[COMPOSITION_MAX_WINDOWS];
@@ -917,6 +918,29 @@ IntCompositionCurrentDxPublication(_In_ REDIRECT_ENTRY *Entry)
         return NULL;
     }
     return Publication;
+}
+
+/* A minimize animation shows the frame it started with, whatever is published later. */
+static BOOL
+IntCompositionAnimatesDxPublication(_In_ const REDIRECT_ENTRY *Entry, _In_ const DWM_DX_PUBLICATION *Publication)
+{
+    return Entry->AnimDxValid && Entry->AnimDxGeneration == Publication->Generation &&
+           Entry->AnimDxUpdateId == Publication->UpdateId;
+}
+
+static VOID
+IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
+{
+    REDIRECT_ENTRY *Entry;
+
+    ASSERT(Publication->Delivered);
+    if (Publication->Retired || Publication->SurfaceId >= g_RedirectHighWater)
+        return;
+    Entry = &g_Redirects[Publication->SurfaceId];
+    if (IntCompositionCurrentDxPublication(Entry) == Publication)
+        Publication->Idle = TRUE;
+    else if (!IntCompositionAnimatesDxPublication(Entry, Publication))
+        IntCompositionCompleteDxPublication(Publication);
 }
 
 /* Wake dwm after marking damage (no-op when no dwm is attached). */
@@ -4549,7 +4573,10 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
              * may release a retained publication. */
             DWM_DX_PUBLICATION *Publication = IntCompositionCurrentDxPublication(e);
             if (Publication != NULL)
+            {
                 Publication->Delivered = TRUE;
+                Publication->Idle = FALSE;
+            }
         }
         IntCompositionExportDxLayer(w, &e->Redirect, Frozen, e->RestoreCx, e->RestoreCy,
                                     &g_DwmFrameWindows[count].DxClip);
@@ -5841,6 +5868,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         return STATUS_INFO_LENGTH_MISMATCH;
 
     if (Request.Action == DWM_DX_SURFACE_CONSUMED ||
+        Request.Action == DWM_DX_SURFACE_IDLE ||
         Request.Action == DWM_DX_SURFACE_RELEASE)
     {
         ULONG Index;
@@ -5853,7 +5881,13 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->Generation == Request.Generation &&
                 Publication->UpdateId == Request.UpdateId)
             {
-                if (Request.Action == DWM_DX_SURFACE_RELEASE || !Publication->Retained)
+                if (Request.Action == DWM_DX_SURFACE_IDLE)
+                {
+                    if (!Publication->Retained || !Publication->Delivered)
+                        return STATUS_INVALID_PARAMETER;
+                    IntCompositionIdleDxPublication(Publication);
+                }
+                else if (Request.Action == DWM_DX_SURFACE_RELEASE || !Publication->Retained)
                 {
                     IntCompositionCompleteDxPublication(Publication);
                 }
@@ -5872,7 +5906,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             }
         }
         /* A retained frame can already have been retired by teardown. */
-        if (Request.Action == DWM_DX_SURFACE_RELEASE)
+        if (Request.Action != DWM_DX_SURFACE_CONSUMED)
             return STATUS_NOT_FOUND;
         if (PsGetCurrentProcess() != g_DwmProcess)
             return STATUS_ACCESS_DENIED;
@@ -6089,10 +6123,12 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
 
             if (Supersede)
             {
-                /* A frame the compositor never received is released now;
-                 * one it received is released by the compositor. */
+                /* A frame the compositor never received or no longer reads
+                 * is released now; any other by the compositor. */
                 DWM_DX_PUBLICATION *Previous = IntCompositionCurrentDxPublication(Entry);
-                if (Previous != NULL && !Previous->Delivered)
+                if (Previous != NULL &&
+                    (!Previous->Delivered ||
+                     (Previous->Idle && !IntCompositionAnimatesDxPublication(Entry, Previous))))
                     IntCompositionCompleteDxPublication(Previous);
             }
             if (Entry->Redirect.DxReadyEvent != NULL)
@@ -6146,6 +6182,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->UpdateId = Request.UpdateId;
                 Publication->Retained = (Request.Flags & DWM_DX_PUBLISH_RETAINED) != 0;
                 Publication->Delivered = FALSE;
+                Publication->Idle = FALSE;
                 Entry->Redirect.DxPublication = (ULONG)(Publication - g_DxPublications) + 1;
                 /* The next frame damages the pending client layer itself. */
                 if (!Entry->Redirect.FrontValid)
