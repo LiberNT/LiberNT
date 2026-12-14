@@ -351,9 +351,9 @@ RunChildPolicyChild(VOID)
 static DWORD
 RunSignatureChild(VOID)
 {
-    DWORD Failures = 0, Error;
+    DWORD Failures = 0, Error, Length;
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY Policy;
-    WCHAR Path[MAX_PATH], *FileName;
+    WCHAR Path[MAX_PATH], *FileName, CommandLine[MAX_PATH * 2];
     HMODULE Module;
 
     ZeroMemory(&Policy, sizeof(Policy));
@@ -365,8 +365,14 @@ RunSignatureChild(VOID)
                    "GetProcessMitigationPolicy(Signature)", GetLastError());
     }
 
-    if (!GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
-        return Failures | CHILD_UNSIGNED_DLL_LOADED;
+    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (!Length || Length >= ARRAYSIZE(Path))
+        return Failures | CHILD_UNSIGNED_DLL_LOADED | CHILD_SIGNATURE_CHILD_CREATION_FAILED;
+
+    if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine),
+                                 L"\"%s\" Mitigations child noop", Path)))
+        return Failures | CHILD_SIGNATURE_CHILD_CREATION_FAILED;
+
     FileName = wcsrchr(Path, L'\\');
     if (!FileName || FAILED(StringCchCopyW(FileName + 1,
                                            ARRAYSIZE(Path) - (FileName + 1 - Path),
@@ -388,17 +394,8 @@ RunSignatureChild(VOID)
                    "unsigned DLL rejection error", Error);
     }
 
-    if (GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
-    {
-        WCHAR CommandLine[MAX_PATH * 2];
-
-        if (SUCCEEDED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine),
-                                      L"\"%s\" Mitigations child noop", Path)))
-        {
-            CheckChildCreationAllowed(&Failures, CommandLine,
-                                      "unsigned child process creation was blocked by signature policy");
-        }
-    }
+    CheckChildCreationAllowed(&Failures, CommandLine,
+                              "unsigned child process creation was blocked by signature policy");
 
     if (!GetSystemDirectoryW(Path, ARRAYSIZE(Path)) ||
         FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\version.dll")))
