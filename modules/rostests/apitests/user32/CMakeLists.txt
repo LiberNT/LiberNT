@@ -205,6 +205,7 @@ list(APPEND SOURCE
     WindowRegionFrame.c
     ShellWindowQueries.c
     ShellWindowZOrder.c
+    ShortIconFile.c
     ShowWindow.c
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
