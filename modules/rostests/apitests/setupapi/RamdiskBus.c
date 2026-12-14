@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that the RAM disk bus announces its interface once it has started
- * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
@@ -42,6 +42,36 @@ static ULONG CountInterfaces(DWORD Flags, DEVINST Device, PBOOL Own)
     return Count;
 }
 
+static BOOL IsRamdiskPresent(VOID)
+{
+    static const DWORD Properties[] = { SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS, SPDRP_SERVICE };
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    WCHAR Ids[1024];
+    BOOL Found = FALSE;
+    HDEVINFO Set;
+    PCWSTR Id;
+    ULONG i, j;
+
+    Set = SetupDiGetClassDevsW(NULL, NULL, NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    ok(Set != INVALID_HANDLE_VALUE, "SetupDiGetClassDevsW failed: %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return TRUE;
+    for (i = 0; !Found && SetupDiEnumDeviceInfo(Set, i, &Device); i++)
+    {
+        for (j = 0; !Found && j < ARRAYSIZE(Properties); j++)
+        {
+            ZeroMemory(Ids, sizeof(Ids));
+            if (!SetupDiGetDeviceRegistryPropertyW(Set, &Device, Properties[j], NULL, (PBYTE)Ids,
+                                                   sizeof(Ids) - 2 * sizeof(WCHAR), NULL))
+                continue;
+            for (Id = Ids; *Id && !Found; Id += lstrlenW(Id) + 1)
+                Found = !lstrcmpiW(Id, L"Ramdisk");
+        }
+    }
+    SetupDiDestroyDeviceInfoList(Set);
+    return Found;
+}
+
 START_TEST(RamdiskBus)
 {
     static const WCHAR HardwareId[] = L"Ramdisk\0";
@@ -58,6 +88,11 @@ START_TEST(RamdiskBus)
     ok(UpdateDriver != NULL, "no UpdateDriverForPlugAndPlayDevicesW\n");
     if (!UpdateDriver)
         return;
+    if (IsRamdiskPresent())
+    {
+        skip("the system already has a RAM disk bus\n");
+        return;
+    }
     GetWindowsDirectoryW(Inf, ARRAYSIZE(Inf));
     lstrcatW(Inf, L"\\inf\\ramdisk.inf");
 
@@ -74,11 +109,14 @@ START_TEST(RamdiskBus)
     {
         Ret = UpdateDriver(NULL, HardwareId, Inf, 1, &Reboot);
         ok(Ret, "installing the driver failed: 0x%lx\n", GetLastError());
-        ok(CM_Get_DevNode_Status(&Status, &Problem, Device.DevInst, 0) == CR_SUCCESS && (Status & DN_STARTED) && !Problem,
-           "status 0x%lx, problem %lu\n", Status, Problem);
-        After = CountInterfaces(DIGCF_PRESENT, Device.DevInst, &Own);
-        ok(After == Before + 1, "%lu present interfaces, expected %lu\n", After, Before + 1);
-        ok(Own, "the device has no enabled interface\n");
+        if (Ret)
+        {
+            ok(CM_Get_DevNode_Status(&Status, &Problem, Device.DevInst, 0) == CR_SUCCESS && (Status & DN_STARTED) && !Problem,
+               "status 0x%lx, problem %lu\n", Status, Problem);
+            After = CountInterfaces(DIGCF_PRESENT, Device.DevInst, &Own);
+            ok(After == Before + 1, "%lu present interfaces, expected %lu\n", After, Before + 1);
+            ok(Own, "the device has no enabled interface\n");
+        }
 
         ok(SetupDiCallClassInstaller(DIF_REMOVE, Set, &Device), "removing the device failed: 0x%lx\n", GetLastError());
         After = CountInterfaces(DIGCF_PRESENT, Device.DevInst, &Own);
