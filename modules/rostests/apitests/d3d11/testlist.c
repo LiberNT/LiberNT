@@ -25,6 +25,7 @@ extern void func_exit_busy(void);
 extern void func_hal_render(void);
 extern void func_hal_resource(void);
 extern void func_hazards(void);
+extern void func_held_release(void);
 extern void func_idle_wait(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
@@ -118,6 +119,7 @@ const struct test winetest_testlist[] =
     { "hal_render", func_hal_render },
     { "hal_resource", func_hal_resource },
     { "hazards", func_hazards },
+    { "held_release", func_held_release },
     { "idle_wait", func_idle_wait },
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },

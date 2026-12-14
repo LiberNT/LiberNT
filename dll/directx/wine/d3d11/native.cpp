@@ -184,6 +184,25 @@ static_assert(sizeof(NativeSharedResourceData) != sizeof(NativeSharedTextureData
         && sizeof(NativeSharedResourceData) != sizeof(DWM_DX_SHARED_SURFACE_INFO), "Shared runtime data sizes must differ");
 static HRESULT APIENTRY NativePresent(HANDLE, DXGIDDICB_PRESENT *);
 
+/* An object that was released while work of the immediate context waits for a fence. */
+class NativeRetired
+{
+public:
+    NativeRetired *next_retired = NULL;
+    bool retired = false;
+    virtual bool Reclaim() = 0;
+protected:
+    ~NativeRetired() {}
+};
+
+/* A fence wait of the immediate context that was not reached when it was queued. */
+struct NativeHold
+{
+    NativeHold *next;
+    class NativeFence *fence;
+    UINT64 value;
+};
+
 /* Weak entries preserve COM identity while an object is alive, including
  * private context bindings. Final child destruction and lookups share lock. */
 struct NativeStateCacheEntry
@@ -225,6 +244,8 @@ public:
     NativeRemovedState removed;
     IUnknown *on12 = NULL;
     class NativeFence *on12_fence = NULL;
+    NativeHold *holds = NULL;
+    NativeRetired *retired_first = NULL, *retired_last = NULL;
     UINT plane_slice = 0;
     UINT query_context = 1;
     HRESULT (WINAPI *signal_fence)(HANDLE, D3DKMT_HANDLE, UINT64) = NULL;
@@ -375,6 +396,10 @@ public:
     void ChildAddRef() { Retain(); InterlockedIncrement(&children); }
     void ChildRelease() { InterlockedDecrement(&children); MaybeDestroy(); Drop(); }
     void MaybeDestroy();
+    void HoldWork(class NativeFence *fence, UINT64 value);
+    void DropReachedHolds(bool all);
+    bool Retire(NativeRetired *object);
+    void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
     void BeginCall() { operation_error = removed.Reason(); }
@@ -1015,7 +1040,7 @@ public:
 static void NativeDropWeakBindings(NativeDevice *device, const void *object, const LONG *private_references);
 
 template<class Interface, const GUID *iid>
-class NativeChild : public Interface, public NativeAllocation
+class NativeChild : public Interface, public NativeAllocation, public NativeRetired
 {
 public:
     NativeDevice *device;
@@ -1040,15 +1065,24 @@ public:
         return static_cast<Facet *>(d3d10_facet)->Interface();
     }
     void Retain() { InterlockedIncrement(&private_references); }
+    /* A cache lookup may have taken the object back meanwhile. */
+    bool Reclaim() override
+    {
+        if (private_references) return false;
+        delete this;
+        return true;
+    }
     void Drop()
     {
         NativeDevice *owner = device;
+        if (owner->retired_first) owner->ReclaimRetired();
         {
             /* A cache lookup must not resurrect a child whose final private
              * reference is already being destroyed. ChildRelease stays outside
              * the guard because it may destroy the device and its lock. */
             NativeLock guard(owner);
             if (InterlockedDecrement(&private_references)) return;
+            if (owner->Retire(this)) return;
             delete this;
         }
         owner->ChildRelease();
@@ -3009,6 +3043,45 @@ void NativeDevice::MaybeDestroy()
         on12_fence = NULL;
         NativeDropFence(fence);
     }
+    clearing = true;
+    ReclaimRetired(true);
+    clearing = false;
+}
+
+/* The driver may finish the work that uses an object before it destroys it. While that work waits for a fence, the
+ * calling thread would wait with it, so the object is kept until the fence is reached. */
+bool NativeDevice::Retire(NativeRetired *object)
+{
+    DropReachedHolds(false);
+    if (!holds) return false;
+    if (object->retired) return true;
+    object->retired = true;
+    object->next_retired = NULL;
+    if (retired_last) retired_last->next_retired = object;
+    else retired_first = object;
+    retired_last = object;
+    return true;
+}
+
+void NativeDevice::ReclaimRetired(bool all)
+{
+    UINT reclaimed = 0;
+
+    Retain();
+    {
+        NativeLock guard(this);
+        DropReachedHolds(all);
+        while (!holds && retired_first)
+        {
+            NativeRetired *object = retired_first;
+            retired_first = object->next_retired;
+            if (!retired_first) retired_last = NULL;
+            object->retired = false;
+            if (object->Reclaim()) ++reclaimed;
+        }
+    }
+    while (reclaimed--) ChildRelease();
+    Drop();
 }
 
 ULONG STDMETHODCALLTYPE NativeDevice::Release()
@@ -6261,7 +6334,13 @@ void STDMETHODCALLTYPE NativeContext::ClearView(ID3D11View *view, const FLOAT co
     /* TODO: ClearView on video processor input/output and decoder output views */
 }
 
-void STDMETHODCALLTYPE NativeContext::Flush() { if (deferred) return; NativeLock guard(device); device->functions.pfnFlush(device->driver_device); }
+void STDMETHODCALLTYPE NativeContext::Flush()
+{
+    if (deferred) return;
+    NativeLock guard(device);
+    device->functions.pfnFlush(device->driver_device);
+    if (device->retired_first) device->ReclaimRetired();
+}
 
 D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE NativeContext::GetType() { return deferred ? D3D11_DEVICE_CONTEXT_DEFERRED : D3D11_DEVICE_CONTEXT_IMMEDIATE; }
 UINT STDMETHODCALLTYPE NativeContext::GetContextFlags() { return 0; }
