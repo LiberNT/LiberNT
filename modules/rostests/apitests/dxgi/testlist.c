@@ -36,6 +36,7 @@ extern void func_d3d10_bindings(void);
 extern void func_d3d10_create(void);
 extern void func_copy_regions(void);
 extern void func_adapter_outputs(void);
+extern void func_detached_output(void);
 extern void func_render_only(void);
 extern void func_counters(void);
 extern void func_query_order(void);
@@ -101,6 +102,7 @@ const struct test winetest_testlist[] =
     { "d3d10_create", func_d3d10_create },
     { "copy_regions", func_copy_regions },
     { "adapter_outputs", func_adapter_outputs },
+    { "detached_output", func_detached_output },
     { "render_only", func_render_only },
     { "counters", func_counters },
     { "query_order", func_query_order },

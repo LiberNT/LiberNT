@@ -137,6 +137,23 @@ HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUI
     return DXGI_ERROR_NOT_FOUND;
 }
 
+BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name)
+{
+    DISPLAY_DEVICEW device;
+    DWORD i;
+
+    memset(&device, 0, sizeof(device));
+    device.cb = sizeof(device);
+    for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
+    {
+        if (!lstrcmpiW(device.DeviceName, device_name))
+            return !(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+        memset(&device, 0, sizeof(device));
+        device.cb = sizeof(device);
+    }
+    return FALSE;
+}
+
 HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter = {0};
