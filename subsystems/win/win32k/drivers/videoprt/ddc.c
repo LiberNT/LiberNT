@@ -49,9 +49,12 @@ I2CWaitForClock(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c)
 
    for (i = 0; i < CLOCK_WAIT_LIMIT; i++)
      {
-        DELAY_HALF();
         if (READ_SCL() == HIGH)
-          return TRUE;
+          {
+             DELAY_HALF();
+             return TRUE;
+          }
+        DELAY_HALF();
      }
 
    WARN_(VIDEOPRT, "I2CWaitForClock: the device holds the clock\n");
@@ -72,7 +75,8 @@ I2CWrite(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, UCHAR Data)
         WRITE_SDA((Data & Bit) ? HIGH : LOW);
         DELAY_HALF();
         WRITE_SCL(HIGH);
-        DELAY_HALF();
+        if (!I2CWaitForClock(HwDeviceExtension, i2c))
+          return FALSE;
      }
 
    /* get ack */
@@ -106,7 +110,8 @@ I2CRead(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, BOOL Ack, PUCHAR Byte)
         WRITE_SCL(LOW);
         DELAY_HALF();
         WRITE_SCL(HIGH);
-        DELAY_HALF();
+        if (!I2CWaitForClock(HwDeviceExtension, i2c))
+          return FALSE;
         if (READ_SDA() == HIGH)
           Data |= Bit;
      }
@@ -131,7 +136,7 @@ I2CStop(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c)
    WRITE_SDA(LOW);
    DELAY_HALF();
    WRITE_SCL(HIGH);
-   DELAY_HALF();
+   I2CWaitForClock(HwDeviceExtension, i2c);
    WRITE_SDA(HIGH);
 }
 
@@ -171,7 +176,8 @@ I2CRepStart(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, UCHAR Address)
    WRITE_SDA(HIGH);
    DELAY_HALF();
    WRITE_SCL(HIGH);
-   DELAY_HALF();
+   if (!I2CWaitForClock(HwDeviceExtension, i2c))
+     return FALSE;
 
    return I2CStart(HwDeviceExtension, i2c, Address);
 }
