@@ -169,6 +169,7 @@ list(APPEND SOURCE
     InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
+    QueryInformationBufferProtect.c
     NtQueryInformationToken.c
     NtQueryKey.c
     NtQueryObject.c
