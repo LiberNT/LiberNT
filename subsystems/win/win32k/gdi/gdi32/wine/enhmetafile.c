@@ -465,10 +465,22 @@ UINT WINAPI GetEnhMetaFileHeader(
     size = emh->nSize;
     if (!buf) return size;
     size = min(size, bufsize);
+#ifdef __REACTOS__
+    size = min(size, emh->nBytes);
+#endif
     memmove(buf, emh, size);
     return size;
 }
 
+
+#ifdef __REACTOS__
+static BOOL EMF_HasDescription( const ENHMETAHEADER *emh )
+{
+    DWORD size = min(emh->nSize, emh->nBytes);
+
+    return emh->offDescription <= size && (ULONGLONG)emh->nDescription * sizeof(WCHAR) <= size - emh->offDescription;
+}
+#endif
 
 /*****************************************************************************
  *          GetEnhMetaFileDescriptionA  (GDI32.@)
@@ -487,6 +499,9 @@ UINT WINAPI GetEnhMetaFileDescriptionA(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
+#ifdef __REACTOS__
+     if(!EMF_HasDescription(emh)) return GDI_ERROR;
+#endif
      descrW = (WCHAR *) ((char *) emh + emh->offDescription);
      len = WideCharToMultiByte( CP_ACP, 0, descrW, emh->nDescription, NULL, 0, NULL, NULL );
 
@@ -517,6 +532,9 @@ UINT WINAPI GetEnhMetaFileDescriptionW(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
+#ifdef __REACTOS__
+     if(!EMF_HasDescription(emh)) return GDI_ERROR;
+#endif
      if (!buf || !size ) return emh->nDescription;
 
      memmove(buf, (char *) emh + emh->offDescription, min(size,emh->nDescription)*sizeof(WCHAR));
@@ -877,8 +895,6 @@ static BOOL emr_is_whole( const ENHMETARECORD *mr )
 {
     switch (mr->iType)
     {
-    case EMR_EOF:
-        { HAS_UP_TO(EMREOF, nSizeLast); return !rec->nPalEntries || emr_holds( mr, rec->offPalEntries, rec->nPalEntries, sizeof(PALETTEENTRY) ); }
     case EMR_GDICOMMENT:
         { HAS_UP_TO(EMRGDICOMMENT, Data); return emr_holds( mr, FIELD_OFFSET(EMRGDICOMMENT, Data), rec->cbData, 1 ); }
     case EMR_DRAWESCAPE:
@@ -3120,6 +3136,7 @@ typedef struct tagEMF_PaletteCopy
  *
  * NOTE: To be used by GetEnhMetaFilePaletteEntries only!
  */
+#ifndef __REACTOS__
 static INT CALLBACK cbEnhPaletteCopy( HDC a,
                                HANDLETABLE *b,
                                const ENHMETARECORD *lpEMR,
@@ -3147,6 +3164,25 @@ static INT CALLBACK cbEnhPaletteCopy( HDC a,
 
   return TRUE;
 }
+#else
+typedef struct
+{
+    DWORD count;
+    const PALETTEENTRY *entries;
+} EMF_palette;
+
+static INT CALLBACK find_palette( HDC hdc, HANDLETABLE *table, const ENHMETARECORD *mr, INT handles, LPARAM data )
+{
+    EMF_palette *palette = (EMF_palette *)data;
+    const EMREOF *eof = (const EMREOF *)mr;
+
+    if (mr->iType != EMR_EOF) return TRUE;
+    if (mr->nSize >= FIELD_OFFSET(EMREOF, nSizeLast) &&
+        emr_holds( mr, eof->offPalEntries, palette->count, sizeof(PALETTEENTRY) ))
+        palette->entries = (const PALETTEENTRY *)((const BYTE *)mr + eof->offPalEntries);
+    return FALSE;
+}
+#endif
 
 /*****************************************************************************
  *  GetEnhMetaFilePaletteEntries (GDI32.@)
@@ -3160,7 +3196,11 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
 					  LPPALETTEENTRY lpPe )
 {
   ENHMETAHEADER* enhHeader = EMF_GetEnhMetaHeader( hEmf );
+#ifdef __REACTOS__
+  EMF_palette palette;
+#else
   EMF_PaletteCopy infoForCallBack;
+#endif
 
   TRACE( "(%p,%d,%p)\n", hEmf, cEntries, lpPe );
 
@@ -3170,6 +3210,18 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
      this metafile. */
   if ( enhHeader->nPalEntries == 0 ) return 0;
 
+#ifdef __REACTOS__
+  /* The header says how many there are, and the last record where */
+  palette.count = enhHeader->nPalEntries;
+  palette.entries = NULL;
+  EnumEnhMetaFile( 0, hEmf, find_palette, &palette, NULL );
+  if ( !palette.entries ) return GDI_ERROR;
+  if ( !lpPe ) return palette.count;
+
+  cEntries = min( cEntries, palette.count );
+  memcpy( lpPe, palette.entries, cEntries * sizeof(*lpPe) );
+  return cEntries;
+#else
   /* Is the user requesting the number of palettes? */
   if ( lpPe == NULL ) return enhHeader->nPalEntries;
 
@@ -3190,6 +3242,7 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
   }
 
   return infoForCallBack.cEntries;
+#endif
 }
 
 /******************************************************************
