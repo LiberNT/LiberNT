@@ -1447,10 +1447,16 @@ DwmComposeLoop(HANDLE hStopEvent)
             g_originX = newOriginX;
             g_originY = newOriginY;
             DwmShadowInit(hdcScreen);
-            if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
+            if (!DwmGpuComposeIsActive())
             {
-                gpuStart.Started = TRUE;
-                DwmLog("DWM: native Direct3D compositor available\n");
+                InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+                if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
+                {
+                    DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                    goto Cleanup;
+                }
+                if (InitializeResult == DWM_GPU_INITIALIZE_READY)
+                    DwmLog("DWM: native Direct3D compositor available\n");
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
@@ -1470,10 +1476,16 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             gpuStart.Failures = 0;
             gpuStart.Last = GetTickCount();
-            if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
+            if (!DwmGpuComposeIsActive())
             {
-                gpuStart.Started = TRUE;
-                DwmLog("DWM: native Direct3D compositor available on the new output\n");
+                InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+                if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
+                {
+                    DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                    goto Cleanup;
+                }
+                if (InitializeResult == DWM_GPU_INITIALIZE_READY)
+                    DwmLog("DWM: native Direct3D compositor available on the new output\n");
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;

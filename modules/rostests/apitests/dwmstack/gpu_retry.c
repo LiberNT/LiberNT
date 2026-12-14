@@ -40,17 +40,19 @@ TestStart(void)
     ok_int(Start.Failures, 2);
 
     ZeroMemory(&Start, sizeof(Start));
-    for (Attempt = 1; Attempt < 6; Attempt++)
+    for (Attempt = 1; Attempt < DWM_GPU_START_MAX_FAILURES; Attempt++)
     {
         ok(DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_OUTPUT_FAILED, Attempt), "Gave up after %lu failures\n", Attempt);
         ok_int(Start.Failures, Attempt);
     }
-    ok(!DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_OUTPUT_FAILED, Attempt), "Did not give up after 6 failures\n");
+    ok(!DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_OUTPUT_FAILED, Attempt), "Did not give up after %u failures\n", DWM_GPU_START_MAX_FAILURES);
 
     Start.Started = TRUE;
-    ok_int(DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_OUTPUT_FAILED, 70), TRUE);
-    ok_int(DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_FAILED, 80), TRUE);
-    ok_int(Start.Failures, 6);
+    ok_int(DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_FAILED, 70), TRUE);
+    ok_int(Start.Failures, DWM_GPU_START_MAX_FAILURES + 1);
+    for (Attempt = 0; Attempt < DWM_GPU_RETRY_MAX_DOUBLINGS; Attempt++)
+        ok_int(DwmGpuStartContinues(&Start, DWM_GPU_INITIALIZE_OUTPUT_FAILED, 80), TRUE);
+    ok_int(Start.Failures, DWM_GPU_RETRY_MAX_DOUBLINGS);
 }
 
 START_TEST(gpu_retry)
