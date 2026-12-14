@@ -47,7 +47,8 @@ TitleChanged(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chi
     UNREFERENCED_PARAMETER(Time);
     if (ShownRoot || Object != OBJID_WINDOW || !GetClassNameW(Window, Class, _countof(Class)) ||
         lstrcmpW(Class, L"CabinetWClass") || !GetWindowTextW(Window, Title, _countof(Title)) ||
-        CompareStringW(LOCALE_INVARIANT, 0, Title, min(Length, lstrlenW(Title)), ExpectedTitle, Length) != CSTR_EQUAL)
+        CompareStringW(LOCALE_INVARIANT, 0, Title, min(Length, lstrlenW(Title)), ExpectedTitle, Length) != CSTR_EQUAL ||
+        (Title[Length] != UNICODE_NULL && Title[Length] != L' '))
         return;
     ShownRoot = Window;
     PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
@@ -56,11 +57,15 @@ TitleChanged(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chi
 static HWND
 OpenFolder(PCWSTR Path, PCWSTR Name)
 {
+    INT_PTR Result;
     MSG Message;
 
     ShownRoot = NULL;
     ExpectedTitle = Name;
-    ShellExecuteW(NULL, L"open", L"explorer.exe", Path, NULL, SW_SHOWNORMAL);
+    Result = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", Path, NULL, SW_SHOWNORMAL);
+    ok(Result > 32, "Explorer could not be started: %Id\n", Result);
+    if (Result <= 32)
+        return NULL;
     while (!ShownRoot && GetMessageW(&Message, NULL, 0, 0))
         DispatchMessageW(&Message);
     return ShownRoot;
@@ -132,6 +137,8 @@ START_TEST(LiveTheme)
     ok(pClear() == S_OK, "The LiberNT theme could not be selected\n");
     Live = OpenFolder(First, L"lntlive1");
     ok(Live != NULL, "The first folder window did not open\n");
+    if (!Live)
+        goto Done;
     ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
     Fresh = OpenFolder(Second, L"lntlive2");
     ok(Fresh != NULL, "The second folder window did not open\n");
