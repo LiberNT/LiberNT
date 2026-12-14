@@ -122,17 +122,23 @@ static void Test_OpenAdapterFromDisplayDeviceHdc(void)
     D3DKMT_CLOSEADAPTER CloseData;
     DISPLAY_DEVICEW Device;
     NTSTATUS Status;
+    DWORD Index;
     HDC hDC;
 
     LOAD_D3DKMT(D3DKMTOpenAdapterFromHdc);
     LOAD_D3DKMT(D3DKMTCloseAdapter);
 
-    memset(&Device, 0, sizeof(Device));
-    Device.cb = sizeof(Device);
-    if (!EnumDisplayDevicesW(NULL, 0, &Device, 0))
+    for (Index = 0;; Index++)
     {
-        skip("no display device\n");
-        return;
+        memset(&Device, 0, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+        {
+            skip("no display device on the desktop\n");
+            return;
+        }
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            break;
     }
     hDC = CreateDCW(NULL, Device.DeviceName, NULL, NULL);
     ok(hDC != NULL, "CreateDCW(%ls) failed with %lu\n", Device.DeviceName, GetLastError());
@@ -148,7 +154,8 @@ static void Test_OpenAdapterFromDisplayDeviceHdc(void)
         return;
     ok(OpenData.hAdapter != 0, "OpenAdapterFromHdc returned zero handle\n");
     ok(OpenData.AdapterLuid.LowPart != 0 || OpenData.AdapterLuid.HighPart != 0, "Adapter LUID is zero\n");
-    ok(OpenData.VidPnSourceId == 0, "first display device has source %u\n", OpenData.VidPnSourceId);
+    if (Index == 0)
+        ok(OpenData.VidPnSourceId == 0, "first display device has source %u\n", OpenData.VidPnSourceId);
 
     memset(&CloseData, 0, sizeof(CloseData));
     CloseData.hAdapter = OpenData.hAdapter;
@@ -169,7 +176,7 @@ static void Test_OpenAdapterFromGdiDisplayName(void)
 
     /* Valid display name */
     memset(&OpenData, 0, sizeof(OpenData));
-    wcscpy(OpenData.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&OpenData.DeviceName);
     Status = pfnD3DKMTOpenAdapterFromGdiDisplayName(&OpenData);
 
     if (Status == STATUS_PROCEDURE_NOT_FOUND || Status == STATUS_UNSUCCESSFUL)
