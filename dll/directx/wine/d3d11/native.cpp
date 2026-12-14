@@ -1479,6 +1479,8 @@ HRESULT STDMETHODCALLTYPE NativeKeyedMutex::ReleaseSync(UINT64 key)
     if (SUCCEEDED(hr)) ++fence_value;
     else
     {
+        static LONG reported;
+        if (!InterlockedExchange(&reported, 1)) ERR("No GPU signal for a keyed mutex, waiting for the device instead, hr %#lx.\n", hr);
         D3DKMT_WAITFORIDLE idle = {};
         idle.hDevice = device->km_device;
         status = D3DKMTWaitForIdle(&idle);
