@@ -68,6 +68,7 @@ typedef struct _ARM_LOADER_STATE
     ULONG DeviceWindowUsed;
     ULONGLONG EarlyUartPhysical;
     ULONG EarlyUartAddress;
+    ULONG FramebufferAddress;
     const VOID *DeviceTree;
     ULONG DeviceTreeSize;
     BOOLEAN Ready;
@@ -593,6 +594,39 @@ ArmDiscoverEarlyUart(VOID)
         ArmLoader.EarlyUartPhysical = Address;
 }
 
+/* A screen debug boot has no log once the kernel runs: the kernel marks its progress on the framebuffer through this view. */
+static
+VOID
+ArmMapScreen(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PLOADER_PARAMETER_EXTENSION Extension;
+    PLOADER_PARAMETER_FRAMEBUFFER Screen;
+    ULONGLONG Base, Size;
+
+    if (!FwDebugScreen || !LoaderBlock->Extension)
+        return;
+
+    Extension = VaToPa(LoaderBlock->Extension);
+    if (Extension->Size < RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, GopFramebuffer))
+        return;
+
+    Screen = &Extension->GopFramebuffer;
+    Base = (ULONGLONG)Screen->FrameBufferBase.QuadPart;
+    Size = (ULONGLONG)Screen->PixelsPerScanLine * Screen->VerticalResolution * sizeof(ULONG);
+    if (Base == 0 || Screen->PixelFormat != 32 || Screen->PixelsPerScanLine < Screen->HorizontalResolution ||
+        Size == 0 || Size > Screen->FrameBufferSize || Base + Size > ARM_MAX_PHYSICAL)
+    {
+        return;
+    }
+
+    ArmLoader.FramebufferAddress =
+        ArmReserveDeviceWindow(Base,
+                               (ULONG)(((Base & (MM_PAGE_SIZE - 1)) + Size + MM_PAGE_SIZE - 1) >> MM_PAGE_SHIFT),
+                               ARM_PTE_DEVICE);
+    OslTrace("OS loader: framebuffer %I64x mapped for the kernel at %lx", Base, ArmLoader.FramebufferAddress);
+}
+
 static
 PVOID
 ArmAllocateResident(
@@ -671,6 +705,7 @@ WinLdrSetupMachineDependent(
         return;
 
     ArmDiscoverEarlyUart();
+    ArmMapScreen(LoaderBlock);
 
     LoaderBlock->KernelStack = (ULONG_PTR)PaToVa((PUCHAR)ArmLoader.KernelStack + KERNEL_STACK_SIZE);
     LoaderBlock->Prcb = (ULONG_PTR)PaToVa((PUCHAR)ArmLoader.Pcr + FIELD_OFFSET(KIPCR, Prcb));
@@ -692,6 +727,7 @@ WinLdrSetupMachineDependent(
     Payload->EarlyUartPhysical = ArmLoader.EarlyUartPhysical;
     Payload->EarlyUartAddress = ArmLoader.EarlyUartAddress;
     Payload->EarlyUartInterface = ArmLoader.EarlyUartAddress ? ARM_EARLY_UART_PL011 : ARM_EARLY_UART_NONE;
+    Payload->FramebufferAddress = ArmLoader.FramebufferAddress;
     if (ArmLoader.DeviceTree)
     {
         Payload->DeviceTree = (ULONG_PTR)PaToVa((PVOID)ArmLoader.DeviceTree);

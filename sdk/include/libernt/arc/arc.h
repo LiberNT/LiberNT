@@ -873,6 +873,7 @@ typedef struct _ARM_LOADER_BLOCK
     ULONGLONG DeviceTree;
     ULONG DeviceTreeSize;
     ULONG DeviceWindowUsed;
+    ULONG FramebufferAddress;           /* Device window view of the GOP framebuffer on a screen debug boot, 0 if none. */
 #else
     ULONG PlaceHolder;
 #endif
