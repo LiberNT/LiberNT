@@ -3,6 +3,7 @@ list(APPEND SOURCE
     common.c
     decoupled.c
     Firmware.c
+    Marshal.c
     PhysicalMemory.c
     ProcessCommandLine.c
     Projection.c
