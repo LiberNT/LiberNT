@@ -3071,7 +3071,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         context->Rip += prefix_length;
         return EXCEPTION_CONTINUE_EXECUTION;
     }
-    if (vex_operands && integer_destination && !single_float_integer_source &&
+    if (integer_destination && !single_float_integer_source &&
         (cause_flags & 1) && convert_result_outside_i32(operand2, operation == _FpCodeConvertTrunc))
     {
         write_context_gp_register(context, destination, 0x80000000);
