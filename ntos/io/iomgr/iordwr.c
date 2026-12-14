@@ -1919,6 +1919,90 @@ NtNotifyChangeDirectoryFileEx(
                                     (ULONG)DirectoryNotifyInformationClass);
 }
 
+#define IOP_MAXIMUM_USER_PATTERN_LENGTH 0x200
+
+static
+NTSTATUS
+IopCaptureDirectoryPattern(
+    _In_opt_ PUNICODE_STRING FileName,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Outptr_result_maybenull_ PUNICODE_STRING *CapturedPattern)
+{
+    UNICODE_STRING Name;
+    PUNICODE_STRING Pattern;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    *CapturedPattern = NULL;
+
+    if (FileName == NULL) return STATUS_SUCCESS;
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            Name = ProbeForReadUnicodeString(FileName);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+    else
+    {
+        Name = *FileName;
+    }
+
+    if (Name.Length % sizeof(WCHAR) != 0) return STATUS_INVALID_PARAMETER;
+    if (Name.Length == 0) return STATUS_SUCCESS;
+
+    if (PreviousMode != KernelMode && Name.Length >= IOP_MAXIMUM_USER_PATTERN_LENGTH)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Pattern = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE,
+                                         sizeof(*Pattern) + Name.Length,
+                                         TAG_IO_DIRECTORY_PATTERN);
+    if (Pattern == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Pattern->Length = Name.Length;
+    Pattern->MaximumLength = Name.Length;
+    Pattern->Buffer = (PWCH)(Pattern + 1);
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode) ProbeForRead(Name.Buffer, Name.Length, sizeof(UCHAR));
+        RtlCopyMemory(Pattern->Buffer, Name.Buffer, Name.Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Pattern, TAG_IO_DIRECTORY_PATTERN);
+        return Status;
+    }
+
+    *CapturedPattern = Pattern;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+IopAbortDirectoryRequest(
+    _In_ PIOP_REQUEST Request,
+    _In_opt_ PUNICODE_STRING Pattern)
+{
+    IopAbortRequest(Request);
+    if (Pattern != NULL) ExFreePoolWithTag(Pattern, TAG_IO_DIRECTORY_PATTERN);
+}
+
 static
 NTSTATUS
 IopQueryDirectoryFile(
@@ -1933,7 +2017,7 @@ IopQueryDirectoryFile(
     _In_ ULONG QueryFlags,
     _In_opt_ PUNICODE_STRING FileName)
 {
-    UNICODE_STRING CapturedName;
+    PUNICODE_STRING Pattern;
     IOP_REQUEST Request;
     NTSTATUS Status;
     PIRP Irp;
@@ -1952,7 +2036,8 @@ IopQueryDirectoryFile(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    RtlInitEmptyUnicodeString(&CapturedName, NULL, 0);
+    Status = IopCaptureDirectoryPattern(FileName, ExGetPreviousMode(), &Pattern);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = IopBeginRequest(&Request,
                              FileHandle,
@@ -1961,44 +2046,20 @@ IopQueryDirectoryFile(
                              IoStatusBlock,
                              IRP_MJ_DIRECTORY_CONTROL,
                              TRUE);
-    if (Status != STATUS_SUCCESS) return Status;
+    if (Status != STATUS_SUCCESS)
+    {
+        if (Pattern != NULL) ExFreePoolWithTag(Pattern, TAG_IO_DIRECTORY_PATTERN);
+        return Status;
+    }
 
     Status = IopSetAsyncParameters(&Request, ApcRoutine, ApcContext);
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        if (Pattern != NULL) ExFreePoolWithTag(Pattern, TAG_IO_DIRECTORY_PATTERN);
+        return Status;
+    }
 
     Irp = Request.Irp;
-
-    if (FileName != NULL)
-    {
-        if (Request.PreviousMode != KernelMode)
-        {
-            _SEH2_TRY
-            {
-                CapturedName = ProbeForReadUnicodeString(FileName);
-                if (CapturedName.Length != 0)
-                {
-                    ProbeForRead(CapturedName.Buffer,
-                                 CapturedName.Length,
-                                 sizeof(WCHAR));
-                }
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                Status = _SEH2_GetExceptionCode();
-            }
-            _SEH2_END;
-
-            if (!NT_SUCCESS(Status))
-            {
-                IopAbortRequest(&Request);
-                return Status;
-            }
-        }
-        else
-        {
-            CapturedName = *FileName;
-        }
-    }
 
     Irp->Flags = IRP_BUFFERED_IO | IRP_DEFER_IO_COMPLETION;
 
@@ -2007,8 +2068,7 @@ IopQueryDirectoryFile(
     Request.StackPtr->Parameters.QueryDirectory.Length = Length;
     Request.StackPtr->Parameters.QueryDirectory.FileInformationClass =
         FileInformationClass;
-    Request.StackPtr->Parameters.QueryDirectory.FileName =
-        (FileName != NULL) ? &CapturedName : NULL;
+    Request.StackPtr->Parameters.QueryDirectory.FileName = Pattern;
     Request.StackPtr->Parameters.QueryDirectory.FileIndex = 0;
 
     Irp->UserBuffer = FileInformation;
@@ -2021,7 +2081,7 @@ IopQueryDirectoryFile(
                                                                      TAG_IOBUF);
         if (Irp->AssociatedIrp.SystemBuffer == NULL)
         {
-            IopAbortRequest(&Request);
+            IopAbortDirectoryRequest(&Request, Pattern);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         Irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER | IRP_INPUT_OPERATION | IRP_DEFER_IO_COMPLETION;
@@ -2031,7 +2091,7 @@ IopQueryDirectoryFile(
         Mdl = IoAllocateMdl(FileInformation, Length, FALSE, TRUE, Irp);
         if (Mdl == NULL)
         {
-            IopAbortRequest(&Request);
+            IopAbortDirectoryRequest(&Request, Pattern);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -2047,7 +2107,7 @@ IopQueryDirectoryFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortRequest(&Request);
+            IopAbortDirectoryRequest(&Request, Pattern);
             return Status;
         }
     }
@@ -2065,10 +2125,13 @@ IopQueryDirectoryFile(
 
         if (!NT_SUCCESS(Status))
         {
-            IopAbortRequest(&Request);
+            IopAbortDirectoryRequest(&Request, Pattern);
             return Status;
         }
     }
+
+    ASSERT(Irp->Tail.Overlay.AuxiliaryBuffer == NULL);
+    Irp->Tail.Overlay.AuxiliaryBuffer = (PVOID)Pattern;
 
     return IopIssueRequest(&Request, IopOtherTransfer);
 }
