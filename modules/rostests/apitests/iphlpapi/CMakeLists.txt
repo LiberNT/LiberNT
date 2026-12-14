@@ -17,6 +17,7 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
+    IcmpRequestFlags.c
     IfPacketCounters.c
     icmp.c
     icmp_echo.c
