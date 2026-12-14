@@ -2,7 +2,7 @@
 #include <authz.h>
 
 static BOOL
-HasEnabledAuditPrivilege(void)
+QueryAuditPrivilege(BOOL *Enabled)
 {
     TOKEN_PRIVILEGES *Privileges;
     LUID AuditLuid;
@@ -10,6 +10,8 @@ HasEnabledAuditPrivilege(void)
     DWORD Size = 0;
     DWORD i;
     BOOL Result = FALSE;
+
+    *Enabled = FALSE;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
         return FALSE;
@@ -20,7 +22,12 @@ HasEnabledAuditPrivilege(void)
         return FALSE;
     }
 
-    GetTokenInformation(Token, TokenPrivileges, NULL, 0, &Size);
+    if (GetTokenInformation(Token, TokenPrivileges, NULL, 0, &Size) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || !Size)
+    {
+        CloseHandle(Token);
+        return FALSE;
+    }
     Privileges = HeapAlloc(GetProcessHeap(), 0, Size);
     if (Privileges == NULL)
     {
@@ -30,12 +37,13 @@ HasEnabledAuditPrivilege(void)
 
     if (GetTokenInformation(Token, TokenPrivileges, Privileges, Size, &Size))
     {
+        Result = TRUE;
         for (i = 0; i < Privileges->PrivilegeCount; i++)
         {
             if (Privileges->Privileges[i].Luid.LowPart == AuditLuid.LowPart &&
                 Privileges->Privileges[i].Luid.HighPart == AuditLuid.HighPart)
             {
-                Result = (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) != 0;
+                *Enabled = (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) != 0;
                 break;
             }
         }
@@ -49,7 +57,8 @@ HasEnabledAuditPrivilege(void)
 START_TEST(ResourceManager)
 {
     AUTHZ_RESOURCE_MANAGER_HANDLE Manager = NULL;
-    BOOL AuditEnabled = HasEnabledAuditPrivilege();
+    BOOL AuditEnabled;
+    DWORD Error;
     BOOL Success;
 
     Manager = NULL;
@@ -64,6 +73,12 @@ START_TEST(ResourceManager)
     if (Manager)
         ok(AuthzFreeResourceManager(Manager), "AuthzFreeResourceManager failed\n");
 
+    if (!QueryAuditPrivilege(&AuditEnabled))
+    {
+        skip("Cannot determine the audit privilege state\n");
+        return;
+    }
+
     Manager = NULL;
     SetLastError(ERROR_SUCCESS);
     Success = AuthzInitializeResourceManager(0,
@@ -72,6 +87,7 @@ START_TEST(ResourceManager)
                                              NULL,
                                              L"apitest",
                                              &Manager);
+    Error = GetLastError();
     if (AuditEnabled)
     {
         ok(Success, "AuthzInitializeResourceManager(0) failed with SeAuditPrivilege enabled, gle=%lu\n", GetLastError());
@@ -83,7 +99,7 @@ START_TEST(ResourceManager)
     {
         ok(!Success, "AuthzInitializeResourceManager(0) succeeded without SeAuditPrivilege enabled\n");
         ok(Manager == NULL, "failed auditing initialization returned a handle\n");
-        ok(GetLastError() == ERROR_PRIVILEGE_NOT_HELD,
-           "expected ERROR_PRIVILEGE_NOT_HELD, got gle=%lu\n", GetLastError());
+        ok(Error == ERROR_PRIVILEGE_NOT_HELD,
+           "expected ERROR_PRIVILEGE_NOT_HELD, got gle=%lu\n", Error);
     }
 }
