@@ -156,6 +156,7 @@ list(APPEND SOURCE
     NestedWindowPos.c
     NcMetricsNoWait.c
     NcMetricsSize.c
+    NcPaintNoForeground.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
@@ -196,6 +197,7 @@ list(APPEND SOURCE
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
     SetParent.c
