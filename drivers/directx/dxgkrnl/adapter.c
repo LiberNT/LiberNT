@@ -4066,7 +4066,16 @@ DxgkPrepareTrackedDmaBuffer(
 #endif
     if (Args->hSignalSyncObject != 0)
     {
-        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->Device, &Entry->SignalSyncObjectReference);
+        if (Args->SignalDevice != NULL)
+        {
+            if (!DxgkReferenceDevice(Args->SignalDevice))
+            {
+                DxgkCancelTrackedDmaBuffer(Entry);
+                return STATUS_DELETE_PENDING;
+            }
+            Entry->SignalDevice = Args->SignalDevice;
+        }
+        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device, &Entry->SignalSyncObjectReference);
         if (!NT_SUCCESS(Status))
         {
             DxgkCancelTrackedDmaBuffer(Entry);
@@ -4824,7 +4833,7 @@ DxgkpFreeTrackedDmaBufferEntry(
      * park without another wakeup.
      */
     if (WakeOrderedWaits)
-        DxgkContextOrderWakeDevice(Entry->Device);
+        DxgkContextOrderWakeDevice(Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device);
 
     DeviceWorkOwned = DxgkTrackedWorkCoreOwnsDeviceWork(&Entry->TrackedWork);
     ExternalCleanupOwned = DxgkTrackedWorkCoreOwnsExternalCleanup(&Entry->TrackedWork);
@@ -4923,6 +4932,8 @@ DxgkpFreeTrackedDmaBufferEntry(
     if (DeviceWorkOwned)
         DxgkDeviceWorkDestroy(Entry->DeviceWork);
     Entry->DeviceWork = NULL;
+    if (Entry->SignalDevice != NULL)
+        DxgkDereferenceDevice(Entry->SignalDevice);
     if (Entry->Device != NULL)
         DxgkDereferenceDevice(Entry->Device);
     ExFreePoolWithTag(Entry, TAG_DXGK_SUBMITDMA);

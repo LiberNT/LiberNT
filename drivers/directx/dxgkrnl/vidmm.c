@@ -7557,6 +7557,7 @@ DxgkpVidMmDestroyBatchWorker(
                                                   0,
                                                   0,
                                                   0,
+                                                  NULL,
                                                   &PagingFenceId,
                                                   &Queued)))
             {
@@ -10145,6 +10146,7 @@ DxgkpCreateAllocationWithAccessModeVariant(
     D3DKMT_HANDLE InputDevice;
     D3DKMT_HANDLE InputResource;
     UINT InputAllocationCount;
+    LONG UpdateSequence = 0;
     UINT RollbackCount;
     UINT i;
     UINT j;
@@ -10318,6 +10320,18 @@ DxgkpCreateAllocationWithAccessModeVariant(
         TotalPrivateSize += PrivateCaptures[i].Size;
     }
 
+    if (InfoVersion == DxgkpAllocationInfoVersion2)
+    {
+        PDXGKRNL_ADAPTER Adapter;
+        PDXGKRNL_DEVICE Device = DxgkpVidMmFindDeviceByHandle(InputDevice, &Adapter);
+
+        if (Device != NULL)
+        {
+            if (Device->ProcessRecord != NULL)
+                UpdateSequence = InterlockedCompareExchange(&Device->ProcessRecord->PageTableUpdateSequence, 0, 0);
+            DxgkDereferenceDevice(Device);
+        }
+    }
     Status = DxgkpCreateAllocationCaptured(&Captured,
                                             InfoVersion,
                                             SystemMemoryMode);
@@ -10365,7 +10379,8 @@ DxgkpCreateAllocationWithAccessModeVariant(
             goto Rollback;
         }
         /* Paging retirement must not hold the creation transaction or resource lock. */
-        if (Device->ProcessRecord != NULL && DxgkGpuVaCpuUpdatable(Adapter))
+        if (Device->ProcessRecord != NULL && DxgkGpuVaCpuUpdatable(Adapter) &&
+            InterlockedCompareExchange(&Device->ProcessRecord->PageTableUpdateSequence, 0, 0) != UpdateSequence)
         {
             Status = DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
         }
@@ -11015,6 +11030,7 @@ DxgkpVidMmEvictOwned(
                                             1,
                                             0,
                                             0,
+                                            NULL,
                                             &PagingFenceId,
                                             &Queued);
         }
@@ -14250,6 +14266,7 @@ DxgkVidMmMakeResidentBatch(
                                         PagingOperationCount,
                                         hPagingSyncObject,
                                         PagingFenceValue,
+                                        NULL,
                                         &PagingFenceId,
                                         &PagingQueued);
         if (!NT_SUCCESS(Status))
@@ -14523,6 +14540,7 @@ DxgkVidMmEvictBatch(
                                         PagingOperationCount,
                                         0,
                                         0,
+                                        NULL,
                                         &PagingFenceId,
                                         &PagingQueued);
         if (!NT_SUCCESS(Status))
