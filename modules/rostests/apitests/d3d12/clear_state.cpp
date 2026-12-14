@@ -58,12 +58,12 @@ static ID3D12PipelineState *CreatePipeline(STATE_TEST *Test, const DWORD *Code, 
         struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; ID3D12RootSignature *Signature; } Root;
         struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_SHADER_BYTECODE Code; } Vertex;
         struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_SHADER_BYTECODE Code; } Pixel;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_BLEND_DESC Desc; } Blend;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_RASTERIZER_DESC Desc; } Rasterizer;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_DEPTH_STENCIL_DESC1 Desc; } DepthStencil;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_PRIMITIVE_TOPOLOGY_TYPE Topology; } Primitive;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_RT_FORMAT_ARRAY Formats; } Targets;
-        __declspec(align(8)) struct { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; DXGI_FORMAT Format; } DepthFormat;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_BLEND_DESC Desc; } Blend;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_RASTERIZER_DESC Desc; } Rasterizer;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_DEPTH_STENCIL_DESC1 Desc; } DepthStencil;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_PRIMITIVE_TOPOLOGY_TYPE Topology; } Primitive;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; D3D12_RT_FORMAT_ARRAY Formats; } Targets;
+        struct alignas(void *) { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type; DXGI_FORMAT Format; } DepthFormat;
     } Stream;
     D3D12_PIPELINE_STATE_STREAM_DESC Desc = { sizeof(Stream), &Stream };
     ID3D12PipelineState *Pipeline = NULL;
