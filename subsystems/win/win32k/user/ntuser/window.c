@@ -3600,6 +3600,7 @@ NtUserFindWindowEx(HWND hwndParent,
    HWND Desktop, Ret = NULL;
    BOOL DoMessageWnd = FALSE;
    RTL_ATOM ClassAtom = (RTL_ATOM)0;
+   PWSTR volatile NameBuffer = NULL;
 
    TRACE("Enter NtUserFindWindowEx\n");
    UserEnterShared();
@@ -3639,6 +3640,14 @@ NtUserFindWindowEx(HWND hwndParent,
                    ProbeForRead(WindowName.Buffer,
                                 WindowName.Length,
                                 sizeof(WCHAR));
+                   NameBuffer = ExAllocatePoolWithTag(PagedPool, WindowName.Length, TAG_STRING);
+                   if (!NameBuffer)
+                   {
+                       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                       _SEH2_YIELD(goto Exit);
+                   }
+                   RtlCopyMemory(NameBuffer, WindowName.Buffer, WindowName.Length);
+                   WindowName.Buffer = NameBuffer;
                }
            }
        }
@@ -3778,6 +3787,8 @@ NtUserFindWindowEx(HWND hwndParent,
    _SEH2_END;
 
 Exit:
+   if (NameBuffer)
+      ExFreePoolWithTag(NameBuffer, TAG_STRING);
    TRACE("Leave NtUserFindWindowEx, ret %p\n", Ret);
    UserLeave();
    return Ret;
