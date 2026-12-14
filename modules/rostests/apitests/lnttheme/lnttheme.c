@@ -4594,7 +4594,7 @@ RenderThemeMetrics(PCWSTR Output)
     if (File == INVALID_HANDLE_VALUE || !pReapply)
         ExitProcess(1);
     Switch = GetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL, 0) != 0;
-    if (!ReadColorTables(&Saved))
+    if (Switch && !ReadColorTables(&Saved))
         ExitProcess(3);
     if (Switch)
     {
@@ -4637,12 +4637,7 @@ RenderThemeMetrics(PCWSTR Output)
     }
     for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
     {
-        /* The default style has no values for COLOR_APPWORKSPACE and 25, the alternate button face, so both stay */
-        if (!Switch && (Index == COLOR_APPWORKSPACE || Index == 25) &&
-            Applied.Live[Index] == Saved.Live[Index])
-            wsprintfA(Line, "color %d kept\n", Index);
-        else
-            wsprintfA(Line, "color %d %06lx\n", Index, Applied.Live[Index]);
+        wsprintfA(Line, "color %d %06lx\n", Index, Applied.Live[Index]);
         WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
     }
     wsprintfA(Line, "values %lu\n", pCount ? pCount() - Before : 0);
