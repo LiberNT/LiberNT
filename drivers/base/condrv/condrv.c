@@ -2853,7 +2853,9 @@ CdWinCreateObject(
 
     ASSERT(Stack->Parameters.Create.SecurityContext);
     Information.ObjectType = ObjectType;
-    Information.ShareMode = Stack->Parameters.Create.ShareAccess;
+    /* Only the creator of a new screen buffer chooses how it is shared */
+    Information.ShareMode = (ObjectType == CD_IO_OBJECT_NEW_OUTPUT) ? Stack->Parameters.Create.ShareAccess
+                                                                    : FILE_SHARE_READ | FILE_SHARE_WRITE;
     Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     Information.DesiredAccess = ((Access & (GENERIC_READ | FILE_READ_DATA)) ? GENERIC_READ : 0) |
                                 ((Access & (GENERIC_WRITE | FILE_WRITE_DATA)) ? GENERIC_WRITE : 0);
