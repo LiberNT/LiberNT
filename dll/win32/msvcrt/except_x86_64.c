@@ -2852,6 +2852,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
             memcpy(&value32, &context->FltSave.XmmRegisters[source].Low, sizeof(value32));
             *operand2 = value32;
         }
+        else if (*packed_mmx_integer_source)
+            memcpy(operand2, &context->FltSave.FloatRegisters[source].Low, sizeof(*operand2));
         else
             memcpy(operand2, &context->FltSave.XmmRegisters[source].Low, sizeof(*operand2));
         if (*packed_double_operands || *packed_single_operands || *packed_double_integer_source ||
@@ -3306,8 +3308,6 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         unsigned char packed_result[16];
         unsigned char packed_source[sizeof(operand2)];
 
-        if (!source_memory)
-            return EXCEPTION_CONTINUE_SEARCH;
         memcpy(packed_source, &operand2, sizeof(packed_source));
         memcpy(packed_result, &context->FltSave.XmmRegisters[destination].Low,
                sizeof(packed_result));
