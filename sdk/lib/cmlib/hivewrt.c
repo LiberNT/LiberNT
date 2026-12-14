@@ -206,8 +206,17 @@ HvpBuildLogEntry(
     }
     RtlZeroMemory(Flush->Buffer, Flush->BufferSize);
 
-    if (Append && Flush->NewCycle)
+    /*
+     * A failed reconciliation may already have published a clean header.
+     * Before acknowledging newer log data, mark the primary dirty again.
+     * Keep the start of the original cycle: replay rejects a log whose
+     * first sequence precedes the primary's secondary sequence.
+     */
+    if (Append && (Flush->NewCycle || RegistryHive->BaseBlockDirty))
     {
+        ULONG FirstSequence = Flush->NewCycle ? Flush->Sequence :
+                              RegistryHive->CurrentLogMinimumSequence;
+
         Flush->PrimaryHeader = RegistryHive->Allocate(sizeof(HBASE_BLOCK), TRUE, TAG_CM);
         if (!Flush->PrimaryHeader)
         {
@@ -216,8 +225,8 @@ HvpBuildLogEntry(
         }
         RtlCopyMemory(Flush->PrimaryHeader, BaseBlock, sizeof(HBASE_BLOCK));
         Flush->PrimaryHeader->Type = HFILE_TYPE_PRIMARY;
-        Flush->PrimaryHeader->Sequence1 = Flush->Sequence;
-        Flush->PrimaryHeader->Sequence2 = Flush->Sequence - 1;
+        Flush->PrimaryHeader->Sequence1 = FirstSequence;
+        Flush->PrimaryHeader->Sequence2 = FirstSequence - 1;
         Flush->PrimaryHeader->CheckSum = HvpHiveHeaderChecksum(Flush->PrimaryHeader);
     }
 
@@ -322,8 +331,13 @@ HvpCommitLogEntry(
 
     ASSERT(BaseBlock->Sequence1 == BaseBlock->Sequence2);
     ASSERT(Flush->Sequence == BaseBlock->Sequence1 + 1);
+    if (Flush->NewCycle)
+        RegistryHive->CurrentLogMinimumSequence = Flush->Sequence;
     if (Flush->PrimaryHeader)
+    {
         BaseBlock->Type = HFILE_TYPE_PRIMARY;
+        RegistryHive->BaseBlockDirty = FALSE;
+    }
     BaseBlock->Sequence1 = Flush->Sequence;
     BaseBlock->Sequence2 = Flush->Sequence;
     BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
@@ -548,9 +562,11 @@ HvpReconcileHive(
 
     if (!HvpWriteHive(RegistryHive, TRUE, HFILE_TYPE_PRIMARY, TRUE, &RegistryHive->UnreconciledVector))
     {
+        RegistryHive->BaseBlockDirty = TRUE;
         return FALSE;
     }
 
+    RegistryHive->BaseBlockDirty = FALSE;
     RtlClearAllBits(&RegistryHive->UnreconciledVector);
     RegistryHive->UnreconciledCount = 0;
     RegistryHive->CurrentLogOffset = 0;
@@ -624,7 +640,8 @@ HvSyncHive(
     HasLog = LogOnly;
     if (LogOnly && !HvpPrepareUnreconciledVector(RegistryHive))
     {
-        if (RegistryHive->CurrentLogOffset && !HvpReconcileHive(RegistryHive))
+        /* Never reconcile a pending log using newer, not yet logged blocks. */
+        if (RegistryHive->CurrentLogOffset)
         {
             IoSetThreadHardErrorMode(HardErrors);
             return FALSE;
