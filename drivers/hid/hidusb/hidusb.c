@@ -1966,6 +1966,10 @@ Hid_SelectConfiguration(
             RtlCopyMemory(HidDeviceExtension->InterfaceInfo, &Urb->UrbSelectConfiguration.Interface, Urb->UrbSelectConfiguration.Interface.Length);
             InterlockedExchange(&HidDeviceExtension->ConfigurationActive, 1);
         }
+        else
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
     }
 
     //
