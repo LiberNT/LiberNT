@@ -14902,6 +14902,23 @@ DxgkpCallVsyncControl(
 }
 
 static NTSTATUS
+DxgkpEnableVsyncLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeReadStateMutex(&Adapter->VsyncControlMutex) <= 0);
+
+    /* Recorded before the call, so that DxgkEndKmdExclusive cannot miss a request that it still blocked. */
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 1);
+    Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+    if (Status != STATUS_DELETE_PENDING)
+        InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
+    return Status;
+}
+
+static NTSTATUS
 DxgkpSetVsyncInterruptState(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_CRTC_VSYNC_STATE VsyncState)
@@ -14914,7 +14931,7 @@ DxgkpSetVsyncInterruptState(
         return STATUS_INVALID_PARAMETER;
 
     KeWaitForSingleObject(&Adapter->VsyncControlMutex, Executive, KernelMode, FALSE, NULL);
-    Status = DxgkpCallVsyncControl(Adapter, VsyncState);
+    Status = VsyncState == DXGK_VSYNC_ENABLE ? DxgkpEnableVsyncLocked(Adapter) : DxgkpCallVsyncControl(Adapter, VsyncState);
     /* This is the only place the vsync interrupt is turned on or off for
      * the OS, so it is the only place that can answer whether it is on. */
     if (NT_SUCCESS(Status))
@@ -14957,7 +14974,7 @@ DxgkVsyncPowerDemand(
     else if (InterlockedCompareExchange(&Adapter->VsyncPower.Saved, 0, 0) != 0)
     {
         ASSERT(InterlockedCompareExchange(&Adapter->VsyncInterruptEnabled, 0, 0) != 0);
-        Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+        Status = DxgkpEnableVsyncLocked(Adapter);
         if (NT_SUCCESS(Status))
             DxgkVsyncPowerCoreSetSaved(&Adapter->VsyncPower, FALSE);
         else
@@ -16652,8 +16669,8 @@ DxgkEndKmdExclusive(
     if (ReopenAdmission)
     {
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
-        /* A wait that began while calls were blocked could not turn the vsync interrupt back on. */
-        DxgkVsyncPowerDemand(Adapter);
+        if (InterlockedExchange(&Adapter->VsyncEnableBlocked, 0) != 0)
+            DxgkVsyncPowerDemand(Adapter);
     }
 }
 

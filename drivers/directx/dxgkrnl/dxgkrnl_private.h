@@ -939,6 +939,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncInterruptEnabled;
     volatile LONG               VsyncEnableDeferred;
     DXGK_VSYNC_POWER_CORE       VsyncPower;
+    volatile LONG               VsyncEnableBlocked;
     KMUTEX                      VsyncControlMutex;
     WORK_QUEUE_ITEM             VsyncPowerWorkItem;
 
