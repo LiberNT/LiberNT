@@ -1604,7 +1604,7 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
         case WM_WINDOWPOSCHANGING:
         {
             PWINDOWPOS pWindowPos = (PWINDOWPOS)lParam;
-            if ((pWindowPos->flags & SWP_SHOWWINDOW) != 0)
+            if (pWindowPos && (pWindowPos->flags & SWP_SHOWWINDOW) != 0)
             {
                 HDESK hdesk = UserOpenInputDesktop(0, FALSE, DESKTOP_ALL_ACCESS);
                 if (hdesk && !IntSetThreadDesktop(hdesk, FALSE))

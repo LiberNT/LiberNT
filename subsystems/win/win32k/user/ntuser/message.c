@@ -353,6 +353,39 @@ UINT lParamMemorySize(UINT Msg, WPARAM wParam, LPARAM lParam)
     return MsgMemorySize(MsgMemoryEntry, wParam, lParam);
 }
 
+BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    PMSGMEMORY MsgMemoryEntry;
+
+    if (lParam)
+        return FALSE;
+    MsgMemoryEntry = FindMsgMemory(Msg);
+    if (!MsgMemoryEntry)
+        return FALSE;
+
+    switch (Msg)
+    {
+        case WM_CREATE:
+        case WM_POWERBROADCAST:
+        case WM_GETDLGCODE:
+        case WM_MDIGETACTIVE:
+        case EM_GETSEL:
+        case EM_GETRECT:
+        case EM_SETTABSTOPS:
+        case SBM_GETRANGE:
+        case CB_GETEDITSEL:
+        case CB_GETDROPPEDCONTROLRECT:
+        case LB_SETTABSTOPS:
+            return FALSE;
+        case WM_DEVICECHANGE:
+            return (wParam & 0x8000) != 0;
+        case WM_GETTEXT:
+        case LB_GETSELITEMS:
+            return wParam != 0;
+    }
+    return MsgMemoryEntry->Size != MMS_SIZE_LPARAMSZ && MsgMemoryEntry->Size != MMS_SIZE_1K_WCHARS;
+}
+
 NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize)
 {
     PMSGMEMORY MsgMemoryEntry = FindMsgMemory(Msg);
@@ -499,6 +532,8 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
     NTSTATUS Status;
 
     *lParamPacked = lParam;
+    if (!lParam)
+        return STATUS_SUCCESS;
 
     if (NonPagedPoolNeeded)
         PoolType = NonPagedPool;
@@ -2732,6 +2767,8 @@ co_IntDoSendMessage( HWND hWnd,
 
     /* See if the current thread can handle this message */
     ptiSendTo = IntSendTo(Window, gptiCurrent, Msg);
+    if (IntMessageLacksData(Msg, wParam, lParam) || (Msg == WM_CREATE && !lParam && ptiSendTo))
+        return 0;
     MsgMemoryEntry = FindMsgMemory(Msg);
     if (IntIsListTextMessage(Msg))
         HasStrings = IntListHasStrings(Window, Msg);
@@ -3470,7 +3507,7 @@ NtUserDispatchMessage(PMSG UnsafeMsgInfo)
 
     UserEnterExclusive();
 
-    if (SafeMsg.hwnd && SafeMsg.lParam && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
+    if (SafeMsg.hwnd && is_pointer_message(SafeMsg.message, SafeMsg.wParam))
     {
         PWND Window = UserGetWindowObject(SafeMsg.hwnd);
 
