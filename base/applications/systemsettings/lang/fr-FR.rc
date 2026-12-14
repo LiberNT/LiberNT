@@ -830,7 +830,7 @@ BEGIN
     IDS_BOOT_NETUPDATE_DESC "Télécharger les fichiers système modifiés depuis un serveur à chaque démarrage"
     IDS_BOOT_NETUPDATE_SERVER "Adresse du serveur de mise à jour, par exemple 10.42.0.1. Le téléchargement n'est ni chiffré ni signé : utilisez-le seulement sur un réseau de confiance."
     IDS_BOOT_NETUPDATE_RESTART "Le mode de mise à jour réseau change au prochain démarrage."
-    IDS_BOOT_NETUPDATE_ADAPTERS "Cartes réseau prises en charge par le mode de mise à jour réseau : Ethernet filaire, surtout PCI Express, depuis laquelle le microprogramme de cet appareil peut démarrer (PXE ou HTTP activé dans sa configuration). Une Realtek RTL8111/8168 sans prise en charge du microprogramme demande aussi le fichier RtkUndiDxe.efi de Realtek dans EFI\\BOOT\\drivers sur la partition système. Le Wi-Fi n'est pas pris en charge."
+    IDS_BOOT_NETUPDATE_ADAPTERS "Cartes réseau prises en charge par le mode de mise à jour réseau : Ethernet filaire, surtout PCI Express. Intégrées : Realtek RTL8111/8168, RTL8169, RTL8125, RTL8136 et RTL8139C+ ; Intel PRO/100, PRO/1000, 82574L, I210/I350, I225/I226 et certaines I218/I219. Toute autre carte fonctionne si le microprogramme de cet appareil peut démarrer à partir d'elle. Le Wi-Fi n'est pas pris en charge."
     IDS_BOOT_DETAILS "Détails"
     IDS_BOOT_DRIVE "Lecteur"
     IDS_BOOT_LOADER "Chargeur"
