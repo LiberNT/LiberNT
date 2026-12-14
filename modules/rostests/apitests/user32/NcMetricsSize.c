@@ -171,6 +171,8 @@ TestStep(const STEP *Step, HWND Parent)
     {
         Ready = SetMetrics(Step);
         ok(Ready, "%s: the metrics could not be changed: %lu\n", Step->Name, GetLastError());
+        if (!Ready)
+            Restored = RestoreMetrics();
     }
     if (!Ready)
         goto Cleanup;
@@ -251,7 +253,7 @@ static BOOL
 CheckOtherThread(OWNER *Owner, HANDLE Thread, const STEP *First, BOOL Restore)
 {
     RECT Expected, Rect = { 0 };
-    BOOL Changed, Known;
+    BOOL Changed, Known, Resumed;
 
     Known = GetWindowRect(Owner->Window, &Expected);
     ok(Known, "The window of another thread has no size: %lu\n", GetLastError());
@@ -260,7 +262,7 @@ CheckOtherThread(OWNER *Owner, HANDLE Thread, const STEP *First, BOOL Restore)
     Changed = SetMetrics(First);
     ok(Changed, "The metrics could not be changed: %lu\n", GetLastError());
     if (!Changed)
-        return TRUE;
+        return RestoreMetrics();
     if (Restore)
     {
         if (!RestoreMetrics())
@@ -268,8 +270,9 @@ CheckOtherThread(OWNER *Owner, HANDLE Thread, const STEP *First, BOOL Restore)
         Changed = FALSE;
     }
 
-    ok(SetEvent(Owner->Resume), "The thread could not be resumed: %lu\n", GetLastError());
-    if (!WaitForOwner(Owner->Handled, Thread))
+    Resumed = SetEvent(Owner->Resume);
+    ok(Resumed, "The thread could not be resumed: %lu\n", GetLastError());
+    if (!Resumed || !WaitForOwner(Owner->Handled, Thread))
         goto Cleanup;
     if (!Restore)
     {
@@ -315,9 +318,10 @@ TestOtherThread(const STEP *First, BOOL Restore)
     {
         if (WaitForOwner(Owner.Ready, Thread) && Owner.Window)
             Restored = CheckOtherThread(&Owner, Thread, First, Restore);
-        SetEvent(Owner.Resume);
-        SetEvent(Owner.Finish);
-        Joined = WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0;
+        Joined = SetEvent(Owner.Resume) && SetEvent(Owner.Finish);
+        ok(Joined, "The thread could not be released: %lu\n", GetLastError());
+        if (Joined)
+            Joined = WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0;
         ok(Joined, "The wait for the end of the thread failed: %lu\n", GetLastError());
         if (Joined)
             ok(GetExitCodeThread(Thread, &Result) && Result == ERROR_SUCCESS, "The thread failed: %lu\n", Result);
