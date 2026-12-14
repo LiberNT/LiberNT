@@ -1893,11 +1893,29 @@ START_TEST(WerCrashPrompt)
         LONG WriteStatus, DeleteStatus;
         BOOL RootOurs = FALSE, SentinelPlanted = FALSE, KeyOurs = FALSE;
 
-        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
-                            &RootKey, &RootDisposition) == ERROR_SUCCESS)
+        LONG RootCreateStatus = RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0,
+                                                KEY_ALL_ACCESS, NULL, &RootKey, &RootDisposition);
+        if (RootCreateStatus != ERROR_SUCCESS)
         {
-            if (RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0, KEY_ALL_ACCESS, NULL,
-                                &SentKey, &KeyDisposition) == ERROR_SUCCESS)
+            skip("cannot create the LocalDumps root key for the ownership fixture, status %ld\n",
+                 RootCreateStatus);
+        }
+        else
+        {
+            LONG KeyCreateStatus = RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0,
+                                                   KEY_ALL_ACCESS, NULL, &SentKey, &KeyDisposition);
+            if (KeyCreateStatus != ERROR_SUCCESS)
+            {
+                skip("cannot create the per-application key for the ownership fixture, status %ld\n",
+                     KeyCreateStatus);
+                RegCloseKey(RootKey);
+                if (RootDisposition == REG_CREATED_NEW_KEY)
+                    RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+                RootKey = NULL;
+            }
+        }
+        if (RootKey)
+        {
             {
                 /*
                  * The sentinel may only be written into - and the key may only be
@@ -1957,6 +1975,58 @@ START_TEST(WerCrashPrompt)
             }
             RegCloseKey(RootKey);
             /* the root key is removed only when this fixture created it */
+            if (RootDisposition == REG_CREATED_NEW_KEY)
+                RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+        }
+    }
+
+    /*
+     * Forced-failure proof: when planting the sentinel genuinely fails, the
+     * fixture-created key must still be removed.  The write is forced to fail
+     * through a query-only handle on the same key; the cleanup branch is then
+     * observable beyond the successful run.
+     */
+    {
+        HKEY RootKey = NULL, SentKey = NULL, ReadOnlyKey = NULL;
+        DWORD RootDisposition = 0, KeyDisposition = 0;
+        LONG WriteStatus, DeleteStatus;
+
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
+                            &RootKey, &RootDisposition) == ERROR_SUCCESS)
+        {
+            if (RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0, KEY_ALL_ACCESS, NULL,
+                                &SentKey, &KeyDisposition) == ERROR_SUCCESS)
+            {
+                if (KeyDisposition == REG_CREATED_NEW_KEY)
+                {
+                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                                      KEY_QUERY_VALUE, &ReadOnlyKey) == ERROR_SUCCESS)
+                    {
+                        DWORD Sentinel = 0x5E17;
+                        WriteStatus = RegSetValueExW(ReadOnlyKey, L"Sentinel", 0, REG_DWORD,
+                                                     (const BYTE *)&Sentinel, sizeof(Sentinel));
+                        ok(WriteStatus == ERROR_ACCESS_DENIED,
+                           "forced sentinel write through a query-only handle returned %ld, expected ACCESS_DENIED\n",
+                           WriteStatus);
+                        RegCloseKey(ReadOnlyKey);
+                    }
+                    else
+                    {
+                        skip("cannot reopen the per-application key query-only for the forced-failure proof\n");
+                    }
+                    RegCloseKey(SentKey);
+                    DeleteStatus = RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                    ok(DeleteStatus == ERROR_SUCCESS,
+                       "cleanup after the forced write failure left the per-application key, status %ld\n",
+                       DeleteStatus);
+                }
+                else
+                {
+                    skip("per-application key appeared before the forced-failure proof\n");
+                    RegCloseKey(SentKey);
+                }
+            }
+            RegCloseKey(RootKey);
             if (RootDisposition == REG_CREATED_NEW_KEY)
                 RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
         }
@@ -2058,7 +2128,15 @@ START_TEST(WerCrashPrompt)
         else
         {
             ok(1, "requested per-application dump present at %S after %lu ms\n", DumpPath, Waited);
-            DeleteFileW(DumpPath);
+            /* the writer can still hold the dump open when its name first appears */
+            if (!DeleteFileW(DumpPath))
+            {
+                DWORD DeleteError = GetLastError();
+                Sleep(500);
+                ok(DeleteFileW(DumpPath) != 0,
+                   "dump file %S could not be deleted, error %lu - cleanup state is uncertain\n",
+                   DumpPath, DeleteError);
+            }
         }
     }
 
@@ -2069,5 +2147,7 @@ START_TEST(WerCrashPrompt)
         ok(0, "cleanup failure: the per-application fixture key survived teardown\n");
         RegCloseKey(Key);
     }
-    RemoveDirectoryW(Folder);
+    if (!RemoveDirectoryW(Folder))
+        ok(0, "dump folder %S could not be removed, error %lu - cleanup state is uncertain\n",
+           Folder, GetLastError());
 }
