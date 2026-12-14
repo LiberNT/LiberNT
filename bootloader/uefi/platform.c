@@ -327,62 +327,19 @@ FwGetLinearGop(
     return Gop;
 }
 
-/* Firmware that splits its console over several displays can list a GOP without a frame buffer first. */
 static
-EFI_GRAPHICS_OUTPUT_PROTOCOL*
-FwFindLinearGop(
-    _Out_ EFI_GRAPHICS_OUTPUT_PROTOCOL** ConsoleGop,
-    _Out_ PFW_GOP_TRANSFORM* Transform)
-{
-    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
-    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = NULL;
-    EFI_HANDLE* Handles = NULL;
-    UINTN HandleCount = 0;
-    UINTN i;
-
-    *ConsoleGop = NULL;
-    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
-                                                   &FwGraphicsOutputGuid,
-                                                   NULL,
-                                                   &HandleCount,
-                                                   &Handles)) ||
-        !Handles)
-    {
-        return NULL;
-    }
-
-    for (i = 0; i < HandleCount && !Gop; i++)
-    {
-        *ConsoleGop = NULL;
-        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)ConsoleGop)))
-            Gop = FwGetLinearGop(*ConsoleGop, Transform);
-    }
-    BootServices->FreePool(Handles);
-
-    return Gop;
-}
-
 BOOLEAN
-FwGetFrameBuffer(
+FwDescribeGop(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
     _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
     _Out_ PULONGLONG Base,
     _Out_ PULONG Size)
 {
-    EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop;
     EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     PFW_GOP_TRANSFORM Transform;
 
-    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid,
-                                                                  NULL,
-                                                                  (VOID**)&ConsoleGop)))
-    {
-        return FALSE;
-    }
-
     Gop = FwGetLinearGop(ConsoleGop, &Transform);
-    if (!Gop)
-        Gop = FwFindLinearGop(&ConsoleGop, &Transform);
     if (!Gop)
         return FALSE;
 
@@ -449,6 +406,55 @@ FwGetFrameBuffer(
     *Base = Gop->Mode->FrameBufferBase;
     *Size = (ULONG)Gop->Mode->FrameBufferSize;
     return TRUE;
+}
+
+/* Firmware that splits its console over several displays can list a GOP without a usable frame buffer first. */
+static
+BOOLEAN
+FwFindFrameBuffer(
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
+    _Out_ PULONGLONG Base,
+    _Out_ PULONG Size)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0;
+    BOOLEAN Found = FALSE;
+    UINTN i;
+
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
+                                                   &FwGraphicsOutputGuid,
+                                                   NULL,
+                                                   &HandleCount,
+                                                   &Handles)) ||
+        !Handles)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < HandleCount && !Found; i++)
+    {
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&Gop)))
+            Found = FwDescribeGop(Gop, Data, Base, Size);
+    }
+    BootServices->FreePool(Handles);
+
+    return Found;
+}
+
+BOOLEAN
+FwGetFrameBuffer(
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
+    _Out_ PULONGLONG Base,
+    _Out_ PULONG Size)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
+
+    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid, NULL, (VOID**)&Gop)))
+        return FALSE;
+
+    return FwDescribeGop(Gop, Data, Base, Size) || FwFindFrameBuffer(Data, Base, Size);
 }
 
 BOOLEAN
