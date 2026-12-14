@@ -54,9 +54,8 @@ FindRoute(
 /*
  * Calls SetIpForwardEntry2 with an unchanged (MAXDWORD) metric under a token
  * whose Administrators group is deny-only, and reports the status back.
- * The unchanged-metric path must not need the writable provider handle,
- * so a caller without administrator privileges must get the same status
- * as an administrator - Windows 11 is the reference for which one that is.
+ * Windows 11 reference: the unchanged-metric update is access-checked like
+ * any other route mutation, so the restricted caller is denied.
  */
 static
 DWORD
@@ -191,15 +190,15 @@ static VOID TestRouteMetrics(MIB_IPFORWARDROW Route)
        "Combined metric after modern updates is %lu, expected %lu\n", Metric, Iface.Metric + 12);
 
     /*
-     * The unchanged-metric update returns before opening the writable
-     * provider handle, so a caller without administrator privileges must
-     * observe the same status as the administrator above.
+     * Windows 11 reference: the unchanged-metric update goes through the
+     * writable provider like any other mutation, so a caller without
+     * administrator privileges is denied even though nothing would change.
      */
     {
         DWORD RestrictedError = SetUnchangedMetricAsRestrictedUser(&Row);
-        ok(RestrictedError == Error,
+        ok(RestrictedError == ERROR_ACCESS_DENIED,
            "unchanged-metric update without administrator privileges returned %lu, expected %lu\n",
-           RestrictedError, Error);
+           RestrictedError, (DWORD)ERROR_ACCESS_DENIED);
     }
 }
 
