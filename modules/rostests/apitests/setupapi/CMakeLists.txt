@@ -52,6 +52,7 @@ list(APPEND SOURCE
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
     SetupDiGetActualModelsSection.c
+    SetupDiGetDeviceInterfaceDetail.c
     SetupInstallFile.c
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
