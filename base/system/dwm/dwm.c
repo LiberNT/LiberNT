@@ -554,15 +554,6 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
     SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
 }
 
-typedef struct _DWM_POINTER
-{
-    BOOL GpuActive, Composed, Valid;
-    ULONGLONG Handle;
-    ULONG Step;
-    LONG HotX, HotY, Width, Height;
-    RECT Rect, Drawn;
-} DWM_POINTER;
-
 static DWM_POINTER g_pointer;
 
 static VOID
@@ -581,13 +572,11 @@ DwmCreateSessionShutdownEvent(VOID)
 static VOID
 DwmPointerSelectPath(HDC hdcScreen)
 {
-    BOOL Active = DwmGpuComposeSupportsPointer();
     LONG Hardware = 1;
 
-    if (Active == g_pointer.GpuActive)
+    if (!DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
         return;
-    g_pointer.GpuActive = Active;
-    g_pointer.Composed = Active &&
+    g_pointer.Composed =
         ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
 }
 
@@ -678,8 +667,8 @@ DwmPrimaryOutputChanged(WCHAR *LastDevice)
 static BOOL
 DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
 {
-    BOOL ImageChanged = Frame->PointerHandle != g_pointer.Handle || Frame->PointerStep != g_pointer.Step ||
-                        (g_pointer.Valid && !DwmGpuComposeHasPointerImage());
+    BOOL ImageChanged = DwmPointerImageChanged(&g_pointer, Frame->PointerHandle, Frame->PointerStep,
+                                               DwmGpuComposeHasPointerImage());
 
     if (!g_pointer.Composed)
         return FALSE;
@@ -1460,7 +1449,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
@@ -1489,7 +1478,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
