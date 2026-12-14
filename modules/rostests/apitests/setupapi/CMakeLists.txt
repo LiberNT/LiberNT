@@ -34,6 +34,7 @@ list(APPEND SOURCE
     HostBridgeStart.c
     InboxClasses.c
     InboxDriverDate.c
+    InboxNetworkAdapters.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
