@@ -415,6 +415,8 @@ SampSetupCreateUserAccount(HANDLE hDomainKey,
 
     UserSid = AppendRidToSid(lpDomainSid,
                              ulRelativeId);
+    if (UserSid == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     /* Create the security descriptor */
     Status = SampCreateUserSD(UserSid,
