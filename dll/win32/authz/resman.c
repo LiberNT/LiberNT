@@ -34,50 +34,47 @@
 static BOOL
 AuthzpHasEnabledAuditPrivilege(IN HANDLE hToken)
 {
-    TOKEN_PRIVILEGES *Privileges = NULL;
+    TOKEN_PRIVILEGES *Privileges;
     LUID AuditLuid;
-    DWORD BufLen = 0;
-    DWORD i;
-    BOOL Ret = FALSE;
+    DWORD BufLen = 0, Error, i;
 
     if (!LookupPrivilegeValueW(NULL, SE_AUDIT_NAME, &AuditLuid))
         return FALSE;
 
-    GetTokenInformation(hToken,
-                        TokenPrivileges,
-                        NULL,
-                        0,
-                        &BufLen);
-    if (BufLen != 0)
-    {
-        Privileges = (TOKEN_PRIVILEGES *)LocalAlloc(LMEM_FIXED,
-                                                    BufLen);
-        if (Privileges != NULL &&
-            GetTokenInformation(hToken,
-                                TokenPrivileges,
-                                Privileges,
-                                BufLen,
-                                &BufLen))
-        {
-            for (i = 0; i < Privileges->PrivilegeCount; i++)
-            {
-                if (Privileges->Privileges[i].Luid.LowPart == AuditLuid.LowPart &&
-                    Privileges->Privileges[i].Luid.HighPart == AuditLuid.HighPart)
-                {
-                    Ret = (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) != 0;
-                    break;
-                }
-            }
-        }
+    if (GetTokenInformation(hToken, TokenPrivileges, NULL, 0, &BufLen) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || !BufLen)
+        return FALSE;
 
-        if (Privileges != NULL)
-            LocalFree((HLOCAL)Privileges);
+    Privileges = LocalAlloc(LMEM_FIXED, BufLen);
+    if (!Privileges)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
     }
 
-    if (!Ret)
-        SetLastError(ERROR_PRIVILEGE_NOT_HELD);
+    if (!GetTokenInformation(hToken, TokenPrivileges, Privileges, BufLen, &BufLen))
+    {
+        Error = GetLastError();
+    }
+    else
+    {
+        Error = ERROR_PRIVILEGE_NOT_HELD;
+        for (i = 0; i < Privileges->PrivilegeCount; ++i)
+        {
+            if (Privileges->Privileges[i].Luid.LowPart == AuditLuid.LowPart &&
+                Privileges->Privileges[i].Luid.HighPart == AuditLuid.HighPart &&
+                (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED))
+            {
+                Error = ERROR_SUCCESS;
+                break;
+            }
+        }
+    }
 
-    return Ret;
+    LocalFree(Privileges);
+    if (Error != ERROR_SUCCESS)
+        SetLastError(Error);
+    return Error == ERROR_SUCCESS;
 }
 
 static BOOL
@@ -87,7 +84,7 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
 {
     TOKEN_STATISTICS Statistics;
     PTOKEN_USER User = NULL;
-    DWORD BufLen = 0;
+    DWORD BufLen = 0, Error;
     PSID UserSid = NULL;
     BOOL Ret = FALSE;
 
@@ -145,6 +142,7 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
     if (Ret && RequireAuditPrivilege)
         Ret = AuthzpHasEnabledAuditPrivilege(hToken);
 
+    Error = Ret ? ERROR_SUCCESS : GetLastError();
     if (Ret)
     {
         ResMan->UserSid = UserSid;
@@ -164,6 +162,8 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
         LocalFree((HLOCAL)User);
     }
 
+    if (!Ret)
+        SetLastError(Error);
     return Ret;
 }
 
@@ -172,6 +172,7 @@ AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan,
                                   IN BOOL RequireAuditPrivilege)
 {
     HANDLE hToken;
+    DWORD Error;
     BOOL Ret;
 
     Ret = OpenThreadToken(GetCurrentThread(),
@@ -183,7 +184,10 @@ AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan,
         Ret = AuthzpQueryToken(ResMan,
                                hToken,
                                RequireAuditPrivilege);
+        Error = Ret ? ERROR_SUCCESS : GetLastError();
         CloseHandle(hToken);
+        if (!Ret)
+            SetLastError(Error);
     }
 
     return Ret;
@@ -194,6 +198,7 @@ AuthzpInitSelf(IN OUT PAUTHZ_RESMAN ResMan,
                      IN BOOL RequireAuditPrivilege)
 {
     HANDLE hToken;
+    DWORD Error;
     BOOL Ret;
 
     Ret = OpenProcessToken(GetCurrentProcess(),
@@ -204,7 +209,10 @@ AuthzpInitSelf(IN OUT PAUTHZ_RESMAN ResMan,
         Ret = AuthzpQueryToken(ResMan,
                                hToken,
                                RequireAuditPrivilege);
+        Error = Ret ? ERROR_SUCCESS : GetLastError();
         CloseHandle(hToken);
+        if (!Ret)
+            SetLastError(Error);
     }
 
     return Ret;
@@ -286,8 +294,10 @@ AuthzInitializeResourceManager(IN DWORD flags,
             }
             else
             {
+                DWORD Error = GetLastError();
                 DPRINT1("Querying the token failed!\n");
                 LocalFree((HLOCAL)ResMan);
+                SetLastError(Error);
             }
         }
     }
