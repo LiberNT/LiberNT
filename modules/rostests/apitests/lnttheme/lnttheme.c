@@ -10799,18 +10799,18 @@ CheckEarzuMenuGlass(HMODULE Engine)
 static BOOL
 WriteUnevenWallpaper(PCWSTR Path)
 {
-    BYTE File[54 + 64 * 64 * 4] = { 'B', 'M' };
-    BITMAPFILEHEADER *Header = (BITMAPFILEHEADER *)File;
-    BITMAPINFOHEADER *Info = (BITMAPINFOHEADER *)(File + sizeof(BITMAPFILEHEADER));
-    BYTE *Pixel = File + 54;
+    BYTE File[sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + 64 * 64 * 4];
+    BITMAPFILEHEADER Header = { 0 };
+    BITMAPINFOHEADER Info = { sizeof(Info), 64, 64, 1, 32 };
+    BYTE *Pixel = File + sizeof(Header) + sizeof(Info);
 
-    Header->bfSize = sizeof(File);
-    Header->bfOffBits = 54;
-    Info->biSize = sizeof(*Info);
-    Info->biWidth = 64;
-    Info->biHeight = 64;
-    Info->biPlanes = 1;
-    Info->biBitCount = 32;
+    ZeroMemory(File, sizeof(File));
+    Header.bfType = 0x4D42;
+    Header.bfSize = sizeof(File);
+    Header.bfOffBits = sizeof(Header) + sizeof(Info);
+    CopyMemory(File, &Header, sizeof(Header));
+    /* The second header starts at offset 14, where a pointer to it would not be aligned */
+    CopyMemory(File + sizeof(Header), &Info, sizeof(Info));
     for (UINT Y = 0; Y < 64; Y++)
     {
         for (UINT X = 0; X < 64; X++, Pixel += 4)
