@@ -4120,19 +4120,25 @@ LRESULT CDefView::OnExplorerCommand(UINT uCommand, BOOL bUseSelection)
 
 LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
-    WORD wWidth, wHeight;
+    RECT Client, Current;
 
-    wWidth  = LOWORD(lParam);
-    wHeight = HIWORD(lParam);
-
-    TRACE("%p width=%u height=%u\n", this, wWidth, wHeight);
+    TRACE("%p width=%u height=%u\n", this, LOWORD(lParam), HIWORD(lParam));
 
     // WM_SIZE can come before WM_CREATE
     if (!m_ListView)
         return 0;
 
-    /* Resize the ListView to fit our window */
-    ::MoveWindow(m_ListView, 0, 0, wWidth, wHeight, TRUE);
+    /* The view can be resized again while its list is moved, so fit the list until the size holds */
+    GetClientRect(&Client);
+    for (;;)
+    {
+        ::MoveWindow(m_ListView, 0, 0, Client.right, Client.bottom, TRUE);
+        if (!m_ListView || !GetClientRect(&Current) || EqualRect(&Client, &Current))
+            break;
+        Client = Current;
+    }
+    if (!m_ListView)
+        return 0;
     if (IsCabinetContentView())
         ResizeContentRows();
     ArrangeComputerView();
