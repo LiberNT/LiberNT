@@ -22,7 +22,7 @@ static NTSTATUS DxgkpDeviceWorkQueryTerminalLocked(_In_ PDXGK_DEVICE_WORK_LEDGER
     return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
 }
 
-static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _Inout_opt_ PKEVENT ArmedEvent, _In_opt_ PLARGE_INTEGER Deadline)
+static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _Inout_opt_ PKEVENT ArmedEvent, _In_ KPROCESSOR_MODE WaitMode, _In_opt_ PLARGE_INTEGER Deadline)
 {
     KIRQL OldIrql;
     NTSTATUS Status;
@@ -55,9 +55,9 @@ static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger
         if (ArmedEvent != NULL)
             KeSetEvent(ArmedEvent, IO_NO_INCREMENT, FALSE);
         KeReleaseSpinLock(&Ledger->Lock, OldIrql);
-        Status = KeWaitForSingleObject(&Ledger->ProgressEvent, Executive, KernelMode, FALSE, Deadline);
-        if (Status == STATUS_TIMEOUT)
-            return STATUS_TIMEOUT;
+        Status = KeWaitForSingleObject(&Ledger->ProgressEvent, WaitMode == UserMode ? UserRequest : Executive, WaitMode, FALSE, Deadline);
+        if (Status == STATUS_TIMEOUT || Status == STATUS_USER_APC)
+            return Status;
         if (!NT_SUCCESS(Status))
             return Status;
         KeAcquireSpinLock(&Ledger->Lock, &OldIrql);
@@ -66,7 +66,7 @@ static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger
 
 static NTSTATUS DxgkpDeviceWorkWait(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _Inout_opt_ PKEVENT ArmedEvent)
 {
-    return DxgkpDeviceWorkWaitUntil(Ledger, TargetSequence, ArmedEvent, NULL);
+    return DxgkpDeviceWorkWaitUntil(Ledger, TargetSequence, ArmedEvent, KernelMode, NULL);
 }
 
 VOID DxgkDeviceWorkCoreInitializeLedger(_Out_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_opt_ const DXGK_DEVICE_WORK_TERMINAL_STATE *Terminal)
@@ -218,10 +218,10 @@ NTSTATUS DxgkDeviceWorkCoreWaitForSnapshotUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER
 {
     if (Ledger == NULL || Snapshot == NULL || Snapshot->Ledger != Ledger)
         return STATUS_INVALID_PARAMETER;
-    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot->TargetSequence, NULL, Deadline);
+    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot->TargetSequence, NULL, KernelMode, Deadline);
 }
 
-NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _Inout_opt_ PKEVENT ArmedEvent)
+NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ KPROCESSOR_MODE WaitMode, _Inout_opt_ PKEVENT ArmedEvent)
 {
     DXGK_DEVICE_WORK_SNAPSHOT Snapshot;
     KIRQL OldIrql;
@@ -233,7 +233,7 @@ NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, 
     Snapshot.Ledger = Ledger;
     Snapshot.TargetSequence = Ledger->LastAssignedSequence;
     KeReleaseSpinLock(&Ledger->Lock, OldIrql);
-    return DxgkpDeviceWorkWait(Ledger, Snapshot.TargetSequence, ArmedEvent);
+    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot.TargetSequence, ArmedEvent, WaitMode, NULL);
 }
 
 NTSTATUS DxgkDeviceWorkCoreWaitForItemUntil(_Inout_ PDXGK_DEVICE_WORK_ITEM Item, _In_opt_ PLARGE_INTEGER Deadline)
