@@ -1,7 +1,7 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check what the caller of IcmpSendEcho learns about the IPv4 header of a reply
-# COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+# COPYRIGHT:   Copyright 2026 LiberNT
 import argparse
 from pathlib import Path
 import re
