@@ -37,6 +37,8 @@ typedef struct MOCK_UMD_STATE
     HRESULT allocate_resource_hr;
     /* counted in the hooked runtime callback table on LiberNT, in the module's D3DKMTDestroyAllocation on Windows */
     UINT deallocate_count;
+    HANDLE deallocated_resource;
+    HRESULT deallocate_hr;
     UINT flush_calls;
     UINT clear_rtv_calls;
     UINT copy_resource_calls;
@@ -59,6 +61,7 @@ typedef struct MOCK_UMD_STATE
     UINT rotate_calls;
     UINT kmt_present_calls;
     HRESULT present_callback_hr;
+    BOOL reject_present_source;
     void *cleared_resource;
     void *copy_source;
     void *copy_destination;
@@ -897,6 +900,15 @@ static HRESULT APIENTRY MockPresent(DXGI_DDI_ARG_PRESENT *args)
     }
     if (!args || !source || source->magic != MOCK_RESOURCE_MAGIC)
         return E_INVALIDARG;
+    if (g_mock.reject_present_source)
+    {
+        if (!device || !device->dxgi_callbacks || !device->dxgi_callbacks->pfnPresentCb)
+            return E_UNEXPECTED;
+        ZeroMemory(&callback, sizeof(callback));
+        callback.pDXGIContext = args->pDXGIContext;
+        g_mock.present_callback_hr = device->dxgi_callbacks->pfnPresentCb(device->runtime_device, &callback);
+        return S_OK;
+    }
     if (mock_present_gdi(source, args))
         return S_OK;
     if (!device || !source->allocation || !device->present_context
@@ -1012,7 +1024,9 @@ static void mock_fill_dxgi_functions(DXGI_DDI_BASE_FUNCTIONS *f)
 static HRESULT APIENTRY MockCountingDeallocate(HANDLE device, CONST D3DDDICB_DEALLOCATE *data)
 {
     g_mock.deallocate_count++;
-    return g_mock.original_deallocate(device, data);
+    g_mock.deallocated_resource = data->hResource;
+    g_mock.deallocate_hr = g_mock.original_deallocate(device, data);
+    return g_mock.deallocate_hr;
 }
 
 static HRESULT mock_create_present_context(MOCK_DEVICE *device)
@@ -1862,7 +1876,7 @@ static ID3D11Device *mock_create_device_level(HMODULE self_mod, D3D_FEATURE_LEVE
     if (FAILED(hr))
     {
         UINT i;
-        char types[128] = "";
+        char types[ARRAYSIZE(g_mock.caps_types) * 9 + 1] = "";
         for (i = 0; i < g_mock.caps_types_count; i++)
         {
             char one[16];
@@ -2162,6 +2176,23 @@ static void test_software_present_transport(ID3D11Device *device, ID3D11DeviceCo
         if (hdc)
             ReleaseDC(window, hdc);
     }
+
+    if (is_reactos())
+    {
+        UINT before = 0, after = 0;
+        hr = IDXGISwapChain_GetLastPresentCount(chain, &before);
+        ok(hr == S_OK, "GetLastPresentCount before rejected callback returned %#lx\n", (ULONG)hr);
+        g_mock.reject_present_source = TRUE;
+        g_mock.present_callback_hr = S_OK;
+        hr = IDXGISwapChain_Present(chain, 0, 0);
+        g_mock.reject_present_source = FALSE;
+        ok(g_mock.present_callback_hr == E_INVALIDARG, "missing source callback returned %#lx\n",
+                (ULONG)g_mock.present_callback_hr);
+        ok(hr == E_INVALIDARG, "driver S_OK hid the callback failure, Present returned %#lx\n", (ULONG)hr);
+        hr = IDXGISwapChain_GetLastPresentCount(chain, &after);
+        ok(hr == S_OK && before == after, "rejected present advanced frame count %u -> %u, hr %#lx\n",
+                before, after, (ULONG)hr);
+    }
 out:
     trace("software present: copies=%u/%u blts=%u presents=%u callbacks=%u cpu=%u gdi=%u/%u hwnd=%p dst=%u flags=%x rotates=%u kmt=%u flush=%u alloc=%u/%u/%u ahr=0x%08lx\n",
             g_mock.copy_resource_calls, g_mock.copy_region_calls, g_mock.blt_calls,
@@ -2315,6 +2346,14 @@ static void mock_check_rollback(const char *shape, HANDLE failed_rt, UINT destro
                 shape, g_mock.deallocate_count - deallocations_before);
     }
 
+    if (g_mock.deallocate_hooked)
+    {
+        ok(g_mock.deallocated_resource == failed_rt,
+                "%s: deallocated %p instead of rejected resource %p\n",
+                shape, g_mock.deallocated_resource, failed_rt);
+        ok(SUCCEEDED(g_mock.deallocate_hr), "%s: rollback deallocation failed with %#lx\n",
+                shape, (ULONG)g_mock.deallocate_hr);
+    }
     ok(failed_rt != NULL, "%s: failed-open runtime handle was not captured\n", shape);
     if (!get_handles)
     {
@@ -2515,7 +2554,7 @@ out:
     if (buffer) ID3D11Buffer_Release(buffer);
 }
 
-START_TEST(d3d10_ddi)
+static void run_software_driver_test(BOOL present)
 {
     HMODULE self_mod = GetModuleHandleW(NULL);
     ID3D11Device *device = NULL;
@@ -2528,14 +2567,29 @@ START_TEST(d3d10_ddi)
     if (!GetProcAddress(self_mod, "OpenAdapter10_2"))
         return;
 
-    test_null_driver_present();
+    if (present)
+        test_null_driver_present();
     device = mock_create_device_level(self_mod, D3D_FEATURE_LEVEL_11_0, &ctx, &software_hr);
     if (device)
     {
-        test_software_present_transport(device, ctx);
-        test_failed_open_resource_cleanup(device);
-        test_failed_open_buffer_cleanup(device);
+        if (present)
+            test_software_present_transport(device, ctx);
+        else
+        {
+            test_failed_open_resource_cleanup(device);
+            test_failed_open_buffer_cleanup(device);
+        }
     }
     if (ctx) ID3D11DeviceContext_Release(ctx);
     if (device) ID3D11Device_Release(device);
+}
+
+START_TEST(d3d10_ddi)
+{
+    run_software_driver_test(FALSE);
+}
+
+START_TEST(software_present)
+{
+    run_software_driver_test(TRUE);
 }

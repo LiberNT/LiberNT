@@ -9972,9 +9972,10 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     NativePresentContext *context = static_cast<NativePresentContext *>(callback->pDXGIContext);
     NativeSwapChain *swapchain = context->swapchain;
     NativeDevice *device = swapchain->device;
-    if (runtime_device != device->runtime_device || !callback->hSrcAllocation
-            || callback->BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT) return E_INVALIDARG;
     context->callback = true;
+    if (runtime_device != device->runtime_device || !callback->hSrcAllocation
+            || callback->BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT)
+        return context->result = E_INVALIDARG;
     if (swapchain->exclusive)
     {
         if (callback->hSrcAllocation != context->source_allocation || callback->hDstAllocation || context->submitted)
@@ -10026,11 +10027,11 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     present.VidPnSourceId = swapchain->primary_source;
     present.SrcRect.right = swapchain->desc.Width;
     present.SrcRect.bottom = swapchain->desc.Height;
-    if (!GetClientRect(swapchain->window, &present.DstRect)) return DXGI_ERROR_INVALID_CALL;
+    if (!GetClientRect(swapchain->window, &present.DstRect)) return context->result = DXGI_ERROR_INVALID_CALL;
     if (!device->no_redirection || swapchain->primary)
     {
         POINT origin = {0, 0};
-        if (!ClientToScreen(swapchain->window, &origin)) return DXGI_ERROR_INVALID_CALL;
+        if (!ClientToScreen(swapchain->window, &origin)) return context->result = DXGI_ERROR_INVALID_CALL;
         OffsetRect(&present.DstRect, origin.x, origin.y);
     }
     present.Flags.Blt = 1;
