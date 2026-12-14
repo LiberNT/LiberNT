@@ -77,6 +77,7 @@ enum class PageId
     Time,
     DateTime,
     Language,
+    LanguageOptions,
     Gaming,
     Controller,
     Accessibility,
@@ -458,6 +459,8 @@ void BuildUser(PageBuilder &page);
 void BuildTime(PageBuilder &page);
 void BuildDateTime(PageBuilder &page);
 void BuildLanguage(PageBuilder &page);
+void BuildLanguageOptions(PageBuilder &page);
+void BuildInputLanguages(PageBuilder &page);
 void BuildGaming(PageBuilder &page);
 void BuildController(PageBuilder &page);
 void BuildAccessibility(PageBuilder &page);

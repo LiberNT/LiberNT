@@ -62,6 +62,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Keyboard or input method:", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "The keyboard works in Setup as soon as you choose it, so you can type your account name and password with it.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -305,6 +307,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "The selected components need about %lu MB. Drive C: has %I64u MB free."
     IDS_OOBE_APPS_NOSPACE "Not enough free space for the selected components"
     IDS_OOBE_APPS_NOSPACE_TEXT "They need about %lu MB, and drive C: has %I64u MB free. Clear some boxes to continue. To install them later, expand drive C: with lntexpandstorage in Command Prompt, then run %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

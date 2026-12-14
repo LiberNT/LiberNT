@@ -78,6 +78,8 @@
 #define IDD_LANGUAGEPAGE     2250
 #define IDC_LANGUAGELIST     2251
 #define IDC_LAYOUTLIST       2252
+#define IDC_INPUTLANGLABEL   2253
+#define IDC_INPUTLANGLIST    2254
 
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
@@ -350,6 +352,7 @@
 #define IDS_PKGQ_CANCELLED          5637
 #define IDS_PKGQ_SUMMARY            5639
 #define IDS_PKGQ_ACTIVE             5640
+#define IDS_OOBE_NO_INPUTLANG       5641
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701

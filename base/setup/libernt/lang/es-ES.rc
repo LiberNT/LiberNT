@@ -53,6 +53,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Teclado o método de entrada:", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "El teclado funciona en el programa de instalación en cuanto lo elige, así que puede usarlo para escribir el nombre y la contraseña de su cuenta.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -296,6 +298,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Los componentes seleccionados necesitan unos %lu MB. La unidad C: tiene %I64u MB libres."
     IDS_OOBE_APPS_NOSPACE "No hay espacio libre suficiente para los componentes seleccionados"
     IDS_OOBE_APPS_NOSPACE_TEXT "Necesitan unos %lu MB y la unidad C: tiene %I64u MB libres. Desactive algunas casillas para continuar. Para instalarlos más tarde, amplíe la unidad C: con lntexpandstorage en el Símbolo del sistema y luego ejecute %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

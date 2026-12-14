@@ -9,6 +9,7 @@ list(APPEND SOURCE
     page_personal.cpp
     page_apps.cpp
     page_accounts.cpp
+    page_language.cpp
     page_time.cpp
     page_misc.cpp
     pointer.cpp

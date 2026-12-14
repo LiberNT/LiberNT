@@ -16,6 +16,7 @@
 
 #define _In_
 #define _Inout_updates_(x)
+#define _In_reads_(x)
 #define TRUE 1
 #define FALSE 0
 #define MAX_PATH 260
@@ -47,9 +48,10 @@ typedef struct _OOBE_APP
 } OOBE_APP, *POOBE_APP;
 
 VOID
-SelectOobeAppsForLanguage(
+SelectOobeAppsForLanguages(
     POOBE_APP Apps,
     ULONG Count,
-    LANGID LangId);
+    const LANGID *LangIds,
+    ULONG LangCount);
 
 #endif
