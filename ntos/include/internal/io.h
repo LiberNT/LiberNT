@@ -628,6 +628,10 @@ IopDeleteDriver(
 
 NTSTATUS
 NTAPI
+HvInitializeSystem(VOID);
+
+NTSTATUS
+NTAPI
 IopInitializeDmaRemapping(VOID);
 
 BOOLEAN

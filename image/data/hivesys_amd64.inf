@@ -28,3 +28,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Group",0x00000000,"SCSI Minipo
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","ImagePath",0x00020000,"system32\drivers\storvsc.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Start",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Type",0x00010001,0x00000001
+
+; Virtual machines stay off until an administrator sets this to 1
+HKLM,"SYSTEM\CurrentControlSet\Control\Hypervisor","Enabled",0x00010001,0x00000000

@@ -760,3 +760,42 @@ else()
     add_definitions(-D_WINKD_)
     list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntos/kd64/kdwinkd.c)
 endif()
+
+# The hypervisor. Its engine comes from FreeBSD's bhyve and needs GNU assembler syntax. The guest's
+# floating point state stays loaded while its code runs, so none of it may use those registers.
+if(ARCH STREQUAL "amd64" AND NOT MSVC)
+    set(_hypervisor_dir ${REACTOS_SOURCE_DIR}/ntos/hypervisor)
+    set(_hypervisor_source
+        ${_hypervisor_dir}/hvdev.c
+        ${_hypervisor_dir}/hvmem.c
+        ${_hypervisor_dir}/hvpci.c
+        ${_hypervisor_dir}/hvplat.c
+        ${_hypervisor_dir}/amd64/hventl.c
+        ${_hypervisor_dir}/amd64/hvregs.c
+        ${_hypervisor_dir}/amd64/hvslat.c
+        ${_hypervisor_dir}/amd64/hvvp.c
+        ${_hypervisor_dir}/amd64/vmm.c
+        ${_hypervisor_dir}/amd64/vmm_host.c
+        ${_hypervisor_dir}/amd64/vmm_instruction_emul.c
+        ${_hypervisor_dir}/amd64/vmm_lapic.c
+        ${_hypervisor_dir}/amd64/x86.c
+        ${_hypervisor_dir}/amd64/amd/hvsvm.c
+        ${_hypervisor_dir}/amd64/amd/svm.c
+        ${_hypervisor_dir}/amd64/amd/svm_msr.c
+        ${_hypervisor_dir}/amd64/amd/vmcb.c
+        ${_hypervisor_dir}/amd64/intel/hvvmcs.c
+        ${_hypervisor_dir}/amd64/intel/vmcs.c
+        ${_hypervisor_dir}/amd64/intel/vmx.c
+        ${_hypervisor_dir}/amd64/intel/vmx_msr.c
+        ${_hypervisor_dir}/amd64/io/vlapic.c)
+    set_source_files_properties(${_hypervisor_source} PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        COMPILE_OPTIONS "-O2;-fno-sanitize=all;-mgeneral-regs-only;-Wno-unused-variable;-Wno-unused-but-set-variable;-I${_hypervisor_dir};-I${_hypervisor_dir}/compat;-I${_hypervisor_dir}/amd64;-I${_hypervisor_dir}/amd64/io;-I${_hypervisor_dir}/amd64/intel;-I${_hypervisor_dir}/amd64/amd")
+    set(_hypervisor_asm
+        ${_hypervisor_dir}/amd64/amd/svm_support.S
+        ${_hypervisor_dir}/amd64/intel/vmx_support.S)
+    list(APPEND SOURCE ${_hypervisor_source})
+    list(APPEND ASM_SOURCE ${_hypervisor_asm})
+else()
+    list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntos/hypervisor/hvnone.c)
+endif()
