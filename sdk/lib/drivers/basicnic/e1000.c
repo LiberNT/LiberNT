@@ -6,6 +6,7 @@
  */
 
 #include "kd8086.h"
+#include "basicnic.h"
 
 #define E1K_DEVICE_82574L 0x10D3
 
@@ -1142,4 +1143,41 @@ E1kGetPacketLength(
         return E1K_MAX_FRAME;
 
     return Index < E1K_RX_COUNT ? Adapter->RxLength[Index] : 0;
+}
+
+BOOLEAN
+BasicNicBindIntel(
+    _Inout_ PDEBUG_DEVICE_DESCRIPTOR Device,
+    _Inout_ PKDNET_EXTENSIBILITY_EXPORTS Exports)
+{
+    if (E100IsDevice(Device))
+    {
+        Exports->KdInitializeController = E100InitializeController;
+        Exports->KdShutdownController = E100ShutdownController;
+        Exports->KdGetRxPacket = E100GetRxPacket;
+        Exports->KdReleaseRxPacket = E100ReleaseRxPacket;
+        Exports->KdGetTxPacket = E100GetTxPacket;
+        Exports->KdSendTxPacket = E100SendTxPacket;
+        Exports->KdGetPacketAddress = E100GetPacketAddress;
+        Exports->KdGetPacketLength = E100GetPacketLength;
+        Exports->KdGetHardwareContextSize = E100GetHardwareContextSize;
+        Device->Memory.Length = E100GetHardwareContextSize(Device);
+        Device->Memory.MaxEnd.QuadPart = 0xFFFFFFFF;
+        return TRUE;
+    }
+
+    if (E1kClassifyDevice(Device) == E1kClassNone)
+        return FALSE;
+
+    Exports->KdInitializeController = E1kInitializeController;
+    Exports->KdShutdownController = E1kShutdownController;
+    Exports->KdGetRxPacket = E1kGetRxPacket;
+    Exports->KdReleaseRxPacket = E1kReleaseRxPacket;
+    Exports->KdGetTxPacket = E1kGetTxPacket;
+    Exports->KdSendTxPacket = E1kSendTxPacket;
+    Exports->KdGetPacketAddress = E1kGetPacketAddress;
+    Exports->KdGetPacketLength = E1kGetPacketLength;
+    Exports->KdGetHardwareContextSize = E1kGetHardwareContextSize;
+    Device->Memory.Length = E1kGetHardwareContextSize(Device);
+    return TRUE;
 }
