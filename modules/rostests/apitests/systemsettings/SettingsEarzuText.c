@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include "backdrop.h"
 
 static DWORD
 ChooseEarzuTextTheme(PCWSTR Option)
@@ -142,7 +143,7 @@ START_TEST(SettingsEarzuText)
     WCHAR Path[MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
-    HWND Window, Tree;
+    HWND Window, Tree, Backdrop = NULL;
     UINT Dpi;
 
     ok(ChooseEarzuTextTheme(L"Earzu") == 0, "The Earzu theme could not be chosen\n");
@@ -191,8 +192,13 @@ START_TEST(SettingsEarzuText)
         Height = Line.bottom - Line.top;
         Bits.bmiHeader.biWidth = Width;
         Bits.bmiHeader.biHeight = -Height;
+        SetWindowPos(Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        Backdrop = PlaceBackdrop(Window, MulDiv(100, Dpi, 96));
+        if (!Backdrop)
+            goto Done;
         RedrawWindow(Tree, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        DwmFlush();
+        if (!WaitForFrames())
+            goto Done;
         Screen = GetDC(NULL);
         Memory = CreateCompatibleDC(Screen);
         Bitmap = Width > 0 && Height > 0 ? CreateDIBSection(Memory, &Bits, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0) : NULL;
@@ -226,6 +232,9 @@ START_TEST(SettingsEarzuText)
            Halo);
         CheckSearchOnGlass(Window, Tree);
     }
+Done:
+    if (Backdrop)
+        DestroyWindow(Backdrop);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
     WaitForSingleObject(Info.hProcess, INFINITE);
