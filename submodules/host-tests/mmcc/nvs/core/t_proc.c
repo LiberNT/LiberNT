@@ -837,6 +837,8 @@ ProcFragmentationRelief(void)
     Size = Pages * PAGE_SIZE;
     CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process.Space, &Base, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
                                              MI_PROT_READWRITE)));
+    for (i = 0; i < Pages; i += World.System.Arch->LargePageSize / PAGE_SIZE)
+        CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0xF7A60000ULL + i)));
     for (i = 0; i < Pages; i++)
         CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + i * PAGE_SIZE, 0xF7A60000ULL + i)));
 
