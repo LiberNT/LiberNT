@@ -55,6 +55,8 @@ static int ResumeMode;
 static int MemoryMode;
 static int MemoryRoundMode;
 static int CanonicalResultMode;
+static int MaskResultValueMode;
+static int InitialConvert32DestinationMode;
 static int MultiplyMode;
 static int AddMode;
 static int SubtractMode;
@@ -140,6 +142,11 @@ static int __cdecl FpieeeHandler(_FPIEEE_RECORD *Record)
         HandlerResultBits = 0;
         memset(HandlerRecordBytes + FPIEEE_RESULT_VALUE_OFFSET, 0,
                sizeof(HandlerRecordBytes) - FPIEEE_RESULT_VALUE_OFFSET);
+    }
+    if (MaskResultValueMode)
+    {
+        HandlerRecordBytes[FPIEEE_RESULT_VALUE_OFFSET + 1] &= 0x0f;
+        memset(HandlerRecordBytes + FPIEEE_RESULT_VALUE_OFFSET + 2, 0, 14);
     }
     if (HandlerCount == 1)
         memcpy(FirstHandlerRecordBytes, HandlerRecordBytes, sizeof(FirstHandlerRecordBytes));
@@ -8687,74 +8694,85 @@ static void TriggerVexConvertFloatToInt32(int Single, int Truncate, int Invalid,
                                                      (const volatile void *)&SingleInexact) :
                                           (Invalid ? (const volatile void *)&DoubleInvalid :
                                                      (const volatile void *)&DoubleInexact);
+    unsigned long long InitialDestination = InitialConvert32DestinationMode ?
+                                            0x1122334455667788ULL : 0;
 
     if (Memory)
     {
         if (Single && Truncate)
-            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
-                                 "vcvttss2si %[value], %%ebx\n\t"
+            __asm__ __volatile__("movq %[initial], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvttss2si (%%rax), %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else if (Single)
-            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
-                                 "vcvtss2si %[value], %%ebx\n\t"
+            __asm__ __volatile__("movq %[initial], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvtss2si (%%rax), %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else if (Truncate)
-            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
-                                 "vcvttsd2si %[value], %%ebx\n\t"
+            __asm__ __volatile__("movq %[initial], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvttsd2si (%%rax), %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else
-            __asm__ __volatile__("xorl %%ebx, %%ebx\n\t"
-                                 "vcvtsd2si %[value], %%ebx\n\t"
+            __asm__ __volatile__("movq %[initial], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvtsd2si (%%rax), %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
     }
     else
     {
         if (Single && Truncate)
-            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
-                                 "xorl %%ebx, %%ebx\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movss (%%rax), %%xmm4\n\t"
+                                 "movq %[initial], %%rbx\n\t"
                                  "vcvttss2si %%xmm4, %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else if (Single)
-            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
-                                 "xorl %%ebx, %%ebx\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movss (%%rax), %%xmm4\n\t"
+                                 "movq %[initial], %%rbx\n\t"
                                  "vcvtss2si %%xmm4, %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else if (Truncate)
-            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
-                                 "xorl %%ebx, %%ebx\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movsd (%%rax), %%xmm4\n\t"
+                                 "movq %[initial], %%rbx\n\t"
                                  "vcvttsd2si %%xmm4, %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else
-            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
-                                 "xorl %%ebx, %%ebx\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movsd (%%rax), %%xmm4\n\t"
+                                 "movq %[initial], %%rbx\n\t"
                                  "vcvtsd2si %%xmm4, %%ebx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [initial] "r" (InitialDestination), [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
     }
 #else
+    (void)InitialConvert32DestinationMode;
     (void)Single;
     (void)Truncate;
     (void)Invalid;
@@ -8780,67 +8798,75 @@ static void TriggerVexConvertFloatToInt64(int Single, int Truncate, int Invalid,
     {
         if (Single && Truncate)
             __asm__ __volatile__("movq $0x1122334455667788, %%rbx\n\t"
-                                 "vcvttss2si %[value], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvttss2si (%%rax), %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else if (Single)
             __asm__ __volatile__("movq $0x1122334455667788, %%rbx\n\t"
-                                 "vcvtss2si %[value], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvtss2si (%%rax), %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else if (Truncate)
             __asm__ __volatile__("movq $0x1122334455667788, %%rbx\n\t"
-                                 "vcvttsd2si %[value], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvttsd2si (%%rax), %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
         else
             __asm__ __volatile__("movq $0x1122334455667788, %%rbx\n\t"
-                                 "vcvtsd2si %[value], %%rbx\n\t"
+                                 "movq %[input], %%rax\n\t"
+                                 "vcvtsd2si (%%rax), %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "memory");
     }
     else
     {
         if (Single && Truncate)
-            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movss (%%rax), %%xmm4\n\t"
                                  "movq $0x1122334455667788, %%rbx\n\t"
                                  "vcvttss2si %%xmm4, %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else if (Single)
-            __asm__ __volatile__("movss %[value], %%xmm4\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movss (%%rax), %%xmm4\n\t"
                                  "movq $0x1122334455667788, %%rbx\n\t"
                                  "vcvtss2si %%xmm4, %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned int *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else if (Truncate)
-            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movsd (%%rax), %%xmm4\n\t"
                                  "movq $0x1122334455667788, %%rbx\n\t"
                                  "vcvttsd2si %%xmm4, %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
         else
-            __asm__ __volatile__("movsd %[value], %%xmm4\n\t"
+            __asm__ __volatile__("movq %[input], %%rax\n\t"
+                                 "movsd (%%rax), %%xmm4\n\t"
                                  "movq $0x1122334455667788, %%rbx\n\t"
                                  "vcvtsd2si %%xmm4, %%rbx\n\t"
                                  "movq %%rbx, %[sink]"
                                  : [sink] "=m" (DivideSink)
-                                 : [value] "m" (*(const volatile unsigned long long *)Input)
-                                 : "rbx", "xmm4", "memory");
+                                 : [input] "r" (Input)
+                                 : "rax", "rbx", "xmm4", "memory");
     }
 #else
     (void)Single;
@@ -12066,6 +12092,8 @@ START_TEST(runtime_fpieee_child)
     MemoryMode = Mode != NULL && strstr(Mode, "mem") != NULL;
     MemoryRoundMode = Mode != NULL && (strstr(Mode, "memround") != NULL || strstr(Mode, "memvround") != NULL);
     CanonicalResultMode = Mode != NULL && strstr(Mode, "canonresult") != NULL;
+    MaskResultValueMode = Mode != NULL && strstr(Mode, "maskresult") != NULL;
+    InitialConvert32DestinationMode = Mode != NULL && strstr(Mode, "initdest") != NULL;
     MultiplyMode = Mode != NULL && !strncmp(Mode, "mul", 3);
     AddMode = Mode != NULL && !strncmp(Mode, "add", 3);
     SubtractMode = Mode != NULL && !strncmp(Mode, "sub", 3);
@@ -17325,5 +17353,21 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "memvhsubpd256lane2inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:3feccccc:0;");
     RunFpieeeCase(ExePath, "vhsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:3feccccc00000000:0;");
     RunFpieeeCase(ExePath, "memvhsubpd256lane3inexactrawkeepresume", "raw:c000008f:0:0:-1:1:400000000100000009000000010000009a9999999999f13f0000000000000000030000000000000000000000000000009a9999999999c93f000000000000000003000000000000000000000000000000ceccccccccccec3f000000000000000003000000000000000000000000000000:3feccccc00000000:0;");
+    RunFpieeeCase(ExePath, "vcvtss2siinvalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:000100001000000018000000100000000000c07f0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005c0300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvtss2siinvalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:000100001000000018000000100000000000c07f0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005c0300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvtss2si64invalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:000100001000000018000000100000000000c07f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000440300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvtss2si64invalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:000100001000000018000000100000000000c07f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000440300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvttss2siinvalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:400500001000000018000000100000000000c07f0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005c0300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvttss2siinvalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:400500001000000018000000100000000000c07f0000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005c0300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvttss2si64invalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:400500001000000018000000100000000000c07f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000440300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvttss2si64invalidrawmaskresultexecute", "raw:c0000090:0:0:1:1:400500001000000018000000100000000000c07f000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000440300000000000000000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvtsd2siinitdestinvalidrawexecute", "raw:c0000090:0:0:1:1:00010000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvtsd2siinitdestinvalidrawexecute", "raw:c0000090:0:0:1:1:00010000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvtsd2si64invalidrawexecute", "raw:c0000090:0:0:1:1:00010000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvtsd2si64invalidrawexecute", "raw:c0000090:0:0:1:1:00010000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvttsd2siinitdestinvalidrawexecute", "raw:c0000090:0:0:1:1:40050000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvttsd2siinitdestinvalidrawexecute", "raw:c0000090:0:0:1:1:40050000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "vcvttsd2si64invalidrawexecute", "raw:c0000090:0:0:1:1:40050000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "memvcvttsd2si64invalidrawexecute", "raw:c0000090:0:0:1:1:40050000100000001800000010000000000000000000f87f0000000000000000030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000887766554433221100000000000000000a000000000000000000000000000000:0:1;");
 
 }
