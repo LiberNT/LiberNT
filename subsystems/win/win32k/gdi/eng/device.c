@@ -905,6 +905,22 @@ EngpGetRegistryHandleFromDeviceMap(
     return hKey;
 }
 
+static
+NTSTATUS
+NTAPI
+EngpQueryDword(
+    _In_ PWSTR ValueName,
+    _In_ ULONG ValueType,
+    _In_ PVOID ValueData,
+    _In_ ULONG ValueLength,
+    _In_ PVOID Context,
+    _In_ PVOID EntryContext)
+{
+    if (ValueType == REG_DWORD && ValueLength == sizeof(DWORD))
+        *(PDWORD)EntryContext = *(PDWORD)ValueData;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 EngpGetDisplayDriverParameters(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -916,8 +932,8 @@ EngpGetDisplayDriverParameters(
     {
 #define READ(field, str) \
         { \
-            NULL, \
-            RTL_QUERY_REGISTRY_DIRECT, \
+            EngpQueryDword, \
+            0, \
             L ##str, \
             &pdm->field, \
             REG_NONE, NULL, 0 \
@@ -961,7 +977,7 @@ EngpIsDisplayAttached(
     DWORD dwAttached = (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? 1 : 0;
     RTL_QUERY_REGISTRY_TABLE AttachTable[] =
     {
-        { NULL, RTL_QUERY_REGISTRY_DIRECT, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
+        { EngpQueryDword, 0, L"Attach.ToDesktop", &dwAttached, REG_NONE, NULL, 0 },
         { 0 }
     };
     HKEY hKey;
@@ -985,8 +1001,8 @@ EngpGetDisplayDriverAccelerationLevel(
     RTL_QUERY_REGISTRY_TABLE DisplaySettingsTable[] =
     {
         {
-            NULL,
-            RTL_QUERY_REGISTRY_DIRECT,
+            EngpQueryDword,
+            0,
             L"Acceleration.Level",
             &dwAccelerationLevel,
             REG_NONE, NULL, 0
