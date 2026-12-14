@@ -1662,7 +1662,7 @@ FdoHandleDeviceRelations(
             Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
             Irp->IoStatus.Information = 0;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Irp->IoStatus.Status;
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
 
         deviceRelations->Count = 0;
