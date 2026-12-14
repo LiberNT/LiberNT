@@ -41,6 +41,7 @@ list(APPEND SOURCE
     d3dkmt_queryregistry.c
     d3dkmt_ctxvalidate.c
     d3dkmt_gpuvareserve.c
+    d3dkmt_broadcast_signal.c
     d3dkmt_gpusync.c
     d3dkmt_syncshare.c
     d3dkmt_stubparity.c
