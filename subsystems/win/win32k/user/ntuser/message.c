@@ -3242,7 +3242,12 @@ NtUserPostMessage(HWND hWnd,
 
     UserEnterExclusive();
 
-    if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        ret = FALSE;
+    }
+    else if (hWnd == HWND_BROADCAST || hWnd == HWND_TOPMOST)
     {
         if (is_pointer_message(Msg, wParam))
         {
@@ -3280,6 +3285,12 @@ NtUserPostThreadMessage(DWORD idThread,
     NTSTATUS Status;
 
     UserEnterExclusive();
+
+    if (Msg & ~WM_MAXIMUM)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        goto exit;
+    }
 
     Status = PsLookupThreadByThreadId(UlongToHandle(idThread), &peThread);
 
@@ -3912,6 +3923,13 @@ NtUserMessageCall( HWND hWnd,
     case FNID_SENDMESSAGEWTOOPTION:
     case FNID_SENDMESSAGECALLBACK:
     case FNID_SENDNOTIFYMESSAGE:
+        if (Msg & ~WM_MAXIMUM)
+        {
+            if (dwType != FNID_SENDMESSAGEFF && dwType != FNID_SENDMESSAGEWTOOPTION)
+                EngSetLastError(ERROR_INVALID_PARAMETER);
+            UserLeave();
+            return FALSE;
+        }
         if (!IntUipiCheckWindow(hWnd, Msg))
         {
             UserLeave();
