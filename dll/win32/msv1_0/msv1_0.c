@@ -415,7 +415,8 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         Sid = AppendRidToSid(AccountDomainSid, RelativeId);
         if (Sid == NULL)
         {
-
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
 
         TokenGroups->Groups[GroupCount].Sid = Sid;
@@ -424,17 +425,20 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         GroupCount++;
 
         /* Member of 'Users' alias */
-        RtlAllocateAndInitializeSid(&SystemAuthority,
-                                    2,
-                                    SECURITY_BUILTIN_DOMAIN_RID,
-                                    DOMAIN_ALIAS_RID_USERS,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    SECURITY_NULL_RID,
-                                    &Sid);
+        Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                             2,
+                                             SECURITY_BUILTIN_DOMAIN_RID,
+                                             DOMAIN_ALIAS_RID_USERS,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             SECURITY_NULL_RID,
+                                             &Sid);
+        if (!NT_SUCCESS(Status))
+            goto done;
+
         TokenGroups->Groups[GroupCount].Sid = Sid;
         TokenGroups->Groups[GroupCount].Attributes =
             SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
@@ -446,7 +450,8 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         Sid = AppendRidToSid(AccountDomainSid, DOMAIN_GROUP_RID_USERS);
         if (Sid == NULL)
         {
-
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
         }
 
         TokenGroups->Groups[GroupCount].Sid = Sid;
@@ -456,22 +461,26 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
     }
 
     /* Member of 'Authenticated users' */
-    RtlAllocateAndInitializeSid(&SystemAuthority,
-                                1,
-                                SECURITY_AUTHENTICATED_USER_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                SECURITY_NULL_RID,
-                                &Sid);
+    Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                         1,
+                                         SECURITY_AUTHENTICATED_USER_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         SECURITY_NULL_RID,
+                                         &Sid);
+    if (!NT_SUCCESS(Status))
+        goto done;
+
     TokenGroups->Groups[GroupCount].Sid = Sid;
     TokenGroups->Groups[GroupCount].Attributes =
         SE_GROUP_ENABLED | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_MANDATORY;
     GroupCount++;
 
+done:
     TokenGroups->GroupCount = GroupCount;
     ASSERT(TokenGroups->GroupCount <= MaxGroups);
 
