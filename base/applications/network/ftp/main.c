@@ -316,11 +316,15 @@ char *ftp_gets(char *buffer, int size)
 		return NULL;
 
 	len = strlen(buffer);
-	if (len && buffer[len - 1] == '\n')
+	if (len && buffer[len - 1] == '\n') {
 		buffer[len - 1] = '\0';
-	else
+	} else {
+		/* input longer than the buffer: drain the rest of the line and
+		 * discard the truncated prefix, a partial command must never run */
 		while ((ch = getchar()) != EOF && ch != '\n')
 			;
+		buffer[0] = '\0';
+	}
 
 	return buffer;
 }
