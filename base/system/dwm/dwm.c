@@ -1021,7 +1021,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 
     g_W = W;
     g_H = H;
-    if (restoreGpu && DwmGpuComposeInitialize(W, H) != DWM_GPU_INITIALIZE_READY)
+    if (restoreGpu && DwmGpuInitializeFailed(DwmGpuComposeInitialize(W, H)))
     {
         DwmGpuComposeShutdown();
         DwmLog("DWM: Direct3D output recreation deferred\n");
