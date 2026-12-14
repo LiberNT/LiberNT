@@ -727,7 +727,7 @@ IntDefWindowProc(
 
    ASSERT(Wnd != NULL);
 
-   if (Msg > WM_USER) return 0;
+   if (Msg > WM_USER || IntMessageLacksData(Msg, wParam, lParam)) return 0;
 
    switch (Msg)
    {

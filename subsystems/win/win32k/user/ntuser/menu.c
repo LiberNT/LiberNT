@@ -5548,6 +5548,8 @@ PopupMenuWndProc(
     case WM_CREATE:
       {
         CREATESTRUCTW *cs = (CREATESTRUCTW *) lParam;
+        if (!cs)
+           break;
         pPopupMenu->spmenu = UserGetMenuObject(cs->lpCreateParams);
         if (pPopupMenu->spmenu)
         {
