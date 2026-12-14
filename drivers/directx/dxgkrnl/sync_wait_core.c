@@ -10,6 +10,22 @@
 #define DXGK_SYNC_WAIT_STATE_REGISTERED 1
 #define DXGK_SYNC_WAIT_STATE_COMPLETED 2
 
+static UINT64
+DxgkpSyncWaitReadEffectivePage(
+    _In_ const DXGK_SYNC_WAIT_CORE_UPDATE *Update)
+{
+    UINT64 Effective = Update->NewValue;
+
+    if (Update->PublishedValue != NULL)
+    {
+        UINT64 PageNow = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Update->PublishedValue, 0, 0);
+
+        if (PageNow > Effective)
+            Effective = PageNow;
+    }
+    return Effective;
+}
+
 static BOOLEAN
 DxgkpSyncWaitConditionSatisfiedLocked(
     _In_ PDXGK_SYNC_WAIT_CORE_REQUEST Request)
@@ -192,7 +208,9 @@ DxgkSyncWaitCorePublishBatch(
     {
         for (Index = 0; Index < UpdateCount; ++Index)
         {
-            if (Updates[Index].NewValue <= (UINT64)InterlockedCompareExchange64(Updates[Index].FenceValue, 0, 0))
+            UINT64 CachedNow = (UINT64)InterlockedCompareExchange64(Updates[Index].FenceValue, 0, 0);
+
+            if (DxgkpSyncWaitReadEffectivePage(&Updates[Index]) <= CachedNow)
             {
                 KeReleaseSpinLock(&Registry->Lock, OldIrql);
                 return STATUS_INVALID_PARAMETER;
