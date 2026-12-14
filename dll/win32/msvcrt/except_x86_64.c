@@ -2756,7 +2756,8 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     if (!three_byte_opcode && !have_f2_prefix && !have_f3_prefix &&
-        opcode != 0x2e && opcode != 0x2f && opcode != 0xc2 && opcode != 0xe6)
+        opcode != 0x2a && opcode != 0x2e && opcode != 0x2f && opcode != 0xc2 &&
+        opcode != 0xe6)
     {
         if (have_66_prefix)
             *packed_double_operands = TRUE;
