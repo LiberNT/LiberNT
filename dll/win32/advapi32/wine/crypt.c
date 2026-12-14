@@ -1534,7 +1534,7 @@ BOOL WINAPI CryptGetDefaultProviderA (DWORD dwProvType, DWORD *pdwReserved,
 		DWORD dwFlags, LPSTR pszProvName, DWORD *pcbProvName)
 {
 	PWSTR str = NULL;
-	DWORD bufsize = 0;
+	DWORD bufsize;
 	BOOL ret;
 
 	TRACE("(%ld, %p, %08lx, %p, %p)\n", dwProvType, pdwReserved, dwFlags, pszProvName, pcbProvName);
@@ -1542,6 +1542,7 @@ BOOL WINAPI CryptGetDefaultProviderA (DWORD dwProvType, DWORD *pdwReserved,
 #ifdef __REACTOS__
 	/* A failing size query must not leave the conversion below running
 	 * against an indeterminate length or fabricate a default provider. */
+	bufsize = 0;
 	if (!CryptGetDefaultProviderW(dwProvType, pdwReserved, dwFlags, NULL, &bufsize) &&
 	    GetLastError() != ERROR_MORE_DATA)
 		return FALSE;
