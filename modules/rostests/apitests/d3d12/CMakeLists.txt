@@ -62,6 +62,7 @@ list(APPEND SOURCE
     video.cpp
     viewinst.cpp
     vkinstance.cpp
+    vkswapchain.cpp
     vrs.cpp
     testlist.c)
 
