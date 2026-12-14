@@ -1017,6 +1017,7 @@ UserDetachDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
 
@@ -1062,6 +1063,7 @@ UserSwitchMultiDisplayMode(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
     UserDisplayChangeDone();
@@ -1086,6 +1088,7 @@ UserAttachDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
 
@@ -1509,6 +1512,7 @@ IntChangeDisplaySettings(
         /* Restore mouse pointer, no hooks called */
         pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
         ASSERT(pvOldCursor == NULL);
+        IntRestorePointerShape();
 
         /* Check for success or failure */
         if (!ulResult)
@@ -1638,6 +1642,7 @@ UserMoveDesktopDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
 
     if (!bRet)
         return FALSE;
