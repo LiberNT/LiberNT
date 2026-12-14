@@ -483,6 +483,9 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/trap.S
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/usercall_asm.S)
     list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/amdvi.c
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/dmaremap.c
+        ${REACTOS_SOURCE_DIR}/ntos/io/iommu/vtd.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/zeropage.c
         ${REACTOS_SOURCE_DIR}/ntos/kd64/amd64/kdx64.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/context.c
