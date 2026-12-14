@@ -1227,7 +1227,7 @@ GdiPolyDraw(
            }
         }
 
-        space = cCount + 300;
+        space = 2 * cCount + 300;
         line_pts = ExAllocatePoolWithTag(PagedPool, space * sizeof(POINT), TAG_SHAPE);
         if (line_pts == NULL)
         {
@@ -1260,7 +1260,7 @@ GdiPolyDraw(
 
                if ((bzr_pts = GDI_Bezier( bzr, 4, &num_bzr_pts )))
                {
-                   size = num_pts + (cCount - i) + num_bzr_pts;
+                   size = num_pts + 2 * (cCount - i) + num_bzr_pts;
                    if (space < size)
                    {
                       space_old = space;
@@ -1284,7 +1284,7 @@ GdiPolyDraw(
         }
 
         if (num_pts >= 2) IntGdiPolyline( dc, line_pts, num_pts );
-        IntGdiMoveToEx( dc, line_pts[num_pts - 1].x, line_pts[num_pts - 1].y, NULL );
+        IntGdiMoveToEx( dc, lppt[cCount - 1].x, lppt[cCount - 1].y, NULL );
         result = TRUE;
     }
 
