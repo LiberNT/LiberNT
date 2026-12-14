@@ -144,6 +144,11 @@ CheckSoftwareGraphicsPackage(void)
             printf("%s: detected as installed with only the base Direct3D drivers present\n", Lines[Index]);
             Failures++;
         }
+        if (!SectionHasKey(Index, "SoftwareGraphics"))
+        {
+            printf("%s: Setup does not warn when it is cleared\n", Lines[Index]);
+            Failures++;
+        }
     }
     TouchFile(Directory, "mesa_llvmpipe.dll");
     for (Index = 0; Index < LineCount; Index++)

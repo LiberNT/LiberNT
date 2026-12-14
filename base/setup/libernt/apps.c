@@ -163,6 +163,7 @@ LoadOobeApps(
     WCHAR Type[16];
     WCHAR Space[16];
     WCHAR Unattended[8];
+    WCHAR SoftwareGraphics[8];
     WCHAR Language[8];
     INFCONTEXT Context, LangContext;
     POOBE_APP Items = NULL, NewItems;
@@ -218,6 +219,8 @@ LoadOobeApps(
                 App->SpaceMb = wcstoul(Space, NULL, 10);
             if (GetInfString(hInf, AppSection, L"Unattended", Unattended, ARRAYSIZE(Unattended)))
                 App->Unattended = (_wcsicmp(Unattended, L"yes") == 0);
+            if (GetInfString(hInf, AppSection, L"SoftwareGraphics", SoftwareGraphics, ARRAYSIZE(SoftwareGraphics)))
+                App->SoftwareGraphics = (_wcsicmp(SoftwareGraphics, L"yes") == 0);
             if (SetupFindFirstLineW(hInf, AppSection, L"Languages", &LangContext))
             {
                 DWORD Field, Fields = SetupGetFieldCount(&LangContext);
@@ -470,6 +473,13 @@ AppsPageProc(
                     continue;
                 if ((ULONG)Item.lParam < OobeAppCount)
                     OobeApps[Item.lParam].Selected = ListView_GetCheckState(hList, iItem);
+            }
+            if (IsSoftwareGraphicsCleared(OobeApps, OobeAppCount) &&
+                SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
+                             MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU), MAKEINTRESOURCEW(IDS_OOBE_NO_SOFTGPU_TEXT)) != IDYES)
+            {
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+                return TRUE;
             }
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, 0);
             return TRUE;
