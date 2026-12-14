@@ -18850,6 +18850,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeEvent(&Adapter->PresentStopEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter->DeviceFinishersDrainedEvent, NotificationEvent, TRUE);
 
     /* Initialise linked lists. */
     InitializeListHead(&Adapter->DeviceListHead);
