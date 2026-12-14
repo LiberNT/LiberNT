@@ -59,6 +59,18 @@ host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPON
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_hal.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/timer.c
+    FUNCTIONS HalpGenericTimerReadCounter)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_kernel.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/interrupt.c
+    FUNCTIONS KiArm64ReadCounter KiArm64WriteTimerCompare)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_user.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/dll/ntdll/rtl/arm64/perfctr.c
+    BLOCKS "#define RTL_ARM64_" "#define RTL_ARM64_" FUNCTIONS RtlpArchQueryPerformanceCounter)
+add_executable(ke_arm64_counter_read t_arm64_counter_read.c ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_hal.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_kernel.h ${CMAKE_CURRENT_BINARY_DIR}/arm64_counter_user.h)
+target_compile_options(ke_arm64_counter_read PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(ke_arm64_counter_read PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm64_counter_read COMMAND ke_arm64_counter_read)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h

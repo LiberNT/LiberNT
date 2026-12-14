@@ -32,6 +32,7 @@ option(HOST_TEST_WIMEXTRACT "Build native WIM image extraction tests" ON)
 option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
+option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
@@ -140,6 +141,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALTIME)
     add_subdirectory(haltime)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HALEXT)
+    add_subdirectory(halext)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_OOBEAPPS)
