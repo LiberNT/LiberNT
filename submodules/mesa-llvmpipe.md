@@ -43,8 +43,8 @@ downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
 
 Amd64 and arm64 Clang builds package the two Direct3D drivers and the licenses
 by default (`SOFTGPU_D3D_PAYLOAD`), with or without `ENABLE_MESA_LLVMPIPE`:
-the desktop compositor draws with Direct3D. `MESA_SOFTGPU_D3D=ON` builds them
-from source instead.
+the desktop compositor draws with Direct3D. `MESA_SOFTGPU_D3D=ON` or
+`MESA_LLVMPIPE_FROM_SOURCE=ON` builds them from source instead.
 
 `mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
 uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`

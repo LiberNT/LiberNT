@@ -269,7 +269,7 @@ cmake_dependent_option(MESA_SOFTGPU_D3D
 # TODO: images built with neither option have no WARP device
 cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
                        "Package softgpud3d.dll and softgpud3d12.dll from the LiberNT release payload instead of building them" ON
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT MESA_SOFTGPU_D3D" OFF)
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT MESA_SOFTGPU_D3D;NOT MESA_LLVMPIPE_FROM_SOURCE" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
