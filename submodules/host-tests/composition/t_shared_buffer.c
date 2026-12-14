@@ -169,5 +169,11 @@ int main(void)
     Run("several displays", CreateShared, 0, CreateShared, 0, TRUE, TRUE, &Main, TRUE);
     Run("several displays, none with shared bitmaps", NULL, 0, NULL, 0, TRUE, TRUE, NULL, FALSE);
     Run("several displays, no compositor output", CreateShared, 0, CreateShared, 0, TRUE, FALSE, NULL, FALSE);
+    Run("several displays, main one without shared bitmaps", CreateShared, 0, NULL, 0, TRUE, TRUE, &Side, TRUE);
+    Run("several displays, main one refuses", CreateShared, 0, RefuseShared, 0, TRUE, TRUE, &Side, TRUE);
+    Run("several displays, main one gives no pixels", CreateShared, 0, CreateUnmapped, 0, TRUE, TRUE, &Side, TRUE);
+    Run("several displays, main one disabled", CreateShared, 0, CreateShared, PDEV_DISABLED, TRUE, TRUE, &Side, TRUE);
+    Run("several displays, all refuse", RefuseShared, 0, RefuseShared, 0, TRUE, TRUE, &Side, FALSE);
+    Run("main one refuses, other one disabled", CreateShared, PDEV_DISABLED, RefuseShared, 0, TRUE, TRUE, &Main, FALSE);
     return HOST_CHECK_DONE();
 }
