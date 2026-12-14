@@ -3700,6 +3700,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         {
             memcpy(&context->FltSave.XmmRegisters[destination].Low, &single_result,
                    sizeof(single_result));
+            if (vex_operands)
+                merge_vex_scalar_upper(context, destination, operand1_source, sizeof(single_result));
             context->Rip += instruction_length;
             return EXCEPTION_CONTINUE_EXECUTION;
         }
