@@ -57,8 +57,83 @@ static PSTR BuildLongInput(BOOL PromptPath, PSIZE_T InputLength)
     return Input;
 }
 
+/*
+ * A line whose truncated prefix is still a complete command must not run at
+ * all: "help" followed by enough spaces to overflow the 200-byte line buffer
+ * would otherwise execute as the bare help command. The fixed client drains
+ * and discards the whole overlong line, so the help banner must be absent.
+ */
+static void CheckTruncatedCommandNotExecuted(void)
+{
+    static const char Marker[] = "Commands may be abbreviated.";
+    FTP_CHILD_RESULT Result;
+    SIZE_T InputLength = 0;
+    PSTR Input;
+    SIZE_T Pos = 0;
+    SIZE_T Fill;
+    BOOL Started;
+
+    Input = malloc(512);
+    ok(Input != NULL, "failed to allocate truncation test input\n");
+    if (!Input)
+        return;
+
+    memcpy(Input, "help ", 5);
+    Pos = 5;
+    for (Fill = 0; Fill < 300; Fill++)
+        Input[Pos++] = ' ';
+    memcpy(Input + Pos, "\nquit\n", 6);
+    Pos += 6;
+    InputLength = Pos;
+
+    Started = RunFtpChild(Input, InputLength, NULL, FTP_TIMEOUT_MS, &Result);
+    free(Input);
+    ok(Started, "truncation: failed to start ftp.exe\n");
+    if (!Started)
+        return;
+
+    ok(!Result.TimedOut, "truncation: ftp.exe timed out\n");
+    ok(Result.ExitCode == 0,
+       "truncation: exit code 0x%lx, output length %lu\n",
+       Result.ExitCode, Result.OutputLength);
+    ok(Result.OutputLength > 0, "truncation: no output captured\n");
+    if (Result.OutputLength > 0)
+    {
+        ok(strstr(Result.Output, Marker) == NULL,
+           "truncation: the truncated help command executed, output starts %.60s\n",
+           Result.Output);
+    }
+}
+
+/* Positive control: a short help line must print the same banner. */
+static void CheckShortHelpStillExecutes(void)
+{
+    static const char Marker[] = "Commands may be abbreviated.";
+    static const char Input[] = "help\nquit\n";
+    FTP_CHILD_RESULT Result;
+    BOOL Started;
+
+    Started = RunFtpChild(Input, sizeof(Input) - 1, NULL, FTP_TIMEOUT_MS, &Result);
+    ok(Started, "short-help: failed to start ftp.exe\n");
+    if (!Started)
+        return;
+
+    ok(!Result.TimedOut, "short-help: ftp.exe timed out\n");
+    ok(Result.ExitCode == 0, "short-help: exit code 0x%lx\n", Result.ExitCode);
+    ok(Result.OutputLength > 0, "short-help: no output captured\n");
+    if (Result.OutputLength > 0)
+    {
+        ok(strstr(Result.Output, Marker) != NULL,
+           "short-help: the help banner is missing, output starts %.60s\n",
+           Result.Output);
+    }
+}
+
 START_TEST(LongInput)
 {
+    CheckTruncatedCommandNotExecuted();
+    CheckShortHelpStillExecutes();
+
     PSTR Input;
     SIZE_T InputLength;
 
