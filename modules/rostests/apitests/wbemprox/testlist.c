@@ -12,6 +12,7 @@ extern void func_ClassDefinition(void);
 extern void func_Decoupled(void);
 extern void func_Firmware(void);
 extern void func_Marshal(void);
+extern void func_MarshalObject(void);
 extern void func_PhysicalMemory(void);
 extern void func_ProcessCommandLine(void);
 extern void func_Projection(void);
@@ -25,6 +26,7 @@ const struct test winetest_testlist[] =
     { "Decoupled", func_Decoupled },
     { "Firmware", func_Firmware },
     { "Marshal", func_Marshal },
+    { "MarshalObject", func_MarshalObject },
     { "PhysicalMemory", func_PhysicalMemory },
     { "ProcessCommandLine", func_ProcessCommandLine },
     { "Projection", func_Projection },

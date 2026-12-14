@@ -59,6 +59,10 @@ HKCR
         {
             InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
         }
+        '{4590F812-1D3A-11D0-891F-00AA004B2E24}' = s 'Microsoft WBEM WbemClassObject Marshalling proxy'
+        {
+            InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }
+        }
         '{71285C44-1DC0-11D2-B5FB-00104B703EFD}' = s 'Microsoft WBEM (non)Standard Marshaling for IWbemObjectSink'
         {
             InprocServer32 = s '%MODULE%' { val ThreadingModel = s 'Both' }

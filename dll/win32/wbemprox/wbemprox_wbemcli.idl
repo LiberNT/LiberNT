@@ -7,5 +7,5 @@
 
 #pragma makedep proxy
 
-/* TODO: marshal IWbemClassObject and IWbemContext by value; a call that passes one to another apartment fails */
+/* TODO: marshal IWbemContext by value; a call that passes one to another apartment fails */
 #include "wbemcli.idl"

@@ -110,6 +110,7 @@ static wbemprox_cf wbem_refresher_cf = { { &wbemprox_cf_vtbl }, WbemRefresher_cr
 #ifdef __REACTOS__
 static wbemprox_cf wbem_decoupled_registrar_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledRegistrarCreate };
 static wbemprox_cf wbem_decoupled_event_provider_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledEventProviderCreate };
+static wbemprox_cf wbem_object_proxy_cf = { { &wbemprox_cf_vtbl }, WmiObjectProxyCreate };
 
 static const CLSID proxy_classes[] =
 {
@@ -176,6 +177,10 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID iid, LPVOID *ppv )
     else if (IsEqualGUID( rclsid, &CLSID_WbemDecoupledBasicEventProvider ))
     {
        cf = &wbem_decoupled_event_provider_cf.IClassFactory_iface;
+    }
+    else if (IsEqualGUID( rclsid, &CLSID_WmiObjectProxy ))
+    {
+       cf = &wbem_object_proxy_cf.IClassFactory_iface;
     }
     else if (is_proxy_class( rclsid ))
     {
