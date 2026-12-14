@@ -228,6 +228,11 @@ if(NOT ARCH STREQUAL "ppc")
     bootloader_efi_application(testrun TestRunEntry)
 endif()
 
+if(ARCH STREQUAL "arm")
+    add_executable(tegrafb board/tegra/tegrafb.c board/tegra/tegrafbcore.c)
+    bootloader_efi_application(tegrafb TegraFbEntry)
+endif()
+
 add_custom_target(bootloader DEPENDS bootmgfw)
 
 if(ARCH STREQUAL "ppc")

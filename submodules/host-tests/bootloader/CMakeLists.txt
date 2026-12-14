@@ -24,6 +24,15 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
+    target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
+    target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_tegrafb PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra)
+    add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
+    set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c
