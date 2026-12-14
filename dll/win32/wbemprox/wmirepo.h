@@ -52,6 +52,11 @@ HRESULT WmiObjectDeserialize(WMI_READER *Reader, IWbemClassObject **Object);
 BOOL WmiObjectMatches(IWbemClassObject *Object, const WMI_QUERY *Query);
 HRESULT WmiInstanceFromClass(IWbemClassObject *Class, IWbemClassObject **Instance);
 
+HRESULT WmiObjectGetMarshal(IWbemClassObject *Object, void **Result);
+HRESULT WmiObjectProxyCreate(void **Object, REFIID Iid);
+BSTR WmiBuiltinMethodName(IWbemClassObject *Object, ULONG Index);
+static const CLSID CLSID_WmiObjectProxy = { 0x4590f812, 0x1d3a, 0x11d0, { 0x89, 0x1f, 0x00, 0xaa, 0x00, 0x4b, 0x2e, 0x24 } };
+
 /* Paths */
 typedef struct _WMI_PATH
 {

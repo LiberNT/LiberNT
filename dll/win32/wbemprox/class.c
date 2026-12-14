@@ -27,6 +27,9 @@
 
 #include "wine/debug.h"
 #include "wbemprox_private.h"
+#ifdef __REACTOS__
+#include "wmirepo.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wbemprox);
 
@@ -339,6 +342,12 @@ static HRESULT WINAPI class_object_QueryInterface(
         *ppvObject = &client_security;
         return S_OK;
     }
+#ifdef __REACTOS__
+    else if (IsEqualGUID( riid, &IID_IMarshal ))
+    {
+        return WmiObjectGetMarshal( iface, ppvObject );
+    }
+#endif
     else
     {
         FIXME("interface %s not implemented\n", debugstr_guid(riid));
@@ -1234,5 +1243,14 @@ HRESULT create_class_definition( enum wbm_namespace ns, const WCHAR *name, IEnum
     view->result = NULL;
     view->result_count = 0;
     return create_class_object( ns, name, iter, 0, NULL, obj );
+}
+
+BSTR WmiBuiltinMethodName( IWbemClassObject *iface, ULONG index )
+{
+    struct class_object *co;
+
+    if (iface->lpVtbl != &class_object_vtbl) return NULL;
+    co = impl_from_IWbemClassObject( iface );
+    return co->name ? get_method_name( co->ns, co->name, index ) : NULL;
 }
 #endif

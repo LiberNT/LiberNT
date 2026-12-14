@@ -5,6 +5,7 @@ list(APPEND SOURCE
     decoupled.c
     Firmware.c
     Marshal.c
+    MarshalObject.c
     PhysicalMemory.c
     ProcessCommandLine.c
     Projection.c
