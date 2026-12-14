@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test for a folder view that is resized again while it resizes its list
+ * PURPOSE:     Test for a folder view and a folder tree that are resized again while they resize their control
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -82,24 +82,24 @@ WatchProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_
 }
 
 static void
-CheckFilled(HWND List, PCSTR When, LONG Width, LONG Height)
+CheckFilled(HWND Child, PCSTR When, LONG Width, LONG Height)
 {
     RECT View, Box;
 
     GetClientRect(ViewWindow, &View);
-    GetWindowRect(List, &Box);
+    GetWindowRect(Child, &Box);
     MapWindowPoints(NULL, ViewWindow, (POINT *)&Box, 2);
     ok(View.right == Width && View.bottom == Height, "%s: the view is %ldx%ld instead of %ldx%ld\n", When, View.right,
        View.bottom, Width, Height);
-    ok(EqualRect(&View, &Box), "%s: the list is at %ld,%ld-%ld,%ld in a view of %ldx%ld\n", When, Box.left, Box.top,
+    ok(EqualRect(&View, &Box), "%s: the control is at %ld,%ld-%ld,%ld in a view of %ldx%ld\n", When, Box.left, Box.top,
        Box.right, Box.bottom, View.right, View.bottom);
 }
 
 static void
-CheckNested(HWND List, HWND Watched, UINT Message, PCSTR When)
+CheckNested(HWND Child, HWND Watched, UINT Message, PCSTR When)
 {
     SetWindowPos(ViewWindow, NULL, 0, 0, 300, 200, SWP_NOZORDER | SWP_NOACTIVATE);
-    CheckFilled(List, "Before", 300, 200);
+    CheckFilled(Child, "Before", 300, 200);
     Nested = 0;
     NestedMessage = Message;
     ok(SetWindowSubclass(Watched, WatchProc, 1, 0), "%s: SetWindowSubclass failed\n", When);
@@ -107,7 +107,46 @@ CheckNested(HWND List, HWND Watched, UINT Message, PCSTR When)
     RemoveWindowSubclass(Watched, WatchProc, 1);
     ok(Nested == 1, "%s: the view was resized again %u times\n", When, Nested);
     NestedMessage = 0;
-    CheckFilled(List, When, 220, 260);
+    CheckFilled(Child, When, 220, 260);
+}
+
+static void
+CheckControl(HWND Child)
+{
+    CheckNested(Child, ViewWindow, WM_SIZE, "Resized again before the view handles WM_SIZE");
+    CheckNested(Child, Child, WM_WINDOWPOSCHANGING, "Resized again while the control is moved");
+    CheckNested(Child, Child, WM_SIZE, "Resized again while the control handles WM_SIZE");
+}
+
+static void
+TestTree(HWND Host)
+{
+    CComPtr<INameSpaceTreeControl> Control;
+    CComPtr<IOleWindow> Window;
+    RECT rc = { 0, 0, 300, 200 };
+    HWND Tree;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(INameSpaceTreeControl, &Control));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->Initialize(Host, &rc, NSTCS_HASEXPANDOS);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
+    ok_hex(hr, S_OK);
+    if (Window)
+        hr = Window->GetWindow(&ViewWindow);
+    ok_hex(hr, S_OK);
+    Tree = SUCCEEDED(hr) ? FindWindowExW(ViewWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
+    if (Tree)
+        CheckControl(Tree);
+    else
+        skip("The folder tree has no tree view control\n");
+    if (ViewWindow)
+        DestroyWindow(ViewWindow);
+    ViewWindow = NULL;
 }
 
 START_TEST(FolderViewResize)
@@ -148,17 +187,14 @@ START_TEST(FolderViewResize)
             HWND List = FindWindowExW(ViewWindow, NULL, WC_LISTVIEWW, NULL);
 
             if (List)
-            {
-                CheckNested(List, ViewWindow, WM_SIZE, "Resized again before the view handles WM_SIZE");
-                CheckNested(List, List, WM_WINDOWPOSCHANGING, "Resized again while the list is moved");
-                CheckNested(List, List, WM_SIZE, "Resized again while the list handles WM_SIZE");
-            }
+                CheckControl(List);
             else
-            {
                 skip("The view has no list view control\n");
-            }
             ShellView->DestroyViewWindow();
+            ViewWindow = NULL;
         }
+        if (Browser.m_hwnd)
+            TestTree(Browser.m_hwnd);
         ShellView.Release();
         Folder.Release();
         Desktop.Release();

@@ -751,10 +751,22 @@ private:
         return 0;
     }
 
-    LRESULT OnSize(UINT, WPARAM, LPARAM lParam, BOOL&)
+    LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&)
     {
-        if (m_Tree)
-            ::MoveWindow(m_Tree, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        RECT Client, Current;
+
+        if (!m_Tree)
+            return 0;
+
+        /* The control can be resized again while its tree is moved, so fit the tree until the size holds */
+        GetClientRect(&Client);
+        for (;;)
+        {
+            ::MoveWindow(m_Tree, 0, 0, Client.right, Client.bottom, TRUE);
+            if (!m_Tree || !GetClientRect(&Current) || EqualRect(&Client, &Current))
+                break;
+            Client = Current;
+        }
         return 0;
     }
 
