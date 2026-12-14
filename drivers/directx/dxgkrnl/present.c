@@ -5235,6 +5235,7 @@ DxgkpWaitForMmioScanout(
     _In_ PDXGKRNL_PRESENT_QUEUE Queue,
     _In_ PDXGKRNL_PRESENT_ENTRY Entry,
     _In_ LONG64 ResetGeneration,
+    _In_ BOOLEAN Armed,
     _In_ LONG64 TargetSequence,
     _In_ BOOLEAN MatchAddress,
     _In_ PHYSICAL_ADDRESS Address,
@@ -5251,6 +5252,8 @@ DxgkpWaitForMmioScanout(
     LONG64 EffectivePresentId;
     BOOLEAN AddressReported;
     BOOLEAN PresentIdReported;
+    BOOLEAN AdapterStopped;
+    BOOLEAN PresenterGone;
     NTSTATUS Status;
 
     DxgkVsyncPowerDemand(Adapter);
@@ -5259,15 +5262,15 @@ DxgkpWaitForMmioScanout(
     Timeout.QuadPart = -(100 * 10000LL);
     for (;;)
     {
-        if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
-            InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
-            InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) != ResetGeneration ||
-            InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
-            InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
-            (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
-        {
-            return STATUS_DEVICE_REMOVED;
-        }
+        AdapterStopped = InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
+                         InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
+                         InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) != ResetGeneration;
+        PresenterGone = InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
+                        InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
+                        (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0);
+        Status = DxgkFlipCoreWaitStatus(Armed, AdapterStopped, PresenterGone);
+        if (!NT_SUCCESS(Status))
+            return Status;
 
         Sequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0);
         EffectiveAddress = InterlockedCompareExchange64(&Adapter->VsyncScanoutAddress[SourceId], 0, 0);
@@ -6095,7 +6098,7 @@ DxgkpExecuteMmioFlip(
     TargetSequence = Queue->MmioLastFlipSequence;
     if (Entry->FlipInterval > D3DDDI_FLIPINTERVAL_ONE)
         TargetSequence += Entry->FlipInterval - 1;
-    Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, TargetSequence, FALSE, Address, 0, &ObservedSequence);
+    Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, FALSE, TargetSequence, FALSE, Address, 0, &ObservedSequence);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
 
@@ -6368,7 +6371,7 @@ DxgkpExecuteMmioFlip(
     }
     else
     {
-        Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, FlipCall.ArmSequence + 1, TRUE, Address, WaitPresentId, &ObservedSequence);
+        Status = DxgkpWaitForMmioScanout(Queue, Entry, ResetGeneration, TRUE, FlipCall.ArmSequence + 1, TRUE, Address, WaitPresentId, &ObservedSequence);
     }
     if (NT_SUCCESS(Status))
     {
