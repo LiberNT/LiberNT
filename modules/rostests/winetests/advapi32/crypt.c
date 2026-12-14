@@ -936,6 +936,18 @@ static BOOL FindDfltProvRegVals(DWORD dwProvType, DWORD dwFlags, LPSTR *pszProvN
 	return TRUE;
 }
 
+static int sentinel_buffer_intact(const CHAR *buf, DWORD len)
+{
+	DWORD i;
+
+	for (i = 0; i < len; i++)
+	{
+		if ((UCHAR)buf[i] != 0xAA)
+			return 0;
+	}
+	return 1;
+}
+
 static void test_get_default_provider(void)
 {
 	/* expected results */
@@ -995,7 +1007,7 @@ static void test_get_default_provider(void)
 	ok(!result && GetLastError()==ERROR_INVALID_PARAMETER, "expected %i, got %ld\n",
 		ERROR_INVALID_PARAMETER, GetLastError());
 	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
-	ok((UCHAR)provBuf[0] == 0xAA && (UCHAR)provBuf[sizeof(provBuf) - 1] == 0xAA,
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
 		"caller buffer modified on failure\n");
 	
 	flags = 0xdeadbeef;
@@ -1005,7 +1017,7 @@ static void test_get_default_provider(void)
 	ok(!result && GetLastError()==NTE_BAD_FLAGS, "expected %ld, got %ld\n",
 		NTE_BAD_FLAGS, GetLastError());
 	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
-	ok((UCHAR)provBuf[0] == 0xAA && (UCHAR)provBuf[sizeof(provBuf) - 1] == 0xAA,
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
 		"caller buffer modified on failure\n");
 	flags = CRYPT_MACHINE_DEFAULT;
 	
@@ -1018,7 +1030,7 @@ static void test_get_default_provider(void)
 		"expected NTE_BAD_PROV_TYPE or ERROR_INVALID_PARAMETER, got %ld/%ld\n",
 		result, GetLastError());
 	ok(provNameSize == sizeof(provBuf), "provNameSize changed to %ld with caller storage\n", provNameSize);
-	ok((UCHAR)provBuf[0] == 0xAA && (UCHAR)provBuf[sizeof(provBuf) - 1] == 0xAA,
+	ok(sentinel_buffer_intact(provBuf, sizeof(provBuf)),
 		"caller buffer modified on failure\n");
 	provType = PROV_RSA_FULL;
 	
