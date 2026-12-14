@@ -110,7 +110,7 @@ prelude = r'''
 #define ASSERT_IRQL_LESS_OR_EQUAL(x) ((void)0)
 #define YieldProcessor() __builtin_ia32_pause()
 
-typedef unsigned char BOOLEAN, UCHAR, KIRQL;
+typedef unsigned char BOOLEAN, *PBOOLEAN, UCHAR, KIRQL;
 typedef signed char SCHAR, CHAR, KPROCESSOR_MODE;
 typedef unsigned short USHORT;
 typedef short SHORT;
@@ -296,7 +296,8 @@ for file, name in [('ke_x.h', 'KiAcquireThreadLock'), ('ke_x.h', 'KiReleaseThrea
                    ('ke_x.h', 'KxCommitThreadWait'),
                    ('dispatch.c', 'KiWaitBlockObject'), ('dispatch.c', 'KiThreadWaitBlock'), ('dispatch.c', 'KiThreadWaitBlockCount'), ('dispatch.c', 'KiUnlinkOneWaitBlock'),
                    ('dispatch.c', 'KiUnlinkWaitBlocks'), ('dispatch.c', 'KiEndThreadWait'), ('dispatch.c', 'KiUnwaitThread'),
-                   ('dispatch.c', 'KiLockCommittedWaiter'), ('dispatch.c', 'KiUnlinkWaitBlock'), ('dispatch.c', 'KiWaitTest'),
+                   ('dispatch.c', 'KiLockCommittedWaiter'), ('dispatch.c', 'KiLockWaiterOrSatisfy'), ('dispatch.c', 'KiUnlinkWaitBlock'),
+                   ('dispatch.c', 'KiWaitTestEx'), ('dispatch.c', 'KiWaitTest'), ('dispatch.c', 'KiPulseWaitTest'),
                    ('ke_x.h', 'KxUnwaitThread'),
                    ('waitobj.c', 'KiIsObjectSignalled'), ('waitobj.c', 'KiSatisfyOwnWait'), ('waitobj.c', 'KiIsMutantAtLimit'),
                    ('waitobj.c', 'KiLockWaitObjects'), ('waitobj.c', 'KiUnlockWaitObjects'), ('waitobj.c', 'KiPublishWaitBlock'),
