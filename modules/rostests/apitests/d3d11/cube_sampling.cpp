@@ -9,6 +9,7 @@
 #include <math.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "software_adapter.h"
 
 #define QUERIES 384u
 #define CUBES 3u
@@ -189,6 +190,9 @@ static void Project(const float *Direction, UINT *Face, float *At)
 }
 
 /* Returns FALSE for a gather at a corner, which has three texels only. */
+/* Set when the test runs on the software adapter of Windows. */
+static BOOL MinifiesAtZero;
+
 static BOOL Model(UINT Filter, UINT Function, UINT Size, UINT Mips, const QUERY *Query, UINT Op, float *Value)
 {
     static const INT Corners[4][2] = { { 0, 1 }, { 1, 1 }, { 1, 0 }, { 0, 0 } };
@@ -216,8 +220,7 @@ static BOOL Model(UINT Filter, UINT Function, UINT Size, UINT Mips, const QUERY 
     }
     if (Op == OP_GRADIENT)
         Lod = log2f(Query->Dx[Faces[Face].Axis[0]] / fabsf(Query->Direction[Faces[Face].Axis[2]]) / 2 * Size);
-    /* Windows' software adapter minifies at 0. */
-    Linear = (is_reactos() ? Lod <= 0 : Lod < 0) ? Filter >> 2 & 1 : Filter >> 4 & 1;
+    Linear = (!MinifiesAtZero ? Lod <= 0 : Lod < 0) ? Filter >> 2 & 1 : Filter >> 4 & 1;
     Level = min(max(Lod, 0.0f), Mips - 1.0f);
     if (Filter & 1)
     {
@@ -393,6 +396,7 @@ START_TEST(cube_sampling)
     FillQueries(Queries);
     if (Init(&Test, Queries))
     {
+        MinifiesAtZero = !is_reactos() && IsSoftwareDevice(Test.Device);
         for (UINT Number = 0; Number < 16; Number++)
             Check(&Test, Number, Queries);
         ok(Test.Device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Device->GetDeviceRemovedReason());

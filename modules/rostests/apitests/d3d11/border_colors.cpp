@@ -10,6 +10,7 @@
 #include <float.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "software_adapter.h"
 
 #define QUERY_COUNT 7u
 
@@ -150,12 +151,15 @@ static BOOL Init(BORDER_TEST *Test)
     return Test->Shader && Test->View && Test->Readback;
 }
 
+/* Set when the test runs on the software adapter of Windows. */
+static BOOL Unclamped;
+
 static float Border(const BORDER_FORMAT *Format, const float *Color, UINT Channel)
 {
     if (!(Format->Channels & 1 << Channel))
         return Channel == 3 ? 1.0f : 0.0f;
     /* The software adapter of Windows leaves float colours outside the range of the format. */
-    if (Format->Kind == KIND_FLOAT || (Format->Kind >= KIND_FLOAT && !is_reactos()))
+    if (Format->Kind == KIND_FLOAT || (Format->Kind >= KIND_FLOAT && Unclamped))
         return Color[Channel];
     if (Format->Kind >= KIND_FLOAT)
         return max(0.0f, Format->Kind == KIND_SHARED_EXPONENT ? min(Color[Channel], 65408.0f) : Color[Channel]);
@@ -227,6 +231,7 @@ START_TEST(border_colors)
 
     if (Init(&Test))
     {
+        Unclamped = !is_reactos() && IsSoftwareDevice(Test.Device);
         for (UINT Index = 0; Index < ARRAYSIZE(Formats); Index++)
             Check(&Test, &Formats[Index]);
         ok(Test.Device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Device->GetDeviceRemovedReason());

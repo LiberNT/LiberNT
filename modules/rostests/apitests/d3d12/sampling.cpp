@@ -240,6 +240,7 @@ START_TEST(sampling)
     SamplingQueries(Queries);
     if (Init(&Test, Queries))
     {
+        SamplingQuirks = !is_reactos() && d3d12_test_is_software(Test.Context.device);
         for (UINT Number = 0; SamplingNext(Number, &State, &Odd); Number += 3)
         {
             Check(&Test, &State, Number, Odd, FALSE, Queries);

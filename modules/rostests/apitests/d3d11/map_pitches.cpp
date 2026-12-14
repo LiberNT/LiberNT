@@ -26,7 +26,7 @@ static UINT Part(UINT Size, UINT Level)
     return max(Size >> Level, 1u);
 }
 
-/* A deferred context of Windows reports no pitches for buffers and small textures. */
+/* A deferred context of Windows reports no pitches for buffers and small textures, and a driver may leave a buffer's depth pitch at 0. */
 static void CheckMap(ID3D11DeviceContext *Context, ID3D11Resource *Resource, UINT Subresource, D3D11_MAP Type, const char *Name, UINT RowBytes, UINT Rows, BOOL Buffer)
 {
     D3D11_MAPPED_SUBRESOURCE Map = { NULL, 0xabab, 0xcdcd };
@@ -35,7 +35,7 @@ static void CheckMap(ID3D11DeviceContext *Context, ID3D11Resource *Resource, UIN
     ok(hr == S_OK, "%s: %#lx\n", Name, hr);
     if (FAILED(hr))
         return;
-    ok((Map.RowPitch >= RowBytes && Map.DepthPitch >= Map.RowPitch * Rows && (!Buffer || Map.DepthPitch == Map.RowPitch)) ||
+    ok((Map.RowPitch >= RowBytes && Map.DepthPitch >= Map.RowPitch * Rows && (!Buffer || Map.DepthPitch == Map.RowPitch)) || (Buffer && Map.RowPitch >= RowBytes && !Map.DepthPitch) ||
        (!is_reactos() && Context->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED && !Map.RowPitch && !Map.DepthPitch),
        "%s, subresource %u: row pitch %u, depth pitch %u for %u rows of %u bytes\n", Name, Subresource, Map.RowPitch, Map.DepthPitch, Rows, RowBytes);
     Context->Unmap(Resource, Subresource);

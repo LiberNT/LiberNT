@@ -240,6 +240,7 @@ START_TEST(sampling_lod)
 
     if (Init(&Test))
     {
+        LodQuirks = !is_reactos() && d3d12_test_is_software(Test.Context.device);
         for (UINT Number = 0; LodNext(Number, &Case); Number++)
             Check(&Test, &Case, Number);
         ok(Test.Context.device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Context.device->GetDeviceRemovedReason());

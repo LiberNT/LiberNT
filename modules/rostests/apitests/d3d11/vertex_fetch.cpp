@@ -9,6 +9,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "../d3d12/vertex_fetch.h"
+#include "software_adapter.h"
 
 struct FETCH_TEST
 {
@@ -115,8 +116,15 @@ START_TEST(vertex_fetch)
 
     if (Init(&Test))
     {
-        for (UINT Number = 0; FetchNext(Number, &Case); Number++)
-            Check(&Test, &Case, Number);
+        if (IsSoftwareDevice(Test.Device))
+        {
+            for (UINT Number = 0; FetchNext(Number, &Case); Number++)
+                Check(&Test, &Case, Number);
+        }
+        else
+        {
+            skip("fetches outside the buffer are undefined on hardware\n");
+        }
         ok(Test.Device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Device->GetDeviceRemovedReason());
     }
     free(Test.Data);

@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include "software_adapter.h"
 
 #define SIZE 256u
 #define RESULT_SIZE 1024u
@@ -243,7 +244,11 @@ START_TEST(draw_auto)
 {
     AUTO Test = {};
 
-    if (Init(&Test))
+    const BOOL Ready = Init(&Test), Software = Ready && IsSoftwareDevice(Test.Device);
+
+    if (Ready && !Software)
+        skip("draws without a stride or a buffer are undefined on hardware\n");
+    if (Software)
     {
         for (UINT Count = 0; Count < ARRAYSIZE(Written); Count++)
         {

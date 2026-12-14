@@ -124,22 +124,20 @@ static BOOL LodNext(UINT Number, LOD_CASE *Case)
  * Windows' software adapter departs from the specification: views of one level ignore the resource clamp unless the
  * filter is anisotropic, gathers measure it from the first level of the resource, queries of an empty view return 0
  * twice, its missing channels read as 0, and the limits of samplers without mip filter lose their fraction.
+ * Set when the test runs on that adapter.
  */
-static BOOL LodQuirks(void)
-{
-    return !is_reactos();
-}
+static BOOL LodQuirks;
 
 static void LodLevel(const LOD_CASE *Case, float Lod, float Bias, BOOL Anisotropic, BOOL Compare, float *Value, float *Clamped)
 {
     const float Last = Case->Mips - 1.0f, ViewMin = Case->ResourceMin - Case->First;
-    const BOOL Whole = LodQuirks() && !(Case->Filter & 1);
+    const BOOL Whole = LodQuirks && !(Case->Filter & 1);
     float Level = Lod + Case->SamplerBias + Bias, Part;
     UINT Mip;
 
     memset(Value, 0, sizeof(LOD_VALUE));
     *Clamped = 0;
-    if (ViewMin > Last && !(LodQuirks() && Case->Mips == 1 && !Anisotropic))
+    if (ViewMin > Last && !(LodQuirks && Case->Mips == 1 && !Anisotropic))
         return;
     if (Whole)
         Level = max(max(floorf(Case->MinLod), min(floorf(Case->MaxLod), floorf(Level + 0.5f))), floorf(ViewMin));
@@ -165,7 +163,7 @@ static void LodWanted(const LOD_CASE *Case, UINT Op, float *Value)
     const float Ratio = min(Major / Minor, (float)Case->Anisotropy);
     const BOOL Anisotropic = Case->Anisotropy > 1;
     /* An anisotropic level below 0 may count as 0 before the bias. */
-    const float Lod = log2f(LodQuirks() && Anisotropic ? max(Major / Ratio, 1.0f) : Major / Ratio), ViewMin = Case->ResourceMin - Case->First;
+    const float Lod = log2f(LodQuirks && Anisotropic ? max(Major / Ratio, 1.0f) : Major / Ratio), ViewMin = Case->ResourceMin - Case->First;
     const BOOL Empty = ViewMin > Case->Mips - 1.0f;
     float Clamped;
 
@@ -185,7 +183,7 @@ static void LodWanted(const LOD_CASE *Case, UINT Op, float *Value)
         case LOD_QUERY:
             LodLevel(Case, Lod, 0, Anisotropic, FALSE, Value, &Clamped);
             Value[0] = Clamped;
-            Value[1] = LodQuirks() && Empty ? 0 : Lod + Case->SamplerBias;
+            Value[1] = LodQuirks && Empty ? 0 : Lod + Case->SamplerBias;
             Value[2] = Value[3] = 0;
             break;
         case LOD_COMPARE:
@@ -207,7 +205,7 @@ static void LodWanted(const LOD_CASE *Case, UINT Op, float *Value)
         case LOD_COMPARE_GATHER:
             for (UINT Channel = 0; Channel < 4; Channel++)
             {
-                const float Texel = Empty || floorf(LodQuirks() ? Case->ResourceMin : ViewMin) > 0 ? 0 : LodTexel(Case->First, 0);
+                const float Texel = Empty || floorf(LodQuirks ? Case->ResourceMin : ViewMin) > 0 ? 0 : LodTexel(Case->First, 0);
 
                 Value[Channel] = Op == LOD_GATHER ? Texel : LOD_REFERENCE <= Texel;
             }
@@ -220,7 +218,7 @@ static void LodWanted(const LOD_CASE *Case, UINT Op, float *Value)
         case LOD_ONE_CHANNEL:
             LodLevel(Case, Lod, 0, Anisotropic, FALSE, Value, &Clamped);
             Value[1] = Value[2] = 0;
-            Value[3] = LodQuirks() && Empty && (Anisotropic || Case->Mips > 1) ? 0.0f : 1.0f;
+            Value[3] = LodQuirks && Empty && (Anisotropic || Case->Mips > 1) ? 0.0f : 1.0f;
             break;
         default:
             Value[0] = (float)(LOD_WIDTH >> Case->First);
