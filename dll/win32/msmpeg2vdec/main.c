@@ -157,70 +157,14 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 
 HRESULT WINAPI DllRegisterServer(void)
 {
-    MFT_REGISTER_TYPE_INFO h264_decoder_inputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_H264},
-        {MFMediaType_Video, MFVideoFormat_H264_ES},
-    };
-    MFT_REGISTER_TYPE_INFO h264_decoder_outputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_NV12},
-        {MFMediaType_Video, MFVideoFormat_YV12},
-        {MFMediaType_Video, MFVideoFormat_IYUV},
-        {MFMediaType_Video, MFVideoFormat_I420},
-        {MFMediaType_Video, MFVideoFormat_YUY2},
-    };
-    MFT_REGISTER_TYPE_INFO vpx_decoder_inputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_VP90},
-    };
-    MFT_REGISTER_TYPE_INFO vpx_decoder_outputs[] =
-    {
-        {MFMediaType_Video, MFVideoFormat_NV12},
-    };
-    MFT_REGISTER_TYPE_INFO aac_decoder_inputs[] =
-    {
-        {MFMediaType_Audio, MFAudioFormat_AAC},
-        {MFMediaType_Audio, MFAudioFormat_RAW_AAC},
-        {MFMediaType_Audio, MFAudioFormat_ADTS},
-    };
-    MFT_REGISTER_TYPE_INFO aac_decoder_outputs[] =
-    {
-        {MFMediaType_Audio, MFAudioFormat_Float},
-        {MFMediaType_Audio, MFAudioFormat_PCM},
-    };
-    HRESULT hr;
-
     TRACE(".\n");
 
-    if (FAILED(hr = __wine_register_resources()))
-        return hr;
-    if (FAILED(hr = MFTRegister(CLSID_MSH264DecoderMFT, MFT_CATEGORY_VIDEO_DECODER,
-            (WCHAR *)L"Microsoft H264 Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
-            ARRAY_SIZE(h264_decoder_inputs), h264_decoder_inputs,
-            ARRAY_SIZE(h264_decoder_outputs), h264_decoder_outputs, NULL)))
-        return hr;
-    if (FAILED(hr = MFTRegister(CLSID_MSVPxDecoder, MFT_CATEGORY_VIDEO_DECODER,
-            (WCHAR *)L"VP9 Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
-            ARRAY_SIZE(vpx_decoder_inputs), vpx_decoder_inputs,
-            ARRAY_SIZE(vpx_decoder_outputs), vpx_decoder_outputs, NULL)))
-        return hr;
-    return MFTRegister(CLSID_MSAACDecMFT, MFT_CATEGORY_AUDIO_DECODER,
-            (WCHAR *)L"Microsoft AAC Audio Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
-            ARRAY_SIZE(aac_decoder_inputs), aac_decoder_inputs,
-            ARRAY_SIZE(aac_decoder_outputs), aac_decoder_outputs, NULL);
+    return __wine_register_resources();
 }
 
 HRESULT WINAPI DllUnregisterServer(void)
 {
-    HRESULT hr;
-
     TRACE(".\n");
 
-    if (FAILED(hr = __wine_unregister_resources()))
-        return hr;
-    MFTUnregister(CLSID_MSH264DecoderMFT);
-    MFTUnregister(CLSID_MSAACDecMFT);
-    MFTUnregister(CLSID_MSVPxDecoder);
-    return S_OK;
+    return __wine_unregister_resources();
 }

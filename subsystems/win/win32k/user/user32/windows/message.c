@@ -2752,6 +2752,7 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
   MSG AnsiMsg, UcMsg, KMMsg;
   LRESULT Result;
+  BOOL IsListValue;
   PWND Window;
   PTHREADINFO ti = GetW32ThreadInfo();
 
@@ -2809,7 +2810,9 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
       return FALSE;
   }
 
-  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, FALSE);
+  /* A list without strings gives the value of its item, which was not converted above */
+  IsListValue = (Msg == LB_GETTEXT || Msg == CB_GETLBTEXT) && UcMsg.lParam == lParam;
+  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, IsListValue);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
@@ -2959,7 +2962,7 @@ SendMessageTimeoutA(
                               KMMsg.lParam,
                              (ULONG_PTR)&dsm,
                               FNID_SENDMESSAGEWTOOPTION,
-                              FALSE);
+                              TRUE);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);

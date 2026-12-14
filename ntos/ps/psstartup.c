@@ -654,13 +654,7 @@ PsLocateSystemDll(VOID)
                         0);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = MmCheckSystemImage(FileHandle);
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(FileHandle);
-        return Status;
-    }
-
+    /* The first section of the image sets its address range, and only this one counts the page mapped after it */
     Status = MmCreateSection(&PspSystemDllSection,
                              SECTION_ALL_ACCESS,
                              NULL,
@@ -669,8 +663,20 @@ PsLocateSystemDll(VOID)
                              SEC_IMAGE,
                              FileHandle,
                              NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(FileHandle);
+        return Status;
+    }
+
+    Status = MmCheckSystemImage(FileHandle);
     ZwClose(FileHandle);
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(PspSystemDllSection);
+        PspSystemDllSection = NULL;
+        return Status;
+    }
 
     Status = PspMapSystemDll(PsGetCurrentProcess(), NULL, FALSE);
     if (!NT_SUCCESS(Status)) return Status;

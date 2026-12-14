@@ -69,6 +69,8 @@ extern void func_viewdesc_uav(void);
 extern void func_viewdesc_targets(void);
 extern void func_video(void);
 extern void func_viewinst(void);
+extern void func_vkinstance(void);
+extern void func_vkinstance_failed(void);
 extern void func_vrs(void);
 
 const struct test winetest_testlist[] =
@@ -134,6 +136,8 @@ const struct test winetest_testlist[] =
     { "viewdesc_targets", func_viewdesc_targets },
     { "video", func_video },
     { "viewinst", func_viewinst },
+    { "vkinstance", func_vkinstance },
+    { "vkinstance_failed", func_vkinstance_failed },
     { "vrs", func_vrs },
     { 0, 0 }
 };

@@ -75,6 +75,7 @@ list(APPEND SOURCE
     RegLoadMUIString.c
     RegOpenKeyExW.c
     RegOpenKeyTransacted.c
+    RegOverridePredefKey.c
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c

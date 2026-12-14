@@ -42,6 +42,8 @@ typedef LONG NTSTATUS;
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 #endif
 #define STATUS_RESOURCE_NOT_OWNED ((NTSTATUS)0xC0000264)
+#define STATUS_THREAD_IS_TERMINATING ((NTSTATUS)0xC000004B)
+#define NtCurrentProcess() ((HANDLE)(LONG_PTR)-1)
 
 typedef struct _LIST_ENTRY
 {
@@ -81,6 +83,8 @@ NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval);
 NTSTATUS NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout);
 NTSTATUS NtAlertThreadByThreadId(HANDLE ThreadId);
 void RtlRaiseStatus(NTSTATUS Status);
+NTSTATUS NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus);
+BOOLEAN RtlpWaitCouldDeadlock(VOID);
 
 static inline void InitializeListHead(PLIST_ENTRY Head) { Head->Flink = Head->Blink = Head; }
 static inline void InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Entry)

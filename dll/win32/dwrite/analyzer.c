@@ -33,7 +33,6 @@ extern const unsigned short wine_scripts_table[];
 extern const unsigned short bidi_direction_table[];
 
 /* Number of characters needed for LOCALE_SNATIVEDIGITS */
-#define NATIVE_DIGITS_LEN 11
 
 struct dwritescript_properties
 {
@@ -236,42 +235,107 @@ system_fallback_config[] =
     { "0000-007F, 0080-00FF, 0100-017F, 0180-024F, "
       "0250-02AF, 02B0-02FF, 0300-036F", L"Tahoma" },
 
+#ifdef __REACTOS__
+    { "03E2-03EF",              L"Noto Sans Coptic, Arial" },
+    { "0370-03E1, 03F0-03FF",   L"Noto Sans, Tahoma, FreeSans" },
+#endif
+
     /* Cyrillic, Cyrillic Supplement */
     { "0400-052F",              L"Tahoma" },
 
+#ifdef __REACTOS__
+    { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian, FreeSans" },
+#else
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
+#endif
 
+#ifdef __REACTOS__
+    { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew, Tahoma, FreeSans" },
+#else
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew" },
+#endif
 
     { "0600-06FF, 0750-077F, "
       "08A0-08FF, FB50-FDCF, "
+#ifdef __REACTOS__
+      "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic, Tahoma" },
+#else
       "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic" },
+#endif
 
+#ifdef __REACTOS__
+    { "0700-074F",              L"Noto Sans Syriac, FreeSans" },
+#else
     { "0700-074F",              L"Noto Sans Syriac" },
+#endif
+#ifdef __REACTOS__
+    { "0780-07BF",              L"Noto Sans Thaana, Fixedsys Excelsior 3.01" },
+#else
     { "0780-07BF",              L"Noto Sans Thaana" },
+#endif
+#ifdef __REACTOS__
+    { "07C0-07FF",              L"Noto Sans NKo, Verdana" },
+#else
     { "07C0-07FF",              L"Noto Sans NKo" },
+#endif
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
 
+#ifdef __REACTOS__
+    { "0900-097F",              L"Noto Sans Devanagari, FreeSans" },
+#else
     { "0900-097F",              L"Noto Sans Devanagari" },
+#endif
+#ifdef __REACTOS__
+    { "0980-09FF",              L"Noto Sans Bengali, FreeSans" },
+#else
     { "0980-09FF",              L"Noto Sans Bengali" },
+#endif
+#ifdef __REACTOS__
+    { "0A00-0A7F",              L"Noto Sans Gurmukhi, FreeSans" },
+#else
     { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
+#endif
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
     { "0B00-0B7F",              L"Noto Sans Oriya" },
+#ifdef __REACTOS__
+    { "0B80-0BFF",              L"Noto Sans Tamil, Fixedsys Excelsior 3.01" },
+#else
     { "0B80-0BFF",              L"Noto Sans Tamil" },
+#endif
     { "0C00-0C7F",              L"Noto Sans Telugu" },
     { "0C80-0CFF",              L"Noto Sans Kannada" },
+#ifdef __REACTOS__
+    { "0D00-0D7F",              L"Noto Sans Malayalam, FreeSans" },
+#else
     { "0D00-0D7F",              L"Noto Sans Malayalam" },
+#endif
     { "0D80-0DFF",              L"Noto Sans Sinhala" },
 
+#ifdef __REACTOS__
+    { "0E00-0E7F",              L"Noto Sans Thai, Fixedsys Excelsior 3.01" },
+#else
     { "0E00-0E7F",              L"Noto Sans Thai" },
+#endif
+#ifdef __REACTOS__
+    { "0E80-0EFF",              L"Noto Sans Lao, Verdana" },
+#else
     { "0E80-0EFF",              L"Noto Sans Lao" },
+#endif
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
 
+#ifdef __REACTOS__
+    { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar, Fixedsys Excelsior 3.01" },
+#else
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
+#endif
 
+#ifdef __REACTOS__
+    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, FreeSans" },
+#else
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
+#endif
 
     /* Hangul Jamo               - 1100-11FF
        Hangul Compatibility Jamo - 3130-318F
@@ -290,9 +354,29 @@ system_fallback_config[] =
       "D7B0-D7FF",              L"Noto Sans CJK KR" },
 #endif
 
-    { "1680-169F",              L"Noto Sans Ogham" },
+#ifdef __REACTOS__
+    { "1200-137F",              L"Fixedsys Excelsior 3.01" },
+#endif
 
+#ifdef __REACTOS__
+    { "13A0-13FF, AB70-ABBF",   L"FreeSans" },
+#endif
+
+#ifdef __REACTOS__
+    { "1400-167F, 18B0-18FF",   L"FreeSans" },
+#endif
+
+#ifdef __REACTOS__
+    { "1680-169F",              L"Noto Sans Ogham, Verdana" },
+#else
+    { "1680-169F",              L"Noto Sans Ogham" },
+#endif
+
+#ifdef __REACTOS__
+    { "16A0-16FF",              L"Noto Sans Runic, Courier New" },
+#else
     { "16A0-16FF",              L"Noto Sans Runic" },
+#endif
 
     { "1700-171F",              L"Noto Sans Tagalog" },
     { "1720-173F",              L"Noto Sans Hanunoo" },
@@ -302,7 +386,11 @@ system_fallback_config[] =
     { "1800-18AF, 202F, 11660-1167F", L"Noto Sans Mongolian" },
 
     { "1900-194F",              L"Noto Sans Limbu" },
+#ifdef __REACTOS__
+    { "1950-197F",              L"Noto Sans Tai Le, Fixedsys Excelsior 3.01" },
+#else
     { "1950-197F",              L"Noto Sans Tai Le" },
+#endif
     { "1980-19DF",              L"Noto Sans New Tai Lue" },
     { "1A00-1A1F",              L"Noto Sans Buginese" },
     { "1A20-1AAF",              L"Noto Sans Tai Tham" },
@@ -318,13 +406,33 @@ system_fallback_config[] =
     { "1D00-1D7F, 1D80-1DBF, "
       "1E00-1EFF",              L"Noto Sans" },
 
+#ifdef __REACTOS__
+    { "1F00-1FFF",              L"Noto Sans, FreeSans, Arial" },
+#endif
+
     { "2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2B1B-2B1C, 2B50, 2B55",
                                 L"Segoe UI Emoji, Noto Color Emoji" },
     { "2049, 20E3, 2195-2196, 2198, 21A9-21AA, 24C2, 25B6, 25C0, 25FB-25FC, 261D, 26F9, 270D, 2934-2935, "
       "2B05-2B07, 3297, 3299",  L"Segoe UI Symbol, Noto Color Emoji" },
 
+#ifdef __REACTOS__
+    { "2070-209F",              L"Noto Sans, FreeSans, Courier New" },
+    { "20A0-20CF",              L"Noto Sans, FreeSans, Courier New" },
+    { "2150-218F",              L"Noto Sans, FreeSans, Courier New" },
+#endif
+
     /* Arrows - 2190-21FF */
+#ifdef __REACTOS__
+    { "2190-21FF",              L"Noto Sans Symbols, FreeSans, Arial" },
+#else
     { "2190-21FF",              L"Noto Sans Symbols" },
+#endif
+
+#ifdef __REACTOS__
+    { "2200-22FF",              L"Noto Sans Math, Segoe UI Symbol, FreeSans, Courier New" },
+    { "2300-23FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial, Courier New" },
+    { "25A0-25FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, FreeSans, Courier New" },
+#endif
 
     /* Miscellaneous Symbols - 2600-26FF */
     { "2600-26FF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2, Noto Sans Symbols" },
@@ -332,12 +440,20 @@ system_fallback_config[] =
     /* Dingbats - 2700-27BF */
     { "2700-27BF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2" },
 
+#ifdef __REACTOS__
+    { "2800-283F",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Fixedsys Excelsior 3.01" },
+#endif
+
     /* Misc Symbols and Arrows - 2B00-2BFF
        Supplemental Arrows-C   - 1F800-1F8FF */
     { "2B00-2BFF, 1F800-1F8FF", L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
     { "2C80-2CFF",              L"Noto Sans Coptic" },
+#ifdef __REACTOS__
+    { "2D30-2D7F",              L"Noto Sans Tifinagh, FreeSans" },
+#else
     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
+#endif
 
     /* CJK Radicals Supplement - 2E80-2EFF */
 #ifdef __REACTOS__
@@ -412,7 +528,11 @@ system_fallback_config[] =
 
     { "A000-A4CF",              L"Noto Sans Yi" },
     { "A4D0-A4FF",              L"Noto Sans Lisu" },
+#ifdef __REACTOS__
+    { "A500-A63F",              L"Noto Sans Vai, FreeSans" },
+#else
     { "A500-A63F",              L"Noto Sans Vai" },
+#endif
     { "A6A0-A6FF, 16800-16A38", L"Noto Sans Bamum" },
     { "A800-A82F",              L"Noto Sans Syloti Nagri" },
     { "A840-A87F",              L"Noto Sans PhagsPa" },
@@ -510,6 +630,13 @@ system_fallback_config[] =
 #endif
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+
+#ifdef __REACTOS__
+    { "10380-1039F",            L"FreeSans" },
+    { "103A0-103DF",            L"FreeSans" },
+    { "10480-104AF",              L"FreeSans" },
+    { "10900-1091F",            L"FreeSans" },
+#endif
 
     { "1F004, 1F0CF, 1F170-1F171, 1F17E-1F17F, 1F202, 1F237", L"Segoe UI Symbol, Noto Color Emoji" },
     { "1F000-1F02F, 1F0A0-1F0FF, 1F100-1F1FF, 1F200-1F2FF, 1F300-1F5FF, 1F600-1F64F, 1F680-1F6FF, "
@@ -1574,13 +1701,134 @@ done:
     return hr;
 }
 
-static HRESULT WINAPI dwritetextanalyzer_AnalyzeNumberSubstitution(IDWriteTextAnalyzer2 *iface,
-    IDWriteTextAnalysisSource* source, UINT32 position, UINT32 length, IDWriteTextAnalysisSink* sink)
+static DWRITE_NUMBER_SUBSTITUTION_METHOD get_number_substitution_method(const struct dwrite_numbersubstitution *substitution)
 {
-    static int once;
+    DWORD value, flags = substitution->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
 
-    if (!once++)
-        FIXME("(%p %u %u %p): stub\n", source, position, length, sink);
+    if (substitution->method != DWRITE_NUMBER_SUBSTITUTION_METHOD_FROM_CULTURE)
+        return substitution->method;
+
+    if (!GetLocaleInfoEx(substitution->locale, flags | LOCALE_IDIGITSUBSTITUTION | LOCALE_RETURN_NUMBER, (WCHAR *)&value, 2))
+    {
+        WARN("Failed to get IDIGITSUBSTITUTION for locale %s.\n", debugstr_w(substitution->locale));
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    }
+    switch (value)
+    {
+    case 0:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL;
+    case 1:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    case 2:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL;
+    default:
+        WARN("Unknown IDIGITSUBSTITUTION value %lu, locale %s.\n", value, debugstr_w(substitution->locale));
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    }
+}
+
+static void get_number_substitutes(const struct dwrite_numbersubstitution *substitution,
+        DWRITE_NUMBER_SUBSTITUTION_METHOD method, struct dwrite_number_glyphs *glyphs);
+
+struct number_analysis_context
+{
+    struct text_source_context text;
+    IDWriteTextAnalysisSink *sink;
+    UINT32 start;
+    enum dwrite_number_context direction;
+    BOOL paragraph_rtl;
+};
+
+static HRESULT analyze_number_substitution_span(struct number_analysis_context *context, UINT32 end,
+        IDWriteNumberSubstitution *substitution)
+{
+    const struct dwrite_numbersubstitution *object = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
+    DWRITE_NUMBER_SUBSTITUTION_METHOD method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    struct dwrite_number_glyphs glyphs = {0};
+    UINT32 run_start = 0, run_end = 0;
+    BOOL separator = FALSE, localized, arabic_digits;
+    HRESULT hr;
+
+    if (object)
+    {
+        method = get_number_substitution_method(object);
+        get_number_substitutes(object, method, &glyphs);
+    }
+    localized = glyphs.digits[0] && glyphs.digits[0] != '0';
+    arabic_digits = glyphs.digits[0] == 0x0660 || glyphs.digits[0] == 0x06f0;
+
+    while (context->text.consumed < end && !text_source_get_next_u32_char(&context->text))
+    {
+        UINT32 character = context->text.ch;
+        UINT32 position = context->start + context->text.consumed - text_source_get_char_length(&context->text);
+        BOOL substitute = localized;
+
+        context->direction = bidi_get_number_context(get_char_bidi_class(character), context->direction);
+        if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL)
+            substitute = localized && (context->direction == DWRITE_NUMBER_CONTEXT_DEFAULT ? context->paragraph_rtl :
+                    context->direction == DWRITE_NUMBER_CONTEXT_ARABIC && arabic_digits);
+
+        if (substitute && character >= '0' && character <= '9')
+        {
+            if (run_start == run_end)
+                run_start = position;
+            run_end = position + 1;
+            separator = FALSE;
+            continue;
+        }
+        if (run_start == run_end)
+            continue;
+        if (substitute && !separator && (character == '.' || character == ','))
+        {
+            separator = TRUE;
+            continue;
+        }
+        if (substitute && !separator && character == '%')
+            run_end = position + 1;
+        if (FAILED(hr = IDWriteTextAnalysisSink_SetNumberSubstitution(context->sink,
+                run_start, run_end - run_start, substitution)))
+            return hr;
+        run_start = run_end;
+    }
+    if (FAILED(context->text.status))
+        return context->text.status;
+    if (run_start != run_end)
+        return IDWriteTextAnalysisSink_SetNumberSubstitution(context->sink, run_start, run_end - run_start, substitution);
+    return S_OK;
+}
+
+static HRESULT WINAPI dwritetextanalyzer_AnalyzeNumberSubstitution(IDWriteTextAnalyzer2 *iface,
+        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length, IDWriteTextAnalysisSink *sink)
+{
+    struct number_analysis_context context = {0};
+    HRESULT hr;
+
+    TRACE("%p, %p, %u, %u, %p.\n", iface, source, position, length, sink);
+
+    if (!length)
+        return S_OK;
+    if (FAILED(hr = text_source_context_init(&context.text, source, position, length)))
+        return hr;
+
+    context.sink = sink;
+    context.start = position;
+    context.paragraph_rtl = IDWriteTextAnalysisSource_GetParagraphReadingDirection(source) ==
+            DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+
+    while (context.text.consumed < length && !context.text.end)
+    {
+        IDWriteNumberSubstitution *substitution = NULL;
+        UINT32 consumed = context.text.consumed, span = 0;
+
+        if (FAILED(hr = IDWriteTextAnalysisSource_GetNumberSubstitution(source, position + consumed, &span, &substitution)))
+            return hr;
+        span = min(span, length - consumed);
+        hr = span ? analyze_number_substitution_span(&context, consumed + span, substitution) : E_FAIL;
+        if (substitution)
+            IDWriteNumberSubstitution_Release(substitution);
+        if (FAILED(hr))
+            return hr;
+    }
     return S_OK;
 }
 
@@ -1619,76 +1867,56 @@ static UINT32 get_opentype_language(const WCHAR *locale)
     return language;
 }
 
-static void get_number_substitutes(IDWriteNumberSubstitution *substitution, BOOL is_rtl, WCHAR *digits)
+static void get_number_substitutes(const struct dwrite_numbersubstitution *substitution,
+        DWRITE_NUMBER_SUBSTITUTION_METHOD method, struct dwrite_number_glyphs *glyphs)
 {
-    struct dwrite_numbersubstitution *numbersubst = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
-    DWRITE_NUMBER_SUBSTITUTION_METHOD method;
+    WCHAR *digits = glyphs->digits;
     WCHAR isolang[9];
-    DWORD lctype;
-
-    digits[0] = 0;
-
-    if (!numbersubst)
-        return;
-
-    lctype = numbersubst->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
-
-    if (numbersubst->method == DWRITE_NUMBER_SUBSTITUTION_METHOD_FROM_CULTURE) {
-        DWORD value;
-
-        method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
-        if (GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_IDIGITSUBSTITUTION | LOCALE_RETURN_NUMBER, (WCHAR *)&value, 2)) {
-            switch (value)
-            {
-            case 0:
-                method = DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL;
-                break;
-            case 2:
-                method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL;
-                break;
-            case 1:
-            default:
-                if (value != 1)
-                    WARN("Unknown IDIGITSUBSTITUTION value %lu, locale %s.\n", value, debugstr_w(numbersubst->locale));
-            }
-        }
-        else
-            WARN("Failed to get IDIGITSUBSTITUTION for locale %s\n", debugstr_w(numbersubst->locale));
-    }
-    else
-        method = numbersubst->method;
+    DWORD lctype = substitution->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
 
     switch (method)
     {
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL:
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, NATIVE_DIGITS_LEN);
+        GetLocaleInfoEx(substitution->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(glyphs->digits));
         break;
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL:
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL:
-        if (GetLocaleInfoEx(numbersubst->locale, LOCALE_SISO639LANGNAME, isolang, ARRAY_SIZE(isolang)))
+        if (GetLocaleInfoEx(substitution->locale, LOCALE_SISO639LANGNAME, isolang, ARRAY_SIZE(isolang)))
         {
-             static const WCHAR arabicW[] = {0x640,0x641,0x642,0x643,0x644,0x645,0x646,0x647,0x648,0x649,0};
+             static const WCHAR arabic_digits[] =
+             {
+                 0x0660, 0x0661, 0x0662, 0x0663, 0x0664, 0x0665, 0x0666, 0x0667, 0x0668, 0x0669, 0
+             };
 
              /* For some Arabic locales Latin digits are returned for SNATIVEDIGITS */
              if (!wcscmp(L"ar", isolang))
              {
-                 wcscpy(digits, arabicW);
+                 wcscpy(digits, arabic_digits);
                  break;
              }
         }
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, NATIVE_DIGITS_LEN);
+        GetLocaleInfoEx(substitution->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(glyphs->digits));
         break;
     default:
         ;
     }
 
     if (method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE && !*digits) {
-        WARN("Failed to get number substitutes for locale %s, method %d\n", debugstr_w(numbersubst->locale), method);
+        WARN("Failed to get number substitutes for locale %s, method %d\n", debugstr_w(substitution->locale), method);
         method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
     }
 
-    if ((method == DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL && !is_rtl) || method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
+    if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
         digits[0] = 0;
+    if (digits[0] == 0x0660 || digits[0] == 0x06f0)
+    {
+        glyphs->percent_sign = 0x066a;
+        if (method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL)
+        {
+            glyphs->decimal_separator = 0x066b;
+            glyphs->group_separator = 0x066c;
+        }
+    }
 }
 
 static void analyzer_dump_user_features(DWRITE_TYPOGRAPHIC_FEATURES const **features,
@@ -1715,10 +1943,10 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
     UINT16* clustermap, DWRITE_SHAPING_TEXT_PROPERTIES* text_props, UINT16 *glyphs,
     DWRITE_SHAPING_GLYPH_PROPERTIES* glyph_props, UINT32* actual_glyph_count)
 {
+    const struct dwrite_numbersubstitution *number_substitution = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
     const struct dwritescript_properties *scriptprops;
     struct scriptshaping_context context = { 0 };
     struct dwrite_fontface *font_obj;
-    WCHAR digits[NATIVE_DIGITS_LEN];
     unsigned int glyph_count;
     HRESULT hr;
 
@@ -1729,7 +1957,9 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
 
     analyzer_dump_user_features(features, feature_range_lengths, feature_ranges);
 
-    get_number_substitutes(substitution, is_rtl, digits);
+    if (number_substitution)
+        get_number_substitutes(number_substitution, get_number_substitution_method(number_substitution),
+                &context.u.subst.numbers);
     font_obj = unsafe_impl_from_IDWriteFontFace(fontface);
     glyph_count = max(max_glyph_count, length);
 
@@ -1745,7 +1975,6 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
     context.u.subst.clustermap = clustermap;
     context.u.subst.max_glyph_count = max_glyph_count;
     context.u.subst.capacity = glyph_count;
-    context.u.subst.digits = digits;
     context.language_tag = get_opentype_language(locale);
     context.user_features.features = features;
     context.user_features.range_lengths = feature_range_lengths;
@@ -1809,7 +2038,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphPlacements(IDWriteTextAnalyzer2
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, DWRITE_MEASURING_MODE_NATURAL, emSize, 1.0f,
-                    NULL, glyphs[i], is_sideways);
+                    NULL, glyphs[i], is_sideways, FALSE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }
@@ -1886,7 +2115,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGdiCompatibleGlyphPlacements(IDWrite
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, measuring_mode, emSize, ppdip,
-                    transform, glyphs[i], is_sideways);
+                    transform, glyphs[i], is_sideways, TRUE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }
@@ -2666,6 +2895,23 @@ static UINT32 fallback_font_get_supported_length(IDWriteFont3 *font, IDWriteText
 }
 
 #ifdef __REACTOS__
+static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
+        UINT32 position, UINT32 length)
+{
+    struct text_source_context context;
+    UINT32 unmapped = 0;
+
+    if (FAILED(text_source_context_init(&context, source, position, length)))
+        return 0;
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (IDWriteFont3_HasCharacter(font, context.ch))
+            break;
+        unmapped += text_source_get_char_length(&context);
+    }
+    return unmapped;
+}
+
 static BOOL fallback_is_simplified_chinese(const WCHAR *name)
 {
     return !wcsicmp(name, L"zh") || !wcsicmp(name, L"zh-CN") || !wcsicmp(name, L"zh-SG") ||
@@ -2700,20 +2946,45 @@ static struct fallback_locale *fallback_get_parent_locale(const struct list *loc
 }
 #endif
 
+static HRESULT fallback_get_mapping_span(const struct fallback_data *data, struct fallback_locale *locale,
+        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length,
+        const struct fallback_mapping **ret_mapping, UINT32 *mapped)
+{
+    const struct fallback_mapping *mapping;
+    struct text_source_context context;
+    HRESULT hr;
+
+    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
+
+    text_source_get_next_u32_char(&context);
+    mapping = find_fallback_mapping(data, locale, context.ch);
+    *mapped = text_source_get_char_length(&context);
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
+        *mapped += text_source_get_char_length(&context);
+    }
+    *ret_mapping = mapping;
+    return S_OK;
+}
+
 static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallback, IDWriteTextAnalysisSource *source,
         UINT32 position, UINT32 text_length, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
         DWRITE_FONT_STRETCH stretch, IDWriteFont **ret_font, UINT32 *ret_length, float *scale)
 {
     const struct fallback_mapping *mapping = NULL;
-    struct text_source_context context;
     const struct fallback_data *data;
     const WCHAR *locale_name = NULL;
     struct fallback_locale *locale;
     UINT32 i, length = 0, mapped;
+    struct text_source_context context;
     IDWriteFont3 *font;
     HRESULT hr;
 #ifdef __REACTOS__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
+    UINT32 unmapped = 0, cluster_end = 0, partial_length = 0;
+    IDWriteFont3 *partial_font = NULL;
+    BOOL greek_basic = FALSE, greek_marks = FALSE;
 #endif
 
     /* ~0u is a marker for system fallback data */
@@ -2739,15 +3010,33 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     /* Lookup locale entry once, if specific locale is missing neutral one will be returned. */
     locale = font_fallback_get_locale(&data->locales, locale_name, true);
 
-    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
-
     /* Find a mapping for given locale. */
+    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
     text_source_get_next_u32_char(&context);
     mapping = find_fallback_mapping(data, locale, context.ch);
     mapped = text_source_get_char_length(&context);
+#ifdef __REACTOS__
+    if (mapping)
+    {
+        greek_basic = context.ch >= 0x0370 && context.ch <= 0x03ff;
+        greek_marks = greek_basic || (context.ch >= 0x1f00 && context.ch <= 0x1fff);
+        if (greek_marks && get_char_script(context.ch) != Script_Greek)
+            greek_basic = greek_marks = FALSE;
+    }
+#endif
     while (!text_source_get_next_u32_char(&context))
     {
-        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
+        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping)
+        {
+#ifdef __REACTOS__
+            if (!greek_marks || context.ch < 0x0300 || context.ch > 0x036f) break;
+            if (!unmapped) unmapped = mapped;
+            if (data == &system_fallback && greek_basic && (!cluster_end || cluster_end == mapped))
+                cluster_end = mapped + text_source_get_char_length(&context);
+#else
+            break;
+#endif
+        }
         mapped += text_source_get_char_length(&context);
     }
 
@@ -2759,6 +3048,9 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         return S_OK;
     }
 
+#ifdef __REACTOS__
+    if (!unmapped) unmapped = mapped;
+#endif
     /* Go through families in the mapping, use first family that supports some of the input. */
     for (i = 0; i < mapping->families_count; ++i)
     {
@@ -2767,9 +3059,34 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         {
             if (!(*ret_length = fallback_font_get_supported_length(font, source, position, mapped)))
             {
+#ifdef __REACTOS__
+                UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
+
+                if (count && count < unmapped)
+                {
+                    unmapped = count;
+                    if (data != &system_fallback) mapped = count;
+                }
+#endif
                 IDWriteFont3_Release(font);
                 continue;
             }
+
+#ifdef __REACTOS__
+            if (*ret_length < cluster_end)
+            {
+                if (!partial_font)
+                {
+                    partial_font = font;
+                    partial_length = *ret_length;
+                }
+                else
+                    IDWriteFont3_Release(font);
+                continue;
+            }
+            if (partial_font)
+                IDWriteFont3_Release(partial_font);
+#endif
 
             *ret_font = (IDWriteFont *)font;
             *scale = mapping->scale;
@@ -2778,9 +3095,23 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         }
     }
 
+#ifdef __REACTOS__
+    if (partial_font)
+    {
+        *ret_font = (IDWriteFont *)partial_font;
+        *ret_length = partial_length;
+        *scale = mapping->scale;
+        return S_OK;
+    }
+#endif
+
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
+#ifdef __REACTOS__
+    *ret_length = unmapped;
+#else
     *ret_length = length;
+#endif
 
     return S_OK;
 }
@@ -2861,15 +3192,134 @@ static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, ID
     return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
 }
 
+struct fallback_axis_request
+{
+    IDWriteTextAnalysisSource *source;
+    UINT32 position;
+    const DWRITE_FONT_AXIS_VALUE *values;
+    UINT32 count;
+};
+
+static UINT32 fallback_axis_get_length(IDWriteFontFace5 *face, const struct fallback_axis_request *request,
+        UINT32 length, BOOL supported)
+{
+    struct text_source_context context;
+    UINT32 mapped = 0;
+
+    if (FAILED(text_source_context_init(&context, request->source, request->position, length)))
+        return 0;
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (!(supported && mapped && fallback_is_uvs(&context)) &&
+                !!IDWriteFontFace5_HasCharacter(face, context.ch) != supported)
+            break;
+        mapped += text_source_get_char_length(&context);
+    }
+    return mapped;
+}
+
+static IDWriteFontFace5 *fallback_match_axis_font(IDWriteFontCollection *collection, const WCHAR *family,
+        const struct fallback_axis_request *request, UINT32 length, UINT32 *mapped, UINT32 *unmapped)
+{
+    IDWriteFontCollection2 *axis_collection;
+    IDWriteFontList2 *matches;
+    IDWriteFontSet1 *set;
+    IDWriteFontFace5 *face = NULL;
+    UINT32 count, i, prefix;
+    HRESULT hr;
+
+    if (FAILED(IDWriteFontCollection_QueryInterface(collection, &IID_IDWriteFontCollection2,
+            (void **)&axis_collection)))
+        return NULL;
+    hr = IDWriteFontCollection2_GetMatchingFonts(axis_collection, family, request->values, request->count, &matches);
+    IDWriteFontCollection2_Release(axis_collection);
+    if (FAILED(hr)) return NULL;
+
+    hr = IDWriteFontList2_GetFontSet(matches, &set);
+    IDWriteFontList2_Release(matches);
+    if (FAILED(hr)) return NULL;
+
+    count = IDWriteFontSet1_GetFontCount(set);
+    for (i = 0; i < count; ++i)
+    {
+        if (FAILED(IDWriteFontSet1_CreateFontFace(set, i, &face))) continue;
+        if (!length || (*mapped = fallback_axis_get_length(face, request, length, TRUE))) break;
+        if (unmapped && (prefix = fallback_axis_get_length(face, request, *unmapped, FALSE)))
+            *unmapped = prefix;
+        IDWriteFontFace5_Release(face);
+        face = NULL;
+    }
+    IDWriteFontSet1_Release(set);
+    return face;
+}
+
 static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
     UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
     DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 values_count, UINT32 *mapped_length, FLOAT *scale,
     IDWriteFontFace5 **ret_fontface)
 {
-    FIXME("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
+    struct dwrite_fontfallback *fallback = impl_from_IDWriteFontFallback1(iface);
+    const struct fallback_axis_request request = {source, position, axis_values, values_count};
+    const struct fallback_data *data = fallback->data.count == ~0u ? &system_fallback : &fallback->data;
+    const struct fallback_mapping *mapping;
+    const WCHAR *locale_name = NULL;
+    struct fallback_locale *locale;
+    IDWriteFontCollection *collection;
+    UINT32 i, span, unmapped, locale_length = 0;
+    HRESULT hr;
+#ifdef __REACTOS__
+    WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
+#endif
+
+    TRACE("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
             debugstr_w(basefamily), axis_values, values_count, mapped_length, scale, ret_fontface);
 
-    return E_NOTIMPL;
+    if (!mapped_length || !scale || !ret_fontface) return E_INVALIDARG;
+    *mapped_length = 0;
+    *scale = 1.0f;
+    *ret_fontface = NULL;
+    if (!source || (values_count && !axis_values)) return E_INVALIDARG;
+
+    if (basecollection && basefamily && *basefamily)
+    {
+        *ret_fontface = fallback_match_axis_font(basecollection, basefamily, &request, length, mapped_length, NULL);
+        if (*ret_fontface) return S_OK;
+    }
+    if (!length) return S_OK;
+
+    if (FAILED(hr = IDWriteTextAnalysisSource_GetLocaleName(source, position, &locale_length, &locale_name)))
+        return hr;
+    if (!locale_name) locale_name = L"";
+#ifdef __REACTOS__
+    if (data == &system_fallback)
+    {
+        if (!*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale))) locale_name = user_locale;
+        locale = fallback_get_parent_locale(&data->locales, locale_name);
+    }
+    else
+#endif
+    locale = font_fallback_get_locale(&data->locales, locale_name, true);
+
+    if (locale_length) length = min(length, locale_length);
+    if (FAILED(hr = fallback_get_mapping_span(data, locale, source, position, length, &mapping, &span)))
+        return hr;
+    unmapped = span;
+    if (mapping)
+    {
+        collection = mapping->collection ? mapping->collection : fallback->systemcollection;
+        for (i = 0; i < mapping->families_count; ++i)
+        {
+            *ret_fontface = fallback_match_axis_font(collection, mapping->families[i], &request, span,
+                    mapped_length, &unmapped);
+            if (*ret_fontface)
+            {
+                *scale = mapping->scale;
+                return S_OK;
+            }
+        }
+    }
+    *mapped_length = unmapped;
+    return S_OK;
 }
 
 static const IDWriteFontFallback1Vtbl fontfallbackvtbl =

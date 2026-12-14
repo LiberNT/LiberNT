@@ -53,15 +53,41 @@ ContentGutter(HWND Window)
     return 0;
 }
 
+static VOID
+MeasureSettings(SETTINGS *Settings)
+{
+    UINT Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
+    RECT Client;
+    LONG Space, Width;
+    HDC Dc;
+
+    GetClientRect(Settings->Window, &Client);
+    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
+    Width = min(Space, DIP(800));
+    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
+    Settings->Right = Settings->Left + Width;
+    RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    Dc = GetDC(Settings->Window);
+    Settings->Page = GetPixel(Dc, Settings->Left - DIP(20), DIP(200));
+    ReleaseDC(Settings->Window, Dc);
+}
+
+/* The window is larger on a larger screen: there the texts don't wrap and the pages don't scroll */
+static VOID
+ShrinkSettings(SETTINGS *Settings)
+{
+    UINT Dpi = Settings->Dpi;
+
+    ok(SetWindowPos(Settings->Window, NULL, 0, 0, DIP(760), DIP(560), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "The Settings window could not be made smaller: %lu\n", GetLastError());
+    MeasureSettings(Settings);
+}
+
 static BOOL
 OpenSettings(PCWSTR Uri, SETTINGS *Settings)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
-    RECT Client;
-    LONG Space, Width;
-    HDC Dc;
-    UINT Dpi;
 
     ZeroMemory(Settings, sizeof(*Settings));
     GetWindowsDirectoryW(Path, _countof(Path));
@@ -77,16 +103,7 @@ OpenSettings(PCWSTR Uri, SETTINGS *Settings)
     ok(Settings->Window != NULL, "The Settings window for %ls is missing\n", Uri);
     if (!Settings->Window)
         return TRUE;
-    Dpi = Settings->Dpi = GetDpiForWindow(Settings->Window);
-    GetClientRect(Settings->Window, &Client);
-    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Settings->Window));
-    Width = min(Space, DIP(800));
-    Settings->Left = DIP(248) + DIP(44) + (Space - Width) / 2;
-    Settings->Right = Settings->Left + Width;
-    RedrawWindow(Settings->Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
-    Dc = GetDC(Settings->Window);
-    Settings->Page = GetPixel(Dc, Settings->Left - DIP(20), DIP(200));
-    ReleaseDC(Settings->Window, Dc);
+    MeasureSettings(Settings);
     return TRUE;
 }
 
@@ -899,25 +916,36 @@ TestGroupTitle(VOID)
     ROWS Rows;
     UINT Dpi;
     INT Last, Link;
+    COLORREF LastBottom, LinkTop, LinkBottom;
 
     if (!OpenSettings(L"ms-settings:apps", &Settings) || !Settings.Window)
         goto Done;
     Dpi = Settings.Dpi;
-    ListRows(&Settings, &Rows);
+    Last = 2;
+    Link = 3;
+    /* A device or settings change makes the app create its rows again */
+    do
+    {
+        SendMessageW(Settings.Window, WM_NULL, 0, 0);
+        ListRows(&Settings, &Rows);
+        if (Rows.Count != 4)
+            break;
+        LastBottom = RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2);
+        LinkTop = RowPixel(Rows.Row[Link], 1, 1);
+        LinkBottom = RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2);
+    } while (!IsWindow(Rows.Row[Last]) || !IsWindow(Rows.Row[Link]));
     ok(Rows.Count == 4, "The Apps page shows %u full rows instead of three pages and a link\n", Rows.Count);
     if (Rows.Count != 4)
         goto Done;
-    Last = 2;
-    Link = 3;
     ok(Rows.Box[0].top == DIP(112), "The first group starts at %ld instead of 112\n", Rows.Box[0].top);
     ok(Rows.Box[Link].top == Rows.Box[Last].bottom + DIP(24) + DIP(20) + DIP(8),
        "A titled group starts %ld below the previous group instead of 24 + a 20 pixel title + 8\n",
        Rows.Box[Link].top - Rows.Box[Last].bottom);
-    ok(RowPixel(Rows.Row[Last], 1, Rows.Box[Last].bottom - Rows.Box[Last].top - 2) == Settings.Page,
+    ok(LastBottom == Settings.Page,
        "The last row's bottom corner is not rounded by 10\n");
-    ok(RowPixel(Rows.Row[Link], 1, 1) == Settings.Page &&
-           RowPixel(Rows.Row[Link], 1, Rows.Box[Link].bottom - Rows.Box[Link].top - 2) == Settings.Page,
-       "A group of one row is not rounded by 10 at both ends\n");
+    ok(LinkTop == Settings.Page && LinkBottom == Settings.Page,
+       "A group of one row is not rounded by 10 at both ends: 0x%06lx and 0x%06lx on the page 0x%06lx\n", LinkTop,
+       LinkBottom, Settings.Page);
     {
         HDC Dc = GetDC(Settings.Window);
         LONG X, Y, First = -1, Final = -1, Column = -1;
@@ -959,6 +987,7 @@ TestContentGutter(VOID)
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
     if (!OpenSettings(L"ms-settings:display", &Settings) || !Settings.Window)
         goto Done;
+    ShrinkSettings(&Settings);
     Dpi = Settings.Dpi;
     GetClientRect(Settings.Window, &Client);
     while ((Bar = FindWindowExW(Settings.Window, Bar, L"ScrollBar", NULL)) != NULL && !IsWindowVisible(Bar))
@@ -981,6 +1010,7 @@ TestContentGutter(VOID)
         typedef HRESULT(WINAPI * PFN_FLUSH)(VOID);
         PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
         LONG Y = DIP(19), X, Right = -1, Row = (LONG)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
+        COLORREF Last = CLR_INVALID, Below = CLR_INVALID;
         RECT TreeClient;
         POINT Origin = { 0, 0 };
         HDC Dc;
@@ -1000,11 +1030,16 @@ TestContentGutter(VOID)
 
             if (labs((LONG)GetRValue(Selected) - GetRValue(Plain)) + labs((LONG)GetGValue(Selected) - GetGValue(Plain)) +
                     labs((LONG)GetBValue(Selected) - GetBValue(Plain)) > 20)
+            {
                 Right = X;
+                Last = Selected;
+                Below = Plain;
+            }
         }
         ReleaseDC(NULL, Dc);
         ok(TreeBox.left + Right + 1 == DIP(248) - GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi) - DIP(8),
-           "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter\n", TreeBox.left + Right + 1);
+           "The selected navigation item ends at %ld instead of 8 before the scrollbar gutter, with 0x%06lx over 0x%06lx\n",
+           TreeBox.left + Right + 1, Last, Below);
     }
 Done:
     CloseSettings(&Settings);
@@ -1119,6 +1154,7 @@ TestWrappedTitle(VOID)
 
     if (!OpenSettings(L"ms-settings:powersleep", &Settings) || !Settings.Window)
         goto Done;
+    ShrinkSettings(&Settings);
     Dpi = Settings.Dpi;
     while (!Select && (Combo = FindWindowExW(Settings.Window, Combo, L"ComboBox", NULL)) != NULL)
     {
@@ -1165,6 +1201,7 @@ TestWrappedDetail(VOID)
 
     if (!OpenSettings(L"ms-settings:taskbar", &Settings) || !Settings.Window)
         goto Done;
+    ShrinkSettings(&Settings);
     Dpi = Settings.Dpi;
     Switch = FindWindowExW(Settings.Window, NULL, L"Button", L"Centre the Start menu");
     ok(Switch != NULL, "The Taskbar page has no Start menu switch\n");

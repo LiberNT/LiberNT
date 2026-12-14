@@ -540,6 +540,7 @@ NtUserEnumDisplayDevices(
     TRACE("Enter NtUserEnumDisplayDevices(%wZ, %lu)\n",
           pustrDevice, iDevNum);
 
+    RtlZeroMemory(&dispdev, sizeof(dispdev));
     dispdev.cb = sizeof(dispdev);
 
     if (pustrDevice)
@@ -588,7 +589,8 @@ NtUserEnumDisplayDevices(
             ProbeForWrite(&pDisplayDevice->cb, sizeof(DWORD), 1);
 
             /* Check the buffer size */
-            cbOut = min(pDisplayDevice->cb, sizeof(dispdev));
+            cbOut = ReadULongNoFence(&pDisplayDevice->cb);
+            cbOut = min(cbOut, sizeof(dispdev));
             if (cbOut)
             {
                 /* Probe the output buffer */
@@ -1994,6 +1996,7 @@ NtUserChangeDisplaySettings(
     UNICODE_STRING ustrDevice;
     UNICODE_STRING ustrCaptured;
     DEVMODEW dmLocal;
+    WORD wSize;
     LONG lRet;
 
     if (IntIsJobUiLimited(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
@@ -2053,14 +2056,16 @@ NtUserChangeDisplaySettings(
         _SEH2_TRY
         {
             /* Probe the size field of the structure */
-            ProbeForRead(lpDevMode, sizeof(dmLocal.dmSize), 1);
+            wSize = ProbeForReadUshort(&lpDevMode->dmSize);
 
             /* Calculate usable size */
-            dmLocal.dmSize = min(sizeof(dmLocal), lpDevMode->dmSize);
+            wSize = min(wSize, sizeof(dmLocal));
 
             /* Probe and copy the full DEVMODE */
-            ProbeForRead(lpDevMode, dmLocal.dmSize, 1);
-            RtlCopyMemory(&dmLocal, lpDevMode, dmLocal.dmSize);
+            ProbeForRead(lpDevMode, wSize, 1);
+            RtlZeroMemory(&dmLocal, sizeof(dmLocal));
+            RtlCopyMemory(&dmLocal, lpDevMode, wSize);
+            dmLocal.dmSize = wSize;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
