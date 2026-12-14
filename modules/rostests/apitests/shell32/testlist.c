@@ -122,6 +122,7 @@ extern void func_SHGetComputerDisplayNameW(void);
 extern void func_SHGetFileInfo(void);
 extern void func_DesktopShortcutCaption(void);
 extern void func_ShellLinkArguments(void);
+extern void func_ShellNotifyIconData(void);
 extern void func_SHGetUnreadMailCountW(void);
 extern void func_SHGetUserDisplayName(void);
 extern void func_SHIsBadInterfacePtr(void);
@@ -291,6 +292,7 @@ const struct test winetest_testlist[] =
     { "SHGetFileInfo", func_SHGetFileInfo },
     { "DesktopShortcutCaption", func_DesktopShortcutCaption },
     { "ShellLinkArguments", func_ShellLinkArguments },
+    { "ShellNotifyIconData", func_ShellNotifyIconData },
     { "SHGetUnreadMailCountW", func_SHGetUnreadMailCountW },
     { "SHGetUserDisplayName", func_SHGetUserDisplayName },
     { "SHIsBadInterfacePtr", func_SHIsBadInterfacePtr },
