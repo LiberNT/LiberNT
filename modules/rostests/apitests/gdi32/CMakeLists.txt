@@ -73,6 +73,7 @@ list(APPEND SOURCE
     PaintRgn.c
     PatBlt.c
     PenDelete.c
+    PlayDamagedMetaFile.c
     Rectangle.c
     RealizePalette.c
     RegionLockRace.c
