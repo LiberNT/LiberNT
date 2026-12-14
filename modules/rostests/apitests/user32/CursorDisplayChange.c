@@ -16,6 +16,21 @@
 #include <libernt/dwmframe.h>
 
 #define CREATE_LIMIT 15000
+#define CHANGE_LIMIT 15000
+
+typedef struct _CREATE_CONTEXT
+{
+    HANDLE Event;
+    HRESULT Result;
+} CREATE_CONTEXT, *PCREATE_CONTEXT;
+
+typedef struct _DISPLAY_TOPOLOGY
+{
+    UINT32 PathCount;
+    UINT32 ModeCount;
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+} DISPLAY_TOPOLOGY, *PDISPLAY_TOPOLOGY;
 
 static BOOL DisplayChanged;
 
@@ -47,10 +62,44 @@ CreateCallback(
     _In_opt_ PVOID pContext,
     _In_opt_ PCWSTR pszDeviceInstanceId)
 {
+    PCREATE_CONTEXT Create = pContext;
+
     UNREFERENCED_PARAMETER(hSwDevice);
-    UNREFERENCED_PARAMETER(CreateResult);
     UNREFERENCED_PARAMETER(pszDeviceInstanceId);
-    SetEvent(pContext);
+    Create->Result = CreateResult;
+    SetEvent(Create->Event);
+}
+
+static BOOL
+SaveTopology(
+    _Out_ PDISPLAY_TOPOLOGY Topology)
+{
+    LONG Result;
+
+    ZeroMemory(Topology, sizeof(*Topology));
+    Result = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &Topology->PathCount, &Topology->ModeCount);
+    if (Result == ERROR_SUCCESS)
+    {
+        Topology->Paths = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (Topology->PathCount + 1) * sizeof(*Topology->Paths));
+        Topology->Modes = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (Topology->ModeCount + 1) * sizeof(*Topology->Modes));
+        if (Topology->Paths && Topology->Modes)
+            Result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &Topology->PathCount, Topology->Paths,
+                                        &Topology->ModeCount, Topology->Modes, NULL);
+        else
+            Result = ERROR_NOT_ENOUGH_MEMORY;
+    }
+    ok_long(Result, ERROR_SUCCESS);
+    return Result == ERROR_SUCCESS;
+}
+
+static VOID
+FreeTopology(
+    _In_ PDISPLAY_TOPOLOGY Topology)
+{
+    if (Topology->Paths)
+        HeapFree(GetProcessHeap(), 0, Topology->Paths);
+    if (Topology->Modes)
+        HeapFree(GetProcessHeap(), 0, Topology->Modes);
 }
 
 /* Nobody else installs the driver in a session without an interactive logon */
@@ -74,9 +123,13 @@ CreateRemoteDisplay(VOID)
 {
     static const WCHAR HardwareIds[] = L"RdpVdd_RemoteDisplay\0";
     SW_DEVICE_CREATE_INFO Info = { 0 };
+    CREATE_CONTEXT Create = { CreateEventW(NULL, TRUE, FALSE, NULL), E_PENDING };
     HSWDEVICE SwDevice = NULL;
-    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    BOOL Created = FALSE;
 
+    ok(Create.Event != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (!Create.Event)
+        return NULL;
     Info.cbSize = sizeof(Info);
     Info.pszInstanceId = L"CursorDisplayChange";
     Info.pszzHardwareIds = HardwareIds;
@@ -84,13 +137,22 @@ CreateRemoteDisplay(VOID)
     Info.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall |
                            SWDeviceCapabilitiesDriverRequired;
     Info.pszDeviceDescription = L"LiberNT cursor display test";
-    if (SUCCEEDED(SwDeviceCreate(L"LiberNTDisplayTest", L"HTREE\\ROOT\\0", &Info, 0, NULL, CreateCallback, Event,
+    if (SUCCEEDED(SwDeviceCreate(L"LiberNTDisplayTest", L"HTREE\\ROOT\\0", &Info, 0, NULL, CreateCallback, &Create,
                                  &SwDevice)))
     {
-        if (WaitForSingleObject(Event, CREATE_LIMIT) == WAIT_OBJECT_0)
+        Created = WaitForSingleObject(Create.Event, CREATE_LIMIT) == WAIT_OBJECT_0 && SUCCEEDED(Create.Result);
+        if (Created)
             InstallRemoteDisplayDriver();
+        else
+            trace("The remote display was not created, 0x%08lx\n", Create.Result);
     }
-    CloseHandle(Event);
+    if (SwDevice && !Created)
+    {
+        /* This waits for a callback that is still running */
+        SwDeviceClose(SwDevice);
+        SwDevice = NULL;
+    }
+    CloseHandle(Create.Event);
     return SwDevice;
 }
 
@@ -127,15 +189,17 @@ static LONG
 ChangeModeFromAnotherThread(
     _In_ DEVMODEW *Mode)
 {
-    DWORD Result = (DWORD)DISP_CHANGE_FAILED;
+    DWORD Result = (DWORD)DISP_CHANGE_FAILED, Wait;
     HANDLE Thread = CreateThread(NULL, 0, ChangeModeThread, Mode, 0, NULL);
 
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (!Thread)
         return DISP_CHANGE_FAILED;
-    while (MsgWaitForMultipleObjects(1, &Thread, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    while ((Wait = MsgWaitForMultipleObjects(1, &Thread, FALSE, CHANGE_LIMIT, QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
         PumpMessages();
-    GetExitCodeThread(Thread, &Result);
+    ok_long(Wait, WAIT_OBJECT_0);
+    if (Wait == WAIT_OBJECT_0)
+        GetExitCodeThread(Thread, &Result);
     CloseHandle(Thread);
     return (LONG)Result;
 }
@@ -156,7 +220,6 @@ ResizeRemoteDisplay(
     HMODULE Gdi = GetModuleHandleW(L"gdi32.dll");
     POINT Origin = { 0, 0 };
     NTSTATUS Status;
-    MSG Msg;
 
     pOpenAdapter = (PVOID)GetProcAddress(Gdi, "D3DKMTOpenAdapterFromGdiDisplayName");
     pEscape = (PVOID)GetProcAddress(Gdi, "D3DKMTEscape");
@@ -185,9 +248,11 @@ ResizeRemoteDisplay(
     ok_hex(pCloseAdapter(&Close), STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return DISP_CHANGE_FAILED;
-    while (!DisplayChanged && GetMessageW(&Msg, NULL, 0, 0) > 0)
-        DispatchMessageW(&Msg);
-    return DISP_CHANGE_SUCCESSFUL;
+    PumpMessages();
+    while (!DisplayChanged && MsgWaitForMultipleObjects(0, NULL, FALSE, CHANGE_LIMIT, QS_ALLINPUT) == WAIT_OBJECT_0)
+        PumpMessages();
+    ok(DisplayChanged, "The display change was not announced\n");
+    return DisplayChanged ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_FAILED;
 }
 
 static BOOL
@@ -273,6 +338,7 @@ TestModeChanges(
 START_TEST(CursorDisplayChange)
 {
     WNDCLASSW Class = { 0 };
+    DISPLAY_TOPOLOGY Topology = { 0 };
     HSWDEVICE SwDevice = NULL;
     BOOL Moved = FALSE;
     HWND Window;
@@ -291,16 +357,21 @@ START_TEST(CursorDisplayChange)
 
     if (!HasHardwarePointer())
     {
-        SwDevice = CreateRemoteDisplay();
+        if (SaveTopology(&Topology))
+            SwDevice = CreateRemoteDisplay();
         Moved = SwDevice != NULL &&
                 SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTERNAL) == ERROR_SUCCESS;
         PumpMessages();
     }
     TestModeChanges(Class.hCursor, Moved);
 
-    if (Moved)
+    if (Moved && Topology.PathCount == 1)
         ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
+    else if (Moved)
+        ok_long(SetDisplayConfig(Topology.PathCount, Topology.Paths, Topology.ModeCount, Topology.Modes,
+                                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES), ERROR_SUCCESS);
     if (SwDevice)
         SwDeviceClose(SwDevice);
+    FreeTopology(&Topology);
     DestroyWindow(Window);
 }
