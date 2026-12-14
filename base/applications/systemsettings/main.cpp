@@ -3516,7 +3516,6 @@ private:
             registered = RegisterClassExW(&cls) != 0;
         }
         m_MenuItems.clear();
-        m_MenuShadow.clear();
         for (int i = 0; i < count; i++)
         {
             LRESULT length = SendMessageW(combo, CB_GETLBTEXTLEN, i, 0);
@@ -3547,6 +3546,7 @@ private:
         m_MenuMargin = m_Theme.Scale(96);
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
         m_MenuAnimate = animate != FALSE;
+        m_MenuSettled = false;
         m_MenuStart = GetTickCount64();
         NotifySelect(combo, CBN_DROPDOWN);
         m_MenuOwner = combo;
@@ -3638,11 +3638,9 @@ private:
         }
         if (hot == m_MenuHot)
             return;
-        m_MenuHot = hot;
+        MarkMenuItem(hot, m_MenuPressed);
         SendMessageW(m_MenuOwner, CB_SETCURSEL, hot, 0);
         NotifySelect(m_MenuOwner, CBN_SELCHANGE);
-        RenderMenu();
-        PresentMenu();
     }
 
     void MenuPointer(UINT msg, LPARAM lParam)
@@ -3684,22 +3682,42 @@ private:
         }
         if (hot == m_MenuHot && pressed == m_MenuPressed)
             return;
+        MarkMenuItem(hot, pressed);
+    }
+
+    /* Only the items that change are drawn and presented. While the menu opens, its timer presents them */
+    void MarkMenuItem(int hot, int pressed)
+    {
+        int changed[] = { m_MenuHot, hot };
+        RECT dirty = { 0, 0, 0, 0 };
+
         m_MenuHot = hot;
         m_MenuPressed = pressed;
-        RenderMenu();
-        PresentMenu();
+        if (!m_MenuImage)
+            return;
+        for (int index : changed)
+        {
+            RECT item;
+
+            if (index < 0)
+                continue;
+            item = MenuItem(index);
+            OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
+            UnionRect(&dirty, &dirty, &item);
+        }
+        RenderMenuItems(changed[0], changed[0] == changed[1] ? -1 : changed[1]);
+        if (m_MenuSettled || !m_MenuAnimate)
+            PresentMenu(&dirty);
     }
 
     void RenderMenu()
     {
         bool dark = m_Theme.IsDark() != FALSE;
         int margin = m_MenuMargin, w = m_MenuBody.right - m_MenuBody.left + 2 * margin;
-        int h = m_MenuBody.bottom - m_MenuBody.top + 2 * margin, pad = m_Theme.Scale(4);
+        int h = m_MenuBody.bottom - m_MenuBody.top + 2 * margin;
         float s = m_Theme.ScaleF(1.0f);
         BITMAPINFO info = { };
         BYTE *bits = NULL;
-        HDC dc;
-        HGDIOBJ old, oldFont;
         Gdiplus::RectF body((float)margin, (float)margin, (float)(m_MenuBody.right - m_MenuBody.left),
                             (float)(m_MenuBody.bottom - m_MenuBody.top));
 
@@ -3714,10 +3732,7 @@ private:
         m_MenuImage = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
         if (!m_MenuImage)
             return;
-        if (m_MenuShadow.empty())
-            ZeroMemory(bits, (size_t)w * h * 4);
-        else
-            CopyMemory(bits, m_MenuShadow.data(), m_MenuShadow.size());
+        ZeroMemory(bits, (size_t)w * h * 4);
         {
             Gdiplus::Bitmap bitmap(w, h, w * 4, PixelFormat32bppPARGB, bits);
             Gdiplus::Graphics graphics(&bitmap);
@@ -3725,31 +3740,9 @@ private:
 
             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-            if (m_MenuShadow.empty())
-            {
-                FillShadow(graphics, body, 8.0f * s, 18.0f * s, 48.0f * s, dark ? 0x75 : 0x33);
-                FillShadow(graphics, body, 8.0f * s, 4.0f * s, 12.0f * s, dark ? 0x42 : 0x1A);
-                graphics.Flush(Gdiplus::FlushIntentionSync);
-                m_MenuShadow.assign(bits, bits + (size_t)w * h * 4);
-            }
+            FillShadow(graphics, body, 8.0f * s, 18.0f * s, 48.0f * s, dark ? 0x75 : 0x33);
+            FillShadow(graphics, body, 8.0f * s, 4.0f * s, 12.0f * s, dark ? 0x42 : 0x1A);
             FillRoundF(graphics, body, 8.0f * s, Opaque(m_MenuBack));
-            for (int i = 0; i < (int)m_MenuItems.size(); i++)
-            {
-                RECT item = MenuItem(i);
-                Gdiplus::RectF box((float)(item.left - m_MenuBody.left + margin), (float)(item.top - m_MenuBody.top + margin),
-                                   (float)(item.right - item.left), (float)(item.bottom - item.top));
-
-                if (i == m_MenuPressed && i == m_MenuHot)
-                    FillRoundF(graphics, box, 4.0f * s,
-                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x0A : 0x07)));
-                else if (i == m_MenuHot)
-                    FillRoundF(graphics, box, 4.0f * s,
-                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x11 : 0x0B)));
-                if (i == m_MenuChecked)
-                    FillIcon(graphics, L"checkmark_16_regular",
-                             Gdiplus::RectF(box.X + 10.0f * s, box.Y + (box.Height - 16.0f * s) / 2.0f, 16.0f * s, 16.0f * s),
-                             m_MenuGlyph);
-            }
             RoundPath(edge, body, 8.0f * s);
             RoundPath(edge, Gdiplus::RectF(body.X + s, body.Y + s, body.Width - 2.0f * s, body.Height - 2.0f * s), 7.0f * s);
             {
@@ -3768,39 +3761,82 @@ private:
             }
             graphics.Flush(Gdiplus::FlushIntentionSync);
         }
+        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+            RenderMenuItems(i, -1);
+    }
+
+    /* Draws up to two items over the plain body of the menu; an index of -1 stands for none */
+    void RenderMenuItems(int first, int second)
+    {
+        bool dark = m_Theme.IsDark() != FALSE;
+        float s = m_Theme.ScaleF(1.0f);
+        int items[] = { first, second };
+        BITMAP image;
+        HDC dc;
+        HGDIOBJ old, oldFont;
+
+        if (!m_MenuImage || !GetObjectW(m_MenuImage, sizeof(image), &image))
+            return;
+        GdiFlush();
         dc = CreateCompatibleDC(NULL);
         old = SelectObject(dc, m_MenuImage);
         oldFont = SelectObject(dc, m_Theme.Font(TextStyle::Body));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, m_MenuInk);
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i : items)
         {
-            RECT item = MenuItem(i);
-            RECT label = { item.left - m_MenuBody.left + margin + m_Theme.Scale(10 + 16 + 12),
-                           item.top - m_MenuBody.top + margin, item.right - m_MenuBody.left + margin - m_Theme.Scale(10),
-                           item.bottom - m_MenuBody.top + margin };
+            RECT item, label;
+            int width, height;
+            BYTE *bits;
 
+            if (i < 0 || i >= (int)m_MenuItems.size())
+                continue;
+            item = MenuItem(i);
+            OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
+            width = item.right - item.left;
+            height = item.bottom - item.top;
+            bits = (BYTE *)image.bmBits + (size_t)item.top * image.bmWidthBytes + (size_t)item.left * 4;
+            {
+                Gdiplus::Bitmap bitmap(width, height, image.bmWidthBytes, PixelFormat32bppPARGB, bits);
+                Gdiplus::Graphics graphics(&bitmap);
+                Gdiplus::RectF box(0.0f, 0.0f, (float)width, (float)height);
+                COLORREF ink = dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
+
+                graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                graphics.Clear(Opaque(m_MenuBack));
+                if (i == m_MenuPressed && i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s, Opaque(Over(m_MenuBack, ink, dark ? 0x0A : 0x07)));
+                else if (i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s, Opaque(Over(m_MenuBack, ink, dark ? 0x11 : 0x0B)));
+                if (i == m_MenuChecked)
+                    FillIcon(graphics, L"checkmark_16_regular",
+                             Gdiplus::RectF(10.0f * s, (box.Height - 16.0f * s) / 2.0f, 16.0f * s, 16.0f * s), m_MenuGlyph);
+                graphics.Flush(Gdiplus::FlushIntentionSync);
+            }
+            SetRect(&label, item.left + m_Theme.Scale(10 + 16 + 12), item.top, item.right - m_Theme.Scale(10), item.bottom);
             DrawTextW(dc, m_MenuItems[i].c_str(), (int)m_MenuItems[i].length(), &label,
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            GdiFlush();
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                    bits[(size_t)y * image.bmWidthBytes + (size_t)x * 4 + 3] = 255;
+            }
         }
-        GdiFlush();
         SelectObject(dc, oldFont);
         SelectObject(dc, old);
         DeleteDC(dc);
-        for (int y = margin + pad; y < h - margin - pad; y++)
-        {
-            for (int x = margin + pad; x < w - margin - pad; x++)
-                bits[((size_t)y * w + x) * 4 + 3] = 255;
-        }
     }
 
-    void PresentMenu()
+    void PresentMenu(const RECT *dirty = NULL)
     {
         double t = 1.0, e, scale, shift;
         RECT window;
         SIZE size;
         POINT origin = { 0, 0 }, at;
         BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UPDATELAYEREDWINDOWINFO update = { sizeof(update) };
         HDC dc;
         HGDIOBJ old;
         HBITMAP frame = NULL;
@@ -3814,8 +3850,6 @@ private:
         at.y = window.top;
         if (m_MenuAnimate)
             t = min(1.0, (double)(GetTickCount64() - m_MenuStart) / 220.0);
-        if (t >= 1.0)
-            KillTimer(m_Menu, 1);
         e = CubicBezier(0.1, 0.9, 0.2, 1.0, t);
         dc = CreateCompatibleDC(NULL);
         if (e < 1.0)
@@ -3858,7 +3892,18 @@ private:
             blend.SourceConstantAlpha = (BYTE)lround(255.0 * e);
         }
         old = SelectObject(dc, frame ? frame : m_MenuImage);
-        UpdateLayeredWindow(m_Menu, NULL, &at, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+        update.pptDst = &at;
+        update.psize = &size;
+        update.hdcSrc = dc;
+        update.pptSrc = &origin;
+        update.pblend = &blend;
+        update.dwFlags = ULW_ALPHA;
+        update.prcDirty = m_MenuSettled ? dirty : NULL;
+        if (UpdateLayeredWindowIndirect(m_Menu, &update) && e >= 1.0 && !m_MenuSettled)
+        {
+            m_MenuSettled = true;
+            KillTimer(m_Menu, 1);
+        }
         SelectObject(dc, old);
         DeleteDC(dc);
         if (frame)
@@ -4920,7 +4965,6 @@ private:
     HWND m_Menu = NULL;
     HWND m_MenuOwner = NULL;
     HBITMAP m_MenuImage = NULL;
-    std::vector<BYTE> m_MenuShadow;
     bool m_Committing = false;
     bool m_Outdated = false;
     bool m_Updated = false;
@@ -4929,6 +4973,7 @@ private:
     int m_MenuMargin = 0;
     int m_MenuChecked = -1;
     int m_MenuHot = -1;
+    bool m_MenuSettled = false;
     POINT m_MenuCursor = { 0, 0 };
     int m_MenuPressed = -1;
     bool m_MenuAbove = false;
