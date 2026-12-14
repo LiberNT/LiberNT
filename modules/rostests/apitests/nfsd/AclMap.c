@@ -34,15 +34,26 @@ static int CreateSidCalls;
 static BOOL CreateSidSecondSucceeds;
 static DWORD CreateSidSecondError;
 
+/*
+ * With logging enabled the real daemon_debug.c writes and flushes a stream,
+ * which is free to change the last-error value. The stub reproduces that
+ * side effect on demand so ordering bugs in error capture become visible.
+ */
+static BOOL LoggingClobbersLastError;
+
 void dprintf(int level, LPCSTR format, ...)
 {
     (void)level;
     (void)format;
+    if (LoggingClobbersLastError)
+        SetLastError(ERROR_INVALID_FUNCTION);
 }
 
 void eprintf(LPCSTR format, ...)
 {
     (void)format;
+    if (LoggingClobbersLastError)
+        SetLastError(ERROR_INVALID_FUNCTION);
 }
 
 static void *TestMalloc(size_t size)
@@ -267,6 +278,7 @@ void nfs41_open_stateid_arg(nfs41_open_state *state, struct __stateid_arg *arg)
 
 static void ResetFakes(void)
 {
+    LoggingClobbersLastError = FALSE;
     memset(TrackedAllocations, 0, sizeof(TrackedAllocations));
     memset(TrackedFreed, 0, sizeof(TrackedFreed));
     TrackedCount = 0;
@@ -397,6 +409,55 @@ static void TestUnknownSidSuccess(void)
     free(sid);
 }
 
+/*
+ * The sizing-call error must be captured before any diagnostic output:
+ * with logging enabled the write can change the last-error value, and the
+ * required-buffer and unmapped-name decisions must still be made from the
+ * status the API actually returned.
+ */
+static void TestLoggingClobberedLastError(void)
+{
+    DWORD sidLen = 0;
+    PSID sid = NULL;
+    int status;
+
+    /* required-buffer path: the first lookup sizing error is read after
+       diagnostic output, yet must still drive the buffer allocation */
+    ResetFakes();
+    LookupFirstError = ERROR_INSUFFICIENT_BUFFER;
+    LookupSecondSucceeds = TRUE;
+    LoggingClobbersLastError = TRUE;
+
+    status = map_name_2_sid(&sidLen, &sid, "clobbered-buffer-account");
+    ok(status == ERROR_SUCCESS,
+       "logging clobber (buffer): status %d, expected %d - the sizing error must survive dprintf\n",
+       status, ERROR_SUCCESS);
+    ok(sid != NULL,
+       "logging clobber (buffer): output SID is NULL\n");
+    ok(FreeCalls == 1,
+       "logging clobber (buffer): %d frees, expected the domain buffer\n", FreeCalls);
+    free(sid);
+
+    /* unmapped-name path: the unknown-SID fallback must still reach
+       create_unknownsid and hand back owned memory */
+    sid = NULL;
+    sidLen = 0;
+    ResetFakes();
+    LookupFirstError = ERROR_NONE_MAPPED;
+    CreateSidSecondSucceeds = TRUE;
+    LoggingClobbersLastError = TRUE;
+
+    status = map_name_2_sid(&sidLen, &sid, "clobbered-unknown-account");
+    ok(status == ERROR_SUCCESS,
+       "logging clobber (unmapped): status %d, expected %d - the unmapped decision must survive dprintf\n",
+       status, ERROR_SUCCESS);
+    ok(sid != NULL,
+       "logging clobber (unmapped): output SID is NULL\n");
+    ok(FreeCalls == 0,
+       "logging clobber (unmapped): %d frees\n", FreeCalls);
+    free(sid);
+}
+
 START_TEST(AclMap)
 {
     TestCreateSidFailure(TRUE);
@@ -406,4 +467,5 @@ START_TEST(AclMap)
     TestAllocationFailure();
     TestLookupSuccess();
     TestUnknownSidSuccess();
+    TestLoggingClobberedLastError();
 }
