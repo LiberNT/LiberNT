@@ -227,6 +227,22 @@ Differences(const ULONG *First, const ULONG *Second, const RECT *Body, LONG From
 }
 
 static VOID
+CheckLastThemes(HWND Combo, LONG Count)
+{
+    static const PCWSTR Last[] = { L"Earzu", L"Earzu Dark", L"Earzu Dark 2" };
+
+    for (LONG i = 0; i < (LONG)_countof(Last) && Count >= (LONG)_countof(Last); i++)
+    {
+        const LONG Item = Count - _countof(Last) + i;
+        WCHAR Name[128] = L"";
+
+        if (SendMessageW(Combo, CB_GETLBTEXTLEN, Item, 0) < (LONG)_countof(Name))
+            SendMessageW(Combo, CB_GETLBTEXT, Item, (LPARAM)Name);
+        ok(!lstrcmpW(Name, Last[i]), "Theme %ld of %ld is '%ls' instead of '%ls'\n", Item + 1, Count, Name, Last[i]);
+    }
+}
+
+static VOID
 CheckMenuHover(HWND Window, HANDLE Process)
 {
     PROCESS_MEMORY_COUNTERS Start = { sizeof(Start) }, End = { sizeof(End) };
@@ -373,6 +389,7 @@ TestPickByInput(VOID)
        (LONG)SendMessageW(Combo, CB_GETCURSEL, 0, 0));
     if (Count <= 2)
         goto Done;
+    CheckLastThemes(Combo, Count);
     Target = 2;
     Margin = MulDiv(96, Dpi, 96);
     GetWindowRect(Menu, &Box);
