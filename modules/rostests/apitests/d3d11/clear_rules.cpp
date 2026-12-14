@@ -473,7 +473,8 @@ START_TEST(clear_rules)
     }
     else
     {
-        ok(Options1.ClearViewAlsoSupportsDepthOnlyFormats == (Options1.TiledResourcesTier != D3D11_TILED_RESOURCES_NOT_SUPPORTED),
+        /* A driver may report a higher tier without the bit of tier 1, which stands for this capability. */
+        ok(!Options1.ClearViewAlsoSupportsDepthOnlyFormats || Options1.TiledResourcesTier != D3D11_TILED_RESOURCES_NOT_SUPPORTED,
            "ClearView on depth formats %d with tiled resources tier %d\n", Options1.ClearViewAlsoSupportsDepthOnlyFormats, Options1.TiledResourcesTier);
         S.Depth = Options1.ClearViewAlsoSupportsDepthOnlyFormats;
         for (S.Deferred = FALSE; S.Deferred <= TRUE; S.Deferred++)

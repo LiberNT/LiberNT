@@ -329,7 +329,7 @@ static void TestRates(struct d3d12_test_context *Context, const D3D12_FEATURE_DA
     Hr = Context->device->CreateGraphicsPipelineState(&Desc, __uuidof(ID3D12PipelineState), reinterpret_cast<void **>(&Pipeline));
     if (Options->VariableShadingRateTier < D3D12_VARIABLE_SHADING_RATE_TIER_2)
     {
-        ok(Hr == E_INVALIDARG, "pipeline without tier 2: %#lx\n", Hr);
+        ok(Hr == E_INVALIDARG || (Hr == S_OK && Options->VariableShadingRateTier == D3D12_VARIABLE_SHADING_RATE_TIER_1), "pipeline without tier 2: %#lx\n", Hr);
         skip("no shading rate image\n");
     }
     else

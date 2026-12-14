@@ -10,6 +10,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "../d3d12/sampling_lod.h"
+#include "software_adapter.h"
 
 struct LOD_TEST
 {
@@ -154,6 +155,7 @@ START_TEST(sampling_lod)
 
     if (Init(&Test))
     {
+        LodQuirks = !is_reactos() && IsSoftwareDevice(Test.Device);
         for (UINT Number = 0; LodNext(Number, &Case); Number++)
             Check(&Test, &Case, Number);
         ok(Test.Device->GetDeviceRemovedReason() == S_OK, "removed: %#lx\n", Test.Device->GetDeviceRemovedReason());

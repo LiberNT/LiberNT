@@ -261,12 +261,15 @@ static void SamplingLevel(const SAMPLING_STATE *State, const SAMPLING_SHAPE *Sha
     }
 }
 
+/* Set when the test runs on the software adapter of Windows, which departs from the specification. */
+static BOOL SamplingQuirks;
+
 static void SamplingModel(const SAMPLING_STATE *State, const SAMPLING_SHAPE *Shape, float Slice, float Lod, const float *At, const INT *Offset, const float *Reference, float *Value)
 {
     const UINT Layer = (UINT)min(max(floorf(Slice + 0.5f) - (Slice - floorf(Slice) == 0.5f && (INT)floorf(Slice) % 2 == 0 ? 1 : 0), 0.0f), (float)(Shape->Slices - 1));
     const float Clamped = min(max(Lod + State->Bias, State->MinLod), State->MaxLod);
     /* Windows' software adapter picks the filter before it clamps, minifies at 0 and ends the levels at the whole part of MaxLOD. */
-    const BOOL Magnify = is_reactos() ? Clamped <= 0 : Lod + State->Bias < 0;
+    const BOOL Magnify = !SamplingQuirks ? Clamped <= 0 : Lod + State->Bias < 0;
     const BOOL Linear = Magnify ? State->MagLinear : State->MinLinear;
     const float Level = min(max(Clamped, 0.0f), (float)(Shape->Mips - 1));
 
@@ -284,7 +287,7 @@ static void SamplingModel(const SAMPLING_STATE *State, const SAMPLING_SHAPE *Sha
             Value[Channel] += (Next[Channel] - Value[Channel]) * Weight;
         return;
     }
-    SamplingLevel(State, Shape, Layer, min((UINT)(Level + 0.5f), is_reactos() || State->MaxLod < 0 ? ~0u : (UINT)State->MaxLod), Linear, At, Offset, Reference, Value);
+    SamplingLevel(State, Shape, Layer, min((UINT)(Level + 0.5f), !SamplingQuirks || State->MaxLod < 0 ? ~0u : (UINT)State->MaxLod), Linear, At, Offset, Reference, Value);
 }
 
 static void SamplingGather(const SAMPLING_STATE *State, const SAMPLING_SHAPE *Shape, const float *At, const INT *Offset, UINT Channel, const float *Reference, float *Value)
@@ -395,7 +398,7 @@ static void SamplingCheck(const SAMPLING_STATE *State, UINT Number, BOOL Odd, BO
         for (UINT Channel = 0; Channel < 4; Channel++)
             Shown.Border[Channel] *= Scaled ? 255 : 1;
         /* Windows' software adapter swaps mirrored texels when the size is no power of two. */
-        if (!is_reactos() && Odd && Gathers && (State->Address[0] == D3D11_TEXTURE_ADDRESS_MIRROR_ONCE || State->Address[1] == D3D11_TEXTURE_ADDRESS_MIRROR_ONCE))
+        if (SamplingQuirks && Odd && Gathers && (State->Address[0] == D3D11_TEXTURE_ADDRESS_MIRROR_ONCE || State->Address[1] == D3D11_TEXTURE_ADDRESS_MIRROR_ONCE))
             continue;
         for (UINT Index = 0; Index < SAMPLING_QUERIES; Index++)
         {

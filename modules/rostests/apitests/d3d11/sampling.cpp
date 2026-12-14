@@ -10,6 +10,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "../d3d12/sampling.h"
+#include "software_adapter.h"
 
 struct SAMPLING_TEST
 {
@@ -187,6 +188,7 @@ START_TEST(sampling)
     SamplingQueries(Queries);
     if (Init(&Test, Queries))
     {
+        SamplingQuirks = !is_reactos() && IsSoftwareDevice(Test.Device);
         for (UINT Number = 0; SamplingNext(Number, &State, &Odd); Number += 5)
         {
             Check(&Test, &State, Number, Odd, FALSE, Queries);

@@ -594,10 +594,12 @@ START_TEST(indirect_args)
         { 0, 0, 4, RUN_SKIPPED, -1, 0 }, { 0, 0, 4, RUN_PREDICATED, 3, 8 },
     };
     INDIRECT_TEST Test = {};
+    BOOL Quirks;
     UINT Number = 0;
 
     if (Init(&Test))
     {
+        Quirks = !is_reactos() && d3d12_test_is_software(Test.Context.device);
         for (UINT Kind = 0; Kind < ARRAYSIZE(Kinds); Kind++)
         {
             for (UINT Arguments = 0; Arguments <= ARG_ALL; Arguments++)
@@ -606,7 +608,7 @@ START_TEST(indirect_args)
                 if (Kinds[Kind] == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && (Arguments & (ARG_VERTICES | ARG_INDICES) || !(Arguments & ARG_CONSTANTS)))
                     continue;
                 /* Windows' software adapter ignores the root views of a dispatch. */
-                if (Kinds[Kind] == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && Arguments & (ARG_CBV | ARG_SRV) && !is_reactos())
+                if (Kinds[Kind] == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && Arguments & (ARG_CBV | ARG_SRV) && Quirks)
                     continue;
                 for (UINT Shape = 0; Shape < ARRAYSIZE(Shapes); Shape++)
                 {
