@@ -188,7 +188,7 @@ START_TEST(IoPciMessageEnable)
             PKEY_VALUE_PARTIAL_INFORMATION Value;
             ULONG Bus, Address, Length, Slot, Messages;
             PCI_SLOT_NUMBER SlotNumber;
-            USHORT Control = 0;
+            USHORT Control = 0, Command = 0;
             UCHAR Capability;
 
             if ((List[Index]->Flags & DO_BUS_ENUMERATED_DEVICE) &&
@@ -203,7 +203,11 @@ START_TEST(IoPciMessageEnable)
                 Capability = FindMsiCapability(Bus, Slot);
                 if (Capability != 0 &&
                     HalGetBusDataByOffset(PCIConfiguration, Bus, Slot, &Control, Capability + 2, sizeof(Control)) == sizeof(Control) &&
-                    (Control & MSI_CONTROL_ENABLE))
+                    (Control & MSI_CONTROL_ENABLE) &&
+                    /* A stopped or failed function keeps the enable bit, and cannot send a message without bus mastering */
+                    HalGetBusDataByOffset(PCIConfiguration, Bus, Slot, &Command, FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                          sizeof(Command)) == sizeof(Command) &&
+                    (Command & PCI_ENABLE_BUS_MASTER))
                 {
                     Value = QueryAssignedResources(MapKey, List[Index]);
                     ok(Value != NULL, "%02lx:%02lx.%lx signals MSI without assigned resources in the resource map\n",
