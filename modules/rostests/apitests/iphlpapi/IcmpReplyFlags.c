@@ -78,8 +78,9 @@ START_TEST(IcmpReplyFlags)
         TestReply(PEER_DF, 32, 0, IP_FLAG_DF);
         TestReply(PEER, 32, IP_FLAG_DF, 0);
         TestReply(PEER_DF, 32, IP_FLAG_DF, IP_FLAG_DF);
-        /* The answer comes in fragments */
+        /* The answer comes in fragments. Their flag is not reported. */
         TestReply(PEER, 3000, 0, 0);
+        TestReply(PEER_DF, 3000, 0, 0);
     }
     else
     {
