@@ -90,6 +90,8 @@ static VOID DxgkpVidMmReleaseSegmentPlacement(_In_ PDXGKVMM_ALLOCATION Allocatio
 static VOID DxgkpVidMmDropSegmentCpuMapping(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSystemBacking(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFinalizeAllocation(_In_ PDXGKVMM_ALLOCATION Allocation);
+static VOID DxgkpVidMmFreeRetiredBacking(_In_ PDXGKVMM_RETIRED_BACKING Retired);
+static VOID DxgkpVidMmDestroyUserMappingStorage(_In_ PDXGKVMM_USER_MAPPING Mapping);
 
 /*
  * Private WDDM allocation-handle view consumed by Win11 display miniports.
@@ -253,6 +255,7 @@ static LIST_ENTRY DxgkVidMmResourceListHead;
 static LIST_ENTRY DxgkVidMmDestroyBatchListHead;
 static LIST_ENTRY DxgkVidMmHandleDataReferenceListHead;
 static LIST_ENTRY DxgkVidMmUserMappingListHead;
+static LIST_ENTRY DxgkVidMmKeptMappingsListHead;
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
 /* GPU retirement of destroyed allocations waits on a dedicated thread, never
  * on a system worker. DxgkVidMmDestroyBatchListLock protects the queue and the
@@ -924,6 +927,7 @@ DxgkpVidMmEnsureGlobalsInitialized(VOID)
         InitializeListHead(&DxgkVidMmDestroyBatchListHead);
         InitializeListHead(&DxgkVidMmHandleDataReferenceListHead);
         InitializeListHead(&DxgkVidMmUserMappingListHead);
+        InitializeListHead(&DxgkVidMmKeptMappingsListHead);
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         InitializeListHead(&DxgkVidMmProcessBudgetListHead);
         InitializeListHead(&DxgkVidMmProcessBudgetGateListHead);
@@ -4710,11 +4714,184 @@ DxgkpVidMmDrainResidencyReferences(
 }
 
 static VOID
+DxgkpVidMmReleaseKeptMappingsLocked(
+    _Inout_ PDXGKVMM_KEPT_MAPPINGS Kept)
+{
+    ASSERT(Kept->BackingAttached);
+    ASSERT(IsListEmpty(&Kept->MappingList));
+    ASSERT((Kept->Backing != NULL) != (Kept->SysMemMdl != NULL));
+
+    RemoveEntryList(&Kept->ListEntry);
+    if (Kept->SysMemMdl != NULL)
+    {
+        MmUnlockPages(Kept->SysMemMdl);
+        IoFreeMdl(Kept->SysMemMdl);
+    }
+    else
+    {
+        DxgkpVidMmFreeRetiredBacking(Kept->Backing);
+    }
+    ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
+}
+
+static VOID
+DxgkpVidMmDropKeptMappingsLocked(
+    _In_ PEPROCESS Process,
+    _In_ D3DKMT_HANDLE DeviceHandle)
+{
+    PLIST_ENTRY KeptEntry;
+    PLIST_ENTRY NextKeptEntry;
+
+    for (KeptEntry = DxgkVidMmKeptMappingsListHead.Flink;
+         KeptEntry != &DxgkVidMmKeptMappingsListHead;
+         KeptEntry = NextKeptEntry)
+    {
+        PDXGKVMM_KEPT_MAPPINGS Kept = CONTAINING_RECORD(KeptEntry, DXGKVMM_KEPT_MAPPINGS, ListEntry);
+        PLIST_ENTRY Entry = Kept->MappingList.Flink;
+
+        NextKeptEntry = KeptEntry->Flink;
+        while (Entry != &Kept->MappingList)
+        {
+            PDXGKVMM_USER_MAPPING Mapping = CONTAINING_RECORD(Entry, DXGKVMM_USER_MAPPING, Entry);
+
+            Entry = Entry->Flink;
+            if (Mapping->Process != Process || (DeviceHandle != 0 && Mapping->DeviceHandle != DeviceHandle))
+                continue;
+            RemoveEntryList(&Mapping->Entry);
+            DxgkpVidMmDestroyUserMappingStorage(Mapping);
+        }
+        if (IsListEmpty(&Kept->MappingList) && Kept->BackingAttached)
+            DxgkpVidMmReleaseKeptMappingsLocked(Kept);
+    }
+}
+
+VOID
+DxgkVidMmReleaseKeptMappings(
+    _In_ PEPROCESS Process,
+    _In_ D3DKMT_HANDLE DeviceHandle)
+{
+    PAGED_CODE();
+    ASSERT(Process != NULL);
+
+    if (DeviceHandle == 0)
+        return;
+    DxgkpVidMmEnsureGlobalsInitialized();
+    ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
+    DxgkpVidMmDropKeptMappingsLocked(Process, DeviceHandle);
+    ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
+}
+
+/* The adapter left while user mode still holds locks, so their addresses stay valid until the device or the process ends. */
+static PDXGKVMM_KEPT_MAPPINGS
+DxgkpVidMmKeepLockedMappingsLocked(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    PDXGKVMM_KEPT_MAPPINGS Kept;
+    PLIST_ENTRY Entry;
+
+    ASSERT(Allocation->UserModeMappingRegistered);
+
+    if (Adapter == NULL ||
+        (!Adapter->MiniportDeviceStopped && InterlockedCompareExchange(&Adapter->AdapterStopInProgress, 0, 0) == 0))
+    {
+        return NULL;
+    }
+    if (Allocation->BackingAllocation != NULL || Allocation->SystemMemory == NULL ||
+        InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) == 0)
+    {
+        return NULL;
+    }
+
+    Kept = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept), TAG_VIDMM_ALLOC);
+    if (Kept == NULL)
+        return NULL;
+    RtlZeroMemory(Kept, sizeof(*Kept));
+    InitializeListHead(&Kept->MappingList);
+    if (Allocation->SysMemMdl == NULL)
+    {
+        Kept->Backing = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept->Backing), TAG_VIDMM_ALLOC);
+        if (Kept->Backing == NULL)
+        {
+            ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
+            return NULL;
+        }
+        RtlZeroMemory(Kept->Backing, sizeof(*Kept->Backing));
+    }
+
+    (VOID)KeWaitForSingleObject(&Allocation->UserModeLock, Executive, KernelMode, FALSE, NULL);
+    Entry = Allocation->UserModeMappingList.Flink;
+    while (Entry != &Allocation->UserModeMappingList)
+    {
+        PDXGKVMM_USER_MAPPING Mapping = CONTAINING_RECORD(Entry, DXGKVMM_USER_MAPPING, Entry);
+        LONG MappingCount;
+
+        Entry = Entry->Flink;
+        /* TODO: keep the address of a lock on a memory segment as well; it is unmapped with the segment for now. */
+        if (Mapping->LockCount == 0 || MmGetMdlVirtualAddress(Mapping->Mdl) != Allocation->SystemMemory)
+            continue;
+        RemoveEntryList(&Mapping->Entry);
+        InsertTailList(&Kept->MappingList, &Mapping->Entry);
+        MappingCount = InterlockedDecrement(&Allocation->UserModeMappingCount);
+        ASSERT(MappingCount >= 0);
+    }
+    KeReleaseMutex(&Allocation->UserModeLock, FALSE);
+
+    if (IsListEmpty(&Kept->MappingList))
+    {
+        if (Kept->Backing != NULL)
+            ExFreePoolWithTag(Kept->Backing, TAG_VIDMM_ALLOC);
+        ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
+        return NULL;
+    }
+    InsertTailList(&DxgkVidMmKeptMappingsListHead, &Kept->ListEntry);
+    return Kept;
+}
+
+static VOID
+DxgkpVidMmAttachKeptBacking(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _Inout_ PDXGKVMM_KEPT_MAPPINGS Kept)
+{
+    ASSERT(Allocation->SystemMemory != NULL);
+    ASSERT(IsListEmpty(&Allocation->UserModeMappingList));
+
+    ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
+    ASSERT(!Kept->BackingAttached);
+    if (Kept->Backing != NULL)
+    {
+        ASSERT(Allocation->SysMemMdl == NULL);
+        Kept->Backing->SystemMemory = Allocation->SystemMemory;
+        Kept->Backing->SysMemPagesMdl = Allocation->SysMemPagesMdl;
+        Kept->Backing->Size = Allocation->Size;
+        Kept->Backing->SysMemContiguousWc = Allocation->SysMemContiguousWc;
+        Kept->Backing->SysMemContiguousCached = Allocation->SysMemContiguousCached;
+    }
+    else
+    {
+        ASSERT(Allocation->SysMemMdl != NULL);
+        Kept->SysMemMdl = Allocation->SysMemMdl;
+    }
+    Kept->BackingAttached = TRUE;
+    if (IsListEmpty(&Kept->MappingList))
+        DxgkpVidMmReleaseKeptMappingsLocked(Kept);
+    ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
+
+    Allocation->SystemMemory = NULL;
+    Allocation->CpuAddress = NULL;
+    Allocation->SysMemPagesMdl = NULL;
+    Allocation->SysMemMdl = NULL;
+    Allocation->SysMemContiguousWc = FALSE;
+    Allocation->SysMemContiguousCached = FALSE;
+}
+
+static VOID
 DxgkpVidMmFinalizeAllocation(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
     PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
     PDXGKVMM_RESOURCE Resource = Allocation->Resource;
+    PDXGKVMM_KEPT_MAPPINGS Kept = NULL;
 
     PAGED_CODE();
     ASSERT(InterlockedCompareExchange(&Allocation->Destroying, 0, 0) != 0);
@@ -4736,6 +4913,7 @@ DxgkpVidMmFinalizeAllocation(
     if (Allocation->UserModeMappingRegistered)
     {
         ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
+        Kept = DxgkpVidMmKeepLockedMappingsLocked(Allocation);
         (VOID)DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
         RemoveEntryList(&Allocation->UserModeMappingGlobalEntry);
         InitializeListHead(&Allocation->UserModeMappingGlobalEntry);
@@ -4768,6 +4946,8 @@ DxgkpVidMmFinalizeAllocation(
             DxgkVidMmUnmapAllocationCpu(Allocation);
         if (Allocation->Resident)
             DxgkpVidMmReleaseSegmentPlacement(Allocation);
+        if (Kept != NULL)
+            DxgkpVidMmAttachKeptBacking(Allocation, Kept);
         DxgkpVidMmReleaseSystemBacking(Allocation);
         if (Allocation->PrivateDriverData != NULL)
             ExFreePoolWithTag(Allocation->PrivateDriverData, TAG_VIDMM_ALLOC);
@@ -16899,6 +17079,7 @@ DxgkpVidMmDestroyUserMappingStorage(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
+    _In_  D3DKMT_HANDLE         DeviceHandle,
     _Out_ PVOID                *OutVa)
 {
     PDXGKVMM_USER_MAPPING Mapping;
@@ -16941,6 +17122,8 @@ DxgkVidMmMapAllocationUser(
             return STATUS_INTEGER_OVERFLOW;
         }
         Mapping->LockCount++;
+        if (Mapping->DeviceHandle != DeviceHandle)
+            Mapping->DeviceHandle = 0;
         *OutVa = Mapping->Address;
         KeReleaseMutex(&Allocation->UserModeLock, FALSE);
         return STATUS_SUCCESS;
@@ -16967,6 +17150,8 @@ DxgkVidMmMapAllocationUser(
         else
         {
             Mapping->LockCount++;
+            if (Mapping->DeviceHandle != DeviceHandle)
+                Mapping->DeviceHandle = 0;
             *OutVa = Mapping->Address;
             Status = STATUS_SUCCESS;
         }
@@ -16995,6 +17180,7 @@ DxgkVidMmMapAllocationUser(
     if (Mapping != NULL &&
         DxgkpVidMmUserMappingMatchesPlacement(Mapping, Allocation))
     {
+        Mapping->DeviceHandle = DeviceHandle;
         Mapping->LockCount = 1;
         *OutVa = Mapping->Address;
         KeReleaseMutex(&Allocation->UserModeLock, FALSE);
@@ -17074,6 +17260,7 @@ DxgkVidMmMapAllocationUser(
     Mapping->Address = UserVa;
     Mapping->Mdl = Mdl;
     Mapping->Process = Process;
+    Mapping->DeviceHandle = DeviceHandle;
     Mapping->LockCount = 1;
     Mapping->Resident = Allocation->Resident;
     Mapping->SegmentId = Allocation->SegmentId;
@@ -17774,6 +17961,7 @@ DxgkVidMmProcessCleanup(
                                                  TRUE,
                                                  TRUE);
     }
+    DxgkpVidMmDropKeptMappingsLocked(Process, 0);
     ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
 }
 

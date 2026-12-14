@@ -3044,6 +3044,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION Allocation,
+    _In_  D3DKMT_HANDLE       DeviceHandle,
     _Out_ PVOID              *OutVa);
 
 VOID
