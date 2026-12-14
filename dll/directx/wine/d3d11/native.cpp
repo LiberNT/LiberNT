@@ -8951,15 +8951,15 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 {
     /* Device removal also sets the completion event. A frame whose GPU work
      * never retires is dropped rather than shown incomplete. */
-    NTSTATUS status = STATUS_TIMEOUT;
+    bool published = false;
     if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
-        status = static_cast<NTSTATUS>(record->composition
+        published = static_cast<NTSTATUS>(record->composition
                 ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
-                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE));
+                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
     EnterCriticalSection(&publish_lock);
     assert(record->busy);
     assert(queued_publishes);
-    if (status < 0) SetEvent(record->release);
+    if (!published) SetEvent(record->release);
     else if (record->composition) dcomp_published = true;
     else publication = record->exchange;
     record->busy = false;
