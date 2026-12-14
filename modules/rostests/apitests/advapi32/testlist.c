@@ -33,6 +33,7 @@ extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
 extern void func_TokenLogonSid(void);
 extern void func_LogonUserExEx(void);
+extern void func_LogonUserGroups(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
 extern void func_LocalSystemPrivileges(void);
@@ -142,6 +143,7 @@ const struct test winetest_testlist[] =
     { "LogonSessionEnd", func_LogonSessionEnd },
     { "TokenLogonSid", func_TokenLogonSid },
     { "LogonUserExEx", func_LogonUserExEx },
+    { "LogonUserGroups", func_LogonUserGroups },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
