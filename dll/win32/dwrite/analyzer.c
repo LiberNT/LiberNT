@@ -773,76 +773,21 @@ struct fallback_mapping
     WCHAR **families;
     UINT32 families_count;
     IDWriteFontCollection *collection;
+    WCHAR *locale;
     float scale;
 };
 
+/* The locale of the text, followed by its parents. */
 struct fallback_locale
 {
-    struct list entry;
-    WCHAR name[LOCALE_NAME_MAX_LENGTH];
-    struct
-    {
-        size_t *data;
-        size_t count;
-        size_t size;
-    } ranges;
+    WCHAR names[4][LOCALE_NAME_MAX_LENGTH];
+    unsigned int count;
 };
-
-static void fallback_locale_list_destroy(struct list *locales)
-{
-    struct fallback_locale *cur, *cur2;
-
-    LIST_FOR_EACH_ENTRY_SAFE(cur, cur2, locales, struct fallback_locale, entry)
-    {
-        list_remove(&cur->entry);
-        free(cur->ranges.data);
-        free(cur);
-    }
-}
-
-static HRESULT fallback_locale_add_mapping(struct fallback_locale *locale, size_t index)
-{
-    size_t count = locale->ranges.count;
-
-    /* Append to last range, or start a new one. */
-    if (count && locale->ranges.data[count - 1] == (index - 1))
-    {
-        locale->ranges.data[count - 1] = index;
-        return S_OK;
-    }
-
-    if (!dwrite_array_reserve((void **)&locale->ranges.data, &locale->ranges.size, count + 2,
-            sizeof(*locale->ranges.data)))
-    {
-        return E_OUTOFMEMORY;
-    }
-
-    locale->ranges.data[count] = locale->ranges.data[count + 1] = index;
-    locale->ranges.count += 2;
-
-    return S_OK;
-}
-
-/* TODO: potentially needs improvement to consider partially matching locale names. */
-static struct fallback_locale * font_fallback_get_locale(const struct list *locales,
-        const WCHAR *locale_name, bool use_neutral)
-{
-    struct fallback_locale *locale, *neutral = NULL;
-
-    LIST_FOR_EACH_ENTRY(locale, locales, struct fallback_locale, entry)
-    {
-        if (!wcsicmp(locale->name, locale_name)) return locale;
-        if (use_neutral && !*locale->name) neutral = locale;
-    }
-
-    return neutral;
-}
 
 struct fallback_data
 {
     struct fallback_mapping *mappings;
     size_t count;
-    struct list locales;
 };
 
 struct dwrite_fontfallback
@@ -864,10 +809,7 @@ struct dwrite_fontfallback_builder
     size_t mappings_size;
 };
 
-static struct fallback_data system_fallback =
-{
-    .locales = LIST_INIT(system_fallback.locales),
-};
+static struct fallback_data system_fallback;
 
 static void release_fallback_mapping(struct fallback_mapping *mapping)
 {
@@ -877,6 +819,7 @@ static void release_fallback_mapping(struct fallback_mapping *mapping)
     for (i = 0; i < mapping->families_count; ++i)
         free(mapping->families[i]);
     free(mapping->families);
+    free(mapping->locale);
     if (mapping->collection)
         IDWriteFontCollection_Release(mapping->collection);
 }
@@ -888,7 +831,6 @@ static void release_fallback_data(struct fallback_data *data)
     for (i = 0; i < data->count; ++i)
         release_fallback_mapping(&data->mappings[i]);
     free(data->mappings);
-    fallback_locale_list_destroy(&data->locales);
 }
 
 static BOOL fallback_mapping_contains_character(const struct fallback_mapping *mapping, UINT32 ch)
@@ -904,32 +846,33 @@ static BOOL fallback_mapping_contains_character(const struct fallback_mapping *m
     return FALSE;
 }
 
+static BOOL fallback_mapping_matches_locale(const struct fallback_mapping *mapping, const struct fallback_locale *locale)
+{
+    unsigned int i;
+
+    if (!mapping->locale) return TRUE;
+    for (i = 0; i < locale->count; ++i)
+    {
+        if (!wcsicmp(mapping->locale, locale->names[i])) return TRUE;
+    }
+
+    return FALSE;
+}
+
+/* The first mapping that was added for the character and the locale is used, a neutral mapping covers every locale. */
 static const struct fallback_mapping * find_fallback_mapping(const struct fallback_data *fallback,
         const struct fallback_locale *locale, UINT32 ch)
 {
-    const struct fallback_mapping *mapping;
-    size_t i, j;
+    size_t i;
 
-    for (i = 0; i < locale->ranges.count; i += 2)
+    for (i = 0; i < fallback->count; ++i)
     {
-        size_t start = locale->ranges.data[i], end = locale->ranges.data[i + 1];
-        for (j = start; j <= end; ++j)
-        {
-            mapping = &fallback->mappings[j];
-            if (fallback_mapping_contains_character(mapping, ch)) return mapping;
-        }
+        const struct fallback_mapping *mapping = &fallback->mappings[i];
+        if (fallback_mapping_contains_character(mapping, ch) && fallback_mapping_matches_locale(mapping, locale))
+            return mapping;
     }
 
-    mapping = NULL;
-
-    /* Mapping wasn't found for specific locale, try with neutral one. This will only recurse once. */
-    if (*locale->name)
-    {
-        locale = font_fallback_get_locale(&fallback->locales, L"", true);
-        mapping = find_fallback_mapping(fallback, locale, ch);
-    }
-
-    return mapping;
+    return NULL;
 }
 
 struct dwrite_numbersubstitution
@@ -2911,6 +2854,7 @@ static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTe
     }
     return unmapped;
 }
+#endif
 
 static BOOL fallback_is_simplified_chinese(const WCHAR *name)
 {
@@ -2924,29 +2868,34 @@ static BOOL fallback_is_traditional_chinese(const WCHAR *name)
             !wcsnicmp(name, L"zh-Hant", 7);
 }
 
-static struct fallback_locale *fallback_get_parent_locale(const struct list *locales, const WCHAR *name)
+static void fallback_locale_add_name(struct fallback_locale *locale, const WCHAR *name, size_t length)
 {
-    struct fallback_locale *locale;
-    WCHAR parent[LOCALE_NAME_MAX_LENGTH];
-    const WCHAR *dash;
-
-    if (fallback_is_simplified_chinese(name))
-        name = L"zh-Hans";
-    else if (fallback_is_traditional_chinese(name))
-        name = L"zh-Hant";
-    if ((locale = font_fallback_get_locale(locales, name, false)))
-        return locale;
-
-    dash = wcschr(name, '-');
-    if (!dash || dash - name >= ARRAY_SIZE(parent))
-        return font_fallback_get_locale(locales, L"", true);
-    memcpy(parent, name, (dash - name) * sizeof(WCHAR));
-    parent[dash - name] = 0;
-    return font_fallback_get_locale(locales, parent, true);
+    if (!length || length >= LOCALE_NAME_MAX_LENGTH || locale->count == ARRAY_SIZE(locale->names)) return;
+    memcpy(locale->names[locale->count], name, length * sizeof(*name));
+    locale->names[locale->count++][length] = 0;
 }
-#endif
 
-static HRESULT fallback_get_mapping_span(const struct fallback_data *data, struct fallback_locale *locale,
+static void fallback_locale_init(struct fallback_locale *locale, const WCHAR *name)
+{
+    size_t length;
+
+    locale->count = 0;
+    if (!name) return;
+
+    length = wcslen(name);
+    fallback_locale_add_name(locale, name, length);
+    if (fallback_is_simplified_chinese(name))
+        fallback_locale_add_name(locale, L"zh-Hans", 7);
+    else if (fallback_is_traditional_chinese(name))
+        fallback_locale_add_name(locale, L"zh-Hant", 7);
+    while (length)
+    {
+        if (name[--length] == '-')
+            fallback_locale_add_name(locale, name, length);
+    }
+}
+
+static HRESULT fallback_get_mapping_span(const struct fallback_data *data, const struct fallback_locale *locale,
         IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length,
         const struct fallback_mapping **ret_mapping, UINT32 *mapped)
 {
@@ -2975,7 +2924,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     const struct fallback_mapping *mapping = NULL;
     const struct fallback_data *data;
     const WCHAR *locale_name = NULL;
-    struct fallback_locale *locale;
+    struct fallback_locale locale;
     UINT32 i, length = 0, mapped;
     struct text_source_context context;
     IDWriteFont3 *font;
@@ -2999,21 +2948,15 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     if (!locale_name) locale_name = L"";
 
 #ifdef __REACTOS__
-    if (data == &system_fallback)
-    {
-        if (!*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale))) locale_name = user_locale;
-        locale = fallback_get_parent_locale(&data->locales, locale_name);
-    }
-    else
+    if (data == &system_fallback && !*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale)))
+        locale_name = user_locale;
 #endif
-
-    /* Lookup locale entry once, if specific locale is missing neutral one will be returned. */
-    locale = font_fallback_get_locale(&data->locales, locale_name, true);
+    fallback_locale_init(&locale, locale_name);
 
     /* Find a mapping for given locale. */
     if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
     text_source_get_next_u32_char(&context);
-    mapping = find_fallback_mapping(data, locale, context.ch);
+    mapping = find_fallback_mapping(data, &locale, context.ch);
     mapped = text_source_get_char_length(&context);
 #ifdef __REACTOS__
     if (mapping)
@@ -3026,7 +2969,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
 #endif
     while (!text_source_get_next_u32_char(&context))
     {
-        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping)
+        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, &locale, context.ch) != mapping)
         {
 #ifdef __REACTOS__
             if (!greek_marks || context.ch < 0x0300 || context.ch > 0x036f) break;
@@ -3263,7 +3206,7 @@ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, I
     const struct fallback_data *data = fallback->data.count == ~0u ? &system_fallback : &fallback->data;
     const struct fallback_mapping *mapping;
     const WCHAR *locale_name = NULL;
-    struct fallback_locale *locale;
+    struct fallback_locale locale;
     IDWriteFontCollection *collection;
     UINT32 i, span, unmapped, locale_length = 0;
     HRESULT hr;
@@ -3291,17 +3234,13 @@ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, I
         return hr;
     if (!locale_name) locale_name = L"";
 #ifdef __REACTOS__
-    if (data == &system_fallback)
-    {
-        if (!*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale))) locale_name = user_locale;
-        locale = fallback_get_parent_locale(&data->locales, locale_name);
-    }
-    else
+    if (data == &system_fallback && !*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale)))
+        locale_name = user_locale;
 #endif
-    locale = font_fallback_get_locale(&data->locales, locale_name, true);
+    fallback_locale_init(&locale, locale_name);
 
     if (locale_length) length = min(length, locale_length);
-    if (FAILED(hr = fallback_get_mapping_span(data, locale, source, position, length, &mapping, &span)))
+    if (FAILED(hr = fallback_get_mapping_span(data, &locale, source, position, length, &mapping, &span)))
         return hr;
     unmapped = span;
     if (mapping)
@@ -3425,26 +3364,12 @@ static ULONG WINAPI fontfallbackbuilder_Release(IDWriteFontFallbackBuilder *ifac
     return refcount;
 }
 
-static struct fallback_locale * fallback_builder_add_locale(struct dwrite_fontfallback_builder *builder,
-        const WCHAR *locale_name)
-{
-    struct fallback_locale *locale;
-
-    if (!locale_name) locale_name = L"";
-    if ((locale = font_fallback_get_locale(&builder->data.locales, locale_name, false))) return locale;
-    if (!(locale = calloc(1, sizeof(*locale)))) return NULL;
-    lstrcpynW(locale->name, locale_name, ARRAY_SIZE(locale->name));
-    list_add_tail(&builder->data.locales, &locale->entry);
-    return locale;
-}
-
 static HRESULT WINAPI fontfallbackbuilder_AddMapping(IDWriteFontFallbackBuilder *iface,
         const DWRITE_UNICODE_RANGE *ranges, UINT32 ranges_count, WCHAR const **families, UINT32 families_count,
         IDWriteFontCollection *collection, WCHAR const *locale_name, WCHAR const *base_family, float scale)
 {
     struct dwrite_fontfallback_builder *builder = impl_from_IDWriteFontFallbackBuilder(iface);
     struct fallback_mapping *mapping;
-    struct fallback_locale *locale;
     unsigned int i, j, m, count;
 
     TRACE("%p, %p, %u, %p, %u, %p, %s, %s, %f.\n", iface, ranges, ranges_count, families, families_count,
@@ -3464,11 +3389,6 @@ static HRESULT WINAPI fontfallbackbuilder_AddMapping(IDWriteFontFallbackBuilder 
 
     mapping = &builder->data.mappings[builder->data.count];
     memset(mapping, 0, sizeof(*mapping));
-
-    /* Append new mapping, link to its locale node. */
-
-    if (!(locale = fallback_builder_add_locale(builder, locale_name)))
-        return E_FAIL;
 
     if (!(mapping->ranges = calloc(ranges_count, sizeof(*mapping->ranges))))
         goto failed;
@@ -3496,8 +3416,7 @@ static HRESULT WINAPI fontfallbackbuilder_AddMapping(IDWriteFontFallbackBuilder 
     for (i = 0; i < families_count; i++)
         if (!(mapping->families[i] = wcsdup(families[i]))) goto failed;
     mapping->scale = scale;
-
-    if (FAILED(fallback_locale_add_mapping(locale, builder->data.count))) goto failed;
+    if (locale_name && *locale_name && !(mapping->locale = wcsdup(locale_name))) goto failed;
 
     /* Mappings with explicit collections take priority, for that reduce existing mappings ranges
        by newly added ranges. */
@@ -3545,68 +3464,102 @@ failed:
     return E_OUTOFMEMORY;
 }
 
+static HRESULT fallback_mapping_copy(struct fallback_mapping *dst, const struct fallback_mapping *src)
+{
+    UINT32 i;
+
+    memset(dst, 0, sizeof(*dst));
+
+    if (!(dst->ranges = calloc(src->ranges_count, sizeof(*src->ranges)))) goto failed;
+    memcpy(dst->ranges, src->ranges, src->ranges_count * sizeof(*src->ranges));
+    dst->ranges_count = src->ranges_count;
+
+    if (!(dst->families = calloc(src->families_count, sizeof(*src->families)))) goto failed;
+    dst->families_count = src->families_count;
+    for (i = 0; i < src->families_count; ++i)
+    {
+        if (!(dst->families[i] = wcsdup(src->families[i]))) goto failed;
+    }
+
+    if (src->locale && !(dst->locale = wcsdup(src->locale))) goto failed;
+
+    dst->collection = src->collection;
+    if (dst->collection)
+        IDWriteFontCollection_AddRef(dst->collection);
+    dst->scale = src->scale;
+
+    return S_OK;
+
+failed:
+    release_fallback_mapping(dst);
+    return E_OUTOFMEMORY;
+}
+
 static HRESULT WINAPI fontfallbackbuilder_AddMappings(IDWriteFontFallbackBuilder *iface, IDWriteFontFallback *fallback)
 {
-    FIXME("%p, %p stub.\n", iface, fallback);
+    struct dwrite_fontfallback_builder *builder = impl_from_IDWriteFontFallbackBuilder(iface);
+    IDWriteFontFallback1 *fallback1 = (IDWriteFontFallback1 *)fallback;
+    const struct fallback_data *data;
+    size_t i, count;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, fallback);
+
+    if (!fallback)
+        return E_INVALIDARG;
+
+    if (fallback1->lpVtbl == &fontfallbackvtbl)
+    {
+        data = &system_fallback;
+    }
+    else if (fallback1->lpVtbl == &customfontfallbackvtbl)
+    {
+        data = &impl_from_IDWriteFontFallback1(fallback1)->data;
+    }
+    else
+    {
+        /* TODO: mappings of a fallback that the application implements */
+        FIXME("Unsupported fallback %p.\n", fallback);
+        return E_NOTIMPL;
+    }
+
+    count = builder->data.count;
+    if (!dwrite_array_reserve((void **)&builder->data.mappings, &builder->mappings_size,
+            count + data->count, sizeof(*builder->data.mappings)))
+    {
+        return E_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < data->count; ++i)
+    {
+        if (FAILED(hr = fallback_mapping_copy(&builder->data.mappings[count + i], &data->mappings[i])))
+        {
+            while (i--) release_fallback_mapping(&builder->data.mappings[count + i]);
+            return hr;
+        }
+    }
+    builder->data.count += data->count;
+
+    return S_OK;
 }
 
 static HRESULT fallbackbuilder_init_fallback_data(const struct dwrite_fontfallback_builder *builder,
         struct fallback_data *data)
 {
-    struct fallback_locale *iter, *locale;
-    size_t i, j;
+    HRESULT hr;
+    size_t i;
 
-    /* Duplicate locales list. */
-    list_init(&data->locales);
-    LIST_FOR_EACH_ENTRY(iter, &builder->data.locales, struct fallback_locale, entry)
-    {
-        if (!(locale = calloc(1, sizeof(*locale)))) goto failed;
-        wcscpy(locale->name, iter->name);
-        locale->ranges.count = iter->ranges.count;
-        locale->ranges.size = iter->ranges.count;
-        if (!(locale->ranges.data = malloc(iter->ranges.count * sizeof(*iter->ranges.data))))
-        {
-            free(locale);
-            goto failed;
-        }
-        memcpy(locale->ranges.data, iter->ranges.data, iter->ranges.count * sizeof(*iter->ranges.data));
-        list_add_tail(&data->locales, &locale->entry);
-    }
-
-    /* Duplicate mappings. */
     if (!(data->mappings = calloc(builder->data.count, sizeof(*data->mappings))))
-        goto failed;
+        return E_OUTOFMEMORY;
 
-    data->count = builder->data.count;
-    for (i = 0; i < data->count; ++i)
+    for (i = 0; i < builder->data.count; ++i)
     {
-        struct fallback_mapping *src = &builder->data.mappings[i];
-        struct fallback_mapping *dst = &data->mappings[i];
-
-        if (!(dst->ranges = calloc(src->ranges_count, sizeof(*src->ranges)))) goto failed;
-        memcpy(dst->ranges, src->ranges, src->ranges_count * sizeof(*src->ranges));
-        dst->ranges_count = src->ranges_count;
-
-        if (!(dst->families = calloc(src->families_count, sizeof(*src->families)))) goto failed;
-        dst->families_count = src->families_count;
-        for (j = 0; j < src->families_count; ++j)
-        {
-            if (!(dst->families[j] = wcsdup(src->families[j]))) goto failed;
-        }
-
-        dst->collection = src->collection;
-        if (dst->collection)
-            IDWriteFontCollection_AddRef(dst->collection);
-        dst->scale = src->scale;
+        if (FAILED(hr = fallback_mapping_copy(&data->mappings[i], &builder->data.mappings[i])))
+            return hr;
+        data->count++;
     }
 
     return S_OK;
-
-failed:
-
-    return E_OUTOFMEMORY;
 }
 
 static HRESULT fallbackbuilder_create_fallback(struct dwrite_fontfallback_builder *builder, struct dwrite_fontfallback **ret)
@@ -3689,7 +3642,6 @@ static HRESULT create_fontfallback_builder_internal(IDWriteFactory7 *factory, st
     builder->refcount = 1;
     builder->factory = factory;
     IDWriteFactory7_AddRef(builder->factory);
-    list_init(&builder->data.locales);
 
     *ret = builder;
 
