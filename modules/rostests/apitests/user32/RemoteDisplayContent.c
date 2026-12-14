@@ -381,6 +381,46 @@ UninstallTestDevice(VOID)
     }
 }
 
+static VOID
+TestUntrustedEscapes(
+    _In_ D3DKMT_HANDLE Adapter)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
+    SID_AND_ATTRIBUTES Disable = { 0 };
+    RDPVDD_FRAME_ESCAPE Frame;
+    HANDLE Process, Restricted;
+    PSID Admins = NULL;
+
+    if (!AllocateAndInitializeSid(&NtAuthority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+                                  0, 0, 0, 0, 0, 0, &Admins))
+    {
+        skip("AllocateAndInitializeSid failed: %lu\n", GetLastError());
+        return;
+    }
+    Disable.Sid = Admins;
+    Restricted = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &Process))
+    {
+        skip("OpenProcessToken failed: %lu\n", GetLastError());
+        FreeSid(Admins);
+        return;
+    }
+    ok(CreateRestrictedToken(Process, DISABLE_MAX_PRIVILEGE, 1, &Disable, 0, NULL, 0, NULL, &Restricted),
+       "CreateRestrictedToken failed: %lu\n", GetLastError());
+    CloseHandle(Process);
+    FreeSid(Admins);
+    if (Restricted == NULL)
+        return;
+
+    ok(ImpersonateLoggedOnUser(Restricted), "ImpersonateLoggedOnUser failed: %lu\n", GetLastError());
+    ok_hex(SetMode(Adapter, 1024, 768), STATUS_ACCESS_DENIED);
+    ZeroMemory(&Frame, sizeof(Frame));
+    Frame.Code = RDPVDD_ESCAPE_READ_FRAME;
+    ok_hex(FrameEscape(Adapter, &Frame), STATUS_ACCESS_DENIED);
+    RevertToSelf();
+    CloseHandle(Restricted);
+}
+
 START_TEST(RemoteDisplayContent)
 {
     static const WCHAR HardwareIds[] = REMOTE_HARDWARE_ID L"\0";
@@ -440,6 +480,7 @@ START_TEST(RemoteDisplayContent)
     if (!Adapter)
         goto done;
     ok_hex(SetMode(Adapter, 1024, 768), STATUS_SUCCESS);
+    TestUntrustedEscapes(Adapter);
     PumpFor(2000);
 
     hFill = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"RemoteDisplayContentFill", L"",
