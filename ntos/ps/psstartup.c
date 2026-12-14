@@ -870,11 +870,7 @@ PsGetVersion(
         else RtlZeroMemory(CSDVersion, sizeof(*CSDVersion));
     }
 
-#if DBG
-    return TRUE;
-#else
-    return FALSE;
-#endif
+    return (NtBuildNumber & NT_BUILD_TYPE_MASK) == NT_BUILD_TYPE_CHECKED;
 }
 
 /*
