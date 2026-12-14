@@ -4121,6 +4121,9 @@ LRESULT CDefView::OnExplorerCommand(UINT uCommand, BOOL bUseSelection)
 LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     RECT Client, Current;
+    HWND List;
+    BOOL Moved;
+    UINT Pass;
 
     TRACE("%p width=%u height=%u\n", this, LOWORD(lParam), HIWORD(lParam));
 
@@ -4128,17 +4131,20 @@ LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled
     if (!m_ListView)
         return 0;
 
-    /* The view can be resized again while its list is moved, so fit the list until the size holds */
-    GetClientRect(&Client);
-    for (;;)
+    if (!GetClientRect(&Client))
+        return 0;
+
+    /* The view can be resized again while its list is moved */
+    for (Pass = 0; Pass < MAX_RESIZE_PASSES; Pass++)
     {
-        ::MoveWindow(m_ListView, 0, 0, Client.right, Client.bottom, TRUE);
-        if (!m_ListView || !GetClientRect(&Current) || EqualRect(&Client, &Current))
+        List = m_ListView;
+        Moved = ::MoveWindow(List, 0, 0, Client.right, Client.bottom, TRUE);
+        if (!m_ListView || !GetClientRect(&Current))
+            return 0;
+        if (m_ListView == List && (!Moved || EqualRect(&Client, &Current)))
             break;
         Client = Current;
     }
-    if (!m_ListView)
-        return 0;
     if (IsCabinetContentView())
         ResizeContentRows();
     ArrangeComputerView();
