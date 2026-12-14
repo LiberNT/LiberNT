@@ -17,6 +17,7 @@ list(APPEND SOURCE
     descheap.cpp
     device.cpp
     devlevel.cpp
+    evict_queued.cpp
     dred.cpp
     emptyclient.cpp
     factory.cpp
