@@ -33,6 +33,7 @@ extern void func_TaskManagerFrameOptIn(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
+extern void func_SystemStyleColors(void);
 extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
+    { "SystemStyleColors", func_SystemStyleColors },
     { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },

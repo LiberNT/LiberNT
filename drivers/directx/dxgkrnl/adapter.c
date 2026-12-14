@@ -8302,7 +8302,7 @@ DxgkpValidateAcpiComplexInput(
     ULONG Index;
 
     if (InputBuffer == NULL ||
-        InputSize < sizeof(*InputBuffer) ||
+        InputSize < FIELD_OFFSET(ACPI_EVAL_INPUT_BUFFER_COMPLEX, Argument) ||
         InputBuffer->ArgumentCount > DXGKP_MAX_ACPI_METHOD_ARGUMENTS)
     {
         return FALSE;

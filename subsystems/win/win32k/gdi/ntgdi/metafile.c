@@ -62,6 +62,7 @@ NtGdiCreateServerMetaFile(
 
     if ( ( iType == GDITAG_TYPE_EMF || iType == GDITAG_TYPE_MFP ) &&
         cjData &&
+        cjData <= MAXULONG - sizeof(METATYPEOBJ) &&
         pjData )
     {
         pmto = (PMETATYPEOBJ)GDIOBJ_AllocObjWithHandle(GDILoObjType_LO_META_TYPE, sizeof(METATYPEOBJ) + cjData);

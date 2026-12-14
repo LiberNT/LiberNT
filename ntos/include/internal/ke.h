@@ -945,6 +945,13 @@ KiQueryTimeAdjustment(
 
 VOID
 NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
+
+VOID
+NTAPI
 KiResumeClockTime(
     ULONGLONG SleepTime);
 
@@ -990,7 +997,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     ULONG Increment,
-    BOOLEAN UpdateSystem);
+    BOOLEAN UpdateSystem,
+    PLARGE_INTEGER TickCounter);
 
 VOID
 FASTCALL

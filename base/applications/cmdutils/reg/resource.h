@@ -82,3 +82,8 @@
 /* query.c */
 #define STRING_VALUE_NOT_SET          450
 #define STRING_MATCHES_FOUND          451
+
+/* hive.c, in a string block of its own so that untranslated languages fall back to English */
+#define STRING_LOAD_USAGE             500
+#define STRING_UNLOAD_USAGE           501
+#define STRING_HIVE_ROOT              502
