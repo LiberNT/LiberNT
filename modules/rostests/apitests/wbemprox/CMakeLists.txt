@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ClassDefinition.c
     common.c
     decoupled.c
     Firmware.c

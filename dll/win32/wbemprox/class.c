@@ -236,7 +236,7 @@ static struct record *create_record( struct table *table )
     }
     for (i = 0; i < table->num_cols; i++)
     {
-        record->fields[i].type    = table->columns[i].type;
+        record->fields[i].type    = table->columns[i].type & COL_TYPE_MASK;
         record->fields[i].u.ival  = 0;
 #ifdef __REACTOS__
         record->fields[i].assigned = FALSE;
@@ -789,6 +789,10 @@ static HRESULT WINAPI class_object_GetObjectText(
 
     if (lFlags) FIXME( "flags %#lx not implemented\n", lFlags );
 
+#ifdef __REACTOS__
+    /* TODO: the text of a class */
+    if (!view->result_count) return E_NOTIMPL;
+#endif
     if (!(text = get_object_text( view, co->index ))) return E_OUTOFMEMORY;
     *pstrObjectText = text;
     return S_OK;
@@ -1218,3 +1222,17 @@ HRESULT create_class_object( enum wbm_namespace ns, const WCHAR *name, IEnumWbem
     TRACE("returning iface %p\n", *obj);
     return S_OK;
 }
+
+#ifdef __REACTOS__
+/* The class itself is an object of a view without rows. */
+HRESULT create_class_definition( enum wbm_namespace ns, const WCHAR *name, IEnumWbemClassObject *iter,
+                                 IWbemClassObject **obj )
+{
+    struct view *view = impl_from_IEnumWbemClassObject( iter )->query->view;
+
+    free( view->result );
+    view->result = NULL;
+    view->result_count = 0;
+    return create_class_object( ns, name, iter, 0, NULL, obj );
+}
+#endif
