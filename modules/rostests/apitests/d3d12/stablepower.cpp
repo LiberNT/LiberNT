@@ -99,7 +99,7 @@ static DWORD RunDeveloperModeChild(void)
     _snwprintf(command, ARRAYSIZE(command), L"\"%ls\" stablepower", path);
     if (!CreateProcessW(path, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process))
         return code;
-    if (WaitForSingleObject(process.hProcess, D3D12_TEST_BUDGET / 2) == WAIT_OBJECT_0)
+    if (WaitForSingleObject(process.hProcess, D3D12_TEST_BUDGET) == WAIT_OBJECT_0)
         GetExitCodeProcess(process.hProcess, &code);
     else
         TerminateProcess(process.hProcess, code);

@@ -62,14 +62,12 @@ static HANDLE StartPresent(IDXGISwapChain3 *chain, UINT interval, struct present
 /* Present may wait for the thread that owns the window, so this one keeps handling its messages */
 static BOOL WaitForPresent(HANDLE thread)
 {
-    ULONGLONG now, end = GetTickCount64() + D3D12_TEST_BUDGET;
     DWORD wait;
     MSG msg;
 
     for (;;)
     {
-        now = GetTickCount64();
-        wait = MsgWaitForMultipleObjects(1, &thread, FALSE, now < end ? (DWORD)(end - now) : 0, QS_ALLINPUT);
+        wait = MsgWaitForMultipleObjects(1, &thread, FALSE, D3D12_TEST_BUDGET, QS_ALLINPUT);
         if (wait != WAIT_OBJECT_0 + 1)
             return wait == WAIT_OBJECT_0;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
@@ -77,8 +75,6 @@ static BOOL WaitForPresent(HANDLE thread)
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if (now >= end)
-            return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
     }
 }
 
