@@ -114,6 +114,7 @@ static void TestDetach(IDXGIFactory1 *Factory)
 {
     DXGI_OUTPUT_DESC Attached, Desc = {};
     DEVMODEW Original = {}, Detach = {}, Smaller;
+    static TOPOLOGY Extended;
     IDXGIAdapter1 *Adapter;
     IDXGIOutput *Output;
     UINT Index;
@@ -133,6 +134,13 @@ static void TestDetach(IDXGIFactory1 *Factory)
         Adapter->Release();
         return;
     }
+    if (!SaveTopology(&Extended))
+    {
+        ok(FALSE, "the extended desktop could not be queried\n");
+        Output->Release();
+        Adapter->Release();
+        return;
+    }
     ok(Factory->IsCurrent(), "the factory is out of date before a change\n");
     if (FindOtherSize(Attached.DeviceName, &Original, &Smaller))
     {
@@ -145,7 +153,6 @@ static void TestDetach(IDXGIFactory1 *Factory)
     {
         skip("%ls has no smaller mode\n", Attached.DeviceName);
     }
-    Original.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     Detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
     Result = ApplyStored(Attached.DeviceName, &Detach);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Attached.DeviceName, Result);
@@ -155,8 +162,7 @@ static void TestDetach(IDXGIFactory1 *Factory)
         CheckDetached(Adapter, Output, Index, &Attached);
     }
 
-    Result = ApplyStored(Attached.DeviceName, &Original);
-    ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching %ls again returned %ld\n", Attached.DeviceName, Result);
+    RestoreTopology(&Extended);
     Hr = Output->GetDesc(&Desc);
     ok(Hr == S_OK && Desc.AttachedToDesktop && EqualRect(&Desc.DesktopCoordinates, &Attached.DesktopCoordinates),
        "after the return of %ls: %#lx, attached %d, at %ld,%ld-%ld,%ld\n", Attached.DeviceName, Hr, Desc.AttachedToDesktop,
