@@ -3160,8 +3160,6 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         unsigned char packed_result[sizeof(ULONG64)];
         unsigned char packed_source[sizeof(operand2)];
 
-        if (!source_memory)
-            return EXCEPTION_CONTINUE_SEARCH;
         memcpy(packed_source, &operand2, sizeof(packed_source));
         memcpy(packed_result, &context->FltSave.FloatRegisters[destination].Low,
                sizeof(packed_result));
