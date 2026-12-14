@@ -926,20 +926,20 @@ DwmDxWaitForVBlank(void)
 
     if (g_VBlankAdapter == 0)
     {
-        D3DKMT_OPENADAPTERFROMHDC Open;
-        HDC Dc;
+        D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+        MONITORINFOEXW Info;
+        POINT Origin = {0, 0};
 
         if (g_VBlankFailed && GetTickCount() - g_VBlankRetryTick < 1000)
             return FALSE;
         g_VBlankFailed = TRUE;
         g_VBlankRetryTick = GetTickCount();
-        Dc = GetDC(NULL);
-        if (Dc == NULL)
+        Info.cbSize = sizeof(Info);
+        if (!GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info))
             return FALSE;
         RtlZeroMemory(&Open, sizeof(Open));
-        Open.hDc = Dc;
-        Status = D3DKMTOpenAdapterFromHdc(&Open);
-        ReleaseDC(NULL, Dc);
+        lstrcpynW(Open.DeviceName, Info.szDevice, RTL_NUMBER_OF(Open.DeviceName));
+        Status = D3DKMTOpenAdapterFromGdiDisplayName(&Open);
         if (!NT_SUCCESS(Status) || Open.hAdapter == 0)
             return FALSE;
         g_VBlankAdapter = Open.hAdapter;
