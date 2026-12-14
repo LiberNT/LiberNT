@@ -29,7 +29,7 @@ constants = '\n'.join(re.findall(r'^#define KI_PARKING_.*$', source, re.M))
 mode = re.search(r'typedef enum _KI_PARKING_TIMER_MODE.*?KI_PARKING_TIMER_MODE;', source, re.S).group(0)
 sample = re.search(r'typedef struct _KI_PARKING_SAMPLE.*?PKI_PARKING_SAMPLE;', source, re.S).group(0)
 functions = '\n'.join(function(name) for name in (
-    'KiCheckProcessorUnpark', 'KiParkingResetSamples', 'KiParkingSampleLoad', 'KiArmParkingTimer',
+    'KiCheckProcessorUnpark', 'KiParkingReadSample', 'KiParkingResetSamples', 'KiParkingSampleLoad', 'KiArmParkingTimer',
     'KiParkingDpcRoutine'))
 
 fixture = r'''
@@ -63,7 +63,7 @@ typedef unsigned long long ULONG64, KAFFINITY;
 typedef void *PVOID;
 typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
 typedef struct { ULONG64 CycleTime; BOOLEAN Efficiency; } KTHREAD, *PKTHREAD;
-typedef struct { ULONG Number; ULONG64 CycleTime; PKTHREAD IdleThread; } KPRCB, *PKPRCB;
+typedef struct { ULONG Number; ULONG64 CycleTime, StartCycles; PKTHREAD IdleThread, CurrentThread; } KPRCB, *PKPRCB;
 typedef struct { BOOLEAN Queued; } KDPC, *PKDPC;
 typedef struct { BOOLEAN Set; LONG Period; } KTIMER;
 ''' + ke_procset_fixture.SHIM + r'''
@@ -84,7 +84,8 @@ static KTIMER KiParkingTimer;
 static KDPC KiParkingTimerDpc, KiParkingUnparkDpc;
 static volatile LONG KiParkingUnparkCheckPending, KiParkingContained;
 static volatile LONG64 KiParkingHintHoldoff;
-static ULONG64 KiParkingSampleTime, Time;
+static ULONG64 KiParkingSampleTime, Time, Counter;
+static KTHREAD Runner;
 static ULONG KiParkingQuietIntervals;
 @CONSTANTS@
 @MODE@
@@ -94,6 +95,8 @@ static KI_PARKING_SAMPLE KiParkingSamples[KE_MAXIMUM_PROCESSORS];
 static ULONG KeGetCurrentIrql(void) { return DISPATCH_LEVEL; }
 static PKPRCB KeGetCurrentPrcb(void) { return &Prcbs[FIRST_EFFICIENT]; }
 static ULONG64 KeQueryInterruptTime(void) { return Time; }
+static ULONG64 KiReadCycleCounter(void) { return Counter; }
+static void KeMemoryBarrier(void) { }
 static KAFFINITY *KiThreadAffinity(PKTHREAD Thread) { (void)Thread; return Affinity; }
 static BOOLEAN KiThreadPrefersEfficiency(PKTHREAD Thread) { return Thread->Efficiency; }
 static BOOLEAN KiAndProcessorSets(KAFFINITY *To, const KAFFINITY *A, const KAFFINITY *B) { return (To[0] = A[0] & B[0]) != 0; }
@@ -125,7 +128,8 @@ static void Start(const char *Name, BOOLEAN Parked) {
     memset(Prcbs, 0, sizeof(Prcbs)); memset(IdleThreads, 0, sizeof(IdleThreads));
     memset(&KiParkingTimer, 0, sizeof(KiParkingTimer)); KiParkingUnparkDpc.Queued = FALSE;
     for (i = 0; i < PROCESSORS; i++) {
-        Prcbs[i].Number = i; Prcbs[i].IdleThread = &IdleThreads[i]; KiProcessorBlock[i] = &Prcbs[i];
+        Prcbs[i].Number = i; Prcbs[i].IdleThread = Prcbs[i].CurrentThread = &IdleThreads[i]; KiProcessorBlock[i] = &Prcbs[i];
+        Prcbs[i].StartCycles = Counter;
     }
     KeActiveProcessors.Bitmap[0] = Affinity[0] = PERFORMANCE_SET | EFFICIENT_SET;
     KiHeteroPerformanceSet[0] = PERFORMANCE_SET; KiHeteroEfficientSet[0] = EFFICIENT_SET;
@@ -136,14 +140,7 @@ static void Start(const char *Name, BOOLEAN Parked) {
     if (!Parked) { KiAcquireParkingLock(); KiArmParkingTimer(KiParkingTimerSampling, Time); KiReleaseParkingLock(); }
 }
 
-/* One sampling period goes by: Count processors from First on are busy for Percent of it, the others idle */
-static void Period(ULONG First, ULONG Count, ULONG Percent) {
-    ULONG i;
-    for (i = 0; i < PROCESSORS; i++) {
-        BOOLEAN Busy = (i >= First) && (i < First + Count);
-        Prcbs[i].CycleTime += 100000;
-        IdleThreads[i].CycleTime += Busy ? 1000 * (100 - Percent) : 100000;
-    }
+static void TimerTick(void) {
     Time += KI_PARKING_PERIOD_MS * 10000;
     if (KiParkingTimer.Set) {
         if (!KiParkingTimer.Period) KiParkingTimer.Set = FALSE;
@@ -151,6 +148,30 @@ static void Period(ULONG First, ULONG Count, ULONG Percent) {
     }
 }
 
+/* One sampling period goes by: Count processors from First on are busy for Percent of it, the others idle */
+static void Period(ULONG First, ULONG Count, ULONG Percent) {
+    ULONG i;
+    Counter += 100000;
+    for (i = 0; i < PROCESSORS; i++) {
+        BOOLEAN Busy = (i >= First) && (i < First + Count);
+        Prcbs[i].CycleTime += 100000;
+        Prcbs[i].StartCycles = Counter;
+        IdleThreads[i].CycleTime += Busy ? 1000 * (100 - Percent) : 100000;
+    }
+    TimerTick();
+}
+
+/* A period in which one processor starts a thread or goes idle after Cycles of it, and every other one stays as it is */
+static void PeriodWithSwitch(ULONG Processor, PKTHREAD Next, ULONG Cycles) {
+    PKPRCB Prcb = &Prcbs[Processor];
+    ULONG64 Charge = Counter + Cycles - Prcb->StartCycles;
+    Prcb->CurrentThread->CycleTime += Charge;
+    Prcb->CycleTime += Charge;
+    Prcb->StartCycles = Counter + Cycles;
+    Prcb->CurrentThread = Next;
+    Counter += 100000;
+    TimerTick();
+}
 /* The quantum of a thread that never waits ends on an efficiency processor while the others are idle */
 static void QuantumEnd(BOOLEAN Efficiency) {
     KTHREAD Thread = {0, Efficiency};
@@ -198,6 +219,21 @@ int main(void) {
 
     Start("light load on every efficiency processor", FALSE);
     for (i = 0; i < KI_PARKING_CONTAIN_INTERVALS; i++) Period(FIRST_EFFICIENT, 10, 24);
+    CHECK(Published == PERFORMANCE_SET);
+
+    /* A processor is charged when it switches threads: neither the idle time since then nor a turn in progress is */
+    Start("a thread that stops right after its quantum", TRUE);
+    Prcbs[FIRST_EFFICIENT].CurrentThread = &Runner;
+    QuantumEnd(FALSE);
+    PeriodWithSwitch(FIRST_EFFICIENT, &IdleThreads[FIRST_EFFICIENT], 2000);
+    CHECK(Published == PERFORMANCE_SET);
+
+    Start("a thread that never stops", FALSE);
+    PeriodWithSwitch(0, &Runner, 0);
+    for (i = 0; i < 4 * KI_PARKING_CONTAIN_INTERVALS; i++) { Counter += 100000; TimerTick(); }
+    CHECK(Published == 0);
+    PeriodWithSwitch(0, &IdleThreads[0], 0);
+    for (i = 0; i < KI_PARKING_CONTAIN_INTERVALS; i++) { Counter += 100000; TimerTick(); }
     CHECK(Published == PERFORMANCE_SET);
 
     Start("idle machine", FALSE);
