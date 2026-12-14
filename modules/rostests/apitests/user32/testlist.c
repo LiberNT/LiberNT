@@ -155,6 +155,7 @@ extern void func_NestedActivation(void);
 extern void func_NestedWindowPos(void);
 extern void func_NcMetricsNoWait(void);
 extern void func_NcMetricsSize(void);
+extern void func_NcPaintNoForeground(void);
 extern void func_NcPaintRgn(void);
 extern void func_PrintWindowContent(void);
 extern void func_NestedDialogKeys(void);
@@ -193,6 +194,7 @@ extern void func_SendMessageTimeoutHung(void);
 extern void func_ServiceAccountDesktop(void);
 extern void func_ServiceNotification(void);
 extern void func_SetActiveWindow(void);
+extern void func_SetCursorNoForeground(void);
 extern void func_SetCursorPos(void);
 extern void func_SetFocus(void);
 extern void func_SetParent(void);
@@ -398,6 +400,7 @@ const struct test winetest_testlist[] =
     { "NestedWindowPos", func_NestedWindowPos },
     { "NcMetricsNoWait", func_NcMetricsNoWait },
     { "NcMetricsSize", func_NcMetricsSize },
+    { "NcPaintNoForeground", func_NcPaintNoForeground },
     { "NcPaintRgn", func_NcPaintRgn },
     { "PrintWindowContent", func_PrintWindowContent },
     { "NestedDialogKeys", func_NestedDialogKeys },
@@ -436,6 +439,7 @@ const struct test winetest_testlist[] =
     { "ServiceAccountDesktop", func_ServiceAccountDesktop },
     { "ServiceNotification", func_ServiceNotification },
     { "SetActiveWindow", func_SetActiveWindow },
+    { "SetCursorNoForeground", func_SetCursorNoForeground },
     { "SetCursorPos", func_SetCursorPos },
     { "SetFocus", func_SetFocus },
     { "SetParent", func_SetParent },
