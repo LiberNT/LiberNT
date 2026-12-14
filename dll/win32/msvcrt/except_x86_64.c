@@ -2841,9 +2841,10 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     mode = modrm >> 6;
     rm = modrm & 7;
     *destination = ((modrm >> 3) & 7) | ((rex & 4) ? 8 : 0);
-    if (*integer_destination && (have_vex || !*single_float_integer_source))
+    if (*integer_destination)
         *integer_destination_initial_bits = *single_float_integer_source ?
-                                            (ULONG)context->Rax :
+                                            (ULONG)(have_vex ? context->Rax :
+                                                    context_gp_register(context, *destination)) :
                                             context_gp_register(context, *destination);
     *operand1_source = have_vex &&
                        ((*operation != _FpCodeRound && *operation != _FpCodeConvert &&
