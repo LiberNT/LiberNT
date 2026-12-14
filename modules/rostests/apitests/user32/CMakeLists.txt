@@ -151,6 +151,7 @@ list(APPEND SOURCE
     NestedActivation.c
     NestedWindowPos.c
     NcMetricsNoWait.c
+    NcMetricsSize.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
