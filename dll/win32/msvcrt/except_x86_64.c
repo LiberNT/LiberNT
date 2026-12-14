@@ -2581,7 +2581,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
     round_operands = three_byte_opcode && opcode >= 0x08 && opcode <= 0x0b;
     if (!have_f2_prefix && !have_f3_prefix && opcode != 0x2e && opcode != 0x2f &&
-        opcode != 0x2a && opcode != 0x2d && opcode != 0x51 && opcode != 0x58 &&
+        opcode != 0x2a && opcode != 0x2c && opcode != 0x2d && opcode != 0x51 && opcode != 0x58 &&
         opcode != 0xc2 &&
         opcode != 0xd0 && opcode != 0x7c && opcode != 0x7d &&
         opcode != 0x59 && opcode != 0x5a && opcode != 0x5b && opcode != 0x5c && opcode != 0x5d &&
@@ -2602,9 +2602,16 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
     }
     else if (opcode == 0x2c)
     {
+        if (!have_f2_prefix && !have_f3_prefix && have_66_prefix)
+            return FALSE;
         *operation = _FpCodeConvertTrunc;
-        *integer_destination = TRUE;
-        *single_float_integer_source = have_f3_prefix;
+        if (have_f2_prefix || have_f3_prefix)
+        {
+            *integer_destination = TRUE;
+            *single_float_integer_source = have_f3_prefix;
+        }
+        else
+            *packed_mmx_integer_destination = TRUE;
     }
     else if (opcode == 0x2d)
     {
@@ -2766,7 +2773,7 @@ static BOOL decode_scalar_sse_sd( CONTEXT *context, ULONG *operation, ULONG *des
         return FALSE;
 
     if (!three_byte_opcode && !have_f2_prefix && !have_f3_prefix &&
-        opcode != 0x2a && opcode != 0x2d && opcode != 0x2e && opcode != 0x2f &&
+        opcode != 0x2a && opcode != 0x2c && opcode != 0x2d && opcode != 0x2e && opcode != 0x2f &&
         opcode != 0xc2 && opcode != 0xe6)
     {
         if (have_66_prefix)
@@ -3169,7 +3176,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             ULONG source_lane;
 
             memcpy(&source_lane, packed_source + lane * sizeof(ULONG), sizeof(source_lane));
-            lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, FALSE,
+            lane_results[lane] = evaluate_cvtps2dq_lane(source_lane, operation == _FpCodeConvertTrunc,
                                                         &lane_exception_flags[lane]);
             memcpy(packed_result + lane * sizeof(ULONG), &lane_results[lane], sizeof(ULONG));
         }
