@@ -74,11 +74,24 @@ static VOID TestRequest(USHORT Size, UCHAR Flags, BOOL RecordRoute, UCHAR Ttl)
        RecordRoute, Reply->Options.OptionsSize);
 }
 
+static VOID TestRefused(PCSTR What, const UCHAR *Bytes, UCHAR Size, USHORT DataSize, UCHAR Flags)
+{
+    IP_OPTION_INFORMATION Options = { 64, 0, Flags, Size, (PUCHAR)Bytes };
+    ICMP_ECHO_REPLY *Reply;
+    DWORD Count, Error;
+
+    Count = Echo(PEER, DataSize, &Options, &Reply);
+    Error = GetLastError();
+    ok(Count == 0, "%s: %lu answers\n", What, Count);
+    ok(Error == IP_GENERAL_FAILURE, "%s: error %lu\n", What, Error);
+    ok(Reply->Status == IP_GENERAL_FAILURE, "%s: status %lu\n", What, (DWORD)Reply->Status);
+}
+
 START_TEST(IcmpRequestFlags)
 {
-    UCHAR Broken[4] = { 7, 40, 4, 0 };
-    IP_OPTION_INFORMATION Options = { 64, 0, 0, sizeof(Broken), Broken };
-    ICMP_ECHO_REPLY *Reply;
+    static const UCHAR TooLong[4] = { 7, 40, 4, 0 }, SecondTooLong[8] = { 1, 1, 7, 9, 4 }, LengthZero[4] = { 7, 0, 4, 0 };
+    static const UCHAR LengthOne[4] = { 7, 1, 4, 0 }, NoLength[4] = { 1, 1, 1, 7 };
+    UCHAR Nothing[41];
 
     Icmp = IcmpCreateFile();
     ok(Icmp != INVALID_HANDLE_VALUE, "IcmpCreateFile failed: %lu\n", GetLastError());
@@ -98,7 +111,14 @@ START_TEST(IcmpRequestFlags)
         TestRequest(32, IP_FLAG_DF, TRUE, PEER_TTL + 3);
         TestRequest(1472, IP_FLAG_DF, TRUE, 0);
         TestRequest(3000, 0, TRUE, PEER_TTL + 6);
-        ok(Echo(PEER, 32, &Options, &Reply) == 0, "a broken option was sent\n");
+        TestRefused("an option longer than the options", TooLong, sizeof(TooLong), 32, 0);
+        TestRefused("a second option longer than the rest", SecondTooLong, sizeof(SecondTooLong), 32, 0);
+        TestRefused("an option of length 0", LengthZero, sizeof(LengthZero), 32, 0);
+        TestRefused("an option of length 1", LengthOne, sizeof(LengthOne), 32, 0);
+        TestRefused("an option without a length", NoLength, sizeof(NoLength), 32, 0);
+        TestRefused("a broken option and too much data", TooLong, sizeof(TooLong), 3000, IP_FLAG_DF);
+        FillMemory(Nothing, sizeof(Nothing), 1);
+        TestRefused("more than 40 bytes of options", Nothing, sizeof(Nothing), 32, 0);
     }
     else
     {
