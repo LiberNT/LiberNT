@@ -11,6 +11,7 @@
 
 #define DXGK_PRESENT_CORE_MAX_SUBRECTS 64U
 #define DXGK_PRESENT_CORE_WDDM_2_0 0x2000U
+#define DXGK_PRESENT_CORE_WDDM_2_4 0x2400U
 
 typedef struct _DXGK_PRESENT_SCANOUT_RETIRE_POLICY
 {
@@ -189,6 +190,16 @@ DxgkVidPnCoreSourceFormatRank(
         return 1;
 
     return 2;
+}
+
+/* TODO: an indirect display adapter keeps the cap its driver reported */
+FORCEINLINE
+BOOLEAN
+DxgkPresentCoreFlipImmediateMmIo(
+    _In_ BOOLEAN Reported,
+    _In_ ULONG DriverWddmVersion)
+{
+    return Reported || DriverWddmVersion >= DXGK_PRESENT_CORE_WDDM_2_4;
 }
 
 /* WDK: DxgkDdiSetVidPnSourceAddress switches the mode and performs MMIO flips; any other flip is the DMA buffer DxgkDdiPresent built */

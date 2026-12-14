@@ -1,0 +1,24 @@
+[kdeglobals][General]
+AccentColor=0,113,224
+ColorScheme=LiberDark
+font=Segoe UI Variable Text,10
+
+[kdeglobals][KDE]
+widgetStyle=kvantum
+
+[Kvantum/kvantum.kvconfig][General]
+theme=LiberDark
+
+[plasmarc][Theme]
+name=liber-dark
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=__aurorae__svg__liber-dark
+
+[LiberNT:Accent]
+Dark=121,186,255
+
+[LiberNT:Mode]
+Light=org.libernt.liber
+Dark=org.libernt.liberdark

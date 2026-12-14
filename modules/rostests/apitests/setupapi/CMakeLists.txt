@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
+    DeviceListLowIntegrity.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
@@ -37,6 +38,7 @@ list(APPEND SOURCE
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
     LegacyDeviceParent.c
+    NestedNeedsSection.c
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
@@ -52,10 +54,12 @@ list(APPEND SOURCE
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
     SetupDiGetActualModelsSection.c
+    SetupDiGetDeviceInterfaceDetail.c
     SetupInstallFile.c
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c

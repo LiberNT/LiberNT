@@ -335,6 +335,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_TRANSITION_PROGRESS  L"LiberNT.Dwm.TransitionProgress"
 #define DWM_PROP_OPEN_TRANSITION      L"LiberNT.Dwm.OpenTransition"
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
+/* The taskbar's own hold: ending it leaves the hold of a theme change in place */
+#define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
 #define DWM_COMPOSITION_HOLD_MS       1000u
 /* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
 #define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"

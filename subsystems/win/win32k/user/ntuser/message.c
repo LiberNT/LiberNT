@@ -1377,6 +1377,8 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
           return co_WinPosUpdateMaximized(pWnd);
+       case WM_ASYNC_UPDATEFRAME:
+          return co_WinPosUpdateFrame(pWnd, (SHORT)LOWORD(wparam), (SHORT)HIWORD(wparam), (INT)lparam);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");

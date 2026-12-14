@@ -56,7 +56,7 @@ typedef void (*PHW_TIMER)(PVOID);
 typedef struct { ULONG Flags, MiniportTimerValue; PHW_TIMER HwScsiTimer; PSCSI_PORT_LUN_EXTENSION ReadyLun, CompletedAbort; PSCSI_REQUEST_BLOCK_INFO CompletedRequests; } SCSI_PORT_INTERRUPT_DATA;
 typedef struct
 {
-    struct { PDEVICE_OBJECT DeviceObject; } Common;
+    struct { PDEVICE_OBJECT DeviceObject, LowerDevice; } Common;
     PVOID PortConfig, SrbExtensionBuffer, SrbInfo, AdapterObject;
     PSCSI_BUS_INFO Buses;
     UCHAR NumberOfBuses;
@@ -81,7 +81,7 @@ static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit
 static PSCSI_PORT_DEVICE_EXTENSION Extension;
 static PDEVICE_OBJECT Device;
 static KDPC DeviceDpc;
-static int Deleted, Freed, TimerCalls, InterruptAtDisconnect, RunAfterCancel, Again;
+static int Deleted, Detached, Freed, TimerCalls, InterruptAtDisconnect, RunAfterCancel, Again;
 static KIRQL Irql;
 static KIRQL KeGetCurrentIrql(void) { return Irql; }
 static void KeAcquireSpinLockAtDpcLevel(KSPIN_LOCK *l) { if (Irql != DISPATCH_LEVEL || *l) Fail("spin lock"); *l = 1; }
@@ -137,6 +137,11 @@ static CONFIGURATION_INFORMATION Configuration;
 #define HalFreeCommonBuffer(...) (Freed = 1)
 #define MmUnmapIoSpace(a, n) (Freed = 1)
 static void ExFreePoolWithTag(PVOID p, ULONG t) { Freed = 1; free(p); }
+static void IoDetachDevice(PDEVICE_OBJECT d)
+{
+    if (Deleted || Detached || d != Extension->Common.LowerDevice) Fail("detaches from the wrong device");
+    Detached = 1;
+}
 static void IoDeleteDevice(PDEVICE_OBJECT d) { Deleted = 1; }
 static BOOLEAN SpiSaveInterruptData(PVOID c)
 {
@@ -163,6 +168,7 @@ static void MiniportTimer(PVOID Context)
     Extension->InterruptData.MiniportTimerValue = 100;
 }
 static KINTERRUPT First = {1}, Second = {1};
+static DEVICE_OBJECT Lower;
 static void DeviceRoutine(PKDPC d, PVOID c, PVOID a, PVOID b) { ScsiPortDpcForIsr(d, c, a, b); }
 static void Setup(void)
 {
@@ -170,6 +176,7 @@ static void Setup(void)
     Device = calloc(1, sizeof(*Device));
     Device->DeviceExtension = Extension;
     Extension->Common.DeviceObject = Device;
+    Extension->Common.LowerDevice = &Lower;
     Extension->PortConfig = malloc(1);
     Extension->SrbInfo = malloc(1);
     Extension->Interrupt[0] = &First;
@@ -196,7 +203,7 @@ static void Expire(void)
 }
 static int Remove(void)
 {
-    if (FdoRemoveAdapter(Extension) != STATUS_SUCCESS || !Deleted || First.Connected || Second.Connected) return 0;
+    if (FdoRemoveAdapter(Extension) != STATUS_SUCCESS || !Deleted || !Detached || First.Connected || Second.Connected) return 0;
     if (Extension->MiniportTimer.Armed) Fail("the miniport timer is still set");
     if (Extension->MiniportTimerDpc.Queued || DeviceDpc.Queued) Fail("a DPC is still queued");
     return Irql == PASSIVE_LEVEL && !Extension->SpinLock;

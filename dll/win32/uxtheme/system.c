@@ -597,8 +597,9 @@ void UXTHEME_UninitSystem(void)
 void UXTHEME_ReloadTheme(BOOL load)
 {
     UXTHEME_ReloadWidgets();
+    UXTHEME_ResetDecorations();
     if (load)
-        UXTHEME_LoadTheme(FALSE);
+        UXTHEME_LoadTheme(TRUE);
     else
         MSSTYLES_SetActiveTheme(NULL, FALSE);
 }

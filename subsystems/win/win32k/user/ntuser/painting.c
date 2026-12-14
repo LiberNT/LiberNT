@@ -1385,6 +1385,8 @@ co_IntPrintWindow(
     }
 
     co_UserRedrawWindow(pwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (Redirected && Layered && !IntLayeredMergePrint(pwndRoot))
+        ERR("The picture of layered window %p misses what it painted\n", UserHMGetHandle(pwndRoot));
 
     if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
     {

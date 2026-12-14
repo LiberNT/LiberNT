@@ -2594,12 +2594,12 @@ static LRESULT DRV_QueryDeviceInterface(WINMM_QueryInterfaceInfo *info)
         if(info->index >= g_outmmdevices_count)
             return MMSYSERR_INVALHANDLE;
 
-        mmdevice = &g_out_mmdevices[info->index];
+        mmdevice = read_map(g_out_map, info->index);
     }else{
         if(info->index >= g_inmmdevices_count)
             return MMSYSERR_INVALHANDLE;
 
-        mmdevice = &g_in_mmdevices[info->index];
+        mmdevice = read_map(g_in_map, info->index);
     }
 
     hr = IMMDeviceEnumerator_GetDevice(g_devenum, mmdevice->dev_id,

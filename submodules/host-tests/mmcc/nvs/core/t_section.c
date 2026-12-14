@@ -1079,7 +1079,7 @@ SectionSystemSpaceView(void)
 
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
     FileDestroy(&File);
     WorldDestroy(&World);
 }
@@ -2591,7 +2591,7 @@ SectionCacheViewPrefault(void)
     MiSegmentDereference(Segment);
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
     FileDestroy(&File);
     WorldDestroy(&World);
 }
@@ -2626,8 +2626,11 @@ TestSection(void)
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
-    SectionSplitBootMapping();
-    SectionUncachedLargePages();
+    if (MiArchDescribe()->SupportsLargePages)
+    {
+        SectionSplitBootMapping();
+        SectionUncachedLargePages();
+    }
     SectionUncachedPageFile();
     SectionImageWindow();
     SectionImageWindowTopDown();

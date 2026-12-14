@@ -367,6 +367,24 @@ IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part)
    return Ret;
 }
 
+BOOL FASTCALL
+IntLayeredMergePrint(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = IntLayeredGetPicture(pWnd);
+   PSURFACE psurf;
+   BOOL Ret;
+
+   if (!pLrdProp)
+      return IntCompositionMergePrint(pWnd, NULL);
+   IntLayeredChangeBegin(pWnd);
+   psurf = SURFACE_ShareLockSurface(pLrdProp->hbmPicture);
+   Ret = psurf && IntCompositionMergePrint(pWnd, psurf);
+   if (psurf)
+      SURFACE_ShareUnlockSurface(psurf);
+   IntLayeredChangeEnd(pWnd);
+   return Ret;
+}
+
 static PLAYERED_PAINTER *
 IntLayeredFindPainter(HWND hWnd, BOOL Change)
 {

@@ -12,6 +12,7 @@ list(APPEND SOURCE
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
+    MirroredCaption.c
     NonClientCaption.c
     NonClientFrameEdge.c
     NonClientHitTest.c
@@ -27,6 +28,7 @@ list(APPEND SOURCE
     ThemeDpi.c
     ThemeParts.c
     SetThemeAppProperties.c
+    ThemeReload.c
     ThemeRendering.c
     ThemeShellTransition.c
     ThemeSysSize.c

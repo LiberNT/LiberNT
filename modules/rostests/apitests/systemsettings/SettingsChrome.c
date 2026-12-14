@@ -394,7 +394,7 @@ START_TEST(SettingsCaption)
             Screen = GetDC(NULL);
             Back = GetPixel(Screen, Frame.rcWindow.left + Bounds.right - MulDiv(3, Dpi, 96),
                             Frame.rcWindow.top + Bounds.top + MulDiv(3, Dpi, 96));
-            for (Y = Frame.rcWindow.top; Y < Frame.rcWindow.top + MulDiv(48, Dpi, 96); Y++)
+            for (Y = Frame.rcWindow.top + Bounds.top; Y < Frame.rcWindow.top + MulDiv(48, Dpi, 96); Y++)
             {
                 for (X = Frame.rcWindow.left + Bounds.right - MulDiv(30, Dpi, 96);
                      X < Frame.rcWindow.left + Bounds.right - MulDiv(10, Dpi, 96); X++)
@@ -519,6 +519,7 @@ START_TEST(ThemeRepaint)
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\systemsettings.exe");
     wsprintfW(Command, L"\"%s\" ms-settings:personalization", Path);
+    SetCursorPos(0, 0);
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
     {
         skip("systemsettings.exe did not start: %lu\n", GetLastError());
@@ -535,6 +536,10 @@ START_TEST(ThemeRepaint)
         HDC Dc;
         COLORREF Before, Card, Pane;
 
+        GetWindowRect(Window, &Client);
+        SetWindowPos(Window, NULL, 0, 0, Client.right - Client.left, GetSystemMetrics(SM_CYSCREEN),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         GetClientRect(Window, &Client);
         Dc = GetDC(Window);
         Left = 248 + 44 + (max(0, Client.right - 248 - 2 * 44 - ContentGutter(Window)) -
@@ -551,31 +556,37 @@ START_TEST(ThemeRepaint)
         Card = GetPixel(Dc, Left + 8, 144);
         Pane = GetPixel(Dc, Left - 20, 104);
         ReleaseDC(Window, Dc);
-        ok(VisibleSelects(Window) == Selects - 1,
-           "When the theme change returns, Settings shows %ld drop-downs instead of %ld without the LiberNT Theme mode row\n",
-           VisibleSelects(Window), Selects - 1);
+        if (Client.bottom >= 800)
         {
-            HWND Row = NULL;
-            COLORREF Button = CLR_INVALID;
-
-            while ((Row = FindWindowExW(Window, Row, L"Button", NULL)) != NULL)
+            ok(VisibleSelects(Window) == Selects - 1,
+               "When the theme change returns, Settings shows %ld drop-downs instead of %ld without the LiberNT Theme mode row\n",
+               VisibleSelects(Window), Selects - 1);
             {
-                RECT Box;
+                HWND Row = NULL;
+                COLORREF Button = CLR_INVALID;
 
-                GetClientRect(Row, &Box);
-                if (IsWindowVisible(Row) && (GetWindowLongW(Row, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
-                    Box.right > 300)
+                while ((Row = FindWindowExW(Window, Row, L"Button", NULL)) != NULL)
                 {
-                    Dc = GetDC(Row);
-                    Button = GetPixel(Dc, 12, 4);
-                    ReleaseDC(Row, Dc);
-                    break;
+                    RECT Box;
+
+                    GetClientRect(Row, &Box);
+                    if (IsWindowVisible(Row) && (GetWindowLongW(Row, GWL_STYLE) & BS_TYPEMASK) == BS_OWNERDRAW &&
+                        Box.right > 300)
+                    {
+                        Dc = GetDC(Row);
+                        Button = GetPixel(Dc, 12, 4);
+                        ReleaseDC(Row, Dc);
+                        if (Button != CLR_INVALID)
+                            break;
+                    }
                 }
+                ok(Button == RGB(252, 254, 255),
+                   "When the theme change returns, a Settings row button still shows 0x%06lx instead of Earzu's card\n",
+                   Button);
             }
-            ok(Button == RGB(252, 254, 255),
-               "When the theme change returns, a Settings row button still shows 0x%06lx instead of Earzu's card\n",
-               Button);
         }
+        else
+            skip("The window is too short to show every row of the page\n");
         ResumeThread(Info.hThread);
         ok(Before != RGB(252, 254, 255), "The dark LiberNT card already reads like Earzu\n");
         ok(Card == RGB(252, 254, 255) && Pane == RGB(244, 248, 254),

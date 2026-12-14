@@ -19,6 +19,7 @@ if(REACTOS_USE_WDDM)
         native12_objects.cpp
         native12_pipeline.cpp
         native12_queue.cpp
+        native12_raytracing.cpp
         native12_resource.cpp
         native12_swapchain.cpp
         native12_video.cpp)

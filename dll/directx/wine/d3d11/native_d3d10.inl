@@ -331,12 +331,17 @@ public:
         D3D11_BLEND_DESC desc;
         object->GetDesc(&desc);
         out->AlphaToCoverageEnable = desc.AlphaToCoverageEnable;
-        out->SrcBlend = static_cast<D3D10_BLEND>(desc.RenderTarget[0].SrcBlend);
-        out->DestBlend = static_cast<D3D10_BLEND>(desc.RenderTarget[0].DestBlend);
-        out->BlendOp = static_cast<D3D10_BLEND_OP>(desc.RenderTarget[0].BlendOp);
-        out->SrcBlendAlpha = static_cast<D3D10_BLEND>(desc.RenderTarget[0].SrcBlendAlpha);
-        out->DestBlendAlpha = static_cast<D3D10_BLEND>(desc.RenderTarget[0].DestBlendAlpha);
-        out->BlendOpAlpha = static_cast<D3D10_BLEND_OP>(desc.RenderTarget[0].BlendOpAlpha);
+        /* One set of factors stands for every target: the one of the first target that blends. */
+        UINT blended = 0;
+        while (blended < D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT && !desc.RenderTarget[desc.IndependentBlendEnable ? blended : 0].BlendEnable)
+            ++blended;
+        if (blended == D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT || !desc.IndependentBlendEnable) blended = 0;
+        out->SrcBlend = static_cast<D3D10_BLEND>(desc.RenderTarget[blended].SrcBlend);
+        out->DestBlend = static_cast<D3D10_BLEND>(desc.RenderTarget[blended].DestBlend);
+        out->BlendOp = static_cast<D3D10_BLEND_OP>(desc.RenderTarget[blended].BlendOp);
+        out->SrcBlendAlpha = static_cast<D3D10_BLEND>(desc.RenderTarget[blended].SrcBlendAlpha);
+        out->DestBlendAlpha = static_cast<D3D10_BLEND>(desc.RenderTarget[blended].DestBlendAlpha);
+        out->BlendOpAlpha = static_cast<D3D10_BLEND_OP>(desc.RenderTarget[blended].BlendOpAlpha);
         for (UINT i = 0; i < D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
         {
             UINT target = desc.IndependentBlendEnable ? i : 0;
@@ -1199,7 +1204,7 @@ public:
             const D3D10_SO_DECLARATION_ENTRY *entries, UINT count, UINT stride, ID3D10GeometryShader **out) override
     {
         if (out) *out = NULL;
-        if (count > D3D10_SO_SINGLE_BUFFER_COMPONENT_LIMIT * D3D10_SO_BUFFER_SLOT_COUNT || (count && !entries)
+        if (count > D3D10_SO_SINGLE_BUFFER_COMPONENT_LIMIT * D3D10_SO_BUFFER_SLOT_COUNT || !!count != !!entries
                 || (!count && stride))
             return E_INVALIDARG;
         D3D11_SO_DECLARATION_ENTRY converted[D3D10_SO_SINGLE_BUFFER_COMPONENT_LIMIT * D3D10_SO_BUFFER_SLOT_COUNT] = {};
@@ -1218,7 +1223,7 @@ public:
         }
         ID3D11GeometryShader *shader = NULL;
         HRESULT hr = Device()->CreateGeometryShaderWithStreamOutput(code, length, count ? converted : NULL, count,
-                &stride, stride_count, 0, NULL, out ? &shader : NULL);
+                stride_count ? &stride : NULL, stride_count, 0, NULL, out ? &shader : NULL);
         if (SUCCEEDED(hr) && out) *out = NativeAsReleasing<ID3D10GeometryShader>(shader, IID_ID3D10GeometryShader);
         return hr;
     }
