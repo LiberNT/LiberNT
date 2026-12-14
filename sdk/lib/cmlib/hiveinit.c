@@ -1554,6 +1554,13 @@ HvInitialize(
              */
             if (Status == STATUS_REGISTRY_RECOVERED)
             {
+                /* The log can name a hive without a root, which is not worth to be written */
+                if (Hive->BaseBlock->RootCell == HCELL_NIL)
+                {
+                    HvFree(Hive);
+                    return STATUS_REGISTRY_CORRUPT;
+                }
+
                 if (!HvSyncHiveFromRecover(Hive))
                 {
                     DPRINT1("Fail to write healthy data back to hive\n");
