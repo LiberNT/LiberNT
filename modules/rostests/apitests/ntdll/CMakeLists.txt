@@ -142,6 +142,8 @@ list(APPEND SOURCE
     NtKeDispatcherTransitions.c
     NtKeHandoff.c
     NtKeyedEvent.c
+    ChildDeviceMap.c
+    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
     NtDuplicateTokenQos.c
