@@ -2014,6 +2014,7 @@ DxgkpCreateSynchronizationObjectInternal(
     InitializeListHead(&SyncObj->GlobalShareListEntry);
     InitializeListHead(&SyncObj->ViewListHead);
     InitializeListHead(&SyncObj->ViewListEntry);
+    InitializeListHead(&SyncObj->StreamWaiterListHead);
     InitializeListHead(&SyncObj->PeriodicListEntry);
     DxgkPeriodicNotificationCoreInitialize(
         &SyncObj->PeriodicNotification);
@@ -2240,6 +2241,55 @@ DxgkSyncWakeViews(
     KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
 }
 
+/* Its value only grows and no wait consumes it, so any device of a process that opened it may wait for it or signal it. */
+BOOLEAN
+DxgkSyncObjectIsSharedFence(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    return SyncObj->PublicType == D3DDDI_FENCE && SyncObj->CoreAdapter != NULL;
+}
+
+VOID
+DxgkSyncLinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_SYNC_STREAM_WAITER Waiter)
+{
+    KIRQL OldIrql;
+
+    ASSERT(DxgkSyncObjectIsSharedFence(SyncObj));
+    Waiter->Device = Device;
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    InsertTailList(&SyncObj->StreamWaiterListHead, &Waiter->Link);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+}
+
+VOID
+DxgkSyncUnlinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_STREAM_WAITER Waiter)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    RemoveEntryList(&Waiter->Link);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+    Waiter->Device = NULL;
+}
+
+VOID
+DxgkSyncWakeStreamWaiters(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(DxgkSyncObjectIsSharedFence(SyncObj));
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    for (Entry = SyncObj->StreamWaiterListHead.Flink; Entry != &SyncObj->StreamWaiterListHead; Entry = Entry->Flink)
+        DxgkContextOrderQueueDeviceWake(CONTAINING_RECORD(Entry, DXGKRNL_SYNC_STREAM_WAITER, Link)->Device);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+}
+
 static VOID
 DxgkpSyncCancelViewWaits(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
@@ -2355,6 +2405,7 @@ DxgkpSyncCreateView(
     InitializeListHead(&Alias->GlobalShareListEntry);
     InitializeListHead(&Alias->ViewListHead);
     InitializeListHead(&Alias->ViewListEntry);
+    InitializeListHead(&Alias->StreamWaiterListHead);
     InitializeListHead(&Alias->PeriodicListEntry);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
     InitializeListHead(&Alias->KmdCpuEventListEntry);

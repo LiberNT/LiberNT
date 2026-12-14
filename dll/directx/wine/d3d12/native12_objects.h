@@ -168,32 +168,6 @@ public:
     HRESULT STDMETHODCALLTYPE GetProtectedResourceSession(REFIID iid, void **session) override;
 };
 
-static const UINT native12_shared_texture_signature = 0x54313144;
-static const UINT native12_shared_resource_signature = 0x52313144;
-
-struct Native12SharedTextureData
-{
-    UINT signature;
-    UINT version;
-    D3D11_TEXTURE2D_DESC desc;
-    D3DKMT_HANDLE keyed_mutex;
-};
-
-/* The runtime data of a shared buffer, 1D or 3D texture, as the Direct3D 11 runtime lays it out. */
-struct Native12SharedResourceData
-{
-    UINT signature;
-    UINT version;
-    D3D11_RESOURCE_DIMENSION dimension;
-    union
-    {
-        D3D11_BUFFER_DESC buffer;
-        D3D11_TEXTURE1D_DESC texture1d;
-        D3D11_TEXTURE3D_DESC texture3d;
-    } desc;
-    D3DKMT_HANDLE keyed_mutex;
-};
-
 struct Native12DredAllocation : public Native12Allocation
 {
     Native12DredAllocation *next = NULL;

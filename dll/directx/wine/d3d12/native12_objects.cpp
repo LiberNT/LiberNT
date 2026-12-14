@@ -1919,9 +1919,9 @@ static D3D12_RESOURCE_FLAGS Native12OpenedFlags(UINT bind)
     return static_cast<D3D12_RESOURCE_FLAGS>(flags);
 }
 
-static bool Native12DescribeOpenedTexture(const Native12SharedTextureData &data, D3D12_RESOURCE_DESC *desc)
+static bool Native12DescribeOpenedTexture(const NativeSharedTextureData &data, D3D12_RESOURCE_DESC *desc)
 {
-    if (data.signature != native12_shared_texture_signature || data.version != 1) return false;
+    if (data.signature != native_shared_texture_signature || data.version != 1) return false;
     desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc->Width = data.desc.Width;
     desc->Height = data.desc.Height;
@@ -1934,9 +1934,9 @@ static bool Native12DescribeOpenedTexture(const Native12SharedTextureData &data,
     return desc->Width && desc->Height && desc->DepthOrArraySize && desc->MipLevels && desc->SampleDesc.Count;
 }
 
-static bool Native12DescribeOpenedResource(const Native12SharedResourceData &data, D3D12_RESOURCE_DESC *desc)
+static bool Native12DescribeOpenedResource(const NativeSharedResourceData &data, D3D12_RESOURCE_DESC *desc)
 {
-    if (data.signature != native12_shared_resource_signature || data.version != 1) return false;
+    if (data.signature != native_shared_resource_signature || data.version != 1) return false;
     desc->Height = desc->DepthOrArraySize = desc->MipLevels = 1;
     desc->SampleDesc.Count = 1;
     desc->Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
@@ -1982,13 +1982,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID
     query.hNtHandle = handle;
     HRESULT hr = Native12StatusToHresult(D3DKMTQueryResourceInfoFromNtHandle(&query));
     if (FAILED(hr)) return OpenSharedFence(handle, iid, out);
-    if ((query.PrivateRuntimeDataSize != sizeof(Native12SharedTextureData)
-            && query.PrivateRuntimeDataSize != sizeof(Native12SharedResourceData)
+    if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO2)) return E_INVALIDARG;
 
-    Native12SharedTextureData data = {};
-    Native12SharedResourceData resource_data = {};
+    NativeSharedTextureData data = {};
+    NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object_data = {};
     const bool texture2d = query.PrivateRuntimeDataSize == sizeof(data);
     const bool object12 = query.PrivateRuntimeDataSize == sizeof(object_data);

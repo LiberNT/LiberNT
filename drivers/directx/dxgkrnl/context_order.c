@@ -207,6 +207,8 @@ static VOID DxgkpContextOrderReleaseSync(_Inout_ PDXGK_CONTEXT_ORDER_OPERATION O
     if (!NT_SUCCESS(Operation->TerminalStatus) && Capture->EnqueueEvent != NULL &&
         InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+    else if (!NT_SUCCESS(Operation->TerminalStatus))
+        DxgkContextSyncAbandonSignal(Capture);
     DxgkContextSyncRelease(Capture);
     ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);
 }
@@ -272,6 +274,10 @@ static VOID DxgkpContextOrderRunRetireSignals(_Inout_ PDXGKRNL_CONTEXT Context, 
                  InterlockedCompareExchange(&Capture->Executed, 0, 0) == 0)
         {
             KeSetEvent(Capture->EnqueueEvent, IO_NO_INCREMENT, FALSE);
+        }
+        else
+        {
+            DxgkContextSyncAbandonSignal(Capture);
         }
         DxgkContextSyncRelease(Capture);
         ExFreePoolWithTag(Capture, DXGK_CONTEXT_ORDER_OPERATION_TAG);

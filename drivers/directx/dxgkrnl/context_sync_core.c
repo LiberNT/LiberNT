@@ -415,6 +415,25 @@ DxgkContextSyncCoreAdmitFenceValues(
     return STATUS_SUCCESS;
 }
 
+/* Devices that share a fence signal it under locks of their own. */
+VOID
+DxgkContextSyncCoreAdvanceFence(
+    _Inout_ PDXGK_CONTEXT_SYNC_CORE_OBJECT Object,
+    _In_ UINT64 Value,
+    _In_ BOOLEAN AllowRewind)
+{
+    LONG64 Current;
+
+    ASSERT(Object->Type == D3DDDI_FENCE);
+    do
+    {
+        Current = InterlockedCompareExchange64(Object->FenceValue, 0, 0);
+        if (!AllowRewind && Value <= (UINT64)Current)
+            break;
+    } while (InterlockedCompareExchange64(Object->FenceValue, (LONG64)Value, Current) != Current);
+    KeSetEvent(Object->StateEvent, IO_NO_INCREMENT, FALSE);
+}
+
 VOID
 DxgkContextSyncCoreAdmitSignal(
     _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
@@ -553,12 +572,8 @@ DxgkContextSyncCoreExecuteSignal(
         }
         else if (Object->Type == D3DDDI_FENCE)
         {
-            UINT64 CurrentValue = (UINT64)InterlockedCompareExchange64(Object->FenceValue, 0, 0);
-            UINT64 TargetValue = DxgkpContextSyncValueAt(FenceValue, FenceValueArray, Index);
-
-            if ((SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0 || TargetValue > CurrentValue)
-                InterlockedExchange64(Object->FenceValue, (LONG64)TargetValue);
-            KeSetEvent(Object->StateEvent, IO_NO_INCREMENT, FALSE);
+            DxgkContextSyncCoreAdvanceFence(Object, DxgkpContextSyncValueAt(FenceValue, FenceValueArray, Index),
+                                            (SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0);
         }
         else if (Object->Type == D3DDDI_CPU_NOTIFICATION)
         {
