@@ -830,7 +830,7 @@ BEGIN
     IDS_BOOT_NETUPDATE_DESC "Download changed system files from a server each time this device starts"
     IDS_BOOT_NETUPDATE_SERVER "Address of the update server, for example 10.42.0.1. The download isn't encrypted or signed: use it only on a network you trust."
     IDS_BOOT_NETUPDATE_RESTART "Network update mode changes at the next start."
-    IDS_BOOT_NETUPDATE_ADAPTERS "Supported network adapters for network update mode: wired Ethernet, mostly PCI Express, that the firmware of this device can start from (PXE or HTTP boot turned on in its setup). Realtek RTL8111/8168 without firmware support also needs Realtek's RtkUndiDxe.efi in EFI\\BOOT\\drivers on the system partition. Wi-Fi isn't supported."
+    IDS_BOOT_NETUPDATE_ADAPTERS "Supported network adapters for network update mode: wired Ethernet, mostly PCI Express. Built in: Realtek RTL8111/8168, RTL8169, RTL8125, RTL8136 and RTL8139C+; Intel PRO/100, PRO/1000, 82574L, I210/I350, I225/I226 and some I218/I219. Any other adapter works if the firmware of this device can start from it. Wi-Fi isn't supported."
     IDS_BOOT_DETAILS "Details"
     IDS_BOOT_DRIVE "Drive"
     IDS_BOOT_LOADER "Loader"

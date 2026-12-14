@@ -830,7 +830,7 @@ BEGIN
     IDS_BOOT_NETUPDATE_DESC "起動のたびに、変更されたシステム ファイルをサーバーからダウンロードします"
     IDS_BOOT_NETUPDATE_SERVER "更新サーバーのアドレス (例: 10.42.0.1)。ダウンロードは暗号化も署名もされません。信頼できるネットワークでのみ使用してください。"
     IDS_BOOT_NETUPDATE_RESTART "ネットワーク更新モードは次回の起動時に変わります。"
-    IDS_BOOT_NETUPDATE_ADAPTERS "ネットワーク更新モードの対応ネットワーク アダプター: このデバイスのファームウェアから起動できる有線イーサネット (主に PCI Express。ファームウェア設定で PXE または HTTP ブートを有効にします)。ファームウェアが対応しない Realtek RTL8111/8168 には、システム パーティションの EFI\\BOOT\\drivers に Realtek の RtkUndiDxe.efi も必要です。Wi-Fi には対応していません。"
+    IDS_BOOT_NETUPDATE_ADAPTERS "ネットワーク更新モードの対応ネットワーク アダプター: 有線イーサネット (主に PCI Express)。内蔵ドライバー: Realtek RTL8111/8168、RTL8169、RTL8125、RTL8136、RTL8139C+、Intel PRO/100、PRO/1000、82574L、I210/I350、I225/I226、一部の I218/I219。その他のアダプターは、このデバイスのファームウェアから起動できる場合に使用できます。Wi-Fi には対応していません。"
     IDS_BOOT_DETAILS "詳細"
     IDS_BOOT_DRIVE "ドライブ"
     IDS_BOOT_LOADER "ローダー"

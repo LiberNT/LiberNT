@@ -830,7 +830,7 @@ BEGIN
     IDS_BOOT_NETUPDATE_DESC "每次启动时从服务器下载已更改的系统文件"
     IDS_BOOT_NETUPDATE_SERVER "更新服务器的地址，例如 10.42.0.1。下载未加密也未签名：请仅在受信任的网络中使用。"
     IDS_BOOT_NETUPDATE_RESTART "网络更新模式将在下次启动时更改。"
-    IDS_BOOT_NETUPDATE_ADAPTERS "网络更新模式支持的网络适配器：此设备固件可用于启动的有线以太网，主要是 PCI Express（需在固件设置中启用 PXE 或 HTTP 启动）。固件不支持的 Realtek RTL8111/8168 还需要在系统分区的 EFI\\BOOT\\drivers 中放入 Realtek 的 RtkUndiDxe.efi。不支持 Wi-Fi。"
+    IDS_BOOT_NETUPDATE_ADAPTERS "网络更新模式支持的网络适配器：有线以太网，主要是 PCI Express。内置支持：Realtek RTL8111/8168、RTL8169、RTL8125、RTL8136 和 RTL8139C+；Intel PRO/100、PRO/1000、82574L、I210/I350、I225/I226 以及部分 I218/I219。其他适配器在此设备的固件可以从中启动时也可使用。不支持 Wi-Fi。"
     IDS_BOOT_DETAILS "详细信息"
     IDS_BOOT_DRIVE "驱动器"
     IDS_BOOT_LOADER "加载程序"
