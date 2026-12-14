@@ -45,6 +45,7 @@ typedef struct _DXGK_DEVICE_WORK_ITEM
     PDXGK_DEVICE_WORK_LEDGER Ledger;
     ULONGLONG Sequence;
     volatile LONG State;
+    BOOLEAN IdleOnly;
 } DXGK_DEVICE_WORK_ITEM, *PDXGK_DEVICE_WORK_ITEM;
 
 typedef struct _DXGK_DEVICE_WORK_SNAPSHOT
@@ -55,6 +56,8 @@ typedef struct _DXGK_DEVICE_WORK_SNAPSHOT
 
 VOID DxgkDeviceWorkCoreInitializeLedger(_Out_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_opt_ const DXGK_DEVICE_WORK_TERMINAL_STATE *Terminal);
 VOID DxgkDeviceWorkCoreInitializeItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
+/* Counts for an idle wait only: it holds no memory, and a snapshot waiter may be the one that has to release it. */
+VOID DxgkDeviceWorkCoreInitializeIdleItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger);
 NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreComplete(_Inout_opt_ PDXGK_DEVICE_WORK_ITEM Item);
 VOID DxgkDeviceWorkCoreNotifyStateChange(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Ledger);

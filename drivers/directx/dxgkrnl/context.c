@@ -545,10 +545,16 @@ NTSTATUS
 DxgkDeviceWaitForIdle(
     _In_ PDXGKRNL_DEVICE Device)
 {
+    DXGK_DEVICE_WORK_SNAPSHOT Snapshot;
+    NTSTATUS Status;
+
     PAGED_CODE();
     if (Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    return DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, NULL);
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Device->WorkLedger, &Snapshot);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkDeviceWorkCoreWaitForSnapshot(&Device->WorkLedger, &Snapshot, NULL);
 }
 
 static VOID
