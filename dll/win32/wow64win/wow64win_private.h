@@ -50,6 +50,11 @@ typedef struct
 static inline ULONG get_ulong( UINT **args ) { return *(*args)++; }
 static inline HANDLE get_handle( UINT **args ) { return LongToHandle( *(*args)++ ); }
 static inline void *get_ptr( UINT **args ) { return ULongToPtr( *(*args)++ ); }
+static inline void *get_desc( UINT **args )
+{
+    ULONG addr = *(*args)++;
+    return addr >= 0x10000 ? ULongToPtr( addr ) : NULL;
+}
 
 static inline void **addr_32to64( void **addr, ULONG *addr32 )
 {

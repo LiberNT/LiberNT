@@ -93,7 +93,7 @@ static VOID NTAPI DxgkDeviceWorkTestWaitThread(_In_ PVOID Parameter)
     if (Context->UseSnapshot)
         Status = DxgkDeviceWorkCoreWaitForSnapshot(Context->Ledger, &Context->Snapshot, &Context->ArmedEvent);
     else
-        Status = DxgkDeviceWorkCoreWaitForIdle(Context->Ledger, &Context->ArmedEvent);
+        Status = DxgkDeviceWorkCoreWaitForIdle(Context->Ledger, KernelMode, &Context->ArmedEvent);
     InterlockedExchange(&Context->Status, Status);
     KeSetEvent(&Context->DoneEvent, IO_NO_INCREMENT, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);

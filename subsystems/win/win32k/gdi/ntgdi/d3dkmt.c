@@ -347,6 +347,7 @@ NTSTATUS APIENTRY D3DKMTRegisterVailProcess(_In_ GUID *Guid);
 NTSTATUS APIENTRY D3DKMTCreateKeyedMutex2(_Inout_ struct _D3DKMT_CREATEKEYEDMUTEX2 *pData);
 NTSTATUS APIENTRY D3DKMTOpenKeyedMutex(_Inout_ D3DKMT_OPENKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTOpenKeyedMutex2(_Inout_ struct _D3DKMT_OPENKEYEDMUTEX2 *pData);
+NTSTATUS APIENTRY D3DKMTDestroySynchronizationObject(_In_ CONST D3DKMT_DESTROYSYNCHRONIZATIONOBJECT *pData);
 NTSTATUS APIENTRY D3DKMTDestroyKeyedMutex(_In_ CONST D3DKMT_DESTROYKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTAcquireKeyedMutex(_Inout_ D3DKMT_ACQUIREKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTAcquireKeyedMutex2(_Inout_ struct _D3DKMT_ACQUIREKEYEDMUTEX2 *pData);
@@ -2045,6 +2046,30 @@ NtGdiDdDDIGetSharedResourceAdapterLuid(_Inout_ struct _D3DKMT_GETSHAREDRESOURCEA
 #endif
 }
 
+static VOID
+D3dkmtCloseSharedBundle(
+    _In_ const D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT SyncObject;
+    D3DKMT_DESTROYKEYEDMUTEX KeyedMutex;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+
+    if (Open->hSyncObject != 0)
+    {
+        SyncObject.hSyncObject = Open->hSyncObject;
+        WddmBridgeTrustKernelBuffer(&Trusted, &SyncObject, sizeof(SyncObject));
+        (VOID)D3DKMTDestroySynchronizationObject(&SyncObject);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+    }
+    if (Open->hKeyedMutex != 0)
+    {
+        KeyedMutex.hKeyedMutex = Open->hKeyedMutex;
+        WddmBridgeTrustKernelBuffer(&Trusted, &KeyedMutex, sizeof(KeyedMutex));
+        (VOID)D3DKMTDestroyKeyedMutex(&KeyedMutex);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+    }
+}
+
 NTSTATUS
 APIENTRY
 NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHANDLE* unnamedParam1)
@@ -2064,11 +2089,6 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
         return Status;
     if (Captured.hDevice == 0 || Captured.hNtHandle == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Captured.pKeyedMutexPrivateRuntimeData != NULL ||
-        Captured.KeyedMutexPrivateRuntimeDataSize != 0)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
 
     /* Probe every scalar output before creating per-device open handles. */
     _SEH2_TRY
@@ -2103,11 +2123,17 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     OpenResource.TotalPrivateDriverDataBufferSize =
         Captured.TotalPrivateDriverDataBufferSize;
 
+    Status = WddmBridgeOpenSharedBundle(&Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
     WddmBridgeTrustKernelBuffer(&Trusted, &OpenResource, sizeof(OpenResource));
     Status = D3dkmtBridgeOpenResourceEntries2(&OpenResource);
     WddmBridgeDistrustKernelBuffer(&Trusted);
     if (!NT_SUCCESS(Status))
+    {
+        D3dkmtCloseSharedBundle(&Captured);
         return Status;
+    }
 
     Captured.NumAllocations = OpenResource.NumAllocations;
     Captured.PrivateRuntimeDataSize = OpenResource.PrivateRuntimeDataSize;
@@ -2116,8 +2142,6 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     Captured.TotalPrivateDriverDataBufferSize =
         OpenResource.TotalPrivateDriverDataBufferSize;
     Captured.hResource = OpenResource.hResource;
-    Captured.hKeyedMutex = 0;
-    Captured.hSyncObject = 0;
 
     _SEH2_TRY
     {
@@ -3661,9 +3685,8 @@ NtDxgkRegisterVailProcess(_In_ GUID *unnamedParam1)
 /*
  * D3DKMTShareObjects — multi-argument NT-handle sharing entry point.
  *
- * The private bridge v1 contract carries the render-UMD case: one unnamed
- * NtSecuritySharing resource.  Capture every user pointer here before the
- * kernel-to-kernel IOCTL; dxgkrnl never dereferences the original buffers.
+ * Capture every user pointer here before the kernel-to-kernel IOCTL; dxgkrnl
+ * never dereferences the original buffers.
  */
 NTSTATUS
 APIENTRY

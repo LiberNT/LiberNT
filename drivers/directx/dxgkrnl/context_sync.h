@@ -29,6 +29,8 @@ typedef struct _DXGKRNL_CONTEXT_SYNC_CAPTURE
     PKEVENT EnqueueEvent;
     PDXGKRNL_SYNC_OBJECT Objects[D3DDDI_MAX_OBJECT_SIGNALED];
     DXGK_CONTEXT_SYNC_CORE_OBJECT CoreObjects[D3DDDI_MAX_OBJECT_SIGNALED];
+    /* Linked to the shared fences a wait names until the release of the batch. */
+    DXGKRNL_SYNC_STREAM_WAITER StreamWaiters[D3DDDI_MAX_OBJECT_SIGNALED];
 } DXGKRNL_CONTEXT_SYNC_CAPTURE, *PDXGKRNL_CONTEXT_SYNC_CAPTURE;
 
 /* Capture and release run at PASSIVE_LEVEL.  Execute is nonpaged and may run
@@ -59,8 +61,17 @@ VOID
 DxgkContextSyncCancelWaitState(
     _Inout_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture);
 
+NTSTATUS
+DxgkContextSyncAdmitFenceValues(
+    _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture);
+
 VOID
 DxgkContextSyncAdmitSignalState(
+    _Inout_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture);
+
+/* Ends a signal its context will never run. Other devices may wait for a shared fence, so that one still reaches its value. */
+VOID
+DxgkContextSyncAbandonSignal(
     _Inout_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture);
 
 VOID

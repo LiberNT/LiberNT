@@ -397,6 +397,8 @@ UserInitialize(VOID)
     Status = UserCreateWinstaDirectory();
     if (!NT_SUCCESS(Status)) return Status;
 
+    EngpRegisterAdapterNotification();
+
     /* Initialize the Video */
     Status = InitVideo();
     if (!NT_SUCCESS(Status))
