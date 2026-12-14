@@ -72,7 +72,10 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/edk2)
     add_test(NAME bootloader.serial_writer_direct COMMAND bootloader_serial_writer direct)
     add_test(NAME bootloader.serial_writer_firmware COMMAND bootloader_serial_writer firmware)
-    set_tests_properties(bootloader.serial_writer_direct bootloader.serial_writer_firmware PROPERTIES
+    add_test(NAME bootloader.serial_writer_mixed COMMAND bootloader_serial_writer mixed)
+    add_test(NAME bootloader.serial_writer_dual_firmware COMMAND bootloader_serial_writer dual-firmware)
+    set_tests_properties(bootloader.serial_writer_direct bootloader.serial_writer_firmware
+        bootloader.serial_writer_mixed bootloader.serial_writer_dual_firmware PROPERTIES
         TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)

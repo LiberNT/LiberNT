@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Pin boot serial writer selection against the real serial implementation
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
@@ -24,13 +24,16 @@ static EFI_GUID SerialIoGuid = EFI_SERIAL_IO_PROTOCOL_GUID;
 static EFI_GUID DevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID GraphicsOutputGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_GUID TextOutputGuid = EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL_GUID;
-static EFI_DEVICE_PATH_PROTOCOL SerialDevicePathEnd =
+static struct
 {
-    END_DEVICE_PATH_TYPE,
-    END_ENTIRE_DEVICE_PATH_SUBTYPE,
-    {sizeof(EFI_DEVICE_PATH_PROTOCOL), 0}
-};
-static int SerialHandle;
+    ACPI_HID_DEVICE_PATH Acpi;
+    EFI_DEVICE_PATH_PROTOCOL End;
+} SerialPaths[2];
+static UINTN PortCount = 1;
+static EFI_SERIAL_IO_PROTOCOL SecondProtocol;
+static SIZE_T SecondLength;
+static UCHAR SecondBytes[RECORD_CAPACITY];
+static BOOLEAN SecondOpened;
 static CHAR16 FirmwareVendor[] = {'M', 'o', 'c', 'k', 0};
 
 NTSTATUS
@@ -104,7 +107,13 @@ MockSerialWrite(
     UINTN* BufferSize,
     VOID* Buffer)
 {
-    (VOID)This;
+    if (This == &SecondProtocol)
+    {
+        ASSERT(SecondLength + *BufferSize <= sizeof(SecondBytes));
+        memcpy(SecondBytes + SecondLength, Buffer, *BufferSize);
+        SecondLength += *BufferSize;
+        return EFI_SUCCESS;
+    }
     ASSERT(FirmwareLength + *BufferSize <= sizeof(FirmwareBytes));
     memcpy(FirmwareBytes + FirmwareLength, Buffer, *BufferSize);
     FirmwareLength += *BufferSize;
@@ -151,12 +160,14 @@ MockLocateHandleBuffer(
     if (memcmp(Protocol, &SerialIoGuid, sizeof(*Protocol)) != 0)
         return EFI_NOT_FOUND;
 
-    *Buffer = malloc(sizeof(**Buffer));
+    *Buffer = malloc(PortCount * sizeof(**Buffer));
     if (!*Buffer)
         return EFI_UNSUPPORTED;
 
-    (*Buffer)[0] = &SerialHandle;
-    *NoHandles = 1;
+    (*Buffer)[0] = &SerialPaths[0];
+    if (PortCount == 2)
+        (*Buffer)[1] = &SerialPaths[1];
+    *NoHandles = PortCount;
     return EFI_SUCCESS;
 }
 
@@ -167,18 +178,24 @@ MockHandleProtocol(
     EFI_GUID* Protocol,
     VOID** Interface)
 {
-    if (Handle != &SerialHandle)
+    if (Handle != &SerialPaths[0] && Handle != &SerialPaths[1])
         return EFI_NOT_FOUND;
 
     if (memcmp(Protocol, &SerialIoGuid, sizeof(*Protocol)) == 0)
     {
-        *Interface = &SerialProtocol;
+        if (Handle == &SerialPaths[1])
+        {
+            SecondOpened = TRUE;
+            *Interface = &SecondProtocol;
+        }
+        else
+            *Interface = &SerialProtocol;
         return EFI_SUCCESS;
     }
 
     if (memcmp(Protocol, &DevicePathGuid, sizeof(*Protocol)) == 0)
     {
-        *Interface = &SerialDevicePathEnd;
+        *Interface = Handle;
         return EFI_SUCCESS;
     }
 
@@ -310,7 +327,12 @@ main(
     if (argc != 2)
         return 2;
 
-    if (strcmp(argv[1], "direct") == 0)
+    if (strcmp(argv[1], "mixed") == 0 || strcmp(argv[1], "dual-firmware") == 0)
+    {
+        PortCount = 2;
+        CpInitializeFails = strcmp(argv[1], "dual-firmware") == 0;
+    }
+    else if (strcmp(argv[1], "direct") == 0)
     {
         CpInitializeFails = FALSE;
     }
@@ -323,7 +345,31 @@ main(
         return 2;
     }
 
+    SecondProtocol = SerialProtocol;
+    for (UINTN i = 0; i < PortCount; ++i)
+    {
+        SerialPaths[i].Acpi.Header.Type = ACPI_DEVICE_PATH;
+        SerialPaths[i].Acpi.Header.SubType = ACPI_DP;
+        SerialPaths[i].Acpi.Header.Length[0] = sizeof(ACPI_HID_DEVICE_PATH);
+        SerialPaths[i].Acpi.HID = EISA_PNP_ID(0x0501);
+        SerialPaths[i].Acpi.UID = i;
+        SerialPaths[i].End.Type = END_DEVICE_PATH_TYPE;
+        SerialPaths[i].End.SubType = END_ENTIRE_DEVICE_PATH_SUBTYPE;
+        SerialPaths[i].End.Length[0] = sizeof(EFI_DEVICE_PATH_PROTOCOL);
+    }
+
     WriteThroughBootPaths();
+
+    if (PortCount == 2)
+    {
+        if (!SecondOpened)
+        {
+            fprintf(stderr, "COM2 was not enumerated\n");
+            Failed = 1;
+        }
+        Failed |= CheckBytes("COM2 firmware bytes", SecondBytes, SecondLength,
+                             Expected, CpInitializeFails ? sizeof(Expected) - 1 : 0);
+    }
 
     if (CpInitializeCalls != 1)
     {
