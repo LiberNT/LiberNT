@@ -664,7 +664,7 @@ RetryPage:
                 break;
             }
 
-            System->Pfn.Pfn[Frame].PteFrame = TableFrame;
+            MI_ASSERT(System->Pfn.Pfn[Frame].PteFrame == TableFrame);
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite ||
                                                ((MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) &&
