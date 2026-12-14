@@ -1561,6 +1561,24 @@ UserSwitchDuplicatedDisplays(
     return bSuccess;
 }
 
+/* Whether another display is left when a display that is stored off the desktop leaves it, or it is off already */
+static BOOL
+UserStoredSettingsDetach(
+    _In_ PUNICODE_STRING pustrDevice)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, 0);
+    PPDEVOBJ ppdev;
+
+    ASSERT(gpmdev != NULL);
+    if (pGraphicsDevice == NULL || !EngpIsSavedOffDesktop(pGraphicsDevice))
+        return FALSE;
+    ppdev = EngpGetPDEV(pustrDevice);
+    if (ppdev == NULL)
+        return TRUE;
+    PDEVOBJ_vRelease(ppdev);
+    return gpmdev->cDev > 1;
+}
+
 /* A detach, a display outside the desktop, or any display of a multi-display desktop.
  * Returns FALSE for an ordinary mode change of a single-display desktop. */
 static BOOL
@@ -2188,6 +2206,12 @@ IntChangeDisplaySettings(
         {
             ERR("Could not load registry settings\n");
             return DISP_CHANGE_BADPARAM;
+        }
+        if (pustrDevice && gpmdev != NULL && UserStoredSettingsDetach(pustrDevice))
+        {
+            dm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
+            dm.dmPelsWidth = 0;
+            dm.dmPelsHeight = 0;
         }
     }
     else if (pdm->dmSize < FIELD_OFFSET(DEVMODEW, dmICMMethod))

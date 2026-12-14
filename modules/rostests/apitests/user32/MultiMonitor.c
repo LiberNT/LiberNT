@@ -442,6 +442,16 @@ ApplyStored(PCWSTR Device, DEVMODEW *Mode)
     return ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL);
 }
 
+static LONG
+ApplyStoredByName(PCWSTR Device, DEVMODEW *Mode)
+{
+    LONG Result = ChangeDisplaySettingsExW(Device, Mode, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return Result;
+    return ChangeDisplaySettingsExW(Device, NULL, NULL, 0, NULL);
+}
+
 static BOOL
 QueryPaths(UINT32 Flags, DISPLAYCONFIG_PATH_INFO **Paths, UINT32 *PathCount, DISPLAYCONFIG_MODE_INFO **Modes,
            UINT32 *ModeCount)
@@ -574,7 +584,7 @@ TestInactiveTarget(PCWSTR Device, LUID AdapterId, UINT32 TargetId, PCWSTR Monito
 }
 
 static void
-TestAttachDetach(void)
+TestAttachDetach(LONG (*Apply)(PCWSTR, DEVMODEW *))
 {
     DISPLAY_DEVICEW Device;
     DEVMODEW Original, Detach;
@@ -612,7 +622,7 @@ TestAttachDetach(void)
     ZeroMemory(&Detach, sizeof(Detach));
     Detach.dmSize = sizeof(Detach);
     Detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-    Result = ApplyStored(Device.DeviceName, &Detach);
+    Result = Apply(Device.DeviceName, &Detach);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "detaching %ls returned %ld\n", Device.DeviceName, Result);
     ok(GetSystemMetrics(SM_CMONITORS) == Monitors - 1, "%d monitors after detaching %ls, expected %d\n",
        GetSystemMetrics(SM_CMONITORS), Device.DeviceName, Monitors - 1);
@@ -631,7 +641,7 @@ TestAttachDetach(void)
         DestroyWindow(Window);
 
     Original.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-    Result = ApplyStored(Device.DeviceName, &Original);
+    Result = Apply(Device.DeviceName, &Original);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "attaching %ls again returned %ld\n", Device.DeviceName, Result);
     ok(GetSystemMetrics(SM_CMONITORS) == Monitors, "%d monitors after attaching %ls again, expected %d\n",
        GetSystemMetrics(SM_CMONITORS), Device.DeviceName, Monitors);
@@ -1401,11 +1411,35 @@ TestSetDisplayConfigRollback(void)
     FreePaths(Active, ActiveModes);
 }
 
+/* 1024x768 when the display lists it, else its first 32-bit mode */
+static BOOL
+FindListedMode(PCWSTR DeviceName, PDEVMODEW Found)
+{
+    DEVMODEW Mode;
+    DWORD Index;
+    BOOL Any = FALSE;
+
+    for (Index = 0; ; Index++)
+    {
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsW(DeviceName, Index, &Mode))
+            return Any;
+        if (Mode.dmBitsPerPel != 32)
+            continue;
+        if (!Any || (Mode.dmPelsWidth == 1024 && Mode.dmPelsHeight == 768))
+            *Found = Mode;
+        Any = TRUE;
+        if (Mode.dmPelsWidth == 1024 && Mode.dmPelsHeight == 768)
+            return TRUE;
+    }
+}
+
 static void
 TestStagedMainDetach(void)
 {
     DISPLAY_DEVICEW Device, Main, Other;
-    DEVMODEW MainMode, OtherMode, Change;
+    DEVMODEW MainMode, OtherMode, Listed, Change;
     MONITORINFOEXW Info;
     BOOL HaveMain = FALSE, OtherAttached = FALSE;
     DWORD Index;
@@ -1447,17 +1481,23 @@ TestStagedMainDetach(void)
         skip("no current settings\n");
         return;
     }
+    if (!FindListedMode(Other.DeviceName, &Listed))
+    {
+        skip("%ls lists no 32-bit mode\n", Other.DeviceName);
+        return;
+    }
     MainMode.dmFields |= DM_POSITION;
     OtherMode.dmFields |= DM_POSITION;
 
     ZeroMemory(&Change, sizeof(Change));
     Change.dmSize = sizeof(Change);
     Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-    Change.dmPelsWidth = 1024;
-    Change.dmPelsHeight = 768;
+    Change.dmPelsWidth = Listed.dmPelsWidth;
+    Change.dmPelsHeight = Listed.dmPelsHeight;
     Change.dmBitsPerPel = 32;
     Result = ChangeDisplaySettingsExW(Other.DeviceName, &Change, NULL, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
-    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls at the origin returned %ld\n", Other.DeviceName, Result);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "staging %ls with %lux%lu at the origin returned %ld\n", Other.DeviceName,
+       Listed.dmPelsWidth, Listed.dmPelsHeight, Result);
     ZeroMemory(&Change, sizeof(Change));
     Change.dmSize = sizeof(Change);
     Change.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
@@ -2467,7 +2507,8 @@ START_TEST(MultiMonitor)
     TestDisplayConfig(&List);
     TestModeLists();
     TestModeChange();
-    TestAttachDetach();
+    TestAttachDetach(ApplyStored);
+    TestAttachDetach(ApplyStoredByName);
     TestDetachedDisplay();
     TestDisplayDcAfterDetach();
     TestMainDisplayLeaves();
