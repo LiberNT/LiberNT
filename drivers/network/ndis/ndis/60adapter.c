@@ -651,7 +651,6 @@ Ndis6InitializeLogicalAdapter(
     _Inout_ PLOGICAL_ADAPTER Adapter)
 {
     PNDIS6_ADAPTER_EXT  Ext;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -850,9 +849,7 @@ Ndis6InitializeLogicalAdapter(
 
     /* Insert into the global adapter list so legacy NdisOpenAdapter
      * (which calls MiniLocateDevice) can find this adapter by name. */
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -1623,6 +1620,8 @@ Ndis6DestroyLogicalAdapter(
      * wait for snapshots already using it. This has to precede protocol and
      * filter callbacks: both registration paths drop AdapterListLock before
      * calling drivers and therefore need a real lifetime reference. */
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AdapterListResource, TRUE);
     KeAcquireSpinLock(&AdapterListLock, &OldIrql);
     if (Adapter->ListEntry.Flink && Adapter->ListEntry.Blink &&
         Adapter->ListEntry.Flink != &Adapter->ListEntry)
@@ -1632,6 +1631,8 @@ Ndis6DestroyLogicalAdapter(
         Adapter->ListEntry.Blink = NULL;
     }
     KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
 
     if (Ext)
         ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
@@ -1741,7 +1742,6 @@ Ndis6CreateImInstance(
     PDEVICE_OBJECT      Fdo;
     NTSTATUS            Status;
     UNICODE_STRING      AdapterName;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -1871,9 +1871,7 @@ Ndis6CreateImInstance(
     Fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     *AdapterOut = Adapter;
     return NDIS_STATUS_SUCCESS;

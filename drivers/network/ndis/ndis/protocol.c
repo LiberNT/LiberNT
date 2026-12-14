@@ -1020,6 +1020,7 @@ NdisOpenAdapter(
   if (!Found)
     {
       NDIS_DbgPrint(MIN_TRACE, ("Medium is not supported.\n"));
+      MiniDereferenceAdapter(Adapter);
       *Status = NDIS_STATUS_UNSUPPORTED_MEDIA;
       return;
     }
@@ -1030,6 +1031,7 @@ NdisOpenAdapter(
   if (!AdapterBinding)
     {
       NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources.\n"));
+      MiniDereferenceAdapter(Adapter);
       *Status = NDIS_STATUS_RESOURCES;
       return;
     }
@@ -1074,19 +1076,48 @@ NdisOpenAdapter(
           ExInterlockedRemoveEntryList(&AdapterBinding->AdapterListEntry, &Adapter->NdisMiniportBlock.Lock);
           ExInterlockedRemoveEntryList(&AdapterBinding->ProtocolListEntry, &Protocol->Lock);
           ExFreePool(AdapterBinding);
+          MiniDereferenceAdapter(Adapter);
           *Status = RestartStatus;
           return;
         }
     }
+
+  MiniDereferenceAdapter(Adapter);
 
   *NdisBindingHandle = (NDIS_HANDLE)AdapterBinding;
 
   *Status = NDIS_STATUS_SUCCESS;
 }
 
+BOOLEAN
+MiniReferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    if (Adapter->IsNdis6)
+    {
+        return Ndis6ReferenceAdapterLifecycle(Adapter);
+    }
+
+    return ExAcquireRundownProtection(&Adapter->Ndis6LegacyLifecycleRundown);
+}
+
+VOID
+MiniDereferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    if (Adapter->IsNdis6)
+    {
+        Ndis6DereferenceAdapterLifecycle(Adapter);
+    }
+    else
+    {
+        ExReleaseRundownProtection(&Adapter->Ndis6LegacyLifecycleRundown);
+    }
+}
+
 PADAPTER_BINDING
 NTAPI
-LocateAdapterBindingByName(IN PPROTOCOL_BINDING ProtocolBinding, IN PNDIS_STRING AdapterName)
+LocateAdapterBinding(IN PPROTOCOL_BINDING ProtocolBinding, IN PLOGICAL_ADAPTER Adapter)
 {
     PLIST_ENTRY CurrentEntry;
     PADAPTER_BINDING AdapterBinding;
@@ -1100,7 +1131,7 @@ LocateAdapterBindingByName(IN PPROTOCOL_BINDING ProtocolBinding, IN PNDIS_STRING
     {
          AdapterBinding = CONTAINING_RECORD(CurrentEntry, ADAPTER_BINDING, ProtocolListEntry);
 
-         if (RtlCompareUnicodeString(AdapterName, &AdapterBinding->Adapter->NdisMiniportBlock.MiniportName, TRUE) == 0)
+         if (AdapterBinding->Adapter == Adapter)
          {
              KeReleaseSpinLock(&ProtocolBinding->Lock, OldIrql);
              return AdapterBinding;
@@ -1220,6 +1251,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         WCHAR *RegistryPathStr = NULL;
         ULONG PathLength = 0;
         PLOGICAL_ADAPTER Adapter;
+        PLOGICAL_ADAPTER Located = NULL;
 
         if (KeyInformation)
         {
@@ -1241,7 +1273,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         }
 
         /* Make sure the adapter has started */
-        Adapter = MiniLocateDevice(&DeviceName);
+        Located = Adapter = MiniLocateDevice(&DeviceName);
         if (!Adapter ||
             (Adapter->IsNdis6 &&
              (NDIS6_EXT(Adapter) == NULL || !NDIS6_EXT(Adapter)->Initialized)))
@@ -1251,7 +1283,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         }
 
         /* Make sure this device isn't already bound to this protocol */
-        if (LocateAdapterBindingByName(Protocol, &DeviceName))
+        if (LocateAdapterBinding(Protocol, Adapter))
         {
             /* It was already in this protocol's bound adapter list, so skip the bind entry */
             goto next;
@@ -1274,6 +1306,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         if(!RegistryPathStr)
         {
             NDIS_DbgPrint(MIN_TRACE, ("insufficient resources.\n"));
+            MiniDereferenceAdapter(Located);
             *Status = NDIS_STATUS_RESOURCES;
             break;
         }
@@ -1311,6 +1344,11 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         {
             /* Advance to the next adapter in the global list */
             CurrentEntry = CurrentEntry->Flink;
+        }
+
+        if (Located)
+        {
+            MiniDereferenceAdapter(Located);
         }
     }
 
