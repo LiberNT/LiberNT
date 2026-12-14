@@ -1437,8 +1437,14 @@ DxgkpQueryLinkedDevice(
                   Adapter->LinkedDevice.NumberOfLinksInChain,
                   (UINT)Adapter->LinkedDevice.LeadLink);
 
+    /* Some miniports return success with an empty descriptor when unlinked. */
     if (Adapter->LinkedDevice.NumberOfLinksInChain == 0)
-        return STATUS_INVALID_PARAMETER;
+    {
+        if (Adapter->LinkedDevice.ChainUid != 0 || Adapter->LinkedDevice.LeadLink)
+            return STATUS_INVALID_PARAMETER;
+        Adapter->LinkedDevice.NumberOfLinksInChain = 1;
+        Adapter->LinkedDevice.LeadLink = TRUE;
+    }
 
     if (Adapter->LinkedDevice.NumberOfLinksInChain != 1 ||
         !Adapter->LinkedDevice.LeadLink)
