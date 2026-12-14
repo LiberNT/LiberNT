@@ -1753,7 +1753,7 @@ WinPosBatchAddPathGroups(PWINPOS_BATCH Batch, HWND *List, PWND Window, UINT Pivo
 
    for (k = Depth - 1; k > 0; k--)
    {
-      for (i = 0; List[i] && i < Pivot; i++)
+      for (i = 0; List[i] && i <= Pivot; i++)
       {
          Child = ValidateHwndNoErr(List[i]);
          if (!Child || Child == Chain[k - 1] || Child->spwndOwner != Chain[k] ||
@@ -1867,11 +1867,12 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
    UINT First, GroupEnd, i;
    HWND hwndGroupAfter = hwndInsertAfter;
    HWND hwndBand = NULL;
+   HWND hwndTreeAfter = NULL;
    BOOL bSkipTopmost = FALSE;
    BOOL bKeepPlace = FALSE;
    BOOL bAfterTopmost = FALSE;
    BOOL bPathGroups = FALSE;
-   PWND InsAfterWnd;
+   PWND InsAfterWnd, PivotWnd = NULL;
 
    if (hwndGroupAfter == (HWND)0xffff)
       hwndGroupAfter = HWND_TOPMOST;
@@ -1932,39 +1933,52 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
    else if (hwndGroupAfter != HWND_BOTTOM)
       bSkipTopmost = !(Window->ExStyle & WS_EX_TOPMOST);
 
+   InsAfterWnd = NULL;
    if (bKeepPlace)
    {
-      PWND Root = WinPosRootOwner(Window, TRUE), Prev;
-      BOOL bOwns = (Root == Window);
+      InsAfterWnd = Window->spwndPrev;
+      PivotWnd = Window;
+   }
+   else if (!hwndBand && hwndGroupAfter != HWND_TOP && hwndGroupAfter != HWND_BOTTOM && !(Window->ExStyle & WS_EX_TOPMOST))
+   {
+      InsAfterWnd = ValidateHwndNoErr(hwndGroupAfter);
+      PivotWnd = InsAfterWnd;
+   }
 
-      for (Prev = Window->spwndParent->spwndChild; Prev && !bOwns; Prev = Prev->spwndNext)
-         bOwns = (Prev->spwndOwner == Window);
-      for (Prev = Window->spwndPrev; Prev && WinPosIsOwnedBy(Prev, Root); Prev = Prev->spwndPrev)
-         ;
-      if (Prev != Window->spwndPrev && !bOwns)
-      {
-         HWND hwndPrev = UserHMGetHandle(Window->spwndPrev);
+   if (PivotWnd)
+   {
+      PWND Root = WinPosRootOwner(Window, TRUE), Prev = InsAfterWnd;
 
-         ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-         Entry = WinPosBatchAdd(Batch, Window);
-         if (Entry)
-            WinPosBatchSetRequest(Entry, hwndPrev, x, y, cx, cy, flags);
-         return;
-      }
-      if (Prev != Window->spwndPrev)
+      if (InsAfterWnd && WinPosIsOwnedBy(InsAfterWnd, Root))
       {
+         BOOL bOwns = (Root == Window);
+
+         for (Prev = Window->spwndParent->spwndChild; Prev && !bOwns; Prev = Prev->spwndNext)
+            bOwns = (Prev->spwndOwner == Window);
+         ASSERT(bOwns || Window->spwndOwner);
+         /* Windows 11 moves a window without owned windows alone, unless that leaves it behind a window below its owner */
+         if (!bOwns && WinPosListIndex(List, InsAfterWnd) <= WinPosListIndex(List, Window->spwndOwner))
+         {
+            ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+            Entry = WinPosBatchAdd(Batch, Window);
+            if (Entry)
+               WinPosBatchSetRequest(Entry, UserHMGetHandle(InsAfterWnd), x, y, cx, cy, flags);
+            return;
+         }
          for (Prev = Window->spwndParent->spwndChild; Prev && !WinPosIsOwnedBy(Prev, Root); Prev = Prev->spwndNext)
             ;
          Prev = Prev ? Prev->spwndPrev : NULL;
       }
-      hwndGroupAfter = (!Prev || (Prev->ExStyle & WS_EX_TOPMOST)) ? HWND_TOP : UserHMGetHandle(Prev);
+      hwndTreeAfter = (!Prev || (Prev->ExStyle & WS_EX_TOPMOST)) ? HWND_TOP : UserHMGetHandle(Prev);
    }
 
    First = Batch->Count;
-   if (bKeepPlace)
+   if (PivotWnd)
    {
-      WinPosBatchAddPathGroups(Batch, List, Window, WinPosListIndex(List, Window), TRUE);
+      WinPosBatchAddPathGroups(Batch, List, Window, WinPosListIndex(List, PivotWnd), TRUE);
       bPathGroups = TRUE;
+      if (bKeepPlace || (First < Batch->Count && Batch->Entries[First].Window != Window))
+         hwndGroupAfter = hwndTreeAfter;
    }
    else if (hwndGroupAfter == HWND_BOTTOM)
    {
@@ -1986,12 +2000,6 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
          if (!WinPosBatchFind(Batch, Chain[k]))
             WinPosBatchAdd(Batch, Chain[k]);
       }
-   }
-   else if (!hwndBand && hwndGroupAfter != HWND_TOP && !(Window->ExStyle & WS_EX_TOPMOST) &&
-            (InsAfterWnd = ValidateHwndNoErr(hwndGroupAfter)))
-   {
-      WinPosBatchAddPathGroups(Batch, List, Window, WinPosListIndex(List, InsAfterWnd), bSkipTopmost);
-      bPathGroups = TRUE;
    }
    else
    {
