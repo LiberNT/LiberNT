@@ -6609,22 +6609,27 @@ DxgkpPrepareDetachedDesktopPresent(
     return STATUS_GRAPHICS_PRESENT_OCCLUDED;
 }
 
+/* A display-only adapter never starts submitting DMA; it is shown the frames of other adapters as copies */
+static BOOLEAN
+DxgkpPresentSubmitStopping(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ASSERT(Adapter->MiniportContext != NULL);
+    return !Adapter->MiniportContext->IsDisplayOnlyDriver &&
+           InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0;
+}
+
 static NTSTATUS
 DxgkpCheckPresentAdmission(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_PRESENT_ENTRY Entry)
 {
-    ASSERT(Adapter->MiniportContext != NULL);
     if (PsIsThreadTerminating(PsGetCurrentThread()))
         return STATUS_THREAD_IS_TERMINATING;
-    /* A display-only adapter never starts submitting DMA; it is shown the frames of other adapters as copies */
     if (Adapter->State != DxgkAdapterStateStarted ||
         InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
-        (!Adapter->MiniportContext->IsDisplayOnlyDriver &&
-         InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0))
-    {
+        DxgkpPresentSubmitStopping(Adapter))
         return STATUS_DELETE_PENDING;
-    }
     if (InterlockedCompareExchange(&Entry->Device->Destroying, 0, 0) != 0 ||
         InterlockedCompareExchange(&Entry->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ||
         (Entry->Context != NULL && InterlockedCompareExchange(&Entry->Context->Destroying, 0, 0) != 0))
@@ -7155,7 +7160,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     /* Admission may have closed while this caller waited for the executor. */
 
     ASSERT(Context != NULL);
-    if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
+    if (DxgkpPresentSubmitStopping(Adapter))
         return STATUS_DELETE_PENDING;
 
     /* --- Dequeue the head entry under the spinlock ---------------------- */
@@ -7282,7 +7287,7 @@ DxgkpProcessPresentQueue(
     if (!DxgkpAcquirePresentQueues(Adapter))
         return STATUS_DELETE_PENDING;
 
-    if (InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
+    if (DxgkpPresentSubmitStopping(Adapter))
     {
         DxgkpReleasePresentQueues(Adapter);
         return STATUS_DELETE_PENDING;
