@@ -65,6 +65,10 @@ static FILE_OBJECT TheFile;
 static DEVICE_OBJECT TheDevice;
 static WCHAR List[] = L"\\??\\ACPI#PNP0A03#0#{guid}\0";
 static int Dereferences;
+static int Lists;
+static NTSTATUS EnumerateStatus = STATUS_SUCCESS;
+static NTSTATUS OpenStatus = STATUS_SUCCESS;
+static int EmptyList;
 
 #define KeGetCurrentIrql() (Irql)
 static void KeEnterCriticalRegion(void) { CriticalRegion++; }
@@ -78,8 +82,11 @@ static NTSTATUS IoGetDeviceInterfaces(GUID *Guid, PDEVICE_OBJECT Pdo, ULONG Flag
     (void)Guid; (void)Pdo; (void)Flags;
     CHECK(Irql == PASSIVE_LEVEL);
     PassiveCalls++;
+    if (!NT_SUCCESS(EnumerateStatus))
+        return EnumerateStatus;
     *Links = malloc(sizeof(List));
-    memcpy(*Links, List, sizeof(List));
+    memcpy(*Links, EmptyList ? L"\0" : List, EmptyList ? sizeof(WCHAR) : sizeof(List));
+    Lists++;
     return STATUS_SUCCESS;
 }
 static NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT *File, PDEVICE_OBJECT *Device)
@@ -87,6 +94,8 @@ static NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Acces
     (void)Name; (void)Access;
     CHECK(Irql == PASSIVE_LEVEL);
     PassiveCalls++;
+    if (!NT_SUCCESS(OpenStatus))
+        return OpenStatus;
     *File = &TheFile;
     *Device = &TheDevice;
     return STATUS_SUCCESS;
@@ -96,20 +105,51 @@ static void RtlInitUnicodeString(PUNICODE_STRING String, PWSTR Source)
     String->Buffer = Source;
     String->Length = String->MaximumLength = (USHORT)(wcslen(Source) * sizeof(WCHAR));
 }
-#define ExFreePool(p) free(p)
+static void ExFreePool(PVOID p) { CHECK(Lists > 0); Lists--; free(p); }
 static void ObDereferenceObject(PVOID Object) { CHECK(Object == &TheFile); CHECK(Irql <= APC_LEVEL); Dereferences++; }
 """
 
 fixture += state + function(pci, "PciOpenAcpiInterface") + function(pci, "PciCloseAcpiInterface")
 fixture += r"""
-int main(void)
+static void CheckClean(void)
 {
-    Case = "open";
-    CHECK(PciOpenAcpiInterface() == STATUS_SUCCESS);
-    CHECK(PassiveCalls == 2);
     CHECK(Irql == PASSIVE_LEVEL);
     CHECK(CriticalRegion == 0);
     CHECK(!AcpiInterfaceMutex.Owned);
+    CHECK(Lists == 0);
+}
+
+static void CheckFailure(const char *Name, NTSTATUS Expected, int Calls)
+{
+    Case = Name;
+    PassiveCalls = 0;
+    CHECK(PciOpenAcpiInterface() == Expected);
+    CHECK(PassiveCalls == Calls);
+    CHECK(!AcpiInterfaceInitialized);
+    CHECK(AcpiInterfaceFileObject == NULL);
+    CHECK(AcpiInterfaceDeviceObject == NULL);
+    CheckClean();
+}
+
+int main(void)
+{
+    EnumerateStatus = (NTSTATUS)0xC0000001;
+    CheckFailure("failed enumeration", EnumerateStatus, 1);
+    EnumerateStatus = STATUS_SUCCESS;
+
+    EmptyList = 1;
+    CheckFailure("empty list", STATUS_NOT_FOUND, 1);
+    EmptyList = 0;
+
+    OpenStatus = (NTSTATUS)0xC0000022;
+    CheckFailure("failed open", OpenStatus, 2);
+    OpenStatus = STATUS_SUCCESS;
+
+    PassiveCalls = 0;
+    Case = "open";
+    CHECK(PciOpenAcpiInterface() == STATUS_SUCCESS);
+    CHECK(PassiveCalls == 2);
+    CheckClean();
     CHECK(AcpiInterfaceInitialized);
     CHECK(AcpiInterfaceFileObject == &TheFile);
     CHECK(AcpiInterfaceDeviceObject == &TheDevice);
