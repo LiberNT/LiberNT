@@ -8,6 +8,7 @@
 #pragma once
 
 #include <windows.h>
+#include "gpuretry.h"
 
 struct _DWM_WIN;
 
@@ -18,13 +19,6 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_DEFERRED,
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
-
-typedef enum _DWM_GPU_INITIALIZE_RESULT
-{
-    DWM_GPU_INITIALIZE_FAILED,
-    DWM_GPU_INITIALIZE_READY,
-    DWM_GPU_INITIALIZE_PENDING
-} DWM_GPU_INITIALIZE_RESULT;
 
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
