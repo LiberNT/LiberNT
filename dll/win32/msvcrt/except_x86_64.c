@@ -3705,6 +3705,8 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
             lane_cause_flags = lane_exception_flags[lane] & enable_flags;
             if (!lane_cause_flags)
                 lane_cause_flags = cause_flags;
+            if (lane_cause_flags & 4)
+                lane_cause_flags &= ~1;
             {
                 ULONG64 original_destination;
 
