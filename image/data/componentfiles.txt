@@ -140,6 +140,7 @@ windows/system32/basesrv.dll
 windows/system32/bcdboot.exe
 windows/system32/bcdedit.exe
 windows/system32/bcp47langs.dll
+windows/system32/bcp47mrm.dll
 windows/system32/bcrypt.dll
 windows/system32/bcryptprimitives.dll
 windows/system32/bluetoothapis.dll
@@ -483,6 +484,7 @@ windows/system32/dxdiagn.dll
 windows/system32/dxgi.dll
 windows/system32/dxilconv.dll
 windows/system32/dxva2.dll
+windows/system32/elscore.dll
 windows/system32/esent.dll
 windows/system32/eventcreate.exe
 windows/system32/eventvwr.exe
@@ -759,6 +761,7 @@ windows/system32/netshell.dll
 windows/system32/netstat.exe
 windows/system32/netutils.dll
 windows/system32/newdev.dll
+windows/system32/ninput.dll
 windows/system32/normaliz.dll
 windows/system32/normidna.nls
 windows/system32/normnfc.nls
@@ -1069,6 +1072,7 @@ windows/syswow64/avicap32.dll
 windows/syswow64/avifil32.dll
 windows/syswow64/avrt.dll
 windows/syswow64/bcp47langs.dll
+windows/syswow64/bcp47mrm.dll
 windows/syswow64/bcrypt.dll
 windows/syswow64/bcryptprimitives.dll
 windows/syswow64/bluetoothapis.dll
@@ -1160,6 +1164,7 @@ windows/syswow64/dxdiagn.dll
 windows/syswow64/dxgi.dll
 windows/syswow64/dxilconv.dll
 windows/syswow64/dxva2.dll
+windows/syswow64/elscore.dll
 windows/syswow64/esent.dll
 windows/syswow64/eventcreate.exe
 windows/syswow64/eventvwr.exe
@@ -1324,6 +1329,7 @@ windows/syswow64/netsh.exe
 windows/syswow64/netstat.exe
 windows/syswow64/netutils.dll
 windows/syswow64/newdev.dll
+windows/syswow64/ninput.dll
 windows/syswow64/normaliz.dll
 windows/syswow64/notepad.exe
 windows/syswow64/nsi.dll
