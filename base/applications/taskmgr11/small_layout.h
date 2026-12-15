@@ -15,11 +15,25 @@ static inline int TmFrameSize(int wanted, int available)
     return (available > 0 && wanted > available) ? available : wanted;
 }
 
-static inline int TmRailItemPitch(int available, int count, int pitch, int minimum)
+static inline int TmRailItemPitch(int available, int count, int pitch)
 {
     int fitted = count > 0 ? available / count : pitch;
     if (fitted > pitch) fitted = pitch;
-    return fitted < minimum ? minimum : fitted;
+    return fitted < 1 ? 1 : fitted;
+}
+
+static inline void TmRailItemSpan(int index, int count, int top, int bottom, int pitch, int gap,
+                                  int *itemTop, int *itemBottom)
+{
+    int fitted = TmRailItemPitch(bottom - top, count, pitch);
+    if (gap > fitted / 8) gap = fitted / 8;
+    *itemTop = top + index * fitted;
+    *itemBottom = *itemTop + fitted - gap;
+}
+
+static inline int TmRailGlyphHalf(int itemHeight, int half)
+{
+    return itemHeight / 2 < half ? itemHeight / 2 : half;
 }
 
 static inline int TmScrollRange(int content, int viewport)

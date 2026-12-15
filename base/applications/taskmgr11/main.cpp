@@ -107,18 +107,15 @@ static void RailItemRect(HWND hwnd, int i, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    int y = rc.top + S(46);
+    /* settings pinned to bottom */
+    r->bottom = rc.bottom - S(8);
+    r->top = r->bottom - S(36);
     if (i < (int)_countof(s_rail))
     {
-        int pitch = TmRailItemPitch(rc.bottom - S(44) - y, (int)_countof(s_rail), S(40), S(28));
-        r->top = y + i * pitch;
-        r->bottom = r->top + pitch - S(4);
-    }
-    else
-    {
-        /* settings pinned to bottom */
-        r->bottom = rc.bottom - S(8);
-        r->top = r->bottom - S(36);
+        int top, bottom;
+        TmRailItemSpan(i, (int)_countof(s_rail), rc.top + S(46), r->top, S(40), S(4), &top, &bottom);
+        r->top = top;
+        r->bottom = bottom;
     }
     r->left = rc.left + S(6);
     r->right = rc.left + RailW() - S(6);
@@ -707,15 +704,16 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
             else if (s_hotRail == i)
                 FillRoundRect(dc, ir, g_t.railHover, CLR_NONE, S(4));
 
+            int half = TmRailGlyphHalf(ir.bottom - ir.top, S(8));
             if (sel)
             {
-                RECT bar = { ir.left, (ir.top + ir.bottom) / 2 - S(8),
-                             ir.left + S(3), (ir.top + ir.bottom) / 2 + S(8) };
+                RECT bar = { ir.left, (ir.top + ir.bottom) / 2 - half,
+                             ir.left + S(3), (ir.top + ir.bottom) / 2 + half };
                 FillRoundRect(dc, bar, g_t.accent, CLR_NONE, S(2));
             }
 
-            RECT gi = { ir.left + S(11), (ir.top + ir.bottom) / 2 - S(8),
-                        ir.left + S(27), (ir.top + ir.bottom) / 2 + S(8) };
+            RECT gi = { ir.left + S(19) - half, (ir.top + ir.bottom) / 2 - half,
+                        ir.left + S(19) + half, (ir.top + ir.bottom) / 2 + half };
             DrawGlyph(dc, gi, icon, sel ? g_t.textMain : g_t.textSec);
 
             if (g_app.st.navExpanded)

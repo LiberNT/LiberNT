@@ -45,6 +45,8 @@ CheckChild(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+#define STARTUP_LIMIT 60000
+
 START_TEST(small_screen)
 {
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -52,6 +54,7 @@ START_TEST(small_screen)
     WCHAR Path[MAX_PATH];
     MINMAXINFO Info;
     RECT Rect;
+    DWORD Wait;
     int Children = 0;
     HDC Screen = GetDC(NULL);
     int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
@@ -69,9 +72,13 @@ START_TEST(small_screen)
         skip("taskmgr11.exe did not start, error %lu\n", GetLastError());
         return;
     }
-    ok(WaitForInputIdle(Process.hProcess, INFINITE) == 0, "Task Manager ended early\n");
-    EnumWindows(FindFrame, Process.dwProcessId);
-    ok(Frame != NULL, "Task Manager has no window\n");
+    Wait = WaitForInputIdle(Process.hProcess, STARTUP_LIMIT);
+    ok(Wait == 0, "Task Manager %s\n", Wait == WAIT_TIMEOUT ? "did not finish starting" : "ended early");
+    if (Wait == 0)
+    {
+        EnumWindows(FindFrame, Process.dwProcessId);
+        ok(Frame != NULL, "Task Manager has no window\n");
+    }
     if (Frame)
     {
         ZeroMemory(&Info, sizeof(Info));
