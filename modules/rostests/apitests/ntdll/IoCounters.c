@@ -32,25 +32,48 @@ QueryCounters(
 #define IO_COUNTERS_PIPE_QUOTA 512
 #define IO_COUNTERS_WAIT 30000
 
+/* Requests that may still use the buffer */
+static ULONG IoCountersPending;
+
 /* The other end of the pipe finishes a request that had to wait */
 static
 BOOLEAN
 MoveClientBytes(
     _In_ HANDLE Client,
+    _In_ HANDLE Event,
     _In_ BOOLEAN Write,
-    _Out_writes_(IO_COUNTERS_PORT_CHUNK) PUCHAR Buffer)
+    _Inout_updates_(IO_COUNTERS_PORT_CHUNK) PUCHAR Buffer)
 {
+    static OVERLAPPED Request;
     ULONG Moved = 0;
     DWORD Done;
     BOOL Ret;
 
     while (Moved < IO_COUNTERS_PORT_CHUNK)
     {
-        Done = 0;
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.hEvent = Event;
         if (Write)
-            Ret = WriteFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, &Done, NULL);
+            Ret = WriteFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, NULL, &Request);
         else
-            Ret = ReadFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, &Done, NULL);
+            Ret = ReadFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, NULL, &Request);
+        ok(Ret || GetLastError() == ERROR_IO_PENDING, "The other end failed after %lu bytes with %lu\n", Moved, GetLastError());
+        if (!Ret && GetLastError() != ERROR_IO_PENDING)
+            return FALSE;
+        IoCountersPending++;
+
+        if (WaitForSingleObject(Event, IO_COUNTERS_WAIT) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "The other end did not finish after %lu bytes\n", Moved);
+            CancelIoEx(Client, &Request);
+            if (WaitForSingleObject(Event, IO_COUNTERS_WAIT) == WAIT_OBJECT_0)
+                IoCountersPending--;
+            return FALSE;
+        }
+        IoCountersPending--;
+
+        Done = 0;
+        Ret = GetOverlappedResult(Client, &Request, &Done, FALSE);
         ok(Ret && Done != 0, "The other end moved %lu bytes after %lu, error %lu\n", Done, Moved, GetLastError());
         if (!Ret || Done == 0)
             return FALSE;
@@ -65,10 +88,10 @@ BOOLEAN
 MovePendedBytes(
     _In_ HANDLE Server,
     _In_ HANDLE Client,
+    _In_ HANDLE Event,
     _In_ HANDLE Port,
     _In_ BOOLEAN Write,
-    _Inout_ PUCHAR Buffer,
-    _Out_ PBOOLEAN Outstanding)
+    _Inout_updates_(2 * IO_COUNTERS_PORT_CHUNK) PUCHAR Buffer)
 {
     static OVERLAPPED Request;
     const char *Name = Write ? "write" : "read";
@@ -76,9 +99,8 @@ MovePendedBytes(
     ULONG_PTR Key;
     ULONG Index;
     DWORD Done;
-    BOOL Ret;
+    BOOL Ret, Moved;
 
-    *Outstanding = FALSE;
     for (Index = 0; Index < IO_COUNTERS_CALLS; Index++)
     {
         RtlZeroMemory(&Request, sizeof(Request));
@@ -89,28 +111,24 @@ MovePendedBytes(
         ok(Ret || GetLastError() == ERROR_IO_PENDING, "%s %lu failed with %lu\n", Name, Index, GetLastError());
         if (!Ret && GetLastError() != ERROR_IO_PENDING)
             return FALSE;
-        *Outstanding = TRUE;
+        IoCountersPending++;
 
         if (Ret)
             skip("%s %lu did not wait\n", Name, Index);
-        else if (MoveClientBytes(Client, !Write, Buffer + IO_COUNTERS_PORT_CHUNK))
-            Ret = TRUE;
-        if (!Ret)
+        Moved = Ret || MoveClientBytes(Client, Event, !Write, Buffer + IO_COUNTERS_PORT_CHUNK);
+        if (!Moved)
             CancelIoEx(Server, &Request);
 
         Done = 0;
         Finished = NULL;
-        if (!GetQueuedCompletionStatus(Port, &Done, &Key, &Finished, IO_COUNTERS_WAIT) && Finished == NULL)
-        {
-            ok(FALSE, "%s %lu did not reach the port, error %lu\n", Name, Index, GetLastError());
-            return FALSE;
-        }
+        Ret = GetQueuedCompletionStatus(Port, &Done, &Key, &Finished, IO_COUNTERS_WAIT);
+        ok(Ret, "%s %lu finished with %lu\n", Name, Index, GetLastError());
         ok(Finished == &Request, "%s %lu: got %p\n", Name, Index, Finished);
         if (Finished != &Request)
             return FALSE;
-        *Outstanding = FALSE;
+        IoCountersPending--;
         ok(Done == IO_COUNTERS_PORT_CHUNK, "%s %lu moved %lu bytes\n", Name, Index, Done);
-        if (!Ret || Done != IO_COUNTERS_PORT_CHUNK || Request.Internal == STATUS_CANCELLED)
+        if (!Moved || !Ret || Done != IO_COUNTERS_PORT_CHUNK)
             return FALSE;
     }
     return TRUE;
@@ -122,9 +140,8 @@ Test_CompletionPort(void)
 {
     const ULONGLONG Total = IO_COUNTERS_CALLS * IO_COUNTERS_PORT_CHUNK;
     SYSTEM_PERFORMANCE_INFORMATION SystemBefore, SystemAfter;
-    HANDLE Server, Client = INVALID_HANDLE_VALUE, Port = NULL;
+    HANDLE Server, Client = INVALID_HANDLE_VALUE, Event = NULL, Port = NULL;
     IO_COUNTERS Before, After;
-    BOOLEAN Outstanding = FALSE;
     PUCHAR Buffer = NULL;
     WCHAR Name[64];
 
@@ -135,9 +152,13 @@ Test_CompletionPort(void)
     if (Server == INVALID_HANDLE_VALUE)
         return;
 
-    Client = CreateFileW(Name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    Client = CreateFileW(Name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     ok(Client != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
     if (Client == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Event != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (Event == NULL)
         goto Cleanup;
     Port = CreateIoCompletionPort(Server, NULL, 1, 0);
     ok(Port != NULL, "CreateIoCompletionPort failed with %lu\n", GetLastError());
@@ -149,7 +170,7 @@ Test_CompletionPort(void)
         goto Cleanup;
 
     if (!QueryCounters(&SystemBefore, &Before) ||
-        !MovePendedBytes(Server, Client, Port, FALSE, Buffer, &Outstanding) ||
+        !MovePendedBytes(Server, Client, Event, Port, FALSE, Buffer) ||
         !QueryCounters(&SystemAfter, &After))
     {
         goto Cleanup;
@@ -160,7 +181,7 @@ Test_CompletionPort(void)
        "System read bytes went from %I64d to %I64d\n", SystemBefore.IoReadTransferCount.QuadPart, SystemAfter.IoReadTransferCount.QuadPart);
 
     if (!QueryCounters(&SystemBefore, &Before) ||
-        !MovePendedBytes(Server, Client, Port, TRUE, Buffer, &Outstanding) ||
+        !MovePendedBytes(Server, Client, Event, Port, TRUE, Buffer) ||
         !QueryCounters(&SystemAfter, &After))
     {
         goto Cleanup;
@@ -176,8 +197,9 @@ Cleanup:
     CloseHandle(Server);
     if (Port != NULL)
         CloseHandle(Port);
-    /* A request that never came back may still use the buffer */
-    if (Buffer != NULL && !Outstanding)
+    if (Event != NULL)
+        CloseHandle(Event);
+    if (Buffer != NULL && IoCountersPending == 0)
         VirtualFree(Buffer, 0, MEM_RELEASE);
 }
 
