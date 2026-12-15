@@ -19,6 +19,7 @@
 #define HV_HALT_MICROSECONDS 500
 /* Kernel timers come up to a clock tick late, so the thread wakes this much before the guest's timer is due */
 #define HV_WAKE_AHEAD_MICROSECONDS 1500
+#define HV_POLL_MICROSECONDS 50
 
 #define HV_ARCH_CAP_ITS_NO (1ULL << 62)
 
@@ -193,7 +194,7 @@ vcpu_notify_event(
     {
         int Processor = vcpu->hostcpu;
 
-        if (Processor != curcpu)
+        if (Processor != curcpu && ReadAcquire(&vcpu->Polling) == 0)
             ipi_cpu(Processor, 0);
     }
     else if (State == VCPU_SLEEPING)
@@ -216,7 +217,7 @@ HvpNotifyFromInterrupt(
     {
         int Processor = vcpu->hostcpu;
 
-        if (Processor != curcpu)
+        if (Processor != curcpu && ReadAcquire(&vcpu->Polling) == 0)
             ipi_cpu(Processor, 0);
     }
     return State != VCPU_SLEEPING;
@@ -665,6 +666,19 @@ HvpProcessEvents(
     }
 }
 
+/* Whether the guest has an NMI or an interrupt it can take, which ends its halt */
+static
+BOOLEAN
+HvpGuestWakes(
+    _In_ struct vcpu *vcpu,
+    _In_ BOOLEAN InterruptsEnabled)
+{
+    if (vm_nmi_pending(vcpu))
+        return TRUE;
+    return InterruptsEnabled &&
+           (vm_extint_pending(vcpu) || (vcpu->vm->LocalApic && vlapic_pending_intr(vcpu->vlapic, NULL)));
+}
+
 static
 BOOLEAN
 HvpWakeConditionMet(
@@ -675,10 +689,7 @@ HvpWakeConditionMet(
         return TRUE;
     if (vcpu->WaitForSipi)
         return FALSE;
-    if (vm_nmi_pending(vcpu))
-        return TRUE;
-    return InterruptsEnabled &&
-           (vm_extint_pending(vcpu) || (vcpu->vm->LocalApic && vlapic_pending_intr(vcpu->vlapic, NULL)));
+    return HvpGuestWakes(vcpu, InterruptsEnabled);
 }
 
 static
@@ -720,6 +731,75 @@ HvpTimeLeft(
         return MAXLONG64;
     Now = __rdtsc();
     return Limit > Now ? (int64_t)(Limit - Now) : 0;
+}
+
+/* The guest stays in its HLT state for a while, and past its timer's deadline when that comes first */
+static
+void
+HvpBeginHalt(
+    _In_ struct vcpu *vcpu)
+{
+    ULONG64 Deadline;
+
+    ASSERT(vcpu->Halted);
+    vcpu->HaltInGuest = 1;
+    vcpu->HaltLimit = __rdtsc() + HvpMicroseconds(HV_HALT_MICROSECONDS);
+    if (vcpu->vlapic->callout.Pending)
+    {
+        Deadline = vcpu->vlapic->callout.Deadline;
+        if (Deadline < vcpu->HaltLimit + HvpMicroseconds(HV_WAKE_AHEAD_MICROSECONDS))
+            vcpu->HaltLimit = max(vcpu->HaltLimit, Deadline + HvpMicroseconds(10));
+    }
+}
+
+/*
+ * Called by the engine on a halt of the guest, before it leaves its run loop. A guest with a local APIC
+ * halts in place; anything its owner has to see sets reqidle, which ends the run as before.
+ */
+bool
+HvpHaltInPlace(
+    struct vcpu *vcpu)
+{
+    if (!vcpu->vm->LocalApic)
+        return false;
+    vcpu->Halted = TRUE;
+    HvpBeginHalt(vcpu);
+    return true;
+}
+
+/*
+ * Waits a short while in the host for a guest that has just halted to be woken, which then takes no IPI:
+ * a sender that sees Polling leaves the event to this loop. Returns true when the halt is over because the
+ * guest has an NMI or an interrupt to take; anything else that ends the wait leaves the guest halted.
+ */
+bool
+HvpPollHalt(
+    struct vcpu *vcpu,
+    bool InterruptsEnabled)
+{
+    ULONG64 End = __rdtsc() + HvpMicroseconds(HV_POLL_MICROSECONDS);
+    BOOLEAN Wake;
+    LONG Previous;
+
+    ASSERT(vcpu->HaltInGuest);
+    Previous = InterlockedExchange(&vcpu->Polling, 1);
+    ASSERT(Previous == 0);
+    for (;;)
+    {
+        HvpTimeLeft(vcpu);
+        Wake = HvpGuestWakes(vcpu, InterruptsEnabled);
+        if (Wake || vcpu->reqidle || vcpu->vm->suspend || vcpu_should_yield(vcpu) || __rdtsc() >= End)
+            break;
+        YieldProcessor();
+    }
+    Previous = InterlockedExchange(&vcpu->Polling, 0);
+    ASSERT(Previous == 1);
+    /* A sender that still saw the flag sent no IPI, so look again now that it is clear */
+    if (!Wake)
+        Wake = HvpGuestWakes(vcpu, InterruptsEnabled);
+    if (Wake)
+        vcpu->HaltInGuest = 0;
+    return Wake;
 }
 
 static
@@ -1173,16 +1253,7 @@ HvpRunVp(
                 continue;
         }
         if (vcpu->Halted)
-        {
-            vcpu->HaltInGuest = 1;
-            vcpu->HaltLimit = __rdtsc() + HvpMicroseconds(HV_HALT_MICROSECONDS);
-            if (vcpu->vlapic->callout.Pending)
-            {
-                Value = vcpu->vlapic->callout.Deadline;
-                if (Value < vcpu->HaltLimit + HvpMicroseconds(HV_WAKE_AHEAD_MICROSECONDS))
-                    vcpu->HaltLimit = max(vcpu->HaltLimit, Value + HvpMicroseconds(10));
-            }
-        }
+            HvpBeginHalt(vcpu);
 
         HvpResumeTime(vm);
         if (ReadNoFence64(&vcpu->TscAdjust) != 0)

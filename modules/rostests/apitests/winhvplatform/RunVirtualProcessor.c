@@ -330,6 +330,97 @@ TestInterrupt(VOID)
     DeleteGuest(&Guest);
 }
 
+typedef struct _REQUEST
+{
+    PGUEST Guest;
+    volatile LONG Done;
+} REQUEST, *PREQUEST;
+
+/* Requests the interrupt once the guest says it is about to halt */
+static
+DWORD
+WINAPI
+RequestWhenHalting(
+    _In_ PVOID Parameter)
+{
+    PREQUEST Request = Parameter;
+    WHV_INTERRUPT_CONTROL Interrupt = { 0 };
+
+    while (*(volatile UCHAR *)(Request->Guest->Memory + 0x2000) == 0 && !Request->Done)
+        YieldProcessor();
+
+    Interrupt.Type = WHvX64InterruptTypeFixed;
+    Interrupt.DestinationMode = WHvX64InterruptDestinationModePhysical;
+    Interrupt.TriggerMode = WHvX64InterruptTriggerModeEdge;
+    Interrupt.Destination = 0;
+    Interrupt.Vector = 0x40;
+    return (DWORD)WHvRequestInterrupt(Request->Guest->Partition, &Interrupt, sizeof(Interrupt));
+}
+
+/* An interrupt requested by another thread while the processor runs ends the guest's halt */
+static
+VOID
+TestInterruptFromAnotherThread(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0xC6, 0x06, 0x00, 0x20, 0x01,       /* mov byte [2000h], 1 */
+        0xFB,                               /* sti */
+        0xF4,                               /* hlt */
+        0xE6, 0x80,                         /* out 80h, al */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Handler[] =
+    {
+        0xB0, 0x77,                         /* mov al, 77h */
+        0xCF                                /* iret */
+    };
+    static ULONG Apic[1024];
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    REQUEST Request = { 0 };
+    UINT32 Written = 0;
+    DWORD Result = MAXDWORD;
+    HANDLE Thread;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, TRUE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Code, sizeof(Code));
+    CopyMemory(Guest.Memory + 0x3000, Handler, sizeof(Handler));
+    *(USHORT *)(Guest.Memory + 0x40 * 4) = 0x3000;
+    *(USHORT *)(Guest.Memory + 0x40 * 4 + 2) = 0;
+
+    ok_hr(WHvGetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic), &Written), S_OK);
+    Apic[0xF0 / 4] |= 0x100;
+    ok_hr(WHvSetVirtualProcessorInterruptControllerState2(Guest.Partition, 0, Apic, sizeof(Apic)), S_OK);
+
+    Request.Guest = &Guest;
+    Thread = CreateThread(NULL, 0, RequestWhenHalting, &Request, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread == NULL)
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64IoPortAccess);
+    ok_int(Exit.IoPortAccess.PortNumber, 0x80);
+    ok_int((int)(Exit.IoPortAccess.Rax & 0xFF), 0x77);
+    ok_int(Guest.Memory[0x2000], 1);
+
+    InterlockedExchange(&Request.Done, 1);
+    ok_int(WaitForSingleObject(Thread, INFINITE), WAIT_OBJECT_0);
+    ok(GetExitCodeThread(Thread, &Result), "GetExitCodeThread failed with %lu\n", GetLastError());
+    ok_hr((HRESULT)Result, S_OK);
+    CloseHandle(Thread);
+
+    DeleteGuest(&Guest);
+}
+
 /* 64-bit code in the first 2 MB, with the page of the local APIC at its usual address */
 static
 VOID
@@ -746,6 +837,7 @@ START_TEST(RunVirtualProcessor)
     TestPortAndHalt();
     TestMemoryAndCpuid();
     TestInterrupt();
+    TestInterruptFromAnotherThread();
     TestLongMode();
     TestCpuidStates();
     TestUnmap();
