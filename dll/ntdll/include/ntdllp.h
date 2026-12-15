@@ -88,7 +88,8 @@ extern HANDLE LdrpShutdownThreadId;
 extern UNICODE_STRING LdrpKnownDllPath;
 extern PLDR_DATA_TABLE_ENTRY LdrpGetModuleHandleCache, LdrpLoadedDllHandleCache;
 extern BOOLEAN RtlpPageHeapEnabled;
-extern ULONG RtlpDphGlobalFlags;
+extern PVOID NtDllBase;
+extern PULONG RtlpVerifierPageHeapFlags;
 extern BOOLEAN g_ShimsEnabled;
 extern PVOID g_pShimEngineModule;
 extern PVOID g_pfnSE_DllLoaded;
@@ -107,6 +108,7 @@ RtlpGetExtendedParameterZeroBits(
 
 /* ldrinit.c */
 NTSTATUS NTAPI LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL);
+NTSTATUS NTAPI LdrpInvokeProcessAttach(IN PLDR_DATA_TABLE_ENTRY LdrEntry);
 VOID NTAPI LdrpInitializeThread(IN PCONTEXT Context);
 NTSTATUS NTAPI LdrpInitializeTls(VOID);
 NTSTATUS NTAPI LdrpHandleTlsData(IN PLDR_DATA_TABLE_ENTRY LdrEntry);
@@ -124,6 +126,7 @@ VOID NTAPI LdrpValidateImageForMp(IN PLDR_DATA_TABLE_ENTRY LdrDataTableEntry);
 VOID NTAPI LdrpEnsureLoaderLockIsHeld(VOID);
 NTSTATUS LdrpArchRegisterScp(PLDR_DATA_TABLE_ENTRY Entry);
 VOID LdrpArchUnregisterScp(PLDR_DATA_TABLE_ENTRY Entry);
+NTSTATUS LdrpArchVerifierExceptionStatus(NTSTATUS ExceptionStatus);
 NTSTATUS NTAPI LdrpProcessLoadConfig(IN PLDR_DATA_TABLE_ENTRY LdrEntry);
 #ifdef _M_AMD64
 NTSTATUS LdrpInitializeAmd64Guard(PLDR_DATA_TABLE_ENTRY Entry);
@@ -343,7 +346,7 @@ LdrpInitializeApplicationVerifierPackage(IN HANDLE KeyHandle,
                                          IN BOOLEAN ReadAdvancedOptions);
 
 NTSTATUS NTAPI
-AVrfInitializeVerifier(VOID);
+AVrfInitializeVerifier(BOOLEAN InitializeProviders);
 
 VOID NTAPI
 AVrfDllLoadNotification(IN PLDR_DATA_TABLE_ENTRY LdrEntry);

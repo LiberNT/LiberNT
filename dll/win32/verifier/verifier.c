@@ -8,6 +8,10 @@
 #include <ndk/rtlfuncs.h>
 #include <libernt/verifier.h>
 
+BOOL
+NTAPI
+AVrfpInitializeEngine(_Inout_ PRTL_VERIFIER_HELPER_TABLE *HelperTablePointer);
+
 #if 0
 #define PROVIDER_PREFIX "AVRF"
 #else
@@ -17,7 +21,27 @@
 
 VOID NTAPI AVrfpDllLoadCallback(PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PVOID Reserved);
 VOID NTAPI AVrfpDllUnloadCallback(PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PVOID Reserved);
+typedef DWORD (WINAPI *AVRF_WIN32_THREAD_START_ROUTINE)(PVOID);
+
 VOID NTAPI AVrfpNtdllHeapFreeCallback(PVOID AllocationBase, SIZE_T AllocationSize);
+
+NTSTATUS NTAPI AVrfpRtlInitializeCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
+NTSTATUS NTAPI AVrfpRtlInitializeCriticalSectionAndSpinCount(PRTL_CRITICAL_SECTION CriticalSection, ULONG SpinCount);
+NTSTATUS NTAPI AVrfpRtlInitializeCriticalSectionEx(PRTL_CRITICAL_SECTION CriticalSection, ULONG SpinCount, ULONG Flags);
+NTSTATUS NTAPI AVrfpRtlDeleteCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
+NTSTATUS NTAPI AVrfpRtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
+LOGICAL NTAPI AVrfpRtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
+NTSTATUS NTAPI AVrfpRtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSection);
+LOGICAL NTAPI AVrfpRtlFreeHeap(HANDLE HeapHandle, ULONG Flags, PVOID BaseAddress);
+HANDLE WINAPI AVrfpCreateThread(PVOID ThreadAttributes, SIZE_T StackSize, AVRF_WIN32_THREAD_START_ROUTINE StartAddress, PVOID Parameter, DWORD CreationFlags, PDWORD ThreadId);
+VOID WINAPI AVrfpExitThread(DWORD ExitCode);
+BOOL WINAPI AVrfpCloseHandle(HANDLE Handle);
+DWORD WINAPI AVrfpWaitForMultipleObjects(DWORD Count, const HANDLE *Handles, BOOL WaitAll, DWORD Milliseconds);
+DWORD WINAPI AVrfpWaitForMultipleObjectsEx(DWORD Count, const HANDLE *Handles, BOOL WaitAll, DWORD Milliseconds, BOOL Alertable);
+BOOL WINAPI AVrfpSetEvent(HANDLE Handle);
+BOOL WINAPI AVrfpTerminateThread(HANDLE Thread, DWORD ExitCode);
+BOOL WINAPI AVrfpVirtualFree(PVOID BaseAddress, SIZE_T Size, DWORD FreeType);
+VOID NTAPI AVrfpCheckDllUnload(PWSTR DllName, PVOID DllBase, SIZE_T DllSize);
 
 // DPFLTR_VERIFIER_ID
 
@@ -33,6 +57,14 @@ AVrfpLdrGetProcedureAddress(
 static RTL_VERIFIER_THUNK_DESCRIPTOR AVrfpNtdllThunks[] =
 {
     { "LdrGetProcedureAddress", NULL, AVrfpLdrGetProcedureAddress },
+    { "RtlInitializeCriticalSection", NULL, AVrfpRtlInitializeCriticalSection },
+    { "RtlInitializeCriticalSectionAndSpinCount", NULL, AVrfpRtlInitializeCriticalSectionAndSpinCount },
+    { "RtlInitializeCriticalSectionEx", NULL, AVrfpRtlInitializeCriticalSectionEx },
+    { "RtlDeleteCriticalSection", NULL, AVrfpRtlDeleteCriticalSection },
+    { "RtlEnterCriticalSection", NULL, AVrfpRtlEnterCriticalSection },
+    { "RtlTryEnterCriticalSection", NULL, AVrfpRtlTryEnterCriticalSection },
+    { "RtlLeaveCriticalSection", NULL, AVrfpRtlLeaveCriticalSection },
+    { "RtlFreeHeap", NULL, AVrfpRtlFreeHeap },
     { NULL }
 };
 
@@ -41,6 +73,14 @@ FARPROC WINAPI AVrfpGetProcAddress(IN HMODULE hModule, IN LPCSTR lpProcName);
 static RTL_VERIFIER_THUNK_DESCRIPTOR AVrfpKernel32Thunks[] =
 {
     { "GetProcAddress", NULL, AVrfpGetProcAddress },
+    { "CreateThread", NULL, AVrfpCreateThread },
+    { "ExitThread", NULL, AVrfpExitThread },
+    { "CloseHandle", NULL, AVrfpCloseHandle },
+    { "WaitForMultipleObjects", NULL, AVrfpWaitForMultipleObjects },
+    { "WaitForMultipleObjectsEx", NULL, AVrfpWaitForMultipleObjectsEx },
+    { "SetEvent", NULL, AVrfpSetEvent },
+    { "TerminateThread", NULL, AVrfpTerminateThread },
+    { "VirtualFree", NULL, AVrfpVirtualFree },
     { NULL }
 };
 
@@ -80,6 +120,10 @@ BOOL WINAPI DllMain(HANDLE hInstance, DWORD dwReason, LPVOID lpReserved)
     case DLL_PROCESS_VERIFIER:
         *(PRTL_VERIFIER_PROVIDER_DESCRIPTOR*)lpReserved = &AVrfpProvider;
         break;
+    case DLL_PROCESS_VERIFIER_TABLE:
+        /* The loader mini-loaded the engine before the process heap exists;
+           exchange the helper table contents without any memory allocation */
+        return AVrfpInitializeEngine((PRTL_VERIFIER_HELPER_TABLE*)lpReserved);
     }
     return TRUE;
 }
@@ -95,12 +139,43 @@ VOID NTAPI AVrfpDllLoadCallback(PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PV
 VOID NTAPI AVrfpDllUnloadCallback(PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PVOID Reserved)
 {
     DbgPrint(PROVIDER_PREFIX ": unloading %ws\n", DllName);
+    AVrfpCheckDllUnload(DllName, DllBase, DllSize);
 }
 
 VOID NTAPI AVrfpNtdllHeapFreeCallback(PVOID AllocationBase, SIZE_T AllocationSize)
 {
     DbgPrint(PROVIDER_PREFIX ": Heap free 0x%x @ %p\n", AllocationSize, AllocationBase);
     /* TODO: Sanity checks */
+}
+
+static
+BOOLEAN
+AVrfpAsciiStringsEqual(PCSTR Left, PCSTR Right)
+{
+    while (*Left && *Left == *Right)
+    {
+        Left++;
+        Right++;
+    }
+    return *Left == *Right;
+}
+
+PVOID
+NTAPI
+AVrfpGetOriginalThunk(PCSTR ThunkName)
+{
+    PRTL_VERIFIER_DLL_DESCRIPTOR DllDescriptor;
+    PRTL_VERIFIER_THUNK_DESCRIPTOR ThunkDescriptor;
+
+    for (DllDescriptor = AVrfpDllDescriptors; DllDescriptor->DllName; ++DllDescriptor)
+    {
+        for (ThunkDescriptor = DllDescriptor->DllThunks; ThunkDescriptor->ThunkName; ++ThunkDescriptor)
+        {
+            if (AVrfpAsciiStringsEqual(ThunkDescriptor->ThunkName, ThunkName))
+                return ThunkDescriptor->ThunkOldAddress;
+        }
+    }
+    return NULL;
 }
 
 PVOID AVrfpFindReplacementThunk(PVOID Proc)
