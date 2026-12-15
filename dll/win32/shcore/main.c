@@ -3051,11 +3051,57 @@ HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_devi
 /*************************************************************************
  * CreateRandomAccessStreamOverStream        [SHCORE.@]
  */
+#ifdef __REACTOS__
+static FARPROC get_storage_proc(const char *name)
+{
+    HMODULE module = LoadLibraryExW(L"windows.storage.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    return module ? GetProcAddress(module, name) : NULL;
+}
+#endif
+
 HRESULT WINAPI CreateRandomAccessStreamOverStream(IStream *stream, BSOS_OPTIONS options, REFIID riid, void **ppv)
 {
+#ifdef __REACTOS__
+    HRESULT (WINAPI *create)(IStream *, DWORD, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateRandomAccessStreamOverStream");
+
+    TRACE("(%p, %d, %s, %p)\n", stream, options, debugstr_guid(riid), ppv);
+
+    return create ? create(stream, options, riid, ppv) : E_NOTIMPL;
+#else
     FIXME("(%p, %d, %s, %p) stub\n", stream, options, debugstr_guid(riid), ppv);
     return E_NOTIMPL;
+#endif
 }
+
+#ifdef __REACTOS__
+/*************************************************************************
+ * CreateRandomAccessStreamOnFile        [SHCORE.@]
+ */
+HRESULT WINAPI CreateRandomAccessStreamOnFile(PCWSTR path, DWORD mode, REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(PCWSTR, DWORD, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateRandomAccessStreamOnFile");
+
+    TRACE("(%s, %#lx, %s, %p)\n", debugstr_w(path), mode, debugstr_guid(riid), ppv);
+
+    return create ? create(path, mode, riid, ppv) : E_NOTIMPL;
+}
+
+/*************************************************************************
+ * CreateStreamOverRandomAccessStream        [SHCORE.@]
+ */
+HRESULT WINAPI CreateStreamOverRandomAccessStream(IUnknown *stream, REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(IUnknown *, REFIID, void **) =
+        (void *)get_storage_proc("StorageCreateStreamOverRandomAccessStream");
+
+    TRACE("(%p, %s, %p)\n", stream, debugstr_guid(riid), ppv);
+
+    return create ? create(stream, riid, ppv) : E_NOTIMPL;
+}
+#endif
 
 LSTATUS WINAPI SHRegGetValueFromHKCUHKLM(PCWSTR path, PCWSTR value, SRRF flags,
                                          DWORD *type, void *data, DWORD *size)
