@@ -282,18 +282,16 @@ CcDirtyFlushBatch(
     CC_ASSERT(Batch->End > Start && Batch->End - Start <= (ULONG64)CC_FLUSH_BATCH_VIEWS * CC_VIEW_SIZE);
     CC_ASSERT(Batch->End - Start == (ULONG64)Batch->Pages << PAGE_SHIFT);
 
+    Status = STATUS_SUCCESS;
     if (Batch->LogRoutine != NULL)
+        Status = CcBcbBeginWrite(Map, Start, Batch->End, Batch->LogRoutine, Batch->LogContext, &Batch->LoggedLsn);
+
+    if (NT_SUCCESS(Status))
     {
-        ULONG64 Lsn = CcBcbNewestLsn(Map, Start, Batch->End);
-
-        if (Lsn > Batch->LoggedLsn)
-        {
-            Batch->LogRoutine(Batch->LogContext, Lsn);
-            Batch->LoggedLsn = Lsn;
-        }
+        Status = Map->Ops.Flush(Map->Context, Start, (ULONG)(Batch->End - Start));
+        if (Batch->LogRoutine != NULL)
+            CcBcbEndWrite(Map);
     }
-
-    Status = Map->Ops.Flush(Map->Context, Start, (ULONG)(Batch->End - Start));
     for (i = Batch->Count; i-- > 0;)
     {
         CC_RESOURCE_RELEASE(&Batch->Range[i].View->IoResource);
@@ -327,6 +325,7 @@ CcDirtyFlushHeld(
     _In_ ULONG MaximumPages,
     _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
     _In_opt_ PVOID LogContext,
+    _Out_opt_ PULONG64 LoggedLsn,
     _Out_opt_ PULONG PagesFlushed)
 {
     PCC_CACHE Cache = Map->Cache;
@@ -429,6 +428,8 @@ CcDirtyFlushHeld(
     if (PagesFlushed != NULL)
         *PagesFlushed = Flushed;
 
+    if (LoggedLsn != NULL)
+        *LoggedLsn = Batch.LoggedLsn;
     return FirstError;
 }
 
@@ -443,7 +444,7 @@ CcDirtyFlush(
     NTSTATUS Status;
 
     CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
-    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, NULL, NULL, PagesFlushed);
+    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, NULL, NULL, NULL, PagesFlushed);
     CC_RESOURCE_RELEASE(&Map->FlushResource);
     return Status;
 }
@@ -461,12 +462,13 @@ CcMapFlush(
     ULONG64 End = (Length == (ULONG64)-1 || FileOffset + Length < FileOffset) ? (ULONG64)-1
                                                                               : FileOffset + Length;
     ULONG64 Generation;
+    ULONG64 LoggedLsn;
     ULONG Flushed = 0;
     NTSTATUS Status;
 
     CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
     Generation = CcBcbBeginFlush(Map);
-    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, LogRoutine, LogContext, &Flushed);
+    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, LogRoutine, LogContext, &LoggedLsn, &Flushed);
 
     if (NT_SUCCESS(Status) && MaximumPages == ~0u)
     {
@@ -477,7 +479,7 @@ CcMapFlush(
         if (Flushed != 0)
             CcBcbRetireWritten(Map, Generation);
         if (!NT_SUCCESS(Status) && MaximumPages == ~0u && LogRoutine != NULL)
-            CcBcbFailFlush(Map, FileOffset, End, Generation);
+            CcBcbFailFlush(Map, FileOffset, End, Generation, LoggedLsn);
     }
     CC_RESOURCE_RELEASE(&Map->FlushResource);
 

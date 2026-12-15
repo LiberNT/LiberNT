@@ -823,6 +823,8 @@ TestFlushSamePage(void)
     while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
         sched_yield();
     CHECK(Log.Count == 1 && Log.Lsn[0] == 100 && Log.WritesBefore[0] == 0);
+    CHECK(!CcBcbTryPin(Writer.Bcb));
+    CHECK(Writer.Bcb->PinCount == 0);
     Error = pthread_create(&WriterThread, NULL, RedirtyThread, &Writer);
     CHECK(Error == 0);
     if (Error == 0)
@@ -839,6 +841,11 @@ TestFlushSamePage(void)
     CHECK(Flush.Status == STATUS_SUCCESS && Flush.Flushed == 1 && Writer.Status == STATUS_SUCCESS);
     CHECK(File.DiskWrites == 1 && File.Disk[64] == 0x11 && Log.Count == 1);
     CHECK(Map.DirtyPages == 1 && File.Pages[64] == 0x22);
+    CHECK(CcBcbPin(Writer.Bcb));
+    FlushThread(&Flush);
+    CHECK(Flush.Status == STATUS_CANT_WAIT && Flush.Flushed == 0);
+    CHECK(File.DiskWrites == 1 && Map.DirtyPages == 1 && Writer.Bcb->NewestLsn == 200);
+    CcBcbUnpin(Writer.Bcb);
     FlushThread(&Flush);
     CHECK(Flush.Status == STATUS_SUCCESS && Flush.Flushed == 1);
     CHECK(Log.Count == 2 && Log.Lsn[1] == 200 && Log.WritesBefore[1] == 1);
