@@ -913,6 +913,8 @@ PDEVOBJ_bDynamicModeChange(
     /* Switch DirectDraw mode */
     PDEVOBJ_vSwitchDirectDraw(ppdev, ppdev2);
 
+    InterlockedIncrement((PLONG)&GdiHandleTable->flDeviceUniq);
+
     EngReleaseSemaphore(ppdevSecond->hsemPointer);
     EngReleaseSemaphore(ppdevFirst->hsemPointer);
     return TRUE;
@@ -2048,4 +2050,20 @@ PDEVOBJ_sizl(PPDEVOBJ ppdev, PSIZEL psizl)
         psizl->cy = ppdev->gdiinfo.ulVertRes;
     }
     return psizl;
+}
+
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm)
+{
+    /* Every mode change exchanges gdiinfo under this lock, and nobody locks a DC while holding it */
+    EngAcquireSemaphore(ppdev->hsemPointer);
+    pszlPixel->cx = ppdev->gdiinfo.ulHorzRes;
+    pszlPixel->cy = ppdev->gdiinfo.ulVertRes;
+    pszlMm->cx = ppdev->gdiinfo.ulHorzSize;
+    pszlMm->cy = ppdev->gdiinfo.ulVertSize;
+    EngReleaseSemaphore(ppdev->hsemPointer);
 }

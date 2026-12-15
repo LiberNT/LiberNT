@@ -188,6 +188,8 @@ HCELL_INDEX NTAPI CmpFindSecurityCellByDescriptor(
     _In_ HSTORAGE_TYPE StorageType,
     _In_reads_bytes_(Length) PVOID Descriptor,
     _In_ ULONG Length);
+BOOLEAN NTAPI CmpIsSecurityCellValid(_In_ PHHIVE Hive,
+                                     _In_ PCM_KEY_SECURITY Security);
 VOID NTAPI CmpPopulateSecurityCache(_In_ PCMHIVE Hive,
                                     _In_ HCELL_INDEX Anchor);
 VOID NTAPI CmpForgetCachedSecurity(_In_ PCM_KEY_SECURITY_CACHE Cached);

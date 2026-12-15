@@ -22,6 +22,7 @@
 #include "shelldesktop.h"
 
 #include <dbt.h>
+#include <dwmapi.h>
 #include <atlsimpcoll.h>
 
 #define TIMER_ID_SLIDESHOW 1
@@ -55,6 +56,8 @@ class CDesktopBrowser :
 private:
     HACCEL m_hAccel;
     HWND m_hWndShellView;
+    HWND m_hWndRaised;
+    BOOL m_bRaised;
     CComPtr<IShellDesktopTray> m_Tray;
     CComPtr<IShellView>        m_ShellView;
 
@@ -71,6 +74,10 @@ private:
 
     LRESULT _NotifyTray(UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _Resize();
+    BOOL _EnsureRaisedDesktop();
+    void _SwapParents(HWND hwndFrom, HWND hwndTo);
+    void _Raise(BOOL bRaise);
+    static LRESULT CALLBACK s_RaisedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _GetWindowRect(RECT *prc);
     HRESULT _AllocEmpty(BSTR *pbstr);
     int _FindProperty(BSTR Property);
@@ -204,6 +211,7 @@ public:
     LRESULT OnDeviceChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnShowOptionsDlg(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSaveState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnRaiseDesktop(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     void ScheduleSlideshow();
@@ -224,6 +232,7 @@ BEGIN_MSG_MAP(CBaseBar)
     MESSAGE_HANDLER(WM_DEVICECHANGE, OnDeviceChange)
     MESSAGE_HANDLER(WM_PROGMAN_OPENSHELLSETTINGS, OnShowOptionsDlg)
     MESSAGE_HANDLER(WM_PROGMAN_SAVESTATE, OnSaveState)
+    MESSAGE_HANDLER(WM_PROGMAN_RAISEDESKTOP, OnRaiseDesktop)
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
     MESSAGE_HANDLER(WM_TIMER, OnTimer)
 END_MSG_MAP()
@@ -338,6 +347,8 @@ END_CONNECTION_POINT_MAP()
 CDesktopBrowser::CDesktopBrowser():
     m_hAccel(NULL),
     m_hWndShellView(NULL),
+    m_hWndRaised(NULL),
+    m_bRaised(FALSE),
     m_hwndChangeNotifyServer(NULL),
     m_dwDrives(::GetLogicalDrives()),
     m_hPortableDeviceNotify(NULL),
@@ -419,8 +430,142 @@ HRESULT CDesktopBrowser::_Resize()
     if (hwndListView)
         ::SendMessageW(hwndListView, LVM_SETWORKAREAS, WorkAreas.Count, WorkAreas.Count ? (LPARAM)WorkAreas.Areas : 0);
     ::MoveWindow(m_hWnd, rcNewSize.left, rcNewSize.top, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
+    if (m_bRaised)
+        ::MoveWindow(m_hWndRaised, rcNewSize.left, rcNewSize.top, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
     ::MoveWindow(m_hWndShellView, 0, 0, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
     return S_OK;
+}
+
+static BOOL CALLBACK FindCoveringWindow(HWND hwnd, LPARAM lParam)
+{
+    MONITORINFO MonitorInfo = { sizeof(MonitorInfo) };
+    DWORD ExStyle = (DWORD)::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    DWORD Cloaked = 0;
+    RECT rc, rcUnion;
+
+    if (!(ExStyle & WS_EX_TOPMOST) || (ExStyle & WS_EX_TRANSPARENT) || !::IsWindowVisible(hwnd) || ::IsIconic(hwnd))
+        return TRUE;
+    if ((::GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_MINIMIZEBOX) && ::IsWindowEnabled(hwnd) && !::IsHungAppWindow(hwnd))
+        return TRUE;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &Cloaked, sizeof(Cloaked))) && Cloaked)
+        return TRUE;
+    if (!::GetWindowRect(hwnd, &rc) ||
+        !::GetMonitorInfoW(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &MonitorInfo))
+    {
+        return TRUE;
+    }
+    if (!::UnionRect(&rcUnion, &rc, &MonitorInfo.rcMonitor) || !::EqualRect(&rcUnion, &rc))
+        return TRUE;
+
+    *(BOOL *)lParam = TRUE;
+    return FALSE;
+}
+
+LRESULT CALLBACK CDesktopBrowser::s_RaisedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    CDesktopBrowser *pThis = (CDesktopBrowser *)::GetWindowLongPtrW(hwnd, 0);
+
+    switch (uMsg)
+    {
+        case WM_DESTROY:
+            ::RemovePropW(hwnd, L"NonRudeHWND");
+            ::RemovePropW(hwnd, L"DesktopWindow");
+            break;
+
+        case WM_SIZE:
+            if (wParam == SIZE_MINIMIZED)
+                ::ShowWindow(hwnd, SW_RESTORE);
+            return 0;
+
+        case WM_SETFOCUS:
+        case WM_ERASEBKGND:
+        case WM_COMMAND:
+        case WM_NOTIFY:
+        case WM_CLOSE:
+            if (pThis)
+                return ::SendMessageW(pThis->m_hWnd, uMsg, wParam, lParam);
+            break;
+    }
+
+    if (uMsg >= WM_USER && pThis)
+        return ::SendMessageW(pThis->m_hWnd, uMsg, wParam, lParam);
+    return ::DefWindowProcW(hwnd, uMsg, wParam, lParam);
+}
+
+BOOL CDesktopBrowser::_EnsureRaisedDesktop()
+{
+    if (m_hWndRaised)
+        return TRUE;
+
+    m_hWndRaised = ::SHCreateWorkerWindowW(s_RaisedWndProc, NULL, WS_EX_TOOLWINDOW, WS_POPUP | WS_CLIPCHILDREN, NULL,
+                                           (LONG_PTR)this);
+    if (!m_hWndRaised)
+        return FALSE;
+
+    ::SetPropW(m_hWndRaised, L"NonRudeHWND", (HANDLE)TRUE);
+    ::SetPropW(m_hWndRaised, L"DesktopWindow", (HANDLE)TRUE);
+    return TRUE;
+}
+
+void CDesktopBrowser::_SwapParents(HWND hwndFrom, HWND hwndTo)
+{
+    HWND hwndChild = ::GetWindow(hwndFrom, GW_CHILD);
+
+    while (hwndChild)
+    {
+        HWND hwndNext = ::GetWindow(hwndChild, GW_HWNDNEXT);
+        ::SetParent(hwndChild, hwndTo);
+        hwndChild = hwndNext;
+    }
+}
+
+void CDesktopBrowser::_Raise(BOOL bRaise)
+{
+    const UINT uFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    BOOL bCovered = FALSE;
+    RECT rc;
+
+    if (bRaise == m_bRaised)
+        return;
+
+    if (!bRaise)
+    {
+        _SwapParents(m_hWndRaised, m_hWnd);
+        ::ShowWindow(m_hWndRaised, SW_HIDE);
+        ::SetWindowPos(m_hWndRaised, HWND_NOTOPMOST, 0, 0, 0, 0, uFlags);
+        m_bRaised = FALSE;
+        return;
+    }
+
+    HWND hwndPopup = ::GetLastActivePopup(m_hWnd);
+    if (hwndPopup != m_hWnd)
+    {
+        ::SetForegroundWindow(hwndPopup);
+        return;
+    }
+    if (!_EnsureRaisedDesktop())
+        return;
+
+    /* Windows 11 leaves a topmost full-screen window that cannot be minimized over the desktop */
+    EnumWindows(FindCoveringWindow, (LPARAM)&bCovered);
+    _SwapParents(m_hWnd, m_hWndRaised);
+    ::GetWindowRect(m_hWnd, &rc);
+    ::SetWindowPos(m_hWndRaised, bCovered ? HWND_TOPMOST : HWND_TOP, rc.left, rc.top, rc.right - rc.left,
+                   rc.bottom - rc.top, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    ::SetForegroundWindow(m_hWndRaised);
+    m_bRaised = TRUE;
+}
+
+LRESULT CDesktopBrowser::OnRaiseDesktop(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    if (lParam == 0 || lParam == 1)
+        _Raise(lParam == 0);
+
+    if (wParam)
+        ::PostMessageW((HWND)wParam, TWM_DESKTOPSTATE, 0, !m_bRaised);
+    else
+        _NotifyTray(TWM_DESKTOPSTATE, 0, !m_bRaised);
+    return 0;
 }
 
 HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
@@ -1290,6 +1435,12 @@ LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
     }
     DesktopVolumesStop(m_Volumes);
     m_Volumes = NULL;
+    if (m_hWndRaised)
+    {
+        ::DestroyWindow(m_hWndRaised);
+        m_hWndRaised = NULL;
+        m_bRaised = FALSE;
+    }
     KillTimer(TIMER_ID_SLIDESHOW);
     bHandled = FALSE;
     return 0;

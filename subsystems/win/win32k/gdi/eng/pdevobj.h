@@ -256,6 +256,13 @@ PDEVOBJ_sizl(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL psizl);
 
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm);
+
 BOOL
 NTAPI
 PDEVOBJ_bSwitchMode(

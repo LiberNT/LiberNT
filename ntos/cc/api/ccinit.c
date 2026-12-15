@@ -257,11 +257,13 @@ CcRosFlushDirtyPages(
     {
         PCC_NT_MAP NtMap = CcNtNextDirtyMap();
         ULONG Flushed = 0;
+        PULONG ScanMarker;
 
         if (NtMap == NULL)
             break;
 
-        if (ReadULongNoFence(&NtMap->LazyScan) == Scan)
+        ScanMarker = CalledFromLazy ? &NtMap->LazyScan : &NtMap->ShutdownScan;
+        if (ReadULongNoFence(ScanMarker) == Scan)
         {
             CcNtDereferenceMap(NtMap);
             break;
@@ -291,7 +293,7 @@ CcRosFlushDirtyPages(
 
         Total += Flushed;
         if (Flushed == 0)
-            WriteULongNoFence(&NtMap->LazyScan, Scan);
+            WriteULongNoFence(ScanMarker, Scan);
         CcNtDereferenceMap(NtMap);
     }
 

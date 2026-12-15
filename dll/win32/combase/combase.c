@@ -3488,7 +3488,7 @@ HRESULT WINAPI CoDecrementMTAUsage(CO_MTA_USAGE_COOKIE cookie)
 {
     TRACE("%p\n", cookie);
 
-    apartment_decrement_mta_usage(cookie);
+    apartment_decrement_mta_usage(cookie, TRUE);
     return S_OK;
 }
 
@@ -4031,9 +4031,9 @@ static void com_cleanup_tlsdata(void)
         return;
 
     if (tlsdata->apt)
-        apartment_release(tlsdata->apt);
+        apartment_leave(tlsdata->apt, FALSE);
     if (tlsdata->implicit_mta_cookie)
-        apartment_decrement_mta_usage(tlsdata->implicit_mta_cookie);
+        apartment_decrement_mta_usage(tlsdata->implicit_mta_cookie, FALSE);
 
     if (tlsdata->errorinfo)
         IErrorInfo_Release(tlsdata->errorinfo);

@@ -30,6 +30,7 @@ typedef size_t SIZE_T;
 typedef uintptr_t ULONG_PTR;
 typedef int NTSTATUS;
 typedef ULONG *PULONG;
+#define MAXULONG ((ULONG)~0u)
 typedef ULONG64 *PULONG64;
 typedef UCHAR *PUCHAR;
 typedef KIRQL *PKIRQL;

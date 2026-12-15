@@ -567,16 +567,19 @@ NtGdiSelectClipPath(
     if (!RgnPath)
     {
         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        PATH_UnlockPath(pPath);
         DC_UnlockDc(pdc);
         return FALSE;
     }
 
     pNewPath = PATH_FlattenPath(pPath);
+    if (pNewPath)
+    {
+        success = PATH_PathToRegion(pNewPath, pdcattr->jFillMode, RgnPath);
 
-    success = PATH_PathToRegion(pNewPath, pdcattr->jFillMode, RgnPath);
-
-    PATH_UnlockPath(pNewPath);
-    PATH_Delete(pNewPath->BaseObject.hHmgr);
+        PATH_UnlockPath(pNewPath);
+        PATH_Delete(pNewPath->BaseObject.hHmgr);
+    }
 
     if (success) success = IntGdiExtSelectClipRgn(pdc, RgnPath, Mode) != ERROR;
 

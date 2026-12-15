@@ -168,7 +168,11 @@ static HRESULT COMCAT_UnRegisterClassCategories(
 static HRESULT COMCAT_GetCategoryDesc(HKEY key, LCID lcid, PWCHAR pszDesc,
 				      ULONG buf_wchars)
 {
+#ifdef __REACTOS__
+    WCHAR valname[9];
+#else
     WCHAR valname[5];
+#endif
     HRESULT res;
     DWORD type, size = (buf_wchars - 1) * sizeof(WCHAR);
 

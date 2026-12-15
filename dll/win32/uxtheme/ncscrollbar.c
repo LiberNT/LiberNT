@@ -167,6 +167,41 @@ static BOOL SCROLL_InGlassBand(PDRAW_CONTEXT pcontext, const RECT *r)
     return FALSE;
 }
 
+static void SCROLL_DrawBeneath(PDRAW_CONTEXT pcontext, const RECT *r)
+{
+    /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
+    if (SCROLL_InGlassBand(pcontext, r))
+    {
+        PatBlt(pcontext->hDC, r->left, r->top, r->right - r->left, r->bottom - r->top, BLACKNESS);
+    }
+    else if (pcontext->wi.dwStyle & WS_CHILD)
+    {
+        LONG dx = pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
+        LONG dy = pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
+        RECT Client = *r;
+        POINT Origin;
+
+        FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_WINDOW));
+        OffsetRect(&Client, -dx, -dy);
+        OffsetViewportOrgEx(pcontext->hDC, dx, dy, &Origin);
+        DrawThemeParentBackground(pcontext->hWnd, pcontext->hDC, &Client);
+        SetViewportOrgEx(pcontext->hDC, Origin.x, Origin.y, NULL);
+    }
+    else
+    {
+        FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
+    }
+}
+
+/* The corner between two see-through tracks shows what they show */
+void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r)
+{
+    if (IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, SBP_UPPERTRACKVERT, SCRBS_NORMAL))
+        SCROLL_DrawBeneath(pcontext, r);
+    else
+        FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
+}
+
 static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateId,  SCROLLBARINFO* psbi, int htCurrent, int htDown, int htHot, RECT* r)
 {
     if (r->right <= r->left || r->bottom <= r->top)
@@ -194,30 +229,7 @@ static void SCROLL_ThemeDrawPart(PDRAW_CONTEXT pcontext, int iPartId,int iStateI
     /* A bar shows its parent through its transparent parts, not under its gripper */
     if (iPartId != SBP_GRIPPERHORZ && iPartId != SBP_GRIPPERVERT &&
         IsThemeBackgroundPartiallyTransparent(pcontext->scrolltheme, iPartId, iStateId))
-    {
-        /* On the window's glass the transparent parts show the material: the part blends onto transparent black */
-        if (SCROLL_InGlassBand(pcontext, r))
-        {
-            PatBlt(pcontext->hDC, r->left, r->top, r->right - r->left, r->bottom - r->top, BLACKNESS);
-        }
-        else if (pcontext->wi.dwStyle & WS_CHILD)
-        {
-            LONG dx = pcontext->wi.rcClient.left - pcontext->wi.rcWindow.left;
-            LONG dy = pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top;
-            RECT Client = *r;
-            POINT Origin;
-
-            FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_WINDOW));
-            OffsetRect(&Client, -dx, -dy);
-            OffsetViewportOrgEx(pcontext->hDC, dx, dy, &Origin);
-            DrawThemeParentBackground(pcontext->hWnd, pcontext->hDC, &Client);
-            SetViewportOrgEx(pcontext->hDC, Origin.x, Origin.y, NULL);
-        }
-        else
-        {
-            FillRect(pcontext->hDC, r, GetSysColorBrush(COLOR_BTNFACE));
-        }
-    }
+        SCROLL_DrawBeneath(pcontext, r);
     DrawThemeBackground(pcontext->scrolltheme, pcontext->hDC, iPartId, iStateId, r, NULL);
 }
 

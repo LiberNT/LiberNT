@@ -55,7 +55,14 @@ typedef struct _DWM_BACKDROP_PLAN
     DWM_BACKDROP_EFFECT_KIND Effect;
     DWM_BACKDROP_MASK_KIND Mask;
     ULONG BlurRadius;
+    ULONG Filter;
 } DWM_BACKDROP_PLAN;
+
+/* A plan's Filter is its Gaussian radius, with one of these for another kernel or edge. */
+#define DWM_BACKDROP_FILTER_RADIUS      0x000000FFu
+#define DWM_BACKDROP_FILTER_MIRROR      0x00000100u
+#define DWM_BACKDROP_FILTER_KAWASE      0x00000200u
+#define DWM_BACKDROP_FILTER_PROGRESSIVE 0x00000400u
 
 /* Reserved extension slot for future private LiberNT custom backdrop APIs
  * (acquiring per-window backdrop SRV or binding a custom pixel shader at
@@ -70,19 +77,52 @@ typedef struct _DWM_BACKDROP_CUSTOM_SLOT
 } DWM_BACKDROP_CUSTOM_SLOT;
 
 static inline BOOL
+DwmBackdropIsThemeGlass(const DWM_WIN *Window)
+{
+    return Window->BackdropGlass != 0 && Window->BackdropRegion != 0 &&
+           Window->BackdropType >= DWM_BACKDROP_MAIN && Window->BackdropType <= DWM_BACKDROP_TABBED;
+}
+
+static inline BOOL
+DwmBackdropIsKeyMaterial(const DWM_WIN *Window)
+{
+    return Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
+           Window->BackdropGlass == 0 && Window->BackdropOpacity < 255 &&
+           !(Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) &&
+           (Window->CaptionColor == DWM_COLOR_DEFAULT || Window->BackdropRegion != DWM_BACKDROP_REGION_NONCLIENT);
+}
+
+static inline BOOL
+DwmBackdropShowsThroughKey(const DWM_WIN *Window)
+{
+    return DwmBackdropIsThemeGlass(Window) || DwmBackdropIsKeyMaterial(Window);
+}
+
+static inline BOOL
+DwmBackdropWindowBlends(const DWM_WIN *Window)
+{
+    return Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0 ||
+           (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY)) != 0 ||
+           (Window->BlurFlags & DWM_BLUR_ENABLE) != 0;
+}
+
+static inline BOOL
 DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 {
     if (Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
     if ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0)
         return FALSE;
-    if (Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
-        return TRUE;
-    if (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY))
-        return TRUE;
-    if (Window->BlurFlags & DWM_BLUR_ENABLE)
-        return TRUE;
-    return FALSE;
+    return DwmBackdropWindowBlends(Window) || DwmBackdropShowsThroughKey(Window);
+}
+
+static inline void
+DwmBackdropPlanGlass(const DWM_WIN *Window, DWM_BACKDROP_PLAN *Plan)
+{
+    Plan->BlurRadius = min(max(DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass), 1u), 64u);
+    Plan->Filter = Plan->BlurRadius;
+    if (Window->BlurFlags & DWM_BLUR_INSIDE_WINDOW)
+        Plan->Filter |= DWM_BACKDROP_FILTER_MIRROR;
 }
 
 static inline void
@@ -119,6 +159,15 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
         Plan->Effect = DwmBackdropEffectBlurBehind;
         Plan->Mask = DwmBackdropMaskBlurRects;
         Plan->BlurRadius = ExplicitBlurRadius < 64u ? ExplicitBlurRadius : 64u;
+        Plan->Filter = Plan->BlurRadius;
+        if (Window->BackdropGlass != 0)
+            DwmBackdropPlanGlass(Window, Plan);
+        else if (Window->BlurFlags & (DWM_BLUR_PROGRESSIVE | DWM_BLUR_BACKGROUND_EFFECT))
+        {
+            Plan->BlurRadius = 1;
+            Plan->Filter = (Window->BlurFlags & DWM_BLUR_PROGRESSIVE) ? DWM_BACKDROP_FILTER_PROGRESSIVE :
+                                                                       DWM_BACKDROP_FILTER_KAWASE;
+        }
         return;
     }
 
@@ -132,6 +181,21 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
         Plan->Policy = DwmBackdropPolicySolidFallback;
         Plan->Source = DwmBackdropSourceNone;
         Plan->Effect = DwmBackdropEffectSolidFallback;
+        return;
+    }
+
+    if (Window->BackdropGlass != 0)
+    {
+        if (DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass) == 0 &&
+            DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) == 100)
+        {
+            ZeroMemory(Plan, sizeof(*Plan));
+            return;
+        }
+        Plan->Policy = DwmBackdropPolicyFullBlur;
+        Plan->Source = DwmBackdropSourceLowerScene;
+        Plan->Effect = DwmBackdropEffectGaussianAcrylic;
+        DwmBackdropPlanGlass(Window, Plan);
         return;
     }
 
@@ -156,6 +220,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
     Plan->Source = DwmBackdropSourceLowerScene;
     Plan->Effect = DwmBackdropEffectGaussianAcrylic;
     Plan->BlurRadius = DWM_GPU_MATERIAL_BLUR_RADIUS;
+    Plan->Filter = Plan->BlurRadius;
 }
 
 static inline BOOL

@@ -112,6 +112,8 @@ IntGdiPolygon(PDC    dc,
 
                 /* Begin a path */
                 pPath = PATH_CreatePath(Count + 1);
+                if (!pPath)
+                    return FALSE;
                 dc->dclevel.flPath |= DCPATH_ACTIVE;
                 dc->dclevel.hPath = pPath->BaseObject.hHmgr;
                 pPath->pos = Points[0];
@@ -758,6 +760,11 @@ IntRectangle(PDC dc,
 
             /* Begin a path */
             pPath = PATH_CreatePath(5);
+            if (!pPath)
+            {
+                ret = FALSE;
+                goto cleanup;
+            }
             dc->dclevel.flPath |= DCPATH_ACTIVE;
             dc->dclevel.hPath = pPath->BaseObject.hHmgr;
             pPath->pos.x = LeftRect;
@@ -1201,6 +1208,9 @@ NtGdiGradientFill(
         return FALSE;
     }
 
+    if (nVertex > MAXULONG / 2 / sizeof(TRIVERTEX) || nMesh > MAXULONG / 2 / sizeof(GRADIENT_TRIANGLE))
+        return FALSE;
+
     switch (ulMode)
     {
         case GRADIENT_FILL_RECT_H:
@@ -1215,12 +1225,7 @@ NtGdiGradientFill(
             return FALSE;
     }
 
-    cbVertex = nVertex * sizeof(TRIVERTEX) ;
-    if(cbVertex + cbMesh <= cbVertex)
-    {
-        /* Overflow */
-        return FALSE ;
-    }
+    cbVertex = nVertex * sizeof(TRIVERTEX);
 
     /* Allocate a kernel mode buffer */
     SafeVertex = ExAllocatePoolWithTag(PagedPool, cbVertex + cbMesh, TAG_SHAPE);

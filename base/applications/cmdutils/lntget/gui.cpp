@@ -169,6 +169,7 @@ struct OperationUpdate
     unsigned long long received = 0;
     unsigned long long total = 0;
     DWORD exitCode = 0;
+    std::string packageId;
     std::wstring packageName;
     std::wstring path;
     std::string error;
@@ -680,6 +681,7 @@ private:
         OperationUpdate update;
         update.generation = generation;
         update.install = install;
+        update.packageId = package.id;
         update.packageName = WideFromUtf8(package.name);
         update.stage = OperationStage::Preparing;
         PostOperation(update);
@@ -2202,8 +2204,15 @@ void ApplyOperationUpdate(CatalogWindow &state, const OperationUpdate &update)
         case OperationStage::Complete:
         {
             state.operationBusy = false;
-            SetWindowTextW(state.operationTitle, update.install ? L"Installation complete" : L"Download complete");
-            const std::wstring detail = update.install ? name + L" is ready to use." : L"Saved to " + update.path;
+            const bool registered = state.installedVersions.find(AsciiLower(update.packageId)) != state.installedVersions.end();
+            std::wstring title = L"Download complete";
+            std::wstring detail = L"Saved to " + update.path;
+            if (update.install)
+            {
+                title = registered ? L"Installation complete" : L"Installer finished";
+                detail = name + (registered ? L" is ready to use." : L" may not be installed: its installer added no installed app.");
+            }
+            SetWindowTextW(state.operationTitle, title.c_str());
             SetWindowTextW(state.operationDetail, detail.c_str());
             SetWindowTextW(state.operationPercent, L"Done");
             SetOperationMarquee(state, false);

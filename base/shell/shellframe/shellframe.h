@@ -346,6 +346,7 @@ struct BandPalette
     COLORREF SelectionText;
     BOOL SchemeSelection;
     BOOL SpecSelection;
+    BOOL Classic;
 };
 
 void GetBandPalette(BandPalette *palette);

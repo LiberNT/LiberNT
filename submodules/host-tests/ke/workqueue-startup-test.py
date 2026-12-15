@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 import argparse
 import pathlib
+import re
 import subprocess
 import tempfile
 
@@ -38,14 +39,15 @@ typedef unsigned char BOOLEAN, KIRQL;
 typedef int NTSTATUS, WORK_QUEUE_TYPE;
 typedef void *PVOID, *HANDLE;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { int Type; } DISPATCHER_HEADER;
+typedef struct { int Type; LIST_ENTRY WaitListHead; } DISPATCHER_HEADER;
 typedef struct { DISPATCHER_HEADER Header; LIST_ENTRY EntryListHead; ULONG CurrentCount, MaximumCount; } KQUEUE;
 typedef struct { BOOLEAN MakeThreadsAsNecessary; } EX_QUEUE_INFO;
 typedef struct {
     KQUEUE WorkerQueue;
-    ULONG DynamicThreadCount, WorkItemsProcessed, WorkItemsProcessedLastPass, QueueDepthLastPass;
+    volatile LONG DynamicThreadCount;
+    ULONG WorkItemsProcessed, WorkItemsProcessedLastPass, QueueDepthLastPass;
     EX_QUEUE_INFO Info;
-} EX_WORK_QUEUE;
+} EX_WORK_QUEUE, *PEX_WORK_QUEUE;
 typedef struct { LIST_ENTRY List; void (*WorkerRoutine)(PVOID); PVOID Parameter; } WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
 typedef struct { int Initialized; } KEVENT, FAST_MUTEX;
 #define CriticalWorkQueue 0
@@ -62,6 +64,8 @@ typedef struct { int Initialized; } KEVENT, FAST_MUTEX;
 #define EXP_CRITICAL_WORKERS_BASE 5
 #define EXP_DELAYED_WORKERS_BASE 3
 #define EXP_HYPERCRITICAL_WORKERS 1
+#define IO_NO_INCREMENT 0
+@LIMIT@
 #define ASSERT(x) assert(x)
 #define NT_SUCCESS(s) ((s) >= 0)
 static EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
@@ -73,6 +77,8 @@ static KEVENT ExpThreadSetManagerEvent, ExpThreadSetManagerShutdownEvent;
 static PVOID ExpWorkerThreadBalanceManagerPtr, PsThreadType;
 static PLIST_ENTRY ExpEarlyWork[MaximumWorkQueue];
 static BOOLEAN ExpWorkerQueuesReady;
+static volatile LONG ExpWorkerStarting[MaximumWorkQueue];
+static int ManagerSignals;
 static int LockHeld;
 static void InitializeListHead(PLIST_ENTRY h) { h->Flink = h->Blink = h; }
 static void KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
@@ -85,6 +91,7 @@ static void KeInitializeEvent(KEVENT *e, int type, int state) { (void)type; (voi
 static void KeInitializeQueue(KQUEUE *q, ULONG count) {
     q->Header.Type = QueueObject;
     InitializeListHead(&q->EntryListHead);
+    InitializeListHead(&q->Header.WaitListHead);
     q->CurrentCount = 0;
     q->MaximumCount = count ? count : KeNumberProcessors;
 }
@@ -92,6 +99,19 @@ static void KeInsertQueue(KQUEUE *q, PLIST_ENTRY e) {
     PLIST_ENTRY h = &q->EntryListHead;
     assert(q->Header.Type == QueueObject);
     e->Blink = h->Blink; e->Flink = h; h->Blink->Flink = e; h->Blink = e;
+}
+static BOOLEAN IsListEmpty(const LIST_ENTRY *h) { return h->Flink == h; }
+static LONG ReadAcquire(const volatile LONG *p) { return *p; }
+static LONG KeReadStateQueue(KQUEUE *q) {
+    LONG Count = 0;
+    for (PLIST_ENTRY e = q->EntryListHead.Flink; e != &q->EntryListHead; e = e->Flink) Count++;
+    return Count;
+}
+static LONG KeSetEvent(KEVENT *e, int increment, BOOLEAN wait) {
+    (void)increment; (void)wait;
+    assert(e == &ExpThreadSetManagerEvent && e->Initialized);
+    ManagerSignals++;
+    return 0;
 }
 static void ExpCreateWorkerThread(WORK_QUEUE_TYPE q, BOOLEAN dynamic) {
     (void)q; (void)dynamic;
@@ -109,14 +129,17 @@ static void ObCloseHandle(HANDLE h, int mode) { (void)h; (void)mode; }
 static BOOLEAN ExpHoldEarlyWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType) { @HOLD@ }
 static void ExpReleaseEarlyWork(void) { @RELEASE@ }
 static void ExpInitializeWorkerThreads(void) { @THREADS@ }
+static BOOLEAN ExpWorkQueueNeedsThread(WORK_QUEUE_TYPE QueueType) { @NEEDS@ }
 static void ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType) { @ENQUEUE@ }
 static void Worker(PVOID p) { (void)p; }
 int main(void) {
-    WORK_QUEUE_ITEM Early[MaximumWorkQueue], Second, Later;
+    WORK_QUEUE_ITEM Early[MaximumWorkQueue], Second, Later, Last;
+    LIST_ENTRY Waiter;
     ULONG i;
     memset(Early, 0, sizeof(Early));
     memset(&Second, 0, sizeof(Second));
     memset(&Later, 0, sizeof(Later));
+    memset(&Last, 0, sizeof(Last));
     for (i = 0; i < MaximumWorkQueue; i++) {
         Early[i].WorkerRoutine = Worker;
         ExQueueWorkItem(&Early[i], i);
@@ -135,9 +158,18 @@ int main(void) {
     }
     assert(Early[CriticalWorkQueue].List.Flink == &Second.List);
     assert(Second.List.Flink == &ExWorkerQueue[CriticalWorkQueue].WorkerQueue.EntryListHead);
+    assert(ManagerSignals == 0);
     Later.WorkerRoutine = Worker;
     ExQueueWorkItem(&Later, CriticalWorkQueue);
     assert(Second.List.Flink == &Later.List);
+    assert(ManagerSignals == 1);
+    Waiter.Flink = Waiter.Blink = &ExWorkerQueue[CriticalWorkQueue].WorkerQueue.Header.WaitListHead;
+    ExWorkerQueue[CriticalWorkQueue].WorkerQueue.Header.WaitListHead.Flink = &Waiter;
+    ExWorkerQueue[CriticalWorkQueue].WorkerQueue.Header.WaitListHead.Blink = &Waiter;
+    Last.WorkerRoutine = Worker;
+    ExQueueWorkItem(&Last, CriticalWorkQueue);
+    assert(Later.List.Flink == &Last.List);
+    assert(ManagerSignals == 1);
     assert(ExpWorkerThreadBalanceManagerPtr == (PVOID)1);
     return 0;
 }
@@ -146,9 +178,12 @@ for marker, name in [
     ('HOLD', 'ExpHoldEarlyWorkItem'),
     ('RELEASE', 'ExpReleaseEarlyWork'),
     ('THREADS', 'ExpInitializeWorkerThreads'),
+    ('NEEDS', 'ExpWorkQueueNeedsThread'),
     ('ENQUEUE', 'ExQueueWorkItem'),
 ]:
     fixture = fixture.replace('@' + marker + '@', body(name))
+
+fixture = fixture.replace('@LIMIT@', re.search(r'(?m)^#define EXP_MAXIMUM_DYNAMIC_WORKERS .*$', source).group())
 
 with tempfile.TemporaryDirectory(prefix='ex-workqueue-') as tmp:
     path = pathlib.Path(tmp)

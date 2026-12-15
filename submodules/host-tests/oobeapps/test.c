@@ -62,6 +62,18 @@ main(void)
     CHECK(!Apps[APP_JA].Selected);
     CHECK(!Apps[APP_JA_KO].Selected);
 
+    Reset(Apps);
+    Apps[APP_ALL].Selected = FALSE;
+    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
+    Apps[APP_JA].SoftwareGraphics = TRUE;
+    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
+    Apps[APP_JA].Selected = FALSE;
+    CHECK(IsSoftwareGraphicsCleared(Apps, APP_COUNT));
+    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_JA));
+    CHECK(!IsSoftwareGraphicsCleared(Apps, 0));
+    Apps[APP_JA].Present = TRUE;
+    CHECK(!IsSoftwareGraphicsCleared(Apps, APP_COUNT));
+
     printf("oobeapps language defaults: %d failure(s)\n", Failures);
     return Failures != 0;
 }

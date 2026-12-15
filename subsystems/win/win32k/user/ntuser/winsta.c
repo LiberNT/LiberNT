@@ -625,12 +625,15 @@ CheckWinstaAttributeAccess(ACCESS_MASK DesiredAccess, DWORD NonInteractiveError)
 PWINSTATION_OBJECT FASTCALL
 IntGetProcessWindowStation(HWINSTA *phWinSta OPTIONAL)
 {
-    PWINSTATION_OBJECT pWinSta;
+    NTSTATUS Status;
+    PWINSTATION_OBJECT pWinSta = NULL;
     PPROCESSINFO ppi = GetW32ProcessInfo();
     HWINSTA hWinSta = ppi->hwinsta;
     if (phWinSta)
         *phWinSta = hWinSta;
-    IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    Status = IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
+    if (!NT_SUCCESS(Status))
+        return NULL;
     return pWinSta;
 }
 
@@ -2062,6 +2065,12 @@ BOOL APIENTRY
 NtUserSetProcessWindowStation(HWINSTA hWindowStation)
 {
     BOOL ret;
+
+    if (hWindowStation == NULL)
+    {
+        SetLastNtError(STATUS_INVALID_HANDLE);
+        return FALSE;
+    }
 
     UserEnterExclusive();
 

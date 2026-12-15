@@ -379,7 +379,7 @@ Arguments:
 
 {
     ULONG BitIndex;
-    ULONG ClustersDescribableByFat;
+    ULONGLONG ClustersDescribableByFat;
 
     PAGED_CODE();
 
@@ -412,14 +412,14 @@ Arguments:
     //  Turns out this was not a good assumption.  We have to do this always now.
     //
 
-    ClustersDescribableByFat = ( ((FatIsFat32(Vcb)? Vcb->Bpb.LargeSectorsPerFat :
+    ClustersDescribableByFat = ( ((ULONGLONG)(FatIsFat32(Vcb)? Vcb->Bpb.LargeSectorsPerFat :
                                                     Vcb->Bpb.SectorsPerFat) *
                                   Vcb->Bpb.BytesPerSector * 8)
                                  / FatIndexBitSize(&Vcb->Bpb) ) - 2;
 
     if (Vcb->AllocationSupport.NumberOfClusters > ClustersDescribableByFat) {
 
-        Vcb->AllocationSupport.NumberOfClusters = ClustersDescribableByFat;
+        Vcb->AllocationSupport.NumberOfClusters = (ULONG)ClustersDescribableByFat;
     }
 
     //

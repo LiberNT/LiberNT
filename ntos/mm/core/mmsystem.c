@@ -109,7 +109,9 @@ MiSpaceInitialize(
     _In_ BOOLEAN IsSystem)
 {
     const MI_ARCH_DESCRIPTOR *Arch = System->Arch;
+    ULONG RootFrames = MiPtRootFrames(Arch);
     ULONG Root;
+    ULONG Index;
 
     RtlZeroMemory(Space, sizeof(*Space));
     Space->System = System;
@@ -122,12 +124,32 @@ MiSpaceInitialize(
     MiVadRootInitialize(&Space->AweRoot, 0, System->Pfn.FrameCount - 1);
     MiVadRootInitialize(&Space->CloneRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
 
-    Root = MiPfnAllocatePage(&System->Pfn, MI_ALLOCATE_ZEROED);
+    if (RootFrames == 1)
+    {
+        Root = MiPfnAllocatePage(&System->Pfn, MI_ALLOCATE_ZEROED);
+    }
+    else
+    {
+        /* A root wider than a page is contiguous and aligned to its size. */
+        Root = MiPfnAllocateContiguous(&System->Pfn, RootFrames, 0, MAXULONG - 1, RootFrames);
+        for (Index = 0; Root != MI_FRAME_INVALID && Index < RootFrames; Index++)
+        {
+            PVOID Mapping = MiArchMapFrame(Root + Index);
+
+            MI_ASSERT(Mapping != NULL);
+            MI_ZERO_PAGE(Mapping);
+            MiArchUnmapFrame(Mapping);
+        }
+    }
     if (Root == MI_FRAME_INVALID)
         return STATUS_NO_MEMORY;
 
-    MiPfnInitializePage(&System->Pfn, Root, 0, 0, 0, MI_PFN_FLAG_PAGE_TABLE);
-    System->Pfn.Pfn[Root].PageTableOwner = Space;
+    MI_ASSERT((Root & (RootFrames - 1)) == 0);
+    for (Index = 0; Index < RootFrames; Index++)
+    {
+        MiPfnInitializePage(&System->Pfn, Root + Index, 0, 0, 0, MI_PFN_FLAG_PAGE_TABLE);
+        System->Pfn.Pfn[Root + Index].PageTableOwner = Space;
+    }
     Space->RootFrame = Root;
 
     if (!IsSystem)
@@ -219,6 +241,8 @@ VOID
 MiAddressSpaceDestroy(
     _Inout_ PMI_ADDRESS_SPACE Space)
 {
+    ULONG Index;
+
     MiVadFlushCache(Space);
     MiPtFlushEmpty(Space);
     MiPtReleaseEmptyRange(Space, Space->LowestVa, Space->HighestVa);
@@ -228,7 +252,8 @@ MiAddressSpaceDestroy(
     MI_ASSERT(MI_ATOMIC_READ64(&Space->PageTablePages) == 0);
 
     MiLockRangeReset(Space);
-    MiPfnShareDecrement(&Space->System->Pfn, Space->RootFrame, TRUE);
+    for (Index = 0; Index < MiPtRootFrames(Space->System->Arch); Index++)
+        MiPfnShareDecrement(&Space->System->Pfn, Space->RootFrame + Index, TRUE);
     Space->RootFrame = 0;
 }
 
@@ -292,7 +317,7 @@ MiSessionCopyTopTable(
     MI_ASSERT(Level == (LONG)Arch->PagingLevels - 2);
 
     Root = MiArchMapFrame(System->SystemSpace.RootFrame);
-    TopEntry = MiArchPteRead(&Root[TopIndex]);
+    TopEntry = MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Level + 1, TopIndex));
     MiArchUnmapFrame(Root);
     MI_ASSERT(MiArchPteIsValid(TopEntry) && !MiArchPteIsBlock(TopEntry, (ULONG)Level + 1));
 
@@ -304,7 +329,7 @@ MiSessionCopyTopTable(
     To = MiArchMapFrame(Copy);
     for (Index = 0; Index < Arch->Level[Level].EntryCount; Index++)
     {
-        MI_PTE Entry = MiArchPteRead(&From[Index]);
+        MI_PTE Entry = MiArchPteRead(MiPtSlot(Arch, From, (ULONG)Level, Index));
 
         if (Index >= First && Index <= Last)
         {
@@ -313,21 +338,21 @@ MiSessionCopyTopTable(
         }
 
         MI_ASSERT(MiArchPteIsValid(Entry));
-        MiArchPteWrite(&To[Index], Entry);
+        MiArchPteWrite(MiPtSlot(Arch, To, (ULONG)Level, Index), Entry);
         Used++;
     }
     MiArchUnmapFrame(To);
     MiArchUnmapFrame(From);
 
     MiPfnInitializePage(&System->Pfn, Copy, ((ULONG64)Space->RootFrame << PAGE_SHIFT) +
-                                            (ULONG64)TopIndex * sizeof(MI_PTE),
+                                            MiPtSlotOffset(Arch, (ULONG)Level + 1, TopIndex),
                         Space->RootFrame, 0, MI_PFN_FLAG_PAGE_TABLE | MI_PFN_FLAG_PINNED);
     System->Pfn.Pfn[Copy].PageTableOwner = Space;
     System->Pfn.Pfn[Copy].UsedEntries = Used;
 
     Root = MiArchMapFrame(Space->RootFrame);
-    MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(&Root[TopIndex])));
-    MiArchPteWrite(&Root[TopIndex], MiArchPteMakeTable(Copy, 0));
+    MI_ASSERT(!MiArchPteIsValid(MiArchPteRead(MiPtSlot(Arch, Root, (ULONG)Level + 1, TopIndex))));
+    MiArchPteWrite(MiPtSlot(Arch, Root, (ULONG)Level + 1, TopIndex), MiArchPteMakeTable(Copy, 0));
     MiArchUnmapFrame(Root);
     MI_ATOMIC_ADD32(&System->Pfn.Pfn[Space->RootFrame].UsedEntries, 1);
     MI_ATOMIC_ADD64(&Space->PageTablePages, 1);
@@ -340,16 +365,18 @@ MiSessionFreeTopTable(
     _Inout_ PMI_ADDRESS_SPACE Space)
 {
     PMI_SYSTEM System = Space->System;
+    const MI_ARCH_DESCRIPTOR *Arch = System->Arch;
     ULONG TopIndex = MiSessionTopIndex(System);
     PMI_PTE Root = MiArchMapFrame(Space->RootFrame);
-    MI_PTE TopEntry = MiArchPteRead(&Root[TopIndex]);
+    PMI_PTE Slot = MiPtSlot(Arch, Root, Arch->PagingLevels - 1, TopIndex);
+    MI_PTE TopEntry = MiArchPteRead(Slot);
     ULONG Copy;
 
     if (MiArchPteIsValid(TopEntry))
     {
         Copy = (ULONG)MiArchPteFrame(TopEntry);
         MI_ASSERT(System->Pfn.Pfn[Copy].PageTableOwner == Space);
-        MiArchPteWrite(&Root[TopIndex], 0);
+        MiArchPteWrite(Slot, 0);
         MI_ATOMIC_ADD32(&System->Pfn.Pfn[Space->RootFrame].UsedEntries, -1);
         MI_ATOMIC_ADD64(&Space->PageTablePages, -1);
         MI_ATOMIC_AND8(&System->Pfn.Pfn[Copy].Flags, (UCHAR)~MI_PFN_FLAG_PINNED);
@@ -461,22 +488,25 @@ MiSessionSpaceLink(
     {
         for (Index = First; Index <= Last; Index++)
         {
-            MI_ASSERT(MiArchPteIsValid(MiArchPteRead(&From[Index])));
-            MI_ASSERT(Link ? (MiArchPteRead(&To[Index]) == 0) :
-                             (MiArchPteRead(&To[Index]) == MiArchPteRead(&From[Index])));
-            MiArchPteWrite(&To[Index], Link ? MiArchPteRead(&From[Index]) : 0);
+            PMI_PTE Source = MiPtSlot(Arch, From, (ULONG)Top, Index);
+            PMI_PTE Target = MiPtSlot(Arch, To, (ULONG)Top, Index);
+
+            MI_ASSERT(MiArchPteIsValid(MiArchPteRead(Source)));
+            MI_ASSERT(Link ? (MiArchPteRead(Target) == 0) : (MiArchPteRead(Target) == MiArchPteRead(Source)));
+            MiArchPteWrite(Target, Link ? MiArchPteRead(Source) : 0);
         }
     }
     else
     {
         /* The process swaps the shared top-level entry for the session's copy of it. */
         PMI_PTE SystemRoot = MiArchMapFrame(System->SystemSpace.RootFrame);
-        MI_PTE Shared = MiArchPteRead(&SystemRoot[First]);
+        MI_PTE Shared = MiArchPteRead(MiPtSlot(Arch, SystemRoot, (ULONG)Top, First));
+        PMI_PTE Source = MiPtSlot(Arch, From, (ULONG)Top, First);
+        PMI_PTE Target = MiPtSlot(Arch, To, (ULONG)Top, First);
 
-        MI_ASSERT(First == Last && MiArchPteIsValid(MiArchPteRead(&From[First])));
-        MI_ASSERT(Link ? (MiArchPteRead(&To[First]) == Shared) :
-                         (MiArchPteRead(&To[First]) == MiArchPteRead(&From[First])));
-        MiArchPteReplaceTable(&To[First], Link ? MiArchPteRead(&From[First]) : Shared);
+        MI_ASSERT(First == Last && MiArchPteIsValid(MiArchPteRead(Source)));
+        MI_ASSERT(Link ? (MiArchPteRead(Target) == Shared) : (MiArchPteRead(Target) == MiArchPteRead(Source)));
+        MiArchPteReplaceTable(Target, Link ? MiArchPteRead(Source) : Shared);
         MiArchUnmapFrame(SystemRoot);
     }
 

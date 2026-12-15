@@ -103,7 +103,7 @@ KiArmValidateLoaderBlock(
         KiArmStartupStop("loader block layout mismatch");
     }
 
-    if ((ArmBlock->PageTableRoot & 0x1F) || (KiReadDirectoryTableBase() != (ArmBlock->PageTableRoot & ~0xFFFULL)))
+    if ((ArmBlock->PageTableRoot & 0x3FFF) || (KiReadDirectoryTableBase() != ArmBlock->PageTableRoot))
         KiArmStartupStop("page table root mismatch");
 }
 

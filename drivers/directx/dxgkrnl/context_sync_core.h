@@ -48,6 +48,7 @@ typedef struct _DXGK_CONTEXT_SYNC_CORE_OBJECT
     ULONG ObjectFlags;
     volatile LONG *Destroying;
     volatile LONG64 *FenceValue;
+    volatile LONG64 *FenceQueuedValue;
     volatile LONG *MutexOwned;
     volatile LONG64 *SemaphoreCount;
     ULONG SemaphoreLimit;
@@ -129,6 +130,19 @@ DxgkContextSyncCoreCancelWait(
     _In_reads_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
     _In_ ULONG ObjectCount,
     _In_ PVOID Waiter);
+
+NTSTATUS
+DxgkContextSyncCoreAdmitFenceValues(
+    _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
+    _In_ ULONG ObjectCount,
+    _In_ ULONG SignalFlags,
+    _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray);
+
+VOID
+DxgkContextSyncCoreAdvanceFence(
+    _Inout_ PDXGK_CONTEXT_SYNC_CORE_OBJECT Object,
+    _In_ UINT64 Value,
+    _In_ BOOLEAN AllowRewind);
 
 VOID
 DxgkContextSyncCoreAdmitSignal(

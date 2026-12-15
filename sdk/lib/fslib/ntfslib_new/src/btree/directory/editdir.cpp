@@ -1761,6 +1761,7 @@ LoadIndexNode(
     ULONGLONG RecordNumber;
     ULONGLONG BitmapByte;
     ULONG BytesRemaining;
+    ULONG NodeBytes = RecordSize - FIELD_OFFSET(IndexBuffer, IndexHeader);
     UCHAR BitmapValue;
     UCHAR BitmapMask;
     NTSTATUS Status;
@@ -1840,7 +1841,12 @@ LoadIndexNode(
             NodeBuffer->RecordHeader.TypeID,
             "INDX",
             4) != 4 ||
-        NodeBuffer->VCN != Vcn)
+        NodeBuffer->VCN != Vcn ||
+        NodeBuffer->IndexHeader.IndexOffset < sizeof(IndexNodeHeader) ||
+        (NodeBuffer->IndexHeader.IndexOffset & 7) != 0 ||
+        NodeBuffer->IndexHeader.IndexOffset > NodeBuffer->IndexHeader.TotalIndexSize ||
+        NodeBuffer->IndexHeader.TotalIndexSize > NodeBytes ||
+        NodeBuffer->IndexHeader.AllocatedSize > NodeBytes)
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }

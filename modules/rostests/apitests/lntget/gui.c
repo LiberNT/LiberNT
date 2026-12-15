@@ -16,6 +16,7 @@
 #define ID_INSTALL 1006
 #define ID_LIST 1002
 #define ID_OPERATION_TITLE 1011
+#define ID_OPERATION_DETAIL 1012
 #define ID_INSTALLED 1015
 #define ID_INSTALLED_LIST 2001
 #define ID_INSTALLED_STATUS 2002
@@ -988,4 +989,89 @@ Exit:
 
     if (JqInstalled() && RunTool(L"uninstall --id jqlang.jq -e --source winget --silent --disable-interactivity", &ExitCode))
         trace("cleanup uninstall returned 0x%08lx\n", ExitCode);
+}
+
+static BOOL
+FrameworkInstalled(void)
+{
+    DWORD Release, Size = sizeof(Release);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full", L"Release",
+                        RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, NULL, &Release, &Size) == ERROR_SUCCESS;
+}
+
+static void
+InstallUnregistered(HANDLE Process, HWND Catalog)
+{
+    HWND Notice, Install, Title;
+    WCHAR Text[256];
+
+    Notice = WaitForWindow(Process, L"#32770", Catalog, 30000);
+    ok(Notice != NULL, "the compatibility notice did not open\n");
+    if (Notice)
+        PostMessageW(Notice, WM_COMMAND, IDOK, 0);
+
+    ok(WaitForText(Catalog, L" packages)", Text, _countof(Text), GUI_TIMEOUT), "catalog title is '%ls'\n", Text);
+    Install = GetDlgItem(Catalog, ID_INSTALL);
+    ok(WaitForEnabled(Install, 30000), "Install stays disabled\n");
+    GetWindowTextW(Install, Text, _countof(Text));
+    ok(!wcscmp(Text, L"Install"), "the action is '%ls' before the installation\n", Text);
+    PostMessageW(Install, BM_CLICK, 0, 0);
+
+    /* The installer succeeds without installing anything: it takes the runtime for a part of the system. */
+    Title = GetDlgItem(Catalog, ID_OPERATION_TITLE);
+    ok(WaitForText(Title, L"Install", Text, _countof(Text), GUI_TIMEOUT), "operation title is '%ls'\n", Text);
+    ok(WaitForEnabled(Install, GUI_TIMEOUT), "Install stays disabled after the installation\n");
+    ok(!FrameworkInstalled(), "the installer registered .NET Framework 4\n");
+    GetWindowTextW(Install, Text, _countof(Text));
+    ok(!wcscmp(Text, L"Install"), "the action is '%ls' after the installation\n", Text);
+    GetWindowTextW(Title, Text, _countof(Text));
+    ok(!wcscmp(Text, L"Installer finished"), "operation title is '%ls'\n", Text);
+    GetWindowTextW(GetDlgItem(Catalog, ID_OPERATION_DETAIL), Text, _countof(Text));
+    ok(wcsstr(Text, L"may not be installed") != NULL, "operation detail is '%ls'\n", Text);
+    ok(wcsstr(Text, L"ready to use") == NULL, "operation detail is '%ls'\n", Text);
+}
+
+START_TEST(guiunregistered)
+{
+    WCHAR CommandLine[1024];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    HWND Catalog;
+    DWORD ExitCode;
+
+    if (wcsstr(GetTool(), L"winget"))
+    {
+        skip("winget has no catalog window\n");
+        return;
+    }
+    if (FrameworkInstalled())
+    {
+        skip(".NET Framework 4 is already installed\n");
+        return;
+    }
+    if (!RunTool(L"search --id Microsoft.DotNet.Framework.Runtime -e --source winget", &ExitCode) || ExitCode != 0)
+    {
+        skip("the winget source is unavailable: 0x%08lx\n", ExitCode);
+        return;
+    }
+
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" gui Microsoft.DotNet.Framework.Runtime", GetTool());
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "CreateProcess(%ls) failed with %lu\n", CommandLine, GetLastError());
+        return;
+    }
+    CloseHandle(Process.hThread);
+
+    Catalog = WaitForWindow(Process.hProcess, L"LntGetCatalog", NULL, 60000);
+    ok(Catalog != NULL, "the catalog window did not open\n");
+    if (Catalog)
+    {
+        InstallUnregistered(Process.hProcess, Catalog);
+        PostMessageW(Catalog, WM_CLOSE, 0, 0);
+    }
+    ok(WaitForSingleObject(Process.hProcess, 30000) == WAIT_OBJECT_0, "lntget did not exit after its window closed\n");
+    TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
+    CloseHandle(Process.hProcess);
 }

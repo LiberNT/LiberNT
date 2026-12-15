@@ -219,7 +219,7 @@ RunInboxReader(PCWSTR Mode, CHAR *Text, DWORD Size)
     Text[0] = 0;
     GetModuleFileNameW(NULL, Self, _countof(Self));
     GetWindowsDirectoryW(Reader, _countof(Reader));
-    lstrcatW(Reader, L"\\Temp\\lntscreader.exe");
+    lstrcatW(Reader, L"\\lntscreader.exe");
     GetWindowsDirectoryW(Output, _countof(Output));
     lstrcatW(Output, L"\\Temp\\lntscreader.txt");
     DeleteFileW(Output);
@@ -408,16 +408,34 @@ START_TEST(ThemeSysColors)
            ProbeElements[i], Inbox[i], InboxBefore[i]);
     }
     {
+        static const struct
+        {
+            INT Element;
+            COLORREF Color;
+        } Rest[] = { { COLOR_ACTIVEBORDER, RGB(32, 32, 32) },
+                     { COLOR_INACTIVEBORDER, RGB(43, 43, 43) },
+                     { COLOR_APPWORKSPACE, RGB(24, 24, 24) },
+                     { COLOR_INFOBK + 1, RGB(43, 43, 43) } };
         COLORREF Themed[COLOR_MENUBAR + 1], Again[COLOR_MENUBAR + 1];
         BOOL Read = ReadInboxTable(Themed);
 
         ok(Read, "An inbox program could not report its color table\n");
+        for (UINT i = 0; Read && i < _countof(Rest); i++)
+            ok(Themed[Rest[i].Element] == Rest[i].Color, "Under the dark LiberNT theme, system color %d is %06lx in an "
+               "inbox program instead of %06lx\n", Rest[i].Element, Themed[Rest[i].Element], Rest[i].Color);
         ok(ChooseTheme(L"Classic") == 0, "Settings could not pick the Classic theme\n");
         ok(ChooseTheme(L"LiberNT") == 0, "Settings could not pick the LiberNT theme again\n");
         ok(Read && ReadInboxTable(Again), "An inbox program could not report its color table again\n");
         for (UINT i = 0; Read && i <= COLOR_MENUBAR; i++)
             ok(Again[i] == Themed[i], "After Classic and back to LiberNT, system color %u is %06lx in an inbox program "
                "instead of %06lx\n", i, Again[i], Themed[i]);
+        ok(ChooseTheme(L"Breeze") == 0, "Settings could not pick Breeze\n");
+        ok(ChooseTheme(L"Classic") == 0, "Settings could not pick the Classic theme after Breeze\n");
+        ok(ChooseTheme(L"LiberNT") == 0, "Settings could not pick the LiberNT theme after Breeze and Classic\n");
+        ok(Read && ReadInboxTable(Again), "An inbox program could not report its color table after Breeze\n");
+        for (UINT i = 0; Read && i <= COLOR_MENUBAR; i++)
+            ok(Again[i] == Themed[i], "After Breeze, Classic and back to LiberNT, system color %u is %06lx in an inbox "
+               "program instead of %06lx\n", i, Again[i], Themed[i]);
     }
     ok(pApply(L"org.libernt.earzudark") == S_OK, "Earzu Dark could not be applied from this program\n");
     ok(pClear() == S_OK, "The theme selection could not be cleared from this program\n");

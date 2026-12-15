@@ -183,11 +183,23 @@ BOOLEAN
 FwGetBootMedium(
     _Out_ PDK_DEVICE Device);
 
+#define FW_DOWNLOAD_START_BYTES 1024
+
+/* Sees the start of a download, at least FW_DOWNLOAD_START_BYTES of it or all of it; FALSE drops the rest */
+typedef
+BOOLEAN
+(*PFW_DOWNLOAD_WANTED)(
+    _Inout_opt_ PVOID Context,
+    _In_reads_bytes_(Size) PUCHAR Start,
+    _In_ ULONG Size);
+
 PVOID
 FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size);
 
 struct _FREELDR_MEMORY_DESCRIPTOR*

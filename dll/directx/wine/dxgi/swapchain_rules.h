@@ -1,0 +1,221 @@
+/*
+ * PROJECT:     LiberNT DXGI
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Swap chain argument rules and frame statistics shared by the Direct3D runtimes
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include <assert.h>
+
+static inline bool DxgiIsFlipEffect(DXGI_SWAP_EFFECT effect)
+{
+    return effect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || effect == DXGI_SWAP_EFFECT_FLIP_DISCARD;
+}
+
+static inline bool DxgiIsFlipFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_R8G8B8A8_UNORM
+            || format == DXGI_FORMAT_R10G10B10A2_UNORM || format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+}
+
+static inline HRESULT DxgiCheckResize(DXGI_SWAP_EFFECT effect, UINT current, UINT count, DXGI_FORMAT format, UINT flags)
+{
+    static const UINT creation_only = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+            | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    static const UINT known = 2 * DXGI_SWAP_CHAIN_FLAG_RESTRICTED_TO_ALL_HOLOGRAPHIC_DISPLAYS - 1;
+    const bool flip = DxgiIsFlipEffect(effect);
+
+    if (flags & (DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY
+            | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO)) return DXGI_ERROR_INVALID_CALL;
+    if ((flags & ~known) || ((flags ^ current) & creation_only)) return E_INVALIDARG;
+    if ((current & DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED) && !(flags & DXGI_SWAP_CHAIN_FLAG_HW_PROTECTED)) return E_INVALIDARG;
+    if (count > 16 || (flip && count == 1)) return E_INVALIDARG;
+    if (flip && format != DXGI_FORMAT_UNKNOWN && !DxgiIsFlipFormat(format)) return E_INVALIDARG;
+    return S_OK;
+}
+
+static inline bool DxgiRectInside(const RECT &rect, UINT width, UINT height)
+{
+    return rect.left >= 0 && rect.top >= 0 && rect.right > rect.left && rect.bottom > rect.top
+            && static_cast<UINT>(rect.right) <= width && static_cast<UINT>(rect.bottom) <= height;
+}
+
+/* first: no frame was presented since the buffers were allocated, so there is none to update partially. */
+static inline HRESULT DxgiCheckPresent(const DXGI_SWAP_CHAIN_DESC1 &desc, bool first, UINT interval, UINT flags,
+        const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    static const UINT known = 2 * DXGI_PRESENT_ALLOW_TEARING - 1;
+    static const UINT accepted = DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE | DXGI_PRESENT_RESTART
+            | DXGI_PRESENT_DO_NOT_WAIT | DXGI_PRESENT_USE_DURATION | DXGI_PRESENT_ALLOW_TEARING;
+    static const UINT stereo = DXGI_PRESENT_STEREO_TEMPORARY_MONO | DXGI_PRESENT_STEREO_PREFER_RIGHT;
+    const bool flip = DxgiIsFlipEffect(desc.SwapEffect);
+    UINT refused = flags & ~accepted;
+
+    if (desc.Stereo) refused &= ~stereo;
+    if (!flip) refused &= known & ~0x80u;
+    if (interval > 4 || refused) return DXGI_ERROR_INVALID_CALL;
+    if (!parameters) return S_OK;
+    if (parameters->DirtyRectsCount && (!parameters->pDirtyRects || desc.SwapEffect == DXGI_SWAP_EFFECT_DISCARD
+            || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD)) return DXGI_ERROR_INVALID_CALL;
+    for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
+        if (!DxgiRectInside(parameters->pDirtyRects[i], desc.Width, desc.Height)) return DXGI_ERROR_INVALID_CALL;
+    if (first && (parameters->DirtyRectsCount || parameters->pScrollRect))
+    {
+        const RECT full = {0, 0, static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height)};
+
+        if (parameters->pScrollRect || parameters->DirtyRectsCount != 1 || !EqualRect(parameters->pDirtyRects, &full))
+            return DXGI_ERROR_INVALID_CALL;
+    }
+    if (parameters->pScrollRect)
+    {
+        RECT source = *parameters->pScrollRect;
+
+        if (desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || !DxgiRectInside(source, desc.Width, desc.Height))
+            return DXGI_ERROR_INVALID_CALL;
+        if (parameters->pScrollOffset) OffsetRect(&source, -parameters->pScrollOffset->x, -parameters->pScrollOffset->y);
+        if (!DxgiRectInside(source, desc.Width, desc.Height)) return DXGI_ERROR_INVALID_CALL;
+    }
+    return S_OK;
+}
+
+static inline HRESULT DxgiCheckBackgroundColor(const DXGI_RGBA *color)
+{
+    if (!color || !(color->r >= 0.0f && color->r <= 1.0f) || !(color->g >= 0.0f && color->g <= 1.0f)
+            || !(color->b >= 0.0f && color->b <= 1.0f) || !(color->a >= 0.0f && color->a <= 1.0f))
+        return DXGI_ERROR_INVALID_CALL;
+    return S_OK;
+}
+
+static inline HRESULT DxgiCheckRotation(DXGI_SWAP_EFFECT effect, DXGI_MODE_ROTATION rotation)
+{
+    if (!DxgiIsFlipEffect(effect) || rotation < DXGI_MODE_ROTATION_IDENTITY || rotation > DXGI_MODE_ROTATION_ROTATE270)
+        return DXGI_ERROR_INVALID_CALL;
+    /* TODO: rotated buffers, which the compositor cannot turn; refused as unsupported */
+    return rotation == DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
+}
+
+/* The owner serializes the calls. */
+class DxgiFrameStatistics
+{
+    enum { HISTORY = 64 };
+    LONGLONG presents[HISTORY];
+    UINT last;
+    bool disjoint;
+    HMONITOR monitor;
+    D3DKMT_HANDLE adapter, device;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID source;
+    LONGLONG period;
+
+    DxgiFrameStatistics(const DxgiFrameStatistics &);
+    DxgiFrameStatistics &operator=(const DxgiFrameStatistics &);
+
+    void Close()
+    {
+        if (device)
+        {
+            D3DKMT_DESTROYDEVICE destroy = {};
+            destroy.hDevice = device;
+            D3DKMTDestroyDevice(&destroy);
+        }
+        if (adapter)
+        {
+            D3DKMT_CLOSEADAPTER close = {};
+            close.hAdapter = adapter;
+            D3DKMTCloseAdapter(&close);
+        }
+        device = adapter = 0;
+        monitor = NULL;
+    }
+
+    bool Open(HMONITOR wanted)
+    {
+        MONITORINFOEXW info = {};
+        D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+        D3DKMT_CREATEDEVICE create = {};
+        LARGE_INTEGER frequency;
+        DEVMODEW mode = {};
+
+        if (wanted && monitor == wanted) return device != 0;
+        Close();
+        info.cbSize = sizeof(info);
+        if (!wanted || !GetMonitorInfoW(wanted, reinterpret_cast<MONITORINFO *>(&info))) return false;
+        monitor = wanted;
+        mode.dmSize = sizeof(mode);
+        QueryPerformanceFrequency(&frequency);
+        period = frequency.QuadPart / 60;
+        if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+            period = frequency.QuadPart / mode.dmDisplayFrequency;
+        lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+        if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
+        adapter = open.hAdapter;
+        source = open.VidPnSourceId;
+        create.hAdapter = adapter;
+        if (D3DKMTCreateDevice(&create) >= 0) device = create.hDevice;
+        return device != 0;
+    }
+
+public:
+    DxgiFrameStatistics() : presents(), last(0), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
+    ~DxgiFrameStatistics() { Close(); }
+
+    void Start(bool flip) { disjoint = flip; }
+
+    void Presented(UINT count, bool flip)
+    {
+        LARGE_INTEGER now;
+
+        QueryPerformanceCounter(&now);
+        presents[count % HISTORY] = now.QuadPart;
+        if (!flip || !last) disjoint = true;
+        last = count;
+    }
+
+    HRESULT Query(HWND window, bool tracked, DXGI_FRAME_STATISTICS *out)
+    {
+        D3DKMT_GETDEVICESTATE state = {};
+        LONGLONG vblank = 0;
+        UINT refreshes = 0;
+        LARGE_INTEGER now;
+        HRESULT hr = disjoint ? DXGI_ERROR_FRAME_STATISTICS_DISJOINT : S_OK;
+
+        ZeroMemory(out, sizeof(*out));
+        if (!tracked && hr == S_OK) return DXGI_ERROR_UNSUPPORTED;
+        disjoint = false;
+        if (!tracked || !last) return hr;
+        if (Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY)))
+        {
+            state.hDevice = device;
+            state.StateType = D3DKMT_DEVICESTATE_PRESENT;
+            state.PresentState.VidPnSourceId = source;
+            if (D3DKMTGetDeviceState(&state) >= 0)
+            {
+                refreshes = state.PresentState.PresentStats.SyncRefreshCount;
+                vblank = state.PresentState.PresentStats.SyncQPCTime.QuadPart;
+            }
+        }
+        QueryPerformanceCounter(&now);
+        /* A display that stopped signalling vertical blanks holds no frame back. */
+        if (!refreshes || now.QuadPart - vblank > 4 * period)
+        {
+            out->PresentCount = last;
+            out->PresentRefreshCount = out->SyncRefreshCount = refreshes;
+            out->SyncQPCTime.QuadPart = vblank > presents[last % HISTORY] ? vblank : presents[last % HISTORY];
+            return hr;
+        }
+        out->SyncRefreshCount = refreshes;
+        out->SyncQPCTime.QuadPart = vblank;
+        for (UINT i = 0; i < HISTORY && i < last; ++i)
+        {
+            LONGLONG presented = presents[(last - i) % HISTORY];
+            if (presented > vblank) continue;
+            LONGLONG back = (vblank - presented) / period;
+            out->PresentCount = last - i;
+            out->PresentRefreshCount = back < refreshes ? refreshes - static_cast<UINT>(back) : 1;
+            break;
+        }
+        assert(out->PresentCount <= last && out->PresentRefreshCount <= out->SyncRefreshCount);
+        return hr;
+    }
+};

@@ -288,6 +288,8 @@ BeepUnload(IN PDRIVER_OBJECT DriverObject)
         }
     }
 
+    KeFlushQueuedDpcs();
+
     /* Delete the object */
     IoDeleteDevice(DeviceObject);
 }

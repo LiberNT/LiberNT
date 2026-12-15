@@ -1604,7 +1604,7 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
         case WM_WINDOWPOSCHANGING:
         {
             PWINDOWPOS pWindowPos = (PWINDOWPOS)lParam;
-            if ((pWindowPos->flags & SWP_SHOWWINDOW) != 0)
+            if (pWindowPos && (pWindowPos->flags & SWP_SHOWWINDOW) != 0)
             {
                 HDESK hdesk = UserOpenInputDesktop(0, FALSE, DESKTOP_ALL_ACCESS);
                 if (hdesk && !IntSetThreadDesktop(hdesk, FALSE))
@@ -3711,12 +3711,17 @@ NtUserGetThreadDesktop(DWORD dwThreadId, HDESK hConsoleDesktop)
 
     if (NT_SUCCESS(Status))
     {
-        /*
-         * Lookup our handle table if we can find a handle to the desktop object.
-         * If not, create one.
-         * QUESTION: Do we really need to create a handle in case it doesn't exist??
-         */
-        hDesk = IntGetDesktopObjectHandle(DesktopObject);
+        ASSERT(Process != PsGetCurrentProcess());
+        ASSERT(UserIsEntered());
+
+        if (!ObFindHandleForObject(PsGetCurrentProcess(),
+                                   DesktopObject,
+                                   ExDesktopObjectType,
+                                   NULL,
+                                   (PHANDLE)&hDesk))
+        {
+            hDesk = NULL;
+        }
 
         /* All done, we got a valid handle to the desktop */
         ObDereferenceObject(DesktopObject);
@@ -3906,7 +3911,8 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     }
 
     /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground)
+    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground &&
+        pti->MessageQueue->cThreads == 1)
     {
         // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
         IntSetFocusMessageQueue(NULL);

@@ -53,6 +53,12 @@ typedef struct _WDMAUD_FILTER
     UNICODE_STRING Name;
 } WDMAUD_FILTER, *PWDMAUD_FILTER;
 
+/* More than any control of a mixer needs */
+#define MAX_MIXER_ARRAY 0x10000
+
+/* The library calls the clients that opened a mixer, without a lock of its own */
+static KMUTEX MixerLock;
+
 static LIST_ENTRY FilterList = { &FilterList, &FilterList };
 static KSPIN_LOCK FilterLock;
 
@@ -474,6 +480,12 @@ Enum(
     return MM_STATUS_SUCCESS;
 }
 
+VOID
+WdmAudInitializeMixerLock(VOID)
+{
+    KeInitializeMutex(&MixerLock, 0);
+}
+
 PVOID
 AllocEventData(
     IN ULONG ExtraSize)
@@ -514,10 +526,13 @@ EventCallback(
 {
     PWDMAUD_CLIENT ClientInfo;
     PEVENT_ENTRY Entry;
+    KIRQL OldIrql;
     ULONG Index;
 
     /* get client context */
     ClientInfo = (PWDMAUD_CLIENT)MixerEventContext;
+
+    KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
 
     /* now search for the mixer which originated the request */
     for(Index = 0; Index < ClientInfo->NumPins; Index++)
@@ -549,6 +564,8 @@ EventCallback(
             break;
         }
     }
+
+    KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
 }
 
 
@@ -591,14 +608,15 @@ WdmAudControlOpenMixer(
     IN  PWDMAUD_CLIENT ClientInfo)
 {
     HANDLE hMixer;
+    MIXER_STATUS MixerStatus;
+    WDMAUD_HANDLE Mixer;
     PWDMAUD_HANDLE Handles;
-    //PWDMAUD_DEVICE_EXTENSION DeviceExtension;
+    PWDMAUD_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
+    KIRQL OldIrql;
     PKEVENT EventObject = NULL;
 
     DPRINT("WdmAudControlOpenMixer\n");
-
-    //DeviceExtension = (PWDMAUD_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
 
     if (DeviceInfo->u.hNotifyEvent)
     {
@@ -611,14 +629,25 @@ WdmAudControlOpenMixer(
         }
     }
 
-    if (MMixerOpen(&MixerContext, DeviceInfo->DeviceIndex, ClientInfo, EventCallback, &hMixer) != MM_STATUS_SUCCESS)
+    KeWaitForSingleObject(&MixerLock, Executive, KernelMode, FALSE, NULL);
+    MixerStatus = MMixerOpen(&MixerContext, DeviceInfo->DeviceIndex, ClientInfo, EventCallback, &hMixer);
+    KeReleaseMutex(&MixerLock, FALSE);
+
+    if (MixerStatus != MM_STATUS_SUCCESS)
     {
-        ObDereferenceObject(EventObject);
+        if (EventObject)
+            ObDereferenceObject(EventObject);
         DPRINT1("Failed to open mixer\n");
         return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, 0);
     }
 
+    RtlZeroMemory(&Mixer, sizeof(Mixer));
+    Mixer.Handle = hMixer;
+    Mixer.Type = MIXER_DEVICE_TYPE;
+    Mixer.DeviceIndex = DeviceInfo->DeviceIndex;
+    Mixer.NotifyEvent = EventObject;
 
+    KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
     Handles = AllocateItem(NonPagedPool, sizeof(WDMAUD_HANDLE) * (ClientInfo->NumPins+1));
 
     if (Handles)
@@ -630,15 +659,14 @@ WdmAudControlOpenMixer(
         }
 
         ClientInfo->hPins = Handles;
-        ClientInfo->hPins[ClientInfo->NumPins].Handle = hMixer;
-        ClientInfo->hPins[ClientInfo->NumPins].Type = MIXER_DEVICE_TYPE;
-        ClientInfo->hPins[ClientInfo->NumPins].DeviceIndex = DeviceInfo->DeviceIndex;
-        ClientInfo->hPins[ClientInfo->NumPins].NotifyEvent = EventObject;
+        ClientInfo->hPins[ClientInfo->NumPins] = Mixer;
         ClientInfo->NumPins++;
+        KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
     }
     else
     {
-        ObDereferenceObject(EventObject);
+        KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
+        WdmAudCloseMixer(ClientInfo, &Mixer);
         return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
     }
 
@@ -650,42 +678,146 @@ WdmAudControlOpenMixer(
 BOOLEAN
 WdmAudCloseMixer(
     IN PWDMAUD_CLIENT ClientInfo,
-    IN ULONG Index)
+    IN PWDMAUD_HANDLE Mixer)
 {
     BOOLEAN Closed = TRUE;
 
-    if (ClientInfo->hPins[Index].Handle)
+    KeWaitForSingleObject(&MixerLock, Executive, KernelMode, FALSE, NULL);
+    if (MMixerClose(&MixerContext, Mixer->DeviceIndex, ClientInfo, EventCallback) != MM_STATUS_SUCCESS)
     {
-        if (MMixerClose(&MixerContext, ClientInfo->hPins[Index].DeviceIndex, ClientInfo, EventCallback) != MM_STATUS_SUCCESS)
-        {
-            DPRINT1("Failed to close mixer %lu\n", ClientInfo->hPins[Index].DeviceIndex);
-            Closed = FALSE;
-        }
+        DPRINT1("Failed to close mixer %lu\n", Mixer->DeviceIndex);
+        Closed = FALSE;
     }
+    KeReleaseMutex(&MixerLock, FALSE);
 
     /* Dereference event */
-    if (ClientInfo->hPins[Index].NotifyEvent)
-    {
-        ObDereferenceObject(ClientInfo->hPins[Index].NotifyEvent);
-        ClientInfo->hPins[Index].NotifyEvent = NULL;
-    }
+    if (Mixer->NotifyEvent)
+        ObDereferenceObject(Mixer->NotifyEvent);
 
     return Closed;
 }
 
+/* The mixer library gets a copy of the caller's array, because the array can change or go away at any time */
+static
 NTSTATUS
-WdmAudControlCloseMixer(
-    IN  PIRP Irp,
-    IN  PWDMAUD_CLIENT ClientInfo,
-    IN  ULONG Index)
+CaptureArray(
+    IN PVOID UserArray,
+    IN ULONGLONG Count,
+    IN ULONG Size,
+    IN BOOLEAN Write,
+    OUT PVOID *Array,
+    OUT PULONG Length)
 {
-    if (!WdmAudCloseMixer(ClientInfo, Index))
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    ClientInfo->hPins[Index].Handle = NULL;
+    *Array = NULL;
+    *Length = 0;
 
-    /* FIXME: do we need to free ClientInfo->hPins ? */
-    return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
+    if (!Count || !Size)
+        return STATUS_SUCCESS;
+
+    if (Count > MAX_MIXER_ARRAY / Size)
+        return STATUS_INVALID_PARAMETER;
+
+    *Length = (ULONG)Count * Size;
+    *Array = AllocateItem(PagedPool, *Length);
+    if (!*Array)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        if (Write)
+            ProbeForWrite(UserArray, *Length, sizeof(ULONG));
+        else
+            ProbeForRead(UserArray, *Length, sizeof(ULONG));
+        RtlCopyMemory(*Array, UserArray, *Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        FreeItem(*Array);
+        *Array = NULL;
+    }
+
+    return Status;
+}
+
+static
+NTSTATUS
+ReturnArray(
+    OUT PVOID UserArray,
+    IN PVOID Array,
+    IN ULONG Length)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        RtlCopyMemory(UserArray, Array, Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status;
+}
+
+static
+NTSTATUS
+WdmAudControlDetails(
+    IN PIRP Irp,
+    IN PWDMAUD_DEVICE_INFO DeviceInfo,
+    IN BOOLEAN Set)
+{
+    LPMIXERCONTROLDETAILS Details = &DeviceInfo->u.MixDetails;
+    PVOID UserArray = Details->paDetails;
+    MIXER_STATUS MixerStatus;
+    NTSTATUS Status;
+    ULONG Length;
+    PVOID Array;
+
+    /* clear hmixer type flag */
+    DeviceInfo->Flags &= ~MIXER_OBJECTF_HMIXER;
+
+    Status = CaptureArray(UserArray,
+                          (ULONGLONG)max(Details->cChannels, 1) * max(Details->cMultipleItems, 1),
+                          Details->cbDetails,
+                          !Set,
+                          &Array,
+                          &Length);
+    if (!NT_SUCCESS(Status))
+        return SetIrpIoStatus(Irp, Status, 0);
+
+    Details->paDetails = Array;
+    if (Set)
+    {
+        /* the library notifies the other clients, which must not go away meanwhile */
+        KeWaitForSingleObject(&MixerLock, Executive, KernelMode, FALSE, NULL);
+        MixerStatus = MMixerSetControlDetails(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, Details);
+        KeReleaseMutex(&MixerLock, FALSE);
+    }
+    else
+    {
+        MixerStatus = MMixerGetControlDetails(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, Details);
+    }
+    Details->paDetails = UserArray;
+
+    if (MixerStatus != MM_STATUS_SUCCESS)
+        Status = STATUS_UNSUCCESSFUL;
+    else if (!Set && Array)
+        Status = ReturnArray(UserArray, Array, Length);
+
+    if (Array)
+        FreeItem(Array);
+
+    return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
 }
 
 NTSTATUS
@@ -696,18 +828,7 @@ WdmAudGetControlDetails(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo)
 {
-    MIXER_STATUS Status;
-
-    /* clear hmixer type flag */
-    DeviceInfo->Flags &= ~MIXER_OBJECTF_HMIXER;
-
-    /* query mmixer library */
-    Status = MMixerGetControlDetails(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, &DeviceInfo->u.MixDetails);
-
-    if (Status == MM_STATUS_SUCCESS)
-        return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
-    else
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
+    return WdmAudControlDetails(Irp, DeviceInfo, FALSE);
 }
 
 NTSTATUS
@@ -740,20 +861,40 @@ WdmAudGetLineControls(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo)
 {
-    MIXER_STATUS Status;
+    LPMIXERLINECONTROLSW Controls = &DeviceInfo->u.MixControls;
+    PVOID UserArray = Controls->pamxctrl;
+    MIXER_STATUS MixerStatus;
+    NTSTATUS Status;
+    ULONG Length;
+    PVOID Array;
 
     /* clear hmixer type flag */
     DeviceInfo->Flags &= ~MIXER_OBJECTF_HMIXER;
 
+    /* a search by type or identifier returns one control */
+    Status = CaptureArray(UserArray,
+                          DeviceInfo->Flags == MIXER_GETLINECONTROLSF_ALL ? Controls->cControls : 1,
+                          sizeof(MIXERCONTROLW),
+                          TRUE,
+                          &Array,
+                          &Length);
+    if (!NT_SUCCESS(Status))
+        return SetIrpIoStatus(Irp, Status, 0);
+
     /* query mixer library */
-    Status = MMixerGetLineControls(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, &DeviceInfo->u.MixControls);
+    Controls->pamxctrl = Array;
+    MixerStatus = MMixerGetLineControls(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, Controls);
+    Controls->pamxctrl = UserArray;
 
-    if (Status == MM_STATUS_SUCCESS)
-        return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
-    else
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
+    if (MixerStatus != MM_STATUS_SUCCESS)
+        Status = STATUS_UNSUCCESSFUL;
+    else if (Array)
+        Status = ReturnArray(UserArray, Array, Length);
 
+    if (Array)
+        FreeItem(Array);
 
+    return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
 }
 
 NTSTATUS
@@ -764,18 +905,7 @@ WdmAudSetControlDetails(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo)
 {
-    MIXER_STATUS Status;
-
-    /* clear hmixer type flag */
-    DeviceInfo->Flags &= ~MIXER_OBJECTF_HMIXER;
-
-    /* query mixer library */
-    Status = MMixerSetControlDetails(&MixerContext, DeviceInfo->hDevice, DeviceInfo->DeviceIndex, DeviceInfo->Flags, &DeviceInfo->u.MixDetails);
-
-    if (Status == MM_STATUS_SUCCESS)
-        return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
-    else
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
+    return WdmAudControlDetails(Irp, DeviceInfo, TRUE);
 }
 
 NTSTATUS
@@ -788,6 +918,9 @@ WdmAudGetMixerEvent(
 {
     PLIST_ENTRY Entry;
     PEVENT_ENTRY EventEntry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(ClientInfo->Lock, &OldIrql);
 
     /* enumerate event list and check if there is a new event */
     Entry = ClientInfo->MixerEventList.Flink;
@@ -806,6 +939,7 @@ WdmAudGetMixerEvent(
 
             /* remove entry from list */
             RemoveEntryList(&EventEntry->Entry);
+            KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
 
             /* free event entry */
             FreeItem(EventEntry);
@@ -817,6 +951,8 @@ WdmAudGetMixerEvent(
         /* move to next */
         Entry = Entry->Flink;
     }
+
+    KeReleaseSpinLock(ClientInfo->Lock, OldIrql);
 
     /* no event entry available */
     return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
@@ -1108,17 +1244,30 @@ NTAPI
 WdmAudGetPosition(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_ PWDMAUD_DEVICE_INFO DeviceInfo)
+    _In_ PWDMAUD_DEVICE_INFO DeviceInfo,
+    _In_ PWDMAUD_CLIENT ClientInfo)
 {
-    MIXER_STATUS Status;
-    ULONG Position;
+    KSAUDIO_POSITION AudioPosition;
+    KSPROPERTY Property;
+    PFILE_OBJECT FileObject;
+    ULONG BytesReturned;
+    NTSTATUS Status;
+
+    FileObject = ReferencePin(DeviceObject, ClientInfo, DeviceInfo->hDevice, NULL);
+    if (!FileObject)
+        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
 
     /* Get position */
-    Status = MMixerGetWavePosition(&MixerContext, DeviceInfo->hDevice, &Position);
+    Property.Set = KSPROPSETID_Audio;
+    Property.Id = KSPROPERTY_AUDIO_POSITION;
+    Property.Flags = KSPROPERTY_TYPE_GET;
 
-    if (Status == MM_STATUS_SUCCESS)
-    {   
-        DeviceInfo->u.Position = (ULONGLONG)Position;
+    Status = KsSynchronousIoControlDevice(FileObject, KernelMode, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &AudioPosition, sizeof(AudioPosition), &BytesReturned);
+    ObDereferenceObject(FileObject);
+
+    if (NT_SUCCESS(Status))
+    {
+        DeviceInfo->u.Position = (ULONG)AudioPosition.PlayOffset;
         return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
     }
     else
@@ -1162,7 +1311,7 @@ CreatePinCallback(
         return MM_STATUS_UNSUCCESSFUL;
 
     /* store the handle */
-    Status = InsertPinHandle(Context->ClientInfo, VirtualDeviceId, PinId, Context->DeviceType, *PinHandle);
+    Status = InsertPinHandle(Context->DeviceExtension, Context->ClientInfo, VirtualDeviceId, PinId, Context->DeviceType, *PinHandle);
     if (!NT_SUCCESS(Status))
     {
         /* failed to insert handle */

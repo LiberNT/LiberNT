@@ -5,9 +5,11 @@ extern void func_AddAccountMembership(void);
 extern void func_DefaultAppPage(void);
 extern void func_BackgroundGallery(void);
 extern void func_ContentScrollBar(void);
+extern void func_InputPrompt(void);
 extern void func_RemoteDesktopPage(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
+extern void func_SettingsBroadcast(void);
 extern void func_SettingsChoiceCommit(void);
 extern void func_SettingsChrome(void);
 extern void func_SettingsColdFocus(void);
@@ -20,6 +22,7 @@ extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
 extern void func_SettingsRows(void);
+extern void func_SettingsShadow(void);
 extern void func_ThemeChoice(void);
 extern void func_ThemeParts(void);
 extern void func_ThemePick(void);
@@ -33,9 +36,11 @@ const struct test winetest_testlist[] =
     { "DefaultAppPage", func_DefaultAppPage },
     { "BackgroundGallery", func_BackgroundGallery },
     { "ContentScrollBar", func_ContentScrollBar },
+    { "InputPrompt", func_InputPrompt },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },
+    { "SettingsBroadcast", func_SettingsBroadcast },
     { "SettingsChoiceCommit", func_SettingsChoiceCommit },
     { "SettingsChrome", func_SettingsChrome },
     { "SettingsColdFocus", func_SettingsColdFocus },
@@ -48,6 +53,7 @@ const struct test winetest_testlist[] =
     { "SettingsControls", func_SettingsControls },
     { "SettingsNavSelection", func_SettingsNavSelection },
     { "SettingsRows", func_SettingsRows },
+    { "SettingsShadow", func_SettingsShadow },
     { "ThemeChoice", func_ThemeChoice },
     { "ThemeParts", func_ThemeParts },
     { "ThemePick", func_ThemePick },

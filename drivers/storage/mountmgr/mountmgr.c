@@ -2004,19 +2004,29 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
 
     GlobalCreateSymbolicLink(&DosDevicesMount, &DeviceMount);
 
-    /* Register for device arrival & removal. Ask to be notified for already
-     * present devices
-     */
-    Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
-                                            PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,
-                                            &MountedDevicesGuid,
-                                            DriverObject,
-                                            MountMgrMountedDeviceNotification,
-                                            DeviceExtension,
-                                            &(DeviceExtension->NotificationEntry));
+    Status = IoRegisterShutdownNotification(DeviceObject);
+    if (NT_SUCCESS(Status))
+    {
+        /* Register for device arrival & removal. Ask to be notified for already
+         * present devices
+         */
+        Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
+                                                PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,
+                                                &MountedDevicesGuid,
+                                                DriverObject,
+                                                MountMgrMountedDeviceNotification,
+                                                DeviceExtension,
+                                                &(DeviceExtension->NotificationEntry));
+        if (!NT_SUCCESS(Status))
+        {
+            IoUnregisterShutdownNotification(DeviceObject);
+        }
+    }
 
     if (!NT_SUCCESS(Status))
     {
+        GlobalDeleteSymbolicLink(&DosDevicesMount);
+        FreePool(DeviceExtension->RegistryPath.Buffer);
         IoDeleteDevice(DeviceObject);
         return Status;
     }
@@ -2029,11 +2039,5 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
 
     gdeviceObject = DeviceObject;
 
-    Status = IoRegisterShutdownNotification(DeviceObject);
-    if (!NT_SUCCESS(Status))
-    {
-        IoDeleteDevice(DeviceObject);
-    }
-
-    return Status;
+    return STATUS_SUCCESS;
 }

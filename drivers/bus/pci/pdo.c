@@ -1647,9 +1647,9 @@ PciPdoRecordMsixRoutes(
     Device->MsixRouteCount = Count;
 }
 
-/* The table entries past the last message signal message 0 */
+/* The table entries past the last message signal message 0; a function may report more entries than it holds */
 static
-NTSTATUS
+VOID
 PciPdoPointMsixTailAtFirst(
     _In_ PPCI_MSIX_TABLE_ENTRY Table,
     _In_ ULONG MessageCount,
@@ -1672,19 +1672,7 @@ PciPdoPointMsixTailAtFirst(
         WRITE_REGISTER_ULONG(&Table[i].MessageAddressHigh, AddressHigh);
         WRITE_REGISTER_ULONG(&Table[i].MessageData, Data);
         WRITE_REGISTER_ULONG(&Table[i].VectorControl, 0);
-
-        KeMemoryBarrier();
-        if (READ_REGISTER_ULONG(&Table[i].MessageAddressLow) != AddressLow ||
-            READ_REGISTER_ULONG(&Table[i].MessageAddressHigh) != AddressHigh ||
-            READ_REGISTER_ULONG(&Table[i].MessageData) != Data ||
-            (READ_REGISTER_ULONG(&Table[i].VectorControl) & PCI_MSIX_VECTOR_CONTROL_MASK))
-        {
-            DPRINT1("PCI PDO: MSI-X table entry %lu readback failed\n", i);
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
-        }
     }
-
-    return STATUS_SUCCESS;
 }
 
 static
@@ -1862,9 +1850,7 @@ PciPdoEnableMsix(
         }
     }
 
-    Status = PciPdoPointMsixTailAtFirst(TableMapping, ProgramCount, MapCount);
-    if (!NT_SUCCESS(Status))
-        goto CleanupMapping;
+    PciPdoPointMsixTailAtFirst(TableMapping, ProgramCount, MapCount);
 
     Control |= PCI_MSIX_FLAGS_ENABLE;
     Control &= ~PCI_MSIX_FLAGS_MASKALL;
@@ -3333,7 +3319,9 @@ PdoQueryResourceRequirements(
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
                 IoMax = 0xFFFFFFFF;
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
+            if (IoBaseFull <= IoLimitFull &&
+                (IoDecode || (DeviceExtension->PciDevice->EnumeratedCommand & PCI_ENABLE_IO_SPACE)) &&
+                PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
             {
                 ULONG IoLength = IoLimitFull - IoBaseFull + 1;
 
@@ -5988,27 +5976,6 @@ PdoStartDevice(
                 HasIoResource = TRUE;
             }
         }
-    }
-
-    /*
-     * If the interrupt arbiter falls back to one shared message vector,
-     * multi-queue devices still assign each queue a distinct MSI-X table index.
-     * Replicate that route across the usable table entries so every queue can
-     * signal; the miniport demultiplexes the shared vector in its ISR.
-     */
-    if (UsingMsix && MsixMessages && MsixMessageCount > 0 &&
-        DeviceExtension->PciDevice->PciConfig.BaseClass == PCI_CLASS_DISPLAY_CTLR &&
-        MsixMessageCount < DeviceExtension->PciDevice->MsixTableSize)
-    {
-        ULONG fill;
-        ULONG target = DeviceExtension->PciDevice->MsixTableSize;
-        if (target > MsixMessageLimit)
-            target = MsixMessageLimit;
-        for (fill = MsixMessageCount; fill < target; fill++)
-            MsixMessages[fill] = MsixMessages[0];
-        DPRINT1("PCI PDO: display MSI-X — replicated route across %lu of %u table entries\n",
-                target, DeviceExtension->PciDevice->MsixTableSize);
-        MsixMessageCount = target;
     }
 
     DPRINT("PCI PDO: MSI/X state UsingMsix=%d MsixMessageCount=%lu MsixMessages=%p UsingMsi=%d\n",

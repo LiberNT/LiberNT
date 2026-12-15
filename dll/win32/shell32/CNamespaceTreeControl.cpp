@@ -751,10 +751,28 @@ private:
         return 0;
     }
 
-    LRESULT OnSize(UINT, WPARAM, LPARAM lParam, BOOL&)
+    LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&)
     {
-        if (m_Tree)
-            ::MoveWindow(m_Tree, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        RECT Client, Current;
+        HWND Tree;
+        BOOL Moved;
+        UINT Pass;
+
+        if (!m_Tree || !GetClientRect(&Client))
+            return 0;
+
+        /* The control can be resized again while its tree is moved */
+        for (Pass = 0; Pass < MAX_RESIZE_PASSES; Pass++)
+        {
+            Tree = m_Tree;
+            Moved = ::MoveWindow(Tree, 0, 0, Client.right, Client.bottom, TRUE);
+            if (!m_Tree || !GetClientRect(&Current) ||
+                (m_Tree == Tree && (!Moved || EqualRect(&Client, &Current))))
+            {
+                break;
+            }
+            Client = Current;
+        }
         return 0;
     }
 
@@ -945,7 +963,7 @@ private:
 
                     SchemeHighlight(Draw->nmcd.uItemState, &Fill, &Ink);
                 }
-                if (Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
+                if (Amount && IsAppThemed() && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
                     RoundTreeHighlight(Draw->nmcd.hdc, Draw->nmcd.rc, Fill, TreeBackColor());
                 for (Position = m_Events.GetHeadPosition(); Position;)
                 {

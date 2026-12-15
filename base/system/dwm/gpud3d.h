@@ -18,9 +18,8 @@ extern "C" {
 void DwmGpuLog(const char *Message);
 BOOL DwmD3dPrepare(void);
 BOOL DwmD3dPreparing(void);
-BOOL DwmD3dInitialize(LONG Width, LONG Height);
+DWM_GPU_INITIALIZE_RESULT DwmD3dInitialize(LONG Width, LONG Height);
 BOOL DwmD3dIsActive(void);
-BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 const char *DwmD3dRendererName(void);
 void DwmD3dShutdown(void);
 BOOL DwmD3dResize(LONG Width, LONG Height);
@@ -29,16 +28,24 @@ void DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
                  BOOL RefreshBackdrop, ULONG BlurRadius, const RECT *ShadowMargins);
 void DwmD3dPrepareWindow(const DWM_WIN *Window, ULONG Index);
 BOOL DwmD3dNeedsSurfacePixels(const DWM_WIN *Window);
+BOOL DwmD3dKeepClosedWindow(DWM_WIN *Window, ULONG KeptId);
+BOOL DwmD3dHasClosedWindow(const DWM_WIN *Window);
 BOOL DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                  BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
 BOOL DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 BOOL DwmD3dBlurRect(const RECT *Rect, ULONG Radius);
+BOOL DwmD3dCaptureBackdrop(const DWM_WIN *Window, const RECTL *Rectangles,
+                           LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
                       LONG OriginX, LONG OriginY, ULONG Radius);
+BOOL DwmD3dWindowExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
+BOOL DwmD3dWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 BOOL DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width,
                   LONG Height, FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset,
                   LONG Radius, ULONG WideOpacity, ULONG TightOpacity, ULONG WindowAlpha);
 BOOL DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
+ULONGLONG DwmD3dRedrawnPixels(void);
 void DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmD3dClientCopiesRetired(void);
 BOOL DwmD3dHasPointerImage(void);

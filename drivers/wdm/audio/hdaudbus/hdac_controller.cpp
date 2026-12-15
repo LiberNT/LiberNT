@@ -366,8 +366,10 @@ static void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
 			UINT Tag = response.Unsolicited.Tag;
 			CODEC_UNSOLICITED_CALLBACK callback = codec->unsolitCallbacks[Tag];
 			if (callback.inUse && callback.Routine) {
+				InterlockedIncrement(&codec->unsolitCallbacksRunning);
 				WdfInterruptReleaseLock(fdoCtx->Interrupt);
 				callback.Routine(response, callback.Context);
+				NT_VERIFY(InterlockedDecrement(&codec->unsolitCallbacksRunning) >= 0);
 				WdfInterruptAcquireLock(fdoCtx->Interrupt);
 			}
 		}

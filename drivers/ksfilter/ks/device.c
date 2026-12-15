@@ -612,7 +612,7 @@ IKsDevice_Create(
     IN PDEVICE_OBJECT  DeviceObject,
     IN PIRP Irp)
 {
-    PCREATE_ITEM_ENTRY CreateItemEntry;
+    PCREATE_ITEM_ENTRY CreateItemEntry = NULL;
     PIO_STACK_LOCATION IoStack;
     PDEVICE_EXTENSION DeviceExtension;
     PKSIDEVICE_HEADER DeviceHeader;
@@ -649,13 +649,13 @@ IKsDevice_Create(
         /* request is to instantiate a pin / node / clock / allocator */
         ObjectHeader = (PKSIOBJECT_HEADER)IoStack->FileObject->RelatedFileObject->FsContext2;
 
-        /* sanity check */
-        ASSERT(ObjectHeader);
-
-        /* find a matching a create item */
-        Status = FindMatchingCreateItem(&ObjectHeader->ItemList,
-                                        &IoStack->FileObject->FileName,
-                                        &CreateItemEntry);
+        /* a device that was opened without a name has no object header, and so no create items */
+        if (ObjectHeader == NULL)
+            Status = STATUS_NOT_FOUND;
+        else
+            Status = FindMatchingCreateItem(&ObjectHeader->ItemList,
+                                            &IoStack->FileObject->FileName,
+                                            &CreateItemEntry);
     }
     else
     {
@@ -676,6 +676,13 @@ IKsDevice_Create(
 
     /* release list lock */
     IKsDevice_fnReleaseDevice((IKsDevice*)&DeviceHeader->BasicHeader.OuterUnknown);
+
+    if (CreateItemEntry == NULL)
+    {
+        Irp->IoStatus.Information = 0;
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
 
     /* done */
     return Status;

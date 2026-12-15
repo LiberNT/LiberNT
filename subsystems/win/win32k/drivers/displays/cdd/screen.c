@@ -6,6 +6,18 @@
  */
 
 #include "cdd.h"
+#include <libernt/drivers/directx/dxgkdispbridge.h>
+
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+
+static ULONG
+RcddModeOrientation(
+   const VIDEO_MODE_INFORMATION *ModeInfo)
+{
+   if (!(ModeInfo->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB))
+      return DMDO_DEFAULT;
+   return DXGK_DISP_DRIVERSPEC_ORIENTATION(ModeInfo->DriverSpecificAttributeFlags);
+}
 
 static const LOGFONTW SystemFont = { 16, 7, 0, 0, 700, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"System" };
 static const LOGFONTW AnsiVariableFont = { 12, 9, 0, 0, 400, 0, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_STROKE_PRECIS, PROOF_QUALITY, VARIABLE_PITCH | FF_DONTCARE, L"MS Sans Serif" };
@@ -148,6 +160,7 @@ RcddInitScreenInfo(
       PVIDEO_MODE_INFORMATION FirstMatch = NULL;
       BOOL Interlaced = (pDevMode->dmFields & DM_DISPLAYFLAGS) &&
                         (pDevMode->dmDisplayFlags & DM_INTERLACED);
+      ULONG Orientation = (pDevMode->dmFields & DM_DISPLAYORIENTATION) ? pDevMode->dmDisplayOrientation : DMDO_DEFAULT;
 
       ModeInfoPtr = ModeInfo;
       while (ModeCount-- > 0)
@@ -160,7 +173,8 @@ RcddInitScreenInfo(
                                          ModeInfoPtr->NumberOfPlanes)) &&
              (pDevMode->dmDisplayFrequency == 0 ||
               pDevMode->dmDisplayFrequency == 1 ||
-              pDevMode->dmDisplayFrequency == ModeInfoPtr->Frequency))
+              pDevMode->dmDisplayFrequency == ModeInfoPtr->Frequency) &&
+             Orientation == RcddModeOrientation(ModeInfoPtr))
          {
             if (FirstMatch == NULL)
                FirstMatch = ModeInfoPtr;
@@ -185,6 +199,7 @@ RcddInitScreenInfo(
    }
 
    ppdev->ModeIndex = SelectedMode->ModeIndex;
+   ppdev->Orientation = RcddModeOrientation(SelectedMode);
    ppdev->ScreenWidth = SelectedMode->VisScreenWidth;
    ppdev->ScreenHeight = SelectedMode->VisScreenHeight;
    ppdev->ScreenDelta = SelectedMode->ScreenStride;
@@ -404,6 +419,11 @@ RcddGetModes(
       pdm->dmDisplayFlags = (ModeInfoPtr->AttributeFlags & VIDEO_MODE_INTERLACED) ? DM_INTERLACED : 0;
       pdm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT |
                       DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+      if (ModeInfoPtr->DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_SYSMEM_FB)
+      {
+         pdm->dmDisplayOrientation = RcddModeOrientation(ModeInfoPtr);
+         pdm->dmFields |= DM_DISPLAYORIENTATION;
+      }
 
       ModeInfoPtr = (PVIDEO_MODE_INFORMATION)(((ULONG_PTR)ModeInfoPtr) + ModeInfoSize);
       pdm = (LPDEVMODEW)(((ULONG_PTR)pdm) + sizeof(DEVMODEW));
@@ -435,7 +455,8 @@ RcddRefreshModeIndex(
       if (ModeInfoPtr->Length > 0 &&
           ModeInfoPtr->VisScreenWidth == ppdev->ScreenWidth &&
           ModeInfoPtr->VisScreenHeight == ppdev->ScreenHeight &&
-          (ModeInfoPtr->BitsPerPlane * ModeInfoPtr->NumberOfPlanes) == ppdev->BitsPerPixel)
+          (ModeInfoPtr->BitsPerPlane * ModeInfoPtr->NumberOfPlanes) == ppdev->BitsPerPixel &&
+          RcddModeOrientation(ModeInfoPtr) == ppdev->Orientation)
       {
          ppdev->ModeIndex = ModeInfoPtr->ModeIndex;
          Found = TRUE;

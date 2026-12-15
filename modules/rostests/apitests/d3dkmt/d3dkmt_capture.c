@@ -38,9 +38,11 @@ Test_TopLevelGuardCapture(void)
     PFN_D3DKMTPresent pPresent;
     PVOID GuardPage;
     SIZE_T PageSize;
-    BOOL Faulted;
-    NTSTATUS Status;
+    BOOL Faulted, Wow64 = FALSE;
+    NTSTATUS Status, Expected;
 
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    Expected = Wow64 ? STATUS_ACCESS_VIOLATION : STATUS_INVALID_PARAMETER;
     PageSize = GetPageSize();
     GuardPage = VirtualAlloc(NULL, PageSize, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
     if (GuardPage == NULL)
@@ -55,12 +57,12 @@ Test_TopLevelGuardCapture(void)
     if (pGetDisplayModeList != NULL)
     {
         CAPTURE_CALL(Status, Faulted, pGetDisplayModeList((D3DKMT_GETDISPLAYMODELIST *)GuardPage));
-        ok(Status == STATUS_INVALID_PARAMETER, "GetDisplayModeList inaccessible top-level pointer returned 0x%08lX%s, expected STATUS_INVALID_PARAMETER (Win11)\n", (long)Status, Faulted ? " (faulted safely)" : "");
+        ok(Status == Expected, "GetDisplayModeList inaccessible top-level pointer returned 0x%08lX%s, expected 0x%08lX\n", (long)Status, Faulted ? " (faulted safely)" : "", (long)Expected);
     }
     if (pQueryResourceInfo != NULL)
     {
         CAPTURE_CALL(Status, Faulted, pQueryResourceInfo((D3DKMT_QUERYRESOURCEINFO *)GuardPage));
-        ok(Status == STATUS_INVALID_PARAMETER, "QueryResourceInfo inaccessible top-level pointer returned 0x%08lX%s, expected STATUS_INVALID_PARAMETER (Win11)\n", (long)Status, Faulted ? " (faulted safely)" : "");
+        ok(Status == Expected, "QueryResourceInfo inaccessible top-level pointer returned 0x%08lX%s, expected 0x%08lX\n", (long)Status, Faulted ? " (faulted safely)" : "", (long)Expected);
     }
     if (pOpenResource != NULL)
     {
@@ -71,7 +73,7 @@ Test_TopLevelGuardCapture(void)
     if (pPresent != NULL)
     {
         CAPTURE_CALL(Status, Faulted, pPresent((D3DKMT_PRESENT *)GuardPage));
-        ok(Status == STATUS_INVALID_PARAMETER, "Present inaccessible top-level pointer returned 0x%08lX%s, expected STATUS_INVALID_PARAMETER (Win11)\n", (long)Status, Faulted ? " (faulted safely)" : "");
+        ok(Status == Expected, "Present inaccessible top-level pointer returned 0x%08lX%s, expected 0x%08lX\n", (long)Status, Faulted ? " (faulted safely)" : "", (long)Expected);
     }
     VirtualFree(GuardPage, 0, MEM_RELEASE);
 }

@@ -58,14 +58,40 @@ SetDebugHotKeys(VOID)
 }
 
 /*
- * IntGetModifiers
+ * UserModifierFromVk
+ *
+ * Returns the MOD_ value of a modifier key, or 0 for any other key
+ */
+UINT FASTCALL
+UserModifierFromVk(WORD wVk)
+{
+    switch (wVk)
+    {
+        case VK_SHIFT:
+            return MOD_SHIFT;
+
+        case VK_CONTROL:
+            return MOD_CONTROL;
+
+        case VK_MENU:
+            return MOD_ALT;
+
+        case VK_LWIN:
+        case VK_RWIN:
+            return MOD_WIN;
+    }
+
+    return 0;
+}
+
+/*
+ * UserGetModifiers
  *
  * Returns a value that indicates if the key is a modifier key, and
  * which one.
  */
-static
 UINT FASTCALL
-IntGetModifiers(PBYTE pKeyState)
+UserGetModifiers(PBYTE pKeyState)
 {
     UINT fModifiers = 0;
 
@@ -183,14 +209,33 @@ IsHotKey(UINT fsModifiers, WORD wVk)
 }
 
 /*
+ * UserIsSecureHotKey
+ *
+ * Checks if the keys are Ctrl+Alt+Del or Win+L, registered by the logon process
+ */
+BOOL FASTCALL
+UserIsSecureHotKey(UINT fsModifiers, WORD wVk)
+{
+    PHOT_KEY pHotKey;
+
+    if (!(fsModifiers == (MOD_CONTROL | MOD_ALT) && wVk == VK_DELETE) &&
+        !(fsModifiers == MOD_WIN && wVk == 'L'))
+    {
+        return FALSE;
+    }
+
+    pHotKey = IsHotKey(fsModifiers, wVk);
+    return pHotKey && pHotKey->pti && UserIsLogonProcess(PsGetThreadProcessId(pHotKey->pti->pEThread));
+}
+
+/*
  * co_UserProcessHotKeys
  *
  * Sends WM_HOTKEY message if given keys are hotkey
  */
 BOOL NTAPI
-co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
+co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers)
 {
-    UINT fModifiers;
     PHOT_KEY pHotKey;
     PWND pWnd;
     BOOL DoNotPostMsg = FALSE;
@@ -202,8 +247,6 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
         /* Remember that this was a modifier */
         IsModifier = TRUE;
     }
-
-    fModifiers = IntGetModifiers(gafAsyncKeyState);
 
     if (bIsDown)
     {

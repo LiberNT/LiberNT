@@ -10,7 +10,7 @@ if(TARGET mesa_gallium_build AND
    ((TARGET mesa_gallium AND ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE) OR MESA_SOFTGPU_D3D))
     include(mesa-llvmpipe.cmake)
 endif()
-if(ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE)
+if((ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE) OR SOFTGPU_D3D_PAYLOAD)
     include(mesa-llvmpipe-payload.cmake)
 endif()
 

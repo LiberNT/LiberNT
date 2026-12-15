@@ -61,6 +61,7 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
         if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT)
             first |= D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT;
         if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_VIDEO_ENCODER) first |= D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
+        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_CAPTURE) first |= D3D12_RUNTIME_FORMAT_CAPTURE;
         /* A driver's typed UAV beyond the format list needs writes; reads alone imply it only where the list allows it. */
         if ((ddi_support & D3D11_1DDI_FORMAT_SUPPORT_UAV_WRITES) || ((ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS)
                 && d3d12_runtime_format_allows(format, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
@@ -69,10 +70,6 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
             second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
             if (ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS) second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
         }
-        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_OUTPUT_MERGER_LOGIC_OP)
-            second |= D3D12_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
-        if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_MULTIPLANE_OVERLAY)
-            second |= D3D12_FORMAT_SUPPORT2_MULTIPLANE_OVERLAY;
 
         if (ddi_support & (D3D10_DDI_FORMAT_SUPPORT_SHADER_SAMPLE | D3D10_DDI_FORMAT_SUPPORT_RENDERTARGET
                 | D3D10_DDI_FORMAT_SUPPORT_BLENDABLE))
@@ -97,7 +94,8 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1,
     *support2 = second;
 }
 
-static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(const D3D12_RESOURCE_DESC *desc)
+static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
+        D3D12_RESOURCE_STATES state)
 {
     UINT flags = D3D12DDI_RESOURCE_FLAG_0003_NONE;
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) flags |= D3D12DDI_RESOURCE_FLAG_0003_RENDER_TARGET;
@@ -109,6 +107,9 @@ static D3D12DDI_RESOURCE_FLAGS_0003 Native12ResourceFlags(const D3D12_RESOURCE_D
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) flags |= D3D12DDI_RESOURCE_FLAG_0003_CROSS_ADAPTER;
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
         flags |= D3D12DDI_RESOURCE_FLAG_0003_SIMULTANEOUS_ACCESS;
+    if (ddi_build >= D3D12DDI_BUILD_VERSION_0088 && (state == D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE
+            || (desc->Flags & D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE)))
+        flags |= D3D12DDI_RESOURCE_FLAG_0088_RAYTRACING_ACCELERATION_STRUCTURE;
     return static_cast<D3D12DDI_RESOURCE_FLAGS_0003>(flags);
 }
 
@@ -193,6 +194,7 @@ HRESULT Native12Device::QueryPlacedResourceSupport(D3D12_FEATURE_DATA_PLACED_RES
 static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES initial_state, D3D12DDIARG_CREATERESOURCE_0109 *args)
 {
+    if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) initial_state = D3D12_RESOURCE_STATE_COMMON;
     ZeroMemory(args, sizeof(*args));
     args->ResourceType = static_cast<D3D12DDI_RESOURCE_TYPE>(desc->Dimension);
     args->Width = desc->Width;
@@ -202,7 +204,7 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
     args->Format = desc->Format;
     args->SampleDesc = desc->SampleDesc;
     args->Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(desc->Layout);
-    args->Flags = Native12ResourceFlags(desc);
+    args->Flags = Native12ResourceFlags(ddi_build, desc, initial_state);
     args->InitialBarrierLayout = Native12InitialSlot(ddi_build, Native12InitialLayout(desc, initial_state),
             desc->Dimension, initial_state);
 }
@@ -222,6 +224,54 @@ UINT Native12Resource::SubresourceCount() const
     d3d12_format_get_info(desc.Format, &format);
     UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
     return desc.MipLevels * layers * (format.planes ? format.planes : 1);
+}
+
+static bool Native12NamedShareFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        case DXGI_FORMAT_B8G8R8X8_UNORM:
+        case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+        case DXGI_FORMAT_R16_UNORM:
+        case DXGI_FORMAT_R8_UNORM:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool Native12SimultaneousShareFormat(DXGI_FORMAT format)
+{
+    if (Native12NamedShareFormat(format) || format == DXGI_FORMAT_R11G11B10_FLOAT) return true;
+    return (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
+            || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R10G10B10A2_UINT)
+            || (format >= DXGI_FORMAT_R8G8B8A8_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
+            || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_R8_SINT)
+            || (format >= DXGI_FORMAT_B8G8R8A8_TYPELESS && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_Y216);
+}
+
+/* Direct3D 11 opens the single-level render targets of the formats it can share. */
+static bool Native12OpenableByD3D11(const D3D12_RESOURCE_DESC *desc)
+{
+    const UINT flags = desc->Flags, target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    const UINT refused = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
+            | D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
+
+    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1 || desc->SampleDesc.Count != 1)
+        return false;
+    if ((flags & (refused | target | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+            & ~static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER)) == target
+            && Native12NamedShareFormat(desc->Format))
+        return true;
+    return (flags & target) && (flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) && !(flags & refused)
+            && !desc->SampleDesc.Quality && Native12SimultaneousShareFormat(desc->Format);
 }
 
 HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags,
@@ -311,29 +361,20 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
     }
     D3D12DDI_HRTRESOURCE runtime = {};
     runtime.handle = identity;
-    Native12SharedTextureData nt_data = {};
-    if (!shared_data && (flags & D3D12_HEAP_FLAG_SHARED) && desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D)
+    Native12SharedObjectData nt_data = {};
+    if (!shared_data && (flags & D3D12_HEAP_FLAG_SHARED))
     {
-        nt_data.signature = 0x54313144;
+        nt_data.signature = native12_shared_object_signature;
         nt_data.version = 1;
-        nt_data.desc.Width = static_cast<UINT>(desc.Width);
-        nt_data.desc.Height = desc.Height;
-        nt_data.desc.MipLevels = desc.MipLevels;
-        nt_data.desc.ArraySize = desc.DepthOrArraySize;
-        nt_data.desc.Format = desc.Format;
-        nt_data.desc.SampleDesc = desc.SampleDesc;
-        nt_data.desc.Usage = D3D11_USAGE_DEFAULT;
-        if (!(desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) nt_data.desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
-        if (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) nt_data.desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
-        if (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) nt_data.desc.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
-        if (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) nt_data.desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
-        nt_data.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+        nt_data.type = NATIVE12_SHARED_RESOURCE;
+        nt_data.d3d11_openable = Native12OpenableByD3D11(&desc);
+        nt_data.heap_properties = heap_properties;
+        nt_data.heap_flags = heap_flags;
+        nt_data.resource = desc;
         shared_data = &nt_data;
         shared_data_size = sizeof(nt_data);
         nt_sharing = true;
     }
-    else if (!shared_data && (flags & D3D12_HEAP_FLAG_SHARED))
-        FIXME("Shared heaps are only supported for 2D textures.\n");
     if (shared_data)
     {
         D3DKMT_CREATEALLOCATIONFLAGS create_flags = {};
@@ -390,13 +431,14 @@ Native12Resource::~Native12Resource()
 
 static HRESULT Native12MakeHeapResident(Native12Device *device, D3D12DDI_HHEAP heap);
 
-HRESULT Native12Resource::InitializeOpened(const D3D12_RESOURCE_DESC *input, D3DKMT_HANDLE km_resource, UINT count,
+HRESULT Native12Resource::InitializeOpened(const D3D12_RESOURCE_DESC *input, const D3D12_HEAP_PROPERTIES *properties,
+        D3D12_HEAP_FLAGS flags, D3DKMT_HANDLE km_resource, UINT count,
         D3DDDI_OPENALLOCATIONINFO *allocations, void *driver_data, UINT driver_data_size, bool *adopted)
 {
     *adopted = false;
     desc = *input;
-    heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
-    heap_flags = D3D12_HEAP_FLAG_SHARED;
+    heap_properties = *properties;
+    heap_flags = flags;
     nt_sharing = true;
     identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
     if (!device->functions.pfnCalcPrivateOpenedHeapAndResourceSizes || !device->functions.pfnOpenHeapAndResource
@@ -489,6 +531,24 @@ HRESULT Native12Heap::Initialize(const D3D12_HEAP_DESC *input)
     buffer.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizes.Resource ? sizes.Resource : 1);
     if (!driver.pDrvPrivate || !buffer.pDrvPrivate) return E_OUTOFMEMORY;
     identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
+    if (desc.Flags & D3D12_HEAP_FLAG_SHARED)
+    {
+        Native12SharedObjectData data = {};
+        data.signature = native12_shared_object_signature;
+        data.version = 1;
+        data.type = NATIVE12_SHARED_HEAP;
+        data.heap_properties = desc.Properties;
+        data.heap_flags = desc.Flags;
+        data.heap_size = requested_size;
+        data.heap_alignment = desc.Alignment;
+        D3DKMT_CREATEALLOCATIONFLAGS create_flags = {};
+        create_flags.CreateResource = 1;
+        create_flags.CreateShared = 1;
+        create_flags.NtSecuritySharing = 1;
+        if (!device->register_resource) return E_NOINTERFACE;
+        HRESULT registered = device->register_resource(device->runtime_device, identity, create_flags, &data, sizeof(data));
+        if (FAILED(registered)) return registered;
+    }
     D3D12DDI_HRTRESOURCE runtime = {};
     runtime.handle = identity;
     HRESULT hr = device->functions.pfnCreateHeapAndResource(device->driver_device, &args, driver, runtime,
@@ -497,6 +557,52 @@ HRESULT Native12Heap::Initialize(const D3D12_HEAP_DESC *input)
     {
         WARN("The driver failed to create a heap of %#I64x bytes, flags %#x, hr %#lx.\n", desc.SizeInBytes,
                 flags, hr);
+        return hr;
+    }
+    driver_created = true;
+    return Native12MakeHeapResident(device, driver);
+}
+
+HRESULT Native12Heap::InitializeOpened(const Native12SharedObjectData &data, D3DKMT_HANDLE km_resource, UINT count,
+        D3DDDI_OPENALLOCATIONINFO *allocations, void *driver_data, UINT driver_data_size, bool *adopted)
+{
+    *adopted = false;
+    if (data.type != NATIVE12_SHARED_HEAP || !data.heap_size || !data.heap_alignment
+            || (data.heap_alignment & (data.heap_alignment - 1))) return E_INVALIDARG;
+    desc.Properties = data.heap_properties;
+    desc.Flags = data.heap_flags;
+    desc.Alignment = data.heap_alignment;
+    requested_size = data.heap_size;
+    desc.SizeInBytes = (requested_size + desc.Alignment - 1) & ~(desc.Alignment - 1);
+    identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
+    if (!device->functions.pfnCalcPrivateOpenedHeapAndResourceSizes || !device->functions.pfnOpenHeapAndResource
+            || !device->adopt_resource)
+        return E_NOTIMPL;
+
+    D3D12DDIARG_OPENHEAP_0003 args = {};
+    args.NumAllocations = count;
+    args.pOpenAllocationInfo = allocations;
+    args.hKMResource.handle = km_resource;
+    args.pPrivateDriverData = driver_data;
+    args.PrivateDriverDataSize = driver_data_size;
+    args.InitialResourceState = D3D12DDI_RESOURCE_STATE_COMMON;
+    D3D12DDI_HPROTECTEDRESOURCESESSION_0030 session = {};
+    D3D12DDI_HEAP_AND_RESOURCE_SIZES sizes = device->functions.pfnCalcPrivateOpenedHeapAndResourceSizes(
+            device->driver_device, &args, session);
+    driver.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizes.Heap ? sizes.Heap : 1);
+    buffer.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizes.Resource ? sizes.Resource : 1);
+    if (!driver.pDrvPrivate || !buffer.pDrvPrivate) return E_OUTOFMEMORY;
+
+    HRESULT hr = device->adopt_resource(device->runtime_device, identity, km_resource, 0,
+            count == 1 ? allocations[0].hAllocation : 0);
+    if (FAILED(hr)) return hr;
+    *adopted = true;
+    D3D12DDI_HRTRESOURCE runtime = {};
+    runtime.handle = identity;
+    hr = device->functions.pfnOpenHeapAndResource(device->driver_device, &args, driver, runtime, session, buffer);
+    if (FAILED(hr))
+    {
+        WARN("The driver failed to open a shared heap, hr %#lx.\n", hr);
         return hr;
     }
     driver_created = true;
@@ -633,6 +739,7 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
             D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, static_cast<UINT32>(desc.Alignment), 1, &allocation);
     if (FAILED(placement = d3d12_runtime_check_placement_size(&parent->desc, offset, allocation.ResourceDataSize)))
         return placement;
+    heap_size = (allocation.ResourceDataSize + desc.Alignment - 1) & ~(desc.Alignment - 1);
     resource_args.Layout = allocation.Layout;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.hResource = parent->buffer;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.Offset = offset;
@@ -1010,6 +1117,7 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
 {
     HRESULT hr = d3d12_runtime_check_committed_resource(&validation, properties, flags, desc, initial_state, clear_value,
             out);
+    if (SUCCEEDED(hr) && !mip_region && Native12FeedbackFormat(desc->Format)) return E_INVALIDARG;
     if (hr != S_OK) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
@@ -1040,7 +1148,8 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
         D3D12_RESOURCE_DESC desc = descs[i];
         desc.MipLevels = d3d12_resource_mip_levels(&descs[i]);
         if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
-        if (FAILED(d3d12_runtime_validate_resource_desc(&desc)))
+        if ((!mip_region && Native12FeedbackFormat(desc.Format))
+                || FAILED(d3d12_runtime_check_resource_desc(&validation, &desc)))
         {
             out->SizeInBytes = ~(UINT64)0;
             out->Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -1106,7 +1215,8 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURC
         UINT count, UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,
         UINT64 *row_sizes, UINT64 *total)
 {
-    d3d12_runtime_copyable_footprints(desc, first, count, base_offset, layouts, rows, row_sizes, total);
+    d3d12_runtime_copyable_footprints(&validation, desc, desc && !Native12FeedbackFormat(desc->Format), first, count,
+            base_offset, layouts, rows, row_sizes, total);
 }
 
 HRESULT Native12DescriptorHeap::Initialize(const D3D12_DESCRIPTOR_HEAP_DESC *input)
@@ -1510,6 +1620,10 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
             args.TexCube.First2DArrayFace = desc->TextureCubeArray.First2DArrayFace;
             args.TexCube.NumCubes = desc->TextureCubeArray.NumCubes;
             args.TexCube.ResourceMinLODClamp = desc->TextureCubeArray.ResourceMinLODClamp;
+            break;
+        case D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE:
+            args.ResourceDimension = D3D12DDI_RD_RAYTRACING_ACCELERATION_STRUCTURE_0042;
+            args.RaytracingAccelerationStructure.Location = desc->RaytracingAccelerationStructure.Location;
             break;
         default:
             args.ResourceDimension = D3D12DDI_RD_TEXTURE2D;

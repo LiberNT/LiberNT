@@ -1682,6 +1682,8 @@ Rpi5Vc4DdiQueryAdapterInfo(
             Caps->ApertureSegmentCommitLimit =
                 (SIZE_T)RPI5VC4_APERTURE_SIZE;
             Caps->SchedulingCaps.MultiEngineAware = TRUE;
+            Caps->MemoryManagementCaps.VirtualAddressingSupported = TRUE;
+            Caps->MemoryManagementCaps.GpuMmuSupported = TRUE;
             Caps->GpuEngineTopology.NbAsymetricProcessingNodes =
                 RPI5VC4_GPU_NODE_COUNT;
             Caps->FlipCaps.FlipOnVSyncMmIo = DeviceExtension->MmioFlips;

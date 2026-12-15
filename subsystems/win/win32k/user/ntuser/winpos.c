@@ -2333,6 +2333,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    BOOL bCompositedPureMove = FALSE;
    BOOL bExposedParent = FALSE;
    BOOL bExComposited = FALSE;
+   BOOL bLayeredChange;
    PWND pwndAncestor;
    UINT ZOrderFlags;
    PWND OldPrev;
@@ -2359,6 +2360,12 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       WinPos.flags &= ~SWP_NOZORDER;
    }
+
+   bLayeredChange = (WinPos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) || !(WinPos.flags & SWP_NOZORDER) ||
+                    NewWindowRect.left != Window->rcWindow.left || NewWindowRect.top != Window->rcWindow.top ||
+                    NewWindowRect.right != Window->rcWindow.right || NewWindowRect.bottom != Window->rcWindow.bottom;
+   if (bLayeredChange)
+      IntLayeredChangeBegin(Window);
 
    CompositionSurfaceBefore = IntCompositionGetRedirectSurface(Window);
    bCompositedPureMove =
@@ -2574,6 +2581,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       DceResetActiveDCEs(Window); // For WS_VISIBLE changes.
    }
+   if (bLayeredChange)
+      IntLayeredStepAside();
 
    // Change or update, set send non-client paint flag.
    if ( !Entry->bSilent && Window->style & WS_VISIBLE &&
@@ -2901,6 +2910,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
    }
+   if (bLayeredChange)
+      IntLayeredChangeEnd(Window);
 
    if ((Window->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
    {
@@ -3412,6 +3423,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                      co_UserSetFocus(NULL);
                }
 
+               if (!(Wnd->style & WS_MINIMIZE))
+                  IntRememberSnapQuarter(Wnd);
                old_style = IntSetStyle( Wnd, WS_MINIMIZE, WS_MAXIMIZE );
 
                co_UserRedrawWindow(Wnd, NULL, 0, RDW_VALIDATE | RDW_NOERASE | RDW_NOINTERNALPAINT);
@@ -3470,6 +3483,8 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
          case SW_SHOWDEFAULT: /* FIXME: should have its own handler */
             {
                //ERR("MinMaximize Restore\n");
+               UINT edge = IntGetWindowSnapEdge(Wnd);
+
                if (Wnd->style & WS_MINIMIZE)
                   IntCompositionQueryMinimizeRect(Wnd);
                old_style = IntSetStyle( Wnd, 0, WS_MINIMIZE | WS_MAXIMIZE );
@@ -3491,7 +3506,6 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                      *NewPos = wpl.rcNormalPosition;
                      if (ShowFlag != SW_SHOWNORMAL && ShowFlag != SW_SHOWDEFAULT)
                      {
-                        UINT edge = IntGetWindowSnapEdge(Wnd);
                         if (edge)
                            co_IntCalculateSnapPosition(Wnd, edge, NewPos);
                      }
@@ -3555,6 +3569,57 @@ co_WinPosUpdateMaximized(PWND Wnd)
       return FALSE;
    co_WinPosGetMinMaxInfo(Wnd, &Size, &Pos, NULL, NULL);
    return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+BOOL FASTCALL
+co_WinPosUpdateFrame(PWND Wnd, INT Caption, INT Menu, INT Border)
+{
+   UINT Flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOZORDER;
+   RECT Rect = Wnd->rcWindow;
+   POINT Size, Pos;
+   INT Height = 0;
+
+   ASSERT_REFS_CO(Wnd);
+   ASSERT(!UserIsDesktopWindow(Wnd));
+   if ((Wnd->style & WS_CAPTION) == WS_CAPTION)
+      Height = Caption;
+   else if (!(Wnd->style & WS_THICKFRAME))
+      Border = 0;
+
+   if (Wnd->style & WS_MINIMIZE)
+   {
+      if (Border && !RECTL_bIsEmptyRect(&Wnd->InternalPos.NormalRect))
+         RECTL_vInflateRect(&Wnd->InternalPos.NormalRect, Border, Border);
+      Border = 0;
+   }
+   else if (Wnd->style & WS_MAXIMIZE)
+   {
+      Height = 0;
+      if (Border && !(Wnd->style & WS_CHILD))
+      {
+         co_WinPosGetMinMaxInfo(Wnd, &Size, &Pos, NULL, NULL);
+         return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, Flags);
+      }
+      Border = 0;
+   }
+   else if (HAS_MENU(Wnd, Wnd->style))
+   {
+      Height += Menu;
+   }
+
+   if (!Height && !Border)
+   {
+      return co_WinPosSetWindowPos(Wnd, NULL, 0, 0, 0, 0, Flags | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW);
+   }
+
+   RECTL_vInflateRect(&Rect, Border, Border);
+   Rect.bottom += Height;
+   if ((Wnd->style & WS_CHILD) && Wnd->spwndParent)
+      RECTL_vOffsetRect(&Rect, -Wnd->spwndParent->rcClient.left, -Wnd->spwndParent->rcClient.top);
+   if (!Border)
+      Flags |= SWP_NOMOVE;
+   return co_WinPosSetWindowPos(Wnd, NULL, Rect.left, Rect.top, max(0, Rect.right - Rect.left),
+                                max(0, Rect.bottom - Rect.top), Flags);
 }
 
 VOID FASTCALL
@@ -3949,7 +4014,7 @@ co_WinPosSearchChildren(
     /* DWM's visible fullscreen GPU output is a scanout carrier rather than
      * an input surface.  Let hit testing continue to the real application
      * windows below it. */
-    if (IntCompositionIsGpuOutputWindow(ScopeWin))
+    if (IntCompositionOwnsWindow(ScopeWin))
     {
         return NULL;
     }

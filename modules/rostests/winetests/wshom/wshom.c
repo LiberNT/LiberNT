@@ -77,6 +77,19 @@ static void check_bstr_length(BSTR str, int line)
 
 static void test_wshshell(void)
 {
+    static const struct
+    {
+        const WCHAR *src;
+        const WCHAR *expected;
+    }
+    expand_tests[] =
+    {
+        { L"%wshom_test%", L"C:\\value" },
+        { L"<%wshom_test%>", L"<C:\\value>" },
+        { L"%wshom_undefined%", L"%wshom_undefined%" },
+        { L"plain", L"plain" },
+        { L"", L"" },
+    };
     static const WCHAR emptyW[] = L"empty";
     static const WCHAR cmdexeW[] = L"\\cmd.exe";
     WCHAR path[MAX_PATH], path2[MAX_PATH], buf[MAX_PATH];
@@ -90,6 +103,7 @@ static void test_wshshell(void)
     IFolderCollection *folders;
     IWshShortcut *shcut;
     ITypeInfo *ti;
+    UINT i;
     HRESULT hr;
     TYPEATTR *tattr;
     DISPPARAMS dp;
@@ -190,6 +204,23 @@ static void test_wshshell(void)
     hr = IWshShell3_ExpandEnvironmentStrings(sh3, str, NULL);
     ok(hr == E_POINTER, "Unexpected hr %#lx.\n", hr);
     SysFreeString(str);
+
+    SetEnvironmentVariableW(L"wshom_test", L"C:\\value");
+    SetEnvironmentVariableW(L"wshom_undefined", NULL);
+    for (i = 0; i < ARRAY_SIZE(expand_tests); i++)
+    {
+        winetest_push_context("%s", wine_dbgstr_w(expand_tests[i].src));
+        str = SysAllocString(expand_tests[i].src);
+        ret = NULL;
+        hr = IWshShell3_ExpandEnvironmentStrings(sh3, str, &ret);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!lstrcmpW(ret ? ret : L"", expand_tests[i].expected), "got %s\n", wine_dbgstr_w(ret));
+        ok(SysStringLen(ret) == lstrlenW(expand_tests[i].expected), "got length %u\n", SysStringLen(ret));
+        SysFreeString(ret);
+        SysFreeString(str);
+        winetest_pop_context();
+    }
+    SetEnvironmentVariableW(L"wshom_test", NULL);
 
     V_VT(&arg) = VT_BSTR;
     V_BSTR(&arg) = SysAllocString(L"SYSTEM");

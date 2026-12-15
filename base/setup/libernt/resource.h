@@ -339,7 +339,9 @@
 #define IDS_OOBE_APPS_SPACE         5624
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
+#define IDS_OOBE_NO_SOFTGPU         5627
 #define IDS_APPS_INSTALLED          5628
+#define IDS_OOBE_NO_SOFTGPU_TEXT    5629
 #define IDS_PKGQ_QUEUED             5630
 #define IDS_PKGQ_DOWNLOADING        5631
 #define IDS_PKGQ_PERCENT            5632

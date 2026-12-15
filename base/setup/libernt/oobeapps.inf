@@ -8,6 +8,7 @@ ICU.amd64
 ICU.x86
 VCRedist.x64
 VCRedist.x86
+NETFramework.x64
 Chrome.x64
 Firefox.x64
 Steam.x64
@@ -55,6 +56,18 @@ Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
 DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86", "Installed"
 
+[NETFramework.x64]
+Name = "Microsoft .NET Framework 4.8 (requires a Windows license)"
+Url = "https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe"
+File = "NDP48-x86-x64-AllOS-ENU.exe"
+Type = "msi"
+Extract = "/q /x:"
+Package = "netfx_Full_x64.msi"
+Preselected = no
+Space = 3300
+Sha256 = "0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40"
+DetectRegistry = "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release"
+
 [FFmpeg.amd64]
 Name = "FFmpeg codecs for H.264 and AAC (x64)"
 Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-amd64.msi"
@@ -75,12 +88,13 @@ Detect = "%11%\avcodec-62.dll"
 
 [LLVMpipe.amd64]
 Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (x64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-4/libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-4-amd64.msi"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-5/libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-5-amd64.msi"
 Type = "msi"
 Space = 535
-Sha256 = "d97eabd215179f155a271b19464c7a6b512b44e8c46ed1d549e1e6d9f219edef"
-Detect = "%11%\mesa_llvmpipe.dll"
+Sha256 = "49f722e9c09e25487a7f20f702c053971b1e73960bd87174cbe92b2969bef5d2"
+Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
+SoftwareGraphics = yes
 
 [LLVMpipe.arm64]
 Name = "Software OpenGL, Vulkan and Direct3D 11/12 drivers: LLVMpipe and Lavapipe (ARM64)"
@@ -89,7 +103,8 @@ File = "libernt-mesa-llvmpipe-26.2.2-4-arm64.msi"
 Type = "msi"
 Space = 575
 Sha256 = "2219427e26a2d85877843d0c92c8239e8fa62224db13b6a8b91350781f2965c3"
-Detect = "%11%\mesa_llvmpipe.dll"
+Detect = "%11%\mesa_llvmpipe.dll", "%11%\softgpud3d12.dll"
+SoftwareGraphics = yes
 
 [ICU.amd64]
 Name = "ICU Unicode support for .NET and Qt programs (x64)"

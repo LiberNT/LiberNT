@@ -109,5 +109,9 @@ InitDeviceImpl(
 
 VOID
 NTAPI
+EngpRegisterAdapterNotification(VOID);
+
+VOID
+NTAPI
 FreeDeviceImpl(VOID);
 

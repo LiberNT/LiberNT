@@ -245,6 +245,10 @@ typedef struct _DXGKVMM_RESOURCE
     ULONG              AllocationCount;
     LIST_ENTRY         AllocationList;
 
+    /* Destroyed allocations an opener or a shared handle still references. */
+    LIST_ENTRY         SharedBackingList;
+    BOOLEAN            SharedBackingLost;
+
     /* Per-open arrays used to close all surviving bindings in one DDI call. */
     struct _DXGKVMM_ALLOCATION **OpenAllocations;
     PHANDLE             OpenBindingScratch;
@@ -610,6 +614,7 @@ typedef struct _DXGKVMM_ALLOCATION
 
     /* Ordered membership in DXGKVMM_RESOURCE.AllocationList. */
     LIST_ENTRY          ResourceEntry;
+    LIST_ENTRY          SharedBackingEntry;
 
     D3DGPU_VIRTUAL_ADDRESS CreationGpuVirtualAddress;
 
@@ -842,6 +847,11 @@ DxgkVidMmUnmapAllocationUser(
 VOID
 DxgkVidMmProcessCleanup(
     _In_ PEPROCESS Process);
+
+/* Returns TRUE when memory of the device stands behind queued work; the last of its destroy batches then finishes the device. */
+BOOLEAN
+DxgkVidMmLeaveDeviceToBatches(
+    _Inout_ PDXGKRNL_DEVICE Device);
 
 NTSTATUS
 DxgkVidMmCleanupDeviceAllocations(
@@ -1118,6 +1128,10 @@ DxgkVidMmReferenceResource(
     _In_ BOOLEAN GlobalShareHandle,
     _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
     _Out_ PDXGKVMM_RESOURCE *OutResource);
+
+PDXGKVMM_RESOURCE
+DxgkVidMmReferenceBackingResource(
+    _In_ PDXGKVMM_RESOURCE Resource);
 
 BOOLEAN
 DxgkVidMmSharedAccessAllowed(

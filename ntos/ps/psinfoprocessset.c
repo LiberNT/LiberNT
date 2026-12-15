@@ -429,13 +429,20 @@ NtSetInformationProcess(
     if (ProcessInformationClass == ProcessAccessToken)
         Access = PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA;
     else if (ProcessInformationClass == ProcessQuotaLimits ||
-             ProcessInformationClass == ProcessWorkingSetWatch ||
-             ProcessInformationClass == ProcessWorkingSetWatchEx ||
              ProcessInformationClass == ProcessWorkingSetControl)
     {
         Access = PROCESS_SET_QUOTA;
     }
-    else if (ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
+    else if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        Access = PROCESS_SUSPEND_RESUME;
+    }
+    else if (ProcessInformationClass == ProcessSessionInformation)
+    {
+        Access = PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID;
+    }
+    else if (ProcessInformationClass == ProcessForegroundInformation ||
+             ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
              ProcessInformationClass == ProcessPowerThrottlingState ||
              ProcessInformationClass == ProcessDefaultCpuSetsInformation)
     {
@@ -640,7 +647,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->VmTopDown = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -798,7 +808,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->BreakOnTermination = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
             MmSetProcessCriticalMemory(Process, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
@@ -817,7 +830,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->NoDebugInherit = (Value == 0) ? 1 : 0;
+            if (Value == 0)
+                PspSetProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -938,7 +954,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->DefaultIoPriority = Value;
+            PspSetProcessPriorityField(&Process->Flags, PSF_DEFAULT_IO_PRIORITY_BIT, Value);
             Status = STATUS_SUCCESS;
             break;
 
@@ -957,7 +973,8 @@ NtSetInformationProcess(
             }
 
             Status = MmSetMemoryPriorityProcess(Process, (UCHAR)Value);
-            if (NT_SUCCESS(Status)) Process->DefaultPagePriority = Value;
+            if (NT_SUCCESS(Status))
+                PspSetProcessPriorityField(&Process->Flags2, PSF2_DEFAULT_PAGE_PRIORITY_BIT, Value);
             break;
 
         case ProcessMitigationPolicy:
@@ -986,7 +1003,10 @@ NtSetInformationProcess(
              * needs cannot be had, rather than being handed a failure it
              * would not know how to recover from.
              */
-            Process->FailFastOnCommitFail = (Pair[1] != 0) ? 1 : 0;
+            if (Pair[1] != 0)
+                PspSetProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1102,7 +1122,10 @@ NtSetInformationProcess(
                                               sizeof(Boolean));
             if (!NT_SUCCESS(Status)) break;
 
-            Process->DisableSystemAllowedCpuSet = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
+            else
+                PspClearProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1163,7 +1186,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->InPrivate = TRUE;
+            PspSetProcessFlag2(Process, PSF2_IN_PRIVATE_BIT);
             Status = STATUS_SUCCESS;
             break;
 

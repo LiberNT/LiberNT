@@ -319,6 +319,7 @@ if(NOT ARCH STREQUAL "ppc")
     list(APPEND WINLOAD_SOURCE uefi/memory.c)
     if(DBG)
         list(APPEND WINLOAD_SOURCE
+            net/nicsnp.c
             net/uefidhcp.c
             net/uefihttp.c
             net/uefinet.c
@@ -360,6 +361,9 @@ if(WINLOAD_ASM_SOURCE)
         bootloader_efi_application(winload EfiEntry)
     endif()
     target_link_libraries(winload bootwim bootntfs)
+    if(DBG AND NOT ARCH STREQUAL "ppc")
+        target_link_libraries(winload basicnic)
+    endif()
     if(MSVC)
         set_property(TARGET winload PROPERTY C_STANDARD 11)
     endif()

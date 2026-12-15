@@ -773,7 +773,7 @@ NtUserBuildHimcList(
 
     _SEH2_TRY
     {
-        ProbeForWrite(phList, dwCount * sizeof(HIMC), 1);
+        ProbeArrayForWrite(phList, sizeof(HIMC), dwCount, 1);
         ProbeForWrite(pdwCount, sizeof(DWORD), 1);
         *pdwCount = dwRealCount = UserBuildHimcList(pti, dwCount, phList);
     }

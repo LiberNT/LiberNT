@@ -1277,6 +1277,37 @@ USBPORT_ValidateDeviceHandle(IN PDEVICE_OBJECT FdoDevice,
 
 BOOLEAN
 NTAPI
+USBPORT_HoldDeviceHandle(IN PDEVICE_OBJECT FdoDevice,
+                         IN PUSBPORT_DEVICE_HANDLE DeviceHandle)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    KIRQL OldIrql;
+    PLIST_ENTRY HandleList;
+    BOOLEAN Result = FALSE;
+
+    FdoExtension = FdoDevice->DeviceExtension;
+
+    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+
+    for (HandleList = FdoExtension->DeviceHandleList.Flink;
+         HandleList != &FdoExtension->DeviceHandleList;
+         HandleList = HandleList->Flink)
+    {
+        if (CONTAINING_RECORD(HandleList, USBPORT_DEVICE_HANDLE, DeviceHandleLink) == DeviceHandle)
+        {
+            InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+            Result = TRUE;
+            break;
+        }
+    }
+
+    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+
+    return Result;
+}
+
+BOOLEAN
+NTAPI
 USBPORT_DeviceHasTransfers(IN PDEVICE_OBJECT FdoDevice,
                            IN PUSBPORT_DEVICE_HANDLE DeviceHandle)
 {

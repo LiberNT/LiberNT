@@ -1780,6 +1780,10 @@ PcCreateSubdeviceDescriptor(
     return STATUS_SUCCESS;
 
 cleanup:
+    // a failed allocation leaves the status of the step before it
+    if (NT_SUCCESS(Status))
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+
     if (Descriptor)
     {
         PcFreeEventTable(Descriptor);
@@ -1787,8 +1791,39 @@ cleanup:
         if (Descriptor->Interfaces)
             FreeItem(Descriptor->Interfaces, TAG_PORTCLASS);
 
+        for (Index = 0; Index < Descriptor->FilterPropertySetCount; Index++)
+        {
+            // an empty set still has the items of the caller
+            if (Descriptor->FilterPropertySet[Index].PropertiesCount && Descriptor->FilterPropertySet[Index].PropertyItem)
+                FreeItem((PVOID)Descriptor->FilterPropertySet[Index].PropertyItem, TAG_PORTCLASS);
+
+            // PcAddToPropertyTable copies the guid of the sets it adds
+            if (Index >= FilterPropertiesCount)
+                FreeItem((PVOID)Descriptor->FilterPropertySet[Index].Set, TAG_PORTCLASS);
+        }
+
+        if (Descriptor->FilterPropertySet)
+            FreeItem(Descriptor->FilterPropertySet, TAG_PORTCLASS);
+
         if (Descriptor->Factory.KsPinDescriptor)
             FreeItem(Descriptor->Factory.KsPinDescriptor, TAG_PORTCLASS);
+
+        if (Descriptor->Factory.Instances)
+            FreeItem(Descriptor->Factory.Instances, TAG_PORTCLASS);
+
+        if (Descriptor->Topology)
+        {
+            if (Descriptor->Topology->TopologyConnections)
+                FreeItem((PVOID)Descriptor->Topology->TopologyConnections, TAG_PORTCLASS);
+
+            if (Descriptor->Topology->TopologyNodes)
+                FreeItem((PVOID)Descriptor->Topology->TopologyNodes, TAG_PORTCLASS);
+
+            if (Descriptor->Topology->TopologyNodesNames)
+                FreeItem((PVOID)Descriptor->Topology->TopologyNodesNames, TAG_PORTCLASS);
+
+            FreeItem(Descriptor->Topology, TAG_PORTCLASS);
+        }
 
         FreeItem(Descriptor, TAG_PORTCLASS);
     }

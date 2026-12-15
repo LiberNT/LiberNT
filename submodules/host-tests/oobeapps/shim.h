@@ -15,6 +15,7 @@
 #define OOBE_APPLANG_HOST 1
 
 #define _In_
+#define _In_reads_(x)
 #define _Inout_updates_(x)
 #define TRUE 1
 #define FALSE 0
@@ -41,6 +42,7 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
@@ -51,5 +53,10 @@ SelectOobeAppsForLanguage(
     POOBE_APP Apps,
     ULONG Count,
     LANGID LangId);
+
+BOOL
+IsSoftwareGraphicsCleared(
+    const OOBE_APP* Apps,
+    ULONG Count);
 
 #endif

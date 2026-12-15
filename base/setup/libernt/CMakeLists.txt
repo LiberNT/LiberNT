@@ -68,6 +68,7 @@ list(APPEND UPDATE_SOURCE
     frame.c
     updagent.c
     updbcd.c
+    updstage.c
     updzip.c
     libernt.h)
 

@@ -741,8 +741,9 @@ CmpCheckHiveFileAccess(
 
 static
 PCMHIVE
-CmpFindSharedAppHive(
-    _In_ PCUNICODE_STRING FilePath)
+CmpFindHiveByFile(
+    _In_ PCUNICODE_STRING FilePath,
+    _In_ ULONG ApplicationFlag)
 {
     PCMHIVE Result = NULL;
     PLIST_ENTRY Entry;
@@ -756,7 +757,7 @@ CmpFindSharedAppHive(
     {
         Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
 
-        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) continue;
+        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) != ApplicationFlag) continue;
         if (Candidate->Flags & CMHIVE_FLAG_PROCESS_PRIVATE) continue;
         if (Candidate->Hive.HiveFlags & HIVE_IS_UNLOADING) continue;
         if (Candidate->RootKcb == NULL || Candidate->HiveRootPath.Length == 0) continue;
@@ -768,6 +769,35 @@ CmpFindSharedAppHive(
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
     return Result;
+}
+
+/* Only the address of the hive is compared, because nothing keeps it loaded here */
+static
+BOOLEAN
+CmpIsHiveLoadedAt(
+    _In_ PCMHIVE CmHive,
+    _In_ POBJECT_ATTRIBUTES TargetKey)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_BODY KeyBody;
+    BOOLEAN Loaded;
+
+    if (!NT_SUCCESS(CmpOpenHiveRootByName(TargetKey->ObjectName,
+                                          TargetKey->RootDirectory,
+                                          KernelMode,
+                                          NULL,
+                                          &KeyBody)))
+    {
+        return FALSE;
+    }
+
+    CmpLockRegistry();
+    Kcb = KeyBody->KeyControlBlock;
+    Loaded = !Kcb->Delete && (Kcb->Flags & KEY_HIVE_ENTRY) && Kcb->KeyHive == &CmHive->Hive;
+    CmpUnlockRegistry();
+
+    ObDereferenceObject(KeyBody);
+    return Loaded;
 }
 
 /*
@@ -823,7 +853,7 @@ CmpLoadHiveAtName(
     if ((Flags & (REG_APP_HIVE | REG_PROCESS_PRIVATE)) == REG_APP_HIVE &&
         TrustClass == NULL)
     {
-        CmHive = CmpFindSharedAppHive(&FilePath);
+        CmHive = CmpFindHiveByFile(&FilePath, CMHIVE_FLAG_APPLICATION_HIVE);
         if (CmHive != NULL)
         {
             Status = CmpCheckHiveFileAccess(CmHive, AccessMode);
@@ -842,6 +872,21 @@ CmpLoadHiveAtName(
             if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
                 ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
             return Status;
+        }
+    }
+
+    if ((Flags & REG_APP_HIVE) == 0)
+    {
+        /* FIXME: a hive loaded through another name of the same file is not found, so the second load fails */
+        CmHive = CmpFindHiveByFile(&FilePath, 0);
+        if (CmHive != NULL && CmpIsHiveLoadedAt(CmHive, TargetKey))
+        {
+            if (LoadedHive != NULL) *LoadedHive = CmHive;
+
+            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
+                ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
+            return STATUS_SUCCESS;
         }
     }
 

@@ -356,8 +356,12 @@ USBPORT_EndpointHasQueuedTransfers(IN PDEVICE_OBJECT FdoDevice,
 
     KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
 
-    if (!IsListEmpty(&Endpoint->PendingTransferList))
+    if (Endpoint->FlushPendingLock > 1 ||
+        !IsListEmpty(&Endpoint->PendingTransferList) ||
+        !IsListEmpty(&Endpoint->MappingTransferList))
+    {
         Result = TRUE;
+    }
 
     if (!IsListEmpty(&Endpoint->TransferList))
     {
@@ -964,7 +968,13 @@ USBPORT_ClosePipe(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
         KeAcquireSpinLock(&Endpoint->EndpointSpinLock,
                           &Endpoint->EndpointOldIrql);
 
+        if (Endpoint->FlushPendingLock > 1)
+            IsReady = FALSE;
+
         if (!IsListEmpty(&Endpoint->PendingTransferList))
+            IsReady = FALSE;
+
+        if (!IsListEmpty(&Endpoint->MappingTransferList))
             IsReady = FALSE;
 
         if (!IsListEmpty(&Endpoint->TransferList))
@@ -1325,6 +1335,7 @@ USBPORT_OpenPipe(IN PDEVICE_OBJECT FdoDevice,
     KeInitializeSpinLock(&Endpoint->StateChangeSpinLock);
 
     InitializeListHead(&Endpoint->PendingTransferList);
+    InitializeListHead(&Endpoint->MappingTransferList);
     InitializeListHead(&Endpoint->TransferList);
     InitializeListHead(&Endpoint->CancelList);
     InitializeListHead(&Endpoint->AbortList);
@@ -2318,7 +2329,7 @@ USBPORT_DmaEndpointActive(IN PDEVICE_OBJECT FdoDevice,
                 return USBPORT_ENDPOINT_ACTIVE;
             }
 
-            Transfer->Flags |= TRANSFER_FLAG_SUBMITED;
+            InterlockedOr((PLONG)&Transfer->Flags, TRANSFER_FLAG_SUBMITED);
             if (Pipelined)
                 InFlight = TRUE;
 

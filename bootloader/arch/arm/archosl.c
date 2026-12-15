@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     ARMv7 OS loader hooks: LPAE address space and kernel entry
+ * PURPOSE:     ARMv7 OS loader hooks: short-descriptor address space and kernel entry
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,45 +11,48 @@
 #include <libernt/fdtlib.h>
 #include "../../winload/winload.h"
 
-#define ARM_PTE_VALID        0x0000000000000001ULL
-#define ARM_PTE_TABLE        0x0000000000000002ULL
-#define ARM_PTE_PAGE         0x0000000000000002ULL
-#define ARM_PTE_ATTR_DEVICE  (1ULL << 2)
-#define ARM_PTE_ATTR_NORMAL  (4ULL << 2)
-#define ARM_PTE_SH_INNER     (3ULL << 8)
-#define ARM_PTE_AF           (1ULL << 10)
-#define ARM_PTE_PXN          (1ULL << 53)
-#define ARM_PTE_XN           (1ULL << 54)
-#define ARM_PTE_SW_WRITE     (1ULL << 55)
-#define ARM_PTE_FRAME        0x000000FFFFFFF000ULL
+#define ARM_PTE_XN           0x00000001UL
+#define ARM_PTE_SMALL        0x00000002UL
+#define ARM_PTE_DEVICE_TYPE  0x00000004UL
+#define ARM_PTE_AF           0x00000010UL
+#define ARM_PTE_SW_WRITE     0x00000080UL
+#define ARM_PTE_S            0x00000400UL
+#define ARM_PTE_FRAME        0xFFFFF000UL
 
-#define ARM_PTE_KERNEL       (ARM_PTE_VALID | ARM_PTE_PAGE | ARM_PTE_ATTR_NORMAL | ARM_PTE_SH_INNER | \
-                              ARM_PTE_AF | ARM_PTE_SW_WRITE)
-#define ARM_PTE_DATA         (ARM_PTE_KERNEL | ARM_PTE_XN | ARM_PTE_PXN)
-#define ARM_PTE_DEVICE       (ARM_PTE_VALID | ARM_PTE_PAGE | ARM_PTE_ATTR_DEVICE | ARM_PTE_AF | \
-                              ARM_PTE_XN | ARM_PTE_PXN | ARM_PTE_SW_WRITE)
-#define ARM_PTE_HANDOFF      (ARM_PTE_VALID | ARM_PTE_PAGE | ARM_PTE_ATTR_NORMAL | ARM_PTE_SH_INNER | \
-                              ARM_PTE_AF)
-#define ARM_PTE_TABLE_ENTRY  (ARM_PTE_VALID | ARM_PTE_TABLE)
-#define ARM_BLOCK_SIZE       0x200000UL
-#define ARM_BLOCK_DATA       (ARM_PTE_DATA & ~ARM_PTE_PAGE)
-#define ARM_BLOCK_DEVICE     (ARM_PTE_DEVICE & ~ARM_PTE_PAGE)
+#define ARM_PTE_KERNEL       (ARM_PTE_SMALL | ARM_PTE_AF | ARM_PTE_S | ARM_PTE_SW_WRITE)
+#define ARM_PTE_DATA         (ARM_PTE_KERNEL | ARM_PTE_XN)
+#define ARM_PTE_DEVICE       (ARM_PTE_SMALL | ARM_PTE_AF | ARM_PTE_DEVICE_TYPE | ARM_PTE_XN | ARM_PTE_SW_WRITE)
+#define ARM_PTE_HANDOFF      (ARM_PTE_SMALL | ARM_PTE_AF | ARM_PTE_S)
 
-#define ARM_ROOT_ENTRIES     4
-#define ARM_TABLE_ENTRIES    512
+#define ARM_PDE_TYPE_MASK    0x00000003UL
+#define ARM_PDE_TABLE        0x00000001UL
+#define ARM_PDE_SECTION      0x00000002UL
+#define ARM_PDE_TABLE_BASE   0xFFFFFC00UL
+#define ARM_SECTION_DEVICE   0x00000004UL
+#define ARM_SECTION_XN       0x00000010UL
+#define ARM_SECTION_AF       0x00000400UL
+#define ARM_SECTION_S        0x00010000UL
+#define ARM_SECTION_SIZE     0x00100000UL
+#define ARM_SECTION_DATA     (ARM_PDE_SECTION | ARM_SECTION_AF | ARM_SECTION_S | ARM_SECTION_XN)
+#define ARM_SECTION_DEVICE_MAP (ARM_PDE_SECTION | ARM_SECTION_AF | ARM_SECTION_DEVICE | ARM_SECTION_XN)
+
+#define ARM_ROOT_WORDS       4096
+#define ARM_ROOT_PAGES       4
+#define ARM_ROOT_ALIGNMENT   (ARM_ROOT_PAGES * MM_PAGE_SIZE)
+#define ARM_SLOT_WORDS       4
+#define ARM_SLOT_SHIFT       22
+#define ARM_L2_TABLE_BYTES   0x400
+#define ARM_TABLE_ENTRIES    1024
 #define ARM_KSEG0_PAGES      (ARM_LOADER_KSEG0_SIZE >> MM_PAGE_SHIFT)
 #define ARM_KSEG0_ALIGNMENT  0x200000ULL
 #define ARM_MAX_PHYSICAL     0x100000000ULL
 #define ARM_EXTRA_TABLES     18
 
-#define ARM_MAIR             0x444400FFUL
-#define ARM_TTBCR            0x80803500UL
-
 typedef struct _ARM_LOADER_STATE
 {
     ULONGLONG Kseg0PhysicalBase;
-    PULONGLONG Root;
-    PULONGLONG Pool;
+    PULONG Root;
+    PULONG Pool;
     ULONG PoolCount;
     ULONG PoolUsed;
     PVOID KernelStack;
@@ -157,44 +160,48 @@ OslArchAddConfiguration(
 }
 
 static
-PULONGLONG
+PULONG
 ArmAllocateTable(VOID)
 {
-    PULONGLONG Table;
+    PULONG Table;
 
-    if (ArmLoader.PoolUsed >= ArmLoader.PoolCount)
-        return NULL;
+    do
+    {
+        if (ArmLoader.PoolUsed >= ArmLoader.PoolCount)
+            return NULL;
+        Table = ArmLoader.Pool + (SIZE_T)ArmLoader.PoolUsed++ * ARM_TABLE_ENTRIES;
+    } while (Table >= ArmLoader.Root && Table < ArmLoader.Root + ARM_ROOT_WORDS);
 
-    Table = ArmLoader.Pool + (SIZE_T)ArmLoader.PoolUsed++ * ARM_TABLE_ENTRIES;
     RtlZeroMemory(Table, MM_PAGE_SIZE);
     return Table;
 }
 
 static
-PULONGLONG
+PULONG
 ArmGetLeaf(
     _In_ ULONG VirtualAddress)
 {
-    PULONGLONG Entry = &ArmLoader.Root[VirtualAddress >> 30];
-    PULONGLONG Table;
-    ULONG Level;
+    PULONG Slot = &ArmLoader.Root[(VirtualAddress >> ARM_SLOT_SHIFT) * ARM_SLOT_WORDS];
+    PULONG Table;
+    ULONG Index;
 
-    for (Level = 0; Level < 2; Level++)
+    if ((Slot[0] & ARM_PDE_TYPE_MASK) == 0)
     {
-        if (!(*Entry & ARM_PTE_VALID))
+        Table = ArmAllocateTable();
+        if (!Table)
+            return NULL;
+        for (Index = 0; Index < ARM_SLOT_WORDS; Index++)
         {
-            Table = ArmAllocateTable();
-            if (!Table)
-                return NULL;
-            *Entry = ARM_PTE_TABLE_ENTRY | ((ULONG_PTR)Table & ARM_PTE_FRAME);
+            ASSERT(Slot[Index] == 0);
+            Slot[Index] = ((ULONG_PTR)Table + Index * ARM_L2_TABLE_BYTES) | ARM_PDE_TABLE;
         }
-
-        ASSERT((*Entry & (ARM_PTE_VALID | ARM_PTE_TABLE)) == ARM_PTE_TABLE_ENTRY);
-        Table = (PULONGLONG)(ULONG_PTR)(*Entry & ARM_PTE_FRAME);
-        Entry = &Table[(VirtualAddress >> (Level == 0 ? 21 : 12)) & (ARM_TABLE_ENTRIES - 1)];
     }
 
-    return Entry;
+    for (Index = 0; Index < ARM_SLOT_WORDS; Index++)
+        ASSERT((Slot[Index] & ARM_PDE_TYPE_MASK) == ARM_PDE_TABLE);
+    ASSERT((Slot[0] & ~ARM_PTE_FRAME) == ARM_PDE_TABLE);
+    Table = (PULONG)(ULONG_PTR)(Slot[0] & ARM_PTE_FRAME);
+    return &Table[(VirtualAddress >> MM_PAGE_SHIFT) & (ARM_TABLE_ENTRIES - 1)];
 }
 
 static
@@ -203,18 +210,20 @@ ArmMapPages(
     _In_ ULONG VirtualAddress,
     _In_ ULONGLONG PhysicalAddress,
     _In_ ULONG Pages,
-    _In_ ULONGLONG Attributes)
+    _In_ ULONG Attributes)
 {
-    PULONGLONG Leaf;
+    PULONG Leaf;
 
     for (; Pages; Pages--, VirtualAddress += MM_PAGE_SIZE, PhysicalAddress += MM_PAGE_SIZE)
     {
+        if (PhysicalAddress >= ARM_MAX_PHYSICAL)
+            return FALSE;
         Leaf = ArmGetLeaf(VirtualAddress);
         if (!Leaf)
             return FALSE;
-        if (*Leaf != 0 && (*Leaf & ARM_PTE_FRAME) != (PhysicalAddress & ARM_PTE_FRAME))
+        if (*Leaf != 0 && (*Leaf & ARM_PTE_FRAME) != ((ULONG)PhysicalAddress & ARM_PTE_FRAME))
             return FALSE;
-        *Leaf = Attributes | (PhysicalAddress & ARM_PTE_FRAME);
+        *Leaf = Attributes | ((ULONG)PhysicalAddress & ARM_PTE_FRAME);
     }
 
     return TRUE;
@@ -246,7 +255,7 @@ ULONG
 ArmReserveDeviceWindow(
     _In_ ULONGLONG PhysicalAddress,
     _In_ ULONG Pages,
-    _In_ ULONGLONG Attributes)
+    _In_ ULONG Attributes)
 {
     ULONG Address = ARM_LOADER_DEVICE_WINDOW_BASE + (ArmLoader.DeviceWindowUsed << MM_PAGE_SHIFT);
 
@@ -429,13 +438,15 @@ ArmAllocateTables(VOID)
     Highest = min(Highest, ArmLoader.Kseg0PhysicalBase + ARM_LOADER_KSEG0_SIZE);
     Tables = (ULONG)((Highest - ArmLoader.Kseg0PhysicalBase + (MM_PAGE_SIZE * ARM_TABLE_ENTRIES) - 1) /
                      (MM_PAGE_SIZE * ARM_TABLE_ENTRIES));
-    ArmLoader.PoolCount = Tables + 1 + ARM_EXTRA_TABLES;
+    /* TTBR0 needs the 16 KB root aligned to its size; the pages around it hold tables. */
+    ArmLoader.PoolCount = Tables + ARM_EXTRA_TABLES + 2 * ARM_ROOT_PAGES - 1;
     ArmLoader.Pool = ArmAllocateResident((SIZE_T)ArmLoader.PoolCount * MM_PAGE_SIZE, LoaderMemoryData);
     if (!ArmLoader.Pool)
         return FALSE;
 
-    ArmLoader.Root = ArmAllocateTable();
-    return ArmLoader.Root != NULL;
+    ArmLoader.Root = (PULONG)ALIGN_UP_POINTER_BY(ArmLoader.Pool, ARM_ROOT_ALIGNMENT);
+    ASSERT(ArmLoader.Root + ARM_ROOT_WORDS <= ArmLoader.Pool + (SIZE_T)ArmLoader.PoolCount * ARM_TABLE_ENTRIES);
+    return TRUE;
 }
 
 VOID
@@ -554,7 +565,7 @@ BOOLEAN
 ArmMapIdentity(VOID)
 {
     PPAGE_LOOKUP_TABLE_ITEM Lookup;
-    PULONGLONG Entry, Table;
+    PULONG Entry, Table;
     PFN_NUMBER Count, Page, First;
     ULONG Address, Index;
     BOOLEAN Ram;
@@ -563,41 +574,30 @@ ArmMapIdentity(VOID)
     if (!Lookup)
         return FALSE;
 
-    for (Address = 0; Address < ARM_LOADER_KSEG0_BASE; Address += ARM_BLOCK_SIZE)
+    for (Address = 0; Address < ARM_LOADER_KSEG0_BASE; Address += ARM_SECTION_SIZE)
     {
-        Entry = &ArmLoader.Root[Address >> 30];
-        if (!(*Entry & ARM_PTE_VALID))
-        {
-            Table = ArmAllocateTable();
-            if (!Table)
-                return FALSE;
-            *Entry = ARM_PTE_TABLE_ENTRY | ((ULONG_PTR)Table & ARM_PTE_FRAME);
-        }
-
-        ASSERT((*Entry & (ARM_PTE_VALID | ARM_PTE_TABLE)) == ARM_PTE_TABLE_ENTRY);
-        Table = (PULONGLONG)(ULONG_PTR)(*Entry & ARM_PTE_FRAME);
-        Entry = &Table[(Address >> 21) & (ARM_TABLE_ENTRIES - 1)];
-        if ((*Entry & (ARM_PTE_VALID | ARM_PTE_TABLE)) == ARM_PTE_VALID)
-            continue;
+        Entry = &ArmLoader.Root[Address / ARM_SECTION_SIZE];
+        ASSERT((*Entry & ARM_PDE_TYPE_MASK) != ARM_PDE_SECTION);
 
         Ram = FALSE;
         First = Address >> MM_PAGE_SHIFT;
-        for (Page = First; !Ram && Page < First + (ARM_BLOCK_SIZE >> MM_PAGE_SHIFT); Page++)
+        for (Page = First; !Ram && Page < First + (ARM_SECTION_SIZE >> MM_PAGE_SHIFT); Page++)
         {
             Ram = Page >= MmLowestPhysicalPage && Page - MmLowestPhysicalPage < Count &&
                   ArmIsRamType(Lookup[Page - MmLowestPhysicalPage].PageAllocated);
         }
 
-        if (!(*Entry & ARM_PTE_VALID))
+        if ((*Entry & ARM_PDE_TYPE_MASK) == 0)
         {
-            *Entry = (Ram ? ARM_BLOCK_DATA : ARM_BLOCK_DEVICE) | Address;
+            *Entry = (Ram ? ARM_SECTION_DATA : ARM_SECTION_DEVICE_MAP) | Address;
             continue;
         }
 
-        Table = (PULONGLONG)(ULONG_PTR)(*Entry & ARM_PTE_FRAME);
-        for (Index = 0; Index < ARM_TABLE_ENTRIES; Index++)
+        ASSERT((*Entry & ARM_PDE_TYPE_MASK) == ARM_PDE_TABLE);
+        Table = (PULONG)(ULONG_PTR)(*Entry & ARM_PDE_TABLE_BASE);
+        for (Index = 0; Index < ARM_L2_TABLE_BYTES / sizeof(ULONG); Index++)
         {
-            if (!(Table[Index] & ARM_PTE_VALID))
+            if (!(Table[Index] & ARM_PDE_TYPE_MASK))
                 Table[Index] = (Ram ? ARM_PTE_DATA : ARM_PTE_DEVICE) | (Address + (Index << MM_PAGE_SHIFT));
         }
     }

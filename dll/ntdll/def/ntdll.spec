@@ -696,7 +696,7 @@
 @ stdcall -stub RtlAddCompoundAce(ptr long long long ptr ptr)
 @ stdcall -arch=win64 RtlAddFunctionTable(ptr long long)
 @ stdcall -arch=win64 RtlAddGrowableFunctionTable(ptr ptr long long long long)
-@ stdcall -version=0x600+ RtlAddMandatoryAce(ptr long long long long ptr)
+@ stdcall -version=0x600+ RtlAddMandatoryAce(ptr long long ptr long long)
 @ stdcall RtlAddRefActivationContext(ptr)
 @ stdcall RtlAddRefMemoryStream(ptr)
 @ stdcall -version=0x600+ RtlAddSIDToBoundaryDescriptor(ptr ptr)

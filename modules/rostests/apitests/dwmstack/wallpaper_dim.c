@@ -72,9 +72,13 @@ ScreenLevel(POINT Point, PFN_DWM_FLUSH pFlush)
     COLORREF Color;
 
     if (Shell)
+    {
         RedrawWindow(Shell, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_ERASENOW);
+        /* DwmFlush leaves out a window whose thread has not finished its paint */
+        SendMessageW(Shell, WM_NULL, 0, 0);
+    }
     if (pFlush)
-        pFlush();
+        ok(pFlush() == S_OK, "The painted desktop could not be flushed\n");
     Dc = GetDC(NULL);
     Color = GetPixel(Dc, Point.x, Point.y);
     ReleaseDC(NULL, Dc);

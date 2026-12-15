@@ -337,8 +337,8 @@ KiSaveProcessorControlState(
     Arch->Cp15_Cr1_AuxControl = KiArmReadCp15(1, 0, 0, 1);
     Arch->Cp15_Cr1_Cpacr = KiArmReadCp15(1, 0, 0, 2);
     Arch->Cp15_Cr2_TtbControl = KiArmReadCp15(2, 0, 0, 2);
-    Arch->Cp15_Cr2_Ttb0 = (ULONG)KiArmReadCp15_64(0, 2);
-    Arch->Cp15_Cr2_Ttb1 = (ULONG)KiArmReadCp15_64(1, 2);
+    Arch->Cp15_Cr2_Ttb0 = KiArmReadCp15(2, 0, 0, 0);
+    Arch->Cp15_Cr2_Ttb1 = KiArmReadCp15(2, 0, 0, 1);
     Arch->Cp15_Cr3_Dacr = KiArmReadCp15(3, 0, 0, 0);
     Arch->Cp15_Cr5_Dfsr = KiArmReadCp15(5, 0, 0, 0);
     Arch->Cp15_Cr5_Ifsr = KiArmReadCp15(5, 0, 0, 1);

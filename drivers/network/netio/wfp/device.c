@@ -15,6 +15,7 @@ typedef struct _WFP_FILE
 {
     FAST_MUTEX Lock;
     HANDLE Session;
+    volatile LONG ReportsState;
 } WFP_FILE, *PWFP_FILE;
 
 typedef struct _WFP_SCRATCH
@@ -457,6 +458,23 @@ WfpDeviceControl(
 
 static
 NTSTATUS
+WfpReportServiceState(
+    _In_ PWFP_FILE File,
+    _In_reads_bytes_(InputLength) const ULONG *State,
+    _In_ ULONG InputLength)
+{
+    if (InputLength < sizeof(*State) || *State >= FWPM_SERVICE_STATE_MAX)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    InterlockedExchange(&File->ReportsState, TRUE);
+    WfpSetServiceState((FWPM_SERVICE_STATE)*State);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NTAPI
 WfpDispatch(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -480,6 +498,7 @@ WfpDispatch(
             }
             ExInitializeFastMutex(&File->Lock);
             File->Session = NULL;
+            File->ReportsState = FALSE;
             Stack->FileObject->FsContext = File;
             break;
 
@@ -493,6 +512,10 @@ WfpDispatch(
             }
             ExReleaseFastMutexUnsafe(&File->Lock);
             KeLeaveCriticalRegion();
+            if (File->ReportsState)
+            {
+                WfpSetServiceState(FWPM_SERVICE_STOPPED);
+            }
             break;
 
         case IRP_MJ_CLOSE:
@@ -501,6 +524,13 @@ WfpDispatch(
             break;
 
         case IRP_MJ_DEVICE_CONTROL:
+            if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WFP_SERVICE_STATE)
+            {
+                Status = WfpReportServiceState(File,
+                                               Irp->AssociatedIrp.SystemBuffer,
+                                               Stack->Parameters.DeviceIoControl.InputBufferLength);
+                break;
+            }
             KeEnterCriticalRegion();
             ExAcquireFastMutexUnsafe(&File->Lock);
             Status = WfpDeviceControl(File,

@@ -9,6 +9,7 @@
 
 #define CUE_WIDTH  120
 #define CUE_HEIGHT 24
+#define TOUCH_LIMIT 60000
 
 static HMENU s_hMenu;
 static UINT s_DrawState;
@@ -129,6 +130,53 @@ SendShiftTap(VOID)
     ok(SendInput(2, Key, sizeof(INPUT)) == 2, "The key tap could not be sent, error %lu\n", GetLastError());
 }
 
+static BOOL
+SendTouchTap(HWND hwnd)
+{
+    POINTER_TOUCH_INFO Touch = { { PT_TOUCH } };
+    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE };
+    UINT_PTR Limit;
+    BOOL Arrived = FALSE;
+    MSG Msg;
+
+    if (!InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE))
+    {
+        skip("No touch injection, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    Touch.pointerInfo.ptPixelLocation.x = Touch.pointerInfo.ptPixelLocation.y = 20;
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    if (!InjectTouchInput(1, &Touch))
+    {
+        ok(0, "The touch down could not be sent, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    Touch.pointerInfo.pointerFlags = POINTER_FLAG_UP;
+    if (!InjectTouchInput(1, &Touch))
+    {
+        ok(0, "The touch up could not be sent, error %lu\n", GetLastError());
+        return FALSE;
+    }
+    /* Only a lost button-up reaches this limit */
+    Limit = SetTimer(NULL, 0, TOUCH_LIMIT, NULL);
+    ok(Limit != 0, "The limit for the touch could not be set, error %lu\n", GetLastError());
+    while (Limit && !Arrived && GetMessageW(&Msg, NULL, 0, 0) > 0 &&
+           !(Msg.hwnd == NULL && Msg.message == WM_TIMER && Msg.wParam == Limit))
+    {
+        if (Msg.hwnd == hwnd && Msg.message == WM_LBUTTONUP)
+        {
+            Arrived = GetCurrentInputMessageSource(&Source) && Source.deviceType == IMDT_TOUCH;
+            ok(Arrived, "A button-up came from device type %d\n", Source.deviceType);
+        }
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
+    }
+    if (Limit)
+        KillTimer(NULL, Limit);
+    ok(Arrived, "The touch tap sent no button-up to the window\n");
+    return Arrived;
+}
+
 START_TEST(MenuKeyboardCues)
 {
     WNDCLASSW Class = { 0 };
@@ -139,7 +187,7 @@ START_TEST(MenuKeyboardCues)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"MenuKeyboardCues";
     RegisterClassW(&Class);
-    hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, Class.lpszClassName, L"Cues", WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, NULL,
+    hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, Class.lpszClassName, L"Cues", WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, NULL,
                            NULL, Class.hInstance, NULL);
     ok(hwnd != NULL, "The owner window could not be created\n");
     if (!hwnd)
@@ -171,6 +219,10 @@ START_TEST(MenuKeyboardCues)
     SendMouseMove();
     ok(OwnerDrawHidesCues(hwnd), "An owner-drawn item of a menu opened after mouse input is drawn without ODS_NOACCEL\n");
     ok(!TextShowsCues(hwnd), "A menu opened after mouse input underlines its access keys\n");
+
+    SendShiftTap();
+    if (SendTouchTap(hwnd))
+        ok(OwnerDrawHidesCues(hwnd), "An owner-drawn item of a menu opened after a touch tap is drawn without ODS_NOACCEL\n");
 
     SystemParametersInfoW(SPI_SETKEYBOARDCUES, 0, (PVOID)(ULONG_PTR)Cues, 0);
     DestroyWindow(hwnd);

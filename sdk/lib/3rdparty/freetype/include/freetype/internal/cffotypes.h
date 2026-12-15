@@ -62,6 +62,10 @@ FT_BEGIN_HEADER
 
     FT_Bool  hint;
     FT_Bool  scaled;
+#ifdef __REACTOS__
+    FT_Bool  fractional;
+    FT_Byte  fractional_bits;
+#endif
 
     FT_Fixed  x_scale;
     FT_Fixed  y_scale;

@@ -69,6 +69,7 @@ START_TEST(composition_hold)
     HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
     PFN_DWM_IS_COMPOSITION_ENABLED IsCompositionEnabled =
         DwmApi ? (PFN_DWM_IS_COMPOSITION_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    static const PCWSTR Marks[] = { DWM_PROP_COMPOSITION_HOLD, L"LiberNT.Dwm.ShellHold" };
     HWND Desktop = GetDesktopWindow(), Window;
     WNDCLASSW Class = { 0 };
     BOOL Enabled = FALSE;
@@ -95,25 +96,31 @@ START_TEST(composition_hold)
     ok(g_HoldFlush() == S_OK, "DwmFlush failed\n");
     ok(HoldRead(Window) == HOLD_OLD, "The window does not show its first colour\n");
 
-    /* The owner's clock can read one tick ahead of the kernel's when the hold starts */
-    ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)((GetTickCount() + 16) | 1)),
-       "The composition hold could not be taken\n");
-    g_HoldFlushResult = E_FAIL;
-    SendMessageW(Window, WM_THEMECHANGED, 0, 0);
-    ok(g_HoldFlushResult == S_OK, "DwmFlush called by a theme change handler under the hold returned 0x%lx\n",
-       g_HoldFlushResult);
-    Seen = HoldRead(Window);
-    ok(Seen == HOLD_OLD, "Under the composition hold the screen shows 0x%06lx instead of the held frame 0x%06lx\n", Seen,
-       (ULONG)HOLD_OLD);
-    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
-    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
-    ok(g_HoldFlush() == S_OK, "DwmFlush after the hold failed\n");
-    Seen = HoldRead(Window);
-    ok(Seen == HOLD_NEW, "After the composition hold the screen shows 0x%06lx instead of the new frame 0x%06lx\n", Seen,
-       (ULONG)HOLD_NEW);
+    for (UINT i = 0; i < ARRAYSIZE(Marks); i++)
+    {
+        SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)HOLD_OLD);
+        InvalidateRect(Window, NULL, FALSE);
+        UpdateWindow(Window);
+        ok(g_HoldFlush() == S_OK, "%ls: DwmFlush before the hold failed\n", Marks[i]);
+        /* The owner's clock can read one tick ahead of the kernel's when the hold starts */
+        ok(SetPropW(Desktop, Marks[i], (HANDLE)(ULONG_PTR)((GetTickCount() + 16) | 1)), "%ls could not be taken\n", Marks[i]);
+        g_HoldFlushResult = E_FAIL;
+        SendMessageW(Window, WM_THEMECHANGED, 0, 0);
+        ok(g_HoldFlushResult == S_OK, "%ls: DwmFlush called by a theme change handler under the hold returned 0x%lx\n",
+           Marks[i], g_HoldFlushResult);
+        Seen = HoldRead(Window);
+        ok(Seen == HOLD_OLD, "Under %ls the screen shows 0x%06lx instead of the held frame 0x%06lx\n", Marks[i], Seen,
+           (ULONG)HOLD_OLD);
+        RemovePropW(Desktop, Marks[i]);
+        ok(g_HoldFlush() == S_OK, "%ls: DwmFlush after the hold failed\n", Marks[i]);
+        Seen = HoldRead(Window);
+        ok(Seen == HOLD_NEW, "After %ls the screen shows 0x%06lx instead of the new frame 0x%06lx\n", Marks[i], Seen,
+           (ULONG)HOLD_NEW);
+    }
 
 Cleanup:
-    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
+    for (UINT i = 0; i < ARRAYSIZE(Marks); i++)
+        RemovePropW(Desktop, Marks[i]);
     if (Window)
         DestroyWindow(Window);
     UnregisterClassW(L"DwmCompositionHold", GetModuleHandleW(NULL));

@@ -509,6 +509,7 @@ DxgkPagingExecuteBatch(
     _In_ UINT LifetimeAllocationReferenceCount,
     _In_ D3DKMT_HANDLE hSignalSyncObject,
     _In_ ULONG64 SignalFenceValue,
+    _In_opt_ PDXGKRNL_DEVICE SignalDevice,
     _Out_opt_ PULONG OutPagingFenceId,
     _Out_opt_ PBOOLEAN OutQueued)
 {
@@ -551,7 +552,8 @@ DxgkPagingExecuteBatch(
     }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
-    if (hSignalSyncObject != 0 &&
+    /* A fence of another device is published when the packet retires. */
+    if (hSignalSyncObject != 0 && SignalDevice == NULL &&
         DxgkpPagingMonitoredFenceSignalSupported(Adapter))
     {
         Status =
@@ -851,6 +853,22 @@ DxgkPagingExecuteBatch(
     BytesUsed = (ULONG)(FinalCursor - (PUCHAR)DmaBuffer->VirtualAddress);
     if (BytesUsed == 0)
     {
+        /* The owner of the fence learns from the missing fence identifier that nothing signals it. */
+        if (SignalDevice != NULL)
+        {
+            Status = STATUS_SUCCESS;
+            goto Cleanup;
+        }
+        /* The value must not pass one that a queued page-table packet still has to signal. */
+        if (hSignalSyncObject != 0)
+        {
+            ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+            Status = DxgkPagingWaitForFence(Adapter,
+                                            (ULONG)InterlockedCompareExchange(&Adapter->QueuedPageTableFenceId, 0, 0),
+                                            DXGKP_PAGING_SYNC_TIMEOUT_MS);
+            if (!NT_SUCCESS(Status))
+                goto Cleanup;
+        }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
         if (DxgkPagingCoreNoWorkSignalRoute(
                 hSignalSyncObject != 0,
@@ -880,6 +898,7 @@ DxgkPagingExecuteBatch(
     TrackArgs.Device = Device;
     TrackArgs.hSignalSyncObject = hSignalSyncObject;
     TrackArgs.SignalFenceValue = SignalFenceValue;
+    TrackArgs.SignalDevice = SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     TrackArgs.SignalSyncObjectReference =
         SignalSyncObjectReference;
@@ -1067,6 +1086,7 @@ DxgkPagingExecute(
                    0,
                    hSignalSyncObject,
                    SignalFenceValue,
+                   NULL,
                    OutPagingFenceId,
                    &Queued);
     }

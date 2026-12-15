@@ -114,7 +114,8 @@ DWORD get_best_icon_file_offset(const LPBYTE dir,
                                 int cyDesired,
                                 BOOL bIcon,
                                 DWORD fuLoad,
-                                POINT *ptHotSpot);
+                                POINT *ptHotSpot,
+                                DWORD *pcbImage);
 #endif
 
 /**********************************************************************
@@ -619,56 +620,23 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
                 DWORD dataOffset;
                 LPBYTE imageData;
                 POINT hotSpot;
-#ifndef __REACTOS__
+#ifdef __REACTOS__
+                DWORD cbTotal;
+
+                dataOffset = get_best_icon_file_offset(peimage, fsizel, cx[index], cy[index], sig == 1, flags, sig == 1 ? NULL : &hotSpot, &cbTotal);
+#else
                 LPICONIMAGE entry;
-#endif
 
                 dataOffset = get_best_icon_file_offset(peimage, fsizel, cx[index], cy[index], sig == 1, flags, sig == 1 ? NULL : &hotSpot);
+#endif
 
                 if (dataOffset)
                 {
                     HICON icon;
                     WORD *cursorData = NULL;
-#ifdef __REACTOS__
-                    BITMAPINFOHEADER bi;
-                    DWORD cbColorTable = 0, cbTotal;
-#endif
 
                     imageData = peimage + dataOffset;
-#ifdef __REACTOS__
-                    /* Calculate the size of color table */
-                    ZeroMemory(&bi, sizeof(bi));
-                    CopyMemory(&bi, imageData, sizeof(BITMAPCOREHEADER));
-                    if (bi.biBitCount <= 8)
-                    {
-                        if (bi.biSize >= sizeof(BITMAPINFOHEADER))
-                        {
-                            CopyMemory(&bi, imageData, sizeof(BITMAPINFOHEADER));
-                            if (bi.biClrUsed)
-                                cbColorTable = bi.biClrUsed * sizeof(RGBQUAD);
-                            else
-                                cbColorTable = (1 << bi.biBitCount) * sizeof(RGBQUAD);
-                        }
-                        else if (bi.biSize == sizeof(BITMAPCOREHEADER))
-                        {
-                            cbColorTable = (1 << bi.biBitCount) * sizeof(RGBTRIPLE);
-                        }
-                    }
-
-                    /* biSizeImage is the size of the raw bitmap data.
-                     * https://en.wikipedia.org/wiki/BMP_file_format */
-                    if (bi.biSizeImage == 0)
-                    {
-                         /* Calculate image size */
-#define WIDTHBYTES(width, bits) (((width) * (bits) + 31) / 32 * 4)
-                        bi.biSizeImage = WIDTHBYTES(bi.biWidth, bi.biBitCount) * (bi.biHeight / 2);
-                        bi.biSizeImage += WIDTHBYTES(bi.biWidth, 1) * (bi.biHeight / 2);
-#undef WIDTHBYTES
-                    }
-
-                    /* Calculate total size */
-                    cbTotal = bi.biSize + cbColorTable + bi.biSizeImage;
-#else
+#ifndef __REACTOS__
                     entry = (LPICONIMAGE)(imageData);
 #endif
 
@@ -689,6 +657,7 @@ static UINT ICO_ExtractIconsFromView(LPBYTE peimage, DWORD fsizel, HICON *RetPtr
 
 #ifdef __REACTOS__
                         CopyMemory(cursorData + 2, imageData, cbTotal);
+                        cbTotal += 2 * sizeof(WORD);
 #else
                         memcpy(cursorData + 2, imageData, entry->icHeader.biSizeImage);
 #endif

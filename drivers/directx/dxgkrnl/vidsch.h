@@ -193,6 +193,9 @@ typedef struct _VIDSCH_DMA_PACKET
     BOOLEAN                     FenceIdentityReserved;
     /* Claims and retirement records own the current reserved identity. */
     BOOLEAN                     UnboundFence;
+    /* Nonzero until the submitter has published the fence that admission
+     * assigned; the packet is not dispatched before. */
+    volatile LONG               FencePending;
     ULONG                       FenceIdentityEpoch;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Set before the provider retires a faulted packet as a fence watermark. */

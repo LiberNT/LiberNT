@@ -141,6 +141,8 @@ int main(void)
             (Extension.ConfigurationDescriptor->wTotalLength > Allocated(Extension.ConfigurationDescriptor) ||
              Extension.ConfigurationDescriptor->wTotalLength < sizeof(USB_CONFIGURATION_DESCRIPTOR)))
             { printf("usbccgp %s: total length %u in %u bytes\n", Scenario, Extension.ConfigurationDescriptor->wTotalLength, Allocated(Extension.ConfigurationDescriptor)); Failures++; }
+        FreeItem(Extension.ConfigurationDescriptor);
+        FreeItem(Extension.DeviceDescriptor);
     }
     return Failures != 0;
 }
@@ -184,6 +186,8 @@ int main(void)
             (Extension.ConfigurationDescriptor->wTotalLength > Allocated(Extension.ConfigurationDescriptor) ||
              Extension.ConfigurationDescriptor->wTotalLength < sizeof(USB_CONFIGURATION_DESCRIPTOR)))
             { printf("usbstor %s: total length %u in %u bytes\n", Scenario, Extension.ConfigurationDescriptor->wTotalLength, Allocated(Extension.ConfigurationDescriptor)); Failures++; }
+        FreeItem(Extension.ConfigurationDescriptor);
+        FreeItem(Extension.DeviceDescriptor);
     }
     return Failures != 0;
 }
@@ -237,6 +241,7 @@ int main(void)
             { printf("bthusb %s: refused\n", Scenario); Failures++; }
         if (!Good && Status != STATUS_DEVICE_DATA_ERROR)
             { printf("bthusb %s: status %08x\n", Scenario, (unsigned)Status); Failures++; }
+        ExFreePoolWithTag(Dev.ConfigurationDescriptor, BTHUSB_TAG);
     }
     return Failures != 0;
 }

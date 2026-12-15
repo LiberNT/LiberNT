@@ -227,6 +227,28 @@ IntResumeCursorAnimation(VOID)
         IntStartCursorAnimation(pcur);
 }
 
+/* A display that was just set up has no pointer shape yet, whoever the cursor belongs to */
+VOID
+FASTCALL
+IntRestorePointerShape(VOID)
+{
+    PSYSTEM_CURSORINFO CurInfo = IntGetSysCursorInfo();
+    HDC hdcScreen;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (!CurInfo->CurrentCursorObject)
+        return;
+
+    hdcScreen = IntGetScreenDC();
+    if (!hdcScreen)
+        return;
+
+    IntDrawCursorFrame(hdcScreen, CurInfo->CurrentCursorObject);
+    if (CurInfo->ShowingCursor < 0)
+        GreMovePointer(hdcScreen, -1, -1);
+}
+
 DWORD gtimeStartCursorHide = 0;
 static UINT_PTR gtmridStartGlass = 0;
 
@@ -1459,10 +1481,10 @@ NtUserGetClipCursor(
     }
     else
     {
-        Rect.left = 0;
-        Rect.top = 0;
-        Rect.right = UserGetSystemMetrics(SM_CXSCREEN);
-        Rect.bottom = UserGetSystemMetrics(SM_CYSCREEN);
+        Rect.left = gpsi->aiSysMet[SM_XVIRTUALSCREEN];
+        Rect.top = gpsi->aiSysMet[SM_YVIRTUALSCREEN];
+        Rect.right = Rect.left + gpsi->aiSysMet[SM_CXVIRTUALSCREEN];
+        Rect.bottom = Rect.top + gpsi->aiSysMet[SM_CYVIRTUALSCREEN];
     }
     if (UserDpiIsVirtualCaller())
         UserDpiRectToLogical((PRECT)&Rect);

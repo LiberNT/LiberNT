@@ -554,7 +554,8 @@ static void DiscardSources(const std::wstring &directory)
 
 static bool PackageReady(const std::wstring &directory)
 {
-    return !directory.empty() && GetFileAttributesW((directory + PackageReadyName).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return !directory.empty() && DownloadsTrusted() &&
+           GetFileAttributesW((directory + PackageReadyName).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 static DWORD DownloadPackage(const CatalogUpdate &update, const Reporter &report, CancelFlag *cancel)

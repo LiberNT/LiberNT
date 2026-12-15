@@ -230,7 +230,7 @@ int lntconfig_self_test(void)
         "    prompt \"Enable HTTP boot\"\n"
         "    type bool\n"
         "    default n\n"
-        "    depends PROFILE_AMD64=lattepandamu || PROFILE_ARM64=profile_raspberry\n"
+        "    depends PROFILE_AMD64=testboard || PROFILE_ARM64=profile_raspberry\n"
         "endmenu\n";
     static const char included_definition[] =
         "config PROFILE_AMD64\n"
@@ -238,7 +238,7 @@ int lntconfig_self_test(void)
         "    type choice\n"
         "    var LNTCONFIG_PROFILE\n"
         "    value generic \"Generic AMD64\"\n"
-        "    value lattepandamu \"LattePanda Mu\"\n"
+        "    value testboard \"Test board\"\n"
         "    default generic\n"
         "    depends ARCH=amd64\n"
         "config PROFILE_I386\n"
@@ -366,10 +366,10 @@ int lntconfig_self_test(void)
     expect_string(&test, optimize_msvc->var, "OPTIMIZE", "toolchain-specific symbols can share one CMake variable");
     expect(&test, profile_amd64->menu == arch->menu && profile_i386->menu == arch->menu && profile_arm64->menu == arch->menu, "profiles are part of the target platform menu");
     expect(&test, !opt_visible(http_boot), "HTTP boot is hidden from the generic AMD64 profile");
-    set_value(profile_amd64, "lattepandamu");
-    expect(&test, opt_visible(http_boot), "the LattePanda Mu profile exposes HTTP boot");
+    set_value(profile_amd64, "testboard");
+    expect(&test, opt_visible(http_boot), "the test board profile exposes HTTP boot");
     set_value(profile_amd64, "generic");
-    expect(&test, !opt_visible(http_boot), "leaving the LattePanda Mu profile hides HTTP boot");
+    expect(&test, !opt_visible(http_boot), "leaving the test board profile hides HTTP boot");
     expect(&test, http_boot->ndeps == 2 && http_boot->deps[0].or_with_next && !http_boot->deps[1].or_with_next,
            "alternative dependency terms are parsed as one group");
     set_value(profile_arm64, "profile_raspberry");
@@ -448,14 +448,17 @@ int lntconfig_self_test(void)
     expect(&test, file_contains(generated_path, "lntconfig_option(ENABLE_ROSTESTS BOOL TRUE \"ReactOS test suite and RosAutoTest\")"), "the RosAutoTest module is emitted independently of the profile");
     expect(&test, !file_contains(generated_path, "profile_raspberry"), "a hidden architecture profile is not emitted");
 
-    set_value(profile_amd64, "lattepandamu");
+    set_value(profile_amd64, "testboard");
     set_value(http_boot, "y");
-    expect(&test, generate_cmake(generated_path) == 0, "CMake fragment regenerates for the LattePanda Mu HTTP boot option");
-    expect(&test, file_contains(generated_path, "lntconfig_option(LNTCONFIG_PROFILE STRING \"lattepandamu\" \"Target profile\")"), "the LattePanda Mu profile is emitted");
-    expect(&test, file_contains(generated_path, "lntconfig_option(BOOTLOADER_HTTP_BOOT BOOL TRUE \"Enable HTTP boot\")"), "the LattePanda Mu HTTP boot option is emitted");
+    expect(&test, generate_cmake(generated_path) == 0, "CMake fragment regenerates for the test board HTTP boot option");
+    expect(&test, file_contains(generated_path, "lntconfig_option(LNTCONFIG_PROFILE STRING \"testboard\" \"Target profile\")"), "the test board profile is emitted");
+    expect(&test, file_contains(generated_path, "lntconfig_option(BOOTLOADER_HTTP_BOOT BOOL TRUE \"Enable HTTP boot\")"), "the test board HTTP boot option is emitted");
     set_value(http_boot, "n");
-    expect(&test, generate_cmake(generated_path) == 0, "CMake fragment regenerates with LattePanda Mu HTTP boot disabled");
-    expect(&test, file_contains(generated_path, "lntconfig_option(BOOTLOADER_HTTP_BOOT BOOL FALSE \"Enable HTTP boot\")"), "the LattePanda Mu HTTP boot option can be disabled");
+    expect(&test, generate_cmake(generated_path) == 0, "CMake fragment regenerates with test board HTTP boot disabled");
+    expect(&test, file_contains(generated_path, "lntconfig_option(BOOTLOADER_HTTP_BOOT BOOL FALSE \"Enable HTTP boot\")"), "the test board HTTP boot option can be disabled");
+    set_value(profile_amd64, "lattepandamu");
+    expect(&test, generate_cmake(generated_path) == 0, "CMake fragment regenerates after a saved LattePanda Mu selection");
+    expect(&test, file_contains(generated_path, "lntconfig_option(LNTCONFIG_PROFILE STRING \"generic\" \"Target profile\")"), "a saved LattePanda Mu selection migrates to the generic profile");
     set_value(profile_amd64, "generic");
 
     set_value(enable, "n");

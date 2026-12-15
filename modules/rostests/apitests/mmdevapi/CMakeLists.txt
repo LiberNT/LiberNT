@@ -31,6 +31,7 @@ add_executable(mmdevapi_apitest
     devicetopology.c
     endpointvolume.c
     exclusivestream.c
+    notifylock.c
     renderendpoint.c
     renderstream.c
     sandboxaudio.c

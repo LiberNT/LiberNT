@@ -133,7 +133,7 @@ WorldCreateZoned(TEST_WORLD *World, ULONG Frames, ULONG DirectFrames, ULONG Cpus
         if (!NT_SUCCESS(MiSystemAttachFrameWindow(&World->System, Base)))
             abort();
         MiPfnDrainCaches(&World->System.Pfn);
-        World->WindowPages = Frames - 2 - (ULONG)MiPfnAvailablePages(&World->System.Pfn);
+        World->WindowPages = Frames - WORLD_RESERVED_FRAMES - (ULONG)MiPfnAvailablePages(&World->System.Pfn);
         World->WindowTables = MI_ATOMIC_READ64(&World->System.SystemSpace.PageTablePages);
         World->WindowVads = (ULONG)World->System.SystemSpace.VadRoot.NodeCount;
     }

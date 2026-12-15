@@ -505,7 +505,10 @@ KeSetDisableBoostProcess(
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
     Previous = (BOOLEAN)Process->DisableBoost;
-    Process->DisableBoost = Disable;
+    if (Disable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_DISABLE_BOOST_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_DISABLE_BOOST_BIT));
     ASSERT((BOOLEAN)Process->DisableBoost == Disable);
 
     for (Entry = Process->ThreadListHead.Flink;
@@ -535,7 +538,10 @@ KeSetAutoAlignmentProcess(
     ASSERT_PROCESS(Process);
 
     Previous = (BOOLEAN)Process->AutoAlignment;
-    Process->AutoAlignment = Enable;
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_AUTO_ALIGNMENT_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_AUTO_ALIGNMENT_BIT));
 
     return Previous;
 }
@@ -555,7 +561,10 @@ KeSetCheckStackExtentsProcess(
     ASSERT_PROCESS(Process);
 
     Previous = (BOOLEAN)Process->CheckStackExtents;
-    Process->CheckStackExtents = Enable;
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_CHECK_STACK_EXTENTS_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_CHECK_STACK_EXTENTS_BIT));
 
     return Previous;
 }

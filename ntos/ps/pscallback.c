@@ -303,8 +303,13 @@ PsSetCreateThreadNotifyRoutineEx(
     {
         case PsCreateThreadNotifyNonSystem:
         case PsCreateThreadNotifySubsystems:
-            /* FIXME: both types are delivered like PsSetCreateThreadNotifyRoutine, in the creating thread's context */
-            return PsSetCreateThreadNotifyRoutine((PCREATE_THREAD_NOTIFY_ROUTINE)NotifyInformation);
+            /* FIXME: the threads of pico processes are told to every routine, not only to PsCreateThreadNotifySubsystems ones */
+            return PspChangeNotifyRoutine(PspThreadNotifyRoutine,
+                                          PSP_MAX_CREATE_THREAD_NOTIFY,
+                                          &PspThreadNotifyRoutineCount,
+                                          NotifyInformation,
+                                          PSP_THREAD_NOTIFY_NEW_THREAD,
+                                          FALSE);
 
         default:
             return STATUS_INVALID_PARAMETER;

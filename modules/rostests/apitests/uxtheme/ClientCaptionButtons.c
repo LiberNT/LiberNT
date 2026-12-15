@@ -10,6 +10,7 @@
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
@@ -126,7 +127,7 @@ START_TEST(ClientCaptionButtons)
         }
         Screen = GetDC(NULL);
         Back = GetPixel(Screen, Info.rcWindow.left + Shown.right - DIP(3), Info.rcWindow.top + Shown.top + DIP(3));
-        for (Y = Info.rcWindow.top; Y < Info.rcWindow.top + DIP(48); Y++)
+        for (Y = Info.rcWindow.top + Shown.top; Y < Info.rcWindow.top + DIP(48); Y++)
         {
             for (X = Info.rcWindow.left + Shown.right - DIP(30); X < Info.rcWindow.left + Shown.right - DIP(10); X++)
             {
@@ -521,7 +522,11 @@ static LRESULT CALLBACK
 ThemeOrderProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
 {
     if (Message == WM_THEMECHANGED && OrderMeasure && OrderLuma < 0)
+    {
+        /* Under the engine's hold a screen read gets the frame from before the change */
+        RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
         OrderLuma = CloseGlyphLuma(Window, OrderFlush);
+    }
     return ClientCaptionProc(Window, Message, WParam, LParam);
 }
 

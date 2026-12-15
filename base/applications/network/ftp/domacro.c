@@ -36,7 +36,7 @@ void domacro(int argc, const char *argv[])
 		(void) strcat(line, " ");
 		printf("(macro name) ");
 		(void) fflush(stdout);
-		(void) gets(&line[strlen(line)]);
+		(void) ftp_gets(&line[strlen(line)], sizeof(line) - strlen(line));
 		makeargv();
 		argc = margc;
 		argv = margv;

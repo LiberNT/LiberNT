@@ -219,6 +219,14 @@ WddmBridgeDistrustKernelBuffer(
     UNREFERENCED_PARAMETER(Trusted);
 }
 
+NTSTATUS
+WddmBridgeOpenSharedBundle(
+    _Inout_ D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    UNREFERENCED_PARAMETER(Open);
+    return STATUS_NOT_SUPPORTED;
+}
+
 BOOLEAN
 WddmHandOverIsActive(VOID)
 {

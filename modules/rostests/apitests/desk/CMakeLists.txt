@@ -1,5 +1,6 @@
 list(APPEND SOURCE
     BackgroundApply.c
+    ScreenSaverNames.c
     testlist.c)
 
 add_executable(desk_apitest ${SOURCE})

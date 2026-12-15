@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT Contributors
 import argparse
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -60,6 +61,7 @@ prelude = r'''
 #define MAXIMUM_PRIORITY 32
 #define KE_MAXIMUM_GROUPS 1
 #define KE_MAXIMUM_PROCESSORS 4
+#define MAXIMUM_PROCESSORS KE_MAXIMUM_PROCESSORS
 #define KI_THREAD_HANDOFF_USES_RUNNING 0
 #define MAXULONG 0xFFFFFFFFu
 #define AdjustNone 0
@@ -230,7 +232,8 @@ static ULONG NTAPI KiFindIdealProcessor(const KAFFINITY *Set, ULONG Ideal);
 static PKTHREAD KiStealReadyThread(PKPRCB Prcb, KPRIORITY MinPrio);
 '''
 
-fixture = prelude + '\n'
+service_load = re.findall(r'(?m)^#define KI_SERVICE_LOAD_\w+ .*$', src.text['ke_x.h'] + src.text['schedule.c'])
+fixture = prelude + '\n'.join(service_load) + '\nstatic volatile ULONG KiProcessorServiceLoad[MAXIMUM_PROCESSORS];\n'
 for file, name in [
     ('ke_x.h', 'KiAssertReadyQueue'),
     ('ke_x.h', 'KiReadyQueueInsert'),
@@ -244,6 +247,7 @@ for file, name in [
     ('schedule.c', 'KiMarkProcessorBusy'),
     ('schedule.c', 'KiApplyThreadAdjustment'),
     ('schedule.c', 'KiProcessorsNotRunningDpcs'),
+    ('schedule.c', 'KiPreferLightProcessor'),
     ('schedule.c', 'KiSelectTargetProcessor'),
     ('schedule.c', 'KiCanStealToProcessor'),
     ('schedule.c', 'KiQueueReadyThread'),
@@ -271,6 +275,7 @@ static void InitSystem(void)
     KiIdleSummary[0] = 0;
     KiIdleSMTSummary[0] = 0;
     KiHeteroPerformanceSet[0] = KeActiveProcessors.Bitmap[0];
+    KiProcessorServiceLoad[0] = KI_SERVICE_LOAD_SCALE;
 
     for (ULONG i = 0; i < KE_MAXIMUM_PROCESSORS; i++)
     {
@@ -301,6 +306,36 @@ static void InitSystem(void)
     }
 }
 
+static PKTHREAD RunNextThread(void)
+{
+    KiAcquirePrcbLock(CurrentPrcb);
+    PKTHREAD Picked = CurrentPrcb->NextThread;
+    if (Picked != NULL)
+        CurrentPrcb->NextThread = NULL;
+    else
+        Picked = KiSelectReadyThread(0, CurrentPrcb);
+    if (Picked != NULL)
+    {
+        CHECK(CurrentPrcb->CurrentThread == CurrentPrcb->IdleThread);
+        Picked->State = Running;
+        Picked->NextProcessor = CurrentPrcb->Number;
+        CurrentPrcb->CurrentThread = Picked;
+    }
+    KiReleasePrcbLock(CurrentPrcb);
+    return Picked != CurrentPrcb->IdleThread ? Picked : NULL;
+}
+
+static void BlockThread(PKTHREAD Thread)
+{
+    KiAcquireThreadLock(Thread);
+    Thread->State = Waiting;
+    KiAcquirePrcbLock(CurrentPrcb);
+    CHECK(CurrentPrcb->CurrentThread == Thread);
+    CurrentPrcb->CurrentThread = CurrentPrcb->IdleThread;
+    KiReleasePrcbLock(CurrentPrcb);
+    KiReleaseThreadLock(Thread);
+}
+
 static void *ReadyAndDrainWorker(void *Arg)
 {
     ULONG Cpu = (ULONG)(uintptr_t)Arg;
@@ -327,31 +362,12 @@ static void *ReadyAndDrainWorker(void *Arg)
 
         KiCheckDeferredReadyList(CurrentPrcb);
 
-        KiAcquirePrcbLock(CurrentPrcb);
-        PKTHREAD Picked = CurrentPrcb->NextThread;
-        if (Picked != NULL)
-        {
-            CurrentPrcb->NextThread = NULL;
-            Picked->State = Running;
-            Picked->NextProcessor = CurrentPrcb->Number;
-        }
-        else
-        {
-            Picked = KiSelectReadyThread(0, CurrentPrcb);
-            if (Picked != NULL)
-            {
-                Picked->State = Running;
-                Picked->NextProcessor = CurrentPrcb->Number;
-            }
-        }
-        KiReleasePrcbLock(CurrentPrcb);
+        PKTHREAD Picked = RunNextThread();
         KiCheckDeferredReadyList(CurrentPrcb);
 
         if (Picked != NULL)
         {
-            KiAcquireThreadLock(Picked);
-            Picked->State = Waiting;
-            KiReleaseThreadLock(Picked);
+            BlockThread(Picked);
             __atomic_add_fetch(&Placements, 1, __ATOMIC_RELAXED);
         }
     }
@@ -410,30 +426,11 @@ static void *BalanceWorker(void *Arg)
         if (KiBalanceReadyQueues(CurrentPrcb, KiBalanceQuantum))
             __atomic_add_fetch(&Balances, 1, __ATOMIC_RELAXED);
         KiCheckDeferredReadyList(CurrentPrcb);
-        KiAcquirePrcbLock(CurrentPrcb);
-        PKTHREAD Picked = CurrentPrcb->NextThread;
-        if (Picked != NULL)
-        {
-            CurrentPrcb->NextThread = NULL;
-            Picked->State = Running;
-            Picked->NextProcessor = CurrentPrcb->Number;
-        }
-        else
-        {
-            Picked = KiSelectReadyThread(0, CurrentPrcb);
-            if (Picked != NULL)
-            {
-                Picked->State = Running;
-                Picked->NextProcessor = CurrentPrcb->Number;
-            }
-        }
-        KiReleasePrcbLock(CurrentPrcb);
+        PKTHREAD Picked = RunNextThread();
         KiCheckDeferredReadyList(CurrentPrcb);
         if (Picked != NULL)
         {
-            KiAcquireThreadLock(Picked);
-            Picked->State = Waiting;
-            KiReleaseThreadLock(Picked);
+            BlockThread(Picked);
         }
     }
     return NULL;

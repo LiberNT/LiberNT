@@ -74,6 +74,30 @@ interface EmbeddedPointers
         [size_is(EntriesRead)] DISPLAY_ENTRY *Buffer;
     } DISPLAY_BUFFER;
 
+    typedef [switch_type(unsigned long)] union _TAGGED_DATA
+    {
+        [case(1)] unsigned long Numbers[2];
+        [case(2)] COUNTED_STRING String;
+    } TAGGED_DATA;
+
+    typedef struct _TAGGED_VALUE
+    {
+        unsigned short Type;
+        unsigned short Field;
+        unsigned long Tag;
+        unsigned long Id;
+        [switch_is(Tag & 0xffff)] TAGGED_DATA Data;
+    } TAGGED_VALUE;
+
+    typedef struct _SIZED_ARRAYS
+    {
+        unsigned long Count;
+        [size_is(Count * 3)] unsigned long *Triples;
+        [size_is(Count + 4)] unsigned long *Others;
+    } SIZED_ARRAYS;
+
+    long SetValues([in] handle_t Binding, [in] unsigned long Count, [in, size_is(Count)] TAGGED_VALUE *Values);
+    long SumArrays([in] handle_t Binding, [in] SIZED_ARRAYS *Arrays);
     long SetInfo([in] handle_t Binding, [in] unsigned long Class, [in, switch_is(Class)] INFO *Info);
     long QueryInfo([in] handle_t Binding, [in] unsigned long Class, [out, switch_is(Class)] INFO **Info);
     long QueryDomains([in] handle_t Binding, [in] unsigned long Count, [out] DOMAIN_LIST **List);

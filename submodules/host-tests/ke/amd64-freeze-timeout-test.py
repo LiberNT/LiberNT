@@ -99,6 +99,9 @@ static BOOLEAN KiFreezeFailureRequiresReturn(PKPRCB Prcb);
 static void YieldProcessor(void);
 static KCONTINUE_STATUS KdReportProcessorChange(void) { return ContinueSuccess; }
 static void MiAmd64ProcessTlbRequest(ULONG source) { (void)source; }
+static BOOLEAN KiFreezeCanMwait(void) { return FALSE; }
+static void KiFreezeArmMonitor(volatile long *Address) { (void)Address; assert(0); }
+static void KiFreezeMwait(void) { assert(0); }
 static void KiFreezeWaitForThaw(PKPRCB CurrentPrcb) { @WAIT@ }
 static void KiSaveProcessorState(PKTRAP_FRAME t, PKEXCEPTION_FRAME e) { (void)t; (void)e; assert(0); }
 static void KiRestoreProcessorState(PKTRAP_FRAME t, PKEXCEPTION_FRAME e) { (void)t; (void)e; assert(0); }

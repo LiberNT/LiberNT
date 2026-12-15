@@ -82,6 +82,7 @@ static BOOL AddressAdded;
 #define TILE_HEIGHT 64
 #define TILE_BYTES (TILE_WIDTH * TILE_HEIGHT * 4 + 2)
 #define AGENT_STATUS_INTERVAL 500
+#define PRE_AUTH_LIMIT 30000
 
 typedef struct DESKTOP_CONTEXT
 {
@@ -1073,9 +1074,17 @@ static BOOL Disconnected(DESKTOP_CONTEXT *ctx, const char *reason)
     return TRUE;
 }
 
+static VOID CALLBACK PreAuthExpired(PVOID arg, BOOLEAN fired)
+{
+    DESKTOP_CONTEXT *ctx = arg;
+    (void)fired;
+    if (!InterlockedCompareExchange((volatile LONG *)&ctx->Authorized, 0, 0)) SetEvent(freerdp_abort_event(&ctx->rdp));
+}
+
 static DWORD WINAPI ClientThread(void *arg)
 {
     freerdp_peer *peer = arg;
+    HANDLE timer = NULL;
     rdpSettings *settings;
     rdpPrivateKey *key;
     rdpCertificate *cert;
@@ -1087,6 +1096,7 @@ static DWORD WINAPI ClientThread(void *arg)
     peer->ContextFree = ContextFree;
     if (!freerdp_peer_context_new(peer)) goto done;
     ctx = (DESKTOP_CONTEXT *)peer->context;
+    if (!CreateTimerQueueTimer(&timer, NULL, PreAuthExpired, ctx, PRE_AUTH_LIMIT, 0, WT_EXECUTEONLYONCE)) goto cleanup;
     if (!ControllerMode && !(ctx->PointerReply = malloc(sizeof(*ctx->PointerReply)))) goto cleanup;
     ctx->Vcm = WTSOpenServerA((LPSTR)peer->context);
     if (!ctx->Vcm) goto cleanup;
@@ -1142,7 +1152,7 @@ static DWORD WINAPI ClientThread(void *arg)
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenGraphicsPipeline(ctx);
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
-        if (!ctx->Authorized && GetTickCount() - started > 30000) break;
+        if (!ctx->Authorized && GetTickCount() - started > PRE_AUTH_LIMIT) break;
         capture = ctx->Active && peer->activated && Milliseconds() - lastFrame >= FrameInterval;
         if (capture) lastFrame = Milliseconds();
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
@@ -1158,6 +1168,7 @@ static DWORD WINAPI ClientThread(void *arg)
     timeEndPeriod(1);
     peer->Disconnect(peer);
 cleanup:
+    if (timer) DeleteTimerQueueTimer(NULL, timer, INVALID_HANDLE_VALUE);
     freerdp_peer_context_free(peer);
 done:
     freerdp_peer_free(peer);

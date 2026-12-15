@@ -520,3 +520,15 @@ Used Version: 1.0.2
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/google/woff2
 Modifications: decoder sources and headers only; woff2_libernt.h is force-included through CMake for the byte swaps
+
+Title: bhyve (vmm)
+Path: ntos/hypervisor/amd64, ntos/hypervisor/compat, ntos/io/iommu/amdvi.c, ntos/io/iommu/dmaremap.c, ntos/io/iommu/vtd.c
+Used Version: FreeBSD f906e143da1 (2026-12-12), sys/amd64/vmm
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://cgit.freebsd.org/src/tree/sys/amd64/vmm
+Modifications: changes are under __REACTOS__; files that start with hv are LiberNT's own. The compat headers replace the FreeBSD kernel interface, and the files in ntos/io/iommu are rewritten for the IOMMU interface of the I/O manager
+
+Title: mingw-w64 Windows Hypervisor Platform headers
+Path: sdk/include/psdk/winhvplatform.h, sdk/include/psdk/winhvplatformdefs.h
+License: Public Domain
+URL: https://www.mingw-w64.org

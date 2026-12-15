@@ -791,6 +791,9 @@
                  FT_Bool    is_composite )
   {
     TT_GlyphZone  zone = &loader->zone;
+#ifdef __REACTOS__
+    FT_Pos        advance_before_hinting = 0;
+#endif
 
 #ifdef TT_USE_BYTECODE_INTERPRETER
     TT_ExecContext  exec  = loader->exec;
@@ -832,6 +835,12 @@
     zone->cur[zone->n_points - 1].y =
       FT_PIX_ROUND( zone->cur[zone->n_points - 1].y );
 
+#ifdef __REACTOS__
+    if ( loader->load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
+      advance_before_hinting = SUB_LONG( zone->cur[zone->n_points - 3].x,
+                                         zone->cur[zone->n_points - 4].x );
+#endif
+
 #ifdef TT_USE_BYTECODE_INTERPRETER
 
     if ( n_ins > 0 )
@@ -868,6 +877,14 @@
     loader->pp2 = zone->cur[zone->n_points - 3];
     loader->pp3 = zone->cur[zone->n_points - 2];
     loader->pp4 = zone->cur[zone->n_points - 1];
+
+#ifdef __REACTOS__
+    if ( loader->load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
+      loader->hint_advance_delta = ADD_LONG(
+        loader->hint_advance_delta,
+        SUB_LONG( SUB_LONG( loader->pp2.x, loader->pp1.x ),
+                  advance_before_hinting ) );
+#endif
 
     return FT_Err_Ok;
   }
@@ -1091,6 +1108,32 @@
 
       if ( !x && !y )
         return FT_Err_Ok;
+
+#ifdef __REACTOS__
+      if ( have_scale && ( subglyph->flags & SCALED_COMPONENT_OFFSET ) &&
+           ( loader->load_flags & FT_LOAD_TT_FRACTIONAL_OFFSETS ) &&
+           !( loader->load_flags & FT_LOAD_NO_SCALE ) )
+      {
+        FT_Matrix*  transform = &subglyph->transform;
+        FT_Fixed    x_scale = FT_MAX( FT_ABS( transform->xx ),
+                                     FT_ABS( transform->yx ) );
+        FT_Fixed    y_scale = FT_MAX( FT_ABS( transform->xy ),
+                                     FT_ABS( transform->yy ) );
+
+
+        x = FT_MulFix( FT_MulFix( x, loader->size->metrics->x_scale ),
+                       x_scale );
+        y = FT_MulFix( FT_MulFix( y, loader->size->metrics->y_scale ),
+                       y_scale );
+        if ( subglyph->flags & ROUND_XY_TO_GRID )
+        {
+          x = FT_PIX_ROUND( x );
+          y = FT_PIX_ROUND( y );
+        }
+        FT_Outline_Translate( &current, x, y );
+        return FT_Err_Ok;
+      }
+#endif
 
       /* Use a default value dependent on                                  */
       /* TT_CONFIG_OPTION_COMPONENT_OFFSET_SCALED.  This is useful for old */
@@ -1470,6 +1513,9 @@
 #endif
 
     loader->glyph_index = glyph_index;
+#ifdef __REACTOS__
+    loader->hint_advance_delta = 0;
+#endif
 
     if ( loader->load_flags & FT_LOAD_NO_SCALE )
     {
@@ -1850,6 +1896,9 @@
 
         FT_Stream    old_stream     = loader->stream;
         FT_UInt      old_byte_len   = loader->byte_len;
+#ifdef __REACTOS__
+        FT_Bool      use_component_metrics = FALSE;
+#endif
 
 
         FT_GlyphLoader_Add( gloader );
@@ -1861,6 +1910,9 @@
 
           FT_Int  linear_hadvance;
           FT_Int  linear_vadvance;
+#ifdef __REACTOS__
+          FT_Pos  hint_advance_delta = loader->hint_advance_delta;
+#endif
 
 
           /* Each time we call `load_truetype_glyph' in this loop, the */
@@ -1894,10 +1946,24 @@
           {
             loader->pp1 = pp[0];
             loader->pp2 = pp[1];
+            loader->linear = linear_hadvance;
+#ifdef __REACTOS__
+            loader->hint_advance_delta = hint_advance_delta;
+#endif
+          }
+#ifdef __REACTOS__
+          else
+            use_component_metrics = TRUE;
+#endif
+
+          if ( !( subglyph->flags & USE_MY_METRICS )
+#ifdef __REACTOS__
+               || ( loader->load_flags & FT_LOAD_TT_PARENT_VERTICAL_METRICS )
+#endif
+             )
+          {
             loader->pp3 = pp[2];
             loader->pp4 = pp[3];
-
-            loader->linear   = linear_hadvance;
             loader->vadvance = linear_vadvance;
           }
 
@@ -1934,11 +2000,19 @@
 #endif
              num_points > start_point )
         {
+#ifdef __REACTOS__
+          FT_Pos  hint_advance_delta = loader->hint_advance_delta;
+#endif
+
           error = TT_Process_Composite_Glyph( loader,
                                               start_point,
                                               start_contour );
           if ( error )
             goto Exit;
+#ifdef __REACTOS__
+          if ( use_component_metrics )
+            loader->hint_advance_delta = hint_advance_delta;
+#endif
         }
       }
 
@@ -2727,6 +2801,10 @@
 #endif /* TT_USE_BYTECODE_INTERPRETER */
 
       error = compute_glyph_metrics( &loader, glyph_index );
+#ifdef __REACTOS__
+      if ( !error && ( load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA ) )
+        glyph->metrics.horiAdvance = loader.hint_advance_delta;
+#endif
     }
 
     FT_TRACE1(( "  subglyphs = %u, contours = %hu, points = %hu,"

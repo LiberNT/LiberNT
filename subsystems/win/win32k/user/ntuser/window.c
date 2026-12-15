@@ -833,6 +833,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);
@@ -1709,6 +1710,12 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
+      if (!IntIsThreadInCurrentSession(Thread))
+      {
+         Count = 0;
+         goto CopyList;
+      }
+
       pti = (PTHREADINFO)Thread->Tcb.Win32Thread;
       if (!pti || !pti->rpdesk)
       {
@@ -1827,6 +1834,9 @@ NtUserBuildHwndList(
    Count = (ULONG)(pwl->phwndLast - pwl->ahwnd);
    if (pwlMessage)
       MessageCount = (ULONG)(pwlMessage->phwndLast - pwlMessage->ahwnd);
+
+CopyList:
+   ASSERT(pwl || (Count == 0 && MessageCount == 0));
    Required = Count + MessageCount + 1;
 
    Status = MmCopyToCaller(pcHwndNeeded, &Required, sizeof(Required));
@@ -3590,6 +3600,7 @@ NtUserFindWindowEx(HWND hwndParent,
    HWND Desktop, Ret = NULL;
    BOOL DoMessageWnd = FALSE;
    RTL_ATOM ClassAtom = (RTL_ATOM)0;
+   PWSTR volatile NameBuffer = NULL;
 
    TRACE("Enter NtUserFindWindowEx\n");
    UserEnterShared();
@@ -3629,6 +3640,14 @@ NtUserFindWindowEx(HWND hwndParent,
                    ProbeForRead(WindowName.Buffer,
                                 WindowName.Length,
                                 sizeof(WCHAR));
+                   NameBuffer = ExAllocatePoolWithTag(PagedPool, WindowName.Length, TAG_STRING);
+                   if (!NameBuffer)
+                   {
+                       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                       _SEH2_YIELD(goto Exit);
+                   }
+                   RtlCopyMemory(NameBuffer, WindowName.Buffer, WindowName.Length);
+                   WindowName.Buffer = NameBuffer;
                }
            }
        }
@@ -3768,6 +3787,8 @@ NtUserFindWindowEx(HWND hwndParent,
    _SEH2_END;
 
 Exit:
+   if (NameBuffer)
+      ExFreePoolWithTag(NameBuffer, TAG_STRING);
    TRACE("Leave NtUserFindWindowEx, ret %p\n", Ret);
    UserLeave();
    return Ret;
@@ -4383,6 +4404,7 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
    PWINSTATION_OBJECT WindowStation;
    LONG_PTR OldValue;
    STYLESTRUCT Style;
+   BOOL bLayeredChange;
    USER_REFERENCE_ENTRY Ref;
 
    if (!(Window = UserGetWindowObject(hWnd)))
@@ -4497,12 +4519,18 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             else
                Style.styleNew &= ~WS_EX_WINDOWEDGE;
 
-            if (!(Window->ExStyle & WS_EX_LAYERED))
+            if ((Window->ExStyle & WS_EX_LAYERED) && !(Style.styleNew & WS_EX_LAYERED))
             {
-               SetLayeredStatus(Window, 0);
+               IntLayeredChangeBegin(Window);
             }
-
+            bLayeredChange = ((Window->ExStyle ^ Style.styleNew) & WS_EX_LAYERED) != 0;
             Window->ExStyle = (DWORD)Style.styleNew;
+            if (bLayeredChange)
+            {
+               IntLayeredOnStyleChange(Window);
+               if (!(Window->ExStyle & WS_EX_LAYERED))
+                  IntLayeredChangeEnd(Window);
+            }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);
             break;
@@ -5537,7 +5565,7 @@ UserCaptureRestoreExcluded(
     for (; pwnd != NULL; pwnd = pwnd->spwndPrev)
     {
         /* The compositor's GPU output window carries the composed desktop; it is no part of it */
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         Affinity = IntGetWindowDisplayAffinity(pwnd);
         if (Affinity == WDA_EXCLUDEFROMCAPTURE)
@@ -5594,7 +5622,7 @@ UserCaptureExcludedPixel(
     pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         if (x < pwnd->rcWindow.left || x >= pwnd->rcWindow.right || y < pwnd->rcWindow.top || y >= pwnd->rcWindow.bottom)
             continue;

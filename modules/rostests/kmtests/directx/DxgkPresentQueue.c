@@ -470,6 +470,19 @@ DxgkPresentQueueTestContract(VOID)
     ok_bool_false(RetirePolicy.HoldSharedSurfaceRundown,
                   "ordinary destination holds no shared-surface rundown");
 
+    ok_bool_false(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x1200),
+                  "a WDDM 1.2 miniport without the cap flips immediately in its DMA buffer");
+    ok_bool_false(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x2300),
+                  "a WDDM 2.3 miniport without the cap flips immediately in its DMA buffer");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x2400),
+                 "a WDDM 2.4 miniport flips immediately through its source address");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(FALSE, 0x3200),
+                 "a later miniport flips immediately through its source address");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(TRUE, 0x1200),
+                 "a reported cap is kept below WDDM 2.4");
+    ok_bool_true(DxgkPresentCoreFlipImmediateMmIo(TRUE, 0x3200),
+                 "a reported cap is kept above WDDM 2.4");
+
     ok_bool_true(DxgkPresentCoreRetiredFlipProgramsSource(TRUE, FALSE, 0x1200),
                  "a retired flip of an MMIO vsync-flip miniport programs its source");
     ok_bool_true(DxgkPresentCoreRetiredFlipProgramsSource(FALSE, TRUE, 0x1200),
@@ -686,6 +699,36 @@ TestVBlankWaitResult(VOID)
     ok_eq_ulonglong(DxgkPresentVBlankSynthesizedPeriod(1, 1), DXGK_VBLANK_WAIT_TIMEOUT_100NS);
 }
 
+/* A synchronized frame shown through another adapter waits for its v-blank in the queue, not in the presenter. */
+static VOID
+TestCrossAdapterPresent(VOID)
+{
+    DXGK_PRESENT_LIMIT_CORE Limit;
+    ULONG Interval;
+
+    ok_eq_ulong(DxgkPresentCrossAdapterAction(0, TRUE), DxgkCrossPresentCopy);
+    ok_eq_ulong(DxgkPresentCrossAdapterAction(0, FALSE), DxgkCrossPresentCopy);
+    for (Interval = 1; Interval <= 4; ++Interval)
+    {
+        ok_eq_ulong(DxgkPresentCrossAdapterAction(Interval, TRUE), DxgkCrossPresentQueue);
+        ok_eq_ulong(DxgkPresentCrossAdapterAction(Interval, FALSE), DxgkCrossPresentCopyThenWait);
+        ok_eq_bool(DxgkPresentIntervalElapsed(100 + Interval - 1, 100, Interval), FALSE);
+        ok_eq_bool(DxgkPresentIntervalElapsed(100 + Interval, 100, Interval), TRUE);
+        ok_eq_bool(DxgkPresentIntervalElapsed(1000, 100, Interval), TRUE);
+    }
+    ok_eq_bool(DxgkPresentIntervalElapsed(100, 100, 0), TRUE);
+
+    /* The second frame is admitted only once the first one left the queue */
+    DxgkPresentLimitCoreInitialize(&Limit, DXGK_CROSS_PRESENT_QUEUE_LIMIT);
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), TRUE);
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), FALSE);
+    ok_eq_long(KeReadStateEvent(&Limit.AvailableEvent), 0L);
+    DxgkPresentLimitCoreRelease(&Limit);
+    ok(KeReadStateEvent(&Limit.AvailableEvent) != 0, "the presenter is not woken\n");
+    ok_eq_bool(DxgkPresentLimitCoreTryReserve(&Limit), TRUE);
+    DxgkPresentLimitCoreRelease(&Limit);
+}
+
 static VOID
 TestAdapterStartDeferral(VOID)
 {
@@ -773,6 +816,50 @@ TestGdiCommandDdi(VOID)
     }
 }
 
+static
+VOID
+TestFlipWaitStatus(VOID)
+{
+    /* A flip that the miniport has not seen yet is dropped with its presenter */
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, FALSE, FALSE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, FALSE, TRUE), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(FALSE, TRUE, FALSE), STATUS_DEVICE_REMOVED);
+
+    /* One that it was given reaches the screen, and only the end of the adapter stops the wait */
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, FALSE, FALSE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, FALSE, TRUE), STATUS_SUCCESS);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, TRUE, FALSE), STATUS_DEVICE_REMOVED);
+    ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, TRUE, TRUE), STATUS_DEVICE_REMOVED);
+}
+
+/* A flip that fails closes the queue of its source. A mode set starts the source
+ * again, so it opens the queue; the failure of an older mode never outlives it. */
+static VOID TestFaultEndsWithModeSet(VOID)
+{
+    DXGK_FLIP_FAULT_CORE Fault;
+
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 0), "an open queue has nothing to end");
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 1), "a mode set leaves an open queue alone");
+
+    DxgkFlipCoreRecordFault(&Fault, STATUS_IO_TIMEOUT, 3);
+    ok_eq_hex(Fault.Status, STATUS_IO_TIMEOUT);
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 3), "the mode of the failed flip stays closed");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 4), "the next mode set ends the fault");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 7), "so do several");
+
+    /* The flip was armed under mode set 4 and timed out after mode set 5. */
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    DxgkFlipCoreRecordFault(&Fault, STATUS_IO_TIMEOUT, 4);
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 5), "a mode set during the wait counts");
+
+    /* The first flip of the new mode fails too: closed again until another mode set. */
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    DxgkFlipCoreRecordFault(&Fault, STATUS_UNSUCCESSFUL, 5);
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 5), "a failure in the new mode closes the queue again");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 6), "until the next mode set");
+}
+
 START_TEST(DxgkPresentQueue)
 {
     PVOID DeviceA = (PVOID)(ULONG_PTR)0x1000;
@@ -788,6 +875,7 @@ START_TEST(DxgkPresentQueue)
 
     TestGdiCommandDdi();
     TestVBlankWaitResult();
+    TestCrossAdapterPresent();
     TestAdapterStartDeferral();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
@@ -907,4 +995,6 @@ START_TEST(DxgkPresentQueue)
     ok_eq_long(InterlockedCompareExchange(&Queue.MatchOutsideLock, 0, 0), 0);
     ok_eq_long(InterlockedCompareExchange(&Queue.ReleaseInsideLock, 0, 0), 0);
     DxgkPresentQueueTestContextless();
+    TestFlipWaitStatus();
+    TestFaultEndsWithModeSet();
 }

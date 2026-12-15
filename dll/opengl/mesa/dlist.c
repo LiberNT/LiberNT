@@ -176,6 +176,7 @@
 #include "rastpos.h"
 #include "rect.h"
 #include "scissor.h"
+#include "shared.h"
 #include "stencil.h"
 #include "texobj.h"
 #include "teximage.h"
@@ -438,6 +439,7 @@ void gl_destroy_list( GLcontext *ctx, GLuint list )
    Node *n, *block;
    GLboolean done;
 
+   gl_lock_shared(ctx->Shared);
    block = (Node *) HashLookup(ctx->Shared->DisplayList, list);
    n = block;
 
@@ -526,6 +528,7 @@ void gl_destroy_list( GLcontext *ctx, GLuint list )
    }
 
    HashRemove(ctx->Shared->DisplayList, list);
+   gl_unlock_shared(ctx->Shared);
 }
 
 
@@ -2512,8 +2515,11 @@ static void execute_list( GLcontext *ctx, GLuint list )
    GLboolean done;
    OpCode opcode;
 
-   if (!gl_IsList(ctx,list))
+   gl_lock_shared(ctx->Shared);
+   if (!gl_IsList(ctx,list)) {
+      gl_unlock_shared(ctx->Shared);
       return;
+   }
 
    ctx->CallDepth++;
 
@@ -3029,6 +3035,7 @@ static void execute_list( GLcontext *ctx, GLuint list )
 
    }
    ctx->CallDepth--;
+   gl_unlock_shared(ctx->Shared);
 }
 
 
@@ -3044,7 +3051,7 @@ static void execute_list( GLcontext *ctx, GLuint list )
  */
 GLboolean gl_IsList( GLcontext *ctx, GLuint list )
 {
-   if (list > 0 && HashLookup(ctx->Shared->DisplayList, list)) {
+   if (list > 0 && gl_lookup_shared(ctx->Shared, ctx->Shared->DisplayList, list)) {
       return GL_TRUE;
    }
    else {
@@ -3187,6 +3194,7 @@ GLuint gl_GenLists( GLcontext *ctx, GLsizei range )
       return 0;
    }
 
+   gl_lock_shared(ctx->Shared);
    base = HashFindFreeKeyBlock(ctx->Shared->DisplayList, range);
    if (base) {
       /* reserve the list IDs by with empty/dummy lists */
@@ -3195,6 +3203,7 @@ GLuint gl_GenLists( GLcontext *ctx, GLsizei range )
          HashInsert(ctx->Shared->DisplayList, base+i, make_empty_list());
       }
    }
+   gl_unlock_shared(ctx->Shared);
    return base;
 }
 
@@ -3258,10 +3267,12 @@ void gl_EndList( GLcontext *ctx )
    n = alloc_instruction( ctx, OPCODE_END_OF_LIST, 0 );
    (void)n;
 
+   gl_lock_shared(ctx->Shared);
    /* Destroy old list, if any */
    gl_destroy_list(ctx, ctx->CurrentListNum);
    /* Install the list */
    HashInsert(ctx->Shared->DisplayList, ctx->CurrentListNum, ctx->CurrentListPtr);
+   gl_unlock_shared(ctx->Shared);
 
    ctx->CurrentListNum = 0;
    ctx->CurrentListPtr = NULL;

@@ -52,6 +52,7 @@
 #define SMP_DEFERRED_FLAG   0x20
 #define SMP_POSIX_FLAG      0x100
 #define SMP_OS2_FLAG        0x200
+#define SMP_PROTECTED_FLAG  0x1000
 
 /* STRUCTURES *****************************************************************/
 
@@ -245,6 +246,7 @@ NTSTATUS
 NTAPI
 SmpExecuteInitialCommand(IN ULONG MuSessionId,
                          IN PUNICODE_STRING InitialCommand,
+                         IN ULONG ImageFlags,
                          IN HANDLE InitialCommandProcess,
                          OUT PHANDLE ReturnPid);
 

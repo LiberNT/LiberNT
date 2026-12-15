@@ -66,6 +66,7 @@ typedef union _IP_HEADER {
 #define IPv4_FRAGOFS_MASK       0x1FFF /* Fragment offset mask (host byte order) */
 #define IPv4_MF_MASK            0x2000 /* More fragments (host byte order) */
 #define IPv4_DF_MASK            0x4000 /* Don't fragment (host byte order) */
+#define IPv4_OPT_COPIED_MASK 0x80 /* The option is in every fragment */
 #define IPv4_MAX_HEADER_SIZE    60
 #define IP_DHCP_CLIENT_PORT     68
 
@@ -86,6 +87,7 @@ typedef struct _IP_PACKET {
     PVOID Data;                         /* Current pointer into packet data */
     UINT TotalSize;                     /* Total amount of data in packet (IP header and data) */
     UINT Position;                      /* Current logical offset into packet */
+    UINT LargestFragment;               /* Largest fragment it was received in, 0 if it was not reassembled */
     PNDIS_PACKET NdisPacket;            /* Pointer to NDIS packet */
     IP_ADDRESS SrcAddr;                 /* Source address */
     IP_ADDRESS DstAddr;                 /* Destination address */

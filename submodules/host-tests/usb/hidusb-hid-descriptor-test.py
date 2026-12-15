@@ -145,6 +145,8 @@ static void Run(const char *Name, const UCHAR *Tail, ULONG TailLength, ULONG Tra
         CHECK(!NT_SUCCESS(Status));
         CHECK(Selected == 0);
     }
+    free(Usb.ConfigurationDescriptor);
+    free(Usb.DeviceDescriptor);
 }
 int main(void)
 {

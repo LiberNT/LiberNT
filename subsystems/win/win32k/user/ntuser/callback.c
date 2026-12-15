@@ -432,6 +432,11 @@ co_IntCallWindowProc(WNDPROC Proc,
    {
       ERR("Error Callback to User space Status %lx Message %d\n",Status,Message);
       UserEnterCo();
+      IntRestoreTebWndCallback (Wnd, pWnd, pActCtx);
+      if (lParamBufferSize != -1)
+      {
+         IntCbFreeMemory(Arguments);
+      }
       return 0;
    }
 
@@ -494,6 +499,12 @@ co_IntCallWindowProc(WNDPROC Proc,
             SIZE_T Length = wcsnlen(CallbackLParam, MaximumChars);
             CopySize = min((Length + 1) * sizeof(WCHAR),
                            (SIZE_T)lParamBufferSize);
+            if (Message == CB_GETLBTEXT || Message == LB_GETTEXT)
+            {
+               /* A list without strings answers with the value of the item */
+               ASSERT(lParamBufferSize >= sizeof(ULONG_PTR));
+               CopySize = max(CopySize, sizeof(ULONG_PTR));
+            }
          }
 
          TRACE("Copy lParam Message %u Size %Iu lParam %p!\n",

@@ -22,6 +22,7 @@ fixture = kt.PRELUDE + r'''
 #define KI_WAIT_IN_PROGRESS 0
 #define KI_WAIT_COMMITTED 1
 #define KI_WAIT_ABORTED 2
+#define KI_WAIT_SATISFIED 3
 #define WaitDpc 4
 typedef char CHAR;
 typedef LONG KPRIORITY;

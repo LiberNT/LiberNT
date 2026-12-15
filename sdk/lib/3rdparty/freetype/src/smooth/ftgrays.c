@@ -347,6 +347,18 @@ typedef ptrdiff_t  FT_PtrDist;
 #define DOWNSCALE( x )  ( (x) * ( 64 >> PIXEL_BITS ) )
 #endif
 
+#ifdef __REACTOS__
+#if PIXEL_BITS >= FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS
+#define UPSCALE_COVERAGE_Y( y )  ( (y) * ( ONE_PIXEL >> FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS ) )
+#else
+#define UPSCALE_COVERAGE_Y( y )  ( (y) >> ( FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS - PIXEL_BITS ) )
+#endif
+#define UPSCALE_Y( y )  ( ( ras.outline.flags & FT_OUTLINE_LIBERNT_BINARY_COVERAGE ) \
+                          ? UPSCALE_COVERAGE_Y( y ) : UPSCALE( y ) )
+#else
+#define UPSCALE_Y( y )  UPSCALE( y )
+#endif
+
 
   /* Compute `dividend / divisor' and return both its quotient and     */
   /* remainder, cast to a specific type.  This macro also ensures that */
@@ -1030,9 +1042,9 @@ typedef ptrdiff_t  FT_PtrDist;
     p0.x = ras.x;
     p0.y = ras.y;
     p1.x = UPSCALE( control->x );
-    p1.y = UPSCALE( control->y );
+    p1.y = UPSCALE_Y( control->y );
     p2.x = UPSCALE( to->x );
-    p2.y = UPSCALE( to->y );
+    p2.y = UPSCALE_Y( to->y );
 
     /* short-cut the arc that crosses the current band */
     if ( ( TRUNC( p0.y ) >= ras.max_ey &&
@@ -1183,9 +1195,9 @@ typedef ptrdiff_t  FT_PtrDist;
 
 
     arc[0].x = UPSCALE( to->x );
-    arc[0].y = UPSCALE( to->y );
+    arc[0].y = UPSCALE_Y( to->y );
     arc[1].x = UPSCALE( control->x );
-    arc[1].y = UPSCALE( control->y );
+    arc[1].y = UPSCALE_Y( control->y );
     arc[2].x = ras.x;
     arc[2].y = ras.y;
 
@@ -1290,11 +1302,11 @@ typedef ptrdiff_t  FT_PtrDist;
 
 
     arc[0].x = UPSCALE( to->x );
-    arc[0].y = UPSCALE( to->y );
+    arc[0].y = UPSCALE_Y( to->y );
     arc[1].x = UPSCALE( control2->x );
-    arc[1].y = UPSCALE( control2->y );
+    arc[1].y = UPSCALE_Y( control2->y );
     arc[2].x = UPSCALE( control1->x );
-    arc[2].y = UPSCALE( control1->y );
+    arc[2].y = UPSCALE_Y( control1->y );
     arc[3].x = ras.x;
     arc[3].y = ras.y;
 
@@ -1350,7 +1362,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
     /* start to a new position */
     x = UPSCALE( to->x );
-    y = UPSCALE( to->y );
+    y = UPSCALE_Y( to->y );
 
     gray_set_cell( RAS_VAR_ TRUNC( x ), TRUNC( y ) );
 
@@ -1368,7 +1380,7 @@ typedef ptrdiff_t  FT_PtrDist;
     gray_PWorker  worker = (gray_PWorker)worker_;
 
 
-    gray_render_line( RAS_VAR_ UPSCALE( to->x ), UPSCALE( to->y ) );
+    gray_render_line( RAS_VAR_ UPSCALE( to->x ), UPSCALE_Y( to->y ) );
 
     return ras.error;
   }
@@ -1749,6 +1761,26 @@ typedef ptrdiff_t  FT_PtrDist;
   }
 
 
+  static int
+  gray_bitmap_coverage( RAS_ARG_ TArea  area,
+                                 int    fill )
+  {
+    int  coverage;
+
+
+#ifdef __REACTOS__
+    if ( ras.outline.flags & FT_OUTLINE_LIBERNT_BINARY_COVERAGE )
+    {
+      if ( fill != INT_MIN )
+        area &= ONE_PIXEL * ONE_PIXEL * 4 - 1;
+      return area ? 255 : 0;
+    }
+#endif
+    FT_FILL_RULE( coverage, area, fill );
+    return coverage;
+  }
+
+
   static void
   gray_sweep( RAS_ARG )
   {
@@ -1774,7 +1806,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
         if ( cover != 0 && cell->x > x )
         {
-          FT_FILL_RULE( coverage, cover, fill );
+          coverage = gray_bitmap_coverage( RAS_VAR_ cover, fill );
           FT_GRAY_SET( line + x, coverage, cell->x - x );
         }
 
@@ -1783,7 +1815,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
         if ( area != 0 && cell->x >= ras.min_ex )
         {
-          FT_FILL_RULE( coverage, area, fill );
+          coverage = gray_bitmap_coverage( RAS_VAR_ area, fill );
           line[cell->x] = (unsigned char)coverage;
         }
 
@@ -1792,7 +1824,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
       if ( cover != 0 )  /* only if cropped */
       {
-        FT_FILL_RULE( coverage, cover, fill );
+        coverage = gray_bitmap_coverage( RAS_VAR_ cover, fill );
         FT_GRAY_SET( line + x, coverage, ras.max_ex - x );
       }
     }

@@ -264,6 +264,210 @@ static void Test_QueryAdapterInfo2Contract(void)
     ok_hex(RosUmdQueryAdapterInfo2((HANDLE)1, &Info, pfnQueryAdapterInfo), E_INVALIDARG);
 }
 
+static LONG TeardownContextsCreated;
+static LONG TeardownContextsDestroyed;
+
+static HRESULT APIENTRY TeardownAllocate(HANDLE Device, D3DDDICB_ALLOCATE *Data)
+{
+    return E_OUTOFMEMORY;
+}
+
+static HRESULT APIENTRY TeardownDeallocate(HANDLE Device, const D3DDDICB_DEALLOCATE *Data)
+{
+    return S_OK;
+}
+
+static HRESULT APIENTRY TeardownLock(HANDLE Device, D3DDDICB_LOCK *Data)
+{
+    return E_INVALIDARG;
+}
+
+static HRESULT APIENTRY TeardownUnlock(HANDLE Device, const D3DDDICB_UNLOCK *Data)
+{
+    return S_OK;
+}
+
+static HRESULT APIENTRY TeardownCreateContext(HANDLE Device, D3DDDICB_CREATECONTEXT *Data)
+{
+    Data->hContext = (HANDLE)(ULONG_PTR)(0x1000 + InterlockedIncrement(&TeardownContextsCreated));
+    return S_OK;
+}
+
+static HRESULT APIENTRY TeardownDestroyContext(HANDLE Device, const D3DDDICB_DESTROYCONTEXT *Data)
+{
+    InterlockedIncrement(&TeardownContextsDestroyed);
+    return S_OK;
+}
+
+static void APIENTRY TeardownSetError(D3D10DDI_HRTCORELAYER Layer, HRESULT Error)
+{
+}
+
+#ifdef _WIN64
+static HRESULT APIENTRY TeardownRefuse(void)
+{
+    return E_NOTIMPL;
+}
+
+static void TeardownFillCallbacks(void *Table, SIZE_T Size)
+{
+    PVOID *Entries = Table;
+    SIZE_T Index;
+
+    for (Index = 0; Index < Size / sizeof(*Entries); Index++)
+        Entries[Index] = (PVOID)TeardownRefuse;
+}
+#else
+static void TeardownFillCallbacks(void *Table, SIZE_T Size)
+{
+    memset(Table, 0, Size);
+}
+#endif
+
+static void TeardownOneDevice(const D3D10_2DDI_ADAPTERFUNCS *AdapterFuncs, D3D10DDI_HADAPTER Adapter)
+{
+    D3D11DDI_CORELAYER_DEVICECALLBACKS CoreCallbacks;
+    D3D10DDIARG_CALCPRIVATEDEVICESIZE Size;
+    DXGI1_1_DDI_BASE_FUNCTIONS DxgiFunctions;
+    D3DDDI_DEVICECALLBACKS Callbacks;
+    DXGI_DDI_BASE_CALLBACKS DxgiCallbacks;
+    D3D11DDI_DEVICEFUNCS Functions;
+    D3D10DDIARG_CREATEDEVICE Create;
+    SIZE_T Bytes;
+    HRESULT hr;
+
+    memset(&Size, 0, sizeof(Size));
+    Size.Interface = D3D11_0_DDI_INTERFACE_VERSION;
+    Size.Version = D3D11_0_DDI_BUILD_VERSION << 16;
+    Size.Flags = D3D11DDI_3DPIPELINELEVEL_11_0 << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT;
+    Bytes = AdapterFuncs->pfnCalcPrivateDeviceSize(Adapter, &Size);
+    ok(Bytes != 0, "no private device size\n");
+    if (Bytes == 0)
+        return;
+
+    TeardownFillCallbacks(&Callbacks, sizeof(Callbacks));
+    Callbacks.pfnAllocateCb = TeardownAllocate;
+    Callbacks.pfnDeallocateCb = TeardownDeallocate;
+    Callbacks.pfnLockCb = TeardownLock;
+    Callbacks.pfnUnlockCb = TeardownUnlock;
+    Callbacks.pfnCreateContextCb = TeardownCreateContext;
+    Callbacks.pfnDestroyContextCb = TeardownDestroyContext;
+    TeardownFillCallbacks(&CoreCallbacks, sizeof(CoreCallbacks));
+    CoreCallbacks.pfnSetErrorCb = TeardownSetError;
+    TeardownFillCallbacks(&DxgiCallbacks, sizeof(DxgiCallbacks));
+    memset(&DxgiFunctions, 0, sizeof(DxgiFunctions));
+    memset(&Functions, 0, sizeof(Functions));
+    memset(&Create, 0, sizeof(Create));
+    Create.hRTDevice.handle = &Callbacks;
+    Create.Interface = Size.Interface;
+    Create.Version = Size.Version;
+    Create.Flags = Size.Flags;
+    Create.pKTCallbacks = &Callbacks;
+    Create.p11DeviceFuncs = &Functions;
+    Create.hDrvDevice.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Bytes);
+    Create.p11UMCallbacks = &CoreCallbacks;
+    Create.DXGIBaseDDI.pDXGIBaseCallbacks = &DxgiCallbacks;
+    Create.DXGIBaseDDI.pDXGIDDIBaseFunctions2 = &DxgiFunctions;
+    ok(Create.hDrvDevice.pDrvPrivate != NULL, "allocating the private device failed\n");
+    if (Create.hDrvDevice.pDrvPrivate == NULL)
+        return;
+
+    TeardownContextsCreated = TeardownContextsDestroyed = 0;
+    hr = AdapterFuncs->pfnCreateDevice(Adapter, &Create);
+    trace("CreateDevice returned 0x%08lX with %ld contexts created\n", (long)hr, TeardownContextsCreated);
+    if (SUCCEEDED(hr))
+    {
+        ok(Functions.pfnDestroyDevice != NULL, "no pfnDestroyDevice\n");
+        if (Functions.pfnDestroyDevice != NULL)
+            Functions.pfnDestroyDevice(Create.hDrvDevice);
+    }
+    ok(TeardownContextsDestroyed == TeardownContextsCreated,
+       "%ld contexts created, %ld destroyed with the device\n", TeardownContextsCreated, TeardownContextsDestroyed);
+    HeapFree(GetProcessHeap(), 0, Create.hDrvDevice.pDrvPrivate);
+}
+
+static D3DKMT_HANDLE OpenSoftwareAdapter(void)
+{
+    PFN_D3DKMTEnumAdapters pfnEnum = (PFN_D3DKMTEnumAdapters)LoadD3DKMTProc("D3DKMTEnumAdapters");
+    D3DKMT_QUERYADAPTERINFO Query;
+    D3DKMT_ENUMADAPTERS Adapters;
+    D3DKMT_ADAPTERTYPE Type;
+    D3DKMT_HANDLE hAdapter = 0;
+    ULONG Index;
+
+    memset(&Adapters, 0, sizeof(Adapters));
+    if (pfnEnum == NULL || !NT_SUCCESS(pfnEnum(&Adapters)))
+        return 0;
+    for (Index = 0; Index < Adapters.NumAdapters; Index++)
+    {
+        memset(&Type, 0, sizeof(Type));
+        memset(&Query, 0, sizeof(Query));
+        Query.hAdapter = Adapters.Adapters[Index].hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        if (!hAdapter && NT_SUCCESS(pfnQueryAdapterInfo(&Query)) && Type.RenderSupported && Type.SoftwareDevice)
+            hAdapter = Adapters.Adapters[Index].hAdapter;
+        else
+            CloseAdapter(Adapters.Adapters[Index].hAdapter);
+    }
+    return hAdapter;
+}
+
+/* A driver gives back every context it created before DestroyDevice returns. */
+static void Test_SoftwareDriverTeardown(void)
+{
+    D3D10_2DDI_ADAPTERFUNCS AdapterFuncs;
+    ROS_UMD_ADAPTER_CALLBACKS AdapterCallbacks;
+    PFND3D10DDI_OPENADAPTER pfnOpenAdapter;
+    D3D10DDIARG_OPENADAPTER Open;
+    D3DKMT_HANDLE hAdapter;
+    WCHAR Name[MAX_PATH];
+    HMODULE Umd;
+    HRESULT hr;
+
+    hAdapter = OpenSoftwareAdapter();
+    if (!hAdapter)
+    {
+        skip("No software render adapter\n");
+        return;
+    }
+    if (!UmdLoadQueryDriverName(hAdapter, KMTUMDVERSION_DX11, Name, ARRAYSIZE(Name)))
+    {
+        skip("the software adapter reports no Direct3D 11 user-mode driver\n");
+        CloseAdapter(hAdapter);
+        return;
+    }
+    trace("software adapter's user-mode driver: %S\n", Name);
+    Umd = LoadLibraryW(Name);
+    pfnOpenAdapter = Umd ? (PFND3D10DDI_OPENADAPTER)GetProcAddress(Umd, "OpenAdapter10_2") : NULL;
+    ok(pfnOpenAdapter != NULL, "%S: no OpenAdapter10_2, error %lu\n", Name, GetLastError());
+    if (pfnOpenAdapter != NULL)
+    {
+        memset(&AdapterFuncs, 0, sizeof(AdapterFuncs));
+        memset(&AdapterCallbacks, 0, sizeof(AdapterCallbacks));
+        AdapterCallbacks.pfnQueryAdapterInfoCb = UmdLoadQueryAdapterInfo;
+        AdapterCallbacks.pfnQueryAdapterInfoCb2 = UmdLoadQueryAdapterInfo2;
+        memset(&Open, 0, sizeof(Open));
+        Open.hRTAdapter.handle = (HANDLE)(ULONG_PTR)hAdapter;
+        Open.Interface = D3D11_0_DDI_INTERFACE_VERSION;
+        Open.Version = D3D11_0_DDI_BUILD_VERSION << 16;
+        Open.pAdapterCallbacks = (const D3DDDI_ADAPTERCALLBACKS *)&AdapterCallbacks;
+        Open.pAdapterFuncs_2 = &AdapterFuncs;
+        hr = pfnOpenAdapter(&Open);
+        ok(hr == S_OK, "OpenAdapter10_2 failed 0x%08lX\n", (long)hr);
+        if (hr == S_OK)
+        {
+            TeardownOneDevice(&AdapterFuncs, Open.hAdapter);
+            TeardownOneDevice(&AdapterFuncs, Open.hAdapter);
+            AdapterFuncs.pfnCloseAdapter(Open.hAdapter);
+        }
+    }
+    if (Umd)
+        FreeLibrary(Umd);
+    CloseAdapter(hAdapter);
+}
+
 START_TEST(umdload)
 {
     Test_QueryAdapterInfo2Contract();
@@ -274,6 +478,7 @@ START_TEST(umdload)
         return;
     }
     Test_LoadUserModeDriver();
+    Test_SoftwareDriverTeardown();
     Test_DriverNamedForEveryRuntime();
 }
 

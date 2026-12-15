@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <libernt/winsnap.h>
 
 DBG_DEFAULT_CHANNEL(UserWinpos);
 
@@ -238,10 +239,7 @@ GetSnapActivationPoint(PWND Wnd, POINT pt)
         return HTNOWHERE;
     UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
 
-    if (pt.x <= wa.left) return HTLEFT;
-    if (pt.x >= wa.right-1) return HTRIGHT;
-    if (pt.y <= wa.top) return HTTOP; /* Maximize */
-    return HTNOWHERE;
+    return UserSnapZone(&wa, pt, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96);
 }
 
 BOOL
@@ -254,17 +252,7 @@ IsPointHoldingSnapEdge(UINT Edge, POINT pt)
 
     UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0); /* FIXME: MultiMon of PWND */
 
-    switch (Edge)
-    {
-    case HTLEFT:
-        return pt.x <= wa.left + SNAP_RELEASE_SLACK;
-    case HTRIGHT:
-        return pt.x >= wa.right - 1 - SNAP_RELEASE_SLACK;
-    case HTTOP:
-        return pt.y <= wa.top + SNAP_RELEASE_SLACK;
-    }
-
-    return FALSE;
+    return UserSnapZoneHeld(&wa, Edge, pt, (gpsi && gpsi->dmLogPixels) ? gpsi->dmLogPixels : 96, SNAP_RELEASE_SLACK);
 }
 
 /* Windows 10 (1903?)
@@ -279,9 +267,40 @@ NtUserIsWindowArranged(HWND hWnd)
 UINT FASTCALL
 IntGetWindowSnapEdge(PWND Wnd)
 {
-    if (Wnd->ExStyle2 & WS_EX2_VERTICALLYMAXIMIZEDLEFT) return HTLEFT;
-    if (Wnd->ExStyle2 & WS_EX2_VERTICALLYMAXIMIZEDRIGHT) return HTRIGHT;
-    return HTNOWHERE;
+    UINT Side, Quarter;
+    RECT wa;
+    PMONITOR Monitor;
+
+    if (Wnd->ExStyle2 & WS_EX2_VERTICALLYMAXIMIZEDLEFT)
+        Side = HTLEFT;
+    else if (Wnd->ExStyle2 & WS_EX2_VERTICALLYMAXIMIZEDRIGHT)
+        Side = HTRIGHT;
+    else
+        return HTNOWHERE;
+    if (Wnd->style & WS_MINIMIZE)
+    {
+        Quarter = PtrToUlong(UserGetProp(Wnd, AtomSnapQuarter, TRUE));
+        return (Quarter != HTNOWHERE && UserSnapIsLeft(Quarter) == (Side == HTLEFT)) ? Quarter : Side;
+    }
+    Monitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    if (Monitor)
+        wa = Monitor->rcWork;
+    else
+        UserSystemParametersInfo(SPI_GETWORKAREA, 0, &wa, 0);
+    return UserSnapEdgeFromRect(Side, &Wnd->rcWindow, &wa);
+}
+
+/* A quarter is read from the place of the window, which a minimized window does not have */
+VOID FASTCALL
+IntRememberSnapQuarter(PWND Wnd)
+{
+    UINT Edge = IntGetWindowSnapEdge(Wnd);
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if (UserSnapIsQuarter(Edge))
+        UserSetProp(Wnd, AtomSnapQuarter, UlongToHandle(Edge), TRUE);
+    else
+        UserRemoveProp(Wnd, AtomSnapQuarter, TRUE);
 }
 
 VOID FASTCALL
@@ -295,7 +314,10 @@ co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos)
     width = Pos->right - Pos->left;
     width = min(min(max(width / 2, mint.x), maxt.x), width);
     height = Pos->bottom - Pos->top;
-    height = min(max(height, mint.y), maxt.y);
+    if (UserSnapIsQuarter(Edge))
+        height = min(min(max(height / 2, mint.y), maxt.y), height);
+    else
+        height = min(max(height, mint.y), maxt.y);
 
     switch (Edge)
     {
@@ -303,15 +325,18 @@ co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos)
         height = min(Pos->bottom - Pos->top, maxs.y);
         break;
     case HTLEFT:
-        Pos->right = Pos->left + width;
-        break;
     case HTRIGHT:
-        Pos->left = Pos->right - width;
+    case HTTOPLEFT:
+    case HTTOPRIGHT:
+    case HTBOTTOMLEFT:
+    case HTBOTTOMRIGHT:
         break;
     default:
         ERR("Unexpected snap edge %#x\n", Edge);
+        Pos->bottom = Pos->top + height;
+        return;
     }
-    Pos->bottom = Pos->top + height;
+    UserSnapRect(Pos, Edge, width, height, Pos);
 }
 
 VOID FASTCALL
@@ -377,9 +402,13 @@ IntSetSnapEdge(PWND Wnd, UINT Edge)
         style = 0;
         break;
     case HTLEFT:
+    case HTTOPLEFT:
+    case HTBOTTOMLEFT:
         style = WS_EX2_VERTICALLYMAXIMIZEDLEFT;
         break;
     case HTRIGHT:
+    case HTTOPRIGHT:
+    case HTBOTTOMRIGHT:
         style = WS_EX2_VERTICALLYMAXIMIZEDRIGHT;
         break;
     default:

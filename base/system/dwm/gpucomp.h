@@ -8,48 +8,8 @@
 #pragma once
 
 #include <windows.h>
+#include "gpuretry.h"
 
-/*
- * The compositor keeps its software path as the always-available baseline.
- * The standalone blur uses an OpenGL ICD. Full-frame composition can also
- * use a native Direct3D 11 device on the output adapter. Each backend reports
- * failed imports and rendering operations to the caller; it never disguises
- * a CPU texture upload as shared GPU composition.
- */
-
-/*
- * Probes the adapter behind hdcScreen and brings up a rendering context.
- * Returns FALSE when no usable GPU is present, which is the normal result on
- * a software-only display stack and is not an error.
- */
-BOOL DwmGpuInitialize(HDC hdcScreen);
-
-/* Whether the hardware path is available for this session. */
-BOOL DwmGpuIsActive(void);
-
-/* Human-readable adapter description, or NULL when inactive. Never freed. */
-const char *DwmGpuRendererName(void);
-
-/*
- * Blurs Rect in place inside a Width x Height BGRA composition buffer, using
- * a separable Gaussian of the given radius. Returns FALSE if the hardware
- * path cannot service this request, leaving Composition untouched so the
- * caller can run the software blur instead.
- */
-BOOL DwmGpuBlurRect(ULONG *Composition, LONG Width, LONG Height,
-                    const RECT *Rect, ULONG Radius);
-
-void DwmGpuShutdown(void);
-
-/*
- * Full-frame composition on the GPU. Windows use shared allocation imports
- * where supported. The D3D backend uploads completed GDI dirty bounds from
- * section-backed windows; publication IDs preserve unchanged GPU textures.
- * Moving an unchanged window does not upload it.
- * Wallpaper has a separate cached upload. Blur and final presentation remain
- * on the GPU. Calls report failure to the compositor; runtime recovery policy
- * is owned by that caller.
- */
 struct _DWM_WIN;
 
 typedef enum _DWM_GPU_RESULT
@@ -62,7 +22,7 @@ typedef enum _DWM_GPU_RESULT
 
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
-BOOL DwmGpuComposeInitialize(LONG Width, LONG Height);
+DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
 BOOL DwmGpuComposeResize(LONG Width, LONG Height);
 BOOL DwmGpuComposeOutputMoved(void);
 BOOL DwmGpuComposeIsActive(void);
@@ -81,23 +41,34 @@ void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
 void DwmGpuComposePrepareWindow(const struct _DWM_WIN *Window, ULONG Index);
 void DwmGpuComposeBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused);
 BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
+/* Moves the last drawn pictures of a closed window to KeptId, where a new window cannot replace them */
+BOOL DwmGpuComposeKeepClosedWindow(struct _DWM_WIN *Window, ULONG KeptId);
+BOOL DwmGpuComposeHasClosedWindow(const struct _DWM_WIN *Window);
 
 /*
  * Draws the window base and optional shared client content. Supply the raw
  * GDI FRONT section pixels only when NeedsSurfacePixels requests an update.
  */
-BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
-                             LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
+                             LONG OriginX, LONG OriginY);
 
 /* Blurs the frame behind Rect in place, on the GPU, with no readback. */
 BOOL DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius);
 
-/* Apply an explicit blur-behind region using a single GPU backdrop capture. */
+/* Captures any live lower-scene backdrop before drawing the window's shadow,
+ * then renders the window's backdrop and non-client chrome layers. */
+BOOL DwmGpuComposeCaptureBackdrop(const struct _DWM_WIN *Window,
+                                  const RECTL *Rectangles,
+                                  LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              const RECTL *Rectangles,
                              LONG OriginX, LONG OriginY, ULONG Radius);
+BOOL DwmGpuComposeWindowExtendedButtons(const struct _DWM_WIN *Window,
+                                        LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
+                               LONG OriginX, LONG OriginY);
 
 BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
                           LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,

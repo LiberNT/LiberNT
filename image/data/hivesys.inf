@@ -2124,6 +2124,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","ObjectName",0x00000000,"LocalSy
 HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Type",0x00010001,0x00000010
 
+HKLM,"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",,0x00000012
+
 ; Audio Service
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DisplayName",0x00000000,%AUDIO_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Description",0x00000000,%AUDIO_SERVICE_DESCRIPTION%
@@ -2819,6 +2821,18 @@ HKLM,"SYSTEM\CurrentControlSet\Services\WlanSvc","ImagePath",0x00020000,"%System
 HKLM,"SYSTEM\CurrentControlSet\Services\WlanSvc","ObjectName",0x00000000,"LocalSystem"
 HKLM,"SYSTEM\CurrentControlSet\Services\WlanSvc","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\WlanSvc","Type",0x00010001,0x00000110
+
+; Network List Service
+; FIXME: runs as LocalSystem until services.exe gives each service its own SID; NetworkService cannot write NetworkList
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","DependOnService",0x00010000,"RpcSs","TcpIp"
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","DisplayName",0x00000000,"Network List Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","Description",0x00000000,"Identifies the networks this computer connects to, records their properties and tells programs when they change."
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","ImagePath",0x00020000,"%SystemRoot%\System32\svchost.exe -k netprofm -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\netprofm\Parameters","ServiceDll",0x00020000,"%SystemRoot%\System32\netprofmsvc.dll"
 
 ; Network Location Awareness
 HKLM,"SYSTEM\CurrentControlSet\Services\NlaSvc","DisplayName",0x00000000,"Network Location Awareness"

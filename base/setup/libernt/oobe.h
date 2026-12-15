@@ -13,6 +13,8 @@ typedef struct _OOBE_APP
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
     WCHAR Arguments[256];
+    WCHAR Extract[64];
+    WCHAR Package[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -20,6 +22,7 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
@@ -42,6 +45,11 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+BOOL
+IsSoftwareGraphicsCleared(
+    _In_reads_(Count) const OOBE_APP* Apps,
+    _In_ ULONG Count);
 
 BOOL
 GetSystemDriveSpace(

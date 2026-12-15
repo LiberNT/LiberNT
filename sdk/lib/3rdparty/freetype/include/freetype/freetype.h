@@ -3519,6 +3519,16 @@ FT_BEGIN_HEADER
 #define FT_LOAD_BITMAP_METRICS_ONLY          ( 1L << 22 )
 #define FT_LOAD_NO_SVG                       ( 1L << 24 )
 
+#ifdef __REACTOS__
+#define FT_LOAD_CFF_FRACTIONAL               ( 1L << 25 )
+#define FT_LOAD_TT_FRACTIONAL_OFFSETS        ( 1L << 26 )
+#define FT_LOAD_TT_PARENT_VERTICAL_METRICS  ( 1L << 27 )
+#define FT_LOAD_TT_HINT_ADVANCE_DELTA        ( 1L << 28 )
+#define FT_LOAD_CFF_EXTENDED_FRACTION        ( 1L << 30 )
+#define FT_CFF_EXTENDED_FRACTION_BITS        8
+#define FT_CFF2_DESIGN_FRACTION_BITS         12
+#endif
+
   /* */
 
   /* used internally only by certain font drivers */

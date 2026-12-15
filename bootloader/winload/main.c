@@ -491,6 +491,8 @@ OslMain(VOID)
                                    OslGetOption(Options, OSL_DOWNLOAD_ADDRESS_OPTION, Address, sizeof(Address))
                                        ? Address : NULL,
                                    TRUE,
+                                   NULL,
+                                   NULL,
                                    &ImageSize);
         }
 #endif

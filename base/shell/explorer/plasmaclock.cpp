@@ -926,6 +926,7 @@ public:
         ShowWindow(SW_SHOWNOACTIVATE);
         ::SetForegroundWindow(m_hWnd);
         ::SetFocus(m_hWnd);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         if (m_SlideValue < 1.0)
             SetTimer(PC_TIMER_ANIM, 10, NULL);
     }

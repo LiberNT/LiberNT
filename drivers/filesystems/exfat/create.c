@@ -611,8 +611,7 @@ ExFatCreate(
         if (LeafName.Length)
             ExFatDirIndexInsert(Vcb, &ParentPath, &LeafName, &Information, Fcb);
     }
-    if (DeleteOnClose)
-        Fcb->DeletePending = TRUE;
+    Ccb->DeleteOnClose = DeleteOnClose;
     ExFatAttachFileObject(Fcb, Ccb, FileObject);
     if (CreateInformation != FILE_OPENED && Fcb->SectionObjectPointers.SharedCacheMap)
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
@@ -730,6 +729,8 @@ ExFatCleanup(
         Vcb->Locked = FALSE;
         Vcb->LockOwner = NULL;
     }
+    if (Ccb->DeleteOnClose)
+        Fcb->DeletePending = TRUE;
     if (FsRtlAreThereCurrentFileLocks(&Fcb->FileLock))
     {
         FsRtlFastUnlockAll(&Fcb->FileLock,
@@ -788,6 +789,8 @@ ExFatClose(
             Fcb->OpenHandleCount--;
         if (Vcb->OpenHandleCount)
             Vcb->OpenHandleCount--;
+        if (Ccb->DeleteOnClose)
+            Fcb->DeletePending = TRUE;
     }
 
     if (Ccb->HandleOpen)

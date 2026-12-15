@@ -52,6 +52,7 @@
 #include "winsvc.h"
 #include <winsvc_undoc.h>
 #include "dhcp.h"
+#include <dhcpcapi.h>
 
 VOID ip_interface_extras( ADDRESS_FAMILY family, MIB_IPINTERFACE_ROW *row );
 #endif
@@ -1669,6 +1670,69 @@ DWORD WINAPI GetBestInterfaceEx( struct sockaddr *dst, DWORD *best_index )
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
  */
+#ifdef __REACTOS__
+DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDROW pBestRoute)
+{
+  PMIB_IPFORWARDTABLE table;
+  DWORD ret, sourceIndex = 0;
+
+  TRACE("dwDestAddr 0x%08lx, dwSourceAddr 0x%08lx, pBestRoute %p\n", dwDestAddr,
+   dwSourceAddr, pBestRoute);
+  if (!pBestRoute)
+    return ERROR_INVALID_PARAMETER;
+
+  if (dwSourceAddr) {
+    MIB_IPADDRTABLE *addresses;
+    DWORD i;
+
+    ret = AllocateAndGetIpAddrTableFromStack(&addresses, FALSE, GetProcessHeap(), 0);
+    if (ret) return ret;
+    for (i = 0; i < addresses->dwNumEntries; ++i) {
+      if (addresses->table[i].dwAddr == dwSourceAddr) {
+        sourceIndex = addresses->table[i].dwIndex;
+        break;
+      }
+    }
+    HeapFree(GetProcessHeap(), 0, addresses);
+    if (!sourceIndex) return ERROR_NOT_FOUND;
+  }
+
+  ret = AllocateAndGetIpForwardTableFromStack(&table, FALSE, GetProcessHeap(), 0);
+  if (!ret) {
+    DWORD ndx, bestMask = 0;
+    MIB_IPFORWARDROW *best = NULL;
+
+    for (ndx = 0; ndx < table->dwNumEntries; ++ndx) {
+      MIB_IPFORWARDROW *row = &table->table[ndx];
+      DWORD mask = ntohl(row->dwForwardMask);
+
+      if ((sourceIndex && row->dwForwardIfIndex != sourceIndex) ||
+          row->ForwardType == MIB_IPROUTE_TYPE_INVALID ||
+          (dwDestAddr & row->dwForwardMask) != (row->dwForwardDest & row->dwForwardMask))
+        continue;
+      if (!best || mask > bestMask ||
+          (mask == bestMask && row->dwForwardMetric1 < best->dwForwardMetric1)) {
+        best = row;
+        bestMask = mask;
+      }
+    }
+    if (best) {
+      *pBestRoute = *best;
+      if (best->ForwardType == MIB_IPROUTE_TYPE_DIRECT)
+        pBestRoute->dwForwardNextHop = INADDR_ANY;
+      ret = ERROR_SUCCESS;
+    }
+    else {
+      /* No route matches, which can happen if there's no default route. */
+      ret = ERROR_HOST_UNREACHABLE;
+    }
+    HeapFree(GetProcessHeap(), 0, table);
+  }
+  TRACE("returning %ld\n", ret);
+  return ret;
+}
+
+#else  /* __REACTOS__ */
 DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDROW pBestRoute)
 {
   PMIB_IPFORWARDTABLE table;
@@ -1715,6 +1779,7 @@ DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDRO
   return ret;
 }
 
+#endif /* __REACTOS__ */
 
 /******************************************************************
  *    GetFriendlyIfIndex (IPHLPAPI.@)
@@ -4392,18 +4457,25 @@ DWORD WINAPI IpReleaseAddress(PIP_ADAPTER_INDEX_MAP AdapterInfo)
  * RETURNS
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
- *
- * NOTES
- *  Since GetAdaptersInfo never returns adapters that have DHCP enabled,
- *  this function does nothing.
- *
- * FIXME
- *  Stub, returns ERROR_NOT_SUPPORTED.
  */
 DWORD WINAPI IpRenewAddress(PIP_ADAPTER_INDEX_MAP AdapterInfo)
 {
-  FIXME("Stub AdapterInfo %p\n", AdapterInfo);
-  return ERROR_NOT_SUPPORTED;
+    size_t length, prefix_len = wcslen(device_tcpip);
+    NET_LUID luid;
+    WCHAR *name;
+    GUID guid;
+    DWORD err;
+
+    if (!AdapterInfo) return ERROR_INVALID_PARAMETER;
+    length = wcsnlen(AdapterInfo->Name, ARRAY_SIZE(AdapterInfo->Name));
+    if (length < prefix_len || length == ARRAY_SIZE(AdapterInfo->Name))
+        return ERROR_INVALID_PARAMETER;
+
+    name = AdapterInfo->Name + prefix_len;
+    if (ConvertStringToGuidW(name, &guid)) return ERROR_INVALID_NAME;
+    err = ConvertInterfaceGuidToLuid(&guid, &luid);
+    if (err) return err;
+    return DhcpAcquireParameters(name);
 }
 
 

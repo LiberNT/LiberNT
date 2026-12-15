@@ -170,9 +170,10 @@ DxgkpCreateHandle(
     Entry->Handle = DxgkpAllocateHandleLocked(Type);
     InsertTailList(&DxgkHandleTableHead, &Entry->ListEntry);
     InsertTailList(DxgkpHandleHashHead(Entry->Handle), &Entry->HashEntry);
+    /* Once the lock drops, the object can be destroyed and the entry released */
+    *OutHandle = Entry->Handle;
     ExReleaseFastMutex(&DxgkHandleTableLock);
 
-    *OutHandle = Entry->Handle;
     return STATUS_SUCCESS;
 }
 

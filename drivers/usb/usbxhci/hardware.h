@@ -497,7 +497,8 @@ XhciEndpointContextInit(
     EpCtx->EpInfo |= (MaxEsitHi << XHCI_EPCTX_ESIT_HI_SHIFT);
 
     EpCtx->EpInfo2 = 0;
-    EpCtx->EpInfo2 |= (3u << XHCI_EPCTX_ERROR_COUNT_SHIFT);
+    if (EndpointType != XHCI_ENDPOINT_TYPE_ISOCH_OUT && EndpointType != XHCI_ENDPOINT_TYPE_ISOCH_IN)
+        EpCtx->EpInfo2 |= (3u << XHCI_EPCTX_ERROR_COUNT_SHIFT);
     EpCtx->EpInfo2 |= ((EndpointType & 0x7) << XHCI_EPCTX_TYPE_SHIFT);
     EpCtx->EpInfo2 |= ((MaxBurst & 0xFF) << XHCI_EPCTX_MAX_BURST_SHIFT);
     EpCtx->EpInfo2 |= ((MaxPacketSize & 0xFFFF) << XHCI_EPCTX_MAX_PACKET_SHIFT);

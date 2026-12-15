@@ -264,6 +264,14 @@ HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *emh, DWORD filesize, BOOL on
     HENHMETAFILE hmf;
     ENHMETAFILEOBJ *metaObj;
 
+#ifdef __REACTOS__
+    if (!emh || filesize < FIELD_OFFSET(ENHMETAHEADER, cbPixelFormat))
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return 0;
+    }
+    if (!emh->nHandles) return 0;
+#endif
     if (emh->iType != EMR_HEADER)
     {
         SetLastError(ERROR_INVALID_DATA);
@@ -457,10 +465,22 @@ UINT WINAPI GetEnhMetaFileHeader(
     size = emh->nSize;
     if (!buf) return size;
     size = min(size, bufsize);
+#ifdef __REACTOS__
+    size = min(size, emh->nBytes);
+#endif
     memmove(buf, emh, size);
     return size;
 }
 
+
+#ifdef __REACTOS__
+static BOOL EMF_HasDescription( const ENHMETAHEADER *emh )
+{
+    DWORD size = min(emh->nSize, emh->nBytes);
+
+    return emh->offDescription <= size && (ULONGLONG)emh->nDescription * sizeof(WCHAR) <= size - emh->offDescription;
+}
+#endif
 
 /*****************************************************************************
  *          GetEnhMetaFileDescriptionA  (GDI32.@)
@@ -479,6 +499,9 @@ UINT WINAPI GetEnhMetaFileDescriptionA(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
+#ifdef __REACTOS__
+     if(!EMF_HasDescription(emh)) return GDI_ERROR;
+#endif
      descrW = (WCHAR *) ((char *) emh + emh->offDescription);
      len = WideCharToMultiByte( CP_ACP, 0, descrW, emh->nDescription, NULL, 0, NULL, NULL );
 
@@ -509,6 +532,9 @@ UINT WINAPI GetEnhMetaFileDescriptionW(
 
      if(!emh) return FALSE;
      if(emh->nDescription == 0 || emh->offDescription == 0) return 0;
+#ifdef __REACTOS__
+     if(!EMF_HasDescription(emh)) return GDI_ERROR;
+#endif
      if (!buf || !size ) return emh->nDescription;
 
      memmove(buf, (char *) emh + emh->offDescription, min(size,emh->nDescription)*sizeof(WCHAR));
@@ -524,6 +550,9 @@ HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT bufsize, const BYTE *buf)
 {
     ENHMETAHEADER *emh = HeapAlloc( GetProcessHeap(), 0, bufsize );
     HENHMETAFILE hmf;
+#ifdef __REACTOS__
+    if (!emh) return 0;
+#endif
     memmove(emh, buf, bufsize);
     hmf = EMF_Create_HENHMETAFILE( emh, bufsize, FALSE );
     if (!hmf)
@@ -788,6 +817,298 @@ static BOOL emr_produces_output(int type)
 }
 
 
+#ifdef __REACTOS__
+/* Whether count items of the given size, offset bytes behind its start, are part of the record */
+static BOOL emr_holds( const ENHMETARECORD *mr, ULONGLONG offset, ULONGLONG count, DWORD size )
+{
+    return offset <= mr->nSize && count * size <= mr->nSize - offset;
+}
+
+static BOOL emr_is_handle( DWORD index, UINT handles )
+{
+    return index != 0 && index < handles;
+}
+
+/* Whether the bitmap of a record lies in it. Only so many lines of it are used if lines is not 0. */
+static BOOL emr_holds_dib( const ENHMETARECORD *mr, DWORD offBmi, DWORD cbBmi, DWORD offBits, DWORD cbBits, DWORD usage, DWORD lines )
+{
+    const BITMAPINFO *info = (const BITMAPINFO *)((const BYTE *)mr + offBmi);
+    ULONGLONG width, height, stride;
+
+    if (!emr_holds( mr, offBmi, cbBmi, 1 ) || !emr_holds( mr, offBits, cbBits, 1 ) || cbBmi < sizeof(BITMAPCOREHEADER))
+        return FALSE;
+
+    if (info->bmiHeader.biSize == sizeof(BITMAPCOREHEADER))
+    {
+        const BITMAPCOREHEADER *core = (const BITMAPCOREHEADER *)info;
+
+        width = (ULONGLONG)core->bcWidth * core->bcPlanes * core->bcBitCount;
+        height = core->bcHeight;
+    }
+    else
+    {
+        if (cbBmi < sizeof(BITMAPINFOHEADER) || info->bmiHeader.biSize > cbBmi || info->bmiHeader.biWidth < 0)
+            return FALSE;
+        if (info->bmiHeader.biCompression != BI_RGB && info->bmiHeader.biCompression != BI_BITFIELDS)
+            return info->bmiHeader.biSizeImage <= cbBits && emr_holds( mr, offBmi, bitmap_info_size( info, usage ), 1 );
+
+        width = (ULONGLONG)info->bmiHeader.biWidth * info->bmiHeader.biBitCount;
+        if (info->bmiHeader.biPlanes > 1) width *= info->bmiHeader.biPlanes;
+        height = info->bmiHeader.biHeight < 0 ? -(LONGLONG)info->bmiHeader.biHeight : info->bmiHeader.biHeight;
+    }
+
+    if (lines && height > lines) height = lines;
+    stride = (width + 31) / 32 * 4;
+    return emr_holds( mr, offBmi, bitmap_info_size( info, usage ), 1 ) && stride <= cbBits && stride * height <= cbBits;
+}
+
+static BOOL emr_holds_text( const ENHMETARECORD *mr, const EMRTEXT *text, DWORD size )
+{
+    DWORD per_char = text->fOptions & ETO_PDY ? 2 * sizeof(INT) : sizeof(INT);
+
+    return emr_holds( mr, text->offString, text->nChars, size ) &&
+           (!text->offDx || emr_holds( mr, text->offDx, text->nChars, per_char ));
+}
+
+static BOOL emr_is_region( const BYTE *data, DWORD size )
+{
+    return size >= sizeof(RGNDATAHEADER) &&
+           (ULONGLONG)((const RGNDATA *)data)->rdh.nCount * sizeof(RECT) <= size - sizeof(RGNDATAHEADER);
+}
+
+/* The counts are in front of the points */
+static BOOL emr_holds_polys( const ENHMETARECORD *mr, const DWORD *counts, DWORD polys, DWORD points, DWORD size )
+{
+    DWORD offset = (const BYTE *)counts - (const BYTE *)mr, i;
+    ULONGLONG total = 0;
+
+    if (!emr_holds( mr, offset, polys, sizeof(DWORD) )) return FALSE;
+    for (i = 0; i < polys; i++) total += counts[i];
+    return total <= points && emr_holds( mr, offset + (ULONGLONG)polys * sizeof(DWORD), points, size );
+}
+
+#define HAS(type) const type *rec = (const type *)mr; if (mr->nSize < sizeof(*rec)) return FALSE
+#define HAS_UP_TO(type, field) const type *rec = (const type *)mr; if (mr->nSize < FIELD_OFFSET(type, field)) return FALSE
+
+/* Whether a record is as large as its type and its counts say. Nothing is played after one that is not. */
+static BOOL emr_is_whole( const ENHMETARECORD *mr )
+{
+    switch (mr->iType)
+    {
+    case EMR_GDICOMMENT:
+        { HAS_UP_TO(EMRGDICOMMENT, Data); return emr_holds( mr, FIELD_OFFSET(EMRGDICOMMENT, Data), rec->cbData, 1 ); }
+    case EMR_DRAWESCAPE:
+    case EMR_EXTESCAPE:
+    case EMR_NAMEDESCAPE:
+        {
+            HAS_UP_TO(EMRESCAPE, Data);
+            DWORD i;
+
+            if (rec->cjIn < 0 || !emr_holds( mr, FIELD_OFFSET(EMRESCAPE, Data), rec->cjIn, 1 )) return FALSE;
+            if (mr->iType != EMR_NAMEDESCAPE) return TRUE;
+            for (i = FIELD_OFFSET(EMRESCAPE, Data) + ((rec->cjIn + 3) & ~3); emr_holds( mr, i, 1, sizeof(WCHAR) ); i += sizeof(WCHAR))
+                if (!*(const WCHAR *)((const BYTE *)mr + i)) return TRUE;
+            return FALSE;
+        }
+
+    case EMR_SELECTOBJECT:
+    case EMR_DELETEOBJECT:
+    case EMR_SELECTPALETTE:
+    case EMR_SETCOLORSPACE:
+    case EMR_DELETECOLORSPACE:
+        return mr->nSize >= sizeof(EMRSELECTOBJECT);
+    case EMR_CREATEPEN:
+        return mr->nSize >= sizeof(EMRCREATEPEN);
+    case EMR_CREATEBRUSHINDIRECT:
+        return mr->nSize >= sizeof(EMRCREATEBRUSHINDIRECT);
+    case EMR_EXTCREATEFONTINDIRECTW:
+        return mr->nSize >= FIELD_OFFSET(EMREXTCREATEFONTINDIRECTW, elfw.elfFullName);
+    case EMR_RESIZEPALETTE:
+        return mr->nSize >= sizeof(EMRRESIZEPALETTE);
+    case EMR_CREATECOLORSPACE:
+        return mr->nSize >= sizeof(EMRCREATECOLORSPACE);
+    case EMR_EXTCREATEPEN:
+        { HAS_UP_TO(EMREXTCREATEPEN, elp.elpStyleEntry); return emr_holds( mr, FIELD_OFFSET(EMREXTCREATEPEN, elp.elpStyleEntry), rec->elp.elpNumEntries, sizeof(DWORD) ); }
+    case EMR_CREATEPALETTE:
+        { HAS_UP_TO(EMRCREATEPALETTE, lgpl.palPalEntry); return emr_holds( mr, FIELD_OFFSET(EMRCREATEPALETTE, lgpl.palPalEntry), rec->lgpl.palNumEntries, sizeof(PALETTEENTRY) ); }
+    case EMR_SETPALETTEENTRIES:
+        { HAS_UP_TO(EMRSETPALETTEENTRIES, aPalEntries); return emr_holds( mr, FIELD_OFFSET(EMRSETPALETTEENTRIES, aPalEntries), rec->cEntries, sizeof(PALETTEENTRY) ); }
+    case EMR_CREATEDIBPATTERNBRUSHPT:
+    case EMR_CREATEMONOBRUSH:
+        return mr->nSize >= sizeof(EMRCREATEDIBPATTERNBRUSHPT);
+
+    case EMR_POLYBEZIER:
+    case EMR_POLYGON:
+    case EMR_POLYLINE:
+    case EMR_POLYBEZIERTO:
+    case EMR_POLYLINETO:
+        { HAS_UP_TO(EMRPOLYLINE, aptl); return emr_holds( mr, FIELD_OFFSET(EMRPOLYLINE, aptl), rec->cptl, sizeof(POINTL) ); }
+    case EMR_POLYBEZIER16:
+    case EMR_POLYGON16:
+    case EMR_POLYLINE16:
+    case EMR_POLYBEZIERTO16:
+    case EMR_POLYLINETO16:
+        { HAS_UP_TO(EMRPOLYLINE16, apts); return emr_holds( mr, FIELD_OFFSET(EMRPOLYLINE16, apts), rec->cpts, sizeof(POINTS) ); }
+    case EMR_POLYPOLYLINE:
+    case EMR_POLYPOLYGON:
+        { HAS_UP_TO(EMRPOLYPOLYLINE, aPolyCounts); return emr_holds_polys( mr, rec->aPolyCounts, rec->nPolys, rec->cptl, sizeof(POINTL) ); }
+    case EMR_POLYPOLYLINE16:
+    case EMR_POLYPOLYGON16:
+        { HAS_UP_TO(EMRPOLYPOLYLINE16, aPolyCounts); return emr_holds_polys( mr, rec->aPolyCounts, rec->nPolys, rec->cpts, sizeof(POINTS) ); }
+    case EMR_POLYDRAW:
+        { HAS_UP_TO(EMRPOLYDRAW, aptl); return emr_holds( mr, FIELD_OFFSET(EMRPOLYDRAW, aptl), rec->cptl, sizeof(POINTL) + 1 ); }
+    case EMR_POLYDRAW16:
+        { HAS_UP_TO(EMRPOLYDRAW16, apts); return emr_holds( mr, FIELD_OFFSET(EMRPOLYDRAW16, apts), rec->cpts, sizeof(POINTS) + 1 ); }
+    case EMR_GRADIENTFILL:
+        {
+            HAS_UP_TO(EMRGRADIENTFILL, Ver);
+
+            return emr_holds( mr, FIELD_OFFSET(EMRGRADIENTFILL, Ver), rec->nVer, sizeof(TRIVERTEX) ) &&
+                   emr_holds( mr, FIELD_OFFSET(EMRGRADIENTFILL, Ver) + (ULONGLONG)rec->nVer * sizeof(TRIVERTEX), rec->nTri,
+                              rec->ulMode == GRADIENT_FILL_TRIANGLE ? sizeof(GRADIENT_TRIANGLE) : sizeof(GRADIENT_RECT) );
+        }
+
+    case EMR_EXTTEXTOUTA:
+    case EMR_EXTTEXTOUTW:
+        { HAS(EMREXTTEXTOUTW); return emr_holds_text( mr, &rec->emrtext, mr->iType == EMR_EXTTEXTOUTA ? 1 : sizeof(WCHAR) ); }
+    case EMR_POLYTEXTOUTA:
+    case EMR_POLYTEXTOUTW:
+        {
+            HAS_UP_TO(EMRPOLYTEXTOUTW, aemrtext);
+            LONG i;
+
+            if (rec->cStrings < 0 || !emr_holds( mr, FIELD_OFFSET(EMRPOLYTEXTOUTW, aemrtext), rec->cStrings, sizeof(EMRTEXT) )) return FALSE;
+            for (i = 0; i < rec->cStrings; i++)
+                if (!emr_holds_text( mr, &rec->aemrtext[i], mr->iType == EMR_POLYTEXTOUTA ? 1 : sizeof(WCHAR) )) return FALSE;
+            return TRUE;
+        }
+
+    case EMR_EXTSELECTCLIPRGN:
+        { HAS_UP_TO(EMREXTSELECTCLIPRGN, RgnData); return emr_holds( mr, FIELD_OFFSET(EMREXTSELECTCLIPRGN, RgnData), rec->cbRgnData, 1 ); }
+    case EMR_FILLRGN:
+        { HAS_UP_TO(EMRFILLRGN, RgnData); return emr_holds( mr, FIELD_OFFSET(EMRFILLRGN, RgnData), rec->cbRgnData, 1 ); }
+    case EMR_FRAMERGN:
+        { HAS_UP_TO(EMRFRAMERGN, RgnData); return emr_holds( mr, FIELD_OFFSET(EMRFRAMERGN, RgnData), rec->cbRgnData, 1 ); }
+    case EMR_INVERTRGN:
+    case EMR_PAINTRGN:
+        { HAS_UP_TO(EMRINVERTRGN, RgnData); return emr_holds( mr, FIELD_OFFSET(EMRINVERTRGN, RgnData), rec->cbRgnData, 1 ); }
+
+    case EMR_BITBLT:
+        return mr->nSize >= sizeof(EMRBITBLT);
+    case EMR_STRETCHBLT:
+    case EMR_ALPHABLEND:
+    case EMR_TRANSPARENTBLT:
+        return mr->nSize >= sizeof(EMRSTRETCHBLT);
+    case EMR_MASKBLT:
+        return mr->nSize >= sizeof(EMRMASKBLT);
+    case EMR_PLGBLT:
+        return mr->nSize >= sizeof(EMRPLGBLT);
+    case EMR_STRETCHDIBITS:
+        return mr->nSize >= sizeof(EMRSTRETCHDIBITS);
+    case EMR_SETDIBITSTODEVICE:
+        return mr->nSize >= sizeof(EMRSETDIBITSTODEVICE);
+
+    default:
+        return TRUE;
+    }
+}
+
+/* Whether the handles of a whole record exist, and its bitmaps and regions are part of it */
+static BOOL emr_is_usable( const ENHMETARECORD *mr, UINT handles )
+{
+    switch (mr->iType)
+    {
+    case EMR_SELECTOBJECT:
+    case EMR_SELECTPALETTE:
+    case EMR_SETCOLORSPACE:
+        {
+            DWORD index = ((const EMRSELECTOBJECT *)mr)->ihObject;
+
+            return (index & 0x80000000) || emr_is_handle( index, handles );
+        }
+    case EMR_DELETEOBJECT:
+    case EMR_DELETECOLORSPACE:
+    case EMR_CREATEPEN:
+    case EMR_EXTCREATEPEN:
+    case EMR_CREATEBRUSHINDIRECT:
+    case EMR_EXTCREATEFONTINDIRECTW:
+    case EMR_CREATEPALETTE:
+    case EMR_SETPALETTEENTRIES:
+    case EMR_RESIZEPALETTE:
+    case EMR_CREATECOLORSPACE:
+        return emr_is_handle( mr->dParm[0], handles );
+    case EMR_CREATEDIBPATTERNBRUSHPT:
+        {
+            const EMRCREATEDIBPATTERNBRUSHPT *rec = (const EMRCREATEDIBPATTERNBRUSHPT *)mr;
+
+            return emr_is_handle( rec->ihBrush, handles ) &&
+                   emr_holds_dib( mr, rec->offBmi, rec->cbBmi, rec->offBits, rec->cbBits, rec->iUsage, 0 );
+        }
+    case EMR_CREATEMONOBRUSH:
+        {
+            const EMRCREATEMONOBRUSH *rec = (const EMRCREATEMONOBRUSH *)mr;
+
+            return emr_is_handle( rec->ihBrush, handles ) &&
+                   emr_holds_dib( mr, rec->offBmi, rec->cbBmi, rec->offBits, rec->cbBits,
+                                  rec->iUsage == DIB_PAL_MONO ? DIB_RGB_COLORS : rec->iUsage, 0 );
+        }
+
+    case EMR_EXTSELECTCLIPRGN:
+        return !((const EMREXTSELECTCLIPRGN *)mr)->cbRgnData || emr_is_region( ((const EMREXTSELECTCLIPRGN *)mr)->RgnData, ((const EMREXTSELECTCLIPRGN *)mr)->cbRgnData );
+    case EMR_FILLRGN:
+        return emr_is_handle( ((const EMRFILLRGN *)mr)->ihBrush, handles ) && emr_is_region( ((const EMRFILLRGN *)mr)->RgnData, ((const EMRFILLRGN *)mr)->cbRgnData );
+    case EMR_FRAMERGN:
+        return emr_is_handle( ((const EMRFRAMERGN *)mr)->ihBrush, handles ) && emr_is_region( ((const EMRFRAMERGN *)mr)->RgnData, ((const EMRFRAMERGN *)mr)->cbRgnData );
+    case EMR_INVERTRGN:
+    case EMR_PAINTRGN:
+        return emr_is_region( ((const EMRINVERTRGN *)mr)->RgnData, ((const EMRINVERTRGN *)mr)->cbRgnData );
+
+    case EMR_BITBLT:
+    case EMR_STRETCHBLT:
+    case EMR_ALPHABLEND:
+    case EMR_TRANSPARENTBLT:
+        {
+            const EMRBITBLT *rec = (const EMRBITBLT *)mr;
+
+            return !rec->offBmiSrc || emr_holds_dib( mr, rec->offBmiSrc, rec->cbBmiSrc, rec->offBitsSrc, rec->cbBitsSrc, rec->iUsageSrc, 0 );
+        }
+    case EMR_MASKBLT:
+        {
+            const EMRMASKBLT *rec = (const EMRMASKBLT *)mr;
+
+            return (!rec->offBmiSrc || emr_holds_dib( mr, rec->offBmiSrc, rec->cbBmiSrc, rec->offBitsSrc, rec->cbBitsSrc, rec->iUsageSrc, 0 )) &&
+                   (!rec->offBmiMask || emr_holds_dib( mr, rec->offBmiMask, rec->cbBmiMask, rec->offBitsMask, rec->cbBitsMask, rec->iUsageMask, 0 ));
+        }
+    case EMR_PLGBLT:
+        {
+            const EMRPLGBLT *rec = (const EMRPLGBLT *)mr;
+
+            return (!rec->offBmiSrc || emr_holds_dib( mr, rec->offBmiSrc, rec->cbBmiSrc, rec->offBitsSrc, rec->cbBitsSrc, rec->iUsageSrc, 0 )) &&
+                   (!rec->offBmiMask || emr_holds_dib( mr, rec->offBmiMask, rec->cbBmiMask, rec->offBitsMask, rec->cbBitsMask, rec->iUsageMask, 0 ));
+        }
+    case EMR_STRETCHDIBITS:
+        {
+            const EMRSTRETCHDIBITS *rec = (const EMRSTRETCHDIBITS *)mr;
+
+            /* The size of the bits may be too small as long as they are in the record */
+            return emr_holds( mr, rec->offBitsSrc, rec->cbBitsSrc, 1 ) &&
+                   emr_holds_dib( mr, rec->offBmiSrc, rec->cbBmiSrc, rec->offBitsSrc, mr->nSize - rec->offBitsSrc, rec->iUsageSrc, 0 );
+        }
+    case EMR_SETDIBITSTODEVICE:
+        {
+            const EMRSETDIBITSTODEVICE *rec = (const EMRSETDIBITSTODEVICE *)mr;
+
+            return emr_holds_dib( mr, rec->offBmiSrc, rec->cbBmiSrc, rec->offBitsSrc, rec->cbBitsSrc, rec->iUsageSrc, rec->cScans );
+        }
+
+    default:
+        return TRUE;
+    }
+}
+#undef HAS
+#undef HAS_UP_TO
+#endif
+
 /*****************************************************************************
  *           PlayEnhMetaFileRecord  (GDI32.@)
  *
@@ -817,6 +1138,14 @@ BOOL WINAPI PlayEnhMetaFileRecord(
   TRACE("hdc = %p, handletable = %p, record = %p, numHandles = %d\n",
         hdc, handletable, mr, handles);
   if (!mr) return FALSE;
+
+#ifdef __REACTOS__
+  if (!emr_is_whole( mr ) || !emr_is_usable( mr, handles ))
+  {
+      WARN("record %s of %u bytes does not fit together\n", get_emr_name(mr->iType), mr->nSize);
+      return FALSE;
+  }
+#endif
 
   type = mr->iType;
 
@@ -2024,7 +2353,22 @@ BOOL WINAPI PlayEnhMetaFileRecord(
             SetWorldTransform(hdcSrc, &pAlphaBlend->xformSrc);
 
             hBmp = CreateDIBSection(hdc, pbi, pAlphaBlend->iUsageSrc, &bits, NULL, 0);
+#ifdef __REACTOS__
+            if (!hBmp)
+            {
+                DeleteDC(hdcSrc);
+                break;
+            }
+            {
+                BITMAP bm;
+
+                GetObjectW(hBmp, sizeof(bm), &bm);
+                memcpy(bits, (const BYTE *)mr + pAlphaBlend->offBitsSrc,
+                       min(pAlphaBlend->cbBitsSrc, (DWORD)(bm.bmWidthBytes * bm.bmHeight)));
+            }
+#else
             memcpy(bits, (const BYTE *)mr + pAlphaBlend->offBitsSrc, pAlphaBlend->cbBitsSrc);
+#endif
             hBmpOld = SelectObject(hdcSrc, hBmp);
 
             GdiAlphaBlend(hdc, pAlphaBlend->xDest, pAlphaBlend->yDest, pAlphaBlend->cxDest, pAlphaBlend->cyDest,
@@ -2057,15 +2401,31 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	SelectObject(hdcSrc, hBrushOld);
 	DeleteObject(hBrush);
 
+#ifdef __REACTOS__
+	hBmpMask = NULL;
+	if (pMaskBlt->offBmiMask)
+	{
+#endif
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pMaskBlt->offBmiMask);
 	hBmpMask = CreateBitmap(pbi->bmiHeader.biWidth, pbi->bmiHeader.biHeight,
 	             1, 1, NULL);
 	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
 	  (const BYTE *)mr + pMaskBlt->offBitsMask, pbi, pMaskBlt->iUsageMask);
+#ifdef __REACTOS__
+	}
+#endif
 
+#ifdef __REACTOS__
+	hBmp = NULL;
+	if (pMaskBlt->offBmiSrc)
+	{
+#endif
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pMaskBlt->offBmiSrc);
 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
 			      (const BYTE *)mr + pMaskBlt->offBitsSrc, pbi, pMaskBlt->iUsageSrc);
+#ifdef __REACTOS__
+	}
+#endif
 	hBmpOld = SelectObject(hdcSrc, hBmp);
 	MaskBlt(hdc,
 		pMaskBlt->xDest,
@@ -2110,15 +2470,31 @@ BOOL WINAPI PlayEnhMetaFileRecord(
 	SelectObject(hdcSrc, hBrushOld);
 	DeleteObject(hBrush);
 
+#ifdef __REACTOS__
+	hBmpMask = NULL;
+	if (pPlgBlt->offBmiMask)
+	{
+#endif
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pPlgBlt->offBmiMask);
 	hBmpMask = CreateBitmap(pbi->bmiHeader.biWidth, pbi->bmiHeader.biHeight,
 	             1, 1, NULL);
 	SetDIBits(hdc, hBmpMask, 0, pbi->bmiHeader.biHeight,
 	  (const BYTE *)mr + pPlgBlt->offBitsMask, pbi, pPlgBlt->iUsageMask);
+#ifdef __REACTOS__
+	}
+#endif
 
+#ifdef __REACTOS__
+	hBmp = NULL;
+	if (pPlgBlt->offBmiSrc)
+	{
+#endif
 	pbi = (const BITMAPINFO *)((const BYTE *)mr + pPlgBlt->offBmiSrc);
 	hBmp = CreateDIBitmap(hdc, (const BITMAPINFOHEADER *)pbi, CBM_INIT,
 			      (const BYTE *)mr + pPlgBlt->offBitsSrc, pbi, pPlgBlt->iUsageSrc);
+#ifdef __REACTOS__
+	}
+#endif
 	hBmpOld = SelectObject(hdcSrc, hBmp);
 	PlgBlt(hdc,
 	       pts,
@@ -2547,8 +2923,19 @@ BOOL WINAPI EnumEnhMetaFile(
             offset + emr->nSize > emh->nBytes)
         {
             WARN("record truncated\n");
+#ifdef __REACTOS__
+            ret = FALSE;
+#endif
             break;
         }
+#ifdef __REACTOS__
+        if (emr->nSize < sizeof(EMR) || (emr->nSize & 3))
+        {
+            WARN("record of %u bytes\n", emr->nSize);
+            ret = FALSE;
+            break;
+        }
+#endif
 
         /* In Win9x mode we update the xform if the record will produce output */
         if (hdc && IS_WIN9X() && emr_produces_output(emr->iType))
@@ -2604,7 +2991,13 @@ static INT CALLBACK EMF_PlayEnhMetaFileCallback(HDC hdc, HANDLETABLE *ht,
 						const ENHMETARECORD *emr,
 						INT handles, LPARAM data)
 {
+#ifdef __REACTOS__
+    if (PlayEnhMetaFileRecord(hdc, ht, emr, handles)) return TRUE;
+    *(BOOL *)data = FALSE;
+    return emr_is_whole( emr );
+#else
     return PlayEnhMetaFileRecord(hdc, ht, emr, handles);
+#endif
 }
 
 /**************************************************************************
@@ -2623,7 +3016,13 @@ BOOL WINAPI PlayEnhMetaFile(
        const RECT *lpRect /* [in] rectangle to place metafile inside */
       )
 {
+#ifdef __REACTOS__
+    BOOL ret = TRUE;
+
+    return EnumEnhMetaFile(hdc, hmf, EMF_PlayEnhMetaFileCallback, &ret, lpRect) && ret;
+#else
     return EnumEnhMetaFile(hdc, hmf, EMF_PlayEnhMetaFileCallback, NULL, lpRect);
+#endif
 }
 
 /*****************************************************************************
@@ -2737,6 +3136,7 @@ typedef struct tagEMF_PaletteCopy
  *
  * NOTE: To be used by GetEnhMetaFilePaletteEntries only!
  */
+#ifndef __REACTOS__
 static INT CALLBACK cbEnhPaletteCopy( HDC a,
                                HANDLETABLE *b,
                                const ENHMETARECORD *lpEMR,
@@ -2764,6 +3164,25 @@ static INT CALLBACK cbEnhPaletteCopy( HDC a,
 
   return TRUE;
 }
+#else
+typedef struct
+{
+    DWORD count;
+    const PALETTEENTRY *entries;
+} EMF_palette;
+
+static INT CALLBACK find_palette( HDC hdc, HANDLETABLE *table, const ENHMETARECORD *mr, INT handles, LPARAM data )
+{
+    EMF_palette *palette = (EMF_palette *)data;
+    const EMREOF *eof = (const EMREOF *)mr;
+
+    if (mr->iType != EMR_EOF) return TRUE;
+    if (mr->nSize >= FIELD_OFFSET(EMREOF, nSizeLast) &&
+        emr_holds( mr, eof->offPalEntries, palette->count, sizeof(PALETTEENTRY) ))
+        palette->entries = (const PALETTEENTRY *)((const BYTE *)mr + eof->offPalEntries);
+    return FALSE;
+}
+#endif
 
 /*****************************************************************************
  *  GetEnhMetaFilePaletteEntries (GDI32.@)
@@ -2777,7 +3196,11 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
 					  LPPALETTEENTRY lpPe )
 {
   ENHMETAHEADER* enhHeader = EMF_GetEnhMetaHeader( hEmf );
+#ifdef __REACTOS__
+  EMF_palette palette;
+#else
   EMF_PaletteCopy infoForCallBack;
+#endif
 
   TRACE( "(%p,%d,%p)\n", hEmf, cEntries, lpPe );
 
@@ -2787,6 +3210,18 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
      this metafile. */
   if ( enhHeader->nPalEntries == 0 ) return 0;
 
+#ifdef __REACTOS__
+  /* The header says how many there are, and the last record where */
+  palette.count = enhHeader->nPalEntries;
+  palette.entries = NULL;
+  EnumEnhMetaFile( 0, hEmf, find_palette, &palette, NULL );
+  if ( !palette.entries ) return GDI_ERROR;
+  if ( !lpPe ) return palette.count;
+
+  cEntries = min( cEntries, palette.count );
+  memcpy( lpPe, palette.entries, cEntries * sizeof(*lpPe) );
+  return cEntries;
+#else
   /* Is the user requesting the number of palettes? */
   if ( lpPe == NULL ) return enhHeader->nPalEntries;
 
@@ -2807,6 +3242,7 @@ UINT WINAPI GetEnhMetaFilePaletteEntries( HENHMETAFILE hEmf,
   }
 
   return infoForCallBack.cEntries;
+#endif
 }
 
 /******************************************************************

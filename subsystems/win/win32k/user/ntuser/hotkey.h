@@ -24,7 +24,10 @@ typedef struct _HOT_KEY
 
 VOID FASTCALL UnregisterWindowHotKeys(PWND Window);
 VOID FASTCALL UnregisterThreadHotKeys(PTHREADINFO pti);
-BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown);
+UINT FASTCALL UserGetModifiers(PBYTE pKeyState);
+UINT FASTCALL UserModifierFromVk(WORD wVk);
+BOOL FASTCALL UserIsSecureHotKey(UINT fsModifiers, WORD wVk);
+BOOL NTAPI co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers);
 UINT FASTCALL DefWndGetHotKey(PWND pWnd);
 INT FASTCALL DefWndSetHotKey(PWND pWnd, WPARAM wParam);
 VOID FASTCALL SetDebugHotKeys(VOID);

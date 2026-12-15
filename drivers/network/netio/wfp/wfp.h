@@ -253,6 +253,10 @@ WfpQueryFilter(
     _Out_ FWPM_FILTER0 **Result,
     _Out_ PSIZE_T Size);
 
+VOID
+WfpSetServiceState(
+    _In_ FWPM_SERVICE_STATE NewState);
+
 NTSTATUS
 WfpCreateDevice(
     _In_ PDRIVER_OBJECT DriverObject);

@@ -674,7 +674,7 @@ Bus_InitializePdo (
     )
 {
     PPDO_DEVICE_DATA pdoData;
-    int              acpistate;
+    int              acpistate = ACPI_STATE_UNKNOWN;
     DEVICE_POWER_STATE ntState;
     ACPI_HANDLE      handle = 0;
     ACPI_STATUS      status = 0;

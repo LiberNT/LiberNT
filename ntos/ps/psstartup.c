@@ -100,6 +100,7 @@ PspProcessOpen(
     if (*GrantedAccess & PROCESS_SET_INFORMATION)
         *GrantedAccess |= PROCESS_SET_LIMITED_INFORMATION;
 
+    /* TODO: refuse the rights a protected process keeps from callers that are less trusted than it */
     /* TODO: hold a reference on the process's session space while handles live */
     return STATUS_SUCCESS;
 }
@@ -653,13 +654,7 @@ PsLocateSystemDll(VOID)
                         0);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = MmCheckSystemImage(FileHandle);
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(FileHandle);
-        return Status;
-    }
-
+    /* The first section of the image sets its address range, and only this one counts the page mapped after it */
     Status = MmCreateSection(&PspSystemDllSection,
                              SECTION_ALL_ACCESS,
                              NULL,
@@ -668,8 +663,20 @@ PsLocateSystemDll(VOID)
                              SEC_IMAGE,
                              FileHandle,
                              NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(FileHandle);
+        return Status;
+    }
+
+    Status = MmCheckSystemImage(FileHandle);
     ZwClose(FileHandle);
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(PspSystemDllSection);
+        PspSystemDllSection = NULL;
+        return Status;
+    }
 
     Status = PspMapSystemDll(PsGetCurrentProcess(), NULL, FALSE);
     if (!NT_SUCCESS(Status)) return Status;
@@ -863,11 +870,7 @@ PsGetVersion(
         else RtlZeroMemory(CSDVersion, sizeof(*CSDVersion));
     }
 
-#if DBG
-    return TRUE;
-#else
-    return FALSE;
-#endif
+    return (NtBuildNumber & NT_BUILD_TYPE_MASK) == NT_BUILD_TYPE_CHECKED;
 }
 
 /*

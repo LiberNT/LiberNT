@@ -323,6 +323,9 @@ WriteString(HKEY root, LPCWSTR key, LPCWSTR value, const std::wstring &data)
            ERROR_SUCCESS;
 }
 
+static SRWLOCK BroadcastLock = SRWLOCK_INIT;
+static std::vector<HANDLE> Broadcasts;
+
 static DWORD WINAPI
 BroadcastThread(LPVOID parameter)
 {
@@ -344,10 +347,40 @@ BroadcastSetting(LPCWSTR area)
         return;
     CopyMemory(copy, area ? area : L"", size);
     thread = CreateThread(NULL, 0, BroadcastThread, copy, 0, NULL);
-    if (thread)
-        CloseHandle(thread);
-    else
+    if (!thread)
+    {
         BroadcastThread(copy);
+        return;
+    }
+    AcquireSRWLockExclusive(&BroadcastLock);
+    for (size_t i = Broadcasts.size(); i-- > 0;)
+    {
+        if (WaitForSingleObject(Broadcasts[i], 0) != WAIT_OBJECT_0)
+            continue;
+        CloseHandle(Broadcasts[i]);
+        Broadcasts.erase(Broadcasts.begin() + i);
+    }
+    Broadcasts.push_back(thread);
+    ReleaseSRWLockExclusive(&BroadcastLock);
+}
+
+/* The broadcast threads end with the process, so it has to outlive them */
+void
+FinishBroadcasts()
+{
+    std::vector<HANDLE> pending;
+    MSG msg;
+
+    AcquireSRWLockExclusive(&BroadcastLock);
+    pending.swap(Broadcasts);
+    ReleaseSRWLockExclusive(&BroadcastLock);
+    for (HANDLE thread : pending)
+    {
+        /* The broadcast waits on the windows of this thread too */
+        while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1)
+            PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        CloseHandle(thread);
+    }
 }
 
 void
@@ -496,6 +529,54 @@ struct InputState
     size_t Count;
 };
 
+static void
+MoveControl(HWND dialog, int id, int down, int grow)
+{
+    HWND control = GetDlgItem(dialog, id);
+    RECT rect;
+
+    GetWindowRect(control, &rect);
+    MapWindowPoints(NULL, dialog, (POINT *)&rect, 2);
+    SetWindowPos(control, NULL, rect.left, rect.top + down, rect.right - rect.left, rect.bottom - rect.top + grow,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/* The template gives every label one line; a longer one pushes down what is below it */
+static void
+FitLabels(HWND dialog, const InputState *state)
+{
+    HDC dc = GetDC(dialog);
+    HGDIOBJ font = SelectObject(dc, (HFONT)SendMessageW(dialog, WM_GETFONT, 0, 0));
+    int down = 0;
+    RECT rect;
+
+    for (size_t i = 0; i < state->Count; i++)
+    {
+        HWND label = GetDlgItem(dialog, 100 + (int)i);
+        std::wstring text(GetWindowTextLengthW(label) + 1, L'\0');
+        RECT needed = {};
+        int grow;
+
+        GetWindowTextW(label, &text[0], (int)text.length());
+        GetClientRect(label, &rect);
+        needed.right = rect.right;
+        DrawTextW(dc, text.c_str(), -1, &needed, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS);
+        grow = max(needed.bottom - rect.bottom, 0);
+        MoveControl(dialog, 100 + (int)i, down, grow);
+        down += grow;
+        MoveControl(dialog, 200 + (int)i, down, 0);
+    }
+    SelectObject(dc, font);
+    ReleaseDC(dialog, dc);
+    if (!down)
+        return;
+    MoveControl(dialog, IDOK, down, 0);
+    MoveControl(dialog, IDCANCEL, down, 0);
+    GetWindowRect(dialog, &rect);
+    SetWindowPos(dialog, NULL, rect.left, rect.top - down / 2, rect.right - rect.left, rect.bottom - rect.top + down,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static INT_PTR CALLBACK
 InputProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -508,6 +589,7 @@ InputProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
             SetWindowLongPtrW(dialog, DWLP_USER, (LONG_PTR)state);
             for (size_t i = 0; i < state->Count; i++)
                 SetDlgItemTextW(dialog, 200 + (int)i, (*state->Values)[i].c_str());
+            FitLabels(dialog, state);
             SendDlgItemMessageW(dialog, 200, EM_SETSEL, 0, -1);
             SetFocus(GetDlgItem(dialog, 200));
             return FALSE;

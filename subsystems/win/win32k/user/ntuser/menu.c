@@ -638,6 +638,15 @@ static UINT FASTCALL MENU_FindSubMenu(PMENU *menu, PMENU SubTarget )
     return NO_SELECTED_ITEM;
 }
 
+static VOID
+IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy)
+{
+    bDestroy = bDestroy || UserObjectMarkedDestroy(UserHMGetHandle(SubMenu));
+    IntReleaseMenuObject(SubMenu);
+    if (bDestroy)
+        IntDestroyMenuObject(SubMenu, TRUE);
+}
+
 BOOL FASTCALL
 IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
 {
@@ -650,10 +659,8 @@ IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
     /* Remove item */
 
     FreeMenuText(pMenu,item);
-    if (bRecurse && item->spSubMenu)
-    {
-       IntDestroyMenuObject(item->spSubMenu, bRecurse);
-    }
+    if (item->spSubMenu)
+       IntReleaseSubMenu(item->spSubMenu, bRecurse);
     ////// Use cAlloced with inc's of 8's....
     if (--pMenu->cItems == 0)
     {
@@ -1185,9 +1192,9 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
             /* Make sure the submenu is marked as a popup menu */
             SubMenuObject->fFlags |= MNF_POPUP;
             // Now fix the test_subpopup_locked_by_menu tests....
-            if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
-            MenuItem->spSubMenu = SubMenuObject;
             UserReferenceObject(SubMenuObject);
+            if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
+            MenuItem->spSubMenu = SubMenuObject;
          }
          else
          {
@@ -1197,7 +1204,7 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
       }
       else
       {  // If submenu just dereference it.
-         if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
+         if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
          MenuItem->spSubMenu = NULL;
       }
    }
@@ -4084,6 +4091,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   ITEM *Item;
   HDC Dc;
   PWND pWnd;
+  USER_REFERENCE_ENTRY MenuRef, OwnerRef;
+  BOOLEAN MenuValid, OwnerValid;
 
   TRACE("owner=%x menu=%p 0x%04x\n", WndOwner, Menu, SelectFirst);
 
@@ -4101,12 +4110,28 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   /* Send WM_INITMENUPOPUP message only if TPM_NONOTIFY flag is not specified */
   if (!(Flags & TPM_NONOTIFY))
   {
+      UserRefObjectCo(Menu, &MenuRef);
+      UserRefObjectCo(WndOwner, &OwnerRef);
       co_IntSendMessage(UserHMGetHandle(WndOwner), WM_INITMENUPOPUP,
                         (WPARAM) UserHMGetHandle(Item->spSubMenu),
                          MAKELPARAM(Menu->iItem, IS_SYSTEM_MENU(Menu)));
+      MenuValid = VerifyMenu(Menu) != NULL;
+      OwnerValid = VerifyWnd(WndOwner) != NULL;
+      UserDerefObjectCo(WndOwner);
+      UserDerefObjectCo(Menu);
+      if (!MenuValid)
+          return NULL;
+      if (!OwnerValid)
+          return Menu;
   }
 
+  if (Menu->iItem == NO_SELECTED_ITEM || Menu->iItem >= Menu->cItems)
+      return Menu;
+
   Item = &Menu->rgItems[Menu->iItem];
+  if (!(Item->spSubMenu) || (Item->fState & (MF_GRAYED | MF_DISABLED)))
+      return Menu;
+
   //Rect = ItemInfo.Rect;
   Rect.left   = Item->xItem;
   Rect.top    = Item->yItem;
@@ -4114,6 +4139,8 @@ static PMENU FASTCALL MENU_ShowSubPopup(PWND WndOwner, PMENU Menu, BOOL SelectFi
   Rect.bottom = Item->cyItem;
 
   pWnd = ValidateHwndNoErr(Menu->hWnd);
+  if (!pWnd)
+      return Menu;
 
   /* Grab the rect of our (entire) parent menu, so we can try to not overlap it */
   if (Menu->fFlags & MNF_POPUP)
@@ -5528,6 +5555,8 @@ PopupMenuWndProc(
     case WM_CREATE:
       {
         CREATESTRUCTW *cs = (CREATESTRUCTW *) lParam;
+        if (!cs)
+           break;
         pPopupMenu->spmenu = UserGetMenuObject(cs->lpCreateParams);
         if (pPopupMenu->spmenu)
         {

@@ -3,6 +3,7 @@ add_definitions(-DINITGUID)
 
 list(APPEND SOURCE
     category.cpp
+    compartment.cpp
     composition.cpp
     editsession.cpp
     inputmode.cpp

@@ -296,6 +296,8 @@ BEGIN
     IDS_OOBE_APPS_SPACE "تحتاج المكونات المحددة إلى نحو %lu ميغابايت. يحتوي محرك الأقراص C: على %I64u ميغابايت حرة."
     IDS_OOBE_APPS_NOSPACE "لا توجد مساحة حرة كافية للمكونات المحددة"
     IDS_OOBE_APPS_NOSPACE_TEXT "تحتاج إلى نحو %lu ميغابايت، ويحتوي محرك الأقراص C: على %I64u ميغابايت حرة. ألغِ تحديد بعض المربعات للمتابعة. لتثبيتها لاحقًا، وسّع محرك الأقراص C: باستخدام lntexpandstorage في موجه الأوامر، ثم شغّل %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "لم يتم تحديد برامج تشغيل الرسومات البرمجية"
+    IDS_OOBE_NO_SOFTGPU_TEXT "بدونها لن تعمل البرامج التي تستخدم Direct3D 12 أو Vulkan أو OpenGL الحديث، إلا إذا كان لهذا الكمبيوتر أو الجهاز الظاهري برنامج تشغيل رسومات خاص به.\n\nلتثبيتها لاحقًا، شغّل %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nهل تريد المتابعة بدونها؟"
 END
 
 /* Progress Strings */

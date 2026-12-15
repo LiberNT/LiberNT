@@ -25,6 +25,7 @@ for name in ('E1000DisableInterrupts', 'E1000EnableInterrupts'):
 
 fixture = r'''
 #include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -33,6 +34,7 @@ typedef uint16_t USHORT;
 typedef uint32_t ULONG;
 typedef uint64_t UINT64;
 #define C_ASSERT(expr) _Static_assert(expr, #expr)
+#define FIELD_OFFSET(type, field) offsetof(type, field)
 #include "e1000hw.h"
 
 #define VOID void
@@ -44,7 +46,7 @@ enum { E1000InterruptModeLegacy, E1000InterruptModeMsi, E1000InterruptModeMsix }
 
 typedef struct {
     void *IoBase;
-    ULONG InterruptMask, Flags, InterruptMode, IsPCIe, RxQueueCount;
+    ULONG InterruptMask, Flags, InterruptMode, IsPCIe, IsIgc, RxQueueCount;
     struct { ULONG VectorCount; } MsixInfo;
 } ADAPTER, *PE1000_ADAPTER;
 
@@ -69,6 +71,9 @@ static void WriteReg(ULONG Reg, ULONG Value)
         Mask |= Value;
     }
 }
+
+static void E1000IgcDisableInterrupts(PE1000_ADAPTER Adapter) { (void)Adapter; assert(0); }
+static void E1000IgcEnableInterrupts(PE1000_ADAPTER Adapter) { (void)Adapter; assert(0); }
 
 #define E1000_READ_REG(a, r) ReadReg(r)
 #define E1000_WRITE_REG(a, r, v) WriteReg(r, v)

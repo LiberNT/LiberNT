@@ -8,6 +8,7 @@ list(APPEND SOURCE
     policy.c
     port.c
     profile.c
+    rules.c
     service.c)
 
 add_library(hnetcfg MODULE

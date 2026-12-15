@@ -91,11 +91,25 @@ ExpectedFont(LOGFONTW *Font, INT Dpi)
 }
 
 static VOID
+RestoreMetrics(const NONCLIENTMETRICSW *Saved, INT Minimum)
+{
+    NONCLIENTMETRICSW Metrics = *Saved;
+
+    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0), "Restoring the message font failed\n");
+    /* The reported caption width follows the caption height, only SM_CXMIN shows the stored one */
+    Metrics.iCaptionWidth -= (GetSystemMetrics(SM_CXMIN) - Minimum) / 3;
+    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0), "Restoring the caption width failed\n");
+    ok(GetSystemMetrics(SM_CXMIN) == Minimum, "The minimum window width is %d instead of %d after the test\n",
+       GetSystemMetrics(SM_CXMIN), Minimum);
+}
+
+static VOID
 CheckDialogFont(FN_TaskDialogIndirect pTaskDialogIndirect, PCSTR Theme, INT Dpi)
 {
     NONCLIENTMETRICSW Saved, Large;
     FONT_RESULT Normal, Big;
     LOGFONTW Expected;
+    INT Minimum = GetSystemMetrics(SM_CXMIN);
 
     ExpectedFont(&Expected, Dpi);
     Saved.cbSize = sizeof(Saved);
@@ -106,7 +120,7 @@ CheckDialogFont(FN_TaskDialogIndirect pTaskDialogIndirect, PCSTR Theme, INT Dpi)
     lstrcpyW(Large.lfMessageFont.lfFaceName, L"Courier New");
     ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Large), &Large, 0), "SPI_SETNONCLIENTMETRICS failed\n");
     RunTaskDialog(pTaskDialogIndirect, &Big);
-    ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0), "Restoring the message font failed\n");
+    RestoreMetrics(&Saved, Minimum);
     ok(Normal.HasButton && !lstrcmpW(Normal.Button.lfFaceName, Expected.lfFaceName) &&
            Normal.Button.lfHeight == Expected.lfHeight,
        "%s: with the message font '%ls' %ld the task dialog's buttons use '%ls' %ld instead of '%ls' %ld\n", Theme,

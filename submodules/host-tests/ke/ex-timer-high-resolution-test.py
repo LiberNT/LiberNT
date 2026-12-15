@@ -239,7 +239,7 @@ static BOOLEAN KeRemoveQueueApc(PKAPC Apc) {
 static PVOID ExAllocatePoolZero(int Pool, size_t Size, ULONG Tag) { (void)Pool; (void)Tag; return calloc(1, Size); }
 '''
 fixture += region('/* PRIVATE DATA', '/* PUBLIC FUNCTIONS')
-for name in ['ExpCreateTimer', 'NtCreateTimer', 'NtSetTimer', 'NtCancelTimer',
+for name in ['ExpCreateTimer', 'NtCreateTimer', 'ExpSetTimer', 'NtSetTimer', 'NtCancelTimer',
              'ExpNoteTimerSetting', 'ExpRearmHighResolutionTimer', 'ExpFinishTimerDelete', 'ExpDeleteTimerWorker', 'ExpQueueTimerDelete', 'ExpExTimerDpcRoutine', 'ExAllocateTimer', 'ExSetTimer', 'ExCancelTimer']:
     fixture += definition(name)
 fixture += r"""

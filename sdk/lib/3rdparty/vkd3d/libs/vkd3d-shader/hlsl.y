@@ -4265,6 +4265,41 @@ static bool intrinsic_isinf(struct hlsl_ctx *ctx,
     return !!add_expr(ctx, params->instrs, HLSL_OP1_ISINF, args, bool_type, loc);
 }
 
+static bool intrinsic_isnan(struct hlsl_ctx *ctx,
+        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_function_decl *func;
+    struct hlsl_type *type, *bool_type;
+    char *body;
+
+    static const char template[] =
+            "%s isnan(%s x)\n"
+            "{\n"
+            "    return (asuint(x) & 0x7fffffff) > 0x7f800000;\n"
+            "}";
+
+    if (hlsl_version_lt(ctx, 4, 0))
+    {
+        hlsl_fixme(ctx, loc, "isnan() below shader model 4.");
+        return false;
+    }
+
+    if (!elementwise_intrinsic_float_convert_args(ctx, params, loc))
+        return false;
+    type = params->args[0]->data_type;
+    bool_type = hlsl_change_base_type(ctx, type, HLSL_TYPE_BOOL);
+
+    if (!(body = hlsl_sprintf_alloc(ctx, template, bool_type->name, type->name)))
+        return false;
+
+    func = hlsl_compile_internal_function(ctx, "isnan", body);
+    vkd3d_free(body);
+    if (!func)
+        return false;
+
+    return !!add_user_call(ctx, func, params, loc);
+}
+
 static bool intrinsic_ldexp(struct hlsl_ctx *ctx,
         const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
 {
@@ -4451,6 +4486,47 @@ static bool intrinsic_modf(struct hlsl_ctx *ctx,
         return false;
 
     return !!add_user_call(ctx, func, params, loc);
+}
+
+static bool intrinsic_msad4(struct hlsl_ctx *ctx,
+        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_type *uint_type = hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT);
+    struct hlsl_type *vec4_type = hlsl_get_vector_type(ctx, HLSL_TYPE_UINT, 4);
+    struct hlsl_ir_node *args[HLSL_MAX_OPERANDS] = {0}, *reference, *source;
+    struct hlsl_ir_function_decl *func;
+    struct parse_initializer call;
+
+    static const char body[] =
+            "uint4 msad4_windows(uint2 s)\n"
+            "{\n"
+            "    return uint4(s.x, (s.x >> 8) | (s.y << 24), (s.x >> 16) | (s.y << 16), (s.x >> 24) | (s.y << 8));\n"
+            "}";
+
+    if (hlsl_version_lt(ctx, 5, 0))
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "msad4() requires shader model 5.0 or higher.");
+        return false;
+    }
+
+    if (!(reference = add_implicit_conversion(ctx, params->instrs, params->args[0], uint_type, loc))
+            || !(args[0] = add_implicit_conversion(ctx, params->instrs, reference, vec4_type, loc))
+            || !(source = add_implicit_conversion(ctx, params->instrs, params->args[1],
+                    hlsl_get_vector_type(ctx, HLSL_TYPE_UINT, 2), loc))
+            || !(args[2] = add_implicit_conversion(ctx, params->instrs, params->args[2], vec4_type, loc)))
+        return false;
+
+    if (!(func = hlsl_compile_internal_function(ctx, "msad4_windows", body)))
+        return false;
+    call = *params;
+    call.args = &source;
+    call.args_count = 1;
+    if (!add_user_call(ctx, func, &call, loc))
+        return false;
+    args[1] = node_from_block(params->instrs);
+
+    return !!add_expr(ctx, params->instrs, HLSL_OP3_MSAD, args, vec4_type, loc);
 }
 
 static bool intrinsic_mul(struct hlsl_ctx *ctx,
@@ -4737,6 +4813,27 @@ static bool intrinsic_refract(struct hlsl_ctx *ctx,
         return false;
 
     return !!add_user_call(ctx, func, params, loc);
+}
+
+static bool intrinsic_reversebits(struct hlsl_ctx *ctx,
+        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
+    struct hlsl_type *type;
+
+    if (hlsl_version_lt(ctx, 5, 0))
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "reversebits() requires shader model 5.0 or higher.");
+        return false;
+    }
+
+    if (!elementwise_intrinsic_uint_convert_args(ctx, params, loc))
+        return false;
+    type = hlsl_change_base_type(ctx, params->args[0]->data_type, HLSL_TYPE_UINT);
+
+    operands[0] = params->args[0];
+    return add_expr(ctx, params->instrs, HLSL_OP1_REVERSEBITS, operands, type, loc);
 }
 
 static bool intrinsic_round(struct hlsl_ctx *ctx,
@@ -5255,10 +5352,6 @@ static bool intrinsic_GetRenderTargetSampleCount(struct hlsl_ctx *ctx,
 {
     struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS] = {0};
 
-    if (ctx->profile->type != VKD3D_SHADER_TYPE_PIXEL || hlsl_version_lt(ctx, 4, 1))
-        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
-                "GetRenderTargetSampleCount() can only be used from a pixel shader using version 4.1 or higher.");
-
     hlsl_block_add_expr(ctx, params->instrs, HLSL_OP0_RASTERIZER_SAMPLE_COUNT,
             operands, hlsl_get_vector_type(ctx, HLSL_TYPE_UINT, 1), loc);
     return true;
@@ -5687,6 +5780,7 @@ intrinsic_functions[] =
     {"fwidth",                              1, true,  intrinsic_fwidth},
     {"isfinite",                            1, true,  intrinsic_isfinite},
     {"isinf",                               1, true,  intrinsic_isinf},
+    {"isnan",                               1, true,  intrinsic_isnan},
     {"ldexp",                               2, true,  intrinsic_ldexp},
     {"length",                              1, true,  intrinsic_length},
     {"lerp",                                3, true,  intrinsic_lerp},
@@ -5698,6 +5792,7 @@ intrinsic_functions[] =
     {"max",                                 2, true,  intrinsic_max},
     {"min",                                 2, true,  intrinsic_min},
     {"modf",                                2, true,  intrinsic_modf},
+    {"msad4",                               3, true,  intrinsic_msad4},
     {"mul",                                 2, true,  intrinsic_mul},
     {"noise",                               1, true,  intrinsic_noise},
     {"normalize",                           1, true,  intrinsic_normalize},
@@ -5706,6 +5801,7 @@ intrinsic_functions[] =
     {"rcp",                                 1, true,  intrinsic_rcp},
     {"reflect",                             2, true,  intrinsic_reflect},
     {"refract",                             3, true,  intrinsic_refract},
+    {"reversebits",                         1, true,  intrinsic_reversebits},
     {"round",                               1, true,  intrinsic_round},
     {"rsqrt",                               1, true,  intrinsic_rsqrt},
     {"saturate",                            1, true,  intrinsic_saturate},
@@ -6093,13 +6189,30 @@ static bool add_load_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block,
     if (object_type->sampler_dim == HLSL_SAMPLER_DIM_RAW_BUFFER)
         return add_raw_load_method_call(ctx, block, object, name, params, loc);
 
-    if (object_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
+    sampler_dim = hlsl_sampler_dim_count(object_type->sampler_dim);
+
+    if (object_type->class == HLSL_CLASS_UAV || object_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
     {
-        hlsl_fixme(ctx, loc, "Method '%s' for structured buffers.", name);
-        return false;
+        struct hlsl_ir_node *coords;
+
+        if (params->args_count != 1 && params->args_count != 2)
+        {
+            hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                    "Wrong number of arguments to method 'Load': expected between 1 and 2, but got %u.",
+                    params->args_count);
+            return false;
+        }
+        if (params->args_count == 2)
+        {
+            hlsl_fixme(ctx, loc, "Tiled resource status argument.");
+            return false;
+        }
+        if (!(coords = add_implicit_conversion(ctx, block, params->args[0],
+                hlsl_get_vector_type(ctx, HLSL_TYPE_UINT, sampler_dim), loc)))
+            return false;
+        return !!hlsl_block_add_index(ctx, block, object, coords, loc);
     }
 
-    sampler_dim = hlsl_sampler_dim_count(object_type->sampler_dim);
     offset_dim = hlsl_offset_dim_count(object_type->sampler_dim);
 
     multisampled = object_type->sampler_dim == HLSL_SAMPLER_DIM_2DMS
@@ -6444,6 +6557,7 @@ static bool add_getdimensions_method_call(struct hlsl_ctx *ctx, struct hlsl_bloc
         ARG_ELEMENT_COUNT,
         ARG_LEVEL_COUNT,
         ARG_SAMPLE_COUNT,
+        ARG_STRIDE,
         ARG_MAX_ARGS,
     };
     struct hlsl_ir_node *args[ARG_MAX_ARGS] = { 0 };
@@ -6472,14 +6586,10 @@ static bool add_getdimensions_method_call(struct hlsl_ctx *ctx, struct hlsl_bloc
         { HLSL_SAMPLER_DIM_2DMS, 3, { ARG_WIDTH, ARG_HEIGHT, ARG_SAMPLE_COUNT } },
         { HLSL_SAMPLER_DIM_2DMSARRAY, 4, { ARG_WIDTH, ARG_HEIGHT, ARG_ELEMENT_COUNT, ARG_SAMPLE_COUNT } },
         { HLSL_SAMPLER_DIM_BUFFER, 1, { ARG_WIDTH} },
+        { HLSL_SAMPLER_DIM_RAW_BUFFER, 1, { ARG_WIDTH } },
+        { HLSL_SAMPLER_DIM_STRUCTURED_BUFFER, 2, { ARG_WIDTH, ARG_STRIDE } },
     };
     const struct overload *o = NULL;
-
-    if (object_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
-    {
-        hlsl_fixme(ctx, loc, "Method '%s' for structured buffers.", name);
-        return false;
-    }
 
     uint_type = hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT);
     float_type = hlsl_get_scalar_type(ctx, HLSL_TYPE_FLOAT);
@@ -6527,6 +6637,26 @@ static bool add_getdimensions_method_call(struct hlsl_ctx *ctx, struct hlsl_bloc
                     "Unexpected number of arguments %u for %s.%s().", params->args_count, string->buffer, name);
             hlsl_release_string_buffer(ctx, string);
         }
+        return false;
+    }
+
+    if (object_type->sampler_dim == HLSL_SAMPLER_DIM_BUFFER || object_type->sampler_dim == HLSL_SAMPLER_DIM_RAW_BUFFER
+            || object_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
+    {
+        memset(&load_params, 0, sizeof(load_params));
+        load_params.type = HLSL_RESOURCE_RESINFO;
+        load_params.resource = object;
+        load_params.format = uint_type;
+        res_info = hlsl_block_add_resource_load(ctx, block, &load_params, loc);
+        if (!add_assignment(ctx, block, args[ARG_WIDTH], ASSIGN_OP_ASSIGN, res_info, false))
+            return false;
+        if (args[ARG_STRIDE] && !add_assignment(ctx, block, args[ARG_STRIDE], ASSIGN_OP_ASSIGN,
+                hlsl_block_add_uint_constant(ctx, block,
+                        hlsl_type_get_packed_size(object_type->e.resource.format), loc), false))
+            return false;
+
+        add_void_expr(ctx, block, loc);
+        return true;
     }
 
     if (!args[ARG_MIP_LEVEL])
@@ -6679,6 +6809,53 @@ static bool add_sample_grad_method_call(struct hlsl_ctx *ctx, struct hlsl_block 
     return true;
 }
 
+static bool add_lod_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
+        const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_resource_load_params load_params = {.type = HLSL_RESOURCE_LOD};
+    enum hlsl_sampler_dim dim = object->data_type->sampler_dim;
+    const struct hlsl_type *sampler_type;
+    struct hlsl_ir_node *lod;
+    unsigned int coord_dim;
+
+    if (params->args_count != 2)
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                "Wrong number of arguments to method '%s': expected 2, but got %u.", name, params->args_count);
+        return false;
+    }
+
+    sampler_type = params->args[0]->data_type;
+    if (sampler_type->class != HLSL_CLASS_SAMPLER)
+    {
+        struct vkd3d_string_buffer *string;
+
+        if ((string = hlsl_type_to_string(ctx, sampler_type)))
+            hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
+                    "Wrong type for argument 0 of %s(): expected 'sampler', but got '%s'.", name, string->buffer);
+        hlsl_release_string_buffer(ctx, string);
+        return false;
+    }
+
+    if (ctx->profile->type != VKD3D_SHADER_TYPE_PIXEL || hlsl_version_lt(ctx, 4, 1))
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "%s() can only be used from a pixel shader using version 4.1 or higher.", name);
+
+    coord_dim = hlsl_sampler_dim_count(dim);
+    if (dim == HLSL_SAMPLER_DIM_1DARRAY || dim == HLSL_SAMPLER_DIM_2DARRAY || dim == HLSL_SAMPLER_DIM_CUBEARRAY)
+        --coord_dim;
+    if (!(load_params.coords = add_implicit_conversion(ctx, block, params->args[1],
+            hlsl_get_vector_type(ctx, HLSL_TYPE_FLOAT, coord_dim), loc)))
+        return false;
+
+    load_params.format = hlsl_get_vector_type(ctx, HLSL_TYPE_FLOAT, 2);
+    load_params.resource = object;
+    load_params.sampler = params->args[0];
+    lod = hlsl_block_add_resource_load(ctx, block, &load_params, loc);
+    return !!hlsl_block_add_swizzle(ctx, block, !strcmp(name, "CalculateLevelOfDetail")
+            ? HLSL_SWIZZLE(X, X, X, X) : HLSL_SWIZZLE(Y, Y, Y, Y), 1, lod, loc);
+}
+
 static bool add_store_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
         const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
 {
@@ -6717,6 +6894,148 @@ static bool add_store_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block
     hlsl_cleanup_deref(&resource_deref);
 
     return true;
+}
+
+static bool add_interlocked_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
+        const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_type *uint_type = hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT), *value_type = uint_type;
+    struct hlsl_ir_node *offset, *compare = NULL, *value, *original, *interlocked;
+    struct hlsl_deref resource_deref;
+    unsigned int count, i;
+
+    static const struct
+    {
+        const char *name;
+        enum hlsl_interlocked_op op;
+        unsigned int min_args, max_args;
+    }
+    methods[] =
+    {
+        { "InterlockedAdd",             HLSL_INTERLOCKED_ADD,       2, 3 },
+        { "InterlockedAnd",             HLSL_INTERLOCKED_AND,       2, 3 },
+        { "InterlockedCompareExchange", HLSL_INTERLOCKED_CMP_EXCH,  4, 4 },
+        { "InterlockedCompareStore",    HLSL_INTERLOCKED_CMP_EXCH,  3, 3 },
+        { "InterlockedExchange",        HLSL_INTERLOCKED_EXCH,      3, 3 },
+        { "InterlockedMax",             HLSL_INTERLOCKED_MAX,       2, 3 },
+        { "InterlockedMin",             HLSL_INTERLOCKED_MIN,       2, 3 },
+        { "InterlockedOr",              HLSL_INTERLOCKED_OR,        2, 3 },
+        { "InterlockedXor",             HLSL_INTERLOCKED_XOR,       2, 3 },
+    };
+
+    for (i = 0; strcmp(name, methods[i].name); ++i)
+        VKD3D_ASSERT(i + 1 < ARRAY_SIZE(methods));
+
+    if (params->args_count < methods[i].min_args || params->args_count > methods[i].max_args)
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                "Wrong number of arguments to method '%s': expected from %u to %u, but got %u.",
+                name, methods[i].min_args, methods[i].max_args, params->args_count);
+        return false;
+    }
+
+    count = methods[i].op == HLSL_INTERLOCKED_CMP_EXCH ? 3 : 2;
+    value = params->args[count - 1];
+    original = params->args_count > count ? params->args[count] : NULL;
+
+    if ((methods[i].op == HLSL_INTERLOCKED_MAX || methods[i].op == HLSL_INTERLOCKED_MIN)
+            && hlsl_is_numeric_type(value->data_type) && value->data_type->e.numeric.type != HLSL_TYPE_UINT
+            && value->data_type->e.numeric.type != HLSL_TYPE_MIN16UINT && value->data_type->e.numeric.type != HLSL_TYPE_BOOL)
+        value_type = hlsl_get_scalar_type(ctx, HLSL_TYPE_INT);
+
+    if (!(offset = add_implicit_conversion(ctx, block, params->args[0], uint_type, loc))
+            || !(value = add_implicit_conversion(ctx, block, value, value_type, loc))
+            || (count == 3 && !(compare = add_implicit_conversion(ctx, block, params->args[1], uint_type, loc))))
+        return false;
+
+    if (!hlsl_init_deref_from_index_chain(ctx, &resource_deref, object))
+        return false;
+    interlocked = hlsl_new_interlocked(ctx, methods[i].op, original ? uint_type : NULL,
+            &resource_deref, offset, compare, value, loc);
+    hlsl_cleanup_deref(&resource_deref);
+    if (!interlocked)
+        return false;
+    hlsl_block_add_instr(block, interlocked);
+
+    if (original)
+    {
+        if (original->data_type->modifiers & HLSL_MODIFIER_CONST)
+            hlsl_error(ctx, &original->loc, VKD3D_SHADER_ERROR_HLSL_MODIFIES_CONST,
+                    "Output argument to '%s' is const.", name);
+        if (!add_assignment(ctx, block, original, ASSIGN_OP_ASSIGN, interlocked, true))
+            return false;
+    }
+
+    add_void_expr(ctx, block, loc);
+    return true;
+}
+
+static struct hlsl_ir_node *add_counter_access(struct hlsl_ctx *ctx, struct hlsl_block *block,
+        struct hlsl_ir_node *object, enum hlsl_interlocked_op op, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_deref resource_deref;
+    struct hlsl_ir_node *counter;
+
+    if (!hlsl_init_deref_from_index_chain(ctx, &resource_deref, object))
+        return NULL;
+    counter = hlsl_new_interlocked(ctx, op, hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT),
+            &resource_deref, NULL, NULL, NULL, loc);
+    hlsl_cleanup_deref(&resource_deref);
+    if (counter)
+        hlsl_block_add_instr(block, counter);
+    return counter;
+}
+
+static bool add_counter_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
+        const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    if (params->args_count)
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                "Wrong number of arguments to method '%s': expected 0.", name);
+        return false;
+    }
+
+    return !!add_counter_access(ctx, block, object, !strcmp(name, "IncrementCounter")
+            ? HLSL_INTERLOCKED_INC_COUNTER : HLSL_INTERLOCKED_DEC_COUNTER, loc);
+}
+
+static bool add_uav_append_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
+        const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_node *counter, *element, *value;
+
+    if (params->args_count != 1)
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                "Wrong number of arguments to method '%s': expected 1.", name);
+        return false;
+    }
+
+    if (!(value = add_implicit_conversion(ctx, block, params->args[0], object->data_type->e.resource.format, loc))
+            || !(counter = add_counter_access(ctx, block, object, HLSL_INTERLOCKED_INC_COUNTER, loc))
+            || !(element = hlsl_block_add_index(ctx, block, object, counter, loc))
+            || !add_assignment(ctx, block, element, ASSIGN_OP_ASSIGN, value, false))
+        return false;
+
+    add_void_expr(ctx, block, loc);
+    return true;
+}
+
+static bool add_uav_consume_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
+        const char *name, const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+{
+    struct hlsl_ir_node *counter;
+
+    if (params->args_count)
+    {
+        hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_WRONG_PARAMETER_COUNT,
+                "Wrong number of arguments to method '%s': expected 0.", name);
+        return false;
+    }
+
+    return (counter = add_counter_access(ctx, block, object, HLSL_INTERLOCKED_DEC_COUNTER, loc))
+            && hlsl_block_add_index(ctx, block, object, counter, loc);
 }
 
 static bool add_so_append_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, struct hlsl_ir_node *object,
@@ -6774,6 +7093,8 @@ static const struct method_function
 }
 texture_methods[] =
 {
+    { "CalculateLevelOfDetail",          add_lod_method_call, "00111111001000" },
+    { "CalculateLevelOfDetailUnclamped", add_lod_method_call, "00111111001000" },
     { "Gather",             add_gather_method_call,        "00010101001000" },
     { "GatherAlpha",        add_gather_method_call,        "00010101001000" },
     { "GatherBlue",         add_gather_method_call,        "00010101001000" },
@@ -6785,7 +7106,7 @@ texture_methods[] =
     { "GatherGreen",        add_gather_method_call,        "00010101001000" },
     { "GatherRed",          add_gather_method_call,        "00010101001000" },
 
-    { "GetDimensions",      add_getdimensions_method_call, "00111111111110" },
+    { "GetDimensions",      add_getdimensions_method_call, "00111111111111" },
 
     { "Load",               add_load_method_call,          "00111011110111" },
     { "Load2",              add_raw_load_method_call,      "00000000000001" },
@@ -6800,8 +7121,36 @@ texture_methods[] =
     { "SampleLevel",        add_sample_lod_method_call,    "00111111001000" },
 };
 
+static const struct method_function uav_append_methods[] =
+{
+    { "Append",        add_uav_append_method_call,    "00000000000010" },
+    { "GetDimensions", add_getdimensions_method_call, "00000000000010" },
+};
+
+static const struct method_function uav_consume_methods[] =
+{
+    { "Consume",       add_uav_consume_method_call,   "00000000000010" },
+    { "GetDimensions", add_getdimensions_method_call, "00000000000010" },
+};
+
 static const struct method_function uav_methods[] =
 {
+    { "DecrementCounter",           add_counter_method_call,       "00000000000010" },
+    { "GetDimensions",              add_getdimensions_method_call, "00111011000111" },
+    { "IncrementCounter",           add_counter_method_call,       "00000000000010" },
+    { "InterlockedAdd",             add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedAnd",             add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedCompareExchange", add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedCompareStore",    add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedExchange",        add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedMax",             add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedMin",             add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedOr",              add_interlocked_method_call,   "00000000000001" },
+    { "InterlockedXor",             add_interlocked_method_call,   "00000000000001" },
+    { "Load",                       add_load_method_call,          "00111011000111" },
+    { "Load2",                      add_raw_load_method_call,      "00000000000001" },
+    { "Load3",                      add_raw_load_method_call,      "00000000000001" },
+    { "Load4",                      add_raw_load_method_call,      "00000000000001" },
     { "Store",  add_store_method_call, "00000000000001" },
     { "Store2", add_store_method_call, "00000000000001" },
     { "Store3", add_store_method_call, "00000000000001" },
@@ -6852,8 +7201,15 @@ static bool add_method_call(struct hlsl_ctx *ctx, struct hlsl_block *block, stru
     }
     else if (object_type->class == HLSL_CLASS_UAV)
     {
-        method = bsearch(name, uav_methods, ARRAY_SIZE(uav_methods), sizeof(*method),
-                object_method_function_name_compare);
+        if (object_type->e.resource.uav_access == HLSL_UAV_APPEND)
+            method = bsearch(name, uav_append_methods, ARRAY_SIZE(uav_append_methods), sizeof(*method),
+                    object_method_function_name_compare);
+        else if (object_type->e.resource.uav_access == HLSL_UAV_CONSUME)
+            method = bsearch(name, uav_consume_methods, ARRAY_SIZE(uav_consume_methods), sizeof(*method),
+                    object_method_function_name_compare);
+        else
+            method = bsearch(name, uav_methods, ARRAY_SIZE(uav_methods), sizeof(*method),
+                    object_method_function_name_compare);
 
         if (method && method->valid_dims[object_type->sampler_dim] != '1')
             method = NULL;
@@ -7141,7 +7497,9 @@ static void validate_uav_type(struct hlsl_ctx *ctx, enum hlsl_sampler_dim dim,
     struct state_block_index state_block_index;
 }
 
+%token KW_APPENDSTRUCTUREDBUFFER
 %token KW_BLENDSTATE
+%token KW_CONSUMESTRUCTUREDBUFFER
 %token KW_BREAK
 %token KW_BUFFER
 %token KW_BYTEADDRESSBUFFER
@@ -8625,6 +8983,18 @@ type_no_void:
             type = hlsl_new_array_type(ctx, $3, $5, $1);
             $$ = hlsl_type_clone(ctx, type, 0, HLSL_MODIFIER_CONST);
         }
+    | KW_APPENDSTRUCTUREDBUFFER '<' resource_format '>'
+        {
+            validate_uav_type(ctx, HLSL_SAMPLER_DIM_STRUCTURED_BUFFER, $3, &@3);
+            $$ = hlsl_new_uav_type(ctx, HLSL_SAMPLER_DIM_STRUCTURED_BUFFER, $3, false);
+            $$->e.resource.uav_access = HLSL_UAV_APPEND;
+        }
+    | KW_CONSUMESTRUCTUREDBUFFER '<' resource_format '>'
+        {
+            validate_uav_type(ctx, HLSL_SAMPLER_DIM_STRUCTURED_BUFFER, $3, &@3);
+            $$ = hlsl_new_uav_type(ctx, HLSL_SAMPLER_DIM_STRUCTURED_BUFFER, $3, false);
+            $$->e.resource.uav_access = HLSL_UAV_CONSUME;
+        }
     | KW_RWBYTEADDRESSBUFFER
         {
             $$ = hlsl_new_uav_type(ctx, HLSL_SAMPLER_DIM_RAW_BUFFER, hlsl_get_scalar_type(ctx, HLSL_TYPE_UINT), false);
@@ -9229,6 +9599,8 @@ var_modifiers:
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_PRECISE, &@1);
             else if (!strcmp($1, "single"))
                 $$ = add_modifiers(ctx, $2, HLSL_MODIFIER_SINGLE, &@1);
+            else if (!strcmp($1, "sample"))
+                $$ = add_modifiers(ctx, $2, HLSL_STORAGE_SAMPLE, &@1);
             else
                 hlsl_error(ctx, &@1, VKD3D_SHADER_ERROR_HLSL_UNKNOWN_MODIFIER,
                         "Unknown modifier %s.", debugstr_a($1));

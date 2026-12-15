@@ -17,6 +17,7 @@ extern void func_ImageListStatistics(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
+extern void func_ListViewFirstPaint(void);
 extern void func_ListViewFocusCues(void);
 extern void func_StatusBarHeight(void);
 extern void func_ListViewGroups(void);
@@ -76,6 +77,7 @@ const struct test winetest_testlist[] =
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },
+    { "ListViewFirstPaint", func_ListViewFirstPaint },
     { "ListViewFocusCues", func_ListViewFocusCues },
     { "StatusBarHeight", func_StatusBarHeight },
     { "ListViewGroups", func_ListViewGroups },

@@ -29,6 +29,7 @@ typedef struct _SETUP_FRAME
     HBITMAP hWatermark;
     SIZE Watermark;
     INT Corner;
+    SIZE Client;
     HICON hShellIcon;
     HICON hShellSmallIcon;
 } SETUP_FRAME;
@@ -603,6 +604,23 @@ FrameCenter(
                  0, 0, SWP_NOSIZE);
 }
 
+/* A theme with a taller title bar takes the height from the page */
+static VOID
+FrameKeepClient(
+    _In_ HWND hwnd)
+{
+    RECT rcClient, rcWindow;
+
+    GetClientRect(hwnd, &rcClient);
+    if (IsIconic(hwnd) || (rcClient.right == Frame.Client.cx && rcClient.bottom == Frame.Client.cy))
+        return;
+    GetWindowRect(hwnd, &rcWindow);
+    SetWindowPos(hwnd, NULL, 0, 0,
+                 rcWindow.right - rcWindow.left + Frame.Client.cx - rcClient.right,
+                 rcWindow.bottom - rcWindow.top + Frame.Client.cy - rcClient.bottom,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static INT_PTR CALLBACK
 SetupFrameProc(
     _In_ HWND hwnd,
@@ -663,6 +681,9 @@ SetupFrameProc(
             }
             SetupApplyDialogFont(hwnd);
 
+            GetClientRect(hwnd, &rc);
+            Frame.Client.cx = rc.right;
+            Frame.Client.cy = rc.bottom;
             FrameCenter(hwnd);
             Frame.First = FrameNextPage(0);
             Page = (Frame.Restart >= 0) ? Frame.Restart : Frame.First;
@@ -677,6 +698,7 @@ SetupFrameProc(
 
         case WM_THEMECHANGED:
             FrameSetIcons(hwnd);
+            FrameKeepClient(hwnd);
             break;
 
         case WM_ACTIVATE:

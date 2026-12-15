@@ -14,6 +14,7 @@
 #include <libernt/dwmframe.h>
 #include <libernt/lntspi.h>
 #include <libernt/undocuser.h>
+#include <algorithm>
 #include <cmath>
 
 #include <set>
@@ -519,6 +520,31 @@ KdeFont(const std::wstring &Text, LOGFONTW &Font)
     return true;
 }
 
+/* SPI_GETNONCLIENTMETRICS reports the width that follows from the caption height, not the stored one */
+void
+KeepStoredCaptionWidth(NONCLIENTMETRICSW &Metrics)
+{
+    WCHAR Text[32];
+    DWORD Size = sizeof(Text);
+    LONG Width;
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics", L"CaptionWidth", RRF_RT_REG_SZ, NULL,
+                     Text, &Size) != ERROR_SUCCESS ||
+        (Width = _wtol(Text)) == 0)
+    {
+        return;
+    }
+    if (Width < 0)
+    {
+        HDC Dc = GetDC(NULL);
+
+        Width = MulDiv(-Width, Dc ? GetDeviceCaps(Dc, LOGPIXELSX) : 96, 1440);
+        if (Dc)
+            ReleaseDC(NULL, Dc);
+    }
+    Metrics.iCaptionWidth = Width;
+}
+
 void
 SetSystemFonts(const SavedFonts &Fonts, UINT &Changed)
 {
@@ -530,6 +556,7 @@ SetSystemFonts(const SavedFonts &Fonts, UINT &Changed)
     Metrics.cbSize = sizeof(Metrics);
     if (memcmp(&Metrics, &Current, sizeof(Metrics)))
     {
+        KeepStoredCaptionWidth(Metrics);
         SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_UPDATEINIFILE);
         Changed |= 1;
     }
@@ -657,7 +684,9 @@ PublishMenuGlass(VOID)
     HLNTSTYLE Style = NULL;
     HBITMAP Frame = NULL;
     BITMAP Bitmap;
-    ULONG Blur = 0, Saturation = 0, Alpha = 0, Pixel = 0, Luma = 0;
+    ULONG Blur = 0, Saturation = 0, Alpha = 0, Pixel = 0;
+    std::vector<RECT> Cells;
+    std::vector<ULONG> Luma;
     COLORREF Tint;
 
     if (!Glass)
@@ -703,11 +732,13 @@ PublishMenuGlass(VOID)
                                                           LNT_GLASS_GRID_ROWS);
                 Cell.bottom = Monitor.rcMonitor.top + MulDiv(Monitor.rcMonitor.bottom - Monitor.rcMonitor.top, Row + 1,
                                                              LNT_GLASS_GRID_ROWS);
-                Luma = 500;
-                LntThemeGetWallpaperLuma(Style, &Cell, &Luma);
-                Glass->bLuma[Row][Column] = (BYTE)((std::min)((ULONG)LNT_GLASS_LUMA_MAX, Luma) / 4);
+                Cells.push_back(Cell);
             }
         }
+        WallpaperLumaCells(Style, &Monitor.rcMonitor, Cells, Luma);
+        for (size_t Index = 0; Index < Luma.size(); Index++)
+            Glass->bLuma[Index / LNT_GLASS_GRID_COLUMNS][Index % LNT_GLASS_GRID_COLUMNS] =
+                (BYTE)((std::min)((ULONG)LNT_GLASS_LUMA_MAX, Luma[Index]) / 4);
     }
     if (Frame)
         DeleteObject(Frame);
@@ -917,6 +948,7 @@ PublishDesktopEffects(VOID)
     HWND Desktop = GetDesktopWindow(), Shell;
     HLNTSTYLE Style = NULL;
     Config Settings;
+    ULONG Duration;
     BOOL Dim;
 
     if (LntThemeOpenActiveStyle(0, &Style) == S_OK && Style)
@@ -939,6 +971,10 @@ PublishDesktopEffects(VOID)
         SetPropW(Desktop, DWM_PROP_GLASS_CLIP, (HANDLE)1);
     else
         RemovePropW(Desktop, DWM_PROP_GLASS_CLIP);
+    if (ReadOption(LntOptionAnimationDuration, Duration))
+        SetPropW(Desktop, DWM_PROP_ANIMATION_SCALE, (HANDLE)(ULONG_PTR)Duration);
+    else
+        RemovePropW(Desktop, DWM_PROP_ANIMATION_SCALE);
     PublishMenuTransition(Desktop, Settings);
     PublishWindowTransition(Desktop, Settings, "window-open", DWM_PROP_OPEN_TRANSITION, DWM_PROP_OPEN_TRANSITION_CURVE);
     PublishWindowTransition(Desktop, Settings, "window-close", DWM_PROP_CLOSE_TRANSITION, DWM_PROP_CLOSE_TRANSITION_CURVE);
@@ -954,17 +990,53 @@ PaintThreadWindow(HWND Window, LPARAM Param)
 
 struct CompositionHold
 {
-    CompositionHold() { SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1)); }
+    CompositionHold() { Renew(); }
     ~CompositionHold()
     {
         EnumThreadWindows(GetCurrentThreadId(), PaintThreadWindow, 0);
         RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
     }
+    static void Renew()
+    {
+        SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1));
+    }
 };
 
-void
-BroadcastThemeChange(VOID)
+struct ThemeChange
 {
+    WPARAM Name;
+    bool Hold;
+};
+
+BOOL CALLBACK
+TellChildThemeChanged(HWND Window, LPARAM)
+{
+    SendNotifyMessageW(Window, WM_THEMECHANGED, 0, 0);
+    return TRUE;
+}
+
+BOOL CALLBACK
+TellThemeChanged(HWND Window, LPARAM Param)
+{
+    const ThemeChange *Change = (const ThemeChange *)Param;
+
+    if (Change->Hold)
+        CompositionHold::Renew();
+    /* A request that times out is taken back from a window that did not read it yet */
+    if (!SendMessageTimeoutW(Window, WM_THEMECHANGED, Change->Name, 0, SMTO_ABORTIFHUNG, 2000, NULL) &&
+        GetLastError() == ERROR_TIMEOUT)
+    {
+        SendNotifyMessageW(Window, WM_THEMECHANGED, Change->Name, 0);
+    }
+    if (Window != GetDesktopWindow())
+        EnumChildWindows(Window, TellChildThemeChanged, 0);
+    return TRUE;
+}
+
+void
+BroadcastThemeChange(bool Hold = false)
+{
+    LARGE_INTEGER Now;
     UINT Fonts = 0;
     HKEY Key;
 
@@ -979,12 +1051,18 @@ BroadcastThemeChange(VOID)
         RegCloseKey(Key);
     }
     DwmSettingsNotifyThemeChange();
-    SendMessageTimeoutW(HWND_BROADCAST, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL);
+    QueryPerformanceCounter(&Now);
+    const ThemeChange Change = { LNT_THEME_CHANGE_NAMED | Now.LowPart, Hold };
+    TellThemeChanged(GetDesktopWindow(), (LPARAM)&Change);
+    EnumWindows(TellThemeChanged, (LPARAM)&Change);
+    if (Hold)
+        CompositionHold::Renew();
     if (Fonts & 1)
     {
         NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
 
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+        KeepStoredCaptionWidth(Metrics);
         SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_SENDCHANGE);
     }
     if (Fonts & 2)
@@ -1266,7 +1344,7 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
     {
         CompositionHold Hold;
 
-        BroadcastThemeChange();
+        BroadcastThemeChange(true);
     }
     return S_OK;
 }
@@ -1382,6 +1460,32 @@ LntThemeSetPart(LNT_THEME_KIND Kind, PCWSTR Id)
     return S_OK;
 }
 
+void
+LntTheme::NotifyThemeChange(void)
+{
+    BroadcastThemeChange();
+}
+
+bool
+LntTheme::ReadThemeModes(const std::wstring &Id, std::wstring (&Modes)[2])
+{
+    static const char *const Names[2] = { "Light", "Dark" };
+    std::wstring Package;
+    Config Defaults;
+
+    if (Id.empty() || Id.find_first_of(L"\\/:") != std::wstring::npos || Id == L"." || Id == L".." ||
+        !FindPackage(L"plasma\\look-and-feel\\" + Id, Package) || !Defaults.LoadFile(Package + L"\\contents\\defaults"))
+        return false;
+    for (int Mode = 0; Mode < 2; Mode++)
+    {
+        Modes[Mode] = Utf8ToWide(Defaults.String("LiberNT:Mode", Names[Mode], std::string()));
+        if (Modes[Mode].empty() || Modes[Mode].find_first_of(L"\\/:") != std::wstring::npos || Modes[Mode] == L"." ||
+            Modes[Mode] == L".." || !FindPackage(L"plasma\\look-and-feel\\" + Modes[Mode], Package))
+            return false;
+    }
+    return !_wcsicmp(Id.c_str(), Modes[0].c_str()) || !_wcsicmp(Id.c_str(), Modes[1].c_str());
+}
+
 static LNT_LAUNCHER
 LayoutLauncher(const std::string &Script)
 {
@@ -1455,6 +1559,7 @@ LayoutPanels(const std::string &Script, std::vector<LayoutPanel> &Panels)
         Panel.Layout.LengthMode = LntPanelLengthFill;
         Panel.Layout.Alignment = LntPanelAlignCenter;
         Panel.Layout.Height = 0;
+        Panel.Layout.Flags = 0;
         for (auto It = std::sregex_iterator(Script.begin(), Script.end(), Assignment); It != std::sregex_iterator(); ++It)
         {
             Name = (*It)[1].str();
@@ -1478,30 +1583,106 @@ LayoutPanels(const std::string &Script, std::vector<LayoutPanel> &Panels)
     }
 }
 
+static void
+CachedLayoutPanels(const std::string &Script, std::vector<LayoutPanel> &Panels)
+{
+    static SRWLOCK Lock = SRWLOCK_INIT;
+    static std::string KnownScript;
+    static std::vector<LayoutPanel> KnownPanels;
+    std::string ParsedScript;
+    std::vector<LayoutPanel> Parsed;
+    bool Known;
+
+    AcquireSRWLockShared(&Lock);
+    Known = !KnownScript.empty() && KnownScript == Script;
+    try
+    {
+        if (Known)
+            Panels = KnownPanels;
+    }
+    catch (...)
+    {
+        ReleaseSRWLockShared(&Lock);
+        throw;
+    }
+    ReleaseSRWLockShared(&Lock);
+    if (Known)
+        return;
+    LayoutPanels(Script, Panels);
+    ParsedScript = Script;
+    Parsed = Panels;
+    AcquireSRWLockExclusive(&Lock);
+    KnownScript.swap(ParsedScript);
+    KnownPanels.swap(Parsed);
+    ReleaseSRWLockExclusive(&Lock);
+}
+
+static bool
+ApplyPanelOptions(LNT_PANEL_LAYOUT &Layout)
+{
+    ULONG Alignment, Length, Height;
+    const bool HasAlignment = ReadOption(LntOptionPanelAlignment, Alignment);
+    const bool HasLength = ReadOption(LntOptionPanelLength, Length);
+    const bool HasHeight = ReadOption(LntOptionPanelHeight, Height);
+
+    if (LntPanelIsDock(&Layout))
+        Layout.Flags |= LNT_PANEL_THEME_DOCK;
+    if (!HasAlignment && !HasLength && !HasHeight)
+        return false;
+    if (HasAlignment)
+        Layout.Alignment = (LNT_PANEL_ALIGNMENT)Alignment;
+    else if (Layout.LengthMode == LntPanelLengthFill)
+        Layout.Alignment = LntPanelAlignLeft;
+    if (HasLength)
+        Layout.LengthMode = (LNT_PANEL_LENGTH)Length;
+    if (HasHeight)
+        Layout.Height = (INT)Height;
+    else if (Layout.Height <= 0)
+        Layout.Height = LNT_PANEL_HEIGHT_DEFAULT;
+    Layout.Flags |= LNT_PANEL_CUSTOMIZED;
+    return true;
+}
+
+static bool
+ActivePanel(std::vector<LayoutPanel> &Panels, LNT_PANEL_LAYOUT &Layout)
+{
+    std::string Script;
+    std::wstring Id;
+    bool Described = false;
+
+    Layout.Location = LntPanelBottom;
+    Layout.LengthMode = LntPanelLengthFill;
+    Layout.Alignment = LntPanelAlignCenter;
+    Layout.Height = 0;
+    Layout.Flags = 0;
+    if (ActiveLayoutScript(Script))
+    {
+        CachedLayoutPanels(Script, Panels);
+        Described = !Panels.empty() || Script.find("org.kde.plasma.desktop.defaultPanel") != std::string::npos;
+        if (!Panels.empty())
+            Layout = Panels[0].Layout;
+    }
+    else if (ReadSelection(LNT_THEME_VALUE_LAYOUT, Id) && Id == LNT_LAYOUT_CLASSIC)
+    {
+        return false;
+    }
+    return ApplyPanelOptions(Layout) || Described;
+}
+
 extern "C" HRESULT WINAPI
 LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout)
 {
-    std::string Script;
-
     if (!Layout)
         return E_INVALIDARG;
     try
     {
         std::vector<LayoutPanel> Panels;
+        LNT_PANEL_LAYOUT Active;
 
-        if (!ActiveLayoutScript(Script))
+        if (!ActivePanel(Panels, Active))
             return S_FALSE;
-        Layout->Location = LntPanelBottom;
-        Layout->LengthMode = LntPanelLengthFill;
-        Layout->Alignment = LntPanelAlignCenter;
-        Layout->Height = 0;
-        LayoutPanels(Script, Panels);
-        if (!Panels.empty())
-        {
-            *Layout = Panels[0].Layout;
-            return S_OK;
-        }
-        return Script.find("org.kde.plasma.desktop.defaultPanel") != std::string::npos ? S_OK : S_FALSE;
+        *Layout = Active;
+        return S_OK;
     }
     catch (...)
     {
@@ -1509,34 +1690,62 @@ LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout)
     }
 }
 
+static bool
+ApplyTrayOption(const LNT_PANEL_LAYOUT &Dock, const std::vector<LayoutPanel> &Panels, size_t Holder,
+                LNT_PANEL_LAYOUT &Layout, UINT &Index)
+{
+    const bool Separate = Holder && Holder < Panels.size();
+    ULONG Placement;
+
+    if (!ReadOption(LntOptionTrayPlacement, Placement))
+    {
+        if (!(Dock.Flags & LNT_PANEL_CUSTOMIZED) || Holder == Panels.size())
+            return false;
+        Placement = !Separate ? LntTrayJoined
+                    : Panels[Holder].Layout.Alignment == LntPanelAlignLeft ? LntTrayLeftCorner : LntTrayRightCorner;
+    }
+    Layout = Dock;
+    Index = 0;
+    if (Placement == LntTrayJoined)
+        return true;
+    Index = Separate ? (UINT)Holder : 1;
+    if (Dock.Alignment == LntPanelAlignCenter)
+        Layout.Alignment = Placement == LntTrayLeftCorner ? LntPanelAlignLeft : LntPanelAlignRight;
+    else
+        Layout.Alignment = Dock.Alignment == LntPanelAlignLeft ? LntPanelAlignRight : LntPanelAlignLeft;
+    Layout.LengthMode = LntPanelLengthFit;
+    return true;
+}
+
 extern "C" HRESULT WINAPI
 LntThemeGetActiveWidgetPanel(PCWSTR Widget, PLNT_PANEL_LAYOUT Layout, PUINT Index)
 {
-    std::string Script;
-
     if (!Widget || !Layout || !Index)
         return E_INVALIDARG;
     try
     {
         std::vector<LayoutPanel> Panels;
         std::string Name = WideToUtf8(Widget);
+        const bool Tray = Name == "org.kde.plasma.systemtray" || Name == "org.kde.plasma.digitalclock";
+        LNT_PANEL_LAYOUT Dock;
+        size_t Holder;
 
-        if (!ActiveLayoutScript(Script))
+        if (!ActivePanel(Panels, Dock))
             return S_FALSE;
-        LayoutPanels(Script, Panels);
-        for (size_t Panel = 0; Panel < Panels.size(); ++Panel)
+        for (Holder = 0; Holder < Panels.size(); ++Holder)
         {
-            for (const std::string &Held : Panels[Panel].Widgets)
-            {
-                if (Held == Name)
-                {
-                    *Layout = Panels[Panel].Layout;
-                    *Index = (UINT)Panel;
-                    return S_OK;
-                }
-            }
+            const std::vector<std::string> &Held = Panels[Holder].Widgets;
+
+            if (std::find(Held.begin(), Held.end(), Name) != Held.end())
+                break;
         }
-        return S_FALSE;
+        if (Tray && LntPanelIsDock(&Dock) && ApplyTrayOption(Dock, Panels, Holder, *Layout, *Index))
+            return S_OK;
+        if (Holder == Panels.size())
+            return S_FALSE;
+        *Layout = Holder ? Panels[Holder].Layout : Dock;
+        *Index = (UINT)Holder;
+        return S_OK;
     }
     catch (...)
     {
@@ -1578,7 +1787,9 @@ LntThemeOpenLayoutStyle(DWORD Flags, HLNTSTYLE *Style)
     *Style = NULL;
     try
     {
-        if (!ActiveLayoutPackage(Id, Script) || !FindPackage(L"plasma\\look-and-feel\\" + Id, Package) ||
+        if (!ActiveLayoutPackage(Id, Script))
+            Id = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK ? L"org.libernt.earzudark" : L"org.libernt.default";
+        if (!FindPackage(L"plasma\\look-and-feel\\" + Id, Package) ||
             !Defaults.LoadFile(Package + L"\\contents\\defaults"))
             return S_FALSE;
         StyleName = Utf8ToWide(Defaults.String("plasmarc][Theme", "name", std::string()));

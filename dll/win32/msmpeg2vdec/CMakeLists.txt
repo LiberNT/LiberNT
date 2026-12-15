@@ -21,6 +21,7 @@ list(APPEND SOURCE
     main.c
     ffmpeg.c
     ffmpeg_runtime.c
+    rsrc.rc
     ${WINEGSTREAMER_DIR}/aac_decoder.c
     ${WINEGSTREAMER_DIR}/video_decoder.c
     ${WINEGSTREAMER_DIR}/wg_sample.c)

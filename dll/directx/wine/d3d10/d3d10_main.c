@@ -197,7 +197,11 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         }
     }
 
+#ifdef __REACTOS__
+    hr = RosD3D10CoreCreateDevice(adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+#else
     hr = D3D10CoreCreateDevice(factory, adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+#endif
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))

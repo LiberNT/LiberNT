@@ -265,6 +265,12 @@ VOID ARPReceive(
         return;
     }
 
+    if (Header->HWAddrLen != Interface->AddressLength || Header->ProtoAddrLen != sizeof(ULONG)) {
+        TI_DbgPrint(DEBUG_ARP, ("Wrong ARP address lengths (%u, %u).\n", Header->HWAddrLen, Header->ProtoAddrLen));
+        Packet->Free(Packet);
+        return;
+    }
+
     DataSize = (2 * Header->HWAddrLen) + (2 * Header->ProtoAddrLen);
     DataBuffer = ExAllocatePool(NonPagedPool,
                                 DataSize);

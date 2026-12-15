@@ -639,6 +639,9 @@ UefiNetLoadNicDrivers(VOID)
     if (UefiGetNetworkStageMask(NULL) & NET_STAGE_SNP)
         return TRUE;
 
+    if (NicSnpAttach())
+        return TRUE;
+
     UefiNetReportMissingAdapter();
     return FALSE;
 }

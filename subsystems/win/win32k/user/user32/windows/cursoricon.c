@@ -1114,12 +1114,16 @@ get_best_icon_file_offset(
     _In_ int cyDesired,
     _In_ BOOL bIcon,
     _In_ DWORD fuLoad,
-    _Out_ POINT *ptHotSpot
+    _Out_ POINT *ptHotSpot,
+    _Out_ DWORD *pcbImage
 )
 {
     const CURSORICONFILEDIRENTRY *entry;
 
     entry = get_best_icon_file_entry((CURSORICONFILEDIR *) dir, dwFileSize, cxDesired, cyDesired, bIcon, fuLoad);
+
+    if(!entry)
+        return 0;
 
     if(ptHotSpot)
     {
@@ -1127,23 +1131,60 @@ get_best_icon_file_offset(
         ptHotSpot->y = entry->yHotspot;
     }
 
-    if(entry)
-        return entry->dwDIBOffset;
-
-    return 0;
+    *pcbImage = entry->dwDIBSize;
+    return entry->dwDIBOffset;
 }
 
 
 
 /************* IMPLEMENTATION CORE ****************/
 
-static BOOL CURSORICON_GetCursorDataFromBMI(
-    _Inout_ CURSORDATA* pdata,
-    _In_    const BITMAPINFO *pbmi
+/* An icon image has twice the height of the icon: first the colors, then the mask */
+static BOOL CURSORICON_GetImageSizes(
+    _In_  const BITMAPINFO *pbmi,
+    _In_  DWORD cbImage,
+    _Out_ DWORD *pcbInfo,
+    _Out_ DWORD *pcbColor,
+    _Out_ DWORD *pcbMask
 )
 {
-    UINT ubmiSize = bitmap_info_size(pbmi, DIB_RGB_COLORS);
-    BOOL monochrome = is_dib_monochrome(pbmi);
+    LONG width, height;
+    WORD bpp;
+    DWORD compr, cbInfo;
+    ULONGLONG cbColor;
+
+    if (cbImage < sizeof(BITMAPCOREHEADER) || pbmi->bmiHeader.biSize > cbImage)
+        return FALSE;
+    if (pbmi->bmiHeader.biSize != sizeof(BITMAPCOREHEADER) && pbmi->bmiHeader.biSize < sizeof(BITMAPINFOHEADER))
+        return FALSE;
+
+    cbInfo = bitmap_info_size(pbmi, DIB_RGB_COLORS);
+    if (cbInfo > cbImage || DIB_GetBitmapInfo(&pbmi->bmiHeader, &width, &height, &bpp, &compr) < 0)
+        return FALSE;
+
+    if (width <= 0 || bpp == 0 || height / 2 == 0 || height == MINLONG)
+        return FALSE;
+    height = abs(height / 2);
+
+    cbColor = ((ULONGLONG)width * bpp + 31) / 32 * 4;
+    if (cbColor > cbImage || cbColor * height > cbImage - cbInfo)
+        return FALSE;
+
+    *pcbInfo = cbInfo;
+    *pcbColor = (DWORD)(cbColor * height);
+    *pcbMask = ((DWORD)width + 31) / 32 * 4 * height;
+    return TRUE;
+}
+
+static BOOL CURSORICON_GetCursorDataFromBMI(
+    _Inout_ CURSORDATA* pdata,
+    _In_    const BITMAPINFO *pbmi,
+    _In_    DWORD cbImage
+)
+{
+    DWORD ubmiSize, cbColor, cbMask;
+    PVOID pvNoMask = NULL;
+    BOOL monochrome;
     LONG width, height;
     WORD bpp;
     DWORD compr;
@@ -1153,6 +1194,10 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     HBITMAP hbmpOld = NULL;
     BOOL bResult = FALSE;
     const VOID *pvColor, *pvMask;
+
+    if (!CURSORICON_GetImageSizes(pbmi, cbImage, &ubmiSize, &cbColor, &cbMask))
+        return FALSE;
+    monochrome = is_dib_monochrome(pbmi);
 
     ibmpType = DIB_GetBitmapInfo(&pbmi->bmiHeader, &width, &height, &bpp, &compr);
     /* Invalid data */
@@ -1204,8 +1249,16 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     height /= 2;
 
     pvColor = (const char*)pbmi + ubmiSize;
-    pvMask = (const char*)pvColor +
-        get_dib_image_size(width, height, bpp );
+    pvMask = (const char*)pvColor + cbColor;
+
+    /* Windows draws an image opaque when its mask is not whole */
+    if (cbImage - ubmiSize - cbColor < cbMask)
+    {
+        pvNoMask = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cbMask);
+        if (!pvNoMask)
+            goto done;
+        pvMask = pvNoMask;
+    }
 
     /* Set XOR bits */
     if(monochrome)
@@ -1277,6 +1330,7 @@ done:
     if(hbmpOld) SelectObject(hdc, hbmpOld);
     DeleteDC(hdc);
     if(pbmiCopy) HeapFree(GetProcessHeap(), 0, pbmiCopy);
+    if(pvNoMask) HeapFree(GetProcessHeap(), 0, pvNoMask);
     /* Clean up in case of failure */
     if(!bResult)
     {
@@ -1298,7 +1352,7 @@ static BOOL CURSORICON_GetCursorDataFromImage(
     PBYTE pbBmpIcon;
     BOOL bResult;
 
-    if (CURSORICON_GetCursorDataFromBMI(pdata, (const BITMAPINFO *)pbImage))
+    if (CURSORICON_GetCursorDataFromBMI(pdata, (const BITMAPINFO *)pbImage, cbImage))
         return TRUE;
 
     pbBmpIcon = CURSORICON_ConvertPngToBmpIcon((PBYTE)pbImage, cbImage, &BmpIconSize);
@@ -1307,7 +1361,8 @@ static BOOL CURSORICON_GetCursorDataFromImage(
 
     pBmpDir = (CURSORICONFILEDIR *)pbBmpIcon;
     bResult = CURSORICON_GetCursorDataFromBMI(pdata,
-                                              (const BITMAPINFO *)&pbBmpIcon[pBmpDir->idEntries[0].dwDIBOffset]);
+                                              (const BITMAPINFO *)&pbBmpIcon[pBmpDir->idEntries[0].dwDIBOffset],
+                                              BmpIconSize - pBmpDir->idEntries[0].dwDIBOffset);
     HeapFree(GetProcessHeap(), 0, pbBmpIcon);
     return bResult;
 }
@@ -2335,7 +2390,8 @@ CURSORICON_LoadImageW(
     /* Get the bitmaps */
     bStatus = CURSORICON_GetCursorDataFromBMI(
         &cursorData,
-        (BITMAPINFO*)bits);
+        (BITMAPINFO*)bits,
+        cbBits);
     if(!bStatus)
     {
         pbBmpIcon = CURSORICON_ConvertPngToBmpIcon(bits, cbBits, &BmpIconSize);
@@ -2345,7 +2401,8 @@ CURSORICON_LoadImageW(
 
             bStatus = CURSORICON_GetCursorDataFromBMI(
                 &cursorData,
-                (BITMAPINFO*)&pbBmpIcon[BmpDir->idEntries[0].dwDIBOffset]);
+                (BITMAPINFO*)&pbBmpIcon[BmpDir->idEntries[0].dwDIBOffset],
+                BmpIconSize - BmpDir->idEntries[0].dwDIBOffset);
             HeapFree(GetProcessHeap(), 0, pbBmpIcon);
         }
     }
@@ -3483,17 +3540,22 @@ HICON WINAPI CreateIconFromResourceEx(
                 FreeResource(ResHandle);
                 return NULL;
             }
+            cbIconBits = SizeofResource(hinst, hrsrc);
         }
         if(!fIcon)
         {
             WORD* pt = (WORD*)pbIconBits;
+
+            if (cbIconBits < 2 * sizeof(WORD))
+                return NULL;
+            cbIconBits -= 2 * sizeof(WORD);
             cursorData.xHotspot = *pt++;
             cursorData.yHotspot = *pt++;
             pbIconBits = (PBYTE)pt;
         }
 
         /* Try to load BMP icon */
-        if (!CURSORICON_GetCursorDataFromBMI(&cursorData, (PBITMAPINFO)pbIconBits))
+        if (!CURSORICON_GetCursorDataFromBMI(&cursorData, (PBITMAPINFO)pbIconBits, cbIconBits))
         {
             /* Convert PNG raw data to BMP icon if the icon was PNG icon */
             pbBmpIcon = CURSORICON_ConvertPngToBmpIcon(pbIconBits, cbIconBits, &BmpIconSize);
@@ -3509,7 +3571,7 @@ HICON WINAPI CreateIconFromResourceEx(
             cursorData.rt = LOWORD(fIcon ? RT_ICON : RT_CURSOR);
 
             /* Can we load this BMP icon? */
-            if (!CURSORICON_GetCursorDataFromBMI(&cursorData, (PBITMAPINFO)&pbBmpIcon[entry->dwDIBOffset]))
+            if (!CURSORICON_GetCursorDataFromBMI(&cursorData, (PBITMAPINFO)&pbBmpIcon[entry->dwDIBOffset], BmpIconSize - entry->dwDIBOffset))
             {
                 ERR("Couldn't get cursor/icon data\n");
                 goto end_error;

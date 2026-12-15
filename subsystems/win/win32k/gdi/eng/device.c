@@ -32,11 +32,29 @@ typedef struct _GRAPHICS_DEVICE_NOTIFY
 static PDRIVER_OBJECT gpGraphicsDriverObject;
 static LIST_ENTRY gGraphicsDeviceNotifyList;
 static LIST_ENTRY gGraphicsDeviceNotifyRetired;
+static PVOID gpAdapterNotification;
 
+static const GUID DisplayAdapterInterface =
+    { 0x1ca05180, 0xa699, 0x450a, { 0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89 } };
 static const GUID GraphicsDeviceQueryRemove =
     { 0xcb3a4006, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
 static const GUID GraphicsDeviceRemoveComplete =
     { 0xcb3a4008, 0x46f0, 0x11d0, { 0xb0, 0x8f, 0x00, 0x60, 0x97, 0x13, 0x05, 0x3f } };
+
+static
+NTSTATUS
+NTAPI
+EngpAdapterInterfaceNotification(
+    _In_ PVOID NotificationStructure,
+    _Inout_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(NotificationStructure);
+    UNREFERENCED_PARAMETER(Context);
+
+    ASSERT(GdiHandleTable != NULL);
+    InterlockedIncrement((PLONG)&GdiHandleTable->ulAdapterUniq);
+    return STATUS_SUCCESS;
+}
 
 CODE_SEG("INIT")
 NTSTATUS
@@ -54,12 +72,38 @@ InitDeviceImpl(
     return STATUS_SUCCESS;
 }
 
+/* The notification belongs to the session of the calling process, and the process that loads win32k has none yet */
+VOID
+NTAPI
+EngpRegisterAdapterNotification(VOID)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(gpGraphicsDriverObject != NULL);
+    ASSERT(gpAdapterNotification == NULL);
+
+    Status = IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange,
+                                            0,
+                                            (PVOID)&DisplayAdapterInterface,
+                                            gpGraphicsDriverObject,
+                                            EngpAdapterInterfaceNotification,
+                                            NULL,
+                                            &gpAdapterNotification);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Adapter interface notification not registered: 0x%08lx\n", Status);
+        gpAdapterNotification = NULL;
+    }
+}
+
 VOID
 NTAPI
 FreeDeviceImpl(VOID)
 {
     ASSERT(gpGraphicsDeviceFirst == NULL);
     ASSERT(IsListEmpty(&gGraphicsDeviceNotifyList));
+    ASSERT(gpAdapterNotification == NULL);
     if (ghsemGraphicsDeviceList)
     {
         EngDeleteSemaphore(ghsemGraphicsDeviceList);
@@ -406,6 +450,12 @@ NTAPI
 EngpReleaseAllGraphicsDevices(VOID)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
+
+    if (gpAdapterNotification)
+    {
+        IoUnregisterPlugPlayNotification(gpAdapterNotification);
+        gpAdapterNotification = NULL;
+    }
 
     for (;;)
     {
@@ -1092,6 +1142,13 @@ EngpUpdateMonitorDevices(
     NTSTATUS Status;
     HANDLE hkRegistry;
 
+    /* FIXME: a session on the disconnected display should list no display device at all */
+    if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+    {
+        ASSERT(pGraphicsDevice->dwMonCnt == 0);
+        return STATUS_SUCCESS;
+    }
+
     /* Request right PDO for device relations */
     Status = EngpPnPTargetRelationRequest(pGraphicsDevice->DeviceObject, &pDeviceRelations);
     if (!NT_SUCCESS(Status))
@@ -1118,7 +1175,7 @@ EngpUpdateMonitorDevices(
         if (NT_SUCCESS(Status))
         {
             ZwClose(hkRegistry);
-            IoSynchronousInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
+            IoInvalidateDeviceRelations(pDeviceRelations->Objects[0], BusRelations);
         }
         else
         {

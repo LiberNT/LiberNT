@@ -1783,7 +1783,9 @@ static HRESULT WINAPI WshShell3_ExpandEnvironmentStrings(IWshShell3 *iface, BSTR
     if (!Src || !Dst) return E_POINTER;
 
     ret = ExpandEnvironmentStringsW(Src, NULL, 0);
-    *Dst = SysAllocStringLen(NULL, ret);
+    if (!ret)
+        return HRESULT_FROM_WIN32(GetLastError());
+    *Dst = SysAllocStringLen(NULL, ret - 1);
     if (!*Dst) return E_OUTOFMEMORY;
 
     if (ExpandEnvironmentStringsW(Src, *Dst, ret))

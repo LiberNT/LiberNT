@@ -557,11 +557,11 @@ static HANDLE hWow64Registration = NULL;
 static DWORD Wow64RegistrationTimeout;
 
 VOID
-StartWow64Registration(VOID)
+StartWow64Registration(
+    _In_opt_ HANDLE DosDevices)
 {
     WCHAR Wow64Dir[MAX_PATH], WindowsDir[MAX_PATH], Rundll32[MAX_PATH], CommandLine[3 * MAX_PATH];
-    PROCESS_INFORMATION ProcessInformation;
-    STARTUPINFOW StartupInfo;
+    DWORD Error;
     LONG Count;
 
     if (hWow64Registration)
@@ -580,16 +580,12 @@ StartWow64Registration(VOID)
         return;
     }
 
-    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
-    StartupInfo.cb = sizeof(StartupInfo);
-    if (!CreateProcessW(Rundll32, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL,
-                        &StartupInfo, &ProcessInformation))
+    Error = StartProcessOnDosDevices(Rundll32, CommandLine, DosDevices, &hWow64Registration);
+    if (Error != ERROR_SUCCESS)
     {
-        DPRINT1("Could not start the 32-bit registration (Error %lu)\n", GetLastError());
+        DPRINT1("Could not start the 32-bit registration (Error %lu)\n", Error);
         return;
     }
-    CloseHandle(ProcessInformation.hThread);
-    hWow64Registration = ProcessInformation.hProcess;
 
     Count = SetupGetLineCountW(hSysSetupInf, L"Wow64RegisterDlls");
     Wow64RegistrationTimeout = 60000 * max(Count, 0);

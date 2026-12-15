@@ -335,9 +335,62 @@ static VOID
 ClassArmWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
 
-static VOID
+static BOOLEAN
 ClassCancelWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension);
+
+static IO_COMPLETION_ROUTINE ClassWaitWakeEnded;
+
+static NTSTATUS NTAPI
+ClassWaitWakeEnded(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp,
+	IN PVOID Context)
+{
+	PPORT_DEVICE_EXTENSION DeviceExtension = Context;
+
+	UNREFERENCED_PARAMETER(DeviceObject);
+	UNREFERENCED_PARAMETER(Irp);
+
+	/* A cancelled request that ends now is kept until IoCancelIrp has returned */
+	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_ARMED, CLASS_WAKE_SENT) == CLASS_WAKE_STOPPING &&
+		InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_HELD, CLASS_WAKE_STOPPING) == CLASS_WAKE_STOPPING)
+	{
+		return STATUS_MORE_PROCESSING_REQUIRED;
+	}
+
+	return STATUS_CONTINUE_COMPLETION;
+}
+
+static NTSTATUS
+ClassPassWaitWake(
+	IN PPORT_DEVICE_EXTENSION DeviceExtension,
+	IN PIRP Irp)
+{
+	LONG WakeState = CLASS_WAKE_IDLE;
+
+	if (Irp == DeviceExtension->WakeIrp)
+		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_SENT, CLASS_WAKE_ARMED);
+
+	if (WakeState == CLASS_WAKE_CANCELLING)
+	{
+		Irp->IoStatus.Status = STATUS_CANCELLED;
+		IoCompleteRequest(Irp, IO_NO_INCREMENT);
+		return STATUS_CANCELLED;
+	}
+
+	if (WakeState != CLASS_WAKE_ARMED)
+	{
+		IoSkipCurrentIrpStackLocation(Irp);
+		return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+	}
+
+	IoMarkIrpPending(Irp);
+	IoCopyCurrentIrpStackLocationToNext(Irp);
+	IoSetCompletionRoutine(Irp, ClassWaitWakeEnded, DeviceExtension, TRUE, TRUE, TRUE);
+	PoCallDriver(DeviceExtension->LowerDevice, Irp);
+	return STATUS_PENDING;
+}
 
 static IO_COMPLETION_ROUTINE ClassSystemPowerUpComplete;
 
@@ -371,6 +424,9 @@ ClassPower(
 	if (!DeviceExtension->Common.IsClassDO)
 	{
 		Stack = IoGetCurrentIrpStackLocation(Irp);
+		if (Stack->MinorFunction == IRP_MN_WAIT_WAKE)
+			return ClassPassWaitWake(DeviceExtension, Irp);
+
 		if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == SystemPowerState)
 		{
 			if (Stack->Parameters.Power.State.SystemState == PowerSystemWorking)
@@ -572,6 +628,7 @@ cleanup:
 	DeviceExtension->PortData = ExAllocatePoolWithTag(NonPagedPool, DeviceExtension->DriverExtension->DataQueueSize * sizeof(KEYBOARD_INPUT_DATA), CLASS_TAG);
 	if (!DeviceExtension->PortData)
 	{
+		IoDeleteDevice(Fdo);
 		ExFreePoolWithTag(DeviceNameU.Buffer, CLASS_TAG);
 		return STATUS_NO_MEMORY;
 	}
@@ -786,41 +843,49 @@ DestroyPortDriver(
 	TRACE_(CLASS_NAME, "Destroying PortDO %p\n", PortDO);
 
 	DeviceExtension = (PPORT_DEVICE_EXTENSION)PortDO->DeviceExtension;
-	ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
 	DriverExtension = IoGetDriverObjectExtension(PortDO->DriverObject, PortDO->DriverObject);
 
-	/* Send IOCTL_INTERNAL_*_DISCONNECT */
-	KeInitializeEvent(&Event, NotificationEvent, FALSE);
-	Irp = IoBuildDeviceIoControlRequest(
-		IOCTL_INTERNAL_KEYBOARD_DISCONNECT,
-		PortDO,
-		NULL, 0,
-		NULL, 0,
-		TRUE, &Event, &IoStatus);
-	if (Irp)
+	/* It is on the list only once ConnectPortDriver has succeeded */
+	if (DeviceExtension->ListEntry.Flink)
 	{
-		Status = IoCallDriver(PortDO, Irp);
-		if (Status == STATUS_PENDING)
-			KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
+		ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
+
+		/* Send IOCTL_INTERNAL_*_DISCONNECT */
+		KeInitializeEvent(&Event, NotificationEvent, FALSE);
+		Irp = IoBuildDeviceIoControlRequest(
+			IOCTL_INTERNAL_KEYBOARD_DISCONNECT,
+			PortDO,
+			NULL, 0,
+			NULL, 0,
+			TRUE, &Event, &IoStatus);
+		if (Irp)
+		{
+			Status = IoCallDriver(PortDO, Irp);
+			if (Status == STATUS_PENDING)
+				KeWaitForSingleObject(&Event, Suspended, KernelMode, FALSE, NULL);
+		}
+
+		/* Remove from ClassDeviceExtension->ListHead list */
+		KeAcquireSpinLock(&ClassDeviceExtension->ListSpinLock, &OldIrql);
+		RemoveEntryList(&DeviceExtension->ListEntry);
+		KeReleaseSpinLock(&ClassDeviceExtension->ListSpinLock, OldIrql);
+
+		ObDereferenceObject(PortDO);
 	}
-
-	/* Remove from ClassDeviceExtension->ListHead list */
-	KeAcquireSpinLock(&ClassDeviceExtension->ListSpinLock, &OldIrql);
-	RemoveEntryList(&DeviceExtension->ListEntry);
-	KeReleaseSpinLock(&ClassDeviceExtension->ListSpinLock, OldIrql);
-
-	/* Remove entry from HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\[DeviceBaseName] */
-	RtlDeleteRegistryValue(
-		RTL_REGISTRY_DEVICEMAP,
-		DriverExtension->DeviceBaseName.Buffer,
-		ClassDeviceExtension->DeviceName);
 
 	if (DeviceExtension->LowerDevice)
 		IoDetachDevice(DeviceExtension->LowerDevice);
-	ObDereferenceObject(PortDO);
 
 	if (!DriverExtension->ConnectMultiplePorts && DeviceExtension->ClassDO)
 	{
+		ClassDeviceExtension = DeviceExtension->ClassDO->DeviceExtension;
+
+		/* Remove entry from HKEY_LOCAL_MACHINE\HARDWARE\DEVICEMAP\[DeviceBaseName] */
+		RtlDeleteRegistryValue(
+			RTL_REGISTRY_DEVICEMAP,
+			DriverExtension->DeviceBaseName.Buffer,
+			ClassDeviceExtension->DeviceName);
+
 		ClassCompletePendingRead(DeviceExtension->ClassDO, NULL, STATUS_DEVICE_NOT_CONNECTED);
 		ExFreePoolWithTag(ClassDeviceExtension->PortData, CLASS_TAG);
 		ExFreePoolWithTag((PVOID)ClassDeviceExtension->DeviceName, CLASS_TAG);
@@ -990,6 +1055,7 @@ ClassArmWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {
 	POWER_STATE PowerState;
+	IO_STATUS_BLOCK IoStatus;
 
 	if (!DeviceExtension->WakeAllowed ||
 		InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_ARMED, CLASS_WAKE_IDLE) != CLASS_WAKE_IDLE)
@@ -998,12 +1064,17 @@ ClassArmWaitWake(
 	}
 
 	PowerState.SystemState = DeviceExtension->SystemWake;
-	PoRequestPowerIrp(DeviceExtension->Pdo,
-					  IRP_MN_WAIT_WAKE,
-					  PowerState,
-					  ClassWaitWakeComplete,
-					  DeviceExtension,
-					  &DeviceExtension->WakeIrp);
+	IoStatus.Information = 0;
+	IoStatus.Status = PoRequestPowerIrp(DeviceExtension->Pdo,
+										IRP_MN_WAIT_WAKE,
+										PowerState,
+										ClassWaitWakeComplete,
+										DeviceExtension,
+										&DeviceExtension->WakeIrp);
+
+	/* Nobody else calls it for a request that was not sent */
+	if (!NT_SUCCESS(IoStatus.Status))
+		ClassWaitWakeComplete(DeviceExtension->Pdo, IRP_MN_WAIT_WAKE, PowerState, DeviceExtension, &IoStatus);
 }
 
 static VOID NTAPI
@@ -1030,12 +1101,25 @@ ClassWaitWakeComplete(
 		ClassArmWaitWake(DeviceExtension);
 }
 
-static VOID
+/* Returns TRUE if ClassWaitWakeComplete is going to set WakeDone */
+static BOOLEAN
 ClassCancelWaitWake(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {
-	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED) == CLASS_WAKE_ARMED)
-		IoCancelIrp(DeviceExtension->WakeIrp);
+	LONG WakeState;
+
+	do
+	{
+		/* The request is not here yet, and is turned back when it comes, or it has ended already */
+		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED);
+		if (WakeState != CLASS_WAKE_SENT)
+			return WakeState == CLASS_WAKE_ARMED;
+	} while (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_STOPPING, CLASS_WAKE_SENT) != CLASS_WAKE_SENT);
+
+	IoCancelIrp(DeviceExtension->WakeIrp);
+	if (InterlockedExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING) == CLASS_WAKE_HELD)
+		IoCompleteRequest(DeviceExtension->WakeIrp, IO_NO_INCREMENT);
+	return TRUE;
 }
 
 static VOID
@@ -1044,11 +1128,8 @@ ClassDisarmWaitWake(
 {
 	DeviceExtension->WakeAllowed = FALSE;
 	KeClearEvent(&DeviceExtension->WakeDone);
-	if (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED) == CLASS_WAKE_ARMED)
-	{
-		IoCancelIrp(DeviceExtension->WakeIrp);
+	if (ClassCancelWaitWake(DeviceExtension))
 		KeWaitForSingleObject(&DeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
-	}
 }
 
 static VOID

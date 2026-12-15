@@ -76,6 +76,7 @@ static KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
 static LARGE_INTEGER KeBootTime;
 static ULONGLONG KeBootTimeBias, KiInterruptTimeBias;
 static BOOLEAN KiInterruptTimeFrozen, KiTimeAdjustmentEnabled;
+static BOOLEAN KiSystemTimeKnown = TRUE;
 static ULONG KeTimeAdjustment, KeMaximumIncrement = 156250;
 static ULONGLONG KiTimeAdjustmentRemainder;
 static __thread int OnClockOwner;
@@ -84,7 +85,10 @@ static LARGE_INTEGER NewTime = {.QuadPart = 0x01DC000000000000LL}, *SetTime = &N
 static LARGE_INTEGER KiReadSystemTime(volatile KSYSTEM_TIME *Time) { LARGE_INTEGER r; r.QuadPart = *(volatile LONGLONG *)Time; return r; }
 static void KiWriteSystemTime(volatile KSYSTEM_TIME *Time, LARGE_INTEGER Value) { Time->High2Time = Value.HighPart; __atomic_store_n((LONGLONG *)Time, Value.QuadPart, __ATOMIC_RELEASE); }
 static ULONGLONG KiGetInterruptTime(void) { return (ULONGLONG)KiReadSystemTime(&KiInterruptTimeValue).QuadPart; }
-static void KiWriteInterruptTime(LARGE_INTEGER Interrupt) { KiWriteSystemTime(&KiInterruptTimeValue, Interrupt); }
+static LARGE_INTEGER KdTimerDifference;
+static ULONGLONG KiClockCatchUpCounter;
+static LONGLONG KiClockCatchUpStopped, KiClockCatchUpOwed;
+static void KiWriteInterruptTime(LARGE_INTEGER Interrupt, PLARGE_INTEGER TickCounter) { (void)TickCounter; KiWriteSystemTime(&KiInterruptTimeValue, Interrupt); }
 static void KiPublishSharedTime(ULONG Offset, LARGE_INTEGER Value) { (void)Offset; (void)Value; }
 static void KiPublishSystemTimeWithBaseline(LARGE_INTEGER Interrupt, LARGE_INTEGER System) { (void)Interrupt; (void)System; }
 static ULONG KiTakeElapsedTicks(volatile long *Offset, ULONG Increment) { (void)Offset; (void)Increment; return 0; }
@@ -139,7 +143,7 @@ static void KxInsertTimer(PKTIMER Timer, ULONG Hand) { (void)Timer; (void)Hand; 
 static volatile LONG KiClockStopCount;
 __attribute__((unused)) static LONG InterlockedIncrement(volatile LONG *Value) { return __atomic_add_fetch(Value, 1, __ATOMIC_SEQ_CST); }
 static ULONGLONG KiAdjustedIncrement(ULONG Increment) { @ADJUSTED@ }
-ULONGLONG KiUpdateSharedTime(ULONG Increment, BOOLEAN UpdateSystem) { @TICK@ }
+ULONGLONG KiUpdateSharedTime(ULONG Increment, BOOLEAN UpdateSystem, PLARGE_INTEGER TickCounter) { @TICK@ }
 @TYPEDEF@
 static void KiChangeSystemTime(PKI_SYSTEM_TIME_CHANGE Change) { @CHANGE@ }
 static void KiSystemTimeChangeDpc(PKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument1, PVOID SystemArgument2) { @CHANGEDPC@ }
@@ -168,7 +172,7 @@ int main(void) {
     Irql = CLOCK_LEVEL;
     Interleave = 1;
     CHECK(pthread_create(&Thread, NULL, Setter, NULL) == 0);
-    (void)KiUpdateSharedTime(156250, TRUE);
+    (void)KiUpdateSharedTime(156250, TRUE, NULL);
     CHECK(pthread_join(Thread, NULL) == 0);
     CHECK(Irql == CLOCK_LEVEL);
     if (KiReadSystemTime(&KiSystemTimeValue).QuadPart != NewTime.QuadPart)

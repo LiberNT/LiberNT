@@ -19,6 +19,19 @@ typedef struct _CMP_REGISTRY_STACK_WORK_STATE
     HCELL_INDEX Sibling;
 } CMP_REGISTRY_STACK_WORK_STATE, *PCMP_REGISTRY_STACK_WORK_STATE;
 
+/*
+ * One bit for every eight bytes of the stable storage, set where a cell begins.
+ * A security cell is longer than 32 bytes, so that many have one count of the keys.
+ */
+typedef struct _CMP_CELL_MAP
+{
+    PULONG Unclaimed;
+    PULONG Security;
+    PULONG References;
+    ULONG Length;
+    ULONG Size;
+} CMP_CELL_MAP, *PCMP_CELL_MAP;
+
 /* DEFINES  ******************************************************************/
 
 #define GET_HHIVE(CmHive) (&((CmHive)->Hive))
@@ -38,7 +51,270 @@ extern PCMHIVE CmiVolatileHive;
 #define CMP_KEY_SIZE_THRESHOLD 0x45C
 #define CMP_VOLATILE_LIST_UNINTIALIZED 0xBAADF00D
 
+#define CMP_CELL_BIT(Cell) (1UL << (((Cell) / 8) % 32))
+#define CMP_CELL_WORD(Cell) ((Cell) / 8 / 32)
+
 /* PRIVATE FUNCTIONS **********************************************************/
+
+/**
+ * @brief
+ * Marks every allocated cell of the stable storage as
+ * not claimed. The cells of a flat hive, which nobody
+ * has looked at when it was loaded, are checked as well.
+ *
+ * @return
+ * Returns a check registry status code of CM_CHECK_REGISTRY_GOOD
+ * if every bin is made of whole cells.
+ */
+static
+CM_CHECK_REGISTRY_STATUS
+CmpFillCellMap(
+    _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map)
+{
+    ULONG Offset, CellOffset;
+    PHBIN Bin;
+    PHCELL Cell;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(Map->Unclaimed, Map->Size);
+    RtlZeroMemory(Map->Security, Map->Size);
+    if (Map->References)
+        RtlZeroMemory(Map->References, Map->Length / 32 * sizeof(ULONG));
+
+    for (Offset = 0; Offset < Map->Length; Offset += Bin->Size)
+    {
+        if (Hive->Flat)
+            Bin = (PHBIN)((PUCHAR)Hive->BaseBlock + HBLOCK_SIZE + Offset);
+        else
+            Bin = GET_HHIVE_BIN(Hive, Stable, Offset / HBLOCK_SIZE);
+
+        if (!Bin ||
+            Bin->Signature != HV_HBIN_SIGNATURE ||
+            Bin->FileOffset != Offset ||
+            Bin->Size == 0 ||
+            Bin->Size % HBLOCK_SIZE != 0 ||
+            Bin->Size > Map->Length - Offset ||
+            !HvpCheckBinCells(Bin))
+        {
+            DPRINT1("The bin at offset 0x%x is corrupt\n", Offset);
+            return CM_CHECK_REGISTRY_BIN_SIZE_OR_OFFSET_CORRUPT;
+        }
+
+        for (CellOffset = sizeof(HBIN); CellOffset < Bin->Size; CellOffset += abs(Cell->Size))
+        {
+            Cell = (PHCELL)((PUCHAR)Bin + CellOffset);
+            if (!IsFreeCell(Cell))
+                Map->Unclaimed[CMP_CELL_WORD(Offset + CellOffset)] |= CMP_CELL_BIT(Offset + CellOffset);
+        }
+    }
+
+    return CM_CHECK_REGISTRY_GOOD;
+}
+
+/**
+ * @brief
+ * Claims a cell for the structure that refers to it.
+ *
+ * @return
+ * Returns TRUE if an allocated cell begins there and
+ * nothing else has claimed it before.
+ */
+static
+BOOLEAN
+CmpClaimCell(
+    _Inout_ PCMP_CELL_MAP Map,
+    _In_ HCELL_INDEX Cell)
+{
+    if (Cell >= Map->Length || (Cell & 7) != 0 ||
+        !(Map->Unclaimed[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+    {
+        return FALSE;
+    }
+
+    Map->Unclaimed[CMP_CELL_WORD(Cell)] &= ~CMP_CELL_BIT(Cell);
+    return TRUE;
+}
+
+/**
+ * @brief
+ * Looks whether a cell holds a whole security descriptor.
+ * Many keys can share one, so it counts as claimed once.
+ */
+static
+BOOLEAN
+CmpClaimSecurityCell(
+    _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
+    _In_ HCELL_INDEX Cell)
+{
+    PCM_KEY_SECURITY Security;
+    ULONG Size;
+
+    if (Cell < Map->Length && (Cell & 7) == 0 &&
+        (Map->Security[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+    {
+        return TRUE;
+    }
+
+    if (!CmpClaimCell(Map, Cell))
+        return FALSE;
+
+    Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
+    Size = HvGetCellSize(Hive, Security);
+    if (Size < sizeof(CM_KEY_SECURITY) ||
+        Security->Signature != CM_KEY_SECURITY_SIGNATURE ||
+        Security->DescriptorLength < sizeof(SECURITY_DESCRIPTOR_RELATIVE) ||
+        Security->DescriptorLength > Size - FIELD_OFFSET(CM_KEY_SECURITY, Descriptor))
+    {
+        return FALSE;
+    }
+
+    Map->Security[CMP_CELL_WORD(Cell)] |= CMP_CELL_BIT(Cell);
+    return TRUE;
+}
+
+/**
+ * @brief
+ * Validates the security cell of a key. A key that
+ * has a bad one gets that of its parent, which the
+ * root does not have.
+ */
+static
+CM_CHECK_REGISTRY_STATUS
+CmpValidateSecurity(
+    _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ HCELL_INDEX CurrentCell,
+    _Inout_ PCELL_DATA CellData,
+    _In_ BOOLEAN FixHive)
+{
+    HCELL_INDEX SecurityCell;
+
+    PAGED_CODE();
+
+    /* Nobody asks a flat hive for security, the kernel checks it again */
+    if (Hive->Flat || CellData->u.KeyNode.Security == HCELL_NIL)
+        return CM_CHECK_REGISTRY_GOOD;
+
+    if (CmpClaimSecurityCell(Hive, Map, CellData->u.KeyNode.Security))
+    {
+        Map->References[CellData->u.KeyNode.Security / 32]++;
+        return CM_CHECK_REGISTRY_GOOD;
+    }
+
+    DPRINT1("The security of the key is corrupt (cell 0x%x)\n", CurrentCell);
+    if (ParentCell == HCELL_NIL || !CmIsSelfHealEnabled(FixHive))
+        return CM_CHECK_REGISTRY_SD_INVALID;
+
+    SecurityCell = ((PCM_KEY_NODE)HvGetCell(Hive, ParentCell))->Security;
+    if (SecurityCell != HCELL_NIL)
+    {
+        HvMarkCellDirty(Hive, SecurityCell, FALSE);
+        ((PCM_KEY_SECURITY)HvGetCell(Hive, SecurityCell))->ReferenceCount++;
+        Map->References[SecurityCell / 32]++;
+    }
+    HvMarkCellDirty(Hive, CurrentCell, FALSE);
+    CellData->u.KeyNode.Security = SecurityCell;
+    Hive->BaseBlock->BootType |= HBOOT_TYPE_SELF_HEAL;
+    return CM_CHECK_REGISTRY_GOOD;
+}
+
+/**
+ * @brief
+ * Validates how many keys each security cell counts and the
+ * list that links these cells. If the list is broken anywhere,
+ * each cell becomes a list of its own.
+ */
+static
+CM_CHECK_REGISTRY_STATUS
+CmpValidateSecurityList(
+    _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
+    _In_ BOOLEAN FixHive)
+{
+    PCM_KEY_SECURITY Security;
+    BOOLEAN Broken = FALSE;
+    HCELL_INDEX Cell, Next;
+
+    PAGED_CODE();
+
+    if (Hive->Flat)
+        return CM_CHECK_REGISTRY_GOOD;
+
+    /* Security that no key uses can still be on the list, so take in what it leads to */
+    for (Cell = 0; Cell < Map->Length && !Broken; Cell += 8)
+    {
+        if (!(Map->Security[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+            continue;
+
+        Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
+        Next = Security->Flink;
+        for (;;)
+        {
+            BOOLEAN Known = Next < Map->Length && (Next & 7) == 0 &&
+                            (Map->Security[CMP_CELL_WORD(Next)] & CMP_CELL_BIT(Next));
+
+            if (!CmpClaimSecurityCell(Hive, Map, Next))
+            {
+                Broken = TRUE;
+                break;
+            }
+            if (Known)
+                break;
+            Next = ((PCM_KEY_SECURITY)HvGetCell(Hive, Next))->Flink;
+        }
+    }
+    for (Cell = 0; Cell < Map->Length && !Broken; Cell += 8)
+    {
+        if (!(Map->Security[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+            continue;
+
+        Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
+        if (((PCM_KEY_SECURITY)HvGetCell(Hive, Security->Flink))->Blink != Cell)
+            Broken = TRUE;
+    }
+
+    /* A cell that counts too few keys would be freed while the others still use it */
+    for (Cell = 0; Cell < Map->Length; Cell += 8)
+    {
+        if (!(Map->Security[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+            continue;
+
+        Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
+        if (Security->ReferenceCount >= Map->References[Cell / 32])
+            continue;
+
+        DPRINT1("The security cell 0x%x counts too few keys\n", Cell);
+        if (!CmIsSelfHealEnabled(FixHive))
+            return CM_CHECK_REGISTRY_SD_INVALID;
+
+        HvMarkCellDirty(Hive, Cell, FALSE);
+        Security->ReferenceCount = Map->References[Cell / 32];
+        Hive->BaseBlock->BootType |= HBOOT_TYPE_SELF_HEAL;
+    }
+    if (!Broken)
+        return CM_CHECK_REGISTRY_GOOD;
+
+    DPRINT1("The list of the security cells is corrupt\n");
+    if (!CmIsSelfHealEnabled(FixHive))
+        return CM_CHECK_REGISTRY_SD_INVALID;
+
+    for (Cell = 0; Cell < Map->Length; Cell += 8)
+    {
+        if (!(Map->Security[CMP_CELL_WORD(Cell)] & CMP_CELL_BIT(Cell)))
+            continue;
+
+        HvMarkCellDirty(Hive, Cell, FALSE);
+        Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
+        Security->Flink = Cell;
+        Security->Blink = Cell;
+    }
+    Hive->BaseBlock->BootType |= HBOOT_TYPE_SELF_HEAL;
+    return CM_CHECK_REGISTRY_GOOD;
+}
 
 /**
  * @brief
@@ -189,6 +465,7 @@ static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateClass(
     _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
     _In_ HCELL_INDEX CurrentCell,
     _Inout_ PCELL_DATA CellData)
 {
@@ -212,12 +489,14 @@ CmpValidateClass(
              * length as is, reset it.
              */
             DPRINT1("The key node class is NIL but the class length is not 0, resetting it\n");
-            HvMarkCellDirty(Hive, CurrentCell, FALSE);
+            if (!Hive->ReadOnly)
+                HvMarkCellDirty(Hive, CurrentCell, FALSE);
             CellData->u.KeyNode.ClassLength = 0;
             return CM_CHECK_REGISTRY_GOOD;
         }
 
-        if (!HvIsCellAllocated(Hive, ClassCell))
+        if (!CmpClaimCell(Map, ClassCell) ||
+            (ULONG)HvGetCellSize(Hive, HvGetCell(Hive, ClassCell)) < ClassLength)
         {
             DPRINT1("The key class is not allocated\n");
             return CM_CHECK_REGISTRY_KEY_CLASS_UNALLOCATED;
@@ -280,6 +559,7 @@ static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateValueListByCount(
     _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
     _In_ HCELL_INDEX CurrentCell,
     _In_ ULONG ListCount,
     _In_ PCELL_DATA ValueListData,
@@ -330,7 +610,7 @@ CmpValidateValueListByCount(
             continue;
         }
 
-        if (!HvIsCellAllocated(Hive, ValueCell))
+        if (!CmpClaimCell(Map, ValueCell))
         {
             if (!CmpRepairValueListCount(Hive,
                                          CurrentCell,
@@ -422,7 +702,7 @@ CmpValidateValueListByCount(
             }
             else
             {
-                if (!HvIsCellAllocated(Hive, DataCell))
+                if (!CmpClaimCell(Map, DataCell))
                 {
                     if (!CmpRepairValueListCount(Hive,
                                                  CurrentCell,
@@ -441,9 +721,6 @@ CmpValidateValueListByCount(
                     continue;
                 }
             }
-
-            /* FIXME: Big values not supported yet */
-            ASSERT_VALUE_BIG(Hive, DataSize);
         }
 
         /* Inline data holds at most CM_KEY_VALUE_SMALL bytes, and a data cell at least DataLength */
@@ -532,6 +809,7 @@ static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateValueList(
     _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
     _In_ HCELL_INDEX CurrentCell,
     _Inout_ PCELL_DATA CellData,
     _In_ BOOLEAN FixHive)
@@ -553,7 +831,7 @@ CmpValidateValueList(
     ValueListCount = CellData->u.KeyNode.ValueList.Count;
     if (ValueListCount > 0)
     {
-        if (!HvIsCellAllocated(Hive, ValueListCell))
+        if (!CmpClaimCell(Map, ValueListCell))
         {
             DPRINT1("The value list is not allocated\n");
             return CM_CHECK_REGISTRY_VALUE_LIST_UNALLOCATED;
@@ -574,7 +852,7 @@ CmpValidateValueList(
          */
         ValueSize = HvGetCellSize(Hive, ValueListData);
         TotalValueLength = ValueListCount * sizeof(HCELL_INDEX);
-        if (TotalValueLength > ValueSize)
+        if (ValueListCount > ValueSize / sizeof(HCELL_INDEX))
         {
             DPRINT1("The value list is bigger than the cell (value list size %u, cell size %u)\n",
                     TotalValueLength, ValueSize);
@@ -587,6 +865,7 @@ CmpValidateValueList(
          * by its count.
          */
         CmStatusCode = CmpValidateValueListByCount(Hive,
+                                                   Map,
                                                    CurrentCell,
                                                    ValueListCount,
                                                    ValueListData,
@@ -681,6 +960,7 @@ static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateSubKeyList(
     _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
     _In_ HCELL_INDEX CurrentCell,
     _Inout_ PCELL_DATA CellData,
     _In_ BOOLEAN FixHive,
@@ -735,7 +1015,7 @@ CmpValidateSubKeyList(
     SubKeyCounts = CellData->u.KeyNode.SubKeyCounts[Stable];
     if (SubKeyCounts > 0)
     {
-        if (!HvIsCellAllocated(Hive, SubKeysListCell))
+        if (!CmpClaimCell(Map, SubKeysListCell))
         {
             DPRINT1("The subkeys list cell is not allocated\n");
             *DoRepair = TRUE;
@@ -800,7 +1080,7 @@ CmpValidateSubKeyList(
             for (RootIndex = 0; RootIndex < RootKeyIndex->Count; RootIndex++)
             {
                 KeyIndexCell = RootKeyIndex->List[RootIndex];
-                if (!HvIsCellAllocated(Hive, KeyIndexCell))
+                if (!CmpClaimCell(Map, KeyIndexCell))
                 {
                     DPRINT1("The key index cell is not allocated at index %u\n", RootIndex);
                     *DoRepair = TRUE;
@@ -920,9 +1200,8 @@ CmpPurgeVolatiles(
          * the whole volatile subkeys list. For older hives,
          * we just do a cleanup.
          */
-#if !defined(_BLDR_)
-        HvMarkCellDirty(Hive, CurrentCell, FALSE);
-#endif
+        if (!Hive->ReadOnly)
+            HvMarkCellDirty(Hive, CurrentCell, FALSE);
         if ((Flags & CM_CHECK_REGISTRY_BOOTLOADER_PURGE_VOLATILES) &&
             (Hive->Version >= HSYS_WHISTLER_BETA1))
         {
@@ -991,6 +1270,7 @@ static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateKey(
     _In_ PHHIVE Hive,
+    _Inout_ PCMP_CELL_MAP Map,
     _In_ BOOLEAN SecurityDefaulted,
     _In_ HCELL_INDEX ParentCell,
     _In_ HCELL_INDEX CurrentCell,
@@ -1016,7 +1296,7 @@ CmpValidateKey(
      * allocated in the first place before
      * we go further.
      */
-    if (!HvIsCellAllocated(Hive, CurrentCell))
+    if (!CmpClaimCell(Map, CurrentCell))
     {
         DPRINT1("The key cell is not allocated\n");
         return CM_CHECK_REGISTRY_KEY_CELL_NOT_ALLOCATED;
@@ -1032,9 +1312,9 @@ CmpValidateKey(
 
     /* Get the size of this cell and validate its size */
     CellSize = HvGetCellSize(Hive, CellData);
-    if (CellSize > CMP_KEY_SIZE_THRESHOLD)
+    if (CellSize > CMP_KEY_SIZE_THRESHOLD || CellSize < FIELD_OFFSET(CM_KEY_NODE, Name))
     {
-        DPRINT1("The cell size is above the threshold size (size %u)\n", CellSize);
+        DPRINT1("The cell size is not that of a key (size %u)\n", CellSize);
         return CM_CHECK_REGISTRY_CELL_SIZE_NOT_SANE;
     }
 
@@ -1087,13 +1367,22 @@ CmpValidateKey(
     }
 
     /*
-     * FIXME: Security cell checks have to be implemented here
-     * once we properly and reliably implement security caching
-     * in the kernel.
+     * Only the master hive, which is never loaded from a
+     * file, has keys that lead into another hive.
      */
+    if (CellData->u.KeyNode.Flags & KEY_HIVE_EXIT)
+    {
+        DPRINT1("The key leads into another hive (cell 0x%x)\n", CurrentCell);
+        if (!CmIsSelfHealEnabled(FixHive))
+            return CM_CHECK_REGISTRY_BAD_KEY_NODE_FLAGS;
+
+        HvMarkCellDirty(Hive, CurrentCell, FALSE);
+        CellData->u.KeyNode.Flags &= ~KEY_HIVE_EXIT;
+        Hive->BaseBlock->BootType |= HBOOT_TYPE_SELF_HEAL;
+    }
 
     /* Validate the class */
-    CmStatusCode = CmpValidateClass(Hive, CurrentCell, CellData);
+    CmStatusCode = CmpValidateClass(Hive, Map, CurrentCell, CellData);
     if (!CM_CHECK_REGISTRY_SUCCESS(CmStatusCode))
     {
         if (!CmpRepairClassOfNodeKey(Hive,
@@ -1106,8 +1395,13 @@ CmpValidateKey(
         }
     }
 
+    /* Validate the security */
+    CmStatusCode = CmpValidateSecurity(Hive, Map, ParentCell, CurrentCell, CellData, FixHive);
+    if (!CM_CHECK_REGISTRY_SUCCESS(CmStatusCode))
+        return CmStatusCode;
+
     /* Validate the value list */
-    CmStatusCode = CmpValidateValueList(Hive, CurrentCell, CellData, FixHive);
+    CmStatusCode = CmpValidateValueList(Hive, Map, CurrentCell, CellData, FixHive);
     if (!CM_CHECK_REGISTRY_SUCCESS(CmStatusCode))
     {
         /*
@@ -1125,7 +1419,7 @@ CmpValidateKey(
     }
 
     /* Validate the subkeys list */
-    CmStatusCode = CmpValidateSubKeyList(Hive, CurrentCell, CellData, FixHive, &DoSubkeysRepair);
+    CmStatusCode = CmpValidateSubKeyList(Hive, Map, CurrentCell, CellData, FixHive, &DoSubkeysRepair);
     if (!CM_CHECK_REGISTRY_SUCCESS(CmStatusCode))
     {
         /*
@@ -1206,6 +1500,7 @@ CmpValidateRegistryInternal(
 {
     CM_CHECK_REGISTRY_STATUS CmStatusCode;
     PCMP_REGISTRY_STACK_WORK_STATE WorkState;
+    CMP_CELL_MAP Map;
     HCELL_INDEX RootCell, ParentCell, CurrentCell;
     HCELL_INDEX ChildSubKeyCell;
     PCM_KEY_NODE KeyNode;
@@ -1225,7 +1520,13 @@ CmpValidateRegistryInternal(
      * kernel stack in the most gruesome and gross
      * ways.
      */
-    WorkStateLength = CMP_REGISTRY_MAX_LEVELS_TREE_DEPTH * sizeof(CMP_REGISTRY_STACK_WORK_STATE);
+    Map.Length = Hive->Flat ? Hive->BaseBlock->Length : Hive->Storage[Stable].Length;
+    if (Map.Length % HBLOCK_SIZE != 0)
+        return CM_CHECK_REGISTRY_BIN_SIZE_OR_OFFSET_CORRUPT;
+    Map.Size = Map.Length / 8 / 8;
+    WorkStateLength = CMP_REGISTRY_MAX_LEVELS_TREE_DEPTH * sizeof(CMP_REGISTRY_STACK_WORK_STATE) + 2 * Map.Size;
+    if (!Hive->Flat)
+        WorkStateLength += Map.Length / 32 * sizeof(ULONG);
     WorkState = CmpAllocate(WorkStateLength,
                             TRUE,
                             TAG_REGISTRY_STACK);
@@ -1250,6 +1551,15 @@ RestartValidation:
      * the root cell. Ensure that the root cell
      * itself is OK before we go forward.
      */
+    Map.Unclaimed = (PULONG)(WorkState + CMP_REGISTRY_MAX_LEVELS_TREE_DEPTH);
+    Map.Security = Map.Unclaimed + Map.Size / sizeof(ULONG);
+    Map.References = Hive->Flat ? NULL : Map.Security + Map.Size / sizeof(ULONG);
+    CmStatusCode = CmpFillCellMap(Hive, &Map);
+    if (!CM_CHECK_REGISTRY_SUCCESS(CmStatusCode))
+    {
+        CmpFree(WorkState, WorkStateLength);
+        return CmStatusCode;
+    }
     StackDepth = 0;
     WorkState[StackDepth].ChildCellIndex = 0;
     WorkState[StackDepth].Current = RootCell;
@@ -1275,6 +1585,7 @@ RestartValidation:
         {
             /* Check that the key is OK */
             CmStatusCode = CmpValidateKey(Hive,
+                                          &Map,
                                           SecurityDefaulted,
                                           ParentCell,
                                           CurrentCell,
@@ -1434,8 +1745,9 @@ RestartValidation:
         continue;
     }
 
+    CmStatusCode = CmpValidateSecurityList(Hive, &Map, FixHive);
     CmpFree(WorkState, WorkStateLength);
-    return CM_CHECK_REGISTRY_GOOD;
+    return CmStatusCode;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/

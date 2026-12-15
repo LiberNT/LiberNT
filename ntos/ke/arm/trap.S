@@ -228,15 +228,18 @@ KiArmSecondaryTrampoline:
     msr spsr_hyp, r1
     eret
 3:
-    ldr r1, [r0, #KI_SB_MAIR0]
+    ldr r1, [r0, #KI_SB_PRRR]
     mcr p15, 0, r1, c10, c2, 0
-    ldr r1, [r0, #KI_SB_MAIR1]
+    ldr r1, [r0, #KI_SB_NMRR]
     mcr p15, 0, r1, c10, c2, 1
+    ldr r1, [r0, #KI_SB_DACR]
+    mcr p15, 0, r1, c3, c0, 0
     ldr r1, [r0, #KI_SB_TTBCR]
     mcr p15, 0, r1, c2, c0, 2
-    ldrd r2, r3, [r0, #KI_SB_TEMPORARY_ROOT_PA]
-    mcrr p15, 0, r2, r3, c2
+    ldr r1, [r0, #KI_SB_TEMPORARY_TTBR0]
+    mcr p15, 0, r1, c2, c0, 0
     mov r1, #0
+    mcr p15, 0, r1, c2, c0, 1
     mcr p15, 0, r1, c8, c7, 0
     mcr p15, 0, r1, c7, c5, 0
     mcr p15, 0, r1, c7, c5, 6
@@ -271,8 +274,8 @@ KiArmSecondarySpinEntry:
     .global KiArmSecondaryEntry
     .thumb_func
 KiArmSecondaryEntry:
-    ldrd r2, r3, [r0, #KI_SB_SYSTEM_ROOT]
-    mcrr p15, 0, r2, r3, c2
+    ldr r2, [r0, #KI_SB_SYSTEM_TTBR0]
+    mcr p15, 0, r2, c2, c0, 0
     isb
     mov r1, #0
     mcr p15, 0, r1, c8, c7, 0

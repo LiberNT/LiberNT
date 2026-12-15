@@ -452,19 +452,21 @@ NTAPI
 RtlAddMandatoryAce(IN OUT PACL Acl,
                    IN ULONG Revision,
                    IN ULONG Flags,
-                   IN ULONG MandatoryFlags,
+                   IN PSID LabelSid,
                    IN UCHAR AceType,
-                   IN PSID LabelSid)
+                   IN ACCESS_MASK AccessMask)
 {
     SID_IDENTIFIER_AUTHORITY MandatoryAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
     PAGED_CODE_RTL();
 
+    if (!Acl) return STATUS_INVALID_ACL;
     if (AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return STATUS_INVALID_PARAMETER;
-    if (MandatoryFlags & ~SYSTEM_MANDATORY_LABEL_VALID_MASK) return STATUS_INVALID_PARAMETER;
     if (!LabelSid || !RtlValidSid(LabelSid)) return STATUS_INVALID_SID;
     if (!RtlEqualMemory(RtlIdentifierAuthoritySid(LabelSid), &MandatoryAuthority, sizeof(MandatoryAuthority))) return STATUS_INVALID_PARAMETER;
+    if (Acl->AclRevision > ACL_REVISION4 || Revision > ACL_REVISION4) return STATUS_REVISION_MISMATCH;
+    if (AccessMask & ~SYSTEM_MANDATORY_LABEL_VALID_MASK) return STATUS_INVALID_PARAMETER;
 
-    return RtlpAddKnownAce(Acl, Revision, Flags, MandatoryFlags, LabelSid, AceType);
+    return RtlpAddKnownAce(Acl, Revision, Flags, AccessMask, LabelSid, AceType);
 }
 
 /*
