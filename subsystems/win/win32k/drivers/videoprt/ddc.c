@@ -129,15 +129,18 @@ I2CRead(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c, BOOL Ack, PUCHAR Byte)
 }
 
 
-static VOID
+static BOOL
 I2CStop(PVOID HwDeviceExtension, PI2C_CALLBACKS i2c)
 {
+   BOOL Released;
+
    WRITE_SCL(LOW);
    WRITE_SDA(LOW);
    DELAY_HALF();
    WRITE_SCL(HIGH);
-   I2CWaitForClock(HwDeviceExtension, i2c);
+   Released = I2CWaitForClock(HwDeviceExtension, i2c);
    WRITE_SDA(HIGH);
+   return Released;
 }
 
 
@@ -237,7 +240,8 @@ VideoPortDDCMonitorHelper(
              return FALSE;
           }
      }
-   I2CStop(HwDeviceExtension, i2c);
+   if (!I2CStop(HwDeviceExtension, i2c))
+     return FALSE;
 
    /* check EDID header */
    if (pBuffer[0] != 0x00 || pBuffer[1] != 0xff ||
