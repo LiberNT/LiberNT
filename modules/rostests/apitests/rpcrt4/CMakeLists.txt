@@ -12,6 +12,7 @@ list(APPEND SOURCE
     CertPrincipal.c
     ClientLocal.c
     ContextBinding.c
+    CustomMarshal.c
     EndpointSecurity.c
     EmbeddedPointers.c
     ErrorRecords.c
@@ -29,7 +30,7 @@ list(APPEND SOURCE
     ${CMAKE_CURRENT_BINARY_DIR}/pickle_c.c)
 
 add_executable(rpcrt4_apitest ${SOURCE})
-target_link_libraries(rpcrt4_apitest wine ${PSEH_LIB})
+target_link_libraries(rpcrt4_apitest uuid wine ${PSEH_LIB})
 set_module_type(rpcrt4_apitest win32cui)
-add_importlibs(rpcrt4_apitest rpcrt4 advapi32 msvcrt kernel32 ntdll)
+add_importlibs(rpcrt4_apitest ole32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET rpcrt4_apitest)

@@ -2360,7 +2360,7 @@
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)
-@ stdcall -arch=win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
+@ stdcall -arch=arm,win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ fastcall -arch=i386 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ stdcall IoAcquireKsrPersistentMemory(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoAcquireKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr ptr)

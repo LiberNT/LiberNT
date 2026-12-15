@@ -444,7 +444,7 @@ MiSystemProtect(
         else if (Pte != 0 && MiSoftKind(Pte) == MiSoftResident)
         {
             Frame = MiSoftValue(Pte);
-            CacheFlags = MiSoftFile(Pte) << 3;
+            CacheFlags = MiSoftLeafCache(Pte);
         }
         else
         {
@@ -454,8 +454,7 @@ MiSystemProtect(
         if (MI_PROT_IS_NOACCESS(Protection))
         {
             MiPtWrite(Space, Va, Slot, TableFrame,
-                      MiSoftMake(MiSoftResident, MI_PROT_NOACCESS, Frame) |
-                          ((ULONG64)(CacheFlags >> 3) << MI_SOFT_FILE_SHIFT));
+                      MiSoftWithLeafCache(MiSoftMake(MiSoftResident, MI_PROT_NOACCESS, Frame), CacheFlags));
         }
         else
         {

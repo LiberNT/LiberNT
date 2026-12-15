@@ -141,7 +141,8 @@ static VOID NTAPI DxgkpVidMmDestroyBatchWorker(_In_ PVOID Context);
 static ULONG DxgkpVidMmForceQuarantinedDestroyBatches(_In_ PDXGKRNL_ADAPTER Adapter);
 static ULONG DxgkpVidMmForceLocalAdapterBackings(_In_ PDXGKRNL_ADAPTER Adapter);
 static NTSTATUS DxgkpVidMmDestroyAllocation(_In_ PDXGKRNL_ADAPTER Adapter, _In_opt_ PDXGKRNL_DEVICE ExpectedDevice, _In_opt_ PDXGKVMM_RESOURCE ExpectedResource, _In_ HANDLE AllocationHandle);
-static NTSTATUS DxgkpVidMmDestroyAllocationList(_In_ PDXGKRNL_ADAPTER Adapter, _In_opt_ PDXGKRNL_DEVICE Device, _In_reads_(AllocationCount) CONST D3DKMT_HANDLE *AllocationHandles, _In_ UINT AllocationCount, _In_ BOOLEAN ResourceOperationLockHeld, _Inout_opt_ PBOOLEAN KmdTransactionHeld, _Inout_opt_ PBOOLEAN CallerResourceLockHeld, _In_opt_ struct _DXGKVMM_DESTROY_BATCH *ResourceDestroyBatch);
+static NTSTATUS DxgkpVidMmDestroyAllocationList(_In_ PDXGKRNL_ADAPTER Adapter, _In_opt_ PDXGKRNL_DEVICE Device, _In_reads_(AllocationCount) CONST D3DKMT_HANDLE *AllocationHandles, _In_ UINT AllocationCount, _In_ BOOLEAN ResourceOperationLockHeld, _Inout_opt_ PBOOLEAN KmdTransactionHeld, _Inout_opt_ PBOOLEAN CallerResourceLockHeld, _In_opt_ struct _DXGKVMM_DESTROY_BATCH *ResourceDestroyBatch, _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice);
+static NTSTATUS DxgkpVidMmWaitForQueuedWorkBeforeDestroy(_In_ PDXGKRNL_DEVICE Device, _In_ PCSTR Operation);
 static struct _DXGKVMM_DESTROY_BATCH *DxgkpVidMmAllocateDestroyBatch(_In_ PDXGKRNL_ADAPTER Adapter, _In_ UINT AllocationCount);
 static VOID DxgkpVidMmDelegateResourceDestroy(_In_ PDXGKVMM_RESOURCE Resource, _In_ struct _DXGKVMM_DESTROY_BATCH *Batch);
 static NTSTATUS DxgkpVidMmActivateUnpublishedDestroyBatch(_In_ struct _DXGKVMM_DESTROY_BATCH *Batch, _In_reads_(Batch->AllocationCount) PDXGKVMM_ALLOCATION *Allocations, _In_opt_ PDXGKVMM_RESOURCE Resource, _In_reads_opt_(Batch->AllocationCount) PHANDLE OpenHandles, _In_opt_ struct _DXGKVMM_OPEN_BINDING_GROUP *OpenBindingGroup, _In_ NTSTATUS FailureStatus, _In_ BOOLEAN TrackUnpublishedObjects, _In_ BOOLEAN AwaitingStopBoundary);
@@ -254,8 +255,12 @@ static LIST_ENTRY DxgkVidMmHandleDataReferenceListHead;
 static LIST_ENTRY DxgkVidMmUserMappingListHead;
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
 /* GPU retirement of destroyed allocations waits on a dedicated thread, never
- * on a system worker. DxgkVidMmDestroyBatchListLock protects the queue. */
+ * on a system worker. DxgkVidMmDestroyBatchListLock protects the queue and the
+ * retirement state of every batch. A batch whose queued work has ended arrives
+ * at DISPATCH_LEVEL, on the second queue with its own lock. */
 static LIST_ENTRY DxgkVidMmRetirementQueue;
+static LIST_ENTRY DxgkVidMmWorkEndedQueue;
+static KSPIN_LOCK DxgkVidMmWorkEndedLock;
 static KEVENT     DxgkVidMmRetirementEvent;
 static volatile LONG DxgkVidMmRetirementThreadState;
 #endif
@@ -309,7 +314,6 @@ typedef struct _DXGKVMM_DESTROY_BATCH
     LIST_ENTRY RetirementEntry;
     KEVENT WorkerIdleEvent;
     KEVENT WorkerCompletionEvent;
-    KEVENT RetirementCompletionEvent;
     KEVENT CompletionEvent;
     LIST_ENTRY QuarantineEntry;
     PDXGKRNL_ADAPTER Adapter;
@@ -323,7 +327,11 @@ typedef struct _DXGKVMM_DESTROY_BATCH
     volatile LONG PendingAllocationCount;
     volatile LONG WorkQueued;
     volatile LONG WorkerCounted;
-    volatile LONG RetirementCounted;
+    DXGKVMM_RETIREMENT_STATE RetirementState;
+    PDXGKRNL_DEVICE RetirementDevice;
+    PDXGK_DEVICE_WORK_MARKER WorkMarkers;
+    ULONG WorkMarkerCount;
+    volatile LONG PendingWorkMarkers;
     DXGKVMM_RETIRE_SNAPSHOT RetirementSnapshot;
     volatile LONG Listed;
     volatile LONG LifetimeReferenceCount;
@@ -341,6 +349,7 @@ typedef struct _DXGKVMM_DESTROY_BATCH
     BOOLEAN AwaitingStopBoundary;
     BOOLEAN DestroyResource;
     BOOLEAN DestroyResourceWrapper;
+    BOOLEAN GpuVaStillMapped;
 } DXGKVMM_DESTROY_BATCH, *PDXGKVMM_DESTROY_BATCH;
 
 typedef struct _DXGKVMM_VIRTUAL_DMA_BACKING
@@ -919,6 +928,8 @@ DxgkpVidMmEnsureGlobalsInitialized(VOID)
         InitializeListHead(&DxgkVidMmProcessBudgetListHead);
         InitializeListHead(&DxgkVidMmProcessBudgetGateListHead);
         InitializeListHead(&DxgkVidMmRetirementQueue);
+        InitializeListHead(&DxgkVidMmWorkEndedQueue);
+        KeInitializeSpinLock(&DxgkVidMmWorkEndedLock);
         KeInitializeEvent(&DxgkVidMmRetirementEvent, SynchronizationEvent, FALSE);
 #endif
         InterlockedExchange(&DxgkVidMmGlobalsState, 2);
@@ -4861,10 +4872,11 @@ DxgkpVidMmFinalizeResource(
 }
 
 
-NTSTATUS
-DxgkpVidMmDestroyResourceWrapper(
+static NTSTATUS
+DxgkpVidMmDestroyResourceBehindWork(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKVMM_RESOURCE Resource)
+    _In_ PDXGKVMM_RESOURCE Resource,
+    _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
 {
     PLIST_ENTRY Entry;
     PDXGKVMM_DESTROY_BATCH ResourceDestroyBatch = NULL;
@@ -4992,7 +5004,7 @@ DxgkpVidMmDestroyResourceWrapper(
         }
         Status = DxgkpVidMmDestroyAllocationList(Adapter, NULL, AllocationHandles, CapturedCount, TRUE,
                                                 &KmdTransactionStarted, &ResourceOperationLockHeld,
-                                                ResourceDestroyBatch);
+                                                ResourceDestroyBatch, QueuedWorkDevice);
         ExFreePoolWithTag(AllocationHandles, TAG_VIDMM_RESOURCE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
@@ -5043,6 +5055,14 @@ Cleanup:
     if (ResourceDestroyBatch != NULL)
         DxgkpVidMmFreeDestroyBatch(ResourceDestroyBatch);
     return Status;
+}
+
+NTSTATUS
+DxgkpVidMmDestroyResourceWrapper(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_RESOURCE Resource)
+{
+    return DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, NULL);
 }
 
 
@@ -5988,6 +6008,26 @@ FailSegmentInitialization:
 }
 
 
+#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+static VOID DxgkpVidMmAdmitRetirementLocked(_Inout_ PDXGKVMM_DESTROY_BATCH Batch);
+#endif
+
+/* A device that is going away does not wait for held batches while the adapter admits no destroy worker. */
+static VOID
+DxgkpVidMmWakeDeviceCleanupLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
+
+        if (Batch->Adapter == Adapter && Batch->RetirementDevice != NULL)
+            KeSetEvent(&Batch->RetirementDevice->RetirementEvent, IO_NO_INCREMENT, FALSE);
+    }
+}
+
 /*
  * DxgkVidMmTeardownAdapter
  *
@@ -6006,6 +6046,7 @@ DxgkVidMmQuiesceAdapter(
 
         ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
         InterlockedExchange(&Adapter->VidMmDestroyQueuesBlocked, 1);
+        DxgkpVidMmWakeDeviceCleanupLocked(Adapter);
         Drained = DxgkVidMmWorkerDrainCoreIsDrainedLocked(&Adapter->VidMmDestroyWorkerCount);
         EventSignaled = KeReadStateEvent(&Adapter->VidMmDestroyWorkersDrainedEvent) != 0;
         if (EventSignaled != Drained)
@@ -6027,9 +6068,22 @@ VOID
 DxgkVidMmResumeAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
+    PLIST_ENTRY Entry;
+
     PAGED_CODE();
     ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
     InterlockedExchange(&Adapter->VidMmDestroyQueuesBlocked, 0);
+#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+    for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
+
+        if (Batch->Adapter == Adapter && Batch->RetirementState == DxgkVmmRetirementDeferred)
+            DxgkpVidMmAdmitRetirementLocked(Batch);
+    }
+#else
+    UNREFERENCED_PARAMETER(Entry);
+#endif
     ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
 
     DxgkVidMmKickDeferredDestroyBatches(Adapter);
@@ -7064,7 +7118,7 @@ DxgkpVidMmDestroyAllocation(
     else
         Allocation = NULL;
     ExReleaseFastMutex(&DxgkVidMmAllocationListLock);
-    Status = Allocation != NULL ? DxgkpVidMmDestroyAllocationList(Adapter, Device, &Handle, 1, FALSE, NULL, NULL, NULL) : STATUS_INVALID_PARAMETER;
+    Status = Allocation != NULL ? DxgkpVidMmDestroyAllocationList(Adapter, Device, &Handle, 1, FALSE, NULL, NULL, NULL, NULL) : STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(Status))
         DPRINT1("DxgkVidMmDestroyAllocation: invalid handle %p\n", AllocationHandle);
     return Status;
@@ -7081,6 +7135,11 @@ DxgkpVidMmFreeDestroyBatch(
         return;
     ASSERT(InterlockedCompareExchange(&Batch->Listed, 0, 0) == 0);
     ASSERT(InterlockedCompareExchange(&Batch->ActiveReferenceHeld, 0, 0) == 0);
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementNone);
+    ASSERT(Batch->RetirementDevice == NULL);
+    ASSERT(InterlockedCompareExchange(&Batch->PendingWorkMarkers, 0, 0) == 0);
+    if (Batch->WorkMarkers != NULL)
+        ExFreePoolWithTag(Batch->WorkMarkers, TAG_VIDMM_ALLOC);
     if (Batch->MiniportHandles != NULL)
         ExFreePoolWithTag(Batch->MiniportHandles, TAG_VIDMM_ALLOC);
     if (Batch->OpenBindingHandles != NULL)
@@ -7126,7 +7185,6 @@ DxgkpVidMmAllocateDestroyBatch(
     Batch->CompletionStatus = STATUS_PENDING;
     KeInitializeEvent(&Batch->WorkerIdleEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Batch->WorkerCompletionEvent, NotificationEvent, FALSE);
-    KeInitializeEvent(&Batch->RetirementCompletionEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&Batch->CompletionEvent, NotificationEvent, FALSE);
     InitializeListHead(&Batch->QuarantineEntry);
     InitializeListHead(&Batch->RetirementEntry);
@@ -7153,6 +7211,34 @@ DxgkpVidMmReleaseDestroyBatchResourcePoison(
         return;
     PoisonCount = InterlockedDecrement(&Resource->CloseUncertain);
     ASSERT(PoisonCount >= 0);
+}
+
+/* DxgkVidMmDestroyBatchListLock is held. The device may be freed once the lock is released and no batch is admitted. */
+static VOID
+DxgkpVidMmSetRetirementStateLocked(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch,
+    _In_ DXGKVMM_RETIREMENT_STATE State)
+{
+    PDXGKRNL_DEVICE Device = Batch->RetirementDevice;
+
+    ASSERT(KeGetCurrentIrql() == APC_LEVEL);
+    ASSERT(Batch->RetirementState != State);
+    ASSERT(State != DxgkVmmRetirementHeld || Batch->RetirementState == DxgkVmmRetirementNone);
+    ASSERT(State != DxgkVmmRetirementDeferred || Batch->RetirementState == DxgkVmmRetirementHeld);
+    if (Device != NULL)
+    {
+        if (Batch->RetirementState != DxgkVmmRetirementNone)
+        {
+            ASSERT(Device->RetirementCounts[Batch->RetirementState] != 0);
+            Device->RetirementCounts[Batch->RetirementState]--;
+        }
+        if (State != DxgkVmmRetirementNone)
+            Device->RetirementCounts[State]++;
+        else
+            Batch->RetirementDevice = NULL;
+        KeSetEvent(&Device->RetirementEvent, IO_NO_INCREMENT, FALSE);
+    }
+    Batch->RetirementState = State;
 }
 
 static VOID
@@ -7557,6 +7643,7 @@ DxgkpVidMmDestroyBatchWorker(
                                                   0,
                                                   0,
                                                   0,
+                                                  NULL,
                                                   &PagingFenceId,
                                                   &Queued)))
             {
@@ -7691,8 +7778,19 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
         PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
 
         Entry = Entry->Flink;
-        if (Batch->Adapter == Adapter && InterlockedCompareExchange(&Batch->CompletionWaiter, 0, 0) == 0 && InterlockedCompareExchange(&Batch->WorkerCounted, 0, 0) == 0 && InterlockedCompareExchange(&Batch->RetirementCounted, 0, 0) == 0 && InterlockedCompareExchange(&Batch->WorkQueued, 0, 0) == 0)
+        /* Work that was queued before the request may still use what a held batch retains. */
+        if (Batch->Adapter == Adapter && InterlockedCompareExchange(&Batch->CompletionWaiter, 0, 0) == 0 && InterlockedCompareExchange(&Batch->WorkerCounted, 0, 0) == 0 && (Batch->RetirementState == DxgkVmmRetirementNone || Batch->RetirementState == DxgkVmmRetirementDeferred) && InterlockedCompareExchange(&Batch->WorkQueued, 0, 0) == 0)
         {
+            if (Batch->RetirementState == DxgkVmmRetirementDeferred)
+            {
+                LONG References;
+
+                DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementNone);
+                Batch->GpuVaStillMapped = TRUE;
+                ASSERT(Batch->ActiveReferenceHeld);
+                References = InterlockedDecrement(&Batch->LifetimeReferenceCount);
+                ASSERT(References > 0);
+            }
             RemoveEntryList(&Batch->QuarantineEntry);
             InsertTailList(&ForcedBatches, &Batch->QuarantineEntry);
             InterlockedExchange(&Batch->Listed, 0);
@@ -7750,6 +7848,16 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
          * point at which those tombstones may proceed to local finalization.
          * The drop is idempotent for all other quarantined batches.
          */
+#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+        for (Index = 0; Batch->GpuVaStillMapped && Index < Batch->AllocationCount; ++Index)
+        {
+            PDXGKRNL_DEVICE Device = Batch->Allocations[Index]->Device;
+
+            if (Device != NULL && Device->ProcessRecord != NULL)
+                DxgkGpuVaInvalidateAllocation(Adapter, Device->ProcessRecord, Batch->Allocations[Index]);
+        }
+        Batch->GpuVaStillMapped = FALSE;
+#endif
         for (Index = 0; Index < Batch->AllocationCount; ++Index)
             DxgkpVidMmDropLogicalHandleReference(Batch->Allocations[Index]);
         for (Index = 0; Index < Batch->AllocationCount; ++Index)
@@ -7945,6 +8053,48 @@ DxgkpVidMmFlushRetiredDevice(
     }
 }
 
+/* The caller has given its worker count back, so nobody who owns AdapterMutex waits for the batch. */
+static VOID
+DxgkpVidMmFinishRetirement(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch)
+{
+    PDXGKRNL_ADAPTER Adapter = Batch->Adapter;
+    PDXGKRNL_DEVICE Device;
+    BOOLEAN Last;
+
+    PAGED_CODE();
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementCounted);
+    Device = Batch->RetirementDevice;
+    if (Device == NULL || !Device->LeftToDestroyBatches)
+    {
+        DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementNone);
+        ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+        return;
+    }
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+
+    /* Whoever took the device from the adapter's list in the meantime waits for this batch. */
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    Last = Device->LeftToDestroyBatches &&
+           Device->RetirementCounts[DxgkVmmRetirementHeld] == 0 &&
+           Device->RetirementCounts[DxgkVmmRetirementDeferred] == 0 &&
+           Device->RetirementCounts[DxgkVmmRetirementCounted] == 1;
+    DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementNone);
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+    /* An adapter that is stopping takes the device from its list itself. */
+    if (Last && DxgkBeginDeviceLifecycleOperation(Adapter))
+    {
+        ASSERT(!IsListEmpty(&Device->DeviceListEntry));
+        RemoveEntryList(&Device->DeviceListEntry);
+        InitializeListHead(&Device->DeviceListEntry);
+        Device->LeftToDestroyBatches = FALSE;
+        DxgkQueueDeviceFinisher(Device);
+    }
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+}
+
 static VOID
 DxgkpVidMmRetireBatch(
     _In_ PDXGKVMM_DESTROY_BATCH Batch)
@@ -7957,6 +8107,8 @@ DxgkpVidMmRetireBatch(
 
     PAGED_CODE();
     ASSERT(Batch->AllocationCount != 0);
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementCounted);
+    ASSERT(InterlockedCompareExchange(&Batch->PendingWorkMarkers, 0, 0) == 0);
 
     /* Cross any enclosing reverse callback before touching page tables, then
      * leave the transaction available to the GPU completion/paging paths. */
@@ -8020,14 +8172,60 @@ DxgkpVidMmRetireBatch(
                      "retaining batch %p until adapter stop\n", Status, Batch);
     }
 
-    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
-    InterlockedExchange(&Batch->RetirementCounted, 0);
-    KeSetEvent(&Batch->RetirementCompletionEvent, IO_NO_INCREMENT, FALSE);
-    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
-    DxgkpVidMmFreeDestroyBatch(Batch);
     if (WorkerCounted)
         DxgkpVidMmRetireDestroyWorkerCount(Adapter);
+    DxgkpVidMmFinishRetirement(Batch);
+    DxgkpVidMmFreeDestroyBatch(Batch);
     DxgkDereferenceAdapter(Adapter);
+}
+
+/* DxgkVidMmDestroyBatchListLock is held. The batch is on the list of the adapter's batches, which keeps the adapter. */
+static VOID
+DxgkpVidMmAdmitRetirementLocked(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch)
+{
+    PDXGKRNL_ADAPTER Adapter = Batch->Adapter;
+    BOOLEAN ResetDrainedEvent = FALSE;
+
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementHeld ||
+           Batch->RetirementState == DxgkVmmRetirementDeferred);
+    ASSERT(InterlockedCompareExchange(&Batch->PendingWorkMarkers, 0, 0) == 0);
+    ASSERT(IsListEmpty(&Batch->RetirementEntry));
+    if (DxgkReferenceAdapter(Adapter))
+    {
+        if (DxgkVidMmWorkerDrainCoreTryAdmitLocked(
+                &Adapter->VidMmDestroyWorkerCount,
+                InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0,
+                &ResetDrainedEvent))
+        {
+            if (ResetDrainedEvent)
+                KeResetEvent(&Adapter->VidMmDestroyWorkersDrainedEvent);
+            DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementCounted);
+            InsertTailList(&DxgkVidMmRetirementQueue, &Batch->RetirementEntry);
+            KeSetEvent(&DxgkVidMmRetirementEvent, IO_NO_INCREMENT, FALSE);
+            return;
+        }
+        DxgkDereferenceAdapter(Adapter);
+    }
+    /* Resuming the adapter admits the batch, stopping it releases the batch. */
+    if (Batch->RetirementState != DxgkVmmRetirementDeferred)
+        DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementDeferred);
+}
+
+/* The last of the markers hands the batch to the retirement thread. */
+static VOID
+NTAPI
+DxgkpVidMmQueuedWorkEnded(
+    _In_ PVOID Context)
+{
+    PDXGKVMM_DESTROY_BATCH Batch = Context;
+    LONG Pending = InterlockedDecrement(&Batch->PendingWorkMarkers);
+
+    ASSERT(Pending >= 0);
+    if (Pending != 0)
+        return;
+    ExInterlockedInsertTailList(&DxgkVidMmWorkEndedQueue, &Batch->RetirementEntry, &DxgkVidMmWorkEndedLock);
+    KeSetEvent(&DxgkVidMmRetirementEvent, IO_NO_INCREMENT, FALSE);
 }
 
 static VOID
@@ -8040,6 +8238,15 @@ DxgkpVidMmRetirementThread(
     for (;;)
     {
         PDXGKVMM_DESTROY_BATCH Batch = NULL;
+        PLIST_ENTRY Ended;
+
+        while ((Ended = ExInterlockedRemoveHeadList(&DxgkVidMmWorkEndedQueue, &DxgkVidMmWorkEndedLock)) != NULL)
+        {
+            InitializeListHead(Ended);
+            ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+            DxgkpVidMmAdmitRetirementLocked(CONTAINING_RECORD(Ended, DXGKVMM_DESTROY_BATCH, RetirementEntry));
+            ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+        }
 
         ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
         if (!IsListEmpty(&DxgkVidMmRetirementQueue))
@@ -8085,14 +8292,38 @@ DxgkpVidMmStartRetirementThread(VOID)
     return TRUE;
 }
 
+/* One marker for each device whose queued work may use the memory. */
+static NTSTATUS
+DxgkpVidMmReserveWorkMarkers(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch,
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    ULONG Count = Device->ProcessRecord != NULL ? DxgkProcessDeviceCount(Device->ProcessRecord) : 1;
+
+    PAGED_CODE();
+    ASSERT(Batch->WorkMarkers == NULL);
+    if (Count == 0)
+        return STATUS_SUCCESS;
+    if ((SIZE_T)Count > MAXULONG_PTR / sizeof(*Batch->WorkMarkers))
+        return STATUS_INTEGER_OVERFLOW;
+    Batch->WorkMarkers = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Count * sizeof(*Batch->WorkMarkers), TAG_VIDMM_ALLOC);
+    if (Batch->WorkMarkers == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Batch->WorkMarkerCount = Count;
+    return STATUS_SUCCESS;
+}
+
+/* QueuedWorkDevice names the process whose queued work may still use the
+ * memory; the batch stays held until that work has ended. */
 static BOOLEAN
 DxgkpVidMmQueueRetirement(
-    _In_ PDXGKVMM_DESTROY_BATCH Batch)
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch,
+    _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
 {
     PDXGKRNL_ADAPTER Adapter = Batch->Adapter;
-    BOOLEAN ResetDrainedEvent = FALSE;
-    BOOLEAN Admitted;
+    BOOLEAN Blocked;
     KIRQL OldIrql;
+    LONG Pending;
     ULONG Node;
 
     if (!DxgkpVidMmStartRetirementThread() || !DxgkReferenceAdapter(Adapter))
@@ -8109,26 +8340,50 @@ DxgkpVidMmQueueRetirement(
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
 
     ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
-    Admitted = DxgkVidMmWorkerDrainCoreTryAdmitLocked(
-                   &Adapter->VidMmDestroyWorkerCount,
-                   InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked,
-                                               0, 0) != 0,
-                   &ResetDrainedEvent);
-    if (Admitted)
+    ASSERT(InterlockedCompareExchange(&Batch->Listed, 0, 0) != 0);
+    Blocked = InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) != 0;
+    if (!Blocked)
     {
         InterlockedIncrement(&Batch->LifetimeReferenceCount);
-        InterlockedExchange(&Batch->RetirementCounted, 1);
-        InsertTailList(&DxgkVidMmRetirementQueue, &Batch->RetirementEntry);
-        if (ResetDrainedEvent)
-            KeResetEvent(&Adapter->VidMmDestroyWorkersDrainedEvent);
+        ASSERT(Batch->AllocationCount != 0);
+        Batch->RetirementDevice = Batch->Allocations[0]->Device;
+        ASSERT(Batch->RetirementDevice == NULL || Batch->RetirementDevice->hMiniportDevice == Batch->MiniportDeviceHandle);
+        DxgkpVidMmSetRetirementStateLocked(Batch, DxgkVmmRetirementHeld);
     }
     ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
-    if (!Admitted)
+    if (Blocked)
     {
         DxgkDereferenceAdapter(Adapter);
         return FALSE;
     }
-    KeSetEvent(&DxgkVidMmRetirementEvent, IO_NO_INCREMENT, FALSE);
+
+    ASSERT(Batch->PendingWorkMarkers == 0);
+    InterlockedExchange(&Batch->PendingWorkMarkers, 1);
+    if (QueuedWorkDevice != NULL && QueuedWorkDevice->ProcessRecord != NULL)
+    {
+        DxgkProcessPlaceWorkMarkers(QueuedWorkDevice->ProcessRecord, Batch->WorkMarkers,
+                                    Batch->WorkMarkerCount, DxgkpVidMmQueuedWorkEnded,
+                                    Batch, &Batch->PendingWorkMarkers);
+    }
+    else if (QueuedWorkDevice != NULL)
+    {
+        ASSERT(Batch->WorkMarkerCount == 1);
+        InterlockedIncrement(&Batch->PendingWorkMarkers);
+        if (!DxgkDeviceWorkCorePlaceMarker(&QueuedWorkDevice->WorkLedger, Batch->WorkMarkers,
+                                           DxgkpVidMmQueuedWorkEnded, Batch))
+        {
+            InterlockedDecrement(&Batch->PendingWorkMarkers);
+        }
+    }
+    Pending = InterlockedDecrement(&Batch->PendingWorkMarkers);
+    ASSERT(Pending >= 0);
+    if (Pending == 0)
+    {
+        ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+        DxgkpVidMmAdmitRetirementLocked(Batch);
+        ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+    }
+    DxgkDereferenceAdapter(Adapter);
     return TRUE;
 }
 #endif
@@ -8142,7 +8397,8 @@ DxgkpVidMmDestroyAllocationList(
     _In_ BOOLEAN ResourceOperationLockHeld,
     _Inout_opt_ PBOOLEAN KmdTransactionHeld,
     _Inout_opt_ PBOOLEAN CallerResourceLockHeld,
-    _In_opt_ PDXGKVMM_DESTROY_BATCH ResourceDestroyBatch)
+    _In_opt_ PDXGKVMM_DESTROY_BATCH ResourceDestroyBatch,
+    _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
 {
     PDXGKVMM_DESTROY_BATCH Batch = NULL;
     PDXGKVMM_RESOURCE Resource = NULL;
@@ -8171,6 +8427,17 @@ DxgkpVidMmDestroyAllocationList(
     Batch = DxgkpVidMmAllocateDestroyBatch(Adapter, AllocationCount);
     if (Batch == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
+#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+    if (QueuedWorkDevice != NULL)
+    {
+        Status = DxgkpVidMmReserveWorkMarkers(Batch, QueuedWorkDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpVidMmFreeDestroyBatch(Batch);
+            return Status;
+        }
+    }
+#endif
 
     DxgkpVidMmEnsureGlobalsInitialized();
     ExAcquireFastMutex(&DxgkVidMmResourceListLock);
@@ -8338,14 +8605,22 @@ DxgkpVidMmDestroyAllocationList(
 #if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Unpublish synchronously, but wait for GPU retirement outside the
      * caller's miniport and GDI locks. */
-    if (DxgkpVidMmQueueRetirement(Batch))
+    if (DxgkpVidMmQueueRetirement(Batch, QueuedWorkDevice))
     {
         if (ResourceOperationLockAcquired)
             KeReleaseMutex(&Resource->ResourceOperationLock, FALSE);
         DxgkpVidMmFreeDestroyBatch(Batch);
         return STATUS_SUCCESS;
     }
+#endif
+    if (QueuedWorkDevice != NULL)
+    {
+        Status = DxgkpVidMmWaitForQueuedWorkBeforeDestroy(QueuedWorkDevice, "DxgkDestroyAllocation");
+        if (Status == STATUS_DEVICE_REMOVED)
+            Status = STATUS_SUCCESS;
+    }
 
+#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /*
      * Clear every GPUVA binding before dropping the logical handle references.
      * GpuVaInvalidateAllocation batches page-table notifications while it owns
@@ -8358,25 +8633,21 @@ DxgkpVidMmDestroyAllocationList(
     /* List, resource and internal destruction all converge here. Wait before
      * touching any PTE, not only in the public handle-list entry point. A
      * failure takes the same tombstone path as a failed TLB invalidation. */
-    for (Index = 0; Index < AllocationCount; ++Index)
+    for (Index = 0; NT_SUCCESS(Status) && Index < AllocationCount; ++Index)
     {
         Status = DxgkpVidMmWaitForAllocationReferences(
                      Adapter, Batch->Allocations[Index],
                      DXGKP_VIDMM_DESTROY_QUEUED_WORK_TIMEOUT_MS, NULL);
-        if (!NT_SUCCESS(Status))
-            break;
     }
-    if (!NT_SUCCESS(Status))
-        goto QuarantineGpuVaBatch;
 
-    for (Index = 0; Index < AllocationCount; ++Index)
+    for (Index = 0; NT_SUCCESS(Status) && Index < AllocationCount; ++Index)
     {
         PDXGKRNL_PROCESS Process = Batch->Allocations[Index]->Device != NULL ? Batch->Allocations[Index]->Device->ProcessRecord : NULL;
 
         if (Process != NULL)
             DxgkGpuVaInvalidateAllocation(Adapter, Process, Batch->Allocations[Index]);
     }
-    for (Index = 0; Index < AllocationCount; ++Index)
+    for (Index = 0; NT_SUCCESS(Status) && Index < AllocationCount; ++Index)
     {
         PDXGKRNL_PROCESS Process = Batch->Allocations[Index]->Device != NULL ? Batch->Allocations[Index]->Device->ProcessRecord : NULL;
 
@@ -8394,12 +8665,10 @@ DxgkpVidMmDestroyAllocationList(
                 Status = Device != NULL ?
                     DxgkGpuVaFlushPageTableUpdatesForDevice(Process, Device) :
                     DxgkGpuVaFlushPageTableUpdates(Process);
-                if (!NT_SUCCESS(Status))
-                    break;
             }
         }
     }
-QuarantineGpuVaBatch:
+#endif
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("DxgkDestroyAllocation: GPU reference drain or invalidation failed with 0x%08lx; retaining backing until adapter stop\n", Status);
@@ -8428,7 +8697,6 @@ QuarantineGpuVaBatch:
         }
         return Status;
     }
-#endif
     Status = DxgkpVidMmCompleteRetiredBatch(Batch);
     if (ResourceOperationLockAcquired)
         KeReleaseMutex(&Resource->ResourceOperationLock, FALSE);
@@ -10145,6 +10413,7 @@ DxgkpCreateAllocationWithAccessModeVariant(
     D3DKMT_HANDLE InputDevice;
     D3DKMT_HANDLE InputResource;
     UINT InputAllocationCount;
+    LONG UpdateSequence = 0;
     UINT RollbackCount;
     UINT i;
     UINT j;
@@ -10318,6 +10587,18 @@ DxgkpCreateAllocationWithAccessModeVariant(
         TotalPrivateSize += PrivateCaptures[i].Size;
     }
 
+    if (InfoVersion == DxgkpAllocationInfoVersion2)
+    {
+        PDXGKRNL_ADAPTER Adapter;
+        PDXGKRNL_DEVICE Device = DxgkpVidMmFindDeviceByHandle(InputDevice, &Adapter);
+
+        if (Device != NULL)
+        {
+            if (Device->ProcessRecord != NULL)
+                UpdateSequence = InterlockedCompareExchange(&Device->ProcessRecord->PageTableUpdateSequence, 0, 0);
+            DxgkDereferenceDevice(Device);
+        }
+    }
     Status = DxgkpCreateAllocationCaptured(&Captured,
                                             InfoVersion,
                                             SystemMemoryMode);
@@ -10365,7 +10646,8 @@ DxgkpCreateAllocationWithAccessModeVariant(
             goto Rollback;
         }
         /* Paging retirement must not hold the creation transaction or resource lock. */
-        if (Device->ProcessRecord != NULL && DxgkGpuVaCpuUpdatable(Adapter))
+        if (Device->ProcessRecord != NULL && DxgkGpuVaCpuUpdatable(Adapter) &&
+            InterlockedCompareExchange(&Device->ProcessRecord->PageTableUpdateSequence, 0, 0) != UpdateSequence)
         {
             Status = DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
         }
@@ -10546,6 +10828,7 @@ DxgkDestroyAllocationWithFlags(
 {
     PDXGKRNL_ADAPTER Adapter = NULL;
     PDXGKRNL_DEVICE Device = NULL;
+    PDXGKRNL_DEVICE QueuedWorkDevice = NULL;
     PDXGKVMM_RESOURCE Resource = NULL;
     D3DKMT_HANDLE *AllocationHandles = NULL;
     SIZE_T AllocationListSize = 0;
@@ -10592,20 +10875,15 @@ DxgkDestroyAllocationWithFlags(
      * D3DDDICB_DESTROYALLOCATION2FLAGS contract, where the video memory manager
      * must assume that commands queued before this request may still access
      * the allocations and defer the destruction until that work finishes.
-     * The GPU page-table entries and the backing are released after this
-     * wait.  All devices of the process share its GPU address space: a
-     * command queued on another device may reference this allocation
-     * without an allocation list or a submitted fence yet.  Snapshot every
-     * device's accepted work and drain it; later work does not extend the
-     * wait, and a device whose work never completes is torn down by TDR,
-     * which terminates its ledger and ends the wait.
+     * The handles are gone when the call returns; the GPU page-table entries
+     * and the backing are released later. All devices of the process share its
+     * GPU address space: a command queued on another device may reference this
+     * allocation without an allocation list or a submitted fence yet, so the
+     * destruction stands behind the accepted work of every device. A device
+     * whose work never completes is torn down by TDR, which ends its ledger.
      */
     if (DxgkVidMmCoreDestroyWaitsForQueuedWork(Flags))
-    {
-        Status = DxgkpVidMmWaitForQueuedWorkBeforeDestroy(Device, "DxgkDestroyAllocation");
-        if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_REMOVED)
-            goto Cleanup;
-    }
+        QueuedWorkDevice = Device;
     if (AllocationHandles != NULL)
     {
         UINT Index;
@@ -10630,7 +10908,7 @@ DxgkDestroyAllocationWithFlags(
 
     if (Resource != NULL)
     {
-        Status = DxgkpVidMmDestroyResourceWrapper(Adapter, Resource);
+        Status = DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, QueuedWorkDevice);
         DxgkVidMmDereferenceResource(Resource);
         Resource = NULL;
         goto Cleanup;
@@ -10643,7 +10921,8 @@ DxgkDestroyAllocationWithFlags(
     }
     KmdTransactionStarted = TRUE;
     Status = DxgkpVidMmDestroyAllocationList(Adapter, Device, AllocationHandles,
-                 pDestroyAllocation->AllocationCount, FALSE, &KmdTransactionStarted, NULL, NULL);
+                 pDestroyAllocation->AllocationCount, FALSE, &KmdTransactionStarted, NULL, NULL,
+                 QueuedWorkDevice);
 
 Cleanup:
     if (Resource != NULL)
@@ -11015,6 +11294,7 @@ DxgkpVidMmEvictOwned(
                                             1,
                                             0,
                                             0,
+                                            NULL,
                                             &PagingFenceId,
                                             &Queued);
         }
@@ -14250,6 +14530,7 @@ DxgkVidMmMakeResidentBatch(
                                         PagingOperationCount,
                                         hPagingSyncObject,
                                         PagingFenceValue,
+                                        NULL,
                                         &PagingFenceId,
                                         &PagingQueued);
         if (!NT_SUCCESS(Status))
@@ -14523,6 +14804,7 @@ DxgkVidMmEvictBatch(
                                         PagingOperationCount,
                                         0,
                                         0,
+                                        NULL,
                                         &PagingFenceId,
                                         &PagingQueued);
         if (!NT_SUCCESS(Status))
@@ -17594,6 +17876,41 @@ DxgkpVidMmReleaseDeviceResidencyReferencesForCleanup(
     return STATUS_SUCCESS;
 }
 
+BOOLEAN
+DxgkVidMmLeaveDeviceToBatches(
+    _Inout_ PDXGKRNL_DEVICE Device)
+{
+    PDXGKRNL_ADAPTER Adapter = Device->Adapter;
+    BOOLEAN Left;
+
+    PAGED_CODE();
+    DxgkpVidMmEnsureGlobalsInitialized();
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    Left = Device->RetirementCounts[DxgkVmmRetirementHeld] != 0;
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+    if (!Left || !NT_SUCCESS(DxgkpVidMmReleaseDeviceResidencyReferencesForCleanup(Adapter, Device)))
+        return FALSE;
+
+    /* What the caller still has mapped goes now, while its process is the current one. */
+    DxgkpVidMmCleanupAllocations(NULL, Device);
+
+    (VOID)KeWaitForSingleObject(&Adapter->AdapterMutex, Executive, KernelMode, FALSE, NULL);
+    ASSERT(IsListEmpty(&Device->DeviceListEntry));
+    ASSERT(!Device->LeftToDestroyBatches);
+    ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+    Left = InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0 &&
+           Device->RetirementCounts[DxgkVmmRetirementHeld] != 0;
+    Device->LeftToDestroyBatches = Left;
+    ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
+    if (Left)
+    {
+        InterlockedExchange(&Device->MiniportDestroyPending, 1);
+        InsertTailList(&Adapter->DeviceListHead, &Device->DeviceListEntry);
+    }
+    KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
+    return Left;
+}
+
 static VOID
 DxgkpVidMmWaitForDeviceDestroyWorkers(
     _In_ PDXGKRNL_DEVICE Device)
@@ -17604,13 +17921,19 @@ DxgkpVidMmWaitForDeviceDestroyWorkers(
     for (;;)
     {
         PDXGKVMM_DESTROY_BATCH Batch = NULL;
-        PKEVENT CompletionEvent = NULL;
         PLIST_ENTRY Entry;
+        BOOLEAN Retiring;
         LONG References;
 
         ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
+        /* While the adapter admits no worker, a held batch keeps the device instead. */
+        Retiring = Device->RetirementCounts[DxgkVmmRetirementCounted] != 0 ||
+                   (Device->RetirementCounts[DxgkVmmRetirementHeld] != 0 &&
+                    InterlockedCompareExchange(&Adapter->VidMmDestroyQueuesBlocked, 0, 0) == 0);
+        if (Retiring)
+            KeClearEvent(&Device->RetirementEvent);
         for (Entry = DxgkVidMmDestroyBatchListHead.Flink;
-             Entry != &DxgkVidMmDestroyBatchListHead;
+             !Retiring && Entry != &DxgkVidMmDestroyBatchListHead;
              Entry = Entry->Flink)
         {
             PDXGKVMM_DESTROY_BATCH Candidate =
@@ -17619,9 +17942,7 @@ DxgkpVidMmWaitForDeviceDestroyWorkers(
             if (Candidate->Adapter != Adapter ||
                 Candidate->MiniportDeviceHandle != MiniportDeviceHandle ||
                 InterlockedCompareExchange(&Candidate->Listed, 0, 0) == 0 ||
-                (InterlockedCompareExchange(&Candidate->WorkerCounted, 0, 0) == 0 &&
-                 InterlockedCompareExchange(&Candidate->RetirementCounted,
-                                             0, 0) == 0))
+                InterlockedCompareExchange(&Candidate->WorkerCounted, 0, 0) == 0)
             {
                 continue;
             }
@@ -17629,24 +17950,20 @@ DxgkpVidMmWaitForDeviceDestroyWorkers(
             References = InterlockedIncrement(&Candidate->LifetimeReferenceCount);
             ASSERT(References > 1);
             Batch = Candidate;
-            CompletionEvent =
-                InterlockedCompareExchange(&Candidate->RetirementCounted,
-                                            0, 0) != 0 ?
-                    &Candidate->RetirementCompletionEvent :
-                    &Candidate->WorkerCompletionEvent;
             break;
         }
         ExReleaseFastMutex(&DxgkVidMmDestroyBatchListLock);
 
-        if (Batch == NULL)
+        if (!Retiring && Batch == NULL)
             return;
 
-        KeWaitForSingleObject(CompletionEvent,
+        KeWaitForSingleObject(Retiring ? &Device->RetirementEvent : &Batch->WorkerCompletionEvent,
                               Executive,
                               KernelMode,
                               FALSE,
                               NULL);
-        DxgkpVidMmFreeDestroyBatch(Batch);
+        if (Batch != NULL)
+            DxgkpVidMmFreeDestroyBatch(Batch);
     }
 }
 
@@ -17685,6 +18002,13 @@ DxgkVidMmCleanupDeviceAllocations(
 
             if (Batch->Adapter != Adapter)
                 continue;
+            if (Batch->RetirementDevice == Device)
+            {
+                ASSERT(Batch->RetirementState != DxgkVmmRetirementCounted);
+                ASSERT(Device->RetirementCounts[Batch->RetirementState] != 0);
+                Device->RetirementCounts[Batch->RetirementState]--;
+                Batch->RetirementDevice = NULL;
+            }
             if (Batch->MiniportDeviceHandle == MiniportDeviceHandle)
                 Batch->MiniportDeviceHandle = NULL;
             if (Batch->Resource != NULL && Batch->Resource->Device == Device)

@@ -675,6 +675,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_RELEASE    9u
 #define DWM_DX_SURFACE_PLACE      10u
 #define DWM_DX_SURFACE_UPDATE_GDI 11u
+#define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
 
@@ -707,8 +708,10 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
  * after a later GETFRAME reports a newer frame of that surface, and calls
  * GETFRAME only once its GPU reads of earlier frames are complete. Window
  * teardown releases it too. RELEASE sets the ReadyEvent. A newer retained
- * publication supersedes one no GETFRAME reported yet, releasing it at once,
- * so a producer never waits for more than the frame on screen. */
+ * publication supersedes one no GETFRAME reported yet, releasing it at once.
+ * IDLE says that the compositor finished reading a retained frame and reads it
+ * again only if a later GETFRAME reports it: the next publication releases it
+ * at once too, so a producer does not wait for the display to refresh. */
 typedef struct _DWM_DX_SURFACE_EXCHANGE
 {
     ULONG StructSize;

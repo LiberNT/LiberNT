@@ -1148,5 +1148,6 @@ TestReclaim(void)
 {
     ProcBalanceClasses();
     ProcWriteBackPolicy();
-    ProcFragmentationRelief();
+    if (MiArchDescribe()->SupportsLargePages)
+        ProcFragmentationRelief();
 }

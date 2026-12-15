@@ -848,6 +848,11 @@ VOID
 DxgkVidMmProcessCleanup(
     _In_ PEPROCESS Process);
 
+/* Returns TRUE when memory of the device stands behind queued work; the last of its destroy batches then finishes the device. */
+BOOLEAN
+DxgkVidMmLeaveDeviceToBatches(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
 NTSTATUS
 DxgkVidMmCleanupDeviceAllocations(
     _In_ PDXGKRNL_DEVICE Device);

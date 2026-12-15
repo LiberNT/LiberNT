@@ -4,6 +4,7 @@ include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/tzlib)
 spec2def(syssetup.dll syssetup.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    childproc.c
     classinst.c
     dllmain.c
     install.c

@@ -62,6 +62,23 @@ _Thread_local ULONG MachineCpu;
 #define HW_TABLE_WRITE_OK(p) (((p) & (1u << 1)) != 0)
 #define HW_SPLIT_ROOTS     0
 #define HW_BREAK_SENSITIVE 0ULL
+#elif defined(MACHINE_ARM)
+/* ARMv7 short-descriptor small pages (ARM ARM B3.5.1) with SCTLR.TRE and SCTLR.AFE set. */
+#define HW_VALID(p)        (((p) & 3) != 0)
+#define HW_FRAME(p)        (((ULONG64)(p) & 0xFFFFF000ULL) >> 12)
+#define HW_USER(p)         (((p) & (1u << 5)) != 0)
+#define HW_WRITE_OK(p)     (((p) & (1u << 9)) == 0)
+#define HW_EXEC_OK(p, u)   ((void)(u), ((p) & 1u) == 0)
+#define HW_ACCESSED(p)     (((p) & (1u << 4)) != 0)
+#define HW_SET_ACCESSED(p) ((p) | (1u << 4))
+#define HW_CAN_AUTO_DIRTY(p) 0
+#define HW_SET_DIRTY(p)    ((p) & ~(1u << 9))
+#define HW_SPLIT_ROOTS     0
+#define HW_BREAK_SENSITIVE (0xFFFFF000ULL | 0x4CULL | (1ULL << 10) | (1ULL << 11) | 2ULL)
+#define HW_L1_TABLE        1u
+#define HW_L1_TYPE(p)      ((p) & 3u)
+#define HW_L1_SLOT_WORDS   4u
+#define HW_L2_TABLE_BYTES  0x400u
 #else
 #error "select a machine personality"
 #endif
@@ -405,6 +422,26 @@ MiArchPteWrite(_Inout_ PMI_PTE Slot, _In_ MI_PTE Value)
     if (MachineBeforePteUpdate != NULL)
         MachineBeforePteUpdate(Slot);
 
+#if defined(MACHINE_ARM)
+    /* A root slot is the four first-level entries of the four 1 KB tables in one leaf page. */
+    if (HW_L1_TYPE(Value) == HW_L1_TABLE || HW_L1_TYPE(Old) == HW_L1_TABLE)
+    {
+        ULONG Index;
+
+        MI_ASSERT((((PUCHAR)Slot - Machine->Ram) & (HW_L1_SLOT_WORDS * sizeof(MI_PTE) - 1)) == 0);
+        MI_ASSERT(Value == 0 || (Value & 0xFFFu) == HW_L1_TABLE);
+        if (Value != 0 && Old != 0 && Value != Old)
+        {
+            for (Index = 0; Index < HW_L1_SLOT_WORDS; Index++)
+                __atomic_store_n(&Slot[Index], 0, __ATOMIC_SEQ_CST);
+            MiArchTlbInvalidateAll(TRUE);
+        }
+        for (Index = HW_L1_SLOT_WORDS; Index-- != 0;)
+            __atomic_store_n(&Slot[Index], Value ? Value + Index * HW_L2_TABLE_BYTES : 0, __ATOMIC_SEQ_CST);
+        return;
+    }
+#endif
+
     if (MiArchPteNeedsBreak(Old, Value))
     {
         __atomic_store_n(Slot, 0, __ATOMIC_SEQ_CST);
@@ -434,6 +471,43 @@ MachineRoot(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress)
     return Machine->Cpu[Cpu].UserRoot ? Machine->Cpu[Cpu].UserRoot : Machine->SystemRoot;
 }
 
+#if defined(MACHINE_ARM)
+static
+PMI_PTE
+MachineWalk(PMACHINE Machine, ULONG64 Root, ULONG64 VirtualAddress, PBOOLEAN TableUser, PBOOLEAN TableWrite,
+            PULONG LeafLevel)
+{
+    PMI_PTE L1;
+    MI_PTE Entry;
+    ULONG64 Table;
+
+    *TableUser = TRUE;
+    *TableWrite = TRUE;
+
+    if (Root == 0)
+        return NULL;
+
+    /* TTBCR.N = 0: 4096 first-level entries of 1 MB, each a 256-entry second-level table. */
+    if ((Root & 3) != 0 || Root + 3 >= Machine->FrameCount)
+    {
+        __sync_fetch_and_add(&Machine->BadFrameAccesses, 1);
+        return NULL;
+    }
+    L1 = (PMI_PTE)MachineFrame(Machine, Root);
+    Entry = __atomic_load_n(&L1[(VirtualAddress >> 20) & 0xFFF], __ATOMIC_SEQ_CST);
+    if (HW_L1_TYPE(Entry) != HW_L1_TABLE)
+        return NULL;
+
+    Table = Entry & 0xFFFFFC00u;
+    if ((Table >> PAGE_SHIFT) >= Machine->FrameCount)
+    {
+        __sync_fetch_and_add(&Machine->BadFrameAccesses, 1);
+        return NULL;
+    }
+    *LeafLevel = 0;
+    return (PMI_PTE)(Machine->Ram + Table) + ((VirtualAddress >> PAGE_SHIFT) & 0xFF);
+}
+#else
 static
 PMI_PTE
 MachineWalk(PMACHINE Machine, ULONG64 Root, ULONG64 VirtualAddress, PBOOLEAN TableUser, PBOOLEAN TableWrite,
@@ -474,6 +548,7 @@ MachineWalk(PMACHINE Machine, ULONG64 Root, ULONG64 VirtualAddress, PBOOLEAN Tab
 
     return NULL;
 }
+#endif
 
 BOOLEAN
 MachineProbe(PMACHINE Machine, ULONG Cpu, ULONG64 VirtualAddress, PULONG64 Frame, PULONG64 LeafPte)

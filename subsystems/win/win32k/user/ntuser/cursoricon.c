@@ -1481,10 +1481,10 @@ NtUserGetClipCursor(
     }
     else
     {
-        Rect.left = 0;
-        Rect.top = 0;
-        Rect.right = UserGetSystemMetrics(SM_CXSCREEN);
-        Rect.bottom = UserGetSystemMetrics(SM_CYSCREEN);
+        Rect.left = gpsi->aiSysMet[SM_XVIRTUALSCREEN];
+        Rect.top = gpsi->aiSysMet[SM_YVIRTUALSCREEN];
+        Rect.right = Rect.left + gpsi->aiSysMet[SM_CXVIRTUALSCREEN];
+        Rect.bottom = Rect.top + gpsi->aiSysMet[SM_CYVIRTUALSCREEN];
     }
     if (UserDpiIsVirtualCaller())
         UserDpiRectToLogical((PRECT)&Rect);

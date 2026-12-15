@@ -306,12 +306,15 @@ ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 }
 
 static void
-AddThemeChoice(PageBuilder &page, const ThemeList &Themes)
+AddThemeChoice(PageBuilder &page, ThemeList Themes)
 {
     std::vector<std::wstring> Options, Ids;
     std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
     int Selected = IsThemeActive() ? 0 : 1;
 
+    std::stable_partition(Themes.begin(), Themes.end(), [](const std::pair<std::wstring, std::wstring> &Theme) {
+        return lstrcmpiW(Theme.first.c_str(), L"org.libernt.default") != 0;
+    });
     Options.push_back(Str(IDS_THEME_LIBERNT));
     Options.push_back(Str(IDS_THEME_CLASSIC));
     for (size_t i = 0; i < Themes.size(); i++)

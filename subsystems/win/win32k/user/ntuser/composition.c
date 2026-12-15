@@ -16,6 +16,7 @@
 #include <libernt/dwmframe.h>
 #include "captioncache.h"
 #include "flushwait.h"
+#include "screencopy.h"
 #if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
 #endif
@@ -642,10 +643,7 @@ static BOOL            g_DwmPointerComposed = FALSE;
 static BOOL            g_DwmScreenMirror = FALSE;
 static volatile LONG   g_ScreenReadRequest = 0;
 static volatile LONG   g_ScreenReadServed = 0;
-/* dwm's copy of the composed desktop shows what the screen shows */
-static volatile LONG   g_ScreenMirrorCurrent = FALSE;
-/* The frame dwm composes now already went into that copy */
-static volatile LONG   g_ScreenMirrorInFrame = FALSE;
+static DWM_SCREEN_COPY g_ScreenCopy;
 /* Waited on with a timeout, so its wait list is touched outside the session: nonpaged pool, not session data */
 static PKEVENT         g_ScreenReadEvent = NULL;
 /* The attached compositor process: every DWM entry point is rejected for
@@ -858,6 +856,7 @@ typedef struct _DWM_DX_PUBLICATION
     BOOL Retired;
     BOOL Retained;  /* DWM_DX_PUBLISH_RETAINED: released only by RELEASE */
     BOOL Delivered; /* reported to the compositor by GETFRAME */
+    BOOL Idle;      /* not read since: released as soon as it is superseded */
 } DWM_DX_PUBLICATION;
 
 static DWM_DX_PUBLICATION g_DxPublications[COMPOSITION_MAX_WINDOWS];
@@ -919,6 +918,29 @@ IntCompositionCurrentDxPublication(_In_ REDIRECT_ENTRY *Entry)
         return NULL;
     }
     return Publication;
+}
+
+/* A minimize animation shows the frame it started with, whatever is published later. */
+static BOOL
+IntCompositionAnimatesDxPublication(_In_ const REDIRECT_ENTRY *Entry, _In_ const DWM_DX_PUBLICATION *Publication)
+{
+    return Entry->AnimDxValid && Entry->AnimDxGeneration == Publication->Generation &&
+           Entry->AnimDxUpdateId == Publication->UpdateId;
+}
+
+static VOID
+IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
+{
+    REDIRECT_ENTRY *Entry;
+
+    ASSERT(Publication->Delivered);
+    if (Publication->Retired || Publication->SurfaceId >= g_RedirectHighWater)
+        return;
+    Entry = &g_Redirects[Publication->SurfaceId];
+    if (IntCompositionCurrentDxPublication(Entry) == Publication)
+        Publication->Idle = TRUE;
+    else if (!IntCompositionAnimatesDxPublication(Entry, Publication))
+        IntCompositionCompleteDxPublication(Publication);
 }
 
 /* Wake dwm after marking damage (no-op when no dwm is attached). */
@@ -1018,9 +1040,7 @@ IntCompositionFrameIssued(
     ASSERT(g_DwmFramePresented <= g_DwmFrameIssued);
     Settled = g_DwmFramePresented == g_DwmFrameIssued;
     ++g_DwmFrameIssued;
-    InterlockedExchange(&g_ScreenMirrorInFrame, FALSE);
-    if (Dirty)
-        InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
+    DwmScreenCopyFrameFetched(&g_ScreenCopy, Dirty);
     /* A frame with nothing to draw, fetched once every earlier frame was presented, is what the screen already shows */
     if (!Dirty && Settled)
         IntCompositionFramePresented();
@@ -1042,10 +1062,17 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
     if (Param != DWM_PRESENTED_FRAME)
         return STATUS_INVALID_PARAMETER;
     g_DwmOutputOccluded = FALSE;
-    if (!InterlockedExchange(&g_ScreenMirrorInFrame, FALSE))
-        InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
+    DwmScreenCopyFramePresented(&g_ScreenCopy);
     IntCompositionFramePresented();
     return STATUS_SUCCESS;
+}
+
+/* dwm took composition content for the frame it draws now. */
+VOID
+IntCompositionContentTaken(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    DwmScreenCopyContentTaken(&g_ScreenCopy);
 }
 
 /* dwm stored a copy of the composed desktop: the readers up to its request are served. */
@@ -1054,8 +1081,7 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
 {
     if (Request == 0 || g_ScreenReadEvent == NULL)
         return;
-    InterlockedExchange(&g_ScreenMirrorCurrent, TRUE);
-    InterlockedExchange(&g_ScreenMirrorInFrame, TRUE);
+    DwmScreenCopyStored(&g_ScreenCopy);
     InterlockedExchange(&g_ScreenReadServed, (LONG)Request);
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
@@ -1095,7 +1121,7 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     /* dwm's copy is current as long as it drew no newer frame and no damage waits for one; an occluded
      * output composes for the read. */
     if (g_ScreenReadEvent == NULL ||
-        (InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE &&
+        (DwmScreenCopyIsCurrent(&g_ScreenCopy) &&
          InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
@@ -4216,7 +4242,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     g_DwmScreenMirror = Input.ScreenMirror != 0;
     if (Input.ScreenReadServed != 0)
     {
-        InterlockedExchange(&g_ScreenMirrorCurrent, TRUE);
+        InterlockedExchange(&g_ScreenCopy.Current, TRUE);
         InterlockedExchange(&g_ScreenReadServed, (LONG)Input.ScreenReadServed);
         ASSERT(g_ScreenReadEvent != NULL);
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
@@ -4547,7 +4573,10 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
              * may release a retained publication. */
             DWM_DX_PUBLICATION *Publication = IntCompositionCurrentDxPublication(e);
             if (Publication != NULL)
+            {
                 Publication->Delivered = TRUE;
+                Publication->Idle = FALSE;
+            }
         }
         IntCompositionExportDxLayer(w, &e->Redirect, Frozen, e->RestoreCx, e->RestoreCy,
                                     &g_DwmFrameWindows[count].DxClip);
@@ -5087,7 +5116,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     ASSERT(Frame.IdleRetryMs == 0 || InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) != FALSE);
     /* The damage was on no shown window: dwm's copy still shows the screen and answers the read */
     if (Frame.ScreenReadRequest != 0 && Frame.Dirty == 0 &&
-        InterlockedCompareExchange(&g_ScreenMirrorCurrent, FALSE, FALSE) != FALSE)
+        DwmScreenCopyIsCurrent(&g_ScreenCopy))
     {
         ASSERT(UserIsEnteredExclusive());
         ASSERT(g_ScreenReadEvent != NULL);
@@ -5235,7 +5264,7 @@ IntCompositionDwmTeardown(VOID)
     g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
-    InterlockedExchange(&g_ScreenMirrorCurrent, FALSE);
+    InterlockedExchange(&g_ScreenCopy.Current, FALSE);
     ASSERT(!g_DwmAttached);
     if (g_ScreenReadEvent != NULL)
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
@@ -5839,6 +5868,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         return STATUS_INFO_LENGTH_MISMATCH;
 
     if (Request.Action == DWM_DX_SURFACE_CONSUMED ||
+        Request.Action == DWM_DX_SURFACE_IDLE ||
         Request.Action == DWM_DX_SURFACE_RELEASE)
     {
         ULONG Index;
@@ -5851,7 +5881,13 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->Generation == Request.Generation &&
                 Publication->UpdateId == Request.UpdateId)
             {
-                if (Request.Action == DWM_DX_SURFACE_RELEASE || !Publication->Retained)
+                if (Request.Action == DWM_DX_SURFACE_IDLE)
+                {
+                    if (!Publication->Retained || !Publication->Delivered)
+                        return STATUS_INVALID_PARAMETER;
+                    IntCompositionIdleDxPublication(Publication);
+                }
+                else if (Request.Action == DWM_DX_SURFACE_RELEASE || !Publication->Retained)
                 {
                     IntCompositionCompleteDxPublication(Publication);
                 }
@@ -5870,7 +5906,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             }
         }
         /* A retained frame can already have been retired by teardown. */
-        if (Request.Action == DWM_DX_SURFACE_RELEASE)
+        if (Request.Action != DWM_DX_SURFACE_CONSUMED)
             return STATUS_NOT_FOUND;
         if (PsGetCurrentProcess() != g_DwmProcess)
             return STATUS_ACCESS_DENIED;
@@ -6087,10 +6123,12 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
 
             if (Supersede)
             {
-                /* A frame the compositor never received is released now;
-                 * one it received is released by the compositor. */
+                /* A frame the compositor never received or no longer reads
+                 * is released now; any other by the compositor. */
                 DWM_DX_PUBLICATION *Previous = IntCompositionCurrentDxPublication(Entry);
-                if (Previous != NULL && !Previous->Delivered)
+                if (Previous != NULL &&
+                    (!Previous->Delivered ||
+                     (Previous->Idle && !IntCompositionAnimatesDxPublication(Entry, Previous))))
                     IntCompositionCompleteDxPublication(Previous);
             }
             if (Entry->Redirect.DxReadyEvent != NULL)
@@ -6144,6 +6182,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Publication->UpdateId = Request.UpdateId;
                 Publication->Retained = (Request.Flags & DWM_DX_PUBLISH_RETAINED) != 0;
                 Publication->Delivered = FALSE;
+                Publication->Idle = FALSE;
                 Entry->Redirect.DxPublication = (ULONG)(Publication - g_DxPublications) + 1;
                 /* The next frame damages the pending client layer itself. */
                 if (!Entry->Redirect.FrontValid)
