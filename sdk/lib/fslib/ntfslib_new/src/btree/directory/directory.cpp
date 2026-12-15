@@ -101,7 +101,8 @@ NTSTATUS
 Directory::CreateNode(
     _Inout_ PUCHAR BitmapData,
     _In_ ULONG BitmapLength,
-    _Inout_ PBTreeKey ParentNodeKey)
+    _Inout_ PBTreeKey ParentNodeKey,
+    _In_ ULONG Depth)
 {
     NTSTATUS Status;
     PBTreeNode NewNode;
@@ -116,6 +117,9 @@ Directory::CreateNode(
     ULONG_PTR EndOfIndexBuffer;
     UCHAR BitmapMask;
     BOOLEAN FoundEndEntry;
+
+    if (Depth > 64)
+        return STATUS_FILE_CORRUPT_ERROR;
 
     // Get VCN from the end of the node entry
     VCN = GetSubnodeVCN(ParentNodeKey->Entry);
@@ -208,7 +212,8 @@ Directory::CreateNode(
         {
             Status = CreateNode(BitmapData,
                                 BitmapLength,
-                                CurrentKey);
+                                CurrentKey,
+                                Depth + 1);
 
             if (!NT_SUCCESS(Status))
             {
@@ -393,7 +398,8 @@ Directory::CreateRootNode(_In_  PFileRecord File,
             // Create child node
             Status = CreateNode(BitmapData,
                                 BitmapLength,
-                                CurrentKey);
+                                CurrentKey,
+                                0);
 
             if (!NT_SUCCESS(Status))
             {

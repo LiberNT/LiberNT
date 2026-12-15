@@ -37,6 +37,19 @@ target_include_directories(ntfswim_ntfsimg PRIVATE
     ${LIBWIM_INCLUDE}
     ${EXPAND_DIR})
 
+add_executable(ntfslib_btree_depth
+    ${NTFSWIM_LIBRARY}
+    ${NTFSLIB_ROOT}/env/linux/linux.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/btree-depth-test.cpp)
+target_compile_features(ntfslib_btree_depth PRIVATE cxx_std_17)
+target_compile_definitions(ntfslib_btree_depth PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+target_compile_options(ntfslib_btree_depth PRIVATE -fshort-wchar -Wno-multichar -g -O1)
+target_include_directories(ntfslib_btree_depth PRIVATE
+    ${NTFSLIB_ROOT}/include/public
+    ${NTFSLIB_ROOT}/include/internal
+    ${NTFSLIB_ROOT}/env/linux
+    ${NTFSLIB_ROOT}/src/format)
+
 add_executable(ntfswim_wimage
     ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/wimage/wimage.c
     ${LIBWIM_DIR}/lzx.c
@@ -64,4 +77,5 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ntfswim.pointer_files COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-volume-test.py
         --ntfsimg $<TARGET_FILE:ntfswim_ntfsimg> --wimage $<TARGET_FILE:ntfswim_wimage>)
     set_tests_properties(ntfswim.pointer_files PROPERTIES TIMEOUT 120)
+    add_test(NAME ntfslib.btree_depth COMMAND $<TARGET_FILE:ntfslib_btree_depth>)
 endif()
