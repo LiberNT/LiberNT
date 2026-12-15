@@ -1147,6 +1147,11 @@ USBHI_GetRootHubSymbolicName(IN PVOID BusContext,
     PdoDevice = BusContext;
 
     Status = USBPORT_GetSymbolicName(PdoDevice, &HubName);
+    if (!NT_SUCCESS(Status))
+    {
+        *HubNameActualLen = 0;
+        return Status;
+    }
 
     if (HubInfoBufferLen < HubName.Length)
     {
@@ -1160,8 +1165,7 @@ USBHI_GetRootHubSymbolicName(IN PVOID BusContext,
 
     *HubNameActualLen = HubName.Length;
 
-    if (NT_SUCCESS(Status))
-        RtlFreeUnicodeString(&HubName);
+    RtlFreeUnicodeString(&HubName);
 
     return Status;
 }

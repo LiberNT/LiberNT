@@ -15,15 +15,19 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     assert(removed_reason);
     assert(node_count && node_count <= 32);
 
+    memset(runtime, 0, sizeof(*runtime));
     runtime->callbacks = callbacks;
     runtime->context = context;
     runtime->removed_reason = removed_reason;
     runtime->node_count = node_count;
     runtime->anisotropic_point_mip = FALSE;
     runtime->mesh_shaders = FALSE;
+    runtime->outputless_sample_counts = 1;
     runtime->resource_heap_tier = D3D12_RESOURCE_HEAP_TIER_1;
     runtime->uma = FALSE;
     runtime->gpu_upload_heaps = FALSE;
+    runtime->unrestricted_copy_pitch = FALSE;
+    runtime->sample_positions_tier = D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED;
 }
 
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask)

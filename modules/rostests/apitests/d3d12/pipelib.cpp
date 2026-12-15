@@ -150,6 +150,31 @@ static void TestBlobAdapter(ID3D12Device1 *device, const BYTE *data, SIZE_T size
     HeapFree(GetProcessHeap(), 0, patched);
 }
 
+static void TestEmptyLibrary(ID3D12Device1 *device)
+{
+    ID3D12PipelineLibrary *library = NULL, *reloaded = NULL;
+    BYTE *data;
+    SIZE_T size;
+    HRESULT hr;
+
+    hr = device->CreatePipelineLibrary(NULL, 0, __uuidof(ID3D12PipelineLibrary), reinterpret_cast<void **>(&library));
+    ok(hr == S_OK && library, "CreatePipelineLibrary: %#lx\n", hr);
+    if (!library) return;
+    size = library->GetSerializedSize();
+    data = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, size));
+    hr = library->Serialize(data, size);
+    ok(hr == S_OK, "Serialize an empty library: %#lx\n", hr);
+    hr = device->CreatePipelineLibrary(data, size, __uuidof(ID3D12PipelineLibrary), reinterpret_cast<void **>(&reloaded));
+    ok(hr == S_OK && reloaded, "an empty library read back: %#lx\n", hr);
+    if (reloaded)
+    {
+        ok(reloaded->GetSerializedSize() == size, "size %Iu, expected %Iu\n", (UINT_PTR)reloaded->GetSerializedSize(), (UINT_PTR)size);
+        reloaded->Release();
+    }
+    library->Release();
+    HeapFree(GetProcessHeap(), 0, data);
+}
+
 static void TestLibrary(struct d3d12_test_context *context, ID3D12Device1 *device, ID3D12PipelineState *pipeline,
         ID3D12Resource *target)
 {
@@ -288,7 +313,10 @@ static void RunPipelineLibrary(void *)
         TestCachedBlob(&context, pipeline, target);
         context.device->QueryInterface(__uuidof(ID3D12Device1), reinterpret_cast<void **>(&device));
         if (device && (caps.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY))
+        {
+            TestEmptyLibrary(device);
             TestLibrary(&context, device, pipeline, target);
+        }
         else skip("pipeline libraries are not supported\n");
         if (device) device->Release();
     }

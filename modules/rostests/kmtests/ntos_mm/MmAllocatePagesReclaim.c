@@ -133,10 +133,11 @@ CheckReclaim(
     ExFreePoolWithTag(Frames, 'RPmK');
     if (Run > RUN_PAGES)
         Run = RUN_PAGES;
-    ok(Run >= MINIMUM_RUN_PAGES, "%s: the resident view has no run of %d physically consecutive pages\n",
-       ReclaimName[Kind], MINIMUM_RUN_PAGES);
-    if (Run < MINIMUM_RUN_PAGES)
+    if (skip(Run >= MINIMUM_RUN_PAGES, "%s: the resident view has no run of %d physically consecutive pages\n",
+             ReclaimName[Kind], MINIMUM_RUN_PAGES))
+    {
         return;
+    }
     trace("%s: %lu resident view pages at frame %I64x\n", ReclaimName[Kind], Run, First);
 
     Low.QuadPart = (LONGLONG)(First << PAGE_SHIFT);

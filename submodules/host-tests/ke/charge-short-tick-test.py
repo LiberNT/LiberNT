@@ -47,11 +47,11 @@ fixture = r'''
 #define _Inout_
 typedef unsigned char BOOLEAN, KIRQL;
 typedef unsigned int ULONG;
-typedef int LONG;
+typedef int LONG, *PLONG;
 typedef struct _KTRAP_FRAME { int Unused; } KTRAP_FRAME, *PKTRAP_FRAME;
 typedef struct _KPROCESS { ULONG KernelTime, UserTime; } KPROCESS, *PKPROCESS;
 typedef struct _KAPC_STATE { PKPROCESS Process; } KAPC_STATE;
-typedef struct _KTHREAD { KAPC_STATE ApcState; ULONG KernelTime, UserTime; LONG Quantum; } KTHREAD, *PKTHREAD;
+typedef struct _KTHREAD { KAPC_STATE ApcState; PKPROCESS Process; ULONG KernelTime, UserTime; LONG Quantum; } KTHREAD, *PKTHREAD;
 typedef struct _KDPC_DATA { ULONG DpcQueueDepth; } KDPC_DATA;
 typedef struct _KPRCB
 {
@@ -61,6 +61,7 @@ typedef struct _KPRCB
     KDPC_DATA DpcData[2];
 } KPRCB, *PKPRCB;
 static const char *Scenario;
+static LONG InterlockedExchangeAdd(PLONG Addend, LONG Value) { LONG Old = *Addend; *Addend += Value; return Old; }
 static ULONG KeMaximumIncrement = 100000;
 static BOOLEAN SmpDbgEnabled;
 static KPRCB Prcb;

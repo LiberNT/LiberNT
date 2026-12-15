@@ -44,6 +44,7 @@ typedef struct _CC_NT_MAP
     MI_ASYNC_DRAIN ReadDrain;
     KEVENT LazyWriteGate;
     ULONG LazyScan;
+    ULONG ShutdownScan;
 } CC_NT_MAP, *PCC_NT_MAP;
 
 C_ASSERT(FIELD_OFFSET(CC_NT_MAP, Map) == 0);

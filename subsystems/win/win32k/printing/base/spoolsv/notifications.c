@@ -7,25 +7,96 @@
 
 #include "precomp.h"
 
+C_ASSERT(sizeof(WINSPOOL_V2_NOTIFY_OPTIONS) == sizeof(PRINTER_NOTIFY_OPTIONS));
+C_ASSERT(sizeof(WINSPOOL_V2_NOTIFY_OPTIONS_TYPE) == sizeof(PRINTER_NOTIFY_OPTIONS_TYPE));
+C_ASSERT(sizeof(WINSPOOL_V2_NOTIFY_INFO_DATA) == sizeof(PRINTER_NOTIFY_INFO_DATA));
+C_ASSERT(FIELD_OFFSET(WINSPOOL_V2_NOTIFY_INFO_DATA, Data) == FIELD_OFFSET(PRINTER_NOTIFY_INFO_DATA, NotifyData));
+C_ASSERT(FIELD_OFFSET(WINSPOOL_V2_NOTIFY_INFO, aData) == FIELD_OFFSET(PRINTER_NOTIFY_INFO, aData));
+
 DWORD
-_RpcClientFindFirstPrinterChangeNotification(VOID)
+_RpcClientFindFirstPrinterChangeNotification(WINSPOOL_PRINTER_HANDLE hPrinter, DWORD fdwFlags, DWORD fdwOptions, DWORD dwProcessId, WINSPOOL_V2_NOTIFY_OPTIONS* pOptions, DWORD* pdwEvent)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD dwErrorCode;
+    HANDLE hClientEvent;
+    HANDLE hClientProcess;
+    HANDLE hEvent;
+    NOTIFICATION_CONFIG_1 Config = { sizeof(Config), NOTIFICATION_CONFIG_CREATE_EVENT | NOTIFICATION_CONFIG_EVENT_TRIGGER };
+
+    *pdwEvent = 0;
+
+    dwErrorCode = RpcImpersonateClient(NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("RpcImpersonateClient failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    hClientProcess = OpenProcess(PROCESS_DUP_HANDLE, FALSE, dwProcessId);
+    if (!hClientProcess)
+    {
+        dwErrorCode = GetLastError();
+        RpcRevertToSelf();
+        return dwErrorCode;
+    }
+
+    if (!SpoolerFindFirstPrinterChangeNotification(hPrinter, fdwFlags, fdwOptions, pOptions, NULL, &Config, NULL, &hEvent))
+    {
+        dwErrorCode = GetLastError();
+    }
+    else if (DuplicateHandle(GetCurrentProcess(), hEvent, hClientProcess, &hClientEvent, 0, FALSE, DUPLICATE_SAME_ACCESS))
+    {
+        *pdwEvent = HandleToUlong(hClientEvent);
+    }
+    else
+    {
+        dwErrorCode = GetLastError();
+        SpoolerFindClosePrinterChangeNotification(hPrinter);
+    }
+
+    CloseHandle(hClientProcess);
+    RpcRevertToSelf();
+    return dwErrorCode;
 }
 
 DWORD
-_RpcFindClosePrinterChangeNotification(VOID)
+_RpcFindClosePrinterChangeNotification(WINSPOOL_PRINTER_HANDLE hPrinter)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD dwErrorCode;
+
+    dwErrorCode = RpcImpersonateClient(NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("RpcImpersonateClient failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    if (!SpoolerFindClosePrinterChangeNotification(hPrinter))
+        dwErrorCode = GetLastError();
+
+    RpcRevertToSelf();
+    return dwErrorCode;
 }
 
 DWORD
-_RpcFindNextPrinterChangeNotification(VOID)
+_RpcFindNextPrinterChangeNotification(WINSPOOL_PRINTER_HANDLE hPrinter, DWORD* pdwChange, WINSPOOL_V2_NOTIFY_OPTIONS* pOptions, WINSPOOL_V2_NOTIFY_INFO** ppInfo)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD dwErrorCode;
+
+    *pdwChange = 0;
+    *ppInfo = NULL;
+
+    dwErrorCode = RpcImpersonateClient(NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("RpcImpersonateClient failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    if (!SpoolerFindNextPrinterChangeNotification(hPrinter, pdwChange, pOptions, (PVOID*)ppInfo))
+        dwErrorCode = GetLastError();
+
+    RpcRevertToSelf();
+    return dwErrorCode;
 }
 
 DWORD
@@ -66,8 +137,22 @@ _RpcRouterFindFirstPrinterChangeNotificationOld(VOID)
 DWORD
 _RpcRouterRefreshPrinterChangeNotification(WINSPOOL_PRINTER_HANDLE hPrinter, DWORD dwColor, WINSPOOL_V2_NOTIFY_OPTIONS* pOptions, WINSPOOL_V2_NOTIFY_INFO** ppInfo)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD dwErrorCode;
+
+    *ppInfo = NULL;
+
+    dwErrorCode = RpcImpersonateClient(NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("RpcImpersonateClient failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    if (!SpoolerRefreshPrinterChangeNotification(hPrinter, dwColor, (PPRINTER_NOTIFY_OPTIONS)pOptions, (PPRINTER_NOTIFY_INFO*)ppInfo))
+        dwErrorCode = GetLastError();
+
+    RpcRevertToSelf();
+    return dwErrorCode;
 }
 
 DWORD

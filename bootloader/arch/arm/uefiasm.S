@@ -94,16 +94,20 @@ ArmEnterKernel:
 ArmEnterKernelStart:
     .thumb_func
 ArmEnterKernelStub:
-    movw    r0, #0x00FF
-    movt    r0, #0x4444
+    movw    r0, #0xAAA2
+    movt    r0, #0xFF0A
     mcr     p15, 0, r0, c10, c2, 0
+    movw    r0, #0x5501
+    movt    r0, #0x5501
     mcr     p15, 0, r0, c10, c2, 1
-    movw    r0, #0x3500
-    movt    r0, #0x8080
-    mcr     p15, 0, r0, c2, c0, 2
+    movw    r0, #0x5555
+    movt    r0, #0x5555
+    mcr     p15, 0, r0, c3, c0, 0
     mov     r1, #0
-    mcrr    p15, 0, r7, r1, c2
-    mcrr    p15, 1, r1, r1, c2
+    mcr     p15, 0, r1, c2, c0, 2
+    orr     r0, r7, #0x6A
+    mcr     p15, 0, r0, c2, c0, 0
+    mcr     p15, 0, r1, c2, c0, 1
     mcr     p15, 0, r1, c8, c7, 0
     mcr     p15, 0, r1, c7, c5, 0
     mcr     p15, 0, r1, c7, c5, 6
@@ -113,7 +117,7 @@ ArmEnterKernelStub:
     movw    r1, #0x1805
     orr     r0, r0, r1
     bic     r0, r0, #0x2
-    bic     r0, r0, #0x30000000
+    orr     r0, r0, #0x30000000
     mcr     p15, 0, r0, c1, c0, 0
     isb
     mov     sp, r6

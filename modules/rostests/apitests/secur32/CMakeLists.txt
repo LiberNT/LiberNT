@@ -1,5 +1,8 @@
+include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
 
 list(APPEND SOURCE
+    LocalGroupsBounds.c
+    LogonAliasGroups.c
     LogonFailure.c
     LogonLocalGroups.c
     LogonRights.c
@@ -8,6 +11,7 @@ list(APPEND SOURCE
     S4ULogon.c
     SchannelAlgs.c
     TargetInfo.c
+    UnboundRequests.c
     testlist.c)
 
 add_executable(secur32_apitest ${SOURCE})

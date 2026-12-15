@@ -19,11 +19,23 @@
 
 #include "dxgi_private.h"
 
+#include <ddraw.h>
+#include <ddrawi.h>
+#include <ddrawgdi.h>
+
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
+
+ULONG WINAPI DrvQueryAdapterPopulationUniqueness(void);
 
 #ifdef __REACTOS__
 static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter);
 #endif
+
+static void dxgi_factory_read_uniqueness(struct dxgi_factory *factory)
+{
+    factory->display_uniqueness = DdQueryDisplaySettingsUniqueness();
+    factory->adapter_uniqueness = DrvQueryAdapterPopulationUniqueness();
+}
 
 static inline struct dxgi_factory *impl_from_IWineDXGIFactory(IWineDXGIFactory *iface)
 {
@@ -94,6 +106,10 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IWineDXGIFactory *iface)
 #endif
         dxgi_private_store_cleanup(&factory->private_store);
 #ifdef __REACTOS__
+        dxgi_status_stop(factory->adapters_watch, &factory->display_watch);
+        dxgi_status_list_cleanup(&factory->adapters_changed);
+        dxgi_status_list_cleanup(&factory->occlusion);
+        dxgi_status_list_cleanup(&factory->stereo);
         free(factory->associations);
 #endif
         free(factory);
@@ -364,6 +380,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFactory *iface,
         HMODULE swrast, IDXGIAdapter **adapter)
 {
+    if (!swrast || !adapter)
+        return DXGI_ERROR_INVALID_CALL;
+
     FIXME("iface %p, swrast %p, adapter %p stub!\n", iface, swrast, adapter);
 
     return E_NOTIMPL;
@@ -371,14 +390,12 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFac
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
 {
-    static BOOL once = FALSE;
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
 
-    if (!once++)
-        FIXME("iface %p stub!\n", iface);
-    else
-        WARN("iface %p stub!\n", iface);
+    TRACE("iface %p.\n", iface);
 
-    return TRUE;
+    return factory->display_uniqueness == DdQueryDisplaySettingsUniqueness()
+            && factory->adapter_uniqueness == DrvQueryAdapterPopulationUniqueness();
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsWindowedStereoEnabled(IWineDXGIFactory *iface)
@@ -407,12 +424,6 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
         return DXGI_ERROR_INVALID_CALL;
     }
 
-    if (desc->Stereo)
-    {
-        FIXME("Stereo swapchains are not supported.\n");
-        return DXGI_ERROR_UNSUPPORTED;
-    }
-
     if (!dxgi_validate_swapchain_desc(desc))
         return DXGI_ERROR_INVALID_CALL;
 
@@ -420,6 +431,8 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForHwnd(IWineDXGIFa
     {
         if (fullscreen_desc)
             windowed_fullscreen_desc = *fullscreen_desc;
+        else
+            windowed_fullscreen_desc.RefreshRate.Denominator = 1;
         windowed_fullscreen_desc.Windowed = TRUE;
         fullscreen_desc = &windowed_fullscreen_desc;
     }
@@ -450,62 +463,88 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForCoreWindow(IWine
         IUnknown *device, IUnknown *window, const DXGI_SWAP_CHAIN_DESC1 *desc,
         IDXGIOutput *output, IDXGISwapChain1 **swapchain)
 {
-    FIXME("iface %p, device %p, window %p, desc %p, output %p, swapchain %p stub!\n",
+    TRACE("iface %p, device %p, window %p, desc %p, output %p, swapchain %p.\n",
             iface, device, window, desc, output, swapchain);
 
-    return E_NOTIMPL;
+    if (swapchain)
+        *swapchain = NULL;
+    /* TODO: chains on a CoreWindow; no component creates one yet, so every window is refused as not being one */
+    return DXGI_ERROR_INVALID_CALL;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_GetSharedResourceAdapterLuid(IWineDXGIFactory *iface,
         HANDLE resource, LUID *luid)
 {
-    FIXME("iface %p, resource %p, luid %p stub!\n", iface, resource, luid);
+    TRACE("iface %p, resource %p, luid %p.\n", iface, resource, luid);
 
-    return E_NOTIMPL;
+    if (!resource || !luid)
+        return DXGI_ERROR_INVALID_CALL;
+    return dxgi_get_shared_resource_luid(resource, luid);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusWindow(IWineDXGIFactory *iface,
         HWND window, UINT message, DWORD *cookie)
 {
-    FIXME("iface %p, window %p, message %#x, cookie %p stub!\n",
-            iface, window, message, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
+
+    if (SUCCEEDED(hr = dxgi_status_list_add_window(&factory->occlusion, window, message, cookie)))
+        dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusEvent(IWineDXGIFactory *iface,
         HANDLE event, DWORD *cookie)
 {
-    FIXME("iface %p, event %p, cookie %p stub!\n", iface, event, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
+
+    /* TODO: signal changes once windowed stereo can be enabled */
+    return dxgi_status_list_add_event(&factory->stereo, event, TRUE, cookie);
 }
 
 static void STDMETHODCALLTYPE dxgi_factory_UnregisterStereoStatus(IWineDXGIFactory *iface, DWORD cookie)
 {
-    FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+
+    TRACE("iface %p, cookie %#lx.\n", iface, cookie);
+
+    dxgi_status_list_remove(&factory->stereo, cookie);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusWindow(IWineDXGIFactory *iface,
         HWND window, UINT message, DWORD *cookie)
 {
-    FIXME("iface %p, window %p, message %#x, cookie %p stub!\n",
-            iface, window, message, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, window %p, message %#x, cookie %p.\n", iface, window, message, cookie);
+
+    return dxgi_status_list_add_window(&factory->stereo, window, message, cookie);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IWineDXGIFactory *iface,
         HANDLE event, DWORD *cookie)
 {
-    FIXME("iface %p, event %p, cookie %p stub!\n", iface, event, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
+
+    if (SUCCEEDED(hr = dxgi_status_list_add_event(&factory->occlusion, event, TRUE, cookie)))
+        dxgi_status_watch_display(&factory->occlusion, &factory->display_watch);
+    return hr;
 }
 
 static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFactory *iface, DWORD cookie)
 {
-    FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+
+    TRACE("iface %p, cookie %#lx.\n", iface, cookie);
+
+    dxgi_status_list_remove(&factory->occlusion, cookie);
 }
 
 #ifdef __REACTOS__
@@ -565,9 +604,11 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWin
 
 static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IWineDXGIFactory *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return factory->creation_flags;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByLuid(IWineDXGIFactory *iface,
@@ -726,17 +767,24 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IWineDX
 static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IWineDXGIFactory *iface,
         HANDLE event, DWORD *cookie)
 {
-    FIXME("iface %p, event %p, cookie %p stub!\n", iface, event, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, event %p, cookie %p.\n", iface, event, cookie);
+
+    if (SUCCEEDED(hr = dxgi_status_list_add_event(&factory->adapters_changed, event, FALSE, cookie)))
+        dxgi_status_watch_adapters(&factory->adapters_changed, &factory->adapters_watch);
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IWineDXGIFactory *iface,
         DWORD cookie)
 {
-    FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
+    struct dxgi_factory *factory = impl_from_IWineDXGIFactory(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, cookie %#lx.\n", iface, cookie);
+
+    return dxgi_status_list_remove(&factory->adapters_changed, cookie) ? S_OK : DXGI_ERROR_NOT_FOUND;
 }
 
 #ifdef __REACTOS__
@@ -944,6 +992,7 @@ static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, 
     factory->extended = TRUE;
     factory->software = TRUE;
     factory->null_driver = TRUE;
+    dxgi_factory_read_uniqueness(factory);
 
     if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
     {
@@ -1081,6 +1130,7 @@ static HRESULT dxgi_factory_init_software(struct dxgi_factory *factory, unsigned
     factory->extended = TRUE;
     factory->software = TRUE;
     factory->null_driver = TRUE;
+    dxgi_factory_read_uniqueness(factory);
     return S_OK;
 }
 
@@ -1141,7 +1191,7 @@ BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
 }
 #endif
 
-HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended)
+HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended, UINT flags)
 {
     struct dxgi_factory *object;
     HRESULT hr;
@@ -1155,6 +1205,9 @@ HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended)
         free(object);
         return hr;
     }
+
+    object->creation_flags = flags;
+    dxgi_factory_read_uniqueness(object);
 
     TRACE("Created factory %p.\n", object);
 

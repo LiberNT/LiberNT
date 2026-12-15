@@ -6391,14 +6391,15 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 
@@ -6406,6 +6407,7 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
 
     if (!SerialNumberBuffer)
     {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
@@ -6467,13 +6469,14 @@ USBH_AllocDeviceString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 

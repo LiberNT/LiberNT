@@ -53,7 +53,11 @@ ScreenLevel(LONG X, LONG Y, PFN_DWM_FLUSH pFlush)
     COLORREF Color;
 
     if (pFlush)
-        pFlush();
+    {
+        HRESULT Result = pFlush();
+
+        ok(Result == S_OK, "DwmFlush failed: %08lx\n", Result);
+    }
     Dc = GetDC(NULL);
     Color = GetPixel(Dc, X, Y);
     ReleaseDC(NULL, Dc);
@@ -107,8 +111,9 @@ START_TEST(window_shadow)
     LNTWINDOWSHADOW Saved = { sizeof(Saved) }, Shadow = { sizeof(Shadow) };
     HWND Desktop = GetDesktopWindow(), Back = NULL, Window = NULL, Other = NULL;
     HANDLE SavedOpen = GetPropW(Desktop, DWM_PROP_OPEN_TRANSITION);
-    BOOL HaveSaved;
-    LONG System;
+    BOOL HaveSaved, HaveWorkArea = FALSE, Set;
+    LONG System, Level;
+    RECT WorkArea, Limited;
 
     HaveSaved = SystemParametersInfoW(SPI_GETLNTWINDOWSHADOW, 0, &Saved, 0);
     ok(HaveSaved, "SPI_GETLNTWINDOWSHADOW failed, error %lu\n", GetLastError());
@@ -132,6 +137,8 @@ START_TEST(window_shadow)
     UpdateWindow(Back);
     UpdateWindow(Window);
     System = ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 4, pFlush);
+    Level = ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 12, pFlush);
+    ok(Level >= 0 && Level < 255, "The system shadow 12 px below the window is %ld\n", Level);
 
     CopyMemory(Shadow.Active, Active, sizeof(Active));
     CopyMemory(Shadow.Inactive, Inactive, sizeof(Inactive));
@@ -163,7 +170,39 @@ START_TEST(window_shadow)
        ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 4, pFlush), System,
        ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 60, pFlush));
 
+    /* A theme's shadow falls under an appbar, which can be transparent, and the system shadow ends at it */
+    HaveWorkArea = SystemParametersInfoW(SPI_GETWORKAREA, 0, &WorkArea, 0);
+    ok(HaveWorkArea, "SPI_GETWORKAREA failed, error %lu\n", GetLastError());
+    if (!HaveWorkArea)
+        goto Done;
+    Limited = WorkArea;
+    Limited.bottom = SHADOW_TOP + SHADOW_HEIGHT + 8;
+    Set = SystemParametersInfoW(SPI_SETWORKAREA, 0, &Limited, 0);
+    ok(Set, "SPI_SETWORKAREA failed, error %lu\n", GetLastError());
+    if (!Set)
+        goto Done;
+    CopyMemory(Shadow.Active, Active, sizeof(Active));
+    CopyMemory(Shadow.Inactive, Inactive, sizeof(Inactive));
+    Set = SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0);
+    ok(Set, "Setting the shadow over an appbar failed, error %lu\n", GetLastError());
+    if (!Set)
+        goto Done;
+    CheckShadow(Active, "active, over an appbar,", pFlush);
+    ZeroMemory(&Shadow, sizeof(Shadow));
+    Shadow.cbSize = sizeof(Shadow);
+    Set = SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0);
+    ok(Set, "Clearing the shadow over an appbar failed, error %lu\n", GetLastError());
+    if (!Set)
+        goto Done;
+    Level = ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 4, pFlush);
+    ok(Level == System, "The system shadow over an appbar is %ld under the window instead of %ld\n", Level, System);
+    Level = ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 12, pFlush);
+    ok(Level == 255, "The system shadow is %ld below the work area instead of 255\n", Level);
+
 Done:
+    if (HaveWorkArea)
+        ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &WorkArea, 0), "The work area was not put back, error %lu\n",
+           GetLastError());
     if (Other)
         DestroyWindow(Other);
     if (Window)

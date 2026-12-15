@@ -6,13 +6,15 @@
  * Fence identity is how the whole stack decides what has executed.  A fence
  * comparison that gets wraparound wrong retires work the GPU never ran, so
  * every comparison here is signed-distance based and every publish is
- * monotonic.  No dxgkrnl or miniport types, so it can be exercised alone.
+ * monotonic.  No dxgkrnl types and no miniport type but DXGK_INTERRUPT_TYPE,
+ * so it can be exercised alone.
  */
 
 #ifndef _DXGK_FENCE_CORE_H_
 #define _DXGK_FENCE_CORE_H_
 
 #include <ntddk.h>
+#include <dispmprt.h>
 
 /* --- 32-bit submission fence identity -------------------------------- */
 
@@ -78,6 +80,10 @@ BOOLEAN
 DxgkMonitoredInterruptCoreAffinityMatches(
     _In_ ULONG EngineAffinity,
     _In_ ULONG PhysicalAdapterIndex);
+
+BOOLEAN
+DxgkMonitoredInterruptCoreEvaluatesFences(
+    _In_ DXGK_INTERRUPT_TYPE InterruptType);
 
 /* --- periodic monitored-fence notification lifetime ----------------- */
 

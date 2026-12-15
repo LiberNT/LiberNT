@@ -14,6 +14,7 @@
  */
 
 #include "dxgkrnl_private.h"
+#include "keyedmutex.h"
 #include "keyedmutex_core.h"
 
 #define TAG_DXGK_KEYEDMUTEX 'MKxD'
@@ -30,7 +31,8 @@ typedef struct _DXGKRNL_KEYED_MUTEX
     PVOID Owner;
     PVOID PrivateRuntimeData;
     ULONG PrivateRuntimeDataSize;
-} DXGKRNL_KEYED_MUTEX, *PDXGKRNL_KEYED_MUTEX;
+    BOOLEAN NtSecuritySharing;
+} DXGKRNL_KEYED_MUTEX;
 
 /*
  * One of these per handle.  The shared state cannot carry the Destroying flag
@@ -265,6 +267,7 @@ DxgkpCreateKeyedMutexObject(
     _In_ UINT64 InitialValue,
     _In_opt_ PVOID PrivateData,
     _In_ ULONG PrivateDataSize,
+    _In_ BOOLEAN NtSecuritySharing,
     _Out_ PDXGKRNL_KEYED_MUTEX *OutMutex,
     _Out_ D3DKMT_HANDLE *OutHandle,
     _Out_ D3DKMT_HANDLE *OutSharedHandle)
@@ -307,7 +310,10 @@ DxgkpCreateKeyedMutexObject(
     DxgkKeyedMutexCoreInitialize(&Mutex->State, InitialValue);
     Mutex->PrivateRuntimeData = PrivateData;
     Mutex->PrivateRuntimeDataSize = PrivateDataSize;
-    Mutex->SharedHandle = (D3DKMT_HANDLE)(ULONG)InterlockedIncrement(&DxgkKeyedMutexNextSharedId);
+    Mutex->NtSecuritySharing = NtSecuritySharing;
+    if (!NtSecuritySharing)
+        Mutex->SharedHandle = (D3DKMT_HANDLE)(ULONG)InterlockedIncrement(&DxgkKeyedMutexNextSharedId);
+    ASSERT(NtSecuritySharing == (Mutex->SharedHandle == 0));
 
     Status = DxgkpPublishKeyedMutexHandle(Mutex, OutHandle);
     if (!NT_SUCCESS(Status))
@@ -339,7 +345,7 @@ DxgkCreateKeyedMutex(
 
     if (pData == NULL)
         return STATUS_INVALID_PARAMETER;
-    Status = DxgkpCreateKeyedMutexObject(pData->InitialValue, NULL, 0, &Mutex, &Handle, &SharedHandle);
+    Status = DxgkpCreateKeyedMutexObject(pData->InitialValue, NULL, 0, FALSE, &Mutex, &Handle, &SharedHandle);
     if (!NT_SUCCESS(Status))
         return Status;
     pData->hKeyedMutex = Handle;
@@ -367,7 +373,7 @@ DxgkCreateKeyedMutex2(
         return Status;
 
     Status = DxgkpCreateKeyedMutexObject(pData->InitialValue, PrivateData, pData->PrivateRuntimeDataSize,
-                                         &Mutex, &Handle, &SharedHandle);
+                                         pData->Flags.NtSecuritySharing != 0, &Mutex, &Handle, &SharedHandle);
     if (!NT_SUCCESS(Status))
     {
         if (PrivateData != NULL)
@@ -375,31 +381,22 @@ DxgkCreateKeyedMutex2(
         return Status;
     }
     pData->hKeyedMutex = Handle;
-    /* NtSecuritySharing hands out an NT handle instead of a global one; we do
-     * not implement that path, so the global handle is always the answer. */
     pData->hSharedHandle = SharedHandle;
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS
-DxgkpOpenKeyedMutexCommon(
-    _In_ D3DKMT_HANDLE SharedHandle,
+DxgkpOpenReferencedKeyedMutex(
+    _In_ PDXGKRNL_KEYED_MUTEX Mutex,
     _In_opt_ PVOID PrivateData,
     _In_ ULONG PrivateDataSize,
     _Out_ D3DKMT_HANDLE *OutHandle)
 {
-    PDXGKRNL_KEYED_MUTEX Mutex;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(Mutex != NULL);
     ASSERT(PrivateData == NULL || PrivateDataSize != 0);
     *OutHandle = 0;
-    Mutex = DxgkpFindKeyedMutexBySharedHandle(SharedHandle);
-    if (Mutex == NULL)
-    {
-        if (PrivateData != NULL)
-            ExFreePoolWithTag(PrivateData, TAG_DXGK_KEYEDMUTEX);
-        return STATUS_INVALID_PARAMETER;
-    }
 
     /* Private data is only adopted if the mutex does not already carry some;
      * the creator's copy is the authoritative one. */
@@ -435,8 +432,85 @@ DxgkpOpenKeyedMutexCommon(
         DxgkpDereferenceKeyedMutex(Mutex);
         return Status;
     }
-    /* The new handle owns the reference taken by the lookup. */
+    /* The new handle owns the caller's reference. */
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DxgkpOpenKeyedMutexCommon(
+    _In_ D3DKMT_HANDLE SharedHandle,
+    _In_opt_ PVOID PrivateData,
+    _In_ ULONG PrivateDataSize,
+    _Out_ D3DKMT_HANDLE *OutHandle)
+{
+    PDXGKRNL_KEYED_MUTEX Mutex;
+
+    *OutHandle = 0;
+    Mutex = DxgkpFindKeyedMutexBySharedHandle(SharedHandle);
+    if (Mutex == NULL)
+    {
+        if (PrivateData != NULL)
+            ExFreePoolWithTag(PrivateData, TAG_DXGK_KEYEDMUTEX);
+        return STATUS_INVALID_PARAMETER;
+    }
+    return DxgkpOpenReferencedKeyedMutex(Mutex, PrivateData, PrivateDataSize, OutHandle);
+}
+
+NTSTATUS
+DxgkKeyedMutexReferenceNtShared(
+    _In_ D3DKMT_HANDLE Handle,
+    _Out_ PDXGKRNL_KEYED_MUTEX *OutMutex)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = DxgkpReferenceKeyedMutexByHandle(Handle, OutMutex, NULL);
+    if (!NT_SUCCESS(Status))
+        return STATUS_INVALID_PARAMETER;
+    if (!(*OutMutex)->NtSecuritySharing)
+    {
+        DxgkpDereferenceKeyedMutex(*OutMutex);
+        *OutMutex = NULL;
+        return STATUS_INVALID_PARAMETER;
+    }
+    return STATUS_SUCCESS;
+}
+
+VOID
+DxgkKeyedMutexDereference(
+    _In_ PDXGKRNL_KEYED_MUTEX Mutex)
+{
+    PAGED_CODE();
+    DxgkpDereferenceKeyedMutex(Mutex);
+}
+
+/* Opens the mutex an NT handle carries; the handle keeps its own reference. */
+NTSTATUS
+DxgkKeyedMutexOpenNtShared(
+    _In_ PDXGKRNL_KEYED_MUTEX Mutex,
+    _In_opt_ PVOID UserPrivateData,
+    _In_ ULONG PrivateDataSize,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ D3DKMT_HANDLE *OutHandle)
+{
+    PVOID PrivateData = NULL;
+    BOOLEAN Referenced;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Mutex->NtSecuritySharing);
+
+    *OutHandle = 0;
+    if (!DxgkKeyedMutexCorePrivateDataSizeValid(PrivateDataSize, TRUE))
+        return STATUS_INVALID_PARAMETER;
+    Status = DxgkpCaptureKeyedMutexPrivateData(UserPrivateData, PrivateDataSize, AccessMode, &PrivateData);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return Status;
+    ASSERT(NT_SUCCESS(Status) || PrivateData == NULL);
+    Referenced = DxgkpReferenceKeyedMutex(Mutex);
+    ASSERT(Referenced);
+    return DxgkpOpenReferencedKeyedMutex(Mutex, PrivateData, PrivateDataSize, OutHandle);
 }
 
 NTSTATUS
@@ -523,7 +597,8 @@ DxgkpAcquireKeyedMutexCommon(
     _In_ UINT64 Key,
     _In_opt_ PLARGE_INTEGER Timeout,
     _Out_ UINT64 *OutFenceValue,
-    _Out_opt_ PVOID *OutPrivateData,
+    _Out_writes_bytes_opt_(PrivateDataCapacity) PVOID PrivateData,
+    _In_ ULONG PrivateDataCapacity,
     _Out_opt_ ULONG *OutPrivateDataSize)
 {
     PDXGKRNL_KEYED_MUTEX Mutex;
@@ -533,8 +608,8 @@ DxgkpAcquireKeyedMutexCommon(
     NTSTATUS Status;
 
     *OutFenceValue = 0;
-    if (OutPrivateData != NULL)
-        *OutPrivateData = NULL;
+    ASSERT((PrivateData != NULL) == (PrivateDataCapacity != 0));
+    ASSERT(PrivateData == NULL || OutPrivateDataSize != NULL);
     if (OutPrivateDataSize != NULL)
         *OutPrivateDataSize = 0;
 
@@ -573,11 +648,11 @@ DxgkpAcquireKeyedMutexCommon(
         {
             Mutex->Owner = Owner;
             *OutFenceValue = Mutex->State.FenceValue;
-            if (OutPrivateData != NULL)
+            /* A later release replaces the data as soon as the lock is free. */
+            if (PrivateData != NULL && Mutex->PrivateRuntimeData != NULL)
             {
-                *OutPrivateData = Mutex->PrivateRuntimeData;
-                if (OutPrivateDataSize != NULL)
-                    *OutPrivateDataSize = Mutex->PrivateRuntimeDataSize;
+                *OutPrivateDataSize = min(PrivateDataCapacity, Mutex->PrivateRuntimeDataSize);
+                RtlCopyMemory(PrivateData, Mutex->PrivateRuntimeData, *OutPrivateDataSize);
             }
             ExReleaseFastMutex(&Mutex->Lock);
             Status = STATUS_SUCCESS;
@@ -626,7 +701,7 @@ DxgkAcquireKeyedMutex(
 
     if (pData == NULL)
         return STATUS_INVALID_PARAMETER;
-    Status = DxgkpAcquireKeyedMutexCommon(pData->hKeyedMutex, pData->Key, pData->pTimeout, &FenceValue, NULL, NULL);
+    Status = DxgkpAcquireKeyedMutexCommon(pData->hKeyedMutex, pData->Key, pData->pTimeout, &FenceValue, NULL, 0, NULL);
     if (NT_SUCCESS(Status))
         pData->FenceValue = FenceValue;
     return Status;
@@ -639,6 +714,7 @@ DxgkAcquireKeyedMutex2(
 {
     UINT64 FenceValue = 0;
     PVOID PrivateData = NULL;
+    ULONG PrivateDataCapacity;
     ULONG PrivateDataSize = 0;
     NTSTATUS Status;
 
@@ -649,19 +725,24 @@ DxgkAcquireKeyedMutex2(
     if (pData->PrivateRuntimeDataSize != 0 && pData->pPrivateRuntimeData == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    Status = DxgkpAcquireKeyedMutexCommon(pData->hKeyedMutex, pData->Key, pData->pTimeout, &FenceValue,
-                                          &PrivateData, &PrivateDataSize);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    pData->FenceValue = FenceValue;
-    if (pData->PrivateRuntimeDataSize != 0)
+    PrivateDataCapacity = min(pData->PrivateRuntimeDataSize, DXGK_KEYED_MUTEX_MAX_PRIVATE_DATA);
+    if (PrivateDataCapacity != 0)
     {
-        ULONG Copy = min(pData->PrivateRuntimeDataSize, PrivateDataSize);
-
-        if (Copy != 0 && PrivateData != NULL)
-            Status = DxgkpCopyToUserBuffer(pData->pPrivateRuntimeData, PrivateData, Copy, AccessMode);
+        PrivateData = ExAllocatePoolWithTag(NonPagedPool, PrivateDataCapacity, TAG_DXGK_KEYEDMUTEX);
+        if (PrivateData == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
     }
+
+    Status = DxgkpAcquireKeyedMutexCommon(pData->hKeyedMutex, pData->Key, pData->pTimeout, &FenceValue,
+                                          PrivateData, PrivateDataCapacity, &PrivateDataSize);
+    if (NT_SUCCESS(Status))
+    {
+        pData->FenceValue = FenceValue;
+        if (PrivateDataSize != 0)
+            Status = DxgkpCopyToUserBuffer(pData->pPrivateRuntimeData, PrivateData, PrivateDataSize, AccessMode);
+    }
+    if (PrivateData != NULL)
+        ExFreePoolWithTag(PrivateData, TAG_DXGK_KEYEDMUTEX);
     return Status;
 }
 

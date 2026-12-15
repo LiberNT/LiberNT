@@ -229,7 +229,7 @@ static BOOLEAN KeRemoveQueueApc(PKAPC Apc) {
 }
 '''
 fixture += region('/* PRIVATE DATA', '/* PUBLIC FUNCTIONS')
-for name in ['ExpCreateTimer', 'NtCreateTimer', 'NtSetTimer', 'NtCancelTimer']:
+for name in ['ExpCreateTimer', 'NtCreateTimer', 'ExpSetTimer', 'NtSetTimer', 'NtCancelTimer']:
     fixture += definition(name)
 fixture += r'''
 static void FirstRoutine(PVOID Context, PVOID Low, PVOID High) { (void)Context; (void)Low; (void)High; }

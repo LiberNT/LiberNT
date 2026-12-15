@@ -802,10 +802,8 @@ UINT WINAPI CIconWatcher::WatcherThread(_In_opt_ LPVOID lpParam)
 
             TRACE("Pid %lu owns a notification icon and has stopped without deleting it. We'll cleanup on its behalf\n", Icon->ProcessId);
 
-            TRAYNOTIFYDATAW tnid = {0};
-            tnid.dwSignature = NI_NOTIFY_SIG;
-            tnid.dwMessage   = NIM_DELETE;
-            CopyMemory(&tnid.nid, &Icon->IconData, Icon->IconData.cbSize);
+            TRAYNOTIFYDATAW tnid;
+            TrayNotifyDataFromIconData(&tnid, NIM_DELETE, &Icon->IconData);
 
             COPYDATASTRUCT data;
             data.dwData = 1;
@@ -2509,8 +2507,12 @@ LRESULT CSysPagerWnd::OnCopyData(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& 
     {
         /* A taskbar NotifyIcon notification */
         PTRAYNOTIFYDATAW pData = (PTRAYNOTIFYDATAW)cpData->lpData;
-        if (pData->dwSignature == NI_NOTIFY_SIG)
-            return NotifyIcon(pData->dwMessage, &pData->nid);
+        if (cpData->cbData >= FIELD_OFFSET(TRAYNOTIFYDATAW, szExePath) && pData->dwSignature == NI_NOTIFY_SIG)
+        {
+            NOTIFYICONDATAW nid;
+            TrayNotifyDataToIconData(&pData->nid, &nid);
+            return NotifyIcon(pData->dwMessage, &nid);
+        }
     }
     else if (cpData->dwData == TABDMC_LOADINPROC)
     {

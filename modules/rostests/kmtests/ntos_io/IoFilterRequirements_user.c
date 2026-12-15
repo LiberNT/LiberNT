@@ -47,7 +47,8 @@ static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMag
                                  L"NoRequirements", L"NoListFilterSeen", L"NoListStartMask", L"NoListRestartMask",
                                  L"NoListEmpty", L"EarlyInterface", L"EarlyArrivals", L"EarlyEnableStatus",
                                  L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart", L"MessageBlock",
-                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared", L"MessagesOnly" };
+                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared", L"MessagesOnly",
+                                 L"OccupiedMemory", L"OccupiedClaim", L"BootSetting", L"BootSettingTaken", L"StartBootPage" };
 
 static BOOL FixtureInf(PWSTR InfPath, DWORD Count)
 {
@@ -811,6 +812,80 @@ static VOID CheckApplicationHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
     CloseHandle(AppHolder.Heard);
 }
 
+static DWORD CALLBACK CmHolderCallback(HCMNOTIFICATION Notify, PVOID Context, CM_NOTIFY_ACTION Action,
+                                       PCM_NOTIFY_EVENT_DATA EventData, DWORD EventDataSize)
+{
+    LONG Index;
+
+    UNREFERENCED_PARAMETER(Notify);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(EventData);
+    UNREFERENCED_PARAMETER(EventDataSize);
+
+    Index = InterlockedIncrement(&AppHolder.Count) - 1;
+    if (Index < (LONG)RTL_NUMBER_OF(AppHolder.Codes))
+        AppHolder.Codes[Index] = (DWORD)Action;
+    SetEvent(AppHolder.Heard);
+
+    if (Action != CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+        return ERROR_SUCCESS;
+    if (AppHolder.Deny)
+        return ERROR_CANCELLED;
+    CloseHandle(AppHolder.File);
+    AppHolder.File = INVALID_HANDLE_VALUE;
+    return ERROR_SUCCESS;
+}
+
+/* The same holder registered through CM_Register_Notification on its handle: its callback answers the query */
+static VOID CheckCmHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
+{
+    WCHAR VetoName[MAX_PATH], Path[MAX_PATH] = L"\\\\?\\GLOBALROOT";
+    PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
+    ULONG Size = sizeof(Path) - sizeof(L"\\\\?\\GLOBALROOT");
+    HCMNOTIFICATION Notify = NULL;
+    CM_NOTIFY_FILTER Filter;
+    CONFIGRET Result;
+
+    ZeroMemory(&AppHolder, sizeof(AppHolder));
+    AppHolder.Deny = Deny;
+    ok_once(CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_PHYSICAL_DEVICE_OBJECT_NAME, NULL,
+                                              Path + wcslen(Path), &Size, 0), (ULONG)CR_SUCCESS);
+    AppHolder.File = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(AppHolder.File != INVALID_HANDLE_VALUE, "%ls cannot be opened: %lu\n", Path, GetLastError());
+    if (AppHolder.File == INVALID_HANDLE_VALUE)
+        return;
+    AppHolder.Heard = CreateEventW(NULL, FALSE, FALSE, NULL);
+
+    ZeroMemory(&Filter, sizeof(Filter));
+    Filter.cbSize = sizeof(Filter);
+    Filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+    Filter.u.DeviceHandle.hTarget = AppHolder.File;
+    ok_once(CM_Register_Notification(&Filter, NULL, CmHolderCallback, &Notify), (ULONG)CR_SUCCESS);
+
+    Result = CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK);
+    ok(HeardCode(CM_NOTIFY_ACTION_DEVICEQUERYREMOVE, 0), "The callback was not asked before the removal\n");
+    if (Deny)
+    {
+        ok_eq_ulong(Result, (ULONG)CR_REMOVE_VETOED);
+        ok(ChildStarted(Bus, 0), "The child went although the callback denied its removal\n");
+        ok(HeardCode(CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED, TEST_WAIT_MS),
+           "The callback did not hear that the removal failed\n");
+    }
+    else
+    {
+        ok_eq_ulong(Result, (ULONG)CR_SUCCESS);
+        ok(AppHolder.File == INVALID_HANDLE_VALUE, "The callback kept its handle\n");
+        ok(HeardCode(CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE, TEST_WAIT_MS),
+           "The callback did not hear that the removal completed\n");
+    }
+
+    if (Notify != NULL)
+        ok_once(CM_Unregister_Notification(Notify), (ULONG)CR_SUCCESS);
+    if (AppHolder.File != INVALID_HANDLE_VALUE)
+        CloseHandle(AppHolder.File);
+    CloseHandle(AppHolder.Heard);
+}
+
 static VOID CheckApplicationRemoval(DEVINST Bus)
 {
     DEVINST Child;
@@ -825,6 +900,11 @@ static VOID CheckApplicationRemoval(DEVINST Bus)
     CheckApplicationHolder(Bus, Child, FALSE);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
     ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
+
+    CheckCmHolder(Bus, Child, TRUE);
+    CheckCmHolder(Bus, Child, FALSE);
+    ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again after the callback let it go\n");
 }
 
 static VOID CheckTargetRemoval(DEVINST Bus)
@@ -1004,7 +1084,7 @@ static VOID ReinstallChild(DEVINST Child)
 
 /* A setting held by another driver is not given to the child, which is left with a resource conflict until it is
  * set up again: CM_Setup_DevNode does not restart a device that needs a restart */
-static VOID CheckOccupiedMemory(DEVINST Bus)
+static BOOL CheckOccupiedMemory(DEVINST Bus)
 {
     WCHAR VetoName[MAX_PATH];
     PNP_VETO_TYPE VetoType;
@@ -1015,7 +1095,7 @@ static VOID CheckOccupiedMemory(DEVINST Bus)
     if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
     {
         ok(FALSE, "The bus has no child\n");
-        return;
+        return FALSE;
     }
     SetRequest(L"OccupiedMemory", 1);
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
@@ -1037,6 +1117,7 @@ static VOID CheckOccupiedMemory(DEVINST Bus)
     ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
        !(Status & DN_NEED_RESTART),
        "The child that started again still needs a restart (status 0x%lx)\n", Status);
+    return ChildStarted(Bus, 0);
 }
 
 /* A block of messages that cannot be allocated is not cut down to one message: with no other choice the child is
@@ -1075,7 +1156,28 @@ static VOID CheckMessageFallback(DEVINST Bus)
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */
-static VOID CheckBootSetting(DEVINST Bus)
+/* A resource conflict is final: the child does not start later by itself */
+static BOOL ChildStartedWithoutConflict(DEVINST Bus)
+{
+    ULONG Status = 0, Problem = 0;
+    DWORD Start = GetTickCount();
+    DEVINST Child;
+
+    while (!ChildStarted(Bus, 0))
+    {
+        if ((CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
+             (Status & DN_HAS_PROBLEM) && Problem == CM_PROB_NORMAL_CONFLICT) ||
+            GetTickCount() - Start >= TEST_WAIT_MS)
+        {
+            return FALSE;
+        }
+        Sleep(10);
+    }
+    return TRUE;
+}
+
+/* FALSE when the child did not start: another device can claim the range, and every later check would wait in vain */
+static BOOL CheckBootSetting(DEVINST Bus)
 {
     WCHAR VetoName[MAX_PATH];
     PNP_VETO_TYPE VetoType;
@@ -1085,13 +1187,17 @@ static VOID CheckBootSetting(DEVINST Bus)
     if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
     {
         ok(FALSE, "The bus has no child\n");
-        return;
+        return FALSE;
     }
     SetRequest(L"BootSetting", 1);
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start with a boot configuration\n");
+    if (!ChildStartedWithoutConflict(Bus))
+    {
+        ok(FALSE, "The child did not start with a boot configuration\n");
+        return FALSE;
+    }
     ok(ReadValue(L"StartBootPage", &Value) && Value == 0x21 + 1,
        "The child started on page %lu of its range, not on its boot page\n", Value);
 
@@ -1099,7 +1205,11 @@ static VOID CheckBootSetting(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start beside a held boot page\n");
+    if (!ChildStartedWithoutConflict(Bus))
+    {
+        ok(FALSE, "The child did not start beside a held boot page\n");
+        return FALSE;
+    }
     Value = 0;
     ok(ReadValue(L"StartBootPage", &Value) && Value == 0x100,
        "The child started on page %lu of its range, not on the highest free one\n", Value);
@@ -1109,7 +1219,9 @@ static VOID CheckBootSetting(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
+    Value = ChildStartedWithoutConflict(Bus);
+    ok(Value, "The child did not start again\n");
+    return Value;
 }
 
 /* The bus driver asks for its child's eject at the next enumeration; the wait only bounds a lost eject */
@@ -1420,7 +1532,7 @@ static VOID CheckReregister(HDEVINFO Devices, PSP_DEVINFO_DATA Device)
 
 static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath, ULONG Mode)
 {
-    BOOL Success, Staged, HighMemory, Reboot = FALSE;
+    BOOL Success, Staged, HighMemory, Started, Reboot = FALSE;
     WCHAR OemInf[MAX_PATH];
     PWSTR OemName = NULL;
 
@@ -1452,6 +1564,9 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
         if (!ChildStarted(Device->DevInst, 0))
             ok(InstallChild(InfPath), "Installing the child fixture failed\n");
+    }
+    if (Success && Mode == FixtureFull && ChildStarted(Device->DevInst, TEST_WAIT_MS))
+    {
         CheckRecorded();
         CheckRestart();
         CheckReenumerate(Device->DevInst);
@@ -1471,16 +1586,17 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         CheckNoRequirements(Device->DevInst);
         CheckMessageBlock(Device->DevInst);
         CheckMessageFallback(Device->DevInst);
+        Started = TRUE;
         if (HighMemory)
+            Started = CheckOccupiedMemory(Device->DevInst) && CheckBootSetting(Device->DevInst);
+        if (Started)
         {
-            CheckOccupiedMemory(Device->DevInst);
-            CheckBootSetting(Device->DevInst);
+            CheckNullChild(Device->DevInst);
+            CheckEject(Device->DevInst);
+            CheckFailed(Device->DevInst);
+            CheckDriverReload(Device->DevInst);
+            CheckReinstallDisabled(Device->DevInst);
         }
-        CheckNullChild(Device->DevInst);
-        CheckEject(Device->DevInst);
-        CheckFailed(Device->DevInst);
-        CheckDriverReload(Device->DevInst);
-        CheckReinstallDisabled(Device->DevInst);
     }
 
     Success = SetupDiCallClassInstaller(DIF_REMOVE, Devices, Device);

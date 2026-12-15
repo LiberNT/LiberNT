@@ -152,6 +152,7 @@ typedef struct _EXFAT_CCB
     BOOLEAN HandleOpen;
     BOOLEAN ShareAccessSet;
     BOOLEAN CleanedUp;
+    BOOLEAN DeleteOnClose;
     ULONG DirectoryIndex;
     BOOLEAN DirectoryIndexBacked;
     UNICODE_STRING SearchPattern;

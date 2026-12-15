@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include <assert.h>
 #include "native12_viewid.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -38,6 +39,11 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
         return hr;
     }
     flags = source->Flags;
+    if (FAILED(hr = ReadRanges(source)))
+    {
+        deserializer->Release();
+        return hr;
+    }
     UINT constant_offset = 0;
     parameter_count = source->NumParameters < D3D12_MAX_ROOT_COST ? source->NumParameters : D3D12_MAX_ROOT_COST;
     for (UINT i = 0; i < parameter_count; ++i)
@@ -138,6 +144,56 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
     return hr;
 }
 
+HRESULT Native12RootSignature::ReadRanges(const D3D12_ROOT_SIGNATURE_DESC2 *source)
+{
+    UINT count = source->NumStaticSamplers;
+
+    for (UINT i = 0; i < source->NumParameters; ++i)
+        count += source->pParameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
+                ? source->pParameters[i].DescriptorTable.NumDescriptorRanges : 1;
+    if (!count) return S_OK;
+    if (!(ranges = static_cast<Range *>(HeapAlloc(GetProcessHeap(), 0, count * sizeof(*ranges))))) return E_OUTOFMEMORY;
+    for (UINT i = 0; i < source->NumParameters; ++i)
+    {
+        const D3D12_ROOT_PARAMETER1 &parameter = source->pParameters[i];
+        switch (parameter.ParameterType)
+        {
+            case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE:
+                for (UINT j = 0; j < parameter.DescriptorTable.NumDescriptorRanges; ++j)
+                {
+                    const D3D12_DESCRIPTOR_RANGE1 &range = parameter.DescriptorTable.pDescriptorRanges[j];
+                    ranges[range_count++] = { static_cast<UINT>(range.RangeType), range.RegisterSpace,
+                            range.BaseShaderRegister, range.NumDescriptors };
+                }
+                break;
+            case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
+                ranges[range_count++] = { D3D12_DESCRIPTOR_RANGE_TYPE_CBV, parameter.Constants.RegisterSpace,
+                        parameter.Constants.ShaderRegister, 1 };
+                break;
+            default:
+                ranges[range_count++] = { static_cast<UINT>(parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_CBV
+                        ? D3D12_DESCRIPTOR_RANGE_TYPE_CBV : parameter.ParameterType == D3D12_ROOT_PARAMETER_TYPE_SRV
+                        ? D3D12_DESCRIPTOR_RANGE_TYPE_SRV : D3D12_DESCRIPTOR_RANGE_TYPE_UAV),
+                        parameter.Descriptor.RegisterSpace, parameter.Descriptor.ShaderRegister, 1 };
+                break;
+        }
+    }
+    for (UINT i = 0; i < source->NumStaticSamplers; ++i)
+        ranges[range_count++] = { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, source->pStaticSamplers[i].RegisterSpace,
+                source->pStaticSamplers[i].ShaderRegister, 1 };
+    assert(range_count == count);
+    return S_OK;
+}
+
+bool Native12RootSignature::Binds(UINT type, UINT space, UINT first, UINT last) const
+{
+    for (UINT i = 0; i < range_count; ++i)
+        if (ranges[i].type == type && ranges[i].space == space && first >= ranges[i].base
+                && (ranges[i].count == UINT_MAX || static_cast<UINT64>(last) < static_cast<UINT64>(ranges[i].base) + ranges[i].count))
+            return true;
+    return false;
+}
+
 HRESULT Native12RootSignature::CreateDriver0013(const D3D12DDI_ROOT_SIGNATURE_0100 &signature)
 {
     D3D12DDI_STATIC_SAMPLER *samplers = NULL;
@@ -199,6 +255,7 @@ Native12RootSignature::~Native12RootSignature()
         ReleaseSRWLockExclusive(&device->root_signature_lock);
         HeapFree(GetProcessHeap(), 0, cached_bytecode);
     }
+    if (ranges) HeapFree(GetProcessHeap(), 0, ranges);
     if (driver_created) device->functions.pfnDestroyRootSignature(device->driver_device, driver);
     if (driver.pDrvPrivate) HeapFree(GetProcessHeap(), 0, driver.pDrvPrivate);
 }
@@ -286,10 +343,12 @@ struct Native12Signature
     D3D12DDIARG_SIGNATURE_ENTRY_0012 *entries = NULL;
     const char **names = NULL;
     UINT *indices = NULL;
+    struct d3d12_runtime_signature_element *elements = NULL;
     UINT count = 0;
 
     ~Native12Signature()
     {
+        HeapFree(GetProcessHeap(), 0, elements);
         HeapFree(GetProcessHeap(), 0, entries);
         HeapFree(GetProcessHeap(), 0, names);
         HeapFree(GetProcessHeap(), 0, indices);
@@ -298,21 +357,25 @@ struct Native12Signature
     HRESULT Read(const BYTE *data, UINT size, UINT tag)
     {
         if (size < 8) return E_INVALIDARG;
-        UINT elements = Native12ReadDword(data);
+        UINT total = Native12ReadDword(data);
         bool stream = tag == 0x31475349 || tag == 0x3147534f || tag == 0x3547534f || tag == 0x31475350;
         UINT stride = stream ? (tag == 0x3547534f ? 28 : 32) : 24;
-        if (elements > (size - 8) / stride) return E_INVALIDARG;
+        if (total > (size - 8) / stride) return E_INVALIDARG;
         HeapFree(GetProcessHeap(), 0, entries);
         HeapFree(GetProcessHeap(), 0, names);
         HeapFree(GetProcessHeap(), 0, indices);
+        HeapFree(GetProcessHeap(), 0, elements);
         entries = static_cast<D3D12DDIARG_SIGNATURE_ENTRY_0012 *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                elements ? elements * sizeof(*entries) : 1));
+                total ? total * sizeof(*entries) : 1));
         names = static_cast<const char **>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                elements ? elements * sizeof(*names) : 1));
+                total ? total * sizeof(*names) : 1));
         indices = static_cast<UINT *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                elements ? elements * sizeof(*indices) : 1));
-        if (!entries || !names || !indices) return E_OUTOFMEMORY;
-        for (UINT i = 0; i < elements; ++i)
+                total ? total * sizeof(*indices) : 1));
+        elements = static_cast<struct d3d12_runtime_signature_element *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                total ? total * sizeof(*elements) : 1));
+        count = 0;
+        if (!entries || !names || !indices || !elements) return E_OUTOFMEMORY;
+        for (UINT i = 0; i < total; ++i)
         {
             const BYTE *entry = data + 8 + i * stride + (stream ? 4 : 0);
             UINT name_offset = Native12ReadDword(entry);
@@ -328,8 +391,10 @@ struct Native12Signature
             entries[i].Stream = stream ? static_cast<BYTE>(Native12ReadDword(data + 8 + i * stride)) : 0;
             entries[i].MinPrecision = static_cast<D3D11_SB_OPERAND_MIN_PRECISION>(
                     stride == 32 ? Native12ReadDword(entry + 24) : 0);
+            elements[i] = { names[i], indices[i], Native12ReadDword(entry + 8), static_cast<UINT>(entries[i].RegisterComponentType),
+                    entries[i].Register, entries[i].Mask, entries[i].Stream, static_cast<UINT>(entries[i].MinPrecision) };
         }
-        count = elements;
+        count = total;
         return S_OK;
     }
 };
@@ -391,12 +456,39 @@ static Native12ConvertedShader *Native12FindConvertedShader(const BYTE *dxbc, UI
 struct Native12ShaderCode
 {
     const UINT *code = NULL;
+    UINT code_size = 0;
     D3D12DDI_SHADERCACHE_HASH hash = {};
     Native12Signature input, output, patch;
     bool dxil = false;
     UINT psv_runtime_info_size = 0;
     const BYTE *psv = NULL;
     UINT psv_size = 0;
+
+    bool WritesDepth() const
+    {
+        for (UINT i = 0; i < output.count; ++i)
+            if (!_strnicmp(output.names[i], "SV_Depth", 8)) return true;
+        return false;
+    }
+
+    bool PixelSampleFrequency() const
+    {
+        if (dxil) return psv && psv_runtime_info_size >= 2 && psv[sizeof(UINT) + 1];
+        for (UINT i = 0; i < input.count; ++i)
+            if (!_stricmp(input.names[i], "SV_SampleIndex")) return true;
+        for (UINT at = 2, length; at < code_size; at += length)
+        {
+            D3D10_SB_OPCODE_TYPE opcode = DECODE_D3D10_SB_OPCODE_TYPE(code[at]);
+            if (opcode == D3D10_SB_OPCODE_CUSTOMDATA) length = at + 1 < code_size ? code[at + 1] : 0;
+            else length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(code[at]);
+            if (!length) break;
+            if (opcode != D3D10_SB_OPCODE_DCL_INPUT_PS && opcode != D3D10_SB_OPCODE_DCL_INPUT_PS_SIV) continue;
+            D3D10_SB_INTERPOLATION_MODE mode = DECODE_D3D10_SB_INPUT_INTERPOLATION_MODE(code[at]);
+            if (mode == D3D10_SB_INTERPOLATION_LINEAR_SAMPLE
+                    || mode == D3D10_SB_INTERPOLATION_LINEAR_NOPERSPECTIVE_SAMPLE) return true;
+        }
+        return false;
+    }
 
     HRESULT ConvertToDxil(UINT highest_shader_model, const D3D12_SHADER_BYTECODE &bytecode)
     {
@@ -487,6 +579,7 @@ struct Native12ShaderCode
             {
                 if (chunk_size < 8) return E_INVALIDARG;
                 code = reinterpret_cast<const UINT *>(chunk);
+                code_size = min(chunk_size / sizeof(UINT), code[1]);
                 dxil = tag == 0x4c495844;
             }
             else if (tag == 0x4e475349 || tag == 0x31475349) hr = input.Read(chunk, chunk_size, tag);
@@ -526,6 +619,8 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
     D3D12DDIARG_MESH_IO_SIGNATURES mesh = {};
     D3D12DDIARG_CREATE_SHADER_0026 args = {};
     bool tess = stage == Native12StageHull || stage == Native12StageDomain;
+    Native12Device::CreationError creation;
+    HRESULT hr;
 
     if (pipeline->root_signature) args.hRootSignature = pipeline->root_signature->driver;
     args.pShaderCode = shader.code;
@@ -563,6 +658,7 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
             : device->functions.pfnCalcPrivateShaderSize(device->driver_device, &args);
     pipeline->shaders[stage].pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!pipeline->shaders[stage].pDrvPrivate) return E_OUTOFMEMORY;
+    device->BeginCreation(&creation);
     switch (stage)
     {
         case Native12StageVertex:
@@ -590,8 +686,9 @@ static HRESULT Native12CreateShader(Native12PipelineState *pipeline, Native12Sta
             device->functions.pfnCreateComputeShader(device->driver_device, &args, pipeline->shaders[stage]);
             break;
     }
-    pipeline->shader_created[stage] = true;
-    return device->removed_reason;
+    hr = device->EndCreation(&creation);
+    pipeline->shader_created[stage] = SUCCEEDED(creation.error);
+    return hr;
 }
 
 static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline, const Native12ShaderCode &shader,
@@ -599,12 +696,14 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
 {
     Native12Device *device = pipeline->device;
     D3D12DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY *declaration = NULL;
+    Native12Device::CreationError creation;
+    HRESULT hr;
     UINT buffer_bytes[D3D12_SO_BUFFER_SLOT_COUNT] = {}, buffer_stream[D3D12_SO_BUFFER_SLOT_COUNT];
-    UINT strides[D3D12_SO_BUFFER_SLOT_COUNT] = {}, used_buffers = 0, expanded = 0;
+    UINT strides[D3D12_SO_BUFFER_SLOT_COUNT] = {}, used_buffers = 0, expanded = 0, data_slots = 0;
     BYTE used_components[D3D12_SO_STREAM_COUNT][32] = {};
 
     if (!output.pSODeclaration || output.NumEntries > D3D12_SO_STREAM_COUNT * D3D12_SO_OUTPUT_COMPONENT_COUNT
-            || output.NumStrides > D3D12_SO_BUFFER_SLOT_COUNT || (output.NumStrides && !output.pBufferStrides)
+            || output.NumStrides > D3D12_SO_BUFFER_SLOT_COUNT || !!output.NumStrides != !!output.pBufferStrides
             || (output.RasterizedStream != D3D12_SO_NO_RASTERIZED_STREAM
                 && output.RasterizedStream >= D3D12_SO_STREAM_COUNT)) return E_INVALIDARG;
     if (!device->functions.pfnCalcPrivateGeometryShaderWithStreamOutput
@@ -614,14 +713,21 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
     {
         const D3D12_SO_DECLARATION_ENTRY &entry = output.pSODeclaration[i];
         if (entry.Stream >= D3D12_SO_STREAM_COUNT || entry.OutputSlot >= D3D12_SO_BUFFER_SLOT_COUNT
-                || !entry.ComponentCount) return E_INVALIDARG;
+                || !entry.ComponentCount || (!entry.SemanticName && (entry.SemanticIndex || entry.StartComponent)))
+            return E_INVALIDARG;
         if (buffer_stream[entry.OutputSlot] != ~0u && buffer_stream[entry.OutputSlot] != entry.Stream)
             return E_INVALIDARG;
         buffer_stream[entry.OutputSlot] = entry.Stream;
         if (used_buffers <= entry.OutputSlot) used_buffers = entry.OutputSlot + 1u;
         buffer_bytes[entry.OutputSlot] += 4 * entry.ComponentCount;
-        if (buffer_bytes[entry.OutputSlot] > D3D12_SO_BUFFER_MAX_STRIDE_IN_BYTES) return E_INVALIDARG;
+        if (buffer_bytes[entry.OutputSlot] > 4 * D3D12_SO_OUTPUT_COMPONENT_COUNT) return E_INVALIDARG;
+        if (entry.SemanticName) data_slots |= 1u << entry.OutputSlot;
         expanded += entry.SemanticName ? 1 : (entry.ComponentCount + 3) / 4;
+    }
+    for (UINT slot = 0; slot < used_buffers; ++slot)
+    {
+        if (buffer_bytes[slot] && (!(data_slots & (1u << slot)) || (output.NumStrides && slot >= output.NumStrides)))
+            return E_INVALIDARG;
     }
     declaration = static_cast<D3D12DDIARG_STREAM_OUTPUT_DECLARATION_ENTRY *>(HeapAlloc(GetProcessHeap(),
             HEAP_ZERO_MEMORY, expanded ? expanded * sizeof(*declaration) : 1));
@@ -673,7 +779,7 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
     for (UINT slot = 0; slot < used_buffers; ++slot)
     {
         strides[slot] = buffer_bytes[slot];
-        if (slot < output.NumStrides)
+        if (buffer_bytes[slot] && output.NumStrides)
         {
             if (output.pBufferStrides[slot] < buffer_bytes[slot] || (output.pBufferStrides[slot] & 3)
                     || output.pBufferStrides[slot] > D3D12_SO_BUFFER_MAX_STRIDE_IN_BYTES)
@@ -709,10 +815,12 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
         HeapFree(GetProcessHeap(), 0, declaration);
         return E_OUTOFMEMORY;
     }
+    device->BeginCreation(&creation);
     device->functions.pfnCreateGeometryShaderWithStreamOutput(device->driver_device, &args, handle);
-    pipeline->shader_created[Native12StageGeometry] = true;
+    hr = device->EndCreation(&creation);
+    pipeline->shader_created[Native12StageGeometry] = SUCCEEDED(creation.error);
     HeapFree(GetProcessHeap(), 0, declaration);
-    return device->removed_reason;
+    return hr;
 }
 
 static UINT Native12FormatBytes(DXGI_FORMAT format)
@@ -725,21 +833,71 @@ static UINT Native12ElementOffset(const D3D12_INPUT_ELEMENT_DESC *element, UINT 
     return d3d12_runtime_element_offset(element, next);
 }
 
-static bool Native12ValidInputLayout(const D3D12_INPUT_LAYOUT_DESC *layout, const Native12Signature &inputs,
+static bool Native12ValidInputLayout(const struct d3d12_runtime *runtime, const D3D12_INPUT_LAYOUT_DESC *layout, const Native12Signature &inputs,
         bool assembler)
 {
-    struct d3d12_runtime_signature_element elements[D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT * 2];
-    struct d3d12_runtime_signature signature = { 0, elements };
+    const struct d3d12_runtime_signature signature = { inputs.count, inputs.elements };
 
-    if (inputs.count > ARRAYSIZE(elements)) return false;
-    for (UINT i = 0; i < inputs.count; ++i)
+    return d3d12_runtime_valid_input_layout(runtime, layout, &signature, assembler);
+}
+
+static struct d3d12_runtime_stage Native12StageInfo(Native12Stage stage, const Native12ShaderCode &shader)
+{
+    struct d3d12_runtime_stage info = {};
+
+    if (!shader.code) return info;
+    info.present = TRUE;
+    info.input = { shader.input.count, shader.input.elements };
+    info.output = { shader.output.count, shader.output.elements };
+    info.patch = { shader.patch.count, shader.patch.elements };
+    info.streams = stage == Native12StageGeometry ? 0 : 1;
+    if (shader.dxil)
     {
-        elements[i].name = inputs.names[i];
-        elements[i].index = inputs.indices[i];
-        elements[i].system_value = inputs.entries[i].SystemValue;
+        /* The stage information of the pipeline state validation chunk starts after its size. */
+        if (!shader.psv || shader.psv_runtime_info_size < 4 * sizeof(UINT)) return info;
+        const BYTE *psv = shader.psv + sizeof(UINT);
+        if (stage == Native12StageHull)
+        {
+            info.output_points = Native12ReadDword(psv + sizeof(UINT));
+            info.domain = Native12ReadDword(psv + 2 * sizeof(UINT));
+            info.primitive = Native12ReadDword(psv + 3 * sizeof(UINT));
+        }
+        else if (stage == Native12StageDomain)
+        {
+            info.input_points = Native12ReadDword(psv);
+            info.domain = Native12ReadDword(psv + 2 * sizeof(UINT));
+        }
+        else if (stage == Native12StageGeometry)
+        {
+            info.primitive = Native12ReadDword(psv);
+            info.streams = Native12ReadDword(psv + 2 * sizeof(UINT));
+        }
+        return info;
     }
-    signature.count = inputs.count;
-    return d3d12_runtime_valid_input_layout(layout, &signature, assembler);
+    for (UINT at = 2, length; at < shader.code_size; at += length)
+    {
+        const UINT token = shader.code[at];
+        D3D10_SB_OPCODE_TYPE opcode = DECODE_D3D10_SB_OPCODE_TYPE(token);
+
+        if (opcode == D3D10_SB_OPCODE_CUSTOMDATA) length = at + 1 < shader.code_size ? shader.code[at + 1] : 0;
+        else length = DECODE_D3D10_SB_TOKENIZED_INSTRUCTION_LENGTH(token);
+        if (!length) break;
+        if (opcode == D3D11_SB_OPCODE_DCL_INPUT_CONTROL_POINT_COUNT)
+            info.input_points = DECODE_D3D11_SB_INPUT_CONTROL_POINT_COUNT(token);
+        else if (opcode == D3D11_SB_OPCODE_DCL_OUTPUT_CONTROL_POINT_COUNT)
+            info.output_points = DECODE_D3D11_SB_OUTPUT_CONTROL_POINT_COUNT(token);
+        else if (opcode == D3D11_SB_OPCODE_DCL_TESS_DOMAIN)
+            info.domain = DECODE_D3D11_SB_TESS_DOMAIN(token);
+        else if (opcode == D3D11_SB_OPCODE_DCL_TESS_OUTPUT_PRIMITIVE)
+            info.primitive = DECODE_D3D11_SB_TESS_OUTPUT_PRIMITIVE(token);
+        else if (opcode == D3D10_SB_OPCODE_DCL_GS_INPUT_PRIMITIVE)
+            info.primitive = DECODE_D3D10_SB_GS_INPUT_PRIMITIVE(token);
+        else if (opcode == D3D11_SB_OPCODE_DCL_STREAM && length >= 3 && at + 2 < shader.code_size
+                && shader.code[at + 2] < D3D12_SO_STREAM_COUNT)
+            info.streams |= 1u << shader.code[at + 2];
+    }
+    if (!info.streams) info.streams = 1;
+    return info;
 }
 
 static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *device, const D3D12_SHADER_BYTECODE &code)
@@ -800,6 +958,7 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
             root_signature = Native12EmbeddedRootSignature(device, amplification_bytecode);
         if (!root_signature) return E_INVALIDARG;
     }
+    if (root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE) return E_INVALIDARG;
     if (stream_output && !(root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT)) return E_INVALIDARG;
 
     for (UINT i = 0; i < ARRAYSIZE(stages); ++i)
@@ -809,9 +968,33 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
         if (!bytecode.pShaderBytecode || !bytecode.BytecodeLength) continue;
         Native12ShaderCode &shader = parsed[i];
         if (FAILED(hr = shader.Parse(bytecode))) return hr;
+        if (stages[i].stage == Native12StagePixel && input->RasterizerState.ForcedSampleCount
+                && (shader.WritesDepth() || shader.PixelSampleFrequency()))
+        {
+            WARN("The pixel shader cannot run at a forced sample count of %u.\n", input->RasterizerState.ForcedSampleCount);
+            return E_INVALIDARG;
+        }
         if (view_instance_count > 1 && shader.psv_runtime_info_size < Native12PsvRuntimeInfo1Size)
         {
             WARN("Stage %u has no view ID metadata for %u views.\n", i, view_instance_count);
+            return E_INVALIDARG;
+        }
+    }
+    if (mesh_pipeline)
+    {
+        /* TODO: check that the outputs of the mesh shader link to the pixel shader */
+    }
+    else
+    {
+        const struct d3d12_runtime_stages linked =
+        {
+            Native12StageInfo(Native12StageVertex, parsed[0]), Native12StageInfo(Native12StageHull, parsed[3]),
+            Native12StageInfo(Native12StageDomain, parsed[4]), Native12StageInfo(Native12StageGeometry, parsed[2]),
+            Native12StageInfo(Native12StagePixel, parsed[1]),
+        };
+        if (!d3d12_runtime_stages_link(input, &linked))
+        {
+            WARN("The shader stages do not link.\n");
             return E_INVALIDARG;
         }
     }
@@ -959,7 +1142,7 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
 
     UINT element_count = 0;
     D3D12DDIARG_INPUT_ELEMENT_DESC *elements = NULL;
-    if (!mesh_pipeline && !Native12ValidInputLayout(&input->InputLayout, vertex.input,
+    if (!mesh_pipeline && !Native12ValidInputLayout(&device->validation, &input->InputLayout, vertex.input,
             root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT))
         return E_INVALIDARG;
     if (input->InputLayout.NumElements)
@@ -1070,6 +1253,7 @@ HRESULT Native12PipelineState::InitializeCompute(const D3D12_COMPUTE_PIPELINE_ST
     {
         return E_INVALIDARG;
     }
+    if (root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE) return E_INVALIDARG;
     if (FAILED(hr = shader.Parse(input->CS))) return hr;
     if (FAILED(hr = shader.ConvertToDxil(device->highest_shader_model, input->CS))) return hr;
     if (FAILED(hr = Native12CreateShader(this, Native12StageCompute, shader))) return hr;

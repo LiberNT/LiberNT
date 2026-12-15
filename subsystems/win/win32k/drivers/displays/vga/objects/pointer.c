@@ -140,11 +140,28 @@ VGADDI_BltPointerToVGA(
     WRITE_PORT_UCHAR((PUCHAR)GRA_D, 0);
 }
 
+VOID FreePointer(PPDEV ppdev)
+{
+    if (ppdev->pPointerAttributes != NULL)
+        EngFreeMem(ppdev->pPointerAttributes);
+    ppdev->pPointerAttributes = NULL;
+
+    if (ppdev->ImageBehindCursor != NULL)
+        VGADDI_FreeSavedScreenBits(ppdev->ImageBehindCursor);
+    ppdev->ImageBehindCursor = NULL;
+}
+
 BOOL InitPointer(PPDEV ppdev)
 {
     ULONG CursorWidth = 32, CursorHeight = 32;
     ULONG PointerAttributesSize;
     ULONG SavedMemSize;
+
+    if (ppdev->pPointerAttributes != NULL)
+    {
+        ppdev->pPointerAttributes->Enable = 0;
+        return TRUE;
+    }
 
     ppdev->xyHotSpot.x = 0;
     ppdev->xyHotSpot.y = 0;
@@ -155,6 +172,8 @@ BOOL InitPointer(PPDEV ppdev)
 
     /* Allocate memory for pointer attributes */
     ppdev->pPointerAttributes = EngAllocMem(0, PointerAttributesSize, ALLOC_TAG);
+    if (ppdev->pPointerAttributes == NULL)
+        return FALSE;
 
     ppdev->pPointerAttributes->Flags = 0; /* FIXME: Do this right */
     ppdev->pPointerAttributes->Width = CursorWidth;
@@ -167,6 +186,8 @@ BOOL InitPointer(PPDEV ppdev)
     /* Allocate memory for the pixels behind the cursor */
     SavedMemSize = ((((CursorWidth + 7) & ~0x7) + 16) * CursorHeight) >> 3;
     ppdev->ImageBehindCursor = VGADDI_AllocSavedScreenBits(SavedMemSize);
+    if (ppdev->ImageBehindCursor == NULL)
+        return FALSE;
 
     return TRUE;
 }
@@ -225,25 +246,33 @@ DrvSetPointerShape(
     {
         ULONG PointerAttributesSize;
         PVIDEO_POINTER_ATTRIBUTES NewPointerAttributes;
+        PSAVED_SCREEN_BITS NewImageBehindCursor;
         ULONG SavedMemSize;
 
         /* Determine the size of the pointer attributes */
         PointerAttributesSize = sizeof(VIDEO_POINTER_ATTRIBUTES) +
             ((NewWidth * NewHeight * 2) >> 3);
 
+        /* Reallocate the space for the saved bits. */
+        SavedMemSize = ((((NewWidth + 7) & ~0x7) + 16) * NewHeight) >> 3;
+        NewImageBehindCursor = VGADDI_AllocSavedScreenBits(SavedMemSize);
+        if (NewImageBehindCursor == NULL)
+            return SPS_DECLINE;
+
         /* Allocate memory for pointer attributes */
         NewPointerAttributes = EngAllocMem(0, PointerAttributesSize, ALLOC_TAG);
+        if (NewPointerAttributes == NULL)
+        {
+            VGADDI_FreeSavedScreenBits(NewImageBehindCursor);
+            return SPS_DECLINE;
+        }
         *NewPointerAttributes = *ppdev->pPointerAttributes;
         NewPointerAttributes->Width = NewWidth;
         NewPointerAttributes->Height = NewHeight;
         NewPointerAttributes->WidthInBytes = NewWidth >> 3;
-        EngFreeMem(ppdev->pPointerAttributes);
+        FreePointer(ppdev);
         ppdev->pPointerAttributes = NewPointerAttributes;
-
-        /* Reallocate the space for the saved bits. */
-        VGADDI_FreeSavedScreenBits(ppdev->ImageBehindCursor);
-        SavedMemSize = ((((NewWidth + 7) & ~0x7) + 16) * NewHeight) >> 3;
-        ppdev->ImageBehindCursor = VGADDI_AllocSavedScreenBits(SavedMemSize);
+        ppdev->ImageBehindCursor = NewImageBehindCursor;
     }
 
     Src = (PUCHAR)psoMask->pvScan0;
