@@ -1444,7 +1444,8 @@ static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, UL
     {
         ULONG result_lane = fpieee_fp32_low32(result);
 
-        if ((result_lane & 0x7f800000U) == 0 && (result_lane & 0x007fffffU) != 0)
+        if (operation != _FpCodeFmin && operation != _FpCodeFmax &&
+            (result_lane & 0x7f800000U) == 0 && (result_lane & 0x007fffffU) != 0)
             *exception_flags |= 2;
         return result_lane;
     }
@@ -1535,7 +1536,8 @@ static ULONG64 evaluate_packed_double_lane( ULONG operation, ULONG64 left_bits, 
     {
         ULONG64 result_lane = fpieee_fp64_low64(result);
 
-        if ((result_lane & 0x7ff0000000000000ULL) == 0 && (result_lane & 0x000fffffffffffffULL) != 0)
+        if (operation != _FpCodeFmin && operation != _FpCodeFmax &&
+            (result_lane & 0x7ff0000000000000ULL) == 0 && (result_lane & 0x000fffffffffffffULL) != 0)
             *exception_flags |= 2;
         return result_lane;
     }
