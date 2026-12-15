@@ -3272,13 +3272,13 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                                &lane_results[lane], sizeof(ULONG));
                 }
                 write_cvtpd2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
-                                      enable_flags, status_flags, source_lane64, record_result);
+                                      enable_flags, lane_exception_flags[lane], source_lane64, record_result);
             }
             else
             {
                 memcpy(&source_lane, packed_source + lane * sizeof(ULONG), sizeof(source_lane));
                 write_cvtps2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
-                                      enable_flags, status_flags, source_lane,
+                                      enable_flags, lane_exception_flags[lane], source_lane,
                                       (lane_cause_flags & 16) ? invalid_result : lane_results[lane]);
                 write_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG),
                                single_result_residue);
