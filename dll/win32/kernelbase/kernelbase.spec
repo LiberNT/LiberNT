@@ -1536,3 +1536,4 @@
 @ stdcall ClosePackageInfo(ptr)
 @ stdcall GetPackageInfo(ptr long ptr ptr ptr)
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
+@ stdcall GetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)

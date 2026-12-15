@@ -378,6 +378,7 @@ NTSYSAPI NTSTATUS WINAPI NtEnumerateDriverEntries( void *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtEnumerateSystemEnvironmentValuesEx( ULONG, void *, ULONG );
 NTSYSAPI NTSTATUS WINAPI NtFreeUserPhysicalPages( HANDLE, ULONG_PTR *, ULONG_PTR * );
 NTSYSAPI NTSTATUS WINAPI NtGetCurrentProcessorNumberEx( PROCESSOR_NUMBER * );
+NTSYSAPI NTSTATUS WINAPI NtGetCachedSigningLevel( HANDLE, ULONG *, UCHAR *, UCHAR *, ULONG *, ULONG * );
 NTSYSAPI NTSTATUS WINAPI NtGetDevicePowerState( HANDLE, ULONG * );
 NTSYSAPI BOOLEAN  WINAPI NtIsSystemResumeAutomatic( void );
 NTSYSAPI NTSTATUS WINAPI NtLockProductActivationKeys( ULONG *, ULONG * );
@@ -1174,6 +1175,18 @@ NTSTATUS WINAPI wow64_NtGetDevicePowerState( UINT *args )
     ULONG *state = get_ptr( &args );
 
     return NtGetDevicePowerState( device, state );
+}
+
+NTSTATUS WINAPI wow64_NtGetCachedSigningLevel( UINT *args )
+{
+    HANDLE file = get_handle( &args );
+    ULONG *flags = get_ptr( &args );
+    UCHAR *level = get_ptr( &args );
+    UCHAR *thumbprint = get_ptr( &args );
+    ULONG *thumbprint_size = get_ptr( &args );
+    ULONG *thumbprint_algorithm = get_ptr( &args );
+
+    return NtGetCachedSigningLevel( file, flags, level, thumbprint, thumbprint_size, thumbprint_algorithm );
 }
 
 

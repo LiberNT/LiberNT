@@ -69,6 +69,7 @@
     ROS_SYSCALL_ENTRY( NtExtendSection ) \
     ROS_SYSCALL_ENTRY( NtFlushWriteBuffer ) \
     ROS_SYSCALL_ENTRY( NtFreeUserPhysicalPages ) \
+    ROS_SYSCALL_ENTRY( NtGetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtGetCurrentProcessorNumberEx ) \
     ROS_SYSCALL_ENTRY( NtGetDevicePowerState ) \
     ROS_SYSCALL_ENTRY( NtGetNotificationResourceManager ) \
