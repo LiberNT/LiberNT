@@ -9,6 +9,8 @@
 #include "amd64/hvslat.h"
 #include <libernt/hvpci.h>
 
+#define HV_CONTIGUOUS_ATTEMPTS 8
+
 static
 PHV_GPA_RANGE
 HvpFindRange(
@@ -417,6 +419,16 @@ HvpLockChunk(
     ULONG64 Last = min(ChunkGpa + HV_LARGE_PAGE_SIZE, Range->Gpa + Range->Size);
     NTSTATUS Status = STATUS_SUCCESS;
     PMDL Mdl;
+
+    /* Memory that nobody touched yet can come as one large page; looking for one is slow once they have run out */
+    if (Last - First == HV_LARGE_PAGE_SIZE && vm->ContiguousFailures < HV_CONTIGUOUS_ATTEMPTS)
+    {
+        Status = MmPopulateContiguousUserPages((PVOID)(Range->Address + (ULONG_PTR)(First - Range->Gpa)),
+                                               (ULONG)(HV_LARGE_PAGE_SIZE >> PAGE_SHIFT));
+        if (Status == STATUS_INSUFFICIENT_RESOURCES)
+            vm->ContiguousFailures++;
+        Status = STATUS_SUCCESS;
+    }
 
     Mdl = IoAllocateMdl((PVOID)(Range->Address + (ULONG_PTR)(First - Range->Gpa)),
                         (ULONG)(Last - First),
