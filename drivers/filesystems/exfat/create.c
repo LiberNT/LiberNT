@@ -556,6 +556,7 @@ ExFatCreate(
                     Fcb->FatFileWritable = TRUE;
                     NewFileOpen = FALSE;
                     ExFatUpdateFcbFromInfo(Fcb, &Information);
+                    ExFatDirIndexUpdateFromFcb(Fcb);
                 }
             }
             ExFatReleaseFatFs(Vcb);
