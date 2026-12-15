@@ -3712,7 +3712,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                        sizeof(original_destination));
                 write_packed_double_record(rec.Bytes, rounding,
                                            addsub_operands ? addsub_double_lane_operation(lane) : operation,
-                                           lane_cause_flags, enable_flags, status_flags,
+                                           lane_cause_flags, enable_flags, lane_cause_flags,
                                            lane_operand1, lane_operand2, original_destination,
                                            vex_operands && operation == _FpCodeRound);
             }
