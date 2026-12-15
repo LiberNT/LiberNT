@@ -9,14 +9,14 @@
 
 #define CHANGE_FLAGS (SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
 
-static HWND Back, Over;
-static ULONG BackMoves, OverMoves, HookCalls, Clicks;
+static HWND Focus, Back, Over;
+static ULONG BackMoves, OverMoves, HookMoves, Clicks, Markers;
 
 static LRESULT CALLBACK
 MouseLLProc(int nCode, WPARAM wParam, LPARAM lParam)
 {
-    if (nCode == HC_ACTION)
-        HookCalls++;
+    if (nCode == HC_ACTION && wParam == WM_MOUSEMOVE)
+        HookMoves++;
     return CallNextHookEx(NULL, nCode, wParam, lParam);
 }
 
@@ -29,6 +29,13 @@ WindowProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
         OverMoves++;
     else if (Message == WM_LBUTTONUP)
         Clicks++;
+    if (Message == WM_MOUSEACTIVATE && hWnd != Focus)
+        return MA_NOACTIVATE;
+    if (Message == WM_XBUTTONUP)
+    {
+        Markers++;
+        return TRUE;
+    }
     return DefWindowProcW(hWnd, Message, wParam, lParam);
 }
 
@@ -79,19 +86,34 @@ ClickWindow(HWND hWnd)
 }
 
 static VOID
-WaitForMove(const char *Change, HWND hWnd)
+CheckMoves(const char *Change, HWND Expected)
 {
-    ULONG *Moves = hWnd == Back ? &BackMoves : &OverMoves;
-    ULONG *OtherMoves = hWnd == Back ? &OverMoves : &BackMoves;
+    INPUT Marker[2] = { 0 };
+    UINT Sent;
     MSG Message;
 
-    trace("%s: waiting for the mouse message\n", Change);
-    while (!*Moves && GetMessageW(&Message, NULL, 0, 0) > 0)
+    /* Windows 11 delivers the move of a window change later, but before the next button event.
+       Window changes of other programs, also on another desktop, can add moves. */
+    Marker[0].type = INPUT_MOUSE;
+    Marker[0].mi.dwFlags = MOUSEEVENTF_XDOWN;
+    Marker[0].mi.mouseData = XBUTTON2;
+    Marker[1] = Marker[0];
+    Marker[1].mi.dwFlags = MOUSEEVENTF_XUP;
+    Markers = 0;
+    Sent = SendInput(ARRAYSIZE(Marker), Marker, sizeof(INPUT));
+    ok(Sent == ARRAYSIZE(Marker), "%s: SendInput sent %u events: %lu\n", Change, Sent, GetLastError());
+    if (Sent != ARRAYSIZE(Marker))
+    {
+        if (Sent == 1)
+            SendInput(1, &Marker[1], sizeof(INPUT));
+        return;
+    }
+    while (!Markers && GetMessageW(&Message, NULL, 0, 0) > 0)
         DispatchMessageW(&Message);
-    ok(*Moves == 1, "%s: %lu moves for the window under the cursor\n", Change, *Moves);
-    ok(*OtherMoves == 0, "%s: %lu moves for the other window\n", Change, *OtherMoves);
-    ok(HookCalls == 0, "%s: the low-level hook was called %lu times\n", Change, HookCalls);
-    BackMoves = OverMoves = HookCalls = 0;
+    ok((BackMoves != 0) == (Expected == Back), "%s: %lu moves for the window behind\n", Change, BackMoves);
+    ok((OverMoves != 0) == (Expected == Over), "%s: %lu moves for the window above\n", Change, OverMoves);
+    ok(HookMoves == 0, "%s: the low-level hook saw %lu moves\n", Change, HookMoves);
+    BackMoves = OverMoves = HookMoves = 0;
 }
 
 static HWND
@@ -107,9 +129,8 @@ CreateTestWindow(HINSTANCE Instance)
 START_TEST(MouseMoveOnWindowChange)
 {
     WNDCLASSW Class = { 0 };
-    HWND Focus;
     HHOOK Hook = NULL;
-    BOOL Ready = FALSE;
+    BOOL Ready = FALSE, HaveCursor;
     POINT Cursor;
 
     Class.lpfnWndProc = WindowProc;
@@ -120,7 +141,8 @@ START_TEST(MouseMoveOnWindowChange)
         ok(FALSE, "RegisterClassW failed: %lu\n", GetLastError());
         return;
     }
-    GetCursorPos(&Cursor);
+    HaveCursor = GetCursorPos(&Cursor);
+    ok(HaveCursor, "GetCursorPos failed: %lu\n", GetLastError());
 
     Focus = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 10, 10, 50, 50, NULL, NULL,
                             Class.hInstance, NULL);
@@ -140,35 +162,36 @@ START_TEST(MouseMoveOnWindowChange)
     }
     if (Ready && Hook)
     {
-        BackMoves = OverMoves = HookCalls = 0;
+        BackMoves = OverMoves = HookMoves = 0;
 
         ShowWindow(Back, SW_SHOWNA);
-        WaitForMove("show the window behind", Back);
+        CheckMoves("show the window behind", Back);
         ShowWindow(Back, SW_SHOWNA);
         ShowWindow(Over, SW_SHOWNA);
-        WaitForMove("show the window above", Over);
+        CheckMoves("show the window above", Over);
         SetWindowPos(Back, HWND_TOPMOST, 0, 0, 0, 0, CHANGE_FLAGS & ~SWP_NOZORDER);
-        WaitForMove("raise the window behind", Back);
+        CheckMoves("raise the window behind", Back);
         SetWindowPos(Over, HWND_TOPMOST, 0, 0, 0, 0, CHANGE_FLAGS & ~SWP_NOZORDER);
-        WaitForMove("raise the window above", Over);
+        CheckMoves("raise the window above", Over);
         SetWindowPos(Over, NULL, 0, 0, 190, 190, CHANGE_FLAGS & ~SWP_NOSIZE);
-        WaitForMove("size the window above", Over);
+        CheckMoves("size the window above", Over);
         SetWindowPos(Over, NULL, 310, 310, 0, 0, CHANGE_FLAGS & ~SWP_NOMOVE);
-        WaitForMove("move the window above", Over);
+        CheckMoves("move the window above", Over);
         ShowWindow(Over, SW_HIDE);
-        WaitForMove("hide the window above", Back);
+        CheckMoves("hide the window above", Back);
         SetWindowPos(Over, NULL, 600, 300, 0, 0, CHANGE_FLAGS & ~SWP_NOMOVE);
-        WaitForMove("move the hidden window away", Back);
+        CheckMoves("move the hidden window away", Back);
         ShowWindow(Over, SW_SHOWNA);
-        WaitForMove("show a window beside the cursor", Back);
+        CheckMoves("show a window beside the cursor", Back);
         DestroyWindow(Over);
-        WaitForMove("destroy a window beside the cursor", Back);
+        CheckMoves("destroy a window beside the cursor", Back);
     }
     if (Hook)
         UnhookWindowsHookEx(Hook);
     DestroyWindow(Over);
     DestroyWindow(Back);
     DestroyWindow(Focus);
-    SetCursorPos(Cursor.x, Cursor.y);
+    if (HaveCursor)
+        SetCursorPos(Cursor.x, Cursor.y);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
