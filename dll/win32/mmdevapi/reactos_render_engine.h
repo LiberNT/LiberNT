@@ -20,6 +20,8 @@ struct reactos_render_transport_ops
     UINT32 (*period_frames)(void *transport);
     BOOL (*completed_frames)(void *transport, UINT64 *frames, UINT64 *qpc_time);
     BOOL (*queue_frames)(void *transport, const BYTE *data, UINT32 frames);
+    /* Gets the gains the device does not apply itself. Returns TRUE if the device has a volume control. */
+    BOOL (*software_gains)(void *transport, float *gains, WORD channels);
 };
 
 /* The float format the clients of a shared endpoint write and its loopback clients read */

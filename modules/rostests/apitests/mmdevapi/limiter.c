@@ -11,9 +11,11 @@
 #include <math.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 
 #define TONE_HZ 1000
 #define MAX_STREAMS 2
+#define GIVE_UP_SECONDS 10
 
 struct tone
 {
@@ -93,6 +95,7 @@ static BOOL record_mix(IMMDevice *device, struct tone *tones, unsigned int count
     IAudioClient *client = NULL;
     WAVEFORMATEX *format = NULL;
     UINT32 frames, wanted, stored = 0, skipped = 0, i, run = 0;
+    UINT64 captured = 0;
     float *samples = NULL;
     BYTE *data;
     DWORD flags;
@@ -123,6 +126,13 @@ static BOOL record_mix(IMMDevice *device, struct tone *tones, unsigned int count
     {
         for (t = 0; t < count && SUCCEEDED(hr); ++t)
             hr = fill_tone(&tones[t]);
+        /* Playback consumed this much without a loud sample in the capture: it is empty or silent */
+        if (SUCCEEDED(hr) && !skipped &&
+            tones[0].written > (UINT64)GIVE_UP_SECONDS * tones[0].format->nSamplesPerSec)
+        {
+            ok(0, "capture stayed %s, %I64u frames\n", captured ? "silent" : "empty", captured);
+            break;
+        }
         if (SUCCEEDED(hr))
             hr = IAudioCaptureClient_GetBuffer(capture, &data, &frames, &flags, NULL, NULL);
         if (hr != S_OK)
@@ -139,6 +149,7 @@ static BOOL record_mix(IMMDevice *device, struct tone *tones, unsigned int count
             else
                 samples[stored++] = value;
         }
+        captured += frames;
         hr = IAudioCaptureClient_ReleaseBuffer(capture, frames);
     }
     ok(SUCCEEDED(hr) && wanted && stored == wanted, "recorded %u of %u, %#lx\n", stored, wanted, hr);
@@ -186,8 +197,11 @@ static void test_level(IMMDevice *device, float level, unsigned int count, float
 
 START_TEST(limiter)
 {
+    IAudioEndpointVolume *volume;
     IMMDeviceEnumerator *enumerator;
+    BOOL hardware = FALSE;
     IMMDevice *device;
+    DWORD support;
     HRESULT hr;
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -199,11 +213,23 @@ START_TEST(limiter)
     hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &device);
     if (hr == S_OK)
     {
+        hr = IMMDevice_Activate(device, &IID_IAudioEndpointVolume, CLSCTX_INPROC_SERVER, NULL, (void **)&volume);
+        ok(hr == S_OK, "Activate %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &support);
+            ok(hr == S_OK, "QueryHardwareSupport %#lx\n", hr);
+            hardware = SUCCEEDED(hr) && (support & ENDPOINT_HARDWARE_SUPPORT_VOLUME);
+            IAudioEndpointVolume_Release(volume);
+        }
+
+        /* Loopback gets the limited mix when the device has a volume control, else the mix as it is */
+        trace("%s volume\n", hardware ? "hardware" : "software");
         test_level(device, 0.5f, 1, 0.5f);
         test_level(device, 0.97f, 1, 0.97f);
-        test_level(device, 1.5f, 1, 1.5f);
-        test_level(device, 2.0f, 1, 2.0f);
-        test_level(device, 0.8f, 2, 1.6f);
+        test_level(device, 1.5f, 1, hardware ? 0.985f : 1.5f);
+        test_level(device, 2.0f, 1, hardware ? 0.985f : 2.0f);
+        test_level(device, 0.8f, 2, hardware ? 0.985f : 1.6f);
         IMMDevice_Release(device);
     }
     else

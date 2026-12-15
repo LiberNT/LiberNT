@@ -667,6 +667,41 @@ limit_mix(float *samples, float *gains, UINT32 frames, WORD channels, UINT32 rat
     }
 }
 
+static void
+apply_gains(float *samples, UINT32 frames, WORD channels, const float *volumes)
+{
+    UINT32 frame;
+    WORD channel;
+
+    for (frame = 0; frame < frames; ++frame)
+    {
+        for (channel = 0; channel < channels; ++channel)
+            samples[(SIZE_T)frame * channels + channel] *= volumes[channel];
+    }
+}
+
+/* Windows 11 limits the mix before loopback when the device has a volume control. Without one, loopback gets
+ * the mix as the streams made it, and the software volume comes before the limiter. */
+static void
+finish_mix(struct local_render_endpoint *endpoint, UINT32 frames, const float *volumes, BOOL hardware_volume,
+           float *limiter_gain)
+{
+    WORD channels = endpoint->format.Format.nChannels;
+    float *samples = endpoint->float_buffer;
+
+    if (!hardware_volume)
+    {
+        CopyMemory(endpoint->loopback_buffer, samples, (SIZE_T)frames * channels * sizeof(*samples));
+        apply_gains(samples, frames, channels, volumes);
+    }
+    limit_mix(samples, endpoint->gain_buffer, frames, channels, endpoint->format.Format.nSamplesPerSec, limiter_gain);
+    if (hardware_volume)
+    {
+        CopyMemory(endpoint->loopback_buffer, samples, (SIZE_T)frames * channels * sizeof(*samples));
+        apply_gains(samples, frames, channels, volumes);
+    }
+}
+
 static INT32
 float_to_sample(float value)
 {
@@ -837,8 +872,8 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     BOOL started = FALSE;
     UINT32 frame, client_index;
     WORD sample_size, channel, channels;
-    float gain;
-    BOOL queued;
+    float gain, volumes[RENDER_MAX_CHANNELS];
+    BOOL queued, hardware_volume;
 
     period = endpoint->transport_ops.period_frames(endpoint->transport);
     if (!period)
@@ -909,11 +944,9 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
         consumed[client_index].read_frame = slot->read_frame;
         consumed[client_index].frames = min(frames, slot->queued_frames);
     }
-    /* A loopback client gets the mix as the streams made it, like on Windows 11 */
-    if (endpoint->loopback_sink)
-        CopyMemory(endpoint->loopback_buffer, endpoint->float_buffer, (SIZE_T)frames * channels * sizeof(float));
+    hardware_volume = endpoint->transport_ops.software_gains(endpoint->transport, volumes, channels);
     gain = endpoint->limiter_gain;
-    limit_mix(endpoint->float_buffer, endpoint->gain_buffer, frames, channels, endpoint->format.Format.nSamplesPerSec, &gain);
+    finish_mix(endpoint, frames, volumes, hardware_volume, &gain);
     for (frame = 0; frame < frames * channels; ++frame)
     {
         write_pcm_sample(endpoint->mix_buffer + (SIZE_T)frame * sample_size, endpoint->format.Format.wBitsPerSample,
@@ -1232,7 +1265,7 @@ reactos_shared_render_create(
 
     if (!format || !transport_ops || !transport_ops->create || !transport_ops->destroy || !transport_ops->start ||
         !transport_ops->stop || !transport_ops->writable_frames || !transport_ops->period_frames ||
-        !transport_ops->completed_frames || !transport_ops->queue_frames || !client || !buffer_frames ||
+        !transport_ops->completed_frames || !transport_ops->queue_frames || !transport_ops->software_gains || !client || !buffer_frames ||
         !format->Format.nBlockAlign ||
         format->Format.nChannels > RENDER_MAX_CHANNELS || !requested_buffer_frames)
         return E_INVALIDARG;

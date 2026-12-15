@@ -3422,7 +3422,6 @@ static BOOL shared_render_transport_queue_frames(void *transport,
         return FALSE;
     }
 
-    update_endpoint_gain(stream);
     first_frames = min(frames, stream->buffer_frames -
                                stream->render_ring_write_frame);
     if (first_frames)
@@ -3450,6 +3449,23 @@ static BOOL shared_render_transport_queue_frames(void *transport,
     return TRUE;
 }
 
+static BOOL shared_render_transport_software_gains(void *transport, float *gains, WORD channels)
+{
+    struct reactos_stream *stream = transport;
+    BOOL hardware_volume;
+    WORD channel;
+
+    EnterCriticalSection(&stream->lock);
+    update_endpoint_gain(stream);
+    /* The engine applies these gains, so the refill must not */
+    stream->volume_passthrough = TRUE;
+    for (channel = 0; channel < channels; ++channel)
+        gains[channel] = channel < ARRAY_SIZE(stream->endpoint_gains) ? stream->endpoint_gains[channel] : 1.0f;
+    hardware_volume = stream->endpoint_volume.volume_supported;
+    LeaveCriticalSection(&stream->lock);
+    return hardware_volume;
+}
+
 static const struct reactos_render_transport_ops shared_render_transport_ops =
 {
     create_shared_render_transport,
@@ -3460,6 +3476,7 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_period_frames,
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
+    shared_render_transport_software_gains,
 };
 
 BOOL reactos_audio_driver_init(DriverFuncs *driver)
