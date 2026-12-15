@@ -47,6 +47,8 @@ CheckChild(HWND Window, LPARAM Param)
 }
 
 #define STARTUP_LIMIT 60000
+#define EXIT_LIMIT 60000
+#define DESKTOP_NAME L"taskmgr11_small_screen"
 
 static BOOL
 Start(PROCESS_INFORMATION *Process)
@@ -56,6 +58,7 @@ Start(PROCESS_INFORMATION *Process)
     DWORD Wait;
 
     Frame = NULL;
+    Startup.lpDesktop = (LPWSTR)DESKTOP_NAME;
     GetSystemDirectoryW(Path, _countof(Path));
     wcscat(Path, L"\\taskmgr11.exe");
     if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process))
@@ -76,10 +79,24 @@ Start(PROCESS_INFORMATION *Process)
 static VOID
 Stop(PROCESS_INFORMATION *Process)
 {
-    TerminateProcess(Process->hProcess, 0);
-    WaitForSingleObject(Process->hProcess, INFINITE);
+    ok(TerminateProcess(Process->hProcess, 0), "TerminateProcess failed, error %lu\n", GetLastError());
+    ok_long(WaitForSingleObject(Process->hProcess, EXIT_LIMIT), WAIT_OBJECT_0);
     CloseHandle(Process->hThread);
     CloseHandle(Process->hProcess);
+}
+
+static VOID
+CheckWorkArea(const RECT *Work, const char *When)
+{
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    RECT Current;
+
+    ok(SystemParametersInfoW(SPI_GETWORKAREA, 0, &Current, 0), "SPI_GETWORKAREA failed, error %lu\n", GetLastError());
+    ok(EqualRect(&Current, Work), "%s: the work area is (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", When,
+       Current.left, Current.top, Current.right, Current.bottom, Work->left, Work->top, Work->right, Work->bottom);
+    ok(GetMonitorInfoW(MonitorFromRect(Work, MONITOR_DEFAULTTOPRIMARY), &Monitor), "GetMonitorInfo failed\n");
+    ok(EqualRect(&Monitor.rcWork, Work), "%s: the monitor's work area is (%ld,%ld)-(%ld,%ld)\n", When,
+       Monitor.rcWork.left, Monitor.rcWork.top, Monitor.rcWork.right, Monitor.rcWork.bottom);
 }
 
 static VOID
@@ -134,6 +151,7 @@ CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width,
     SetRect(&Saved.rcNormalPosition, Left, Top, Left + Width, Top + Height);
     Error = RegSetValueExW(Key, L"Placement", 0, REG_BINARY, (const BYTE *)&Saved, sizeof(Saved));
     ok_long(Error, ERROR_SUCCESS);
+    CheckWorkArea(Work, "before the start");
     if (!Start(&Process))
         return;
     if (Frame)
@@ -147,6 +165,7 @@ CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width,
                Current.rcNormalPosition.right, Current.rcNormalPosition.bottom);
         }
     }
+    CheckWorkArea(Work, "after the start");
     Stop(&Process);
 }
 
@@ -204,23 +223,14 @@ CheckMovedWorkArea(HKEY Key, const RECT *Work)
     ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Current, 0), "SPI_SETWORKAREA failed, error %lu\n", GetLastError());
 }
 
-START_TEST(small_screen)
+static VOID
+CheckSaved(VOID)
 {
     BYTE Backup[256];
     DWORD Size = sizeof(Backup), Type;
     LONG Error, Width, Height;
     HKEY Key;
     RECT Work;
-    HDC Screen = GetDC(NULL);
-    int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
-
-    ReleaseDC(NULL, Screen);
-    if (Dpi != 96)
-    {
-        skip("the sizes are for 96 DPI, this desktop has %d\n", Dpi);
-        return;
-    }
-    CheckSmallSize();
 
     Error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\ReactOS\\TaskMgr11", 0, NULL, 0,
                             KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL);
@@ -251,4 +261,29 @@ START_TEST(small_screen)
         Error = RegDeleteValueW(Key, L"Placement");
     ok_long(Error, ERROR_SUCCESS);
     RegCloseKey(Key);
+}
+
+START_TEST(small_screen)
+{
+    HDESK Desktop, OldDesktop = GetThreadDesktop(GetCurrentThreadId());
+    HDC Screen = GetDC(NULL);
+    int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
+
+    ReleaseDC(NULL, Screen);
+    if (Dpi != 96)
+    {
+        skip("the sizes are for 96 DPI, this desktop has %d\n", Dpi);
+        return;
+    }
+
+    /* The shell sets the work area again when it lays out its taskbar; it sees no window or icon from another desktop */
+    Desktop = CreateDesktopW(DESKTOP_NAME, NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desktop != NULL, "CreateDesktop failed, error %lu\n", GetLastError());
+    if (!Desktop)
+        return;
+    ok(SetThreadDesktop(Desktop), "SetThreadDesktop failed, error %lu\n", GetLastError());
+    CheckSmallSize();
+    CheckSaved();
+    ok(SetThreadDesktop(OldDesktop), "SetThreadDesktop failed, error %lu\n", GetLastError());
+    ok(CloseDesktop(Desktop), "CloseDesktop failed, error %lu\n", GetLastError());
 }
