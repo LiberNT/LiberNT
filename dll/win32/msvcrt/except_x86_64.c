@@ -3843,7 +3843,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(&original_destination, packed_operand1 + lane * sizeof(ULONG), sizeof(ULONG));
                 write_packed_single_record(rec.Bytes, rounding,
                                            addsub_operands ? addsub_single_lane_operation(lane) : operation,
-                                           lane_cause_flags, enable_flags, status_flags,
+                                           lane_cause_flags, enable_flags, lane_cause_flags,
                                            lane_operand1, lane_operand2, original_destination,
                                            vex_operands && operation == _FpCodeRound);
             }
