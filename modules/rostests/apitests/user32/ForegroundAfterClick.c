@@ -17,22 +17,50 @@ WindowProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hWnd, Message, wParam, lParam);
 }
 
-static VOID
+static BOOL
 Click(HWND hWnd)
 {
     INPUT Input[2] = { 0 };
+    UINT Sent;
     RECT Rect;
+    POINT Center;
     MSG Message;
 
-    GetWindowRect(hWnd, &Rect);
-    SetCursorPos((Rect.left + Rect.right) / 2, (Rect.top + Rect.bottom) / 2);
+    if (!GetWindowRect(hWnd, &Rect))
+    {
+        ok(FALSE, "GetWindowRect failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    Center.x = (Rect.left + Rect.right) / 2;
+    Center.y = (Rect.top + Rect.bottom) / 2;
+    if (!SetCursorPos(Center.x, Center.y))
+    {
+        ok(FALSE, "SetCursorPos failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    if (WindowFromPoint(Center) != hWnd)
+    {
+        ok(FALSE, "Window %p covers the window to click\n", WindowFromPoint(Center));
+        return FALSE;
+    }
+
     Input[0].type = INPUT_MOUSE;
     Input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     Input[1].type = INPUT_MOUSE;
     Input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    ok(SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT)) == ARRAYSIZE(Input), "SendInput failed: %lu\n", GetLastError());
+    Sent = SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT));
+    ok(Sent == ARRAYSIZE(Input), "SendInput sent %u events: %lu\n", Sent, GetLastError());
+    if (Sent != ARRAYSIZE(Input))
+    {
+        if (Sent == 1)
+            SendInput(1, &Input[1], sizeof(INPUT));
+        return FALSE;
+    }
+
     while (!Clicked && GetMessageW(&Message, NULL, 0, 0) > 0)
         DispatchMessageW(&Message);
+    ok(Clicked, "The window did not receive the click\n");
+    return Clicked;
 }
 
 static DWORD WINAPI
@@ -43,6 +71,8 @@ ShowThread(LPVOID Parameter)
     hWnd = CreateWindowExW(0, L"ForegroundAfterClick", L"main", WS_POPUP, 60, 60, 300, 200, NULL, NULL,
                            GetModuleHandleW(NULL), NULL);
     ok(hWnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    if (!hWnd)
+        return 0;
     ShowWindow(hWnd, SW_SHOW);
     Foreground = GetForegroundWindow();
     ok(Foreground == hWnd, "The foreground window is %p, expected the shown window %p\n", Foreground, hWnd);
@@ -67,16 +97,34 @@ START_TEST(ForegroundAfterClick)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.hbrBackground = GetStockObject(WHITE_BRUSH);
     Class.lpszClassName = L"ForegroundAfterClick";
-    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    if (!RegisterClassW(&Class))
+    {
+        ok(FALSE, "RegisterClassW failed: %lu\n", GetLastError());
+        return;
+    }
     hWnd = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"launcher", WS_POPUP | WS_VISIBLE, 100, 100, 200, 150,
                            NULL, NULL, Class.hInstance, NULL);
     ok(hWnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (!hWnd)
+    {
+        UnregisterClassW(Class.lpszClassName, Class.hInstance);
         return;
+    }
 
-    GetCursorPos(&Cursor);
-    Click(hWnd);
-    ok(Clicked, "The window did not receive the click\n");
+    if (!GetCursorPos(&Cursor))
+    {
+        ok(FALSE, "GetCursorPos failed: %lu\n", GetLastError());
+        DestroyWindow(hWnd);
+        UnregisterClassW(Class.lpszClassName, Class.hInstance);
+        return;
+    }
+    if (!Click(hWnd))
+    {
+        DestroyWindow(hWnd);
+        SetCursorPos(Cursor.x, Cursor.y);
+        UnregisterClassW(Class.lpszClassName, Class.hInstance);
+        return;
+    }
     ok(GetForegroundWindow() == hWnd, "The clicked window is not the foreground window\n");
     ok(SetForegroundWindow(Shell), "SetForegroundWindow failed: %lu\n", GetLastError());
     DestroyWindow(hWnd);
