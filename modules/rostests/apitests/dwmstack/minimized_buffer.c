@@ -33,7 +33,7 @@ IsReleased(const FRAME *Frame)
     return WaitForSingleObject(Frame->Released, 0) == WAIT_OBJECT_0;
 }
 
-static void
+static BOOL
 Publish(HWND Window, const LUID *Luid, const FRAME *Frame)
 {
     DWM_DX_SURFACE_EXCHANGE Exchange = { 0 };
@@ -54,72 +54,111 @@ Publish(HWND Window, const LUID *Luid, const FRAME *Frame)
     Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
     ok(Status == 0, "PUBLISH returned 0x%08lx\n", Status);
     ok(!IsReleased(Frame), "A frame was released as soon as it was published\n");
+    return Status == 0;
+}
+
+static BOOL
+HoldComposition(void)
+{
+    BOOL Held = SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1));
+
+    ok(Held, "The composition hold could not be taken, error %lu\n", GetLastError());
+    return Held;
 }
 
 static void
-TestMinimizedBuffer(const LUID *Luid, FRAME *Frames, BOOL Restore)
+CloseScenario(HWND Window, BOOL Held)
 {
-    HWND Desktop = GetDesktopWindow(), Window;
-
-    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE | WS_MINIMIZEBOX,
-                             200, 160, SIZE, SIZE, NULL, NULL, GetModuleHandleW(NULL), NULL);
-    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
-    if (!Window)
-        return;
-    ok_hr(DwmFlush(), S_OK);
-
-    ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1)),
-       "The composition hold could not be taken\n");
-    ok(SetPropW(Window, DWM_PROP_TRANSITION_PROGRESS, (HANDLE)HALFWAY), "The animation could not be stopped halfway\n");
-    Publish(Window, Luid, &Frames[0]);
-    ShowWindow(Window, SW_MINIMIZE);
-    Publish(Window, Luid, &Frames[1]);
-    ok(!IsReleased(&Frames[0]), "The frame the animation shows was released before the compositor took it\n");
-
-    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
-    ok_hr(DwmFlush(), S_OK);
-    ok(!IsReleased(&Frames[0]), "The frame the animation shows was released during the animation\n");
-    Publish(Window, Luid, &Frames[2]);
-    ok(IsReleased(&Frames[1]), "A replaced frame the compositor never took was not released\n");
-
-    if (Restore)
-        ShowWindow(Window, SW_RESTORE);
-    SetPropW(Window, DWM_PROP_TRANSITION_PROGRESS, (HANDLE)FINISHED);
-    ok_hr(DwmFlush(), S_OK);
-    ok_hr(DwmFlush(), S_OK);
-    ok(IsReleased(&Frames[0]), "The frame the animation showed was not released after it\n");
-    ok(!IsReleased(&Frames[2]), "The current frame was released\n");
-
+    if (Held)
+        RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
     RemovePropW(Window, DWM_PROP_TRANSITION_PROGRESS);
     DestroyWindow(Window);
     ok_hr(DwmFlush(), S_OK);
 }
 
 static void
-TestCancelledBeforeFetch(const LUID *Luid, FRAME *Frames)
+TestMinimizedBuffer(const LUID *Luid, FRAME *Frames, BOOL Restore)
 {
-    HWND Desktop = GetDesktopWindow(), Window;
+    HWND Window;
+    BOOL Held = FALSE;
+    BOOL Set;
+    HRESULT hr;
 
     Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE | WS_MINIMIZEBOX,
                              200, 160, SIZE, SIZE, NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
     if (!Window)
         return;
-    ok_hr(DwmFlush(), S_OK);
+    hr = DwmFlush();
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
 
-    ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, (HANDLE)(ULONG_PTR)(GetTickCount() | 1)),
-       "The composition hold could not be taken\n");
-    Publish(Window, Luid, &Frames[0]);
+    Held = HoldComposition();
+    if (!Held)
+        goto Done;
+    Set = SetPropW(Window, DWM_PROP_TRANSITION_PROGRESS, (HANDLE)HALFWAY);
+    ok(Set, "The animation could not be stopped halfway, error %lu\n", GetLastError());
+    if (!Set || !Publish(Window, Luid, &Frames[0]))
+        goto Done;
     ShowWindow(Window, SW_MINIMIZE);
-    Publish(Window, Luid, &Frames[1]);
+    if (!Publish(Window, Luid, &Frames[1]))
+        goto Done;
+    ok(!IsReleased(&Frames[0]), "The frame the animation shows was released before the compositor took it\n");
+
+    RemovePropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD);
+    Held = FALSE;
+    ok_hr(DwmFlush(), S_OK);
+    ok(!IsReleased(&Frames[0]), "The frame the animation shows was released during the animation\n");
+    if (!Publish(Window, Luid, &Frames[2]))
+        goto Done;
+    ok(IsReleased(&Frames[1]), "A replaced frame the compositor never took was not released\n");
+
+    if (Restore)
+        ShowWindow(Window, SW_RESTORE);
+    Set = SetPropW(Window, DWM_PROP_TRANSITION_PROGRESS, (HANDLE)FINISHED);
+    ok(Set, "The animation could not be finished, error %lu\n", GetLastError());
+    if (!Set)
+        goto Done;
+    ok_hr(DwmFlush(), S_OK);
+    ok_hr(DwmFlush(), S_OK);
+    ok(IsReleased(&Frames[0]), "The frame the animation showed was not released after it\n");
+    ok(!IsReleased(&Frames[2]), "The current frame was released\n");
+
+Done:
+    CloseScenario(Window, Held);
+}
+
+static void
+TestCancelledBeforeFetch(const LUID *Luid, FRAME *Frames)
+{
+    HWND Window;
+    BOOL Held = FALSE;
+    HRESULT hr;
+
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE | WS_MINIMIZEBOX,
+                             200, 160, SIZE, SIZE, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    hr = DwmFlush();
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+
+    Held = HoldComposition();
+    if (!Held || !Publish(Window, Luid, &Frames[0]))
+        goto Done;
+    ShowWindow(Window, SW_MINIMIZE);
+    if (!Publish(Window, Luid, &Frames[1]))
+        goto Done;
     ok(!IsReleased(&Frames[0]), "The frame the animation shows was released before the compositor took it\n");
     ShowWindow(Window, SW_RESTORE);
     ok(IsReleased(&Frames[0]), "A cancelled animation kept a frame the compositor never took\n");
     ok(!IsReleased(&Frames[1]), "The current frame was released\n");
-    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
 
-    DestroyWindow(Window);
-    ok_hr(DwmFlush(), S_OK);
+Done:
+    CloseScenario(Window, Held);
 }
 
 START_TEST(minimized_buffer)
@@ -128,11 +167,10 @@ START_TEST(minimized_buffer)
     D3D11_TEXTURE2D_DESC Desc = { 0 };
     FRAME Frames[FRAMES] = { { 0 } };
     IDXGIAdapter *Adapter = NULL;
-    IDXGIResource *Resource;
     IDXGIDevice *DxgiDevice = NULL;
     ID3D11Device *Device = NULL;
     DXGI_ADAPTER_DESC AdapterDesc;
-    BOOL Enabled = FALSE;
+    BOOL Enabled = FALSE, Changed;
     HRESULT hr;
     UINT Index;
 
@@ -151,9 +189,18 @@ START_TEST(minimized_buffer)
     ok_hr(hr, S_OK);
     if (FAILED(hr))
         return;
-    ok_hr(ID3D11Device_QueryInterface(Device, &IID_IDXGIDevice, (void **)&DxgiDevice), S_OK);
-    ok_hr(IDXGIDevice_GetAdapter(DxgiDevice, &Adapter), S_OK);
-    ok_hr(IDXGIAdapter_GetDesc(Adapter, &AdapterDesc), S_OK);
+    hr = ID3D11Device_QueryInterface(Device, &IID_IDXGIDevice, (void **)&DxgiDevice);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+    hr = IDXGIDevice_GetAdapter(DxgiDevice, &Adapter);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
+    hr = IDXGIAdapter_GetDesc(Adapter, &AdapterDesc);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto Done;
 
     Desc.Width = Desc.Height = SIZE;
     Desc.MipLevels = Desc.ArraySize = Desc.SampleDesc.Count = 1;
@@ -162,18 +209,35 @@ START_TEST(minimized_buffer)
     Desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
     for (Index = 0; Index < FRAMES; ++Index)
     {
+        IDXGIResource *Resource = NULL;
+
         Frames[Index].Released = CreateEventW(NULL, TRUE, TRUE, NULL);
+        ok(Frames[Index].Released != NULL, "CreateEventW failed, error %lu\n", GetLastError());
+        if (Frames[Index].Released == NULL)
+            goto Done;
         hr = ID3D11Device_CreateTexture2D(Device, &Desc, NULL, &Frames[Index].Texture);
         ok_hr(hr, S_OK);
         if (FAILED(hr))
             goto Done;
-        ok_hr(ID3D11Texture2D_QueryInterface(Frames[Index].Texture, &IID_IDXGIResource, (void **)&Resource), S_OK);
-        ok_hr(IDXGIResource_GetSharedHandle(Resource, &Frames[Index].Share), S_OK);
+        hr = ID3D11Texture2D_QueryInterface(Frames[Index].Texture, &IID_IDXGIResource, (void **)&Resource);
+        ok_hr(hr, S_OK);
+        if (FAILED(hr))
+            goto Done;
+        hr = IDXGIResource_GetSharedHandle(Resource, &Frames[Index].Share);
+        ok_hr(hr, S_OK);
         IDXGIResource_Release(Resource);
+        if (FAILED(hr))
+            goto Done;
     }
 
-    SystemParametersInfoW(SPI_GETANIMATION, sizeof(Old), &Old, 0);
-    ok(SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animate), &Animate, 0), "The animation could not be turned on\n");
+    Changed = SystemParametersInfoW(SPI_GETANIMATION, sizeof(Old), &Old, 0);
+    ok(Changed, "The animation setting could not be read, error %lu\n", GetLastError());
+    if (!Changed)
+        goto Done;
+    Changed = SystemParametersInfoW(SPI_SETANIMATION, sizeof(Animate), &Animate, 0);
+    ok(Changed, "The animation could not be turned on, error %lu\n", GetLastError());
+    if (!Changed)
+        goto Done;
     TestMinimizedBuffer(&AdapterDesc.AdapterLuid, Frames, FALSE);
     TestMinimizedBuffer(&AdapterDesc.AdapterLuid, Frames, TRUE);
     TestCancelledBeforeFetch(&AdapterDesc.AdapterLuid, Frames);
@@ -187,7 +251,9 @@ Done:
         if (Frames[Index].Released)
             CloseHandle(Frames[Index].Released);
     }
-    IDXGIAdapter_Release(Adapter);
-    IDXGIDevice_Release(DxgiDevice);
+    if (Adapter)
+        IDXGIAdapter_Release(Adapter);
+    if (DxgiDevice)
+        IDXGIDevice_Release(DxgiDevice);
     ID3D11Device_Release(Device);
 }
