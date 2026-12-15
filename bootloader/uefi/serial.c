@@ -29,7 +29,11 @@ static BOOLEAN UefiSerialConsoleProbed;
 static BOOLEAN UefiSerialConsole;
 
 /* Phantom firmware UARTs can make a SerialIo write poll for seconds per character */
+#ifdef UEFI_MIRROR_FIRMWARE_SERIAL
+static BOOLEAN UefiSerialFirmwareWrites = TRUE;
+#else
 static BOOLEAN UefiSerialFirmwareWrites;
+#endif
 
 VOID
 UefiSerialEnableFirmwareWrites(VOID)
@@ -134,12 +138,14 @@ UefiSerialProbe(VOID)
     VOID* GraphicsOutput;
     UINTN Count, i;
     ULONG j;
+    BOOLEAN Direct;
 
     UefiSerialProbed = TRUE;
     UefiSerialCount = 0;
 
-    /* Without a usable direct port write the firmware serial port is the only output */
-    if (!FwArchHasDirectSerial())
+    /* Leave slow firmware ports alone unless required or explicitly selected. */
+    Direct = FwArchHasDirectSerial();
+    if (!Direct)
         UefiSerialEnableFirmwareWrites();
 
     if (!EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &UefiSerialIoGuid, NULL, &Count, &Handles)))
@@ -165,6 +171,10 @@ UefiSerialProbe(VOID)
 
     for (i = 0; FwDebugEnabled && UefiSerialFirmwareWrites && i < UefiSerialCount; i++)
     {
+        /* Do not reconfigure the UART owned by the direct writer. */
+        if (Direct && UefiSerialPortIsCom1[i])
+            continue;
+
         if (UefiSerialPorts[i]->Mode && UefiSerialPorts[i]->Mode->BaudRate == 0)
         {
             UefiSerialPorts[i]->SetAttributes(UefiSerialPorts[i], UEFI_SERIAL_DEBUG_BAUD, 0, 0, NoParity, 8, OneStopBit);

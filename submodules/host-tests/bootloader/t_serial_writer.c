@@ -34,6 +34,7 @@ static EFI_SERIAL_IO_PROTOCOL SecondProtocol;
 static SIZE_T SecondLength;
 static UCHAR SecondBytes[RECORD_CAPACITY];
 static BOOLEAN SecondOpened;
+static ULONG ConfigureCalls[2];
 static CHAR16 FirmwareVendor[] = {'M', 'o', 'c', 'k', 0};
 
 NTSTATUS
@@ -79,7 +80,7 @@ MockSerialSetAttributes(
     UINT8 DataBits,
     EFI_STOP_BITS_TYPE StopBits)
 {
-    (VOID)This;
+    ConfigureCalls[This == &SecondProtocol]++;
     (VOID)BaudRate;
     (VOID)ReceiveFifoDepth;
     (VOID)Timeout;
@@ -95,7 +96,7 @@ MockSerialSetControl(
     EFI_SERIAL_IO_PROTOCOL* This,
     UINT32 Control)
 {
-    (VOID)This;
+    ConfigureCalls[This == &SecondProtocol]++;
     (VOID)Control;
     return EFI_SUCCESS;
 }
@@ -327,7 +328,8 @@ main(
     if (argc != 2)
         return 2;
 
-    if (strcmp(argv[1], "mixed") == 0 || strcmp(argv[1], "dual-firmware") == 0)
+    BOOLEAN Mirror = strcmp(argv[1], "mirror") == 0;
+    if (Mirror || strcmp(argv[1], "mixed") == 0 || strcmp(argv[1], "dual-firmware") == 0)
     {
         PortCount = 2;
         CpInitializeFails = strcmp(argv[1], "dual-firmware") == 0;
@@ -345,6 +347,9 @@ main(
         return 2;
     }
 
+    /* Exercise firmware setup as well as writing on the mixed paths. */
+    if (PortCount == 2)
+        SerialMode.BaudRate = 0;
     SecondProtocol = SerialProtocol;
     for (UINTN i = 0; i < PortCount; ++i)
     {
@@ -362,13 +367,20 @@ main(
 
     if (PortCount == 2)
     {
+        if (ConfigureCalls[0] != (CpInitializeFails ? 2 : 0) ||
+            ConfigureCalls[1] != ((CpInitializeFails || Mirror) ? 2 : 0))
+        {
+            fprintf(stderr, "unexpected firmware port configuration calls %lu/%lu\n",
+                    (unsigned long)ConfigureCalls[0], (unsigned long)ConfigureCalls[1]);
+            Failed = 1;
+        }
         if (!SecondOpened)
         {
             fprintf(stderr, "COM2 was not enumerated\n");
             Failed = 1;
         }
         Failed |= CheckBytes("COM2 firmware bytes", SecondBytes, SecondLength,
-                             Expected, CpInitializeFails ? sizeof(Expected) - 1 : 0);
+                             Expected, (CpInitializeFails || Mirror) ? sizeof(Expected) - 1 : 0);
     }
 
     if (CpInitializeCalls != 1)
