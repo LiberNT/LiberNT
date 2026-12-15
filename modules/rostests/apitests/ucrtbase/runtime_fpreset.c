@@ -14,6 +14,39 @@ typedef unsigned int (__cdecl *STATUSFP)(void);
 typedef unsigned int (__cdecl *CLEARFP)(void);
 typedef void (__cdecl *FPRESET)(void);
 
+#if defined(_M_AMD64)
+static unsigned int ReadMxcsr(void)
+{
+    unsigned int Value;
+    __asm__ __volatile__("stmxcsr %[value]" : [value] "=m" (Value) : : "memory");
+    return Value;
+}
+
+static void WriteMxcsr(unsigned int Value)
+{
+    __asm__ __volatile__("ldmxcsr %[value]" : : [value] "m" (Value) : "memory");
+}
+
+static unsigned short ReadX87Control(void)
+{
+    unsigned short Value;
+    __asm__ __volatile__("fnstcw %[value]" : [value] "=m" (Value) : : "memory");
+    return Value;
+}
+
+static void WriteX87Control(unsigned short Value)
+{
+    __asm__ __volatile__("fldcw %[value]" : : [value] "m" (Value) : "memory");
+}
+
+static unsigned short ReadX87Status(void)
+{
+    unsigned short Value;
+    __asm__ __volatile__("fnstsw %[value]" : [value] "=m" (Value) : : "memory");
+    return Value;
+}
+#endif
+
 static CONTROLFP p_controlfp;
 static CONTROLFP p_control87;
 static STATUSFP p_statusfp;
@@ -67,6 +100,45 @@ START_TEST(runtime_fpreset)
     ok(p_controlfp(0, 0) == InitialControl, "fpreset control %x expected %x\n", p_controlfp(0, 0), InitialControl);
     ok(p_control87(0, 0) == InitialControl, "fpreset control87 %x expected %x\n", p_control87(0, 0), InitialControl);
     ok(p_statusfp() == 0, "fpreset status %x expected 0\n", p_statusfp());
+
+#if defined(_M_AMD64)
+    WriteMxcsr(0x00009fe1u);
+    WriteX87Control(0x037fu);
+    ok(ReadMxcsr() == 0x00009fe1u, "mxcsr setup %x expected 9fe1\n", ReadMxcsr());
+    ok(ReadX87Control() == 0x037f, "x87 control setup %x expected 037f\n", ReadX87Control());
+    errno = 7;
+    p_fpreset();
+    Error = errno;
+    ok(ReadMxcsr() == 0x00001f80u, "fpreset mxcsr %x expected 1f80\n", ReadMxcsr());
+    ok(ReadX87Control() == 0x037f, "fpreset x87 control %x expected unchanged 037f\n", ReadX87Control());
+    ok(Error == 7, "fpreset errno %d expected 7\n", Error);
+
+    WriteMxcsr(0x00001f80u);
+    WriteX87Control(0x027f);
+    {
+        volatile double XZero = 0.0;
+        __asm__ __volatile__("fld1\n\t"
+                             "fdivl %[zero]\n\t"
+                             "fstp %%st(0)"
+                             : : [zero] "m" (XZero) : "st");
+    }
+    ok((ReadX87Status() & 4u) == 4u, "x87 status setup %x expected zerodivide bit\n", ReadX87Status());
+    ok((ReadX87Status() & 1u) == 0, "x87 status invalid %x expected clear\n", ReadX87Status());
+    p_fpreset();
+    ok(ReadX87Status() == 4u, "fpreset x87 status %x expected unchanged zerodivide\n", ReadX87Status());
+
+    WriteMxcsr(0x00001f80u);
+    {
+        volatile double XZero = 0.0;
+        volatile double XOne = 1.0;
+        volatile double XSink;
+        XSink = XOne / XZero;
+        (void)XSink;
+    }
+    ok((ReadMxcsr() & 4u) == 4u, "mxcsr status setup %x expected zerodivide bit\n", ReadMxcsr());
+    p_fpreset();
+    ok((ReadMxcsr() & 0x3fu) == 0, "fpreset mxcsr status %x expected clear\n", ReadMxcsr() & 0x3fu);
+#endif
 
     p_controlfp(InitialControl, 0xffffffffu);
     p_clearfp();
