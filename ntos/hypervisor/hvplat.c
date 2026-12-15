@@ -19,6 +19,7 @@ static HV_CRITICAL HvpCritical[KE_MAXIMUM_PROCESSORS];
 static uint32_t HvpTscAux[KE_MAXIMUM_PROCESSORS];
 
 u_int cpu_feature2, cpu_stdext_feature, cpu_stdext_feature2, cpu_stdext_feature3;
+u_int HvpStdextSubleaf2;
 u_int cpu_id, cpu_high, cpu_exthigh, amd_feature, amd_feature2, amd_extended_feature2;
 uint64_t cpu_ia32_arch_caps;
 uint64_t tsc_freq;
@@ -402,6 +403,11 @@ HvpInitializeProcessorFeatures(void)
         cpu_stdext_feature = Regs[1];
         cpu_stdext_feature2 = Regs[2];
         cpu_stdext_feature3 = Regs[3];
+        if (Regs[0] >= 2)
+        {
+            cpuid_count(7, 2, Regs);
+            HvpStdextSubleaf2 = Regs[3];
+        }
     }
     do_cpuid(0x80000000, Regs);
     cpu_exthigh = Regs[0];

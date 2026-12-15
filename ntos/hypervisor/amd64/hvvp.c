@@ -1019,6 +1019,8 @@ HvpSpecCtrlMask(void)
         Mask |= 2;
     if (cpu_stdext_feature3 & CPUID_STDEXT3_SSBD)
         Mask |= 4;
+    if (HvpStdextSubleaf2 & HV_CPUID_BHI_CTRL)
+        Mask |= HV_SPEC_CTRL_BHI_DIS_S;
     return Mask;
 }
 

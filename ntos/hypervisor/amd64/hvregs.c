@@ -642,10 +642,12 @@ HvpDefaultCpuid(
             if (Index != 0)
             {
                 Regs[0] &= Index == 1 ? 0x00000030 : 0;
-                Regs[1] = Regs[2] = Regs[3] = 0;
+                Regs[3] &= (Index == 2 && (cpu_stdext_feature3 & CPUID_STDEXT3_IBPB)) ? HV_CPUID_BHI_CTRL : 0;
+                Regs[1] = Regs[2] = 0;
                 break;
             }
-            Regs[0] = 1;
+            /* Subleaf 2 tells whether the guest can stop branch history from steering the kernel without clearing it in software */
+            Regs[0] = ((HvpStdextSubleaf2 & HV_CPUID_BHI_CTRL) && (cpu_stdext_feature3 & CPUID_STDEXT3_IBPB)) ? 2 : 1;
             Regs[1] &= ~(CPUID_STDEXT_TSC_ADJUST | CPUID_STDEXT_SGX | CPUID_STDEXT_PQM | CPUID_STDEXT_PQE |
                          CPUID_STDEXT_PROCTRACE | CPUID_STDEXT_RTM | CPUID_STDEXT_HLE);
             /* UMIP, OSPKE, WAITPKG, shadow stacks, TME, LA57, KL, bus lock, ENQCMD, SGX_LC and PKS need support the engine lacks */

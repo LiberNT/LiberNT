@@ -375,6 +375,10 @@ static __inline void cpuid_count(u_int leaf, u_int sub, u_int *regs) { __cpuidex
 #define bootverbose 0
 
 extern u_int cpu_feature2, cpu_stdext_feature, cpu_stdext_feature2, cpu_stdext_feature3, cpu_id, cpu_high, cpu_exthigh, amd_feature, amd_feature2;
+/* EDX of CPUID leaf 7 subleaf 2, and the parts of it a guest gets */
+extern u_int HvpStdextSubleaf2;
+#define HV_CPUID_BHI_CTRL 0x00000010
+#define HV_SPEC_CTRL_BHI_DIS_S 0x00000400
 extern uint64_t cpu_ia32_arch_caps;
 extern uint64_t tsc_freq;
 extern u_int vm_maxcpu;

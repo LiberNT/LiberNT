@@ -578,6 +578,60 @@ TestSyscallMsrs(VOID)
     DeleteGuest(&Guest);
 }
 
+/* A guest that is offered the branch history control can turn it on */
+static
+VOID
+TestBranchHistoryControl(VOID)
+{
+    static const UCHAR Query[] =
+    {
+        0x66, 0xB8, 0x07, 0x00, 0x00, 0x00, /* mov eax, 7 */
+        0x66, 0x31, 0xC9,                   /* xor ecx, ecx */
+        0x0F, 0xA2,                         /* cpuid */
+        0x66, 0x89, 0xC6,                   /* mov esi, eax */
+        0x66, 0xB8, 0x07, 0x00, 0x00, 0x00, /* mov eax, 7 */
+        0x66, 0xB9, 0x02, 0x00, 0x00, 0x00, /* mov ecx, 2 */
+        0x0F, 0xA2,                         /* cpuid */
+        0x66, 0x89, 0xD7,                   /* mov edi, edx */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Control[] =
+    {
+        0x66, 0xB9, 0x48, 0x00, 0x00, 0x00, /* mov ecx, 48h (SPEC_CTRL) */
+        0x66, 0xB8, 0x00, 0x04, 0x00, 0x00, /* mov eax, 400h (BHI_DIS_S) */
+        0x66, 0x31, 0xD2,                   /* xor edx, edx */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0x31, 0xC0,                   /* xor eax, eax */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC3,                   /* mov ebx, eax */
+        0xF4                                /* hlt */
+    };
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, FALSE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Query, sizeof(Query));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    if (GetRegister(&Guest, WHvX64RegisterRsi) < 2 || (GetRegister(&Guest, WHvX64RegisterRdi) & 0x10) == 0)
+    {
+        skip("The branch history control is not offered\n");
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    LoadCode(&Guest, Control, sizeof(Control));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbx), 0x400);
+
+    DeleteGuest(&Guest);
+}
+
 START_TEST(RunVirtualProcessor)
 {
     BOOL Present = FALSE;
@@ -599,4 +653,5 @@ START_TEST(RunVirtualProcessor)
     TestUnmap();
     TestLocalApicRegisters();
     TestSyscallMsrs();
+    TestBranchHistoryControl();
 }
