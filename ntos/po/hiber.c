@@ -55,6 +55,7 @@ typedef struct _POP_HIBER_STATE
     ULONG HalRangeCount;
     LNT_HIBER_RUNTIME_RANGE RuntimeRanges[LNT_HIBER_MAX_RUNTIME_RANGES];
     ULONG RuntimeRangeCount;
+    BOOLEAN Captured;
     BOOLEAN Ready;
     BOOLEAN Prepared;
     BOOLEAN InHibernationPath;
@@ -65,11 +66,8 @@ typedef struct _POP_HIBER_STATE
 static POP_HIBER_STATE PopHiber;
 static volatile LONG PopHiberStartState;
 
-#define POP_HIBER_START_CAPTURED    0x1
-#define POP_HIBER_START_PLATFORM    0x2
-#define POP_HIBER_START_QUEUED      0x4
-#define POP_HIBER_START_PAGEFILE    0x8
-#define POP_HIBER_START_NO_SPACE    0x10
+#define POP_HIBER_START_PAGEFILE    0x1
+#define POP_HIBER_START_NO_SPACE    0x2
 
 static
 BOOLEAN
@@ -997,6 +995,7 @@ PopHiberReserve(
         return Status;
     }
 
+    ASSERT(PopCapabilities.SystemS4);
     if (PopHiber.Ready)
     {
         KeReleaseMutex(&PopHiber.Lock, FALSE);
@@ -1039,7 +1038,7 @@ PopHiberInitializeWorker(
     UNREFERENCED_PARAMETER(Parameter);
 
     PopHiberReadPolicy(&Enabled, &Percent);
-    if (Enabled)
+    if (Enabled && PopCapabilities.SystemS4 && PopHiber.Captured)
     {
         if (PopHiberReserve(TRUE) == STATUS_DISK_FULL)
             PopHiberQueueRetry(POP_HIBER_START_NO_SPACE);
@@ -1048,23 +1047,6 @@ PopHiberInitializeWorker(
     {
         PopHiberReserve(FALSE);
     }
-}
-
-static
-VOID
-PopHiberQueueStart(
-    _In_ LONG Bit)
-{
-    LONG Old = InterlockedOr(&PopHiberStartState, Bit);
-    LONG Ready = POP_HIBER_START_CAPTURED | POP_HIBER_START_PLATFORM;
-
-    if (((Old | Bit) & Ready) != Ready || (Old & POP_HIBER_START_QUEUED))
-        return;
-
-    if (InterlockedOr(&PopHiberStartState, POP_HIBER_START_QUEUED) & POP_HIBER_START_QUEUED)
-        return;
-
-    ExQueueWorkItem(&PopHiber.WorkItem, DelayedWorkQueue);
 }
 
 NTSTATUS
@@ -1095,14 +1077,16 @@ PopReserveHiberFileFromCaller(
     }
 
     Enable = *(volatile BOOLEAN *)InputBuffer;
-    Status = PopHiberReserve(Enable != FALSE);
-    if (NT_SUCCESS(Status))
-    {
-        Value = Enable ? 1 : 0;
-        Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"Power", L"HibernateEnabled",
-                                       REG_DWORD, &Value, sizeof(Value));
-    }
-    return Status;
+    Value = Enable ? 1 : 0;
+    Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"Power", L"HibernateEnabled",
+                                   REG_DWORD, &Value, sizeof(Value));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Enable && !PopCapabilities.SystemS4)
+        return STATUS_NOT_SUPPORTED;
+
+    return PopHiberReserve(Enable != FALSE);
 }
 
 VOID
@@ -1115,9 +1099,13 @@ PopHiberInitialize(VOID)
 
 VOID
 NTAPI
-PopHiberPlatformSupported(VOID)
+PopHiberStart(VOID)
 {
-    PopHiberQueueStart(POP_HIBER_START_PLATFORM);
+    PAGED_CODE();
+    ASSERT(PopHiber.WorkItem.WorkerRoutine == PopHiberInitializeWorker);
+    ASSERT(!PopHiber.Ready);
+
+    ExQueueWorkItem(&PopHiber.WorkItem, DelayedWorkQueue);
 }
 
 VOID
@@ -1190,12 +1178,12 @@ PopHiberCaptureLoaderBlock(
                 PopHiber.RuntimeRangeCount++;
             }
 
-            PopHiberQueueStart(POP_HIBER_START_CAPTURED);
+            PopHiber.Captured = TRUE;
         }
     }
     else
     {
-        PopHiberQueueStart(POP_HIBER_START_CAPTURED);
+        PopHiber.Captured = TRUE;
     }
 }
 

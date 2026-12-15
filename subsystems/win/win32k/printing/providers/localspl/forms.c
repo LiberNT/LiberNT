@@ -418,9 +418,9 @@ LocalAddForm(HANDLE hPrinter, DWORD Level, PBYTE pForm)
 
     FIXME("AddForm(%p, %lu, %p)\n", hPrinter, Level, pForm);
 
-    // Check if this is a printer handle.
+    // Check if this is a printer or print server handle.
     pHandle = (PLOCAL_HANDLE)hPrinter;
-    if (pHandle->HandleType != HandleType_Printer)
+    if (pHandle->HandleType != HandleType_Printer && pHandle->HandleType != HandleType_PrintServer)
     {
         dwErrorCode = ERROR_INVALID_HANDLE;
         goto Cleanup;
@@ -491,6 +491,9 @@ LocalAddForm(HANDLE hPrinter, DWORD Level, PBYTE pForm)
 
     InsertTailList( &FormList, &pfil->List );
 
+    if ( dwErrorCode == ERROR_SUCCESS )
+        NotifyChange(PRINTER_CHANGE_ADD_FORM, NULL, 0, NULL, 0);
+
 Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
@@ -499,16 +502,16 @@ Cleanup:
 BOOL WINAPI
 LocalDeleteForm(HANDLE hPrinter, PWSTR pFormName)
 {
-    DWORD dwErrorCode, cbNeeded;
+    DWORD dwErrorCode, cbNeeded = sizeof(REGISTRYFORMINFO);
     PFORM_INFO_LIST pfil;
     REGISTRYFORMINFO rfi;
     PLOCAL_HANDLE pHandle;
 
     FIXME("DeleteForm(%p, %S)\n", hPrinter, pFormName);
 
-    // Check if this is a printer handle.
+    // Check if this is a printer or print server handle.
     pHandle = (PLOCAL_HANDLE)hPrinter;
-    if (pHandle->HandleType != HandleType_Printer)
+    if (pHandle->HandleType != HandleType_Printer && pHandle->HandleType != HandleType_PrintServer)
     {
         dwErrorCode = ERROR_INVALID_HANDLE;
         goto Cleanup;
@@ -538,6 +541,7 @@ LocalDeleteForm(HANDLE hPrinter, PWSTR pFormName)
     DllFreeSplMem(pfil);
 
     BroadcastChange(pHandle);
+    NotifyChange(PRINTER_CHANGE_DELETE_FORM, NULL, 0, NULL, 0);
 
     dwErrorCode = ERROR_SUCCESS;
 
@@ -557,9 +561,9 @@ LocalEnumForms(HANDLE hPrinter, DWORD Level, PBYTE pForm, DWORD cbBuf, PDWORD pc
 
     FIXME("EnumForms(%p, %lu, %p, %lu, %p, %p)\n", hPrinter, Level, pForm, cbBuf, pcbNeeded, pcReturned);
 
-    // Check if this is a printer handle.
+    // Check if this is a printer or print server handle.
     pHandle = (PLOCAL_HANDLE)hPrinter;
-    if (pHandle->HandleType != HandleType_Printer)
+    if (pHandle->HandleType != HandleType_Printer && pHandle->HandleType != HandleType_PrintServer)
     {
         dwErrorCode = ERROR_INVALID_HANDLE;
         goto Cleanup;
@@ -682,7 +686,7 @@ Cleanup:
 BOOL WINAPI
 LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pForm)
 {
-    DWORD dwErrorCode, cbNeeded;
+    DWORD dwErrorCode, cbNeeded = sizeof(REGISTRYFORMINFO);
     PFORM_INFO_LIST pfil;
     REGISTRYFORMINFO rfi;
     PLOCAL_HANDLE pHandle;
@@ -691,9 +695,9 @@ LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pForm)
 
     FIXME("SetFormW(%p, %S, %lu, %p)\n", hPrinter, pFormName, Level, pForm);
 
-    // Check if this is a printer handle.
+    // Check if this is a printer or print server handle.
     pHandle = (PLOCAL_HANDLE)hPrinter;
-    if (pHandle->HandleType != HandleType_Printer)
+    if (pHandle->HandleType != HandleType_Printer && pHandle->HandleType != HandleType_PrintServer)
     {
         dwErrorCode = ERROR_INVALID_HANDLE;
         goto Cleanup;
@@ -740,6 +744,9 @@ LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pForm)
     dwErrorCode = RegSetValueExW( hFormsKey, pfil->pName, 0, REG_BINARY, (PBYTE)&rfi, sizeof( rfi ) );
 
     BroadcastChange(pHandle);
+
+    if ( dwErrorCode == ERROR_SUCCESS )
+        NotifyChange(PRINTER_CHANGE_SET_FORM, NULL, 0, NULL, 0);
 
 Cleanup:
     SetLastError(dwErrorCode);

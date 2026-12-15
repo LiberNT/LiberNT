@@ -125,6 +125,9 @@ HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLI
 #include <wine/debug.h>
 #include <wine/unicode.h>
 
+/* How often a view fits its control to itself when it is resized again meanwhile */
+#define MAX_RESIZE_PASSES 4
+
 extern const GUID CLSID_AdminFolderShortcut;
 extern const GUID CLSID_FontsFolderShortcut;
 extern const GUID CLSID_StartMenu;

@@ -8,10 +8,6 @@ string(REGEX REPLACE "^.*\"([^\"]+)\".*$" "\\1" _pcat_image "${_pcat_image}")
 string(TOLOWER "${_pcat_image}" BOOTLOADER_PCAT_IMAGE)
 set_property(GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE ${BOOTLOADER_PCAT_IMAGE})
 
-option(LATTEPANDAMU_SUPPORT "Enable the LattePanda Mu board profile" OFF)
-if(LATTEPANDAMU_SUPPORT AND NOT ARCH STREQUAL "amd64")
-    message(FATAL_ERROR "The LattePanda Mu profile requires ARCH=amd64")
-endif()
 set(BOOTLOADER_HTTP_BOOT_URL "" CACHE STRING
     "URL of the live image the boot manager's HTTP boot downloads")
 set(BOOTLOADER_HTTP_BOOT_IP "" CACHE STRING
@@ -85,7 +81,7 @@ if(DEFINED EFI_PLATFORM_ID)
     set(_efisys_depends native-fatten ${_uefi_loader_deps})
     set(_uefi_driver_fatten_options)
     set(_uefi_driver_files)
-    if(BOOTLOADER_HTTP_BOOT AND (LATTEPANDAMU_SUPPORT OR RPI_SUPPORT))
+    if(BOOTLOADER_HTTP_BOOT AND (ARCH STREQUAL "amd64" OR RPI_SUPPORT))
         set(_uefi_driver_dir "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}")
         file(GLOB _uefi_driver_files CONFIGURE_DEPENDS "${_uefi_driver_dir}/*.efi")
         foreach(_driver ${BOOTLOADER_HTTP_BOOT_EXTRA_DRIVERS})
@@ -513,7 +509,7 @@ file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst
 # Both partitions start on 1-MB boundaries.
 set(_preinstall_boot_partition_size_mb 64)
 set(_preinstall_boot_partition_start_mb 1)
-if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
+if(SPACEMIT_K1_SUPPORT)
     set(_preinstall_boot_partition_start_mb ${SPACEMIT_K1_BOOT_PARTITION_START_MB})
 endif()
 math(EXPR _preinstall_boot_partition_start "${_preinstall_boot_partition_start_mb} * 2048")
@@ -582,7 +578,7 @@ set(_liberntimg_deps native-mkdiskimg)
 set(_liberntimg_leading_args)
 set(_liberntimg_boot_partition_args)
 set(_liberntimg_system_partition_args)
-if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
+if(SPACEMIT_K1_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt -mbr ${SPACEMIT_K1_BOOTINFO})
     list(APPEND _liberntimg_leading_args
         -data ${SPACEMIT_K1_OPENSBI}
@@ -611,16 +607,6 @@ if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
         ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
     list(APPEND _liberntimg_deps
         ${SPACEMIT_K1_BOOTINFO} ${SPACEMIT_K1_FSBL} ${SPACEMIT_K1_OPENSBI} ${SPACEMIT_K1_UBOOT})
-endif()
-if(ORANGEPI_RV2_SUPPORT)
-    set(_preinstall_boot_partition_fs fat32)
-    list(APPEND _preinstall_boot_partition_files
-        -add ${SPACEMIT_K1_UBOOT_ENV} env_k1-x.txt
-        -add ${SPACEMIT_K1_BOOT_SCRIPT} boot.scr
-        -mkdir dtb
-        -add ${SPACEMIT_K1_RV2_DTB} dtb/x1_orangepi-rv2.dtb)
-    list(APPEND _preinstall_partition_deps
-        ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
 endif()
 if(STARFIVE_JH7110_SUPPORT)
     set(_preinstall_boot_partition_fs fat32)

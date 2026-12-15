@@ -1224,7 +1224,7 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
    {
       if (ExStyle & WS_EX_MDICHILD)
       {
-         Active = IntIsChildWindow(gpqForeground->spwndActive, pWnd);
+         Active = gpqForeground && IntIsChildWindow(gpqForeground->spwndActive, pWnd);
 
          if (Active)
             Active = (UserHMGetHandle(pWnd) == (HWND)co_IntSendMessage(UserHMGetHandle(Parent), WM_MDIGETACTIVE, 0, 0));

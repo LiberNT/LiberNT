@@ -335,7 +335,30 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_TRANSITION_PROGRESS  L"LiberNT.Dwm.TransitionProgress"
 #define DWM_PROP_OPEN_TRANSITION      L"LiberNT.Dwm.OpenTransition"
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
+/* The taskbar's own hold: ending it leaves the hold of a theme change in place */
+#define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
 #define DWM_COMPOSITION_HOLD_MS       1000u
+/* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
+#define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
+#define DWM_ANIMATION_SCALE_MIN       25u
+#define DWM_ANIMATION_SCALE_MAX       200u
+
+static __inline LONGLONG
+DwmScaleAnimation(LONGLONG Duration, ULONG_PTR Percent)
+{
+    if (Percent < DWM_ANIMATION_SCALE_MIN || Percent > DWM_ANIMATION_SCALE_MAX)
+        return Duration;
+    return Duration * (LONGLONG)Percent / 100;
+}
+
+static __inline ULONG
+DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
+{
+    LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
+
+    return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
 /* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
 #define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"
@@ -424,6 +447,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_DISABLE_FILTER          0x00000008u
 #define DWM_BLUR_BACKGROUND_EFFECT       0x00000010u
 #define DWM_BLUR_PROGRESSIVE             0x00000020u
+/* Compositor-local: the glass blur reads nothing outside its window. */
+#define DWM_BLUR_INSIDE_WINDOW           0x00000040u
 #define DWM_BLUR_REQUEST_ENABLE          0x00000001u
 #define DWM_BLUR_REQUEST_REGION          0x00000002u
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u
@@ -650,6 +675,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_RELEASE    9u
 #define DWM_DX_SURFACE_PLACE      10u
 #define DWM_DX_SURFACE_UPDATE_GDI 11u
+#define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
 
@@ -682,8 +708,10 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
  * after a later GETFRAME reports a newer frame of that surface, and calls
  * GETFRAME only once its GPU reads of earlier frames are complete. Window
  * teardown releases it too. RELEASE sets the ReadyEvent. A newer retained
- * publication supersedes one no GETFRAME reported yet, releasing it at once,
- * so a producer never waits for more than the frame on screen. */
+ * publication supersedes one no GETFRAME reported yet, releasing it at once.
+ * IDLE says that the compositor finished reading a retained frame and reads it
+ * again only if a later GETFRAME reports it: the next publication releases it
+ * at once too, so a producer does not wait for the display to refresh. */
 typedef struct _DWM_DX_SURFACE_EXCHANGE
 {
     ULONG StructSize;
@@ -746,6 +774,8 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONGLONG BatchSeq;
     ULONG HasMore;
     ULONG TimeoutMs;
+    ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
+    ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
@@ -774,6 +804,8 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD

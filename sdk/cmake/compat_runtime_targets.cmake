@@ -77,6 +77,7 @@ set(COMPAT_RUNTIME_MODULES
     dbghelp
     d3d10
     d3d10_1
+    d3d10_1core
     d3d10core
     d3d11
     d3d12
@@ -127,6 +128,7 @@ set(COMPAT_RUNTIME_MODULES
     dui70
     dwmapi
     dwrite
+    dxcore
     dxgi
     dxva2
     esent
@@ -180,6 +182,7 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lnttheme
     loadperf
     logoncli
     lpk
@@ -365,6 +368,7 @@ set(COMPAT_RUNTIME_MODULES
     twinapi
     tzres
     ucrtbase
+    uianimation
     uiautomationcore
     url
     urlmon
@@ -478,11 +482,35 @@ endif()
 
 if(MSVC)
     # TODO: list these again once they build with MSVC
-    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth msvcp100 msvcp110 msvcp120
+    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth lnttheme msvcp100 msvcp110 msvcp120
         msvcp120_app msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids msvcp60
         msvcp70 msvcp71 msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
         vcomp110 vcomp120 vcomp140 vcomp90)
 endif()
+
+# Modules that another module loads at run time, where the import checks of the
+# runtimes cannot see them, as "<loading module>=<loaded module>".
+set(COMPAT_RUNTIME_DYNAMIC_MODULES
+    "uxtheme=lnttheme")
+
+if(MSVC)
+    # FIXME: without lnttheme a compatibility process gets a blank title bar and unthemed controls
+    list(REMOVE_ITEM COMPAT_RUNTIME_DYNAMIC_MODULES "uxtheme=lnttheme")
+endif()
+
+function(compat_runtime_check_dynamic_modules _runtime)
+    set(_packaged ${ARGN})
+    foreach(_dynamic IN LISTS COMPAT_RUNTIME_DYNAMIC_MODULES)
+        string(REPLACE "=" ";" _dynamic "${_dynamic}")
+        list(GET _dynamic 0 _loading)
+        list(GET _dynamic 1 _loaded)
+        if(_loading IN_LIST _packaged AND NOT _loaded IN_LIST _packaged)
+            message(FATAL_ERROR "The ${_runtime} runtime packages '${_loading}' without '${_loaded}', "
+                "which it loads at run time. Add '${_loaded}' to COMPAT_RUNTIME_MODULES in "
+                "sdk/cmake/compat_runtime_targets.cmake")
+        endif()
+    endforeach()
+endfunction()
 
 # These targets share an output basename with a regular module. Package them
 # only under these aliases so they cannot overwrite the regular DLL.

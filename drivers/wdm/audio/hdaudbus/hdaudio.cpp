@@ -481,6 +481,9 @@ HDA_UnregisterEventCallback(
 	if (!_context)
 		return STATUS_NO_SUCH_DEVICE;
 
+	if (Tag >= MAX_UNSOLICIT_CALLBACKS)
+		return STATUS_INVALID_PARAMETER;
+
 	PPDO_DEVICE_DATA devData = (PPDO_DEVICE_DATA)_context;
 	if (!devData->unsolitCallbacks[Tag].inUse) {
 		return STATUS_NOT_FOUND;
@@ -496,6 +499,11 @@ HDA_UnregisterEventCallback(
 
 	if (devData->FdoContext) {
 		WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
+	}
+
+	ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+	while (InterlockedCompareExchange(&devData->unsolitCallbacksRunning, 0, 0) != 0) {
+		YieldProcessor();
 	}
 
 	return STATUS_SUCCESS;

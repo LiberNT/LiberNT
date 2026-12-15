@@ -66,15 +66,25 @@ static VOID WatchStart(PFIXTURE_EVENTS Events)
     ok_eq_ulong(Wait, WAIT_OBJECT_0);
 }
 
-static VOID CheckInitStatus(VOID)
+static DWORD QueryStatus(PCWSTR Name)
 {
     DWORD Value = MAXDWORD, Size = sizeof(Value), Type = 0;
     LONG Error;
 
-    Error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\KmtestDxgkStart", L"InitStatus",
+    Error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\KmtestDxgkStart", Name,
                          RRF_RT_REG_DWORD, &Type, &Value, &Size);
-    ok_eq_long(Error, (LONG)ERROR_SUCCESS);
-    ok_eq_hex(Value, 0UL);
+    ok(Error == ERROR_SUCCESS, "The miniport did not record %ls: %ld\n", Name, Error);
+    return Value;
+}
+
+/* The adapter has no ACPI node, so both requests fail, and for that reason only */
+static VOID CheckAcpiRequests(VOID)
+{
+    DWORD Header = QueryStatus(L"AcpiHeaderStatus");
+    DWORD Full = QueryStatus(L"AcpiFullStatus");
+
+    ok(Full != (DWORD)STATUS_INVALID_PARAMETER, "The request with room for an argument was refused\n");
+    ok_eq_hex(Header, Full);
 }
 
 static VOID CheckProblem(PCWSTR Instance)
@@ -113,7 +123,8 @@ static VOID InstallAndWatch(PINSTALL_CONTEXT Install, PCWSTR Instance, PFIXTURE_
     if (Wait == WAIT_OBJECT_0)
     {
         ok(Install->Success, "Installing the fixture failed: %lu\n", Install->Error);
-        CheckInitStatus();
+        ok_eq_hex(QueryStatus(L"InitStatus"), 0UL);
+        CheckAcpiRequests();
         CheckProblem(Instance);
     }
     CloseHandle(Thread);

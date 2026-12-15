@@ -189,6 +189,7 @@ DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinstDLL);
 			hProcessHeap = GetProcessHeap();
+            InitializeNotifications();
             break;
     }
 

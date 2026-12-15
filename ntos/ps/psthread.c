@@ -44,7 +44,7 @@ PspInsertThread(
     }
 
     InsertTailList(&Process->ThreadListHead, &Thread->ThreadListEntry);
-    Thread->ThreadInserted = TRUE;
+    PspSetCrossThreadFlag(Thread, CT_THREAD_INSERTED_BIT);
 
     if (InterlockedIncrement((PLONG)&Process->ActiveThreads) >
         (LONG)Process->ActiveThreadsHighWatermark)
@@ -98,9 +98,6 @@ PspSystemThreadStartup(
      */
     KeLowerIrql(PASSIVE_LEVEL);
 
-    /* Every thread is announced, whatever it was made for, and on itself */
-    PspRunCreateThreadNotifyRoutines(Thread, TRUE);
-
     /* A thread killed before it ever ran must not call anything */
     if (!Thread->Terminated)
     {
@@ -141,17 +138,13 @@ PspUserThreadStartup(
     UNREFERENCED_PARAMETER(StartRoutine);
     UNREFERENCED_PARAMETER(StartContext);
 
+    ASSERT(Process->CreateReported);
+
     /*
-     * The notifications run on the new thread, in its own process, which is
-     * what lets a driver touch the new thread's user address space.
+     * The creator has told the plain routines. The rest run on the new thread, in
+     * its own process, which lets a driver touch its user address space.
      */
     PspRunCreateThreadNotifyRoutines(Thread, TRUE);
-
-    if (!Process->CreateReported)
-    {
-        Process->CreateReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, TRUE);
-    }
 
     if (!Thread->HideFromDebugger)
         DbgkCreateThread(Thread, Thread->Win32StartAddress);
@@ -178,6 +171,65 @@ PspUserThreadStartup(
 }
 
 /*
+ * Tells the drivers that watch processes and threads about a new thread, on
+ * the thread that made it and before the new one can run. The first thread of
+ * a process stands for the process, and a driver may refuse that one.
+ */
+static
+NTSTATUS
+PspReportThreadCreation(
+    _In_ PEPROCESS Process,
+    _In_ PETHREAD Thread,
+    _In_opt_ PCPSP_PROCESS_SOURCE Source)
+{
+    PS_CREATE_NOTIFY_INFO Info;
+    PFILE_OBJECT FileObject = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(Thread != PsGetCurrentThread());
+    ASSERT(Thread->Tcb.State == Initialized);
+
+    KeEnterCriticalRegion();
+
+    if ((PspSetProcessFlag(Process, PSF_CREATE_REPORTED_BIT) & PSF_CREATE_REPORTED_BIT) == 0 &&
+        PspProcessNotifyRoutineCount != 0)
+    {
+        PsReferenceProcessFilePointer(Process, &FileObject);
+
+        RtlZeroMemory(&Info, sizeof(Info));
+        Info.Size = sizeof(Info);
+        Info.ParentProcessId = Process->InheritedFromUniqueProcessId;
+        Info.CreatingThreadId = PsGetCurrentThread()->Cid;
+        Info.FileObject = FileObject;
+        Info.CreationStatus = STATUS_SUCCESS;
+        if (Source != NULL)
+        {
+            ASSERT(Source->ImageFileName != NULL);
+            Info.FileOpenNameAvailable = TRUE;
+            Info.ImageFileName = Source->ImageFileName;
+            Info.CommandLine = Source->CommandLine;
+        }
+        else if (FileObject != NULL)
+        {
+            Info.ImageFileName = &FileObject->FileName;
+        }
+
+        PspRunCreateProcessNotifyRoutines(Process, &Info);
+        if (!NT_SUCCESS(Info.CreationStatus))
+            Status = Info.CreationStatus;
+
+        if (FileObject != NULL)
+            ObDereferenceObject(FileObject);
+    }
+
+    PspRunCreateThreadNotifyRoutines(Thread, TRUE);
+
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
+/*
  * The whole of making a thread. A user thread needs a stack and a block of
  * its own in user memory; a kernel thread needs neither.
  */
@@ -196,7 +248,8 @@ PspCreateThread(
     _In_ ULONG CreateFlags,
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
-    _In_opt_ PVOID Win32StartAddress)
+    _In_opt_ PVOID Win32StartAddress,
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource)
 {
     /* A thread given a routine is the kernel's own, whoever the calling thread last served */
     KPROCESSOR_MODE PreviousMode = (StartRoutine != NULL) ? KernelMode
@@ -278,10 +331,10 @@ PspCreateThread(
         return Status;
     }
 
-    if (StartRoutine != NULL) Thread->SystemThread = TRUE;
+    if (StartRoutine != NULL) PspSetCrossThreadFlag(Thread, CT_SYSTEM_THREAD_BIT);
     if ((CreateFlags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER) != 0)
-        Thread->HideFromDebugger = TRUE;
-    if ((ThreadContext != NULL) && Process->PicoCreated) Thread->PicoNotifyExit = TRUE;
+        PspSetCrossThreadFlag(Thread, CT_HIDE_FROM_DEBUGGER_BIT);
+    if ((ThreadContext != NULL) && Process->PicoCreated) PspSetCrossThreadFlag(Thread, CT_PICO_NOTIFY_EXIT_BIT);
 
     KernelStack = MmCreateKernelStack(FALSE, 0);
     if (KernelStack == NULL)
@@ -397,6 +450,18 @@ PspCreateThread(
 
     PspLabelWithPrimaryToken(Thread, Process);
 
+    Status = PspReportThreadCreation(Process, Thread, ProcessSource);
+    if (!NT_SUCCESS(Status))
+    {
+        /* The process is told to end before its thread starts, so the thread runs only its own termination */
+        ObCloseHandle(Handle, KernelMode);
+        KeStartThread(&Thread->Tcb);
+        PspTerminateProcess(Process, Status);
+        KeReadyThread(&Thread->Tcb);
+        ObDereferenceObject(Process);
+        return Status;
+    }
+
     if (ClientId != NULL)
     {
         if (PreviousMode != KernelMode)
@@ -478,6 +543,7 @@ PsCreateSystemThread(
                            0,
                            StartRoutine,
                            StartContext,
+                           NULL,
                            NULL);
 }
 
@@ -543,6 +609,7 @@ PspCreateWow64ThreadFromContext(
                                  &InitialTeb,
                                  Wow64InitialTeb,
                                  CreateFlags,
+                                 NULL,
                                  NULL,
                                  NULL,
                                  NULL);
@@ -639,7 +706,8 @@ NtCreateThread(
                            CreateFlags,
                            NULL,
                            NULL,
-                           PsArchGetUserThreadStartRoutine(&SafeContext));
+                           PsArchGetUserThreadStartRoutine(&SafeContext),
+                           NULL);
 }
 
 #ifdef _WIN64
@@ -810,7 +878,8 @@ NtCreateThreadEx(
                              CreateFlags,
                              NULL,
                              NULL,
-                             StartRoutine);
+                             StartRoutine,
+                             NULL);
     if (!NT_SUCCESS(Status))
     {
         SIZE_T Size = 0;

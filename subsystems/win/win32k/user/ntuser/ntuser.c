@@ -31,6 +31,7 @@ BOOL ClientPfnInit = FALSE;
 ATOM gaGuiConsoleWndClass;
 ATOM AtomImeLevel;
 ATOM AtomTouchWindow;
+ATOM AtomSnapQuarter;
 ATOM AtomDwmDarkMode;
 ATOM AtomDwmSystemBackdropType;
 ATOM AtomDwmUxthemeBackdropType;
@@ -69,6 +70,8 @@ ATOM AtomDwmOpenTransitionCurve;
 ATOM AtomDwmMenuTransition;
 ATOM AtomDwmMenuTransitionCurve;
 ATOM AtomDwmCompositionHold;
+ATOM AtomDwmShellHold;
+ATOM AtomDwmAnimationScale;
 ATOM AtomDwmWallpaperDim;
 ATOM AtomDwmGlassClip;
 ATOM AtomDwmCloseTransition;
@@ -186,6 +189,8 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_MENU_TRANSITION,
     DWM_PROP_MENU_TRANSITION_CURVE,
     DWM_PROP_COMPOSITION_HOLD,
+    DWM_PROP_SHELL_HOLD,
+    DWM_PROP_ANIMATION_SCALE,
     DWM_PROP_WALLPAPER_DIM,
     DWM_PROP_GLASS_CLIP,
     DWM_PROP_CLOSE_TRANSITION,
@@ -253,6 +258,7 @@ InitUserAtoms(VOID)
     AtomQOS      = IntAddGlobalAtom(L"SysQOS", TRUE);
     AtomImeLevel = IntAddGlobalAtom(L"SysIMEL", TRUE);
     AtomTouchWindow = IntAddGlobalAtom(L"LiberNT.TouchWindow", TRUE);
+    AtomSnapQuarter = IntAddGlobalAtom(L"LiberNT.SnapQuarter", TRUE);
     AtomDwmDarkMode = IntAddUserPropertyAtom(L"LiberNT.Dwm.ImmersiveDarkMode");
     AtomDwmSystemBackdropType = IntAddUserPropertyAtom(DWM_PROP_SYSTEM_BACKDROP_TYPE);
     AtomDwmUxthemeBackdropType = IntAddUserPropertyAtom(DWM_PROP_UXTHEME_BACKDROP_TYPE);
@@ -294,6 +300,8 @@ InitUserAtoms(VOID)
     AtomDwmMenuTransition = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION);
     AtomDwmMenuTransitionCurve = IntAddUserPropertyAtom(DWM_PROP_MENU_TRANSITION_CURVE);
     AtomDwmCompositionHold = IntAddUserPropertyAtom(DWM_PROP_COMPOSITION_HOLD);
+    AtomDwmShellHold = IntAddUserPropertyAtom(DWM_PROP_SHELL_HOLD);
+    AtomDwmAnimationScale = IntAddUserPropertyAtom(DWM_PROP_ANIMATION_SCALE);
     AtomDwmWallpaperDim = IntAddUserPropertyAtom(DWM_PROP_WALLPAPER_DIM);
     AtomDwmGlassClip = IntAddUserPropertyAtom(DWM_PROP_GLASS_CLIP);
     AtomDwmCloseTransition = IntAddUserPropertyAtom(DWM_PROP_CLOSE_TRANSITION);
@@ -388,6 +396,8 @@ UserInitialize(VOID)
 
     Status = UserCreateWinstaDirectory();
     if (!NT_SUCCESS(Status)) return Status;
+
+    EngpRegisterAdapterNotification();
 
     /* Initialize the Video */
     Status = InitVideo();

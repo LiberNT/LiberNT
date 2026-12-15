@@ -91,17 +91,25 @@ BOOL d3d12_runtime_same_root_signature(const void *cached, const void *bytecode,
 HRESULT d3d12_runtime_validate_root_signature(const struct d3d12_runtime *runtime, const D3D12_ROOT_SIGNATURE_DESC2 *desc)
 {
     UINT capacity = desc->NumStaticSamplers, count = 0, cost = 0, i, j;
+    BOOL local = !!(desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE);
     struct d3d12_register_range *ranges;
     HRESULT hr = S_OK;
 
-    if (((UINT)desc->Flags & 0x7fff0000) || (desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE))
+    if (((UINT)desc->Flags & 0x7fff0000) || (local && (!runtime->raytracing_tier
+            || desc->Flags != D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE)))
         return E_FAIL;
     for (i = 0; i < desc->NumParameters; ++i)
     {
-        if (!d3d12_valid_root_parameter_flags(&desc->pParameters[i], runtime->mesh_shaders))
+        if (!d3d12_valid_root_parameter_flags(&desc->pParameters[i], runtime->mesh_shaders)
+                || (local && desc->pParameters[i].ShaderVisibility != D3D12_SHADER_VISIBILITY_ALL))
             return E_FAIL;
         capacity += desc->pParameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
                 ? desc->pParameters[i].DescriptorTable.NumDescriptorRanges : 1;
+    }
+    for (i = 0; i < desc->NumStaticSamplers; ++i)
+    {
+        if (local && desc->pStaticSamplers[i].ShaderVisibility != D3D12_SHADER_VISIBILITY_ALL)
+            return E_FAIL;
     }
     /* TODO: check the filters, address modes and visibility of static samplers */
     if (!capacity)
@@ -169,7 +177,7 @@ HRESULT d3d12_runtime_validate_root_signature(const struct d3d12_runtime *runtim
                 break;
         }
     }
-    if (SUCCEEDED(hr) && cost > D3D12_MAX_ROOT_COST)
+    if (SUCCEEDED(hr) && !local && cost > D3D12_MAX_ROOT_COST)
         hr = E_INVALIDARG;
     for (i = 0; i < desc->NumStaticSamplers && SUCCEEDED(hr); ++i)
         hr = d3d12_add_register_range(ranges, capacity, &count, D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,

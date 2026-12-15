@@ -320,7 +320,7 @@ ReceiveDatagram(
         CurrentReply->DataSize = 0;
         CurrentReply->Options.Ttl = IpHeader->Ttl;
         CurrentReply->Options.Tos = IpHeader->Tos;
-        CurrentReply->Options.Flags = IpHeader->FlagsFragOfs >> 13;
+        CurrentReply->Options.Flags = (WN2H(IpHeader->FlagsFragOfs) & IPv4_DF_MASK) ? IP_FLAG_DF : 0;
         CurrentReply->Options.OptionsData = NULL;
         CurrentReply->Options.OptionsSize = 0;
 
@@ -391,6 +391,56 @@ TimeoutHandler(
     IoQueueWorkItem(Context->FinishWorker, &EndRequestHandler, DelayedWorkQueue, _Context);
 }
 
+static
+UINT32
+IcmpCheckOptions(
+    _In_reads_bytes_(Size) const UCHAR *Options,
+    _In_ ULONG Size)
+{
+    ULONG Position = 0;
+
+    if (Size > MAX_OPT_SIZE)
+        return IP_GENERAL_FAILURE;
+
+    while (Position < Size && Options[Position] != IP_OPT_EOL)
+    {
+        if (Options[Position] == IP_OPT_NOP)
+        {
+            Position++;
+            continue;
+        }
+
+        if (Size - Position < 2 || Options[Position + 1] < 2 || Options[Position + 1] > Size - Position)
+            return IP_GENERAL_FAILURE;
+
+        /* FIXME: Send a source routed request to the first hop of its route */
+        if (Options[Position] == IP_OPT_LSRR || Options[Position] == IP_OPT_SSRR)
+            return IP_BAD_OPTION;
+
+        Position += Options[Position + 1];
+    }
+
+    return IP_SUCCESS;
+}
+
+static
+NTSTATUS
+IcmpRefuseRequest(
+    _In_ PIRP Irp,
+    _In_ UINT32 IpStatus)
+{
+    PICMP_ECHO_REPLY Reply = Irp->AssociatedIrp.SystemBuffer;
+
+    RtlZeroMemory(Reply, sizeof(*Reply));
+    Reply->Status = IpStatus;
+
+    IoMarkIrpPending(Irp);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = sizeof(*Reply);
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    return STATUS_PENDING;
+}
+
 NTSTATUS
 DispEchoRequest(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -410,6 +460,8 @@ DispEchoRequest(
     PICMP_PACKET_CONTEXT SendContext;
     LARGE_INTEGER RequestTimeout;
     UINT8 SavedTtl;
+    UINT8 OptionsSize = 0;
+    UINT32 IpStatus;
     BOOLEAN Replied;
     KIRQL OldIrql;
 
@@ -429,6 +481,17 @@ DispEchoRequest(
 
     if (Request->Address == 0)
         return STATUS_INVALID_ADDRESS_COMPONENT;
+
+    if (Request->HasOptions && Request->OptionsSize)
+    {
+        IpStatus = IcmpCheckOptions((PUCHAR)Request + Request->OptionsOffset, Request->OptionsSize);
+        if (IpStatus != IP_SUCCESS)
+            return IcmpRefuseRequest(Irp, IpStatus);
+
+        OptionsSize = ALIGN_UP_BY(Request->OptionsSize, 4);
+        if (Request->DataSize > UINT16_MAX - sizeof(ICMP_HEADER) - sizeof(IPv4_HEADER) - OptionsSize)
+            return STATUS_INVALID_PARAMETER;
+    }
 
     SendContext = ExAllocatePoolWithTag(NonPagedPool, sizeof(*SendContext), OUT_DATA_TAG);
     if (!SendContext)
@@ -521,9 +584,19 @@ DispEchoRequest(
     ((PICMP_HEADER)Buffer)->Checksum = IPv4Checksum(Buffer, RequestSize, 0);
     SavedTtl = Request->HasOptions ? Request->Ttl : AddrFile->TTL;
 
-    RtlZeroMemory(Irp->AssociatedIrp.SystemBuffer, OutputBufferLength);
-
     LockObject(AddrFile);
+
+    if (Request->HasOptions)
+    {
+        /* Windows ignores Tos */
+        AddrFile->DF = (Request->Flags & IP_FLAG_DF) != 0;
+        AddrFile->IpOptionsSize = OptionsSize;
+        if (OptionsSize)
+            RtlCopyMemory(AddrFile->IpOptions, (PUCHAR)Request + Request->OptionsOffset, Request->OptionsSize);
+    }
+
+    /* The request and the replies share this buffer */
+    RtlZeroMemory(Irp->AssociatedIrp.SystemBuffer, OutputBufferLength);
 
     AddrFile->TTL = SavedTtl;
     AddrFile->ReceiveDatagramHandlerContext = SendContext;
@@ -558,6 +631,8 @@ DispEchoRequest(
         ExFreePoolWithTag(SendContext, OUT_DATA_TAG);
 
         TI_DbgPrint(DEBUG_ICMP, ("Failed to send a datagram: 0x%x\n", Status));
+        if (Status == STATUS_BUFFER_OVERFLOW)
+            return IcmpRefuseRequest(Irp, IP_PACKET_TOO_BIG);
         return Status;
     }
 

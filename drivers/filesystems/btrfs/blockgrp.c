@@ -212,8 +212,8 @@ BtrfsCreateBlockGroup(
     PBTRFS_CHUNK Chunk = (PBTRFS_CHUNK)Buffer;
     ULONGLONG Profile = BtrfsProfileOf(Vcb, Type);
     ULONGLONG MaxStripe, Stripe, HoleStart, HoleLength, Logical = 0;
-    USHORT Copies, Index;
-    ULONG ChunkSize;
+    USHORT Copies;
+    ULONG ChunkSize, Index;
     NTSTATUS Status;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&Vcb->TreeLock));

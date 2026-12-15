@@ -1460,7 +1460,7 @@ MiSegmentCopyResident(
         ULONG Same;
 
         if (Proto != NULL && (Kind == MiSoftResident || Kind == MiSoftTransition) &&
-            NT_SUCCESS(MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame)))
+            MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame) == STATUS_SUCCESS)
         {
             PUCHAR Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
 
@@ -2276,7 +2276,7 @@ MiSetMappedViewProtection(
         if (MiCloneProtectPage(Space, Va, Slot, TableFrame, Protection))
             continue;
 
-        if (Pte == 0 || MiSoftKind(Pte) == MiSoftPrototype ||
+        if (Pte == 0 || (!MiArchPteIsValid(Pte) && MiSoftKind(Pte) == MiSoftPrototype) ||
             (MiArchPteIsValid(Pte) && MiPfnTracked(&System->Pfn, MiArchPteFrame(Pte)) &&
              (MI_PFN_FLAGS(&System->Pfn.Pfn[MiArchPteFrame(Pte)]) & MI_PFN_FLAG_PROTOTYPE)))
         {

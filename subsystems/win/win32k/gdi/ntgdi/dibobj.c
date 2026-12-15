@@ -1179,8 +1179,6 @@ GreGetDIBitsInternal(
         /* We need a BITMAPINFO to create a DIB, but we have to fill
          * the BITMAPCOREINFO we're provided */
         pbmci = (BITMAPCOREINFO*)Info;
-        /* fill in the the bit count, so we can calculate the right ColorsSize during the conversion */
-        pbmci->bmciHeader.bcBitCount = BitsPerFormat(psurf->SurfObj.iBitmapFormat);
         Info = DIB_ConvertBitmapInfo((BITMAPINFO*)pbmci, Usage);
         if(Info == NULL)
         {
@@ -3066,7 +3064,7 @@ DIB_ConvertBitmapInfo (CONST BITMAPINFO* pbmi, DWORD Usage)
     if(pbmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER)) return (BITMAPINFO*)pbmi;
     if(pbmi->bmiHeader.biSize != sizeof(BITMAPCOREHEADER)) return NULL;
 
-    if(pbmci->bmciHeader.bcBitCount <= 8)
+    if(pbmci->bmciHeader.bcBitCount != 0 && pbmci->bmciHeader.bcBitCount <= 8)
     {
         numColors = 1 << pbmci->bmciHeader.bcBitCount;
         if(Usage == DIB_PAL_COLORS)
@@ -3078,12 +3076,6 @@ DIB_ConvertBitmapInfo (CONST BITMAPINFO* pbmi, DWORD Usage)
             ColorsSize = numColors * sizeof(RGBQUAD);
         }
     }
-    else if (Usage == DIB_PAL_COLORS)
-    {
-        /* Invalid at high-res */
-        return NULL;
-    }
-
     pNewBmi = ExAllocatePoolWithTag(PagedPool, sizeof(BITMAPINFOHEADER) + ColorsSize, TAG_DIB);
     if(!pNewBmi) return NULL;
 
@@ -3124,7 +3116,8 @@ FASTCALL
 DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage)
 {
     BITMAPCOREINFO* pbmci;
-    if(converted == orig)
+    UINT originalBitCount;
+    if(!converted || converted == orig)
         return;
 
     if(usage == -1)
@@ -3136,6 +3129,7 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
 
     /* Perform inverse conversion */
     pbmci = (BITMAPCOREINFO*)orig;
+    originalBitCount = pbmci->bmciHeader.bcBitCount;
 
     ASSERT(pbmci->bmciHeader.bcSize == sizeof(BITMAPCOREHEADER));
     pbmci->bmciHeader.bcBitCount = converted->bmiHeader.biBitCount;
@@ -3143,7 +3137,8 @@ DIB_FreeConvertedBitmapInfo(BITMAPINFO* converted, BITMAPINFO* orig, DWORD usage
     pbmci->bmciHeader.bcHeight = converted->bmiHeader.biHeight;
     pbmci->bmciHeader.bcPlanes = converted->bmiHeader.biPlanes;
 
-    if(pbmci->bmciHeader.bcBitCount <= 8)
+    /* A zero input bit count is a header-only query and has no color table. */
+    if(originalBitCount != 0 && pbmci->bmciHeader.bcBitCount <= 8)
     {
         UINT numColors = converted->bmiHeader.biClrUsed;
         if(!numColors) numColors = 1 << pbmci->bmciHeader.bcBitCount;

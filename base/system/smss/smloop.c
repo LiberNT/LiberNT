@@ -239,6 +239,7 @@ SmpStartCsr(IN PSM_API_MSG SmApiMsg,
 
         Status = SmpExecuteInitialCommand(MuSessionId,
                                           &InitialCommand,
+                                          0,
                                           &InitialCommandProcess,
                                           &InitialCommandProcessId);
         if (!NT_SUCCESS(Status))

@@ -1209,7 +1209,7 @@ Return Value:
 
         if ((OffsetToStartSearchFrom / PAGE_SIZE) == (*ByteOffset / PAGE_SIZE)) {
 
-            *Dirent += (OffsetToStartSearchFrom - *ByteOffset) / sizeof(DIRENT);
+            *Dirent += ((LONG)OffsetToStartSearchFrom - (LONG)*ByteOffset) / (LONG)sizeof(DIRENT);
 
         } else {
 

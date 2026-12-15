@@ -387,6 +387,10 @@
 #define IDS_PW_CONNECTING                  992
 #define IDS_PW_TRAFFIC                     993
 #define IDS_PW_PASSWORD                    994
+#define IDS_SM2_PIN                        998
+#define IDS_SM2_UNPIN                      999
+#define IDS_SM2_MOVELEFT                   1000
+#define IDS_SM2_MOVERIGHT                  1001
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466
