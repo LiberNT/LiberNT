@@ -598,6 +598,23 @@ BasicNetTransmit(
     return First;
 }
 
+/* One line on the debug output whenever the controller starts, its link changes or it stops */
+static
+VOID
+BasicNetLogState(
+    _In_ PBASICNET_ADAPTER Adapter,
+    _In_ PCSTR What)
+{
+    const NDIS_STATISTICS_INFO *Statistics = &Adapter->Statistics;
+
+    DPRINT1("Adapter %04x:%04x %s: link %s, %lu Mbit/s %s duplex, sent %I64u, received %I64u, receive errors %I64u\n",
+            Adapter->Device.VendorID, Adapter->Device.DeviceID, What, Adapter->LinkUp ? "up" : "down",
+            Adapter->LinkUp ? Adapter->Shared.LinkSpeed : 0, Adapter->Shared.LinkDuplex ? "full" : "half",
+            Statistics->ifHCOutUcastPkts + Statistics->ifHCOutBroadcastPkts + Statistics->ifHCOutMulticastPkts,
+            Statistics->ifHCInUcastPkts + Statistics->ifHCInBroadcastPkts + Statistics->ifHCInMulticastPkts,
+            Statistics->ifInErrors);
+}
+
 static
 VOID
 NTAPI
@@ -630,7 +647,10 @@ BasicNetPoll(
     if (Completed)
         NdisMSendNetBufferListsComplete(Adapter->MiniportHandle, Completed, NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL);
     if (LinkChanged)
+    {
+        BasicNetLogState(Adapter, "link changed");
         BasicNetIndicateLink(Adapter, &LinkState);
+    }
 
     ExSetTimer(Timer, -Interval, 0, NULL);
 }
@@ -884,6 +904,8 @@ BasicNetRelease(
     ASSERT(Adapter->SendHead == NULL);
     if (Adapter->Timer)
         ExDeleteTimer(Adapter->Timer, TRUE, TRUE, NULL);
+    if (Adapter->Running)
+        BasicNetLogState(Adapter, "stops");
     BasicNetStop(Adapter);
     if (Adapter->ReceiveList)
         NdisFreeNetBufferList(Adapter->ReceiveList);
@@ -960,6 +982,7 @@ BasicNetInitializeEx(
         return Status;
     }
 
+    BasicNetLogState(Adapter, "started");
     ExSetTimer(Adapter->Timer, -BASICNET_BUSY_INTERVAL, 0, NULL);
     return NDIS_STATUS_SUCCESS;
 }
