@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT Setup
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Russian (Russia) resources
+ * COPYRIGHT:   Copyright 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 
 /* Dialogs */
@@ -22,7 +29,7 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
     LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    AUTOCHECKBOX "Show external disks", IDC_DISKSHOWEXT, 205, 109, 85, 10
+    AUTOCHECKBOX "Показать внешние диски", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "&Создать", IDC_DISKNEW, 0, 123, 36, 14
     PUSHBUTTON "&Удалить", IDC_DISKDELETE, 39, 123, 36, 14
     PUSHBUTTON "&Формат.", IDC_DISKFORMAT, 78, 123, 36, 14
@@ -416,7 +423,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_UPGRADETITLE "Обновить LiberNT"
-    IDS_UPGRADESUBTITLE "LiberNT готова к установке на этот компьютер."
+    IDS_UPGRADESUBTITLE "LiberNT уже установлена на этом компьютере."
     IDS_UPGRADE_NEW_INSTALL "&Выборочная: установить новую копию LiberNT (для опытных пользователей)"
     IDS_UPGRADE_NEW_COPY "&Не обновлять: вместо этого настроить эту копию LiberNT"
     IDS_UPGRADE_ENTRY "%s - %s"
