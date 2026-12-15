@@ -139,6 +139,7 @@ extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
+extern void func_MaximizedMonitorClip(void);
 extern void func_MenuKeyboardCues(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
@@ -390,6 +391,7 @@ const struct test winetest_testlist[] =
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },
+    { "MaximizedMonitorClip", func_MaximizedMonitorClip },
     { "MenuKeyboardCues", func_MenuKeyboardCues },
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },

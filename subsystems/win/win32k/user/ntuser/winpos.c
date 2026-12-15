@@ -259,6 +259,7 @@ SelectWindowRgn(PWND Window, HRGN hRgnClip)
         GreDeleteObject(Window->hrgnClip);
         Window->hrgnClip = NULL;       
     }
+    Window->state2 &= ~WNDS2_MAXIMIZEDMONITORREGION;
 
     if (hRgnClip > HRGN_WINDOW)
     {
@@ -271,6 +272,85 @@ SelectWindowRgn(PWND Window, HRGN hRgnClip)
 
         Window->hrgnClip = hRgnClip;
     }
+}
+
+static BOOL FASTCALL
+WinPosIsMaximizedTopLevel(PWND Window)
+{
+    return (Window->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) == WS_MAXIMIZE &&
+           Window->spwndParent != NULL && UserIsDesktopWindow(Window->spwndParent);
+}
+
+static BOOL FASTCALL
+WinPosIsAsLargeAs(const RECTL *Rect, const RECTL *Area)
+{
+    ASSERT(Area->left < Area->right);
+    ASSERT(Area->top < Area->bottom);
+    return RECTL_lGetWidth(Rect) >= RECTL_lGetWidth(Area) && RECTL_lGetHeight(Rect) >= RECTL_lGetHeight(Area);
+}
+
+static VOID FASTCALL
+WinPosFitMaximized(PWND Window, PWINDOWPOS WinPos, PRECTL WindowRect, PRECTL ClientRect)
+{
+    PMONITOR Monitor;
+    RECTL Fitted;
+    SIZE Borders;
+
+    if ((WinPos->flags & SWP_NOSIZE) || !WinPosIsMaximizedTopLevel(Window) ||
+        !(Window->style & WS_MAXIMIZEBOX) || (Window->style & WS_CAPTION) != WS_CAPTION)
+    {
+        return;
+    }
+    Monitor = UserMonitorFromRect(WindowRect, MONITOR_DEFAULTTONULL);
+    if (Monitor == NULL || !WinPosIsAsLargeAs(WindowRect, &Monitor->rcWork) ||
+        WindowRect->left > Monitor->rcWork.left || WindowRect->top > Monitor->rcWork.top)
+    {
+        return;
+    }
+
+    UserGetWindowBorders(Window, Window->style & ~WS_BORDER, Window->ExStyle, &Borders, TRUE);
+    Fitted = Monitor->rcWork;
+    RECTL_vInflateRect(&Fitted, Borders.cx, Borders.cy);
+    RECTL_vOffsetRect(ClientRect, Fitted.left - WindowRect->left, Fitted.top - WindowRect->top);
+    if (Fitted.left != WindowRect->left || Fitted.top != WindowRect->top)
+        WinPos->flags &= ~SWP_NOMOVE;
+    *WindowRect = Fitted;
+    WinPos->x = Fitted.left;
+    WinPos->y = Fitted.top;
+    WinPos->cx = RECTL_lGetWidth(&Fitted);
+    WinPos->cy = RECTL_lGetHeight(&Fitted);
+}
+
+static VOID FASTCALL
+WinPosUpdateMonitorRegion(PWND Window, BOOL Maximized, BOOL Resized, BOOL Moved)
+{
+    BOOL Clipped = (Window->state2 & WNDS2_MAXIMIZEDMONITORREGION) != 0;
+    PMONITOR Monitor = NULL;
+    HRGN Region = NULL;
+    RECTL Visible;
+
+    if (Clipped ? (!Maximized && !Resized && !Moved && !WinPosIsMaximizedTopLevel(Window))
+                : (!Maximized || Window->hrgnClip != NULL))
+    {
+        return;
+    }
+
+    if (WinPosIsMaximizedTopLevel(Window))
+        Monitor = UserMonitorFromRect(&Window->rcWindow, MONITOR_DEFAULTTONULL);
+    if (Monitor != NULL && (Maximized || Resized) && !WinPosIsAsLargeAs(&Window->rcWindow, &Monitor->rcWork))
+        Monitor = NULL;
+
+    /* The state alone is enough while no other monitor shows a part of the window */
+    if (Monitor != NULL && IntGetMonitorsFromRect(&Window->rcWindow, NULL, NULL, 0, MONITOR_DEFAULTTONULL) > 1 &&
+        RECTL_bIntersectRect(&Visible, &Window->rcWindow, &Monitor->rcMonitor))
+    {
+        RECTL_vOffsetRect(&Visible, -Window->rcWindow.left, -Window->rcWindow.top);
+        Region = NtGdiCreateRectRgn(Visible.left, Visible.top, Visible.right, Visible.bottom);
+    }
+    SelectWindowRgn(Window, Region);
+    ASSERT(Window->hrgnClip == Region);
+    if (Monitor != NULL)
+        Window->state2 |= WNDS2_MAXIMIZEDMONITORREGION;
 }
 
 static BOOL FASTCALL
@@ -2380,6 +2460,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          Window->rcWindow.right - Window->rcWindow.left &&
       NewWindowRect.bottom - NewWindowRect.top ==
          Window->rcWindow.bottom - Window->rcWindow.top;
+   if (Window->state2 & WNDS2_MAXIMIZEDMONITORREGION)
+      bCompositedPureMove = FALSE;
 
    if (!(WinPos.flags & SWP_NOREDRAW) && !bCompositedPureMove)
    {
@@ -2489,6 +2571,11 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
 
    Window->rcWindow = NewWindowRect;
    Window->rcClient = NewClientRect;
+   WinPosUpdateMonitorRegion(Window,
+                             (WinPos.flags & SWP_STATECHANGED) != 0,
+                             RECTL_lGetWidth(&NewWindowRect) != RECTL_lGetWidth(&OldWindowRect) ||
+                             RECTL_lGetHeight(&NewWindowRect) != RECTL_lGetHeight(&OldWindowRect),
+                             NewWindowRect.left != OldWindowRect.left || NewWindowRect.top != OldWindowRect.top);
 
    /* erase parent when hiding or resizing child */
    if (WinPos.flags & SWP_HIDEWINDOW)
@@ -3157,6 +3244,7 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
          continue;
       }
 
+      WinPosFitMaximized(Entry->Window, &Entry->WinPos, &Entry->NewWindowRect, &Entry->NewClientRect);
       hwndInsertAfter = Entry->WinPos.hwndInsertAfter;
       WinPosFixupFlags(&Entry->WinPos, Entry->Window, Entry->bChained || Entry->bNoActivate);
       if (Entry->WinPos.hwndInsertAfter != hwndInsertAfter && !Entry->hwndChainAfter)

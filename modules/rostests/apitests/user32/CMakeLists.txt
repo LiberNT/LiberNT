@@ -138,6 +138,7 @@ list(APPEND SOURCE
     MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MaximizedMonitorClip.c
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
