@@ -687,9 +687,19 @@ int __cdecl fesetenv(fenv_t const* env)
 int __cdecl fegetround(void)
 {
     unsigned int ctl[FENV_UNITS], stat[FENV_UNITS];
+    unsigned int round;
+    int unit;
 
     fenv_hw_get(ctl, stat);
-    return ctl[0] & FE_ROUND_MASK;
+    round = ctl[0] & FE_ROUND_MASK;
+    for (unit = 1; unit < FENV_UNITS; unit++)
+    {
+        if (!fenv_unit_active(unit))
+            continue;
+        if ((ctl[unit] & FE_ROUND_MASK) != round)
+            return -1;
+    }
+    return round;
 }
 
 int __cdecl fesetround(int round)
@@ -709,7 +719,11 @@ int __cdecl fesetround(int round)
 
 int __cdecl __fpe_flt_rounds(void)
 {
-    switch (fegetround())
+    int round = fegetround();
+
+    if (round < 0)
+        return round;
+    switch (round)
     {
         case FE_TOWARDZERO: return 0;
         case FE_TONEAREST: return 1;
