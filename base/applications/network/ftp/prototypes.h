@@ -16,6 +16,16 @@ int herror(char *s);
 int getreply(int expecteof);
 int ruserpass(const char *host, char **aname, char **apass, char **aacct);
 char *getpass(const char *prompt);
+
+typedef enum _FTP_INPUT_STATUS
+{
+    FTP_INPUT_ERROR,
+    FTP_INPUT_EOF,
+    FTP_INPUT_LINE,
+    FTP_INPUT_TRUNCATED
+} FTP_INPUT_STATUS;
+
+FTP_INPUT_STATUS ftp_gets(char *buffer, int size);
 void makeargv(void);
 void domacro(int argc, const char *argv[]);
 void proxtrans(const char *cmd, const char *local, const char *remote);

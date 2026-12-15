@@ -264,7 +264,9 @@ NTAPI
 PspCatchCriticalBreak(
     _In_ PCSTR Message,
     _In_ PVOID Object,
-    _In_ PCSTR ImageName);
+    _In_ BOOLEAN IsThread,
+    _In_ PCSTR ImageName,
+    _In_ NTSTATUS ExitStatus);
 
 VOID
 NTAPI

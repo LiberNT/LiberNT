@@ -171,10 +171,8 @@ BOOLEAN AddrIsBroadcastMatch(
     TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
 
     ForEachInterface(IF) {
-        if (IF->Unicast.Type != IP_ADDRESS_V4 || IF->Broadcast.Type != IP_ADDRESS_V4)
-            continue;
-
-        if ((AddrIsUnspecified(UnicastAddress) ||
+        if (IF->Unicast.Type == IP_ADDRESS_V4 && IF->Broadcast.Type == IP_ADDRESS_V4 &&
+            (AddrIsUnspecified(UnicastAddress) ||
              AddrIsEqual(&IF->Unicast, UnicastAddress)) &&
             (AddrIsEqual(&IF->Broadcast, BroadcastAddress))) {
             Match = TRUE;

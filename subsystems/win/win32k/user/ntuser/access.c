@@ -205,6 +205,8 @@ MouseKeysSend(DWORD dwFlags, LONG dx, LONG dy)
     mi.dx = dx;
     mi.dy = dy;
     mi.dwFlags = dwFlags;
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
     UserSendMouseInput(&mi, FALSE);
 }
 

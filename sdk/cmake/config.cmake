@@ -263,10 +263,18 @@ cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT CMAKE_BUILD_TYPE STREQUAL Release" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 # The Basic Render adapter names these as its Direct3D drivers: without them a WARP device cannot be created.
-# TODO: images built without this option have no WARP device
 cmake_dependent_option(MESA_SOFTGPU_D3D
                        "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
+set(_mesa_softgpu_d3d_from_source FALSE)
+if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)) AND
+   EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
+    set(_mesa_softgpu_d3d_from_source TRUE)
+endif()
+# TODO: images built with neither option have no WARP device
+cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
+                       "Package softgpud3d.dll, the Basic Render Direct3D 10/11 driver, from the LiberNT release payload instead of building it" ON
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON

@@ -9,6 +9,7 @@ extern void func_CaptionTitle(void);
 extern void func_ClientCaptionButtons(void);
 extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
+extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
 extern void func_DrawThemeParentBackground(void);
@@ -33,11 +34,13 @@ extern void func_TaskManagerFrameOptIn(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
+extern void func_SystemStyleColors(void);
 extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
 extern void func_ThemeParts(void);
+extern void func_ThemeReload(void);
 extern void func_ThemeRendering(void);
 extern void func_ThemeShellTransition(void);
 extern void func_ThemeSysSize(void);
@@ -52,6 +55,7 @@ const struct test winetest_testlist[] =
     { "ClientCaptionButtons", func_ClientCaptionButtons },
     { "ThemeChangePlates", func_ThemeChangePlates },
     { "ThemeChangeOrder", func_ThemeChangeOrder },
+    { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
     { "FrameMica", func_FrameMica },
@@ -75,12 +79,14 @@ const struct test winetest_testlist[] =
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
+    { "SystemStyleColors", func_SystemStyleColors },
     { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },
     { "ThemeDpi", func_ThemeDpi },
     { "ThemeParts", func_ThemeParts },
+    { "ThemeReload", func_ThemeReload },
     { "ThemeRendering", func_ThemeRendering },
     { "ThemeShellTransition", func_ThemeShellTransition },
     { "ThemeSysSize", func_ThemeSysSize },

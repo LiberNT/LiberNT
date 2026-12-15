@@ -59,12 +59,16 @@ SPOOLER_HANDLE, *PSPOOLER_HANDLE;
 extern HANDLE hProcessHeap;
 extern CRITICAL_SECTION rtlCritSec;
 
+// notifications.c
+void ForgetPrinterChange(PSPOOLER_HANDLE pHandle);
+
 // utils.c
 DWORD UnicodeToAnsiInPlace(PWSTR pwszField);
 DWORD UnicodeToAnsiZZInPlace(PWSTR pwszzField);
 SECURITY_DESCRIPTOR * get_sd(SECURITY_DESCRIPTOR *sd, DWORD *size);
 LONG WINAPI IntProtectHandle(HANDLE,BOOL);
 BOOL WINAPI IntUnprotectHandle(HANDLE);
+BOOL ClosePrinterWorker(PSPOOLER_HANDLE pHandle);
 VOID UpdateTrayIcon(HANDLE hPrinter, DWORD JobId);
 
 // devmode.c

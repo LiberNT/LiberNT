@@ -37,7 +37,9 @@ typedef struct _DXGKRNL_SYNC_PUBLISH_ADMISSION
     PDXGKRNL_DEVICE Device;
     PDXGK_SYNC_WAIT_CORE_REGISTRY Registry;
     PDXGKRNL_SYNC_OBJECT *Objects;
+    CONST UINT64 *FenceValues;
     ULONG ObjectCount;
+    BOOLEAN AllowFenceRewind;
     BOOLEAN PublicCpuSignal;
 } DXGKRNL_SYNC_PUBLISH_ADMISSION, *PDXGKRNL_SYNC_PUBLISH_ADMISSION;
 
@@ -86,8 +88,8 @@ static PDXGK_SYNC_WAIT_CORE_REGISTRY
 DxgkpSyncHomeRegistry(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
 {
-    ASSERT(SyncObj->Device != NULL || SyncObj->CoreAdapter != NULL);
-    return SyncObj->Device != NULL ? &SyncObj->Device->SyncWaitRegistry : &SyncObj->CoreWaitRegistry;
+    ASSERT(SyncObj->Device != NULL || (SyncObj->CoreAdapter != NULL && SyncObj->CoreWaitRegistry != NULL));
+    return SyncObj->Device != NULL ? &SyncObj->Device->SyncWaitRegistry : SyncObj->CoreWaitRegistry;
 }
 
 static PDXGKRNL_ADAPTER
@@ -1373,7 +1375,9 @@ DxgkpDereferenceSyncObject(
         ASSERT(SyncObj->HomeView == NULL);
         ASSERT(InterlockedCompareExchange(&SyncObj->ViewCount, 0, 0) == 0);
         ASSERT(SyncObj->CoreAdapter == NULL || Device == NULL);
-        ASSERT(SyncObj->CoreAdapter == NULL || IsListEmpty(&SyncObj->CoreWaitRegistry.RequestList));
+        ASSERT(SyncObj->CoreAdapter != NULL || SyncObj->CoreWaitRegistry == NULL);
+        ASSERT(SyncObj->CoreAdapter == NULL || SyncObj->CoreWaitRegistry != NULL);
+        ASSERT(SyncObj->CoreAdapter == NULL || DxgkSyncWaitCoreIsEmpty(SyncObj->CoreWaitRegistry));
         DxgkpSyncUnlinkView(SyncObj);
         DxgkpSyncUnpublishShare(SyncObj);
         DxgkpSyncDestroyPeriodicNotification(SyncObj);
@@ -1384,6 +1388,11 @@ DxgkpDereferenceSyncObject(
 #endif
         if (SyncObj->CpuNotificationEventReferenced)
             ObDereferenceObject(SyncObj->CpuNotificationEvent);
+        if (SyncObj->CoreWaitRegistry != NULL)
+        {
+            ExFreePoolWithTag(SyncObj->CoreWaitRegistry, TAG_DXGK_SYNC);
+            SyncObj->CoreWaitRegistry = NULL;
+        }
         SyncObj->BackingSyncObject = NULL;
         ExFreePoolWithTag(SyncObj, TAG_DXGK_SYNC);
         if (Backing != NULL)
@@ -1793,6 +1802,7 @@ DxgkpSyncCreateShared(
     _In_ PDXGKRNL_DEVICE Device,
     _Out_ D3DKMT_HANDLE *SyncObjectHandle)
 {
+    PDXGK_SYNC_WAIT_CORE_REGISTRY CoreWaitRegistry;
     NTSTATUS Status;
     LONG RefCount;
 
@@ -1802,12 +1812,22 @@ DxgkpSyncCreateShared(
     ASSERT(Core->PublicType != D3DDDI_CPU_NOTIFICATION);
     ASSERT(!Core->Periodic);
     ASSERT(Core->BackingSyncObject == NULL);
+    ASSERT(Core->CoreWaitRegistry == NULL);
     ASSERT(InterlockedCompareExchange(&Core->RefCount, 0, 0) == 1);
+    CoreWaitRegistry = (PDXGK_SYNC_WAIT_CORE_REGISTRY)ExAllocatePoolWithTag(NonPagedPool,
+                                                                            sizeof(*CoreWaitRegistry),
+                                                                            TAG_DXGK_SYNC);
+    if (CoreWaitRegistry == NULL)
+    {
+        DxgkpDereferenceSyncObject(Core);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    DxgkSyncWaitCoreInitializeRegistry(CoreWaitRegistry);
     Core->Device = NULL;
     Core->hDevice = 0;
     Core->CoreAdapter = Device->Adapter;
     Core->CoreAdapterLuid = Device->Adapter->AdapterLuid;
-    DxgkSyncWaitCoreInitializeRegistry(&Core->CoreWaitRegistry);
+    Core->CoreWaitRegistry = CoreWaitRegistry;
     RefCount = InterlockedIncrement(&Core->RefCount);
     ASSERT(RefCount == 2);
     Status = DxgkpSyncCreateView(Core, Device, Core->Flags, TRUE, SyncObjectHandle, NULL, NULL);
@@ -1994,6 +2014,7 @@ DxgkpCreateSynchronizationObjectInternal(
     InitializeListHead(&SyncObj->GlobalShareListEntry);
     InitializeListHead(&SyncObj->ViewListHead);
     InitializeListHead(&SyncObj->ViewListEntry);
+    InitializeListHead(&SyncObj->StreamWaiterListHead);
     InitializeListHead(&SyncObj->PeriodicListEntry);
     DxgkPeriodicNotificationCoreInitialize(
         &SyncObj->PeriodicNotification);
@@ -2220,6 +2241,55 @@ DxgkSyncWakeViews(
     KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
 }
 
+/* Its value only grows and no wait consumes it, so any device of a process that opened it may wait for it or signal it. */
+BOOLEAN
+DxgkSyncObjectIsSharedFence(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    return SyncObj->PublicType == D3DDDI_FENCE && SyncObj->CoreAdapter != NULL;
+}
+
+VOID
+DxgkSyncLinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_SYNC_STREAM_WAITER Waiter)
+{
+    KIRQL OldIrql;
+
+    ASSERT(DxgkSyncObjectIsSharedFence(SyncObj));
+    Waiter->Device = Device;
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    InsertTailList(&SyncObj->StreamWaiterListHead, &Waiter->Link);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+}
+
+VOID
+DxgkSyncUnlinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_STREAM_WAITER Waiter)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    RemoveEntryList(&Waiter->Link);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+    Waiter->Device = NULL;
+}
+
+VOID
+DxgkSyncWakeStreamWaiters(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(DxgkSyncObjectIsSharedFence(SyncObj));
+    KeAcquireSpinLock(&DxgkSyncViewLock, &OldIrql);
+    for (Entry = SyncObj->StreamWaiterListHead.Flink; Entry != &SyncObj->StreamWaiterListHead; Entry = Entry->Flink)
+        DxgkContextOrderQueueDeviceWake(CONTAINING_RECORD(Entry, DXGKRNL_SYNC_STREAM_WAITER, Link)->Device);
+    KeReleaseSpinLock(&DxgkSyncViewLock, OldIrql);
+}
+
 static VOID
 DxgkpSyncCancelViewWaits(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
@@ -2335,6 +2405,7 @@ DxgkpSyncCreateView(
     InitializeListHead(&Alias->GlobalShareListEntry);
     InitializeListHead(&Alias->ViewListHead);
     InitializeListHead(&Alias->ViewListEntry);
+    InitializeListHead(&Alias->StreamWaiterListHead);
     InitializeListHead(&Alias->PeriodicListEntry);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
     InitializeListHead(&Alias->KmdCpuEventListEntry);
@@ -2571,6 +2642,66 @@ DxgkSyncSharedObjectsInitialize(VOID)
 }
 
 /*
+ * DxgkSyncReferenceNtShared
+ *
+ * References the authoritative object behind a handle of the calling process
+ * when it was created for NT-handle sharing.
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkSyncReferenceNtShared(
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _Out_ PDXGKRNL_SYNC_OBJECT *SyncObj)
+{
+    PAGED_CODE();
+    if (!NT_SUCCESS(DxgkpReferenceSyncObjectByHandle(hSyncObject, PsGetCurrentProcess(), SyncObj)))
+        return STATUS_INVALID_PARAMETER;
+    if (!(*SyncObj)->Flags.NtSecuritySharing)
+    {
+        DxgkpDereferenceSyncObject(*SyncObj);
+        *SyncObj = NULL;
+        return STATUS_INVALID_PARAMETER;
+    }
+    ASSERT((*SyncObj)->BackingSyncObject == NULL);
+    ASSERT((*SyncObj)->CoreAdapter != NULL);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * DxgkSyncOpenNtShared
+ *
+ * Opens on hDevice the object an NT handle carries next to a resource.  The
+ * NT handle keeps its own reference.
+ *
+ * IRQL: PASSIVE_LEVEL
+ */
+NTSTATUS
+DxgkSyncOpenNtShared(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DKMT_HANDLE hDevice,
+    _Out_ D3DKMT_HANDLE *hSyncObject)
+{
+    D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS Flags;
+    PDXGKRNL_ADAPTER Adapter;
+    PDXGKRNL_DEVICE Device;
+
+    PAGED_CODE();
+    *hSyncObject = 0;
+    ASSERT(SyncObj->Flags.NtSecuritySharing);
+    if (!NT_SUCCESS(DxgkReferenceOwnedDeviceByHandle(hDevice, PsGetCurrentProcess(), &Adapter, &Device)))
+        return STATUS_INVALID_PARAMETER;
+    if (!DxgkSyncObjectOnAdapter(SyncObj, Adapter) || !DxgkpReferenceSyncObject(SyncObj))
+    {
+        DxgkDereferenceDevice(Device);
+        return STATUS_INVALID_PARAMETER;
+    }
+    Flags = SyncObj->Flags;
+    Flags.Shared = 0;
+    return DxgkpSyncCreateView(SyncObj, Device, Flags, FALSE, hSyncObject, NULL, NULL);
+}
+
+/*
  * DxgkSyncShareNtObject
  *
  * D3DKMTShareObjects for one sync object handle of the calling process.
@@ -2592,14 +2723,9 @@ DxgkSyncShareNtObject(
     *NtHandle = NULL;
     if (DxgkSharedSyncObjectType == NULL)
         return STATUS_DEVICE_NOT_READY;
-    Status = DxgkpReferenceSyncObjectByHandle(hSyncObject, PsGetCurrentProcess(), &SyncObj);
+    Status = DxgkSyncReferenceNtShared(hSyncObject, &SyncObj);
     if (!NT_SUCCESS(Status))
-        return STATUS_INVALID_PARAMETER;
-    if (!SyncObj->Flags.NtSecuritySharing)
-    {
-        DxgkpDereferenceSyncObject(SyncObj);
-        return STATUS_INVALID_PARAMETER;
-    }
+        return Status;
     Status = ObCreateObject(KernelMode, DxgkSharedSyncObjectType, ObjectAttributes, KernelMode, NULL,
                             sizeof(*SharedObject), 0, 0, (PVOID *)&SharedObject);
     if (!NT_SUCCESS(Status))
@@ -2982,6 +3108,13 @@ DxgkpSyncPublishAdmission(
             return STATUS_INVALID_PARAMETER;
         if (Admission->PublicCpuSignal && InterlockedCompareExchange(&SyncObj->Destroying, 0, 0) != 0)
             return STATUS_DELETE_PENDING;
+        if (Admission->PublicCpuSignal && !Admission->AllowFenceRewind && Admission->FenceValues != NULL)
+        {
+            UINT64 ObservedPage = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)SyncObj->MonitoredValueKernelVa, 0, 0);
+
+            if (Admission->FenceValues[Index] < ObservedPage)
+                return STATUS_INVALID_PARAMETER;
+        }
     }
     return STATUS_SUCCESS;
 }
@@ -3001,6 +3134,8 @@ DxgkpSyncPublishDeviceBatch(
     NTSTATUS Status;
     ULONG Index;
 
+    C_ASSERT(DXGK_SYNC_WAIT_CORE_MAX_BATCH >= D3DDDI_MAX_OBJECT_SIGNALED);
+
     for (Index = 0; Index < ObjectCount; ++Index)
     {
         Updates[Index].Object = Objects[Index];
@@ -3011,13 +3146,17 @@ DxgkpSyncPublishDeviceBatch(
     Admission.Device = Device;
     Admission.Registry = Registry;
     Admission.Objects = Objects;
+    Admission.FenceValues = FenceValues;
     Admission.ObjectCount = ObjectCount;
+    Admission.AllowFenceRewind = AllowFenceRewind;
     Admission.PublicCpuSignal = PublicCpuSignal;
     Status = DxgkSyncWaitCorePublishBatch(Registry, Updates, ObjectCount, AllowFenceRewind, DxgkpSyncPublishAdmission, &Admission);
     if (NT_SUCCESS(Status))
     {
         for (Index = 0; Index < ObjectCount; ++Index)
         {
+            if (PublicCpuSignal && AllowFenceRewind)
+                InterlockedExchange64(&Objects[Index]->FenceQueuedValue, (LONG64)FenceValues[Index]);
             KeSetEvent(&Objects[Index]->CpuEvent, IO_NO_INCREMENT, FALSE);
             DxgkSyncWakeViews(Objects[Index]);
         }
@@ -3100,6 +3239,9 @@ DxgkpSyncObjectPublishRetiredFence(
 {
     DPT_SCOPE Trace = DptBegin(&g_DxgPresentTrace, DPT_SIGNAL);
     NTSTATUS Result = DxgkpSyncObjectPublishRetiredFenceMeasured(SyncObj, FenceValue);
+
+    if (SyncObj->MonitoredValueKernelVa != NULL)
+        Result = DxgkSyncWaitCoreRetiredStatus(Result, &SyncObj->FenceValue, FenceValue);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Result), 0);
     /* A context stream may be parked on this fence, and nothing else may wake it. */
     if (NT_SUCCESS(Result))

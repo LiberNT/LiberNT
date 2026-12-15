@@ -13,6 +13,7 @@ DBG_DEFAULT_CHANNEL(UserKbd);
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
 static BYTE gafAsyncKeyStateRecentDown[256 / 8]; // 1 bit per key
 static BYTE gafRawKeyState[256 * 2 / 8]; // 2 bits per key
+static UINT gfsSecureModifiers;
 static PKEYBOARD_INDICATOR_TRANSLATION gpKeyboardIndicatorTrans = NULL;
 static KEYBOARD_INDICATOR_PARAMETERS gIndicators = {0, 0};
 KEYBOARD_ATTRIBUTES gKeyboardInfo;
@@ -51,6 +52,7 @@ InitKeyboardImpl(VOID)
     RtlZeroMemory(&gafAsyncKeyState, sizeof(gafAsyncKeyState));
     RtlZeroMemory(&gafAsyncKeyStateRecentDown, sizeof(gafAsyncKeyStateRecentDown));
     RtlZeroMemory(&gafRawKeyState, sizeof(gafRawKeyState));
+    gfsSecureModifiers = 0;
     // Clear and set default information.
     RtlZeroMemory(&gKeyboardInfo, sizeof(gKeyboardInfo));
     gKeyboardInfo.KeyboardIdentifier.Type = 4; /* AT-101 */
@@ -1253,7 +1255,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     BOOL bExt = (dwFlags & KEYEVENTF_EXTENDEDKEY) ? TRUE : FALSE;
     BOOL bIsDown = (dwFlags & KEYEVENTF_KEYUP) ? FALSE : TRUE;
     BOOL bPacket = ((dwFlags & KEYEVENTF_UNICODE) && wVk == VK_PACKET) ? TRUE : FALSE;
-    BOOL bWasSimpleDown = FALSE, bPostMsg = TRUE, bIsSimpleDown, bStateOnly;
+    BOOL bWasSimpleDown = FALSE, bPostMsg = TRUE, bIsSimpleDown, bStateOnly, bSecure, bSwallowed;
+    UINT fSecureModifiers;
     MSG Msg;
     static BOOL bMenuDownRecently = FALSE;
     BOOL bLangToggled = FALSE;
@@ -1290,9 +1293,20 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     SET_KEY_DOWN(gafRawKeyState, IntFixVk(wSimpleVk, bExt), bIsDown);
     SET_KEY_DOWN(gafRawKeyState, wSimpleVk, bIsDown || IS_KEY_DOWN(gafRawKeyState, wVk2));
 
+    if (!bInjected)
+    {
+        if (bIsDown)
+            gfsSecureModifiers |= UserModifierFromVk(wSimpleVk);
+        else
+            gfsSecureModifiers &= ~UserModifierFromVk(wSimpleVk);
+    }
+    fSecureModifiers = gfsSecureModifiers;
+
     /* Call WH_KEYBOARD_LL hook */
-    if (co_CallLowLevelKeyboardHook((wVk == VK_SHIFT || wVk == VK_CONTROL || wVk == VK_MENU) ? IntFixVk(wVk, wVk != VK_SHIFT && bExt) : wVk,
-                                    wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, wSimpleVk, bIsSimpleDown))
+    bSwallowed = co_CallLowLevelKeyboardHook((wVk == VK_SHIFT || wVk == VK_CONTROL || wVk == VK_MENU) ? IntFixVk(wVk, wVk != VK_SHIFT && bExt) : wVk,
+                                             wScanCode, dwFlags, bInjected, dwTime, dwExtraInfo, wSimpleVk, bIsSimpleDown) != 0;
+    bSecure = !bInjected && UserIsSecureHotKey(fSecureModifiers, wSimpleVk);
+    if (bSwallowed && !bSecure)
     {
         ERR("Kbd msg dropped by WH_KEYBOARD_LL hook\n");
         return TRUE;
@@ -1308,7 +1322,7 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
     UpdateAsyncKeyState(wSimpleVk, bIsSimpleDown);
 
     /* Check if this is a hotkey */
-    if (co_UserProcessHotKeys(wSimpleVk, bIsDown)) //// Check if this is correct, refer to hotkey sequence message tests.
+    if (co_UserProcessHotKeys(wSimpleVk, bIsDown, bSecure ? fSecureModifiers : UserGetModifiers(gafAsyncKeyState))) //// Check if this is correct, refer to hotkey sequence message tests.
     {
         TRACE("HotKey Processed\n");
         bPostMsg = FALSE;

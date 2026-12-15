@@ -47,6 +47,7 @@ fixture = r'''
 #define TRUE 1
 #define FALSE 0
 #define KernelMode 0
+#define IO_NO_INCREMENT 0
 #define PASSIVE_LEVEL 0
 #define DISPATCH_LEVEL 2
 #define STATUS_TIMEOUT ((NTSTATUS)0x00000102)
@@ -78,6 +79,10 @@ static KTHREAD TheThread;
 static KIRQL Irql;
 static WORK_QUEUE_ITEM Item;
 static int Removes, Stops;
+static volatile LONG ExpWorkerStarting[MaximumWorkQueue];
+static int ExpThreadSetManagerEvent;
+static BOOLEAN ExpWorkQueueNeedsThread(WORK_QUEUE_TYPE QueueType) { (void)QueueType; return FALSE; }
+static void KeSetEvent(int *Event, int Increment, BOOLEAN Wait) { (void)Event; (void)Increment; (void)Wait; CHECK(0); }
 static ULONG_PTR Stop[5];
 static PKTHREAD KeGetCurrentThread(void) { return &TheThread; }
 static KIRQL KeGetCurrentIrql(void) { return Irql; }
@@ -123,6 +128,7 @@ static void Run(PWORKER_THREAD_ROUTINE Routine) {
     PVOID Context = malloc(sizeof(EXP_WORKER_THREAD_CONTEXT));
     ((PEXP_WORKER_THREAD_CONTEXT)Context)->QueueType = DelayedWorkQueue;
     ((PEXP_WORKER_THREAD_CONTEXT)Context)->Dynamic = TRUE;
+    ((PEXP_WORKER_THREAD_CONTEXT)Context)->OnDemand = FALSE;
     ExWorkerQueue[DelayedWorkQueue].DynamicThreadCount = 1;
     Item.List.Flink = (PLIST_ENTRY)&Item;
     Item.WorkerRoutine = Routine;

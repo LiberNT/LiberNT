@@ -406,7 +406,7 @@ MMixerGetLineControls(
         /* copy line control(s) */
         Entry = MixerLineSrc->ControlsList.Flink;
         Index = 0;
-        while(Entry != &MixerLineSrc->ControlsList)
+        while(Entry != &MixerLineSrc->ControlsList && Index < MixerLineControls->cControls)
         {
             /* get mixer control */
             MixerControl = (LPMIXERCONTROL_EXT)CONTAINING_RECORD(Entry, MIXERCONTROL_EXT, Entry);
@@ -438,9 +438,8 @@ MMixerGetLineControls(
         }
 
         /* sanity checks */
-        ASSERT(MixerLineControls->cControls == 1);
-        ASSERT(MixerLineControls->cbmxctrl == sizeof(MIXERCONTROLW));
-        ASSERT(MixerLineControls->pamxctrl != NULL);
+        if (!MixerLineControls->pamxctrl)
+            return MM_STATUS_INVALID_PARAMETER;
 
         Entry = MixerLineSrc->ControlsList.Flink;
         while(Entry != &MixerLineSrc->ControlsList)
@@ -474,9 +473,8 @@ MMixerGetLineControls(
             return MM_STATUS_INVALID_PARAMETER;
         }
 
-        ASSERT(MixerLineControls->cControls == 1);
-        ASSERT(MixerLineControls->cbmxctrl == sizeof(MIXERCONTROLW));
-        ASSERT(MixerLineControls->pamxctrl != NULL);
+        if (!MixerLineControls->pamxctrl)
+            return MM_STATUS_INVALID_PARAMETER;
 
        DPRINT("MMixerGetLineControls ControlID %lx ControlType %lx Name %S\n", MixerControl->Control.dwControlID, MixerControl->Control.dwControlType, MixerControl->Control.szName);
 

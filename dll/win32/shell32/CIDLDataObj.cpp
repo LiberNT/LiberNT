@@ -300,7 +300,7 @@ HRESULT WINAPI CIDLDataObj::GetData(LPFORMATETC pformatetcIn, STGMEDIUM *pmedium
                 return DV_E_FORMATETC;
 
             SIZE_T cb = GlobalSize(m_Storage[n].hGlobal);
-            HGLOBAL hCopy = GlobalAlloc(GMEM_MOVEABLE, cb);
+            HGLOBAL hCopy = GlobalAlloc(GMEM_FIXED, cb);
             if (!hCopy)
                 return E_OUTOFMEMORY;
             PVOID pDst = GlobalLock(hCopy);

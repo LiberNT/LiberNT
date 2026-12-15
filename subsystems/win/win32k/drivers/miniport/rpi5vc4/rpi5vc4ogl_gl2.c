@@ -5719,7 +5719,7 @@ Rpi5OglActiveTexture(
     State->TextureUnits[State->ActiveTextureUnit] = OldTexture;
     NewTexture = State->TextureUnits[TextureUnit];
     if (NewTexture == NULL)
-        NewTexture = State->Mesa->Shared->Default2D;
+        NewTexture = State->Mesa->Texture.Default2D;
     State->Mesa->Texture.Current2D = NewTexture;
     if (State->Mesa->Texture.Current == OldTexture)
         State->Mesa->Texture.Current = NewTexture;
@@ -8988,9 +8988,9 @@ Rpi5OglGl2Initialize(
     NewState->TextureUnits[RPI5VC4_V3D_TEXTURE_SLOT_PRIMARY] =
         Mesa->Texture.Current2D;
     NewState->TextureUnits[RPI5VC4_V3D_TEXTURE_SLOT_SECONDARY] =
-        Mesa->Shared->Default2D;
+        Mesa->Texture.Default2D;
     for (Index = 2; Index < RTL_NUMBER_OF(NewState->TextureUnits); Index++)
-        NewState->TextureUnits[Index] = Mesa->Shared->Default2D;
+        NewState->TextureUnits[Index] = Mesa->Texture.Default2D;
     Rpi5OglGl2InitializeVertexArray(&NewState->DefaultVertexArray, 0);
     NewState->DefaultVertexArray.Object = TRUE;
     NewState->CurrentVertexArray = &NewState->DefaultVertexArray;
@@ -10219,7 +10219,7 @@ Rpi5OglGl2TextureDeleted(
         {
             continue;
         }
-        State->TextureUnits[Index] = State->Mesa->Shared->Default2D;
+        State->TextureUnits[Index] = State->Mesa->Texture.Default2D;
         if (Texture->Name != 0 && Texture->RefCount > 0)
             Texture->RefCount--;
     }

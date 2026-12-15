@@ -2354,12 +2354,13 @@
 @ stdcall -arch=win64 HvlUnregisterWheaErrorNotification(ptr)
 @ stub -arch=win64 HvlUpdatePerformanceStateCountersForLp
 @ stdcall InbvNotifyDisplayOwnershipChange(long)
+@ stdcall InbvSetResetDisplayRoutine(ptr)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
 @ stdcall InbvSetDisplayWriteRoutine(ptr)
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)
-@ stdcall -arch=win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
+@ stdcall -arch=arm,win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ fastcall -arch=i386 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ stdcall IoAcquireKsrPersistentMemory(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoAcquireKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr ptr)
@@ -2937,7 +2938,7 @@
 @ stdcall -arch=arm64 ReadTimeStampCounter() KiReadTimeStampCounter
 @ stub -arch=win64 RtlAddAccessFilterAce
 @ stdcall RtlAddAtomToAtomTableEx(ptr wstr ptr long)
-@ stdcall RtlAddMandatoryAce(ptr long long long long ptr)
+@ stdcall RtlAddMandatoryAce(ptr long long ptr long long)
 @ stub -arch=win64 RtlAddProcessTrustLabelAce
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64

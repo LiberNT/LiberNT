@@ -95,6 +95,8 @@ template<class Interface> static bool NativeVideoOwned(Interface *object, Native
     return same;
 }
 
+C_ASSERT(sizeof(D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM) == 0x28);
+
 static NativeVideoDecoder *NativeVideoDecoderOf(ID3D11VideoDecoder *decoder, NativeDevice *device)
 {
     return NativeVideoOwned(decoder, device) ? static_cast<NativeVideoDecoder *>(decoder) : NULL;
@@ -201,6 +203,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::GetVideoDecoderProfile(UINT index, GUID 
 {
     if (!profile || !video_decoding) return E_INVALIDARG;
     NativeLock guard(this);
+    const UINT count = GetVideoDecoderProfileCount();
+    if (index > count) return E_INVALIDARG;
+    /* The index one past the last profile is accepted, but names none. */
+    *profile = GUID_NULL;
+    if (index == count) return S_OK;
     BeginCall();
     video_functions.pfnGetVideoDecoderProfile(driver_device, index, profile);
     return operation_error;
@@ -347,7 +354,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetDecoderBuffer(ID3D11VideoDecoder *de
     if (!native || !size || !data || !NativeDecoderBufferSlot(type, &slot)) return E_INVALIDARG;
     NativeLock guard(device);
     NativeBuffer *buffer = native->buffers[slot];
-    if (!buffer || native->mapped[slot]) return E_INVALIDARG;
+    if (!buffer) return E_INVALIDARG;
+    if (native->mapped[slot]) return DXGI_ERROR_INVALID_CALL;
     D3D10DDI_MAPPED_SUBRESOURCE result = {};
     device->BeginCall();
     if (native->staging[slot])
@@ -370,7 +378,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::ReleaseDecoderBuffer(ID3D11VideoDecoder
     UINT slot;
     if (!native || !NativeDecoderBufferSlot(type, &slot)) return E_INVALIDARG;
     NativeLock guard(device);
-    if (!native->buffers[slot] || !native->mapped[slot]) return E_INVALIDARG;
+    if (!native->buffers[slot]) return E_INVALIDARG;
+    if (!native->mapped[slot]) return DXGI_ERROR_INVALID_CALL;
     device->BeginCall();
     native->Unmap(slot);
     return device->operation_error;
@@ -1635,13 +1644,15 @@ HRESULT STDMETHODCALLTYPE NativeDevice::RecommendVideoDecoderDownsampleParameter
     return S_OK;
 }
 
-HRESULT STDMETHODCALLTYPE NativeContext::SubmitDecoderBuffers1(ID3D11VideoDecoder *decoder, UINT count,
-        const D3D11_VIDEO_DECODER_BUFFER_DESC1 *descs)
+template <typename BufferDesc>
+static HRESULT NativeSubmitDecoderBuffers(NativeDevice *device, ID3D11VideoDecoder *decoder, UINT count,
+        const BufferDesc *descs)
 {
     NativeVideoDecoder *native = NativeVideoDecoderOf(decoder, device);
     SIZE_T bytes = static_cast<SIZE_T>(count) * sizeof(D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1);
     if (!native || !count || !descs) return E_INVALIDARG;
-    if (!device->video_functions.pfnVideoDecoderSubmitBuffers1) return E_NOTIMPL;
+    if (bytes / sizeof(D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1) != count) return E_INVALIDARG;
+    if (!device->video_functions.pfnVideoDecoderSubmitBuffers1) return E_INVALIDARG;
     D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1 *ddi = static_cast<D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1 *>(
             HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes));
     if (!ddi) return E_OUTOFMEMORY;
@@ -1650,7 +1661,7 @@ HRESULT STDMETHODCALLTYPE NativeContext::SubmitDecoderBuffers1(ID3D11VideoDecode
     for (UINT i = 0; i < count; ++i)
     {
         UINT slot;
-        const D3D11_VIDEO_DECODER_BUFFER_DESC1 &in = descs[i];
+        const BufferDesc &in = descs[i];
         if (!NativeDecoderBufferSlot(in.BufferType, &slot) || !native->buffers[slot] || native->mapped[slot]
                 || in.DataOffset > native->sizes[slot] || in.DataSize > native->sizes[slot] - in.DataOffset)
         {
@@ -1672,6 +1683,44 @@ HRESULT STDMETHODCALLTYPE NativeContext::SubmitDecoderBuffers1(ID3D11VideoDecode
                 native->handle, count, ddi));
     HeapFree(GetProcessHeap(), 0, ddi);
     return hr;
+}
+
+HRESULT STDMETHODCALLTYPE NativeContext::SubmitDecoderBuffers1(ID3D11VideoDecoder *decoder, UINT count,
+        const D3D11_VIDEO_DECODER_BUFFER_DESC1 *descs)
+{
+    return NativeSubmitDecoderBuffers(device, decoder, count, descs);
+}
+
+HRESULT STDMETHODCALLTYPE NativeContext::SubmitDecoderBuffers2(ID3D11VideoDecoder *decoder, UINT count,
+        const D3D11_VIDEO_DECODER_BUFFER_DESC2 *descs)
+{
+    /* TODO: stripe encryption through the 2.4 video DDI; older drivers never receive the two stripe counts */
+    return NativeSubmitDecoderBuffers(device, decoder, count, descs);
+}
+
+HRESULT STDMETHODCALLTYPE NativeContext::DecoderBeginFrame1(ID3D11VideoDecoder *decoder,
+        ID3D11VideoDecoderOutputView *view, UINT key_size, const void *key, UINT histogram_count,
+        const UINT *histogram_offsets, ID3D11Buffer *const *histogram_buffers)
+{
+    if (!decoder || histogram_count > D3D11_4_VIDEO_DECODER_MAX_HISTOGRAM_COMPONENTS) return E_INVALIDARG;
+    if (histogram_count && (!histogram_offsets || !histogram_buffers)) return E_INVALIDARG;
+    /* TODO: decoder histograms through the 2.4 video DDI; no component is reported, so every buffer is refused */
+    for (UINT i = 0; i < histogram_count; ++i)
+        if (histogram_buffers[i]) return E_INVALIDARG;
+    return DecoderBeginFrame(decoder, view, key_size, key);
+}
+
+HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE_VIDEO feature, void *data, UINT size)
+{
+    if (feature != D3D11_FEATURE_VIDEO_DECODER_HISTOGRAM || !data
+            || size != sizeof(D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM)) return E_INVALIDARG;
+    D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM *histogram =
+            static_cast<D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM *>(data);
+    /* TODO: decoder histograms through the 2.4 video DDI; reported as unsupported */
+    histogram->Components = D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_NONE;
+    histogram->BinCount = 0;
+    histogram->CounterBitDepth = 0;
+    return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE NativeContext::DecoderEnableDownsampling(ID3D11VideoDecoder *decoder,

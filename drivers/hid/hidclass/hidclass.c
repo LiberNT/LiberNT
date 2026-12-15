@@ -1941,18 +1941,25 @@ VOID
 HidClassFDO_ArmWake(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
+    PDEVICE_OBJECT PhysicalDeviceObject = FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject;
     POWER_STATE PowerState;
+    IO_STATUS_BLOCK IoStatus;
 
     if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_ARMED, HIDCLASS_WAKE_IDLE) != HIDCLASS_WAKE_IDLE)
         return;
 
     PowerState.SystemState = FDODeviceExtension->Capabilities.SystemWake;
-    PoRequestPowerIrp(FDODeviceExtension->Common.HidDeviceExtension.PhysicalDeviceObject,
-                      IRP_MN_WAIT_WAKE,
-                      PowerState,
-                      HidClassFDO_WakeComplete,
-                      FDODeviceExtension,
-                      &FDODeviceExtension->WakeIrp);
+    IoStatus.Information = 0;
+    IoStatus.Status = PoRequestPowerIrp(PhysicalDeviceObject,
+                                        IRP_MN_WAIT_WAKE,
+                                        PowerState,
+                                        HidClassFDO_WakeComplete,
+                                        FDODeviceExtension,
+                                        &FDODeviceExtension->WakeIrp);
+
+    /* Nobody else calls it for a request that was not sent */
+    if (!NT_SUCCESS(IoStatus.Status))
+        HidClassFDO_WakeComplete(PhysicalDeviceObject, IRP_MN_WAIT_WAKE, PowerState, FDODeviceExtension, &IoStatus);
 }
 
 VOID
@@ -2013,12 +2020,80 @@ VOID
 HidClassFDO_DisarmWake(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
+    LONG WakeState;
+
     KeClearEvent(&FDODeviceExtension->WakeDone);
-    if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING, HIDCLASS_WAKE_ARMED) == HIDCLASS_WAKE_ARMED)
+    do
+    {
+        /* The request is not here yet, and is turned back when it comes, or it has ended already */
+        WakeState = InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING, HIDCLASS_WAKE_ARMED);
+        if (WakeState != HIDCLASS_WAKE_SENT)
+            break;
+    } while (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_STOPPING, HIDCLASS_WAKE_SENT) != HIDCLASS_WAKE_SENT);
+
+    if (WakeState == HIDCLASS_WAKE_SENT)
     {
         IoCancelIrp(FDODeviceExtension->WakeIrp);
-        KeWaitForSingleObject(&FDODeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
+        if (InterlockedExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_CANCELLING) == HIDCLASS_WAKE_HELD)
+            IoCompleteRequest(FDODeviceExtension->WakeIrp, IO_NO_INCREMENT);
     }
+
+    if (WakeState == HIDCLASS_WAKE_SENT || WakeState == HIDCLASS_WAKE_ARMED)
+        KeWaitForSingleObject(&FDODeviceExtension->WakeDone, Executive, KernelMode, FALSE, NULL);
+}
+
+static IO_COMPLETION_ROUTINE HidClassFDO_WakeEnded;
+
+static
+NTSTATUS
+NTAPI
+HidClassFDO_WakeEnded(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PVOID Context)
+{
+    PHIDCLASS_FDO_EXTENSION FDODeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    /* A cancelled request that ends now is kept until IoCancelIrp has returned */
+    if (InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_ARMED, HIDCLASS_WAKE_SENT) == HIDCLASS_WAKE_STOPPING &&
+        InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_HELD, HIDCLASS_WAKE_STOPPING) == HIDCLASS_WAKE_STOPPING)
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+NTSTATUS
+HidClassFDO_PassWake(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp)
+{
+    PHIDCLASS_FDO_EXTENSION FDODeviceExtension = DeviceObject->DeviceExtension;
+    LONG WakeState = HIDCLASS_WAKE_IDLE;
+
+    if (Irp == FDODeviceExtension->WakeIrp)
+        WakeState = InterlockedCompareExchange(&FDODeviceExtension->WakeState, HIDCLASS_WAKE_SENT, HIDCLASS_WAKE_ARMED);
+
+    if (WakeState == HIDCLASS_WAKE_CANCELLING)
+    {
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_CANCELLED;
+    }
+
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (WakeState != HIDCLASS_WAKE_ARMED)
+        return HidClassFDO_DispatchRequest(DeviceObject, Irp);
+
+    IoMarkIrpPending(Irp);
+    IoSetCompletionRoutine(Irp, HidClassFDO_WakeEnded, FDODeviceExtension, TRUE, TRUE, TRUE);
+    HidClassFDO_DispatchRequest(DeviceObject, Irp);
+    return STATUS_PENDING;
 }
 
 static
@@ -2114,6 +2189,9 @@ HidClass_Power(
 
     if (CommonDeviceExtension->IsFDO)
     {
+        if (IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_WAIT_WAKE)
+            return HidClassFDO_PassWake(DeviceObject, Irp);
+
         IoCopyCurrentIrpStackLocationToNext(Irp);
         return HidClassFDO_DispatchRequest(DeviceObject, Irp);
     }

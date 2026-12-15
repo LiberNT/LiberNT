@@ -89,6 +89,32 @@ BEGIN_COM_MAP(CFolderItem)
 END_COM_MAP()
 };
 
+class CFolderItemsEnum:
+    public CComObjectRootEx<CComMultiThreadModelNoCS>,
+    public IEnumVARIANT
+{
+private:
+    CSimpleArray<IDispatch*> m_Items;
+    ULONG m_Pos = 0;
+
+public:
+    ~CFolderItemsEnum();
+
+    HRESULT Add(IDispatch *pItem);
+
+    STDMETHOD(Next)(ULONG celt, VARIANT *rgVar, ULONG *pCeltFetched) override;
+    STDMETHOD(Skip)(ULONG celt) override;
+    STDMETHOD(Reset)() override;
+    STDMETHOD(Clone)(IEnumVARIANT **ppEnum) override;
+
+DECLARE_NOT_AGGREGATABLE(CFolderItemsEnum)
+DECLARE_PROTECT_FINAL_CONSTRUCT()
+
+BEGIN_COM_MAP(CFolderItemsEnum)
+    COM_INTERFACE_ENTRY_IID(IID_IEnumVARIANT, IEnumVARIANT)
+END_COM_MAP()
+};
+
 class CFolderItems:
     public CComCoClass<CFolderItems>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,

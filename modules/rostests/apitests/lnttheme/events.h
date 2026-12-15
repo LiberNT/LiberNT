@@ -7,6 +7,8 @@
 
 #pragma once
 
+/* 1 asks for a count of the folders a window reads for the timer a WM_NULL names, which comes back plus 2 */
+#define LNT_TEST_SEARCH_PROP L"LiberNT.Test.Searches"
 #define LNT_TEST_EVENT_PROP    L"LiberNT.Test.Record"
 #define LNT_TEST_EVENT_MAPPING L"LiberNT.Test.Events"
 #define LNT_TEST_EVENT_MAX     256

@@ -30,6 +30,20 @@ typedef struct _WND_DATA_ENTRY
 
 static PWND_DATA_ENTRY g_WndDataBuckets[WND_DATA_BUCKETS];
 static SRWLOCK g_WndDataLock = SRWLOCK_INIT;
+static SRWLOCK g_ThemeChangeLock = SRWLOCK_INIT;
+static ULONG g_ThemeChange;
+
+static VOID
+ThemeReloadForChange(ULONG Change)
+{
+    AcquireSRWLockExclusive(&g_ThemeChangeLock);
+    if (!(Change & LNT_THEME_CHANGE_NAMED) || Change != g_ThemeChange)
+    {
+        UXTHEME_ReloadTheme(TRUE);
+        g_ThemeChange = Change;
+    }
+    ReleaseSRWLockExclusive(&g_ThemeChangeLock);
+}
 
 static PWND_DATA_ENTRY *
 ThemeWndDataBucket(HWND hWnd)
@@ -676,7 +690,7 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             PWND_DATA pwndData = ThemeGetWndData(hWnd);
 
             if (GetAncestor(hWnd, GA_PARENT) == GetDesktopWindow())
-                UXTHEME_ReloadTheme(TRUE);
+                ThemeReloadForChange((ULONG)wParam);
 
             if (pwndData == NULL)
                 return 0;

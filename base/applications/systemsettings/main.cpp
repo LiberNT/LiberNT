@@ -7,6 +7,7 @@
 
 #define SECURITY_WIN32
 #include "settings.h"
+#include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
@@ -185,115 +186,15 @@ ShiftLightness(COLORREF color, double delta)
                ToGamma(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s));
 }
 
-static std::vector<double>
-ShadowKernel(double blur)
-{
-    /* Edge profiles of a rounded box's shadow under 4 px of blur, measured in Chrome */
-    static const double Small[4][3] = { { 0, 0, 0 }, { 25, 0, 0 }, { 67, 13, 0 }, { 90, 35, 9 } };
-    std::vector<double> kernel;
-
-    if (blur >= 4.0)
-    {
-        int width = max(1, (int)floor(blur / 2.0 * 3.0 * sqrt(2.0 * acos(-1.0)) / 4.0 + 0.5));
-        std::vector<double> first(width, 1.0 / width), last(width + (width % 2 ? 0 : 1), 1.0 / (width + (width % 2 ? 0 : 1)));
-
-        kernel.assign(1, 1.0);
-        const std::vector<double> *boxes[] = { &first, &first, &last };
-
-        for (size_t pass = 0; pass < _countof(boxes); pass++)
-        {
-            const std::vector<double> *box = boxes[pass];
-            std::vector<double> next(kernel.size() + box->size() - 1, 0.0);
-
-            for (size_t i = 0; i < kernel.size(); i++)
-            {
-                for (size_t j = 0; j < box->size(); j++)
-                    next[i + j] += kernel[i] * (*box)[j];
-            }
-            kernel.swap(next);
-        }
-        return kernel;
-    }
-    {
-        int low = (int)floor(blur), high = min(low + 1, 3);
-        double part = blur - low, taps[3];
-
-        /* FIXME: blurs between the measured whole pixels interpolate their kernels */
-        for (int i = 0; i < 3; i++)
-        {
-            double a = (Small[low][i] - (i < 2 ? Small[low][i + 1] : 0.0)) / 255.0;
-            double b = (Small[high][i] - (i < 2 ? Small[high][i + 1] : 0.0)) / 255.0;
-
-            taps[i] = a + (b - a) * part;
-        }
-        kernel.assign(7, 0.0);
-        kernel[3] = 1.0 - 2.0 * (taps[0] + taps[1] + taps[2]);
-        for (int i = 0; i < 3; i++)
-            kernel[2 - i] = kernel[4 + i] = taps[i];
-    }
-    return kernel;
-}
-
-static double
-BoxCoverage(double x, double y, double width, double height, double radius)
-{
-    double coverX = max(0.0, min(x + 1.0, width) - max(x, 0.0)), coverY = max(0.0, min(y + 1.0, height) - max(y, 0.0));
-    int hits = 0;
-
-    if (coverX <= 0.0 || coverY <= 0.0)
-        return 0.0;
-    if ((x + 1.0 > radius && x < width - radius) || (y + 1.0 > radius && y < height - radius))
-        return coverX * coverY;
-    for (int sy = 0; sy < 8; sy++)
-    {
-        for (int sx = 0; sx < 8; sx++)
-        {
-            double px = x + (sx + 0.5) / 8.0, py = y + (sy + 0.5) / 8.0;
-            double cx = min(max(px, radius), width - radius), cy = min(max(py, radius), height - radius);
-
-            hits += px >= 0.0 && py >= 0.0 && px <= width && py <= height &&
-                    (px - cx) * (px - cx) + (py - cy) * (py - cy) <= radius * radius;
-        }
-    }
-    return hits / 64.0;
-}
-
 static void
 FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float offset, float blur, BYTE alpha)
 {
-    std::vector<double> kernel = ShadowKernel(blur);
-    int reach = (int)kernel.size() / 2 + 1;
-    int left = (int)floor(box.X) - reach, top = (int)floor(box.Y + offset) - reach;
-    int width = (int)ceil(box.GetRight()) + reach - left, height = (int)ceil(box.GetBottom() + offset) + reach - top;
-    int centre = (int)kernel.size() / 2;
-    double corner = min((double)radius, min(box.Width, box.Height) / 2.0);
-    std::vector<double> mask((size_t)width * height), pass((size_t)width * height, 0.0);
+    ShadowMask shadow = MakeShadow(box.X, box.Y, box.Width, box.Height, radius, offset, blur);
+    int left = shadow.Left, top = shadow.Top, width = shadow.Width, height = shadow.Height;
     Gdiplus::Bitmap layer(width, height, PixelFormat32bppARGB);
     Gdiplus::Rect area(0, 0, width, height);
     Gdiplus::BitmapData data;
 
-    for (int y = 0; y < height; y++)
-    {
-        for (int x = 0; x < width; x++)
-            mask[(size_t)y * width + x] =
-                BoxCoverage(left + x - box.X, top + y - box.Y - offset, box.Width, box.Height, corner);
-    }
-    for (int y = 0; y < height; y++)
-    {
-        for (int x = 0; x < width; x++)
-        {
-            double sum = 0.0;
-
-            for (int k = 0; k < (int)kernel.size(); k++)
-            {
-                int from = x + k - centre;
-
-                if (from >= 0 && from < width)
-                    sum += mask[(size_t)y * width + from] * kernel[k];
-            }
-            pass[(size_t)y * width + x] = sum;
-        }
-    }
     if (layer.LockBits(&area, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
         return;
     for (int y = 0; y < height; y++)
@@ -301,20 +202,7 @@ FillShadow(Gdiplus::Graphics &graphics, Gdiplus::RectF box, float radius, float 
         UINT32 *row = (UINT32 *)((BYTE *)data.Scan0 + (INT_PTR)y * data.Stride);
 
         for (int x = 0; x < width; x++)
-        {
-            double sum = 0.0;
-            UINT level;
-
-            for (int k = 0; k < (int)kernel.size(); k++)
-            {
-                int from = y + k - centre;
-
-                if (from >= 0 && from < height)
-                    sum += pass[(size_t)from * width + x] * kernel[k];
-            }
-            level = (UINT)lround(min(1.0, max(0.0, sum)) * 255.0);
-            row[x] = (UINT32)(level * alpha / 255) << 24;
-        }
+            row[x] = (UINT32)(shadow.Levels[(size_t)y * width + x] * alpha / 255) << 24;
     }
     layer.UnlockBits(&data);
     graphics.DrawImage(&layer, Gdiplus::Rect(left, top, width, height), 0, 0, width, height, Gdiplus::UnitPixel);
@@ -958,6 +846,10 @@ protected:
                 if (WindowFromDC((HDC)wParam) != m_hwnd && PaintChildBackground((HDC)wParam))
                     return 1;
                 break;
+            case WM_PAINT:
+                if (m_Outdated)
+                    UpdateTheme();
+                break;
             case WM_SETTINGS_CONTROL:
                 ActivateControl((int)wParam, (int)lParam);
                 return 0;
@@ -1034,6 +926,12 @@ protected:
                              wParam == SPI_SETICONTITLELOGFONT ||
                              (!wParam && lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet"));
 
+                if (theme && m_Committing)
+                {
+                    m_Outdated = true;
+                    RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                    return 0;
+                }
                 m_Theme.SetFollowSystemColors(!IsThemeActive());
                 if (msg == WM_THEMECHANGED)
                     LoadWindowIcons();
@@ -1235,6 +1133,33 @@ private:
                 row.Pictures.clear();
             }
         }
+    }
+
+    /* A setting can send several theme notices while it is applied. They mark the page outdated, so that it is
+     * built once, when the theme engine paints the window or when the setting is done. */
+    void Commit(const Settings::RowCallback<void> &change, int value)
+    {
+        bool outer = m_Committing;
+
+        m_Committing = true;
+        m_Updated = false;
+        change(value);
+        m_Committing = outer;
+        if (m_Outdated)
+            UpdateTheme();
+        else if (!m_Updated)
+            Rebuild(FALSE);
+    }
+
+    void UpdateTheme()
+    {
+        m_Outdated = false;
+        m_Updated = true;
+        KillTimer(m_hwnd, TIMER_SETTING);
+        m_Theme.SetFollowSystemColors(!IsThemeActive());
+        LoadWindowIcons();
+        FrameWindow::HandleMessage(WM_THEMECHANGED, 0, 0);
+        Rebuild(FALSE);
     }
 
     void Rebuild(BOOL resetScroll)
@@ -3604,6 +3529,7 @@ private:
         m_MenuChecked = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
         m_MenuHot = keyboard ? m_MenuChecked : -1;
         m_MenuPressed = -1;
+        GetCursorPos(&m_MenuCursor);
         MenuColors();
         GetWindowRect(combo, &anchor);
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -3620,6 +3546,7 @@ private:
         m_MenuMargin = m_Theme.Scale(96);
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
         m_MenuAnimate = animate != FALSE;
+        m_MenuSettled = false;
         m_MenuStart = GetTickCount64();
         NotifySelect(combo, CBN_DROPDOWN);
         m_MenuOwner = combo;
@@ -3711,11 +3638,9 @@ private:
         }
         if (hot == m_MenuHot)
             return;
-        m_MenuHot = hot;
+        MarkMenuItem(hot, m_MenuPressed);
         SendMessageW(m_MenuOwner, CB_SETCURSEL, hot, 0);
         NotifySelect(m_MenuOwner, CBN_SELCHANGE);
-        RenderMenu();
-        PresentMenu();
     }
 
     void MenuPointer(UINT msg, LPARAM lParam)
@@ -3728,6 +3653,10 @@ private:
         switch (msg)
         {
             case WM_MOUSEMOVE:
+                /* The system also sends this when a window appears under a pointer that stays where it is */
+                if (pt.x == m_MenuCursor.x && pt.y == m_MenuCursor.y)
+                    return;
+                m_MenuCursor = pt;
                 hot = index;
                 break;
             case WM_LBUTTONDOWN:
@@ -3753,22 +3682,42 @@ private:
         }
         if (hot == m_MenuHot && pressed == m_MenuPressed)
             return;
+        MarkMenuItem(hot, pressed);
+    }
+
+    /* Only the items that change are drawn and presented. While the menu opens, its timer presents them */
+    void MarkMenuItem(int hot, int pressed)
+    {
+        int changed[] = { m_MenuHot, hot };
+        RECT dirty = { 0, 0, 0, 0 };
+
         m_MenuHot = hot;
         m_MenuPressed = pressed;
-        RenderMenu();
-        PresentMenu();
+        if (!m_MenuImage)
+            return;
+        for (int index : changed)
+        {
+            RECT item;
+
+            if (index < 0)
+                continue;
+            item = MenuItem(index);
+            OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
+            UnionRect(&dirty, &dirty, &item);
+        }
+        RenderMenuItems(changed[0], changed[0] == changed[1] ? -1 : changed[1]);
+        if (m_MenuSettled || !m_MenuAnimate)
+            PresentMenu(&dirty);
     }
 
     void RenderMenu()
     {
         bool dark = m_Theme.IsDark() != FALSE;
         int margin = m_MenuMargin, w = m_MenuBody.right - m_MenuBody.left + 2 * margin;
-        int h = m_MenuBody.bottom - m_MenuBody.top + 2 * margin, pad = m_Theme.Scale(4);
+        int h = m_MenuBody.bottom - m_MenuBody.top + 2 * margin;
         float s = m_Theme.ScaleF(1.0f);
         BITMAPINFO info = { };
         BYTE *bits = NULL;
-        HDC dc;
-        HGDIOBJ old, oldFont;
         Gdiplus::RectF body((float)margin, (float)margin, (float)(m_MenuBody.right - m_MenuBody.left),
                             (float)(m_MenuBody.bottom - m_MenuBody.top));
 
@@ -3794,23 +3743,6 @@ private:
             FillShadow(graphics, body, 8.0f * s, 18.0f * s, 48.0f * s, dark ? 0x75 : 0x33);
             FillShadow(graphics, body, 8.0f * s, 4.0f * s, 12.0f * s, dark ? 0x42 : 0x1A);
             FillRoundF(graphics, body, 8.0f * s, Opaque(m_MenuBack));
-            for (int i = 0; i < (int)m_MenuItems.size(); i++)
-            {
-                RECT item = MenuItem(i);
-                Gdiplus::RectF box((float)(item.left - m_MenuBody.left + margin), (float)(item.top - m_MenuBody.top + margin),
-                                   (float)(item.right - item.left), (float)(item.bottom - item.top));
-
-                if (i == m_MenuPressed && i == m_MenuHot)
-                    FillRoundF(graphics, box, 4.0f * s,
-                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x0A : 0x07)));
-                else if (i == m_MenuHot)
-                    FillRoundF(graphics, box, 4.0f * s,
-                               Opaque(Over(m_MenuBack, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x11 : 0x0B)));
-                if (i == m_MenuChecked)
-                    FillIcon(graphics, L"checkmark_16_regular",
-                             Gdiplus::RectF(box.X + 10.0f * s, box.Y + (box.Height - 16.0f * s) / 2.0f, 16.0f * s, 16.0f * s),
-                             m_MenuGlyph);
-            }
             RoundPath(edge, body, 8.0f * s);
             RoundPath(edge, Gdiplus::RectF(body.X + s, body.Y + s, body.Width - 2.0f * s, body.Height - 2.0f * s), 7.0f * s);
             {
@@ -3829,39 +3761,82 @@ private:
             }
             graphics.Flush(Gdiplus::FlushIntentionSync);
         }
+        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+            RenderMenuItems(i, -1);
+    }
+
+    /* Draws up to two items over the plain body of the menu; an index of -1 stands for none */
+    void RenderMenuItems(int first, int second)
+    {
+        bool dark = m_Theme.IsDark() != FALSE;
+        float s = m_Theme.ScaleF(1.0f);
+        int items[] = { first, second };
+        BITMAP image;
+        HDC dc;
+        HGDIOBJ old, oldFont;
+
+        if (!m_MenuImage || !GetObjectW(m_MenuImage, sizeof(image), &image))
+            return;
+        GdiFlush();
         dc = CreateCompatibleDC(NULL);
         old = SelectObject(dc, m_MenuImage);
         oldFont = SelectObject(dc, m_Theme.Font(TextStyle::Body));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, m_MenuInk);
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i : items)
         {
-            RECT item = MenuItem(i);
-            RECT label = { item.left - m_MenuBody.left + margin + m_Theme.Scale(10 + 16 + 12),
-                           item.top - m_MenuBody.top + margin, item.right - m_MenuBody.left + margin - m_Theme.Scale(10),
-                           item.bottom - m_MenuBody.top + margin };
+            RECT item, label;
+            int width, height;
+            BYTE *bits;
 
+            if (i < 0 || i >= (int)m_MenuItems.size())
+                continue;
+            item = MenuItem(i);
+            OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
+            width = item.right - item.left;
+            height = item.bottom - item.top;
+            bits = (BYTE *)image.bmBits + (size_t)item.top * image.bmWidthBytes + (size_t)item.left * 4;
+            {
+                Gdiplus::Bitmap bitmap(width, height, image.bmWidthBytes, PixelFormat32bppPARGB, bits);
+                Gdiplus::Graphics graphics(&bitmap);
+                Gdiplus::RectF box(0.0f, 0.0f, (float)width, (float)height);
+                COLORREF ink = dark ? RGB(255, 255, 255) : RGB(0, 0, 0);
+
+                graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+                graphics.Clear(Opaque(m_MenuBack));
+                if (i == m_MenuPressed && i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s, Opaque(Over(m_MenuBack, ink, dark ? 0x0A : 0x07)));
+                else if (i == m_MenuHot)
+                    FillRoundF(graphics, box, 4.0f * s, Opaque(Over(m_MenuBack, ink, dark ? 0x11 : 0x0B)));
+                if (i == m_MenuChecked)
+                    FillIcon(graphics, L"checkmark_16_regular",
+                             Gdiplus::RectF(10.0f * s, (box.Height - 16.0f * s) / 2.0f, 16.0f * s, 16.0f * s), m_MenuGlyph);
+                graphics.Flush(Gdiplus::FlushIntentionSync);
+            }
+            SetRect(&label, item.left + m_Theme.Scale(10 + 16 + 12), item.top, item.right - m_Theme.Scale(10), item.bottom);
             DrawTextW(dc, m_MenuItems[i].c_str(), (int)m_MenuItems[i].length(), &label,
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            GdiFlush();
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                    bits[(size_t)y * image.bmWidthBytes + (size_t)x * 4 + 3] = 255;
+            }
         }
-        GdiFlush();
         SelectObject(dc, oldFont);
         SelectObject(dc, old);
         DeleteDC(dc);
-        for (int y = margin + pad; y < h - margin - pad; y++)
-        {
-            for (int x = margin + pad; x < w - margin - pad; x++)
-                bits[((size_t)y * w + x) * 4 + 3] = 255;
-        }
     }
 
-    void PresentMenu()
+    void PresentMenu(const RECT *dirty = NULL)
     {
         double t = 1.0, e, scale, shift;
         RECT window;
         SIZE size;
         POINT origin = { 0, 0 }, at;
         BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UPDATELAYEREDWINDOWINFO update = { sizeof(update) };
         HDC dc;
         HGDIOBJ old;
         HBITMAP frame = NULL;
@@ -3875,8 +3850,6 @@ private:
         at.y = window.top;
         if (m_MenuAnimate)
             t = min(1.0, (double)(GetTickCount64() - m_MenuStart) / 220.0);
-        if (t >= 1.0)
-            KillTimer(m_Menu, 1);
         e = CubicBezier(0.1, 0.9, 0.2, 1.0, t);
         dc = CreateCompatibleDC(NULL);
         if (e < 1.0)
@@ -3919,7 +3892,18 @@ private:
             blend.SourceConstantAlpha = (BYTE)lround(255.0 * e);
         }
         old = SelectObject(dc, frame ? frame : m_MenuImage);
-        UpdateLayeredWindow(m_Menu, NULL, &at, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+        update.pptDst = &at;
+        update.psize = &size;
+        update.hdcSrc = dc;
+        update.pptSrc = &origin;
+        update.pblend = &blend;
+        update.dwFlags = ULW_ALPHA;
+        update.prcDirty = m_MenuSettled ? dirty : NULL;
+        if (UpdateLayeredWindowIndirect(m_Menu, &update) && e >= 1.0 && !m_MenuSettled)
+        {
+            m_MenuSettled = true;
+            KillTimer(m_Menu, 1);
+        }
         SelectObject(dc, old);
         DeleteDC(dc);
         if (frame)
@@ -4169,6 +4153,8 @@ private:
         SettingsWindow *window = (SettingsWindow *)data;
 
         UNREFERENCED_PARAMETER(id);
+        if (msg == WM_ERASEBKGND)
+            return 1;
         if (msg == WM_MOUSEMOVE && window->m_HotRow != hwnd)
         {
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
@@ -4756,7 +4742,8 @@ private:
                     if (row.Change)
                     {
                         Settings::RowCallback<void> change = row.Change;
-                        change(row.Checked ? 0 : 1);
+                        Commit(change, row.Checked ? 0 : 1);
+                        return;
                     }
                     Rebuild(FALSE);
                     return;
@@ -4766,7 +4753,8 @@ private:
                     if (value >= 0 && value != row.Selected && row.Change)
                     {
                         Settings::RowCallback<void> change = row.Change;
-                        change(value);
+                        Commit(change, value);
+                        return;
                     }
                     Rebuild(FALSE);
                     return;
@@ -4774,7 +4762,8 @@ private:
                     if (!row.Live && row.Change)
                     {
                         Settings::RowCallback<void> change = row.Change;
-                        change(value);
+                        Commit(change, value);
+                        return;
                     }
                     Rebuild(FALSE);
                     return;
@@ -4976,11 +4965,16 @@ private:
     HWND m_Menu = NULL;
     HWND m_MenuOwner = NULL;
     HBITMAP m_MenuImage = NULL;
+    bool m_Committing = false;
+    bool m_Outdated = false;
+    bool m_Updated = false;
     std::vector<std::wstring> m_MenuItems;
     RECT m_MenuBody = { 0, 0, 0, 0 };
     int m_MenuMargin = 0;
     int m_MenuChecked = -1;
     int m_MenuHot = -1;
+    bool m_MenuSettled = false;
+    POINT m_MenuCursor = { 0, 0 };
     int m_MenuPressed = -1;
     bool m_MenuAbove = false;
     bool m_MenuRight = false;
@@ -5093,6 +5087,11 @@ ChooseSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR option)
         {
             for (const SettingRow &row : group.Rows)
             {
+                if (row.Kind == RowKind::Toggle && row.Title == title && row.Change)
+                {
+                    row.Change(!lstrcmpiW(option, L"on"));
+                    return 0;
+                }
                 if (row.Kind != RowKind::Choice || row.Title != title || !row.Change)
                     continue;
                 for (size_t option_index = 0; option_index < row.Options.size(); option_index++)
@@ -5305,6 +5304,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         }
 
         LocalFree(argv);
+        FinishBroadcasts();
         return failures;
     }
     if (argv)
@@ -5343,6 +5343,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    FinishBroadcasts();
     Shutdown();
     CoUninitialize();
     return (int)msg.wParam;

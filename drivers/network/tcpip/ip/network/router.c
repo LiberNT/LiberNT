@@ -787,6 +787,48 @@ NTSTATUS RouterQueryRouteV4(PIP4_ROUTE_INFO Info)
 }
 
 
+NTSTATUS RouterSetRouteMetricV4(PIP_INTERFACE Interface, ULONG Destination, ULONG Mask,
+                                ULONG NextHop, ULONG Metric)
+{
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    BOOLEAN Changed = FALSE;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(Interface != NULL);
+    TcpipAcquireSpinLock(&FIBLock, &OldIrql);
+    for (Entry = FIBListHead.Flink; Entry != &FIBListHead; Entry = Entry->Flink)
+    {
+        PFIB_ENTRY Route = CONTAINING_RECORD(Entry, FIB_ENTRY, ListEntry);
+
+        if (Route->Router->Interface != Interface ||
+            Route->NetworkAddress.Address.IPv4Address != Destination ||
+            Route->Netmask.Address.IPv4Address != Mask)
+            continue;
+        if (Route->Router->Address.Address.IPv4Address != NextHop)
+        {
+            ULONG Gateway = Route->Router->Address.Address.IPv4Address;
+            IP_ADDRESS Address;
+
+            if (NextHop && Gateway)
+                continue;
+            AddrInitIPv4(&Address, NextHop ? NextHop : Gateway);
+            if (!IsInterfaceAddress(Interface, &Address))
+                continue;
+        }
+
+        Changed = Route->Metric != Metric;
+        Route->Metric = Metric;
+        Status = STATUS_SUCCESS;
+        break;
+    }
+    TcpipReleaseSpinLock(&FIBLock, OldIrql);
+    if (Changed)
+        TiSignalChange();
+    return Status;
+}
+
+
 NTSTATUS RouterSetRouteV4(PIP4_ROUTE_INFO Info)
 {
     NTSTATUS Status = STATUS_NOT_FOUND;
