@@ -136,12 +136,12 @@ static void TestRanges(void)
             const SIZE_T End = (Tests[i].Offset + Tests[i].Size) & ~(SIZE_T)(PAGE_SIZE - 1);
 
             ok(Base == Memory + Start && Size == End - Start, "0x%lx+0x%lx: returned 0x%Ix+0x%Ix\n", Tests[i].Offset,
-               Tests[i].Size, (SIZE_T)((BYTE *)Base - Memory), Size);
+               Tests[i].Size, (size_t)((BYTE *)Base - Memory), (size_t)Size);
         }
         else
         {
             ok(Base == Memory + Tests[i].Offset && Size == Tests[i].Size, "0x%lx+0x%lx: a refused call returned 0x%Ix+0x%Ix\n",
-               Tests[i].Offset, Tests[i].Size, (SIZE_T)((BYTE *)Base - Memory), Size);
+               Tests[i].Offset, Tests[i].Size, (size_t)((BYTE *)Base - Memory), (size_t)Size);
         }
         Kept = UndoEach(Memory, 6);
         ok(Kept == Tests[i].Pages, "0x%lx+0x%lx: reset the pages 0x%lx, not 0x%lx\n", Tests[i].Offset, Tests[i].Size, Kept,
