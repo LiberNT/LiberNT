@@ -1478,6 +1478,78 @@ GpuVaPteIndexFor(
     return (ULONG)((Va >> GpuVaLevelShift(Adapter, Level)) & (GpuVaEntriesPerTable(Adapter, Level) - 1ULL));
 }
 
+static BOOLEAN
+GpuVaTableHasChanges(
+    _In_ CONST DXGKRNL_GPUVA_PAGE_TABLE *Table)
+{
+    return Table->PlacementPending || Table->InitialUpdatePending || Table->DirtyEndIndex != 0;
+}
+
+static VOID
+GpuVaQueueTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    PLIST_ENTRY Before;
+
+    ASSERT(GpuVaTableHasChanges(Table));
+    if (Table->Changed)
+        return;
+    for (Before = Process->GpuVaChangedTableList.Blink; Before != &Process->GpuVaChangedTableList; Before = Before->Blink)
+    {
+        ULONG Index = CONTAINING_RECORD(Before, DXGKRNL_GPUVA_PAGE_TABLE, ChangedListEntry)->Index;
+
+        ASSERT(Index != Table->Index);
+        if (Index < Table->Index)
+            break;
+    }
+    InsertHeadList(Before, &Table->ChangedListEntry);
+    Table->Changed = TRUE;
+    Process->GpuVaChangedTableCount++;
+    ASSERT(Process->GpuVaChangedTableCount <= Process->GpuVaPageTableCount);
+}
+
+static VOID
+GpuVaSettleTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    if (!Table->Changed || GpuVaTableHasChanges(Table))
+        return;
+    ASSERT(Process->GpuVaChangedTableCount != 0);
+    RemoveEntryList(&Table->ChangedListEntry);
+    Table->Changed = FALSE;
+    Process->GpuVaChangedTableCount--;
+    ASSERT((Process->GpuVaChangedTableCount == 0) == !!IsListEmpty(&Process->GpuVaChangedTableList));
+}
+
+static PDXGKRNL_GPUVA_PAGE_TABLE
+GpuVaNextTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ BOOLEAN All,
+    _In_opt_ PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    PLIST_ENTRY Entry;
+
+    if (All)
+    {
+        Entry = Table != NULL ? Table->PageTableListEntry.Flink : Process->GpuVaPageTableList.Flink;
+        return Entry != &Process->GpuVaPageTableList ? CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry) : NULL;
+    }
+    ASSERT(Table == NULL || Table->Changed);
+    Entry = Table != NULL ? Table->ChangedListEntry.Flink : Process->GpuVaChangedTableList.Flink;
+    return Entry != &Process->GpuVaChangedTableList ? CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, ChangedListEntry) : NULL;
+}
+
+static ULONG
+GpuVaSnapshotCapacity(
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    if (Process->PageTableResendSpan || Process->GpuVaChangedTableCount > Process->GpuVaPageTableCount / 2)
+        return Process->GpuVaPageTableCount;
+    return max(2 * Process->GpuVaChangedTableCount, 1);
+}
+
 /*
  * GpuVaAllocPageTable
  * Allocate one software page table plus its tracking object and link it
@@ -1612,7 +1684,9 @@ GpuVaAllocPageTable(
     Table->PlacementPending = Table->SegmentId != 0;
 
     InsertTailList(&Process->GpuVaPageTableList, &Table->PageTableListEntry);
+    Table->Index = Process->GpuVaPageTableCount;
     Process->GpuVaPageTableCount++;
+    GpuVaQueueTable(Process, Table);
     Process->GpuVaPageTableBytes += Charge;
     return Table;
 }
@@ -1805,6 +1879,8 @@ GpuVaFreePageTables(
     }
     Process->GpuVaPageTableCount = 0;
     Process->GpuVaPageTableBytes = 0;
+    InitializeListHead(&Process->GpuVaChangedTableList);
+    Process->GpuVaChangedTableCount = 0;
     Process->hRootPageTable = NULL;
     Process->RootPageTableEntries = 0;
     Process->RootPageTableProgrammed = FALSE;
@@ -1944,6 +2020,7 @@ GpuVaNotifyPageTableUpdate(
         if (StartIndex + Count > Table->DirtyEndIndex)
             Table->DirtyEndIndex = StartIndex + Count;
     }
+    GpuVaQueueTable(Process, Table);
     InterlockedIncrement(&Process->PageTableUpdateSequence);
     if (!Process->PageTableUpdatePending)
     {
@@ -2246,7 +2323,6 @@ DxgkGpuVaPlacePendingPageTables(
     for (;;)
     {
         PDXGKRNL_GPUVA_PAGE_TABLE Table = NULL;
-        PLIST_ENTRY Entry;
         ULONG SegmentId;
         ULONG Bytes;
         ULONG Alignment;
@@ -2259,19 +2335,10 @@ DxgkGpuVaPlacePendingPageTables(
         BOOLEAN CpuAccess;
 
         ExAcquireFastMutex(&Process->GpuVaLock);
-        for (Entry = Process->GpuVaPageTableList.Flink;
-             Entry != &Process->GpuVaPageTableList;
-             Entry = Entry->Flink)
+        do
         {
-            PDXGKRNL_GPUVA_PAGE_TABLE Candidate =
-                CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
-
-            if (Candidate->PlacementPending)
-            {
-                Table = Candidate;
-                break;
-            }
-        }
+            Table = GpuVaNextTable(Process, FALSE, Table);
+        } while (Table != NULL && !Table->PlacementPending);
         if (Table == NULL)
         {
             ExReleaseFastMutex(&Process->GpuVaLock);
@@ -2338,6 +2405,7 @@ DxgkGpuVaPlacePendingPageTables(
         Table->MiniportDeviceHandle = MiniportDeviceHandle;
         Table->PagingVa = PagingVa;
         Table->PlacementPending = FALSE;
+        GpuVaSettleTable(Process, Table);
         if (Table->Parent != NULL)
         {
             GpuVaLinkChildEntry(Table->Parent, Table->ParentIndex, Table);
@@ -2488,6 +2556,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * so acquire that identity before publishing any parent or root address. */
     for (;;)
     {
+        PDXGKRNL_GPUVA_PAGE_TABLE Table, Next;
         PLIST_ENTRY Entry;
         BOOLEAN AwaitPlacement = FALSE;
 
@@ -2516,7 +2585,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             }
             goto Complete;
         }
-        TableCapacity = Process->GpuVaPageTableCount;
+        TableCapacity = Process->GpuVaPageTableCount != 0 ? GpuVaSnapshotCapacity(Process) : 0;
         ExReleaseFastMutex(&Process->GpuVaLock);
 
         if (TableCapacity == 0 ||
@@ -2538,19 +2607,15 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
 
         ExAcquireFastMutex(&Process->GpuVaLock);
         ResendSpan = Process->PageTableResendSpan;
-        for (Entry = Process->GpuVaPageTableList.Flink;
-             Entry != &Process->GpuVaPageTableList && !AwaitPlacement;
-             Entry = Entry->Flink)
+        for (Table = GpuVaNextTable(Process, ResendSpan, NULL); Table != NULL && !AwaitPlacement; Table = GpuVaNextTable(Process, ResendSpan, Table))
         {
-            PDXGKRNL_GPUVA_PAGE_TABLE Table = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
-
             AwaitPlacement = DxgkGpuVaCoreTableSnapshot(Table->PlacementPending,
                                                         Table->InitialUpdatePending,
                                                         ResendSpan,
                                                         Table->DirtyEndIndex > Table->DirtyStartIndex) ==
                              DxgkGpuVaTableSnapshotAwaitPlacement;
         }
-        if (AwaitPlacement || Process->GpuVaPageTableCount > TableCapacity)
+        if (AwaitPlacement || GpuVaSnapshotCapacity(Process) > TableCapacity)
         {
             ExReleaseFastMutex(&Process->GpuVaLock);
             ExFreePoolWithTag(Tables, TAG_DXGK_GPUVA_PT);
@@ -2570,13 +2635,9 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             Status = STATUS_DATA_ERROR;
             goto Complete;
         }
-        for (Entry = Process->GpuVaPageTableList.Flink;
-             Entry != &Process->GpuVaPageTableList;
-             Entry = Entry->Flink)
+        for (Table = GpuVaNextTable(Process, ResendSpan, NULL); Table != NULL; Table = GpuVaNextTable(Process, ResendSpan, Table))
         {
-            PDXGKRNL_GPUVA_PAGE_TABLE Leaf = CONTAINING_RECORD(Entry,
-                                                               DXGKRNL_GPUVA_PAGE_TABLE,
-                                                               PageTableListEntry);
+            PDXGKRNL_GPUVA_PAGE_TABLE Leaf = Table;
             BOOLEAN Holds64K;
 
             if (Leaf->Level != 0 || Leaf->Parent == NULL ||
@@ -2596,11 +2657,8 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
                                              Leaf->CoverageBase);
         }
         TableCount = 0;
-        for (Entry = Process->GpuVaPageTableList.Flink;
-             Entry != &Process->GpuVaPageTableList;
-             Entry = Entry->Flink)
+        for (Table = GpuVaNextTable(Process, ResendSpan, NULL); Table != NULL; Table = Next)
         {
-            PDXGKRNL_GPUVA_PAGE_TABLE Table;
             ULONGLONG EntryCoverage;
             ULONGLONG TableCoverage;
             ULONGLONG TableEnd;
@@ -2612,12 +2670,10 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             BOOLEAN DualHalf;
             DXGK_GPUVA_TABLE_SNAPSHOT Describe;
 
+            ASSERT(TableCount < TableCapacity);
             if (TableCount >= TableCapacity)
                 break;
-            Table = CONTAINING_RECORD(
-                Entry,
-                DXGKRNL_GPUVA_PAGE_TABLE,
-                PageTableListEntry);
+            Next = GpuVaNextTable(Process, ResendSpan, Table);
             EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
             if (Table->EntryCount > MAXULONGLONG / EntryCoverage ||
                 Table->CoverageBase > MAXULONGLONG -
@@ -2700,6 +2756,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
             Tables[TableCount].InitialUpdatePending = Table->InitialUpdatePending;
             Table->DirtyStartIndex = 0;
             Table->DirtyEndIndex = 0;
+            GpuVaSettleTable(Process, Table);
             TableCount++;
         }
         /* Preserve protection for reservations too: zero PTEs have no backing
@@ -3035,6 +3092,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
     {
         if (Tables[TableIndex].InitialUpdatePending)
             Tables[TableIndex].Table->InitialUpdatePending = FALSE;
+        GpuVaSettleTable(Process, Tables[TableIndex].Table);
     }
     ExReleaseFastMutex(&Process->GpuVaLock);
     goto Complete;
@@ -3057,6 +3115,7 @@ Requeue:
                 Table->DirtyStartIndex = min(Table->DirtyStartIndex, Tables[ReleaseIndex].StartIndex);
                 Table->DirtyEndIndex = max(Table->DirtyEndIndex, Tables[ReleaseIndex].EndIndex);
             }
+            GpuVaQueueTable(Process, Table);
         }
         ExReleaseFastMutex(&Process->GpuVaLock);
     }
@@ -3825,6 +3884,8 @@ DxgkGpuVaCreateProcess(
     Process->RootPageTableEntries = 0;
     Process->RootPageTableProgrammed = FALSE;
     InitializeListHead(&Process->GpuVaPageTableList);
+    InitializeListHead(&Process->GpuVaChangedTableList);
+    Process->GpuVaChangedTableCount = 0;
     Process->GpuVaPageTableCount = 0;
     Process->GpuVaPageTableBytes = 0;
     Process->GpuVaPageTableBudget = min(GPUVA_MAX_PAGE_TABLE_BUDGET,
@@ -4654,7 +4715,10 @@ GpuVaMarkTablesLostLocked(
          Entry != &Process->GpuVaPageTableList;
          Entry = Entry->Flink)
     {
-        CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->InitialUpdatePending = TRUE;
+        PDXGKRNL_GPUVA_PAGE_TABLE Table = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry);
+
+        Table->InitialUpdatePending = TRUE;
+        GpuVaQueueTable(Process, Table);
     }
     InterlockedIncrement(&Process->PageTableUpdateSequence);
     Process->PageTableUpdatePending = TRUE;

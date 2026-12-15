@@ -2077,6 +2077,12 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
 
+    LIST_ENTRY                  ChangedListEntry;
+    BOOLEAN                     Changed;
+
+    /* Position in GpuVaPageTableList, which only grows before teardown. */
+    ULONG                       Index;
+
     /* 0 = leaf (maps 4KB pages), PageTableLevelCount-1 = root. */
     ULONG                       Level;
 
@@ -2275,6 +2281,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPageTableList;
+    LIST_ENTRY                  GpuVaChangedTableList;
+    ULONG                       GpuVaChangedTableCount;
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
