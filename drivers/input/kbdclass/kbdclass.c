@@ -1113,7 +1113,7 @@ ClassCancelWaitWake(
 		/* The request is not here yet, and is turned back when it comes, or it has ended already */
 		WakeState = InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_CANCELLING, CLASS_WAKE_ARMED);
 		if (WakeState != CLASS_WAKE_SENT)
-			return WakeState == CLASS_WAKE_ARMED;
+			return WakeState != CLASS_WAKE_IDLE;
 	} while (InterlockedCompareExchange(&DeviceExtension->WakeState, CLASS_WAKE_STOPPING, CLASS_WAKE_SENT) != CLASS_WAKE_SENT);
 
 	IoCancelIrp(DeviceExtension->WakeIrp);
