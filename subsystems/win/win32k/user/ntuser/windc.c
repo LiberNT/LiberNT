@@ -1406,6 +1406,11 @@ NtUserGetDCEx(HWND hWnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
       }
   }
   Ret = UserGetDCEx(Wnd, ClipRegion, Flags);
+  if (Ret != NULL && Wnd != NULL && (Flags & DCX_WINDOW) &&
+      Wnd->spwndParent == UserGetDesktopWindow() && UserDpiIsVirtualWindow(Wnd))
+  {
+      UserDpiBeginUserWindowDC(Wnd, Ret);
+  }
 
 Exit:
   TRACE("Leave NtUserGetDCEx, ret=%p\n", Ret);

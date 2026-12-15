@@ -291,6 +291,20 @@ NtUserCallOneParam(
             Result = UserUnregisterPowerSettingNotification((ULONG)Param);
             break;
 
+        case ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE:
+        {
+            BOOL Active = (Param != 0);
+            BOOL Current = gpsi && ((gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE) != 0);
+
+            if (gspv.bThemeActive != Active || Current != Active)
+            {
+                gspv.bThemeActive = Active;
+                InitMetrics();
+            }
+            Result = Active;
+            break;
+        }
+
         case ONEPARAM_ROUTINE_POSTQUITMESSAGE:
         {
             PTHREADINFO pti;

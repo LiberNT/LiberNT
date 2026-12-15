@@ -490,9 +490,11 @@ NtGdiBitBlt(
     IntCompositionPrepareScreenRead(hDCSrc);
 
     BOOL bRtlDest = FALSE;
+    BOOL bScaledDest = FALSE;
     PDC pdcPeek;
 
-    /* An RTL destination needs the mirroring-capable stretch path */
+    /* An RTL or scaled (e.g. MM_ANISOTROPIC DPI-virtualized) destination needs
+     * the mirroring/scaling-capable stretch path rather than 1:1 IntEngBitBlt. */
     pdcPeek = DC_LockDc(hDCDest);
     if (!pdcPeek)
     {
@@ -500,9 +502,12 @@ NtGdiBitBlt(
         return FALSE;
     }
     bRtlDest = (pdcPeek->pdcattr->dwLayout & LAYOUT_RTL) != 0;
+    bScaledDest = (hDCSrc != NULL) &&
+                  (pdcPeek->pdcattr->iMapMode != MM_TEXT ||
+                   pdcPeek->pdcattr->iGraphicsMode == GM_ADVANCED);
     DC_UnlockDc(pdcPeek);
 
-    if ((dwRop & CAPTUREBLT) || bRtlDest)
+    if ((dwRop & CAPTUREBLT) || bRtlDest || bScaledDest)
     {
        return NtGdiStretchBlt(hDCDest,
                               XDest,
