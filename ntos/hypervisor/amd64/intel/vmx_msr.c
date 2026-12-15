@@ -362,6 +362,19 @@ vmx_msr_guest_init(struct vmx *vmx, struct vmx_vcpu *vcpu)
 	return;
 }
 
+#ifdef __REACTOS__
+/* A guest value equal to the host's is already in the processor, so neither direction writes it */
+static __inline void
+vmx_msr_switch(struct vmx_vcpu *vcpu, u_int num, int idx, bool to_guest)
+{
+	uint64_t guest = vcpu->guest_msrs[idx];
+
+	KASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL, ("guest syscall MSRs switched while preemptible"));
+	if (guest != host_msrs[idx])
+		wrmsr(num, to_guest ? guest : host_msrs[idx]);
+}
+#endif
+
 void
 vmx_msr_guest_enter(struct vmx_vcpu *vcpu)
 {
@@ -378,12 +391,16 @@ vmx_msr_guest_enter(struct vmx_vcpu *vcpu)
 #else
 	update_pcb_bases(curpcb);
 #endif
+#ifdef __REACTOS__
+	vmx_msr_switch(vcpu, MSR_LSTAR, IDX_MSR_LSTAR, true);
+	vmx_msr_switch(vcpu, MSR_STAR, IDX_MSR_STAR, true);
+	vmx_msr_switch(vcpu, MSR_SF_MASK, IDX_MSR_SF_MASK, true);
+#else
 	wrmsr(MSR_LSTAR, vcpu->guest_msrs[IDX_MSR_LSTAR]);
-#ifndef __REACTOS__
 	wrmsr(MSR_CSTAR, vcpu->guest_msrs[IDX_MSR_CSTAR]);
-#endif
 	wrmsr(MSR_STAR, vcpu->guest_msrs[IDX_MSR_STAR]);
 	wrmsr(MSR_SF_MASK, vcpu->guest_msrs[IDX_MSR_SF_MASK]);
+#endif
 	wrmsr(MSR_KGSBASE, vcpu->guest_msrs[IDX_MSR_KGSBASE]);
 }
 
@@ -411,12 +428,16 @@ vmx_msr_guest_exit(struct vmx_vcpu *vcpu)
 	vcpu->guest_msrs[IDX_MSR_KGSBASE] = rdmsr(MSR_KGSBASE);
 
 	/* Restore host MSRs */
+#ifdef __REACTOS__
+	vmx_msr_switch(vcpu, MSR_LSTAR, IDX_MSR_LSTAR, false);
+	vmx_msr_switch(vcpu, MSR_STAR, IDX_MSR_STAR, false);
+	vmx_msr_switch(vcpu, MSR_SF_MASK, IDX_MSR_SF_MASK, false);
+#else
 	wrmsr(MSR_LSTAR, host_msrs[IDX_MSR_LSTAR]);
-#ifndef __REACTOS__
 	wrmsr(MSR_CSTAR, host_msrs[IDX_MSR_CSTAR]);
-#endif
 	wrmsr(MSR_STAR, host_msrs[IDX_MSR_STAR]);
 	wrmsr(MSR_SF_MASK, host_msrs[IDX_MSR_SF_MASK]);
+#endif
 
 #ifdef __REACTOS__
 	wrmsr(MSR_KGSBASE, vcpu->host_kgsbase);
