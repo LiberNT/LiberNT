@@ -295,7 +295,45 @@ struct dcomp_target
 
 static const IDCompositionDeviceVtbl dcomp_device_vtbl;
 static const IDCompositionDevice3Vtbl dcomp_device3_vtbl;
-struct dcomp_device_partner_vtbl;
+struct dcomp_device_partner_vtbl
+{
+    IDCompositionDesktopDeviceVtbl desktop;
+    HRESULT (STDMETHODCALLTYPE *CreateSharedResource)(IDCompositionDesktopDevice *iface, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceHandle)(IDCompositionDesktopDevice *iface, IUnknown *resource, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResource)(IDCompositionDesktopDevice *iface, HANDLE handle, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateAnimationTrigger)(IDCompositionDesktopDevice *iface, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateGradientSurface)(IDCompositionDesktopDevice *iface, UINT width, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, UINT extend, IDCompositionSurface **out, UINT *offset);
+    HRESULT (STDMETHODCALLTYPE *EnableWhitePixelOptimization)(IDCompositionDesktopDevice *iface, BOOL enable);
+    HRESULT (STDMETHODCALLTYPE *OfferSurfaceResources)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *ReclaimSurfaceResources)(IDCompositionDesktopDevice *iface, BOOL *discarded);
+    HRESULT (STDMETHODCALLTYPE *DisableD2DStatePreservation)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *Flush)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *CreateSurfaceFromVisualSnapshot)(IDCompositionDesktopDevice *iface, IUnknown *visual, UINT width, UINT height, BOOLEAN flag, void *matrix, IUnknown **out);
+    HRESULT (STDMETHODCALLTYPE *CreateInteraction)(IDCompositionDesktopDevice *iface, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateTouchInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateTouchpadInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreatePenInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateMouseInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceWithOption)(IDCompositionDesktopDevice *iface, HANDLE handle, BOOL option, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateDesktopTree)(IDCompositionDesktopDevice *iface, LUID adapter, void **out);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchID)(IDCompositionDesktopDevice *iface, ULONG *id);
+    HRESULT (STDMETHODCALLTYPE *GetLastConfirmedBatchId)(IDCompositionDesktopDevice *iface, ULONG *id);
+};
+
+struct IDCompositionDeviceInternal2Vtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDeviceInternal2 *iface, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionDeviceInternal2 *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionDeviceInternal2 *iface);
+    HRESULT (STDMETHODCALLTYPE *HintSize)(IDCompositionDeviceInternal2 *iface, UINT width, UINT height);
+    HRESULT (STDMETHODCALLTYPE *HintTiles)(IDCompositionDeviceInternal2 *iface, const RECT *tiles, UINT count);
+    HRESULT (STDMETHODCALLTYPE *SetCommitCompletionEvent)(IDCompositionDeviceInternal2 *iface, HANDLE event);
+    HRESULT (STDMETHODCALLTYPE *TelemetrySetApplicationId)(IDCompositionDeviceInternal2 *iface, USHORT length, const WCHAR *id);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchId)(IDCompositionDeviceInternal2 *iface, ULONG *id);
+    HRESULT (STDMETHODCALLTYPE *GetFrameIdFromBatchId)(IDCompositionDeviceInternal2 *iface, ULONG id, ULONGLONG *frame);
+    HRESULT (STDMETHODCALLTYPE *CreateCaptureController)(IDCompositionDeviceInternal2 *iface, void **out);
+};
+
 static const struct dcomp_device_partner_vtbl dcomp_desktop_device_vtbl;
 static const struct IDCompositionDeviceInternal2Vtbl dcomp_internal_vtbl;
 static const IDCompositionTargetVtbl dcomp_target_vtbl;
@@ -3571,30 +3609,6 @@ static const IDCompositionDevice3Vtbl dcomp_device3_vtbl =
 
 /* ==================== private device interfaces ==================== */
 
-struct dcomp_device_partner_vtbl
-{
-    IDCompositionDesktopDeviceVtbl desktop;
-    HRESULT (STDMETHODCALLTYPE *CreateSharedResource)(IDCompositionDesktopDevice *iface, REFIID iid, void **out);
-    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceHandle)(IDCompositionDesktopDevice *iface, IUnknown *resource, void **out);
-    HRESULT (STDMETHODCALLTYPE *OpenSharedResource)(IDCompositionDesktopDevice *iface, HANDLE handle, REFIID iid, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateAnimationTrigger)(IDCompositionDesktopDevice *iface, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateGradientSurface)(IDCompositionDesktopDevice *iface, UINT width, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, UINT extend, IDCompositionSurface **out, UINT *offset);
-    HRESULT (STDMETHODCALLTYPE *EnableWhitePixelOptimization)(IDCompositionDesktopDevice *iface, BOOL enable);
-    HRESULT (STDMETHODCALLTYPE *OfferSurfaceResources)(IDCompositionDesktopDevice *iface);
-    HRESULT (STDMETHODCALLTYPE *ReclaimSurfaceResources)(IDCompositionDesktopDevice *iface, BOOL *discarded);
-    HRESULT (STDMETHODCALLTYPE *DisableD2DStatePreservation)(IDCompositionDesktopDevice *iface);
-    HRESULT (STDMETHODCALLTYPE *Flush)(IDCompositionDesktopDevice *iface);
-    HRESULT (STDMETHODCALLTYPE *CreateSurfaceFromVisualSnapshot)(IDCompositionDesktopDevice *iface, IUnknown *visual, UINT width, UINT height, BOOLEAN flag, void *matrix, IUnknown **out);
-    HRESULT (STDMETHODCALLTYPE *CreateInteraction)(IDCompositionDesktopDevice *iface, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateTouchInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateTouchpadInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreatePenInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateMouseInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT type, void **out);
-    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceWithOption)(IDCompositionDesktopDevice *iface, HANDLE handle, BOOL option, REFIID iid, void **out);
-    HRESULT (STDMETHODCALLTYPE *CreateDesktopTree)(IDCompositionDesktopDevice *iface, LUID adapter, void **out);
-    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchID)(IDCompositionDesktopDevice *iface, ULONG *id);
-    HRESULT (STDMETHODCALLTYPE *GetLastConfirmedBatchId)(IDCompositionDesktopDevice *iface, ULONG *id);
-};
 
 /* TODO: the partner methods past GetLastConfirmedBatchId are left out and the stubs below do nothing */
 static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateSharedResource(IDCompositionDesktopDevice *iface, REFIID iid, void **out)
@@ -3741,19 +3755,6 @@ static HRESULT STDMETHODCALLTYPE dcomp_partner_GetLastConfirmedBatchId(IDComposi
     return S_OK;
 }
 
-struct IDCompositionDeviceInternal2Vtbl
-{
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDeviceInternal2 *iface, REFIID iid, void **out);
-    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionDeviceInternal2 *iface);
-    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionDeviceInternal2 *iface);
-    HRESULT (STDMETHODCALLTYPE *HintSize)(IDCompositionDeviceInternal2 *iface, UINT width, UINT height);
-    HRESULT (STDMETHODCALLTYPE *HintTiles)(IDCompositionDeviceInternal2 *iface, const RECT *tiles, UINT count);
-    HRESULT (STDMETHODCALLTYPE *SetCommitCompletionEvent)(IDCompositionDeviceInternal2 *iface, HANDLE event);
-    HRESULT (STDMETHODCALLTYPE *TelemetrySetApplicationId)(IDCompositionDeviceInternal2 *iface, USHORT length, const WCHAR *id);
-    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchId)(IDCompositionDeviceInternal2 *iface, ULONG *id);
-    HRESULT (STDMETHODCALLTYPE *GetFrameIdFromBatchId)(IDCompositionDeviceInternal2 *iface, ULONG id, ULONGLONG *frame);
-    HRESULT (STDMETHODCALLTYPE *CreateCaptureController)(IDCompositionDeviceInternal2 *iface, void **out);
-};
 
 static inline struct dcomp_device *impl_from_IDCompositionDeviceInternal2(IDCompositionDeviceInternal2 *iface)
 {
