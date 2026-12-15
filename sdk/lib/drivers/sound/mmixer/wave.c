@@ -294,6 +294,20 @@ MMixerNextAudioDataRange(
     return MM_STATUS_UNSUCCESSFUL;
 }
 
+MIXER_STATUS
+MMixerFindAudioDataRange(
+    IN PKSMULTIPLE_ITEM MultipleItem,
+    OUT PKSDATARANGE_AUDIO * OutDataRangeAudio)
+{
+    MMIXER_RANGE_WALK Walk;
+    MIXER_STATUS Status;
+
+    Status = MMixerStartDataRangeWalk(MultipleItem, &Walk);
+    if (Status != MM_STATUS_SUCCESS)
+        return Status;
+    return MMixerNextAudioDataRange(&Walk, OutDataRangeAudio);
+}
+
 static
 VOID
 MMixerSelectPinInterface(
