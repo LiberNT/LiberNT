@@ -2109,8 +2109,8 @@ HKCU,"AppEvents\Schemes\Apps\.Default\SystemExclamation",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemExclamation\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemExclamation\.Default","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemExit",,0x00000012
-HKCU,"AppEvents\Schemes\Apps\.Default\SystemExit\.Current","",0x00020000,""
-HKCU,"AppEvents\Schemes\Apps\.Default\SystemExit\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\SystemExit\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Shutdown.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\SystemExit\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Shutdown.wav"
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemHand",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemHand\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemHand\.Default","",0x00020000,""
@@ -2121,8 +2121,8 @@ HKCU,"AppEvents\Schemes\Apps\.Default\SystemQuestion",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemQuestion\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemQuestion\.Default","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\SystemStart",,0x00000012
-HKCU,"AppEvents\Schemes\Apps\.Default\SystemStart\.Current","",0x00020000,"%SystemRoot%\media\ReactOS_Startup.wav"
-HKCU,"AppEvents\Schemes\Apps\.Default\SystemStart\.Default","",0x00020000,"%SystemRoot%\media\ReactOS_Startup.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\SystemStart\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Startup.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\SystemStart\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Startup.wav"
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogoff",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogoff\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\WindowsLogoff\.Default","",0x00020000,""
