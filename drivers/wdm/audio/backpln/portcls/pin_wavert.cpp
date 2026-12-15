@@ -554,17 +554,37 @@ CPortPinWaveRT::HandleKsProperty(
             if (Property->Flags & KSPROPERTY_TYPE_SET)
             {
                 PKSDATAFORMAT NewDataFormat;
-                ULONG Size = m_Format ? min(m_Format->FormatSize, DataFormat->FormatSize) : 0;
+                ULONG FormatSize;
+                ULONG Size;
 
+                if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(KSDATAFORMAT))
+                {
+                    Irp->IoStatus.Information = sizeof(KSDATAFORMAT);
+                    Irp->IoStatus.Status = STATUS_BUFFER_TOO_SMALL;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return STATUS_BUFFER_TOO_SMALL;
+                }
+
+                FormatSize = DataFormat->FormatSize;
+                if (FormatSize < sizeof(KSDATAFORMAT) ||
+                    FormatSize > IoStack->Parameters.DeviceIoControl.OutputBufferLength)
+                {
+                    Irp->IoStatus.Information = 0;
+                    Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return STATUS_INVALID_PARAMETER;
+                }
+
+                Size = m_Format ? min(m_Format->FormatSize, FormatSize) : 0;
                 if (m_Format && RtlCompareMemory(DataFormat, m_Format, Size) == Size)
                 {
-                    Irp->IoStatus.Information = DataFormat->FormatSize;
+                    Irp->IoStatus.Information = FormatSize;
                     Irp->IoStatus.Status = STATUS_SUCCESS;
                     IoCompleteRequest(Irp, IO_NO_INCREMENT);
                     return STATUS_SUCCESS;
                 }
 
-                NewDataFormat = (PKSDATAFORMAT)AllocateItem(NonPagedPool, DataFormat->FormatSize, TAG_PORTCLASS);
+                NewDataFormat = (PKSDATAFORMAT)AllocateItem(NonPagedPool, FormatSize, TAG_PORTCLASS);
                 if (!NewDataFormat)
                 {
                     Irp->IoStatus.Information = 0;
@@ -572,7 +592,8 @@ CPortPinWaveRT::HandleKsProperty(
                     IoCompleteRequest(Irp, IO_NO_INCREMENT);
                     return STATUS_NO_MEMORY;
                 }
-                RtlMoveMemory(NewDataFormat, DataFormat, DataFormat->FormatSize);
+                RtlMoveMemory(NewDataFormat, DataFormat, FormatSize);
+                NewDataFormat->FormatSize = FormatSize;
 
                 if (m_Stream)
                 {
