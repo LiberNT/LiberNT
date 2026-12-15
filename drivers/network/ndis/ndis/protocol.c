@@ -20,6 +20,18 @@
 LIST_ENTRY ProtocolListHead;
 KSPIN_LOCK ProtocolListLock;
 
+/* One call of a protocol's BindAdapterHandler: the context the protocol
+ * passes to NdisCompleteBindAdapter when it pends the bind */
+typedef struct _NDIS_BIND_OPERATION
+{
+    ULONG Signature;
+    KEVENT CompleteEvent;
+    volatile LONG Completed;
+    NDIS_STATUS CompletionStatus;
+} NDIS_BIND_OPERATION, *PNDIS_BIND_OPERATION;
+
+#define NDIS_BIND_OPERATION_SIGNATURE 'oBNd'
+
 #define WORKER_TEST 0
 
 typedef struct _DMA_CONTEXT {
@@ -196,25 +208,35 @@ NdisCompleteBindAdapter(
     IN  NDIS_STATUS Status,
     IN  NDIS_STATUS OpenStatus)
 /*
- * FUNCTION: Indicates a packet to bound protocols
+ * FUNCTION: Completes a bind that the protocol's BindAdapterHandler pended
  * ARGUMENTS:
- *     Adapter = Pointer to logical adapter
- *     Packet  = Pointer to packet to indicate
- * RETURNS:
- *     Status of operation
- * NOTES:
- *     - FIXME: partially-implemented
+ *     BindAdapterContext = The bind context NDIS passed to BindAdapterHandler
+ *     Status             = Final status of the bind
+ *     OpenStatus         = Status of the open the bind made, if it failed
  */
 {
-  PROTOCOL_BINDING *Protocol = (PROTOCOL_BINDING *)BindAdapterContext;
+  PNDIS_BIND_OPERATION Operation = (PNDIS_BIND_OPERATION)BindAdapterContext;
 
-  if (!NT_SUCCESS(Status)) {
-      NDIS_DbgPrint(MIN_TRACE, ("Binding failed (%x)\n", Status));
+  UNREFERENCED_PARAMETER(OpenStatus);
+
+  /* NdisRegisterProtocol keeps the protocol on the global list; only the bind
+   * that pended ends here. */
+  if (Operation == NULL || Operation->Signature != NDIS_BIND_OPERATION_SIGNATURE)
+  {
+      NDIS_DbgPrint(MIN_TRACE, ("Not the context of a pending bind\n"));
       return;
   }
 
-  /* Put protocol binding struct on global list */
-  ExInterlockedInsertTailList(&ProtocolListHead, &Protocol->ListEntry, &ProtocolListLock);
+  if (!NT_SUCCESS(Status))
+      NDIS_DbgPrint(MIN_TRACE, ("Binding failed (%x)\n", Status));
+
+  /* A second completion breaks the protocol contract; keep the first status */
+  if (InterlockedCompareExchange(&Operation->Completed, -1, 0) == 0)
+  {
+      Operation->CompletionStatus = Status;
+      InterlockedExchange(&Operation->Completed, 1);
+      KeSetEvent(&Operation->CompleteEvent, IO_NO_INCREMENT, FALSE);
+  }
 }
 
 /*
@@ -1342,8 +1364,6 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
 
     while (TRUE)
     {
-        /* BindContext is for tracking pending binding operations */
-        VOID *BindContext = 0;
         NDIS_STRING DeviceName;
         NDIS_STRING RegistryPath;
         WCHAR *RegistryPathStr = NULL;
@@ -1423,7 +1443,20 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
             BIND_HANDLER BindHandler = ProtocolCharacteristics->BindAdapterHandler;
             if(BindHandler)
             {
-                BindHandler(Status, BindContext, &DeviceName, &RegistryPath, 0);
+                NDIS_BIND_OPERATION Operation;
+
+                Operation.Signature = NDIS_BIND_OPERATION_SIGNATURE;
+                KeInitializeEvent(&Operation.CompleteEvent, NotificationEvent, FALSE);
+                Operation.Completed = 0;
+                Operation.CompletionStatus = NDIS_STATUS_PENDING;
+                BindHandler(Status, &Operation, &DeviceName, &RegistryPath, 0);
+                /* A pended bind ends when the protocol calls NdisCompleteBindAdapter */
+                if (*Status == NDIS_STATUS_PENDING)
+                {
+                    KeWaitForSingleObject(&Operation.CompleteEvent, Executive, KernelMode, FALSE, NULL);
+                    *Status = Operation.CompletionStatus;
+                }
+                Operation.Signature = 0;
                 NDIS_DbgPrint(MID_TRACE, ("%wZ's BindAdapter handler returned 0x%x for %wZ\n", &ProtocolCharacteristics->Name, *Status, &DeviceName));
             }
             else
