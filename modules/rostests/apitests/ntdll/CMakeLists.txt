@@ -75,6 +75,7 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ExFatRename.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
@@ -87,6 +88,7 @@ list(APPEND SOURCE
     LdrForwarderPath.c
     LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
+    LdrImageFileOptions.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
@@ -142,8 +144,11 @@ list(APPEND SOURCE
     NtKeDispatcherTransitions.c
     NtKeHandoff.c
     NtKeyedEvent.c
+    ChildDeviceMap.c
+    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
+    QueryDirectoryBufferProtect.c
     NtDuplicateTokenQos.c
     NtWaitForObjects.c
     NtMutant.c
@@ -165,6 +170,7 @@ list(APPEND SOURCE
     InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
+    QueryInformationBufferProtect.c
     NtQueryInformationToken.c
     NtQueryKey.c
     NtQueryObject.c
@@ -195,6 +201,7 @@ list(APPEND SOURCE
     NtSaveKey.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
+    NtSetInformationFile_Rename.c
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c

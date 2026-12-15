@@ -259,7 +259,9 @@ static BOOL CheckWinstaAttributeAccess(DWORD Access, ULONG Error) { return TRUE;
 static void UserAccessSettingsChanged(void) { }
 static void SpiFixupValues(void) { }
 static void InitMetrics(void) { }
-static BOOL SpiNotifyNCMetricsChanged(void) { return TRUE; }
+enum { SM_CYCAPTION, SM_CYMENU, SM_CXSIZEFRAME, SM_CXPADDEDBORDER };
+static INT UserGetSystemMetrics(INT Index) { return 0; }
+static BOOL SpiNotifyNCMetricsChanged(INT Caption, INT Menu, INT Border) { return TRUE; }
 static WCHAR gawcHighContrastScheme[8];
 static BOOL SpiCopyHighContrastScheme(PWSTR Target, FLONG fl) { return TRUE; }
 static BOOL SpiCaptureHighContrastScheme(PWSTR Source, FLONG fl) { return TRUE; }

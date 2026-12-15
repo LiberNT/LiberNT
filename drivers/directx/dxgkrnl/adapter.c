@@ -4066,7 +4066,16 @@ DxgkPrepareTrackedDmaBuffer(
 #endif
     if (Args->hSignalSyncObject != 0)
     {
-        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->Device, &Entry->SignalSyncObjectReference);
+        if (Args->SignalDevice != NULL)
+        {
+            if (!DxgkReferenceDevice(Args->SignalDevice))
+            {
+                DxgkCancelTrackedDmaBuffer(Entry);
+                return STATUS_DELETE_PENDING;
+            }
+            Entry->SignalDevice = Args->SignalDevice;
+        }
+        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device, &Entry->SignalSyncObjectReference);
         if (!NT_SUCCESS(Status))
         {
             DxgkCancelTrackedDmaBuffer(Entry);
@@ -4824,7 +4833,7 @@ DxgkpFreeTrackedDmaBufferEntry(
      * park without another wakeup.
      */
     if (WakeOrderedWaits)
-        DxgkContextOrderWakeDevice(Entry->Device);
+        DxgkContextOrderWakeDevice(Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device);
 
     DeviceWorkOwned = DxgkTrackedWorkCoreOwnsDeviceWork(&Entry->TrackedWork);
     ExternalCleanupOwned = DxgkTrackedWorkCoreOwnsExternalCleanup(&Entry->TrackedWork);
@@ -4923,6 +4932,8 @@ DxgkpFreeTrackedDmaBufferEntry(
     if (DeviceWorkOwned)
         DxgkDeviceWorkDestroy(Entry->DeviceWork);
     Entry->DeviceWork = NULL;
+    if (Entry->SignalDevice != NULL)
+        DxgkDereferenceDevice(Entry->SignalDevice);
     if (Entry->Device != NULL)
         DxgkDereferenceDevice(Entry->Device);
     ExFreePoolWithTag(Entry, TAG_DXGK_SUBMITDMA);
@@ -14902,6 +14913,23 @@ DxgkpCallVsyncControl(
 }
 
 static NTSTATUS
+DxgkpEnableVsyncLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeReadStateMutex(&Adapter->VsyncControlMutex) <= 0);
+
+    /* Recorded before the call, so that DxgkEndKmdExclusive cannot miss a request that it still blocked. */
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 1);
+    Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+    if (Status != STATUS_DELETE_PENDING)
+        InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
+    return Status;
+}
+
+static NTSTATUS
 DxgkpSetVsyncInterruptState(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_CRTC_VSYNC_STATE VsyncState)
@@ -14914,7 +14942,7 @@ DxgkpSetVsyncInterruptState(
         return STATUS_INVALID_PARAMETER;
 
     KeWaitForSingleObject(&Adapter->VsyncControlMutex, Executive, KernelMode, FALSE, NULL);
-    Status = DxgkpCallVsyncControl(Adapter, VsyncState);
+    Status = VsyncState == DXGK_VSYNC_ENABLE ? DxgkpEnableVsyncLocked(Adapter) : DxgkpCallVsyncControl(Adapter, VsyncState);
     /* This is the only place the vsync interrupt is turned on or off for
      * the OS, so it is the only place that can answer whether it is on. */
     if (NT_SUCCESS(Status))
@@ -14957,7 +14985,7 @@ DxgkVsyncPowerDemand(
     else if (InterlockedCompareExchange(&Adapter->VsyncPower.Saved, 0, 0) != 0)
     {
         ASSERT(InterlockedCompareExchange(&Adapter->VsyncInterruptEnabled, 0, 0) != 0);
-        Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+        Status = DxgkpEnableVsyncLocked(Adapter);
         if (NT_SUCCESS(Status))
             DxgkVsyncPowerCoreSetSaved(&Adapter->VsyncPower, FALSE);
         else
@@ -15123,6 +15151,7 @@ DxgkAdapterStart(
     DXGK_ADAPTER_START_ROLE Role;
     DXGKP_ADAPTER_START_PROGRESS Progress;
     DXGK_BOOT_SCREEN_ACTION BootScreenAction;
+    BOOLEAN         GpuMmuDeclared = FALSE;
     BOOLEAN         Restartable;
 
     PAGED_CODE();
@@ -15673,6 +15702,7 @@ DxgkAdapterStart(
                     Adapter->HighestAcceptableAddress = Caps->HighestAcceptableAddress;
                     DXGKRNL_TRACE("DxgkAdapterStart: driver caps: HighestAcceptableAddress=0x%I64x nodes=%lu scheduling=0x%08x\n",
                                 (ULONGLONG)Caps->HighestAcceptableAddress.QuadPart, Adapter->NodeCount, Caps->SchedulingCaps.Value);
+                    GpuMmuDeclared = DxgkAdapterStartDeclaresGpuMmu(Caps->MemoryManagementCaps.Value);
                     Adapter->SchedulingCaps.Value = Caps->SchedulingCaps.Value;
                     Adapter->FlipCaps.Value = Caps->FlipCaps.Value;
                     Adapter->FlipCaps.FlipImmediateMmIo =
@@ -15724,6 +15754,7 @@ DxgkAdapterStart(
     RtlZeroMemory(Adapter->PageTableLevels, sizeof(Adapter->PageTableLevels));
     if (DXGKP_GPUMMU_END_TO_END &&
         !Adapter->MiniportContext->IsDisplayOnlyDriver &&
+        GpuMmuDeclared &&
         DxgkCapsCoreInterfaceVersionAtLeast(
             Adapter->MiniportContext->InitData.s.Version,
             DXGK_CAPS_CORE_LEVEL_WDDM_2_0))
@@ -16647,7 +16678,15 @@ DxgkEndKmdExclusive(
         InterlockedExchange(&Adapter->KmdCallsBlocked, 0);
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
     if (ReopenAdmission)
+    {
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
+        if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+        {
+            DxgkVsyncPowerDemand(Adapter);
+            if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+                DxgkRearmVsyncInterrupt(Adapter);
+        }
+    }
 }
 
 static VOID
@@ -16838,6 +16877,7 @@ DxgkpAdapterStopInternal(
     DxgkpStopRuntimePowerManagement(Adapter);
 
     InterlockedExchange(&Adapter->VsyncEnableDeferred, 0);
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
     VsyncStatus =
         DxgkpSetVsyncInterruptState(
             Adapter,
@@ -18810,6 +18850,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeEvent(&Adapter->PresentStopEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter->DeviceFinishersDrainedEvent, NotificationEvent, TRUE);
 
     /* Initialise linked lists. */
     InitializeListHead(&Adapter->DeviceListHead);

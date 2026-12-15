@@ -184,6 +184,25 @@ static_assert(sizeof(NativeSharedResourceData) != sizeof(NativeSharedTextureData
         && sizeof(NativeSharedResourceData) != sizeof(DWM_DX_SHARED_SURFACE_INFO), "Shared runtime data sizes must differ");
 static HRESULT APIENTRY NativePresent(HANDLE, DXGIDDICB_PRESENT *);
 
+/* An object that was released while work of the immediate context waits for a fence. */
+class NativeRetired
+{
+public:
+    NativeRetired *next_retired = NULL;
+    bool retired = false;
+    virtual bool Reclaim() = 0;
+protected:
+    ~NativeRetired() {}
+};
+
+/* A fence wait of the immediate context that was not reached when it was queued. */
+struct NativeHold
+{
+    NativeHold *next;
+    class NativeFence *fence;
+    UINT64 value;
+};
+
 /* Weak entries preserve COM identity while an object is alive, including
  * private context bindings. Final child destruction and lookups share lock. */
 struct NativeStateCacheEntry
@@ -225,6 +244,8 @@ public:
     NativeRemovedState removed;
     IUnknown *on12 = NULL;
     class NativeFence *on12_fence = NULL;
+    NativeHold *holds = NULL;
+    NativeRetired *retired_first = NULL, *retired_last = NULL;
     UINT plane_slice = 0;
     UINT query_context = 1;
     HRESULT (WINAPI *signal_fence)(HANDLE, D3DKMT_HANDLE, UINT64) = NULL;
@@ -375,6 +396,10 @@ public:
     void ChildAddRef() { Retain(); InterlockedIncrement(&children); }
     void ChildRelease() { InterlockedDecrement(&children); MaybeDestroy(); Drop(); }
     void MaybeDestroy();
+    void HoldWork(class NativeFence *fence, UINT64 value);
+    void DropReachedHolds(bool all);
+    bool Retire(NativeRetired *object);
+    void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
     void BeginCall() { operation_error = removed.Reason(); }
@@ -1015,7 +1040,7 @@ public:
 static void NativeDropWeakBindings(NativeDevice *device, const void *object, const LONG *private_references);
 
 template<class Interface, const GUID *iid>
-class NativeChild : public Interface, public NativeAllocation
+class NativeChild : public Interface, public NativeAllocation, public NativeRetired
 {
 public:
     NativeDevice *device;
@@ -1040,15 +1065,24 @@ public:
         return static_cast<Facet *>(d3d10_facet)->Interface();
     }
     void Retain() { InterlockedIncrement(&private_references); }
+    /* A cache lookup may have taken the object back meanwhile. */
+    bool Reclaim() override
+    {
+        if (private_references) return false;
+        delete this;
+        return true;
+    }
     void Drop()
     {
         NativeDevice *owner = device;
+        if (owner->retired_first) owner->ReclaimRetired();
         {
             /* A cache lookup must not resurrect a child whose final private
              * reference is already being destroyed. ChildRelease stays outside
              * the guard because it may destroy the device and its lock. */
             NativeLock guard(owner);
             if (InterlockedDecrement(&private_references)) return;
+            if (owner->Retire(this)) return;
             delete this;
         }
         owner->ChildRelease();
@@ -1452,6 +1486,9 @@ HRESULT STDMETHODCALLTYPE NativeKeyedMutex::AcquireSync(UINT64 key, DWORD millis
     fence_value = acquire.FenceValue;
     if (sync && fence_value)
     {
+        NativeLock guard(device);
+        /* Work recorded before the wait does not depend on it, and work recorded after it has to follow it. */
+        device->context->Flush();
         HRESULT hr = device->wait_fence ? device->wait_fence(device->runtime_device, sync, fence_value) : E_NOTIMPL;
         if (FAILED(hr))
         {
@@ -3009,6 +3046,45 @@ void NativeDevice::MaybeDestroy()
         on12_fence = NULL;
         NativeDropFence(fence);
     }
+    clearing = true;
+    ReclaimRetired(true);
+    clearing = false;
+}
+
+/* The driver may finish the work that uses an object before it destroys it. While that work waits for a fence, the
+ * calling thread would wait with it, so the object is kept until the fence is reached. */
+bool NativeDevice::Retire(NativeRetired *object)
+{
+    DropReachedHolds(false);
+    if (!holds) return false;
+    if (object->retired) return true;
+    object->retired = true;
+    object->next_retired = NULL;
+    if (retired_last) retired_last->next_retired = object;
+    else retired_first = object;
+    retired_last = object;
+    return true;
+}
+
+void NativeDevice::ReclaimRetired(bool all)
+{
+    UINT reclaimed = 0;
+
+    Retain();
+    {
+        NativeLock guard(this);
+        DropReachedHolds(all);
+        while (!holds && retired_first)
+        {
+            NativeRetired *object = retired_first;
+            retired_first = object->next_retired;
+            if (!retired_first) retired_last = NULL;
+            object->retired = false;
+            if (object->Reclaim()) ++reclaimed;
+        }
+    }
+    while (reclaimed--) ChildRelease();
+    Drop();
 }
 
 ULONG STDMETHODCALLTYPE NativeDevice::Release()
@@ -6261,7 +6337,13 @@ void STDMETHODCALLTYPE NativeContext::ClearView(ID3D11View *view, const FLOAT co
     /* TODO: ClearView on video processor input/output and decoder output views */
 }
 
-void STDMETHODCALLTYPE NativeContext::Flush() { if (deferred) return; NativeLock guard(device); device->functions.pfnFlush(device->driver_device); }
+void STDMETHODCALLTYPE NativeContext::Flush()
+{
+    if (deferred) return;
+    NativeLock guard(device);
+    device->functions.pfnFlush(device->driver_device);
+    if (device->retired_first) device->ReclaimRetired();
+}
 
 D3D11_DEVICE_CONTEXT_TYPE STDMETHODCALLTYPE NativeContext::GetType() { return deferred ? D3D11_DEVICE_CONTEXT_DEFERRED : D3D11_DEVICE_CONTEXT_IMMEDIATE; }
 UINT STDMETHODCALLTYPE NativeContext::GetContextFlags() { return 0; }
@@ -8064,7 +8146,12 @@ struct NativePublishRecord
 {
     NativePublishRecord *next;
     NativeSwapChain *swapchain;
-    DWM_DX_SURFACE_EXCHANGE exchange;
+    bool composition;
+    union
+    {
+        DWM_DX_SURFACE_EXCHANGE exchange;
+        DWM_DCOMP_EXCHANGE surface;
+    };
     HANDLE completion; /* set by the kernel when the frame's GPU work retires */
     HANDLE release;    /* the chain's release event of the published buffer */
     bool busy;
@@ -8339,7 +8426,7 @@ public:
     HRESULT FillTransport(UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
-    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE &, HANDLE release);
+    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release);
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
@@ -8745,21 +8832,13 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
         req.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
     req.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
 
+    ResetEvent(release);
     if (!device->software_render)
     {
-        HANDLE gpu_done = CreateEventW(NULL, TRUE, FALSE, NULL);
-        if (gpu_done)
-        {
-            if (SUCCEEDED(device->EnqueueSetEvent(gpu_done)))
-                WaitForSingleObject(gpu_done, 5000);
-            CloseHandle(gpu_done);
-        }
-        else
-        {
-            device->context->Flush();
-        }
+        hr = QueuePublish(NULL, &req, release);
+        if (FAILED(hr)) SetEvent(release);
+        return hr;
     }
-    ResetEvent(release);
     NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
     if (status < 0)
     {
@@ -8836,8 +8915,10 @@ static BOOL CALLBACK NativeInitPublishQueue(PINIT_ONCE, void *, void **)
 
 /* Queue a retained frame whose GPU work was just flushed. The caller has
  * reset release, which marks the buffer busy until DWM lets it go. */
-HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE &exchange, HANDLE release)
+HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, const DWM_DCOMP_EXCHANGE *surface,
+        HANDLE release)
 {
+    assert(!exchange != !surface);
     InitOnceExecuteOnce(&native_publish_once, NativeInitPublishQueue, NULL, NULL);
     if (!native_publish_queue.usable) return E_OUTOFMEMORY;
     NativePublishRecord *record = NULL;
@@ -8852,7 +8933,9 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE &exchange, H
     if (FAILED(hr)) return hr;
     record->next = NULL;
     record->swapchain = this;
-    record->exchange = exchange;
+    record->composition = surface != NULL;
+    if (surface) record->surface = *surface;
+    else record->exchange = *exchange;
     record->release = release;
     EnterCriticalSection(&publish_lock);
     record->busy = true;
@@ -8872,13 +8955,17 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 {
     /* Device removal also sets the completion event. A frame whose GPU work
      * never retires is dropped rather than shown incomplete. */
-    NTSTATUS status = STATUS_TIMEOUT;
+    bool published = false;
     if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
-        status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE));
+        published = static_cast<NTSTATUS>(record->composition
+                ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
+                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
     EnterCriticalSection(&publish_lock);
-    if (status >= 0) publication = record->exchange;
-    else SetEvent(record->release);
+    assert(record->busy);
+    assert(queued_publishes);
+    if (!published) SetEvent(record->release);
+    else if (record->composition) dcomp_published = true;
+    else publication = record->exchange;
     record->busy = false;
     if (--queued_publishes == 0) SetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
@@ -9454,7 +9541,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     }
     else
     {
-        hr = QueuePublish(exchange, release);
+        hr = QueuePublish(&exchange, NULL, release);
     }
     trace_submit += NativeTraceNow() - trace_start;
     if (FAILED(hr)) SetEvent(release);

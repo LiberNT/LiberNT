@@ -251,3 +251,24 @@ DxgkFlipCoreWaitStatus(
         return STATUS_DEVICE_REMOVED;
     return STATUS_SUCCESS;
 }
+
+VOID
+DxgkFlipCoreRecordFault(
+    _Inout_ PDXGK_FLIP_FAULT_CORE Fault,
+    _In_ NTSTATUS Status,
+    _In_ LONG64 ModeSetGeneration)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    ASSERT(NT_SUCCESS(Fault->Status));
+    Fault->Status = Status;
+    Fault->ModeSetGeneration = ModeSetGeneration;
+}
+
+BOOLEAN
+DxgkFlipCoreFaultSuperseded(
+    _In_ const DXGK_FLIP_FAULT_CORE *Fault,
+    _In_ LONG64 ModeSetGeneration)
+{
+    ASSERT(ModeSetGeneration >= Fault->ModeSetGeneration);
+    return !NT_SUCCESS(Fault->Status) && Fault->ModeSetGeneration != ModeSetGeneration;
+}

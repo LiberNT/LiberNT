@@ -471,8 +471,8 @@ interface IWbemServices : IUnknown
         [in] const BSTR strNamespace,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemServices **ppWorkingNamespace,
-        [out] IWbemCallResult **ppResult);
+        [in, out, unique] IWbemServices **ppWorkingNamespace,
+        [in, out, unique] IWbemCallResult **ppResult);
 
     HRESULT CancelAsyncCall(
         [in] IWbemObjectSink *pSink);
@@ -485,8 +485,8 @@ interface IWbemServices : IUnknown
         [in] const BSTR strObjectPath,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemClassObject **ppObject,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemClassObject **ppObject,
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT GetObjectAsync(
         [in] const BSTR strObjectPath,
@@ -498,7 +498,7 @@ interface IWbemServices : IUnknown
         [in] IWbemClassObject *pObject,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT PutClassAsync(
         [in] IWbemClassObject *pObject,
@@ -510,7 +510,7 @@ interface IWbemServices : IUnknown
         [in] const BSTR strClass,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT DeleteClassAsync(
         [in] const BSTR strClass,
@@ -534,7 +534,7 @@ interface IWbemServices : IUnknown
         [in] IWbemClassObject *pInst,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT PutInstanceAsync(
         [in] IWbemClassObject *pInst,
@@ -546,7 +546,7 @@ interface IWbemServices : IUnknown
         [in] const BSTR strObjectPath,
         [in] long lFlags,
         [in] IWbemContext *pCtx,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT DeleteInstanceAsync(
         [in] const BSTR strObjectPath,
@@ -600,8 +600,8 @@ interface IWbemServices : IUnknown
         [in] long lFlags,
         [in] IWbemContext *pCtx,
         [in] IWbemClassObject *pInParams,
-        [out] IWbemClassObject **ppOutParams,
-        [out] IWbemCallResult **ppCallResult);
+        [in, out, unique] IWbemClassObject **ppOutParams,
+        [in, out, unique] IWbemCallResult **ppCallResult);
 
     HRESULT ExecMethodAsync(
         [in] const BSTR strObjectPath,

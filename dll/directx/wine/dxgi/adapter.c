@@ -85,6 +85,7 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IWineDXGIAdapter *iface)
             dxgi_close_wddm_adapter(adapter->wddm_memory_adapter);
         dxgi_status_list_cleanup(&adapter->budget_changed);
         dxgi_status_list_cleanup(&adapter->protection_teardown);
+        free(adapter->wddm_outputs);
 #endif
         dxgi_private_store_cleanup(&adapter->private_store);
         IWineDXGIFactory_Release(&adapter->factory->IWineDXGIFactory_iface);
@@ -133,6 +134,82 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetParent(IWineDXGIAdapter *iface,
     return IWineDXGIFactory_QueryInterface(&adapter->factory->IWineDXGIFactory_iface, iid, parent);
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static BOOL dxgi_adapter_add_output(struct dxgi_adapter *adapter, const WCHAR *device_name)
+{
+    struct dxgi_adapter_output *outputs;
+    unsigned int i;
+
+    for (i = 0; i < adapter->wddm_output_count; ++i)
+    {
+        if (!lstrcmpiW(adapter->wddm_outputs[i].device_name, device_name))
+        {
+            adapter->wddm_outputs[i].enumerated = TRUE;
+            return TRUE;
+        }
+    }
+    if (!(outputs = realloc(adapter->wddm_outputs, (adapter->wddm_output_count + 1) * sizeof(*outputs))))
+        return FALSE;
+    adapter->wddm_outputs = outputs;
+    lstrcpynW(outputs[i].device_name, device_name, ARRAY_SIZE(outputs[i].device_name));
+    outputs[i].enumerated = TRUE;
+    ++adapter->wddm_output_count;
+    return TRUE;
+}
+
+static void dxgi_adapter_move_primary_output_first(struct dxgi_adapter *adapter)
+{
+    struct dxgi_adapter_output primary;
+    unsigned int i;
+
+    for (i = 0; i < adapter->wddm_output_count; ++i)
+    {
+        if (!dxgi_wddm_display_is_primary(adapter->wddm_outputs[i].device_name))
+            continue;
+        primary = adapter->wddm_outputs[i];
+        memmove(&adapter->wddm_outputs[1], &adapter->wddm_outputs[0], i * sizeof(primary));
+        adapter->wddm_outputs[0] = primary;
+        break;
+    }
+}
+
+/* An adapter object keeps the outputs it enumerated when their displays leave the desktop */
+static HRESULT dxgi_adapter_get_output_name(struct dxgi_adapter *adapter, UINT output_idx,
+        WCHAR device_name[CCHDEVICENAME])
+{
+    const struct dxgi_adapter_output *output;
+    WCHAR name[CCHDEVICENAME];
+    HRESULT hr = S_OK;
+    unsigned int i;
+
+    AcquireSRWLockExclusive(&adapter->wddm_outputs_lock);
+    for (i = 0; i < adapter->wddm_output_count; ++i)
+        adapter->wddm_outputs[i].enumerated = FALSE;
+    for (i = 0; SUCCEEDED(hr = dxgi_get_wddm_output_device_name(adapter->factory, &adapter->wddm_luid, i, name)); ++i)
+    {
+        if (!dxgi_adapter_add_output(adapter, name))
+        {
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+    }
+    dxgi_adapter_move_primary_output_first(adapter);
+    for (i = 0; hr == DXGI_ERROR_NOT_FOUND && i < adapter->wddm_output_count; ++i)
+    {
+        output = &adapter->wddm_outputs[i];
+        if (!output->enumerated && !dxgi_wddm_display_is_detached(output->device_name))
+            continue;
+        if (!output_idx--)
+        {
+            lstrcpynW(device_name, output->device_name, CCHDEVICENAME);
+            hr = S_OK;
+        }
+    }
+    ReleaseSRWLockExclusive(&adapter->wddm_outputs_lock);
+    return hr;
+}
+#endif
+
 static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *iface,
         UINT output_idx, IDXGIOutput **output)
 {
@@ -159,8 +236,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
         WCHAR device_name[CCHDEVICENAME];
 
         (void)output_count;
-        if (FAILED(hr = dxgi_get_wddm_output_device_name(adapter->factory, &adapter->wddm_luid,
-                output_idx, device_name)))
+        if (FAILED(hr = dxgi_adapter_get_output_name(adapter, output_idx, device_name)))
         {
             *output = NULL;
             return hr;
@@ -635,7 +711,7 @@ static void dxgi_adapter_init(struct dxgi_adapter *adapter, struct dxgi_factory 
 
 HRESULT dxgi_adapter_create(struct dxgi_factory *factory, UINT ordinal, struct dxgi_adapter **adapter)
 {
-    if (!(*adapter = malloc(sizeof(**adapter))))
+    if (!(*adapter = calloc(1, sizeof(**adapter))))
         return E_OUTOFMEMORY;
 
     dxgi_adapter_init(*adapter, factory, ordinal);

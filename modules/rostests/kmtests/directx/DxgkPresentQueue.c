@@ -832,6 +832,34 @@ TestFlipWaitStatus(VOID)
     ok_eq_hex(DxgkFlipCoreWaitStatus(TRUE, TRUE, TRUE), STATUS_DEVICE_REMOVED);
 }
 
+/* A flip that fails closes the queue of its source. A mode set starts the source
+ * again, so it opens the queue; the failure of an older mode never outlives it. */
+static VOID TestFaultEndsWithModeSet(VOID)
+{
+    DXGK_FLIP_FAULT_CORE Fault;
+
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 0), "an open queue has nothing to end");
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 1), "a mode set leaves an open queue alone");
+
+    DxgkFlipCoreRecordFault(&Fault, STATUS_IO_TIMEOUT, 3);
+    ok_eq_hex(Fault.Status, STATUS_IO_TIMEOUT);
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 3), "the mode of the failed flip stays closed");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 4), "the next mode set ends the fault");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 7), "so do several");
+
+    /* The flip was armed under mode set 4 and timed out after mode set 5. */
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    DxgkFlipCoreRecordFault(&Fault, STATUS_IO_TIMEOUT, 4);
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 5), "a mode set during the wait counts");
+
+    /* The first flip of the new mode fails too: closed again until another mode set. */
+    RtlZeroMemory(&Fault, sizeof(Fault));
+    DxgkFlipCoreRecordFault(&Fault, STATUS_UNSUCCESSFUL, 5);
+    ok_bool_false(DxgkFlipCoreFaultSuperseded(&Fault, 5), "a failure in the new mode closes the queue again");
+    ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 6), "until the next mode set");
+}
+
 START_TEST(DxgkPresentQueue)
 {
     PVOID DeviceA = (PVOID)(ULONG_PTR)0x1000;
@@ -968,4 +996,5 @@ START_TEST(DxgkPresentQueue)
     ok_eq_long(InterlockedCompareExchange(&Queue.ReleaseInsideLock, 0, 0), 0);
     DxgkPresentQueueTestContextless();
     TestFlipWaitStatus();
+    TestFaultEndsWithModeSet();
 }
