@@ -2511,7 +2511,7 @@ static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
                                         stream->rt_period_index, position.PlayOffset,
-                                        position.WriteOffset, &progress))
+                                        position.WriteOffset, notified, &progress))
         return FALSE;
 
     if (progress.advanced)
