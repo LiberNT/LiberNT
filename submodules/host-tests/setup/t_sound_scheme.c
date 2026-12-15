@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The startup and shutdown sounds the default user and Setup set are PCM waves the build ships
+ * PURPOSE:     Every system sound the default user and Setup set is a LiberNT PCM wave the build ships
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -103,6 +103,7 @@ int main(void)
 {
     static const char *const Events[] = { "SystemStart", "SystemExit" };
     char *Hive, Path[512], Event[128], Where[256];
+    const char *Line;
     size_t i, j;
 
     Hive = ReadText(SOURCE_ROOT "/image/data/hivedef.inf");
@@ -120,24 +121,40 @@ int main(void)
             const char *Value = j ? ".Default" : ".Current";
             BOOL Present = HiveValue(Hive, Events[i], Value, Path, sizeof(Path)) != NULL;
 
-            CHECK(Present, "the default user hive has no %s\\%s", Events[i], Value);
-            if (!Present)
-                continue;
-            snprintf(Where, sizeof(Where), "the default user hive %s\\%s", Events[i], Value);
-            CheckFile(Where, Path);
+            CHECK(Present && *Path, "the default user hive gives %s\\%s no sound", Events[i], Value);
         }
         for (j = 0; j < _countof(s_DefaultSoundEvents); j++)
         {
             Narrow(s_DefaultSoundEvents[j][0], Event, sizeof(Event));
-            if (strcmp(Event, Events[i]))
-                continue;
-            Found = TRUE;
-            Narrow(s_DefaultSoundEvents[j][1], Path, sizeof(Path));
-            snprintf(Where, sizeof(Where), "setup %s", Event);
-            CheckFile(Where, Path);
+            if (!strcmp(Event, Events[i]))
+                Found = s_DefaultSoundEvents[j][1][0] != 0;
         }
-        CHECK(Found, "setup does not set %s", Events[i]);
+        CHECK(Found, "setup gives %s no sound", Events[i]);
     }
+
+    for (Line = strstr(Hive, "HKCU,\"AppEvents\\Schemes\\Apps\\"); Line; Line = strstr(Line + 1, "HKCU,\"AppEvents\\Schemes\\Apps\\"))
+    {
+        const char *Key = Line + strlen("HKCU,\""), *KeyEnd = strchr(Key, '"'), *Data;
+
+        if (!KeyEnd || strncmp(KeyEnd, "\",\"\",0x00020000,\"", 17))
+            continue;
+        Data = KeyEnd + 17;
+        snprintf(Path, sizeof(Path), "%.*s", (int)(strchr(Data, '"') - Data), Data);
+        if (!*Path)
+            continue;
+        snprintf(Where, sizeof(Where), "the default user hive %.*s", (int)(KeyEnd - Key), Key);
+        CheckFile(Where, Path);
+    }
+    for (j = 0; j < _countof(s_DefaultSoundEvents); j++)
+    {
+        if (!s_DefaultSoundEvents[j][1][0])
+            continue;
+        Narrow(s_DefaultSoundEvents[j][0], Event, sizeof(Event));
+        Narrow(s_DefaultSoundEvents[j][1], Path, sizeof(Path));
+        snprintf(Where, sizeof(Where), "setup %s", Event);
+        CheckFile(Where, Path);
+    }
+    CHECK(!strstr(Shipped, "/ReactOS_"), "a ReactOS sound is still shipped");
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
