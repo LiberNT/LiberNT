@@ -1598,11 +1598,15 @@ static BOOL shared_render_conversion_supported(const WAVEFORMATEX *client,
 
 static HRESULT shared_render_client_padding(struct reactos_stream *stream, UINT32 *padding)
 {
-    HRESULT hr = reactos_shared_render_get_padding(stream->shared_render, padding);
+    HRESULT hr;
 
+    EnterCriticalSection(&stream->lock);
+    hr = reactos_shared_render_get_padding(stream->shared_render, padding);
+    if (SUCCEEDED(hr))
+        *padding += stream->overflow_frames;
+    LeaveCriticalSection(&stream->lock);
     if (SUCCEEDED(hr))
     {
-        *padding += stream->overflow_frames;
         *padding = ((UINT64)*padding * stream->format.Format.nSamplesPerSec + stream->device_format.Format.nSamplesPerSec - 1) / stream->device_format.Format.nSamplesPerSec;
         *padding = min(*padding, stream->buffer_frames);
     }
