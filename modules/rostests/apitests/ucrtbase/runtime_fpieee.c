@@ -2427,6 +2427,61 @@ static void TriggerPackedMinMaxSingleInvalid(int Max, int Kind, int Memory)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerPackedMinMaxSingleTinyInvalid(int Max, int Memory)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned int MinDestination[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0x3f800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int MinSource[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x00000001U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int MaxDestination[4] __attribute__((aligned(16))) =
+        { 0x3fc00000U, 0xbf800000U, 0x3f800000U, 0x3f800000U };
+    static volatile unsigned int MaxSource[4] __attribute__((aligned(16))) =
+        { 0x7f800001U, 0x80000001U, 0x3f800000U, 0x3f800000U };
+    const volatile unsigned int *D = Max ? MaxDestination : MinDestination;
+    const volatile unsigned int *S = Max ? MaxSource : MinSource;
+
+    if (Memory)
+    {
+        if (Max)
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "maxps %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+        else
+            __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                                 "minps %[source], %%xmm0\n\t"
+                                 "movq %%xmm0, %[sink]"
+                                 : [sink] "=m" (DivideSink)
+                                 : [destination] "m" (D[0]), [source] "m" (S[0])
+                                 : "xmm0", "memory");
+    }
+    else if (Max)
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "maxps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+    else
+        __asm__ __volatile__("movdqa %[destination], %%xmm0\n\t"
+                             "movdqa %[source], %%xmm1\n\t"
+                             "minps %%xmm1, %%xmm0\n\t"
+                             "movq %%xmm0, %[sink]"
+                             : [sink] "=m" (DivideSink)
+                             : [destination] "m" (D[0]), [source] "m" (S[0])
+                             : "xmm0", "xmm1", "memory");
+#else
+    (void)Max;
+    (void)Memory;
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedMinMaxDoubleInvalid(int Max, int Kind, int Memory)
 {
 #if defined(_M_AMD64)
@@ -13935,7 +13990,10 @@ START_TEST(runtime_fpieee_child)
                 Kind = 2;
             else if (strstr(Mode, "both") != NULL)
                 Kind = 3;
-            TriggerPackedMinMaxSingleInvalid(Max, Kind, MemoryMode);
+            if (strstr(Mode, "tiny") != NULL)
+                TriggerPackedMinMaxSingleTinyInvalid(Max, MemoryMode);
+            else
+                TriggerPackedMinMaxSingleInvalid(Max, Kind, MemoryMode);
         }
         else if (strstr(Mode, "minpd") != NULL || strstr(Mode, "maxpd") != NULL)
         {
@@ -16710,6 +16768,10 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "maxpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:200500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:400000003fc00000:0;");
     RunFpieeeCase(ExePath, "minpslane1invalidrawkeepresume", "raw:c0000090:0:0:-1:1:0005000010000000180000001000000000000040000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000:400000003f800000:0;");
     RunFpieeeCase(ExePath, "minpsdestinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000100807f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000100807f00000000000000000000000000000000000000000000000000000000:3f8000007f800001:0;");
+    RunFpieeeCase(ExePath, "minpstinyinvalidunderflowrawexecute", "raw:c0000090:0:0:1:1:00050000100000001a000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "minpstinyinvalidunderflowrawkeepresume", "raw:c0000090:0:0:-1:1:00050000100000001a000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:13fc00000:0;");
+    RunFpieeeCase(ExePath, "maxpstinyinvalidunderflowrawexecute", "raw:c0000090:0:0:1:1:20050000100000001a000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:0:1;");
+    RunFpieeeCase(ExePath, "maxpstinyinvalidunderflowrawkeepresume", "raw:c0000090:0:0:-1:1:20050000100000001a000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:800000013fc00000:0;");
     RunFpieeeCase(ExePath, "minpsbothinvalidrawkeepresume", "raw:c0000090:0:0:-1:2:0005000010000000180000001000000000000040000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000:400000003fc00000:0;");
     RunFpieeeCase(ExePath, "memminpsinvalidrawkeepresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f8000003fc00000:0;");
     RunFpieeeCase(ExePath, "minpsinvalidssfixrawresume", "raw:c0000090:0:0:-1:1:000500001000000018000000100000000000c03f000000000000000000000000010000000000000000000000000000000100807f000000000000000000000000010000000000000000000000000000000000c03f00000000000000000000000000000000000000000000000000000000:3f80000040600000:0;");
