@@ -13,6 +13,10 @@
 #include <vector>
 #include <ntfs_linux.h>
 
+#ifdef NTFS_ROLLBACK_DRIVER
+void CheckRollbackDriver(PNtfsVolume, PNtfsFileRecord, LONGLONG, bool);
+#endif
+
 static ULONG RecordNumber;
 static unsigned RecordWrites;
 static bool Inject, FailRecovery, RecoveryWritePersists;
@@ -448,6 +452,10 @@ int main(int argc, char **argv)
     const std::vector<AllocationRun> InitialRuns = AllocatedRuns(File);
     const NtfsDirectoryEntry Initial = PayloadIndexEntry(Volume);
     RecordNumber = NtfsFileRecordGetHeader(File)->MFTRecordNumber;
+#ifdef NTFS_ROLLBACK_DRIVER
+    if (FailReads)
+        CheckRollbackDriver(Volume, File, Initial.EndOfFile, false);
+#endif
     Inject = !CountOnly;
     NTSTATUS Status;
     if (Rewrite)
@@ -463,6 +471,10 @@ int main(int argc, char **argv)
         Status = NtfsFileRecordSetCompression(File, nullptr, !OriginallyCompressed);
     }
     Inject = false;
+#ifdef NTFS_ROLLBACK_DRIVER
+    if (FailReads)
+        CheckRollbackDriver(Volume, File, Initial.EndOfFile, true);
+#endif
     if (!CountOnly)
     {
         if (FailReads)

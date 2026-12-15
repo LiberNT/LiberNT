@@ -483,18 +483,21 @@ static void RtlInitUnicodeString(PUNICODE_STRING Destination, PCWSTR Source)
 static BOOLEAN RtlEqualUnicodeString(PCUNICODE_STRING A, PCUNICODE_STRING B, BOOLEAN) { return A->Length == B->Length && std::memcmp(A->Buffer, B->Buffer, A->Length) == 0; }
 static BOOLEAN RtlPrefixUnicodeString(PCUNICODE_STRING Prefix, PCUNICODE_STRING Value, BOOLEAN) { return Prefix->Length <= Value->Length && std::memcmp(Prefix->Buffer, Value->Buffer, Prefix->Length) == 0; }
 NTSTATUS NtfsRefreshDirectoryRecord(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
+NTSTATUS NtfsTxfNormalizedName(PVolumeContextBlock, PFileContextBlock, PWCHAR, ULONG, PULONG) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+NTSTATUS NtfsReferenceNameParent(PVolumeContextBlock, PUNICODE_STRING, PStreamContextBlock*, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
+VOID NtfsDereferenceStreamContext(PVolumeContextBlock, PStreamContextBlock) {}
+NTSTATUS NtfsQueryLxMetadata(PFileContextBlock, PFILE_STAT_LX_INFORMATION) { return STATUS_SUCCESS; }
+PCUNICODE_STRING NtfsTxfDisplayName(PFileContextBlock FileCB) { return &FileCB->FileName; }
+
+#ifndef NTFS_ROLLBACK_DRIVER
 extern "C" UINT64 NtfsAttributeGetPhysicalAllocationSize(PAttribute Attribute) { return Attribute && Attribute->IsNonResident ? Attribute->NonResident.AllocatedSize : 0; }
 
 
 extern "C" PNtfsMasterFileTable NtfsVolumeGetMft(PNtfsVolume) { return nullptr; }
 extern "C" NTSTATUS NtfsMasterFileTableGetLinkShortName(PNtfsMasterFileTable, PNtfsFileRecord, ULONGLONG, PUNICODE_STRING, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-NTSTATUS NtfsTxfNormalizedName(PVolumeContextBlock, PFileContextBlock, PWCHAR, ULONG, PULONG) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-NTSTATUS NtfsReferenceNameParent(PVolumeContextBlock, PUNICODE_STRING, PStreamContextBlock*, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 extern "C" NTSTATUS NtfsMasterFileTableGetPathFromFileReference(PNtfsMasterFileTable, ULONGLONG, PWCHAR, ULONG, PULONG) { return STATUS_OBJECT_NAME_NOT_FOUND; }
 extern "C" NTSTATUS NtfsMasterFileTableGetLinkName(PNtfsMasterFileTable, PNtfsFileRecord, ULONGLONG, PUNICODE_STRING, PUNICODE_STRING) { return STATUS_OBJECT_NAME_NOT_FOUND; }
-VOID NtfsDereferenceStreamContext(PVolumeContextBlock, PStreamContextBlock) {}
 extern "C" NTSTATUS NtfsFileRecordReadReparsePoint(PNtfsFileRecord, PUCHAR, PULONG) { return STATUS_NOT_FOUND; }
-NTSTATUS NtfsQueryLxMetadata(PFileContextBlock, PFILE_STAT_LX_INFORMATION) { return STATUS_SUCCESS; }
 extern "C" NTSTATUS NtfsVolumeQueryInformation(PNtfsVolume, PNtfsVolumeInformation Information)
 {
     Information->VolumeSerialNumber = 0x12345678;
@@ -517,7 +520,6 @@ extern "C" NTSTATUS NtfsFileRecordGetCompression(PNtfsFileRecord, PWSTR, PBOOLEA
 }
 extern "C" UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 1; }
 extern "C" BOOLEAN NtfsFileRecordIsCaseSensitiveDirectory(PNtfsFileRecord) { return FALSE; }
-PCUNICODE_STRING NtfsTxfDisplayName(PFileContextBlock FileCB) { return &FileCB->FileName; }
 extern "C" NTSTATUS NtfsFileRecordCheckDurableState(PNtfsFileRecord) { return DurableStatus; }
 extern "C" NTSTATUS NtfsFileRecordGetBasicInformation(PNtfsFileRecord, PNtfsFileBasicInformation Information)
 {
@@ -533,8 +535,7 @@ extern "C" PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType,
 }
 extern "C" USHORT NtfsFileRecordGetLinkCount(PNtfsFileRecord) { return 1; }
 extern "C" ULONGLONG NtfsFileRecordGetReference(PNtfsFileRecord) { return 0x1000000000001ULL; }
-
-
+#endif
 
 static NTSTATUS FsRtlCheckOplock(...) { return STATUS_SUCCESS; }
 static void FsRtlNotifyFullChangeDirectory(...) {}
@@ -600,6 +601,68 @@ static NTSTATUS QueryStandard(VolumeContextBlock& Volume,
     return Status;
 }
 
+#ifdef NTFS_ROLLBACK_DRIVER
+#define DBG_UNREFERENCED_PARAMETER(x) ((void)(x))
+#define FSRTL_CACHE_TOP_LEVEL_IRP 1
+static void FsRtlEnterFileSystem() {}
+static void FsRtlExitFileSystem() {}
+static void IoSetTopLevelIrp(PIRP) {}
+static BOOLEAN FsRtlAreThereCurrentFileLocks(PFILE_LOCK) { return FALSE; }
+static BOOLEAN FsRtlOplockIsFastIoPossible(OPLOCK*) { return TRUE; }
+static BOOLEAN NtfsQueryOpen(PDEVICE_OBJECT, PIRP, PFILE_NETWORK_OPEN_INFORMATION) { return FALSE; }
+
+static unsigned CopyReadCalls;
+static BOOLEAN FsRtlCopyRead(PFILE_OBJECT, PLARGE_INTEGER, ULONG Length, BOOLEAN, ULONG,
+                             void *Buffer, PIO_STATUS_BLOCK IoStatus, PDEVICE_OBJECT)
+{
+    ++CopyReadCalls;
+    std::memset(Buffer, 'x', Length);
+    IoStatus->Status = STATUS_SUCCESS;
+    IoStatus->Information = Length;
+    return TRUE;
+}
+#include "../fastio.c"
+
+// Each process injects one failure. Keep the same open object and cache across it.
+void CheckRollbackDriver(PNtfsVolume Disk, PNtfsFileRecord Record, LONGLONG Size, bool Failed)
+{
+    static VolumeContextBlock Volume = {};
+    static StreamContextBlock Stream = {};
+    static FileContextBlock File = {};
+    static FILE_OBJECT Object = {};
+    if (!Failed)
+    {
+        InitializeEmptyLists(Volume);
+        Volume.DiskVolume = Disk;
+        Volume.BytesPerSector = 512;
+        Stream.FileReference = NtfsFileRecordGetReference(Record);
+        InitializeListHead(&Stream.HashEntry);
+        InitializeListHead(&Stream.NativeScb.CcbList);
+        File.FileRec = Record;
+        File.StreamCB = &Stream;
+        File.RequestedType = TypeData;
+        Object.FsContext = &Stream;
+        Object.FsContext2 = &File;
+    }
+    Check(File.FileRec == Record && Volume.DiskVolume == Disk, "rollback changed the open record");
+
+    FILE_STANDARD_INFORMATION Standard = {};
+    ULONG Length = sizeof(Standard);
+    NTSTATUS Expected = Failed ? STATUS_FILE_CORRUPT_ERROR : STATUS_SUCCESS;
+    NTSTATUS Status = QueryStandard(Volume, File, Object, Standard, Length);
+    Check(Status == Expected && Length == (Failed ? 0 : sizeof(Standard)) &&
+          Standard.EndOfFile.QuadPart == (Failed ? 0 : Size), "unexpected size query across rollback");
+
+    LARGE_INTEGER Offset = {};
+    IO_STATUS_BLOCK IoStatus = {};
+    UCHAR Byte = 0;
+    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, nullptr),
+          "fast read did not complete across rollback");
+    Check(CopyReadCalls == 1 && Byte == (Failed ? 0 : 'x') &&
+          IoStatus.Status == Expected && IoStatus.Information == (Failed ? 0 : 1),
+          "unexpected cache access across rollback");
+}
+#else
 int main()
 {
     VolumeContextBlock Volume = {};
@@ -644,3 +707,4 @@ int main()
     Check(Stream.MainResource.Acquisitions == 0, "poisoned size query leaks its stream resource");
     return 0;
 }
+#endif
