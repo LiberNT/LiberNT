@@ -29,7 +29,6 @@ fixture = r'''
 #define DPRINT1(...) ((void)0)
 #define READ_REGISTER_ULONG(p) (*(p))
 #define WRITE_REGISTER_ULONG(p, v) (*(p) = (v))
-#define KeMemoryBarrier() __sync_synchronize()
 #define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
 #define IsListEmpty(h) ((h)->Flink == (h))
 #define InsertHeadList(h, e) InsertBefore((h)->Flink, e)
@@ -42,6 +41,17 @@ typedef struct {
 } OHCI_HCD_ED, *POHCI_HCD_ED;
 typedef struct { LIST_ENTRY Link; uint32_t Type, *pNextED; } OHCI_STATIC_ED, *POHCI_STATIC_ED;
 typedef struct { POHCI_STATIC_ED HeadED; POHCI_HCD_ED HcdED; } OHCI_ENDPOINT, *POHCI_ENDPOINT;
+
+static const uint32_t *IncomingLink, *NewNextED;
+static uint32_t ExpectedSuccessor;
+static int SawPublicationBarrier;
+
+static void KeMemoryBarrier(void)
+{
+    __sync_synchronize();
+    if (*IncomingLink == ExpectedSuccessor && *NewNextED == ExpectedSuccessor)
+        SawPublicationBarrier = 1;
+}
 
 static void InsertBefore(PLIST_ENTRY Next, PLIST_ENTRY Entry)
 {
@@ -69,9 +79,20 @@ static int CheckSchedule(uint32_t Type, uint32_t Successor)
     for (unsigned i = 0; i < 3; ++i)
     {
         Ed[i].PhysicalAddress = 0x1000 + 0x40 * i;
+        Ed[i].HwED.NextED = UINT32_MAX;
         Endpoint[i].HeadED = &Head;
         Endpoint[i].HcdED = &Ed[i];
+        IncomingLink = i ? &Ed[i - 1].HwED.NextED : &First;
+        NewNextED = &Ed[i].HwED.NextED;
+        ExpectedSuccessor = Successor;
+        SawPublicationBarrier = 0;
         OHCI_InsertEndpointInSchedule(&Endpoint[i]);
+        if ((i || Type == OHCI_STATIC_ED_TYPE_INTERRUPT) && !SawPublicationBarrier)
+        {
+            printf("type %u endpoint %u: missing barrier before publishing ED with successor %#x\n",
+                   Type, i + 1, Successor);
+            return 1;
+        }
         CHECK(First == Ed[0].PhysicalAddress);
         CHECK(Head.Link.Blink == &Ed[i].HcdEDLink);
         if (i)

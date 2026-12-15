@@ -139,6 +139,7 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
         else if (HeadED->Type == OHCI_STATIC_ED_TYPE_INTERRUPT)
         {
             ED->HwED.NextED = *HeadED->pNextED;
+            KeMemoryBarrier();
             *HeadED->pNextED = ED->PhysicalAddress;
         }
         else
