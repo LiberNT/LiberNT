@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Installed KDE themes: listing, global theme selection and the default selection
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #include "lntthemep.h"
@@ -1008,7 +1009,6 @@ struct ThemeChange
 {
     WPARAM Name;
     bool Hold;
-    bool FrameChanged;
 };
 
 BOOL CALLBACK
@@ -1041,7 +1041,7 @@ TellThemeChanged(HWND Window, LPARAM Param)
 }
 
 void
-BroadcastThemeChange(bool Hold = false, bool FrameChanged = false, bool UpdateThemePalette = true)
+BroadcastThemeChange(bool Hold = false, bool UpdateThemePalette = true)
 {
     LARGE_INTEGER Now;
     UINT Fonts = 0;
@@ -1060,7 +1060,7 @@ BroadcastThemeChange(bool Hold = false, bool FrameChanged = false, bool UpdateTh
     }
     DwmSettingsNotifyThemeChange();
     QueryPerformanceCounter(&Now);
-    const ThemeChange Change = { LNT_THEME_CHANGE_NAMED | Now.LowPart, Hold, FrameChanged };
+    const ThemeChange Change = { LNT_THEME_CHANGE_NAMED | Now.LowPart, Hold };
     TellThemeChanged(GetDesktopWindow(), (LPARAM)&Change);
     EnumWindows(TellThemeChanged, (LPARAM)&Change);
     if (Hold)
@@ -1957,7 +1957,7 @@ LntThemeApplySystemTheme(PCWSTR Id)
 
         if (SUCCEEDED(Hr))
         {
-            BroadcastThemeChange(true, WasThemed != WantThemed, WantThemed);
+            BroadcastThemeChange(true, WantThemed);
             CompositionHold::Renew();
             /* Allow visible top-level windows to finish painting into their
              * redirection bitmaps behind the frozen DWM frame before unfreezing. */
