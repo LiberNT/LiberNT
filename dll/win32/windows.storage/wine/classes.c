@@ -530,7 +530,7 @@ BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgI
 {
     WCHAR key[MAX_PATH];
 
-    if (szExtension[0] != '.' ||
+    if (szExtension[0] != '.' || !_wcsicmp(szExtension, L".lnk") ||
         FAILED(StringCchPrintfW(key, _countof(key),
                                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice",
                                 szExtension)))

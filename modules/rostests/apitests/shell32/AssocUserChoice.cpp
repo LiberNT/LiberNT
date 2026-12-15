@@ -14,6 +14,9 @@
 #define CHOICE_KEY  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT L"\\UserChoice"
 #define SCHEME      L"lntuserchoice"
 #define PROGID_URL  L"LiberNT.UserChoiceTest.Url"
+#define PROGID_LNK  L"LiberNT.UserChoiceTest.Lnk"
+#define LNK_CHOICE  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.lnk\\UserChoice"
+#define EVENT_NAME  L"LiberNT.UserChoiceTest."
 #define URL_CHOICE  L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" SCHEME L"\\UserChoice"
 
 static WCHAR ExeA[MAX_PATH], ExeB[MAX_PATH];
@@ -43,6 +46,7 @@ static void cleanup(void)
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" SCHEME);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" SCHEME);
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROGID_URL);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" PROGID_LNK);
 }
 
 static void query(PCWSTR what, PWSTR command, DWORD cch, PWSTR progid, DWORD cchProgid, PWSTR current, DWORD cchCurrent)
@@ -69,18 +73,15 @@ static void query(PCWSTR what, PWSTR command, DWORD cch, PWSTR progid, DWORD cch
     reg->Release();
 }
 
-static void test_make_default(void)
+static void make_default(PCWSTR ext)
 {
-    WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], choice[MAX_PATH];
     IEnumAssocHandlers *handlers = NULL;
     IAssocHandler *handler;
     ULONG fetched;
     HRESULT hr, hrMake = E_FAIL;
-    DWORD cb;
-    LSTATUS err;
     BOOL found = FALSE;
 
-    hr = SHAssocEnumHandlers(EXT, ASSOC_FILTER_RECOMMENDED, &handlers);
+    hr = SHAssocEnumHandlers(ext, ASSOC_FILTER_RECOMMENDED, &handlers);
     ok(hr == S_OK, "SHAssocEnumHandlers hr 0x%lx\n", hr);
     while (SUCCEEDED(hr) && handlers->Next(1, &handler, &fetched) == S_OK && fetched == 1)
     {
@@ -99,6 +100,15 @@ static void test_make_default(void)
     ok(found, "the OpenWithProgids handler is not listed\n");
     trace("MakeDefault hr 0x%lx\n", hrMake);
     ok(hrMake == S_OK, "MakeDefault hr 0x%lx\n", hrMake);
+}
+
+static void test_make_default(void)
+{
+    WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], choice[MAX_PATH];
+    DWORD cb;
+    LSTATUS err;
+
+    make_default(EXT);
 
     cb = sizeof(choice);
     choice[0] = UNICODE_NULL;
@@ -187,6 +197,100 @@ static void test_url_choice(void)
     ok_long(execute_url(), 1);
 }
 
+static void get_type_name(PCWSTR file, PWSTR name, DWORD cch)
+{
+    SHFILEINFOW info = { 0 };
+
+    ok(SHGetFileInfoW(file, 0, &info, sizeof(info), SHGFI_TYPENAME) != 0, "SHGetFileInfoW failed\n");
+    lstrcpynW(name, info.szTypeName, cch);
+}
+
+static void check_shortcut(PCWSTR what, PCWSTR file, const HANDLE *events, PCWSTR type)
+{
+    WCHAR name[80];
+    HINSTANCE result;
+    DWORD wait;
+
+    ResetEvent(events[0]);
+    ResetEvent(events[1]);
+    result = ShellExecuteW(NULL, NULL, file, NULL, NULL, SW_SHOWNORMAL);
+    ok((INT_PTR)result > 32, "%ls: ShellExecuteW returned %Id\n", what, (INT_PTR)result);
+    wait = WaitForMultipleObjects(2, events, FALSE, 5000);
+    ok(wait == WAIT_OBJECT_0, "%ls: wait %lu, the target of the shortcut did not start\n", what, wait);
+    get_type_name(file, name, _countof(name));
+    ok(!lstrcmpW(name, type), "%ls: type '%ls', expected '%ls'\n", what, name, type);
+}
+
+static void test_shortcut_choice(void)
+{
+    WCHAR self[MAX_PATH], file[MAX_PATH], type[80];
+    IShellLinkW *link = NULL;
+    IPersistFile *persist = NULL;
+    HANDLE events[2];
+    BOOL created;
+    HKEY key;
+    HRESULT hr;
+    LSTATUS err;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, LNK_CHOICE, 0, KEY_READ, &key) == ERROR_SUCCESS)
+    {
+        RegCloseKey(key);
+        skip("The user already has a choice for shortcuts\n");
+        return;
+    }
+
+    GetModuleFileNameW(NULL, self, _countof(self));
+    GetTempPathW(_countof(file), file);
+    PathAppendW(file, L"LiberNT.UserChoiceTest.lnk");
+    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void **)&link);
+    ok(hr == S_OK, "CoCreateInstance hr 0x%lx\n", hr);
+    if (FAILED(hr))
+        return;
+    link->SetPath(self);
+    link->SetArguments(L"AssocUserChoice child shortcut");
+    hr = link->QueryInterface(IID_IPersistFile, (void **)&persist);
+    if (SUCCEEDED(hr))
+    {
+        hr = persist->Save(file, TRUE);
+        persist->Release();
+    }
+    link->Release();
+    ok(hr == S_OK, "Save hr 0x%lx\n", hr);
+
+    events[0] = CreateEventW(NULL, TRUE, FALSE, EVENT_NAME L"shortcut");
+    events[1] = CreateEventW(NULL, TRUE, FALSE, EVENT_NAME L"choice");
+    ok(events[0] && events[1], "CreateEventW error %lu\n", GetLastError());
+
+    get_type_name(file, type, _countof(type));
+    check_shortcut(L"no shortcut choice", file, events, type);
+
+    register_handler(PROGID_LNK, L"choice");
+    set_string(LNK_CHOICE, L"ProgId", PROGID_LNK);
+    check_shortcut(L"shortcut choice", file, events, type);
+
+    register_progid(PROGID_LNK, L"C:\\LiberNT.UserChoiceTest.Missing.exe");
+    check_shortcut(L"shortcut choice without its program", file, events, type);
+    RegDeleteTreeW(HKEY_CURRENT_USER, LNK_CHOICE);
+
+    created = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\.lnk", 0, KEY_READ, &key) != ERROR_SUCCESS;
+    if (!created)
+        RegCloseKey(key);
+    ok(RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\.lnk\\OpenWithProgids", PROGID_B, REG_NONE, NULL, 0) ==
+       ERROR_SUCCESS, "OpenWithProgids\n");
+    make_default(L".lnk");
+    err = RegGetValueW(HKEY_CURRENT_USER, LNK_CHOICE, L"ProgId", RRF_RT_REG_SZ, NULL, NULL, NULL);
+    ok(err == ERROR_FILE_NOT_FOUND, "MakeDefault on .lnk: UserChoice %ld\n", err);
+    RegDeleteTreeW(HKEY_CURRENT_USER, LNK_CHOICE);
+    if (created)
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\.lnk");
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\.lnk\\OpenWithProgids", PROGID_B);
+
+    CloseHandle(events[0]);
+    CloseHandle(events[1]);
+    DeleteFileW(file);
+}
+
 START_TEST(AssocUserChoice)
 {
     WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], key[MAX_PATH];
@@ -194,7 +298,13 @@ START_TEST(AssocUserChoice)
     int argc = winetest_get_mainargs(&argv);
 
     if (argc > 3 && !strcmp(argv[2], "child"))
+    {
+        wsprintfW(key, EVENT_NAME L"%S", argv[3]);
+        HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, key);
+        if (event)
+            SetEvent(event);
         ExitProcess(!strcmp(argv[3], "choice") ? 2 : 1);
+    }
 
     CoInitialize(NULL);
     cleanup();
@@ -225,6 +335,7 @@ START_TEST(AssocUserChoice)
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT);
     test_make_default();
     test_url_choice();
+    test_shortcut_choice();
 
     cleanup();
     CoUninitialize();
