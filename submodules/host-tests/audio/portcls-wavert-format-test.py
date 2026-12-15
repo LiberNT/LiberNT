@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check that the WaveRT pin compares a new data format with the current one correctly
+# PURPOSE:     Check how the WaveRT pin compares a new data format with the current one, and the size it trusts
 # COPYRIGHT:   Copyright 2026 LiberNT
 import argparse
 from pathlib import Path
@@ -12,6 +12,9 @@ PREFIX = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #define NTAPI
 #define IN
 #define DPRINT(...)
@@ -112,6 +115,56 @@ struct WAVE_FORMAT
     unsigned char WaveFormatEx[18];
 };
 
+static NTSTATUS SetFormatLength(CPortPinWaveRT *Pin, PKSDATAFORMAT Format, ULONG Length)
+{
+    KSPROPERTY Property = { KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET };
+    IRP Irp = {};
+
+    FormatStatus = STATUS_SUCCESS;
+    Irp.UserBuffer = Format;
+    Stack.Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_PROPERTY;
+    Stack.Parameters.DeviceIoControl.InputBufferLength = sizeof(Property);
+    Stack.Parameters.DeviceIoControl.OutputBufferLength = Length;
+    Stack.Parameters.DeviceIoControl.Type3InputBuffer = &Property;
+    return Pin->HandleKsProperty(&Irp);
+}
+
+/* The caller's buffer ends at an inaccessible page, as a probed buffer of that length may */
+static PKSDATAFORMAT CallerBuffer(ULONG Length)
+{
+    size_t Page = getpagesize();
+    char *Pages = (char *)mmap(NULL, 2 * Page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    mprotect(Pages + Page, Page, PROT_NONE);
+    return (PKSDATAFORMAT)memset(Pages + Page - Length, 0, Length);
+}
+
+static int Child(ULONG Length, ULONG Claimed)
+{
+    PKSDATAFORMAT Current = (PKSDATAFORMAT)calloc(1, sizeof(KSDATAFORMAT));
+    SUBDEVICE_DESCRIPTOR Descriptor = {};
+    STREAM Stream;
+    CPortPinWaveRT Pin = {};
+    PKSDATAFORMAT Format = CallerBuffer(Length < sizeof(ULONG) ? sizeof(ULONG) : Length);
+
+    Pin.m_Descriptor = &Descriptor;
+    Pin.m_Stream = &Stream;
+    Current->FormatSize = sizeof(KSDATAFORMAT);
+    Pin.m_Format = Current;
+    Format->FormatSize = Claimed;
+    return NT_SUCCESS(SetFormatLength(&Pin, Format, Length)) || Pin.m_Format != Current ? 2 : 0;
+}
+
+static void Run(ULONG Length, ULONG Claimed, const char *What)
+{
+    pid_t Pid = fork();
+    int Status;
+
+    if (!Pid)
+        _exit(Child(Length, Claimed));
+    waitpid(Pid, &Status, 0);
+    Check(WIFEXITED(Status) && WEXITSTATUS(Status) == 0, What);
+}
+
 static NTSTATUS SetFormat(CPortPinWaveRT *Pin, PKSDATAFORMAT Format)
 {
     KSPROPERTY Property = { KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET };
@@ -153,6 +206,10 @@ int main()
     Allocations = 0;
     Check(SetFormat(&Pin, &Wave.DataFormat) == STATUS_SUCCESS && Pin.m_Format == Before && Allocations == 0,
           "the format the pin already has was set again");
+
+    Run(sizeof(ULONG), sizeof(Wave), "a format was read from a buffer shorter than KSDATAFORMAT");
+    Run(sizeof(KSDATAFORMAT), sizeof(Wave), "a format was copied for more bytes than the caller's buffer holds");
+    Run(sizeof(Wave), sizeof(ULONG), "a format shorter than KSDATAFORMAT was accepted");
     printf("checks: %d failures: %d\n", Checks, Failures);
     return Failures != 0;
 }
