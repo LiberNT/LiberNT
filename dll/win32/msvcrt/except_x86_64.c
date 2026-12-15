@@ -3344,7 +3344,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 memcpy(packed_result + lane * sizeof(ULONG), &invalid_result, sizeof(ULONG));
             memset(&rec, 0, sizeof(rec));
             write_cvtps2dq_record(rec.Bytes, rounding, operation, lane_cause_flags,
-                                  enable_flags, status_flags, source_lane,
+                                  enable_flags, lane_exception_flags[lane], source_lane,
                                   (lane_cause_flags & 16) ? invalid_result : lane_results[lane]);
             write_record32(rec.Bytes, FPIEEE_RESULT_OFFSET + sizeof(ULONG),
                            single_result_residue);
