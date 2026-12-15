@@ -35,9 +35,25 @@ git_retry() {
 	done
 }
 
+is_commit() {
+	[ "${#1}" -eq 40 ] || return 1
+	case "$1" in
+		*[!0-9a-f]*) return 1 ;;
+	esac
+}
+
+# git clone takes no commit, so a feed pinned to one is fetched into an empty
+# repository.
 feed_clone() {
 	rm -rf "${3:?}"
-	git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+	if is_commit "$1"; then
+		git init --quiet "$3" &&
+			git -C "$3" remote add origin "$2" &&
+			git -C "$3" fetch --depth 1 origin "$1" &&
+			git -C "$3" checkout --quiet --detach FETCH_HEAD
+	else
+		git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+	fi
 }
 
 usage() {
