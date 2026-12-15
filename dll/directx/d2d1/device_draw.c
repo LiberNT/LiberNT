@@ -805,9 +805,6 @@ static void d2d_device_context_draw_geometry(struct d2d_device_context *render_t
     }
 }
 
-static void d2d_device_context_fill_geometry(struct d2d_device_context *render_target,
-        const struct d2d_geometry *geometry, struct d2d_brush *brush, struct d2d_brush *opacity_brush);
-
 /* A stroke with a style is the fill of the widened geometry */
 static HRESULT d2d_device_context_draw_styled_geometry(struct d2d_device_context *context, ID2D1Geometry *geometry,
         struct d2d_brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style, float scale)
