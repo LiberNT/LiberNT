@@ -130,6 +130,7 @@ struct vm
     ULONG RangeCount;
     PHV_GPA_RANGE Ranges[HV_MAXIMUM_RANGES];
     ULONG64 LockedPages;
+    ULONG ContiguousFailures;
     EX_PUSH_LOCK PciLock;
     LIST_ENTRY PciDevices;
     PIOMMU_DMA_DOMAIN DmaDomain;
