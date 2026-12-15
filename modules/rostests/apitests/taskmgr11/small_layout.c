@@ -35,6 +35,23 @@ CheckSpan(LONG Start, LONG End, int Low, int High, LONG NewStart, LONG NewEnd)
     ok(Start == NewStart && End == NewEnd, "got %ld-%ld in %d-%d, expected %ld-%ld\n", Start, End, Low, High, NewStart, NewEnd);
 }
 
+static void
+CheckPage(int Width, int Dpi)
+{
+    LONG HeaderLeft, HeaderRight, PageLeft, PageRight;
+    int Expanded;
+
+    for (Expanded = 0; Expanded <= 1; Expanded++)
+    {
+        TmHeaderSpan(Expanded, Width, Dpi, &HeaderLeft, &HeaderRight);
+        TmPageSpan(Expanded, Width, Dpi, &PageLeft, &PageRight);
+        ok(HeaderLeft > 0 && HeaderRight - HeaderLeft >= 320 && HeaderRight <= Width &&
+           PageLeft == HeaderLeft && PageRight - PageLeft >= 320 && PageRight <= Width,
+           "%d px at %d DPI, %s: the header is at %ld-%ld, the page at %ld-%ld\n", Width, Dpi,
+           Expanded ? "expanded" : "collapsed", HeaderLeft, HeaderRight, PageLeft, PageRight);
+    }
+}
+
 START_TEST(small_layout)
 {
     static const int Widths[] = { 320, 120, 80, 110, 100, 100 };
@@ -62,7 +79,15 @@ START_TEST(small_layout)
     {
         for (i = 200; i <= 2160; i += 8)
             CheckRail(i, Dpi);
+        for (i = 624; i <= 3840; i += 8)
+            CheckPage(i, Dpi);
     }
+    ok_int(TmRailWidth(0, 640, 96), 48);
+    ok_int(TmRailWidth(1, 640, 96), 170);
+    ok_int(TmRailWidth(1, 704, 96), 210);
+    ok_int(TmRailWidth(1, 640, 384), 192);
+    ok_int(TmRailWidth(1, 640, 480), 240);
+    ok_int(TmRailWidth(1, 3840, 480), 1050);
 
     ok_int(TmClampScroll(50, 300, 400), 0);
     ok_int(TmClampScroll(500, 500, 400), 100);

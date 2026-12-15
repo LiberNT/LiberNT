@@ -70,15 +70,11 @@ const WCHAR* PageTitle(int id)
 /*  Metrics                                                            */
 /* ------------------------------------------------------------------ */
 
-static int RailW(void)
+static int RailW(HWND hwnd)
 {
     RECT rc;
-
-    if (!g_app.st.navExpanded)
-        return S(48);
-    if (g_app.hFrame && GetClientRect(g_app.hFrame, &rc) && rc.right < S(704))
-        return S(170);
-    return S(210);
+    GetClientRect(hwnd, &rc);
+    return TmRailWidth(g_app.st.navExpanded, rc.right, g_app.dpi);
 }
 static int HeaderH(void)  { return S(54); }
 
@@ -114,16 +110,15 @@ static void RailItemRect(HWND hwnd, int i, RECT* r)
     r->top = rc.top + top;
     r->bottom = rc.top + bottom;
     r->left = rc.left + S(6);
-    r->right = rc.left + RailW() - S(6);
+    r->right = rc.left + RailW(hwnd) - S(6);
 }
 
 static void HeaderRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    r->left = rc.left + RailW();
+    TmHeaderSpan(g_app.st.navExpanded, rc.right, g_app.dpi, &r->left, &r->right);
     r->top = rc.top;
-    r->right = rc.right;
     r->bottom = r->top + HeaderH();
 }
 
@@ -131,9 +126,8 @@ static void PageRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    r->left = rc.left + RailW();
+    TmPageSpan(g_app.st.navExpanded, rc.right, g_app.dpi, &r->left, &r->right);
     r->top = rc.top + HeaderH();
-    r->right = rc.right - S(4);
     r->bottom = rc.bottom - S(4);
 }
 
@@ -675,7 +669,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
     FillRect32(dc, rcPaint, g_t.winBg);
 
     /* ---- nav rail ---- */
-    RECT nav = { rc.left, rc.top, rc.left + RailW(), rc.bottom };
+    RECT nav = { rc.left, rc.top, rc.left + RailW(hwnd), rc.bottom };
     RECT dirty;
     if (IntersectRect(&dirty, &nav, &rcPaint))
     {
@@ -716,7 +710,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
                         ir.left + S(19) + half, (ir.top + ir.bottom) / 2 + half };
             DrawGlyph(dc, gi, icon, sel ? g_t.textMain : g_t.textSec);
 
-            if (g_app.st.navExpanded)
+            if (nav.right - nav.left > S(48))
             {
                 RECT lr = { ir.left + S(38), ir.top, ir.right - S(6), ir.bottom };
                 DrawTextClip(dc, label, lr, sel ? g_t.fBodySemi : g_t.fBody,
@@ -761,7 +755,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
 
 static int RailHit(HWND hwnd, POINT pt)
 {
-    if (pt.x >= RailW()) return -1;
+    if (pt.x >= RailW(hwnd)) return -1;
     RECT ham;
     HamburgerRect(hwnd, &ham);
     if (PtInRect(&ham, pt)) return 100;
