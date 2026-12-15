@@ -493,8 +493,9 @@ static void UpdateStripTips(HWND hwnd)
     tool.uFlags = TTF_SUBCLASS;
     for (int i = 0; i < s_tipCount; i++)
     {
+        if (!s_strip.VisibleRect(i, &tool.rect))
+            continue;
         tool.uId = i + 1;
-        tool.rect = s_strip.b[i].r;
         tool.lpszText = s_strip.b[i].text;
         SendMessageW(s_tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
     }
@@ -519,6 +520,7 @@ static void LayoutChildren(HWND hwnd)
     RECT band = { hr.left, hr.top + S(6), hr.right - S(14), hr.top + S(6) + S(40) };
     Page* pg = g_app.page >= 0 ? s_pages[g_app.page] : NULL;
     s_strip.compact = FALSE;
+    s_strip.ClipTo(hr);
     int stripWidth = s_strip.LayoutRight(band, S(8));
     if (pg)
     {
@@ -749,10 +751,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
                 DrawTextClip(dc, pg->Title(), tr, g_t.fTitle, g_t.textMain,
                              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         }
-        int saved = SaveDC(dc);
-        IntersectClipRect(dc, hr.left, hr.top, hr.right, hr.bottom);
         s_strip.Paint(dc);
-        RestoreDC(dc, saved);
     }
 }
 

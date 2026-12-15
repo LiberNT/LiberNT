@@ -94,8 +94,22 @@ int BtnStrip::LayoutLeft(const RECT& area, int gap)
     return x - area.left;
 }
 
+void BtnStrip::ClipTo(const RECT& area)
+{
+    clip = area;
+    clipped = TRUE;
+}
+
+BOOL BtnStrip::VisibleRect(int index, RECT* visible)
+{
+    return IntersectRect(visible, &b[index].r, clipped ? &clip : &b[index].r);
+}
+
 void BtnStrip::Paint(HDC dc)
 {
+    int saved = SaveDC(dc);
+    if (clipped)
+        IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
     for (int i = 0; i < b.n; i++)
     {
         UiBtn& btn = b[i];
@@ -153,13 +167,15 @@ void BtnStrip::Paint(HDC dc)
         DrawTextClip(dc, btn.text, tr, g_t.fBody, txt,
                      DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     }
+    RestoreDC(dc, saved);
 }
 
 int BtnStrip::OnMouse(UINT msg, POINT pt)
 {
     int over = -1;
+    RECT visible;
     for (int i = 0; i < b.n; i++)
-        if (PtInRect(&b[i].r, pt)) { over = i; break; }
+        if (VisibleRect(i, &visible) && PtInRect(&visible, pt)) { over = i; break; }
 
     switch (msg)
     {
