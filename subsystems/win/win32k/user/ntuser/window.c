@@ -731,6 +731,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    /* flush the message queue */
    MsqRemoveWindowMessagesFromQueue(Window);
+   CoreMsgWindowDestroyed(Window);
+   DelegateWindowDestroyed(Window);
 
    /* from now on no messages can be sent to this window anymore */
    Window->state |= WNDS_DESTROYED;

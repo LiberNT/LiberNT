@@ -133,6 +133,8 @@ enum internal_event_message
 #define POSTEVENT_SAW 5
 #define POSTEVENT_NWE 14
 #define POSTEVENT_CMT 0x100
+#define POSTEVENT_DELEGATED 0x101
+#define POSTEVENT_PASSED 0x102
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;
@@ -159,7 +161,9 @@ MsqPeekMessage(IN PTHREADINFO pti,
 	              IN UINT QSflags,
 	              OUT LONG_PTR *ExtraInfo,
 	              OUT DWORD *dwQEvent,
-	              OUT PMSG Message);
+	              OUT PMSG Message,
+	              OUT PUSER_MESSAGE *Delegated,
+	              OUT BOOLEAN *Passed);
 BOOL APIENTRY
 co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 	                      IN BOOL Remove,
@@ -275,6 +279,23 @@ VOID FASTCALL IdlePong(VOID);
 BOOL FASTCALL co_MsqReplyMessage(LRESULT);
 VOID FASTCALL MsqWakeQueue(PTHREADINFO,DWORD,BOOL);
 VOID FASTCALL ClearMsgBitsMask(PTHREADINFO,UINT);
+VOID CoreMsgInitThread(PTHREADINFO pti);
+VOID CoreMsgCleanupThread(PTHREADINFO pti);
+VOID CoreMsgWindowDestroyed(PWND Window);
+BOOL co_CoreMsgDrainCompletions(PTHREADINFO pti);
+BOOL CoreMsgDrainsCompletions(PTHREADINFO pti);
+VOID co_CoreMsgDispatchNotifications(PTHREADINFO pti);
+BOOL CoreMsgHasRecord(VOID);
+VOID DelegateWindowDestroyed(PWND Window);
+BOOLEAN DelegateWantsPointer(PWND Window);
+VOID MsqRemovePassedMessage(PTHREADINFO pti, const MSG *Msg, LONG_PTR ExtraInfo);
+BOOLEAN DelegatePointer(PWND Window, const MSG *Msg, LONG_PTR ExtraInfo, const INPUT_MESSAGE_SOURCE *Source);
+BOOLEAN DelegateMouse(PWND Window, const MSG *Msg, LONG_PTR ExtraInfo, const INPUT_MESSAGE_SOURCE *Source);
+BOOLEAN co_DelegateRetrieve(PTHREADINFO pti, PUSER_MESSAGE Message, BOOLEAN Remove);
+PWND FASTCALL IntInputWindowFromPoint(PWND pWnd, INT x, INT y);
+PUSER_MESSAGE FASTCALL MsqLastPostedMessage(PTHREADINFO pti, HWND hwnd, UINT Message);
+VOID DelegateThreadExit(PTHREADINFO pti);
+VOID co_CoreMsgPostedRetrieved(PTHREADINFO pti, PMSG Msg);
 BOOL FASTCALL IntCallMsgFilter(LPMSG,INT);
 WPARAM FASTCALL MsqGetDownKeyState(PUSER_MESSAGE_QUEUE);
 BOOL FASTCALL IsThreadSuspended(PTHREADINFO);
