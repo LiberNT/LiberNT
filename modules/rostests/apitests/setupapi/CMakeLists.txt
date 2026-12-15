@@ -46,6 +46,7 @@ list(APPEND SOURCE
     ParentIdPrefix.c
     PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciBridgeRestart.c
     PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
