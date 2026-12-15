@@ -1741,7 +1741,8 @@ SoftGpuScanoutSetBlank(
         Copy = ExAllocatePoolWithTag(NonPagedPool, Device->ScanoutSize, SOFTGPU_POOL_TAG);
         if (Copy == NULL)
         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
+            DPRINT1("SOFTGPU: no memory to keep the picture, the screen stays on\n");
+            Status = STATUS_NOT_SUPPORTED;
             goto CleanupPointerMutex;
         }
         RtlCopyMemory(Copy, Screen, FrameSize);
