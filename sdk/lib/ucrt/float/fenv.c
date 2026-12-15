@@ -548,6 +548,28 @@ static void fenv_hw_reset(void)
         __setcsr(MXCSR_DEFAULT);
 }
 
+/* Clearing exception status must never go through a control-word write:
+ * restoring a control word that leaves an exception unmasked while its
+ * status bit is still pending redelivers the fault immediately, before
+ * the status bits can be cleared.  fnclex is a control instruction and
+ * cannot itself raise the pending fault. */
+static void fenv_hw_clearstat(void)
+{
+    unsigned int csr;
+
+#ifdef _MSC_VER
+    __asm { fnclex }
+#else
+    __asm__ __volatile__("fnclex");
+#endif
+    if (has_sse2())
+    {
+        csr = __getcsr();
+        __setcsr(csr & ~MXCSR_FLAG_MASK);
+    }
+}
+#define FENV_HW_HAS_CLEARSTAT 1
+
 #else
 
 #define FENV_UNITS 1
@@ -850,6 +872,21 @@ static unsigned int ctl_from_cw(unsigned int cw)
     return ctl;
 }
 
+#ifndef FENV_HW_HAS_CLEARSTAT
+/* Architectures without a deferred floating-point fault mechanism clear
+ * exception status through the generic exchange. */
+static void fenv_hw_clearstat(void)
+{
+    unsigned int ctl[FENV_UNITS], stat[FENV_UNITS];
+    int unit;
+
+    fenv_hw_get(ctl, stat);
+    for (unit = 0; unit < FENV_UNITS; unit++)
+        stat[unit] = 0;
+    fenv_hw_set(ctl, stat);
+}
+#endif
+
 static unsigned int sw_from_stat(unsigned int stat)
 {
     unsigned int sw = stat & FE_ALL_EXCEPT;
@@ -926,11 +963,8 @@ unsigned int __cdecl _clearfp(void)
 
     fenv_hw_get(ctl, stat);
     for (unit = 0; unit < FENV_UNITS; unit++)
-    {
         all |= sw_from_stat(stat[unit]);
-        stat[unit] = 0;
-    }
-    fenv_hw_set(ctl, stat);
+    fenv_hw_clearstat();
     return all;
 }
 
