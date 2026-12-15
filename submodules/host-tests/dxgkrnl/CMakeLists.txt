@@ -41,6 +41,8 @@ if(Python3_Interpreter_FOUND)
     endif()
     add_test(NAME dxgkrnl.v3d42_power COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/v3d42-power-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME dxgkrnl.d0_failure COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/d0-failure-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     find_program(V3D42_LLVM_READOBJ NAMES llvm-readobj)
     set(V3D42_MINIPORT "${REACTOS_HOST_SOURCE_ROOT}/output-Clang-arm64-debug/drivers/directx/rpi4v3d/rpi4v3d.sys")
     if(V3D42_LLVM_READOBJ AND EXISTS "${V3D42_MINIPORT}")
