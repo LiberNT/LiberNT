@@ -100,6 +100,7 @@ extern void func_sample_rate(void);
 extern void func_attribute_eval(void);
 extern void func_geometry_patches(void);
 extern void func_destroy_memory(void);
+extern void func_large_target(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_selection", func_adapter_selection },
@@ -201,5 +202,6 @@ const struct test winetest_testlist[] =
     { "attribute_eval", func_attribute_eval },
     { "geometry_patches", func_geometry_patches },
     { "destroy_memory", func_destroy_memory },
+    { "large_target", func_large_target },
     { 0, 0 }
 };
