@@ -19,6 +19,7 @@ list(APPEND SOURCE
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
     CharFuncs.c
+    ClassicHiDpi.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
