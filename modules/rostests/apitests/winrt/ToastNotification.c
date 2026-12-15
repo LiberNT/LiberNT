@@ -688,3 +688,167 @@ done:
     apartment_dismissed_Release(&Handler->ITypedEventHandler_iface);
     RoUninitialize();
 }
+
+static HWND ShellToastWindow;
+static WCHAR ShellToastClass[64];
+
+static void CALLBACK
+ShellToastShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[64];
+
+    if (ShellToastWindow || Object != OBJID_WINDOW || !Window || !GetClassNameW(Window, Class, ARRAYSIZE(Class)))
+        return;
+    if (wcscmp(Class, L"PlasmaNotificationPopup") && wcscmp(Class, L"LiberNTToastPopup"))
+        return;
+    ShellToastWindow = Window;
+    wcscpy(ShellToastClass, Class);
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static void
+PumpUntil(_In_ volatile LONG *Calls, _In_ HWND *Window)
+{
+    MSG Message;
+
+    while ((Calls && !*Calls) || (Window && !*Window))
+    {
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            break;
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+}
+
+START_TEST(ToastShell)
+{
+    struct dismissed_handler *Handler;
+    IToastNotificationManagerStatics *Statics = NULL;
+    IToastNotificationFactory *Factory = NULL;
+    IToastNotification *Toast = NULL;
+    IToastNotifier *Notifier = NULL;
+    IXmlDocument *Document = NULL;
+    EventRegistrationToken Token;
+    WCHAR AppId[96], KeyName[160], ShortcutPath[MAX_PATH], Previous[MAX_PATH];
+    DWORD PreviousSize = sizeof(Previous);
+    BOOL Registered = FALSE, Subscribed = FALSE, Shortcut = FALSE, HadPrevious;
+    HWINEVENTHOOK Hook = NULL;
+    HKEY Key, Theme = NULL;
+    RECT Rect;
+    INT Dpi, Grid, X, Y;
+    HSTRING Id;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_SINGLETHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+    Handler = calloc(1, sizeof(*Handler));
+    ok(Handler != NULL, "Cannot allocate the handler\n");
+    if (!Handler)
+    {
+        RoUninitialize();
+        return;
+    }
+    Handler->ITypedEventHandler_iface.lpVtbl = &apartment_dismissed_vtbl;
+    Handler->RefCount = 1;
+    Handler->OwnerThreadId = GetCurrentThreadId();
+    Handler->Reason = -1;
+    Handler->RemoveResult = E_FAIL;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Theme", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Theme, NULL))
+    {
+        ok(FALSE, "Cannot open the theme selection\n");
+        goto done;
+    }
+    HadPrevious = !RegQueryValueExW(Theme, L"PlasmaStyle", NULL, NULL, (LPBYTE)Previous, &PreviousSize);
+    RegSetValueExW(Theme, L"PlasmaStyle", 0, REG_SZ, (const BYTE *)L"default", sizeof(L"default"));
+
+    swprintf(AppId, ARRAYSIZE(AppId), L"LiberNT.ApiTest.ToastShell.%lu", GetCurrentProcessId());
+    swprintf(KeyName, ARRAYSIZE(KeyName), L"Software\\Classes\\AppUserModelId\\%ls", AppId);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, KeyName, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL))
+    {
+        ok(FALSE, "Cannot register the test application ID\n");
+        goto restore;
+    }
+    RegSetValueExW(Key, L"DisplayName", 0, REG_SZ, (const BYTE *)L"LiberNT shell toast test",
+                   sizeof(L"LiberNT shell toast test"));
+    RegCloseKey(Key);
+    Registered = TRUE;
+    Shortcut = CreateAppShortcut(ShortcutPath, AppId);
+    ok(Shortcut, "Cannot create the test application shortcut\n");
+    if (!Shortcut) goto restore;
+
+    hr = GetFactory(RuntimeClass_Windows_UI_Notifications_ToastNotificationManager,
+                    &IID_IToastNotificationManagerStatics, (void **)&Statics);
+    ok(SUCCEEDED(hr), "Toast manager activation returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    Id = CreateHString(AppId);
+    hr = IToastNotificationManagerStatics_CreateToastNotifierWithId(Statics, Id, &Notifier);
+    WindowsDeleteString(Id);
+    ok(SUCCEEDED(hr), "CreateToastNotifierWithId returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    Document = LoadToastXml();
+    if (!Document) goto restore;
+    hr = GetFactory(RuntimeClass_Windows_UI_Notifications_ToastNotification,
+                    &IID_IToastNotificationFactory, (void **)&Factory);
+    ok(SUCCEEDED(hr), "Toast factory activation returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    hr = IToastNotificationFactory_CreateToastNotification(Factory, Document, &Toast);
+    ok(SUCCEEDED(hr), "CreateToastNotification returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    hr = IToastNotification_add_Dismissed(Toast, &Handler->ITypedEventHandler_iface, &Token);
+    ok(SUCCEEDED(hr), "add_Dismissed returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    Subscribed = TRUE;
+    Handler->Token = Token;
+
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, ShellToastShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The window event hook could not be set, error %lu\n", GetLastError());
+    if (!Hook) goto restore;
+    hr = IToastNotifier_Show(Notifier, Toast);
+    ok(SUCCEEDED(hr), "Show returned %#lx\n", hr);
+    if (FAILED(hr)) goto restore;
+    PumpUntil(NULL, &ShellToastWindow);
+    ok(!wcscmp(ShellToastClass, L"PlasmaNotificationPopup"),
+       "Under a Plasma style the toast was shown by %ls instead of the shell's Plasma notification pop-up\n",
+       ShellToastClass);
+    ok(FindWindowW(L"LiberNTToastPopup", NULL) == NULL, "The notification platform also drew its own pop-up\n");
+    if (wcscmp(ShellToastClass, L"PlasmaNotificationPopup"))
+        goto restore;
+
+    Dpi = GetDpiForWindow(ShellToastWindow);
+    Grid = MulDiv(18, Dpi, 96);
+    GetClientRect(ShellToastWindow, &Rect);
+    X = Rect.right - MulDiv(15, Dpi, 96);
+    Y = MulDiv(15, Dpi, 96);
+    ok(Rect.right >= 18 * Grid, "The Plasma pop-up is %ld wide\n", Rect.right);
+    SendMessageW(ShellToastWindow, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(X, Y));
+    SendMessageW(ShellToastWindow, WM_LBUTTONUP, 0, MAKELPARAM(X, Y));
+    PumpUntil(&Handler->Calls, NULL);
+    ok(Handler->Calls == 1, "Dismissed called %ld times\n", Handler->Calls);
+    ok(Handler->Reason == ToastDismissalReason_UserCanceled,
+       "Closing the shell's pop-up dismissed the toast with reason %d instead of UserCanceled\n", Handler->Reason);
+
+restore:
+    if (Hook) UnhookWinEvent(Hook);
+    if (Theme)
+    {
+        if (HadPrevious)
+            RegSetValueExW(Theme, L"PlasmaStyle", 0, REG_SZ, (const BYTE *)Previous, (lstrlenW(Previous) + 1) * sizeof(WCHAR));
+        else
+            RegDeleteValueW(Theme, L"PlasmaStyle");
+        RegCloseKey(Theme);
+    }
+done:
+    if (Subscribed) IToastNotification_remove_Dismissed(Toast, Token);
+    if (Notifier && Toast) IToastNotifier_Hide(Notifier, Toast);
+    if (Toast) IToastNotification_Release(Toast);
+    if (Factory) IToastNotificationFactory_Release(Factory);
+    if (Document) IXmlDocument_Release(Document);
+    if (Notifier) IToastNotifier_Release(Notifier);
+    if (Statics) IToastNotificationManagerStatics_Release(Statics);
+    if (Shortcut) DeleteFileW(ShortcutPath);
+    if (Registered) RegDeleteKeyW(HKEY_CURRENT_USER, KeyName);
+    apartment_dismissed_Release(&Handler->ITypedEventHandler_iface);
+    RoUninitialize();
+}

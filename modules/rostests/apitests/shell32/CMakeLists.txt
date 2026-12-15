@@ -23,9 +23,12 @@ list(APPEND SOURCE
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
     CShellDesktop.cpp
+    DesktopWallpaper.cpp
+    DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
     Control_RunDLLW.cpp
     DragDrop.cpp
@@ -33,6 +36,7 @@ list(APPEND SOURCE
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
+    FolderItemsEnum.c
     FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
@@ -40,6 +44,8 @@ list(APPEND SOURCE
     ImageAssociations.cpp
     LockServer.cpp
     Int64ToString.cpp
+    FolderViewClosing.cpp
+    FolderViewResize.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
     ItemIDList.cpp
@@ -126,7 +132,7 @@ set_target_properties(shell32_apitest
 target_link_libraries(shell32_apitest wine uuid ${PSEH_LIB} cpprt atl_classes)
 set_module_type(shell32_apitest win32cui)
 target_compile_definitions(shell32_apitest PRIVATE UNICODE _UNICODE)
-add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi propsys msvcrt kernel32 ntdll)
+add_importlibs(shell32_apitest user32 gdi32 shell32 shlwapi ole32 oleaut32 advapi32 shlwapi comctl32 propsys msvcrt kernel32 ntdll)
 add_pch(shell32_apitest shelltest.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET shell32_apitest)
 

@@ -26,6 +26,13 @@
 #define BCD_DEVICE_BOOT    5
 #define BCD_DEVICE_PARTITION 6
 #define BCD_STYLE_MBR      1
+#define UPDATE_OPTION      L"HTTPSYNCURL="
+#define UPDATE_ARCHIVE     L"/sync.tar"
+#define UPDATE_SERVER      L"10.42.0.1"
+#define UPDATE_URL_CHARS   256
+#define LOAD_OPTIONS_CHARS 512
+#define UPDATE_KEY         L"SOFTWARE\\LiberNT\\BootLoader"
+#define UPDATE_VALUE       L"NetworkUpdateServer"
 #define SELFTEST_KEY       L"SOFTWARE\\LiberNT\\BootLoaderSelfTest"
 #define SELFTEST_TOKEN     L"BLSELFTEST"
 
@@ -739,6 +746,88 @@ SetKernelOptions(HKEY root, const std::wstring &id, const std::wstring &options)
                                         : WriteString(root, id, BcdLoadOptions, options));
 }
 
+#if DBG
+/* Only the loader of a debug build updates the system over the network */
+static std::wstring
+NetworkUpdateUrl(HKEY root, const std::wstring &id)
+{
+    std::wstring options = L" " + ElementString(root, id, BcdLoadOptions);
+    size_t start = options.find(L" " UPDATE_OPTION);
+
+    if (start == std::wstring::npos)
+        return std::wstring();
+    start += wcslen(L" " UPDATE_OPTION);
+    return options.substr(start, options.find(L' ', start) - start);
+}
+
+static DWORD
+SetNetworkUpdate(HKEY root, const std::wstring &id, const std::wstring &url)
+{
+    std::wstring options = ElementString(root, id, BcdLoadOptions), kept;
+    size_t start = 0, end;
+
+    for (; start < options.length(); start = end + 1)
+    {
+        end = min(options.find(L' ', start), options.length());
+        std::wstring option = options.substr(start, end - start);
+
+        if (option.empty() || !option.compare(0, wcslen(UPDATE_OPTION), UPDATE_OPTION))
+            continue;
+        kept += (kept.empty() ? L"" : L" ") + option;
+    }
+    if (!url.empty())
+        kept += (kept.empty() ? L"" : L" ") + (UPDATE_OPTION + url);
+    if (kept.length() >= LOAD_OPTIONS_CHARS)
+        return ERROR_BUFFER_OVERFLOW;
+    return SetKernelOptions(root, id, kept);
+}
+
+/* The loader resolves no names: the server is an IPv4 address, alone or in an http:// URL */
+static std::wstring
+UpdateUrlFromInput(const std::wstring &input)
+{
+    static const WCHAR Scheme[] = L"http://";
+    std::wstring url = input;
+    size_t position;
+
+    if (_wcsnicmp(url.c_str(), Scheme, wcslen(Scheme)))
+        url = Scheme + url;
+    position = wcslen(Scheme);
+    for (int part = 0; part < 4; part++)
+    {
+        size_t first = position;
+        ULONG value = 0;
+
+        while (position < url.length() && iswdigit(url[position]) && position - first < 3)
+            value = value * 10 + (url[position++] - L'0');
+        if (position == first || value > 255 || (part < 3 && (position >= url.length() || url[position++] != L'.')))
+            return std::wstring();
+    }
+    if (position < url.length() && url[position] == L':')
+    {
+        size_t first = ++position;
+        ULONG port = 0;
+
+        while (position < url.length() && iswdigit(url[position]) && position - first < 5)
+            port = port * 10 + (url[position++] - L'0');
+        if (!port || port > 65535)
+            return std::wstring();
+    }
+    if (position == url.length())
+        url += UPDATE_ARCHIVE;
+    else if (url[position] != L'/')
+        return std::wstring();
+    else if (position + 1 == url.length())
+        url += &UPDATE_ARCHIVE[1];
+    for (size_t i = 0; i < url.length(); i++)
+    {
+        if (url[i] <= L' ' || url[i] > L'~')
+            return std::wstring();
+    }
+    return url.length() < UPDATE_URL_CHARS ? url : std::wstring();
+}
+#endif
+
 static DWORD
 ExportStore(HKEY root, const std::wstring &file)
 {
@@ -830,6 +919,38 @@ Report(SettingsHost *host, DWORD error)
     host->Refresh();
 }
 
+#if DBG
+static void
+SwitchNetworkUpdate(SettingsHost *host, HKEY root, const std::wstring &id, bool enable)
+{
+    std::wstring url;
+    DWORD error;
+
+    if (enable)
+    {
+        url = ReadString(HKEY_LOCAL_MACHINE, UPDATE_KEY, UPDATE_VALUE);
+        if (url.empty())
+            url = UPDATE_SERVER;
+        if (!InputBox(host->Window(), Str(IDS_BOOT_NETUPDATE), Str(IDS_BOOT_NETUPDATE_SERVER), url))
+        {
+            host->Refresh();
+            return;
+        }
+        url = UpdateUrlFromInput(url);
+        if (url.empty())
+        {
+            Report(host, ERROR_INVALID_NETNAME);
+            return;
+        }
+        WriteString(HKEY_LOCAL_MACHINE, UPDATE_KEY, UPDATE_VALUE, url);
+    }
+    error = SetNetworkUpdate(root, id, url);
+    Report(host, error);
+    if (error == ERROR_SUCCESS)
+        PromptRestart(host->Window(), Str(IDS_BOOT_NETUPDATE_RESTART));
+}
+#endif
+
 static bool
 PickFile(HWND owner, bool save, std::wstring &path)
 {
@@ -907,7 +1028,7 @@ void
 BuildBootLoader(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
-    std::vector<std::wstring> names, timeouts;
+    std::vector<std::wstring> timeouts;
     std::vector<std::pair<bool, ULONGLONG>> timeoutValues;
     BootState state;
     HKEY root = NULL;
@@ -919,7 +1040,6 @@ BuildBootLoader(PageBuilder &page)
     if (page.Indexing)
     {
         page.Group(Str(IDS_BOOT_STARTUP));
-        page.Add(RowKind::Choice, Str(IDS_BOOT_DEFAULT), Str(IDS_BOOT_DEFAULT_DESC), L"desktop_20_regular");
         page.Add(RowKind::Choice, Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular");
         page.Group(Str(IDS_BOOT_BACKUP_GROUP));
         page.Add(RowKind::Button, Str(IDS_BOOT_EXPORT), Str(IDS_BOOT_EXPORT_DESC), L"arrow_download_20_regular");
@@ -938,8 +1058,6 @@ BuildBootLoader(PageBuilder &page)
     }
     state = ReadState(root);
 
-    for (size_t i = 0; i < state.Entries.size(); i++)
-        names.push_back(state.Entries[i].Name);
     timeoutValues.push_back(std::make_pair(true, 0ULL));
     for (size_t i = 0; i < _countof(BootTimeouts); i++)
         timeoutValues.push_back(std::make_pair(true, BootTimeouts[i]));
@@ -957,19 +1075,23 @@ BuildBootLoader(PageBuilder &page)
     }
 
     page.Group(Str(IDS_BOOT_STARTUP));
-    page.Choice(Str(IDS_BOOT_DEFAULT), Str(IDS_BOOT_DEFAULT_DESC), L"desktop_20_regular", names,
-                EntryIndex(state, state.Default),
-                [host, root, state](int index)
-                {
-                    if (index >= 0 && index < (int)state.Entries.size())
-                        Report(host, SetDefaultEntry(root, state.Entries[index].Id));
-                });
     page.Choice(Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular", timeouts, selected,
                 [host, root, timeoutValues](int index)
                 {
                     if (index >= 0 && index < (int)timeoutValues.size())
                         Report(host, SetMenuTimeout(root, !timeoutValues[index].first, timeoutValues[index].second));
                 });
+#if DBG
+    if (EntryIndex(state, state.Default) >= 0)
+    {
+        std::wstring url = NetworkUpdateUrl(root, state.Default);
+
+        /* TODO: put the UEFI network drivers on the system partition of a device whose firmware has no network support */
+        page.Toggle(Str(IDS_BOOT_NETUPDATE), url.empty() ? Str(IDS_BOOT_NETUPDATE_DESC) : url,
+                    L"arrow_download_20_regular", !url.empty(),
+                    [host, root, state](int on) { SwitchNetworkUpdate(host, root, state.Default, on != 0); });
+    }
+#endif
 
     page.Group(Str(IDS_BOOT_SYSTEMS));
     for (size_t i = 0; i < state.Entries.size(); i++)
@@ -1264,6 +1386,47 @@ TestStoreOperations(SelfTest &test, HKEY root)
                ElementString(root, copy, BcdLoadOptions) == SELFTEST_TOKEN L"=1", L"kernel options set");
     test.Check(SetKernelOptions(root, copy, std::wstring()) == ERROR_SUCCESS &&
                !ReadElement(root, copy, BcdLoadOptions, &ownType, own), L"kernel options cleared");
+#if DBG
+    {
+        static const struct
+        {
+            LPCWSTR Input;
+            LPCWSTR Url;
+        } Servers[] =
+        {
+            { L"10.42.0.1", L"http://10.42.0.1/sync.tar" },
+            { L"10.42.0.1:8080", L"http://10.42.0.1:8080/sync.tar" },
+            { L"http://10.42.0.1/", L"http://10.42.0.1/sync.tar" },
+            { L"http://10.42.0.1/n100/Sync.tar", L"http://10.42.0.1/n100/Sync.tar" },
+            { L"", L"" }, { L"server", L"" }, { L"http://server/sync.tar", L"" }, { L"10.42.0", L"" },
+            { L"10.42.0.256", L"" }, { L"10.42.0.1:0", L"" }, { L"10.42.0.1:65536", L"" }, { L"10.42.0.1x", L"" },
+            { L"https://10.42.0.1/", L"" }, { L"10.42.0.1/a b", L"" },
+        };
+        std::wstring defaultOptions = ElementString(root, defaultId, BcdLoadOptions);
+        LPCWSTR other = SELFTEST_TOKEN L"=1 DEBUGPORT=COM1";
+
+        for (size_t i = 0; i < _countof(Servers); i++)
+        {
+            std::wstring url = UpdateUrlFromInput(Servers[i].Input);
+
+            test.Check(url == Servers[i].Url, L"server \"%s\" gives \"%s\"", Servers[i].Input, url.c_str());
+        }
+        test.Check(SetKernelOptions(root, copy, other) == ERROR_SUCCESS && NetworkUpdateUrl(root, copy).empty(),
+                   L"network update is off");
+        test.Check(SetNetworkUpdate(root, copy, Servers[0].Url) == ERROR_SUCCESS &&
+                   NetworkUpdateUrl(root, copy) == Servers[0].Url &&
+                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[0].Url,
+                   L"network update on keeps the other options");
+        test.Check(SetNetworkUpdate(root, copy, Servers[1].Url) == ERROR_SUCCESS &&
+                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[1].Url,
+                   L"another server replaces the first");
+        test.Check(SetNetworkUpdate(root, copy, std::wstring()) == ERROR_SUCCESS &&
+                   ElementString(root, copy, BcdLoadOptions) == other, L"network update off restores the options");
+        test.Check(ElementString(root, defaultId, BcdLoadOptions) == defaultOptions,
+                   L"the default system keeps its options");
+        test.Check(SetKernelOptions(root, copy, std::wstring()) == ERROR_SUCCESS, L"kernel options cleared again");
+    }
+#endif
 
     defaultDevice = ElementBytes(root, defaultId, BcdOsDevice);
     GetWindowsDirectoryW(windows, _countof(windows));

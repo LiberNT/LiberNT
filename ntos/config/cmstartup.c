@@ -281,6 +281,7 @@ CmpAttachHiveFile(
                               TRUE,
                               TRUE,
                               FALSE,
+                              FALSE,
                               NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -902,8 +903,8 @@ CmpWriteVersionData(
         CmpWriteStringValue(KeyHandle, L"CurrentVersion", &Text);
     }
 
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber);
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber & 0xFFFF);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber & 0xFFFF);
     CmpWriteDwordValue(KeyHandle, L"CurrentMajorVersionNumber", NtMajorVersion);
     CmpWriteDwordValue(KeyHandle, L"CurrentMinorVersionNumber", NtMinorVersion);
     CmpWriteStringValue(KeyHandle, L"CurrentType", &KernelType);
@@ -1077,7 +1078,8 @@ CmpInitializeHiveList(VOID)
                                      &Hive,
                                      &Allocate,
                                      CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                     CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                     CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                     FALSE);
         if (!NT_SUCCESS(Status))
         {
             CmpMachineHiveNotLoaded(&HiveName, Status);

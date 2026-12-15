@@ -89,13 +89,14 @@ ServiceMainW(
         }
     }
     WaitForSingleObject(StopEvent, INFINITE);
-    ReportState(SERVICE_STOPPED, 0);
+    /* Signal first: the process may end as soon as the manager knows that the service stopped */
     Stopped = OpenEventW(EVENT_MODIFY_STATE, FALSE, RunningStoppedName);
     if (Stopped)
     {
         SetEvent(Stopped);
         CloseHandle(Stopped);
     }
+    ReportState(SERVICE_STOPPED, 0);
 }
 
 static
@@ -179,7 +180,7 @@ StopAndDelete(
     if (!Service)
         return;
     if (Stopped && ControlService(Service, SERVICE_CONTROL_STOP, &Status))
-        ok(WaitForSingleObject(Stopped, 5000) == WAIT_OBJECT_0, "The service did not report stopped\n");
+        ok(WaitForSingleObject(Stopped, 5000) == WAIT_OBJECT_0, "The service did not handle the stop\n");
     DeleteService(Service);
     CloseServiceHandle(Service);
 }
@@ -222,7 +223,7 @@ ControlWhileStartPending(
     ok(QueryServiceStatus(PendingQuery, &Status), "QueryServiceStatus failed: %lu\n", GetLastError());
     ok(Status.dwCurrentState == SERVICE_START_PENDING, "The pending service reports state %lu\n", Status.dwCurrentState);
     ok(ControlService(Running, SERVICE_CONTROL_STOP, &Status), "ControlService(STOP) failed: %lu\n", GetLastError());
-    ok(WaitForSingleObject(RunningStopped, 5000) == WAIT_OBJECT_0, "The running service did not report stopped\n");
+    ok(WaitForSingleObject(RunningStopped, 5000) == WAIT_OBJECT_0, "The running service did not handle the stop\n");
 
     /* The service manager also waits on the process: its end fails the pending start at once */
     Process = (HANDLE)(ULONG_PTR)PendingInfo->Process;

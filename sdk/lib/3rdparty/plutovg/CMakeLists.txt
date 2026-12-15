@@ -1,12 +1,15 @@
 
 list(APPEND SOURCE
     source/plutovg-blend.c
+    source/plutovg-blur.c
     source/plutovg-canvas.c
     source/plutovg-font.c
+    source/plutovg-hairline.c
     source/plutovg-matrix.c
     source/plutovg-paint.c
     source/plutovg-path.c
     source/plutovg-rasterize.c
+    source/plutovg-stroker.c
     source/plutovg-surface.c
     source/plutovg-ft-math.c
     source/plutovg-ft-raster.c
@@ -19,6 +22,9 @@ target_compile_definitions(plutovg PUBLIC PLUTOVG_BUILD_STATIC
                                    PRIVATE PLUTOVG_BUILD PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD
                                            _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 target_compile_options(plutovg PRIVATE -w)
+if(ARM64EC_RUNTIME)
+    target_compile_definitions(plutovg PRIVATE STBI_NO_SIMD)
+endif()
 add_dependencies(plutovg psdk)
 if(ARCH STREQUAL "ppc" AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     # FIXME: clang's PowerPC MI peephole pass asserts (MachineOperand::getImm) on stbi__jpeg_test above -O0

@@ -203,6 +203,9 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
         return TRUE;
 #endif
     case STATUS_INVALID_PARAMETER:
+#ifdef __REACTOS__
+    case STATUS_ACCESS_DENIED:
+#endif
         break;
     default:
         status = STATUS_INVALID_HANDLE;
@@ -945,6 +948,9 @@ static BOOL alloc_console( BOOL headless )
         CloseHandle( pi.hProcess );
         CloseHandle( pi.hThread );
     }
+    /* conhost holds the only server handle from here, so the connection fails if conhost ends before it answers */
+    CloseHandle( server );
+    server = NULL;
 #endif
 
     if (!ret || !create_console_connection_ex( console, !headless )) goto error;
@@ -964,7 +970,9 @@ static BOOL alloc_console( BOOL headless )
 #endif
 
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
+#ifndef __REACTOS__
     CloseHandle( server );
+#endif
     RtlLeaveCriticalSection( &console_section );
     SetLastError( ERROR_SUCCESS );
     return TRUE;
@@ -973,7 +981,7 @@ error:
     ERR("Can't allocate console\n");
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
     NtClose( console );
-    NtClose( server );
+    if (server) NtClose( server );
     FreeConsole();
     RtlLeaveCriticalSection( &console_section );
     return FALSE;
@@ -1019,7 +1027,7 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateConsoleScreenBuffer( DWORD access, DWORD s
     InitializeObjectAttributes( &attr, &name, 0, 0, sa ? sa->lpSecurityDescriptor : NULL );
     if (sa && sa->bInheritHandle) attr.Attributes |= OBJ_INHERIT;
 #ifdef __REACTOS__
-    status = NtCreateFile( &handle, access | SYNCHRONIZE, &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN,
+    status = NtCreateFile( &handle, access | SYNCHRONIZE, &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, share, FILE_OPEN,
                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 );
 #else
     status = NtCreateFile( &handle, access, &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN,

@@ -37,6 +37,20 @@ LANGID PsInstallUILanguageId = LANG_ENGLISH;
 /* How many characters the hexadecimal form of a locale takes, with its zero */
 #define EXP_LOCALE_DIGITS 9
 
+/* The NLS files a caller can ask for a section of */
+#define EXP_NLS_SECTION_CODEPAGE 11
+#define EXP_NLS_SECTION_NORMALIZATION 12
+#define EXP_NLS_SECTION_CASING 14
+
+/* How many characters a section or file name of an NLS file can take */
+#define EXP_NLS_NAME_LENGTH 64
+
+#define EXP_NLS_NORMALIZATION_KEY \
+    L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Nls\\Normalization"
+
+/* Room for the file name a normalization form is registered under */
+#define EXP_NLS_NORMALIZATION_INFO_SIZE 0x120
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 /*
@@ -389,6 +403,333 @@ NtQueryInstallUILanguage(
     {
         ProbeForWriteUshort(LanguageId);
         *LanguageId = Language;
+    }
+    _SEH2_EXCEPT(ExSystemExceptionFilter())
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status;
+}
+
+/* NLS SECTIONS ***************************************************************/
+
+static
+NTSTATUS
+ExpInitNlsSectionName(
+    _In_ ULONG SectionType,
+    _In_ ULONG SectionData,
+    _Out_writes_(EXP_NLS_NAME_LENGTH) PWCHAR Buffer,
+    _Out_ PUNICODE_STRING Name)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    switch (SectionType)
+    {
+        case EXP_NLS_SECTION_CODEPAGE:
+            Status = RtlStringCchPrintfW(Buffer, EXP_NLS_NAME_LENGTH, L"\\NLS\\NlsSectionCP%d", SectionData);
+            break;
+
+        case EXP_NLS_SECTION_NORMALIZATION:
+            Status = RtlStringCchPrintfW(Buffer, EXP_NLS_NAME_LENGTH, L"\\NLS\\NlsSectionNORM%.8x", SectionData);
+            break;
+
+        case EXP_NLS_SECTION_CASING:
+            Status = RtlStringCchCopyW(Buffer, EXP_NLS_NAME_LENGTH, L"\\NLS\\NlsSectionCASE");
+            break;
+
+        default:
+            return STATUS_INVALID_PARAMETER_1;
+    }
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlInitUnicodeString(Name, Buffer);
+    ASSERT(Name->Length < EXP_NLS_NAME_LENGTH * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+ExpReadNormalizationFileName(
+    _In_ ULONG Form,
+    _Out_writes_(EXP_NLS_NAME_LENGTH) PWCHAR Buffer)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(EXP_NLS_NORMALIZATION_KEY);
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    WCHAR ValueNameBuffer[EXP_LOCALE_DIGITS];
+    UNICODE_STRING ValueName;
+    ULONG InfoBuffer[EXP_NLS_NORMALIZATION_INFO_SIZE / sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)InfoBuffer;
+    HANDLE KeyHandle;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenKey(&KeyHandle, GENERIC_READ, &ObjectAttributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlInitEmptyUnicodeString(&ValueName, ValueNameBuffer, sizeof(ValueNameBuffer));
+    Status = RtlIntegerToUnicodeString(Form, 16, &ValueName);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ZwQueryValueKey(KeyHandle,
+                                 &ValueName,
+                                 KeyValuePartialInformation,
+                                 Info,
+                                 sizeof(InfoBuffer),
+                                 &Length);
+    }
+    ZwClose(KeyHandle);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Info->Type != REG_SZ)
+        return STATUS_UNSUCCESSFUL;
+
+    ASSERT(Info->DataLength <= sizeof(InfoBuffer) - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data));
+    return RtlStringCchPrintfW(Buffer,
+                               EXP_NLS_NAME_LENGTH,
+                               L"\\SystemRoot\\System32\\%.*s",
+                               (int)(Info->DataLength / sizeof(WCHAR)),
+                               (PCWSTR)Info->Data);
+}
+
+static
+NTSTATUS
+ExpInitNlsFileName(
+    _In_ ULONG SectionType,
+    _In_ ULONG SectionData,
+    _Out_writes_(EXP_NLS_NAME_LENGTH) PWCHAR Buffer,
+    _Out_ PUNICODE_STRING Name)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    switch (SectionType)
+    {
+        case EXP_NLS_SECTION_CODEPAGE:
+            Status = RtlStringCchPrintfW(Buffer, EXP_NLS_NAME_LENGTH, L"\\SystemRoot\\System32\\c_%.3d.nls", SectionData);
+            break;
+
+        case EXP_NLS_SECTION_NORMALIZATION:
+            Status = ExpReadNormalizationFileName(SectionData, Buffer);
+            break;
+
+        case EXP_NLS_SECTION_CASING:
+            Status = RtlStringCchCopyW(Buffer, EXP_NLS_NAME_LENGTH, L"\\SystemRoot\\System32\\l_intl.nls");
+            break;
+
+        default:
+            return STATUS_INVALID_PARAMETER_1;
+    }
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlInitUnicodeString(Name, Buffer);
+    ASSERT(Name->Length < EXP_NLS_NAME_LENGTH * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Creates the permanent section an NLS file is shared through, or opens the
+ * one a concurrent caller created first.
+ */
+static
+NTSTATUS
+ExpCreateNlsSection(
+    _In_ ULONG SectionType,
+    _In_ ULONG SectionData,
+    _In_ POBJECT_ATTRIBUTES SectionAttributes,
+    _Out_ PHANDLE SectionHandle)
+{
+    WCHAR FileBuffer[EXP_NLS_NAME_LENGTH];
+    UNICODE_STRING FileName;
+    OBJECT_ATTRIBUTES FileAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE FileHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ExpInitNlsFileName(SectionType, SectionData, FileBuffer, &FileName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    InitializeObjectAttributes(&FileAttributes, &FileName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&FileHandle, SYNCHRONIZE, &FileAttributes, &IoStatusBlock, FILE_SHARE_READ, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwCreateSection(SectionHandle,
+                             SECTION_MAP_READ,
+                             SectionAttributes,
+                             NULL,
+                             PAGE_READONLY,
+                             SEC_COMMIT,
+                             FileHandle);
+    ZwClose(FileHandle);
+    return Status;
+}
+
+CODE_SEG("INIT")
+BOOLEAN
+NTAPI
+ExpCreateNlsDirectory(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\NLS");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE DirectoryHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Name,
+                               OBJ_CASE_INSENSITIVE | OBJ_PERMANENT | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+    Status = ZwCreateDirectoryObject(&DirectoryHandle, DIRECTORY_ALL_ACCESS, &ObjectAttributes);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    ZwClose(DirectoryHandle);
+    return TRUE;
+}
+
+NTSTATUS
+NTAPI
+NtGetNlsSectionPtr(
+    _In_ ULONG SectionType,
+    _In_ ULONG SectionData,
+    _Out_opt_ PVOID *SectionObject,
+    _Out_opt_ PVOID *BaseAddress,
+    _Out_opt_ PSIZE_T ViewSize)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    WCHAR NameBuffer[EXP_NLS_NAME_LENGTH];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE SectionHandle;
+    PVOID Section;
+    PVOID Base = NULL;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (BaseAddress == NULL && SectionObject == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            if (BaseAddress != NULL)
+                ProbeForWritePointer(BaseAddress);
+            if (ViewSize != NULL)
+                ProbeForWriteSize_t(ViewSize);
+        }
+        _SEH2_EXCEPT(ExSystemExceptionFilter())
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+
+        /* Only kernel callers can be handed the section object itself */
+        if (SectionObject != NULL)
+            return STATUS_INVALID_PARAMETER_3;
+    }
+
+    Status = ExpInitNlsSectionName(SectionType, SectionData, NameBuffer, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Name,
+                               OBJ_CASE_INSENSITIVE | OBJ_OPENIF | OBJ_PERMANENT | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+    Status = ZwOpenSection(&SectionHandle, SECTION_MAP_READ, &ObjectAttributes);
+    if (!NT_SUCCESS(Status))
+    {
+        Status = ExpCreateNlsSection(SectionType, SectionData, &ObjectAttributes, &SectionHandle);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Status = ObReferenceObjectByHandle(SectionHandle,
+                                       SECTION_ALL_ACCESS,
+                                       MmSectionObjectType,
+                                       KernelMode,
+                                       &Section,
+                                       NULL);
+    ZwClose(SectionHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ASSERT(Section != NULL);
+
+    if (BaseAddress != NULL)
+    {
+        if (PreviousMode != KernelMode)
+        {
+            /* TODO: allocation type 0x400000 is not passed to the view mapping */
+            Status = MmMapViewOfSection(Section,
+                                        PsGetCurrentProcess(),
+                                        &Base,
+                                        0,
+                                        0,
+                                        NULL,
+                                        &Size,
+                                        ViewShare,
+                                        0,
+                                        PAGE_READONLY);
+        }
+        else
+        {
+            Status = MmMapViewInSystemSpace(Section, &Base, &Size);
+        }
+    }
+
+    if (!NT_SUCCESS(Status) || SectionObject == NULL)
+        ObDereferenceObject(Section);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ASSERT(BaseAddress == NULL || Base != NULL);
+    ASSERT(BaseAddress == NULL || Size != 0);
+
+    if (PreviousMode == KernelMode)
+    {
+        if (BaseAddress != NULL)
+            *BaseAddress = Base;
+        if (ViewSize != NULL)
+            *ViewSize = Size;
+        if (SectionObject != NULL)
+            *SectionObject = Section;
+        return Status;
+    }
+
+    ASSERT(SectionObject == NULL);
+    ASSERT(BaseAddress != NULL);
+
+    _SEH2_TRY
+    {
+        *BaseAddress = Base;
+        if (ViewSize != NULL)
+            *ViewSize = Size;
     }
     _SEH2_EXCEPT(ExSystemExceptionFilter())
     {

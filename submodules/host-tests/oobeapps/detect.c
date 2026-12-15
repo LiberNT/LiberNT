@@ -1,13 +1,17 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Every first-boot component can be detected once installed
+ * PURPOSE:     Every first-boot component can be detected once installed and declares the space its package needs
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MAX_LINES 1024
 #define MAX_LINE 512
@@ -60,6 +64,178 @@ SectionHasKey(int Section, const char *Key)
     return 0;
 }
 
+static const char *
+SectionValue(int Section, const char *Key)
+{
+    size_t Length = strlen(Key);
+    int Index;
+
+    for (Index = Section + 1; Index < LineCount && Lines[Index][0] != '['; Index++)
+    {
+        const char *Line = Lines[Index];
+
+        if (strncmp(Line, Key, Length) == 0 && (Line[Length] == '=' || isspace((unsigned char)Line[Length])))
+        {
+            Line = strchr(Line, '=');
+            if (!Line)
+                return NULL;
+            Line++;
+            while (isspace((unsigned char)*Line) || *Line == '"')
+                Line++;
+            return Line;
+        }
+    }
+    return NULL;
+}
+
+static void
+TouchFile(const char *Directory, const char *Name)
+{
+    char Path[MAX_LINE];
+    FILE *File;
+
+    snprintf(Path, sizeof(Path), "%s/%s", Directory, Name);
+    File = fopen(Path, "w");
+    if (File)
+        fclose(File);
+}
+
+/* Like Setup, which takes a component as installed when every file of its Detect entry is there */
+static int
+DetectedIn(const char *Directory, const char *Detect)
+{
+    char Files[MAX_LINE], Path[MAX_LINE * 2];
+    char *File;
+
+    snprintf(Files, sizeof(Files), "%s", Detect);
+    for (File = strtok(Files, "\", "); File; File = strtok(NULL, "\", "))
+    {
+        if (strncmp(File, "%11%\\", 5) != 0)
+            return -1;
+        snprintf(Path, sizeof(Path), "%s/%s", Directory, File + 5);
+        if (access(Path, F_OK) != 0)
+            return 0;
+    }
+    return 1;
+}
+
+static void
+CheckLlvmpipeDetection(const char *Directory, int Expected, const char *State)
+{
+    int Index;
+
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        const char *Detect;
+
+        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
+            continue;
+        Detect = SectionValue(Index, "Detect");
+        if (!Detect || DetectedIn(Directory, Detect) != Expected)
+        {
+            printf("%s: %s with %s\n", Lines[Index], Expected ? "not detected" : "detected as installed", State);
+            Failures++;
+        }
+    }
+}
+
+/* An image that ships the Basic Render Direct3D drivers without the software graphics package still offers it,
+ * and so does a system with a package from before it carried the Direct3D drivers */
+static void
+CheckSoftwareGraphicsPackage(void)
+{
+    char Directory[] = "/tmp/oobeapps-system32-XXXXXX";
+    char Path[MAX_LINE];
+    int Index, Found = 0;
+
+    if (!mkdtemp(Directory))
+    {
+        printf("cannot create a temporary system directory\n");
+        Failures++;
+        return;
+    }
+    TouchFile(Directory, "mesa_llvmpipe.dll");
+    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers");
+    TouchFile(Directory, "softgpud3d.dll");
+    CheckLlvmpipeDetection(Directory, 0, "a package that has no Direct3D drivers on an image with the base driver");
+    TouchFile(Directory, "softgpud3d12.dll");
+    CheckLlvmpipeDetection(Directory, 1, "the whole package");
+    snprintf(Path, sizeof(Path), "%s/mesa_llvmpipe.dll", Directory);
+    unlink(Path);
+    CheckLlvmpipeDetection(Directory, 0, "only the base Direct3D drivers");
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        if (strncmp(Lines[Index], "[LLVMpipe.", 10) != 0)
+            continue;
+        Found++;
+        if (!SectionHasKey(Index, "SoftwareGraphics"))
+        {
+            printf("%s: Setup does not warn when it is cleared\n", Lines[Index]);
+            Failures++;
+        }
+    }
+    if (!Found)
+    {
+        printf("no software graphics package entry found\n");
+        Failures++;
+    }
+    snprintf(Path, sizeof(Path), "%s/softgpud3d.dll", Directory);
+    unlink(Path);
+    snprintf(Path, sizeof(Path), "%s/softgpud3d12.dll", Directory);
+    unlink(Path);
+    rmdir(Directory);
+}
+
+/* The most drive space that downloading and installing each pinned package took at once, in units of 1048576 bytes
+ * as Setup counts it: the download, the copy Windows Installer keeps, the installed files and its temporary files */
+static const struct
+{
+    const char *Section;
+    unsigned long Needed;
+} PackageSpace[] =
+{
+    { "FFmpeg.amd64", 13 },
+    { "FFmpeg.arm64", 6 },
+    { "ICU.amd64", 93 },
+    { "ICU.arm64", 92 },
+    { "ICU.x86", 93 },
+    { "LLVMpipe.amd64", 499 },
+    { "LLVMpipe.arm64", 565 },
+};
+
+/* A whole, positive decimal number that fits the 32-bit value Setup reads it into, or 0 */
+static unsigned long
+ParseSpace(const char *Text)
+{
+    unsigned long long Value;
+    char *End;
+
+    if (!Text || !isdigit((unsigned char)*Text))
+        return 0;
+    errno = 0;
+    Value = strtoull(Text, &End, 10);
+    return errno || *End || Value > UINT32_MAX ? 0 : (unsigned long)Value;
+}
+
+static void
+CheckPackageSpace(void)
+{
+    size_t Index;
+
+    for (Index = 0; Index < sizeof(PackageSpace) / sizeof(PackageSpace[0]); Index++)
+    {
+        int Section = FindSection(PackageSpace[Index].Section);
+        const char *Space = Section < 0 ? NULL : SectionValue(Section, "Space");
+
+        if (ParseSpace(Space) < PackageSpace[Index].Needed)
+        {
+            printf("%s: declares Space = %s, its installation needs %lu\n", PackageSpace[Index].Section,
+                   Space ? Space : "nothing", PackageSpace[Index].Needed);
+            Failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -108,6 +284,8 @@ main(int argc, char **argv)
         printf("no components found\n");
         Failures++;
     }
+    CheckSoftwareGraphicsPackage();
+    CheckPackageSpace();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

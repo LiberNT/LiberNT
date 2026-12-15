@@ -96,6 +96,84 @@ SampRepairBuiltinAliases(VOID)
     SampRegCloseKey(&ServerKeyHandle);
 }
 
+static
+NTSTATUS
+SampSetKeyTreeSecurity(
+    _In_ HANDLE KeyHandle,
+    _In_ PSECURITY_DESCRIPTOR Sd)
+{
+    WCHAR Name[256];
+    HANDLE SubKeyHandle;
+    ULONG Index;
+    NTSTATUS Status;
+
+    Status = NtSetSecurityObject(KeyHandle, DACL_SECURITY_INFORMATION, Sd);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    for (Index = 0; ; Index++)
+    {
+        Status = SampRegEnumerateSubKey(KeyHandle, Index, ARRAYSIZE(Name), Name);
+        if (Status == STATUS_NO_MORE_ENTRIES)
+            return STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        Status = SampRegOpenKey(KeyHandle, Name, READ_CONTROL | WRITE_DAC | KEY_ENUMERATE_SUB_KEYS, &SubKeyHandle);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = SampSetKeyTreeSecurity(SubKeyHandle, Sd);
+        SampRegCloseKey(&SubKeyHandle);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+}
+
+static
+VOID
+SampSecureDatabaseKeys(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    ULONG SystemSid[SECURITY_MAX_SID_SIZE / sizeof(ULONG)];
+    ULONG AdminsSid[SECURITY_MAX_SID_SIZE / sizeof(ULONG)];
+    ULONG Dacl[256 / sizeof(ULONG)];
+    SECURITY_DESCRIPTOR Sd;
+    HANDLE ServerKeyHandle;
+    NTSTATUS Status;
+
+    RtlInitializeSid((PSID)SystemSid, &NtAuthority, 1);
+    *RtlSubAuthoritySid((PSID)SystemSid, 0) = SECURITY_LOCAL_SYSTEM_RID;
+    RtlInitializeSid((PSID)AdminsSid, &NtAuthority, 2);
+    *RtlSubAuthoritySid((PSID)AdminsSid, 0) = SECURITY_BUILTIN_DOMAIN_RID;
+    *RtlSubAuthoritySid((PSID)AdminsSid, 1) = DOMAIN_ALIAS_RID_ADMINS;
+
+    Status = RtlCreateAcl((PACL)Dacl, sizeof(Dacl), ACL_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx((PACL)Dacl, ACL_REVISION, CONTAINER_INHERIT_ACE, KEY_ALL_ACCESS, (PSID)SystemSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx((PACL)Dacl, ACL_REVISION, CONTAINER_INHERIT_ACE, READ_CONTROL | WRITE_DAC, (PSID)AdminsSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlCreateSecurityDescriptor(&Sd, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetDaclSecurityDescriptor(&Sd, TRUE, (PACL)Dacl, FALSE);
+    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = SampRegOpenKey(SamKeyHandle, L"SAM", READ_CONTROL | WRITE_DAC | KEY_ENUMERATE_SUB_KEYS, &ServerKeyHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Failed to open the SAM server key (Status: 0x%08lx)\n", Status);
+        return;
+    }
+
+    Status = SampSetKeyTreeSecurity(ServerKeyHandle, &Sd);
+    if (!NT_SUCCESS(Status))
+        ERR("Failed to secure the SAM database keys (Status: 0x%08lx)\n", Status);
+
+    SampRegCloseKey(&ServerKeyHandle);
+}
+
 NTSTATUS
 SampInitDatabase(VOID)
 {
@@ -115,6 +193,7 @@ SampInitDatabase(VOID)
 
     SampRepairDomainSecurity();
     SampRepairBuiltinAliases();
+    SampSecureDatabaseKeys();
 
     TRACE("SampInitDatabase() done\n");
 

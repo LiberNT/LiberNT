@@ -153,13 +153,17 @@ PciOpenAcpiInterface(VOID)
         return STATUS_SUCCESS;
     }
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
     /* Acquire mutex for exclusive access during initialization */
-    ExAcquireFastMutex(&AcpiInterfaceMutex);
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&AcpiInterfaceMutex);
 
     /* Double-check after acquiring mutex */
     if (AcpiInterfaceInitialized)
     {
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return STATUS_SUCCESS;
     }
 
@@ -173,7 +177,8 @@ PciOpenAcpiInterface(VOID)
     if (!NT_SUCCESS(Status))
     {
         DPRINT("PCI: Failed to get ACPI PCI interface list (0x%08lx)\n", Status);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return Status;
     }
 
@@ -183,7 +188,8 @@ PciOpenAcpiInterface(VOID)
     {
         DPRINT("PCI: ACPI PCI interface not found\n");
         ExFreePool(SymbolicLinkList);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return STATUS_NOT_FOUND;
     }
 
@@ -207,7 +213,8 @@ PciOpenAcpiInterface(VOID)
     if (!NT_SUCCESS(Status))
     {
         DPRINT("PCI: Failed to open ACPI interface (0x%08lx)\n", Status);
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
         return Status;
     }
 
@@ -216,7 +223,8 @@ PciOpenAcpiInterface(VOID)
     AcpiInterfaceDeviceObject = LocalDeviceObject;
     AcpiInterfaceInitialized = TRUE;
 
-    ExReleaseFastMutex(&AcpiInterfaceMutex);
+    ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+    KeLeaveCriticalRegion();
 
     DPRINT("PCI: ACPI interface opened successfully (FileObject %p, DeviceObject %p)\n",
            AcpiInterfaceFileObject, AcpiInterfaceDeviceObject);
@@ -236,7 +244,10 @@ PciCloseAcpiInterface(VOID)
 {
     PFILE_OBJECT LocalFileObject;
 
-    ExAcquireFastMutex(&AcpiInterfaceMutex);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeEnterCriticalRegion();
+    ExAcquireFastMutexUnsafe(&AcpiInterfaceMutex);
 
     if (AcpiInterfaceInitialized && AcpiInterfaceFileObject != NULL)
     {
@@ -248,7 +259,8 @@ PciCloseAcpiInterface(VOID)
         AcpiInterfaceDeviceObject = NULL;
         AcpiInterfaceInitialized = FALSE;
 
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
 
         /*
          * Dereference the file object outside the lock.
@@ -261,7 +273,8 @@ PciCloseAcpiInterface(VOID)
     }
     else
     {
-        ExReleaseFastMutex(&AcpiInterfaceMutex);
+        ExReleaseFastMutexUnsafe(&AcpiInterfaceMutex);
+        KeLeaveCriticalRegion();
     }
 }
 
@@ -1184,6 +1197,8 @@ PciAddDevice(
     DeviceExtension->PhysicalDeviceObject = PhysicalDeviceObject;
     InitializeListHead(&DeviceExtension->SlotNotifyListHead);
     InitializeListHead(&DeviceExtension->ArbiterListHead);
+    InitializeListHead(&DeviceExtension->DeviceListHead);
+    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
 
     DeviceExtension->State = PciNotStarted;
 

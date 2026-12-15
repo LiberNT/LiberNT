@@ -57,8 +57,7 @@ double _logb(double x)
         return x;
       else
         /* x is NaN, result is NaN */
-        return _handle_error("_logb", OP_LOGB, ux|0x0008000000000000, _DOMAIN,
-                            0, EDOM, x, 0.0, 1);
+        return x * x;
     }
   else
     {

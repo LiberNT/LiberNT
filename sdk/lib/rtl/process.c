@@ -279,14 +279,15 @@ RtlCreateUserProcess(IN PUNICODE_STRING ImageFileName,
         ULONG AttrCount = 0;
 
         /*
-         * We need up to 4 attributes:
+         * We need up to 5 attributes:
          * [0] PS_ATTRIBUTE_IMAGE_NAME (required)
          * [1] PS_ATTRIBUTE_CLIENT_ID (output)
          * [2] PS_ATTRIBUTE_IMAGE_INFO (output)
          * [3] PS_ATTRIBUTE_PARENT_PROCESS (optional, if non-default)
+         * [4] PS_ATTRIBUTE_PROTECTION_LEVEL (optional, for a protected process)
          */
         ULONG_PTR AttrBuffer[sizeof(PS_ATTRIBUTE_LIST) / sizeof(ULONG_PTR) +
-                             3 * (sizeof(PS_ATTRIBUTE) / sizeof(ULONG_PTR)) + 1];
+                             4 * (sizeof(PS_ATTRIBUTE) / sizeof(ULONG_PTR)) + 1];
         PPS_ATTRIBUTE_LIST AttrList = (PPS_ATTRIBUTE_LIST)AttrBuffer;
 
         /*
@@ -338,6 +339,22 @@ RtlCreateUserProcess(IN PUNICODE_STRING ImageFileName,
             AttrList->Attributes[AttrCount].ReturnLength = NULL;
             AttrCount++;
         }
+
+        if (ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_PROTECTED_PROCESS)
+        {
+            PS_PROTECTION Protection = { 0 };
+
+            Protection.Type = PsProtectedTypeProtectedLight;
+            Protection.Signer = PsProtectedSignerWinTcb;
+            ProcessCreateFlags |= PROCESS_CREATE_FLAGS_PROTECTED_PROCESS;
+            AttrList->Attributes[AttrCount].Attribute = PS_ATTRIBUTE_PROTECTION_LEVEL;
+            AttrList->Attributes[AttrCount].Size = sizeof(Protection);
+            AttrList->Attributes[AttrCount].Value = Protection.Level;
+            AttrList->Attributes[AttrCount].ReturnLength = NULL;
+            AttrCount++;
+        }
+        ASSERT(FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) +
+               AttrCount * sizeof(PS_ATTRIBUTE) <= sizeof(AttrBuffer));
 
         /* Set total length */
         AttrList->TotalLength = FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) +

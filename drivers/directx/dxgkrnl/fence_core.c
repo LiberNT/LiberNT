@@ -184,6 +184,14 @@ DxgkMonitoredInterruptCoreAffinityMatches(
     return (EngineAffinity & (1UL << PhysicalAdapterIndex)) != 0;
 }
 
+BOOLEAN
+DxgkMonitoredInterruptCoreEvaluatesFences(
+    _In_ DXGK_INTERRUPT_TYPE InterruptType)
+{
+    return InterruptType == DXGK_INTERRUPT_MONITORED_FENCE_SIGNALED ||
+           InterruptType == DXGK_INTERRUPT_DMA_COMPLETED;
+}
+
 /* --- periodic monitored-fence notification lifetime ----------------- */
 
 VOID

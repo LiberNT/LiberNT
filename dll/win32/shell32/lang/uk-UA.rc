@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Примітки"
     IDS_SHV_COLUMN_LOCATION "Розташування"
     IDS_SHV_COLUMN_MODEL "Модель"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Пристрої та диски (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Системні розташування (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Пристрої та диски"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Системні розташування"
     IDS_COMPUTER_FREE_SPACE "%s вільно з %s"
-    IDS_COMPUTER_FOLDERS "Папки (%u)"
+    IDS_COMPUTER_FOLDERS "Папки"
 
     /* special folders */
     IDS_DESKTOP "Робочий стіл"
@@ -941,6 +941,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Відкрити"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Ця папка порожня."
     IDS_EXPLORE_VERB "В&ідкрити в дереві"
     IDS_RUNAS_VERB "Запустити як..."
     IDS_EDIT_VERB "Змінити"
@@ -1055,4 +1056,17 @@ BEGIN
     IDS_FILE_EXPLORER "Файловий провідник"
     IDS_SEARCHBAND_COMMAND "Пошук"
     IDS_FOLDERSHORTCUT_TYPE "Ярлик папки"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

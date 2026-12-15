@@ -1699,6 +1699,7 @@ GpuVaNotifyPageTableUpdate(
         if (StartIndex + Count > Table->DirtyEndIndex)
             Table->DirtyEndIndex = StartIndex + Count;
     }
+    InterlockedIncrement(&Process->PageTableUpdateSequence);
     if (!Process->PageTableUpdatePending)
     {
         Process->PageTableUpdatePending = TRUE;
@@ -1722,6 +1723,7 @@ GpuVaRequeuePageTableUpdate(
     _In_ D3DGPU_VIRTUAL_ADDRESS End)
 {
     ExAcquireFastMutex(&Process->GpuVaLock);
+    InterlockedIncrement(&Process->PageTableUpdateSequence);
     if (!Process->PageTableUpdatePending)
     {
         Process->PageTableUpdatePending = TRUE;
@@ -1846,6 +1848,8 @@ GpuVaExecutePageTableBatch(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
     _In_ ULONG OperationCount,
+    _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal,
+    _Inout_ PULONG QueuedFenceId,
     _Inout_ PBOOLEAN TransactionHeld)
 {
     PDXGKRNL_SEGMENT Segments = (PDXGKRNL_SEGMENT)Adapter->Segments;
@@ -1856,10 +1860,14 @@ GpuVaExecutePageTableBatch(
     ULONG ChunkFenceId;
     ULONG FenceId = 0;
     ULONG Index;
+    D3DKMT_HANDLE SyncObject = Signal != NULL ? Signal->SyncObject : 0;
+    ULONGLONG FenceValue = 0;
+    BOOLEAN SignalQueued;
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(*TransactionHeld);
+    ASSERT(Signal == NULL || (Signal->SyncObject != 0 && Signal->FenceValue == 0));
     ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
 
     if (Segments != NULL && Adapter->SegmentCount != 0 && Segments[0].PagingBufferSize > PAGE_SIZE)
@@ -1876,6 +1884,8 @@ GpuVaExecutePageTableBatch(
      * to invalidate its mappings before releasing their backing pages. The
      * caller retains the process, tables and bindings until the paging fence
      * retires; the packet uses the adapter's paging system context. */
+    if (Signal != NULL)
+        FenceValue = (ULONGLONG)InterlockedCompareExchange64(Signal->Counter, 0, 0) + 1;
     if (UpdateCount <= ChunkLimit)
     {
         Status = DxgkPagingExecuteBatch(Adapter,
@@ -1884,12 +1894,14 @@ GpuVaExecutePageTableBatch(
                                         OperationCount,
                                         NULL,
                                         0,
-                                        0,
-                                        0,
+                                        SyncObject,
+                                        FenceValue,
+                                        Signal != NULL ? Signal->Device : NULL,
                                         &FenceId,
                                         NULL);
         if (!NT_SUCCESS(Status))
             return Status;
+        SignalQueued = FenceId != 0;
     }
     else
     {
@@ -1897,9 +1909,11 @@ GpuVaExecutePageTableBatch(
         if (Chunk == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
 
+        SignalQueued = FALSE;
         for (Index = 0; Index < UpdateCount; Index += ChunkLimit)
         {
             ULONG Count = min(ChunkLimit, UpdateCount - Index);
+            BOOLEAN Last = Index + Count == UpdateCount;
 
             RtlCopyMemory(Chunk, &Operations[Index], (SIZE_T)Count * sizeof(*Chunk));
             if (Flush != NULL)
@@ -1910,13 +1924,15 @@ GpuVaExecutePageTableBatch(
                                             Count,
                                             NULL,
                                             0,
-                                            0,
-                                            0,
+                                            Last ? SyncObject : 0,
+                                            Last ? FenceValue : 0,
+                                            Last && Signal != NULL ? Signal->Device : NULL,
                                             &ChunkFenceId,
                                             NULL);
             if (!NT_SUCCESS(Status))
                 break;
-            if (ChunkFenceId != 0)
+            SignalQueued = ChunkFenceId != 0;
+            if (SignalQueued)
                 FenceId = ChunkFenceId;
         }
 
@@ -1931,6 +1947,17 @@ GpuVaExecutePageTableBatch(
             }
             return Status;
         }
+    }
+
+    if (Signal != NULL && SignalQueued)
+    {
+        /* The caller hands out the fence value. The transaction stays held, so a
+         * reset cannot mark the tables lost before the flush has finished with them. */
+        (VOID)InterlockedIncrement64(Signal->Counter);
+        Signal->FenceValue = FenceValue;
+        *QueuedFenceId = FenceId;
+        InterlockedExchange(&Adapter->QueuedPageTableFenceId, (LONG)FenceId);
+        return STATUS_SUCCESS;
     }
 
     /* No more miniport calls until PageTableFlushMutex is released. A caller
@@ -2102,7 +2129,8 @@ DxgkGpuVaPlacePendingPageTables(
 static NTSTATUS
 DxgkpGpuVaFlushPageTableUpdatesOnce(
     _In_ PDXGKRNL_PROCESS Process,
-    _In_opt_ PDXGKRNL_DEVICE OwnedDevice)
+    _In_opt_ PDXGKRNL_DEVICE OwnedDevice,
+    _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal)
 {
     PDXGKRNL_ADAPTER Adapter;
     PDXGKRNL_DEVICE PagingDevice = NULL;
@@ -2229,6 +2257,18 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         {
             ExReleaseFastMutex(&Process->GpuVaLock);
             Status = STATUS_SUCCESS;
+            if (Process->PageTableFenceId != 0)
+            {
+                /* The changes of this caller may be in a packet that another thread queued. */
+                DxgkEndKmdTransaction(Adapter);
+                TransactionHeld = FALSE;
+                Status = DxgkPagingWaitForFence(Adapter, Process->PageTableFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+                /* A stopped adapter runs no packet any more. */
+                if (Status == STATUS_DEVICE_REMOVED)
+                    Status = STATUS_SUCCESS;
+                if (NT_SUCCESS(Status))
+                    Process->PageTableFenceId = 0;
+            }
             goto Complete;
         }
         TableCapacity = Process->GpuVaPageTableCount;
@@ -2422,11 +2462,31 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         SpanCount = 0;
         {
             ULONG MappedCount = 0;
+            ULONGLONG LeafStart = MAXULONGLONG;
+            ULONGLONG LeafEnd = 0;
 
+            /* Only leaf entries name an allocation, and the range list is sorted. */
+            for (TableIndex = 0; TableIndex < TableCount; ++TableIndex)
+            {
+                PDXGKRNL_GPUVA_PAGE_TABLE Table = Tables[TableIndex].Table;
+                ULONG LeafShift;
+
+                if (Table->Level != 0)
+                    continue;
+                LeafShift = GpuVaLevelShift(Adapter, 0);
+                LeafStart = min(LeafStart, Table->CoverageBase + ((ULONGLONG)Tables[TableIndex].StartIndex << LeafShift));
+                LeafEnd = max(LeafEnd, Table->CoverageBase + ((ULONGLONG)Tables[TableIndex].EndIndex << LeafShift));
+            }
             for (Entry = Process->GpuVaRangeList.Flink; Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
             {
                 PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
 
+                ASSERT(Entry->Flink == &Process->GpuVaRangeList ||
+                       Range->GpuVirtualAddress + Range->SizeInBytes <= CONTAINING_RECORD(Entry->Flink, DXGKRNL_GPUVA_RANGE, RangeListEntry)->GpuVirtualAddress);
+                if (Range->GpuVirtualAddress >= LeafEnd)
+                    break;
+                if (Range->GpuVirtualAddress + Range->SizeInBytes <= LeafStart)
+                    continue;
                 if (DxgkGpuVaCoreRangeIsUpdateSpan(Range->State == GpuVaStateMapped, Range->State == GpuVaStateReserved))
                     MappedCount++;
             }
@@ -2450,8 +2510,11 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
                     PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
                     PDXGKVMM_ALLOCATION MapAllocation = NULL;
 
-                    if (!DxgkGpuVaCoreRangeIsUpdateSpan(Range->State == GpuVaStateMapped, Range->State == GpuVaStateReserved))
+                    if (Range->GpuVirtualAddress + Range->SizeInBytes <= LeafStart ||
+                        !DxgkGpuVaCoreRangeIsUpdateSpan(Range->State == GpuVaStateMapped, Range->State == GpuVaStateReserved))
+                    {
                         continue;
+                    }
                     if (Range->Binding != NULL && !GpuVaReferenceBinding(Range->Binding))
                     {
                         ExReleaseFastMutex(&Process->GpuVaLock);
@@ -2689,6 +2752,8 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
     Status = GpuVaExecutePageTableBatch(Adapter,
                                           Operations,
                                           OperationCount,
+                                          Signal,
+                                          &Process->PageTableFenceId,
                                           &TransactionHeld);
     if (!NT_SUCCESS(Status))
     {
@@ -2717,6 +2782,9 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         goto Requeue;
     }
 
+    /* Packets of the paging node run in order, so a finished wait covers the queued ones. */
+    if (Signal == NULL || Signal->FenceValue == 0)
+        Process->PageTableFenceId = 0;
     ExAcquireFastMutex(&Process->GpuVaLock);
     for (TableIndex = 0; TableIndex < TableCount; ++TableIndex)
     {
@@ -2779,7 +2847,8 @@ static NTSTATUS
 DxgkpGpuVaFlushPageTableUpdates(
     _In_ PDXGKRNL_PROCESS Process,
     _In_opt_ PDXGKRNL_DEVICE OwnedDevice,
-    _In_ BOOLEAN WaitForReset)
+    _In_ BOOLEAN WaitForReset,
+    _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal)
 {
     ULONG Retry;
     NTSTATUS Status;
@@ -2788,7 +2857,7 @@ DxgkpGpuVaFlushPageTableUpdates(
     {
         LARGE_INTEGER Interval;
 
-        Status = DxgkpGpuVaFlushPageTableUpdatesOnce(Process, OwnedDevice);
+        Status = DxgkpGpuVaFlushPageTableUpdatesOnce(Process, OwnedDevice, Signal);
         if (Retry >= 999 || Process == NULL || Process->Adapter == NULL)
             return Status;
         if (Status == STATUS_DELETE_PENDING &&
@@ -2809,7 +2878,18 @@ NTSTATUS
 DxgkGpuVaFlushPageTableUpdates(
     _In_ PDXGKRNL_PROCESS Process)
 {
-    return DxgkpGpuVaFlushPageTableUpdates(Process, NULL, TRUE);
+    return DxgkpGpuVaFlushPageTableUpdates(Process, NULL, TRUE, NULL);
+}
+
+NTSTATUS
+DxgkGpuVaQueuePageTableUpdates(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGK_GPUVA_FLUSH_SIGNAL Signal)
+{
+    if (Signal == NULL || Signal->Device == NULL || Signal->SyncObject == 0 || Signal->Counter == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Signal->FenceValue = 0;
+    return DxgkpGpuVaFlushPageTableUpdates(Process, NULL, TRUE, Signal);
 }
 
 NTSTATUS
@@ -2819,7 +2899,7 @@ DxgkGpuVaFlushPageTableUpdatesForDevice(
 {
     if (Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    return DxgkpGpuVaFlushPageTableUpdates(Process, Device, TRUE);
+    return DxgkpGpuVaFlushPageTableUpdates(Process, Device, TRUE, NULL);
 }
 
 NTSTATUS
@@ -2829,7 +2909,7 @@ DxgkGpuVaFlushPageTableUpdatesForDeviceNoResetWait(
 {
     if (Device == NULL)
         return STATUS_INVALID_PARAMETER;
-    return DxgkpGpuVaFlushPageTableUpdates(Process, Device, FALSE);
+    return DxgkpGpuVaFlushPageTableUpdates(Process, Device, FALSE, NULL);
 }
 
 static BOOLEAN
@@ -3477,6 +3557,8 @@ DxgkGpuVaCreateProcess(
     InitializeListHead(&Process->GpuVaPinList);
     ExInitializeFastMutex(&Process->GpuVaLock);
     KeInitializeMutex(&Process->PageTableFlushMutex, 0);
+    Process->PageTableFenceId = 0;
+    Process->PageTableUpdateSequence = 0;
     Process->PageTableUpdatePending = FALSE;
     Process->PageTableResendSpan = FALSE;
     Process->PageTableUpdateStart = 0;
@@ -3600,6 +3682,8 @@ DxgkGpuVaDestroyProcess(
     /* Free the software page tables (root included).  Releasing a table's
      * placement is a paging submission, so this runs outside GpuVaLock;
      * teardown owns the process exclusively at this point. */
+    if (Process->PageTableFenceId != 0)
+        (VOID)DxgkPagingWaitForFence(Adapter, Process->PageTableFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
     GpuVaFreePageTables(Process);
 
     /*
@@ -3679,188 +3763,6 @@ GpuVaFindUserRegion(
             return Address;
     }
     return GpuVaFindFreeRegion(Process, MinAddress, MaxAddress, Size, Alignment);
-}
-
-NTSTATUS
-DxgkGpuVaPlanReserve(_In_ PDXGKRNL_PROCESS Process, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE ReservationType, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress)
-{
-    D3DGPU_VIRTUAL_ADDRESS ActualAddress;
-
-    PAGED_CODE();
-
-    if (Process == NULL || OutAddress == NULL || SizeInBytes == 0 || (SizeInBytes & GPUVA_PAGE_MASK) != 0 ||
-        ReservationType > D3DDDIGPUVIRTUALADDRESS_RESERVE_NO_COMMIT)
-        return STATUS_INVALID_PARAMETER;
-
-    *OutAddress = 0;
-    if (BaseAddress != 0)
-    {
-        if ((BaseAddress & GPUVA_RESERVATION_MASK) != 0 || BaseAddress < GPUVA_START_ADDRESS || BaseAddress >= GpuVaAddressSpaceEnd(Process) || SizeInBytes > GpuVaAddressSpaceEnd(Process) - BaseAddress)
-            return STATUS_INVALID_PARAMETER;
-    }
-    else
-    {
-        /*
-         * MaximumAddress is an *inclusive* upper bound -- the highest usable
-         * byte -- so its low bits are all ones by construction (Intel's ICD
-         * passes 0xb801ffffffff).  Requiring it to be allocation-aligned
-         * therefore rejected every such request with STATUS_INVALID_PARAMETER,
-         * which is what made DxgkCbMapContextAllocation and the GPU VA
-         * reservations fail.  Only MinimumAddress names a placement candidate
-         * and has to be aligned; convert the inclusive bound to the exclusive
-         * limit the search below already assumes.
-         */
-        if (MinAddress == 0)
-            MinAddress = GPUVA_START_ADDRESS;
-        if (MaxAddress != 0 && MaxAddress != MAXULONGLONG)
-            MaxAddress += 1;
-        if (MaxAddress == 0 || MaxAddress > GpuVaAddressSpaceEnd(Process))
-            MaxAddress = GpuVaAddressSpaceEnd(Process);
-        MinAddress = max(MinAddress, GPUVA_START_ADDRESS);
-        if (MinAddress >= MaxAddress || SizeInBytes > MaxAddress - MinAddress)
-            return STATUS_INVALID_PARAMETER;
-    }
-
-    ExAcquireFastMutex(&Process->GpuVaLock);
-    if (Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
-    {
-        ExReleaseFastMutex(&Process->GpuVaLock);
-        return STATUS_QUOTA_EXCEEDED;
-    }
-
-    if (BaseAddress != 0)
-    {
-        ActualAddress = BaseAddress;
-        if (GpuVaFindOverlapping(Process, ActualAddress, SizeInBytes) != NULL)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_CONFLICTING_ADDRESSES;
-        }
-    }
-    else
-    {
-        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, GPUVA_RESERVATION_ALIGNMENT);
-        if (ActualAddress == 0)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_NO_MEMORY;
-        }
-    }
-
-    ExReleaseFastMutex(&Process->GpuVaLock);
-    *OutAddress = ActualAddress;
-    return STATUS_SUCCESS;
-}
-
-/*
- * Plan a map without allocating ranges or writing PTEs.  A later fixed-base
- * DxgkGpuVaMap call performs the atomic commit after win32k has published the
- * selected address.  If another thread wins the address in between, commit
- * fails and no hidden mapping is created.
- */
-NTSTATUS
-DxgkGpuVaPlanMap(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PROCESS Process, _In_opt_ PDXGKVMM_ALLOCATION Allocation, _In_ ULONGLONG AllocationOffset, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress)
-{
-    D3DGPU_VIRTUAL_ADDRESS ActualAddress;
-    D3DGPU_VIRTUAL_ADDRESS ReservationBase;
-    ULONGLONG ReservationSize;
-    ULONG AuthoritativeCount;
-    BOOLEAN InReservation;
-
-    PAGED_CODE();
-
-    if (Process == NULL || OutAddress == NULL || SizeInBytes == 0 || (SizeInBytes & GPUVA_PAGE_MASK) != 0 || (BaseAddress & GPUVA_PAGE_MASK) != 0 || (AllocationOffset & GPUVA_PAGE_MASK) != 0 || !GpuVaProtectionValid(Protection, FALSE))
-        return STATUS_INVALID_PARAMETER;
-    if ((Protection.Zero || Protection.NoAccess) != (Allocation == NULL))
-        return STATUS_INVALID_PARAMETER;
-    if (!DxgkGpuVaCpuUpdatable(Adapter))
-        return STATUS_NOT_SUPPORTED;
-    if (Allocation != NULL && Allocation->SystemMemory == NULL && !Allocation->Resident)
-        return STATUS_NOT_SUPPORTED;
-    if (Allocation != NULL &&
-        (AllocationOffset >= Allocation->Size ||
-         (Allocation->Size & GPUVA_PAGE_MASK) != 0))
-        return STATUS_INVALID_PARAMETER;
-    if (Allocation != NULL &&
-        (SizeInBytes - 1) / (Allocation->Size - AllocationOffset) >= GPUVA_MAX_PROCESS_RANGES)
-        return STATUS_QUOTA_EXCEEDED;
-
-    *OutAddress = 0;
-    if (BaseAddress != 0)
-    {
-        if (BaseAddress < GPUVA_START_ADDRESS || BaseAddress >= GpuVaAddressSpaceEnd(Process) || SizeInBytes > GpuVaAddressSpaceEnd(Process) - BaseAddress)
-            return STATUS_INVALID_PARAMETER;
-    }
-    else
-    {
-        /*
-         * MaximumAddress is an *inclusive* upper bound -- the highest usable
-         * byte -- so its low bits are all ones by construction (Intel's ICD
-         * passes 0xb801ffffffff).  Requiring it to be allocation-aligned
-         * therefore rejected every such request with STATUS_INVALID_PARAMETER,
-         * which is what made DxgkCbMapContextAllocation and the GPU VA
-         * reservations fail.  Only MinimumAddress names a placement candidate
-         * and has to be aligned; convert the inclusive bound to the exclusive
-         * limit the search below already assumes.
-         */
-        if ((MinAddress & GPUVA_PAGE_MASK) != 0)
-            return STATUS_INVALID_PARAMETER;
-        if (MinAddress == 0)
-            MinAddress = GPUVA_START_ADDRESS;
-        if (MaxAddress != 0 && MaxAddress != MAXULONGLONG)
-            MaxAddress += 1;
-        if (MaxAddress == 0 || MaxAddress > GpuVaAddressSpaceEnd(Process))
-            MaxAddress = GpuVaAddressSpaceEnd(Process);
-        MinAddress = max(MinAddress, GPUVA_START_ADDRESS);
-        if (MinAddress >= MaxAddress || SizeInBytes > MaxAddress - MinAddress)
-            return STATUS_INVALID_PARAMETER;
-    }
-
-    ExAcquireFastMutex(&Process->GpuVaLock);
-    if (!GpuVaCountList(&Process->GpuVaRangeList, GPUVA_MAX_PROCESS_RANGES, &AuthoritativeCount) || AuthoritativeCount != Process->GpuVaRangeCount)
-    {
-        ExReleaseFastMutex(&Process->GpuVaLock);
-        return STATUS_INTERNAL_ERROR;
-    }
-    if ((ULONGLONG)AuthoritativeCount * 2ULL + 3ULL > GPUVA_MAX_TRANSIENT_RANGES)
-    {
-        ExReleaseFastMutex(&Process->GpuVaLock);
-        return STATUS_QUOTA_EXCEEDED;
-    }
-
-    if (BaseAddress != 0)
-    {
-        ActualAddress = BaseAddress;
-        InReservation = GpuVaGetReservationForRange(&Process->GpuVaRangeList, ActualAddress, SizeInBytes, &ReservationBase, &ReservationSize);
-        if (!InReservation && GpuVaFindOverlapping(Process, ActualAddress, SizeInBytes) != NULL)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_CONFLICTING_ADDRESSES;
-        }
-        if (!InReservation && Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_QUOTA_EXCEEDED;
-        }
-    }
-    else
-    {
-        if (Process->GpuVaRangeCount >= GPUVA_MAX_PROCESS_RANGES)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_QUOTA_EXCEEDED;
-        }
-        ActualAddress = GpuVaFindUserRegion(Process, MinAddress, MaxAddress, SizeInBytes, GPUVA_RESERVATION_ALIGNMENT);
-        if (ActualAddress == 0)
-        {
-            ExReleaseFastMutex(&Process->GpuVaLock);
-            return STATUS_NO_MEMORY;
-        }
-    }
-
-    ExReleaseFastMutex(&Process->GpuVaLock);
-    *OutAddress = ActualAddress;
-    return STATUS_SUCCESS;
 }
 
 /*
@@ -4521,6 +4423,7 @@ GpuVaMarkTablesLostLocked(
     {
         CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->InitialUpdatePending = TRUE;
     }
+    InterlockedIncrement(&Process->PageTableUpdateSequence);
     Process->PageTableUpdatePending = TRUE;
     Process->PageTableUpdateStart = 0;
     Process->PageTableUpdateEnd = (ULONGLONG)Process->RootPageTableEntries << RootShift;
@@ -5239,7 +5142,7 @@ DxgkGpuVaMapFencePage(
         GpuVaFreeRange(Range);
         return Status;
     }
-    ActualAddress = GpuVaFindFreeRegion(Process, GPUVA_START_ADDRESS,
+    ActualAddress = GpuVaFindUserRegion(Process, GPUVA_START_ADDRESS,
                                         GpuVaAddressSpaceEnd(Process), GPUVA_PAGE_SIZE,
                                         GPUVA_RESERVATION_ALIGNMENT);
     if (ActualAddress == 0)

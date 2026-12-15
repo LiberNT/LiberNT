@@ -542,6 +542,7 @@ MiSegmentDelete(
 
     if (Segment->CfgEntries)
         MI_FREE(Segment->CfgEntries);
+    MiResetDeleteSegment(Segment);
     MI_FREE(Segment);
 }
 
@@ -595,6 +596,7 @@ MiSegmentCreateEx(
     Segment->ReferenceCount = 1;
     Segment->FileContext = FileContext;
     MI_MUTEX_INIT(&Segment->Lock);
+    MiResetInitializeSegment(Segment);
     MI_MUTEX_INIT(&Segment->FlushLock);
     InitializeListHead(&Segment->PendingReads);
     InitializeListHead(&Segment->ReadDrains);
@@ -1460,7 +1462,7 @@ MiSegmentCopyResident(
         ULONG Same;
 
         if (Proto != NULL && (Kind == MiSoftResident || Kind == MiSoftTransition) &&
-            NT_SUCCESS(MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame)))
+            MiSegmentAcquirePage(Segment, Done >> PAGE_SHIFT, Proto, FALSE, &Frame) == STATUS_SUCCESS)
         {
             PUCHAR Mapping = MiPfnMapFrame(&Segment->System->Pfn, Frame);
 
@@ -2276,7 +2278,7 @@ MiSetMappedViewProtection(
         if (MiCloneProtectPage(Space, Va, Slot, TableFrame, Protection))
             continue;
 
-        if (Pte == 0 || MiSoftKind(Pte) == MiSoftPrototype ||
+        if (Pte == 0 || (!MiArchPteIsValid(Pte) && MiSoftKind(Pte) == MiSoftPrototype) ||
             (MiArchPteIsValid(Pte) && MiPfnTracked(&System->Pfn, MiArchPteFrame(Pte)) &&
              (MI_PFN_FLAGS(&System->Pfn.Pfn[MiArchPteFrame(Pte)]) & MI_PFN_FLAG_PROTOTYPE)))
         {
@@ -2385,6 +2387,7 @@ MiDetachMappedView(
         Vad->CfgPage = NULL;
     }
     MiReturnCommit(Space, Vad->CommitCharge);
+    MiResetForgetLocked(Space, Vad->Node.StartingVpn << PAGE_SHIFT, (Vad->Node.EndingVpn + 1) << PAGE_SHIFT);
     MiVadRemove(&Space->VadRoot, &Vad->Node);
 
     MiAdjustSegmentCount(&Segment->MappedViews, -1);

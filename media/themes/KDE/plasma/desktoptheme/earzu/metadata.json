@@ -1,0 +1,18 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Ahmed ARIF",
+                "Email": "arif.ing@outlook.com"
+            }
+        ],
+        "Category": "",
+        "Description": "LiberNT design language: Fluent structure with adaptive glass (LiberNT Design Spec 26.11 by Earzu Chan)",
+        "Id": "earzu",
+        "License": "GPL-2.0-or-later",
+        "Name": "Earzu",
+        "Version": "26.11",
+        "Website": "https://liber.earzuchan.me/spec"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

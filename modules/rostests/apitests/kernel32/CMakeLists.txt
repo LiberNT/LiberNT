@@ -18,6 +18,7 @@ list(APPEND SOURCE
     LoadStringBase.c
     NamedPipeAttribute.c
     ObjectCreation.c
+    OfferVirtualMemory.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
@@ -34,6 +35,7 @@ list(APPEND SOURCE
     TermsrvAppInstallMode.c
     ConsoleAlias.c
     ConsoleAllocHandles.c
+    ConsoleAttachAccess.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
@@ -57,6 +59,7 @@ list(APPEND SOURCE
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
+    ConsoleHostStart.c
     ConsoleInputSignal.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
@@ -73,6 +76,7 @@ list(APPEND SOURCE
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    OplockFilter.c
     OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c
@@ -81,6 +85,7 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    CreateProcessProtection.c
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
@@ -159,6 +164,7 @@ list(APPEND SOURCE
     KnownDlls.c
     LCMapString.c
     LoadLibraryAlteredSearchPath.c
+    LoadLibraryEmptyName.c
     LoadLibraryExW.c
     LockFileClose.c
     LockFileEx.c
@@ -166,6 +172,7 @@ list(APPEND SOURCE
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
+    PriorityBoost.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c
@@ -291,6 +298,7 @@ list(APPEND SOURCE
     WerRegistration.c
     WerReporting.c
     WideCharToMultiByte.c
+    WorkingSetPressure.c
     WinSaferRestrictions.c
     Wow64GetThreadContext.c
     Wow64ChildProcess.c

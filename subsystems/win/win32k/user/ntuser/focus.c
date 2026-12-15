@@ -179,11 +179,8 @@ BOOL FASTCALL IntCheckFullscreen(PWND Window)
         return FALSE;
 
     hWnd = UserHMGetHandle(Window);
-    if (ghwndOldFullscreen != hWnd)
-    {
-        co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
-        ghwndOldFullscreen = hWnd;
-    }
+    co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
+    ghwndOldFullscreen = hWnd;
     return TRUE;
 }
 
@@ -881,7 +878,7 @@ CanActivateForeground(PTHREADINFO pti)
    PPROCESSINFO ppi = pti->ppi;
 
    return pti->MessageQueue == gpqForeground ||
-          (ptiLastInput && ptiLastInput->ppi == ppi) ||
+          gppiLastInput == ppi ||
           ppi == ppiScrnSaver ||
           (pti->TIF_flags & (TIF_SYSTEMTHREAD | TIF_CSRSSTHREAD | TIF_ALLOWFOREGROUNDACTIVATE)) ||
           (ppi->W32PF_flags & W32PF_ALLOWFOREGROUNDACTIVATE);

@@ -271,6 +271,13 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     struct _DXGKRNL_DEVICE_WORK    *DeviceWork;
     BOOLEAN                         PresentLimitReservationOwned;
 
+    /* A compositor frame rendered on another adapter: the display source's
+     * queue whose single cross-adapter slot this entry owns, and the size of
+     * the output registered under CompositorGeneration. */
+    struct _DXGKRNL_PRESENT_QUEUE  *CrossAdapterQueue;
+    ULONG                           CrossAdapterWidth;
+    ULONG                           CrossAdapterHeight;
+
     /* An ordered MMIO flip is armed and confirmed by its queue's flip
      * drainer. That drainer and the context-order release each own one
      * reference; the last one releases the entry. */
@@ -367,7 +374,9 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
      * is metadata a flip brought rather than none. */
     BOOLEAN                         HdrMetadataApplied;
     BOOLEAN                         HdrMetadataFromFlip;
-    NTSTATUS                        MmioFailureStatus;
+    DXGK_FLIP_FAULT_CORE            MmioFault;
+    /* Flips that never reached the screen before a mode set, pinned until a later one does. */
+    LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
     /* Ordered MMIO flips wait for scanout on this drainer, never on the
      * single worker that dispatches and retires every context's work. */
@@ -395,11 +404,20 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     volatile LONG                  VSyncWorkQueued;
     volatile LONG                  PendingVBlanks;
 
+    /* Held by a cross-adapter compositor frame from admission until its copy is done. */
+    DXGK_PRESENT_LIMIT_CORE        CrossAdapterLimit;
+
 } DXGKRNL_PRESENT_QUEUE, *PDXGKRNL_PRESENT_QUEUE;
 
 BOOLEAN DxgkPresentHasScanoutPins(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 ULONG DxgkPresentGetScanoutPinCount(_In_ struct _DXGKRNL_ADAPTER *Adapter,
                                   _In_ PDXGKVMM_ALLOCATION Allocation);
+/* Shows Entry, rendered on another adapter, on this display adapter. Takes ownership of Entry. */
+NTSTATUS DxgkPresentCrossAdapter(_In_ struct _DXGKRNL_ADAPTER *DisplayAdapter,
+                                 _Inout_ PDXGKRNL_PRESENT_ENTRY Entry);
+NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+                                        _Out_ PVOID *SourceVa,
+                                        _Out_ PULONG SourcePitch);
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 

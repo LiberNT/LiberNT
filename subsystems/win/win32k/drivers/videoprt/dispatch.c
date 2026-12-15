@@ -915,6 +915,9 @@ IntVideoPortDispatchOpen(
             ERR_(VIDEOPRT, "IntInitializeVideoAddressSpace() failed: 0x%lx\n", Status);
             ObDereferenceObject(CsrProcess);
             CsrProcess = NULL;
+            Irp->IoStatus.Status = Status;
+            Irp->IoStatus.Information = 0;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
         }
     }
@@ -1148,7 +1151,8 @@ static
 NTSTATUS
 VideoPortEnumMonitorPdo(
     _In_ PDEVICE_OBJECT DeviceObject,
-    _Inout_ PVIDEO_MONITOR_DEVICE *ppMonitorDevices,
+    _Out_writes_bytes_(BufferLength) PVIDEO_MONITOR_DEVICE *ppMonitorDevices,
+    _In_ ULONG BufferLength,
     _Out_ PULONG_PTR Information)
 {
     PVIDEO_MONITOR_DEVICE pMonitorDevices;
@@ -1156,6 +1160,10 @@ VideoPortEnumMonitorPdo(
     PVIDEO_PORT_CHILD_EXTENSION ChildExtension;
     ULONG i;
     PLIST_ENTRY CurrentEntry;
+
+    *Information = 0;
+    if (BufferLength < sizeof(*ppMonitorDevices))
+        return STATUS_BUFFER_TOO_SMALL;
 
     /* Count the children */
     i = 0;
@@ -1283,6 +1291,17 @@ VideoPortForwardDeviceControl(
     }
 }
 
+static
+BOOLEAN
+VpIsWin32kRequest(
+    _In_ ULONG IoControlCode)
+{
+    return IoControlCode == IOCTL_VIDEO_ENUM_MONITOR_PDO ||
+           IoControlCode == IOCTL_VIDEO_INIT_WIN32K_CALLBACKS ||
+           IoControlCode == IOCTL_VIDEO_USE_DEVICE_IN_SESSION ||
+           IoControlCode == IOCTL_VIDEO_PREPARE_FOR_EARECOVERY;
+}
+
 /*
  * IntVideoPortDispatchDeviceControl
  *
@@ -1335,6 +1354,14 @@ IntVideoPortDispatchDeviceControl(
 
     INFO_(VIDEOPRT, "- IoControlCode: 0x%x: %s\n", IoControlCode, IoctlName(IoControlCode));
 
+    if (Irp->RequestorMode != KernelMode && VpIsWin32kRequest(IoControlCode))
+    {
+        Irp->IoStatus.Status = STATUS_ACCESS_DENIED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_ACCESS_DENIED;
+    }
+
     switch (IoControlCode)
     {
         case IOCTL_VIDEO_ENABLE_VDM:
@@ -1385,6 +1412,7 @@ IntVideoPortDispatchDeviceControl(
             INFO_(VIDEOPRT, "- IOCTL_VIDEO_ENUM_MONITOR_PDO\n");
             Status = VideoPortEnumMonitorPdo(DeviceObject,
                                              Irp->AssociatedIrp.SystemBuffer,
+                                             IrpStack->Parameters.DeviceIoControl.OutputBufferLength,
                                              &Irp->IoStatus.Information);
             break;
 

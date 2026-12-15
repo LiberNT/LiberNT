@@ -71,6 +71,7 @@ typedef struct _WND_REDIRECT
     ULONG     BaseGeneration;
     ULONGLONG BaseUpdateId;
     ULONGLONG BasePreviousUpdateId;
+    ULONGLONG BasePublishedFrame;
     RECTL     BaseDirtyRect;
     RECTL     BackDirtyRect;
     volatile LONG BackDirtyValid;
@@ -111,6 +112,7 @@ typedef struct _WND_REDIRECT
 
 /* Engine lifecycle. */
 BOOL  IntCompositionIsEnabled(VOID);
+BOOL IntCompositionTakeDesktopErase(_In_ HDC hDC);
 NTSTATUS IntCompositionSetEnabled(BOOL bEnable);
 
 /* dwm.exe attach/detach (ONEPARAM_ROUTINE_DWMATTACH): DWM_ATTACH exchange —
@@ -139,6 +141,7 @@ NTSTATUS IntCompositionDwmSetGpuOutput(_In_ PVOID pUser);
 
 /* Layered-window alpha/colorkey for the dwm frame descriptor (layered.c). */
 BOOL FASTCALL IntCompositionGetLayered(PWND pWnd, BYTE *pAlpha, COLORREF *pKey, DWORD *pFlags);
+BOOL IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy);
 BOOL IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY);
 BOOL FASTCALL IntIsUpdateLayeredWindow(_In_ PWND pWnd);
 extern PWND g_UpdateLayeredDrawWnd;
@@ -159,6 +162,7 @@ PREGION IntCompositionComputeVisibleRegion(_In_ PWND Wnd, _In_ BOOLEAN ClientAre
  * VisRgn rebuild is skipped — the existing clip is still valid. */
 VOID IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _In_opt_ HRGN hrgnClip, _In_ BOOL Revalidate);
 BOOL IntCompositionBeginPrintRedirect(_In_ PWND Wnd);
+BOOL IntCompositionMergePrint(_In_ PWND Wnd, _In_opt_ PSURFACE psurfPicture);
 VOID IntCompositionEndPrintRedirect(_In_ PWND Wnd);
 
 /* Undo a DC redirect (release the backing ref, restore the primary). Called
@@ -178,6 +182,7 @@ BOOL IntCompositionIsGLWindow(_In_opt_ PWND Wnd);
  * co_WinPosSetWindowPos). */
 VOID IntCompositionOnWindowCreate(_In_ PWND Wnd);
 VOID IntCompositionOnWindowDestroy(_In_ PWND Wnd);
+VOID IntCompositionOnWindowHide(_In_ PWND Wnd);
 VOID IntCompositionOnWindowResize(_In_ PWND Wnd);
 
 VOID IntCompositionQueryMinimizeRect(_In_ PWND Wnd);
@@ -189,8 +194,10 @@ VOID IntCompositionDamageWindow(_In_opt_ PWND Wnd);
 VOID IntCompositionPointerChanged(VOID);
 VOID IntCompositionPrepareScreenRead(_In_opt_ HDC hDC);
 VOID IntCompositionScreenReadServed(_In_ ULONG Request);
+VOID IntCompositionContentTaken(VOID);
 VOID IntCompositionAnimateMove(_In_opt_ PWND Wnd, _In_opt_ const RECTL *From);
 VOID IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd);
+VOID IntCompositionFramePropChanged(_In_ PWND Wnd, _In_ ATOM Atom);
 BOOLEAN IntCompositionIsFrameAtom(_In_ ATOM Atom);
 
 /* Damage from the GDI blit path (DC_vFinishBlit): a backing surface was drawn
@@ -247,7 +254,7 @@ IntCompositionCompleteRedirectedBltPresent(
  * paint): the whole frame is re-asserted on the next compose. */
 VOID IntCompositionDamageFromGdi(VOID);
 BOOL IntCompositionIsAttachedProcess(VOID);
-BOOL IntCompositionIsGpuOutputWindow(_In_opt_ PWND Window);
+BOOL IntCompositionOwnsWindow(_In_opt_ PWND Window);
 HWND IntCompositionGetGpuOutputWindow(VOID);
 NTSTATUS D3dkmtQueryDisplayDeviceSource(_In_ PCWSTR DeviceName,
                                         _Out_ LUID *AdapterLuid,

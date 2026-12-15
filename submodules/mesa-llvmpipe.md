@@ -3,18 +3,16 @@
 
 # Modern Mesa in the ReactOS build
 
-The vendored `submodules/mesa` source comes from
-https://github.com/LiberNT/libernt-mesa.git at commit
-`44504d1036b6f2355445404f63c4248bc01249d6`. Its upstream base is Mesa
-**26.2.2**, commit `3281a69a8bfd9f997e91c15ed0e6290cae12dd32`, released
+Fetch the vendored `submodules/mesa` source with `scripts/feeds update mesa`,
+using the entry in `feeds.conf` or `feeds.conf.default`. Its upstream base is
+Mesa **26.2.2**, commit `3281a69a8bfd9f997e91c15ed0e6290cae12dd32`, released
 2026-09-02.
 The original upstream is https://gitlab.freedesktop.org/mesa/mesa.git.
 Mesa's licenses and authorship are unchanged. This integration note's GPL
 notice does not relicense Mesa or LLVM.
 
-The GitHub repository's `main` mirrors upstream development. The imported
-`ros-dev` snapshot contains the ReactOS WGL, RPi3 D3DKMT and ARM64EC port
-changes. A normal ReactOS checkout contains all source needed for the build.
+The source feed contains the Windows WGL, Raspberry Pi VC4/V3D D3DKMT and
+ARM64EC port changes. Fetch it before enabling a source build.
 
 ## Enable and build
 
@@ -36,8 +34,21 @@ downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
   emulation load the same file.
 - `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD, registered in
   the machine-wide Vulkan Drivers key for the in-tree `vulkan-1.dll`.
-- The Mesa, LLVM and DirectX-Headers licenses under
-  `reactos/3rdParty/mesa-llvmpipe`.
+- `softgpud3d.dll` and `softgpud3d12.dll`: the Direct3D 10/11 and Direct3D 12
+  user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
+  Lavapipe. The adapter's registration names them; without them, Direct3D
+  devices on Basic Render and WARP are refused.
+- The Mesa, LLVM and DirectX-Headers licenses in
+  `reactos/3rdParty/mesa-llvmpipe-licenses.zip`.
+
+Amd64 and arm64 Clang builds package `softgpud3d.dll` and the licenses by
+default (`SOFTGPU_D3D_PAYLOAD`), with or without `ENABLE_MESA_LLVMPIPE`: the
+desktop compositor draws with Direct3D 11. `softgpud3d12.dll` is packaged only
+with `ENABLE_MESA_LLVMPIPE` or `MESA_SOFTGPU_D3D`; other images get it from the
+optional package below. `MESA_SOFTGPU_D3D=ON` or
+`MESA_LLVMPIPE_FROM_SOURCE=ON` builds both from source instead. When the Mesa
+feed is not checked out, or `MESA_GALLIUM_FROM_SOURCE` is off and only
+`MESA_LLVMPIPE_FROM_SOURCE` is on, nothing builds them and the payload is kept.
 
 `mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
 uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`

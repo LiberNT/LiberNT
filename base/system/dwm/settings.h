@@ -11,7 +11,7 @@
 #include <libernt/dwmsettings.h>
 
 #define DWM_SETTINGS_KEY REACTOS_DWM_SETTINGS_KEY
-#define DWM_SETTINGS_CLASS L"ReactOS.Dwm.Settings"
+#define DWM_SETTINGS_CLASS L"LiberNT.Dwm.Settings"
 #define DWM_PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 #define DWM_SETTINGS_QUERY (WM_USER + 1)
 
@@ -31,9 +31,10 @@
 typedef struct _DWM_SETTINGS
 {
     DWORD Effects;
-    BOOL Changed;
+    volatile LONG Changed;
     BOOL (*GpuActive)(void);
     BOOL Remote;
+    DWORD Thread;
 } DWM_SETTINGS;
 
 struct _DWM_WIN;

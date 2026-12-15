@@ -10,6 +10,9 @@
 
 #include "resource.h"
 
+#include <shellapi.h>
+#include <uxtheme.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -26,9 +29,41 @@ typedef struct _SETUP_FRAME
     HBITMAP hWatermark;
     SIZE Watermark;
     INT Corner;
+    SIZE Client;
+    HICON hShellIcon;
+    HICON hShellSmallIcon;
 } SETUP_FRAME;
 
 static SETUP_FRAME Frame;
+
+static VOID
+FrameSetIcons(HWND hwnd)
+{
+    HICON hIcon = LoadIconW(Frame.SetupData->hInstance, MAKEINTRESOURCEW(IDI_MAIN));
+    HICON hSmallIcon = hIcon;
+    HICON hShellIcon = NULL;
+    HICON hShellSmallIcon = NULL;
+    WCHAR Path[MAX_PATH];
+    SHFILEINFOW Info;
+    DWORD Length;
+
+    Length = IsThemeActive() ? 0 : GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (Length && Length < ARRAYSIZE(Path))
+    {
+        if (SHGetFileInfoW(Path, 0, &Info, sizeof(Info), SHGFI_ICON | SHGFI_LARGEICON))
+            hIcon = hShellIcon = Info.hIcon;
+        if (SHGetFileInfoW(Path, 0, &Info, sizeof(Info), SHGFI_ICON | SHGFI_SMALLICON))
+            hSmallIcon = hShellSmallIcon = Info.hIcon;
+    }
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hSmallIcon);
+    if (Frame.hShellIcon)
+        DestroyIcon(Frame.hShellIcon);
+    if (Frame.hShellSmallIcon)
+        DestroyIcon(Frame.hShellSmallIcon);
+    Frame.hShellIcon = hShellIcon;
+    Frame.hShellSmallIcon = hShellSmallIcon;
+}
 
 VOID
 LoadPrintfW(
@@ -91,6 +126,7 @@ CreateFrameFont(
 
     Font = Metrics.lfMessageFont;
     Font.lfWeight = Weight;
+    Font.lfQuality = ANTIALIASED_QUALITY;
     FaceName = SetupUiFaceName();
     if (FaceName)
     {
@@ -568,6 +604,23 @@ FrameCenter(
                  0, 0, SWP_NOSIZE);
 }
 
+/* A theme with a taller title bar takes the height from the page */
+static VOID
+FrameKeepClient(
+    _In_ HWND hwnd)
+{
+    RECT rcClient, rcWindow;
+
+    GetClientRect(hwnd, &rcClient);
+    if (IsIconic(hwnd) || (rcClient.right == Frame.Client.cx && rcClient.bottom == Frame.Client.cy))
+        return;
+    GetWindowRect(hwnd, &rcWindow);
+    SetWindowPos(hwnd, NULL, 0, 0,
+                 rcWindow.right - rcWindow.left + Frame.Client.cx - rcClient.right,
+                 rcWindow.bottom - rcWindow.top + Frame.Client.cy - rcClient.bottom,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static INT_PTR CALLBACK
 SetupFrameProc(
     _In_ HWND hwnd,
@@ -581,7 +634,6 @@ SetupFrameProc(
         {
             PSETUPDATA pSetupData = (PSETUPDATA)lParam;
             MARGINS Margins = {0, 0, 0, 0};
-            HICON hIcon;
             RECT rc;
             INT Page;
 
@@ -589,10 +641,8 @@ SetupFrameProc(
             Frame.hwnd = hwnd;
             Frame.Current = -1;
 
-            hIcon = LoadIconW(pSetupData->hInstance, MAKEINTRESOURCEW(IDI_MAIN));
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
-            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIcon);
-            if (!pSetupData->hBodyFont && SetupUiFaceName())
+            FrameSetIcons(hwnd);
+            if (!pSetupData->hBodyFont)
                 pSetupData->hBodyFont = CreateFrameFont(8, FW_NORMAL);
             if (!pSetupData->hTitleFont)
                 pSetupData->hTitleFont = CreateFrameFont(12, FW_BOLD);
@@ -631,6 +681,9 @@ SetupFrameProc(
             }
             SetupApplyDialogFont(hwnd);
 
+            GetClientRect(hwnd, &rc);
+            Frame.Client.cx = rc.right;
+            Frame.Client.cy = rc.bottom;
             FrameCenter(hwnd);
             Frame.First = FrameNextPage(0);
             Page = (Frame.Restart >= 0) ? Frame.Restart : Frame.First;
@@ -642,6 +695,11 @@ SetupFrameProc(
         case WM_PAINT:
             FramePaintColumn(hwnd);
             return TRUE;
+
+        case WM_THEMECHANGED:
+            FrameSetIcons(hwnd);
+            FrameKeepClient(hwnd);
+            break;
 
         case WM_ACTIVATE:
             if (Frame.Current >= 0)
@@ -677,6 +735,11 @@ SetupFrameProc(
             if (Frame.hWatermark)
                 DeleteObject(Frame.hWatermark);
             Frame.hWatermark = NULL;
+            if (Frame.hShellIcon)
+                DestroyIcon(Frame.hShellIcon);
+            if (Frame.hShellSmallIcon)
+                DestroyIcon(Frame.hShellSmallIcon);
+            Frame.hShellIcon = Frame.hShellSmallIcon = NULL;
             break;
     }
 

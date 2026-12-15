@@ -3,6 +3,7 @@
 
 extern void func_createflags(void);
 extern void func_createwindow(void);
+extern void func_d3dx_imports(void);
 extern void func_exmodes(void);
 extern void func_hal_render(void);
 extern void func_hardening(void);
@@ -15,6 +16,7 @@ const struct test winetest_testlist[] =
 {
     { "createflags", func_createflags },
     { "createwindow", func_createwindow },
+    { "d3dx_imports", func_d3dx_imports },
     { "exmodes", func_exmodes },
     { "hal_render", func_hal_render },
     { "hardening", func_hardening },

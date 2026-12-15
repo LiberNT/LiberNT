@@ -41,3 +41,18 @@ SelectOobeAppsForLanguage(
         Apps[Index].Selected = !Apps[Index].Present && IsOobeAppLanguage(&Apps[Index], LangId);
     }
 }
+
+BOOL
+IsSoftwareGraphicsCleared(
+    _In_reads_(Count) const OOBE_APP* Apps,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Apps[Index].SoftwareGraphics && !Apps[Index].Present && !Apps[Index].Selected)
+            return TRUE;
+    }
+    return FALSE;
+}

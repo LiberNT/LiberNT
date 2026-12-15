@@ -7,6 +7,7 @@ list(APPEND SOURCE
     guid.c
     HString.c
     HttpClient.c
+    MediaSessionManager.c
     NotificationData.c
     PackageManager.c
     PdfRenderer.c

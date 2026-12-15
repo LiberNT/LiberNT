@@ -34,13 +34,15 @@ NtfsMasterFileTableGetFileRecordFromQuery(
     return reinterpret_cast<PMasterFileTable>(Mft)->GetFileRecordFromQuery(Query, reinterpret_cast<PFileRecord*>(File));
 }
 
+static
 NTSTATUS
-NtfsMasterFileTableGetFileRecordInDirectory(
+NtfsMasterFileTableGetFileRecordInDirectoryInternal(
     _In_ PNtfsMasterFileTable Mft,
     _In_ PNtfsFileRecord ParentDirectory,
-    _In_reads_(NameLength) PWCHAR Name,
+    _Inout_ PWCHAR Name,
     _In_ ULONG NameLength,
-    _Out_ PNtfsFileRecord* File)
+    _Out_ PNtfsFileRecord* File,
+    _In_ BOOLEAN CanonicalizeName)
 {
     WCHAR InlineName[NTFS_MAX_FILE_NAME_LENGTH + 1];
     PWCHAR TerminatedName = InlineName;
@@ -54,6 +56,7 @@ NtfsMasterFileTableGetFileRecordInDirectory(
     {
         return STATUS_INVALID_PARAMETER;
     }
+    NTFS_FILE_RECORD_OPERATION(ParentDirectory);
 
     if (NameLength >= RTL_NUMBER_OF(InlineName))
     {
@@ -72,7 +75,12 @@ NtfsMasterFileTableGetFileRecordInDirectory(
         GetFileRecordInDirectory(
             reinterpret_cast<PFileRecord>(ParentDirectory),
             TerminatedName,
-            reinterpret_cast<PFileRecord*>(File));
+            reinterpret_cast<PFileRecord*>(File),
+            CanonicalizeName);
+    if (CanonicalizeName && Status == STATUS_SUCCESS)
+    {
+        RtlCopyMemory(Name, TerminatedName, NameLength * sizeof(WCHAR));
+    }
 
     if (TerminatedName != InlineName)
         delete[] TerminatedName;
@@ -80,13 +88,39 @@ NtfsMasterFileTableGetFileRecordInDirectory(
 }
 
 NTSTATUS
-NtfsMasterFileTableGetFileRecordFromQueryEx(
+NtfsMasterFileTableGetFileRecordInDirectory(
     _In_ PNtfsMasterFileTable Mft,
-    _In_reads_(QueryLength) PWCHAR Query,
+    _In_ PNtfsFileRecord ParentDirectory,
+    _In_reads_(NameLength) PWCHAR Name,
+    _In_ ULONG NameLength,
+    _Out_ PNtfsFileRecord* File)
+{
+    return NtfsMasterFileTableGetFileRecordInDirectoryInternal(
+        Mft, ParentDirectory, Name, NameLength, File, FALSE);
+}
+
+NTSTATUS
+NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_ PNtfsFileRecord ParentDirectory,
+    _Inout_ PWCHAR Name,
+    _In_ ULONG NameLength,
+    _Out_ PNtfsFileRecord* File)
+{
+    return NtfsMasterFileTableGetFileRecordInDirectoryInternal(
+        Mft, ParentDirectory, Name, NameLength, File, TRUE);
+}
+
+static
+NTSTATUS
+NtfsMasterFileTableGetFileRecordFromQueryInternal(
+    _In_ PNtfsMasterFileTable Mft,
+    _Inout_ PWCHAR Query,
     _In_ ULONG QueryLength,
     _In_ BOOLEAN OpenFinalReparsePoint,
     _Out_ PULONG RemainingNameLength,
-    _Out_ PNtfsFileRecord* File)
+    _Out_ PNtfsFileRecord* File,
+    _In_ BOOLEAN CanonicalizeName)
 {
     WCHAR InlineQuery[260];
     PWCHAR TerminatedQuery = InlineQuery;
@@ -122,10 +156,53 @@ NtfsMasterFileTableGetFileRecordFromQueryEx(
             reinterpret_cast<PFileRecord*>(File),
             TRUE,
             OpenFinalReparsePoint,
-            RemainingNameLength);
+            RemainingNameLength,
+            CanonicalizeName);
+    if (CanonicalizeName && (Status == STATUS_SUCCESS || Status == STATUS_REPARSE))
+    {
+        RtlCopyMemory(Query, TerminatedQuery, QueryLength * sizeof(WCHAR));
+    }
     if (TerminatedQuery != InlineQuery)
         delete[] TerminatedQuery;
     return Status;
+}
+
+NTSTATUS
+NtfsMasterFileTableGetFileRecordFromQueryEx(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_reads_(QueryLength) PWCHAR Query,
+    _In_ ULONG QueryLength,
+    _In_ BOOLEAN OpenFinalReparsePoint,
+    _Out_ PULONG RemainingNameLength,
+    _Out_ PNtfsFileRecord* File)
+{
+    return NtfsMasterFileTableGetFileRecordFromQueryInternal(
+        Mft,
+        Query,
+        QueryLength,
+        OpenFinalReparsePoint,
+        RemainingNameLength,
+        File,
+        FALSE);
+}
+
+NTSTATUS
+NtfsMasterFileTableGetFileRecordFromQueryCanonical(
+    _In_ PNtfsMasterFileTable Mft,
+    _Inout_ PWCHAR Query,
+    _In_ ULONG QueryLength,
+    _In_ BOOLEAN OpenFinalReparsePoint,
+    _Out_ PULONG RemainingNameLength,
+    _Out_ PNtfsFileRecord* File)
+{
+    return NtfsMasterFileTableGetFileRecordFromQueryInternal(
+        Mft,
+        Query,
+        QueryLength,
+        OpenFinalReparsePoint,
+        RemainingNameLength,
+        File,
+        TRUE);
 }
 
 NTSTATUS
@@ -286,6 +363,7 @@ NtfsMasterFileTableCreateFileInDirectoryEx(
     if (!Mft || !Parent || !File)
         return STATUS_INVALID_PARAMETER;
     *File = NULL;
+    NTFS_FILE_RECORD_OPERATION(Parent);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         CreateFileInDirectory(
             reinterpret_cast<PFileRecord>(Parent),
@@ -317,6 +395,7 @@ NtfsMasterFileTableCreateFileWithEas(
     if (!Mft || !Parent || !File)
         return STATUS_INVALID_PARAMETER;
     *File = NULL;
+    NTFS_FILE_RECORD_OPERATION(Parent);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         CreateFileInDirectory(
             reinterpret_cast<PFileRecord>(Parent),
@@ -368,6 +447,8 @@ NtfsMasterFileTableDeleteFileEx(
         *RecordDeleted = FALSE;
     if (!Mft)
         return STATUS_INVALID_PARAMETER;
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     Status = NtfsCopyTerminatedQuery(
         Query,
         QueryLength,
@@ -400,6 +481,8 @@ NtfsMasterFileTableUnlinkFile(
 
     if (!Mft)
         return STATUS_INVALID_PARAMETER;
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     Status = NtfsCopyTerminatedQuery(
         Query,
         QueryLength,
@@ -440,6 +523,9 @@ NtfsMasterFileTableDeleteFileInDirectory(
         return STATUS_INVALID_PARAMETER;
     if (NameLength > NTFS_MAX_FILE_NAME_LENGTH)
         return STATUS_OBJECT_NAME_INVALID;
+    NTFS_FILE_RECORD_OPERATION(Parent);
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     RtlCopyMemory(TerminatedName, Name, NameLength * sizeof(WCHAR));
     TerminatedName[NameLength] = 0;
     return reinterpret_cast<PMasterFileTable>(Mft)->
@@ -475,6 +561,10 @@ NtfsMasterFileTableDeleteChild(
         return STATUS_INVALID_PARAMETER;
     if (NameLength > NTFS_MAX_FILE_NAME_LENGTH)
         return STATUS_OBJECT_NAME_INVALID;
+    NTFS_FILE_RECORD_OPERATION(Parent);
+    NTFS_FILE_RECORD_OPERATION(Child);
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     RtlCopyMemory(TerminatedName, Name, NameLength * sizeof(WCHAR));
     TerminatedName[NameLength] = 0;
     return reinterpret_cast<PMasterFileTable>(Mft)->
@@ -656,6 +746,7 @@ NtfsMasterFileTableGetLinkName(
 {
     if (!Mft || !File || !Name || !LinkName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         GetLinkName(reinterpret_cast<PFileRecord>(File), ParentReference, Name, LinkName);
 }
@@ -670,6 +761,7 @@ NtfsMasterFileTableGetLinkShortName(
 {
     if (!Mft || !File || !Name || !ShortName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         GetLinkShortName(reinterpret_cast<PFileRecord>(File), ParentReference, Name, ShortName);
 }
@@ -684,6 +776,7 @@ NtfsMasterFileTableEnumerateLinks(
 {
     if (!Mft || !File || !Context || !ParentReference || !LinkName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         EnumerateLinks(reinterpret_cast<PFileRecord>(File), Context, ParentReference, LinkName);
 }

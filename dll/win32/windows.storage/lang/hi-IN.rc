@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "डिस्कनेक्ट करने में असमर्थ (एरर कोड: %lu)."
     IDS_SHV_COLUMN_NAME "नाम"
     IDS_SHV_COLUMN_TYPE "प्रकार"
+    IDS_SHV_COLUMN_ITEMTYPE "प्रकार"
     IDS_SHV_COLUMN_DISK_CAPACITY "संपूर्ण साइज़"
     IDS_SHV_COLUMN_DISK_AVAILABLE "मुक्त साइज़"
     IDS_SHV_COLUMN_COMMENTS "टिप्पणियाँ"

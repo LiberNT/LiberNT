@@ -46,7 +46,7 @@ typedef unsigned char BOOLEAN, UCHAR, KIRQL, *PBOOLEAN;
 typedef unsigned long ULONG, *PULONG;
 typedef uint64_t ULONGLONG, KSPIN_LOCK, *PKSPIN_LOCK;
 typedef int64_t LONGLONG;
-typedef union { LONGLONG QuadPart; struct { uint32_t LowPart; int32_t HighPart; }; } LARGE_INTEGER;
+typedef union { LONGLONG QuadPart; struct { uint32_t LowPart; int32_t HighPart; }; } LARGE_INTEGER, *PLARGE_INTEGER;
 typedef struct { uint32_t LowPart; int32_t High1Time; int32_t High2Time; } KSYSTEM_TIME;
 typedef struct { KSYSTEM_TIME InterruptTime, SystemTime, TickCount; ULONG TickCountLowDeprecated; } KUSER_SHARED_DATA, *PKUSER_SHARED_DATA;
 static PKUSER_SHARED_DATA MmWriteableSharedUserData;
@@ -63,7 +63,7 @@ static LARGE_INTEGER KiReadSystemTime(volatile KSYSTEM_TIME *Time) { LARGE_INTEG
 static void KiWriteSystemTime(volatile KSYSTEM_TIME *Time, LARGE_INTEGER Value) { *(volatile LONGLONG *)Time = Value.QuadPart; }
 static ULONGLONG KiGetInterruptTime(void) { return (ULONGLONG)KiReadSystemTime(&KiInterruptTimeValue).QuadPart; }
 static ULONGLONG KiGetSystemTime(void) { CHECK(Held); return (ULONGLONG)KiReadSystemTime(&KiSystemTimeValue).QuadPart; }
-static void KiWriteInterruptTime(LARGE_INTEGER Interrupt) { KiWriteSystemTime(&KiInterruptTimeValue, Interrupt); }
+static void KiWriteInterruptTime(LARGE_INTEGER Interrupt, PLARGE_INTEGER TickCounter) { (void)TickCounter; KiWriteSystemTime(&KiInterruptTimeValue, Interrupt); }
 static void KiPublishSharedTime(ULONG Offset, LARGE_INTEGER Value) { (void)Offset; (void)Value; }
 static void KiPublishSystemTimeWithBaseline(LARGE_INTEGER Interrupt, LARGE_INTEGER System) { (void)Interrupt; (void)System; }
 static ULONG KiTakeElapsedTicks(long *Offset, ULONG Increment) { (void)Offset; (void)Increment; return 0; }
@@ -74,7 +74,7 @@ __attribute__((unused)) static KIRQL KeRaiseIrqlToSynchLevel(void) { return KfRa
 static void KxAcquireSpinLock(PKSPIN_LOCK Lock) { if (Irql < IPI_LEVEL) LowHolder = 1; CHECK(!*Lock); *Lock = 1; Held = 1; }
 static void KxReleaseSpinLock(PKSPIN_LOCK Lock) { CHECK(*Lock); *Lock = 0; Held = 0; }
 @ADJUSTED@
-ULONGLONG KiUpdateSharedTime(ULONG Increment, BOOLEAN UpdateSystem) { @TICK@ }
+ULONGLONG KiUpdateSharedTime(ULONG Increment, BOOLEAN UpdateSystem, PLARGE_INTEGER TickCounter) { @TICK@ }
 VOID KiSetTimeAdjustment(ULONG Adjustment, BOOLEAN Enabled) { @SET@ }
 VOID KiQueryTimeAdjustment(PULONG Adjustment, PBOOLEAN Enabled) { @QUERY@ }
 static LONGLONG Advance(ULONG Increment, ULONG Ticks) {
@@ -83,7 +83,7 @@ static LONGLONG Advance(ULONG Increment, ULONG Ticks) {
     KiWriteSystemTime(&KiSystemTimeValue, Start);
     Irql = CLOCK_LEVEL;
     for (i = 0; i < Ticks; i++)
-        (void)KiUpdateSharedTime(Increment, TRUE);
+        (void)KiUpdateSharedTime(Increment, TRUE, NULL);
     CHECK(Irql == CLOCK_LEVEL);
     Irql = 0;
     return KiReadSystemTime(&KiSystemTimeValue).QuadPart - Start.QuadPart;

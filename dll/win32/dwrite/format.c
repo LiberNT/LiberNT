@@ -47,7 +47,7 @@ void release_format_data(struct dwrite_textformat_data *data)
         IDWriteInlineObject_Release(data->trimmingsign);
     free(data->family_name);
     free(data->locale);
-    free(data->axis_values);
+    format_release_axes(data->axes);
 }
 
 static inline struct dwrite_textformat *impl_from_IDWriteTextFormat3(IDWriteTextFormat3 *iface)
@@ -138,37 +138,60 @@ HRESULT format_set_linespacing(struct dwrite_textformat_data *format, DWRITE_LIN
     return S_OK;
 }
 
-HRESULT format_set_font_axisvalues(struct dwrite_textformat_data *format, DWRITE_FONT_AXIS_VALUE const *axis_values,
-        unsigned int num_values)
+HRESULT format_alloc_axes(UINT32 count, struct dwrite_format_axes **ret)
 {
-    free(format->axis_values);
-    format->axis_values = NULL;
-    format->axis_values_count = 0;
+    SIZE_T count_size = count;
+    struct dwrite_format_axes *axes;
 
-    if (num_values)
-    {
-        if (!(format->axis_values = calloc(num_values, sizeof(*axis_values))))
-            return E_OUTOFMEMORY;
-        memcpy(format->axis_values, axis_values, num_values * sizeof(*axis_values));
-        format->axis_values_count = num_values;
-    }
-
+    *ret = NULL;
+    if (!count) return S_OK;
+    if (count_size > (SIZE_MAX - sizeof(*axes)) / sizeof(*axes->values) ||
+            !(axes = malloc(sizeof(*axes) + count_size * sizeof(*axes->values))))
+        return E_OUTOFMEMORY;
+    axes->refcount = 1;
+    axes->count = count;
+    *ret = axes;
     return S_OK;
 }
 
-HRESULT format_get_font_axisvalues(struct dwrite_textformat_data *format, DWRITE_FONT_AXIS_VALUE *axis_values,
+void format_addref_axes(struct dwrite_format_axes *axes)
+{
+    if (axes) InterlockedIncrement(&axes->refcount);
+}
+
+void format_release_axes(struct dwrite_format_axes *axes)
+{
+    if (axes && !InterlockedDecrement(&axes->refcount)) free(axes);
+}
+
+HRESULT format_set_font_axisvalues(struct dwrite_textformat_data *format, DWRITE_FONT_AXIS_VALUE const *axis_values,
         unsigned int num_values)
 {
-    if (!format->axis_values_count)
+    struct dwrite_format_axes *axes;
+    HRESULT hr;
+
+    if (num_values && !axis_values) return E_INVALIDARG;
+    if (FAILED(hr = format_alloc_axes(num_values, &axes))) return hr;
+    if (axes) memcpy(axes->values, axis_values, num_values * sizeof(*axis_values));
+    format_release_axes(format->axes);
+    format->axes = axes;
+    return S_OK;
+}
+
+HRESULT format_get_font_axisvalues(const struct dwrite_format_axes *axes, DWRITE_FONT_AXIS_VALUE *axis_values,
+        unsigned int num_values)
+{
+    if (num_values && !axis_values) return E_INVALIDARG;
+    if (!axes)
     {
         if (num_values) memset(axis_values, 0, num_values * sizeof(*axis_values));
         return S_OK;
     }
 
-    if (num_values < format->axis_values_count)
+    if (num_values < axes->count)
         return E_NOT_SUFFICIENT_BUFFER;
 
-    memcpy(axis_values, format->axis_values, min(num_values, format->axis_values_count) * sizeof(*axis_values));
+    memcpy(axis_values, axes->values, axes->count * sizeof(*axis_values));
 
     return S_OK;
 }
@@ -625,7 +648,7 @@ static UINT32 WINAPI dwritetextformat3_GetFontAxisValueCount(IDWriteTextFormat3 
 
     TRACE("%p.\n", iface);
 
-    return format->format.axis_values_count;
+    return format->format.axes ? format->format.axes->count : 0;
 }
 
 static HRESULT WINAPI dwritetextformat3_GetFontAxisValues(IDWriteTextFormat3 *iface,
@@ -635,7 +658,7 @@ static HRESULT WINAPI dwritetextformat3_GetFontAxisValues(IDWriteTextFormat3 *if
 
     TRACE("%p, %p, %u.\n", iface, axis_values, num_values);
 
-    return format_get_font_axisvalues(&format->format, axis_values, num_values);
+    return format_get_font_axisvalues(format->format.axes, axis_values, num_values);
 }
 
 static DWRITE_AUTOMATIC_FONT_AXES WINAPI dwritetextformat3_GetAutomaticFontAxes(IDWriteTextFormat3 *iface)

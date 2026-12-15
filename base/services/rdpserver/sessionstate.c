@@ -14,6 +14,7 @@ BOOL SessionStateUserSid(DWORD session, BYTE *sid)
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;
     ULONG server = MAXDWORD;
     HANDLE pipe;
+    DWORD status;
     BOOL done;
 
     RtlZeroMemory(&message, sizeof(message));
@@ -31,8 +32,18 @@ BOOL SessionStateUserSid(DWORD session, BYTE *sid)
            WriteFile(pipe, &message, sizeof(message), &bytes, NULL) &&
            ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message);
     CloseHandle(pipe);
-    if (!done || message.Status != ERROR_SUCCESS || !(message.Flags & SESSION_STATE_HAS_USER) ||
-        !IsValidSid((PSID)message.Sid))
-        return FALSE;
-    return CopySid(SECURITY_MAX_SID_SIZE, sid, (PSID)message.Sid);
+    if (!done)
+        status = ERROR_BAD_PIPE;
+    else if (message.Status != ERROR_SUCCESS)
+        status = message.Status;
+    else if (!(message.Flags & SESSION_STATE_HAS_USER))
+        status = ERROR_NO_SUCH_LOGON_SESSION;
+    else if (!IsValidSid((PSID)message.Sid))
+        status = ERROR_INVALID_SID;
+    else if (CopySid(SECURITY_MAX_SID_SIZE, sid, (PSID)message.Sid))
+        return TRUE;
+    else
+        status = GetLastError();
+    SetLastError(status);
+    return FALSE;
 }

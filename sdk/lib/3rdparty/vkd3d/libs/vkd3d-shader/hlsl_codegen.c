@@ -144,7 +144,7 @@ static unsigned int hlsl_type_get_packed_alignment(const struct hlsl_type *type)
     }
 }
 
-static unsigned int hlsl_type_get_packed_size(const struct hlsl_type *type)
+unsigned int hlsl_type_get_packed_size(const struct hlsl_type *type)
 {
     unsigned int size, i;
 
@@ -2039,6 +2039,8 @@ static struct hlsl_ir_node *generate_interlocked_coords(struct hlsl_ctx *ctx,
     if (instr->type != HLSL_IR_INTERLOCKED)
         return NULL;
     interlocked = hlsl_ir_interlocked(instr);
+    if (interlocked->coords.node || !interlocked->value.node)
+        return NULL;
     deref = &interlocked->dst;
     tgsm = deref->var->is_tgsm;
 
@@ -2058,8 +2060,6 @@ static struct hlsl_ir_node *generate_interlocked_coords(struct hlsl_ctx *ctx,
                     "Interlocked targets must be UAV or groupshared elements.");
         goto done;
     }
-
-    VKD3D_ASSERT(!interlocked->coords.node);
 
     if (resource_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER
             || (tgsm && resource_type->class == HLSL_CLASS_ARRAY))
@@ -5195,6 +5195,15 @@ static bool lower_separate_samples(struct hlsl_ctx *ctx, struct hlsl_ir_node *in
     return true;
 }
 
+static bool validate_rasterizer_sample_count(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
+{
+    if (instr->type == HLSL_IR_EXPR && hlsl_ir_expr(instr)->op == HLSL_OP0_RASTERIZER_SAMPLE_COUNT
+            && (ctx->profile->type != VKD3D_SHADER_TYPE_PIXEL || hlsl_version_lt(ctx, 4, 1)))
+        hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "GetRenderTargetSampleCount() can only be used from a pixel shader using version 4.1 or higher.");
+    return false;
+}
+
 /* Lower combined samples and sampler variables to synthesized separated textures and samplers.
  * That is, translate SM1-style samples in the source to SM4-style samples in the bytecode. */
 static bool lower_combined_samples(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
@@ -5223,6 +5232,7 @@ static bool lower_combined_samples(struct hlsl_ctx *ctx, struct hlsl_ir_node *in
         case HLSL_RESOURCE_SAMPLE_CMP:
         case HLSL_RESOURCE_SAMPLE_CMP_LZ:
         case HLSL_RESOURCE_SAMPLE_INFO:
+        case HLSL_RESOURCE_LOD:
             return false;
 
         case HLSL_RESOURCE_SAMPLE:
@@ -6583,7 +6593,8 @@ static void compute_liveness_recurse(struct hlsl_block *block, unsigned int loop
             var = interlocked->dst.var;
             var->last_read = max(var->last_read, last_read);
             deref_mark_last_read(&interlocked->dst, last_read);
-            interlocked->value.node->last_read = last_read;
+            if (interlocked->value.node)
+                interlocked->value.node->last_read = last_read;
             if (interlocked->coords.node)
                 interlocked->coords.node->last_read = last_read;
             if (interlocked->cmp_value.node)
@@ -7014,7 +7025,10 @@ static bool track_components_usage(struct hlsl_ctx *ctx, struct hlsl_ir_node *in
 
                 hlsl_regset_index_from_deref(ctx, &interlocked->dst, HLSL_REGSET_UAVS, &index);
                 interlocked->dst.var->objects_usage[HLSL_REGSET_UAVS][index].uav_read = true;
-                interlocked->dst.var->objects_usage[HLSL_REGSET_UAVS][index].uav_atomics = true;
+                if (interlocked->value.node)
+                    interlocked->dst.var->objects_usage[HLSL_REGSET_UAVS][index].uav_atomics = true;
+                else
+                    interlocked->dst.var->objects_usage[HLSL_REGSET_UAVS][index].uav_counter = true;
             }
             break;
         }
@@ -7615,6 +7629,8 @@ static enum vkd3d_shader_interpolation_mode get_interpolation_mode(const struct 
     }
     modes[] =
     {
+        {HLSL_STORAGE_SAMPLE | HLSL_STORAGE_NOPERSPECTIVE, VKD3DSIM_LINEAR_NOPERSPECTIVE_SAMPLE},
+        {HLSL_STORAGE_SAMPLE, VKD3DSIM_LINEAR_SAMPLE},
         {HLSL_STORAGE_CENTROID | HLSL_STORAGE_NOPERSPECTIVE, VKD3DSIM_LINEAR_NOPERSPECTIVE_CENTROID},
         {HLSL_STORAGE_NOPERSPECTIVE, VKD3DSIM_LINEAR_NOPERSPECTIVE},
         {HLSL_STORAGE_CENTROID, VKD3DSIM_LINEAR_CENTROID},
@@ -8681,6 +8697,58 @@ static void parse_maxvertexcount_attribute(struct hlsl_ctx *ctx, const struct hl
     ctx->max_vertex_count = value;
 }
 
+static void parse_instance_attribute(struct hlsl_ctx *ctx, const struct hlsl_attribute *attr)
+{
+    int value;
+
+    if (hlsl_version_lt(ctx, 5, 0))
+    {
+        hlsl_error(ctx, &attr->loc, VKD3D_SHADER_ERROR_HLSL_INCOMPATIBLE_PROFILE,
+                "The [instance] attribute requires shader model 5.0 or higher.");
+        return;
+    }
+
+    if (attr->args_count != 1)
+    {
+        hlsl_warning(ctx, &attr->loc, VKD3D_SHADER_WARNING_HLSL_UNKNOWN_ATTRIBUTE,
+                "Ignoring [instance] attribute with %u parameters.", attr->args_count);
+        return;
+    }
+
+    if (!get_integral_argument_value(ctx, attr, 0, &value))
+        return;
+
+    if (value < 1 || value > 32)
+    {
+        hlsl_error(ctx, &attr->args[0].node->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_INSTANCE_COUNT,
+                "Geometry shader instance count must be between 1 and 32.");
+        return;
+    }
+
+    ctx->gs_instance_count = value;
+}
+
+static void fold_attribute_arguments(struct hlsl_ctx *ctx, struct hlsl_attribute *attr)
+{
+    struct hlsl_block expr;
+    unsigned int i;
+
+    for (i = 0; i < attr->args_count; ++i)
+    {
+        enum hlsl_ir_node_type type = attr->args[i].node->type;
+
+        if (type != HLSL_IR_CONSTANT && type != HLSL_IR_STRING_CONSTANT)
+            break;
+    }
+    if (i == attr->args_count || !hlsl_clone_block(ctx, &expr, &ctx->static_initializers))
+        return;
+
+    hlsl_block_add_block(&expr, &attr->instrs);
+    hlsl_lower_index_loads(ctx, &expr);
+    hlsl_run_const_passes(ctx, &expr);
+    hlsl_block_add_block(&attr->instrs, &expr);
+}
+
 static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir_function_decl *entry_func)
 {
     const struct hlsl_profile_info *profile = ctx->profile;
@@ -8690,6 +8758,7 @@ static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir
     {
         const struct hlsl_attribute *attr = entry_func->attrs[i];
 
+        fold_attribute_arguments(ctx, (struct hlsl_attribute *)attr);
         if (!strcmp(attr->name, "numthreads") && profile->type == VKD3D_SHADER_TYPE_COMPUTE)
             parse_numthreads_attribute(ctx, attr);
         else if (!strcmp(attr->name, "domain")
@@ -8708,7 +8777,7 @@ static void parse_entry_function_attributes(struct hlsl_ctx *ctx, struct hlsl_ir
         else if (!strcmp(attr->name, "maxvertexcount") && profile->type == VKD3D_SHADER_TYPE_GEOMETRY)
             parse_maxvertexcount_attribute(ctx, attr);
         else if (!strcmp(attr->name, "instance") && profile->type == VKD3D_SHADER_TYPE_GEOMETRY)
-            hlsl_fixme(ctx, &entry_func->attrs[i]->loc, "Geometry shader instance count");
+            parse_instance_attribute(ctx, attr);
         else
             hlsl_warning(ctx, &entry_func->attrs[i]->loc, VKD3D_SHADER_WARNING_HLSL_UNKNOWN_ATTRIBUTE,
                     "Ignoring unknown attribute \"%s\".", entry_func->attrs[i]->name);
@@ -11743,11 +11812,12 @@ static void sm4_generate_vsir_instr_dcl_semantic(struct hlsl_ctx *ctx, struct vs
     struct vsir_dst_operand *dst;
     unsigned int idx = 0;
     uint32_t write_mask;
-    bool has_idx;
+    bool has_idx, has_element;
 
     sm4_sysval_semantic_from_semantic_name(&semantic, version, ctx->compatibility_flags, ctx->domain,
             var->semantic.name, var->semantic.index, output, ctx->is_patch_constant_func, is_primitive);
-    if (semantic == ~0u)
+    has_element = semantic != ~0u;
+    if (!has_element)
         semantic = VKD3D_SHADER_SV_NONE;
 
     if (var->is_input_semantic)
@@ -11755,7 +11825,7 @@ static void sm4_generate_vsir_instr_dcl_semantic(struct hlsl_ctx *ctx, struct vs
         switch (semantic)
         {
             case VKD3D_SHADER_SV_NONE:
-                opcode = (version->type == VKD3D_SHADER_TYPE_PIXEL)
+                opcode = (version->type == VKD3D_SHADER_TYPE_PIXEL && has_element)
                         ? VSIR_OP_DCL_INPUT_PS : VSIR_OP_DCL_INPUT;
                 break;
 
@@ -12135,6 +12205,11 @@ static bool sm4_generate_vsir_instr_expr(struct hlsl_ctx *ctx,
             generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_COUNTBITS, 0, 0, true);
             return true;
 
+        case HLSL_OP1_REVERSEBITS:
+            VKD3D_ASSERT(hlsl_type_is_integer(dst_type));
+            generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_BFREV, 0, 0, true);
+            return true;
+
         case HLSL_OP1_CTZ:
             VKD3D_ASSERT(hlsl_type_is_integer(dst_type));
             VKD3D_ASSERT(hlsl_version_ge(ctx, 5, 0));
@@ -12440,6 +12515,11 @@ static bool sm4_generate_vsir_instr_expr(struct hlsl_ctx *ctx,
             VKD3D_ASSERT(hlsl_type_is_integer(dst_type));
             VKD3D_ASSERT(dst_type->e.numeric.type != HLSL_TYPE_BOOL);
             generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_ISHL, 0, 0, true);
+            return true;
+
+        case HLSL_OP3_MSAD:
+            VKD3D_ASSERT(dst_type->e.numeric.type == HLSL_TYPE_UINT);
+            generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_MSAD, 0, 0, true);
             return true;
 
         case HLSL_OP3_MAD:
@@ -12816,10 +12896,10 @@ static bool sm4_generate_vsir_instr_ld(struct hlsl_ctx *ctx,
 
     if (structured)
         opcode = VSIR_OP_LD_STRUCTURED;
-    else if (uav)
-        opcode = VSIR_OP_LD_UAV_TYPED;
     else if (raw)
         opcode = VSIR_OP_LD_RAW;
+    else if (uav)
+        opcode = VSIR_OP_LD_UAV_TYPED;
     else
         opcode = multisampled ? VSIR_OP_LD2DMS : VSIR_OP_LD;
 
@@ -12923,6 +13003,11 @@ static bool sm4_generate_vsir_instr_sample(struct hlsl_ctx *ctx,
         case HLSL_RESOURCE_SAMPLE_GRAD:
             opcode = VSIR_OP_SAMPLE_GRAD;
             src_count = 5;
+            break;
+
+        case HLSL_RESOURCE_LOD:
+            opcode = VSIR_OP_LOD;
+            src_count = 3;
             break;
 
         default:
@@ -13058,13 +13143,16 @@ static bool sm4_generate_vsir_instr_resinfo(struct hlsl_ctx *ctx,
     const struct hlsl_deref *resource = &load->resource;
     const struct hlsl_ir_node *instr = &load->node;
     struct hlsl_type *type = instr->data_type;
+    enum hlsl_sampler_dim dim = hlsl_deref_get_type(ctx, resource)->sampler_dim;
     struct vkd3d_shader_instruction *ins;
 
-    if (resource->data_type->sampler_dim == HLSL_SAMPLER_DIM_BUFFER
-            || resource->data_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
+    if (dim == HLSL_SAMPLER_DIM_BUFFER || dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER || dim == HLSL_SAMPLER_DIM_RAW_BUFFER)
     {
-        hlsl_fixme(ctx, &load->node.loc, "resinfo for buffers.");
-        return false;
+        if (!(ins = generate_vsir_add_program_instruction(ctx, program, &instr->loc, VSIR_OP_BUFINFO, 1, 1)))
+            return false;
+        vsir_dst_from_hlsl_node(&ins->dst[0], ctx, instr);
+        return sm4_generate_vsir_init_src_operand_from_deref(ctx, program,
+                &ins->src[0], resource, VKD3DSP_WRITEMASK_0, &instr->loc);
     }
 
     VKD3D_ASSERT(type->e.numeric.type == HLSL_TYPE_UINT || type->e.numeric.type == HLSL_TYPE_FLOAT);
@@ -13138,6 +13226,7 @@ static bool sm4_generate_vsir_instr_resource_load(struct hlsl_ctx *ctx,
         case HLSL_RESOURCE_SAMPLE_LOD:
         case HLSL_RESOURCE_SAMPLE_LOD_BIAS:
         case HLSL_RESOURCE_SAMPLE_GRAD:
+        case HLSL_RESOURCE_LOD:
             /* Combined sample expressions were lowered. */
             VKD3D_ASSERT(load->sampler.var);
             return sm4_generate_vsir_instr_sample(ctx, program, load);
@@ -13208,6 +13297,22 @@ static bool sm4_generate_vsir_instr_interlocked(struct hlsl_ctx *ctx,
         hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE,
                 "Interlocked targets must be UAV or groupshared elements.");
         return false;
+    }
+
+    if (!value)
+    {
+        opcode = interlocked->op == HLSL_INTERLOCKED_INC_COUNTER ? VSIR_OP_IMM_ATOMIC_ALLOC : VSIR_OP_IMM_ATOMIC_CONSUME;
+        if (!(ins = generate_vsir_add_program_instruction(ctx, program, &instr->loc, opcode, 1, 1)))
+            return false;
+        if (is_imm)
+            vsir_dst_from_hlsl_node(&ins->dst[0], ctx, instr);
+        else
+            vsir_dst_operand_init_null(&ins->dst[0]);
+        if (!sm4_generate_vsir_init_src_operand_from_deref(ctx, program,
+                &ins->src[0], &interlocked->dst, VKD3DSP_WRITEMASK_0, &instr->loc))
+            return false;
+        ins->src[0].reg.dimension = VSIR_DIMENSION_NONE;
+        return true;
     }
 
     opcode = is_imm ? imm_opcodes[interlocked->op] : opcodes[interlocked->op];
@@ -13627,6 +13732,7 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
                 extern_resources[*count].space = var->regs[regset].space;
                 extern_resources[*count].index = var->regs[regset].index + regset_offset;
                 extern_resources[*count].bind_count = 1;
+                extern_resources[*count].uav_counter = var->objects_usage[regset][regset_offset].uav_counter;
                 extern_resources[*count].loc = var->loc;
 
                 ++*count;
@@ -13675,6 +13781,9 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
                 extern_resources[*count].space = var->regs[r].space;
                 extern_resources[*count].index = var->regs[r].index;
                 extern_resources[*count].bind_count = var->bind_count[r];
+                extern_resources[*count].uav_counter = false;
+                for (unsigned int i = 0; r == HLSL_REGSET_UAVS && i < var->bind_count[r]; ++i)
+                    extern_resources[*count].uav_counter |= var->objects_usage[r][i].uav_counter;
                 extern_resources[*count].loc = var->loc;
 
                 ++*count;
@@ -13715,6 +13824,7 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
         extern_resources[*count].space = buffer->reg.space;
         extern_resources[*count].index = buffer->reg.index;
         extern_resources[*count].bind_count = 1;
+        extern_resources[*count].uav_counter = false;
         extern_resources[*count].loc = buffer->loc;
 
         ++*count;
@@ -13996,6 +14106,9 @@ static void sm4_generate_vsir_add_dcl_texture(struct hlsl_ctx *ctx,
 
         if (uav && component_type->e.resource.rasteriser_ordered)
             ins->flags = VKD3DSUF_RASTERISER_ORDERED_VIEW;
+        if (uav && resource->uav_counter
+                && component_type->e.resource.uav_access == HLSL_UAV_READ_WRITE)
+            ins->flags |= VKD3DSUF_ORDER_PRESERVING_COUNTER;
 
         multisampled = component_type->sampler_dim == HLSL_SAMPLER_DIM_2DMS
                 || component_type->sampler_dim == HLSL_SAMPLER_DIM_2DMSARRAY;
@@ -14075,6 +14188,20 @@ static void sm4_generate_vsir_add_dcl_tgsm(struct hlsl_ctx *ctx,
     dst->reg.idx[0].offset = var->regs[HLSL_REGSET_NUMERIC].id;
 }
 
+static void sm4_generate_vsir_add_dcl_gs_instances(struct hlsl_ctx *ctx,
+        struct vsir_program *program, const struct vkd3d_shader_location *loc)
+{
+    struct vkd3d_shader_instruction *ins;
+
+    if (!(ins = generate_vsir_add_program_instruction(ctx, program, loc, VSIR_OP_DCL_GS_INSTANCES, 0, 0)))
+    {
+        ctx->result = VKD3D_ERROR_OUT_OF_MEMORY;
+        return;
+    }
+
+    ins->declaration.count = ctx->gs_instance_count;
+}
+
 static void sm4_generate_vsir_add_dcl_stream(struct hlsl_ctx *ctx,
         struct vsir_program *program, const struct hlsl_ir_var *var)
 {
@@ -14132,6 +14259,8 @@ static void sm4_generate_vsir(struct hlsl_ctx *ctx,
         program->input_primitive = ctx->input_primitive_type;
         program->output_topology = ctx->output_topology_type;
         program->vertices_out_count = ctx->max_vertex_count;
+        if (ctx->gs_instance_count)
+            sm4_generate_vsir_add_dcl_gs_instances(ctx, program, &func->loc);
     }
 
     LIST_FOR_EACH_ENTRY(cbuffer, &ctx->buffers, struct hlsl_buffer, entry)
@@ -14257,6 +14386,8 @@ static void generate_vsir_descriptors_for_var(struct hlsl_ctx *ctx, struct vsir_
                 d->flags |= VKD3D_SHADER_DESCRIPTOR_INFO_FLAG_UAV_READ;
             if (var->objects_usage[r][regset_offset].uav_atomics)
                 d->flags |= VKD3D_SHADER_DESCRIPTOR_INFO_FLAG_UAV_ATOMICS;
+            if (var->objects_usage[r][regset_offset].uav_counter)
+                d->flags |= VKD3D_SHADER_DESCRIPTOR_INFO_FLAG_UAV_COUNTER;
         }
     }
 }
@@ -14420,7 +14551,7 @@ static enum D3D_RESOURCE_RETURN_TYPE sm4_data_type(const struct hlsl_type *type)
 {
     const struct hlsl_type *format = type->e.resource.format;
 
-    if (type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER)
+    if (type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER || type->sampler_dim == HLSL_SAMPLER_DIM_RAW_BUFFER)
         return D3D_RETURN_TYPE_MIXED;
 
     switch (format->e.numeric.type)
@@ -14449,18 +14580,25 @@ static enum D3D_RESOURCE_RETURN_TYPE sm4_data_type(const struct hlsl_type *type)
     vkd3d_unreachable();
 }
 
-static D3D_SHADER_INPUT_TYPE sm4_resource_type(const struct hlsl_type *type)
+static D3D_SHADER_INPUT_TYPE sm4_resource_type(const struct hlsl_type *type, bool counter)
 {
     bool structured = type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER;
+    bool raw = type->sampler_dim == HLSL_SAMPLER_DIM_RAW_BUFFER;
 
     switch (type->class)
     {
         case HLSL_CLASS_SAMPLER:
             return D3D_SIT_SAMPLER;
         case HLSL_CLASS_TEXTURE:
-            return structured ? D3D_SIT_STRUCTURED : D3D_SIT_TEXTURE;
+            return structured ? D3D_SIT_STRUCTURED : raw ? D3D_SIT_BYTEADDRESS : D3D_SIT_TEXTURE;
         case HLSL_CLASS_UAV:
-            return structured ? D3D_SIT_UAV_RWSTRUCTURED : D3D_SIT_UAV_RWTYPED;
+            if (type->e.resource.uav_access == HLSL_UAV_APPEND)
+                return D3D_SIT_UAV_APPEND_STRUCTURED;
+            if (type->e.resource.uav_access == HLSL_UAV_CONSUME)
+                return D3D_SIT_UAV_CONSUME_STRUCTURED;
+            if (structured)
+                return counter ? D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER : D3D_SIT_UAV_RWSTRUCTURED;
+            return raw ? D3D_SIT_UAV_RWBYTEADDRESS : D3D_SIT_UAV_RWTYPED;
         default:
             break;
     }
@@ -14752,7 +14890,7 @@ static void sm4_generate_rdef(struct hlsl_ctx *ctx, struct vkd3d_shader_code *ou
         if (resource->buffer)
             put_u32(buffer, resource->buffer->type == HLSL_BUFFER_CONSTANT ? D3D_SIT_CBUFFER : D3D_SIT_TBUFFER);
         else
-            put_u32(buffer, sm4_resource_type(resource->component_type));
+            put_u32(buffer, sm4_resource_type(resource->component_type, resource->uav_counter));
         if (resource->regset == HLSL_REGSET_TEXTURES || resource->regset == HLSL_REGSET_UAVS)
         {
             bool structured = resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_STRUCTURED_BUFFER;
@@ -14763,6 +14901,8 @@ static void sm4_generate_rdef(struct hlsl_ctx *ctx, struct vkd3d_shader_code *ou
 
             if (structured)
                 put_u32(buffer, hlsl_type_get_packed_size(resource->component_type->e.resource.format));
+            else if (resource->component_type->sampler_dim == HLSL_SAMPLER_DIM_RAW_BUFFER)
+                put_u32(buffer, 0);
             else
                 put_u32(buffer, ~0u); /* FIXME: multisample count */
 
@@ -16059,6 +16199,7 @@ static void process_entry_function(struct hlsl_ctx *ctx, struct list *semantic_v
     lower_return(ctx, entry_func, body, false);
 
     while (hlsl_transform_ir(ctx, lower_calls, body, NULL));
+    hlsl_transform_ir(ctx, validate_rasterizer_sample_count, body, NULL);
 
     replace_ir(ctx, lower_complex_casts, body);
     replace_ir(ctx, lower_matrix_swizzles, body);

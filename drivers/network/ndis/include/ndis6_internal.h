@@ -1109,6 +1109,8 @@ typedef struct _NDIS6_PROTOCOL_BINDING
     /* Frame types the protocol named at open, kept as a receive hint; none receives every frame */
     ULONG                                   FrameTypeCount;
     NET_FRAME_TYPE                          FrameTypes[NDIS6_BINDING_FRAME_TYPES];
+    /* The packet filter this open set; the miniport gets the union of every open's filter */
+    ULONG                                   PacketFilter;
 } NDIS6_PROTOCOL_BINDING, *PNDIS6_PROTOCOL_BINDING;
 
 #define NDIS6_PROTOCOL_BINDING_SIGNATURE 'bPNn'
@@ -1170,7 +1172,17 @@ typedef struct _NDIS6_PROTOCOL_PENDING_OID
     volatile LONG                           References;
     BOOLEAN                                 Listed;
     BOOLEAN                                 DirectRequest;
+    /* A packet filter set travels down as the union of every open's filter; the open's own buffer comes back at completion */
+    PVOID                                   CallerPacketFilterBuffer;
+    ULONG                                   PreviousPacketFilter;
+    ULONG                                   CombinedPacketFilter;
 } NDIS6_PROTOCOL_PENDING_OID, *PNDIS6_PROTOCOL_PENDING_OID;
+
+VOID
+Ndis6CompleteOpenPacketFilter(
+    _In_ PNDIS6_PROTOCOL_PENDING_OID Pending,
+    _Inout_ PNDIS_OID_REQUEST OidRequest,
+    _In_ NDIS_STATUS Status);
 
 #define NDIS6_PROTOCOL_PENDING_OID_SIGNATURE 'dOPn'
 #define NDIS6_PROTOCOL_PENDING_OID_TAG       'dOPn'

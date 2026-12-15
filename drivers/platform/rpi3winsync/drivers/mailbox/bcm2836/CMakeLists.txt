@@ -1,21 +1,30 @@
 # PROJECT:     ReactOS
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Build the unchanged Raspberry Pi Windows mailbox driver sources
+# PURPOSE:     Build the Raspberry Pi mailbox driver and shared firmware transport
 # COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
 
 set(RPIQ_SOURCE
     device.c
     driver.c
     init.c
-    interrupt.c
     ioctl.c
-    mailbox.c
     rpiq.rc)
+
+get_filename_component(_rpi3winsync_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+spec2def(rpimbox.sys rpimbox.spec ADD_IMPORTLIB)
+add_library(rpimbox MODULE
+    ${_rpi3winsync_root}/reactos-compat/mailbox/firmware.c
+    ${CMAKE_CURRENT_BINARY_DIR}/rpimbox.def)
+set_module_type(rpimbox kernelmodedriver ENTRYPOINT 0)
+target_link_libraries(rpimbox libcntpr)
+add_importlibs(rpimbox ntoskrnl hal)
+add_cd_file(TARGET rpimbox DESTINATION reactos/system32/drivers FOR all)
 
 add_library(rpiq MODULE ${RPIQ_SOURCE})
 set_module_type(rpiq kmdfdriver)
 
-get_filename_component(_rpi3winsync_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+target_sources(rpiq PRIVATE
+    ${_rpi3winsync_root}/reactos-compat/mailbox/transport.c)
 target_include_directories(rpiq BEFORE PRIVATE
     ${_rpi3winsync_root}/reactos-compat/mailbox
     ${_rpi3winsync_root}/reactos-compat
@@ -30,8 +39,8 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         -Wno-unused-but-set-variable)
 endif()
 
-target_link_libraries(rpiq libcntpr ${PSEH_LIB})
-add_importlibs(rpiq ntoskrnl hal)
+target_link_libraries(rpiq fdtdrv libcntpr ${PSEH_LIB})
+add_importlibs(rpiq rpimbox ntoskrnl hal)
 
 add_cd_file(TARGET rpiq DESTINATION reactos/system32/drivers FOR all)
 
@@ -65,6 +74,7 @@ CopyFiles = Drivers_Dir
 
 [Drivers_Dir]
 rpiq.sys
+rpimbox.sys
 
 [rpiq_Device.NT.Services]
 AddService = rpiq,0x00000002,rpiq_Service_Inst

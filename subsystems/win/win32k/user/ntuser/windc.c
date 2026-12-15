@@ -91,6 +91,10 @@ PREGION FASTCALL
 DceGetVisRgn(PWND Window, ULONG Flags, HWND hWndChild, ULONG CFlags)
 {
     PREGION Rgn;
+
+    ASSERT(UserIsEntered());
+    if (IntLayeredHidesDrawing(Window))
+        return IntSysCreateRectpRgn(0, 0, 0, 0);
     Rgn = VIS_ComputeVisibleRegion( Window,
                                     0 == (Flags & DCX_WINDOW),
                                     0 != (Flags & DCX_CLIPCHILDREN),

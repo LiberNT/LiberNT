@@ -429,6 +429,8 @@ VidSchpAdmitPacket(
     Info.Flags = Flags;
     if (Packet->UnboundFence)
         Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL | DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE;
+    else if (Packet->VirtualAddressing && Packet->Context != NULL)
+        Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL;
     /* Snapshot the context at the common admission boundary. Physical
      * escapes and GPU-VA submissions must not silently become priority zero
      * just because their caller did not fill the packet's default priority. */
@@ -699,7 +701,7 @@ VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
 
             if (Packet == NULL)
                 continue;
-            if (Packet->UnboundFence)
+            if (Packet->UnboundFence || Packet->VirtualAddressing)
                 Packet->SubmissionFenceId = Records[Index].SubmissionFenceId;
             if ((Records[Index].Flags & DXGMMS2_SCHEDULER_RETIRE_FENCE_RELEASED) != 0)
                 Packet->FenceIdentityReserved = FALSE;
@@ -891,6 +893,8 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
     BOOLEAN Dispatchable;
 
     if (Packet == NULL || Packet->OwnerEngine == NULL || InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) != VIDSCH_CONTEXT_ORDER_ADMITTED)
+        return FALSE;
+    if (ReadAcquire(&Packet->FencePending) != 0)
         return FALSE;
     if (Packet->PresentationQueueTrace.Epoch && !Packet->PresentationWorkerVisit)
         Packet->PresentationWorkerVisit = DptNow();
@@ -1936,15 +1940,18 @@ Recover:
 
     if ((FaultFlags & DXGK_PAGE_FAULT_ENGINE_RESET_REQUIRED) != 0)
     {
-        /* TODO: an engine reset that aborted a paging packet must be followed by an adapter reset here too */
+        BOOLEAN PagingAborted = FALSE;
         NTSTATUS ResetStatus =
             VidSchResetEngine(Engine->Adapter,
                               Engine->SchedulerOrdinal,
                               FALSE,
-                              NULL);
+                              &PagingAborted);
 
-        DXGKRNL_ERR("VidSch: engine %lu reset after page fault -> 0x%08lX\n",
-                    Engine->SchedulerOrdinal, ResetStatus);
+        DXGKRNL_ERR("VidSch: engine %lu reset after page fault -> 0x%08lX%s\n",
+                    Engine->SchedulerOrdinal, ResetStatus,
+                    PagingAborted ? " (aborted a paging packet)" : "");
+        if (!NT_SUCCESS(ResetStatus) || PagingAborted)
+            FaultFlags |= DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED;
     }
 
     if (Engine->LastFaultDmaGpuVa != 0)
@@ -1985,21 +1992,16 @@ Recover:
      * silent rather than reporting an error.  The reset DDI is PASSIVE_LEVEL
      * only, which is why it happens here and not in the fault consumer.
      */
-    if ((FaultFlags &
-             (DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED |
-              DXGK_PAGE_FAULT_FATAL_HARDWARE_ERROR)) != 0)
+    if ((FaultFlags & DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED) != 0)
     {
-        /*
-         * ADAPTER_RESET_REQUIRED asks for a full adapter reset and
-         * FATAL_HARDWARE_ERROR asks the OS to bugcheck; an engine reset is not
-         * a substitute for either, so report them rather than silently
-         * under-handling the notification.
-         * TODO: drive DxgkDdiResetFromTimeout/DxgkDdiRestartFromTimeout (see
-         * TdrResetFromTimeout in dxgkrnl.c) for the adapter case.
-         */
-        DXGKRNL_ERR("VidSch: page fault flags 0x%lx demand an adapter reset "
-                    "or bugcheck, which is not implemented; the GPU will not "
-                    "recover on its own\n",
+        DXGKRNL_ERR("VidSch: page fault flags 0x%lx require an adapter reset\n", FaultFlags);
+        DxgkpRequestAdapterTimeoutRecovery(Adapter);
+    }
+    if ((FaultFlags & DXGK_PAGE_FAULT_FATAL_HARDWARE_ERROR) != 0)
+    {
+        /* TODO: FATAL_HARDWARE_ERROR asks for a bugcheck whose code is not documented */
+        DXGKRNL_ERR("VidSch: page fault flags 0x%lx report a fatal hardware "
+                    "error, which is not handled\n",
                     FaultFlags);
     }
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
@@ -3781,6 +3783,7 @@ VidSchSubmitCommandTrackedMeasured(
     PDXGKRNL_SUBMIT_DMA_BUFFER Reservation = NULL;
     PDXGKRNL_DEVICE PacketDevice;
     BOOLEAN OrderedPacket;
+    BOOLEAN AssignFence;
     DXGKRNL_TRACK_DMA_ARGS LocalTrackArgs;
     DXGKARG_PATCH PatchArgs;
     KIRQL OldIrql;
@@ -4073,7 +4076,17 @@ VidSchSubmitCommandTrackedMeasured(
         VidSchpReleaseCall(Adapter);
         return Status;
     }
-    DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+    /* The scheduler may give ordered virtual work an earlier fence than the one it asks for. */
+    AssignFence = Packet->VirtualAddressing && Packet->Context != NULL;
+    if (AssignFence)
+    {
+        InterlockedIncrement(&Packet->ReferenceCount);
+        InterlockedExchange(&Packet->FencePending, 1);
+    }
+    else
+    {
+        DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+    }
     if (Packet->Context != NULL)
     {
         OrderedContext = (PDXGKRNL_CONTEXT)Packet->Context;
@@ -4084,6 +4097,8 @@ VidSchSubmitCommandTrackedMeasured(
             VidSchpReleaseSubmissionOrder(Adapter);
             DxgkCancelTrackedDmaBuffer(Reservation);
             VidSchpDereferencePacket(Packet);
+            if (AssignFence)
+                VidSchpDereferencePacket(Packet);
             VidSchpReleaseCall(Adapter);
             return STATUS_DELETE_PENDING;
         }
@@ -4098,6 +4113,8 @@ VidSchSubmitCommandTrackedMeasured(
             VidSchpReleaseSubmissionOrder(Adapter);
             DxgkCancelTrackedDmaBuffer(Reservation);
             VidSchpDereferencePacket(Packet);
+            if (AssignFence)
+                VidSchpDereferencePacket(Packet);
             VidSchpReleaseCall(Adapter);
             return Status;
         }
@@ -4126,13 +4143,26 @@ VidSchSubmitCommandTrackedMeasured(
             ExReleaseRundownProtection(&OrderedContext->StreamAdmissionRundown);
         Packet->DmaBuffer = NULL;
         VidSchpDereferencePacket(Packet);
+        if (AssignFence)
+            VidSchpDereferencePacket(Packet);
         if (KickContext != NULL)
             DxgkDereferenceContext(KickContext);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
+    if (AssignFence)
+    {
+        /* The packet cannot be dispatched yet, and the reference keeps it and its reservation. */
+        FenceId = AdmittedFenceId;
+        Packet->SubmissionFenceId = FenceId;
+        Reservation->SubmissionFenceId = FenceId;
+        DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+        WriteRelease(&Packet->FencePending, 0);
+    }
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
     VidSchpReleaseSubmissionOrder(Adapter);
+    if (AssignFence)
+        VidSchpDereferencePacket(Packet);
     if (OrderedContext != NULL)
         ExReleaseRundownProtection(&OrderedContext->StreamAdmissionRundown);
 

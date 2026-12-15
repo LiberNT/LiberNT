@@ -43,10 +43,15 @@ GlassColor(const Theme &theme, GlassTone tone)
         RGB(255, 255, 255), RGB(0xC8, 0xC8, 0xC8), RGB(0x80, 0x80, 0x80), RGB(0x1C, 0x1C, 0x1C),
         RGB(0x30, 0x30, 0x30), RGB(0x60, 0x60, 0x60), RGB(0, 0, 0),
     };
+    static const COLORREF LightTones[] =
+    {
+        RGB(0x1B, 0x1B, 0x1B), RGB(0x5D, 0x5D, 0x5D), RGB(0xA0, 0xA0, 0xA0), RGB(234, 234, 234),
+        RGB(234, 234, 234), RGB(229, 229, 229), RGB(0, 0, 0),
+    };
     const Palette &c = theme.Colors();
 
     if (!theme.IsHighContrast() && IsAppThemed())
-        return Tones[(int)tone];
+        return theme.IsDark() ? Tones[(int)tone] : LightTones[(int)tone];
     switch (tone)
     {
         case GlassTone::Text:
@@ -60,35 +65,22 @@ GlassColor(const Theme &theme, GlassTone tone)
     }
 }
 
-COLORREF
-FrameWindow::Glass(GlassTone tone) const
+static COLORREF
+GlassShade(BYTE alpha, COLORREF key)
 {
-    const Palette &c = m_Theme.Colors();
+    return RGB((GetRValue(key) * (255 - alpha) + 127) / 255, (GetGValue(key) * (255 - alpha) + 127) / 255,
+               (GetBValue(key) * (255 - alpha) + 127) / 255);
+}
 
-    if (!ClientCaption() || m_Theme.IsHighContrast() || !IsAppThemed())
-        return GlassColor(m_Theme, tone);
+COLORREF
+GlassToneColor(const Theme &theme, COLORREF key, GlassTone tone)
+{
+    if (key == CLR_INVALID || theme.IsHighContrast() || !IsAppThemed())
+        return GlassColor(theme, tone);
     if (tone == GlassTone::Clear)
-        return SHELLFRAME_TRANSPARENT;
-    if (m_Theme.IsDark())
-    {
-        switch (tone)
-        {
-            case GlassTone::Text:
-                return RGB(255, 255, 255);
-            case GlassTone::TextSecondary:
-                return RGB(0xC8, 0xC8, 0xC8);
-            case GlassTone::TextDisabled:
-                return RGB(0x80, 0x80, 0x80);
-            case GlassTone::Hover:
-                return RGB(0x2E, 0x2E, 0x2E);
-            case GlassTone::Selected:
-                return RGB(0x38, 0x38, 0x38);
-            case GlassTone::Stroke:
-                return RGB(0x60, 0x60, 0x60);
-            default:
-                return c.Window;
-        }
-    }
+        return key;
+    if (GetRValue(key) * 299 + GetGValue(key) * 587 + GetBValue(key) * 114 < 128000)
+        return GlassColor(theme, tone);
     switch (tone)
     {
         case GlassTone::TextSecondary:
@@ -96,25 +88,42 @@ FrameWindow::Glass(GlassTone tone) const
         case GlassTone::TextDisabled:
             return RGB(0xA0, 0xA0, 0xA0);
         case GlassTone::Hover:
-            return RGB(0xE8, 0xE8, 0xE8);
         case GlassTone::Selected:
-            return RGB(0xE0, 0xE0, 0xE0);
+            return GlassShade(0x09, key);
         case GlassTone::Stroke:
-            return RGB(0xD0, 0xD0, 0xD0);
+            return GlassShade(0x0F, key);
         default:
             return RGB(0x1B, 0x1B, 0x1B);
     }
 }
 
 COLORREF
+FrameWindow::Glass(GlassTone tone) const
+{
+    ULONG_PTR key = (ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR);
+
+    return GlassToneColor(m_Theme, key ? (COLORREF)(key - 1) : CLR_INVALID, tone);
+}
+
+COLORREF
+GlassTintColor(const Theme &theme, COLORREF key, BYTE opacity)
+{
+    COLORREF back = GlassToneColor(theme, key, GlassTone::Clear), ink = GlassToneColor(theme, key, GlassTone::Text);
+
+    if (key == CLR_INVALID && !theme.IsDark() && !theme.IsHighContrast() && IsAppThemed())
+        back = RGB(0xF3, 0xF3, 0xF3);
+
+    return RGB((GetRValue(ink) * opacity + GetRValue(back) * (255 - opacity)) / 255,
+               (GetGValue(ink) * opacity + GetGValue(back) * (255 - opacity)) / 255,
+               (GetBValue(ink) * opacity + GetBValue(back) * (255 - opacity)) / 255);
+}
+
+COLORREF
 FrameWindow::GlassTint(BYTE opacity) const
 {
-    COLORREF base = m_Theme.Colors().Window;
-    COLORREF ink = Glass(GlassTone::Text);
+    ULONG_PTR key = (ULONG_PTR)GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR);
 
-    return RGB((GetRValue(ink) * opacity + GetRValue(base) * (255 - opacity)) / 255,
-               (GetGValue(ink) * opacity + GetGValue(base) * (255 - opacity)) / 255,
-               (GetBValue(ink) * opacity + GetBValue(base) * (255 - opacity)) / 255);
+    return GlassTintColor(m_Theme, key ? (COLORREF)(key - 1) : CLR_INVALID, opacity);
 }
 
 HFONT
@@ -219,14 +228,10 @@ FrameWindow::ApplyFrameAttributes()
     MARGINS margins = { glass ? GlassWidth() : 0, 0, glass ? GlassTop() : 0, 0 };
 #endif
     DWORD corner = 2;
-    DWORD backdrop = glass ? DWMSBT_MAINWINDOW : DWMSBT_NONE;
-    BOOL dark = m_Theme.IsDark();
 
     m_GlassWidth = GlassWidth();
     m_GlassTop = GlassTop();
-    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
-    DwmSetWindowAttribute(m_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
     DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
 }
 
@@ -255,21 +260,6 @@ FrameWindow::CaptionButtonsWidth() const
 #endif
 }
 
-#if !SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-void
-FrameWindow::ClearCaptionButtons(Canvas &canvas)
-{
-    RECT bounds, window;
-    POINT origin = { 0, 0 };
-
-    if (!ClientCaption() ||
-        FAILED(DwmGetWindowAttribute(m_hwnd, DWMWA_CAPTION_BUTTON_BOUNDS, &bounds, sizeof(bounds))) ||
-        !GetWindowRect(m_hwnd, &window) || !ClientToScreen(m_hwnd, &origin))
-        return;
-    OffsetRect(&bounds, window.left - origin.x, window.top - origin.y);
-    canvas.Fill(bounds, SHELLFRAME_TRANSPARENT);
-}
-#endif
 
 #if SHELLFRAME_CUSTOM_CAPTION_BUTTONS
 RECT
@@ -522,9 +512,6 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             {
                 Canvas canvas(hdc, client);
                 OnPaint(canvas, client);
-#if !SHELLFRAME_CUSTOM_CAPTION_BUTTONS
-                ClearCaptionButtons(canvas);
-#endif
             }
             EndPaint(m_hwnd, &ps);
             return 0;

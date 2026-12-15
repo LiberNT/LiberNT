@@ -11,6 +11,7 @@ KMT_TESTFUNC Test_CcCopyWrite;
 KMT_TESTFUNC Test_CcMapData;
 KMT_TESTFUNC Test_CcPinMappedData;
 KMT_TESTFUNC Test_CcPinRead;
+KMT_TESTFUNC Test_PsProcessNotify;
 KMT_TESTFUNC Test_PsTerminateWait;
 KMT_TESTFUNC Test_CcSetFileSizes;
 KMT_TESTFUNC Test_Example;
@@ -27,6 +28,7 @@ KMT_TESTFUNC Test_SeSaclParts;
 KMT_TESTFUNC Test_FltMgrIo;
 KMT_TESTFUNC Test_FltMgrVolInfo;
 KMT_TESTFUNC Test_FltMgrExtras;
+KMT_TESTFUNC Test_FltMgrNames;
 KMT_TESTFUNC Test_FltMgrScan;
 KMT_TESTFUNC Test_FltMgrTx;
 KMT_TESTFUNC Test_CmFlushReaders;
@@ -34,10 +36,14 @@ KMT_TESTFUNC Test_FsRtlUncProvider;
 KMT_TESTFUNC Test_NtfsTxfRecovery;
 KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
+KMT_TESTFUNC Test_FltStab;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
+KMT_TESTFUNC Test_DxgkBootDisplayOwner;
+KMT_TESTFUNC Test_DxgkEnumHeldRelations;
+KMT_TESTFUNC Test_DxgkPowerStart;
 KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
@@ -49,7 +55,10 @@ KMT_TESTFUNC Test_IoI8042StartInformation;
 KMT_TESTFUNC Test_IoDeviceObject;
 KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
+KMT_TESTFUNC Test_IoQueryDirectory;
+KMT_TESTFUNC Test_IoQueryEa;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
+KMT_TESTFUNC Test_IoPlugPlayEvent;
 KMT_TESTFUNC Test_IoDeviceTree;
 KMT_TESTFUNC Test_IoDriverDatabase;
 KMT_TESTFUNC Test_IoDriverKey;
@@ -131,6 +140,7 @@ KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpTcp;
 KMT_TESTFUNC Test_WfpUdp;
+KMT_TESTFUNC Test_WfpState;
 KMT_TESTFUNC Test_WfpUser;
 
 /* tests with a leading '-' will not be listed */
@@ -141,6 +151,7 @@ const KMT_TEST TestList[] =
     { "CcMapData",                     Test_CcMapData },
     { "CcPinMappedData",               Test_CcPinMappedData },
     { "CcPinRead",                     Test_CcPinRead },
+    { "PsProcessNotify",               Test_PsProcessNotify },
     { "PsTerminateWait",               Test_PsTerminateWait },
     { "CcSetFileSizes",                Test_CcSetFileSizes },
     { "-Example",                     Test_Example },
@@ -157,6 +168,7 @@ const KMT_TEST TestList[] =
     { "FltMgrIo",                     Test_FltMgrIo },
     { "FltMgrVolInfo",                Test_FltMgrVolInfo },
     { "FltMgrExtras",                 Test_FltMgrExtras },
+    { "FltMgrNames",                  Test_FltMgrNames },
     { "FltMgrScan",                   Test_FltMgrScan },
     { "FltMgrTx",                     Test_FltMgrTx },
     { "CmFlushReaders",               Test_CmFlushReaders },
@@ -164,10 +176,14 @@ const KMT_TEST TestList[] =
     { "NtfsTxfRecovery",              Test_NtfsTxfRecovery },
     { "-FltMgrLoad",                  Test_FltMgrLoad }, // TODO: WIP/untested/crashes.
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
+    { "FltStab",                      Test_FltStab },
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
+    { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
+    { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
+    { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
@@ -179,7 +195,10 @@ const KMT_TEST TestList[] =
     { "IoDeviceObject",               Test_IoDeviceObject },
     { "IoHandleAccess",               Test_IoHandleAccess },
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
+    { "IoQueryDirectory",             Test_IoQueryDirectory },
+    { "IoQueryEa",                    Test_IoQueryEa },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
+    { "IoPlugPlayEvent",              Test_IoPlugPlayEvent },
     { "-IoDeviceTree",                Test_IoDeviceTree },
     { "-IoDriverDatabase",            Test_IoDriverDatabase },
     { "-IoDriverKey",                 Test_IoDriverKey },
@@ -256,6 +275,7 @@ const KMT_TEST TestList[] =
     { "WskName",                      Test_WskName },
     { "WfpTcp",                       Test_WfpTcp },
     { "WfpUdp",                       Test_WfpUdp },
+    { "WfpState",                     Test_WfpState },
     { "WfpUser",                      Test_WfpUser },
 #ifdef _M_AMD64
     { "KeContextSegments",            Test_KeContextSegments },

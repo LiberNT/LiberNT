@@ -370,6 +370,19 @@ config ENABLE_MESA_LLVMPIPE
       that also serves x64 applications. mesa_gallium.dll keeps the V3D and
       VC4 hardware drivers and softpipe. opengl32.dll is not replaced.
 
+config SOFTGPU_D3D_PAYLOAD
+    prompt "Software Direct3D (Basic Render)"
+    type bool
+    default y
+    depends TOOLCHAIN=clang
+    depends ARCH=amd64 || ARCH=arm64
+    help
+      Package softgpud3d.dll, the Direct3D 10/11 driver of the Microsoft
+      Basic Render adapter, from the prebuilt mesa-llvmpipe release payload.
+      Without it, the desktop is composed only on a GPU that has its own
+      Direct3D driver. The Direct3D 12 driver comes with the optional
+      software graphics package that Setup offers.
+
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
     type bool
@@ -484,6 +497,17 @@ config RDPSERVER_FROM_SOURCE
     help
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
+
+config ENABLE_WINUI
+    prompt "WinUI 3 source (not built yet)"
+    type bool
+    default n
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Check out the WinUI 3 source into submodules/winui, about 900 MB.
+      Nothing is built from it yet: WinUI needs the Windows App SDK
+      compositor, input and messaging libraries, which Microsoft only
+      publishes as binaries.
 
 endmenu
 

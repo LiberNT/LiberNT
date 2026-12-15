@@ -129,6 +129,9 @@ UserProcessMouseInput(PMOUSE_INPUT_DATA mid)
 {
     MOUSEINPUT mi;
 
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
+
     RawInputProcessMouseData(mid);
 
     /* Convert MOUSE_INPUT_DATA to MOUSEINPUT. First init all fields. */
@@ -277,9 +280,6 @@ UserSendMouseInputWorker(MOUSEINPUT *pmi, BOOL bInjected)
     dwFlags = IntFixMouseInputButtons(pmi->dwFlags);
 
     gppiInputProvider = ((PTHREADINFO)PsGetCurrentThreadWin32Thread())->ppi;
-
-    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
-        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
 
     if (bInjected)
         RawInputProcessMouseInput(pmi);
@@ -490,6 +490,8 @@ UserSendTouchMouseInput(MOUSEINPUT *pmi)
 
     gMouseInputSource.deviceType = IMDT_TOUCH;
     gMouseInputSource.originId = IMO_HARDWARE;
+    if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+        gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
     Ret = UserSendMouseInputWorker(pmi, FALSE);
     gMouseInputSource = SavedSource;
     return Ret;

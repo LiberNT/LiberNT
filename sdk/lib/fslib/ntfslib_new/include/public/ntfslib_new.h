@@ -367,6 +367,10 @@ ULONGLONG
 NtfsFileRecordGetReference(
     _In_ NtfsFileRecord *FileRecord);
 
+NTSTATUS
+NtfsFileRecordCheckDurableState(
+    _In_ PNtfsFileRecord FileRecord);
+
 PAttribute
 NtfsFileRecordGetAttribute(
     _In_ NtfsFileRecord *FileRecord,
@@ -868,9 +872,26 @@ NtfsMasterFileTableGetFileRecordInDirectory(
     _Out_ PNtfsFileRecord* File);
 
 NTSTATUS
+NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_ PNtfsFileRecord ParentDirectory,
+    _Inout_ PWCHAR Name,
+    _In_ ULONG NameLength,
+    _Out_ PNtfsFileRecord* File);
+
+NTSTATUS
 NtfsMasterFileTableGetFileRecordFromQueryEx(
     _In_ PNtfsMasterFileTable Mft,
     _In_reads_(QueryLength) PWCHAR Query,
+    _In_ ULONG QueryLength,
+    _In_ BOOLEAN OpenFinalReparsePoint,
+    _Out_ PULONG RemainingNameLength,
+    _Out_ PNtfsFileRecord* File);
+
+NTSTATUS
+NtfsMasterFileTableGetFileRecordFromQueryCanonical(
+    _In_ PNtfsMasterFileTable Mft,
+    _Inout_ PWCHAR Query,
     _In_ ULONG QueryLength,
     _In_ BOOLEAN OpenFinalReparsePoint,
     _Out_ PULONG RemainingNameLength,
@@ -1180,6 +1201,11 @@ NtfsVolumeGetClustersInVolume(
 UINT64
 NtfsVolumeGetReservedClusters(
     _In_ PNtfsVolume DiskVolume);
+
+UINT64
+NtfsVolumeGetReservedClustersEx(
+    _In_ PNtfsVolume DiskVolume,
+    _Out_ UINT64 *StorageReserve);
 
 NTSTATUS
 NtfsVolumeReloadSize(

@@ -45,6 +45,8 @@ KsAllocateObjectBag(
     /* get device interface */
     KsDevice = (IKsDevice*)&DeviceHeader->BasicHeader.OuterUnknown;
 
+    *ObjectBag = Bag;
+
     /* initialize object bag */
     return KsDevice->lpVtbl->InitializeObjectBag(KsDevice, Bag, NULL);
 }

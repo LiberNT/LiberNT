@@ -511,7 +511,7 @@ PiDriverListAppend(
     {
         Capacity = (List->Capacity == 0) ? 4 : List->Capacity * 2;
 
-        Drivers = ExAllocatePoolZero(PagedPool,
+        Drivers = ExAllocatePoolZero(NonPagedPool,
                                      Capacity * sizeof(PDRIVER_OBJECT),
                                      TAG_IO_DEVNODE);
         if (Drivers == NULL) return STATUS_INSUFFICIENT_RESOURCES;
@@ -1368,7 +1368,7 @@ PiReferenceStackDrivers(
 
     if (Size == 0) return NULL;
 
-    Drivers = ExAllocatePoolWithTag(PagedPool, Size * sizeof(*Drivers), TAG_IO);
+    Drivers = ExAllocatePoolWithTag(NonPagedPool, Size * sizeof(*Drivers), TAG_IO);
     if (Drivers == NULL) return NULL;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);

@@ -1025,6 +1025,7 @@ UserpMessageBox(
     /* Return response value */
     switch (MessageBoxResponse)
     {
+        case IDTIMEOUT:
         case IDOK:       return ResponseOk;
         case IDCANCEL:   return ResponseCancel;
         case IDYES:      return ResponseYes;
@@ -1179,6 +1180,7 @@ UserServerHardError(
             Message->Response = ResponseOk;
             goto Quit;
         }
+        /* FIXME: OptionOkNoWait should be answered before the message box is shown, not after it closes */
     }
 
     /* Display the message box */

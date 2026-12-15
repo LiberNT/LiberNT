@@ -2134,6 +2134,62 @@ IntGdiLoadFontsFromMemory(PGDI_LOAD_FONT pLoadFont,
         }
     }
 
+    if (CharSetIndex == -1 && !IsVertical)
+    {
+        USHORT NameLength = Entry->FaceName.Length;
+
+        if (Entry->StyleName.Length)
+            NameLength += Entry->StyleName.Length + sizeof(WCHAR);
+
+        if (pLoadFont->RegValueName.Length == 0)
+        {
+            pValueName->Length = 0;
+            pValueName->MaximumLength = NameLength + sizeof(WCHAR);
+            pValueName->Buffer = ExAllocatePoolWithTag(PagedPool,
+                                                       pValueName->MaximumLength,
+                                                       TAG_USTR);
+            if (!pValueName->Buffer)
+            {
+                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                RtlFreeUnicodeString(&Entry->StyleName);
+                RtlFreeUnicodeString(&Entry->FaceName);
+                goto CleanupAndFail;
+            }
+            pValueName->Buffer[0] = UNICODE_NULL;
+            RtlAppendUnicodeStringToString(pValueName, &Entry->FaceName);
+        }
+        else
+        {
+            UNICODE_STRING NewString;
+            USHORT Length = pValueName->Length + 3 * sizeof(WCHAR) + NameLength;
+            NewString.Length = 0;
+            NewString.MaximumLength = Length + sizeof(WCHAR);
+            NewString.Buffer = ExAllocatePoolWithTag(PagedPool,
+                                                     NewString.MaximumLength,
+                                                     TAG_USTR);
+            if (!NewString.Buffer)
+            {
+                EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                RtlFreeUnicodeString(&Entry->StyleName);
+                RtlFreeUnicodeString(&Entry->FaceName);
+                goto CleanupAndFail;
+            }
+            NewString.Buffer[0] = UNICODE_NULL;
+
+            RtlAppendUnicodeStringToString(&NewString, pValueName);
+            RtlAppendUnicodeToString(&NewString, L" & ");
+            RtlAppendUnicodeStringToString(&NewString, &Entry->FaceName);
+
+            RtlFreeUnicodeString(pValueName);
+            *pValueName = NewString;
+        }
+        if (Entry->StyleName.Length)
+        {
+            RtlAppendUnicodeToString(pValueName, L" ");
+            RtlAppendUnicodeStringToString(pValueName, &Entry->StyleName);
+        }
+    }
+
     ++FaceCount;
     DPRINT("Font loaded: %s (%s)\n",
            Face->family_name ? Face->family_name : "<NULL>",
@@ -2161,48 +2217,6 @@ IntGdiLoadFontsFromMemory(PGDI_LOAD_FONT pLoadFont,
         g_FontMatchCount = 0;
     }
     IntUnLockFreeType();
-
-    if (CharSetIndex == -1 && !IsVertical)
-    {
-        USHORT NameLength = Entry->FaceName.Length;
-
-        if (Entry->StyleName.Length)
-            NameLength += Entry->StyleName.Length + sizeof(WCHAR);
-
-        if (pLoadFont->RegValueName.Length == 0)
-        {
-            pValueName->Length = 0;
-            pValueName->MaximumLength = NameLength + sizeof(WCHAR);
-            pValueName->Buffer = ExAllocatePoolWithTag(PagedPool,
-                                                       pValueName->MaximumLength,
-                                                       TAG_USTR);
-            pValueName->Buffer[0] = UNICODE_NULL;
-            RtlAppendUnicodeStringToString(pValueName, &Entry->FaceName);
-        }
-        else
-        {
-            UNICODE_STRING NewString;
-            USHORT Length = pValueName->Length + 3 * sizeof(WCHAR) + NameLength;
-            NewString.Length = 0;
-            NewString.MaximumLength = Length + sizeof(WCHAR);
-            NewString.Buffer = ExAllocatePoolWithTag(PagedPool,
-                                                     NewString.MaximumLength,
-                                                     TAG_USTR);
-            NewString.Buffer[0] = UNICODE_NULL;
-
-            RtlAppendUnicodeStringToString(&NewString, pValueName);
-            RtlAppendUnicodeToString(&NewString, L" & ");
-            RtlAppendUnicodeStringToString(&NewString, &Entry->FaceName);
-
-            RtlFreeUnicodeString(pValueName);
-            *pValueName = NewString;
-        }
-        if (Entry->StyleName.Length)
-        {
-            RtlAppendUnicodeToString(pValueName, L" ");
-            RtlAppendUnicodeStringToString(pValueName, &Entry->StyleName);
-        }
-    }
 
     if (CharSetIndex == -1)
     {
@@ -3343,7 +3357,7 @@ IntApplyGaspRenderMode(FT_Face face, BYTE RenderMode)
 
 /* pmat may be NULL when the transform is known to be identity */
 static FT_Render_Mode
-IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
+IntGetFontRenderModeForTransform(FT_Face face, LOGFONTW *logfont, const FT_Matrix *pmat)
 {
     FT_Render_Mode RenderMode;
 
@@ -3352,6 +3366,8 @@ IntGetFontRenderModeForTransform(LOGFONTW *logfont, const FT_Matrix *pmat)
 
     UNREFERENCED_PARAMETER(pmat);
     RenderMode = IntGetFontRenderMode(logfont);
+    if (RenderMode == FT_RENDER_MODE_LCD && face->family_name && !_stricmp(face->family_name, "Marlett"))
+        return FT_RENDER_MODE_MONO;
 
     return RenderMode;
 }
@@ -4500,6 +4516,7 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     INT i, Count, FamilyIndex = -1, SecondIndex = -1;
     BOOL bPrimarySeen = FALSE, bEnglishSeen = FALSE, bMatch = FALSE;
     UNICODE_STRING SecondW, NameW, FamilyW;
+    WCHAR SecondName[LF_FACESIZE - 1];
 
     Count = FT_Get_Sfnt_Name_Count(Face);
     for (i = 0; i < Count; ++i)
@@ -4545,24 +4562,17 @@ IntFontMatchesSecondFamilyName(PSHARED_FACE SharedFace, PCWSTR pszName, PCWSTR p
     if (SecondIndex < 0 || FT_Get_Sfnt_Name(Face, SecondIndex, &Name))
         return FALSE;
 
-    SecondW.Length = 0;
-    SecondW.MaximumLength = Name.string_len + sizeof(WCHAR);
-    SecondW.Buffer = ExAllocatePoolWithTag(PagedPool, SecondW.MaximumLength, TAG_USTR);
-    if (!SecondW.Buffer)
-        return FALSE;
-
-    RtlCopyMemory(SecondW.Buffer, Name.string, Name.string_len);
-    SecondW.Length = (USHORT)Name.string_len;
+    SecondW.Buffer = SecondName;
+    SecondW.MaximumLength = sizeof(SecondName);
+    SecondW.Length = (USHORT)min(Name.string_len & ~1, sizeof(SecondName));
+    RtlCopyMemory(SecondW.Buffer, Name.string, SecondW.Length);
     IntSwapEndian(SecondW.Buffer, SecondW.Length);
-    if (SecondW.Length > (LF_FACESIZE - 1) * sizeof(WCHAR))
-        SecondW.Length = (LF_FACESIZE - 1) * sizeof(WCHAR);
 
     RtlInitUnicodeString(&FamilyW, pszFamily);
     RtlInitUnicodeString(&NameW, pszName);
     if (!RtlEqualUnicodeString(&SecondW, &FamilyW, TRUE))
         bMatch = RtlEqualUnicodeString(&SecondW, &NameW, TRUE);
 
-    ExFreePoolWithTag(SecondW.Buffer, TAG_USTR);
     return bMatch;
 }
 
@@ -7005,6 +7015,8 @@ IntGetRealGlyph(
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
     if (!RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)))
         LoadFlags = FT_LOAD_NO_AUTOHINT;
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7068,6 +7080,8 @@ IntGetRealGlyphAdvance(
     }
 
     LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
+    if (Cache->Hashed.Aspect.RenderMode == FT_RENDER_MODE_LCD)
+        LoadFlags |= FT_LOAD_NO_BITMAP;
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
     if (error)
         error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
@@ -7145,7 +7159,7 @@ TextIntGetTextExtentPoint(
     bVerticalWriting = ((nTenthsOfDegrees == 90 * 10) || (nTenthsOfDegrees == 270 * 10));
 
     /* The transform stays identity below, so pass no matrix */
-    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(plf, NULL);
+    Cache.Hashed.Aspect.RenderMode = (BYTE)IntGetFontRenderModeForTransform(Cache.Hashed.Face, plf, NULL);
 
     // NOTE: GetTextExtentPoint32 simply ignores lfEscapement and XFORM.
     IntLockFreeType();
@@ -9597,7 +9611,7 @@ IntExtTextOutW(
     FT_Set_Transform(face, &Cache.Hashed.matTransform, NULL);
 
     Cache.Hashed.Aspect.RenderMode =
-        (BYTE)IntGetFontRenderModeForTransform(plf, &Cache.Hashed.matTransform);
+        (BYTE)IntGetFontRenderModeForTransform(face, plf, &Cache.Hashed.matTransform);
     Cache.Hashed.Aspect.RenderMode = IntApplyGaspRenderMode(face, Cache.Hashed.Aspect.RenderMode);
     if (BitsPerFormat(psoDest->iBitmapFormat) <= 8)
         Cache.Hashed.Aspect.RenderMode = FT_RENDER_MODE_MONO;

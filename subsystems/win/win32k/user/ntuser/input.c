@@ -1314,6 +1314,9 @@ NtUserBlockInput(
     return ret;
 }
 
+static NTSTATUS FASTCALL
+IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL fThreadExit);
+
 BOOL
 FASTCALL
 IsRemoveAttachThread(PTHREADINFO pti)
@@ -1322,6 +1325,9 @@ IsRemoveAttachThread(PTHREADINFO pti)
     PATTACHINFO pai;
     BOOL Ret = TRUE;
     PTHREADINFO ptiFrom = NULL, ptiTo = NULL;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pti->TIF_flags & TIF_INCLEANUP);
 
     do
     {
@@ -1347,30 +1353,41 @@ IsRemoveAttachThread(PTHREADINFO pti)
 
        } while (pai);
 
-       if (!pai && !ptiFrom && !ptiTo) break;
+       if (!pai) break;
 
-       Status = UserAttachThreadInput(ptiFrom, ptiTo, FALSE);
+       Status = IntAttachThreadInput(ptiFrom, ptiTo, FALSE, TRUE);
+       ASSERT(NT_SUCCESS(Status));
        if (!NT_SUCCESS(Status)) Ret = FALSE;
 
     } while (Ret);
 
+#if DBG
+    for (pai = gpai; pai; pai = pai->paiNext)
+        ASSERT(pai->pti1 != pti && pai->pti2 != pti);
+#endif
+
     return Ret;
 }
 
-NTSTATUS FASTCALL
-UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+static NTSTATUS FASTCALL
+IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL fThreadExit)
 {
     MSG msg;
     PATTACHINFO pai;
     PCURICON_OBJECT CurIcon;
 
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!fThreadExit || !fAttach);
+    ASSERT(!fThreadExit || ((ptiFrom->TIF_flags | ptiTo->TIF_flags) & TIF_INCLEANUP));
+
     /* Can not be the same thread. */
     if (ptiFrom == ptiTo) return STATUS_INVALID_PARAMETER;
 
     /* Do not attach to system threads or between different desktops. */
-    if (ptiFrom->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiTo->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiFrom->rpdesk != ptiTo->rpdesk)
+    if (!fThreadExit &&
+        (ptiFrom->TIF_flags & TIF_DONTATTACHQUEUE ||
+         ptiTo->TIF_flags & TIF_DONTATTACHQUEUE ||
+         ptiFrom->rpdesk != ptiTo->rpdesk))
         return STATUS_ACCESS_DENIED;
 
     /* MSDN Note:
@@ -1581,6 +1598,12 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS FASTCALL
+UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+{
+    return IntAttachThreadInput(ptiFrom, ptiTo, fAttach, FALSE);
+}
+
 BOOL
 APIENTRY
 NtUserAttachThreadInput(
@@ -1601,7 +1624,12 @@ NtUserAttachThreadInput(
   if ( !pti || !ptiTo )
   {
      TRACE("AttachThreadInput pti or ptiTo NULL.\n");
-     EngSetLastError(ERROR_INVALID_PARAMETER);
+     if (idAttach != idAttachTo &&
+         (pti || IntIsGuiThreadIdInOtherSession(UlongToHandle(idAttach))) &&
+         (ptiTo || IntIsGuiThreadIdInOtherSession(UlongToHandle(idAttachTo))))
+        EngSetLastError(ERROR_ACCESS_DENIED);
+     else
+        EngSetLastError(ERROR_INVALID_PARAMETER);
      goto Exit;
   }
 
@@ -1696,6 +1724,8 @@ NtUserSendInput(
         switch (SafeInput.type)
         {
             case INPUT_MOUSE:
+                if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+                    gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
                 if (UserSendMouseInput(&SafeInput.mi, TRUE))
                     uRet++;
                 break;

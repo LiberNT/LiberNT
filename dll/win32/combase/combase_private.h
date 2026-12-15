@@ -39,6 +39,9 @@ struct apartment
     DWORD host_apt_tid;      /* thread ID of apartment hosting objects of differing threading model (CS cs) */
     HWND host_apt_hwnd;      /* handle to apartment window of host apartment (CS cs) */
     struct local_server *local_server; /* A marshallable object exposing local servers (CS cs) */
+    LONG owners;             /* initialized threads and MTA usage cookies, zero once closed (CS apt_cs) */
+    LONG calls;              /* incoming calls being dispatched (CS apt_cs) */
+    CONDITION_VARIABLE call_done; /* woken when an incoming call ends (CS apt_cs) */
     BOOL being_destroyed;    /* is currently being destroyed */
 #ifdef __REACTOS__
     BOOL leaving;
@@ -78,6 +81,7 @@ enum tlsdata_flags
     OLETLS_DISABLE_OLE1DDE = 0x40,
     OLETLS_APARTMENTTHREADED = 0x80,
     OLETLS_MULTITHREADED = 0x100,
+    OLETLS_DISPATCHTHREAD = 0x1000,
 };
 
 /* this is what is stored in TEB->ReservedForOle */
@@ -140,7 +144,7 @@ HRESULT rpc_create_serverchannel(DWORD dest_context, void *dest_context_data, IR
 extern DWORD com_default_imp_level;
 #endif
 HRESULT rpc_register_interface(REFIID riid);
-void rpc_unregister_interface(REFIID riid, BOOL wait);
+void rpc_unregister_interface(REFIID riid);
 HRESULT rpc_resolve_oxid(OXID oxid, OXID_INFO *oxid_info);
 void rpc_start_remoting(struct apartment *apt);
 HRESULT rpc_register_channel_hook(REFGUID rguid, IChannelHook *hook);
@@ -173,12 +177,17 @@ struct class_reg_data
 HRESULT enter_apartment(struct tlsdata *data, DWORD model);
 void leave_apartment(struct tlsdata *data);
 void apartment_release(struct apartment *apt);
+void apartment_leave(struct apartment *apt, BOOL wait);
+BOOL apartment_enter_call(struct apartment *apt);
+void apartment_leave_call(struct apartment *apt);
+BOOL apartment_attach_call_thread(struct tlsdata *data, struct apartment *apt);
+void apartment_detach_call_thread(struct tlsdata *data);
 #ifdef __REACTOS__
 void apartment_notify_shutdown(struct apartment *apt);
 #endif
 struct apartment * apartment_get_current_or_mta(void);
 HRESULT apartment_increment_mta_usage(CO_MTA_USAGE_COOKIE *cookie);
-void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie);
+void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie, BOOL wait);
 HRESULT ensure_mta(void);
 struct apartment * apartment_get_mta(void);
 HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct class_reg_data *regdata,

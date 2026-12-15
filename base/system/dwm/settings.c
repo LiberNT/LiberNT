@@ -129,14 +129,10 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             Error = DwmSettingsRead(&Effects);
             if (Error == ERROR_SUCCESS)
-            {
                 Settings->Effects = Effects;
-                Settings->Changed = TRUE;
-            }
-            else
-            {
-                Settings->Changed = TRUE;
-            }
+            InterlockedExchange(&Settings->Changed, TRUE);
+            if (Settings->Thread != 0)
+                PostThreadMessageW(Settings->Thread, WM_NULL, 0, 0);
         }
         return DWM_SETTINGS_REPLY | Settings->Effects |
                (Settings->GpuActive() ? DWM_SETTINGS_GPU : 0) |

@@ -779,11 +779,24 @@ SectionReservedPageFile(void)
     Old = 0;
     CHECK(MiProtectVirtualMemory(&A, &Commit, &CommitSize, MI_PROT_READWRITE, &Old) == STATUS_SECTION_PROTECTION);
     CHECK(Old == MI_PROT_NOACCESS);
-    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE)));
-    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READWRITE) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_READONLY) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 10);
     CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Limited + 12 * 4096, &Info)));
-    CHECK(Info.State == MI_MEM_COMMIT && Info.RegionSize == 4096 && Info.Protect == MI_PROT_EXECUTE_READWRITE);
-    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Limited + 12 * 4096, 0x5EC000000000000CULL)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Base + 13 * 4096;
+    CommitSize = 4096;
+    CHECK(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_EXECUTE_READ) ==
+          STATUS_SECTION_PROTECTION);
+    CHECK(NT_SUCCESS(MiQueryVirtualMemory(&A, Base + 13 * 4096, &Info)));
+    CHECK(Info.State == MI_MEM_RESERVE);
+    Commit = Limited + 12 * 4096;
+    CommitSize = 4096;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&A, &Commit, &CommitSize, MI_MEM_COMMIT, MI_PROT_NOACCESS)));
+    CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == 11);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 12 * 4096, 0x5EC000000000000CULL)));
     CHECK(UserRead64(&World, 0, Base + 12 * 4096, &Status) == 0x5EC000000000000CULL);
     Commit = Limited + 2 * 4096;
     CommitSize = 4096;
@@ -1066,7 +1079,232 @@ SectionSystemSpaceView(void)
 
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionSystemRangeModifiedBatch(void)
+{
+    TEST_WORLD World;
+    TEST_FILE File;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    ULONG64 Base = 0;
+    ULONG64 Value;
+    ULONG64 Leaf, Frame;
+    LONG64 Invalidations;
+    ULONG Page;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    World.Machine.StrictTlb = TRUE;
+    FileCreate(&File, 0x20000);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 0x20000, MI_PROT_READWRITE, &TestFileOps,
+                                     &File, NULL, 0, &Segment)));
+    CHECK(NT_SUCCESS(Map(System, Segment, &Base, 0, 0x10000, MI_PROT_READWRITE)));
+
+    for (Page = 0; Page < 16; Page++)
+    {
+        Value = 0x5100 + Page;
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base + Page * 0x1000, &Value, 8, MachineWrite, FALSE)));
+        CHECK(MachineProbe(&World.Machine, 0, Base + Page * 0x1000, &Frame, &Leaf) && MiArchPteIsDirty(Leaf));
+    }
+
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(NT_SUCCESS(MiSetRangeModified(System, Base, 0x10000)));
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+
+    for (Page = 0; Page < 16; Page++)
+    {
+        CHECK(MachineProbe(&World.Machine, 0, Base + Page * 0x1000, &Frame, &Leaf) && !MiArchPteIsDirty(Leaf));
+        Value = 0x6200 + Page;
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base + Page * 0x1000, &Value, 8, MachineWrite, FALSE)));
+        CHECK(MachineProbe(&World.Machine, 0, Base + Page * 0x1000, &Frame, &Leaf) && MiArchPteIsDirty(Leaf));
+    }
+
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 0x10000)));
+    for (Page = 0; Page < 16; Page++)
+        CHECK(*(ULONG64 *)(File.Data + Page * 0x1000) == 0x6200 + Page);
+
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(NT_SUCCESS(MiSetRangeModified(System, Base + 0x3000, 0x1000)));
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(NT_SUCCESS(MiSetRangeModified(System, Base + 0x3000, 0x1000)));
+    CHECK(World.Machine.TlbInvalidations == Invalidations);
+
+    CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
+static TEST_WORLD *RangeModifiedWorld;
+static PMI_SEGMENT RangeModifiedSegment;
+static ULONG64 RangeModifiedVa;
+static LONG RangeModifiedHits;
+
+static
+void
+RangeModifiedRace(ULONG64 VirtualAddress, ULONG64 PageCount)
+{
+    ULONG64 Value = 0x9300;
+
+    if (RangeModifiedVa < VirtualAddress || RangeModifiedVa >= VirtualAddress + PageCount * PAGE_SIZE ||
+        RangeModifiedHits++ != 0)
+        return;
+
+    CHECK(NT_SUCCESS(MiSegmentFlush(RangeModifiedSegment, 0, 0x10000)));
+    CHECK(NT_SUCCESS(MachineAccessMemory(&RangeModifiedWorld->Machine, 1, RangeModifiedVa, &Value, 8, MachineWrite,
+                                         FALSE)));
+}
+
+static
+void
+SectionRangeModifiedStaleWriter(void)
+{
+    TEST_WORLD World;
+    TEST_FILE File;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    ULONG64 Base = 0;
+    ULONG64 Size = 0x10000;
+    ULONG64 Value;
+
+    WorldCreate(&World, 1024, 2, 100000);
+    World.Machine.StrictTlb = FALSE;
+    FileCreate(&File, 0x10000);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+    WorldAttach(&World, 1, NULL);
+
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 0x10000, MI_PROT_READWRITE, &TestFileOps,
+                                     &File, NULL, 0, &Segment)));
+    CHECK(NT_SUCCESS(MiMapCacheView(Segment, &Base, 0, &Size)));
+    Value = 0x9200;
+    CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 1, Base + 0x3000, &Value, 8, MachineWrite, FALSE)));
+
+    RangeModifiedWorld = &World;
+    RangeModifiedSegment = Segment;
+    RangeModifiedVa = Base + 0x3000;
+    RangeModifiedHits = 0;
+    MachineBeforeTlbInvalidate = RangeModifiedRace;
+    CHECK(NT_SUCCESS(MiSetRangeModified(System, Base, 0x10000)));
+    MachineBeforeTlbInvalidate = NULL;
+    CHECK(RangeModifiedHits == 1);
+
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 0x10000)));
+    CHECK(*(ULONG64 *)(File.Data + 0x3000) == 0x9300);
+
+    CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+    MiFlushStaleViews(System);
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionCacheViewLazyUnmap(void)
+{
+    TEST_WORLD World;
+    TEST_FILE File;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    ULONG64 First = 0;
+    ULONG64 Base;
+    ULONG64 Size;
+    ULONG64 Value;
+    LONG64 Invalidations;
+    LONG64 Tables;
+    ULONG Page;
+    ULONG i;
+
+    WorldCreate(&World, 2048, 2, 100000);
+    World.Machine.StrictTlb = TRUE;
+    FileCreate(&File, 0x20000);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+    WorldAttach(&World, 1, NULL);
+
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 0x20000, MI_PROT_READWRITE, &TestFileOps,
+                                     &File, NULL, 0, &Segment)));
+    Tables = System->PageTablePages;
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiMapCacheView(Segment, &First, 0, &Size)));
+    for (Page = 0; Page < 16; Page++)
+    {
+        Value = 0x7100 + Page;
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 1, First + Page * 0x1000, &Value, 8, MachineWrite, FALSE)));
+    }
+
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(NT_SUCCESS(MiUnmapView(System, First)));
+    CHECK(World.Machine.TlbInvalidations == Invalidations);
+    CHECK(World.System.StaleViewCount == 1);
+    CHECK(MiUnmapView(System, First) == STATUS_NOT_MAPPED_VIEW);
+    Base = First;
+    Size = 0;
+    CHECK(MiFreeVirtualMemory(System, &Base, &Size, MI_MEM_RELEASE) == STATUS_MEMORY_NOT_ALLOCATED);
+    Base = First;
+    Size = 0x10000;
+    CHECK(MiFreeVirtualMemory(System, &Base, &Size, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER) ==
+          STATUS_MEMORY_NOT_ALLOCATED);
+    Base = First;
+    Size = 0x10000;
+    CHECK(MiMapViewEx(System, Segment, &Base, 0, &Size, MI_PROT_READWRITE, MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, 0,
+                      FALSE) == STATUS_CONFLICTING_ADDRESSES);
+    CHECK(World.System.StaleViewCount == 1);
+
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 0x10000)));
+    for (Page = 0; Page < 16; Page++)
+        CHECK(*(ULONG64 *)(File.Data + Page * 0x1000) == 0x7100 + Page);
+    CHECK(MiSegmentPurge(Segment, 0, 0x10000));
+
+    for (i = 1; i < MI_STALE_VIEW_LIMIT; i++)
+    {
+        Base = 0;
+        Size = 0x10000;
+        CHECK(NT_SUCCESS(MiMapCacheView(Segment, &Base, 0, &Size)));
+        CHECK(Base != First);
+        Value = 0;
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 1, Base + 0x2000, &Value, 8, MachineRead, FALSE)));
+        CHECK(Value == 0x7102);
+        Invalidations = World.Machine.TlbInvalidations;
+        CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+        CHECK(World.Machine.TlbInvalidations == Invalidations + ((i == MI_STALE_VIEW_LIMIT - 1) ? 1 : 0));
+    }
+    CHECK(World.System.StaleViewCount == 0);
+    CHECK(System->PageTablePages == Tables);
+
+    Base = 0;
+    Size = 0x10000;
+    CHECK(NT_SUCCESS(MiMapCacheView(Segment, &Base, 0, &Size)));
+    CHECK(Base == First);
+    for (Page = 0; Page < 16; Page++)
+    {
+        Value = 0;
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 1, Base + Page * 0x1000, &Value, 8, MachineRead, FALSE)));
+        CHECK(Value == 0x7100 + Page);
+    }
+    CHECK(NT_SUCCESS(MiUnmapView(System, Base)));
+    CHECK(World.System.StaleViewCount == 1);
+    MiFlushStaleViews(System);
+    CHECK(World.System.StaleViewCount == 0);
+    CHECK(System->PageTablePages == Tables);
+
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
     FileDestroy(&File);
     WorldDestroy(&World);
 }
@@ -1294,7 +1532,6 @@ SectionUnusedCache(void)
     memset(Owned, 0, sizeof(Owned));
     WorldCreate(&World, 512, 1, 1000);
     World.System.UnusedSegmentLimit = 2;
-    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
     SectionUnusedExceededCalls = 0;
     SpaceCreate(&World, 0, &A);
 
@@ -1307,6 +1544,7 @@ SectionUnusedCache(void)
 
     MiSegmentDereference(Segment[3]);
     CHECK(Owned[3].Released == 1 && World.System.UnusedSegmentCount == 0);
+    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
 
     Base = 0;
     CHECK(NT_SUCCESS(Map(&A, Segment[0], &Base, 0, 0, MI_PROT_READWRITE)));
@@ -1532,6 +1770,7 @@ ClusterRead(PVOID Context, ULONG64 Offset, const ULONG *Frames, ULONG Count, PUL
     CLUSTER_FILE *File = Context;
     ULONG i;
 
+    *Transferred = 0;
     File->Calls++;
     File->Count = Count;
     File->Offset = Offset;
@@ -2234,7 +2473,7 @@ SectionPurgeWaitsForWriter(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
@@ -2304,7 +2543,7 @@ SectionPurgeFlushWriterNoCycle(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 8, 0x5A5A5A5A)));
     CHECK(NT_SUCCESS(MiUnmapView(&Space, Base)));
 
-    Frame = MiPfnTakeModified(&World.System.Pfn);
+    Frame = MiPfnTakeModified(&World.System.Pfn, TRUE);
     CHECK(Frame != MI_FRAME_INVALID);
     if (Frame != MI_FRAME_INVALID)
     {
@@ -2524,6 +2763,65 @@ SectionPrefetchClusters(void)
     WorldDestroy(&World);
 }
 
+static
+void
+SectionCacheViewPrefault(void)
+{
+    static const MI_FAULT_ACCESS Access[2] = { MiFaultRead, MiFaultWrite };
+    TEST_WORLD World;
+    TEST_FILE File;
+    PMI_ADDRESS_SPACE System;
+    PMI_SEGMENT Segment;
+    ULONG64 Base[3] = { 0, 0, 0 };
+    ULONG64 Value;
+    ULONG64 Frame, Leaf, Expected;
+    LONG64 Reads;
+    ULONG i, v;
+
+    WorldCreate(&World, 1024, 1, 100000);
+    World.Machine.StrictTlb = TRUE;
+    FileCreate(&File, 8 * PAGE_SIZE);
+    System = &World.System.SystemSpace;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * PAGE_SIZE, MI_PROT_READWRITE,
+                                     &TestFileOps, &File, NULL, 0, &Segment)));
+    for (v = 0; v < 3; v++)
+        CHECK(NT_SUCCESS(Map(System, Segment, &Base[v], 0, 8 * PAGE_SIZE, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(MiSegmentMarkDirty(Segment, 0, 4 * PAGE_SIZE)));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Segment, 0, 4 * PAGE_SIZE)));
+    for (i = 0; i < 4; i++)
+    {
+        CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, Base[0] + i * PAGE_SIZE, &Value, 8, MachineRead,
+                                             FALSE)));
+    }
+
+    Reads = File.Reads;
+    for (v = 0; v < 2; v++)
+    {
+        MiPrefaultCacheView(System, Base[v + 1] + 8, 16 * PAGE_SIZE, Access[v]);
+        CHECK(File.Reads == Reads);
+        for (i = 0; i < 8; i++)
+        {
+            BOOLEAN Mapped = MachineProbe(&World.Machine, 0, Base[v + 1] + i * PAGE_SIZE, &Frame, &Leaf);
+
+            CHECK(Mapped == (i < 4));
+            if (!Mapped)
+                continue;
+            CHECK(MiArchPteIsDirty(Leaf) == (Access[v] == MiFaultWrite));
+            CHECK(MachineProbe(&World.Machine, 0, Base[0] + i * PAGE_SIZE, &Expected, &Leaf) && Frame == Expected);
+        }
+    }
+
+    for (v = 0; v < 3; v++)
+        CHECK(NT_SUCCESS(MiUnmapView(System, Base[v])));
+    MiSegmentDereference(Segment);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(WorldCheck(&World) == 0);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1024 - WORLD_RESERVED_FRAMES - World.WindowPages);
+    FileDestroy(&File);
+    WorldDestroy(&World);
+}
+
 void
 TestSection(void)
 {
@@ -2546,6 +2844,9 @@ TestSection(void)
     SectionCopyOnWrite();
     SectionCopyOnWriteOwnerCharge();
     SectionSystemSpaceView();
+    SectionSystemRangeModifiedBatch();
+    SectionCacheViewLazyUnmap();
+    SectionRangeModifiedStaleWriter();
     SectionViewOutlivesOwner();
     SectionUnusedCache();
     SectionUnusedNeedsFrames();
@@ -2554,8 +2855,11 @@ TestSection(void)
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
-    SectionSplitBootMapping();
-    SectionUncachedLargePages();
+    if (MiArchDescribe()->SupportsLargePages)
+    {
+        SectionSplitBootMapping();
+        SectionUncachedLargePages();
+    }
     SectionUncachedPageFile();
     SectionImageWindow();
     SectionImageWindowTopDown();

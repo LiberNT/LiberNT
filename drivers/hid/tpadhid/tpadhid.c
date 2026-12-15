@@ -2153,7 +2153,7 @@ TpadQueryParentId(
     if (Status != STATUS_BUFFER_TOO_SMALL)
         return NT_SUCCESS(Status) ? STATUS_UNSUCCESSFUL : Status;
 
-    Buffer = ExAllocatePoolWithTag(PagedPool, Length + sizeof(WCHAR), TPADHID_TAG);
+    Buffer = ExAllocatePoolWithTag(NonPagedPool, Length + sizeof(WCHAR), TPADHID_TAG);
     if (!Buffer)
         return STATUS_INSUFFICIENT_RESOURCES;
 

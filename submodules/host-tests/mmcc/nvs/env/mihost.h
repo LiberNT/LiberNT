@@ -30,6 +30,7 @@ typedef size_t SIZE_T;
 typedef uintptr_t ULONG_PTR;
 typedef int NTSTATUS;
 typedef ULONG *PULONG;
+#define MAXULONG ((ULONG)~0u)
 typedef ULONG64 *PULONG64;
 typedef UCHAR *PUCHAR;
 typedef KIRQL *PKIRQL;
@@ -59,6 +60,8 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define STATUS_NO_MEMORY                 ((NTSTATUS)0xC0000017)
 #define STATUS_CONFLICTING_ADDRESSES     ((NTSTATUS)0xC0000018)
 #define STATUS_NOT_MAPPED_VIEW           ((NTSTATUS)0xC0000019)
+#define STATUS_USER_MAPPED_FILE          ((NTSTATUS)0xC0000243)
+#define STATUS_PTE_CHANGED               ((NTSTATUS)0xC0000434)
 #define STATUS_UNABLE_TO_FREE_VM         ((NTSTATUS)0xC000001A)
 #define STATUS_UNABLE_TO_DELETE_SECTION  ((NTSTATUS)0xC000001B)
 #define STATUS_INVALID_VIEW_SIZE         ((NTSTATUS)0xC000001F)
@@ -226,6 +229,7 @@ VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
 #define MI_ASSERT(e)                    do { if (!(e)) { fprintf(stderr, "MI_ASSERT %s:%d %s\n", __FILE__, __LINE__, #e); abort(); } } while (0)
 #define ASSERT(e)                       MI_ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           MiHostReadClusterSize
+#define MI_COUNT_EVENT(f, n)            ((VOID)(n))
 
 static inline void MiHostAcquireShared(PMI_RWLOCK Lock)
 {

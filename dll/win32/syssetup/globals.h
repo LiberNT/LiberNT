@@ -93,7 +93,8 @@ CreateSystemIdSeed(
     _In_ BOOL AllowFirmwareWrite);
 
 VOID
-StartWow64Registration(VOID);
+StartWow64Registration(
+    _In_opt_ HANDLE DosDevices);
 
 VOID
 WaitWow64Registration(VOID);

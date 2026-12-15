@@ -70,3 +70,5 @@ LONG WmiCount(IEnumWbemClassObject *Enum, HRESULT *Last);
 HRESULT WmiEnumInstances(IWbemServices *Services, const WCHAR *Class, LONG Flags, LONG *Count);
 HRESULT WmiQuery(IWbemServices *Services, const WCHAR *Query, LONG *Count);
 DWORD WmiRunSelf(const char *Test, const char *Mode, const char *Argument, HANDLE *Process);
+void WmiCheckString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Expected);
+void WmiCheckEmpty(IWbemClassObject *Object, const WCHAR *Name, CIMTYPE Expected);

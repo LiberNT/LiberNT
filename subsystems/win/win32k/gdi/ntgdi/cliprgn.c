@@ -756,6 +756,29 @@ int APIENTRY NtGdiSetMetaRgn(HDC  hDC)
   return Ret;
 }
 
+static
+VOID
+CLIPPING_vLimitToSurface(
+    _Inout_ PREGION prgn,
+    _In_ const SURFOBJ *pso)
+{
+    const RECTL *prclBound = &prgn->rdh.rcBound;
+    PREGION prgnSurface;
+
+    if (prclBound->left >= 0 && prclBound->top >= 0 &&
+        prclBound->right <= pso->sizlBitmap.cx && prclBound->bottom <= pso->sizlBitmap.cy)
+    {
+        return;
+    }
+    prgnSurface = IntSysCreateRectpRgn(0, 0, pso->sizlBitmap.cx, pso->sizlBitmap.cy);
+    if (prgnSurface == NULL || !REGION_bIntersectRegion(prgn, prgn, prgnSurface))
+        REGION_SetRectRgn(prgn, 0, 0, 0, 0);
+    if (prgnSurface != NULL)
+        REGION_Delete(prgnSurface);
+    ASSERT(prgn->rdh.rcBound.left >= 0 && prgn->rdh.rcBound.top >= 0 &&
+           prgn->rdh.rcBound.right <= pso->sizlBitmap.cx && prgn->rdh.rcBound.bottom <= pso->sizlBitmap.cy);
+}
+
 VOID
 FASTCALL
 CLIPPING_UpdateGCRegion(PDC pDC)
@@ -851,6 +874,9 @@ CLIPPING_UpdateGCRegion(PDC pDC)
 
 
     REGION_bOffsetRgn(pDC->prgnRao, pDC->ptlDCOrig.x, pDC->ptlDCOrig.y);
+
+    if (pDC->dctype == DCTYPE_DIRECT && !(pDC->fs & DC_REDIRECTION) && pDC->dclevel.pSurface != NULL)
+        CLIPPING_vLimitToSurface(pDC->prgnRao, &pDC->dclevel.pSurface->SurfObj);
 
     RtlCopyMemory(&pDC->erclClip,
                   &pDC->prgnRao->rdh.rcBound,

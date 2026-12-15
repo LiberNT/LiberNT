@@ -16,6 +16,7 @@ VOID FASTCALL co_IntSnapPreviewDestroy(VOID);
 
 /* Snap logic */
 UINT FASTCALL IntGetWindowSnapEdge(PWND Wnd);
+VOID FASTCALL IntRememberSnapQuarter(PWND Wnd);
 VOID FASTCALL co_IntCalculateSnapPosition(PWND Wnd, UINT Edge, OUT RECT *Pos);
 VOID FASTCALL co_IntSnapWindow(PWND Wnd, UINT Edge);
 VOID FASTCALL IntSetSnapEdge(PWND Wnd, UINT Edge);

@@ -13,6 +13,7 @@
 
 static COLORREF FillColor;
 static LONG Paints, Erases, NcPaints;
+static LONG PaintWidth = MAXLONG;
 
 static LRESULT CALLBACK
 PrintWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
@@ -26,6 +27,7 @@ PrintWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
         case WM_PAINT:
             hdc = BeginPaint(hWnd, &ps);
             hBrush = CreateSolidBrush(FillColor);
+            ps.rcPaint.right = min(ps.rcPaint.right, PaintWidth);
             FillRect(hdc, &ps.rcPaint, hBrush);
             DeleteObject(hBrush);
             EndPaint(hWnd, &ps);
@@ -77,6 +79,190 @@ PrintPixel(HWND hWnd, UINT Flags, INT x, INT y, COLORREF *Pixel, DWORD *Error)
     return Ret;
 }
 
+static COLORREF
+ScreenPixel(INT x, INT y)
+{
+    HRESULT (WINAPI *pDwmFlush)(void);
+    HMODULE hDwm = LoadLibraryW(L"dwmapi.dll");
+    COLORREF Pixel;
+    HDC hdcScreen;
+
+    pDwmFlush = hDwm ? (PVOID)GetProcAddress(hDwm, "DwmFlush") : NULL;
+    if (pDwmFlush)
+        pDwmFlush();
+    if (hDwm)
+        FreeLibrary(hDwm);
+    hdcScreen = GetDC(NULL);
+    Pixel = GetPixel(hdcScreen, x, y);
+    ReleaseDC(NULL, hdcScreen);
+    return Pixel;
+}
+
+static void
+TestUpdateLayered(LPCWSTR ClassName)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -200, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    SIZE Size = { 200, 200 };
+    POINT Dest = { 100, 100 }, Source = { 0, 0 };
+    RECT Rect = { 0, 0, 200, 200 };
+    HWND hWnd, hBeneath;
+    HDC hdcMem, hdcWindow;
+    PAINTSTRUCT ps;
+    HBITMAP hbm;
+    HGDIOBJ hOld;
+    HBRUSH hBrush;
+    PULONG Bits = NULL;
+    COLORREF Pixel;
+    DWORD Error;
+    ULONG Index;
+    BOOL Ret;
+
+    FillColor = RGB(200, 0, 0);
+    hBeneath = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE | SS_WHITERECT,
+                               50, 50, 300, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(hBeneath != NULL, "Creating the window beneath failed: %lu\n", GetLastError());
+    PumpMessages();
+    hWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Layered", WS_POPUP,
+                           100, 100, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    hdcMem = CreateCompatibleDC(NULL);
+    hbm = CreateDIBSection(hdcMem, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    ok(hWnd != NULL && hdcMem != NULL && hbm != NULL, "Creating the layered window failed: %lu\n", GetLastError());
+    if (hWnd && hdcMem && hbm)
+    {
+        for (Index = 0; Index < 200 * 200; Index++)
+            Bits[Index] = 0xFF00C800;
+        hOld = SelectObject(hdcMem, hbm);
+        ok(SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW),
+           "SetWindowPos failed: %lu\n", GetLastError());
+        for (Index = 0; Index < 2; Index++)
+        {
+            Ret = UpdateLayeredWindow(hWnd, NULL, &Dest, &Size, hdcMem, &Source, 0, &Blend, ULW_ALPHA);
+            ok(Ret, "UpdateLayeredWindow failed: %lu\n", GetLastError());
+            PumpMessages();
+            Pixel = ScreenPixel(200, 200);
+            ok(Pixel == RGB(0, 200, 0), "The screen shows pixel 0x%06lx at the layered window\n", Pixel);
+            Pixel = ScreenPixel(75, 75);
+            ok(Pixel == GetSysColor(COLOR_WINDOW), "The screen shows pixel 0x%06lx beside the layered window\n", Pixel);
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow of the layered window failed: %lu\n", Error);
+            ok(Pixel == FillColor, "The layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "PrintWindow of the layered window sent %ld WM_PAINT\n", Paints);
+
+            hdcWindow = GetDC(hWnd);
+            hBrush = CreateSolidBrush(RGB(0, 0, 200));
+            FillRect(hdcWindow, &Rect, hBrush);
+            DeleteObject(hBrush);
+            ReleaseDC(hWnd, hdcWindow);
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow after drawing failed: %lu\n", Error);
+            ok(Pixel == FillColor, "Drawing on the layered window changed its pixel to 0x%06lx\n", Pixel);
+            ok(Paints == 1, "After drawing on the layered window, PrintWindow sent %ld WM_PAINT\n", Paints);
+
+            InvalidateRect(hBeneath, NULL, FALSE);
+            ok(BeginPaint(hBeneath, &ps) != NULL, "BeginPaint failed: %lu\n", GetLastError());
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow during a paint beneath failed: %lu\n", Error);
+            ok(Pixel == FillColor, "During a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "During a paint beneath, PrintWindow sent %ld WM_PAINT\n", Paints);
+            EndPaint(hBeneath, &ps);
+            Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
+            ok(Ret, "PrintWindow after a paint beneath failed: %lu\n", Error);
+            ok(Pixel == FillColor, "After a paint beneath, the layered window copied pixel 0x%06lx\n", Pixel);
+            ok(Paints == 1, "After a paint beneath, PrintWindow sent %ld WM_PAINT\n", Paints);
+        }
+        SelectObject(hdcMem, hOld);
+    }
+    if (hbm)
+        DeleteObject(hbm);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    if (hWnd)
+        DestroyWindow(hWnd);
+    if (hBeneath)
+        DestroyWindow(hBeneath);
+    PumpMessages();
+}
+
+static void
+TestUpdateLayeredPart(LPCWSTR ClassName)
+{
+    static const UINT Flags[] = { 0, PW_CLIENTONLY };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -200, 1, 32, BI_RGB } };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    SIZE Size = { 200, 200 };
+    POINT Dest = { 100, 100 }, Source = { 0, 0 };
+    HWND hWnd, hBeneath;
+    HDC hdcMem;
+    HBITMAP hbm;
+    HGDIOBJ hOld;
+    PULONG Bits = NULL;
+    COLORREF Pixel, Beneath, Painted;
+    DWORD Error;
+    ULONG Index;
+    BOOL Ret;
+
+    hBeneath = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP | WS_VISIBLE | SS_BLACKRECT,
+                               50, 50, 300, 300, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    PumpMessages();
+    Beneath = ScreenPixel(150, 200);
+    /* GDI leaves the alpha at zero, so the painted color is added to what lies beneath */
+    Painted = RGB(min(200 + GetRValue(Beneath), 255), GetGValue(Beneath), GetBValue(Beneath));
+    ok(Painted != RGB(0, 200, 0) && Painted != Beneath, "The window beneath has the color 0x%06lx\n", Beneath);
+    hWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName, L"Layered part", WS_POPUP,
+                           100, 100, 200, 200, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    hdcMem = CreateCompatibleDC(NULL);
+    hbm = CreateDIBSection(hdcMem, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    ok(hBeneath && hWnd && hdcMem && hbm, "Creating the windows and the picture failed: %lu\n", GetLastError());
+    if (hBeneath && hWnd && hdcMem && hbm)
+    {
+        for (Index = 0; Index < 200 * 200; Index++)
+            Bits[Index] = 0xFF00C800;
+        hOld = SelectObject(hdcMem, hbm);
+        ok(SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW),
+           "SetWindowPos failed: %lu\n", GetLastError());
+        FillColor = RGB(200, 0, 0);
+        for (Index = 0; Index < RTL_NUMBER_OF(Flags); Index++)
+        {
+            Ret = UpdateLayeredWindow(hWnd, NULL, &Dest, &Size, hdcMem, &Source, 0, &Blend, ULW_ALPHA);
+            ok(Ret, "UpdateLayeredWindow failed: %lu\n", GetLastError());
+            PumpMessages();
+            PaintWidth = 100;
+            Ret = PrintPixel(hWnd, Flags[Index], 150, 100, &Pixel, &Error);
+            ok(Ret, "Flags 0x%x: PrintWindow failed: %lu\n", Flags[Index], Error);
+            ok(Pixel == RGB(0, 0, 0), "Flags 0x%x: a part that was not painted is 0x%06lx\n", Flags[Index], Pixel);
+            Pixel = ScreenPixel(150, 200);
+            ok(Pixel == Painted, "Flags 0x%x: the screen shows 0x%06lx where the window painted, expected 0x%06lx\n",
+               Flags[Index], Pixel, Painted);
+            Pixel = ScreenPixel(250, 200);
+            ok(Pixel == RGB(0, 200, 0), "Flags 0x%x: the screen shows 0x%06lx where the window did not paint\n",
+               Flags[Index], Pixel);
+            PaintWidth = 0;
+            Ret = PrintPixel(hWnd, Flags[Index], 50, 100, &Pixel, &Error);
+            ok(Ret, "Flags 0x%x: PrintWindow without a paint failed: %lu\n", Flags[Index], Error);
+            ok(Pixel == RGB(0, 0, 0), "Flags 0x%x: PrintWindow copied 0x%06lx of an earlier paint\n",
+               Flags[Index], Pixel);
+            Pixel = ScreenPixel(150, 200);
+            ok(Pixel == Painted, "Flags 0x%x: the painted pixel became 0x%06lx\n", Flags[Index], Pixel);
+            PaintWidth = MAXLONG;
+            Ret = UpdateLayeredWindow(hWnd, NULL, &Dest, &Size, hdcMem, &Source, 0, &Blend, ULW_ALPHA);
+            ok(Ret, "The second UpdateLayeredWindow failed: %lu\n", GetLastError());
+            Pixel = ScreenPixel(150, 200);
+            ok(Pixel == RGB(0, 200, 0), "Flags 0x%x: the new picture shows 0x%06lx\n", Flags[Index], Pixel);
+        }
+        SelectObject(hdcMem, hOld);
+    }
+    if (hbm)
+        DeleteObject(hbm);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    if (hWnd)
+        DestroyWindow(hWnd);
+    if (hBeneath)
+        DestroyWindow(hBeneath);
+    PumpMessages();
+}
+
 START_TEST(PrintWindowContent)
 {
     static const UINT ValidFlags[] = { 0, PW_CLIENTONLY, PW_RENDERFULLCONTENT, PW_CLIENTONLY | PW_RENDERFULLCONTENT };
@@ -104,6 +290,7 @@ START_TEST(PrintWindowContent)
     UpdateWindow(hWnd);
     UpdateWindow(hFramed);
     PumpMessages();
+    ScreenPixel(150, 150);
 
     for (Index = 0; Index < RTL_NUMBER_OF(ValidFlags); Index++)
     {
@@ -149,6 +336,9 @@ START_TEST(PrintWindowContent)
     Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
     ok(Ret, "PrintWindow of the hidden window failed: %lu\n", Error);
     ok(Pixel == RGB(0, 0, 0), "The hidden window copied pixel 0x%06lx\n", Pixel);
+
+    TestUpdateLayered(wc.lpszClassName);
+    TestUpdateLayeredPart(wc.lpszClassName);
 
     Ret = PrintPixel(NULL, 0, 1, 1, &Pixel, &Error);
     ok(!Ret, "PrintWindow of NULL succeeded\n");

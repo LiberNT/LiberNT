@@ -166,9 +166,26 @@ VOID
 PkgqCacheDiscard(
     _In_ PCWSTR Path);
 
+/* Removes a folder a cached package was extracted to, inside its cache entry. */
+VOID
+PkgqCacheDiscardFolder(
+    _In_ PCWSTR Folder);
+
 VOID
 PkgqCacheCleanup(
     _In_ ULONG Days);
+
+BOOLEAN
+PkgqDirectoryTrusted(
+    _In_ PCWSTR Path);
+
+DWORD
+PkgqCreateTrustedDirectory(
+    _In_ PCWSTR Path);
+
+DWORD
+PkgqAdoptTrustedDirectory(
+    _In_ PCWSTR Path);
 
 /* A list of the queue's packages: a summary line with the overall progress, then one line per package
  * with its status icon, name and status and, while it works, its own progress bar. */

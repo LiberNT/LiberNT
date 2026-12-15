@@ -1284,7 +1284,8 @@ Return Value:
     // Only allow audio operation if PWM is not running in register mode.
     //
 
-    if (deviceContext->pwmMode == PWM_MODE_REGISTER && (PWM_CHANNEL1_IS_RUNNING(deviceContext) || PWM_CHANNEL2_IS_RUNNING(deviceContext)))
+    if (deviceContext->pwmMode == PWM_MODE_AUDIO ||
+        PWM_CHANNEL1_IS_RUNNING(deviceContext) || PWM_CHANNEL2_IS_RUNNING(deviceContext))
     {
         status = STATUS_OPERATION_IN_PROGRESS;
         TraceEvents(TRACE_LEVEL_ERROR, TRACE_IOCTL, "Device is running. Could not aquire PWM for audio operation.");
@@ -1342,6 +1343,19 @@ Return Value:
 
     deviceContext = GetContext(Device);
 
+#ifdef __REACTOS__
+    if (deviceContext->bcm2711)
+    {
+        if (PWM_CHANNEL1_IS_RUNNING(deviceContext) || PWM_CHANNEL2_IS_RUNNING(deviceContext))
+        {
+            TraceEvents(TRACE_LEVEL_ERROR, TRACE_IO, "Stop Pi 4 audio before releasing its clock");
+            return STATUS_OPERATION_IN_PROGRESS;
+        }
+        status = Rpi4PwmAudioClock(deviceContext, FALSE);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
+#endif
     WdfSpinLockAcquire(deviceContext->pwmLock);
 
     //
@@ -1368,7 +1382,10 @@ Return Value:
         deviceContext->pwmClockConfig = deviceContext->pwmSavedClockConfig;
         deviceContext->pwmChannel1Config = deviceContext->pwmSavedChannel1Config;
         deviceContext->pwmChannel2Config = deviceContext->pwmSavedChannel2Config;
-        SetClockConfig(deviceContext);
+#ifdef __REACTOS__
+        if (!deviceContext->bcm2711)
+#endif
+            SetClockConfig(deviceContext);
         SetChannelConfig(deviceContext);
     }
 

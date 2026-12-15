@@ -111,8 +111,8 @@ VGADDI_FreeSavedScreenBits(PSAVED_SCREEN_BITS SavedBits)
         if (Next->Free)
         {
             SavedBits->Size += Next->Size;
-            RemoveEntryList(&SavedBits->ListEntry);
-            EngFreeMem(SavedBits);
+            RemoveEntryList(&Next->ListEntry);
+            EngFreeMem(Next);
         }
     }
 }
@@ -151,10 +151,12 @@ VGADDI_AllocSavedScreenBits(ULONG Size)
     else
     {
         New = EngAllocMem(0, sizeof(SAVED_SCREEN_BITS), ALLOC_TAG);
-        New->Free = FALSE;
-        New->Offset = Best->Offset + Size;
-        New->Size = Size;
+        if (New == NULL)
+            return NULL;
         Best->Size -= Size;
+        New->Free = FALSE;
+        New->Offset = Best->Offset + Best->Size;
+        New->Size = Size;
         InsertHeadList(&Best->ListEntry, &New->ListEntry);
         return New;
     }
@@ -170,6 +172,8 @@ VGADDI_InitializeOffScreenMem(
     InitializeListHead(&SavedBitsList);
 
     FreeBits = EngAllocMem(0, sizeof(SAVED_SCREEN_BITS), ALLOC_TAG);
+    if (FreeBits == NULL)
+        return;
     FreeBits->Free = TRUE;
     FreeBits->Offset = Start;
     FreeBits->Size = Length;

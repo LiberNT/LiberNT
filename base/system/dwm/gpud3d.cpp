@@ -35,7 +35,10 @@
 #include "gpugeometry.h"
 #include "backdrop.h"
 #include "chrome.h"
+#include "windowshape.h"
+#include "kawase.h"
 #include "gpublurdamage.h"
+#include "gpurepair.h"
 #include "gpuscenecache.h"
 #include "gpuquery.h"
 #include "visualtree.h"
@@ -44,6 +47,7 @@ extern "C" {
 #include "presenttrace.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
+#include "windowthread.h"
 }
 #include <dwmoverlay.h>
 
@@ -75,6 +79,15 @@ const Shader BlurCopy = DwmShaderBlurCopy;
 const Shader PointerSprite = DwmShaderPointerSprite;
 const Shader Visual = DwmShaderVisual;
 const ULONG ShaderCount = DwmShaderCount;
+
+enum BlendMode
+{
+    BlendNone,
+    BlendAlpha,
+    BlendPremultiplied,
+    BlendInvert,
+    BlendModeCount
+};
 
 struct Surface
 {
@@ -112,7 +125,7 @@ struct BlurTarget
 {
     Texture Horizontal, Result;
     DWM_WIN Owner;
-    RECT Bounds;
+    RECT Bounds, Shown; /* Result holds only what Shown samples */
     LONG Width, Height; /* filtered texels in Result */
     ULONG Radius, Call, Frame;
     ULONG ValidFrame; /* last frame whose lower scene the result matches */
@@ -168,14 +181,6 @@ struct LayerFrame
     RECT Bounds;
 };
 
-/* Disjoint rectangles repaired separately, so distant damage does not
- * redraw everything between it. */
-struct RepairSet
-{
-    RECT Parts[8];
-    ULONG Count;
-};
-
 /* A monitor other than the primary one, composed from its part of the canvas. */
 struct ExtraOutput
 {
@@ -224,6 +229,8 @@ struct Compositor
     ID3D11PixelShader *PixelShaders[ShaderCount];
     ID3D11VertexShader *LayerVertexShader;
     ConstantBuffer *ConstantsHead, *ConstantsTail, *NextConstants;
+    BYTE Drawn[ShaderCount][BlendModeCount][2]; /* pipelines that drew on this device */
+    ULONG LatePipelines;
     ID3D11SamplerState *Sampler, *PointSampler;
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
@@ -235,7 +242,7 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture;
+    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowTable;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -244,7 +251,8 @@ struct Compositor
     ULONG LayerDepth;
     FLOAT VisualHostBounds[4];
     FLOAT VisualHostCornerRadius;
-    BlurTarget Blurs[4];
+    BlurTarget Blurs[8];
+    Texture FilterLevels[4];
     DWM_GPU_SCENE_CACHE Scene;
     BOOL LowerUnchanged[DWM_MAX_WINDOWS];
     /* The window redraws its material from last frame's filtered capture. */
@@ -257,7 +265,7 @@ struct Compositor
      * captures it touches; Draw bounds it. The back buffer also lacks the
      * previous frame's repair. */
     RECT Draw;
-    RepairSet Clip, Repair, PreviousRepair;
+    DWM_REPAIR_SET Clip, Repair, PreviousRepair;
     ULONGLONG BlurUse, Filtered, Reused;
     /* An opaque client layer hides everything the frame draws beneath it.
      * Until that layer is drawn, canvas draws skip its rectangle. */
@@ -388,9 +396,21 @@ static Shader PlainVariant(Shader Program, const Constants &Data)
         return Program;
     if (Program == DwmShaderCopy)
         return DwmShaderCopyPlain;
-    if (Program == DwmShaderWindow && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
+    if (Program == DwmShaderFilter && Data.Flags[0] == 0)
+        return DwmShaderFilterInner;
+    if (Program == DwmShaderWindow && Data.Flags[0] == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
         Data.Extra[2] == 0 && Data.Extra[3] == 0)
         return DwmShaderWindowPlain;
+    if (Program == DwmShaderWindow && Data.Extra[3] != 0 && Data.Flags[3] == 0 && Data.SourceSize[3] == 0)
+        return DwmShaderPictureLayer;
+    /* Only the blurred picture itself, inside a shape without round corners */
+    if (Program == DwmShaderBackdrop && Data.Extra[0] == 0 && Data.Extra[1] == 1 && Data.Extra[2] == 0 &&
+        Data.Extra[3] == 1 && Data.Brush[3] == 0 && Data.SourceSize[3] == 0 &&
+        Data.Rectangle[0] >= Data.ClientRect[0] - Data.ClientRect[2] &&
+        Data.Rectangle[1] >= Data.ClientRect[1] - Data.ClientRect[3] &&
+        Data.Rectangle[2] <= Data.ClientRect[0] + Data.ClientRect[2] &&
+        Data.Rectangle[3] <= Data.ClientRect[1] + Data.ClientRect[3])
+        return DwmShaderBackdropPlain;
     return Program;
 }
 
@@ -403,7 +423,8 @@ BOOL Draw(Texture &Target,
           BOOL Blend = FALSE,
           BOOL Premultiplied = FALSE,
           ID3D11ShaderResourceView *Buttons = NULL,
-          ID3D11BlendState *BlendOverride = NULL)
+          ID3D11BlendState *BlendOverride = NULL,
+          BOOL Exact = FALSE)
 {
     if (Clip.left >= Clip.right || Clip.top >= Clip.bottom)
         return TRUE;
@@ -462,10 +483,11 @@ BOOL Draw(Texture &Target,
     State.Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     State.Context->VSSetShader(Program == Visual ? State.VisualVertexShader :
                                Program == DwmShaderWindowOpaque ? State.LayerVertexShader : State.VertexShader, NULL, 0);
-    State.Context->PSSetShader(State.PixelShaders[PlainVariant(Program, Data)], NULL, 0);
+    Program = PlainVariant(Program, Data);
+    State.Context->PSSetShader(State.PixelShaders[Program], NULL, 0);
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
-    ID3D11SamplerState *Samplers[2] = {State.Sampler, State.PointSampler};
+    ID3D11SamplerState *Samplers[2] = {Exact ? State.PointSampler : State.Sampler, State.PointSampler};
     State.Context->PSSetSamplers(0, ARRAYSIZE(Samplers), Samplers);
     ID3D11ShaderResourceView *Fallback = State.EmptyTexture.View;
     ID3D11ShaderResourceView *Views[3] = {
@@ -474,14 +496,24 @@ BOOL Draw(Texture &Target,
         Buttons ? Buttons : Fallback,
     };
     State.Context->PSSetShaderResources(0, ARRAYSIZE(Views), Views);
+    ULONGLONG Shaded = 0;
     for (ULONG Index = 0; Index < ScissorCount; ++Index)
     {
         State.Context->RSSetScissorRects(1, &Scissors[Index]);
         State.Context->Draw(4, 0);
+        Shaded += (ULONGLONG)(Scissors[Index].right - Scissors[Index].left) *
+                  (Scissors[Index].bottom - Scissors[Index].top);
+    }
+    BlendMode Mode = BlendOverride ? BlendInvert : Premultiplied ? BlendPremultiplied : Blend ? BlendAlpha : BlendNone;
+    if (!State.Drawn[Program][Mode][Exact != FALSE])
+    {
+        State.Drawn[Program][Mode][Exact != FALSE] = TRUE;
+        if (State.Active)
+            DwmPublishLatePipelines(HKEY_CURRENT_USER, ++State.LatePipelines);
     }
     State.WorkPending = TRUE;
     UnbindTextures();
-    DptEnd(&g_DwmPresentTrace, DrawTrace, TRUE, 0);
+    DptEnd(&g_DwmPresentTrace, DrawTrace, TRUE, Shaded * sizeof(ULONG));
     return TRUE;
 }
 
@@ -716,86 +748,16 @@ BOOL DrawIntersects(const RECT &Bounds)
     return FALSE;
 }
 
-LONGLONG RectArea(const RECT &Rect)
+/* Whether this frame draws canvas pixels of Bounds that the occluder leaves. */
+BOOL DrawVisible(const RECT &Bounds)
 {
-    return (LONGLONG)(Rect.right - Rect.left) * (Rect.bottom - Rect.top);
-}
+    RECT Parts[4];
+    ULONG Count = SplitAroundOccluder(State.Canvas, Bounds, Parts);
 
-/* Adds a rectangle to a repair set, merging it with every part it touches.
- * A full set absorbs it into the part whose union grows least. */
-void AddRepair(RepairSet &Set, RECT Rect)
-{
-    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
-        return;
-    for (ULONG Index = 0; Index < Set.Count;)
-    {
-        const RECT &Part = Set.Parts[Index];
-        if (Part.left <= Rect.right && Rect.left <= Part.right &&
-            Part.top <= Rect.bottom && Rect.top <= Part.bottom)
-        {
-            DwmGpuDamageUnion(&Rect, &Part);
-            Set.Parts[Index] = Set.Parts[--Set.Count];
-            Index = 0;
-        }
-        else
-        {
-            ++Index;
-        }
-    }
-    if (Set.Count < ARRAYSIZE(Set.Parts))
-    {
-        Set.Parts[Set.Count++] = Rect;
-        return;
-    }
-    ULONG Best = 0;
-    LONGLONG BestGrowth = 0;
-    for (ULONG Index = 0; Index < Set.Count; ++Index)
-    {
-        RECT Union = Set.Parts[Index];
-        DwmGpuDamageUnion(&Union, &Rect);
-        LONGLONG Growth = RectArea(Union) - RectArea(Set.Parts[Index]) - RectArea(Rect);
-        if (Index == 0 || Growth < BestGrowth)
-        {
-            Best = Index;
-            BestGrowth = Growth;
-        }
-    }
-    DwmGpuDamageUnion(&Rect, &Set.Parts[Best]);
-    Set.Parts[Best] = Set.Parts[--Set.Count];
-    AddRepair(Set, Rect);
-}
-
-/* Grows each part over the captures it touches, so no capture reads pixels
- * this frame does not redraw, and merges the parts that then meet. */
-void ExpandRepair(RepairSet &Set)
-{
-    for (ULONG Round = 0; Round < 16; ++Round)
-    {
-        BOOL Changed = FALSE;
-        for (ULONG Index = 0; !Changed && Index < Set.Count; ++Index)
-        {
-            RECT Part = Set.Parts[Index];
-            DwmGpuDamageExpandBlur(&Part, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
-                State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                State.CachedCapture);
-            if (!EqualRect(&Part, &Set.Parts[Index]))
-            {
-                Set.Parts[Index] = Set.Parts[--Set.Count];
-                AddRepair(Set, Part);
-                Changed = TRUE;
-            }
-        }
-        if (!Changed)
-            return;
-    }
-    RECT Bounds = {};
-    for (ULONG Index = 0; Index < Set.Count; ++Index)
-        DwmGpuDamageUnion(&Bounds, &Set.Parts[Index]);
-    DwmGpuDamageExpandBlur(&Bounds, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
-        State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-        State.CachedCapture);
-    Set.Parts[0] = Bounds;
-    Set.Count = 1;
+    for (ULONG Index = 0; Index < Count; ++Index)
+        if (DrawIntersects(Parts[Index]))
+            return TRUE;
+    return FALSE;
 }
 
 BOOL CreateShaders()
@@ -808,7 +770,8 @@ BOOL CreateShaders()
     const char *Entries[] = {
         "QuadVS", "VisualVS",
         "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "VisualPS",
-        "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS"
+        "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS",
+        "KawasePS", "ProgressivePS", "FilterInnerPS", "PictureLayerPS", "BackdropPlainPS"
     };
     static_assert(ARRAYSIZE(Entries) == 2 + ShaderCount, "one entry point per shader");
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
@@ -1287,7 +1250,7 @@ static void DestroyExtraOutput(ULONG Index)
     if (Output.Window != NULL)
     {
         RemovePropW(Output.Window, DWM_PROP_GPU_OUTPUT);
-        DestroyWindow(Output.Window);
+        DwmWindowThreadDestroy(Output.Window);
     }
     ZeroMemory(&Output, sizeof(Output));
 }
@@ -1297,6 +1260,21 @@ static void DestroyExtraOutputs()
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         DestroyExtraOutput(Index);
     State.ExtraCount = 0;
+}
+
+struct OutputWindow
+{
+    const WCHAR *Title;
+    RECT Screen;
+};
+
+static HWND CreateOutputWindow(void *Context)
+{
+    const OutputWindow *Output = static_cast<const OutputWindow *>(Context);
+    const RECT &Screen = Output->Screen;
+    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT, L"DwmD3dCompositor", Output->Title,
+                           WS_POPUP, Screen.left, Screen.top, Screen.right - Screen.left, Screen.bottom - Screen.top,
+                           NULL, NULL, GetModuleHandleW(NULL), NULL);
 }
 
 /* Every further monitor this adapter scans out gets its own output. */
@@ -1319,9 +1297,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         const RECT &Screen = Layout.Screen[Monitor];
         LONG Width = Screen.right - Screen.left, Height = Screen.bottom - Screen.top;
         Output.Rect = Layout.Canvas[Monitor];
-        Output.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-            L"DwmD3dCompositor", L"", WS_POPUP, Screen.left, Screen.top, Width, Height, NULL, NULL,
-            GetModuleHandleW(NULL), NULL);
+        OutputWindow Placement = {L"", Screen};
+        Output.Window = DwmWindowThreadCreate(CreateOutputWindow, &Placement);
         DWM_GPU_OUTPUT Request = {};
         Request.StructSize = sizeof(Request);
         Request.Output = Index + 1;
@@ -1658,11 +1635,64 @@ Texture *ImportRetained(const DWM_WIN *Window)
         !Result(State.Device->CreateShaderResourceView(Source->Resource, NULL, &Source->Sampled.View),
                 "CreateShaderResourceView client"))
         return NULL;
+    Source->Sampled.Resource = Source->Resource;
+    Source->Sampled.Width = (LONG)Window->DxWidth;
+    Source->Sampled.Height = (LONG)Window->DxHeight;
+    Source->Sampled.Format = (DXGI_FORMAT)Window->DxFormat;
     return &Source->Sampled;
+}
+
+/* The picture the last frame drew for a window, while it is still the one the window reports. */
+Surface *DrawnSurface(const DWM_WIN *Window, BOOL Client)
+{
+    Surface *Slot = FindSurface(Window, Client);
+    if (Slot->Image.Resource == NULL || Slot->UpdateId != (Client ? Window->DxUpdateId : Window->BaseUpdateId))
+        return NULL;
+    if (!Client && Window->BaseGlobalShare == 0)
+        return SurfaceCurrent(Slot, Window) ? Slot : NULL;
+    return Slot->Share == (Client ? Window->DxGlobalShare : Window->BaseGlobalShare) &&
+           Slot->Generation == (Client ? Window->DxGeneration : Window->BaseGeneration) ? Slot : NULL;
+}
+
+/* A retained frame belongs to its producer, so a window that closes leaves a copy of it. */
+Surface *CopyRetained(const DWM_WIN *Window, ULONG KeptId)
+{
+    ClientSource *Source = NULL;
+    for (ULONG Index = 0; Source == NULL && Index < ARRAYSIZE(State.ClientSources); ++Index)
+        if (State.ClientSources[Index].Resource != NULL && State.ClientSources[Index].SurfaceId == Window->SurfaceId &&
+            State.ClientSources[Index].Share == Window->DxGlobalShare)
+            Source = &State.ClientSources[Index];
+    DWM_WIN Kept = *Window;
+    Kept.SurfaceId = KeptId;
+    Surface *Slot = Source != NULL ? FindSurface(&Kept, TRUE) : NULL;
+    D3D11_TEXTURE2D_DESC Desc;
+    if (Slot == NULL)
+        return NULL;
+    Source->Resource->GetDesc(&Desc);
+    if (Desc.Width != Window->DxWidth || Desc.Height != Window->DxHeight || Desc.Format != (DXGI_FORMAT)Window->DxFormat ||
+        !EnsureTexture(Slot->Image, (LONG)Desc.Width, (LONG)Desc.Height, FALSE, Desc.Format))
+        return NULL;
+    UnbindTextures();
+    State.Context->CopyResource(Slot->Image.Resource, Source->Resource);
+    State.WorkPending = TRUE;
+    Slot->Share = Window->DxGlobalShare;
+    Slot->Generation = Window->DxGeneration;
+    Slot->UpdateId = Window->DxUpdateId;
+    Slot->Client = TRUE;
+    Slot->LastFrame = State.Frame;
+    return Slot;
 }
 
 Texture *Import(const DWM_WIN *Window, BOOL Client)
 {
+    if (Window->SurfaceId >= DWM_MAX_SURFACES && Window->SurfaceId < DWM_MAX_SURFACES + DWM_MAX_CLOSED_WINDOWS)
+    {
+        Surface *Kept = DrawnSurface(Window, Client);
+        if (Kept == NULL)
+            return NULL;
+        Kept->LastFrame = State.Frame;
+        return &Kept->Image;
+    }
     ULONG Share = Client ? Window->DxGlobalShare : Window->BaseGlobalShare;
     ULONG Generation = Client ? Window->DxGeneration : Window->BaseGeneration;
     ULONG Width = Client ? Window->DxWidth : Window->BaseWidth;
@@ -1782,7 +1812,7 @@ void BuildWeights(ULONG Radius, Constants &Data)
 
 /* An earlier result of this capture that still matches this frame's lower
  * scene. */
-BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
+BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
 {
     if (!State.BlurOwnerValid)
         return NULL;
@@ -1791,7 +1821,7 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
         BlurTarget *Target = &State.Blurs[Index];
         /* A later capture also samples the layers its owner drew first. */
         if (Target->Valid && Target->ValidFrame == State.Frame && Target->Call == Call &&
-            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) &&
+            Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) && EqualRect(&Target->Shown, &Shown) &&
             memcmp(&Target->Owner, &State.BlurOwner, sizeof(Target->Owner)) == 0 &&
             (Call == 0 || (Target->OwnerBase == State.BlurOwnerBase &&
                            Target->OwnerClient == State.BlurOwnerClient)))
@@ -1805,7 +1835,292 @@ BlurTarget *CachedBlur(const RECT &Bounds, ULONG Radius, ULONG Call)
     return NULL;
 }
 
-BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
+BOOL KawasePass(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region,
+                ULONG Offset, BOOL Down, const RECT *Final = NULL)
+{
+    Constants Data = {};
+    RECT Clip = {0, 0, Width, Height};
+
+    SetRectangle(Data, 0, 0, Width, Height);
+    SetSampleRegion(Data, Source, Region);
+    Data.Filter[0] = 0.5f * Offset / Source.Width;
+    Data.Filter[1] = 0.5f * Offset / Source.Height;
+    Data.Filter[2] = (FLOAT)DwmKawaseTaps(Down, Data.Taps);
+    if (Final != NULL)
+    {
+        Data.Flags[2] = 1.0f;
+        Data.CaptureRect[0] = (FLOAT)Final->left;
+        Data.CaptureRect[1] = (FLOAT)Final->top;
+        Data.Extra[0] = (FLOAT)DWM_KAWASE_NOISE;
+        Data.Extra[1] = DWM_KAWASE_SATURATION / 100.0f;
+        Data.Extra[2] = (FLOAT)max(1u, State.Scene.Space.BlurRadius / DWM_BLUR_RADIUS_96);
+    }
+    return Draw(Target, DwmShaderKawase, Clip, Data, Source.View);
+}
+
+BOOL FilterKawase(BlurTarget *Target, const RECT &Bounds)
+{
+    DWM_KAWASE_STEP Step = DwmKawaseStep(DWM_KAWASE_STRENGTH);
+    LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
+    const Texture *Source = &State.Canvas;
+    RECT Region = Bounds;
+    ULONG Level;
+
+    static_assert(ARRAYSIZE(State.FilterLevels) >= DWM_KAWASE_MAX_LEVELS, "one texture per level");
+    for (Level = 1; Level <= Step.Iterations; ++Level)
+    {
+        Texture &Next = State.FilterLevels[Level - 1];
+        LONG W = DwmKawaseLevelSize(Width, Level), H = DwmKawaseLevelSize(Height, Level);
+
+        if (!EnsureScratch(Next, W, H, TRUE) || !KawasePass(Next, W, H, *Source, Region, Step.Offset, TRUE))
+            return FALSE;
+        Source = &Next;
+        SetRect(&Region, 0, 0, W, H);
+    }
+    for (Level = Step.Iterations; Level >= 2; --Level)
+    {
+        Texture &Next = State.FilterLevels[Level - 2];
+        LONG W = DwmKawaseLevelSize(Width, Level - 1), H = DwmKawaseLevelSize(Height, Level - 1);
+
+        if (!KawasePass(Next, W, H, *Source, Region, Step.Offset, FALSE))
+            return FALSE;
+        Source = &Next;
+        SetRect(&Region, 0, 0, W, H);
+    }
+    Target->Width = Width;
+    Target->Height = Height;
+    return EnsureScratch(Target->Result, Width, Height, TRUE) &&
+           KawasePass(Target->Result, Width, Height, *Source, Region, Step.Offset, FALSE, &Bounds);
+}
+
+void BuildGaussian(FLOAT Sigma, Constants &Data)
+{
+    LONG Radius = min((LONG)ceilf(3.0f * Sigma), 2 * ((LONG)ARRAYSIZE(Data.Taps) - 1));
+    FLOAT Total = 1.0f;
+    ULONG Count = 1;
+
+    ZeroMemory(Data.Taps, sizeof(Data.Taps));
+    for (LONG Tap = 1; Tap <= Radius; ++Tap)
+        Total += 2.0f * expf(-0.5f * (Tap / Sigma) * (Tap / Sigma));
+    Data.Taps[0][0] = 1.0f / Total;
+    for (LONG Tap = 1; Tap <= Radius; Tap += 2)
+    {
+        FLOAT First = expf(-0.5f * (Tap / Sigma) * (Tap / Sigma));
+        FLOAT Second = Tap < Radius ? expf(-0.5f * ((Tap + 1) / Sigma) * ((Tap + 1) / Sigma)) : 0.0f;
+
+        Data.Taps[Count][0] = (First + Second) / Total;
+        Data.Taps[Count][1] = Tap + Second / (First + Second);
+        ++Count;
+    }
+    Data.Filter[2] = (FLOAT)Count;
+}
+
+/* The texels of a Width x Height picture of Bounds that show Part, with Margin more on each side */
+RECT FilterPart(const RECT &Part, const RECT &Bounds, LONG Width, LONG Height, LONG Margin)
+{
+    LONG FromWidth = Bounds.right - Bounds.left, FromHeight = Bounds.bottom - Bounds.top;
+    RECT Texels = {max(MulDiv(Part.left - Bounds.left, Width, FromWidth) - Margin, 0),
+                   max(MulDiv(Part.top - Bounds.top, Height, FromHeight) - Margin, 0),
+                   min(MulDiv(Part.right - Bounds.left, Width, FromWidth) + Margin, Width),
+                   min(MulDiv(Part.bottom - Bounds.top, Height, FromHeight) + Margin, Height)};
+
+    return Texels;
+}
+
+BOOL FilterCopy(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region,
+                const RECT *Part = NULL)
+{
+    Constants Data = {};
+    RECT Clip = {0, 0, Width, Height};
+
+    if (Part != NULL)
+        Clip = *Part;
+
+    if (!EnsureScratch(Target, Width, Height, TRUE))
+        return FALSE;
+    SetRectangle(Data, 0, 0, Width, Height);
+    SetSampleRegion(Data, Source, Region);
+    Data.Taps[0][0] = 1.0f;
+    Data.Filter[2] = 1.0f;
+    return Draw(Target, Filter, Clip, Data, Source.View);
+}
+
+/* Averages Step x Step texels of Region into each texel of a picture of 1/Step the size, two texels a read */
+BOOL FilterReduce(Texture &Target, LONG Width, LONG Height, const Texture &Source, const RECT &Region, ULONG Step)
+{
+    const RECT Clip = {0, 0, Width, Height};
+    const ULONG Reads = Step / 2;
+    Constants Data = {};
+
+    if (!EnsureScratch(Target, Width, Height, TRUE))
+        return FALSE;
+    SetRectangle(Data, 0, 0, Width, Height);
+    SetSampleRegion(Data, Source, Region);
+    Data.Filter[0] = 1.0f / Source.Width;
+    Data.Filter[1] = 1.0f / Source.Height;
+    Data.Filter[2] = (FLOAT)(Reads * Reads);
+    for (ULONG Tap = 0; Tap < Reads * Reads; ++Tap)
+    {
+        Data.Taps[Tap][0] = 2.0f * (Tap % Reads) + 1.0f - Reads;
+        Data.Taps[Tap][1] = 2.0f * (Tap / Reads) + 1.0f - Reads;
+        Data.Taps[Tap][2] = 1.0f / (Reads * Reads);
+    }
+    return Draw(Target, DwmShaderKawase, Clip, Data, Source.View);
+}
+
+/* Only the taps that can leave the filtered region pay for the mirror at its edges. */
+BOOL DrawMirrored(Texture &Target, const RECT &Clip, LONG Extent, LONG Reach, BOOL Vertical, Constants &Data,
+                  const Texture &Source)
+{
+    LONG Start = Vertical ? Clip.top : Clip.left, Stop = Vertical ? Clip.bottom : Clip.right;
+    LONG First = min(max(Start, Reach), Stop), Last = max(min(Stop, Extent - Reach), First);
+    LONG Edges[] = {Start, First, Last, Stop};
+
+    for (ULONG Index = 0; Index < 3; ++Index)
+    {
+        RECT Part = Clip;
+
+        (Vertical ? Part.top : Part.left) = Edges[Index];
+        (Vertical ? Part.bottom : Part.right) = Edges[Index + 1];
+        Data.Flags[0] = Index != 1;
+        if (!Draw(Target, Filter, Part, Data, Source.View))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Each layer blurs what the layers before it left and shows under its own
+ * gradient, mirrored at the edges of the captured region. */
+BOOL FilterProgressive(BlurTarget *Target, const RECT &Bounds)
+{
+    const DWM_WIN *Window = &State.BlurOwner;
+    LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
+    ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur);
+
+    Target->Width = Width;
+    Target->Height = Height;
+    if (!EnsureScratch(Target->Result, Width, Height, TRUE))
+        return FALSE;
+    D3D11_BOX Box = {(UINT)Bounds.left, (UINT)Bounds.top, 0, (UINT)Bounds.right, (UINT)Bounds.bottom, 1};
+    State.Context->CopySubresourceRegion(Target->Result.Resource, 0, 0, 0, 0, State.Canvas.Resource, 0, &Box);
+    LONG Offset = Bounds.top - (Window->y - State.Scene.Space.OriginY);
+    BOOL Bottom = DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur) == DWM_PROGRESSIVE_BOTTOM;
+    for (ULONG Layer = 0; Strength != 0 && Layer < 5; ++Layer)
+    {
+        double Sigma = (double)Strength / (double)(1u << (4 - Layer));
+        const Texture *Source = &Target->Result;
+        LONG W = Width, H = Height, First, End;
+        RECT Region = {0, 0, W, H};
+        Constants Data = {};
+
+        DwmProgressiveLayerRows(Layer, Window->cy, Bottom, &First, &End);
+        First = max(First - Offset, 0L);
+        End = min(End - Offset, Height);
+        if (First >= End)
+            continue;
+
+        static_assert((1u << (2 * DWM_PROGRESSIVE_HALVINGS - 2)) <= ARRAYSIZE(Data.Taps), "one tap per read of a reduced texel");
+        ULONG Halvings = DwmGaussianHalvings(Sigma, DWM_PROGRESSIVE_HALVINGS);
+
+        if (Halvings != 0)
+        {
+            ULONG Step = 1u << Halvings;
+
+            W = (W + Step - 1) / Step;
+            H = (H + Step - 1) / Step;
+            if (!FilterReduce(State.FilterLevels[0], W, H, *Source, Region, Step))
+                return FALSE;
+            Source = &State.FilterLevels[0];
+            SetRect(&Region, 0, 0, W, H);
+        }
+        Sigma = sqrt(Sigma * Sigma - DwmGaussianHalvedVariance(Halvings)) / (double)(1u << Halvings);
+        Texture &Horizontal = Target->Horizontal, &Vertical = State.FilterLevels[ARRAYSIZE(State.FilterLevels) - 1];
+        if (!EnsureScratch(Horizontal, W, H, TRUE) || !EnsureScratch(Vertical, W, H, TRUE))
+            return FALSE;
+
+        LONG Reach = (LONG)ceil(3.0 * Sigma) + 2;
+        RECT Shown = {0, max(MulDiv(First, H, Height) - 2, 0), W, min(MulDiv(End, H, Height) + 2, H)};
+        RECT Read = {0, max(Shown.top - Reach, 0L), W, min(Shown.bottom + Reach, H)};
+        SetRectangle(Data, 0, 0, W, H);
+        BuildGaussian((FLOAT)Sigma, Data);
+        SetSampleRegion(Data, *Source, Region);
+        Data.Filter[0] = 1.0f / Source->Width;
+        if (!DrawMirrored(Horizontal, Read, W, Reach, FALSE, Data, *Source))
+            return FALSE;
+        SetSampleRegion(Data, Horizontal, Region);
+        Data.Filter[0] = 0;
+        Data.Filter[1] = 1.0f / Horizontal.Height;
+        if (!DrawMirrored(Vertical, Shown, H, Reach, TRUE, Data, Horizontal))
+            return FALSE;
+
+        RECT Rows = {0, First, Width, End};
+        ZeroMemory(&Data, sizeof(Data));
+        SetRectangle(Data, 0, 0, Width, Height);
+        SetSampleRegion(Data, Vertical, Region);
+        Data.CaptureRect[1] = (FLOAT)Offset;
+        Data.Extra[0] = (FLOAT)Window->cy;
+        Data.Extra[1] = (FLOAT)Bottom;
+        Data.Extra[2] = (FLOAT)Layer;
+        if (!Draw(Target->Result, DwmShaderProgressive, Rows, Data, Vertical.View, NULL, TRUE, TRUE))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL FilterGaussian(BlurTarget *Target, const RECT &Bounds, ULONG Radius, BOOL Mirror, const RECT &Shown)
+{
+    LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
+    ULONG Scale = DwmGaussianScale(Radius);
+    LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
+    const Texture *Source = &State.Canvas;
+    RECT Region = Bounds;
+    LONG Reach = (LONG)((Radius + Scale - 1) / Scale) + 2;
+    RECT Clip = FilterPart(Shown, Bounds, FilterWidth, FilterHeight, 2);
+    RECT Rows = {Clip.left, max(Clip.top - Reach, 0L), Clip.right, min(Clip.bottom + Reach, FilterHeight)};
+
+    /* The first pass already halves its source: a smaller target needs the canvas halved before it */
+    if (Scale > 2)
+    {
+        LONG HalfWidth = (Width + 1) / 2, HalfHeight = (Height + 1) / 2;
+        const RECT Whole = {0, 0, FilterWidth, FilterHeight};
+        const RECT Read = {max(Clip.left - Reach - 2, 0L), max(Rows.top - 2, 0L),
+                           min(Clip.right + Reach + 2, FilterWidth), min(Rows.bottom + 2, FilterHeight)};
+        const RECT HalfRead = FilterPart(Read, Whole, HalfWidth, HalfHeight, 2);
+
+        if (!FilterCopy(State.FilterLevels[0], HalfWidth, HalfHeight, *Source, Region, &HalfRead))
+            return FALSE;
+        Source = &State.FilterLevels[0];
+        SetRect(&Region, 0, 0, HalfWidth, HalfHeight);
+        if (!FilterCopy(State.FilterLevels[1], FilterWidth, FilterHeight, *Source, Region, &Read))
+            return FALSE;
+        Source = &State.FilterLevels[1];
+        SetRect(&Region, 0, 0, FilterWidth, FilterHeight);
+    }
+    if (!EnsureScratch(Target->Horizontal, FilterWidth, FilterHeight, TRUE) ||
+        !EnsureScratch(Target->Result, FilterWidth, FilterHeight, TRUE))
+        return FALSE;
+    /* The source is the composed lower scene in the canvas, or its reduced
+     * copy; nothing draws over it before this capture is filtered. */
+    Constants Data = {};
+    SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
+    BuildWeights((Radius + Scale - 1) / Scale, Data);
+    SetSampleRegion(Data, *Source, Region);
+    Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
+    if (Mirror ? !DrawMirrored(Target->Horizontal, Rows, FilterWidth, Reach, FALSE, Data, *Source) :
+                 !Draw(Target->Horizontal, Filter, Rows, Data, Source->View))
+        return FALSE;
+    SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
+    Data.Filter[0] = 0;
+    Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
+    if (Mirror ? !DrawMirrored(Target->Result, Clip, FilterHeight, Reach, TRUE, Data, Target->Horizontal) :
+                 !Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
+        return FALSE;
+    Target->Width = FilterWidth;
+    Target->Height = FilterHeight;
+    return TRUE;
+}
+
+BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call, const RECT &Shown)
 {
     BlurTarget *Oldest = NULL, *Reusable = NULL;
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
@@ -1825,30 +2140,14 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     BlurTarget *Target = Reusable ? Reusable : Oldest;
     Target->Valid = FALSE;
     Target->Owner = State.BlurOwner;
-    LONG Width = Bounds.right - Bounds.left, Height = Bounds.bottom - Bounds.top;
-    ULONG Scale = Radius >= 12 ? 2 : 1;
-    LONG FilterWidth = (Width + Scale - 1) / Scale, FilterHeight = (Height + Scale - 1) / Scale;
-    if (!EnsureScratch(Target->Horizontal, FilterWidth, FilterHeight, TRUE) ||
-        !EnsureScratch(Target->Result, FilterWidth, FilterHeight, TRUE))
+    BOOL Filtered = (Radius & DWM_BACKDROP_FILTER_KAWASE) ? FilterKawase(Target, Bounds) :
+                    (Radius & DWM_BACKDROP_FILTER_PROGRESSIVE) ? FilterProgressive(Target, Bounds) :
+                    FilterGaussian(Target, Bounds, Radius & DWM_BACKDROP_FILTER_RADIUS,
+                                   (Radius & DWM_BACKDROP_FILTER_MIRROR) != 0, Shown);
+    if (!Filtered)
         return NULL;
-    /* The first pass reads the composed lower scene straight from the
-     * canvas; nothing draws over it before this capture is filtered. */
-    Constants Data = {};
-    SetRectangle(Data, 0, 0, FilterWidth, FilterHeight);
-    RECT Clip = {0, 0, FilterWidth, FilterHeight};
-    BuildWeights((Radius + Scale - 1) / Scale, Data);
-    SetSampleRegion(Data, State.Canvas, Bounds);
-    Data.Filter[0] = Data.SampleExtent[0] / FilterWidth;
-    if (!Draw(Target->Horizontal, Filter, Clip, Data, State.Canvas.View))
-        return NULL;
-    SetSampleExtent(Data, Target->Horizontal, FilterWidth, FilterHeight);
-    Data.Filter[0] = 0;
-    Data.Filter[1] = Data.SampleExtent[1] / FilterHeight;
-    if (!Draw(Target->Result, Filter, Clip, Data, Target->Horizontal.View))
-        return NULL;
-    Target->Width = FilterWidth;
-    Target->Height = FilterHeight;
     Target->Bounds = Bounds;
+    Target->Shown = Shown;
     Target->Radius = Radius;
     Target->Call = Call;
     Target->Frame = State.Frame;
@@ -1861,10 +2160,13 @@ BlurTarget *FilterCaptureImpl(const RECT &Bounds, ULONG Radius, ULONG Call)
     return Target;
 }
 
-BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
+BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Part = NULL)
 {
     ULONG Call = State.BlurCall++;
-    BlurTarget *Target = CachedBlur(Bounds, Radius, Call);
+    RECT Shown = Bounds;
+    if (Part != NULL && !IntersectRect(&Shown, &Bounds, Part))
+        Shown = Bounds;
+    BlurTarget *Target = CachedBlur(Bounds, Radius, Call, Shown);
     if (Target != NULL)
     {
         DptCount(&g_DwmPresentTrace, DPT_BLUR_HIT,
@@ -1872,8 +2174,9 @@ BlurTarget *FilterCapture(const RECT &Bounds, ULONG Radius)
         return Target;
     }
     DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_BLUR_FILTER);
-    Target = FilterCaptureImpl(Bounds, Radius, Call);
-    DptEnd(&g_DwmPresentTrace, Trace, Target != NULL, 0);
+    Target = FilterCaptureImpl(Bounds, Radius, Call, Shown);
+    DptEnd(&g_DwmPresentTrace, Trace, Target != NULL,
+           Target != NULL ? (ULONGLONG)(Bounds.right - Bounds.left) * (Bounds.bottom - Bounds.top) * 4 : 0);
     return Target;
 }
 
@@ -1949,7 +2252,11 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.SourceOrigin[3] = (FLOAT)Window->BaseHeight;
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
-    if (Frame)
+    /* Direct3D pixels are a picture of their own: one that has the colour of the theme glass key is no glass */
+    BOOL Glass = !Client && DwmBackdropShowsThroughKey(Window);
+    BOOL Material = Glass && DwmBackdropIsKeyMaterial(Window);
+    DwmGpuBlurResult Blur = {};
+    if (Frame || Glass)
     {
         RECTL Interior;
         DwmFrameInterior(Window, &Interior);
@@ -1969,14 +2276,48 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Flags[3] = !!(Window->LayerFlags & DWM_LWA_COLORKEY);
     Data.Extra[2] = Frame ? 1.0f : 0.0f;
     Data.Extra[3] = (FLOAT)Premultiplied;
-    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied;
+    COLORREF FrameFill;
+    if (Frame && DwmFrameFillColor(Window, &FrameFill))
+    {
+        SetColor(Data.Brush, FrameFill);
+        Data.Brush[3] = 1.0f;
+    }
+    if (Material)
+    {
+        if (!DwmBackdropKeyMaterial(Window, OriginX, OriginY, Data, &Blur))
+            return FALSE;
+        Glass = Material = Blur.Texture != NULL;
+    }
+    else if (Glass)
+    {
+        SetColor(Data.Brush, Window->BackdropColor);
+        SetColor(Data.Colorization, Window->BackdropColorization);
+        Data.Flags[0] = 1.0f;
+        Data.Flags[1] = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
+        Data.Extra[0] = min(Window->BackdropOpacity, 255u) / 255.0f;
+    }
+    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied || Glass;
     Shader Program = !Blend && Data.Flags[3] == 0 ? DwmShaderCopy : DwmShaderWindow;
+    ULONGLONG TexelsX = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceWidth : Window->DxWidth) :
+                        Program == DwmShaderCopy ? Window->BaseWidth : (ULONGLONG)Window->cx;
+    ULONGLONG TexelsY = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceHeight : Window->DxHeight) :
+                        Program == DwmShaderCopy ? Window->BaseHeight : (ULONGLONG)Window->cy;
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
+                 TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
+    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
-                  !Premultiplied && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
+                  !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
+    /* The content of a frame window is opaque: only its frame blends. */
+    Constants Inner = Data;
+    Inner.Flags[0] = Inner.Extra[2] = 0;
+    BOOL Content = (Frame || Glass) && Data.Flags[1] == 0 && Alpha == 1.0f && Window->AnimFlags == 0 &&
+                   Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Premultiplied &&
+                   Width == Geometry.Width && Height == Geometry.Height && Width == (LONG)Window->cx &&
+                   Height == (LONG)Window->cy && PlainVariant(DwmShaderWindow, Inner) == DwmShaderWindowPlain;
     /* The texel offsets of the two opaque mappings, where they are one to one. */
     BOOL WindowCopy = FALSE, PlainCopy = FALSE;
     LONGLONG WindowX = 0, WindowY = 0;
-    if (Opaque && State.Software && Image->Format == State.Canvas.Format &&
+    if ((Opaque || Content) && State.Software && Image->Format == State.Canvas.Format &&
         Width == Geometry.Width && Height == Geometry.Height)
     {
         if (Data.SourceOrigin[2] > 0)
@@ -2014,16 +2355,39 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
             if (!IntersectRect(&Part, &Inner[Index], &Bounds))
                 continue;
             if (WindowCopy ? !CopyLayer(*Image, WindowX, WindowY, ClipDraw(Part)) :
-                             !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Part), Data, Image->View))
+                         !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Part), Data, Image->View,
+                             NULL, FALSE, FALSE, NULL, NULL, Exact))
                 return FALSE;
         }
         for (ULONG Index = 0; Index < ARRAYSIZE(Corners); ++Index)
         {
             RECT Part;
             if (IntersectRect(&Part, &Corners[Index], &Bounds) &&
-                !Draw(State.Canvas, DwmShaderWindow, ClipDraw(Part), Data, Image->View, NULL, TRUE, TRUE))
+                !Draw(State.Canvas, DwmShaderWindow, ClipDraw(Part), Data, Image->View,
+                      NULL, TRUE, TRUE, NULL, NULL, Exact))
                 return FALSE;
         }
+        return TRUE;
+    }
+    RECT Plain = {(LONG)(Geometry.Left + Data.ClientRect[0]),
+                  (LONG)(Geometry.Top + max(Data.ClientRect[1], Data.SourceSize[3])),
+                  (LONG)(Geometry.Left + Data.ClientRect[2]),
+                  (LONG)(Geometry.Top + min(Data.ClientRect[3], Height - Data.SourceSize[3]))};
+    if (Content && IntersectRect(&Plain, &Plain, &Bounds))
+    {
+        const RECT Around[4] = {{Bounds.left, Bounds.top, Bounds.right, Plain.top},
+                                {Bounds.left, Plain.bottom, Bounds.right, Bounds.bottom},
+                                {Bounds.left, Plain.top, Plain.left, Plain.bottom},
+                                {Plain.right, Plain.top, Bounds.right, Plain.bottom}};
+        if (WindowCopy ? !CopyLayer(*Image, WindowX, WindowY, ClipDraw(Plain)) :
+                         !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Plain), Inner, Image->View,
+                               NULL, FALSE, FALSE, NULL, NULL, Exact))
+            return FALSE;
+        for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
+            if (Around[Index].left < Around[Index].right && Around[Index].top < Around[Index].bottom &&
+                !Draw(State.Canvas, Program, ClipDraw(Around[Index]), Data, Image->View, Backdrop, Blend, Blend, NULL,
+                      NULL, Exact))
+                return FALSE;
         return TRUE;
     }
     return Draw(State.Canvas,
@@ -2031,9 +2395,12 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                 ClipDraw(Bounds),
                 Data,
                 Image->View,
-                NULL,
+                Backdrop,
                 Blend,
-                Blend);
+                Blend,
+                NULL,
+                NULL,
+                Exact);
 }
 
 BOOL DrawReplaced(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
@@ -2104,9 +2471,8 @@ DwmD3dPrepare(void)
         Class.lpszClassName = L"DwmD3dCompositor";
         if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
             return FALSE;
-        State.Window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-            Class.lpszClassName, L"", WS_POPUP, Primary.left, Primary.top, Primary.right - Primary.left,
-            Primary.bottom - Primary.top, NULL, NULL, Class.hInstance, NULL);
+        OutputWindow Placement = {L"", Primary};
+        State.Window = DwmWindowThreadCreate(CreateOutputWindow, &Placement);
         if (State.Window == NULL)
             return FALSE;
     }
@@ -2141,6 +2507,84 @@ FinishPrepare(void)
     return FALSE;
 }
 
+/* The pipelines a frame can draw with */
+static const struct
+{
+    Shader Program;
+    BlendMode Blend;
+    BOOL Exact;
+    BOOL Source, Backdrop;
+} FramePipelines[] =
+{
+    {DwmShaderSolid, BlendNone, FALSE, FALSE, FALSE},
+    {DwmShaderSolid, BlendAlpha, FALSE, FALSE, FALSE},
+    {DwmShaderCopy, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderCopy, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderCopyPlain, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderCopyPlain, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendAlpha, TRUE, TRUE, FALSE},
+    {DwmShaderWindow, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderWindow, BlendPremultiplied, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendAlpha, TRUE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderWindowPlain, BlendPremultiplied, TRUE, TRUE, FALSE},
+    {DwmShaderWindowOpaque, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderWindowOpaque, BlendNone, TRUE, TRUE, FALSE},
+    {DwmShaderFilter, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderFilterInner, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderKawase, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderProgressive, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderShadow, BlendAlpha, FALSE, TRUE, FALSE},
+    {DwmShaderBlurCopy, BlendNone, FALSE, TRUE, FALSE},
+    {DwmShaderPointerSprite, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderPointerSprite, BlendInvert, FALSE, TRUE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderVisual, BlendPremultiplied, FALSE, FALSE, TRUE},
+    {DwmShaderBackdrop, BlendPremultiplied, FALSE, TRUE, TRUE},
+    {DwmShaderBackdrop, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderBackdropPlain, BlendPremultiplied, FALSE, TRUE, TRUE},
+    {DwmShaderPictureLayer, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderPictureLayer, BlendPremultiplied, TRUE, TRUE, FALSE},
+    {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
+    {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
+};
+
+/* A software renderer builds the code of a pipeline when the pipeline first draws, which would hold up the frame */
+static BOOL DrawFramePipelines(void)
+{
+    Texture Target = {}, Image = {}, Table = {};
+    const LONG Width = 96, Height = 96;
+    BOOL Success = CreateTexture(Target, Width, Height, TRUE) && CreateTexture(Image, Width, Height, TRUE) &&
+                   CreateTexture(Table, 256, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT);
+
+    for (ULONG Index = 0; Success && Index < ARRAYSIZE(FramePipelines); ++Index)
+    {
+        Constants Data = {};
+        const RECT Clip = {0, 0, 1, 1};
+        ID3D11ShaderResourceView *Source = FramePipelines[Index].Program == DwmShaderShadow ? Table.View : Image.View;
+
+        SetRectangle(Data, 0, 0, Width, Height);
+        SetSampleExtent(Data, Image, Width, Height);
+        Data.SourceScale[0] = Data.SourceScale[1] = 1.0f;
+        Success = Draw(Target, FramePipelines[Index].Program, Clip, Data, FramePipelines[Index].Source ? Source : NULL,
+                       FramePipelines[Index].Backdrop ? Image.View : NULL, FramePipelines[Index].Blend == BlendAlpha,
+                       FramePipelines[Index].Blend == BlendPremultiplied, NULL,
+                       FramePipelines[Index].Blend == BlendInvert ? State.InvertBlend : NULL, FramePipelines[Index].Exact);
+    }
+    Success = Success && FinishGpuReads();
+    Target.Reset();
+    Image.Reset();
+    Table.Reset();
+    return Success;
+}
+
 static BOOL
 PrepareDevice(void *Context)
 {
@@ -2152,7 +2596,7 @@ PrepareDevice(void *Context)
     static const BYTE ZeroPixel[4] = {};
     IDXGIAdapter1 *Adapter = NULL;
     if (State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) && CreateShaders() &&
-        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)))
+        CreateTexture(State.EmptyTexture, 1, 1, FALSE, ZeroPixel, sizeof(ZeroPixel)) && DrawFramePipelines())
     {
         State.PreparedAdapter = Adapter;
         return TRUE;
@@ -2161,27 +2605,37 @@ PrepareDevice(void *Context)
     return FALSE;
 }
 
-BOOL
+DWM_GPU_INITIALIZE_RESULT
 DwmD3dInitialize(LONG Width, LONG Height)
 {
-    if (State.Active)
-        return TRUE;
-    if (Width <= 0 || Height <= 0)
-        return FALSE;
-    if (!DwmD3dPrepare() || DwmD3dPreparing())
-        return FALSE;
-    if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
-        return FALSE;
-    assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
-    LUID PrimaryAdapter;
-    BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
-    if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+    ULONG PrimaryMoves = 0;
+
+    for (;;)
     {
-        DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
-        DwmD3dShutdown();
-        DwmD3dPrepare();
-        return FALSE;
+        if (State.Active)
+            return DWM_GPU_INITIALIZE_READY;
+        if (Width <= 0 || Height <= 0)
+            return DWM_GPU_INITIALIZE_FAILED;
+        if (!DwmD3dPrepare())
+            return DWM_GPU_INITIALIZE_FAILED;
+        if (DwmD3dPreparing())
+            return DWM_GPU_INITIALIZE_PENDING;
+        if (DwmGpuPrepareStarted(&State.Prepare) && !FinishPrepare())
+            return DWM_GPU_INITIALIZE_FAILED;
+        assert(State.Device != NULL && State.PreparedAdapter != NULL && State.Window != NULL);
+        LUID PrimaryAdapter;
+        BOOL PrimaryKnown = QueryPrimaryOutputAdapter(&PrimaryAdapter);
+        if (!DwmGpuPreparedForPrimary(PrimaryKnown, PrimaryAdapter, State.OutputAdapterLuid))
+        {
+            DwmGpuLog("DWM: the primary output moved while the Direct3D device was prepared\n");
+            DwmD3dShutdown();
+            if (++PrimaryMoves >= 2)
+                return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
+            continue;
+        }
+        break;
     }
+
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
@@ -2198,14 +2652,14 @@ DwmD3dInitialize(LONG Width, LONG Height)
         (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
     }
     State.Registered = TRUE;
     if (!SetWindowPos(State.Window, HWND_TOPMOST, Primary.left, Primary.top, OutputWidth, OutputHeight,
         SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
     }
     IDXGIAdapter1 *Adapter = State.PreparedAdapter;
     State.PreparedAdapter = NULL;
@@ -2226,15 +2680,16 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (!Success)
     {
         DwmD3dShutdown();
-        return FALSE;
+        return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
     }
     State.Active = TRUE;
     PublishCompositionInfo();
+    DwmPublishLatePipelines(HKEY_CURRENT_USER, State.LatePipelines);
     char Message[224];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
     DwmGpuLog(Message);
-    return TRUE;
+    return DWM_GPU_INITIALIZE_READY;
 }
 
 BOOL DwmD3dIsActive(void) { return State.Active; }
@@ -2253,9 +2708,12 @@ static void ReleaseSessionResources(void)
     State.LayerDepth = 0;
     for (ULONG Index = 0; Index < ARRAYSIZE(State.Blurs); ++Index)
         State.Blurs[Index].Reset();
+    for (ULONG Index = 0; Index < ARRAYSIZE(State.FilterLevels); ++Index)
+        State.FilterLevels[Index].Reset();
     DwmBackdropResetResources();
     DwmChromeResetResources();
     State.Backdrop.Reset();
+    State.ShadowTable.Reset();
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
@@ -2277,6 +2735,8 @@ struct PersistentDeviceState
     ID3D11VertexShader *VertexShader, *VisualVertexShader, *LayerVertexShader;
     ID3D11PixelShader *PixelShaders[ShaderCount];
     ConstantBuffer *ConstantsHead, *ConstantsTail;
+    BYTE Drawn[ShaderCount][BlendModeCount][2];
+    ULONG LatePipelines;
     ID3D11SamplerState *Sampler, *PointSampler;
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
@@ -2307,6 +2767,8 @@ static void SavePersistentDevice(PersistentDeviceState &Out)
     Out.VisualVertexShader = State.VisualVertexShader;
     Out.LayerVertexShader = State.LayerVertexShader;
     CopyMemory(Out.PixelShaders, State.PixelShaders, sizeof(Out.PixelShaders));
+    CopyMemory(Out.Drawn, State.Drawn, sizeof(Out.Drawn));
+    Out.LatePipelines = State.LatePipelines;
     Out.ConstantsHead = State.ConstantsHead;
     Out.ConstantsTail = State.ConstantsTail;
     Out.Sampler = State.Sampler;
@@ -2343,6 +2805,8 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
     State.VisualVertexShader = In.VisualVertexShader;
     State.LayerVertexShader = In.LayerVertexShader;
     CopyMemory(State.PixelShaders, In.PixelShaders, sizeof(State.PixelShaders));
+    CopyMemory(State.Drawn, In.Drawn, sizeof(State.Drawn));
+    State.LatePipelines = In.LatePipelines;
     State.ConstantsHead = In.ConstantsHead;
     State.ConstantsTail = In.ConstantsTail;
     State.NextConstants = In.ConstantsHead;
@@ -2414,7 +2878,7 @@ DwmD3dShutdown(void)
     if (State.Window != NULL)
     {
         RemovePropW(State.Window, DWM_PROP_GPU_OUTPUT);
-        DestroyWindow(State.Window);
+        DwmWindowThreadDestroy(State.Window);
     }
     if (State.TraceProvider) FreeLibrary(State.TraceProvider);
     HMODULE Runtime = State.Runtime, Dxgi = State.Dxgi, Compiler = State.Compiler;
@@ -2556,6 +3020,37 @@ DwmD3dNeedsSurfacePixels(const DWM_WIN *Window)
     return !SurfaceCurrent(Slot, Window) || Slot->UpdateId != Window->BaseUpdateId;
 }
 
+BOOL
+DwmD3dHasClosedWindow(const DWM_WIN *Window)
+{
+    return State.Active && (Window->BaseUpdateId == 0 || DrawnSurface(Window, FALSE) != NULL) &&
+           (Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || DrawnSurface(Window, TRUE) != NULL);
+}
+
+BOOL
+DwmD3dKeepClosedWindow(DWM_WIN *Window, ULONG KeptId)
+{
+    Surface *Base = NULL, *Client = NULL;
+
+    if (!State.Active || KeptId < DWM_MAX_SURFACES || !FinishGpuReads())
+        return FALSE;
+    if (Window->BaseUpdateId != 0 && (Base = DrawnSurface(Window, FALSE)) == NULL)
+        return FALSE;
+    if (Window->DxGlobalShare != 0 && Window->DxUpdateId != 0)
+    {
+        Client = (Window->LayerFlags & DWM_WINDOW_DX_RETAINED) && !ForeignAdapter(Window) ?
+            CopyRetained(Window, KeptId) : DrawnSurface(Window, TRUE);
+        if (Client == NULL)
+            return FALSE;
+        Client->SurfaceId = KeptId;
+    }
+    if (Base != NULL)
+        Base->SurfaceId = KeptId;
+    Window->SurfaceId = KeptId;
+    Window->LayerFlags &= ~DWM_WINDOW_DX_RETAINED;
+    return Base != NULL || Client != NULL;
+}
+
 /* A published client drawn without blending, glass, colour key or animation
  * overwrites its whole client rectangle. */
 static BOOL
@@ -2567,7 +3062,7 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
         Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
-                               DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) ||
+                               DWM_WINDOW_DX_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         (Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropOpacity < 255 &&
          Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
@@ -2596,8 +3091,8 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
     return TRUE;
 }
 
-/* A base layer drawn without blending, glass, colour key, frame alpha or
- * animation overwrites its window outside the rounded corners. */
+/* A base layer drawn without blending, colour key or animation overwrites its
+ * window outside the rounded corners, or the interior of a frame that blends. */
 static BOOL
 OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
 {
@@ -2605,8 +3100,9 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
 
     if (Window->Generation == 0 || Window->BaseUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
-        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
+        (DwmBackdropShowsThroughKey(Window) && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
@@ -2615,6 +3111,18 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
     }
     LONG Inset = (LONG)min(Window->CornerRadius, (ULONG)min(max(Owner.Width, 0L) / 2, max(Owner.Height, 0L) / 2));
     InflateRect(Rect, -Inset, -Inset);
+    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) || DwmBackdropShowsThroughKey(Window))
+    {
+        RECTL Interior;
+        RECT Content;
+
+        if (Owner.Width != (LONG)Window->cx || Owner.Height != (LONG)Window->cy)
+            return FALSE;
+        DwmFrameInterior(Window, &Interior);
+        SetRect(&Content, Interior.left, Interior.top, Interior.right, Interior.bottom);
+        OffsetRect(&Content, Owner.Left, Owner.Top);
+        return IntersectRect(Rect, Rect, &Content);
+    }
     return Rect->right > Rect->left && Rect->bottom > Rect->top;
 }
 
@@ -2714,27 +3222,22 @@ PinCachedCaptures(void)
          Pinned + 1 < ARRAYSIZE(State.Blurs); ++Index)
     {
         const DWM_WIN *Window = &State.Scene.Windows[Index];
-        DWM_GPU_WINDOW_GEOMETRY Geometry;
+        const RECTL *Rectangles = NULL;
+        ULONG Filter;
         RECT Bounds;
 
-        ULONG Radius = 0;
-        if (Window->BackdropType != DWM_BACKDROP_TRANSIENT ||
-            (Window->BlurFlags & DWM_BLUR_ENABLE) ||
-            !DwmBackdropPlanNeedsLowerSceneCapture(Window, State.Scene.Space.BlurRadius, &Radius) ||
-            (Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
-             Window->DxGlobalShare != 0 && Window->DxUpdateId != 0) ||
-            !State.LowerUnchanged[Index] || Window->AnimFlags != 0 ||
-            !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Geometry))
-            continue;
-        if (!DwmGpuDamageBounds(&Bounds, State.Width, State.Height, Geometry.Left - Radius, Geometry.Top - Radius,
-                                Geometry.Left + Geometry.Width + Radius, Geometry.Top + Geometry.Height + Radius))
+        if (Window->BlurRectBase < State.Scene.BlurRectCount)
+            Rectangles = &State.Scene.BlurRects[Window->BlurRectBase];
+        if (!State.LowerUnchanged[Index] ||
+            !DwmGpuServableCapture(Window, Rectangles, State.Scene.Space.BlurRadius, State.Scene.Space.OriginX,
+                                   State.Scene.Space.OriginY, State.Width, State.Height, &Filter, &Bounds))
             continue;
         DWM_WIN Owner = DwmGpuCacheBlurOwner(Window);
         for (ULONG Slot = 0; Slot < ARRAYSIZE(State.Blurs); ++Slot)
         {
             BlurTarget *Target = &State.Blurs[Slot];
             if (!Target->Pinned && Target->Valid && Target->ValidFrame == State.Frame &&
-                Target->Call == 0 && Target->Radius == Radius && EqualRect(&Target->Bounds, &Bounds) &&
+                Target->Call == 0 && Target->Radius == Filter && EqualRect(&Target->Bounds, &Bounds) &&
                 memcmp(&Target->Owner, &Owner, sizeof(Owner)) == 0)
             {
                 Target->Pinned = TRUE;
@@ -2780,8 +3283,10 @@ SelectOccluder(void)
         if (!State.CachedCapture[Index] &&
             DwmGpuSceneWindowBounds(Window, &State.Scene.Space, TRUE, &Capture))
         {
-            LONG Radius = (LONG)DwmGpuMaterialBlurRadius(Window) + 2;
+            ULONG CaptureRadius = 0;
 
+            DwmBackdropPlanNeedsLowerSceneCapture(Window, State.Scene.Space.BlurRadius, &CaptureRadius);
+            LONG Radius = (LONG)CaptureRadius + 2;
             InflateRect(&Rect, -Radius, -Radius);
         }
         if (!IntersectRect(&Visible, &Rect, &State.Draw))
@@ -2858,12 +3363,12 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
                 Covered = EqualRect(&Union, &State.Overlays[Overlay].Client);
             }
             if (!Covered)
-                AddRepair(State.Repair, Part);
+                DwmRepairAdd(&State.Repair, Part);
         }
         if (DwmGpuDamageBounds(&Part, State.Width, State.Height, State.Scene.AnimationDamage.left,
                                State.Scene.AnimationDamage.top, State.Scene.AnimationDamage.right,
                                State.Scene.AnimationDamage.bottom))
-            AddRepair(State.Repair, Part);
+            DwmRepairAdd(&State.Repair, Part);
         /* A client that stops being an overlay was never drawn below it. */
         for (ULONG Previous = 0; Previous < State.PreviousOverlayCount; ++Previous)
         {
@@ -2871,14 +3376,16 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
             for (ULONG Overlay = 0; !Still && Overlay < State.OverlayCount; ++Overlay)
                 Still = EqualRect(&State.PreviousOverlays[Previous], &State.Overlays[Overlay].Client);
             if (!Still)
-                AddRepair(State.Repair, State.PreviousOverlays[Previous]);
+                DwmRepairAdd(&State.Repair, State.PreviousOverlays[Previous]);
         }
     }
     /* Only overlay content changed: the frame flips with nothing to draw. */
     if (State.Repair.Count == 0 && !(Incremental && State.OverlayCount != 0))
-        AddRepair(State.Repair, Full);
+        DwmRepairAdd(&State.Repair, Full);
     PinCachedCaptures();
-    ExpandRepair(State.Repair);
+    DwmRepairExpandBlur(&State.Repair, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
+                        State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
+                        State.CachedCapture);
     State.Clip = State.Repair;
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
@@ -2917,7 +3424,74 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     if (State.Software && State.Backdrop.Format == State.Canvas.Format &&
         State.Backdrop.Width == State.Width && State.Backdrop.Height == State.Height)
         return CopyLayer(State.Backdrop, 0, 0, State.Draw);
-    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
+    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View, NULL, FALSE, FALSE, NULL, NULL, TRUE);
+}
+
+/* The part of the canvas this frame draws, after DwmD3dBegin. */
+ULONGLONG
+DwmD3dRedrawnPixels(void)
+{
+    ULONGLONG Pixels = 0;
+
+    for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
+    {
+        const RECT *Part = &State.Clip.Parts[Index];
+        Pixels += (ULONGLONG)(Part->right - Part->left) * (Part->bottom - Part->top);
+    }
+    return Pixels;
+}
+
+/* The canvas an opaque client covers, where the base below it must not show through a fading window. */
+static BOOL
+FadingClientRect(const DWM_WIN *Window, LONG OriginX, LONG OriginY, RECT *Rect)
+{
+    DWM_GPU_WINDOW_GEOMETRY Owner, Client;
+
+    return (Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255 &&
+           !(Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) &&
+           DwmGpuWindowGeometry(Window, OriginX, OriginY, &Owner) && DwmGpuClientGeometry(Window, &Owner, &Client) &&
+           DwmGpuDamageBounds(Rect, State.Width, State.Height, Client.Left, Client.Top, Client.Left + Client.Width,
+                              Client.Top + Client.Height) &&
+           DwmGpuClipClient(Window, &Owner, Rect);
+}
+
+static BOOL
+DrawBaseLayer(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY, const Texture *Client)
+{
+    RECT Covered;
+
+    if (Client == NULL || !FadingClientRect(Window, OriginX, OriginY, &Covered))
+        return DrawLayer(Window, Pixels, FALSE, OriginX, OriginY);
+    const RECT Around[] = {{0, 0, State.Width, Covered.top},
+                           {0, Covered.top, Covered.left, Covered.bottom},
+                           {Covered.right, Covered.top, State.Width, Covered.bottom},
+                           {0, Covered.bottom, State.Width, State.Height}};
+    for (ULONG Index = 0; Index < ARRAYSIZE(Around); ++Index)
+        if (!IsRectEmpty(&Around[Index]) &&
+            !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY, NULL, &Around[Index]))
+            return FALSE;
+    return TRUE;
+}
+
+static BOOL
+DrawWindowLayers(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY, Texture *Client)
+{
+    /* An occluding base layer draws whole. */
+    if (State.OccluderBase && State.WindowIndex >= State.OccluderIndex)
+        State.OccluderActive = FALSE;
+    if (Window->BaseUpdateId != 0 && !DrawBaseLayer(Window, Pixels, OriginX, OriginY, Client))
+        return FALSE;
+    /* A client capture also sees its owner's newly drawn base pixels. */
+    State.BlurOwnerValid = FALSE;
+    /* The occluding client itself, and everything above it, draws whole. */
+    if (State.WindowIndex >= State.OccluderIndex)
+        State.OccluderActive = FALSE;
+    for (ULONG Index = 0; Client != NULL && Index < State.OverlayCount; ++Index)
+        if (State.Overlays[Index].SurfaceId == Window->SurfaceId)
+            return TRUE;
+    if (Client != NULL && !DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client))
+        return FALSE;
+    return DrawReplaced(Window, OriginX, OriginY);
 }
 
 BOOL
@@ -2934,22 +3508,24 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
         Client = Import(Window, TRUE);
         DptEnd(&g_DwmPresentTrace, Trace, Client != NULL, 0);
     }
-    /* An occluding base layer draws whole. */
-    if (State.OccluderBase && State.WindowIndex >= State.OccluderIndex)
-        State.OccluderActive = FALSE;
-    if (Window->BaseUpdateId != 0 && !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY))
-        return FALSE;
-    /* A client capture also sees its owner's newly drawn base pixels. */
-    State.BlurOwnerValid = FALSE;
-    /* The occluding client itself, and everything above it, draws whole. */
-    if (State.WindowIndex >= State.OccluderIndex)
-        State.OccluderActive = FALSE;
-    for (ULONG Index = 0; Client != NULL && Index < State.OverlayCount; ++Index)
-        if (State.Overlays[Index].SurfaceId == Window->SurfaceId)
-            return TRUE;
-    if (Client != NULL && !DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client))
-        return FALSE;
-    return DrawReplaced(Window, OriginX, OriginY);
+    if (!(Window->LayerFlags & DWM_WINDOW_SHAPED))
+        return DrawWindowLayers(Window, Pixels, OriginX, OriginY, Client);
+    DWM_REPAIR_SET Clip = State.Clip;
+    RECT Draw = State.Draw, Part;
+    BOOL Drawn = TRUE;
+    for (ULONG Index = 0; Drawn && DwmWindowShapeClip(Window, Index, &Draw, OriginX, OriginY, &Part); ++Index)
+    {
+        State.Clip.Count = 0;
+        for (ULONG Repair = 0; Repair < Clip.Count; ++Repair)
+            State.Clip.Count += IntersectRect(&State.Clip.Parts[State.Clip.Count], &Clip.Parts[Repair], &Part) != FALSE;
+        if (State.Clip.Count == 0)
+            continue;
+        State.Draw = Part;
+        Drawn = DrawWindowLayers(Window, Pixels, OriginX, OriginY, Client);
+    }
+    State.Clip = Clip;
+    State.Draw = Draw;
+    return Drawn;
 }
 
 static DCompGpuSurface *
@@ -3309,8 +3885,10 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
     OffsetVisualWorldMatrix(Data.WorldMatrix, OffX, OffY);
     Data.CaptureRect[0] = (FLOAT)OffX;
     Data.CaptureRect[1] = (FLOAT)OffY;
-    Data.SourceSize[0] = (FLOAT)SurfaceDesc->Width;
-    Data.SourceSize[1] = (FLOAT)SurfaceDesc->Height;
+    Data.SourceSize[0] = (FLOAT)SurfaceDesc->SourceWidth;
+    Data.SourceSize[1] = (FLOAT)SurfaceDesc->SourceHeight;
+    Data.SourceScale[0] = (FLOAT)SurfaceDesc->SourceWidth / SurfaceDesc->Width;
+    Data.SourceScale[1] = (FLOAT)SurfaceDesc->SourceHeight / SurfaceDesc->Height;
     Data.SourceSize[2] = Opacity;
     Data.SourceScale[2] = SurfaceDesc->Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT && !GpuSurf->Foreign ? 1.0f : 0.0f;
     Data.Flags[0] = 0.0f;
@@ -3631,11 +4209,11 @@ DwmGpuInternalDraw(DwmGpuTexture &Target, DwmGpuShader Program, const RECT &Clip
 }
 
 BOOL
-DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, DwmGpuBlurResult *Out)
+DwmGpuInternalFilterCapture(const RECT &Bounds, ULONG Radius, const RECT *Shown, DwmGpuBlurResult *Out)
 {
     if (State.Canvas.View == NULL)
         return FALSE;
-    BlurTarget *Blur = FilterCapture(Bounds, Radius);
+    BlurTarget *Blur = FilterCapture(Bounds, Radius, Shown);
     if (Blur == NULL)
         return FALSE;
     Out->Texture = &Blur->Result;
@@ -3692,12 +4270,61 @@ DwmD3dWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     return DwmChromeRenderWindow(Window, OriginX, OriginY);
 }
 
+static FLOAT
+NormalCdf(FLOAT X)
+{
+    FLOAT Z = fabsf(X), T = 1 / (1 + 0.2316419f * Z);
+    FLOAT P = 0.39894228f * expf(-0.5f * Z * Z) * T *
+              (0.319381530f + T * (-0.356563782f + T * (1.781477937f + T * (-1.821255978f + T * 1.330274429f))));
+
+    return X < 0 ? P : 1 - P;
+}
+
+static FLOAT
+ShadowCoverage(FLOAT Position, FLOAT Extent, FLOAT Sigma)
+{
+    return min(max(NormalCdf((Position + 0.5f) / Sigma) - NormalCdf((Position - Extent + 0.5f) / Sigma), 0.0f), 1.0f);
+}
+
+/* A shadow is the product of a profile across and one down: the first row holds both layers' columns, the second
+ * their rows. */
+static BOOL
+BuildShadowTable(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height, const FLOAT Sigma[2],
+                 const LONG Offset[2], const ULONG Opacity[2], ULONG WindowAlpha)
+{
+    LONG Columns = Bounds->right - Bounds->left, Rows = Bounds->bottom - Bounds->top, Length = max(Columns, Rows);
+    Texture &Table = State.ShadowTable;
+    FLOAT(*Data)[2];
+
+    if ((Table.Resource == NULL || Table.Width < Length) &&
+        !CreateTexture(Table, (Length + 255) & ~255, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT))
+        return FALSE;
+    Data = (FLOAT(*)[2])HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Table.Width * 2 * sizeof(*Data));
+    if (Data == NULL)
+        return FALSE;
+    for (ULONG Layer = 0; Layer < 2; ++Layer)
+    {
+        for (LONG Index = 0; Index < Columns; ++Index)
+            Data[Index][Layer] = floorf(ShadowCoverage((FLOAT)(Bounds->left + Index - X), (FLOAT)Width, Sigma[Layer]) *
+                                        256 + 0.5f);
+        for (LONG Index = 0; Index < Rows; ++Index)
+            Data[Table.Width + Index][Layer] =
+                floorf(ShadowCoverage((FLOAT)(Bounds->top + Index - Y - Offset[Layer]), (FLOAT)Height, Sigma[Layer]) *
+                       (FLOAT)Opacity[Layer] * (FLOAT)WindowAlpha / 1000);
+    }
+    DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_CPU_UPLOAD);
+    State.Context->UpdateSubresource(Table.Resource, 0, NULL, Data, (UINT)(Table.Width * sizeof(*Data)), 0);
+    DptEnd(&g_DwmPresentTrace, Trace, TRUE, (ULONGLONG)Table.Width * 2 * sizeof(*Data));
+    HeapFree(GetProcessHeap(), 0, Data);
+    return TRUE;
+}
+
 BOOL
 DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height,
-              LONG Offset, LONG WideExtent, LONG Radius, BOOL Active, ULONG WideOpacity,
+              FLOAT WideSigma, FLOAT TightSigma, LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
               ULONG TightOpacity, ULONG WindowAlpha)
 {
-    if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideExtent <= 0)
+    if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideSigma <= 0.0f || TightSigma <= 0.0f)
         return FALSE;
     if (WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
@@ -3707,33 +4334,76 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     Data.SourceSize[1] = (FLOAT)Height;
     Data.CaptureRect[0] = (FLOAT)X;
     Data.CaptureRect[1] = (FLOAT)Y;
-    Data.Shadow[0] = WideExtent / 3.0f;
-    Data.Shadow[1] = WideExtent * (Active ? 2.0f : 1.0f) / 9.0f;
-    Data.Shadow[2] = (FLOAT)WideOpacity;
-    Data.Shadow[3] = (FLOAT)TightOpacity;
-    Data.Extra[0] = (FLOAT)Radius;
-    Data.Extra[1] = (FLOAT)Offset;
-    Data.Extra[2] = (FLOAT)WindowAlpha;
+    Data.ClientRect[0] = (FLOAT)Bounds->left;
+    Data.ClientRect[1] = (FLOAT)Bounds->top;
     LONG L = (LONG)max(Bounds->left, min(Bounds->right, X));
     LONG T = (LONG)max(Bounds->top, min(Bounds->bottom, Y));
     LONG R = (LONG)max(Bounds->left, min(Bounds->right, X + Width));
     LONG B = (LONG)max(Bounds->top, min(Bounds->bottom, Y + Height));
     RECT Parts[] = {{Bounds->left, Bounds->top, Bounds->right, T},
         {Bounds->left, B, Bounds->right, Bounds->bottom}, {Bounds->left, T, L, B}, {R, T, Bounds->right, B}};
-    for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
-        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, NULL, NULL, TRUE))
-            return FALSE;
+    RECT Corners[4];
+    ULONG CornerCount = 0;
     for (ULONG Index = 0; Radius > 0 && Index < 4; ++Index)
     {
         LONGLONG Left = (Index & 1) ? X + Width - Radius : X;
         LONGLONG Top = (Index & 2) ? Y + Height - Radius : Y;
         RECT Corner = {(LONG)max((LONGLONG)Bounds->left, Left), (LONG)max((LONGLONG)Bounds->top, Top),
             (LONG)min((LONGLONG)Bounds->right, Left + Radius), (LONG)min((LONGLONG)Bounds->bottom, Top + Radius)};
-        if (Corner.left < Corner.right && Corner.top < Corner.bottom &&
-            !Draw(State.Canvas, Shadow, ClipDraw(Corner), Data, NULL, NULL, TRUE))
-            return FALSE;
+        if (Corner.left < Corner.right && Corner.top < Corner.bottom)
+            Corners[CornerCount++] = Corner;
     }
+    BOOL Visible = FALSE;
+    for (ULONG Index = 0; !Visible && Index < ARRAYSIZE(Parts); ++Index)
+        Visible = Parts[Index].left < Parts[Index].right && Parts[Index].top < Parts[Index].bottom &&
+                  DrawVisible(Parts[Index]);
+    for (ULONG Index = 0; !Visible && Index < CornerCount; ++Index)
+        Visible = DrawVisible(Corners[Index]);
+    if (!Visible)
+        return TRUE;
+    const FLOAT Sigma[2] = {WideSigma, TightSigma};
+    const LONG Offset[2] = {WideOffset, TightOffset};
+    const ULONG Opacity[2] = {WideOpacity, TightOpacity};
+    if (!BuildShadowTable(Bounds, X, Y, Width, Height, Sigma, Offset, Opacity, WindowAlpha))
+        return FALSE;
+    for (ULONG Index = 0; Index < ARRAYSIZE(Parts); ++Index)
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Parts[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+            return FALSE;
+    Data.Extra[0] = (FLOAT)Radius;
+    for (ULONG Index = 0; Index < CornerCount; ++Index)
+        if (!Draw(State.Canvas, Shadow, ClipDraw(Corners[Index]), Data, State.ShadowTable.View, NULL, TRUE))
+            return FALSE;
     return TRUE;
+}
+
+struct OutlineDraw
+{
+    COLORREF Color;
+    BOOL Success;
+};
+
+static VOID
+DrawOutlineSpan(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context)
+{
+    OutlineDraw *Outline = (OutlineDraw *)Context;
+    Constants Data = {};
+    RECT Span = {Left, Top, Right, Bottom};
+
+    SetRectangle(Data, Left, Top, Right, Bottom);
+    SetColor(Data.Brush, Outline->Color, Cover / 255.0f);
+    if (!Draw(State.Canvas, Solid, ClipDraw(Span), Data, NULL, NULL, TRUE))
+        Outline->Success = FALSE;
+}
+
+BOOL
+DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb)
+{
+    OutlineDraw Outline = {RGB((Rgb >> 16) & 0xFF, (Rgb >> 8) & 0xFF, Rgb & 0xFF), TRUE};
+
+    if (!State.Active || Window == NULL)
+        return FALSE;
+    DwmFrameOutlineSpans(Window, OriginX, OriginY, DrawOutlineSpan, &Outline);
+    return Outline.Success;
 }
 
 void
@@ -3890,26 +4560,26 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * shading or loading the destination. */
 static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG PresentedBuffers)
 {
-    RepairSet Copy = {};
+    DWM_REPAIR_SET Copy = {};
     RECT Block;
     if (PresentedBuffers < 2)
     {
         SetRect(&Block, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
-        AddRepair(Copy, Block);
+        DwmRepairAdd(&Copy, Block);
     }
     for (ULONG Index = 0; Index < State.Repair.Count + State.PreviousRepair.Count; ++Index)
     {
         const RECT &Part = Index < State.Repair.Count ? State.Repair.Parts[Index] :
                                                         State.PreviousRepair.Parts[Index - State.Repair.Count];
         if (OutputBlock(Output, Part, &Block))
-            AddRepair(Copy, Block);
+            DwmRepairAdd(&Copy, Block);
     }
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
 }
 
 /* This frame's repair in an output's coordinates. */
-static void OutputDamage(const RECT &Output, RepairSet &Damage)
+static void OutputDamage(const RECT &Output, DWM_REPAIR_SET &Damage)
 {
     Damage.Count = 0;
     for (ULONG Index = 0; Index < State.Repair.Count; ++Index)
@@ -3918,7 +4588,7 @@ static void OutputDamage(const RECT &Output, RepairSet &Damage)
         if (!IntersectRect(&Part, &State.Repair.Parts[Index], &Output))
             continue;
         OffsetRect(&Part, -Output.left, -Output.top);
-        AddRepair(Damage, Part);
+        DwmRepairAdd(&Damage, Part);
     }
 }
 
@@ -3928,7 +4598,7 @@ static BOOL PresentExtraOutputs()
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
     {
         ExtraOutput &Output = State.Extras[Index];
-        RepairSet Damage;
+        DWM_REPAIR_SET Damage;
         OutputDamage(Output.Rect, Damage);
         DXGI_PRESENT_PARAMETERS Present = {};
         Present.DirtyRectsCount = Damage.Count;
@@ -3951,7 +4621,7 @@ DwmD3dEnd(void)
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
     State.WorkPending = TRUE;
-    RepairSet Damage;
+    DWM_REPAIR_SET Damage;
     OutputDamage(State.OutputRect, Damage);
     DXGI_PRESENT_PARAMETERS Present = {};
     Present.DirtyRectsCount = Damage.Count;
@@ -3959,6 +4629,11 @@ DwmD3dEnd(void)
     DPT_SCOPE PresentTrace = DptBegin(&g_DwmPresentTrace, DPT_KMT_PRESENT);
     HRESULT Status = E_FAIL;
     ULONG Scanout[DWM_MAX_OVERLAY_PLANES], ScanoutCount = 0;
+    for (ULONG Index = 0; Index < State.OverlayCount; ++Index)
+        Scanout[Index] = State.Overlays[Index].SurfaceId;
+    /* The flip waits for the rendering anyway, and the display for the flip: let the clients go on before it. */
+    if (FinishGpuReads())
+        DwmDxIdleFrames(Scanout, State.OverlayCount);
     if (State.OverlayCount != 0)
     {
         DWM_OVERLAY_PLANE Planes[DWM_MAX_OVERLAY_PLANES];
@@ -3969,7 +4644,6 @@ DwmD3dEnd(void)
             SetRect(&Planes[Index].Source, 0, 0, Client.right - Client.left, Client.bottom - Client.top);
             Planes[Index].Destination = Client;
             OffsetRect(&Planes[Index].Destination, -State.OutputRect.left, -State.OutputRect.top);
-            Scanout[Index] = State.Overlays[Index].SurfaceId;
         }
         Status = State.OverlayChain->PresentWithOverlays(1, 0, &Present, State.OverlayCount, Planes);
         if (SUCCEEDED(Status))
@@ -3979,18 +4653,19 @@ DwmD3dEnd(void)
             /* The display refused this configuration and showed nothing:
              * draw the clients after all and present the frame normally. */
             ++State.OverlayFailures;
-            RepairSet Clip = State.Clip;
+            State.WorkPending = TRUE;
+            DWM_REPAIR_SET Clip = State.Clip;
             RECT Draw = State.Draw;
             for (ULONG Index = 0; Index < State.OverlayCount; ++Index)
             {
                 const RECT &Client = State.Overlays[Index].Client;
                 State.Clip.Count = 0;
-                AddRepair(State.Clip, Client);
+                DwmRepairAdd(&State.Clip, Client);
                 State.Draw = Client;
                 State.OccluderActive = FALSE;
                 DrawLayer(State.Overlays[Index].Window, NULL, TRUE, State.Scene.Space.OriginX,
                           State.Scene.Space.OriginY, State.Overlays[Index].Image);
-                AddRepair(State.Repair, Client);
+                DwmRepairAdd(&State.Repair, Client);
                 RECT Block;
                 UnbindTextures();
                 if (OutputBlock(State.OutputRect, Client, &Block))

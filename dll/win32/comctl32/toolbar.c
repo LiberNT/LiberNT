@@ -1594,7 +1594,12 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
 	else if ((btnPtr[i].fsStyle & BTNS_SEP) &&
             !(infoPtr->dwStyle & CCS_VERT))
             cx = (btnPtr[i].iBitmap > 0) ? btnPtr[i].iBitmap : SEPARATOR_WIDTH;
+#ifdef __REACTOS__
+	/* Mixed toolbars stay compact. See CORE-9970. */
+	else if ((btnPtr[i].fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
+#else
 	else if (btnPtr[i].fsStyle & BTNS_AUTOSIZE)
+#endif
 	    cx = TOOLBAR_AutoSizeButtonWidth(infoPtr, btnPtr + i);
 	else
 	    cx = infoPtr->nButtonWidth;
@@ -2035,7 +2040,12 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 	{
             if (btnPtr->cx)
               cx = btnPtr->cx;
+#ifdef __REACTOS__
+            /* Mixed toolbars stay compact. See CORE-9970. */
+            else if ((btnPtr->fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
+#else
             else if (btnPtr->fsStyle & BTNS_AUTOSIZE)
+#endif
               cx = TOOLBAR_AutoSizeButtonWidth(infoPtr, btnPtr);
             else
 	      cx = infoPtr->nButtonWidth;

@@ -26,6 +26,7 @@ add_subdirectory(ntos_ps)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
+add_subdirectory(win32ss)
 
 list(APPEND COMMON_SOURCE
     example/GuardedMemory.c
@@ -82,6 +83,7 @@ list(APPEND KMTEST_DRV_SOURCE
     kmtest_drv/testlist.c
     kmtest_drv/vm_detect.c
 
+    directx/DxgkBootDisplayOwner.c
     directx/DxgkDeviceWork.c
     directx/DxgkHotPlugWork.c
     directx/DxgkChildDescriptor.c
@@ -137,6 +139,7 @@ list(APPEND KMTEST_DRV_SOURCE
     example/KernelType.c
     hal/AcpiPciLinkRouting.c
     hal/HalBusData.c
+    hal/HalBusDataIrql.c
     hal/HalDmaAlignment.c
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
@@ -222,6 +225,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsAvailableCpus.c
     ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
+    ntos_io/IoFileSystemPriority.c
     ntos_io/IoLargeMemoryResource.c
     ntos_io/IoArbiter.c
     ntos_io/IoCancelKM.c
@@ -238,6 +242,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoPlugPlayEvent.c
     ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
@@ -252,6 +257,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoResourceSearch.c
     ntos_io/IoMessageInterruptClaim.c
     ntos_io/IoCreateDriverContext.c
+    ntos_io/IoBuildFsdRequest.c
     ntos_io/IoDefaultDispatch.c
     ntos_io/PciLineInterrupt.c
     ntos_io/IoStorageDumpPath.c
@@ -271,6 +277,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoI8042Sync.c
     ntos_io/IoErrorLogEntry.c
     ntos_io/IoPciBusFdo.c
+    ntos_io/IoPciRemoveUnstarted.c
     ntos_io/IoPciOrphanPdo.c
     ntos_io/IoPciD3Cold.c
     ntos_io/IoPciDeviceReset.c
@@ -286,6 +293,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoModern.c
     ntos_io/IoNullDeviceKM.c
     ntos_io/IoVolume.c
+    ntos_io/IoVolumeFullSizeEx.c
     ntos_io/IoWmiAcpi.c
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
@@ -395,6 +403,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwAllocateVirtualMemory.c
     ntos_zw/ZwDuplicateKM.c
     ntos_zw/ZwFileKM.c
+    ntos_zw/ZwStubLayout.c
     ntos_zw/ZwSystemInfoKM.c
     ntos_mm/ZwCreateSection.c
     ntos_mm/ZwMapViewOfSection.c
@@ -662,7 +671,7 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
@@ -724,8 +733,10 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
     fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
     fltmgr/fltmgr_extras/fltmgr_extras_user.c
+    fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
+    fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
@@ -747,11 +758,15 @@ list(APPEND KMTEST_SOURCE
     ntos_cc/CcMapData_user.c
     ntos_cc/CcPinMappedData_user.c
     ntos_cc/CcPinRead_user.c
+    ntos_ps/PsProcessNotify_user.c
     ntos_ps/PsTerminateWait_user.c
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
+    directx/DxgkBootDisplayOwner_user.c
+    directx/DxgkEnumHeldRelations_user.c
+    directx/DxgkPowerStart_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c
@@ -766,7 +781,10 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoHandleAccess_user.c
     ntos_io/IoI8042StartInformation_user.c
     ntos_io/IoIs32bitProcess_user.c
+    ntos_io/IoQueryDirectory_user.c
+    ntos_io/IoQueryEa_user.c
     ntos_io/IoCustomTargetEvent_user.c
+    ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
     ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
@@ -807,6 +825,7 @@ list(APPEND KMTEST_SOURCE
     tcpip/TcpIp_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
+    wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
     wfp/wfp_udp/wfp_udp_user.c
     wfp/wfp_user/wfp_user_user.c
@@ -870,12 +889,15 @@ add_dependencies(kmtest_drivers
     fltmgr_create
     fltmgrreg_drv
     ntfscase_drv
+    fltstab_drv
+    fltstabshim_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
     iostartstate_drv
     dxgkasyncstart_mp
     dxgkasyncstart_filter
+    dxgkdisplay_mp
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv

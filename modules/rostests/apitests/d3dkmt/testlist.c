@@ -10,8 +10,13 @@ extern void func_D3dkmtDisplay(void);
 extern void func_D3dkmtPresent(void);
 extern void func_pagingqueue(void);
 extern void func_residency(void);
+extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
+extern void func_gpuva_reserve_parallel(void);
+extern void func_gpuva_fence(void);
+extern void func_gpuva_fence_place(void);
+extern void func_basicrender(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
 extern void func_softgpu_tdr(void);
@@ -55,6 +60,7 @@ extern void func_adapterid(void);
 extern void func_queryregistry(void);
 extern void func_ctxvalidate(void);
 extern void func_gpuvareserve(void);
+extern void func_broadcast_signal(void);
 extern void func_gpusync(void);
 extern void func_syncshare(void);
 extern void func_stubparity(void);
@@ -113,8 +119,13 @@ const struct test winetest_testlist[] =
     { "D3dkmtPresent", func_D3dkmtPresent },
     { "pagingqueue",   func_pagingqueue },
     { "residency",     func_residency },
+    { "gpummu_caps",   func_gpummu_caps },
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
+    { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
+    { "gpuva_fence", func_gpuva_fence },
+    { "gpuva_fence_place", func_gpuva_fence_place },
+    { "basicrender", func_basicrender },
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
     { "softgpu_tdr", func_softgpu_tdr },
@@ -158,6 +169,7 @@ const struct test winetest_testlist[] =
     { "queryregistry", func_queryregistry },
     { "ctxvalidate",   func_ctxvalidate },
     { "gpuvareserve",  func_gpuvareserve },
+    { "broadcast_signal", func_broadcast_signal },
     { "gpusync",       func_gpusync },
     { "syncshare",     func_syncshare },
     { "stubparity",    func_stubparity },

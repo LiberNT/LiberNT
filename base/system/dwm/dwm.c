@@ -8,6 +8,7 @@
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <dpfilter.h>
 #include <libernt/dwmcore.h>
@@ -16,11 +17,14 @@
 
 #include "backdrop.h"
 #include "dxsurface.h"
+#include "framebuttons.h"
 #include "gpucomp.h"
+#include "windowshape.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
 #include "presenttrace.h"
 #include "settings.h"
+#include "windowthread.h"
 #include "visualtree.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
@@ -40,11 +44,15 @@ typedef struct _DWM_SURFACE
     BYTE  *View;
     ULONG  LastSeenFrame;
     BOOL   Used;
+    BOOL   Pinned;
+    DWM_WIN Window;
 } DWM_SURFACE;
 
 #define DWM_VIEW_CACHE_SIZE (DWM_MAX_WINDOWS * 2)
 static DWM_SURFACE g_views[DWM_VIEW_CACHE_SIZE];
 static ULONG g_frameSeq;
+const RECTL *g_DwmShapeRects;
+ULONG g_DwmShapeRectTotal;
 
 static BOOL
 DwmWindowHasBase(const DWM_WIN *Window)
@@ -85,7 +93,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
         }
         if (!g_views[i].Used && slot == NULL)
             slot = &g_views[i];
-        else if (g_views[i].Used && g_views[i].Id == w->SurfaceId &&
+        else if (g_views[i].Used && g_views[i].Id == w->SurfaceId && !g_views[i].Pinned &&
                  (sameIdOldest == NULL ||
                   g_views[i].LastSeenFrame < sameIdOldest->LastSeenFrame))
             sameIdOldest = &g_views[i];
@@ -93,6 +101,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
     if (slot != NULL && slot->Used)
     {
         slot->LastSeenFrame = g_frameSeq;
+        slot->Window = *w;
         return slot->View;
     }
 
@@ -121,6 +130,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
     slot->Generation = w->Generation;
     slot->LastSeenFrame = g_frameSeq;
     slot->Used = TRUE;
+    slot->Window = *w;
     return slot->View;
 }
 
@@ -128,13 +138,13 @@ static void
 DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
 {
     LONG Left = Window->ResizeBorderLeft, Right = Window->ResizeBorderRight;
-    LONG Bottom = Window->ResizeBorderBottom;
+    LONG Bottom = Window->ResizeBorderBottom, Top = Window->ResizeBorderTop;
     ULONG Button;
 
-    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = 0;
+    Window->ResizeBorderLeft = Window->ResizeBorderRight = Window->ResizeBorderBottom = Window->ResizeBorderTop = 0;
     Window->SourceX = Window->SourceY = 0;
-    if (Left < 0 || Right < 0 || Bottom < 0 || (Left == 0 && Right == 0 && Bottom == 0) ||
-        Window->cx <= Left + Right || Window->cy <= Bottom)
+    if (Left < 0 || Right < 0 || Bottom < 0 || Top < 0 || (Left == 0 && Right == 0 && Bottom == 0 && Top == 0) ||
+        Window->cx <= Left + Right || Window->cy <= Top + Bottom)
         return;
     if (Window->ChromeFlags & DWM_CHROME_KEEP_RESIZE_BORDERS)
     {
@@ -147,23 +157,33 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
     {
         LONG AnimLeft = (LONG)((LONGLONG)Left * Window->AnimCx / Window->cx);
         LONG AnimRight = (LONG)((LONGLONG)Right * Window->AnimCx / Window->cx);
+        LONG AnimTop = (LONG)((LONGLONG)Top * Window->AnimCy / Window->cy);
 
         Window->AnimX += AnimLeft;
+        Window->AnimY += AnimTop;
         Window->AnimCx -= AnimLeft + AnimRight;
-        Window->AnimCy -= (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
+        Window->AnimCy -= AnimTop + (LONG)((LONGLONG)Bottom * Window->AnimCy / Window->cy);
     }
     Window->x += Left;
+    Window->y += Top;
     Window->cx -= Left + Right;
-    Window->cy -= Bottom;
+    Window->cy -= Top + Bottom;
     Window->SourceX = Left;
+    Window->SourceY = Top;
     Window->ClientX -= Left;
+    Window->ClientY -= Top;
     Window->DxClientX -= Left;
+    Window->DxClientY -= Top;
     Window->DxClip.left -= Left;
     Window->DxClip.right -= Left;
+    Window->DxClip.top -= Top;
+    Window->DxClip.bottom -= Top;
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         Window->CaptionButtons[Button].left -= Left;
         Window->CaptionButtons[Button].right -= Left;
+        Window->CaptionButtons[Button].top -= Top;
+        Window->CaptionButtons[Button].bottom -= Top;
     }
     if (Window->BlurRectBase <= BlurRectTotal && Window->BlurRectCount <= BlurRectTotal - Window->BlurRectBase)
     {
@@ -173,6 +193,8 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
         {
             BlurRects[Window->BlurRectBase + Index].left -= Left;
             BlurRects[Window->BlurRectBase + Index].right -= Left;
+            BlurRects[Window->BlurRectBase + Index].top -= Top;
+            BlurRects[Window->BlurRectBase + Index].bottom -= Top;
         }
     }
 }
@@ -184,9 +206,177 @@ DwmSweepViews(void)
 
     for (i = 0; i < DWM_VIEW_CACHE_SIZE; i++)
     {
-        if (g_views[i].Used && (g_frameSeq - g_views[i].LastSeenFrame) > 256)
+        if (g_views[i].Used && !g_views[i].Pinned && (g_frameSeq - g_views[i].LastSeenFrame) > 256)
             DwmDropView(&g_views[i]);
     }
+}
+
+/* A window that closed keeps its last frame on screen for the theme's close transition */
+typedef struct _DWM_GHOST
+{
+    DWM_WIN Window;
+    BOOL Used;
+    DWM_SURFACE *View; /* NULL: the GPU compositor keeps its pictures */
+    ULONG Start;
+    ULONG Duration;
+    ULONG Scale;
+    ULONG Curve;
+    ULONG AboveId;
+    ULONG AboveGeneration;
+} DWM_GHOST;
+
+static DWM_GHOST g_ghosts[DWM_MAX_CLOSED_WINDOWS];
+static DWM_WIN g_stack[DWM_MAX_WINDOWS];
+static ULONG g_stackCount;
+
+static VOID
+DwmRememberStack(const DWM_WIN *Windows, ULONG Count)
+{
+    g_stackCount = min(Count, (ULONG)DWM_MAX_WINDOWS);
+    RtlCopyMemory(g_stack, Windows, g_stackCount * sizeof(DWM_WIN));
+}
+
+static double
+DwmCurveAt(double Progress, ULONG Curve)
+{
+    double X1 = ((Curve >> 24) & 0xFFu) / 255.0, Y1 = ((Curve >> 16) & 0xFFu) / 255.0;
+    double X2 = ((Curve >> 8) & 0xFFu) / 255.0, Y2 = (Curve & 0xFFu) / 255.0;
+    double Low = 0.0, High = 1.0, T = Progress;
+    int Step;
+
+    if (Curve == 0)
+        return Progress * Progress * (3.0 - 2.0 * Progress);
+    for (Step = 0; Step < 40; ++Step)
+    {
+        T = (Low + High) / 2.0;
+        if (3.0 * (1.0 - T) * (1.0 - T) * T * X1 + 3.0 * (1.0 - T) * T * T * X2 + T * T * T < Progress)
+            Low = T;
+        else
+            High = T;
+    }
+    return 3.0 * (1.0 - T) * (1.0 - T) * T * Y1 + 3.0 * (1.0 - T) * T * T * Y2 + T * T * T;
+}
+
+static void
+DwmGhostIntake(const DWM_FRAME_HEADER *Header)
+{
+    ULONG Index, View, Slot, Last;
+
+    for (Index = 0; Index < Header->ClosedCount && Index < DWM_MAX_CLOSED_WINDOWS; ++Index)
+    {
+        const DWM_CLOSED_WINDOW *Closed = &Header->Closed[Index];
+        DWM_SURFACE *Found = NULL;
+
+        for (Slot = 0; Slot < ARRAYSIZE(g_ghosts) && g_ghosts[Slot].Used; ++Slot)
+            ;
+        if (Slot == ARRAYSIZE(g_ghosts))
+            return;
+        for (Last = 0; Last < g_stackCount; ++Last)
+        {
+            if (g_stack[Last].SurfaceId == Closed->SurfaceId && g_stack[Last].Generation == Closed->Generation)
+                break;
+        }
+        for (View = 0; View < DWM_VIEW_CACHE_SIZE && Found == NULL; ++View)
+        {
+            if (g_views[View].Used && g_views[View].View != NULL && g_views[View].Id == Closed->SurfaceId &&
+                g_views[View].Generation == Closed->Generation)
+                Found = &g_views[View];
+        }
+        if (Last < g_stackCount && (g_stack[Last].BaseGlobalShare != 0 || g_stack[Last].DxGlobalShare != 0))
+        {
+            g_ghosts[Slot].Window = g_stack[Last];
+            if (!DwmGpuComposeKeepClosedWindow(&g_ghosts[Slot].Window, DWM_MAX_SURFACES + Slot))
+                continue;
+            Found = NULL;
+        }
+        else
+        {
+            if (Found == NULL || Found->Pinned || Found->Window.BaseGlobalShare != 0 || Found->Window.DxGlobalShare != 0)
+                continue;
+            g_ghosts[Slot].Window = Found->Window;
+            Found->Pinned = TRUE;
+        }
+        g_ghosts[Slot].Used = TRUE;
+        g_ghosts[Slot].View = Found;
+        g_ghosts[Slot].Start = GetTickCount();
+        g_ghosts[Slot].Duration = ((Closed->Transition >> 10) & 0xFFu) * DWM_TRANSITION_UNIT_MS;
+        g_ghosts[Slot].Scale = Closed->Transition & 0x3FFu;
+        g_ghosts[Slot].Curve = Closed->Curve;
+        g_ghosts[Slot].AboveId = g_ghosts[Slot].AboveGeneration = 0;
+        if (Last + 1 < g_stackCount)
+        {
+            g_ghosts[Slot].AboveId = g_stack[Last + 1].SurfaceId;
+            g_ghosts[Slot].AboveGeneration = g_stack[Last + 1].Generation;
+        }
+    }
+}
+
+static BOOL
+DwmGhostFrame(PDWM_WIN Windows, ULONG *Count, ULONG Driven)
+{
+    BOOL Shown = FALSE;
+    ULONG Slot;
+
+    for (Slot = 0; Slot < ARRAYSIZE(g_ghosts); ++Slot)
+    {
+        DWM_GHOST *Ghost = &g_ghosts[Slot];
+        DWM_WIN Window;
+        double Progress, Eased, Scale;
+        LONG Width, Height;
+
+        if (!Ghost->Used)
+            continue;
+        Shown = TRUE;
+        if (Driven >= 1 && Driven <= 1001)
+            Progress = (Driven - 1) / 1000.0;
+        else
+            Progress = Ghost->Duration != 0 ? (GetTickCount() - Ghost->Start) / (double)Ghost->Duration : 1.0;
+        if (Progress >= 1.0 || *Count >= DWM_MAX_WINDOWS ||
+            (Ghost->View == NULL && !DwmGpuComposeHasClosedWindow(&Ghost->Window)))
+        {
+            if (Ghost->View != NULL)
+                Ghost->View->Pinned = FALSE;
+            Ghost->View = NULL;
+            Ghost->Used = FALSE;
+            continue;
+        }
+        Eased = DwmCurveAt(Progress, Ghost->Curve);
+        Scale = 1.0 - (1.0 - Ghost->Scale / 1000.0) * Eased;
+        Window = Ghost->Window;
+        Width = (LONG)(Window.cx * Scale + 0.5);
+        Height = (LONG)(Window.cy * Scale + 0.5);
+        Window.AnimFlags = DWM_ANIM_MOVE;
+        Window.AnimX = Window.x + (Window.cx - Width) / 2;
+        Window.AnimY = Window.y + (Window.cy - Height) / 2;
+        Window.AnimCx = Width;
+        Window.AnimCy = Height;
+        Window.Alpha = (ULONG)(((Window.LayerFlags & DWM_LWA_ALPHA) ? Window.Alpha : 255u) * (1.0 - Eased) + 0.5);
+        Window.LayerFlags |= DWM_LWA_ALPHA;
+        Window.Damaged = 1;
+        Window.BlurFlags = 0;
+        Window.BlurRectBase = Window.BlurRectCount = 0;
+        Window.ShapeRectBase = Window.ShapeRectCount = 0;
+        Window.LayerFlags &= ~DWM_WINDOW_SHAPED;
+        {
+            ULONG Position = *Count, Index;
+
+            if (Ghost->AboveId != 0)
+            {
+                for (Index = 0; Index < *Count; ++Index)
+                {
+                    if (Windows[Index].SurfaceId == Ghost->AboveId && Windows[Index].Generation == Ghost->AboveGeneration)
+                    {
+                        Position = Index;
+                        break;
+                    }
+                }
+            }
+            RtlMoveMemory(&Windows[Position + 1], &Windows[Position], (*Count - Position) * sizeof(DWM_WIN));
+            Windows[Position] = Window;
+            (*Count)++;
+        }
+    }
+    return Shown;
 }
 
 #define DWM_SHADOW_WIDE_EXTENT_96               24
@@ -195,60 +385,121 @@ DwmSweepViews(void)
 #define DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96   32
 #define DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96 18
 #define DWM_SHADOW_OFFSET_DENOMINATOR_96        3
-#define DWM_SHADOW_ACTIVE_WIDE_OPACITY          280
-#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY         220
-#define DWM_SHADOW_INACTIVE_WIDE_OPACITY        190
+#define DWM_SHADOW_ACTIVE_WIDE_OPACITY          420
+#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY         330
+#define DWM_SHADOW_INACTIVE_WIDE_OPACITY        260
 #define DWM_SHADOW_INACTIVE_TIGHT_OPACITY       150
-#define DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY     560
-#define DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY    550
-#define DWM_SHADOW_DARK_INACTIVE_OPACITY        370
 
-#define DWM_BLUR_RADIUS_96                      10
 #define DWM_BLUR_RADIUS_MAX                     48
+
+typedef struct _DWM_SHADOW_STYLE
+{
+    double Sigma;
+    LONG Offset;
+    ULONG Opacity;
+} DWM_SHADOW_STYLE;
 
 static LONG g_shadowDpi;
 static LONG g_shadowMarginLeft;
 static LONG g_shadowMarginTop;
 static LONG g_shadowMarginRight;
 static LONG g_shadowMarginBottom;
-static LONG g_shadowActiveOffset;
-static LONG g_shadowInactiveOffset;
+static DWM_SHADOW_STYLE g_shadowStyle[2][2];
+static DWM_SHADOW_LAYER g_shadowParams[4];
+static BOOL g_shadowTheme;
+static BOOL g_glassClip;
 
 static void
 DwmShadowInit(HDC hdcScreen)
 {
+    static const ULONG SystemOpacity[2][2] = {
+        { DWM_SHADOW_INACTIVE_WIDE_OPACITY, DWM_SHADOW_INACTIVE_TIGHT_OPACITY },
+        { DWM_SHADOW_ACTIVE_WIDE_OPACITY, DWM_SHADOW_ACTIVE_TIGHT_OPACITY } };
+    static const LONG SystemOffset[2] = { DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96, DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96 };
     LONG dpi = GetDeviceCaps(hdcScreen, LOGPIXELSX);
-    LONG wideExtent, support;
+    LONG Left = 0, Top = 0, Bottom = 0;
+    DWM_SHADOW_STYLE Style[2][2];
+    ULONG Active, Layer;
 
     if (dpi <= 0)
         dpi = 96;
-    if (g_shadowDpi == dpi && g_shadowMarginLeft != 0)
+    if (g_shadowDpi == dpi)
         return;
 
-    wideExtent = MulDiv(DWM_SHADOW_WIDE_EXTENT_96, dpi, 96);
-    support = MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96);
-    if (wideExtent < 3)
-        wideExtent = 3;
-    if (support < wideExtent)
-        support = wideExtent;
+    RtlZeroMemory(Style, sizeof(Style));
+    if (!g_shadowTheme)
+    {
+        LONG wideExtent = MulDiv(DWM_SHADOW_WIDE_EXTENT_96, dpi, 96);
+        LONG support = MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96);
 
+        if (wideExtent < 3)
+            wideExtent = 3;
+        if (support < wideExtent)
+            support = wideExtent;
+        for (Active = 0; Active < 2; ++Active)
+        {
+            for (Layer = 0; Layer < 2; ++Layer)
+            {
+                Style[Active][Layer].Sigma = Layer == 0 ? (double)wideExtent / 3.0 :
+                                             (double)wideExtent * (Active ? 2.0 : 1.0) / 9.0;
+                Style[Active][Layer].Offset = MulDiv(SystemOffset[Active], dpi, 96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
+                Style[Active][Layer].Opacity = SystemOpacity[Active][Layer];
+            }
+        }
+        Left = wideExtent;
+        Top = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
+        Bottom = support;
+    }
+    else
+    {
+        for (Active = 0; Active < 2; ++Active)
+        {
+            for (Layer = 0; Layer < 2; ++Layer)
+            {
+                const DWM_SHADOW_LAYER *Params = &g_shadowParams[(Active ? 0 : 2) + Layer];
+                LONG Support;
+
+                /* CSS draws a box-shadow blur radius as a Gaussian of half that deviation */
+                Style[Active][Layer].Sigma = max(0.25, (double)Params->Blur * dpi / 192.0);
+                Style[Active][Layer].Offset = MulDiv(Params->OffsetY, dpi, 96);
+                Style[Active][Layer].Opacity = (Params->Alpha * 1000u + 127u) / 255u;
+                Support = max(1L, (LONG)ceil(3.0 * Style[Active][Layer].Sigma));
+                Left = max(Left, Support);
+                Top = max(Top, Support - Style[Active][Layer].Offset);
+                Bottom = max(Bottom, Support + Style[Active][Layer].Offset);
+            }
+        }
+    }
+    RtlCopyMemory(g_shadowStyle, Style, sizeof(Style));
     g_shadowDpi = dpi;
-    g_shadowMarginLeft = wideExtent;
-    g_shadowMarginTop = MulDiv(DWM_SHADOW_TOP_MARGIN_96, dpi, 96);
-    g_shadowMarginRight = wideExtent;
-    g_shadowMarginBottom = support;
-    g_shadowActiveOffset = MulDiv(
-        DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96, dpi,
-        96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
-    g_shadowInactiveOffset = MulDiv(
-        DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96, dpi,
-        96 * DWM_SHADOW_OFFSET_DENOMINATOR_96);
+    g_shadowMarginLeft = Left;
+    g_shadowMarginTop = max(0L, Top);
+    g_shadowMarginRight = Left;
+    g_shadowMarginBottom = max(0L, Bottom);
+}
+
+/* Takes the window shadow the theme published; TRUE when it changed and every shadow must be drawn again */
+static BOOL
+DwmShadowConfigure(HDC hdcScreen, const DWM_SHADOW_LAYER Params[4])
+{
+    ULONG Index;
+    BOOL Theme = FALSE;
+
+    if (RtlEqualMemory(g_shadowParams, Params, sizeof(g_shadowParams)))
+        return FALSE;
+    for (Index = 0; Index < 4; ++Index)
+        Theme = Theme || Params[Index].Blur != 0 || Params[Index].Alpha != 0 || Params[Index].OffsetY != 0;
+    RtlCopyMemory(g_shadowParams, Params, sizeof(g_shadowParams));
+    g_shadowTheme = Theme;
+    g_shadowDpi = 0;
+    DwmShadowInit(hdcScreen);
+    return TRUE;
 }
 
 static LONG
-DwmBlurRadius(void)
+DwmScaledBlurRadius(LONG Radius96)
 {
-    LONG Radius = MulDiv(DWM_BLUR_RADIUS_96,
+    LONG Radius = MulDiv(Radius96,
                          g_shadowDpi > 0 ? g_shadowDpi : 96, 96);
 
     if (Radius < 1)
@@ -256,6 +507,33 @@ DwmBlurRadius(void)
     if (Radius > DWM_BLUR_RADIUS_MAX)
         Radius = DWM_BLUR_RADIUS_MAX;
     return Radius;
+}
+
+static LONG
+DwmBlurRadius(void)
+{
+    return DwmScaledBlurRadius(DWM_BLUR_RADIUS_96);
+}
+
+static void
+DwmScaleWindowBlur(DWM_WIN *Window)
+{
+    ULONG Blur = DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass);
+
+    if (Window->BackdropGlass != 0 && Blur != 0)
+    {
+        Window->BackdropGlass = DWM_BACKDROP_GLASS(DwmScaledBlurRadius((LONG)Blur),
+                                                   DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass));
+    }
+    if (Window->BackdropGlass != 0 && g_glassClip)
+        Window->BlurFlags |= DWM_BLUR_INSIDE_WINDOW;
+    if ((Window->BlurFlags & DWM_BLUR_PROGRESSIVE) && g_shadowDpi > 96)
+    {
+        ULONG Strength = DWM_PROGRESSIVE_STRENGTH(Window->ProgressiveBlur);
+
+        Window->ProgressiveBlur = DWM_BACKGROUND_EFFECT_PROGRESSIVE(DWM_PROGRESSIVE_SIDE(Window->ProgressiveBlur),
+                                                                    MulDiv(Strength, g_shadowDpi, 96));
+    }
 }
 
 static void
@@ -276,15 +554,6 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
     SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
 }
 
-typedef struct _DWM_POINTER
-{
-    BOOL GpuActive, Composed, Valid;
-    ULONGLONG Handle;
-    ULONG Step;
-    LONG HotX, HotY, Width, Height;
-    RECT Rect, Drawn;
-} DWM_POINTER;
-
 static DWM_POINTER g_pointer;
 
 static VOID
@@ -303,13 +572,11 @@ DwmCreateSessionShutdownEvent(VOID)
 static VOID
 DwmPointerSelectPath(HDC hdcScreen)
 {
-    BOOL Active = DwmGpuComposeSupportsPointer();
     LONG Hardware = 1;
 
-    if (Active == g_pointer.GpuActive)
+    if (!DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
         return;
-    g_pointer.GpuActive = Active;
-    g_pointer.Composed = Active &&
+    g_pointer.Composed =
         ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
 }
 
@@ -400,8 +667,8 @@ DwmPrimaryOutputChanged(WCHAR *LastDevice)
 static BOOL
 DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
 {
-    BOOL ImageChanged = Frame->PointerHandle != g_pointer.Handle || Frame->PointerStep != g_pointer.Step ||
-                        (g_pointer.Valid && !DwmGpuComposeHasPointerImage());
+    BOOL ImageChanged = DwmPointerImageChanged(&g_pointer, Frame->PointerHandle, Frame->PointerStep,
+                                               DwmGpuComposeHasPointerImage());
 
     if (!g_pointer.Composed)
         return FALSE;
@@ -429,9 +696,8 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
     LONGLONG ownerX, ownerY, ownerRight, ownerBottom;
     LONGLONG shadowLeft, shadowTop, shadowRight, shadowBottom;
     LONG x0, y0, x1, y1;
-    ULONG wideOpacity, tightOpacity, windowAlpha = 255;
-    LONG verticalOffset;
-    BOOL active, dark;
+    ULONG windowAlpha = 255;
+    const DWM_SHADOW_STYLE *Style;
     RECT Bounds;
 
     if (w->AnimFlags != 0)
@@ -483,13 +749,13 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
             return TRUE;
         }
 
-        if (monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
+        if (!g_shadowTheme && monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
             shadowLeft = workLeft;
-        if (monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
+        if (!g_shadowTheme && monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
             shadowTop = workTop;
-        if (monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
+        if (!g_shadowTheme && monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
             shadowRight = workRight;
-        if (monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
+        if (!g_shadowTheme && monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
             shadowBottom = workBottom;
     }
 
@@ -503,40 +769,35 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
     if (x1 <= x0 || y1 <= y0)
         return TRUE;
 
-    active = (w->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
-    dark = (w->LayerFlags & DWM_WINDOW_DARK) != 0;
-    verticalOffset = active ? g_shadowActiveOffset : g_shadowInactiveOffset;
-    if (dark)
-    {
-        if (active)
-        {
-            wideOpacity = DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY;
-            tightOpacity = DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY;
-        }
-        else
-        {
-            wideOpacity = DWM_SHADOW_DARK_INACTIVE_OPACITY;
-            tightOpacity = 0;
-        }
-    }
-    else if (active)
-    {
-        wideOpacity = DWM_SHADOW_ACTIVE_WIDE_OPACITY;
-        tightOpacity = DWM_SHADOW_ACTIVE_TIGHT_OPACITY;
-    }
-    else
-    {
-        wideOpacity = DWM_SHADOW_INACTIVE_WIDE_OPACITY;
-        tightOpacity = DWM_SHADOW_INACTIVE_TIGHT_OPACITY;
-    }
+    Style = g_shadowStyle[(w->LayerFlags & DWM_WINDOW_ACTIVE) != 0];
     if (w->LayerFlags & DWM_LWA_ALPHA)
         windowAlpha = w->Alpha;
 
     SetRect(&Bounds, x0, y0, x1, y1);
     return DwmGpuComposeShadow(&Bounds, ownerX, ownerY, w->cx, w->cy,
-                               verticalOffset, g_shadowMarginLeft,
+                               (FLOAT)Style[0].Sigma, (FLOAT)Style[1].Sigma, Style[0].Offset, Style[1].Offset,
                                (LONG)min(w->CornerRadius, (ULONG)min(w->cx / 2, w->cy / 2)),
-                               active, wideOpacity, tightOpacity, windowAlpha);
+                               Style[0].Opacity, Style[1].Opacity, windowAlpha);
+}
+
+static BOOL
+DwmGpuFrameOutline(const DWM_WIN *w)
+{
+    DWM_WIN AnimatedWindow;
+    ULONG Rgb;
+
+    if (!DwmFrameOutlineColor(w, &Rgb))
+        return TRUE;
+    if (w->AnimFlags != 0)
+    {
+        AnimatedWindow = *w;
+        AnimatedWindow.x = w->AnimX;
+        AnimatedWindow.y = w->AnimY;
+        AnimatedWindow.cx = w->AnimCx;
+        AnimatedWindow.cy = w->AnimCy;
+        w = &AnimatedWindow;
+    }
+    return DwmGpuComposeOutline(w, g_originX, g_originY, Rgb);
 }
 
 static ULONGLONG g_qpcPerSecond;
@@ -760,7 +1021,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 
     g_W = W;
     g_H = H;
-    if (restoreGpu && !DwmGpuComposeInitialize(W, H))
+    if (restoreGpu && DwmGpuInitializeFailed(DwmGpuComposeInitialize(W, H)))
     {
         DwmGpuComposeShutdown();
         DwmLog("DWM: Direct3D output recreation deferred\n");
@@ -795,6 +1056,12 @@ DwmHasNewDxFrame(const DWM_WIN *Windows, ULONG Count)
     return NewFrame;
 }
 
+static HWND
+DwmCreateSettingsWindow(void *Context)
+{
+    return DwmSettingsCreateWindow(GetModuleHandleW(NULL), (DWM_SETTINGS *)Context);
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -809,7 +1076,8 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_ATTACH att;
     HANDLE hWake;
     HANDLE hConnection;
-    HWND SettingsWindow;
+    HWND SettingsWindow = NULL;
+    DWM_GPU_INITIALIZE_RESULT InitializeResult;
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, DwmGpuComposeIsActive};
     BOOL forceFull = TRUE;
     BOOL pointerChanged;
@@ -821,9 +1089,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     BOOL occludedService = FALSE;
     DWORD occludedComposeLast = 0;
     DWORD gpuLastOutputCheck = 0;
-    DWORD gpuRetryLast = GetTickCount();
-    ULONG gpuRetryFailures = 0;
-    BOOL gpuPreparing = FALSE;
+    DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
@@ -833,6 +1099,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmLog("DWM: screen DC unavailable\n");
         return;
     }
+
+    SetThreadDescription(GetCurrentThread(), DWM_DRAWING_THREAD_NAME);
 
     primW = GetSystemMetrics(SM_CXSCREEN);
     primH = GetSystemMetrics(SM_CYSCREEN);
@@ -908,13 +1176,19 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     DwmCreateSessionShutdownEvent();
 
-    if (DwmGpuComposeInitialize(g_W, g_H))
+    InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+    if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
+    {
+        DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+        goto Cleanup;
+    }
+    if (InitializeResult == DWM_GPU_INITIALIZE_READY)
         DwmLog("DWM: Direct3D composition enabled; GPU copy to scanout\n");
-    gpuPreparing = DwmGpuComposePreparing();
 
     if (DwmSettingsRead(&Settings.Effects) != ERROR_SUCCESS)
         DwmLog("DWM: could not read effect preferences\n");
-    SettingsWindow = DwmSettingsCreateWindow(GetModuleHandleW(NULL), &Settings);
+    Settings.Thread = GetCurrentThreadId();
+    SettingsWindow = DwmWindowThreadCreate(DwmCreateSettingsWindow, &Settings);
 
     for (;;)
     {
@@ -934,11 +1208,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         DwmSettingsUpdateRemote(&Settings);
-        if (Settings.Changed)
-        {
+        if (InterlockedExchange(&Settings.Changed, FALSE))
             forceFull = TRUE;
-            Settings.Changed = FALSE;
-        }
 
         if (WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
             break;
@@ -983,8 +1254,11 @@ DwmComposeLoop(HANDLE hStopEvent)
             if (Output == DWM_GPU_FAILED)
             {
                 DwmGpuComposeShutdown();
-                if (DwmGpuComposeInitialize(g_W, g_H))
+                if (DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
+                {
+                    gpuStart.Started = TRUE;
                     DwmLog("DWM: Direct3D device and swapchain recreated\n");
+                }
                 else
                     DwmLog("DWM: Direct3D output recovery deferred\n");
                 continue;
@@ -997,32 +1271,29 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         if (DwmGpuComposeIsActive())
         {
-            gpuRetryFailures = 0;
+            gpuStart.Failures = 0;
         }
         else if (DwmGpuComposePreparing())
         {
-            gpuPreparing = TRUE;
+            gpuStart.Preparing = TRUE;
         }
-        else if (gpuPreparing || DwmGpuRetryDue(GetTickCount(), gpuRetryLast, gpuRetryFailures))
+        else if (gpuStart.Preparing || DwmGpuRetryDue(GetTickCount(), gpuStart.Last, gpuStart.Failures))
         {
-            BOOL prepared = gpuPreparing;
+            BOOL prepared = gpuStart.Preparing;
+            DWORD attemptTime = GetTickCount();
 
-            gpuPreparing = FALSE;
-            gpuRetryLast = GetTickCount();
-            if (DwmGpuComposeInitialize(g_W, g_H))
+            InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+            if (!DwmGpuStartContinues(&gpuStart, InitializeResult, attemptTime))
+            {
+                DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                goto Cleanup;
+            }
+            if (InitializeResult == DWM_GPU_INITIALIZE_READY)
             {
                 DwmLog(prepared ? "DWM: Direct3D composition enabled; GPU copy to scanout\n"
                                 : "DWM: Direct3D compositor available again\n");
                 forceFull = TRUE;
                 g_lastFrameQpc = 0;
-            }
-            else if (DwmGpuComposePreparing())
-            {
-                gpuPreparing = TRUE;
-            }
-            else if (gpuRetryFailures < DWM_GPU_RETRY_MAX_DOUBLINGS)
-            {
-                ++gpuRetryFailures;
             }
         }
 
@@ -1080,12 +1351,31 @@ DwmComposeLoop(HANDLE hStopEvent)
             Sleep(50);
             continue;
         }
+        if (hdr->Magic == DWM_FRAME_MAGIC && hdr->Held)
+        {
+            HANDLE WaitHandles[2] = {hStopEvent, hWake};
+
+            /* A screen read under the hold gets the held frame instead of waiting the hold out */
+            screenRead = hdr->ScreenReadRequest;
+            if (screenRead != 0)
+            {
+                if (DwmGpuComposeIsActive())
+                    DwmGpuComposeMirror(hdcScreen, screenRead);
+                continue;
+            }
+            if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, hdr->IdleRetryMs, QS_ALLINPUT) ==
+                WAIT_OBJECT_0)
+                break;
+            continue;
+        }
 
         if (hdr->Magic != DWM_FRAME_MAGIC ||
             hdr->WinArrayBase != DWM_WINARRAY_BASE ||
             hdr->BlurRectArrayBase != DWM_BLURRECTARRAY_BASE ||
+            hdr->ShapeRectArrayBase != DWM_SHAPERECTARRAY_BASE ||
             hdr->Count > DWM_MAX_WINDOWS ||
             hdr->BlurRectCount > DWM_MAX_BLUR_RECTS ||
+            hdr->ShapeRectCount > DWM_MAX_SHAPE_RECTS ||
             hdr->ScreenW > MAXLONG || hdr->ScreenH > MAXLONG)
         {
             DwmLog("DWM: invalid frame metadata\n");
@@ -1094,10 +1384,32 @@ DwmComposeLoop(HANDLE hStopEvent)
         }
 
         wins = (PDWM_WIN)(g_buf + hdr->WinArrayBase);
+        g_DwmShapeRects = (const RECTL *)(g_buf + hdr->ShapeRectArrayBase);
+        g_DwmShapeRectTotal = hdr->ShapeRectCount;
+        for (i = 0; i < hdr->Count; ++i)
+        {
+            if (wins[i].ShapeRectBase > hdr->ShapeRectCount ||
+                wins[i].ShapeRectCount > hdr->ShapeRectCount - wins[i].ShapeRectBase)
+            {
+                wins[i].LayerFlags |= DWM_WINDOW_SHAPED;
+                wins[i].ShapeRectCount = 0;
+            }
+        }
         DwmDxHoldFrames(wins, hdr->Count);
         DwmDxSweepSurfaces(wins, hdr->Count);
         for (i = 0; i < hdr->Count; ++i)
             DwmApplyResizeBorders(&wins[i], (PRECTL)(g_buf + hdr->BlurRectArrayBase), hdr->BlurRectCount);
+        DwmGhostIntake(hdr);
+        if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
+            forceFull = TRUE;
+        DwmRememberStack(wins, hdr->Count);
+        if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
+            forceFull = TRUE;
+        if ((hdr->GlassClip != 0) != g_glassClip)
+        {
+            g_glassClip = hdr->GlassClip != 0;
+            forceFull = TRUE;
+        }
 
         if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
         {
@@ -1124,11 +1436,20 @@ DwmComposeLoop(HANDLE hStopEvent)
             g_originX = newOriginX;
             g_originY = newOriginY;
             DwmShadowInit(hdcScreen);
-            if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H))
-                DwmLog("DWM: native Direct3D compositor available\n");
+            if (!DwmGpuComposeIsActive())
+            {
+                InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+                if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
+                {
+                    DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                    goto Cleanup;
+                }
+                if (InitializeResult == DWM_GPU_INITIALIZE_READY)
+                    DwmLog("DWM: native Direct3D compositor available\n");
+            }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
@@ -1142,13 +1463,22 @@ DwmComposeLoop(HANDLE hStopEvent)
                 DwmGpuComposeShutdown();
                 DwmLog("DWM: the desktop moved to an output the Direct3D compositor does not scan out\n");
             }
-            gpuRetryFailures = 0;
-            gpuRetryLast = GetTickCount();
-            if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H))
-                DwmLog("DWM: native Direct3D compositor available on the new output\n");
+            gpuStart.Failures = 0;
+            gpuStart.Last = GetTickCount();
+            if (!DwmGpuComposeIsActive())
+            {
+                InitializeResult = DwmGpuComposeInitialize(g_W, g_H);
+                if (!DwmGpuStartContinues(&gpuStart, InitializeResult, GetTickCount()))
+                {
+                    DwmLog("DWM: Direct3D composition unavailable; falling back to direct display output\n");
+                    goto Cleanup;
+                }
+                if (InitializeResult == DWM_GPU_INITIALIZE_READY)
+                    DwmLog("DWM: native Direct3D compositor available on the new output\n");
+            }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
@@ -1177,6 +1507,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 {
                     for (i = 0; i < hdr->Count; ++i)
                         DwmDxAcknowledgeSurface(&wins[i]);
+                    DwmDxIdleFrames(NULL, 0);
+                    DwmVisualTreeAcknowledge(dcompBatchSeq);
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
                 }
@@ -1190,8 +1522,8 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
-            if (dcompBatchSeq != 0)
-                DwmVisualTreeAcknowledge(dcompBatchSeq);
+            DwmDxIdleFrames(NULL, 0);
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
                                           QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -1368,7 +1700,10 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
 
             for (i = 0; i < hdr->Count; ++i)
+            {
                 DwmSettingsApplyWindow(&Settings, &wins[i]);
+                DwmScaleWindowBlur(&wins[i]);
+            }
 
             forceFull = FALSE;
 
@@ -1454,6 +1789,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
                             !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
                             !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                            !DwmGpuFrameOutline(&wins[i]) ||
                             !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
                             !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||
                             !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
@@ -1555,8 +1891,9 @@ DwmComposeLoop(HANDLE hStopEvent)
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
                 DwmVisualTreeAcknowledge(dcompBatchSeq);
-                if (DwmGpuComposeInitialize(g_W, g_H))
+                if (DwmGpuComposeInitialize(g_W, g_H) == DWM_GPU_INITIALIZE_READY)
                 {
+                    gpuStart.Started = TRUE;
                     DwmLog("DWM: Direct3D device and swapchain recreated after frame failure\n");
                     forceFull = TRUE;
                     continue;
@@ -1565,8 +1902,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
                 continue;
             }
-            if (dcompBatchSeq != 0)
-                DwmVisualTreeAcknowledge(dcompBatchSeq);
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
         }
 
         g_frameSeq++;
@@ -1574,8 +1910,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             DwmSweepViews();
     }
 
+Cleanup:
     if (SettingsWindow != NULL)
-        DestroyWindow(SettingsWindow);
+        DwmWindowThreadDestroy(SettingsWindow);
     DwmVisualTreeShutdown();
     DwmGpuComposeShutdown();
     DwmDxCleanupSurfaces();
@@ -1603,10 +1940,13 @@ DwmComposeLoop(HANDLE hStopEvent)
 DWORD WINAPI
 DwmCoreCompositorThread(LPVOID Parameter)
 {
+    if (!DwmWindowThreadStart())
+        DwmLog("DWM: no window thread; windows answer between frames\n");
     do
     {
         g_composeDetached = FALSE;
         DwmComposeLoop((HANDLE)Parameter);
     } while (g_composeDetached && WaitForSingleObject((HANDLE)Parameter, 0) != WAIT_OBJECT_0);
+    DwmWindowThreadStop();
     return 0;
 }
