@@ -1441,7 +1441,13 @@ static ULONG evaluate_packed_single_lane( ULONG operation, ULONG64 left_bits, UL
     evaluated_mxcsr = fpieee_get_mxcsr();
     fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return fpieee_fp32_low32(result);
+    {
+        ULONG result_lane = fpieee_fp32_low32(result);
+
+        if ((result_lane & 0x7f800000U) == 0 && (result_lane & 0x007fffffU) != 0)
+            *exception_flags |= 2;
+        return result_lane;
+    }
 }
 
 static void evaluate_packed_single_result( ULONG operation, const unsigned char *left,
@@ -1526,7 +1532,13 @@ static ULONG64 evaluate_packed_double_lane( ULONG operation, ULONG64 left_bits, 
     evaluated_mxcsr = fpieee_get_mxcsr();
     fpieee_set_mxcsr(saved_mxcsr);
     *exception_flags = fpieee_status_flags(evaluated_mxcsr);
-    return fpieee_fp64_low64(result);
+    {
+        ULONG64 result_lane = fpieee_fp64_low64(result);
+
+        if ((result_lane & 0x7ff0000000000000ULL) == 0 && (result_lane & 0x000fffffffffffffULL) != 0)
+            *exception_flags |= 2;
+        return result_lane;
+    }
 }
 
 static void evaluate_packed_double_result( ULONG operation, const unsigned char *left,
