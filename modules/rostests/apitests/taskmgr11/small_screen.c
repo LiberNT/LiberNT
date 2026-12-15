@@ -290,41 +290,32 @@ CheckSaved(VOID)
 static LONG
 CopySettings(LPCWSTR From, LPCWSTR To)
 {
+    DWORD Disposition;
     LONG Error;
     HKEY Key;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, To, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Key, NULL);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, To, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Key, &Disposition);
     if (Error != ERROR_SUCCESS)
         return Error;
-    Error = SHCopyKeyW(HKEY_CURRENT_USER, From, Key, 0);
+    if (Disposition == REG_CREATED_NEW_KEY)
+        Error = SHCopyKeyW(HKEY_CURRENT_USER, From, Key, 0);
+    else
+        Error = ERROR_ALREADY_EXISTS;
     RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS && Disposition == REG_CREATED_NEW_KEY)
+        SHDeleteKeyW(HKEY_CURRENT_USER, To);
     return Error;
 }
 
 static BOOL
-HasSettings(VOID)
+KeyExists(LPCWSTR Path)
 {
     HKEY Key;
+    LONG Error = RegOpenKeyExW(HKEY_CURRENT_USER, Path, 0, KEY_READ, &Key);
 
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, SETTINGS_KEY, 0, KEY_READ, &Key) != ERROR_SUCCESS)
-        return FALSE;
-    RegCloseKey(Key);
-    return TRUE;
-}
-
-static BOOL
-KeepSettings(BOOL *Kept)
-{
-    LONG Error;
-
-    *Kept = HasSettings();
-    if (!*Kept)
-        return TRUE;
-    Error = CopySettings(SETTINGS_KEY, KEPT_KEY);
     if (Error == ERROR_SUCCESS)
-        Error = SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_KEY);
-    ok_long(Error, ERROR_SUCCESS);
-    return Error == ERROR_SUCCESS;
+        RegCloseKey(Key);
+    return Error != ERROR_FILE_NOT_FOUND;
 }
 
 static VOID
@@ -332,7 +323,7 @@ RestoreSettings(BOOL Kept)
 {
     LONG Error = ERROR_SUCCESS;
 
-    if (HasSettings())
+    if (KeyExists(SETTINGS_KEY))
         Error = SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_KEY);
     ok_long(Error, ERROR_SUCCESS);
     if (Kept)
@@ -342,7 +333,34 @@ RestoreSettings(BOOL Kept)
         if (Error == ERROR_SUCCESS)
             ok_long(SHDeleteKeyW(HKEY_CURRENT_USER, KEPT_KEY), ERROR_SUCCESS);
     }
-    ok(HasSettings() == Kept, "the settings key is %s\n", Kept ? "missing" : "left behind");
+    ok(KeyExists(SETTINGS_KEY) == Kept, "the settings key is %s\n", Kept ? "missing" : "left behind");
+}
+
+static BOOL
+KeepSettings(BOOL *Kept)
+{
+    LONG Error;
+
+    if (KeyExists(KEPT_KEY))
+    {
+        skip("HKCU\\%ls exists, an earlier run may have left the saved settings there\n", KEPT_KEY);
+        return FALSE;
+    }
+    *Kept = KeyExists(SETTINGS_KEY);
+    if (!*Kept)
+        return TRUE;
+    Error = CopySettings(SETTINGS_KEY, KEPT_KEY);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+    Error = SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_KEY);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error != ERROR_SUCCESS)
+    {
+        RestoreSettings(TRUE);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 START_TEST(small_screen)
