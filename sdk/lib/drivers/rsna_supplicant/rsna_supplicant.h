@@ -42,6 +42,7 @@ extern "C" {
 #define RSNA_GTK_MAX_LEN      32
 #define RSNA_IGTK_MAX_LEN     32
 #define RSNA_IPN_LEN          6
+#define RSNA_RSC_LEN          8
 
 /* Cipher suite the handshake is running for. */
 typedef enum _RSNA_CIPHER
@@ -93,6 +94,7 @@ typedef struct _RSNA_KEYS
     rsna_u8     gtk[RSNA_GTK_MAX_LEN];
     rsna_size   gtkLen;
     rsna_u8     gtkKeyId;       /* group key index from the GTK KDE             */
+    rsna_u8     gtkRsc[RSNA_RSC_LEN];
 
     rsna_u8     igtk[RSNA_IGTK_MAX_LEN];
     rsna_size   igtkLen;

@@ -366,6 +366,8 @@ static void TestPtkVector(void)
 /* ================================================================== */
 
 /* Build an AP-side EAPOL-Key frame for the simulated authenticator. */
+static rsna_u8 g_apRsc[KEYDESC_RSC_LEN];
+
 static rsna_size ApBuildKeyFrame(rsna_u8 *out,
                                  rsna_u16 keyInfo,
                                  const rsna_u8 replay[8],
@@ -393,6 +395,7 @@ static rsna_size ApBuildKeyFrame(rsna_u8 *out,
     memcpy(&body[KEYDESC_OFF_REPLAY], replay, 8);
     memcpy(&body[KEYDESC_OFF_NONCE], nonce, 32);
     if (iv) memcpy(&body[KEYDESC_OFF_IV], iv, 16);
+    memcpy(&body[KEYDESC_OFF_RSC], g_apRsc, KEYDESC_RSC_LEN);
 
     body[KEYDESC_OFF_DATALEN]     = (rsna_u8)((keyDataLen >> 8) & 0xFF);
     body[KEYDESC_OFF_DATALEN + 1] = (rsna_u8)(keyDataLen & 0xFF);
@@ -556,8 +559,10 @@ static void TestHandshake(void)
                  KEYINFO_KEY_MIC | KEYINFO_INSTALL | KEYINFO_SECURE |
                  KEYINFO_ENCRYPTED_DATA;
 
+        memcpy(g_apRsc, "\x11\x22\x33\x44\x55\x66\x00\x00", KEYDESC_RSC_LEN);
         frameLen = ApBuildKeyFrame(frame, m3info, replay, anonce,
                                    kck, NULL, wrapped, (n + 1) * 8);
+        memset(g_apRsc, 0, sizeof(g_apRsc));
 
         frame[EAPOL_HDR_LEN + KEYDESC_OFF_MIC] ^= 0x01;
         replyLen = sizeof(reply);
@@ -581,6 +586,8 @@ static void TestHandshake(void)
                 CheckBytes("GTK extracted matches AP GTK", keys.gtk, gtk, 16);
                 Check("GTK length == 16", keys.gtkLen == 16, NULL, NULL, 0);
                 Check("GTK key id == 1", keys.gtkKeyId == 1, NULL, NULL, 0);
+                CheckBytes("GTK RSC read from msg3", keys.gtkRsc,
+                           (const rsna_u8 *)"\x11\x22\x33\x44\x55\x66\x00\x00", KEYDESC_RSC_LEN);
                 /* The supplicant TK must match the AP's derived TK. */
                 CheckBytes("PTK TK matches AP TK", keys.tk, apPtk + 32, 16);
                 /* KCK/KEK match too (whole PTK identical). */
@@ -639,8 +646,10 @@ static void TestHandshake(void)
             RsnaGetKeys(&ctx, &before);
             RsnaAesWrap(kek, 128, GroupKd, sizeof(GroupKd) / 8, groupWrapped);
             replay[7] = 4;
+            memcpy(g_apRsc, "\x01\x02\x03\x04\x05\x06\x00\x00", KEYDESC_RSC_LEN);
             frameLen = ApBuildKeyFrame(frame, groupInfo, replay, anonce, kck, NULL,
                                        groupWrapped, sizeof(GroupKd) + 8);
+            memset(g_apRsc, 0, sizeof(g_apRsc));
             replyLen = sizeof(reply);
             st = RsnaRxEapol(&ctx, frame, frameLen, reply, &replyLen);
             RsnaGetKeys(&ctx, &after);
@@ -660,6 +669,8 @@ static void TestHandshake(void)
             Check("group rekey installs IGTK id 5",
                   after.igtkKeyId == 5 && after.igtk[0] == 0xD0 && after.igtkIpn[0] == 0x10, NULL, NULL, 0);
             Check("group rekey bumps the group serial", after.groupSerial == before.groupSerial + 1, NULL, NULL, 0);
+            CheckBytes("group rekey reads the GTK RSC", after.gtkRsc,
+                       (const rsna_u8 *)"\x01\x02\x03\x04\x05\x06\x00\x00", KEYDESC_RSC_LEN);
             CheckBytes("group rekey keeps the PTK", after.ptk, before.ptk, 48);
 
             replyLen = sizeof(reply);

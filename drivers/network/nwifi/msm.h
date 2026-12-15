@@ -283,6 +283,7 @@ NDIS_STATUS NwifiInstallGroupKey(
     _In_ DOT11_CIPHER_ALGORITHM Algorithm,
     _In_ UCHAR KeyId,
     _In_reads_bytes_(KeyLength) PUCHAR Key,
-    _In_ ULONG KeyLength);
+    _In_ ULONG KeyLength,
+    _In_reads_bytes_opt_(6) const UCHAR *Rsc);
 
 #endif /* _NWIFI_MSM_H_ */
