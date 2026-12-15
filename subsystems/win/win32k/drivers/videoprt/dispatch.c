@@ -1966,6 +1966,12 @@ IntVideoPortDispatchPower(
                         ChildExtension->CurrentPowerState = PowerRequest.PowerState;
                         ChildExtension->DpmsVersion = PowerRequest.DPMSVersion;
                     }
+                    else
+                    {
+                        WARN_(VIDEOPRT, "IntVideoPortDispatchPower: HwSetPowerState failed for child %lu: 0x%lx\n",
+                              ChildExtension->ChildId, Status);
+                        Status = STATUS_SUCCESS;
+                    }
                 }
                 else
                 {
