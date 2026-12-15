@@ -80,6 +80,7 @@ list(APPEND SOURCE
     EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    ForegroundAfterClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
