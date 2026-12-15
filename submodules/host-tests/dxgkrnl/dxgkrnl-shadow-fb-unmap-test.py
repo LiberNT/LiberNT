@@ -23,6 +23,11 @@ start = source.index('\nDxgkpDisplayDispatch(\n')
 body = source[start:source.index('\n}\n', start)]
 
 
+def helper():
+    match = re.search(r'(?ms)^static\nBOOLEAN\nDxgkpUnmapRetiredShadowFbLocked\(.*?^}\n', source)
+    return match.group(0) if match else ''
+
+
 def case(name):
     match = re.search(r'(?ms)^        case ' + name + r':\n        \{\n.*?^        \}\n', body)
     if not match:
@@ -57,6 +62,9 @@ fixture = r'''
 #define InterlockedIncrement(p) __sync_add_and_fetch((p), 1)
 #define InterlockedDecrement(p) __sync_sub_and_fetch((p), 1)
 #define InterlockedCompareExchange(p, x, c) __sync_val_compare_and_swap((p), (c), (x))
+#define NOTHING
+#define _In_
+#define _Inout_
 typedef uint8_t BOOLEAN;
 typedef uint32_t ULONG;
 typedef int32_t LONG, NTSTATUS;
@@ -67,10 +75,16 @@ typedef struct { PVOID VideoRamBase; ULONG VideoRamLength; PVOID FrameBufferBase
 typedef struct { struct { PVOID SystemBuffer; } AssociatedIrp; } IRP, *PIRP;
 typedef struct { struct { struct { ULONG InputBufferLength, OutputBufferLength, IoControlCode; } DeviceIoControl; } Parameters; } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 typedef struct { BOOLEAN IsDisplayOnlyDriver; } MINIPORT_CONTEXT;
+typedef struct _DXGKP_RETIRED_SHADOW_FB {
+    struct _DXGKP_RETIRED_SHADOW_FB *Next;
+    PVOID Fb;
+    LONG MapCount;
+} DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
 typedef struct _DXGKRNL_ADAPTER {
     MINIPORT_CONTEXT *MiniportContext;
     KMUTEX SharedPrimaryMutex;
     PVOID ShadowFb, RetiredShadowFb, RetiredShadowAllocationFb;
+    PDXGKP_RETIRED_SHADOW_FB RetiredShadowFbs;
     ULONG ShadowFbPitch, ShadowFbSize, CommittedWidth, CommittedHeight;
     BOOLEAN ShadowFbPoolOwned, VidPnCommitted;
     volatile LONG ShadowFbMapCount;
@@ -91,6 +105,7 @@ static NTSTATUS KeWaitForSingleObject(KMUTEX *Mutex, int Reason, int Mode, BOOLE
 static LONG KeReleaseMutex(KMUTEX *Mutex, BOOLEAN Wait) { Mutex->Count--; return 0; }
 static PVOID ExAllocatePoolZero(int Pool, size_t Size, ULONG Tag) { return calloc(1, Size); }
 static void ExFreePoolWithTag(PVOID Block, ULONG Tag) { Freed[FreedCount++] = Block; }
+static BOOLEAN DxgkpUnmapRetiredShadowFbLocked(PDXGKRNL_ADAPTER Adapter, PVOID Fb, PVOID *FreeFb);
 static BOOLEAN DxgkpDisplayMapDetachedFb(PBRIDGE Bridge, PVOID *Va, ULONG *Size) { return FALSE; }
 static BOOLEAN DxgkpDisplayUnmapDetachedFb(PBRIDGE Bridge, PVOID Va) { return FALSE; }
 static NTSTATUS DxgkpEnsureSharedDisplaySurfaces(PDXGKRNL_ADAPTER Adapter, ULONG Flags) { return STATUS_SUCCESS; }
@@ -225,7 +240,7 @@ int main(void)
 }
 '''
 
-code = fixture + case('IOCTL_VIDEO_MAP_VIDEO_MEMORY') + case('IOCTL_VIDEO_UNMAP_VIDEO_MEMORY') + harness
+code = fixture.replace('static NTSTATUS Dispatch(', helper() + 'static NTSTATUS Dispatch(') + case('IOCTL_VIDEO_MAP_VIDEO_MEMORY') + case('IOCTL_VIDEO_UNMAP_VIDEO_MEMORY') + harness
 with tempfile.TemporaryDirectory() as temp:
     path = pathlib.Path(temp) / 'test.c'
     binary = pathlib.Path(temp) / 'test'
