@@ -62,7 +62,8 @@ Usage: scripts/feeds <command> [options] [feed ...]
 
 Commands:
   update [feed ...]   Clone missing feeds and fast-forward them to their branch
-                      head. Without arguments every feed in feeds.conf is used.
+                      head. Without arguments every src-git feed in feeds.conf
+                      is used; a src-git-explicit feed only when it is named.
   status [feed ...]   Report each feed's checked-out revision without network
                       access.
   list                Print the configured feeds.
@@ -80,10 +81,10 @@ command -v git >/dev/null 2>&1 || fail "git is required"
 
 # Emit "name url branch submodules" for the requested feeds, or for all of them.
 feed_lines() {
-	awk -v selection="$*" '
+	awk -v selection="$*" -v named_only="$FEEDS_NAMED_ONLY" '
 		BEGIN { count = split(selection, want, " ") }
 		/^[ \t]*(#|$)/ { next }
-		$1 != "src-git" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
+		$1 != "src-git" && $1 != "src-git-explicit" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
 		{
 			name = $2
 			location = $3
@@ -103,6 +104,8 @@ feed_lines() {
 						keep = 1
 				if (!keep)
 					next
+			} else if (named_only && $1 == "src-git-explicit") {
+				next
 			}
 			seen[name] = 1
 			print name, url, branch, nested
@@ -250,6 +253,8 @@ while [ $# -ge 1 ]; do
 	esac
 done
 
+FEEDS_NAMED_ONLY=0
+[ "$_command" = "update" ] && FEEDS_NAMED_ONLY=1
 _lines=$(feed_lines "$@") || exit 1
 [ -n "$_lines" ] || fail "no feeds configured in $FEEDS_CONF"
 
