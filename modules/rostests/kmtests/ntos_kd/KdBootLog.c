@@ -369,6 +369,50 @@ CheckClosedLog(
     ExFreePoolWithTag(Data, 'LBmK');
 }
 
+static
+VOID
+CheckReleasedOnLock(
+    _In_ PUNICODE_STRING Name)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    HANDLE Watch, Log;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwOpenFile(&Log, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, 0,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SHARING_VIOLATION);
+    if (NT_SUCCESS(Status))
+        ZwClose(Log);
+
+    Status = ZwOpenFile(&Watch, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &ObjectAttributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(Watch, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = FsRtlNotifyVolumeEvent(FileObject, FSRTL_VOLUME_LOCK);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+
+        Status = ZwOpenFile(&Log, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, 0,
+                            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+        ok(NT_SUCCESS(Status), "%wZ is still open after its volume was announced locked (0x%08lx)\n", Name, Status);
+        if (NT_SUCCESS(Status))
+            ZwClose(Log);
+
+        Status = FsRtlNotifyVolumeEvent(FileObject, FSRTL_VOLUME_LOCK_FAILED);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(Watch);
+}
+
 START_TEST(KdBootLog)
 {
     UNICODE_STRING Name, Previous;
@@ -428,5 +472,6 @@ START_TEST(KdBootLog)
         ExFreePoolWithTag(Previous.Buffer, 'LBmK');
     }
 
+    CheckReleasedOnLock(&Name);
     ExFreePoolWithTag(Name.Buffer, 'LBmK');
 }
