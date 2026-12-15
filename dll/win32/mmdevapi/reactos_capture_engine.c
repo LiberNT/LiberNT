@@ -248,7 +248,7 @@ open_client_event(const struct reactos_shared_capture_sink *endpoint, DWORD proc
 {
     WCHAR name[128];
 
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1.Client.%lu.%lu",
+    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v2.Client.%lu.%lu",
              endpoint->loopback ? L"Loopback" : L"Capture", endpoint->endpoint_index, process_id, slot_index);
     return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
                   : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
@@ -327,7 +327,7 @@ create_endpoint(
         endpoint->transport_ops = *transport_ops;
     GetProcessTimes(GetCurrentProcess(), &endpoint->process_start_time, &exit_time, &kernel_time, &user_time);
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1",
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.%s.%lu.v2",
              loopback ? L"Loopback" : L"Capture", endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     format_alive_event_name(alive_name, ARRAY_SIZE(alive_name), GetCurrentProcessId(), &endpoint->process_start_time);
