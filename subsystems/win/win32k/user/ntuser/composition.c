@@ -928,6 +928,47 @@ IntCompositionAnimatesDxPublication(_In_ const REDIRECT_ENTRY *Entry, _In_ const
            Entry->AnimDxUpdateId == Publication->UpdateId;
 }
 
+/* The publication a frame fetched now shows. */
+static DWM_DX_PUBLICATION *
+IntCompositionShownDxPublication(_In_ REDIRECT_ENTRY *Entry)
+{
+    ULONG Index;
+
+    if (!Entry->AnimDxValid)
+        return IntCompositionCurrentDxPublication(Entry);
+    ASSERT(Entry->AnimFlags == DWM_ANIM_MINIMIZE);
+    for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)
+    {
+        DWM_DX_PUBLICATION *Publication = &g_DxPublications[Index];
+
+        if (Publication->ReadyEvent != NULL && Publication->SurfaceId == (ULONG)(Entry - g_Redirects) &&
+            IntCompositionAnimatesDxPublication(Entry, Publication))
+        {
+            return Publication;
+        }
+    }
+    return NULL;
+}
+
+static VOID
+IntCompositionEndDxAnimation(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    DWM_DX_PUBLICATION *Publication;
+
+    if (!Entry->AnimDxValid)
+        return;
+    Publication = IntCompositionShownDxPublication(Entry);
+    Entry->AnimDxValid = FALSE;
+    if (Publication == NULL || !Publication->Retained || Publication->Retired ||
+        Publication == IntCompositionCurrentDxPublication(Entry))
+    {
+        return;
+    }
+    /* The compositor releases a replaced frame it may still read. */
+    if (!Publication->Delivered || Publication->Idle)
+        IntCompositionCompleteDxPublication(Publication);
+}
+
 static VOID
 IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
 {
@@ -937,10 +978,15 @@ IntCompositionIdleDxPublication(_Inout_ DWM_DX_PUBLICATION *Publication)
     if (Publication->Retired || Publication->SurfaceId >= g_RedirectHighWater)
         return;
     Entry = &g_Redirects[Publication->SurfaceId];
-    if (IntCompositionCurrentDxPublication(Entry) == Publication)
+    if (IntCompositionCurrentDxPublication(Entry) == Publication ||
+        IntCompositionAnimatesDxPublication(Entry, Publication))
+    {
         Publication->Idle = TRUE;
-    else if (!IntCompositionAnimatesDxPublication(Entry, Publication))
+    }
+    else
+    {
         IntCompositionCompleteDxPublication(Publication);
+    }
 }
 
 /* Wake dwm after marking damage (no-op when no dwm is attached). */
@@ -1294,7 +1340,8 @@ IntCompositionDwmFlush(VOID)
                 continue;
             if (IntCompositionFrontAwaitsPaint(&g_Redirects[Target->SurfaceId]))
                 continue;
-            if ((Redirect->DxGeneration == Target->DxGeneration &&
+            /* A minimize animation shows the frame it started with until it ends */
+            if ((!g_Redirects[Target->SurfaceId].AnimDxValid && Redirect->DxGeneration == Target->DxGeneration &&
                  Redirect->DxConsumedUpdateId < Target->DxUpdateId) ||
                 (Redirect->BackGeneration == Target->BackGeneration &&
                  Redirect->GdiConsumedUpdateId < Target->GdiUpdateId) ||
@@ -2592,9 +2639,9 @@ IntCompositionCancelAnimation(_Inout_ REDIRECT_ENTRY *Entry)
     if (Entry->AnimFlags == 0)
         return;
 
+    IntCompositionEndDxAnimation(Entry);
     Entry->AnimFlags = 0;
     Entry->AnimPending = FALSE;
-    Entry->AnimDxValid = FALSE;
     if (IntCompositionAccumulatePositionDamage(&Entry->AnimDamage))
         IntCompositionMarkDamage(FALSE);
 }
@@ -2777,8 +2824,8 @@ IntCompositionEvaluateAnimation(_Inout_ REDIRECT_ENTRY *Entry,
          * there at full size on this frame, beyond the last interpolated rect. */
         if (Entry->AnimFlags == DWM_ANIM_MOVE || Entry->AnimFlags == DWM_ANIM_MAXIMIZE)
             RECTL_bUnionRect(prcDamage, prcDamage, &Entry->AnimTarget);
+        IntCompositionEndDxAnimation(Entry);
         Entry->AnimFlags = 0;
-        Entry->AnimDxValid = FALSE;
         return FALSE;
     }
     if (Elapsed < 0)
@@ -4571,7 +4618,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         {
             /* The compositor may read this frame from now on, so only it
              * may release a retained publication. */
-            DWM_DX_PUBLICATION *Publication = IntCompositionCurrentDxPublication(e);
+            DWM_DX_PUBLICATION *Publication = IntCompositionShownDxPublication(e);
             if (Publication != NULL)
             {
                 Publication->Delivered = TRUE;
@@ -6126,10 +6173,11 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 /* A frame the compositor never received or no longer reads
                  * is released now; any other by the compositor. */
                 DWM_DX_PUBLICATION *Previous = IntCompositionCurrentDxPublication(Entry);
-                if (Previous != NULL &&
-                    (!Previous->Delivered ||
-                     (Previous->Idle && !IntCompositionAnimatesDxPublication(Entry, Previous))))
+                if (Previous != NULL && (!Previous->Delivered || Previous->Idle) &&
+                    !IntCompositionAnimatesDxPublication(Entry, Previous))
+                {
                     IntCompositionCompleteDxPublication(Previous);
+                }
             }
             if (Entry->Redirect.DxReadyEvent != NULL)
             {
