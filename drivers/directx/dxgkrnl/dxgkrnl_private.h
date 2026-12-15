@@ -475,6 +475,8 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
      * hardware without GPU-writable fence values). */
     PVOID                       SignalSyncObjectReference;
     ULONG64                     SignalFenceValue;
+    /* Owner of the fence when the packet itself belongs to no device. */
+    PDXGKRNL_DEVICE             SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     /* The DMA stream writes the value; retirement retains lifetime only. */
     BOOLEAN                     SignalWrittenByGpu;
@@ -744,6 +746,9 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VidMmDestroyWorkerCount;
     volatile LONG               VidMmDestroyQueuesBlocked;
     KEVENT                      VidMmDestroyWorkersDrainedEvent;
+    /* Devices that a worker is finishing, and the event that tells there are none. Protected by AdapterMutex. */
+    ULONG                       DeviceFinisherCount;
+    KEVENT                      DeviceFinishersDrainedEvent;
 
     /* Current adapter lifecycle state. */
     DXGKRNL_ADAPTER_STATE       State;
@@ -939,6 +944,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncInterruptEnabled;
     volatile LONG               VsyncEnableDeferred;
     DXGK_VSYNC_POWER_CORE       VsyncPower;
+    volatile LONG               VsyncEnableBlocked;
     KMUTEX                      VsyncControlMutex;
     WORK_QUEUE_ITEM             VsyncPowerWorkItem;
 
@@ -1381,6 +1387,8 @@ struct _DXGKRNL_ADAPTER
      * close admission without racing a DIRQL callback. */
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutAddress[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
+    /* Mode sets the miniport accepted for each source. */
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
     /* How the latest v-sync notification on each source identified the flip
      * it latched: by address (DXGK_INTERRUPT_CRTC_VSYNC) or by present id
@@ -1540,6 +1548,8 @@ struct _DXGKRNL_ADAPTER
     KEVENT                      PagingBufferPoolEvent;
     /* Set by the completion DPC after it retires a node fence; waiters clear it before checking. */
     KEVENT                      FenceProgressEvent;
+    /* Newest page-table packet that was queued without a wait. */
+    volatile LONG               QueuedPageTableFenceId;
 
     /*
      * GUID_DISPLAY_DEVICE_ARRIVAL device interface.
@@ -1576,6 +1586,16 @@ C_ASSERT((DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY & (DXGK_SUBMITTED_FENCE_IDENTIT
 /* Convenience macro: cast a PDEVICE_OBJECT to its DXGKRNL_ADAPTER extension. */
 #define DXGKRNL_ADAPTER_FROM_DEVOBJ(DevObj) \
     ((PDXGKRNL_ADAPTER)((DevObj)->DeviceExtension))
+
+/* A destroyed allocation goes through these before its memory is given back. */
+typedef enum _DXGKVMM_RETIREMENT_STATE
+{
+    DxgkVmmRetirementNone = 0,
+    DxgkVmmRetirementHeld,     /* behind work that was queued before the request */
+    DxgkVmmRetirementDeferred, /* the work has ended, but the adapter admits no destroy worker */
+    DxgkVmmRetirementCounted,  /* admitted: draining the workers waits for it */
+    DxgkVmmRetirementStates
+} DXGKVMM_RETIREMENT_STATE;
 
 /* ========================================================================
  * DXGKRNL_DEVICE — Per-D3D logical device
@@ -1705,6 +1725,14 @@ struct _DXGKRNL_DEVICE
     ULONG                       WindowBltShare;
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
+
+    /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
+     * The event is set on every change; the device stays until no batch is admitted. */
+    ULONG                       RetirementCounts[DxgkVmmRetirementStates];
+    KEVENT                      RetirementEvent;
+    /* Destroyed, but its memory stands behind queued work: the last destroy batch finishes it. Protected by AdapterMutex. */
+    BOOLEAN                     LeftToDestroyBatches;
+    WORK_QUEUE_ITEM             FinishWorkItem;
 };
 
 /* A published overlay owns its device and displayed-allocation references. */
@@ -2184,6 +2212,10 @@ struct _DXGKRNL_PROCESS
      * submission below it runs at PASSIVE_LEVEL.
      */
     KMUTEX                      PageTableFlushMutex;
+    /* Last page-table packet nobody waited for, under PageTableFlushMutex. */
+    ULONG                       PageTableFenceId;
+    /* Counts the recorded page-table changes, under GpuVaLock. */
+    volatile LONG               PageTableUpdateSequence;
 
     /*
      * Root page table (a DXGKRNL_GPUVA_PAGE_TABLE, dxgkrnl-managed).
@@ -3090,9 +3122,6 @@ DxgkGpuVaFree(
     _In_ PDXGKRNL_PROCESS       Process,
     _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress,
     _In_ ULONGLONG              SizeInBytes);
-
-NTSTATUS
-DxgkGpuVaPlanMap(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PROCESS Process, _In_opt_ PDXGKVMM_ALLOCATION Allocation, _In_ ULONGLONG AllocationOffset, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
 DxgkGpuVaMap(
@@ -4627,6 +4656,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     ULONG                           EngineOrdinal;
     D3DKMT_HANDLE                   hSignalSyncObject;
     ULONG64                         SignalFenceValue;
+    PDXGKRNL_DEVICE                 SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     /* Borrowed pre-reference while an op16 signal is built. */
     PVOID                           SignalSyncObjectReference;
@@ -4793,6 +4823,7 @@ DxgkPagingExecuteBatch(
     _In_ UINT LifetimeAllocationReferenceCount,
     _In_ D3DKMT_HANDLE hSignalSyncObject,
     _In_ ULONG64 SignalFenceValue,
+    _In_opt_ PDXGKRNL_DEVICE SignalDevice,
     _Out_opt_ PULONG OutPagingFenceId,
     _Out_opt_ PBOOLEAN OutQueued);
 
@@ -4808,6 +4839,20 @@ DxgkPagingExecute(
 NTSTATUS
 DxgkGpuVaFlushPageTableUpdates(
     _In_ PDXGKRNL_PROCESS Process);
+
+/* A paging queue fence value the flush may issue instead of waiting for the GPU. */
+typedef struct _DXGK_GPUVA_FLUSH_SIGNAL
+{
+    PDXGKRNL_DEVICE Device;
+    D3DKMT_HANDLE SyncObject;
+    volatile LONG64 *Counter;
+    ULONGLONG FenceValue;
+} DXGK_GPUVA_FLUSH_SIGNAL, *PDXGK_GPUVA_FLUSH_SIGNAL;
+
+NTSTATUS
+DxgkGpuVaQueuePageTableUpdates(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGK_GPUVA_FLUSH_SIGNAL Signal);
 
 NTSTATUS
 DxgkGpuVaFlushPageTableUpdatesForDevice(
@@ -4986,6 +5031,25 @@ NTSTATUS
 DxgkProcessWaitForQueuedWork(
     _In_ PDXGKRNL_PROCESS ProcessRecord,
     _In_ ULONG TimeoutMs);
+
+/* AdapterMutex is held and the device is off the adapter's list. */
+VOID
+DxgkQueueDeviceFinisher(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
+ULONG
+DxgkProcessDeviceCount(
+    _In_ PDXGKRNL_PROCESS ProcessRecord);
+
+/* Counts in Pending every marker that is placed; Reached takes it off again. */
+VOID
+DxgkProcessPlaceWorkMarkers(
+    _In_ PDXGKRNL_PROCESS ProcessRecord,
+    _Out_writes_(Capacity) PDXGK_DEVICE_WORK_MARKER Markers,
+    _In_ ULONG Capacity,
+    _In_ PDXGK_DEVICE_WORK_REACHED Reached,
+    _In_ PVOID Context,
+    _Inout_ volatile LONG *Pending);
 
 VOID
 DxgkDeviceBeginDestroy(

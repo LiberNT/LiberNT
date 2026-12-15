@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that LocalSystem can start a process of another account, which then owns it
+ * PURPOSE:     Test service account logons and processes LocalSystem starts for another account
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -56,6 +56,58 @@ SetPrivilege(
                                               : Attributes != 0;
     CloseHandle(Token);
     return Set;
+}
+
+static
+BOOL
+HoldsPrivilege(
+    _In_ PCWSTR Name)
+{
+    DECLSPEC_ALIGN(8) BYTE Buffer[2048];
+    TOKEN_PRIVILEGES *Privileges = (TOKEN_PRIVILEGES *)Buffer;
+    DWORD Length, Index;
+    HANDLE Token;
+    LUID Luid;
+    BOOL Held = FALSE;
+
+    if (!LookupPrivilegeValueW(NULL, Name, &Luid) ||
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+    {
+        return FALSE;
+    }
+    if (GetTokenInformation(Token, TokenPrivileges, Buffer, sizeof(Buffer), &Length))
+    {
+        for (Index = 0; Index < Privileges->PrivilegeCount; Index++)
+        {
+            if (Privileges->Privileges[Index].Luid.LowPart == Luid.LowPart &&
+                Privileges->Privileges[Index].Luid.HighPart == Luid.HighPart)
+            {
+                Held = TRUE;
+            }
+        }
+    }
+    CloseHandle(Token);
+    return Held;
+}
+
+static
+VOID
+TestServiceLogonWithoutTcb(
+    _In_ PCWSTR Name,
+    _In_opt_ PCWSTR Password)
+{
+    HANDLE Token = NULL;
+    DWORD Error;
+    BOOL Result;
+
+    SetLastError(0xdeadbeef);
+    Result = LogonUserW(Name, L"NT AUTHORITY", Password, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, &Token);
+    Error = GetLastError();
+    trace("%ls with %s password: result %d error %lu\n", Name, Password ? "a" : "no", Result, Error);
+    ok(!Result, "Without SeTcbPrivilege, the %ls service logon succeeded\n", Name);
+    ok(Error == ERROR_ACCESS_DENIED, "Without SeTcbPrivilege, the %ls service logon failed with %lu\n", Name, Error);
+    if (Result)
+        CloseHandle(Token);
 }
 
 static
@@ -176,6 +228,17 @@ START_TEST(CreateProcessAsUserOwner)
     {
         skip("The test needs an administrator\n");
         return;
+    }
+    if (HoldsPrivilege(L"SeTcbPrivilege"))
+    {
+        skip("The service logon checks need a caller without SeTcbPrivilege\n");
+    }
+    else
+    {
+        TestServiceLogonWithoutTcb(L"LocalService", NULL);
+        TestServiceLogonWithoutTcb(L"LocalService", L"_SC_LntTest");
+        TestServiceLogonWithoutTcb(L"NetworkService", NULL);
+        TestServiceLogonWithoutTcb(L"NetworkService", L"_SC_LntTest");
     }
     Winlogon = OpenWinlogon();
     ok(Winlogon != NULL, "winlogon could not be opened, error %lu\n", GetLastError());

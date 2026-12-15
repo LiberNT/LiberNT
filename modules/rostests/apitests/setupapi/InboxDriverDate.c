@@ -13,6 +13,7 @@ static const PCWSTR InboxInfs[] =
 {
     L"inteli2c.inf",
     L"intelgpio.inf",
+    L"netbasic.inf",
 };
 
 static VOID

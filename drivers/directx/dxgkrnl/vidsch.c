@@ -429,6 +429,8 @@ VidSchpAdmitPacket(
     Info.Flags = Flags;
     if (Packet->UnboundFence)
         Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL | DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE;
+    else if (Packet->VirtualAddressing && Packet->Context != NULL)
+        Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL;
     /* Snapshot the context at the common admission boundary. Physical
      * escapes and GPU-VA submissions must not silently become priority zero
      * just because their caller did not fill the packet's default priority. */
@@ -699,7 +701,7 @@ VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
 
             if (Packet == NULL)
                 continue;
-            if (Packet->UnboundFence)
+            if (Packet->UnboundFence || Packet->VirtualAddressing)
                 Packet->SubmissionFenceId = Records[Index].SubmissionFenceId;
             if ((Records[Index].Flags & DXGMMS2_SCHEDULER_RETIRE_FENCE_RELEASED) != 0)
                 Packet->FenceIdentityReserved = FALSE;
@@ -891,6 +893,8 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
     BOOLEAN Dispatchable;
 
     if (Packet == NULL || Packet->OwnerEngine == NULL || InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) != VIDSCH_CONTEXT_ORDER_ADMITTED)
+        return FALSE;
+    if (ReadAcquire(&Packet->FencePending) != 0)
         return FALSE;
     if (Packet->PresentationQueueTrace.Epoch && !Packet->PresentationWorkerVisit)
         Packet->PresentationWorkerVisit = DptNow();
@@ -3779,6 +3783,7 @@ VidSchSubmitCommandTrackedMeasured(
     PDXGKRNL_SUBMIT_DMA_BUFFER Reservation = NULL;
     PDXGKRNL_DEVICE PacketDevice;
     BOOLEAN OrderedPacket;
+    BOOLEAN AssignFence;
     DXGKRNL_TRACK_DMA_ARGS LocalTrackArgs;
     DXGKARG_PATCH PatchArgs;
     KIRQL OldIrql;
@@ -4071,7 +4076,17 @@ VidSchSubmitCommandTrackedMeasured(
         VidSchpReleaseCall(Adapter);
         return Status;
     }
-    DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+    /* The scheduler may give ordered virtual work an earlier fence than the one it asks for. */
+    AssignFence = Packet->VirtualAddressing && Packet->Context != NULL;
+    if (AssignFence)
+    {
+        InterlockedIncrement(&Packet->ReferenceCount);
+        InterlockedExchange(&Packet->FencePending, 1);
+    }
+    else
+    {
+        DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+    }
     if (Packet->Context != NULL)
     {
         OrderedContext = (PDXGKRNL_CONTEXT)Packet->Context;
@@ -4082,6 +4097,8 @@ VidSchSubmitCommandTrackedMeasured(
             VidSchpReleaseSubmissionOrder(Adapter);
             DxgkCancelTrackedDmaBuffer(Reservation);
             VidSchpDereferencePacket(Packet);
+            if (AssignFence)
+                VidSchpDereferencePacket(Packet);
             VidSchpReleaseCall(Adapter);
             return STATUS_DELETE_PENDING;
         }
@@ -4096,6 +4113,8 @@ VidSchSubmitCommandTrackedMeasured(
             VidSchpReleaseSubmissionOrder(Adapter);
             DxgkCancelTrackedDmaBuffer(Reservation);
             VidSchpDereferencePacket(Packet);
+            if (AssignFence)
+                VidSchpDereferencePacket(Packet);
             VidSchpReleaseCall(Adapter);
             return Status;
         }
@@ -4124,13 +4143,26 @@ VidSchSubmitCommandTrackedMeasured(
             ExReleaseRundownProtection(&OrderedContext->StreamAdmissionRundown);
         Packet->DmaBuffer = NULL;
         VidSchpDereferencePacket(Packet);
+        if (AssignFence)
+            VidSchpDereferencePacket(Packet);
         if (KickContext != NULL)
             DxgkDereferenceContext(KickContext);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
+    if (AssignFence)
+    {
+        /* The packet cannot be dispatched yet, and the reference keeps it and its reservation. */
+        FenceId = AdmittedFenceId;
+        Packet->SubmissionFenceId = FenceId;
+        Reservation->SubmissionFenceId = FenceId;
+        DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+        WriteRelease(&Packet->FencePending, 0);
+    }
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
     VidSchpReleaseSubmissionOrder(Adapter);
+    if (AssignFence)
+        VidSchpDereferencePacket(Packet);
     if (OrderedContext != NULL)
         ExReleaseRundownProtection(&OrderedContext->StreamAdmissionRundown);
 

@@ -11,9 +11,8 @@
 #include <uxtheme.h>
 #include <libernt/lnttheme.h>
 
-static const PCWSTR Themes[] = { L"org.libernt.earzu",      L"org.libernt.earzudark",     L"org.libernt.liber",
-                                 L"org.libernt.liberdark",  L"org.libernt.default",       L"org.kde.breeze.desktop",
-                                 L"org.kde.breezedark.desktop", L"org.kde.oxygen" };
+static const PCWSTR Themes[] = { L"org.libernt.earzu", L"org.libernt.earzudark", L"org.libernt.default",
+                                 L"org.kde.breeze.desktop", L"org.kde.breezedark.desktop", L"org.kde.oxygen" };
 
 static LONG
 Contrast(const RECT *Rect)

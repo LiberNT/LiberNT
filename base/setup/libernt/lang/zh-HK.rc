@@ -304,6 +304,8 @@ BEGIN
     IDS_OOBE_APPS_SPACE "揀咗嘅組件大約要 %lu MB，而 C: 磁碟機有 %I64u MB 空位。"
     IDS_OOBE_APPS_NOSPACE "唔夠空位裝你揀嘅組件"
     IDS_OOBE_APPS_NOSPACE_TEXT "呢啲組件大約要 %lu MB，但 C: 磁碟機得 %I64u MB 空位。請取消剔選部份組件先再繼續。想遲啲補裝嘅話，可以喺「命令提示字元」行 lntexpandstorage 加大 C: 磁碟機，再行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
+    IDS_OOBE_NO_SOFTGPU "未揀軟件圖像驅動程式"
+    IDS_OOBE_NO_SOFTGPU_TEXT "如果呢部電腦或者虛擬機器冇自己嘅圖像驅動程式，用 Direct3D 12、Vulkan 或者新版 OpenGL 嘅程式會行唔到。\n\n想遲啲補裝嘅話，可以行 %SystemRoot%\\system32\\oobe\\oobe.exe /components。\n\n係咪唔裝住，繼續落去？"
 END
 
 /* Progress Strings */

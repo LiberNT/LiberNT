@@ -862,6 +862,37 @@ static NativeFence *NativeOwnedFence(NativeDevice *device, ID3D11Fence *fence)
     return same ? static_cast<NativeFence *>(fence) : NULL;
 }
 
+void NativeDevice::HoldWork(NativeFence *fence, UINT64 value)
+{
+    if (*fence->value >= value) return;
+    NativeHold *hold = static_cast<NativeHold *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*hold)));
+    if (!hold) return;
+    fence->Retain();
+    hold->fence = fence;
+    hold->value = value;
+    hold->next = holds;
+    holds = hold;
+}
+
+void NativeDevice::DropReachedHolds(bool all)
+{
+    NativeHold **link = &holds, *reached = NULL;
+    while (NativeHold *hold = *link)
+    {
+        if (!all && *hold->fence->value < hold->value) { link = &hold->next; continue; }
+        *link = hold->next;
+        hold->next = reached;
+        reached = hold;
+    }
+    while (NativeHold *hold = reached)
+    {
+        NativeFence *fence = hold->fence;
+        reached = hold->next;
+        HeapFree(GetProcessHeap(), 0, hold);
+        fence->Drop();
+    }
+}
+
 HRESULT STDMETHODCALLTYPE NativeContext::Signal(ID3D11Fence *fence, UINT64 value)
 {
     NativeFence *object = NativeOwnedFence(device, fence);
@@ -879,5 +910,8 @@ HRESULT STDMETHODCALLTYPE NativeContext::Wait(ID3D11Fence *fence, UINT64 value)
     if (deferred) return DXGI_ERROR_INVALID_CALL;
     NativeLock guard(device);
     Flush();
-    return device->wait_fence(device->runtime_device, object->sync, value);
+    HRESULT hr = device->wait_fence(device->runtime_device, object->sync, value);
+    /* TODO: keep released objects during the wait of a keyed mutex as well */
+    if (SUCCEEDED(hr)) device->HoldWork(object, value);
+    return hr;
 }

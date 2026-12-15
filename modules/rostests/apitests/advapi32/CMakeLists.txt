@@ -47,6 +47,7 @@ list(APPEND SOURCE
     LogonSession.c
     LogonSessionEnd.c
     LogonUserExEx.c
+    LogonUserGroups.c
     LogonUserNetwork.c
     IsTextUnicode.c
     LocalSystemPrivileges.c
@@ -64,6 +65,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDamagedHive.c
     RegDisablePredefinedCache.c
     RegEnumKey.c
     RegEnumValueW.c

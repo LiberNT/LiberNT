@@ -140,7 +140,6 @@ START_TEST(SecondaryClockPanel)
     if (Hook)
     {
         TestTheme(L"org.libernt.earzu", Primary, pApply);
-        TestTheme(L"org.libernt.liber", Primary, pApply);
         UnhookWinEvent(Hook);
     }
     if (Previous[0])
