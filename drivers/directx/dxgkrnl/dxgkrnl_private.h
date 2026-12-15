@@ -649,6 +649,13 @@ typedef struct _DXGKRNL_SOURCE_POINTER
     BOOLEAN                     ShapeValid;
 } DXGKRNL_SOURCE_POINTER, *PDXGKRNL_SOURCE_POINTER;
 
+typedef struct _DXGKP_RETIRED_SHADOW_FB
+{
+    struct _DXGKP_RETIRED_SHADOW_FB *Next;
+    PVOID                       Fb;
+    LONG                        MapCount;
+} DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -1209,7 +1216,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ShadowFbSize;
     BOOLEAN                     ShadowFbPoolOwned;
     volatile LONG               ShadowFbMapCount;
-    PVOID                       RetiredShadowFb;
+    PDXGKP_RETIRED_SHADOW_FB    RetiredShadowFbs;
     HANDLE                      RetiredShadowAllocationHandle;
     D3DKMT_HANDLE               RetiredShadowResourceHandle;
     PVOID                       RetiredShadowAllocationFb;
