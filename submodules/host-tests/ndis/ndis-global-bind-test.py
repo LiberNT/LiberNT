@@ -46,6 +46,10 @@ PREFIX = r'''
 #define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xC0000034)
 #define NDIS_STATUS_SUCCESS 0
 #define NDIS_STATUS_RESOURCES ((NDIS_STATUS)0xC000009A)
+#define NDIS_STATUS_PENDING ((NDIS_STATUS)0x00000103)
+#define NotificationEvent 0
+#define Executive 0
+#define KernelMode 0
 #define NdisPnPDeviceStarted 1
 #define PagedPool 1
 #define NDIS_TAG 0
@@ -84,6 +88,9 @@ typedef struct { LIST_ENTRY ListEntry; BOOLEAN IsNdis6; void *Ndis6Context; LONG
 typedef struct { LIST_ENTRY ProtocolListEntry; PLOGICAL_ADAPTER Adapter; } ADAPTER_BINDING, *PADAPTER_BINDING;
 typedef struct { KSPIN_LOCK Lock; LIST_ENTRY AdapterListHead; NDIS_PROTOCOL_CHARACTERISTICS Chars; } PROTOCOL_BINDING, *PPROTOCOL_BINDING;
 #define NDIS6_EXT(a) ((PNDIS6_ADAPTER_EXT)((a)->Ndis6Context))
+typedef struct { int State; } KEVENT;
+static void KeInitializeEvent(KEVENT *Event, int Type, BOOLEAN State) { Event->State = State; }
+static NTSTATUS KeWaitForSingleObject(PVOID Object, int Reason, int Mode, BOOLEAN Alertable, PVOID Timeout) { return STATUS_SUCCESS; }
 
 static size_t TestWcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
 static WCHAR *TestWcscpy(WCHAR *d, const WCHAR *s) { size_t i = 0; do d[i] = s[i]; while (s[i++]); return d; }
@@ -341,7 +348,9 @@ protocol = read('protocol.c')
 miniport = read('miniport.c')
 keys = ''.join(m + '\n' for m in re.findall(r'(?m)^#define (?:SERVICES_KEY|LINKAGE_KEY|PARAMETERS_KEY) .*$', protocol))
 binding = function(protocol, 'LocateAdapterBinding', False) or function(protocol, 'LocateAdapterBindingByName')
-code = (PREFIX + keys + function(protocol, 'MiniReferenceAdapter', False) + function(protocol, 'MiniDereferenceAdapter', False) +
+context = re.search(r'(?ms)^typedef struct _NDIS_BIND_CONTEXT \{.*?\} NDIS_BIND_CONTEXT, \*PNDIS_BIND_CONTEXT;\n',
+                    (ndis.parent / 'include/protocol.h').read_text(errors='replace').replace('\r\n', '\n'))
+code = (PREFIX + (context.group(0) if context else '') + keys + function(protocol, 'MiniReferenceAdapter', False) + function(protocol, 'MiniDereferenceAdapter', False) +
         function(miniport, 'MiniRemoveAdapter', False) + function(miniport, 'MiniLocateDevice') + remove_slice(miniport) +
         binding + function(protocol, 'ndisReferenceAllAdapters', False) + function(protocol, 'ndisBindMiniportsToProtocol') + MAIN)
 with tempfile.TemporaryDirectory() as temp:
