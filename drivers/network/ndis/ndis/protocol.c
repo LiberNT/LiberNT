@@ -206,15 +206,13 @@ NdisCompleteBindAdapter(
  *     - FIXME: partially-implemented
  */
 {
-  PROTOCOL_BINDING *Protocol = (PROTOCOL_BINDING *)BindAdapterContext;
+  PNDIS_BIND_CONTEXT Context = (PNDIS_BIND_CONTEXT)BindAdapterContext;
 
-  if (!NT_SUCCESS(Status)) {
+  if (!NT_SUCCESS(Status))
       NDIS_DbgPrint(MIN_TRACE, ("Binding failed (%x)\n", Status));
-      return;
-  }
 
-  /* Put protocol binding struct on global list */
-  ExInterlockedInsertTailList(&ProtocolListHead, &Protocol->ListEntry, &ProtocolListLock);
+  Context->Status = Status;
+  KeSetEvent(&Context->Event, IO_NO_INCREMENT, FALSE);
 }
 
 /*
@@ -1336,7 +1334,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     while (TRUE)
     {
         /* BindContext is for tracking pending binding operations */
-        VOID *BindContext = 0;
+        NDIS_BIND_CONTEXT BindContext;
         NDIS_STRING DeviceName;
         NDIS_STRING RegistryPath;
         WCHAR *RegistryPathStr = NULL;
@@ -1416,7 +1414,14 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
             BIND_HANDLER BindHandler = ProtocolCharacteristics->BindAdapterHandler;
             if(BindHandler)
             {
-                BindHandler(Status, BindContext, &DeviceName, &RegistryPath, 0);
+                KeInitializeEvent(&BindContext.Event, NotificationEvent, FALSE);
+                BindContext.Status = NDIS_STATUS_SUCCESS;
+                BindHandler(Status, &BindContext, &DeviceName, &RegistryPath, 0);
+                if (*Status == NDIS_STATUS_PENDING)
+                {
+                    KeWaitForSingleObject(&BindContext.Event, Executive, KernelMode, FALSE, NULL);
+                    *Status = BindContext.Status;
+                }
                 NDIS_DbgPrint(MID_TRACE, ("%wZ's BindAdapter handler returned 0x%x for %wZ\n", &ProtocolCharacteristics->Name, *Status, &DeviceName));
             }
             else

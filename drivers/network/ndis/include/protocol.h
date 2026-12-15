@@ -72,6 +72,11 @@ typedef struct _NDIS_UNBIND_CONTEXT {
     NDIS_STATUS Status;
 } NDIS_UNBIND_CONTEXT, *PNDIS_UNBIND_CONTEXT;
 
+typedef struct _NDIS_BIND_CONTEXT {
+    KEVENT      Event;
+    NDIS_STATUS Status;
+} NDIS_BIND_CONTEXT, *PNDIS_BIND_CONTEXT;
+
 PLOGICAL_ADAPTER
 Ndis6AdapterFromBindingHandle(
     NDIS_HANDLE NdisBindingHandle);
