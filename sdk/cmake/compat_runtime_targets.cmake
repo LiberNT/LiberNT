@@ -22,6 +22,7 @@ set(COMPAT_RUNTIME_MODULES
     avifil32
     avrt
     bcp47langs
+    bcp47mrm
     bcrypt
     bcryptprimitives
     bluetoothapis
@@ -131,6 +132,7 @@ set(COMPAT_RUNTIME_MODULES
     dxcore
     dxgi
     dxva2
+    elscore
     esent
     evr
     explorerframe
@@ -283,6 +285,7 @@ set(COMPAT_RUNTIME_MODULES
     netutils
     newdev
     nfs41_np
+    ninput
     normaliz
     nsi
     ntdsapi
