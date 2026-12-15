@@ -182,6 +182,28 @@ CheckChanges(const RECT *Work)
     Stop(&Process);
 }
 
+static VOID
+CheckMovedWorkArea(HKEY Key, const RECT *Work)
+{
+    RECT Moved, Current;
+
+    SetRect(&Moved, 80, 40, 720, 472);
+    ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Moved, 0), "SPI_SETWORKAREA failed, error %lu\n", GetLastError());
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Current, 0);
+    if (EqualRect(&Moved, &Current))
+    {
+        CheckSavedPlacement(Key, &Moved, 0, 0, 640, 432, TRUE);
+        CheckSavedPlacement(Key, &Moved, 0, 0, 904, 592, FALSE);
+        CheckSavedPlacement(Key, &Moved, 300, 200, 640, 432, FALSE);
+    }
+    else
+    {
+        skip("the work area is (%ld,%ld)-(%ld,%ld)\n", Current.left, Current.top, Current.right, Current.bottom);
+    }
+    Current = *Work;
+    ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Current, 0), "SPI_SETWORKAREA failed, error %lu\n", GetLastError());
+}
+
 START_TEST(small_screen)
 {
     BYTE Backup[256];
@@ -221,6 +243,7 @@ START_TEST(small_screen)
     CheckSavedPlacement(Key, &Work, Width - 200, Height - 100, 640, min(432, Height), FALSE);
     CheckSavedPlacement(Key, &Work, 0, 0, 100, 50, FALSE);
     CheckChanges(&Work);
+    CheckMovedWorkArea(Key, &Work);
 
     if (Error == ERROR_SUCCESS)
         Error = RegSetValueExW(Key, L"Placement", 0, Type, Backup, Size);
