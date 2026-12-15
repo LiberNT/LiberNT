@@ -2147,6 +2147,8 @@ static ULONG evaluate_cvtpd2ps_lane( ULONG64 source_bits, ULONG *exception_flags
 
     result = evaluate_double_to_single_result(source_bits, 0, &raw_flags);
     *exception_flags = fpieee_status_flags(raw_flags);
+    if (((ULONG)result & 0x7f800000U) == 0 && ((ULONG)result & 0x007fffffU) != 0)
+        *exception_flags |= 2;
     return (ULONG)result;
 }
 
@@ -3601,7 +3603,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
                 lane_result = lane_destination;
             memset(&rec, 0, sizeof(rec));
             write_cvtpd2ps_record(rec.Bytes, rounding, lane_cause_flags, enable_flags,
-                                  status_flags | ((lane_cause_flags & 2) ? 1 : 0),
+                                  lane_exception_flags[lane],
                                   lane_source, lane_result);
             ret = handler((_FPIEEE_RECORD *)rec.Bytes);
             if (ret != EXCEPTION_CONTINUE_EXECUTION)
