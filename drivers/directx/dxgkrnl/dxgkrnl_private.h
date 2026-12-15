@@ -649,6 +649,13 @@ typedef struct _DXGKRNL_SOURCE_POINTER
     BOOLEAN                     ShapeValid;
 } DXGKRNL_SOURCE_POINTER, *PDXGKRNL_SOURCE_POINTER;
 
+typedef struct _DXGKP_RETIRED_SHADOW_FB
+{
+    struct _DXGKP_RETIRED_SHADOW_FB *Next;
+    PVOID                       Fb;
+    LONG                        MapCount;
+} DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -896,6 +903,9 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ChildConnectionRecordCount;
     DECLSPEC_ALIGN(8) volatile LONG64 ChildEnumerationEpoch;
     volatile LONG               ChildRelationsEnumerated;
+    ULONG                       IntegratedDisplayCount;
+    ULONG                       IntegratedDisplayUids[DXGK_MAX_INTEGRATED_DISPLAYS];
+    UINT                        IntegratedDisplayOrientations[DXGK_MAX_INTEGRATED_DISPLAYS];
 
     /*
      * Runtime segment array (PDXGKRNL_SEGMENT), Pool-allocated with
@@ -1209,7 +1219,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ShadowFbSize;
     BOOLEAN                     ShadowFbPoolOwned;
     volatile LONG               ShadowFbMapCount;
-    PVOID                       RetiredShadowFb;
+    PDXGKP_RETIRED_SHADOW_FB    RetiredShadowFbs;
     HANDLE                      RetiredShadowAllocationHandle;
     D3DKMT_HANDLE               RetiredShadowResourceHandle;
     PVOID                       RetiredShadowAllocationFb;
@@ -3037,6 +3047,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION Allocation,
+    _In_  D3DKMT_HANDLE       DeviceHandle,
     _Out_ PVOID              *OutVa);
 
 VOID
@@ -3093,9 +3104,6 @@ DxgkGpuVaDestroyProcess(
 /*
  * GPU VA range management — core operations.
  */
-NTSTATUS
-DxgkGpuVaPlanReserve(_In_ PDXGKRNL_PROCESS Process, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE ReservationType, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
-
 NTSTATUS
 DxgkGpuVaReserve(
     _In_  PDXGKRNL_PROCESS         Process,

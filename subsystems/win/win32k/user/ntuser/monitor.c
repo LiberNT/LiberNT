@@ -377,7 +377,6 @@ UserGetMonitorRects(
  * Returns
  *   The number of monitors which intersect the specified region.
  */
-static
 UINT
 IntGetMonitorsFromRect(OPTIONAL IN LPCRECTL pRect,
                        OPTIONAL OUT HMONITOR *phMonitorList,

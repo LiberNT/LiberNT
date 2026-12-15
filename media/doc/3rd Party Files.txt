@@ -532,3 +532,10 @@ Title: mingw-w64 Windows Hypervisor Platform headers
 Path: sdk/include/psdk/winhvplatform.h, sdk/include/psdk/winhvplatformdefs.h
 License: Public Domain
 URL: https://www.mingw-w64.org
+
+Title: WinUI 3
+Path: submodules/winui (feed)
+Used Version: git commit 19b8658 (main, for Windows App SDK 2.7.2)
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/microsoft-ui-xaml
+Modifications: none. The source is not built yet: it needs Windows App SDK libraries that Microsoft only publishes as binaries
