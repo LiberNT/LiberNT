@@ -1956,6 +1956,18 @@ typedef struct _DXGKRNL_GPUVA_BINDING
     PDXGKVMM_ALLOCATION         BackingAllocation;
 } DXGKRNL_GPUVA_BINDING, *PDXGKRNL_GPUVA_BINDING;
 
+/* Tree n holds the gaps with 4096 << n bytes, but not twice as many, from their first reservation boundary on. */
+#define DXGKRNL_GPUVA_GAP_CLASSES   52
+
+typedef struct _DXGKRNL_GPUVA_GAP
+{
+    RTL_BALANCED_NODE           TreeNode;
+    D3DGPU_VIRTUAL_ADDRESS      Start;
+    D3DGPU_VIRTUAL_ADDRESS      End;
+    ULONG                       Class;
+    BOOLEAN                     Linked;
+} DXGKRNL_GPUVA_GAP, *PDXGKRNL_GPUVA_GAP;
+
 typedef struct _DXGKRNL_GPUVA_RANGE
 {
     /* GPU virtual address of the start of this range. */
@@ -2007,6 +2019,8 @@ typedef struct _DXGKRNL_GPUVA_RANGE
 
     /* Linkage in DXGKRNL_PROCESS->GpuVaRangeTree while on that list. */
     RTL_BALANCED_NODE           RangeTreeNode;
+
+    DXGKRNL_GPUVA_GAP           Gap;
 
 } DXGKRNL_GPUVA_RANGE, *PDXGKRNL_GPUVA_RANGE;
 
@@ -2272,6 +2286,8 @@ struct _DXGKRNL_PROCESS
     LIST_ENTRY                  GpuVaRangeList;
     /* The same ranges, indexed by address. */
     RTL_RB_TREE                 GpuVaRangeTree;
+    DXGKRNL_GPUVA_GAP           GpuVaLowestGap;
+    RTL_RB_TREE                 GpuVaGapTrees[DXGKRNL_GPUVA_GAP_CLASSES];
     /*
      * Live submission pins (DXGKRNL_GPUVA_PIN), unordered.
      * Protected by GpuVaLock.

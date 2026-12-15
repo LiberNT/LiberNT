@@ -20,7 +20,7 @@ source = (root / 'drivers/directx/dxgkrnl/gpuva.c').read_text()
 header = (root / 'drivers/directx/dxgkrnl/dxgkrnl_private.h').read_text()
 rbtree = (root / 'sdk/lib/rtl/rbtree.c').read_text()
 
-ENTRY_POINTS = ['DxgkGpuVaFree', 'DxgkGpuVaMap', 'DxgkpGpuVaUpdateWorker', 'DxgkpGpuVaPinRange', 'DxgkGpuVaUnpinRange']
+ENTRY_POINTS = ['DxgkGpuVaFree', 'DxgkGpuVaMap', 'DxgkpGpuVaUpdateWorker', 'DxgkpGpuVaPinRange', 'DxgkGpuVaUnpinRange', 'GpuVaInitializeRanges']
 PROVIDED = {'GpuVaClearPteSpan', 'GpuVaRewriteSpanPtes', 'GpuVaWriteMapPtes', 'GpuVaEnsureRootPageTable',
             'GpuVaAddressSpaceEnd', 'GpuVaFindUserRegion', 'DxgkGpuVaCpuUpdatable', 'DxgkGpuVaRecordEvent',
             'DxgkGpuVaPageTableReady'}
@@ -65,6 +65,7 @@ def piece(text, pattern):
 
 states = piece(header, r'^typedef enum _DXGKRNL_GPUVA_STATE\b.*?^\} DXGKRNL_GPUVA_STATE[^;]*;')
 range_type = piece(header, r'^typedef struct _DXGKRNL_GPUVA_RANGE\b.*?^\} DXGKRNL_GPUVA_RANGE[^;]*;')
+gap_type = piece(header, r'^#define DXGKRNL_GPUVA_GAP_CLASSES.*?^\} DXGKRNL_GPUVA_GAP[^;]*;')
 limits = '\n'.join(re.findall(r'(?m)^#define GPUVA_MAX_\w+ .*$', source))
 rbtree = rbtree[rbtree.index('static\nPRTL_BALANCED_NODE'):]
 
@@ -137,6 +138,7 @@ static void InsertHeadList(PLIST_ENTRY h, PLIST_ENTRY e) { e->Blink = h; e->Flin
 static LONG InterlockedCompareExchange(LONG *t, LONG v, LONG c) { LONG o = *t; if (o == c) *t = v; return o; }
 static LONG InterlockedDecrement(LONG *t) { return --*t; }
 static LONG InterlockedIncrement(LONG *t) { return ++*t; }
+static signed char RtlFindMostSignificantBit(ULONGLONG v) { return v ? 63 - __builtin_clzll(v) : -1; }
 typedef struct _RTL_BALANCED_NODE {
     union { struct _RTL_BALANCED_NODE *Children[2]; struct { struct _RTL_BALANCED_NODE *Left, *Right; }; };
     union { UCHAR Red : 1; UCHAR Balance : 2; ULONG_PTR ParentValue; };
@@ -167,10 +169,13 @@ typedef struct _ALLOCATION { LONG ReferenceCount, Destroying; ULONGLONG Size; PV
 typedef struct { LONG ReferenceCount; D3DKMT_HANDLE Handle; PDXGKVMM_ALLOCATION LogicalAllocation, BackingAllocation; } DXGKRNL_GPUVA_BINDING, *PDXGKRNL_GPUVA_BINDING;
 typedef struct { struct { BOOLEAN NoExecuteMemorySupported; } GpuMmuCaps; } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 typedef int FAST_MUTEX;
+@GAP_TYPE@
 typedef struct {
     PDXGKRNL_ADAPTER Adapter;
     LIST_ENTRY GpuVaRangeList, GpuVaPinList;
     RTL_RB_TREE GpuVaRangeTree;
+    DXGKRNL_GPUVA_GAP GpuVaLowestGap;
+    RTL_RB_TREE GpuVaGapTrees[DXGKRNL_GPUVA_GAP_CLASSES];
     FAST_MUTEX GpuVaLock;
     ULONG GpuVaRangeCount;
     ULONGLONG GpuVaTotalReserved, GpuVaTotalMapped;
@@ -240,7 +245,7 @@ static void Start(void)
 {
     memset(&Process, 0, sizeof(Process));
     Process.Adapter = &Adapter;
-    InitializeListHead(&Process.GpuVaRangeList);
+    GpuVaInitializeRanges(&Process);
     InitializeListHead(&Process.GpuVaPinList);
     for (int i = 0; i < ALLOCATIONS; i++)
     {
@@ -620,7 +625,7 @@ int main(void)
     _Exit(Failures != 0);
 }
 '''
-text = fixture + states + '\n' + range_type + '\n' + limits + '\n' + rbtree + fixture_after_types + functions + tests
+text = fixture.replace('@GAP_TYPE@', gap_type) + states + '\n' + range_type + '\n' + limits + '\n' + rbtree + fixture_after_types + functions + tests
 with tempfile.TemporaryDirectory() as work:
     path = pathlib.Path(work, 'gpuva_list.c')
     path.write_text(text)
