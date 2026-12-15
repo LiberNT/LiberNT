@@ -214,6 +214,7 @@ list(APPEND ACPI_SOURCE
     thermal.c
     wake.c
     buspdo.c
+    compatid.c
     procids.c
     main.c)
 

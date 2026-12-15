@@ -3860,17 +3860,10 @@ Bus_PDO_QueryDeviceId(
                 {
                     for (i = 0; i < Device->pnp.cid_list->Count; i++)
                     {
-                        length += (ULONG)swprintf(&temp[length],
-                                                  RTL_NUMBER_OF(temp) - length,
-                                                  L"ACPI\\%hs",
-                                                  Device->pnp.cid_list->Ids[i].String);
-                        temp[length++] = UNICODE_NULL;
-
-                        length += (ULONG)swprintf(&temp[length],
-                                                  RTL_NUMBER_OF(temp) - length,
-                                                  L"*%hs",
-                                                  Device->pnp.cid_list->Ids[i].String);
-                        temp[length++] = UNICODE_NULL;
+                        ASSERT(length < RTL_NUMBER_OF(temp));
+                        length += AcpiFormatCompatibleId(&temp[length],
+                                                         RTL_NUMBER_OF(temp) - length - 1,
+                                                         Device->pnp.cid_list->Ids[i].String);
                     }
                 }
 
