@@ -45,6 +45,7 @@ extern void func_features(void);
 extern void func_formatsupport(void);
 extern void func_heapdesc(void);
 extern void func_heaps(void);
+extern void func_heaps_parallel(void);
 extern void func_interfaces(void);
 extern void func_nulloutput(void);
 extern void func_packedyuv(void);
@@ -152,6 +153,7 @@ const struct test winetest_testlist[] =
     { "formatsupport", func_formatsupport },
     { "heapdesc", func_heapdesc },
     { "heaps", func_heaps },
+    { "heaps_parallel", func_heaps_parallel },
     { "interfaces", func_interfaces },
     { "nulloutput", func_nulloutput },
     { "packedyuv", func_packedyuv },

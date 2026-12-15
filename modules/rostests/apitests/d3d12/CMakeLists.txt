@@ -40,6 +40,7 @@ list(APPEND SOURCE
     formatsupport.cpp
     heapdesc.cpp
     heaps.cpp
+    heaps_parallel.cpp
     interfaces.cpp
     nulloutput.cpp
     packedyuv.cpp
