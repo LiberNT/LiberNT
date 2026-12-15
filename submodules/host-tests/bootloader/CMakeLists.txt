@@ -45,6 +45,13 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.boot_menu_logo_key COMMAND bootloader_boot_menu_logo_key)
     set_tests_properties(bootloader.boot_menu_logo_key PROPERTIES TIMEOUT 30)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h SOURCE ${BOOTLOADER_TEST_ROOT}/ntos/config/cmboot.c
+        FUNCTIONS CmpIsDriverServiceType CmpFindDrivers)
+    add_executable(bootloader_boot_flags_promote t_boot_flags_promote.c ${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h)
+    target_compile_options(bootloader_boot_flags_promote PRIVATE -std=c11 -g -Wall -Wno-unused-function)
+    target_include_directories(bootloader_boot_flags_promote PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_flags_promote COMMAND bootloader_boot_flags_promote)
+
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h SOURCE ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/arc/arc.h
             BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_KSEG0_SIZE ")

@@ -375,6 +375,28 @@ OslDisableLegacyBootServices(VOID)
     }
 }
 
+/* A RAM disk boot takes its image from the boot partition */
+static
+ULONG
+OslGetBootScenarioFlags(
+    _In_ PDK_DEVICE Device)
+{
+    DK_DEVICE BootPartition;
+    BOOLEAN Xhci;
+
+    if (Device->Memory)
+    {
+        if (!DkLocateBootPartition(&BootPartition))
+            return 0;
+        Device = &BootPartition;
+    }
+
+    if (!FwIsUsbDisk(Device, &Xhci))
+        return 0;
+
+    return CM_SERVICE_USB_DISK_BOOT_LOAD | (Xhci ? CM_SERVICE_USB3_DISK_BOOT_LOAD : 0);
+}
+
 BOOLEAN
 OslLoadBootDrivers(
     _Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock,
@@ -388,10 +410,13 @@ OslLoadBootDrivers(
     PBOOT_DRIVER_LIST_ENTRY Driver;
     PKLDR_DATA_TABLE_ENTRY Module;
     PSTR FileName;
+    ULONG BootFlags;
 
     OslDisableLegacyBootServices();
 
-    if (!CmpFindDrivers(OslSystemHive, OslControlSet, BootLoad, FsGetDriverName(Device), Head) ||
+    BootFlags = OslGetBootScenarioFlags(Device);
+    OslTrace("OS loader: boot scenario flags 0x%lx", BootFlags);
+    if (!CmpFindDrivers(OslSystemHive, OslControlSet, BootLoad, BootFlags, FsGetDriverName(Device), Head) ||
         !CmpSortDriverList(OslSystemHive, OslControlSet, Head) ||
         !CmpResolveDriverDependencies(Head))
     {
