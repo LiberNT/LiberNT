@@ -97,6 +97,7 @@ extern void func_so_streams(void);
 extern void func_so_values(void);
 extern void func_sample_rate(void);
 extern void func_attribute_eval(void);
+extern void func_geometry_patches(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_selection", func_adapter_selection },
@@ -195,5 +196,6 @@ const struct test winetest_testlist[] =
     { "so_values", func_so_values },
     { "sample_rate", func_sample_rate },
     { "attribute_eval", func_attribute_eval },
+    { "geometry_patches", func_geometry_patches },
     { 0, 0 }
 };
