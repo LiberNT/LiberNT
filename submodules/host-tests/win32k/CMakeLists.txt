@@ -51,6 +51,8 @@ endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.framebuf_palette COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/framebuf-palette-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME win32k.ftfd_allocation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ftfd-allocation-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.surface_width COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/surface-width-test.py
@@ -58,5 +60,17 @@ if(Python3_Interpreter_FOUND)
 endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME win32k.videoprt_requests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/videoprt-requests-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME win32k.secure_hotkey_hook COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/secure-hotkey-hook-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.forged_system_timer COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/forged-system-timer-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME win32k.surface_display_change COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/surface-display-change-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()

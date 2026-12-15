@@ -4,6 +4,8 @@
 # COPYRIGHT:   Copyright 2026 LiberNT contributors
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME fastfat.vfatfs_shutdown_dismount COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/vfatfs-shutdown-dismount-test.py
+    --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 set(driver ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat)
 set(geometry_sources ${driver}/fat.h ${driver}/allocsup.c ${driver}/read.c ${driver}/write.c)
 set(relocate_sources ${driver}/dirsup.c)
