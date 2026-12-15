@@ -109,6 +109,17 @@ target_compile_options(ke_arm_firmware_call PRIVATE -std=gnu11 -g -Wall -Wno-unu
 target_include_directories(ke_arm_firmware_call PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm_firmware_call COMMAND ke_arm_firmware_call)
 
+set(KE_IOARCNAME ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h SOURCE ${KE_IOARCNAME}
+    BLOCKS "#define IOP_BOOT_DEVICE_WAIT_ATTEMPTS" "#define IOP_BOOT_DEVICE_WAIT_MS")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_wait.h SOURCE ${KE_IOARCNAME}
+    FUNCTIONS IopArcBootDeviceMayArriveLate IopArcSystemDeviceMayArriveLate? IopCreateArcNames)
+add_executable(ke_arc_system_partition_wait t_arc_system_partition_wait.c
+    ${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h ${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_wait.h)
+target_compile_options(ke_arc_system_partition_wait PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -Wno-unused-variable)
+target_include_directories(ke_arc_system_partition_wait PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arc_system_partition_wait COMMAND ke_arc_system_partition_wait)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
