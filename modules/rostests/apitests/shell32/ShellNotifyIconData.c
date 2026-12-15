@@ -70,15 +70,20 @@ static DWORD WINAPI TrayThread(void *Parameter)
     WCHAR exePath[MAX_PATH];
     WNDCLASSW wc = { 0 };
     NOTIFYICONDATAW nid;
-    HWND hwndTray, hwndOwner;
-    HDESK hDesk;
+    HWND hwndTray = NULL, hwndOwner = NULL;
+    HDESK hDesk, hOriginal = GetThreadDesktop(GetCurrentThreadId());
     BOOL ret;
 
     hDesk = CreateDesktopW(L"ShellNotifyIconData", NULL, NULL, 0, GENERIC_ALL, NULL);
     ok(hDesk != NULL, "CreateDesktop error %lu\n", GetLastError());
     if (!hDesk)
         return 0;
-    ok(SetThreadDesktop(hDesk), "SetThreadDesktop error %lu\n", GetLastError());
+    if (!SetThreadDesktop(hDesk))
+    {
+        ok(0, "SetThreadDesktop error %lu\n", GetLastError());
+        CloseDesktop(hDesk);
+        return 0;
+    }
 
     wc.lpfnWndProc = TrayProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -87,10 +92,18 @@ static DWORD WINAPI TrayThread(void *Parameter)
     hwndTray = CreateWindowExW(0, L"Shell_TrayWnd", NULL, WS_POPUP, 0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL);
     hwndOwner = CreateWindowExW(0, L"STATIC", L"owner", WS_POPUP, 0, 0, 1, 1, NULL, NULL, wc.hInstance, NULL);
     ok(hwndTray && hwndOwner, "CreateWindow error %lu\n", GetLastError());
-    ok(FindWindowW(L"Shell_TrayWnd", NULL) == hwndTray, "the test taskbar window is not found\n");
     if (!hwndTray || !hwndOwner)
         goto cleanup;
-    GetModuleFileNameW(NULL, exePath, _countof(exePath));
+    if (FindWindowW(L"Shell_TrayWnd", NULL) != hwndTray)
+    {
+        ok(0, "the test taskbar window is not found\n");
+        goto cleanup;
+    }
+    if (!GetModuleFileNameW(NULL, exePath, _countof(exePath)))
+    {
+        ok(0, "GetModuleFileName error %lu\n", GetLastError());
+        goto cleanup;
+    }
 
     ZeroMemory(&nid, sizeof(nid));
     nid.cbSize = sizeof(nid);
@@ -147,7 +160,8 @@ cleanup:
     if (hwndTray)
         DestroyWindow(hwndTray);
     UnregisterClassW(L"Shell_TrayWnd", wc.hInstance);
-    CloseDesktop(hDesk);
+    ok(SetThreadDesktop(hOriginal), "restoring the thread desktop failed with %lu\n", GetLastError());
+    ok(CloseDesktop(hDesk), "CloseDesktop error %lu\n", GetLastError());
     return 0;
 }
 
