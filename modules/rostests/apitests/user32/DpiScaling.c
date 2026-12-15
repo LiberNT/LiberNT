@@ -155,9 +155,8 @@ TestMetricRulesForDpi(void)
                pGetSystemMetricsForDpi(Fixed[Index], Dpis[Dpi]), pGetSystemMetricsForDpi(Fixed[Index], 96));
         for (Index = 0; Index < ARRAYSIZE(ClassicScaledBorders); ++Index)
         {
-            INT ExpectedBorder = Classic
-                ? ScaleRound(pGetSystemMetricsForDpi(ClassicScaledBorders[Index], 96), Dpis[Dpi])
-                : pGetSystemMetricsForDpi(ClassicScaledBorders[Index], 96);
+            INT BorderUnit = Classic ? max(1, ScaleRound(1, Dpis[Dpi])) : 1;
+            INT ExpectedBorder = pGetSystemMetricsForDpi(ClassicScaledBorders[Index], 96) * BorderUnit;
             ok(pGetSystemMetricsForDpi(ClassicScaledBorders[Index], Dpis[Dpi]) == ExpectedBorder,
                "border metric %d at %u DPI (classic=%d) is %d, expected %d\n", ClassicScaledBorders[Index],
                Dpis[Dpi], Classic, pGetSystemMetricsForDpi(ClassicScaledBorders[Index], Dpis[Dpi]), ExpectedBorder);

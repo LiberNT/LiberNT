@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     DPI-aware pure-GDI hard-edge geometry drawing for Classic edges and controls
  * COPYRIGHT:   Copyright 2026 LiberNT Team
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #pragma once

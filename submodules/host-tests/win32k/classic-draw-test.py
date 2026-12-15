@@ -3,6 +3,7 @@
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Pure-GDI Classic HiDPI hard-edge geometry regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT Team
+# COPYRIGHT:   Copyright 2026 Earzu Chan
 import argparse
 import pathlib
 import subprocess

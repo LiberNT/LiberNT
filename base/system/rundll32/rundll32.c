@@ -1,6 +1,7 @@
 /*
  * ReactOS rundll32
  * Copyright (C) 2003-2004 ReactOS Team
+ * Copyright 2026 Earzu Chan
  *
  * COPYRIGHT:       See COPYING in the top level directory
  * PROJECT:         ReactOS rundll32.exe

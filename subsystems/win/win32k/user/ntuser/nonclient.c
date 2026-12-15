@@ -1,5 +1,6 @@
 /*
  * COPYRIGHT:        See COPYING in the top level directory
+ * COPYRIGHT:        Copyright 2026 Earzu Chan
  * PROJECT:          ReactOS Win32k subsystem
  * PURPOSE:          Miscellaneous User functions
  * FILE:             win32ss/user/ntuser/nonclient.c

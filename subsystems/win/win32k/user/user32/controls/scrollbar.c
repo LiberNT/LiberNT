@@ -3,6 +3,7 @@
  * - ScrollBar control
  *
  * Copyright 2001 Casper S. Hornstrup
+ * Copyright 2026 Earzu Chan
  * Copyright 2003 Thomas Weidenmueller
  * Copyright 2003 Filip Navara
  *

@@ -3,6 +3,7 @@
  * - Various drawing functions
  *
  * Copyright 2001 Casper S. Hournstroup
+ * Copyright 2026 Earzu Chan
  * Copyright 2003 Andrew Greenwood
  * Copyright 2003 Filip Navara
  * Copyright 2009 Matthias Kupfer
