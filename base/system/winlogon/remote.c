@@ -359,6 +359,34 @@ UnlockForClient(
     _In_ PWLSESSION Session,
     _In_ BOOL bLocked);
 
+/*
+ * The client names the account it signed in with and the session names the
+ * account signed in at the console. The same account can be spelled in more
+ * than one way: the domain a client sends may be empty, "." or the machine
+ * name, and a user may be given as a UPN. Compare the accounts themselves, as
+ * AccountSid does, so a client of the console user is not refused for how it
+ * spelled the name.
+ */
+static
+BOOL
+SameAccount(
+    _In_ PWLSESSION Session,
+    _In_ PREMOTE_CONSOLE_MESSAGE Message)
+{
+    UCHAR SessionSid[SECURITY_MAX_SID_SIZE], MessageSid[SECURITY_MAX_SID_SIZE];
+
+    if (!Session->UserName)
+        return FALSE;
+    if (!_wcsicmp(Session->UserName, Message->UserName) &&
+        (!Session->Domain || !Message->Domain[0] || !_wcsicmp(Session->Domain, Message->Domain)))
+    {
+        return TRUE;
+    }
+    return GetSessionUserSid(Session, SessionSid, sizeof(SessionSid)) &&
+           AccountSid(Message->UserName, Message->Domain, MessageSid) &&
+           EqualSid((PSID)SessionSid, (PSID)MessageSid);
+}
+
 static
 DWORD
 ConnectRemote(
@@ -395,8 +423,7 @@ ConnectRemote(
         /* TODO: sign in a client while the console sign-in screen is open */
         return ERROR_NOT_SUPPORTED;
     }
-    if (!Session->UserName || _wcsicmp(Session->UserName, Message->UserName) ||
-        (Session->Domain && Message->Domain[0] && _wcsicmp(Session->Domain, Message->Domain)))
+    if (!SameAccount(Session, Message))
     {
         /* TODO: offer to sign out the user of the console, as Windows 11 does */
         return ERROR_ACCESS_DENIED;
