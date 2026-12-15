@@ -97,26 +97,22 @@ static void HamburgerRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
+    int top, bottom;
+    TmRailItemSpan(-1, (int)_countof(s_rail), rc.bottom - rc.top, g_app.dpi, &top, &bottom);
     r->left = rc.left + S(6);
-    r->top = rc.top + S(4);
+    r->top = rc.top + top;
     r->right = r->left + S(36);
-    r->bottom = r->top + S(36);
+    r->bottom = rc.top + bottom;
 }
 
 static void RailItemRect(HWND hwnd, int i, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    /* settings pinned to bottom */
-    r->bottom = rc.bottom - S(8);
-    r->top = r->bottom - S(36);
-    if (i < (int)_countof(s_rail))
-    {
-        int top, bottom;
-        TmRailItemSpan(i, (int)_countof(s_rail), rc.top + S(46), r->top, S(40), S(4), &top, &bottom);
-        r->top = top;
-        r->bottom = bottom;
-    }
+    int top, bottom;
+    TmRailItemSpan(i, (int)_countof(s_rail), rc.bottom - rc.top, g_app.dpi, &top, &bottom);
+    r->top = rc.top + top;
+    r->bottom = rc.top + bottom;
     r->left = rc.left + S(6);
     r->right = rc.left + RailW() - S(6);
 }
@@ -685,7 +681,9 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
         HamburgerRect(hwnd, &ham);
         if (s_hotRail == 100)
             FillRoundRect(dc, ham, g_t.railHover, CLR_NONE, S(4));
-        RECT hg = { ham.left + S(9), ham.top + S(9), ham.right - S(9), ham.bottom - S(9) };
+        int hamHalf = TmRailGlyphHalf(ham.bottom - ham.top, S(9));
+        RECT hg = { (ham.left + ham.right) / 2 - hamHalf, (ham.top + ham.bottom) / 2 - hamHalf,
+                    (ham.left + ham.right) / 2 + hamHalf, (ham.top + ham.bottom) / 2 + hamHalf };
         DrawGlyph(dc, hg, IC_HAMBURGER, g_t.textMain);
 
         int nItems = (int)_countof(s_rail) + 1;   /* + settings */
@@ -751,7 +749,10 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
                 DrawTextClip(dc, pg->Title(), tr, g_t.fTitle, g_t.textMain,
                              DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         }
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, hr.left, hr.top, hr.right, hr.bottom);
         s_strip.Paint(dc);
+        RestoreDC(dc, saved);
     }
 }
 

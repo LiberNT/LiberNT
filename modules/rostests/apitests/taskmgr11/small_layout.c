@@ -11,41 +11,44 @@
 static void
 CheckRail(int ClientHeight, int Dpi)
 {
-    int Top = MulDiv(46, Dpi, 96), Pitch = MulDiv(40, Dpi, 96), Gap = MulDiv(4, Dpi, 96);
-    int Settings = ClientHeight - MulDiv(8, Dpi, 96) - MulDiv(36, Dpi, 96);
-    int ItemTop, ItemBottom, Previous = Top, Glyph, i;
+    int Top, Bottom, Previous = 0, Smallest = ClientHeight, Overlaps = 0, i;
 
-    for (i = 0; i < 8; i++)
+    for (i = -1; i <= 8; i++)
     {
-        TmRailItemSpan(i, 8, Top, Settings, Pitch, Gap, &ItemTop, &ItemBottom);
-        Glyph = 2 * TmRailGlyphHalf(ItemBottom - ItemTop, MulDiv(8, Dpi, 96));
-        ok(ItemTop >= Previous, "%d px at %d DPI: page %d starts at %d, above %d\n", ClientHeight, Dpi, i, ItemTop, Previous);
-        ok(ItemBottom > ItemTop, "%d px at %d DPI: page %d is empty\n", ClientHeight, Dpi, i);
-        ok(Glyph > 0 && Glyph <= ItemBottom - ItemTop, "%d px at %d DPI: page %d has a %d px glyph\n", ClientHeight, Dpi, i, Glyph);
-        Previous = ItemBottom;
+        TmRailItemSpan(i, 8, ClientHeight, Dpi, &Top, &Bottom);
+        if (Top < Previous)
+            Overlaps++;
+        if (Bottom - Top < Smallest)
+            Smallest = Bottom - Top;
+        Previous = Bottom;
     }
-    ok(Previous <= Settings, "%d px at %d DPI: the last page ends at %d, Settings starts at %d\n", ClientHeight, Dpi, Previous, Settings);
+    ok(Overlaps == 0 && Previous <= ClientHeight && Smallest >= 16,
+       "%d px at %d DPI: %d overlaps, the last button ends at %d, the lowest button has %d px\n",
+       ClientHeight, Dpi, Overlaps, Previous, Smallest);
+    ok(TmRailGlyphHalf(Smallest, MulDiv(8, Dpi, 96)) >= 8, "%d px at %d DPI: the glyphs are too small\n", ClientHeight, Dpi);
 }
 
 START_TEST(small_layout)
 {
     static const int Widths[] = { 320, 120, 80, 110, 100, 100 };
     static const int Minimums[] = { 200, 70, 60, 80, 80, 80 };
-    int Fitted[6], Total, Sum, i;
+    int Fitted[6], Total, Sum, Top, Bottom, Dpi, i;
 
     ok_int(TmFrameSize(640, 1920), 640);
     ok_int(TmFrameSize(640, 600), 600);
     ok_int(TmFrameSize(640, 0), 640);
 
-    ok_int(TmRailItemPitch(400, 8, 40), 40);
-    ok_int(TmRailItemPitch(280, 8, 40), 35);
-    ok_int(TmRailItemPitch(100, 8, 40), 12);
-    ok_int(TmRailItemPitch(-5, 8, 40), 1);
-    CheckRail(560, 96);
-    CheckRail(400, 96);
-    CheckRail(432, 144);
-    CheckRail(360, 144);
-    CheckRail(320, 192);
+    TmRailItemSpan(-1, 8, 560, 96, &Top, &Bottom);
+    ok(Top == 4 && Bottom == 40, "menu button at %d-%d\n", Top, Bottom);
+    TmRailItemSpan(7, 8, 560, 96, &Top, &Bottom);
+    ok(Top == 326 && Bottom == 362, "last page at %d-%d\n", Top, Bottom);
+    TmRailItemSpan(8, 8, 560, 96, &Top, &Bottom);
+    ok(Top == 516 && Bottom == 552, "Settings at %d-%d\n", Top, Bottom);
+    for (Dpi = 96; Dpi <= 480; Dpi += 24)
+    {
+        for (i = 200; i <= 2160; i += 8)
+            CheckRail(i, Dpi);
+    }
 
     ok_int(TmClampScroll(50, 300, 400), 0);
     ok_int(TmClampScroll(500, 500, 400), 100);
