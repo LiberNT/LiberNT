@@ -109,6 +109,10 @@ struct _DXGKRNL_CDD_CAPTURE;
 extern NTKERNELAPI PVOID MmSystemRangeStart;
 #endif
 
+NTSYSAPI VOID NTAPI RtlRbInsertNodeEx(_Inout_ PRTL_RB_TREE Tree, _In_opt_ PRTL_BALANCED_NODE Parent,
+                                      _In_ BOOLEAN Right, _Out_ PRTL_BALANCED_NODE Node);
+NTSYSAPI VOID NTAPI RtlRbRemoveNode(_Inout_ PRTL_RB_TREE Tree, _Inout_ PRTL_BALANCED_NODE Node);
+
 /* adapter.c flushes the TLB/store buffer after (re)mapping framebuffer pages
  * using the x86 intrinsics __invlpg/_mm_mfence. Provide ARM64 equivalents:
  * a full system DSB for the fence (cache maintenance completes only at a DSB,
@@ -2001,6 +2005,9 @@ typedef struct _DXGKRNL_GPUVA_RANGE
      */
     LIST_ENTRY                  RangeListEntry;
 
+    /* Linkage in DXGKRNL_PROCESS->GpuVaRangeTree while on that list. */
+    RTL_BALANCED_NODE           RangeTreeNode;
+
 } DXGKRNL_GPUVA_RANGE, *PDXGKRNL_GPUVA_RANGE;
 
 /* Pool tag for GPU VA range objects. */
@@ -2012,9 +2019,9 @@ typedef struct _DXGKRNL_GPUVA_RANGE
  * still executing out of it.
  *
  * The pin deliberately does NOT live on DXGKRNL_GPUVA_RANGE.  Every mapping
- * transaction rebuilds the range list from clones (GpuVaCloneList /
+ * transaction rebuilds the ranges it touches from clones (GpuVaCloneSpan /
  * GpuVaReplaceSpan), so a count stored on a range object is silently reset
- * by the next unrelated map, which both loses the protection and makes the
+ * by the next map next to it, which both loses the protection and makes the
  * matching unpin underflow.  Pins are a property of the submission, so they
  * are tracked separately and survive any reshaping of the range list.
  *
@@ -2263,6 +2270,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaRangeList;
+    /* The same ranges, indexed by address. */
+    RTL_RB_TREE                 GpuVaRangeTree;
     /*
      * Live submission pins (DXGKRNL_GPUVA_PIN), unordered.
      * Protected by GpuVaLock.
