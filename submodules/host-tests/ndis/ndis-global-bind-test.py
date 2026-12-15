@@ -61,6 +61,7 @@ PREFIX = r'''
 #define ExAllocatePoolWithTag(t, n, g) malloc(n)
 #define ExAllocatePool(t, n) malloc(n)
 #define ExFreePoolWithTag(p, g) free(p)
+#define ExFreePool(p) free(p)
 #define wcslen TestWcslen
 #define wcscpy TestWcscpy
 #define wcscat TestWcscat
