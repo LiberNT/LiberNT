@@ -230,12 +230,23 @@ static void Fails(int Multiple)
 }
 static void NotAttached(int Multiple) { NoAttach = 1; Fails(Multiple); }
 static void NotConnected(int Multiple) { NoRequest = 1; Fails(Multiple); }
-static void Refused(int Multiple) { Refuse = 1; Fails(Multiple); }
+static void Refused(int Multiple)
+{
+    Refuse = 1;
+    Start(Multiple);
+    if (!NT_SUCCESS(Add(0))) Fail("a device whose port refuses the connection is not added");
+    Check(1);
+    DestroyPortDriver(Pdo[0].AttachedDevice);
+    Check(0);
+}
 static void SecondRefused(int Multiple)
 {
     Refuse = 2;
     Start(Multiple);
-    if (!NT_SUCCESS(Add(0)) || NT_SUCCESS(Add(1))) Fail("the status is wrong");
+    if (!NT_SUCCESS(Add(0)) || !NT_SUCCESS(Add(1))) Fail("a device is not added");
+    if (Connected != 1) Fail("the device that works is not connected any more");
+    Check(2);
+    DestroyPortDriver(Pdo[1].AttachedDevice);
     if (Connected != 1) Fail("the device that works is not connected any more");
     Check(1);
 }
