@@ -169,6 +169,40 @@ CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width,
     Stop(&Process);
 }
 
+static BOOL CALLBACK
+FindLeftmostChild(HWND Window, LPARAM Param)
+{
+    RECT Child;
+
+    if (GetParent(Window) == Frame && IsWindowVisible(Window))
+    {
+        GetWindowRect(Window, &Child);
+        MapWindowPoints(NULL, Frame, (POINT *)&Child, 2);
+        if (Child.left < *(LONG *)Param)
+            *(LONG *)Param = Child.left;
+    }
+    return TRUE;
+}
+
+static VOID
+CheckRailToggle(VOID)
+{
+    LONG Left[3] = { MAXLONG, MAXLONG, MAXLONG };
+    int i, Children;
+
+    for (i = 0; i < 3; i++)
+    {
+        if (i)
+            SendMessageW(Frame, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(24, 16));
+        Children = 0;
+        EnumChildWindows(Frame, CheckChild, (LPARAM)&Children);
+        ok(Children >= 1, "the page is not visible\n");
+        EnumChildWindows(Frame, FindLeftmostChild, (LPARAM)&Left[i]);
+    }
+    ok(Left[1] != Left[0], "the menu button did not move the page from %ld\n", Left[0]);
+    ok_long(Left[2], Left[0]);
+}
+
 static VOID
 CheckChanges(const RECT *Work)
 {
@@ -181,6 +215,9 @@ CheckChanges(const RECT *Work)
     if (Frame)
     {
         ShowWindow(Frame, SW_SHOWNORMAL);
+        SetWindowPos(Frame, NULL, Work->left, Work->top, 640, 432, SWP_NOZORDER | SWP_NOACTIVATE);
+        CheckRailToggle();
+
         SetWindowPos(Frame, NULL, Work->left, Work->top, 640, Height, SWP_NOZORDER | SWP_NOACTIVATE);
         SendMessageW(Frame, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
         CheckInside(Work, "after a display change");

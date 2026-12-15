@@ -9,6 +9,7 @@
 
 #define TM_FRAME_MIN_WIDTH   640
 #define TM_FRAME_MIN_HEIGHT  400
+#define TM_PAGE_MIN_WIDTH    240
 
 static inline int TmFrameSize(int wanted, int available)
 {
@@ -49,6 +50,27 @@ static inline void TmRailItemSpan(int index, int count, int height, int dpi, int
     }
     if (gap > fitted / 8) gap = fitted / 8;
     *bottom = *top + fitted - gap;
+}
+
+static inline int TmRailWidth(int expanded, int width, int dpi)
+{
+    int rail = MulDiv(width < MulDiv(704, dpi, 96) ? 170 : 210, dpi, 96);
+
+    if (!expanded || width - rail < MulDiv(TM_PAGE_MIN_WIDTH, dpi, 96))
+        return MulDiv(48, dpi, 96);
+    return rail;
+}
+
+static inline void TmHeaderSpan(int expanded, int width, int dpi, LONG *left, LONG *right)
+{
+    *left = TmRailWidth(expanded, width, dpi);
+    *right = width;
+}
+
+static inline void TmPageSpan(int expanded, int width, int dpi, LONG *left, LONG *right)
+{
+    *left = TmRailWidth(expanded, width, dpi);
+    *right = width - MulDiv(4, dpi, 96);
 }
 
 static inline int TmRailGlyphHalf(int itemHeight, int half)
