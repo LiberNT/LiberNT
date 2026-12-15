@@ -16,17 +16,17 @@ static PFN_DWMPDXGETWINDOWSHAREDSURFACE pDwmpDxGetWindowSharedSurface;
 static PFN_DWMPDXUPDATEWINDOWSHAREDSURFACE pDwmpDxUpdateWindowSharedSurface;
 
 static BOOL
-RequestFrame(HWND Window, LUID Luid, HANDLE *Surface, ULONGLONG *OpenId, HRESULT *Result)
+RequestFrame(HWND Window, LUID Luid, HANDLE *Surface, ULONGLONG *Id, ULONGLONG *OpenId, HRESULT *Result)
 {
     HANDLE NewSurface = NULL;
-    ULONGLONG NewId = 0;
     UINT Format = 0;
 
-    *Result = pDwmpDxGetWindowSharedSurface(Window, Luid, NULL, DWM_DX_REDIRECTION_GDI_SURFACE, &Format, &NewSurface, &NewId);
+    *Id = 0;
+    *Result = pDwmpDxGetWindowSharedSurface(Window, Luid, NULL, DWM_DX_REDIRECTION_GDI_SURFACE, &Format, &NewSurface, Id);
     if (FAILED(*Result) || *Result == S_FALSE)
         return FALSE;
-    if (NewId != 0)
-        *OpenId = NewId;
+    if (*Id != 0)
+        *OpenId = *Id;
     if (NewSurface == NULL)
         return FALSE;
     *Surface = NewSurface;
@@ -42,7 +42,7 @@ START_TEST(refused_redirected_blt)
     D3DKMT_DESTROYDEVICE DestroyDevice;
     D3DKMT_PRESENT Present;
     HANDLE Surface = NULL;
-    ULONGLONG FirstId, OpenId = 0;
+    ULONGLONG FirstId, Id, OpenId = 0;
     RECT Client;
     LUID Luid;
     HWND Window = NULL;
@@ -80,22 +80,22 @@ START_TEST(refused_redirected_blt)
         goto close;
     }
 
-    if (!RequestFrame(Window, Luid, &Surface, &OpenId, &hr))
+    if (!RequestFrame(Window, Luid, &Surface, &Id, &OpenId, &hr))
     {
         skip("no GDI redirection surface for the window: 0x%08lX\n", (unsigned long)hr);
         goto cancel;
     }
-    FirstId = OpenId;
+    FirstId = Id;
     ok(FirstId != 0, "an issued update must have an id\n");
     if (FirstId == 0)
         goto close;
 
-    if (!RequestFrame(Window, Luid, &Surface, &OpenId, &hr))
+    if (!RequestFrame(Window, Luid, &Surface, &Id, &OpenId, &hr))
     {
         ok(FALSE, "asking again before the frame is sent gave no surface: 0x%08lX\n", (unsigned long)hr);
         goto cancel;
     }
-    ok(OpenId == FirstId, "asking again must return the same frame, got %I64x after %I64x\n", OpenId, FirstId);
+    ok(Id == FirstId, "asking again must return the same frame, got %I64x after %I64x\n", Id, FirstId);
 
     memset(&CreateDevice, 0, sizeof(CreateDevice));
     CreateDevice.hAdapter = Open.hAdapter;
@@ -117,32 +117,32 @@ START_TEST(refused_redirected_blt)
     Status = D3DKMTPresent(&Present);
     ok(!NT_SUCCESS(Status), "a present without a source must be refused, got 0x%08lX\n", (unsigned long)Status);
 
-    if (!RequestFrame(Window, Luid, &Surface, &OpenId, &hr))
+    if (!RequestFrame(Window, Luid, &Surface, &Id, &OpenId, &hr))
     {
         ok(FALSE, "the window must accept a new frame after a refused one, got 0x%08lX\n", (unsigned long)hr);
         goto destroy;
     }
-    ok(OpenId == FirstId, "a refused frame must stay open, got %I64x after %I64x\n", OpenId, FirstId);
+    ok(Id == FirstId, "a refused frame must stay open, got %I64x after %I64x\n", Id, FirstId);
 
     hr = pDwmpDxUpdateWindowSharedSurface(Window, OpenId, DWM_DX_REDIRECTION_GDI_SURFACE | DWM_DX_UPDATE_CANCEL, NULL, NULL);
     ok(hr == S_OK, "cancel returned 0x%08lX\n", (unsigned long)hr);
-    if (!RequestFrame(Window, Luid, &Surface, &OpenId, &hr))
+    if (!RequestFrame(Window, Luid, &Surface, &Id, &OpenId, &hr))
     {
         ok(FALSE, "a frame after a cancelled one returned 0x%08lX\n", (unsigned long)hr);
         goto destroy;
     }
-    ok(OpenId == FirstId, "a frame after a cancelled one has id %I64x after %I64x\n", OpenId, FirstId);
+    ok(Id == FirstId, "a frame after a cancelled one has id %I64x after %I64x\n", Id, FirstId);
     hr = pDwmpDxUpdateWindowSharedSurface(Window, OpenId, DWM_DX_REDIRECTION_GDI_SURFACE, NULL, &Client);
     ok(hr == S_OK, "update returned 0x%08lX\n", (unsigned long)hr);
     if (FAILED(hr))
         goto destroy;
-    if (!RequestFrame(Window, Luid, &Surface, &OpenId, &hr))
+    if (!RequestFrame(Window, Luid, &Surface, &Id, &OpenId, &hr))
     {
         ok(FALSE, "a frame after the update gave no surface: 0x%08lX\n", (unsigned long)hr);
         goto destroy;
     }
     ok(hr == DWM_S_GDI_REDIRECTION_SURFACE, "a frame after the update returned 0x%08lX\n", (unsigned long)hr);
-    trace("after the update: id %I64x after %I64x\n", OpenId, FirstId);
+    trace("after the update: id %I64x after %I64x\n", Id, FirstId);
 
 destroy:
     memset(&DestroyDevice, 0, sizeof(DestroyDevice));
