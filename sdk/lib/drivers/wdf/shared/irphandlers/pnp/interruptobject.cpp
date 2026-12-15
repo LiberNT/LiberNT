@@ -2023,6 +2023,7 @@ FxInterrupt::Synchronize(
         DoTraceLevelMessage(GetDriverGlobals(), TRACE_LEVEL_WARNING, TRACINGPNP,
                             "WDFINTERRUPT %p synchronized before the interrupt is connected",
                             GetHandle());
+        return _InterruptSynchronizeThunk(&params);
     }
 #endif
 
