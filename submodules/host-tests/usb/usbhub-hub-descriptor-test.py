@@ -44,7 +44,7 @@ typedef struct { UCHAR bDescriptorLength, bDescriptorType, bNumberOfPorts; USHOR
 typedef struct { UCHAR PhysicalPortNumber, PortLabelNumber; USHORT VidOverride, PidOverride; ULONG PortAttributes; } USB_EXTPORT_INFORMATION_0;
 typedef struct { ULONG NumberOfPorts; USB_EXTPORT_INFORMATION_0 Port[255]; } USB_EXTHUB_INFORMATION_0, *PUSB_EXTHUB_INFORMATION_0;
 typedef struct { union { ULONG AsUlong32; } PortStatus; PDEVICE_OBJECT DeviceObject; USB_CONNECTION_STATUS ConnectionStatus; ULONG PortAttributes; ULONG LogFlags; BOOLEAN SynthConnectPending; UCHAR Reserved[3]; } USBHUB_PORT_DATA, *PUSBHUB_PORT_DATA;
-typedef struct { struct { USHORT bcdUSB; } HubDeviceDescriptor; PUSB_HUB_DESCRIPTOR HubDescriptor; PUSBHUB_PORT_DATA PortData; } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
+typedef struct { struct { USHORT bcdUSB; } HubDeviceDescriptor; PUSB_HUB_DESCRIPTOR HubDescriptor; PUSBHUB_PORT_DATA PortData; ULONG PortDataCount; } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
 static int Outstanding, Fail, Stale;
 static PVOID ExAllocatePoolWithTag(int Type, size_t Size, ULONG Tag) { Outstanding++; return calloc(1, Size); }
