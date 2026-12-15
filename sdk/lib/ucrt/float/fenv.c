@@ -529,8 +529,14 @@ static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
         default: cw |= X87_PC_64; break;
     }
     if (ctl[0] & FENV_X_AFFINE) cw |= X87_IC;
-    __setcw((unsigned short)cw);
+    /* Write status before control: the x87 redelivers a still-pending
+     * exception at the next instruction that is not a control read, so a
+     * control-word write ahead of the status update can re-raise the very
+     * exception the write sequence is about to clear.  The status update
+     * itself is safe because fnstenv masks every exception before the
+     * fldenv that installs the new status word executes. */
     __setsw((unsigned short)bits_from_flags(stat[0]));
+    __setcw((unsigned short)cw);
 
     if (has_sse2())
         __setcsr(csr_from_sse_ctl(ctl[1], stat[1]));

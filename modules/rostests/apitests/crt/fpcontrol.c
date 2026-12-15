@@ -12,6 +12,7 @@
 #include <apitest.h>
 #include <xmmintrin.h>
 #include <float.h>
+#include <fenv.h>
 #include <stdlib.h>
 #include <pseh/pseh2.h>
 
@@ -469,6 +470,7 @@ static int RunUnitCase(unsigned int Case)
         case 15: case 16: case 17: break;
         case 18: case 19: break;
         case 20: case 21: case 22: case 23: break;
+        case 24: case 25: case 26: break;
         default: return 42;
     }
 
@@ -510,6 +512,57 @@ static int RunUnitCase(unsigned int Case)
         Mxcsr |= 0x1f80;
         Mxcsr &= (Case == 3 || Case == 10) ? ~0x0200u : ~0x1000u;
         WriteMxcsrRaw(Mxcsr);
+    }
+
+    if (Case >= 24 && Case <= 26)
+    {
+        /* feclearexcept/feholdexcept after a caught fault: does the call itself
+           survive, and does it suppress redelivery */
+        volatile double az4 = 0.0;
+        unsigned short Cwz4 = X87ReadCw();
+        DWORD zcode4 = 0;
+        fenv_t held;
+
+        Cwz4 |= 0x3f;
+        Cwz4 &= ~(unsigned short)0x04;
+        X87WriteCw(Cwz4);
+        _SEH2_TRY
+        {
+#if defined(_MSC_VER) && defined(_M_IX86)
+            __asm {
+                fnclex
+                fld1
+                fdiv qword ptr [az4]
+                fnop
+            }
+#else
+            __asm__ __volatile__(
+                "fnclex\n\t"
+                "fld1\n\t"
+                "fdivl %0\n\t"
+                "fnop"
+                :: "m" (az4) : "memory");
+#endif
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            zcode4 = _SEH2_GetExceptionCode();
+            if (Case == 24)
+                feclearexcept(FE_ALL_EXCEPT);
+            else if (Case == 25)
+                feholdexcept(&held);
+            else
+            {
+                feclearexcept(FE_ALL_EXCEPT);
+                volatile double q26 = az4 + 1.0;
+                (void)q26;
+            }
+        }
+        _SEH2_END;
+
+        if (zcode4 != STATUS_FLOAT_DIVIDE_BY_ZERO)
+            return (int)(0x80 | (zcode4 & 0x7f));
+        return 10;
     }
 
     if (Case >= 20 && Case <= 23)
@@ -926,6 +979,9 @@ void Test_exceptions(void)
             { 21, "catch-cwsw-exit" },
             { 22, "catch-swedit-exit" },
             { 23, "catch-realclear-exit" },
+            { 24, "catch-clearexcept-exit" },
+            { 25, "catch-holdexcept-exit" },
+            { 26, "catch-clearexcept-x87after" },
         };
         unsigned int k;
 
