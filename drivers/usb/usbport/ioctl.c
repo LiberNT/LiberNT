@@ -82,8 +82,10 @@ static NTSTATUS USBPORT_DumpStart(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
     Transfer->DumpContext = DumpContext;
     Transfer->TransferParameters.TransferBufferLength = Length;
     Transfer->TransferParameters.TransferFlags = USBPORT_TRANSFER_FLAG_DUMP | USBD_SHORT_TRANSFER_OK | (DirectionIn ? USBD_TRANSFER_DIRECTION_IN : 0);
+    Transfer->TransferParameters.Reserved2 = DumpContext->ActiveStreamId;
     if (SetupPacket != NULL)
     {
+        ASSERT(DumpContext->ActiveStreamId == 0);
         Transfer->TransferParameters.SetupPacket = *SetupPacket;
     }
 
@@ -136,23 +138,19 @@ static VOID USBPORT_DumpReportFailure(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _I
         Address = DumpContext->BulkInEndpointAddress;
     else if (Endpoint == DumpContext->BulkOutEndpoint)
         Address = DumpContext->BulkOutEndpointAddress;
+    else if (Endpoint == DumpContext->DataOutEndpoint)
+        Address = DumpContext->DataOutEndpointAddress;
 
     DPRINT1("USBPORT: dump transfer on endpoint 0x%02x (%s, %lu bytes) failed 0x%08lx, USBD status 0x%08lx, %lu bytes done\n", Address, DirectionIn ? "in" : "out", Length, Status, (ULONG)DumpContext->TransferStatus, DumpContext->CompletedLength);
 }
 
-static NTSTATUS USBPORT_DumpSubmit(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket, _In_ BOOLEAN DirectionIn, _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ PHYSICAL_ADDRESS PhysicalAddress, _In_ BOOLEAN UsePhysicalAddress, _In_ ULONG Length)
+static NTSTATUS USBPORT_DumpFinish(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket, _In_ BOOLEAN DirectionIn, _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN ShortOk, _In_opt_ PUSBPORT_DUMP_CONTEXT StatusContext)
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PUSBPORT_REGISTRATION_PACKET Packet;
-    NTSTATUS Status;
+    BOOLEAN StatusFirst = FALSE;
+    NTSTATUS Status = STATUS_SUCCESS;
     ULONG Timeout;
-
-    Status = USBPORT_DumpStart(DumpContext, Endpoint, SetupPacket, DirectionIn, Buffer, PhysicalAddress, UsePhysicalAddress, Length);
-    if (!NT_SUCCESS(Status))
-    {
-        USBPORT_DumpReportFailure(DumpContext, Endpoint, SetupPacket, DirectionIn, Length, Status);
-        return Status;
-    }
 
     FdoExtension = DumpContext->FdoExtension;
     Packet = &FdoExtension->MiniPortInterface->Packet;
@@ -164,12 +162,17 @@ static NTSTATUS USBPORT_DumpSubmit(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ 
             break;
         }
 
+        /* Completions arrive in order: one more poll after the status arrived picks up data the device did take */
+        if (StatusFirst)
+            break;
+        StatusFirst = (StatusContext != NULL) && (InterlockedCompareExchange(&StatusContext->Completed, 0, 0) != 0);
+
         KeStallExecutionProcessor(1);
     }
 
-    if (Timeout == ROS_DUMP_POLL_ITERATIONS)
+    if (InterlockedCompareExchange(&DumpContext->Completed, 0, 0) == 0)
     {
-        Status = STATUS_IO_TIMEOUT;
+        Status = StatusFirst ? STATUS_CANCELLED : STATUS_IO_TIMEOUT;
 
         /* The miniport still owns the transfer; restarting the pipe makes it drop and complete it before the memory is used again */
         if (Packet->SetEndpointStatus != NULL)
@@ -182,11 +185,13 @@ static NTSTATUS USBPORT_DumpSubmit(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ 
         if (Status == STATUS_UNSUCCESSFUL)
             Status = STATUS_IO_DEVICE_ERROR;
     }
-    else if (DumpContext->CompletedLength != Length)
+    else if ((DumpContext->CompletedLength > Length) || (!ShortOk && (DumpContext->CompletedLength != Length)))
     {
         Status = STATUS_DEVICE_DATA_ERROR;
     }
 
+    if (Status == STATUS_CANCELLED)
+        return Status;
     if (!NT_SUCCESS(Status))
     {
         USBPORT_DumpReportFailure(DumpContext, Endpoint, SetupPacket, DirectionIn, Length, Status);
@@ -195,12 +200,27 @@ static NTSTATUS USBPORT_DumpSubmit(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ 
         return Status;
     }
 
-    if (DirectionIn && (Length != 0) && !UsePhysicalAddress)
+    if (DirectionIn && (Length != 0))
     {
+        ASSERT(Buffer != NULL);
         RtlCopyMemory(Buffer, DumpContext->BounceBuffer, Length);
     }
 
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS USBPORT_DumpSubmit(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT Endpoint, _In_opt_ PUSB_DEFAULT_PIPE_SETUP_PACKET SetupPacket, _In_ BOOLEAN DirectionIn, _Inout_updates_bytes_opt_(Length) PVOID Buffer, _In_ PHYSICAL_ADDRESS PhysicalAddress, _In_ BOOLEAN UsePhysicalAddress, _In_ ULONG Length)
+{
+    NTSTATUS Status;
+
+    Status = USBPORT_DumpStart(DumpContext, Endpoint, SetupPacket, DirectionIn, Buffer, PhysicalAddress, UsePhysicalAddress, Length);
+    if (!NT_SUCCESS(Status))
+    {
+        USBPORT_DumpReportFailure(DumpContext, Endpoint, SetupPacket, DirectionIn, Length, Status);
+        return Status;
+    }
+
+    return USBPORT_DumpFinish(DumpContext, Endpoint, SetupPacket, DirectionIn, Buffer, Length, FALSE, NULL);
 }
 
 static NTSTATUS NTAPI USBPORT_DumpTransfer(_In_ PVOID Context, _In_ BOOLEAN DirectionIn, _In_reads_bytes_(Length) PVOID Buffer, _In_ ULONG Length)
@@ -217,8 +237,56 @@ static NTSTATUS NTAPI USBPORT_DumpTransfer(_In_ PVOID Context, _In_ BOOLEAN Dire
 static NTSTATUS NTAPI USBPORT_DumpTransferPhysical(_In_ PVOID Context, _In_ PHYSICAL_ADDRESS Buffer, _In_ ULONG Length)
 {
     PUSBPORT_DUMP_CONTEXT DumpContext = Context;
+    NTSTATUS Status;
 
-    return USBPORT_DumpSubmit(DumpContext, DumpContext->BulkOutEndpoint, NULL, FALSE, NULL, Buffer, TRUE, Length);
+    if (DumpContext->StatusContext == NULL)
+        return USBPORT_DumpSubmit(DumpContext, DumpContext->BulkOutEndpoint, NULL, FALSE, NULL, Buffer, TRUE, Length);
+
+    DumpContext->ActiveStreamId = DumpContext->DataOutStreamId;
+    Status = USBPORT_DumpStart(DumpContext, DumpContext->DataOutEndpoint, NULL, FALSE, NULL, Buffer, TRUE, Length);
+    DumpContext->ActiveStreamId = 0;
+    if (!NT_SUCCESS(Status))
+    {
+        USBPORT_DumpReportFailure(DumpContext, DumpContext->DataOutEndpoint, NULL, FALSE, Length, Status);
+        return Status;
+    }
+    return USBPORT_DumpFinish(DumpContext, DumpContext->DataOutEndpoint, NULL, FALSE, NULL, Length, FALSE, DumpContext->StatusContext);
+}
+
+static NTSTATUS NTAPI USBPORT_DumpStartStatusRead(_In_ PVOID Context, _In_ ULONG Length)
+{
+    PUSBPORT_DUMP_CONTEXT DumpContext = Context;
+    PUSBPORT_DUMP_CONTEXT StatusContext = DumpContext->StatusContext;
+    PHYSICAL_ADDRESS PhysicalAddress;
+    NTSTATUS Status;
+
+    ASSERT(StatusContext != NULL);
+
+    PhysicalAddress.QuadPart = 0;
+    StatusContext->ActiveStreamId = DumpContext->StatusStreamId;
+    Status = USBPORT_DumpStart(StatusContext, DumpContext->BulkInEndpoint, NULL, TRUE, StatusContext->BounceBuffer, PhysicalAddress, FALSE, Length);
+    if (NT_SUCCESS(Status))
+        StatusContext->TransferHeld = TRUE;
+    else
+        USBPORT_DumpReportFailure(DumpContext, DumpContext->BulkInEndpoint, NULL, TRUE, Length, Status);
+    return Status;
+}
+
+static NTSTATUS NTAPI USBPORT_DumpFinishStatusRead(_In_ PVOID Context, _Out_writes_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _Out_ PULONG ReturnedLength)
+{
+    PUSBPORT_DUMP_CONTEXT DumpContext = Context;
+    PUSBPORT_DUMP_CONTEXT StatusContext = DumpContext->StatusContext;
+    NTSTATUS Status;
+
+    ASSERT(StatusContext != NULL);
+
+    *ReturnedLength = 0;
+    if ((DumpContext->BulkInEndpoint == NULL) || !StatusContext->TransferHeld || (Length > PAGE_SIZE))
+        return STATUS_DEVICE_NOT_READY;
+    Status = USBPORT_DumpFinish(StatusContext, DumpContext->BulkInEndpoint, NULL, TRUE, Buffer, Length, TRUE, NULL);
+    if (NT_SUCCESS(Status))
+        *ReturnedLength = StatusContext->CompletedLength;
+    return Status;
 }
 
 static NTSTATUS USBPORT_DumpControl(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ UCHAR RequestType, _In_ UCHAR Request, _In_ USHORT Value, _In_ USHORT Index)
@@ -252,11 +320,38 @@ static VOID USBPORT_DumpClearHalt(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
 {
     UCHAR Address;
 
-    ASSERT((Endpoint == DumpContext->BulkInEndpoint) || (Endpoint == DumpContext->BulkOutEndpoint));
+    /* A stalled status read has no control pipe of its own: the prepare routine clears that halt */
+    if (DumpContext->ControlEndpoint == NULL)
+        return;
 
-    Address = (Endpoint == DumpContext->BulkInEndpoint) ? DumpContext->BulkInEndpointAddress : DumpContext->BulkOutEndpointAddress;
+    ASSERT((Endpoint == DumpContext->BulkInEndpoint) || (Endpoint == DumpContext->BulkOutEndpoint) || (Endpoint == DumpContext->DataOutEndpoint));
+
+    if (Endpoint == DumpContext->DataOutEndpoint)
+        Address = DumpContext->DataOutEndpointAddress;
+    else
+        Address = (Endpoint == DumpContext->BulkInEndpoint) ? DumpContext->BulkInEndpointAddress : DumpContext->BulkOutEndpointAddress;
     USBPORT_DumpResetPipe(DumpContext, Endpoint);
     (VOID)USBPORT_DumpControl(DumpContext, USBPORT_DUMP_RT_STANDARD_ENDPOINT_OUT, USB_REQUEST_CLEAR_FEATURE, USB_FEATURE_ENDPOINT_STALL, Address);
+}
+
+static NTSTATUS USBPORT_DumpClearStreamHalts(_In_ PUSBPORT_DUMP_CONTEXT DumpContext)
+{
+    UCHAR Addresses[] = {DumpContext->DataOutEndpointAddress, DumpContext->BulkInEndpointAddress, DumpContext->BulkOutEndpointAddress};
+    NTSTATUS Status;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Addresses); Index++)
+    {
+        Status = USBPORT_DumpControl(DumpContext, USBPORT_DUMP_RT_STANDARD_ENDPOINT_OUT, USB_REQUEST_CLEAR_FEATURE, USB_FEATURE_ENDPOINT_STALL, Addresses[Index]);
+        if (NT_SUCCESS(Status))
+            continue;
+        if (DumpContext->TransferStatus != USBD_STATUS_STALL_PID)
+            return Status;
+
+        /* A device that refuses the request has nothing to clear: the unit reset that follows proves whether its pipes work */
+        USBPORT_DumpResetPipe(DumpContext, DumpContext->ControlEndpoint);
+    }
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
@@ -266,7 +361,7 @@ static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
     PUSBPORT_REGISTRATION_PACKET Packet;
     NTSTATUS Status;
 
-    if ((DumpContext->ControlEndpoint == NULL) || (DumpContext->BulkInEndpoint == NULL) || (DumpContext->BulkOutEndpoint == NULL))
+    if ((DumpContext->ControlEndpoint == NULL) || (DumpContext->BulkInEndpoint == NULL) || (DumpContext->BulkOutEndpoint == NULL) || ((DumpContext->StatusContext != NULL) && (DumpContext->DataOutEndpoint == NULL)))
         return STATUS_DEVICE_NOT_CONNECTED;
 
     FdoExtension = DumpContext->FdoExtension;
@@ -279,6 +374,10 @@ static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
     USBPORT_DumpResetPipe(DumpContext, DumpContext->ControlEndpoint);
     USBPORT_DumpResetPipe(DumpContext, DumpContext->BulkInEndpoint);
     USBPORT_DumpResetPipe(DumpContext, DumpContext->BulkOutEndpoint);
+    USBPORT_DumpResetPipe(DumpContext, DumpContext->DataOutEndpoint);
+
+    if (DumpContext->StatusContext != NULL)
+        return USBPORT_DumpClearStreamHalts(DumpContext);
 
     /* Bulk-Only Mass Storage Reset. */
     Status = USBPORT_DumpControl(DumpContext, USBPORT_DUMP_RT_CLASS_INTERFACE_OUT, USBPORT_DUMP_BULK_RESET_DEVICE, 0, DumpContext->InterfaceNumber);
@@ -387,6 +486,8 @@ VOID USBPORT_DetachDumpEndpoint(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, _
         DumpContext->BulkInEndpoint = NULL;
     if (DumpContext->BulkOutEndpoint == Endpoint)
         DumpContext->BulkOutEndpoint = NULL;
+    if (DumpContext->DataOutEndpoint == Endpoint)
+        DumpContext->DataOutEndpoint = NULL;
 }
 
 /* Called with EndpointListSpinLock held: a reset device keeps its interface endpoints under a new handle and default pipe. */
@@ -414,6 +515,7 @@ VOID USBPORT_RetargetDumpContext(_Inout_opt_ PUSBPORT_DUMP_CONTEXT DumpContext, 
     {
         DumpContext->BulkInEndpoint = NULL;
         DumpContext->BulkOutEndpoint = NULL;
+        DumpContext->DataOutEndpoint = NULL;
     }
 }
 
@@ -422,6 +524,8 @@ VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext)
     if (DumpContext == NULL)
         return;
 
+    ASSERT((DumpContext->StatusContext == NULL) || (DumpContext->StatusContext->StatusContext == NULL));
+    USBPORT_FreeDumpContext(DumpContext->StatusContext);
     if (DumpContext->BounceBuffer != NULL)
     {
         MmFreeContiguousMemorySpecifyCache(DumpContext->BounceBuffer, PAGE_SIZE, MmNonCached);
@@ -475,9 +579,13 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     PUSBPORT_DEVICE_HANDLE DeviceHandle;
     PUSBPORT_PIPE_HANDLE BulkInPipe;
     PUSBPORT_PIPE_HANDLE BulkOutPipe;
+    PUSBPORT_PIPE_HANDLE DataOutPipe;
     PUSBPORT_ENDPOINT ControlEndpoint;
     PUSBPORT_ENDPOINT BulkInEndpoint;
     PUSBPORT_ENDPOINT BulkOutEndpoint;
+    PUSBPORT_ENDPOINT DataOutEndpoint = NULL;
+    PUSBPORT_DUMP_CONTEXT StatusContext = NULL;
+    PUSBPORT_DUMP_CONTEXT OldStatusContext;
     KIRQL OldIrql;
 
     if ((Interface == NULL) || (Interface->Version != ROS_USB_DUMP_INTERFACE_VERSION) || (Interface->Size < sizeof(*Interface)) || (Interface->DeviceHandle == NULL) || (Interface->BulkInPipe == NULL) || (Interface->BulkOutPipe == NULL))
@@ -489,7 +597,8 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     DeviceHandle = Interface->DeviceHandle;
     BulkInPipe = Interface->BulkInPipe;
     BulkOutPipe = Interface->BulkOutPipe;
-    if (!USBPORT_ValidatePipeHandle(DeviceHandle, BulkInPipe) || !USBPORT_ValidatePipeHandle(DeviceHandle, BulkOutPipe))
+    DataOutPipe = Interface->DataOutPipe;
+    if (!USBPORT_ValidatePipeHandle(DeviceHandle, BulkInPipe) || !USBPORT_ValidatePipeHandle(DeviceHandle, BulkOutPipe) || ((DataOutPipe != NULL) && !USBPORT_ValidatePipeHandle(DeviceHandle, DataOutPipe)))
     {
         DPRINT1("USBPORT: dump interface pipe validation failed: device %p in %p out %p\n", DeviceHandle, BulkInPipe, BulkOutPipe);
         return STATUS_INVALID_PARAMETER;
@@ -501,6 +610,13 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     if ((ControlEndpoint == NULL) || (BulkInEndpoint == NULL) || (BulkOutEndpoint == NULL) || (BulkInEndpoint->FdoDevice == NULL) || (BulkInEndpoint->FdoDevice != BulkOutEndpoint->FdoDevice) || (BulkInEndpoint->FdoDevice != ControlEndpoint->FdoDevice) || (BulkInEndpoint->EndpointProperties.TransferType != USBPORT_TRANSFER_TYPE_BULK) || (BulkOutEndpoint->EndpointProperties.TransferType != USBPORT_TRANSFER_TYPE_BULK) || (BulkInEndpoint->EndpointProperties.Direction == USBPORT_TRANSFER_DIRECTION_OUT) || (BulkOutEndpoint->EndpointProperties.Direction != USBPORT_TRANSFER_DIRECTION_OUT))
     {
         return STATUS_INVALID_DEVICE_STATE;
+    }
+
+    if (DataOutPipe != NULL)
+    {
+        DataOutEndpoint = DataOutPipe->Endpoint;
+        if ((DataOutEndpoint == NULL) || (DataOutEndpoint == BulkOutEndpoint) || (DataOutEndpoint->FdoDevice != BulkInEndpoint->FdoDevice) || (DataOutEndpoint->EndpointProperties.TransferType != USBPORT_TRANSFER_TYPE_BULK) || (DataOutEndpoint->EndpointProperties.Direction != USBPORT_TRANSFER_DIRECTION_OUT))
+            return STATUS_INVALID_DEVICE_STATE;
     }
 
     FdoExtension = BulkInEndpoint->FdoDevice->DeviceExtension;
@@ -517,14 +633,35 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
             return STATUS_INSUFFICIENT_RESOURCES;
         FdoExtension->Aux.DumpContext = DumpContext;
     }
+    if (DataOutPipe != NULL)
+    {
+        StatusContext = USBPORT_AllocateDumpContext(FdoExtension);
+        if (StatusContext == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
     if ((DumpContext->DeviceHandle != NULL) && (DumpContext->BulkInEndpoint != NULL) && (DumpContext->BulkOutEndpoint != NULL) &&
         ((DumpContext->DeviceHandle != DeviceHandle) || (DumpContext->BulkInEndpoint != BulkInEndpoint) || (DumpContext->BulkOutEndpoint != BulkOutEndpoint)))
     {
         KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+        USBPORT_FreeDumpContext(StatusContext);
         return STATUS_DEVICE_BUSY;
     }
+    OldStatusContext = DumpContext->StatusContext;
+    if ((OldStatusContext == NULL) || (StatusContext == NULL))
+    {
+        DumpContext->StatusContext = StatusContext;
+        StatusContext = NULL;
+    }
+    else
+    {
+        OldStatusContext = NULL;
+    }
+    DumpContext->DataOutEndpoint = DataOutEndpoint;
+    DumpContext->DataOutEndpointAddress = Interface->DataOutEndpointAddress;
+    DumpContext->DataOutStreamId = (DataOutPipe != NULL) ? DataOutPipe->StreamId : 0;
+    DumpContext->StatusStreamId = BulkInPipe->StreamId;
     DumpContext->DeviceHandle = DeviceHandle;
     DumpContext->ControlEndpoint = ControlEndpoint;
     DumpContext->BulkInEndpoint = BulkInEndpoint;
@@ -533,6 +670,8 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     DumpContext->BulkInEndpointAddress = Interface->BulkInEndpointAddress;
     DumpContext->BulkOutEndpointAddress = Interface->BulkOutEndpointAddress;
     KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    USBPORT_FreeDumpContext(StatusContext);
+    USBPORT_FreeDumpContext(OldStatusContext);
 
     Interface->Version = ROS_USB_DUMP_INTERFACE_VERSION;
     Interface->Size = sizeof(*Interface);
@@ -540,6 +679,8 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     Interface->Prepare = USBPORT_DumpPrepare;
     Interface->Transfer = USBPORT_DumpTransfer;
     Interface->TransferPhysical = USBPORT_DumpTransferPhysical;
+    Interface->StartStatusRead = (DataOutPipe != NULL) ? USBPORT_DumpStartStatusRead : NULL;
+    Interface->FinishStatusRead = (DataOutPipe != NULL) ? USBPORT_DumpFinishStatusRead : NULL;
     return STATUS_SUCCESS;
 }
 
