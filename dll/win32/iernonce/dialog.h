@@ -22,8 +22,6 @@ class ProgressDlg : public CDialogImpl<ProgressDlg>
 private:
     HWND m_hListBox;
     HFONT m_hBoldFont;
-    HBITMAP m_hArrowBmp;
-    BITMAP m_ArrowBmp;
     INT m_PointedItem;
 
 public:
