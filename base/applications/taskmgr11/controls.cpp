@@ -66,7 +66,7 @@ int BtnStrip::LayoutRight(const RECT& area, int gap)
     int y = area.top + ((area.bottom - area.top) - h) / 2;
     for (int i = b.n - 1; i >= 0; i--)
     {
-        int w = BtnMeasure(b[i]);
+        int w = (compact && b[i].icon != IC_NONE) ? S(36) : BtnMeasure(b[i]);
         x -= w;
         b[i].r.left = x;
         b[i].r.right = x + w;
@@ -135,7 +135,7 @@ void BtnStrip::Paint(HDC dc)
             FillRoundRect(dc, btn.r, fill, border, S(4));
 
         int cx = btn.r.left + S(12);
-        if (btn.style == BS_ICONONLY)
+        if (btn.style == BS_ICONONLY || (compact && btn.icon != IC_NONE))
         {
             RECT gr = { btn.r.left + S(10), btn.r.top + S(8),
                         btn.r.right - S(10), btn.r.bottom - S(8) };
