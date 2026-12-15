@@ -516,6 +516,68 @@ TestLocalApicRegisters(VOID)
     DeleteGuest(&Guest);
 }
 
+/* The guest and its owner both see what the other one wrote to the system call MSRs */
+static
+VOID
+TestSyscallMsrs(VOID)
+{
+    static const UCHAR Write[] =
+    {
+        0x66, 0xB9, 0x83, 0x00, 0x00, 0xC0, /* mov ecx, C0000083h (CSTAR) */
+        0x66, 0xB8, 0x34, 0x12, 0xF0, 0xDE, /* mov eax, DEF01234h */
+        0x66, 0xBA, 0xBC, 0x7A, 0x00, 0x00, /* mov edx, 00007ABCh */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x82, 0x00, 0x00, 0xC0, /* mov ecx, C0000082h (LSTAR) */
+        0x66, 0xB8, 0x44, 0x33, 0x22, 0x11, /* mov eax, 11223344h */
+        0x66, 0xBA, 0xFF, 0x7F, 0x00, 0x00, /* mov edx, 00007FFFh */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x83, 0x00, 0x00, 0xC0, /* mov ecx, C0000083h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC6,                   /* mov esi, eax */
+        0x66, 0x89, 0xD7,                   /* mov edi, edx */
+        0x66, 0xB9, 0x82, 0x00, 0x00, 0xC0, /* mov ecx, C0000082h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC3,                   /* mov ebx, eax */
+        0x66, 0x89, 0xD5,                   /* mov ebp, edx */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Read[] =
+    {
+        0x66, 0xB9, 0x83, 0x00, 0x00, 0xC0, /* mov ecx, C0000083h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC6,                   /* mov esi, eax */
+        0x66, 0x89, 0xD7,                   /* mov edi, edx */
+        0xF4                                /* hlt */
+    };
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, FALSE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Write, sizeof(Write));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRsi), (int)0xDEF01234);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRdi), 0x7ABC);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbx), 0x11223344);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbp), 0x7FFF);
+    ok(GetRegister(&Guest, WHvX64RegisterCstar) == 0x00007ABCDEF01234ULL, "CSTAR is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterCstar));
+    ok(GetRegister(&Guest, WHvX64RegisterLstar) == 0x00007FFF11223344ULL, "LSTAR is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterLstar));
+
+    ok_hr(SetRegister(&Guest, WHvX64RegisterCstar, 0x0000111122223333ULL), S_OK);
+    LoadCode(&Guest, Read, sizeof(Read));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRsi), 0x22223333);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRdi), 0x1111);
+    ok(GetRegister(&Guest, WHvX64RegisterLstar) == 0x00007FFF11223344ULL, "LSTAR is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterLstar));
+
+    DeleteGuest(&Guest);
+}
+
 START_TEST(RunVirtualProcessor)
 {
     BOOL Present = FALSE;
@@ -536,4 +598,5 @@ START_TEST(RunVirtualProcessor)
     TestCpuidStates();
     TestUnmap();
     TestLocalApicRegisters();
+    TestSyscallMsrs();
 }
