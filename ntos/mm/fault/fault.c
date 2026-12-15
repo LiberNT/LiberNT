@@ -668,7 +668,8 @@ RetryPage:
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite ||
                                                ((MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) &&
-                                                Vad->WriteWatchBits == NULL)));
+                                                Vad->WriteWatchBits == NULL &&
+                                                !MiResetTestPageLocked(Space, PageVa))));
             MI_ATOMIC_ADD64(&Space->TransitionFaults, 1);
             MI_COUNT_EVENT(MmTransitionCount, 1);
             break;

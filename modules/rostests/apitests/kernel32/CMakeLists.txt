@@ -18,6 +18,7 @@ list(APPEND SOURCE
     LoadStringBase.c
     NamedPipeAttribute.c
     ObjectCreation.c
+    OfferVirtualMemory.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
