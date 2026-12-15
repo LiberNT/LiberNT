@@ -63,6 +63,27 @@ PackageFamilyNameFromId(
 
 LONG
 WINAPI
+GetStagedPackagePathByFullName(
+    _In_ PCWSTR PackageFullName,
+    _Inout_ UINT32 *PathLength,
+    _Out_writes_opt_(*PathLength) PWSTR Path)
+{
+    UINT32 Length = 0;
+
+    if (!PackageFullName || !PathLength || (*PathLength && !Path))
+        return ERROR_INVALID_PARAMETER;
+    if (!*PackageFullName)
+        return ERROR_MORE_DATA;
+
+    /* Validate the identity without changing the caller's path or length.
+     * There is no staged package repository yet. */
+    if (PackageIdFromFullName(PackageFullName, 0, &Length, NULL) != ERROR_INSUFFICIENT_BUFFER)
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_NOT_FOUND;
+}
+
+LONG
+WINAPI
 OpenPackageInfoByFullName(
     _In_ PCWSTR PackageFullName,
     _Reserved_ const UINT32 Reserved,

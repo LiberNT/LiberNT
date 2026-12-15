@@ -673,6 +673,7 @@
 @ stdcall -version=0x600+ GetQueuedCompletionStatusEx(ptr ptr long ptr long long)
 @ stdcall GetShortPathNameA(str ptr long)
 @ stdcall GetShortPathNameW(wstr ptr long)
+@ stdcall -version=0x603+ GetStagedPackagePathByFullName(wstr ptr wstr) kernelbase.GetStagedPackagePathByFullName
 @ stdcall GetStartupInfoA(ptr)
 @ stdcall GetStartupInfoW(ptr)
 @ stdcall -thunk GetStdHandle(long) kernelbase.GetStdHandle

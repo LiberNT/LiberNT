@@ -15,6 +15,33 @@ typedef LONG (WINAPI *PFN_CLOSE)(PACKAGE_INFO_REFERENCE);
 
 static const WCHAR MicrosoftPublisher[] = L"CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
 
+typedef LONG (WINAPI *PFN_STAGED_PATH)(PCWSTR, UINT32 *, PWSTR);
+
+static VOID TestStagedPackagePath(HMODULE Kernel32)
+{
+    static const WCHAR Missing[] = L"LiberNT.NoSuchPackage_1.0.0.0_x64__8wekyb3d8bbwe";
+    PFN_STAGED_PATH Query = (PFN_STAGED_PATH)GetProcAddress(Kernel32, "GetStagedPackagePathByFullName");
+    WCHAR Buffer[8] = { L'X' };
+    UINT32 Length = 0;
+
+    ok(Query != NULL, "kernel32 lacks GetStagedPackagePathByFullName\n");
+    if (!Query)
+        return;
+
+    ok_long(Query(NULL, &Length, NULL), ERROR_INVALID_PARAMETER);
+    ok_long(Query(Missing, NULL, NULL), ERROR_INVALID_PARAMETER);
+    ok_long(Query(L"", &Length, NULL), ERROR_MORE_DATA);
+    ok_long(Query(L"not a package name", &Length, NULL), ERROR_INVALID_PARAMETER);
+    ok_long(Query(Missing, &Length, NULL), ERROR_NOT_FOUND);
+    ok_int(Length, 0);
+
+    Length = ARRAYSIZE(Buffer);
+    ok_long(Query(Missing, &Length, NULL), ERROR_INVALID_PARAMETER);
+    ok_long(Query(Missing, &Length, Buffer), ERROR_NOT_FOUND);
+    ok_int(Length, ARRAYSIZE(Buffer));
+    ok_int(Buffer[0], L'X');
+}
+
 START_TEST(PackageInfo)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -26,6 +53,8 @@ START_TEST(PackageInfo)
     PACKAGE_ID Id = { 0 };
     WCHAR Name[128];
     UINT32 Length, Size, Count;
+
+    TestStagedPackagePath(Kernel32);
 
     ok(Family && Open && Get && Close, "kernel32 lacks a package export\n");
     if (!Family || !Open || !Get || !Close)
