@@ -270,6 +270,7 @@ GpuVaFreeRange(
 {
     if (Range->Binding != NULL)
         GpuVaDereferenceBinding(Range->Binding);
+    ASSERT(!Range->Gap.Linked);
     ExFreePoolWithTag(Range, TAG_DXGK_GPUVA);
 }
 
@@ -328,16 +329,157 @@ GpuVaFindOverlapping(
     return GpuVaRangesOverlap(Range->GpuVirtualAddress, Range->SizeInBytes, Address, Size) ? Range : NULL;
 }
 
-/*
- * GpuVaFindFreeRegion
- *
- * Find a free GPU VA region of at least Size bytes within [MinAddress, MaxAddress).
- * Returns the base address on success, 0 on failure.
- *
- * Uses a first-fit algorithm scanning the sorted range list for gaps.
- *
- * Caller MUST hold Process->GpuVaLock.
- */
+static ULONGLONG
+GpuVaAlignedGapSize(
+    _In_ D3DGPU_VIRTUAL_ADDRESS Start,
+    _In_ D3DGPU_VIRTUAL_ADDRESS End)
+{
+    if (Start > MAXULONGLONG - GPUVA_RESERVATION_MASK)
+        return 0;
+    Start = GpuVaAlignUp(Start, GPUVA_RESERVATION_ALIGNMENT);
+    return End > Start ? End - Start : 0;
+}
+
+static ULONG
+GpuVaGapClass(
+    _In_ ULONGLONG Size)
+{
+    ASSERT(Size >= GPUVA_PAGE_SIZE);
+    return (ULONG)RtlFindMostSignificantBit(Size / GPUVA_PAGE_SIZE);
+}
+
+static VOID
+GpuVaUnlinkGap(
+    _In_ PDXGKRNL_PROCESS   Process,
+    _In_ PDXGKRNL_GPUVA_GAP Gap)
+{
+    if (!Gap->Linked)
+        return;
+    ASSERT(Gap->Class < DXGKRNL_GPUVA_GAP_CLASSES);
+    RtlRbRemoveNode(&Process->GpuVaGapTrees[Gap->Class], &Gap->TreeNode);
+    Gap->Linked = FALSE;
+}
+
+static VOID
+GpuVaSetGap(
+    _In_ PDXGKRNL_PROCESS       Process,
+    _In_ PDXGKRNL_GPUVA_GAP     Gap,
+    _In_ D3DGPU_VIRTUAL_ADDRESS Start,
+    _In_ D3DGPU_VIRTUAL_ADDRESS End)
+{
+    ULONGLONG Size = GpuVaAlignedGapSize(Start, End);
+    PRTL_BALANCED_NODE Node, Parent = NULL;
+    BOOLEAN Right = FALSE;
+
+    ASSERT(Start <= End);
+    GpuVaUnlinkGap(Process, Gap);
+    Gap->Start = Start;
+    Gap->End = End;
+    if (Size < GPUVA_PAGE_SIZE)
+        return;
+
+    Gap->Class = GpuVaGapClass(Size);
+    ASSERT(Gap->Class < DXGKRNL_GPUVA_GAP_CLASSES);
+    Node = Process->GpuVaGapTrees[Gap->Class].Root;
+    while (Node != NULL)
+    {
+        PDXGKRNL_GPUVA_GAP Existing = CONTAINING_RECORD(Node, DXGKRNL_GPUVA_GAP, TreeNode);
+
+        ASSERT(Existing->End <= Start || End <= Existing->Start);
+        Parent = Node;
+        Right = Existing->Start < Start;
+        Node = Right ? Node->Right : Node->Left;
+    }
+    RtlRbInsertNodeEx(&Process->GpuVaGapTrees[Gap->Class], Parent, Right, &Gap->TreeNode);
+    Gap->Linked = TRUE;
+}
+
+static PDXGKRNL_GPUVA_GAP
+GpuVaFirstGap(
+    _In_ PDXGKRNL_PROCESS       Process,
+    _In_ ULONG                  Class,
+    _In_ D3DGPU_VIRTUAL_ADDRESS Address)
+{
+    PRTL_BALANCED_NODE Node = Process->GpuVaGapTrees[Class].Root;
+    PDXGKRNL_GPUVA_GAP First = NULL;
+
+    while (Node != NULL)
+    {
+        PDXGKRNL_GPUVA_GAP Gap = CONTAINING_RECORD(Node, DXGKRNL_GPUVA_GAP, TreeNode);
+
+        if (Gap->End > Address)
+        {
+            First = Gap;
+            Node = Node->Left;
+        }
+        else
+        {
+            Node = Node->Right;
+        }
+    }
+    return First;
+}
+
+static VOID
+GpuVaJoinGap(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PLIST_ENTRY      Before,
+    _In_ PLIST_ENTRY      After)
+{
+    PDXGKRNL_GPUVA_GAP Gap = &Process->GpuVaLowestGap;
+    D3DGPU_VIRTUAL_ADDRESS Start = 0, End = MAXULONGLONG;
+
+    ASSERT(Before->Flink == After);
+    ASSERT(After->Blink == Before);
+    if (Before != &Process->GpuVaRangeList)
+    {
+        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Before, DXGKRNL_GPUVA_RANGE, RangeListEntry);
+
+        ASSERT(Range->GpuVirtualAddress <= MAXULONGLONG - Range->SizeInBytes);
+        Start = Range->GpuVirtualAddress + Range->SizeInBytes;
+        Gap = &Range->Gap;
+    }
+    if (After != &Process->GpuVaRangeList)
+        End = CONTAINING_RECORD(After, DXGKRNL_GPUVA_RANGE, RangeListEntry)->GpuVirtualAddress;
+    GpuVaSetGap(Process, Gap, Start, End);
+}
+
+static VOID
+GpuVaInitializeRanges(
+    _Out_ PDXGKRNL_PROCESS Process)
+{
+    InitializeListHead(&Process->GpuVaRangeList);
+    RtlZeroMemory(&Process->GpuVaRangeTree, sizeof(Process->GpuVaRangeTree));
+    RtlZeroMemory(&Process->GpuVaLowestGap, sizeof(Process->GpuVaLowestGap));
+    RtlZeroMemory(Process->GpuVaGapTrees, sizeof(Process->GpuVaGapTrees));
+    Process->GpuVaRangeCount = 0;
+    GpuVaJoinGap(Process, &Process->GpuVaRangeList, &Process->GpuVaRangeList);
+}
+
+/* The lowest fit in one gap, or 0. Past is set when no later gap can do better. */
+static D3DGPU_VIRTUAL_ADDRESS
+GpuVaFitInGap(
+    _In_ D3DGPU_VIRTUAL_ADDRESS Start,
+    _In_ D3DGPU_VIRTUAL_ADDRESS End,
+    _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress,
+    _In_ ULONGLONG              Size,
+    _In_ ULONGLONG              Alignment,
+    _Out_ PBOOLEAN              Past)
+{
+    D3DGPU_VIRTUAL_ADDRESS Candidate;
+
+    *Past = TRUE;
+    if (Start > MAXULONGLONG - (Alignment - 1))
+        return 0;
+    Candidate = GpuVaAlignUp(Start, Alignment);
+    if (Candidate >= MaxAddress || Size > MaxAddress - Candidate)
+        return 0;
+    if (Candidate <= End && Size <= End - Candidate)
+        return Candidate;
+    *Past = FALSE;
+    return 0;
+}
+
 static D3DGPU_VIRTUAL_ADDRESS
 GpuVaFindFreeRegion(
     _In_ PDXGKRNL_PROCESS       Process,
@@ -346,46 +488,47 @@ GpuVaFindFreeRegion(
     _In_ ULONGLONG              Size,
     _In_ ULONGLONG              Alignment)
 {
-    D3DGPU_VIRTUAL_ADDRESS Candidate;
-    PLIST_ENTRY Entry;
+    D3DGPU_VIRTUAL_ADDRESS Lowest = 0;
+    BOOLEAN Past = FALSE;
+    ULONG Class;
 
+    ASSERT(Size != 0);
     if (MinAddress < GPUVA_START_ADDRESS)
         MinAddress = GPUVA_START_ADDRESS;
 
-    Candidate = GpuVaAlignUp(MinAddress, Alignment);
-
-    for (Entry = GpuVaFirstRangeEntry(Process, Candidate);
-         Entry != &Process->GpuVaRangeList;
-         Entry = Entry->Flink)
+    if (Alignment < GPUVA_RESERVATION_ALIGNMENT)
     {
-        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
-        D3DGPU_VIRTUAL_ADDRESS RangeEnd;
+        D3DGPU_VIRTUAL_ADDRESS Start = MinAddress;
+        PLIST_ENTRY Entry;
 
-        /* If this range is entirely before our candidate, skip. */
-        if (Range->GpuVirtualAddress > MAXULONGLONG - Range->SizeInBytes)
-            return 0;
-        RangeEnd = Range->GpuVirtualAddress + Range->SizeInBytes;
-        if (RangeEnd <= Candidate)
-            continue;
+        for (Entry = GpuVaFirstRangeEntry(Process, Start); Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
+        {
+            PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
 
-        /* Check if the gap before this range fits. */
-        if (Candidate <= Range->GpuVirtualAddress && Size <= Range->GpuVirtualAddress - Candidate && Candidate <= MaxAddress && Size <= MaxAddress - Candidate)
-            return Candidate;
-
-        /* Advance candidate past this range. */
-        if (RangeEnd > MAXULONGLONG - (Alignment - 1))
-            return 0;
-        Candidate = GpuVaAlignUp(RangeEnd, Alignment);
-
-        if (Candidate >= MaxAddress || Size > MaxAddress - Candidate)
-            return 0;
+            Lowest = GpuVaFitInGap(Start, Range->GpuVirtualAddress, MaxAddress, Size, Alignment, &Past);
+            if (Past)
+                return Lowest;
+            Start = Range->GpuVirtualAddress + Range->SizeInBytes;
+        }
+        return GpuVaFitInGap(Start, MAXULONGLONG, MaxAddress, Size, Alignment, &Past);
     }
 
-    /* Check trailing gap after last range. */
-    if (Candidate <= MaxAddress && Size <= MaxAddress - Candidate)
-        return Candidate;
+    for (Class = GpuVaGapClass(max(Size, GPUVA_PAGE_SIZE)); Class < DXGKRNL_GPUVA_GAP_CLASSES; ++Class)
+    {
+        PDXGKRNL_GPUVA_GAP Gap = GpuVaFirstGap(Process, Class, MinAddress);
 
-    return 0;
+        while (Gap != NULL && (Lowest == 0 || Gap->Start < Lowest))
+        {
+            D3DGPU_VIRTUAL_ADDRESS Address = GpuVaFitInGap(max(Gap->Start, MinAddress), Gap->End, MaxAddress, Size, Alignment, &Past);
+
+            if (Address != 0 && (Lowest == 0 || Address < Lowest))
+                Lowest = Address;
+            if (Past)
+                break;
+            Gap = GpuVaFirstGap(Process, Class, Gap->End);
+        }
+    }
+    return Lowest;
 }
 
 /*
@@ -427,6 +570,8 @@ GpuVaInsertRange(
     InsertTailList(Next, &Range->RangeListEntry);
     RtlRbInsertNodeEx(&Process->GpuVaRangeTree, Parent, Right, &Range->RangeTreeNode);
     Process->GpuVaRangeCount++;
+    GpuVaJoinGap(Process, Range->RangeListEntry.Blink, &Range->RangeListEntry);
+    GpuVaJoinGap(Process, &Range->RangeListEntry, Range->RangeListEntry.Flink);
 }
 
 /* Takes a range off the sorted list and its index; the caller owns it. */
@@ -435,9 +580,13 @@ GpuVaRemoveRange(
     _In_ PDXGKRNL_PROCESS    Process,
     _In_ PDXGKRNL_GPUVA_RANGE Range)
 {
+    PLIST_ENTRY Before = Range->RangeListEntry.Blink;
+
     ASSERT(Process->GpuVaRangeCount != 0);
     ASSERT(!IsListEmpty(&Range->RangeListEntry));
+    GpuVaUnlinkGap(Process, &Range->Gap);
     RemoveEntryList(&Range->RangeListEntry);
+    GpuVaJoinGap(Process, Before, Before->Flink);
     InitializeListHead(&Range->RangeListEntry);
     RtlRbRemoveNode(&Process->GpuVaRangeTree, &Range->RangeTreeNode);
     Process->GpuVaRangeCount--;
@@ -3649,8 +3798,7 @@ DxgkGpuVaCreateProcess(
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Initialize the WDDM 2.0 GPU VA space. */
-    InitializeListHead(&Process->GpuVaRangeList);
-    RtlZeroMemory(&Process->GpuVaRangeTree, sizeof(Process->GpuVaRangeTree));
+    GpuVaInitializeRanges(Process);
     InitializeListHead(&Process->GpuVaPinList);
     ExInitializeFastMutex(&Process->GpuVaLock);
     KeInitializeMutex(&Process->PageTableFlushMutex, 0);
