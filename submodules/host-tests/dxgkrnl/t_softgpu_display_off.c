@@ -107,6 +107,22 @@ TestOffAndOn(VOID)
 }
 
 static VOID
+TestNoMemory(VOID)
+{
+    Start();
+    HostPoolFailAfter = 0;
+    HOST_CHECK_MSG(Power(PowerDeviceD3) == STATUS_SUCCESS, "the display goes off without memory for the picture");
+    HostPoolFailAfter = -1;
+    HOST_CHECK_MSG(Device.DisplayPowerOff, "the display is recorded as off without memory for the picture");
+    HOST_CHECK_MSG(All(Screen, PITCH * HEIGHT, 0x5A) && Device.Scanout == Screen, "without memory the picture stays");
+    HOST_CHECK_MSG(Power(PowerDeviceD0) == STATUS_SUCCESS && !Device.DisplayPowerOff, "the display goes on after that");
+    HOST_CHECK_MSG(All(Screen, PITCH * HEIGHT, 0x5A) && Device.Scanout == Screen, "the picture is still there after that");
+    HOST_CHECK_MSG(Power(PowerDeviceD3) == STATUS_SUCCESS && All(Screen, PITCH * HEIGHT, 0), "the next time the screen is black");
+    HOST_CHECK_MSG(Power(PowerDeviceD0) == STATUS_SUCCESS && All(Screen, PITCH * HEIGHT, 0x5A), "the next time the picture comes back");
+    HOST_CHECK(Device.Scanout == Screen && HostPoolAllocations == HostPoolFrees);
+}
+
+static VOID
 TestOtherPlatforms(VOID)
 {
     Start();
@@ -154,6 +170,7 @@ int
 main(void)
 {
     TestOffAndOn();
+    TestNoMemory();
     TestOtherPlatforms();
     TestBugcheck();
     TestStop();
