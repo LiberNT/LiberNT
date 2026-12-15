@@ -163,6 +163,7 @@ list(APPEND SOURCE
     ../crt/fpcontrol.c
     fpcontrol_set.c
     fpcontrol_reset.c
+    fpcontrol_native.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
