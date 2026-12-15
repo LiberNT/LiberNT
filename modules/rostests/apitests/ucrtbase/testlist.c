@@ -177,6 +177,7 @@ extern void func__ui64toa(void);
 extern void func_fpcontrol(void);
 extern void func_fpcontrol_set(void);
 extern void func_fpcontrol_reset(void);
+extern void func_fpcontrol_native(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -607,6 +608,7 @@ const struct test winetest_testlist[] =
     { "fpcontrol", func_fpcontrol },
     { "fpcontrol_set", func_fpcontrol_set },
     { "fpcontrol_reset", func_fpcontrol_reset },
+    { "fpcontrol_native", func_fpcontrol_native },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
