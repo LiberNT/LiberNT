@@ -266,6 +266,12 @@ NTSTATUS NTAPI AcpiInterfaceNotificationsRegister(PDEVICE_OBJECT Context, PDEVIC
 VOID NTAPI AcpiInterfaceNotificationsUnregister(PDEVICE_OBJECT Context, PDEVICE_NOTIFY_CALLBACK NotificationHandler);
 
 BOOLEAN AcpiHardwareIdContains(PPDO_DEVICE_DATA DeviceData, PCWSTR HardwareId);
+
+ULONG
+AcpiFormatCompatibleId(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Cid);
 ACPI_STATUS BuspGetCurrentResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspGetPossibleResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspSetCurrentResources(_In_ ACPI_HANDLE Handle, _In_ ACPI_BUFFER *Buffer);
