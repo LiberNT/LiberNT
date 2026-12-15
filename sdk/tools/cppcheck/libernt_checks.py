@@ -14,7 +14,6 @@
 
 import os
 import sys
-import traceback
 
 # cppcheck does not put its addons directory on sys.path for the addon
 try:
@@ -103,12 +102,10 @@ def _is_call(cfg, tok):
 
 
 
-def _first_arg_root(paren):
-    """AST root of the first argument of a call, given its '(' token."""
-    root = paren.astOperand2
-    while root is not None and root.str == ',' and root.astOperand1 is not None:
-        root = root.astOperand1
-    return root
+def _released_argument(tok):
+    args = _call_args(tok.next)
+    index = 2 if tok.str in ("HeapFree", "RtlFreeHeap") else 0
+    return args[index] if len(args) > index else None
 
 
 def _deref_of_param(tok, param_varids):
@@ -123,7 +120,7 @@ def _deref_of_param(tok, param_varids):
     return None
 
 
-def check_dangling_outparam(cfg, addon):
+def check_dangling_outparam(cfg, addon, report=None):
     for scope in _function_scopes(cfg):
         if scope.function is None:
             continue
@@ -170,12 +167,7 @@ def check_dangling_outparam(cfg, addon):
         for i, tok in enumerate(toks):
             if tok.str not in DEALLOC_FUNCTIONS or not _is_call(cfg, tok):
                 continue
-            # first argument of the call
-            lparen = tok.next
-            if lparen is None or lparen.str != '(':
-                continue
-            argstart = lparen.next
-            pid = _deref_of_param(argstart, params)
+            pid = _deref_of_param(_released_argument(tok), params)
             if pid is None or pid not in stores:
                 continue
             if i < stores[pid]:
@@ -183,14 +175,13 @@ def check_dangling_outparam(cfg, addon):
             # look for a rewrite of '*p' after the dealloc
             rewritten = False
             for tok2 in toks[i + 1:]:
-                if tok2.str in ASSIGNMENT_OPS and tok2.astOperand1 is not None:
-                    if _deref_of_param(tok2.astOperand1, params) == pid:
-                        rewritten = True
-                        break
+                if tok2.str in ASSIGNMENT_OPS and _deref_of_param(tok2.astOperand1, params) == pid:
+                    rewritten = True
+                    break
             if rewritten:
                 continue
             var = params[pid]
-            cppcheckdata.reportError(
+            (report or cppcheckdata.reportError)(
                 tok, 'error',
                 "Memory stored to out-parameter '*%s' is freed inside the function without the out-parameter being reset; the caller receives a dangling pointer" % (var.nameToken.str if var.nameToken else '?'),
                 addon, 'danglingOutParam')
@@ -212,6 +203,95 @@ def _label_definitions(toks):
     return labels
 
 
+def _variable_by_varid(cfg):
+    result = {}
+    for var in cfg.variables:
+        if var.nameToken is not None and var.nameToken.varId is not None:
+            result[var.nameToken.varId] = var
+    return result
+
+
+def _in_unevaluated_operand(tok):
+    node = tok
+    while node.astParent is not None:
+        parent = node.astParent
+        if parent.str in ('sizeof', 'alignof', '_Alignof', 'typeof', 'decltype'):
+            return True
+        if (parent.str == '(' and parent.astOperand1 is not None
+                and parent.astOperand1.str in ('sizeof', 'alignof', '_Alignof', 'typeof', 'decltype')):
+            return True
+        node = parent
+    return False
+
+
+def _array_content_use(tok):
+    parent = tok.astParent
+    return (parent is not None and parent.str == '[' and parent.astOperand1 is tok
+            and tok.previous is not None and tok.previous.str not in ('char', 'short', 'int', 'long', 'float', 'double', 'void'))
+
+
+def _flatten_args(node):
+    if node is None:
+        return []
+    if node.str == ',':
+        return _flatten_args(node.astOperand1) + _flatten_args(node.astOperand2)
+    return [node]
+
+
+def _call_args(lparen):
+    return _flatten_args(lparen.astOperand2)
+
+
+def _arg_varid(node):
+    while node is not None:
+        if node.varId is not None:
+            return node.varId
+        if node.astOperand1 is not None and node.str in ('&', '*', '(', ')'):
+            node = node.astOperand1
+            continue
+        return None
+    return None
+
+
+def _is_zero(node):
+    return node is not None and node.str in ('0', "'\\0'")
+
+
+def _is_sizeof_var(node, vid):
+    if node is None:
+        return False
+    if node.str == 'sizeof' and node.astOperand1 is not None:
+        return _arg_varid(node.astOperand1) == vid
+    if (node.str == '(' and node.astOperand1 is not None and node.astOperand1.str == 'sizeof'
+            and node.astOperand2 is not None):
+        return _arg_varid(node.astOperand2) == vid
+    return False
+
+
+def _overwrite_write_positions(toks):
+    """Indexes where memset or an NT zero-memory helper overwrites a whole local object."""
+    positions = {}
+    zero_names = {'RtlSecureZeroMemory', 'SecureZeroMemory', 'RtlZeroMemory', 'ZeroMemory'}
+    for i, tok in enumerate(toks):
+        if tok.str not in zero_names and tok.str != 'memset':
+            continue
+        if not _is_call(None, tok) or tok.next is None or tok.next.str != '(':
+            continue
+        args = _call_args(tok.next)
+        if tok.str in zero_names:
+            if len(args) != 2:
+                continue
+            dest, size = args
+        else:
+            if len(args) != 3 or not _is_zero(args[1]):
+                continue
+            dest, size = args[0], args[2]
+        vid = _arg_varid(dest)
+        if vid is not None and _is_sizeof_var(size, vid):
+            positions.setdefault(vid, []).append(i)
+    return positions
+
+
 def _writes_and_reads(toks, cfg):
     """Classify tokens by varId into write positions and read positions.
 
@@ -221,8 +301,15 @@ def _writes_and_reads(toks, cfg):
     """
     writes = {}
     reads = {}
+    variables = _variable_by_varid(cfg)
+    overwrite_writes = _overwrite_write_positions(toks)
+    for vid, positions in overwrite_writes.items():
+        writes.setdefault(vid, []).extend(positions)
     for i, tok in enumerate(toks):
         if tok.varId is None:
+            continue
+        if tok.next is not None and tok.next.isSplittedVarDeclEq:
+            # cppcheck represents an initialized declaration as a declaration plus an assignment.
             continue
         vid = tok.varId
         is_write = False
@@ -254,11 +341,16 @@ def _writes_and_reads(toks, cfg):
         if is_write:
             writes.setdefault(vid, []).append(i)
         else:
+            var = variables.get(vid)
+            if _in_unevaluated_operand(tok):
+                continue
+            if var is not None and var.isArray and not _array_content_use(tok):
+                continue
             reads.setdefault(vid, []).append(i)
     return writes, reads
 
 
-def check_uninit_goto_cleanup(cfg, addon):
+def check_uninit_goto_cleanup(cfg, addon, report=None):
     for scope in _function_scopes(cfg):
         toks = list(_tokens_in_scope(cfg, scope))
         if not toks:
@@ -279,6 +371,7 @@ def check_uninit_goto_cleanup(cfg, addon):
             continue
 
         writes, reads = _writes_and_reads(toks, cfg)
+        zeroed = _overwrite_write_positions(toks)
 
         # the window a cleanup label reaches ends at the first return at its depth
         depths = [0] * len(toks)
@@ -290,7 +383,7 @@ def check_uninit_goto_cleanup(cfg, addon):
             if tok.str == '{':
                 depth += 1
 
-        def window_end(lidx):
+        def window_end(lidx, depths=depths, toks=toks):
             ldepth = depths[lidx]
             for j in range(lidx + 1, len(toks)):
                 if toks[j].str == 'return' and depths[j] <= ldepth:
@@ -301,10 +394,10 @@ def check_uninit_goto_cleanup(cfg, addon):
         local_varids = set()
         varnames = {}
         for var in cfg.variables:
-            if var.isLocal and not var.isArgument and var.scope is not None and var.scope.Id == scope.Id:
-                if var.nameToken is not None:
-                    local_varids.add(var.nameToken.varId)
-                    varnames[var.nameToken.varId] = var.nameToken.str
+            if (var.isLocal and not var.isArgument and var.scope is not None
+                    and var.scope.Id == scope.Id and var.nameToken is not None):
+                local_varids.add(var.nameToken.varId)
+                varnames[var.nameToken.varId] = var.nameToken.str
 
         reported = set()
         for gidx, lidx, lname in forward:
@@ -325,9 +418,14 @@ def check_uninit_goto_cleanup(cfg, addon):
                 if any(lidx < p < first_read for p in wpos):
                     continue
                 rtok = toks[first_read]
-                cppcheckdata.reportError(
-                    rtok, 'error',
-                    "Variable '%s' is read after label '%s', which a forward goto reaches before any write to the variable; the cleanup path uses it uninitialized" % (varnames.get(vid, '?'), lname),
+                direct_test = (depths[first_read] == depths[lidx] and
+                               [t.str for t in toks[first_read - 2:first_read]] == ['if', '('] and
+                               rtok.next and rtok.next.str in ('.', '->'))
+                skipped_zero = any(gidx < pos < lidx for pos in zeroed.get(vid, []))
+                level = 'error' if direct_test and skipped_zero else 'warning'
+                (report or cppcheckdata.reportError)(
+                    rtok, level,
+                    f"Cleanup reads '{varnames.get(vid, '?')}' after a goto to '{lname}' can skip initialization",
                     addon, 'uninitGotoCleanup')
                 reported.add(vid)
 
@@ -364,14 +462,15 @@ def _helper_free_functions(cfg):
                 lparen = tok.next
                 if lparen is None or lparen.str != '(':
                     continue
-                root = _first_arg_root(lparen)
+                root = _released_argument(tok)
                 if root is not None and root.varId is not None:
-                    if root.varId in arg_varids or root.varId in alias_of:
+                    first = scope.function.argument.get(1)
+                    if first and first.nameToken and alias_of.get(root.varId, root.varId) == first.nameToken.varId:
                         result[scope.className] = True
     return result
 
 
-def check_loop_iterator_uaf(cfg, addon):
+def check_loop_iterator_uaf(cfg, addon, report=None):
     freeing_helpers = _helper_free_functions(cfg)
     dealloc_names = DEALLOC_FUNCTIONS | set(freeing_helpers)
 
@@ -431,7 +530,7 @@ def check_loop_iterator_uaf(cfg, addon):
         if incr_root is not None:
             written = set()
 
-            def scan_incr(node):
+            def scan_incr(node, written=written, incr_reads=incr_reads):
                 if node is None:
                     return
                 if node.str in ASSIGNMENT_OPS and node.astOperand1 is not None:
@@ -461,14 +560,29 @@ def check_loop_iterator_uaf(cfg, addon):
             if tok.str in dealloc_names and _is_call(cfg, tok):
                 lparen2 = tok.next
                 if lparen2 is not None and lparen2.str == '(':
-                    root = _first_arg_root(lparen2)
+                    root = _released_argument(tok)
                     if root is not None and root.varId is not None and root.varId in incr_reads:
-                        found[root.varId] = tok
+                        found.setdefault(root.varId, []).append(tok)
             if tok == body_end:
                 break
             tok = tok.next
-        for vid, ftok in found.items():
-            cppcheckdata.reportError(
+
+        def exits_before_increment(ftok):
+            innermost = ftok.scope
+            if innermost is None or innermost.bodyEnd is None:
+                return False
+            cur = ftok.next
+            while cur is not None and cur != innermost.bodyEnd:
+                if cur.str == 'break' and cur.scope is innermost:
+                    return True
+                cur = cur.next
+            return False
+
+        for ftoks in found.values():
+            ftok = next((candidate for candidate in ftoks if not exits_before_increment(candidate)), None)
+            if ftok is None:
+                continue
+            (report or cppcheckdata.reportError)(
                 ftok, 'error',
                 'Loop iterator is deallocated in the loop body but read again in the loop increment; use a next-pointer captured before the removal',
                 addon, 'loopIteratorUaf')
@@ -477,21 +591,20 @@ def check_loop_iterator_uaf(cfg, addon):
 ADDON = 'libernt_checks'
 
 
+def run_checks(dumpfile, report=None):
+    data = cppcheckdata.CppcheckData(dumpfile)
+    configurations = data.configurations
+    if not configurations:
+        raise ValueError("cppcheck produced no configuration for " + dumpfile)
+    for cfg in configurations:
+        for check in (check_dangling_outparam, check_uninit_goto_cleanup, check_loop_iterator_uaf):
+            check(cfg, ADDON, report)
+
+
 def main():
-    parser = cppcheckdata.ArgumentParser()
-    args = parser.parse_args()
+    args = cppcheckdata.ArgumentParser().parse_args()
     for dumpfile in args.dumpfile:
-        try:
-            data = cppcheckdata.CppcheckData(dumpfile)
-        except Exception:
-            sys.stderr.write('libernt_checks: cannot load %s:\n%s\n' % (dumpfile, traceback.format_exc()))
-            continue
-        for cfg in data.configurations:
-            for check in (check_dangling_outparam, check_uninit_goto_cleanup, check_loop_iterator_uaf):
-                try:
-                    check(cfg, ADDON)
-                except Exception:
-                    sys.stderr.write('libernt_checks: %s failed on %s:\n%s\n' % (check.__name__, dumpfile, traceback.format_exc()))
+        run_checks(dumpfile)
     sys.exit(cppcheckdata.EXIT_CODE)
 
 

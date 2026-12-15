@@ -1,18 +1,16 @@
-#!/usr/bin/env python3
 # PROJECT:     LiberNT build tool tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 # PURPOSE:     Positive and negative controls for the LiberNT cppcheck customization
 # COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
 
 import importlib.util
-import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("libernt_checks", HERE / "libernt_checks.py")
@@ -33,17 +31,8 @@ def run_checks(testcase, source):
             [CPPCHECK, "--dump", "--platform=win64", "--quiet", str(src)],
             check=True, capture_output=True)
         reports = []
-        original = cppcheckdata.reportError
-        cppcheckdata.reportError = lambda location, severity, message, addon, errorId, extra='': \
-            reports.append((errorId, location.linenr))
-        try:
-            data = cppcheckdata.CppcheckData(str(src) + ".dump")
-            for cfg in data.configurations:
-                libernt_checks.check_dangling_outparam(cfg, "libernt_checks")
-                libernt_checks.check_uninit_goto_cleanup(cfg, "libernt_checks")
-                libernt_checks.check_loop_iterator_uaf(cfg, "libernt_checks")
-        finally:
-            cppcheckdata.reportError = original
+        libernt_checks.run_checks(str(src) + ".dump",
+                                  lambda tok, level, msg, addon, rule: reports.append((rule, tok.linenr)))
         return reports
 
 
@@ -186,6 +175,114 @@ out_free_sids:
 }
 """
 
+GOTO_CLEANUP_NEGATIVE_STACK_COMPARE = """
+void ExFreePool(void *p);
+void *ExAllocatePool2(unsigned long flags, unsigned long bytes, unsigned long tag);
+
+int capture(int x)
+{
+    char StackBuffer[128];
+    char *Captured = StackBuffer;
+    if (!x)
+        goto Done;
+    Captured = ExAllocatePool2(0, 100, 0);
+Done:
+    if (Captured != StackBuffer)
+        ExFreePool(Captured);
+    return 0;
+}
+"""
+
+GOTO_CLEANUP_NEGATIVE_SECURE_ZERO = """
+void RtlSecureZeroMemory(void *p, unsigned long n);
+
+int wipe(int x)
+{
+    char Credential[64];
+    if (!x)
+        goto Failed;
+    Credential[0] = 1;
+Failed:
+    RtlSecureZeroMemory(Credential, sizeof(Credential));
+    return Credential[0];
+}
+"""
+
+GOTO_CLEANUP_NEGATIVE_MEMSET = """
+void *memset(void *p, int c, unsigned long n);
+
+int wipe_memset(int x)
+{
+    char Credential[64];
+    if (!x)
+        goto Failed;
+    Credential[0] = 1;
+Failed:
+    memset(Credential, 0, sizeof(Credential));
+    return Credential[0];
+}
+"""
+
+GOTO_CLEANUP_NEGATIVE_RTL_ZERO_ARRAY = """
+void RtlZeroMemory(void *p, unsigned long n);
+
+int zero_array(int x)
+{
+    void *Entries[2];
+    if (!x)
+        goto done;
+    Entries[0] = 0;
+done:
+    RtlZeroMemory(Entries, sizeof(Entries));
+    return Entries[0] != 0;
+}
+"""
+
+GOTO_CLEANUP_NEGATIVE_SIZEOF = """
+typedef struct _DATA { int entries[4]; } DATA;
+
+int measure(int x)
+{
+    DATA data;
+    unsigned long size = 0;
+    if (!x)
+        goto done;
+    data.entries[0] = 1;
+done:
+    size = sizeof(data.entries[0]);
+    return (int)size;
+}
+"""
+
+GOTO_CLEANUP_POSITIVE_ARRAY_INDEX = """
+int read_array(int x)
+{
+    char buf[10];
+    if (!x)
+        goto done;
+    buf[0] = 1;
+done:
+    if (buf[0])
+        return 1;
+    return 0;
+}
+"""
+
+GOTO_CLEANUP_NEGATIVE_DECLARATION_INIT_AFTER_LABEL = """
+void use(int x);
+
+int declared_after_label(int x)
+{
+    if (!x)
+        goto done;
+    use(x);
+done:
+    int y = x + 1;
+    use(y);
+    return y;
+}
+"""
+
 LOOP_UAF_INLINE = """
 typedef struct NODE { struct NODE *pNext; int flags; } NODE;
 void free(void *p);
@@ -267,6 +364,25 @@ void process_macro_safe(void)
 }
 """
 
+LOOP_UAF_NEGATIVE_BREAK = """
+typedef struct NODE { struct NODE *pNext; int flags; } NODE;
+void free(void *p);
+static NODE *head;
+
+void remove_one(NODE *match)
+{
+    NODE *pCurrent;
+    for (pCurrent = head; pCurrent != 0; pCurrent = pCurrent->pNext)
+    {
+        if (pCurrent == match)
+        {
+            free(pCurrent);
+            break;
+        }
+    }
+}
+"""
+
 
 @unittest.skipUnless(CPPCHECK, "cppcheck binary not available")
 class AddonControlTests(unittest.TestCase):
@@ -294,6 +410,47 @@ class AddonControlTests(unittest.TestCase):
         ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_RETURN)]
         self.assertNotIn("uninitGotoCleanup", ids)
 
+    def test_uninit_goto_cleanup_stack_pool_address_compare_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_STACK_COMPARE)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_secure_zero_overwrite_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_SECURE_ZERO)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_memset_full_overwrite_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_MEMSET)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_rtl_zero_array_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_RTL_ZERO_ARRAY)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_sizeof_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_SIZEOF)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_array_content_positive(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_POSITIVE_ARRAY_INDEX)]
+        self.assertIn("uninitGotoCleanup", ids)
+
+    def test_uninit_goto_cleanup_declaration_initialization_after_label_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, GOTO_CLEANUP_NEGATIVE_DECLARATION_INIT_AFTER_LABEL)]
+        self.assertNotIn("uninitGotoCleanup", ids)
+
+    def test_heap_free_releases_the_third_argument(self):
+        for name in ("HeapFree", "RtlFreeHeap"):
+            with self.subTest(name=name):
+                source = LOOP_UAF_INLINE.replace("free(pCurrent);", name + "(heap, 0, pCurrent);")
+                self.assertEqual(["loopIteratorUaf"], [rule for rule, _ in run_checks(self, source)])
+                source = source.replace("heap, 0, pCurrent", "pCurrent, 0, other")
+                self.assertEqual([], run_checks(self, source))
+
+    def test_helper_releasing_another_argument_is_silent(self):
+        helper = "void release(void *owner, void *other) { free(other); }"
+        source = LOOP_UAF_INLINE.replace("static NODE", helper + "\nstatic NODE")
+        self.assertEqual([], run_checks(self, source.replace("free(pCurrent);", "release(pCurrent, other);")))
+
     def test_loop_iterator_uaf_inline_free(self):
         ids = [errorId for errorId, line in run_checks(self, LOOP_UAF_INLINE)]
         self.assertIn("loopIteratorUaf", ids)
@@ -308,6 +465,10 @@ class AddonControlTests(unittest.TestCase):
 
     def test_loop_iterator_destructor_safe_macro_is_silent(self):
         ids = [errorId for errorId, line in run_checks(self, LOOP_UAF_NEGATIVE_MACRO)]
+        self.assertNotIn("loopIteratorUaf", ids)
+
+    def test_loop_iterator_break_after_remove_is_silent(self):
+        ids = [errorId for errorId, line in run_checks(self, LOOP_UAF_NEGATIVE_BREAK)]
         self.assertNotIn("loopIteratorUaf", ids)
 
 
@@ -340,7 +501,7 @@ static void f(void) {
             result = subprocess.run(
                 [CPPCHECK, "--library=" + str(HERE / "libernt.cfg"), "--quiet",
                  "--platform=win64", str(src)],
-                capture_output=True, text=True)
+                check=False, capture_output=True, text=True)
             self.assertIn("doubleFree", result.stderr)
 
 
