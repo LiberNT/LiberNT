@@ -349,7 +349,7 @@ USBPORT_AddUSB1Fdo(IN PDEVICE_OBJECT FdoDevice)
     DPRINT("USBPORT_AddUSB1Fdo: FdoDevice - %p\n", FdoDevice);
 
     FdoExtension = FdoDevice->DeviceExtension;
-    FdoExtension->Flags |= USBPORT_FLAG_REGISTERED_FDO;
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_REGISTERED_FDO);
 
     ExInterlockedInsertTailList(&USBPORT_USB1FdoList,
                                 &FdoExtension->ControllerLink,
@@ -365,7 +365,7 @@ USBPORT_AddUSB2Fdo(IN PDEVICE_OBJECT FdoDevice)
     DPRINT("USBPORT_AddUSB2Fdo: FdoDevice - %p\n", FdoDevice);
 
     FdoExtension = FdoDevice->DeviceExtension;
-    FdoExtension->Flags |= USBPORT_FLAG_REGISTERED_FDO;
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_REGISTERED_FDO);
 
     ExInterlockedInsertTailList(&USBPORT_USB2FdoList,
                                 &FdoExtension->ControllerLink,
@@ -387,7 +387,7 @@ USBPORT_RemoveUSBxFdo(IN PDEVICE_OBJECT FdoDevice)
     RemoveEntryList(&FdoExtension->ControllerLink);
     KeReleaseSpinLock(&USBPORT_SpinLock, OldIrql);
 
-    FdoExtension->Flags &= ~USBPORT_FLAG_REGISTERED_FDO;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_REGISTERED_FDO));
 
     FdoExtension->ControllerLink.Flink = NULL;
     FdoExtension->ControllerLink.Blink = NULL;
@@ -928,13 +928,13 @@ USBPORT_MiniportInterrupts(IN PDEVICE_OBJECT FdoDevice,
 
     if (IsEnable)
     {
-        FdoExtension->Flags |= USBPORT_FLAG_INTERRUPT_ENABLED;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_INTERRUPT_ENABLED);
         Packet->EnableInterrupts(FdoExtension->MiniPortExt);
     }
     else
     {
         Packet->DisableInterrupts(FdoExtension->MiniPortExt);
-        FdoExtension->Flags &= ~USBPORT_FLAG_INTERRUPT_ENABLED;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_INTERRUPT_ENABLED));
     }
 
     if (IsLock)
@@ -2438,7 +2438,7 @@ USBPORT_SynchronizeRootHubCallback(IN PDEVICE_OBJECT FdoDevice,
         /* Not Companion USB11 Controller */
         USBPORT_DoRootHubCallback(FdoDevice);
 
-        FdoExtension->Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_INIT_CALLBACK));
         InterlockedCompareExchange(&FdoExtension->RHInitCallBackLock, 0, 1);
 
         DPRINT("USBPORT_SynchronizeRootHubCallback: exit\n");
@@ -2458,16 +2458,16 @@ USBPORT_SynchronizeRootHubCallback(IN PDEVICE_OBJECT FdoDevice,
                               FALSE,
                               NULL);
 
-        FdoExtension->Flags |= USBPORT_FLAG_PWR_AND_CHIRP_LOCK;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_PWR_AND_CHIRP_LOCK);
 
         if (!(FdoExtension->Flags & (USBPORT_FLAG_HC_SUSPEND |
                                      USBPORT_FLAG_POWER_AND_CHIRP_OK)))
         {
             USBPORT_RootHubPowerAndChirpAllCcPorts(FdoDevice);
-            FdoExtension->Flags |= USBPORT_FLAG_POWER_AND_CHIRP_OK;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_POWER_AND_CHIRP_OK);
         }
 
-        FdoExtension->Flags &= ~USBPORT_FLAG_PWR_AND_CHIRP_LOCK;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_PWR_AND_CHIRP_LOCK));
 
         KeReleaseSemaphore(&FdoExtension->ControllerSemaphore,
                            LOW_REALTIME_PRIORITY,
@@ -2498,7 +2498,7 @@ USBPORT_SynchronizeRootHubCallback(IN PDEVICE_OBJECT FdoDevice,
 
         USBPORT_DoRootHubCallback(FdoDevice);
 
-        FdoExtension->Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_INIT_CALLBACK));
         InterlockedCompareExchange(&FdoExtension->RHInitCallBackLock, 0, 1);
     }
     else
@@ -2511,13 +2511,13 @@ USBPORT_SynchronizeRootHubCallback(IN PDEVICE_OBJECT FdoDevice,
         {
             USBPORT_Wait(FdoDevice, 10);
 
-            Usb2FdoExtension->Flags |= USBPORT_FLAG_RH_INIT_CALLBACK;
+            InterlockedOr((volatile LONG *)&Usb2FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
             USBPORT_SignalWorkerThread(Usb2FdoDevice);
         }
 
         USBPORT_DoRootHubCallback(FdoDevice);
 
-        FdoExtension->Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_INIT_CALLBACK));
     }
 
     DPRINT("USBPORT_SynchronizeRootHubCallback: exit\n");
@@ -2591,7 +2591,7 @@ USBPORT_CreateWorkerThread(IN PDEVICE_OBJECT FdoDevice)
 
     FdoExtension = FdoDevice->DeviceExtension;
 
-    FdoExtension->Flags &= ~USBPORT_FLAG_WORKER_THREAD_ON;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_WORKER_THREAD_ON));
 
     KeInitializeEvent(&FdoExtension->WorkerThreadEvent,
                       NotificationEvent,
@@ -2630,7 +2630,7 @@ USBPORT_StopWorkerThread(IN PDEVICE_OBJECT FdoDevice)
         return;
     }
 
-    FdoExtension->Flags |= USBPORT_FLAG_WORKER_THREAD_EXIT;
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_WORKER_THREAD_EXIT);
     USBPORT_SignalWorkerThread(FdoDevice);
     Status = ZwWaitForSingleObject(ThreadHandle, FALSE, NULL);
 #if DBG
@@ -2639,7 +2639,7 @@ USBPORT_StopWorkerThread(IN PDEVICE_OBJECT FdoDevice)
     ZwClose(ThreadHandle);
     FdoExtension->WorkerThreadHandle = NULL;
     FdoExtension->WorkerThread = NULL;
-    FdoExtension->Flags &= ~USBPORT_FLAG_WORKER_THREAD_EXIT;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_WORKER_THREAD_EXIT));
 }
 
 VOID
@@ -2713,13 +2713,13 @@ USBPORT_SynchronizeControllersStart(IN PDEVICE_OBJECT FdoDevice)
            and wait for the hub to register a callback before retrying. */
         if (FdoExtension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK)
         {
-            FdoExtension->Flags &= ~USBPORT_FLAG_RH_INIT_CALLBACK;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_INIT_CALLBACK));
             DPRINT_CORE("USBPORT_SynchronizeControllersStart: PendingCallback is null - suppressing retry\n");
         }
         return;
     }
 
-    FdoExtension->Flags &= ~USBPORT_FLAG_RH_STOPPED;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_STOPPED));
 
     DPRINT_CORE("USBPORT_SynchronizeControllersStart: Flags - %p\n",
             FdoExtension->Flags);
@@ -2779,14 +2779,14 @@ USBPORT_SynchronizeControllersStart(IN PDEVICE_OBJECT FdoDevice)
     if (IsOn &&
         !InterlockedCompareExchange(&FdoExtension->RHInitCallBackLock, 1, 0))
     {
-        FdoExtension->Flags |= USBPORT_FLAG_RH_INIT_CALLBACK;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
         USBPORT_SignalWorkerThread(FdoDevice);
 
         if (USB2FdoDevice)
         {
             USB2FdoExtension = USB2FdoDevice->DeviceExtension;
 
-            USB2FdoExtension->Flags |= USBPORT_FLAG_RH_INIT_CALLBACK;
+            InterlockedOr((volatile LONG *)&USB2FdoExtension->Flags, USBPORT_FLAG_RH_INIT_CALLBACK);
             USBPORT_SignalWorkerThread(USB2FdoDevice);
         }
     }

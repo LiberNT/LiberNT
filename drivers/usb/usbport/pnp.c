@@ -441,7 +441,7 @@ USBPORT_IsSelectiveSuspendEnabled(IN PDEVICE_OBJECT FdoDevice)
     DPRINT("USBPORT_IsSelectiveSuspendEnabled: ... \n");
 
     FdoExtension = FdoDevice->DeviceExtension;
-    FdoExtension->Flags &= ~USBPORT_FLAG_RH_STOPPED;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_RH_STOPPED));
 
     USBPORT_GetRegistryKeyValueFullInfo(FdoDevice,
                                         FdoExtension->CommonExtension.LowerPdoDevice,
@@ -847,7 +847,7 @@ USBPORT_CreateLegacySymbolicLink(IN PDEVICE_OBJECT FdoDevice)
 
     if (NT_SUCCESS(Status))
     {
-        FdoExtension->Flags |= USBPORT_FLAG_DOS_SYMBOLIC_NAME;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_DOS_SYMBOLIC_NAME);
     }
     else
     {
@@ -917,12 +917,12 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
         Packet->StopController(FdoExtension->MiniPortExt, FALSE);
     }
 
-    FdoExtension->Flags &= ~(USBPORT_FLAG_HC_STARTED |
-                             USBPORT_FLAG_INTERRUPT_ENABLED |
-                             USBPORT_FLAG_LEGACY_SUPPORT |
-                             USBPORT_FLAG_HC_POLLING |
-                             USBPORT_FLAG_HC_SUSPEND |
-                             USBPORT_FLAG_RH_INIT_CALLBACK);
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_HC_STARTED |
+                                                                  USBPORT_FLAG_INTERRUPT_ENABLED |
+                                                                  USBPORT_FLAG_LEGACY_SUPPORT |
+                                                                  USBPORT_FLAG_HC_POLLING |
+                                                                  USBPORT_FLAG_HC_SUSPEND |
+                                                                  USBPORT_FLAG_RH_INIT_CALLBACK));
 
     if (FdoExtension->CommonExtension.IsInterfaceEnabled)
     {
@@ -940,7 +940,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
         FdoExtension->DosDeviceSymbolicName.Buffer = NULL;
         FdoExtension->DosDeviceSymbolicName.MaximumLength = 0;
         FdoExtension->DosDeviceSymbolicName.Length = 0;
-        FdoExtension->Flags &= ~USBPORT_FLAG_DOS_SYMBOLIC_NAME;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_DOS_SYMBOLIC_NAME));
     }
 
     USBPORT_FlushMapTransfers(FdoDevice);
@@ -967,7 +967,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
         FdoExtension->InterruptObject = NULL;
     }
 
-    FdoExtension->Flags &= ~USBPORT_FLAG_INT_CONNECTED;
+    InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_INT_CONNECTED));
 
     if (FdoExtension->MiniPortCommonBuffer)
     {
@@ -1063,7 +1063,7 @@ USBPORT_StopRootHub(IN PDEVICE_OBJECT PdoDevice)
                                         FALSE);
     }
 
-    FdoExtension->Flags |= USBPORT_FLAG_RH_STOPPED;
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_RH_STOPPED);
     USBPORT_StopControllerTimer(FdoExtension);
 
     KeAcquireSpinLock(&FdoExtension->PowerWakeSpinLock, &OldIrql);
@@ -1421,25 +1421,27 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
                             &SoftRetry);
 
     if (DisableSelectiveSuspend)
-        FdoExtension->Flags |= USBPORT_FLAG_BIOS_DISABLE_SS;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_BIOS_DISABLE_SS);
 
     if (!DisableSelectiveSuspend &&
         USBPORT_IsSelectiveSuspendEnabled(FdoDevice))
     {
-        FdoExtension->Flags |= USBPORT_FLAG_SELECTIVE_SUSPEND;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_SELECTIVE_SUSPEND);
     }
 
     MiniportFlags = Packet->MiniPortFlags;
 
     if (MiniportFlags & USB_MINIPORT_FLAGS_POLLING)
-        FdoExtension->Flags |= USBPORT_FLAG_HC_POLLING;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_HC_POLLING);
 
     if (MiniportFlags & USB_MINIPORT_FLAGS_WAKE_SUPPORT)
-        FdoExtension->Flags |= USBPORT_FLAG_HC_WAKE_SUPPORT;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_HC_WAKE_SUPPORT);
 
     if (MiniportFlags & USB_MINIPORT_FLAGS_DISABLE_SS)
-        FdoExtension->Flags = (FdoExtension->Flags & ~USBPORT_FLAG_SELECTIVE_SUSPEND) |
-                              USBPORT_FLAG_BIOS_DISABLE_SS;
+    {
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_BIOS_DISABLE_SS);
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_SELECTIVE_SUSPEND));
+    }
 
     USBPORT_SetRegistryKeyValue(FdoExtension->CommonExtension.LowerPdoDevice,
                                 TRUE,
@@ -1482,18 +1484,18 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
         {
             if (IsCompanion)
             {
-                FdoExtension->Flags |= USBPORT_FLAG_COMPANION_HC;
+                InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_COMPANION_HC);
             }
             else
             {
-                FdoExtension->Flags &= ~USBPORT_FLAG_COMPANION_HC;
+                InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_COMPANION_HC));
             }
         }
     }
 
     if (DisableCcDetect)
     {
-        FdoExtension->Flags &= ~USBPORT_FLAG_COMPANION_HC;
+        InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_COMPANION_HC));
     }
 
     TotalBusBandwidth = Packet->MiniPortBusBandwidth;
@@ -1584,7 +1586,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
             FdoExtension->InterruptMessageInfo = NULL;
             FdoExtension->MessageInterruptsEnabled = FALSE;
             FdoExtension->MessageInterruptCount = 0;
-            FdoExtension->Flags |= USBPORT_FLAG_INT_CONNECTED;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_INT_CONNECTED);
         }
         else if (NT_SUCCESS(Status) && FdoExtension->InterruptMessageInfo)
         {
@@ -1594,7 +1596,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
             FdoExtension->MessageInterruptsEnabled = TRUE;
             FdoExtension->MessageInterruptCount =
                 (UCHAR)FdoExtension->InterruptMessageInfo->MessageCount;
-            FdoExtension->Flags |= USBPORT_FLAG_INT_CONNECTED;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_INT_CONNECTED);
         }
         else
         {
@@ -1694,7 +1696,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
             goto ExitWithError;
         }
 
-        FdoExtension->Flags |= USBPORT_FLAG_INT_CONNECTED;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_INT_CONNECTED);
     }
 
     if (Packet->MiniPortExtensionSize)
@@ -1746,7 +1748,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
 
     if (UsbPortResources->LegacySupport)
     {
-        FdoExtension->Flags |= USBPORT_FLAG_LEGACY_SUPPORT;
+        InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_LEGACY_SUPPORT);
         LegacyBIOS = 1;
     }
     else
@@ -1813,7 +1815,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
             }
 
             FdoExtension->InterruptObject = NULL;
-            FdoExtension->Flags &= ~USBPORT_FLAG_INT_CONNECTED;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_INT_CONNECTED));
         }
 
         if (FdoExtension->MiniPortCommonBuffer)
@@ -1849,7 +1851,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
 
     USBPORT_CreateLegacySymbolicLink(FdoDevice);
 
-    FdoExtension->Flags |= USBPORT_FLAG_HC_STARTED;
+    InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_HC_STARTED);
 
     DPRINT("USBPORT_StartDevice: Exit Status - %p\n", Status);
     return Status;
