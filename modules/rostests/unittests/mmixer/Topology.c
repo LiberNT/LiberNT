@@ -41,13 +41,13 @@ static MIXER_CONTEXT Context = { sizeof(MIXER_CONTEXT), NULL, TestAlloc, NULL, T
 typedef struct
 {
     KSMULTIPLE_ITEM Header;
-    KSTOPOLOGY_CONNECTION Connections[3];
+    KSTOPOLOGY_CONNECTION Connections[6];
 } TEST_CONNECTIONS;
 
 typedef struct
 {
     KSMULTIPLE_ITEM Header;
-    GUID Types[2];
+    GUID Types[4];
 } TEST_NODE_TYPES;
 
 static
@@ -280,6 +280,16 @@ START_TEST(Topology)
         { KSFILTER_NODE, 0, 0, 1 },
         { 0, 0, KSFILTER_NODE, 1 },
     };
+    /* two branches that start at one node and meet again */
+    static const KSTOPOLOGY_CONNECTION Branches[] =
+    {
+        { KSFILTER_NODE, 0, 0, 1 },
+        { 0, 0, 1, 1 },
+        { 0, 0, 2, 1 },
+        { 1, 0, 3, 1 },
+        { 2, 0, 3, 2 },
+        { 3, 0, KSFILTER_NODE, 1 },
+    };
     PTOPOLOGY Topology;
 
     Topology = BuildTopology(2, PinToPin, RTL_NUMBER_OF(PinToPin), 0);
@@ -301,6 +311,13 @@ START_TEST(Topology)
     {
         ExpectWalk(Topology, 2, FALSE, 1);
         ExpectWalk(Topology, 0, FALSE, 1);
+    }
+
+    Topology = BuildTopology(2, Branches, RTL_NUMBER_OF(Branches), 4);
+    if (Topology)
+    {
+        ExpectWalk(Topology, 0, FALSE, 1);
+        ExpectWalk(Topology, 1, TRUE, 0);
     }
 
     TestRenderConnector();
