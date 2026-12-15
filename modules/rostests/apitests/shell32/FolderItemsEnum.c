@@ -122,7 +122,21 @@ static void CheckItemsEnumerator(IUnknown *pUnk, const WCHAR *Dir, const char *W
     ok(hr == S_OK, "%s: Clone 0x%08lx\n", What, hr);
     ok(pClone != NULL, "%s: Clone is NULL\n", What);
     if (pClone)
+    {
+        BSTR path;
+
+        VariantInit(&v[0]);
+        fetched = 0xdead;
+        hr = IEnumVARIANT_Next(pClone, 1, &v[0], &fetched);
+        ok(hr == S_OK && fetched == 1, "%s: Next from clone 0x%08lx fetched %lu\n", What, hr, fetched);
+        path = VariantPath(&v[0]);
+        for (j = 0; path && j < NAME_COUNT && (!order[j] || lstrcmpiW(path, order[j])); j++)
+            ;
+        ok(path && j < NAME_COUNT, "%s: item from clone '%ls' is not one of the folder items\n", What, path);
+        SysFreeString(path);
+        VariantClear(&v[0]);
         IEnumVARIANT_Release(pClone);
+    }
     NextPath(pEnum, order[1], What, "after Skip 1 and Clone");
 
     hr = IEnumVARIANT_Reset(pEnum);
@@ -150,10 +164,18 @@ static void CheckItemsEnumerator(IUnknown *pUnk, const WCHAR *Dir, const char *W
 
     hr = IEnumVARIANT_Reset(pEnum);
     ok(hr == S_OK, "%s: Reset 0x%08lx\n", What, hr);
+    for (i = 0; i < 5; i++)
+        VariantInit(&v[i]);
+    fetched = 0xdead;
     hr = IEnumVARIANT_Next(pEnum, 5, v, &fetched);
     ok(hr == S_FALSE, "%s: Next 5 0x%08lx\n", What, hr);
+    ok(fetched <= NAME_COUNT, "%s: Next 5 fetched %lu\n", What, fetched);
     for (i = 0; i < 5; i++)
+    {
+        ok(V_VT(&v[i]) == (i < fetched ? VT_DISPATCH : VT_EMPTY), "%s: Next 5 fetched %lu, vt[%lu] %u\n", What, fetched, i,
+           V_VT(&v[i]));
         VariantClear(&v[i]);
+    }
 
     for (i = 0; i < NAME_COUNT; i++)
         SysFreeString(order[i]);
