@@ -995,6 +995,79 @@ void Test_exceptions(void)
                 trace("fpxunit:%s:exit=spawnfail;\n", UnitProbes[k].Name);
         }
     }
+
+    /* Environment roundtrip discrimination rows: save the environment through
+       fegetenv, destroy it, restore through fesetenv and print the resulting
+       hardware state. Any bit the encode/decode layer loses shows up here. */
+    {
+        fenv_t Saved;
+        unsigned int Before, After;
+
+        _fpreset();
+        _controlfp(_PC_24 | _RC_CHOP, _MCW_PC | _MCW_RC);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        fegetenv(&Saved);
+        _fpreset();
+        fesetenv(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:pc24chop:before=%x;after=%x;\n", Before, After);
+
+        _fpreset();
+        _controlfp(_PC_53 | _RC_UP | _EM_OVERFLOW | _EM_ZERODIVIDE, _MCW_PC | _MCW_RC | _MCW_EM);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        fegetenv(&Saved);
+        _fpreset();
+        fesetenv(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:pc53upmasks:before=%x;after=%x;\n", Before, After);
+
+        _fpreset();
+        _controlfp(_DN_FLUSH, _MCW_DN);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        fegetenv(&Saved);
+        _fpreset();
+        fesetenv(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:dnflush:before=%x;after=%x;\n", Before, After);
+
+        /* hold/restore: feholdexcept must save the environment, mask every
+           exception and clear the status; fesetenv must bring it all back */
+        _fpreset();
+        _controlfp(~_EM_ZERODIVIDE & 0xffffffff, _MCW_EM);
+        _controlfp(_RC_DOWN, _MCW_RC);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        feholdexcept(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:hold:before=%x;held=%x;\n", Before, After);
+        fesetenv(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:unhold:after=%x;\n", After);
+
+        /* hold with every exception unmasked: maximally discriminating for
+           whether feholdexcept writes control state at all */
+        _fpreset();
+        _controlfp(0, _MCW_EM);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        feholdexcept(&Saved);
+        After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:holdnomask:before=%x;held=%x;\n", Before, After);
+        _fpreset();
+
+        /* fegetround/fesetround roundtrip across all four modes */
+        {
+            static const int Modes[4] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
+            static const char *Names[4] = { "near", "zero", "up", "down" };
+            int mi;
+
+            for (mi = 0; mi < 4; mi++)
+            {
+                int sr = fesetround(Modes[mi]);
+                int gr = fegetround();
+                trace("fenvrtt:round-%s:set=%d;get=%d;\n", Names[mi], sr, gr);
+            }
+        }
+        _fpreset();
+    }
 #endif
 }
 
