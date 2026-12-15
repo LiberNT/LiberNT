@@ -2083,7 +2083,7 @@ PagingInPageError(void)
 
     for (i = 0; i < 16; i++)
         CHECK(UserRead64(&World, 0, Base + (ULONG64)i * PAGE_SIZE, &Status) == i + 1);
-    CHECK(MI_ATOMIC_READ64(&Space.PageFileFaults) == 16);
+    CHECK(MI_ATOMIC_READ64(&World.Paging.PageFile.PagesRead) == 16);
 
     ProcessDestroy(&World, &Space);
     WorldExpectClean(&World, 128);
