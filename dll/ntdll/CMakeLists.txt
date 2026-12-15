@@ -106,6 +106,12 @@ else()
     list(APPEND SOURCE ldr/noscp.c)
 endif()
 
+if(ARCH STREQUAL "i386")
+    list(APPEND SOURCE ldr/i386/verifier.c)
+else()
+    list(APPEND SOURCE ldr/noverifierarch.c)
+endif()
+
 if(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE ldr/riscv64/emulation.c)
 else()

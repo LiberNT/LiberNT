@@ -138,7 +138,7 @@ RtlDebugAllocateHeap(PVOID HeapPtr,
     PVOID Result;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapAllocate(HeapPtr, Flags, Size);
+        return RtlpVerifierHeapTable.AllocateHeap(HeapPtr, Flags, Size);
 
     if (Heap->Signature != HEAP_SIGNATURE)
     {
@@ -205,7 +205,7 @@ RtlDebugReAllocateHeap(HANDLE HeapPtr,
     PHEAP_ENTRY HeapEntry;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapReAllocate(HeapPtr, Flags, Ptr, Size);
+        return RtlpVerifierHeapTable.ReAllocateHeap(HeapPtr, Flags, Ptr, Size);
 
     if (Heap->Signature != HEAP_SIGNATURE)
     {
@@ -275,7 +275,7 @@ RtlDebugFreeHeap(HANDLE HeapPtr,
     BOOLEAN Result = FALSE;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapFree(HeapPtr, Flags, Ptr);
+        return RtlpVerifierHeapTable.FreeHeap(HeapPtr, Flags, Ptr);
 
     if (Heap->Signature != HEAP_SIGNATURE)
     {
@@ -332,7 +332,7 @@ RtlDebugGetUserInfoHeap(PVOID HeapHandle,
     BOOLEAN Result = FALSE;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapGetUserInfo(HeapHandle, Flags, BaseAddress, UserValue, UserFlags);
+        return RtlpVerifierHeapTable.GetUserInfo(HeapHandle, Flags, BaseAddress, UserValue, UserFlags);
 
     if (Heap->Signature != HEAP_SIGNATURE)
     {
@@ -384,7 +384,7 @@ RtlDebugSetUserValueHeap(PVOID HeapHandle,
     BOOLEAN Result = FALSE;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapSetUserValue(HeapHandle, Flags, BaseAddress, UserValue);
+        return RtlpVerifierHeapTable.SetUserValue(HeapHandle, Flags, BaseAddress, UserValue);
 
     if (Heap->Signature != HEAP_SIGNATURE)
     {
@@ -441,7 +441,7 @@ RtlDebugSetUserFlagsHeap(PVOID HeapHandle,
     BOOLEAN Result = FALSE;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapSetUserFlags(HeapHandle, Flags, BaseAddress, UserFlagsReset, UserFlagsSet);
+        return RtlpVerifierHeapTable.SetUserFlags(HeapHandle, Flags, BaseAddress, UserFlagsReset, UserFlagsSet);
 
     /* Check if this heap allows flags to be set at all */
     if (UserFlagsSet & ~HEAP_SETTABLE_USER_FLAGS ||
@@ -502,7 +502,7 @@ RtlDebugSizeHeap(HANDLE HeapPtr,
     SIZE_T Result = ~(SIZE_T)0;
 
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpPageHeapSize(HeapPtr, Flags, Ptr);
+        return RtlpVerifierHeapTable.SizeHeap(HeapPtr, Flags, Ptr);
 
     /* Check heap signature */
     if (Heap->Signature != HEAP_SIGNATURE)

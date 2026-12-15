@@ -872,6 +872,75 @@ LdrpPublishInitializedNode(PLDR_DDAG_NODE Node)
     WriteRelease((volatile LONG *)&Node->State, LdrModulesReadyToRun);
 }
 
+/* Entrypoint exceptions are translated by verifier callers. */
+NTSTATUS
+NTAPI
+LdrpInvokeProcessAttach(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    RTL_CALLER_ALLOCATED_ACTIVATION_CONTEXT_STACK_FRAME_EXTENDED ActCtx;
+    PLDR_DATA_TABLE_ENTRY OldInitializer;
+    BOOLEAN DllStatus = TRUE;
+    BOOLEAN DllInitCompleted = FALSE;
+    NTSTATUS Status;
+
+    if (LdrpIsModuleReady(LdrEntry))
+        return STATUS_SUCCESS;
+
+    Status = LdrpHandleTlsData(LdrEntry);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (LdrEntry->TlsIndex && !NtCurrentTeb()->ThreadLocalStoragePointer)
+    {
+        Status = LdrpAllocateTls();
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    LdrpInitSecurityCookie(LdrEntry);
+    LdrpMarkInitializationScheduled(LdrEntry);
+
+    OldInitializer = LdrpCurrentDllInitializer;
+    LdrpCurrentDllInitializer = LdrEntry;
+
+    ActCtx.Size = sizeof(ActCtx);
+    ActCtx.Format = 1;
+    RtlZeroMemory(&ActCtx.Frame, sizeof(ActCtx.Frame));
+    RtlActivateActivationContextUnsafeFast(&ActCtx,
+                                           LdrEntry->EntryPointActivationContext);
+
+    _SEH2_TRY
+    {
+        LdrEntry->DdagNode->State = LdrModulesInitializing;
+        if (LdrEntry->TlsIndex)
+            LdrpCallTlsInitializers(LdrEntry, DLL_PROCESS_ATTACH);
+        if (LdrEntry->EntryPoint)
+            DllStatus = LdrpCallInitRoutine(LdrEntry->EntryPoint,
+                                            LdrEntry->DllBase,
+                                            DLL_PROCESS_ATTACH,
+                                            NULL);
+        DllInitCompleted = TRUE;
+    }
+    _SEH2_FINALLY
+    {
+        RtlDeactivateActivationContextUnsafeFast(&ActCtx);
+        LdrpCurrentDllInitializer = OldInitializer;
+    }
+    _SEH2_END;
+
+    if (DllInitCompleted)
+        InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_CALLED);
+
+    if (DllStatus)
+    {
+        LdrpPublishInitializedNode(LdrEntry->DdagNode);
+        return STATUS_SUCCESS;
+    }
+
+    InterlockedOr((PLONG)&LdrEntry->Flags, LDRP_PROCESS_ATTACH_FAILED);
+    WriteRelease((volatile LONG *)&LdrEntry->DdagNode->State, LdrModulesInitError);
+    return STATUS_DLL_INIT_FAILED;
+}
+
 NTSTATUS
 NTAPI
 LdrpRunInitializeRoutines(IN PCONTEXT Context OPTIONAL)
@@ -1937,6 +2006,9 @@ LdrpAllocateTls(VOID)
     if (!LdrpNumberOfTlsEntries)
         return STATUS_SUCCESS;
 
+    if (Teb->ThreadLocalStoragePointer)
+        return STATUS_SUCCESS;
+
     /* Allocate the vector array */
     TlsVector = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, LdrpNumberOfTlsEntries * sizeof(PVOID));
     if (!TlsVector) return STATUS_NO_MEMORY;
@@ -2714,6 +2786,11 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         HeapCommit = NtHeader->OptionalHeader.SizeOfHeapCommit;
     }
 
+    /* Save the NTDLL base address: the application verifier engine is
+       mini-loaded inside LdrpInitializeExecutionOptions, before the
+       process heap exists, and its imports resolve against this ntdll */
+    NtDllBase = SystemArgument1;
+
     /* Get the execution options */
     Status = LdrpInitializeExecutionOptions(&ImagePathName, Peb, &OptionsKey);
 
@@ -2733,9 +2810,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             IsCorILOnlyImage = TRUE;
         }
     }
-
-    /* Save the NTDLL Base address */
-    NtDllBase = SystemArgument1;
 
     /* If this is a Native Image */
     if (NtHeader->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_NATIVE)
@@ -2973,7 +3047,8 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             /* Reset DPH if requested */
             if (RtlpPageHeapEnabled && DebugProcessHeapOnly)
             {
-                RtlpDphGlobalFlags &= ~DPH_FLAG_DLL_NOTIFY;
+                if (RtlpVerifierPageHeapFlags)
+                    *RtlpVerifierPageHeapFlags &= ~DPH_FLAG_DLL_NOTIFY;
                 RtlpPageHeapEnabled = FALSE;
             }
         }
@@ -3258,6 +3333,19 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         LdrpLdrDatabaseIsSetup = TRUE;
         RtlpInitializeActCtx(&OldShimData);
         RtlpInitializeThreadPooling();
+
+        if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
+        {
+            /* Custom WOW64 providers have the guest bitness and must wait for the 32-bit loader. */
+            Status = AVrfInitializeVerifier(FALSE);
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
+                if (OptionsKey) NtClose(OptionsKey);
+                return Status;
+            }
+        }
+
         Status = LdrpInitializeWow64(Context);
         if (OptionsKey) NtClose(OptionsKey);
         if (NT_SUCCESS(Status) && Peb->BeingDebugged) LdrpDoDebuggerBreak();
@@ -3265,10 +3353,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 #endif
 
-    /* Check if the Application Verifier was enabled */
-    if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
+    if (Peb->NtGlobalFlag & (FLG_APPLICATION_VERIFIER | FLG_HEAP_PAGE_ALLOCS))
     {
-        Status = AVrfInitializeVerifier();
+        Status = AVrfInitializeVerifier((Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER) != 0);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("LDR: AVrfInitializeVerifier failed (ntstatus 0x%x)\n", Status);
