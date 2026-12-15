@@ -197,6 +197,32 @@ TestServiceName(VOID)
     }
 }
 
+static void
+TestNumericCanonicalName(void)
+{
+    static const WCHAR Name[] = L"127.0.0.1";
+    ADDRINFOW Hints = {0};
+    PADDRINFOW Info = NULL;
+    INT Error;
+
+    Hints.ai_flags = AI_CANONNAME | AI_NUMERICHOST;
+    Hints.ai_family = AF_INET;
+    Hints.ai_socktype = SOCK_STREAM;
+    Error = GetAddrInfoW(Name, NULL, &Hints, &Info);
+    ok(Error == 0 && Info, "GetAddrInfoW returned %d, info %p\n", Error, Info);
+    if (!Info)
+        return;
+    ok(Info->ai_canonname != NULL, "missing canonical name\n");
+    if (Info->ai_canonname)
+    {
+        StartSeh()
+            ok(wcsncmp(Info->ai_canonname, Name, ARRAYSIZE(Name)) == 0,
+               "numeric canonical name truncated or missing terminator\n");
+        EndSeh(STATUS_SUCCESS);
+    }
+    FreeAddrInfoW(Info);
+}
+
 START_TEST(getaddrinfo)
 {
     WSADATA WsaData;
@@ -269,6 +295,7 @@ START_TEST(getaddrinfo)
         ok_ptr(AddrInfo, InvalidPointer); /* differs from getaddrinfo */
     EndSeh(STATUS_SUCCESS);
 
+    TestNumericCanonicalName();
     TestNodeName();
     TestServiceName();
     /* TODO: test passing both node name and service name */

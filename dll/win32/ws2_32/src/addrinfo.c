@@ -828,31 +828,22 @@ GetAddrInfoW(IN PCWSTR pszNodeName,
             /* Check if the canonical name was requested */
             if (iFlags & AI_CANONNAME)
             {
-                /* Get the canonical name */
-                GetNameInfoW((*pptResult)->ai_addr,
-                             (socklen_t)(*pptResult)->ai_addrlen,
-                             CanonicalName,
-                             0x41,
-                             NULL,
-                             0,
-                             2);
-
-                /* Allocate memory for a copy */
-                (*pptResult)->ai_canonname = HeapAlloc(WsSockHeap,
-                                                       0,
-                                                       wcslen(CanonicalName));
-
-                if (!(*pptResult)->ai_canonname)
+                iError = GetNameInfoW((*pptResult)->ai_addr,
+                                      (socklen_t)(*pptResult)->ai_addrlen,
+                                      CanonicalName,
+                                      ARRAYSIZE(CanonicalName),
+                                      NULL,
+                                      0,
+                                      NI_NUMERICHOST);
+                if (!iError)
                 {
-                    /* No memory for the copy */
-                    iError = EAI_MEMORY;
-                }
-                else
-                {
-                    /* Duplicate the string */
-                    RtlMoveMemory((*pptResult)->ai_canonname,
-                                  CanonicalName,
-                                  wcslen(CanonicalName));
+                    SIZE_T Bytes = (wcslen(CanonicalName) + 1) * sizeof(WCHAR);
+
+                    (*pptResult)->ai_canonname = HeapAlloc(WsSockHeap, 0, Bytes);
+                    if (!(*pptResult)->ai_canonname)
+                        iError = EAI_MEMORY;
+                    else
+                        RtlCopyMemory((*pptResult)->ai_canonname, CanonicalName, Bytes);
                 }
             }
         }
