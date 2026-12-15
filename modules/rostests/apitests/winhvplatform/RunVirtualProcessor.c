@@ -578,6 +578,104 @@ TestSyscallMsrs(VOID)
     DeleteGuest(&Guest);
 }
 
+/* STAR and SFMASK keep the guest's values whether or not they equal the ones of the system that runs it */
+static
+VOID
+TestSyscallTargetAndMask(VOID)
+{
+    static const UCHAR Change[] =
+    {
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h (STAR) */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xD6,                   /* mov esi, edx */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h (SFMASK) */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC7,                   /* mov edi, eax */
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h */
+        0x66, 0x31, 0xC0,                   /* xor eax, eax */
+        0x66, 0xBA, 0x08, 0x00, 0x1B, 0x00, /* mov edx, 001B0008h */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h */
+        0x66, 0xB8, 0x00, 0x77, 0x04, 0x00, /* mov eax, 00047700h */
+        0x66, 0x31, 0xD2,                   /* xor edx, edx */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xD3,                   /* mov ebx, edx */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC5,                   /* mov ebp, eax */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Restore[] =
+    {
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h */
+        0x66, 0x31, 0xC0,                   /* xor eax, eax */
+        0x66, 0xBA, 0x10, 0x00, 0x23, 0x00, /* mov edx, 00230010h */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h */
+        0x66, 0xB8, 0x00, 0x47, 0x00, 0x00, /* mov eax, 00004700h */
+        0x66, 0x31, 0xD2,                   /* xor edx, edx */
+        0x0F, 0x30,                         /* wrmsr */
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xD3,                   /* mov ebx, edx */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC5,                   /* mov ebp, eax */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Read[] =
+    {
+        0x66, 0xB9, 0x81, 0x00, 0x00, 0xC0, /* mov ecx, C0000081h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xD6,                   /* mov esi, edx */
+        0x66, 0xB9, 0x84, 0x00, 0x00, 0xC0, /* mov ecx, C0000084h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC7,                   /* mov edi, eax */
+        0xF4                                /* hlt */
+    };
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, FALSE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+
+    /* The values a 64-bit Windows kernel uses */
+    ok_hr(SetRegister(&Guest, WHvX64RegisterStar, 0x0023001000000000ULL), S_OK);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterSfmask, 0x4700), S_OK);
+    LoadCode(&Guest, Change, sizeof(Change));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRsi), 0x00230010);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRdi), 0x4700);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbx), 0x001B0008);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbp), 0x47700);
+    ok(GetRegister(&Guest, WHvX64RegisterStar) == 0x001B000800000000ULL, "STAR is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterStar));
+    ok(GetRegister(&Guest, WHvX64RegisterSfmask) == 0x47700, "SFMASK is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterSfmask));
+
+    LoadCode(&Guest, Restore, sizeof(Restore));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbx), 0x00230010);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbp), 0x4700);
+    ok(GetRegister(&Guest, WHvX64RegisterStar) == 0x0023001000000000ULL, "STAR is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterStar));
+    ok(GetRegister(&Guest, WHvX64RegisterSfmask) == 0x4700, "SFMASK is 0x%I64x\n", GetRegister(&Guest, WHvX64RegisterSfmask));
+
+    ok_hr(SetRegister(&Guest, WHvX64RegisterStar, 0x0013000800000000ULL), S_OK);
+    ok_hr(SetRegister(&Guest, WHvX64RegisterSfmask, 0x300), S_OK);
+    LoadCode(&Guest, Read, sizeof(Read));
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRsi), 0x00130008);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRdi), 0x300);
+
+    DeleteGuest(&Guest);
+}
+
 /* A guest that is offered the branch history control can turn it on */
 static
 VOID
@@ -653,5 +751,6 @@ START_TEST(RunVirtualProcessor)
     TestUnmap();
     TestLocalApicRegisters();
     TestSyscallMsrs();
+    TestSyscallTargetAndMask();
     TestBranchHistoryControl();
 }
