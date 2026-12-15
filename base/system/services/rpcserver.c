@@ -191,10 +191,6 @@ ScmCreateManagerHandle(LPWSTR lpDatabaseName,
 
     wcscpy(Ptr->DatabaseName, lpDatabaseName);
 
-    EnterCriticalSection(&ScmNotifyLock);
-    InsertTailList(&ScmManagerHandleList, &Ptr->ManagerListEntry);
-    LeaveCriticalSection(&ScmNotifyLock);
-
     *Handle = (SC_HANDLE)Ptr;
 
     return ERROR_SUCCESS;
@@ -3335,6 +3331,11 @@ ROpenSCManagerW(
         HeapFree(GetProcessHeap(), 0, hHandle);
         return dwError;
     }
+
+    /* A denied open frees the handle without going through RCloseServiceHandle. */
+    EnterCriticalSection(&ScmNotifyLock);
+    InsertTailList(&ScmManagerHandleList, &((PMANAGER_HANDLE)hHandle)->ManagerListEntry);
+    LeaveCriticalSection(&ScmNotifyLock);
 
     *lpScHandle = (SC_RPC_HANDLE)hHandle;
     DPRINT("*hScm = %p\n", *lpScHandle);

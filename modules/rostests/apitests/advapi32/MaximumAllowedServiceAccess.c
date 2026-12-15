@@ -50,21 +50,11 @@ static BOOL ImpersonateRestrictedUser(HANDLE *Token, HANDLE *Restricted)
     return TRUE;
 }
 
-static void CleanupProbeService(SC_HANDLE hScm, PCWSTR Name)
-{
-    SC_HANDLE hService = OpenServiceW(hScm, Name, DELETE);
-    if (hService)
-    {
-        DeleteService(hService);
-        CloseServiceHandle(hService);
-    }
-}
-
 static void TestRestrictedMaximumAllowed(void)
 {
     static const WCHAR ProbeName[] = L"MaxAllowedProbeSvc";
     static const WCHAR Probe2Name[] = L"MaxAllowedProbeSvc2";
-    SC_HANDLE hAdminScm;
+    SC_HANDLE hAdminScm, hProbe, hUnexpected = NULL;
     SC_HANDLE hService;
     HANDLE Token, Restricted;
     DWORD Error;
@@ -77,23 +67,22 @@ static void TestRestrictedMaximumAllowed(void)
         skip("cannot prepare the probe service\n");
         return;
     }
-    hService = CreateServiceW(hAdminScm, ProbeName, ProbeName,
+    hProbe = CreateServiceW(hAdminScm, ProbeName, ProbeName,
                               SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
                               SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
                               L"C:\\Windows\\System32\\svchost.exe",
                               NULL, NULL, NULL, NULL, NULL);
-    if (hService)
-        CloseServiceHandle(hService);
-    else
-        ok(GetLastError() == ERROR_SERVICE_EXISTS,
-           "installing the probe service failed, error %lu\n", GetLastError());
+    ok(hProbe != NULL, "installing the probe service failed, error %lu\n", GetLastError());
+    if (!hProbe)
+    {
+        CloseServiceHandle(hAdminScm);
+        return;
+    }
 
     if (!ImpersonateRestrictedUser(&Token, &Restricted))
     {
         skip("restricted-token impersonation unavailable\n");
-        CleanupProbeService(hAdminScm, ProbeName);
-        CloseServiceHandle(hAdminScm);
-        return;
+        goto cleanup;
     }
 
     /* Check generic mapping separately from MAXIMUM_ALLOWED. */
@@ -138,7 +127,7 @@ static void TestRestrictedMaximumAllowed(void)
             if (hNew)
             {
                 ok(FALSE, "restricted MAXIMUM_ALLOWED handle created a service\n");
-                CloseServiceHandle(hNew);
+                hUnexpected = hNew;
             }
             else
             {
@@ -163,12 +152,20 @@ static void TestRestrictedMaximumAllowed(void)
         }
     }
 
-    RevertToSelf();
+    ok(RevertToSelf(), "RevertToSelf failed, error %lu\n", GetLastError());
     CloseHandle(Restricted);
     CloseHandle(Token);
 
-    CleanupProbeService(hAdminScm, Probe2Name);
-    CleanupProbeService(hAdminScm, ProbeName);
+cleanup:
+    /* Only remove services created by this invocation. Deletion walks the
+     * notification list after the denied manager open above. */
+    if (hUnexpected)
+    {
+        DeleteService(hUnexpected);
+        CloseServiceHandle(hUnexpected);
+    }
+    ok(DeleteService(hProbe), "deleting the probe service failed, error %lu\n", GetLastError());
+    CloseServiceHandle(hProbe);
     CloseServiceHandle(hAdminScm);
 }
 
