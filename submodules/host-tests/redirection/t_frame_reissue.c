@@ -84,7 +84,7 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "cancel: %x", Status);
     First = Next;
     Status = IntCompositionIssueGdiUpdate(Entry, &Window, FALSE, &Next);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Next > First, "a frame after a cancelled one: %x, id %llu after %llu", Status, Next, First);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Next == First, "a frame after a cancelled one: %x, id %llu after %llu", Status, Next, First);
 
     /* A present that brings its own target replaces a frame that was never sent */
     First = Next;

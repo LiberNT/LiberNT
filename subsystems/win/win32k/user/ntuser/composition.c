@@ -6051,7 +6051,6 @@ IntCompositionCancelGdiUpdate(
     }
     if (Entry->Redirect.GdiAdmittedUpdateId == UpdateId)
         return STATUS_DEVICE_BUSY;
-    Entry->Redirect.GdiConsumedUpdateId = UpdateId;
     return STATUS_SUCCESS;
 }
 
