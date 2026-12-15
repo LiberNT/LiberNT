@@ -3,6 +3,7 @@
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Direct3D 11 shared-surface compositor
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #include <ntstatus.h>
@@ -3670,7 +3671,7 @@ DrawExistingWindowLayers(const DWM_WIN *Window, LONG OriginX, LONG OriginY,
 
 static BOOL
 FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
-                       Texture &Out, BOOL UseExistingSurfacesOnly)
+                       Texture &Out, BOOL UseExistingSurfacesOnly, BOOL ChromeOnly = FALSE)
 {
     if (!State.Active || Window == NULL || Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
@@ -3726,8 +3727,10 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     LONG OrgX = Flat.x;
     LONG OrgY = Flat.y;
 
-    BOOL Ok = DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
-    if (Ok)
+    if (ChromeOnly)
+        Flat.BackdropRegion = 0;
+    BOOL Ok = ChromeOnly || DwmBackdropRenderWindow(&Flat, NULL, OrgX, OrgY, 0);
+    if (Ok && !ChromeOnly)
     {
         if (UseExistingSurfacesOnly)
         {
@@ -3757,10 +3760,8 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     }
     if (Ok)
         Ok = DwmChromeRenderExtendedButtons(&Flat, OrgX, OrgY);
-    if (Ok)
-        Ok = DwmD3dVisualTree(&Flat, FALSE, OrgX, OrgY);
-    if (Ok)
-        Ok = DwmD3dVisualTree(&Flat, TRUE, OrgX, OrgY);
+    if (Ok && !ChromeOnly)
+        Ok = DwmD3dVisualTree(&Flat, FALSE, OrgX, OrgY) && DwmD3dVisualTree(&Flat, TRUE, OrgX, OrgY);
     if (Ok)
         Ok = DwmChromeRenderWindow(&Flat, OrgX, OrgY);
 
@@ -3774,6 +3775,46 @@ FlattenWindowToTexture(const DWM_WIN *Window, const BYTE *Pixels,
     State.BlurOwnerValid = SavedBlurOwner;
     State.CapturingSnapshot = SavedCapturing;
     return Ok;
+}
+
+void
+DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request)
+{
+    DWM_CHROME_COPY Copy = {};
+    D3D11_TEXTURE2D_DESC Desc;
+    D3D11_MAPPED_SUBRESOURCE Mapped = {};
+    ID3D11Texture2D *Staging = NULL;
+    Texture Image = {};
+
+    Copy.Request = Request;
+    if (Window && (Window->ChromeFlags & DWM_CHROME_DWM_CAPTION) && State.Active && FinishGpuReads())
+    {
+        State.NextConstants = State.ConstantsHead;
+        if (FlattenWindowToTexture(Window, NULL, Image, FALSE, TRUE))
+        {
+            Image.Resource->GetDesc(&Desc);
+            Desc.Usage = D3D11_USAGE_STAGING;
+            Desc.BindFlags = 0;
+            Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            Desc.MiscFlags = 0;
+            if (SUCCEEDED(State.Device->CreateTexture2D(&Desc, NULL, &Staging)))
+            {
+                State.Context->CopyResource(Staging, Image.Resource);
+                if (SUCCEEDED(State.Context->Map(Staging, 0, D3D11_MAP_READ, 0, &Mapped)))
+                {
+                    Copy.Pixels = (ULONGLONG)(ULONG_PTR)Mapped.pData;
+                    Copy.Pitch = Mapped.RowPitch;
+                    Copy.Width = Desc.Width;
+                    Copy.Height = Desc.Height;
+                }
+            }
+        }
+    }
+    NtUserCallOneParam((DWORD_PTR)&Copy, DWM_ROUTINE_CHROME);
+    if (Copy.Pixels)
+        State.Context->Unmap(Staging, 0);
+    Release(Staging);
+    Image.Reset();
 }
 
 static void

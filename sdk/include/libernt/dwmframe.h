@@ -38,6 +38,16 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_CHROME       0xfffe0024
+
+typedef struct _DWM_CHROME_COPY
+{
+    ULONGLONG Request;
+    ULONGLONG Pixels;
+    ULONG Pitch;
+    ULONG Width;
+    ULONG Height;
+} DWM_CHROME_COPY;
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -600,6 +610,8 @@ typedef struct _DWM_FRAME_HEADER
     DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
     DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
+    ULONGLONG ChromeRequest;
+    ULONGLONG ChromeWindow;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

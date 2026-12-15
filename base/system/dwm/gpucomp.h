@@ -20,6 +20,10 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+#ifdef __cplusplus
+extern "C"
+#endif
+void DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);

@@ -1403,6 +1403,13 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmDxSweepSurfaces(wins, hdr->Count);
         for (i = 0; i < hdr->Count; ++i)
             DwmApplyResizeBorders(&wins[i], (PRECTL)(g_buf + hdr->BlurRectArrayBase), hdr->BlurRectCount);
+        if (hdr->ChromeRequest)
+        {
+            for (i = 0; i < hdr->Count; ++i)
+                if (wins[i].WindowHandle == hdr->ChromeWindow)
+                    break;
+            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+        }
         DwmGhostIntake(hdr);
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
             forceFull = TRUE;

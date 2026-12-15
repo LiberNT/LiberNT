@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Kernel-side composition engine (DWM).
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  *
  * See composition.h for the model. Redirection keeps the DC a DIRECT window
  * DC and swaps only the surface/origin/clip into the backing; composition is
@@ -2328,6 +2329,152 @@ IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy)
     ULONG Stride, Bytes;
 
     return IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes);
+}
+
+typedef struct _DWM_CHROME_READ
+{
+    LIST_ENTRY Link;
+    KEVENT Event;
+    ULONGLONG Request;
+    HWND Window;
+    PSURFACE Image;
+    BOOLEAN Ready;
+} DWM_CHROME_READ;
+
+static LIST_ENTRY g_ChromeReads = { &g_ChromeReads, &g_ChromeReads };
+static ULONGLONG g_ChromeSequence;
+
+static VOID
+IntCompositionCompleteChrome(DWM_CHROME_READ *Read, BOOLEAN Ready)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!IsListEmpty(&Read->Link));
+    RemoveEntryList(&Read->Link);
+    InitializeListHead(&Read->Link);
+    Read->Ready = Ready;
+    KeSetEvent(&Read->Event, IO_NO_INCREMENT, FALSE);
+    if (!IsListEmpty(&g_ChromeReads))
+        IntCompositionDwmWake();
+}
+
+NTSTATUS
+IntCompositionDwmChrome(_In_ PVOID Buffer)
+{
+    DWM_CHROME_COPY Copy;
+    DWM_CHROME_READ *Read;
+    NTSTATUS Status = STATUS_SUCCESS;
+    SURFOBJ *Image;
+    ULONG Row, Width;
+    SIZE_T Size;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!g_DwmAttached || PsGetCurrentProcess() != g_DwmProcess)
+        return STATUS_ACCESS_DENIED;
+    if (IsListEmpty(&g_ChromeReads))
+        return STATUS_NOT_FOUND;
+    Read = CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link);
+    Image = &Read->Image->SurfObj;
+    Width = (ULONG)Image->sizlBitmap.cx * sizeof(ULONG);
+    _SEH2_TRY
+    {
+        ProbeForRead(Buffer, sizeof(Copy), sizeof(ULONG));
+        Copy = *(DWM_CHROME_COPY *)Buffer;
+        if (Copy.Request != Read->Request)
+            Status = STATUS_NOT_FOUND;
+        else if (!Copy.Pixels || Copy.Width != (ULONG)Image->sizlBitmap.cx ||
+                 Copy.Height != (ULONG)Image->sizlBitmap.cy || Copy.Pitch < Width ||
+                 Copy.Pitch > MAXULONG / Copy.Height)
+            Status = STATUS_INVALID_PARAMETER;
+        else
+        {
+            Size = (SIZE_T)Copy.Pitch * Copy.Height;
+            ProbeForRead((PVOID)(ULONG_PTR)Copy.Pixels, Size, sizeof(ULONG));
+            for (Row = 0; Row < Copy.Height; ++Row)
+            {
+                RtlCopyMemory((PUCHAR)Image->pvScan0 + (SIZE_T)Row * Image->lDelta,
+                              (PUCHAR)(ULONG_PTR)Copy.Pixels + (SIZE_T)Row * Copy.Pitch, Width);
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (Status != STATUS_NOT_FOUND)
+        IntCompositionCompleteChrome(Read, NT_SUCCESS(Status));
+    return Status;
+}
+
+PSURFACE
+IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing)
+{
+    DWM_CHROME_READ Read = {0};
+    LARGE_INTEGER Timeout;
+    REDIRECT_ENTRY *Entry;
+    PWND Wnd;
+    PDC Dc;
+    BOOL Enter;
+    NTSTATUS Status;
+    ULONG Stride, Bytes;
+
+    *Backing = NULL;
+    if (!g_DwmAttached || IntCompositionIsAttachedProcess() || UserIsEnteredShared() ||
+        ExGetPreviousMode() != UserMode || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return NULL;
+    Dc = DC_LockDc(Source);
+    if (!Dc)
+        return NULL;
+    if (Dc->dctype != DCTYPE_DIRECT || !Dc->ppdev || Dc->dclevel.pSurface == Dc->ppdev->pSurface)
+    {
+        DC_UnlockDc(Dc);
+        return NULL;
+    }
+    DC_UnlockDc(Dc);
+    Enter = !UserIsEnteredExclusive();
+    if (Enter)
+        UserEnterExclusive();
+    Read.Window = IntWindowFromDCEx(Source, DCX_WINDOW);
+    Wnd = Read.Window ? UserGetWindowObject(Read.Window) : NULL;
+    if (!Wnd || !g_DwmAttached || IntCompositionHeld() || !IntIsWindowVisible(Wnd) ||
+        (Wnd->style & (WS_CHILD | WS_MINIMIZE)) || (Wnd->style & WS_CAPTION) != WS_CAPTION ||
+        IntCompositionWindowNcDisabled(Wnd) || IntGetWindowDisplayAffinity(Wnd) != WDA_NONE)
+        goto Exit;
+    Entry = IntCompositionFind(Wnd);
+    if (!Entry || !Entry->Redirect.psurf ||
+        !IntCompositionGetBufferSize(Entry->Redirect.cx, Entry->Redirect.cy, &Stride, &Bytes))
+        goto Exit;
+    HBITMAP Bitmap = GreCreateBitmapEx(Entry->Redirect.cx, Entry->Redirect.cy, Stride,
+                                       BMF_32BPP, BMF_TOPDOWN, Bytes, NULL, 0);
+    if (!Bitmap)
+        goto Exit;
+    Read.Image = SURFACE_ShareLockSurface(Bitmap);
+    EngDeleteSurface((HSURF)Bitmap);
+    if (!Read.Image)
+        goto Exit;
+    *Backing = Entry->Redirect.psurf;
+    GDIOBJ_vReferenceObjectByPointer(&(*Backing)->BaseObject);
+    Read.Request = ++g_ChromeSequence;
+    KeInitializeEvent(&Read.Event, SynchronizationEvent, FALSE);
+    InsertTailList(&g_ChromeReads, &Read.Link);
+    IntCompositionDwmWake();
+    Timeout.QuadPart = -(LONGLONG)DWM_FLUSH_WAIT;
+    UserLeave();
+    Status = KeWaitForSingleObject(&Read.Event, WrUserRequest, KernelMode, FALSE, &Timeout);
+    UserEnterExclusive();
+    if (!IsListEmpty(&Read.Link))
+        IntCompositionCompleteChrome(&Read, FALSE);
+    if (Status != STATUS_SUCCESS || !Read.Ready || IntWindowFromDCEx(Source, DCX_WINDOW) != Read.Window)
+    {
+        SURFACE_ShareUnlockSurface(Read.Image);
+        GDIOBJ_vDereferenceObject(&(*Backing)->BaseObject);
+        *Backing = NULL;
+        Read.Image = NULL;
+    }
+Exit:
+    if (Enter)
+        UserLeave();
+    return Read.Image;
 }
 
 BOOL
@@ -5205,6 +5352,12 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
         Frame.ScreenReadRequest = 0;
     }
+    if (!IsListEmpty(&g_ChromeReads))
+    {
+        DWM_CHROME_READ *Read = CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link);
+        Frame.ChromeRequest = Read->Request;
+        Frame.ChromeWindow = (ULONGLONG)(ULONG_PTR)Read->Window;
+    }
     Frame.DmgL = rcDmg.left;
     Frame.DmgT = rcDmg.top;
     Frame.DmgR = rcDmg.right;
@@ -5341,6 +5494,8 @@ IntCompositionDwmTeardown(VOID)
     PKEVENT WakeEvent;
 
     g_DwmAttached = FALSE;
+    while (!IsListEmpty(&g_ChromeReads))
+        IntCompositionCompleteChrome(CONTAINING_RECORD(g_ChromeReads.Flink, DWM_CHROME_READ, Link), FALSE);
     g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;

@@ -684,6 +684,39 @@ NtGdiTransparentBlt(
     return Ret;
 }
 
+static VOID
+IntGdiCompositeChrome(PSURFACE Chrome, PSURFACE Backing)
+{
+    SURFOBJ *Dst = &Chrome->SurfObj;
+    SURFOBJ *Src = &Backing->SurfObj;
+    LONG x, y;
+
+    ASSERT(Src->iBitmapFormat == BMF_32BPP);
+    ASSERT(Src->sizlBitmap.cx == Dst->sizlBitmap.cx);
+    ASSERT(Src->sizlBitmap.cy == Dst->sizlBitmap.cy);
+    for (y = 0; y < Dst->sizlBitmap.cy; ++y)
+    {
+        PULONG Row = (PULONG)((PUCHAR)Dst->pvScan0 + (LONG_PTR)y * Dst->lDelta);
+        PULONG Base = (PULONG)((PUCHAR)Src->pvScan0 + (LONG_PTR)y * Src->lDelta);
+        for (x = 0; x < Dst->sizlBitmap.cx; ++x)
+        {
+            ULONG Alpha = Row[x] >> 24;
+            if (!Alpha)
+                Row[x] = Base[x];
+            else if (Alpha != 255)
+            {
+                ULONG Shift, Pixel = 0;
+                for (Shift = 0; Shift < 32; Shift += 8)
+                {
+                    ULONG Channel = ((Row[x] >> Shift) & 255) + (((Base[x] >> Shift) & 255) * (255 - Alpha) + 127) / 255;
+                    Pixel |= min(255UL, Channel) << Shift;
+                }
+                Row[x] = Pixel;
+            }
+        }
+    }
+}
+
 static
 BOOL
 IntGdiMaskBlt(
@@ -699,7 +732,9 @@ IntGdiMaskBlt(
     INT xMask,
     INT yMask,
     DWORD dwRop4,
-    IN DWORD crBackColor)
+    IN DWORD crBackColor,
+    PSURFACE Chrome,
+    PSURFACE Backing)
 {
     PDC DCDest;
     PDC DCSrc = NULL;
@@ -867,6 +902,12 @@ IntGdiMaskBlt(
         if (!BitmapSrc)
             goto cleanup;
 
+        if (Chrome && BitmapSrc == Backing && BitmapSrc != BitmapDest)
+        {
+            IntGdiCompositeChrome(Chrome, Backing);
+            BitmapSrc = Chrome;
+        }
+
         /* Create the XLATEOBJ. */
         EXLATEOBJ_vInitXlateFromDCsEx(&exlo, DCSrc, DCDest, crBackColor);
         XlateObj = &exlo.xlo;
@@ -947,8 +988,16 @@ NtGdiMaskBlt(
     if (IntRop3UsesSource(dwRop4 & 0x00FF0000) || IntRop3UsesSource((dwRop4 >> 8) & 0x00FF0000))
         prgnExcluded = UserCaptureExcludedRegion(hdcSrc);
 
+    PSURFACE Backing = NULL, Chrome = NULL;
+    if (hdcSrc && hdcSrc != hdcDest && !hbmMask && (dwRop4 & 0x00FFFFFF) == SRCCOPY)
+        Chrome = IntCompositionReadChrome(hdcSrc, &Backing);
     Ret = IntGdiMaskBlt(hdcDest, nXDest, nYDest, nWidth, nHeight, hdcSrc, nXSrc, nYSrc,
-                        hbmMask, xMask, yMask, dwRop4, crBackColor);
+                        hbmMask, xMask, yMask, dwRop4, crBackColor, Chrome, Backing);
+    if (Chrome)
+    {
+        SURFACE_ShareUnlockSurface(Chrome);
+        GDIOBJ_vDereferenceObject(&Backing->BaseObject);
+    }
 
     if (prgnExcluded != NULL)
     {
