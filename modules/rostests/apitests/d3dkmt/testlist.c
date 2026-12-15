@@ -13,6 +13,7 @@ extern void func_residency(void);
 extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
+extern void func_gpuva_reserve_parallel(void);
 extern void func_gpuva_fence(void);
 extern void func_gpuva_fence_place(void);
 extern void func_basicrender(void);
@@ -121,6 +122,7 @@ const struct test winetest_testlist[] =
     { "gpummu_caps",   func_gpummu_caps },
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
+    { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
     { "basicrender", func_basicrender },
