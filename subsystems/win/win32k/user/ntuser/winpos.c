@@ -658,6 +658,30 @@ IntGetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *lpwndpl)
    return TRUE;
 }
 
+static VOID
+IntPlacementToScreen(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
+{
+   PMONITOR Monitor;
+   LONG cx, cy;
+
+   ASSERT(UserIsEnteredExclusive());
+   if (Wnd->spwndParent != Wnd->head.rpdesk->pDeskInfo->spwnd || (Wnd->ExStyle & WS_EX_TOOLWINDOW))
+      return;
+   Monitor = UserMonitorFromRect((Flags & PLACE_RECT) ? (PRECTL)&wpl->rcNormalPosition : &Wnd->rcWindow,
+                                 MONITOR_DEFAULTTONEAREST);
+   if (Monitor == NULL)
+      return;
+   cx = Monitor->rcWork.left - Monitor->rcMonitor.left;
+   cy = Monitor->rcWork.top - Monitor->rcMonitor.top;
+   if ((Flags & PLACE_MIN) && !EMPTYPOINT(wpl->ptMinPosition))
+   {
+      wpl->ptMinPosition.x += cx;
+      wpl->ptMinPosition.y += cy;
+   }
+   if (Flags & PLACE_RECT)
+      RECTL_vOffsetRect((PRECTL)&wpl->rcNormalPosition, cx, cy);
+}
+
 /* make sure the specified rect is visible on screen */
 static void make_rect_onscreen( RECT *rect )
 {
@@ -704,6 +728,9 @@ IntSetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
 {
    BOOL sAsync;
    UINT SWP_Flags;
+
+   if (Wnd != NULL)
+      IntPlacementToScreen(Wnd, wpl, Flags);
 
    if ( Flags & PLACE_MIN) make_point_onscreen( &wpl->ptMinPosition );
    if ( Flags & PLACE_MAX) make_point_onscreen( &wpl->ptMaxPosition );
@@ -3503,7 +3530,7 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                   }
                   else
                   {
-                     *NewPos = wpl.rcNormalPosition;
+                     *NewPos = Wnd->InternalPos.NormalRect;
                      if (ShowFlag != SW_SHOWNORMAL && ShowFlag != SW_SHOWDEFAULT)
                      {
                         if (edge)
@@ -3521,7 +3548,7 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
                      break;
                   }
                   SwpFlags |= SWP_STATECHANGED;
-                  *NewPos = wpl.rcNormalPosition;
+                  *NewPos = Wnd->InternalPos.NormalRect;
                   NewPos->right -= NewPos->left;
                   NewPos->bottom -= NewPos->top;
                   break;
