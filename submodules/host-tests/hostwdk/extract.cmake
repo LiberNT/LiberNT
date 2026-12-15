@@ -6,7 +6,8 @@
 # cmake -DSOURCE=<file> -DOUTPUT=<file> [-DFUNCTIONS=<names>] [-DBLOCKS=<first line>;<last line>;...] [-DFROM=<first line>]
 #       -P extract.cmake
 # A block runs from the line that starts with <first line> to the first line from there that starts with <last line>. A
-# function runs from the blank line before the unindented line that names its definition to its closing brace in column 0;
+# function runs from the blank line before the unindented line that names its definition, less the conditional directives
+# that follow that blank line, to its closing brace in column 0;
 # a name ending in ? is copied only if the source has it. FROM runs from the line that starts with <first line> to the end of the source. Blocks come first,
 # then functions, then FROM, and each piece starts with a #line of its source.
 
@@ -88,6 +89,14 @@ foreach(Name IN LISTS FUNCTIONS)
     string(SUBSTRING "${Text}" 0 ${Found} Before)
     string(FIND "${Before}" "\n\n" Begin REVERSE)
     math(EXPR Begin "${Begin} + 2")
+    while(Begin LESS Found)
+        string(SUBSTRING "${Text}" ${Begin} -1 Rest)
+        if(NOT Rest MATCHES "^#[ \t]*(if|ifdef|ifndef|elif|else|endif)[ \t\n]")
+            break()
+        endif()
+        string(FIND "${Rest}" "\n" Length)
+        math(EXPR Begin "${Begin} + ${Length} + 1")
+    endwhile()
     string(SUBSTRING "${Text}" ${Found} -1 Rest)
     string(FIND "${Rest}" "\n}\n" End)
     if(End LESS 0)

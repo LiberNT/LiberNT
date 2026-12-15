@@ -21,7 +21,6 @@ static const GUID *Bus_ControllerInterfaces[] =
 C_ASSERT(RTL_NUMBER_OF(Bus_ControllerInterfaces) ==
          RTL_NUMBER_OF(((PFDO_DEVICE_DATA)NULL)->ControllerNotificationEntries));
 
-static
 VOID
 Bus_InvalidateUnreportedRelations(
     PFDO_DEVICE_DATA FdoData)

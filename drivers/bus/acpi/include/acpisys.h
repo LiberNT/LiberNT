@@ -95,6 +95,7 @@ typedef struct _PDO_DEVICE_DATA
     KSPIN_LOCK ThermalPendingIrpLock;
     EX_RUNDOWN_REF ThermalWorkRundown;
     volatile LONG ThermalStopping;
+    PVOID GpioRegion;
 
 } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 
@@ -318,6 +319,15 @@ BOOLEAN
 BuspAreConnectionControllersReady(
     PPDO_DEVICE_DATA DeviceData);
 
+BOOLEAN
+BuspDeclaresRegionSpace(
+    ACPI_HANDLE Device,
+    UINT8 SpaceId);
+
+VOID
+Bus_InvalidateUnreportedRelations(
+    PFDO_DEVICE_DATA FdoData);
+
 PCHAR
 DbgDeviceIDString(
     BUS_QUERY_ID_TYPE Type
@@ -454,5 +464,17 @@ VOID
 Bus_InterfaceDereference (
     PVOID Context
    );
+
+NTSTATUS
+NTAPI
+AcpiGpioRegionConnect(
+    _In_ PVOID InterfaceContext,
+    _In_ PACPI_GPIO_REGION_ACCESS Access,
+    _In_ PVOID AccessContext);
+
+VOID
+NTAPI
+AcpiGpioRegionDisconnect(
+    _In_ PVOID InterfaceContext);
 
 /* EOF */
