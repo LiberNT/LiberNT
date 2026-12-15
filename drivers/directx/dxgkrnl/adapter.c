@@ -15476,6 +15476,7 @@ DxgkAdapterStart(
                   Adapter->MiniportDeviceContext);
     ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
+    InterlockedExchange(&Adapter->PowerUpFailed, 0);
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
                  Adapter->MiniportDeviceContext,
@@ -17710,7 +17711,8 @@ DxgkpMiniportPnpDispatch(
                     Irp->IoStatus.Information |=
                         PNP_DEVICE_DONT_DISPLAY_IN_UI;
                 }
-                if (InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
+                if (InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0 ||
+                    InterlockedCompareExchange(&Adapter->PowerUpFailed, 0, 0) != 0)
                     Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 DXGKRNL_TRACE("BASICDISPLAY_UI: query adapter %p "
                               "suppressed=%u flags=0x%Ix\n",
@@ -17727,7 +17729,8 @@ DxgkpMiniportPnpDispatch(
                 DxgkpCompleteDeferredTakeOver(Adapter);
             }
             if (InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 ||
-                InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
+                InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0 ||
+                InterlockedCompareExchange(&Adapter->PowerUpFailed, 0, 0) != 0)
             {
                 Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -18457,8 +18460,9 @@ RetainPowerDownAdmission:
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
-                Status = KmdStatus;
                 DxgkEndKmdExclusive(Adapter, FALSE);
+                InterlockedExchange(&Adapter->PowerUpFailed, 1);
+                IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                 goto CompletePowerIrp;
             }
             Adapter->DevicePowerState = NewState;
@@ -18471,8 +18475,9 @@ RetainPowerDownAdmission:
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
                     DxgkVidMmQuiesceAdapter(Adapter);
-                    Status = SchedulerStatus;
                     DxgkEndKmdExclusive(Adapter, FALSE);
+                    InterlockedExchange(&Adapter->PowerUpFailed, 1);
+                    IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }
                 DxgkUnblockInterruptCallbacks(Adapter);
