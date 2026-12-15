@@ -2427,13 +2427,15 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Window->BaseWidth > 0 && Window->BaseHeight > 0 &&
         Window->cx > 0 && Window->cy > 0)
     {
+        auto ClientEdge = [](LONGLONG Origin, LONG Edge, LONG Size, LONG ScaledSize) -> LONG
+        {
+            return (LONG)(Origin + (ScaledSize == Size ? Edge : MulDiv(Edge, ScaledSize, Size)));
+        };
         RECT ClientScreen = {
-            Geometry.Left + (Width == Window->cx ? Window->ClientX : MulDiv(Window->ClientX, Width, Window->cx)),
-            Geometry.Top + (Height == Window->cy ? Window->ClientY : MulDiv(Window->ClientY, Height, Window->cy)),
-            Geometry.Left + (Width == Window->cx ? (Window->ClientX + Window->ClientWidth)
-                                                 : MulDiv(Window->ClientX + Window->ClientWidth, Width, Window->cx)),
-            Geometry.Top + (Height == Window->cy ? (Window->ClientY + Window->ClientHeight)
-                                                 : MulDiv(Window->ClientY + Window->ClientHeight, Height, Window->cy))
+            ClientEdge(Geometry.Left, Window->ClientX, Window->cx, Width),
+            ClientEdge(Geometry.Top, Window->ClientY, Window->cy, Height),
+            ClientEdge(Geometry.Left, Window->ClientX + Window->ClientWidth, Window->cx, Width),
+            ClientEdge(Geometry.Top, Window->ClientY + Window->ClientHeight, Window->cy, Height)
         };
         const RECT NcAround[4] = {
             {Bounds.left, Bounds.top, Bounds.right, min(Bounds.bottom, ClientScreen.top)},

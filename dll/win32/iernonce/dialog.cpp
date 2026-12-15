@@ -183,8 +183,12 @@ ProgressDlg::ProcessWindowMessage(
             HFONT hOldFont = NULL;
             if (m_PointedItem == (INT)pDrawItem->itemData)
             {
-                INT TriW = max(4, MulDiv(5, Dpi, 96));
-                INT TriH = max(7, MulDiv(9, Dpi, 96)) | 1;
+                INT TriW = MulDiv(5, Dpi, 96);
+                INT TriH = MulDiv(9, Dpi, 96) | 1;
+                if (TriW < 4)
+                    TriW = 4;
+                if (TriH < 7)
+                    TriH = 7;
                 INT ArrowX = (LeftPadding - TriW) / 2;
                 INT ArrowY = pDrawItem->rcItem.top + (pDrawItem->rcItem.bottom - pDrawItem->rcItem.top - TriH) / 2;
                 POINT Pts[3] = {
