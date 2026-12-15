@@ -158,8 +158,9 @@ USBSTOR_ScanConfigurationDescriptor(
     OUT PUSB_ENDPOINT_DESCRIPTOR  *InEndpointDescriptor,
     OUT PUSB_ENDPOINT_DESCRIPTOR  *OutEndpointDescriptor)
 {
-    PUSB_CONFIGURATION_DESCRIPTOR CurrentDescriptor;
+    PUSB_COMMON_DESCRIPTOR CurrentDescriptor;
     PUSB_ENDPOINT_DESCRIPTOR EndpointDescriptor;
+    ULONG_PTR End;
 
     ASSERT(ConfigurationDescriptor);
     ASSERT(OutInterfaceDescriptor);
@@ -170,11 +171,22 @@ USBSTOR_ScanConfigurationDescriptor(
     *InEndpointDescriptor = NULL;
     *OutEndpointDescriptor = NULL;
 
-    // start scanning
-    CurrentDescriptor = ConfigurationDescriptor;
+    End = (ULONG_PTR)ConfigurationDescriptor + ConfigurationDescriptor->wTotalLength;
 
-    do
+    // start scanning
+    CurrentDescriptor = (PUSB_COMMON_DESCRIPTOR)ConfigurationDescriptor;
+
+    while ((ULONG_PTR)CurrentDescriptor < End)
     {
+        if (End - (ULONG_PTR)CurrentDescriptor < sizeof(USB_COMMON_DESCRIPTOR) ||
+            CurrentDescriptor->bLength < sizeof(USB_COMMON_DESCRIPTOR) ||
+            CurrentDescriptor->bLength > End - (ULONG_PTR)CurrentDescriptor)
+        {
+            DPRINT1("USBSTOR_ScanConfigurationDescriptor: descriptor at offset %Iu runs past the configuration\n",
+                    (ULONG_PTR)CurrentDescriptor - (ULONG_PTR)ConfigurationDescriptor);
+            return STATUS_DEVICE_DATA_ERROR;
+        }
+
         if (CurrentDescriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE)
         {
             if (*OutInterfaceDescriptor)
@@ -183,14 +195,19 @@ USBSTOR_ScanConfigurationDescriptor(
                 break;
             }
 
+            if (CurrentDescriptor->bLength < sizeof(USB_INTERFACE_DESCRIPTOR))
+                return STATUS_DEVICE_DATA_ERROR;
+
             // store interface descriptor
             *OutInterfaceDescriptor = (PUSB_INTERFACE_DESCRIPTOR)CurrentDescriptor;
         }
-        else if (CurrentDescriptor->bDescriptorType == USB_ENDPOINT_DESCRIPTOR_TYPE)
+        else if (CurrentDescriptor->bDescriptorType == USB_ENDPOINT_DESCRIPTOR_TYPE &&
+                 *OutInterfaceDescriptor)
         {
             EndpointDescriptor = (PUSB_ENDPOINT_DESCRIPTOR)CurrentDescriptor;
 
-            ASSERT(*OutInterfaceDescriptor);
+            if (EndpointDescriptor->bLength < sizeof(USB_ENDPOINT_DESCRIPTOR))
+                return STATUS_DEVICE_DATA_ERROR;
 
             // get endpoint type
             if ((EndpointDescriptor->bmAttributes & USB_ENDPOINT_TYPE_MASK) == USB_ENDPOINT_TYPE_BULK)
@@ -211,15 +228,8 @@ USBSTOR_ScanConfigurationDescriptor(
         }
 
         // move to next descriptor
-        CurrentDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)((ULONG_PTR)CurrentDescriptor + CurrentDescriptor->bLength);
-
-        // was it the last descriptor
-        if ((ULONG_PTR)CurrentDescriptor >= ((ULONG_PTR)ConfigurationDescriptor + ConfigurationDescriptor->wTotalLength))
-        {
-            break;
-        }
-
-    } while(TRUE);
+        CurrentDescriptor = (PUSB_COMMON_DESCRIPTOR)((ULONG_PTR)CurrentDescriptor + CurrentDescriptor->bLength);
+    }
 
     // check if everything has been found
     if (*OutInterfaceDescriptor == NULL || *InEndpointDescriptor == NULL || *OutEndpointDescriptor == NULL)
