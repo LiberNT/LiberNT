@@ -107,7 +107,7 @@ STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
     EDITTEXT IDC_READY_SUMMARY, 0, 0, 290, 90, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    LTEXT "LiberNT находится в активной разработке. Используйте его для ознакомления и тестирования, а не как основную операционную систему. Он может повредить ваши данные или оборудование.", IDC_READY_WARNING, 0, 97, 290, 28
+    LTEXT "LiberNT находится в активной разработке. Используйте ее для ознакомления и тестирования, а не как основную операционную систему. Она может повредить ваши данные или оборудование.", IDC_READY_WARNING, 0, 97, 290, 28
     AUTOCHECKBOX "Я &понимаю это и сохранил резервную копию нужных мне данных.", IDC_CONFIRM_INSTALL, 0, 132, 290, 20, BS_MULTILINE | BS_TOP | WS_TABSTOP
 END
 
@@ -286,7 +286,7 @@ BEGIN
     IDS_OOBE_ACCOUNT_FAILED "LiberNT не удалось создать учетную запись (ошибка %lu). Вместо нее LiberNT входит во встроенную учетную запись «Пользователь»."
     IDS_OOBE_UNKNOWN_ERROR "Неизвестная ошибка"
     IDS_OOBE_STORAGETITLE "Используйте все хранилище"
-    IDS_OOBE_STORAGESUBTITLE "LiberNT может увеличить диск C: на все устройство хранения, с которого он работает."
+    IDS_OOBE_STORAGESUBTITLE "LiberNT может увеличить диск C: на все устройство хранения, с которого она работает."
     IDS_OOBE_STORAGE_INFO "Диск C: имеет размер %I64u МБ, свободно %I64u МБ. Остальная часть устройства хранения пока не используется."
     IDS_OOBE_EXPAND_FAILED "LiberNT не удалось расширить диск C: (код выхода lntexpandstorage: %lu). Настройка продолжается; позже можно повторить попытку с помощью lntexpandstorage в командной строке."
     IDS_OOBE_APPS_SPACE "Выбранным компонентам нужно около %lu МБ. На диске C: свободно %I64u МБ."
