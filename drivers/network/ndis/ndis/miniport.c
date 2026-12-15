@@ -2561,8 +2561,8 @@ NdisIPnPStartDevice(
   ULONG Size;
   UINT MaxMulticastAddresses;
   ULONG BytesWritten;
-  PLIST_ENTRY CurrentEntry;
-  PPROTOCOL_BINDING ProtocolBinding;
+  PPROTOCOL_BINDING *Protocols;
+  ULONG ProtocolCount, i;
 
   /*
    * Prepare wrapper context used by HW and configuration routines.
@@ -2855,14 +2855,12 @@ NdisIPnPStartDevice(
   ExInterlockedInsertTailList(&Adapter->NdisMiniportBlock.DriverHandle->DeviceList, &Adapter->MiniportListEntry, &Adapter->NdisMiniportBlock.DriverHandle->Lock);
 
   /* Refresh bindings for all protocols */
-  CurrentEntry = ProtocolListHead.Flink;
-  while (CurrentEntry != &ProtocolListHead)
+  if (NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &ProtocolCount)))
   {
-      ProtocolBinding = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
+      for (i = 0; i < ProtocolCount; i++)
+          ndisBindMiniportsToProtocol(&NdisStatus, Protocols[i]);
 
-      ndisBindMiniportsToProtocol(&NdisStatus, ProtocolBinding);
-
-      CurrentEntry = CurrentEntry->Flink;
+      ndisDereferenceProtocols(Protocols, ProtocolCount);
   }
 
   if (Ndis6LegacyDatapathStart(Adapter))

@@ -10,6 +10,7 @@
 typedef struct _PROTOCOL_BINDING {
     LIST_ENTRY                    ListEntry;        /* Entry on global list */
     KSPIN_LOCK                    Lock;             /* Protecting spin lock */
+    EX_RUNDOWN_REF                Rundown;
     NDIS_PROTOCOL_CHARACTERISTICS Chars;            /* Characteristics */
     WORK_QUEUE_ITEM               WorkItem;         /* Work item */
     LIST_ENTRY                    AdapterListHead;  /* List of adapter bindings */
@@ -117,5 +118,13 @@ ndisUnbindProtocolsFromAdapter(IN PLOGICAL_ADAPTER Adapter);
 VOID
 NTAPI
 ndisQueueProtocolBinding(VOID);
+
+NTSTATUS
+NTAPI
+ndisReferenceAllProtocols(OUT PPROTOCOL_BINDING **Snapshot, OUT PULONG Count);
+
+VOID
+NTAPI
+ndisDereferenceProtocols(IN PPROTOCOL_BINDING *Snapshot, IN ULONG Count);
 
 /* EOF */
