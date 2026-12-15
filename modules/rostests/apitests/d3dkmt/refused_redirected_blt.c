@@ -93,7 +93,7 @@ START_TEST(refused_redirected_blt)
     ok(hr == S_OK, "cancel returned 0x%08lX\n", (unsigned long)hr);
     hr = pDwmpDxGetWindowSharedSurface(Window, Luid, NULL, DWM_DX_REDIRECTION_GDI_SURFACE, &Format, &Surface, &SecondId);
     ok(SUCCEEDED(hr) && hr != S_FALSE, "a frame after a cancelled one returned 0x%08lX\n", (unsigned long)hr);
-    trace("after the cancel: id %I64x after %I64x\n", SecondId, FirstId);
+    ok(SecondId == FirstId, "a frame after a cancelled one has id %I64x after %I64x\n", SecondId, FirstId);
     if (FAILED(hr) || hr == S_FALSE)
         goto destroy;
     hr = pDwmpDxUpdateWindowSharedSurface(Window, SecondId, DWM_DX_REDIRECTION_GDI_SURFACE, NULL, &Client);
