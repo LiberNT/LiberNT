@@ -2222,7 +2222,7 @@ static void write_cvtpd2ps_record( unsigned char *record, ULONG rounding, ULONG 
 {
     ULONG reported_cause_flags = cause_flags;
 
-    if (reported_cause_flags & 2)
+    if (reported_cause_flags & 6)
         reported_cause_flags &= ~1;
     write_record32(record, 0, rounding | (_FpPrecisionFull << 2) | (_FpCodeConvert << 5));
     write_record32(record, 4, reported_cause_flags);
@@ -3956,7 +3956,7 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
         operand1 = operand2;
     else if (single_integer_source)
         operand1 = (ULONG)operand2;
-    if (reported_cause_flags & 2)
+    if (reported_cause_flags & 6)
         reported_cause_flags &= ~1;
 
     memset(&rec, 0, sizeof(rec));
