@@ -3538,6 +3538,27 @@ static void TriggerPackedAddDoubleInexact(void)
 }
 
 DECLSPEC_NOINLINE
+static void TriggerPackedAddDoubleDenormalInput(void)
+{
+#if defined(_M_AMD64)
+    static volatile unsigned long long Left[2] __attribute__((aligned(16))) =
+        { 0x0000000000000001ULL, 0x3ff0000000000000ULL };
+    static volatile unsigned long long Right[2] __attribute__((aligned(16))) =
+        { 0x0000000000000001ULL, 0x3ff0000000000000ULL };
+
+    __asm__ __volatile__("movdqa %[left], %%xmm0\n\t"
+                         "movdqa %[right], %%xmm1\n\t"
+                         "addpd %%xmm1, %%xmm0\n\t"
+                         "movsd %%xmm0, %[sink]"
+                         : [sink] "=m" (DivideSink)
+                         : [left] "m" (Left[0]), [right] "m" (Right[0])
+                         : "xmm0", "xmm1", "memory");
+#else
+    StoreDivideSinkBits(0);
+#endif
+}
+
+DECLSPEC_NOINLINE
 static void TriggerPackedAddDoubleMixed(int Reverse)
 {
 #if defined(_M_AMD64)
@@ -14300,7 +14321,9 @@ START_TEST(runtime_fpieee_child)
         }
         else if (AddMode)
         {
-            if (strstr(Mode, "mixlane") != NULL && strstr(Mode, "addpd") != NULL)
+            if (strstr(Mode, "denorminput") != NULL)
+                TriggerPackedAddDoubleDenormalInput();
+            else if (strstr(Mode, "mixlane") != NULL && strstr(Mode, "addpd") != NULL)
                 TriggerPackedAddDoubleMixed(strstr(Mode, "mixlanerev") != NULL);
             else if (strstr(Mode, "mixlane") != NULL && strstr(Mode, "addps") != NULL)
                 TriggerPackedAddSingleMixed(strstr(Mode, "mixlanerev") != NULL);
@@ -16282,6 +16305,8 @@ START_TEST(runtime_fpieee)
     RunFpieeeCase(ExePath, "mulpdovfrawkeepresume", "raw:c0000091:0:0:-1:1:60000000040000000c00000004000000ffffffffffffef7f0000000000000000030000000000000000000000000000000000000000000040000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:1fffffffffffffff:0;");
     RunFpieeeCase(ExePath, "mulpdlane1ovfrawexecute", "raw:c0000091:0:0:1:1:60000000040000000c00000004000000ffffffffffffef7f0000000000000000030000000000000000000000000000000000000000000040000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "mulpdlane1ovfrawkeepresume", "raw:c0000091:0:0:-1:1:60000000040000000c00000004000000ffffffffffffef7f0000000000000000030000000000000000000000000000000000000000000040000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:1fffffffffffffff:0;");
+    RunFpieeeCase(ExePath, "addpddenorminputrawexecute", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:2:0;");
+    RunFpieeeCase(ExePath, "addpddenorminputrawkeepresume", "raw:0:0:0:0:0:00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000:2:0;");
     RunFpieeeCase(ExePath, "addpdovfrawexecute", "raw:c0000091:0:0:1:1:20000000040000000c00000004000000ffffffffffffef7f000000000000000003000000000000000000000000000000ffffffffffffef7f000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:0:1;");
     RunFpieeeCase(ExePath, "addpdovfrawkeepresume", "raw:c0000091:0:0:-1:1:20000000040000000c00000004000000ffffffffffffef7f000000000000000003000000000000000000000000000000ffffffffffffef7f000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:1fffffffffffffff:0;");
     RunFpieeeCase(ExePath, "subpdovfrawexecute", "raw:c0000091:0:0:1:1:40000000040000000c00000004000000ffffffffffffef7f000000000000000003000000000000000000000000000000ffffffffffffefff000000000000000003000000000000000000000000000000ffffffffffffff1f000000000000000003000000000000000000000000000000:0:1;");
