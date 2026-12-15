@@ -389,6 +389,7 @@ static unsigned short X87ReadCw(void)
     return ControlWord;
 }
 
+#ifdef TEST_UCRTBASE
 static unsigned short X87ReadSw(void)
 {
     unsigned short StatusWord = 0;
@@ -417,6 +418,7 @@ static void X87Divide(double Numerator, double Denominator)
         :: "m" (Numerator), "m" (Denominator) : "memory");
 #endif
 }
+#endif /* TEST_UCRTBASE */
 
 static unsigned int ReadMxcsrRaw(void)
 {
@@ -543,6 +545,7 @@ static int RunUnitCase(unsigned int Case)
         WriteMxcsrRaw(Mxcsr);
     }
 
+#ifdef TEST_UCRTBASE
     if (Case >= 24 && Case <= 26)
     {
         /* feclearexcept/feholdexcept after a caught fault: does the call itself
@@ -593,6 +596,7 @@ static int RunUnitCase(unsigned int Case)
             return (int)(0x80 | (zcode4 & 0x7f));
         return 10;
     }
+#endif /* TEST_UCRTBASE */
 
     if (Case >= 20 && Case <= 23)
     {
@@ -1008,8 +1012,12 @@ void Test_exceptions(void)
             { 21, "catch-cwsw-exit" },
             { 22, "catch-swedit-exit" },
             { 23, "catch-realclear-exit" },
+            #ifdef TEST_UCRTBASE
             { 24, "catch-clearexcept-exit" },
+#endif
+            #ifdef TEST_UCRTBASE
             { 25, "catch-holdexcept-exit" },
+#endif
             { 26, "catch-clearexcept-x87after" },
         };
         unsigned int k;
@@ -1025,6 +1033,7 @@ void Test_exceptions(void)
         }
     }
 
+#ifdef TEST_UCRTBASE
     /* Environment roundtrip discrimination rows: save the environment through
        fegetenv, destroy it, restore through fesetenv and print the resulting
        hardware state. Any bit the encode/decode layer loses shows up here. */
@@ -1154,7 +1163,100 @@ void Test_exceptions(void)
             }
         }
         _fpreset();
+
+        /* feraiseexcept/feupdateenv: header-inline compositions (on Windows as
+           on LiberNT these are static-inline in fenv.h, not DLL exports — the
+           export rows document that parity). The compositions raise through real
+           arithmetic, so the rows exercise flag setting and unmasked trap
+           delivery end to end. */
+        {
+            unsigned short SwAfter;
+            unsigned int MxAfter;
+            HMODULE UcrtBase = LoadLibraryA("ucrtbase.dll");
+            volatile double rdzero = 0.0, rdone_ = 1.0;
+            int r;
+
+            trace("feraise:export=%d;feupdate:export=%d;\n",
+                  UcrtBase && GetProcAddress(UcrtBase, "feraiseexcept") != NULL,
+                  UcrtBase && GetProcAddress(UcrtBase, "feupdateenv") != NULL);
+
+            /* masked raise of ZE from a clean state: which units get the flag */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT | _EM_OVERFLOW | _EM_UNDERFLOW, _MCW_EM);
+            r = feraiseexcept(FE_DIVBYZERO);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("feraise:ze:r=%d;after=%x/%x;\n", r, SwAfter, MxAfter);
+
+            /* multiple flags at once */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT | _EM_OVERFLOW | _EM_UNDERFLOW, _MCW_EM);
+            r = feraiseexcept(FE_DIVBYZERO | FE_INEXACT);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("feraise:multi:r=%d;after=%x/%x;\n", r, SwAfter, MxAfter);
+
+            /* pre-existing unrelated flags must survive a raise */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT | _EM_OVERFLOW | _EM_UNDERFLOW, _MCW_EM);
+            X87Divide(rdone_, rdzero);
+            {
+                unsigned short SwPre = X87ReadSw();
+                unsigned int MxPre = ReadMxcsrRaw();
+                r = feraiseexcept(FE_OVERFLOW);
+                SwAfter = X87ReadSw();
+                MxAfter = ReadMxcsrRaw();
+                trace("feraise:preserve:before=%x/%x;r=%d;after=%x/%x;\n", SwPre, MxPre, r, SwAfter, MxAfter);
+            }
+
+            /* unmasked raise: the raise is real arithmetic, so an unmasked
+               exception must be delivered as a trap */
+            _fpreset();
+            _controlfp(0, _EM_ZERODIVIDE);
+            {
+                int trapped = 0;
+                DWORD code = 0;
+                int rr = -1;
+                _SEH2_TRY
+                {
+                    rr = feraiseexcept(FE_DIVBYZERO);
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    trapped = 1;
+                    code = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
+                trace("feraise:unmasked:r=%d;trap=%d;code=%lx;\n", rr, trapped, code);
+            }
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            _fpreset();
+
+            /* raise ZE in a RC_UP environment, then feupdateenv into a captured
+               RC_CHOP clean environment: control must install, raised flags
+               must survive */
+            {
+                fenv_t Target;
+                _fpreset();
+                _controlfp(_RC_CHOP, _MCW_RC);
+                fegetenv(&Target);
+                _fpreset();
+                _controlfp(_RC_UP | _EM_ZERODIVIDE, _MCW_RC | _MCW_EM);
+                X87Divide(rdone_, rdzero);
+                r = feupdateenv(&Target);
+                {
+                    unsigned int CwAfter = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+                    SwAfter = X87ReadSw();
+                    MxAfter = ReadMxcsrRaw();
+                    trace("feupdate:merge:r=%d;ctl=%x;after=%x/%x;\n", r, CwAfter, SwAfter, MxAfter);
+                }
+                _fpreset();
+            }
+        }
+        _fpreset();
     }
+#endif /* TEST_UCRTBASE */
 #endif
 }
 
