@@ -10,6 +10,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <strsafe.h>
 #include <uxtheme.h>
 #include <libernt/lnttheme.h>
 
@@ -191,11 +192,14 @@ static VOID CheckPinnedWithoutWindow(HWND Toolbar, PFN_FLUSH pFlush)
     INT Before[64], nBefore, Index, Found = -1;
     RECT Button;
 
-    GetSystemDirectoryW(App, ARRAYSIZE(App));
-    lstrcatW(App, L"\\notepad.exe");
-    if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, Pin)))
-        Pin[0] = 0;
-    lstrcatW(Pin, L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\notepad.lnk");
+    if (!GetSystemDirectoryW(App, ARRAYSIZE(App)) || FAILED(StringCchCatW(App, ARRAYSIZE(App), L"\\notepad.exe")) ||
+        FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, Pin)) ||
+        FAILED(StringCchCatW(Pin, ARRAYSIZE(Pin),
+                             L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\notepad.lnk")))
+    {
+        ok(0, "The Notepad or pin paths could not be built\n");
+        return;
+    }
     if (GetFileAttributesW(Pin) != INVALID_FILE_ATTRIBUTES)
     {
         skip("Notepad is already pinned to the taskbar\n");
@@ -205,8 +209,13 @@ static VOID CheckPinnedWithoutWindow(HWND Toolbar, PFN_FLUSH pFlush)
     nBefore = min(ButtonCount(Toolbar), (INT)ARRAYSIZE(Before));
     for (Index = 0; Index < nBefore; Index++)
         Before[Index] = RemoteButtonId(Toolbar, Index);
-    ok(InvokeVerb(L"taskbarpin", App), "Notepad could not be pinned: %lu\n", GetLastError());
+    if (!InvokeVerb(L"taskbarpin", App))
+    {
+        ok(0, "Notepad could not be pinned: %lu\n", GetLastError());
+        return;
+    }
     FinishTaskbarUpdates(Toolbar);
+    ok(GetFileAttributesW(Pin) != INVALID_FILE_ATTRIBUTES, "Pinning Notepad created no %ls\n", Pin);
     ok(ButtonCount(Toolbar) == nBefore + 1, "Pinning Notepad added %d dock buttons instead of one\n",
        ButtonCount(Toolbar) - nBefore);
     for (Index = 0; Index < ButtonCount(Toolbar) && Found < 0; Index++)
@@ -219,14 +228,24 @@ static VOID CheckPinnedWithoutWindow(HWND Toolbar, PFN_FLUSH pFlush)
             Found = Index;
     }
     ok(Found >= 0, "The pinned Notepad has no dock button\n");
-    if (Found >= 0 && RemoteButtonRect(Toolbar, Found, &Button))
+    if (Found >= 0)
     {
-        INT Marks = DrawnMarks(Toolbar, &Button, pFlush);
+        if (RemoteButtonRect(Toolbar, Found, &Button))
+        {
+            INT Marks = DrawnMarks(Toolbar, &Button, pFlush);
 
-        ok(Marks == 0, "Notepad is pinned and not running, but its dock icon shows %d running dots\n", Marks);
+            ok(Marks == 0, "Notepad is pinned and not running, but its dock icon shows %d running dots\n", Marks);
+        }
+        else
+        {
+            ok(0, "The pinned Notepad's dock button has no rectangle\n");
+        }
     }
     ok(InvokeVerb(L"taskbarunpin", App), "Notepad could not be unpinned: %lu\n", GetLastError());
     FinishTaskbarUpdates(Toolbar);
+    ok(ButtonCount(Toolbar) == nBefore, "Unpinning Notepad left %d dock buttons instead of %d\n",
+       ButtonCount(Toolbar), nBefore);
+    ok(GetFileAttributesW(Pin) == INVALID_FILE_ATTRIBUTES, "Unpinning Notepad left %ls\n", Pin);
 }
 
 static VOID CheckStyleDots(PFN_OPEN_STYLE pOpen, PFN_CLOSE_STYLE pClose, PFN_RUNNING_DOTS pDots, ULONG Expected,
