@@ -150,16 +150,18 @@ if(BUILD_TESTING)
 
     if(EXISTS "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
         add_executable(ntfs_fileinfo_test "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
-        target_compile_features(ntfs_fileinfo_test PRIVATE cxx_std_17)
-        target_compile_definitions(ntfs_fileinfo_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
-        target_compile_options(ntfs_fileinfo_test PRIVATE
+        add_library(ntfs_fileinfo_host INTERFACE)
+        target_compile_features(ntfs_fileinfo_host INTERFACE cxx_std_17)
+        target_compile_definitions(ntfs_fileinfo_host INTERFACE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_fileinfo_host INTERFACE
             -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
-        target_link_options(ntfs_fileinfo_test PRIVATE -Wl,--gc-sections)
-        target_include_directories(ntfs_fileinfo_test PRIVATE
+        target_link_options(ntfs_fileinfo_host INTERFACE -Wl,--gc-sections)
+        target_include_directories(ntfs_fileinfo_host INTERFACE
             "${NTFS_DRIVER_DIR}/tests/hostinc"
             "${NTFSLIB_ROOT}/include/public"
             "${NTFSLIB_ROOT}/env/linux"
             "${NTFSLIB_ROOT}/env/km")
+        target_link_libraries(ntfs_fileinfo_test PRIVATE ntfs_fileinfo_host)
         add_test(NAME ntfs_driver_fileinfo COMMAND ntfs_fileinfo_test)
     endif()
 
@@ -273,6 +275,13 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
     if(MKNTFS_EXECUTABLE AND NTFSCP_EXECUTABLE AND NTFSCAT_EXECUTABLE)
         add_executable(ntfslib_compression_rollback_test tests/compression_rollback.cpp)
         target_link_libraries(ntfslib_compression_rollback_test PRIVATE ntfslib_linux)
+        if(TARGET ntfs_fileinfo_test)
+            add_library(ntfs_rollback_driver OBJECT "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+            target_link_libraries(ntfs_rollback_driver PRIVATE ntfs_fileinfo_host)
+            target_compile_definitions(ntfs_rollback_driver PUBLIC NTFS_ROLLBACK_DRIVER)
+            target_link_libraries(ntfslib_compression_rollback_test PRIVATE ntfs_rollback_driver)
+            target_link_options(ntfslib_compression_rollback_test PRIVATE -Wl,--gc-sections)
+        endif()
         target_link_options(ntfslib_compression_rollback_test PRIVATE
             -Wl,--wrap=NtfsWriteVolumeContext
             -Wl,--wrap=NtfsReadVolumeContext)
