@@ -179,47 +179,6 @@ struct
 #endif
 };
 
-#if defined(_M_IX86)
-static BOOL IsKnownUcrtbaseExceptionProbeFailure(DWORD ExitCode)
-{
-#if defined(TEST_UCRTBASE)
-    return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
-#else
-    return FALSE;
-#endif
-}
-
-static BOOL IsKnownUcrtbaseExceptionChildFailure(unsigned int Case, DWORD ExitCode)
-{
-#if defined(TEST_UCRTBASE)
-    switch (Case)
-    {
-        case 1:
-        case 5:
-            return ExitCode == (DWORD)STATUS_FLOAT_INEXACT_RESULT;
-        case 2:
-        case 4:
-            return ExitCode == (DWORD)STATUS_FLOAT_UNDERFLOW;
-        case 7:
-        case 8:
-            return ExitCode == (DWORD)STATUS_FLOAT_OVERFLOW;
-        case 10:
-        case 11:
-            return ExitCode == (DWORD)STATUS_FLOAT_DIVIDE_BY_ZERO;
-        case 13:
-        case 14:
-        case 16:
-        case 17:
-            return ExitCode == (DWORD)STATUS_FLOAT_INVALID_OPERATION;
-        default:
-            return FALSE;
-    }
-#else
-    return FALSE;
-#endif
-}
-#endif
-
 static BOOL FpExceptionsAreDelivered(void)
 {
     volatile double a, b;
@@ -337,7 +296,7 @@ static void RunExceptionCase(unsigned int i)
     ok(native_fpcw == g_exception_Testcases[i].Native, "[%u] wrong native_fpcw: expected 0x%x, got 0x%x\n", i, g_exception_Testcases[i].Native, native_fpcw);
 }
 
-#if defined(_M_IX86)
+#if defined(_M_IX86) || defined(_M_AMD64)
 static BOOL RunFpControlChild(const char *Mode, unsigned int Case, DWORD *ExitCode)
 {
     char ModulePath[MAX_PATH];
@@ -398,9 +357,485 @@ static int FpControlChildCase(void)
         return -1;
     if (argc >= 4 && !strcmp(argv[2], "fpcontrol-case"))
         return atoi(argv[3]);
+    if (argc >= 4 && !strcmp(argv[2], "fpcontrol-unit"))
+        return 1000 + atoi(argv[3]);
     return -2;
 }
 #endif
+
+#if defined(_M_IX86) || defined(_M_AMD64)
+/* Raw-hardware exception-delivery probes: the child unmasks through asm/intrinsics
+   and faults inside a SEH frame. Exit 0 means caught with the expected code,
+   exit 3 means caught with an unexpected code, otherwise the process dies with
+   the fatal exception code and the parent records that. */
+static void X87WriteCw(unsigned short ControlWord)
+{
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm fldcw [ControlWord]
+#else
+    __asm__ __volatile__("fldcw %0" :: "m" (ControlWord) : "memory");
+#endif
+}
+
+static unsigned short X87ReadCw(void)
+{
+    unsigned short ControlWord = 0;
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm fstcw [ControlWord]
+#else
+    __asm__ __volatile__("fnstcw %0" : "=m" (ControlWord) :: "memory");
+#endif
+    return ControlWord;
+}
+
+static unsigned int ReadMxcsrRaw(void)
+{
+    unsigned int Csr = 0;
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm stmxcsr [Csr]
+#else
+    __asm__ __volatile__("stmxcsr %0" : "=m" (Csr) :: "memory");
+#endif
+    return Csr;
+}
+
+static void WriteMxcsrRaw(unsigned int Csr)
+{
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm ldmxcsr [Csr]
+#else
+    __asm__ __volatile__("ldmxcsr %0" :: "m" (Csr) : "memory");
+#endif
+}
+
+static void SseDivide(float Numerator, float Denominator)
+{
+    /* Raw asm so the probe works when the target codegen lacks the SSE feature
+       flag: load both operands into xmm registers and divide packed. */
+    float In1[4] = { Numerator, Numerator, Numerator, Numerator };
+    float In2[4] = { Denominator, Denominator, Denominator, Denominator };
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm {
+        movups xmm0, [In1]
+        movups xmm1, [In2]
+        divps xmm0, xmm1
+    }
+#else
+    __asm__ __volatile__(
+        "movups %0, %%xmm0\n\t"
+        "movups %1, %%xmm1\n\t"
+        "divps %%xmm1, %%xmm0"
+        :: "m" (In1[0]), "m" (In2[0]) : "memory", "xmm0", "xmm1");
+#endif
+}
+
+static void SseDivideScalar(float Numerator, float Denominator)
+{
+    float In1[4] = { Numerator, Numerator, Numerator, Numerator };
+    float In2[4] = { Denominator, Denominator, Denominator, Denominator };
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm {
+        movups xmm0, [In1]
+        movups xmm1, [In2]
+        divss xmm0, xmm1
+    }
+#else
+    __asm__ __volatile__(
+        "movups %0, %%xmm0\n\t"
+        "movups %1, %%xmm1\n\t"
+        "divss %%xmm1, %%xmm0"
+        :: "m" (In1[0]), "m" (In2[0]) : "memory", "xmm0", "xmm1");
+#endif
+}
+
+static int RunUnitCase(unsigned int Case)
+{
+    volatile double zero = 0.0;
+    volatile double three = 3.0;
+    volatile float fzero = 0.0f, fone = 1.0f;
+    DWORD Expected = 0;
+    DWORD Code = 0;
+    int Executed = 0;
+
+    switch (Case)
+    {
+        case 1: Expected = STATUS_BREAKPOINT; break;
+        case 2: case 3: Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+        case 4: case 5: Expected = STATUS_FLOAT_INEXACT_RESULT; break;
+        case 6: case 7: case 8: case 9: break;
+        case 10: Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+        case 11: Expected = STATUS_FLOAT_INEXACT_RESULT; break;
+        case 12: case 13: case 14: Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+        case 15: case 16: case 17: break;
+        case 18: case 19: break;
+        case 20: case 21: case 22: case 23: break;
+        default: return 42;
+    }
+
+    if (Case >= 6)
+    {
+        /* CRT-level unmasking exactly as the fpcontrol exception cases do it */
+        switch (Case)
+        {
+            case 6: _controlfp(~_EM_ZERODIVIDE, 0xffffffff); Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+            case 7: _controlfp(~_EM_ZERODIVIDE & 0xfffff, _MCW_EM); Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+            case 8: _controlfp(~_EM_ZERODIVIDE, 0xffffffff); Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+            case 9: Expected = STATUS_FLOAT_DIVIDE_BY_ZERO; break;
+        }
+    }
+    if (Case >= 12)
+    {
+        if (Case != 14)
+            _fpreset();
+        _controlfp(~_EM_ZERODIVIDE, 0xffffffff);
+    }
+    if (Case == 9)
+    {
+        unsigned short Cw9 = X87ReadCw();
+        Cw9 |= 0x3f;
+        Cw9 &= ~(unsigned short)0x04;
+        X87WriteCw(Cw9);
+    }
+    if (Case == 2 || Case == 4)
+    {
+        /* Unmask in the x87 control word only */
+        unsigned short Cw = X87ReadCw();
+        Cw |= 0x3f;
+        Cw &= (Case == 2) ? ~(unsigned short)0x04 : ~(unsigned short)0x20;
+        X87WriteCw(Cw);
+    }
+    else if (Case == 3 || Case == 5 || Case == 10 || Case == 11)
+    {
+        unsigned int Mxcsr = ReadMxcsrRaw();
+        Mxcsr |= 0x1f80;
+        Mxcsr &= (Case == 3 || Case == 10) ? ~0x0200u : ~0x1000u;
+        WriteMxcsrRaw(Mxcsr);
+    }
+
+    if (Case >= 20 && Case <= 23)
+    {
+        /* surgical bisect of the exact _clearfp internals after a caught fault */
+        volatile double az3 = 0.0;
+        unsigned short Cwz3 = X87ReadCw();
+        DWORD zcode3 = 0;
+        unsigned int x87env3[7];
+
+        Cwz3 |= 0x3f;
+        Cwz3 &= ~(unsigned short)0x04;
+        X87WriteCw(Cwz3);
+        _SEH2_TRY
+        {
+#if defined(_MSC_VER) && defined(_M_IX86)
+            __asm {
+                fnclex
+                fld1
+                fdiv qword ptr [az3]
+                fnop
+            }
+#else
+            __asm__ __volatile__(
+                "fnclex\n\t"
+                "fld1\n\t"
+                "fdivl %0\n\t"
+                "fnop"
+                :: "m" (az3) : "memory");
+#endif
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            zcode3 = _SEH2_GetExceptionCode();
+            switch (Case)
+            {
+                case 20:
+                    /* only restore the unmasked control word, nothing else */
+                    X87WriteCw(Cwz3);
+                    break;
+                case 21:
+                    /* setcw then the exact __setsw roundtrip with bit edit */
+                    X87WriteCw(Cwz3);
+                    __asm__ __volatile__("fnstenv %0" : "=m"(x87env3));
+                    x87env3[1] &= ~(unsigned int)0x3f;
+                    __asm__ __volatile__("fldenv %0" :: "m"(x87env3));
+                    break;
+                case 22:
+                    /* the bit-edited roundtrip WITHOUT the preceding setcw */
+                    __asm__ __volatile__("fnstenv %0" : "=m"(x87env3));
+                    x87env3[1] &= ~(unsigned int)0x3f;
+                    __asm__ __volatile__("fldenv %0" :: "m"(x87env3));
+                    break;
+                case 23:
+                    /* full _clearfp() itself for direct comparison */
+                    (void)_clearfp();
+                    break;
+            }
+        }
+        _SEH2_END;
+
+        if (zcode3 != STATUS_FLOAT_DIVIDE_BY_ZERO)
+            return (int)(0x80 | (zcode3 & 0x7f));
+        return 9;
+    }
+
+    if (Case == 18 || Case == 19)
+    {
+        volatile double az2 = 0.0;
+        unsigned short Cwz2 = X87ReadCw();
+        DWORD zcode2 = 0;
+        unsigned int x87env2[7];
+
+        Cwz2 |= 0x3f;
+        Cwz2 &= ~(unsigned short)0x04;
+        X87WriteCw(Cwz2);
+        _SEH2_TRY
+        {
+#if defined(_MSC_VER) && defined(_M_IX86)
+            __asm {
+                fnclex
+                fld1
+                fdiv qword ptr [az2]
+                fnop
+            }
+#else
+            __asm__ __volatile__(
+                "fnclex\n\t"
+                "fld1\n\t"
+                "fdivl %0\n\t"
+                "fnop"
+                :: "m" (az2) : "memory");
+#endif
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            zcode2 = _SEH2_GetExceptionCode();
+            if (Case == 18)
+            {
+#if defined(_MSC_VER) && defined(_M_IX86)
+                __asm fnclex
+#else
+                __asm__ __volatile__("fnclex");
+#endif
+            }
+            else
+            {
+                /* the exact fnstenv/fldenv roundtrip _clearfp uses */
+#if defined(_MSC_VER) && defined(_M_IX86)
+                __asm {
+                    fnstenv x87env2
+                    fldenv x87env2
+                }
+#else
+                __asm__ __volatile__("fnstenv %0" : "=m"(x87env2));
+                __asm__ __volatile__("fldenv %0" :: "m"(x87env2));
+#endif
+            }
+        }
+        _SEH2_END;
+
+        if (zcode2 != STATUS_FLOAT_DIVIDE_BY_ZERO)
+            return (int)(0x80 | (zcode2 & 0x7f));
+        if (Case == 18)
+        {
+            volatile double q18 = az2 + 1.0;
+            (void)q18;
+        }
+        return 8;
+    }
+
+    if (Case >= 15 && Case <= 17)
+    {
+        volatile double az = 0.0, bz;
+        unsigned short Cwz = X87ReadCw();
+        DWORD zcode = 0;
+
+        Cwz |= 0x3f;
+        Cwz &= ~(unsigned short)0x04;
+        X87WriteCw(Cwz);
+        _SEH2_TRY
+        {
+#if defined(_MSC_VER) && defined(_M_IX86)
+            __asm {
+                fnclex
+                fld1
+                fdiv qword ptr [az]
+                fnop
+            }
+#else
+            __asm__ __volatile__(
+                "fnclex\n\t"
+                "fld1\n\t"
+                "fdivl %0\n\t"
+                "fnop"
+                :: "m" (az) : "memory");
+#endif
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            zcode = _SEH2_GetExceptionCode();
+            if (Case == 15 || Case == 17)
+                (void)_clearfp();
+        }
+        _SEH2_END;
+
+        if (zcode != STATUS_FLOAT_DIVIDE_BY_ZERO)
+            return (int)(0x80 | (zcode & 0x7f));
+        if (Case == 15)
+            return 0;
+        /* cases 16/17: execute a NON-FAULTING x87 operation after the frame.
+           Redelivery of the first fault can only come from sticky state. */
+        bz = az + 1.0;
+        (void)bz;
+        return 7;
+    }
+
+    _SEH2_TRY
+    {
+        switch (Case)
+        {
+            case 1:
+#if defined(_MSC_VER)
+                __int3;
+#else
+                __asm__ __volatile__("int3");
+#endif
+                break;
+            case 2:
+                /* 1.0 / 0.0 through the x87 unit; the next x87 instruction
+                   triggers the deferred fault delivery */
+#if defined(_MSC_VER) && defined(_M_IX86)
+                __asm {
+                    fnclex
+                    fld1
+                    fdiv qword ptr [zero]
+                    fnop
+                }
+#else
+                __asm__ __volatile__(
+                    "fnclex\n\t"
+                    "fld1\n\t"
+                    "fdivl %0\n\t"
+                    "fnop"
+                    :: "m" (zero) : "memory");
+#endif
+                Executed = 1;
+                break;
+            case 4:
+#if defined(_MSC_VER) && defined(_M_IX86)
+                __asm {
+                    fnclex
+                    fld1
+                    fdiv qword ptr [three]
+                    fnop
+                }
+#else
+                __asm__ __volatile__(
+                    "fnclex\n\t"
+                    "fld1\n\t"
+                    "fdivl %0\n\t"
+                    "fnop"
+                    :: "m" (three) : "memory");
+#endif
+                Executed = 1;
+                break;
+            case 12:
+            case 13:
+            {
+                volatile double a12 = 0.0, b12;
+                unsigned int nfp12;
+                unsigned int st12;
+                b12 = 1.0 / a12;
+                (void)b12;
+                if (Case == 12)
+                {
+                    nfp12 = get_native_fpcw();
+                    st12 = _clearfp();
+                    (void)nfp12;
+                    (void)st12;
+                }
+                Executed = 1;
+                break;
+            }
+            case 14:
+            {
+                volatile double a14 = 0.0, b14;
+                unsigned int nfp14;
+                unsigned int st14;
+                b14 = 1.0 / a14;
+                (void)b14;
+                nfp14 = get_native_fpcw();
+                st14 = _clearfp();
+                (void)nfp14;
+                (void)st14;
+                Executed = 1;
+                break;
+            }
+            case 6:
+            case 7:
+            case 9:
+            {
+                /* compiler-codegen division, the fpcontrol case shape */
+                volatile double a6 = 0.0, b6;
+                b6 = 1.0 / a6;
+                (void)b6;
+                Executed = 1;
+                break;
+            }
+            case 8:
+#if defined(_MSC_VER) && defined(_M_IX86)
+                __asm {
+                    fnclex
+                    fld1
+                    fdiv qword ptr [zero]
+                    fnop
+                }
+#else
+                __asm__ __volatile__(
+                    "fnclex\n\t"
+                    "fld1\n\t"
+                    "fdivl %0\n\t"
+                    "fnop"
+                    :: "m" (zero) : "memory");
+#endif
+                Executed = 1;
+                break;
+            case 10:
+                SseDivideScalar(fone, fzero);
+                Executed = 1;
+                break;
+            case 11:
+            {
+                volatile float fthree11 = 3.0f;
+                SseDivideScalar(fone, fthree11);
+                Executed = 1;
+                break;
+            }
+            case 3:
+                SseDivide(fone, fzero);
+                Executed = 1;
+                break;
+            case 5:
+            {
+                volatile float fthree = 3.0f;
+                SseDivide(fone, fthree);
+                Executed = 1;
+                break;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Code = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (Code == Expected)
+        return 0;
+    if (Code != 0)
+        return (int)(0x80 | (Code & 0x7f));
+    /* No exception delivered at all: report whether the operation even ran */
+    return Executed ? 5 : 6;
+}
+#endif
+
 
 void Test_exceptions(void)
 {
@@ -417,7 +852,6 @@ void Test_exceptions(void)
     {
         Delivered = ProbeExit == 0;
         ProbeCrashed = ProbeExit != 0 && ProbeExit != 2;
-        todo_ros_if(IsKnownUcrtbaseExceptionProbeFailure(ProbeExit))
         ok(ProbeExit == 0 || ProbeExit == 2, "exception probe child exit 0x%lx\n", ProbeExit);
     }
 
@@ -437,7 +871,6 @@ void Test_exceptions(void)
 
         if (RunFpControlChild("fpcontrol-case", i, &ChildExit))
         {
-            todo_ros_if(IsKnownUcrtbaseExceptionChildFailure(i, ChildExit))
             ok(ChildExit == 0, "[%u] exception child exit 0x%lx\n", i, ChildExit);
         }
     }
@@ -459,13 +892,61 @@ void Test_exceptions(void)
         RunExceptionCase(i);
     }
 #endif
+
+#if defined(_M_IX86) || defined(_M_AMD64)
+    /* Raw unit-delivery discrimination rows: which faulting unit in which
+       architecture mode produces an SEH-catchable exception. The child exit
+       is 0 when caught with the expected code, 3 when caught with a wrong
+       code, 5 when no exception was delivered at all, or the fatal exception
+       code when delivery bypassed the in-process handler. */
+    {
+        static const struct { unsigned int Case; const char *Name; } UnitProbes[] =
+        {
+            { 0, "control" },
+            { 1, "int3" },
+            { 2, "x87divzero" },
+            { 3, "ssedivzero" },
+            { 4, "x87inexact" },
+            { 5, "sseinexact" },
+            { 6, "crtfull-codegen" },
+            { 7, "crtem-codegen" },
+            { 8, "crtfull-asm" },
+            { 9, "raw-codegen" },
+            { 10, "ssedivzero1" },
+            { 11, "sseinexact1" },
+            { 12, "fullrepl" },
+            { 13, "repl-noinner" },
+            { 14, "repl-noreset" },
+            { 15, "catch-clear-exit" },
+            { 16, "catch-x87after" },
+            { 17, "catch-clear-x87after" },
+            { 18, "catch-fnclex-x87after" },
+            { 19, "catch-fldenv-exit" },
+            { 20, "catch-setcw-exit" },
+            { 21, "catch-cwsw-exit" },
+            { 22, "catch-swedit-exit" },
+            { 23, "catch-realclear-exit" },
+        };
+        unsigned int k;
+
+        for (k = 0; k < _countof(UnitProbes); k++)
+        {
+            DWORD UnitExit = 0;
+
+            if (RunFpControlChild("fpcontrol-unit", UnitProbes[k].Case, &UnitExit))
+                trace("fpxunit:%s:exit=%lx;\n", UnitProbes[k].Name, UnitExit);
+            else
+                trace("fpxunit:%s:exit=spawnfail;\n", UnitProbes[k].Name);
+        }
+    }
+#endif
 }
 
 START_TEST(fpcontrol)
 {
     unsigned int native_fpcw, fpcw, fpstatus;
 
-#if defined(_M_IX86)
+#if defined(_M_IX86) || defined(_M_AMD64)
     int ChildCase = FpControlChildCase();
 
     if (ChildCase == -1)
@@ -475,6 +956,8 @@ START_TEST(fpcontrol)
         RunExceptionCase((unsigned int)ChildCase);
         return;
     }
+    if (ChildCase >= 1000)
+        ExitProcess(RunUnitCase((unsigned int)(ChildCase - 1000)));
 #endif
 
     /* Test native start fpcw */
