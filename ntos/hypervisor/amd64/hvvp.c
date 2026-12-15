@@ -772,11 +772,9 @@ HvpWaitForWork(
             Now = __rdtsc();
             if ((ULONG64)Timer->Deadline <= Now + Ahead)
                 break;
-            if (!Armed)
-            {
-                HvpArmTimer(vcpu, 0, Timer->Deadline - Ahead - Now);
-                Armed = TRUE;
-            }
+            /* Interrupt time may run ahead of the TSC, so the sleep timer can go off early: arm it for what is left */
+            HvpArmTimer(vcpu, 0, Timer->Deadline - Ahead - Now);
+            Armed = TRUE;
         }
         Status = KeWaitForSingleObject(&vcpu->WakeEvent, UserRequest, UserMode, FALSE, NULL);
         if (Status != STATUS_SUCCESS)
