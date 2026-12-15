@@ -155,7 +155,8 @@ OHCI_InsertEndpointInSchedule(IN POHCI_ENDPOINT OhciEndpoint)
 
         InsertTailList(HeadLink, &ED->HcdEDLink);
 
-        ED->HwED.NextED = 0;
+        ED->HwED.NextED = PrevED->HwED.NextED;
+        KeMemoryBarrier();
         PrevED->HwED.NextED = ED->PhysicalAddress;
     }
 }
