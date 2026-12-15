@@ -5057,6 +5057,11 @@ DwmD3dEnd(void)
     DPT_SCOPE PresentTrace = DptBegin(&g_DwmPresentTrace, DPT_KMT_PRESENT);
     HRESULT Status = E_FAIL;
     ULONG Scanout[DWM_MAX_OVERLAY_PLANES], ScanoutCount = 0;
+    for (ULONG Index = 0; Index < State.OverlayCount; ++Index)
+        Scanout[Index] = State.Overlays[Index].SurfaceId;
+    /* The flip waits for the rendering anyway, and the display for the flip: let the clients go on before it. */
+    if (FinishGpuReads())
+        DwmDxIdleFrames(Scanout, State.OverlayCount);
     if (State.OverlayCount != 0)
     {
         DWM_OVERLAY_PLANE Planes[DWM_MAX_OVERLAY_PLANES];
@@ -5067,7 +5072,6 @@ DwmD3dEnd(void)
             SetRect(&Planes[Index].Source, 0, 0, Client.right - Client.left, Client.bottom - Client.top);
             Planes[Index].Destination = Client;
             OffsetRect(&Planes[Index].Destination, -State.OutputRect.left, -State.OutputRect.top);
-            Scanout[Index] = State.Overlays[Index].SurfaceId;
         }
         Status = State.OverlayChain->PresentWithOverlays(1, 0, &Present, State.OverlayCount, Planes);
         if (SUCCEEDED(Status))
@@ -5077,6 +5081,7 @@ DwmD3dEnd(void)
             /* The display refused this configuration and showed nothing:
              * draw the clients after all and present the frame normally. */
             ++State.OverlayFailures;
+            State.WorkPending = TRUE;
             DWM_REPAIR_SET Clip = State.Clip;
             RECT Draw = State.Draw;
             for (ULONG Index = 0; Index < State.OverlayCount; ++Index)

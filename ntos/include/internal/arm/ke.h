@@ -166,7 +166,16 @@ FORCEINLINE
 ULONG64
 KiReadDirectoryTableBase(VOID)
 {
-    return KiArmReadCp15_64(0, 2) & 0x000000FFFFFFF000ULL;
+    return KiArmReadCp15(2, 0, 0, 0) & 0xFFFFC000UL;
+}
+
+FORCEINLINE
+VOID
+KiWriteDirectoryTableBase(
+    _In_ ULONG_PTR DirectoryTableBase)
+{
+    ASSERT((DirectoryTableBase & 0x3FFF) == 0);
+    KiArmWriteCp15(2, 0, 0, 0, DirectoryTableBase | ARM_LOADER_TTBR_ATTRIBUTES);
 }
 
 #define KiGetContextPreviousMode(Context) \

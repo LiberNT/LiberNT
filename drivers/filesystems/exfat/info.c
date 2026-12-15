@@ -415,6 +415,11 @@ ExFatRenameDescendants(
         }
 
         SuffixLength = WalkFcb->PathName.Length - OldPath->Length;
+        if (Fcb->PathName.Length + SuffixLength > MAXUSHORT - sizeof(WCHAR))
+        {
+            WalkFcb->DeleteCompleted = TRUE;
+            continue;
+        }
         NewChildPath.Length = Fcb->PathName.Length + (USHORT)SuffixLength;
         NewChildPath.MaximumLength = NewChildPath.Length;
         NewChildPath.Buffer = ExAllocatePoolWithTag(NonPagedPool,
@@ -463,13 +468,15 @@ ExFatSetRenameInformation(
     BOOLEAN SamePathExactly;
     BOOLEAN SamePathAnyCase;
     USHORT PrefixLength;
+    ULONG NewLength;
     BOOLEAN UnlinkTarget = FALSE;
     BOOLEAN RootParent;
 
     OldPath.Buffer = NULL;
     if (Length < sizeof(FILE_RENAME_INFORMATION) ||
         !RenameInfo->FileNameLength ||
-        (RenameInfo->FileNameLength & 1))
+        (RenameInfo->FileNameLength & 1) ||
+        RenameInfo->FileNameLength > Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -491,6 +498,8 @@ ExFatSetRenameInformation(
     }
     else
     {
+        if (RenameInfo->FileNameLength > FF_MAX_LFN * sizeof(WCHAR))
+            return STATUS_OBJECT_NAME_INVALID;
         ExFatSplitPath(&Fcb->PathName, &NewParent, &NewLeaf);
         NewLeaf.Buffer = RenameInfo->FileName;
         NewLeaf.Length = (USHORT)RenameInfo->FileNameLength;
@@ -505,8 +514,11 @@ ExFatSetRenameInformation(
     }
 
     RootParent = ExFatIsRootPath(&NewParent);
-    NewPath.Length = (RootParent ? sizeof(WCHAR) : NewParent.Length + sizeof(WCHAR)) +
-                     NewLeaf.Length;
+    NewLength = (RootParent ? sizeof(WCHAR) : NewParent.Length + sizeof(WCHAR)) +
+                NewLeaf.Length;
+    if (NewLength > MAXUSHORT - sizeof(WCHAR))
+        return STATUS_NAME_TOO_LONG;
+    NewPath.Length = (USHORT)NewLength;
     NewPath.MaximumLength = NewPath.Length;
     NewPath.Buffer = ExAllocatePoolWithTag(NonPagedPool,
                                            NewPath.Length,

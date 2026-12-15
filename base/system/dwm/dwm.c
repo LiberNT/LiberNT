@@ -558,15 +558,6 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
     SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
 }
 
-typedef struct _DWM_POINTER
-{
-    BOOL GpuActive, Composed, Valid;
-    ULONGLONG Handle;
-    ULONG Step;
-    LONG HotX, HotY, Width, Height;
-    RECT Rect, Drawn;
-} DWM_POINTER;
-
 static DWM_POINTER g_pointer;
 
 static VOID
@@ -585,13 +576,11 @@ DwmCreateSessionShutdownEvent(VOID)
 static VOID
 DwmPointerSelectPath(HDC hdcScreen)
 {
-    BOOL Active = DwmGpuComposeSupportsPointer();
     LONG Hardware = 1;
 
-    if (Active == g_pointer.GpuActive)
+    if (!DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
         return;
-    g_pointer.GpuActive = Active;
-    g_pointer.Composed = Active &&
+    g_pointer.Composed =
         ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
 }
 
@@ -682,8 +671,8 @@ DwmPrimaryOutputChanged(WCHAR *LastDevice)
 static BOOL
 DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
 {
-    BOOL ImageChanged = Frame->PointerHandle != g_pointer.Handle || Frame->PointerStep != g_pointer.Step ||
-                        (g_pointer.Valid && !DwmGpuComposeHasPointerImage());
+    BOOL ImageChanged = DwmPointerImageChanged(&g_pointer, Frame->PointerHandle, Frame->PointerStep,
+                                               DwmGpuComposeHasPointerImage());
 
     if (!g_pointer.Composed)
         return FALSE;
@@ -764,13 +753,13 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
             return TRUE;
         }
 
-        if (monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
+        if (!g_shadowTheme && monitorInfo.rcWork.left > monitorInfo.rcMonitor.left && shadowLeft < workLeft)
             shadowLeft = workLeft;
-        if (monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
+        if (!g_shadowTheme && monitorInfo.rcWork.top > monitorInfo.rcMonitor.top && shadowTop < workTop)
             shadowTop = workTop;
-        if (monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
+        if (!g_shadowTheme && monitorInfo.rcWork.right < monitorInfo.rcMonitor.right && shadowRight > workRight)
             shadowRight = workRight;
-        if (monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
+        if (!g_shadowTheme && monitorInfo.rcWork.bottom < monitorInfo.rcMonitor.bottom && shadowBottom > workBottom)
             shadowBottom = workBottom;
     }
 
@@ -1036,7 +1025,7 @@ DwmCreateSurfaces(HDC hdcScreen, LONG W, LONG H)
 
     g_W = W;
     g_H = H;
-    if (restoreGpu && DwmGpuComposeInitialize(W, H) != DWM_GPU_INITIALIZE_READY)
+    if (restoreGpu && DwmGpuInitializeFailed(DwmGpuComposeInitialize(W, H)))
     {
         DwmGpuComposeShutdown();
         DwmLog("DWM: Direct3D output recreation deferred\n");
@@ -1464,7 +1453,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
@@ -1493,7 +1482,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             }
             g_lastFrameQpc = 0;
             forceFull = TRUE;
-            g_pointer.GpuActive = FALSE;
+            DwmPointerOutputChanged(&g_pointer);
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
             screenMirrorPrimed = FALSE;
@@ -1522,6 +1511,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 {
                     for (i = 0; i < hdr->Count; ++i)
                         DwmDxAcknowledgeSurface(&wins[i]);
+                    DwmDxIdleFrames(NULL, 0);
                     DwmVisualTreeAcknowledge(dcompBatchSeq);
                     NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
                     continue;
@@ -1536,6 +1526,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
+            DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,

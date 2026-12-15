@@ -3230,6 +3230,8 @@ DCompOpPullBatches(DWM_DCOMP_EXCHANGE *Request)
         DCompDereferenceConnection(Connection);
     ExFreePoolWithTag(Scratch, DCOMP_TAG);
 
+    if (NT_SUCCESS(Status) && Written != 0)
+        IntCompositionContentTaken();
     if (NT_SUCCESS(Status))
     {
         Request->BytesWritten = Written;

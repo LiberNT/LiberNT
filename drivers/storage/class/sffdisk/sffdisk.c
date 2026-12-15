@@ -18,6 +18,11 @@
 
 /* GLOBALS ********************************************************************/
 
+static
+VOID
+SffdiskSetFriendlyName(
+    _In_ PDEVICE_OBJECT Pdo);
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(INIT, DriverEntry)
 #pragma alloc_text(PAGE, SffdiskSetFriendlyName)
@@ -42,11 +47,6 @@ static
 NTSTATUS
 SffdiskOpenBusInterface(
     _Inout_ PSFFDISK_DEVICE_EXTENSION DeviceExtension);
-
-static
-VOID
-SffdiskSetFriendlyName(
-    _In_ PDEVICE_OBJECT Pdo);
 
 static
 VOID

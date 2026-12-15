@@ -296,6 +296,8 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Os componentes selecionados precisam de cerca de %lu MB. A unidade C: tem %I64u MB livres."
     IDS_OOBE_APPS_NOSPACE "Espaço livre insuficiente para os componentes selecionados"
     IDS_OOBE_APPS_NOSPACE_TEXT "Precisam de cerca de %lu MB e a unidade C: tem %I64u MB livres. Desmarque algumas caixas para continuar. Para os instalar mais tarde, expanda a unidade C: com lntexpandstorage na Linha de Comandos e depois execute %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "Os controladores gráficos por software não estão selecionados"
+    IDS_OOBE_NO_SOFTGPU_TEXT "Sem eles, os programas que usam Direct3D 12, Vulkan ou OpenGL moderno não funcionarão, a menos que este PC ou máquina virtual tenha o seu próprio controlador gráfico.\n\nPara os instalar mais tarde, execute %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nContinuar sem eles?"
 END
 
 /* Progress Strings */

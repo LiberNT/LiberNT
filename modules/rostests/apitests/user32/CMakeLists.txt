@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CaptionMetrics.c
     CharFuncs.c
     ClassicHiDpi.c
+    ClipCursor.c
     CompositorWindows.c
     CloseWindow.c
     ConsoleControl.c
@@ -58,6 +59,7 @@ list(APPEND SOURCE
     DeferWindowPos.c
     DefFrameProc.c
     DefWindowProcNull.c
+    DefWindowProcRoot.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c
@@ -80,6 +82,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
+    FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
@@ -141,6 +144,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    MessageRange.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
     MultiMonitor.c
@@ -152,6 +156,8 @@ list(APPEND SOURCE
     NestedActivation.c
     NestedWindowPos.c
     NcMetricsNoWait.c
+    NcMetricsSize.c
+    NcPaintNoForeground.c
     NcPaintRgn.c
     NestedDialogKeys.c
     NextDlgItem.c
@@ -172,6 +178,7 @@ list(APPEND SOURCE
     PrivateExtractIcons.c
     RealGetWindowClass.c
     RedrawWindow.c
+    RemoveSubMenu.c
     RegisterClassEx.c
     RegisterDeviceNotification.c
     RegisterHotKey.c
@@ -186,20 +193,24 @@ list(APPEND SOURCE
     SendMessageTimeout.c
     SendMessageTimeoutBuffer.c
     SendMessageInvalidNestedPointer.c
+    SendMessageNoStructure.c
     ServiceAccountDesktop.c
     ServiceNotification.c
     SendMessageTimeoutHung.c
     SetActiveWindow.c
+    SetCursorNoForeground.c
     SetCursorPos.c
     SetFocus.c
     SetParent.c
     SetProp.c
     SetScrollInfo.c
     SetScrollRange.c
+    SetWorkAreaBuffer.c
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c
     ShellHookDestroy.c
+    ShellHookFullScreen.c
     SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
@@ -208,6 +219,7 @@ list(APPEND SOURCE
     WindowRegionFrame.c
     ShellWindowQueries.c
     ShellWindowZOrder.c
+    ShortIconFile.c
     ShowWindow.c
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
@@ -232,6 +244,7 @@ list(APPEND SOURCE
     WindowStationAttributes.c
     WindowStationSecurity.c
     WindowPosInsertAfter.c
+    WindowProcCallbackFailure.c
     WndProc.c
     wsprintf.c)
 

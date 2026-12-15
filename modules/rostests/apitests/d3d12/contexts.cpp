@@ -134,5 +134,5 @@ static void RunContexts(void *)
 
 START_TEST(contexts)
 {
-    d3d12_test_bounded("contexts", RunContexts, NULL, D3D12_TEST_BUDGET * 4);
+    d3d12_test_bounded("contexts", RunContexts, NULL, D3D12_TEST_BUDGET);
 }

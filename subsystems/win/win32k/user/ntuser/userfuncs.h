@@ -116,6 +116,8 @@ UserSystemParametersInfo(
 
 VOID FASTCALL IntSetWindowState(PWND, UINT);
 VOID FASTCALL IntClearWindowState(PWND, UINT);
+BOOLEAN FASTCALL IntIsThreadInCurrentSession(PETHREAD);
+BOOLEAN FASTCALL IntIsGuiThreadIdInOtherSession(HANDLE);
 PTHREADINFO FASTCALL IntTID2PTI(HANDLE);
 HBRUSH FASTCALL GetControlBrush(PWND,HDC,UINT);
 HBRUSH FASTCALL GetControlColor(PWND,PWND,HDC,UINT);
@@ -184,6 +186,7 @@ VOID FASTCALL IntLayeredChangeEnd(PWND pWnd);
 BOOL FASTCALL IntLayeredDraw(PWND pWnd);
 PWND FASTCALL IntLayeredGetAside(PWND pWnd);
 BOOL FASTCALL IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part);
+BOOL FASTCALL IntLayeredMergePrint(PWND pWnd);
 VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);

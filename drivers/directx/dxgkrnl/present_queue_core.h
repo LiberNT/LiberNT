@@ -63,6 +63,17 @@ DxgkFlipCoreWaitStatus(
     _In_ BOOLEAN AdapterStopped,
     _In_ BOOLEAN PresenterGone);
 
+/* The flip that closed a source's queue, and the mode set it was armed under. */
+typedef struct _DXGK_FLIP_FAULT_CORE
+{
+    NTSTATUS Status;
+    LONG64 ModeSetGeneration;
+} DXGK_FLIP_FAULT_CORE, *PDXGK_FLIP_FAULT_CORE;
+
+VOID DxgkFlipCoreRecordFault(_Inout_ PDXGK_FLIP_FAULT_CORE Fault, _In_ NTSTATUS Status, _In_ LONG64 ModeSetGeneration);
+/* A mode set restarts the source: the fault belongs to the previous mode. */
+BOOLEAN DxgkFlipCoreFaultSuperseded(_In_ const DXGK_FLIP_FAULT_CORE *Fault, _In_ LONG64 ModeSetGeneration);
+
 /* Windows bounds a D3DKMT v-blank wait to 80 ms and then reports STATUS_TIMEOUT. */
 #define DXGK_VBLANK_WAIT_TIMEOUT_100NS (80ULL * 10000ULL)
 

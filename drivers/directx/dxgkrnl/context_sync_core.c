@@ -214,7 +214,7 @@ DxgkContextSyncCoreValidate(
                  * does require the per-object array: with a single shared value
                  * there would be nothing to distinguish the objects.
                  */
-                if (!IsSecondGeneration || PayloadValueArray == NULL)
+                if (!IsSecondGeneration || PayloadValueArray == NULL || Object->FenceQueuedValue == NULL)
                     return STATUS_INVALID_PARAMETER;
                 FencePresent = TRUE;
                 break;
@@ -375,6 +375,65 @@ DxgkContextSyncCoreCancelWait(
         DxgkpContextSyncReturnQueued(&Objects[Index - 1], Waiter);
 }
 
+/* The values a monitored fence is queued to reach only grow, whichever context signals it, unless the caller allows a rewind. */
+NTSTATUS
+DxgkContextSyncCoreAdmitFenceValues(
+    _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
+    _In_ ULONG ObjectCount,
+    _In_ ULONG SignalFlags,
+    _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray)
+{
+    BOOLEAN Rewind = (SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0;
+    ULONG Index;
+
+    if (Objects == NULL || FenceValueArray == NULL)
+        return STATUS_SUCCESS;
+    for (Index = 0; !Rewind && Index < ObjectCount; ++Index)
+    {
+        if (Objects[Index].Type != DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE)
+            continue;
+        ASSERT(Objects[Index].FenceQueuedValue != NULL);
+        if (FenceValueArray[Index] < (UINT64)InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, 0, 0) ||
+            FenceValueArray[Index] < (UINT64)InterlockedCompareExchange64(Objects[Index].FenceValue, 0, 0))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+    for (Index = 0; Index < ObjectCount; ++Index)
+    {
+        LONG64 Queued;
+
+        if (Objects[Index].Type != DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE)
+            continue;
+        do
+        {
+            Queued = InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, 0, 0);
+            if (!Rewind && FenceValueArray[Index] <= (UINT64)Queued)
+                break;
+        } while (InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, (LONG64)FenceValueArray[Index], Queued) != Queued);
+    }
+    return STATUS_SUCCESS;
+}
+
+/* Devices that share a fence signal it under locks of their own. */
+VOID
+DxgkContextSyncCoreAdvanceFence(
+    _Inout_ PDXGK_CONTEXT_SYNC_CORE_OBJECT Object,
+    _In_ UINT64 Value,
+    _In_ BOOLEAN AllowRewind)
+{
+    LONG64 Current;
+
+    ASSERT(Object->Type == D3DDDI_FENCE);
+    do
+    {
+        Current = InterlockedCompareExchange64(Object->FenceValue, 0, 0);
+        if (!AllowRewind && Value <= (UINT64)Current)
+            break;
+    } while (InterlockedCompareExchange64(Object->FenceValue, (LONG64)Value, Current) != Current);
+    KeSetEvent(Object->StateEvent, IO_NO_INCREMENT, FALSE);
+}
+
 VOID
 DxgkContextSyncCoreAdmitSignal(
     _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
@@ -513,12 +572,8 @@ DxgkContextSyncCoreExecuteSignal(
         }
         else if (Object->Type == D3DDDI_FENCE)
         {
-            UINT64 CurrentValue = (UINT64)InterlockedCompareExchange64(Object->FenceValue, 0, 0);
-            UINT64 TargetValue = DxgkpContextSyncValueAt(FenceValue, FenceValueArray, Index);
-
-            if ((SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0 || TargetValue > CurrentValue)
-                InterlockedExchange64(Object->FenceValue, (LONG64)TargetValue);
-            KeSetEvent(Object->StateEvent, IO_NO_INCREMENT, FALSE);
+            DxgkContextSyncCoreAdvanceFence(Object, DxgkpContextSyncValueAt(FenceValue, FenceValueArray, Index),
+                                            (SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0);
         }
         else if (Object->Type == D3DDDI_CPU_NOTIFICATION)
         {

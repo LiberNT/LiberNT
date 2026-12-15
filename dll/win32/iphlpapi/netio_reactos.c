@@ -433,8 +433,12 @@ DWORD WINAPI SetIpForwardEntry2(const MIB_IPFORWARD_ROW2 *Row)
 
     if (Row->DestinationPrefix.Prefix.si_family == AF_INET)
     {
-        fill_ipv4_route(&Route, Index, Row);
-        return SetIpForwardEntry(&Route);
+        MIB_IPFORWARD_ROW2 Resolved = *Row;
+
+        if (Resolved.Metric == MAXDWORD)
+            Resolved.Metric = Current.Metric;
+        fill_ipv4_route(&Route, Index, &Resolved);
+        return setIpForwardMetric(&Route);
     }
 
     fill_route_set(&Set, Ip6SetUpdate, Index, Row);

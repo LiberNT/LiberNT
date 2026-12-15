@@ -1416,6 +1416,8 @@ NtSetInformationToken(
     }
 
     SepAcquireTokenLockExclusive(Token);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(Token->TokenLock));
+    ASSERT(Token->UserAndGroupCount != 0);
 
     switch (TokenInformationClass)
     {
@@ -1423,6 +1425,7 @@ NtSetInformationToken(
         {
             Named = ((PTOKEN_OWNER)Given)->Owner;
             Status = STATUS_INVALID_OWNER;
+            ASSERT(Token->DefaultOwnerIndex < Token->UserAndGroupCount);
 
             /* Only somebody the token already speaks for may own what it makes */
             for (i = 0; Named != NULL && i < Token->UserAndGroupCount; i++)
@@ -1431,11 +1434,15 @@ NtSetInformationToken(
                 if (!RtlEqualSid(Token->UserAndGroups[i].Sid, Named)) continue;
                 if (Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY)
                     continue;
+                if (i != 0 && !(Token->UserAndGroups[i].Attributes & SE_GROUP_OWNER))
+                    continue;
 
                 Token->DefaultOwnerIndex = i;
                 Status = STATUS_SUCCESS;
                 break;
             }
+
+            ASSERT(Token->DefaultOwnerIndex < Token->UserAndGroupCount);
             break;
         }
 
@@ -1447,6 +1454,21 @@ NtSetInformationToken(
             if (Named == NULL || !RtlValidSid(Named))
             {
                 Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            for (i = 0; i < Token->UserAndGroupCount; i++)
+            {
+                if (Token->UserAndGroups[i].Sid != NULL &&
+                    RtlEqualSid(Token->UserAndGroups[i].Sid, Named))
+                {
+                    break;
+                }
+            }
+
+            if (i == Token->UserAndGroupCount)
+            {
+                Status = STATUS_INVALID_PRIMARY_GROUP;
                 break;
             }
 
@@ -1546,6 +1568,12 @@ NtSetInformationToken(
             break;
 
         case TokenVirtualizationAllowed:
+            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+            {
+                Status = STATUS_PRIVILEGE_NOT_HELD;
+                break;
+            }
+
             if (*(PULONG)Given != 0) Token->TokenFlags |= TOKEN_VIRTUALIZE_ALLOWED;
             else Token->TokenFlags &= ~TOKEN_VIRTUALIZE_ALLOWED;
             break;
@@ -1579,11 +1607,21 @@ NtSetInformationToken(
                 break;
             }
 
+            if (!RtlEqualMemory(RtlIdentifierAuthoritySid(Label->Label.Sid),
+                                &SeMandatoryLabelAuthority,
+                                sizeof(SeMandatoryLabelAuthority)))
+            {
+                Status = STATUS_INVALID_LABEL;
+                break;
+            }
+
             if (Token->IntegrityLevelIndex == MAXULONG)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
+
+            ASSERT(Token->IntegrityLevelIndex < Token->UserAndGroupCount);
 
             Count = *RtlSubAuthorityCountSid(Label->Label.Sid);
             Asked = (Count != 0) ? *RtlSubAuthoritySid(Label->Label.Sid, Count - 1) :
@@ -1592,7 +1630,7 @@ NtSetInformationToken(
             /* Nobody may make itself more trusted than it already is */
             if (Asked > SepGetTokenIntegrityRid(Token))
             {
-                Status = STATUS_INVALID_PARAMETER;
+                Status = STATUS_PRIVILEGE_NOT_HELD;
                 break;
             }
 

@@ -3565,6 +3565,57 @@ co_WinPosUpdateMaximized(PWND Wnd)
    return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+BOOL FASTCALL
+co_WinPosUpdateFrame(PWND Wnd, INT Caption, INT Menu, INT Border)
+{
+   UINT Flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOZORDER;
+   RECT Rect = Wnd->rcWindow;
+   POINT Size, Pos;
+   INT Height = 0;
+
+   ASSERT_REFS_CO(Wnd);
+   ASSERT(!UserIsDesktopWindow(Wnd));
+   if ((Wnd->style & WS_CAPTION) == WS_CAPTION)
+      Height = Caption;
+   else if (!(Wnd->style & WS_THICKFRAME))
+      Border = 0;
+
+   if (Wnd->style & WS_MINIMIZE)
+   {
+      if (Border && !RECTL_bIsEmptyRect(&Wnd->InternalPos.NormalRect))
+         RECTL_vInflateRect(&Wnd->InternalPos.NormalRect, Border, Border);
+      Border = 0;
+   }
+   else if (Wnd->style & WS_MAXIMIZE)
+   {
+      Height = 0;
+      if (Border && !(Wnd->style & WS_CHILD))
+      {
+         co_WinPosGetMinMaxInfo(Wnd, &Size, &Pos, NULL, NULL);
+         return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, Flags);
+      }
+      Border = 0;
+   }
+   else if (HAS_MENU(Wnd, Wnd->style))
+   {
+      Height += Menu;
+   }
+
+   if (!Height && !Border)
+   {
+      return co_WinPosSetWindowPos(Wnd, NULL, 0, 0, 0, 0, Flags | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW);
+   }
+
+   RECTL_vInflateRect(&Rect, Border, Border);
+   Rect.bottom += Height;
+   if ((Wnd->style & WS_CHILD) && Wnd->spwndParent)
+      RECTL_vOffsetRect(&Rect, -Wnd->spwndParent->rcClient.left, -Wnd->spwndParent->rcClient.top);
+   if (!Border)
+      Flags |= SWP_NOMOVE;
+   return co_WinPosSetWindowPos(Wnd, NULL, Rect.left, Rect.top, max(0, Rect.right - Rect.left),
+                                max(0, Rect.bottom - Rect.top), Flags);
+}
+
 VOID FASTCALL
 IntUpdateMaximizedWindows(PWND DesktopWindow)
 {

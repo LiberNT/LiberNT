@@ -78,6 +78,8 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #define XHCI_COMMAND_EVENT_WAIT_MS 16
 #define XHCI_COMMAND_POLL_INTERVAL_US 50
 #define XHCI_ENDPOINT_INTERVAL_MAX 15
+#define XHCI_ISOCH_BINTERVAL_MAX 16
+#define XHCI_FRAME_INTERVAL 3
 #ifndef VERBOSE_SHARED_IRQ
 #define VERBOSE_SHARED_IRQ 0
 #endif
@@ -6152,6 +6154,13 @@ XHCI_CalculateEndpointInterval(
     RawInterval = EndpointProperties->Reserved4;
     Period = EndpointProperties->Period;
 
+    /* bInterval of a full-speed isochronous endpoint is an exponent of frames, not a count */
+    if (EndpointProperties->DeviceSpeed == UsbFullSpeed && RawInterval != 0 &&
+        (EndpointType == XHCI_ENDPOINT_TYPE_ISOCH_OUT || EndpointType == XHCI_ENDPOINT_TYPE_ISOCH_IN))
+    {
+        return min(RawInterval, XHCI_ISOCH_BINTERVAL_MAX) - 1 + XHCI_FRAME_INTERVAL;
+    }
+
     if (EndpointProperties->DeviceSpeed == UsbHighSpeed ||
         EndpointProperties->DeviceSpeed == UsbSuperSpeed)
     {
@@ -6461,9 +6470,11 @@ XHCI_ServiceEventRing(
     {
         ULONG ErdpLow;
         BOOLEAN SetBusy = (Processed != 0) || AcknowledgeInterrupt;
+        ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
 
+        ASSERT(Segment < Extension->ErstEntryCount);
         Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF);
+        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment;
         if (SetBusy)
             ErdpLow |= XHCI_ERDP_BUSY;
 
@@ -15588,7 +15599,7 @@ XHCI_SubmitIsochronousTransfer(
                                                  PacketEnd - PacketOffset,
                                                  (PacketEnd - PacketOffset) - PacketRemaining,
                                                  Chunk);
-                Control = (XHCI_TRB_TYPE_ISOCH << XHCI_TRB_TYPE_SHIFT) |
+                Control = ((PacketProgrammed ? XHCI_TRB_TYPE_NORMAL : XHCI_TRB_TYPE_ISOCH) << XHCI_TRB_TYPE_SHIFT) |
                           (Ring->CycleState & XHCI_TRB_CYCLE);
                 if (DataIn)
                     Control |= XHCI_TRB_ISP;
@@ -15676,7 +15687,7 @@ XHCI_SubmitIsochronousTransfer(
                                                  PacketEnd - PacketOffset,
                                                  (PacketEnd - PacketOffset) - PacketRemaining,
                                                  Chunk);
-                    Control = (XHCI_TRB_TYPE_ISOCH << XHCI_TRB_TYPE_SHIFT) |
+                    Control = ((PacketProgrammed ? XHCI_TRB_TYPE_NORMAL : XHCI_TRB_TYPE_ISOCH) << XHCI_TRB_TYPE_SHIFT) |
                               (Ring->CycleState & XHCI_TRB_CYCLE);
                     if (DataIn)
                         Control |= XHCI_TRB_ISP;

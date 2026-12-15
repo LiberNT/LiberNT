@@ -501,7 +501,7 @@ CcmmBasic(void)
     CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) == World.WindowTables);
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 4096 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 4096 - WORLD_RESERVED_FRAMES - World.WindowPages);
     free(Buffer);
     free(Shadow);
     WorldDestroy(&World);
@@ -726,7 +726,7 @@ CcmmSmp(void)
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
     CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1536 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1536 - WORLD_RESERVED_FRAMES - World.WindowPages);
     WorldDestroy(&World);
 }
 

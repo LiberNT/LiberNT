@@ -3518,6 +3518,7 @@ public:
 
         case HSHELL_RUDEAPPACTIVATED:
         case HSHELL_WINDOWACTIVATED:
+            ::SendMessageW(m_Tray->GetHWND(), TWM_WINDOWACTIVATED, 0, lParam);
             OnWindowActivated((HWND)lParam);
             ActivateTask((HWND)lParam);
             if (FindTaskItem((HWND)lParam))
@@ -4376,7 +4377,7 @@ public:
         SIZE Dot;
         RECT rc;
 
-        if (!Engine || !m_PlasmaStyle ||
+        if (nWindows <= 0 || !Engine || !m_PlasmaStyle ||
             Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
             return;
         Gap = MulDiv(3, Dpi, 96);

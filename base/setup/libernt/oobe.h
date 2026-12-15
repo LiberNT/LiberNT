@@ -22,6 +22,7 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
@@ -44,6 +45,11 @@ SelectOobeAppsForLanguage(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
     _In_ LANGID LangId);
+
+BOOL
+IsSoftwareGraphicsCleared(
+    _In_reads_(Count) const OOBE_APP* Apps,
+    _In_ ULONG Count);
 
 BOOL
 GetSystemDriveSpace(

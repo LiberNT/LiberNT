@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    HotUnplug.c
     NodeConnectionInfo.c
     testlist.c)
 

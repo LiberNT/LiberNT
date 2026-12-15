@@ -377,10 +377,11 @@ config SOFTGPU_D3D_PAYLOAD
     depends TOOLCHAIN=clang
     depends ARCH=amd64 || ARCH=arm64
     help
-      Package softgpud3d.dll and softgpud3d12.dll, the Direct3D drivers of
-      the Microsoft Basic Render adapter, from the prebuilt mesa-llvmpipe
-      release payload. Without them, the desktop is composed only on a GPU
-      that has its own Direct3D driver.
+      Package softgpud3d.dll, the Direct3D 10/11 driver of the Microsoft
+      Basic Render adapter, from the prebuilt mesa-llvmpipe release payload.
+      Without it, the desktop is composed only on a GPU that has its own
+      Direct3D driver. The Direct3D 12 driver comes with the optional
+      software graphics package that Setup offers.
 
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
