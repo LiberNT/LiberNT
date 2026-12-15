@@ -28,3 +28,10 @@ foreach(LAYOUT default bs1k smalljournal)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh $<TARGET_FILE:ext4_core> ${LAYOUT})
     set_tests_properties(ext4.powercut.${LAYOUT} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endforeach()
+
+add_executable(ext4_dirblock t_dirblock.c ${LWEXT4_SOURCE})
+target_include_directories(ext4_dirblock PRIVATE ${LWEXT4_DIR}/include)
+target_compile_definitions(ext4_dirblock PRIVATE
+    CONFIG_USE_DEFAULT_CFG=1 CONFIG_HAVE_PORT_DEBUG=1 CONFIG_HAVE_OWN_ERRNO=1 CONFIG_UNALIGNED_ACCESS=1)
+target_compile_options(ext4_dirblock PRIVATE -w)
+add_test(NAME ext4.dirblock COMMAND $<TARGET_FILE:ext4_dirblock>)
