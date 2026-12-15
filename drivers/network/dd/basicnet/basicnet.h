@@ -30,7 +30,7 @@
 #define BASICNET_RECEIVE_BUDGET 64
 
 /* Poll intervals in 100 ns units; the long one follows a run of polls without traffic. */
-#define BASICNET_BUSY_INTERVAL 10000
+#define BASICNET_BUSY_INTERVAL 2500
 #define BASICNET_IDLE_INTERVAL 40000
 #define BASICNET_IDLE_POLLS 128
 
