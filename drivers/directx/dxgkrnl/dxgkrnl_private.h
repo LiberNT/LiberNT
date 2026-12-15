@@ -903,6 +903,9 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ChildConnectionRecordCount;
     DECLSPEC_ALIGN(8) volatile LONG64 ChildEnumerationEpoch;
     volatile LONG               ChildRelationsEnumerated;
+    ULONG                       IntegratedDisplayCount;
+    ULONG                       IntegratedDisplayUids[DXGK_MAX_INTEGRATED_DISPLAYS];
+    UINT                        IntegratedDisplayOrientations[DXGK_MAX_INTEGRATED_DISPLAYS];
 
     /*
      * Runtime segment array (PDXGKRNL_SEGMENT), Pool-allocated with
