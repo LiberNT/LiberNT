@@ -339,7 +339,9 @@ vmx_msr_guest_init(struct vmx *vmx, struct vmx_vcpu *vcpu)
 			msr_bitmap_change_access(vcpu->msr_bitmap, MSR_IA32_PRED_CMD, MSR_BITMAP_ACCESS_WRITE);
 #endif
 		guest_msr_once(hv_bitmap_owner, MSR_LSTAR);
+#ifndef __REACTOS__
 		guest_msr_once(hv_bitmap_owner, MSR_CSTAR);
+#endif
 		guest_msr_once(hv_bitmap_owner, MSR_STAR);
 		guest_msr_once(hv_bitmap_owner, MSR_SF_MASK);
 		guest_msr_rw(hv_bitmap_owner, MSR_KGSBASE);
@@ -377,7 +379,9 @@ vmx_msr_guest_enter(struct vmx_vcpu *vcpu)
 	update_pcb_bases(curpcb);
 #endif
 	wrmsr(MSR_LSTAR, vcpu->guest_msrs[IDX_MSR_LSTAR]);
+#ifndef __REACTOS__
 	wrmsr(MSR_CSTAR, vcpu->guest_msrs[IDX_MSR_CSTAR]);
+#endif
 	wrmsr(MSR_STAR, vcpu->guest_msrs[IDX_MSR_STAR]);
 	wrmsr(MSR_SF_MASK, vcpu->guest_msrs[IDX_MSR_SF_MASK]);
 	wrmsr(MSR_KGSBASE, vcpu->guest_msrs[IDX_MSR_KGSBASE]);
@@ -408,7 +412,9 @@ vmx_msr_guest_exit(struct vmx_vcpu *vcpu)
 
 	/* Restore host MSRs */
 	wrmsr(MSR_LSTAR, host_msrs[IDX_MSR_LSTAR]);
+#ifndef __REACTOS__
 	wrmsr(MSR_CSTAR, host_msrs[IDX_MSR_CSTAR]);
+#endif
 	wrmsr(MSR_STAR, host_msrs[IDX_MSR_STAR]);
 	wrmsr(MSR_SF_MASK, host_msrs[IDX_MSR_SF_MASK]);
 
@@ -509,6 +515,12 @@ vmx_rdmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t *val, bool *retu)
 	case MSR_PAT:
 		*val = vcpu->guest_msrs[IDX_MSR_PAT];
 		break;
+#ifdef __REACTOS__
+	/* Intel processors never use CSTAR, so it stays out of the processor and every access to it exits */
+	case MSR_CSTAR:
+		*val = vcpu->guest_msrs[IDX_MSR_CSTAR];
+		break;
+#endif
 	default:
 		error = EINVAL;
 		break;
@@ -533,7 +545,8 @@ vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 			break;
 		}
 		vcpu->guest_msrs[num == MSR_LSTAR ? IDX_MSR_LSTAR : IDX_MSR_CSTAR] = val;
-		wrmsr(num, val);
+		if (num == MSR_LSTAR)
+			wrmsr(num, val);
 		break;
 	case MSR_STAR:
 	case MSR_SF_MASK:
