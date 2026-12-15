@@ -99,6 +99,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveOnWindowChange.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c

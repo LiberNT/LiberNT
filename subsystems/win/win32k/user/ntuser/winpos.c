@@ -1453,7 +1453,6 @@ typedef struct _WINPOS_ENTRY
    BOOL bRequest;
    BOOL bChained;
    BOOL bSilent;
-   BOOL bPointerInWindow;
    BOOL bDeferActivate;
    BOOL bNoActivate;
    BOOL bCompositedPureMove;
@@ -3062,7 +3061,6 @@ co_WinPosBatchChanged(PWINPOS_ENTRY Entry)
    UINT flags = Entry->Flags;
    WINDOWPOS WinPos = Entry->WinPos;
    RECTL NewWindowRect = Entry->NewWindowRect;
-   BOOL bPointerInWindow = Entry->bPointerInWindow;
 
    /* And last, send the WM_WINDOWPOSCHANGED message */
 
@@ -3115,8 +3113,7 @@ co_WinPosBatchChanged(PWINPOS_ENTRY Entry)
           IntImeWindowPosChanged();
    }
 
-   if (bPointerInWindow != IntPtInWindow(Window, gpsi->ptCursor.x, gpsi->ptCursor.y) ||
-       (bPointerInWindow && !(WinPos.flags & SWP_NOCLIENTMOVE)))
+   if ((WinPos.flags & SWP_AGG_STATUSFLAGS) != SWP_AGG_NOPOSCHANGE)
    {
       /* Generate mouse move message */
       MSG msg;
@@ -3124,7 +3121,7 @@ co_WinPosBatchChanged(PWINPOS_ENTRY Entry)
       msg.wParam = UserGetMouseButtonsState();
       msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
       msg.pt = gpsi->ptCursor;
-      co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+      co_MsqInsertMouseMessage(&msg, 0, 0, FALSE);
    }
 
 }
@@ -3153,8 +3150,6 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
          Entry->bActive = FALSE;
          continue;
       }
-
-      Entry->bPointerInWindow = IntPtInWindow(Entry->Window, gpsi->ptCursor.x, gpsi->ptCursor.y);
 
       if (Entry->bSilent)
          Entry->WinPos.flags |= SWP_NOSENDCHANGING;
