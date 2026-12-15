@@ -6923,7 +6923,6 @@ public:
             modern[i].Register = entries[i].Register;
             modern[i].Mask = entries[i].Mask;
             modern[i].Stream = stream ? ReadDword(data + 8 + i * stride) : 0;
-            modern[i].RegisterComponentType = static_cast<D3D10_SB_REGISTER_COMPONENT_TYPE>(ReadDword(entry + 12));
             modern[i].MinPrecision = static_cast<D3D11_SB_OPERAND_MIN_PRECISION>(stride == 32 ? ReadDword(entry + 24) : 0);
         }
         if (kind == 0)
