@@ -129,6 +129,44 @@ START_TEST(fpcontrol_native)
     p_fpreset();
     ReportState("after_fpreset", 0);
 
+    /* __fpe_flt_rounds: the FLT_ROUNDS backing export. Probe the abstract
+       rounding-mode mapping after writes through _controlfp, and on dual-unit
+       systems which unit the read follows when the units disagree. */
+    {
+        typedef int (__cdecl *PFN_FLT_ROUNDS)(void);
+        HMODULE Dll = LoadLibraryA(TEST_DLL_NAME);
+        PFN_FLT_ROUNDS p_rounds = (PFN_FLT_ROUNDS)(PVOID)GetProcAddress(Dll, "__fpe_flt_rounds");
+        PFN_CONTROL87_2 p_c87_2r = (PFN_CONTROL87_2)(PVOID)GetProcAddress(Dll, "__control87_2");
+        unsigned int X86Cw, SseCw;
+
+        trace("fpnat:rounds_resolve:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds != NULL);
+
+        if (p_rounds != NULL)
+        {
+            p_controlfp(_RC_NEAR, _MCW_RC);
+            trace("fpnat:rounds_rc_near:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+            p_controlfp(_RC_CHOP, _MCW_RC);
+            trace("fpnat:rounds_rc_chop:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+            p_controlfp(_RC_UP, _MCW_RC);
+            trace("fpnat:rounds_rc_up:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+            p_controlfp(_RC_DOWN, _MCW_RC);
+            trace("fpnat:rounds_rc_down:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+
+            if (p_c87_2r != NULL)
+            {
+                /* Split the units: x87 chop with SSE near, then the inverse.
+                   The rounds value reveals which unit the read follows. */
+                p_controlfp(_RC_NEAR, _MCW_RC);
+                p_c87_2r(_RC_CHOP, _MCW_RC, &X86Cw, NULL);
+                trace("fpnat:rounds_x87only_chop:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+                p_controlfp(_RC_NEAR, _MCW_RC);
+                p_c87_2r(_RC_CHOP, _MCW_RC, NULL, &SseCw);
+                trace("fpnat:rounds_sseonly_chop:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_rounds());
+                p_controlfp(_RC_NEAR, _MCW_RC);
+            }
+        }
+    }
+
     /* Dual-unit control and status exports, when present. Each call emits an
        out row with the function outputs in the abs/x87 fields and a hw row with
        the resulting raw machine state in the x87/mxcsr fields. */
