@@ -1059,7 +1059,7 @@ svm_save_intinfo(struct svm_softc *svm_sc, struct svm_vcpu *vcpu)
 	vm_exit_intinfo(vcpu->vcpu, intinfo);
 }
 
-#if defined(INVARIANTS) || defined(__REACTOS__)
+#if defined(INVARIANTS) || DBG
 static __inline int
 vintr_intercept_enabled(struct svm_vcpu *vcpu)
 {
