@@ -475,11 +475,21 @@ UefiLoadNetworkDrivers(
         &EfiSimpleFileSystemGuid,
         (VOID **)&FileSystem);
     if (EFI_ERROR(Status) || !FileSystem)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: no file system (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     Status = FileSystem->OpenVolume(FileSystem, &Root);
     if (EFI_ERROR(Status) || !Root)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: the volume did not open (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     for (Index = 0; Index < RTL_NUMBER_OF(NetworkDrivers); Index++)
     {
