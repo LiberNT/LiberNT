@@ -408,17 +408,20 @@ IntVideoPortCreateAdapterDeviceObject(
 
         /* Get bus device address from the upper level bus driver. */
         Size = sizeof(ULONG);
-        IoGetDeviceProperty(PhysicalDeviceObject,
-                            DevicePropertyAddress,
-                            Size,
-                            &PciSlotNumber,
-                            &Size);
+        Status = IoGetDeviceProperty(PhysicalDeviceObject,
+                                     DevicePropertyAddress,
+                                     Size,
+                                     &PciSlotNumber,
+                                     &Size);
 
         /* Convert slotnumber to PCI_SLOT_NUMBER */
-        SlotNumber.u.AsULONG = 0;
-        SlotNumber.u.bits.DeviceNumber = (PciSlotNumber >> 16) & 0xFFFF;
-        SlotNumber.u.bits.FunctionNumber = PciSlotNumber & 0xFFFF;
-        DeviceExtension->SystemIoSlotNumber = SlotNumber.u.AsULONG;
+        if (NT_SUCCESS(Status))
+        {
+            SlotNumber.u.AsULONG = 0;
+            SlotNumber.u.bits.DeviceNumber = (PciSlotNumber >> 16) & 0xFFFF;
+            SlotNumber.u.bits.FunctionNumber = PciSlotNumber & 0xFFFF;
+            DeviceExtension->SystemIoSlotNumber = SlotNumber.u.AsULONG;
+        }
     }
 
     InitializeListHead(&DeviceExtension->AddressMappingListHead);
