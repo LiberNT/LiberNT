@@ -1145,6 +1145,55 @@ LocateAdapterBinding(IN PPROTOCOL_BINDING ProtocolBinding, IN PLOGICAL_ADAPTER A
     return NULL;
 }
 
+static
+NTSTATUS
+ndisReferenceAllAdapters(
+    OUT PLOGICAL_ADAPTER **Snapshot,
+    OUT PULONG Count)
+{
+    PLOGICAL_ADAPTER *Adapters = NULL;
+    PLIST_ENTRY CurrentEntry;
+    ULONG Capacity = 0;
+    ULONG Taken = 0;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&AdapterListResource, TRUE);
+
+    for (CurrentEntry = AdapterListHead.Flink; CurrentEntry != &AdapterListHead; CurrentEntry = CurrentEntry->Flink)
+    {
+        Capacity++;
+    }
+
+    if (Capacity != 0)
+    {
+        Adapters = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(*Adapters), NDIS_TAG);
+    }
+
+    for (CurrentEntry = AdapterListHead.Flink;
+         Adapters != NULL && CurrentEntry != &AdapterListHead;
+         CurrentEntry = CurrentEntry->Flink)
+    {
+        PLOGICAL_ADAPTER Adapter = CONTAINING_RECORD(CurrentEntry, LOGICAL_ADAPTER, ListEntry);
+
+        if (MiniReferenceAdapter(Adapter))
+        {
+            Adapters[Taken++] = Adapter;
+        }
+    }
+
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
+
+    if (Capacity != 0 && Adapters == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    *Snapshot = Adapters;
+    *Count = Taken;
+    return STATUS_SUCCESS;
+}
+
 VOID
 NTAPI
 ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protocol)
@@ -1165,7 +1214,9 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     PNDIS_PROTOCOL_CHARACTERISTICS ProtocolCharacteristics = &Protocol->Chars;
     UNICODE_STRING ValueName;
     ULONG ResultLength;
-    PLIST_ENTRY CurrentEntry = NULL;
+    PLOGICAL_ADAPTER *Snapshot = NULL;
+    ULONG SnapCount = 0;
+    ULONG SnapIndex;
 
     RegistryPathStr = ExAllocatePoolWithTag(PagedPool, sizeof(SERVICES_KEY) + ProtocolCharacteristics->Name.Length + sizeof(LINKAGE_KEY), NDIS_TAG);
     if(!RegistryPathStr)
@@ -1230,7 +1281,11 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     {
         NDIS_DbgPrint(MID_TRACE, ("Performing global bind for protocol '%wZ'\n", &ProtocolCharacteristics->Name));
 
-        CurrentEntry = AdapterListHead.Flink;
+        if (!NT_SUCCESS(ndisReferenceAllAdapters(&Snapshot, &SnapCount)))
+        {
+            *Status = NDIS_STATUS_RESOURCES;
+            return;
+        }
     }
     else
     {
@@ -1241,6 +1296,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
 
     /* Assume success for now */
     *Status = NDIS_STATUS_SUCCESS;
+    SnapIndex = 0;
 
     while (TRUE)
     {
@@ -1264,12 +1320,10 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         else
         {
             /* Use the device name from the global adapter list */
-            if (CurrentEntry == &AdapterListHead)
+            if (SnapIndex == SnapCount)
                 break;
 
-            Adapter = CONTAINING_RECORD(CurrentEntry, LOGICAL_ADAPTER, ListEntry);
-
-            DeviceName = Adapter->NdisMiniportBlock.MiniportName;
+            DeviceName = Snapshot[SnapIndex]->NdisMiniportBlock.MiniportName;
         }
 
         /* Make sure the adapter has started */
@@ -1343,7 +1397,7 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         else
         {
             /* Advance to the next adapter in the global list */
-            CurrentEntry = CurrentEntry->Flink;
+            SnapIndex++;
         }
 
         if (Located)
@@ -1355,6 +1409,16 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
     if (KeyInformation)
     {
         ExFreePoolWithTag(KeyInformation, NDIS_TAG);
+    }
+
+    for (SnapIndex = 0; SnapIndex < SnapCount; SnapIndex++)
+    {
+        MiniDereferenceAdapter(Snapshot[SnapIndex]);
+    }
+
+    if (Snapshot)
+    {
+        ExFreePoolWithTag(Snapshot, NDIS_TAG);
     }
 }
 
