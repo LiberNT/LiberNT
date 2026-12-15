@@ -1131,6 +1131,15 @@ void Test_exceptions(void)
             _fpreset();
         }
 
+        /* FE_DFL_ENV: restoring the default environment must reproduce the
+           process-startup control state regardless of the active state */
+        _fpreset();
+        _controlfp(_PC_24 | _RC_CHOP | _DN_FLUSH, _MCW_PC | _MCW_RC | _MCW_DN);
+        fesetenv(FE_DFL_ENV);
+        Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
+        trace("fenvrtt:dflenv:after=%x;\n", Before);
+        _fpreset();
+
         /* fegetround/fesetround roundtrip across all four modes */
         {
             static const int Modes[4] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
