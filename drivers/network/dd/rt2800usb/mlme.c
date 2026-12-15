@@ -1498,7 +1498,9 @@ RtDoConnect(
                              Adapter->MulticastCipher == DOT11_CIPHER_ALGO_CCMP &&
                              Adapter->UnicastCipher == DOT11_CIPHER_ALGO_CCMP &&
                              (RtRsnCapabilities(Bss) & RT_RSN_CAP_MFPC) != 0;
-        Adapter->SoftwareCrypto = Adapter->PmfActive;
+        /* FIXME: TKIP and WEP stay in hardware, which strips the IV, so their frames get no replay check */
+        Adapter->SoftwareCrypto = Adapter->UnicastCipher == DOT11_CIPHER_ALGO_CCMP &&
+                                  Adapter->MulticastCipher == DOT11_CIPHER_ALGO_CCMP;
         NdisReleaseSpinLock(&Adapter->Lock);
         DPRINT1("RT2800USB: management frame protection %s\n", Adapter->PmfActive ? "active" : "off");
 

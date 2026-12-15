@@ -26,6 +26,8 @@
 #define RT_RX_BUFFER_SIZE               16384
 #define RT_TX_URBS                      16
 #define RT_HELD_RX_MAX                  8
+#define RT_REPLAY_COUNTERS              17
+#define RT_MAX_PRIVACY_EXEMPTIONS       16
 #define RT_TX_BUFFER_SIZE               2560
 #define RT_EEPROM_WORDS                 256
 #define RT_FIRMWARE_SIZE                8192
@@ -305,9 +307,13 @@
 #define DOT11_SUBTYPE_ACTION            0xd0
 #define DOT11_FC1_TODS                  0x01
 #define DOT11_FC1_FROMDS                0x02
+#define DOT11_FC1_MORE_FRAG             0x04
 #define DOT11_FC1_PROTECTED             0x40
 #define DOT11_HEADER_LENGTH             24
 #define DOT11_QOS_SUBTYPE               0x80
+#define DOT11_QOS_AMSDU_PRESENT         0x80
+#define DOT11_QOS_TID_MASK              0x0f
+#define DOT11_FRAGMENT_NUMBER_MASK      0x0f
 
 #define DOT11_IE_SSID                   0
 #define DOT11_IE_RATES                  1
@@ -456,10 +462,13 @@ struct _RT_ADAPTER
     BOOLEAN PmfActive;
     BOOLEAN SoftwareCrypto;
     BOOLEAN MgmtKeyValid;
-    ULONGLONG DataRxPn;
+    BOOLEAN ExcludeUnencrypted;
+    ULONG PrivacyExemptionCount;
+    DOT11_PRIVACY_EXEMPTION PrivacyExemptions[RT_MAX_PRIVACY_EXEMPTIONS];
+    ULONGLONG DataRxPn[RT_REPLAY_COUNTERS];
     BOOLEAN GroupKeyValid[4];
     UCHAR GroupKey[4][16];
-    ULONGLONG GroupRxPn[4];
+    ULONGLONG GroupRxPn[4][RT_REPLAY_COUNTERS];
     UCHAR MgmtTk[16];
     ULONGLONG MgmtTxPn;
     ULONGLONG MgmtRxPn;
@@ -512,7 +521,7 @@ NTSTATUS RtSendFrame(_In_ PRT_ADAPTER Adapter, _In_reads_bytes_(Length) const UC
 ULONG RtFreeTxCount(_In_ PRT_ADAPTER Adapter);
 VOID RtTxPump(_In_ PRT_ADAPTER Adapter, _In_ BOOLEAN AtDispatch);
 MINIPORT_RETURN_NET_BUFFER_LISTS RtMiniportReturnNetBufferLists;
-NTSTATUS RtSendNetBuffer(_In_ PRT_ADAPTER Adapter, _In_ PNET_BUFFER NetBuffer, _In_ BOOLEAN Exempt, _In_opt_ PNET_BUFFER_LIST Nbl);
+NTSTATUS RtSendNetBuffer(_In_ PRT_ADAPTER Adapter, _In_ PNET_BUFFER NetBuffer, _In_ USHORT ExemptionAction, _In_opt_ PNET_BUFFER_LIST Nbl);
 
 NTSTATUS RtHardwareInitialize(_In_ PRT_ADAPTER Adapter);
 VOID RtHardwareShutdown(_In_ PRT_ADAPTER Adapter);
