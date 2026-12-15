@@ -232,40 +232,79 @@ NdisCompleteUnbindAdapter(
   KeSetEvent(&Context->Event, IO_NO_INCREMENT, FALSE);
 }
 
+/*
+ * Takes a rundown reference on every protocol of the global list, so that
+ * NdisDeregisterProtocol cannot free one while the caller binds it.
+ * A protocol being deregistered is left out. Release with
+ * ndisDereferenceProtocols.
+ */
+NTSTATUS
+NTAPI
+ndisReferenceAllProtocols(OUT PPROTOCOL_BINDING **Snapshot, OUT PULONG Count)
+{
+  PPROTOCOL_BINDING *Protocols;
+  PLIST_ENTRY CurrentEntry;
+  ULONG Capacity = 0, Taken = 0;
+  KIRQL OldIrql;
+
+  *Snapshot = NULL;
+  *Count = 0;
+
+  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
+  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead; CurrentEntry = CurrentEntry->Flink)
+      Capacity++;
+  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
+  if (!Capacity)
+      return STATUS_SUCCESS;
+
+  Protocols = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Protocols), NDIS_TAG);
+  if (!Protocols)
+      return STATUS_INSUFFICIENT_RESOURCES;
+
+  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
+  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead && Taken < Capacity; CurrentEntry = CurrentEntry->Flink)
+  {
+      PPROTOCOL_BINDING Protocol = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
+
+      if (ExAcquireRundownProtection(&Protocol->Rundown))
+          Protocols[Taken++] = Protocol;
+  }
+  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
+
+  *Snapshot = Protocols;
+  *Count = Taken;
+  return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+ndisDereferenceProtocols(IN PPROTOCOL_BINDING *Snapshot, IN ULONG Count)
+{
+  ULONG i;
+
+  for (i = 0; i < Count; i++)
+      ExReleaseRundownProtection(&Snapshot[i]->Rundown);
+  if (Snapshot)
+      ExFreePoolWithTag(Snapshot, NDIS_TAG);
+}
+
 static VOID
 NTAPI
 ndisProtocolBindingWorker(IN PVOID Context)
 {
   PPROTOCOL_BINDING *Protocols;
-  PLIST_ENTRY CurrentEntry;
   NDIS_STATUS Status;
-  ULONG Count = 0, i;
-  KIRQL OldIrql;
+  ULONG Count, i;
 
   ExFreePoolWithTag(Context, NDIS_TAG);
 
-  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
-  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead; CurrentEntry = CurrentEntry->Flink)
-      Count++;
-  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
-  if (!Count)
+  if (!NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &Count)))
       return;
-
-  Protocols = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Protocols), NDIS_TAG);
-  if (!Protocols)
-      return;
-
-  KeAcquireSpinLock(&ProtocolListLock, &OldIrql);
-  i = 0;
-  for (CurrentEntry = ProtocolListHead.Flink; CurrentEntry != &ProtocolListHead && i < Count; CurrentEntry = CurrentEntry->Flink)
-      Protocols[i++] = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
-  Count = i;
-  KeReleaseSpinLock(&ProtocolListLock, OldIrql);
 
   for (i = 0; i < Count; i++)
       ndisBindMiniportsToProtocol(&Status, Protocols[i]);
 
-  ExFreePoolWithTag(Protocols, NDIS_TAG);
+  ndisDereferenceProtocols(Protocols, Count);
 }
 
 VOID
@@ -943,6 +982,9 @@ NdisDeregisterProtocol(
     /* Remove protocol from global list */
     ExInterlockedRemoveEntryList(&Protocol->ListEntry, &ProtocolListLock);
 
+    /* A walker of the global list may still be binding it */
+    ExWaitForRundownProtectionRelease(&Protocol->Rundown);
+
     ExFreePool(Protocol);
 
     *Status = NDIS_STATUS_SUCCESS;
@@ -1499,6 +1541,7 @@ NdisRegisterProtocol(
     }
 
   RtlZeroMemory(Protocol, sizeof(PROTOCOL_BINDING));
+  ExInitializeRundownProtection(&Protocol->Rundown);
   RtlCopyMemory(&Protocol->Chars, ProtocolCharacteristics, MinSize);
 
   NtStatus = RtlUpcaseUnicodeString(&Protocol->Chars.Name, &ProtocolCharacteristics->Name, TRUE);
@@ -1658,17 +1701,17 @@ NdisReEnumerateProtocolBindings(IN NDIS_HANDLE NdisProtocolHandle)
 VOID
 ndisRebindAllProtocols(VOID)
 {
-    PLIST_ENTRY CurrentEntry;
-    PPROTOCOL_BINDING ProtocolBinding;
+    PPROTOCOL_BINDING *Protocols;
     NDIS_STATUS NdisStatus;
+    ULONG Count, i;
 
-    CurrentEntry = ProtocolListHead.Flink;
-    while (CurrentEntry != &ProtocolListHead)
-    {
-        ProtocolBinding = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
-        ndisBindMiniportsToProtocol(&NdisStatus, ProtocolBinding);
-        CurrentEntry = CurrentEntry->Flink;
-    }
+    if (!NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &Count)))
+        return;
+
+    for (i = 0; i < Count; i++)
+        ndisBindMiniportsToProtocol(&NdisStatus, Protocols[i]);
+
+    ndisDereferenceProtocols(Protocols, Count);
 }
 
 
