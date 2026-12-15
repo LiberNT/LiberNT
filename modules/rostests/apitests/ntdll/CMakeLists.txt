@@ -2,6 +2,7 @@
 add_subdirectory(load_notifications)
 add_subdirectory(empty_dll)
 add_subdirectory(ldrfwd)
+add_subdirectory(cwdchild)
 
 include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
@@ -64,6 +65,7 @@ list(APPEND SOURCE
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
+    RtlCreateUserProcessCurrentDirectory.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
