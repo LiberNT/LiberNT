@@ -2414,21 +2414,23 @@ MountMgrVolumeMountPointCreated(IN PDEVICE_EXTENSION DeviceExtension,
         RtlCopyMemory((PVOID)((ULONG_PTR)DatabaseEntry + sizeof(DATABASE_ENTRY)), TargetVolumeName.Buffer, DatabaseEntry->SymbolicNameLength);
         RtlCopyMemory((PVOID)((ULONG_PTR)DatabaseEntry + DatabaseEntry->UniqueIdOffset), UniqueId->UniqueId, UniqueId->UniqueIdLength);
 
+        /* And now, allocate an Unique ID item */
+        UniqueIdReplicate = AllocatePool(sizeof(UNIQUE_ID_REPLICATE));
+        if (UniqueIdReplicate == NULL)
+        {
+            FreePool(DatabaseEntry);
+            FreePool(UniqueId);
+            FreePool(SourceSymbolicName.Buffer);
+            CloseRemoteDatabase(RemoteDatabase);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
         /* And write it down */
         Status = AddRemoteDatabaseEntry(RemoteDatabase, DatabaseEntry);
         FreePool(DatabaseEntry);
         if (!NT_SUCCESS(Status))
         {
-            FreePool(UniqueId);
-            FreePool(SourceSymbolicName.Buffer);
-            CloseRemoteDatabase(RemoteDatabase);
-            return Status;
-        }
-
-        /* And now, allocate an Unique ID item */
-        UniqueIdReplicate = AllocatePool(sizeof(UNIQUE_ID_REPLICATE));
-        if (UniqueIdReplicate == NULL)
-        {
+            FreePool(UniqueIdReplicate);
             FreePool(UniqueId);
             FreePool(SourceSymbolicName.Buffer);
             CloseRemoteDatabase(RemoteDatabase);
