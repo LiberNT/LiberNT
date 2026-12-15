@@ -389,6 +389,35 @@ static unsigned short X87ReadCw(void)
     return ControlWord;
 }
 
+static unsigned short X87ReadSw(void)
+{
+    unsigned short StatusWord = 0;
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm fnstsw [StatusWord]
+#else
+    __asm__ __volatile__("fnstsw %0" : "=m" (StatusWord) :: "memory");
+#endif
+    return StatusWord;
+}
+
+static void X87Divide(double Numerator, double Denominator)
+{
+    /* Raw asm x87 scalar division: faults or flags in the x87 unit only. */
+#if defined(_MSC_VER) && defined(_M_IX86)
+    __asm {
+        fld qword ptr [Numerator]
+        fdiv qword ptr [Denominator]
+        fstp st(0)
+    }
+#else
+    __asm__ __volatile__(
+        "fldl %0\n\t"
+        "fdivl %1\n\t"
+        "fstp %%st(0)"
+        :: "m" (Numerator), "m" (Denominator) : "memory");
+#endif
+}
+
 static unsigned int ReadMxcsrRaw(void)
 {
     unsigned int Csr = 0;
@@ -1052,6 +1081,55 @@ void Test_exceptions(void)
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:holdnomask:before=%x;held=%x;\n", Before, After);
         _fpreset();
+
+        /* status-side roundtrips: raise masked exceptions so only status bits
+           set, save the environment, clear, restore and observe whether the
+           pending status comes back per unit */
+        {
+            volatile double dzero = 0.0, done_ = 1.0;
+            unsigned short SwBefore, SwAfter;
+            unsigned int MxBefore, MxAfter;
+            fexcept_t Captured;
+
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            X87Divide(done_, dzero);
+            SwBefore = X87ReadSw();
+            MxBefore = ReadMxcsrRaw();
+            fegetenv(&Saved);
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            fesetenv(&Saved);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("fenvstat:x87ze:before=%x/%x;after=%x/%x;\n", SwBefore, MxBefore, SwAfter, MxAfter);
+
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            SseDivideScalar(1.0f, 0.0f);
+            SwBefore = X87ReadSw();
+            MxBefore = ReadMxcsrRaw();
+            fegetenv(&Saved);
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            fesetenv(&Saved);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("fenvstat:sseze:before=%x/%x;after=%x/%x;\n", SwBefore, MxBefore, SwAfter, MxAfter);
+
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT, _MCW_EM);
+            X87Divide(done_, dzero);
+            fegetexceptflag(&Captured, FE_ALL_EXCEPT);
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT, _MCW_EM);
+            fesetexceptflag(&Captured, FE_ALL_EXCEPT);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("fenvstat:setflag:cap=%x;after=%x/%x;\n", (unsigned int)Captured, SwAfter, MxAfter);
+
+            _fpreset();
+        }
 
         /* fegetround/fesetround roundtrip across all four modes */
         {
