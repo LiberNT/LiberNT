@@ -9,6 +9,9 @@ if(Python3_Interpreter_FOUND)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ks-object-bag-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --case ${BAG_CASE})
     endforeach()
+    add_test(NAME audio.ks_swenum_reference
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ks-swenum-reference-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
 enable_language(CXX)
 add_executable(rpi_pwm_clock_test rpi-pwm-clock-test.cpp)
