@@ -226,6 +226,7 @@ list(APPEND SOURCE
     SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c
+    SystemTimerDispatch.c
     WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
