@@ -35,6 +35,7 @@ extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
 extern void func_ExtCreateRegion(void);
+extern void func_ExtEscape(void);
 extern void func_ExtTextOut(void);
 extern void func_FrameRgn(void);
 extern void func_GdiBatch(void);
@@ -140,6 +141,7 @@ const struct test winetest_testlist[] =
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
     { "ExtCreateRegion", func_ExtCreateRegion },
+    { "ExtEscape", func_ExtEscape },
     { "ExtTextOut", func_ExtTextOut },
     { "FrameRgn", func_FrameRgn },
     { "GdiBatch", func_GdiBatch },

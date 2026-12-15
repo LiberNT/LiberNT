@@ -24,6 +24,7 @@ add_library(kernelbase MODULE
     IntegratedDisplay.c
     MemoryApi.c
     NlsScripts.c
+    OfferMemory.c
     PackageFamily.c
     PackageInfo.c
     PssSnapshot.c

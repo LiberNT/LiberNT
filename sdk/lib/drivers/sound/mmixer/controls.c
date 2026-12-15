@@ -1462,6 +1462,7 @@ MMixerHandleTopologyFilter(
     IN LPMIXER_DATA MixerData,
     IN OUT LPMIXER_INFO MixerInfo,
     IN ULONG bInput,
+    IN ULONG WavePinId,
     IN ULONG Pin)
 {
     MIXER_STATUS Status;
@@ -1523,6 +1524,8 @@ MMixerHandleTopologyFilter(
         {
             DPRINT1("MMixerHandlePhysicalConnection Expected 1 pin but got %lu\n", PinsCount);
         }
+
+        MMixerSetWaveConnector(MixerList, MixerData->DeviceId, WavePinId, bInput, MixerData->DeviceId, Pins[0]);
 
         /* create destination line */
         DPRINT("MMIXER: local topology build destination pin=%lu input=%lu begin\n",
@@ -2007,7 +2010,7 @@ MMixerInitializeFilter(
                                bInputMixer,
                                MixerData->DeviceId,
                                Pins[0]);
-        Status = MMixerHandleTopologyFilter(MixerContext, MixerList, MixerData, MixerInfo, bInputMixer, Pins[0]);
+        Status = MMixerHandleTopologyFilter(MixerContext, MixerList, MixerData, MixerInfo, bInputMixer, WavePinId, Pins[0]);
         DPRINT("MMIXER: node=%lu input=%lu local topology status=%x\n",
                 NodeIndex,
                 bInputMixer,

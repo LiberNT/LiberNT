@@ -1536,3 +1536,5 @@
 @ stdcall ClosePackageInfo(ptr)
 @ stdcall GetPackageInfo(ptr long ptr ptr ptr)
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
+@ stdcall OfferVirtualMemory(ptr long long)
+@ stdcall ReclaimVirtualMemory(ptr long)

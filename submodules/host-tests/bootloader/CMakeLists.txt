@@ -25,6 +25,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME bootloader.boot_file_readonly COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/boot-file-readonly-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(bootloader.boot_file_readonly PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.udp_log_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/udp-log-adapter-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.udp_log_adapter PROPERTIES TIMEOUT 120)
+    add_test(NAME bootloader.serial_log_write COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/serial-log-write-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.serial_log_write PROPERTIES TIMEOUT 60)
     add_test(NAME bootloader.uas_boot_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/uas-boot-driver-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT})
     set_tests_properties(bootloader.uas_boot_driver PROPERTIES TIMEOUT 60)

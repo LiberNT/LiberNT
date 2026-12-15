@@ -883,7 +883,6 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP:
 #endif
-        case IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS:
         case IOCTL_DXGKRNL_GET_UNINIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_0;
 
@@ -13176,7 +13175,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 return Status;
             }
             if (UserMappingCaller)
-                Status = DxgkVidMmMapAllocationUser(LockAlloc, &LockVa);
+                Status = DxgkVidMmMapAllocationUser(LockAlloc, pLock->hDevice, &LockVa);
             else
                 Status = DxgkVidMmMapAllocationCpu(LockAlloc, &LockVa);
             DxgkEndKmdTransaction(LockAdapter);
@@ -14020,7 +14019,6 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-        case IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS:
         {
             D3DDDI_RESERVEGPUVIRTUALADDRESS_LOCAL *pReserve;
@@ -14029,7 +14027,6 @@ DxgkpDispatchBufferedIoctlWorker(
             PDXGKRNL_PROCESS ProcessRecord = NULL;
             BOOLEAN ProcessReferenced = FALSE;
             BOOLEAN AdapterReferenced = FALSE;
-            BOOLEAN PrepareOnly = IoControlCode == IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS;
 
             if (InputLength < sizeof(D3DDDI_RESERVEGPUVIRTUALADDRESS_LOCAL) || OutputLength < sizeof(D3DDDI_RESERVEGPUVIRTUALADDRESS_LOCAL) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
@@ -14069,10 +14066,9 @@ DxgkpDispatchBufferedIoctlWorker(
             else if (Device == NULL && (pReserve->ReservationType != 0 || pReserve->DriverProtection != 0 || pReserve->PagingFenceValue != 0))
                 Status = STATUS_INVALID_PARAMETER;
             else
-                Status = PrepareOnly ? DxgkGpuVaPlanReserve(ProcessRecord, pReserve->BaseAddress, pReserve->MinimumAddress, pReserve->MaximumAddress, pReserve->Size, (D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE)pReserve->ReservationType, &pReserve->VirtualAddress) : DxgkGpuVaReserve(ProcessRecord, pReserve->BaseAddress, pReserve->MinimumAddress, pReserve->MaximumAddress, pReserve->Size, (D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE)pReserve->ReservationType, pReserve->DriverProtection, &pReserve->VirtualAddress);
+                Status = DxgkGpuVaReserve(ProcessRecord, pReserve->BaseAddress, pReserve->MinimumAddress, pReserve->MaximumAddress, pReserve->Size, (D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE)pReserve->ReservationType, pReserve->DriverProtection, &pReserve->VirtualAddress);
 
-            if (!PrepareOnly &&
-                ProcessRecord != NULL &&
+            if (ProcessRecord != NULL &&
                 pReserve->ReservationType == D3DDDIGPUVIRTUALADDRESS_RESERVE_ZERO)
             {
                 NTSTATUS FlushStatus = DxgkGpuVaFlushPageTableUpdates(ProcessRecord);
@@ -15975,15 +15971,15 @@ static NTSTATUS
 DxgkpDirectReserveGpuVirtualAddress(
     _Inout_ D3DDDI_RESERVEGPUVIRTUALADDRESS *Data)
 {
-    D3DDDI_RESERVEGPUVIRTUALADDRESS Commit;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
     if (Data == NULL)
         return STATUS_INVALID_PARAMETER;
 
+    Data->VirtualAddress = 0;
     Status = DxgkpInvokeDirectBufferedThunk(
-                 IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS,
+                 IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS,
                  Data,
                  sizeof(*Data),
                  sizeof(*Data),
@@ -15992,22 +15988,6 @@ DxgkpDirectReserveGpuVirtualAddress(
         return Status;
     if (Information != sizeof(*Data) || Data->VirtualAddress == 0)
         return STATUS_INVALID_DEVICE_STATE;
-
-    Commit = *Data;
-    Commit.BaseAddress = Data->VirtualAddress;
-    Information = 0;
-    Status = DxgkpInvokeDirectBufferedThunk(
-                 IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS,
-                 &Commit,
-                 sizeof(Commit),
-                 sizeof(Commit),
-                 &Information);
-    if (NT_SUCCESS(Status) &&
-        (Information != sizeof(Commit) ||
-         Commit.VirtualAddress != Data->VirtualAddress))
-    {
-        return STATUS_INVALID_DEVICE_STATE;
-    }
     return Status;
 }
 
@@ -16199,7 +16179,6 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER:
         case IOCTL_D3DKMT_GETDEVICESTATE:
         case IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS:
-        case IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_FREEGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_UPDATEGPUVIRTUALADDRESS:

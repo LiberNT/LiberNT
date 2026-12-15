@@ -572,6 +572,9 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     IO_STATUS_BLOCK CacheStatus;
     USHORT Format;
     BOOLEAN IsDirectory;
+    BOOLEAN RequestedCompression;
+    BOOLEAN ForwardReconciled = FALSE;
+    BOOLEAN Compressed = FALSE;
     NTSTATUS Status;
 
     FileObject = IrpSp->FileObject;
@@ -630,15 +633,25 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
+    RequestedCompression = Format != COMPRESSION_FORMAT_NONE;
     Status = NtfsFileRecordSetCompression(
         FileCB->FileRec,
         IsDirectory ? NULL : FileCB->RequestedStream,
-        Format != COMPRESSION_FORMAT_NONE);
-    if (NT_SUCCESS(Status))
+        RequestedCompression);
+    if (!NT_SUCCESS(Status) &&
+        NT_SUCCESS(NtfsFileRecordGetCompression(
+            FileCB->FileRec,
+            IsDirectory ? NULL : FileCB->RequestedStream,
+            &Compressed)) &&
+        Compressed == RequestedCompression)
+    {
+        ForwardReconciled = TRUE;
+    }
+    if (NT_SUCCESS(Status) || ForwardReconciled)
         InterlockedIncrement(&VolCB->DirGeneration);
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
-    if (NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status) || ForwardReconciled)
     {
         if (!IsDirectory)
             NtfsRefreshFileSizes(VolCB, FileCB, FileObject);

@@ -62,6 +62,15 @@ NtfsFileRecordGetReference(
     return ((ULONGLONG)Record->Header->SequenceNumber << 48) | Record->RecordNumber;
 }
 
+NTSTATUS
+NtfsFileRecordCheckDurableState(
+    _In_ PNtfsFileRecord Fr)
+{
+    PFileRecord Record = reinterpret_cast<PFileRecord>(Fr);
+
+    return Record ? Record->CheckDurableState() : STATUS_INVALID_PARAMETER;
+}
+
 USHORT
 NtfsFileRecordGetLinkCount(
     _In_ PNtfsFileRecord Fr)
@@ -103,6 +112,8 @@ NtfsFileRecordRefresh(
 {
     if (!Fr || !Refreshed)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
+    NTFS_FILE_RECORD_OPERATION(Refreshed);
     return reinterpret_cast<PFileRecord>(Fr)->RefreshFrom(
         *reinterpret_cast<PFileRecord>(Refreshed));
 }
@@ -139,6 +150,7 @@ NtfsFileRecordGetAttributeData(
     _In_opt_ PWSTR Name,
     _Out_    PUCHAR *Data)
 {
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->GetAttributeData(Type, Name, Data);
 }
 
@@ -148,8 +160,7 @@ NtfsFileRecordQueryDataStreams(
     _Out_opt_ PNtfsDataStreamInformation Streams,
     _Inout_ PULONG StreamCount)
 {
-    if (!FileRecord)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(FileRecord);
     return reinterpret_cast<PFileRecord>(FileRecord)->
         QueryDataStreams(Streams, StreamCount);
 }
@@ -163,6 +174,7 @@ NtfsFileRecordCopyData(
     _Inout_ PULONG Length,
     _In_ ULONGLONG Offset)
 {
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->CopyData(Type, Name, Buffer, Length, Offset);
 }
 
@@ -171,8 +183,9 @@ NtfsFileRecordGetBasicInformation(
     _In_ PNtfsFileRecord Fr,
     _Out_ PNtfsFileBasicInformation Information)
 {
-    if (!Fr || !Information)
+    if (!Information)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         GetBasicInformation(Information);
 }
@@ -182,8 +195,9 @@ NtfsFileRecordSetBasicInformation(
     _In_ PNtfsFileRecord Fr,
     _In_ const NtfsFileBasicInformation* Information)
 {
-    if (!Fr || !Information)
+    if (!Information)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         SetBasicInformation(Information);
 }
@@ -203,8 +217,7 @@ NtfsFileRecordSetCaseSensitiveDirectory(
     _In_ PNtfsFileRecord Fr,
     _In_ BOOLEAN CaseSensitive)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         SetCaseSensitiveDirectory(CaseSensitive);
 }
@@ -214,8 +227,7 @@ NtfsFileRecordSetAutomaticTimestampMask(
     _In_ PNtfsFileRecord Fr,
     _In_ UINT32 Fields)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         SetAutomaticTimestampMask(Fields);
 }
@@ -225,8 +237,7 @@ NtfsFileRecordDeferDirectoryTimes(
     _In_ PNtfsFileRecord Fr,
     _In_ BOOLEAN Defer)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     reinterpret_cast<PFileRecord>(Fr)->DeferDirectoryTimes(Defer);
     return STATUS_SUCCESS;
 }
@@ -236,8 +247,7 @@ NtfsFileRecordDeferFileNameUpdates(
     _In_ PNtfsFileRecord Fr,
     _In_ BOOLEAN Defer)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->DeferFileNameUpdates(Defer);
 }
 
@@ -245,8 +255,7 @@ NTSTATUS
 NtfsFileRecordFlushFileNameUpdates(
     _In_ PNtfsFileRecord Fr)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->FlushFileNameUpdates();
 }
 
@@ -265,8 +274,7 @@ NtfsFileRecordUpdateAutomaticTimestamps(
     _In_ PNtfsFileRecord Fr,
     _In_ UINT32 Fields)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         UpdateAutomaticTimestamps(Fields);
 }
@@ -284,8 +292,7 @@ NtfsFileRecordReadReparsePoint(
     _In_opt_ PUCHAR Buffer,
     _Inout_ PULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->ReadReparsePoint(
         Buffer,
         BufferLength);
@@ -298,8 +305,7 @@ NtfsFileRecordSetReparsePoint(
         const UCHAR* Buffer,
     _In_ ULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         SetReparsePoint(Buffer, BufferLength);
 }
@@ -311,8 +317,7 @@ NtfsFileRecordDeleteReparsePoint(
         const UCHAR* Buffer,
     _In_ ULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         DeleteReparsePoint(Buffer, BufferLength);
 }
@@ -321,8 +326,7 @@ NTSTATUS
 NtfsFileRecordDeleteExternalBacking(
     _In_ PNtfsFileRecord Fr)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         DeleteExternalBacking();
 }
@@ -332,8 +336,9 @@ NtfsFileRecordReadObjectId(
     _In_ PNtfsFileRecord Fr,
     _Out_ PObjectIdEx ObjectId)
 {
-    if (!Fr || !ObjectId)
+    if (!ObjectId)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->ReadObjectId(ObjectId);
 }
 
@@ -342,8 +347,9 @@ NtfsFileRecordSetObjectId(
     _In_ PNtfsFileRecord Fr,
     _In_ const ObjectIdEx* ObjectId)
 {
-    if (!Fr || !ObjectId)
+    if (!ObjectId)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetObjectId(ObjectId);
 }
 
@@ -352,8 +358,9 @@ NtfsFileRecordSetObjectIdExtended(
     _In_ PNtfsFileRecord Fr,
     _In_reads_bytes_(48) const UCHAR* ExtendedInfo)
 {
-    if (!Fr || !ExtendedInfo)
+    if (!ExtendedInfo)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetObjectIdExtended(ExtendedInfo);
 }
 
@@ -361,8 +368,7 @@ NTSTATUS
 NtfsFileRecordDeleteObjectId(
     _In_ PNtfsFileRecord Fr)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->DeleteObjectId();
 }
 
@@ -373,8 +379,7 @@ NtfsFileRecordRenameDataStream(
     _In_opt_ PWSTR NewName,
     _In_ BOOLEAN ReplaceIfExists)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->RenameDataStream(OldName, NewName, ReplaceIfExists);
 }
 
@@ -385,8 +390,7 @@ NtfsFileRecordReadExtendedAttributes(
     _Inout_ PULONG BufferLength,
     _Out_opt_ PEAInformationEx Information)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->ReadExtendedAttributes(
         Buffer,
         BufferLength,
@@ -400,8 +404,7 @@ NtfsFileRecordUpdateExtendedAttributes(
         const NtfsExtendedAttributeUpdate* Updates,
     _In_ ULONG UpdateCount)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         UpdateExtendedAttributes(Updates,
                                  UpdateCount);
@@ -413,8 +416,7 @@ NtfsFileRecordReadSecurityDescriptor(
     _In_opt_ PUCHAR Buffer,
     _Inout_ PULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->ReadSecurityDescriptor(
         Buffer,
         BufferLength);
@@ -426,8 +428,7 @@ NtfsFileRecordReadCachedSecurityDescriptor(
     _In_opt_ PUCHAR Buffer,
     _Inout_ PULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->ReadCachedSecurityDescriptor(
         Buffer,
         BufferLength);
@@ -446,8 +447,7 @@ NtfsFileRecordSetSecurityDescriptor(
     _In_reads_bytes_(BufferLength) const UCHAR* Buffer,
     _In_ ULONG BufferLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetSecurityDescriptor(
         Buffer,
         BufferLength);
@@ -462,8 +462,7 @@ NtfsFileRecordWriteFileData(
     _Inout_ PULONG Length,
     _In_ PLARGE_INTEGER Offset)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->WriteFileData(AttrType, StreamName, Buffer, Length, Offset);
 }
 
@@ -472,8 +471,7 @@ NtfsFileRecordCreateNamedDataStream(
     _In_ PNtfsFileRecord Fr,
     _In_ PWSTR StreamName)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->CreateNamedDataStream(StreamName);
 }
 
@@ -482,8 +480,7 @@ NtfsFileRecordDeleteNamedDataStream(
     _In_ PNtfsFileRecord Fr,
     _In_ PWSTR StreamName)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->DeleteNamedDataStream(StreamName);
 }
 
@@ -494,8 +491,7 @@ NtfsFileRecordSetFileDataSize(
     _In_opt_ PWSTR StreamName,
     _In_ ULONGLONG NewSize)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetFileDataSize(
         AttrType,
         StreamName,
@@ -506,6 +502,7 @@ NTSTATUS
 NtfsFileRecordSetWriteSize(_In_ PNtfsFileRecord File, _In_ AttributeType Type,
                            _In_opt_ PWSTR Name, _In_ ULONGLONG EndOffset, _In_ ULONGLONG AllocationFloor)
 {
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PFileRecord>(File)->SetFileDataSize(Type, Name, EndOffset, AllocationFloor);
 }
 
@@ -522,6 +519,7 @@ NTSTATUS
 NtfsGetAttributeRecordRange(_In_ PNtfsFileRecord File, _In_ PAttribute Attribute,
                             _Out_ PULONGLONG Offset, _Out_ PULONG Length)
 {
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PFileRecord>(File)->GetRecordDiskRange(Offset, Length, Attribute);
 }
 
@@ -531,15 +529,15 @@ NtfsFileRecordGetDiskRange(
     _Out_ PULONGLONG Offset,
     _Out_ PULONG Length)
 {
-    if (!Fr || !Offset || !Length)
+    if (!Offset || !Length)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->GetRecordDiskRange(Offset, Length);
 }
 
 NTSTATUS NtfsFileRecordSetFileValidDataLength(_In_ PNtfsFileRecord Fr, _In_ AttributeType AttrType, _In_opt_ PWSTR StreamName, _In_ ULONGLONG NewValidDataLength)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetFileValidDataLength(AttrType, StreamName, NewValidDataLength);
 }
 
@@ -550,8 +548,7 @@ NtfsFileRecordSetFileAllocationSize(
     _In_opt_ PWSTR StreamName,
     _In_ ULONGLONG NewAllocationSize)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         SetFileAllocationSize(
             AttrType,
@@ -566,8 +563,7 @@ NtfsFileRecordSetSparse(
     _In_opt_ PWSTR StreamName,
     _In_ BOOLEAN SetSparse)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetSparse(
         AttrType,
         StreamName,
@@ -580,8 +576,7 @@ NtfsFileRecordSetCompression(
     _In_opt_ PWSTR StreamName,
     _In_ BOOLEAN Compress)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetCompression(
         StreamName,
         Compress);
@@ -596,8 +591,7 @@ NtfsFileRecordMoveClusters(
     _In_ ULONGLONG StartingLcn,
     _In_ ULONG ClusterCount)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->MoveClusters(
         AttrType,
         StreamName,
@@ -615,8 +609,9 @@ NtfsFileRecordGetCompression(
     PFileRecord File = reinterpret_cast<PFileRecord>(Fr);
     PAttribute Attribute;
 
-    if (!Fr || !Compressed)
+    if (!Compressed)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     *Compressed = FALSE;
     Attribute = (File->Header->Flags & FR_IS_DIRECTORY)
         ? File->GetAttribute(TypeIndexRoot, const_cast<PWSTR>(NtfsI30Name))
@@ -636,8 +631,7 @@ NtfsFileRecordSetZeroData(
     _In_ ULONGLONG FileOffset,
     _In_ ULONGLONG BeyondFinalZero)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->SetZeroData(
         AttrType,
         StreamName,
@@ -655,8 +649,7 @@ NtfsFileRecordQueryAllocatedRanges(
     _Out_opt_ PNtfsAllocatedRange Ranges,
     _Inout_ PULONG RangeCount)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         QueryAllocatedRanges(
             AttrType,
@@ -677,8 +670,7 @@ NtfsFileRecordQueryRetrievalPointers(
     _Out_opt_ PNtfsRetrievalExtent Extents,
     _Inout_ PULONG ExtentCount)
 {
-    if (!Fr)
-        return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(Fr);
     return reinterpret_cast<PFileRecord>(Fr)->
         QueryRetrievalPointers(
             AttrType,

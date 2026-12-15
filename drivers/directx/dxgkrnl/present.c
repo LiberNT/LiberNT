@@ -3269,20 +3269,27 @@ DxgkpReleaseScanoutAllocation(
 }
 
 static VOID
-DxgkpReleaseUnconfirmedFlips(
-    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+DxgkpReleaseUnconfirmedFlipList(
+    _Inout_ PLIST_ENTRY List)
 {
     PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
     ULONG Overlay;
 
-    while (!IsListEmpty(&Queue->MmioUnconfirmedList))
+    while (!IsListEmpty(List))
     {
-        Unconfirmed = CONTAINING_RECORD(RemoveHeadList(&Queue->MmioUnconfirmedList), DXGKP_UNCONFIRMED_FLIP, ListEntry);
+        Unconfirmed = CONTAINING_RECORD(RemoveHeadList(List), DXGKP_UNCONFIRMED_FLIP, ListEntry);
         DxgkpReleaseScanoutAllocation(Unconfirmed->Allocation);
         for (Overlay = 0; Overlay < RXGK_PRESENT_MAX_OVERLAYS; ++Overlay)
             DxgkpReleaseScanoutAllocation(Unconfirmed->Overlays[Overlay].Allocation);
         ExFreePoolWithTag(Unconfirmed, TAG_DXGK_PRESENT);
     }
+}
+
+static VOID
+DxgkpReleaseUnconfirmedFlips(
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    DxgkpReleaseUnconfirmedFlipList(&Queue->MmioUnconfirmedList);
 }
 
 /* The hardware may still latch the flip that closed the queue, so its storage
@@ -6136,6 +6143,9 @@ DxgkpExecuteMmioFlip(
     ULONG OverlayIndex, Other;
     PDXGKVMM_ALLOCATION Allocation = Entry->SourceAllocation;
     PDXGKVMM_ALLOCATION Binding = NULL;
+    PDXGKVMM_ALLOCATION Displaced = NULL;
+    DXGKRNL_PRESENT_OVERLAY DisplacedOverlays[RXGK_PRESENT_MAX_OVERLAYS];
+    LIST_ENTRY DisplacedFlips;
     HANDLE PresentContext;
     LONG64 ResetGeneration;
     LONG64 ObservedSequence;
@@ -6167,6 +6177,8 @@ DxgkpExecuteMmioFlip(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    RtlZeroMemory(DisplacedOverlays, sizeof(DisplacedOverlays));
+    InitializeListHead(&DisplacedFlips);
     KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
     Binding = Entry->MmioFlipBinding;
     Entry->MmioFlipBinding = NULL;
@@ -6463,8 +6475,7 @@ DxgkpExecuteMmioFlip(
     }
     if (NT_SUCCESS(Status))
     {
-        PDXGKVMM_ALLOCATION Displaced = Queue->MmioCurrentAllocation;
-        DXGKRNL_PRESENT_OVERLAY DisplacedOverlays[RXGK_PRESENT_MAX_OVERLAYS];
+        Displaced = Queue->MmioCurrentAllocation;
 
         /* The latched list shows exactly this flip's planes. */
         RtlCopyMemory(DisplacedOverlays, Queue->MmioCurrentOverlays, sizeof(DisplacedOverlays));
@@ -6479,10 +6490,8 @@ DxgkpExecuteMmioFlip(
         Queue->MmioPendingAllocation = NULL;
         Queue->MmioPendingHandle = 0;
         Queue->MmioLastFlipSequence = ObservedSequence;
-        DxgkpReleaseScanoutAllocation(Displaced);
-        for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
-            DxgkpReleaseScanoutAllocation(DisplacedOverlays[OverlayIndex].Allocation);
-        DxgkpReleaseUnconfirmedFlips(Queue);
+        while (!IsListEmpty(&Queue->MmioUnconfirmedList))
+            InsertTailList(&DisplacedFlips, RemoveHeadList(&Queue->MmioUnconfirmedList));
         InterlockedIncrement(&Queue->PresentedFrameCount);
         DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
         /* A composed frame is on screen: overlays withdrawn by the miniport
@@ -6509,12 +6518,6 @@ Cleanup:
                      FlipCall.ArmSequence,
                      InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[Queue->VidPnSourceId], 0, 0));
     }
-    if (Binding != NULL)
-    {
-        NTSTATUS BindingStatus = DxgkVidMmDestroyPresentBinding(Entry->Device, Binding);
-        if (!NT_SUCCESS(BindingStatus))
-            DXGKRNL_WARN("DxgkpExecuteMmioFlip: binding teardown deferred 0x%08lX\n", BindingStatus);
-    }
     if (PinOwned)
         DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
@@ -6525,6 +6528,17 @@ Cleanup:
     if (ScanoutLease)
         DxgkVidPnReleaseScanoutLease();
     KeReleaseMutex(&Queue->MmioPresentMutex, FALSE);
+
+    if (Binding != NULL)
+    {
+        NTSTATUS BindingStatus = DxgkVidMmDestroyPresentBinding(Entry->Device, Binding);
+        if (!NT_SUCCESS(BindingStatus))
+            DXGKRNL_WARN("DxgkpExecuteMmioFlip: binding teardown deferred 0x%08lX\n", BindingStatus);
+    }
+    DxgkpReleaseScanoutAllocation(Displaced);
+    for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
+        DxgkpReleaseScanoutAllocation(DisplacedOverlays[OverlayIndex].Allocation);
+    DxgkpReleaseUnconfirmedFlipList(&DisplacedFlips);
     DxgkpDeliverMpoPostPresent(Adapter, Queue);
     return Status;
 }

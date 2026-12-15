@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     A reset to the active display mode keeps the PDEV and the composition surfaces
+# PURPOSE:     A reset to the active display mode keeps the PDEV unless a driver monitor event moved the surface
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 import pathlib
@@ -29,6 +29,9 @@ for pattern in (r'^static\nLONG\nIntChangeDisplaySettings\(.*?^\}\n', r'^LONG\nA
     if function is None:
         fail('the display settings functions found')
     functions += function.group(0)
+update = re.search(r'(?ms)^VOID\nNTAPI\nco_UserProcessDisplayConfigurationUpdate\(VOID\)\n\{.*?^\}\n', display)
+if update is None:
+    fail('co_UserProcessDisplayConfigurationUpdate found')
 
 fixture = r'''
 #include <stdio.h>
@@ -47,23 +50,27 @@ typedef struct _DEVMODEW
     WORD dmSize;
     WORD dmDriverExtra;
     DWORD dmFields;
+    DWORD dmDisplayOrientation;
     DWORD dmBitsPerPel;
     DWORD dmPelsWidth;
     DWORD dmPelsHeight;
-    DWORD dmDisplayOrientation;
     DWORD dmDisplayFlags;
     DWORD dmDisplayFrequency;
     DWORD dmICMMethod;
     DWORD dmPanningWidth;
     DWORD dmPanningHeight;
 } DEVMODEW, *PDEVMODEW, *LPDEVMODEW;
-typedef struct { int Unused; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
+typedef void *HANDLE;
+typedef unsigned short WCHAR;
+typedef struct { WCHAR szWinDeviceName[32]; HANDLE DeviceObject; volatile LONG lMonitorEvent; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
+typedef struct { ULONG Length, ModeIndex, VisScreenWidth, VisScreenHeight, ScreenStride, NumberOfPlanes, BitsPerPlane, Frequency; } VIDEO_MODE_INFORMATION;
 typedef struct { PDEVMODEW pdmwDev; PGRAPHICS_DEVICE pGraphicsDevice; } PDEVOBJ, *PPDEVOBJ;
 typedef struct { ULONG cDev; } MDEVOBJ;
 typedef struct { WORD BitCount; } SERVERINFO;
 #define TRUE 1
 #define FALSE 0
 #define APIENTRY
+#define NTAPI
 #define NT_SUCCESS(s) ((s) >= 0)
 #define FIELD_OFFSET(t, f) ((LONG)offsetof(t, f))
 #define DM_BITSPERPEL 0x00040000
@@ -85,6 +92,10 @@ typedef struct { WORD BitCount; } SERVERINFO;
 #define GDITAG_DEVMODE 0
 #define ERR(...)
 #define UNREFERENCED_PARAMETER(p) ((void)(p))
+#define ERROR_SUCCESS 0
+#define SDC_TOPOLOGY_INTERNAL 0x00000001
+#define IOCTL_VIDEO_QUERY_CURRENT_MODE 0x00230020
+#define RtlZeroMemory(d, l) memset((d), 0, (l))
 static int Failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
 #define ASSERT(c) CHECK(c)
@@ -133,6 +144,26 @@ static VOID UserUpdateFullscreen(DWORD Flags) { Fullscreens++; }
 static VOID UserUpdateDisplayInfo(PPDEVOBJ ppdev) { Infos++; }
 static VOID UserNotifyDisplayChange(WORD OrigBC, DWORD Flags) { Notifies++; }
 static VOID ExFreePoolWithTag(PVOID Pool, ULONG Tag) { Frees++; free(Pool); }
+static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
+static volatile LONG gUserDisplayDetachPending, gUserDisplayConfigurationPending;
+static ULONG CurrentWidth, CurrentHeight, CurrentFrequency;
+static LONG UserSetDisplayTopology(ULONG Flags, BOOL Apply) { CHECK(!"topology applied"); return ERROR_SUCCESS; }
+static VOID EngpReleaseRemovedGraphicsDevices(VOID) { }
+static VOID EngpUpdateGraphicsDeviceList(VOID) { }
+static PGRAPHICS_DEVICE EngpFindGraphicsDevice(PUNICODE_STRING Device, ULONG Index) { return Index == 0 ? &Graphics : NULL; }
+static VOID RtlInitUnicodeString(PUNICODE_STRING String, const WCHAR *Source) { String->Length = String->MaximumLength = 0; String->Buffer = (void *)Source; }
+static BOOL EngpBuildDetachedModeList(PGRAPHICS_DEVICE Device, BOOL Refresh) { CHECK(!"detached mode list built"); return FALSE; }
+static DWORD EngDeviceIoControl(HANDLE Device, DWORD Code, PVOID In, DWORD InSize, PVOID Out, DWORD OutSize, DWORD *Returned)
+{
+    VIDEO_MODE_INFORMATION *Mode = Out;
+    CHECK(Code == IOCTL_VIDEO_QUERY_CURRENT_MODE && OutSize == sizeof(*Mode));
+    memset(Mode, 0, sizeof(*Mode));
+    Mode->VisScreenWidth = CurrentWidth;
+    Mode->VisScreenHeight = CurrentHeight;
+    Mode->Frequency = CurrentFrequency;
+    *Returned = sizeof(*Mode);
+    return ERROR_SUCCESS;
+}
 static SIZE_T RtlCompareMemory(const void *A, const void *B, SIZE_T Length)
 {
     SIZE_T Index = 0;
@@ -221,6 +252,33 @@ int main(void)
     CHECK(Pdev.pdmwDev != Before && Pdev.pdmwDev->dmPelsWidth == 1280);
     CHECK(Cursor == &Cursor);
 
+    /* A driver monitor event on a device at the active mode sets the mode again: the driver moved the surface. */
+    Reset(&Active, 0, &Active, 0, 0);
+    CurrentWidth = Active.dmPelsWidth;
+    CurrentHeight = Active.dmPelsHeight;
+    CurrentFrequency = Active.dmDisplayFrequency;
+    gUserDisplayConfigurationPending = 1;
+    Graphics.lMonitorEvent = 1;
+    co_UserProcessDisplayConfigurationUpdate();
+    CHECK(Graphics.lMonitorEvent == 0 && gUserDisplayConfigurationPending == 0);
+    CHECK(Switches == 1);
+    CHECK(Begins == 1 && Ends == 1);
+    CHECK(Notifies == 1);
+    CHECK(Pdev.pdmwDev->dmPelsWidth == Active.dmPelsWidth && Pdev.pdmwDev->dmPelsHeight == Active.dmPelsHeight);
+
+    /* Without a monitor event the same configuration pass leaves a device at the active mode alone. */
+    Reset(&Active, 0, &Active, 0, 0);
+    gUserDisplayConfigurationPending = 1;
+    co_UserProcessDisplayConfigurationUpdate();
+    CHECK(Switches == 0 && Begins == 0 && Ends == 0 && Notifies == 0 && Captures == 0);
+
+    /* No pending configuration: a monitor event alone waits for the queued pass. */
+    Reset(&Active, 0, &Active, 0, 0);
+    Graphics.lMonitorEvent = 1;
+    co_UserProcessDisplayConfigurationUpdate();
+    CHECK(Graphics.lMonitorEvent == 1 && Switches == 0 && Captures == 0);
+    Graphics.lMonitorEvent = 0;
+
     free(Pdev.pdmwDev);
     free(Listed);
     if (Failures)
@@ -233,7 +291,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as tmp:
     src = pathlib.Path(tmp) / 'same-mode-reset.c'
     exe = pathlib.Path(tmp) / 'same-mode-reset'
-    src.write_text(fixture + functions + driver)
+    src.write_text(fixture + functions + update.group(0) + driver)
     build = subprocess.run([args.cc, '-std=gnu99', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
                             '-Wno-unused-but-set-variable', '-fsanitize=address,undefined', '-o', str(exe), str(src)],
                            capture_output=True, text=True)

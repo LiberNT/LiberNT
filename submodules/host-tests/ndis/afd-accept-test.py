@@ -73,6 +73,7 @@ static NTSTATUS LostSocket(PIRP Irp) { abort(); }
 static NTSTATUS UnlockAndMaybeComplete(PAFD_FCB FCB, NTSTATUS Status, PIRP Irp, ULONG n) { Locks--; return Status; }
 static NTSTATUS SatisfyAccept(PAFD_DEVICE_EXTENSION e, PIRP Irp, PFILE_OBJECT File, PAFD_TDI_OBJECT_QELT q) { Accepted++; return STATUS_SUCCESS; }
 static void ExFreePoolWithTag(PVOID p, ULONG t) { Freed++; }
+static void AfdFreeQueuedConnection(PAFD_TDI_OBJECT_QELT Qelt, BOOLEAN CloseConnection) { ExFreePoolWithTag(Qelt, 0); }
 static void PollReeval(PVOID d, PFILE_OBJECT f) { }
 static BOOLEAN AfdIs32bitIoctl(PIRP Irp) { return FALSE; }
 static BOOLEAN IsListEmpty(PLIST_ENTRY Head) { return Head->Flink == Head; }

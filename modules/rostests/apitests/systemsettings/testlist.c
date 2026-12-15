@@ -4,6 +4,7 @@
 extern void func_AddAccountMembership(void);
 extern void func_DefaultAppPage(void);
 extern void func_BackgroundGallery(void);
+extern void func_BootloaderPage(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
 extern void func_RemoteDesktopPage(void);
@@ -35,6 +36,7 @@ const struct test winetest_testlist[] =
     { "AddAccountMembership", func_AddAccountMembership },
     { "DefaultAppPage", func_DefaultAppPage },
     { "BackgroundGallery", func_BackgroundGallery },
+    { "BootloaderPage", func_BootloaderPage },
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
     { "RemoteDesktopPage", func_RemoteDesktopPage },

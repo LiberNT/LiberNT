@@ -4524,7 +4524,8 @@ XHCI_PerformEndpointResetSequence(
         }
     }
 
-    if (RingDoorbell)
+    /* Stream 0 is reserved on a stream endpoint, and the reset left its rings empty: the next submission rings its own stream */
+    if (RingDoorbell && !Endpoint->StreamsEnabled)
     {
         XHCI_RingEndpointDoorbell(Extension,
                                   Endpoint->SlotId,

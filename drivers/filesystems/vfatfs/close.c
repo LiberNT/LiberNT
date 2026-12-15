@@ -162,7 +162,6 @@ VfatCloseFile(
 {
     PVFATFCB pFcb;
     PVFATCCB pCcb;
-    BOOLEAN IsVolume;
     NTSTATUS Status = STATUS_SUCCESS;
 
     DPRINT("VfatCloseFile(DeviceExt %p, FileObject %p)\n",
@@ -176,8 +175,6 @@ VfatCloseFile(
     {
         return STATUS_SUCCESS;
     }
-
-    IsVolume = BooleanFlagOn(pFcb->Flags, FCB_IS_VOLUME);
 
     if (pCcb)
     {
@@ -195,13 +192,6 @@ VfatCloseFile(
     FileObject->FsContext = NULL;
     FileObject->SectionObjectPointer = NULL;
 
-#ifdef ENABLE_SWAPOUT
-    if (IsVolume && DeviceExt->OpenHandleCount == 0)
-    {
-        VfatCheckForDismount(DeviceExt, FALSE);
-    }
-#endif
-
     return Status;
 }
 
@@ -213,6 +203,9 @@ VfatClose(
     PVFAT_IRP_CONTEXT IrpContext)
 {
     NTSTATUS Status;
+    BOOLEAN IsVolume;
+    BOOLEAN Deleted = FALSE;
+    PVFATFCB pFcb;
 
     DPRINT("VfatClose(DeviceObject %p, Irp %p)\n", IrpContext->DeviceObject, IrpContext->Irp);
 
@@ -222,13 +215,34 @@ VfatClose(
         IrpContext->Irp->IoStatus.Information = 0;
         return STATUS_SUCCESS;
     }
+
+    pFcb = (PVFATFCB)IrpContext->FileObject->FsContext;
+    IsVolume = pFcb != NULL && BooleanFlagOn(pFcb->Flags, FCB_IS_VOLUME);
+    if (IsVolume &&
+        !ExAcquireResourceExclusiveLite(&VfatGlobalData->VolumeListLock, BooleanFlagOn(IrpContext->Flags, IRPCONTEXT_CANWAIT)))
+    {
+        return VfatMarkIrpContextForQueue(IrpContext);
+    }
     if (!ExAcquireResourceExclusiveLite(&IrpContext->DeviceExt->DirResource, BooleanFlagOn(IrpContext->Flags, IRPCONTEXT_CANWAIT)))
     {
+        if (IsVolume)
+            ExReleaseResourceLite(&VfatGlobalData->VolumeListLock);
         return VfatMarkIrpContextForQueue(IrpContext);
     }
 
     Status = VfatCloseFile(IrpContext->DeviceExt, IrpContext->FileObject);
-    ExReleaseResourceLite(&IrpContext->DeviceExt->DirResource);
+
+#ifdef ENABLE_SWAPOUT
+    if (IsVolume && IrpContext->DeviceExt->OpenHandleCount == 0)
+    {
+        Deleted = VfatCheckForDismount(IrpContext->DeviceExt, FALSE);
+    }
+#endif
+
+    if (!Deleted)
+        ExReleaseResourceLite(&IrpContext->DeviceExt->DirResource);
+    if (IsVolume)
+        ExReleaseResourceLite(&VfatGlobalData->VolumeListLock);
 
     IrpContext->Irp->IoStatus.Information = 0;
 

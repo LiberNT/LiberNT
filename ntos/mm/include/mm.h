@@ -90,6 +90,7 @@ typedef struct _MI_ADDRESS_SPACE
     BOOLEAN CfgExportSuppression;
     MI_VAD_ROOT AweRoot;
     MI_VAD_ROOT CloneRoot;
+    MI_VAD_ROOT ResetRoot;
     struct _MI_CLONE_RANGE *volatile CloneHint;
     struct _MI_VAD *FreeVads;
     ULONG FreeVadCount;
@@ -580,11 +581,19 @@ VOID MiSetUserExecuteDataLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ BOOLEAN En
 NTSTATUS MiWriteWatchAttach(_Inout_ PMI_ADDRESS_SPACE Space, _Inout_ PMI_VAD Vad);
 NTSTATUS MiWriteWatchDuplicate(_Inout_ PMI_ADDRESS_SPACE Space, _Inout_ PMI_VAD Vad);
 VOID MiWriteWatchRelease(_Inout_ PMI_VAD Vad);
+VOID MiWriteWatchMarkLocked(_Inout_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress);
 VOID MiWriteWatchNoteWrite(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress);
 VOID MiWriteWatchNoteWriteLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress);
 NTSTATUS MiGetWriteWatch(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Base, _In_ ULONG64 Size, _In_ BOOLEAN Reset,
                          _Out_ PULONG64 Addresses, _Inout_ PULONG64 Count);
 NTSTATUS MiResetWriteWatch(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Base, _In_ ULONG64 Size);
+BOOLEAN MiResetTestPageLocked(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress);
+VOID MiResetNoteWriteLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress);
+VOID MiResetForgetLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
+VOID MiResetInitializeSegment(_Out_ struct _MI_SEGMENT *Segment);
+VOID MiResetDeleteSegment(_Inout_ struct _MI_SEGMENT *Segment);
+NTSTATUS MiResetVirtualMemory(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End,
+                              _In_ BOOLEAN Undo);
 NTSTATUS MiResetExecutableWriteTracking(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Base,
                                         _In_ ULONG64 Size);
 VOID MiArmExecutableWriteRangeLocked(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start,
@@ -719,6 +728,8 @@ typedef struct _MI_SEGMENT
     ULONG PendingReadCount;
     ULONG64 ReadGeneration;
     PMI_CHUNK_INDEX ChunkIndex;
+    MI_MUTEX ResetLock;
+    MI_VAD_ROOT ResetRoot;
 } MI_SEGMENT, *PMI_SEGMENT;
 
 FORCEINLINE

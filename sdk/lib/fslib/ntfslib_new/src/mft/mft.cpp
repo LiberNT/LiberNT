@@ -315,6 +315,9 @@ MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
     {
         return STATUS_INVALID_PARAMETER;
     }
+    Status = File->CheckDurableState();
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     /* A record is rewritten for every change it holds, an index entry as
      * much as a descriptor, so drop the cached descriptor only when the

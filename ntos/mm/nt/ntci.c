@@ -11,6 +11,8 @@
 #include <libernt/ci.h>
 #include "catalog.h"
 
+#include <debug.h>
+
 #define TAG_CODE_INTEGRITY 'gImM'
 #define MI_CI_CHUNK (64 * 1024)
 
@@ -192,8 +194,12 @@ MiValidateImageSigningPolicy(
 
     ASSERT(State == MI_IMAGE_SIGNING_VERIFIED || State == MI_IMAGE_SIGNING_UNVERIFIED);
 
-    if (State == MI_IMAGE_SIGNING_VERIFIED)
+    if (State == MI_IMAGE_SIGNING_VERIFIED || !(Policy & 1))
         return STATUS_SUCCESS;
 
-    return (Policy & 1) ? STATUS_INVALID_IMAGE_HASH : STATUS_SUCCESS;
+    DPRINT1("%s (process %lu) loads only Microsoft-signed images: %wZ is refused\n",
+            PsGetProcessImageFileName(PsGetCurrentProcess()),
+            HandleToUlong(PsGetCurrentProcessId()),
+            &FileObject->FileName);
+    return STATUS_INVALID_IMAGE_HASH;
 }

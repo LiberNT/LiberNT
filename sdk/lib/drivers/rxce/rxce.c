@@ -5655,6 +5655,8 @@ RxMarkFobxOnCleanup(
 
     PAGED_CODE();
 
+    *NeedPurge = FALSE;
+
     /* No FOBX, nothing to mark */
     if (pFobx == NULL)
     {

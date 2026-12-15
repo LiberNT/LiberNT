@@ -1648,10 +1648,12 @@ NtUserGetObjectInformation(
         /* Try desktop */
         TRACE("Trying to open desktop %p\n", hObject);
         WinStaObject = NULL;
-        Status = IntValidateDesktopHandle(hObject,
-                                          UserMode,
-                                          0,
-                                          &DesktopObject);
+        Status = ObReferenceObjectByHandle(hObject,
+                                           0,
+                                           ExDesktopObjectType,
+                                           UserMode,
+                                           (PVOID*)&DesktopObject,
+                                           &HandleInfo);
     }
 
     if (!NT_SUCCESS(Status))

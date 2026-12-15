@@ -100,6 +100,165 @@ BuildTopology(
     return Topology;
 }
 
+/* A filter whose pins and nodes are connected as the test says. It has no physical connection to another filter */
+typedef struct
+{
+    ULONG PinCount, NodeCount, ConnectionCount;
+    const GUID *Nodes;
+    const KSTOPOLOGY_CONNECTION *Connections;
+} TEST_FILTER;
+
+static
+MIXER_STATUS
+Answer(
+    PVOID Output,
+    ULONG OutputSize,
+    PULONG Returned,
+    const VOID *Items,
+    ULONG Count,
+    ULONG ItemSize)
+{
+    PKSMULTIPLE_ITEM Header = Output;
+    ULONG Size = sizeof(*Header) + Count * ItemSize;
+
+    *Returned = Size;
+    if (OutputSize < Size)
+        return MM_STATUS_MORE_ENTRIES;
+    Header->Size = Size;
+    Header->Count = Count;
+    RtlCopyMemory(Header + 1, Items, Count * ItemSize);
+    return MM_STATUS_SUCCESS;
+}
+
+static
+MIXER_STATUS
+FilterControl(
+    HANDLE Filter,
+    ULONG Code,
+    PVOID Input,
+    ULONG InputSize,
+    PVOID Output,
+    ULONG OutputSize,
+    PULONG Returned)
+{
+    static const KSDATARANGE_AUDIO Range =
+    {
+        { { sizeof(KSDATARANGE_AUDIO), 0, 0, 0, { STATIC_KSDATAFORMAT_TYPE_AUDIO }, { STATIC_KSDATAFORMAT_SUBTYPE_PCM },
+            { STATIC_KSDATAFORMAT_SPECIFIER_WAVEFORMATEX } } }, 2, 16, 16, 48000, 48000
+    };
+    const TEST_FILTER *Test = Filter;
+    PKSPROPERTY Property = Input;
+
+    *Returned = 0;
+    if (Code != IOCTL_KS_PROPERTY || InputSize < sizeof(*Property) || !(Property->Flags & KSPROPERTY_TYPE_GET))
+        return MM_STATUS_UNSUCCESSFUL;
+    if (IsEqualGUID(&Property->Set, &KSPROPSETID_Topology))
+    {
+        if (Property->Id == KSPROPERTY_TOPOLOGY_NODES)
+            return Answer(Output, OutputSize, Returned, Test->Nodes, Test->NodeCount, sizeof(GUID));
+        if (Property->Id == KSPROPERTY_TOPOLOGY_CONNECTIONS)
+            return Answer(Output, OutputSize, Returned, Test->Connections, Test->ConnectionCount, sizeof(KSTOPOLOGY_CONNECTION));
+    }
+    if (IsEqualGUID(&Property->Set, &KSPROPSETID_Pin))
+    {
+        if (Property->Id == KSPROPERTY_PIN_CTYPES && OutputSize >= sizeof(ULONG))
+        {
+            *(PULONG)Output = Test->PinCount;
+            *Returned = sizeof(ULONG);
+            return MM_STATUS_SUCCESS;
+        }
+        if (Property->Id == KSPROPERTY_PIN_DATARANGES)
+            return Answer(Output, OutputSize, Returned, &Range, 1, sizeof(Range));
+    }
+    return MM_STATUS_UNSUCCESSFUL;
+}
+
+static MIXER_STATUS FilterOpen(LPWSTR Path, PHANDLE Filter)
+{
+    return MM_STATUS_UNSUCCESSFUL;
+}
+
+static MIXER_STATUS FilterClose(HANDLE Filter)
+{
+    return MM_STATUS_SUCCESS;
+}
+
+static MIXER_STATUS FilterOpenKey(HANDLE Key, LPWSTR SubKey, ULONG Access, PHANDLE OutKey)
+{
+    return MM_STATUS_UNSUCCESSFUL;
+}
+
+static MIXER_STATUS FilterQueryValue(HANDLE Key, LPWSTR Name, PVOID *Buffer, PULONG Length, PULONG Type)
+{
+    return MM_STATUS_UNSUCCESSFUL;
+}
+
+static MIXER_STATUS FilterEnumerate(PVOID EnumContext, ULONG Index, LPWSTR *Name, PHANDLE Filter, PHANDLE Key)
+{
+    static WCHAR FilterName[] = L"filter";
+
+    if (Index != 0)
+        return MM_STATUS_NO_MORE_DEVICES;
+    *Name = FilterName;
+    *Filter = EnumContext;
+    *Key = EnumContext;
+    return MM_STATUS_SUCCESS;
+}
+
+static
+VOID
+ExpectRenderConnector(
+    const TEST_FILTER *Filter,
+    ULONG ExpectedPin)
+{
+    MIXER_CONTEXT Mixer = { sizeof(Mixer), NULL, TestAlloc, FilterControl, TestFree, FilterOpen, FilterClose, TestCopy,
+                            FilterOpenKey, FilterQueryValue, FilterClose, TestAlloc, TestFree };
+    LPWSTR Path = NULL;
+    ULONG Pin = ~0UL;
+
+    ok_int(MMixerInitialize(&Mixer, FilterEnumerate, (PVOID)Filter), MM_STATUS_SUCCESS);
+    ok(MMixerGetWaveOutCount(&Mixer) == 1, "%lu wave out devices\n", MMixerGetWaveOutCount(&Mixer));
+    ok_int(MMixerGetWaveConnector(&Mixer, 0, FALSE, &Path, &Pin), MM_STATUS_SUCCESS);
+    ok(Pin == ExpectedPin, "the endpoint is at pin %lu, expected %lu\n", Pin, ExpectedPin);
+    if (Path)
+        TestFree(Path);
+}
+
+static
+VOID
+TestRenderConnector(VOID)
+{
+    /* the volume and mute nodes follow a bridge pin, as in a USB audio filter */
+    static const GUID BridgedNodes[] =
+    {
+        { STATIC_KSNODETYPE_DAC }, { STATIC_KSNODETYPE_MUTE }, { STATIC_KSNODETYPE_VOLUME }, { STATIC_KSNODETYPE_SPEAKER }
+    };
+    static const KSTOPOLOGY_CONNECTION BridgedConnections[] =
+    {
+        { KSFILTER_NODE, 0, 0, 1 },
+        { 0, 0, KSFILTER_NODE, 1 },
+        { KSFILTER_NODE, 1, 1, 1 },
+        { 1, 0, 2, 1 },
+        { 2, 0, 3, 1 },
+        { 3, 0, KSFILTER_NODE, 2 },
+    };
+    /* the nodes follow the converter directly */
+    static const GUID DirectNodes[] = { { STATIC_KSNODETYPE_DAC }, { STATIC_KSNODETYPE_VOLUME } };
+    static const KSTOPOLOGY_CONNECTION DirectConnections[] =
+    {
+        { KSFILTER_NODE, 0, 0, 1 },
+        { 0, 0, 1, 1 },
+        { 1, 0, KSFILTER_NODE, 1 },
+    };
+    static const TEST_FILTER Bridged =
+        { 3, RTL_NUMBER_OF(BridgedNodes), RTL_NUMBER_OF(BridgedConnections), BridgedNodes, BridgedConnections };
+    static const TEST_FILTER Direct =
+        { 2, RTL_NUMBER_OF(DirectNodes), RTL_NUMBER_OF(DirectConnections), DirectNodes, DirectConnections };
+
+    ExpectRenderConnector(&Bridged, 2);
+    ExpectRenderConnector(&Direct, 1);
+}
+
 START_TEST(Topology)
 {
     /* a bridge pin wired straight to the endpoint pin, as a jack-only topology filter is */
@@ -143,4 +302,6 @@ START_TEST(Topology)
         ExpectWalk(Topology, 2, FALSE, 1);
         ExpectWalk(Topology, 0, FALSE, 1);
     }
+
+    TestRenderConnector();
 }
