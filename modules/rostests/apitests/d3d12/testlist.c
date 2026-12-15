@@ -113,6 +113,7 @@ extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
 extern void func_vrs(void);
 extern void func_word_views(void);
+extern void func_warp(void);
 
 const struct test winetest_testlist[] =
 {
@@ -221,5 +222,6 @@ const struct test winetest_testlist[] =
     { "vkswapchain", func_vkswapchain },
     { "vrs", func_vrs },
     { "word_views", func_word_views },
+    { "warp", func_warp },
     { 0, 0 }
 };

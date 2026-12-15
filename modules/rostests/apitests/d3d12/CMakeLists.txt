@@ -98,6 +98,7 @@ list(APPEND SOURCE
     shading_rates.cpp
     vkswapchain.cpp
     vrs.cpp
+    warp.cpp
     word_views.cpp
     testlist.c)
 
