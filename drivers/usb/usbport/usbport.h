@@ -637,6 +637,11 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_ENDPOINT ControlEndpoint;
   PUSBPORT_ENDPOINT BulkInEndpoint;
   PUSBPORT_ENDPOINT BulkOutEndpoint;
+  PUSBPORT_ENDPOINT DataOutEndpoint;
+  struct _USBPORT_DUMP_CONTEXT *StatusContext;
+  ULONG StatusStreamId;
+  ULONG DataOutStreamId;
+  ULONG ActiveStreamId;
   PUSBPORT_TRANSFER Transfer;
   SIZE_T TransferAllocationSize;
   PVOID BounceBuffer;
@@ -644,6 +649,7 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   UCHAR InterfaceNumber;
   UCHAR BulkInEndpointAddress;
   UCHAR BulkOutEndpointAddress;
+  UCHAR DataOutEndpointAddress;
   volatile BOOLEAN DumpMode;
   volatile LONG Completed;
   USBD_STATUS TransferStatus;
