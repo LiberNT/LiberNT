@@ -242,6 +242,7 @@ list(APPEND SOURCE
     WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
+    WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
     WndProc.c
