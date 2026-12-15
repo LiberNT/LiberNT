@@ -93,6 +93,7 @@ list(APPEND SOURCE
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
+    WaitNamedPipeName.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
