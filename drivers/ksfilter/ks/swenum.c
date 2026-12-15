@@ -432,11 +432,12 @@ KspCreateDeviceReference(
     if (IsListEmpty(&DeviceEntry->DeviceInterfaceList))
     {
         /* invalid device settings */
-        FreeItem(DeviceEntry->BusId);
-        FreeItem(DeviceEntry->DeviceName);
-        FreeItem(DeviceEntry);
-
-        ASSERT(ItemExists == FALSE);
+        if (!ItemExists)
+        {
+            FreeItem(DeviceEntry->BusId);
+            FreeItem(DeviceEntry->DeviceName);
+            FreeItem(DeviceEntry);
+        }
 
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -445,12 +446,13 @@ KspCreateDeviceReference(
     if (!NT_SUCCESS(Status))
     {
         /* failed */
-        KspRemoveDeviceAssociations(DeviceEntry);
-        FreeItem(DeviceEntry->BusId);
-        FreeItem(DeviceEntry->DeviceName);
-        FreeItem(DeviceEntry);
-
-        ASSERT(ItemExists == FALSE);
+        if (!ItemExists)
+        {
+            KspRemoveDeviceAssociations(DeviceEntry);
+            FreeItem(DeviceEntry->BusId);
+            FreeItem(DeviceEntry->DeviceName);
+            FreeItem(DeviceEntry);
+        }
 
         /* done */
         return Status;
