@@ -57,7 +57,7 @@ typedef struct {
     EX_RUNDOWN_REF RemoveRundownRef;
     KEVENT PresentQueueCallsDrainedEvent;
     volatile LONG RemoveRundownStarted, RundownStarted, KmdCallsBlocked, InterruptCallbacksBlocked, SubmitDmaStopping,
-                  MiniportCallbacksValid, PresentQueueActiveCalls, MiniportStartFailed, PnpStartFailed, PowerUpFailed,
+                  MiniportCallbacksValid, PresentQueueActiveCalls, MiniportStartFailed, PnpStartFailed, PowerUpFailed, DeviceFailed,
                   BasicDisplayUiSuppressed, PostDisplayTakeOverDeferred;
 } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 #define TRUE 1
@@ -200,6 +200,7 @@ int main(void)
     CHECK(Adapter.KmdCallsBlocked == 1);
 
     Adapter.PowerUpFailed = 0;
+    Adapter.DeviceFailed = 0;
     Case = "power-up whose scheduler cannot resume";
     CHECK(PowerUp(STATUS_SUCCESS, STATUS_SUCCESS, STATUS_UNSUCCESSFUL) == STATUS_SUCCESS && Completed == 1 && CompletedStatus == STATUS_SUCCESS);
     CHECK(Invalidated == 1 && InvalidatedDevice == &Pdo);
