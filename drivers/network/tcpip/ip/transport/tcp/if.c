@@ -182,8 +182,9 @@ TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
     return 0;
 }
 
+static
 VOID
-TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
+TCPSetInterfaceLinkStatus(PIP_INTERFACE IF)
 {
     ULONG OperationalStatus;
 
@@ -193,6 +194,25 @@ TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
         netif_set_link_up(IF->TCPContext);
     else
         netif_set_link_down(IF->TCPContext);
+}
+
+static
+VOID
+TCPSetInterfaceIPInformation(PIP_INTERFACE IF)
+{
+    struct netif *Netif = IF->TCPContext;
+
+    netif_set_up(Netif);
+    if (!ip4_addr_isany_val(*netif_ip4_addr(Netif)))
+        netif_set_default(Netif);
+}
+
+VOID
+TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
+{
+    LOCK_TCPIP_CORE();
+    TCPSetInterfaceLinkStatus(IF);
+    UNLOCK_TCPIP_CORE();
 }
 
 err_t
@@ -223,9 +243,9 @@ TCPInterfaceInit(struct netif *netif)
 
     netif->flags |= NETIF_FLAG_BROADCAST;
 
-    TCPUpdateInterfaceLinkStatus(IF);
+    TCPSetInterfaceLinkStatus(IF);
 
-    TCPUpdateInterfaceIPInformation(IF);
+    TCPSetInterfaceIPInformation(IF);
 
     return 0;
 }
@@ -242,6 +262,7 @@ TCPRegisterInterface(PIP_INTERFACE IF)
     ipaddr.addr = 0;
     netmask.addr = 0;
 
+    LOCK_TCPIP_CORE();
     IF->TCPContext = netif_add(IF->TCPContext,
                                &ipaddr,
                                &netmask,
@@ -251,7 +272,10 @@ TCPRegisterInterface(PIP_INTERFACE IF)
                                tcpip_input);
     Netif = IF->TCPContext;
     if (!Netif)
+    {
+        UNLOCK_TCPIP_CORE();
         return;
+    }
 
     if (IF->AddressLength == ETH_HWADDR_LEN)
     {
@@ -273,6 +297,7 @@ TCPRegisterInterface(PIP_INTERFACE IF)
     }
 
     netif_set_up(Netif);
+    UNLOCK_TCPIP_CORE();
 }
 
 VOID
@@ -288,11 +313,9 @@ TCPUnregisterInterface(PIP_INTERFACE IF)
 VOID
 TCPUpdateInterfaceIPInformation(PIP_INTERFACE IF)
 {
-    struct netif *Netif = IF->TCPContext;
-
-    netif_set_up(Netif);
-    if (!ip4_addr_isany_val(*netif_ip4_addr(Netif)))
-        netif_set_default(Netif);
+    LOCK_TCPIP_CORE();
+    TCPSetInterfaceIPInformation(IF);
+    UNLOCK_TCPIP_CORE();
 }
 
 static
