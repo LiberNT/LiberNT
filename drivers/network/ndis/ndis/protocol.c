@@ -1429,6 +1429,9 @@ ndisBindMiniportsToProtocol(OUT PNDIS_STATUS Status, IN PPROTOCOL_BINDING Protoc
         }
 
     next:
+        if (RegistryPathStr)
+            ExFreePool(RegistryPathStr);
+
         if (KeyInformation)
         {
             /* Advance to the next adapter in the REG_MULTI_SZ */
