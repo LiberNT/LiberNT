@@ -51,6 +51,10 @@ typedef struct _WND_REDIRECT
     BOOL      FrontScaled;
     POINTL    FrontOffset;
     RECTL     rcFrontClient;
+    LONG      ClientLogCx;
+    LONG      ClientLogCy;
+    LONG      FrontClientLogCx;
+    LONG      FrontClientLogCy;
     LONGLONG  HeldTime;
     LONGLONG  AllocFailTime;/* last backing-alloc failure (backoff, 100ns)    */
     /* Full WDDM adapters provide CDD-owned shared allocations. Display-only
