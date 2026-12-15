@@ -11,6 +11,8 @@
 
 #if defined(_M_IX86) || defined(_M_AMD64)
 
+typedef int (__cdecl *PFN_CONTROL87_2)(unsigned int, unsigned int, unsigned int *, unsigned int *);
+typedef void (__cdecl *PFN_STATUSFP2)(unsigned int *, unsigned int *);
 typedef unsigned int (__cdecl *PFN_CONTROLFP)(unsigned int, unsigned int);
 typedef unsigned int (__cdecl *PFN_CONTROL87)(unsigned int, unsigned int);
 typedef void (__cdecl *PFN_FPRESET)(void);
@@ -126,6 +128,50 @@ START_TEST(fpcontrol_native)
     ReportState("dirtied", 0);
     p_fpreset();
     ReportState("after_fpreset", 0);
+
+    /* Dual-unit control and status exports, when present. Each call emits an
+       out row with the function outputs in the abs/x87 fields and a hw row with
+       the resulting raw machine state in the x87/mxcsr fields. */
+    {
+        HMODULE Dll = LoadLibraryA(TEST_DLL_NAME);
+        PFN_CONTROL87_2 p_c87_2 = (PFN_CONTROL87_2)(PVOID)GetProcAddress(Dll, "__control87_2");
+        PFN_STATUSFP2 p_sfp2 = (PFN_STATUSFP2)(PVOID)GetProcAddress(Dll, "_statusfp2");
+        unsigned int X86Cw, SseCw;
+        int Ok;
+
+        trace("fpnat:c87two_resolve:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_c87_2 != NULL);
+        trace("fpnat:statusfp2_resolve:ret=%x:abs=0:x87=0:mxcsr=0;\n", p_sfp2 != NULL);
+
+        if (p_c87_2 != NULL)
+        {
+            p_fpreset();
+            X86Cw = SseCw = 0xdeadbeef;
+            Ok = p_c87_2(_RC_CHOP | _PC_24, _MCW_RC | _MCW_PC, &X86Cw, &SseCw);
+            trace("fpnat:c87two_both_out:ret=%x:abs=%x:x87=%x:mxcsr=0;\n", Ok, X86Cw, SseCw);
+            ReportState("c87two_both_hw", 0);
+
+            p_fpreset();
+            X86Cw = SseCw = 0xdeadbeef;
+            Ok = p_c87_2(_RC_UP, _MCW_RC, &X86Cw, NULL);
+            trace("fpnat:c87two_x86only_out:ret=%x:abs=%x:x87=%x:mxcsr=0;\n", Ok, X86Cw, SseCw);
+            ReportState("c87two_x86only_hw", 0);
+
+            p_fpreset();
+            X86Cw = SseCw = 0xdeadbeef;
+            Ok = p_c87_2(_RC_DOWN, _MCW_RC, NULL, &SseCw);
+            trace("fpnat:c87two_sseonly_out:ret=%x:abs=%x:x87=%x:mxcsr=0;\n", Ok, X86Cw, SseCw);
+            ReportState("c87two_sseonly_hw", 0);
+        }
+
+        if (p_sfp2 != NULL)
+        {
+            unsigned int X86Sw = 0xdeadbeef, SseSw = 0xdeadbeef;
+
+            p_fpreset();
+            p_sfp2(&X86Sw, &SseSw);
+            trace("fpnat:statusfp2_reset:ret=%x:abs=%x:x87=%x:mxcsr=0;\n", X86Sw, SseSw, 0);
+        }
+    }
 
     /* Restore sane state for later tests. */
     p_fpreset();
