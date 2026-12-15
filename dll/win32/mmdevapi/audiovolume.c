@@ -136,8 +136,7 @@ static void endpoint_volume_notify(AEVImpl *This, const GUID *ctx)
 
     if (FAILED(endpoint_volume_get_levels(This, &levels)))
         return;
-    if (This->endpoint.mute_supported)
-        reactos_endpoint_mute_get(&This->endpoint, &mute);
+    reactos_endpoint_mute_get(&This->endpoint, &mute);
 
     notification_size = offsetof(AUDIO_VOLUME_NOTIFICATION_DATA,
                                  afChannelVolumes) +
@@ -581,8 +580,6 @@ static HRESULT WINAPI AEV_SetMute(IAudioEndpointVolumeEx *iface, BOOL mute, cons
     {
         BOOL current;
 
-        if (!This->endpoint.mute_supported)
-            return E_NOTIMPL;
         if (FAILED(ret = reactos_endpoint_mute_get(&This->endpoint, &current)))
             return ret;
         if (current == mute)
@@ -691,7 +688,9 @@ static HRESULT WINAPI AEV_QueryHardwareSupport(IAudioEndpointVolumeEx *iface, DW
     if (!mask)
         return E_POINTER;
 #ifdef __REACTOS__
-    *mask = ENDPOINT_HARDWARE_SUPPORT_VOLUME;
+    *mask = 0;
+    if (This->endpoint.volume_supported)
+        *mask |= ENDPOINT_HARDWARE_SUPPORT_VOLUME;
     if (This->endpoint.mute_supported)
         *mask |= ENDPOINT_HARDWARE_SUPPORT_MUTE;
     return S_OK;

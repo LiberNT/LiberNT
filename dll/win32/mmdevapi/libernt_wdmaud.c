@@ -8,6 +8,7 @@
 
 #include <stdarg.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,6 +183,9 @@ struct reactos_stream
     INT32 *render_history;
     BOOL render_history_valid;
     BOOL volume_passthrough;
+    struct reactos_endpoint_volume_state endpoint_volume;
+    LONG endpoint_volume_generation;
+    float endpoint_gains[REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS];
     BOOL rt_enabled;
     BOOL rt_packet_mode;
     BOOL started;
@@ -802,6 +806,8 @@ static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG
     return topology_property(filter, &request, sizeof(request), data, size, returned);
 }
 
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
+
 static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_state *state)
 {
     BYTE buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 8 * sizeof(KSPROPERTY_STEPPING_LONG)];
@@ -830,10 +836,12 @@ HRESULT reactos_endpoint_volume_initialize(
     const GUID *guid, struct reactos_endpoint_volume_state *state)
 {
     KSMULTIPLE_ITEM *nodes = NULL, *connections = NULL;
+    WAVEFORMATEXTENSIBLE mix;
     EDataFlow flow;
     HANDLE filter;
     char *device;
     ULONG pin;
+    BOOL mute;
     HRESULT hr;
 
     if (!guid || !state)
@@ -842,6 +850,7 @@ HRESULT reactos_endpoint_volume_initialize(
     ZeroMemory(state, sizeof(*state));
     if (!get_device_name_from_guid(guid, &device, &flow))
         return AUDCLNT_E_DEVICE_INVALIDATED;
+    fill_mix_format(device, flow, &mix);
     free(device);
     if (FAILED(hr = reactos_wave_connector(guid, &state->path, &pin)))
         return hr == E_NOTFOUND ? E_NOINTERFACE : hr;
@@ -863,18 +872,29 @@ HRESULT reactos_endpoint_volume_initialize(
     free(nodes);
     free(connections);
     if (!nodes || !connections)
-        hr = E_UNEXPECTED;
-    else if (state->volume_node == ~0u)
-        hr = E_NOINTERFACE;
-    else
-        hr = query_volume_range(filter, state);
+    {
+        CloseHandle(filter);
+        reactos_endpoint_volume_release(state);
+        return E_UNEXPECTED;
+    }
+    state->volume_supported = state->volume_node != ~0u && SUCCEEDED(query_volume_range(filter, state));
+    state->mute_supported = state->mute_node != ~0u &&
+                            node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
+                                          &mute, sizeof(mute), NULL);
     CloseHandle(filter);
-    if (FAILED(hr))
+    if (!state->volume_supported)
+    {
+        state->channel_count = min(mix.Format.nChannels, REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS);
+        state->min_db = REACTOS_SOFTWARE_VOLUME_MIN_DB;
+        state->max_db = REACTOS_SOFTWARE_VOLUME_MAX_DB;
+        state->increment_db = REACTOS_SOFTWARE_VOLUME_STEP_DB;
+    }
+    if ((!state->volume_supported || !state->mute_supported) &&
+        FAILED(hr = reactos_software_volume_open(guid, &state->software)))
     {
         reactos_endpoint_volume_release(state);
         return hr;
     }
-    state->mute_supported = state->mute_node != ~0u;
     if (!(state->levels = calloc(state->channel_count, sizeof(*state->levels))))
     {
         reactos_endpoint_volume_release(state);
@@ -890,6 +910,8 @@ void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state
     state->path = NULL;
     free(state->levels);
     state->levels = NULL;
+    reactos_software_volume_close(state->software);
+    state->software = NULL;
 }
 
 HRESULT reactos_endpoint_volume_get(
@@ -905,6 +927,8 @@ HRESULT reactos_endpoint_volume_get(
         return E_POINTER;
     if (count != state->channel_count)
         return E_INVALIDARG;
+    if (!state->volume_supported)
+        return reactos_software_volume_get(state->software, levels, count, NULL);
 
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
@@ -942,6 +966,8 @@ HRESULT reactos_endpoint_volume_set(
         if (levels[i] < state->min_db || levels[i] > state->max_db)
             return E_INVALIDARG;
     }
+    if (!state->volume_supported)
+        return reactos_software_volume_set(state->software, levels, count, NULL);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     for (i = 0; i < count; ++i)
@@ -969,7 +995,7 @@ HRESULT reactos_endpoint_mute_get(
     if (!state || !mute)
         return E_POINTER;
     if (!state->mute_supported)
-        return E_NOTIMPL;
+        return reactos_software_volume_get(state->software, NULL, 0, mute);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     if (node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
@@ -991,7 +1017,7 @@ HRESULT reactos_endpoint_mute_set(
     if (!state)
         return E_POINTER;
     if (!state->mute_supported)
-        return E_NOTIMPL;
+        return reactos_software_volume_set(state->software, NULL, 0, &value);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
@@ -3106,9 +3132,58 @@ static void destroy_shared_capture_transport(void *transport)
     stream->magic = 0;
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
+    free(stream->capture_conversion_buffer);
     DeleteCriticalSection(&stream->lock);
     free(stream->device_buffer);
     free(stream);
+}
+
+static void open_endpoint_gain(struct reactos_stream *stream)
+{
+    char name[64];
+    GUID guid;
+    WORD i;
+
+    for (i = 0; i < ARRAY_SIZE(stream->endpoint_gains); ++i)
+        stream->endpoint_gains[i] = 1.0f;
+    /* TODO: software volume for more than REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS channels */
+    if (stream->format.Format.nChannels > ARRAY_SIZE(stream->endpoint_gains))
+        return;
+    format_device_name(stream->flow, stream->index, name, sizeof(name));
+    get_device_guid(stream->flow, name, &guid);
+    if (FAILED(reactos_endpoint_volume_initialize(&guid, &stream->endpoint_volume)))
+        return;
+    stream->channel_volumes = stream->endpoint_gains;
+}
+
+static void update_endpoint_gain(struct reactos_stream *stream)
+{
+    float levels[REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS];
+    struct reactos_endpoint_volume_state *state = &stream->endpoint_volume;
+    BOOL mute = FALSE;
+    LONG generation;
+    WORD i;
+
+    if (!state->software)
+        return;
+    generation = reactos_software_volume_generation(state->software);
+    if (generation == stream->endpoint_volume_generation)
+        return;
+    if (FAILED(reactos_software_volume_get(state->software, levels, ARRAY_SIZE(levels), &mute)))
+        return;
+    stream->endpoint_volume_generation = generation;
+    stream->volume_passthrough = TRUE;
+    for (i = 0; i < stream->format.Format.nChannels; ++i)
+    {
+        float gain = state->volume_supported ? 1.0f : (float)pow(10.0, levels[i] / 20.0);
+
+        if (mute && !state->mute_supported)
+            gain = 0.0f;
+        stream->endpoint_gains[i] = gain;
+        if (gain != 1.0f)
+            stream->volume_passthrough = FALSE;
+    }
 }
 
 static HRESULT create_shared_capture_transport(
@@ -3139,6 +3214,7 @@ static HRESULT create_shared_capture_transport(
     stream->volume_passthrough = TRUE;
     stream->capture_sink = sink;
     InitializeCriticalSection(&stream->lock);
+    open_endpoint_gain(stream);
 
     stream->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!stream->stop_event ||
@@ -3161,6 +3237,7 @@ failed:
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream->device_buffer);
     free(stream);
@@ -3208,6 +3285,7 @@ static HRESULT create_shared_render_transport(
     stream->volume_passthrough = TRUE;
     stream->event = completion_event; /* Borrowed from the shared engine. */
     InitializeCriticalSection(&stream->lock);
+    open_endpoint_gain(stream);
 
     stream->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!stream->stop_event)
@@ -3237,6 +3315,7 @@ failed:
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream);
     return hr;
@@ -3255,6 +3334,7 @@ static void destroy_shared_render_transport(void *transport)
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream->buffer);
     free(stream->device_buffer);
@@ -3325,6 +3405,7 @@ static BOOL shared_render_transport_queue_frames(void *transport,
         return FALSE;
     }
 
+    update_endpoint_gain(stream);
     first_frames = min(frames, stream->buffer_frames -
                                stream->render_ring_write_frame);
     if (first_frames)
@@ -4618,6 +4699,15 @@ static void capture_store_device_frames(struct reactos_stream *stream, const BYT
 {
     if (stream->capture_sink)
     {
+        update_endpoint_gain(stream);
+        if (!stream->volume_passthrough &&
+            ensure_frame_buffer(&stream->capture_conversion_buffer, &stream->capture_conversion_alloc_frames, count,
+                                stream->frame_size))
+        {
+            memcpy(stream->capture_conversion_buffer, frames, (SIZE_T)count * stream->frame_size);
+            apply_render_volume(stream, stream->capture_conversion_buffer, count);
+            frames = stream->capture_conversion_buffer;
+        }
         reactos_shared_capture_write(stream->capture_sink, frames, count);
         return;
     }

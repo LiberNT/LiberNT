@@ -260,7 +260,7 @@ static void get_fallback_device_guid( EDataFlow flow, const char *dev_name, GUID
     guid->Data4[0] = (guid->Data4[0] & 0x3f) | 0x80;
 }
 
-static void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
+void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
 {
     WCHAR name[512];
     DWORD type, size;
