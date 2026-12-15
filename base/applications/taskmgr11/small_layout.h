@@ -15,6 +15,16 @@ static inline int TmFrameSize(int wanted, int available)
     return (available > 0 && wanted > available) ? available : wanted;
 }
 
+static inline void TmFitSpan(LONG *start, LONG *end, int minimum, int low, int high)
+{
+    int size = *end - *start;
+    if (size < minimum) size = minimum;
+    if (size > high - low) size = high - low;
+    if (*start > high - size) *start = high - size;
+    if (*start < low) *start = low;
+    *end = *start + size;
+}
+
 /* Index -1 is the menu button and index count is Settings, pinned to the bottom */
 static inline void TmRailItemSpan(int index, int count, int height, int dpi, int *top, int *bottom)
 {
