@@ -309,4 +309,5 @@ Apply these rules equally to new code, features and bug fixes.
 - When the diff is small and speaks for itself, such as a wording, typo or formatting change, commit with the `[COMPONENT]` title only. Leave out the `Problem:`/`Why:`/`How:` or `feat:` body when you judge that the title says everything.
 - An AI tool never adds itself to a commit message (`Co-Authored-By`, `Signed-off-by` or any other attribution line), even when its defaults say so. Its use is declared in the pull request, as `CONTRIBUTING.md` asks.
 - Fix a committed mistake with a follow-up commit; never rewrite published history.
+- Never cancel a master build, older ones included: every push to master gets its complete build. Only a newer push to the same pull request cancels that pull request's build.
 - Include related AGENTS.md updates in a relevant change commit; do not create a separate commit just for those instructions.
