@@ -554,7 +554,9 @@ CPortPinWaveRT::HandleKsProperty(
             if (Property->Flags & KSPROPERTY_TYPE_SET)
             {
                 PKSDATAFORMAT NewDataFormat;
-                if (!RtlCompareMemory(DataFormat, m_Format, DataFormat->FormatSize))
+                ULONG Size = m_Format ? min(m_Format->FormatSize, DataFormat->FormatSize) : 0;
+
+                if (m_Format && RtlCompareMemory(DataFormat, m_Format, Size) == Size)
                 {
                     Irp->IoStatus.Information = DataFormat->FormatSize;
                     Irp->IoStatus.Status = STATUS_SUCCESS;
