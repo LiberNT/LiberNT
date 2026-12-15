@@ -823,6 +823,8 @@ static unsigned int ctl_from_cw(unsigned int cw)
     {
         case _PC_24: ctl |= FENV_X_24; break;
         case _PC_53: ctl |= FENV_X_53; break;
+        /* Windows resolves the conflicting both-bits combination as 24-bit precision. */
+        case _PC_24 | _PC_53: ctl |= FENV_X_24; break;
     }
     if (cw & _IC_AFFINE) ctl |= FENV_X_AFFINE;
     switch (cw & _MCW_DN)
