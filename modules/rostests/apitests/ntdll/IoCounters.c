@@ -28,81 +28,156 @@ QueryCounters(
     return NT_SUCCESS(Status);
 }
 
-#define IO_COUNTERS_PORT_CHUNK 65536
+#define IO_COUNTERS_PORT_CHUNK 262144
+#define IO_COUNTERS_PIPE_QUOTA 512
+#define IO_COUNTERS_WAIT 30000
+
+/* The other end of the pipe finishes a request that had to wait */
+static
+BOOLEAN
+MoveClientBytes(
+    _In_ HANDLE Client,
+    _In_ BOOLEAN Write,
+    _Out_writes_(IO_COUNTERS_PORT_CHUNK) PUCHAR Buffer)
+{
+    ULONG Moved = 0;
+    DWORD Done;
+    BOOL Ret;
+
+    while (Moved < IO_COUNTERS_PORT_CHUNK)
+    {
+        Done = 0;
+        if (Write)
+            Ret = WriteFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, &Done, NULL);
+        else
+            Ret = ReadFile(Client, Buffer + Moved, IO_COUNTERS_PORT_CHUNK - Moved, &Done, NULL);
+        ok(Ret && Done != 0, "The other end moved %lu bytes after %lu, error %lu\n", Done, Moved, GetLastError());
+        if (!Ret || Done == 0)
+            return FALSE;
+        Moved += Done;
+    }
+    return TRUE;
+}
+
+/* A read finds no data and a write does not fit the pipe, so each request waits and ends at the port */
+static
+BOOLEAN
+MovePendedBytes(
+    _In_ HANDLE Server,
+    _In_ HANDLE Client,
+    _In_ HANDLE Port,
+    _In_ BOOLEAN Write,
+    _Inout_ PUCHAR Buffer,
+    _Out_ PBOOLEAN Outstanding)
+{
+    static OVERLAPPED Request;
+    const char *Name = Write ? "write" : "read";
+    OVERLAPPED *Finished;
+    ULONG_PTR Key;
+    ULONG Index;
+    DWORD Done;
+    BOOL Ret;
+
+    *Outstanding = FALSE;
+    for (Index = 0; Index < IO_COUNTERS_CALLS; Index++)
+    {
+        RtlZeroMemory(&Request, sizeof(Request));
+        if (Write)
+            Ret = WriteFile(Server, Buffer, IO_COUNTERS_PORT_CHUNK, NULL, &Request);
+        else
+            Ret = ReadFile(Server, Buffer, IO_COUNTERS_PORT_CHUNK, NULL, &Request);
+        ok(Ret || GetLastError() == ERROR_IO_PENDING, "%s %lu failed with %lu\n", Name, Index, GetLastError());
+        if (!Ret && GetLastError() != ERROR_IO_PENDING)
+            return FALSE;
+        *Outstanding = TRUE;
+
+        if (Ret)
+            skip("%s %lu did not wait\n", Name, Index);
+        else if (MoveClientBytes(Client, !Write, Buffer + IO_COUNTERS_PORT_CHUNK))
+            Ret = TRUE;
+        if (!Ret)
+            CancelIoEx(Server, &Request);
+
+        Done = 0;
+        Finished = NULL;
+        if (!GetQueuedCompletionStatus(Port, &Done, &Key, &Finished, IO_COUNTERS_WAIT) && Finished == NULL)
+        {
+            ok(FALSE, "%s %lu did not reach the port, error %lu\n", Name, Index, GetLastError());
+            return FALSE;
+        }
+        ok(Finished == &Request, "%s %lu: got %p\n", Name, Index, Finished);
+        if (Finished != &Request)
+            return FALSE;
+        *Outstanding = FALSE;
+        ok(Done == IO_COUNTERS_PORT_CHUNK, "%s %lu moved %lu bytes\n", Name, Index, Done);
+        if (!Ret || Done != IO_COUNTERS_PORT_CHUNK || Request.Internal == STATUS_CANCELLED)
+            return FALSE;
+    }
+    return TRUE;
+}
 
 static
 void
 Test_CompletionPort(void)
 {
-    SYSTEM_PERFORMANCE_INFORMATION SystemBefore, SystemAfter;
-    IO_COUNTERS Before, AfterWrites, AfterReads;
-    OVERLAPPED Requests[IO_COUNTERS_CALLS], *Finished;
-    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
-    ULONG Index, Pass, Pended[2] = { 0, 0 };
     const ULONGLONG Total = IO_COUNTERS_CALLS * IO_COUNTERS_PORT_CHUNK;
-    HANDLE File, Port;
-    ULONG_PTR Key;
-    PUCHAR Buffer;
-    DWORD Done;
-    BOOL Ret;
+    SYSTEM_PERFORMANCE_INFORMATION SystemBefore, SystemAfter;
+    HANDLE Server, Client = INVALID_HANDLE_VALUE, Port = NULL;
+    IO_COUNTERS Before, After;
+    BOOLEAN Outstanding = FALSE;
+    PUCHAR Buffer = NULL;
+    WCHAR Name[64];
 
-    ok(GetTempPathW(RTL_NUMBER_OF(Directory), Directory) != 0, "GetTempPathW failed with %lu\n", GetLastError());
-    ok(GetTempFileNameW(Directory, L"iop", 0, Path) != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
-
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                       FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
-    if (File == INVALID_HANDLE_VALUE)
+    StringCchPrintfW(Name, RTL_NUMBER_OF(Name), L"\\\\.\\pipe\\libernt-iocounters-%lu", GetCurrentProcessId());
+    Server = CreateNamedPipeW(Name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                              PIPE_TYPE_BYTE | PIPE_WAIT, 1, IO_COUNTERS_PIPE_QUOTA, IO_COUNTERS_PIPE_QUOTA, 0, NULL);
+    ok(Server != INVALID_HANDLE_VALUE, "CreateNamedPipeW failed with %lu\n", GetLastError());
+    if (Server == INVALID_HANDLE_VALUE)
         return;
 
-    Port = CreateIoCompletionPort(File, NULL, 1, 0);
+    Client = CreateFileW(Name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Client != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
+    if (Client == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    Port = CreateIoCompletionPort(Server, NULL, 1, 0);
     ok(Port != NULL, "CreateIoCompletionPort failed with %lu\n", GetLastError());
-    Buffer = VirtualAlloc(NULL, IO_COUNTERS_CALLS * IO_COUNTERS_PORT_CHUNK, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (Port == NULL)
+        goto Cleanup;
+    Buffer = VirtualAlloc(NULL, 2 * IO_COUNTERS_PORT_CHUNK, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     ok(Buffer != NULL, "VirtualAlloc failed with %lu\n", GetLastError());
-    if (Port == NULL || Buffer == NULL || !QueryCounters(&SystemBefore, &Before))
+    if (Buffer == NULL)
         goto Cleanup;
 
-    for (Pass = 0; Pass < 2; Pass++)
+    if (!QueryCounters(&SystemBefore, &Before) ||
+        !MovePendedBytes(Server, Client, Port, FALSE, Buffer, &Outstanding) ||
+        !QueryCounters(&SystemAfter, &After))
     {
-        RtlZeroMemory(Requests, sizeof(Requests));
-        for (Index = 0; Index < IO_COUNTERS_CALLS; Index++)
-        {
-            Requests[Index].Offset = Index * IO_COUNTERS_PORT_CHUNK;
-            if (Pass == 0)
-                Ret = WriteFile(File, Buffer + Requests[Index].Offset, IO_COUNTERS_PORT_CHUNK, NULL, &Requests[Index]);
-            else
-                Ret = ReadFile(File, Buffer + Requests[Index].Offset, IO_COUNTERS_PORT_CHUNK, NULL, &Requests[Index]);
-            ok(Ret || GetLastError() == ERROR_IO_PENDING, "Pass %lu request %lu failed with %lu\n", Pass, Index, GetLastError());
-            if (!Ret && GetLastError() != ERROR_IO_PENDING)
-                goto Cleanup;
-            if (!Ret)
-                Pended[Pass]++;
-
-            Done = 0;
-            Ret = GetQueuedCompletionStatus(Port, &Done, &Key, &Finished, INFINITE);
-            ok(Ret, "Pass %lu request %lu finished with %lu\n", Pass, Index, GetLastError());
-            ok(Finished == &Requests[Index], "Pass %lu request %lu: got %p\n", Pass, Index, Finished);
-            ok(Done == IO_COUNTERS_PORT_CHUNK, "Pass %lu request %lu moved %lu bytes\n", Pass, Index, Done);
-        }
-        if (!QueryCounters(&SystemAfter, Pass == 0 ? &AfterWrites : &AfterReads))
-            goto Cleanup;
+        goto Cleanup;
     }
-
-    trace("%lu writes and %lu reads pended\n", Pended[0], Pended[1]);
-    ok(AfterWrites.WriteTransferCount - Before.WriteTransferCount >= Total,
-       "Process written bytes went from %I64u to %I64u\n", Before.WriteTransferCount, AfterWrites.WriteTransferCount);
-    ok(AfterReads.ReadTransferCount - AfterWrites.ReadTransferCount >= Total,
-       "Process read bytes went from %I64u to %I64u\n", AfterWrites.ReadTransferCount, AfterReads.ReadTransferCount);
+    ok(After.ReadTransferCount - Before.ReadTransferCount >= Total,
+       "Process read bytes went from %I64u to %I64u\n", Before.ReadTransferCount, After.ReadTransferCount);
     ok((ULONGLONG)(SystemAfter.IoReadTransferCount.QuadPart - SystemBefore.IoReadTransferCount.QuadPart) >= Total,
        "System read bytes went from %I64d to %I64d\n", SystemBefore.IoReadTransferCount.QuadPart, SystemAfter.IoReadTransferCount.QuadPart);
+
+    if (!QueryCounters(&SystemBefore, &Before) ||
+        !MovePendedBytes(Server, Client, Port, TRUE, Buffer, &Outstanding) ||
+        !QueryCounters(&SystemAfter, &After))
+    {
+        goto Cleanup;
+    }
+    ok(After.WriteTransferCount - Before.WriteTransferCount >= Total,
+       "Process written bytes went from %I64u to %I64u\n", Before.WriteTransferCount, After.WriteTransferCount);
     ok((ULONGLONG)(SystemAfter.IoWriteTransferCount.QuadPart - SystemBefore.IoWriteTransferCount.QuadPart) >= Total,
        "System written bytes went from %I64d to %I64d\n", SystemBefore.IoWriteTransferCount.QuadPart, SystemAfter.IoWriteTransferCount.QuadPart);
 
 Cleanup:
-    CloseHandle(File);
+    if (Client != INVALID_HANDLE_VALUE)
+        CloseHandle(Client);
+    CloseHandle(Server);
     if (Port != NULL)
         CloseHandle(Port);
-    if (Buffer != NULL)
+    /* A request that never came back may still use the buffer */
+    if (Buffer != NULL && !Outstanding)
         VirtualFree(Buffer, 0, MEM_RELEASE);
 }
 
