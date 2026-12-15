@@ -9,14 +9,27 @@
 
 #include <iphlpapi.h>
 
+/* The controller changes the link and arms the peer before sending the
+ * phase number on stdin. A delayed carrier update requests another ack,
+ * never a transition to the next phase. The controller bounds the run. */
 static BOOL
-WaitForCarrier(DWORD Index, BOOL Connected)
+WaitForCarrier(DWORD Index, DWORD Phase)
 {
     MIB_IFROW Row;
     DWORD Error, Attempt;
+    char Ack[16];
 
-    for (Attempt = 0; Attempt < 240; ++Attempt)
+    for (Attempt = 0; Attempt < 120; ++Attempt)
     {
+        printf("tcp_failover ready %lu\n", Phase);
+        fflush(stdout);
+        if (!fgets(Ack, sizeof(Ack), stdin) || Ack[0] != '0' + Phase ||
+            (Ack[1] != '\n' && strcmp(Ack + 1, "\r\n") != 0))
+        {
+            ok(FALSE, "missing or wrong controller acknowledgement for phase %lu\n", Phase);
+            return FALSE;
+        }
+
         ZeroMemory(&Row, sizeof(Row));
         Row.dwIndex = Index;
         Error = GetIfEntry(&Row);
@@ -25,27 +38,26 @@ WaitForCarrier(DWORD Index, BOOL Connected)
             ok(FALSE, "GetIfEntry(%lu) returned %lu\n", Index, Error);
             return FALSE;
         }
-        if (Connected ? (Row.dwOperStatus == MIB_IF_OPER_STATUS_OPERATIONAL ||
-                         Row.dwOperStatus == MIB_IF_OPER_STATUS_CONNECTED)
-                      : (Row.dwOperStatus == MIB_IF_OPER_STATUS_DISCONNECTED ||
-                         Row.dwOperStatus == MIB_IF_OPER_STATUS_NON_OPERATIONAL))
+        if (Phase == 1 ? (Row.dwOperStatus == MIB_IF_OPER_STATUS_DISCONNECTED ||
+                          Row.dwOperStatus == MIB_IF_OPER_STATUS_NON_OPERATIONAL)
+                       : (Row.dwOperStatus == MIB_IF_OPER_STATUS_OPERATIONAL ||
+                          Row.dwOperStatus == MIB_IF_OPER_STATUS_CONNECTED))
             return TRUE;
-        Sleep(500);
     }
-    ok(FALSE, "interface %lu never reached connected=%d\n", Index, Connected);
+    ok(FALSE, "interface %lu never reached phase %lu\n", Index, Phase);
     return FALSE;
 }
 
 static void
 CheckPath(const struct sockaddr_in *Remote, const char *Source, int Type,
-          BOOL Bound, BOOL CheckPeer, const char *Phase)
+          BOOL Bound, DWORD PhaseIndex, const char *Phase)
 {
     struct sockaddr_in Local = {0};
     struct in_addr Observed;
     SOCKET Sock;
     DWORD Timeout = 5000;
     int Size, Ret;
-    char Marker = Bound ? 'B' : 'U';
+    char Marker[2] = {0, Bound ? 'B' : 'U'};
 
     Sock = socket(AF_INET, Type, 0);
     ok(Sock != INVALID_SOCKET, "socket failed %d\n", WSAGetLastError());
@@ -68,16 +80,17 @@ CheckPath(const struct sockaddr_in *Remote, const char *Source, int Type,
     ok(!Ret && Local.sin_addr.s_addr == inet_addr(Source),
        "%s type %d bound %d local %s expected %s, result %d\n",
        Phase, Type, Bound, inet_ntoa(Local.sin_addr), Source, Ret);
-    if (!CheckPeer)
+    if (PhaseIndex == MAXDWORD)
         goto done;
 
     Ret = setsockopt(Sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
     ok(!Ret, "SO_RCVTIMEO failed %d\n", WSAGetLastError());
     if (Ret)
         goto done;
-    Ret = send(Sock, &Marker, sizeof(Marker), 0);
-    ok(Ret == 1, "%s send returned %d\n", Phase, Ret);
-    if (Ret != 1)
+    Marker[0] = (char)('0' + PhaseIndex);
+    Ret = send(Sock, Marker, sizeof(Marker), 0);
+    ok(Ret == sizeof(Marker), "%s send returned %d\n", Phase, Ret);
+    if (Ret != sizeof(Marker))
         goto done;
     Ret = recv(Sock, (char *)&Observed, sizeof(Observed), Type == SOCK_STREAM ? MSG_WAITALL : 0);
     ok(Ret == sizeof(Observed), "%s peer reply size %d, error %d\n", Phase, Ret, WSAGetLastError());
@@ -159,19 +172,19 @@ START_TEST(tcp_failover)
         if (!link)
         {
             for (bound = 0; bound <= 1; ++bound)
-                CheckPath(&remote, source, SOCK_STREAM, bound, FALSE, "down");
+                CheckPath(&remote, source, SOCK_STREAM, bound, MAXDWORD, "down");
         }
         else
         {
             for (phase = 0; phase < ARRAYSIZE(phases); ++phase)
             {
                 const char *expected = phase == 1 ? source : preferred;
-                if (!WaitForCarrier(link, phase != 1))
+                if (!WaitForCarrier(link, phase))
                     break;
                 for (bound = 0; bound <= 1; ++bound)
                 {
-                    CheckPath(&remote, expected, SOCK_STREAM, bound, TRUE, phases[phase]);
-                    CheckPath(&remote, expected, SOCK_DGRAM, bound, TRUE, phases[phase]);
+                    CheckPath(&remote, expected, SOCK_STREAM, bound, phase, phases[phase]);
+                    CheckPath(&remote, expected, SOCK_DGRAM, bound, phase, phases[phase]);
                 }
                 printf("tcp_failover phase %s complete\n", phases[phase]);
                 fflush(stdout);
