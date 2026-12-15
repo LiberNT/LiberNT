@@ -417,10 +417,8 @@ IntGetMonitorsFromRect(OPTIONAL IN LPCRECTL pRect,
                 ULONGLONG cx, cy, iDistance;
 
                 /* Get x and y distance */
-                cx = min(llabs((LONGLONG)MonitorRect.left - pRect->right),
-                         llabs((LONGLONG)pRect->left - MonitorRect.right));
-                cy = min(llabs((LONGLONG)MonitorRect.top - pRect->bottom),
-                         llabs((LONGLONG)pRect->top - MonitorRect.bottom));
+                cx = max(max((LONGLONG)MonitorRect.left - pRect->right, (LONGLONG)pRect->left - MonitorRect.right), 0);
+                cy = max(max((LONGLONG)MonitorRect.top - pRect->bottom, (LONGLONG)pRect->top - MonitorRect.bottom), 0);
                 cx = min(cx, MAXLONG);
                 cy = min(cy, MAXLONG);
 
