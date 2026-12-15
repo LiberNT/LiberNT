@@ -24,7 +24,7 @@ def fail(what):
 
 
 functions = ''
-for pattern in (r'^static\nLONG\nIntChangeDisplaySettings\(.*?^\}\n', r'^LONG\nAPIENTRY\nUserChangeDisplaySettings\(.*?^\}\n'):
+for pattern in (r'^static\nLONG\nIntStoreDisplaySettings\(.*?^\}\n', r'^static\nLONG\nIntChangeDisplaySettings\(.*?^\}\n', r'^LONG\nAPIENTRY\nUserChangeDisplaySettings\(.*?^\}\n'):
     function = re.search('(?ms)' + pattern, display)
     if function is None:
         fail('the display settings functions found')
@@ -64,6 +64,8 @@ typedef struct { WORD BitCount; } SERVERINFO;
 #define TRUE 1
 #define FALSE 0
 #define APIENTRY
+#define _In_
+#define _In_opt_
 #define NT_SUCCESS(s) ((s) >= 0)
 #define FIELD_OFFSET(t, f) ((LONG)offsetof(t, f))
 #define DM_BITSPERPEL 0x00040000
