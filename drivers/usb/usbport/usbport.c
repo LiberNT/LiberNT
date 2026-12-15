@@ -3507,6 +3507,7 @@ USBPORT_AsyncTimerDpc(IN PRKDPC Dpc,
     PDEVICE_OBJECT FdoDevice;
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PUSBPORT_ASYNC_CALLBACK_DATA AsyncCallbackData;
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
 
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
@@ -3515,11 +3516,94 @@ USBPORT_AsyncTimerDpc(IN PRKDPC Dpc,
     AsyncCallbackData = DeferredContext;
     FdoDevice = AsyncCallbackData->FdoDevice;
     FdoExtension = FdoDevice->DeviceExtension;
+    Rundown = FdoExtension->Aux.AsyncCallbackRundown;
 
     (*AsyncCallbackData->CallbackFunction)(FdoExtension->MiniPortExt,
                                            &AsyncCallbackData->CallbackContext);
 
     ExFreePoolWithTag(AsyncCallbackData, USB_PORT_TAG);
+
+    KeAcquireSpinLockAtDpcLevel(&Rundown->Lock);
+    if (--Rundown->Count == 0)
+    {
+        KeSetEvent(&Rundown->Idle, IO_NO_INCREMENT, FALSE);
+    }
+    KeReleaseSpinLockFromDpcLevel(&Rundown->Lock);
+}
+
+NTSTATUS
+USBPORT_StartAsyncCallbacks(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
+
+    ASSERT(FdoExtension->Aux.AsyncCallbackRundown == NULL);
+
+    Rundown = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Rundown), USB_PORT_TAG);
+    if (!Rundown)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlZeroMemory(Rundown, sizeof(*Rundown));
+    KeInitializeSpinLock(&Rundown->Lock);
+    KeInitializeEvent(&Rundown->Idle, NotificationEvent, TRUE);
+    FdoExtension->Aux.AsyncCallbackRundown = Rundown;
+
+    return STATUS_SUCCESS;
+}
+
+VOID
+USBPORT_DrainAsyncCallbacks(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
+    KIRQL OldIrql;
+
+    Rundown = FdoExtension->Aux.AsyncCallbackRundown;
+    if (!Rundown)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&Rundown->Lock, &OldIrql);
+    Rundown->Stopping = TRUE;
+    KeReleaseSpinLock(&Rundown->Lock, OldIrql);
+
+    KeWaitForSingleObject(&Rundown->Idle, Executive, KernelMode, FALSE, NULL);
+    KeFlushQueuedDpcs();
+}
+
+VOID
+USBPORT_AllowAsyncCallbacks(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
+    KIRQL OldIrql;
+
+    Rundown = FdoExtension->Aux.AsyncCallbackRundown;
+    if (!Rundown)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&Rundown->Lock, &OldIrql);
+    Rundown->Stopping = FALSE;
+    KeReleaseSpinLock(&Rundown->Lock, OldIrql);
+}
+
+VOID
+USBPORT_StopAsyncCallbacks(IN PUSBPORT_DEVICE_EXTENSION FdoExtension)
+{
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
+
+    USBPORT_DrainAsyncCallbacks(FdoExtension);
+
+    Rundown = FdoExtension->Aux.AsyncCallbackRundown;
+    if (!Rundown)
+    {
+        return;
+    }
+
+    FdoExtension->Aux.AsyncCallbackRundown = NULL;
+    ExFreePoolWithTag(Rundown, USB_PORT_TAG);
 }
 
 ULONG
@@ -3533,7 +3617,9 @@ USBPORT_RequestAsyncCallback(IN PVOID MiniPortExtension,
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PDEVICE_OBJECT FdoDevice;
     PUSBPORT_ASYNC_CALLBACK_DATA AsyncCallbackData;
+    PUSBPORT_ASYNC_CALLBACK_RUNDOWN Rundown;
     LARGE_INTEGER DueTime = {{0, 0}};
+    KIRQL OldIrql;
 
     DPRINT("USBPORT_RequestAsyncCallback: ...\n");
 
@@ -3541,6 +3627,12 @@ USBPORT_RequestAsyncCallback(IN PVOID MiniPortExtension,
                                                sizeof(USBPORT_DEVICE_EXTENSION));
 
     FdoDevice = FdoExtension->CommonExtension.SelfDevice;
+
+    Rundown = FdoExtension->Aux.AsyncCallbackRundown;
+    if (!Rundown)
+    {
+        return 0;
+    }
 
     AsyncCallbackData = ExAllocatePoolWithTag(NonPagedPool,
                                               sizeof(USBPORT_ASYNC_CALLBACK_DATA) + Length,
@@ -3571,9 +3663,25 @@ USBPORT_RequestAsyncCallback(IN PVOID MiniPortExtension,
 
     DueTime.QuadPart -= (KeQueryTimeIncrement() - 1) + 10000 * TimerValue;
 
+    KeAcquireSpinLock(&Rundown->Lock, &OldIrql);
+
+    if (Rundown->Stopping)
+    {
+        KeReleaseSpinLock(&Rundown->Lock, OldIrql);
+        ExFreePoolWithTag(AsyncCallbackData, USB_PORT_TAG);
+        return 0;
+    }
+
+    if (Rundown->Count++ == 0)
+    {
+        KeClearEvent(&Rundown->Idle);
+    }
+
     KeSetTimer(&AsyncCallbackData->AsyncTimer,
                DueTime,
                &AsyncCallbackData->AsyncTimerDpc);
+
+    KeReleaseSpinLock(&Rundown->Lock, OldIrql);
 
     return 0;
 }

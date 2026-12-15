@@ -212,6 +212,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
 
     USBPORT_MiniportInterrupts(FdoDevice, FALSE);
     USBPORT_StopIsrDpcRundown(FdoExtension);
+    USBPORT_DrainAsyncCallbacks(FdoExtension);
 
     Packet->StopController(FdoExtension->MiniPortExt, 1);
 
@@ -228,6 +229,7 @@ USBPORT_ResumeController(IN PDEVICE_OBJECT FdoDevice)
                                        &FdoExtension->UsbPortResources);
 
     FdoExtension->UsbPortResources.IsChirpHandled = FALSE;
+    USBPORT_AllowAsyncCallbacks(FdoExtension);
 
     if (!MpStatus)
     {
