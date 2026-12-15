@@ -179,6 +179,7 @@ list(APPEND SOURCE
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c
+    SignaturePolicyNested.c
     SystemImageCatalog.c
     TebSegmentAfterWait.c
     SharedMemorySecurity.c
