@@ -31,7 +31,7 @@ WaitForLink(
         Error = GetIfEntry(&Row);
         if (Error != NO_ERROR)
         {
-            ok(FALSE, "GetIfEntry(%lu) failed with %lu\\n", Index, Error);
+            ok(FALSE, "GetIfEntry(%lu) failed with %lu\n", Index, Error);
             return FALSE;
         }
         if (WantDown)
@@ -47,7 +47,7 @@ WaitForLink(
         }
         Sleep(LINK_POLL_MS);
     }
-    ok(FALSE, "interface %lu never went %s within %lu ms\\n",
+    ok(FALSE, "interface %lu never went %s within %lu ms\n",
        Index, WantDown ? "down" : "up", Deadline);
     return FALSE;
 }
@@ -56,7 +56,7 @@ static
 VOID
 AcknowledgePhase(const char *Phase)
 {
-    printf("GetIpForwardTable phase %s complete\\n", Phase);
+    printf("GetIpForwardTable phase %s complete\n", Phase);
     fflush(stdout);
 }
 
@@ -184,10 +184,10 @@ START_TEST(GetIpForwardTable)
     }
     if (Waited >= 90000)
     {
-        skip("Set LIBERNT_TEST_LINK_IFINDEX and LIBERNT_TEST_OTHER_IFINDEX or use the two-NIC QEMU fixture\\n");
+        skip("Set LIBERNT_TEST_LINK_IFINDEX and LIBERNT_TEST_OTHER_IFINDEX or use the two-NIC QEMU fixture\n");
         return;
     }
-    ok(LinkIndex != OtherIndex, "link and control interfaces must differ (%lu)\\n", LinkIndex);
+    ok(LinkIndex != OtherIndex, "link and control interfaces must differ (%lu)\n", LinkIndex);
     if (LinkIndex == OtherIndex || !WaitForLink(LinkIndex, FALSE))
         return;
 
@@ -200,12 +200,12 @@ START_TEST(GetIpForwardTable)
             break;
         Sleep(LINK_POLL_MS);
     }
-    ok(LinkRoutes != (DWORD)-1, "baseline route enumeration failed\\n");
-    ok(OtherRoutes != (DWORD)-1, "baseline control route enumeration failed\\n");
+    ok(LinkRoutes != (DWORD)-1, "baseline route enumeration failed\n");
+    ok(OtherRoutes != (DWORD)-1, "baseline control route enumeration failed\n");
     if (LinkRoutes == (DWORD)-1 || OtherRoutes == (DWORD)-1)
         return;
-    ok(LinkRoutes > 0, "baseline interface %lu has no routes\\n", LinkIndex);
-    ok(OtherRoutes > 0, "baseline control %lu has no routes\\n", OtherIndex);
+    ok(LinkRoutes > 0, "baseline interface %lu has no routes\n", LinkIndex);
+    ok(OtherRoutes > 0, "baseline control %lu has no routes\n", OtherIndex);
     if (!LinkRoutes || !OtherRoutes)
         return;
     AcknowledgePhase("baseline");
@@ -214,9 +214,9 @@ START_TEST(GetIpForwardTable)
         return;
     LinkRoutes = CountRoutesFor(LinkIndex, &Total);
     OtherRoutes = CountRoutesFor(OtherIndex, &Total);
-    ok(LinkRoutes == 0, "down interface %lu returned route count %lu\\n", LinkIndex, LinkRoutes);
+    ok(LinkRoutes == 0, "down interface %lu returned route count %lu\n", LinkIndex, LinkRoutes);
     ok(OtherRoutes != (DWORD)-1 && OtherRoutes > 0,
-       "down control %lu returned route count %lu\\n", OtherIndex, OtherRoutes);
+       "down control %lu returned route count %lu\n", OtherIndex, OtherRoutes);
     AcknowledgePhase("down");
 
     if (!WaitForLink(LinkIndex, FALSE))
@@ -230,8 +230,8 @@ START_TEST(GetIpForwardTable)
     }
     OtherRoutes = CountRoutesFor(OtherIndex, &Total);
     ok(LinkRoutes != (DWORD)-1 && LinkRoutes > 0,
-       "restored interface %lu returned route count %lu\\n", LinkIndex, LinkRoutes);
+       "restored interface %lu returned route count %lu\n", LinkIndex, LinkRoutes);
     ok(OtherRoutes != (DWORD)-1 && OtherRoutes > 0,
-       "restored control %lu returned route count %lu\\n", OtherIndex, OtherRoutes);
+       "restored control %lu returned route count %lu\n", OtherIndex, OtherRoutes);
     AcknowledgePhase("restored");
 }
