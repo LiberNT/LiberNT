@@ -555,16 +555,12 @@ ExFatCreate(
                     Fcb->FatFileOpen = TRUE;
                     Fcb->FatFileWritable = TRUE;
                     NewFileOpen = FALSE;
+                    ExFatUpdateFcbFromInfo(Fcb, &Information);
                 }
             }
             ExFatReleaseFatFs(Vcb);
             if (Fcb)
                 ExReleaseResourceLite(&Fcb->PagingIoResource);
-            if (FcbResourceAcquired)
-            {
-                ExReleaseResourceLite(&Fcb->MainResource);
-                FcbResourceAcquired = FALSE;
-            }
         }
     }
 
@@ -590,10 +586,6 @@ ExFatCreate(
             goto Failure;
         ShareSet = TRUE;
     }
-    else if (CreateInformation != FILE_OPENED)
-    {
-        ExFatUpdateFcbFromInfo(Fcb, &Information);
-    }
     if (NewFileOpen)
     {
         Fcb->FatFile = NewFile;
@@ -615,6 +607,11 @@ ExFatCreate(
     ExFatAttachFileObject(Fcb, Ccb, FileObject);
     if (CreateInformation != FILE_OPENED && Fcb->SectionObjectPointers.SharedCacheMap)
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+    if (FcbResourceAcquired)
+    {
+        ExReleaseResourceLite(&Fcb->MainResource);
+        FcbResourceAcquired = FALSE;
+    }
     if (!Fcb->IsDirectory)
     {
         if (Options & FILE_NO_INTERMEDIATE_BUFFERING)
@@ -660,6 +657,8 @@ ExFatCreate(
     return STATUS_SUCCESS;
 
 Failure:
+    if (FcbResourceAcquired)
+        ExReleaseResourceLite(&Fcb->MainResource);
     if (NewFileOpen)
     {
         ExFatAcquireFatFs(Vcb);
