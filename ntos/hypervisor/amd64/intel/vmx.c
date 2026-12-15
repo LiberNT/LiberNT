@@ -2716,6 +2716,12 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 	case EXIT_REASON_HLT:
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_HLT, 1);
 		SDT_PROBE3(vmm, vmx, exit, halt, vmx, vcpuid, vmexit);
+#ifdef __REACTOS__
+		if (HvpHaltInPlace(vcpu->vcpu)) {
+			handled = HANDLED;
+			break;
+		}
+#endif
 		vmexit->exitcode = VM_EXITCODE_HLT;
 		vmexit->u.hlt.rflags = vmcs_read(VMCS_GUEST_RFLAGS);
 		if (virtual_interrupt_delivery)
@@ -3351,6 +3357,11 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		    "%#llx/%#llx", __func__, vmcs_guest_rip(), rip));
 
 		handled = UNHANDLED;
+#ifdef __REACTOS__
+		/* A guest that has just halted is often woken soon, and while this waits for it no IPI is needed */
+		if (vcpu->vcpu->HaltInGuest && !vcpu->halted)
+			HvpPollHalt(vcpu->vcpu, (vmcs_read(VMCS_GUEST_RFLAGS) & PSL_I) != 0);
+#endif
 		/*
 		 * Interrupts are disabled from this point on until the
 		 * guest starts executing. This is done for the following

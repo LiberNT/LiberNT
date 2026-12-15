@@ -70,6 +70,7 @@ struct vcpu
     BOOLEAN FpuLoaded;
     BOOLEAN DebugRegisters;
     volatile int HaltInGuest;
+    volatile LONG Polling;
     ULONG64 HaltLimit;
     PEX_TIMER SleepTimer;
     ULONG64 TimerDeadline;
@@ -160,6 +161,8 @@ struct vm
 };
 
 int64_t HvpTimeLeft(struct vcpu *vcpu);
+bool HvpHaltInPlace(struct vcpu *vcpu);
+bool HvpPollHalt(struct vcpu *vcpu, bool InterruptsEnabled);
 void HvpArmTimer(struct vcpu *vcpu, ULONG64 Deadline, ULONG64 Cycles);
 bool HvpCpuidExits(struct vcpu *vcpu, uint32_t leaf);
 bool HvpLocalApicMsrAllowed(struct vcpu *vcpu);
