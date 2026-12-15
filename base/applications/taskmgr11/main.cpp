@@ -774,6 +774,38 @@ static int RailHit(HWND hwnd, POINT pt)
     return -1;
 }
 
+static void FitToWork(RECT* r, const RECT& work)
+{
+    TmFitSpan(&r->left, &r->right, S(TM_FRAME_MIN_WIDTH), work.left, work.right);
+    TmFitSpan(&r->top, &r->bottom, S(TM_FRAME_MIN_HEIGHT), work.top, work.bottom);
+}
+
+static void FitPlacement(WINDOWPLACEMENT* placement)
+{
+    RECT* r = &placement->rcNormalPosition;
+    MONITORINFO mi = { sizeof(mi) };
+    if (!GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi))
+        return;
+    /* The saved rectangle is in workspace coordinates */
+    OffsetRect(&mi.rcWork, mi.rcMonitor.left - mi.rcWork.left, mi.rcMonitor.top - mi.rcWork.top);
+    FitToWork(r, mi.rcWork);
+}
+
+static void ShrinkToWork(HWND hwnd)
+{
+    RECT r;
+    MONITORINFO mi = { sizeof(mi) };
+    if (IsIconic(hwnd) || IsZoomed(hwnd) || !GetWindowRect(hwnd, &r) ||
+        !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+        return;
+    if (r.right - r.left <= mi.rcWork.right - mi.rcWork.left &&
+        r.bottom - r.top <= mi.rcWork.bottom - mi.rcWork.top)
+        return;
+    FitToWork(&r, mi.rcWork);
+    SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -804,8 +836,11 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         BOOL restored = s_wasMinimized;
+        BOOL shrink = wp == SIZE_RESTORED && (restored || g_app.maximized);
         s_wasMinimized = FALSE;
         g_app.maximized = (wp == SIZE_MAXIMIZED);
+        if (shrink)
+            ShrinkToWork(hwnd);
         LayoutChildren(hwnd);
         if (restored)
         {
@@ -978,7 +1013,16 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
 
+    case WM_DISPLAYCHANGE:
+        ShrinkToWork(hwnd);
+        break;
+
     case WM_SETTINGCHANGE:
+        if (wp == SPI_SETWORKAREA)
+            ShrinkToWork(hwnd);
+        App_ApplyTheme();
+        return 0;
+
     case WM_THEMECHANGED:
     case WM_SYSCOLORCHANGE:
         App_ApplyTheme();
@@ -1112,6 +1156,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     if (g_app.st.wp.length == sizeof(WINDOWPLACEMENT))
     {
         g_app.st.wp.showCmd = SW_HIDE;
+        FitPlacement(&g_app.st.wp);
         SetWindowPlacement(g_app.hFrame, &g_app.st.wp);
     }
 

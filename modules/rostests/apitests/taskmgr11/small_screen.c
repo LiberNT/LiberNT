@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <wingdi.h>
 #include <winuser.h>
+#include <winreg.h>
 
 static HWND Frame;
 
@@ -47,38 +48,61 @@ CheckChild(HWND Window, LPARAM Param)
 
 #define STARTUP_LIMIT 60000
 
-START_TEST(small_screen)
+static BOOL
+Start(PROCESS_INFORMATION *Process)
 {
     STARTUPINFOW Startup = { sizeof(Startup) };
-    PROCESS_INFORMATION Process;
     WCHAR Path[MAX_PATH];
-    MINMAXINFO Info;
-    RECT Rect;
     DWORD Wait;
-    int Children = 0;
-    HDC Screen = GetDC(NULL);
-    int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
 
-    ReleaseDC(NULL, Screen);
-    if (Dpi != 96)
-    {
-        skip("the sizes are for 96 DPI, this desktop has %d\n", Dpi);
-        return;
-    }
+    Frame = NULL;
     GetSystemDirectoryW(Path, _countof(Path));
     wcscat(Path, L"\\taskmgr11.exe");
-    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process))
     {
         skip("taskmgr11.exe did not start, error %lu\n", GetLastError());
-        return;
+        return FALSE;
     }
-    Wait = WaitForInputIdle(Process.hProcess, STARTUP_LIMIT);
+    Wait = WaitForInputIdle(Process->hProcess, STARTUP_LIMIT);
     ok(Wait == 0, "Task Manager %s\n", Wait == WAIT_TIMEOUT ? "did not finish starting" : "ended early");
     if (Wait == 0)
     {
-        EnumWindows(FindFrame, Process.dwProcessId);
+        EnumWindows(FindFrame, Process->dwProcessId);
         ok(Frame != NULL, "Task Manager has no window\n");
     }
+    return TRUE;
+}
+
+static VOID
+Stop(PROCESS_INFORMATION *Process)
+{
+    TerminateProcess(Process->hProcess, 0);
+    WaitForSingleObject(Process->hProcess, INFINITE);
+    CloseHandle(Process->hThread);
+    CloseHandle(Process->hProcess);
+}
+
+static VOID
+CheckInside(const RECT *Work, const char *When)
+{
+    RECT Rect;
+
+    GetWindowRect(Frame, &Rect);
+    ok(Rect.left >= Work->left && Rect.top >= Work->top && Rect.right <= Work->right && Rect.bottom <= Work->bottom,
+       "%s: the window is at (%ld,%ld)-(%ld,%ld), the work area is (%ld,%ld)-(%ld,%ld)\n", When,
+       Rect.left, Rect.top, Rect.right, Rect.bottom, Work->left, Work->top, Work->right, Work->bottom);
+}
+
+static VOID
+CheckSmallSize(VOID)
+{
+    PROCESS_INFORMATION Process;
+    MINMAXINFO Info;
+    RECT Rect;
+    int Children = 0;
+
+    if (!Start(&Process))
+        return;
     if (Frame)
     {
         ZeroMemory(&Info, sizeof(Info));
@@ -95,8 +119,113 @@ START_TEST(small_screen)
         EnumChildWindows(Frame, CheckChild, (LPARAM)&Children);
         ok(Children == 2, "%d visible children, expected the page and the search box\n", Children);
     }
-    TerminateProcess(Process.hProcess, 0);
-    WaitForSingleObject(Process.hProcess, INFINITE);
-    CloseHandle(Process.hThread);
-    CloseHandle(Process.hProcess);
+    Stop(&Process);
+}
+
+static VOID
+CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width, LONG Height, BOOL Fits)
+{
+    PROCESS_INFORMATION Process;
+    WINDOWPLACEMENT Saved = { sizeof(Saved) };
+    WINDOWPLACEMENT Current = { sizeof(Current) };
+    LONG Error;
+
+    Saved.showCmd = SW_SHOWNORMAL;
+    SetRect(&Saved.rcNormalPosition, Left, Top, Left + Width, Top + Height);
+    Error = RegSetValueExW(Key, L"Placement", 0, REG_BINARY, (const BYTE *)&Saved, sizeof(Saved));
+    ok_long(Error, ERROR_SUCCESS);
+    if (!Start(&Process))
+        return;
+    if (Frame)
+    {
+        CheckInside(Work, Fits ? "a saved window that fits" : "a saved window that does not fit");
+        ok(GetWindowPlacement(Frame, &Current), "GetWindowPlacement failed, error %lu\n", GetLastError());
+        if (Fits)
+        {
+            ok(EqualRect(&Current.rcNormalPosition, &Saved.rcNormalPosition), "the window moved to (%ld,%ld)-(%ld,%ld)\n",
+               Current.rcNormalPosition.left, Current.rcNormalPosition.top,
+               Current.rcNormalPosition.right, Current.rcNormalPosition.bottom);
+        }
+    }
+    Stop(&Process);
+}
+
+static VOID
+CheckChanges(const RECT *Work)
+{
+    PROCESS_INFORMATION Process;
+    WINDOWPLACEMENT Placement = { sizeof(Placement) };
+    LONG Height = Work->bottom - Work->top + 8;
+
+    if (!Start(&Process))
+        return;
+    if (Frame)
+    {
+        ShowWindow(Frame, SW_SHOWNORMAL);
+        SetWindowPos(Frame, NULL, Work->left, Work->top, 640, Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(Frame, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)));
+        CheckInside(Work, "after a display change");
+
+        SetWindowPos(Frame, NULL, Work->left, Work->top, 640, Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        SendMessageW(Frame, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+        CheckInside(Work, "after a work area change");
+
+        SetWindowPos(Frame, NULL, Work->left, Work->top, 640, Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(Frame, SW_MAXIMIZE);
+        ok(IsZoomed(Frame), "the window is not maximized\n");
+        ok(GetWindowPlacement(Frame, &Placement), "GetWindowPlacement failed, error %lu\n", GetLastError());
+        ok_long(Placement.rcNormalPosition.bottom - Placement.rcNormalPosition.top, Height);
+        ShowWindow(Frame, SW_RESTORE);
+        ok(!IsZoomed(Frame), "the window is still maximized\n");
+        CheckInside(Work, "after restoring a maximized window");
+    }
+    Stop(&Process);
+}
+
+START_TEST(small_screen)
+{
+    BYTE Backup[256];
+    DWORD Size = sizeof(Backup), Type;
+    LONG Error, Width, Height;
+    HKEY Key;
+    RECT Work;
+    HDC Screen = GetDC(NULL);
+    int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
+
+    ReleaseDC(NULL, Screen);
+    if (Dpi != 96)
+    {
+        skip("the sizes are for 96 DPI, this desktop has %d\n", Dpi);
+        return;
+    }
+    CheckSmallSize();
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\ReactOS\\TaskMgr11", 0, NULL, 0,
+                            KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error != ERROR_SUCCESS)
+        return;
+    Error = RegQueryValueExW(Key, L"Placement", NULL, &Type, Backup, &Size);
+    if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
+    {
+        skip("the saved window cannot be kept, error %ld\n", Error);
+        RegCloseKey(Key);
+        return;
+    }
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    Width = Work.right - Work.left;
+    Height = Work.bottom - Work.top;
+
+    CheckSavedPlacement(Key, &Work, 0, 0, 640, min(432, Height), TRUE);
+    CheckSavedPlacement(Key, &Work, 0, 0, Width + 200, Height + 100, FALSE);
+    CheckSavedPlacement(Key, &Work, Width - 200, Height - 100, 640, min(432, Height), FALSE);
+    CheckSavedPlacement(Key, &Work, 0, 0, 100, 50, FALSE);
+    CheckChanges(&Work);
+
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(Key, L"Placement", 0, Type, Backup, Size);
+    else
+        Error = RegDeleteValueW(Key, L"Placement");
+    ok_long(Error, ERROR_SUCCESS);
+    RegCloseKey(Key);
 }

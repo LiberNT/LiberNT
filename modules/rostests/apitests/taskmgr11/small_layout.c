@@ -28,6 +28,13 @@ CheckRail(int ClientHeight, int Dpi)
     ok(TmRailGlyphHalf(Smallest, MulDiv(8, Dpi, 96)) >= 8, "%d px at %d DPI: the glyphs are too small\n", ClientHeight, Dpi);
 }
 
+static void
+CheckSpan(LONG Start, LONG End, int Low, int High, LONG NewStart, LONG NewEnd)
+{
+    TmFitSpan(&Start, &End, 640, Low, High);
+    ok(Start == NewStart && End == NewEnd, "got %ld-%ld in %d-%d, expected %ld-%ld\n", Start, End, Low, High, NewStart, NewEnd);
+}
+
 START_TEST(small_layout)
 {
     static const int Widths[] = { 320, 120, 80, 110, 100, 100 };
@@ -37,6 +44,13 @@ START_TEST(small_layout)
     ok_int(TmFrameSize(640, 1920), 640);
     ok_int(TmFrameSize(640, 600), 600);
     ok_int(TmFrameSize(640, 0), 640);
+
+    CheckSpan(100, 740, 0, 1280, 100, 740);
+    CheckSpan(0, 904, 0, 640, 0, 640);
+    CheckSpan(900, 1540, 0, 1280, 640, 1280);
+    CheckSpan(5000, 5904, -640, 0, -640, 0);
+    CheckSpan(-5000, -4000, 48, 1920, 48, 1048);
+    CheckSpan(10, 5, 0, 1280, 10, 650);
 
     TmRailItemSpan(-1, 8, 560, 96, &Top, &Bottom);
     ok(Top == 4 && Bottom == 40, "menu button at %d-%d\n", Top, Bottom);
