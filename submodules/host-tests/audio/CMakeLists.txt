@@ -4,6 +4,12 @@ add_executable(rpi_hdmi_resources_test rpi-hdmi-resources-test.c)
 add_test(NAME audio.rpi_hdmi_resources COMMAND rpi_hdmi_resources_test)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME audio.sysaudio_device_entry
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sysaudio-device-entry-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
     foreach(BAG_CASE list_lock allocate)
         add_test(NAME audio.ks_object_bag.${BAG_CASE}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ks-object-bag-test.py
