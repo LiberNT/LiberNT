@@ -33,7 +33,8 @@ typedef uint32_t ULONG;
 typedef int32_t NTSTATUS;
 typedef struct { int Signaled; } KEVENT, *PKEVENT;
 typedef struct { int SharedOwners; } ERESOURCE, *PERESOURCE;
-typedef struct { ULONG Flags; } VFAT_IRP_CONTEXT, *PVFAT_IRP_CONTEXT;
+typedef struct { struct { NTSTATUS Status; } IoStatus; } IRP, *PIRP;
+typedef struct { ULONG Flags; PIRP Irp; } VFAT_IRP_CONTEXT, *PVFAT_IRP_CONTEXT;
 typedef VOID (*PFSRTL_STACK_OVERFLOW_ROUTINE)(PVOID, PKEVENT);
 #define TRUE 1
 #define FALSE 0
@@ -76,7 +77,8 @@ fixture += function(rw, "VfatStackOverflowRead") + function(rw, "VfatPostRead")
 fixture += r"""
 int main(void)
 {
-    VFAT_IRP_CONTEXT Context = { 0 };
+    IRP Irp = { { 0 } };
+    VFAT_IRP_CONTEXT Context = { 0, &Irp };
 
     Case = "posted read";
     VfatPostRead(&Context, &FcbResource, FALSE);
