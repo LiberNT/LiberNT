@@ -1125,36 +1125,151 @@ AcpiOsRemoveInterruptHandler (
     return AE_OK;
 }
 
+/*
+ * GAS registers in system memory (PM1, GPE blocks, the reset and sleep
+ * registers) are physical addresses. A page used once stays mapped: ACPICA
+ * also reads them from the SCI handler, where nothing can be mapped.
+ */
+#define ACPI_OSL_REGISTER_PAGES 32
+
+typedef struct _ACPI_OSL_REGISTER_PAGE
+{
+    ULONGLONG Page;
+    PUCHAR Base;
+} ACPI_OSL_REGISTER_PAGE;
+
+static ACPI_OSL_REGISTER_PAGE AcpiOslRegisterPages[ACPI_OSL_REGISTER_PAGES];
+static volatile LONG AcpiOslRegisterPageCount;
+static KSPIN_LOCK AcpiOslRegisterPageLock;
+
+static PUCHAR
+AcpiOslFindRegisterPage(
+    ULONGLONG Page)
+{
+    LONG Count = InterlockedCompareExchange(&AcpiOslRegisterPageCount, 0, 0);
+    LONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (AcpiOslRegisterPages[Index].Page == Page)
+            return AcpiOslRegisterPages[Index].Base;
+    }
+    return NULL;
+}
+
+/* Returns the register's virtual address; *Temporary means unmap it after the access */
+static PVOID
+AcpiOslMapRegister(
+    ACPI_PHYSICAL_ADDRESS Address,
+    UINT32 Width,
+    PBOOLEAN Temporary)
+{
+    ULONGLONG Page = (ULONGLONG)Address & ~(ULONGLONG)(PAGE_SIZE - 1);
+    ULONG Offset = (ULONG)((ULONGLONG)Address & (PAGE_SIZE - 1));
+    PHYSICAL_ADDRESS Physical;
+    PUCHAR Base, Found;
+    KIRQL OldIrql;
+    LONG Count;
+
+    *Temporary = FALSE;
+    if (Offset + Width / 8 > PAGE_SIZE)
+        return NULL;
+
+    Found = AcpiOslFindRegisterPage(Page);
+    if (Found)
+        return Found + Offset;
+
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
+        return NULL;
+
+    Physical.QuadPart = Page;
+    Base = MmMapIoSpace(Physical, PAGE_SIZE, MmNonCached);
+    if (!Base)
+        return NULL;
+
+    KeAcquireSpinLock(&AcpiOslRegisterPageLock, &OldIrql);
+    Found = AcpiOslFindRegisterPage(Page);
+    Count = AcpiOslRegisterPageCount;
+    if (!Found && Count < ACPI_OSL_REGISTER_PAGES)
+    {
+        AcpiOslRegisterPages[Count].Page = Page;
+        AcpiOslRegisterPages[Count].Base = Base;
+        /* The entry is complete before the count shows it */
+        InterlockedExchange(&AcpiOslRegisterPageCount, Count + 1);
+        Found = Base;
+        Base = NULL;
+    }
+    KeReleaseSpinLock(&AcpiOslRegisterPageLock, OldIrql);
+
+    if (Found)
+    {
+        if (Base)
+            MmUnmapIoSpace(Base, PAGE_SIZE);
+        return Found + Offset;
+    }
+
+    /* No room left to keep it: map it for this access only */
+    *Temporary = TRUE;
+    return Base + Offset;
+}
+
+static VOID
+AcpiOslUnmapRegister(
+    PVOID Register,
+    BOOLEAN Temporary)
+{
+    if (Temporary)
+        MmUnmapIoSpace(PAGE_ALIGN(Register), PAGE_SIZE);
+}
+
 ACPI_STATUS
 AcpiOsReadMemory (
     ACPI_PHYSICAL_ADDRESS   Address,
     UINT64                  *Value,
     UINT32                  Width)
 {
+    PVOID Register;
+    BOOLEAN Temporary;
+
     DPRINT("AcpiOsReadMemory %p\n", Address);
+    if (Width != 8 && Width != 16 && Width != 32 && Width != 64)
+    {
+        DPRINT1("AcpiOsReadMemory got bad width: %d\n",Width);
+        return (AE_BAD_PARAMETER);
+    }
+
+    /* Address is physical, as for AcpiOsMapMemory */
+    Register = AcpiOslMapRegister(Address, Width, &Temporary);
+    if (!Register)
+    {
+        DPRINT1("AcpiOsReadMemory cannot map 0x%I64x\n", (ULONGLONG)Address);
+        return (AE_NO_MEMORY);
+    }
+
     switch (Width)
     {
     case 8:
-        *Value = (*(PUCHAR)(ULONG_PTR)Address);
+        *Value = READ_REGISTER_UCHAR((PUCHAR)Register);
         break;
 
     case 16:
-        *Value = (*(PUSHORT)(ULONG_PTR)Address);
+        *Value = READ_REGISTER_USHORT((PUSHORT)Register);
         break;
 
     case 32:
-        *Value = (*(PULONG)(ULONG_PTR)Address);
-        break;
-
-    case 64:
-        *Value = (*(PULONGLONG)(ULONG_PTR)Address);
+        *Value = READ_REGISTER_ULONG((PULONG)Register);
         break;
 
     default:
-        DPRINT1("AcpiOsReadMemory got bad width: %d\n",Width);
-        return (AE_BAD_PARAMETER);
+#if defined(_WIN64)
+        *Value = READ_REGISTER_ULONG64((PULONG64)Register);
+#else
+        *Value = *(volatile ULONGLONG *)Register;
+#endif
         break;
     }
+
+    AcpiOslUnmapRegister(Register, Temporary);
     return (AE_OK);
 }
 
@@ -1164,31 +1279,48 @@ AcpiOsWriteMemory (
     UINT64                  Value,
     UINT32                  Width)
 {
+    PVOID Register;
+    BOOLEAN Temporary;
+
     DPRINT("AcpiOsWriteMemory %p\n", Address);
+    if (Width != 8 && Width != 16 && Width != 32 && Width != 64)
+    {
+        DPRINT1("AcpiOsWriteMemory got bad width: %d\n",Width);
+        return (AE_BAD_PARAMETER);
+    }
+
+    /* Address is physical, as for AcpiOsMapMemory */
+    Register = AcpiOslMapRegister(Address, Width, &Temporary);
+    if (!Register)
+    {
+        DPRINT1("AcpiOsWriteMemory cannot map 0x%I64x\n", (ULONGLONG)Address);
+        return (AE_NO_MEMORY);
+    }
+
     switch (Width)
     {
     case 8:
-        *(PUCHAR)(ULONG_PTR)Address = Value;
+        WRITE_REGISTER_UCHAR((PUCHAR)Register, (UCHAR)Value);
         break;
 
     case 16:
-        *(PUSHORT)(ULONG_PTR)Address = Value;
+        WRITE_REGISTER_USHORT((PUSHORT)Register, (USHORT)Value);
         break;
 
     case 32:
-        *(PULONG)(ULONG_PTR)Address = Value;
-        break;
-
-    case 64:
-        *(PULONGLONG)(ULONG_PTR)Address = Value;
+        WRITE_REGISTER_ULONG((PULONG)Register, (ULONG)Value);
         break;
 
     default:
-        DPRINT1("AcpiOsWriteMemory got bad width: %d\n",Width);
-        return (AE_BAD_PARAMETER);
+#if defined(_WIN64)
+        WRITE_REGISTER_ULONG64((PULONG64)Register, Value);
+#else
+        *(volatile ULONGLONG *)Register = Value;
+#endif
         break;
     }
 
+    AcpiOslUnmapRegister(Register, Temporary);
     return (AE_OK);
 }
 
