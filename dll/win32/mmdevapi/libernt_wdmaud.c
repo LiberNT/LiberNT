@@ -1475,6 +1475,42 @@ static BOOL is_float_format(const WAVEFORMATEX *fmt)
     return IsEqualGUID(&ext->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
 }
 
+BOOL reactos_is_passthrough_format(const WAVEFORMATEX *fmt, GUID *subtype)
+{
+    const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)fmt;
+    GUID base = KSDATAFORMAT_SUBTYPE_PCM, format;
+
+    assert(fmt);
+    if (fmt->wFormatTag == WAVE_FORMAT_DOLBY_AC3_SPDIF || fmt->wFormatTag == WAVE_FORMAT_WMASPDIF)
+    {
+        format = base;
+        format.Data1 = fmt->wFormatTag;
+    }
+    else if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt->cbSize >= sizeof(*ext) - sizeof(ext->Format))
+    {
+        format = ext->SubFormat;
+    }
+    else
+    {
+        return FALSE;
+    }
+
+    /* IEC 61937 subtypes are wave tags or the 0cea family of ksmedia.h */
+    if (format.Data2 != 0x0cea &&
+        (format.Data2 || (format.Data1 != WAVE_FORMAT_DOLBY_AC3_SPDIF && format.Data1 != WAVE_FORMAT_WMASPDIF &&
+                          format.Data1 != WAVE_FORMAT_DTS)))
+        return FALSE;
+    base.Data1 = format.Data1;
+    base.Data2 = format.Data2;
+    if (!IsEqualGUID(&base, &format) || fmt->wBitsPerSample != 16 || (fmt->nChannels != 2 && fmt->nChannels != 8) ||
+        !fmt->nSamplesPerSec || fmt->nSamplesPerSec > 192000 || fmt->nBlockAlign != fmt->nChannels * 2 ||
+        fmt->nAvgBytesPerSec != fmt->nSamplesPerSec * fmt->nBlockAlign)
+        return FALSE;
+    if (subtype)
+        *subtype = format;
+    return TRUE;
+}
+
 static HRESULT validate_pcm_format(const WAVEFORMATEX *fmt)
 {
     WORD valid_bits;
@@ -1547,6 +1583,19 @@ static HRESULT shared_render_client_padding(struct reactos_stream *stream, UINT3
     return hr;
 }
 
+static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst, const WAVEFORMATEX *src);
+
+static BOOL pin_accepts_format(EDataFlow flow, DWORD index, const WAVEFORMATEX *fmt)
+{
+    WDMAUD_DEVICE_INFO info;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    copy_wdmaud_format(&info.u.WaveFormatExtensible, fmt);
+    return wdmaud_ioctl(IOCTL_QUERY_WAVE_FORMAT, &info);
+}
+
 static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFORMATEX *fmt)
 {
     WDMAUD_DEVICE_INFO caps;
@@ -1556,7 +1605,7 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
     HRESULT hr;
     WORD cap_channels;
 
-    if (FAILED(hr = validate_pcm_format(fmt)))
+    if (!reactos_is_passthrough_format(fmt, NULL) && FAILED(hr = validate_pcm_format(fmt)))
         return hr;
 
     flag = RosSoundWaveFormatFieldsToLegacyFlag(fmt->nSamplesPerSec,
@@ -1568,6 +1617,11 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
 
     if (!query_device_caps(parsed_flow, index, &caps))
         return AUDCLNT_E_DEVICE_INVALIDATED;
+
+    if (pin_accepts_format(parsed_flow, index, fmt))
+        return S_OK;
+    if (!is_pcm_format(fmt))
+        return AUDCLNT_E_UNSUPPORTED_FORMAT;
 
     formats = parsed_flow == eCapture ? caps.u.WaveInCaps.dwFormats :
                                         caps.u.WaveOutCaps.dwFormats;
@@ -1609,6 +1663,12 @@ static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst,
         dst->Samples = src_ext->Samples;
         dst->dwChannelMask = src_ext->dwChannelMask;
         dst->SubFormat = src_ext->SubFormat;
+        dst->Format.cbSize = sizeof(*dst) - sizeof(dst->Format);
+    }
+    else if (reactos_is_passthrough_format(src, &dst->SubFormat))
+    {
+        dst->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        dst->Format.cbSize = sizeof(*dst) - sizeof(dst->Format);
     }
 }
 
@@ -5225,7 +5285,8 @@ static NTSTATUS reactos_set_volumes(struct set_volumes_params *params)
         if (volume != 1.0f)
             passthrough = FALSE;
     }
-    stream->volume_passthrough = passthrough;
+    stream->volume_passthrough = passthrough ||
+                                 reactos_is_passthrough_format(&stream->format.Format, NULL);
     LeaveCriticalSection(&stream->lock);
     return STATUS_SUCCESS;
 }
