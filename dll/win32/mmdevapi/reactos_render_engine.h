@@ -22,6 +22,9 @@ struct reactos_render_transport_ops
     BOOL (*queue_frames)(void *transport, const BYTE *data, UINT32 frames);
 };
 
+/* The float format the clients of a shared endpoint write and its loopback clients read */
+void
+reactos_render_engine_format(const WAVEFORMATEXTENSIBLE *device_format, WAVEFORMATEXTENSIBLE *format);
 HRESULT
 reactos_shared_render_create(
     DWORD endpoint_index,

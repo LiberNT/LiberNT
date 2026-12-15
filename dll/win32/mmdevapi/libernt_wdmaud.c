@@ -176,11 +176,12 @@ struct reactos_stream
     BOOL capture_conversion;
     BOOL render_conversion;
     BOOL client_float;
+    BOOL engine_float;
     BOOL capture_locked;
     BOOL render_locked;
     UINT32 render_locked_frames;
     float *channel_volumes;
-    INT32 *render_history;
+    double *render_history;
     BOOL render_history_valid;
     BOOL volume_passthrough;
     struct reactos_endpoint_volume_state endpoint_volume;
@@ -2238,23 +2239,37 @@ static BOOL ensure_render_conversion_buffer(struct reactos_stream *stream, UINT3
     return ensure_frame_buffer(&stream->render_conversion_buffer, &stream->render_conversion_buffer_alloc_frames, frames, stream->frame_size);
 }
 
-static INT32 read_render_sample(const struct reactos_stream *stream,
-                                const BYTE *data)
+static double read_render_sample(const struct reactos_stream *stream,
+                                 const BYTE *data)
 {
     float sample;
 
     if (!stream->client_float)
         return read_pcm_sample(data, stream->format.Format.wBitsPerSample,
-                               stream->format.Samples.wValidBitsPerSample);
+                               stream->format.Samples.wValidBitsPerSample) / 2147483648.0;
 
     memcpy(&sample, data, sizeof(sample));
-    if (sample != sample)
-        return 0;
-    if (sample >= 1.0f)
-        return 0x7fffffff;
-    if (sample <= -1.0f)
-        return (-2147483647 - 1);
-    return (INT32)(sample * 2147483647.0f);
+    return sample == sample ? sample : 0.0;
+}
+
+static void write_stream_sample(const WAVEFORMATEXTENSIBLE *format, BOOL is_float, BYTE *data, double value)
+{
+    float sample = (float)value;
+
+    if (is_float)
+    {
+        memcpy(data, &sample, sizeof(sample));
+        return;
+    }
+    value *= 2147483648.0;
+    write_pcm_sample(data, format->Format.wBitsPerSample, format->Samples.wValidBitsPerSample,
+                     value >= 2147483647.0 ? 0x7fffffff :
+                     value <= -2147483648.0 ? -2147483647 - 1 : (INT32)value);
+}
+
+static UINT render_output_sample_size(const struct reactos_stream *stream)
+{
+    return stream->engine_float ? sizeof(float) : stream->device_format.Format.wBitsPerSample / 8;
 }
 
 static void apply_render_volume(struct reactos_stream *stream, BYTE *data,
@@ -2331,8 +2346,7 @@ static void convert_render_frames(const struct reactos_stream *stream,
                                   BYTE *destination)
 {
     UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size =
-        stream->device_format.Format.wBitsPerSample / 8;
+    UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame;
     WORD channel;
 
@@ -2349,18 +2363,16 @@ static void convert_render_frames(const struct reactos_stream *stream,
         {
             WORD first = 0, second = 0;
             UINT count = render_channel_sources(stream, channel, &first, &second);
-            INT32 sample = 0;
+            double sample = 0;
 
             if (count == 1)
                 sample = read_render_sample(stream, source_frame + first * source_sample_size);
             else if (count == 2)
-                sample = (INT32)(((INT64)read_render_sample(stream, source_frame + first * source_sample_size) +
-                                  read_render_sample(stream, source_frame + second * source_sample_size)) / 2);
+                sample = (read_render_sample(stream, source_frame + first * source_sample_size) +
+                          read_render_sample(stream, source_frame + second * source_sample_size)) / 2;
 
-            write_pcm_sample(destination_frame + channel * destination_sample_size,
-                             stream->device_format.Format.wBitsPerSample,
-                             stream->device_format.Samples.wValidBitsPerSample,
-                             sample);
+            write_stream_sample(&stream->device_format, stream->engine_float,
+                                destination_frame + channel * destination_sample_size, sample);
         }
     }
 }
@@ -2373,7 +2385,7 @@ static UINT32 resample_render_frames(struct reactos_stream *stream, const BYTE *
     UINT32 source_rate = stream->format.Format.nSamplesPerSec;
     UINT32 destination_rate = stream->device_format.Format.nSamplesPerSec;
     UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size = stream->device_format.Format.wBitsPerSample / 8;
+    UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame, output = 0;
     WORD channel;
     UINT64 phase = stream->resample_offset;
@@ -2398,18 +2410,19 @@ static UINT32 resample_render_frames(struct reactos_stream *stream, const BYTE *
             {
                 WORD sources[2] = {0, 0};
                 UINT count = render_channel_sources(stream, channel, &sources[0], &sources[1]);
-                INT64 sum = 0;
+                double sum = 0;
                 UINT index;
 
                 for (index = 0; index < count; ++index)
                 {
-                    INT32 current = read_render_sample(stream, input + sources[index] * source_sample_size);
-                    INT64 previous = stream->render_history[sources[index]];
+                    double current = read_render_sample(stream, input + sources[index] * source_sample_size);
+                    double previous = stream->render_history[sources[index]];
 
-                    sum += previous + ((INT64)current - previous) * (INT64)(destination_rate - phase) / destination_rate;
+                    sum += previous + (current - previous) * (double)(destination_rate - phase) / destination_rate;
                 }
 
-                write_pcm_sample(output_frame + channel * destination_sample_size, stream->device_format.Format.wBitsPerSample, stream->device_format.Samples.wValidBitsPerSample, count ? (INT32)(sum / count) : 0);
+                write_stream_sample(&stream->device_format, stream->engine_float, output_frame + channel * destination_sample_size,
+                                    count ? sum / count : 0);
             }
         }
         for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
@@ -3498,6 +3511,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     REFERENCE_TIME def_period;
     BOOL capture_conversion = FALSE;
     BOOL render_conversion = FALSE;
+    BOOL engine_float = FALSE;
     BOOL shared_render;
     BOOL exclusive_event;
     BOOL loopback;
@@ -3530,8 +3544,13 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
             params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
             return STATUS_SUCCESS;
         }
-        conversion = !is_pcm_format(params->fmt) ||
-                     !format_fields_match(params->fmt, &mix.Format);
+        engine_float = shared_render || loopback;
+        if (engine_float)
+            conversion = !is_float_format(params->fmt) || params->fmt->nChannels != mix.Format.nChannels ||
+                         params->fmt->nSamplesPerSec != mix.Format.nSamplesPerSec;
+        else
+            conversion = !is_pcm_format(params->fmt) ||
+                         !format_fields_match(params->fmt, &mix.Format);
         render_conversion = shared_render && conversion;
         capture_conversion = !shared_render && conversion;
     }
@@ -3568,8 +3587,8 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         goto failed;
     }
     copy_wdmaud_format(&stream->format, params->fmt);
-    stream->channel_volumes = (float *)(stream + 1);
-    stream->render_history = (INT32 *)(stream->channel_volumes + params->fmt->nChannels);
+    stream->render_history = (double *)(stream + 1);
+    stream->channel_volumes = (float *)(stream->render_history + params->fmt->nChannels);
     stream->volume_passthrough = TRUE;
     for (i = 0; i < params->fmt->nChannels; ++i)
         stream->channel_volumes[i] = 1.0f;
@@ -3577,10 +3596,12 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     stream->frame_size = params->fmt->nBlockAlign;
     stream->device_frame_size = stream->frame_size;
     stream->client_float = is_float_format(params->fmt);
-    if (shared_render || capture_conversion || render_conversion)
+    stream->engine_float = engine_float;
+    if (engine_float || capture_conversion || render_conversion)
     {
         copy_wdmaud_format(&stream->device_format, &mix.Format);
-        stream->device_frame_size = stream->device_format.Format.nBlockAlign;
+        stream->device_frame_size = engine_float ? stream->device_format.Format.nChannels * sizeof(float) :
+                                                   stream->device_format.Format.nBlockAlign;
         stream->capture_conversion = capture_conversion;
         stream->render_conversion = render_conversion;
     }
@@ -3652,7 +3673,10 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     }
     else if (flow == eCapture && params->share == AUDCLNT_SHAREMODE_SHARED)
     {
-        hr = reactos_shared_capture_create(stream->index, loopback, &mix, loopback ? NULL : &shared_capture_transport_ops,
+        WAVEFORMATEXTENSIBLE engine_format;
+
+        reactos_render_engine_format(&mix, &engine_format);
+        hr = reactos_shared_capture_create(stream->index, loopback, loopback ? &engine_format : &mix, loopback ? NULL : &shared_capture_transport_ops,
                                            &stream->shared_capture);
         if (FAILED(hr))
         {
@@ -4600,15 +4624,23 @@ static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
         data[byte_index] &= (BYTE)(0xffu << unused_bits);
 }
 
+static double read_device_sample(const struct reactos_stream *stream, const BYTE *data)
+{
+    float sample;
+
+    if (!stream->engine_float)
+        return read_pcm_sample(data, stream->device_format.Format.wBitsPerSample,
+                               stream->device_format.Samples.wValidBitsPerSample) / 2147483648.0;
+
+    memcpy(&sample, data, sizeof(sample));
+    return sample;
+}
+
 static UINT32 convert_capture_frames(struct reactos_stream *stream, const BYTE *source, UINT32 source_frames, BYTE *destination, UINT32 destination_capacity)
 {
     const WAVEFORMATEX *source_format = &stream->device_format.Format;
     const WAVEFORMATEX *destination_format = &stream->format.Format;
-    WORD source_valid_bits =
-        stream->device_format.Samples.wValidBitsPerSample;
-    WORD destination_valid_bits =
-        stream->format.Samples.wValidBitsPerSample;
-    UINT source_sample_size = source_format->wBitsPerSample / 8;
+    UINT source_sample_size = render_output_sample_size(stream);
     UINT destination_sample_size = destination_format->wBitsPerSample / 8;
     UINT64 offset = stream->resample_offset;
     UINT32 source_index, destination_frames = 0;
@@ -4620,38 +4652,30 @@ static UINT32 convert_capture_frames(struct reactos_stream *stream, const BYTE *
         BYTE *destination_frame;
 
         source_index = (UINT32)(offset / destination_format->nSamplesPerSec);
-        source_frame = source + source_index * source_format->nBlockAlign;
+        source_frame = source + source_index * stream->device_frame_size;
         destination_frame = destination + destination_frames * destination_format->nBlockAlign;
 
         for (channel = 0; channel < destination_format->nChannels; ++channel)
         {
-            INT32 sample;
+            double sample;
 
             if (destination_format->nChannels == 1 && source_format->nChannels > 1)
             {
-                LONGLONG total = 0;
+                double total = 0;
                 WORD source_channel;
 
                 for (source_channel = 0; source_channel < source_format->nChannels; ++source_channel)
-                    total += read_pcm_sample(source_frame + source_channel * source_sample_size, source_format->wBitsPerSample, source_valid_bits);
-                sample = (INT32)(total / source_format->nChannels);
+                    total += read_device_sample(stream, source_frame + source_channel * source_sample_size);
+                sample = total / source_format->nChannels;
             }
             else
             {
                 WORD source_channel = source_format->nChannels == 1 ? 0 : min(channel, source_format->nChannels - 1);
-                sample = read_pcm_sample(source_frame + source_channel * source_sample_size, source_format->wBitsPerSample, source_valid_bits);
+                sample = read_device_sample(stream, source_frame + source_channel * source_sample_size);
             }
 
-            if (stream->client_float)
-            {
-                float value = (float)sample / 2147483648.0f;
-
-                memcpy(destination_frame + channel * destination_sample_size, &value, sizeof(value));
-            }
-            else
-            {
-                write_pcm_sample(destination_frame + channel * destination_sample_size, destination_format->wBitsPerSample, destination_valid_bits, sample);
-            }
+            write_stream_sample(&stream->format, stream->client_float,
+                                destination_frame + channel * destination_sample_size, sample);
         }
 
         ++destination_frames;
