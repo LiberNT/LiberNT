@@ -15,20 +15,30 @@ static inline int TmFrameSize(int wanted, int available)
     return (available > 0 && wanted > available) ? available : wanted;
 }
 
-static inline int TmRailItemPitch(int available, int count, int pitch)
+/* Index -1 is the menu button and index count is Settings, pinned to the bottom */
+static inline void TmRailItemSpan(int index, int count, int height, int dpi, int *top, int *bottom)
 {
-    int fitted = count > 0 ? available / count : pitch;
-    if (fitted > pitch) fitted = pitch;
-    return fitted < 1 ? 1 : fitted;
-}
+    int pages = MulDiv(46, dpi, 96), pitch = MulDiv(40, dpi, 96), gap = MulDiv(4, dpi, 96);
+    int settings = height - MulDiv(8, dpi, 96) - MulDiv(36, dpi, 96);
+    int fitted = (settings - pages) / count;
 
-static inline void TmRailItemSpan(int index, int count, int top, int bottom, int pitch, int gap,
-                                  int *itemTop, int *itemBottom)
-{
-    int fitted = TmRailItemPitch(bottom - top, count, pitch);
+    if (fitted < MulDiv(28, dpi, 96))
+    {
+        fitted = height / (count + 2);
+        *top = (index + 1) * fitted;
+    }
+    else
+    {
+        if (fitted > pitch) fitted = pitch;
+        *top = pages + index * fitted;
+        if (index < 0 || index == count)
+        {
+            fitted = pitch;
+            *top = index < 0 ? gap : settings;
+        }
+    }
     if (gap > fitted / 8) gap = fitted / 8;
-    *itemTop = top + index * fitted;
-    *itemBottom = *itemTop + fitted - gap;
+    *bottom = *top + fitted - gap;
 }
 
 static inline int TmRailGlyphHalf(int itemHeight, int half)
