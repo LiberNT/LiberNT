@@ -10,6 +10,7 @@ extern void func_storagestat(void);
 extern void func_uninitquit(void);
 
 extern void func_CancelObject(void);
+extern void func_CategoryDescription(void);
 extern void func_ClassLoadError(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "uninitquit", func_uninitquit },
 
     { "CancelObject", func_CancelObject },
+    { "CategoryDescription", func_CategoryDescription },
     { "ClassLoadError", func_ClassLoadError },
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },

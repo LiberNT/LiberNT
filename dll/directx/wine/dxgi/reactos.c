@@ -137,7 +137,7 @@ HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUI
     return DXGI_ERROR_NOT_FOUND;
 }
 
-BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name)
+static BOOL dxgi_get_wddm_display_state(const WCHAR *device_name, DWORD *state)
 {
     DISPLAY_DEVICEW device;
     DWORD i;
@@ -147,11 +147,28 @@ BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name)
     for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
     {
         if (!lstrcmpiW(device.DeviceName, device_name))
-            return !(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+        {
+            *state = device.StateFlags;
+            return TRUE;
+        }
         memset(&device, 0, sizeof(device));
         device.cb = sizeof(device);
     }
     return FALSE;
+}
+
+BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name)
+{
+    DWORD state;
+
+    return dxgi_get_wddm_display_state(device_name, &state) && !(state & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+}
+
+BOOL dxgi_wddm_display_is_primary(const WCHAR *device_name)
+{
+    DWORD state;
+
+    return dxgi_get_wddm_display_state(device_name, &state) && (state & DISPLAY_DEVICE_PRIMARY_DEVICE);
 }
 
 HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name)

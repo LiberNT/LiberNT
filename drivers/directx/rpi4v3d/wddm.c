@@ -1803,6 +1803,8 @@ V3dQuery(PVOID Context, CONST DXGKARG_QUERYADAPTERINFO *Query)
         .HighestAcceptableAddress.QuadPart = MAXULONG,
         .WDDMVersion = DXGKDDI_WDDMv2,
         .SchedulingCaps.MultiEngineAware = TRUE,
+        .MemoryManagementCaps.VirtualAddressingSupported = TRUE,
+        .MemoryManagementCaps.GpuMmuSupported = TRUE,
         .GpuEngineTopology.NbAsymetricProcessingNodes = V3D42_NODE_COUNT,
     };
     if (!Context || !Query) return STATUS_INVALID_PARAMETER;

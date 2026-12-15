@@ -33,6 +33,7 @@ extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
 extern void func_TokenLogonSid(void);
 extern void func_LogonUserExEx(void);
+extern void func_LogonUserGroups(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
 extern void func_LocalSystemPrivileges(void);
@@ -50,6 +51,7 @@ extern void func_QueryServiceConfig2(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDamagedHive(void);
 extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
 extern void func_RegEnumValueW(void);
@@ -141,6 +143,7 @@ const struct test winetest_testlist[] =
     { "LogonSessionEnd", func_LogonSessionEnd },
     { "TokenLogonSid", func_TokenLogonSid },
     { "LogonUserExEx", func_LogonUserExEx },
+    { "LogonUserGroups", func_LogonUserGroups },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
@@ -158,6 +161,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDamagedHive", func_RegDamagedHive },
     { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
     { "RegEnumValueW", func_RegEnumValueW },

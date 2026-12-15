@@ -298,6 +298,7 @@ extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
 extern void func_WideCharToMultiByte(void);
+extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
 extern void func_Wow64GetThreadContext(void);
 extern void func_Wow64ChildProcess(void);
@@ -612,6 +613,7 @@ const struct test winetest_testlist[] =
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
     { "WideCharToMultiByte",         func_WideCharToMultiByte },
+    { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },
     { "Wow64ChildProcess",           func_Wow64ChildProcess },
     { "Wow64GetThreadContext",       func_Wow64GetThreadContext },

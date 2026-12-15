@@ -1326,6 +1326,10 @@ static cab_LONG fdi_Zipinflate_dynamic(fdi_decomp_state *decomp_state)
       fdi_Ziphuft_free(CAB(fdi), tl);
     return i;                   /* incomplete code set */
   }
+#ifdef __REACTOS__
+  if (!tl)
+    return 1;                   /* no code at all */
+#endif
 
   /* read in literal and distance code lengths */
   n = nl + nd;
@@ -1388,6 +1392,10 @@ static cab_LONG fdi_Zipinflate_dynamic(fdi_decomp_state *decomp_state)
       fdi_Ziphuft_free(CAB(fdi), tl);
     return i;                   /* incomplete code set */
   }
+#ifdef __REACTOS__
+  if (!tl)
+    return 1;                   /* no code at all */
+#endif
   bd = ZIPDBITS;
 #ifdef __REACTOS__
   td = NULL;
@@ -1530,6 +1538,10 @@ static int QTMfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state)
   }
 
   while (togo > 0) {
+#ifdef __REACTOS__
+    /* the bit buffer is at most four bytes ahead */
+    if (inpos > CAB(inbuf) + inlen + 4) return DECR_ILLEGALDATA;
+#endif
     GET_SYMBOL(model7, selector);
     switch (selector) {
     case 0:
@@ -1578,6 +1590,9 @@ static int QTMfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state)
 
     /* if this is a match */
     if (selector >= 4) {
+#ifdef __REACTOS__
+      if (match_length > togo || match_offset > window_size) return DECR_ILLEGALDATA;
+#endif
       rundest = window + window_posn;
       togo -= match_length;
 
@@ -1769,6 +1784,10 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
 
       case LZX_BLOCKTYPE_VERBATIM:
         while (this_run > 0) {
+#ifdef __REACTOS__
+          /* the bit buffer is at most four bytes ahead */
+          if (inpos > endinp + 4) return DECR_ILLEGALDATA;
+#endif
           READ_HUFFSYM(MAINTREE, main_element);
 
           if (main_element < LZX_NUM_CHARS) {
@@ -1816,6 +1835,11 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
               R2 = R0; R0 = match_offset;
             }
 
+#ifdef __REACTOS__
+            if (match_length > this_run) return DECR_ILLEGALDATA;
+            /* the repeated offsets can come from the file, and Windows wraps them */
+            if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
+#endif
             rundest = window + window_posn;
             this_run -= match_length;
 
@@ -1843,6 +1867,10 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
 
       case LZX_BLOCKTYPE_ALIGNED:
         while (this_run > 0) {
+#ifdef __REACTOS__
+          /* the bit buffer is at most four bytes ahead */
+          if (inpos > endinp + 4) return DECR_ILLEGALDATA;
+#endif
           READ_HUFFSYM(MAINTREE, main_element);
   
           if (main_element < LZX_NUM_CHARS) {
@@ -1905,6 +1933,11 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
               R2 = R0; R0 = match_offset;
             }
 
+#ifdef __REACTOS__
+            if (match_length > this_run) return DECR_ILLEGALDATA;
+            /* the repeated offsets can come from the file, and Windows wraps them */
+            if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
+#endif
             rundest = window + window_posn;
             this_run -= match_length;
 

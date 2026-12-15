@@ -10,6 +10,7 @@ extern void func_cb_ranges(void);
 extern void func_clear_rules(void);
 extern void func_clip_cull(void);
 extern void func_clip_stages(void);
+extern void func_composition_queue(void);
 extern void func_clear_view(void);
 extern void func_fence_flags(void);
 extern void func_fence_order(void);
@@ -19,6 +20,7 @@ extern void func_format_rules(void);
 extern void func_device_commit(void);
 extern void func_coverage(void);
 extern void func_depth_views(void);
+extern void func_destroy_queued(void);
 extern void func_device_flags(void);
 extern void func_draw_auto(void);
 extern void func_draw_cost(void);
@@ -43,6 +45,8 @@ extern void func_render_formats(void);
 extern void func_sampling(void);
 extern void func_sampling_lod(void);
 extern void func_shader_cache(void);
+extern void func_shader_inputs(void);
+extern void func_shader_methods(void);
 extern void func_hlsl_pow_folding(void);
 extern void func_shared_flags(void);
 extern void func_shared_formats(void);
@@ -106,6 +110,7 @@ const struct test winetest_testlist[] =
     { "clear_rules", func_clear_rules },
     { "clip_cull", func_clip_cull },
     { "clip_stages", func_clip_stages },
+    { "composition_queue", func_composition_queue },
     { "clear_view", func_clear_view },
     { "fence_flags", func_fence_flags },
     { "fence_order", func_fence_order },
@@ -115,6 +120,7 @@ const struct test winetest_testlist[] =
     { "device_commit", func_device_commit },
     { "coverage", func_coverage },
     { "depth_views", func_depth_views },
+    { "destroy_queued", func_destroy_queued },
     { "device_flags", func_device_flags },
     { "draw_auto", func_draw_auto },
     { "draw_cost", func_draw_cost },
@@ -139,6 +145,8 @@ const struct test winetest_testlist[] =
     { "sampling", func_sampling },
     { "sampling_lod", func_sampling_lod },
     { "shader_cache", func_shader_cache },
+    { "shader_inputs", func_shader_inputs },
+    { "shader_methods", func_shader_methods },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "shared_flags", func_shared_flags },
     { "shared_formats", func_shared_formats },

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <tlhelp32.h>
 
 typedef struct {
     DWORD tid;
@@ -651,6 +652,261 @@ void Test_SendInput()
     }
 }
 
+typedef struct
+{
+    HANDLE ReadyEvent;
+    HANDLE SwitchEvent;
+    HANDLE SwitchedEvent;
+    HANDLE ExitEvent;
+    HDESK hdesk;
+    BOOL SwitchResult;
+    DWORD SwitchError;
+} DESKTOP_SWITCH_DATA;
+
+static DWORD WINAPI desktop_switch_proc(void *param)
+{
+    DESKTOP_SWITCH_DATA *sd = param;
+    MSG msg;
+
+    PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE);
+    SetEvent(sd->ReadyEvent);
+    WaitForSingleObject(sd->SwitchEvent, INFINITE);
+    SetLastError(0xdeadbeef);
+    sd->SwitchResult = SetThreadDesktop(sd->hdesk);
+    sd->SwitchError = GetLastError();
+    SetEvent(sd->SwitchedEvent);
+    WaitForSingleObject(sd->ExitEvent, INFINITE);
+    return 0;
+}
+
+static DWORD WINAPI queue_partner_proc(void *param)
+{
+    MSG msg;
+
+    PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE);
+    SetEvent((HANDLE)param);
+    while (GetMessageW(&msg, NULL, 0, 0))
+        DispatchMessageW(&msg);
+    return 0;
+}
+
+static HANDLE StartSwitchThread(DESKTOP_SWITCH_DATA *sd, HDESK hdesk, DWORD *tid)
+{
+    HANDLE hThread;
+
+    memset(sd, 0, sizeof(*sd));
+    sd->hdesk = hdesk;
+    sd->ReadyEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    sd->SwitchEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    sd->SwitchedEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    sd->ExitEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hThread = CreateThread(NULL, 0, desktop_switch_proc, sd, 0, tid);
+    ok(hThread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (hThread)
+        WaitForSingleObject(sd->ReadyEvent, INFINITE);
+    return hThread;
+}
+
+static void SwitchThreadDesktop(DESKTOP_SWITCH_DATA *sd)
+{
+    SetEvent(sd->SwitchEvent);
+    WaitForSingleObject(sd->SwitchedEvent, INFINITE);
+    ok(sd->SwitchResult, "SetThreadDesktop failed, error %lu\n", sd->SwitchError);
+}
+
+static void StopSwitchThread(DESKTOP_SWITCH_DATA *sd, HANDLE hThread)
+{
+    DWORD code = 0xdeadbeef;
+
+    SetEvent(sd->ExitEvent);
+    ok(WaitForSingleObject(hThread, INFINITE) == WAIT_OBJECT_0, "switch thread did not exit\n");
+    ok(GetExitCodeThread(hThread, &code) && code == 0, "switch thread exit code %lu\n", code);
+    CloseHandle(hThread);
+    CloseHandle(sd->ReadyEvent);
+    CloseHandle(sd->SwitchEvent);
+    CloseHandle(sd->SwitchedEvent);
+    CloseHandle(sd->ExitEvent);
+}
+
+void Test_DesktopSwitchAfterAttach()
+{
+    DESKTOP_SWITCH_DATA sd;
+    HANDLE hSwitch, hPartner, hReady;
+    DWORD SwitchTid, PartnerTid, code = 0xdeadbeef;
+    HDESK hdesk;
+    BOOL ret;
+
+    hdesk = CreateDesktopW(L"AttachSwitchDesktop", NULL, NULL, 0, DESKTOP_ALL_ACCESS, NULL);
+    ok(hdesk != NULL, "CreateDesktopW failed, error %lu\n", GetLastError());
+    if (!hdesk)
+        return;
+
+    SetForegroundWindow(data[0].hWnd);
+    ok(GetForegroundWindow() == data[0].hWnd, "hwnd0 is not at the foreground, got 0x%p\n", GetForegroundWindow());
+
+    hSwitch = StartSwitchThread(&sd, hdesk, &SwitchTid);
+    if (hSwitch)
+    {
+        ret = AttachThreadInput(SwitchTid, data[0].tid, TRUE);
+        ok(ret == TRUE, "AttachThreadInput failed, error %lu\n", GetLastError());
+
+        SwitchThreadDesktop(&sd);
+        ok(GetForegroundWindow() == data[0].hWnd,
+           "the attached thread switching desktop changed the foreground to 0x%p\n", GetForegroundWindow());
+
+        SetForegroundWindow(data[0].hWnd);
+        ok(GetForegroundWindow() == data[0].hWnd, "hwnd0 is not at the foreground, got 0x%p\n", GetForegroundWindow());
+
+        StopSwitchThread(&sd, hSwitch);
+
+        ok(GetForegroundWindow() == data[0].hWnd,
+           "the attached thread exiting on another desktop changed the foreground to 0x%p\n", GetForegroundWindow());
+
+        SetLastError(0xdeadbeef);
+        ret = AttachThreadInput(SwitchTid, data[0].tid, FALSE);
+        ok(ret == FALSE, "detaching an exited thread succeeded\n");
+    }
+
+    hReady = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hPartner = CreateThread(NULL, 0, queue_partner_proc, hReady, 0, &PartnerTid);
+    ok(hPartner != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (!hPartner)
+    {
+        CloseHandle(hReady);
+        CloseDesktop(hdesk);
+        return;
+    }
+    WaitForSingleObject(hReady, INFINITE);
+    CloseHandle(hReady);
+
+    hSwitch = StartSwitchThread(&sd, hdesk, &SwitchTid);
+    if (hSwitch)
+    {
+        ret = AttachThreadInput(SwitchTid, PartnerTid, TRUE);
+        ok(ret == TRUE, "AttachThreadInput failed, error %lu\n", GetLastError());
+
+        SwitchThreadDesktop(&sd);
+
+        ret = AttachThreadInput(SwitchTid, PartnerTid, TRUE);
+        ok(ret == FALSE, "AttachThreadInput across desktops succeeded\n");
+
+        SetLastError(0xdeadbeef);
+        ret = AttachThreadInput(SwitchTid, PartnerTid, FALSE);
+        ok(ret == FALSE, "detaching across desktops succeeded\n");
+        ok(GetLastError() == ERROR_ACCESS_DENIED, "expected ERROR_ACCESS_DENIED, got %lu\n", GetLastError());
+
+        StopSwitchThread(&sd, hSwitch);
+
+        ret = AttachThreadInput(SwitchTid, PartnerTid, FALSE);
+        ok(ret == FALSE, "detaching an exited thread succeeded\n");
+    }
+
+    ret = AttachThreadInput(PartnerTid, GetCurrentThreadId(), TRUE);
+    ok(ret == TRUE, "AttachThreadInput failed, error %lu\n", GetLastError());
+    ret = AttachThreadInput(PartnerTid, GetCurrentThreadId(), FALSE);
+    ok(ret == TRUE, "AttachThreadInput detach failed, error %lu\n", GetLastError());
+
+    ret = PostThreadMessageW(PartnerTid, WM_QUIT, 0, 0);
+    ok(ret == TRUE, "PostThreadMessageW failed, error %lu\n", GetLastError());
+    ok(WaitForSingleObject(hPartner, INFINITE) == WAIT_OBJECT_0, "partner thread did not exit\n");
+    ok(GetExitCodeThread(hPartner, &code) && code == 0, "partner thread exit code %lu\n", code);
+    CloseHandle(hPartner);
+    CloseDesktop(hdesk);
+}
+
+static BOOL CALLBACK count_windows_proc(HWND hwnd, LPARAM lParam)
+{
+    (*(ULONG *)lParam)++;
+    return TRUE;
+}
+
+void Test_OtherSessionThreads()
+{
+    HANDLE hSnap;
+    THREADENTRY32 te;
+    DWORD MySession = 0, Session = 0, LastPid = 0, LastSession = 0;
+    BOOL LastValid = FALSE, ret;
+    ULONG Tested = 0, Posted = 0, WrongError = 0, Enumerated = 0, EnumSucceeded = 0, Attached = 0;
+    DWORD FirstBadTid = 0, Error;
+    ULONG Count;
+
+    ok(ProcessIdToSessionId(GetCurrentProcessId(), &MySession), "ProcessIdToSessionId failed, error %lu\n", GetLastError());
+
+    Count = 0;
+    SetLastError(0xdeadbeef);
+    ret = EnumThreadWindows(0xfffffffc, count_windows_proc, (LPARAM)&Count);
+    trace("EnumThreadWindows on a nonexistent thread ID returned %d, error %lu, %lu callbacks\n", ret, GetLastError(), Count);
+
+    hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    ok(hSnap != INVALID_HANDLE_VALUE, "CreateToolhelp32Snapshot failed, error %lu\n", GetLastError());
+    if (hSnap == INVALID_HANDLE_VALUE)
+        return;
+
+    te.dwSize = sizeof(te);
+    for (ret = Thread32First(hSnap, &te); ret; ret = Thread32Next(hSnap, &te))
+    {
+        if (te.th32OwnerProcessID == 0)
+            continue;
+        if (te.th32OwnerProcessID != LastPid)
+        {
+            LastPid = te.th32OwnerProcessID;
+            LastValid = ProcessIdToSessionId(LastPid, &Session);
+            LastSession = Session;
+        }
+        if (!LastValid || LastSession == MySession)
+            continue;
+
+        Tested++;
+
+        SetLastError(0xdeadbeef);
+        if (PostThreadMessageW(te.th32ThreadID, WM_NULL, 0, 0))
+        {
+            Posted++;
+            if (!FirstBadTid) FirstBadTid = te.th32ThreadID;
+        }
+        else
+        {
+            Error = GetLastError();
+            if (Error != ERROR_INVALID_THREAD_ID)
+            {
+                WrongError++;
+                if (!FirstBadTid) FirstBadTid = te.th32ThreadID;
+                trace("PostThreadMessageW to tid %lu (session %lu) failed with %lu\n", te.th32ThreadID, LastSession, Error);
+            }
+        }
+
+        Count = 0;
+        if (EnumThreadWindows(te.th32ThreadID, count_windows_proc, (LPARAM)&Count))
+            EnumSucceeded++;
+        if (Count)
+        {
+            Enumerated++;
+            if (!FirstBadTid) FirstBadTid = te.th32ThreadID;
+        }
+
+        if (AttachThreadInput(GetCurrentThreadId(), te.th32ThreadID, TRUE))
+        {
+            Attached++;
+            if (!FirstBadTid) FirstBadTid = te.th32ThreadID;
+            AttachThreadInput(GetCurrentThreadId(), te.th32ThreadID, FALSE);
+        }
+    }
+    CloseHandle(hSnap);
+
+    if (!Tested)
+    {
+        skip("No thread of another session is visible from session %lu\n", MySession);
+        return;
+    }
+
+    trace("Tested %lu threads of other sessions from session %lu\n", Tested, MySession);
+    ok(Posted == 0, "PostThreadMessageW reached %lu threads of other sessions (first tid %lu)\n", Posted, FirstBadTid);
+    ok(WrongError == 0, "PostThreadMessageW failed with an error other than ERROR_INVALID_THREAD_ID for %lu threads\n", WrongError);
+    ok(Enumerated == 0, "EnumThreadWindows enumerated windows of %lu threads of other sessions (first tid %lu)\n", Enumerated, FirstBadTid);
+    ok(EnumSucceeded == Tested, "EnumThreadWindows returned FALSE for %lu threads of other sessions\n", Tested - EnumSucceeded);
+    ok(Attached == 0, "AttachThreadInput attached to %lu threads of other sessions (first tid %lu)\n", Attached, FirstBadTid);
+}
+
 START_TEST(AttachThreadInput)
 {
     if(!InitThreads())
@@ -664,6 +920,8 @@ START_TEST(AttachThreadInput)
     cleanup_attachments();
     Test_SendInput();
     cleanup_attachments();
+    Test_DesktopSwitchAfterAttach();
+    Test_OtherSessionThreads();
 
     if(hMouseHookLL)
         UnhookWindowsHookEx(hMouseHookLL);

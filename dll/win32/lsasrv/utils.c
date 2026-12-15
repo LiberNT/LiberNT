@@ -155,7 +155,7 @@ LsapAppendRidToSid(
 {
     ULONG Rids[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     UCHAR RidCount;
-    PSID DstSid;
+    PSID DstSid = NULL;
     ULONG i;
 
     RidCount = *RtlSubAuthorityCountSid(SrcSid);

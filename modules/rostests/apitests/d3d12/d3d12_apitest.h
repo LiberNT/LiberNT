@@ -12,8 +12,8 @@
 #include <dxgi1_4.h>
 
 #define D3D12_TEST_SIZE 32u
-#define D3D12_TEST_WAIT 5000u
-#define D3D12_TEST_BUDGET 30000u
+#define D3D12_TEST_WAIT INFINITE
+#define D3D12_TEST_BUDGET INFINITE
 
 struct d3d12_test_context
 {

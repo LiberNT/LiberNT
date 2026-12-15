@@ -113,6 +113,7 @@ std::wstring LocalDeviceName(const DeviceInfo &device);
 
 std::wstring DownloadsRoot();
 std::wstring PackageDirectory(const std::wstring &updateId);
+bool DownloadsTrusted();
 DWORD PrepareDownloads();
 void CleanupDownloads(DWORD days);
 void DeleteTree(const std::wstring &path);

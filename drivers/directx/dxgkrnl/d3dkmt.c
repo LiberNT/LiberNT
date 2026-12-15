@@ -883,7 +883,6 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP:
 #endif
-        case IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS:
         case IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS:
         case IOCTL_DXGKRNL_GET_UNINIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_0;
@@ -9116,7 +9115,7 @@ DxgkWaitForIdle(
     Status = DxgkpValidateDeviceHandleForIoctl(pData->hDevice, NULL, &Device);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = DxgkDeviceWaitForIdle(Device);
+    Status = DxgkDeviceWorkCoreWaitForIdle(&Device->WorkLedger, NULL);
     DxgkDereferenceDevice(Device);
     return Status;
 }
@@ -13899,7 +13898,6 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-        case IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS:
         {
             D3DDDI_MAPGPUVIRTUALADDRESS_LOCAL *pMap;
@@ -13909,7 +13907,9 @@ DxgkpDispatchBufferedIoctlWorker(
             ULONGLONG MapOffset;
             ULONGLONG MapSize;
             BOOLEAN StateProtection;
-            BOOLEAN PrepareOnly = IoControlCode == IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS;
+            PDXGKRNL_PAGING_QUEUE PagingQueue;
+            DXGK_PAGING_FENCE_TRANSACTION FenceTransaction;
+            DXGK_GPUVA_FLUSH_SIGNAL Signal = { 0 };
 
             if (InputLength < sizeof(D3DDDI_MAPGPUVIRTUALADDRESS_LOCAL) || OutputLength < sizeof(D3DDDI_MAPGPUVIRTUALADDRESS_LOCAL) || SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
@@ -13928,11 +13928,12 @@ DxgkpDispatchBufferedIoctlWorker(
             if (pMap->hPagingQueue == 0 || pMap->SizeInPages == 0 || pMap->SizeInPages > MAXULONGLONG / DXGKP_GPUVA_PAGE_SIZE || pMap->OffsetInPages > MAXULONGLONG / DXGKP_GPUVA_PAGE_SIZE || pMap->Reserved0 != 0 || pMap->Reserved1 != 0 || pMap->Protection.SystemUseOnly || pMap->Protection.Reserved != 0 || (pMap->Protection.NoAccess && (pMap->Protection.Zero || pMap->Protection.Write || pMap->Protection.Execute)) || (StateProtection && pMap->hAllocation != 0) || (!StateProtection && pMap->hAllocation == 0) || (pMap->BaseAddress & (DXGKP_GPUVA_PAGE_SIZE - 1)) != 0 || (pMap->BaseAddress == 0 && ((pMap->MinimumAddress & (DXGKP_GPUVA_PAGE_SIZE - 1)) != 0 || (pMap->MaximumAddress & (DXGKP_GPUVA_PAGE_SIZE - 1)) != 0 || (pMap->MaximumAddress != 0 && pMap->MinimumAddress >= pMap->MaximumAddress))))
                 return STATUS_INVALID_PARAMETER;
 
-            Status = DxgkpReferencePagingQueueDevice(pMap->hPagingQueue, PsGetCurrentProcess(), &Adapter, &Device);
+            Status = DxgkpReferencePagingQueueForPaging(pMap->hPagingQueue, PsGetCurrentProcess(), &Adapter, &Device, &PagingQueue);
             if (!NT_SUCCESS(Status))
                 return Status;
             if (Device->ProcessRecord == NULL)
             {
+                DxgkpDereferencePagingQueue(PagingQueue);
                 DxgkDereferenceDevice(Device);
                 return STATUS_NOT_SUPPORTED;
             }
@@ -13941,6 +13942,7 @@ DxgkpDispatchBufferedIoctlWorker(
             MapSize = pMap->SizeInPages * DXGKP_GPUVA_PAGE_SIZE;
             if ((pMap->BaseAddress != 0 && pMap->BaseAddress > MAXULONGLONG - MapSize) || (pMap->BaseAddress == 0 && pMap->MaximumAddress != 0 && MapSize > pMap->MaximumAddress - pMap->MinimumAddress))
             {
+                DxgkpDereferencePagingQueue(PagingQueue);
                 DxgkDereferenceDevice(Device);
                 return STATUS_INVALID_PARAMETER;
             }
@@ -13949,6 +13951,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 Status = DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)pMap->hAllocation, Adapter, Device, &Allocation);
                 if (!NT_SUCCESS(Status))
                 {
+                    DxgkpDereferencePagingQueue(PagingQueue);
                     DxgkDereferenceDevice(Device);
                     return STATUS_INVALID_PARAMETER;
                 }
@@ -13958,6 +13961,7 @@ DxgkpDispatchBufferedIoctlWorker(
                 if (MapOffset >= Allocation->Size)
                 {
                     DxgkVidMmDereferenceAllocation(Allocation);
+                    DxgkpDereferencePagingQueue(PagingQueue);
                     DxgkDereferenceDevice(Device);
                     return STATUS_INVALID_PARAMETER;
                 }
@@ -13968,26 +13972,49 @@ DxgkpDispatchBufferedIoctlWorker(
                 NTSTATUS FlushStatus;
 
                 Protection.Value = pMap->Protection.Value;
-                if (!PrepareOnly && Allocation != NULL &&
+                if (Allocation != NULL &&
                     Allocation->AccessedPhysically)
                     Status = DxgkVidMmEnsureAllocationApertureMapped(Allocation);
                 else
                     Status = STATUS_SUCCESS;
                 if (NT_SUCCESS(Status))
-                    Status = PrepareOnly ? DxgkGpuVaPlanMap(Adapter, Device->ProcessRecord, Allocation, MapOffset, pMap->BaseAddress, pMap->MinimumAddress, pMap->MaximumAddress, MapSize, Protection, &pMap->VirtualAddress) : DxgkGpuVaMap(Adapter, Device->ProcessRecord, Allocation, pMap->hAllocation, MapOffset, pMap->BaseAddress, pMap->MinimumAddress, pMap->MaximumAddress, MapSize, Protection, pMap->DriverProtection, pMap->BaseAddress == 0 ? pMap->VirtualAddress : 0, &pMap->VirtualAddress);
-                if (!PrepareOnly)
                 {
-                    FlushStatus = DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
-                    if (NT_SUCCESS(Status) && !NT_SUCCESS(FlushStatus))
-                        Status = FlushStatus;
+                    Status = DxgkPagingFenceQueueCoreBegin(&PagingQueue->FenceQueue, &FenceTransaction);
+                    if (NT_SUCCESS(Status))
+                    {
+                        Signal.Device = Device;
+                        Signal.SyncObject = PagingQueue->hSyncObject;
+                        Signal.Counter = &FenceTransaction.CandidateCounter;
+                    }
+                }
+                if (NT_SUCCESS(Status))
+                    Status = DxgkGpuVaMap(Adapter, Device->ProcessRecord, Allocation, pMap->hAllocation, MapOffset, pMap->BaseAddress, pMap->MinimumAddress, pMap->MaximumAddress, MapSize, Protection, pMap->DriverProtection, pMap->BaseAddress == 0 ? pMap->VirtualAddress : 0, &pMap->VirtualAddress);
+                FlushStatus = Signal.Counter != NULL && Signal.SyncObject != 0 ?
+                              DxgkGpuVaQueuePageTableUpdates(Device->ProcessRecord, &Signal) :
+                              DxgkGpuVaFlushPageTableUpdates(Device->ProcessRecord);
+                if (NT_SUCCESS(Status) && !NT_SUCCESS(FlushStatus))
+                    Status = FlushStatus;
+                if (Signal.Counter != NULL)
+                {
+                    if (Signal.FenceValue != 0)
+                    {
+                        FlushStatus = DxgkPagingFenceQueueCoreComplete(&FenceTransaction, Signal.FenceValue);
+                        if (NT_SUCCESS(Status) && !NT_SUCCESS(FlushStatus))
+                            Status = FlushStatus;
+                    }
+                    else
+                    {
+                        DxgkPagingFenceQueueCoreAbort(&FenceTransaction);
+                    }
                 }
             }
             if (Allocation != NULL)
                 DxgkVidMmDereferenceAllocation(Allocation);
+            DxgkpDereferencePagingQueue(PagingQueue);
             DxgkDereferenceDevice(Device);
             if (NT_SUCCESS(Status))
             {
-                pMap->PagingFenceValue = 0;
+                pMap->PagingFenceValue = Signal.FenceValue;
                 KmtRequest->Information = sizeof(D3DDDI_MAPGPUVIRTUALADDRESS_LOCAL);
             }
             return Status;
@@ -16006,6 +16033,8 @@ DxgkpDirectMapGpuVirtualAddress(
     if (NT_SUCCESS(Status) &&
         (Information != sizeof(*Data) || Data->VirtualAddress == 0))
         return STATUS_INVALID_DEVICE_STATE;
+    if (Status == STATUS_SUCCESS && Data->PagingFenceValue != 0)
+        return STATUS_PENDING;
     return Status;
 }
 
@@ -16169,7 +16198,6 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_RXGK_REGISTERDWMPROCESS:
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER:
         case IOCTL_D3DKMT_GETDEVICESTATE:
-        case IOCTL_DXGKRNL_PREPAREMAPGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS:
         case IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS:
         case IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS:

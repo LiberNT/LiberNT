@@ -2866,6 +2866,7 @@ RestoreResident:
 
         if (!SparseFile &&
             AttrType == TypeData &&
+            RecordNumber > _MFTMirr &&
             (TargetAttribute->Flags &
              (ATTR_COMPRESSION_MASK |
               ATTR_ENCRYPTED)) == 0)

@@ -638,6 +638,15 @@ static UINT FASTCALL MENU_FindSubMenu(PMENU *menu, PMENU SubTarget )
     return NO_SELECTED_ITEM;
 }
 
+static VOID
+IntReleaseSubMenu(PMENU SubMenu, BOOL bDestroy)
+{
+    bDestroy = bDestroy || UserObjectMarkedDestroy(UserHMGetHandle(SubMenu));
+    IntReleaseMenuObject(SubMenu);
+    if (bDestroy)
+        IntDestroyMenuObject(SubMenu, TRUE);
+}
+
 BOOL FASTCALL
 IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
 {
@@ -650,10 +659,8 @@ IntRemoveMenuItem( PMENU pMenu, UINT nPos, UINT wFlags, BOOL bRecurse )
     /* Remove item */
 
     FreeMenuText(pMenu,item);
-    if (bRecurse && item->spSubMenu)
-    {
-       IntDestroyMenuObject(item->spSubMenu, bRecurse);
-    }
+    if (item->spSubMenu)
+       IntReleaseSubMenu(item->spSubMenu, bRecurse);
     ////// Use cAlloced with inc's of 8's....
     if (--pMenu->cItems == 0)
     {
@@ -1185,9 +1192,9 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
             /* Make sure the submenu is marked as a popup menu */
             SubMenuObject->fFlags |= MNF_POPUP;
             // Now fix the test_subpopup_locked_by_menu tests....
-            if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
-            MenuItem->spSubMenu = SubMenuObject;
             UserReferenceObject(SubMenuObject);
+            if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
+            MenuItem->spSubMenu = SubMenuObject;
          }
          else
          {
@@ -1197,7 +1204,7 @@ IntSetMenuItemInfo(PMENU MenuObject, PITEM MenuItem, PROSMENUITEMINFO lpmii, PUN
       }
       else
       {  // If submenu just dereference it.
-         if (MenuItem->spSubMenu) IntReleaseMenuObject(MenuItem->spSubMenu);
+         if (MenuItem->spSubMenu) IntReleaseSubMenu(MenuItem->spSubMenu, FALSE);
          MenuItem->spSubMenu = NULL;
       }
    }
@@ -5548,6 +5555,8 @@ PopupMenuWndProc(
     case WM_CREATE:
       {
         CREATESTRUCTW *cs = (CREATESTRUCTW *) lParam;
+        if (!cs)
+           break;
         pPopupMenu->spmenu = UserGetMenuObject(cs->lpCreateParams);
         if (pPopupMenu->spmenu)
         {

@@ -642,6 +642,56 @@ static const struct column col_rawsmbiostables[] =
     { L"SmbiosMinorVersion",  CIM_UINT8 },
     { L"Used20CallingMethod", CIM_BOOLEAN },
 };
+static const struct column col_serialport[] =
+{
+    { L"Availability",                CIM_UINT16 },
+    { L"Binary",                      CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"Capabilities",                CIM_UINT16|CIM_FLAG_ARRAY },
+    { L"CapabilityDescriptions",      CIM_STRING|CIM_FLAG_ARRAY },
+    { L"Caption",                     CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ConfigManagerErrorCode",      CIM_UINT32 },
+    { L"ConfigManagerUserConfig",     CIM_BOOLEAN },
+    { L"CreationClassName",           CIM_STRING },
+    { L"Description",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DeviceID",                    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"ErrorCleared",                CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"ErrorDescription",            CIM_STRING },
+    { L"InstallDate",                 CIM_DATETIME },
+    { L"LastErrorCode",               CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MaxBaudRate",                 CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MaximumInputBufferSize",      CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MaximumOutputBufferSize",     CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"MaxNumberControlled",         CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Name",                        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"OSAutoDiscovered",            CIM_BOOLEAN },
+    { L"PNPDeviceID",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"PowerManagementCapabilities", CIM_UINT16|CIM_FLAG_ARRAY },
+    { L"PowerManagementSupported",    CIM_BOOLEAN },
+    { L"ProtocolSupported",           CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"ProviderType",                CIM_STRING },
+    { L"SettableBaudRate",            CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableDataBits",            CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableFlowControl",         CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableParity",              CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableParityCheck",         CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableRLSD",                CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SettableStopBits",            CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"Status",                      CIM_STRING },
+    { L"StatusInfo",                  CIM_UINT16 },
+    { L"Supports16BitMode",           CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsDTRDSR",              CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsElapsedTimeouts",     CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsIntTimeouts",         CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsParityCheck",         CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsRLSD",                CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsRTSCTS",              CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsSpecialCharacters",   CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsXOnXOff",             CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SupportsXOnXOffSet",          CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"SystemCreationClassName",     CIM_STRING },
+    { L"SystemName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"TimeOfLastReset",             CIM_DATETIME },
+};
 static const struct column col_service[] =
 {
     { L"AcceptPause",   CIM_BOOLEAN },
@@ -827,6 +877,37 @@ static const struct column col_timezone[] =
     { L"StandardName",        CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"StandardSecond",      CIM_UINT32 },
     { L"StandardYear",        CIM_UINT32 },
+};
+static const struct column col_usbhub[] =
+{
+    { L"Availability",                CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"Caption",                     CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"ClassCode",                   CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"ConfigManagerErrorCode",      CIM_UINT32 },
+    { L"ConfigManagerUserConfig",     CIM_BOOLEAN },
+    { L"CreationClassName",           CIM_STRING },
+    { L"CurrentAlternateSettings",    CIM_UINT8|CIM_FLAG_ARRAY },
+    { L"CurrentConfigValue",          CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"Description",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"DeviceID",                    CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"ErrorCleared",                CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"ErrorDescription",            CIM_STRING },
+    { L"GangSwitched",                CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"InstallDate",                 CIM_DATETIME },
+    { L"LastErrorCode",               CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Name",                        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"NumberOfConfigs",             CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"NumberOfPorts",               CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"PNPDeviceID",                 CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"PowerManagementCapabilities", CIM_UINT16|CIM_FLAG_ARRAY },
+    { L"PowerManagementSupported",    CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"ProtocolCode",                CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"Status",                      CIM_STRING },
+    { L"StatusInfo",                  CIM_UINT16|COL_FLAG_NULLABLE },
+    { L"SubclassCode",                CIM_UINT8|COL_FLAG_NULLABLE },
+    { L"SystemCreationClassName",     CIM_STRING },
+    { L"SystemName",                  CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"USBVersion",                  CIM_UINT16|COL_FLAG_NULLABLE },
 };
 static const struct column col_useraccount[] =
 {
@@ -1472,6 +1553,56 @@ struct record_rawsmbiostables
     UINT8        minor_version;
     int          used_20_calling_method;
 };
+struct record_serialport
+{
+    UINT16       availability;
+    int          binary;
+    const struct array *capabilities;
+    const struct array *capability_descriptions;
+    const WCHAR *caption;
+    UINT32       config_error;
+    int          config_user;
+    const WCHAR *creation_class_name;
+    const WCHAR *description;
+    const WCHAR *device_id;
+    int          error_cleared;
+    const WCHAR *error_description;
+    const WCHAR *install_date;
+    UINT32       last_error;
+    UINT32       max_baud_rate;
+    UINT32       max_input_buffer;
+    UINT32       max_output_buffer;
+    UINT32       max_controlled;
+    const WCHAR *name;
+    int          auto_discovered;
+    const WCHAR *pnp_device_id;
+    const struct array *power_capabilities;
+    int          power_supported;
+    UINT16       protocol;
+    const WCHAR *provider_type;
+    int          settable_baud;
+    int          settable_databits;
+    int          settable_flow;
+    int          settable_parity;
+    int          settable_parity_check;
+    int          settable_rlsd;
+    int          settable_stopbits;
+    const WCHAR *status;
+    UINT16       status_info;
+    int          supports_16bit;
+    int          supports_dtrdsr;
+    int          supports_elapsed_timeouts;
+    int          supports_int_timeouts;
+    int          supports_parity_check;
+    int          supports_rlsd;
+    int          supports_rtscts;
+    int          supports_special_chars;
+    int          supports_xonxoff;
+    int          supports_xonxoffset;
+    const WCHAR *system_class_name;
+    const WCHAR *system_name;
+    const WCHAR *last_reset;
+};
 struct record_service
 {
     int          accept_pause;
@@ -1649,6 +1780,37 @@ struct record_timezone
     const WCHAR *standardname;
     UINT32       standardsecond;
     UINT32       standardyear;
+};
+struct record_usbhub
+{
+    UINT16       availability;
+    const WCHAR *caption;
+    UINT8        class_code;
+    UINT32       config_error;
+    int          config_user;
+    const WCHAR *creation_class_name;
+    const struct array *alternate_settings;
+    UINT8        config_value;
+    const WCHAR *description;
+    const WCHAR *device_id;
+    int          error_cleared;
+    const WCHAR *error_description;
+    int          gang_switched;
+    const WCHAR *install_date;
+    UINT32       last_error;
+    const WCHAR *name;
+    UINT8        num_configs;
+    UINT8        num_ports;
+    const WCHAR *pnp_device_id;
+    const struct array *power_capabilities;
+    int          power_supported;
+    UINT8        protocol_code;
+    const WCHAR *status;
+    UINT16       status_info;
+    UINT8        subclass_code;
+    const WCHAR *system_class_name;
+    const WCHAR *system_name;
+    UINT16       usb_version;
 };
 struct record_useraccount
 {
@@ -8056,6 +8218,262 @@ static enum fill_status fill_sounddevice( struct table *table, const struct expr
     table->num_rows = row;
     return status;
 }
+
+static UINT32 get_max_baud_rate( const COMMPROP *prop )
+{
+    static const struct { DWORD flag; UINT32 rate; } rates[] =
+    {
+        { BAUD_128K, 128000 }, { BAUD_115200, 115200 }, { BAUD_57600, 57600 }, { BAUD_56K, 56000 },
+        { BAUD_38400, 38400 }, { BAUD_19200, 19200 }, { BAUD_14400, 14400 }, { BAUD_9600, 9600 },
+        { BAUD_7200, 7200 }, { BAUD_4800, 4800 }, { BAUD_2400, 2400 }, { BAUD_1800, 1800 }, { BAUD_1200, 1200 },
+        { BAUD_600, 600 }, { BAUD_300, 300 }, { BAUD_150, 150 }, { BAUD_134_5, 134 }, { BAUD_110, 110 },
+        { BAUD_075, 75 },
+    };
+    DWORD flags = prop->dwMaxBaud == BAUD_USER ? prop->dwSettableBaud : prop->dwMaxBaud;
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(rates); i++) if (flags & rates[i].flag) return rates[i].rate;
+    return WBEMPROX_NULL_UINT32;
+}
+
+static const WCHAR *get_serial_provider_type( DWORD type )
+{
+    switch (type)
+    {
+    case PST_RS232:          return L"RS232 Serial Port";
+    case PST_PARALLELPORT:   return L"Parallel Port";
+    case PST_RS422:          return L"RS422 Port";
+    case PST_RS423:          return L"RS423 Port";
+    case PST_RS449:          return L"RS449 Port";
+    case PST_MODEM:          return L"Modem Device";
+    case PST_FAX:            return L"FAX Device";
+    case PST_SCANNER:        return L"Scanner Device";
+    case PST_NETWORK_BRIDGE: return L"Network Bridge";
+    case PST_LAT:            return L"LAT Protocol";
+    case PST_TCPIP_TELNET:   return L"TCP/IP TelNet";
+    case PST_X25:            return L"X.25";
+    default:                 return L"Unspecified";
+    }
+}
+
+/* A port that another program holds open cannot be asked: its capabilities are left out. */
+static void fill_serialport_capabilities( struct record_serialport *rec, const WCHAR *port )
+{
+    COMMPROP prop = { sizeof(prop) };
+    WCHAR path[32];
+    HANDLE file;
+    BOOL ret;
+
+    swprintf( path, ARRAY_SIZE(path), L"\\\\.\\%s", port );
+    file = CreateFileW( path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL );
+    ret = file != INVALID_HANDLE_VALUE && GetCommProperties( file, &prop );
+    if (file != INVALID_HANDLE_VALUE) CloseHandle( file );
+    if (!ret)
+    {
+        rec->binary                    = WBEMPROX_NULL_BOOLEAN;
+        rec->max_baud_rate             = WBEMPROX_NULL_UINT32;
+        rec->max_input_buffer          = WBEMPROX_NULL_UINT32;
+        rec->max_output_buffer         = WBEMPROX_NULL_UINT32;
+        rec->settable_baud             = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_databits         = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_flow             = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_parity           = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_parity_check     = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_rlsd             = WBEMPROX_NULL_BOOLEAN;
+        rec->settable_stopbits         = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_16bit            = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_dtrdsr           = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_elapsed_timeouts = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_int_timeouts     = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_parity_check     = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_rlsd             = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_rtscts           = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_special_chars    = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_xonxoff          = WBEMPROX_NULL_BOOLEAN;
+        rec->supports_xonxoffset       = WBEMPROX_NULL_BOOLEAN;
+        return;
+    }
+    rec->binary                    = -1;
+    rec->max_baud_rate             = get_max_baud_rate( &prop );
+    rec->max_input_buffer          = prop.dwMaxRxQueue;
+    rec->max_output_buffer         = prop.dwMaxTxQueue;
+    rec->provider_type             = get_serial_provider_type( prop.dwProvSubType );
+    rec->settable_baud             = (prop.dwSettableParams & SP_BAUD) ? -1 : 0;
+    rec->settable_databits         = (prop.dwSettableParams & SP_DATABITS) ? -1 : 0;
+    rec->settable_flow             = (prop.dwSettableParams & SP_HANDSHAKING) ? -1 : 0;
+    rec->settable_parity           = (prop.dwSettableParams & SP_PARITY) ? -1 : 0;
+    rec->settable_parity_check     = (prop.dwSettableParams & SP_PARITY_CHECK) ? -1 : 0;
+    rec->settable_rlsd             = (prop.dwSettableParams & SP_RLSD) ? -1 : 0;
+    rec->settable_stopbits         = (prop.dwSettableParams & SP_STOPBITS) ? -1 : 0;
+    rec->supports_16bit            = (prop.dwProvCapabilities & PCF_16BITMODE) ? -1 : 0;
+    rec->supports_dtrdsr           = (prop.dwProvCapabilities & PCF_DTRDSR) ? -1 : 0;
+    rec->supports_elapsed_timeouts = (prop.dwProvCapabilities & PCF_TOTALTIMEOUTS) ? -1 : 0;
+    rec->supports_int_timeouts     = (prop.dwProvCapabilities & PCF_INTTIMEOUTS) ? -1 : 0;
+    rec->supports_parity_check     = (prop.dwProvCapabilities & PCF_PARITY_CHECK) ? -1 : 0;
+    rec->supports_rlsd             = (prop.dwProvCapabilities & PCF_RLSD) ? -1 : 0;
+    rec->supports_rtscts           = (prop.dwProvCapabilities & PCF_RTSCTS) ? -1 : 0;
+    rec->supports_special_chars    = (prop.dwProvCapabilities & PCF_SPECIALCHARS) ? -1 : 0;
+    rec->supports_xonxoff          = (prop.dwProvCapabilities & PCF_XONXOFF) ? -1 : 0;
+    rec->supports_xonxoffset       = (prop.dwProvCapabilities & PCF_SETXCHAR) ? -1 : 0;
+}
+
+static WCHAR *get_serial_port_name( HDEVINFO devices, SP_DEVINFO_DATA *device )
+{
+    WCHAR name[16] = L"";
+    DWORD size = sizeof(name) - sizeof(WCHAR), type;
+    HKEY key;
+    LSTATUS err;
+
+    key = SetupDiOpenDevRegKey( devices, device, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_QUERY_VALUE );
+    if (key == INVALID_HANDLE_VALUE) return NULL;
+    err = RegQueryValueExW( key, L"PortName", NULL, &type, (BYTE *)name, &size );
+    RegCloseKey( key );
+    return !err && type == REG_SZ && !wcsnicmp( name, L"COM", 3 ) ? wcsdup( name ) : NULL;
+}
+
+static enum fill_status fill_serialport( struct table *table, const struct expr *cond )
+{
+    static const UINT16 power_capabilities[] = { 1 /* Not Supported */ };
+    static const struct array power_array = { sizeof(power_capabilities[0]), ARRAY_SIZE(power_capabilities), (void *)power_capabilities };
+    struct record_serialport *rec;
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    SP_DEVINFO_DATA device;
+    ULONG dev_status, problem;
+    UINT i, row = 0, offset = 0;
+    HDEVINFO devices;
+    WCHAR *port;
+
+    devices = SetupDiGetClassDevsW( &GUID_DEVCLASS_PORTS, NULL, NULL, DIGCF_PRESENT );
+    if (devices == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
+
+    device.cbSize = sizeof(device);
+    for (i = 0; SetupDiEnumDeviceInfo( devices, i, &device ); i++)
+    {
+        if (!(port = get_serial_port_name( devices, &device ))) continue;
+        if (!resize_table( table, row + 1, sizeof(*rec) ))
+        {
+            free( port );
+            SetupDiDestroyDeviceInfoList( devices );
+            return FILL_STATUS_FAILED;
+        }
+
+        rec = (struct record_serialport *)(table->data + offset);
+        memset( rec, 0, sizeof(*rec) );
+        if (CM_Get_DevNode_Status( &dev_status, &problem, device.DevInst, 0 ) != CR_SUCCESS) problem = 0;
+        rec->availability        = 2; /* Unknown */
+        rec->config_error        = problem;
+        rec->creation_class_name = L"Win32_SerialPort";
+        rec->device_id           = port;
+        if (!(rec->description = get_device_registry_string( devices, &device, SPDRP_DEVICEDESC )))
+            rec->description = wcsdup( L"" );
+        if (!(rec->name = get_device_registry_string( devices, &device, SPDRP_FRIENDLYNAME )) && rec->description)
+            rec->name = wcsdup( rec->description );
+        rec->caption             = rec->name ? wcsdup( rec->name ) : NULL;
+        rec->error_cleared       = WBEMPROX_NULL_BOOLEAN;
+        rec->last_error          = WBEMPROX_NULL_UINT32;
+        rec->max_controlled      = WBEMPROX_NULL_UINT32;
+        rec->auto_discovered     = -1;
+        rec->pnp_device_id       = get_device_instance_id( devices, &device );
+        rec->power_capabilities  = &power_array;
+        rec->protocol            = WBEMPROX_NULL_UINT16;
+        rec->status              = problem ? L"Error" : L"OK";
+        rec->status_info         = 3; /* Enabled */
+        rec->system_class_name   = L"Win32_ComputerSystem";
+        rec->system_name         = get_computername();
+        fill_serialport_capabilities( rec, port );
+        if (!match_row( table, row, cond, &status ))
+        {
+            free_row_values( table, row );
+            continue;
+        }
+        offset += sizeof(*rec);
+        row++;
+    }
+    SetupDiDestroyDeviceInfoList( devices );
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+
+static BOOL is_usb_child( DEVINST device )
+{
+    WCHAR class_guid[MAX_GUID_STRING_LEN];
+    ULONG size = sizeof(class_guid);
+    DEVINST parent;
+    GUID class;
+
+    /* A hub or a composite device hangs off a hub or the host controller, the controller itself does not. */
+    return CM_Get_Parent( &parent, device, 0 ) == CR_SUCCESS &&
+           CM_Get_DevNode_Registry_PropertyW( parent, CM_DRP_CLASSGUID, NULL, class_guid, &size, 0 ) == CR_SUCCESS &&
+           SUCCEEDED(CLSIDFromString( class_guid, &class )) && IsEqualGUID( &class, &GUID_DEVCLASS_USB );
+}
+
+static enum fill_status fill_usbhub( struct table *table, const struct expr *cond )
+{
+    struct record_usbhub *rec;
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    SP_DEVINFO_DATA device;
+    ULONG dev_status, problem;
+    UINT i, row = 0, offset = 0;
+    HDEVINFO devices;
+    WCHAR *name;
+
+    devices = SetupDiGetClassDevsW( &GUID_DEVCLASS_USB, NULL, NULL, DIGCF_PRESENT );
+    if (devices == INVALID_HANDLE_VALUE) return FILL_STATUS_FAILED;
+
+    device.cbSize = sizeof(device);
+    for (i = 0; SetupDiEnumDeviceInfo( devices, i, &device ); i++)
+    {
+        if (!is_usb_child( device.DevInst )) continue;
+        if (!resize_table( table, row + 1, sizeof(*rec) ))
+        {
+            SetupDiDestroyDeviceInfoList( devices );
+            return FILL_STATUS_FAILED;
+        }
+
+        rec = (struct record_usbhub *)(table->data + offset);
+        memset( rec, 0, sizeof(*rec) );
+        if (CM_Get_DevNode_Status( &dev_status, &problem, device.DevInst, 0 ) != CR_SUCCESS) problem = 0;
+        rec->availability        = WBEMPROX_NULL_UINT16;
+        rec->class_code          = WBEMPROX_NULL_UINT8;
+        rec->config_error        = problem;
+        rec->creation_class_name = L"Win32_USBHub";
+        rec->config_value        = WBEMPROX_NULL_UINT8;
+        rec->description         = get_device_registry_string( devices, &device, SPDRP_DEVICEDESC );
+        rec->device_id           = get_device_instance_id( devices, &device );
+        rec->error_cleared       = WBEMPROX_NULL_BOOLEAN;
+        rec->gang_switched       = WBEMPROX_NULL_BOOLEAN;
+        rec->last_error          = WBEMPROX_NULL_UINT32;
+        if (!(name = get_device_registry_string( devices, &device, SPDRP_FRIENDLYNAME )) && rec->description)
+            name = wcsdup( rec->description );
+        rec->name                = name;
+        rec->caption             = name ? wcsdup( name ) : NULL;
+        rec->num_configs         = WBEMPROX_NULL_UINT8;
+        rec->num_ports           = WBEMPROX_NULL_UINT8;
+        rec->pnp_device_id       = rec->device_id ? wcsdup( rec->device_id ) : NULL;
+        rec->power_supported     = WBEMPROX_NULL_BOOLEAN;
+        rec->protocol_code       = WBEMPROX_NULL_UINT8;
+        rec->status              = problem ? L"Error" : L"OK";
+        rec->status_info         = WBEMPROX_NULL_UINT16;
+        rec->subclass_code       = WBEMPROX_NULL_UINT8;
+        rec->system_class_name   = L"Win32_ComputerSystem";
+        rec->system_name         = get_computername();
+        rec->usb_version         = WBEMPROX_NULL_UINT16;
+        if (!match_row( table, row, cond, &status ))
+        {
+            free_row_values( table, row );
+            continue;
+        }
+        offset += sizeof(*rec);
+        row++;
+    }
+    SetupDiDestroyDeviceInfoList( devices );
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
 #else
 static enum fill_status fill_sounddevice( struct table *table, const struct expr *cond )
 {
@@ -8131,6 +8549,9 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_Processor", C(col_processor), 0, 0, NULL, fill_processor },
     { L"Win32_QuickFixEngineering", C(col_quickfixengineering), D(data_quickfixengineering) },
     { L"Win32_SID", C(col_sid), 0, 0, NULL, fill_sid },
+#ifdef __REACTOS__
+    { L"Win32_SerialPort", C(col_serialport), 0, 0, NULL, fill_serialport },
+#endif
     { L"Win32_Service", C(col_service), 0, 0, NULL, fill_service },
     { L"Win32_SoundDevice", C(col_sounddevice), 0, 0, NULL, fill_sounddevice },
 #ifdef __REACTOS__
@@ -8139,6 +8560,7 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_SystemEnclosure", C(col_systemenclosure), 0, 0, NULL, fill_systemenclosure },
 #ifdef __REACTOS__
     { L"Win32_TimeZone", C(col_timezone), 0, 0, NULL, fill_timezone },
+    { L"Win32_USBHub", C(col_usbhub), 0, 0, NULL, fill_usbhub },
     { L"Win32_UserAccount", C(col_useraccount), 0, 0, NULL, fill_useraccount },
 #endif
     { L"Win32_VideoController", C(col_videocontroller), 0, 0, NULL, fill_videocontroller },

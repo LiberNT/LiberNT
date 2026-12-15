@@ -8183,7 +8183,12 @@ struct NativePublishRecord
 {
     NativePublishRecord *next;
     NativeSwapChain *swapchain;
-    DWM_DX_SURFACE_EXCHANGE exchange;
+    bool composition;
+    union
+    {
+        DWM_DX_SURFACE_EXCHANGE exchange;
+        DWM_DCOMP_EXCHANGE surface;
+    };
     HANDLE completion; /* set by the kernel when the frame's GPU work retires */
     HANDLE release;    /* the chain's release event of the published buffer */
     bool busy;
@@ -8458,7 +8463,7 @@ public:
     HRESULT FillTransport(UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
-    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE &, HANDLE release);
+    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release);
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
@@ -8864,21 +8869,13 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
         req.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
     req.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
 
+    ResetEvent(release);
     if (!device->software_render)
     {
-        HANDLE gpu_done = CreateEventW(NULL, TRUE, FALSE, NULL);
-        if (gpu_done)
-        {
-            if (SUCCEEDED(device->EnqueueSetEvent(gpu_done)))
-                WaitForSingleObject(gpu_done, 5000);
-            CloseHandle(gpu_done);
-        }
-        else
-        {
-            device->context->Flush();
-        }
+        hr = QueuePublish(NULL, &req, release);
+        if (FAILED(hr)) SetEvent(release);
+        return hr;
     }
-    ResetEvent(release);
     NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
     if (status < 0)
     {
@@ -8955,8 +8952,10 @@ static BOOL CALLBACK NativeInitPublishQueue(PINIT_ONCE, void *, void **)
 
 /* Queue a retained frame whose GPU work was just flushed. The caller has
  * reset release, which marks the buffer busy until DWM lets it go. */
-HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE &exchange, HANDLE release)
+HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, const DWM_DCOMP_EXCHANGE *surface,
+        HANDLE release)
 {
+    assert(!exchange != !surface);
     InitOnceExecuteOnce(&native_publish_once, NativeInitPublishQueue, NULL, NULL);
     if (!native_publish_queue.usable) return E_OUTOFMEMORY;
     NativePublishRecord *record = NULL;
@@ -8971,7 +8970,9 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE &exchange, H
     if (FAILED(hr)) return hr;
     record->next = NULL;
     record->swapchain = this;
-    record->exchange = exchange;
+    record->composition = surface != NULL;
+    if (surface) record->surface = *surface;
+    else record->exchange = *exchange;
     record->release = release;
     EnterCriticalSection(&publish_lock);
     record->busy = true;
@@ -8991,13 +8992,17 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 {
     /* Device removal also sets the completion event. A frame whose GPU work
      * never retires is dropped rather than shown incomplete. */
-    NTSTATUS status = STATUS_TIMEOUT;
+    bool published = false;
     if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
-        status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE));
+        published = static_cast<NTSTATUS>(record->composition
+                ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
+                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
     EnterCriticalSection(&publish_lock);
-    if (status >= 0) publication = record->exchange;
-    else SetEvent(record->release);
+    assert(record->busy);
+    assert(queued_publishes);
+    if (!published) SetEvent(record->release);
+    else if (record->composition) dcomp_published = true;
+    else publication = record->exchange;
     record->busy = false;
     if (--queued_publishes == 0) SetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
@@ -9573,7 +9578,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     }
     else
     {
-        hr = QueuePublish(exchange, release);
+        hr = QueuePublish(&exchange, NULL, release);
     }
     trace_submit += NativeTraceNow() - trace_start;
     if (FAILED(hr)) SetEvent(release);

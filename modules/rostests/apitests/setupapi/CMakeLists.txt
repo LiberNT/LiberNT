@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ClassPropertyAndLog.c
+    CM_Set_DevNode_Registry_Property.c
     AcpiDeviceCapabilities.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
@@ -34,6 +35,7 @@ list(APPEND SOURCE
     HostBridgeStart.c
     InboxClasses.c
     InboxDriverDate.c
+    InboxNetworkAdapters.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
@@ -44,6 +46,7 @@ list(APPEND SOURCE
     ParentIdPrefix.c
     PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciBridgeRestart.c
     PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
@@ -54,10 +57,12 @@ list(APPEND SOURCE
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
     SetupDiGetActualModelsSection.c
+    SetupDiGetDeviceInterfaceDetail.c
     SetupInstallFile.c
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    RamdiskBus.c
     ReenumerateFlags.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c

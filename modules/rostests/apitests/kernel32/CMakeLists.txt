@@ -296,6 +296,7 @@ list(APPEND SOURCE
     WerRegistration.c
     WerReporting.c
     WideCharToMultiByte.c
+    WorkingSetPressure.c
     WinSaferRestrictions.c
     Wow64GetThreadContext.c
     Wow64ChildProcess.c
