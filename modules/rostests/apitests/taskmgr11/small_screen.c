@@ -9,6 +9,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <winreg.h>
+#include <shlwapi.h>
 
 static HWND Frame;
 
@@ -49,6 +50,8 @@ CheckChild(HWND Window, LPARAM Param)
 #define STARTUP_LIMIT 60000
 #define EXIT_LIMIT 60000
 #define DESKTOP_NAME L"taskmgr11_small_screen"
+#define SETTINGS_KEY L"Software\\ReactOS\\TaskMgr11"
+#define KEPT_KEY L"Software\\ReactOS\\TaskMgr11_small_screen"
 
 static BOOL
 Start(PROCESS_INFORMATION *Process)
@@ -263,24 +266,14 @@ CheckMovedWorkArea(HKEY Key, const RECT *Work)
 static VOID
 CheckSaved(VOID)
 {
-    BYTE Backup[256];
-    DWORD Size = sizeof(Backup), Type;
     LONG Error, Width, Height;
     HKEY Key;
     RECT Work;
 
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\ReactOS\\TaskMgr11", 0, NULL, 0,
-                            KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL);
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, SETTINGS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
     ok_long(Error, ERROR_SUCCESS);
     if (Error != ERROR_SUCCESS)
         return;
-    Error = RegQueryValueExW(Key, L"Placement", NULL, &Type, Backup, &Size);
-    if (Error != ERROR_SUCCESS && Error != ERROR_FILE_NOT_FOUND)
-    {
-        skip("the saved window cannot be kept, error %ld\n", Error);
-        RegCloseKey(Key);
-        return;
-    }
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
     Width = Work.right - Work.left;
     Height = Work.bottom - Work.top;
@@ -291,13 +284,65 @@ CheckSaved(VOID)
     CheckSavedPlacement(Key, &Work, 0, 0, 100, 50, FALSE);
     CheckChanges(&Work);
     CheckMovedWorkArea(Key, &Work);
-
-    if (Error == ERROR_SUCCESS)
-        Error = RegSetValueExW(Key, L"Placement", 0, Type, Backup, Size);
-    else
-        Error = RegDeleteValueW(Key, L"Placement");
-    ok_long(Error, ERROR_SUCCESS);
     RegCloseKey(Key);
+}
+
+static LONG
+CopySettings(LPCWSTR From, LPCWSTR To)
+{
+    LONG Error;
+    HKEY Key;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, To, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Key, NULL);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = SHCopyKeyW(HKEY_CURRENT_USER, From, Key, 0);
+    RegCloseKey(Key);
+    return Error;
+}
+
+static BOOL
+HasSettings(VOID)
+{
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, SETTINGS_KEY, 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(Key);
+    return TRUE;
+}
+
+static BOOL
+KeepSettings(BOOL *Kept)
+{
+    LONG Error;
+
+    *Kept = HasSettings();
+    if (!*Kept)
+        return TRUE;
+    Error = CopySettings(SETTINGS_KEY, KEPT_KEY);
+    if (Error == ERROR_SUCCESS)
+        Error = SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_KEY);
+    ok_long(Error, ERROR_SUCCESS);
+    return Error == ERROR_SUCCESS;
+}
+
+static VOID
+RestoreSettings(BOOL Kept)
+{
+    LONG Error = ERROR_SUCCESS;
+
+    if (HasSettings())
+        Error = SHDeleteKeyW(HKEY_CURRENT_USER, SETTINGS_KEY);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Kept)
+    {
+        Error = CopySettings(KEPT_KEY, SETTINGS_KEY);
+        ok_long(Error, ERROR_SUCCESS);
+        if (Error == ERROR_SUCCESS)
+            ok_long(SHDeleteKeyW(HKEY_CURRENT_USER, KEPT_KEY), ERROR_SUCCESS);
+    }
+    ok(HasSettings() == Kept, "the settings key is %s\n", Kept ? "missing" : "left behind");
 }
 
 START_TEST(small_screen)
@@ -305,6 +350,7 @@ START_TEST(small_screen)
     HDESK Desktop, OldDesktop = GetThreadDesktop(GetCurrentThreadId());
     HDC Screen = GetDC(NULL);
     int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
+    BOOL Kept;
 
     ReleaseDC(NULL, Screen);
     if (Dpi != 96)
@@ -319,8 +365,12 @@ START_TEST(small_screen)
     if (!Desktop)
         return;
     ok(SetThreadDesktop(Desktop), "SetThreadDesktop failed, error %lu\n", GetLastError());
-    CheckSmallSize();
-    CheckSaved();
+    if (KeepSettings(&Kept))
+    {
+        CheckSmallSize();
+        CheckSaved();
+        RestoreSettings(Kept);
+    }
     ok(SetThreadDesktop(OldDesktop), "SetThreadDesktop failed, error %lu\n", GetLastError());
     ok(CloseDesktop(Desktop), "CloseDesktop failed, error %lu\n", GetLastError());
 }
