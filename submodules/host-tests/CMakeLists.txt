@@ -39,6 +39,7 @@ option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_SAMSRV "Run native security account manager tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
+option(HOST_TEST_AUTOCHK "Run native autochk drive selection tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_LSASRV "Run native local security authority tests" ON)
@@ -109,6 +110,7 @@ endif()
 if(BUILD_TESTING AND HOST_TEST_SETUP)
     add_subdirectory(setup)
 endif()
+
 
 if(BUILD_TESTING AND HOST_TEST_SETUPAPI)
     add_subdirectory(setupapi)
@@ -197,6 +199,13 @@ endif()
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
     add_subdirectory(sdbus)
 endif()
+
+if(BUILD_TESTING AND HOST_TEST_AUTOCHK)
+    add_subdirectory(autochk)
+endif()
+
+
+
 
 if(BUILD_TESTING AND HOST_TEST_PCI)
     add_subdirectory(pci)
