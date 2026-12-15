@@ -30,13 +30,21 @@ START_TEST(DxgkChildDescriptor)
     Children[1].ChildUid = 0x31003;
     Children[3].ChildDeviceType = TypeIntegratedDisplay;
 
+    {
+        ULONG Uids[2] = { 0 };
+
+        ok_eq_ulong(DxgkChildCollectIntegratedDisplayUids(Children, RTL_NUMBER_OF(Children), Uids, RTL_NUMBER_OF(Uids)), 1UL);
+        ok_eq_ulong(Uids[0], 0x40F04UL);
+        ok_eq_ulong(DxgkChildCollectIntegratedDisplayUids(Children, RTL_NUMBER_OF(Children), Uids, 0), 0UL);
+    }
+
     DxgkChildNormalizeDescriptors(Children, RTL_NUMBER_OF(Children));
 
     ok_eq_long(Children[0].ChildDeviceType, TypeVideoOutput);
     ok_eq_long(Children[0].ChildCapabilities.Type.VideoOutput.InterfaceTechnology, D3DKMDT_VOT_INTERNAL);
     ok_eq_long(Children[0].ChildCapabilities.Type.VideoOutput.MonitorOrientationAwareness, D3DKMDT_MOA_NONE);
     ok_eq_bool(Children[0].ChildCapabilities.Type.VideoOutput.SupportsSdtvModes, FALSE);
-    ok_eq_long(Children[0].ChildCapabilities.HpdAwareness, HpdAwarenessInterruptible);
+    ok_eq_long(Children[0].ChildCapabilities.HpdAwareness, HpdAwarenessAlwaysConnected);
     ok_eq_ulong(Children[0].AcpiUid, 0x400UL);
     ok_eq_ulong(Children[0].ChildUid, 0x40F04UL);
 
@@ -44,7 +52,38 @@ START_TEST(DxgkChildDescriptor)
     ok_eq_long(Children[1].ChildCapabilities.Type.VideoOutput.InterfaceTechnology, D3DKMDT_VOT_HDMI);
     ok_eq_ulong(Children[1].ChildUid, 0x31003UL);
 
+    ok_eq_long(Children[1].ChildCapabilities.HpdAwareness, HpdAwarenessInterruptible);
     ok_eq_long(Children[3].ChildDeviceType, TypeIntegratedDisplay);
+
+    ok_eq_bool(DxgkChildResolveReportedConnection(HpdAwarenessAlwaysConnected, FALSE), TRUE);
+    ok_eq_bool(DxgkChildResolveReportedConnection(HpdAwarenessInterruptible, FALSE), FALSE);
+    ok_eq_bool(DxgkChildResolveReportedConnection(HpdAwarenessInterruptible, TRUE), TRUE);
+}
+
+START_TEST(DxgkChildPanelRotation)
+{
+    const ULONG Uids[2] = { 0x41104, 0x40F04 };
+    const UINT Orientations[2] = { 1, 0 };
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support;
+
+    ok_eq_uint(DxgkChildIntegratedDisplayOrientation(Uids, Orientations, RTL_NUMBER_OF(Uids), 0x41104), 1U);
+    ok_eq_uint(DxgkChildIntegratedDisplayOrientation(Uids, Orientations, RTL_NUMBER_OF(Uids), 0x40F04), 0U);
+    ok_eq_uint(DxgkChildIntegratedDisplayOrientation(Uids, Orientations, RTL_NUMBER_OF(Uids), 0x31003), 0U);
+    ok_eq_uint(DxgkChildIntegratedDisplayOrientation(Uids, Orientations, 0, 0x41104), 0U);
+
+    RtlZeroMemory(&Support, sizeof(Support));
+    Support.Identity = 1;
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 0), D3DKMDT_VPPR_UNINITIALIZED);
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 1), D3DKMDT_VPPR_UNINITIALIZED);
+    Support.Rotate90 = 1;
+    Support.Rotate180 = 1;
+    Support.Rotate270 = 1;
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 0), D3DKMDT_VPPR_UNINITIALIZED);
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 1), D3DKMDT_VPPR_ROTATE90);
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 2), D3DKMDT_VPPR_ROTATE180);
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 3), D3DKMDT_VPPR_ROTATE270);
+    Support.Rotate90 = 0;
+    ok_eq_int(DxgkChildSelectPanelRotation(Support, 1), D3DKMDT_VPPR_UNINITIALIZED);
 }
 
 START_TEST(DxgkDisplayDetectControl)

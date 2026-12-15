@@ -38,6 +38,7 @@
 #include "presenttrace.h"
 #include "vidpn.h"
 #include "display_core.h"
+#include "child_core.h"
 #include "hotplug_work_core.h"
 #include "pnp.h"
 #include "d3dkmt.h"
@@ -1268,6 +1269,7 @@ DxgkpVidPnPathRotationIsPinned(
  * concrete transformations required by a functional VidPN. */
 static NTSTATUS
 DxgkpPinSupportedPathTransformations(
+    _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGKP_VIDPN VidPn)
 {
     SIZE_T Index;
@@ -1292,7 +1294,17 @@ DxgkpPinSupportedPathTransformations(
         }
 
         if (!DxgkpVidPnPathRotationIsPinned(Path))
-            Path->ContentTransformation.Rotation = DxgkVidPnCoreSelectRotation(Path->ContentTransformation.RotationSupport);
+        {
+            UINT PanelOrientation = DxgkChildIntegratedDisplayOrientation(Adapter->IntegratedDisplayUids,
+                                                                         Adapter->IntegratedDisplayOrientations,
+                                                                         Adapter->IntegratedDisplayCount,
+                                                                         Path->VidPnTargetId);
+
+            Path->ContentTransformation.Rotation =
+                DxgkChildSelectPanelRotation(Path->ContentTransformation.RotationSupport, PanelOrientation);
+            if (Path->ContentTransformation.Rotation == D3DKMDT_VPPR_UNINITIALIZED)
+                Path->ContentTransformation.Rotation = DxgkVidPnCoreSelectRotation(Path->ContentTransformation.RotationSupport);
+        }
         ASSERT(DxgkpVidPnPathRotationIsPinned(Path));
 
     }
@@ -2999,7 +3011,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
 
     if (!TopologyEmpty && FullMiniportNegotiatesModes)
     {
-        Status = DxgkpPinSupportedPathTransformations(VidPn);
+        Status = DxgkpPinSupportedPathTransformations(Adapter, VidPn);
         if (!NT_SUCCESS(Status))
         {
             DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: no supported path "
@@ -3520,7 +3532,7 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         }
         if (FullMiniportNegotiatesModes)
         {
-            Status = DxgkpPinSupportedPathTransformations(VidPn);
+            Status = DxgkpPinSupportedPathTransformations(Adapter, VidPn);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
         }
