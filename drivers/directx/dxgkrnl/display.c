@@ -5642,7 +5642,10 @@ DxgkpDisplayDispatch(
             if (Adapter != NULL)
             {
                 PVOID OldFb = NULL;
+                PVOID UnmappedFb = NULL;
                 BOOLEAN LastMapping = FALSE;
+                BOOLEAN RestartTimer = FALSE;
+                LONG MapCount;
 
                 (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
                 if (RequestedVa != NULL && RequestedVa == Adapter->RetiredShadowFb)
@@ -5666,10 +5669,18 @@ DxgkpDisplayDispatch(
                 else if (Adapter->ShadowFbPoolOwned &&
                          (RequestedVa == NULL || RequestedVa == Adapter->ShadowFb))
                 {
-                    if (Adapter->ShadowFbMapCount > 1)
-                        Adapter->ShadowFbMapCount--;
-                    else
-                        LastMapping = TRUE;
+                    for (;;)
+                    {
+                        MapCount = InterlockedCompareExchange(&Adapter->ShadowFbMapCount, 0, 0);
+                        if (MapCount <= 1)
+                        {
+                            LastMapping = TRUE;
+                            UnmappedFb = Adapter->ShadowFb;
+                            break;
+                        }
+                        if (InterlockedCompareExchange(&Adapter->ShadowFbMapCount, MapCount - 1, MapCount) == MapCount)
+                            break;
+                    }
                 }
                 KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
 
@@ -5678,17 +5689,32 @@ DxgkpDisplayDispatch(
                     DxgkpStopPresentTimer(Adapter);
                     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
                     DxgkpBeginSharedSurfaceMutationLocked(Adapter);
-                    if (Adapter->ShadowFbPoolOwned)
+                    if (Adapter->ShadowFbPoolOwned && Adapter->ShadowFb == UnmappedFb)
                     {
-                        OldFb = Adapter->ShadowFb;
-                        Adapter->ShadowFb = NULL;
-                        Adapter->ShadowFbPitch = 0;
-                        Adapter->ShadowFbSize = 0;
-                        Adapter->ShadowFbPoolOwned = FALSE;
-                        Adapter->ShadowFbMapCount = 0;
+                        if (InterlockedCompareExchange(&Adapter->ShadowFbMapCount, 0, 1) <= 1)
+                        {
+                            OldFb = Adapter->ShadowFb;
+                            Adapter->ShadowFb = NULL;
+                            Adapter->ShadowFbPitch = 0;
+                            Adapter->ShadowFbSize = 0;
+                            Adapter->ShadowFbPoolOwned = FALSE;
+                            Adapter->ShadowFbMapCount = 0;
+                        }
+                        else
+                        {
+                            InterlockedDecrement(&Adapter->ShadowFbMapCount);
+                            RestartTimer = Adapter->VidPnCommitted;
+                        }
+                    }
+                    else if (UnmappedFb != NULL && Adapter->RetiredShadowFb == UnmappedFb)
+                    {
+                        OldFb = Adapter->RetiredShadowFb;
+                        Adapter->RetiredShadowFb = NULL;
                     }
                     DxgkpEndSharedSurfaceMutationLocked(Adapter);
                     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+                    if (RestartTimer)
+                        DxgkpStartPresentTimer(Adapter);
                 }
                 if (OldFb != NULL)
                     ExFreePoolWithTag(OldFb, TAG_DXGK_DISPLAY);
