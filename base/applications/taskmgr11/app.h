@@ -902,8 +902,9 @@ struct BtnStrip
     Vec<UiBtn> b;
     int hot, pressed;
     HWND hwnd;        /* host window for invalidation */
+    BOOL compact;
 
-    BtnStrip() : hot(-1), pressed(-1), hwnd(NULL) {}
+    BtnStrip() : hot(-1), pressed(-1), hwnd(NULL), compact(FALSE) {}
     void Clear() { b.Clear(); hot = -1; pressed = -1; }
     void Add(int id, const WCHAR* text, IconId icon, UINT style, BOOL enabled = TRUE);
     void SetEnabled(int id, BOOL en);

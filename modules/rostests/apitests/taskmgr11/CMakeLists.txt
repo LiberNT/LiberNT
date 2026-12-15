@@ -9,10 +9,12 @@ add_executable(taskmgr11_apitest
     hardware_text.c
     performance_layout.c
     shortcuts.c
+    small_layout.c
+    small_screen.c
     testlist.c
     wheel_scroll.c)
 
 target_include_directories(taskmgr11_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/taskmgr11)
 set_module_type(taskmgr11_apitest win32cui)
-add_importlibs(taskmgr11_apitest setupapi msvcrt kernel32)
+add_importlibs(taskmgr11_apitest setupapi user32 gdi32 msvcrt kernel32)
 add_rostests_file(TARGET taskmgr11_apitest)

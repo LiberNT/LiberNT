@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "small_layout.h"
 #include <libernt/colorscheme.h>
 #include <libernt/dwmframe.h>
 #include <libernt/dwmsettings.h>
@@ -23,6 +24,8 @@ static BOOL s_comInitialized;
 /* pages */
 static Page* s_pages[PG_COUNT];
 static BtnStrip s_strip;
+static HWND      s_tips;
+static int       s_tipCount;
 static HWND s_search;
 static HICON s_trayIcon;
 static BOOL s_trayAdded;
@@ -67,7 +70,16 @@ const WCHAR* PageTitle(int id)
 /*  Metrics                                                            */
 /* ------------------------------------------------------------------ */
 
-static int RailW(void)    { return g_app.st.navExpanded ? S(210) : S(48); }
+static int RailW(void)
+{
+    RECT rc;
+
+    if (!g_app.st.navExpanded)
+        return S(48);
+    if (g_app.hFrame && GetClientRect(g_app.hFrame, &rc) && rc.right < S(704))
+        return S(170);
+    return S(210);
+}
 static int HeaderH(void)  { return S(54); }
 
 static int TextWidth(HWND hwnd, HFONT font, const WCHAR* text)
@@ -98,8 +110,9 @@ static void RailItemRect(HWND hwnd, int i, RECT* r)
     int y = rc.top + S(46);
     if (i < (int)_countof(s_rail))
     {
-        r->top = y + i * S(40);
-        r->bottom = r->top + S(36);
+        int pitch = TmRailItemPitch(rc.bottom - S(44) - y, (int)_countof(s_rail), S(40), S(28));
+        r->top = y + i * pitch;
+        r->bottom = r->top + pitch - S(4);
     }
     else
     {
@@ -463,6 +476,37 @@ static void ApplyBackdropRegion(HWND hwnd)
         DwmSettingsClearContentBackdrop(hwnd);
 }
 
+static void UpdateStripTips(HWND hwnd)
+{
+    if (!s_tips)
+    {
+        s_tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                                 hwnd, NULL, g_app.hInst, NULL);
+        if (!s_tips)
+            return;
+    }
+
+    TOOLINFOW tool;
+    ZeroMemory(&tool, sizeof(tool));
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = hwnd;
+    for (int i = 0; i < s_tipCount; i++)
+    {
+        tool.uId = i + 1;
+        SendMessageW(s_tips, TTM_DELTOOLW, 0, (LPARAM)&tool);
+    }
+    s_tipCount = s_strip.compact ? s_strip.b.n : 0;
+    tool.uFlags = TTF_SUBCLASS;
+    for (int i = 0; i < s_tipCount; i++)
+    {
+        tool.uId = i + 1;
+        tool.rect = s_strip.b[i].r;
+        tool.lpszText = s_strip.b[i].text;
+        SendMessageW(s_tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    }
+}
+
 static void LayoutChildren(HWND hwnd)
 {
     ApplyBackdropRegion(hwnd);
@@ -480,11 +524,23 @@ static void LayoutChildren(HWND hwnd)
 
     /* command strip lives at header right */
     RECT band = { hr.left, hr.top + S(6), hr.right - S(14), hr.top + S(6) + S(40) };
+    Page* pg = g_app.page >= 0 ? s_pages[g_app.page] : NULL;
+    s_strip.compact = FALSE;
     int stripWidth = s_strip.LayoutRight(band, S(8));
+    if (pg)
+    {
+        int needed = S(16) + TextWidth(hwnd, g_t.fTitle, pg->Title()) +
+                     (pg->WantSearch() ? S(24) + S(120) + S(8) : S(12));
+        if (band.right - stripWidth - hr.left <= needed)
+        {
+            s_strip.compact = TRUE;
+            stripWidth = s_strip.LayoutRight(band, S(8));
+        }
+    }
+    UpdateStripTips(hwnd);
     int stripLeft = band.right - stripWidth;
 
     /* fit the search box between the measured title and command strip */
-    Page* pg = s_pages[g_app.page];
     if (s_search)
     {
         if (pg && pg->WantSearch())
@@ -767,8 +823,11 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_GETMINMAXINFO:
     {
         MINMAXINFO* mmi = (MINMAXINFO*)lp;
-        mmi->ptMinTrackSize.x = S(720);
-        mmi->ptMinTrackSize.y = S(480);
+        MONITORINFO mi = { sizeof(mi) };
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+            ZeroMemory(&mi, sizeof(mi));
+        mmi->ptMinTrackSize.x = TmFrameSize(S(TM_FRAME_MIN_WIDTH), mi.rcWork.right - mi.rcWork.left);
+        mmi->ptMinTrackSize.y = TmFrameSize(S(TM_FRAME_MIN_HEIGHT), mi.rcWork.bottom - mi.rcWork.top);
         return 0;
     }
 
@@ -1030,9 +1089,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     TL_Register();
     Search_Register();
 
-    int w = S(904), h = S(592);
-    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    RECT work;
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
+        SetRect(&work, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    int w = TmFrameSize(S(904), work.right - work.left);
+    int h = TmFrameSize(S(592), work.bottom - work.top);
+    int x = work.left + (work.right - work.left - w) / 2;
+    int y = work.top + (work.bottom - work.top - h) / 2;
 
     g_app.hFrame = CreateWindowExW(
         g_app.st.onTop ? WS_EX_TOPMOST : 0,
