@@ -768,6 +768,91 @@ Release:
     FileDestroy(&File);
 }
 
+typedef struct _REDIRTY_THREAD
+{
+    PCC_BCB Bcb;
+    NTSTATUS Status;
+    volatile LONG Done;
+} REDIRTY_THREAD;
+
+static
+void *
+RedirtyThread(void *Context)
+{
+    REDIRTY_THREAD *Writer = Context;
+
+    CcBcbPin(Writer->Bcb);
+    *(PUCHAR)Writer->Bcb->BaseAddress = 0x22;
+    Writer->Status = CcBcbSetDirty(Writer->Bcb, 200);
+    CcBcbUnpin(Writer->Bcb);
+    __atomic_store_n(&Writer->Done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static
+void
+TestFlushSamePage(void)
+{
+    TEST_FILE File;
+    CC_CACHE Cache;
+    CC_MAP Map;
+    FLUSH_LOG Log = { 0 };
+    FLUSH_THREAD Flush = { 0 };
+    REDIRTY_THREAD Writer = { 0 };
+    pthread_t FlushWorker, WriterThread;
+    BOOLEAN Created;
+    int Error;
+
+    FileCreate(&File, 8 * MB);
+    CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+    CHECK(CcBcbAcquire(&Map, 64, 32, TRUE, FALSE, &Writer.Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(CcBcbMakeResident(Writer.Bcb, FALSE) == STATUS_SUCCESS);
+    CcBcbPin(Writer.Bcb);
+    *(PUCHAR)Writer.Bcb->BaseAddress = 0x11;
+    CHECK(CcBcbSetDirty(Writer.Bcb, 100) == STATUS_SUCCESS);
+    CcBcbUnpin(Writer.Bcb);
+    Log.File = &File;
+    Flush.Map = &Map;
+    Flush.Log = &Log;
+    File.PauseNextFlush = 1;
+    Error = pthread_create(&FlushWorker, NULL, FlushThread, &Flush);
+    CHECK(Error == 0);
+    if (Error != 0)
+        goto Release;
+    while (!__atomic_load_n(&File.FlushPaused, __ATOMIC_ACQUIRE))
+        sched_yield();
+    CHECK(Log.Count == 1 && Log.Lsn[0] == 100 && Log.WritesBefore[0] == 0);
+    Error = pthread_create(&WriterThread, NULL, RedirtyThread, &Writer);
+    CHECK(Error == 0);
+    if (Error == 0)
+    {
+        while (!__atomic_load_n(&Writer.Done, __ATOMIC_ACQUIRE) &&
+               !__atomic_load_n(&Map.FlushResource.Waiters, __ATOMIC_ACQUIRE))
+            sched_yield();
+    }
+    __atomic_store_n(&File.FlushResume, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(FlushWorker, NULL) == 0);
+    if (Error != 0)
+        goto Release;
+    CHECK(pthread_join(WriterThread, NULL) == 0);
+    CHECK(Flush.Status == STATUS_SUCCESS && Flush.Flushed == 1 && Writer.Status == STATUS_SUCCESS);
+    CHECK(File.DiskWrites == 1 && File.Disk[64] == 0x11 && Log.Count == 1);
+    CHECK(Map.DirtyPages == 1 && File.Pages[64] == 0x22);
+    FlushThread(&Flush);
+    CHECK(Flush.Status == STATUS_SUCCESS && Flush.Flushed == 1);
+    CHECK(Log.Count == 2 && Log.Lsn[1] == 200 && Log.WritesBefore[1] == 1);
+    CHECK(File.DiskWrites == 2 && File.Disk[64] == 0x22 && Map.DirtyPages == 0);
+
+Release:
+    File.PauseNextFlush = 0;
+    CcBcbDereference(Writer.Bcb);
+    CHECK(CcMapUninitialize(&Map));
+    CHECK(File.MappedViews == 0 && File.Errors == 0);
+    CcCacheUninitialize(&Cache);
+    FileDestroy(&File);
+}
+
 static
 void
 TestSetDirtyMarkFailure(void)
@@ -934,6 +1019,7 @@ TestBcb(void)
     TestBcbCompleteFlushDuringFlush();
     TestDirtyEnumerate();
     TestFlushLogOrder();
+    TestFlushSamePage();
     TestSetDirtyMarkFailure();
 }
 
