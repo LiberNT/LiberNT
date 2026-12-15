@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check how the WaveRT pin compares a new data format with the current one, and the size it trusts
+# PURPOSE:     Check how the WaveRT pin compares a new data format, the size it trusts, and its reads of the caller's buffers
 # COPYRIGHT:   Copyright 2026 LiberNT
 import argparse
 from pathlib import Path
@@ -12,6 +12,8 @@ PREFIX = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <csetjmp>
+#include <csignal>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -30,6 +32,26 @@ PREFIX = r'''
 #define IO_NO_INCREMENT 0
 #define NonPagedPool 0
 #define TAG_PORTCLASS 0
+#define UserMode 1
+#define EXCEPTION_EXECUTE_HANDLER 1
+#define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005)
+/* Structured exception handling, with a fault on an inaccessible page as the exception */
+static sigjmp_buf SehJump;
+static volatile int SehArmed;
+static void SehSignal(int Signal)
+{
+    if (SehArmed)
+    {
+        SehArmed = 0;
+        siglongjmp(SehJump, 1);
+    }
+    signal(Signal, SIG_DFL);
+    raise(Signal);
+}
+#define _SEH2_TRY { if (!sigsetjmp(SehJump, 1)) { SehArmed = 1;
+#define _SEH2_EXCEPT(x) SehArmed = 0; } else {
+#define _SEH2_END } }
+#define _SEH2_GetExceptionCode() STATUS_ACCESS_VIOLATION
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define IOCTL_KS_PROPERTY 1
 #define IOCTL_KS_ENABLE_EVENT 2
@@ -50,7 +72,7 @@ typedef struct { unsigned char b[16]; } GUID;
 typedef struct { GUID Set; ULONG Id; ULONG Flags; } KSPROPERTY, *PKSPROPERTY;
 typedef enum { KSSTATE_STOP, KSSTATE_ACQUIRE, KSSTATE_PAUSE, KSSTATE_RUN } KSSTATE, *PKSSTATE;
 typedef struct { ULONG FormatSize, Flags, SampleSize, Reserved; GUID MajorFormat, SubFormat, Specifier; } KSDATAFORMAT, *PKSDATAFORMAT;
-typedef struct { struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus; PVOID UserBuffer; } IRP, *PIRP;
+typedef struct { struct { NTSTATUS Status; ULONG_PTR Information; } IoStatus; PVOID UserBuffer; char RequestorMode; } IRP, *PIRP;
 typedef struct { struct { struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl; } Parameters; } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 typedef struct { ULONG FilterPropertySetCount; PVOID FilterPropertySet; } SUBDEVICE_DESCRIPTOR, *PSUBDEVICE_DESCRIPTOR;
 static const GUID KSPROPSETID_Connection = { { 0x1d, 0x58, 0xc6, 0x1d } };
@@ -165,6 +187,54 @@ static void Run(ULONG Length, ULONG Claimed, const char *What)
     Check(WIFEXITED(Status) && WEXITSTATUS(Status) == 0, What);
 }
 
+/* A user-mode request whose buffers the I/O manager probed, and which the caller then made inaccessible */
+static char *Unmapped(void)
+{
+    size_t Page = getpagesize();
+    char *Block = (char *)mmap(NULL, Page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    memset(Block, 0, Page);
+    mprotect(Block, Page, PROT_NONE);
+    return Block;
+}
+
+static int UnmappedChild(int Case)
+{
+    static KSPROPERTY Property;
+    PKSDATAFORMAT Current = (PKSDATAFORMAT)calloc(1, sizeof(KSDATAFORMAT));
+    SUBDEVICE_DESCRIPTOR Descriptor = {};
+    STREAM Stream;
+    CPortPinWaveRT Pin = {};
+    IRP Irp = {};
+    NTSTATUS Status;
+
+    Pin.m_Descriptor = &Descriptor;
+    Pin.m_Stream = &Stream;
+    Current->FormatSize = sizeof(KSDATAFORMAT);
+    Pin.m_Format = Current;
+    Property.Set = KSPROPSETID_Connection;
+    Property.Id = Case == 2 ? KSPROPERTY_CONNECTION_STATE : KSPROPERTY_CONNECTION_DATAFORMAT;
+    Property.Flags = Case == 3 ? KSPROPERTY_TYPE_GET : KSPROPERTY_TYPE_SET;
+    Irp.RequestorMode = UserMode;
+    Irp.UserBuffer = Case == 0 ? calloc(1, sizeof(KSDATAFORMAT)) : Unmapped();
+    Stack.Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_PROPERTY;
+    Stack.Parameters.DeviceIoControl.InputBufferLength = sizeof(KSPROPERTY);
+    Stack.Parameters.DeviceIoControl.OutputBufferLength = sizeof(KSDATAFORMAT);
+    Stack.Parameters.DeviceIoControl.Type3InputBuffer = Case == 0 ? (PVOID)Unmapped() : (PVOID)&Property;
+    Status = Pin.HandleKsProperty(&Irp);
+    return Status == STATUS_ACCESS_VIOLATION && Completions == 1 && Pin.m_Format == Current ? 0 : 2;
+}
+
+static void RunUnmapped(int Case, const char *What)
+{
+    pid_t Pid = fork();
+    int Status;
+
+    if (!Pid)
+        _exit(UnmappedChild(Case));
+    waitpid(Pid, &Status, 0);
+    Check(WIFEXITED(Status) && WEXITSTATUS(Status) == 0, What);
+}
+
 static NTSTATUS SetFormat(CPortPinWaveRT *Pin, PKSDATAFORMAT Format)
 {
     KSPROPERTY Property = { KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET };
@@ -210,6 +280,14 @@ int main()
     Run(sizeof(ULONG), sizeof(Wave), "a format was read from a buffer shorter than KSDATAFORMAT");
     Run(sizeof(KSDATAFORMAT), sizeof(Wave), "a format was copied for more bytes than the caller's buffer holds");
     Run(sizeof(Wave), sizeof(ULONG), "a format shorter than KSDATAFORMAT was accepted");
+
+    signal(SIGSEGV, SehSignal);
+    signal(SIGBUS, SehSignal);
+    Completions = 0;
+    RunUnmapped(0, "a property unmapped after the probe was read without exception handling");
+    RunUnmapped(1, "a data format unmapped after the probe was read without exception handling");
+    RunUnmapped(2, "a state unmapped after the probe was read without exception handling");
+    RunUnmapped(3, "a data format buffer unmapped after the probe was written without exception handling");
     printf("checks: %d failures: %d\n", Checks, Failures);
     return Failures != 0;
 }
