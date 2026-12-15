@@ -549,6 +549,31 @@ vmx_rdmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t *val, bool *retu)
 	return (error);
 }
 
+#ifdef __REACTOS__
+/*
+ * IA32_EFER as the SDM defines it (Vol. 4, table 2-2, and Vol. 3A, 9.8.5): SCE, LME and NXE can be
+ * written, LMA is read only, the other bits are reserved, and LME cannot change while paging is on.
+ */
+static bool
+vmx_wrmsr_efer(struct vmx_vcpu *vcpu, uint64_t val)
+{
+	uint64_t efer, allowed = EFER_SCE | EFER_LME | EFER_LMA;
+
+	if ((amd_feature & AMDID_NX) != 0)
+		allowed |= EFER_NXE;
+	if ((val & ~allowed) != 0)
+		return (false);
+	efer = vmcs_read(VMCS_GUEST_IA32_EFER);
+	if ((vmcs_read(VMCS_GUEST_CR0) & CR0_PG) != 0 && ((val ^ efer) & EFER_LME) != 0)
+		return (false);
+	val = (val & ~EFER_LMA) | (efer & EFER_LMA);
+	vmcs_write(VMCS_GUEST_IA32_EFER, val);
+	vcpu->guest_efer = val;
+	KASSERT(vcpu->efer_cached, ("guest EFER written before it was read"));
+	return (true);
+}
+
+#endif
 int
 vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 {
@@ -573,6 +598,10 @@ vmx_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 	case MSR_SF_MASK:
 		vcpu->guest_msrs[num == MSR_STAR ? IDX_MSR_STAR : IDX_MSR_SF_MASK] = val;
 		wrmsr(num, val);
+		break;
+	case MSR_EFER:
+		if (!vmx_wrmsr_efer(vcpu, val))
+			vm_inject_gp(vcpu->vcpu);
 		break;
 #endif
 	case MSR_MCG_CAP:
