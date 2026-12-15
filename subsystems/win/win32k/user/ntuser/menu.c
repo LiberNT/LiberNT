@@ -6883,8 +6883,8 @@ NtUserGetMenuBarInfo(
     case OBJID_SYSMENU:
         if (!(pWnd->style & WS_SYSMENU))
             goto Cleanup; // Return FALSE
-        Menu = IntGetSystemMenu(pWnd, FALSE);
-        hMenu = UserHMGetHandle(Menu);
+        IntGetSystemMenu(pWnd, FALSE);
+        hMenu = pWnd->SystemMenu;
         break;
     default:
         goto Cleanup; // Return FALSE
