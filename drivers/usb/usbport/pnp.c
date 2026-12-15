@@ -904,6 +904,7 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
     }
     FdoExtension->TimerFlags = 0;
     USBPORT_StopIsrDpcRundown(FdoExtension);
+    USBPORT_StopAsyncCallbacks(FdoExtension);
 
     if (FdoExtension->Aux.TtClearRundown)
     {
@@ -1356,6 +1357,11 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     KeInitializeSpinLock(&TtClearRundown->QueueLock);
     InitializeListHead(&TtClearRundown->Queue);
     FdoExtension->Aux.TtClearRundown = TtClearRundown;
+    Status = USBPORT_StartAsyncCallbacks(FdoExtension);
+    if (!NT_SUCCESS(Status))
+    {
+        goto ExitWithError;
+    }
     KeInitializeSpinLock(&FdoExtension->PowerWakeSpinLock);
     KeInitializeEvent(&FdoExtension->HcWakeDone, NotificationEvent, FALSE);
     KeInitializeSpinLock(&FdoExtension->SetPowerD0SpinLock);
