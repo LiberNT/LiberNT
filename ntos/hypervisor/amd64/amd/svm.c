@@ -2232,8 +2232,6 @@ svm_dr_leave_guest(struct svm_regctx *gctx)
 /*
  * There is no timer that ends a run of the guest by itself, so a timer of the
  * kernel interrupts the processor.
- *
- * FIXME: it comes up to a clock tick late while the guest is busy
  */
 static void
 svm_arm_timer(struct vcpu *vcpu, struct vlapic *vlapic)
@@ -2241,7 +2239,7 @@ svm_arm_timer(struct vcpu *vcpu, struct vlapic *vlapic)
 	int64_t left;
 
 	if (!vlapic->callout.Pending ||
-	    vcpu->TimerDeadline == (uint64_t)vlapic->callout.Deadline)
+	    (uint64_t)ReadNoFence64((volatile LONG64 *)&vcpu->TimerDeadline) == (uint64_t)vlapic->callout.Deadline)
 		return;
 	left = (int64_t)(vlapic->callout.Deadline - rdtsc());
 	if (left > 0)
