@@ -823,10 +823,7 @@ int __cdecl feholdexcept(fenv_t* env)
     fegetenv(env);
     fenv_hw_get(ctl, stat);
     for (unit = 0; unit < FENV_UNITS; unit++)
-    {
-        ctl[unit] |= FENV_FLAG_MASK;
         stat[unit] = 0;
-    }
     fenv_hw_set(ctl, stat);
     return 0;
 }
