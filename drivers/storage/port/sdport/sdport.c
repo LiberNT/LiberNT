@@ -601,6 +601,17 @@ SdPortDispatchPnp(
             IoReleaseRemoveLock(&FdoExtension->RemoveLock, Irp);
             return Status;
 
+        case IRP_MN_QUERY_PNP_DEVICE_STATE:
+            if (FdoExtension->PowerUpFailed)
+            {
+                Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
+                Irp->IoStatus.Status = STATUS_SUCCESS;
+            }
+            IoSkipCurrentIrpStackLocation(Irp);
+            Status = IoCallDriver(FdoExtension->LowerDevice, Irp);
+            IoReleaseRemoveLock(&FdoExtension->RemoveLock, Irp);
+            return Status;
+
         default:
             /* Pass unhandled PnP IRPs down the stack */
             IoSkipCurrentIrpStackLocation(Irp);
@@ -1854,8 +1865,16 @@ SdPortDispatchPower(
                     PowerState == PowerDeviceD0 &&
                     FdoExtension->MiniportInitData.RestoreContext != NULL)
                 {
-                    Status = FdoExtension->MiniportInitData.RestoreContext(
+                    NTSTATUS RestoreStatus;
+
+                    RestoreStatus = FdoExtension->MiniportInitData.RestoreContext(
                         FdoExtension->MiniportPrivateExtension);
+                    if (!NT_SUCCESS(RestoreStatus))
+                    {
+                        DPRINT1("SdPortDispatchPower: RestoreContext failed 0x%08lx\n", RestoreStatus);
+                        FdoExtension->PowerUpFailed = TRUE;
+                        IoInvalidateDeviceState(FdoExtension->PhysicalDeviceObject);
+                    }
                 }
 
                 PoStartNextPowerIrp(Irp);
