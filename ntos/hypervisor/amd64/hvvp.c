@@ -732,6 +732,7 @@ HvpSleepTimerRoutine(
     struct vcpu *vcpu = Context;
 
     UNREFERENCED_PARAMETER(Timer);
+    InterlockedExchange64((volatile LONG64 *)&vcpu->TimerDeadline, 0);
     vcpu_notify_event(vcpu);
 }
 
@@ -741,6 +742,7 @@ HvpArmTimer(
     ULONG64 Deadline,
     ULONG64 Cycles)
 {
+    ASSERT((LONG64)Cycles > 0);
     vcpu->TimerDeadline = Deadline;
     ExSetTimer(vcpu->SleepTimer, -(LONG64)HvpDivide128(__umulh(Cycles, 10000000), Cycles * 10000000, tsc_freq) - 1, 0, NULL);
 }
