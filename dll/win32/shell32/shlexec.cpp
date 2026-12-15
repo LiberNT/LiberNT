@@ -2603,12 +2603,19 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
     }
 
-    if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
-        (!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
+    /*
+     * A shell link names a file and the arguments to run it with; the shell
+     * resolves it for every caller, whether or not the caller asked for the
+     * process handle. The handle is closed here when it was not asked for.
+     */
+    if ((!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
         ShellExecute_ShellLinkWithProcess(&sei_tmp))
     {
         sei->hInstApp = (HINSTANCE) 33;
-        sei->hProcess = sei_tmp.hProcess;
+        if (sei->fMask & SEE_MASK_NOCLOSEPROCESS)
+            sei->hProcess = sei_tmp.hProcess;
+        else if (sei_tmp.hProcess)
+            CloseHandle(sei_tmp.hProcess);
         return TRUE;
     }
 
