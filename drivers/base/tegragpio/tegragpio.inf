@@ -15,7 +15,10 @@ DriverVer=10/15/2026,1.0.0.0
 DefaultDestDir=12
 
 [Manufacturer]
-%ManufacturerName%=NvidiaMfg,NTARM64
+%ManufacturerName%=NvidiaMfg,NTARM,NTARM64
+
+[NvidiaMfg.NTARM]
+%TEGRAGPIO.DeviceDesc%=TEGRAGPIO_Inst,ACPI\NVDA0008
 
 [NvidiaMfg.NTARM64]
 %TEGRAGPIO.DeviceDesc%=TEGRAGPIO_Inst,FDT\nvidia_tegra210-gpio
