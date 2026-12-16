@@ -1946,7 +1946,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         if (ppdev == NULL)
         {
             /* A detached display device lists the modes of whatever output it drives now */
-            (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+            if (!EngpBuildDetachedModeList(pGraphicsDevice, TRUE) && bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
             continue;
         }
 

@@ -15,8 +15,8 @@ static MDEVOBJ Mdev;
 static SERVERINFO ServerInfo;
 static USER_SESSION Session;
 static VIDEO_MODE_INFORMATION DriverMode;
-static ULONG FailedQueries, ShortAnswers, FailedChanges, Queries, Changes, Wakes;
-static BOOL NewEvent;
+static ULONG FailedQueries, ShortAnswers, FailedChanges, FailedLists, Queries, Changes, Lists, Wakes;
+static BOOL NewEvent, Detached;
 static PVOID Cursor = &Cursor;
 
 PMDEVOBJ gpmdev = &Mdev;
@@ -32,8 +32,32 @@ VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 PPDEVOBJ NTAPI
 EngpGetPDEV(PUNICODE_STRING Name)
 {
+    if (Detached)
+        return NULL;
     Pdev.cPdevRefs++;
     return &Pdev;
+}
+
+/* The old list is gone, whether the new one could be built or not */
+BOOL NTAPI
+EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
+{
+    HOST_CHECK(Detached && bRefresh);
+    Lists++;
+    if (NewEvent)
+    {
+        NewEvent = FALSE;
+        Device.lMonitorEvent = 1;
+        UserQueueDisplayConfigurationUpdate();
+    }
+    pGraphicsDevice->cDevModes = 0;
+    if (FailedLists != 0)
+    {
+        FailedLists--;
+        return FALSE;
+    }
+    pGraphicsDevice->cDevModes = 1;
+    return TRUE;
 }
 
 VOID NTAPI
@@ -185,6 +209,28 @@ Run(const char *Case, ULONG Failed, ULONG Short, ULONG Refused, BOOL Event, ULON
     HOST_CHECK(Pdev.cPdevRefs == 1 && Cursor == &Cursor);
 }
 
+static VOID
+RunDetached(const char *Case, ULONG Failed, BOOL Event, ULONG Expected, BOOL Listed)
+{
+    Detached = TRUE;
+    FailedLists = Failed;
+    NewEvent = Event;
+    Queries = Changes = Lists = 0;
+    Device.cDevModes = 1;
+
+    Notify(TRUE);
+    HOST_CHECK_MSG(Lists == Expected, "%s: the list is built %u times, expected %u", Case, Lists, Expected);
+    HOST_CHECK_MSG((Device.cDevModes != 0) == Listed, "%s: %u modes", Case, (ULONG)Device.cDevModes);
+    HOST_CHECK_MSG((Device.lMonitorEvent == 0) == Listed, "%s: the event is %d", Case, (LONG)Device.lMonitorEvent);
+    if (!Listed)
+    {
+        Notify(FALSE);
+        HOST_CHECK_MSG(Device.cDevModes == 1 && Device.lMonitorEvent == 0, "%s: the next update lists the modes", Case);
+    }
+    HOST_CHECK(Queries == 0 && Changes == 0 && gUserDisplayConfigurationPending == 0);
+    Detached = FALSE;
+}
+
 int
 main(void)
 {
@@ -196,6 +242,19 @@ main(void)
     Run("the change is refused twice", 0, 0, 2, FALSE, 1920, 2, FALSE);
     Run("a new event while the query fails", 1, 0, 0, TRUE, 1920, 2, TRUE);
     Run("the display has no mode", 0, 0, 0, FALSE, 0, 1, FALSE);
+
+    RunDetached("a detached display", 0, FALSE, 1, TRUE);
+    RunDetached("the list of a detached display fails once", 1, FALSE, 2, TRUE);
+    RunDetached("the list of a detached display fails twice", 2, FALSE, 2, FALSE);
+    RunDetached("a new event while the list fails", 1, TRUE, 2, TRUE);
+    RunDetached("a new event while the list fails twice", 2, TRUE, 3, TRUE);
+
+    Detached = TRUE;
+    FailedLists = 1;
+    Lists = 0;
+    Notify(FALSE);
+    HOST_CHECK_MSG(Lists == 1 && Device.lMonitorEvent == 0, "a detached display without an event is tried again");
+    Detached = FALSE;
 
     FailedQueries = 1;
     Queries = Changes = 0;
