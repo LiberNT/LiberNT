@@ -66,6 +66,18 @@ Register(ULONG Index, NTSTATUS DriverStatus)
     return DwmDxRegisterSurface((HWND)(ULONG_PTR)0x1234, &Luid, &Surface, 640, 480);
 }
 
+/* The display driver is busy or not admitted for now: the next window asks for the OS surface again */
+static VOID
+CheckRetried(ULONG Index, NTSTATUS DriverStatus)
+{
+    ULONG Calls = CreateAllocationCalls;
+
+    CHECK(Register(Index, DriverStatus) == DriverStatus);
+    CHECK(!g_DxDevices[Index].NoOsSurface);
+    CHECK(Register(Index, DriverStatus) == DriverStatus);
+    CHECK(CreateAllocationCalls == Calls + 2);
+}
+
 int main(void)
 {
     NTSTATUS Status;
@@ -90,6 +102,10 @@ int main(void)
     Status = Register(3, STATUS_INVALID_PARAMETER);
     CHECK(Status == STATUS_NOT_SUPPORTED);
     CHECK(g_DxDevices[3].NoOsSurface);
+
+    CheckRetried(4, STATUS_DELETE_PENDING);
+    CheckRetried(5, STATUS_DEVICE_NOT_READY);
+    CheckRetried(6, STATUS_DEVICE_BUSY);
 
     printf("%s: %d failures\n", __FILE__, Failures);
     return Failures != 0;

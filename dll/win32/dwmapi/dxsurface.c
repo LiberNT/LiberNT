@@ -734,6 +734,9 @@ DwmDxIsTransientCreateFailure(NTSTATUS Status)
     return Status == STATUS_NO_MEMORY ||
            Status == STATUS_INSUFFICIENT_RESOURCES ||
            Status == STATUS_GRAPHICS_NO_VIDEO_MEMORY ||
+           Status == STATUS_DEVICE_BUSY ||
+           Status == STATUS_DEVICE_NOT_READY ||
+           Status == STATUS_DELETE_PENDING ||
            Status == STATUS_DEVICE_REMOVED;
 }
 
