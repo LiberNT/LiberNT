@@ -58,6 +58,7 @@ option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
 option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
 option(HOST_TEST_FASTFAT "Build native FAT file system driver tests" ON)
+option(HOST_TEST_WDFLDR "Build native WDF loader tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -158,6 +159,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_FASTFAT)
     add_subdirectory(fastfat)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WDFLDR)
+    add_subdirectory(wdfldr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
