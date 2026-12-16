@@ -110,6 +110,8 @@ public:
     NTSTATUS StartStream(ULONG Index, UCHAR StreamId, const WAVEFORMATEX *Format);
     VOID StopStream(ULONG Index);
     NTSTATUS SetLevels(ULONG Index);
+    LONG ReadVolume(ULONG Index, ULONG Side);
+    NTSTATUS ReadMute(ULONG Index, ULONG Side, PBOOL Mute);
     NTSTATUS ChangeVolume(ULONG Index, ULONG Sides, LONG Volume);
     NTSTATUS ChangeMute(ULONG Index, ULONG Sides, BOOL Mute);
     INT PinPresent(UCHAR Node);

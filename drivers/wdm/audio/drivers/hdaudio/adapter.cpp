@@ -506,6 +506,37 @@ NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
     return Status;
 }
 
+LONG CHdaAdapter::ReadVolume(ULONG Index, ULONG Side)
+{
+    LONG Volume;
+
+    ASSERT(Side < 2);
+    Lock();
+    Volume = Endpoint(Index)->Volume[Side];
+    Unlock();
+    return Volume;
+}
+
+NTSTATUS CHdaAdapter::ReadMute(ULONG Index, ULONG Side, PBOOL Mute)
+{
+    PHDA_ENDPOINT Endpoint = this->Endpoint(Index);
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(Side < 2);
+    Lock();
+    if (Endpoint->Info.MutesPins)
+    {
+        if (m_Codec == NULL)
+            Status = STATUS_DEVICE_NOT_READY;
+        else if (HdaCodecRestorePins(m_Codec, Index) != 0)
+            Status = STATUS_UNSUCCESSFUL;
+    }
+    if (NT_SUCCESS(Status))
+        *Mute = Endpoint->Mute[Side];
+    Unlock();
+    return Status;
+}
+
 NTSTATUS CHdaAdapter::ChangeVolume(ULONG Index, ULONG Sides, LONG Volume)
 {
     PHDA_ENDPOINT Endpoint = this->Endpoint(Index);

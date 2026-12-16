@@ -342,7 +342,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
-        *(PLONG)Request->Value = Endpoint->Volume[Side];
+        *(PLONG)Request->Value = This->m_Adapter->ReadVolume(This->m_Index, Side);
         Request->ValueSize = sizeof(LONG);
         return STATUS_SUCCESS;
     }
@@ -360,7 +360,6 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
 {
     CHdaTopology *This = FromRequest(Request->MajorTarget);
-    PHDA_ENDPOINT Endpoint = This->Endpoint();
     LONG Channel;
     ULONG Side;
 
@@ -375,9 +374,8 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
-        *(PBOOL)Request->Value = Endpoint->Mute[Side];
         Request->ValueSize = sizeof(BOOL);
-        return STATUS_SUCCESS;
+        return This->m_Adapter->ReadMute(This->m_Index, Side, (PBOOL)Request->Value);
     }
     if (Request->Verb & KSPROPERTY_TYPE_SET)
     {
