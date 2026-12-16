@@ -113,6 +113,7 @@ int main(void)
     pthread_t First;
     LONG SawDone;
     IO_RESOURCE_DESCRIPTOR BarLimit;
+    ULONG Valid64BitBar[2] = { 0xFFFFF000 | PCI_TYPE_64BIT, MAXULONG };
     PUCHAR BarPages;
     PULONG LastBar;
     long PageSize;
@@ -144,6 +145,11 @@ int main(void)
     __atomic_store_n(&SpinnerReturned, 1, __ATOMIC_SEQ_CST);
     pthread_join(First, NULL);
     HOST_CHECK_MSG(SawDone, "a processor returned before the critical function had finished");
+
+    RtlZeroMemory(&BarLimit, sizeof(BarLimit));
+    HOST_CHECK(PciCreateIoDescriptorFromBarLimit(&BarLimit, Valid64BitBar, FALSE, TRUE) == TRUE);
+    HOST_CHECK_MSG(BarLimit.u.Memory.MaximumAddress.QuadPart == MAXULONGLONG,
+                   "a 64-bit memory BAR keeps its full 64-bit maximum address");
 
     PageSize = sysconf(_SC_PAGESIZE);
     BarPages = mmap(NULL, PageSize * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
