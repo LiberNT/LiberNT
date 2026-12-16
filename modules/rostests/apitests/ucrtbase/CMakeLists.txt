@@ -289,6 +289,7 @@ list(APPEND SOURCE
     strtold_boundary.c
     wcstod_boundary.c
     strtof_hex.c
+    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
