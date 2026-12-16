@@ -4084,7 +4084,9 @@ SkipDmaCleanup:
             Transfer->BounceBuffer &&
             Transfer->BounceOriginalVa)
         {
-            if (BytesToCopy == 0 && Transfer->TransferParameters.TransferBufferLength)
+            if (NT_SUCCESS(Status) &&
+                BytesToCopy == 0 &&
+                Transfer->TransferParameters.TransferBufferLength)
                 BytesToCopy = Transfer->TransferParameters.TransferBufferLength;
             if (BytesToCopy > Transfer->BounceBufferLength)
                 BytesToCopy = Transfer->BounceBufferLength;
