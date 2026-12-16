@@ -109,6 +109,19 @@ WEAK VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction) { __asm__ __v
 WEAK VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
 WEAK VOID __invlpg(PVOID Address) { (void)Address; }
 WEAK VOID __wbinvd(VOID) { }
+/* Debug registers and descriptor table registers: one set per host thread */
+static _Thread_local unsigned __int64 HostDr[8];
+static _Thread_local UCHAR HostIdtr[10], HostGdtr[10];
+WEAK unsigned __int64 __readdr(unsigned int DebugRegister) { return HostDr[DebugRegister & 7]; }
+WEAK void __writedr(unsigned int DebugRegister, unsigned __int64 Value) { HostDr[DebugRegister & 7] = Value; }
+WEAK void __lidt(void *Source) { memcpy(HostIdtr, Source, sizeof(HostIdtr)); }
+WEAK void __sidt(void *Destination) { memcpy(Destination, HostIdtr, sizeof(HostIdtr)); }
+WEAK void _lgdt(void *Source) { memcpy(HostGdtr, Source, sizeof(HostGdtr)); }
+WEAK void _sgdt(void *Destination) { memcpy(Destination, HostGdtr, sizeof(HostGdtr)); }
+WEAK void _mm_mfence(void) { __builtin_ia32_mfence(); }
+WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
+WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
+WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
 
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
