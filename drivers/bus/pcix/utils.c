@@ -1253,8 +1253,6 @@ PciCreateIoDescriptorFromBarLimit(PIO_RESOURCE_DESCRIPTOR ResourceDescriptor,
                 return FALSE;
             }
 
-            /* The next BAR has the high word, read it */
-            ResourceDescriptor->u.Port.MaximumAddress.HighPart = BarArray[1];
             Is64BitBar = TRUE;
         }
         else if ((CurrentBar & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_20BIT)
@@ -1271,9 +1269,17 @@ PciCreateIoDescriptorFromBarLimit(PIO_RESOURCE_DESCRIPTOR ResourceDescriptor,
         }
     }
 
-    /* Now write down the maximum address based on the base + length */
-    ResourceDescriptor->u.Port.MaximumAddress.QuadPart = (CurrentBar & BarMask) +
-                                                         BarLength - 1;
+    /* A 64-bit BAR can decode the whole 64-bit address space */
+    if (Is64BitBar)
+    {
+        ResourceDescriptor->u.Port.MaximumAddress.QuadPart = MAXULONGLONG;
+    }
+    else
+    {
+        /* Now write down the maximum address based on the base + length */
+        ResourceDescriptor->u.Port.MaximumAddress.QuadPart = (CurrentBar & BarMask) +
+                                                             BarLength - 1;
+    }
 
     /* Return if this is a 64-bit BAR, so the loop code knows to skip the next one */
     return Is64BitBar;
