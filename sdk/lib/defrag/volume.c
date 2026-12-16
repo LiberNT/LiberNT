@@ -46,7 +46,7 @@ DefragEnablePrivilege(_In_ PCWSTR Name)
 BOOL
 DefragIsElevated(VOID)
 {
-    SID_IDENTIFIER_AUTHORITY Authority = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY Authority = { SECURITY_NT_AUTHORITY };
     BOOL Member = FALSE;
     PSID Administrators;
 
