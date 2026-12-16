@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test lowio descriptor close validation and lifetime
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
@@ -38,7 +38,7 @@ static void CheckCloseFailure(const char *Name, int Fd)
     ok(InvalidParameters == 1, "%s handlers %u\n", Name, InvalidParameters);
 }
 
-START_TEST(lowio_close)
+static void Lowio_closeBody(void)
 {
     char Path[64];
     int Fd;
@@ -121,4 +121,50 @@ START_TEST(lowio_close)
         _close(Fd);
     _unlink(Path);
     _set_thread_local_invalid_parameter_handler(OldHandler);
+}
+
+static void RunInPrivateDirectory(void (*Body)(void), const char *Tag)
+{
+    char Original[MAX_PATH];
+    char Temp[MAX_PATH];
+    char Work[MAX_PATH];
+    DWORD Length;
+    unsigned int Attempt;
+
+    Length = GetCurrentDirectoryA(ARRAY_SIZE(Original), Original);
+    ok(Length && Length < ARRAY_SIZE(Original), "Cannot save working directory\n");
+    if (!Length || Length >= ARRAY_SIZE(Original))
+        return;
+    Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
+    ok(Length && Length + 30 < sizeof(Temp), "Invalid temp path length %lu\n", Length);
+    if (!Length || Length + 30 >= sizeof(Temp))
+        return;
+    for (Attempt = 0; ; ++Attempt)
+    {
+        snprintf(Work, sizeof(Work), "%s%s-%lx-%u", Temp, Tag, GetCurrentProcessId(), Attempt);
+        if (CreateDirectoryA(Work, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || Attempt == 255)
+        {
+            ok(0, "Cannot create a private test directory, error %lu\n", GetLastError());
+            return;
+        }
+    }
+    if (!SetCurrentDirectoryA(Work))
+    {
+        ok(0, "Cannot enter private test directory, error %lu\n", GetLastError());
+    }
+    else
+    {
+        Body();
+        ok(SetCurrentDirectoryA(Original), "Cannot restore working directory, error %lu\n",
+           GetLastError());
+    }
+    ok(RemoveDirectoryA(Work), "Private test directory still contains files, error %lu\n",
+       GetLastError());
+}
+
+START_TEST(lowio_close)
+{
+    RunInPrivateDirectory(Lowio_closeBody, "lowioclose");
 }
