@@ -11,6 +11,7 @@
 #include <io.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "lowio_dup_testlib.h"
 
 static unsigned InvalidParameters;
 
@@ -21,21 +22,6 @@ static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           uintptr_t Reserved)
 {
     ++InvalidParameters;
-}
-
-static int CreateDataFile(const char *Path, const char *Data)
-{
-    int Fd;
-
-    _unlink(Path);
-    Fd = _open(Path, _O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY, _S_IREAD | _S_IWRITE);
-    ok(Fd >= 0, "failed to create %s\n", Path);
-    if (Fd >= 0)
-    {
-        ok(_write(Fd, Data, (unsigned)strlen(Data)) == (int)strlen(Data), "failed to write %s\n", Path);
-        ok(_lseek(Fd, 0, SEEK_SET) == 0, "failed to rewind %s\n", Path);
-    }
-    return Fd;
 }
 
 static void CheckInvalidDup(const char *Name, int Fd)
@@ -54,43 +40,90 @@ static void CheckInvalidDup(const char *Name, int Fd)
 
 START_TEST(lowio_dup)
 {
+    char Path[64];
     int Source;
-    int Duplicate;
+    int Duplicate = -1;
+    int SourceOpen = 0;
+    int DuplicateOpen = 0;
+    int SeekResult;
+    _invalid_parameter_handler OldHandler;
 
-    _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
-    Source = CreateDataFile("dup-source.bin", "abcdef");
-    ok(_lseek(Source, 2, SEEK_SET) == 2, "initial seek failed\n");
-
-    InvalidParameters = 0;
-    errno = 7;
-    _doserrno = 0;
-    Duplicate = _dup(Source);
-    ok(Duplicate >= 0, "valid result %d\n", Duplicate);
-    ok(Duplicate != Source, "valid result reused source descriptor\n");
-    ok(errno == 7, "valid errno %d\n", errno);
-    ok(_doserrno == 0, "valid doserrno %lu\n", (unsigned long)_doserrno);
-    ok(InvalidParameters == 0, "valid handlers %u\n", InvalidParameters);
-    if (Duplicate >= 0)
+    OldHandler = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+    Source = CreateLowioDupDataFile("dup", "abcdef", Path, sizeof(Path));
+    ok(Source >= 0, "fixture creation failed with errno %d\n", errno);
+    if (Source < 0)
     {
-        ok(_tell(Source) == 2, "source position %ld\n", _tell(Source));
-        ok(_tell(Duplicate) == 2, "duplicate position %ld\n", _tell(Duplicate));
-        ok(_write(Duplicate, "Q", 1) == 1, "duplicate write failed\n");
-        ok(_tell(Source) == 3, "source shared position %ld\n", _tell(Source));
-        ok(_tell(Duplicate) == 3, "duplicate shared position %ld\n", _tell(Duplicate));
-        ok(_close(Source) == 0, "source close failed\n");
-        ok(_tell(Duplicate) == 3, "duplicate invalidated %ld\n", _tell(Duplicate));
-        ok(_lseek(Duplicate, 0, SEEK_SET) == 0, "duplicate rewind failed\n");
-        char Buffer[16];
-        memset(Buffer, 0, sizeof(Buffer));
-        ok(_read(Duplicate, Buffer, 6) == 6, "duplicate read failed\n");
-        ok(memcmp(Buffer, "abQdef", 6) == 0, "duplicate content mismatch\n");
-        ok(_close(Duplicate) == 0, "duplicate close failed\n");
+        _set_thread_local_invalid_parameter_handler(OldHandler);
+        return;
     }
-    else if (Source >= 0)
-        _close(Source);
+    SourceOpen = 1;
+
+    SeekResult = (int)_lseek(Source, 2, SEEK_SET);
+    ok(SeekResult == 2, "initial seek failed\n");
+    if (SeekResult == 2)
+    {
+        InvalidParameters = 0;
+        errno = 7;
+        _doserrno = 0;
+        Duplicate = _dup(Source);
+        ok(Duplicate >= 0, "valid result %d\n", Duplicate);
+        ok(Duplicate != Source, "valid result reused source descriptor\n");
+        ok(errno == 7, "valid errno %d\n", errno);
+        ok(_doserrno == 0, "valid doserrno %lu\n", (unsigned long)_doserrno);
+        ok(InvalidParameters == 0, "valid handlers %u\n", InvalidParameters);
+        if (Duplicate >= 0)
+        {
+            int WriteResult;
+            int RewindResult = -1;
+
+            DuplicateOpen = 1;
+            ok(_tell(Source) == 2, "source position %ld\n", _tell(Source));
+            ok(_tell(Duplicate) == 2, "duplicate position %ld\n", _tell(Duplicate));
+            WriteResult = _write(Duplicate, "Q", 1);
+            ok(WriteResult == 1, "duplicate write failed\n");
+            if (WriteResult == 1)
+            {
+                int SourceClose;
+
+                ok(_tell(Source) == 3, "source shared position %ld\n", _tell(Source));
+                ok(_tell(Duplicate) == 3, "duplicate shared position %ld\n", _tell(Duplicate));
+                SourceClose = _close(Source);
+                ok(SourceClose == 0, "source close failed\n");
+                if (SourceClose == 0)
+                {
+                    SourceOpen = 0;
+                    ok(_tell(Duplicate) == 3, "duplicate invalidated %ld\n", _tell(Duplicate));
+                    RewindResult = (int)_lseek(Duplicate, 0, SEEK_SET);
+                    ok(RewindResult == 0, "duplicate rewind failed\n");
+                    if (RewindResult == 0)
+                    {
+                        char Buffer[16];
+
+                        memset(Buffer, 0, sizeof(Buffer));
+                        ok(_read(Duplicate, Buffer, 6) == 6, "duplicate read failed\n");
+                        ok(memcmp(Buffer, "abQdef", 6) == 0, "duplicate content mismatch\n");
+                    }
+                }
+            }
+            if (DuplicateOpen)
+            {
+                int DuplicateClose = _close(Duplicate);
+
+                ok(DuplicateClose == 0, "duplicate close failed\n");
+                if (DuplicateClose == 0)
+                    DuplicateOpen = 0;
+            }
+        }
+    }
 
     CheckInvalidDup("negative", -1);
-    CheckInvalidDup("closed", Source);
+    if (!SourceOpen)
+        CheckInvalidDup("closed", Source);
     CheckInvalidDup("huge", 99999);
-    _unlink("dup-source.bin");
+    if (DuplicateOpen)
+        _close(Duplicate);
+    if (SourceOpen)
+        _close(Source);
+    _unlink(Path);
+    _set_thread_local_invalid_parameter_handler(OldHandler);
 }
