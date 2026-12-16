@@ -4,6 +4,7 @@ list(APPEND SOURCE
     Backdrop.c
     DefaultAppPage.c
     BackgroundGallery.c
+    BootloaderPage.c
     ContentScrollBar.c
     InputPrompt.c
     RemoteDesktopPage.c

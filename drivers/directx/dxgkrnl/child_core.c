@@ -24,8 +24,9 @@ DxgkChildNormalizeDescriptors(
         if (Children[Index].ChildDeviceType != TypeIntegratedDisplay)
             continue;
 
-        /* TODO: keep IntegratedDisplayChild.InterfaceTechnology and DescriptorLength for the integrated display descriptor query */
+        /* TODO: keep IntegratedDisplayChild.DescriptorLength for the WDDM 2.3 DXGKQAITYPE_INTEGRATED_DISPLAY_DESCRIPTOR query */
         Children[Index].ChildDeviceType = TypeVideoOutput;
+        Capabilities->HpdAwareness = HpdAwarenessAlwaysConnected;
         Capabilities->Type.VideoOutput.InterfaceTechnology = D3DKMDT_VOT_INTERNAL;
         Capabilities->Type.VideoOutput.MonitorOrientationAwareness = D3DKMDT_MOA_NONE;
         Capabilities->Type.VideoOutput.SupportsSdtvModes = FALSE;
@@ -193,4 +194,76 @@ DxgkChildResolveEnumeratedConnection(
         return Record->Connected;
     }
     return QueryKnown && QueryConnected;
+}
+
+ULONG
+DxgkChildCollectIntegratedDisplayUids(
+    _In_reads_(Count) const DXGK_CHILD_DESCRIPTOR *Children,
+    _In_ ULONG Count,
+    _Out_writes_to_(Capacity, return) PULONG Uids,
+    _In_ ULONG Capacity)
+{
+    ULONG Index;
+    ULONG Found = 0;
+
+    ASSERT(Children != NULL || Count == 0);
+    ASSERT(Uids != NULL || Capacity == 0);
+    for (Index = 0; Index < Count && Children[Index].ChildDeviceType != TypeUninitialized && Found < Capacity; Index++)
+    {
+        if (Children[Index].ChildDeviceType == TypeIntegratedDisplay)
+            Uids[Found++] = Children[Index].ChildUid;
+    }
+    ASSERT(Found <= Capacity);
+    return Found;
+}
+
+BOOLEAN
+DxgkChildResolveReportedConnection(
+    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness,
+    _In_ BOOLEAN Connected)
+{
+    return HpdAwareness == HpdAwarenessAlwaysConnected || Connected;
+}
+
+UINT
+DxgkChildIntegratedDisplayOrientation(
+    _In_reads_(Count) const ULONG *Uids,
+    _In_reads_(Count) const UINT *Orientations,
+    _In_ ULONG Count,
+    _In_ ULONG TargetId)
+{
+    ULONG Index;
+
+    ASSERT((Uids != NULL && Orientations != NULL) || Count == 0);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Uids[Index] != TargetId)
+            continue;
+        ASSERT(Orientations[Index] <= DXGKP_DPO_270);
+        return Orientations[Index];
+    }
+    return DXGKP_DPO_0;
+}
+
+D3DKMDT_VIDPN_PRESENT_PATH_ROTATION
+DxgkChildSelectPanelRotation(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support,
+    _In_ UINT PanelOrientation)
+{
+    ASSERT(PanelOrientation <= DXGKP_DPO_270);
+    /* FIXME: the documentation gives no direction for DXGK_DPO_*; the panel angle maps to the path rotation of the same angle */
+    switch (PanelOrientation)
+    {
+        case DXGKP_DPO_90:
+            return Support.Rotate90 ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_UNINITIALIZED;
+
+        case DXGKP_DPO_180:
+            return Support.Rotate180 ? D3DKMDT_VPPR_ROTATE180 : D3DKMDT_VPPR_UNINITIALIZED;
+
+        case DXGKP_DPO_270:
+            return Support.Rotate270 ? D3DKMDT_VPPR_ROTATE270 : D3DKMDT_VPPR_UNINITIALIZED;
+
+        default:
+            return D3DKMDT_VPPR_UNINITIALIZED;
+    }
 }

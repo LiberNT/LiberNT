@@ -17,6 +17,10 @@
 #define DXGI_SHARED_RESOURCE_UNKNOWN ((HRESULT)0x88760873)
 #define RESERVED_BYTES (1024 * 1024)
 #define ADAPTER_EVENT_LIMIT 20000
+#define UPLOAD_WIDTH 1920
+#define UPLOAD_HEIGHT 64
+#define UPLOAD_DONE 0
+#define UPLOAD_NO_DEVICE 2
 
 typedef HRESULT (WINAPI *PFN_CREATE2)(UINT, REFIID, void **);
 typedef HRESULT (WINAPI *PFN_CREATE)(REFIID, void **);
@@ -426,6 +430,10 @@ static void TestAdapterArrival(IDXGIFactory7 *Factory, HANDLE Event, ULONG (WINA
     {
         ok(Population && Population() != Before, "an adapter arrived and the counter stayed at %lu\n", Before);
         ok(!Factory->IsCurrent(), "the factory is current after an adapter arrived\n");
+        ResetEvent(Event);
+        SwDeviceClose(Device);
+        Device = NULL;
+        ok(WaitForSingleObject(Event, ADAPTER_EVENT_LIMIT) == WAIT_OBJECT_0, "the departure did not signal the event\n");
     }
     else
     {
@@ -437,6 +445,90 @@ static void TestAdapterArrival(IDXGIFactory7 *Factory, HANDLE Event, ULONG (WINA
 }
 
 /* A factory describes the adapters it was created with. */
+static int UploadAcrossRemoval(HANDLE Ready, HANDLE Removed)
+{
+    PFN_CREATE Create = (PFN_CREATE)(void *)GetProcAddress(LoadLibraryW(L"dxgi.dll"), "CreateDXGIFactory1");
+    PFN_D3D11_CREATE_DEVICE CreateDevice = (PFN_D3D11_CREATE_DEVICE)(void *)GetProcAddress(LoadLibraryW(L"d3d11.dll"), "D3D11CreateDevice");
+    D3D11_TEXTURE2D_DESC Desc = { UPLOAD_WIDTH, UPLOAD_HEIGHT, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, D3D11_RESOURCE_MISC_SHARED };
+    static DWORD Pixels[UPLOAD_WIDTH * UPLOAD_HEIGHT];
+    ID3D11Texture2D *First = NULL, *Second = NULL;
+    ID3D11DeviceContext *Context = NULL;
+    IDXGIAdapter1 *Adapter = NULL;
+    ID3D11Device *Device = NULL;
+    IDXGIFactory1 *Factory;
+    DXGI_ADAPTER_DESC1 Info;
+
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    if (FAILED(Create(IID_PPV_ARGS(&Factory))))
+        return UPLOAD_NO_DEVICE;
+    for (UINT Index = 0; Factory->EnumAdapters1(Index, &Adapter) == S_OK; Index++)
+    {
+        Adapter->GetDesc1(&Info);
+        if (Info.VendorId == 0x1414 && Info.DeviceId == 0x8c)
+            break;
+        Adapter->Release();
+        Adapter = NULL;
+    }
+    if (!Adapter || FAILED(CreateDevice(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Device, NULL, &Context))
+            || FAILED(Device->CreateTexture2D(&Desc, NULL, &First)) || FAILED(Device->CreateTexture2D(&Desc, NULL, &Second)))
+        return UPLOAD_NO_DEVICE;
+    Context->UpdateSubresource(First, 0, NULL, Pixels, UPLOAD_WIDTH * sizeof(DWORD), 0);
+    Context->CopyResource(Second, First);
+    Context->Flush();
+    SetEvent(Ready);
+    WaitForSingleObject(Removed, INFINITE);
+    Context->UpdateSubresource(First, 0, NULL, Pixels, UPLOAD_WIDTH * sizeof(DWORD), 0);
+    Context->CopyResource(Second, First);
+    Context->Flush();
+    Second->Release();
+    First->Release();
+    Context->Release();
+    Device->Release();
+    Adapter->Release();
+    Factory->Release();
+    return UPLOAD_DONE;
+}
+
+static void StartUpload(PROCESS_INFORMATION *Child, HANDLE *Removed)
+{
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, TRUE };
+    STARTUPINFOA Startup = { sizeof(Startup) };
+    char Command[MAX_PATH + 96];
+    HANDLE Objects[2];
+    char **Argv;
+
+    Objects[0] = CreateEventW(&Attributes, TRUE, FALSE, NULL);
+    *Removed = CreateEventW(&Attributes, TRUE, FALSE, NULL);
+    winetest_get_mainargs(&Argv);
+    snprintf(Command, sizeof(Command), "\"%s\" status_events upload %Ix %Ix", Argv[0], (ULONG_PTR)Objects[0], (ULONG_PTR)*Removed);
+    if (CreateProcessA(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, Child))
+    {
+        Objects[1] = Child->hProcess;
+        WaitForMultipleObjects(2, Objects, FALSE, INFINITE);
+    }
+    ok(Child->hProcess != NULL, "the upload process did not start, error %lu\n", GetLastError());
+    CloseHandle(Objects[0]);
+}
+
+static void FinishUpload(PROCESS_INFORMATION *Child, HANDLE Removed)
+{
+    DWORD Code = ~0u;
+
+    SetEvent(Removed);
+    if (Child->hProcess)
+    {
+        WaitForSingleObject(Child->hProcess, INFINITE);
+        GetExitCodeProcess(Child->hProcess, &Code);
+        if (Code == UPLOAD_NO_DEVICE)
+            skip("no Direct3D 11 device on the software adapter\n");
+        else
+            ok(Code == UPLOAD_DONE, "uploading after the adapter left ended the process with %#lx\n", Code);
+        CloseHandle(Child->hThread);
+        CloseHandle(Child->hProcess);
+    }
+    CloseHandle(Removed);
+}
+
 static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
 {
     ULONG (WINAPI *Population)(void) = (ULONG (WINAPI *)(void))(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), (LPCSTR)1004);
@@ -444,6 +536,8 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
     PNP_VETO_TYPE Veto = PNP_VetoTypeUnknown;
     WCHAR VetoName[MAX_PATH] = {};
     ULONG Before = 0;
+    PROCESS_INFORMATION Upload = {};
+    HANDLE Removed;
     DWORD Cookie;
     DEVINST Adapter;
     CONFIGRET Result;
@@ -463,7 +557,9 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
     if (Population)
         Before = Population();
 
+    StartUpload(&Upload, &Removed);
     Result = CM_Query_And_Remove_SubTreeW(Adapter, &Veto, VetoName, ARRAYSIZE(VetoName), CM_REMOVE_NO_RESTART);
+    FinishUpload(&Upload, Removed);
     if (Result != CR_SUCCESS)
     {
         ok((!Population || Population() == Before) && Factory->IsCurrent(), "a refused removal made the factory stale\n");
@@ -494,6 +590,11 @@ static void TestAdapterPopulation(PFN_CREATE2 Create2, HANDLE Event)
 
 START_TEST(status_events)
 {
+    char **Argv;
+
+    if (winetest_get_mainargs(&Argv) == 5 && !strcmp(Argv[2], "upload"))
+        ExitProcess(UploadAcrossRemoval((HANDLE)(ULONG_PTR)_strtoui64(Argv[3], NULL, 16), (HANDLE)(ULONG_PTR)_strtoui64(Argv[4], NULL, 16)));
+
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
     PFN_CREATE2 Create2 = (PFN_CREATE2)(void *)GetProcAddress(Dxgi, "CreateDXGIFactory2");
     IDXGIFactory7 *Factory = NULL, *Second = NULL;

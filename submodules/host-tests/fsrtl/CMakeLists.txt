@@ -16,3 +16,9 @@ target_compile_options(fsrtl_expression PRIVATE -fshort-wchar -Wall -Werror -Wno
 target_link_options(fsrtl_expression PRIVATE -fsanitize=address,undefined)
 add_test(NAME fsrtl_expression COMMAND fsrtl_expression)
 set_tests_properties(fsrtl_expression PROPERTIES TIMEOUT 20)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME fsrtl.rdbss_mark_fobx COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/rdbss-mark-fobx-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

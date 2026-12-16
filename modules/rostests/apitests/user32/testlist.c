@@ -20,6 +20,7 @@ extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
+extern void func_ClassicHiDpi(void);
 extern void func_ClipCursor(void);
 extern void func_CloseWindow(void);
 extern void func_CompositorWindows(void);
@@ -80,6 +81,7 @@ extern void func_EnableScrollBar(void);
 extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
 extern void func_EnumDisplaySettings(void);
+extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
 extern void func_ForegroundConsoleMessageBox(void);
@@ -100,6 +102,7 @@ extern void func_GetIconInfo(void);
 extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
+extern void func_MouseMoveOnWindowChange(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -139,6 +142,7 @@ extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
+extern void func_MaximizedMonitorClip(void);
 extern void func_MenuKeyboardCues(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
@@ -226,6 +230,7 @@ extern void func_SwitchDesktopActivate(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
 extern void func_SystemParametersInfo(void);
+extern void func_SystemTimerDispatch(void);
 extern void func_WorkAreaMaximized(void);
 extern void func_TopmostBand(void);
 extern void func_SystemMenu(void);
@@ -245,6 +250,7 @@ extern void func_WindowStationErrors(void);
 extern void func_WindowStationNull(void);
 extern void func_WindowStationAttributes(void);
 extern void func_WindowStationSecurity(void);
+extern void func_WindowPlacementWorkArea(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_WindowProcCallbackFailure(void);
 extern void func_CallWindowProc(void);
@@ -331,6 +337,7 @@ const struct test winetest_testlist[] =
     { "EditCreationTitle", func_EditCreationTitle },
     { "DisplayConfigTarget", func_DisplayConfigTarget },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
+    { "ForegroundAfterClick", func_ForegroundAfterClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
@@ -351,6 +358,7 @@ const struct test winetest_testlist[] =
     { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
+    { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
@@ -390,6 +398,7 @@ const struct test winetest_testlist[] =
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },
+    { "MaximizedMonitorClip", func_MaximizedMonitorClip },
     { "MenuKeyboardCues", func_MenuKeyboardCues },
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
@@ -479,6 +488,7 @@ const struct test winetest_testlist[] =
     { "SystemMenuDestroy", func_SystemMenuDestroy },
     { "SwissCapsLock", func_SwissCapsLock },
     { "SystemParametersInfo", func_SystemParametersInfo },
+    { "SystemTimerDispatch", func_SystemTimerDispatch },
     { "WorkAreaMaximized", func_WorkAreaMaximized },
     { "TopmostBand", func_TopmostBand },
     { "TrackMouseEvent", func_TrackMouseEvent },
@@ -496,9 +506,11 @@ const struct test winetest_testlist[] =
     { "WindowStationNull", func_WindowStationNull },
     { "WindowStationAttributes", func_WindowStationAttributes },
     { "WindowStationSecurity", func_WindowStationSecurity },
+    { "WindowPlacementWorkArea", func_WindowPlacementWorkArea },
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "WindowProcCallbackFailure", func_WindowProcCallbackFailure },
     { "CallWindowProc", func_CallWindowProc },
+    { "ClassicHiDpi", func_ClassicHiDpi },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

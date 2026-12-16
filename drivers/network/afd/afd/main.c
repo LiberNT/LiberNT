@@ -600,11 +600,7 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
         Qelt = CONTAINING_RECORD(QeltEntry, AFD_TDI_OBJECT_QELT, ListEntry);
 
         /* We have to close all pending connections or the listen won't get closed */
-        TdiDisassociateAddressFile(Qelt->Object.Object);
-        ObDereferenceObject(Qelt->Object.Object);
-        ZwClose(Qelt->Object.Handle);
-
-        ExFreePoolWithTag(Qelt, TAG_AFD_ACCEPT_QUEUE);
+        AfdFreeQueuedConnection(Qelt, TRUE);
     }
 
     SocketStateUnlock( FCB );

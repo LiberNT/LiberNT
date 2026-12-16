@@ -152,6 +152,23 @@ extern LIST_ENTRY MiniportListHead;
 extern KSPIN_LOCK MiniportListLock;
 extern LIST_ENTRY AdapterListHead;
 extern KSPIN_LOCK AdapterListLock;
+extern ERESOURCE AdapterListResource;
+
+VOID
+MiniInsertAdapter(
+    IN PLOGICAL_ADAPTER Adapter);
+
+VOID
+MiniRemoveAdapter(
+    IN PLOGICAL_ADAPTER Adapter);
+
+BOOLEAN
+MiniReferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter);
+
+VOID
+MiniDereferenceAdapter(
+    IN PLOGICAL_ADAPTER Adapter);
 
 VOID Ndis6BindAllProtocolsToAdapter(PLOGICAL_ADAPTER Adapter);
 VOID Ndis6UnbindAllProtocolsFromAdapter(PLOGICAL_ADAPTER Adapter);

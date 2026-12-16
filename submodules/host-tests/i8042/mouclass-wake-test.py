@@ -195,6 +195,9 @@ static void RefusedMeanwhile(void) { Refuse = 1; Meanwhile = Disarming; Arm(); i
 static void Sleeps(void) { Arm(); ClassCancelWaitWake(&Port); Expect(0, 1); }
 static void RefusedSleeps(void) { Refuse = 1; Arm(); ClassCancelWaitWake(&Port); Expect(0, 0); }
 static void SleepsEnded(void) { Arm(); BeforeCancel = Ends0; ClassCancelWaitWake(&Port); Expect(0, 1); }
+/* A deeper sleep has cancelled it, and the device goes before the request has ended */
+static void SleepsRemoved(void) { Arm(); AfterCancel = Ends0; ClassCancelWaitWake(&Port); if (!Pending) Fail("the request ended at once"); Disarm(); if (Pending) Fail("the device is removed while its request is out"); Expect(0, 1); }
+static void SleepsRemovedEarly(void) { Late = 1; Arm(); ClassCancelWaitWake(&Port); Disarm(); if (Pending) Fail("the device is removed while its request is out"); Expect(0, 1); }
 static void RefusedAfterWake(void) { Arm(); Refuse = 1; Finish(STATUS_SUCCESS); Expect(0, 1); Disarm(); Expect(0, 1); }
 
 static int Cases, Failures;
@@ -243,6 +246,8 @@ int main(void)
     Case("refused while the device is removed", RefusedMeanwhile);
     Case("sent, the system goes into a deeper sleep", Sleeps);
     Case("ends just before a deeper sleep cancels it", SleepsEnded);
+    Case("removed after a deeper sleep cancelled it, before it ended", SleepsRemoved);
+    Case("removed after a deeper sleep cancelled it, before it arrived", SleepsRemovedEarly);
     Case("refused, the system goes into a deeper sleep", RefusedSleeps);
     Case("refused after the system woke", RefusedAfterWake);
     Case("ends just before the removal cancels it", EndsFirst);

@@ -1003,12 +1003,22 @@ NtAlpcImpersonateClientOfPort(
     }
 
     AlpcpAcquirePortLock(Port);
-    Pending = AlpcpFindPendingMessageForReply(Port, Header.MessageId, &Header.ClientId);
-    if (!Pending || (Pending->State & ALPC_MSG_STATE_CONNECTION))
+    if (AlpcpPortType(Port) == ALPC_PORT_TYPE_CONNECTION)
+    {
+        Pending = AlpcpFindPendingMessage(Port, Header.MessageId, NULL);
+        Status = STATUS_INVALID_MESSAGE;
+    }
+    else
+    {
+        Pending = AlpcpFindPendingMessageForReply(Port, Header.MessageId, &Header.ClientId);
+        if (Pending && (Pending->State & ALPC_MSG_STATE_CONNECTION)) Pending = NULL;
+        Status = STATUS_REPLY_MESSAGE_MISMATCH;
+    }
+    if (!Pending)
     {
         AlpcpReleasePortLock(Port);
         ObDereferenceObject(Port);
-        return STATUS_REPLY_MESSAGE_MISMATCH;
+        return Status;
     }
     Pending->State |= ALPC_MSG_STATE_IMPERSONATING;
     AlpcpReleasePortLock(Port);

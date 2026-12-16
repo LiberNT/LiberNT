@@ -46,21 +46,30 @@ WINE_DEFAULT_DEBUG_CHANNEL(combo);
 
 #define ISWIN31 (LOWORD(GetVersion()) == 0x0a03)
 
-/*
- * Drawing globals
- */
-static HBITMAP 	hComboBmp = 0;
-static UINT	CBitHeight, CBitWidth;
+static INT COMBO_GetBorderX(const HEADCOMBO *lphc)
+{
+    return GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(lphc->self));
+}
+
+static INT COMBO_GetBorderY(const HEADCOMBO *lphc)
+{
+    return GetSystemMetricsForDpi(SM_CYEDGE, GetDpiForWindow(lphc->self));
+}
+
+static INT COMBO_GetEditPadding(const HEADCOMBO *lphc)
+{
+    return GetSystemMetricsForDpi(SM_CXBORDER, GetDpiForWindow(lphc->self));
+}
 
 /*
  * Look and feel dependent "constants"
  */
 
 #define COMBO_YBORDERGAP         5
-#define COMBO_XBORDERSIZE()      2
-#define COMBO_YBORDERSIZE()      2
+#define COMBO_XBORDERSIZE()      COMBO_GetBorderX(lphc)
+#define COMBO_YBORDERSIZE()      COMBO_GetBorderY(lphc)
 #define COMBO_EDITBUTTONSPACE()  0
-#define EDIT_CONTROL_PADDING()   1
+#define EDIT_CONTROL_PADDING()   COMBO_GetEditPadding(lphc)
 
 static void CBCalcPlacement(HEADCOMBO *combo);
 static void CBResetPos(HEADCOMBO *combo, BOOL redraw);
@@ -102,34 +111,7 @@ static HEADCOMBO *set_control_state( HWND hwnd, HEADCOMBO *state )
  */
 static BOOL COMBO_Init(void)
 {
-  HDC		hDC;
-
-  if( hComboBmp ) return TRUE;
-  if( (hDC = CreateCompatibleDC(0)) )
-  {
-    BOOL	bRet = FALSE;
-    if( (hComboBmp = LoadBitmapW(0, MAKEINTRESOURCEW(OBM_COMBO))) )
-    {
-      BITMAP      bm;
-      HBITMAP     hPrevB;
-      RECT        r;
-
-      GetObjectW( hComboBmp, sizeof(bm), &bm );
-      CBitHeight = bm.bmHeight;
-      CBitWidth  = bm.bmWidth;
-
-      TRACE("combo bitmap [%i,%i]\n", CBitWidth, CBitHeight );
-
-      hPrevB = SelectObject( hDC, hComboBmp);
-      SetRect( &r, 0, 0, CBitWidth, CBitHeight );
-      InvertRect( hDC, &r );
-      SelectObject( hDC, hPrevB );
-      bRet = TRUE;
-    }
-    DeleteDC( hDC );
-    return bRet;
-  }
-  return FALSE;
+  return TRUE;
 }
 
 /***********************************************************************
@@ -349,7 +331,7 @@ static void CBCalcPlacement(HEADCOMBO *combo)
     GetClientRect(combo->self, &combo->textRect);
 
     /* Remove the borders */
-    InflateRect(&combo->textRect, -COMBO_XBORDERSIZE(), -COMBO_YBORDERSIZE());
+    InflateRect(&combo->textRect, -COMBO_GetBorderX(combo), -COMBO_GetBorderY(combo));
 
     /* Chop off the bottom part to fit with the height of the text area. */
     combo->textRect.bottom = combo->textRect.top + CBGetTextAreaHeight(combo, FALSE);
@@ -367,7 +349,8 @@ static void CBCalcPlacement(HEADCOMBO *combo)
          * scrollbar button.
          * size the button horizontally and cut-off the text area.
          */
-        combo->buttonRect.left = combo->buttonRect.right - GetSystemMetrics(SM_CXVSCROLL);
+        combo->buttonRect.left = combo->buttonRect.right -
+                                 GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(combo->self));
         combo->textRect.right = combo->buttonRect.left;
     }
 
@@ -377,20 +360,23 @@ static void CBCalcPlacement(HEADCOMBO *combo)
 
     /* If we have an edit control, we space it away from the borders slightly. */
     if (CB_GETTYPE(combo) != CBS_DROPDOWNLIST)
-        InflateRect(&combo->textRect, -EDIT_CONTROL_PADDING(), -EDIT_CONTROL_PADDING());
+    {
+        INT Pad = COMBO_GetEditPadding(combo);
+        InflateRect(&combo->textRect, -Pad, -Pad);
+    }
 
     /* Adjust the size of the listbox popup. */
     if (CB_GETTYPE(combo) == CBS_SIMPLE)
     {
         GetClientRect(combo->self, &combo->droppedRect);
-        combo->droppedRect.top = combo->textRect.bottom + COMBO_YBORDERSIZE();
+        combo->droppedRect.top = combo->textRect.bottom + COMBO_GetBorderY(combo);
     }
     else
     {
         /* Make sure the dropped width is as large as the combobox itself. */
-        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_XBORDERSIZE()))
+        if (combo->droppedWidth < (combo->buttonRect.right + COMBO_GetBorderX(combo)))
         {
-            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_XBORDERSIZE());
+            combo->droppedRect.right = combo->droppedRect.left + (combo->buttonRect.right + COMBO_GetBorderX(combo));
 
             /* In the case of a dropdown, the popup listbox is offset to the right. We want to make sure it's flush
                with the right side of the combobox. */
@@ -848,10 +834,16 @@ static LRESULT COMBO_Paint(LPHEADCOMBO lphc, HDC hParamDC)
       if (CB_GETTYPE(lphc) != CBS_DROPDOWNLIST)
       {
           RECT rPadEdit = lphc->textRect;
+          INT Pad = EDIT_CONTROL_PADDING();
+          HBRUSH hOld = SelectObject(hDC, GetSysColorBrush(COLOR_WINDOW));
 
-          InflateRect(&rPadEdit, EDIT_CONTROL_PADDING(), EDIT_CONTROL_PADDING());
-
-          FrameRect( hDC, &rPadEdit, GetSysColorBrush(COLOR_WINDOW) );
+          InflateRect(&rPadEdit, Pad, Pad);
+          PatBlt(hDC, rPadEdit.left, rPadEdit.top, rPadEdit.right - rPadEdit.left, Pad, PATCOPY);
+          PatBlt(hDC, rPadEdit.left, rPadEdit.bottom - Pad, rPadEdit.right - rPadEdit.left, Pad, PATCOPY);
+          PatBlt(hDC, rPadEdit.left, rPadEdit.top, Pad, rPadEdit.bottom - rPadEdit.top, PATCOPY);
+          PatBlt(hDC, rPadEdit.right - Pad, rPadEdit.top, Pad, rPadEdit.bottom - rPadEdit.top, PATCOPY);
+          if (hOld)
+              SelectObject(hDC, hOld);
       }
 
       if( !(lphc->wState & CBF_EDIT) )

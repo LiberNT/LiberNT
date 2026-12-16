@@ -178,6 +178,7 @@ extern HINSTANCE hDllInst;
 extern BOOL g_bThemeHooksActive;
 
 void UXTHEME_InitSystem(HINSTANCE hInst);
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active);
 BOOL UXTHEME_IsAppThemed(void);
 void UXTHEME_ReloadTheme(BOOL load);
 void UXTHEME_LoadThemeIfChanged(void);

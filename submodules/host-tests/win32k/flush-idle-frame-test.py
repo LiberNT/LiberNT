@@ -79,8 +79,14 @@ static ULONGLONG g_DwmFrameIssued;
 static ULONGLONG g_DwmFramePresented;
 static BOOLEAN g_DwmOutputOccluded;
 static unsigned g_DwmClosedCount;
-static LONG g_ScreenMirrorInFrame, g_ScreenMirrorCurrent;
-static LONG InterlockedExchange(LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
+static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { return __atomic_exchange_n(Target, Value, __ATOMIC_SEQ_CST); }
+static LONG InterlockedCompareExchange(volatile LONG *Target, LONG Value, LONG Expected)
+{
+    __atomic_compare_exchange_n(Target, &Expected, Value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return Expected;
+}
+#include "screencopy.h"
+static DWM_SCREEN_COPY g_ScreenCopy;
 static void InsertTailList(PLIST_ENTRY H, PLIST_ENTRY E) { E->Flink = H; E->Blink = H->Blink; H->Blink->Flink = E; H->Blink = E; }
 static void RemoveEntryList(PLIST_ENTRY E) { E->Blink->Flink = E->Flink; E->Flink->Blink = E->Blink; }
 static void IntCompositionMarkDamage(BOOLEAN Full) { (void)Full; }
@@ -170,6 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = pathlib.Path(tmp) / 'test'
     c.write_text(fixture + helpers + presented + checks)
     build = subprocess.run([args.cc, '-std=gnu11', '-Wall', '-Wno-unused-function', '-fsanitize=address,undefined',
+                            '-I', str(pathlib.Path(args.root) / 'subsystems/win/win32k/user/ntuser'),
                             '-o', str(exe), str(c)], capture_output=True, text=True)
     if build.returncode != 0:
         print(build.stderr)

@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "small_layout.h"
 #include <libernt/colorscheme.h>
 #include <libernt/dwmframe.h>
 #include <libernt/dwmsettings.h>
@@ -23,6 +24,8 @@ static BOOL s_comInitialized;
 /* pages */
 static Page* s_pages[PG_COUNT];
 static BtnStrip s_strip;
+static HWND      s_tips;
+static int       s_tipCount;
 static HWND s_search;
 static HICON s_trayIcon;
 static BOOL s_trayAdded;
@@ -67,7 +70,12 @@ const WCHAR* PageTitle(int id)
 /*  Metrics                                                            */
 /* ------------------------------------------------------------------ */
 
-static int RailW(void)    { return g_app.st.navExpanded ? S(210) : S(48); }
+static int RailW(HWND hwnd)
+{
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    return TmRailWidth(g_app.st.navExpanded, rc.right, g_app.dpi);
+}
 static int HeaderH(void)  { return S(54); }
 
 static int TextWidth(HWND hwnd, HFONT font, const WCHAR* text)
@@ -85,39 +93,32 @@ static void HamburgerRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
+    int top, bottom;
+    TmRailItemSpan(-1, (int)_countof(s_rail), rc.bottom - rc.top, g_app.dpi, &top, &bottom);
     r->left = rc.left + S(6);
-    r->top = rc.top + S(4);
+    r->top = rc.top + top;
     r->right = r->left + S(36);
-    r->bottom = r->top + S(36);
+    r->bottom = rc.top + bottom;
 }
 
 static void RailItemRect(HWND hwnd, int i, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    int y = rc.top + S(46);
-    if (i < (int)_countof(s_rail))
-    {
-        r->top = y + i * S(40);
-        r->bottom = r->top + S(36);
-    }
-    else
-    {
-        /* settings pinned to bottom */
-        r->bottom = rc.bottom - S(8);
-        r->top = r->bottom - S(36);
-    }
+    int top, bottom;
+    TmRailItemSpan(i, (int)_countof(s_rail), rc.bottom - rc.top, g_app.dpi, &top, &bottom);
+    r->top = rc.top + top;
+    r->bottom = rc.top + bottom;
     r->left = rc.left + S(6);
-    r->right = rc.left + RailW() - S(6);
+    r->right = rc.left + RailW(hwnd) - S(6);
 }
 
 static void HeaderRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    r->left = rc.left + RailW();
+    TmHeaderSpan(g_app.st.navExpanded, rc.right, g_app.dpi, &r->left, &r->right);
     r->top = rc.top;
-    r->right = rc.right;
     r->bottom = r->top + HeaderH();
 }
 
@@ -125,9 +126,8 @@ static void PageRect(HWND hwnd, RECT* r)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    r->left = rc.left + RailW();
+    TmPageSpan(g_app.st.navExpanded, rc.right, g_app.dpi, &r->left, &r->right);
     r->top = rc.top + HeaderH();
-    r->right = rc.right - S(4);
     r->bottom = rc.bottom - S(4);
 }
 
@@ -463,6 +463,38 @@ static void ApplyBackdropRegion(HWND hwnd)
         DwmSettingsClearContentBackdrop(hwnd);
 }
 
+static void UpdateStripTips(HWND hwnd)
+{
+    if (!s_tips)
+    {
+        s_tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_NOPREFIX,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                                 hwnd, NULL, g_app.hInst, NULL);
+        if (!s_tips)
+            return;
+    }
+
+    TOOLINFOW tool;
+    ZeroMemory(&tool, sizeof(tool));
+    tool.cbSize = sizeof(tool);
+    tool.hwnd = hwnd;
+    for (int i = 0; i < s_tipCount; i++)
+    {
+        tool.uId = i + 1;
+        SendMessageW(s_tips, TTM_DELTOOLW, 0, (LPARAM)&tool);
+    }
+    s_tipCount = s_strip.compact ? s_strip.b.n : 0;
+    tool.uFlags = TTF_SUBCLASS;
+    for (int i = 0; i < s_tipCount; i++)
+    {
+        if (!s_strip.VisibleRect(i, &tool.rect))
+            continue;
+        tool.uId = i + 1;
+        tool.lpszText = s_strip.b[i].text;
+        SendMessageW(s_tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    }
+}
+
 static void LayoutChildren(HWND hwnd)
 {
     ApplyBackdropRegion(hwnd);
@@ -480,11 +512,24 @@ static void LayoutChildren(HWND hwnd)
 
     /* command strip lives at header right */
     RECT band = { hr.left, hr.top + S(6), hr.right - S(14), hr.top + S(6) + S(40) };
+    Page* pg = g_app.page >= 0 ? s_pages[g_app.page] : NULL;
+    s_strip.compact = FALSE;
+    s_strip.ClipTo(hr);
     int stripWidth = s_strip.LayoutRight(band, S(8));
+    if (pg)
+    {
+        int needed = S(16) + TextWidth(hwnd, g_t.fTitle, pg->Title()) +
+                     (pg->WantSearch() ? S(24) + S(120) + S(8) : S(12));
+        if (band.right - stripWidth - hr.left <= needed)
+        {
+            s_strip.compact = TRUE;
+            stripWidth = s_strip.LayoutRight(band, S(8));
+        }
+    }
+    UpdateStripTips(hwnd);
     int stripLeft = band.right - stripWidth;
 
     /* fit the search box between the measured title and command strip */
-    Page* pg = s_pages[g_app.page];
     if (s_search)
     {
         if (pg && pg->WantSearch())
@@ -624,7 +669,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
     FillRect32(dc, rcPaint, g_t.winBg);
 
     /* ---- nav rail ---- */
-    RECT nav = { rc.left, rc.top, rc.left + RailW(), rc.bottom };
+    RECT nav = { rc.left, rc.top, rc.left + RailW(hwnd), rc.bottom };
     RECT dirty;
     if (IntersectRect(&dirty, &nav, &rcPaint))
     {
@@ -632,7 +677,9 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
         HamburgerRect(hwnd, &ham);
         if (s_hotRail == 100)
             FillRoundRect(dc, ham, g_t.railHover, CLR_NONE, S(4));
-        RECT hg = { ham.left + S(9), ham.top + S(9), ham.right - S(9), ham.bottom - S(9) };
+        int hamHalf = TmRailGlyphHalf(ham.bottom - ham.top, S(9));
+        RECT hg = { (ham.left + ham.right) / 2 - hamHalf, (ham.top + ham.bottom) / 2 - hamHalf,
+                    (ham.left + ham.right) / 2 + hamHalf, (ham.top + ham.bottom) / 2 + hamHalf };
         DrawGlyph(dc, hg, IC_HAMBURGER, g_t.textMain);
 
         int nItems = (int)_countof(s_rail) + 1;   /* + settings */
@@ -651,18 +698,19 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
             else if (s_hotRail == i)
                 FillRoundRect(dc, ir, g_t.railHover, CLR_NONE, S(4));
 
+            int half = TmRailGlyphHalf(ir.bottom - ir.top, S(8));
             if (sel)
             {
-                RECT bar = { ir.left, (ir.top + ir.bottom) / 2 - S(8),
-                             ir.left + S(3), (ir.top + ir.bottom) / 2 + S(8) };
+                RECT bar = { ir.left, (ir.top + ir.bottom) / 2 - half,
+                             ir.left + S(3), (ir.top + ir.bottom) / 2 + half };
                 FillRoundRect(dc, bar, g_t.accent, CLR_NONE, S(2));
             }
 
-            RECT gi = { ir.left + S(11), (ir.top + ir.bottom) / 2 - S(8),
-                        ir.left + S(27), (ir.top + ir.bottom) / 2 + S(8) };
+            RECT gi = { ir.left + S(19) - half, (ir.top + ir.bottom) / 2 - half,
+                        ir.left + S(19) + half, (ir.top + ir.bottom) / 2 + half };
             DrawGlyph(dc, gi, icon, sel ? g_t.textMain : g_t.textSec);
 
-            if (g_app.st.navExpanded)
+            if (nav.right - nav.left > S(48))
             {
                 RECT lr = { ir.left + S(38), ir.top, ir.right - S(6), ir.bottom };
                 DrawTextClip(dc, label, lr, sel ? g_t.fBodySemi : g_t.fBody,
@@ -707,7 +755,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
 
 static int RailHit(HWND hwnd, POINT pt)
 {
-    if (pt.x >= RailW()) return -1;
+    if (pt.x >= RailW(hwnd)) return -1;
     RECT ham;
     HamburgerRect(hwnd, &ham);
     if (PtInRect(&ham, pt)) return 100;
@@ -718,6 +766,38 @@ static int RailHit(HWND hwnd, POINT pt)
         if (PtInRect(&ir, pt)) return i;
     }
     return -1;
+}
+
+static void FitToWork(RECT* r, const RECT& work)
+{
+    TmFitSpan(&r->left, &r->right, S(TM_FRAME_MIN_WIDTH), work.left, work.right);
+    TmFitSpan(&r->top, &r->bottom, S(TM_FRAME_MIN_HEIGHT), work.top, work.bottom);
+}
+
+static void FitPlacement(WINDOWPLACEMENT* placement)
+{
+    RECT* r = &placement->rcNormalPosition;
+    MONITORINFO mi = { sizeof(mi) };
+    if (!GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mi))
+        return;
+    /* The saved rectangle is in workspace coordinates */
+    OffsetRect(&mi.rcWork, mi.rcMonitor.left - mi.rcWork.left, mi.rcMonitor.top - mi.rcWork.top);
+    FitToWork(r, mi.rcWork);
+}
+
+static void ShrinkToWork(HWND hwnd)
+{
+    RECT r;
+    MONITORINFO mi = { sizeof(mi) };
+    if (IsIconic(hwnd) || IsZoomed(hwnd) || !GetWindowRect(hwnd, &r) ||
+        !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+        return;
+    if (r.right - r.left <= mi.rcWork.right - mi.rcWork.left &&
+        r.bottom - r.top <= mi.rcWork.bottom - mi.rcWork.top)
+        return;
+    FitToWork(&r, mi.rcWork);
+    SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -750,8 +830,11 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         BOOL restored = s_wasMinimized;
+        BOOL shrink = wp == SIZE_RESTORED && (restored || g_app.maximized);
         s_wasMinimized = FALSE;
         g_app.maximized = (wp == SIZE_MAXIMIZED);
+        if (shrink)
+            ShrinkToWork(hwnd);
         LayoutChildren(hwnd);
         if (restored)
         {
@@ -767,8 +850,11 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_GETMINMAXINFO:
     {
         MINMAXINFO* mmi = (MINMAXINFO*)lp;
-        mmi->ptMinTrackSize.x = S(720);
-        mmi->ptMinTrackSize.y = S(480);
+        MONITORINFO mi = { sizeof(mi) };
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+            ZeroMemory(&mi, sizeof(mi));
+        mmi->ptMinTrackSize.x = TmFrameSize(S(TM_FRAME_MIN_WIDTH), mi.rcWork.right - mi.rcWork.left);
+        mmi->ptMinTrackSize.y = TmFrameSize(S(TM_FRAME_MIN_HEIGHT), mi.rcWork.bottom - mi.rcWork.top);
         return 0;
     }
 
@@ -921,7 +1007,16 @@ static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
 
+    case WM_DISPLAYCHANGE:
+        ShrinkToWork(hwnd);
+        break;
+
     case WM_SETTINGCHANGE:
+        if (wp == SPI_SETWORKAREA)
+            ShrinkToWork(hwnd);
+        App_ApplyTheme();
+        return 0;
+
     case WM_THEMECHANGED:
     case WM_SYSCOLORCHANGE:
         App_ApplyTheme();
@@ -1030,9 +1125,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     TL_Register();
     Search_Register();
 
-    int w = S(904), h = S(592);
-    int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-    int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    RECT work;
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0))
+        SetRect(&work, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    int w = TmFrameSize(S(904), work.right - work.left);
+    int h = TmFrameSize(S(592), work.bottom - work.top);
+    int x = work.left + (work.right - work.left - w) / 2;
+    int y = work.top + (work.bottom - work.top - h) / 2;
 
     g_app.hFrame = CreateWindowExW(
         g_app.st.onTop ? WS_EX_TOPMOST : 0,
@@ -1051,6 +1150,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     if (g_app.st.wp.length == sizeof(WINDOWPLACEMENT))
     {
         g_app.st.wp.showCmd = SW_HIDE;
+        FitPlacement(&g_app.st.wp);
         SetWindowPlacement(g_app.hFrame, &g_app.st.wp);
     }
 

@@ -442,6 +442,8 @@ HRESULT WINAPI LntThemeGetMsstylesValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_P
 HRESULT WINAPI LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part,
                                               const RECT *Rect, const RECT *Clip, DWORD Flags);
 
+HRESULT WINAPI LntThemeApplySystemTheme(PCWSTR Id);
+
 #ifdef __cplusplus
 }
 #endif

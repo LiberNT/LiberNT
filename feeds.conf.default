@@ -6,6 +6,9 @@
 # Format, one feed per line:
 #   src-git <name> <url>;<branch> [nested submodule paths, comma separated]
 #
+# <branch> can also be a tag or a full commit hash. A feed declared with
+# src-git-explicit instead of src-git is updated only when it is named:
+# scripts/feeds update without arguments leaves it out.
 # <name> is the directory created under submodules/. The checkout tracks the
 # branch head: scripts/feeds update fetches the branch and fast-forwards the
 # working copy to it. Nested submodules are initialized shallowly, one level at
@@ -40,3 +43,7 @@ src-git openh264 https://github.com/cisco/openh264.git;v2.6.0
 # Pinned to a release tag. Only the library sources are built, for the RDP server
 # to unpack the OpenH264 binary Cisco publishes as .bz2.
 src-git bzip2 https://sourceware.org/git/bzip2.git;bzip2-1.0.8
+
+# Pinned to a commit of main: the release tags leave out dxaml, the XAML core.
+# Source of WinUI 3 for Windows App SDK 2.7.2; nothing in the build uses it yet.
+src-git-explicit winui https://github.com/microsoft/microsoft-ui-xaml.git;19b8658763c7cdb755003b7c495cbca980135f1c

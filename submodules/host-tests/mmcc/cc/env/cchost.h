@@ -152,9 +152,12 @@ static inline void CcHostResourceRelease(CC_RESOURCE *Resource)
 
 static inline void CcHostResourceReuse(CC_RESOURCE *Resource)
 {
-    if (Resource->Waiters != 0 || pthread_rwlock_trywrlock(Resource->Native) != 0)
+    if (Resource->Native == NULL || __atomic_load_n(&Resource->Waiters, __ATOMIC_ACQUIRE) != 0 ||
+        pthread_rwlock_trywrlock(Resource->Native) != 0)
         abort();
-    if (pthread_rwlock_unlock(Resource->Native) != 0)
+    if (pthread_rwlock_unlock(Resource->Native) != 0 ||
+        pthread_rwlock_destroy(Resource->Native) != 0 ||
+        pthread_rwlock_init(Resource->Native, NULL) != 0)
         abort();
 
     /* A reclaimed view can cover another file offset, so its lock gets a new identity. */

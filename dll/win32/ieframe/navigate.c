@@ -1126,6 +1126,9 @@ static HRESULT navigate_hlink(DocHost *This, IMoniker *mon, IBindCtx *bindctx,
     if(FAILED(hres))
         FIXME("GetDisplayName failed: %08lx\n", hres);
 
+#ifdef __REACTOS__
+    if(callback) {
+#endif
     hres = IBindStatusCallback_QueryInterface(callback, &IID_IHttpNegotiate,
                                               (void**)&http_negotiate);
     if(SUCCEEDED(hres)) {
@@ -1135,10 +1138,16 @@ static HRESULT navigate_hlink(DocHost *This, IMoniker *mon, IBindCtx *bindctx,
                                             &headers);
         IHttpNegotiate_Release(http_negotiate);
     }
+#ifdef __REACTOS__
+    }
+#endif
 
     memset(&bindinfo, 0, sizeof(bindinfo));
     bindinfo.cbSize = sizeof(bindinfo);
 
+#ifdef __REACTOS__
+    if(callback)
+#endif
     hres = IBindStatusCallback_GetBindInfo(callback, &bindf, &bindinfo);
     dump_BINDINFO(&bindinfo);
     if(bindinfo.dwBindVerb == BINDVERB_POST) {

@@ -1099,6 +1099,12 @@ public:
 
     NTSTATUS RefreshFrom(_In_ const FileRecord& Record);
 
+    NTSTATUS
+    CheckDurableState() const
+    {
+        return DurableStateUnknown ? STATUS_FILE_CORRUPT_ERROR : STATUS_SUCCESS;
+    }
+
     // ./find.cpp
     ULONGLONG SecurityAttributeStamp();
 
@@ -1348,6 +1354,7 @@ private:
     ULONG PendingEaInformation = 0;
     ULONG PendingReparseTag = 0;
     ULONG PendingStorageFlags = 0;
+    BOOLEAN DurableStateUnknown = FALSE;
     UCHAR WofProbeState = 0; /* 0 unknown, 1 absent/non-file, 2 present, 3 backed by a WIM and parsed on each read */
     ULONG WofAlgorithm = 0;
     ULONG WofChunkSize = 0;
@@ -1714,6 +1721,16 @@ private:
                                   _In_ ULONGLONG Offset,
                                   _In_ ULONGLONG NewDataSize);
 } *PFileRecord;
+
+#define NTFS_FILE_RECORD_OPERATION(Fr) \
+    do { \
+        PFileRecord OperationRecord_ = reinterpret_cast<PFileRecord>(Fr); \
+        NTSTATUS OperationStatus_ = OperationRecord_ \
+            ? OperationRecord_->CheckDurableState() \
+            : STATUS_INVALID_PARAMETER; \
+        if (!NT_SUCCESS(OperationStatus_)) \
+            return OperationStatus_; \
+    } while (0)
 
 struct FileRecordExtentCacheEntry
 {

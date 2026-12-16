@@ -160,6 +160,7 @@ VOID NC_DrawFrame(PWND pWnd, HDC hDC, RECT *CurrentRect, BOOL Active, DWORD Styl
 VOID UserDrawCaptionBar( PWND pWnd, HDC hDC, INT Flags);
 VOID UserExcludeClientRect(PWND pWnd, HDC hDC);
 void FASTCALL NC_GetInsideRect(PWND Wnd, RECT *rect);
+BOOLEAN IntCompositionIsDwmAttached(VOID);
 LRESULT NC_HandleNCLButtonDown(PWND Wnd, WPARAM wParam, LPARAM lParam);
 LRESULT NC_HandleNCLButtonDblClk(PWND Wnd, WPARAM wParam, LPARAM lParam);
 LRESULT NC_HandleNCRButtonDown( PWND wnd, WPARAM wParam, LPARAM lParam );

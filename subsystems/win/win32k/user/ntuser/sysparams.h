@@ -166,6 +166,7 @@ typedef struct _SPIVALUES
     /* Snap */
     // BOOL bWinArranging; (g_bWindowSnapEnabled)
     BOOL bDockMoving;
+    BOOL bThemeActive;
     // BOOL bSnapSizing;
     // BOOL bDragFromMaximize;
 

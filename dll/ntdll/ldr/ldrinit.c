@@ -3232,19 +3232,8 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     /* Set the current directory */
     Status = RtlSetCurrentDirectory_U(&CurrentDirectory);
     if (!NT_SUCCESS(Status))
-    {
-        /* We failed, check if we should free it */
-        if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-
-        /* Set it to the NT Root */
-        CurrentDirectory = NtSystemRoot;
-        RtlSetCurrentDirectory_U(&CurrentDirectory);
-    }
-    else
-    {
-        /* We're done with it, free it */
-        if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-    }
+        DPRINT1("LDR: Current directory %wZ is not opened (0x%08lx)\n", &CurrentDirectory, Status);
+    if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
 
     /* Check if we should look for a .local file */
     if (ProcessParameters && !(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_LOCAL_DLL_PATH))

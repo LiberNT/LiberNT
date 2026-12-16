@@ -86,6 +86,7 @@ MiArmExecutableWriteRangeLocked(
                     MI_ASSERT(MiArchPteIsLeafDescriptor(Clean) && MiArchPteIsWritable(Clean));
                     MI_ASSERT(MiArchPteIsExecutable(Clean, TRUE) && !MiArchPteIsDirty(Clean));
                     MI_ASSERT(MiArchPteFrame(Clean) == MiArchPteFrame(Pte));
+                    MiResetNoteWriteLocked(Space, Va);
                     MiArchPteWrite(Slot, Clean);
                     MiArchTlbInvalidate(Va, 1, TRUE);
                 }

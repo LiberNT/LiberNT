@@ -282,6 +282,20 @@ RestoreDefaultVisualStyle()
 static void
 ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 {
+    PFN_LNT_APPLY_GLOBAL pApplySystem =
+        ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplySystemTheme") : NULL;
+
+    if (pApplySystem)
+    {
+        if (Index == 1)
+            pApplySystem(NULL);
+        else if (Index == 0 || Index - 2 >= (int)Ids.size())
+            pApplySystem(L"");
+        else
+            pApplySystem(Ids[Index - 2].c_str());
+        return;
+    }
+
     PFN_LNT_APPLY_GLOBAL pApply =
         ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
     PFN_LNT_CLEAR pClear = ThemeEngine() ? (PFN_LNT_CLEAR)GetProcAddress(ThemeEngine(), "LntThemeClearSelection") : NULL;

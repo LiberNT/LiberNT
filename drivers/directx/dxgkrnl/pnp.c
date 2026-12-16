@@ -216,6 +216,7 @@ DxgkpPublishChildConnection(
         if (Child->Descriptor.ChildUid != ChildUid || Child->Descriptor.ChildDeviceType != TypeVideoOutput || (ValidateHpdAwareness && Child->Descriptor.ChildCapabilities.HpdAwareness != ExpectedHpdAwareness))
             continue;
         ChildFound = TRUE;
+        NewConnected = DxgkChildResolveReportedConnection(Child->Descriptor.ChildCapabilities.HpdAwareness, NewConnected);
         if (Child->Connected != NewConnected)
         {
             Child->Connected = NewConnected;
@@ -1471,6 +1472,52 @@ DxgkpQueryChildConnectionForEnumeration(
     return STATUS_SUCCESS;
 }
 
+static VOID
+DxgkpQueryIntegratedDisplays(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKDDI_QUERYADAPTERINFO QueryAdapterInfo = DXGK_CB_FULL(Adapter, DxgkDdiQueryAdapterInfo);
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    ASSERT(Adapter->IntegratedDisplayCount <= RTL_NUMBER_OF(Adapter->IntegratedDisplayUids));
+    for (Index = 0; Index < Adapter->IntegratedDisplayCount; Index++)
+    {
+        DXGK_QUERYINTEGRATEDDISPLAYIN Input;
+        DXGK_QUERYINTEGRATEDDISPLAYOUT2 Output;
+        DXGKARG_QUERYADAPTERINFO Args;
+        NTSTATUS Status = STATUS_NOT_SUPPORTED;
+
+        RtlZeroMemory(&Input, sizeof(Input));
+        RtlZeroMemory(&Output, sizeof(Output));
+        RtlZeroMemory(&Args, sizeof(Args));
+        Input.TargetId = Adapter->IntegratedDisplayUids[Index];
+        Adapter->IntegratedDisplayOrientations[Index] = DXGKP_DPO_0;
+        /* TODO: DXGKQAITYPE_INTEGRATED_DISPLAY_DESCRIPTOR for WDDM 2.3 miniports */
+        if (QueryAdapterInfo != NULL &&
+            Adapter->MiniportContext->InitData.s.Version >= DXGKDDI_INTERFACE_VERSION_WDDM2_4)
+        {
+            Args.Type = DXGKQAITYPE_INTEGRATED_DISPLAY_DESCRIPTOR2;
+            Args.pInputData = &Input;
+            Args.InputDataSize = sizeof(Input);
+            Args.pOutputData = &Output;
+            Args.OutputDataSize = sizeof(Output);
+            Status = QueryAdapterInfo(Adapter->MiniportDeviceContext, &Args);
+        }
+        if (NT_SUCCESS(Status))
+            Adapter->IntegratedDisplayOrientations[Index] = Output.Flags.UndockedOrientation;
+        ASSERT(Adapter->IntegratedDisplayOrientations[Index] <= DXGKP_DPO_270);
+        DXGKRNL_INFO("INTEGRATED_DISPLAY: adapter %p target %lu descriptor 0x%08lX native %ux%u "
+                     "orientation undocked %u docked %u\n",
+                     Adapter, Input.TargetId, Status,
+                     NT_SUCCESS(Status) ? Output.NativeTiming.ActiveSize.cx : 0,
+                     NT_SUCCESS(Status) ? Output.NativeTiming.ActiveSize.cy : 0,
+                     NT_SUCCESS(Status) ? (UINT)Output.Flags.UndockedOrientation : 0,
+                     NT_SUCCESS(Status) ? (UINT)Output.Flags.DockedOrientation : 0);
+    }
+}
+
 /* Query the fixed connector descriptors inside StartDevice's Level Three
  * boundary, before VidMm/paging/desktop allocations exist. BusRelations
  * publishes the PDOs later. Repeating this query after the desktop has been
@@ -1511,6 +1558,11 @@ DxgkPnpCacheInitialChildRelations(
                  Adapter->MiniportDeviceContext, Children, ChildrenSize);
     if (NT_SUCCESS(Status))
     {
+        Adapter->IntegratedDisplayCount =
+            DxgkChildCollectIntegratedDisplayUids(Children, Adapter->NumberOfChildren + 1,
+                                                  Adapter->IntegratedDisplayUids,
+                                                  RTL_NUMBER_OF(Adapter->IntegratedDisplayUids));
+        DxgkpQueryIntegratedDisplays(Adapter);
         DxgkChildNormalizeDescriptors(Children, Adapter->NumberOfChildren + 1);
         RecordCount = DxgkChildInitializeConnectionRecords(Children, Adapter->NumberOfChildren,
                                                            Records, Adapter->NumberOfChildren);

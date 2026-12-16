@@ -35,9 +35,25 @@ git_retry() {
 	done
 }
 
+is_commit() {
+	[ "${#1}" -eq 40 ] || return 1
+	case "$1" in
+		*[!0-9a-f]*) return 1 ;;
+	esac
+}
+
+# git clone takes no commit, so a feed pinned to one is fetched into an empty
+# repository.
 feed_clone() {
 	rm -rf "${3:?}"
-	git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+	if is_commit "$1"; then
+		git init --quiet "$3" &&
+			git -C "$3" remote add origin "$2" &&
+			git -C "$3" fetch --depth 1 origin "$1" &&
+			git -C "$3" checkout --quiet --detach FETCH_HEAD
+	else
+		git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+	fi
 }
 
 usage() {
@@ -46,7 +62,8 @@ Usage: scripts/feeds <command> [options] [feed ...]
 
 Commands:
   update [feed ...]   Clone missing feeds and fast-forward them to their branch
-                      head. Without arguments every feed in feeds.conf is used.
+                      head. Without arguments every src-git feed in feeds.conf
+                      is used; a src-git-explicit feed only when it is named.
   status [feed ...]   Report each feed's checked-out revision without network
                       access.
   list                Print the configured feeds.
@@ -64,10 +81,10 @@ command -v git >/dev/null 2>&1 || fail "git is required"
 
 # Emit "name url branch submodules" for the requested feeds, or for all of them.
 feed_lines() {
-	awk -v selection="$*" '
+	awk -v selection="$*" -v named_only="$FEEDS_NAMED_ONLY" '
 		BEGIN { count = split(selection, want, " ") }
 		/^[ \t]*(#|$)/ { next }
-		$1 != "src-git" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
+		$1 != "src-git" && $1 != "src-git-explicit" { printf "feeds: %s:%d: unknown directive %s\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; next }
 		{
 			name = $2
 			location = $3
@@ -87,6 +104,8 @@ feed_lines() {
 						keep = 1
 				if (!keep)
 					next
+			} else if (named_only && $1 == "src-git-explicit") {
+				next
 			}
 			seen[name] = 1
 			print name, url, branch, nested
@@ -234,6 +253,8 @@ while [ $# -ge 1 ]; do
 	esac
 done
 
+FEEDS_NAMED_ONLY=0
+[ "$_command" = "update" ] && FEEDS_NAMED_ONLY=1
 _lines=$(feed_lines "$@") || exit 1
 [ -n "$_lines" ] || fail "no feeds configured in $FEEDS_CONF"
 

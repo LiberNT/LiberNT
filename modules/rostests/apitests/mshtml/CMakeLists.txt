@@ -1,0 +1,50 @@
+
+list(APPEND SOURCE
+    BodyWindowEvents.c
+    CommentTag.c
+    ComputedStyle.c
+    EmptyDocument.c
+    ScriptMembers.c
+    ComputedStyleInfo.c
+    SvgTagName.c
+    AttributeNode.c
+    DocumentNodeIfaces.c
+    IframeMessages.c
+    IframeLocation.c
+    DetachedDocument.c
+    FrameObjects.c
+    FrameOrigin.c
+    FrameWindowReads.c
+    NestedScriptTurn.c
+    PageResources.c
+    ScriptTimeLimit.c
+    WindowMembers.c
+    DocumentCaller.c
+    DocumentCommands.c
+    DocumentEventsTail.c
+    DocumentFactoryNavigate.c
+    DocumentHandlers.c
+    DocumentIndirectEval.c
+    DocumentMembers.c
+    DocumentOle.c
+    DocumentPersist.c
+    DocumentScriptState.c
+    DocumentSite.c
+    DocumentWindowExtras.c
+    DocumentXmlMime.c
+    ElementSinks.c
+    Embed.cpp
+    HTMLAttributeCollection.c
+    HTMLTableElement.c
+    HTMLDocument.c
+    HTMLStyleSheetImports.c
+    StorageEvent.c
+    TextareaInForm.c
+    XMLHttpRequestSync.c
+    testlist.c)
+
+add_executable(mshtml_apitest ${SOURCE})
+set_module_type(mshtml_apitest win32cui)
+target_link_libraries(mshtml_apitest ${PSEH_LIB} uuid)
+add_importlibs(mshtml_apitest hlink shlwapi urlmon wininet oleaut32 ole32 user32 gdi32 msvcrt kernel32)
+add_rostests_file(TARGET mshtml_apitest)

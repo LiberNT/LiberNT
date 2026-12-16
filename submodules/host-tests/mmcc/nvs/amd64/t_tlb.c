@@ -34,6 +34,13 @@ static ULONG DelayWait, DelayPolls, DelayReturned;
 static ULONG WatchdogMode, WatchdogPolls, WatchdogBugchecks, WatchdogInjected, WatchdogEpochReads;
 static ULONG64 WatchdogTime, WatchdogEpoch, WatchdogFrequency, WatchdogNow, WatchdogBaseline;
 static jmp_buf WatchdogJump;
+static ULONG PreemptibleWaits, InjectPreemption, WaitIrqlSeen;
+static ULONG64 NestedFlushes;
+static VOID (*PreemptHook)(VOID);
+static _Thread_local ULONG NestDepth;
+static _Thread_local ULONG64 PreemptSeed;
+static ULONG ServiceGate, NestedSpinning, NestedSpinsBeforeIpi, NestedIpiSent, MigrateWaiter;
+static ULONG64 SmpSeed;
 
 BOOLEAN MiAmd64TlbWatchdogEnabled(VOID) { return WatchdogMode != 0 && WatchdogMode != 5; }
 BOOLEAN MiAmd64TlbWatchdogFreezeActive(VOID) { return WatchdogMode == 2 && WatchdogPolls < 16000; }
@@ -192,22 +199,62 @@ VOID MiAmd64TlbLowerIrql(KIRQL Previous)
     Cpus[CurrentCpu].Irql = Previous;
 }
 
+VOID MiAmd64TlbPause(VOID)
+{
+    if (__atomic_load_n(&DelayWait, __ATOMIC_RELAXED))
+    {
+        __atomic_store_n(&WaitIrqlSeen, Cpus[CurrentCpu].Irql, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&DelayPolls, 1, __ATOMIC_RELEASE);
+    }
+    if (NestDepth != 0 && PreemptHook != NULL)
+    {
+        __atomic_store_n(&NestedSpinning, 1, __ATOMIC_RELEASE);
+        if (!__atomic_load_n(&NestedIpiSent, __ATOMIC_ACQUIRE))
+            __atomic_fetch_add(&NestedSpinsBeforeIpi, 1, __ATOMIC_RELAXED);
+    }
+    sched_yield();
+}
+
 BOOLEAN MiAmd64TlbPreemptibleWait(KIRQL Previous)
 {
     return Previous < 2 && Cpus[CurrentCpu].Enabled;
 }
 
-VOID MiAmd64TlbLowerForWait(VOID)
+static ULONG64 NextRandom(VOID)
 {
-    CHECK(Cpus[CurrentCpu].Irql >= 2);
-    Cpus[CurrentCpu].Irql = 1;
+    PreemptSeed ^= PreemptSeed << 13;
+    PreemptSeed ^= PreemptSeed >> 7;
+    PreemptSeed ^= PreemptSeed << 17;
+    return PreemptSeed;
 }
 
-VOID MiAmd64TlbPause(VOID)
+VOID MiAmd64TlbLowerForWait(VOID)
 {
-    if (__atomic_load_n(&DelayWait, __ATOMIC_RELAXED))
-        __atomic_fetch_add(&DelayPolls, 1, __ATOMIC_RELEASE);
-    sched_yield();
+    TEST_CPU *Cpu = &Cpus[CurrentCpu];
+    VOID (*Hook)(VOID) = PreemptHook;
+
+    CHECK(Cpu->Irql >= 2 && Cpu->Enabled);
+    Cpu->Irql = 1;
+    __atomic_fetch_add(&PreemptibleWaits, 1, __ATOMIC_RELAXED);
+    if (Hook != NULL && NestDepth == 0)
+    {
+        NestDepth++;
+        Hook();
+        NestDepth--;
+    }
+    else if (InjectPreemption && NestDepth == 0 && NextRandom() % 4 == 0)
+    {
+        ULONG Self = CurrentCpu;
+
+        NestDepth++;
+        Cpu->Irql = 0;
+        MiArchInvalidateTlbRange((PVOID)(ULONG_PTR)(0xffff800000400000ULL + (NextRandom() % 64) * PAGE_SIZE),
+                                 PAGE_SIZE, MiTlbAllProcessors);
+        CHECK(CurrentCpu == Self && Cpu->Irql == 0 && Cpu->Enabled);
+        Cpu->Irql = 1;
+        __atomic_fetch_add(&NestedFlushes, 1, __ATOMIC_RELAXED);
+        NestDepth--;
+    }
 }
 
 VOID KiSendMemoryIpi(ULONG Word, ULONG64 Targets)
@@ -216,6 +263,8 @@ VOID KiSendMemoryIpi(ULONG Word, ULONG64 Targets)
     CHECK(Word < TlbWords);
     CHECK(Word != CurrentCpu / 64 || (Targets & (1ULL << (CurrentCpu % 64))) == 0);
     CHECK((Targets & ~ActiveSet[Word]) == 0);
+    if (NestDepth != 0 && PreemptHook != NULL)
+        __atomic_store_n(&NestedIpiSent, 1, __ATOMIC_RELEASE);
     __atomic_fetch_add(&Ipis, 1, __ATOMIC_RELAXED);
     while (Targets)
     {
@@ -366,6 +415,7 @@ static VOID *Worker(PVOID Argument)
     TEST_CPU *Cpu;
     ULONG64 Cr3, Cr4;
     CurrentCpu = (ULONG)(ULONG_PTR)Argument;
+    PreemptSeed = SmpSeed * 0x9E3779B97F4A7C15ULL + CurrentCpu + 1;
     Cpu = &Cpus[CurrentCpu];
     Cr3 = Cpu->Cr3;
     Cr4 = Cpu->Cr4;
@@ -393,13 +443,16 @@ static VOID *Worker(PVOID Argument)
     return NULL;
 }
 
-static VOID SmpCase(ULONG Count)
+static VOID SmpCase(ULONG Count, ULONG64 Seed)
 {
     pthread_t Threads[16];
     ULONG64 BeforePages[16], BeforeFull[16];
     ULONG Cpu, Before = KiTbFlushTimeStamp;
     ActiveCpus = (1ULL << Count) - 1;
     Finished = 0;
+    SmpSeed = Seed;
+    NestedFlushes = 0;
+    InjectPreemption = Seed != 0;
     for (Cpu = 0; Cpu < Count; Cpu++)
     {
         SeedCpu(Cpu);
@@ -416,7 +469,7 @@ static VOID SmpCase(ULONG Count)
         ULONG Source;
         ULONG64 Pages = Cpus[Cpu].PageFlushes, Full = Cpus[Cpu].FullFlushes;
         CurrentCpu = Cpu;
-        CHECK(Pages == BeforePages[Cpu] + Count * 1994 + 30);
+        CHECK(Pages == BeforePages[Cpu] + Count * 1994 + 30 + NestedFlushes);
         CHECK(Full == BeforeFull[Cpu] + Count * 39 * (Cpu % 4 >= 2 ? 2 : 1));
         CHECK(Cpus[Cpu].Pending[0] == 0);
         for (Source = 0; Source < Count; Source++)
@@ -424,6 +477,8 @@ static VOID SmpCase(ULONG Count)
                 MiAmd64ProcessTlbRequest(Source);
         CHECK(Cpus[Cpu].PageFlushes == Pages && Cpus[Cpu].FullFlushes == Full);
     }
+    CHECK(Seed == 0 || NestedFlushes != 0);
+    InjectPreemption = 0;
 }
 
 static VOID *TargetPoller(PVOID Argument)
@@ -553,6 +608,131 @@ static VOID WatchdogCases(VOID)
         WatchdogMode = 0;
     }
 }
+static KIRQL DelayStartIrql;
+static BOOLEAN DelayStartEnabled;
+
+static VOID *DelayedFlushAt(PVOID Argument)
+{
+    (void)Argument;
+    CurrentCpu = 0;
+    Cpus[0].Irql = DelayStartIrql;
+    Cpus[0].Enabled = DelayStartEnabled;
+    MiArchTlbInvalidateProcessors(0x12345000, 1, 2);
+    CHECK(Cpus[0].Irql == DelayStartIrql && Cpus[0].Enabled == DelayStartEnabled);
+    __atomic_store_n(&DelayReturned, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static VOID WaitIrqlCase(KIRQL Start, BOOLEAN Enabled, ULONG Expected)
+{
+    pthread_t Thread;
+    ULONG64 BeforePages;
+    ULONG BeforeWaits = PreemptibleWaits;
+
+    ActiveCpus = 3;
+    SeedCpu(0);
+    SeedCpu(1);
+    Cpus[0].Pending[0] = Cpus[1].Pending[0] = 0;
+    BeforePages = Cpus[1].PageFlushes;
+    DelayPolls = DelayReturned = 0;
+    WaitIrqlSeen = 99;
+    DelayStartIrql = Start;
+    DelayStartEnabled = Enabled;
+    __atomic_store_n(&DelayWait, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_create(&Thread, NULL, DelayedFlushAt, NULL) == 0);
+    while (__atomic_load_n(&DelayPolls, __ATOMIC_ACQUIRE) < 128 &&
+           !__atomic_load_n(&DelayReturned, __ATOMIC_ACQUIRE))
+        sched_yield();
+    CHECK(!__atomic_load_n(&DelayReturned, __ATOMIC_ACQUIRE));
+    CHECK(__atomic_load_n(&WaitIrqlSeen, __ATOMIC_RELAXED) == Expected);
+    CurrentCpu = 1;
+    MiAmd64TlbPoll();
+    CHECK(pthread_join(Thread, NULL) == 0);
+    __atomic_store_n(&DelayWait, 0, __ATOMIC_RELEASE);
+    CHECK(Cpus[1].PageFlushes == BeforePages + 1);
+    CHECK(PreemptibleWaits == BeforeWaits + (Expected == 1 ? 1u : 0u));
+}
+
+static VOID SameCpuThread(VOID)
+{
+    CHECK(CurrentCpu == 0 && Cpus[0].Irql == 1 && Cpus[0].Enabled);
+    Cpus[0].Irql = 0;
+    MiArchTlbInvalidateProcessors(0x7ff10000ULL, 1, 1ULL << 1);
+    CHECK(CurrentCpu == 0 && Cpus[0].Irql == 0 && Cpus[0].Enabled);
+    CHECK(Cpus[1].Pages[0] == 0 && Cpus[1].Pages[1] == 0 && Cpus[1].Pages[2] != 0);
+    if (MigrateWaiter)
+    {
+        CurrentCpu = 2;
+        Cpus[2].Irql = 1;
+        Cpus[2].Enabled = TRUE;
+    }
+    else
+    {
+        Cpus[0].Irql = 1;
+    }
+}
+
+static VOID *GatedTargetPoller(PVOID Argument)
+{
+    CurrentCpu = (ULONG)(ULONG_PTR)Argument;
+    while (__atomic_load_n(&ServiceGate, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&NestedSpinning, __ATOMIC_ACQUIRE) &&
+           __atomic_load_n(&Finished, __ATOMIC_ACQUIRE) == 0)
+        sched_yield();
+    while (__atomic_load_n(&Finished, __ATOMIC_ACQUIRE) == 0)
+    {
+        MiAmd64TlbPoll();
+        sched_yield();
+    }
+    MiAmd64TlbPoll();
+    return NULL;
+}
+
+static VOID *PreemptedWaiter(PVOID Argument)
+{
+    (void)Argument;
+    CurrentCpu = 0;
+    MiArchTlbInvalidateProcessors(0x7ff00000ULL, 1, 1ULL << 1);
+    CHECK(CurrentCpu == (MigrateWaiter ? 2u : 0u));
+    CHECK(Cpus[CurrentCpu].Irql == 0 && Cpus[CurrentCpu].Enabled);
+    CHECK(Cpus[0].Irql == 0);
+    CHECK(Cpus[1].Pages[0] == 0);
+    return NULL;
+}
+
+static VOID PreemptedWaiterCase(BOOLEAN Migrate)
+{
+    pthread_t Waiter, Poller;
+    ULONG BeforeWaits = PreemptibleWaits;
+    ULONG64 BeforeIpis = Ipis;
+
+    ActiveCpus = 7;
+    SeedCpu(0);
+    SeedCpu(1);
+    SeedCpu(2);
+    Cpus[0].Pending[0] = Cpus[1].Pending[0] = Cpus[2].Pending[0] = 0;
+    Cpus[1].Pages[0] = 0x7ff00000ULL;
+    Cpus[1].Pages[1] = 0x7ff10000ULL;
+    Cpus[1].Pages[2] = 0x7ff20000ULL;
+    Finished = 0;
+    NestedSpinning = NestedSpinsBeforeIpi = NestedIpiSent = 0;
+    MigrateWaiter = Migrate;
+    ServiceGate = 1;
+    PreemptHook = SameCpuThread;
+    CHECK(pthread_create(&Poller, NULL, GatedTargetPoller, (PVOID)(ULONG_PTR)1) == 0);
+    CHECK(pthread_create(&Waiter, NULL, PreemptedWaiter, NULL) == 0);
+    CHECK(pthread_join(Waiter, NULL) == 0);
+    __atomic_store_n(&Finished, 1, __ATOMIC_RELEASE);
+    CHECK(pthread_join(Poller, NULL) == 0);
+    PreemptHook = NULL;
+    ServiceGate = 0;
+    CHECK(NestedSpinsBeforeIpi != 0);
+    CHECK(PreemptibleWaits == BeforeWaits + 2);
+    CHECK(Ipis == BeforeIpis + 2);
+    CHECK(Cpus[1].Pages[2] == 0x7ff20000ULL);
+    CHECK(Cpus[0].Pending[0] == 0 && Cpus[1].Pending[0] == 0 && Cpus[2].Pending[0] == 0);
+}
+
 #define WIDE_CPUS 70
 #define WIDE_ROUNDS 20
 
@@ -633,9 +813,23 @@ int main(void)
     TargetCase();
     DelayedTargetCase();
     WatchdogCases();
-    SmpCase(2);
-    SmpCase(4);
-    SmpCase(8);
+    WaitIrqlCase(0, TRUE, 1);
+    WaitIrqlCase(1, TRUE, 1);
+    WaitIrqlCase(2, TRUE, 12);
+    WaitIrqlCase(0, FALSE, 12);
+    PreemptedWaiterCase(FALSE);
+    PreemptedWaiterCase(TRUE);
+    SmpCase(2, 0);
+    SmpCase(4, 0);
+    SmpCase(8, 0);
+    {
+        ULONG64 Seed;
+        for (Seed = 1; Seed <= 8; Seed++)
+        {
+            SmpCase(4, Seed);
+            SmpCase(8, Seed);
+        }
+    }
     WideCase();
     printf("AMD64 TLB: %u checks, %u failures, %llu IPI batches\n", Checks, Failures, Ipis);
     return Failures != 0;

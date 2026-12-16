@@ -24,6 +24,7 @@ typedef uint64_t ULONGLONG, *PULONGLONG;
 typedef uintptr_t ULONG_PTR, PFN_NUMBER, *PPFN_NUMBER;
 typedef size_t SIZE_T;
 typedef int TYPE_OF_MEMORY;
+typedef BOOLEAN (*PFW_DOWNLOAD_WANTED)(PVOID Context, PUCHAR Start, ULONG Size);
 
 #define TRUE 1
 #define FALSE 0

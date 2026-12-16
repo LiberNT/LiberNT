@@ -313,6 +313,8 @@ SeclCreateProcessWithLogonW(
 
     TRACE("SeclCreateProcessWithLogonW(%p %p %p)\n", hBinding, pRequest, pResponse);
 
+    ZeroMemory(&ProfileInfo, sizeof(ProfileInfo));
+
     if (pRequest != NULL)
     {
         TRACE("Username: '%S'\n", pRequest->Username);
@@ -336,8 +338,6 @@ SeclCreateProcessWithLogonW(
         WARN("Opening the caller failed with Error %lu\n", dwError);
         goto done;
     }
-
-    ZeroMemory(&ProfileInfo, sizeof(ProfileInfo));
 
     /* Logon */
     if (pRequest->hToken != 0)

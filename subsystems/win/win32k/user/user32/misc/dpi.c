@@ -57,6 +57,7 @@ LONG APIENTRY
 NtUserGetWindowDpiHostingBehavior(HWND hWnd);
 
 BOOL WINAPI User32IsDpiVirtualizationActive(VOID);
+BOOL WINAPI User32IsClassicMode(VOID);
 BOOL WINAPI User32IsDpiVirtualThread(VOID);
 UINT WINAPI User32GetSystemDpi(VOID);
 
@@ -667,7 +668,7 @@ SystemParametersInfoForDpi(_In_ UINT Action, _In_ UINT Param, _Inout_opt_ PVOID 
             {
                 return FALSE;
             }
-            Padded = User32GetFoldedPaddedBorder();
+            Padded = User32IsClassicMode() ? 0 : User32GetFoldedPaddedBorder();
             if (Padded)
             {
                 LocalMetrics.iBorderWidth -= Padded;
@@ -683,7 +684,8 @@ SystemParametersInfoForDpi(_In_ UINT Action, _In_ UINT Param, _Inout_opt_ PVOID 
             LocalMetrics.iSmCaptionHeight = ScaleDpiValue(LocalMetrics.iSmCaptionHeight, SystemDpi, Dpi);
             LocalMetrics.iMenuWidth = ScaleDpiValue(LocalMetrics.iMenuWidth, SystemDpi, Dpi);
             LocalMetrics.iMenuHeight = ScaleDpiValue(LocalMetrics.iMenuHeight, SystemDpi, Dpi);
-            LocalMetrics.iPaddedBorderWidth = ScaleDpiValue(LocalMetrics.iPaddedBorderWidth, SystemDpi, Dpi);
+            LocalMetrics.iPaddedBorderWidth = User32IsClassicMode() ? 0 :
+                                              ScaleDpiValue(LocalMetrics.iPaddedBorderWidth, SystemDpi, Dpi);
             ScaleLogFontForDpi(&LocalMetrics.lfCaptionFont, SystemDpi, Dpi);
             ScaleLogFontForDpi(&LocalMetrics.lfSmCaptionFont, SystemDpi, Dpi);
             ScaleLogFontForDpi(&LocalMetrics.lfMenuFont, SystemDpi, Dpi);
@@ -756,6 +758,8 @@ GetSystemMetricsForDpi(_In_ INT Index, _In_ UINT Dpi)
     NONCLIENTMETRICSW Metrics;
     ICONMETRICSW IconMetrics;
     UINT Value;
+    BOOL Classic;
+    INT BorderUnit;
 
     if (!Dpi)
     {
@@ -763,8 +767,22 @@ GetSystemMetricsForDpi(_In_ INT Index, _In_ UINT Dpi)
         return 0;
     }
 
+    Classic = User32IsClassicMode();
+    BorderUnit = Classic ? max(1, ScaleDpiValue(1, USER_DEFAULT_SCREEN_DPI, Dpi)) : 1;
+
     switch (Index)
     {
+        case SM_CXBORDER:
+        case SM_CYBORDER:
+            return BorderUnit;
+
+        case SM_CXEDGE:
+        case SM_CYEDGE:
+            return 2 * BorderUnit;
+
+        case SM_CXDLGFRAME:
+        case SM_CYDLGFRAME:
+            return 3 * BorderUnit;
         case SM_CXVSCROLL:
         case SM_CYHSCROLL:
             Metrics.cbSize = sizeof(Metrics);
@@ -839,9 +857,11 @@ GetSystemMetricsForDpi(_In_ INT Index, _In_ UINT Dpi)
             {
                 return 0;
             }
-            return max(Metrics.iBorderWidth, 1) + 3;
+            return max(Metrics.iBorderWidth, 1) + 3 * BorderUnit;
 
         case SM_CXPADDEDBORDER:
+            if (Classic)
+                return 0;
             Metrics.cbSize = sizeof(Metrics);
             if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0, Dpi))
             {
@@ -858,7 +878,8 @@ GetSystemMetricsForDpi(_In_ INT Index, _In_ UINT Dpi)
             {
                 return 0;
             }
-            Value = 2 * (max(Metrics.iBorderWidth, 1) + 3 + Metrics.iPaddedBorderWidth);
+            Value = 2 * (max(Metrics.iBorderWidth, 1) + 3 * BorderUnit +
+                         (Classic ? 0 : Metrics.iPaddedBorderWidth));
             if (Index == SM_CYMIN || Index == SM_CYMINTRACK)
                 return Metrics.iCaptionHeight + 1 + Value;
             return 4 * Metrics.iCaptionHeight + 4 +
@@ -963,12 +984,17 @@ AdjustWindowRectExForDpi(_Inout_ LPRECT Rect, _In_ DWORD Style, _In_ BOOL Menu, 
 {
     NONCLIENTMETRICSW Metrics;
     INT Adjust = 0;
+    BOOL Classic;
+    INT BorderUnit;
 
     if (!Rect || !Dpi)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+
+    Classic = User32IsClassicMode();
+    BorderUnit = Classic ? max(1, ScaleDpiValue(1, USER_DEFAULT_SCREEN_DPI, Dpi)) : 1;
 
     Metrics.cbSize = sizeof(Metrics);
     if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0, Dpi))
@@ -978,19 +1004,19 @@ AdjustWindowRectExForDpi(_Inout_ LPRECT Rect, _In_ DWORD Style, _In_ BOOL Menu, 
 
     if ((ExStyle & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE)
     {
-        Adjust = 1;
+        Adjust = BorderUnit;
     }
     else if ((ExStyle & WS_EX_DLGMODALFRAME) || (Style & (WS_THICKFRAME | WS_DLGFRAME)))
     {
-        Adjust = 2;
+        Adjust = 2 * BorderUnit;
     }
 
-    if ((Style & WS_THICKFRAME) || ((Style & WS_CAPTION) == WS_CAPTION && GetSystemMetrics(SM_CXPADDEDBORDER)))
-        Adjust += Metrics.iBorderWidth + Metrics.iPaddedBorderWidth;
+    if ((Style & WS_THICKFRAME) || ((Style & WS_CAPTION) == WS_CAPTION && !Classic && GetSystemMetrics(SM_CXPADDEDBORDER)))
+        Adjust += Metrics.iBorderWidth + (Classic ? 0 : Metrics.iPaddedBorderWidth);
 
     if ((Style & (WS_BORDER | WS_DLGFRAME)) || (ExStyle & WS_EX_DLGMODALFRAME))
     {
-        ++Adjust;
+        Adjust += BorderUnit;
     }
 
     InflateRect(Rect, Adjust, Adjust);
@@ -1004,7 +1030,7 @@ AdjustWindowRectExForDpi(_Inout_ LPRECT Rect, _In_ DWORD Style, _In_ BOOL Menu, 
 
     if (ExStyle & WS_EX_CLIENTEDGE)
     {
-        InflateRect(Rect, GetSystemMetrics(SM_CXEDGE), GetSystemMetrics(SM_CYEDGE));
+        InflateRect(Rect, 2 * BorderUnit, 2 * BorderUnit);
     }
 
     return TRUE;

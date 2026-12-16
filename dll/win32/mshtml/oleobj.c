@@ -3791,14 +3791,51 @@ static HRESULT create_document_object(BOOL is_mhtml, IUnknown *outer, REFIID rii
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT create_lntweb_document(BOOL is_mhtml, IUnknown *outer, REFIID riid, void **ppv)
+{
+    HRESULT (WINAPI *create)(IUnknown*, REFIID, void**);
+    HMODULE module;
+
+    module = LoadLibraryW(L"lntweb.dll");
+    create = module ? (void*)GetProcAddress(module, is_mhtml ? "LntWebCreateMhtmlDocument" : "LntWebCreateDocument") : NULL;
+    if(!create) {
+        if(module)
+            FreeLibrary(module);
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    return create(outer, riid, ppv);
+}
+#endif
+
 HRESULT HTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 {
+#ifdef __REACTOS__
+    HRESULT hres;
+
+    TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
+    hres = create_document_object(FALSE, outer, riid, ppv);
+    if(hres == CLASS_E_CLASSNOTAVAILABLE)
+        hres = create_lntweb_document(FALSE, outer, riid, ppv);
+    return hres;
+#else
     TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
     return create_document_object(FALSE, outer, riid, ppv);
+#endif
 }
 
 HRESULT MHTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 {
+#ifdef __REACTOS__
+    HRESULT hres;
+
+    TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
+    hres = create_document_object(TRUE, outer, riid, ppv);
+    if(hres == CLASS_E_CLASSNOTAVAILABLE)
+        hres = create_lntweb_document(TRUE, outer, riid, ppv);
+    return hres;
+#else
     TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
     return create_document_object(TRUE, outer, riid, ppv);
+#endif
 }

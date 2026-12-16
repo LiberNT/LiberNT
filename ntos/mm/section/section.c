@@ -542,6 +542,7 @@ MiSegmentDelete(
 
     if (Segment->CfgEntries)
         MI_FREE(Segment->CfgEntries);
+    MiResetDeleteSegment(Segment);
     MI_FREE(Segment);
 }
 
@@ -595,6 +596,7 @@ MiSegmentCreateEx(
     Segment->ReferenceCount = 1;
     Segment->FileContext = FileContext;
     MI_MUTEX_INIT(&Segment->Lock);
+    MiResetInitializeSegment(Segment);
     MI_MUTEX_INIT(&Segment->FlushLock);
     InitializeListHead(&Segment->PendingReads);
     InitializeListHead(&Segment->ReadDrains);
@@ -2385,6 +2387,7 @@ MiDetachMappedView(
         Vad->CfgPage = NULL;
     }
     MiReturnCommit(Space, Vad->CommitCharge);
+    MiResetForgetLocked(Space, Vad->Node.StartingVpn << PAGE_SHIFT, (Vad->Node.EndingVpn + 1) << PAGE_SHIFT);
     MiVadRemove(&Space->VadRoot, &Vad->Node);
 
     MiAdjustSegmentCount(&Segment->MappedViews, -1);

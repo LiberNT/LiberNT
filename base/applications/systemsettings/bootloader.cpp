@@ -1028,7 +1028,7 @@ void
 BuildBootLoader(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
-    std::vector<std::wstring> names, timeouts;
+    std::vector<std::wstring> timeouts;
     std::vector<std::pair<bool, ULONGLONG>> timeoutValues;
     BootState state;
     HKEY root = NULL;
@@ -1040,7 +1040,6 @@ BuildBootLoader(PageBuilder &page)
     if (page.Indexing)
     {
         page.Group(Str(IDS_BOOT_STARTUP));
-        page.Add(RowKind::Choice, Str(IDS_BOOT_DEFAULT), Str(IDS_BOOT_DEFAULT_DESC), L"desktop_20_regular");
         page.Add(RowKind::Choice, Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular");
         page.Group(Str(IDS_BOOT_BACKUP_GROUP));
         page.Add(RowKind::Button, Str(IDS_BOOT_EXPORT), Str(IDS_BOOT_EXPORT_DESC), L"arrow_download_20_regular");
@@ -1059,8 +1058,6 @@ BuildBootLoader(PageBuilder &page)
     }
     state = ReadState(root);
 
-    for (size_t i = 0; i < state.Entries.size(); i++)
-        names.push_back(state.Entries[i].Name);
     timeoutValues.push_back(std::make_pair(true, 0ULL));
     for (size_t i = 0; i < _countof(BootTimeouts); i++)
         timeoutValues.push_back(std::make_pair(true, BootTimeouts[i]));
@@ -1078,13 +1075,6 @@ BuildBootLoader(PageBuilder &page)
     }
 
     page.Group(Str(IDS_BOOT_STARTUP));
-    page.Choice(Str(IDS_BOOT_DEFAULT), Str(IDS_BOOT_DEFAULT_DESC), L"desktop_20_regular", names,
-                EntryIndex(state, state.Default),
-                [host, root, state](int index)
-                {
-                    if (index >= 0 && index < (int)state.Entries.size())
-                        Report(host, SetDefaultEntry(root, state.Entries[index].Id));
-                });
     page.Choice(Str(IDS_BOOT_MENU), Str(IDS_BOOT_MENU_DESC), L"history_20_regular", timeouts, selected,
                 [host, root, timeoutValues](int index)
                 {
@@ -1100,7 +1090,6 @@ BuildBootLoader(PageBuilder &page)
         page.Toggle(Str(IDS_BOOT_NETUPDATE), url.empty() ? Str(IDS_BOOT_NETUPDATE_DESC) : url,
                     L"arrow_download_20_regular", !url.empty(),
                     [host, root, state](int on) { SwitchNetworkUpdate(host, root, state.Default, on != 0); });
-        page.Text(Str(IDS_BOOT_NETUPDATE_ADAPTERS));
     }
 #endif
 

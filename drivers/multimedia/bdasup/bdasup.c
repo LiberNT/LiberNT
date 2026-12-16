@@ -443,6 +443,8 @@ BdaCreatePin(
         }
     }
 
+    FreeItem(NewPinDescriptor);
+
     DPRINT("BdaCreatePin Result %x PinId %u\n", Status, PinId);
     return Status;
 }

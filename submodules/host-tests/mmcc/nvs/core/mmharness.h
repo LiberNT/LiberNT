@@ -36,6 +36,11 @@ typedef struct _TEST_PAGEFILE
     volatile LONG WriteCalls;
     void (*AfterWrite)(PVOID Context);
     PVOID AfterWriteContext;
+    volatile LONG FailClusterReads;
+    volatile LONG ReadFramesCalls;
+    volatile LONG ReadFramesPages;
+    void (*AfterReadFrames)(PVOID Context);
+    PVOID AfterReadFramesContext;
 } TEST_PAGEFILE;
 
 typedef struct _TEST_FILE

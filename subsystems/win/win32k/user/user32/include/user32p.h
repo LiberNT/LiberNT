@@ -67,6 +67,7 @@ extern Imm32ApiTable gImmApiEntries;
 #define IMM_FN(name) gImmApiEntries.p##name
 
 BOOL WINAPI User32IsDpiVirtualizationActive(VOID);
+BOOL WINAPI User32IsClassicMode(VOID);
 BOOL WINAPI User32IsDpiVirtualThread(VOID);
 ULONG WINAPI User32BeginSystemDpiContext(VOID);
 VOID WINAPI User32EndSystemDpiContext(ULONG Previous);

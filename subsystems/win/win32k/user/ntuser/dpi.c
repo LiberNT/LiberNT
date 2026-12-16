@@ -809,14 +809,24 @@ UserDpiSetScale(_In_ HDC hDC, _In_ LONG WindowExtent, _In_ LONG ViewportExtent)
 INT
 UserDpiBeginPhysicalDrawing(_In_opt_ PWND Wnd, _In_opt_ HDC hDC)
 {
-    INT Level;
+    PDC pdc;
 
     if (hDC == NULL || !UserDpiIsVirtualWindow(Wnd))
         return 0;
-    Level = NtGdiSaveDC(hDC);
-    if (Level > 0)
-        UserDpiSetScale(hDC, (LONG)UserGetSystemDpi(), USER_SYSTEM_DPI_DEFAULT);
-    return Level;
+
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return 0;
+
+    if (pdc->fs & DC_PHYSICAL_DPI)
+    {
+        DC_UnlockDc(pdc);
+        return 0;
+    }
+
+    pdc->fs |= DC_PHYSICAL_DPI;
+    DC_UnlockDc(pdc);
+    return -1;
 }
 
 INT
@@ -824,18 +834,60 @@ UserDpiBeginLogicalDrawing(_In_opt_ PWND DcWindow, _In_ HDC hDC)
 {
     INT Level = NtGdiSaveDC(hDC);
 
+    UNREFERENCED_PARAMETER(DcWindow);
     if (Level <= 0)
         return 0;
-    if (UserDpiIsVirtualWindow(DcWindow))
-        UserDpiSetScale(hDC, 1, 1);
-    else
-        UserDpiSetScale(hDC, USER_SYSTEM_DPI_DEFAULT, (LONG)UserGetSystemDpi());
+
+    /* Both popup menus and physical NC menu bars live at SystemDpi. */
+    UserDpiSetScale(hDC, USER_SYSTEM_DPI_DEFAULT, (LONG)UserGetSystemDpi());
     return Level;
 }
 
 VOID
 UserDpiEndDrawing(_In_opt_ HDC hDC, _In_ INT Level)
 {
-    if (hDC != NULL && Level > 0)
+    if (hDC == NULL)
+        return;
+
+    if (Level == -1)
+    {
+        PDC pdc = DC_LockDc(hDC);
+        if (pdc != NULL)
+        {
+            ASSERT(pdc->fs & DC_PHYSICAL_DPI);
+            pdc->fs &= ~DC_PHYSICAL_DPI;
+            DC_UnlockDc(pdc);
+        }
+        return;
+    }
+
+    if (Level > 0)
         NtGdiRestoreDC(hDC, Level);
+}
+
+VOID
+UserDpiBeginUserWindowDC(_In_opt_ PWND Wnd, _In_opt_ HDC hDC)
+{
+    if (hDC == NULL || Wnd == NULL || !UserDpiIsVirtualWindow(Wnd))
+        return;
+    UserDpiSetScale(hDC, USER_SYSTEM_DPI_DEFAULT, (LONG)UserGetSystemDpi());
+}
+
+BOOL
+UserDpiIsPhysicalDC(_In_opt_ HDC hDC)
+{
+    PDC pdc;
+    BOOL Physical;
+
+    if (hDC == NULL || !UserDpiIsVirtualizationActive())
+        return FALSE;
+
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return FALSE;
+
+    Physical = (pdc->fs & DC_PHYSICAL_DPI) != 0 &&
+               pdc->pdcattr->iMapMode != MM_ANISOTROPIC;
+    DC_UnlockDc(pdc);
+    return Physical;
 }

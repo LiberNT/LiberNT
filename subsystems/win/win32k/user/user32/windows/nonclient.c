@@ -62,22 +62,16 @@ UserGetWindowBorders(DWORD Style, DWORD ExStyle, SIZE *Size, BOOL WithClient)
       Border += 2;
    if (Style & WS_CAPTION || ExStyle & WS_EX_DLGMODALFRAME)
       Border ++;
-   Size->cx = Size->cy = Border;
+   Size->cx = Border * GetSystemMetrics(SM_CXBORDER);
+   Size->cy = Border * GetSystemMetrics(SM_CYBORDER);
    if (((Style & WS_THICKFRAME) ||
         ((Style & WS_CAPTION) == WS_CAPTION && GetSystemMetrics(SM_CXPADDEDBORDER))) &&
        !(Style & WS_MINIMIZE))
    {
-      Size->cx += GetSystemMetrics(SM_CXFRAME) - GetSystemMetrics(SM_CXDLGFRAME);
-      Size->cy += GetSystemMetrics(SM_CYFRAME) - GetSystemMetrics(SM_CYDLGFRAME);
-   }
-   Size->cx *= GetSystemMetrics(SM_CXBORDER);
-   Size->cy *= GetSystemMetrics(SM_CYBORDER);
-   if (((Style & WS_THICKFRAME) ||
-        ((Style & WS_CAPTION) == WS_CAPTION && GetSystemMetrics(SM_CXPADDEDBORDER))) &&
-       !(Style & WS_MINIMIZE))
-   {
-      Size->cx += GetSystemMetrics(SM_CXPADDEDBORDER);
-      Size->cy += GetSystemMetrics(SM_CXPADDEDBORDER);
+      Size->cx += GetSystemMetrics(SM_CXFRAME) - GetSystemMetrics(SM_CXDLGFRAME) +
+                  GetSystemMetrics(SM_CXPADDEDBORDER);
+      Size->cy += GetSystemMetrics(SM_CYFRAME) - GetSystemMetrics(SM_CYDLGFRAME) +
+                  GetSystemMetrics(SM_CXPADDEDBORDER);
    }
 }
 

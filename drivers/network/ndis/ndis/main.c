@@ -63,6 +63,7 @@ DriverEntry(
 
   InitializeListHead(&AdapterListHead);
   KeInitializeSpinLock(&AdapterListLock);
+  ExInitializeResourceLite(&AdapterListResource);
 
   Ndis6InitializeNblLookasides();
   Ndis6RxInitializeLookasides();

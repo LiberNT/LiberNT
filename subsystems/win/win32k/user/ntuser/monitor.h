@@ -1,6 +1,8 @@
 #pragma once
 
 /* Monitor object */
+UINT IntGetMonitorsFromRect(LPCRECTL, HMONITOR *, PRECTL, DWORD, DWORD);
+
 typedef struct _MONITOR
 {
     HEAD head;

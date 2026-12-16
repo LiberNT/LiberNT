@@ -159,6 +159,56 @@ static BOOL TestPresentBeforeSignal(struct d3d12_test_context *context, IDXGISwa
     return TRUE;
 }
 
+/* More frames than any swap chain queues: they can only all be accepted when earlier ones retire */
+#define PARKED_PRESENTS 40
+
+/* A second queue waits for work that only comes after the frames, as it does when a game hands a frame to compute */
+static void TestPresentWithParkedQueue(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT interval)
+{
+    D3D12_COMMAND_QUEUE_DESC desc = {};
+    ID3D12CommandQueue *parked = NULL;
+    ID3D12Fence *fence = NULL;
+    UINT accepted;
+    HRESULT hr;
+
+    desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+    hr = context->device->CreateCommandQueue(&desc, __uuidof(ID3D12CommandQueue), reinterpret_cast<void **>(&parked));
+    ok(hr == S_OK && parked, "CreateCommandQueue %#lx\n", hr);
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+                                      reinterpret_cast<void **>(&fence));
+    ok(hr == S_OK && fence, "CreateFence %#lx\n", hr);
+    if (parked && fence)
+    {
+        hr = parked->Wait(fence, 1);
+        ok(hr == S_OK, "Wait %#lx\n", hr);
+        for (accepted = 0; accepted < PARKED_PRESENTS; ++accepted)
+        {
+            hr = chain->Present(interval, 0);
+            if (hr != S_OK)
+                break;
+        }
+        ok(accepted == PARKED_PRESENTS, "Present(%u, 0) %u returned %#lx while another queue waits\n", interval,
+           accepted, hr);
+        ok(fence->GetCompletedValue() == 0, "Fence completed at %I64u before the CPU signaled it\n",
+           fence->GetCompletedValue());
+        if (accepted == PARKED_PRESENTS)
+        {
+            ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET),
+               "The presenting queue never drained\n");
+            hr = chain->ResizeBuffers(2, 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+            ok(hr == S_OK, "ResizeBuffers %#lx while another queue waits\n", hr);
+        }
+        hr = fence->Signal(1);
+        ok(hr == S_OK, "Signal %#lx\n", hr);
+        ok(d3d12_test_wait_queue(context->device, parked, D3D12_TEST_BUDGET), "The parked queue never drained\n");
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_BUDGET), "The queue never drained\n");
+    }
+    if (fence)
+        fence->Release();
+    if (parked)
+        parked->Release();
+}
+
 START_TEST(presentwait)
 {
     struct d3d12_test_context context;
@@ -203,6 +253,8 @@ START_TEST(presentwait)
         {
             if (!TestPresentBeforeSignal(&context, chain3, 0) || !TestPresentBeforeSignal(&context, chain3, 1))
                 return;
+            TestPresentWithParkedQueue(&context, chain3, 0);
+            TestPresentWithParkedQueue(&context, chain3, 1);
             chain3->Release();
         }
         if (chain)

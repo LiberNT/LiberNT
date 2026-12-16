@@ -11,8 +11,12 @@
 #include <libernt/ci.h>
 #include "catalog.h"
 
+#include <debug.h>
+
 #define TAG_CODE_INTEGRITY 'gImM'
 #define MI_CI_CHUNK (64 * 1024)
+#define MI_CI_LISTING (16 * 1024)
+#define MI_CI_MAX_CATALOG (64 * 1024 * 1024)
 
 typedef struct _MI_CI_FILE
 {
@@ -79,6 +83,114 @@ MiCiReadFile(void *Context, uint64_t Offset, void *Buffer, size_t Length)
     }
 
     return 1;
+}
+
+static
+BOOLEAN
+MiCatalogListsImage(
+    _In_ HANDLE Directory,
+    _In_ PFILE_DIRECTORY_INFORMATION Entry,
+    _In_reads_(32) const UCHAR *Sha256,
+    _In_reads_(20) const UCHAR *Sha1,
+    _In_ ULONGLONG Now)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Name;
+    LARGE_INTEGER Offset;
+    BOOLEAN Listed = FALSE;
+    PUCHAR Catalog;
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Size;
+
+    PAGED_CODE();
+    ASSERT(Entry->EndOfFile.QuadPart > 0);
+    ASSERT(Entry->EndOfFile.QuadPart <= MI_CI_MAX_CATALOG);
+    ASSERT(Entry->FileNameLength <= MAXUSHORT);
+    ASSERT((Entry->FileNameLength & 1) == 0);
+
+    Size = (ULONG)Entry->EndOfFile.QuadPart;
+    Name.Buffer = Entry->FileName;
+    Name.Length = Name.MaximumLength = (USHORT)Entry->FileNameLength;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, Directory, NULL);
+    Status = ZwOpenFile(&Handle, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ,
+                        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Catalog = ExAllocatePoolWithTag(PagedPool, Size, TAG_CODE_INTEGRITY);
+    if (Catalog)
+    {
+        Offset.QuadPart = 0;
+        Status = ZwReadFile(Handle, NULL, NULL, NULL, &IoStatus, Catalog, Size, &Offset, NULL);
+        if (NT_SUCCESS(Status) && IoStatus.Information == Size)
+            Listed = CiCatalogListsImage(Catalog, Size, Sha256, Sha1, Now) != 0;
+        ExFreePoolWithTag(Catalog, TAG_CODE_INTEGRITY);
+    }
+
+    ZwClose(Handle);
+    return Listed;
+}
+
+static
+BOOLEAN
+MiImageInDriverCatalogs(
+    _In_ PMI_CI_FILE File,
+    _In_ ULONGLONG Size,
+    _In_ ULONGLONG Now)
+{
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\CatRoot\\{F750E6C3-38EE-11D1-85E5-00C04FC295EE}");
+    UNICODE_STRING Pattern = RTL_CONSTANT_STRING(L"*.cat");
+    PFILE_DIRECTORY_INFORMATION Entry;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    UCHAR Sha256[64], Sha1[64];
+    BOOLEAN Listed = FALSE, First = TRUE;
+    PUCHAR Listing;
+    HANDLE Directory;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!CiImageDigest(MiCiReadFile, File, Size, 0, Sha256) || !CiImageDigest(MiCiReadFile, File, Size, 1, Sha1))
+        return FALSE;
+
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Directory, FILE_LIST_DIRECTORY | SYNCHRONIZE, &Attributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    /* TODO: look the digest up in an index of the installed catalogs instead of reading each one */
+    Listing = ExAllocatePoolWithTag(PagedPool, MI_CI_LISTING, TAG_CODE_INTEGRITY);
+    while (Listing && !Listed)
+    {
+        Status = ZwQueryDirectoryFile(Directory, NULL, NULL, NULL, &IoStatus, Listing, MI_CI_LISTING,
+                                      FileDirectoryInformation, FALSE, First ? &Pattern : NULL, First);
+        First = FALSE;
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Entry = (PFILE_DIRECTORY_INFORMATION)Listing;
+        for (;;)
+        {
+            if (!(Entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && Entry->EndOfFile.QuadPart > 0 &&
+                Entry->EndOfFile.QuadPart <= MI_CI_MAX_CATALOG && Entry->FileNameLength <= MAXUSHORT &&
+                !(Entry->FileNameLength & 1))
+            {
+                Listed = MiCatalogListsImage(Directory, Entry, Sha256, Sha1, Now);
+            }
+            if (Listed || !Entry->NextEntryOffset)
+                break;
+            Entry = (PFILE_DIRECTORY_INFORMATION)((PUCHAR)Entry + Entry->NextEntryOffset);
+        }
+    }
+
+    if (Listing)
+        ExFreePoolWithTag(Listing, TAG_CODE_INTEGRITY);
+    ZwClose(Directory);
+    return Listed;
 }
 
 static
@@ -153,6 +265,11 @@ MiVerifyImageSigning(
         KeQuerySystemTime(&Time);
         Verified = CiVerifyMicrosoftImage(MiCiReadFile, &File, Size.QuadPart,
                                           Time.QuadPart / 10000000ULL - 11644473600ULL);
+        if (!Verified && NT_SUCCESS(File.Status))
+        {
+            Verified = MiImageInDriverCatalogs(&File, (ULONGLONG)Size.QuadPart,
+                                               Time.QuadPart / 10000000ULL - 11644473600ULL);
+        }
     }
 
     ExFreePoolWithTag(File.Bounce, TAG_CODE_INTEGRITY);
@@ -192,8 +309,12 @@ MiValidateImageSigningPolicy(
 
     ASSERT(State == MI_IMAGE_SIGNING_VERIFIED || State == MI_IMAGE_SIGNING_UNVERIFIED);
 
-    if (State == MI_IMAGE_SIGNING_VERIFIED)
+    if (State == MI_IMAGE_SIGNING_VERIFIED || !(Policy & 1))
         return STATUS_SUCCESS;
 
-    return (Policy & 1) ? STATUS_INVALID_IMAGE_HASH : STATUS_SUCCESS;
+    DPRINT1("%s (process %lu) loads only Microsoft-signed images: %wZ is refused\n",
+            PsGetProcessImageFileName(PsGetCurrentProcess()),
+            HandleToUlong(PsGetCurrentProcessId()),
+            &FileObject->FileName);
+    return STATUS_INVALID_IMAGE_HASH;
 }

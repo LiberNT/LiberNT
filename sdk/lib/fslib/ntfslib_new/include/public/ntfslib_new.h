@@ -367,6 +367,10 @@ ULONGLONG
 NtfsFileRecordGetReference(
     _In_ NtfsFileRecord *FileRecord);
 
+NTSTATUS
+NtfsFileRecordCheckDurableState(
+    _In_ PNtfsFileRecord FileRecord);
+
 PAttribute
 NtfsFileRecordGetAttribute(
     _In_ NtfsFileRecord *FileRecord,

@@ -3,6 +3,7 @@
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Independent GPU non-client window chrome and analytical border
  * COPYRIGHT:   Copyright 2026 LiberNT Team
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #include <windows.h>
@@ -187,18 +188,164 @@ PaintNoRedirectionCaptionPass(HDC Dc, const DWM_WIN *Window, LONG Width, LONG He
     }
 }
 
+static LONG
+DwmChromeCaptionHeight(const DWM_WIN *Window)
+{
+    return Window->CaptionHeight > 0 ? Window->CaptionHeight : Window->ClientY;
+}
+
+static COLORREF
+ResolveCaptionTextColor(const DWM_WIN *Window)
+{
+    BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+    BOOL Dark = (Window->LayerFlags & DWM_WINDOW_DARK) != 0;
+
+    if (Window->ChromeFlags & DWM_CHROME_CLASSIC)
+        return GetSysColor(Active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT);
+    if (Window->TextColor != DWM_COLOR_DEFAULT)
+        return (COLORREF)Window->TextColor;
+    if (!Dark && Window->BackdropColor != 0)
+    {
+        COLORREF Bg = (COLORREF)Window->BackdropColor;
+        ULONG Luma = (77u * GetRValue(Bg) + 151u * GetGValue(Bg) + 28u * GetBValue(Bg)) >> 8;
+        if (Luma < 128u)
+            Dark = TRUE;
+    }
+    if (Dark)
+        return Active ? RGB(255, 255, 255) : RGB(180, 180, 180);
+    return Active ? RGB(20, 20, 20) : RGB(115, 115, 115);
+}
+
+static void
+PaintClassicCaptionBar(HDC Dc, const DWM_WIN *Window, LONG Width, LONG Height,
+                       HFONT Font, COLORREF TitleColor, const WCHAR *Title, INT TitleLen,
+                       RECT *OutBarRect)
+{
+    BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+    BOOL ToolWindow = (Window->ChromeFlags & DWM_CHROME_TOOLWINDOW) != 0;
+    BOOL HasSysMenu = (Window->ChromeFlags & DWM_CHROME_SYSMENU) != 0;
+    BOOL Rtl = (Window->ChromeFlags & DWM_CHROME_RTL_LAYOUT) != 0;
+    LONG FrameX = max(0L, Window->FrameBorderX);
+    LONG FrameY = max(0L, Window->FrameBorderY);
+    LONG BorderY = max(1L, GetSystemMetrics(SM_CYBORDER));
+    LONG BarL = min(FrameX, Width);
+    LONG BarR = max(BarL, Width - FrameX);
+    LONG BarT = min(FrameY, Height);
+    LONG BarB = max(BarT, Height - BorderY);
+    BOOL Gradient = TRUE;
+
+    OutBarRect->left = BarL;
+    OutBarRect->top = BarT;
+    OutBarRect->right = BarR;
+    OutBarRect->bottom = Height;
+
+    if (BarR <= BarL || BarB <= BarT)
+        return;
+
+    SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, &Gradient, 0);
+    COLORREF C0 = GetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
+    COLORREF C1 = Gradient ? GetSysColor(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION) : C0;
+
+    if (C0 == C1 || BarR - BarL <= 1)
+    {
+        RECT Fill = {BarL, BarT, BarR, BarB};
+        SetBkColor(Dc, C0);
+        ExtTextOutW(Dc, 0, 0, ETO_OPAQUE, &Fill, NULL, 0, NULL);
+    }
+    else
+    {
+        LONG Span = BarR - BarL;
+        LONG R0 = GetRValue(C0), G0 = GetGValue(C0), B0 = GetBValue(C0);
+        LONG R1 = GetRValue(C1), G1 = GetGValue(C1), B1 = GetBValue(C1);
+        for (LONG x = 0; x < Span; ++x)
+        {
+            COLORREF Col = RGB(R0 + ((R1 - R0) * x) / (Span - 1),
+                               G0 + ((G1 - G0) * x) / (Span - 1),
+                               B0 + ((B1 - B0) * x) / (Span - 1));
+            RECT ColRc = {BarL + x, BarT, BarL + x + 1, BarB};
+            SetBkColor(Dc, Col);
+            ExtTextOutW(Dc, 0, 0, ETO_OPAQUE, &ColRc, NULL, 0, NULL);
+        }
+    }
+
+    /* 1px separator line below classic title bar */
+    if (Height > BarB)
+    {
+        RECT Sep = {BarL, BarB, BarR, Height};
+        SetBkColor(Dc, GetSysColor(COLOR_3DFACE));
+        ExtTextOutW(Dc, 0, 0, ETO_OPAQUE, &Sep, NULL, 0, NULL);
+    }
+
+    LONG LeftEdge = BarL + 3;
+    LONG RightEdge = BarR - 3;
+    for (ULONG b = 0; b < DWM_CAPTION_BUTTONS; ++b)
+    {
+        const RECTL &Btn = Window->CaptionButtons[b];
+        if (Btn.right <= Btn.left || Btn.bottom <= Btn.top)
+            continue;
+        if (Window->CaptionState & DWM_CAPTION_STATE_RIGHT(b))
+            RightEdge = min(RightEdge, Btn.left - 3);
+        else
+            LeftEdge = max(LeftEdge, Btn.right + 3);
+    }
+
+    if (HasSysMenu && !ToolWindow)
+    {
+        INT IconW = GetSystemMetrics(SM_CXSMICON);
+        INT IconH = GetSystemMetrics(SM_CYSMICON);
+        LONG CapH = BarB - BarT;
+        if (IconH > CapH - 2 && CapH > 4)
+            IconW = IconH = CapH - 2;
+        LONG IconY = BarT + max(0L, (CapH - IconH) / 2);
+        HICON Icon = Window->IconHandle != 0 ? (HICON)(ULONG_PTR)Window->IconHandle : NULL;
+        LONG IconX = Rtl ? max(LeftEdge, RightEdge - IconW) : LeftEdge;
+        BOOL IconDrawn = FALSE;
+
+        if (Icon != NULL)
+            IconDrawn = DrawIconEx(Dc, IconX, IconY, Icon, IconW, IconH, 0, NULL, DI_NORMAL);
+        if (!IconDrawn)
+        {
+            HICON Fallback = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+            if (Fallback != NULL)
+                IconDrawn = DrawIconEx(Dc, IconX, IconY, Fallback, IconW, IconH, 0, NULL, DI_NORMAL);
+        }
+        if (IconDrawn)
+        {
+            if (Rtl)
+                RightEdge = IconX - 4;
+            else
+                LeftEdge = IconX + IconW + 4;
+        }
+    }
+
+    if (TitleLen > 0 && RightEdge > LeftEdge)
+    {
+        RECT TextRect = {LeftEdge, BarT, RightEdge, BarB};
+        HGDIOBJ OldFont = Font != NULL ? SelectObject(Dc, Font) : NULL;
+        SetBkMode(Dc, TRANSPARENT);
+        SetTextColor(Dc, TitleColor);
+        UINT Format = DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX |
+                      (Rtl ? (DT_RIGHT | DT_RTLREADING) : DT_LEFT);
+        DrawTextW(Dc, Title, TitleLen, &TextRect, Format);
+        if (OldFont != NULL)
+            SelectObject(Dc, OldFont);
+    }
+}
+
 static ID3D11ShaderResourceView *
 AcquireNoRedirectionCaptionView(const DWM_WIN *Window)
 {
     LONG Width = Window->cx;
-    LONG Height = Window->ClientY;
+    LONG Height = DwmChromeCaptionHeight(Window);
     if (Width <= 0 || Height <= 0 || Width > 8192 || Height > 256)
         return NULL;
 
     ULONG BtnSig = DwmFrameButtonSignature(Window);
     ULONG LayerKey = Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK);
     ULONG ChromeKey = Window->ChromeFlags & (DWM_CHROME_SYSMENU | DWM_CHROME_TOOLWINDOW |
-                                             DWM_CHROME_RTL_LAYOUT | DWM_CHROME_MAXIMIZED);
+                                             DWM_CHROME_RTL_LAYOUT | DWM_CHROME_MAXIMIZED |
+                                             DWM_CHROME_CLASSIC);
+    COLORREF TitleColor = ResolveCaptionTextColor(Window);
     ULONG Oldest = 0;
 
     for (ULONG i = 0; i < ARRAYSIZE(g_Chrome.Captions); ++i)
@@ -211,7 +358,7 @@ AcquireNoRedirectionCaptionView(const DWM_WIN *Window)
             Slot.ButtonSignature == BtnSig &&
             Slot.ChromeFlags == ChromeKey &&
             Slot.LayerKey == LayerKey &&
-            Slot.TextColor == Window->TextColor &&
+            Slot.TextColor == (ULONG)TitleColor &&
             Slot.TitleStamp == Window->TitleStamp &&
             Slot.IconHandle == Window->IconHandle)
         {
@@ -269,53 +416,62 @@ AcquireNoRedirectionCaptionView(const DWM_WIN *Window)
                                    &Metrics.lfSmCaptionFont : &Metrics.lfCaptionFont);
     }
 
-    BOOL Active = (LayerKey & DWM_WINDOW_ACTIVE) != 0;
-    BOOL Dark = (LayerKey & DWM_WINDOW_DARK) != 0;
-    COLORREF TitleColor;
-    if (Window->TextColor != DWM_COLOR_DEFAULT)
-        TitleColor = (COLORREF)Window->TextColor;
-    else if (Dark)
-        TitleColor = Active ? RGB(255, 255, 255) : RGB(160, 160, 160);
-    else
-        TitleColor = Active ? RGB(20, 20, 20) : RGB(115, 115, 115);
-
     HGDIOBJ OldBmp = SelectObject(Dc, Dib);
 
-    ZeroMemory(Bits, (SIZE_T)PixelCount * sizeof(ULONG));
-    PaintNoRedirectionCaptionPass(Dc, Window, Width, Height, Font, TitleColor, Title, TitleLen);
-    GdiFlush();
-    CopyMemory(BlackCopy, Bits, (SIZE_T)PixelCount * sizeof(ULONG));
-
-    for (ULONG i = 0; i < PixelCount; ++i)
-        Bits[i] = 0x00FFFFFFu;
-    PaintNoRedirectionCaptionPass(Dc, Window, Width, Height, Font, TitleColor, Title, TitleLen);
-    GdiFlush();
-
-    for (ULONG i = 0; i < PixelCount; ++i)
+    if (Window->ChromeFlags & DWM_CHROME_CLASSIC)
     {
-        ULONG Black = BlackCopy[i];
-        ULONG White = Bits[i];
-        LONG Br = (LONG)((Black >> 16) & 0xFFu);
-        LONG Bg = (LONG)((Black >> 8) & 0xFFu);
-        LONG Bb = (LONG)(Black & 0xFFu);
-        LONG Wr = (LONG)((White >> 16) & 0xFFu);
-        LONG Wg = (LONG)((White >> 8) & 0xFFu);
-        LONG Wb = (LONG)(White & 0xFFu);
-        LONG Diff = ((Wr - Br) + (Wg - Bg) + (Wb - Bb) + 1) / 3;
-        LONG Alpha = 255 - Diff;
-        if (Alpha <= 0)
+        RECT BarRect = {};
+        ZeroMemory(Bits, (SIZE_T)PixelCount * sizeof(ULONG));
+        ZeroMemory(Premul, (SIZE_T)PixelCount * sizeof(ULONG));
+        PaintClassicCaptionBar(Dc, Window, Width, Height, Font, TitleColor, Title, TitleLen, &BarRect);
+        GdiFlush();
+        for (LONG y = max(0L, BarRect.top); y < min(Height, BarRect.bottom); ++y)
         {
-            Premul[i] = 0;
+            for (LONG x = max(0L, BarRect.left); x < min(Width, BarRect.right); ++x)
+            {
+                Premul[(SIZE_T)y * (ULONG)Width + (ULONG)x] =
+                    0xFF000000u | (Bits[(SIZE_T)y * (ULONG)Width + (ULONG)x] & 0x00FFFFFFu);
+            }
         }
-        else
+    }
+    else
+    {
+        ZeroMemory(Bits, (SIZE_T)PixelCount * sizeof(ULONG));
+        PaintNoRedirectionCaptionPass(Dc, Window, Width, Height, Font, TitleColor, Title, TitleLen);
+        GdiFlush();
+        CopyMemory(BlackCopy, Bits, (SIZE_T)PixelCount * sizeof(ULONG));
+
+        for (ULONG i = 0; i < PixelCount; ++i)
+            Bits[i] = 0x00FFFFFFu;
+        PaintNoRedirectionCaptionPass(Dc, Window, Width, Height, Font, TitleColor, Title, TitleLen);
+        GdiFlush();
+
+        for (ULONG i = 0; i < PixelCount; ++i)
         {
-            if (Alpha > 255)
-                Alpha = 255;
-            ULONG A = (ULONG)Alpha;
-            ULONG R = (ULONG)max(0, min(Alpha, Br));
-            ULONG G = (ULONG)max(0, min(Alpha, Bg));
-            ULONG B = (ULONG)max(0, min(Alpha, Bb));
-            Premul[i] = (A << 24) | (R << 16) | (G << 8) | B;
+            ULONG Black = BlackCopy[i];
+            ULONG White = Bits[i];
+            LONG Br = (LONG)((Black >> 16) & 0xFFu);
+            LONG Bg = (LONG)((Black >> 8) & 0xFFu);
+            LONG Bb = (LONG)(Black & 0xFFu);
+            LONG Wr = (LONG)((White >> 16) & 0xFFu);
+            LONG Wg = (LONG)((White >> 8) & 0xFFu);
+            LONG Wb = (LONG)(White & 0xFFu);
+            LONG Diff = ((Wr - Br) + (Wg - Bg) + (Wb - Bb) + 1) / 3;
+            LONG Alpha = 255 - Diff;
+            if (Alpha <= 0)
+            {
+                Premul[i] = 0;
+            }
+            else
+            {
+                if (Alpha > 255)
+                    Alpha = 255;
+                ULONG A = (ULONG)Alpha;
+                ULONG R = (ULONG)max(0, min(Alpha, Br));
+                ULONG G = (ULONG)max(0, min(Alpha, Bg));
+                ULONG B = (ULONG)max(0, min(Alpha, Bb));
+                Premul[i] = (A << 24) | (R << 16) | (G << 8) | B;
+            }
         }
     }
 
@@ -383,7 +539,7 @@ AcquireNoRedirectionCaptionView(const DWM_WIN *Window)
     Target.ButtonSignature = BtnSig;
     Target.ChromeFlags = ChromeKey;
     Target.LayerKey = LayerKey;
-    Target.TextColor = Window->TextColor;
+    Target.TextColor = (ULONG)TitleColor;
     Target.TitleStamp = Window->TitleStamp;
     Target.IconHandle = Window->IconHandle;
     Target.Stamp = ++g_Chrome.CaptionStamp;
@@ -395,6 +551,8 @@ ResolveCaptionFrameColor(const DWM_WIN *Window)
 {
     if (Window->CaptionColor != DWM_COLOR_DEFAULT)
         return (COLORREF)Window->CaptionColor;
+    if (Window->BackdropColor != 0)
+        return (COLORREF)Window->BackdropColor;
 
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
     BOOL Dark = (Window->LayerFlags & DWM_WINDOW_DARK) != 0;
@@ -414,22 +572,10 @@ DrawCustomCaptionColorBands(DwmGpuTexture &Canvas, const DWM_WIN *Window,
     LONGLONG WinT = Geometry.Top;
     LONGLONG WinR = Geometry.Left + Geometry.Width;
     LONGLONG WinB = Geometry.Top + Geometry.Height;
-    LONGLONG CliL = Window->ClientX;
-    LONGLONG CliT = Window->ClientY;
-    LONGLONG CliR = Window->ClientX + Window->ClientWidth;
-    LONGLONG CliB = Window->ClientY + Window->ClientHeight;
-
-    if (DwmGpuAnimationScales(Window))
-    {
-        CliL = DwmGpuScaleWindowEdge(CliL, Window->cx, Geometry.Width);
-        CliT = DwmGpuScaleWindowEdge(CliT, Window->cy, Geometry.Height);
-        CliR = DwmGpuScaleWindowEdge(CliR, Window->cx, Geometry.Width);
-        CliB = DwmGpuScaleWindowEdge(CliB, Window->cy, Geometry.Height);
-    }
-    CliL += WinL;
-    CliT += WinT;
-    CliR += WinL;
-    CliB += WinT;
+    LONGLONG CliL = WinL + Window->ClientX;
+    LONGLONG CliT = WinT + Window->ClientY;
+    LONGLONG CliR = WinL + Window->ClientX + Window->ClientWidth;
+    LONGLONG CliB = WinT + Window->ClientY + Window->ClientHeight;
 
     RECT Bands[4];
     ULONG Count = 0;
@@ -557,10 +703,14 @@ DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY
     if (!DwmGpuInternalIsActive() || Window == NULL)
         return FALSE;
 
+    if (Window->ChromeFlags & DWM_CHROME_CLASSIC)
+        return TRUE;
+
     BOOL NoRedirection = (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0;
-    BOOL HasNoRedirCaption = NoRedirection && (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
-                             Window->ClientY > 0;
-    BOOL HasExtendedButtons = !HasNoRedirCaption &&
+    BOOL HasDwmCaption = ((Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)) != 0) &&
+                         (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
+                         DwmChromeCaptionHeight(Window) > 0;
+    BOOL HasExtendedButtons = !HasDwmCaption &&
                               ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0 ||
                                (NoRedirection && (Window->CaptionState & DWM_CAPTION_STATE_VALID) != 0));
     if (!HasExtendedButtons)
@@ -591,21 +741,10 @@ DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY
     FLOAT CornerRadius = (FLOAT)min(Window->CornerRadius,
                                     (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
 
-    LONGLONG BtnL = BtnBounds.left;
-    LONGLONG BtnT = BtnBounds.top;
-    LONGLONG BtnR = BtnBounds.right;
-    LONGLONG BtnB = BtnBounds.bottom;
-    if (DwmGpuAnimationScales(Window))
-    {
-        BtnL = DwmGpuScaleWindowEdge(BtnL, Window->cx, Geometry.Width);
-        BtnT = DwmGpuScaleWindowEdge(BtnT, Window->cy, Geometry.Height);
-        BtnR = DwmGpuScaleWindowEdge(BtnR, Window->cx, Geometry.Width);
-        BtnB = DwmGpuScaleWindowEdge(BtnB, Window->cy, Geometry.Height);
-    }
-    BtnL += WinL;
-    BtnT += WinT;
-    BtnR += WinL;
-    BtnB += WinT;
+    LONGLONG BtnL = WinL + BtnBounds.left;
+    LONGLONG BtnT = WinT + BtnBounds.top;
+    LONGLONG BtnR = WinL + BtnBounds.right;
+    LONGLONG BtnB = WinT + BtnBounds.bottom;
     RECT BtnClip;
     if (DwmGpuDamageBounds(&BtnClip, CanvasW, CanvasH, BtnL, BtnT, BtnR, BtnB) &&
         DwmGpuInternalDrawIntersects(BtnClip))
@@ -631,19 +770,112 @@ DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY
     return TRUE;
 }
 
+static BOOL
+DrawClassicFrameBands(DwmGpuTexture &Canvas, const DWM_WIN *Window,
+                      const DWM_GPU_WINDOW_GEOMETRY &Geometry, FLOAT WinAlpha)
+{
+    LONG CanvasW = DwmGpuInternalCanvasWidth();
+    LONG CanvasH = DwmGpuInternalCanvasHeight();
+    LONGLONG WinL = Geometry.Left;
+    LONGLONG WinT = Geometry.Top;
+    LONGLONG WinR = Geometry.Left + Geometry.Width;
+    LONGLONG WinB = Geometry.Top + Geometry.Height;
+    LONGLONG FrameX = max(0L, Window->FrameBorderX);
+    LONGLONG FrameY = max(0L, Window->FrameBorderY);
+    LONGLONG CapH = (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) ? DwmChromeCaptionHeight(Window) : FrameY;
+
+    LONGLONG InL = min(WinL + FrameX, WinR);
+    LONGLONG InR = max(InL, WinR - FrameX);
+    LONGLONG InT = min(WinT + max(FrameY, CapH), WinB);
+    LONGLONG InB = max(InT, WinB - FrameY);
+
+    /* 1. Classic 3DFACE frame body across the 4 outer border bands */
+    RECT Bands[4];
+    ULONG Count = 0;
+    if (InT > WinT && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, WinT, WinR, InT))
+        ++Count;
+    if (InB < WinB && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, InB, WinR, WinB))
+        ++Count;
+    if (InB > InT)
+    {
+        if (InL > WinL && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, InT, InL, InB))
+            ++Count;
+        if (InR < WinR && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, InR, InT, WinR, InB))
+            ++Count;
+    }
+    if (Count > 0 &&
+        !DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                     Bands, Count, GetSysColor(COLOR_3DFACE), WinAlpha, 0.0f))
+    {
+        return FALSE;
+    }
+
+    /* 2. Authentic 90s 3D raised bevel around outer perimeter (DPI-scaled, skipped when maximized) */
+    if (!(Window->ChromeFlags & DWM_CHROME_MAXIMIZED) && Geometry.Width >= 4 && Geometry.Height >= 4)
+    {
+        HDC ScreenDc = GetDC(NULL);
+        LONG Dpi = ScreenDc ? GetDeviceCaps(ScreenDc, LOGPIXELSY) : 96;
+        if (ScreenDc)
+            ReleaseDC(NULL, ScreenDc);
+        LONG Step = max(1L, (Dpi + 48) / 96);
+        LONG MaxStep = min(FrameX, FrameY) / 2;
+        if (MaxStep >= 1 && Step > MaxStep)
+            Step = MaxStep;
+        RECT Edge[2];
+        ULONG N;
+
+        /* Outer top-left: 3DLIGHT */
+        N = 0;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL, WinT, WinR - Step, WinT + Step)) ++N;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL, WinT, WinL + Step, WinB - Step)) ++N;
+        if (N > 0 && !DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                                  Edge, N, GetSysColor(COLOR_3DLIGHT), WinAlpha, 0.0f))
+            return FALSE;
+
+        /* Outer bottom-right: 3DDKSHADOW */
+        N = 0;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL, WinB - Step, WinR, WinB)) ++N;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinR - Step, WinT, WinR, WinB)) ++N;
+        if (N > 0 && !DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                                  Edge, N, GetSysColor(COLOR_3DDKSHADOW), WinAlpha, 0.0f))
+            return FALSE;
+
+        /* Inner top-left (+Step): 3DHILIGHT */
+        N = 0;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL + Step, WinT + Step, WinR - 2 * Step, WinT + 2 * Step)) ++N;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL + Step, WinT + Step, WinL + 2 * Step, WinB - 2 * Step)) ++N;
+        if (N > 0 && !DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                                  Edge, N, GetSysColor(COLOR_3DHILIGHT), WinAlpha, 0.0f))
+            return FALSE;
+
+        /* Inner bottom-right (-Step): 3DSHADOW */
+        N = 0;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinL + Step, WinB - 2 * Step, WinR - Step, WinB - Step)) ++N;
+        if (DwmGpuDamageBounds(&Edge[N], CanvasW, CanvasH, WinR - 2 * Step, WinT + Step, WinR - Step, WinB - Step)) ++N;
+        if (N > 0 && !DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                                  Edge, N, GetSysColor(COLOR_3DSHADOW), WinAlpha, 0.0f))
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
 extern "C" BOOL
 DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
 {
     if (!DwmGpuInternalIsActive() || Window == NULL)
         return FALSE;
 
+    BOOL Classic = (Window->ChromeFlags & DWM_CHROME_CLASSIC) != 0;
     BOOL NoRedirection = (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0;
-    BOOL HasNoRedirCaption = NoRedirection && (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
-                             Window->ClientY > 0;
-    BOOL HasBorder = (Window->ChromeFlags & DWM_CHROME_HAS_BORDER) != 0 &&
+    BOOL HasDwmCaption = ((Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)) != 0) &&
+                         (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
+                         DwmChromeCaptionHeight(Window) > 0;
+    BOOL HasBorder = !Classic &&
+                     (Window->ChromeFlags & DWM_CHROME_HAS_BORDER) != 0 &&
                      Window->BorderColor != DWM_COLOR_NONE;
 
-    if (!HasNoRedirCaption && !HasBorder)
+    if (!Classic && !HasDwmCaption && !HasBorder)
         return TRUE;
 
     DWM_GPU_WINDOW_GEOMETRY Geometry;
@@ -664,26 +896,45 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     LONGLONG WinT = Geometry.Top;
     LONGLONG WinR = Geometry.Left + Geometry.Width;
     LONGLONG WinB = Geometry.Top + Geometry.Height;
-    FLOAT CornerRadius = (FLOAT)min(Window->CornerRadius,
+    FLOAT CornerRadius = Classic ? 0.0f :
+                         (FLOAT)min(Window->CornerRadius,
                                     (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
 
-    if (HasNoRedirCaption)
+    if (Classic && !DrawClassicFrameBands(*Canvas, Window, Geometry, WinAlpha))
+        return FALSE;
+
+    if (HasDwmCaption)
     {
-        BOOL HasLayer1Backdrop = Window->BackdropType >= DWM_BACKDROP_MAIN &&
-                                 Window->BackdropType <= DWM_BACKDROP_TABBED &&
-                                 Window->BackdropRegion != 0;
-        BOOL Layer1CoversCaptionColor = HasLayer1Backdrop &&
-                                        Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT;
-        if ((!HasLayer1Backdrop ||
-             (Window->CaptionColor != DWM_COLOR_DEFAULT && !Layer1CoversCaptionColor)) &&
-            !DrawCustomCaptionColorBands(*Canvas, Window, Geometry, WinAlpha, CornerRadius))
+        LONGLONG CapH = DwmChromeCaptionHeight(Window);
+        if (!Classic)
         {
-            return FALSE;
+            BOOL HasLayer1Backdrop = Window->BackdropType >= DWM_BACKDROP_MAIN &&
+                                     Window->BackdropType <= DWM_BACKDROP_TABBED &&
+                                     Window->BackdropRegion != 0;
+            BOOL Layer1CoversCaptionColor = HasLayer1Backdrop &&
+                                            Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT;
+            if (!HasLayer1Backdrop ||
+                (Window->CaptionColor != DWM_COLOR_DEFAULT && !Layer1CoversCaptionColor))
+            {
+                if (NoRedirection)
+                {
+                    if (!DrawCustomCaptionColorBands(*Canvas, Window, Geometry, WinAlpha, CornerRadius))
+                        return FALSE;
+                }
+                else if (CapH > 0)
+                {
+                    RECT TopBand;
+                    if (DwmGpuDamageBounds(&TopBand, CanvasW, CanvasH, WinL, WinT, WinR, WinT + CapH) &&
+                        !DwmBackdropRenderSolidBands(*Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                                     &TopBand, 1, ResolveCaptionFrameColor(Window),
+                                                     WinAlpha, CornerRadius))
+                    {
+                        return FALSE;
+                    }
+                }
+            }
         }
 
-        LONGLONG CapH = Window->ClientY;
-        if (DwmGpuAnimationScales(Window))
-            CapH = DwmGpuScaleWindowEdge(CapH, Window->cy, Geometry.Height);
         RECT CapClip;
         if (CapH > 0 &&
             DwmGpuDamageBounds(&CapClip, CanvasW, CanvasH, WinL, WinT, WinR, WinT + CapH) &&

@@ -41,6 +41,7 @@
 @ stdcall LntThemeGetMsstylesDrawCount()
 @ stdcall LntThemeEnumThemes(ptr ptr)
 @ stdcall LntThemeApplyGlobalTheme(wstr)
+@ stdcall LntThemeApplySystemTheme(wstr)
 @ stdcall LntThemeClearSelection()
 @ stdcall LntThemeSetPart(long wstr)
 @ stdcall LntThemeGetActiveLauncher(ptr)

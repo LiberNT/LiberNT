@@ -276,6 +276,8 @@ typedef struct { PIO_STACK_LOCATION Stack; } IRP, *PIRP;
 static int AdapterListHead, AdapterListLock, Handles, Listed, ConfigurationFails;
 #define ExInterlockedInsertTailList(h, e, l) (Listed++)
 #define ExInterlockedRemoveEntryList(e, l) (Listed--)
+#define MiniInsertAdapter(a) (Listed++)
+#define MiniRemoveAdapter(a) (Listed--)
 static NTSTATUS IoOpenDeviceRegistryKey(void *d, ULONG t, ULONG a, HANDLE *h) { Handles++; *h = &Handles; return 0; }
 static void ZwClose(HANDLE h) { assert(h == &Handles); Handles--; }
 static void NdisOpenConfiguration(NDIS_STATUS *s, NDIS_HANDLE *c, NDIS_HANDLE w) { *s = ConfigurationFails ? NDIS_STATUS_FAILURE : 0; }

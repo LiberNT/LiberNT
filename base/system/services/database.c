@@ -1586,14 +1586,14 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     else
         ScmGenerateServiceTag(lpService);
 
-    if (lpService->Status.dwServiceType & SERVICE_WIN32)
+    if (lpService->Status.dwServiceType & (SERVICE_WIN32 | SERVICE_DRIVER))
     {
         dwError = ScmReadSecurityDescriptor(hServiceKey,
                                             &lpService->pSecurityDescriptor);
         if (dwError != ERROR_SUCCESS)
             goto done;
 
-        /* Assing the default security descriptor if the security descriptor cannot be read */
+        /* Assign a default descriptor when none was persisted */
         if (lpService->pSecurityDescriptor == NULL)
         {
             DPRINT("No security descriptor found! Assign default security descriptor\n");

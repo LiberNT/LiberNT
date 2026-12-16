@@ -220,8 +220,6 @@ HRESULT d2d_stroke_style_init(struct d2d_stroke_style *style, ID2D1Factory *fact
     if (desc->dashStyle > D2D1_DASH_STYLE_CUSTOM)
         return E_INVALIDARG;
 
-    if (desc->transformType != D2D1_STROKE_TRANSFORM_TYPE_NORMAL)
-        FIXME("transformType %d is not supported\n", desc->transformType);
 
     style->ID2D1StrokeStyle1_iface.lpVtbl = &d2d_stroke_style_vtbl;
     style->refcount = 1;

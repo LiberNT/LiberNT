@@ -126,6 +126,7 @@ NtfsDirectoryLoadDirectory(
     _In_ PNtfsDirectory Dir,
     _In_ PNtfsFileRecord File)
 {
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PDirectory>(Dir)->LoadDirectory(reinterpret_cast<PFileRecord>(File));
 }
 
@@ -136,6 +137,7 @@ NtfsDirectoryLoadForEnumeration(
 {
     if (!Dir || !File)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
 
     return reinterpret_cast<PDirectory>(Dir)->LoadDirectoryForEnumeration(
         reinterpret_cast<PFileRecord>(File));
@@ -146,6 +148,7 @@ NtfsDirectoryVisitNames(PNtfsVolume Volume, PNtfsFileRecord File, PNtfsDirectory
 {
     if (!Volume || !File || !Callback)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     Directory View(reinterpret_cast<PVolume>(Volume));
     return View.VisitNames(reinterpret_cast<PFileRecord>(File), Callback, Context);
 }

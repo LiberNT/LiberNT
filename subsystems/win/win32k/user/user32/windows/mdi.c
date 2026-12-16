@@ -769,29 +769,24 @@ static LONG MDI_ChildActivate( HWND client, HWND child )
  */
 static HBITMAP CreateMDIMenuBitmap(void)
 {
- HDC 		hDCSrc  = CreateCompatibleDC(0);
- HDC		hDCDest	= CreateCompatibleDC(hDCSrc);
- HBITMAP	hbClose = LoadBitmapW(0, MAKEINTRESOURCEW(OBM_OLD_CLOSE) );
- HBITMAP	hbCopy;
- HBITMAP	hobjSrc, hobjDest;
+ HDC hdcScreen = GetDC(NULL);
+ HDC hDCDest = CreateCompatibleDC(hdcScreen);
+ INT cx = GetSystemMetrics(SM_CXSIZE);
+ INT cy = GetSystemMetrics(SM_CYSIZE);
+ INT borderX = max(1, GetSystemMetrics(SM_CXBORDER));
+ HBITMAP hbCopy = CreateCompatibleBitmap(hdcScreen, cx, cy);
+ HBITMAP hobjDest = SelectObject(hDCDest, hbCopy);
+ HBRUSH hOldBrush;
+ RECT rc = { 0, 0, cx, cy };
 
- hobjSrc = SelectObject(hDCSrc, hbClose);
- hbCopy = CreateCompatibleBitmap(hDCSrc,GetSystemMetrics(SM_CXSIZE),GetSystemMetrics(SM_CYSIZE));
- hobjDest = SelectObject(hDCDest, hbCopy);
+ ReleaseDC(NULL, hdcScreen);
 
- BitBlt(hDCDest, 0, 0, GetSystemMetrics(SM_CXSIZE), GetSystemMetrics(SM_CYSIZE),
-          hDCSrc, GetSystemMetrics(SM_CXSIZE), 0, SRCCOPY);
+ DrawFrameControl(hDCDest, &rc, DFC_CAPTION, DFCS_CAPTIONCLOSE);
 
- SelectObject(hDCSrc, hobjSrc);
- DeleteObject(hbClose);
- DeleteDC(hDCSrc);
+ hOldBrush = SelectObject(hDCDest, GetStockObject(BLACK_BRUSH));
+ PatBlt(hDCDest, cx - borderX, 0, borderX, cy, PATCOPY);
+ SelectObject(hDCDest, hOldBrush);
 
- hobjSrc = SelectObject( hDCDest, GetStockObject(BLACK_PEN) );
-
- MoveToEx( hDCDest, GetSystemMetrics(SM_CXSIZE) - 1, 0, NULL );
- LineTo( hDCDest, GetSystemMetrics(SM_CXSIZE) - 1, GetSystemMetrics(SM_CYSIZE) - 1);
-
- SelectObject(hDCDest, hobjSrc );
  SelectObject(hDCDest, hobjDest);
  DeleteDC(hDCDest);
 

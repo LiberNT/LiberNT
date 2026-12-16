@@ -133,6 +133,9 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
     unsigned int offset;
     D3D11_VIEWPORT vp;
 
+    if (render_target->compositor.renderer_count)
+        d2d_device_context_render_compositor(render_target);
+
     vp.TopLeftX = 0;
     vp.TopLeftY = 0;
     vp.Width = render_target->pixel_size.width;
@@ -222,6 +225,7 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
         scissor_rect.right = render_target->pixel_size.width;
         scissor_rect.bottom = render_target->pixel_size.height;
     }
+    d2d_device_context_clip_to_compositor(render_target, &scissor_rect);
     if (!sh->valid || memcmp(&sh->scissor, &scissor_rect, sizeof(scissor_rect)))
     {
         ID3D11DeviceContext1_RSSetScissorRects(context, 1, &scissor_rect);
@@ -801,6 +805,34 @@ static void d2d_device_context_draw_geometry(struct d2d_device_context *render_t
     }
 }
 
+/* A stroke with a style is the fill of the widened geometry */
+static HRESULT d2d_device_context_draw_styled_geometry(struct d2d_device_context *context, ID2D1Geometry *geometry,
+        struct d2d_brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style, float scale)
+{
+    ID2D1PathGeometry *path;
+    ID2D1GeometrySink *sink;
+    ID2D1Factory *factory;
+    HRESULT hr;
+
+    ID2D1Geometry_GetFactory(geometry, &factory);
+    hr = ID2D1Factory_CreatePathGeometry(factory, &path);
+    ID2D1Factory_Release(factory);
+    if (FAILED(hr))
+        return hr;
+    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &sink)))
+    {
+        hr = ID2D1Geometry_Widen(geometry, stroke_width, stroke_style, NULL, D2D1_DEFAULT_FLATTENING_TOLERANCE / scale,
+                (ID2D1SimplifiedGeometrySink *)sink);
+        if (SUCCEEDED(hr))
+            hr = ID2D1GeometrySink_Close(sink);
+        ID2D1GeometrySink_Release(sink);
+    }
+    if (SUCCEEDED(hr))
+        d2d_device_context_fill_geometry(context, unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path), brush, NULL);
+    ID2D1PathGeometry_Release(path);
+    return hr;
+}
+
 void STDMETHODCALLTYPE d2d_device_context_DrawGeometry(ID2D1DeviceContext6 *iface,
         ID2D1Geometry *geometry, ID2D1Brush *brush, float stroke_width, ID2D1StrokeStyle *stroke_style)
 {
@@ -828,13 +860,24 @@ void STDMETHODCALLTYPE d2d_device_context_DrawGeometry(ID2D1DeviceContext6 *ifac
         return;
     }
 
-    if (stroke_style)
-        FIXME("Ignoring stroke style %p.\n", stroke_style);
-
     if (stroke_style_impl)
     {
+        const D2D1_MATRIX_3X2_F *m = &context->drawing_state.transform;
+        float scale = sqrtf(fabsf(m->_11 * m->_22 - m->_12 * m->_21));
+        HRESULT hr;
+
+        if (!(scale > 0.0f))
+            return;
         if (stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_FIXED)
-            stroke_width /= context->drawing_state.transform.m11;
+            stroke_width /= scale;
+        else if (stroke_style_impl->desc.transformType == D2D1_STROKE_TRANSFORM_TYPE_HAIRLINE)
+            stroke_width = 96.0f / (context->desc.dpiX * scale);
+        if (SUCCEEDED(hr = d2d_device_context_draw_styled_geometry(context, geometry, brush_impl, stroke_width,
+                stroke_style, scale * context->desc.dpiX / 96.0f)))
+        {
+            return;
+        }
+        WARN("Failed to widen the geometry, hr %#lx.\n", hr);
     }
 
     d2d_device_context_draw_geometry(context, geometry_impl, brush_impl, stroke_width);

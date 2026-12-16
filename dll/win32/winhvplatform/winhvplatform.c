@@ -16,6 +16,8 @@
 #include <winhvplatform.h>
 #include <libernt/hvdevice.h>
 
+/* TODO: WinHvEmulation.dll (WHvEmulatorCreateEmulator and the rest) is not provided; a VMM needs its own instruction emulator */
+
 static
 HRESULT
 HvpResult(
@@ -100,6 +102,230 @@ HvpCallVp(
     return HvpCall(Handle, Code, &Index, sizeof(Index), NULL, 0, NULL);
 }
 
+/*
+ * A write of a general register or RIP cannot fail on a processor that exists and is not running,
+ * so it waits in the process and goes to the kernel with the next run, or before any request that
+ * reads or replaces the processor's state.
+ */
+#define HV_DEFERRED_REGISTERS (WHvX64RegisterRip + 1)
+#define HV_DEFERRED_VPS 64
+
+C_ASSERT(WHvX64RegisterRax == 0);
+C_ASSERT(WHvX64RegisterR15 == 15);
+C_ASSERT(WHvX64RegisterRip == 16);
+C_ASSERT(HV_DEFERRED_REGISTERS <= sizeof(ULONG) * 8);
+
+typedef struct _HV_VP_WRITES
+{
+    WHV_PARTITION_HANDLE Partition;
+    UINT32 Index;
+    BOOLEAN Running;
+    BOOLEAN Forgotten;
+    ULONG Pending;
+    WHV_REGISTER_VALUE Values[HV_DEFERRED_REGISTERS];
+} HV_VP_WRITES, *PHV_VP_WRITES;
+
+static SRWLOCK HvpWritesLock = SRWLOCK_INIT;
+static HV_VP_WRITES HvpWrites[HV_DEFERRED_VPS];
+
+static
+PHV_VP_WRITES
+HvpFindWrites(
+    _In_ WHV_PARTITION_HANDLE Partition,
+    _In_ UINT32 Index)
+{
+    ULONG Slot;
+
+    for (Slot = 0; Slot < HV_DEFERRED_VPS; Slot++)
+    {
+        if (HvpWrites[Slot].Partition == Partition && HvpWrites[Slot].Index == Index && !HvpWrites[Slot].Forgotten)
+            return &HvpWrites[Slot];
+    }
+    return NULL;
+}
+
+/* The processor's entry, made at its first run; without a free entry its writes go to the kernel at once */
+static
+PHV_VP_WRITES
+HvpTrackWrites(
+    _In_ WHV_PARTITION_HANDLE Partition,
+    _In_ UINT32 Index)
+{
+    PHV_VP_WRITES Writes = HvpFindWrites(Partition, Index);
+    ULONG Slot;
+
+    if (Writes != NULL)
+        return Writes;
+    for (Slot = 0; Slot < HV_DEFERRED_VPS; Slot++)
+    {
+        if (HvpWrites[Slot].Partition == NULL)
+        {
+            Writes = &HvpWrites[Slot];
+            ASSERT(!Writes->Running && Writes->Pending == 0);
+            Writes->Partition = Partition;
+            Writes->Index = Index;
+            Writes->Forgotten = FALSE;
+            return Writes;
+        }
+    }
+    return NULL;
+}
+
+static
+VOID
+HvpReleaseWrites(
+    _Inout_ PHV_VP_WRITES Writes)
+{
+    ASSERT(Writes->Partition != NULL);
+
+    if (Writes->Running)
+    {
+        Writes->Forgotten = TRUE;
+        return;
+    }
+    RtlZeroMemory(Writes, sizeof(*Writes));
+}
+
+static
+UINT32
+HvpTakeWrites(
+    _Inout_ PHV_VP_WRITES Writes,
+    _Out_writes_(HV_DEFERRED_REGISTERS) WHV_REGISTER_NAME *Names,
+    _Out_writes_(HV_DEFERRED_REGISTERS) WHV_REGISTER_VALUE *Values)
+{
+    UINT32 Count = 0;
+    ULONG Slot;
+
+    for (Slot = 0; Slot < HV_DEFERRED_REGISTERS; Slot++)
+    {
+        if (Writes->Pending & (1UL << Slot))
+        {
+            Names[Count] = (WHV_REGISTER_NAME)Slot;
+            Values[Count] = Writes->Values[Slot];
+            Count++;
+        }
+    }
+    Writes->Pending = 0;
+    return Count;
+}
+
+/* Sends the writes that wait for the processor; the lock stays held so that no run can overtake them */
+static
+NTSTATUS
+HvpSendWritesLocked(
+    _Inout_ PHV_VP_WRITES Writes)
+{
+    WHV_REGISTER_NAME Names[HV_DEFERRED_REGISTERS];
+    WHV_REGISTER_VALUE Values[HV_DEFERRED_REGISTERS];
+    HV_REGISTER_REQUEST Request = { .Index = Writes->Index };
+
+    ASSERT(!Writes->Running || Writes->Pending == 0);
+
+    Request.Count = HvpTakeWrites(Writes, Names, Values);
+    if (Request.Count == 0)
+        return STATUS_SUCCESS;
+    Request.Names = (ULONG_PTR)Names;
+    Request.Values = (ULONG_PTR)Values;
+    return HvpCall(Writes->Partition, IOCTL_HV_SET_REGISTERS, &Request, sizeof(Request), NULL, 0, NULL);
+}
+
+static
+NTSTATUS
+HvpFlushWrites(
+    _In_ WHV_PARTITION_HANDLE Partition,
+    _In_ UINT32 Index)
+{
+    PHV_VP_WRITES Writes;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    AcquireSRWLockExclusive(&HvpWritesLock);
+    Writes = HvpFindWrites(Partition, Index);
+    if (Writes != NULL)
+        Status = HvpSendWritesLocked(Writes);
+    ReleaseSRWLockExclusive(&HvpWritesLock);
+    return Status;
+}
+
+static
+NTSTATUS
+HvpFlushPartitionWrites(
+    _In_ WHV_PARTITION_HANDLE Partition)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS SlotStatus;
+    ULONG Slot;
+
+    AcquireSRWLockExclusive(&HvpWritesLock);
+    for (Slot = 0; Slot < HV_DEFERRED_VPS; Slot++)
+    {
+        if (HvpWrites[Slot].Partition == Partition && !HvpWrites[Slot].Forgotten)
+        {
+            SlotStatus = HvpSendWritesLocked(&HvpWrites[Slot]);
+            if (NT_SUCCESS(Status))
+                Status = SlotStatus;
+        }
+    }
+    ReleaseSRWLockExclusive(&HvpWritesLock);
+    return Status;
+}
+
+static
+VOID
+HvpForgetWrites(
+    _In_ WHV_PARTITION_HANDLE Partition,
+    _In_ BOOLEAN AllProcessors,
+    _In_ UINT32 Index)
+{
+    ULONG Slot;
+
+    AcquireSRWLockExclusive(&HvpWritesLock);
+    for (Slot = 0; Slot < HV_DEFERRED_VPS; Slot++)
+    {
+        if (HvpWrites[Slot].Partition == Partition && !HvpWrites[Slot].Forgotten &&
+            (AllProcessors || HvpWrites[Slot].Index == Index))
+        {
+            HvpReleaseWrites(&HvpWrites[Slot]);
+        }
+    }
+    ReleaseSRWLockExclusive(&HvpWritesLock);
+}
+
+static
+BOOLEAN
+HvpDeferWrites(
+    _In_ WHV_PARTITION_HANDLE Partition,
+    _In_ UINT32 Index,
+    _In_reads_(Count) const WHV_REGISTER_NAME *Names,
+    _In_ UINT32 Count,
+    _In_reads_(Count) const WHV_REGISTER_VALUE *Values)
+{
+    PHV_VP_WRITES Writes;
+    BOOLEAN Deferred;
+    UINT32 Register;
+
+    if (Count == 0 || Names == NULL || Values == NULL)
+        return FALSE;
+    for (Register = 0; Register < Count; Register++)
+    {
+        if ((UINT32)Names[Register] >= HV_DEFERRED_REGISTERS)
+            return FALSE;
+    }
+
+    AcquireSRWLockExclusive(&HvpWritesLock);
+    Writes = HvpFindWrites(Partition, Index);
+    Deferred = Writes != NULL && !Writes->Running;
+    if (Deferred)
+    {
+        for (Register = 0; Register < Count; Register++)
+        {
+            Writes->Values[Names[Register]] = Values[Register];
+            Writes->Pending |= 1UL << Names[Register];
+        }
+    }
+    ReleaseSRWLockExclusive(&HvpWritesLock);
+    return Deferred;
+}
+
 HRESULT
 WINAPI
 WHvGetCapability(
@@ -170,14 +396,22 @@ WINAPI
 WHvResetPartition(
     WHV_PARTITION_HANDLE Partition)
 {
+    NTSTATUS Status = HvpFlushPartitionWrites(Partition);
+
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     return HvpResult(HvpCall(Partition, IOCTL_HV_RESET, NULL, 0, NULL, 0, NULL));
 }
 
+/* TODO: partition migration (WHvStartPartitionMigration, WHvAcceptPartitionMigration, WHvCompletePartitionMigration, WHvCancelPartitionMigration) */
+/* TODO: notification ports, triggers and doorbell events (WHvCreateNotificationPort, WHvCreateTrigger, WHvRegisterPartitionDoorbellEvent) */
+/* TODO: WHvGetPartitionCounters and WHvGetVirtualProcessorCounters */
 HRESULT
 WINAPI
 WHvDeletePartition(
     WHV_PARTITION_HANDLE Partition)
 {
+    HvpForgetWrites(Partition, TRUE, 0);
     return HvpResult(NtClose(Partition));
 }
 
@@ -239,6 +473,7 @@ WHvResumePartitionTime(
     return HvpResult(HvpCall(Partition, IOCTL_HV_RESUME_TIME, NULL, 0, NULL, 0, NULL));
 }
 
+/* TODO: WHvMapGpaRange2, WHvReadGpaRange, WHvWriteGpaRange, WHvAdviseGpaRange and WHvQueryGpaRangeDirtyBitmap */
 HRESULT
 WINAPI
 WHvMapGpaRange(
@@ -287,6 +522,9 @@ WHvTranslateGva(
 
     if (TranslationResult == NULL || Gpa == NULL)
         return E_POINTER;
+    Status = HvpFlushWrites(Partition, VpIndex);
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     Status = HvpCall(Partition, IOCTL_HV_TRANSLATE_GVA, &Request, sizeof(Request), &Result, sizeof(Result), NULL);
     if (NT_SUCCESS(Status))
     {
@@ -297,6 +535,7 @@ WHvTranslateGva(
     return HvpResult(Status);
 }
 
+/* TODO: WHvCreateVirtualProcessor2 */
 HRESULT
 WINAPI
 WHvCreateVirtualProcessor(
@@ -315,7 +554,11 @@ WHvDeleteVirtualProcessor(
     WHV_PARTITION_HANDLE Partition,
     UINT32 VpIndex)
 {
-    return HvpResult(HvpCallVp(Partition, IOCTL_HV_DELETE_VP, VpIndex));
+    NTSTATUS Status = HvpCallVp(Partition, IOCTL_HV_DELETE_VP, VpIndex);
+
+    if (NT_SUCCESS(Status))
+        HvpForgetWrites(Partition, FALSE, VpIndex);
+    return HvpResult(Status);
 }
 
 HRESULT
@@ -326,13 +569,59 @@ WHvRunVirtualProcessor(
     VOID *ExitContext,
     UINT32 ExitContextSizeInBytes)
 {
-    return HvpResult(HvpCall(Partition,
-                             IOCTL_HV_RUN_VP,
-                             &VpIndex,
-                             sizeof(VpIndex),
-                             ExitContext,
-                             ExitContextSizeInBytes,
-                             NULL));
+    WHV_REGISTER_NAME Names[HV_DEFERRED_REGISTERS];
+    WHV_REGISTER_VALUE Values[HV_DEFERRED_REGISTERS];
+    HV_REGISTER_REQUEST Request = { .Index = VpIndex, .Names = (ULONG_PTR)Names, .Values = (ULONG_PTR)Values };
+    PHV_VP_WRITES Writes;
+    BOOLEAN Claimed = FALSE;
+    NTSTATUS Status;
+    UINT32 Register;
+
+    AcquireSRWLockExclusive(&HvpWritesLock);
+    Writes = HvpTrackWrites(Partition, VpIndex);
+    if (Writes != NULL && !Writes->Running)
+    {
+        Writes->Running = TRUE;
+        Claimed = TRUE;
+        Request.Count = HvpTakeWrites(Writes, Names, Values);
+    }
+    ReleaseSRWLockExclusive(&HvpWritesLock);
+
+    /* The waiting writes ride on the run, which applies them before the processor starts */
+    if (Request.Count != 0)
+        Status = HvpCall(Partition, IOCTL_HV_RUN_VP, &Request, sizeof(Request), ExitContext, ExitContextSizeInBytes, NULL);
+    else
+        Status = HvpCall(Partition, IOCTL_HV_RUN_VP, &VpIndex, sizeof(VpIndex), ExitContext, ExitContextSizeInBytes, NULL);
+
+    if (Claimed)
+    {
+        AcquireSRWLockExclusive(&HvpWritesLock);
+        ASSERT(Writes->Running);
+        Writes->Running = FALSE;
+        if (Writes->Forgotten)
+        {
+            HvpReleaseWrites(Writes);
+        }
+        else if (Status == STATUS_INVALID_PARAMETER)
+        {
+            /* No such processor */
+            HvpReleaseWrites(Writes);
+        }
+        else if (Status == STATUS_DEVICE_BUSY)
+        {
+            /* The processor was not claimed, so nothing was applied; the writes wait again unless written since */
+            for (Register = 0; Register < Request.Count; Register++)
+            {
+                if (!(Writes->Pending & (1UL << Names[Register])))
+                {
+                    Writes->Values[Names[Register]] = Values[Register];
+                    Writes->Pending |= 1UL << Names[Register];
+                }
+            }
+        }
+        ReleaseSRWLockExclusive(&HvpWritesLock);
+    }
+    return HvpResult(Status);
 }
 
 HRESULT
@@ -378,6 +667,10 @@ WHvGetVirtualProcessorRegisters(
     UINT32 RegisterCount,
     WHV_REGISTER_VALUE *RegisterValues)
 {
+    NTSTATUS Status = HvpFlushWrites(Partition, VpIndex);
+
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     return HvpRegisters(Partition, IOCTL_HV_GET_REGISTERS, VpIndex, RegisterNames, RegisterCount, RegisterValues);
 }
 
@@ -390,9 +683,17 @@ WHvSetVirtualProcessorRegisters(
     UINT32 RegisterCount,
     const WHV_REGISTER_VALUE *RegisterValues)
 {
+    NTSTATUS Status;
+
+    if (HvpDeferWrites(Partition, VpIndex, RegisterNames, RegisterCount, RegisterValues))
+        return S_OK;
+    Status = HvpFlushWrites(Partition, VpIndex);
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     return HvpRegisters(Partition, IOCTL_HV_SET_REGISTERS, VpIndex, RegisterNames, RegisterCount, RegisterValues);
 }
 
+/* TODO: WHvGetInterruptTargetVpSet, and SynIC messages and events (WHvPostVirtualProcessorSynicMessage, WHvSignalVirtualProcessorSynicEvent) */
 HRESULT
 WINAPI
 WHvRequestInterrupt(
@@ -419,6 +720,9 @@ WHvGetVirtualProcessorState(
     ULONG Written = 0;
     NTSTATUS Status;
 
+    Status = HvpFlushWrites(Partition, VpIndex);
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     Status = HvpCall(Partition, IOCTL_HV_GET_STATE, &Item, sizeof(Item), Buffer, BufferSizeInBytes, &Written);
     if (BytesWritten != NULL)
         *BytesWritten = Written;
@@ -441,10 +745,14 @@ WHvSetVirtualProcessorState(
         .Buffer = (ULONG_PTR)Buffer,
         .Length = BufferSizeInBytes
     };
+    NTSTATUS Status = HvpFlushWrites(Partition, VpIndex);
 
+    if (!NT_SUCCESS(Status))
+        return HvpResult(Status);
     return HvpResult(HvpCall(Partition, IOCTL_HV_SET_STATE, &Item, sizeof(Item), NULL, 0, NULL));
 }
 
+/* TODO: WHvGetVirtualProcessorInterruptControllerState and WHvSetVirtualProcessorInterruptControllerState (the first layout) */
 HRESULT
 WINAPI
 WHvGetVirtualProcessorInterruptControllerState2(
@@ -580,6 +888,7 @@ HvpForgetMmio(
 }
 
 /* TODO: functions that a physical function creates (SR-IOV); the descriptor names a whole device here */
+/* TODO: WHvSetVpciDevicePowerState, WHvGetVpciDeviceNotification and WHvGetVpciDeviceInterruptTarget */
 HRESULT
 WINAPI
 WHvAllocateVpciResource(

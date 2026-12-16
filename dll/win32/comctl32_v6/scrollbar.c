@@ -79,13 +79,15 @@ static INT scroll_arrow_size( const SCROLLBAR_INFO *info, BOOL vertical, INT *mi
     if (!SystemParametersInfoW( SPI_GETLNTSCROLLMETRICS, 0, &lnt, 0 )) ZeroMemory( &lnt, sizeof(lnt) );
     *min_thumb = max( MulDiv( SCROLL_MIN_THUMB, dpi, USER_DEFAULT_SCREEN_DPI ),
                       MulDiv( lnt.iMinThumb, dpi, USER_DEFAULT_SCREEN_DPI ) );
-    return lnt.bNoArrows ? 0 : GetSystemMetrics( vertical ? SM_CYVSCROLL : SM_CXHSCROLL );
+    return lnt.bNoArrows ? 0 : GetSystemMetricsForDpi(vertical ? SM_CYVSCROLL : SM_CXHSCROLL, dpi);
 }
 #endif
 
 static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_size,
                              INT *thumb_size, INT *thumb_pos )
 {
+    UINT dpi = GetDpiForWindow( info->hwnd );
+    INT min_rect = MulDiv( SCROLL_MIN_RECT, dpi, USER_DEFAULT_SCREEN_DPI );
     INT pixels, min_thumb_size, arrow;
     BOOL vertical = (GetWindowLongW( info->hwnd, GWL_STYLE ) & SBS_VERT) != 0;
 
@@ -94,12 +96,12 @@ static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_
 #ifdef __REACTOS__
     arrow = scroll_arrow_size( info, vertical, &min_thumb_size );
 #else
-    arrow = GetSystemMetrics( vertical ? SM_CYVSCROLL : SM_CXHSCROLL );
+    arrow = GetSystemMetricsForDpi( vertical ? SM_CYVSCROLL : SM_CXHSCROLL, dpi );
 #endif
 
-    if (pixels <= 2 * arrow + SCROLL_MIN_RECT)
+    if (pixels <= 2 * arrow + min_rect)
     {
-        *arrow_size = pixels > SCROLL_MIN_RECT ? (pixels - SCROLL_MIN_RECT) / 2 : 0;
+        *arrow_size = pixels > min_rect ? (pixels - min_rect) / 2 : 0;
         *thumb_pos = *thumb_size = 0;
         return vertical;
     }
@@ -442,9 +444,10 @@ static void scroll_draw( SCROLLBAR_INFO *info, HDC hdc, enum SCROLL_HITTEST hit_
         }
         else if (style & SBS_SIZEGRIP)
         {
+            UINT dpi = GetDpiForWindow( info->hwnd );
             FillRect( hdc, &rect, GetSysColorBrush( COLOR_BTNFACE ) );
-            rect.left = max( rect.left, rect.right - GetSystemMetrics( SM_CXVSCROLL ) - 1 );
-            rect.top = max( rect.top, rect.bottom - GetSystemMetrics( SM_CYHSCROLL ) - 1 );
+            rect.left = max( rect.left, rect.right - GetSystemMetricsForDpi( SM_CXVSCROLL, dpi ) - GetSystemMetricsForDpi( SM_CXBORDER, dpi ) );
+            rect.top = max( rect.top, rect.bottom - GetSystemMetricsForDpi( SM_CYHSCROLL, dpi ) - GetSystemMetricsForDpi( SM_CYBORDER, dpi ) );
             DrawFrameControl( hdc, &rect, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
         }
         else
@@ -989,7 +992,9 @@ static BOOL scroll_get_bar_info( const SCROLLBAR_INFO *info, SCROLLBARINFO *sbi 
 static SCROLLBAR_INFO *scroll_create( HWND hwnd, const CREATESTRUCTW *create )
 {
     SCROLLBAR_INFO *info;
-    INT cx = GetSystemMetrics( SM_CXVSCROLL ) + 1, cy = GetSystemMetrics( SM_CYHSCROLL ) + 1;
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT cx = GetSystemMetricsForDpi( SM_CXVSCROLL, dpi ) + GetSystemMetricsForDpi( SM_CXBORDER, dpi );
+    INT cy = GetSystemMetricsForDpi( SM_CYHSCROLL, dpi ) + GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     if (!(info = Alloc( sizeof(*info) ))) return NULL;
     info->hwnd = hwnd;

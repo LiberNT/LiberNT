@@ -11,6 +11,9 @@
 
 #define TAG_PARTITION 'pPyH'
 #define HV_MAXIMUM_REGISTERS 128
+
+C_ASSERT(FIELD_OFFSET(HV_REGISTER_REQUEST, Index) == 0);
+
 #define HV_MAXIMUM_CPUID 1024
 
 typedef struct _HV_PARTITION
@@ -522,48 +525,34 @@ HvpLookupVp(
 
 static
 NTSTATUS
-HvpRunRequest(
-    _In_ struct vcpu *vcpu,
-    _Out_ PVOID Buffer,
-    _In_ ULONG Length,
-    _Out_ PULONG_PTR Written)
+HvpCaptureRegisterNames(
+    _In_ const HV_REGISTER_REQUEST *Request,
+    _Out_writes_(HV_MAXIMUM_REGISTERS) WHV_REGISTER_NAME *Names)
 {
-    WHV_RUN_VP_EXIT_CONTEXT Exit;
-    NTSTATUS Status;
-
-    if (!HvpClaimVp(vcpu))
-        return STATUS_DEVICE_BUSY;
-    Status = HvpRunVp(vcpu, &Exit);
-    HvpReleaseVp(vcpu);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    return HvpCopyOut(Buffer, Length, &Exit, min(Length, sizeof(Exit)), Written);
+    if (Request->Count == 0 || Request->Count > HV_MAXIMUM_REGISTERS)
+        return STATUS_INVALID_PARAMETER;
+    return HvpCopyIn(Names,
+                     (PVOID)(ULONG_PTR)Request->Names,
+                     Request->Count * sizeof(Names[0]),
+                     Request->Count * sizeof(Names[0]));
 }
 
+/* The caller has claimed the processor */
 static
 NTSTATUS
-HvpRegisterRequest(
+HvpTransferRegisters(
     _In_ struct vcpu *vcpu,
     _In_ const HV_REGISTER_REQUEST *Request,
+    _In_reads_(Request->Count) const WHV_REGISTER_NAME *Names,
     _In_ BOOLEAN Set)
 {
-    WHV_REGISTER_NAME Names[HV_MAXIMUM_REGISTERS];
     WHV_REGISTER_VALUE Value;
     WHV_REGISTER_VALUE *Values = (WHV_REGISTER_VALUE *)(ULONG_PTR)Request->Values;
     ULONG_PTR Written;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index;
 
-    if (Request->Count == 0 || Request->Count > HV_MAXIMUM_REGISTERS)
-        return STATUS_INVALID_PARAMETER;
-    Status = HvpCopyIn(Names,
-                       (PVOID)(ULONG_PTR)Request->Names,
-                       Request->Count * sizeof(Names[0]),
-                       Request->Count * sizeof(Names[0]));
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (!HvpClaimVp(vcpu))
-        return STATUS_DEVICE_BUSY;
+    ASSERT(Request->Count != 0 && Request->Count <= HV_MAXIMUM_REGISTERS);
 
     for (Index = 0; NT_SUCCESS(Status) && Index < Request->Count; Index++)
     {
@@ -582,9 +571,58 @@ HvpRegisterRequest(
         if (!NT_SUCCESS(Status))
             DPRINT1("Hypervisor: register 0x%x cannot be %s, status 0x%08lx\n", Names[Index], Set ? "set" : "read", Status);
     }
+    return Status;
+}
 
+static
+NTSTATUS
+HvpRegisterRequest(
+    _In_ struct vcpu *vcpu,
+    _In_ const HV_REGISTER_REQUEST *Request,
+    _In_ BOOLEAN Set)
+{
+    WHV_REGISTER_NAME Names[HV_MAXIMUM_REGISTERS];
+    NTSTATUS Status;
+
+    Status = HvpCaptureRegisterNames(Request, Names);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!HvpClaimVp(vcpu))
+        return STATUS_DEVICE_BUSY;
+    Status = HvpTransferRegisters(vcpu, Request, Names, Set);
     HvpReleaseVp(vcpu);
     return Status;
+}
+
+/* Register writes that come with the run are applied first; a run that finds the processor busy applies none */
+static
+NTSTATUS
+HvpRunRequest(
+    _In_ struct vcpu *vcpu,
+    _In_opt_ const HV_REGISTER_REQUEST *Writes,
+    _Out_ PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG_PTR Written)
+{
+    WHV_REGISTER_NAME Names[HV_MAXIMUM_REGISTERS];
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    NTSTATUS Status;
+
+    if (Writes != NULL)
+    {
+        Status = HvpCaptureRegisterNames(Writes, Names);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    if (!HvpClaimVp(vcpu))
+        return STATUS_DEVICE_BUSY;
+    Status = Writes != NULL ? HvpTransferRegisters(vcpu, Writes, Names, TRUE) : STATUS_SUCCESS;
+    if (NT_SUCCESS(Status))
+        Status = HvpRunVp(vcpu, &Exit);
+    HvpReleaseVp(vcpu);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return HvpCopyOut(Buffer, Length, &Exit, min(Length, sizeof(Exit)), Written);
 }
 
 static
@@ -706,9 +744,11 @@ HvpControl(
         case IOCTL_HV_REQUEST_INTERRUPT:
             RequestSize = sizeof(Request.Interrupt);
             break;
+        case IOCTL_HV_RUN_VP:
+            RequestSize = InputLength >= sizeof(Request.Register) ? sizeof(Request.Register) : sizeof(Request.Index);
+            break;
         case IOCTL_HV_CREATE_VP:
         case IOCTL_HV_DELETE_VP:
-        case IOCTL_HV_RUN_VP:
         case IOCTL_HV_CANCEL_VP:
             RequestSize = sizeof(Request.Index);
             break;
@@ -816,7 +856,11 @@ HvpControl(
     switch (ControlCode)
     {
         case IOCTL_HV_RUN_VP:
-            return HvpRunRequest(vcpu, Output, OutputLength, Information);
+            return HvpRunRequest(vcpu,
+                                 RequestSize == sizeof(Request.Register) ? &Request.Register : NULL,
+                                 Output,
+                                 OutputLength,
+                                 Information);
 
         case IOCTL_HV_CANCEL_VP:
             HvpQueueEvent(vcpu, HV_EVENT_CANCEL);

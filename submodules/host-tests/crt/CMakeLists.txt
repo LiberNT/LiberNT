@@ -1,7 +1,13 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     ARM64 stack probe host regression tests
+# PURPOSE:     CRT host regression tests
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+add_executable(crt_fltround t_fltround.c)
+target_include_directories(crt_fltround PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/math)
+target_compile_options(crt_fltround PRIVATE -fno-builtin -Wall -Wextra)
+target_link_libraries(crt_fltround PRIVATE m)
+add_test(NAME crt.fltround COMMAND crt_fltround)
 
 if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     return()

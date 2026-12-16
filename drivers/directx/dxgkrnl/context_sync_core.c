@@ -200,6 +200,13 @@ DxgkContextSyncCoreValidate(
             case D3DDDI_FENCE:
                 if (!IsSecondGeneration || ObjectCount != 1)
                     return STATUS_INVALID_PARAMETER;
+                /* A GPU wait on a fence comes after the signal it waits for, or the fence already has its value. */
+                if (IsWait && Object->FenceQueuedValue == NULL)
+                    return STATUS_INVALID_PARAMETER;
+                if (IsWait &&
+                    PayloadValue > (UINT64)InterlockedCompareExchange64(Object->FenceQueuedValue, 0, 0) &&
+                    PayloadValue > (UINT64)InterlockedCompareExchange64(Object->FenceValue, 0, 0))
+                    return STATUS_INVALID_PARAMETER;
                 FencePresent = TRUE;
                 break;
             case D3DDDI_CPU_NOTIFICATION:
@@ -375,20 +382,21 @@ DxgkContextSyncCoreCancelWait(
         DxgkpContextSyncReturnQueued(&Objects[Index - 1], Waiter);
 }
 
-/* The values a monitored fence is queued to reach only grow, whichever context signals it, unless the caller allows a rewind. */
+/* The values a fence is queued to reach only grow, whichever context signals it, unless the caller allows a rewind of a monitored fence. */
 NTSTATUS
 DxgkContextSyncCoreAdmitFenceValues(
     _In_reads_opt_(ObjectCount) PDXGK_CONTEXT_SYNC_CORE_OBJECT Objects,
     _In_ ULONG ObjectCount,
     _In_ ULONG SignalFlags,
+    _In_ UINT64 FenceValue,
     _In_reads_opt_(ObjectCount) CONST UINT64 *FenceValueArray)
 {
     BOOLEAN Rewind = (SignalFlags & DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND) != 0;
     ULONG Index;
 
-    if (Objects == NULL || FenceValueArray == NULL)
+    if (Objects == NULL)
         return STATUS_SUCCESS;
-    for (Index = 0; !Rewind && Index < ObjectCount; ++Index)
+    for (Index = 0; !Rewind && FenceValueArray != NULL && Index < ObjectCount; ++Index)
     {
         if (Objects[Index].Type != DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE)
             continue;
@@ -401,16 +409,23 @@ DxgkContextSyncCoreAdmitFenceValues(
     }
     for (Index = 0; Index < ObjectCount; ++Index)
     {
+        BOOLEAN Monitored = Objects[Index].Type == DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE;
+        UINT64 Value;
         LONG64 Queued;
 
-        if (Objects[Index].Type != DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE)
+        if (Monitored && FenceValueArray != NULL)
+            Value = FenceValueArray[Index];
+        else if (Objects[Index].Type == D3DDDI_FENCE)
+            Value = FenceValue;
+        else
             continue;
+        ASSERT(Objects[Index].FenceQueuedValue != NULL);
         do
         {
             Queued = InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, 0, 0);
-            if (!Rewind && FenceValueArray[Index] <= (UINT64)Queued)
+            if ((!Rewind || !Monitored) && Value <= (UINT64)Queued)
                 break;
-        } while (InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, (LONG64)FenceValueArray[Index], Queued) != Queued);
+        } while (InterlockedCompareExchange64(Objects[Index].FenceQueuedValue, (LONG64)Value, Queued) != Queued);
     }
     return STATUS_SUCCESS;
 }

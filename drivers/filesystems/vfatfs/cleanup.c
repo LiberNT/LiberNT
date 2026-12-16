@@ -177,6 +177,8 @@ VfatCleanup(
     PVFAT_IRP_CONTEXT IrpContext)
 {
     BOOLEAN Deleted;
+    BOOLEAN IsVolume;
+    PVFATFCB pFcb;
 
     DPRINT("VfatCleanup(DeviceObject %p, Irp %p)\n", IrpContext->DeviceObject, IrpContext->Irp);
 
@@ -186,9 +188,17 @@ VfatCleanup(
         return STATUS_SUCCESS;
     }
 
+    pFcb = (PVFATFCB)IrpContext->FileObject->FsContext;
+    IsVolume = pFcb != NULL && BooleanFlagOn(pFcb->Flags, FCB_IS_VOLUME);
+    if (IsVolume)
+        ExAcquireResourceExclusiveLite(&VfatGlobalData->VolumeListLock, TRUE);
+
     ExAcquireResourceExclusiveLite(&IrpContext->DeviceExt->DirResource, TRUE);
     Deleted = VfatCleanupFile(IrpContext);
     if (!Deleted) ExReleaseResourceLite(&IrpContext->DeviceExt->DirResource);
+
+    if (IsVolume)
+        ExReleaseResourceLite(&VfatGlobalData->VolumeListLock);
 
     IrpContext->Irp->IoStatus.Information = 0;
     return STATUS_SUCCESS;

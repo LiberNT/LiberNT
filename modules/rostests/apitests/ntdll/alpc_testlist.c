@@ -11,11 +11,13 @@
 extern void func_AlpcCompletionList(void);
 extern void func_AlpcMessageAttribute(void);
 extern void func_NtAlpcConnectMatrix(void);
+extern void func_NtAlpcImpersonateConnection(void);
 extern void func_NtAlpcInformation(void);
 extern void func_NtAlpcLifecycle(void);
 extern void func_NtAlpcMessageAttributes(void);
 extern void func_NtAlpcMessageBoundary(void);
 extern void func_NtAlpcPort(void);
+extern void func_NtAlpcPortAttributes(void);
 extern void func_NtAlpcResources(void);
 extern void func_NtAlpcValidation(void);
 extern void func_NtAlpcWow64(void);
@@ -26,11 +28,13 @@ const struct test winetest_testlist[] =
     { "AlpcCompletionList",       func_AlpcCompletionList },
     { "AlpcMessageAttribute",     func_AlpcMessageAttribute },
     { "NtAlpcConnectMatrix",      func_NtAlpcConnectMatrix },
+    { "NtAlpcImpersonateConnection", func_NtAlpcImpersonateConnection },
     { "NtAlpcInformation",        func_NtAlpcInformation },
     { "NtAlpcLifecycle",          func_NtAlpcLifecycle },
     { "NtAlpcMessageAttributes",  func_NtAlpcMessageAttributes },
     { "NtAlpcMessageBoundary",    func_NtAlpcMessageBoundary },
     { "NtAlpcPort",               func_NtAlpcPort },
+    { "NtAlpcPortAttributes",     func_NtAlpcPortAttributes },
     { "NtAlpcResources",          func_NtAlpcResources },
     { "NtAlpcValidation",         func_NtAlpcValidation },
     { "NtAlpcWow64",              func_NtAlpcWow64 },

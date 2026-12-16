@@ -56,6 +56,7 @@ KSPIN_LOCK MiniportListLock;
 /* global list and lock of adapters NDIS has registered */
 LIST_ENTRY AdapterListHead;
 KSPIN_LOCK AdapterListLock;
+ERESOURCE AdapterListResource;
 
 #if DBG
 VOID
@@ -1009,6 +1010,28 @@ MiniAdapterHasAddress(
 }
 
 
+VOID
+MiniInsertAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AdapterListResource, TRUE);
+    ExInterlockedInsertTailList(&AdapterListHead, &Adapter->ListEntry, &AdapterListLock);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
+}
+
+VOID
+MiniRemoveAdapter(
+    IN PLOGICAL_ADAPTER Adapter)
+{
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AdapterListResource, TRUE);
+    ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
+}
+
 PLOGICAL_ADAPTER
 MiniLocateDevice(
     PNDIS_STRING AdapterName)
@@ -1022,7 +1045,6 @@ MiniLocateDevice(
  *     is responsible for dereferencing after use
  */
 {
-    KIRQL OldIrql;
     PLIST_ENTRY CurrentEntry;
     PLOGICAL_ADAPTER Adapter = 0;
 
@@ -1038,7 +1060,8 @@ MiniLocateDevice(
 
     NDIS_DbgPrint(DEBUG_MINIPORT, ("AdapterName = %wZ\n", AdapterName));
 
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&AdapterListResource, TRUE);
     {
         CurrentEntry = AdapterListHead.Flink;
 
@@ -1050,10 +1073,12 @@ MiniLocateDevice(
 
             NDIS_DbgPrint(DEBUG_MINIPORT, ("Examining adapter 0x%lx\n", Adapter));
 
-            /* We're technically not allowed to call this above PASSIVE_LEVEL, but it doesn't break
-             * right now and I'd rather use a working API than reimplement it here */
             if (RtlCompareUnicodeString(AdapterName, &Adapter->NdisMiniportBlock.MiniportName, TRUE) == 0)
             {
+                if (!MiniReferenceAdapter(Adapter))
+                {
+                    Adapter = NULL;
+                }
                 break;
             }
 
@@ -1061,7 +1086,8 @@ MiniLocateDevice(
             CurrentEntry = CurrentEntry->Flink;
         }
     }
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
 
     if(Adapter)
     {
@@ -2535,8 +2561,8 @@ NdisIPnPStartDevice(
   ULONG Size;
   UINT MaxMulticastAddresses;
   ULONG BytesWritten;
-  PLIST_ENTRY CurrentEntry;
-  PPROTOCOL_BINDING ProtocolBinding;
+  PPROTOCOL_BINDING *Protocols;
+  ULONG ProtocolCount, i;
 
   /*
    * Prepare wrapper context used by HW and configuration routines.
@@ -2552,7 +2578,7 @@ NdisIPnPStartDevice(
   InterlockedExchange(&Adapter->Ndis6LegacyBindingsClosing, 1);
 
   /* Put adapter in global adapter list */
-  ExInterlockedInsertTailList(&AdapterListHead, &Adapter->ListEntry, &AdapterListLock);
+  MiniInsertAdapter(Adapter);
 
   Status = IoOpenDeviceRegistryKey(
     Adapter->NdisMiniportBlock.PhysicalDeviceObject, PLUGPLAY_REGKEY_DRIVER,
@@ -2560,7 +2586,7 @@ NdisIPnPStartDevice(
   if (!NT_SUCCESS(Status))
     {
       NDIS_DbgPrint(MIN_TRACE,("failed to open adapter-specific reg key\n"));
-      ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+      MiniRemoveAdapter(Adapter);
       return Status;
     }
 
@@ -2586,7 +2612,7 @@ NdisIPnPStartDevice(
       if (Adapter->NdisMiniportBlock.AllocatedResources == NULL)
         {
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
-	  ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+	  MiniRemoveAdapter(Adapter);
           ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
         }
@@ -2598,7 +2624,7 @@ NdisIPnPStartDevice(
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
           ExFreePool(Adapter->NdisMiniportBlock.AllocatedResources);
           Adapter->NdisMiniportBlock.AllocatedResources = NULL;
-          ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+          MiniRemoveAdapter(Adapter);
           ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
       }
@@ -2625,7 +2651,7 @@ NdisIPnPStartDevice(
       if (Adapter->NdisMiniportBlock.AllocatedResourcesTranslated == NULL)
         {
           NDIS_DbgPrint(MIN_TRACE, ("Insufficient resources\n"));
-	  ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+	  MiniRemoveAdapter(Adapter);
           ZwClose(WrapperContext.RegistryHandle);
           return STATUS_INSUFFICIENT_RESOURCES;
         }
@@ -2644,7 +2670,7 @@ NdisIPnPStartDevice(
   if (NdisStatus != NDIS_STATUS_SUCCESS)
   {
       NDIS_DbgPrint(MIN_TRACE, ("Failed to open configuration key\n"));
-      ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+      MiniRemoveAdapter(Adapter);
       ZwClose(WrapperContext.RegistryHandle);
       return NdisStatus;
   }
@@ -2738,7 +2764,7 @@ NdisIPnPStartDevice(
   if (NdisStatus != NDIS_STATUS_SUCCESS)
     {
       NDIS_DbgPrint(MIN_TRACE, ("MiniportInitialize() failed for an adapter (%lx).\n", NdisStatus));
-      ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+      MiniRemoveAdapter(Adapter);
       if (Adapter->NdisMiniportBlock.Interrupt)
       {
           KeBugCheckEx(BUGCODE_ID_DRIVER,
@@ -2761,7 +2787,7 @@ NdisIPnPStartDevice(
   if (SelectedMediumIndex >= MEDIA_ARRAY_SIZE)
     {
       NDIS_DbgPrint(MIN_TRACE, ("MiniportInitialize() selected a bad index\n"));
-      ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+      MiniRemoveAdapter(Adapter);
       return NDIS_STATUS_UNSUPPORTED_MEDIA;
     }
 
@@ -2781,7 +2807,7 @@ NdisIPnPStartDevice(
 
             if (NdisStatus != NDIS_STATUS_SUCCESS)
             {
-               ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+               MiniRemoveAdapter(Adapter);
                NDIS_DbgPrint(MIN_TRACE, ("MiniQueryInformation failed (%x)\n", NdisStatus));
                return NdisStatus;
             }
@@ -2800,14 +2826,14 @@ NdisIPnPStartDevice(
         /* FIXME: Support other types of media */
         NDIS_DbgPrint(MIN_TRACE, ("error: unsupported media\n"));
         ASSERT(FALSE);
-	ExInterlockedRemoveEntryList( &Adapter->ListEntry, &AdapterListLock );
+	MiniRemoveAdapter(Adapter);
         return STATUS_UNSUCCESSFUL;
     }
 
   if (NdisStatus != NDIS_STATUS_SUCCESS)
     {
       NDIS_DbgPrint(MIN_TRACE, ("couldn't create filter (%x)\n", NdisStatus));
-      ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+      MiniRemoveAdapter(Adapter);
       return NdisStatus;
     }
 
@@ -2829,14 +2855,12 @@ NdisIPnPStartDevice(
   ExInterlockedInsertTailList(&Adapter->NdisMiniportBlock.DriverHandle->DeviceList, &Adapter->MiniportListEntry, &Adapter->NdisMiniportBlock.DriverHandle->Lock);
 
   /* Refresh bindings for all protocols */
-  CurrentEntry = ProtocolListHead.Flink;
-  while (CurrentEntry != &ProtocolListHead)
+  if (NT_SUCCESS(ndisReferenceAllProtocols(&Protocols, &ProtocolCount)))
   {
-      ProtocolBinding = CONTAINING_RECORD(CurrentEntry, PROTOCOL_BINDING, ListEntry);
+      for (i = 0; i < ProtocolCount; i++)
+          ndisBindMiniportsToProtocol(&NdisStatus, Protocols[i]);
 
-      ndisBindMiniportsToProtocol(&NdisStatus, ProtocolBinding);
-
-      CurrentEntry = CurrentEntry->Flink;
+      ndisDereferenceProtocols(Protocols, ProtocolCount);
   }
 
   if (Ndis6LegacyDatapathStart(Adapter))
@@ -2876,7 +2900,7 @@ NdisIPnPStopDevice(
   ExInterlockedRemoveEntryList(&Adapter->MiniportListEntry, &Adapter->NdisMiniportBlock.DriverHandle->Lock);
 
   /* Remove adapter from global adapter list */
-  ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+  MiniRemoveAdapter(Adapter);
 
   Ndis6UnbindAllProtocolsFromAdapter(Adapter);
   ExWaitForRundownProtectionRelease(&Adapter->Ndis6LegacyLifecycleRundown);
@@ -3013,7 +3037,7 @@ NdisIPnPRemoveDevice(
     if (Adapter->NdisMiniportBlock.PnPDeviceState == NdisPnPDeviceStarted)
     {
         InterlockedExchange(&Adapter->Ndis6LegacyBindingsClosing, 1);
-        ExInterlockedRemoveEntryList(&Adapter->ListEntry, &AdapterListLock);
+        MiniRemoveAdapter(Adapter);
         Ndis6UnbindAllProtocolsFromAdapter(Adapter);
         ExWaitForRundownProtectionRelease(&Adapter->Ndis6LegacyLifecycleRundown);
     }
@@ -3268,9 +3292,11 @@ NdisIAddDevice(
 
   RtlZeroMemory(QueryTable, sizeof(QueryTable));
   RtlInitUnicodeString(&ExportName, NULL);
-  QueryTable[0].Flags = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_NOEXPAND;
+  QueryTable[0].Flags = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_NOEXPAND |
+                        RTL_QUERY_REGISTRY_TYPECHECK;
   QueryTable[0].Name = L"Export";
   QueryTable[0].EntryContext = &ExportName;
+  QueryTable[0].DefaultType = (REG_MULTI_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
   Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, LinkageKeyBuffer,
                                   QueryTable, NULL, NULL);

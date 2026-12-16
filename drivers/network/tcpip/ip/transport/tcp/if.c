@@ -97,6 +97,37 @@ TCPLoopbackOutput6(struct netif *netif, struct pbuf *p, const ip6_addr_t *dest)
     return ERR_RTE;
 }
 
+struct netif *
+LibIP4FallbackRoute(const ip4_addr_t *Destination)
+{
+    PNEIGHBOR_CACHE_ENTRY Neighbor;
+    struct netif *Netif;
+    IP_ADDRESS Address;
+
+    LWIP_ASSERT_CORE_LOCKED();
+    if ((netif_default && netif_is_up(netif_default) && netif_is_link_up(netif_default) &&
+         !ip4_addr_isany_val(*netif_ip4_addr(netif_default)) &&
+         !ip4_addr_isloopback(netif_ip4_addr(netif_default))) ||
+        ip4_addr_ismulticast(Destination) || Destination->addr == IPADDR_BROADCAST ||
+        ip4_addr_isany_val(*Destination) || ip4_addr_isloopback(Destination))
+        return NULL;
+
+    Address.Type = IP_ADDRESS_V4;
+    Address.Address.IPv4Address = Destination->addr;
+    Neighbor = RouterGetRoute(&Address);
+    if (!Neighbor)
+        return NULL;
+
+    NETIF_FOREACH(Netif)
+    {
+        if (Netif->state == Neighbor->Interface && netif_is_up(Netif) &&
+            netif_is_link_up(Netif) && !ip4_addr_isany_val(*netif_ip4_addr(Netif)))
+            break;
+    }
+    NBDereferenceNeighbor(Neighbor);
+    return Netif;
+}
+
 err_t
 TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
 {
@@ -182,8 +213,9 @@ TCPSendDataCallback(struct netif *netif, struct pbuf *p, const ip4_addr_t *dest)
     return 0;
 }
 
+static
 VOID
-TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
+TCPSetInterfaceLinkStatus(PIP_INTERFACE IF)
 {
     ULONG OperationalStatus;
 
@@ -193,6 +225,25 @@ TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
         netif_set_link_up(IF->TCPContext);
     else
         netif_set_link_down(IF->TCPContext);
+}
+
+static
+VOID
+TCPSetInterfaceIPInformation(PIP_INTERFACE IF)
+{
+    struct netif *Netif = IF->TCPContext;
+
+    netif_set_up(Netif);
+    if (!ip4_addr_isany_val(*netif_ip4_addr(Netif)))
+        netif_set_default(Netif);
+}
+
+VOID
+TCPUpdateInterfaceLinkStatus(PIP_INTERFACE IF)
+{
+    LOCK_TCPIP_CORE();
+    TCPSetInterfaceLinkStatus(IF);
+    UNLOCK_TCPIP_CORE();
 }
 
 err_t
@@ -223,9 +274,9 @@ TCPInterfaceInit(struct netif *netif)
 
     netif->flags |= NETIF_FLAG_BROADCAST;
 
-    TCPUpdateInterfaceLinkStatus(IF);
+    TCPSetInterfaceLinkStatus(IF);
 
-    TCPUpdateInterfaceIPInformation(IF);
+    TCPSetInterfaceIPInformation(IF);
 
     return 0;
 }
@@ -242,6 +293,7 @@ TCPRegisterInterface(PIP_INTERFACE IF)
     ipaddr.addr = 0;
     netmask.addr = 0;
 
+    LOCK_TCPIP_CORE();
     IF->TCPContext = netif_add(IF->TCPContext,
                                &ipaddr,
                                &netmask,
@@ -251,7 +303,10 @@ TCPRegisterInterface(PIP_INTERFACE IF)
                                tcpip_input);
     Netif = IF->TCPContext;
     if (!Netif)
+    {
+        UNLOCK_TCPIP_CORE();
         return;
+    }
 
     if (IF->AddressLength == ETH_HWADDR_LEN)
     {
@@ -273,6 +328,7 @@ TCPRegisterInterface(PIP_INTERFACE IF)
     }
 
     netif_set_up(Netif);
+    UNLOCK_TCPIP_CORE();
 }
 
 VOID
@@ -288,11 +344,9 @@ TCPUnregisterInterface(PIP_INTERFACE IF)
 VOID
 TCPUpdateInterfaceIPInformation(PIP_INTERFACE IF)
 {
-    struct netif *Netif = IF->TCPContext;
-
-    netif_set_up(Netif);
-    if (!ip4_addr_isany_val(*netif_ip4_addr(Netif)))
-        netif_set_default(Netif);
+    LOCK_TCPIP_CORE();
+    TCPSetInterfaceIPInformation(IF);
+    UNLOCK_TCPIP_CORE();
 }
 
 static

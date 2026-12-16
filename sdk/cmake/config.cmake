@@ -290,6 +290,11 @@ cmake_dependent_option(RDPSERVER_FROM_SOURCE
                        "Build OpenSSL and FreeRDP from the openssl and freerdp feeds instead of using the LiberNT release payload." OFF
                        "ENABLE_RDPSERVER" OFF)
 
+# TODO: build WinUI 3; its compositor, input and messaging libraries have no LiberNT version
+cmake_dependent_option(ENABLE_WINUI
+                       "Whether to take the WinUI 3 source from the winui feed; nothing is built from it yet" OFF
+                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64" OFF)
+
 cmake_dependent_option(ENABLE_DXILCONV
                        "Build dxilconv.dll, the DXBC to DXIL converter of the Direct3D 12 runtime, from the dxc feed" ON
                        "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)

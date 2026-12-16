@@ -550,6 +550,7 @@ MiDeleteRangeDeferred(
 
     MI_ASSERT(Start >= MI_VAD_START(Vad) && End <= MI_VAD_END(Vad) && Start <= End);
     MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
+    MiResetForgetLocked(Space, Start, End);
     if (!Decommit)
         MiPtFlushEmpty(Space);
 

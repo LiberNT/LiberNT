@@ -19,6 +19,9 @@ Trust sources
   signing certificate identifying Microsoft Corporation, with a chain to one of
   the Microsoft roots below. The PE digest, authenticated attributes, RSA
   signature, certificate chain, key usage and validity interval are checked.
+  The signature may be the primary one or one nested in its unauthenticated
+  attributes (`1.3.6.1.4.1.311.2.4.1`), where a driver binary signed by its
+  vendor carries Microsoft's hardware compatibility signature.
 * An RFC 3161 timestamp can establish that the code signature was made during
   its certificate's validity interval. Its message imprint is bound to the code
   signature, and its own signer and chain are verified for timestamping usage.

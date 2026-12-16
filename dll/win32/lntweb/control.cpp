@@ -204,4 +204,38 @@ Control::create_render_item(const std::shared_ptr<litehtml::render_item> &Parent
     return Item;
 }
 
+bool
+FrameBox::is_replaced() const
+{
+    return true;
+}
+
+void
+FrameBox::get_content_size(litehtml::size &Size, litehtml::pixel_t)
+{
+    Size.width = 300;
+    Size.height = 150;
+}
+
+void
+FrameBox::parse_attributes()
+{
+    const char *Value = get_attr("width");
+
+    if (Value)
+        map_to_dimension_property(litehtml::_width_, Value);
+    Value = get_attr("height");
+    if (Value)
+        map_to_dimension_property(litehtml::_height_, Value);
+    litehtml::html_tag::parse_attributes();
+}
+
+std::shared_ptr<litehtml::render_item>
+FrameBox::create_render_item(const std::shared_ptr<litehtml::render_item> &Parent)
+{
+    auto Item = std::make_shared<ControlRender>(shared_from_this());
+    Item->parent(Parent);
+    return Item;
+}
+
 }

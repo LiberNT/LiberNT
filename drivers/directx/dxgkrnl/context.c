@@ -2758,6 +2758,7 @@ DxgkDestroyDevice(
 
     /* --- Validate handle ------------------------------------------------- */
 
+    DxgkVidMmReleaseKeptMappings(PsGetCurrentProcess(), pDestroyDevice->hDevice);
     Status = DxgkpDetachOwnedDeviceByHandle(pDestroyDevice->hDevice, PsGetCurrentProcess(), &Adapter, &Device);
     if (!NT_SUCCESS(Status))
     {

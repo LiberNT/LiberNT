@@ -131,6 +131,28 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
 }
 
 BOOL
+DwmGpuComposeAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels,
+                            LONG OriginX, LONG OriginY)
+{
+    DPT_SCOPE Trace;
+    BOOL Result;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    Trace = DptBegin(&g_DwmPresentTrace, DPT_WINDOW);
+    Result = DwmD3dAnimatedWindow(Window, Pixels, OriginX, OriginY);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    return Result;
+}
+
+void
+DwmGpuComposeCommitStableWindow(const DWM_WIN *Window)
+{
+    if (DwmD3dIsActive())
+        DwmD3dCommitStableWindow(Window);
+}
+
+BOOL
 DwmGpuComposeVisualTree(const DWM_WIN *Window, BOOL Topmost,
                         LONG OriginX, LONG OriginY)
 {

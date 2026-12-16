@@ -6980,6 +6980,20 @@ static void spirv_compiler_emit_input_primitive(struct spirv_compiler *compiler)
     enum vkd3d_primitive_type primitive_type = compiler->program->input_primitive;
     SpvExecutionMode mode;
 
+    /* SPIR-V geometry shaders read no patches, only primitives with as many vertices. */
+    if (primitive_type == VKD3D_PT_PATCH)
+    {
+        switch (compiler->program->input_control_point_count)
+        {
+            case 1: primitive_type = VKD3D_PT_POINTLIST; break;
+            case 2: primitive_type = VKD3D_PT_LINELIST; break;
+            case 3: primitive_type = VKD3D_PT_TRIANGLELIST; break;
+            case 4: primitive_type = VKD3D_PT_LINELIST_ADJ; break;
+            /* FIXME: no primitive has as many vertices as the other patches, only the input arrays give their size */
+            default: primitive_type = VKD3D_PT_TRIANGLELIST_ADJ; break;
+        }
+    }
+
     switch (primitive_type)
     {
         case VKD3D_PT_POINTLIST:

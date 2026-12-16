@@ -11,6 +11,10 @@
 
 #define EVENT_BUFFER_SIZE 0x4000
 
+typedef NTSTATUS (NTAPI *PNT_GET_PLUG_PLAY_EVENT)(ULONG, ULONG, PPLUGPLAY_EVENT_BLOCK, ULONG);
+
+static PNT_GET_PLUG_PLAY_EVENT pNtGetPlugPlayEvent;
+
 typedef struct _EVENT_WAITER
 {
     HANDLE Thread;
@@ -66,9 +70,9 @@ WaiterThread(
 {
     PEVENT_WAITER Waiter = Parameter;
 
-    Waiter->EmptyBufferStatus = NtGetPlugPlayEvent(0, 0, Waiter->Buffer, 0);
+    Waiter->EmptyBufferStatus = pNtGetPlugPlayEvent(0, 0, Waiter->Buffer, 0);
     if (Waiter->EmptyBufferStatus == STATUS_BUFFER_TOO_SMALL)
-        Waiter->Status = NtGetPlugPlayEvent(0, 0, Waiter->Buffer, EVENT_BUFFER_SIZE);
+        Waiter->Status = pNtGetPlugPlayEvent(0, 0, Waiter->Buffer, EVENT_BUFFER_SIZE);
     return 0;
 }
 
@@ -83,6 +87,13 @@ START_TEST(IoPlugPlayEvent)
     DWORD_PTR ProcessMask, SystemMask;
     HANDLE Token;
     ULONG Index, Count = 0;
+
+    pNtGetPlugPlayEvent = (PNT_GET_PLUG_PLAY_EVENT)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtGetPlugPlayEvent");
+    if (pNtGetPlugPlayEvent == NULL)
+    {
+        skip(FALSE, "NtGetPlugPlayEvent is not exported\n");
+        return;
+    }
 
     Token = OpenSystemToken();
     ok(Token != NULL, "no token of the local system account: %lu\n", GetLastError());
