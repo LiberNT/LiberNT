@@ -49,6 +49,7 @@ extern void func_locale_create(void);
 extern void func_locale_accessors(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
+extern void func_itoa_boundary(void);
 extern void func_CxxFrameHandler4(void);
 extern void func_bessel_j01(void);
 extern void func_bessel_jn(void);
@@ -451,6 +452,7 @@ const struct test winetest_testlist[] =
     { "_ismbchira_l", func__ismbchira_l },
     { "env_validation", func_env_validation },
     { "C99Math", func_C99Math },
+    { "itoa_boundary", func_itoa_boundary },
     { "CxxFrameHandler4", func_CxxFrameHandler4 },
     { "bessel_j01", func_bessel_j01 },
     { "bessel_jn", func_bessel_jn },
