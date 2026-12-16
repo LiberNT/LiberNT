@@ -11,6 +11,8 @@
 // #define NDEBUG
 #include <debug.h>
 
+#define MMIXER_PREFERRED_RATE 48000
+
 const GUID KSPROPSETID_Connection               = {0x1D58C920L, 0xAC9B, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
 const GUID KSDATAFORMAT_SPECIFIER_WAVEFORMATEX  = {0x05589f81L, 0xc356, 0x11ce, {0xbf, 0x01, 0x00, 0xaa, 0x00, 0x55, 0x59, 0x5a}};
 const GUID KSDATAFORMAT_SUBTYPE_PCM             = {0x00000001L, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
@@ -188,6 +190,7 @@ MMixerGetAudioPinDataRanges(
 MIXER_STATUS
 MMixerFindAudioDataRange(
     PKSMULTIPLE_ITEM MultipleItem,
+    PKSDATARANGE_AUDIO Previous,
     PKSDATARANGE_AUDIO * OutDataRangeAudio)
 {
     ULONG Index, RangeSize, AttributeSize, RangeFlags, Remaining;
@@ -226,8 +229,13 @@ MMixerFindAudioDataRange(
             {
                 DPRINT("Min Sample %u Max Sample %u Min Bits %u Max Bits %u Max Channel %u\n", DataRangeAudio->MinimumSampleFrequency, DataRangeAudio->MaximumSampleFrequency,
                                                          DataRangeAudio->MinimumBitsPerSample, DataRangeAudio->MaximumBitsPerSample, DataRangeAudio->MaximumChannels);
-                *OutDataRangeAudio = (PKSDATARANGE_AUDIO)DataRange;
-                return MM_STATUS_SUCCESS;
+                if (!Previous)
+                {
+                    *OutDataRangeAudio = DataRangeAudio;
+                    return MM_STATUS_SUCCESS;
+                }
+                if (DataRangeAudio == Previous)
+                    Previous = NULL;
             }
         }
 
@@ -394,11 +402,20 @@ MMixerCheckFormat(
                                              DataRangeAudio->MaximumChannels);
 
     if (bInput)
-        WaveInfo->u.InCaps.dwFormats = Result;
+        WaveInfo->u.InCaps.dwFormats |= Result;
     else
-        WaveInfo->u.OutCaps.dwFormats = Result;
+        WaveInfo->u.OutCaps.dwFormats |= Result;
 
     DPRINT("Format %lx bInput %u\n", Result, bInput);
+}
+
+static
+BOOLEAN
+MMixerRangeHasPreferredRate(
+    IN PKSDATARANGE_AUDIO DataRangeAudio)
+{
+    return DataRangeAudio->MinimumSampleFrequency <= MMIXER_PREFERRED_RATE &&
+           DataRangeAudio->MaximumSampleFrequency >= MMIXER_PREFERRED_RATE;
 }
 
 static
@@ -433,10 +450,9 @@ MMixerAudioRangeToWaveFormat(
     if (ContainerBits < ValidBits || ContainerBits > MAXUSHORT)
         return MM_STATUS_UNSUCCESSFUL;
 
-    if (DataRangeAudio->MinimumSampleFrequency <= 48000 &&
-        DataRangeAudio->MaximumSampleFrequency >= 48000)
+    if (MMixerRangeHasPreferredRate(DataRangeAudio))
     {
-        SampleRate = 48000;
+        SampleRate = MMIXER_PREFERRED_RATE;
     }
     else
     {
@@ -472,8 +488,9 @@ MMixerInitializeWaveInfo(
 {
     MIXER_STATUS Status;
     PKSMULTIPLE_ITEM MultipleItem;
-    PKSDATARANGE_AUDIO DataRangeAudio;
+    PKSDATARANGE_AUDIO DataRangeAudio, Preferred = NULL;
     LPWAVE_INFO WaveInfo;
+    ULONG Channels = 0;
 
     WaveInfo = (LPWAVE_INFO)MixerContext->Alloc(sizeof(WAVE_INFO));
     if (!WaveInfo)
@@ -532,7 +549,7 @@ MMixerInitializeWaveInfo(
     }
 
     /* find an KSDATARANGE_AUDIO range */
-    Status = MMixerFindAudioDataRange(MultipleItem, &DataRangeAudio);
+    Status = MMixerFindAudioDataRange(MultipleItem, NULL, &DataRangeAudio);
     if (Status != MM_STATUS_SUCCESS)
     {
         /* failed to find audio pin data range */
@@ -544,22 +561,27 @@ MMixerInitializeWaveInfo(
         return MM_STATUS_UNSUCCESSFUL;
     }
 
-    /* store channel count */
-    if (bWaveIn)
+    /* A pin may list each format it supports in a range of its own */
+    while (Status == MM_STATUS_SUCCESS)
     {
-        WaveInfo->u.InCaps.wChannels = DataRangeAudio->MaximumChannels;
-    }
-    else
-    {
-       WaveInfo->u.OutCaps.wChannels = DataRangeAudio->MaximumChannels;
+        Channels = max(Channels, DataRangeAudio->MaximumChannels);
+        MMixerCheckFormat(DataRangeAudio, WaveInfo, bWaveIn);
+        if (!Preferred ||
+            (!MMixerRangeHasPreferredRate(Preferred) && MMixerRangeHasPreferredRate(DataRangeAudio)))
+        {
+            Preferred = DataRangeAudio;
+        }
+        Status = MMixerFindAudioDataRange(MultipleItem, DataRangeAudio, &DataRangeAudio);
     }
 
-    /* get all supported formats */
-    MMixerCheckFormat(DataRangeAudio, WaveInfo, bWaveIn);
+    if (bWaveIn)
+        WaveInfo->u.InCaps.wChannels = Channels;
+    else
+        WaveInfo->u.OutCaps.wChannels = Channels;
 
     /* Keep the native pin format for clients which are not representable by
        the legacy WAVE_FORMAT_* capability flags. */
-    MMixerAudioRangeToWaveFormat(DataRangeAudio, &WaveInfo->PreferredFormat);
+    MMixerAudioRangeToWaveFormat(Preferred, &WaveInfo->PreferredFormat);
 
     /* free dataranges buffer */
     MixerContext->Free(MultipleItem);
