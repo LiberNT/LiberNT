@@ -21,6 +21,7 @@
 #include "manifest.hpp"
 #include "opqueue.hpp"
 #include "resource.h"
+#include "scrollclip.hpp"
 #include "util.hpp"
 
 #include <algorithm>
@@ -1433,6 +1434,7 @@ struct ScrollStrip
     HWND target = nullptr;
     const Theme *theme = nullptr;
     SCROLLINFO shown{};
+    bool active = false;
     bool hot = false;
     bool dragging = false;
     int grip = 0;
@@ -1674,7 +1676,7 @@ void UpdateStrip(ScrollStrip &strip)
     if (!strip.window)
         return;
     const SCROLLINFO info = ReadScroll(strip.target);
-    const bool visible = (GetWindowLongPtrW(strip.target, GWL_STYLE) & WS_VISIBLE) && ScrollRoom(info) > 0;
+    const bool visible = strip.active && (GetWindowLongPtrW(strip.target, GWL_STYLE) & WS_VISIBLE) && ScrollRoom(info) > 0;
     const bool shown = (GetWindowLongPtrW(strip.window, GWL_STYLE) & WS_VISIBLE) != 0;
     if (visible != shown)
         ShowWindow(strip.window, visible ? SW_SHOWNA : SW_HIDE);
@@ -1795,15 +1797,13 @@ LRESULT CALLBACK StripProc(HWND window, UINT message, WPARAM wParam, LPARAM lPar
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
-/* Gives the control the visible rectangle and pushes its own scroll bar out of its window region. */
-void PlaceScrolled(ScrollStrip &strip, const RECT &rect, int stripLeft)
+bool PlaceScrolled(ScrollStrip &strip, const RECT &rect, int stripLeft)
 {
-    const int width = rect.right - rect.left;
-    const int height = rect.bottom - rect.top;
-    MoveWindow(strip.target, rect.left, rect.top, width + GetSystemMetrics(SM_CXVSCROLL), height, TRUE);
-    SetWindowRgn(strip.target, CreateRectRgn(0, 0, width, height), TRUE);
-    MoveWindow(strip.window, stripLeft, rect.top, strip.theme->Px(12), height, TRUE);
+    strip.active = PlaceWithoutScrollBar(strip.target, strip.window, rect);
+    if (strip.window)
+        MoveWindow(strip.window, stripLeft, rect.top, strip.theme->Px(12), rect.bottom - rect.top, TRUE);
     UpdateStrip(strip);
+    return strip.active;
 }
 
 void UpdateInfoScroll(InfoPane &pane)
@@ -2538,8 +2538,9 @@ void LayoutWindow(CatalogWindow &state)
     MoveWindow(state.refresh, listRight - theme.Px(32), headerTop + theme.Px(2), theme.Px(32), theme.Px(32), TRUE);
     const int listTop = headerTop + theme.Px(36) + theme.Px(12);
     state.listWidth = std::max(theme.Px(120), listRight - listLeft);
-    PlaceScrolled(state.listStrip, RECT{listLeft, listTop, listLeft + state.listWidth, std::max(listTop + theme.Px(60), height)},
-                  listLeft + state.listWidth + theme.Px(5));
+    if (!PlaceScrolled(state.listStrip, RECT{listLeft, listTop, listLeft + state.listWidth, std::max(listTop + theme.Px(60), height)},
+                       listLeft + state.listWidth + theme.Px(5)))
+        state.listWidth -= GetSystemMetrics(SM_CXVSCROLL);
     FitListColumn(state);
 
     MoveWindow(state.back, contentLeft + theme.Px(16), headerTop, theme.Px(88), theme.Px(32), TRUE);
@@ -3897,7 +3898,8 @@ void CreateStrip(CatalogWindow &state, ScrollStrip &strip, HWND target)
     strip.target = target;
     strip.theme = &state.theme;
     strip.window = CreateChild(state, 0, L"LntGetScrollStrip", L"", WS_CLIPSIBLINGS, 0);
-    SetWindowLongPtrW(strip.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&strip));
+    if (strip.window)
+        SetWindowLongPtrW(strip.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&strip));
 }
 
 void CreateChildren(CatalogWindow &state)
