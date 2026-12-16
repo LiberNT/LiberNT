@@ -26,20 +26,33 @@ typedef struct
     int Order[16];
     int OrderCount;
     int BadElements;
+    int BadKeys;
 } CMP_STATE;
 
 static CMP_STATE CompareState;
 static const int *CompareBase;
+static const int *CompareKey;
 
 static int __cdecl CompareInts(const void *Key, const void *Element)
 {
-    const int Left = Key ? *(const int *)Key : 0;
+    int Left = 0;
     int Right = 0;
     int Index;
 
     ++CompareState.Calls;
     if (!Key || !Element)
         ++CompareState.NullArguments;
+
+    if (Key)
+    {
+        /* the key is the one the fixture passed; recognize it by identity
+           before dereferencing it, so a regression passing a wrong key
+           address is recorded as a test failure instead of a wild read */
+        if (Key == (const void *)CompareKey)
+            Left = *(const int *)Key;
+        else
+            ++CompareState.BadKeys;
+    }
 
     if (Element)
     {
@@ -112,7 +125,9 @@ static void CheckCase(const LFIND_CASE *Test)
     CompareState.NullArguments = 0;
     CompareState.OrderCount = 0;
     CompareState.BadElements = 0;
+    CompareState.BadKeys = 0;
     CompareBase = Values;
+    CompareKey = Test->NullKey ? NULL : &Key;
     errno = 7;
     Result = _lfind(Test->NullKey ? NULL : &Key,
                     Test->NullBase ? NULL : Values,
@@ -135,6 +150,8 @@ static void CheckCase(const LFIND_CASE *Test)
        Test->Name, CompareState.NullArguments);
     ok(CompareState.BadElements == 0, "%s bad compare element addresses %d\n",
        Test->Name, CompareState.BadElements);
+    ok(CompareState.BadKeys == 0, "%s bad compare key addresses %d\n",
+       Test->Name, CompareState.BadKeys);
 
     {
         char ActualOrder[17] = "";
