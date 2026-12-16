@@ -1178,6 +1178,9 @@ void Test_exceptions(void)
             SwAfter = X87ReadSw();
             MxAfter = ReadMxcsrRaw();
             trace("fenvstat:x87ze:before=%x/%x;after=%x/%x;\n", SwBefore, MxBefore, SwAfter, MxAfter);
+            ok(SwBefore == 0x4 && MxBefore == 0x300 && SwAfter == 0x4 && MxAfter == 0x300,
+               "fenvstat:x87ze before=%x/%x after=%x/%x (want 4/300 4/300)\n",
+               SwBefore, MxBefore, SwAfter, MxAfter);
 
             _fpreset();
             _controlfp(_EM_ZERODIVIDE, _MCW_EM);
@@ -1191,6 +1194,17 @@ void Test_exceptions(void)
             SwAfter = X87ReadSw();
             MxAfter = ReadMxcsrRaw();
             trace("fenvstat:sseze:before=%x/%x;after=%x/%x;\n", SwBefore, MxBefore, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            /* amd64 keeps the x87 divide sticky bit from the preceding case
+               across _fpreset; the SSE flags never enter the x87 unit. */
+            ok(SwBefore == 0x4 && MxBefore == 0x304 && SwAfter == 0x4 && MxAfter == 0x304,
+               "fenvstat:sseze before=%x/%x after=%x/%x (want 4/304 4/304)\n",
+               SwBefore, MxBefore, SwAfter, MxAfter);
+#else
+            ok(SwBefore == 0x0 && MxBefore == 0x304 && SwAfter == 0x0 && MxAfter == 0x304,
+               "fenvstat:sseze before=%x/%x after=%x/%x (want 0/304 0/304)\n",
+               SwBefore, MxBefore, SwAfter, MxAfter);
+#endif
 
             _fpreset();
             _controlfp(_EM_ZERODIVIDE | _EM_INEXACT, _MCW_EM);
@@ -1202,6 +1216,18 @@ void Test_exceptions(void)
             SwAfter = X87ReadSw();
             MxAfter = ReadMxcsrRaw();
             trace("fenvstat:setflag:cap=%x;after=%x/%x;\n", (unsigned int)Captured, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            /* On amd64 the CRT tracks the SSE unit only, so nothing abstract
+               is captured from the x87 divide; the physical x87 sticky bit
+               still survives the reset as on Windows 11. */
+            ok((unsigned int)Captured == 0x0 && SwAfter == 0x4 && MxAfter == 0x1300,
+               "fenvstat:setflag cap=%x after=%x/%x (want 0 4/1300)\n",
+               (unsigned int)Captured, SwAfter, MxAfter);
+#else
+            ok((unsigned int)Captured == 0x80008 && SwAfter == 0x4 && MxAfter == 0x1300,
+               "fenvstat:setflag cap=%x after=%x/%x (want 80008 4/1300)\n",
+               (unsigned int)Captured, SwAfter, MxAfter);
+#endif
 
             _fpreset();
         }
