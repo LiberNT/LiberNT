@@ -361,7 +361,9 @@ static NTSTATUS NTAPI USBPORT_DumpPrepare(_In_ PVOID Context)
     PUSBPORT_REGISTRATION_PACKET Packet;
     NTSTATUS Status;
 
-    if ((DumpContext->ControlEndpoint == NULL) || (DumpContext->BulkInEndpoint == NULL) || (DumpContext->BulkOutEndpoint == NULL) || ((DumpContext->StatusContext != NULL) && (DumpContext->DataOutEndpoint == NULL)))
+    if ((DumpContext->ControlEndpoint == NULL) || (DumpContext->BulkInEndpoint == NULL) || (DumpContext->BulkOutEndpoint == NULL))
+        return STATUS_DEVICE_NOT_CONNECTED;
+    if ((DumpContext->StatusContext != NULL) && (DumpContext->DataOutEndpoint == NULL))
         return STATUS_DEVICE_NOT_CONNECTED;
 
     FdoExtension = DumpContext->FdoExtension;
