@@ -1,0 +1,47 @@
+;
+; PROJECT:     LiberNT API tests
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Binds WinUSB to the QEMU or VirtualBox USB tablet for newdev_apitest InstallDriverRestart
+; COPYRIGHT:   Copyright 2026 LiberNT
+;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49F0-BC3D-A4FF138216D6}
+Provider    = %LiberNT%
+DriverVer   = 12/16/2026,1.0.0.0
+CatalogFile = newdev_winusb.cat
+
+[Manufacturer]
+%LiberNT% = Models,NTx86,NTamd64,NTarm64
+
+[Models.NTx86]
+%Tablet% = Install, USB\VID_0627&PID_0001
+%Tablet% = Install, USB\VID_80EE&PID_0021
+
+[Models.NTamd64]
+%Tablet% = Install, USB\VID_0627&PID_0001
+%Tablet% = Install, USB\VID_80EE&PID_0021
+
+[Models.NTarm64]
+%Tablet% = Install, USB\VID_0627&PID_0001
+%Tablet% = Install, USB\VID_80EE&PID_0021
+
+[Install.NT]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Install.NT.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Install.NT.HW]
+AddReg = Install_AddReg
+
+[Install_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{7270f67f-2495-4bdd-a903-8a0146c3ef75}"
+
+[Strings]
+LiberNT = "LiberNT tests"
+Tablet = "USB tablet (newdev test)"

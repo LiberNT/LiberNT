@@ -808,6 +808,40 @@ InstallExtensionOnDevices(
     return Error;
 }
 
+static BOOL
+ReplaceDeviceDriver(
+    IN PDEVINSTDATA DevInstData,
+    OUT PBOOL NeedReboot OPTIONAL)
+{
+    ULONG Status, Problem;
+    BOOL Stopped = FALSE, StopVetoed = FALSE, Installed;
+    DWORD LastError;
+
+    if (CM_Get_DevNode_Status(&Status, &Problem, DevInstData->devInfoData.DevInst, 0) == CR_SUCCESS &&
+        (Status & DN_STARTED))
+    {
+        Stopped = CM_Query_And_Remove_SubTreeW(DevInstData->devInfoData.DevInst, NULL, NULL, 0,
+                                               CM_REMOVE_UI_NOT_OK) == CR_SUCCESS;
+        StopVetoed = !Stopped;
+    }
+
+    Installed = InstallCurrentDriver(DevInstData);
+    if (!Installed)
+    {
+        if (Stopped)
+        {
+            LastError = GetLastError();
+            CM_Setup_DevNode(DevInstData->devInfoData.DevInst, CM_SETUP_DEVNODE_READY);
+            SetLastError(LastError);
+        }
+        return FALSE;
+    }
+
+    if (NeedReboot && (StopVetoed || InstallNeedsReboot(DevInstData)))
+        *NeedReboot = TRUE;
+    return TRUE;
+}
+
 BOOL WINAPI
 DiInstallDriverW(
     IN HWND hwndParent OPTIONAL,
@@ -881,16 +915,12 @@ DiInstallDriverW(
         if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData, FALSE))
             continue;
 
-        if (!InstallCurrentDriver(&DevInstData))
+        if (!ReplaceDeviceDriver(&DevInstData, NeedReboot))
         {
             if (Error == ERROR_SUCCESS)
                 Error = GetLastError();
             TRACE("InstallCurrentDriver() failed with error 0x%lx\n", GetLastError());
-            continue;
         }
-
-        if (NeedReboot && InstallNeedsReboot(&DevInstData))
-            *NeedReboot = TRUE;
     }
 
     SetupDiDestroyDeviceInfoList(DevInstData.hDevInfo);
