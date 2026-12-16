@@ -93,6 +93,7 @@
 #define _lgdt HostIntrinsic_lgdt
 #define _sgdt HostIntrinsic_sgdt
 #define _mm_mfence HostIntrinsic_mm_mfence
+#define _mm_pause HostIntrinsic_mm_pause
 #define _mm_lfence HostIntrinsic_mm_lfence
 #define _mm_sfence HostIntrinsic_mm_sfence
 #define _mm_clflush HostIntrinsic_mm_clflush
@@ -214,6 +215,7 @@ void __sidt(void *Destination);
 void _lgdt(void *Source);
 void _sgdt(void *Destination);
 void _mm_mfence(void);
+void _mm_pause(void);
 void _mm_lfence(void);
 void _mm_sfence(void);
 void _mm_clflush(void const *Address);
