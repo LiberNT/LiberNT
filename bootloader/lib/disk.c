@@ -6,6 +6,7 @@
  */
 
 #include <bl.h>
+#include <sha256.h>
 
 #define DK_BOUNCE_SIZE 0x10000
 #define DK_DIRECT_SIZE 0x100000
@@ -17,6 +18,8 @@
 #define DK_MBR_TYPE_OFFSET      4
 #define DK_MBR_START_OFFSET     8
 #define DK_MBR_LENGTH_OFFSET    12
+#define DK_MBR_TYPE_GPT         0xEE
+#define DK_SIGNATURE_ATTEMPTS   16
 #define DK_CACHE_LINE           0x1000
 #define DK_CACHE_WAYS           4
 #define DK_CACHE_SETS           64
@@ -263,8 +266,82 @@ DkFlush(
 
 static
 BOOLEAN
+DkReadMbr(
+    _In_ PDK_DEVICE Disk,
+    _Out_writes_bytes_(512) PUCHAR Sector)
+{
+    return DkRead(Disk, 0, 512, Sector) &&
+           Sector[DK_MBR_MAGIC_OFFSET] == 0x55 &&
+           Sector[DK_MBR_MAGIC_OFFSET + 1] == 0xAA;
+}
+
+static
+BOOLEAN
+DkSignatureInUse(
+    _In_ ULONG Signature)
+{
+    UCHAR Sector[512];
+    DK_DEVICE Disk;
+    ULONG Index;
+
+    for (Index = 0; FwGetDisk(Index, &Disk); Index++)
+    {
+        if (DkReadMbr(&Disk, Sector) && LeUlong(Sector + DK_MBR_SIGNATURE_OFFSET) == Signature)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+/* Every LiberNT image is built with the same disk signature; partmgr keeps the second disk that has it offline */
+BOOLEAN
+DkMakeBootDiskUnique(VOID)
+{
+    UCHAR Entropy[FW_ENTROPY_SIZE], Digest[BL_SHA256_SIZE], Sector[512];
+    ULONG BootIndex, Attempt, Signature, i;
+    BL_SHA256 Hash;
+    DK_DEVICE Disk;
+
+    if (!FwGetBootDiskIndex(&BootIndex) ||
+        !FwGetDisk(BootIndex, &Disk) ||
+        !DkReadMbr(&Disk, Sector) ||
+        LeUlong(Sector + DK_MBR_SIGNATURE_OFFSET) != LIBERNT_STANDARD_SIGNATURE)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < DK_MBR_PARTITIONS; i++)
+    {
+        if (Sector[DK_MBR_TABLE_OFFSET + i * DK_MBR_ENTRY_SIZE + DK_MBR_TYPE_OFFSET] == DK_MBR_TYPE_GPT)
+            return FALSE;
+    }
+
+    FwGetEntropy(Entropy);
+    for (Attempt = 0; Attempt < DK_SIGNATURE_ATTEMPTS; Attempt++)
+    {
+        BlSha256Init(&Hash);
+        BlSha256Update(&Hash, Entropy, sizeof(Entropy));
+        BlSha256Update(&Hash, &Disk.Length, sizeof(Disk.Length));
+        BlSha256Update(&Hash, &Attempt, sizeof(Attempt));
+        BlSha256Final(&Hash, Digest);
+        Signature = LeUlong(Digest);
+        if (Signature != 0 && Signature != LIBERNT_STANDARD_SIGNATURE && !DkSignatureInUse(Signature))
+            break;
+    }
+    if (Attempt == DK_SIGNATURE_ATTEMPTS)
+        return FALSE;
+
+    for (i = 0; i < sizeof(Signature); i++)
+        Sector[DK_MBR_SIGNATURE_OFFSET + i] = (UCHAR)(Signature >> (i * 8));
+    return DkWrite(&Disk, DK_MBR_SIGNATURE_OFFSET, sizeof(Signature), Sector + DK_MBR_SIGNATURE_OFFSET) &&
+           DkFlush(&Disk);
+}
+
+static
+BOOLEAN
 DkFindMbrPartition(
     _In_ PDK_DEVICE Disk,
+    _In_ BOOLEAN IsBootDisk,
     _In_ ULONG Signature,
     _In_ ULONGLONG Offset,
     _Out_ PDK_DEVICE Partition)
@@ -274,10 +351,10 @@ DkFindMbrPartition(
     ULONG Index, Number;
     ULONGLONG Length;
 
-    if (!DkRead(Disk, 0, sizeof(Sector), Sector) ||
-        Sector[DK_MBR_MAGIC_OFFSET] != 0x55 ||
-        Sector[DK_MBR_MAGIC_OFFSET + 1] != 0xAA ||
-        LeUlong(Sector + DK_MBR_SIGNATURE_OFFSET) != Signature)
+    /* The store keeps the built-in signature until the first logon updates it */
+    if (!DkReadMbr(Disk, Sector) ||
+        (LeUlong(Sector + DK_MBR_SIGNATURE_OFFSET) != Signature &&
+         (!IsBootDisk || Signature != LIBERNT_STANDARD_SIGNATURE)))
     {
         return FALSE;
     }
@@ -311,13 +388,14 @@ BOOLEAN
 DkMatchBcdPartition(
     _In_ PBCD_DEVICE BcdDevice,
     _In_ ULONG Index,
+    _In_ BOOLEAN IsBootDisk,
     _Inout_ PDK_DEVICE Disk,
     _Out_ PDK_DEVICE Device)
 {
     Disk->DiskIndex = Index;
     return BcdDevice->Type == BcdDeviceGptPartition ?
            GptFindPartition(Disk, BcdDevice->Disk, BcdDevice->Partition, Device) :
-           DkFindMbrPartition(Disk, BcdDevice->Signature, BcdDevice->PartitionOffset, Device);
+           DkFindMbrPartition(Disk, IsBootDisk, BcdDevice->Signature, BcdDevice->PartitionOffset, Device);
 }
 
 BOOLEAN
@@ -337,7 +415,7 @@ DkOpenBcdDevice(
         case BcdDeviceMbrPartition:
             if (FwGetBootDiskIndex(&Index) &&
                 FwGetDisk(Index, &Disk) &&
-                DkMatchBcdPartition(BcdDevice, Index, &Disk, Device))
+                DkMatchBcdPartition(BcdDevice, Index, TRUE, &Disk, Device))
             {
                 return TRUE;
             }
@@ -346,7 +424,7 @@ DkOpenBcdDevice(
             {
                 for (Index = 0; FwGetDisk(Index, &Disk); Index++)
                 {
-                    if (DkMatchBcdPartition(BcdDevice, Index, &Disk, Device))
+                    if (DkMatchBcdPartition(BcdDevice, Index, FALSE, &Disk, Device))
                         return TRUE;
                 }
             } while (FwRescanDisks());
@@ -383,7 +461,9 @@ DkLocateBootPartition(
                 return TRUE;
         }
         else if (DkRead(&Disk, 0, sizeof(Sector), Sector) &&
-                 RtlEqualMemory(Sector + DK_MBR_SIGNATURE_OFFSET, Signature, sizeof(ULONG)) &&
+                 /* The UEFI device path keeps the signature from before DkMakeBootDiskUnique */
+                 (RtlEqualMemory(Sector + DK_MBR_SIGNATURE_OFFSET, Signature, sizeof(ULONG)) ||
+                  (HaveBootIndex && LeUlong(Signature) == LIBERNT_STANDARD_SIGNATURE)) &&
                  FwGetBootDevice(Partition))
         {
             Partition->DiskIndex = Index;

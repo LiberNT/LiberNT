@@ -643,6 +643,9 @@ BmStartSelectedApplication(
     BOOLEAN Cancelled;
     ULONG Starts;
 
+    if (!Entry->FirmwareDevice && DkMakeBootDiskUnique() && FwDebugEnabled)
+        DbgPrint("Boot manager: the boot disk has its own signature now\n");
+
     Startup = BmCountLiberNTStart(Entry, Startup, &Recovery);
     EntryStartup = Startup;
 

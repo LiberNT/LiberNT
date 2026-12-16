@@ -339,6 +339,20 @@ BiosFromBcd(
     return Binary ? Value : (USHORT)((Value >> 4) * 10 + (Value & 0x0F));
 }
 
+VOID
+FwGetEntropy(
+    _Out_writes_bytes_(FW_ENTROPY_SIZE) PUCHAR Entropy)
+{
+    ULONGLONG Counter = __rdtsc();
+    TIME_FIELDS Time;
+
+    C_ASSERT(sizeof(Counter) + sizeof(Time) <= FW_ENTROPY_SIZE);
+    RtlZeroMemory(Entropy, FW_ENTROPY_SIZE);
+    RtlCopyMemory(Entropy, &Counter, sizeof(Counter));
+    if (FwGetTime(&Time))
+        RtlCopyMemory(Entropy + sizeof(Counter), &Time, sizeof(Time));
+}
+
 BOOLEAN
 FwGetTime(
     _Out_ PTIME_FIELDS Time)

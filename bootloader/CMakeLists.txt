@@ -91,6 +91,9 @@ function(bootloader_efi_application _target _entry)
     add_dependencies(${_target} xdk)
 endfunction()
 
+libernt_standard_disk_signature(_standard_signature)
+set_property(SOURCE lib/disk.c APPEND PROPERTY COMPILE_DEFINITIONS LIBERNT_STANDARD_SIGNATURE=0x${_standard_signature})
+
 list(APPEND BOOTLIB_COMMON_SOURCE
     lib/bcd.c
     lib/cdfs.c

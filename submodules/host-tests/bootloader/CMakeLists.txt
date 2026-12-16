@@ -65,6 +65,17 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_disk_signature t_disk_signature.c)
+    target_compile_features(bootloader_disk_signature PRIVATE c_std_11)
+    target_compile_definitions(bootloader_disk_signature PRIVATE LIBERNT_STANDARD_SIGNATURE=0x21658107)
+    target_compile_options(bootloader_disk_signature PRIVATE
+        -g -O1 -fshort-wchar -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_disk_signature PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_disk_signature PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/biosenv ${BOOTLOADER_TEST_ROOT}/bootloader/include)
+    add_test(NAME bootloader.disk_signature COMMAND bootloader_disk_signature)
+    set_tests_properties(bootloader.disk_signature PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c

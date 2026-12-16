@@ -37,6 +37,9 @@ DkFlush(
     _In_ PDK_DEVICE Device);
 
 BOOLEAN
+DkMakeBootDiskUnique(VOID);
+
+BOOLEAN
 DkOpenBcdDevice(
     _In_ PBCD_DEVICE BcdDevice,
     _Out_ PDK_DEVICE Device);

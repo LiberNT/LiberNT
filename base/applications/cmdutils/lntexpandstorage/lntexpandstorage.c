@@ -742,6 +742,52 @@ WaitForMountedDevices(HKEY Key, HANDLE Changed, ULONG OldSignature)
     RegFlushKey(Key);
 }
 
+/* The boot manager gives the disk its own signature before the first start and leaves the store to this */
+static int
+UpdateBootConfiguration(ULONG Signature)
+{
+    BCD_DEVICE_VALUE* Devices;
+    ULONG Count, Index;
+    LONG Error;
+    int Result = 1;
+
+    Devices = (BCD_DEVICE_VALUE*)HeapAlloc(GetProcessHeap(), 0, BCD_MAX_DEVICES * sizeof(*Devices));
+    if (!Devices)
+    {
+        Print("lntexpandstorage: out of memory\n");
+        return 1;
+    }
+
+    EnablePrivilege(L"SeBackupPrivilege");
+    EnablePrivilege(L"SeRestorePrivilege");
+    Error = CollectBcdDevices(LIBERNT_STANDARD_SIGNATURE, Devices, BCD_MAX_DEVICES, &Count);
+    if (Error != ERROR_SUCCESS)
+    {
+        Print("lntexpandstorage: cannot read the boot configuration (error %ld)\n", Error);
+    }
+    else if (Count == 0)
+    {
+        Result = 2;
+    }
+    else if (!SetBcdDeviceSignature(Devices, Count, Signature))
+    {
+        Print("lntexpandstorage: cannot update the boot configuration (error %lu)\n", GetLastError());
+        SetBcdDeviceSignature(Devices, Count, LIBERNT_STANDARD_SIGNATURE);
+    }
+    else
+    {
+        Print("lntexpandstorage: %lu boot configuration device(s) updated to disk signature %08lX\n", Count, Signature);
+        Result = 0;
+    }
+
+    if (Count != 0)
+        FlushBcd();
+    for (Index = 0; Index < Count; Index++)
+        RegCloseKey(Devices[Index].Key);
+    HeapFree(GetProcessHeap(), 0, Devices);
+    return Result;
+}
+
 static int
 MakeDiskUnique(ULONG DriveNumber)
 {
@@ -781,9 +827,12 @@ MakeDiskUnique(ULONG DriveNumber)
     if (Layout->PartitionStyle != PARTITION_STYLE_MBR || Layout->Mbr.Signature != LIBERNT_STANDARD_SIGNATURE)
     {
         Print("PhysicalDrive%lu already has its own disk signature.\n", DriveNumber);
+        Result = 2;
+        if (Layout->PartitionStyle == PARTITION_STYLE_MBR && QuerySystemPartitionDrive(&BootDrive) && BootDrive == DriveNumber)
+            Result = UpdateBootConfiguration(Layout->Mbr.Signature);
         HeapFree(GetProcessHeap(), 0, Layout);
         CloseHandle(Handle);
-        return 2;
+        return Result;
     }
 
     if (!QuerySystemPartitionDrive(&BootDrive) || BootDrive != DriveNumber)
