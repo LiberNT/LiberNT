@@ -8,3 +8,8 @@ set(CLASSPNP ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp)
 host_c_test(NAME classpnp.firmware_download_send SOURCE t_firmware_download_send.c COMPONENT classpnp
     SOURCES ${CLASSPNP}/class.c ${CLASSPNP}/lock.c ${CLASSPNP}/obsolete.c)
 host_c_test(NAME classpnp.autorun_registry_type SOURCE t_autorun_registry_type.c COMPONENT classpnp)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME classpnp.allocation_length_underrun
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/classpnp-failure-test.py"
+            --root "${REACTOS_HOST_SOURCE_ROOT}" --cc "${CMAKE_C_COMPILER}")
