@@ -310,6 +310,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "У меня есть лицензия на Windows, и я принимаю эти условия"
     IDS_LICENSE_ACCEPT "Принять"
     IDS_LICENSE_DECLINE "Отклонить"
+    IDS_OOBE_APP_SUBSTITUTED "Компонент %s не установлен. Вместо него установлен %s."
 END
 
 /* Progress Strings */

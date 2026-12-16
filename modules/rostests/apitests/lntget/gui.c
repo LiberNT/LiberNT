@@ -1075,29 +1075,6 @@ START_TEST(guiunregistered)
 }
 
 static UINT
-CountCornerColors(HWND Button)
-{
-    COLORREF Colors[36], Color;
-    UINT Count = 0, i;
-    HDC Dc;
-    int x, y;
-
-    Dc = GetDC(Button);
-    for (y = 0; y < 6; y++)
-    {
-        for (x = 0; x < 6; x++)
-        {
-            Color = GetPixel(Dc, x, y);
-            for (i = 0; i < Count && Colors[i] != Color; i++);
-            if (i == Count)
-                Colors[Count++] = Color;
-        }
-    }
-    ReleaseDC(Button, Dc);
-    return Count;
-}
-
-static UINT
 CountButtonColorOutside(HWND List, HWND Button)
 {
     COLORREF Accent;
@@ -1124,6 +1101,87 @@ CountButtonColorOutside(HWND List, HWND Button)
         }
     }
     ReleaseDC(List, Dc);
+    return Count;
+}
+
+START_TEST(guirow)
+{
+    WCHAR CommandLine[1024], Text[256];
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    HWND Catalog, Notice, List, Install;
+    DWORD ExitCode, Start;
+    UINT Count;
+
+    if (wcsstr(GetTool(), L"winget"))
+    {
+        skip("winget has no catalog window\n");
+        return;
+    }
+    if (!RunTool(L"search --id jqlang.jq -e --source winget", &ExitCode) || ExitCode != 0)
+    {
+        skip("the winget source is unavailable: 0x%08lx\n", ExitCode);
+        return;
+    }
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" gui", GetTool());
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "CreateProcess(%ls) failed with %lu\n", CommandLine, GetLastError());
+        return;
+    }
+    CloseHandle(Process.hThread);
+
+    Catalog = WaitForWindow(Process.hProcess, L"LntGetCatalog", NULL, 60000);
+    ok(Catalog != NULL, "the catalog window did not open\n");
+    if (!Catalog)
+        goto Exit;
+    Notice = WaitForWindow(Process.hProcess, L"#32770", Catalog, 30000);
+    ok(Notice != NULL, "the compatibility notice did not open\n");
+    if (Notice)
+        PostMessageW(Notice, WM_COMMAND, IDOK, 0);
+    ok(WaitForText(Catalog, L" packages)", Text, _countof(Text), GUI_TIMEOUT), "catalog title is '%ls'\n", Text);
+
+    List = GetDlgItem(Catalog, ID_LIST);
+    Install = GetDlgItem(Catalog, ID_INSTALL);
+    PostMessageW(List, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(120, 20));
+    PostMessageW(List, WM_LBUTTONUP, 0, MAKELPARAM(120, 20));
+    for (Start = GetTickCount(); !IsWindowVisible(Install) && GetTickCount() - Start < 30000;)
+        Sleep(50);
+    ok(IsWindowVisible(Install), "the selected package shows no Install button\n");
+    RedrawWindow(List, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    RedrawWindow(Install, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+
+    Count = CountButtonColorOutside(List, Install);
+    ok(Count == 0, "%u pixels of a second Install button show beside the real one\n", Count);
+
+    PostMessageW(Catalog, WM_CLOSE, 0, 0);
+
+Exit:
+    ok(WaitForSingleObject(Process.hProcess, 30000) == WAIT_OBJECT_0, "lntget did not exit after its window closed\n");
+    TerminateProcess(Process.hProcess, ERROR_TIMEOUT);
+    CloseHandle(Process.hProcess);
+}
+
+static UINT
+CountCornerColors(HWND Button)
+{
+    COLORREF Colors[36], Color;
+    UINT Count = 0, i;
+    HDC Dc;
+    int x, y;
+
+    Dc = GetDC(Button);
+    for (y = 0; y < 6; y++)
+    {
+        for (x = 0; x < 6; x++)
+        {
+            Color = GetPixel(Dc, x, y);
+            for (i = 0; i < Count && Colors[i] != Color; i++);
+            if (i == Count)
+                Colors[Count++] = Color;
+        }
+    }
+    ReleaseDC(Button, Dc);
     return Count;
 }
 
@@ -1192,8 +1250,6 @@ START_TEST(guilook)
 
     Count = CountCornerColors(Install);
     ok(Count > 3, "the corner of the Install button has %u colors, so its edge is not smooth\n", Count);
-    Count = CountButtonColorOutside(List, Install);
-    ok(Count == 0, "%u pixels of a second Install button show beside the real one\n", Count);
 
     CheckNativeBarHidden(List, "packages");
     CheckNativeBarHidden(Categories, "categories");

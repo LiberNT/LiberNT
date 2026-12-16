@@ -310,6 +310,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "我拥有 Windows 许可证并接受这些条款"
     IDS_LICENSE_ACCEPT "接受"
     IDS_LICENSE_DECLINE "不接受"
+    IDS_OOBE_APP_SUBSTITUTED "未安装 %s，已改为安装 %s。"
 END
 
 /* Progress Strings */
