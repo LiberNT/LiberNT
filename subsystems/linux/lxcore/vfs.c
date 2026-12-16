@@ -1698,6 +1698,12 @@ LxMountAdd(
         LX_TMPFS_OPTIONS Options;
         BOOLEAN Tmpfs = (strcmp(FsType, "tmpfs") == 0);
 
+        if (!Tmpfs && (strcmp(FsType, "ramfs") != 0) && (strcmp(FsType, "binfmt_misc") != 0) &&
+            !LxCapable(Process, LX_CAP_SYS_ADMIN))
+        {
+            return -LX_EPERM;
+        }
+
         RtlZeroMemory(&Options, sizeof(Options));
         Options.Mode = 01777;
         Options.Uid = Cred->Fsuid;
@@ -1723,11 +1729,15 @@ LxMountAdd(
         Error = LxInstanceMountDevpts(Process, Ns, Target, Source, Flags, Data, &Mount);
     else if (strcmp(FsType, "mqueue") == 0)
         Error = LxInstanceMountSynthetic(Ns, Target, Source, "mqueue", Flags, LxFsMqueue, LX_MAGIC_MQUEUE, &Mount);
-    else if (strcmp(FsType, "squashfs") == 0)
-        Error = LxInstanceSquashfs(Process, Ns, Target, Source, Flags, &Mount);
-    else if ((strcmp(FsType, "drvfs") == 0) || (strcmp(FsType, "ext4") == 0) || (strcmp(FsType, "ext3") == 0) ||
-             (strcmp(FsType, "ext2") == 0) || (strcmp(FsType, "btrfs") == 0) || (strcmp(FsType, "ntfs") == 0))
-        Error = LxInstanceMountDrive(Ns, Target, Source, FsType, Flags, &Mount);
+    else if ((strcmp(FsType, "squashfs") == 0) || (strcmp(FsType, "drvfs") == 0) || (strcmp(FsType, "ext4") == 0) ||
+             (strcmp(FsType, "ext3") == 0) || (strcmp(FsType, "ext2") == 0) || (strcmp(FsType, "btrfs") == 0) ||
+             (strcmp(FsType, "ntfs") == 0))
+    {
+        if (!LxCapable(Process, LX_CAP_SYS_ADMIN))
+            return -LX_EPERM;
+        Error = (FsType[0] == 's') ? LxInstanceSquashfs(Process, Ns, Target, Source, Flags, &Mount) :
+                                     LxInstanceMountDrive(Ns, Target, Source, FsType, Flags, &Mount);
+    }
     else
         return -LX_ENODEV;
     if (Error == 0)
@@ -1897,6 +1907,12 @@ LxMountCreateDetached(
     *Mount = NULL;
     if (Target == NULL)
         return -LX_ENOMEM;
+    if (((strcmp(FsType, "devtmpfs") == 0) || (strcmp(FsType, "squashfs") == 0)) &&
+        !LxCapable(Process, LX_CAP_SYS_ADMIN))
+    {
+        LxFree(Target);
+        return -LX_EPERM;
+    }
 
     if ((strcmp(FsType, "proc") == 0))
         Error = LxInstanceMountSynthetic(Ns, Target, Source, "proc", Flags, LxFsProc, LX_MAGIC_PROC, Mount);
