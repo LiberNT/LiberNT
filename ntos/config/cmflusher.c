@@ -84,7 +84,7 @@ CmpDoFlushNextHive(
     _In_ BOOLEAN ForceFlush,
     _Out_opt_ PBOOLEAN Error,
     _Out_opt_ PULONG DirtyCount,
-    _Inout_updates_to_(*TriedCapacity, *TriedCount) PCMHIVE *TriedHives,
+    _Inout_updates_to_(TriedCapacity, *TriedCount) PCMHIVE *TriedHives,
     _Inout_ PULONG TriedCount,
     _In_ ULONG TriedCapacity)
 {
@@ -328,7 +328,12 @@ CmpLazyFlushDpcRoutine(
 
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0) return;
+    if (InterlockedCompareExchange(&CmpLazyWorkItemActive, 1, 0) != 0)
+    {
+        InterlockedExchange(&CmpLazyFlushPending, 0);
+        CmpLazyFlush();
+        return;
+    }
 
     ExQueueWorkItem(&CmpLazyWorkItem, DelayedWorkQueue);
 }
