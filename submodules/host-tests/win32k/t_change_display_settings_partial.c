@@ -38,9 +38,9 @@ static const struct
     { 1920, 1080, 32, 55 },
     { 1920, 1080, 32, 60 },
     { 1920, 1080, 32, 120 },
+    { 2560, 1440, 32, 60 },
+    { 2560, 1440, 32, 144 },
 };
-
-static DEVMODEW MatchedModes[RTL_NUMBER_OF(SupportedModes)];
 
 PPDEVOBJ
 NTAPI
@@ -95,29 +95,37 @@ LDEVOBJ_bProbeAndCaptureDevmode(
 {
     ULONG i;
 
-    UNREFERENCED_PARAMETER(pGraphicsDevice);
+    const DEVMODEW *Current = (pGraphicsDevice == &SecondaryDevice) ? &CurrentSecondaryMode : &CurrentPrimaryMode;
+
     UNREFERENCED_PARAMETER(bSearchClosestMode);
     LastProbedMode = *RequestedMode;
     ProbeCount++;
 
     for (i = 0; i < RTL_NUMBER_OF(SupportedModes); i++)
     {
-        DWORD Width = (RequestedMode->dmFields & DM_PELSWIDTH) ? RequestedMode->dmPelsWidth : CurrentPrimaryMode.dmPelsWidth;
-        DWORD Height = (RequestedMode->dmFields & DM_PELSHEIGHT) ? RequestedMode->dmPelsHeight : CurrentPrimaryMode.dmPelsHeight;
-        DWORD Bits = (RequestedMode->dmFields & DM_BITSPERPEL) ? RequestedMode->dmBitsPerPel : CurrentPrimaryMode.dmBitsPerPel;
-        DWORD Freq = (RequestedMode->dmFields & DM_DISPLAYFREQUENCY) ? RequestedMode->dmDisplayFrequency : CurrentPrimaryMode.dmDisplayFrequency;
+        DWORD Width = (RequestedMode->dmFields & DM_PELSWIDTH) ? RequestedMode->dmPelsWidth : Current->dmPelsWidth;
+        DWORD Height = (RequestedMode->dmFields & DM_PELSHEIGHT) ? RequestedMode->dmPelsHeight : Current->dmPelsHeight;
+        DWORD Bits = (RequestedMode->dmFields & DM_BITSPERPEL) ? RequestedMode->dmBitsPerPel : Current->dmBitsPerPel;
+        DWORD Freq = (RequestedMode->dmFields & DM_DISPLAYFREQUENCY) ? RequestedMode->dmDisplayFrequency : Current->dmDisplayFrequency;
 
         if (SupportedModes[i].Width == Width &&
             SupportedModes[i].Height == Height &&
             SupportedModes[i].Bits == Bits &&
             SupportedModes[i].Freq == Freq)
         {
-            MatchedModes[i] = CurrentPrimaryMode;
-            MatchedModes[i].dmPelsWidth = SupportedModes[i].Width;
-            MatchedModes[i].dmPelsHeight = SupportedModes[i].Height;
-            MatchedModes[i].dmBitsPerPel = SupportedModes[i].Bits;
-            MatchedModes[i].dmDisplayFrequency = SupportedModes[i].Freq;
-            *pSelectedMode = &MatchedModes[i];
+            PDEVMODEW Copy = ExAllocatePoolWithTag(PagedPool, sizeof(*Copy), GDITAG_DEVMODE);
+
+            if (Copy == NULL)
+            {
+                *pSelectedMode = NULL;
+                return FALSE;
+            }
+            *Copy = *Current;
+            Copy->dmPelsWidth = SupportedModes[i].Width;
+            Copy->dmPelsHeight = SupportedModes[i].Height;
+            Copy->dmBitsPerPel = SupportedModes[i].Bits;
+            Copy->dmDisplayFrequency = SupportedModes[i].Freq;
+            *pSelectedMode = Copy;
             return TRUE;
         }
     }
@@ -150,6 +158,9 @@ InitMockState(
     CurrentPrimaryMode.dmDisplayFrequency = 55;
 
     CurrentSecondaryMode = CurrentPrimaryMode;
+    CurrentSecondaryMode.dmPelsWidth = 2560;
+    CurrentSecondaryMode.dmPelsHeight = 1440;
+    CurrentSecondaryMode.dmDisplayFrequency = 60;
 
     RtlZeroMemory(&PrimaryPdev, sizeof(PrimaryPdev));
     PrimaryPdev.pGraphicsDevice = &PrimaryDevice;
@@ -258,19 +269,20 @@ int main(void)
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
     HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_BITSPERPEL=0 returned %ld", Result);
 
-    /* Multi-monitor: zeroed width/height with only DM_DISPLAYFREQUENCY must probe instead of detaching */
+    /* Multi-monitor: zeroed width/height with only DM_DISPLAYFREQUENCY must probe the secondary display's own size */
     InitMockState(2);
     RtlInitUnicodeString(&SecondaryName, SecondaryDevice.szWinDeviceName);
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_DISPLAYFREQUENCY;
-    dm.dmDisplayFrequency = 120;
+    dm.dmDisplayFrequency = 144;
     Result = UserChangeDisplaySettings(&SecondaryName, &dm, CDS_TEST, NULL);
     HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL,
-                   "Secondary display DM_DISPLAYFREQUENCY=120 returned %ld", Result);
-    HOST_CHECK_MSG(ProbeCount == 1 && LastProbedMode.dmPelsWidth == 1920 &&
-                   LastProbedMode.dmPelsHeight == 1080 && LastProbedMode.dmDisplayFrequency == 120,
-                   "Secondary display DM_DISPLAYFREQUENCY=120 was not probed as 1920x1080@120Hz (probes=%d)", ProbeCount);
+                   "Secondary display DM_DISPLAYFREQUENCY=144 returned %ld", Result);
+    HOST_CHECK_MSG(ProbeCount == 1 && LastProbedMode.dmPelsWidth == 2560 &&
+                   LastProbedMode.dmPelsHeight == 1440 && LastProbedMode.dmDisplayFrequency == 144,
+                   "Secondary display DM_DISPLAYFREQUENCY=144 was not probed as 2560x1440@144Hz (probes=%d, %lux%lu@%luHz)",
+                   ProbeCount, LastProbedMode.dmPelsWidth, LastProbedMode.dmPelsHeight, LastProbedMode.dmDisplayFrequency);
 
     return HOST_CHECK_DONE();
 }
