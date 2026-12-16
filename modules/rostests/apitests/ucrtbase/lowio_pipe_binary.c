@@ -35,6 +35,14 @@ START_TEST(lowio_pipe_binary)
         return;
     }
 
+    /* Close and check the writer before the dependent reads: with the write
+     * end closed a regressed write reports through the assertions below
+     * instead of blocking the reads. */
+    errno = 7;
+    Result = _close(Fds[1]);
+    ok(Result == 0, "write close failed\n");
+    ok(errno == 7, "write close errno %d\n", errno);
+
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 2);
     ok(Count == 2, "first read count %d\n", Count);
@@ -48,18 +56,11 @@ START_TEST(lowio_pipe_binary)
     ok(memcmp(Buffer, Input + 2, 3) == 0, "second read bytes mismatch\n");
     ok(Buffer[3] == 0x55, "second read guard %02x\n", Buffer[3]);
 
-    errno = 7;
-    Result = _close(Fds[1]);
-    ok(Result == 0, "write close failed\n");
-    ok(errno == 7, "write close errno %d\n", errno);
-    if (Result == 0)
-    {
-        Count = _read(Fds[0], Buffer, sizeof(Buffer));
-        ok(Count == 0, "eof read count %d\n", Count);
-        ok(errno == 7, "eof read errno %d\n", errno);
-        Count = _read(Fds[0], Buffer, sizeof(Buffer));
-        ok(Count == 0, "repeated eof read count %d\n", Count);
-        ok(errno == 7, "repeated eof read errno %d\n", errno);
-    }
+    Count = _read(Fds[0], Buffer, sizeof(Buffer));
+    ok(Count == 0, "eof read count %d\n", Count);
+    ok(errno == 7, "eof read errno %d\n", errno);
+    Count = _read(Fds[0], Buffer, sizeof(Buffer));
+    ok(Count == 0, "repeated eof read count %d\n", Count);
+    ok(errno == 7, "repeated eof read errno %d\n", errno);
     ok(_close(Fds[0]) == 0, "read close failed\n");
 }

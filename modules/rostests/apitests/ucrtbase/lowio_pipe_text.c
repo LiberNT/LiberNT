@@ -33,6 +33,9 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
+    /* Close the writer before the dependent read so a regressed write
+     * reports instead of blocking. */
+    ok(_close(Fds[1]) == 0, "text write close failed\n");
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
@@ -41,7 +44,6 @@ START_TEST(lowio_pipe_text)
     ok(memcmp(Buffer, "a\r\nb", 4) == 0, "raw text pipe bytes mismatch\n");
     ok(Buffer[4] == 0x55, "raw text pipe guard %02x\n", Buffer[4]);
     ok(_close(Fds[0]) == 0, "text read close failed\n");
-    ok(_close(Fds[1]) == 0, "text write close failed\n");
 
     Fds[0] = Fds[1] = -1;
     Result = _pipe(Fds, 4096, _O_TEXT | _O_NOINHERIT);
@@ -59,12 +61,12 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
+    ok(_close(Fds[1]) == 0, "second text write close failed\n");
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 8);
     ok(Count == 3, "text translated read count %d\n", Count);
     ok(memcmp(Buffer, "x\ny", 3) == 0, "text translated bytes mismatch\n");
     ok(_close(Fds[0]) == 0, "second text read close failed\n");
-    ok(_close(Fds[1]) == 0, "second text write close failed\n");
 
     Fds[0] = Fds[1] = -1;
     Result = _pipe(Fds, 4096, _O_NOINHERIT);
@@ -79,6 +81,7 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
+    ok(_close(Fds[1]) == 0, "default write close failed\n");
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
@@ -86,5 +89,4 @@ START_TEST(lowio_pipe_text)
     ok(Done == 3, "default raw byte count %lu\n", (unsigned long)Done);
     ok(memcmp(Buffer, "z\r\n", 3) == 0, "default raw bytes mismatch\n");
     ok(_close(Fds[0]) == 0, "default read close failed\n");
-    ok(_close(Fds[1]) == 0, "default write close failed\n");
 }
