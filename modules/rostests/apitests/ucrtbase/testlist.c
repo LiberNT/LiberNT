@@ -91,6 +91,7 @@ extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
 extern void func_rand(void);
+extern void func_math_nan(void);
 extern void func_memset(void);
 extern void func_runtime_fma3(void);
 extern void func_fphelpers_classify(void);
@@ -481,6 +482,11 @@ extern void func_secure_controlfp(void);
 
 extern void func_makepath_s(void);
 extern void func_complex_math(void);
+extern void func_math_scale(void);
+extern void func_math_internal_longdouble(void);
+extern void func_math_poly_log(void);
+extern void func_math_trig_internal(void);
+extern void func_math_dint(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -522,6 +528,7 @@ const struct test winetest_testlist[] =
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
     { "rand", func_rand },
+    { "math_nan", func_math_nan },
     { "memset", func_memset },
     { "runtime_fma3", func_runtime_fma3 },
     { "fphelpers_classify", func_fphelpers_classify },
@@ -917,6 +924,11 @@ const struct test winetest_testlist[] =
     { "locale_info", func_locale_info },
     { "locale_create", func_locale_create },
     { "locale_accessors", func_locale_accessors },
+    { "math_scale", func_math_scale },
+    { "math_internal_longdouble", func_math_internal_longdouble },
+    { "math_poly_log", func_math_poly_log },
+    { "math_trig_internal", func_math_trig_internal },
+    { "math_dint", func_math_dint },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },
