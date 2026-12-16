@@ -197,6 +197,7 @@ search_lfind.c
     ../crt/ldexp.c
     _wcsnicoll_l.c
     gmtime32.c
+    itoa_boundary.c
     heap_alloc.c
     heap_resize.c
     heap_aligned_alloc.c
