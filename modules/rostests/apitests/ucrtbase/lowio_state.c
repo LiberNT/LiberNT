@@ -10,7 +10,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <stdio.h>
 #include <sys/stat.h>
+
+static unsigned int InvalidParameters;
+
+static void CountInvalidParameter(const wchar_t *Expression,
+                                  const wchar_t *Function,
+                                  const wchar_t *File,
+                                  unsigned int Line,
+                                  uintptr_t Reserved)
+{
+    InvalidParameters++;
+}
 
 static unsigned long DosError(void)
 {
@@ -23,6 +35,7 @@ static void ResetState(void)
 {
     errno = 7;
     _set_doserrno(8);
+    InvalidParameters = 0;
 }
 
 static int CreateFileWithBytes(const char *Path, const char *Bytes, unsigned int Count)
@@ -47,6 +60,9 @@ static void RunLowioState(void)
     char Buffer[8];
     int Fd;
     int Fd2;
+    _invalid_parameter_handler OldHandler;
+
+    OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
 
     Fd = CreateFileWithBytes(Path, "abcd", 4);
     if (Fd < 0)
@@ -111,8 +127,36 @@ static void RunLowioState(void)
         ok(_close(Fd) == 0, "original cleanup close failed\n");
     }
 
+    /* Commit fault rows carried forward from the December transfer and
+     * mode/commit branches: a closed descriptor reports EBADF through the
+     * invalid-parameter path, while a read-only descriptor fails with
+     * ERROR_ACCESS_DENIED in doserrno and no invalid-parameter call. */
+    Fd2 = CreateFileWithBytes(OtherPath, "y", 1);
+    if (Fd2 >= 0)
+    {
+        ok(_close(Fd2) == 0, "commit fault seed close failed\n");
+        ResetState();
+        ok(_commit(Fd2) == -1 && errno == EBADF && DosError() == 8 && InvalidParameters == 1,
+           "commit on closed descriptor failed\n");
+
+        Fd2 = _open(OtherPath, _O_RDONLY | _O_BINARY);
+        if (Fd2 >= 0)
+        {
+            ResetState();
+            ok(_commit(Fd2) == -1 && errno == EBADF && DosError() == 5 && InvalidParameters == 0,
+               "commit on read-only descriptor failed\n");
+            ok(_close(Fd2) == 0, "commit read-only close failed\n");
+        }
+        else
+        {
+            ok(0, "commit read-only open failed with errno %d\n", errno);
+        }
+    }
+
     DeleteFileA(Path);
     DeleteFileA(OtherPath);
+
+    _set_invalid_parameter_handler(OldHandler);
 }
 
 START_TEST(lowio_state)
