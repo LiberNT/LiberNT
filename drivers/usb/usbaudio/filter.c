@@ -491,12 +491,18 @@ UsbAudioControlHeaderLength(
     ULONG Available;
     ULONG Length;
 
-    if (!ConfigurationDescriptor || !Header || Header->bLength < 3)
+    if (!ConfigurationDescriptor || !Header || Header->bLength < 3 ||
+        (PUCHAR)Header < (PUCHAR)ConfigurationDescriptor)
+    {
+        return 0;
+    }
+
+    if ((ULONG_PTR)((PUCHAR)Header - (PUCHAR)ConfigurationDescriptor) >= ConfigurationDescriptor->wTotalLength)
         return 0;
 
     Available = ConfigurationDescriptor->wTotalLength -
                 (ULONG)((PUCHAR)Header - (PUCHAR)ConfigurationDescriptor);
-    if (Available > ConfigurationDescriptor->wTotalLength)
+    if (Header->bLength > Available || Header->bLength < 5)
         return 0;
 
     /* UAC2 and UAC3 insert bCategory before wTotalLength */
@@ -534,20 +540,106 @@ UsbAudioControlEnd(
 }
 
 static
+BOOLEAN
+UsbAudioControlEntityLengthValid(
+    IN PUSB_COMMON_DESCRIPTOR Descriptor,
+    IN USHORT AudioVersion)
+{
+    PUCHAR Bytes = (PUCHAR)Descriptor;
+    ULONG MinimumLength;
+    ULONG InputPins;
+    ULONG SourceOffset;
+
+    if (Descriptor->bLength < 4)
+        return FALSE;
+
+    switch (Bytes[2])
+    {
+        case USB_AUDIO_INPUT_TERMINAL:
+            MinimumLength = FIELD_OFFSET(USB_AUDIO_CONTROL_INPUT_TERMINAL_DESCRIPTOR, wTerminalType) + sizeof(USHORT);
+            break;
+
+        case USB_AUDIO_OUTPUT_TERMINAL:
+            MinimumLength = FIELD_OFFSET(USB_AUDIO_CONTROL_OUTPUT_TERMINAL_DESCRIPTOR, bSourceID) + sizeof(UCHAR);
+            break;
+
+        case USB_AUDIO_FEATURE_UNIT:
+            MinimumLength = AudioVersion >= USB_AUDIO_VERSION_2
+                                ? FIELD_OFFSET(USB_AUDIO2_FEATURE_UNIT_DESCRIPTOR, bmaControls)
+                                : FIELD_OFFSET(USB_AUDIO_CONTROL_FEATURE_UNIT_DESCRIPTOR, bControlSize) + sizeof(UCHAR);
+            break;
+
+        case USB_AUDIO_MIXER_UNIT:
+        case USB_AUDIO_SELECTOR_UNIT:
+            if (Descriptor->bLength < 5)
+                return FALSE;
+            InputPins = Bytes[4];
+            SourceOffset = Bytes[2] == USB_AUDIO_MIXER_UNIT
+                               ? FIELD_OFFSET(USB_AUDIO_CONTROL_MIXER_UNIT_DESCRIPTOR, baSourceID)
+                               : FIELD_OFFSET(USB_AUDIO_CONTROL_SELECTOR_UNIT_DESCRIPTOR, baSourceID);
+            return Descriptor->bLength >= SourceOffset + InputPins;
+
+        case USB_AUDIO1_PROCESSING_UNIT:
+        case USB_AUDIO1_EXTENSION_UNIT:
+            MinimumLength = 8;
+            break;
+
+        default:
+            return TRUE;
+    }
+
+    return Descriptor->bLength >= MinimumLength;
+}
+
+static
+PUSB_COMMON_DESCRIPTOR
+UsbAudioScanControlDescriptors(
+    IN PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor,
+    IN PUSB_AUDIO_CONTROL_INTERFACE_HEADER_DESCRIPTOR Header,
+    IN PUCHAR Start)
+{
+    PUCHAR End = UsbAudioControlEnd(ConfigurationDescriptor, Header);
+    PUCHAR Cursor;
+    PUSB_COMMON_DESCRIPTOR Descriptor;
+    ULONG Remaining;
+
+    if (!End || Start < (PUCHAR)Header || Start > End)
+        return NULL;
+
+    for (Cursor = Start; Cursor < End;)
+    {
+        Remaining = (ULONG)(End - Cursor);
+        if (Remaining < 4)
+            return NULL;
+
+        Descriptor = (PUSB_COMMON_DESCRIPTOR)Cursor;
+        if (Descriptor->bLength < 4 || Descriptor->bLength > Remaining)
+            return NULL;
+
+        if (Descriptor->bDescriptorType == USB_AUDIO_CONTROL_TERMINAL_DESCRIPTOR_TYPE &&
+            UsbAudioControlEntityLengthValid(Descriptor, Header->bcdADC))
+        {
+            return Descriptor;
+        }
+
+        Cursor += Descriptor->bLength;
+    }
+
+    return NULL;
+}
+
+static
 PUSB_COMMON_DESCRIPTOR
 UsbAudioFindControlDescriptor(
     IN PUSB_CONFIGURATION_DESCRIPTOR ConfigurationDescriptor,
     IN PUSB_AUDIO_CONTROL_INTERFACE_HEADER_DESCRIPTOR Header)
 {
-    PUCHAR End = UsbAudioControlEnd(ConfigurationDescriptor, Header);
-
-    if (!End || End <= (PUCHAR)Header + Header->bLength)
+    if (!UsbAudioControlEnd(ConfigurationDescriptor, Header))
         return NULL;
 
-    return USBD_ParseDescriptors(Header,
-                                 (ULONG)(End - (PUCHAR)Header),
-                                 (PUCHAR)Header + Header->bLength,
-                                 USB_AUDIO_CONTROL_TERMINAL_DESCRIPTOR_TYPE);
+    return UsbAudioScanControlDescriptors(ConfigurationDescriptor,
+                                          Header,
+                                          (PUCHAR)Header + Header->bLength);
 }
 
 static
@@ -557,17 +649,15 @@ UsbAudioNextControlDescriptor(
     IN PUSB_AUDIO_CONTROL_INTERFACE_HEADER_DESCRIPTOR Header,
     IN PUSB_COMMON_DESCRIPTOR Current)
 {
-    PUCHAR End = UsbAudioControlEnd(ConfigurationDescriptor, Header);
-    PUCHAR Next;
-
-    if (!End || !Current || Current->bLength < 3)
+    if (!UsbAudioControlEnd(ConfigurationDescriptor, Header) ||
+        !Current || Current->bLength < 4)
+    {
         return NULL;
+    }
 
-    Next = (PUCHAR)Current + Current->bLength;
-    if (Next > End - 3)
-        return NULL;
-
-    return (PUSB_COMMON_DESCRIPTOR)Next;
+    return UsbAudioScanControlDescriptors(ConfigurationDescriptor,
+                                          Header,
+                                          (PUCHAR)Current + Current->bLength);
 }
 
 static
