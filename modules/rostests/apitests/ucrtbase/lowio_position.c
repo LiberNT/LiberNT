@@ -74,7 +74,8 @@ enum InvalidDescriptorOperation
 {
     InvalidFilelength,
     InvalidFilelength64,
-    InvalidDup
+    InvalidDup,
+    InvalidEof
 };
 
 static void ExpectInvalidDescriptor(const char *Name, enum InvalidDescriptorOperation Operation, int Fd)
@@ -86,6 +87,8 @@ static void ExpectInvalidDescriptor(const char *Name, enum InvalidDescriptorOper
         Result = _filelength(Fd);
     else if (Operation == InvalidFilelength64)
         Result = _filelengthi64(Fd);
+    else if (Operation == InvalidEof)
+        Result = _eof(Fd);
     else
         Result = _dup(Fd);
     ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
@@ -116,6 +119,7 @@ static void RunLowioPosition(void)
            "filelengthi64 failed\n");
         ResetState();
         ok(_telli64(Fd) == 2 && errno == 7 && DosError() == 8, "filelengthi64 position restore failed\n");
+
 
         ResetState();
         ok(_lseek(Fd, 0, SEEK_SET) == 0 && errno == 7 && DosError() == 8, "seek set failed\n");
@@ -167,6 +171,7 @@ static void RunLowioPosition(void)
         ExpectInvalidDescriptor("filelength", InvalidFilelength, -1);
         ExpectInvalidDescriptor("filelengthi64", InvalidFilelength64, -1);
         ExpectInvalidDescriptor("dup", InvalidDup, -1);
+        ExpectInvalidDescriptor("eof", InvalidEof, -1);
 
         ok(_lseeki64(Fd, 4, SEEK_SET) == 4, "dup initial seek failed\n");
         ResetState();
@@ -218,9 +223,41 @@ static void RunLowioPosition(void)
         ok(_setmode(Fd, 0) == -1 && errno == EINVAL && DosError() == 8 && InvalidParameters == 1,
            "setmode invalid mode failed\n");
         ResetState();
+        ok(_setmode(Fd, -1) == -1 && errno == EINVAL && DosError() == 8 && InvalidParameters == 1,
+           "setmode negative mode failed\n");
+        ResetState();
+        ok(_setmode(-1, _O_BINARY) == -1 && errno == EBADF && DosError() == 8 && InvalidParameters == 1,
+           "setmode invalid descriptor failed\n");
+        ResetState();
         ok(_setmode(Fd, _O_TEXT) == _O_BINARY && errno == 7 && DosError() == 8 &&
            InvalidParameters == 0, "setmode unchanged after invalid mode failed\n");
         ok(_close(Fd) == 0, "invalid mode file close failed\n");
+    }
+    DeleteFileA(ModePath);
+
+    /* Read-only and post-write length rows carried forward from the
+     * December transfer branch: _filelength tracks the size after a write
+     * and answers on a descriptor without write access. */
+    Fd = CreateFileWithBytes(ModePath, "abcdefghi", 9);
+    if (Fd >= 0)
+    {
+        ok(_lseeki64(Fd, 0, SEEK_END) == 9, "length end seek failed\n");
+        ResetState();
+        ok(_write(Fd, "j", 1) == 1 && errno == 7 && DosError() == 8, "length write failed\n");
+        ResetState();
+        ok(_filelength(Fd) == 10 && errno == 7 && DosError() == 8 && InvalidParameters == 0,
+           "filelength after write failed\n");
+        ok(_close(Fd) == 0, "length file close failed\n");
+
+        Fd = _open(ModePath, _O_RDONLY | _O_BINARY);
+        ok(Fd >= 0, "read-only length open failed with errno %d\n", errno);
+        if (Fd >= 0)
+        {
+            ResetState();
+            ok(_filelength(Fd) == 10 && errno == 7 && DosError() == 8 && InvalidParameters == 0,
+               "filelength on read-only descriptor failed\n");
+            ok(_close(Fd) == 0, "read-only length close failed\n");
+        }
     }
     DeleteFileA(ModePath);
 
