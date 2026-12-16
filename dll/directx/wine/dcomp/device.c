@@ -2502,12 +2502,20 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetHeight(IDCompositionVisual *ifa
 
 static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeOffsetX(IDCompositionVisual *iface, float offset)
 {
+    TRACE("iface %p, offset %.8e.\n", iface, offset);
+    if (!offset)
+        return S_OK;
+    /* TODO: move the visual by a part of the size of its parent */
     FIXME("iface %p, offset %.8e stub!\n", iface, offset);
     return E_NOTIMPL;
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeOffsetY(IDCompositionVisual *iface, float offset)
 {
+    TRACE("iface %p, offset %.8e.\n", iface, offset);
+    if (!offset)
+        return S_OK;
+    /* TODO: move the visual by a part of the size of its parent */
     FIXME("iface %p, offset %.8e stub!\n", iface, offset);
     return E_NOTIMPL;
 }
