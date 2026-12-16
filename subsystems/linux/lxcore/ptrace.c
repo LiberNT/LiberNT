@@ -1135,7 +1135,7 @@ LxPtraceAccessMemory(
 
     if (!NT_SUCCESS(PsLookupProcessByProcessId(ULongToHandle(Target->Mm->NtPid), &EProcess)))
         return -LX_ESRCH;
-    Result = LxMmForceAccess(Target, EProcess, Address, Buffer, Length, Write);
+    Result = LxMmForceAccess(Target, EProcess, Address, Buffer, Length, Write, NULL);
     ObDereferenceObject(EProcess);
     return Result;
 }

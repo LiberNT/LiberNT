@@ -2355,7 +2355,7 @@ LxPidMemTransfer(
     PUCHAR Page;
     LONG64 Result = 0;
 
-    if ((Target == NULL) || Target->Exited)
+    if ((Target == NULL) || Target->Exited || (ReadNoFence(&Target->ExecSequence) != File->PidExecSequence))
         return 0;
     if (!NT_SUCCESS(PsLookupProcessByProcessId(ULongToHandle(Target->Mm->NtPid), &EProcess)))
         return 0;
@@ -2373,11 +2373,11 @@ LxPidMemTransfer(
         {
             Result = LxCopyFromUser(Page, Buffer + Done, Size);
             if (Result == 0)
-                Result = LxMmForceAccess(Target, EProcess, Address + Done, Page, Size, TRUE);
+                Result = LxMmForceAccess(Target, EProcess, Address + Done, Page, Size, TRUE, &File->PidExecSequence);
         }
         else
         {
-            Result = LxMmForceAccess(Target, EProcess, Address + Done, Page, Size, FALSE);
+            Result = LxMmForceAccess(Target, EProcess, Address + Done, Page, Size, FALSE, &File->PidExecSequence);
             if (Result == 0)
                 Result = LxCopyToUser(Buffer + Done, Page, Size);
         }
@@ -2387,6 +2387,8 @@ LxPidMemTransfer(
     }
     LxFree(Page);
     ObDereferenceObject(EProcess);
+    if (Result > 0)
+        Result = 0;
     if (Done == 0)
         return Result;
     if (Offset != NULL)
@@ -2461,6 +2463,7 @@ LxPidMemOpen(
     }
     File->Mode = 0600;
     File->PidProcess = Target;
+    File->PidExecSequence = ReadNoFence(&Target->ExecSequence);
     *Result = File;
     return 0;
 }

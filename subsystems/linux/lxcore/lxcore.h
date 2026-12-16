@@ -314,6 +314,7 @@ struct _LX_FILE
     PLX_EVENT_SOURCE EventSource;
     LONG64 EventSeen;
     PLX_PROCESS PidProcess;
+    LONG PidExecSequence;
     struct _LX_FILE_ASYNC *Async;
     LONG PathGeneration;
     PLX_NS MountsNs;
@@ -652,6 +653,7 @@ struct _LX_PROCESS
     BOOLEAN OwnerGone;
     volatile LONG VmUsers;
     PVOID ExeDeny;
+    volatile LONG ExecSequence;
     ULONG CoreFilter;
     LX_SIGACTION SigAction[LX_NSIG];
     LIST_ENTRY Children;
@@ -1641,7 +1643,8 @@ LONG64 LxMmMapHugeSection(_In_ PLX_PROCESS Process, _In_ PLX_FILE File, _In_ ULO
 LONG LxMmDetachSection(_In_ PLX_PROCESS Process, _In_ ULONG64 Address);
 LONG LxMmPrepareRemote(_In_ PLX_PROCESS Process, _In_ PEPROCESS EProcess, _In_ ULONG64 Address, _In_ ULONG64 Length, _In_ BOOLEAN Write);
 LONG LxMmForceAccess(_In_ PLX_PROCESS Process, _In_ PEPROCESS EProcess, _In_ ULONG64 Address,
-                     _Inout_updates_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN Write);
+                     _Inout_updates_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN Write,
+                     _In_opt_ PLONG ExecSequence);
 VOID LxIpcShmVmaOpen(_In_ PVOID Section);
 VOID LxIpcShmVmaClose(_In_ PVOID Section);
 VOID LxIpcProcessExit(_In_ PLX_PROCESS Process);
