@@ -44,7 +44,7 @@ BOOL AllocAndGetEntityArray(
        a entry is added during calling a second call will be done.
        To prevent a endless-loop because of memory corruption literation
        count will be limited to 4 loops. */
-    for (callsLeft = 4; callsLeft > 0; callsLeft++)
+    for (callsLeft = 4; callsLeft > 0; callsLeft--)
     {
         /* maybe free old buffer ... */
         if (outBuf != NULL)
@@ -86,6 +86,9 @@ BOOL AllocAndGetEntityArray(
             result = TRUE;
             break;
         }
+
+        HeapFree(hHeap, 0, outBuf);
+        outBuf = NULL;
     }
 
     if (result)
