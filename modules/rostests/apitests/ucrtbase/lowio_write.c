@@ -12,6 +12,17 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+static unsigned InvalidParameters;
+
+static void __cdecl CountInvalidParameter(const wchar_t *Expression,
+                                          const wchar_t *Function,
+                                          const wchar_t *File,
+                                          unsigned Line,
+                                          uintptr_t Reserved)
+{
+    ++InvalidParameters;
+}
+
 static unsigned long DosError(void)
 {
     unsigned long Value = 0;
@@ -23,6 +34,7 @@ static void ResetState(void)
 {
     errno = 7;
     _set_doserrno(8);
+    InvalidParameters = 0;
 }
 
 static int FileBytesEqual(const char *Path, const unsigned char *Expected, size_t Count)
@@ -68,6 +80,7 @@ static void Lowio_writeBody(void)
     static const unsigned char BinaryBytes[] = { 'a', '\n' };
     static const unsigned char TextBytes[] = { 'a', '\r', '\n' };
     const char *Path = "lw_write_valid.tmp";
+    _invalid_parameter_handler OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
     int Fd;
 
     RunWriteMode(_O_BINARY, BinaryBytes, sizeof(BinaryBytes), "binary");
@@ -91,6 +104,26 @@ static void Lowio_writeBody(void)
         ok(_close(Fd) == 0, "read-only close failed\n");
     }
     DeleteFileA(Path);
+
+    /* Fault rows carried forward from the December transfer branch. */
+    DeleteFileA(Path);
+    Fd = _open(Path, _O_BINARY | _O_CREAT | _O_TRUNC | _O_RDWR, _S_IREAD | _S_IWRITE);
+    ok(Fd >= 0, "fault open failed\n");
+    if (Fd >= 0)
+    {
+        int Result;
+
+        ResetState();
+        Result = _write(Fd, NULL, 0);
+        ok(Result == 0 && errno == 7 && DosError() == 8, "zero-length null write failed\n");
+        ResetState();
+        Result = _write(Fd, NULL, 1);
+        ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
+           "null buffer write failed\n");
+        ok(_close(Fd) == 0, "fault close failed\n");
+    }
+    DeleteFileA(Path);
+    _set_invalid_parameter_handler(OldHandler);
 }
 
 static void RunInPrivateDirectory(void (*Body)(void), const char *Tag)
