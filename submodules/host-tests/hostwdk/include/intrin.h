@@ -86,6 +86,16 @@
 #define __cpuidex HostIntrinsic__cpuidex
 #define __invlpg HostIntrinsic__invlpg
 #define __wbinvd HostIntrinsic__wbinvd
+#define __readdr HostIntrinsic__readdr
+#define __writedr HostIntrinsic__writedr
+#define __lidt HostIntrinsic__lidt
+#define __sidt HostIntrinsic__sidt
+#define _lgdt HostIntrinsic_lgdt
+#define _sgdt HostIntrinsic_sgdt
+#define _mm_mfence HostIntrinsic_mm_mfence
+#define _mm_lfence HostIntrinsic_mm_lfence
+#define _mm_sfence HostIntrinsic_mm_sfence
+#define _mm_clflush HostIntrinsic_mm_clflush
 #define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
@@ -197,6 +207,16 @@ VOID __cpuid(int CpuInfo[4], int Function);
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction);
 VOID __invlpg(PVOID Address);
 VOID __wbinvd(VOID);
+unsigned __int64 __readdr(unsigned int DebugRegister);
+void __writedr(unsigned int DebugRegister, unsigned __int64 Value);
+void __lidt(void *Source);
+void __sidt(void *Destination);
+void _lgdt(void *Source);
+void _sgdt(void *Destination);
+void _mm_mfence(void);
+void _mm_lfence(void);
+void _mm_sfence(void);
+void _mm_clflush(void const *Address);
 VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
