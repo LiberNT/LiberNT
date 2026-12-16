@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#include <bootvolume.h>
 
 /* The writer keeps up to two 128 KB reserve steps of zeroes past what it has written */
 #define LOG_TAIL_BYTES (1024 * 1024)
@@ -23,7 +24,6 @@ GetBootLogName(
     UNICODE_STRING Target;
     HANDLE Link;
     NTSTATUS Status;
-    USHORT Index;
 
     InitializeObjectAttributes(&ObjectAttributes, &SystemRoot,
                                OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
@@ -49,12 +49,13 @@ GetBootLogName(
         return Status;
     }
 
-    for (Index = Target.Length / sizeof(WCHAR); Index > 0; Index--)
+    Name->Length = BootVolumeRootLength(&Target);
+    if (Name->Length == 0)
     {
-        if (Target.Buffer[Index - 1] == L'\\') break;
+        ExFreePoolWithTag(Name->Buffer, 'LBmK');
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
-    Name->Length = Index * sizeof(WCHAR);
     return RtlAppendUnicodeToString(Name, L"lastboot.log");
 }
 
@@ -412,6 +413,34 @@ CheckReleasedOnLock(
     ZwClose(Watch);
 }
 
+static
+VOID
+CheckBootVolumeRoot(VOID)
+{
+    static const struct
+    {
+        UNICODE_STRING Target;
+        UNICODE_STRING Root;
+    } Tests[] =
+    {
+#define DEVICE L"\\ArcName\\multi(0)disk(0)rdisk(0)partition(2)"
+        { RTL_CONSTANT_STRING(DEVICE L"\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\OS\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\A\\B\\WinX"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+#undef DEVICE
+    };
+    UNICODE_STRING Root;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
+    {
+        Root = Tests[Index].Target;
+        Root.Length = BootVolumeRootLength(&Tests[Index].Target);
+        ok(RtlEqualUnicodeString(&Root, &Tests[Index].Root, FALSE), "%wZ: the volume root is %wZ\n",
+           &Tests[Index].Target, &Root);
+    }
+}
+
 START_TEST(KdBootLog)
 {
     UNICODE_STRING Name, Previous;
@@ -420,6 +449,8 @@ START_TEST(KdBootLog)
     NTSTATUS Status, DisableStatus, OpenStatus = STATUS_UNSUCCESSFUL, QuietOpenStatus = STATUS_UNSUCCESSFUL;
     BOOLEAN Found = FALSE, Stamped = FALSE, QuietFound = FALSE, QuietStamped = FALSE;
     ULONG Try, Count = 0, QuietCount = 0;
+
+    CheckBootVolumeRoot();
 
     Status = GetFilePortName(&Name);
     if (Status == STATUS_NOT_SUPPORTED)
