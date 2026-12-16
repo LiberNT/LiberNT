@@ -845,7 +845,11 @@ KdIpInput(
     DestinationPort = KdNetGet16(Udp + 2);
     if (KdNetBroadcasting && DestinationPort == KDNET_BROADCAST_INPUT_PORT)
     {
-        KdSessionBroadcastInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
+        const UCHAR *Input;
+        ULONG InputLength;
+
+        if (KdNetInputForThisNic(Frame, KdNicAddress, Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE, &Input, &InputLength))
+            KdSessionBroadcastInput(Input, InputLength);
         return;
     }
 

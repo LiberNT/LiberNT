@@ -31,6 +31,7 @@ add_executable(dxgi_apitest
     gpu_priority.cpp
     kmt_outputdupl.cpp
     offer_resources.cpp
+    output_desc.cpp
     output_rules.cpp
     feature_support.cpp
     share_rules.cpp

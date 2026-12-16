@@ -1053,14 +1053,27 @@ static BOOL d2d_combine_result_inside(const struct d2d_combine_context *ctx, D2D
 }
 
 /* Result outlines run with the result on their right (clockwise on screen) and holes the other way. */
-static BOOL d2d_combine_result_on_right(const struct d2d_combine_context *ctx, D2D1_COMBINE_MODE mode,
-        const struct d2d_combine_piece *piece)
+static BOOL d2d_combine_result_beside(const struct d2d_combine_context *ctx, D2D1_COMBINE_MODE mode,
+        const struct d2d_combine_piece *piece, double side)
 {
     double dx = piece->x1 - piece->x0, dy = piece->y1 - piece->y0, len = sqrt(dx * dx + dy * dy);
-    double offset = min(ctx->epsilon * 10.0, len / 4.0);
+    double offset = side * min(ctx->epsilon * 10.0, len / 4.0);
 
     return d2d_combine_result_inside(ctx, mode, (piece->x0 + piece->x1) / 2.0 - dy / len * offset,
             (piece->y0 + piece->y1) / 2.0 + dx / len * offset);
+}
+
+static BOOL d2d_combine_result_on_right(const struct d2d_combine_context *ctx, D2D1_COMBINE_MODE mode,
+        const struct d2d_combine_piece *piece)
+{
+    return d2d_combine_result_beside(ctx, mode, piece, 1.0);
+}
+
+/* A figure with the winding fill mode may cross itself without a boundary there */
+static BOOL d2d_combine_result_on_both_sides(const struct d2d_combine_context *ctx, D2D1_COMBINE_MODE mode,
+        const struct d2d_combine_piece *piece)
+{
+    return d2d_combine_result_beside(ctx, mode, piece, 1.0) && d2d_combine_result_beside(ctx, mode, piece, -1.0);
 }
 
 static BOOL d2d_combine_add_piece(struct d2d_combine_context *ctx, double x0, double y0, double x1, double y1)
@@ -1171,25 +1184,12 @@ static void d2d_combine_emit(struct d2d_combine_context *ctx, BOOL hollow, ID2D1
     free(points);
 }
 
-HRESULT d2d_geometry_combine(ID2D1Geometry *geometry, ID2D1Geometry *other, D2D1_COMBINE_MODE mode,
-        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+static HRESULT d2d_flat_combine(struct d2d_flat_sink flat[2], D2D1_COMBINE_MODE mode, ID2D1SimplifiedGeometrySink *sink)
 {
     struct d2d_combine_context ctx;
-    struct d2d_flat_sink flat[2];
     double extent = 1.0;
     BOOL ok = TRUE;
     size_t i, j, kept;
-    HRESULT hr;
-
-    if (!other || !sink || mode > D2D1_COMBINE_MODE_EXCLUDE)
-        return E_INVALIDARG;
-    if (FAILED(hr = d2d_geometry_flatten(geometry, NULL, tolerance, &flat[0])))
-        return hr;
-    if (FAILED(hr = d2d_geometry_flatten(other, transform, tolerance, &flat[1])))
-    {
-        d2d_flat_sink_cleanup(&flat[0]);
-        return hr;
-    }
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.fill_mode[0] = flat[0].fill_mode;
@@ -1231,7 +1231,7 @@ HRESULT d2d_geometry_combine(ID2D1Geometry *geometry, ID2D1Geometry *other, D2D1
             struct d2d_combine_piece piece = ctx.pieces[j];
             enum d2d_combine_keep keep = d2d_combine_classify(&ctx, mode, &piece, edge->owner);
 
-            if (keep == D2D_COMBINE_DROP)
+            if (keep == D2D_COMBINE_DROP || (keep == D2D_COMBINE_KEEP && d2d_combine_result_on_both_sides(&ctx, mode, &piece)))
                 continue;
             piece.hollow = keep == D2D_COMBINE_KEEP_HOLLOW;
             if (piece.hollow || !d2d_combine_result_on_right(&ctx, mode, &piece))
@@ -1257,4 +1257,130 @@ HRESULT d2d_geometry_combine(ID2D1Geometry *geometry, ID2D1Geometry *other, D2D1
     free(ctx.edges);
     free(ctx.pieces);
     return ok ? S_OK : E_OUTOFMEMORY;
+}
+
+HRESULT d2d_geometry_combine(ID2D1Geometry *geometry, ID2D1Geometry *other, D2D1_COMBINE_MODE mode,
+        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
+{
+    struct d2d_flat_sink flat[2];
+    HRESULT hr;
+
+    if (!other || !sink || mode > D2D1_COMBINE_MODE_EXCLUDE)
+        return E_INVALIDARG;
+    if (FAILED(hr = d2d_geometry_flatten(geometry, NULL, tolerance, &flat[0])))
+        return hr;
+    if (FAILED(hr = d2d_geometry_flatten(other, transform, tolerance, &flat[1])))
+    {
+        d2d_flat_sink_cleanup(&flat[0]);
+        return hr;
+    }
+    return d2d_flat_combine(flat, mode, sink);
+}
+
+/* The outline of a geometry is its union with nothing */
+HRESULT d2d_geometry_outline(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+        ID2D1SimplifiedGeometrySink *sink)
+{
+    struct d2d_flat_sink flat[2];
+    HRESULT hr;
+
+    if (!sink)
+        return E_INVALIDARG;
+    if (FAILED(hr = d2d_geometry_flatten(geometry, transform, tolerance, &flat[0])))
+        return hr;
+    memset(&flat[1], 0, sizeof(flat[1]));
+    return d2d_flat_combine(flat, D2D1_COMBINE_MODE_UNION, sink);
+}
+
+/* The direction of a curve at a point of its chords */
+static void d2d_flat_point_direction(const struct d2d_flat_point *point, BOOL leaving, double *x, double *y)
+{
+    double ax, ay, bx, by;
+
+    if (!point->smooth)
+    {
+        d2d_unit(leaving ? point->out : point->in, x, y);
+        return;
+    }
+    d2d_unit(point->in, &ax, &ay);
+    d2d_unit(point->out, &bx, &by);
+    *x = 0.5 * (ax + bx);
+    *y = 0.5 * (ay + by);
+}
+
+/* Goes along all figures up to a length, or to the end. Returns the length of the way. */
+static double d2d_flat_walk(const struct d2d_flat_sink *flat, double length, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
+{
+    double total = 0.0, step, dx, dy, f;
+    size_t i, j, count;
+
+    for (i = 0; i < flat->figure_count; ++i)
+    {
+        const struct d2d_flat_figure *figure = &flat->figures[i];
+
+        count = figure->count - (figure->closed ? 0 : 1);
+        for (j = 0; j < count; ++j)
+        {
+            const struct d2d_flat_point *from = &figure->points[j], *to = &figure->points[(j + 1) % figure->count];
+            const D2D1_POINT_2F *a = &from->p, *b = &to->p;
+            double x0, y0, x1, y1, size;
+
+            dx = (double)b->x - a->x;
+            dy = (double)b->y - a->y;
+            step = sqrt(dx * dx + dy * dy);
+            if (step == 0.0)
+                continue;
+            f = min((length - total) / step, 1.0);
+            if (point)
+                d2d_point_set(point, (float)(a->x + dx * f), (float)(a->y + dy * f));
+            if (tangent)
+            {
+                d2d_flat_point_direction(from, TRUE, &x0, &y0);
+                d2d_flat_point_direction(to, FALSE, &x1, &y1);
+                x0 += (x1 - x0) * f;
+                y0 += (y1 - y0) * f;
+                if ((size = sqrt(x0 * x0 + y0 * y0)) > 0.0)
+                    d2d_point_set(tangent, (float)(x0 / size), (float)(y0 / size));
+                else
+                    d2d_point_set(tangent, (float)(dx / step), (float)(dy / step));
+            }
+            if (total + step >= length)
+                return length;
+            total += step;
+        }
+    }
+    return total;
+}
+
+HRESULT d2d_geometry_compute_length(ID2D1Geometry *geometry, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+        float *length)
+{
+    struct d2d_flat_sink flat;
+    HRESULT hr;
+
+    *length = 0.0f;
+    if (FAILED(hr = d2d_geometry_flatten(geometry, transform, tolerance, &flat)))
+        return hr;
+    *length = (float)d2d_flat_walk(&flat, INFINITY, NULL, NULL);
+    d2d_flat_sink_cleanup(&flat);
+    return S_OK;
+}
+
+HRESULT d2d_geometry_compute_point_at_length(ID2D1Geometry *geometry, float length, const D2D1_MATRIX_3X2_F *transform,
+        float tolerance, D2D1_POINT_2F *point, D2D1_POINT_2F *tangent)
+{
+    struct d2d_flat_sink flat;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_geometry_flatten(geometry, transform, tolerance, &flat)))
+        return hr;
+    if (point)
+        d2d_point_set(point, NAN, NAN);
+    if (tangent)
+        d2d_point_set(tangent, NAN, NAN);
+    if (flat.figure_count && point)
+        *point = flat.figures[0].points[0].p;
+    d2d_flat_walk(&flat, max(length, 0.0f), point, tangent);
+    d2d_flat_sink_cleanup(&flat);
+    return S_OK;
 }

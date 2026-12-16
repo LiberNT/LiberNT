@@ -37,9 +37,7 @@ where `FILE` contains:
 {"version":2,"variables":[{"name":"XhciPci","guid":"cd7cc258-31db-22e6-9f22-63b0b8eed6b5","attr":7,"data":"01000000"},{"name":"SystemTableMode","guid":"cd7cc258-31db-22e6-9f22-63b0b8eed6b5","attr":7,"data":"01000000"},{"name":"RamLimitTo3GB","guid":"cd7cc258-31db-22e6-9f22-63b0b8eed6b5","attr":7,"data":"00000000"}]}
 ```
 
-The [firmware-default regression](../../../submodules/host-tests/bootloader/rpi4-firmware-default-test.py)
-checks the selected firmware and its authenticated variable-store format against
-EDK2's [VariableFormat.h](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/VariableFormat.h)
+The authenticated variable-store format follows EDK2's [VariableFormat.h](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/VariableFormat.h)
 and [SystemNvDataGuid.h](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/SystemNvDataGuid.h).
 Resetting UEFI settings can restore the upstream defaults (XHCI, ACPI only and
 the 3 GB limit); select these settings again if that happens.
@@ -88,16 +86,7 @@ range. Both KMDF resource callbacks are registered, as required by
 No descriptors are added, so the removal callback leaves the assigned lists
 unchanged.
 
-The [power regression](../../../submodules/host-tests/dxgkrnl/v3d42-power-test.py)
-executes the transport and V3D power/reset implementation under a firmware
-model. It covers competing clients, an in-flight close, response theft by the
-old DPC, late replies, failure cleanup and RPIQ startup with the firmware's
-mailbox resource, including KMDF's actual callback-registration validation.
 Hardware validation is still required.
-When the ARM64 miniport has been built, the
-[load regression](../../../submodules/host-tests/dxgkrnl/v3d42-mailbox-load-test.py)
-also checks the actual driver imports and kernel-library entry points and runs
-the service loader's existing-image path to keep RPIQ's DriverEntry reachable.
 
 ## 32-bit firmware
 
