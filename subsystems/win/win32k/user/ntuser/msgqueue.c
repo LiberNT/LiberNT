@@ -521,6 +521,11 @@ MsqWakeQueue(PTHREADINFO pti, DWORD MessageBits, BOOL KeyEvent)
    BOOLEAN bDom0 = UserDomainLockExclusive(DLT_QUEUE);
    pti->pcti->fsWakeBits |= MessageBits;
    pti->pcti->fsChangeBits |= MessageBits;
+   if (MessageBits & QS_EVENT)
+   {
+      pti->pcti->fsWakeBits |= QS_SENDMESSAGE;
+      pti->pcti->fsChangeBits |= QS_SENDMESSAGE;
+   }
 
    // Start bit accounting to help clear the main set of bits.
    if (MessageBits & QS_KEY)
@@ -605,7 +610,8 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
    }
    if (MessageBits & QS_SENDMESSAGE)
    {
-      if (--pti->nCntsQBits[QSRosSendMessage] == 0) ClrMask |= QS_SENDMESSAGE;
+      ASSERT(pti->nCntsQBits[QSRosSendMessage] != 0);
+      if (--pti->nCntsQBits[QSRosSendMessage] == 0 && pti->nCntsQBits[QSRosEvent] == 0) ClrMask |= QS_SENDMESSAGE;
    }
    if (MessageBits & QS_HOTKEY)
    {
@@ -613,7 +619,12 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
    }
    if (MessageBits & QS_EVENT)
    {
-      if (--pti->nCntsQBits[QSRosEvent] == 0) ClrMask |= QS_EVENT;
+      ASSERT(pti->nCntsQBits[QSRosEvent] != 0);
+      if (--pti->nCntsQBits[QSRosEvent] == 0)
+      {
+         ClrMask |= QS_EVENT;
+         if (pti->nCntsQBits[QSRosSendMessage] == 0) ClrMask |= QS_SENDMESSAGE;
+      }
    }
    if (MessageBits & QS_RAWINPUT)
    {

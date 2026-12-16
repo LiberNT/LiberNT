@@ -85,6 +85,7 @@ list(APPEND SOURCE
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
+    ForegroundEventWake.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
