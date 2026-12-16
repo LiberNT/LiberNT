@@ -20,3 +20,4 @@ host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx0
 host_c_test(NAME usb.usbhub_pdo_list SOURCE t_usbhub_pdo_list.c COMPONENT usbhub)
 host_c_test(NAME usb.usbport_failed_start SOURCE t_usbport_failed_start.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_capture_urb SOURCE t_usbaudio_capture_urb.c COMPONENT usbaudio)
+host_c_test(NAME usb.usbaudio_control_length SOURCE t_usbaudio_control_length.c COMPONENT usbaudio)
