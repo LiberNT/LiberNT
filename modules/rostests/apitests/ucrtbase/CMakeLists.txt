@@ -338,6 +338,7 @@ list(APPEND SOURCE
     lowio_pipe_binary.c
     lowio_pipe_text.c
     lowio_dup.c
+    lowio_dup2.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
