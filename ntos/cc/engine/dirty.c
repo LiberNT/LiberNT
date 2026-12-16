@@ -200,20 +200,42 @@ CcDirtyTake(
     _In_ ULONG64 Start,
     _In_ ULONG64 End,
     _In_ ULONG MaximumPages,
-    _Out_opt_ PBOOLEAN SlotPresent)
+    _Out_opt_ PBOOLEAN SlotPresent,
+    _Inout_opt_ NTSTATUS *PinStatus)
 {
     PCC_SLOT Slot;
     ULONG64 Bits = 0;
+    KIRQL BcbIrql = 0;
     LONG64 Taken = 0;
     LONG64 Before = 0;
     KIRQL OldIrql;
 
+    if (PinStatus != NULL)
+        CC_LOCK_ACQUIRE(&Map->BcbLock, &BcbIrql);
     CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
 
     Slot = CcMapSlot(Map, Number, FALSE);
     if (Slot != NULL)
     {
         Bits = Slot->DirtyMap & CcDirtySlotBits(Number, Start, End);
+
+        if (PinStatus != NULL && CC_POPCOUNT64(Bits) > MaximumPages)
+        {
+            PLIST_ENTRY Entry;
+
+            for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+            {
+                PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+                ULONG64 Pinned;
+
+                if (Bcb->PinCount == 0)
+                    continue;
+                Pinned = Bits & CcDirtySlotBits(Number, Bcb->FileOffset, Bcb->BeyondLastByte);
+                if (Pinned != 0 && NT_SUCCESS(*PinStatus))
+                    *PinStatus = STATUS_CANT_WAIT;
+                Bits &= ~Pinned;
+            }
+        }
 
         while (CC_POPCOUNT64(Bits) > MaximumPages)
             Bits &= Bits - 1;
@@ -225,6 +247,9 @@ CcDirtyTake(
     }
 
     CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+
+    if (PinStatus != NULL)
+        CC_LOCK_RELEASE(&Map->BcbLock, BcbIrql);
 
     if (SlotPresent != NULL)
         *SlotPresent = (Slot != NULL);
@@ -309,34 +334,49 @@ CcDirtyFlushBatch(
     CC_ASSERT(Batch->End > Start && Batch->End - Start <= (ULONG64)CC_FLUSH_BATCH_VIEWS * CC_VIEW_SIZE);
     CC_ASSERT(Batch->End - Start == (ULONG64)Batch->Pages << PAGE_SHIFT);
 
-    Status = STATUS_SUCCESS;
-    if (Batch->LogRoutine != NULL)
-        Status = CcBcbBeginWrite(Map, Start, Batch->End, Batch->LogRoutine, Batch->LogContext, &Batch->LoggedLsn);
-
-    if (NT_SUCCESS(Status))
+    while (Start < Batch->End)
     {
-        Status = Map->Ops.Flush(Map->Context, Start, (ULONG)(Batch->End - Start));
+        ULONG64 End = Batch->End;
+        ULONG Pages;
+
+        Status = STATUS_SUCCESS;
         if (Batch->LogRoutine != NULL)
-            CcBcbEndWrite(Map);
+            Status = CcBcbBeginWrite(Map, Start, &End, Batch->LogRoutine, Batch->LogContext, &Batch->LoggedLsn);
+
+        CC_ASSERT(Start < End && End <= Batch->End && (End & (PAGE_SIZE - 1)) == 0);
+        Pages = (ULONG)((End - Start) >> PAGE_SHIFT);
+        if (NT_SUCCESS(Status))
+        {
+            Status = Map->Ops.Flush(Map->Context, Start, (ULONG)(End - Start));
+            if (Batch->LogRoutine != NULL)
+                CcBcbEndWrite(Map);
+            CC_ATOMIC_ADD64(&Cache->FlushCalls, 1);
+        }
+
+        if (!NT_SUCCESS(Status))
+        {
+            for (i = 0; i < Batch->Count; i++)
+            {
+                ULONG64 Bits = Batch->Bits[i] & CcDirtySlotBits(Batch->Number[i], Start, End);
+
+                if (Bits != 0)
+                    CcDirtyRestore(Map, Batch->Number[i], Bits);
+            }
+            if (NT_SUCCESS(*FirstError) || *FirstError == STATUS_CANT_WAIT)
+                *FirstError = Status;
+        }
+        else
+        {
+            *Flushed += Pages;
+            CC_ATOMIC_ADD64(&Cache->PagesFlushed, Pages);
+        }
+        Start = End;
     }
+
     for (i = Batch->Count; i-- > 0;)
     {
         CC_RESOURCE_RELEASE(&Batch->Range[i].View->IoResource);
         CcViewRelease(&Batch->Range[i]);
-    }
-    CC_ATOMIC_ADD64(&Cache->FlushCalls, 1);
-
-    if (!NT_SUCCESS(Status))
-    {
-        for (i = 0; i < Batch->Count; i++)
-            CcDirtyRestore(Map, Batch->Number[i], Batch->Bits[i]);
-        if (NT_SUCCESS(*FirstError))
-            *FirstError = Status;
-    }
-    else
-    {
-        *Flushed += Batch->Pages;
-        CC_ATOMIC_ADD64(&Cache->PagesFlushed, Batch->Pages);
     }
 
     Batch->Count = 0;
@@ -379,7 +419,9 @@ CcDirtyFlushHeld(
          Number++)
     {
         BOOLEAN Present;
-        ULONG64 Bits = CcDirtyTake(Map, Number, FileOffset, End, MaximumPages - Flushed - Batch.Pages, &Present);
+        ULONG Remaining = MaximumPages - Flushed - Batch.Pages;
+        ULONG64 Bits = CcDirtyTake(Map, Number, FileOffset, End, Remaining, &Present,
+                                   LogRoutine != NULL && Remaining < CC_VIEW_PAGES ? &FirstError : NULL);
         ULONG Page = 0;
 
         if (!Present)
@@ -428,7 +470,7 @@ CcDirtyFlushHeld(
             {
                 CC_ATOMIC_ADD64(&Cache->FlushCalls, 1);
                 CcDirtyRestore(Map, Number, RunBits);
-                if (NT_SUCCESS(FirstError))
+                if (NT_SUCCESS(FirstError) || FirstError == STATUS_CANT_WAIT)
                     FirstError = Status;
                 continue;
             }
@@ -534,7 +576,7 @@ CcDirtyDiscard(
     {
         BOOLEAN Present;
 
-        CcDirtyTake(Map, Number, Start, End, 64, &Present);
+        CcDirtyTake(Map, Number, Start, End, 64, &Present, NULL);
         if (!Present)
             Number |= CC_LEAF_MASK;
     }

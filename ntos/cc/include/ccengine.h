@@ -260,7 +260,7 @@ VOID CcBcbFailFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _
                     _In_ ULONG64 LoggedLsn);
 VOID CcBcbDiscard(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbRangeBusy(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
-NTSTATUS CcBcbBeginWrite(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End,
+NTSTATUS CcBcbBeginWrite(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _Inout_ PULONG64 WriteEnd,
                          _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext, _Inout_ PULONG64 LoggedLsn);
 VOID CcBcbEndWrite(_Inout_ PCC_MAP Map);
 typedef VOID (*PCC_DIRTY_BCB_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG Length,

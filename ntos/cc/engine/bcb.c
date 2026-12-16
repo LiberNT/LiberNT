@@ -735,11 +735,12 @@ NTSTATUS
 CcBcbBeginWrite(
     _Inout_ PCC_MAP Map,
     _In_ ULONG64 Start,
-    _In_ ULONG64 End,
+    _Inout_ PULONG64 WriteEnd,
     _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
     _In_opt_ PVOID LogContext,
     _Inout_ PULONG64 LoggedLsn)
 {
+    ULONG64 End = *WriteEnd;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
@@ -760,15 +761,31 @@ CcBcbBeginWrite(
                 continue;
             if (Bcb->PinCount != 0)
             {
-                CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
-                return STATUS_CANT_WAIT;
+                ULONG64 First = Bcb->FileOffset & ~((ULONG64)PAGE_SIZE - 1);
+
+                if (First <= Start)
+                {
+                    ULONG64 Last = (Bcb->BeyondLastByte - 1) & ~((ULONG64)PAGE_SIZE - 1);
+
+                    *WriteEnd = Last >= End ? End : Last + PAGE_SIZE;
+                    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+                    return STATUS_CANT_WAIT;
+                }
+                End = First;
+                break;
             }
             if (Bcb->Dirty && Bcb->NewestLsn > Newest)
                 Newest = Bcb->NewestLsn;
         }
 
+        if (Entry != &Map->BcbList)
+        {
+            CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+            continue;
+        }
         if (Newest == *LoggedLsn)
         {
+            *WriteEnd = End;
             Map->WriteStart = Start;
             Map->WriteEnd = End;
             CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);

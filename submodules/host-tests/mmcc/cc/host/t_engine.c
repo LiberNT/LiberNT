@@ -860,6 +860,101 @@ Release:
     FileDestroy(&File);
 }
 
+typedef struct _PIN_ON_LOG
+{
+    FLUSH_LOG Log;
+    PCC_BCB Bcb;
+} PIN_ON_LOG;
+
+static
+VOID
+PinOnLog(PVOID Context, ULONG64 Lsn)
+{
+    PIN_ON_LOG *Pin = Context;
+
+    RecordFlushLog(&Pin->Log, Lsn);
+    if (Pin->Log.Count == 1)
+    {
+        CHECK(CcBcbPin(Pin->Bcb));
+        *(PUCHAR)Pin->Bcb->BaseAddress = 0x77;
+        Pin->Log.File->MarkDirtyFailuresLeft = 1;
+        CHECK(CcBcbSetDirty(Pin->Bcb, 650) == STATUS_NO_MEMORY);
+    }
+}
+
+static
+void
+TestFlushAroundPin(void)
+{
+    TEST_FILE File;
+    CC_CACHE Cache;
+    CC_MAP Map;
+    FLUSH_LOG Log = { 0 };
+    PCC_BCB Held;
+    PIN_ON_LOG Pin = { 0 };
+    BOOLEAN Created;
+    ULONG Flushed;
+
+    FileCreate(&File, 8 * MB);
+    CHECK(CcCacheInitialize(&Cache, 64, 10000) == STATUS_SUCCESS);
+    CcMapInitialize(&Map, &Cache, &File.Ops, &File, File.Size, File.Size, File.Size);
+    Log.File = &File;
+    DirtyBcb(&Map, 64, 32, 100);
+    DirtyBcb(&Map, PAGE_SIZE + 64, 32, 300);
+    DirtyBcb(&Map, 2 * PAGE_SIZE + 64, 32, 200);
+    CHECK(CcBcbAcquire(&Map, PAGE_SIZE + 64, 32, TRUE, TRUE, &Held, &Created) == STATUS_SUCCESS);
+    CHECK(CcBcbPin(Held));
+    *(PUCHAR)Held->BaseAddress = 0x42;
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, 2, RecordFlushLog, &Log, &Flushed) == STATUS_CANT_WAIT);
+    CHECK(Flushed == 2 && File.DiskWrites == 2 && Map.DirtyPages == 1 && Cache.TotalDirtyPages == 1);
+    CHECK(!File.Dirty[0] && File.Dirty[1] && !File.Dirty[2]);
+    CHECK(File.Disk[PAGE_SIZE + 64] == FilePattern(PAGE_SIZE + 64));
+    CHECK(Log.Count == 2 && Log.Lsn[0] == 100 && Log.Lsn[1] == 200);
+    CHECK(Held->Dirty && Held->NewestLsn == 300);
+    CcBcbUnpin(Held);
+    CcBcbDereference(Held);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 1 && File.DiskWrites == 3 && File.Disk[PAGE_SIZE + 64] == 0x42);
+    CHECK(Log.Count == 3 && Log.Lsn[2] == 300 && Log.WritesBefore[2] == 2);
+    CHECK(IsListEmpty(&Map.BcbList) && !Map.OnDirtyList && Cache.TotalDirtyPages == 0);
+    Pin.Log.File = &File;
+    DirtyBcb(&Map, 64, 32, 400);
+    DirtyBcb(&Map, PAGE_SIZE + 64, 32, 500);
+    DirtyBcb(&Map, 2 * PAGE_SIZE + 64, 32, 600);
+    CHECK(CcBcbAcquire(&Map, PAGE_SIZE + 64, 32, TRUE, TRUE, &Pin.Bcb, &Created) == STATUS_SUCCESS);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, PinOnLog, &Pin, &Flushed) == STATUS_CANT_WAIT);
+    CHECK(Flushed == 2 && File.DiskWrites == 5 && Map.DirtyPages == 1);
+    CHECK(!File.Dirty[0] && File.Dirty[1] && !File.Dirty[2]);
+    CHECK(Pin.Log.Count == 1 && Pin.Log.Lsn[0] == 600 && Pin.Bcb->NewestLsn == 650);
+    CcBcbUnpin(Pin.Bcb);
+    CcBcbDereference(Pin.Bcb);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 1 && File.DiskWrites == 6 && File.Disk[PAGE_SIZE + 64] == 0x77);
+    CHECK(Log.Count == 4 && Log.Lsn[3] == 650 && IsListEmpty(&Map.BcbList));
+
+    DirtyBcb(&Map, CC_VIEW_SIZE - 2 * PAGE_SIZE, 32, 700);
+    DirtyBcb(&Map, CC_VIEW_SIZE - 16, 32, 900);
+    DirtyBcb(&Map, CC_VIEW_SIZE + PAGE_SIZE, 32, 800);
+    CHECK(CcBcbAcquire(&Map, CC_VIEW_SIZE - 16, 32, TRUE, TRUE, &Held, &Created) == STATUS_SUCCESS);
+    CHECK(CcBcbPin(Held));
+    File.FlushFailuresLeft = 1;
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_UNEXPECTED_IO_ERROR);
+    CHECK(Flushed == 1 && File.DiskWrites == 7 && Map.DirtyPages == 3 && Cache.TotalDirtyPages == 3);
+    CHECK(CcDirtyQuery(&Map, CC_VIEW_SIZE - 2 * PAGE_SIZE, 32));
+    CHECK(CcDirtyQuery(&Map, CC_VIEW_SIZE - 16, 16) && CcDirtyQuery(&Map, CC_VIEW_SIZE, 16));
+    CHECK(!CcDirtyQuery(&Map, CC_VIEW_SIZE + PAGE_SIZE, 32));
+    CHECK(Held->OldestLsn == 900 && Held->NewestLsn == 900);
+    CcBcbUnpin(Held);
+    CcBcbDereference(Held);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 3 && File.DiskWrites == 10 && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+    CHECK(IsListEmpty(&Map.BcbList) && !Map.OnDirtyList);
+    CHECK(CcMapUninitialize(&Map));
+    CHECK(File.MappedViews == 0 && File.Errors == 0);
+    CcCacheUninitialize(&Cache);
+    FileDestroy(&File);
+}
+
 static
 void
 TestSetDirtyMarkFailure(void)
@@ -1060,6 +1155,7 @@ TestBcb(void)
     TestDirtyEnumerate();
     TestFlushLogOrder();
     TestFlushSamePage();
+    TestFlushAroundPin();
     TestSetDirtyMarkFailure();
 }
 
