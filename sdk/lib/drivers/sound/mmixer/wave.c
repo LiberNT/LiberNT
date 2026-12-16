@@ -187,92 +187,109 @@ MMixerGetAudioPinDataRanges(
     return Status;
 }
 
-MIXER_STATUS
-MMixerFindAudioDataRange(
-    PKSMULTIPLE_ITEM MultipleItem,
-    PKSDATARANGE_AUDIO Previous,
-    PKSDATARANGE_AUDIO * OutDataRangeAudio)
+typedef struct _MMIXER_RANGE_WALK
 {
-    ULONG Index, RangeSize, AttributeSize, RangeFlags, Remaining;
-    PKSDATARANGE_AUDIO DataRangeAudio;
     PKSDATARANGE DataRange;
+    ULONG Remaining;
+    ULONG Items;
+} MMIXER_RANGE_WALK, *PMMIXER_RANGE_WALK;
+
+static
+MIXER_STATUS
+MMixerStartDataRangeWalk(
+    IN PKSMULTIPLE_ITEM MultipleItem,
+    OUT PMMIXER_RANGE_WALK Walk)
+{
+    if (MultipleItem->Size < sizeof(KSMULTIPLE_ITEM))
+        return MM_STATUS_INVALID_PARAMETER;
+
+    Walk->DataRange = (PKSDATARANGE)(MultipleItem + 1);
+    Walk->Remaining = MultipleItem->Size - sizeof(KSMULTIPLE_ITEM);
+    Walk->Items = MultipleItem->Count;
+    return MM_STATUS_SUCCESS;
+}
+
+/* Steps over the current range, whose size is checked, and the attribute list that follows it */
+static
+MIXER_STATUS
+MMixerSkipDataRange(
+    IN OUT PMMIXER_RANGE_WALK Walk)
+{
+    ULONG RangeSize, AttributeSize, RangeFlags;
     PKSMULTIPLE_ITEM AttributeItem;
 
-    if (!MultipleItem || !OutDataRangeAudio ||
-        MultipleItem->Size < sizeof(KSMULTIPLE_ITEM))
-    {
+    ASSERT(Walk->Items != 0);
+    RangeSize = (Walk->DataRange->FormatSize + 7) & ~7UL;
+    ASSERT(RangeSize <= Walk->Remaining);
+    RangeFlags = Walk->DataRange->Flags;
+    Walk->Remaining -= RangeSize;
+    Walk->DataRange = (PKSDATARANGE)((PUCHAR)Walk->DataRange + RangeSize);
+    Walk->Items--;
+    if (!(RangeFlags & KSDATARANGE_ATTRIBUTES))
+        return MM_STATUS_SUCCESS;
+
+    if (Walk->Items == 0 || Walk->Remaining < sizeof(KSMULTIPLE_ITEM))
         return MM_STATUS_INVALID_PARAMETER;
+
+    AttributeItem = (PKSMULTIPLE_ITEM)Walk->DataRange;
+    AttributeSize = AttributeItem->Size;
+    if (AttributeSize < sizeof(KSMULTIPLE_ITEM) || AttributeSize > Walk->Remaining)
+        return MM_STATUS_INVALID_PARAMETER;
+
+    if (Walk->Items > 1)
+    {
+        if (AttributeSize > MAXULONG - 7)
+            return MM_STATUS_INVALID_PARAMETER;
+
+        AttributeSize = (AttributeSize + 7) & ~7UL;
+        if (AttributeSize > Walk->Remaining)
+            return MM_STATUS_INVALID_PARAMETER;
     }
 
+    Walk->Remaining -= AttributeSize;
+    Walk->DataRange = (PKSDATARANGE)((PUCHAR)Walk->DataRange + AttributeSize);
+    Walk->Items--;
+    return MM_STATUS_SUCCESS;
+}
+
+static
+MIXER_STATUS
+MMixerNextAudioDataRange(
+    IN OUT PMMIXER_RANGE_WALK Walk,
+    OUT PKSDATARANGE_AUDIO * OutDataRangeAudio)
+{
+    PKSDATARANGE_AUDIO DataRangeAudio;
+    PKSDATARANGE DataRange;
+
     *OutDataRangeAudio = NULL;
-    Remaining = MultipleItem->Size - sizeof(KSMULTIPLE_ITEM);
-    DataRange = (PKSDATARANGE) (MultipleItem + 1);
-    for(Index = 0; Index < MultipleItem->Count; Index++)
+    while (Walk->Items != 0)
     {
-        if (Remaining < sizeof(KSDATARANGE) ||
+        DataRange = Walk->DataRange;
+        if (Walk->Remaining < sizeof(KSDATARANGE) ||
             DataRange->FormatSize < sizeof(KSDATARANGE) ||
-            DataRange->FormatSize > MAXULONG - 7)
+            DataRange->FormatSize > MAXULONG - 7 ||
+            ((DataRange->FormatSize + 7) & ~7UL) > Walk->Remaining)
         {
             return MM_STATUS_INVALID_PARAMETER;
         }
 
-        RangeSize = (DataRange->FormatSize + 7) & ~7UL;
-        if (RangeSize > Remaining)
-            return MM_STATUS_INVALID_PARAMETER;
-
-        if (DataRange->FormatSize >= sizeof(KSDATARANGE_AUDIO))
+        if (DataRange->FormatSize >= sizeof(KSDATARANGE_AUDIO) &&
+            IsEqualGUIDAligned(&DataRange->MajorFormat, &KSDATAFORMAT_TYPE_AUDIO) &&
+            IsEqualGUIDAligned(&DataRange->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM) &&
+            IsEqualGUIDAligned(&DataRange->Specifier, &KSDATAFORMAT_SPECIFIER_WAVEFORMATEX))
         {
             DataRangeAudio = (PKSDATARANGE_AUDIO)DataRange;
-            if (IsEqualGUIDAligned(&DataRange->MajorFormat, &KSDATAFORMAT_TYPE_AUDIO) &&
-                IsEqualGUIDAligned(&DataRange->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM) &&
-                IsEqualGUIDAligned(&DataRange->Specifier, &KSDATAFORMAT_SPECIFIER_WAVEFORMATEX))
-            {
-                DPRINT("Min Sample %u Max Sample %u Min Bits %u Max Bits %u Max Channel %u\n", DataRangeAudio->MinimumSampleFrequency, DataRangeAudio->MaximumSampleFrequency,
-                                                         DataRangeAudio->MinimumBitsPerSample, DataRangeAudio->MaximumBitsPerSample, DataRangeAudio->MaximumChannels);
-                if (!Previous)
-                {
-                    *OutDataRangeAudio = DataRangeAudio;
-                    return MM_STATUS_SUCCESS;
-                }
-                if (DataRangeAudio == Previous)
-                    Previous = NULL;
-            }
+            DPRINT("Min Sample %u Max Sample %u Min Bits %u Max Bits %u Max Channel %u\n", DataRangeAudio->MinimumSampleFrequency, DataRangeAudio->MaximumSampleFrequency,
+                                                     DataRangeAudio->MinimumBitsPerSample, DataRangeAudio->MaximumBitsPerSample, DataRangeAudio->MaximumChannels);
+            /* A bad attribute list ends the walk after this range */
+            if (MMixerSkipDataRange(Walk) != MM_STATUS_SUCCESS)
+                Walk->Items = 0;
+            *OutDataRangeAudio = DataRangeAudio;
+            return MM_STATUS_SUCCESS;
         }
 
-        RangeFlags = DataRange->Flags;
-        Remaining -= RangeSize;
-        DataRange = (PKSDATARANGE)((PUCHAR)DataRange + RangeSize);
-
-        if (RangeFlags & KSDATARANGE_ATTRIBUTES)
-        {
-            if (Index + 1 >= MultipleItem->Count ||
-                Remaining < sizeof(KSMULTIPLE_ITEM))
-            {
-                return MM_STATUS_INVALID_PARAMETER;
-            }
-
-            AttributeItem = (PKSMULTIPLE_ITEM)DataRange;
-            if (AttributeItem->Size < sizeof(KSMULTIPLE_ITEM) ||
-                AttributeItem->Size > Remaining)
-            {
-                return MM_STATUS_INVALID_PARAMETER;
-            }
-
-            AttributeSize = AttributeItem->Size;
-            if (Index + 2 < MultipleItem->Count)
-            {
-                if (AttributeSize > MAXULONG - 7)
-                    return MM_STATUS_INVALID_PARAMETER;
-
-                AttributeSize = (AttributeSize + 7) & ~7UL;
-                if (AttributeSize > Remaining)
-                    return MM_STATUS_INVALID_PARAMETER;
-            }
-
-            Remaining -= AttributeSize;
-            DataRange = (PKSDATARANGE)((PUCHAR)DataRange + AttributeSize);
-            Index++;
-        }
+        if (MMixerSkipDataRange(Walk) != MM_STATUS_SUCCESS)
+            return MM_STATUS_INVALID_PARAMETER;
     }
     return MM_STATUS_UNSUCCESSFUL;
 }
@@ -490,6 +507,7 @@ MMixerInitializeWaveInfo(
     PKSMULTIPLE_ITEM MultipleItem;
     PKSDATARANGE_AUDIO DataRangeAudio, Preferred = NULL;
     WAVEFORMATEXTENSIBLE Format;
+    MMIXER_RANGE_WALK Walk;
     LPWAVE_INFO WaveInfo;
     ULONG Channels = 0;
 
@@ -550,7 +568,9 @@ MMixerInitializeWaveInfo(
     }
 
     /* find an KSDATARANGE_AUDIO range */
-    Status = MMixerFindAudioDataRange(MultipleItem, NULL, &DataRangeAudio);
+    Status = MMixerStartDataRangeWalk(MultipleItem, &Walk);
+    if (Status == MM_STATUS_SUCCESS)
+        Status = MMixerNextAudioDataRange(&Walk, &DataRangeAudio);
     if (Status != MM_STATUS_SUCCESS)
     {
         /* failed to find audio pin data range */
@@ -579,7 +599,7 @@ MMixerInitializeWaveInfo(
             Preferred = DataRangeAudio;
             WaveInfo->PreferredFormat = Format;
         }
-        Status = MMixerFindAudioDataRange(MultipleItem, DataRangeAudio, &DataRangeAudio);
+        Status = MMixerNextAudioDataRange(&Walk, &DataRangeAudio);
     }
 
     if (bWaveIn)
