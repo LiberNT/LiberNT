@@ -92,6 +92,8 @@ typedef struct { WORD BitCount; } SERVERINFO;
 #define DISP_CHANGE_NOTUPDATED (-3)
 #define DISP_CHANGE_BADPARAM (-5)
 #define GDITAG_DEVMODE 0
+#define PagedPool 1
+#define RtlCopyMemory(d, s, l) memcpy((d), (s), (l))
 #define ERR(...)
 #define UNREFERENCED_PARAMETER(p) ((void)(p))
 #define ERROR_SUCCESS 0
@@ -134,7 +136,7 @@ static BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE Device, DEVMODEW *R
     return TRUE;
 }
 static NTSTATUS UserOpenDisplaySettingsKey(HKEY *Key, PUNICODE_STRING Device, DWORD Global) { return -1; }
-static VOID RegWriteDisplaySettings(HKEY Key, PDEVMODEW Mode) { }
+static NTSTATUS RegWriteDisplaySettings(HKEY Key, PDEVMODEW Mode) { return 0; }
 static VOID ZwClose(HKEY Key) { }
 static PVOID Cursor = &Cursor;
 static PVOID UserSetCursor(PVOID New, BOOL ForceChange) { PVOID Old = Cursor; Cursor = New; return Old; }
@@ -145,6 +147,7 @@ static BOOL PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW Mode) { Switches++; re
 static VOID UserUpdateFullscreen(DWORD Flags) { Fullscreens++; }
 static VOID UserUpdateDisplayInfo(PPDEVOBJ ppdev) { Infos++; }
 static VOID UserNotifyDisplayChange(WORD OrigBC, DWORD Flags) { Notifies++; }
+static PVOID ExAllocatePoolWithTag(int Pool, SIZE_T Size, ULONG Tag) { return malloc(Size); }
 static VOID ExFreePoolWithTag(PVOID Pool, ULONG Tag) { Frees++; free(Pool); }
 static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 static volatile LONG gUserDisplayDetachPending, gUserDisplayConfigurationPending;
