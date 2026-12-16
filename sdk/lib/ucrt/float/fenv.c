@@ -472,22 +472,6 @@ static unsigned short __getsw(void)
     return sw;
 }
 
-static void __setsw(unsigned short sw)
-{
-    unsigned int x87env[7];
-#ifdef _MSC_VER
-    __asm { fnstenv x87env }
-#else
-    __asm__ __volatile__("fnstenv %0" : "=m"(x87env));
-#endif
-    x87env[1] = (x87env[1] & ~(unsigned int)X87_FLAG_MASK) | (sw & X87_FLAG_MASK);
-#ifdef _MSC_VER
-    __asm { fldenv x87env }
-#else
-    __asm__ __volatile__("fldenv %0" :: "m"(x87env));
-#endif
-}
-
 static void fenv_hw_get(unsigned int* ctl, unsigned int* stat)
 {
     unsigned int cw = __getcw();
@@ -529,14 +513,34 @@ static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
         default: cw |= X87_PC_64; break;
     }
     if (ctl[0] & FENV_X_AFFINE) cw |= X87_IC;
-    /* Write status before control: the x87 redelivers a still-pending
-     * exception at the next instruction that is not a control read, so a
-     * control-word write ahead of the status update can re-raise the very
-     * exception the write sequence is about to clear.  The status update
-     * itself is safe because fnstenv masks every exception before the
-     * fldenv that installs the new status word executes. */
-    __setsw((unsigned short)bits_from_flags(stat[0]));
-    __setcw((unsigned short)cw);
+    /* Control and status must load together through one fldenv.  Writing
+     * the control word first re-raises a still-pending unmasked exception
+     * at the next non-control instruction, before the status update runs.
+     * Writing the status first is no better: fnstenv masks the exceptions
+     * only in the live control word, while the stored image still carries
+     * the original one, so the fldenv inside the status write combines the
+     * previous unmasked control word with the newly restored sticky bits
+     * and raises inside the restore itself.  A single fldenv with both
+     * fields replaced installs the target combination atomically; if that
+     * combination leaves an exception unmasked and pending, delivery on
+     * the next floating-point instruction is the correct semantics of the
+     * restored environment. */
+    {
+        unsigned int x87env[7];
+#ifdef _MSC_VER
+        __asm { fnstenv x87env }
+#else
+        __asm__ __volatile__("fnstenv %0" : "=m"(x87env));
+#endif
+        x87env[0] = cw;
+        x87env[1] = (x87env[1] & ~(unsigned int)X87_FLAG_MASK) |
+                    (bits_from_flags(stat[0]) & X87_FLAG_MASK);
+#ifdef _MSC_VER
+        __asm { fldenv x87env }
+#else
+        __asm__ __volatile__("fldenv %0" :: "m"(x87env));
+#endif
+    }
 
     if (has_sse2())
         __setcsr(csr_from_sse_ctl(ctl[1], stat[1]));
