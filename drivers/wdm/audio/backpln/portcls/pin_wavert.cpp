@@ -149,6 +149,9 @@ PinWaveRTAudioPosition(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID Data)
     CPortPinWaveRT *Pin = (CPortPinWaveRT *)Descriptor->PortPin;
     NTSTATUS Status;
 
+    if (!Pin->m_CommonBufferSize)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
     Status = Pin->m_Stream->GetPosition((PKSAUDIO_POSITION)Data);
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = sizeof(KSAUDIO_POSITION);
