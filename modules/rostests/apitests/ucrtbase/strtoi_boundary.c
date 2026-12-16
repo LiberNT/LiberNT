@@ -134,8 +134,8 @@ static void Runstrtol(void)
            "%s strtol value %lx expected %lx\n", Case->Name,
            (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
         ok(Error == Case->Error, "%s strtol errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(End == Case->Text + Case->End, "%s strtol end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "%s strtol end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
     }
 }
 
@@ -163,8 +163,8 @@ static void Runwcstol(void)
            "%s wcstol value %lx expected %lx\n", Case->Name,
            (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
         ok(Error == Case->Error, "%s wcstol errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(WEnd == Wide + Case->End, "%s wcstol end %d expected %d\n",
-           Case->Name, (int)(WEnd - Wide), Case->End);
+        ok(WEnd == Wide + Case->End, "%s wcstol end %p expected %p\n",
+           Case->Name, WEnd, Wide + Case->End);
     }
 }
 
@@ -186,8 +186,8 @@ static void Runstrtoul(void)
            "%s strtoul value %lx expected %lx\n", Case->Name,
            (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
         ok(Error == Case->Error, "%s strtoul errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(End == Case->Text + Case->End, "%s strtoul end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "%s strtoul end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
     }
 }
 
@@ -215,8 +215,8 @@ static void Runwcstoul(void)
            "%s wcstoul value %lx expected %lx\n", Case->Name,
            (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
         ok(Error == Case->Error, "%s wcstoul errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(WEnd == Wide + Case->End, "%s wcstoul end %d expected %d\n",
-           Case->Name, (int)(WEnd - Wide), Case->End);
+        ok(WEnd == Wide + Case->End, "%s wcstoul end %p expected %p\n",
+           Case->Name, WEnd, Wide + Case->End);
     }
 }
 
@@ -235,11 +235,11 @@ static void Runstrtoll(void)
         Result = strtoll(Case->Text, &End, Case->Base);
         Error = errno;
         ok((unsigned long long)Result == (unsigned long long)Case->Value,
-           "%s strtoll value %lx expected %lx\n", Case->Name,
-           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+           "%s strtoll value %llx expected %llx\n", Case->Name,
+           (unsigned long long)Result, (unsigned long long)Case->Value);
         ok(Error == Case->Error, "%s strtoll errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(End == Case->Text + Case->End, "%s strtoll end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "%s strtoll end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
     }
 }
 
@@ -264,11 +264,11 @@ static void Runwcstoll(void)
         Result = wcstoll(Wide, &WEnd, Case->Base);
         Error = errno;
         ok((unsigned long long)Result == (unsigned long long)Case->Value,
-           "%s wcstoll value %lx expected %lx\n", Case->Name,
-           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+           "%s wcstoll value %llx expected %llx\n", Case->Name,
+           (unsigned long long)Result, (unsigned long long)Case->Value);
         ok(Error == Case->Error, "%s wcstoll errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(WEnd == Wide + Case->End, "%s wcstoll end %d expected %d\n",
-           Case->Name, (int)(WEnd - Wide), Case->End);
+        ok(WEnd == Wide + Case->End, "%s wcstoll end %p expected %p\n",
+           Case->Name, WEnd, Wide + Case->End);
     }
 }
 
@@ -287,11 +287,11 @@ static void Runstrtoull(void)
         Result = strtoull(Case->Text, &End, Case->Base);
         Error = errno;
         ok((unsigned long long)Result == (unsigned long long)Case->Value,
-           "%s strtoull value %lx expected %lx\n", Case->Name,
-           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+           "%s strtoull value %llx expected %llx\n", Case->Name,
+           (unsigned long long)Result, (unsigned long long)Case->Value);
         ok(Error == Case->Error, "%s strtoull errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(End == Case->Text + Case->End, "%s strtoull end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "%s strtoull end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
     }
 }
 
@@ -316,11 +316,11 @@ static void Runwcstoull(void)
         Result = wcstoull(Wide, &WEnd, Case->Base);
         Error = errno;
         ok((unsigned long long)Result == (unsigned long long)Case->Value,
-           "%s wcstoull value %lx expected %lx\n", Case->Name,
-           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+           "%s wcstoull value %llx expected %llx\n", Case->Name,
+           (unsigned long long)Result, (unsigned long long)Case->Value);
         ok(Error == Case->Error, "%s wcstoull errno %d expected %d\n", Case->Name, Error, Case->Error);
-        ok(WEnd == Wide + Case->End, "%s wcstoull end %d expected %d\n",
-           Case->Name, (int)(WEnd - Wide), Case->End);
+        ok(WEnd == Wide + Case->End, "%s wcstoull end %p expected %p\n",
+           Case->Name, WEnd, Wide + Case->End);
     }
 }
 
