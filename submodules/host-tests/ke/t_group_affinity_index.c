@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-3.0-or-later
  * PURPOSE:     Processor indices map to the right bit of their group, whatever the group size
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntos/ke/procgrp.c"
