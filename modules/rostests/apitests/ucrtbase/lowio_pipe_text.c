@@ -35,7 +35,13 @@ START_TEST(lowio_pipe_text)
     }
     /* Close the writer before the dependent read so a regressed write
      * reports instead of blocking. */
-    ok(_close(Fds[1]) == 0, "text write close failed\n");
+    Result = _close(Fds[1]);
+    ok(Result == 0, "text write close failed\n");
+    if (Result != 0)
+    {
+        _close(Fds[0]);
+        return;
+    }
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
@@ -61,7 +67,13 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
-    ok(_close(Fds[1]) == 0, "second text write close failed\n");
+    Result = _close(Fds[1]);
+    ok(Result == 0, "second text write close failed\n");
+    if (Result != 0)
+    {
+        _close(Fds[0]);
+        return;
+    }
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 8);
     ok(Count == 3, "text translated read count %d\n", Count);
@@ -81,7 +93,13 @@ START_TEST(lowio_pipe_text)
         _close(Fds[0]);
         return;
     }
-    ok(_close(Fds[1]) == 0, "default write close failed\n");
+    Result = _close(Fds[1]);
+    ok(Result == 0, "default write close failed\n");
+    if (Result != 0)
+    {
+        _close(Fds[0]);
+        return;
+    }
     OsHandle = (HANDLE)_get_osfhandle(Fds[0]);
     memset(Buffer, 0x55, sizeof(Buffer));
     Done = 0;
