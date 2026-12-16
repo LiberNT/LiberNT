@@ -334,6 +334,7 @@ extern void func_strtof_hex(void);
 extern void func_strtod_boundary(void);
 extern void func_strtold_boundary(void);
 extern void func_wcstod_boundary(void);
+extern void func_scanf_boundary(void);
 extern void func__ismbbalnum_l(void);
 extern void func_wcstoull_range(void);
 extern void func_wcsrchr(void);
@@ -714,9 +715,10 @@ const struct test winetest_testlist[] =
     { "_mbtowc_l", func__mbtowc_l },
     { "asctime_s", func_asctime_s },
     { "strtof_hex", func_strtof_hex },
-    { "strtod_boundary", func_strtod_boundary },
+{ "strtod_boundary", func_strtod_boundary },
     { "strtold_boundary", func_strtold_boundary },
     { "wcstod_boundary", func_wcstod_boundary },
+{ "scanf_boundary", func_scanf_boundary },
     { "_ismbbalnum_l", func__ismbbalnum_l },
     { "wcstoull_range", func_wcstoull_range },
     { "wcsrchr", func_wcsrchr },
