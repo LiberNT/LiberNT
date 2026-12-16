@@ -313,6 +313,7 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
                                    | FILE_NAMED_STREAMS
                                    | FILE_SUPPORTS_REPARSE_POINTS
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
+                                   | FILE_SUPPORTS_POSIX_UNLINK_RENAME
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
     if (NtfsVolumeIsReadOnly(DiskVolume))
