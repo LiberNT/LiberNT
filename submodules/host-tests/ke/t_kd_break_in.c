@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     The debugger's break-in poll on a running system leaves the PC keyboard controller to its driver
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "ntos/kd/kdconsole.c"
