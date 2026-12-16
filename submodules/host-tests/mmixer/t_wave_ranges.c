@@ -19,8 +19,11 @@ typedef struct
 static struct
 {
     KSMULTIPLE_ITEM Item;
-    KSDATARANGE_AUDIO Ranges[8];
+    UCHAR Ranges[1024];
 } Answer;
+
+/* The size that the attribute list after the first range claims, 0 for a pin without attributes */
+static ULONG AttributeSize;
 
 static PVOID Allocate(ULONG Size) { return calloc(1, Size); }
 static VOID Release(PVOID Block) { free(Block); }
@@ -43,6 +46,7 @@ static LPWAVE_INFO Describe(const RANGE *Ranges, ULONG Count, ULONG bWaveIn)
     MIXER_DATA Data;
     WCHAR Name[] = L"HDMI";
     ULONG Index, Pin = 0;
+    PUCHAR At = Answer.Ranges;
     PLIST_ENTRY Head = bWaveIn ? &List.WaveInList : &List.WaveOutList;
 
     RtlZeroMemory(&Context, sizeof(Context));
@@ -55,11 +59,9 @@ static LPWAVE_INFO Describe(const RANGE *Ranges, ULONG Count, ULONG bWaveIn)
     Context.Free = Release;
     Context.Copy = Copy;
     Context.Control = Control;
-    Answer.Item.Size = sizeof(KSMULTIPLE_ITEM) + Count * sizeof(KSDATARANGE_AUDIO);
-    Answer.Item.Count = Count;
     for (Index = 0; Index < Count; Index++)
     {
-        PKSDATARANGE_AUDIO Range = &Answer.Ranges[Index];
+        PKSDATARANGE_AUDIO Range = (PKSDATARANGE_AUDIO)At;
 
         Range->DataRange.FormatSize = sizeof(*Range);
         Range->DataRange.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
@@ -68,7 +70,17 @@ static LPWAVE_INFO Describe(const RANGE *Ranges, ULONG Count, ULONG bWaveIn)
         Range->MaximumChannels = Ranges[Index].Channels;
         Range->MinimumBitsPerSample = Range->MaximumBitsPerSample = Ranges[Index].Bits;
         Range->MinimumSampleFrequency = Range->MaximumSampleFrequency = Ranges[Index].Rate;
+        At += sizeof(*Range);
+        Answer.Item.Count++;
+        if (Index == 0 && AttributeSize)
+        {
+            Range->DataRange.Flags = KSDATARANGE_ATTRIBUTES;
+            ((PKSMULTIPLE_ITEM)At)->Size = AttributeSize;
+            At += sizeof(KSMULTIPLE_ITEM) + sizeof(KSATTRIBUTE);
+            Answer.Item.Count++;
+        }
     }
+    Answer.Item.Size = (ULONG)(At - (PUCHAR)&Answer);
     if (MMixerInitializeWaveInfo(&Context, &List, &Data, Name, bWaveIn, 1, &Pin) != MM_STATUS_SUCCESS || IsListEmpty(Head))
         return NULL;
     return CONTAINING_RECORD(Head->Flink, WAVE_INFO, Entry);
@@ -156,6 +168,24 @@ int main(void)
     if (Info)
     {
         HOST_CHECK(Info->u.OutCaps.wChannels == MAXUSHORT);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
+        free(Info);
+    }
+    AttributeSize = sizeof(KSMULTIPLE_ITEM) + sizeof(KSATTRIBUTE);
+    Info = Describe(Monitor, 4, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.dwFormats == (WAVE_FORMAT_4M16 | WAVE_FORMAT_4S16 | WAVE_FORMAT_48M16 | WAVE_FORMAT_48S16));
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 48000);
+        free(Info);
+    }
+    AttributeSize = 4096;
+    Info = Describe(&Monitor[1], 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.dwFormats == (WAVE_FORMAT_4M16 | WAVE_FORMAT_4S16));
         HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
         free(Info);
     }
