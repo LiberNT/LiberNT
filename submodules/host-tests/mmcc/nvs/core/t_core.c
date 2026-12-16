@@ -85,6 +85,47 @@ PfnLockIrql(PMI_PFN_DATABASE Db)
 
 static
 VOID
+PfnZeroingKeepsContiguousRuns(VOID)
+{
+    static TEST_WORLD World;
+    static ULONG Frames[2048];
+    PMI_PFN_DATABASE Db;
+    ULONG Count = 0, Round, i, First;
+
+    WorldCreate(&World, MI_PFN_SHARDS << 12, 1, 100000);
+    Db = &World.System.Pfn;
+    if (Db->RegionRotation)
+    {
+        WorldDestroy(&World);
+        return;
+    }
+
+    for (Round = 0; Round < 32; Round++)
+    {
+        for (i = 0; i < 64; i++)
+        {
+            Frames[Count] = MiPfnAllocatePage(Db, 0);
+            CHECK(Frames[Count] != MI_FRAME_INVALID);
+            Count++;
+        }
+        MiPfnZeroFreePages(Db, 512);
+    }
+
+    First = MiPfnAllocateContiguous(Db, MI_PFN_SHARDS << 10, 0, 0xFFFFFFFFUL, 0);
+    CHECK(First != MI_FRAME_INVALID);
+    if (First != MI_FRAME_INVALID)
+    {
+        for (i = 0; i < (MI_PFN_SHARDS << 10); i++)
+            MiPfnShareDecrement(Db, First + i, TRUE);
+    }
+    for (i = 0; i < Count; i++)
+        MiPfnShareDecrement(Db, Frames[i], TRUE);
+    CHECK(MiPfnDbCheck(Db) == 0);
+    WorldDestroy(&World);
+}
+
+static
+VOID
 PfnRegionRotation(VOID)
 {
     static TEST_WORLD World;
@@ -475,6 +516,7 @@ TestPfn(void)
     ULONG i;
 
     PfnRegionRotation();
+    PfnZeroingKeepsContiguousRuns();
     PfnZeroPages();
     PfnPurgeStandby();
     PfnReserveFloor();

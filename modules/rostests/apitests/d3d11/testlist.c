@@ -5,6 +5,7 @@ extern void func_adapter_selection(void);
 extern void func_block_precision(void);
 extern void func_border_colors(void);
 extern void func_cb_getters(void);
+extern void func_buffer_snorm(void);
 extern void func_cb_offset(void);
 extern void func_cb_ranges(void);
 extern void func_clear_rules(void);
@@ -97,12 +98,16 @@ extern void func_so_streams(void);
 extern void func_so_values(void);
 extern void func_sample_rate(void);
 extern void func_attribute_eval(void);
+extern void func_geometry_patches(void);
+extern void func_destroy_memory(void);
+extern void func_large_target(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_selection", func_adapter_selection },
     { "block_precision", func_block_precision },
     { "border_colors", func_border_colors },
     { "cb_getters", func_cb_getters },
+    { "buffer_snorm", func_buffer_snorm },
     { "cb_offset", func_cb_offset },
     { "cb_ranges", func_cb_ranges },
     { "clear_rules", func_clear_rules },
@@ -195,5 +200,8 @@ const struct test winetest_testlist[] =
     { "so_values", func_so_values },
     { "sample_rate", func_sample_rate },
     { "attribute_eval", func_attribute_eval },
+    { "geometry_patches", func_geometry_patches },
+    { "destroy_memory", func_destroy_memory },
+    { "large_target", func_large_target },
     { 0, 0 }
 };

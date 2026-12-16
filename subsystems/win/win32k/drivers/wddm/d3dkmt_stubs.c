@@ -2781,8 +2781,6 @@ D3DKMTGetDeviceState(
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x1BB, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMCPU \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x18A, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS \
-    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x18F, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 #define IOCTL_D3DKMT_CHECKMONITORPOWERSTATE \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x168, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -4687,7 +4685,6 @@ D3DKMTReserveGpuVirtualAddress(
     _Inout_ D3DDDI_RESERVEGPUVIRTUALADDRESS *pData)
 {
     D3DDDI_RESERVEGPUVIRTUALADDRESS Captured;
-    D3DDDI_RESERVEGPUVIRTUALADDRESS Commit;
     ULONG_PTR Information = 0;
     NTSTATUS Status;
 
@@ -4703,22 +4700,23 @@ D3DKMTReserveGpuVirtualAddress(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_DXGKRNL_PREPARERESERVEGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
-    if (NT_SUCCESS(Status) && (Information != sizeof(Captured) || Captured.VirtualAddress == 0))
-        Status = STATUS_INVALID_DEVICE_STATE;
-    if (NT_SUCCESS(Status))
-        Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
+    /* Nothing takes a reservation back once it exists, so the outputs have to be writable before. */
+    Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
     if (NT_SUCCESS(Status))
         Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Commit = Captured;
-    Commit.BaseAddress = Captured.VirtualAddress;
-    Information = 0;
-    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS, &Commit, sizeof(Commit), &Commit, sizeof(Commit), &Information);
-    if (NT_SUCCESS(Status) && (Information != sizeof(Commit) || Commit.VirtualAddress != Captured.VirtualAddress))
-        Status = STATUS_INVALID_DEVICE_STATE;
+    /* dxgkrnl chooses the address and reserves it under one lock. */
+    Captured.VirtualAddress = 0;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_RESERVEGPUVIRTUALADDRESS, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Captured) || Captured.VirtualAddress == 0)
+        return STATUS_INVALID_DEVICE_STATE;
+    Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, VirtualAddress), &Captured.VirtualAddress, sizeof(Captured.VirtualAddress));
+    if (NT_SUCCESS(Status))
+        Status = WddmBridgeSafeCopyTo((PUCHAR)pData + FIELD_OFFSET(D3DDDI_RESERVEGPUVIRTUALADDRESS, PagingFenceValue), &Captured.PagingFenceValue, sizeof(Captured.PagingFenceValue));
     return Status;
 }
 

@@ -19,6 +19,7 @@ list(APPEND SOURCE
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
     CharFuncs.c
+    ClassicHiDpi.c
     ClipCursor.c
     CompositorWindows.c
     CloseWindow.c
@@ -80,6 +81,7 @@ list(APPEND SOURCE
     EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    ForegroundAfterClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
@@ -99,6 +101,7 @@ list(APPEND SOURCE
     GetKeyboardLayoutName.c
     GetKeyState.c
     MouseLLNoMotion.c
+    MouseMoveOnWindowChange.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c
@@ -138,6 +141,7 @@ list(APPEND SOURCE
     MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c
+    MaximizedMonitorClip.c
     MenuKeyboardCues.c
     MenuUI.c
     MenuItemData.c
@@ -226,6 +230,7 @@ list(APPEND SOURCE
     SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c
+    SystemTimerDispatch.c
     WorkAreaMaximized.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
@@ -242,6 +247,7 @@ list(APPEND SOURCE
     WindowStationNull.c
     WindowStationAttributes.c
     WindowStationSecurity.c
+    WindowPlacementWorkArea.c
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
     WndProc.c

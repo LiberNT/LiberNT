@@ -38,6 +38,16 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_CHROME       0xfffe0024
+
+typedef struct _DWM_CHROME_COPY
+{
+    ULONGLONG Request;
+    ULONGLONG Pixels;
+    ULONG Pitch;
+    ULONG Width;
+    ULONG Height;
+} DWM_CHROME_COPY;
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -337,7 +347,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
 /* The taskbar's own hold: ending it leaves the hold of a theme change in place */
 #define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
-#define DWM_COMPOSITION_HOLD_MS       1000u
+#define DWM_COMPOSITION_HOLD_MS       5000u
 /* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
 #define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
 #define DWM_ANIMATION_SCALE_MIN       25u
@@ -433,6 +443,9 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
 #define DWM_CHROME_MAXIMIZED      0x00000040u
 #define DWM_CHROME_THEMED         0x00000080u
 #define DWM_CHROME_KEEP_RESIZE_BORDERS 0x00000100u
+#define DWM_CHROME_DWM_CAPTION    0x00000200u
+#define DWM_CHROME_CLASSIC        0x00000400u
+#define DWM_CHROME_DWM_FRAME      0x00000800u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -539,6 +552,11 @@ typedef struct _DWM_WIN
     ULONG ShapeRectCount;
     ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
     ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
+    ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
+    ULONG BaseClientHeight;
+    LONG  CaptionHeight;   /* top frame + caption bar height in physical px (excludes menu bar) */
+    LONG  FrameBorderX;    /* outer left/right frame border thickness in physical px */
+    LONG  FrameBorderY;    /* outer top/bottom frame border thickness in physical px */
 } DWM_WIN, *PDWM_WIN;
 
 #define DWM_MAX_CLOSED_WINDOWS 4u
@@ -592,6 +610,8 @@ typedef struct _DWM_FRAME_HEADER
     DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
     DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
+    ULONGLONG ChromeRequest;
+    ULONGLONG ChromeWindow;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200

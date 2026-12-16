@@ -21,6 +21,7 @@
 #include <dwmframe.h>
 #include <dwmoverlay.h>
 #include <dxgi_dcomp.h>
+#include <d3d11guard.h>
 #include <vkd3d_shader.h>
 #include <wine/debug.h>
 #include <assert.h>
@@ -234,7 +235,7 @@ enum NativeStateKind { NativeSamplerKind, NativeBlendKind, NativeDepthKind, Nati
 class NativeD3D10Device;
 
 class NativeDevice final : public ID3D11Device5, public IDXGIDevice4, public ID3D11Multithread,
-        public IWineDXGISwapChainFactory, public ID3D11VideoDevice2, public NativeAllocation
+        public IWineDXGISwapChainFactory, public ID3D11VideoDevice2, public ILiberNTGuardedDevice, public NativeAllocation
 {
 public:
     NativeD3D10Device *d3d10 = NULL;
@@ -261,6 +262,10 @@ public:
     ID3D11BlendState *default_blend_state = NULL;
     ID3D11DepthStencilState *default_depth_stencil_state = NULL;
     ID3D11RasterizerState *default_rasterizer_state = NULL;
+    ID3D11RasterizerState *guard_rasterizer_state = NULL;
+    ID3D11RasterizerState *RasterizerForGuard(ID3D11RasterizerState *state);
+    HRESULT STDMETHODCALLTYPE SetGuardRect(ID3D11Texture2D *texture, const RECT *rect) override;
+    HRESULT STDMETHODCALLTYPE GetGuardRect(ID3D11Texture2D *texture, RECT *rect) override;
     ID3D11SamplerState *default_sampler_state = NULL;
     void HoldDefaultStates();
     IDXGIAdapter *adapter = NULL;
@@ -807,6 +812,8 @@ public:
     D3D11_VIEWPORT viewports[16] = {};
     D3D11_RECT scissors[16] = {};
     UINT viewport_count = 0, scissor_count = 0;
+    bool guard_applied = false;
+    void ApplyGuardRect();
     void SetConstantBuffers(UINT stage, UINT start, UINT count, ID3D11Buffer *const *buffers,
             const UINT *first = NULL, const UINT *constants = NULL);
     void RestoreConstantBuffers(NativeContext *destination, UINT stage, UINT start, UINT count);
@@ -1350,6 +1357,8 @@ public:
     bool created = false;
     bool registered = false;
     bool read_only = false;
+    bool guarded = false;
+    RECT guard_rect = {};
     DXGI_USAGE usage = 0;
     NativeTextureResource dxgi_resource;
     NativeKeyedMutex dxgi_keyed_mutex;
@@ -3006,6 +3015,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::QueryInterface(REFIID iid, void **out)
         *out = static_cast<IWineDXGISwapChainFactory *>(this);
     else if (IsEqualGUID(iid, IID_ID3D11Multithread))
         *out = static_cast<ID3D11Multithread *>(this);
+    else if (IsEqualGUID(iid, IID_ILiberNTGuardedDevice))
+        *out = static_cast<ILiberNTGuardedDevice *>(this);
     else if (video && !on12 && (IsEqualGUID(iid, IID_ID3D11VideoDevice) || IsEqualGUID(iid, IID_ID3D11VideoDevice1)
             || IsEqualGUID(iid, IID_ID3D11VideoDevice2)))
         *out = static_cast<ID3D11VideoDevice2 *>(this);
@@ -3023,6 +3034,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::QueryInterface(REFIID iid, void **out)
 }
 
 template<class Interface> static void NativeDropDefault(Interface *&state);
+template<class Interface> static void NativeHoldDefault(Interface *&slot, Interface *created);
 static void NativeDropFence(NativeFence *fence);
 
 void NativeDevice::MaybeDestroy()
@@ -3039,6 +3051,7 @@ void NativeDevice::MaybeDestroy()
     NativeDropDefault(default_blend_state);
     NativeDropDefault(default_depth_stencil_state);
     NativeDropDefault(default_rasterizer_state);
+    NativeDropDefault(guard_rasterizer_state);
     NativeDropDefault(default_sampler_state);
     if (on12_fence)
     {
@@ -5789,6 +5802,53 @@ static void NativeClearColor(const FLOAT color[4], FLOAT value[4])
         value[i] = color[i] > -FLT_MIN && color[i] < FLT_MIN ? color[i] * 0.0f : color[i];
 }
 
+static NativeTexture2D *NativeGuardableTexture(ID3D11Resource *resource)
+{
+    D3D11_RESOURCE_DIMENSION dimension;
+    if (!resource) return NULL;
+    resource->GetType(&dimension);
+    return dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D ? static_cast<NativeTexture2D *>(
+            static_cast<ID3D11Texture2D *>(resource)) : NULL;
+}
+
+static bool NativeGuardOfResource(ID3D11Resource *resource, UINT subresource, RECT *area)
+{
+    NativeTexture2D *texture = NativeGuardableTexture(resource);
+    if (!texture || !texture->guarded || subresource % texture->desc.MipLevels) return false;
+    *area = texture->guard_rect;
+    return true;
+}
+
+static bool NativeGuardOfView(NativeRenderTargetView *view, RECT *area)
+{
+    NativeTexture2D *texture = view ? NativeGuardableTexture(view->texture) : NULL;
+    if (!texture || !texture->guarded) return false;
+    *area = texture->guard_rect;
+    return true;
+}
+
+HRESULT STDMETHODCALLTYPE NativeDevice::SetGuardRect(ID3D11Texture2D *texture, const RECT *rect)
+{
+    NativeTexture2D *native = NativeGuardableTexture(texture);
+    if (!native || native->device != this) return E_INVALIDARG;
+    NativeLock guard(this);
+    native->guarded = rect != NULL;
+    if (!rect) return S_OK;
+    RECT bounds = {0, 0, static_cast<LONG>(native->desc.Width), static_cast<LONG>(native->desc.Height)};
+    if (!IntersectRect(&native->guard_rect, &bounds, rect)) SetRectEmpty(&native->guard_rect);
+    return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE NativeDevice::GetGuardRect(ID3D11Texture2D *texture, RECT *rect)
+{
+    NativeTexture2D *native = NativeGuardableTexture(texture);
+    if (!native || native->device != this || !rect) return E_INVALIDARG;
+    NativeLock guard(this);
+    if (!native->guarded) return S_FALSE;
+    *rect = native->guard_rect;
+    return S_OK;
+}
+
 void STDMETHODCALLTYPE NativeContext::ClearRenderTargetView(ID3D11RenderTargetView *target, const FLOAT color[4])
 {
     if (deferred)
@@ -5808,6 +5868,15 @@ void STDMETHODCALLTYPE NativeContext::ClearRenderTargetView(ID3D11RenderTargetVi
     NativeWaitPendingRelease(view->texture, device);
     FLOAT value[4];
     NativeClearColor(color, value);
+    RECT area;
+    if (NativeGuardOfView(view, &area))
+    {
+        PFND3D11_1DDI_CLEARVIEW clear = NativeClearViewFunction(device);
+        /* TODO: a guarded clear on a driver without the ClearView DDI, which changes nothing now */
+        if (clear && !IsRectEmpty(&area))
+            clear(device->driver_device, D3D10DDI_HT_RENDERTARGETVIEW, view->handle.pDrvPrivate, value, &area, 1);
+        return;
+    }
     device->functions.pfnClearRenderTargetView(device->driver_device, view->handle, value);
 }
 
@@ -5890,6 +5959,12 @@ void STDMETHODCALLTYPE NativeContext::CopyResource(ID3D11Resource *dst, ID3D11Re
             || d->desc.SampleDesc.Quality != s->desc.SampleDesc.Quality || d->desc.Usage == D3D11_USAGE_IMMUTABLE) return;
     if ((d->desc.BindFlags & D3D11_BIND_DEPTH_STENCIL) && device->feature_level < D3D_FEATURE_LEVEL_10_1) return;
     NativeLock guard(device);
+    RECT area;
+    if (NativeGuardOfResource(dst, 0, &area))
+    {
+        for (UINT i = 0; i < d->desc.MipLevels * d->desc.ArraySize; ++i) CopyRegion(dst, i, 0, 0, 0, src, i, NULL, 0);
+        return;
+    }
     NativeWaitPendingRelease(dst, device);
     device->functions.pfnResourceCopy(device->driver_device, d->handle, s->handle);
 }
@@ -5990,6 +6065,24 @@ void NativeContext::CopyRegion(ID3D11Resource *dst, UINT dst_subresource, UINT x
     }
     if ((d->desc.BindFlags & D3D11_BIND_DEPTH_STENCIL) && device->feature_level < D3D_FEATURE_LEVEL_10_1) return;
     NativeLock guard(device);
+    RECT area;
+    D3D11_BOX part;
+    if (NativeGuardOfResource(dst, dst_subresource, &area))
+    {
+        UINT level = src_subresource % s->desc.MipLevels;
+        part = {0, 0, 0, max(1u, s->desc.Width >> level), max(1u, s->desc.Height >> level), max(1u, s->depth >> level)};
+        if (box) part = *box;
+        RECT wanted = {static_cast<LONG>(x), static_cast<LONG>(y), static_cast<LONG>(x + part.right - part.left),
+                static_cast<LONG>(y + part.bottom - part.top)};
+        if (!IntersectRect(&area, &area, &wanted)) return;
+        part.left += area.left - wanted.left;
+        part.top += area.top - wanted.top;
+        part.right = part.left + (area.right - area.left);
+        part.bottom = part.top + (area.bottom - area.top);
+        x = area.left;
+        y = area.top;
+        box = &part;
+    }
     NativeWaitPendingRelease(dst, device);
     NativeCopyRegion(device, d->handle, dst_subresource, x, y, z, s->handle, src_subresource,
             reinterpret_cast<const D3D10_DDI_BOX *>(box), flags);
@@ -6095,6 +6188,20 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
     D3D11_BOX region = {0, 0, 0, max(1u, texture->desc.Width >> level), max(1u, texture->desc.Height >> level),
             max(1u, texture->depth >> level)};
     if (box) region = *box;
+    RECT area, wanted = {static_cast<LONG>(region.left), static_cast<LONG>(region.top), static_cast<LONG>(region.right),
+            static_cast<LONG>(region.bottom)};
+    UINT block, lines;
+    if (edge == 1 && NativeGuardOfResource(resource, subresource, &area) && NativeUploadFormat(texture->desc.Format, 1, 1, &block, &lines))
+    {
+        if (!IntersectRect(&area, &area, &wanted)) return;
+        data = static_cast<const BYTE *>(data) + static_cast<SIZE_T>(area.top - wanted.top) * row_pitch
+                + static_cast<SIZE_T>(area.left - wanted.left) * block;
+        region.left = area.left;
+        region.top = area.top;
+        region.right = area.right;
+        region.bottom = area.bottom;
+        box = &region;
+    }
     UINT rows = (region.bottom - region.top + edge - 1) / edge, slices = region.back - region.front;
     if ((row_pitch || rows < 2) && (depth_pitch || slices < 2))
     {
@@ -6298,8 +6405,15 @@ void STDMETHODCALLTYPE NativeContext::ClearView(ID3D11View *view, const FLOAT co
         {
             NativeLock guard(device);
             NativeWaitPendingRelease(native->texture, device);
-            clear(device->driver_device, D3D10DDI_HT_RENDERTARGETVIEW, native->handle.pDrvPrivate, value,
-                  reinterpret_cast<const D3D10_DDI_RECT *>(rects), count);
+            RECT area, part;
+            if (!NativeGuardOfView(native, &area))
+                clear(device->driver_device, D3D10DDI_HT_RENDERTARGETVIEW, native->handle.pDrvPrivate, value,
+                      reinterpret_cast<const D3D10_DDI_RECT *>(rects), count);
+            else if (!count && !IsRectEmpty(&area))
+                clear(device->driver_device, D3D10DDI_HT_RENDERTARGETVIEW, native->handle.pDrvPrivate, value, &area, 1);
+            for (UINT i = 0; i < count && native->texture && NativeGuardOfView(native, &area); ++i)
+                if (IntersectRect(&part, &area, &rects[i]))
+                    clear(device->driver_device, D3D10DDI_HT_RENDERTARGETVIEW, native->handle.pDrvPrivate, value, &part, 1);
         }
         else if (native->device == device && !count)
         {
@@ -6923,7 +7037,6 @@ public:
             modern[i].Register = entries[i].Register;
             modern[i].Mask = entries[i].Mask;
             modern[i].Stream = stream ? ReadDword(data + 8 + i * stride) : 0;
-            modern[i].RegisterComponentType = static_cast<D3D10_SB_REGISTER_COMPONENT_TYPE>(ReadDword(entry + 12));
             modern[i].MinPrecision = static_cast<D3D11_SB_OPERAND_MIN_PRECISION>(stride == 32 ? ReadDword(entry + 24) : 0);
         }
         if (kind == 0)
@@ -7942,18 +8055,72 @@ void STDMETHODCALLTYPE NativeContext::IASetPrimitiveTopology(D3D11_PRIMITIVE_TOP
         Record([=](NativeContext *context) { context->IASetPrimitiveTopology(value); });
     if (!deferred) device->functions.pfnIaSetTopology(device->driver_device, static_cast<D3D10_DDI_PRIMITIVE_TOPOLOGY>(value));
 }
+ID3D11RasterizerState *NativeDevice::RasterizerForGuard(ID3D11RasterizerState *state)
+{
+    D3D11_RASTERIZER_DESC2 desc = {}, held = {};
+    ID3D11RasterizerState2 *created;
+    desc.FillMode = D3D11_FILL_SOLID;
+    desc.CullMode = D3D11_CULL_BACK;
+    desc.DepthClipEnable = TRUE;
+    if (state) static_cast<NativeRasterizer *>(state)->GetDesc2(&desc);
+    desc.ScissorEnable = TRUE;
+    if (guard_rasterizer_state) static_cast<NativeRasterizer *>(guard_rasterizer_state)->GetDesc2(&held);
+    if (!guard_rasterizer_state || memcmp(&held, &desc, sizeof(desc)))
+    {
+        if (FAILED(CreateRasterizerState2(&desc, &created))) return NULL;
+        NativeDropDefault(guard_rasterizer_state);
+        ID3D11RasterizerState *base = created;
+        NativeHoldDefault(guard_rasterizer_state, base);
+    }
+    return guard_rasterizer_state;
+}
+
+void NativeContext::ApplyGuardRect()
+{
+    RECT area = {}, other, parts[16];
+    bool guarded = false;
+    for (UINT i = 0; i < ARRAY_SIZE(render_targets); ++i)
+    {
+        if (!NativeGuardOfView(static_cast<NativeRenderTargetView *>(render_targets[i]), &other)) continue;
+        if (!guarded) area = other;
+        else if (!IntersectRect(&area, &area, &other)) SetRectEmpty(&area);
+        guarded = true;
+    }
+    if ((!guarded && !guard_applied) || !device->functions.pfnSetScissorRects || !device->functions.pfnSetRasterizerState)
+        return;
+
+    NativeRasterizer *own = static_cast<NativeRasterizer *>(rasterizer_state);
+    if (!guarded)
+    {
+        guard_applied = false;
+        device->functions.pfnSetRasterizerState(device->driver_device, own ? own->handle : device->default_rasterizer);
+        device->functions.pfnSetScissorRects(device->driver_device, scissor_count, ARRAY_SIZE(parts) - scissor_count, scissors);
+        return;
+    }
+    for (UINT i = 0; i < ARRAY_SIZE(parts); ++i)
+    {
+        parts[i] = area;
+        if (own && own->desc.ScissorEnable && (i >= scissor_count || !IntersectRect(&parts[i], &area, &scissors[i])))
+            SetRectEmpty(&parts[i]);
+    }
+    if (NativeRasterizer *state = static_cast<NativeRasterizer *>(device->RasterizerForGuard(rasterizer_state)))
+        device->functions.pfnSetRasterizerState(device->driver_device, state->handle);
+    device->functions.pfnSetScissorRects(device->driver_device, ARRAY_SIZE(parts), 0, parts);
+    guard_applied = true;
+}
+
 void STDMETHODCALLTYPE NativeContext::Draw(UINT vertices, UINT start) {
     if (deferred) { NativeLock guard(device); Record([=](NativeContext *context) { context->Draw(vertices, start); }); return; }
- NativeLock guard(device); if (device->functions.pfnDraw) device->functions.pfnDraw(device->driver_device, vertices, start); }
+ NativeLock guard(device); ApplyGuardRect(); if (device->functions.pfnDraw) device->functions.pfnDraw(device->driver_device, vertices, start); }
 void STDMETHODCALLTYPE NativeContext::DrawInstanced(UINT vertices, UINT instances, UINT start, UINT first_instance) {
     if (deferred) { NativeLock guard(device); Record([=](NativeContext *context) { context->DrawInstanced(vertices, instances, start, first_instance); }); return; }
- NativeLock guard(device); if (device->functions.pfnDrawInstanced) device->functions.pfnDrawInstanced(device->driver_device, vertices, instances, start, first_instance); }
+ NativeLock guard(device); ApplyGuardRect(); if (device->functions.pfnDrawInstanced) device->functions.pfnDrawInstanced(device->driver_device, vertices, instances, start, first_instance); }
 void STDMETHODCALLTYPE NativeContext::DrawIndexed(UINT indices, UINT start, INT vertex) {
     if (deferred) { NativeLock guard(device); Record([=](NativeContext *context) { context->DrawIndexed(indices, start, vertex); }); return; }
- NativeLock guard(device); if (device->functions.pfnDrawIndexed) device->functions.pfnDrawIndexed(device->driver_device, indices, start, vertex); }
+ NativeLock guard(device); ApplyGuardRect(); if (device->functions.pfnDrawIndexed) device->functions.pfnDrawIndexed(device->driver_device, indices, start, vertex); }
 void STDMETHODCALLTYPE NativeContext::DrawIndexedInstanced(UINT indices, UINT instances, UINT start, INT vertex, UINT first_instance) {
     if (deferred) { NativeLock guard(device); Record([=](NativeContext *context) { context->DrawIndexedInstanced(indices, instances, start, vertex, first_instance); }); return; }
- NativeLock guard(device); if (device->functions.pfnDrawIndexedInstanced) device->functions.pfnDrawIndexedInstanced(device->driver_device, indices, instances, start, vertex, first_instance); }
+ NativeLock guard(device); ApplyGuardRect(); if (device->functions.pfnDrawIndexedInstanced) device->functions.pfnDrawIndexedInstanced(device->driver_device, indices, instances, start, vertex, first_instance); }
 
 void STDMETHODCALLTYPE NativeContext::SetPredication(ID3D11Predicate *value, BOOL expected)
 {
