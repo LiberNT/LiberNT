@@ -158,7 +158,7 @@ START_TEST(SameUserEarly)
             Bumped = GetTickCount();
             Sleep(1000);
             ok(!DesktopStarted(), "the desktop started before the second connection\n");
-            RdpTestSessions(&Before);
+            ok(RdpTestSessions(&Before), "the sessions before the second connection could not be listed\n");
             RdpClientStart(&Second, USER, NULL);
             ok(RdpClientWaitConnected(&Second), "the second connection could not connect: 0x%08x\n", Second.Error);
             ok(RdpClientWaitNotify(&Second, LOGON_MSG_SESSION_BUSY_OPTIONS, 20000),
@@ -248,7 +248,8 @@ TestSessionBusy(BUSY_ANSWER Answer)
         }
         Sleep(3000);
         ok(!DesktopStarted(), "%s: the desktop started before the second connection\n", Names[Answer]);
-        RdpTestSessions(&Before);
+        ok(RdpTestSessions(&Before), "%s: the sessions before the second connection could not be listed\n",
+           Names[Answer]);
         RdpClientStart(&Second, USER, NULL);
         ok(RdpClientWaitConnected(&Second), "%s: the second connection could not connect: 0x%08x\n", Names[Answer],
            Second.Error);
@@ -378,7 +379,7 @@ START_TEST(SessionBusyMany)
     }
     else if (First.Alive)
     {
-        RdpTestSessions(&Before);
+        ok(RdpTestSessions(&Before), "the sessions before the extra connections could not be listed\n");
         for (Index = 0; Index <= BUSY_EXTRA; Index++)
             RdpClientStart(&Extra[Index], USER, NULL);
         for (Index = 0; Index <= BUSY_EXTRA; Index++)

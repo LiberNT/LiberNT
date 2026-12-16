@@ -578,7 +578,7 @@ START_TEST(RemoteContention)
         return;
     if (RdpTestAddUser(L"" CONTENDER))
     {
-        RdpTestSessions(&Before);
+        ok(RdpTestSessions(&Before), "the sessions before %s connected could not be listed\n", CONTENDER);
         RdpClientStart(&Client, CONTENDER, NULL);
         ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", CONTENDER, Client.Error);
         ok(RdpClientWaitNotify(&Client, LOGON_MSG_BUMP_OPTIONS, 60000), "%s was not offered to bump the console user\n",

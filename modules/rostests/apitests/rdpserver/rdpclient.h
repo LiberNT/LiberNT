@@ -42,6 +42,7 @@ typedef struct _RDP_TEST_SETUP
 
 typedef struct _RDP_SESSION_SET
 {
+    BOOL Complete;
     DWORD Count;
     DWORD Ids[64];
 } RDP_SESSION_SET, *PRDP_SESSION_SET;

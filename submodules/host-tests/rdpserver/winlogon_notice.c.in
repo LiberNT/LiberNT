@@ -214,7 +214,8 @@ static VOID Check(const char *What, ULONG Notice)
 static VOID Reset(VOID)
 {
     SentCount = 0;
-    RemoteConnected = RemoteContention = RemoteContentionLogon = FALSE;
+    RemoteConnected = RemoteContention = RemoteContentionLogon = RemoteLogonPending = FALSE;
+    RemoteContentionConnection = 0;
     ManagerStatus = ERROR_BUSY;
 }
 
@@ -228,12 +229,23 @@ int main(void)
 
     wcscpy(Message.UserName, L"user");
     wcscpy(Message.Password, L"password");
+    Message.Connection = 5;
 
     Reset();
     Session.LogonState = STATE_LOGGED_OFF;
     assert(ConnectRemote(&Session, &Message) == ERROR_SUCCESS);
     assert(RemoteContention && RemoteContentionLogon);
+    assert(RemoteContentionConnection == Message.Connection);
+    assert(!RemoteLogonPending);
     Check("the bump question before sign-in", LOGON_MSG_BUMP_OPTIONS);
+
+    ConsoleAnswer = IDYES;
+    ManagerStatus = ERROR_SUCCESS;
+    SentCount = 0;
+    ResolveRemoteContention(&Session);
+    assert(!RemoteContention && RemoteContentionLogon);
+    assert(RemoteLogonPending);
+    Check("the bump before sign-in that the console user allowed", LOGON_MSG_DISCONNECT_REFUSED);
 
     Reset();
     Session.LogonState = STATE_LOCKED;

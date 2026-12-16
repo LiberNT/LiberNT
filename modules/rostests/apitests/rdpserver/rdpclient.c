@@ -203,6 +203,7 @@ RdpTestSessions(PRDP_SESSION_SET Set)
     HMODULE Wtsapi;
     DWORD Count, Index;
 
+    Set->Complete = FALSE;
     Set->Count = 0;
     if (!FreeMemory && (Wtsapi = LoadLibraryW(L"wtsapi32.dll")))
     {
@@ -211,13 +212,20 @@ RdpTestSessions(PRDP_SESSION_SET Set)
     }
     if (!EnumerateSessions || !FreeMemory || !EnumerateSessions(WTS_CURRENT_SERVER_HANDLE, 0, 1, &Sessions, &Count))
         return FALSE;
-    for (Index = 0; Index < Count && Set->Count < ARRAYSIZE(Set->Ids); Index++)
+    Set->Complete = TRUE;
+    for (Index = 0; Index < Count; Index++)
     {
-        if (Sessions[Index].State != WTSListen)
-            Set->Ids[Set->Count++] = Sessions[Index].SessionId;
+        if (Sessions[Index].State == WTSListen)
+            continue;
+        if (Set->Count == ARRAYSIZE(Set->Ids))
+        {
+            Set->Complete = FALSE;
+            break;
+        }
+        Set->Ids[Set->Count++] = Sessions[Index].SessionId;
     }
     FreeMemory(Sessions);
-    return TRUE;
+    return Set->Complete;
 }
 
 BOOL
@@ -227,6 +235,8 @@ RdpTestNewSession(const RDP_SESSION_SET *Before, DWORD Session)
     DWORD Index;
     BOOL Found = FALSE;
 
+    if (!Before->Complete)
+        return FALSE;
     for (Index = 0; Index < Before->Count; Index++)
     {
         if (Before->Ids[Index] == Session)
