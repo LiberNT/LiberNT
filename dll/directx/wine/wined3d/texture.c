@@ -1554,6 +1554,7 @@ HRESULT wined3d_texture_init(struct wined3d_texture *texture, const struct wined
     texture->layer_count = layer_count;
     texture->level_count = level_count;
     texture->lod = 0;
+    texture->min_lod = 0.0f;
     texture->flags |= WINED3D_TEXTURE_DOWNLOADABLE;
     if (flags & WINED3D_TEXTURE_CREATE_GET_DC_LENIENT)
     {

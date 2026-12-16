@@ -831,6 +831,19 @@ FwReadBootFile(
 }
 
 BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Path);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Size);
+    /* TODO: rewrite files on Open Firmware; until then a boot sequence in the store is not consumed */
+    return FALSE;
+}
+
+BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
     _In_reads_bytes_(Size) const VOID* Data,
@@ -980,11 +993,15 @@ FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size)
 {
     UNREFERENCED_PARAMETER(Url);
     UNREFERENCED_PARAMETER(Address);
     UNREFERENCED_PARAMETER(Wait);
+    UNREFERENCED_PARAMETER(Wanted);
+    UNREFERENCED_PARAMETER(Context);
     *Size = 0;
     return NULL;
 }

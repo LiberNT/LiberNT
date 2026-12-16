@@ -15,6 +15,8 @@
 #define PspClearCrossThreadFlag(Thread, Flag) InterlockedAnd((PLONG)&(Thread)->CrossThreadFlags, ~(Flag))
 #define PspSetProcessFlag(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags, (Flag))
 #define PspClearProcessFlag(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags, ~(Flag))
+#define PspSetProcessFlag2(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags2, (Flag))
+#define PspClearProcessFlag2(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags2, ~(Flag))
 
 FORCEINLINE
 ULONG
@@ -32,6 +34,24 @@ PspSetCrossThreadField(
         New = (LONG)(((ULONG)Old & ~(7UL << Shift)) | (Value << Shift));
     } while (InterlockedCompareExchange((PLONG)&Thread->CrossThreadFlags, New, Old) != Old);
     return ((ULONG)Old >> Shift) & 7;
+}
+
+/* A priority takes three bits, so a single interlocked operation cannot set it */
+FORCEINLINE
+VOID
+PspSetProcessPriorityField(
+    _Inout_ PULONG Flags,
+    _In_ ULONG LowestBit,
+    _In_ ULONG Priority)
+{
+    LONG Old, New;
+
+    ASSERT(Priority <= 7);
+    do
+    {
+        Old = ReadNoFence((PLONG)Flags);
+        New = (LONG)(((ULONG)Old & ~(7 * LowestBit)) | (Priority * LowestBit));
+    } while (InterlockedCompareExchange((PLONG)Flags, New, Old) != Old);
 }
 
 FORCEINLINE
@@ -63,21 +83,39 @@ _PsGetCurrentProcess(VOID)
     return (PEPROCESS)KeGetCurrentThread()->ApcState.Process;
 }
 
+/* The context of a routine that is called on the thread it is told about */
+#define PSP_THREAD_NOTIFY_NEW_THREAD ((PVOID)1)
+
 FORCEINLINE
 VOID
 PspRunCreateThreadNotifyRoutines(
     _In_ PETHREAD Thread,
     _In_ BOOLEAN Create)
 {
+    PEX_CALLBACK_ROUTINE_BLOCK Block;
+    BOOLEAN OnNewThread = (BOOLEAN)(Thread == PsGetCurrentThread());
     ULONG Slot;
+
+    ASSERT(Create || OnNewThread);
 
     if (PspThreadNotifyRoutineCount == 0)
         return;
 
     for (Slot = 0; Slot < PSP_MAX_CREATE_THREAD_NOTIFY; Slot++)
     {
-        ExDoCallBack(&PspThreadNotifyRoutine[Slot], Thread->Cid.UniqueProcess, Thread->Cid.UniqueThread,
-                     (PVOID)(ULONG_PTR)Create);
+        Block = ExReferenceCallBackBlock(&PspThreadNotifyRoutine[Slot]);
+        if (Block == NULL)
+            continue;
+
+        /* A creation is told to the plain routines by the creator, and to the others by the new thread */
+        if (!Create || (ExGetCallBackBlockContext(Block) == PSP_THREAD_NOTIFY_NEW_THREAD) == OnNewThread)
+        {
+            ((PCREATE_THREAD_NOTIFY_ROUTINE)(PVOID)ExGetCallBackBlockRoutine(Block))(Thread->Cid.UniqueProcess,
+                                                                                     Thread->Cid.UniqueThread,
+                                                                                     Create);
+        }
+
+        ExDereferenceCallBackBlock(&PspThreadNotifyRoutine[Slot], Block);
     }
 }
 
@@ -85,32 +123,14 @@ FORCEINLINE
 VOID
 PspRunCreateProcessNotifyRoutines(
     _In_ PEPROCESS Process,
-    _In_ BOOLEAN Create)
+    _Inout_opt_ PPS_CREATE_NOTIFY_INFO Info)
 {
-    PS_CREATE_NOTIFY_INFO CreateInfo;
-    PPS_CREATE_NOTIFY_INFO Info = NULL;
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     PVOID Routine;
     ULONG Slot;
 
     if (PspProcessNotifyRoutineCount == 0)
         return;
-
-    /* Only the extended routines get it, and only for a process being created */
-    if (Create)
-    {
-        RtlZeroMemory(&CreateInfo, sizeof(CreateInfo));
-        CreateInfo.Size = sizeof(CreateInfo);
-        CreateInfo.ParentProcessId = Process->InheritedFromUniqueProcessId;
-        CreateInfo.CreatingThreadId = PsGetCurrentThread()->Cid;
-        CreateInfo.CreationStatus = STATUS_SUCCESS;
-        if (Process->SeAuditProcessCreationInfo.ImageFileName != NULL)
-        {
-            CreateInfo.ImageFileName = &Process->SeAuditProcessCreationInfo.ImageFileName->Name;
-            CreateInfo.FileOpenNameAvailable = TRUE;
-        }
-        Info = &CreateInfo;
-    }
 
     for (Slot = 0; Slot < PSP_MAX_CREATE_PROCESS_NOTIFY; Slot++)
     {
@@ -122,9 +142,13 @@ PspRunCreateProcessNotifyRoutines(
         if (ExGetCallBackBlockContext(Block) != NULL)
             ((PCREATE_PROCESS_NOTIFY_ROUTINE_EX)Routine)(Process, Process->UniqueProcessId, Info);
         else
-            ((PCREATE_PROCESS_NOTIFY_ROUTINE)Routine)(Process->InheritedFromUniqueProcessId, Process->UniqueProcessId, Create);
+            ((PCREATE_PROCESS_NOTIFY_ROUTINE)Routine)(Process->InheritedFromUniqueProcessId, Process->UniqueProcessId,
+                                                      (BOOLEAN)(Info != NULL));
 
         ExDereferenceCallBackBlock(&PspProcessNotifyRoutine[Slot], Block);
+
+        if (Info != NULL && !NT_SUCCESS(Info->CreationStatus))
+            break;
     }
 }
 

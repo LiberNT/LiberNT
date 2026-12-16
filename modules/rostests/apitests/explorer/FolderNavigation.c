@@ -13,6 +13,7 @@
 
 #define FOLDER_NAME L"lntnav"
 #define SUBFOLDERS 60
+#define WAIT_TRIES 1000
 
 typedef struct _VIEW_STATE
 {
@@ -71,7 +72,7 @@ static BOOL WaitTitle(HWND Window, PCWSTR Name)
     size_t Length = wcslen(Name);
     int Try;
 
-    for (Try = 0; Try < 150; Try++)
+    for (Try = 0; Try < WAIT_TRIES; Try++)
     {
         if (GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && !_wcsnicmp(Title, Name, Length) &&
             (!Title[Length] || Title[Length] == L' '))
@@ -86,10 +87,42 @@ static BOOL WaitView(HWND Window, int Count, int Focused, VIEW_STATE *State)
 {
     int Try;
 
-    for (Try = 0; Try < 150; Try++)
+    for (Try = 0; Try < WAIT_TRIES; Try++)
     {
         ReadView(Window, State);
         if (State->List && State->Count == Count && (Focused < 0 || State->Focused == Focused))
+            return TRUE;
+        Sleep(20);
+    }
+    return FALSE;
+}
+
+/* Keys go to whatever has the focus, so the next one is sent only once the list of the new folder holds it */
+static BOOL WaitListFocus(HWND Window, int Count, VIEW_STATE *State)
+{
+    GUITHREADINFO Info;
+    int Try;
+
+    for (Try = 0; Try < WAIT_TRIES; Try++)
+    {
+        ReadView(Window, State);
+        Info.cbSize = sizeof(Info);
+        if (State->List && State->Count == Count &&
+            GetGUIThreadInfo(GetWindowThreadProcessId(Window, NULL), &Info) && Info.hwndFocus == State->List)
+            return TRUE;
+        Sleep(20);
+    }
+    return FALSE;
+}
+
+static BOOL WaitFocusMoved(HWND Window, int Count, int From, VIEW_STATE *State)
+{
+    int Try;
+
+    for (Try = 0; Try < WAIT_TRIES; Try++)
+    {
+        ReadView(Window, State);
+        if (State->List && State->Count == Count && State->Focused >= 0 && State->Focused != From)
             return TRUE;
         Sleep(20);
     }
@@ -154,7 +187,7 @@ START_TEST(FolderNavigation)
     }
 
     ok((INT_PTR)ShellExecuteW(NULL, L"open", Root, NULL, NULL, SW_SHOWNORMAL) > 32, "ShellExecuteW failed\n");
-    for (Try = 0; Try < 250 && !Window; Try++)
+    for (Try = 0; Try < WAIT_TRIES && !Window; Try++)
     {
         EnumWindows(FindFolderWindow, (LPARAM)&Window);
         if (!Window)
@@ -185,10 +218,11 @@ START_TEST(FolderNavigation)
 
     Press(VK_RETURN, 0, 0);
     ok(WaitTitle(Window, L"d59"), "Enter did not open d59\n");
-    WaitView(Window, 0, -1, &State);
+    ok(WaitListFocus(Window, 0, &State), "The view of d59 did not take the focus\n");
     Press(VK_UP, VK_MENU, 0);
     ok(WaitTitle(Window, FOLDER_NAME), "Alt+Up did not return to the parent folder\n");
     WaitView(Window, SUBFOLDERS, SUBFOLDERS - 1, &State);
+    ok(WaitListFocus(Window, SUBFOLDERS, &State), "The view of the parent folder did not take the focus\n");
     trace("after up: focused %d, selected %d, top %d, %d per page\n", State.Focused, State.Selected, State.Top,
           State.PerPage);
     ok(State.Focused == SUBFOLDERS - 1, "Up: focused item %d, expected the folder it came from\n", State.Focused);
@@ -200,13 +234,13 @@ START_TEST(FolderNavigation)
         Press(VK_UP, 0, 0);
     ok(WaitView(Window, SUBFOLDERS, SUBFOLDERS - 21, &Left), "Up arrow focused item %d\n", Left.Focused);
     Press(VK_PRIOR, 0, 0);
-    WaitView(Window, SUBFOLDERS, -1, &Left);
+    ok(WaitFocusMoved(Window, SUBFOLDERS, SUBFOLDERS - 21, &Left), "Page Up left the focus on item %d\n", Left.Focused);
     trace("before back: focused %d, selected %d, top %d\n", Left.Focused, Left.Selected, Left.Top);
     Press(VK_RETURN, 0, 0);
     ok(Left.Focused >= 0 && Left.Focused < SUBFOLDERS, "No focused item to open, %d\n", Left.Focused);
     StringCchPrintfW(Path, ARRAYSIZE(Path), L"d%02d", max(Left.Focused, 0));
     ok(WaitTitle(Window, Path), "Enter did not open %S\n", Path);
-    WaitView(Window, 0, -1, &State);
+    ok(WaitListFocus(Window, 0, &State), "The view of %S did not take the focus\n", Path);
     Press(VK_BACK, 0, 0);
     ok(WaitTitle(Window, FOLDER_NAME), "Backspace did not return to the folder\n");
     WaitView(Window, SUBFOLDERS, Left.Focused, &State);

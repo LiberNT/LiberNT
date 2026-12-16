@@ -12,6 +12,9 @@ list(APPEND SOURCE
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
+    MulticastLoopback.c
+    AcceptNullAddress.c
+    Wsock32Options.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -41,6 +44,7 @@ list(APPEND SOURCE
     send.c
     sendto_neighbor.c
     tcp_connected_options.c
+    tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
     udp_connreset.c

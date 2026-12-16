@@ -55,6 +55,12 @@ CheckPreferredTiming(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MO
     Width = Timing[2] | ((Timing[4] & 0xF0) << 4);
     Height = Timing[5] | ((Timing[7] & 0xF0) << 4);
     Signal = &Modes[Path->targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
+    /* Windows 11 reports D3DKMDT_DIMENSION_UNINITIALIZED for a driver that gives no active size */
+    if (Signal->activeSize.cx == ~0u && Signal->activeSize.cy == ~0u)
+    {
+        skip("target %u has no active size\n", Path->targetInfo.id);
+        return;
+    }
     ok(Signal->activeSize.cx == Width && Signal->activeSize.cy == Height,
        "target %u drives %ux%u, its monitor's preferred timing is %ux%u\n", Path->targetInfo.id,
        Signal->activeSize.cx, Signal->activeSize.cy, Width, Height);

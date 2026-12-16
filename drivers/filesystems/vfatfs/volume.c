@@ -312,6 +312,9 @@ FsdSetFsLabelInformation(
     }
 
     pRootFcb = vfatOpenRootFCB(DeviceExt);
+    if (pRootFcb == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     Status = vfatFCBInitializeCacheFromVolume(DeviceExt, pRootFcb);
     if (!NT_SUCCESS(Status))
     {

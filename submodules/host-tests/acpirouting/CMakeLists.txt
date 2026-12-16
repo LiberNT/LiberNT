@@ -10,3 +10,4 @@ target_include_directories(acpi_pci_routing BEFORE PRIVATE
     ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/acpi/acpica/include)
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
+

@@ -1752,7 +1752,7 @@ public:
             {
                 saveWindowProc = ::GetWindowLongPtr(hWnd, GWLP_WNDPROC);
                 lResult = pThis->DefWindowProc(uMsg, wParam, lParam);
-                if (pThis->m_pfnSuperWindowProc != ::DefWindowProc && saveWindowProc == ::GetWindowLongPtr(hWnd, GWLP_WNDPROC))
+                if (saveWindowProc == ::GetWindowLongPtr(hWnd, GWLP_WNDPROC))
                     ::SetWindowLongPtr(hWnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(pThis->m_pfnSuperWindowProc));
                 pThis->m_dwState |= WINSTATE_DESTROYED;
             }

@@ -3,6 +3,7 @@ spec2def(msgina.dll msgina.spec)
 
 list(APPEND SOURCE
     gui.c
+    logonuser.c
     lsa.c
     msgina.c
     shutdown.c

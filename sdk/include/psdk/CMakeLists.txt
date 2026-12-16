@@ -211,6 +211,7 @@ list(APPEND SOURCE
     windows.applicationmodel.idl
     windows.applicationmodel.store.preview.installcontrol.idl
     windows.data.json.idl
+    windows.data.pdf.interop.idl
     windows.data.xml.dom.idl
     windows.devices.bluetooth.advertisement.idl
     windows.devices.bluetooth.genericattributeprofile.idl
@@ -245,6 +246,7 @@ list(APPEND SOURCE
     windows.management.deployment.idl
     windows.media.capture.idl
     windows.media.closedcaptioning.idl
+    windows.media.control.idl
     windows.media.core.idl
     windows.media.devices.idl
     windows.media.effects.idl

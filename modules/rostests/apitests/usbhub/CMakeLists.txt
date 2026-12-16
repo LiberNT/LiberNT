@@ -1,5 +1,7 @@
 
 list(APPEND SOURCE
+    HcdClientIoctls.c
+    HotUnplug.c
     NodeConnectionInfo.c
     testlist.c)
 

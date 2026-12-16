@@ -171,10 +171,8 @@ BOOLEAN AddrIsBroadcastMatch(
     TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
 
     ForEachInterface(IF) {
-        if (IF->Unicast.Type != IP_ADDRESS_V4 || IF->Broadcast.Type != IP_ADDRESS_V4)
-            continue;
-
-        if ((AddrIsUnspecified(UnicastAddress) ||
+        if (IF->Unicast.Type == IP_ADDRESS_V4 && IF->Broadcast.Type == IP_ADDRESS_V4 &&
+            (AddrIsUnspecified(UnicastAddress) ||
              AddrIsEqual(&IF->Unicast, UnicastAddress)) &&
             (AddrIsEqual(&IF->Broadcast, BroadcastAddress))) {
             Match = TRUE;
@@ -792,6 +790,7 @@ NTSTATUS FileOpenAddress(
   /* Set our default options */
   AddrFile->TTL = 128;
   AddrFile->MulticastTTL = 1;
+  AddrFile->MulticastLoop = TRUE;
   AddrFile->DF = 0;
   AddrFile->BCast = 1;
   AddrFile->HeaderIncl = 0;

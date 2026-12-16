@@ -12,6 +12,27 @@
 //#define NDEBUG
 #include <debug.h>
 
+static DWORD
+StartInstalledDevice(
+    IN HDEVINFO DeviceInfoSet,
+    IN PSP_DEVINFO_DATA DeviceInfoData)
+{
+    SP_DEVINSTALL_PARAMS InstallParams;
+
+    InstallParams.cbSize = sizeof(InstallParams);
+    if (!SetupDiGetDeviceInstallParams(DeviceInfoSet, DeviceInfoData, &InstallParams))
+        return GetLastError();
+    ASSERT(InstallParams.Flags & DI_DONOTCALLCONFIGMG);
+    InstallParams.Flags &= ~DI_DONOTCALLCONFIGMG;
+    if (!SetupDiSetDeviceInstallParams(DeviceInfoSet, DeviceInfoData, &InstallParams))
+        return GetLastError();
+    if (InstallParams.Flags & (DI_NEEDRESTART | DI_NEEDREBOOT))
+        return ERROR_SUCCESS;
+    if (!SetupDiRestartDevices(DeviceInfoSet, DeviceInfoData))
+        return GetLastError();
+    return ERROR_SUCCESS;
+}
+
 DWORD WINAPI
 DisplayClassInstaller(
     IN DI_FUNCTION InstallFunction,
@@ -34,6 +55,7 @@ DisplayClassInstaller(
     DWORD disposition, cchMax, cbData;
     WORD wIndex;
     BOOL result;
+    BOOL DeferredStart;
     LONG rc;
     HRESULT hr;
 
@@ -50,8 +72,8 @@ DisplayClassInstaller(
         goto cleanup;
     }
 
-    if (!(InstallParams.Flags & DI_DONOTCALLCONFIGMG))
-        InstallParams.Flags |= DI_NEEDREBOOT;
+    /* FIXME: Windows 11 has no Display class installer; the default install applies .SoftwareSettings */
+    DeferredStart = !(InstallParams.Flags & DI_DONOTCALLCONFIGMG);
     InstallParams.Flags |= DI_DONOTCALLCONFIGMG;
 
     result = SetupDiSetDeviceInstallParams(DeviceInfoSet, DeviceInfoData, &InstallParams);
@@ -244,11 +266,13 @@ DisplayClassInstaller(
 
     /* FIXME: install OpenGLSoftwareSettings section */
 
-    /* Reenumerate display devices ; this will rescan for potential new devices */
-    DisplayDevice.cb = sizeof(DISPLAY_DEVICE);
-    EnumDisplayDevices(NULL, 0, &DisplayDevice, 0);
-
-    rc = ERROR_SUCCESS;
+    rc = DeferredStart ? StartInstalledDevice(DeviceInfoSet, DeviceInfoData) : ERROR_SUCCESS;
+    if (rc == ERROR_SUCCESS)
+    {
+        /* Reenumerate display devices ; this will rescan for potential new devices */
+        DisplayDevice.cb = sizeof(DISPLAY_DEVICE);
+        EnumDisplayDevices(NULL, 0, &DisplayDevice, 0);
+    }
 
 cleanup:
     if (hInf != INVALID_HANDLE_VALUE)

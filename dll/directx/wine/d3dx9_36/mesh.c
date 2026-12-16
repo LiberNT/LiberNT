@@ -660,8 +660,8 @@ static BOOL declaration_equals(const D3DVERTEXELEMENT9 *declaration1, const D3DV
     UINT size1 = 0, size2 = 0;
 
     /* Find the size of each declaration */
-    while (declaration1[size1].Stream != 0xff) size1++;
-    while (declaration2[size2].Stream != 0xff) size2++;
+    while (size1 < MAX_FVF_DECL_SIZE && declaration1[size1].Stream != 0xff) size1++;
+    while (size2 < MAX_FVF_DECL_SIZE && declaration2[size2].Stream != 0xff) size2++;
 
     /* If not same size then they are definitely not equal */
     if (size1 != size2)
@@ -1380,14 +1380,19 @@ static HRESULT WINAPI d3dx9_mesh_UpdateSemantics(ID3DXMesh *iface, D3DVERTEXELEM
         return D3DERR_INVALIDCALL;
     }
 
-    /* New declaration must not contain non-zero Stream value  */
-    for (i = 0; declaration[i].Stream != 0xff; i++)
+    /* New declaration must not contain non-zero Stream values */
+    for (i = 0; i < MAX_FVF_DECL_SIZE && declaration[i].Stream != 0xff; i++)
     {
         if (declaration[i].Stream != 0)
         {
             WARN("Invalid declaration. New declaration contains non-zero Stream value.\n");
             return D3DERR_INVALIDCALL;
         }
+    }
+    if (i >= MAX_FVF_DECL_SIZE)
+    {
+        WARN("Declaration is too long, ignoring.\n");
+        return D3D_OK;
     }
 
     This->num_elem = i + 1;
@@ -1671,11 +1676,12 @@ static HRESULT WINAPI d3dx9_mesh_OptimizeInplace(ID3DXMesh *iface, DWORD flags, 
         return E_NOTIMPL;
     }
 
+    dword_indices = malloc(This->numfaces * 3 * sizeof(DWORD));
+    if (!dword_indices) return E_OUTOFMEMORY;
+
     hr = iface->lpVtbl->LockIndexBuffer(iface, 0, &indices);
     if (FAILED(hr)) goto cleanup;
 
-    dword_indices = malloc(This->numfaces * 3 * sizeof(DWORD));
-    if (!dword_indices) return E_OUTOFMEMORY;
     if (This->options & D3DXMESH_32BIT) {
         memcpy(dword_indices, indices, This->numfaces * 3 * sizeof(DWORD));
     } else {
@@ -1889,130 +1895,6 @@ static const struct ID3DXMeshVtbl D3DXMesh_Vtbl =
     d3dx9_mesh_OptimizeInplace,
     d3dx9_mesh_SetAttributeTable,
 };
-
-
-/* Algorithm taken from the article: An Efficient and Robust Ray-Box Intersection Algorithm
-Amy Williams             University of Utah
-Steve Barrus             University of Utah
-R. Keith Morley          University of Utah
-Peter Shirley            University of Utah
-
-International Conference on Computer Graphics and Interactive Techniques  archive
-ACM SIGGRAPH 2005 Courses
-Los Angeles, California
-
-This algorithm is free of patents or of copyrights, as confirmed by Peter Shirley himself.
-
-Algorithm: Consider the box as the intersection of three slabs. Clip the ray
-against each slab, if there's anything left of the ray after we're
-done we've got an intersection of the ray with the box. */
-BOOL WINAPI D3DXBoxBoundProbe(const D3DXVECTOR3 *pmin, const D3DXVECTOR3 *pmax,
-        const D3DXVECTOR3 *prayposition, const D3DXVECTOR3 *praydirection)
-{
-    FLOAT div, tmin, tmax, tymin, tymax, tzmin, tzmax;
-
-    div = 1.0f / praydirection->x;
-    if ( div >= 0.0f )
-    {
-        tmin = ( pmin->x - prayposition->x ) * div;
-        tmax = ( pmax->x - prayposition->x ) * div;
-    }
-    else
-    {
-        tmin = ( pmax->x - prayposition->x ) * div;
-        tmax = ( pmin->x - prayposition->x ) * div;
-    }
-
-    if ( tmax < 0.0f ) return FALSE;
-
-    div = 1.0f / praydirection->y;
-    if ( div >= 0.0f )
-    {
-        tymin = ( pmin->y - prayposition->y ) * div;
-        tymax = ( pmax->y - prayposition->y ) * div;
-    }
-    else
-    {
-        tymin = ( pmax->y - prayposition->y ) * div;
-        tymax = ( pmin->y - prayposition->y ) * div;
-    }
-
-    if ( ( tymax < 0.0f ) || ( tmin > tymax ) || ( tymin > tmax ) ) return FALSE;
-
-    if ( tymin > tmin ) tmin = tymin;
-    if ( tymax < tmax ) tmax = tymax;
-
-    div = 1.0f / praydirection->z;
-    if ( div >= 0.0f )
-    {
-        tzmin = ( pmin->z - prayposition->z ) * div;
-        tzmax = ( pmax->z - prayposition->z ) * div;
-    }
-    else
-    {
-        tzmin = ( pmax->z - prayposition->z ) * div;
-        tzmax = ( pmin->z - prayposition->z ) * div;
-    }
-
-    if ( (tzmax < 0.0f ) || ( tmin > tzmax ) || ( tzmin > tmax ) ) return FALSE;
-
-    return TRUE;
-}
-
-HRESULT WINAPI D3DXComputeBoundingBox(const D3DXVECTOR3 *pfirstposition,
-        DWORD numvertices, DWORD dwstride, D3DXVECTOR3 *pmin, D3DXVECTOR3 *pmax)
-{
-    D3DXVECTOR3 vec;
-    unsigned int i;
-
-    if( !pfirstposition || !pmin || !pmax ) return D3DERR_INVALIDCALL;
-
-    *pmin = *pfirstposition;
-    *pmax = *pmin;
-
-    for(i=0; i<numvertices; i++)
-    {
-        vec = *( (const D3DXVECTOR3*)((const char*)pfirstposition + dwstride * i) );
-
-        if ( vec.x < pmin->x ) pmin->x = vec.x;
-        if ( vec.x > pmax->x ) pmax->x = vec.x;
-
-        if ( vec.y < pmin->y ) pmin->y = vec.y;
-        if ( vec.y > pmax->y ) pmax->y = vec.y;
-
-        if ( vec.z < pmin->z ) pmin->z = vec.z;
-        if ( vec.z > pmax->z ) pmax->z = vec.z;
-    }
-
-    return D3D_OK;
-}
-
-HRESULT WINAPI D3DXComputeBoundingSphere(const D3DXVECTOR3 *pfirstposition,
-        DWORD numvertices, DWORD dwstride, D3DXVECTOR3 *pcenter, float *pradius)
-{
-    D3DXVECTOR3 temp;
-    FLOAT d;
-    unsigned int i;
-
-    if( !pfirstposition || !pcenter || !pradius ) return D3DERR_INVALIDCALL;
-
-    temp.x = 0.0f;
-    temp.y = 0.0f;
-    temp.z = 0.0f;
-    *pradius = 0.0f;
-
-    for(i=0; i<numvertices; i++)
-        D3DXVec3Add(&temp, &temp, (const D3DXVECTOR3*)((const char*)pfirstposition + dwstride * i));
-
-    D3DXVec3Scale(pcenter, &temp, 1.0f / numvertices);
-
-    for(i=0; i<numvertices; i++)
-    {
-        d = D3DXVec3Length(D3DXVec3Subtract(&temp, (const D3DXVECTOR3*)((const char*)pfirstposition + dwstride * i), pcenter));
-        if ( d > *pradius ) *pradius = d;
-    }
-    return D3D_OK;
-}
 
 static void append_decl_element(D3DVERTEXELEMENT9 *declaration, UINT *idx, UINT *offset,
         D3DDECLTYPE type, D3DDECLUSAGE usage, UINT usage_idx)
@@ -2362,69 +2244,6 @@ UINT WINAPI D3DXGetDeclLength(const D3DVERTEXELEMENT9 *decl)
     return element - decl;
 }
 
-BOOL WINAPI D3DXIntersectTri(const D3DXVECTOR3 *p0, const D3DXVECTOR3 *p1, const D3DXVECTOR3 *p2,
-        const D3DXVECTOR3 *praypos, const D3DXVECTOR3 *praydir, float *pu, float *pv, float *pdist)
-{
-    D3DXMATRIX m;
-    D3DXVECTOR4 vec;
-
-    TRACE("p0 %p, p1 %p, p2 %p, praypos %p, praydir %p, pu %p, pv %p, pdist %p.\n",
-            p0, p1, p2, praypos, praydir, pu, pv, pdist);
-
-    m.m[0][0] = p1->x - p0->x;
-    m.m[1][0] = p2->x - p0->x;
-    m.m[2][0] = -praydir->x;
-    m.m[3][0] = 0.0f;
-    m.m[0][1] = p1->y - p0->y;
-    m.m[1][1] = p2->y - p0->y;
-    m.m[2][1] = -praydir->y;
-    m.m[3][1] = 0.0f;
-    m.m[0][2] = p1->z - p0->z;
-    m.m[1][2] = p2->z - p0->z;
-    m.m[2][2] = -praydir->z;
-    m.m[3][2] = 0.0f;
-    m.m[0][3] = 0.0f;
-    m.m[1][3] = 0.0f;
-    m.m[2][3] = 0.0f;
-    m.m[3][3] = 1.0f;
-
-    vec.x = praypos->x - p0->x;
-    vec.y = praypos->y - p0->y;
-    vec.z = praypos->z - p0->z;
-    vec.w = 0.0f;
-
-    if ( D3DXMatrixInverse(&m, NULL, &m) )
-    {
-        D3DXVec4Transform(&vec, &vec, &m);
-        if ( (vec.x >= 0.0f) && (vec.y >= 0.0f) && (vec.x + vec.y <= 1.0f) && (vec.z >= 0.0f) )
-        {
-            if (pu) *pu = vec.x;
-            if (pv) *pv = vec.y;
-            if (pdist) *pdist = fabsf( vec.z );
-            return TRUE;
-        }
-    }
-
-    return FALSE;
-}
-
-BOOL WINAPI D3DXSphereBoundProbe(const D3DXVECTOR3 *center, float radius,
-        const D3DXVECTOR3 *ray_position, const D3DXVECTOR3 *ray_direction)
-{
-    D3DXVECTOR3 difference = {0};
-    float a, b, c, d;
-
-    D3DXVec3Subtract(&difference, ray_position, center);
-    c = D3DXVec3LengthSq(&difference) - radius * radius;
-    if (c < 0.0f)
-        return TRUE;
-    a = D3DXVec3LengthSq(ray_direction);
-    b = D3DXVec3Dot(&difference, ray_direction);
-    d = b * b - a * c;
-
-    return d >= 0.0f && (b <= 0.0f || d > b * b);
-}
-
 /*************************************************************************
  * D3DXCreateMesh
  */
@@ -2456,10 +2275,15 @@ HRESULT WINAPI D3DXCreateMesh(DWORD numfaces, DWORD numvertices, DWORD options,
     {
         return D3DERR_INVALIDCALL;
     }
-    for (i = 0; declaration[i].Stream != 0xff; i++)
+    for (i = 0; i < MAX_FVF_DECL_SIZE - 1 && declaration[i].Stream != 0xff; i++)
         if (declaration[i].Stream != 0)
             return D3DERR_INVALIDCALL;
     num_elem = i + 1;
+    if (num_elem >= MAX_FVF_DECL_SIZE)
+    {
+        WARN("Declaration is too long.\n");
+        return D3DERR_INVALIDCALL;
+    }
 
     if (options & D3DXMESH_32BIT)
         index_format = D3DFMT_INDEX32;
@@ -3053,7 +2877,7 @@ static HRESULT parse_normals(ID3DXFileData *filedata, struct mesh_data *mesh, DW
     mesh->num_normals = *(uint32_t *)data;
     data += sizeof(uint32_t);
     if (data_size < sizeof(uint32_t) * 2 + mesh->num_normals * sizeof(D3DXVECTOR3) +
-            num_face_indices * sizeof(uint32_t))
+            mesh->num_poly_faces * sizeof(uint32_t) + num_face_indices * sizeof(uint32_t))
     {
         WARN("Truncated data (%Id bytes).\n", data_size);
         goto end;
@@ -3152,7 +2976,7 @@ static HRESULT parse_skin_mesh_header(ID3DXFileData *filedata, struct mesh_data 
 static HRESULT parse_skin_weights_info(ID3DXFileData *filedata, struct mesh_data *mesh_data, DWORD flags)
 {
     unsigned int index = mesh_data->skin_weights_info_count;
-    unsigned int influence_count;
+    uint32_t influence_count;
     const char *name;
     const BYTE *data;
     SIZE_T data_size;
@@ -3171,6 +2995,13 @@ static HRESULT parse_skin_weights_info(ID3DXFileData *filedata, struct mesh_data
 
     if (FAILED(hr = filedata->lpVtbl->Lock(filedata, &data_size, (const void **)&data)))
         return hr;
+
+    if (data_size < sizeof(name) + sizeof(influence_count))
+    {
+        WARN("Truncated data (%Id bytes).\n", data_size);
+        filedata->lpVtbl->Unlock(filedata);
+        return E_FAIL;
+    }
 
     /* FIXME: String will have to be retrieved directly instead of through a
      * pointer once our ID3DXFileData implementation is fixed. */
@@ -3531,7 +3362,8 @@ HRESULT WINAPI D3DXLoadSkinMeshFromXof(struct ID3DXFileData *filedata, DWORD opt
         if (effects_out)
             *effects_out = NULL;
         *mesh_out = NULL;
-        hr = D3D_OK;
+        skin_info_out = NULL;
+        hr = D3DXERR_LOADEDMESHASNODATA;
         goto cleanup;
     }
 
@@ -3814,9 +3646,14 @@ static HRESULT filedata_get_name(ID3DXFileData *filedata, char **name)
 
     hr = filedata->lpVtbl->GetName(filedata, *name, &name_len);
     if (FAILED(hr))
+    {
         free(*name);
+        *name = NULL;
+    }
     else if (!name_len)
+    {
         (*name)[0] = 0;
+    }
 
     return hr;
 }
@@ -3844,6 +3681,8 @@ static HRESULT load_mesh_container(struct ID3DXFileData *filedata, DWORD options
     hr = D3DXLoadSkinMeshFromXof(filedata, options, device,
             &adjacency, &materials, &effects, &num_materials,
             &skin_info, &mesh_data.pMesh);
+    if (hr == D3DXERR_LOADEDMESHASNODATA)
+        hr = D3D_OK;
     if (FAILED(hr)) return hr;
 
     hr = filedata_get_name(filedata, &name);
@@ -3984,6 +3823,430 @@ err:
     return hr;
 }
 
+struct animation_keys
+{
+    D3DXKEY_VECTOR3 *scale;
+    D3DXKEY_QUATERNION *rotation;
+    D3DXKEY_VECTOR3 *translation;
+    UINT scale_count;
+    UINT rotation_count;
+    UINT translation_count;
+};
+
+static void free_animation_keys(struct animation_keys *keys)
+{
+    free(keys->scale);
+    free(keys->rotation);
+    free(keys->translation);
+}
+
+static void *grow_animation_keys(void *keys, UINT count, UINT added, size_t size)
+{
+    if (added > (UINT_MAX - count) || count + added > SIZE_MAX / size)
+        return NULL;
+    return realloc(keys, (count + added) * size);
+}
+
+static HRESULT append_animation_keys(struct animation_keys *keys, DWORD key_type, DWORD key_count)
+{
+    void *grown;
+
+    if (key_type == 0 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->rotation, keys->rotation_count, key_count, sizeof(*keys->rotation))))
+            return E_OUTOFMEMORY;
+        keys->rotation = grown;
+    }
+    if (key_type == 1 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->scale, keys->scale_count, key_count, sizeof(*keys->scale))))
+            return E_OUTOFMEMORY;
+        keys->scale = grown;
+    }
+    if (key_type == 2 || key_type == 4)
+    {
+        if (!(grown = grow_animation_keys(keys->translation, keys->translation_count, key_count,
+                sizeof(*keys->translation))))
+            return E_OUTOFMEMORY;
+        keys->translation = grown;
+    }
+    return D3D_OK;
+}
+
+static void store_animation_key(struct animation_keys *keys, DWORD key_type, float time, const float *values)
+{
+    D3DXKEY_QUATERNION *rotation;
+    D3DXKEY_VECTOR3 *vector;
+    D3DXMATRIX matrix;
+
+    switch (key_type)
+    {
+        case 0:
+            rotation = &keys->rotation[keys->rotation_count++];
+            rotation->Time = time;
+            /* FIXME: the sign convention of the stored quaternion is not established. */
+            rotation->Value.w = values[0];
+            rotation->Value.x = values[1];
+            rotation->Value.y = values[2];
+            rotation->Value.z = values[3];
+            break;
+        case 1:
+        case 2:
+            vector = key_type == 1 ? &keys->scale[keys->scale_count++] : &keys->translation[keys->translation_count++];
+            vector->Time = time;
+            vector->Value.x = values[0];
+            vector->Value.y = values[1];
+            vector->Value.z = values[2];
+            break;
+        case 4:
+            /* FIXME: matrix keys are decomposed into SRT keys; the exact conversion is not established. */
+            memcpy(&matrix, values, sizeof(matrix));
+            keys->scale[keys->scale_count].Time = time;
+            keys->rotation[keys->rotation_count].Time = time;
+            keys->translation[keys->translation_count].Time = time;
+            D3DXMatrixDecompose(&keys->scale[keys->scale_count++].Value, &keys->rotation[keys->rotation_count++].Value,
+                    &keys->translation[keys->translation_count++].Value, &matrix);
+            break;
+    }
+}
+
+static HRESULT parse_animation_key_data(const BYTE *data, SIZE_T data_size, struct animation_keys *keys)
+{
+    static const DWORD value_counts[] = {4, 3, 3, 0, 16};
+    DWORD key_type, key_count, value_count, i;
+    const DWORD *time_and_count;
+    HRESULT hr;
+
+    /* template AnimationKey {
+     *     DWORD keyType;
+     *     DWORD nKeys;
+     *     array TimedFloatKeys keys[nKeys];
+     * }
+     * template TimedFloatKeys {
+     *     DWORD time;
+     *     FloatKeys tfkeys;
+     * }
+     * template FloatKeys {
+     *     DWORD nValues;
+     *     array FLOAT values[nValues];
+     * }
+     */
+    if (data_size < 2 * sizeof(DWORD))
+        return E_FAIL;
+    key_type = ((const DWORD *)data)[0];
+    key_count = ((const DWORD *)data)[1];
+    data += 2 * sizeof(DWORD);
+    data_size -= 2 * sizeof(DWORD);
+
+    if (key_type >= ARRAY_SIZE(value_counts) || !value_counts[key_type])
+    {
+        WARN("Unknown animation key type %lu.\n", key_type);
+        return E_FAIL;
+    }
+    if (key_count > data_size / (2 * sizeof(DWORD)))
+        return E_FAIL;
+    if (FAILED(hr = append_animation_keys(keys, key_type, key_count)))
+        return hr;
+
+    for (i = 0; i < key_count; ++i)
+    {
+        if (data_size < 2 * sizeof(DWORD))
+            return E_FAIL;
+        time_and_count = (const DWORD *)data;
+        value_count = time_and_count[1];
+        data += 2 * sizeof(DWORD);
+        data_size -= 2 * sizeof(DWORD);
+        if (value_count != value_counts[key_type] || data_size < value_count * sizeof(float))
+        {
+            WARN("Unexpected value count %lu for key type %lu.\n", value_count, key_type);
+            return E_FAIL;
+        }
+        store_animation_key(keys, key_type, time_and_count[0], (const float *)data);
+        data += value_count * sizeof(float);
+        data_size -= value_count * sizeof(float);
+    }
+    return D3D_OK;
+}
+
+static HRESULT parse_animation_key(ID3DXFileData *filedata, struct animation_keys *keys)
+{
+    SIZE_T data_size;
+    const BYTE *data;
+    HRESULT hr;
+
+    if (FAILED(hr = filedata->lpVtbl->Lock(filedata, &data_size, (const void **)&data)))
+        return hr;
+    hr = parse_animation_key_data(data, data_size, keys);
+    filedata->lpVtbl->Unlock(filedata);
+    return hr;
+}
+
+static HRESULT parse_animation_child(ID3DXFileData *child, char **target_name, struct animation_keys *keys)
+{
+    GUID type;
+    HRESULT hr;
+
+    if (FAILED(hr = child->lpVtbl->GetType(child, &type)))
+        return hr;
+
+    if (IsEqualGUID(&type, &TID_D3DRMFrame))
+    {
+        if (!child->lpVtbl->IsReference(child))
+            WARN("Animation target is not a reference.\n");
+        free(*target_name);
+        *target_name = NULL;
+        return filedata_get_name(child, target_name);
+    }
+    if (IsEqualGUID(&type, &TID_D3DRMAnimationKey))
+        return parse_animation_key(child, keys);
+    /* TODO: AnimationOptions are not applied. */
+    TRACE("Ignoring animation child %s.\n", debugstr_guid(&type));
+    return D3D_OK;
+}
+
+static HRESULT parse_animation(ID3DXFileData *filedata, ID3DXKeyframedAnimationSet *set)
+{
+    struct animation_keys keys = {0};
+    char *target_name = NULL;
+    SIZE_T i, child_count;
+    ID3DXFileData *child;
+    HRESULT hr;
+
+    /* template Animation {
+     *     [...]
+     * }
+     */
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        return hr;
+
+    for (i = 0; i < child_count && SUCCEEDED(hr); ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            break;
+        hr = parse_animation_child(child, &target_name, &keys);
+        child->lpVtbl->Release(child);
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        /* FIXME: an animation without a target frame is registered under an empty name. */
+        hr = set->lpVtbl->RegisterAnimationSRTKeys(set, target_name ? target_name : "", keys.scale_count,
+                keys.rotation_count, keys.translation_count, keys.scale, keys.rotation, keys.translation, NULL);
+    }
+
+    free(target_name);
+    free_animation_keys(&keys);
+    return hr;
+}
+
+static HRESULT count_children_of_type(ID3DXFileData *filedata, const GUID *type, UINT *count)
+{
+    SIZE_T i, child_count;
+    ID3DXFileData *child;
+    GUID child_type;
+    HRESULT hr;
+
+    *count = 0;
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        return hr;
+    for (i = 0; i < child_count; ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            return hr;
+        hr = child->lpVtbl->GetType(child, &child_type);
+        child->lpVtbl->Release(child);
+        if (FAILED(hr))
+            return hr;
+        if (IsEqualGUID(&child_type, type))
+            ++*count;
+    }
+    return D3D_OK;
+}
+
+static HRESULT parse_animation_set(ID3DXFileData *filedata, double ticks_per_second, ID3DXAnimationSet **set_out)
+{
+    ID3DXKeyframedAnimationSet *set;
+    SIZE_T i, child_count;
+    UINT animation_count;
+    ID3DXFileData *child;
+    char *name = NULL;
+    GUID type;
+    HRESULT hr;
+
+    /* template AnimationSet {
+     *     [Animation <3D82AB4F-62DA-11cf-AB39-0020AF71E433>]
+     * }
+     */
+    *set_out = NULL;
+    if (FAILED(hr = count_children_of_type(filedata, &TID_D3DRMAnimation, &animation_count)))
+        return hr;
+    if (!animation_count)
+    {
+        /* TODO: an animation set without animations is not registered. */
+        WARN("Ignoring an animation set without animations.\n");
+        return D3D_OK;
+    }
+    if (FAILED(hr = filedata_get_name(filedata, &name)))
+        return hr;
+    hr = D3DXCreateKeyframedAnimationSet(name, ticks_per_second, D3DXPLAY_LOOP, animation_count, 0, NULL, &set);
+    free(name);
+    if (FAILED(hr))
+        return hr;
+
+    if (FAILED(hr = filedata->lpVtbl->GetChildren(filedata, &child_count)))
+        child_count = 0;
+    for (i = 0; i < child_count && SUCCEEDED(hr); ++i)
+    {
+        if (FAILED(hr = filedata->lpVtbl->GetChild(filedata, i, &child)))
+            break;
+        if (SUCCEEDED(hr = child->lpVtbl->GetType(child, &type)) && IsEqualGUID(&type, &TID_D3DRMAnimation))
+            hr = parse_animation(child, set);
+        child->lpVtbl->Release(child);
+    }
+
+    if (FAILED(hr))
+    {
+        set->lpVtbl->Release(set);
+        return hr;
+    }
+    *set_out = (ID3DXAnimationSet *)set;
+    return D3D_OK;
+}
+
+static HRESULT parse_anim_ticks_per_second(ID3DXFileData *filedata, double *ticks_per_second)
+{
+    SIZE_T data_size;
+    const BYTE *data;
+    HRESULT hr;
+
+    /* template AnimTicksPerSecond {
+     *     DWORD AnimTicksPerSecond;
+     * }
+     */
+    if (FAILED(hr = filedata->lpVtbl->Lock(filedata, &data_size, (const void **)&data)))
+        return hr;
+    if (data_size == sizeof(DWORD))
+        *ticks_per_second = *(const DWORD *)data;
+    else
+        hr = E_FAIL;
+    filedata->lpVtbl->Unlock(filedata);
+    return hr;
+}
+
+static UINT count_named_frames(const D3DXFRAME *frame)
+{
+    UINT count = 0;
+
+    for (; frame; frame = frame->pFrameSibling)
+    {
+        if (frame->Name)
+            ++count;
+        count += count_named_frames(frame->pFrameFirstChild);
+    }
+    return count;
+}
+
+static HRESULT register_named_frames(ID3DXAnimationController *controller, D3DXFRAME *frame)
+{
+    HRESULT hr;
+
+    for (; frame; frame = frame->pFrameSibling)
+    {
+        if (frame->Name && FAILED(hr = controller->lpVtbl->RegisterAnimationOutput(controller, frame->Name,
+                &frame->TransformationMatrix, NULL, NULL, NULL)))
+            return hr;
+        if (FAILED(hr = register_named_frames(controller, frame->pFrameFirstChild)))
+            return hr;
+    }
+    return D3D_OK;
+}
+
+struct animation_set_data
+{
+    ID3DXFileData **objects;
+    UINT count;
+    UINT size;
+    double ticks_per_second;
+};
+
+static HRESULT add_animation_set_data(struct animation_set_data *sets, ID3DXFileData *filedata)
+{
+    ID3DXFileData **objects;
+    UINT size;
+
+    if (sets->count == sets->size)
+    {
+        size = sets->size ? sets->size * 2 : 4;
+        if (!(objects = realloc(sets->objects, size * sizeof(*objects))))
+            return E_OUTOFMEMORY;
+        sets->objects = objects;
+        sets->size = size;
+    }
+    filedata->lpVtbl->AddRef(filedata);
+    sets->objects[sets->count++] = filedata;
+    return D3D_OK;
+}
+
+static void free_animation_set_data(struct animation_set_data *sets)
+{
+    UINT i;
+
+    for (i = 0; i < sets->count; ++i)
+        sets->objects[i]->lpVtbl->Release(sets->objects[i]);
+    free(sets->objects);
+}
+
+static HRESULT register_animation_sets(ID3DXAnimationController *controller, const struct animation_set_data *sets)
+{
+    ID3DXAnimationSet *set;
+    BOOL first = TRUE;
+    HRESULT hr;
+    UINT i;
+
+    for (i = 0; i < sets->count; ++i)
+    {
+        if (FAILED(hr = parse_animation_set(sets->objects[i], sets->ticks_per_second, &set)))
+            return hr;
+        if (!set)
+            continue;
+        hr = controller->lpVtbl->RegisterAnimationSet(controller, set);
+        if (SUCCEEDED(hr) && first)
+            hr = controller->lpVtbl->SetTrackAnimationSet(controller, 0, set);
+        set->lpVtbl->Release(set);
+        if (FAILED(hr))
+            return hr;
+        first = FALSE;
+    }
+    return D3D_OK;
+}
+
+static HRESULT create_animation_controller(D3DXFRAME *frame_hierarchy, const struct animation_set_data *sets,
+        ID3DXAnimationController **controller_out)
+{
+    ID3DXAnimationController *controller = NULL;
+    HRESULT hr;
+
+    *controller_out = NULL;
+    if (!sets->count)
+        return D3D_OK;
+
+    /* FIXME: the controller limits are taken from the named frames and the sets, with 2 tracks and 30 events. */
+    hr = D3DXCreateAnimationController(count_named_frames(frame_hierarchy), sets->count, 2, 30, &controller);
+    if (FAILED(hr))
+        return hr;
+    if (!controller)
+        return D3D_OK;
+
+    if (FAILED(hr = register_named_frames(controller, frame_hierarchy))
+            || FAILED(hr = register_animation_sets(controller, sets)))
+    {
+        controller->lpVtbl->Release(controller);
+        return hr;
+    }
+    *controller_out = controller;
+    return D3D_OK;
+}
+
 HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memory_size, DWORD options,
         struct IDirect3DDevice9 *device, struct ID3DXAllocateHierarchy *alloc_hier,
         struct ID3DXLoadUserData *load_user_data, D3DXFRAME **frame_hierarchy,
@@ -3996,6 +4259,7 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
     D3DXF_FILELOADMEMORY source;
     D3DXFRAME *first_frame = NULL;
     D3DXFRAME **next_frame = &first_frame;
+    struct animation_set_data anim_sets = {.ticks_per_second = 4800.0};
     SIZE_T i, nb_children;
     GUID guid;
 
@@ -4044,6 +4308,11 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
             } else if (IsEqualGUID(&guid, &TID_D3DRMFrame)) {
                 hr = load_frame(filedata, options, device, alloc_hier, next_frame, load_user_data);
                 if (FAILED(hr)) goto cleanup;
+            } else if (IsEqualGUID(&guid, &TID_D3DRMAnimationSet)) {
+                if (anim_controller)
+                    hr = add_animation_set_data(&anim_sets, filedata);
+            } else if (IsEqualGUID(&guid, &DXFILEOBJ_AnimTicksPerSecond)) {
+                hr = parse_anim_ticks_per_second(filedata, &anim_sets.ticks_per_second);
             } else if (load_user_data) {
                 TRACE("Loading %s as user data.\n", debugstr_guid(&guid));
                 hr = load_user_data->lpVtbl->LoadTopLevelData(load_user_data, filedata);
@@ -4076,13 +4345,22 @@ HRESULT WINAPI D3DXLoadMeshHierarchyFromXInMemory(const void *memory, DWORD memo
         hr = D3D_OK;
     }
 
-    if (anim_controller)
+    if (SUCCEEDED(hr) && anim_controller)
     {
-        *anim_controller = NULL;
-        FIXME("Animation controller creation not implemented.\n");
+        hr = create_animation_controller(*frame_hierarchy, &anim_sets, anim_controller);
+        if (FAILED(hr))
+        {
+            if (*frame_hierarchy != first_frame)
+            {
+                (*frame_hierarchy)->pFrameFirstChild = NULL;
+                D3DXFrameDestroy(*frame_hierarchy, alloc_hier);
+            }
+            *frame_hierarchy = NULL;
+        }
     }
 
 cleanup:
+    free_animation_set_data(&anim_sets);
     if (FAILED(hr) && first_frame) D3DXFrameDestroy(first_frame, alloc_hier);
     if (filedata) filedata->lpVtbl->Release(filedata);
     if (enumobj) enumobj->lpVtbl->Release(enumobj);
@@ -4265,6 +4543,8 @@ static HRESULT parse_frame(struct ID3DXFileData *filedata, DWORD options, struct
                     (provide_flags & PROVIDE_ADJACENCY) ? &container->adjacency : NULL,
                     (provide_flags & PROVIDE_MATERIALS) ? &container->materials : NULL,
                     NULL, &container->num_materials, NULL, &container->mesh);
+            if (hr == D3DXERR_LOADEDMESHASNODATA)
+                hr = D3D_OK;
 
             if (container->mesh)
             {
@@ -4367,6 +4647,8 @@ HRESULT WINAPI D3DXLoadMeshFromXInMemory(const void *memory, DWORD memory_size, 
                         (provide_flags & PROVIDE_ADJACENCY) ? &container_ptr->adjacency : NULL,
                         (provide_flags & PROVIDE_MATERIALS) ? &container_ptr->materials : NULL,
                         NULL, &container_ptr->num_materials, NULL, &container_ptr->mesh);
+                if (hr == D3DXERR_LOADEDMESHASNODATA)
+                    hr = D3D_OK;
                 if (container_ptr->mesh)
                 {
                     list_add_tail(&container_list, &container_ptr->entry);
@@ -6528,11 +6810,156 @@ error:
     return hr;
 }
 
+static DWORD valid_mesh_find_root(DWORD *parents, DWORD i)
+{
+    while (parents[i] != i)
+        i = parents[i] = parents[parents[i]];
+    return i;
+}
+
+static BOOL valid_mesh_has_bowtie(const DWORD *indices, DWORD num_vertices,
+        const DWORD *adjacency, const DWORD *first, const DWORD *faces, DWORD *parents)
+{
+    DWORD v, i, j, k, components;
+
+    for (v = 0; v < num_vertices; ++v)
+    {
+        DWORD count = first[v + 1] - first[v];
+        const DWORD *fan = &faces[first[v]];
+
+        for (i = 0; i < count; ++i)
+        {
+            parents[i] = i;
+            for (j = 0; j < i; ++j)
+            {
+                if (fan[j] == fan[i])
+                {
+                    parents[i] = j;
+                    break;
+                }
+            }
+        }
+
+        for (i = 0; i < count; ++i)
+        {
+            DWORD face = fan[i];
+
+            for (k = 0; k < 3; ++k)
+            {
+                DWORD neighbor = adjacency[face * 3 + k];
+
+                if (indices[face * 3 + k] != v && indices[face * 3 + (k + 1) % 3] != v)
+                    continue;
+                if (neighbor == ~0u)
+                    continue;
+                for (j = 0; j < count; ++j)
+                {
+                    if (fan[j] == neighbor)
+                    {
+                        parents[valid_mesh_find_root(parents, i)] = valid_mesh_find_root(parents, j);
+                        break;
+                    }
+                }
+            }
+        }
+
+        components = 0;
+        for (i = 0; i < count; ++i)
+        {
+            if (valid_mesh_find_root(parents, i) == i)
+                ++components;
+        }
+        if (components > 1)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 HRESULT WINAPI D3DXValidMesh(ID3DXMesh *mesh, const DWORD *adjacency, ID3DXBuffer **errors_and_warnings)
 {
-    FIXME("mesh %p, adjacency %p, errors_and_warnings %p stub.\n", mesh, adjacency, errors_and_warnings);
+    DWORD num_faces, num_vertices, *indices, *first = NULL, *faces = NULL, *parents = NULL, *cursor, i;
+    BOOL is_32bit, valid = TRUE;
+    void *index_data;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("mesh %p, adjacency %p, errors_and_warnings %p.\n", mesh, adjacency, errors_and_warnings);
+
+    if (errors_and_warnings)
+        *errors_and_warnings = NULL;
+
+    if (!mesh || !adjacency)
+        return D3DERR_INVALIDCALL;
+
+    num_faces = mesh->lpVtbl->GetNumFaces(mesh);
+    num_vertices = mesh->lpVtbl->GetNumVertices(mesh);
+
+    if (!(indices = malloc(num_faces * 3 * sizeof(*indices))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = mesh->lpVtbl->LockIndexBuffer(mesh, D3DLOCK_READONLY, &index_data)))
+    {
+        free(indices);
+        return hr;
+    }
+    is_32bit = !!(mesh->lpVtbl->GetOptions(mesh) & D3DXMESH_32BIT);
+    for (i = 0; i < num_faces * 3; ++i)
+    {
+        if (is_32bit)
+            indices[i] = ((const DWORD *)index_data)[i];
+        else
+            indices[i] = ((const WORD *)index_data)[i];
+    }
+    mesh->lpVtbl->UnlockIndexBuffer(mesh);
+
+    for (i = 0; i < num_faces * 3 && valid; ++i)
+    {
+        if (indices[i] >= num_vertices)
+            valid = FALSE;
+        else if (adjacency[i] != ~0u && adjacency[i] >= num_faces)
+            valid = FALSE;
+    }
+
+    if (valid)
+    {
+        first = calloc(num_vertices + 1, sizeof(*first));
+        faces = malloc(num_faces * 3 * sizeof(*faces));
+        parents = malloc(num_faces * 3 * sizeof(*parents));
+        if (!first || !faces || !parents)
+        {
+            free(parents);
+            free(faces);
+            free(first);
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < num_faces * 3; ++i)
+            ++first[indices[i] + 1];
+        for (i = 0; i < num_vertices; ++i)
+            first[i + 1] += first[i];
+        if (!(cursor = calloc(num_vertices, sizeof(*cursor))))
+        {
+            free(parents);
+            free(faces);
+            free(first);
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < num_faces * 3; ++i)
+            faces[first[indices[i]] + cursor[indices[i]]++] = i / 3;
+        free(cursor);
+
+        if (valid_mesh_has_bowtie(indices, num_vertices, adjacency, first, faces, parents))
+            valid = FALSE;
+    }
+
+    free(parents);
+    free(faces);
+    free(first);
+    free(indices);
+
+    /* FIXME: only vertex indices, adjacency ranges and bowties are validated. */
+    /* TODO: report the errors and warnings text. */
+    return valid ? D3D_OK : D3DXERR_INVALIDMESH;
 }
 
 static BOOL weld_float1(void *to, void *from, FLOAT epsilon)
@@ -7445,6 +7872,30 @@ HRESULT WINAPI D3DXComputeTangentFrameEx(ID3DXMesh *mesh, DWORD texture_in_seman
         return D3DERR_INVALIDCALL;
     }
 
+    if (!(options & D3DXTANGENT_GENERATE_IN_PLACE) && !mesh_out)
+    {
+        WARN("No output mesh.\n");
+        return D3DERR_INVALIDCALL;
+    }
+
+    if (FAILED(hr = mesh->lpVtbl->GetDeclaration(mesh, declaration)))
+        return hr;
+
+    if (!(options & D3DXTANGENT_CALCULATE_NORMALS) || u_partial_out_semantic != D3DX_DEFAULT
+            || v_partial_out_semantic != D3DX_DEFAULT)
+    {
+        for (i = 0; declaration[i].Stream != 0xff; i++)
+        {
+            if (declaration[i].Usage == texture_in_semantic && declaration[i].UsageIndex == texture_in_index)
+                break;
+        }
+        if (declaration[i].Stream == 0xff)
+        {
+            WARN("No texture coordinates to compute tangent vectors from.\n");
+            return D3DERR_INVALIDCALL;
+        }
+    }
+
     if (u_partial_out_semantic != D3DX_DEFAULT)
     {
         FIXME("tangent vectors computation is not supported\n");
@@ -7475,9 +7926,6 @@ HRESULT WINAPI D3DXComputeTangentFrameEx(ID3DXMesh *mesh, DWORD texture_in_seman
         FIXME("only D3DXTANGENT_GENERATE_IN_PLACE is supported\n");
         return E_NOTIMPL;
     }
-
-    if (FAILED(hr = mesh->lpVtbl->GetDeclaration(mesh, declaration)))
-        return hr;
 
     for (i = 0; declaration[i].Stream != 0xff; i++)
     {
@@ -7650,16 +8098,211 @@ HRESULT WINAPI D3DXComputeNormals(struct ID3DXBaseMesh *mesh, const DWORD *adjac
             adjacency, -1.01f, -0.01f, -1.01f, NULL, NULL);
 }
 
+static HRESULT d3dx_intersect(ID3DXBaseMesh *mesh, BOOL filter_by_attribute, DWORD attrib_id,
+        const D3DXVECTOR3 *ray_pos, const D3DXVECTOR3 *ray_dir, BOOL *hit, DWORD *face_index,
+        float *u, float *v, float *distance, ID3DXBuffer **all_hits, DWORD *count_of_hits)
+{
+    D3DVERTEXELEMENT9 declaration[MAX_FVF_DECL_SIZE];
+    DWORD pos_offset = 0, vertex_size, num_faces, hit_count = 0;
+    struct dynamic_array hits = { 0 };
+    D3DXINTERSECTINFO nearest_hit = { 0 };
+    DWORD face_start = 0, face_end, i;
+    BOOL found_position = FALSE, indices_32bit;
+    ID3DXBuffer *buffer = NULL;
+    const BYTE *vertices = NULL;
+    const void *indices = NULL;
+    HRESULT hr;
+
+    if (!mesh || !ray_pos || !ray_dir)
+        return D3DERR_INVALIDCALL;
+
+    if (!hit)
+        return D3DERR_INVALIDCALL;
+
+    if (FAILED(hr = mesh->lpVtbl->GetDeclaration(mesh, declaration)))
+        return hr;
+
+    for (i = 0; i < MAX_FVF_DECL_SIZE && declaration[i].Stream != 0xff; i++)
+    {
+        if (declaration[i].Usage == D3DDECLUSAGE_POSITION && !declaration[i].UsageIndex
+                && declaration[i].Type == D3DDECLTYPE_FLOAT3)
+        {
+            pos_offset = declaration[i].Offset;
+            found_position = TRUE;
+            break;
+        }
+    }
+
+    if (!found_position)
+    {
+        WARN("Mesh has no float3 position element.\n");
+        return D3DERR_INVALIDCALL;
+    }
+
+    num_faces = mesh->lpVtbl->GetNumFaces(mesh);
+    vertex_size = mesh->lpVtbl->GetNumBytesPerVertex(mesh);
+    indices_32bit = !!(mesh->lpVtbl->GetOptions(mesh) & D3DXMESH_32BIT);
+    face_end = num_faces;
+
+    if (filter_by_attribute)
+    {
+        D3DXATTRIBUTERANGE *attrib_table;
+        DWORD attrib_table_size = 0;
+
+        if (FAILED(hr = mesh->lpVtbl->GetAttributeTable(mesh, NULL, &attrib_table_size)))
+            return hr;
+
+        if (!attrib_table_size)
+        {
+            WARN("Mesh has no attribute table.\n");
+            return D3DERR_INVALIDCALL;
+        }
+
+        if (!(attrib_table = malloc(attrib_table_size * sizeof(*attrib_table))))
+            return E_OUTOFMEMORY;
+
+        if (SUCCEEDED(hr = mesh->lpVtbl->GetAttributeTable(mesh, attrib_table, &attrib_table_size)))
+        {
+            for (i = 0; i < attrib_table_size; i++)
+            {
+                if (attrib_table[i].AttribId != attrib_id)
+                    continue;
+
+                face_start = attrib_table[i].FaceStart;
+                face_end = min(num_faces, face_start + attrib_table[i].FaceCount);
+                break;
+            }
+        }
+        free(attrib_table);
+
+        if (FAILED(hr))
+            return hr;
+
+        if (i == attrib_table_size)
+        {
+            *hit = FALSE;
+            return D3D_OK;
+        }
+    }
+
+    if (FAILED(hr = mesh->lpVtbl->LockVertexBuffer(mesh, D3DLOCK_READONLY, (void **)&vertices)))
+        goto done;
+    if (FAILED(hr = mesh->lpVtbl->LockIndexBuffer(mesh, D3DLOCK_READONLY, (void **)&indices)))
+        goto done;
+
+    for (i = face_start; i < face_end; i++)
+    {
+        const D3DXVECTOR3 *vertex[3];
+        float face_u, face_v, face_dist;
+        unsigned int j;
+
+        for (j = 0; j < 3; j++)
+        {
+            DWORD index = indices_32bit ? ((const DWORD *)indices)[i * 3 + j]
+                    : ((const WORD *)indices)[i * 3 + j];
+
+            vertex[j] = (const D3DXVECTOR3 *)(vertices + index * vertex_size + pos_offset);
+        }
+
+        if (!D3DXIntersectTri(vertex[0], vertex[1], vertex[2], ray_pos, ray_dir, &face_u, &face_v, &face_dist))
+            continue;
+
+        if (all_hits)
+        {
+            D3DXINTERSECTINFO *info;
+
+            if (!reserve(&hits, hit_count + 1, sizeof(*info)))
+            {
+                hr = E_OUTOFMEMORY;
+                goto done;
+            }
+            info = &((D3DXINTERSECTINFO *)hits.items)[hit_count];
+            info->FaceIndex = i;
+            info->U = face_u;
+            info->V = face_v;
+            info->Dist = face_dist;
+        }
+
+        if (!hit_count || face_dist < nearest_hit.Dist)
+        {
+            nearest_hit.FaceIndex = i;
+            nearest_hit.U = face_u;
+            nearest_hit.V = face_v;
+            nearest_hit.Dist = face_dist;
+        }
+
+        hit_count++;
+    }
+
+    if (all_hits && hit_count)
+    {
+        if (FAILED(hr = D3DXCreateBuffer(hit_count * sizeof(D3DXINTERSECTINFO), &buffer)))
+            goto done;
+        memcpy(ID3DXBuffer_GetBufferPointer(buffer), hits.items, hit_count * sizeof(D3DXINTERSECTINFO));
+    }
+
+    *hit = !!hit_count;
+    if (count_of_hits)
+        *count_of_hits = hit_count;
+
+    if (hit_count)
+    {
+        if (face_index)
+            *face_index = nearest_hit.FaceIndex;
+        if (u)
+            *u = nearest_hit.U;
+        if (v)
+            *v = nearest_hit.V;
+        if (distance)
+            *distance = nearest_hit.Dist;
+    }
+
+    if (all_hits)
+    {
+        *all_hits = buffer;
+        buffer = NULL;
+    }
+
+    hr = D3D_OK;
+
+done:
+    if (buffer)
+        ID3DXBuffer_Release(buffer);
+    if (indices)
+        mesh->lpVtbl->UnlockIndexBuffer(mesh);
+    if (vertices)
+        mesh->lpVtbl->UnlockVertexBuffer(mesh);
+    free(hits.items);
+
+    return hr;
+}
+
 /*************************************************************************
  * D3DXIntersect    (D3DX9_36.@)
  */
 HRESULT WINAPI D3DXIntersect(ID3DXBaseMesh *mesh, const D3DXVECTOR3 *ray_pos, const D3DXVECTOR3 *ray_dir,
         BOOL *hit, DWORD *face_index, float *u, float *v, float *distance, ID3DXBuffer **all_hits, DWORD *count_of_hits)
 {
-    FIXME("mesh %p, ray_pos %p, ray_dir %p, hit %p, face_index %p, u %p, v %p, distance %p, all_hits %p, "
-            "count_of_hits %p stub!\n", mesh, ray_pos, ray_dir, hit, face_index, u, v, distance, all_hits, count_of_hits);
+    TRACE("mesh %p, ray_pos %p, ray_dir %p, hit %p, face_index %p, u %p, v %p, distance %p, all_hits %p, "
+            "count_of_hits %p.\n", mesh, ray_pos, ray_dir, hit, face_index, u, v, distance, all_hits, count_of_hits);
 
-    return E_NOTIMPL;
+    return d3dx_intersect(mesh, FALSE, 0, ray_pos, ray_dir, hit, face_index, u, v, distance,
+            all_hits, count_of_hits);
+}
+
+/*************************************************************************
+ * D3DXIntersectSubset    (D3DX9_36.@)
+ */
+HRESULT WINAPI D3DXIntersectSubset(ID3DXBaseMesh *mesh, DWORD attrib_id, const D3DXVECTOR3 *ray_pos,
+        const D3DXVECTOR3 *ray_dir, BOOL *hit, DWORD *face_index, float *u, float *v, float *distance,
+        ID3DXBuffer **all_hits, DWORD *count_of_hits)
+{
+    TRACE("mesh %p, attrib_id %lu, ray_pos %p, ray_dir %p, hit %p, face_index %p, u %p, v %p, distance %p, "
+            "all_hits %p, count_of_hits %p.\n", mesh, attrib_id, ray_pos, ray_dir, hit, face_index, u, v,
+            distance, all_hits, count_of_hits);
+
+    return d3dx_intersect(mesh, TRUE, attrib_id, ray_pos, ray_dir, hit, face_index, u, v, distance,
+            all_hits, count_of_hits);
 }
 
 HRESULT WINAPI D3DXTessellateNPatches(ID3DXMesh *mesh, const DWORD *adjacency_in, float num_segs,

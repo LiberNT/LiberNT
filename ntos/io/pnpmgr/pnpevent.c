@@ -230,7 +230,6 @@ IopDisableDeviceInterfaces(
 {
     PIOP_DEVICE_INTERFACE Interface;
     PLIST_ENTRY Entry;
-    ULONG Toggle;
 
     PAGED_CODE();
 
@@ -257,12 +256,10 @@ IopDisableDeviceInterfaces(
 
         Interface->Enabled = FALSE;
         Interface->Unannounced++;
-        Toggle = ++Interface->Toggles;
         IopDropInterfaceLink(Interface);
 
         KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
 
-        IopWriteInterfaceLinked(Interface, DeviceNode->PhysicalDeviceObject, FALSE, Toggle);
         IopAnnounceInterface(Interface);
 
         KeAcquireGuardedMutex(&IopDeviceInterfaceLock);
@@ -332,20 +329,21 @@ NtGetPlugPlayEvent(
         _SEH2_END;
     }
 
-    Status = KeWaitForSingleObject(&IopPnpEventQueueSemaphore,
-                                   UserRequest,
-                                   PreviousMode,
-                                   FALSE,
-                                   NULL);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    KeAcquireGuardedMutex(&IopPnpEventQueueLock);
-
-    if (IsListEmpty(&IopPnpEventQueueHead))
+    for (;;)
     {
+        Status = KeWaitForSingleObject(&IopPnpEventQueueSemaphore,
+                                       UserRequest,
+                                       PreviousMode,
+                                       FALSE,
+                                       NULL);
+        if (Status != STATUS_SUCCESS) return Status;
+
+        KeAcquireGuardedMutex(&IopPnpEventQueueLock);
+
+        if (!IsListEmpty(&IopPnpEventQueueHead)) break;
+
         KeClearEvent(&IopPnpEventQueueSemaphore);
         KeReleaseGuardedMutex(&IopPnpEventQueueLock);
-        return STATUS_NO_MORE_ENTRIES;
     }
 
     ListEntry = IopPnpEventQueueHead.Flink;

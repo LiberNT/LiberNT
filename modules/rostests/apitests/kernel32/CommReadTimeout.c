@@ -43,7 +43,7 @@ START_TEST(CommReadTimeout)
     OVERLAPPED Overlapped = {0};
     WCHAR Name[32];
     BYTE Buffer[16];
-    DWORD Read = 0, Start, Elapsed, Wait;
+    DWORD Read = 0, Error, Wait;
     HANDLE Port;
     BOOL Result;
 
@@ -65,21 +65,20 @@ START_TEST(CommReadTimeout)
     ok(SetCommTimeouts(Port, &Timeouts), "SetCommTimeouts failed: %lu\n", GetLastError());
 
     Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Start = GetTickCount();
     Result = ReadFile(Port, Buffer, sizeof(Buffer), &Read, &Overlapped);
-    if (!Result && GetLastError() == ERROR_IO_PENDING)
+    Error = GetLastError();
+    ok((!Result && Error == ERROR_IO_PENDING) || (Result && Read != 0),
+       "%ls: a read with no input returned %d, error %lu, %lu bytes, before its timeout\n",
+       Name, Result, Error, Read);
+    if (!Result && Error == ERROR_IO_PENDING)
     {
         Wait = WaitForSingleObject(Overlapped.hEvent, READ_BOUND_MS);
         ok(Wait == WAIT_OBJECT_0, "%ls: a read with no input did not end after %u ms\n", Name, READ_TIMEOUT_MS);
         if (Wait != WAIT_OBJECT_0)
             CancelIo(Port);
         Result = GetOverlappedResult(Port, &Overlapped, &Read, TRUE);
+        ok(Result, "%ls: the read failed: %lu\n", Name, GetLastError());
     }
-    Elapsed = GetTickCount() - Start;
-    ok(Result, "%ls: the read failed: %lu\n", Name, GetLastError());
-    if (Read == 0)
-        ok(Elapsed + 20 >= READ_TIMEOUT_MS, "%ls: the read ended after %lu ms, before its %u ms timeout\n",
-           Name, Elapsed, READ_TIMEOUT_MS);
 
     CloseHandle(Overlapped.hEvent);
     CloseHandle(Port);

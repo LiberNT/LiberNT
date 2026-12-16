@@ -6,6 +6,7 @@
  */
 
 #include "d3d12_apitest.h"
+#include <d3d12video.h>
 
 static void TestCastingFullyTypedFormat(struct d3d12_test_context *context)
 {
@@ -66,6 +67,7 @@ static void TestMultisampledPlacement(ID3D12Device *device)
 static void TestBundleWriteImmediate(struct d3d12_test_context *context)
 {
     D3D12_FEATURE_DATA_D3D12_OPTIONS3 options = {};
+    const D3D12_WRITEBUFFERIMMEDIATE_MODE mode = D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT;
     D3D12_WRITEBUFFERIMMEDIATE_PARAMETER parameter = {};
     D3D12_HEAP_PROPERTIES heap = {};
     D3D12_RESOURCE_DESC desc = {};
@@ -104,13 +106,84 @@ static void TestBundleWriteImmediate(struct d3d12_test_context *context)
     {
         parameter.Dest = buffer->GetGPUVirtualAddress();
         parameter.Value = 0x12345678;
-        bundle->WriteBufferImmediate(1, &parameter, NULL);
+        bundle->WriteBufferImmediate(1, &parameter, is_reactos() ? NULL : &mode);
         hr = bundle->Close();
         ok(hr == S_OK, "A bundle with WriteBufferImmediate failed to close: %#lx\n", hr);
     }
     if (bundle) bundle->Release();
     if (allocator) allocator->Release();
     if (buffer) buffer->Release();
+}
+
+template <typename T> static void CheckListWrite(ID3D12Device *device, D3D12_COMMAND_LIST_TYPE type, BOOL listed,
+        D3D12_GPU_VIRTUAL_ADDRESS address, const D3D12_WRITEBUFFERIMMEDIATE_MODE *mode, HRESULT expected)
+{
+    const D3D12_WRITEBUFFERIMMEDIATE_PARAMETER parameter = {address, 0x12345678};
+    ID3D12CommandAllocator *allocator = NULL;
+    T *list = NULL;
+    HRESULT hr = device->CreateCommandAllocator(type, __uuidof(ID3D12CommandAllocator),
+            reinterpret_cast<void **>(&allocator));
+
+    if (SUCCEEDED(hr))
+        hr = device->CreateCommandList(0, type, allocator, NULL, __uuidof(T), reinterpret_cast<void **>(&list));
+    if (FAILED(hr)) skip("type %u: no command list: %#lx\n", type, hr);
+    if (list)
+    {
+        list->WriteBufferImmediate(1, &parameter, mode);
+        hr = list->Close();
+        ok(hr == (listed ? expected : E_INVALIDARG), "type %u, address %%%u, mode %d: Close returned %#lx\n", type,
+           static_cast<UINT>(address % 4), mode ? static_cast<int>(*mode) : -1, hr);
+        list->Release();
+    }
+    if (allocator) allocator->Release();
+}
+
+static void TestListWriteImmediate(struct d3d12_test_context *context)
+{
+    const D3D12_WRITEBUFFERIMMEDIATE_MODE modes[] = {D3D12_WRITEBUFFERIMMEDIATE_MODE_DEFAULT,
+            D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_IN, D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT,
+            static_cast<D3D12_WRITEBUFFERIMMEDIATE_MODE>(3)};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 options = {};
+    ID3D12Device *device = context->device;
+    D3D12_GPU_VIRTUAL_ADDRESS address;
+    D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
+    D3D12_RESOURCE_DESC desc = {};
+    ID3D12Resource *buffer = NULL;
+    HRESULT hr;
+
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &options, sizeof(options));
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = 256;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), reinterpret_cast<void **>(&buffer));
+    ok(hr == S_OK, "CreateCommittedResource: %#lx\n", hr);
+    if (!buffer) return;
+    address = buffer->GetGPUVirtualAddress();
+    for (UINT misaligned = 0; misaligned < 2; ++misaligned)
+    {
+        for (UINT i = is_reactos() && !misaligned ? 0 : 1; i <= ARRAYSIZE(modes); ++i)
+        {
+            const D3D12_WRITEBUFFERIMMEDIATE_MODE *mode = i ? &modes[i - 1] : NULL;
+            const HRESULT expected = misaligned || i == ARRAYSIZE(modes) ? E_INVALIDARG : S_OK;
+            const UINT flags = options.WriteBufferImmediateSupportFlags;
+
+            for (UINT type = D3D12_COMMAND_LIST_TYPE_DIRECT; type <= D3D12_COMMAND_LIST_TYPE_COPY; ++type)
+                CheckListWrite<ID3D12GraphicsCommandList2>(device, static_cast<D3D12_COMMAND_LIST_TYPE>(type),
+                        flags & (1u << type), address + misaligned, mode, expected);
+            CheckListWrite<ID3D12VideoDecodeCommandList>(device, D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE,
+                    flags & D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_DECODE, address + misaligned, mode, expected);
+            CheckListWrite<ID3D12VideoProcessCommandList>(device, D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS,
+                    flags & D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_PROCESS, address + misaligned, mode, expected);
+            CheckListWrite<ID3D12VideoEncodeCommandList>(device, D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE,
+                    flags & D3D12_COMMAND_LIST_SUPPORT_FLAG_VIDEO_ENCODE, address + misaligned, mode, expected);
+        }
+    }
+    buffer->Release();
 }
 
 static void TestExpandedComputeStates(struct d3d12_test_context *context)
@@ -170,8 +243,6 @@ static void TestCrossAdapterRowMajor(ID3D12Device *device)
 
     hr = device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
     ok(hr == S_OK, "OPTIONS: %#lx\n", hr);
-    ok(options.CrossAdapterRowMajorTextureSupported, "Cross-adapter row major textures are not supported\n");
-    if (!options.CrossAdapterRowMajorTextureSupported) return;
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = 64;
@@ -186,6 +257,24 @@ static void TestCrossAdapterRowMajor(ID3D12Device *device)
             D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), reinterpret_cast<void **>(&texture));
     ok(hr == S_OK, "A cross-adapter row major texture failed: %#lx\n", hr);
     if (texture) texture->Release();
+    texture = NULL;
+    desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER, &desc,
+            D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), reinterpret_cast<void **>(&texture));
+    ok(hr == (options.CrossAdapterRowMajorTextureSupported ? S_OK : E_INVALIDARG),
+            "A cross-adapter row major render target, support %u: %#lx\n", options.CrossAdapterRowMajorTextureSupported, hr);
+    if (texture) texture->Release();
+}
+
+static void TestTiledTier(ID3D12Device *device)
+{
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options));
+    device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5));
+    ok(options5.SRVOnlyTiledResourceTier3 || options.TiledResourcesTier < D3D12_TILED_RESOURCES_TIER_3,
+            "tiled resources tier %u without its read-only form\n", options.TiledResourcesTier);
 }
 
 static void RunCapsUse(void *)
@@ -205,9 +294,11 @@ static void RunCapsUse(void *)
     ok(options4.SharedResourceCompatibilityTier == D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_2,
        "Got shared resource tier %u\n", options4.SharedResourceCompatibilityTier);
 
+    TestTiledTier(context.device);
     TestCrossAdapterRowMajor(context.device);
     TestMultisampledPlacement(context.device);
     TestBundleWriteImmediate(&context);
+    TestListWriteImmediate(&context);
     TestExpandedComputeStates(&context);
     TestCastingFullyTypedFormat(&context);
     d3d12_test_destroy(&context);

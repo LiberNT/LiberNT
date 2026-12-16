@@ -30,6 +30,11 @@ if(REACTOS_USE_WDDM AND
 endif()
 if(REACTOS_USE_WDDM AND
    (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
+   (ARCH STREQUAL "arm64") AND RPI4_SUPPORT)
+    add_subdirectory(rpi4v3d)  # Raspberry Pi 4 (BCM2711 V3D) WDDM2 miniport
+endif()
+if(REACTOS_USE_WDDM AND
+   (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
    (ARCH STREQUAL "arm64") AND RPI5_SUPPORT)
     add_subdirectory(rpi5vc4)  # Raspberry Pi 5 (BCM2712 HVS) WDDM2 display-only miniport
 endif()

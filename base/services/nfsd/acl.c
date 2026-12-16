@@ -53,28 +53,31 @@ static int create_unknownsid(WELL_KNOWN_SID_TYPE type, PSID *sid,
                              DWORD *sid_len)
 {
     int status;
+    DWORD error;
     *sid_len = 0;
     *sid = NULL;
 
     status = CreateWellKnownSid(type, NULL, *sid, sid_len);
+    error = GetLastError();
     dprintf(ACLLVL, "create_unknownsid: CreateWellKnownSid type %d returned %d "
             "GetLastError %d sid len %d needed\n", type, status, 
-            GetLastError(), *sid_len); 
+            error, *sid_len); 
     if (status) 
         return ERROR_INTERNAL_ERROR;
-    status = GetLastError();
+    status = error;
     if (status != ERROR_INSUFFICIENT_BUFFER) 
         return status;
     *sid = malloc(*sid_len);
     if (*sid == NULL) 
-        return ERROR_INSUFFICIENT_BUFFER;
+        return ERROR_OUTOFMEMORY;
     status = CreateWellKnownSid(type, NULL, *sid, sid_len);
     if (status) 
         return ERROR_SUCCESS;
+    error = GetLastError();
     free(*sid);
-    status = GetLastError();
-    eprintf("create_unknownsid: CreateWellKnownSid failed with %d\n", status);
-    return status;
+    *sid = NULL;
+    eprintf("create_unknownsid: CreateWellKnownSid failed with %d\n", error);
+    return error;
 }
 
 static void convert_nfs4name_2_user_domain(LPSTR nfs4name, 
@@ -96,31 +99,39 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
     SID_NAME_USE sid_type;
     LPSTR tmp_buf = NULL;
     DWORD tmp = 0;
+    DWORD lookup_error = ERROR_INTERNAL_ERROR;
 
+    *sid = NULL;
     status = LookupAccountName(NULL, name, NULL, sid_len, NULL, &tmp, &sid_type);
+    lookup_error = GetLastError();
     dprintf(ACLLVL, "map_name_2_sid: LookupAccountName for %s returned %d "
             "GetLastError %d name len %d domain len %d\n", name, status, 
-            GetLastError(), *sid_len, tmp); 
+            lookup_error, *sid_len, tmp); 
     if (status)
         return ERROR_INTERNAL_ERROR;
 
-    status = GetLastError();
+    status = lookup_error;
     switch(status) {
     case ERROR_INSUFFICIENT_BUFFER:
         *sid = malloc(*sid_len);
         if (*sid == NULL) {
-            status = GetLastError();
+            status = ERROR_OUTOFMEMORY;
             goto out;
         }
         tmp_buf = (LPSTR) malloc(tmp);
-        if (tmp_buf == NULL)
+        if (tmp_buf == NULL) {
+            status = ERROR_OUTOFMEMORY;
             goto out_free_sid;
+        }
         status = LookupAccountName(NULL, name, *sid, sid_len, tmp_buf, 
                                     &tmp, &sid_type);
+        if (!status)
+            lookup_error = GetLastError();
         free(tmp_buf);
         if (!status) {
+            status = lookup_error;
             eprintf("map_name_2_sid: LookupAccountName for %s failed "
-                    "with %d\n", name, GetLastError());
+                    "with %d\n", name, status);
             goto out_free_sid;
         } else {
 #ifdef DEBUG_ACLS
@@ -141,14 +152,13 @@ static int map_name_2_sid(DWORD *sid_len, PSID *sid, LPCSTR name)
         break;
     case ERROR_NONE_MAPPED:
         status = create_unknownsid(WinNullSid, sid, sid_len);
-        if (status)
-            goto out_free_sid;
+        break;
     }
 out:
     return status;
 out_free_sid:
-    status = GetLastError();
     free(*sid);
+    *sid = NULL;
     goto out;
 }
 

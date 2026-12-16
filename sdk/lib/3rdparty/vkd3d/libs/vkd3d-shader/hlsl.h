@@ -128,6 +128,13 @@ enum hlsl_sampler_dim
     /* NOTE: Remember to update texture_methods[] and uav_methods[] in hlsl.y if this is modified. */
 };
 
+enum hlsl_uav_access
+{
+    HLSL_UAV_READ_WRITE,
+    HLSL_UAV_APPEND,
+    HLSL_UAV_CONSUME,
+};
+
 enum hlsl_so_object_type
 {
     HLSL_STREAM_OUTPUT_POINT_STREAM,
@@ -213,6 +220,7 @@ struct hlsl_type
             struct hlsl_type *format;
             /* The type is a rasteriser-ordered view. */
             bool rasteriser_ordered;
+            enum hlsl_uav_access uav_access;
         } resource;
         /* Additional field to distinguish object types. Currently used only for technique types. */
         unsigned int version;
@@ -432,13 +440,14 @@ struct hlsl_attribute
 #define HLSL_PRIMITIVE_TRIANGLE          0x01000000
 #define HLSL_PRIMITIVE_LINEADJ           0x02000000
 #define HLSL_PRIMITIVE_TRIANGLEADJ       0x04000000
+#define HLSL_STORAGE_SAMPLE              0x08000000
 
 #define HLSL_TYPE_MODIFIERS_MASK     (HLSL_MODIFIER_PRECISE | HLSL_MODIFIER_VOLATILE | \
                                       HLSL_MODIFIER_CONST | HLSL_MODIFIER_ROW_MAJOR | \
                                       HLSL_MODIFIER_COLUMN_MAJOR | HLSL_MODIFIER_UNORM | HLSL_MODIFIER_SNORM)
 
 #define HLSL_INTERPOLATION_MODIFIERS_MASK (HLSL_STORAGE_NOINTERPOLATION | HLSL_STORAGE_CENTROID | \
-                                           HLSL_STORAGE_NOPERSPECTIVE | HLSL_STORAGE_LINEAR)
+                                           HLSL_STORAGE_NOPERSPECTIVE | HLSL_STORAGE_LINEAR | HLSL_STORAGE_SAMPLE)
 
 #define HLSL_MODIFIERS_MAJORITY_MASK (HLSL_MODIFIER_ROW_MAJOR | HLSL_MODIFIER_COLUMN_MAJOR)
 
@@ -536,6 +545,7 @@ struct hlsl_ir_var
         bool used;
         bool uav_read;
         bool uav_atomics;
+        bool uav_counter;
         enum hlsl_sampler_dim sampler_dim;
         struct vkd3d_shader_location first_sampler_dim_loc;
     } *objects_usage[HLSL_REGSET_LAST_OBJECT + 1];
@@ -753,6 +763,7 @@ enum hlsl_ir_expr_op
     HLSL_OP1_COS,
     HLSL_OP1_COS_REDUCED,    /* Reduced range [-pi, pi], writes to .x */
     HLSL_OP1_COUNTBITS,
+    HLSL_OP1_REVERSEBITS,
     HLSL_OP1_CTZ,
     HLSL_OP1_DSX,
     HLSL_OP1_DSX_COARSE,
@@ -810,6 +821,7 @@ enum hlsl_ir_expr_op
     HLSL_OP3_CMP,
     HLSL_OP3_TERNARY,
     HLSL_OP3_MAD,
+    HLSL_OP3_MSAD,
 };
 
 #define HLSL_MAX_OPERANDS 3
@@ -925,6 +937,7 @@ enum hlsl_resource_load_type
     HLSL_RESOURCE_GATHER_CMP_ALPHA,
     HLSL_RESOURCE_SAMPLE_INFO,
     HLSL_RESOURCE_RESINFO,
+    HLSL_RESOURCE_LOD,
 };
 
 struct hlsl_ir_resource_load
@@ -1027,6 +1040,8 @@ enum hlsl_interlocked_op
     HLSL_INTERLOCKED_MIN,
     HLSL_INTERLOCKED_OR,
     HLSL_INTERLOCKED_XOR,
+    HLSL_INTERLOCKED_INC_COUNTER,
+    HLSL_INTERLOCKED_DEC_COUNTER,
 };
 
 /* Represents an interlocked operation.
@@ -1260,6 +1275,7 @@ struct hlsl_ctx
 
     /* The maximum output vertex count of a geometry shader. */
     unsigned int max_vertex_count;
+    unsigned int gs_instance_count;
     /* The input primitive type of a geometry shader. */
     enum vkd3d_primitive_type input_primitive_type;
     /* The output topology type of a geometry shader. */
@@ -1839,6 +1855,7 @@ bool hlsl_base_type_is_integer(enum hlsl_base_type type);
 
 struct hlsl_type *hlsl_type_clone(struct hlsl_ctx *ctx, struct hlsl_type *old,
         unsigned int default_majority, uint32_t modifiers);
+unsigned int hlsl_type_get_packed_size(const struct hlsl_type *type);
 unsigned int hlsl_type_component_count(const struct hlsl_type *type);
 unsigned int hlsl_type_get_array_element_reg_size(const struct hlsl_type *type, enum hlsl_regset regset);
 struct hlsl_type *hlsl_type_get_component_type(struct hlsl_ctx *ctx, struct hlsl_type *type,
@@ -1920,6 +1937,7 @@ struct extern_resource
 
     enum hlsl_regset regset;
     unsigned int id, space, index, bind_count;
+    bool uav_counter;
 
     struct vkd3d_shader_location loc;
 };

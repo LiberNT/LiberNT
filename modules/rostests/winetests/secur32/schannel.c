@@ -2050,6 +2050,82 @@ static void test_connection_shutdown(void)
     FreeCredentialsHandle( &cred_handle );
 }
 
+static void check_ncrypt_server_handshake(const CERT_CONTEXT *cert, DWORD client_protocol)
+{
+    SCHANNEL_CRED client_cred, server_cred;
+    CredHandle client_handle, server_handle;
+    CtxtHandle client_context, server_context;
+    SecPkgContext_ConnectionInfo info;
+    SecBufferDesc buffers[2];
+    SECURITY_STATUS status;
+    ULONG attrs;
+
+    init_cred(&client_cred);
+    client_cred.grbitEnabledProtocols = client_protocol;
+    client_cred.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION;
+    init_cred(&server_cred);
+    server_cred.cCreds = 1;
+    server_cred.paCred = &cert;
+
+    status = AcquireCredentialsHandleA(NULL, (SEC_CHAR *)UNISP_NAME_A, SECPKG_CRED_OUTBOUND, NULL, &client_cred,
+                                       NULL, NULL, &client_handle, NULL);
+    ok(status == SEC_E_OK, "%#lx: got %08lx\n", client_protocol, status);
+    if (status != SEC_E_OK) return;
+    status = AcquireCredentialsHandleA(NULL, (SEC_CHAR *)UNISP_NAME_A, SECPKG_CRED_INBOUND, NULL, &server_cred,
+                                       NULL, NULL, &server_handle, NULL);
+    ok(status == SEC_E_OK, "%#lx: got %08lx\n", client_protocol, status);
+    if (status != SEC_E_OK)
+    {
+        FreeCredentialsHandle(&client_handle);
+        return;
+    }
+
+    init_buffers(&buffers[0], 4, 8192);
+    init_buffers(&buffers[1], 4, 8192);
+
+    buffers[0].pBuffers[0].BufferType = SECBUFFER_TOKEN;
+    status = InitializeSecurityContextA(&client_handle, NULL, (SEC_CHAR *)"localhost",
+                                        ISC_REQ_CONFIDENTIALITY | ISC_REQ_STREAM, 0, 0, NULL, 0, &client_context,
+                                        &buffers[0], &attrs, NULL);
+    ok(status == SEC_I_CONTINUE_NEEDED, "%#lx: got %08lx\n", client_protocol, status);
+
+    buffers[1].pBuffers[0].BufferType = SECBUFFER_TOKEN;
+    buffers[1].pBuffers[0].cbBuffer = 8192;
+    status = AcceptSecurityContext(&server_handle, NULL, &buffers[0], ASC_REQ_CONFIDENTIALITY | ASC_REQ_STREAM, 0,
+                                   &server_context, &buffers[1], &attrs, NULL);
+    ok(status == SEC_I_CONTINUE_NEEDED, "%#lx: got %08lx\n", client_protocol, status);
+
+    buffers[0].pBuffers[0].cbBuffer = 8192;
+    status = InitializeSecurityContextA(&client_handle, &client_context, (SEC_CHAR *)"localhost",
+                                        ISC_REQ_CONFIDENTIALITY | ISC_REQ_STREAM, 0, 0, &buffers[1], 0, &client_context,
+                                        &buffers[0], &attrs, NULL);
+    ok(status == SEC_I_CONTINUE_NEEDED, "%#lx: got %08lx\n", client_protocol, status);
+
+    buffers[1].pBuffers[0].cbBuffer = 8192;
+    status = AcceptSecurityContext(&server_handle, &server_context, &buffers[0],
+                                   ASC_REQ_CONFIDENTIALITY | ASC_REQ_STREAM, 0, &server_context, &buffers[1], &attrs,
+                                   NULL);
+    ok(status == SEC_E_OK, "%#lx: got %08lx\n", client_protocol, status);
+
+    buffers[0].pBuffers[0].cbBuffer = 8192;
+    status = InitializeSecurityContextA(&client_handle, &client_context, (SEC_CHAR *)"localhost",
+                                        ISC_REQ_CONFIDENTIALITY | ISC_REQ_STREAM, 0, 0, &buffers[1], 0, &client_context,
+                                        &buffers[0], &attrs, NULL);
+    ok(status == SEC_E_OK, "%#lx: got %08lx\n", client_protocol, status);
+
+    memset(&info, 0, sizeof(info));
+    status = QueryContextAttributesA(&server_context, SECPKG_ATTR_CONNECTION_INFO, &info);
+    ok(status == SEC_E_OK, "%#lx: got %08lx\n", client_protocol, status);
+    ok(info.dwProtocol == (client_protocol >> 1), "%#lx: got %#lx\n", client_protocol, info.dwProtocol);
+
+    free_buffers(&buffers[0]);
+    free_buffers(&buffers[1]);
+    DeleteSecurityContext(&client_context);
+    DeleteSecurityContext(&server_context);
+    FreeCredentialsHandle(&client_handle);
+    FreeCredentialsHandle(&server_handle);
+}
+
 static void test_ncrypt_key_credentials(void)
 {
     SCHANNEL_CRED schanCred;
@@ -2098,6 +2174,9 @@ static void test_ncrypt_key_credentials(void)
         NULL, &schanCred, NULL, NULL, &cred, NULL);
     ok(st == SEC_E_OK, "AcquireCredentialsHandleA inbound with NCrypt key failed: %08lx\n", st);
     if (st == SEC_E_OK) FreeCredentialsHandle(&cred);
+
+    check_ncrypt_server_handshake(cert, SP_PROT_TLS1_2_CLIENT);
+    check_ncrypt_server_handshake(cert, SP_PROT_TLS1_0_CLIENT);
 
     /* Clean up the key handle. */
     if (ret && key_spec == CERT_NCRYPT_KEY_SPEC)

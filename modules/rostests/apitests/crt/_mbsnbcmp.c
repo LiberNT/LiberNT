@@ -90,9 +90,15 @@ START_TEST(_mbsnbcmp)
     CheckCompare("initial-a-b", AsciiA, AsciiB, 1, NULL, -1, -1);
     CheckCompare("initial-equal", AsciiA, AsciiA, 1, NULL, 0, 0);
     CheckCompare("initial-prefix-case", AsciiAB, AsciiMixed, 1, NULL, 0, 0);
+#ifdef _M_IX86
+    CheckCompare("initial-case", AsciiAB, AsciiMixed, 2, NULL, 'b' - 'B', 0);
+    CheckCompare("initial-short", AsciiA, AsciiAC, 2, NULL, -'c', -1);
+    CheckCompare("initial-uppercase", AsciiA, AsciiUpperA, 1, NULL, 'a' - 'A', 0);
+#else
     CheckCompare("initial-case", AsciiAB, AsciiMixed, 2, NULL, 1, 0);
     CheckCompare("initial-short", AsciiA, AsciiAC, 2, NULL, -1, -99);
     CheckCompare("initial-uppercase", AsciiA, AsciiUpperA, 1, NULL, 1, 0);
+#endif
 
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale failed\n");
     JapaneseLocale = _create_locale(LC_CTYPE, "Japanese_Japan.932");

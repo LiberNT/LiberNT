@@ -92,6 +92,7 @@ VOID MiReleaseTargetProcess(_Inout_ PMI_PROCESS_REFERENCE Reference);
 #define MI_IS_SYSTEM_VA(Va)     ((ULONG_PTR)(Va) >= (ULONG_PTR)MmSystemRangeStart)
 
 PMI_ADDRESS_SPACE MiSessionSpaceOfProcess(_In_ PEPROCESS Process);
+ULONG64 MiDbgSessionRootFrame(_In_ PEPROCESS Process);
 BOOLEAN MiSessionHasImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);
 NTSTATUS MiSessionAddImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);
 VOID MiSessionRemoveImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);

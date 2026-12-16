@@ -3,6 +3,7 @@ list(APPEND SOURCE
     CounterSamples.c
     DataSource.c
     Defaults.c
+    EnumObjectItems.c
     ExpandPath.c
     FormatFromRawValue.c
     ParsePath.c

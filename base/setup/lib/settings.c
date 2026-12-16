@@ -1261,6 +1261,19 @@ ProcessKeyboardLayoutRegistry(
     if (LayoutsList[0].LayoutID == LayoutId)
         return TRUE;
 
+    for (uIndex = 1; LayoutsList[uIndex].LangID != 0 && LayoutsList[uIndex].LayoutID != LayoutId; ++uIndex);
+    if (LayoutsList[uIndex].LangID == 0)
+    {
+        /* A layout of another language comes first, under the chosen language */
+        NewLayoutsList[0].LangID   = (LANGID)wcstoul(LanguageId, NULL, 16);
+        NewLayoutsList[0].LayoutID = LayoutId;
+        for (uIndex = 0; LayoutsList[uIndex].LangID != 0 && uIndex + 1 < _countof(NewLayoutsList) - 1; ++uIndex)
+            NewLayoutsList[uIndex + 1] = LayoutsList[uIndex];
+        NewLayoutsList[uIndex + 1].LangID   = 0;
+        NewLayoutsList[uIndex + 1].LayoutID = 0;
+        return AddKbLayoutsToRegistry(NewLayoutsList);
+    }
+
     /* Otherwise, move it up to the top of the list */
     for (uIndex = 1; LayoutsList[uIndex].LangID != 0; ++uIndex)
     {

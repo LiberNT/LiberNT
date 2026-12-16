@@ -1,0 +1,69 @@
+; PROJECT:     LiberNT BCM2711 V3D
+; LICENSE:     See COPYING in the top-level directory
+; PURPOSE:     Raspberry Pi 4 V3D WDDM miniport
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature="$Windows NT$"
+LayoutFile=layout.inf
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=12/06/2026,1.0.1.0
+
+[DestinationDirs]
+DefaultDestDir=12
+Rpi4V3d.Miniport_CopyFiles=12
+
+[Manufacturer]
+%LiberNT%=LiberNT,NTarm64
+
+[LiberNT.NTarm64]
+%Rpi4V3d.DeviceDesc%=Rpi4V3d_Install,ACPI\BCM2850
+
+[Rpi4V3d_Install]
+CopyFiles=Rpi4V3d.Miniport_CopyFiles
+AddReg=Rpi4V3d_SoftwareSettings,Rpi4V3d_OpenGL
+
+[Rpi4V3d.Miniport_CopyFiles]
+rpi4v3d.sys
+rpimbox.sys
+
+[Rpi4V3d_SoftwareSettings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,DefaultSettings.VRefresh,%REG_DWORD%,1
+HKR,,DefaultSettings.BitsPerPel,%REG_DWORD%,32
+HKR,,DefaultSettings.XResolution,%REG_DWORD%,1024
+HKR,,DefaultSettings.YResolution,%REG_DWORD%,768
+HKR,,"Device Description",%REG_SZ%,"%Rpi4V3d.DeviceDesc%"
+HKR,,UserModeDriverName,%REG_MULTI_SZ%,rpi5vc4um.dll,rpi5vc4d3d.dll,rpi5vc4d3d.dll
+HKR,,UserModeDriverNameWow,%REG_MULTI_SZ%,rpi5vc4um.dll,rpi5vc4d3d.dll,rpi5vc4d3d.dll
+HKR,,OpenGLDriverName,%REG_SZ%,mesa_gallium.dll
+HKR,,OpenGLVersion,%REG_DWORD%,1
+HKR,,OpenGLFlags,%REG_DWORD%,0
+
+[Rpi4V3d_OpenGL]
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\Rpi4V3d","Dll",%REG_SZ%,"mesa_gallium.dll"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\Rpi4V3d","Version",%REG_DWORD%,1
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\Rpi4V3d","DriverVersion",%REG_DWORD%,1
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\Rpi4V3d","Flags",%REG_DWORD%,0
+
+[Rpi4V3d_Install.Services]
+AddService=rpi4v3d,0x00000002,Rpi4V3d_Service
+
+[Rpi4V3d_Service]
+DisplayName=%Rpi4V3d.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\rpi4v3d.sys
+LoadOrderGroup=Video
+
+[Strings]
+LiberNT="LiberNT"
+Rpi4V3d.DeviceDesc="Raspberry Pi 4 V3D (WDDM)"
+Rpi4V3d.ServiceDesc="LiberNT Raspberry Pi 4 V3D WDDM Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000

@@ -20,6 +20,7 @@
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
+#include <libernt/drivers/directx/softgpu_2d_shared.h>
 
 /* ========================================================================
  * Render ring
@@ -269,8 +270,10 @@ DxgkRender(
     PDXGKVMM_ALLOCATION *OpenBindings = InlineOpenBindings;
     PDXGKVMM_ALLOCATION InlineTrackReferences[VIDSCH_INLINE_ALLOCATIONS];
     PDXGKVMM_ALLOCATION InlineTrackBindings[VIDSCH_INLINE_ALLOCATIONS];
+    BOOLEAN InlineTrackWrites[VIDSCH_INLINE_ALLOCATIONS];
     PDXGKVMM_ALLOCATION *TrackReferences = InlineTrackReferences;
     PDXGKVMM_ALLOCATION *TrackBindings = InlineTrackBindings;
+    BOOLEAN *TrackWrites = InlineTrackWrites;
     UINT TrackCount = 0;
     UINT PlacementRestarts = 0;
     UINT AllocationCapacity = VIDSCH_INLINE_ALLOCATIONS;
@@ -388,7 +391,8 @@ DxgkRender(
         ListStorage = ExAllocatePoolWithTag(NonPagedPool,
                                             (SIZE_T)AllocationCapacity * (sizeof(DXGK_ALLOCATIONLIST) +
                                                                           4 * sizeof(PDXGKVMM_ALLOCATION) +
-                                                                          sizeof(D3DDDI_ALLOCATIONLIST)) +
+                                                                          sizeof(D3DDDI_ALLOCATIONLIST) +
+                                                                          sizeof(BOOLEAN)) +
                                             (SIZE_T)PatchCapacity * 2 * sizeof(D3DDDI_PATCHLOCATIONLIST),
                                             TAG_DXGK_SUBMITDMA);
         if (ListStorage == NULL)
@@ -412,6 +416,8 @@ DxgkRender(
         CapturedPatches = (D3DDDI_PATCHLOCATIONLIST *)Cursor;
         Cursor += (SIZE_T)PatchCapacity * sizeof(D3DDDI_PATCHLOCATIONLIST);
         PatchOut = (D3DDDI_PATCHLOCATIONLIST *)Cursor;
+        Cursor += (SIZE_T)PatchCapacity * sizeof(D3DDDI_PATCHLOCATIONLIST);
+        TrackWrites = (BOOLEAN *)Cursor;
     }
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiRender) == NULL || DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand) == NULL)
@@ -497,6 +503,7 @@ DxgkRender(
         OpenBindings[Index] = Binding;
         TrackReferences[TrackCount] = Reference;
         TrackBindings[TrackCount] = Binding;
+        TrackWrites[TrackCount] = (BOOLEAN)(CapturedAllocations[Index].WriteOperation != 0);
         TrackCount++;
         ReferencedCount = Index + 1;
     }
@@ -662,6 +669,7 @@ DxgkRender(
             TrackArgs.EnforceSubmissionQuota = TRUE;
             TrackArgs.AllocationReferences = TrackReferences;
             TrackArgs.AllocationReferenceCount = TrackCount;
+            TrackArgs.AllocationWriteOperations = TrackWrites;
             TrackArgs.OpenBindingReferences = TrackBindings;
             TrackArgs.OpenBindingReferenceCount = TrackCount;
             BackpressureDeadline = 0;
@@ -1158,6 +1166,130 @@ DxgkpAdmitPresentOverlays(
     return Status;
 }
 
+NTSTATUS
+DxgkpResolveCrossAdapterSource(
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+    _Out_ PVOID *SourceVa,
+    _Out_ PULONG SourcePitch)
+{
+    PDXGKVMM_ALLOCATION Source = Entry->SourceAllocation;
+    const ULONG Width = Entry->CrossAdapterWidth;
+    const ULONG Height = Entry->CrossAdapterHeight;
+    ULONG Pitch;
+    PVOID Address;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Source != NULL);
+    ASSERT(Entry->CompositorGeneration != 0);
+
+    *SourceVa = NULL;
+    *SourcePitch = 0;
+    Address = Source->CpuAddress != NULL ? Source->CpuAddress : Source->SystemMemory;
+    if (Address == NULL)
+    {
+        Status = DxgkVidMmMapAllocationCpu(Source, &Address);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Pitch = Width * sizeof(ULONG);
+    if (Source->PrivateDriverData != NULL &&
+        Source->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA))
+    {
+        const SOFTGPU_SWD3D_ALLOCATION_DATA *SwData =
+            (const SOFTGPU_SWD3D_ALLOCATION_DATA *)Source->PrivateDriverData;
+        if (SwData->Magic == SOFTGPU_SWD3D_ALLOCATION_MAGIC &&
+            SwData->Version == SOFTGPU_SWD3D_ALLOCATION_VERSION &&
+            SwData->Stride != 0)
+        {
+            Pitch = SwData->Stride;
+        }
+    }
+    else if (Source->PrivateDriverData != NULL &&
+             Source->PrivateDriverDataSize >= SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE)
+    {
+        const SOFTGPU_ALLOCATION_PRIVATE_DATA *PrivData =
+            (const SOFTGPU_ALLOCATION_PRIVATE_DATA *)Source->PrivateDriverData;
+        if (PrivData->Magic == SOFTGPU_ALLOCATION_PRIVATE_MAGIC &&
+            PrivData->Pitch != 0)
+        {
+            Pitch = PrivData->Pitch;
+        }
+    }
+
+    if (Width == 0 || Height == 0 ||
+        Width > MAXULONG / sizeof(ULONG) ||
+        Pitch < Width * sizeof(ULONG) ||
+        Source->Size < ((SIZE_T)(Height - 1) * Pitch) + ((SIZE_T)Width * sizeof(ULONG)))
+    {
+        return STATUS_INVALID_BUFFER_SIZE;
+    }
+
+    *SourceVa = Address;
+    *SourcePitch = Pitch;
+    return STATUS_SUCCESS;
+}
+
+/* Takes ownership of Entry when it reports it handled. */
+static NTSTATUS
+DxgkpPresentCrossAdapterCompositor(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _Out_ PBOOLEAN Handled)
+{
+    PDXGKRNL_ADAPTER DisplayAdapter = NULL;
+    ULONG64 CrossGeneration = 0;
+    ULONG OutputWidth = 0;
+    ULONG OutputHeight = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Handled != NULL);
+    *Handled = FALSE;
+
+    if (Entry->SourceAllocation == NULL || Entry->CompositorGeneration != 0)
+        return STATUS_SUCCESS;
+
+    Status = DxgkVidPnFindCompositorOutputByWindow(Device->OwnerProcess,
+                                                   Entry->Window,
+                                                   Entry->VidPnSourceId,
+                                                   &DisplayAdapter,
+                                                   &CrossGeneration,
+                                                   &OutputWidth,
+                                                   &OutputHeight);
+    if (!NT_SUCCESS(Status))
+        return STATUS_SUCCESS;
+
+    if (DisplayAdapter == Adapter)
+    {
+        DxgkDereferenceAdapter(DisplayAdapter);
+        return STATUS_SUCCESS;
+    }
+
+    *Handled = TRUE;
+
+    Status = STATUS_SUCCESS;
+    if (DxgkVidPnCompositorOccluded(DisplayAdapter, Device, Entry->VidPnSourceId))
+        Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+    else if (Adapter->MiniportContext == NULL || !Adapter->MiniportContext->IsBasicRenderAdapter)
+        Status = DxgkDeviceWaitForIdle(Device);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkpReleasePresentEntry(Entry);
+        DxgkDereferenceAdapter(DisplayAdapter);
+        return Status;
+    }
+
+    Entry->CompositorGeneration = CrossGeneration;
+    Entry->CrossAdapterWidth = OutputWidth;
+    Entry->CrossAdapterHeight = OutputHeight;
+    Status = DxgkPresentCrossAdapter(DisplayAdapter, Entry);
+    DxgkDereferenceAdapter(DisplayAdapter);
+    return Status;
+}
+
 static NTSTATUS
 DxgkpPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
@@ -1473,6 +1605,13 @@ DxgkpPresent(
             DxgkpReleasePresentEntry(&Entry);
             return STATUS_DEVICE_REMOVED;
         }
+        {
+            BOOLEAN CrossHandled = FALSE;
+
+            Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+            if (CrossHandled)
+                return Status;
+        }
         Status = DxgkQueryWindowPresentState(Entry.Window);
         if (!NT_SUCCESS(Status))
         {
@@ -1639,7 +1778,8 @@ DxgkpPresent(
 
     Status = DxgkpQueuePresent(Adapter, &Entry, &PresentId);
 
-    if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
+    if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY &&
+        Status != STATUS_GRAPHICS_PRESENT_OCCLUDED)
     {
         DXGKRNL_WARN("DxgkPresent: DxgkpQueuePresent returned 0x%08lX\n",
                      Status);

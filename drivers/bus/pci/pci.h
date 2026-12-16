@@ -30,6 +30,8 @@ typedef struct _PCI_DEVICE
     PCI_SLOT_NUMBER SlotNumber;
     // PCI configuration data
     PCI_COMMON_CONFIG PciConfig;
+    // Command register as the bus driver first found it
+    USHORT EnumeratedCommand;
     // Enable memory space
     BOOLEAN EnableMemorySpace;
     // Enable I/O space
@@ -138,6 +140,7 @@ typedef struct _PDO_DEVICE_EXTENSION
     LONG WaitWakeState;
     // Spinlock protecting WaitWakeIrp and WaitWakeState
     KSPIN_LOCK WaitWakeSpinLock;
+    SYSTEM_POWER_STATE WaitWakeSystemState;
     PIRP AcpiWakeIrp;
     PIO_WORKITEM AcpiWakeWorkItem;
     BOOLEAN AcpiWakeActive;
@@ -510,6 +513,10 @@ PciDuplicateUnicodeString(
     OUT PUNICODE_STRING DestinationString);
 
 /* pdo.c */
+
+VOID
+PdoDeleteForParentRemoval(
+    _In_ PPCI_DEVICE Device);
 
 NTSTATUS
 PdoPnpControl(

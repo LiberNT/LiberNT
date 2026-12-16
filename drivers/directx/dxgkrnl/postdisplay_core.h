@@ -119,6 +119,7 @@ DxgkPostDisplayCoreOutranks(
            Claimant > Owner;
 }
 
+/* TODO: INFO_NEEDED: whether Basic Display bound to the POST controller keeps the desktop from a full adapter that lights no output */
 FORCEINLINE
 DXGK_POST_DISPLAY_CLAIM
 DxgkPostDisplayCoreClaim(
@@ -143,6 +144,16 @@ DxgkPostDisplayCoreClaim(
     return DxgkPostDisplayClaimEmpty;
 }
 
+/* A takeover leaves the desktop on the boot display until a monitor is connected to the claimant */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreTakeOverReady(
+    _In_ DXGK_POST_DISPLAY_CLAIM Claim,
+    _In_ BOOLEAN ClaimantHasMonitor)
+{
+    return Claim != DxgkPostDisplayClaimTakeOver || ClaimantHasMonitor;
+}
+
 FORCEINLINE
 BOOLEAN
 DxgkPostDisplayCoreReportsPostDevice(
@@ -150,6 +161,18 @@ DxgkPostDisplayCoreReportsPostDevice(
     _In_ DXGK_POST_DISPLAY_ROLE Role)
 {
     return AdapterOwnsBootDisplay && Role == DxgkPostDisplayRoleMiniport;
+}
+
+/* A stop that hands the boot display over removes the adapter's client devices, whose allocations stay retained until the miniport stops */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreStopsMiniportFirst(
+    _In_ BOOLEAN TdrOwnershipUncertain,
+    _In_ BOOLEAN ScanoutPinned,
+    _In_ BOOLEAN ReleasesPostDisplay,
+    _In_ BOOLEAN HasClientDevices)
+{
+    return TdrOwnershipUncertain || ScanoutPinned || (ReleasesPostDisplay && HasClientDevices);
 }
 
 typedef enum _DXGK_BOOT_SCREEN_ACTION

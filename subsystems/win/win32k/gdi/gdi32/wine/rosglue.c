@@ -103,7 +103,7 @@ GDI_ReleaseObj(HGDIOBJ hobj)
 }
 
 WINEDC*
-alloc_dc_ptr(WORD magic)
+alloc_dc_ptr(WORD magic, HDC hdcRef)
 {
     WINEDC* pWineDc;
 
@@ -120,9 +120,7 @@ alloc_dc_ptr(WORD magic)
 
     if (magic == OBJ_ENHMETADC)
     {
-        /* We create a metafile DC, but we ignore the reference DC, this is
-           handled by the wine code */
-        pWineDc->hdc = NtGdiCreateMetafileDC(NULL);
+        pWineDc->hdc = NtGdiCreateMetafileDC(hdcRef);
         if (pWineDc->hdc == NULL)
         {
             HeapFree(GetProcessHeap(), 0, pWineDc);
@@ -388,7 +386,7 @@ METADC_RosGlueDeleteDC(
             // Handle Printer LDC
             if (pWineDc->iType != LDC_EMFLDC)
             {
-               //return IntDeleteDC(hdc);
+                return UMPD_bDeletePrinterDC(hdc, pWineDc);
             }
 
             EMFDC_DeleteDC( pWineDc );

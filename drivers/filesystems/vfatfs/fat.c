@@ -712,7 +712,7 @@ WriteCluster(
 
     ExAcquireResourceExclusiveLite (&DeviceExt->FatResource, TRUE);
     Status = DeviceExt->WriteCluster(DeviceExt, ClusterToWrite, NewValue, &OldValue);
-    if (DeviceExt->AvailableClustersValid)
+    if (NT_SUCCESS(Status) && DeviceExt->AvailableClustersValid)
     {
         if (OldValue && NewValue == 0)
             InterlockedIncrement((PLONG)&DeviceExt->AvailableClusters);

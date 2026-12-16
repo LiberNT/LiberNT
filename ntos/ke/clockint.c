@@ -97,7 +97,14 @@ static volatile LONG KiTickSnapshotSequence;
 static volatile ULONGLONG KiTickSnapshotTime;
 static volatile LONGLONG KiTickSnapshotCounter;
 static volatile ULONGLONG KiTickSnapshotRemainder;
+static volatile LONGLONG KiTickSnapshotStopped;
+static volatile LONGLONG KiTickSnapshotOwed;
 static volatile ULONG KiTickSnapshotIncrement;
+
+static ULONGLONG KiClockCatchUpCounter;
+static ULONGLONG KiClockCatchUpRemainder;
+static LONGLONG KiClockCatchUpStopped;
+static LONGLONG KiClockCatchUpOwed;
 
 /* Interrupt time stops moving while the debugger has the machine. */
 static BOOLEAN KiInterruptTimeFrozen;
@@ -199,23 +206,23 @@ KiPublishSystemTimeWithBaseline(
     _In_ LARGE_INTEGER System)
 {
     PKUSER_SHARED_DATA Shared = MmWriteableSharedUserData;
-    LARGE_INTEGER Counter, Frequency;
+    LARGE_INTEGER Frequency;
 
     if (Shared == NULL)
         return;
 
-    Counter = KeQueryPerformanceCounter(&Frequency);
+    KeQueryPerformanceCounter(&Frequency);
     if (Frequency.QuadPart > 0 && Frequency.QuadPart != KiQpcScaleFrequency)
         KiComputeQpcScale(Frequency.QuadPart);
 
     InterlockedIncrement64((volatile LONG64 *)&Shared->TimeUpdateLock);
 
-    Shared->BaselineSystemTimeQpc = (ULONGLONG)Counter.QuadPart;
+    Shared->BaselineSystemTimeQpc = (ULONGLONG)KiTickSnapshotCounter;
     Shared->QpcSystemTimeIncrement = (Frequency.QuadPart > 0) ? KiQpcSystemTimeIncrement : 0;
     Shared->QpcSystemTimeIncrementShift = KiQpcSystemTimeIncrementShift;
     KiWriteSystemTime(&Shared->SystemTime, System);
 
-    /* The interrupt time goes with the counter read when the clock wrote it, which user mode measures from */
+    /* Both times go with the counter the clock moved to, which user mode measures from */
     Shared->BaselineInterruptTimeQpc = (ULONGLONG)KiTickSnapshotCounter;
     Shared->QpcInterruptTimeIncrement = (Frequency.QuadPart > 0) ? KiQpcSystemTimeIncrement : 0;
     Shared->QpcInterruptTimeIncrementShift = KiQpcSystemTimeIncrementShift;
@@ -470,13 +477,16 @@ ULONGLONG
 KiCounterOffsetInPeriod(
     _In_ ULONGLONG Interrupt,
     _In_ LARGE_INTEGER Counter,
+    _In_ LONGLONG Held,
     _In_ LARGE_INTEGER Frequency)
 {
     ULONGLONG SnapshotTime;
     LONGLONG SnapshotCounter;
     ULONGLONG SnapshotRemainder;
+    LONGLONG SnapshotStopped, SnapshotOwed;
     ULONG SnapshotIncrement;
     ULONGLONG Elapsed, Rebase = 0;
+    LONGLONG Ticks, Offset;
     LONG Sequence;
 
     do
@@ -486,6 +496,8 @@ KiCounterOffsetInPeriod(
         SnapshotTime = KiTickSnapshotTime;
         SnapshotCounter = KiTickSnapshotCounter;
         SnapshotRemainder = KiTickSnapshotRemainder;
+        SnapshotStopped = KiTickSnapshotStopped;
+        SnapshotOwed = KiTickSnapshotOwed;
         SnapshotIncrement = KiTickSnapshotIncrement;
         KeMemoryBarrier();
     } while ((Sequence & 1) || (Sequence != KiTickSnapshotSequence));
@@ -499,28 +511,63 @@ KiCounterOffsetInPeriod(
         Rebase = SnapshotTime - Interrupt;
     }
 
-    if (Counter.QuadPart <= SnapshotCounter) return Rebase;
+    ASSERT(SnapshotRemainder < (ULONGLONG)Frequency.QuadPart);
 
-    Elapsed = ((ULONGLONG)(Counter.QuadPart - SnapshotCounter) * 10000000ULL + SnapshotRemainder) /
-              (ULONGLONG)Frequency.QuadPart;
+    /* The next tick leaves out what the debugger held the machine for, so the time read before it does too */
+    Ticks = Counter.QuadPart - SnapshotCounter - max(Held - SnapshotStopped, 0);
+    if (Ticks <= 0)
+        Elapsed = 0;
+    else if (Ticks >= Frequency.QuadPart)
+        Elapsed = 10000000ULL;
+    else
+        Elapsed = ((ULONGLONG)Ticks * 10000000ULL + SnapshotRemainder) / (ULONGLONG)Frequency.QuadPart;
 
-    return Rebase + min(Elapsed, (ULONGLONG)SnapshotIncrement);
+    Offset = min(max(SnapshotOwed + (LONGLONG)Elapsed, 0), (LONGLONG)SnapshotIncrement);
+    return Rebase + (ULONGLONG)Offset;
+}
+
+/* The counter reading the clock owner measured the interrupt time to, what the conversion left over, and the stops already left out */
+VOID
+NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped)
+{
+    ASSERT(KeGetCurrentIrql() >= CLOCK_LEVEL);
+
+    *Stopped = KiClockCatchUpStopped;
+
+    if (KiClockCatchUpCounter == 0)
+    {
+        *Counter = KeQueryPerformanceCounter(NULL);
+        *Remainder = 0;
+        return;
+    }
+
+    Counter->QuadPart = (LONGLONG)KiClockCatchUpCounter;
+    *Remainder = KiClockCatchUpRemainder;
 }
 
 static
 VOID
 KiWriteInterruptTime(
-    _In_ LARGE_INTEGER Interrupt)
+    _In_ LARGE_INTEGER Interrupt,
+    _In_opt_ PLARGE_INTEGER TickCounter)
 {
     LARGE_INTEGER Counter;
     ULONGLONG Remainder;
+    LONGLONG Stopped;
 
-    KiQueryClockTickBaseline(&Counter, &Remainder);
+    KiQueryClockTickBaseline(&Counter, &Remainder, &Stopped);
+    ASSERT((TickCounter == NULL) || (TickCounter->QuadPart == Counter.QuadPart));
 
     InterlockedIncrement(&KiTickSnapshotSequence);
     KiTickSnapshotTime = (ULONGLONG)Interrupt.QuadPart;
     KiTickSnapshotCounter = Counter.QuadPart;
     KiTickSnapshotRemainder = Remainder;
+    KiTickSnapshotStopped = Stopped;
+    KiTickSnapshotOwed = KiClockCatchUpOwed;
     KiTickSnapshotIncrement = KeTimeIncrement;
     InterlockedIncrement(&KiTickSnapshotSequence);
 
@@ -539,6 +586,7 @@ KeQuerySystemTimePrecise(
 {
     LARGE_INTEGER Counter, Frequency;
     ULONGLONG Interrupt, System;
+    LONGLONG Held;
 
     /*
      * Both clocks are read, and then the counter, so that the interpolation is
@@ -548,10 +596,12 @@ KeQuerySystemTimePrecise(
     {
         Interrupt = KiGetInterruptTime();
         System = KiGetSystemTime();
+        Held = KiQueryClockStoppedTicks();
 
         Counter = KeQueryPerformanceCounter(&Frequency);
 
-        if (KiGetInterruptTime() == Interrupt)
+        /* A debugger stop in between would be taken out of a counter read before it */
+        if ((KiGetInterruptTime() == Interrupt) && (KiQueryClockStoppedTicks() == Held))
             break;
     }
 
@@ -561,7 +611,7 @@ KeQuerySystemTimePrecise(
         return;
     }
 
-    System += KiCounterOffsetInPeriod(Interrupt, Counter, Frequency);
+    System += KiCounterOffsetInPeriod(Interrupt, Counter, Held, Frequency);
 
     CurrentTime->QuadPart = (LONGLONG)System;
 }
@@ -579,13 +629,15 @@ KiQueryInterruptTimePrecise(
 {
     LARGE_INTEGER Counter, Frequency;
     ULONGLONG Interrupt;
+    LONGLONG Held;
 
     for (;;)
     {
         Interrupt = KiGetInterruptTime();
+        Held = KiQueryClockStoppedTicks();
         Counter = KeQueryPerformanceCounter(&Frequency);
 
-        if (KiGetInterruptTime() == Interrupt)
+        if ((KiGetInterruptTime() == Interrupt) && (KiQueryClockStoppedTicks() == Held))
             break;
     }
 
@@ -594,7 +646,7 @@ KiQueryInterruptTimePrecise(
 
     if ((Frequency.QuadPart != 0) && !KiInterruptTimeFrozen)
     {
-        Interrupt += KiCounterOffsetInPeriod(Interrupt, Counter, Frequency);
+        Interrupt += KiCounterOffsetInPeriod(Interrupt, Counter, Held, Frequency);
     }
 
     if (Unbiased && (Interrupt > KiInterruptTimeBias))
@@ -638,7 +690,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     _In_ ULONG Increment,
-    _In_ BOOLEAN UpdateSystem)
+    _In_ BOOLEAN UpdateSystem,
+    _In_opt_ PLARGE_INTEGER TickCounter)
 {
     LARGE_INTEGER Interrupt, System, Tick;
     ULONGLONG InterruptTime;
@@ -651,7 +704,7 @@ KiUpdateSharedTime(
     InterruptTime = KiGetInterruptTime() + Increment;
 
     Interrupt.QuadPart = (LONGLONG)InterruptTime;
-    KiWriteInterruptTime(Interrupt);
+    KiWriteInterruptTime(Interrupt, TickCounter);
 
     if (!UpdateSystem)
     {
@@ -760,9 +813,6 @@ KiTickClockOwner(
  * it is how the period is charged to the right account. The caller keeps the
  * IRQL it raised.
  */
-static ULONGLONG KiClockCatchUpCounter;
-static LONGLONG KiClockCatchUpStopped;
-static LONGLONG KiClockCatchUpOwed;
 
 /*
  * A clock interrupt that came due while the previous one was still pending
@@ -773,17 +823,19 @@ static LONGLONG KiClockCatchUpOwed;
 static
 ULONG
 KiClockCatchUp(
-    _In_ ULONG Increment)
+    _In_ ULONG Increment,
+    _Out_ PLARGE_INTEGER Counter)
 {
     LARGE_INTEGER Frequency;
-    ULONGLONG Now, Ticks, Elapsed;
+    ULONGLONG Now, Ticks, Scaled, Elapsed;
     LONGLONG Stopped, Debugger, Measured;
 
     ASSERT(KeGetCurrentIrql() >= CLOCK_LEVEL);
     ASSERT(KeGetCurrentPrcb() == KiClockOwnerPrcb);
     ASSERT(Increment != 0);
 
-    Now = (ULONGLONG)KeQueryPerformanceCounter(&Frequency).QuadPart;
+    *Counter = KeQueryPerformanceCounter(&Frequency);
+    Now = (ULONGLONG)Counter->QuadPart;
     Debugger = KdTimerDifference.QuadPart;
     Stopped = Debugger - KiClockCatchUpStopped;
     KiClockCatchUpStopped = Debugger;
@@ -791,6 +843,7 @@ KiClockCatchUp(
     if ((KiClockCatchUpCounter == 0) || (Now < KiClockCatchUpCounter) || (Frequency.QuadPart <= 0))
     {
         KiClockCatchUpCounter = Now;
+        KiClockCatchUpRemainder = 0;
         KiClockCatchUpOwed = 0;
         return Increment;
     }
@@ -800,8 +853,10 @@ KiClockCatchUp(
     if (Stopped > 0)
         Ticks = ((ULONGLONG)Stopped < Ticks) ? (Ticks - (ULONGLONG)Stopped) : 0;
 
-    Elapsed = (Ticks / (ULONGLONG)Frequency.QuadPart) * 10000000ULL +
-              (Ticks % (ULONGLONG)Frequency.QuadPart) * 10000000ULL / (ULONGLONG)Frequency.QuadPart;
+    ASSERT(KiClockCatchUpRemainder < (ULONGLONG)Frequency.QuadPart);
+    Scaled = (Ticks % (ULONGLONG)Frequency.QuadPart) * 10000000ULL + KiClockCatchUpRemainder;
+    Elapsed = (Ticks / (ULONGLONG)Frequency.QuadPart) * 10000000ULL + Scaled / (ULONGLONG)Frequency.QuadPart;
+    KiClockCatchUpRemainder = Scaled % (ULONGLONG)Frequency.QuadPart;
     /* Less than a period too: the tick that comes on time after a late one covers only what was left of its period */
     Measured = min(max(KiClockCatchUpOwed + (LONGLONG)Elapsed, 1), (LONGLONG)MAXULONG);
     KiClockCatchUpOwed += (LONGLONG)Elapsed - Measured;
@@ -818,6 +873,7 @@ KeUpdateSystemTime(
     _In_ KIRQL OldIrql)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
+    LARGE_INTEGER Counter;
     ULONGLONG InterruptTime;
     BOOLEAN ClockOwner;
 
@@ -835,9 +891,9 @@ KeUpdateSystemTime(
 
     ClockOwner = (Prcb == KiClockOwnerPrcb);
     if (ClockOwner)
-        Increment = KiClockCatchUp(Increment);
+        Increment = KiClockCatchUp(Increment, &Counter);
 
-    InterruptTime = KiUpdateSharedTime(Increment, ClockOwner);
+    InterruptTime = KiUpdateSharedTime(Increment, ClockOwner, ClockOwner ? &Counter : NULL);
 
     KiUpdateRunTime(TrapFrame,
                     OldIrql,
@@ -928,7 +984,9 @@ KiUpdateClockTime(
     if (KiClockOwnerPrcb != Prcb)
         InterlockedExchangePointer((PVOID volatile *)&KiClockOwnerPrcb, Prcb);
 
-    KiTickClockOwner(KiUpdateSharedTime(Increment, TRUE));
+    /* This increment was measured with the debugger stops in it */
+    KiClockCatchUpStopped = KdTimerDifference.QuadPart;
+    KiTickClockOwner(KiUpdateSharedTime(Increment, TRUE, NULL));
 }
 
 /*
@@ -1468,8 +1526,13 @@ KiResumeClockTime(
 
     ASSERT(KeGetCurrentIrql() >= IPI_LEVEL);
 
+    /* The sleep is added here, so the clock owner measures its next period from the wake */
+    KiClockCatchUpCounter = 0;
+    KiClockCatchUpStopped = KdTimerDifference.QuadPart;
+    KiClockCatchUpOwed = 0;
+
     Interrupt.QuadPart = (LONGLONG)(KiGetInterruptTime() + SleepTime);
-    KiWriteInterruptTime(Interrupt);
+    KiWriteInterruptTime(Interrupt, NULL);
 
     KxAcquireSpinLock(&KiSystemTimeLock);
     System.QuadPart = (LONGLONG)(KiGetSystemTime() + SleepTime);

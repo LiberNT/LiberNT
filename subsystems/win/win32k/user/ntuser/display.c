@@ -540,6 +540,7 @@ NtUserEnumDisplayDevices(
     TRACE("Enter NtUserEnumDisplayDevices(%wZ, %lu)\n",
           pustrDevice, iDevNum);
 
+    RtlZeroMemory(&dispdev, sizeof(dispdev));
     dispdev.cb = sizeof(dispdev);
 
     if (pustrDevice)
@@ -588,7 +589,8 @@ NtUserEnumDisplayDevices(
             ProbeForWrite(&pDisplayDevice->cb, sizeof(DWORD), 1);
 
             /* Check the buffer size */
-            cbOut = min(pDisplayDevice->cb, sizeof(dispdev));
+            cbOut = ReadULongNoFence(&pDisplayDevice->cb);
+            cbOut = min(cbOut, sizeof(dispdev));
             if (cbOut)
             {
                 /* Probe the output buffer */
@@ -613,6 +615,21 @@ NtUserEnumDisplayDevices(
     return Status;
 }
 
+/* Without a name the settings are those of the main display, not of the PDEV that spans all of them */
+static PPDEVOBJ
+UserGetDisplaySettingsPDEV(
+    _In_opt_ PUNICODE_STRING pustrDevice)
+{
+    PPDEVOBJ ppdev;
+
+    if (pustrDevice != NULL || gpmdev == NULL || gpmdev->cDev < 2)
+        return EngpGetPDEV(pustrDevice);
+    ppdev = MultiPrimaryDisplay(gpmdev);
+    ASSERT(ppdev != NULL && ppdev->pGraphicsDevice != NULL);
+    PDEVOBJ_vReference(ppdev);
+    return ppdev;
+}
+
 NTSTATUS
 NTAPI
 UserEnumCurrentDisplaySettings(
@@ -631,7 +648,7 @@ UserEnumCurrentDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
 
     /* Get the PDEV for the device */
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (!ppdev)
     {
         /* No device found */
@@ -678,6 +695,7 @@ UserEnumDisplaySettings(
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
     PPDEVOBJ ppdev;
+    DWORD dmOrientation = DMDO_DEFAULT;
 
     TRACE("Enter UserEnumDisplaySettings('%wZ', %lu)\n",
           pustrDevice, iModeNum);
@@ -691,7 +709,7 @@ UserEnumDisplaySettings(
         return STATUS_INVALID_PARAMETER_1;
     }
 
-    ppdev = EngpGetPDEV(pustrDevice);
+    ppdev = UserGetDisplaySettingsPDEV(pustrDevice);
     if (ppdev)
     {
         /* let's politely ask the driver for an updated mode list,
@@ -699,6 +717,8 @@ UserEnumDisplaySettings(
 
         if (iModeNum == 0)
             PDEVOBJ_vRefreshModeList(ppdev);
+        if (ppdev->pdmwDev != NULL && (ppdev->pdmwDev->dmFields & DM_DISPLAYORIENTATION))
+            dmOrientation = ppdev->pdmwDev->dmDisplayOrientation;
         PDEVOBJ_vRelease(ppdev);
     }
     else if (!EngpBuildDetachedModeList(pGraphicsDevice, FALSE))
@@ -708,8 +728,7 @@ UserEnumDisplaySettings(
     }
 
     /* FIXME: Consider EDS_RAWMODE */
-    UNREFERENCED_PARAMETER(dwFlags);
-    return EngpCaptureListedMode(pGraphicsDevice, iModeNum, ppdm);
+    return EngpCaptureListedMode(pGraphicsDevice, iModeNum, (dwFlags & EDS_ROTATEDMODE) != 0, dmOrientation, ppdm);
 }
 
 NTSTATUS
@@ -893,7 +912,8 @@ NtUserEnumDisplaySettings(
             {
                 lpDevMode->dmFields |= DM_POSITION | DM_DISPLAYORIENTATION;
                 lpDevMode->dmPosition = ptlPosition;
-                lpDevMode->dmDisplayOrientation = DMDO_DEFAULT;
+                if (!(pdm->dmFields & DM_DISPLAYORIENTATION))
+                    lpDevMode->dmDisplayOrientation = DMDO_DEFAULT;
             }
             else
             {
@@ -997,6 +1017,7 @@ UserDetachDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
 
@@ -1042,6 +1063,7 @@ UserSwitchMultiDisplayMode(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
     UserDisplayChangeDone();
@@ -1066,6 +1088,7 @@ UserAttachDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
 
@@ -1152,6 +1175,7 @@ UserChangeDisplayTopology(
                ppdev->pdmwDev->dmPelsHeight == newDevMode->dmPelsHeight &&
                ppdev->pdmwDev->dmBitsPerPel == newDevMode->dmBitsPerPel &&
                ppdev->pdmwDev->dmDisplayFrequency == newDevMode->dmDisplayFrequency &&
+               ppdev->pdmwDev->dmDisplayOrientation == newDevMode->dmDisplayOrientation &&
                ppdev->pdmwDev->dmPosition.x == newDevMode->dmPosition.x &&
                ppdev->pdmwDev->dmPosition.y == newDevMode->dmPosition.y;
     lResult = DISP_CHANGE_SUCCESSFUL;
@@ -1224,11 +1248,11 @@ UserUpdateDisplayInfo(
 {
     TEXTMETRICW tmw;
 
-    /* Update the system metrics */
-    InitMetrics();
-
     /* Set new size of the monitor */
     UserUpdateMonitorSize((HDEV)ppdev);
+
+    /* Update the system metrics */
+    InitMetrics();
 
     /* Update the SERVERINFO */
     gpsi->dmLogPixels = ppdev->gdiinfo.ulLogPixelsY;
@@ -1311,7 +1335,7 @@ UserNotifyDisplayChange(
                           WM_DISPLAYCHANGE,
                           gpsi->BitCount,
                           MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
-    IntUpdateMaximizedWindows(UserGetDesktopWindow());
+    IntUpdateMaximizedWindows(UserGetInputDesktopWindow());
 
     ERR("BitCount New %d Orig %d\n", gpsi->BitCount, OrigBC);
 
@@ -1329,13 +1353,13 @@ UserNotifyDisplayChange(
     UserRedrawDesktop();
 }
 
+static
 LONG
-APIENTRY
-UserChangeDisplaySettings(
+IntChangeDisplaySettings(
    PUNICODE_STRING pustrDevice,
    LPDEVMODEW pdm,
    DWORD flags,
-   LPVOID lParam)
+   BOOL bReenableSurface)
 {
     DEVMODEW dm;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
@@ -1345,6 +1369,7 @@ UserChangeDisplaySettings(
     WORD OrigBC;
     //PDESKTOP pdesk;
     PDEVMODEW newDevMode = NULL;
+    BOOL bSameMode;
 
     /* If no DEVMODE is given, use registry settings */
     if (!pdm)
@@ -1440,22 +1465,34 @@ UserChangeDisplaySettings(
     }
 
     /* Check if DEVMODE matches the current mode */
-    if (newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
-        RtlCompareMemory(newDevMode, ppdev->pdmwDev, newDevMode->dmSize) == newDevMode->dmSize &&
-        !(flags & CDS_RESET))
+    bSameMode = newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
+                newDevMode->dmDriverExtra == ppdev->pdmwDev->dmDriverExtra &&
+                RtlCompareMemory(newDevMode, ppdev->pdmwDev,
+                                 (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra) ==
+                    (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra;
+    if (bSameMode && !(flags & CDS_RESET))
     {
         ERR("DEVMODE matches, nothing to do\n");
         goto leave;
     }
 
+    if (!(flags & CDS_NORESET) && bSameMode && !bReenableSurface)
+    {
+        /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
+        ASSERT(flags & CDS_RESET);
+        lResult = DISP_CHANGE_SUCCESSFUL;
+        UserUpdateFullscreen(flags);
+        UserNotifyDisplayChange(OrigBC, flags);
+    }
     /* Shall we apply the settings? */
-    if (!(flags & CDS_NORESET) &&
+    else if (!(flags & CDS_NORESET) &&
         ((flags & CDS_RESET) ||
          newDevMode->dmPelsWidth != ppdev->pdmwDev->dmPelsWidth ||
          newDevMode->dmPelsHeight != ppdev->pdmwDev->dmPelsHeight ||
          newDevMode->dmBitsPerPel != ppdev->pdmwDev->dmBitsPerPel ||
          newDevMode->dmDisplayFrequency != ppdev->pdmwDev->dmDisplayFrequency ||
          newDevMode->dmDisplayFlags != ppdev->pdmwDev->dmDisplayFlags ||
+         newDevMode->dmDisplayOrientation != ppdev->pdmwDev->dmDisplayOrientation ||
          newDevMode->dmPanningWidth != ppdev->pdmwDev->dmPanningWidth ||
          newDevMode->dmPanningHeight != ppdev->pdmwDev->dmPanningHeight))
     {
@@ -1475,6 +1512,7 @@ UserChangeDisplaySettings(
         /* Restore mouse pointer, no hooks called */
         pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
         ASSERT(pvOldCursor == NULL);
+        IntRestorePointerShape();
 
         /* Check for success or failure */
         if (!ulResult)
@@ -1515,6 +1553,18 @@ leave:
     PDEVOBJ_vRelease(ppdev);
 
     return lResult;
+}
+
+LONG
+APIENTRY
+UserChangeDisplaySettings(
+   PUNICODE_STRING pustrDevice,
+   LPDEVMODEW pdm,
+   DWORD flags,
+   LPVOID lParam)
+{
+    UNREFERENCED_PARAMETER(lParam);
+    return IntChangeDisplaySettings(pustrDevice, pdm, flags, FALSE);
 }
 
 static
@@ -1592,6 +1642,7 @@ UserMoveDesktopDisplay(
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
+    IntRestorePointerShape();
 
     if (!bRet)
         return FALSE;
@@ -1916,7 +1967,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         PDEVOBJ_vRefreshModeList(ppdev);
         PDEVOBJ_vRelease(ppdev);
 
-        lResult = UserChangeDisplaySettings(&ustrDevice, &dm, CDS_RESET, NULL);
+        /* The driver moved the surface it maps for the device, so even the active mode is set again */
+        lResult = IntChangeDisplaySettings(&ustrDevice, &dm, CDS_RESET, bEventDevice);
         if (lResult != DISP_CHANGE_SUCCESSFUL)
         {
             ERR("Display %wZ: monitor change to %lux%lu failed (%ld)\n",
@@ -1949,6 +2001,7 @@ NtUserChangeDisplaySettings(
     UNICODE_STRING ustrDevice;
     UNICODE_STRING ustrCaptured;
     DEVMODEW dmLocal;
+    WORD wSize;
     LONG lRet;
 
     if (IntIsJobUiLimited(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
@@ -2008,14 +2061,16 @@ NtUserChangeDisplaySettings(
         _SEH2_TRY
         {
             /* Probe the size field of the structure */
-            ProbeForRead(lpDevMode, sizeof(dmLocal.dmSize), 1);
+            wSize = ProbeForReadUshort(&lpDevMode->dmSize);
 
             /* Calculate usable size */
-            dmLocal.dmSize = min(sizeof(dmLocal), lpDevMode->dmSize);
+            wSize = min(wSize, sizeof(dmLocal));
 
             /* Probe and copy the full DEVMODE */
-            ProbeForRead(lpDevMode, dmLocal.dmSize, 1);
-            RtlCopyMemory(&dmLocal, lpDevMode, dmLocal.dmSize);
+            ProbeForRead(lpDevMode, wSize, 1);
+            RtlZeroMemory(&dmLocal, sizeof(dmLocal));
+            RtlCopyMemory(&dmLocal, lpDevMode, wSize);
+            dmLocal.dmSize = wSize;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {

@@ -16,7 +16,8 @@
 EXTERN _KiSystemService:PROC
 #elif defined(_M_AMD64)
 #include <ksamd64.inc>
-EXTERN KiZwSystemService:PROC
+EXTERN KiServiceInternal:PROC
+EXTERN KiServiceLinkage:PROC
 #endif
 
 .code

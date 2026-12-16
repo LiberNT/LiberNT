@@ -254,6 +254,228 @@ ChooseDefault(HWND owner, const std::wstring &extension)
     SHOpenWithDialog(owner, &info);
 }
 
+struct RegisteredApp
+{
+    std::wstring Key;
+    std::wstring Name;
+    std::wstring Icon;
+    std::vector<std::pair<std::wstring, std::wstring>> Types;
+};
+
+static bool
+IsLinkType(const std::wstring &type)
+{
+    return !type.empty() && type[0] != L'.';
+}
+
+static void
+ReadAssociations(HKEY root, const std::wstring &capabilities, LPCWSTR list,
+                 std::vector<std::pair<std::wstring, std::wstring>> &types)
+{
+    std::vector<std::pair<std::wstring, std::wstring>> found;
+    HKEY key;
+    WCHAR name[256], progId[256];
+
+    if (RegOpenKeyExW(root, (capabilities + L"\\" + list).c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; i++)
+    {
+        DWORD nameLength = _countof(name), size = sizeof(progId), type;
+        LSTATUS status = RegEnumValueW(key, i, name, &nameLength, NULL, &type, (LPBYTE)progId, &size);
+        if (status == ERROR_MORE_DATA)
+            continue;
+        if (status != ERROR_SUCCESS)
+            break;
+        if (type != REG_SZ || !name[0] || size < sizeof(WCHAR))
+            continue;
+        progId[min(size / sizeof(WCHAR), (DWORD)_countof(progId) - 1)] = UNICODE_NULL;
+        if (progId[0])
+            found.push_back(std::make_pair(std::wstring(name), std::wstring(progId)));
+    }
+    RegCloseKey(key);
+    std::sort(found.begin(), found.end(),
+              [](const std::pair<std::wstring, std::wstring> &a, const std::pair<std::wstring, std::wstring> &b)
+              { return lstrcmpiW(a.first.c_str(), b.first.c_str()) < 0; });
+    types.insert(types.end(), found.begin(), found.end());
+}
+
+static bool
+LoadRegisteredApp(const std::wstring &registered, RegisteredApp &app)
+{
+    static const HKEY Roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+
+    for (UINT i = 0; i < _countof(Roots); i++)
+    {
+        std::wstring capabilities = ReadString(Roots[i], L"Software\\RegisteredApplications", registered.c_str());
+        WCHAR name[512];
+
+        if (capabilities.empty())
+            continue;
+        app.Key = registered;
+        app.Name = ReadString(Roots[i], capabilities.c_str(), L"ApplicationName");
+        if (!app.Name.empty() && app.Name[0] == L'@' &&
+            SUCCEEDED(SHLoadIndirectString(app.Name.c_str(), name, _countof(name), NULL)))
+            app.Name = name;
+        if (app.Name.empty())
+            app.Name = registered;
+        app.Icon = ReadString(Roots[i], capabilities.c_str(), L"ApplicationIcon");
+        app.Types.clear();
+        ReadAssociations(Roots[i], capabilities, L"FileAssociations", app.Types);
+        ReadAssociations(Roots[i], capabilities, L"URLAssociations", app.Types);
+        return true;
+    }
+    return false;
+}
+
+static std::vector<RegisteredApp>
+RegisteredApps()
+{
+    static const HKEY Roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    std::vector<RegisteredApp> apps;
+
+    for (UINT i = 0; i < _countof(Roots); i++)
+    {
+        HKEY key;
+        WCHAR name[256];
+
+        if (RegOpenKeyExW(Roots[i], L"Software\\RegisteredApplications", 0, KEY_READ, &key) != ERROR_SUCCESS)
+            continue;
+        for (DWORD index = 0;; index++)
+        {
+            DWORD length = _countof(name);
+            LSTATUS status = RegEnumValueW(key, index, name, &length, NULL, NULL, NULL, NULL);
+            RegisteredApp app;
+            bool duplicate = false;
+            if (status == ERROR_MORE_DATA)
+                continue;
+            if (status != ERROR_SUCCESS)
+                break;
+            for (const RegisteredApp &other : apps)
+                duplicate = duplicate || !lstrcmpiW(other.Key.c_str(), name);
+            if (!duplicate && LoadRegisteredApp(name, app))
+                apps.push_back(app);
+        }
+        RegCloseKey(key);
+    }
+    std::sort(apps.begin(), apps.end(), [](const RegisteredApp &a, const RegisteredApp &b)
+              { return lstrcmpiW(a.Name.c_str(), b.Name.c_str()) < 0; });
+    return apps;
+}
+
+static bool
+SetUserChoice(const std::wstring &type, const std::wstring &progId)
+{
+    std::wstring key = IsLinkType(type) ?
+                       L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" + type + L"\\UserChoice" :
+                       L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" + type + L"\\UserChoice";
+
+    RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+    return WriteString(HKEY_CURRENT_USER, key.c_str(), L"ProgId", progId);
+}
+
+static std::wstring
+TypeDescription(const std::wstring &type)
+{
+    if (IsLinkType(type))
+        return ReadString(HKEY_CLASSES_ROOT, type.c_str(), NULL);
+    return Association(type.c_str(), ASSOCSTR_FRIENDLYDOCNAME, 0);
+}
+
+static std::wstring
+TypeTitle(const std::wstring &type)
+{
+    std::wstring title = type;
+
+    if (IsLinkType(type))
+        std::transform(title.begin(), title.end(), title.begin(), towupper);
+    return title;
+}
+
+static void
+ChooseTypeDefault(SettingsHost *host, const std::wstring &type)
+{
+    std::vector<RegisteredApp> apps = RegisteredApps();
+    std::vector<std::wstring> names, progIds;
+    int chosen;
+
+    for (const RegisteredApp &app : apps)
+    {
+        for (const auto &entry : app.Types)
+        {
+            if (!lstrcmpiW(entry.first.c_str(), type.c_str()))
+            {
+                names.push_back(app.Name);
+                progIds.push_back(entry.second);
+                break;
+            }
+        }
+    }
+    if (names.empty())
+        return;
+    chosen = PickFromMenu(host->Window(), names, -1);
+    if (chosen < 0 || chosen >= (int)progIds.size())
+        return;
+    if (!SetUserChoice(type, progIds[chosen]))
+    {
+        ShowError(host->Window(), ERROR_ACCESS_DENIED);
+        return;
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    host->Refresh();
+}
+
+void
+BuildDefaultApp(PageBuilder &page)
+{
+    static const LPCWSTR BrowserTypes[] = { L"http", L"https", L".htm", L".html" };
+    SettingsHost *host = page.Host;
+    RegisteredApp app;
+    bool browser = false;
+
+    if (page.Indexing || page.Param.empty() || !LoadRegisteredApp(page.Param, app))
+        return;
+    page.Title = app.Name;
+    for (const auto &entry : app.Types)
+    {
+        if (!lstrcmpiW(entry.first.c_str(), L"http") || !lstrcmpiW(entry.first.c_str(), L"https"))
+            browser = true;
+    }
+    if (browser)
+    {
+        std::vector<std::pair<std::wstring, std::wstring>> types = app.Types;
+        page.Group();
+        page.Button(Format(IDS_MAKE_DEFAULT_BROWSER, app.Name.c_str()), std::wstring(), L"globe_20_regular",
+                    Str(IDS_SET_DEFAULT_APP),
+                    [host, types](int)
+                    {
+                        bool ok = true;
+                        for (const auto &entry : types)
+                        {
+                            for (UINT i = 0; i < _countof(BrowserTypes); i++)
+                            {
+                                if (!lstrcmpiW(entry.first.c_str(), BrowserTypes[i]))
+                                    ok = SetUserChoice(entry.first, entry.second) && ok;
+                            }
+                        }
+                        if (!ok)
+                            ShowError(host->Window(), ERROR_ACCESS_DENIED);
+                        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+                        host->Refresh();
+                    });
+    }
+    page.Group(Str(IDS_APP_DEFAULT_TYPES));
+    for (const auto &entry : app.Types)
+    {
+        std::wstring type = entry.first;
+        std::wstring current = Association(type.c_str(), ASSOCSTR_FRIENDLYAPPNAME,
+                                           IsLinkType(type) ? ASSOCF_IS_PROTOCOL : 0);
+        SettingRow &row = page.Navigate(TypeTitle(type), TypeDescription(type),
+                                        IsLinkType(type) ? L"globe_20_regular" : L"document_20_regular", PageId::None);
+        row.Value = current.empty() ? Str(IDS_CHOOSE_DEFAULT) : current;
+        row.Invoke = [host, type](int) { ChooseTypeDefault(host, type); };
+    }
+}
+
 void
 BuildDefaultApps(PageBuilder &page)
 {
@@ -287,6 +509,14 @@ BuildDefaultApps(PageBuilder &page)
         std::wstring app = page.Indexing ? std::wstring() :
                            Association(DefaultProtocols[i], ASSOCSTR_FRIENDLYAPPNAME, ASSOCF_IS_PROTOCOL);
         page.Info(DefaultProtocols[i], app.empty() ? Str(IDS_NONE) : app, L"globe_20_regular");
+    }
+    if (page.Indexing)
+        return;
+    page.Group(Str(IDS_DEFAULTS_FOR_APPS));
+    for (const RegisteredApp &app : RegisteredApps())
+    {
+        SettingRow &row = page.Navigate(app.Name, std::wstring(), L"apps_20_regular", PageId::DefaultApp, app.Key);
+        row.Image = AppIcon(app.Icon);
     }
 }
 

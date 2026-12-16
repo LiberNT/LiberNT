@@ -550,7 +550,7 @@ PciBuildHackTable(IN HANDLE KeyHandle)
                                           sizeof(KEY_VALUE_FULL_INFORMATION) +
                                           PCI_HACK_ENTRY_FULL_SIZE,
                                           PCI_POOL_TAG);
-        if (!PciHackTable) break;
+        if (!ValueInfo) break;
 
         /* Loop each value in the registry */
         Entry = &PciHackTable[0];
@@ -686,6 +686,7 @@ PciBuildHackTable(IN HANDLE KeyHandle)
     if (FullInfo) ExFreePool(FullInfo);
     if (ValueInfo) ExFreePool(ValueInfo);
     if (PciHackTable) ExFreePool(PciHackTable);
+    PciHackTable = NULL;
     return Status;
 }
 

@@ -49,13 +49,13 @@ static void run_case(const char *name, unsigned char *dst, size_t size,
     int ret;
     int error;
 
-    *_errno() = 0;
+    *_errno() = 7;
     if (plain)
         ret = pfn_mbsnbcat_s(dst, size, src, count);
     else
         ret = pfn_mbsnbcat_s_l(dst, size, src, count, locale);
     error = *_errno();
-    check_result(name, ret, expected_ret, error, expected_errno, dst, expected, expected_len);
+    check_result(name, ret, expected_ret, error, expected_errno == 0 ? 7 : expected_errno, dst, expected, expected_len);
 }
 
 START_TEST(_mbsnbcat_s)

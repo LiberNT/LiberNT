@@ -1,9 +1,13 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BitmapCost(void);
 extern void func_BitmapSourceEffect(void);
 extern void func_BuiltinEffects(void);
 extern void func_ColorContext(void);
+extern void func_CubicCurves(void);
+extern void func_DrawTargets(void);
+extern void func_EffectDraw(void);
 extern void func_EffectGraph(void);
 extern void func_GradientStops(void);
 extern void func_EffectImpl(void);
@@ -12,16 +16,23 @@ extern void func_GeometryOps(void);
 extern void func_Layer(void);
 extern void func_Path(void);
 extern void func_PrimitiveBlend(void);
+extern void func_PrivateFactory(void);
+extern void func_ShapeGeometry(void);
 extern void func_SharedBitmap(void);
+extern void func_SubresourceSurface(void);
 extern void func_SvgDocument(void);
 extern void func_TargetSupport(void);
 extern void func_TextAtlas(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BitmapCost", func_BitmapCost },
     { "BitmapSourceEffect", func_BitmapSourceEffect },
     { "BuiltinEffects", func_BuiltinEffects },
     { "ColorContext", func_ColorContext },
+    { "CubicCurves", func_CubicCurves },
+    { "DrawTargets", func_DrawTargets },
+    { "EffectDraw", func_EffectDraw },
     { "EffectGraph", func_EffectGraph },
     { "GradientStops", func_GradientStops },
     { "EffectImpl", func_EffectImpl },
@@ -30,7 +41,10 @@ const struct test winetest_testlist[] =
     { "Layer", func_Layer },
     { "Path", func_Path },
     { "PrimitiveBlend", func_PrimitiveBlend },
+    { "PrivateFactory", func_PrivateFactory },
+    { "ShapeGeometry", func_ShapeGeometry },
     { "SharedBitmap", func_SharedBitmap },
+    { "SubresourceSurface", func_SubresourceSurface },
     { "SvgDocument", func_SvgDocument },
     { "TargetSupport", func_TargetSupport },
     { "TextAtlas", func_TextAtlas },

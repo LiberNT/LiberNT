@@ -1,6 +1,6 @@
 spec2def(windows.media.mediacontrol.dll windows.media.mediacontrol.spec)
 
-add_library(windows_media_mediacontrol MODULE main.c ${CMAKE_CURRENT_BINARY_DIR}/windows.media.mediacontrol.def ${CMAKE_CURRENT_BINARY_DIR}/windows.media.mediacontrol_stubs.c)
+add_library(windows_media_mediacontrol MODULE main.c control.c ${CMAKE_CURRENT_BINARY_DIR}/windows.media.mediacontrol.def ${CMAKE_CURRENT_BINARY_DIR}/windows.media.mediacontrol_stubs.c)
 set_target_properties(windows_media_mediacontrol PROPERTIES OUTPUT_NAME "windows.media.mediacontrol")
 add_idl_reg_scripts(windows_media_mediacontrol winrt classes.idl)
 set_module_type(windows_media_mediacontrol win32dll)

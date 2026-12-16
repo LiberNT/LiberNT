@@ -54,6 +54,7 @@
 @ stdcall sis_absent(long)
 @ stdcall sr_present(long)
 @ stdcall sr_absent(long)
+@ stdcall sco_system_owner(long)
 @ stdcall sss_started(long)
 @ stdcall sss_stopped(long)
 @ stdcall tl_present(long)

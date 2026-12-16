@@ -20,7 +20,6 @@
 #include <dlgs.h>
 #include <strsafe.h>
 
-#define SHELL_WINDOW_BUDGET 20000
 #define DIALOG_TICK 250
 #define DIALOG_TICKS 60
 
@@ -183,23 +182,52 @@ static BOOL CALLBACK SearchWindowProc(HWND Window, LPARAM Param)
     return FALSE;
 }
 
-static HWND WaitWindow(WINDOW_SEARCH *Search, HANDLE Process, DWORD BudgetMs)
+static void CALLBACK WaitWindowEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+                                         DWORD Thread, DWORD Time)
 {
-    DWORD Start = GetTickCount();
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static VOID CALLBACK WaitWindowExitProc(PVOID Context, BOOLEAN TimedOut)
+{
+    PostThreadMessageW((DWORD)(DWORD_PTR)Context, WM_NULL, 0, 0);
+}
+
+static HWND WaitWindow(WINDOW_SEARCH *Search, HANDLE Process)
+{
+    HWINEVENTHOOK Hook;
+    HANDLE Wait = NULL;
+    MSG Message;
+
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_NAMECHANGE, NULL, WaitWindowEventProc, Search->ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
+    if (Hook && Process)
+    {
+        ok(RegisterWaitForSingleObject(&Wait, Process, WaitWindowExitProc, (PVOID)(DWORD_PTR)GetCurrentThreadId(),
+                                       INFINITE, WT_EXECUTEONLYONCE),
+           "RegisterWaitForSingleObject failed with %lu\n", GetLastError());
+    }
 
     for (;;)
     {
         Search->Found = NULL;
         EnumWindows(SearchWindowProc, (LPARAM)Search);
-        if (Search->Found)
-            return Search->Found;
-        if (GetTickCount() - Start >= BudgetMs)
-            return NULL;
-        if (Process && WaitForSingleObject(Process, 1) == WAIT_OBJECT_0)
-            return NULL;
-        if (!Process)
-            Sleep(1);
+        if (Search->Found || !Hook || (Process && !Wait))
+            break;
+        if (Process && WaitForSingleObject(Process, 0) == WAIT_OBJECT_0)
+            break;
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            break;
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
     }
+
+    if (Wait)
+        UnregisterWaitEx(Wait, INVALID_HANDLE_VALUE);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    return Search->Found;
 }
 
 static HWND FindDesktopList(void)
@@ -237,10 +265,11 @@ static void CheckProgramWindow(const WCHAR *Name)
     }
 
     Search.ProcessId = Process.dwProcessId;
-    Window = WaitWindow(&Search, Process.hProcess, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, Process.hProcess);
     ok(Window != NULL, "%ls started but showed no window\n", Name);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
+    /* TODO: close the program on a signal instead of terminating it after a fixed 3 s cleanup wait */
     if (WaitForSingleObject(Process.hProcess, 3000) != WAIT_OBJECT_0)
         TerminateProcess(Process.hProcess, 0);
 
@@ -273,7 +302,7 @@ static void CheckFolderWindow(void)
         return;
     }
 
-    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, NULL);
     ok(Window != NULL, "Opening %ls showed no folder window\n", WinDir);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
@@ -712,28 +741,134 @@ static BOOL PressFolderKey(HWND Window, WORD Key, BOOL Control)
     return SendInput(Count, Events, sizeof(Events[0])) == Count;
 }
 
-static BOOL WaitRenameText(HWND Window, const WCHAR *BaseName, const WCHAR *FullName)
+typedef struct _RENAME_WATCH
 {
-    GUITHREADINFO Info = {sizeof(Info)};
-    DWORD Thread = GetWindowThreadProcessId(Window, NULL);
-    DWORD Start = GetTickCount();
-    DWORD_PTR Length;
-    WCHAR Class[32] = L"", Text[MAX_PATH] = L"";
+    HWND Window;
+    HWND Edit;
+    BOOL Changed;
+    BOOL Left;
+    UINT KnownCount;
+    HWND Known[32];
+} RENAME_WATCH;
 
-    do
+static RENAME_WATCH g_RenameWatch;
+
+static BOOL CALLBACK CollectEditProc(HWND Window, LPARAM Param)
+{
+    WCHAR Class[32];
+
+    if (GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
+        g_RenameWatch.KnownCount < ARRAYSIZE(g_RenameWatch.Known))
+        g_RenameWatch.Known[g_RenameWatch.KnownCount++] = Window;
+    return TRUE;
+}
+
+static BOOL IsKnownEdit(HWND Window)
+{
+    UINT Index;
+
+    for (Index = 0; Index < g_RenameWatch.KnownCount; Index++)
     {
-        if (GetGUIThreadInfo(Thread, &Info) && Info.hwndActive == Window &&
-            IsChild(Window, Info.hwndFocus) &&
-            GetClassNameW(Info.hwndFocus, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
-            SendMessageTimeoutW(Info.hwndFocus, WM_GETTEXT, ARRAYSIZE(Text), (LPARAM)Text,
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &Length) &&
-            Length && (!lstrcmpW(Text, BaseName) || !lstrcmpW(Text, FullName)))
+        if (g_RenameWatch.Known[Index] == Window)
             return TRUE;
-        Sleep(50);
-    } while (GetTickCount() - Start < 3000);
-    trace("Explorer %p foreground %p active %p focus %p class %ls edit text %ls\n",
-          Window, GetForegroundWindow(), Info.hwndActive, Info.hwndFocus, Class, Text);
+    }
     return FALSE;
+}
+
+static void CALLBACK RenameEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+                                     DWORD Thread, DWORD Time)
+{
+    WCHAR Class[32];
+
+    if (Event == EVENT_OBJECT_FOCUS)
+    {
+        if (Window && Window == g_RenameWatch.Edit)
+            return;
+        if (!g_RenameWatch.Edit && Window && IsChild(g_RenameWatch.Window, Window) && !IsKnownEdit(Window) &&
+            GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW))
+            g_RenameWatch.Edit = Window;
+        else if (g_RenameWatch.Edit)
+            g_RenameWatch.Left = TRUE;
+        else
+            return;
+    }
+    else if (Event == EVENT_OBJECT_VALUECHANGE && Window && Window == g_RenameWatch.Edit && Object == OBJID_CLIENT)
+    {
+        g_RenameWatch.Changed = TRUE;
+    }
+    else
+    {
+        return;
+    }
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL PumpRenameEvents(const BOOL *Done)
+{
+    MSG Message;
+
+    while (!*Done && !g_RenameWatch.Left)
+    {
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            return FALSE;
+        DispatchMessageW(&Message);
+    }
+    return *Done;
+}
+
+static BOOL ReadRenameText(WCHAR *Text, UINT Count)
+{
+    Text[0] = 0;
+    return IsWindow(g_RenameWatch.Edit) &&
+           SendMessageW(g_RenameWatch.Edit, WM_GETTEXT, Count, (LPARAM)Text) > 0;
+}
+
+static BOOL WaitRenameEdit(const WCHAR *BaseName, const WCHAR *FullName)
+{
+    WCHAR Text[MAX_PATH];
+    MSG Message;
+
+    while (!g_RenameWatch.Edit)
+    {
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            return FALSE;
+        DispatchMessageW(&Message);
+    }
+    if (g_RenameWatch.Left || !ReadRenameText(Text, ARRAYSIZE(Text)))
+    {
+        trace("Explorer %p edit %p left %d\n", g_RenameWatch.Window, g_RenameWatch.Edit, g_RenameWatch.Left);
+        return FALSE;
+    }
+    if (lstrcmpW(Text, BaseName) && lstrcmpW(Text, FullName))
+    {
+        trace("Explorer %p edit %p text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit, Text);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL WaitRenameChange(const WCHAR *Original, const WCHAR *BaseName, const WCHAR *FullName)
+{
+    WCHAR Text[MAX_PATH] = L"";
+
+    for (;;)
+    {
+        g_RenameWatch.Changed = FALSE;
+        if (!PumpRenameEvents(&g_RenameWatch.Changed) || !ReadRenameText(Text, ARRAYSIZE(Text)))
+        {
+            trace("Explorer %p edit %p left %d text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit,
+                  g_RenameWatch.Left, Text);
+            return FALSE;
+        }
+        if (lstrcmpW(Text, Original))
+            break;
+    }
+    if (lstrcmpW(Text, BaseName) && lstrcmpW(Text, FullName))
+    {
+        trace("Explorer %p edit %p text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit, Text);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 START_TEST(shell_rename_backspace)
@@ -745,6 +880,8 @@ START_TEST(shell_rename_backspace)
     PCUITEMID_CHILD Item;
     HRESULT Hr;
     BOOL Ready, Sent;
+    HWINEVENTHOOK Hook;
+    DWORD Thread, ProcessId = 0;
 
     if (!CreateRenameFixture(Directory, Original, L"LabelX.txt"))
         return;
@@ -774,22 +911,36 @@ START_TEST(shell_rename_backspace)
     if (FAILED(Hr))
         goto release;
 
-    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, NULL);
     ok(Window != NULL, "The fixture folder did not open in a new window\n");
     if (!Window)
         goto release;
 
-    SetForegroundWindow(Window);
-    Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
-    ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
-    Ready = Sent && WaitRenameText(Window, L"LabelX", L"LabelX.txt");
-    ok(Ready, "The selected file did not show its original filename in the edit\n");
-    if (Ready)
+    ZeroMemory(&g_RenameWatch, sizeof(g_RenameWatch));
+    g_RenameWatch.Window = Window;
+    EnumChildWindows(Window, CollectEditProc, 0);
+    Thread = GetWindowThreadProcessId(Window, &ProcessId);
+    Hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_VALUECHANGE, NULL, RenameEventProc, ProcessId, Thread,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
+    if (Hook)
     {
-        Sent = PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
-        ok(Sent && WaitRenameText(Window, L"Label", L"Label.txt"),
-           "Backspace did not remove X from the active filename edit\n");
-        PressFolderKey(Window, VK_ESCAPE, FALSE);
+        SetForegroundWindow(Window);
+        Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
+        ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
+        Ready = Sent && WaitRenameEdit(L"LabelX", L"LabelX.txt");
+        ok(Ready, "The selected file did not show its original filename in the edit\n");
+        if (Ready)
+        {
+            WCHAR Before[MAX_PATH];
+
+            Sent = ReadRenameText(Before, ARRAYSIZE(Before)) &&
+                   PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
+            ok(Sent && WaitRenameChange(Before, L"Label", L"Label.txt"),
+               "Backspace did not remove X from the active filename edit\n");
+            PressFolderKey(Window, VK_ESCAPE, FALSE);
+        }
+        UnhookWinEvent(Hook);
     }
 
 release:
@@ -800,6 +951,83 @@ release:
     CoUninitialize();
 clean:
     ok(DeleteFileW(Original), "The file should still exist after cancelling the edit\n");
+    RemoveDirectoryW(Directory);
+}
+
+static BOOL CALLBACK FindFolderListProc(HWND Child, LPARAM Param)
+{
+    WCHAR Class[32];
+    HWND Parent = GetParent(Child);
+
+    if (!GetClassNameW(Child, Class, ARRAYSIZE(Class)) || lstrcmpW(Class, L"SysListView32"))
+        return TRUE;
+    if (!Parent || !GetClassNameW(Parent, Class, ARRAYSIZE(Class)) || lstrcmpW(Class, L"SHELLDLL_DefView"))
+        return TRUE;
+    *(HWND *)Param = Child;
+    return FALSE;
+}
+
+START_TEST(shell_open_select)
+{
+    WCHAR Directory[MAX_PATH], First[MAX_PATH], Second[MAX_PATH];
+    HWND Known[64], Window = NULL, List = NULL;
+    WINDOW_SEARCH Search = {0};
+    PIDLIST_ABSOLUTE Folder = NULL, File = NULL;
+    PCUITEMID_CHILD Item;
+    HANDLE Handle = INVALID_HANDLE_VALUE;
+    HRESULT Hr;
+
+    if (!CreateRenameFixture(Directory, First, L"OpenSelectA.txt"))
+        return;
+    if (SUCCEEDED(StringCchPrintfW(Second, ARRAYSIZE(Second), L"%ls\\OpenSelectB.txt", Directory)))
+        Handle = CreateFileW(Second, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Cannot create the second file, error %lu\n", GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(Handle);
+        Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+        Folder = ILCreateFromPathW(Directory);
+        File = ILCreateFromPathW(Second);
+        ok(Folder && File, "Cannot identify the temporary files and folder\n");
+        if (SUCCEEDED(Hr) && Folder && File)
+        {
+            Search.Class = L"CabinetWClass";
+            Search.Collected = Known;
+            Search.CollectedMax = ARRAYSIZE(Known);
+            EnumWindows(SearchWindowProc, (LPARAM)&Search);
+            Search.Collected = NULL;
+            Search.Known = Known;
+            Search.KnownCount = Search.CollectedCount;
+
+            Item = ILFindLastID(File);
+            Hr = SHOpenFolderAndSelectItems(Folder, 1, &Item, 0);
+            ok(SUCCEEDED(Hr), "Opening Explorer with a selected file returned %#lx\n", Hr);
+            if (SUCCEEDED(Hr))
+                Window = WaitWindow(&Search, NULL);
+            ok(Window != NULL, "The fixture folder did not open in a new window\n");
+            if (Window)
+                EnumChildWindows(Window, FindFolderListProc, (LPARAM)&List);
+            ok(Window == NULL || List != NULL, "The folder window has no item view\n");
+            if (List)
+            {
+                ok(SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) == 2, "The folder view does not list both files\n");
+                ok(SendMessageW(List, LVM_GETSELECTEDCOUNT, 0, 0) == 1, "The folder view does not select one item\n");
+                ok(SendMessageW(List, LVM_GETNEXTITEM, -1, LVNI_SELECTED) == 1,
+                   "The folder view did not select the requested file\n");
+                ok(SendMessageW(List, LVM_GETNEXTITEM, -1, LVNI_FOCUSED) == 1,
+                   "The folder view did not focus the requested file\n");
+            }
+            if (Window)
+                PostMessageW(Window, WM_CLOSE, 0, 0);
+        }
+        ILFree(File);
+        ILFree(Folder);
+        if (SUCCEEDED(Hr))
+            CoUninitialize();
+        ok(DeleteFileW(Second), "Cannot delete the second file, error %lu\n", GetLastError());
+    }
+    ok(DeleteFileW(First), "Cannot delete the first file, error %lu\n", GetLastError());
     RemoveDirectoryW(Directory);
 }
 
@@ -837,7 +1065,7 @@ static HWND OpenPasteFolder(const WCHAR *Path)
         return NULL;
     Search.Class = L"CabinetWClass";
     Search.Title = PathFindFileNameW(Path);
-    return WaitWindow(&Search, NULL, 5000);
+    return WaitWindow(&Search, NULL);
 }
 
 static HRESULT GetShellFileData(HWND Owner, const WCHAR *Path, IDataObject **Data)
@@ -1237,10 +1465,49 @@ static HRESULT InvokePasteAndExit(const WCHAR *Root, BOOL Ansi)
     return IContextMenu_InvokeCommand(Menu, &Command);
 }
 
+/* The caller may take long on a slow machine; it is waited for in slices that report progress, and only a hang ends it */
+static BOOL RunPasteCaller(const char *Role, DWORD *ExitCode)
+{
+    char Path[MAX_PATH], Command[MAX_PATH + 128];
+    STARTUPINFOA Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    DWORD Wait = WAIT_TIMEOUT;
+    int Slice;
+
+    *ExitCode = ~0u;
+    if (!GetModuleFileNameA(NULL, Path, sizeof(Path)) ||
+        FAILED(StringCchPrintfA(Command, ARRAYSIZE(Command), "\"%s\" shell_paste_lifetime %s", Path, Role)))
+        return FALSE;
+    fflush(stdout);
+    if (!CreateProcessA(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
+    {
+        *ExitCode = GetLastError();
+        return FALSE;
+    }
+    for (Slice = 0; Slice < 12 && Wait == WAIT_TIMEOUT; Slice++)
+    {
+        Wait = WaitForSingleObject(Process.hProcess, 10000);
+        if (Wait == WAIT_TIMEOUT)
+            trace("The paste caller is still running\n");
+    }
+    if (Wait == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(Process.hProcess, ExitCode);
+    }
+    else
+    {
+        TerminateProcess(Process.hProcess, WAIT_TIMEOUT);
+        WaitForSingleObject(Process.hProcess, 10000);
+    }
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return Wait == WAIT_OBJECT_0;
+}
+
 static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
 {
     WCHAR Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], Target[MAX_PATH], Path[MAX_PATH];
-    DWORD ExitCode, Elapsed, Value, Bytes, Start;
+    DWORD ExitCode, Value, Bytes;
     char Role[64];
     UINT Index;
     HANDLE File;
@@ -1269,30 +1536,30 @@ static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
     }
     Ready = TRUE;
     StringCchPrintfA(Role, ARRAYSIZE(Role), "%s %ls", Ansi ? "ansi" : "invoke", PathFindFileNameW(Root));
-    if (!AppSmokeRunSelf("shell_paste_lifetime", Role, 15000, &ExitCode, &Elapsed) || FAILED((HRESULT)ExitCode))
+    if (!RunPasteCaller(Role, &ExitCode))
+    {
+        ok(FALSE, "The %s paste caller hung or did not start (%#lx)\n", Format, ExitCode);
+        goto done;
+    }
+    if (FAILED((HRESULT)ExitCode))
     {
         if (Ansi && ExitCode == (DWORD)HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
             skip("The temporary path cannot be represented in the ANSI code page\n");
         else
-            ok(FALSE, "The %s paste caller returned %#lx after %lu ms\n", Format, ExitCode, Elapsed);
+            ok(FALSE, "The %s paste caller returned %#lx\n", Format, ExitCode);
         goto done;
     }
 
-    Start = GetTickCount();
-    do
+    /* The copy belongs to the invoking process, so it is complete once that process is gone */
+    for (Index = 0; Index < 128; Index++)
     {
-        for (Index = 0; Index < 128; Index++)
-        {
-            StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
-            File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (File == INVALID_HANDLE_VALUE) break;
-            Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
-            CloseHandle(File);
-            if (!Complete) break;
-        }
-        if (Index == 128) break;
-        Sleep(25);
-    } while (GetTickCount() - Start < 5000);
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
+        File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE) break;
+        Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
+        CloseHandle(File);
+        if (!Complete) break;
+    }
     ok(Index == 128, "%s file %u was absent or incomplete after the invoking process exited\n", Format, Index);
 
 done:

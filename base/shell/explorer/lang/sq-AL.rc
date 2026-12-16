@@ -46,6 +46,7 @@ BEGIN
         END
         POPUP "&Konfigurimet", IDM_SETTINGS
         BEGIN
+            MENUITEM "&Konfigurimet", IDM_SETTINGSAPP, MFT_STRING, MFS_DEFAULT
             MENUITEM "&Panali i kontrollit", IDM_CONTROLPANEL, MFT_STRING, MFS_GRAYED
             MENUITEM "", -1, MFT_SEPARATOR
             MENUITEM "&Siguria...", IDM_SECURITY, MFT_STRING, MFS_ENABLED

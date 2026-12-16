@@ -21,6 +21,7 @@
 
 #include "d2d1_common.h"
 #include "d2d1_geometry.h"
+#include "d2d1_compositor.h"
 #include "d2d1_device.h"
 #include "d2d1_resources.h"
 #include "d2d1_effect.h"

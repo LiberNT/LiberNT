@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT NT Virtual Memory Subsystem
  * FILE:        ntoskrnl/nvs/arch/arm/descriptor.c
- * PURPOSE:     ARMv7 LPAE memory manager architecture descriptor
+ * PURPOSE:     ARMv7 short-descriptor memory manager architecture descriptor
  *
  * SPDX-FileCopyrightText: 2026 Ahmed ARIF
  * SPDX-License-Identifier: GPL-3.0-only
@@ -23,14 +23,15 @@ static MI_ARCH_DESCRIPTOR MiArchDescriptor =
     MI_ARCH_PTE_BYTES,
     PAGE_SIZE,
     MI_ARCH_PAGE_SHIFT,
-    (2ULL * 1024 * 1024),
+    (4ULL * 1024 * 1024),
     MI_ARCH_LARGE_LEVEL,
     {
-        { MI_ARCH_L0_SHIFT, MI_ARCH_L0_BITS, (1ULL << MI_ARCH_L0_BITS) - 1, 1ULL << MI_ARCH_L0_BITS },
-        { MI_ARCH_L1_SHIFT, MI_ARCH_L1_BITS, (1ULL << MI_ARCH_L1_BITS) - 1, 1ULL << MI_ARCH_L1_BITS },
-        { MI_ARCH_L2_SHIFT, MI_ARCH_L2_BITS, (1ULL << MI_ARCH_L2_BITS) - 1, 1ULL << MI_ARCH_L2_BITS },
-        { MI_ARCH_L3_SHIFT, MI_ARCH_L3_BITS, (1ULL << MI_ARCH_L3_BITS) - 1, 1ULL << MI_ARCH_L3_BITS },
-        { MI_ARCH_L4_SHIFT, MI_ARCH_L4_BITS, (1ULL << MI_ARCH_L4_BITS) - 1, 1ULL << MI_ARCH_L4_BITS },
+        { MI_ARCH_L0_SHIFT, MI_ARCH_L0_BITS, (1ULL << MI_ARCH_L0_BITS) - 1, 1ULL << MI_ARCH_L0_BITS, 1 },
+        { MI_ARCH_L1_SHIFT, MI_ARCH_L1_BITS, (1ULL << MI_ARCH_L1_BITS) - 1, 1ULL << MI_ARCH_L1_BITS,
+          MI_ARCH_L1_SLOT_PTES },
+        { MI_ARCH_L2_SHIFT, MI_ARCH_L2_BITS, (1ULL << MI_ARCH_L2_BITS) - 1, 1ULL << MI_ARCH_L2_BITS, 1 },
+        { MI_ARCH_L3_SHIFT, MI_ARCH_L3_BITS, (1ULL << MI_ARCH_L3_BITS) - 1, 1ULL << MI_ARCH_L3_BITS, 1 },
+        { MI_ARCH_L4_SHIFT, MI_ARCH_L4_BITS, (1ULL << MI_ARCH_L4_BITS) - 1, 1ULL << MI_ARCH_L4_BITS, 1 },
     },
     0x0000000000010000ULL,
     0x000000007FFEFFFFULL,
@@ -45,7 +46,7 @@ static MI_ARCH_DESCRIPTOR MiArchDescriptor =
     TRUE,
     TRUE,
     TRUE,
-    TRUE,
+    FALSE,
     NULL,
     0,
     0x00000000C0000000ULL,
@@ -53,8 +54,8 @@ static MI_ARCH_DESCRIPTOR MiArchDescriptor =
     FALSE,
     MI_ARM_DIRECT_PAGES,
     FALSE,
-    64,
-    1,
+    MI_ARM_SESSION_TOP_ENTRIES,
+    0,
     MI_ARM_SYSTEM_PTE_BYTES
 };
 

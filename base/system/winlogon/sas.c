@@ -289,7 +289,7 @@ StartDesktopCompositor(
     UINT Length;
     BOOL ret;
 
-    ASSERT(Session->UserToken != NULL);
+    ASSERT(Session->UserToken != NULL || Session->LiveSystem);
     ASSERT(Session->DwmProcess == NULL);
     ASSERT(Session->DwmWait == NULL);
     if (IsConsoleBoot())
@@ -301,27 +301,44 @@ StartDesktopCompositor(
         ERR("WL: Failed to build the desktop compositor path\n");
         return FALSE;
     }
-    /* TODO: run the compositor under its own Window Manager account instead of the user's token */
-    if (!DuplicateTokenEx(Session->UserToken, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &hToken))
-    {
-        ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
-        return FALSE;
-    }
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
     StartupInfo.cb = sizeof(StartupInfo);
     StartupInfo.lpDesktop = L"WinSta0\\Default";
-    ret = CreateProcessAsUserW(hToken,
-                               Path,
-                               NULL,
-                               NULL,
-                               NULL,
-                               FALSE,
-                               CREATE_UNICODE_ENVIRONMENT,
-                               Environment,
-                               NULL,
-                               &StartupInfo,
-                               &ProcessInformation);
-    CloseHandle(hToken);
+    if (Session->UserToken == NULL)
+    {
+        /* The live system's shell runs without a signed-in user, so its compositor runs as the system too */
+        ret = CreateProcessW(Path,
+                             NULL,
+                             NULL,
+                             NULL,
+                             FALSE,
+                             CREATE_UNICODE_ENVIRONMENT,
+                             Environment,
+                             NULL,
+                             &StartupInfo,
+                             &ProcessInformation);
+    }
+    else
+    {
+        /* TODO: run the compositor under its own Window Manager account instead of the user's token */
+        if (!DuplicateTokenEx(Session->UserToken, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &hToken))
+        {
+            ERR("WL: DuplicateTokenEx() failed with error %lu\n", GetLastError());
+            return FALSE;
+        }
+        ret = CreateProcessAsUserW(hToken,
+                                   Path,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   FALSE,
+                                   CREATE_UNICODE_ENVIRONMENT,
+                                   Environment,
+                                   NULL,
+                                   &StartupInfo,
+                                   &ProcessInformation);
+        CloseHandle(hToken);
+    }
     if (!ret)
     {
         ERR("WL: Failed to start the desktop compositor %s (error %lu)\n", debugstr_w(Path), GetLastError());
@@ -343,14 +360,14 @@ StartDesktopCompositor(
     return TRUE;
 }
 
-static VOID
+VOID
 RestartDesktopCompositor(
     _Inout_ PWLSESSION Session)
 {
     LPVOID lpEnvironment = NULL;
     BOOLEAN Old;
 
-    if (Session->UserToken == NULL || Session->DwmProcess != NULL)
+    if ((Session->UserToken == NULL && !Session->LiveSystem) || Session->DwmProcess != NULL)
         return;
     if (!CreateEnvironmentBlock(&lpEnvironment, Session->UserToken, TRUE))
     {
@@ -1683,6 +1700,7 @@ HandleShutdown(
     if (Session->LogonState == STATE_INIT)
     {
         /* A setup shell has no separate user-logoff phase. */
+        StopDesktopCompositorWatch(Session);
         CallNotificationDlls(Session, ShutdownHandler);
         if (Session->Gina.Initialized)
             Session->Gina.Functions.WlxShutdown(Session->Gina.Context, wlxAction);

@@ -542,6 +542,42 @@ static UINT custom_proc_wrapper( MsiCustomActionEntryPoint entry, MSIHANDLE hins
 }
 #endif
 
+#ifdef __REACTOS__
+/* A deferred custom action marked no-impersonate runs in the system context: it may make the local system the owner
+ * of what it creates and set any security on it. */
+static BOOL enter_system_context(INT type)
+{
+    static const WCHAR *privileges[] = { L"SeRestorePrivilege", L"SeBackupPrivilege", L"SeTakeOwnershipPrivilege",
+                                         L"SeSecurityPrivilege" };
+    TOKEN_PRIVILEGES enable;
+    HANDLE token;
+    ULONG i;
+
+    if (!(type & msidbCustomActionTypeInScript) || !(type & msidbCustomActionTypeNoImpersonate))
+        return FALSE;
+
+    /* FIXME: Windows 11 runs the action in a server process of the installer service as the local system; this one
+     * keeps the installing user's token and only enables the privileges the system context needs to own and secure
+     * objects */
+    if (!ImpersonateSelf(SecurityImpersonation))
+        return FALSE;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, TRUE, &token))
+    {
+        RevertToSelf();
+        return FALSE;
+    }
+    for (i = 0; i < ARRAY_SIZE(privileges); i++)
+    {
+        enable.PrivilegeCount = 1;
+        enable.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if (LookupPrivilegeValueW(NULL, privileges[i], &enable.Privileges[0].Luid))
+            AdjustTokenPrivileges(token, FALSE, &enable, 0, NULL, NULL);
+    }
+    CloseHandle(token);
+    return TRUE;
+}
+#endif
+
 UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
 {
     MsiCustomActionEntryPoint fn;
@@ -606,6 +642,9 @@ UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
     if (!fn) WARN( "GetProcAddress(%s) failed\n", debugstr_a(proc) );
     else
     {
+#ifdef __REACTOS__
+        BOOL system_context = enter_system_context( type );
+#endif
         handle_msi_break(action);
 
         __TRY
@@ -619,6 +658,10 @@ UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
             r = ERROR_INSTALL_FAILURE;
         }
         __ENDTRY;
+#ifdef __REACTOS__
+        if (system_context)
+            RevertToSelf();
+#endif
     }
 
     FreeLibrary(hModule);
@@ -992,17 +1035,22 @@ static DWORD WINAPI custom_client_thread(void *arg)
         EnterCriticalSection(&custom_action_cs);
         if (WriteFile(pipe, &info->guid, sizeof(info->guid), &size, NULL) && size == sizeof(info->guid))
         {
-            if (!ReadFile(pipe, &thread64, sizeof(thread64), &size, NULL) || size != sizeof(thread64))
+            if (ReadFile(pipe, &thread64, sizeof(thread64), &size, NULL) && size == sizeof(thread64))
             {
-                rc = GetLastError();
+                LeaveCriticalSection(&custom_action_cs);
+                break;
+            }
+            /* A server that is still exiting can take the request into its pipe and close it unanswered */
+            rc = GetLastError();
+            if (attempt || rc != ERROR_BROKEN_PIPE)
+            {
                 ERR("failed to read from custom action client pipe: %lu\n", rc);
                 LeaveCriticalSection(&custom_action_cs);
                 return rc;
             }
-            LeaveCriticalSection(&custom_action_cs);
-            break;
         }
-        rc = GetLastError();
+        else
+            rc = GetLastError();
         LeaveCriticalSection(&custom_action_cs);
         if (attempt || (rc != ERROR_NO_DATA && rc != ERROR_BROKEN_PIPE && rc != ERROR_PIPE_NOT_CONNECTED))
         {

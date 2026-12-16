@@ -959,7 +959,7 @@ static void TestTimer(void)
     IUIAnimationTimer *Timer = NULL;
     IUIAnimationVariable *Variable;
     LARGE_INTEGER Counter, Frequency;
-    double Time, Before;
+    double Time, Before, After;
     HRESULT hr;
 
     if (!NewManager())
@@ -973,7 +973,10 @@ static void TestTimer(void)
     QueryPerformanceCounter(&Counter);
     Before = (double)Counter.QuadPart / (double)Frequency.QuadPart;
     hr = IUIAnimationTimer_GetTime(Timer, &Time);
-    ok(hr == S_OK && Time >= Before && Time < Before + 1.0, "GetTime returned 0x%lx, %g (counter %g)\n", hr, Time, Before);
+    QueryPerformanceCounter(&Counter);
+    After = (double)Counter.QuadPart / (double)Frequency.QuadPart;
+    ok(hr == S_OK && Time >= Before && Time <= After, "GetTime returned 0x%lx, %.9f (counter %.9f to %.9f)\n", hr, Time,
+       Before, After);
     hr = IUIAnimationTimer_IsEnabled(Timer);
     ok(hr == S_FALSE, "IsEnabled returned 0x%lx\n", hr);
     hr = IUIAnimationTimer_Enable(Timer);

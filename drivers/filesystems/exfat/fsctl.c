@@ -404,7 +404,14 @@ ExFatFileSystemControl(
     switch (Stack->MinorFunction)
     {
         case IRP_MN_MOUNT_VOLUME:
-            return ExFatMountVolume(DeviceObject, Irp);
+        {
+            PDEVICE_OBJECT StorageDevice = Stack->Parameters.MountVolume.DeviceObject;
+            NTSTATUS Status = ExFatMountVolume(DeviceObject, Irp);
+
+            if (NT_SUCCESS(Status))
+                ObDereferenceObject(StorageDevice);
+            return Status;
+        }
         case IRP_MN_VERIFY_VOLUME:
             return ExFatVerifyVolume(DeviceObject);
         case IRP_MN_USER_FS_REQUEST:

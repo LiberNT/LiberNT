@@ -1071,6 +1071,31 @@ void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext)
 }
 
 #ifdef __REACTOS__
+BOOL RPCRT4_IsThreadContextHandleLocked(NDR_SCONTEXT SContext)
+{
+    struct threaddata *tdata = get_or_create_threaddata();
+    struct context_handle_list *current;
+
+    if (!tdata) return FALSE;
+
+    for (current = tdata->context_handle_list; current; current = current->next)
+        if (current->context_handle == SContext && current->locked) return TRUE;
+    return FALSE;
+}
+
+/* Moves the context handles of a call that is answered later out of, and into, the thread that works on it. */
+struct context_handle_list *RPCRT4_ExchangeThreadContextHandles(struct context_handle_list *handles)
+{
+    struct threaddata *tdata = get_or_create_threaddata();
+    struct context_handle_list *previous;
+
+    if (!tdata) return handles;
+
+    previous = tdata->context_handle_list;
+    tdata->context_handle_list = handles;
+    return previous;
+}
+
 BOOL RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)
 #else
 void RPCRT4_RemoveThreadContextHandle(NDR_SCONTEXT SContext)

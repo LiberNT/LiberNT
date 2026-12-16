@@ -11,6 +11,41 @@
 /* @makedep: document.ico */
 IDI_RTFDOC ICON "res/document.ico"
 
+MENUGLYPHS RCDATA
+BEGIN
+    ID_FILE_NEW, "document_add_16_regular\0",
+    ID_FILE_OPEN, "folder_open_16_regular\0",
+    ID_FILE_SAVE, "save_16_regular\0",
+    ID_FILE_SAVEAS, "save_edit_20_regular\0",
+    ID_PRINT, "print_16_regular\0",
+    ID_PREVIEW, "preview_link_16_regular\0",
+    ID_PRINTSETUP, "document_settings_16_regular\0",
+    ID_FILE_EXIT, "arrow_exit_20_regular\0",
+    ID_EDIT_UNDO, "arrow_undo_16_regular\0",
+    ID_EDIT_REDO, "arrow_redo_16_regular\0",
+    ID_EDIT_CUT, "cut_16_regular\0",
+    ID_EDIT_COPY, "copy_16_regular\0",
+    ID_EDIT_PASTE, "clipboard_paste_16_regular\0",
+    ID_EDIT_CLEAR, "delete_16_regular\0",
+    ID_EDIT_SELECTALL, "select_all_on_16_regular\0",
+    ID_FIND, "search_16_regular\0",
+    ID_FIND_NEXT, "document_search_16_regular\0",
+    ID_REPLACE, "arrow_swap_16_regular\0",
+    ID_EDIT_READONLY, "lock_closed_16_regular\0",
+    ID_TOGGLE_TOOLBAR, "toolbox_16_regular\0",
+    ID_TOGGLE_FORMATBAR, "text_case_title_16_regular\0",
+    ID_TOGGLE_STATUSBAR, "panel_bottom_20_regular\0",
+    ID_VIEWPROPERTIES, "settings_16_regular\0",
+    ID_DATETIME, "calendar_clock_16_regular\0",
+    ID_FONTSETTINGS, "text_font_16_regular\0",
+    ID_BULLET, "text_bullet_list_ltr_16_regular\0",
+    ID_NUMBERING, "text_number_format_20_regular\0",
+    ID_PARAFORMAT, "text_align_left_16_regular\0",
+    ID_ABOUT, "info_16_regular\0",
+    ID_BULLET, ">text_bullet_list_ltr_16_regular\0",
+    ID_BACK_1, ">color_16_regular\0"
+END
+
 #pragma code_page(65001)
 
 #ifdef LANGUAGE_CS_CZ

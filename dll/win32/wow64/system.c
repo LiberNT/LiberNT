@@ -530,6 +530,28 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
         if (retlen) *retlen = sizeof(SYSTEM_BASIC_INFORMATION32);
         return status;
 
+#ifdef __REACTOS__
+    case SystemBasicPerformanceInformation:
+    {
+        SIZE_T native_values[4];
+        ULONG values32[ARRAY_SIZE(native_values)];
+        UINT i;
+
+        if (len != sizeof(values32)) status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+        {
+            status = NtQuerySystemInformation( class, native_values, sizeof(native_values), NULL );
+            if (!status)
+            {
+                for (i = 0; i < ARRAY_SIZE(values32); i++) values32[i] = (ULONG)native_values[i];
+                memcpy( ptr, values32, sizeof(values32) );
+            }
+        }
+        if (retlen) *retlen = sizeof(values32);
+        return status;
+    }
+#endif
+
     case SystemProcessInformation:  /* SYSTEM_PROCESS_INFORMATION */
     case SystemExtendedProcessInformation:  /* SYSTEM_PROCESS_INFORMATION */
     {

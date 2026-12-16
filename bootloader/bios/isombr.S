@@ -13,6 +13,9 @@
 #define HYBRID_SIGNATURE_OFFSET 64
 #define HYBRID_SIGNATURE        0x7078C0FB
 #define HYBRID_ENTRY            68
+#define VAR_SPT                 0x0500
+#define VAR_HEADS               0x0504
+#define VAR_DRIVE               0x0508
 
     .text
     .code16
@@ -33,14 +36,15 @@ IsoMbr:
     ljmp $0, $A(IsoMbrRelocated)
 
 IsoMbrRelocated:
+    movb %dl, VAR_DRIVE
     movb $0x41, %ah
     movw $0x55AA, %bx
     int $0x13
-    jc IsoMbrLoadError
+    jc IsoMbrReadChs
     cmpw $0xAA55, %bx
-    jne IsoMbrLoadError
+    jne IsoMbrReadChs
     testb $0x01, %cl
-    jz IsoMbrLoadError
+    jz IsoMbrReadChs
 
     pushl MBR_BASE + ISOMBR_IMAGE_LBA + 4
     pushl MBR_BASE + ISOMBR_IMAGE_LBA
@@ -53,13 +57,55 @@ IsoMbrRelocated:
     int $0x13
     jc IsoMbrLoadError
     addw $0x10, %sp
+    jmp IsoMbrLoaded
 
+IsoMbrReadChs:
+    movb $0x08, %ah
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc IsoMbrLoadError
+    andl $0x3F, %ecx
+    jz IsoMbrLoadError
+    movl %ecx, VAR_SPT
+    movzbl %dh, %ecx
+    incw %cx
+    movl %ecx, VAR_HEADS
+    pushw %ds
+    popw %es
+    cmpl $0, MBR_BASE + ISOMBR_IMAGE_LBA + 4
+    jne IsoMbrLoadError
+    movl MBR_BASE + ISOMBR_IMAGE_LBA, %edi
+    movw $MBR_LOAD, %bx
+    movw $ISOMBR_IMAGE_SECTORS, %bp
+1:
+    movl %edi, %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja IsoMbrLoadError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb VAR_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc IsoMbrLoadError
+    incl %edi
+    addw $0x200, %bx
+    decw %bp
+    jnz 1b
+
+IsoMbrLoaded:
     cmpl $HYBRID_SIGNATURE, MBR_LOAD + HYBRID_SIGNATURE_OFFSET
     jne IsoMbrMissing
     ljmp $0, $(MBR_LOAD + HYBRID_ENTRY)
 
 IsoMbrLoadError:
-    /* TODO: read the boot image through CHS addressing when the INT 13h extensions are missing */
     movw $A(IsoMbrMessageLoad), %si
     jmp IsoMbrFail
 IsoMbrMissing:

@@ -35,6 +35,7 @@ typedef struct _USER_SENT_MESSAGE
   ULONG_PTR CompletionCallbackContext;
   INT HookMessage;
   BOOL HasPackedLParam;
+  SIZE_T OwnedLParamSize;
   KEVENT CompletionEvent;
 } USER_SENT_MESSAGE, *PUSER_SENT_MESSAGE;
 
@@ -81,6 +82,8 @@ typedef struct _USER_MESSAGE_QUEUE
 
   /* Extra message information */
   LPARAM ExtraInfo;
+  /* Extra information of the last pointer message retrieved, naming its pointer frame */
+  LPARAM PointerExtraInfo;
 
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
@@ -122,12 +125,14 @@ enum internal_event_message
     WM_ASYNC_SETWINDOWPOS,
     WM_ASYNC_SETACTIVEWINDOW,
     WM_ASYNC_DESTROYWINDOW,
-    WM_ASYNC_UPDATEMAXIMIZED
+    WM_ASYNC_UPDATEMAXIMIZED,
+    WM_ASYNC_UPDATEFRAME
 };
 
 #define POSTEVENT_DAW 4
 #define POSTEVENT_SAW 5
 #define POSTEVENT_NWE 14
+#define POSTEVENT_CMT 0x100
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;
@@ -286,7 +291,10 @@ UserSetCursor(PCURICON_OBJECT NewCursor,
 DWORD APIENTRY IntGetQueueStatus(DWORD);
 
 UINT lParamMemorySize(UINT Msg, WPARAM wParam, LPARAM lParam);
+BOOL IntMessageLacksData(UINT Msg, WPARAM wParam, LPARAM lParam);
 INT lParamMemoryFlags(UINT Msg);
+NTSTATUS IntCaptureSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID *ppCopy, SIZE_T *pSize);
+VOID IntReturnSentLParam(UINT Msg, WPARAM wParam, LPARAM lParam, PVOID pCopy, SIZE_T Size);
 #define LPARAM_MEMORY_READ  0x01
 #define LPARAM_MEMORY_WRITE 0x02
 

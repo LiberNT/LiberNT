@@ -105,7 +105,11 @@ static NTSTATUS mem_extended_parameters_32to64( MEM_EXTENDED_PARAMETER **ret_par
         case MemExtendedParameterAttributeFlags:
         case MemExtendedParameterNumaNode:
         case MemExtendedParameterImageMachine:
+#ifdef __REACTOS__
+            params[i].ULong64 = params32[i].ULong64;
+#else
             params[i].ULong = params32[i].ULong;
+#endif
             break;
         case MemExtendedParameterPartitionHandle:
         case MemExtendedParameterUserPhysicalHandle:

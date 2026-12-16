@@ -52,13 +52,15 @@ static void PumpFor(DWORD dwMilliseconds)
     }
 }
 
-static void Child(void)
+static void Child(BOOL bLate)
 {
     MSG msg;
 
     AllowSetForegroundWindow(ASFW_ANY);
-    if (!CreateTestWindow(L"B", 400))
+    if (!CreateTestWindow(bLate ? L"C" : L"B", 400))
         ExitProcess(1);
+    if (bLate)
+        Sleep(1500);
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);
@@ -109,6 +111,48 @@ static void CheckFollows(HWND hwndA, HWND hwndB, HKL hkl)
     ok(GetPropW(hwndB, s_szLast) == hkl, "the child window was told %p, expected %p\n", GetPropW(hwndB, s_szLast), hkl);
 }
 
+static UINT g_uShellMsg;
+static HKL volatile g_hklShown;
+
+static LRESULT CALLBACK TrackerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    if (uMsg == g_uShellMsg && g_uShellMsg)
+    {
+        HWND hwndFore = NULL;
+
+        if ((wParam & ~HSHELL_HIGHBIT) == HSHELL_WINDOWACTIVATED)
+            hwndFore = lParam ? (HWND)lParam : GetForegroundWindow();
+        else if (wParam == HSHELL_LANGUAGE)
+            hwndFore = GetForegroundWindow();
+        if (hwndFore)
+            g_hklShown = GetKeyboardLayout(GetWindowThreadProcessId(hwndFore, NULL));
+        return 0;
+    }
+    return DefWindowProcW(hwnd, uMsg, wParam, lParam);
+}
+
+static DWORD WINAPI TrackerThread(LPVOID pParam)
+{
+    WNDCLASSW wc = { 0 };
+    HWND hwnd;
+    MSG msg;
+
+    wc.lpfnWndProc = TrackerProc;
+    wc.lpszClassName = L"SharedInputLanguageTracker";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowExW(0, wc.lpszClassName, NULL, WS_OVERLAPPED, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    g_uShellMsg = RegisterWindowMessageW(L"SHELLHOOK");
+    *(HWND *)pParam = (hwnd && RegisterShellHookWindow(hwnd)) ? hwnd : (HWND)INVALID_HANDLE_VALUE;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&msg);
+    if (hwnd)
+    {
+        DeregisterShellHookWindow(hwnd);
+        DestroyWindow(hwnd);
+    }
+    return 0;
+}
+
 static void SendKey(WORD wVk, DWORD dwFlags)
 {
     INPUT input = { 0 };
@@ -117,6 +161,59 @@ static void SendKey(WORD wVk, DWORD dwFlags)
     input.ki.wVk = wVk;
     input.ki.dwFlags = dwFlags;
     SendInput(1, &input, sizeof(input));
+}
+
+static void CheckLateWindow(HWND hwndA, LPCWSTR pszExe)
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    WCHAR szCmd[MAX_PATH + 32];
+    HWND hwndC = NULL;
+    HKL hklBefore, hkl;
+    DWORD tidC;
+    UINT i;
+
+    ok(MakeForeground(hwndA), "the first window is not in the foreground\n");
+    hklBefore = GetKeyboardLayout(0);
+    SendKey(VK_LMENU, 0);
+    SendKey(VK_LSHIFT, 0);
+    SendKey(VK_LSHIFT, KEYEVENTF_KEYUP);
+    SendKey(VK_LMENU, KEYEVENTF_KEYUP);
+    PumpFor(500);
+    hkl = GetKeyboardLayout(0);
+    ok(hkl != hklBefore, "Left Alt+Shift did not switch the layout from %p\n", hklBefore);
+    StringCchPrintfW(szCmd, _countof(szCmd), L"\"%s\" SharedInputLanguage late", pszExe);
+    if (!CreateProcessW(NULL, szCmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        skip("The late child process could not be started\n");
+        return;
+    }
+    for (i = 0; i < 50 && !hwndC; i++)
+    {
+        PumpFor(50);
+        hwndC = FindWindowW(s_szClass, L"C");
+    }
+    ok(hwndC != NULL, "the late child window did not appear\n");
+    if (hwndC)
+    {
+        PumpFor(3000);
+        tidC = GetWindowThreadProcessId(hwndC, NULL);
+        if (GetForegroundWindow() != hwndC)
+        {
+            skip("The late child window did not take the foreground\n");
+        }
+        else
+        {
+            ok(GetKeyboardLayout(tidC) == hkl, "the late child window has layout %p, expected %p\n",
+               GetKeyboardLayout(tidC), hkl);
+            ok(g_hklShown == GetKeyboardLayout(tidC), "the shell was last told %p, the late child window has %p\n",
+               g_hklShown, GetKeyboardLayout(tidC));
+        }
+    }
+    TerminateProcess(pi.hProcess, 0);
+    WaitForSingleObject(pi.hProcess, 5000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
 }
 
 static BOOL CheckHotkey(HWND hwndA, HWND hwndB)
@@ -184,9 +281,9 @@ START_TEST(SharedInputLanguage)
     char **argv;
     UINT i;
 
-    if (winetest_get_mainargs(&argv) >= 3 && !strcmp(argv[2], "child"))
+    if (winetest_get_mainargs(&argv) >= 3 && (!strcmp(argv[2], "child") || !strcmp(argv[2], "late")))
     {
-        Child();
+        Child(!strcmp(argv[2], "late"));
         return;
     }
 
@@ -215,10 +312,35 @@ START_TEST(SharedInputLanguage)
         {
             HKL hklFirst = GetKeyboardLayout(GetWindowThreadProcessId(hwndB, NULL)) == hklJa ? hklUs : hklJa;
 
+            HWND hwndTracker = NULL;
+            HANDLE hTracker;
+
+            BOOL bHotkey;
+
             CheckFollows(hwndA, hwndB, hklFirst);
             CheckFollows(hwndA, hwndB, hklFirst == hklJa ? hklUs : hklJa);
-            if (CheckHotkey(hwndA, hwndB))
+            bHotkey = CheckHotkey(hwndA, hwndB);
+            if (bHotkey)
                 CheckHotkeyCancelled(hwndA);
+
+            hTracker = CreateThread(NULL, 0, TrackerThread, &hwndTracker, 0, NULL);
+            for (i = 0; i < 100 && hTracker && !hwndTracker; i++)
+                Sleep(20);
+            if (!bHotkey || !hTracker || hwndTracker == NULL || hwndTracker == (HWND)INVALID_HANDLE_VALUE)
+            {
+                skip("Left Alt+Shift does not switch the layout or the shell hook window could not be registered\n");
+            }
+            else
+            {
+                CheckLateWindow(hwndA, szExe);
+                CheckLateWindow(hwndA, szExe);
+            }
+            if (hTracker)
+            {
+                PostThreadMessageW(GetThreadId(hTracker), WM_QUIT, 0, 0);
+                WaitForSingleObject(hTracker, 5000);
+                CloseHandle(hTracker);
+            }
         }
         else if (hwndB)
         {

@@ -86,7 +86,7 @@ HRESULT WINAPI D3DXFilterTexture(IDirect3DBaseTexture9 *texture,
                 if (is_pow2(desc.Width) && is_pow2(desc.Height))
                     filter = D3DX_FILTER_BOX;
                 else
-                    filter = D3DX_FILTER_BOX | D3DX_FILTER_DITHER;
+                    filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
             }
 
             for (i = 0; i < numfaces; i++)
@@ -131,7 +131,7 @@ HRESULT WINAPI D3DXFilterTexture(IDirect3DBaseTexture9 *texture,
                 if (is_pow2(desc.Width) && is_pow2(desc.Height) && is_pow2(desc.Depth))
                     filter = D3DX_FILTER_BOX;
                 else
-                    filter = D3DX_FILTER_BOX | D3DX_FILTER_DITHER;
+                    filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
             }
 
             hr = IDirect3DVolumeTexture9_GetVolumeLevel(volume_texture, srclevel, &top_volume);
@@ -600,7 +600,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(struct IDirect3DDevice9 *devi
 
     staging_tex = tex = *texture = NULL;
     mipfilter = d3dx9_get_mip_filter_value(mipfilter, &skip_levels);
-    hr = d3dx_image_init(srcdata, srcdatasize, &image, skip_levels, 0);
+    hr = d3dx_image_init(srcdata, srcdatasize, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
@@ -674,6 +674,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(struct IDirect3DDevice9 *devi
         hr = d3dx_image_get_pixels(&image, 0, i, &src_pixels);
         if (FAILED(hr))
             break;
+        src_pixels.size.depth = 1;
 
         hr = IDirect3DTexture9_LockRect(tex, i, &dst_locked_rect, NULL, 0);
         if (FAILED(hr))
@@ -792,6 +793,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileExA(struct IDirect3DDevice9 *device, con
 
     len = MultiByteToWideChar(CP_ACP, 0, srcfile, -1, NULL, 0);
     widename = malloc(len * sizeof(*widename));
+    if (!widename) return E_OUTOFMEMORY;
     MultiByteToWideChar(CP_ACP, 0, srcfile, -1, widename, len);
 
     hr = D3DXCreateTextureFromFileExW(device, widename, width, height, miplevels,
@@ -1134,7 +1136,7 @@ HRESULT WINAPI D3DXCreateVolumeTextureFromFileInMemoryEx(IDirect3DDevice9 *devic
 
     staging_tex = tex = *volume_texture = NULL;
     mip_filter = d3dx9_get_mip_filter_value(mip_filter, &skip_levels);
-    hr = d3dx_image_init(data, data_size, &image, skip_levels, 0);
+    hr = d3dx_image_init(data, data_size, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
@@ -1267,6 +1269,37 @@ err:
     return hr;
 }
 
+static HRESULT fill_compressed_surface(IDirect3DSurface9 *surface, const D3DSURFACE_DESC *desc,
+        LPD3DXFILL2D function, void *funcdata)
+{
+    D3DXVECTOR2 coord, size;
+    D3DXVECTOR4 *values;
+    RECT rect;
+    DWORD x, y;
+    HRESULT hr;
+
+    if (!(values = malloc(desc->Width * desc->Height * sizeof(*values))))
+        return E_OUTOFMEMORY;
+
+    size.x = 1.0f / desc->Width;
+    size.y = 1.0f / desc->Height;
+    for (y = 0; y < desc->Height; y++)
+    {
+        coord.y = (y + 0.5f) / desc->Height;
+        for (x = 0; x < desc->Width; x++)
+        {
+            coord.x = (x + 0.5f) / desc->Width;
+            function(&values[y * desc->Width + x], &coord, &size, funcdata);
+        }
+    }
+
+    SetRect(&rect, 0, 0, desc->Width, desc->Height);
+    hr = D3DXLoadSurfaceFromMemory(surface, NULL, NULL, values, D3DFMT_A32B32G32R32F,
+            desc->Width * sizeof(*values), NULL, &rect, D3DX_FILTER_NONE, 0);
+    free(values);
+    return hr;
+}
+
 HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D function, void *funcdata)
 {
     IDirect3DSurface9 *surface, *temp_surface;
@@ -1293,7 +1326,7 @@ HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D f
             return hr;
 
         format = get_format_info(desc.Format);
-        if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
+        if (is_unknown_format(format) || is_index_format(format))
         {
             FIXME("Unsupported texture format %#x.\n", desc.Format);
             return D3DERR_INVALIDCALL;
@@ -1301,6 +1334,14 @@ HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D f
 
         if (FAILED(hr = IDirect3DTexture9_GetSurfaceLevel(texture, m, &surface)))
             return hr;
+        if (is_compressed_format(format))
+        {
+            hr = fill_compressed_surface(surface, &desc, function, funcdata);
+            IDirect3DSurface9_Release(surface);
+            if (FAILED(hr))
+                return hr;
+            continue;
+        }
         if (FAILED(hr = lock_surface(surface, NULL, &lock_rect, &temp_surface, TRUE)))
         {
             IDirect3DSurface9_Release(surface);
@@ -1370,7 +1411,7 @@ HRESULT WINAPI D3DXCreateCubeTextureFromFileInMemoryEx(IDirect3DDevice9 *device,
 
     staging_tex = tex = *cube_texture = NULL;
     mip_filter = d3dx9_get_mip_filter_value(mip_filter, &skip_levels);
-    hr = d3dx_image_init(src_data, src_data_size, &image, skip_levels, 0);
+    hr = d3dx_image_init(src_data, src_data_size, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
@@ -1695,6 +1736,7 @@ HRESULT WINAPI D3DXFillCubeTexture(struct IDirect3DCubeTexture9 *texture, LPD3DX
             return D3DERR_INVALIDCALL;
 
         format = get_format_info(desc.Format);
+        /* TODO: fill compressed formats through an uncompressed copy as D3DXFillTexture does. */
         if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
         {
             FIXME("Unsupported texture format %#x\n", desc.Format);
@@ -1760,6 +1802,7 @@ HRESULT WINAPI D3DXFillVolumeTexture(struct IDirect3DVolumeTexture9 *texture, LP
             return D3DERR_INVALIDCALL;
 
         format = get_format_info(desc.Format);
+        /* TODO: fill compressed formats through an uncompressed copy as D3DXFillTexture does. */
         if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
         {
             FIXME("Unsupported texture format %#x\n", desc.Format);
@@ -1803,12 +1846,6 @@ HRESULT WINAPI D3DXFillVolumeTexture(struct IDirect3DVolumeTexture9 *texture, LP
     }
 
     return D3D_OK;
-}
-
-HRESULT WINAPI D3DXFillVolumeTextureTX(struct IDirect3DVolumeTexture9 *texture, ID3DXTextureShader *texture_shader)
-{
-    FIXME("texture %p, texture_shader %p stub.\n", texture, texture_shader);
-    return E_NOTIMPL;
 }
 
 HRESULT WINAPI D3DXSaveTextureToFileA(const char *dst_filename, D3DXIMAGE_FILEFORMAT file_format,
@@ -2087,5 +2124,152 @@ HRESULT WINAPI D3DXComputeNormalMap(IDirect3DTexture9 *texture, IDirect3DTexture
     FIXME("texture %p, src_texture %p, src_palette %p, flags %#lx, channel %lu, amplitude %.8e stub.\n",
             texture, src_texture, src_palette, flags, channel, amplitude);
 
+    return D3D_OK;
+}
+
+static void set_vec3(D3DXVECTOR3 *v, float x, float y, float z)
+{
+    v->x = x;
+    v->y = y;
+    v->z = z;
+}
+
+/*
+ * The following implementation of D3DXSHProjectCubeMap is based on the
+ * SHProjectCubeMap() implementation from Microsoft's DirectXMath library,
+ * covered under the following copyright:
+ *
+ * Copyright (c) Microsoft Corporation.
+ * Licensed under the MIT License.
+ */
+HRESULT WINAPI D3DXSHProjectCubeMap(unsigned int order, IDirect3DCubeTexture9 *texture, float *red, float *green, float *blue)
+{
+    const unsigned int order_square = order * order;
+    const struct pixel_format_desc *format;
+    unsigned int x, y, i, face;
+    float B, S, proj_normal;
+    D3DSURFACE_DESC desc;
+    float Wt = 0.0f;
+    float *temp;
+    HRESULT hr;
+
+    TRACE("order %u, texture %p, red %p, green %p, blue %p.\n", order, texture, red, green, blue);
+
+    if (!texture || !red || order < D3DXSH_MINORDER || order > D3DXSH_MAXORDER)
+        return D3DERR_INVALIDCALL;
+
+    memset(red, 0, order_square * sizeof(float));
+    if (green)
+        memset(green, 0, order_square * sizeof(float));
+    if (blue)
+        memset(blue, 0, order_square * sizeof(float));
+
+    if (FAILED(hr = IDirect3DCubeTexture9_GetLevelDesc(texture, 0, &desc)))
+    {
+        ERR("Failed to get level desc, hr %#lx.\n", hr);
+        return hr;
+    }
+
+    format = get_d3dx_pixel_format_info(d3dx_pixel_format_id_from_d3dformat(desc.Format));
+    if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
+    {
+        FIXME("Unsupported texture format %#x.\n", desc.Format);
+        return D3DERR_INVALIDCALL;
+    }
+
+    if (!(temp = malloc(order_square * sizeof(*temp))))
+        return E_OUTOFMEMORY;
+
+    B = -1.0f + 1.0f / desc.Width;
+    if (desc.Width > 1)
+        S = 2.0f * (1.0f - 1.0f / desc.Width) / (desc.Width - 1.0f);
+    else
+        S = 0.0f;
+
+    for (face = 0; face < 6; ++face)
+    {
+        D3DLOCKED_RECT map_desc;
+
+        if (FAILED(hr = IDirect3DCubeTexture9_LockRect(texture, face, 0, &map_desc, NULL, D3DLOCK_READONLY)))
+        {
+            ERR("Failed to map texture, hr %#lx.\n", hr);
+            free(temp);
+            return hr;
+        }
+
+        for (y = 0; y < desc.Height; ++y)
+        {
+            const BYTE *row = (const BYTE *)map_desc.pBits + y * map_desc.Pitch;
+
+            for (x = 0; x < desc.Width; ++x)
+            {
+                float diff_solid, x_3d, y_3d;
+                const float u = x * S + B;
+                const float v = y * S + B;
+                struct d3dx_color colour;
+                D3DXVECTOR3 dir;
+
+                x_3d = (x * 2.0f + 1.0f) / desc.Width - 1.0f;
+                y_3d = (y * 2.0f + 1.0f) / desc.Width - 1.0f;
+
+                switch (face)
+                {
+                    case D3DCUBEMAP_FACE_POSITIVE_X:
+                        set_vec3(&dir, 1.0f, -y_3d, -x_3d);
+                        break;
+
+                    case D3DCUBEMAP_FACE_NEGATIVE_X:
+                        set_vec3(&dir, -1.0f, -y_3d, x_3d);
+                        break;
+
+                    case D3DCUBEMAP_FACE_POSITIVE_Y:
+                        set_vec3(&dir, x_3d, 1.0f, y_3d);
+                        break;
+
+                    case D3DCUBEMAP_FACE_NEGATIVE_Y:
+                        set_vec3(&dir, x_3d, -1.0f, -y_3d);
+                        break;
+
+                    case D3DCUBEMAP_FACE_POSITIVE_Z:
+                        set_vec3(&dir, x_3d, -y_3d, 1.0f);
+                        break;
+
+                    case D3DCUBEMAP_FACE_NEGATIVE_Z:
+                        set_vec3(&dir, -x_3d, -y_3d, -1.0f);
+                        break;
+                }
+
+                /* This is more complex than powf(..., 1.5f), but also happens
+                 * to be slightly more accurate, and slightly faster as well. */
+                diff_solid = 4.0f / ((1.0f + u * u + v * v) * sqrtf(1.0f + u * u + v * v));
+                Wt += diff_solid;
+
+                D3DXVec3Normalize(&dir, &dir);
+                D3DXSHEvalDirection(temp, order, &dir);
+
+                format_to_d3dx_color(format, &row[x * format->block_byte_count], NULL, &colour);
+
+                for (i = 0; i < order_square; ++i)
+                {
+                    red[i] += temp[i] * colour.value.x * diff_solid;
+                    if (green)
+                        green[i] += temp[i] * colour.value.y * diff_solid;
+                    if (blue)
+                        blue[i] += temp[i] * colour.value.z * diff_solid;
+                }
+            }
+        }
+
+        IDirect3DCubeTexture9_UnlockRect(texture, face, 0);
+    }
+
+    proj_normal = (4.0f * M_PI) / Wt;
+    D3DXSHScale(red, order, red, proj_normal);
+    if (green)
+        D3DXSHScale(green, order, green, proj_normal);
+    if (blue)
+        D3DXSHScale(blue, order, blue, proj_normal);
+
+    free(temp);
     return D3D_OK;
 }

@@ -5,6 +5,7 @@
  */
 
 #include <ntddk.h>
+#include <dispmprt.h>
 #include "adapter_start_core.h"
 
 DXGK_ADAPTER_START_ROLE
@@ -51,18 +52,24 @@ DxgkAdapterStartRoleHasValidCounts(
 
 DXGK_VSYNC_CONTROL_DDI
 DxgkAdapterStartVsyncControlDdi(
-    _In_ BOOLEAN IndependentVidPnVSyncControl,
     _In_ BOOLEAN HasControlInterrupt3,
     _In_ BOOLEAN HasControlInterrupt2,
     _In_ BOOLEAN HasControlInterrupt)
 {
-    if (IndependentVidPnVSyncControl && HasControlInterrupt3)
+    if (HasControlInterrupt3)
         return DxgkVsyncControlInterrupt3;
     if (HasControlInterrupt2)
         return DxgkVsyncControlInterrupt2;
     if (HasControlInterrupt)
         return DxgkVsyncControlInterrupt;
     return DxgkVsyncControlNone;
+}
+
+/* An adapter-wide v-sync request names every source, whether or not the driver controls them independently. */
+ULONG
+DxgkAdapterStartVsyncControlSourceId(VOID)
+{
+    return D3DDDI_ID_ALL;
 }
 
 NTSTATUS
@@ -99,6 +106,16 @@ DxgkAdapterStartKnownWddmVersion(
             return TRUE;
     }
     return FALSE;
+}
+
+/* A miniport owns page tables only if DXGK_VIDMMCAPS.GpuMmuSupported says so; answering the GpuMmu caps query is not enough. */
+BOOLEAN
+DxgkAdapterStartDeclaresGpuMmu(
+    _In_ ULONG MemoryManagementCaps)
+{
+    const ULONG GpuMmuSupported = 1UL << 6;
+
+    return (MemoryManagementCaps & GpuMmuSupported) != 0;
 }
 
 /* Windows DXGADAPTER::Initialize capability checks, in its order. */

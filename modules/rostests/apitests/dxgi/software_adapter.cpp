@@ -5,12 +5,53 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 #include <apitest.h>
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
 #include <windows.h>
 #include <initguid.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <d3d11.h>
+#include <d3dkmthk.h>
 
 typedef HRESULT (WINAPI *PFN_CREATE_FACTORY)(REFIID, void **);
+
+static BOOL
+IsBasicRenderDescription(const WCHAR *Desc)
+{
+    return wcscmp(Desc, L"Microsoft Basic Render Driver") == 0 ||
+           wcscmp(Desc, L"LiberNT Basic Render Driver") == 0;
+}
+
+static BOOL
+HasHardwareRenderAdapter(void)
+{
+    D3DKMT_ADAPTERINFO Info[16] = {};
+    D3DKMT_ENUMADAPTERS2 Enum = {};
+    BOOL HasHw = FALSE;
+    UINT i;
+
+    Enum.NumAdapters = ARRAYSIZE(Info);
+    Enum.pAdapters = Info;
+    if (D3DKMTEnumAdapters2(&Enum) < 0)
+        return FALSE;
+
+    for (i = 0; i < Enum.NumAdapters && i < ARRAYSIZE(Info); ++i)
+    {
+        D3DKMT_ADAPTERTYPE Type = {};
+        D3DKMT_QUERYADAPTERINFO Query = {};
+        D3DKMT_CLOSEADAPTER Close = {};
+
+        Query.hAdapter = Info[i].hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Type.RenderSupported && !Type.SoftwareDevice)
+            HasHw = TRUE;
+        Close.hAdapter = Info[i].hAdapter;
+        D3DKMTCloseAdapter(&Close);
+    }
+    return HasHw;
+}
 
 static void
 CheckWarpDevice(void)
@@ -54,7 +95,7 @@ CheckWarpDevice(void)
             {
                 ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "WARP adapter is %04x:%04x\n",
                    Desc.VendorId, Desc.DeviceId);
-                ok(wcscmp(Desc.Description, L"Microsoft Basic Render Driver") == 0, "WARP adapter is \"%ls\"\n",
+                ok(IsBasicRenderDescription(Desc.Description), "WARP adapter is \"%ls\"\n",
                    Desc.Description);
             }
             hr = Adapter->EnumOutputs(0, &Output);
@@ -68,29 +109,15 @@ CheckWarpDevice(void)
     Device->Release();
 }
 
-static BOOL
-BasicDisplayOnly(void)
-{
-    DISPLAY_DEVICEW Device;
-    DWORD Index;
-
-    for (Index = 0;; Index++)
-    {
-        Device.cb = sizeof(Device);
-        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
-            return FALSE;
-        if (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
-            return wcsstr(Device.DeviceString, L"Basic Display Adapter") != NULL;
-    }
-}
-
 START_TEST(software_adapter)
 {
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
-    BOOL BasicOnly = BasicDisplayOnly();
+    BOOL HasHwRender = HasHardwareRenderAdapter();
     PFN_CREATE_FACTORY CreateFactory;
-    IDXGIFactory1 *Factory = NULL;
+    IDXGIFactory4 *Factory = NULL;
     IDXGIAdapter1 *Adapter;
+    IDXGIAdapter1 *WarpAdapter = NULL;
+    DXGI_ADAPTER_DESC1 WarpDesc = {};
     IDXGIOutput *Output;
     DXGI_ADAPTER_DESC1 Desc;
     UINT Index, Outputs;
@@ -103,10 +130,22 @@ START_TEST(software_adapter)
     ok(CreateFactory != NULL, "CreateDXGIFactory1 is not exported\n");
     if (!CreateFactory)
         return;
-    hr = CreateFactory(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&Factory));
+    hr = CreateFactory(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&Factory));
     ok(hr == S_OK, "CreateDXGIFactory1 returned %#lx\n", hr);
     if (FAILED(hr))
         return;
+
+    if (SUCCEEDED(Factory->EnumWarpAdapter(__uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&WarpAdapter))))
+    {
+        UINT WarpOutputs;
+        WarpAdapter->GetDesc1(&WarpDesc);
+        for (WarpOutputs = 0; WarpAdapter->EnumOutputs(WarpOutputs, &Output) == S_OK; WarpOutputs++)
+            Output->Release();
+        ok((WarpDesc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
+           "EnumWarpAdapter flags %#x missing DXGI_ADAPTER_FLAG_SOFTWARE\n", WarpDesc.Flags);
+        ok(WarpOutputs == 0, "EnumWarpAdapter has %u outputs, expected 0\n", WarpOutputs);
+        WarpAdapter->Release();
+    }
 
     for (Index = 0; Factory->EnumAdapters1(Index, &Adapter) == S_OK; Index++)
     {
@@ -118,25 +157,42 @@ START_TEST(software_adapter)
         if (FAILED(hr))
             continue;
 
-        if (Desc.VendorId == 0x1414 || (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+        if (Index == 0 && !HasHwRender)
+        {
+            ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "display-only: adapter 0 is \"%ls\" %04x:%04x\n",
+               Desc.Description, Desc.VendorId, Desc.DeviceId);
+            ok(IsBasicRenderDescription(Desc.Description), "display-only: adapter 0 \"%ls\"\n",
+               Desc.Description);
+            ok(Desc.Flags == 0,
+               "display-only: adapter 0 has flags %#x, expected 0\n", Desc.Flags);
+            ok(Desc.SubSysId == 0 && Desc.Revision == 0, "adapter %u: subsystem %#x revision %#x\n",
+               Index, Desc.SubSysId, Desc.Revision);
+            ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %llu bytes of dedicated video memory\n",
+               Index, (unsigned long long)Desc.DedicatedVideoMemory);
+            ok(Desc.AdapterLuid.LowPart == WarpDesc.AdapterLuid.LowPart &&
+               Desc.AdapterLuid.HighPart == WarpDesc.AdapterLuid.HighPart,
+               "display-only: adapter 0 LUID does not match EnumWarpAdapter\n");
+            ok(Outputs != 0, "display-only: adapter 0 has no output\n");
+        }
+        else if ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (Desc.VendorId == 0x1414 && (HasHwRender || Index != 0)))
         {
             ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "adapter %u: %04x:%04x\n",
                Index, Desc.VendorId, Desc.DeviceId);
-            ok(wcscmp(Desc.Description, L"Microsoft Basic Render Driver") == 0, "adapter %u: \"%ls\"\n",
+            ok(IsBasicRenderDescription(Desc.Description), "adapter %u: \"%ls\"\n",
                Index, Desc.Description);
+            ok((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
+               "adapter %u: software adapter flags %#x missing DXGI_ADAPTER_FLAG_SOFTWARE\n",
+               Index, Desc.Flags);
             ok(Desc.SubSysId == 0 && Desc.Revision == 0, "adapter %u: subsystem %#x revision %#x\n",
                Index, Desc.SubSysId, Desc.Revision);
-            ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %Iu bytes of dedicated video memory\n",
-               Index, (size_t)Desc.DedicatedVideoMemory);
+            ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %llu bytes of dedicated video memory\n",
+               Index, (unsigned long long)Desc.DedicatedVideoMemory);
+            ok(Outputs == 0, "adapter %u: secondary software adapter has %u outputs\n", Index, Outputs);
         }
-        if (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
-            ok(Outputs == 0, "adapter %u: software adapter has %u outputs\n", Index, Outputs);
-        if (Index == 0 && BasicOnly)
+        if (Index == 0 && HasHwRender)
         {
-            ok(Desc.VendorId == 0x1414 && Desc.DeviceId == 0x8c, "basic display: adapter 0 is \"%ls\" %04x:%04x\n",
-               Desc.Description, Desc.VendorId, Desc.DeviceId);
-            ok(Desc.Flags == 0, "basic display: adapter 0 has flags %#x\n", Desc.Flags);
-            ok(Outputs != 0, "basic display: adapter 0 has no output\n");
+            ok((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0,
+               "hardware GPU: adapter 0 unexpectedly has SOFTWARE flag %#x\n", Desc.Flags);
         }
     }
     ok(Index != 0, "no adapter\n");

@@ -56,6 +56,7 @@ extern void func_NtUserGetCursorInfo(void);
 extern void func_NtUserGetKeyboardLayoutName(void);
 extern void func_NtUserGetThreadState(void);
 extern void func_NtUserGetTitleBarInfo(void);
+extern void func_NtUserMessageCall(void);
 extern void func_NtUserProcessConnect(void);
 extern void func_NtUserRedrawWindow(void);
 extern void func_NtUserSBGetParms(void);
@@ -65,6 +66,7 @@ extern void func_NtUserSetTimer(void);
 extern void func_NtUserSystemParametersInfo(void);
 extern void func_NtUserToUnicodeEx(void);
 extern void func_NtUserUpdatePerUserSystemParameters(void);
+extern void func_SendMessageCopyDataSize(void);
 
 const struct test winetest_testlist[] =
 {
@@ -125,6 +127,7 @@ const struct test winetest_testlist[] =
     { "NtUserGetKeyboardLayoutName", func_NtUserGetKeyboardLayoutName },
     { "NtUserGetThreadState", func_NtUserGetThreadState },
     { "NtUserGetTitleBarInfo", func_NtUserGetTitleBarInfo },
+    { "NtUserMessageCall", func_NtUserMessageCall },
     { "NtUserProcessConnect", func_NtUserProcessConnect },
     { "NtUserRedrawWindow", func_NtUserRedrawWindow },
     { "NtUserSBGetParms", func_NtUserSBGetParms },
@@ -134,6 +137,7 @@ const struct test winetest_testlist[] =
     { "NtUserSystemParametersInfo", func_NtUserSystemParametersInfo },
     { "NtUserToUnicodeEx", func_NtUserToUnicodeEx },
     { "NtUserUpdatePerUserSystemParameters", func_NtUserUpdatePerUserSystemParameters },
+    { "SendMessageCopyDataSize", func_SendMessageCopyDataSize },
 
     { 0, 0 }
 };

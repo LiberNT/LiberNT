@@ -86,8 +86,6 @@ typedef struct _IOP_DEVICE_INTERFACE
     BOOLEAN Announced;
     BOOLEAN Announcing;
     ULONG Unannounced;
-    ULONG Toggles;
-    ULONG LinkedToggle;
     LIST_ENTRY PendedLinks;
     BOOLEAN Pended;
 } IOP_DEVICE_INTERFACE, *PIOP_DEVICE_INTERFACE;
@@ -492,6 +490,11 @@ VOID PiEnumerationFinished(_In_opt_ PDEVICE_NODE DeviceNode);
 /* pnpquery.c */
 
 NTSTATUS NTAPI IopInvalidDeviceRequest(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
+NTSTATUS NTAPI IoCreateDeviceSecure(_In_ PDRIVER_OBJECT DriverObject, _In_ ULONG DeviceExtensionSize,
+                                    _In_opt_ PUNICODE_STRING DeviceName, _In_ DEVICE_TYPE DeviceType,
+                                    _In_ ULONG DeviceCharacteristics, _In_ BOOLEAN Exclusive,
+                                    _In_ PCUNICODE_STRING DefaultSDDLString, _In_opt_ LPCGUID DeviceClassGuid,
+                                    _Outptr_ PDEVICE_OBJECT *DeviceObject);
 
 /* pnpregutil.c */
 
@@ -517,16 +520,12 @@ USHORT IopGetBusTypeGuidIndex(_In_ LPGUID BusTypeGuid);
 
 extern LIST_ENTRY IopDeviceInterfaceListHead;
 extern KGUARDED_MUTEX IopDeviceInterfaceLock;
-extern KMUTEX IopInterfaceLinkedLock;
+extern PDEVICE_NODE IopDeviceNodeAddingDrivers;
 
 NTSTATUS IopOpenInterfaceClassKey(_In_ CONST GUID *ClassGuid,
                                   _In_ BOOLEAN Create,
                                   _Out_ PHANDLE KeyHandle);
 
-VOID IopWriteInterfaceLinked(_In_ PIOP_DEVICE_INTERFACE Interface,
-                             _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-                             _In_ BOOLEAN Linked,
-                             _In_ ULONG Toggle);
 
 VOID IopDropInterfaceLink(_In_ PIOP_DEVICE_INTERFACE Interface);
 

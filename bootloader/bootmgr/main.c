@@ -22,6 +22,10 @@
 #define BM_UPDATE_STARTS   3
 #define BM_UPDATE_UNDO_STARTS (BM_UPDATE_STARTS * 2)
 #define BM_UPDATE_STATE_CHARS 160
+#define BM_BOOT_STATE      L"\\EFI\\LiberNT\\Boot\\boot.state"
+#define BM_BOOT_STATE_TEXT "Starts=0\r\n"
+#define BM_BOOT_STATE_MAX  9
+#define BM_FAILED_STARTS   2
 #define BM_MAX_VOLUMES     128
 #define BM_USB_SUFFIX      L" (USB)"
 #define BM_USB_TITLE       L"USB drive"
@@ -42,6 +46,7 @@ static const PCWSTR BmStorePaths[] =
 };
 
 static BM_ENTRY BmEntries[BM_MAX_ENTRIES];
+static BM_ENTRY BmSequence[BM_MAX_ENTRIES];
 static CHAR BmNames[BM_MAX_ENTRIES][BM_NAME_CHARS];
 static PCSTR BmMenuNames[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static UI_MENU_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
@@ -561,19 +566,88 @@ BmWriteUpdateStarts(
 }
 
 static
+ULONG
+BmReadBootStarts(
+    _Out_ PBOOLEAN Exists)
+{
+    PUCHAR Data;
+    ULONG Size, Count = 0;
+
+    Data = FwReadBootFile(BM_BOOT_STATE, &Size);
+    *Exists = (Data != NULL);
+    if (!Data)
+        return 0;
+
+    if (Size == sizeof(BM_BOOT_STATE_TEXT) - 1 &&
+        RtlEqualMemory(Data, BM_BOOT_STATE_TEXT, 7) &&
+        Data[7] >= '0' && Data[7] <= '0' + BM_BOOT_STATE_MAX)
+    {
+        Count = Data[7] - '0';
+    }
+    FwFreePages(Data, Size);
+
+    ASSERT(Count <= BM_BOOT_STATE_MAX);
+    return Count;
+}
+
+static
+PBM_STARTUP
+BmCountLiberNTStart(
+    _In_ PBM_ENTRY Entry,
+    _In_ PBM_STARTUP Startup,
+    _Out_ PBM_STARTUP Recovery)
+{
+    CHAR Text[] = BM_BOOT_STATE_TEXT;
+    BOOLEAN Exists, Written;
+    ULONG Starts;
+
+    if (Entry->FirmwareDevice || _wcsicmp(Entry->Id, BM_LIBERNT_ENTRY) != 0 || BmIsUpdateEntry(Entry))
+        return Startup;
+
+    Starts = BmReadBootStarts(&Exists);
+    if (Starts != 0 && !Startup->LastStartFailed)
+    {
+        *Recovery = *Startup;
+        Recovery->LastStartFailed = TRUE;
+        Startup = Recovery;
+    }
+    if (Starts >= BM_FAILED_STARTS && Startup->Profile == 0 && !Entry->EditedOptions)
+    {
+        FwPrint(L"\r\nLiberNT did not finish starting the last %lu times; starting Safe mode.\r\n", Starts);
+        if (FwDebugEnabled)
+            DbgPrint("Boot manager: %lu unfinished starts of %ls, starting Safe mode\n", Starts, Entry->Description);
+        *Recovery = *Startup;
+        Recovery->Profile = BM_PROFILE_SAFE_MODE;
+        Startup = Recovery;
+    }
+
+    Text[7] = (CHAR)('0' + min(Starts + 1, BM_BOOT_STATE_MAX));
+    Written = Exists ? FwRewriteBootFile(BM_BOOT_STATE, Text, sizeof(Text) - 1) :
+                       FwWriteBootFile(BM_BOOT_STATE, Text, sizeof(Text) - 1);
+    if (!Written && FwDebugEnabled)
+        DbgPrint("Boot manager: the starts of %ls cannot be counted on this boot volume\n", Entry->Description);
+
+    return Startup;
+}
+
+static
 VOID
 BmStartSelectedApplication(
     _In_ PBM_ENTRY Entry,
     _In_ PBM_STARTUP Startup)
 {
-    PBM_STARTUP EntryStartup = Startup;
+    PBM_STARTUP EntryStartup;
     PBM_ENTRY Fallback = NULL;
-    BM_STARTUP Undo;
+    BM_STARTUP Undo, Recovery;
     PCSTR Name;
     BOOLEAN Cancelled;
     ULONG Starts;
 
-    if (Startup->Profile != 0 && !FwDebugEnabled)
+    Startup = BmCountLiberNTStart(Entry, Startup, &Recovery);
+    EntryStartup = Startup;
+
+    if (Startup->Profile != 0 && Startup->Profile != BM_PROFILE_SAFE_MODE &&
+        Startup->Profile != BM_PROFILE_SAFE_MODE_NETWORK && !FwDebugEnabled)
     {
         FwDebugEnable();
         FwDebugAnnounce("LiberNT Boot Manager", TRUE);
@@ -895,6 +969,8 @@ BmRunMenu(
     if (GuiInitialize())
     {
         UiKeepFirmwareScreen = (Timeout > 0);
+        if (UiKeepFirmwareScreen)
+            GuiShowFirmwareLogo();
         UiMenuIdle = BmMenuIdle;
         UiMenuImages = BmMenuImages;
         BmRunGuiMenu(Timeout);
@@ -961,6 +1037,31 @@ BmDebugEntries(
         DbgPrint("  Tool %lu: %ls%s\n", i + 1, BmTools[i].Description, i == DefaultTool ? " (default)" : "");
 }
 
+static
+ULONG
+BmTakeBootSequence(VOID)
+{
+    BCD_OBJECT BootMgr;
+    PVOID Image;
+    ULONG Count, Size;
+
+    if (!BcdOpenObject(BCD_ID_BOOTMGR, &BootMgr))
+        return 0;
+    Count = BmEnumerateBootSequence(BmSequence, RTL_NUMBER_OF(BmSequence));
+    if (!BcdDeleteElement(&BootMgr, BcdBootMgrObjectList_BootSequence))
+        return 0;
+
+    Image = BcdGetStoreImage(&Size);
+    if (!FwRewriteBootFile(BmStorePath, Image, Size))
+    {
+        FwPrint(L"The one-time boot sequence could not be removed from %s; it is ignored.\r\n", BmStorePath);
+        return 0;
+    }
+    if (FwDebugEnabled)
+        DbgPrint("Boot manager: one-time boot sequence of %lu entries taken from %ls\n", Count, BmStorePath);
+    return Count;
+}
+
 VOID
 BlMain(VOID)
 {
@@ -968,7 +1069,7 @@ BlMain(VOID)
     BCD_OBJECT BootMgr;
     BOOLEAN Debug;
     PVOID Store;
-    ULONG Size, Default = 0, DefaultTool = MAXULONG, i;
+    ULONG Size, Default = 0, DefaultTool = MAXULONG, Sequence, i;
     LONG Timeout;
 
     FwDebugAnnounce("LiberNT Boot Manager", TRUE);
@@ -993,6 +1094,13 @@ BlMain(VOID)
         BmStoreSize = Size;
         BmGetDescription(BmTitle, RTL_NUMBER_OF(BmTitle));
         BmCount = BmEnumerateEntries(BmEntries, RTL_NUMBER_OF(BmEntries), &Default);
+        Sequence = BmTakeBootSequence();
+        if (Sequence != 0)
+        {
+            RtlCopyMemory(BmEntries, BmSequence, Sequence * sizeof(BmEntries[0]));
+            BmCount = Sequence;
+            Default = 0;
+        }
         BmStoreCount = BmCount;
         if (BmCount == 0)
             FwPrint(L"The Boot Configuration Data store has no operating system entry.\r\n");

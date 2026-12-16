@@ -70,6 +70,32 @@ typedef struct _SOFTGPU_ALLOCATION_PRIVATE_DATA
 #define SOFTGPU_ALLOCATION_PRIVATE_VERSION_2_SIZE \
     FIELD_OFFSET(SOFTGPU_ALLOCATION_PRIVATE_DATA, PlaneCount)
 
+#define SOFTGPU_SWD3D_ALLOCATION_MAGIC       0x33414753UL
+#define SOFTGPU_SWD3D_ALLOCATION_VERSION     1UL
+#define SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE    ((SIZE_T)512 * 1024 * 1024)
+
+typedef struct _SOFTGPU_SWD3D_ALLOCATION_DATA
+{
+    ULONG Width;
+    ULONG Height;
+    ULONG BitsPerPixel;
+    ULONG Magic;
+    ULONG Version;
+    ULONG ByteSize;
+    ULONG Stride;
+    ULONG ResourceDimension;
+    ULONG Usage;
+    ULONG BindFlags;
+    ULONG MapFlags;
+    ULONG MiscFlags;
+    ULONG Format;
+    ULONG SampleCount;
+    ULONG SampleQuality;
+    ULONG MipLevels;
+    ULONG ArraySize;
+    ULONG Depth;
+} SOFTGPU_SWD3D_ALLOCATION_DATA, *PSOFTGPU_SWD3D_ALLOCATION_DATA;
+
 /*
  * Overlay state passed from the generic UMD to the display miniport.  Keep
  * this record independent of a particular board: the allocation itself owns

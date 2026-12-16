@@ -154,7 +154,7 @@ typedef struct _DESKTOPINFO
         UINT Dummy;
         struct
         {
-            UINT LastInputWasKbd:1;
+            UINT LastInputWasMouse:1;
         };
     };
 
@@ -839,6 +839,8 @@ typedef struct _WND
     ULONG DpiHostingBehavior; /* DPI_HOSTING_BEHAVIOR of the creating thread. */
     ULONG DialogDpiChangeBehavior;
     ULONG DialogControlDpiChangeBehavior;
+    ULONG ConsoleOwnerProcessId;
+    ULONG ConsoleOwnerThreadId;
 } WND, *PWND;
 
 #define PWND_BOTTOM ((PWND)1)
@@ -1027,6 +1029,7 @@ typedef LONG_PTR
 #define SRVINFO_CTFIME_ENABLED 0x0020
 #define SRVINFO_KBDPREF     0x0080
 #define SRVINFO_DPIVIRTUALIZATION 0x0100
+#define SRVINFO_THEMEACTIVE       0x0200
 
 #define NUM_SYSCOLORS 31
 
@@ -1289,6 +1292,7 @@ typedef struct tagCURSORDATA
 #define COMPAT_FLAG_2_CICERO_DISABLED 2
 
 #define IS_IMM_MODE() (gpsi && (gpsi->dwSRVIFlags & SRVINFO_IMM32))
+#define IS_CLASSIC_MODE() (gpsi && !(gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE))
 #define IS_CICERO_MODE() (gpsi && (gpsi->dwSRVIFlags & SRVINFO_CTFIME_ENABLED))
 #define IS_16BIT_MODE() (GetWin32ClientInfo()->dwTIFlags & TIF_16BIT)
 #define IS_CICERO_COMPAT_DISABLED() \
@@ -1771,9 +1775,7 @@ enum SimpleCallRoutines
     TWOPARAM_ROUTINE_REMOTESHADOWSTART,
     TWOPARAM_ROUTINE_SETCARETPOS,
     TWOPARAM_ROUTINE_SETCURSORPOS,
-#if (WIN32K_VERSION >= NTDDI_VISTA)
     TWOPARAM_ROUTINE_SETPHYSCURSORPOS,
-#endif
     TWOPARAM_ROUTINE_UNHOOKWINDOWSHOOK,
     TWOPARAM_ROUTINE_WOWCLEANUP,
     HWND_ROUTINE_ROS_GETDIALOGPOINTER,
@@ -1950,6 +1952,29 @@ typedef struct _CONSOLESETFOREGROUND
     HANDLE hProcess;
     BOOL bForeground;
 } CONSOLESETFOREGROUND, *PCONSOLESETFOREGROUND;
+
+typedef struct _CONSOLEWINDOWOWNER
+{
+    HWND hwnd;
+    ULONG ProcessId;
+    ULONG ThreadId;
+} CONSOLEWINDOWOWNER, *PCONSOLEWINDOWOWNER;
+
+typedef struct _CONSOLEENDTASK
+{
+    HANDLE ProcessId;
+    HWND hwnd;
+    ULONG ConsoleEventCode;
+    ULONG ConsoleFlags;
+} CONSOLEENDTASK, *PCONSOLEENDTASK;
+
+#define CPI_NEWPROCESSWINDOW 0x0001
+
+typedef struct _CONSOLE_PROCESS_INFO
+{
+    DWORD dwProcessID;
+    DWORD dwFlags;
+} CONSOLE_PROCESS_INFO, *PCONSOLE_PROCESS_INFO;
 
 NTSTATUS
 APIENTRY
@@ -3480,6 +3505,7 @@ NtUserSetShellWindowEx(
     HWND hwndShellListView);
 
 #define SSCF_ROS_UPDATEDEFAULTS 0x80000000
+#define SSCF_ROS_DEFAULTSONLY   0x40000000
 
 BOOL
 NTAPI
@@ -3861,6 +3887,8 @@ NtUserYieldTask(VOID);
 #define ONEPARAM_ROUTINE_DWMSETGPUOUTPUT           0xfffe0019
 #define ONEPARAM_ROUTINE_DWMFLUSH                  0xfffe001b
 #define ONEPARAM_ROUTINE_DWMPRESENTED              0xfffe001c
+#define ONEPARAM_ROUTINE_DWMDCOMP                  0xfffe0022
+#define ONEPARAM_ROUTINE_DWMCHROME                 0xfffe0024
 #define ONEPARAM_ROUTINE_ISJOBUILIMITED            0xfffe001a
 #define ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS    0xfffe001d
 #define ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW     0xfffe001e
@@ -3884,6 +3912,7 @@ NtUserYieldTask(VOID);
 #define TWOPARAM_ROUTINE_ROS_REGISTERPOWERSETTING 0xfffd0056
 #define TWOPARAM_ROUTINE_ROS_REGISTERSERVICEPOWERSETTING 0xfffd0057
 #define ONEPARAM_ROUTINE_ROS_UNREGISTERPOWERSETTING 0xfffe0021
+#define ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE        0xfffe0023
 
 #define MSQ_STATE_CAPTURE   0x1
 #define MSQ_STATE_ACTIVE    0x2

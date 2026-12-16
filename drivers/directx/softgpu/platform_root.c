@@ -1191,7 +1191,10 @@ SoftGpuPlatformQueryStart(
 #endif
 
     if (Config->ScanoutPhysicalAddress.QuadPart != 0 && Config->ScanoutShadow == NULL)
+    {
+        Config->SystemDisplayDirect = TRUE;
         SoftGpuVbeQueryModes(Config);
+    }
 
     for (Index = 0; Index < Config->ModeCount; Index++)
     {

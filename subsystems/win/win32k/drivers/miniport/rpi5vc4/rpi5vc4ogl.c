@@ -419,14 +419,18 @@ static BOOL
 Rpi5OglOpenKmtTransport(
     _Inout_ PRPI5VC4_OGL_CONTEXT Context)
 {
-    D3DKMT_OPENADAPTERFROMHDC OpenAdapter;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
+    MONITORINFOEXW Monitor;
     D3DKMT_CREATEDEVICE CreateDevice;
     D3DKMT_CLOSEADAPTER CloseAdapter;
     NTSTATUS Status;
 
     ZeroMemory(&OpenAdapter, sizeof(OpenAdapter));
-    OpenAdapter.hDc = Context->Hdc;
-    Status = D3DKMTOpenAdapterFromHdc(&OpenAdapter);
+    Monitor.cbSize = sizeof(Monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(WindowFromDC(Context->Hdc), MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Monitor))
+        return FALSE;
+    lstrcpynW(OpenAdapter.DeviceName, Monitor.szDevice, RTL_NUMBER_OF(OpenAdapter.DeviceName));
+    Status = D3DKMTOpenAdapterFromGdiDisplayName(&OpenAdapter);
     if (!NT_SUCCESS(Status))
         return FALSE;
 

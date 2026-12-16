@@ -78,7 +78,7 @@ static void round_test(unsigned cross)
         D3DKMT_UMDFILENAMEINFO info = {0};
         D3DKMT_QUERYADAPTERINFO query = {0};
         const WCHAR *base, *cursor;
-        info.Version = KMTUMDVERSION_DX9;
+        info.Version = KMTUMDVERSION_DX11;
         query.hAdapter = adapter;
         query.Type = KMTQAITYPE_UMDRIVERNAME;
         query.pPrivateDriverData = &info;
@@ -89,7 +89,7 @@ static void round_test(unsigned cross)
         for (cursor = base; *cursor; ++cursor)
             if (*cursor == L'\\' || *cursor == L'/')
                 base = cursor + 1;
-        if (!NT_SUCCESS(status) || lstrcmpiW(base, L"softgpuum.dll"))
+        if (!NT_SUCCESS(status) || lstrcmpiW(base, L"softgpud3d.dll"))
         {
             skip("This test requires the ReactOS software GPU\n");
             goto cleanup;
@@ -203,7 +203,9 @@ static void round_test(unsigned cross)
     CHECK(SignalGpu(&sg));
     CHECK(WaitCpu(&wc));
     ok(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "Gate did not hold queued work\n");
+    memset(&d.args, 0xff, sizeof(d.args));
     d.args.hDevice = dev[0];
+    d.args.hResource = 0;
     d.args.phAllocationList = &alloc[1];
     d.args.AllocationCount = 1;
     thread = CreateThread(NULL, 0, destroy_thread, &d, 0, NULL);

@@ -11,7 +11,13 @@
 #include <math.h>
 #include <string.h>
 
-#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | _SW_DENORMAL)
+#if defined(_M_IX86) || defined(_M_AMD64)
+#define DENORMAL_STATUS _SW_DENORMAL
+#else
+/* ARM and RISC-V raise no denormal-operand exception */
+#define DENORMAL_STATUS 0
+#endif
+#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | DENORMAL_STATUS)
 #define ERRNO_KEPT (-1)
 
 #define D_QNAN    0x7ff8000000000123ULL
@@ -196,6 +202,8 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Statu
     if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
         *Status |= _SW_DENORMAL;
 #endif
+
+    *Status &= STATUS_MASK;
 }
 
 START_TEST(exp_pow_status)

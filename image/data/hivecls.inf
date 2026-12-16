@@ -62,6 +62,12 @@ HKCR,"Directory\shell\cmd","",0x00020000,"@%SystemRoot%\system32\shell32.dll,-30
 ; HKCR,"Directory\shell\cmd","Extended",0x00000000,""
 HKCR,"Directory\shell\cmd\command","",0x00000000,"terminal.exe -d ""%V\."""
 
+; DesktopBackground
+HKCR,"DesktopBackground\Shell\Display","MUIVerb",0x00020000,"@%SystemRoot%\system32\shell32.dll,-4615"
+HKCR,"DesktopBackground\Shell\Display\command","",0x00020000,"""%SystemRoot%\ImmersiveControlPanel\SystemSettings.exe"" ms-settings:display"
+HKCR,"DesktopBackground\Shell\Personalize","MUIVerb",0x00020000,"@%SystemRoot%\system32\shell32.dll,-4616"
+HKCR,"DesktopBackground\Shell\Personalize\command","",0x00020000,"""%SystemRoot%\ImmersiveControlPanel\SystemSettings.exe"" ms-settings:personalization-background"
+
 ; Drive
 HKCR,"Drive","",0x00000000,"Drive"
 ;HKCR,"Drive\DefaultIcon","",0x00000000,"%SystemRoot%\system32\shell32.dll,-4"
@@ -661,6 +667,12 @@ HKCR,"WSFFile\shell\Open2\command","",0x00020000,"""%SystemRoot%\system32\CScrip
 
 
 HKCR,"CLSID",,0x00000012
+
+; For netprofmsvc.dll
+HKCR,"CLSID\{A47979D2-C419-11D9-A5B4-001185AD2B89}","",0x00000000,"Network List Manager"
+HKCR,"CLSID\{A47979D2-C419-11D9-A5B4-001185AD2B89}","AppID",0x00000000,"{C96887DA-A652-4426-905E-4A37546F847C}"
+HKCR,"AppID\{C96887DA-A652-4426-905E-4A37546F847C}","",0x00000000,"netprofm"
+HKCR,"AppID\{C96887DA-A652-4426-905E-4A37546F847C}","LocalService",0x00000000,"netprofm"
 
 ; For Shell32.dll
 HKCR,"CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","",0x00000000,"Computer Search Results Folder"

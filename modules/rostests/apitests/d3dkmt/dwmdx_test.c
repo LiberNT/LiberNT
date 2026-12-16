@@ -317,8 +317,8 @@ START_TEST(dwmdxabi)
     ok(DWM_ROUTINE_DXSURFACE == 0xfffe0017u,
        "DWM_ROUTINE_DXSURFACE must stay 0xfffe0017, got 0x%08lX\n",
        (unsigned long)DWM_ROUTINE_DXSURFACE);
-    ok(DWM_FRAME_MAGIC == 0x354d5744u,
-       "the frame magic must be 'DWM5' for CDD and app surfaces, got 0x%08lX\n",
+    ok(DWM_FRAME_MAGIC == 0x384d5744u,
+       "the frame magic must be 'DWM8' for CDD and app surfaces, got 0x%08lX\n",
        (unsigned long)DWM_FRAME_MAGIC);
 }
 

@@ -262,6 +262,134 @@ static HANDLE InstallResourceFont(LPCWSTR ResourceName)
     return AddFontMemResourceEx(LockResource(LoadResource(hMod, hRsrc)), SizeofResource(hMod, hRsrc), NULL, &Count);
 }
 
+static void Test_TrueTypeFlagFollowsSelectedFont(void)
+{
+    static const char *faces[] =
+    {
+        "Courier", "FixedSys", "Helv", "MS Sans Serif", "MS Serif", "System", "Terminal", "Tms Rmn"
+    };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    for (i = 0; i < _countof(faces); ++i)
+    {
+        LOGFONTA lf;
+        TEXTMETRICA tm;
+        HFONT hFont;
+        HGDIOBJ hFontOld;
+        DWORD cbData;
+        BOOL bRet;
+
+        ZeroMemory(&lf, sizeof(lf));
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        hFont = CreateFontIndirectA(&lf);
+        ok(hFont != NULL, "%s: CreateFontIndirectA failed\n", faces[i]);
+        hFontOld = SelectObject(hDC, hFont);
+        cbData = GetFontData(hDC, 0, 0, NULL, 0);
+        bRet = GetTextMetricsA(hDC, &tm);
+        ok(bRet, "%s: GetTextMetricsA failed\n", faces[i]);
+        ok(!!(tm.tmPitchAndFamily & TMPF_TRUETYPE) == (cbData != GDI_ERROR),
+           "%s: tmPitchAndFamily %02x, font data size %lu\n", faces[i], tm.tmPitchAndFamily, cbData);
+        SelectObject(hDC, hFontOld);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hDC);
+}
+
+static void Test_MinimumPpemFromHead(void)
+{
+    static const char *faces[] = { "Arial", "Tahoma", "Times New Roman" };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    for (i = 0; i < _countof(faces); ++i)
+    {
+        LOGFONTA lf;
+        OUTLINETEXTMETRICA otm;
+        BYTE LowestRecPpem[2];
+        HFONT hFont;
+        HGDIOBJ hFontOld;
+        DWORD cbData;
+        UINT cbOtm;
+
+        ZeroMemory(&lf, sizeof(lf));
+        lf.lfHeight = -20;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        hFont = CreateFontIndirectA(&lf);
+        ok(hFont != NULL, "%s: CreateFontIndirectA failed\n", faces[i]);
+        hFontOld = SelectObject(hDC, hFont);
+        cbData = GetFontData(hDC, MAKELONG(MAKEWORD('h', 'e'), MAKEWORD('a', 'd')), 46, LowestRecPpem, sizeof(LowestRecPpem));
+        ZeroMemory(&otm, sizeof(otm));
+        otm.otmSize = sizeof(otm);
+        cbOtm = GetOutlineTextMetricsA(hDC, sizeof(otm), &otm);
+        if (cbData != sizeof(LowestRecPpem) || !cbOtm)
+        {
+            skip("%s: not a TrueType font\n", faces[i]);
+        }
+        else
+        {
+            ok(otm.otmusMinimumPPEM == ((LowestRecPpem[0] << 8) | LowestRecPpem[1]),
+               "%s: otmusMinimumPPEM %u, head lowestRecPPEM %u\n", faces[i], otm.otmusMinimumPPEM,
+               (LowestRecPpem[0] << 8) | LowestRecPpem[1]);
+        }
+        SelectObject(hDC, hFontOld);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hDC);
+}
+
+static void Test_CapXHeightAndMacLineGap(void)
+{
+    static const char *faces[] = { "Arial", "Tahoma", "Courier New", "Times New Roman", "Segoe UI", "Consolas", "Sylfaen" };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    for (i = 0; i < _countof(faces); ++i)
+    {
+        LOGFONTA lf;
+        OUTLINETEXTMETRICA otm;
+        BYTE LineGap[2];
+        CHAR szFace[LF_FACESIZE];
+        HFONT hFont;
+        HGDIOBJ hFontOld;
+        DWORD cbData;
+        UINT cbOtm;
+        INT HheaLineGap;
+
+        ZeroMemory(&lf, sizeof(lf));
+        lf.lfHeight = -100;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        hFont = CreateFontIndirectA(&lf);
+        ok(hFont != NULL, "%s: CreateFontIndirectA failed\n", faces[i]);
+        hFontOld = SelectObject(hDC, hFont);
+        GetTextFaceA(hDC, sizeof(szFace), szFace);
+        cbData = GetFontData(hDC, MAKELONG(MAKEWORD('h', 'h'), MAKEWORD('e', 'a')), 8, LineGap, sizeof(LineGap));
+        ZeroMemory(&otm, sizeof(otm));
+        otm.otmSize = sizeof(otm);
+        cbOtm = GetOutlineTextMetricsA(hDC, sizeof(otm), &otm);
+        if (lstrcmpiA(szFace, faces[i]) != 0 || cbData != sizeof(LineGap) || !cbOtm)
+        {
+            skip("%s: not installed as a TrueType font\n", faces[i]);
+        }
+        else
+        {
+            /* Cap and x heights are half and a quarter of the em, whatever the OS/2 table says */
+            ok(otm.otmsCapEmHeight == 50, "%s: otmsCapEmHeight %u\n", faces[i], otm.otmsCapEmHeight);
+            ok(otm.otmsXHeight == 25, "%s: otmsXHeight %u\n", faces[i], otm.otmsXHeight);
+            HheaLineGap = (SHORT)((LineGap[0] << 8) | LineGap[1]);
+            ok(otm.otmMacLineGap == (UINT)MulDiv(HheaLineGap, 100, otm.otmEMSquare),
+               "%s: otmMacLineGap %u, hhea lineGap %d em %u\n", faces[i], otm.otmMacLineGap,
+               HheaLineGap, otm.otmEMSquare);
+        }
+        SelectObject(hDC, hFontOld);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hDC);
+}
+
 START_TEST(GetTextMetrics)
 {
     size_t i, k;
@@ -390,4 +518,8 @@ START_TEST(GetTextMetrics)
 
     if (hTestFont)
         RemoveFontMemResourceEx(hTestFont);
+
+    Test_TrueTypeFlagFollowsSelectedFont();
+    Test_MinimumPpemFromHead();
+    Test_CapXHeightAndMacLineGap();
 }

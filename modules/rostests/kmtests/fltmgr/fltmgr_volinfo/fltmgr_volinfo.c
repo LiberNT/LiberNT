@@ -694,7 +694,18 @@ TestInstance(
     {
         Fs = (Type == FLT_FSTYPE_FAT) ? "FAT" : "NTFS";
         Status = OpenVolume(Volume, FILE_READ_ATTRIBUTES, &Handle);
-        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            WCHAR NameBuffer[128];
+            UNICODE_STRING Name;
+            NTSTATUS NameStatus;
+
+            RtlInitEmptyUnicodeString(&Name, NameBuffer, sizeof(NameBuffer));
+            NameStatus = FltGetVolumeName(Volume, &Name, NULL);
+            if (!NT_SUCCESS(NameStatus))
+                RtlInitUnicodeString(&Name, L"?");
+            ok(FALSE, "%s: opening the root of %wZ (name status %lx) returned %lx\n", Fs, &Name, NameStatus, Status);
+        }
         Flt = ExAllocatePoolWithTag(NonPagedPool, INFO_SIZE * 2, TEST_TAG);
         ok(Flt != NULL, "Out of memory\n");
         if (NT_SUCCESS(Status) && Flt != NULL)

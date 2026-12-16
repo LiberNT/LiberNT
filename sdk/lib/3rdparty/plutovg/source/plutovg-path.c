@@ -85,7 +85,7 @@ static plutovg_path_element_t* plutovg_path_add_command(plutovg_path_t* path, pl
     return elements + 1;
 }
 
-void plutovg_path_move_to(plutovg_path_t* path, float x, float y)
+void plutovg_path_move_to(plutovg_path_t* path, double x, double y)
 {
     plutovg_path_element_t* elements = plutovg_path_add_command(path, PLUTOVG_PATH_COMMAND_MOVE_TO, 1);
     elements[0].point = PLUTOVG_MAKE_POINT(x, y);
@@ -93,7 +93,7 @@ void plutovg_path_move_to(plutovg_path_t* path, float x, float y)
     path->num_contours += 1;
 }
 
-void plutovg_path_line_to(plutovg_path_t* path, float x, float y)
+void plutovg_path_line_to(plutovg_path_t* path, double x, double y)
 {
     if(path->elements.size == 0)
         plutovg_path_move_to(path, 0, 0);
@@ -101,18 +101,28 @@ void plutovg_path_line_to(plutovg_path_t* path, float x, float y)
     elements[0].point = PLUTOVG_MAKE_POINT(x, y);
 }
 
-void plutovg_path_quad_to(plutovg_path_t* path, float x1, float y1, float x2, float y2)
+static void path_current_point(const plutovg_path_t* path, double* x, double* y)
 {
-    float current_x, current_y;
-    plutovg_path_get_current_point(path, &current_x, &current_y);
-    float cp1x = 2.f / 3.f * x1 + 1.f / 3.f * current_x;
-    float cp1y = 2.f / 3.f * y1 + 1.f / 3.f * current_y;
-    float cp2x = 2.f / 3.f * x1 + 1.f / 3.f * x2;
-    float cp2y = 2.f / 3.f * y1 + 1.f / 3.f * y2;
+    *x = 0.0;
+    *y = 0.0;
+    if(path->num_points > 0) {
+        *x = path->elements.data[path->elements.size - 1].point.x;
+        *y = path->elements.data[path->elements.size - 1].point.y;
+    }
+}
+
+void plutovg_path_quad_to(plutovg_path_t* path, double x1, double y1, double x2, double y2)
+{
+    double current_x, current_y;
+    path_current_point(path, &current_x, &current_y);
+    double cp1x = 2.0 / 3.0 * x1 + 1.0 / 3.0 * current_x;
+    double cp1y = 2.0 / 3.0 * y1 + 1.0 / 3.0 * current_y;
+    double cp2x = 2.0 / 3.0 * x1 + 1.0 / 3.0 * x2;
+    double cp2y = 2.0 / 3.0 * y1 + 1.0 / 3.0 * y2;
     plutovg_path_cubic_to(path, cp1x, cp1y, cp2x, cp2y, x2, y2);
 }
 
-void plutovg_path_cubic_to(plutovg_path_t* path, float x1, float y1, float x2, float y2, float x3, float y3)
+void plutovg_path_cubic_to(plutovg_path_t* path, double x1, double y1, double x2, double y2, double x3, double y3)
 {
     if(path->elements.size == 0)
         plutovg_path_move_to(path, 0, 0);
@@ -123,87 +133,92 @@ void plutovg_path_cubic_to(plutovg_path_t* path, float x1, float y1, float x2, f
     path->num_curves += 1;
 }
 
-void plutovg_path_arc_to(plutovg_path_t* path, float rx, float ry, float angle, bool large_arc_flag, bool sweep_flag, float x, float y)
+#define ARC_PI 3.14159265358979323846
+
+static void arc_map(double c, double s, double sx, double sy, int scale_first, double x, double y, double* xx, double* yy)
 {
-    float current_x, current_y;
-    plutovg_path_get_current_point(path, &current_x, &current_y);
-    if(rx == 0.f || ry == 0.f || (current_x == x && current_y == y)) {
+    if(scale_first) {
+        x *= sx;
+        y *= sy;
+    }
+
+    double rx = x * c - y * s;
+    double ry = x * s + y * c;
+    if(!scale_first) {
+        rx *= sx;
+        ry *= sy;
+    }
+
+    *xx = rx;
+    *yy = ry;
+}
+
+void plutovg_path_arc_to(plutovg_path_t* path, double rx, double ry, double angle, bool large_arc_flag, bool sweep_flag, double x, double y)
+{
+    double current_x, current_y;
+    path_current_point(path, &current_x, &current_y);
+    if(rx == 0.0 || ry == 0.0 || (current_x == x && current_y == y)) {
         plutovg_path_line_to(path, x, y);
         return;
     }
 
-    if(rx < 0.f) rx = -rx;
-    if(ry < 0.f) ry = -ry;
+    if(rx < 0.0) rx = -rx;
+    if(ry < 0.0) ry = -ry;
 
-    float dx = (current_x - x) * 0.5f;
-    float dy = (current_y - y) * 0.5f;
+    double cos_a = cos(angle);
+    double sin_a = sin(angle);
+    double dx, dy;
+    arc_map(cos_a, -sin_a, 1.0, 1.0, 0, (current_x - x) * 0.5, (current_y - y) * 0.5, &dx, &dy);
 
-    plutovg_matrix_t matrix;
-    plutovg_matrix_init_rotate(&matrix, -angle);
-    plutovg_matrix_map(&matrix, dx, dy, &dx, &dy);
-
-    float rxrx = rx * rx;
-    float ryry = ry * ry;
-    float dxdx = dx * dx;
-    float dydy = dy * dy;
-    float radius = dxdx / rxrx + dydy / ryry;
-    if(radius > 1.f) {
-        rx *= sqrtf(radius);
-        ry *= sqrtf(radius);
+    double radius = dx * dx / (rx * rx) + dy * dy / (ry * ry);
+    if(radius > 1.0) {
+        rx *= sqrt(radius);
+        ry *= sqrt(radius);
     }
 
-    plutovg_matrix_init_scale(&matrix, 1.f / rx, 1.f / ry);
-    plutovg_matrix_rotate(&matrix, -angle);
+    double x1, y1, x2, y2;
+    arc_map(cos_a, -sin_a, 1.0 / rx, 1.0 / ry, 0, current_x, current_y, &x1, &y1);
+    arc_map(cos_a, -sin_a, 1.0 / rx, 1.0 / ry, 0, x, y, &x2, &y2);
 
-    float x1, y1;
-    float x2, y2;
-    plutovg_matrix_map(&matrix, current_x, current_y, &x1, &y1);
-    plutovg_matrix_map(&matrix, x, y, &x2, &y2);
-
-    float dx1 = x2 - x1;
-    float dy1 = y2 - y1;
-    float d = dx1 * dx1 + dy1 * dy1;
-    float scale_sq = 1.f / d - 0.25f;
-    if(scale_sq < 0.f) scale_sq = 0.f;
-    float scale = sqrtf(scale_sq);
+    double dx1 = x2 - x1;
+    double dy1 = y2 - y1;
+    double d = dx1 * dx1 + dy1 * dy1;
+    double scale_sq = 1.0 / d - 0.25;
+    if(scale_sq < 0.0) scale_sq = 0.0;
+    double scale = sqrt(scale_sq);
     if(sweep_flag == large_arc_flag)
         scale = -scale;
     dx1 *= scale;
     dy1 *= scale;
 
-    float cx1 = 0.5f * (x1 + x2) - dy1;
-    float cy1 = 0.5f * (y1 + y2) + dx1;
+    double cx1 = 0.5 * (x1 + x2) - dy1;
+    double cy1 = 0.5 * (y1 + y2) + dx1;
 
-    float th1 = atan2f(y1 - cy1, x1 - cx1);
-    float th2 = atan2f(y2 - cy1, x2 - cx1);
-    float th_arc = th2 - th1;
-    if(th_arc < 0.f && sweep_flag)
-        th_arc += PLUTOVG_TWO_PI;
-    else if(th_arc > 0.f && !sweep_flag)
-        th_arc -= PLUTOVG_TWO_PI;
-    plutovg_matrix_init_rotate(&matrix, angle);
-    plutovg_matrix_scale(&matrix, rx, ry);
-    int segments = (int)(ceilf(fabsf(th_arc / (PLUTOVG_HALF_PI + 0.001f))));
+    double th1 = atan2(y1 - cy1, x1 - cx1);
+    double th2 = atan2(y2 - cy1, x2 - cx1);
+    double th_arc = th2 - th1;
+    if(th_arc < 0.0 && sweep_flag)
+        th_arc += 2.0 * ARC_PI;
+    else if(th_arc > 0.0 && !sweep_flag)
+        th_arc -= 2.0 * ARC_PI;
+    int segments = (int)(ceil(fabs(th_arc / (ARC_PI / 2.0 + 0.001))));
     for(int i = 0; i < segments; i++) {
-        float th_start = th1 + i * th_arc / segments;
-        float th_end = th1 + (i + 1) * th_arc / segments;
-        float t = (8.f / 6.f) * tanf(0.25f * (th_end - th_start));
+        double th_start = th1 + i * th_arc / segments;
+        double th_end = th1 + (i + 1) * th_arc / segments;
+        double t = (8.0 / 6.0) * tan(0.25 * (th_end - th_start));
 
-        float x3 = cosf(th_end) + cx1;
-        float y3 = sinf(th_end) + cy1;
+        double x3 = cos(th_end) + cx1;
+        double y3 = sin(th_end) + cy1;
 
-        float cp2x = x3 + t * sinf(th_end);
-        float cp2y = y3 - t * cosf(th_end);
+        double cp2x = x3 + t * sin(th_end);
+        double cp2y = y3 - t * cos(th_end);
 
-        float cp1x = cosf(th_start) - t * sinf(th_start);
-        float cp1y = sinf(th_start) + t * cosf(th_start);
+        double cp1x = cos(th_start) - t * sin(th_start) + cx1;
+        double cp1y = sin(th_start) + t * cos(th_start) + cy1;
 
-        cp1x += cx1;
-        cp1y += cy1;
-
-        plutovg_matrix_map(&matrix, cp1x, cp1y, &cp1x, &cp1y);
-        plutovg_matrix_map(&matrix, cp2x, cp2y, &cp2x, &cp2y);
-        plutovg_matrix_map(&matrix, x3, y3, &x3, &y3);
+        arc_map(cos_a, sin_a, rx, ry, 1, cp1x, cp1y, &cp1x, &cp1y);
+        arc_map(cos_a, sin_a, rx, ry, 1, cp2x, cp2y, &cp2x, &cp2y);
+        arc_map(cos_a, sin_a, rx, ry, 1, x3, y3, &x3, &y3);
 
         plutovg_path_cubic_to(path, cp1x, cp1y, cp2x, cp2y, x3, y3);
     }
@@ -244,65 +259,76 @@ void plutovg_path_reset(plutovg_path_t* path)
     path->num_curves = 0;
 }
 
-void plutovg_path_add_rect(plutovg_path_t* path, float x, float y, float w, float h)
+void plutovg_path_add_rect(plutovg_path_t* path, double x, double y, double w, double h)
 {
+    double left = x;
+    double top = y;
+    double right = left + w;
+    double bottom = top + h;
+
     plutovg_path_reserve(path, 6 * 2);
-    plutovg_path_move_to(path, x, y);
-    plutovg_path_line_to(path, x + w, y);
-    plutovg_path_line_to(path, x + w, y + h);
-    plutovg_path_line_to(path, x, y + h);
-    plutovg_path_line_to(path, x, y);
+    plutovg_path_move_to(path, left, top);
+    plutovg_path_line_to(path, right, top);
+    plutovg_path_line_to(path, right, bottom);
+    plutovg_path_line_to(path, left, bottom);
+    plutovg_path_line_to(path, left, top);
     plutovg_path_close(path);
 }
 
-void plutovg_path_add_round_rect(plutovg_path_t* path, float x, float y, float w, float h, float rx, float ry)
+#define PATH_KAPPA 0.5522847498
+
+void plutovg_path_add_round_rect(plutovg_path_t* path, double x, double y, double w, double h, double rx, double ry)
 {
-    rx = plutovg_min(rx, w * 0.5f);
-    ry = plutovg_min(ry, h * 0.5f);
-    if(rx == 0.f && ry == 0.f) {
+    double radius_x = plutovg_min(rx, w * 0.5);
+    double radius_y = plutovg_min(ry, h * 0.5);
+    if(radius_x == 0.0 && radius_y == 0.0) {
         plutovg_path_add_rect(path, x, y, w, h);
         return;
     }
 
-    float right = x + w;
-    float bottom = y + h;
+    double left = x;
+    double top = y;
+    double right = left + w;
+    double bottom = top + h;
 
-    float cpx = rx * PLUTOVG_KAPPA;
-    float cpy = ry * PLUTOVG_KAPPA;
+    double cpx = radius_x * PATH_KAPPA;
+    double cpy = radius_y * PATH_KAPPA;
 
     plutovg_path_reserve(path, 6 * 2 + 4 * 4);
-    plutovg_path_move_to(path, x, y+ry);
-    plutovg_path_cubic_to(path, x, y+ry-cpy, x+rx-cpx, y, x+rx, y);
-    plutovg_path_line_to(path, right-rx, y);
-    plutovg_path_cubic_to(path, right-rx+cpx, y, right, y+ry-cpy, right, y+ry);
-    plutovg_path_line_to(path, right, bottom-ry);
-    plutovg_path_cubic_to(path, right, bottom-ry+cpy, right-rx+cpx, bottom, right-rx, bottom);
-    plutovg_path_line_to(path, x+rx, bottom);
-    plutovg_path_cubic_to(path, x+rx-cpx, bottom, x, bottom-ry+cpy, x, bottom-ry);
-    plutovg_path_line_to(path, x, y+ry);
+    plutovg_path_move_to(path, left, top + radius_y);
+    plutovg_path_cubic_to(path, left, top + radius_y - cpy, left + radius_x - cpx, top, left + radius_x, top);
+    plutovg_path_line_to(path, right - radius_x, top);
+    plutovg_path_cubic_to(path, right - radius_x + cpx, top, right, top + radius_y - cpy, right, top + radius_y);
+    plutovg_path_line_to(path, right, bottom - radius_y);
+    plutovg_path_cubic_to(path, right, bottom - radius_y + cpy, right - radius_x + cpx, bottom, right - radius_x, bottom);
+    plutovg_path_line_to(path, left + radius_x, bottom);
+    plutovg_path_cubic_to(path, left + radius_x - cpx, bottom, left, bottom - radius_y + cpy, left, bottom - radius_y);
+    plutovg_path_line_to(path, left, top + radius_y);
     plutovg_path_close(path);
 }
 
-void plutovg_path_add_ellipse(plutovg_path_t* path, float cx, float cy, float rx, float ry)
+void plutovg_path_add_ellipse(plutovg_path_t* path, double cx, double cy, double rx, double ry)
 {
-    float left = cx - rx;
-    float top = cy - ry;
-    float right = cx + rx;
-    float bottom = cy + ry;
+    double center_x = cx;
+    double center_y = cy;
+    double left = center_x - rx;
+    double top = center_y - ry;
+    double right = center_x + rx;
+    double bottom = center_y + ry;
 
-    float cpx = rx * PLUTOVG_KAPPA;
-    float cpy = ry * PLUTOVG_KAPPA;
+    double cpx = rx * PATH_KAPPA;
+    double cpy = ry * PATH_KAPPA;
 
     plutovg_path_reserve(path, 2 * 2 + 4 * 4);
-    plutovg_path_move_to(path, cx, top);
-    plutovg_path_cubic_to(path, cx+cpx, top, right, cy-cpy, right, cy);
-    plutovg_path_cubic_to(path, right, cy+cpy, cx+cpx, bottom, cx, bottom);
-    plutovg_path_cubic_to(path, cx-cpx, bottom, left, cy+cpy, left, cy);
-    plutovg_path_cubic_to(path, left, cy-cpy, cx-cpx, top, cx, top);
+    plutovg_path_move_to(path, center_x, top);
+    plutovg_path_cubic_to(path, center_x + cpx, top, right, center_y - cpy, right, center_y);
+    plutovg_path_cubic_to(path, right, center_y + cpy, center_x + cpx, bottom, center_x, bottom);
+    plutovg_path_cubic_to(path, center_x - cpx, bottom, left, center_y + cpy, left, center_y);
+    plutovg_path_cubic_to(path, left, center_y - cpy, center_x - cpx, top, center_x, top);
     plutovg_path_close(path);
 }
 
-void plutovg_path_add_circle(plutovg_path_t* path, float cx, float cy, float r)
+void plutovg_path_add_circle(plutovg_path_t* path, double cx, double cy, double r)
 {
     plutovg_path_add_ellipse(path, cx, cy, r, r);
 }
@@ -729,10 +755,10 @@ static inline bool parse_arc_flag(const char** begin, const char* end, bool* fla
     return true;
 }
 
-static inline bool parse_path_coordinates(const char** begin, const char* end, float values[6], int offset, int count)
+static inline bool parse_path_coordinates(const char** begin, const char* end, double values[6], int offset, int count)
 {
     for(int i = 0; i < count; i++) {
-        if(!plutovg_parse_number(begin, end, values + offset + i))
+        if(!plutovg_parse_number_d(begin, end, values + offset + i))
             return false;
         plutovg_skip_ws_or_comma(begin, end, NULL);
     }
@@ -747,15 +773,15 @@ bool plutovg_path_parse(plutovg_path_t* path, const char* data, int length)
     const char* it = data;
     const char* end = it + length;
 
-    float values[6];
+    double values[6];
     bool flags[2];
 
-    float start_x = 0;
-    float start_y = 0;
-    float current_x = 0;
-    float current_y = 0;
-    float last_control_x = 0;
-    float last_control_y = 0;
+    double start_x = 0;
+    double start_y = 0;
+    double current_x = 0;
+    double current_y = 0;
+    double last_control_x = 0;
+    double last_control_y = 0;
 
     char command = 0;
     char last_command = 0;
@@ -766,8 +792,18 @@ bool plutovg_path_parse(plutovg_path_t* path, const char* data, int length)
             plutovg_skip_ws(&it, end);
         }
 
-        if(!last_command && !(command == 'M' || command == 'm'))
-            return false;
+        if(!last_command && !(command == 'M' || command == 'm')) {
+            if(!PLUTOVG_IS_ALPHA(command)) {
+                double skipped;
+                if(!plutovg_parse_number_d(&it, end, &skipped))
+                    return false;
+                plutovg_skip_ws_or_comma(&it, end, NULL);
+                continue;
+            }
+
+            plutovg_path_move_to(path, 0.f, 0.f);
+        }
+
         if(command == 'M' || command == 'm') {
             if(!parse_path_coordinates(&it, end, values, 0, 2))
                 return false;

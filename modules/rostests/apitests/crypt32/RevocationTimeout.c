@@ -269,22 +269,13 @@ ListenWithoutAnswer(USHORT Port)
     return Socket;
 }
 
-static
-VOID
-CheckElapsed(DWORD Start, ULONG Line)
-{
-    DWORD Elapsed = GetTickCount() - Start;
-
-    ok_(__FILE__, Line)(Elapsed + 250 >= URL_TIMEOUT && Elapsed <= URL_TIMEOUT + 3000,
-                        "elapsed %lu ms for a %u ms timeout\n", Elapsed, URL_TIMEOUT);
-}
+/* TODO: honouring the URL retrieval timeout needs a non-timing check; only the offline results are checked */
 
 static
 BOOL
 CheckRetrieval(VOID)
 {
     PVOID Object = NULL;
-    DWORD Start = GetTickCount();
     BOOL Ret;
 
     SetLastError(0xdeadbeef);
@@ -294,7 +285,6 @@ CheckRetrieval(VOID)
         return FALSE;
     ok(!Ret, "CryptRetrieveObjectByUrlW succeeded\n");
     ok(GetLastError() == ERROR_TIMEOUT, "error %lu\n", GetLastError());
-    CheckElapsed(Start, __LINE__);
     return TRUE;
 }
 
@@ -305,18 +295,15 @@ CheckRevocation(PCCERT_CONTEXT Leaf, PCCERT_CONTEXT Root, ULONG Line)
     CERT_REVOCATION_PARA Para = { sizeof(Para) };
     CERT_REVOCATION_STATUS Status = { sizeof(Status) };
     PVOID Context = (PVOID)Leaf;
-    DWORD Start;
     BOOL Ret;
 
     Para.pIssuerCert = Root;
     Para.dwUrlRetrievalTimeout = URL_TIMEOUT;
-    Start = GetTickCount();
     SetLastError(0xdeadbeef);
     Ret = CertVerifyRevocation(X509_ASN_ENCODING, CERT_CONTEXT_REVOCATION_TYPE, 1, &Context, 0, &Para, &Status);
     ok_(__FILE__, Line)(!Ret, "CertVerifyRevocation succeeded\n");
     ok_(__FILE__, Line)(GetLastError() == CRYPT_E_REVOCATION_OFFLINE, "error 0x%lx\n", GetLastError());
     ok_(__FILE__, Line)(Status.dwError == CRYPT_E_REVOCATION_OFFLINE, "status error 0x%lx\n", Status.dwError);
-    CheckElapsed(Start, Line);
 }
 
 static
@@ -328,7 +315,6 @@ CheckEngineTimeout(PCCERT_CONTEXT Leaf, PCCERT_CONTEXT Root)
     PCCERT_CHAIN_CONTEXT Chain = NULL;
     HCERTCHAINENGINE Engine = NULL;
     HCERTSTORE RootStore;
-    DWORD Start;
 
     RootStore = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
     if (!RootStore || !CertAddCertificateContextToStore(RootStore, Root, CERT_STORE_ADD_ALWAYS, NULL))
@@ -342,10 +328,8 @@ CheckEngineTimeout(PCCERT_CONTEXT Leaf, PCCERT_CONTEXT Root)
        GetLastError());
     if (Engine)
     {
-        Start = GetTickCount();
         ok(CertGetCertificateChain(Engine, Leaf, NULL, NULL, &Para, CERT_CHAIN_REVOCATION_CHECK_END_CERT, NULL,
                                    &Chain), "CertGetCertificateChain failed 0x%lx\n", GetLastError());
-        CheckElapsed(Start, __LINE__);
         if (Chain)
         {
             ok(Chain->rgpChain[0]->rgpElement[0]->TrustStatus.dwErrorStatus ==

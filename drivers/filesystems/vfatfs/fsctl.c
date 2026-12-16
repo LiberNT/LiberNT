@@ -384,6 +384,8 @@ ReadVolumeLabel(
         ExAcquireResourceExclusiveLite(&DeviceExt->DirResource, TRUE);
         pFcb = vfatOpenRootFCB(DeviceExt);
         ExReleaseResourceLite(&DeviceExt->DirResource);
+        if (pFcb == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
 
         _SEH2_TRY
         {
@@ -1438,6 +1440,8 @@ VfatFileSystemControl(
 
         case IRP_MN_MOUNT_VOLUME:
             Status = VfatMount(IrpContext);
+            if (NT_SUCCESS(Status))
+                ObDereferenceObject(IrpContext->Stack->Parameters.MountVolume.DeviceObject);
             break;
 
         case IRP_MN_VERIFY_VOLUME:

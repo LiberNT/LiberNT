@@ -8,9 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_EndpointSecurity(void);
+extern void func_AsyncCall(void);
 extern void func_CertPrincipal(void);
 extern void func_ClientLocal(void);
 extern void func_ContextBinding(void);
+extern void func_CustomMarshal(void);
 extern void func_EmbeddedPointers(void);
 extern void func_ErrorRecords(void);
 extern void func_InterfaceGroup(void);
@@ -22,9 +25,12 @@ extern void func_TypePickling(void);
 
 const struct test winetest_testlist[] =
 {
+    { "EndpointSecurity", func_EndpointSecurity },
+    { "AsyncCall", func_AsyncCall },
     { "CertPrincipal", func_CertPrincipal },
     { "ClientLocal", func_ClientLocal },
     { "ContextBinding", func_ContextBinding },
+    { "CustomMarshal", func_CustomMarshal },
     { "EmbeddedPointers", func_EmbeddedPointers },
     { "ErrorRecords", func_ErrorRecords },
     { "InterfaceGroup", func_InterfaceGroup },

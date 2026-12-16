@@ -899,6 +899,22 @@ ResolverAllNegative(PRESOLVER_CONFIG Config)
 }
 
 static
+BOOL
+ResolverHasPendingAdapter(PRESOLVER_CONFIG Config)
+{
+    ULONG i;
+
+    for (i = 0; i < Config->ServerCount; i++)
+    {
+        PRESOLVER_SERVER Server = &Config->Servers[i];
+
+        if (Server->Sent && !Server->Failed && !Config->Adapters[Server->Adapter].Negative)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
 DNS_STATUS
 ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options, PDNS_RECORDW *Result)
 {
@@ -1000,6 +1016,11 @@ ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options
                         closesocket(Sockets[0]);
                         closesocket(Sockets[1]);
                         return Negative;
+                    }
+                    if (Round + 1 < DNS_RESOLVER_CORE_ATTEMPTS && !ResolverHasPendingAdapter(Config))
+                    {
+                        Deadline = Now;
+                        break;
                     }
                 }
                 else if (Reply.Status != ERROR_SUCCESS)

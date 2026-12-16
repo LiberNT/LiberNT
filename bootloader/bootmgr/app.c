@@ -86,7 +86,23 @@ BmStartApplication(
         return FALSE;
     }
 
-    if (BcdDevice.Type == BcdDeviceBoot)
+    if (BcdDevice.Ramdisk && BcdDevice.RamdiskPath[0] != UNICODE_NULL)
+    {
+        if (BcdDevice.Type == BcdDeviceBoot)
+        {
+            Image = FsReadImageFile(NULL, BcdDevice.RamdiskPath, Path, &Size);
+        }
+        else if (DkOpenBcdDevice(&BcdDevice, &Device))
+        {
+            Image = FsReadImageFile(&Device, BcdDevice.RamdiskPath, Path, &Size);
+        }
+        else
+        {
+            FwPrint(L"The volume holding %s was not found.\r\n", BcdDevice.RamdiskPath);
+            return FALSE;
+        }
+    }
+    else if (BcdDevice.Type == BcdDeviceBoot)
     {
         Image = FwReadBootFile(Path, &Size);
     }
@@ -119,9 +135,10 @@ BmStartApplication(
 
     if (NtHeaders->OptionalHeader.Subsystem == FwApplicationSubsystem)
     {
-        if (!NT_SUCCESS(RtlStringCchPrintfW(Options, RTL_NUMBER_OF(Options), L"%s %s %s%lu%s%s%s",
+        if (!NT_SUCCESS(RtlStringCchPrintfW(Options, RTL_NUMBER_OF(Options), L"%s %s %s%lu%s%s%s%s",
                                             Entry->Id, StorePath, BM_STARTUP_OPTION, Startup->Profile,
                                             Startup->UndoUpdate ? L" " BM_UNDO_UPDATE_OPTION : L"",
+                                            Startup->LastStartFailed ? L" " BM_LAST_START_FAILED_OPTION : L"",
                                             Entry->EditedOptions ? L" " BM_LOAD_OPTIONS_PREFIX : L"",
                                             Entry->EditedOptions ? Entry->EditedOptions : L"")))
         {

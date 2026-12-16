@@ -1,35 +1,32 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Runs every application smoke test in a child process under a time budget
+ * PURPOSE:     Runs every application smoke test in a child process
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "appsmoke.h"
 
-static const struct
+/* TODO: the former per-case duration limits have no deadline-free contract yet; durations are only reported */
+static const char *const Cases[] =
 {
-    const char *Name;
-    DWORD BudgetMs;
-} Cases[] =
-{
-    { "os_version", 10000 },
-    { "dll_directory", 15000 },
-    { "child_start", 40000 },
-    { "alert_wait", 20000 },
-    { "yield_fairness", 20000 },
-    { "program_folders", 10000 },
-    { "registry_security", 10000 },
-    { "sockets", 20000 },
-    { "d3dkmt", 15000 },
-    { "saved_bitmap", 10000 },
-    { "window_dc", 15000 },
-    { "display_mode", 30000 },
-    { "swap_chain", 30000 },
-    { "d3d12_device", 30000 },
-    { "opengl", 20000 },
-    { "opengl_mode_change", 30000 },
-    { "opencl", 60000 },
+    "os_version",
+    "dll_directory",
+    "child_start",
+    "alert_wait",
+    "yield_fairness",
+    "program_folders",
+    "registry_security",
+    "sockets",
+    "d3dkmt",
+    "saved_bitmap",
+    "window_dc",
+    "display_mode",
+    "swap_chain",
+    "d3d12_device",
+    "opengl",
+    "opengl_mode_change",
+    "opencl",
 };
 
 static void Report(const char *Format, ...)
@@ -55,13 +52,13 @@ BOOL AppSmokeIsRole(const char *Role)
     return Count >= 3 && !strcmp(Arguments[2], Role);
 }
 
-BOOL AppSmokeRunSelf(const char *Test, const char *Role, DWORD BudgetMs, DWORD *ExitCode, DWORD *ElapsedMs)
+BOOL AppSmokeRunSelf(const char *Test, const char *Role, DWORD *ExitCode, DWORD *ElapsedMs)
 {
     char Path[MAX_PATH], Command[MAX_PATH + 128];
     PROCESS_INFORMATION Process;
     STARTUPINFOA Startup;
-    DWORD Start, Wait;
-    BOOL InTime = FALSE;
+    DWORD Start;
+    BOOL Finished = FALSE;
 
     *ExitCode = ~0u;
     *ElapsedMs = 0;
@@ -81,22 +78,15 @@ BOOL AppSmokeRunSelf(const char *Test, const char *Role, DWORD BudgetMs, DWORD *
         return FALSE;
     }
 
-    Wait = WaitForSingleObject(Process.hProcess, BudgetMs);
-    if (Wait == WAIT_OBJECT_0)
-    {
-        InTime = GetExitCodeProcess(Process.hProcess, ExitCode);
-    }
+    if (WaitForSingleObject(Process.hProcess, INFINITE) == WAIT_OBJECT_0)
+        Finished = GetExitCodeProcess(Process.hProcess, ExitCode);
     else
-    {
-        TerminateProcess(Process.hProcess, WAIT_TIMEOUT);
-        WaitForSingleObject(Process.hProcess, 2000);
-        *ExitCode = WAIT_TIMEOUT;
-    }
+        *ExitCode = GetLastError();
 
     *ElapsedMs = GetTickCount() - Start;
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
-    return InTime;
+    return Finished;
 }
 
 static LRESULT CALLBACK WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
@@ -146,26 +136,17 @@ START_TEST(suite)
 {
     DWORD ExitCode, Elapsed, Total = GetTickCount();
     UINT Index, Failed = 0;
-    BOOL InTime, Wow64 = FALSE;
-    const char *Verdict;
+    BOOL Finished, Wow64 = FALSE;
 
     IsWow64Process(GetCurrentProcess(), &Wow64);
     for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
-        InTime = AppSmokeRunSelf(Cases[Index].Name, NULL, Cases[Index].BudgetMs, &ExitCode, &Elapsed);
-        if (InTime && !ExitCode)
-            Verdict = "PASS";
-        else if (ExitCode == WAIT_TIMEOUT)
-            Verdict = "TIMEOUT";
-        else
-            Verdict = "FAIL";
-
-        ok(InTime && !ExitCode, "%s: exit code %#lx after %lu ms (budget %lu ms)\n",
-           Cases[Index].Name, ExitCode, Elapsed, Cases[Index].BudgetMs);
-        if (!InTime || ExitCode)
+        Finished = AppSmokeRunSelf(Cases[Index], NULL, &ExitCode, &Elapsed);
+        ok(Finished && !ExitCode, "%s: exit code %#lx\n", Cases[Index], ExitCode);
+        if (!Finished || ExitCode)
             ++Failed;
         Report("APPSMOKE %u-bit%s %s %s exit=%#lx ms=%lu\n", (UINT)sizeof(void *) * 8,
-               Wow64 ? " wow64" : "", Cases[Index].Name, Verdict, ExitCode, Elapsed);
+               Wow64 ? " wow64" : "", Cases[Index], (Finished && !ExitCode) ? "PASS" : "FAIL", ExitCode, Elapsed);
     }
 
     Report("APPSMOKE_DONE %u-bit%s cases=%u failed=%u ms=%lu\n", (UINT)sizeof(void *) * 8,

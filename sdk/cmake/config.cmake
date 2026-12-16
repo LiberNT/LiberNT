@@ -215,7 +215,7 @@ cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "ENABLE_MESA_LLVMPIPE" OFF)
 
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
-(litehtml, plutovg, lunasvg and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
+(litehtml and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
 
 # TODO: build the Linux GPU renderer for riscv64
 cmake_dependent_option(ENABLE_LXGPU
@@ -259,9 +259,22 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARC
     set(_mesa_gallium_source_arch TRUE)
 endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
-                       "Build the Mesa Gallium OpenGL ICD from source" ON
-                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+                       "Build the Mesa Gallium OpenGL ICD from source" OFF
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT CMAKE_BUILD_TYPE STREQUAL Release" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
+# The Basic Render adapter names these as its Direct3D drivers: without them a WARP device cannot be created.
+cmake_dependent_option(MESA_SOFTGPU_D3D
+                       "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
+set(_mesa_softgpu_d3d_from_source FALSE)
+if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)) AND
+   EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
+    set(_mesa_softgpu_d3d_from_source TRUE)
+endif()
+# TODO: images built with neither option have no WARP device
+cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
+                       "Package softgpud3d.dll, the Basic Render Direct3D 10/11 driver, from the LiberNT release payload instead of building it" ON
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
@@ -276,6 +289,11 @@ cmake_dependent_option(ENABLE_RDPSERVER
 cmake_dependent_option(RDPSERVER_FROM_SOURCE
                        "Build OpenSSL and FreeRDP from the openssl and freerdp feeds instead of using the LiberNT release payload." OFF
                        "ENABLE_RDPSERVER" OFF)
+
+# TODO: build WinUI 3; its compositor, input and messaging libraries have no LiberNT version
+cmake_dependent_option(ENABLE_WINUI
+                       "Whether to take the WinUI 3 source from the winui feed; nothing is built from it yet" OFF
+                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64" OFF)
 
 cmake_dependent_option(ENABLE_DXILCONV
                        "Build dxilconv.dll, the DXBC to DXIL converter of the Direct3D 12 runtime, from the dxc feed" ON

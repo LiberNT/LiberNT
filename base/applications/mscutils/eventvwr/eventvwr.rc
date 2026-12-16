@@ -40,6 +40,26 @@ IDI_NEXT ICON "res/next_event.ico"
 IDI_PREV ICON "res/prev_event.ico"
 IDI_COPY ICON "res/copy.ico"
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_OPEN_EVENTLOG, "folder_open_16_regular\0",
+    IDM_SAVE_EVENTLOG, "save_16_regular\0",
+    IDM_CLOSE_EVENTLOG, "dismiss_16_regular\0",
+    IDM_CLEAR_EVENTS, "eraser_20_regular\0",
+    IDM_RENAME_EVENTLOG, "rename_16_regular\0",
+    IDM_EVENTLOG_SETTINGS, "settings_16_regular\0",
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_LIST_NEWEST, "arrow_sort_down_16_regular\0",
+    IDM_LIST_OLDEST, "arrow_sort_up_16_regular\0",
+    IDM_EVENT_DETAILS, "text_bullet_list_square_16_regular\0",
+    IDM_REFRESH, "arrow_clockwise_16_regular\0",
+    IDM_EVENT_DETAILS_VIEW, "panel_bottom_20_regular\0",
+    IDM_LIST_GRID_LINES, "border_all_16_regular\0",
+    IDM_SAVE_SETTINGS, "save_edit_20_regular\0",
+    IDM_HELP, "question_circle_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 
