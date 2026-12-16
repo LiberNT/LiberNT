@@ -268,7 +268,6 @@ static const CATEGORY_RULE Rules[] =
     { "mmdevapi_winetest", "*", "audio:coreaudio" },
     { "dmusic_winetest", "*", "audio:dsound" },
     { "dsound_winetest", "*", "audio:dsound" },
-    { "mmixer_test", "*", "audio:winmm" },
     { "winmm_winetest", "*", "audio:winmm" },
     { "atl100_winetest", "*", "com:atl" },
     { "atl80_winetest", "*", "com:atl" },

@@ -4,7 +4,6 @@ list(APPEND SOURCE
     pnp_list_manager.c
     pnp_list_lock.c
     pnp.c
-    services.c
     audiosrv.h)
 
 add_executable(audiosrv ${SOURCE} audiosrv.rc)
