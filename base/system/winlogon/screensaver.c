@@ -254,6 +254,33 @@ InitializeScreenSaver(
 }
 
 
+/* An upgrade keeps the choice of logon.scr, which is gone. The blank screen saver takes its place. */
+static
+VOID
+ReplaceRetiredScreenSaver(
+    _In_ HKEY CurrentUser,
+    _Inout_updates_(Count) PWSTR Path,
+    _In_ SIZE_T Count)
+{
+    PWSTR Name = wcsrchr(Path, L'\\');
+    HKEY Key;
+
+    Name = Name ? Name + 1 : Path;
+    if (_wcsicmp(Name, L"logon.scr") != 0 || Count - (Name - Path) < ARRAYSIZE(L"scrnsave.scr") ||
+        GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+    {
+        return;
+    }
+    wcscpy(Name, L"scrnsave.scr");
+
+    if (RegOpenKeyExW(CurrentUser, L"Control Panel\\Desktop", 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        RegSetValueExW(Key, L"SCRNSAVE.EXE", 0, REG_SZ, (PBYTE)Path, (DWORD)(wcslen(Path) + 1) * sizeof(WCHAR));
+        RegCloseKey(Key);
+    }
+}
+
+
 VOID
 StartScreenSaver(
     IN PWLSESSION Session)
@@ -322,6 +349,7 @@ StartScreenSaver(
         goto cleanup;
     }
 
+    ReplaceRetiredScreenSaver(hCurrentUser, szApplicationName, ARRAYSIZE(szApplicationName));
     wsprintfW(szCommandLine, L"%s /s", szApplicationName);
     TRACE("WL: Executing %S\n", szCommandLine);
 

@@ -45,13 +45,23 @@ FindWindowOfProcess(HWND Window, LPARAM Parameter)
 static BOOL
 WaitAndDispatch(HANDLE Process)
 {
+    DWORD Wait = MsgWaitForMultipleObjects(1, &Process, FALSE, INFINITE, QS_ALLINPUT);
     MSG Message;
 
-    if (MsgWaitForMultipleObjects(1, &Process, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0)
+    if (Wait != WAIT_OBJECT_0 && Wait != WAIT_OBJECT_0 + 1)
+        ok(FALSE, "waiting returned %lu, error %lu\n", Wait, GetLastError());
+    if (Wait != WAIT_OBJECT_0 + 1)
         return FALSE;
     while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
         DispatchMessageW(&Message);
     return TRUE;
+}
+
+static VOID
+StopSaver(HANDLE Process)
+{
+    TerminateProcess(Process, 0);
+    CloseHandle(Process);
 }
 
 /* Every window the process shows wakes this thread, and so does the end of the process. */
@@ -73,8 +83,16 @@ StartSaver(PCWSTR Arguments, HWND Parent, PCWSTR Class, PHANDLE Process)
     Search.Process = Information.dwProcessId;
     Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, HandleEvent, Search.Process, 0, WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
-    ResumeThread(Information.hThread);
+    Success = Hook && ResumeThread(Information.hThread) != (DWORD)-1;
+    ok(Success, "%ls did not start, error %lu\n", Command, GetLastError());
     CloseHandle(Information.hThread);
+    if (!Success)
+    {
+        if (Hook)
+            UnhookWinEvent(Hook);
+        StopSaver(Information.hProcess);
+        return NULL;
+    }
     do
     {
         if (Parent)
@@ -85,6 +103,11 @@ StartSaver(PCWSTR Arguments, HWND Parent, PCWSTR Class, PHANDLE Process)
     while (!Search.Window && WaitAndDispatch(Information.hProcess));
     UnhookWinEvent(Hook);
     ok(Search.Window != NULL, "'%ls' shows no window of class %ls\n", Arguments, Class);
+    if (!Search.Window)
+    {
+        StopSaver(Information.hProcess);
+        return NULL;
+    }
     *Process = Information.hProcess;
     return Search.Window;
 }
@@ -97,7 +120,7 @@ CheckExit(HANDLE Process, PCSTR Reason)
     while (WaitAndDispatch(Process));
     GetExitCodeProcess(Process, &Code);
     ok(Code == 1, "%s: the screen saver returned %lu\n", Reason, Code);
-    CloseHandle(Process);
+    StopSaver(Process);
 }
 
 static VOID
