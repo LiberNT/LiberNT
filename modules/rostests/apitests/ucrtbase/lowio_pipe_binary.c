@@ -42,6 +42,12 @@ START_TEST(lowio_pipe_binary)
     Result = _close(Fds[1]);
     ok(Result == 0, "write close failed\n");
     ok(errno == 7, "write close errno %d\n", errno);
+    if (Result != 0)
+    {
+        /* With the write end still open the reads below would block. */
+        _close(Fds[0]);
+        return;
+    }
 
     memset(Buffer, 0x55, sizeof(Buffer));
     Count = _read(Fds[0], Buffer, 2);
