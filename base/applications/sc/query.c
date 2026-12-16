@@ -85,6 +85,9 @@ EnumServices(ENUM_SERVICE_STATUS_PROCESS **pServiceStatus,
     DWORD NumServices = 0;
     BOOL Ret;
 
+    /* No results are returned unless the enumeration succeeds */
+    *pServiceStatus = NULL;
+
     hSCManager = OpenSCManager(NULL,
                                NULL,
                                SC_MANAGER_ENUMERATE_SERVICE);
@@ -109,6 +112,7 @@ EnumServices(ENUM_SERVICE_STATUS_PROCESS **pServiceStatus,
         if ((Ret == 0) && (GetLastError() != ERROR_MORE_DATA))
         {
             ReportLastError();
+            CloseServiceHandle(hSCManager);
             return 0;
         }
 
@@ -119,29 +123,46 @@ EnumServices(ENUM_SERVICE_STATUS_PROCESS **pServiceStatus,
                       HeapAlloc(GetProcessHeap(),
                                 0,
                                 dwBufferSize);
-    if (*pServiceStatus != NULL)
+    if (*pServiceStatus == NULL)
     {
-        if (EnumServicesStatusEx(hSCManager,
-                                 SC_ENUM_PROCESS_INFO,
-                                 dwServiceType,
-                                 dwServiceState,
-                                 (LPBYTE)*pServiceStatus,
-                                 dwBufferSize,
-                                 &BytesNeeded,
-                                 &NumServices,
-                                 &ResumeHandle,
-                                 pszGroupName))
-        {
-            CloseServiceHandle(hSCManager);
-            return NumServices;
-        }
+        ReportLastError();
+        CloseServiceHandle(hSCManager);
+        return 0;
     }
 
-    ReportLastError();
-    if (*pServiceStatus)
+    if (!EnumServicesStatusEx(hSCManager,
+                              SC_ENUM_PROCESS_INFO,
+                              dwServiceType,
+                              dwServiceState,
+                              (LPBYTE)*pServiceStatus,
+                              dwBufferSize,
+                              &BytesNeeded,
+                              &NumServices,
+                              &ResumeHandle,
+                              pszGroupName))
+    {
+        /* The enumeration failed, possibly with a partial reply.
+           Discard the partial results instead of returning a count
+           for a buffer the caller no longer owns. Report the error
+           before anything can clobber it. */
+        ReportLastError();
         HeapFree(GetProcessHeap(), 0, *pServiceStatus);
+        *pServiceStatus = NULL;
+        CloseServiceHandle(hSCManager);
+        return 0;
+    }
 
     CloseServiceHandle(hSCManager);
+
+    if (NumServices == 0)
+    {
+        /* An empty enumeration is not an error, but there is nothing
+           to return. Release the buffer here: the caller leaves the
+           result alone when the count is zero. */
+        HeapFree(GetProcessHeap(), 0, *pServiceStatus);
+        *pServiceStatus = NULL;
+        return 0;
+    }
 
     return NumServices;
 }
