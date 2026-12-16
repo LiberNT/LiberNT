@@ -38,8 +38,17 @@ static inline int StartLowioWorkDir(char *Original, size_t OriginalSize)
 
 static inline void EndLowioWorkDir(const char *Original)
 {
-    _chdir(Original);
-    RemoveDirectoryA(LowioWorkDir);
+    int RestoreResult = _chdir(Original);
+    int Removed;
+    DWORD RemoveError;
+
+    ok(RestoreResult == 0, "failed to restore the original working directory\n");
+    if (RestoreResult != 0)
+        return;
+    Removed = RemoveDirectoryA(LowioWorkDir);
+    RemoveError = GetLastError();
+    ok(Removed, "failed to remove the fixture directory, error %lu\n",
+       (unsigned long)RemoveError);
 }
 
 #endif
