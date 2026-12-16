@@ -1565,7 +1565,8 @@ PLX_CRED LxProcessCred(_In_ PLX_PROCESS Process);
 VOID LxCredSave(_In_ PLX_PROCESS Process, _Out_ PLX_CRED_SAVE Save);
 VOID LxCredFixSetuid(_Inout_ PLX_PROCESS Process, _In_ PLX_CRED_SAVE Old, _In_ BOOLEAN FileSystem);
 VOID LxCredCommit(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old);
-ULONG LxCredExec(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old, _In_ PLX_FILE_CAPS FileCaps);
+ULONG LxCredExec(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old, _In_ PLX_FILE_CAPS FileCaps,
+                 _In_ BOOLEAN PtraceUnsafe);
 BOOLEAN LxCredRootOwnsNs(_In_ PLX_PROCESS Process, _In_ ULONG RootId);
 LONG LxCredSetCapabilities(_Inout_ PLX_PROCESS Process, _In_ ULONG64 Effective, _In_ ULONG64 Permitted,
                            _In_ ULONG64 Inheritable);
@@ -1719,6 +1720,7 @@ BOOLEAN LxPtraceSeccompSuspended(_In_ PLX_THREAD Thread);
 VOID LxPtraceThreadExit(_In_ PLX_THREAD Thread);
 VOID LxPtraceTracerExit(_In_ PLX_PROCESS Tracer);
 BOOLEAN LxPtraceTracedBy(_In_ PLX_PROCESS Process, _In_ PLX_PROCESS Tracer);
+BOOLEAN LxPtraceExecUnsafe(_In_ PLX_PROCESS Process, _In_ PLX_THREAD Thread);
 BOOLEAN LxPtraceWaitFind(_In_ PLX_PROCESS Tracer, _In_ ULONG Type, _In_ ULONG Id, _In_opt_ PLX_PROCESS PidfdTarget,
                          _In_ ULONG Options, _In_ BOOLEAN Consume, _Out_ PULONG Tid, _Out_ PLONG Status, _Out_ PULONG Uid,
                          _Out_ PBOOLEAN Trapped, _Inout_ PBOOLEAN Any);
