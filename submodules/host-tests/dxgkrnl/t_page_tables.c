@@ -228,6 +228,43 @@ TestClear(VOID)
     }
 }
 
+/* A flush of another thread: it needs the flush mutex, places the table and writes an entry */
+static VOID
+OtherFlush(VOID)
+{
+    OtherWaits = FlushOwners != 0;
+    if (OtherWaits)
+        return;
+    FlushOwners = 1;
+    HOST_CHECK(DxgkGpuVaPlacePendingPageTables(&Adapter, &Process, &Device) == STATUS_SUCCESS);
+    ((PULONGLONG)Shared->KernelVa)[3] = 0x1234;
+    FlushOwners = 0;
+}
+
+static VOID
+TestContextCreation(VOID)
+{
+    static DXGKRNL_MINIPORT_CONTEXT Miniport;
+
+    Shared = Create(1, PlaceMapped);
+    Miniport.InitData.s.Version = DXGKDDI_INTERFACE_VERSION;
+    Miniport.InitData.s.DxgkDdiBuildPagingBuffer = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiGetRootPageTableSize = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiSetRootPageTable = (PVOID)&Device;
+    Adapter.MiniportContext = &Miniport;
+    Process.hMiniportProcess = &Device;
+    Process.hRootPageTable = Shared;
+    Process.RootPageTableEntries = Shared->EntryCount;
+    Process.RootPageTableProgrammed = TRUE;
+    RacingPoint = OtherFlush;
+    HOST_CHECK(DxgkGpuVaPreparePageTable(&Adapter, &Process, &Device) == STATUS_SUCCESS);
+    if (OtherWaits)
+        OtherFlush();
+    HOST_CHECK_MSG(Maps == 1, "a table is placed %u times while another thread updates it", Maps);
+    HOST_CHECK_MSG(((PULONGLONG)Shared->KernelVa)[3] == 0x1234, "the entry written by the other flush is gone");
+    Delete(Shared);
+}
+
 static VOID
 TestContention(VOID)
 {
@@ -259,6 +296,7 @@ int
 main(void)
 {
     TestClear();
+    TestContextCreation();
     TestContention();
     return HOST_CHECK_DONE();
 }
