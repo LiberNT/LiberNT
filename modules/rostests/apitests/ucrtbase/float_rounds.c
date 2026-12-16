@@ -47,11 +47,19 @@ static void CheckControlRound(unsigned int ControlMode, int ExpectedValue)
 {
     char Label[80];
     unsigned int Previous;
+    int Error;
+    unsigned long DosError;
 
     sprintf(Label, "controlfp rounding mode 0x%x", ControlMode);
+    ResetState();
     Previous = _controlfp(ControlMode, _MCW_RC);
-    ok((Previous & _MCW_RC) != 0xffffffffu, "%s control query returned 0x%lx\n",
-       Label, (unsigned long)Previous);
+    Error = errno;
+    DosError = (unsigned long)_doserrno;
+    ok((Previous & _MCW_RC) == ControlMode,
+       "%s control state 0x%lx missing rounding bits 0x%lx\n",
+       Label, (unsigned long)Previous, (unsigned long)ControlMode);
+    ok(Error == 7, "%s controlfp errno is %d, expected 7\n", Label, Error);
+    ok(DosError == 7, "%s controlfp doserrno is %lu, expected 7\n", Label, DosError);
     CheckRoundValue(Label, ExpectedValue, (int)ControlMode);
 }
 
