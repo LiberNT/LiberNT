@@ -6589,7 +6589,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         case DWM_DX_SURFACE_UPDATE_GDI:
         {
             PPDEVOBJ ppdev;
-            RECT DirtyRect;
+            RECTL SurfaceBounds = {0, 0, Entry->Redirect.cx, Entry->Redirect.cy};
+            RECTL Dirty;
 
             if (IntCompositionHasNoRedirectionBitmap(TopWnd))
                 return STATUS_NOT_SUPPORTED;
@@ -6597,40 +6598,34 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Request.UpdateId != Entry->Redirect.GdiIssuedUpdateId ||
                 Request.UpdateId <= Entry->Redirect.GdiConsumedUpdateId ||
                 Entry->Redirect.GdiAdmittedUpdateId == Request.UpdateId ||
-                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId ||
-                Request.UpdateRect.left < Entry->Redirect.rcClient.left ||
-                Request.UpdateRect.top < Entry->Redirect.rcClient.top ||
-                Request.UpdateRect.right > Entry->Redirect.rcClient.right ||
-                Request.UpdateRect.bottom > Entry->Redirect.rcClient.bottom ||
-                Request.UpdateRect.left >= Request.UpdateRect.right ||
-                Request.UpdateRect.top >= Request.UpdateRect.bottom)
+                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId)
             {
                 return STATUS_INVALID_PARAMETER;
             }
-            DirtyRect.left = Request.UpdateRect.left;
-            DirtyRect.top = Request.UpdateRect.top;
-            DirtyRect.right = Request.UpdateRect.right;
-            DirtyRect.bottom = Request.UpdateRect.bottom;
-            if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
-                                                  &DirtyRect, 1, NULL, 0))
+            /* Windows 11 accepts every rectangle, also an empty one or one outside the window */
+            if (RECTL_bIntersectRect(&Dirty, &Request.UpdateRect, &SurfaceBounds))
             {
-                return STATUS_UNSUCCESSFUL;
+                if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
+                                                      (const RECT *)&Dirty, 1, NULL, 0))
+                {
+                    return STATUS_UNSUCCESSFUL;
+                }
+                ppdev = IntCompositionLockDevice();
+                if (ppdev == NULL)
+                    return STATUS_DEVICE_NOT_READY;
+                IntCompositionDamageBacking(Entry->Redirect.psurf, &Dirty);
+                IntCompositionUnlockDevice(ppdev);
+                InterlockedExchange(&Entry->BackingDrawn, TRUE);
+                if (Dirty.left <= Entry->Redirect.rcClient.left &&
+                    Dirty.top <= Entry->Redirect.rcClient.top &&
+                    Dirty.right >= Entry->Redirect.rcClient.right &&
+                    Dirty.bottom >= Entry->Redirect.rcClient.bottom)
+                {
+                    InterlockedExchange(&Entry->BackComplete, TRUE);
+                }
+                Entry->Damaged = TRUE;
             }
-            ppdev = IntCompositionLockDevice();
-            if (ppdev == NULL)
-                return STATUS_DEVICE_NOT_READY;
-            IntCompositionDamageBacking(Entry->Redirect.psurf, &Request.UpdateRect);
-            IntCompositionUnlockDevice(ppdev);
             Entry->Redirect.GdiPublishedUpdateId = Request.UpdateId;
-            InterlockedExchange(&Entry->BackingDrawn, TRUE);
-            if (Request.UpdateRect.left == Entry->Redirect.rcClient.left &&
-                Request.UpdateRect.top == Entry->Redirect.rcClient.top &&
-                Request.UpdateRect.right == Entry->Redirect.rcClient.right &&
-                Request.UpdateRect.bottom == Entry->Redirect.rcClient.bottom)
-            {
-                InterlockedExchange(&Entry->BackComplete, TRUE);
-            }
-            Entry->Damaged = TRUE;
             IntCompositionMarkDamage(FALSE);
             break;
         }
