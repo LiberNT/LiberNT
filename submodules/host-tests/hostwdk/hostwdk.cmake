@@ -20,7 +20,7 @@ function(hostwdk_flags TARGET)
         "SHELL:-iquote ${Root}"
         "SHELL:-idirafter ${Root}/sdk/include/ddk" "SHELL:-idirafter ${Root}/sdk/include/psdk"
         "SHELL:-idirafter ${Root}/sdk/include/libernt" "SHELL:-idirafter ${Root}/sdk/include"
-        "SHELL:-idirafter ${Root}/sdk/include/ndk")
+        "SHELL:-idirafter ${Root}/sdk/include/ndk" "SHELL:-idirafter ${Root}/sdk/include/vcruntime")
 endfunction()
 
 add_library(hostwdk_rt OBJECT ${HOSTWDK_DIR}/hostrt.c)

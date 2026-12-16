@@ -24,39 +24,16 @@ host_c_test(NAME i8042.connect_publication SOURCE t_connect_publication.c)
 host_c_test(NAME i8042.mouse_partial SOURCE t_mouse_partial.c)
 host_c_test(NAME i8042.mouse_reset_race SOURCE t_mouse_reset_race.c)
 host_c_test(NAME i8042.mouse_dpc_concurrent SOURCE t_mouse_dpc_concurrent.c LIBS pthread TIMEOUT 20)
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME input.class_cancelled_read
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/class-cancelled-read-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.kbdclass_failed_add
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kbdclass-failed-add-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.kbdclass_wake
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kbdclass-wake-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.kbdhid_consumed
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kbdhid-consumed-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.kbdhid_repeat_stop
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kbdhid-repeat-stop-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.mouclass_failed_add
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mouclass-failed-add-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.mouclass_wake
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mouclass-wake-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.hid_failed_report
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hid-failed-report-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.hid_read_stop
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hid-read-stop-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.hid_create_status
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hid-create-status-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME input.hid_wake
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hidclass-wake-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME input.kbdhid_consumed SOURCE t_kbdhid_consumed.c OPTIONS -ftrivial-auto-var-init=pattern)
+host_c_test(NAME input.kbdhid_repeat_stop SOURCE t_kbdhid_repeat_stop.c)
+host_c_test(NAME input.hid_create_status SOURCE t_hid_create_status.c)
+host_c_test(NAME input.hid_create_status_mouse SOURCE t_hid_create_status.c DEFINES HID_MOUSE)
+host_c_test(NAME input.hid_failed_report SOURCE t_hid_failed_report.c)
+host_c_test(NAME input.hid_read_stop SOURCE t_hid_read_stop.c LIBS pthread TIMEOUT 30)
+host_c_test(NAME input.kbdclass_wake SOURCE t_class_wake.c)
+host_c_test(NAME input.mouclass_wake SOURCE t_class_wake.c DEFINES CLASS_MOUSE)
+host_c_test(NAME input.kbdclass_failed_add SOURCE t_class_failed_add.c)
+host_c_test(NAME input.mouclass_failed_add SOURCE t_class_failed_add.c DEFINES CLASS_MOUSE)
+host_c_test(NAME input.class_cancelled_read SOURCE t_class_cancelled_read.c)
+host_c_test(NAME input.class_cancelled_read_mouse SOURCE t_class_cancelled_read.c DEFINES CLASS_MOUSE)
+host_c_test(NAME input.hid_wake SOURCE t_hidclass_wake.c)

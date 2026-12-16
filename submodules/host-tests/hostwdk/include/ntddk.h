@@ -4,8 +4,8 @@
  * PURPOSE:     Host stand-in for ntddk.h
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#ifndef _NTDDK_
-#define _NTDDK_
+#ifndef _HOSTWDK_NTDDK_H
+#define _HOSTWDK_NTDDK_H
 #include <wdm.h>
 #include <ntddk_host.h>
 #endif
