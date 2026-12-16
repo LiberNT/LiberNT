@@ -6,6 +6,7 @@
 
 import argparse
 import csv
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +21,9 @@ parser.add_argument("--cmake", default="cmake")
 parser.add_argument("--windows-msi", type=Path, help="Only test AppSearch on a built MSI containing all three drivers")
 parser.add_argument("--upgrade-msis", type=Path, nargs=2, metavar=("OLD", "NEW"),
                     help="Check driver ownership across two built packages with msiinfo")
+parser.add_argument("--lifecycle", nargs=7,
+                    metavar=("FORMAT", "FIRST_ZIP", "NEXT_ZIP", "BEFORE", "INSTALLED", "UPGRADED", "REMOVED"),
+                    help="Compare payloads with four driver sha256sum manifests from a guest")
 args = parser.parse_args()
 root = args.root.resolve()
 sys.dont_write_bytecode = True
@@ -91,9 +95,42 @@ def check_upgrade(old, new):
     locators = {row["Signature_"]: row["ComponentId"] for row in rows(new, "CompLocator") if row["Type"] == "1"}
     searches = rows(new, "AppSearch")
     for name in ("softgpud3d.dll", "softgpud3d12.dll"):
+        check(previous[name] == current[name], f"Changed component ID for {name} on upgrade")
         owners = {locators[row["Signature_"]] for row in searches
                   if row["Property"] == Path(name).stem + "_owned"}
-        check(owners == {previous[name], current[name]}, f"Wrong upgrade owners for {name}: {owners}")
+        check(owners == {previous[name]}, f"Wrong upgrade owners for {name}: {owners}")
+
+
+def check_lifecycle(initial_format, first, second, before, installed, upgraded, removed):
+    legacy = "mesa_llvmpipe.dll"
+    current = "mesa_gallium.dll"
+    drivers = (legacy, "softgpud3d.dll", "softgpud3d12.dll")
+
+    def snapshot(path):
+        files = {}
+        for line in Path(path).read_text().splitlines():
+            digest, filename = line.split(maxsplit=1)
+            name = Path(filename.replace("\\", "/")).name.lower()
+            check(name in (*drivers, current) and name not in files, f"Unexpected entry in {path}: {line}")
+            check(len(digest) == 64 and len(bytes.fromhex(digest)) == 32, f"Invalid SHA-256 in {path}")
+            files[name] = digest.lower()
+        return files
+
+    image = snapshot(before)
+    check(initial_format in ("legacy", "current"), "Expected legacy or current as the first package format")
+    check(not image or (initial_format == "current" and set(image) == {current, "softgpud3d.dll"}),
+          "Expected a clean image or the mixed WGL and D3D11 fixture")
+    first_icd = legacy if initial_format == "legacy" else current
+    for payload, manifest, icd in ((first, installed, first_icd), (second, upgraded, current)):
+        actual = snapshot(manifest)
+        expected = image.copy()
+        with zipfile.ZipFile(payload) as archive:
+            for name in drivers:
+                target = icd if name == legacy else name
+                digest = hashlib.sha256(archive.read("system32/" + name)).hexdigest()
+                expected.setdefault(target, digest)
+        check(actual == expected, f"Wrong installed driver contents in {manifest}")
+    check(snapshot(removed) == image, "Uninstall did not restore the original driver set and contents")
 
 
 def check_registry():
@@ -218,16 +255,19 @@ def check_installer(work, payload):
                 stem = Path(name).stem
                 check(any("Signature" in q and name in q and stem + "_found" in q for q in queries), name)
                 check([stem + "_found", "", "[System64Folder]", "0"] in locator[3:], name)
-                signatures = {stem + "_owned": identities[arch, name]}
+                guid = identities[arch, name]
                 if name in previous:
-                    signatures[stem + "_owned_legacy"] = previous[name]
-                for signature, guid in signatures.items():
-                    check(any(f"VALUES ('{signature}', '{{{guid}}}', 1)" in q for q in queries), name)
-                    check(any(f"VALUES ('{stem}_owned', '{signature}')" in q for q in queries), name)
+                    check(guid == previous[name], f"Legacy ID changed for {name}")
+                check(any(f"VALUES ('{stem}_owned', '{{{guid}}}', 1)" in q for q in queries), name)
+                check(any(f"VALUES ('{stem}_owned', '{stem}_owned')" in q for q in queries), name)
                 condition = f"NOT {stem}_found OR {stem}_owned"
                 check(any(condition in q and f"'{components[name]}'" in q for q in queries), name)
-    check(len(set(identities.values())) == len(drivers) * len(msi.MSI_ARCH), "Driver component GUID collision")
+    check(len(set(identities.values())) == len(previous) + len(msi.MSI_ARCH), "Driver component GUID collision")
 
+
+if args.lifecycle:
+    check_lifecycle(*args.lifecycle)
+    sys.exit(0)
 
 if args.upgrade_msis:
     check_upgrade(*args.upgrade_msis)

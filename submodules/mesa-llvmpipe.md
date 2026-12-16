@@ -63,10 +63,10 @@ Newly generated MSIs install the prebuilt WGL ICD as `mesa_gallium.dll`
 and leave the operating system's BasicRender registrations intact. The
 installer checks `mesa_gallium.dll`, `softgpud3d.dll` and
 `softgpud3d12.dll` independently.
-It preserves existing image drivers and installs missing drivers. For
-Direct3D, AppSearch checks both the per-architecture component ID and
-the ID used by older packages that shipped `mesa_llvmpipe.dll`. This
-identifies package-owned files before the old product is removed.
+It preserves existing image drivers and installs missing drivers. Both
+Direct3D files retain the component IDs used by older packages that
+shipped `mesa_llvmpipe.dll`. AppSearch checks those same IDs before
+the old product is removed.
 Restart after installation.
 
 On Windows, check a newly built AMD64 MSI containing all three drivers
@@ -93,6 +93,17 @@ removal. Image files must stay unchanged. Missing files must match each
 installed revision and disappear after removal. Repeat the clean case
 starting with the old package. The upgrade must replace `mesa_llvmpipe.dll`
 with `mesa_gallium.dll` and update both Direct3D files.
+
+To verify the guest files, capture a separate `sha256sum` manifest before
+installation and after each step. Include only the files present among
+`mesa_llvmpipe.dll`, `mesa_gallium.dll`, `softgpud3d.dll` and
+`softgpud3d12.dll` in System32. Use an empty file when none are present.
+Pass the original payload ZIPs and the four manifests in order. Use
+`current` instead of `legacy` for the two new-to-new controls.
+
+```console
+python submodules/host-tests/buildsys/basicrender-package-test.py --root . --lifecycle legacy first.zip next.zip before installed upgraded removed
+```
 
 Setup still pins previously published MSIs with the old
 filename. Update the release pins, hashes and Setup detection together when

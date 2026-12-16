@@ -63,18 +63,10 @@ def protect_drivers(output, drivers):
         queries.extend([
             f"INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('{found}', '{name}')",
             f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{found}', '{found}')",
+            f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) VALUES ('{owned}', '{{{guid}}}', 1)",
+            f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{owned}')",
             f"UPDATE `Component` SET `Condition` = 'NOT {found} OR {owned}' WHERE `Component` = '{ident}'",
         ])
-        # Either component can establish ownership before RemoveExistingProducts.
-        owners = {owned: guid}
-        if name in LEGACY_D3D_COMPONENTS:
-            owners[owned + "_legacy"] = LEGACY_D3D_COMPONENTS[name]
-        for signature, component in owners.items():
-            queries.extend([
-                f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) "
-                f"VALUES ('{signature}', '{{{component}}}', 1)",
-                f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{signature}')",
-            ])
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "DrLocator.idt"
         table.write_bytes(("\r\n".join(locator) + "\r\n").encode("ascii"))
@@ -94,8 +86,11 @@ def directory_xml(root, path, prefix, win64, components, indent, drivers=None, a
             ident = f"{prefix}{len(components)}"
             components.append(ident)
             guid = "*"
-            if drivers is not None and entry.name in ("mesa_gallium.dll", "softgpud3d.dll", "softgpud3d12.dll"):
-                guid = str(uuid.uuid5(UPGRADE_NAMESPACE, arch + "/" + entry.name)).upper()
+            if drivers is not None and (entry.name in LEGACY_D3D_COMPONENTS or entry.name == "mesa_gallium.dll"):
+                # Keep the file component itself stable across major upgrades.
+                guid = LEGACY_D3D_COMPONENTS.get(entry.name)
+                if guid is None:
+                    guid = str(uuid.uuid5(UPGRADE_NAMESPACE, arch + "/" + entry.name)).upper()
                 drivers[entry.name] = (ident, guid)
             lines.append(f'{indent}<Component Id="{ident}" Guid="{guid}" Win64="{win64}">'
                          f'<File Id="f{ident}" Source={quoteattr(entry.relative_to(root.parent).as_posix())} KeyPath="yes"/></Component>')
