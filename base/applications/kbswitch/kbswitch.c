@@ -1571,6 +1571,11 @@ WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             KbSwitch_OnSettingChange(hwnd, wParam, lParam);
             break;
 
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+            PostMessage(hwnd, WM_WINDOW_ACTIVATE, 0, 0);
+            break;
+
         case WM_COPYDATA:
             return KbSwitch_OnCopyData(hwnd, (HWND)wParam, (PCOPYDATASTRUCT)lParam);
 

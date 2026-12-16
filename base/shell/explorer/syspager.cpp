@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "trayiconalpha.h"
 #include <ime/indicml.h>
 
 #define BALLOON_MAXWIDTH 340
@@ -417,15 +418,16 @@ TrayIconRenderPad(VOID)
 static HICON
 TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
 {
-    INT cxSlot, cySlot, cxIcon, cyIcon;
+    INT cxSlot, cySlot, cxIcon, cyIcon, ox, oy;
     ICONINFO Info;
     BITMAP bm;
     BITMAPINFO bi;
-    HBITMAP hbmColor, hbmMask;
+    HBITMAP hbmColor, hbmMask, hbmMask32;
     HDC hdcScreen, hdc;
     HGDIOBJ hOld;
     HICON hCentred;
-    PVOID pvBits;
+    PULONG pColor = NULL, pMask = NULL;
+    SIZE_T PixelCount;
 
     if (!hIcon || !ImageList_GetIconSize(himl, &cxSlot, &cySlot))
         return NULL;
@@ -442,8 +444,12 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     if (Info.hbmMask)
         DeleteObject(Info.hbmMask);
 
-    if (cxIcon <= 0 || cyIcon <= 0 || cxIcon >= cxSlot || cyIcon >= cySlot)
+    if (cxIcon <= 0 || cyIcon <= 0 || cxIcon > cxSlot || cyIcon > cySlot)
         return NULL;
+
+    ox = (cxSlot - cxIcon) / 2;
+    oy = (cySlot - cyIcon) / 2;
+    PixelCount = (SIZE_T)cxSlot * (SIZE_T)cySlot;
 
     ZeroMemory(&bi, sizeof(bi));
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -454,11 +460,15 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     bi.bmiHeader.biCompression = BI_RGB;
 
     hdcScreen = GetDC(NULL);
-    hbmColor = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, &pvBits, NULL, 0);
+    hbmColor = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, (PVOID *)&pColor, NULL, 0);
     if (hdcScreen)
         ReleaseDC(NULL, hdcScreen);
-    if (!hbmColor)
+    if (!hbmColor || !pColor)
+    {
+        if (hbmColor)
+            DeleteObject(hbmColor);
         return NULL;
+    }
 
     hdc = CreateCompatibleDC(NULL);
     if (!hdc)
@@ -468,17 +478,36 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     }
 
     hOld = SelectObject(hdc, hbmColor);
-    DrawIconEx(hdc, (cxSlot - cxIcon) / 2, (cySlot - cyIcon) / 2, hIcon,
-               cxIcon, cyIcon, 0, NULL, DI_NORMAL);
+    DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_NORMAL);
     SelectObject(hdc, hOld);
-    DeleteDC(hdc);
 
     hbmMask = CreateBitmap(cxSlot, cySlot, 1, 1, NULL);
     if (!hbmMask)
     {
+        DeleteDC(hdc);
         DeleteObject(hbmColor);
         return NULL;
     }
+
+    hOld = SelectObject(hdc, hbmMask);
+    PatBlt(hdc, 0, 0, cxSlot, cySlot, WHITENESS);
+    DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_MASK);
+    SelectObject(hdc, hOld);
+    GdiFlush();
+
+    if (!TrayIconBufferHasAlpha(pColor, PixelCount))
+    {
+        hbmMask32 = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (PVOID *)&pMask, NULL, 0);
+        if (hbmMask32 && pMask)
+        {
+            if (GetDIBits(hdc, hbmMask, 0, cySlot, pMask, &bi, DIB_RGB_COLORS) == cySlot)
+                TrayIconApplyMaskToAlpha(pColor, pMask, PixelCount);
+        }
+        if (hbmMask32)
+            DeleteObject(hbmMask32);
+    }
+
+    DeleteDC(hdc);
 
     ZeroMemory(&Info, sizeof(Info));
     Info.fIcon = TRUE;
