@@ -157,6 +157,7 @@ struct reactos_stream
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
     UINT32 rt_dma_offset;
+    BOOL rt_period_early;
     UINT64 rt_dma_qpc_100ns;
     ULONG rt_next_packet_number;
     UINT32 rt_period_queued_frames[REACTOS_RT_NOTIFICATION_COUNT];
@@ -1884,6 +1885,7 @@ static void cleanup_wavert(struct reactos_stream *stream)
     stream->rt_buffer_frames = 0;
     stream->rt_period_frames = 0;
     stream->rt_period_index = 0;
+    stream->rt_period_early = FALSE;
     stream->rt_refill_ready = FALSE;
     stream->rt_client_writes = FALSE;
     stream->rt_next_packet_number = 0;
@@ -2546,13 +2548,15 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     UINT64 buffer_time = (UINT64)stream->rt_buffer_frames * 10000000 / rate;
     UINT64 now = query_performance_time_100ns();
     UINT64 moved_time, elapsed;
-    UINT32 cursor, fifo, moved = 0, crossings, released, next;
+    UINT32 cursor, fifo, lead, moved = 0, crossings, released, next;
 
     if (position->PlayOffset >= buffer_bytes || position->WriteOffset >= buffer_bytes)
         return FALSE;
 
     cursor = (UINT32)position->PlayOffset;
     fifo = (UINT32)((position->WriteOffset + buffer_bytes - position->PlayOffset) % buffer_bytes);
+    /* A driver can signal a finished half while its cursors are still shortly before the end */
+    lead = max(fifo, period_bytes / 2 - 1);
     if (!stream->rt_dma_qpc_100ns)
     {
         crossings = cursor / period_bytes != stream->rt_period_index;
@@ -2560,21 +2564,22 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     else
     {
         moved = (cursor + buffer_bytes - stream->rt_dma_offset) % buffer_bytes;
-        if (moved && moved >= buffer_bytes - fifo)
+        if (moved && (moved >= buffer_bytes - fifo ||
+                      (moved >= buffer_bytes - lead && now - stream->rt_dma_qpc_100ns < buffer_time / 2)))
         {
             moved = 0;
             cursor = stream->rt_dma_offset;
         }
         crossings = (stream->rt_dma_offset % period_bytes + moved) / period_bytes;
     }
-    if (notified && !crossings)
+    if (notified)
     {
         next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
-        if ((next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= fifo)
+        if ((next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead)
         {
             moved += (next + buffer_bytes - cursor) % buffer_bytes;
             cursor = next;
-            crossings = 1;
+            ++crossings;
         }
     }
     if (stream->rt_dma_qpc_100ns)
@@ -2613,9 +2618,10 @@ static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
         return advance_client_periods(stream, &position, notified);
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
-                                        stream->rt_period_index, position.PlayOffset,
-                                        position.WriteOffset, notified, &progress))
+                                        stream->rt_period_index, stream->rt_period_early, notified,
+                                        position.PlayOffset, position.WriteOffset, &progress))
         return FALSE;
+    stream->rt_period_early = progress.early;
 
     if (progress.advanced)
     {
@@ -2656,6 +2662,7 @@ static BOOL prime_wavert_buffer(struct reactos_stream *stream)
     }
 
     stream->rt_period_index = 0;
+    stream->rt_period_early = FALSE;
     stream->rt_refill_ready = FALSE;
     stream->rt_next_packet_number = 0;
     return TRUE;
@@ -4068,6 +4075,7 @@ static NTSTATUS reactos_reset(struct reset_params *params)
     stream->render_locked = FALSE;
     stream->render_locked_frames = 0;
     stream->rt_period_index = 0;
+    stream->rt_period_early = FALSE;
     stream->rt_write_period = 0;
     if (stream->rt_client_writes)
         stream->rt_refill_ready = TRUE;

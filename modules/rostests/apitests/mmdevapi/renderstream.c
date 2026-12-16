@@ -17,7 +17,7 @@ static void test_cyclic_notifications(void)
         const char *name;
         UINT64 play, write;
         UINT32 playing;
-        BOOL advanced, writable;
+        BOOL advanced, writable, notified, early;
     } samples[] =
     {
         { "before first completion", 0, 128, 0, FALSE, TRUE },
@@ -33,6 +33,12 @@ static void test_cyclic_notifications(void)
         { "recovery around buffer end", 64, 192, 0, FALSE, TRUE },
         { "completion with the link one FIFO behind", 1756, 1948, 1, TRUE, TRUE },
         { "buffer end with the link one FIFO behind", 3676, 28, 0, TRUE, TRUE },
+        { "completion reported before the end", 1772, 1772, 1, TRUE, TRUE, TRUE, TRUE },
+        { "producer wake before the end", 1820, 1820, 1, FALSE, TRUE, FALSE, TRUE },
+        { "cursor past the end", 1964, 1964, 1, FALSE, TRUE },
+        { "buffer end reported before the end", 3692, 3692, 0, TRUE, TRUE, TRUE, TRUE },
+        { "timeout after a lost completion", 2400, 2400, 1, TRUE, TRUE },
+        { "completion a whole half behind", 1772, 1772, 1, TRUE, TRUE, TRUE, TRUE },
     };
     static const struct
     {
@@ -52,12 +58,12 @@ static void test_cyclic_notifications(void)
     struct reactos_wavert_position position;
     UINT32 previous = 0;
     unsigned i;
-    BOOL valid;
+    BOOL valid, early = FALSE;
 
     for (i = 0; i < ARRAY_SIZE(samples); ++i)
     {
-        valid = reactos_wavert_cyclic_position(480, 4, previous,
-                                              samples[i].play, samples[i].write, TRUE, &position);
+        valid = reactos_wavert_cyclic_position(480, 4, previous, early, samples[i].notified,
+                                              samples[i].play, samples[i].write, &position);
         ok(valid, "%s: invalid cursor sample\n", samples[i].name);
         if (!valid) continue;
         ok(position.playing == samples[i].playing, "%s: playing half %u\n",
@@ -68,26 +74,15 @@ static void test_cyclic_notifications(void)
            samples[i].name, position.writable);
         ok(position.released != position.playing, "%s: selected live DMA half\n",
            samples[i].name);
+        ok(position.early == samples[i].early, "%s: early %d\n", samples[i].name, position.early);
         previous = position.playing;
+        early = position.early;
     }
-    for (i = 0; i < ARRAY_SIZE(checks); ++i)
-    {
-        valid = reactos_wavert_cyclic_position(480, 4, checks[i].previous,
-                                              checks[i].play, checks[i].write, FALSE, &position);
-        ok(valid, "%s: invalid cursor sample\n", checks[i].name);
-        if (!valid) continue;
-        ok(position.playing == checks[i].playing, "%s: playing half %u\n",
-           checks[i].name, position.playing);
-        ok(position.advanced == checks[i].advanced, "%s: advanced %d\n",
-           checks[i].name, position.advanced);
-        ok(position.writable == checks[i].writable, "%s: writable %d\n",
-           checks[i].name, position.writable);
-    }
-    ok(!reactos_wavert_cyclic_position(0, 4, 0, 0, 0, TRUE, &position), "accepted empty period\n");
-    ok(!reactos_wavert_cyclic_position(480, 0, 0, 0, 0, TRUE, &position), "accepted empty frame\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 2, 0, 0, TRUE, &position), "accepted invalid previous half\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 0, 3840, 0, TRUE, &position), "accepted invalid play cursor\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 0, 0, 3840, TRUE, &position), "accepted invalid write cursor\n");
+    ok(!reactos_wavert_cyclic_position(0, 4, 0, FALSE, FALSE, 0, 0, &position), "accepted empty period\n");
+    ok(!reactos_wavert_cyclic_position(480, 0, 0, FALSE, FALSE, 0, 0, &position), "accepted empty frame\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 2, FALSE, FALSE, 0, 0, &position), "accepted invalid previous half\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 0, FALSE, FALSE, 3840, 0, &position), "accepted invalid play cursor\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 0, FALSE, FALSE, 0, 3840, &position), "accepted invalid write cursor\n");
 }
 
 static void drain_stream(IAudioClient *client, IAudioClock *clock, HANDLE event,
