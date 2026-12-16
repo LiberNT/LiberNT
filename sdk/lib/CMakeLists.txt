@@ -30,6 +30,7 @@ else()
     add_subdirectory(gcc-compat)
 endif()
 
+add_subdirectory(defrag)
 add_subdirectory(delayimp)
 add_subdirectory(dmoguids)
 add_subdirectory(dmilib)

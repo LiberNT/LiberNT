@@ -319,6 +319,7 @@ windows/system32/dciman32.dll
 windows/system32/dcomp.dll
 windows/system32/ddraw.dll
 windows/system32/ddrawex.dll
+windows/system32/defrag.exe
 windows/system32/desk.cpl
 windows/system32/deskadp.dll
 windows/system32/deskmon.dll
