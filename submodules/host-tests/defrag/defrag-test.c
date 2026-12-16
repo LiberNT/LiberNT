@@ -415,7 +415,7 @@ static VOID
 TestVolume(const char *Image, ULONG SectorsPerCluster, ULONG FillPercent)
 {
     static UCHAR Block[BLOCK];
-    const ULONG Blocks = 128 * 1024 * 1024 / BLOCK;
+    const ULONG ImageMegabytes = 128, Sectors = ImageMegabytes * 1024 * 2, Blocks = Sectors / (BLOCK / 512);
     DEFRAG_STATISTICS Before, After, Packed;
     DEFRAG_BACKEND Backend;
     WCHAR Path[16], Directory[] = { '\\', 'd', 'i', 'r', 0 };
@@ -423,7 +423,12 @@ TestVolume(const char *Image, ULONG SectorsPerCluster, ULONG FillPercent)
 
     Seed = SectorsPerCluster + FillPercent;
     memset(Sizes, 0, sizeof(Sizes));
-    CHECK(VolumeFormat(Image, 128 * 1024 * 2, SectorsPerCluster), "format");
+    if (!VolumeReserve(Image, Sectors))
+    {
+        CHECK(FALSE, "no room for the %u MB image %s", ImageMegabytes, Image);
+        return;
+    }
+    CHECK(VolumeFormat(Image, Sectors, SectorsPerCluster), "format");
     CHECK(VolumeOpen(Image, &Backend), "open");
     CHECK(VolumeCreate(Directory, TRUE, 0), "directory");
     for (File = 0; File < FILE_COUNT; ++File)
@@ -477,7 +482,7 @@ TestVolume(const char *Image, ULONG SectorsPerCluster, ULONG FillPercent)
 int
 main(int Count, char **Arguments)
 {
-    char Image[] = "/tmp/defrag-test.XXXXXX";
+    char Image[] = "defrag-test.XXXXXX";
     int Descriptor = Count > 1 ? -1 : mkstemp(Image);
     const char *Path = Count > 1 ? Arguments[1] : Image;
 

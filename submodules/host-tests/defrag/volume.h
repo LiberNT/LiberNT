@@ -16,6 +16,7 @@ extern "C" {
 #define VOLUME_COMPRESSED 0x1
 #define VOLUME_SPARSE 0x2
 
+BOOL VolumeReserve(const char *Image, ULONGLONG Sectors);
 BOOL VolumeFormat(const char *Image, ULONGLONG Sectors, ULONG SectorsPerCluster);
 BOOL VolumeOpen(const char *Image, DEFRAG_BACKEND *Backend);
 VOID VolumeClose(VOID);
