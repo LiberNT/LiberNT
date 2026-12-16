@@ -125,12 +125,13 @@ START_TEST(lowio_dup2)
     if (TargetOpen)
     {
         CloseResult = _close(Target);
+        ok(CloseResult == 0, "target close before recreation failed\n");
         if (CloseResult == 0)
             TargetOpen = 0;
+        else
+            goto cleanup;
     }
-    Target = -1;
-    if (!TargetOpen)
-        Target = OpenLowioDupDataFile(TargetPath, "XYZ");
+    Target = OpenLowioDupDataFile(TargetPath, "XYZ");
     ok(Target >= 0, "target recreation failed with errno %d\n", errno);
     if (Target >= 0)
     {
@@ -176,12 +177,13 @@ START_TEST(lowio_dup2)
     if (TargetOpen)
     {
         CloseResult = _close(Target);
+        ok(CloseResult == 0, "target close before recreation failed\n");
         if (CloseResult == 0)
             TargetOpen = 0;
+        else
+            goto cleanup;
     }
-    Target = -1;
-    if (!TargetOpen)
-        Target = OpenLowioDupDataFile(TargetPath, "XYZ");
+    Target = OpenLowioDupDataFile(TargetPath, "XYZ");
     ok(Target >= 0, "bad-source target recreation failed with errno %d\n", errno);
     if (Target >= 0)
     {
@@ -205,10 +207,12 @@ START_TEST(lowio_dup2)
     if (!FreeTargetOpen && !TargetOpen && Target >= 0)
         CheckDup2Failure("closed-source", FreeTarget, Target);
 
+    intptr_t HighHandle;
+
     errno = 7;
-    Result = (int)_lseek(HighTarget, 0, SEEK_SET);
-    ok(Result == -1 && errno == EBADF, "high-target probe result %d errno %d\n", Result, errno);
-    if (Result == -1 && errno == EBADF)
+    HighHandle = _get_osfhandle(HighTarget);
+    ok(HighHandle == -1 && errno == EBADF, "high-target probe handle %lld errno %d\n", (long long)HighHandle, errno);
+    if (HighHandle == -1 && errno == EBADF)
     {
         errno = 7;
         Result = _dup2(Source, HighTarget);
