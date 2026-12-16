@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned InvalidParameters;
 
@@ -22,9 +23,12 @@ typedef struct
 {
     int Calls;
     int NullArguments;
+    int Order[16];
+    int OrderCount;
 } CMP_STATE;
 
 static CMP_STATE CompareState;
+static const int *CompareBase;
 
 static int __cdecl CompareInts(const void *Key, const void *Element)
 {
@@ -34,6 +38,8 @@ static int __cdecl CompareInts(const void *Key, const void *Element)
     ++CompareState.Calls;
     if (!Key || !Element)
         ++CompareState.NullArguments;
+    if (Element && CompareState.OrderCount < 16)
+        CompareState.Order[CompareState.OrderCount++] = (int)((const int *)Element - CompareBase);
 
     return (Left > Right) - (Left < Right);
 }
@@ -53,27 +59,28 @@ typedef struct
     unsigned int ExpectedInvalid;
     unsigned int ExpectedCount;
     int ExpectedCalls;
+    const char *ExpectedOrder;
     int ExpectedValues[4];
 } LSEARCH_CASE;
 
 static const LSEARCH_CASE Cases[] =
 {
-    { "find", 20, 0, 0, 3, sizeof(int), 0, 0, 1, 7, 0, 3, 2, {10, 20, 30, 0} },
-    { "append", 40, 0, 0, 3, sizeof(int), 0, 0, 3, 7, 0, 4, 3, {10, 20, 30, 40} },
-    { "empty-append", 77, 0, 0, 0, sizeof(int), 0, 0, 0, 7, 0, 1, 0, {77, 20, 30, 0} },
-    { "nullkey", 20, 1, 0, 3, sizeof(int), 0, 0, -1, EINVAL, 1, 3, 0, {10, 20, 30, 0} },
-    { "nullbase", 20, 0, 1, 3, sizeof(int), 0, 0, -1, EINVAL, 1, 3, 0, {10, 20, 30, 0} },
-    { "nullcount", 20, 0, 0, 3, sizeof(int), 0, 1, -1, EINVAL, 1, 3, 0, {10, 20, 30, 0} },
-    { "zerowidth", 20, 0, 0, 3, 0, 0, 0, -1, EINVAL, 1, 3, 0, {10, 20, 30, 0} },
-    { "nullcompare", 20, 0, 0, 3, sizeof(int), 1, 0, -1, EINVAL, 1, 3, 0, {10, 20, 30, 0} },
-    { "empty-nullbase", 20, 0, 1, 0, sizeof(int), 0, 0, -1, EINVAL, 1, 0, 0, {10, 20, 30, 0} },
-    { "empty-zerowidth", 20, 0, 0, 0, 0, 0, 0, -1, EINVAL, 1, 0, 0, {10, 20, 30, 0} },
-    { "empty-nullcompare", 20, 0, 0, 0, sizeof(int), 1, 0, -1, EINVAL, 1, 0, 0, {10, 20, 30, 0} },
+    { "find", 20, 0, 0, 3, sizeof(int), 0, 0, 1, 7, 0, 3, 2, "01", {10, 20, 20, 0} },
+    { "append", 40, 0, 0, 3, sizeof(int), 0, 0, 3, 7, 0, 4, 3, "012", {10, 20, 20, 40} },
+    { "empty-append", 77, 0, 0, 0, sizeof(int), 0, 0, 0, 7, 0, 1, 0, "", {77, 20, 20, 0} },
+    { "nullkey", 20, 1, 0, 3, sizeof(int), 0, 0, -1, EINVAL, 1, 3, 0, "", {10, 20, 20, 0} },
+    { "nullbase", 20, 0, 1, 3, sizeof(int), 0, 0, -1, EINVAL, 1, 3, 0, "", {10, 20, 20, 0} },
+    { "nullcount", 20, 0, 0, 3, sizeof(int), 0, 1, -1, EINVAL, 1, 3, 0, "", {10, 20, 20, 0} },
+    { "zerowidth", 20, 0, 0, 3, 0, 0, 0, -1, EINVAL, 1, 3, 0, "", {10, 20, 20, 0} },
+    { "nullcompare", 20, 0, 0, 3, sizeof(int), 1, 0, -1, EINVAL, 1, 3, 0, "", {10, 20, 20, 0} },
+    { "empty-nullbase", 20, 0, 1, 0, sizeof(int), 0, 0, -1, EINVAL, 1, 0, 0, "", {10, 20, 20, 0} },
+    { "empty-zerowidth", 20, 0, 0, 0, 0, 0, 0, -1, EINVAL, 1, 0, 0, "", {10, 20, 20, 0} },
+    { "empty-nullcompare", 20, 0, 0, 0, sizeof(int), 1, 0, -1, EINVAL, 1, 0, 0, "", {10, 20, 20, 0} },
 };
 
 static void CheckCase(const LSEARCH_CASE *Test)
 {
-    int Values[4] = {10, 20, 30, 0};
+    int Values[4] = {10, 20, 20, 0};
     int Key = Test->KeyValue;
     unsigned int Num = Test->Count;
     void *Result;
@@ -84,6 +91,8 @@ static void CheckCase(const LSEARCH_CASE *Test)
     InvalidParameters = 0;
     CompareState.Calls = 0;
     CompareState.NullArguments = 0;
+    CompareState.OrderCount = 0;
+    CompareBase = Values;
     errno = 7;
     Result = _lsearch(Test->NullKey ? NULL : &Key,
                       Test->NullBase ? NULL : Values,
@@ -104,6 +113,15 @@ static void CheckCase(const LSEARCH_CASE *Test)
        Test->Name, CompareState.Calls, Test->ExpectedCalls);
     ok(CompareState.NullArguments == 0, "%s null compare arguments %d\n",
        Test->Name, CompareState.NullArguments);
+
+    {
+        char ActualOrder[17] = "";
+        int OrderIndex;
+        for (OrderIndex = 0; OrderIndex < CompareState.OrderCount; ++OrderIndex)
+            ActualOrder[OrderIndex] = (char)('0' + CompareState.Order[OrderIndex]);
+        ok(!strcmp(ActualOrder, Test->ExpectedOrder), "%s compare order %s expected %s\n",
+           Test->Name, ActualOrder, Test->ExpectedOrder);
+    }
 
     for (i = 0; i < sizeof(Test->ExpectedValues) / sizeof(Test->ExpectedValues[0]); ++i)
     {
