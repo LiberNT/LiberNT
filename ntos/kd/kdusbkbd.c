@@ -31,6 +31,7 @@ typedef struct _KDP_USB_KEYBOARD
 {
     volatile LONG Valid;
     BOOLEAN Prepared;
+    BOOLEAN Dropped;
     ROS_USB_KEYBOARD_INTERFACE Interface;
     UCHAR LastReport[ROS_USB_KEYBOARD_BOOT_REPORT_SIZE];
 } KDP_USB_KEYBOARD, *PKDP_USB_KEYBOARD;
@@ -88,6 +89,7 @@ KdpUsbKeyboardNotify(
 
             Keyboard->Interface = *Interface;
             Keyboard->Prepared = FALSE;
+            Keyboard->Dropped = FALSE;
             RtlZeroMemory(Keyboard->LastReport, sizeof(Keyboard->LastReport));
             InterlockedExchange(&Keyboard->Valid, TRUE);
             break;
@@ -213,14 +215,61 @@ KdpUsbKeyboardDequeue(
     return -1;
 }
 
+static VOID
+KdpUsbKeyboardDrop(
+    _Inout_ PKDP_USB_KEYBOARD Keyboard,
+    _In_ PCSTR Step,
+    _In_ NTSTATUS Status)
+{
+    ASSERT(!Keyboard->Dropped);
+    ASSERT(Status == STATUS_IO_TIMEOUT);
+
+    Keyboard->Dropped = TRUE;
+    KdIoPrintf("\nKD: USB keyboard %u timed out when %s (0x%08lx), the debugger no longer reads it\n", (ULONG)(Keyboard - KdpUsbKeyboards), Step, (ULONG)Status);
+}
+
+/* Returns TRUE when Report holds a report the keyboard sent. A keyboard that timed out is not asked again, so it cannot keep the other inputs waiting */
+static BOOLEAN
+KdpUsbKeyboardPoll(
+    _Inout_ PKDP_USB_KEYBOARD Keyboard,
+    _Out_writes_bytes_(ROS_USB_KEYBOARD_BOOT_REPORT_SIZE) PUCHAR Report)
+{
+    NTSTATUS Status;
+    ULONG Length;
+
+    if (Keyboard->Dropped)
+        return FALSE;
+
+    if (!Keyboard->Prepared)
+    {
+        Keyboard->Prepared = TRUE;
+        Status = Keyboard->Interface.Prepare(Keyboard->Interface.Context);
+        if (Status == STATUS_IO_TIMEOUT)
+        {
+            KdpUsbKeyboardDrop(Keyboard, "prepared", Status);
+            return FALSE;
+        }
+    }
+
+    RtlZeroMemory(Report, ROS_USB_KEYBOARD_BOOT_REPORT_SIZE);
+    Length = 0;
+    Status = Keyboard->Interface.Poll(Keyboard->Interface.Context, Report, ROS_USB_KEYBOARD_BOOT_REPORT_SIZE, &Length);
+    if (Status == STATUS_IO_TIMEOUT)
+    {
+        KdpUsbKeyboardDrop(Keyboard, "polled", Status);
+        return FALSE;
+    }
+
+    ASSERT(Length <= ROS_USB_KEYBOARD_BOOT_REPORT_SIZE);
+    return (Status == STATUS_SUCCESS) && (Length > KDP_USB_FIRST_KEY);
+}
+
 CHAR
 KdpUsbKeyboardTryGetChar(
     _Out_ PULONG ScanCode)
 {
     UCHAR Report[ROS_USB_KEYBOARD_BOOT_REPORT_SIZE];
     PKDP_USB_KEYBOARD Keyboard;
-    ULONG Length;
-    NTSTATUS Status;
     ULONG i;
     BOOLEAN Stopped = KeBugCheckActive || KdTermCrashMode;
     CHAR c;
@@ -237,15 +286,7 @@ KdpUsbKeyboardTryGetChar(
         if (!Stopped && !(Keyboard->Interface.Flags & ROS_USB_KEYBOARD_POLL_WHILE_RUNNING))
             continue;
 
-        if (!Keyboard->Prepared)
-        {
-            Keyboard->Prepared = TRUE;
-            Keyboard->Interface.Prepare(Keyboard->Interface.Context);
-        }
-
-        RtlZeroMemory(Report, sizeof(Report));
-        Status = Keyboard->Interface.Poll(Keyboard->Interface.Context, Report, sizeof(Report), &Length);
-        if ((Status == STATUS_SUCCESS) && (Length > KDP_USB_FIRST_KEY))
+        if (KdpUsbKeyboardPoll(Keyboard, Report))
             KdpUsbKeyboardQueueReport(Keyboard, Report);
     }
 
@@ -279,8 +320,6 @@ KdpUsbKeyboardChordHeld(VOID)
     UCHAR Report[ROS_USB_KEYBOARD_BOOT_REPORT_SIZE];
     PKDP_USB_KEYBOARD Keyboard;
     BOOLEAN Held = FALSE;
-    ULONG Length;
-    NTSTATUS Status;
     ULONG i;
 
     if (!KeBugCheckActive && !KdTermCrashMode)
@@ -292,16 +331,7 @@ KdpUsbKeyboardChordHeld(VOID)
         if (!InterlockedCompareExchange(&Keyboard->Valid, 0, 0))
             continue;
 
-        if (!Keyboard->Prepared)
-        {
-            Keyboard->Prepared = TRUE;
-            Keyboard->Interface.Prepare(Keyboard->Interface.Context);
-        }
-
-        RtlZeroMemory(Report, sizeof(Report));
-        Status = Keyboard->Interface.Poll(Keyboard->Interface.Context, Report, sizeof(Report), &Length);
-        if ((Status == STATUS_SUCCESS) && (Length > KDP_USB_FIRST_KEY) &&
-            (Report[KDP_USB_FIRST_KEY] != KDP_USB_ERROR_ROLLOVER))
+        if (KdpUsbKeyboardPoll(Keyboard, Report) && (Report[KDP_USB_FIRST_KEY] != KDP_USB_ERROR_ROLLOVER))
         {
             RtlCopyMemory(Keyboard->LastReport, Report, sizeof(Keyboard->LastReport));
         }
