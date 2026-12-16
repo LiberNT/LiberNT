@@ -74,6 +74,7 @@ option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
+option(HOST_TEST_DISKMGMT "Build native Disk Management theme tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -238,6 +239,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DISKMGMT)
+    add_subdirectory(diskmgmt)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
