@@ -69,6 +69,7 @@ option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 option(HOST_TEST_PCIIDEX "Build native IDE controller driver tests" ON)
 option(HOST_TEST_SCSIPORT "Build native SCSI port driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
+option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -213,6 +214,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BLUETOOTH)
     add_subdirectory(bluetooth)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_EXFAT)
+    add_subdirectory(exfat)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
