@@ -126,5 +126,15 @@ int main(void)
     Status = Query(L"\\DosDevices\\Ab", TRUE, FALSE, &Links, &Count);
     HOST_CHECK_MSG(Status == STATUS_NOT_FOUND && Count == 0,
                    "a failed count after writing the suggested link returns a link");
+    Reset();
+    ValueCount = 0;
+    Status = Query(L"\\DosDevices\\Ab", TRUE, TRUE, &Links, &Count);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Count == 2,
+                   "a written suggested link and a GUID volume name do not make two links");
+    if (NT_SUCCESS(Status) && Count == 2)
+    {
+        HOST_CHECK_MSG(Links[0].Length == 0x14 + 0x4C && Links[1].Length != 0,
+                       "the GUID volume name or the written suggested link is missing");
+    }
     return HOST_CHECK_DONE();
 }
