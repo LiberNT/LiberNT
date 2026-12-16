@@ -381,6 +381,7 @@ std::wstring Format(UINT id, ...);
 std::wstring Printf(LPCWSTR format, ...);
 std::wstring Bytes(ULONGLONG size);
 std::wstring Win32Message(DWORD error);
+#define TERMINAL_SERVER_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server"
 DWORD ReadDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD fallback);
 bool WriteDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD data);
 std::wstring ReadString(HKEY root, LPCWSTR key, LPCWSTR value);
