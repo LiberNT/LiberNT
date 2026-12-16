@@ -122,15 +122,24 @@ static void RemoveWide(const wchar_t *Name)
     DeleteFileW(Name);
 }
 
-static void SeedNarrow(const char *Name, const char *Text)
+static int SeedNarrow(const char *Name, const char *Text)
 {
     FILE *Stream = fopen(Name, "wb");
+    size_t Written;
+    int CloseResult;
+    int Ok = 1;
 
     ok(Stream != NULL, "failed to seed %s\n", Name);
     if (!Stream)
-        return;
-    fwrite(Text, 1, strlen(Text), Stream);
-    fclose(Stream);
+        return 0;
+    Written = fwrite(Text, 1, strlen(Text), Stream);
+    ok(Written == strlen(Text), "seed write of %s wrote %u of %u\n",
+       Name, (unsigned)Written, (unsigned)strlen(Text));
+    CloseResult = fclose(Stream);
+    ok(CloseResult == 0, "seed close of %s failed %d\n", Name, CloseResult);
+    if (Written != strlen(Text) || CloseResult != 0)
+        Ok = 0;
+    return Ok;
 }
 
 static void CheckNarrowFile(const char *Label, const char *Name,
@@ -258,20 +267,26 @@ static void TestTruncationAndSharing(void)
     HANDLE Second;
 
     RemoveNarrow("creat-truncate.tmp");
-    SeedNarrow("creat-truncate.tmp", "abcdef");
-    Descriptor = CreateNarrowChecked("_creat truncates an existing file", "creat-truncate.tmp", _S_IWRITE);
-    if (Descriptor >= 0)
+    if (SeedNarrow("creat-truncate.tmp", "abcdef"))
     {
-        Second = CreateFileA("creat-truncate.tmp", GENERIC_READ,
-                             FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        ok((ULONG_PTR)Second != (ULONG_PTR)-1,
-           "shared reopen failed with error %lu\n", GetLastError());
-        if ((ULONG_PTR)Second != (ULONG_PTR)-1)
-            CloseHandle(Second);
-        CloseChecked("close after truncation", Descriptor);
+        Descriptor = CreateNarrowChecked("_creat truncates an existing file", "creat-truncate.tmp", _S_IWRITE);
+        if (Descriptor >= 0)
+        {
+            Second = CreateFileA("creat-truncate.tmp", GENERIC_READ,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            ok((ULONG_PTR)Second != (ULONG_PTR)-1,
+               "shared reopen failed with error %lu\n", GetLastError());
+            if ((ULONG_PTR)Second != (ULONG_PTR)-1)
+                CloseHandle(Second);
+            CloseChecked("close after truncation", Descriptor);
+        }
+        CheckNarrowFile("truncated file", "creat-truncate.tmp", "", 0);
     }
-    CheckNarrowFile("truncated file", "creat-truncate.tmp", "", 0);
+    else
+    {
+        skip("truncation scenario unseeded\n");
+    }
     RemoveNarrow("creat-truncate.tmp");
 }
 
@@ -304,13 +319,19 @@ static void TestPermissions(void)
     RemoveNarrow("creat-zero-mode.tmp");
 
     RemoveNarrow("creat-existing-mode.tmp");
-    SeedNarrow("creat-existing-mode.tmp", "abcd");
-    Descriptor = CreateNarrowChecked("_creat ignores mode for an existing writable file",
-                                     "creat-existing-mode.tmp", _S_IREAD);
-    if (Descriptor >= 0)
-        CloseChecked("close existing-mode file", Descriptor);
-    CheckNarrowAttribute("existing-mode file", "creat-existing-mode.tmp", 1);
-    CheckNarrowFile("existing-mode truncation", "creat-existing-mode.tmp", "", 0);
+    if (SeedNarrow("creat-existing-mode.tmp", "abcd"))
+    {
+        Descriptor = CreateNarrowChecked("_creat ignores mode for an existing writable file",
+                                         "creat-existing-mode.tmp", _S_IREAD);
+        if (Descriptor >= 0)
+            CloseChecked("close existing-mode file", Descriptor);
+        CheckNarrowAttribute("existing-mode file", "creat-existing-mode.tmp", 1);
+        CheckNarrowFile("existing-mode truncation", "creat-existing-mode.tmp", "", 0);
+    }
+    else
+    {
+        skip("existing-mode scenario unseeded\n");
+    }
     RemoveNarrow("creat-existing-mode.tmp");
 }
 
