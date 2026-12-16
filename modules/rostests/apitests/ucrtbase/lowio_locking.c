@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -117,7 +118,7 @@ static void CloseDescriptor(int Descriptor)
         ok(_close(Descriptor) == 0, "close of %d failed\n", Descriptor);
 }
 
-START_TEST(lowio_locking)
+static void RunLowioLocking(void)
 {
     int Fd;
     int Dup = -1;
@@ -256,4 +257,20 @@ START_TEST(lowio_locking)
     CloseDescriptor(Other);
     CloseDescriptor(ReadOnly);
     _unlink("locking_test.bin");
+}
+
+START_TEST(lowio_locking)
+{
+    char OriginalDirectory[MAX_PATH];
+    _invalid_parameter_handler OldHandler;
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    RunLowioLocking();
+    _set_invalid_parameter_handler(OldHandler);
+    EndLowioWorkDir(OriginalDirectory);
 }

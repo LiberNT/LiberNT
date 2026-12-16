@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -217,7 +218,7 @@ static void CheckInvalidHandle(intptr_t Handle, unsigned ExpectedError)
     ok(InvalidCount == 0, "Invalid operating-system handle invoked the invalid-parameter handler\n");
 }
 
-START_TEST(lowio_open_osfhandle)
+static void RunLowioOpenOsfhandle(void)
 {
     HMODULE Dll = GetModuleHandleA(TEST_DLL_NAME);
     size_t Index;
@@ -239,4 +240,20 @@ START_TEST(lowio_open_osfhandle)
     CheckPipe();
     CheckInvalidHandle(0, ERROR_INVALID_HANDLE);
     CheckInvalidHandle((intptr_t)INVALID_HANDLE_VALUE, ERROR_INVALID_HANDLE);
+}
+
+START_TEST(lowio_open_osfhandle)
+{
+    char OriginalDirectory[MAX_PATH];
+    _invalid_parameter_handler OldHandler;
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+    RunLowioOpenOsfhandle();
+    _set_invalid_parameter_handler(OldHandler);
+    EndLowioWorkDir(OriginalDirectory);
 }

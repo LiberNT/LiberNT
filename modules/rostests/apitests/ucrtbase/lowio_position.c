@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -91,7 +92,7 @@ static void ExpectInvalidDescriptor(const char *Name, enum InvalidDescriptorOper
        "%s invalid descriptor failed\n", Name);
 }
 
-START_TEST(lowio_position)
+static void RunLowioPosition(void)
 {
     static const unsigned char ModeBytes[] = { 'a', '\r', '\n', 'b', '\n' };
     const char *Path = "lp_position.tmp";
@@ -208,4 +209,20 @@ START_TEST(lowio_position)
     DeleteFileA(ModePath);
 
     _set_invalid_parameter_handler(OldHandler);
+}
+
+START_TEST(lowio_position)
+{
+    char OriginalDirectory[MAX_PATH];
+    _invalid_parameter_handler OldHandler;
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
+    RunLowioPosition();
+    _set_invalid_parameter_handler(OldHandler);
+    EndLowioWorkDir(OriginalDirectory);
 }
