@@ -13304,6 +13304,9 @@ DxgkpIsPostDisplayDevice(
 
     PAGED_CODE();
 
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicRenderAdapter)
+        return FALSE;
+
     if (Adapter->IsBasicDisplayFallback ||
         !InbvHasValidGopFrameBuffer() ||
         !InbvGetGopFrameBufferInfo(&Fb))

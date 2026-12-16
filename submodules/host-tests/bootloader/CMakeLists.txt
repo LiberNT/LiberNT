@@ -57,6 +57,20 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.hive_value_data COMMAND bootloader_hive_value_data)
     set_tests_properties(bootloader.hive_value_data PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 endif()
+add_executable(install_template_debug t_install_template_debug.c)
+foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
+    string(REPLACE "-" ";" Parts ${Case})
+    list(GET Parts 0 Arch)
+    list(GET Parts 1 Debug)
+    set(Dir ${CMAKE_CURRENT_BINARY_DIR}/install-template-${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}_configure
+        COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/install-template -B ${Dir}
+                -DREACTOS_SOURCE_DIR=${REACTOS_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug}_configure PROPERTIES FIXTURES_SETUP InstallTemplate${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}
+        COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug} PROPERTIES FIXTURES_REQUIRED InstallTemplate${Case})
+endforeach()
 
 set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
 set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)

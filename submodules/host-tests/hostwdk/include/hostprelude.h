@@ -65,6 +65,10 @@ int _vsnwprintf(wchar_t *Buffer, size_t Count, const wchar_t *Format, va_list Ar
 #define __MINGW_NOTHROW
 #define __MINGW_ATTRIB_PURE __attribute__((pure))
 #define __MINGW_ATTRIB_NORETURN __attribute__((noreturn))
+#define __CRT_INLINE static __inline__
+/* The host C library defines these */
+#define _SIZE_T_DEFINED
+#define _SSIZE_T_DEFINED
 #ifndef MAXULONGLONG
 #define MAXULONGLONG ((ULONGLONG)~((ULONGLONG)0))
 #endif

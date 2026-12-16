@@ -48,6 +48,17 @@ option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
+option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
+option(HOST_TEST_SETUP "Build native setup tests" ON)
+option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
+option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
+option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
+option(HOST_TEST_BEEP "Build native beep driver tests" ON)
+option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
+option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
+option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
+option(HOST_TEST_FASTFAT "Build native FAT file system driver tests" ON)
+option(HOST_TEST_WDFLDR "Build native WDF loader tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -108,6 +119,50 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_OOBEAPPS)
     add_subdirectory(oobeapps)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RPCRT4)
+    add_subdirectory(rpcrt4)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SETUP)
+    add_subdirectory(setup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PCI)
+    add_subdirectory(pci)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PCMCIA)
+    add_subdirectory(pcmcia)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MOUNTMGR)
+    add_subdirectory(mountmgr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_BEEP)
+    add_subdirectory(beep)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RAMDISK)
+    add_subdirectory(ramdisk)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PARTMGR)
+    add_subdirectory(partmgr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MUP)
+    add_subdirectory(mup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FASTFAT)
+    add_subdirectory(fastfat)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WDFLDR)
+    add_subdirectory(wdfldr)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
