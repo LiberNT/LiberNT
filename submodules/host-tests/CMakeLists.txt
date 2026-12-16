@@ -113,6 +113,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DXGKRNL)
     add_subdirectory(dxgkrnl)
+    add_subdirectory(dwmapi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BOOTLOADER)
