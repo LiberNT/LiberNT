@@ -49,6 +49,7 @@ option(HOST_TEST_LSASRV "Run native local security authority tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_VMBUS "Run native VMBus protocol tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
+option(HOST_TEST_ARP "Run native ARP utility tests" ON)
 option(HOST_TEST_KDNET "Run native network debugger transport tests" ON)
 option(HOST_TEST_DNSAPI "Run native DNS client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
@@ -77,6 +78,10 @@ option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_ARP)
+    add_subdirectory(arp)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_KDNET)
