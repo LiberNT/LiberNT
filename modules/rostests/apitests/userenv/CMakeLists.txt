@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CreateEnvironmentBlock.c
     DeleteProfile.c
+    DeleteProfileDeep.c
     GetProfileDirs.c
     LoadUserProfile.c
     ProfileCreation.c

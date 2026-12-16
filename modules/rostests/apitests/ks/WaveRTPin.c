@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Interfaces, mediums, pin creation and stream position of WaveRT audio filters
+ * PURPOSE:     Interfaces, mediums, pin creation, stream position and notification events of WaveRT audio filters
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 
@@ -166,7 +166,45 @@ static void TestPosition(HANDLE Pin)
     CheckStoppedPosition(Pin, "after STOP");
 }
 
-static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Position)
+static BOOL NotificationEvent(HANDLE Pin, ULONG Id, HANDLE Event)
+{
+    KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY Property;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.Property.Set = PropsetRtAudio;
+    Property.Property.Id = Id;
+    Property.Property.Flags = KSPROPERTY_TYPE_GET;
+    Property.NotificationEvent = Event;
+    return PinIoctl(Pin, &Property, sizeof(Property), NULL, 0, NULL);
+}
+
+static BOOL StartWithEvent(HANDLE Pin, HANDLE Event)
+{
+    KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION Property;
+    KSRTAUDIO_BUFFER Buffer;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.Property.Set = PropsetRtAudio;
+    Property.Property.Id = KSPROPERTY_RTAUDIO_BUFFER_WITH_NOTIFICATION;
+    Property.Property.Flags = KSPROPERTY_TYPE_GET;
+    Property.RequestedBufferSize = 2 * 480 * 4;
+    Property.NotificationCount = 2;
+    ok(PinIoctl(Pin, &Property, sizeof(Property), &Buffer, sizeof(Buffer), NULL), "buffer error %lu\n", GetLastError());
+    ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT, Event), "register error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_RUN), "RUN error %lu\n", GetLastError());
+    return WaitForSingleObject(Event, 2000) == WAIT_OBJECT_0;
+}
+
+static void StopPin(HANDLE Pin)
+{
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
+}
+
+static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Position, HANDLE *Opened)
 {
     struct
     {
@@ -201,9 +239,42 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Posit
         ok(Pin != NULL && Pin != INVALID_HANDLE_VALUE, "pin handle %p\n", Pin);
         if (Position)
             TestPosition(Pin);
-        CloseHandle(Pin);
+        if (Opened)
+            *Opened = Pin;
+        else
+            CloseHandle(Pin);
     }
     return Error;
+}
+
+/* A program that ends while it plays closes its pin with the event still registered */
+static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId)
+{
+    HANDLE Closed, Event, Pin = NULL;
+
+    Closed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, FALSE, &Pin) == ERROR_SUCCESS, "no first pin\n");
+    if (Pin)
+    {
+        ok(StartWithEvent(Pin, Closed), "the first pin's event is not signaled\n");
+        StopPin(Pin);
+        CloseHandle(Pin);
+    }
+    ResetEvent(Closed);
+
+    Pin = NULL;
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, FALSE, &Pin) == ERROR_SUCCESS, "no second pin\n");
+    if (Pin)
+    {
+        ok(StartWithEvent(Pin, Event), "the second pin's event is not signaled\n");
+        ok(WaitForSingleObject(Closed, 200) == WAIT_TIMEOUT, "the second pin signals the closed pin's event\n");
+        StopPin(Pin);
+        ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT, Event), "unregister error %lu\n", GetLastError());
+        CloseHandle(Pin);
+    }
+    CloseHandle(Event);
+    CloseHandle(Closed);
 }
 
 static void TestFilter(const WCHAR *Path)
@@ -232,10 +303,11 @@ static void TestFilter(const WCHAR *Path)
         if (!Streaming)
             continue;
         Sinks++;
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, FALSE) == ERROR_NO_MATCH,
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, FALSE, NULL) == ERROR_NO_MATCH,
            "pin %lu standard streaming did not fail with ERROR_NO_MATCH\n", PinId);
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, TRUE) == ERROR_SUCCESS,
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, TRUE, NULL) == ERROR_SUCCESS,
            "pin %lu looped streaming failed\n", PinId);
+        TestEventOfClosedPin(Filter, PinId);
     }
     ok(Sinks == 1, "%ls has %lu streaming pins\n", Path, Sinks);
     CloseHandle(Filter);

@@ -287,8 +287,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::UnregisterNotificationEvent(PKEVENT No
 {
     PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
 
-    if (!m_Notifying)
-        return STATUS_INVALID_DEVICE_STATE;
+    /* PortCls frees the buffer of a closed pin before it unregisters the events */
     return Bus->UnregisterNotificationEvent(Bus->Context, m_Engine, NotificationEvent);
 }
 
@@ -359,12 +358,19 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::GetPosition(PKSAUDIO_POSITION Position)
 {
-    ULONG Offset = 0;
+    ULONG Offset;
 
-    if (m_Position != NULL && m_BufferSize != 0)
-        Offset = READ_REGISTER_ULONG(m_Position) % (ULONG)m_BufferSize;
+    Position->PlayOffset = 0;
+    Position->WriteOffset = 0;
+    /* The register keeps the position of the last stream until this one runs */
+    if (m_Position == NULL || m_BufferSize == 0 || !m_CodecRunning)
+        return STATUS_SUCCESS;
+
+    Offset = READ_REGISTER_ULONG(m_Position) % (ULONG)m_BufferSize;
     Position->PlayOffset = Offset;
-    Position->WriteOffset = Offset;
+    /* The controller has fetched up to one FIFO more than it has played */
+    /* TODO: leave the FIFO out of the position of a capture stream */
+    Position->WriteOffset = m_Capture ? Offset : (Offset + m_FifoSize) % m_BufferSize;
     return STATUS_SUCCESS;
 }
 
