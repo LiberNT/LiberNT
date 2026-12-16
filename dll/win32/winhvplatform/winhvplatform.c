@@ -16,6 +16,8 @@
 #include <winhvplatform.h>
 #include <libernt/hvdevice.h>
 
+/* TODO: WinHvEmulation.dll (WHvEmulatorCreateEmulator and the rest) is not provided; a VMM needs its own instruction emulator */
+
 static
 HRESULT
 HvpResult(
@@ -401,6 +403,9 @@ WHvResetPartition(
     return HvpResult(HvpCall(Partition, IOCTL_HV_RESET, NULL, 0, NULL, 0, NULL));
 }
 
+/* TODO: partition migration (WHvStartPartitionMigration, WHvAcceptPartitionMigration, WHvCompletePartitionMigration, WHvCancelPartitionMigration) */
+/* TODO: notification ports, triggers and doorbell events (WHvCreateNotificationPort, WHvCreateTrigger, WHvRegisterPartitionDoorbellEvent) */
+/* TODO: WHvGetPartitionCounters and WHvGetVirtualProcessorCounters */
 HRESULT
 WINAPI
 WHvDeletePartition(
@@ -468,6 +473,7 @@ WHvResumePartitionTime(
     return HvpResult(HvpCall(Partition, IOCTL_HV_RESUME_TIME, NULL, 0, NULL, 0, NULL));
 }
 
+/* TODO: WHvMapGpaRange2, WHvReadGpaRange, WHvWriteGpaRange, WHvAdviseGpaRange and WHvQueryGpaRangeDirtyBitmap */
 HRESULT
 WINAPI
 WHvMapGpaRange(
@@ -529,6 +535,7 @@ WHvTranslateGva(
     return HvpResult(Status);
 }
 
+/* TODO: WHvCreateVirtualProcessor2 */
 HRESULT
 WINAPI
 WHvCreateVirtualProcessor(
@@ -686,6 +693,7 @@ WHvSetVirtualProcessorRegisters(
     return HvpRegisters(Partition, IOCTL_HV_SET_REGISTERS, VpIndex, RegisterNames, RegisterCount, RegisterValues);
 }
 
+/* TODO: WHvGetInterruptTargetVpSet, and SynIC messages and events (WHvPostVirtualProcessorSynicMessage, WHvSignalVirtualProcessorSynicEvent) */
 HRESULT
 WINAPI
 WHvRequestInterrupt(
@@ -744,6 +752,7 @@ WHvSetVirtualProcessorState(
     return HvpResult(HvpCall(Partition, IOCTL_HV_SET_STATE, &Item, sizeof(Item), NULL, 0, NULL));
 }
 
+/* TODO: WHvGetVirtualProcessorInterruptControllerState and WHvSetVirtualProcessorInterruptControllerState (the first layout) */
 HRESULT
 WINAPI
 WHvGetVirtualProcessorInterruptControllerState2(
@@ -879,6 +888,7 @@ HvpForgetMmio(
 }
 
 /* TODO: functions that a physical function creates (SR-IOV); the descriptor names a whole device here */
+/* TODO: WHvSetVpciDevicePowerState, WHvGetVpciDeviceNotification and WHvGetVpciDeviceInterruptTarget */
 HRESULT
 WINAPI
 WHvAllocateVpciResource(

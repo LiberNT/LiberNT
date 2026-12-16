@@ -1673,6 +1673,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 		handled = 1;
 		break;
 	case VMCB_EXIT_HLT:
+		/* TODO: halt in place and poll for the wake as the Intel engine does (HvpHaltInPlace, HvpPollHalt) */
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_HLT, 1);
 		vmexit->exitcode = VM_EXITCODE_HLT;
 		vmexit->u.hlt.rflags = state->rflags;
