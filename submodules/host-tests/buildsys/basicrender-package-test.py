@@ -18,6 +18,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--root", type=Path, required=True)
 parser.add_argument("--cmake", default="cmake")
 parser.add_argument("--windows-msi", type=Path, help="Only test AppSearch on a built MSI containing all three drivers")
+parser.add_argument("--upgrade-msis", type=Path, nargs=2, metavar=("OLD", "NEW"),
+                    help="Check driver ownership across two built packages with msiinfo")
 args = parser.parse_args()
 root = args.root.resolve()
 sys.dont_write_bytecode = True
@@ -63,6 +65,35 @@ def check_appsearch(package):
                     check(actual == expected, f"{stem} search returned {actual}, expected {expected}")
             finally:
                 installer.MsiCloseHandle(handle)
+
+
+def check_upgrade(old, new):
+    def rows(package, table):
+        text = subprocess.check_output(["msiinfo", "export", str(package), table], text=True)
+        fields, _, _, *records = csv.reader(text.splitlines(), delimiter="\t")
+        return [dict(zip(fields, record)) for record in records]
+
+    def components(package):
+        ids = {row["Component"]: row["ComponentId"] for row in rows(package, "Component")}
+        return {row["FileName"]: ids[row["Component_"]] for row in rows(package, "File")}
+
+    def upgrade_code(package):
+        return next(row["Value"] for row in rows(package, "Property") if row["Property"] == "UpgradeCode")
+
+    check(upgrade_code(old) == upgrade_code(new), "Packages belong to different upgrade families")
+    sequence = {row["Action"]: int(row["Sequence"]) for row in rows(new, "InstallExecuteSequence")
+                if row["Action"] in ("AppSearch", "CostFinalize", "RemoveExistingProducts")}
+    check(0 < sequence["AppSearch"] < sequence["CostFinalize"] < sequence["RemoveExistingProducts"],
+          "Check ownership before costing and removal")
+    previous, current = components(old), components(new)
+    check("mesa_llvmpipe.dll" in previous and "mesa_gallium.dll" in current and
+          "mesa_llvmpipe.dll" not in current, "Expected a legacy to BasicRender ICD upgrade")
+    locators = {row["Signature_"]: row["ComponentId"] for row in rows(new, "CompLocator") if row["Type"] == "1"}
+    searches = rows(new, "AppSearch")
+    for name in ("softgpud3d.dll", "softgpud3d12.dll"):
+        owners = {locators[row["Signature_"]] for row in searches
+                  if row["Property"] == Path(name).stem + "_owned"}
+        check(owners == {previous[name], current[name]}, f"Wrong upgrade owners for {name}: {owners}")
 
 
 def check_registry():
@@ -134,6 +165,12 @@ def check_installer(work, payload):
     else:
         raise RuntimeError("MSI revision overflow")
 
+    # File and Component tables of the master 26.2.2-4 MSI. AppSearch must
+    # recognize these owners before RemoveExistingProducts removes the files.
+    previous = {
+        "softgpud3d.dll": "F832594A-A0D2-5FE4-8862-7E6A78060C68",
+        "softgpud3d12.dll": "F087950A-99E4-510D-AD7E-15C836AAB288",
+    }
     identities = {}
     drivers = ("mesa_gallium.dll", "softgpud3d.dll", "softgpud3d12.dll")
 
@@ -181,11 +218,20 @@ def check_installer(work, payload):
                 stem = Path(name).stem
                 check(any("Signature" in q and name in q and stem + "_found" in q for q in queries), name)
                 check([stem + "_found", "", "[System64Folder]", "0"] in locator[3:], name)
-                check(any(identities[arch, name] in q and stem + "_owned" in q for q in queries), name)
+                signatures = {stem + "_owned": identities[arch, name]}
+                if name in previous:
+                    signatures[stem + "_owned_legacy"] = previous[name]
+                for signature, guid in signatures.items():
+                    check(any(f"VALUES ('{signature}', '{{{guid}}}', 1)" in q for q in queries), name)
+                    check(any(f"VALUES ('{stem}_owned', '{signature}')" in q for q in queries), name)
                 condition = f"NOT {stem}_found OR {stem}_owned"
                 check(any(condition in q and f"'{components[name]}'" in q for q in queries), name)
     check(len(set(identities.values())) == len(drivers) * len(msi.MSI_ARCH), "Driver component GUID collision")
 
+
+if args.upgrade_msis:
+    check_upgrade(*args.upgrade_msis)
+    sys.exit(0)
 
 if args.windows_msi:
     check_appsearch(args.windows_msi)

@@ -24,6 +24,12 @@ MSI_ARCH = {
     "riscv64": ("x64", "System64Folder", "yes", "x64;1033"),
 }
 UPGRADE_NAMESPACE = uuid.UUID("9a4c2f7e-51d3-4b8a-8e16-7c0d3f5b2a91")
+# wixl generated these IDs from the System64Folder key paths in packages
+# that shipped mesa_llvmpipe.dll. Both D3D paths survive the ICD rename.
+LEGACY_D3D_COMPONENTS = {
+    "softgpud3d.dll": "F832594A-A0D2-5FE4-8862-7E6A78060C68",
+    "softgpud3d12.dll": "F087950A-99E4-510D-AD7E-15C836AAB288",
+}
 DIRECTORIES = []
 
 
@@ -56,11 +62,19 @@ def protect_drivers(output, drivers):
         locator.append(f"{found}\t\t[System64Folder]\t0")
         queries.extend([
             f"INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('{found}', '{name}')",
-            f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) VALUES ('{owned}', '{{{guid}}}', 1)",
             f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{found}', '{found}')",
-            f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{owned}')",
             f"UPDATE `Component` SET `Condition` = 'NOT {found} OR {owned}' WHERE `Component` = '{ident}'",
         ])
+        # Either component can establish ownership before RemoveExistingProducts.
+        owners = {owned: guid}
+        if name in LEGACY_D3D_COMPONENTS:
+            owners[owned + "_legacy"] = LEGACY_D3D_COMPONENTS[name]
+        for signature, component in owners.items():
+            queries.extend([
+                f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) "
+                f"VALUES ('{signature}', '{{{component}}}', 1)",
+                f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{signature}')",
+            ])
     with tempfile.TemporaryDirectory() as tmp:
         table = Path(tmp) / "DrLocator.idt"
         table.write_bytes(("\r\n".join(locator) + "\r\n").encode("ascii"))
