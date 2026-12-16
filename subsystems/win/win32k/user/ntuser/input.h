@@ -83,6 +83,7 @@ PKL NTAPI UserHklToTranslationKbl(HKL hKl);
 BOOL NTAPI UserSetDefaultInputLang(HKL hKl);
 VOID FASTCALL co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti);
 VOID FASTCALL IntSetForegroundKeyboardLayout(_In_ HKL hKL);
+VOID FASTCALL IntLanguageToggle(_In_ PUSER_MESSAGE_QUEUE pFocusQueue, _In_ BOOL bSameLang, _In_ INT nKeyState);
 extern DWORD gdwLanguageToggleKey;
 extern DWORD gdwLayoutToggleKey;
 extern BOOL gbEnableHexNumpad;

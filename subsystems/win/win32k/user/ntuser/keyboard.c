@@ -950,7 +950,7 @@ IntGetNextKL(
 }
 
 /* Perform layout toggle by [Left Alt]+Shift or Ctrl+Shift */
-static VOID
+VOID FASTCALL
 IntLanguageToggle(
     _In_ PUSER_MESSAGE_QUEUE pFocusQueue,
     _In_ BOOL bSameLang,
@@ -959,6 +959,8 @@ IntLanguageToggle(
     PWND pWnd;
     PTHREADINFO pti;
     PKL pkl;
+
+    ASSERT(nKeyState == INPUTLANGCHANGE_FORWARD || nKeyState == INPUTLANGCHANGE_BACKWARD);
 
     if (!pFocusQueue)
     {
@@ -973,13 +975,16 @@ IntLanguageToggle(
 
     pti = pWnd->head.pti;
     pkl = pti->KeyboardLayout;
+    if (!pkl)
+        return;
 
     if (nKeyState == INPUTLANGCHANGE_FORWARD)
         pkl = IntGetNextKL(pkl, TRUE, bSameLang);
     else if (nKeyState == INPUTLANGCHANGE_BACKWARD)
         pkl = IntGetNextKL(pkl, FALSE, bSameLang);
 
-    IntSetForegroundKeyboardLayout(pkl->hkl);
+    if (pkl)
+        IntSetForegroundKeyboardLayout(pkl->hkl);
 }
 
 /* Check Language Toggle by [Left Alt]+Shift or Ctrl+Shift */

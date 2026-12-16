@@ -22,6 +22,10 @@ typedef struct _HOT_KEY
 #define IDHK_SNAP_UP     -12
 #define IDHK_SNAP_DOWN   -13
 
+/* Input Language Hot Keys */
+#define IDHK_LANG_NEXT   -14
+#define IDHK_LANG_PREV   -15
+
 VOID FASTCALL UnregisterWindowHotKeys(PWND Window);
 VOID FASTCALL UnregisterThreadHotKeys(PTHREADINFO pti);
 UINT FASTCALL UserGetModifiers(PBYTE pKeyState);

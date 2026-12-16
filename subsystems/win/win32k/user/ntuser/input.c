@@ -667,6 +667,8 @@ InputKeyboardConnected(
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_RIGHT, MOD_WIN, VK_RIGHT);
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_UP, MOD_WIN, VK_UP);
     UserRegisterHotKey(PWND_BOTTOM, IDHK_SNAP_DOWN, MOD_WIN, VK_DOWN);
+    UserRegisterHotKey(PWND_BOTTOM, IDHK_LANG_NEXT, MOD_WIN, VK_SPACE);
+    UserRegisterHotKey(PWND_BOTTOM, IDHK_LANG_PREV, MOD_WIN | MOD_SHIFT, VK_SPACE);
     SetDebugHotKeys();
     UserLeave();
 }
