@@ -33,6 +33,7 @@ option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
+option(HOST_TEST_MSAFD "Build native socket provider tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
@@ -256,6 +257,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSAFD)
+    add_subdirectory(msafd)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSCOREE)

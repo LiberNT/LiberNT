@@ -17,8 +17,8 @@
 
 static SOCKET Sockets[RACERS];
 static HWND Window;
-static HANDLE Start;
-static LONG Failures;
+static HANDLE Start, AllWaiting;
+static LONG Failures, WaitingCount;
 static NTSTATUS (NTAPI *pNtQueryInformationThread)(HANDLE, THREADINFOCLASS, PVOID, ULONG, PULONG);
 
 static
@@ -29,6 +29,8 @@ Racer(
 {
     ULONG Index = (ULONG)(ULONG_PTR)Parameter;
 
+    if (InterlockedIncrement(&WaitingCount) == RACERS)
+        SetEvent(AllWaiting);
     WaitForSingleObject(Start, INFINITE);
     if (WSAAsyncSelect(Sockets[Index], Window, WM_USER, FD_READ | FD_CLOSE) == SOCKET_ERROR)
         InterlockedIncrement(&Failures);
@@ -100,7 +102,8 @@ Child(VOID)
         return SETUP_FAILED;
     Window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     Start = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!Window || !Start)
+    AllWaiting = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Window || !Start || !AllWaiting)
         return SETUP_FAILED;
     for (i = 0; i < RACERS; i++)
     {
@@ -117,12 +120,11 @@ Child(VOID)
         if (!Threads[i])
             return SETUP_FAILED;
     }
-    Sleep(100);
+    WaitForSingleObject(AllWaiting, INFINITE);
     SetEvent(Start);
     WaitForMultipleObjects(RACERS, Threads, TRUE, INFINITE);
     if (Failures)
         return SELECT_FAILED;
-    Sleep(200);
     After = ProviderThreads();
     if (After < 0)
         return SETUP_FAILED;
