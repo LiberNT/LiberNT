@@ -136,7 +136,7 @@ static void deliver_change(struct reactos_volume_notify *notify, ULONG sequence,
     union
     {
         AUDIO_VOLUME_NOTIFICATION_DATA data;
-        BYTE bytes[FIELD_OFFSET(AUDIO_VOLUME_NOTIFICATION_DATA, afChannelVolumes[REACTOS_VOLUME_CHANGE_CHANNELS])];
+        BYTE bytes[sizeof(AUDIO_VOLUME_NOTIFICATION_DATA) + (REACTOS_VOLUME_CHANGE_CHANNELS - 1) * sizeof(float)];
     } buffer;
     IAudioEndpointVolumeCallback **callbacks = NULL;
     struct notify_callback *entry;
