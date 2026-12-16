@@ -1102,13 +1102,66 @@ UserAttachDisplay(
 }
 
 
+static BOOL
+UserCompleteDevMode(
+    _In_ const DEVMODEW *pdmCurrent,
+    _Inout_ PDEVMODEW pdm,
+    _In_ BOOL bFromRegistry)
+{
+    ASSERT(pdmCurrent != NULL);
+    ASSERT(pdm != NULL);
+
+    if (pdm->dmFields & DM_PELSWIDTH)
+    {
+        if (pdm->dmPelsWidth == 0)
+            return FALSE;
+    }
+    else
+    {
+        pdm->dmPelsWidth = pdmCurrent->dmPelsWidth;
+        pdm->dmFields |= DM_PELSWIDTH;
+    }
+
+    if (pdm->dmFields & DM_PELSHEIGHT)
+    {
+        if (pdm->dmPelsHeight == 0)
+            return FALSE;
+    }
+    else
+    {
+        pdm->dmPelsHeight = pdmCurrent->dmPelsHeight;
+        pdm->dmFields |= DM_PELSHEIGHT;
+    }
+
+    if (pdm->dmFields & DM_BITSPERPEL)
+    {
+        if (pdm->dmBitsPerPel == 0)
+            return FALSE;
+    }
+    else
+    {
+        pdm->dmBitsPerPel = pdmCurrent->dmBitsPerPel;
+        pdm->dmFields |= DM_BITSPERPEL;
+    }
+
+    if ((pdm->dmFields & DM_DISPLAYFREQUENCY) && pdm->dmDisplayFrequency == 0)
+    {
+        if (!bFromRegistry)
+            return FALSE;
+        pdm->dmDisplayFrequency = pdmCurrent->dmDisplayFrequency;
+    }
+
+    return TRUE;
+}
+
 /* A detach, a display outside the desktop, or any display of a multi-display desktop.
  * Returns FALSE for an ordinary mode change of a single-display desktop. */
 static BOOL
 UserChangeDisplayTopology(
     _In_opt_ PUNICODE_STRING pustrDevice,
-    _In_ PDEVMODEW pdm,
+    _Inout_ PDEVMODEW pdm,
     _In_ DWORD flags,
+    _In_ BOOL bFromRegistry,
     _Out_ PLONG plResult)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
@@ -1132,7 +1185,8 @@ UserChangeDisplayTopology(
         return FALSE;
     ppdev = EngpGetPDEV(pustrDevice);
     bOnDesktop = ppdev != NULL;
-    bDetach = pdm->dmPelsWidth == 0 && pdm->dmPelsHeight == 0;
+    bDetach = (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT) &&
+              pdm->dmPelsWidth == 0 && pdm->dmPelsHeight == 0;
     if (!bDetach && bOnDesktop && gpmdev->cDev == 1)
     {
         PDEVOBJ_vRelease(ppdev);
@@ -1160,6 +1214,13 @@ UserChangeDisplayTopology(
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
         *plResult = lResult;
+        return TRUE;
+    }
+
+    if (bOnDesktop && ppdev->pdmwDev != NULL && !UserCompleteDevMode(ppdev->pdmwDev, pdm, bFromRegistry))
+    {
+        PDEVOBJ_vRelease(ppdev);
+        *plResult = DISP_CHANGE_BADMODE;
         return TRUE;
     }
 
@@ -1223,7 +1284,7 @@ UserApplyStoredDisplaySettings(
                 RtlZeroMemory(&dm, sizeof(dm));
                 dm.dmSize = sizeof(dm);
                 dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-                if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
+                if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, TRUE, &lDisplay))
                     lResult = lDisplay;
             }
             continue;
@@ -1235,7 +1296,7 @@ UserApplyStoredDisplaySettings(
         {
             continue;
         }
-        if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
+        if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, TRUE, &lDisplay))
             lResult = lDisplay;
     }
     return lResult;
@@ -1394,16 +1455,9 @@ IntChangeDisplaySettings(
     /* Save original bit count */
     OrigBC = gpsi->BitCount;
 
-    /* Check params */
-    if ((dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
-    {
-        ERR("Devmode doesn't specify the resolution.\n");
-        return DISP_CHANGE_BADMODE;
-    }
-
     if (!pdm && !pustrDevice && gpmdev != NULL && (gpmdev->cDev > 1 || UserDisplayTopologyChanged()))
         return UserApplyStoredDisplaySettings(flags);
-    if (UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
+    if (UserChangeDisplayTopology(pustrDevice, &dm, flags, pdm == NULL, &lResult))
         return lResult;
 
     /* FIXME: the stored displays of the desktop apply at the next start */
@@ -1418,15 +1472,12 @@ IntChangeDisplaySettings(
         return DISP_CHANGE_BADPARAM;
     }
 
-    /* Fixup values */
-    if (dm.dmBitsPerPel == 0 || !(dm.dmFields & DM_BITSPERPEL))
+    if (!UserCompleteDevMode(ppdev->pdmwDev, &dm, pdm == NULL))
     {
-        dm.dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
-        dm.dmFields |= DM_BITSPERPEL;
+        ERR("Invalid display mode parameters\n");
+        lResult = DISP_CHANGE_BADMODE;
+        goto leave;
     }
-
-    if ((dm.dmFields & DM_DISPLAYFREQUENCY) && (dm.dmDisplayFrequency == 0))
-        dm.dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
 
     PDEVOBJ_vRefreshModeList(ppdev);
 
