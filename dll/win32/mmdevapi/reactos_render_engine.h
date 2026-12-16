@@ -37,6 +37,9 @@ reactos_shared_render_create(
     UINT32 *buffer_frames);
 void
 reactos_shared_render_release(struct reactos_shared_render_client *client);
+/* S_OK and the format of the running shared engine of endpoint_index, S_FALSE when none runs */
+HRESULT
+reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format);
 HRESULT
 reactos_shared_render_start(struct reactos_shared_render_client *client);
 HRESULT

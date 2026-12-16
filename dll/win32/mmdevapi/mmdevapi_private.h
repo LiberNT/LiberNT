@@ -221,6 +221,8 @@ extern HRESULT reactos_software_volume_get(const struct reactos_software_volume 
 extern HRESULT reactos_software_volume_set(struct reactos_software_volume *volume, const float *levels, UINT count,
                                            const BOOL *mute);
 extern HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin);
+extern BOOL reactos_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
+extern BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt);
 extern BOOL reactos_is_passthrough_format(const WAVEFORMATEX *fmt, GUID *subtype);
 extern HRESULT reactos_device_topology_create(MMDevice *device, IDeviceTopology **out);
 extern HRESULT reactos_filter_device_get(const WCHAR *id, IMMDevice **out);

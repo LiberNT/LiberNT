@@ -1311,43 +1311,39 @@ static BOOL query_oem_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *
     return found;
 }
 
-static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+static void fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *fmt)
 {
     WDMAUD_DEVICE_INFO caps;
-    DWORD index = 0, formats = 0, preferred;
+    DWORD formats = 0, preferred;
     DWORD samples_per_sec = 48000;
     WORD bits_per_sample = 16, channels = 2;
-    EDataFlow parsed_flow = flow;
 
-    if (device)
-        parse_device_name(device, &parsed_flow, &index);
-
-    if (query_device_caps(parsed_flow, index, &caps))
+    if (query_device_caps(flow, index, &caps))
     {
-        if (parsed_flow == eCapture && caps.u.WaveInCaps.wChannels)
+        if (flow == eCapture && caps.u.WaveInCaps.wChannels)
         {
             channels = caps.u.WaveInCaps.wChannels;
             formats = caps.u.WaveInCaps.dwFormats;
         }
-        else if (parsed_flow == eRender && caps.u.WaveOutCaps.wChannels)
+        else if (flow == eRender && caps.u.WaveOutCaps.wChannels)
         {
             channels = caps.u.WaveOutCaps.wChannels;
             formats = caps.u.WaveOutCaps.dwFormats;
         }
     }
 
-    if (query_oem_format(parsed_flow, index, fmt))
-        return TRUE;
+    if (query_oem_format(flow, index, fmt))
+        return;
 
     /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
-    if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
+    if (flow == eCapture && (formats & WAVE_FORMAT_4S16))
         preferred = WAVE_FORMAT_4S16;
     else
         preferred = RosSoundChooseBestLegacyFormat(formats);
     if (preferred)
         RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
-    else if (query_preferred_wave_format(parsed_flow, index, fmt))
-        return TRUE;
+    else if (query_preferred_wave_format(flow, index, fmt))
+        return;
 
     ZeroMemory(fmt, sizeof(*fmt));
     fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
@@ -1360,8 +1356,54 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
     fmt->Samples.wValidBitsPerSample = fmt->Format.wBitsPerSample;
     fmt->dwChannelMask = channel_mask_from_count(channels);
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+}
 
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE user;
+    EDataFlow parsed_flow = flow;
+    DWORD index = 0;
+    char name[64];
+
+    if (device)
+        parse_device_name(device, &parsed_flow, &index);
+    format_device_name(parsed_flow, index, name, sizeof(name));
+    if (reactos_user_device_format(parsed_flow, name, &user) && SUCCEEDED(validate_pcm_format(&user.Format)) &&
+        pin_accepts_format(parsed_flow, index, &user.Format))
+        copy_wdmaud_format(fmt, &user.Format);
+    else
+        fill_driver_format(parsed_flow, index, fmt);
     return TRUE;
+}
+
+BOOL reactos_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    DWORD index;
+
+    return device && parse_device_name(device, &flow, &index) && !is_loopback_device_name(device) &&
+           fill_mix_format(device, flow, fmt);
+}
+
+/* FIXME: a new format waits until the running engine of the endpoint ends, instead of invalidating its streams */
+static BOOL fill_shared_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE live = { { 0 } };
+    EDataFlow parsed_flow = flow;
+    DWORD index = 0;
+    HRESULT hr = S_FALSE;
+
+    if (device)
+        parse_device_name(device, &parsed_flow, &index);
+    if (parsed_flow == eRender)
+        hr = reactos_shared_render_live_format(index, &live);
+    else if (parsed_flow == eCapture)
+        hr = reactos_shared_capture_live_format(index, &live);
+    if (hr == S_OK && SUCCEEDED(validate_pcm_format(&live.Format)))
+    {
+        *fmt = live;
+        return TRUE;
+    }
+    return fill_mix_format(device, flow, fmt);
 }
 
 static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
@@ -3662,7 +3704,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         BOOL conversion;
 
-        if (!fill_mix_format(params->device, params->flow, &mix) ||
+        if (!fill_shared_mix_format(params->device, params->flow, &mix) ||
             !shared_render_conversion_supported(params->fmt, &mix.Format,
                                                 (params->flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM) != 0))
         {
@@ -3813,7 +3855,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         if (flow == eCapture)
         {
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -3829,7 +3871,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         {
             WAVEFORMATEXTENSIBLE engine_format;
 
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -5199,7 +5241,7 @@ static NTSTATUS reactos_is_format_supported(struct is_format_supported_params *p
         WAVEFORMATEXTENSIBLE mix;
 
         params->result =
-            fill_mix_format(params->device, params->flow, &mix) &&
+            fill_shared_mix_format(params->device, params->flow, &mix) &&
             shared_render_conversion_supported(params->fmt_in, &mix.Format, FALSE) ?
                 S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
         return STATUS_SUCCESS;
@@ -5250,7 +5292,7 @@ static NTSTATUS reactos_get_loopback_capture_device(struct get_loopback_capture_
 
 static NTSTATUS reactos_get_mix_format(struct get_mix_format_params *params)
 {
-    fill_mix_format(params->device, params->flow, params->fmt);
+    fill_shared_mix_format(params->device, params->flow, params->fmt);
     float_mix_format_from_device(params->fmt);
     params->result = S_OK;
     return STATUS_SUCCESS;

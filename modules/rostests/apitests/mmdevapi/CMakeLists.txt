@@ -27,6 +27,7 @@ add_dependencies(mmdevapi_child dxsdk)
 add_executable(mmdevapi_apitest
     capturestream.c
     deviceenum.c
+    deviceformat.c
     deviceremoval.c
     devicetopology.c
     endpointvolume.c
