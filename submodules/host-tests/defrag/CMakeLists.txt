@@ -14,7 +14,7 @@ add_executable(defrag_test defrag-test.c volume.cpp ${DEFRAG_NTFSLIB} ${NTFSLIB_
 target_compile_features(defrag_test PRIVATE c_std_11 cxx_std_17)
 target_compile_definitions(defrag_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64 _DEFAULT_SOURCE _DARWIN_C_SOURCE)
 target_compile_options(defrag_test PRIVATE
-    -fshort-wchar -Wno-multichar -g -O1 -fsanitize=address -fno-omit-frame-pointer)
+    -fshort-wchar -fno-builtin-wcslen -Wno-multichar -g -O1 -fsanitize=address -fno-omit-frame-pointer)
 target_link_options(defrag_test PRIVATE -fsanitize=address)
 target_include_directories(defrag_test PRIVATE
     host

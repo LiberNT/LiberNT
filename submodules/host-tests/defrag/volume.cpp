@@ -63,14 +63,29 @@ Lookup(PCWSTR Path, PNtfsFileRecord *File)
 }
 
 BOOL
+VolumeReserve(const char *Image, ULONGLONG Sectors)
+{
+    std::vector<UCHAR> Zero(1024 * 1024);
+    const ULONGLONG Size = Sectors * 512;
+    int Descriptor = open(Image, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    ULONGLONG Offset = 0;
+
+    if (Descriptor < 0)
+        return FALSE;
+    while (Offset < Size && pwrite(Descriptor, Zero.data(), Zero.size(), (off_t)Offset) == (ssize_t)Zero.size())
+        Offset += Zero.size();
+    return close(Descriptor) == 0 && Offset == Size;
+}
+
+BOOL
 VolumeFormat(const char *Image, ULONGLONG Sectors, ULONG SectorsPerCluster)
 {
     NtfsFormatParameters Parameters = {};
     WCHAR Label[] = L"DEFRAG";
-    int Descriptor = open(Image, O_RDWR | O_CREAT | O_TRUNC, 0644);
+    int Descriptor = open(Image, O_RDWR);
     NTSTATUS Status;
 
-    if (Descriptor < 0 || ftruncate(Descriptor, (off_t)(Sectors * 512)))
+    if (Descriptor < 0)
         return FALSE;
     Parameters.TotalSectors = Sectors;
     Parameters.BytesPerSector = 512;
