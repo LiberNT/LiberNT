@@ -60,11 +60,13 @@ typedef struct
 #define TRACE(...)
 #define GdipCloneBrush(a, b) Ok
 #define GdipDeleteBrush(a) ((void)0)
-static int calls, repeats, n;
-static void *seen[8];
+static int calls, repeats, n, fail_at;
+static void *seen[16];
 static void *allocate(size_t size)
 {
-    return ++calls == 3 ? NULL : calloc(1, size);
+    ++calls;
+    if (fail_at && calls == fail_at) return NULL;
+    return calloc(1, size);
 }
 static void release(void *p)
 {
@@ -103,16 +105,75 @@ static void release(void *p)
             ),
             r"""
 #undef free
-int main(void)
+static PointF src_points[1];
+static char src_types[1];
+
+static void reset_shim(void)
+{
+    calls = repeats = n = 0;
+    for (int i = 0; i < 16; i++) seen[i] = NULL;
+}
+
+static int scenario_fail(int use_end, int at)
 {
     GpCustomLineCap cap = {0};
+    GpPen pen = {0}, *clone = NULL;
+    int result;
     cap.pathdata.Count = 1;
-    GpPen pen = {.customstart = &cap}, *clone = NULL;
-    int result = GdipClonePen(&pen, &clone);
-    printf("result=%d repeated_releases=%d\n", result, repeats);
+    cap.pathdata.Points = src_points;
+    cap.pathdata.Types = src_types;
+    if (use_end)
+        pen.customend = &cap;
+    else
+        pen.customstart = &cap;
+    reset_shim();
+    fail_at = at;
+    result = GdipClonePen(&pen, &clone);
+    printf("fail pos=%d at=%d result=%d repeats=%d released=%d calls=%d\n",
+           use_end, at, result, repeats, n, calls);
     for (int i = 0; i < n; i++)
         free(seen[i]);
     return result != OutOfMemory || repeats != 0 || n != calls - 1 || clone != NULL;
+}
+
+static int scenario_success(void)
+{
+    GpCustomLineCap cap = {0};
+    GpPen pen = {0}, *clone = NULL;
+    int result, independent;
+    cap.pathdata.Count = 1;
+    cap.pathdata.Points = src_points;
+    cap.pathdata.Types = src_types;
+    pen.customstart = &cap;
+    pen.customend = &cap;
+    reset_shim();
+    fail_at = 0;
+    result = GdipClonePen(&pen, &clone);
+    independent = clone != NULL && clone->customstart != &cap && clone->customend != &cap &&
+                  clone->customstart->pathdata.Points != src_points &&
+                  clone->customstart != clone->customend;
+    printf("success result=%d independent=%d\n", result, independent);
+    if (result != Ok || !independent)
+        return 1;
+    if (clone)
+    {
+        GdipDeletePen(clone);
+        printf("teardown repeats=%d released=%d calls=%d\n", repeats, n, calls);
+    }
+    for (int i = 0; i < n; i++)
+        free(seen[i]);
+    return repeats != 0 || n != calls;
+}
+
+int main(void)
+{
+    int failures = 0;
+    for (int pos = 0; pos < 2; pos++)
+        for (int at = 3; at <= 4; at++)
+            failures += scenario_fail(pos, at);
+    failures += scenario_success();
+    printf("scenarios_failed=%d\n", failures);
+    return failures;
 }
 """,
         ]
@@ -120,7 +181,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "test.exe"
         subprocess.run(
-            [args.cc, "-x", "c", "-std=c11", "-Werror", "-o", binary, "-"],
+            [args.cc, "-x", "c", "-std=c11", "-Werror", "-D__REACTOS__", "-o", binary, "-"],
             input=code,
             text=True,
             check=True,
