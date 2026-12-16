@@ -71,7 +71,7 @@ CheckNarrow(
     int ErrnoOk = (GotErrno == ExpectedErrno);
 
     ok(MatchOk && ErrnoOk,
-       "%s %s radix %d: got [%s] errno %d, expected [%s] errno %d\n",
+       "%s %s radix %d: got [%.70s] errno %d, expected [%s] errno %d\n",
        Case->Name, Func, Case->Radix,
        Got, GotErrno, Expected, ExpectedErrno);
 }
