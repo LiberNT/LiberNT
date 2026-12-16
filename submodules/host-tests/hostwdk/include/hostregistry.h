@@ -9,8 +9,8 @@
  * four bytes is copied to EntryContext, and a longer one goes into a buffer whose size the first LONG at EntryContext
  * gives, negative for the data alone or positive for the data after its length and type. An entry whose value is not
  * stored fails with RTL_QUERY_REGISTRY_REQUIRED, and otherwise takes its default unless that is REG_NONE. The check
- * gives the size of the variable that each stored value's entry points at; a write past it is counted in
- * HostRegistryOverruns instead of made.
+ * gives the size of the variable that each stored value's entry points at, or HostRegistrySizeOf gives it from the
+ * entry's EntryContext; a write past it is counted in HostRegistryOverruns instead of made.
  */
 
 #ifndef _HOSTREGISTRY_H
@@ -29,6 +29,7 @@ typedef struct _HOST_REGISTRY_VALUE
 
 static HOST_REGISTRY_VALUE HostRegistryValues[4];
 static ULONG HostRegistryOverruns;
+static ULONG (*HostRegistrySizeOf)(PVOID EntryContext, ULONG TargetSize);
 
 static VOID HostRegistryClear(VOID)
 {
@@ -143,7 +144,9 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG RelativeTo, PCWSTR Path, PRTL_QUERY_
         }
         else
         {
-            Status = HostRegistryStore(Table, Value->Type, Value->Data, Value->Length, Value->Target);
+            Status = HostRegistryStore(Table, Value->Type, Value->Data, Value->Length,
+                                       HostRegistrySizeOf ? HostRegistrySizeOf(Table->EntryContext, Value->Target)
+                                                          : Value->Target);
         }
         if (!NT_SUCCESS(Status))
             return Status;
