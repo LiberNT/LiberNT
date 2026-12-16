@@ -637,17 +637,33 @@ static int RunUnitCase(unsigned int Case)
                     X87WriteCw(Cwz3);
                     break;
                 case 21:
-                    /* setcw then the exact __setsw roundtrip with bit edit */
+                    /* setcw then the exact fnstenv/fldenv roundtrip with bit edit */
                     X87WriteCw(Cwz3);
+#if defined(_MSC_VER) && defined(_M_IX86)
+                    __asm { fnstenv x87env3 }
+#else
                     __asm__ __volatile__("fnstenv %0" : "=m"(x87env3));
+#endif
                     x87env3[1] &= ~(unsigned int)0x3f;
+#if defined(_MSC_VER) && defined(_M_IX86)
+                    __asm { fldenv x87env3 }
+#else
                     __asm__ __volatile__("fldenv %0" :: "m"(x87env3));
+#endif
                     break;
                 case 22:
                     /* the bit-edited roundtrip WITHOUT the preceding setcw */
+#if defined(_MSC_VER) && defined(_M_IX86)
+                    __asm { fnstenv x87env3 }
+#else
                     __asm__ __volatile__("fnstenv %0" : "=m"(x87env3));
+#endif
                     x87env3[1] &= ~(unsigned int)0x3f;
+#if defined(_MSC_VER) && defined(_M_IX86)
+                    __asm { fldenv x87env3 }
+#else
                     __asm__ __volatile__("fldenv %0" :: "m"(x87env3));
+#endif
                     break;
                 case 23:
                     /* full _clearfp() itself for direct comparison */
@@ -1018,7 +1034,9 @@ void Test_exceptions(void)
             #ifdef TEST_UCRTBASE
             { 25, "catch-holdexcept-exit" },
 #endif
+            #ifdef TEST_UCRTBASE
             { 26, "catch-clearexcept-x87after" },
+#endif
         };
         unsigned int k;
 
@@ -1027,7 +1045,14 @@ void Test_exceptions(void)
             DWORD UnitExit = 0;
 
             if (RunFpControlChild("fpcontrol-unit", UnitProbes[k].Case, &UnitExit))
+            {
                 trace("fpxunit:%s:exit=%lx;\n", UnitProbes[k].Name, UnitExit);
+#ifdef TEST_UCRTBASE
+                if (UnitProbes[k].Case >= 24 && UnitProbes[k].Case <= 26)
+                    ok(UnitExit == 10, "fpxunit:%s: exit %lx, want 10 (x87 ordering regression)\n",
+                       UnitProbes[k].Name, UnitExit);
+#endif
+            }
             else
                 trace("fpxunit:%s:exit=spawnfail;\n", UnitProbes[k].Name);
         }
@@ -1068,8 +1093,10 @@ void Test_exceptions(void)
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:dnflush:before=%x;after=%x;\n", Before, After);
 
-        /* hold/restore: feholdexcept must save the environment, mask every
-           exception and clear the status; fesetenv must bring it all back */
+        /* hold/restore: feholdexcept must save the environment, leave the
+           control state exactly as it is (Windows writes no control bits at
+           all — not even the exception masks) and clear the status;
+           fesetenv must bring it all back */
         _fpreset();
         _controlfp(~_EM_ZERODIVIDE & 0xffffffff, _MCW_EM);
         _controlfp(_RC_DOWN, _MCW_RC);
@@ -1077,9 +1104,11 @@ void Test_exceptions(void)
         feholdexcept(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:hold:before=%x;held=%x;\n", Before, After);
+        ok(Before == After, "feholdexcept changed control state: before=%x held=%x\n", Before, After);
         fesetenv(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:unhold:after=%x;\n", After);
+        ok(After == Before, "fesetenv did not restore the held environment: before=%x after=%x\n", Before, After);
 
         /* hold with every exception unmasked: maximally discriminating for
            whether feholdexcept writes control state at all */
@@ -1089,7 +1118,44 @@ void Test_exceptions(void)
         feholdexcept(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:holdnomask:before=%x;held=%x;\n", Before, After);
+        ok(Before == After, "feholdexcept masked unmasked exceptions: before=%x held=%x\n", Before, After);
         _fpreset();
+
+        /* fesetenv control/status atomicity: restore a saved environment whose
+           divide-by-zero is masked but sticky-pending while the live control
+           word leaves divide-by-zero unmasked.  The restore must combine the
+           saved control and status atomically — a transient application of the
+           sticky status against the live unmasked control word raises inside
+           fesetenv itself. */
+        {
+            volatile double szd = 0.0, sone = 1.0;
+            fenv_t SavedEnv;
+            DWORD setcode = 0;
+            int trapped = 0;
+            int r = -1;
+
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE, _MCW_EM);
+            X87Divide(sone, szd);
+            fegetenv(&SavedEnv);
+            _fpreset();
+            _controlfp(0, _EM_ZERODIVIDE);
+            _SEH2_TRY
+            {
+                r = fesetenv(&SavedEnv);
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                trapped = 1;
+                setcode = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            trace("fenvrtt:setenvatomic:r=%d;trap=%d;code=%lx;cw=%x;\n",
+                  r, trapped, setcode, (unsigned int)X87ReadCw());
+            ok(r == 0, "fesetenv returned %d\n", r);
+            ok(!trapped, "fesetenv raised inside the restore: code=%lx\n", setcode);
+            _fpreset();
+        }
 
         /* status-side roundtrips: raise masked exceptions so only status bits
            set, save the environment, clear, restore and observe whether the
