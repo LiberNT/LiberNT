@@ -6137,7 +6137,7 @@ __ClassInterpretSenseInfo_ProcessingInvalidSenseBuffer:
                         logError = FALSE;
                     } else if (cdbOpcode == SCSIOP_MODE_SENSE10) {
                         USHORT allocationLength = 0;
-                        REVERSE_BYTES_SHORT(&(cdb->MODE_SENSE10.AllocationLength), &allocationLength);
+                        REVERSE_BYTES_SHORT(&allocationLength, &(cdb->MODE_SENSE10.AllocationLength));
                         if (SrbGetDataTransferLength(Srb) <= allocationLength) {
                             *Status = STATUS_SUCCESS;
                             logErrorInternal = FALSE;
