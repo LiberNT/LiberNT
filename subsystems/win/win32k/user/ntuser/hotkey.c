@@ -326,7 +326,7 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown, UINT fModifiers)
             if (bIsDown)
             {
                 IntLanguageToggle(gpqForeground,
-                                  FALSE,
+                                  KeyboardLayoutAnyLanguage,
                                   pHotKey->id == IDHK_LANG_PREV ?
                                       INPUTLANGCHANGE_BACKWARD :
                                       INPUTLANGCHANGE_FORWARD);

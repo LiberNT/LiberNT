@@ -15,15 +15,26 @@ static WINSTATION_OBJECT InputStation;
 static WND ShellWindow;
 static THREADINFO TestThread;
 static PROCESSINFO TestProcess;
-PTHREADINFO gptiCurrent = &TestThread;
 PPROCESSINFO gppiLastInput = NULL;
 
 static int ToggleCount;
 static INT LastToggleDirection;
-static BOOL LastToggleSameLang;
+static KEYBOARD_LAYOUT_FILTER LastToggleFilter;
 static PUSER_MESSAGE_QUEUE LastToggleQueue;
 static int StartMenuCount;
 static DWORD LastErrorCode;
+
+PVOID NTAPI
+PsGetCurrentThreadWin32Thread(VOID)
+{
+    return &TestThread;
+}
+
+PVOID NTAPI
+PsGetCurrentProcessWin32Process(VOID)
+{
+    return &TestProcess;
+}
 
 PWINSTATION_OBJECT
 UserGetDisplayInputWindowStation(VOID)
@@ -64,12 +75,12 @@ EngSetLastError(ULONG iError)
 VOID FASTCALL
 IntLanguageToggle(
     _In_ PUSER_MESSAGE_QUEUE pFocusQueue,
-    _In_ BOOL bSameLang,
+    _In_ KEYBOARD_LAYOUT_FILTER Filter,
     _In_ INT nKeyState)
 {
     ToggleCount++;
     LastToggleQueue = pFocusQueue;
-    LastToggleSameLang = bSameLang;
+    LastToggleFilter = Filter;
     LastToggleDirection = nKeyState;
 }
 
@@ -91,11 +102,11 @@ int main(void)
     /* User-mode duplicate registration must fail with ERROR_HOTKEY_ALREADY_REGISTERED */
     LastErrorCode = 0;
     HOST_CHECK_MSG(!UserRegisterHotKey(NULL, 5, MOD_WIN, VK_SPACE), "duplicate MOD_WIN+VK_SPACE succeeded");
-    HOST_CHECK_MSG(LastErrorCode == ERROR_HOTKEY_ALREADY_REGISTERED, "duplicate MOD_WIN+VK_SPACE error %lu", LastErrorCode);
+    HOST_CHECK_MSG(LastErrorCode == ERROR_HOTKEY_ALREADY_REGISTERED, "duplicate MOD_WIN+VK_SPACE error %lu", (unsigned long)LastErrorCode);
 
     LastErrorCode = 0;
     HOST_CHECK_MSG(!UserRegisterHotKey(NULL, 6, MOD_WIN | MOD_SHIFT, VK_SPACE), "duplicate MOD_WIN|MOD_SHIFT+VK_SPACE succeeded");
-    HOST_CHECK_MSG(LastErrorCode == ERROR_HOTKEY_ALREADY_REGISTERED, "duplicate MOD_WIN|MOD_SHIFT+VK_SPACE error %lu", LastErrorCode);
+    HOST_CHECK_MSG(LastErrorCode == ERROR_HOTKEY_ALREADY_REGISTERED, "duplicate MOD_WIN|MOD_SHIFT+VK_SPACE error %lu", (unsigned long)LastErrorCode);
 
     /* Win + Space toggles forward and suppresses Start menu */
     ToggleCount = 0;
@@ -106,7 +117,7 @@ int main(void)
     co_UserProcessHotKeys(VK_LWIN, FALSE, 0);
     HOST_CHECK_MSG(Consumed, "Win+Space was not consumed");
     HOST_CHECK_MSG(ToggleCount == 1 && LastToggleDirection == INPUTLANGCHANGE_FORWARD &&
-                   !LastToggleSameLang && LastToggleQueue == gpqForeground,
+                   LastToggleFilter == KeyboardLayoutAnyLanguage && LastToggleQueue == gpqForeground,
                    "Win+Space did not toggle forward (count=%d, dir=%d)", ToggleCount, LastToggleDirection);
     HOST_CHECK_MSG(StartMenuCount == 0, "Win+Space triggered Start menu");
 
@@ -114,14 +125,14 @@ int main(void)
     ToggleCount = 0;
     StartMenuCount = 0;
     co_UserProcessHotKeys(VK_LWIN, TRUE, MOD_WIN);
-    co_UserProcessHotKeys(VK_LSHIFT, TRUE, MOD_WIN | MOD_SHIFT);
+    co_UserProcessHotKeys(VK_SHIFT, TRUE, MOD_WIN | MOD_SHIFT);
     Consumed = co_UserProcessHotKeys(VK_SPACE, TRUE, MOD_WIN | MOD_SHIFT);
     co_UserProcessHotKeys(VK_SPACE, FALSE, MOD_WIN | MOD_SHIFT);
-    co_UserProcessHotKeys(VK_LSHIFT, FALSE, MOD_WIN);
+    co_UserProcessHotKeys(VK_SHIFT, FALSE, MOD_WIN);
     co_UserProcessHotKeys(VK_LWIN, FALSE, 0);
     HOST_CHECK_MSG(Consumed, "Win+Shift+Space was not consumed");
     HOST_CHECK_MSG(ToggleCount == 1 && LastToggleDirection == INPUTLANGCHANGE_BACKWARD &&
-                   !LastToggleSameLang && LastToggleQueue == gpqForeground,
+                   LastToggleFilter == KeyboardLayoutAnyLanguage && LastToggleQueue == gpqForeground,
                    "Win+Shift+Space did not toggle backward (count=%d, dir=%d)", ToggleCount, LastToggleDirection);
     HOST_CHECK_MSG(StartMenuCount == 0, "Win+Shift+Space triggered Start menu");
 

@@ -50,6 +50,9 @@
 
 START_TEST(RegisterHotKey)
 {
+    BOOL Registered;
+    DWORD Error;
+
     SetCursorPos(0, 0);
 
     RegisterHotKey(NULL, 1, MOD_CONTROL, 0);
@@ -219,14 +222,20 @@ START_TEST(RegisterHotKey)
     UnregisterHotKey(NULL, 1);
 
     SetLastError(0xdeadbeef);
-    ok(!RegisterHotKey(NULL, 5, MOD_WIN, VK_SPACE),
-       "RegisterHotKey(MOD_WIN, VK_SPACE) should fail\n");
-    ok_err(ERROR_HOTKEY_ALREADY_REGISTERED);
+    Registered = RegisterHotKey(NULL, 5, MOD_WIN, VK_SPACE);
+    Error = GetLastError();
+    ok(!Registered, "RegisterHotKey(MOD_WIN, VK_SPACE) should fail\n");
+    ok(Error == ERROR_HOTKEY_ALREADY_REGISTERED, "Win+Space registration got error %lu\n", Error);
+    if (Registered)
+        UnregisterHotKey(NULL, 5);
 
     SetLastError(0xdeadbeef);
-    ok(!RegisterHotKey(NULL, 6, MOD_WIN | MOD_SHIFT, VK_SPACE),
-       "RegisterHotKey(MOD_WIN | MOD_SHIFT, VK_SPACE) should fail\n");
-    ok_err(ERROR_HOTKEY_ALREADY_REGISTERED);
+    Registered = RegisterHotKey(NULL, 6, MOD_WIN | MOD_SHIFT, VK_SPACE);
+    Error = GetLastError();
+    ok(!Registered, "RegisterHotKey(MOD_WIN | MOD_SHIFT, VK_SPACE) should fail\n");
+    ok(Error == ERROR_HOTKEY_ALREADY_REGISTERED, "Win+Shift+Space registration got error %lu\n", Error);
+    if (Registered)
+        UnregisterHotKey(NULL, 6);
 
     expect_no_hotkey();
 }
