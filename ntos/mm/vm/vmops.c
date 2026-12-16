@@ -2075,19 +2075,20 @@ Done:
 
 static
 VOID
-MiWorkingSetPageLocked(
+MiWorkingSetPageAt(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ PMI_VAD Vad,
     _In_ ULONG64 Va,
+    _In_opt_ PMI_PTE Slot,
+    _In_ ULONG TableFrame,
+    _In_ MI_PTE Pte,
+    _In_ ULONG64 Frame,
     _Out_ PMI_WORKING_SET_EX_INFORMATION Information)
 {
     PMI_PFN_DATABASE Db = &Space->System->Pfn;
-    ULONG64 Frame;
     ULONG64 Next;
     BOOLEAN Committed;
     ULONG Protection;
-    PMI_PTE Slot;
-    MI_PTE Pte;
 
     ASSERT(Space != NULL);
     ASSERT(Vad != NULL);
@@ -2099,23 +2100,13 @@ MiWorkingSetPageLocked(
                                      Vad->Type == MiVadAwe || Vad->Type == MiVadRotate || Vad->Type == MiVadCfgBitmap ||
                                      Vad->LockedPages);
 
-    if (Vad->Type == MiVadLarge)
-    {
-        Slot = MiPtLookupLevel(Space, Va, Space->System->Arch->LargePageLevel, NULL);
-        Pte = (Slot != NULL) ? MiArchPteRead(Slot) : 0;
-        Frame = MiArchPteFrame(Pte) + ((Va & (Space->System->Arch->LargePageSize - 1)) >> PAGE_SHIFT);
-    }
-    else
-    {
-        Slot = MiPtLookup(Space, Va, NULL);
-        Pte = (Slot != NULL) ? MiArchPteRead(Slot) : 0;
-        Frame = MiArchPteFrame(Pte);
-    }
-
     if (!MiArchPteIsValid(Pte))
         return;
 
-    MiPageStatus(Space, Vad, Va, TRUE, &Committed, &Protection);
+    if (Vad->Type == MiVadLarge)
+        MiPageStatus(Space, Vad, Va, TRUE, &Committed, &Protection);
+    else
+        MiPageStatusAt(Space, Vad, Va, Slot, TableFrame, TRUE, TRUE, &Committed, &Protection);
 
     Information->Valid = TRUE;
     Information->Locked = (BOOLEAN)(Vad->LockedPages || MiLockRangeLocked(Space, Va, &Next));
@@ -2133,6 +2124,33 @@ MiWorkingSetPageLocked(
         if (!MI_VAD_IS_DIRECT(Vad))
             Information->Shared = (BOOLEAN)((MI_PFN_FLAGS(&Db->Pfn[Frame]) & MI_PFN_FLAG_PROTOTYPE) != 0);
     }
+}
+
+static
+VOID
+MiWorkingSetPageLocked(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 Va,
+    _Out_ PMI_WORKING_SET_EX_INFORMATION Information)
+{
+    ULONG TableFrame = 0;
+    PMI_PTE Slot;
+    MI_PTE Pte;
+
+    if (Vad->Type == MiVadLarge)
+    {
+        Slot = MiPtLookupLevel(Space, Va, Space->System->Arch->LargePageLevel, NULL);
+        Pte = (Slot != NULL) ? MiArchPteRead(Slot) : 0;
+        MiWorkingSetPageAt(Space, Vad, Va, Slot, 0, Pte,
+                           MiArchPteFrame(Pte) + ((Va & (Space->System->Arch->LargePageSize - 1)) >> PAGE_SHIFT),
+                           Information);
+        return;
+    }
+
+    Slot = MiPtLookup(Space, Va, &TableFrame);
+    Pte = (Slot != NULL) ? MiArchPteRead(Slot) : 0;
+    MiWorkingSetPageAt(Space, Vad, Va, Slot, TableFrame, Pte, MiArchPteFrame(Pte), Information);
 }
 
 NTSTATUS
@@ -2159,6 +2177,38 @@ MiQueryWorkingSetEx(
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+MiWorkingSetListAppend(
+    _Out_writes_(Capacity) PMI_WORKING_SET_ENTRY Entries,
+    _In_ ULONG Capacity,
+    _Inout_ PULONG Found,
+    _In_ ULONG64 Va,
+    _In_ PMI_WORKING_SET_EX_INFORMATION Ws,
+    _Inout_ PULONG64 Address,
+    _Out_ PBOOLEAN More)
+{
+    ASSERT(*Found <= Capacity);
+
+    if (!Ws->Valid)
+        return TRUE;
+
+    if (*Found == Capacity)
+    {
+        *Address = Va;
+        *More = TRUE;
+        return FALSE;
+    }
+
+    ASSERT(*Found == 0 || Entries[*Found - 1].VirtualAddress < Va);
+    Entries[*Found].VirtualAddress = Va;
+    Entries[*Found].Protection = Ws->Protection;
+    Entries[*Found].ShareCount = Ws->ShareCount;
+    Entries[*Found].Shared = Ws->Shared;
+    (*Found)++;
+    return TRUE;
+}
+
 NTSTATUS
 MiQueryWorkingSetList(
     _Inout_ PMI_ADDRESS_SPACE Space,
@@ -2176,56 +2226,69 @@ MiQueryWorkingSetList(
 
     MI_RW_ACQUIRE_SHARED(&Space->Lock);
 
-    for (Node = MiVadFirst(&Space->VadRoot); Node != NULL && !*More; Node = MiVadNext(Node))
+    for (Node = MiVadFindAtOrAfter(&Space->VadRoot, *Address >> PAGE_SHIFT); Node != NULL && !*More;
+         Node = MiVadNext(Node))
     {
         PMI_VAD Vad = CONTAINING_RECORD(Node, MI_VAD, Node);
         ULONG64 End = MI_VAD_END(Vad);
         ULONG64 Va = MI_VAD_START(Vad);
 
-        if (End <= *Address)
-            continue;
+        ASSERT(End > *Address);
         if (Va < *Address)
             Va = MI_PAGE_ALIGN_DOWN(*Address);
 
-        while (Va < End)
+        while (Va < End && !*More)
         {
+            ULONG TableFrame = 0;
+            ULONG64 TableEnd;
+            PMI_PTE Slot;
+
             if (Vad->Type == MiVadCfgBitmap)
             {
                 Va = MiCfgBitmapRegionEndLocked(Space, Va, FALSE);
                 if (Va >= End)
                     break;
             }
-            if (Vad->Type != MiVadLarge && MiPtLookup(Space, Va, NULL) == NULL)
+            if (Vad->Type == MiVadLarge)
             {
-                ULONG64 Next = MiPtNextTableBoundary(Space, Va);
+                MiWorkingSetPageLocked(Space, Vad, Va, &Ws);
+                if (MiWorkingSetListAppend(Entries, Capacity, &Found, Va, &Ws, Address, More))
+                    Va += PAGE_SIZE;
+                continue;
+            }
 
+            Slot = MiPtLookup(Space, Va, &TableFrame);
+            if (Slot == NULL)
+            {
+                ULONG64 Next = MiPtNextMappedBoundary(Space, Va);
+
+                ASSERT(Next > Va);
                 Va = (Next < End) ? Next : End;
                 continue;
             }
 
-            MiWorkingSetPageLocked(Space, Vad, Va, &Ws);
-            if (Ws.Valid)
+            TableEnd = (Vad->Type == MiVadCfgBitmap) ? Va + PAGE_SIZE : MiPtNextTableBoundary(Space, Va);
+            if (TableEnd > End)
+                TableEnd = End;
+
+            for (; Va < TableEnd; Va += PAGE_SIZE, Slot++)
             {
-                if (Found == Capacity)
-                {
-                    *Address = Va;
-                    *More = TRUE;
+                MI_PTE Pte = MiArchPteRead(Slot);
+
+                if (!MiArchPteIsValid(Pte))
+                    continue;
+
+                MiWorkingSetPageAt(Space, Vad, Va, Slot, TableFrame, Pte, MiArchPteFrame(Pte), &Ws);
+                if (!MiWorkingSetListAppend(Entries, Capacity, &Found, Va, &Ws, Address, More))
                     break;
-                }
-
-                Entries[Found].VirtualAddress = Va;
-                Entries[Found].Protection = Ws.Protection;
-                Entries[Found].ShareCount = Ws.ShareCount;
-                Entries[Found].Shared = Ws.Shared;
-                Found++;
             }
-
-            Va += PAGE_SIZE;
         }
     }
 
     MI_RW_RELEASE_SHARED(&Space->Lock);
 
+    ASSERT(Found <= Capacity);
+    ASSERT(!*More || Found == Capacity);
     *Count = Found;
     return STATUS_SUCCESS;
 }

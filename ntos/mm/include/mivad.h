@@ -34,6 +34,7 @@ VOID MiVadRootInitialize(_Out_ PMI_VAD_ROOT Tree, _In_ ULONG64 LowestVpn, _In_ U
 BOOLEAN MiVadInsert(_Inout_ PMI_VAD_ROOT Tree, _Inout_ PMI_VAD_NODE Node);
 VOID MiVadRemove(_Inout_ PMI_VAD_ROOT Tree, _Inout_ PMI_VAD_NODE Node);
 PMI_VAD_NODE MiVadFind(_In_ PMI_VAD_ROOT Tree, _In_ ULONG64 Vpn);
+PMI_VAD_NODE MiVadFindAtOrAfter(_In_ PMI_VAD_ROOT Tree, _In_ ULONG64 Vpn);
 PMI_VAD_NODE MiVadFindOverlap(_In_ PMI_VAD_ROOT Tree, _In_ ULONG64 StartingVpn, _In_ ULONG64 EndingVpn);
 PMI_VAD_NODE MiVadFirst(_In_ PMI_VAD_ROOT Tree);
 PMI_VAD_NODE MiVadNext(_In_ PMI_VAD_NODE Node);
