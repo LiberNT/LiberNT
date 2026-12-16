@@ -1,8 +1,8 @@
 /*
- * PROJECT:     LiberNT ucrtbase apitests
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Validate environment variable operations against Windows 11
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test environment variable operations against Windows 11 behavior
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * Every row pinned to black-box Windows 11 behavior harvested 2026-12-16
  * (WoW64 and native amd64, byte-identical): empty-value assignment removes
@@ -44,7 +44,13 @@ static void TestSetAndRemoval(void)
     Result = _putenv("NTTESTENV_A=1");
     ok(Result == 0, "set failed %d\n", Result);
     ok(errno == 7, "set errno %d\n", errno);
-    ok(strcmp(getenv("NTTESTENV_A"), "1") == 0, "readback mismatch\n");
+    if (Result == 0)
+    {
+        const char *Value = getenv("NTTESTENV_A");
+        ok(Value != NULL, "readback missing\n");
+        if (Value)
+            ok(strcmp(Value, "1") == 0, "readback mismatch\n");
+    }
 
     /* Empty value removes the variable on Windows 11. */
     errno = 7;
@@ -68,16 +74,38 @@ static void TestCaseAndCopySemantics(void)
 {
     char Mutable[32];
 
-    _putenv("NTTESTENV_CASE=upper");
-    ok(strcmp(getenv("nttestenv_case"), "upper") == 0, "lowercase lookup mismatch\n");
-    ok(strcmp(getenv("NTTESTENV_case"), "upper") == 0, "mixed-case lookup mismatch\n");
+    if (_putenv("NTTESTENV_CASE=upper") == 0)
+    {
+        const char *Value = getenv("nttestenv_case");
+        ok(Value != NULL, "lowercase lookup missing\n");
+        if (Value)
+            ok(strcmp(Value, "upper") == 0, "lowercase lookup mismatch\n");
+        Value = getenv("NTTESTENV_case");
+        ok(Value != NULL, "mixed-case lookup missing\n");
+        if (Value)
+            ok(strcmp(Value, "upper") == 0, "mixed-case lookup mismatch\n");
+    }
+    else
+    {
+        ok(0, "case setup assignment failed\n");
+    }
 
     /* Windows 11 copies the string: mutating the caller's buffer afterwards
      * changes neither getenv nor the _environ vector. */
     strcpy(Mutable, "NTTESTENV_MUT=first");
-    ok(_putenv(Mutable) == 0, "mutable set failed\n");
-    strcpy(Mutable, "NTTESTENV_MUT=secnd");
-    ok(strcmp(getenv("NTTESTENV_MUT"), "first") == 0, "copy semantics violated\n");
+    if (_putenv(Mutable) == 0)
+    {
+        const char *Value;
+        strcpy(Mutable, "NTTESTENV_MUT=secnd");
+        Value = getenv("NTTESTENV_MUT");
+        ok(Value != NULL, "mutable readback missing\n");
+        if (Value)
+            ok(strcmp(Value, "first") == 0, "copy semantics violated\n");
+    }
+    else
+    {
+        ok(0, "mutable setup assignment failed\n");
+    }
 }
 
 static void TestEnvironCoherence(void)
@@ -101,23 +129,34 @@ static void TestEnvironCoherence(void)
 static void TestWideNarrowInteraction(void)
 {
     /* One shared environment block: narrow sets are visible wide and back. */
-    _putenv("NTTESTENV_XW=narrow");
-    ok(_wgetenv(L"NTTESTENV_XW") != NULL, "narrow set invisible wide\n");
-    if (_wgetenv(L"NTTESTENV_XW"))
-        ok(wcscmp(_wgetenv(L"NTTESTENV_XW"), L"narrow") == 0, "cross-visible value mismatch\n");
+    ok(_putenv("NTTESTENV_XW=narrow") == 0, "narrow cross setup failed\n");
+    {
+        const wchar_t *WideValue = _wgetenv(L"NTTESTENV_XW");
+        ok(WideValue != NULL, "narrow set invisible wide\n");
+        if (WideValue)
+            ok(wcscmp(WideValue, L"narrow") == 0, "cross-visible value mismatch\n");
+    }
 
-    _wputenv(L"NTTESTENV_WX=wide");
-    ok(getenv("NTTESTENV_WX") != NULL, "wide set invisible narrow\n");
-    if (getenv("NTTESTENV_WX"))
-        ok(strcmp(getenv("NTTESTENV_WX"), "wide") == 0, "reverse cross value mismatch\n");
+    ok(_wputenv(L"NTTESTENV_WX=wide") == 0, "wide cross setup failed\n");
+    {
+        const char *Value = getenv("NTTESTENV_WX");
+        ok(Value != NULL, "wide set invisible narrow\n");
+        if (Value)
+            ok(strcmp(Value, "wide") == 0, "reverse cross value mismatch\n");
+    }
 
     errno = 7;
     ok(_wputenv(L"NTTESTENV_WX=") == 0, "wide empty assignment failed\n");
     ok(errno == 7, "wide empty assignment errno %d\n", errno);
     ok(_wgetenv(L"NTTESTENV_WX") == NULL, "wide empty value did not remove\n");
 
-    _wputenv(L"NTTESTENV_WCASE=wcval");
-    ok(_wgetenv(L"nttestenv_wcase") != NULL, "wide lowercase lookup failed\n");
+    ok(_wputenv(L"NTTESTENV_WCASE=wcval") == 0, "wide case setup failed\n");
+    {
+        const wchar_t *WideValue = _wgetenv(L"nttestenv_wcase");
+        ok(WideValue != NULL, "wide lowercase lookup failed\n");
+        if (WideValue)
+            ok(wcscmp(WideValue, L"wcval") == 0, "wide lowercase value mismatch\n");
+    }
 }
 
 START_TEST(env_validation)
