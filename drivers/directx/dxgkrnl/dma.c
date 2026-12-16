@@ -21,6 +21,7 @@
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
+#include "display_core.h"
 #include <libernt/drivers/directx/softgpu_2d_shared.h>
 
 /* ========================================================================
@@ -1370,7 +1371,7 @@ DxgkpPresent(
     Entry.FlipInterval   = pPresent->FlipInterval;
     Entry.DoNotWait      = pPresent->Flags.FlipDoNotWait;
 
-    if (pPresent->Flags.Flip && !pPresent->Flags.RestrictVidPnSource && Entry.hSource != 0)
+    if (pPresent->Flags.Flip && Entry.hSource != 0)
     {
         PDXGKVMM_ALLOCATION Primary = NULL;
 
@@ -1397,39 +1398,19 @@ DxgkpPresent(
 
     ModeWidth = Entry.SharedSurface.CommittedWidth;
     ModeHeight = Entry.SharedSurface.CommittedHeight;
-    if (pPresent->Flags.Flip && Entry.VidPnSourceId != Entry.SharedSurface.VidPnSourceId &&
-        !DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight))
+    if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
+                                           Entry.CompositorGeneration != 0,
+                                           PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
     {
-        ModeWidth = Entry.SharedSurface.CommittedWidth;
-        ModeHeight = Entry.SharedSurface.CommittedHeight;
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return DxgkFlipCoreScanoutStatus(Status);
+        }
     }
-
-    /* Source rectangle. */
-    if (pPresent->Flags.SrcRectValid)
-    {
-        Entry.SrcRect = pPresent->SrcRect;
-    }
-    else
-    {
-        /* Default to the full committed display resolution. */
-        Entry.SrcRect.left   = 0;
-        Entry.SrcRect.top    = 0;
-        Entry.SrcRect.right  = (LONG)ModeWidth;
-        Entry.SrcRect.bottom = (LONG)ModeHeight;
-    }
-
-    /* Destination rectangle. */
-    if (pPresent->Flags.DstRectValid)
-    {
-        Entry.DstRect = pPresent->DstRect;
-    }
-    else
-    {
-        Entry.DstRect.left   = 0;
-        Entry.DstRect.top    = 0;
-        Entry.DstRect.right  = (LONG)ModeWidth;
-        Entry.DstRect.bottom = (LONG)ModeHeight;
-    }
+    DxgkPresentCoreDefaultRect(pPresent->Flags.SrcRectValid, &pPresent->SrcRect, ModeWidth, ModeHeight, &Entry.SrcRect);
+    DxgkPresentCoreDefaultRect(pPresent->Flags.DstRectValid, &pPresent->DstRect, ModeWidth, ModeHeight, &Entry.DstRect);
 
     /*
      * Determine the present type from the D3DKMT_PRESENTFLAGS.
