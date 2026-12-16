@@ -15,6 +15,7 @@ extern void func_devicetopology(void);
 extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
 extern void func_notifylock(void);
+extern void func_oemformat(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
 extern void func_sandboxaudio(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
     { "notifylock", func_notifylock },
+    { "oemformat", func_oemformat },
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
     { "sandboxaudio", func_sandboxaudio },

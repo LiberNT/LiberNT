@@ -39,6 +39,7 @@
 #include "mmdevapi_private.h"
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+#include "reactos_oem_format.h"
 #include "reactos_wavert.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
@@ -1219,6 +1220,97 @@ static DWORD channel_mask_from_count(WORD channels)
     }
 }
 
+static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst, const WAVEFORMATEX *src);
+static HRESULT validate_pcm_format(const WAVEFORMATEX *fmt);
+static BOOL pin_accepts_format(EDataFlow flow, DWORD index, const WAVEFORMATEX *fmt);
+
+static BOOL get_connector_category(const WCHAR *path, ULONG pin, GUID *category)
+{
+    static const GUID pin_property_set = {STATIC_KSPROPSETID_Pin};
+    KSP_PIN request;
+    HANDLE filter;
+    ULONG returned = 0;
+    BOOL ret;
+
+    filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (filter == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ZeroMemory(&request, sizeof(request));
+    request.Property.Set = pin_property_set;
+    request.Property.Id = KSPROPERTY_PIN_CATEGORY;
+    request.Property.Flags = KSPROPERTY_TYPE_GET;
+    request.PinId = pin;
+    ret = topology_property(filter, &request, sizeof(request), category, sizeof(*category), &returned) &&
+          returned == sizeof(*category);
+    CloseHandle(filter);
+    return ret;
+}
+
+/* The INF keeps its endpoint defaults in EP\\<n> of the interface that has the connector; each of them
+ * is for the connectors of one category, or for all with KSNODETYPE_ANY */
+static BOOL query_oem_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *format)
+{
+    SP_DEVICE_INTERFACE_DATA iface;
+    WAVEFORMATEXTENSIBLE oem;
+    GUID association, category;
+    HKEY parameters = INVALID_HANDLE_VALUE, endpoints = NULL;
+    BOOL found = FALSE, have_category = FALSE;
+    WCHAR *path, name[16], text[64];
+    BYTE data[256];
+    HDEVINFO set;
+    DWORD i, size;
+    ULONG pin;
+
+    if (FAILED(wave_connector(flow, index, &path, &pin)))
+        return FALSE;
+    /* wdmaud gives the kernel's form of the path, SetupAPI takes the Win32 form alone */
+    if (!wcsncmp(path, L"\\??\\", 4))
+        path[1] = '\\';
+    set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (set != INVALID_HANDLE_VALUE)
+    {
+        iface.cbSize = sizeof(iface);
+        if (SetupDiOpenDeviceInterfaceW(set, path, 0, &iface))
+            parameters = SetupDiOpenDeviceInterfaceRegKey(set, &iface, 0, KEY_READ);
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    if (parameters != INVALID_HANDLE_VALUE && RegOpenKeyExW(parameters, L"EP", 0, KEY_READ, &endpoints))
+        endpoints = NULL;
+
+    for (i = 0; endpoints && !found; ++i)
+    {
+        size = ARRAY_SIZE(name);
+        if (RegEnumKeyExW(endpoints, i, name, &size, NULL, NULL, NULL, NULL))
+            break;
+        size = sizeof(data);
+        if (RegGetValueW(endpoints, name, L"{E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04},3", RRF_RT_REG_BINARY, NULL, data, &size) ||
+            !reactos_parse_oem_format(data, size, &oem))
+            continue;
+        size = sizeof(text);
+        if (RegGetValueW(endpoints, name, L"{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2", RRF_RT_REG_SZ, NULL, text, &size) ||
+            FAILED(CLSIDFromString(text, &association)))
+            continue;
+        if (!IsEqualGUID(&association, &GUID_NULL))
+        {
+            if (!have_category && !(have_category = get_connector_category(path, pin, &category)))
+                continue;
+            if (!IsEqualGUID(&association, &category))
+                continue;
+        }
+        found = SUCCEEDED(validate_pcm_format(&oem.Format)) && pin_accepts_format(flow, index, &oem.Format);
+        if (!found)
+            WARN("The device does not take the driver's default of %lu Hz, %u bits.\n", oem.Format.nSamplesPerSec, oem.Format.wBitsPerSample);
+    }
+    if (endpoints)
+        RegCloseKey(endpoints);
+    if (parameters != INVALID_HANDLE_VALUE)
+        RegCloseKey(parameters);
+    free(path);
+    if (found)
+        copy_wdmaud_format(format, &oem.Format);
+    return found;
+}
+
 static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
 {
     WDMAUD_DEVICE_INFO caps;
@@ -1243,6 +1335,9 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
             formats = caps.u.WaveOutCaps.dwFormats;
         }
     }
+
+    if (query_oem_format(parsed_flow, index, fmt))
+        return TRUE;
 
     /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
     if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
