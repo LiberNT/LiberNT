@@ -13,7 +13,10 @@
 #define CHILD_INPUT 0x4
 
 static UINT NotifyMessage, TimeoutMessage, PostedMessage, SystemMessage;
-static LONG Notified, TimedOut, Posted, System, F23, F21;
+static LONG Notified, TimedOut, Posted, System, F23, F21, ChildClicks, OwnClicks;
+
+#define CHILD_CLICK 0x1111
+#define OWN_CLICK 0x2222
 
 static LRESULT CALLBACK ParentProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -29,6 +32,10 @@ static LRESULT CALLBACK ParentProc(HWND Window, UINT Message, WPARAM wParam, LPA
         F23++;
     else if (Message == WM_KEYDOWN && wParam == VK_F21)
         F21++;
+    else if (Message == WM_LBUTTONDOWN && GetMessageExtraInfo() == CHILD_CLICK)
+        ChildClicks++;
+    else if (Message == WM_LBUTTONDOWN && GetMessageExtraInfo() == OWN_CLICK)
+        OwnClicks++;
     return DefWindowProcW(Window, Message, wParam, lParam);
 }
 
@@ -51,7 +58,22 @@ static void Key(WORD Vk)
     SendInput(2, Input, sizeof(INPUT));
 }
 
-static DWORD Child(DWORD ParentThread, HANDLE Phase)
+static void Click(LONG X, LONG Y, ULONG_PTR Extra)
+{
+    INPUT Input[3];
+
+    ZeroMemory(Input, sizeof(Input));
+    Input[0].type = Input[1].type = Input[2].type = INPUT_MOUSE;
+    Input[0].mi.dx = X;
+    Input[0].mi.dy = Y;
+    Input[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    Input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    Input[2].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    Input[0].mi.dwExtraInfo = Input[1].mi.dwExtraInfo = Input[2].mi.dwExtraInfo = Extra;
+    SendInput(3, Input, sizeof(INPUT));
+}
+
+static DWORD Child(DWORD ParentThread, HANDLE Phase, LONG X, LONG Y)
 {
     DWORD Result = CHILD_VALID, Error;
     DWORD_PTR Answer;
@@ -83,6 +105,7 @@ static DWORD Child(DWORD ParentThread, HANDLE Phase)
     Input[1].ki.dwFlags = KEYEVENTF_KEYUP;
     if (SendInput(2, Input, sizeof(INPUT)) == 2)
         Result |= CHILD_INPUT;
+    Click(X, Y, CHILD_CLICK);
     return Result;
 }
 
@@ -102,16 +125,21 @@ static void RunChild(PCSTR Mode, HANDLE Token, HWND Window, BOOL Lower)
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
-    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 96];
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 128];
+    RECT Rect;
+    LONG X, Y;
     HANDLE Phase;
     DWORD Code = 0;
     BOOL Foreground;
 
-    Notified = TimedOut = Posted = System = F23 = F21 = 0;
+    Notified = TimedOut = Posted = System = F23 = F21 = ChildClicks = OwnClicks = 0;
+    GetWindowRect(Window, &Rect);
+    X = MulDiv((Rect.left + Rect.right) / 2, 65535, GetSystemMetrics(SM_CXSCREEN) - 1);
+    Y = MulDiv((Rect.top + Rect.bottom) / 2, 65535, GetSystemMetrics(SM_CYSCREEN) - 1);
     Phase = CreateEventW(&Inherit, TRUE, FALSE, NULL);
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    _snwprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" UipiLowIntegrity %lu %Iu", Path, GetCurrentThreadId(),
-               (ULONG_PTR)Phase);
+    _snwprintf(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" UipiLowIntegrity %lu %Iu %ld %ld", Path, GetCurrentThreadId(),
+               (ULONG_PTR)Phase, X, Y);
     if (!CreateProcessAsUserW(Token, NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
     {
         ok(0, "%s: CreateProcessAsUser failed: %lu\n", Mode, GetLastError());
@@ -131,15 +159,16 @@ static void RunChild(PCSTR Mode, HANDLE Token, HWND Window, BOOL Lower)
     if (Foreground)
     {
         Key(VK_F21);
-        while (!F21)
+        Click(X, Y, OWN_CLICK);
+        while (!F21 || !OwnClicks)
         {
             WaitMessage();
             Pump();
         }
     }
 
-    trace("%s: child %#lx, notify %ld, timeout %ld, posted %ld, system %ld, F23 %ld, foreground %d\n", Mode, Code,
-          Notified, TimedOut, Posted, System, F23, Foreground);
+    trace("%s: child %#lx, notify %ld, timeout %ld, posted %ld, system %ld, F23 %ld, clicks %ld, foreground %d\n", Mode,
+          Code, Notified, TimedOut, Posted, System, F23, ChildClicks, Foreground);
     ok(Code & CHILD_VALID, "%s: the child returned %#lx\n", Mode, Code);
     if (!(Code & CHILD_VALID))
         return;
@@ -154,7 +183,10 @@ static void RunChild(PCSTR Mode, HANDLE Token, HWND Window, BOOL Lower)
     ok((System != 0) == !Lower, "%s: BroadcastSystemMessage reached the window %ld times\n", Mode, System);
     ok(Code & CHILD_INPUT, "%s: SendInput did not report its events\n", Mode);
     if (Foreground)
+    {
         ok((F23 != 0) == !Lower, "%s: the input of the child reached the window %ld times\n", Mode, F23);
+        ok((ChildClicks != 0) == !Lower, "%s: the click of the child reached the window %ld times\n", Mode, ChildClicks);
+    }
     else
         skip("%s: the window could not take the foreground\n", Mode);
 }
@@ -178,8 +210,9 @@ START_TEST(UipiLowIntegrity)
     HWND Window;
     char **Argv;
 
-    if (winetest_get_mainargs(&Argv) >= 4)
-        ExitProcess(Child(strtoul(Argv[2], NULL, 10), (HANDLE)(ULONG_PTR)_strtoui64(Argv[3], NULL, 10)));
+    if (winetest_get_mainargs(&Argv) >= 6)
+        ExitProcess(Child(strtoul(Argv[2], NULL, 10), (HANDLE)(ULONG_PTR)_strtoui64(Argv[3], NULL, 10),
+                          strtol(Argv[4], NULL, 10), strtol(Argv[5], NULL, 10)));
 
     RegisterMessages();
     Class.lpfnWndProc = ParentProc;
@@ -191,6 +224,7 @@ START_TEST(UipiLowIntegrity)
     ok(Window != NULL, "CreateWindowEx failed: %lu\n", GetLastError());
     if (!Window)
         return;
+    SetWindowPos(Window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     Pump();
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Token))
     {

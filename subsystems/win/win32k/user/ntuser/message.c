@@ -3159,6 +3159,18 @@ IntUipiInputAllowed(PPROCESSINFO ppiSender)
            IntUipiGetTargetIntegrity(ptiTarget->ppi, FocusQueue->spwndActive);
 }
 
+BOOL FASTCALL
+IntUipiPointerAllowed(PPROCESSINFO ppiSender, PWND Window)
+{
+    PPROCESSINFO ppiTarget;
+
+    ASSERT(Window);
+    ppiTarget = Window->head.pti->ppi;
+    if (!ppiSender || ppiTarget == ppiSender)
+        return TRUE;
+    return IntGetProcessIntegrity(ppiSender->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window);
+}
+
 static PUSER_MSG_FILTER
 IntUipiFindFilter(PPROCESSINFO ppi, HWND hwnd, UINT Msg)
 {

@@ -1732,7 +1732,6 @@ NtUserSendInput(
         switch (SafeInput.type)
         {
             case INPUT_MOUSE:
-                /* TODO: drop mouse input aimed at a window of higher integrity */
                 if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
                     gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
                 if (UserSendMouseInput(&SafeInput.mi, TRUE))
