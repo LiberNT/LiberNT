@@ -37,6 +37,7 @@ option(HOST_TEST_KSECDD "Build native kernel security driver tests" ON)
 option(HOST_TEST_USBEHCI "Build native EHCI register layout tests" ON)
 option(HOST_TEST_GPIO "Build native GPIO controller tests" ON)
 option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
+option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
@@ -162,6 +163,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_GPIO)
     add_subdirectory(gpio)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SPB)
+    add_subdirectory(spb)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BUILDSYS)
