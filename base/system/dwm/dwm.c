@@ -1127,7 +1127,8 @@ DwmComposeLoop(HANDLE hStopEvent)
     }
 
     SetThreadDescription(GetCurrentThread(), DWM_DRAWING_THREAD_NAME);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL))
+        DwmLog("DWM: could not raise drawing thread priority\n");
 
     primW = GetSystemMetrics(SM_CXSCREEN);
     primH = GetSystemMetrics(SM_CYSCREEN);
@@ -1601,6 +1602,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         if (wins[i].DCompTargetFlags != 0 || DwmVisualTreeHasWindow(wins[i].WindowHandle))
                         {
                             anyDcompWin = TRUE;
+                            /* Reserve slots for window, fallback content, and two pointer damage rectangles. */
                             if (damagePartCount + 4 < ARRAYSIZE(damageParts))
                             {
                                 DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,

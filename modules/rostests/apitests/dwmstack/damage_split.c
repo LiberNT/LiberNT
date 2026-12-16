@@ -150,8 +150,9 @@ TestMultiDxDamageSplit(VOID)
     IDXGIAdapter *Adapter = NULL;
     IDXGIFactory *Factory = NULL;
     SPLIT_WINDOW Items[SPLIT_WINDOWS];
-    ULONG Index, Frame, Session = 0;
-    ULONGLONG BestPixels = 0, BestFrames = 0;
+    ULONG Index, Frame, Session = 0, SingleFrameCount = 0;
+    ULONGLONG WorstSingleFramePixels = 0;
+    ULONGLONG RoundFrames[5] = {0}, RoundPixels[5] = {0};
     const ULONGLONG BoundingArea =
         (ULONGLONG)((SPLIT_COLS - 1) * SPLIT_STEP_X + SPLIT_SIZE) *
         (ULONGLONG)(SPLIT_ROW_Y1 - SPLIT_ROW_Y0 + SPLIT_SIZE);
@@ -248,7 +249,7 @@ TestMultiDxDamageSplit(VOID)
         ok_hr(DwmFlush(), S_OK);
     }
 
-    for (Frame = 0; Frame < 5; ++Frame)
+    for (Frame = 0; Frame < ARRAYSIZE(RoundFrames); ++Frame)
     {
         static DPT_SNAPSHOT Snapshot;
         const FLOAT Color[4] = {0.15f * (Frame + 1), 0.4f, 0.8f - 0.1f * Frame, 1.0f};
@@ -268,19 +269,30 @@ TestMultiDxDamageSplit(VOID)
 
         BeginCalls = Snapshot.Domain[0].Counter[DPT_BEGIN].Entered;
         RedrawnPixels = Snapshot.Domain[0].Counter[DPT_BEGIN].Bytes / sizeof(ULONG);
-        trace("split round %lu: frames=%I64u redrawn=%I64u px (windows=%I64u px, bbox=%I64u px)\n",
-              Frame, BeginCalls, RedrawnPixels, WindowArea, BoundingArea);
-        if (Frame == 0 || (BeginCalls == 1 && (BestFrames != 1 || RedrawnPixels < BestPixels)))
+        RoundFrames[Frame] = BeginCalls;
+        RoundPixels[Frame] = RedrawnPixels;
+        if (BeginCalls == 1)
         {
-            BestPixels = RedrawnPixels;
-            BestFrames = BeginCalls;
+            ++SingleFrameCount;
+            if (RedrawnPixels > WorstSingleFramePixels)
+                WorstSingleFramePixels = RedrawnPixels;
         }
     }
 
-    ok(BestFrames >= 1, "expected at least one composed frame\n");
-    ok(BestPixels < BoundingArea / 2,
-       "10 disjoint DX windows redrew %I64u px (frames=%I64u, windows=%I64u px, bbox=%I64u px)\n",
-       BestPixels, BestFrames, WindowArea, BoundingArea);
+    for (Frame = 0; Frame < ARRAYSIZE(RoundFrames); ++Frame)
+    {
+        trace("split round %lu: frames=%I64u redrawn=%I64u px (windows=%I64u px, bbox=%I64u px)\n",
+              Frame, RoundFrames[Frame], RoundPixels[Frame], WindowArea, BoundingArea);
+    }
+
+    ok(SingleFrameCount > 0,
+       "no round composed all %u DX windows in one frame\n", SPLIT_WINDOWS);
+    if (SingleFrameCount > 0)
+    {
+        ok(WorstSingleFramePixels < BoundingArea / 2,
+           "10 disjoint DX windows redrew up to %I64u px across %lu single-frame rounds (windows=%I64u px, bbox=%I64u px)\n",
+           WorstSingleFramePixels, SingleFrameCount, WindowArea, BoundingArea);
+    }
 
     {
         SYSTEM_INFO SysInfo;
