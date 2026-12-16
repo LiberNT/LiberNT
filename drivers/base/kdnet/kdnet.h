@@ -18,6 +18,7 @@
 #include <rtlfuncs.h>
 #include <kdnetextensibility.h>
 #include <kdterm.h>
+#include "kdaddress.h"
 
 #define KDNET_TAG               'tNdK'
 
