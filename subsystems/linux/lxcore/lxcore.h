@@ -1284,7 +1284,7 @@ LONG LxNtOpenHandle(_In_ PCUNICODE_STRING NtPath, _In_ ACCESS_MASK Access, _In_ 
 LONG LxVfsOpen(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ ULONG Flags, _In_ ULONG Mode, _Out_ PLX_FILE *File);
 LONG LxVfsOpenResolve(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ ULONG Flags, _In_ ULONG Mode, _In_ ULONG Resolve, _Out_ PLX_FILE *File);
 LONG LxVfsOpenNode(_In_ PLX_PROCESS Process, _Inout_ PLX_NODE Node, _In_ ULONG Flags, _In_ ULONG Mode, _Out_ PLX_FILE *File);
-LONG LxVfsReopen(_In_ PLX_PROCESS Process, _In_ PLX_FILE Source, _In_ ULONG Flags, _Out_ PLX_FILE *File);
+LONG LxVfsReopen(_In_ PLX_PROCESS Process, _In_ PLX_FILE Source, _In_ ULONG Flags, _In_ ULONG Mask, _Out_ PLX_FILE *File);
 PSTR LxSynthFollowPath(_In_ PLX_PROCESS Process, _In_ PLX_MOUNT Mount, _In_ PCSTR Relative);
 PSTR LxSynthFdPath(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node);
 LONG LxVfsStatNode(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _Out_ PLX_STAT Stat);
@@ -1535,6 +1535,7 @@ LONG LxPermission(_In_ PLX_PROCESS Process, _In_ ULONG Mode, _In_ ULONG Uid, _In
 BOOLEAN LxOwnerOrCapable(_In_ PLX_PROCESS Process, _In_ ULONG Uid, _In_ ULONG Gid);
 BOOLEAN LxIdsMapped(_In_ PLX_PROCESS Process, _In_ ULONG Uid, _In_ ULONG Gid);
 LONG LxVfsNodePermission(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _In_ ULONG Mask);
+LONG LxVfsFilePermission(_In_ PLX_PROCESS Process, _In_ PLX_FILE File, _In_ ULONG Mask);
 LONG LxVfsParentPermission(_In_ PLX_PROCESS Process, _In_ PCSTR Path, _In_ ULONG Mask, _Out_opt_ PLX_STAT Parent);
 LONG LxVfsMayDelete(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node);
 PLX_NS LxCredUserNs(_In_ PLX_PROCESS Process);

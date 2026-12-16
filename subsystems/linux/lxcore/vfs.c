@@ -5065,6 +5065,7 @@ LxVfsReopen(
     _In_ PLX_PROCESS Process,
     _In_ PLX_FILE Source,
     _In_ ULONG Flags,
+    _In_ ULONG Mask,
     _Out_ PLX_FILE *File)
 {
     ULONG Size = sizeof(OBJECT_NAME_INFORMATION) + LX_PATH_MAX * sizeof(WCHAR), Returned = 0;
@@ -5074,6 +5075,14 @@ LxVfsReopen(
     LONG Error;
 
     *File = NULL;
+    if ((LxTmpfsFileInode(Source) == NULL) && ((Source->Memfd == NULL) || (Source->Handle == NULL)) &&
+        ((Source->Mount == NULL) || (Source->Mount->Kind != LxFsNt) || (Source->Handle == NULL) || (Source->Path == NULL)))
+    {
+        return 1;
+    }
+    Error = LxVfsFilePermission(Process, Source, Mask);
+    if (Error != 0)
+        return Error;
     if (LxTmpfsFileInode(Source) != NULL)
     {
         PLX_TMPFS_INODE Inode = LxTmpfsFileInode(Source);
@@ -5247,6 +5256,23 @@ LxVfsNodePermission(
     if ((!(Mask & LX_MAY_EXEC) || (Node->Type == LX_S_IFDIR)) && LxVfsDacBypass(Process))
         return 0;
     Error = LxVfsStatNode(Process, Node, &Stat);
+    if (Error != 0)
+        return Error;
+    return LxPermission(Process, Stat.Mode, Stat.Uid, Stat.Gid, Mask);
+}
+
+LONG
+LxVfsFilePermission(
+    _In_ PLX_PROCESS Process,
+    _In_ PLX_FILE File,
+    _In_ ULONG Mask)
+{
+    LX_STAT Stat;
+    LONG Error;
+
+    if ((Mask == 0) || LxVfsDacBypass(Process))
+        return 0;
+    Error = LxFileStat(File, &Stat);
     if (Error != 0)
         return Error;
     return LxPermission(Process, Stat.Mode, Stat.Uid, Stat.Gid, Mask);

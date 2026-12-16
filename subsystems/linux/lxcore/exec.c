@@ -49,7 +49,7 @@ LxElfOpen(
     if (Shebang != NULL)
         Shebang[0] = '\0';
 
-    Error = (Source != NULL) ? LxVfsReopen(Process, Source, LX_O_RDONLY, &Image->File) : 1;
+    Error = (Source != NULL) ? LxVfsReopen(Process, Source, LX_O_RDONLY, 0, &Image->File) : 1;
     if (Error == 1)
         Error = LxVfsOpen(Process, LX_AT_FDCWD, Path, LX_O_RDONLY, 0, &Image->File);
     if (Error != 0)

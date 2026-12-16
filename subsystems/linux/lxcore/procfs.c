@@ -6504,7 +6504,14 @@ LxSynthOpen(
             }
             if (!(Flags & LX_O_PATH))
             {
-                Error = LxVfsReopen(Process, File, Flags, Result);
+                ULONG Mask = ((Flags & LX_O_ACCMODE) == LX_O_RDONLY) ? LX_MAY_READ :
+                             ((Flags & LX_O_ACCMODE) == LX_O_WRONLY) ? LX_MAY_WRITE : (LX_MAY_READ | LX_MAY_WRITE);
+
+                if (Flags & LX_O_TRUNC)
+                    Mask |= LX_MAY_WRITE;
+                if (File->Type == LX_S_IFDIR)
+                    Mask &= ~LX_MAY_WRITE;
+                Error = LxVfsReopen(Process, File, Flags, Mask, Result);
                 if (Error <= 0)
                     goto Exit;
                 Error = 0;
