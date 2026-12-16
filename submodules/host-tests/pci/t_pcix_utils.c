@@ -9,6 +9,8 @@
 #include <hostrt.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 static int Allocations, BuildFails;
 static ULONG PropertySize = 40;
@@ -110,6 +112,10 @@ int main(void)
     PVOID Property = NULL;
     pthread_t First;
     LONG SawDone;
+    IO_RESOURCE_DESCRIPTOR BarLimit;
+    PUCHAR BarPages;
+    PULONG LastBar;
+    long PageSize;
 
     SecondQueryStatus = STATUS_OBJECT_NAME_NOT_FOUND;
     HOST_CHECK(PciGetDeviceProperty(&Pdo, DevicePropertyBusNumber, &Property) == STATUS_UNSUCCESSFUL);
@@ -138,5 +144,17 @@ int main(void)
     __atomic_store_n(&SpinnerReturned, 1, __ATOMIC_SEQ_CST);
     pthread_join(First, NULL);
     HOST_CHECK_MSG(SawDone, "a processor returned before the critical function had finished");
+
+    PageSize = sysconf(_SC_PAGESIZE);
+    BarPages = mmap(NULL, PageSize * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    HOST_CHECK_MSG(BarPages != MAP_FAILED, "could not map the BAR guard pages");
+    HOST_CHECK(mprotect(BarPages + PageSize, PageSize, PROT_NONE) == 0);
+    LastBar = (PULONG)(BarPages + PageSize - sizeof(ULONG));
+    *LastBar = 0x1000 | PCI_TYPE_64BIT;
+    RtlZeroMemory(&BarLimit, sizeof(BarLimit));
+    HOST_CHECK(PciCreateIoDescriptorFromBarLimit(&BarLimit, LastBar, FALSE) == FALSE);
+    HOST_CHECK_MSG(BarLimit.Type == CmResourceTypeNull,
+                   "a 64-bit BAR in the last slot read or accepted a nonexistent high half");
+    munmap(BarPages, PageSize * 2);
     return HOST_CHECK_DONE();
 }
