@@ -28,7 +28,8 @@ forward_regex = re.search(r'_line MATCHES "(\[ \\t\]\(\[A-Za-z0-9_\]\+\)[^"]*)"'
 
 kernelbase = args.root / "dll/win32/kernelbase/kernelbase.spec"
 
-script = f"""{helper}
+script = f"""cmake_minimum_required(VERSION 3.17)
+{helper}
 function(expect _arch _line _expected)
     set(SPEC2DEF_ARCH ${{_arch}})
     _spec2def_arch_included("${{_line}}" _included)

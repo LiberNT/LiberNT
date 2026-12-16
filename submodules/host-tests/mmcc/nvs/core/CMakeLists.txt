@@ -23,6 +23,7 @@ set(MM_CORE
     ${NVS_ROOT}/vm/cfg.c
     ${NVS_ROOT}/vm/execwrite.c
     ${NVS_ROOT}/vm/writewatch.c
+    ${NVS_ROOT}/vm/reset.c
     ${NVS_ROOT}/vm/large.c
     ${NVS_ROOT}/vm/awe.c
     ${NVS_ROOT}/vm/rotate.c
@@ -96,6 +97,10 @@ target_compile_options(mm_amd64 PRIVATE -O2)
 
 mm_test_variant(mm_i386 i386 MACHINE_I386 MI_ARCH_PTE_BYTES=4)
 target_compile_options(mm_i386 PRIVATE -O2)
+
+mm_test_variant(mm_arm arm MACHINE_ARM MI_ARCH_PTE_BYTES=4 MI_ARCH_SOFT_RESERVED_BITS=2
+    ARM_LOADER_KSEG0_BASE=0x80000000UL ARM_LOADER_KSEG0_SIZE=0x3C000000UL)
+target_compile_options(mm_arm PRIVATE -O2)
 
 mm_test_variant(mm_amd64_highmem amd64 MACHINE_AMD64 MACHINE_HIGHMEM)
 target_compile_options(mm_amd64_highmem PRIVATE -O2)

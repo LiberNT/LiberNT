@@ -8,6 +8,10 @@
 #include <apitest.h>
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <strsafe.h>
+#include <uxtheme.h>
 #include <libernt/lnttheme.h>
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
@@ -44,30 +48,27 @@ static HWND TaskToolbar(VOID)
 
 static INT ButtonCount(HWND Toolbar)
 {
-    DWORD_PTR Count;
-
-    if (!SendMessageTimeoutW(Toolbar, TB_BUTTONCOUNT, 0, 0, SMTO_ABORTIFHUNG, 500, &Count))
-        return -1;
-    return (INT)Count;
+    return (INT)SendMessageW(Toolbar, TB_BUTTONCOUNT, 0, 0);
 }
 
-/* Polls for state the shell reaches on its own, up to the given bound */
-static INT WaitForButtonCount(HWND Toolbar, INT Expected)
+/* Returns once the taskbar handled the messages posted to it so far, such as those about new windows */
+static VOID FinishTaskbarUpdates(HWND Toolbar)
 {
-    ULONGLONG Start = GetTickCount64();
-    INT Count;
+    const COLORREF Color = (COLORREF)SendMessageW(Toolbar, TB_GETINSERTMARKCOLOR, 0, 0);
     MSG Message;
 
-    do
+    for (UINT i = 0; i < 2; i++)
     {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-        Count = ButtonCount(Toolbar);
-        if (Count == Expected)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
-    } while (GetTickCount64() - Start < 3000);
-    return Count;
+        const COLORREF Wanted = i ? Color : Color ^ 1;
+
+        ok(PostMessageW(Toolbar, TB_SETINSERTMARKCOLOR, 0, Wanted), "The taskbar takes no message: %lu\n",
+           GetLastError());
+        while ((COLORREF)SendMessageW(Toolbar, TB_GETINSERTMARKCOLOR, 0, 0) != Wanted)
+        {
+            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&Message);
+        }
+    }
 }
 
 static BOOL RemoteButtonRect(HWND Toolbar, INT Index, RECT *Rect)
@@ -130,25 +131,12 @@ static INT RunningMarks(const RECT *Button)
     return Marks;
 }
 
-/* Polls for state the shell reaches on its own, up to the given bound */
-static INT WaitForMarks(HWND Toolbar, const RECT *Button, INT Expected, PFN_FLUSH pFlush)
+static INT DrawnMarks(HWND Toolbar, const RECT *Button, PFN_FLUSH pFlush)
 {
-    ULONGLONG Start = GetTickCount64();
-    INT Marks;
-    MSG Message;
-
-    do
-    {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-        RedrawWindow(Toolbar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
-        pFlush();
-        Marks = RunningMarks(Button);
-        if (Marks == Expected)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
-    } while (GetTickCount64() - Start < 3000);
-    return Marks;
+    RedrawWindow(Toolbar, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(Toolbar, WM_NULL, 0, 0);
+    pFlush();
+    return RunningMarks(Button);
 }
 
 static HWND OpenWindow(INT Index)
@@ -158,6 +146,106 @@ static HWND OpenWindow(INT Index)
     wsprintfW(Title, L"Dock running dots %d", Index);
     return CreateWindowExW(WS_EX_APPWINDOW, ClassName, Title, WS_OVERLAPPEDWINDOW, 40 + Index * 20, 40 + Index * 20,
                            300, 180, NULL, NULL, GetModuleHandleW(NULL), NULL);
+}
+
+static INT RemoteButtonId(HWND Toolbar, INT Index)
+{
+    DWORD Process = 0;
+    HANDLE Handle;
+    TBBUTTON *Remote, Button;
+    SIZE_T Done = 0;
+    INT Id = -1;
+
+    if (!GetWindowThreadProcessId(Toolbar, &Process))
+        return -1;
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
+    if (!Handle)
+        return -1;
+    Remote = VirtualAllocEx(Handle, NULL, sizeof(Button), MEM_COMMIT, PAGE_READWRITE);
+    if (Remote)
+    {
+        if (SendMessageW(Toolbar, TB_GETBUTTON, Index, (LPARAM)Remote) &&
+            ReadProcessMemory(Handle, Remote, &Button, sizeof(Button), &Done) && Done == sizeof(Button))
+        {
+            Id = Button.idCommand;
+        }
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(Handle);
+    return Id;
+}
+
+static BOOL InvokeVerb(PCWSTR Verb, PCWSTR Path)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI;
+    Info.lpVerb = Verb;
+    Info.lpFile = Path;
+    Info.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&Info);
+}
+
+static VOID CheckPinnedWithoutWindow(HWND Toolbar, PFN_FLUSH pFlush)
+{
+    WCHAR App[MAX_PATH], Pin[MAX_PATH];
+    INT Before[64], nBefore, Index, Found = -1;
+    RECT Button;
+
+    if (!GetSystemDirectoryW(App, ARRAYSIZE(App)) || FAILED(StringCchCatW(App, ARRAYSIZE(App), L"\\notepad.exe")) ||
+        FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, Pin)) ||
+        FAILED(StringCchCatW(Pin, ARRAYSIZE(Pin),
+                             L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\notepad.lnk")))
+    {
+        ok(0, "The Notepad or pin paths could not be built\n");
+        return;
+    }
+    if (GetFileAttributesW(Pin) != INVALID_FILE_ATTRIBUTES)
+    {
+        skip("Notepad is already pinned to the taskbar\n");
+        return;
+    }
+
+    nBefore = min(ButtonCount(Toolbar), (INT)ARRAYSIZE(Before));
+    for (Index = 0; Index < nBefore; Index++)
+        Before[Index] = RemoteButtonId(Toolbar, Index);
+    if (!InvokeVerb(L"taskbarpin", App))
+    {
+        ok(0, "Notepad could not be pinned: %lu\n", GetLastError());
+        return;
+    }
+    FinishTaskbarUpdates(Toolbar);
+    ok(GetFileAttributesW(Pin) != INVALID_FILE_ATTRIBUTES, "Pinning Notepad created no %ls\n", Pin);
+    ok(ButtonCount(Toolbar) == nBefore + 1, "Pinning Notepad added %d dock buttons instead of one\n",
+       ButtonCount(Toolbar) - nBefore);
+    for (Index = 0; Index < ButtonCount(Toolbar) && Found < 0; Index++)
+    {
+        INT Id = RemoteButtonId(Toolbar, Index), Old;
+
+        for (Old = 0; Old < nBefore && Before[Old] != Id; Old++)
+            ;
+        if (Old == nBefore)
+            Found = Index;
+    }
+    ok(Found >= 0, "The pinned Notepad has no dock button\n");
+    if (Found >= 0)
+    {
+        if (RemoteButtonRect(Toolbar, Found, &Button))
+        {
+            INT Marks = DrawnMarks(Toolbar, &Button, pFlush);
+
+            ok(Marks == 0, "Notepad is pinned and not running, but its dock icon shows %d running dots\n", Marks);
+        }
+        else
+        {
+            ok(0, "The pinned Notepad's dock button has no rectangle\n");
+        }
+    }
+    ok(InvokeVerb(L"taskbarunpin", App), "Notepad could not be unpinned: %lu\n", GetLastError());
+    FinishTaskbarUpdates(Toolbar);
+    ok(ButtonCount(Toolbar) == nBefore, "Unpinning Notepad left %d dock buttons instead of %d\n",
+       ButtonCount(Toolbar), nBefore);
+    ok(GetFileAttributesW(Pin) == INVALID_FILE_ATTRIBUTES, "Unpinning Notepad left %ls\n", Pin);
 }
 
 static VOID CheckStyleDots(PFN_OPEN_STYLE pOpen, PFN_CLOSE_STYLE pClose, PFN_RUNNING_DOTS pDots, ULONG Expected,
@@ -198,6 +286,11 @@ START_TEST(DockRunningDots)
         skip("The theme engine or DWM is not available\n");
         return;
     }
+    if (!IsThemeActive())
+    {
+        skip("The Classic taskbar has no dock\n");
+        return;
+    }
     ok(pDots != NULL, "The theme engine does not tell how many running dots a style draws\n");
     if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
         ERROR_SUCCESS)
@@ -220,6 +313,7 @@ START_TEST(DockRunningDots)
     ok(Toolbar != NULL, "The dock has no task buttons\n");
     if (!Toolbar)
         goto Done;
+    FinishTaskbarUpdates(Toolbar);
     Initial = ButtonCount(Toolbar);
     for (UINT Step = 0; Step < ARRAYSIZE(Windows); Step++)
     {
@@ -232,17 +326,19 @@ START_TEST(DockRunningDots)
             ShowWindow(Open[Created], SW_SHOWNOACTIVATE);
             Created++;
         }
-        ok(WaitForButtonCount(Toolbar, Initial + 1) == Initial + 1,
+        FinishTaskbarUpdates(Toolbar);
+        ok(ButtonCount(Toolbar) == Initial + 1,
            "%d windows of one app take %d dock buttons instead of one\n", Windows[Step], ButtonCount(Toolbar) - Initial);
         if (!RemoteButtonRect(Toolbar, Initial, &Button))
         {
             ok(0, "The app's dock button has no rectangle\n");
             continue;
         }
-        Marks = WaitForMarks(Toolbar, &Button, Dots[Step], pFlush);
+        Marks = DrawnMarks(Toolbar, &Button, pFlush);
         ok(Marks == Dots[Step], "%d open windows show %d running dots under the dock icon instead of %d\n",
            Windows[Step], Marks, Dots[Step]);
     }
+    CheckPinnedWithoutWindow(Toolbar, pFlush);
 
 Done:
     for (INT i = 0; i < Created; i++)

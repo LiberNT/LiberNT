@@ -274,6 +274,72 @@ long s_QueryDisplay(handle_t BindingHandle, unsigned long Count, DISPLAY_BUFFER 
     return 0;
 }
 
+long s_SetValues(handle_t BindingHandle, unsigned long Count, TAGGED_VALUE *Values)
+{
+    COUNTED_STRING Expected;
+
+    InitString(&Expected, L"Tagged");
+    if (Count != 2 || Values[0].Id != 10 || Values[1].Id != 11)
+        return MISMATCH_NUMBERS;
+    if (Values[0].Tag != 1 || Values[0].Data.Numbers[0] != 0x12345678 || Values[0].Data.Numbers[1] != 0x9ABCDEF0)
+        return MISMATCH_CLASS;
+    if (Values[1].Tag != 0x10002 || !StringEquals(&Values[1].Data.String, &Expected))
+        return MISMATCH_NAME;
+    return 0;
+}
+
+long s_SumArrays(handle_t BindingHandle, SIZED_ARRAYS *Arrays)
+{
+    unsigned long Index;
+    long Sum = 0;
+
+    for (Index = 0; Index < Arrays->Count * 3; Index++)
+        Sum += Arrays->Triples[Index];
+    for (Index = 0; Index < Arrays->Count + 4; Index++)
+        Sum += Arrays->Others[Index] * 100;
+    return Sum;
+}
+
+static VOID
+TestExpressions(VOID)
+{
+    TAGGED_VALUE Values[2] = { { 0, 3, 1, 10 }, { 0, 4, 0x10002, 11 } };
+    unsigned long Triples[3] = { 1, 2, 3 };
+    unsigned long Others[5] = { 4, 5, 6, 7, 8 };
+    SIZED_ARRAYS Arrays = { 1, Triples, Others };
+    unsigned long Code = 0;
+    long Ret = -1;
+
+    Values[0].Data.Numbers[0] = 0x12345678;
+    Values[0].Data.Numbers[1] = 0x9ABCDEF0;
+    InitString(&Values[1].Data.String, L"Tagged");
+    RpcTryExcept
+    {
+        Ret = SetValues(Binding, ARRAYSIZE(Values), Values);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Code = RpcExceptionCode();
+    }
+    RpcEndExcept
+    ok(Code == 0, "SetValues raised %lu\n", Code);
+    ok(Ret == 0, "SetValues: server saw mismatches 0x%lx\n", Ret);
+
+    Code = 0;
+    Ret = -1;
+    RpcTryExcept
+    {
+        Ret = SumArrays(Binding, &Arrays);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Code = RpcExceptionCode();
+    }
+    RpcEndExcept
+    ok(Code == 0, "SumArrays raised %lu\n", Code);
+    ok(Ret == 3006, "SumArrays returned %ld\n", Ret);
+}
+
 static VOID
 TestSetInfo(unsigned long Class, const INFO *Info, PCSTR What)
 {
@@ -457,7 +523,8 @@ START_TEST(EmbeddedPointers)
 
     if (Status == RPC_S_OK)
     {
-        TestSetInfos();
+        TestExpressions();
+    TestSetInfos();
         TestQueryInfo(1, "domain");
         TestQueryInfo(2, "name");
         TestQueryInfo(3, "display entry");

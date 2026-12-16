@@ -9,6 +9,7 @@ list(APPEND SOURCE
     EventAccess.c
     CredProtect.c
     BcdStoreAccess.c
+    SamHiveAccess.c
     AddMandatoryAce.c
     ControlServiceEx.c
     CopySid.c
@@ -26,6 +27,7 @@ list(APPEND SOURCE
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
+    LsaAccountRights.c
     LsaLookupPolicy.c
     LsaPipeSecurity.c
     LsaPolicyAccess.c
@@ -45,6 +47,7 @@ list(APPEND SOURCE
     LogonSession.c
     LogonSessionEnd.c
     LogonUserExEx.c
+    LogonUserGroups.c
     LogonUserNetwork.c
     IsTextUnicode.c
     LocalSystemPrivileges.c
@@ -53,6 +56,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
     OpenTrace.c
@@ -62,6 +66,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDamagedHive.c
     RegDisablePredefinedCache.c
     RegEnumKey.c
     RegEnumValueW.c
@@ -73,6 +78,7 @@ list(APPEND SOURCE
     RegLoadMUIString.c
     RegOpenKeyExW.c
     RegOpenKeyTransacted.c
+    RegOverridePredefKey.c
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c

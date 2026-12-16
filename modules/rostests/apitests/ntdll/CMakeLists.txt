@@ -2,6 +2,7 @@
 add_subdirectory(load_notifications)
 add_subdirectory(empty_dll)
 add_subdirectory(ldrfwd)
+add_subdirectory(cwdchild)
 
 include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
@@ -48,11 +49,13 @@ set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
     NtAlpcConnectMatrix.c
+    NtAlpcImpersonateConnection.c
     NtAlpcInformation.c
     NtAlpcLifecycle.c
     NtAlpcMessageAttributes.c
     NtAlpcMessageBoundary.c
     NtAlpcPort.c
+    NtAlpcPortAttributes.c
     NtAlpcResources.c
     NtAlpcValidation.c
     NtAlpcWow64.c
@@ -60,18 +63,23 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     RtlEncodableLength.c
+    RtlUserHeapBoundary.c
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
+    RtlCreateUserProcessCurrentDirectory.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
     ConDrvRelativeOpen.c
+    CsrPortHeapState.c
+    CsrProcessCommit.c
     DbgPrintEx.c
     DllLoadNotification.c
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ExFatRename.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
@@ -84,6 +92,7 @@ list(APPEND SOURCE
     LdrForwarderPath.c
     LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
+    LdrImageFileOptions.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
@@ -94,6 +103,7 @@ list(APPEND SOURCE
     FastFail.c
     load_notifications.c
     LoadAppHive.c
+    LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
@@ -106,11 +116,13 @@ list(APPEND SOURCE
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
+    NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
@@ -137,8 +149,11 @@ list(APPEND SOURCE
     NtKeDispatcherTransitions.c
     NtKeHandoff.c
     NtKeyedEvent.c
+    ChildDeviceMap.c
+    ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
+    QueryDirectoryBufferProtect.c
     NtDuplicateTokenQos.c
     NtWaitForObjects.c
     NtMutant.c
@@ -160,6 +175,7 @@ list(APPEND SOURCE
     InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
+    QueryInformationBufferProtect.c
     NtQueryInformationToken.c
     NtQueryKey.c
     NtQueryObject.c
@@ -190,6 +206,7 @@ list(APPEND SOURCE
     NtSaveKey.c
     NtSetDefaultLocale.c
     NtSetInformationFile.c
+    NtSetInformationFile_Rename.c
     NtSetInformationProcess.c
     NtSetInformationThread.c
     NtSetInformationToken.c
@@ -275,6 +292,7 @@ list(APPEND SOURCE
     RtlMemoryStream.c
     PfxPrefixTable.c
     RtlAddressInSectionTable.c
+    RtlAddMandatoryAce.c
     RtlCompareAltitudes.c
     RtlCopyMemoryNonTemporal.c
     RtlEnumerateGenericTableLikeADirectory.c
@@ -311,6 +329,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessProtection.c
     SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c

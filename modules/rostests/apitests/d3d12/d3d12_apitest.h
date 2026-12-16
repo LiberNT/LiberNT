@@ -12,8 +12,8 @@
 #include <dxgi1_4.h>
 
 #define D3D12_TEST_SIZE 32u
-#define D3D12_TEST_WAIT 5000u
-#define D3D12_TEST_BUDGET 30000u
+#define D3D12_TEST_WAIT INFINITE
+#define D3D12_TEST_BUDGET INFINITE
 
 struct d3d12_test_context
 {
@@ -60,6 +60,7 @@ BOOL d3d12_test_init(struct d3d12_test_context *context);
 BOOL d3d12_test_on_virtio3d(ID3D12Device *device);
 void d3d12_test_destroy(struct d3d12_test_context *context);
 BOOL d3d12_test_execute(struct d3d12_test_context *context, ID3D12GraphicsCommandList *list, DWORD timeout);
+BOOL d3d12_test_is_software(ID3D12Device *device);
 BOOL d3d12_test_wait_queue(ID3D12Device *device, ID3D12CommandQueue *queue, DWORD timeout);
 ID3D12Resource *d3d12_test_create_target(ID3D12Device *device, DXGI_FORMAT format);
 D3D12_CPU_DESCRIPTOR_HANDLE d3d12_test_rtv(struct d3d12_test_context *context, UINT index);

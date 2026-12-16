@@ -160,12 +160,6 @@ NTAPI
 EngpGetPDEV(
     _In_opt_ PUNICODE_STRING pustrDevice);
 
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName);
-
 FORCEINLINE
 VOID
 PDEVOBJ_vReference(
@@ -255,6 +249,13 @@ FASTCALL
 PDEVOBJ_sizl(
     _In_ PPDEVOBJ ppdev,
     _Out_ PSIZEL psizl);
+
+VOID
+NTAPI
+PDEVOBJ_vGetDeviceSize(
+    _In_ PPDEVOBJ ppdev,
+    _Out_ PSIZEL pszlPixel,
+    _Out_ PSIZEL pszlMm);
 
 BOOL
 NTAPI

@@ -18,6 +18,12 @@ function(ntdll_cfg_variant NAME)
     set_tests_properties(${NAME} PROPERTIES TIMEOUT 20)
 endfunction()
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ntdll.execution_options COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/execution-options-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
 ntdll_cfg_variant(ntdll_cfg)
 target_compile_options(ntdll_cfg PRIVATE -O2)
 

@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 
 #define COBJMACROS
@@ -81,7 +82,7 @@ static inline void get_rpc_endpoint(LPWSTR endpoint, const OXID *oxid)
 {
     /* FIXME: should get endpoint from rpcss */
     /* One endpoint per process: RPC endpoints are never unregistered, calls are routed to the apartment by IPID. */
-    wsprintfW(endpoint, L"\\pipe\\OLE_%08lx", (DWORD)(*oxid >> 32));
+    wsprintfW(endpoint, L"OLE%08lX", (DWORD)(*oxid >> 32));
 }
 
 typedef struct
@@ -2178,6 +2179,8 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     struct dispatch_params *params;
     struct stub_manager *stub_manager;
     struct apartment *apt;
+    struct tlsdata *tlsdata;
+    BOOL attached = FALSE;
     IPID ipid;
     HRESULT hr;
 
@@ -2199,6 +2202,17 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
         ERR("no apartment found for ipid %s\n", debugstr_guid(&ipid));
         free(params);
         RpcRaiseException(hr);
+        return;
+    }
+
+    if (!apartment_enter_call(apt))
+    {
+        IRpcChannelBuffer_Release(params->chan);
+        IRpcStubBuffer_Release(params->stub);
+        free(params);
+        stub_manager_int_release(stub_manager);
+        apartment_release(apt);
+        RpcRaiseException(RPC_E_DISCONNECTED);
         return;
     }
 
@@ -2242,21 +2256,9 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     }
     else
     {
-        BOOL joined = FALSE;
-        struct tlsdata *tlsdata;
-
         com_get_tlsdata(&tlsdata);
-
-        if (!tlsdata->apt)
-        {
-            enter_apartment(tlsdata, COINIT_MULTITHREADED);
-            joined = TRUE;
-        }
+        attached = apartment_attach_call_thread(tlsdata, apt);
         rpc_execute_call(params);
-        if (joined)
-        {
-            leave_apartment(tlsdata);
-        }
     }
 
     hr = params->hr;
@@ -2267,7 +2269,9 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     free(params);
 
     stub_manager_int_release(stub_manager);
-    apartment_release(apt);
+    if (attached)
+        apartment_detach_call_thread(tlsdata);
+    apartment_leave_call(apt);
 
     /* if IRpcStubBuffer_Invoke fails, we should raise an exception to tell
      * the RPC runtime that the call failed */
@@ -2288,21 +2292,24 @@ HRESULT rpc_register_interface(REFIID riid)
     {
         if (IsEqualGUID(&rif->If.InterfaceId.SyntaxGUID, riid))
         {
-            rif->refs++;
             found = TRUE;
             break;
         }
     }
-    if (!found)
+    if (found && rif->refs)
     {
-        TRACE("Creating new interface\n");
+        rif->refs++;
+    }
+    else
+    {
+        TRACE("Registering interface\n");
 
-        rif = calloc(1, sizeof(*rif));
+        if (!found)
+            rif = calloc(1, sizeof(*rif));
         if (rif)
         {
             RPC_STATUS status;
 
-            rif->refs = 1;
             rif->If.Length = sizeof(RPC_SERVER_INTERFACE);
             /* RPC interface ID = COM interface ID */
             rif->If.InterfaceId.SyntaxGUID = *riid;
@@ -2316,11 +2323,16 @@ HRESULT rpc_register_interface(REFIID riid)
                 RPC_C_LISTEN_MAX_CALLS_DEFAULT,
                 NULL);
             if (status == RPC_S_OK)
-                list_add_tail(&registered_interfaces, &rif->entry);
+            {
+                rif->refs = 1;
+                if (!found)
+                    list_add_tail(&registered_interfaces, &rif->entry);
+            }
             else
             {
                 ERR("RpcServerRegisterIfEx failed with error %ld\n", status);
-                free(rif);
+                if (!found)
+                    free(rif);
                 hr = HRESULT_FROM_WIN32(status);
             }
         }
@@ -2332,7 +2344,7 @@ HRESULT rpc_register_interface(REFIID riid)
 }
 
 /* stub unregistration */
-void rpc_unregister_interface(REFIID riid, BOOL wait)
+void rpc_unregister_interface(REFIID riid)
 {
     struct registered_if *rif;
     EnterCriticalSection(&csRegIf);
@@ -2340,12 +2352,10 @@ void rpc_unregister_interface(REFIID riid, BOOL wait)
     {
         if (IsEqualGUID(&rif->If.InterfaceId.SyntaxGUID, riid))
         {
+            assert(rif->refs > 0);
+            /* a running call still uses the description, so it stays for the next registration */
             if (!--rif->refs)
-            {
-                RpcServerUnregisterIf((RPC_IF_HANDLE)&rif->If, NULL, wait);
-                list_remove(&rif->entry);
-                free(rif);
-            }
+                RpcServerUnregisterIf((RPC_IF_HANDLE)&rif->If, NULL, FALSE);
             break;
         }
     }

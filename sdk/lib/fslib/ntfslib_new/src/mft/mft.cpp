@@ -152,6 +152,14 @@ WriteMftBitmapByte(
                                   &Offset);
 }
 
+/* Writing a record through any other kind of attribute would write a record again, without an end */
+static BOOLEAN
+IsPlainNonResident(_In_ PAttribute Attribute)
+{
+    return Attribute->IsNonResident &&
+           !(Attribute->Flags & (ATTR_COMPRESSION_MASK | ATTR_SPARSE | ATTR_ENCRYPTED));
+}
+
 MasterFileTable::MasterFileTable(_In_ PVolume TargetVolume,
                                  _In_ UINT64 MFTLCN,
                                  _In_ UINT64 MFTMirrLCN,
@@ -188,7 +196,9 @@ MasterFileTable::MasterFileTable(_In_ PVolume TargetVolume,
                                  MFTFile->Header->AllocatedSize,
                                  DiskVolume->BytesPerSector,
                                  &DiskVolume->FixupStride);
-        if (MFTDataAttr && MFTDataAttr->IsNonResident)
+        if (MFTDataAttr && !IsPlainNonResident(MFTDataAttr))
+            MFTDataAttr = NULL;
+        if (MFTDataAttr)
         {
             PDataRun Tail = MFTFile->GetCachedDataRuns(MFTDataAttr);
 
@@ -215,7 +225,15 @@ MasterFileTable::MasterFileTable(_In_ PVolume TargetVolume,
      * own decoded run lists.
      */
     if (MFTMirrFile)
+    {
         MFTMirrDataAttr = MFTMirrFile->GetAttribute(TypeData, NULL);
+        if (!MFTMirrDataAttr || !IsPlainNonResident(MFTMirrDataAttr))
+        {
+            delete MFTMirrFile;
+            MFTMirrFile = NULL;
+            MFTMirrDataAttr = NULL;
+        }
+    }
 }
 
 MasterFileTable::~MasterFileTable()
@@ -297,6 +315,9 @@ MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
     {
         return STATUS_INVALID_PARAMETER;
     }
+    Status = File->CheckDurableState();
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     /* A record is rewritten for every change it holds, an index entry as
      * much as a descriptor, so drop the cached descriptor only when the
@@ -373,7 +394,8 @@ MasterFileTable::WriteFileRecordToMFT(_In_ PFileRecord File)
     }
 
     if (NT_SUCCESS(WriteStatus) &&
-        IsFileRecordInMFTMirr(File->RecordNumber))
+        MFTMirrFile &&
+        (IsFileRecordInMFTMirr(File->RecordNumber)))
     {
         FRSize = FileRecordSize;
 
@@ -487,7 +509,8 @@ NTSTATUS
 MasterFileTable::GetFileRecordInDirectory(
     _In_  PFileRecord ParentDirectory,
     _In_  PWCHAR Name,
-    _Out_ PFileRecord* File)
+    _Out_ PFileRecord* File,
+    _In_  BOOLEAN CanonicalizeName)
 {
     Directory ParentIndex(DiskVolume);
     PFileRecord FoundFile;
@@ -500,7 +523,8 @@ MasterFileTable::GetFileRecordInDirectory(
 
     Status = ParentIndex.FindNextFile(ParentDirectory,
                                       Name,
-                                      &FileReference);
+                                      &FileReference,
+                                      CanonicalizeName);
     if (!NT_SUCCESS(Status))
         return Status;
 

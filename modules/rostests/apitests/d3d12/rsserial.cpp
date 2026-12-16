@@ -111,18 +111,18 @@ static void BuildCase(UINT index, struct serial_desc *s)
             break;
         case 12: case 13:
             s->parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            s->parameters[2].Descriptor.ShaderRegister = 1;
+            s->parameters[2].Descriptor = { 1, 0 };
             s->parameters[2].ShaderVisibility = index == 12 ? D3D12_SHADER_VISIBILITY_PIXEL : D3D12_SHADER_VISIBILITY_VERTEX;
             s->desc.NumParameters = 3;
             break;
         case 14:
             s->parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-            s->parameters[2].Descriptor.ShaderRegister = 1;
+            s->parameters[2].Descriptor = { 1, 0 };
             s->desc.NumParameters = 3;
             break;
         case 15:
             s->parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-            s->parameters[2].Descriptor.ShaderRegister = 0;
+            s->parameters[2].Descriptor = { 0, 0 };
             s->desc.NumParameters = 3;
             break;
         case 16:
@@ -133,7 +133,7 @@ static void BuildCase(UINT index, struct serial_desc *s)
         case 17:
             s->ranges[0].NumDescriptors = UINT_MAX;
             s->parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            s->parameters[2].Descriptor.ShaderRegister = 100;
+            s->parameters[2].Descriptor = { 100, 0 };
             s->desc.NumParameters = 3;
             break;
         case 18: s->ranges[0].BaseShaderRegister = UINT_MAX; break;
@@ -174,7 +174,7 @@ static void BuildCase(UINT index, struct serial_desc *s)
         case 30:
             s->ranges[0].NumDescriptors = UINT_MAX;
             s->parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            s->parameters[2].Descriptor.ShaderRegister = 100;
+            s->parameters[2].Descriptor = { 100, 0 };
             s->parameters[2].Descriptor.RegisterSpace = 1;
             s->desc.NumParameters = 3;
             break;

@@ -211,6 +211,7 @@ LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Satur
     Config Settings;
     std::string Value;
     double Blur, Factor;
+    ULONG Strength;
 
     if (!Style || !Image || !Blur96 || !Saturation)
         return E_INVALIDARG;
@@ -224,6 +225,8 @@ LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Satur
     if (!(Blur >= 0.0 && Blur <= 1024.0) || !(Factor >= 0.0 && Factor <= 10.0))
         return S_FALSE;
     *Blur96 = (ULONG)lround(Blur);
+    if (ReadOption(LntOptionBlurStrength, Strength))
+        *Blur96 = *Blur96 * Strength / 100;
     *Saturation = (ULONG)lround(Factor * 100.0);
     return S_OK;
 }

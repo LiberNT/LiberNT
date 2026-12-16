@@ -38,6 +38,16 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_CHROME       0xfffe0024
+
+typedef struct _DWM_CHROME_COPY
+{
+    ULONGLONG Request;
+    ULONGLONG Pixels;
+    ULONG Pitch;
+    ULONG Width;
+    ULONG Height;
+} DWM_CHROME_COPY;
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -335,7 +345,30 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_TRANSITION_PROGRESS  L"LiberNT.Dwm.TransitionProgress"
 #define DWM_PROP_OPEN_TRANSITION      L"LiberNT.Dwm.OpenTransition"
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
-#define DWM_COMPOSITION_HOLD_MS       1000u
+/* The taskbar's own hold: ending it leaves the hold of a theme change in place */
+#define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
+#define DWM_COMPOSITION_HOLD_MS       5000u
+/* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
+#define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
+#define DWM_ANIMATION_SCALE_MIN       25u
+#define DWM_ANIMATION_SCALE_MAX       200u
+
+static __inline LONGLONG
+DwmScaleAnimation(LONGLONG Duration, ULONG_PTR Percent)
+{
+    if (Percent < DWM_ANIMATION_SCALE_MIN || Percent > DWM_ANIMATION_SCALE_MAX)
+        return Duration;
+    return Duration * (LONGLONG)Percent / 100;
+}
+
+static __inline ULONG
+DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
+{
+    LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
+
+    return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
 /* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
 #define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"
@@ -410,6 +443,9 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_CHROME_MAXIMIZED      0x00000040u
 #define DWM_CHROME_THEMED         0x00000080u
 #define DWM_CHROME_KEEP_RESIZE_BORDERS 0x00000100u
+#define DWM_CHROME_DWM_CAPTION    0x00000200u
+#define DWM_CHROME_CLASSIC        0x00000400u
+#define DWM_CHROME_DWM_FRAME      0x00000800u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -424,6 +460,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_DISABLE_FILTER          0x00000008u
 #define DWM_BLUR_BACKGROUND_EFFECT       0x00000010u
 #define DWM_BLUR_PROGRESSIVE             0x00000020u
+/* Compositor-local: the glass blur reads nothing outside its window. */
+#define DWM_BLUR_INSIDE_WINDOW           0x00000040u
 #define DWM_BLUR_REQUEST_ENABLE          0x00000001u
 #define DWM_BLUR_REQUEST_REGION          0x00000002u
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u
@@ -514,6 +552,11 @@ typedef struct _DWM_WIN
     ULONG ShapeRectCount;
     ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
     ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
+    ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
+    ULONG BaseClientHeight;
+    LONG  CaptionHeight;   /* top frame + caption bar height in physical px (excludes menu bar) */
+    LONG  FrameBorderX;    /* outer left/right frame border thickness in physical px */
+    LONG  FrameBorderY;    /* outer top/bottom frame border thickness in physical px */
 } DWM_WIN, *PDWM_WIN;
 
 #define DWM_MAX_CLOSED_WINDOWS 4u
@@ -567,6 +610,8 @@ typedef struct _DWM_FRAME_HEADER
     DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
     DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
+    ULONGLONG ChromeRequest;
+    ULONGLONG ChromeWindow;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -650,6 +695,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_SURFACE_RELEASE    9u
 #define DWM_DX_SURFACE_PLACE      10u
 #define DWM_DX_SURFACE_UPDATE_GDI 11u
+#define DWM_DX_SURFACE_IDLE       12u
 
 #define DWM_DX_REDIRECTION_GDI_SURFACE 0x00000010u
 
@@ -682,8 +728,10 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
  * after a later GETFRAME reports a newer frame of that surface, and calls
  * GETFRAME only once its GPU reads of earlier frames are complete. Window
  * teardown releases it too. RELEASE sets the ReadyEvent. A newer retained
- * publication supersedes one no GETFRAME reported yet, releasing it at once,
- * so a producer never waits for more than the frame on screen. */
+ * publication supersedes one no GETFRAME reported yet, releasing it at once.
+ * IDLE says that the compositor finished reading a retained frame and reads it
+ * again only if a later GETFRAME reports it: the next publication releases it
+ * at once too, so a producer does not wait for the display to refresh. */
 typedef struct _DWM_DX_SURFACE_EXCHANGE
 {
     ULONG StructSize;
@@ -746,6 +794,8 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONGLONG BatchSeq;
     ULONG HasMore;
     ULONG TimeoutMs;
+    ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
+    ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
@@ -774,6 +824,8 @@ typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
     ULONG Height;
     ULONG Format;
     ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
 } DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
 
 typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD

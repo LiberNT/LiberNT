@@ -13,10 +13,11 @@ on:
         type: boolean
         default: false
 
-# Master pushes run one at a time with only the newest waiting, so each run restores the ccache the previous one saved
+# Every master push has its own group: a shared one refuses a push once 100 runs wait in it
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  queue: ${{ github.event_name == 'pull_request' && 'single' || 'max' }}
 
 permissions:
   contents: read
@@ -46,11 +47,7 @@ jobs:
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_orangepi_rv2
-            variant: -orangepi-rv2
+            boards: BPI-F3 and Orange Pi RV2
             build: debug
           - compiler: clang
             arch: ppc
@@ -232,42 +229,55 @@ jobs:
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
       run: ccache -s
 
-    # Pruning first keeps two copies of a cache from pushing the store over its limit, where eviction drops the debug caches only the nightly run saves
-    - name: Prune older ccache entries
+    # A cache that served nearly the whole build stays as it is: replacing it costs an upload and pushes the store towards its limit
+    - name: Decide whether to save ccache
+      id: ccache_changed
       if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
-      continue-on-error: true
-      env:
-        GH_TOKEN: ${{ github.token }}
-        CACHE_KEY_PREFIX: ${{env.CCACHE_KEY}}
-        CACHE_KEY_KEEP: ${{ steps.ccache_restore.outputs.cache-primary-key }}
       run: |
-        gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$CACHE_KEY_PREFIX" --limit 100 --json id,key \
-          --jq '.[] | select(.key != env.CACHE_KEY_KEEP) | .id' |
-        while read -r id; do
-          gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
-        done
+        ccache --print-stats | awk '
+          $1 == "cache_miss" { misses = $2 }
+          $1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { hits += $2 }
+          END {
+            save = misses > 0 && misses * 100 >= hits + misses
+            printf "%d of %d compilations missed the cache, save=%s\n", misses, hits + misses, save ? "true" : "false" > "/dev/stderr"
+            print "save=" (save ? "true" : "false")
+          }' >> "$GITHUB_OUTPUT"
 
-    # Entries no build used for two days are from older sources; dropping them keeps every saved cache at its working set
+    # Entries no build used for a day are from older sources; dropping them leaves the store room for two copies of a cache
     - name: Evict unused ccache entries
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      if: ${{ !cancelled() && steps.ccache_changed.outputs.save == 'true' }}
       run: |
-        ccache --evict-older-than 2d
+        ccache --evict-older-than 1d
         ccache -s | grep -i "cache size"
 
     # A cancelled build holds a partial cache: saving it would make it the newest and prune the full one
     - name: Save ccache
       id: ccache_save
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      if: ${{ !cancelled() && steps.ccache_changed.outputs.save == 'true' }}
       uses: actions/cache/save@v5
       with:
         path: ccache
         key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
 
+    # Only after the save, and always sparing the newest: a job that starts meanwhile, or two that prune at once, must still find a cache
+    - name: Prune older ccache entries
+      if: ${{ !cancelled() && steps.ccache_save.outcome == 'success' }}
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_KEY_PREFIX: ${{env.CCACHE_KEY}}
+      run: |
+        gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$CACHE_KEY_PREFIX" --limit 100 --json id,createdAt \
+          --jq 'sort_by(.createdAt, .id) | reverse | .[1:] | .[].id' |
+        while read -r id; do
+          gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
+        done
+
     - name: Name artifacts
       id: images
       run: |
         [ "$BUILD_TYPE" = "release" ] && TYPE=-release || TYPE=
-        echo "tag=${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
+        echo "tag=${{matrix.compiler}}-${{matrix.arch}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
 
     - name: Name the CD image
       if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}
@@ -384,7 +394,7 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1
+        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1 ${{ matrix.arch == 'amd64' && '-DBOOTLOADER_WIM_RAMDISK=ON' || '' }}
         echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules

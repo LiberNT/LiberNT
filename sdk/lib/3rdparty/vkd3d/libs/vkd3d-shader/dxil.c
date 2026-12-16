@@ -91,6 +91,8 @@ enum bitcode_address_space
     ADDRESS_SPACE_DEVICEMEM,
     ADDRESS_SPACE_CBUFFER,
     ADDRESS_SPACE_GROUPSHARED,
+    ADDRESS_SPACE_GENERIC,
+    ADDRESS_SPACE_IMMEDIATE_CBUFFER,
 };
 
 enum bitcode_module_code
@@ -406,12 +408,19 @@ enum dx_intrinsic_opcode
     DX_IMIN                         =  38,
     DX_UMAX                         =  39,
     DX_UMIN                         =  40,
+    DX_IMUL                         =  41,
+    DX_UMUL                         =  42,
+    DX_UDIV                         =  43,
+    DX_UADDC                        =  44,
+    DX_USUBB                        =  45,
     DX_FMAD                         =  46,
     DX_FMA                          =  47,
     DX_IMAD                         =  48,
     DX_UMAD                         =  49,
+    DX_MSAD                         =  50,
     DX_IBFE                         =  51,
     DX_UBFE                         =  52,
+    DX_BFI                          =  53,
     DX_DOT2                         =  54,
     DX_DOT3                         =  55,
     DX_DOT4                         =  56,
@@ -443,6 +452,7 @@ enum dx_intrinsic_opcode
     DX_DERIV_COARSEY                =  84,
     DX_DERIV_FINEX                  =  85,
     DX_DERIV_FINEY                  =  86,
+    DX_EVAL_SNAPPED                 =  87,
     DX_EVAL_SAMPLE_INDEX            =  88,
     DX_EVAL_CENTROID                =  89,
     DX_SAMPLE_INDEX                 =  90,
@@ -454,6 +464,7 @@ enum dx_intrinsic_opcode
     DX_EMIT_STREAM                  =  97,
     DX_CUT_STREAM                   =  98,
     DX_EMIT_THEN_CUT_STREAM         =  99,
+    DX_GS_INSTANCE_ID               = 100,
     DX_MAKE_DOUBLE                  = 101,
     DX_SPLIT_DOUBLE                 = 102,
     DX_LOAD_OUTPUT_CONTROL_POINT    = 103,
@@ -484,6 +495,9 @@ enum dx_intrinsic_opcode
     DX_BITCAST_F64_TO_I64           = 129,
     DX_LEGACY_F32TOF16              = 130,
     DX_LEGACY_F16TOF32              = 131,
+    DX_LEGACY_DTOF                  = 132,
+    DX_LEGACY_DTOI                  = 133,
+    DX_LEGACY_DTOU                  = 134,
     DX_WAVE_ALL_BIT_COUNT           = 135,
     DX_WAVE_PREFIX_BIT_COUNT        = 136,
     DX_RAW_BUFFER_LOAD              = 139,
@@ -621,6 +635,8 @@ enum dxil_well_known_structs
     WELL_KNOWN_SAMPLEPOS,
     WELL_KNOWN_SPLITDOUBLE,
     WELL_KNOWN_FOURI32,
+    WELL_KNOWN_TWOI32,
+    WELL_KNOWN_I32C,
     WELL_KNOWN_RESBIND,
     WELL_KNOWN_RESOURCE_PROPERTIES,
     WELL_KNOWN_RESRET_F16,
@@ -970,6 +986,12 @@ struct sm6_parser
     struct vsir_dst_operand *output_params;
     struct vsir_dst_operand *input_params;
     struct vsir_dst_operand *patch_constant_params;
+    struct sm6_patch_constant_row
+    {
+        unsigned int element;
+        unsigned int row;
+    } *patch_constant_rows;
+    unsigned int patch_constant_row_count;
     uint32_t io_regs_declared[VKD3D_BITMAP_SIZE(VKD3DSPR_COUNT)];
 
     struct sm6_function *functions;
@@ -2334,6 +2356,30 @@ static void dxil_recognise_well_known_struct(struct sm6_parser *dxil, struct sm6
                 goto error;
         }
         info->well_known = WELL_KNOWN_SPLITDOUBLE;
+
+        return;
+    }
+
+    if (!strcmp(info->name, "dx.types.twoi32"))
+    {
+        if (info->elem_count != 2)
+            goto error;
+        for (i = 0; i < 2; ++i)
+        {
+            if (!sm6_type_is_i32(info->elem_types[i]))
+                goto error;
+        }
+        info->well_known = WELL_KNOWN_TWOI32;
+
+        return;
+    }
+
+    if (!strcmp(info->name, "dx.types.i32c"))
+    {
+        if (info->elem_count != 2 || !sm6_type_is_i32(info->elem_types[0])
+                || !sm6_type_is_bool(info->elem_types[1]))
+            goto error;
+        info->well_known = WELL_KNOWN_I32C;
 
         return;
     }
@@ -3914,6 +3960,13 @@ static enum vkd3d_result sm6_parser_constants_init(struct sm6_parser *sm6, const
                 break;
 
             case CST_CODE_AGGREGATE:
+                /* Arrays of pointers only occur as the initialisers of metadata globals such as llvm.used. */
+                if (sm6_type_is_array(type) && sm6_type_is_pointer(type->u.array.elem_type))
+                {
+                    dst->value_type = VALUE_TYPE_INVALID;
+                    break;
+                }
+
                 if (!sm6_type_is_struct(type))
                 {
                     vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_TYPE,
@@ -4010,7 +4063,7 @@ static enum vkd3d_result sm6_parser_constants_init(struct sm6_parser *sm6, const
                 if (!dxil_record_validate_operand_count(record, 3, 3, sm6))
                     return VKD3D_ERROR_INVALID_SHADER;
 
-                if ((value = record->operands[0]) != CAST_BITCAST)
+                if ((value = record->operands[0]) != CAST_BITCAST && value != CAST_ADDRSPACECAST)
                 {
                     vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_OPERAND,
                             "Constexpr cast op %"PRIu64" is unhandled.", value);
@@ -4136,7 +4189,7 @@ static void sm6_parser_declare_indexable_temp(struct sm6_parser *sm6, const stru
 }
 
 static void sm6_parser_declare_tgsm_raw(struct sm6_parser *sm6, const struct sm6_type *elem_type,
-        unsigned int alignment, unsigned int init, struct sm6_value *dst)
+        unsigned int count, unsigned int alignment, unsigned int init, struct sm6_value *dst)
 {
     struct vkd3d_shader_instruction *ins;
     unsigned int byte_count;
@@ -4147,13 +4200,17 @@ static void sm6_parser_declare_tgsm_raw(struct sm6_parser *sm6, const struct sm6
     dst->value_type = VALUE_TYPE_GROUPSHAREDMEM;
     dst->u.groupsharedmem.id = sm6->tgsm_count++;
     dst->structure_stride = 0;
-    vsir_operand_from_dxil_value(&ins->declaration.tgsm_raw.reg.reg, dst, 0, sm6);
+    vsir_operand_init(&ins->declaration.tgsm_raw.reg.reg, VKD3DSPR_GROUPSHAREDMEM,
+            sm6_type_is_i8(elem_type) ? VSIR_DATA_U32 : vsir_data_type_from_dxil(elem_type, 0, sm6), 2);
+    ins->declaration.tgsm_raw.reg.reg.idx[0].offset = dst->u.groupsharedmem.id;
     ins->declaration.tgsm_raw.alignment = alignment;
     byte_count = elem_type->u.width / CHAR_BIT;
     /* Convert minimum precision types to their 32-bit equivalent. */
     if (byte_count == 2)
         byte_count = 4;
-    if (byte_count != 4)
+    if (byte_count == 1 && !(count % 4))
+        byte_count = count;
+    else if (byte_count != 4 && byte_count != 8)
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_NOT_IMPLEMENTED,
                 "Raw TGSM byte count %u is not supported.", byte_count);
     ins->declaration.tgsm_raw.byte_count = byte_count;
@@ -4176,7 +4233,7 @@ static void sm6_parser_declare_tgsm_structured(struct sm6_parser *sm6, const str
     if (dst->structure_stride == 2)
         dst->structure_stride = 4;
     vsir_operand_from_dxil_value(&ins->declaration.tgsm_structured.reg.reg, dst, 0, sm6);
-    if (dst->structure_stride != 4)
+    if (dst->structure_stride != 4 && dst->structure_stride != 8)
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_NOT_IMPLEMENTED,
                 "Structured TGSM byte stride %u is not supported.", dst->structure_stride);
     ins->declaration.tgsm_structured.alignment = alignment;
@@ -4258,7 +4315,8 @@ static bool sm6_parser_declare_global(struct sm6_parser *sm6, const struct dxil_
     }
 
     /* LINKAGE_EXTERNAL is common but not relevant here. */
-    if (record->operands[3] != LINKAGE_EXTERNAL && record->operands[3] != LINKAGE_INTERNAL)
+    if (record->operands[3] != LINKAGE_EXTERNAL && record->operands[3] != LINKAGE_INTERNAL
+            && record->operands[3] != LINKAGE_APPENDING)
         WARN("Ignoring linkage %"PRIu64".\n", record->operands[3]);
 
     if (!bitcode_parse_alignment(record->operands[4], &alignment))
@@ -4294,7 +4352,12 @@ static bool sm6_parser_declare_global(struct sm6_parser *sm6, const struct dxil_
         return false;
     }
 
-    if (address_space == ADDRESS_SPACE_DEFAULT)
+    if (record->operands[3] == LINKAGE_APPENDING)
+    {
+        TRACE("Ignoring a global variable with appending linkage.\n");
+    }
+    else if (address_space == ADDRESS_SPACE_DEFAULT
+            || (address_space == ADDRESS_SPACE_IMMEDIATE_CBUFFER && is_constant))
     {
         if (is_constant)
             sm6_parser_declare_icb(sm6, scalar_type, count, alignment, init, dst);
@@ -4309,8 +4372,8 @@ static bool sm6_parser_declare_global(struct sm6_parser *sm6, const struct dxil_
                     "TGSM variables of type class %u are not supported.", scalar_type->class);
             return false;
         }
-        if (count == 1)
-            sm6_parser_declare_tgsm_raw(sm6, scalar_type, alignment, init, dst);
+        if (count == 1 || sm6_type_is_i8(scalar_type))
+            sm6_parser_declare_tgsm_raw(sm6, scalar_type, count, alignment, init, dst);
         else
             sm6_parser_declare_tgsm_structured(sm6, scalar_type, count, alignment, init, dst);
     }
@@ -4537,6 +4600,7 @@ static enum vkd3d_result sm6_parser_globals_init(struct sm6_parser *sm6)
         }
     }
 
+    sm6->cur_max_value = sm6->value_capacity;
     for (i = 0; i < block->child_block_count; ++i)
     {
         if (block->child_blocks[i]->id == CONSTANTS_BLOCK
@@ -4693,6 +4757,9 @@ static bool sm6_parser_init_signature(struct sm6_parser *sm6, const struct shade
         dst_param_io_init(param, e, reg_type, VSIR_DIMENSION_VEC4);
         count = 0;
 
+        if (e->register_count > 1 || (is_patch_constant && vsir_sysval_semantic_is_tess_factor(e->sysval_semantic)))
+            param->reg.idx[count++].offset = 0;
+
         if (is_control_point)
         {
             if (reg_type == VKD3DSPR_OUTPUT)
@@ -4702,9 +4769,6 @@ static bool sm6_parser_init_signature(struct sm6_parser *sm6, const struct shade
             }
             param->reg.idx[count++].offset = 0;
         }
-
-        if (e->register_count > 1 || (is_patch_constant && vsir_sysval_semantic_is_tess_factor(e->sysval_semantic)))
-            param->reg.idx[count++].offset = 0;
 
         VKD3D_ASSERT(count < ARRAY_SIZE(param->reg.idx));
         param->reg.idx[count++].offset = i;
@@ -5047,6 +5111,31 @@ static void sm6_parser_emit_atomicrmw(struct sm6_parser *dxil, struct function_e
     fixup->is_volatile = is_volatile;
 }
 
+static void src_param_init_from_tgsm_index(struct vsir_src_operand *param, const struct vsir_operand *reg)
+{
+    if (reg->idx[1].rel_addr)
+        *param = *reg->idx[1].rel_addr;
+    else
+        src_param_make_constant_uint(param, reg->idx[1].offset);
+}
+
+static bool sm6_parser_emit_tgsm_atomic_coordinate(struct sm6_parser *sm6, const struct sm6_value *ptr,
+        const struct vsir_operand *reg, struct function_emission_state *state, struct vsir_src_operand *coord)
+{
+    struct vsir_operand regs[2], vector;
+
+    src_param_init_from_tgsm_index(coord, reg);
+    if (!ptr->structure_stride)
+        return true;
+
+    regs[0] = coord->reg;
+    vsir_operand_init_constant_u32(&regs[1], 0);
+    if (!sm6_parser_emit_reg_composite_construct(sm6, regs, 2, state, &vector))
+        return false;
+    src_param_init_vector_from_reg(coord, &vector);
+    return true;
+}
+
 static void sm6_parser_fixup_atomicrmw(struct sm6_parser *dxil, struct function_emission_state *state)
 {
     struct sm6_value *dst = sm6_parser_get_current_value(dxil);
@@ -5055,8 +5144,8 @@ static void sm6_parser_fixup_atomicrmw(struct sm6_parser *dxil, struct function_
     struct vsir_src_operand *src_params;
     struct vsir_dst_operand *dst_params;
     const struct sm6_value *ptr, *src;
-    struct vsir_operand regs[2], reg;
-    struct vsir_operand coord;
+    struct vsir_src_operand coord;
+    struct vsir_operand reg;
 
     ptr = fixup->ptr;
     src = fixup->src;
@@ -5069,16 +5158,8 @@ static void sm6_parser_fixup_atomicrmw(struct sm6_parser *dxil, struct function_
         return;
     }
 
-    if (ptr->structure_stride)
-    {
-        if (reg.idx[1].rel_addr)
-            regs[0] = reg.idx[1].rel_addr->reg;
-        else
-            vsir_operand_init_constant_u32(&regs[0], reg.idx[1].offset);
-        vsir_operand_init_constant_u32(&regs[1], 0);
-        if (!sm6_parser_emit_reg_composite_construct(dxil, regs, 2, state, &coord))
-            return;
-    }
+    if (!sm6_parser_emit_tgsm_atomic_coordinate(dxil, ptr, &reg, state, &coord))
+        return;
 
     if (!(ins = sm6_parser_add_function_instruction(dxil, state)))
         return;
@@ -5091,10 +5172,7 @@ static void sm6_parser_fixup_atomicrmw(struct sm6_parser *dxil, struct function_
         vkd3d_shader_instruction_make_nop(ins);
         return;
     }
-    if (ptr->structure_stride)
-        src_param_init_vector_from_reg(&src_params[0], &coord);
-    else
-        src_param_make_constant_uint(&src_params[0], 0);
+    src_params[0] = coord;
     src_param_init_from_value(&src_params[1], src, 0, dxil);
 
     sm6_parser_init_ssa_value(dxil, dst);
@@ -5650,6 +5728,12 @@ static enum vkd3d_shader_opcode map_dx_unary_op(enum dx_intrinsic_opcode op)
             return VSIR_OP_F32TOF16;
         case DX_LEGACY_F16TOF32:
             return VSIR_OP_F16TOF32;
+        case DX_LEGACY_DTOF:
+            return VSIR_OP_DTOF;
+        case DX_LEGACY_DTOI:
+            return VSIR_OP_DTOI;
+        case DX_LEGACY_DTOU:
+            return VSIR_OP_DTOU;
         case DX_WAVE_ACTIVE_ALL_EQUAL:
             return VSIR_OP_WAVE_ACTIVE_ALL_EQUAL;
         case DX_WAVE_ALL_BIT_COUNT:
@@ -6256,6 +6340,75 @@ static void sm6_parser_emit_dx_dot(struct sm6_parser *dxil, enum dx_intrinsic_op
         vkd3d_shader_instruction_make_nop(ins);
 }
 
+static enum vkd3d_shader_opcode sm6_dx_map_two_result_op(enum dx_intrinsic_opcode op)
+{
+    switch (op)
+    {
+        case DX_IMUL:
+            return VSIR_OP_IMUL;
+        case DX_UMUL:
+            return VSIR_OP_UMUL;
+        case DX_UDIV:
+            return VSIR_OP_UDIV;
+        case DX_UADDC:
+            return VSIR_OP_UADDC;
+        case DX_USUBB:
+            return VSIR_OP_USUBB;
+        default:
+            vkd3d_unreachable();
+    }
+}
+
+static void sm6_parser_emit_dx_two_result_op(struct sm6_parser *sm6, enum dx_intrinsic_opcode op,
+        const struct sm6_value **operands, struct function_emission_state *state)
+{
+    struct vkd3d_shader_instruction *ins;
+    struct vsir_src_operand *src_params;
+    struct vsir_dst_operand *dst_params;
+    struct vsir_operand results[2], reg;
+    unsigned int i;
+
+    if (!(ins = sm6_parser_add_function_instruction(sm6, state)))
+        return;
+
+    vsir_instruction_init(ins, &sm6->p.location, sm6_dx_map_two_result_op(op));
+
+    if (!(src_params = instruction_src_params_alloc(ins, 2, sm6))
+            || !(dst_params = instruction_dst_params_alloc(ins, 2, sm6)))
+    {
+        vkd3d_shader_instruction_make_nop(ins);
+        return;
+    }
+
+    for (i = 0; i < 2; ++i)
+    {
+        src_param_init_from_value(&src_params[i], operands[i], 0, sm6);
+
+        vsir_operand_init_with_id(&results[i], VKD3DSPR_SSA, VSIR_DATA_U32, sm6_parser_alloc_ssa_id(sm6));
+        results[i].dimension = VSIR_DIMENSION_SCALAR;
+        dst_param_init(&dst_params[i]);
+        dst_params[i].reg = results[i];
+    }
+
+    if (!sm6_parser_emit_reg_composite_construct(sm6, results, 2, state, &reg))
+        return;
+
+    if (!(ins = sm6_parser_add_function_instruction(sm6, state)))
+        return;
+
+    vsir_instruction_init(ins, &sm6->p.location, VSIR_OP_MOV);
+
+    if (!(src_params = instruction_src_params_alloc(ins, 1, sm6)))
+    {
+        vkd3d_shader_instruction_make_nop(ins);
+        return;
+    }
+    src_param_init_vector_from_reg(&src_params[0], &reg);
+
+    if (!instruction_dst_param_init_ssa_vector(ins, 2, sm6))
+        vkd3d_shader_instruction_make_nop(ins);
+}
+
 static void sm6_parser_emit_dx_eval_attrib(struct sm6_parser *sm6, enum dx_intrinsic_opcode op,
         const struct sm6_value **operands, struct function_emission_state *state)
 {
@@ -6264,6 +6417,8 @@ static void sm6_parser_emit_dx_eval_attrib(struct sm6_parser *sm6, enum dx_intri
     unsigned int row_index, column_index;
     struct vsir_src_operand *src_params;
     const struct signature_element *e;
+    enum vkd3d_shader_opcode opcode;
+    struct vsir_operand offset;
 
     row_index = sm6_value_get_constant_uint(operands[0], sm6);
     column_index = sm6_value_get_constant_uint(operands[2], sm6);
@@ -6284,13 +6439,23 @@ static void sm6_parser_emit_dx_eval_attrib(struct sm6_parser *sm6, enum dx_intri
         return;
     }
 
+    if (op == DX_EVAL_SNAPPED)
+    {
+        if (!sm6_parser_emit_composite_construct(sm6, &operands[3], 2, state, &offset))
+            return;
+        opcode = VSIR_OP_EVAL_SNAPPED;
+    }
+    else
+    {
+        opcode = op == DX_EVAL_CENTROID ? VSIR_OP_EVAL_CENTROID : VSIR_OP_EVAL_SAMPLE_INDEX;
+    }
+
     if (!(ins = sm6_parser_add_function_instruction(sm6, state)))
         return;
 
-    vsir_instruction_init(ins, &sm6->p.location, (op == DX_EVAL_CENTROID)
-            ? VSIR_OP_EVAL_CENTROID : VSIR_OP_EVAL_SAMPLE_INDEX);
+    vsir_instruction_init(ins, &sm6->p.location, opcode);
 
-    if (!(src_params = instruction_src_params_alloc(ins, 1 + (op == DX_EVAL_SAMPLE_INDEX), sm6)))
+    if (!(src_params = instruction_src_params_alloc(ins, 1 + (op != DX_EVAL_CENTROID), sm6)))
     {
         vkd3d_shader_instruction_make_nop(ins);
         return;
@@ -6307,6 +6472,8 @@ static void sm6_parser_emit_dx_eval_attrib(struct sm6_parser *sm6, enum dx_intri
 
     if (op == DX_EVAL_SAMPLE_INDEX)
         src_param_init_from_value(&src_params[1], operands[3], 0, sm6);
+    else if (op == DX_EVAL_SNAPPED)
+        src_param_init_vector_from_reg(&src_params[1], &offset);
 
     if (!instruction_dst_param_init_ssa_scalar(ins, 0, sm6))
         vkd3d_shader_instruction_make_nop(ins);
@@ -6531,6 +6698,10 @@ static enum vkd3d_shader_opcode sm6_dx_map_tertiary_op(enum dx_intrinsic_opcode 
 {
     switch (op)
     {
+        case DX_BFI:
+            return VSIR_OP_BFI;
+        case DX_MSAD:
+            return VSIR_OP_MSAD;
         case DX_IBFE:
             return VSIR_OP_IBFE;
         case DX_UBFE:
@@ -6544,21 +6715,21 @@ static void sm6_parser_emit_dx_tertiary(struct sm6_parser *dxil, enum dx_intrins
         const struct sm6_value **operands, struct function_emission_state *state)
 {
     struct vkd3d_shader_instruction *ins;
+    unsigned int i, count = op == DX_BFI ? 4 : 3;
     struct vsir_src_operand *src_params;
-    unsigned int i;
 
     if (!(ins = sm6_parser_add_function_instruction(dxil, state)))
         return;
 
     vsir_instruction_init(ins, &dxil->p.location, sm6_dx_map_tertiary_op(op));
 
-    if (!(src_params = instruction_src_params_alloc(ins, 3, dxil)))
+    if (!(src_params = instruction_src_params_alloc(ins, count, dxil)))
     {
         vkd3d_shader_instruction_make_nop(ins);
         return;
     }
 
-    for (i = 0; i < 3; ++i)
+    for (i = 0; i < count; ++i)
     {
         src_param_init_from_value(&src_params[i], operands[i], 0, dxil);
     }
@@ -6579,9 +6750,16 @@ static void sm6_parser_emit_dx_load_input(struct sm6_parser *sm6, enum dx_intrin
     struct vkd3d_shader_instruction *ins;
     struct vsir_src_operand *src_param;
     const struct signature_element *e;
+    unsigned int first_row = 0;
 
     row_index = sm6_value_get_constant_uint(operands[0], sm6);
     column_index = sm6_value_get_constant_uint(operands[2], sm6);
+
+    if (is_patch_constant && row_index < sm6->patch_constant_row_count)
+    {
+        first_row = sm6->patch_constant_rows[row_index].row;
+        row_index = sm6->patch_constant_rows[row_index].element;
+    }
 
     if (is_control_point && operands[3]->value_type == VALUE_TYPE_UNDEFINED)
         /* dxcompiler will compile source which does this, so let it pass. */
@@ -6631,7 +6809,10 @@ static void sm6_parser_emit_dx_load_input(struct sm6_parser *sm6, enum dx_intrin
     count = 0;
 
     if (e->register_count > 1)
-        register_index_address_init(&src_param->reg.idx[count++], operands[1], sm6);
+    {
+        register_index_address_init(&src_param->reg.idx[count], operands[1], sm6);
+        src_param->reg.idx[count++].offset += first_row;
+    }
 
     if (!is_patch_constant && operands[3]->value_type != VALUE_TYPE_UNDEFINED)
     {
@@ -6675,6 +6856,12 @@ static void sm6_parser_emit_dx_output_control_point_id(struct sm6_parser *dxil, 
         const struct sm6_value **operands, struct function_emission_state *state)
 {
     sm6_parser_emit_dx_input_register_mov(dxil, state, VKD3DSPR_OUTPOINTID, VSIR_DATA_U32, true);
+}
+
+static void sm6_parser_emit_dx_gs_instance_id(struct sm6_parser *dxil, enum dx_intrinsic_opcode op,
+        const struct sm6_value **operands, struct function_emission_state *state)
+{
+    sm6_parser_emit_dx_input_register_mov(dxil, state, VKD3DSPR_GSINSTID, VSIR_DATA_U32, false);
 }
 
 static void sm6_parser_emit_dx_primitive_id(struct sm6_parser *dxil, enum dx_intrinsic_opcode op,
@@ -7263,9 +7450,16 @@ static void sm6_parser_emit_dx_store_output(struct sm6_parser *dxil, enum dx_int
     struct vsir_dst_operand *dst_param;
     const struct signature_element *e;
     const struct sm6_value *value;
+    unsigned int first_row = 0;
 
     row_index = sm6_value_get_constant_uint(operands[0], dxil);
     column_index = sm6_value_get_constant_uint(operands[2], dxil);
+
+    if (is_patch_constant && row_index < dxil->patch_constant_row_count)
+    {
+        first_row = dxil->patch_constant_rows[row_index].row;
+        row_index = dxil->patch_constant_rows[row_index].element;
+    }
 
     signature = is_patch_constant ? &program->patch_constant_signature : &program->output_signature;
     if (row_index >= signature->element_count)
@@ -7311,7 +7505,10 @@ static void sm6_parser_emit_dx_store_output(struct sm6_parser *dxil, enum dx_int
         return;
     }
     if (e->register_count > 1)
+    {
         register_index_address_init(&dst_param->reg.idx[0], operands[1], dxil);
+        dst_param->reg.idx[0].offset += first_row;
+    }
 
     if (e->register_index == UINT_MAX)
         sm6_parser_dcl_register_builtin(dxil, VSIR_OP_DCL_OUTPUT, dst_param->reg.type,
@@ -7691,6 +7888,7 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_ATOMIC_BINOP                  ] = {"o", "HciiiR", sm6_parser_emit_dx_atomic_binop},
     [DX_ATOMIC_CMP_XCHG               ] = {"o", "HiiiRR", sm6_parser_emit_dx_atomic_binop},
     [DX_BARRIER                       ] = {"v", "c",    sm6_parser_emit_dx_barrier},
+    [DX_BFI                           ] = {"i", "RRRR", sm6_parser_emit_dx_tertiary},
     [DX_BFREV                         ] = {"m", "R",    sm6_parser_emit_dx_unary},
     [DX_BUFFER_LOAD                   ] = {"o", "Hii",  sm6_parser_emit_dx_buffer_load},
     [DX_BUFFER_STORE                  ] = {"v", "Hiiooooc", sm6_parser_emit_dx_buffer_store},
@@ -7714,6 +7912,7 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_EMIT_STREAM                   ] = {"v", "c",    sm6_parser_emit_dx_stream},
     [DX_EMIT_THEN_CUT_STREAM          ] = {"v", "c",    sm6_parser_emit_dx_stream},
     [DX_EVAL_CENTROID                 ] = {"o", "cic",  sm6_parser_emit_dx_eval_attrib},
+    [DX_EVAL_SNAPPED                  ] = {"o", "cicii", sm6_parser_emit_dx_eval_attrib},
     [DX_EVAL_SAMPLE_INDEX             ] = {"o", "cici", sm6_parser_emit_dx_eval_attrib},
     [DX_EXP                           ] = {"g", "R",    sm6_parser_emit_dx_unary},
     [DX_FABS                          ] = {"g", "R",    sm6_parser_emit_dx_fabs},
@@ -7729,12 +7928,14 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_GET_DIMENSIONS                ] = {"D", "Hi",   sm6_parser_emit_dx_get_dimensions},
     [DX_GROUP_ID                      ] = {"i", "c",    sm6_parser_emit_dx_compute_builtin},
     [DX_IBFE                          ] = {"m", "iiR",  sm6_parser_emit_dx_tertiary},
+    [DX_GS_INSTANCE_ID                ] = {"i", "",     sm6_parser_emit_dx_gs_instance_id},
     [DX_HCOS                          ] = {"g", "R",    sm6_parser_emit_dx_unary},
     [DX_HSIN                          ] = {"g", "R",    sm6_parser_emit_dx_unary},
     [DX_HTAN                          ] = {"g", "R",    sm6_parser_emit_dx_unary},
     [DX_IMAD                          ] = {"m", "RRR",  sm6_parser_emit_dx_ma},
     [DX_IMAX                          ] = {"m", "RR",   sm6_parser_emit_dx_binary},
     [DX_IMIN                          ] = {"m", "RR",   sm6_parser_emit_dx_binary},
+    [DX_IMUL                          ] = {"P", "ii",   sm6_parser_emit_dx_two_result_op},
     [DX_ISFINITE                      ] = {"1", "g",    sm6_parser_emit_dx_unary},
     [DX_ISINF                         ] = {"1", "g",    sm6_parser_emit_dx_unary},
     [DX_ISNAN                         ] = {"1", "g",    sm6_parser_emit_dx_unary},
@@ -7744,6 +7945,9 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_BITCAST_I16_TO_F16            ] = {"e", "m",    sm6_parser_emit_dx_bitcast},
     [DX_BITCAST_I32_TO_F32            ] = {"f", "i",    sm6_parser_emit_dx_bitcast},
     [DX_BITCAST_I64_TO_F64            ] = {"d", "m",    sm6_parser_emit_dx_bitcast},
+    [DX_LEGACY_DTOF                   ] = {"f", "d",    sm6_parser_emit_dx_unary},
+    [DX_LEGACY_DTOI                   ] = {"i", "d",    sm6_parser_emit_dx_unary},
+    [DX_LEGACY_DTOU                   ] = {"i", "d",    sm6_parser_emit_dx_unary},
     [DX_LEGACY_F16TOF32               ] = {"f", "i",    sm6_parser_emit_dx_unary},
     [DX_LEGACY_F32TOF16               ] = {"i", "f",    sm6_parser_emit_dx_unary},
     [DX_LOAD_INPUT                    ] = {"o", "ii8i", sm6_parser_emit_dx_load_input},
@@ -7751,6 +7955,7 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_LOAD_PATCH_CONSTANT           ] = {"o", "ii8",  sm6_parser_emit_dx_load_input},
     [DX_LOG                           ] = {"g", "R",    sm6_parser_emit_dx_unary},
     [DX_MAKE_DOUBLE                   ] = {"d", "ii",   sm6_parser_emit_dx_make_double},
+    [DX_MSAD                          ] = {"i", "RRR",  sm6_parser_emit_dx_tertiary},
     [DX_OUTPUT_CONTROL_POINT_ID       ] = {"i", "",     sm6_parser_emit_dx_output_control_point_id},
     [DX_PRIMITIVE_ID                  ] = {"i", "",     sm6_parser_emit_dx_primitive_id},
     [DX_QUAD_OP                       ] = {"n", "Rc",   sm6_parser_emit_dx_quad_op},
@@ -7785,10 +7990,14 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_TEXTURE_STORE                 ] = {"v", "Hiiiooooc", sm6_parser_emit_dx_texture_store},
     [DX_THREAD_ID                     ] = {"i", "c",    sm6_parser_emit_dx_compute_builtin},
     [DX_THREAD_ID_IN_GROUP            ] = {"i", "c",    sm6_parser_emit_dx_compute_builtin},
+    [DX_UADDC                         ] = {"A", "ii",   sm6_parser_emit_dx_two_result_op},
     [DX_UBFE                          ] = {"m", "iiR",  sm6_parser_emit_dx_tertiary},
     [DX_UMAD                          ] = {"m", "RRR",  sm6_parser_emit_dx_ma},
+    [DX_UDIV                          ] = {"P", "ii",   sm6_parser_emit_dx_two_result_op},
     [DX_UMAX                          ] = {"m", "RR",   sm6_parser_emit_dx_binary},
     [DX_UMIN                          ] = {"m", "RR",   sm6_parser_emit_dx_binary},
+    [DX_UMUL                          ] = {"P", "ii",   sm6_parser_emit_dx_two_result_op},
+    [DX_USUBB                         ] = {"A", "ii",   sm6_parser_emit_dx_two_result_op},
     [DX_WAVE_ACTIVE_ALL_EQUAL         ] = {"1", "n",    sm6_parser_emit_dx_unary},
     [DX_WAVE_ACTIVE_BALLOT            ] = {"V", "1",    sm6_parser_emit_dx_wave_active_ballot},
     [DX_WAVE_ACTIVE_BIT               ] = {"m", "Rc",   sm6_parser_emit_dx_wave_active_bit},
@@ -7854,6 +8063,10 @@ static bool sm6_parser_validate_operand_type(struct sm6_parser *sm6, const struc
             return sm6_type_is_struct(type) && type->u.struc->well_known == WELL_KNOWN_SPLITDOUBLE;
         case 'V':
             return sm6_type_is_struct(type) && type->u.struc->well_known == WELL_KNOWN_FOURI32;
+        case 'P':
+            return sm6_type_is_struct(type) && type->u.struc->well_known == WELL_KNOWN_TWOI32;
+        case 'A':
+            return sm6_type_is_struct(type) && type->u.struc->well_known == WELL_KNOWN_I32C;
         case 'v':
             return sm6_value_is_invalid(value) && !type;
         case 'o':
@@ -8383,6 +8596,7 @@ static void sm6_parser_fixup_cmpxchg(struct sm6_parser *dxil, struct function_em
     struct vkd3d_shader_instruction *ins;
     struct vsir_src_operand *src_params;
     struct vsir_dst_operand *dst_params;
+    struct vsir_src_operand coord;
     struct vsir_operand reg;
 
     ptr = fixup->ptr;
@@ -8397,6 +8611,9 @@ static void sm6_parser_fixup_cmpxchg(struct sm6_parser *dxil, struct function_em
         return;
     }
 
+    if (!sm6_parser_emit_tgsm_atomic_coordinate(dxil, ptr, &reg, state, &coord))
+        return;
+
     if (!(ins = sm6_parser_add_function_instruction(dxil, state)))
         return;
 
@@ -8409,7 +8626,7 @@ static void sm6_parser_fixup_cmpxchg(struct sm6_parser *dxil, struct function_em
         return;
     }
 
-    src_param_make_constant_uint(&src_params[0], 0);
+    src_params[0] = coord;
     src_param_init_from_value(&src_params[1], cmp, 0, dxil);
     src_param_init_from_value(&src_params[2], new, 0, dxil);
 
@@ -8424,6 +8641,10 @@ static void sm6_parser_fixup_cmpxchg(struct sm6_parser *dxil, struct function_em
     vsir_operand_from_dxil_value(&dst_params[0].reg, dst, 0, dxil);
     dst_param_init(&dst_params[0]);
     dst_params[1].reg = reg;
+    dst_params[1].reg.data_type = VSIR_DATA_UNUSED;
+    dst_params[1].reg.idx[1].rel_addr = NULL;
+    dst_params[1].reg.idx[1].offset = ~0u;
+    dst_params[1].reg.idx_count = 1;
     dst_param_init(&dst_params[1]);
 }
 
@@ -8437,6 +8658,7 @@ static void sm6_parser_emit_extractval(struct sm6_parser *dxil, struct function_
     const struct sm6_value *src;
     unsigned int i = 0;
     uint64_t elem_idx;
+    bool is_carry;
 
     if (!(src = sm6_parser_get_value_by_ref(dxil, record, NULL, &i)))
         return;
@@ -8477,9 +8699,10 @@ static void sm6_parser_emit_extractval(struct sm6_parser *dxil, struct function_
     if (!(ins = sm6_parser_add_function_instruction(dxil, state)))
         return;
 
-    vsir_instruction_init(ins, &dxil->p.location, VSIR_OP_MOV);
+    is_carry = elem_idx == 1 && src->type->u.struc->well_known == WELL_KNOWN_I32C;
+    vsir_instruction_init(ins, &dxil->p.location, is_carry ? VSIR_OP_INE : VSIR_OP_MOV);
 
-    if (!(src_param = instruction_src_params_alloc(ins, 1, dxil)))
+    if (!(src_param = instruction_src_params_alloc(ins, 1 + is_carry, dxil)))
     {
         vkd3d_shader_instruction_make_nop(ins);
         return;
@@ -8487,6 +8710,10 @@ static void sm6_parser_emit_extractval(struct sm6_parser *dxil, struct function_
 
     vsir_operand_from_dxil_value(&src_param->reg, src, 0, dxil);
     src_param_init_scalar(src_param, elem_idx);
+    if (is_carry)
+    {
+        src_param_make_constant_uint(&src_param[1], 0);
+    }
 
     if (!instruction_dst_param_init_ssa_scalar(ins, 0, dxil))
         vkd3d_shader_instruction_make_nop(ins);
@@ -8651,10 +8878,7 @@ static void sm6_parser_fixup_load(struct sm6_parser *dxil, struct function_emiss
             return;
         }
 
-        if (reg.idx[1].rel_addr)
-            src_params[0] = *reg.idx[1].rel_addr;
-        else
-            src_param_make_constant_uint(&src_params[0], reg.idx[1].offset);
+        src_param_init_from_tgsm_index(&src_params[0], &reg);
         /* Struct offset is always zero as there is no struct, just an array. */
         src_param_make_constant_uint(&src_params[1], 0);
         src_param_init_from_value(&src_params[2], ptr, 0, dxil);
@@ -8674,9 +8898,11 @@ static void sm6_parser_fixup_load(struct sm6_parser *dxil, struct function_emiss
         }
 
         if (operand_count > 1)
-            src_param_make_constant_uint(&src_params[0], 0);
+            src_param_init_from_tgsm_index(&src_params[0], &reg);
         src_param_init_from_value(&src_params[operand_count - 1], ptr, 0, dxil);
         src_params[operand_count - 1].reg.alignment = fixup->alignment;
+        if (operand_count > 1)
+            src_params[1].reg.idx_count = 1;
     }
 
     if (!instruction_dst_param_init_ssa_scalar(ins, 0, dxil))
@@ -8887,10 +9113,7 @@ static void sm6_parser_fixup_store(struct sm6_parser *dxil, struct function_emis
             return;
         }
 
-        if (reg.idx[1].rel_addr)
-            src_params[0] = *reg.idx[1].rel_addr;
-        else
-            src_param_make_constant_uint(&src_params[0], reg.idx[1].offset);
+        src_param_init_from_tgsm_index(&src_params[0], &reg);
         /* Struct offset is always zero as there is no struct, just an array. */
         src_param_make_constant_uint(&src_params[1], 0);
         src_param_init_from_value(&src_params[2], src, 0, dxil);
@@ -8907,7 +9130,7 @@ static void sm6_parser_fixup_store(struct sm6_parser *dxil, struct function_emis
         }
 
         if (operand_count > 1)
-            src_param_make_constant_uint(&src_params[0], 0);
+            src_param_init_from_tgsm_index(&src_params[0], &reg);
         src_param_init_from_value(&src_params[operand_count - 1], src, 0, dxil);
     }
 
@@ -10992,6 +11215,53 @@ invalid:
     return VKD3D_ERROR_INVALID_SHADER;
 }
 
+/* Tessellation factors are an array in SPIR-V, while a signature may list every factor on its own. */
+static enum vkd3d_result sm6_parser_merge_tess_factors(struct sm6_parser *sm6, struct shader_signature *s)
+{
+    struct sm6_patch_constant_row *rows;
+    struct signature_element *e, *f;
+    unsigned int i, count = 0;
+
+    if (!s->element_count)
+        return VKD3D_OK;
+
+    if (!(rows = vkd3d_calloc(s->element_count, sizeof(*rows))))
+    {
+        vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_OUT_OF_MEMORY,
+                "Out of memory allocating patch constant rows.");
+        return VKD3D_ERROR_OUT_OF_MEMORY;
+    }
+    sm6->patch_constant_rows = rows;
+    sm6->patch_constant_row_count = s->element_count;
+
+    for (i = 0; i < s->element_count; ++i)
+    {
+        f = &s->elements[i];
+        e = count ? &s->elements[count - 1] : NULL;
+
+        if (e && vsir_sysval_semantic_is_tess_factor(f->sysval_semantic)
+                && e->sysval_semantic == f->sysval_semantic && e->mask == f->mask
+                && f->semantic_index == e->semantic_index + e->register_count
+                && f->register_index == e->register_index + e->register_count)
+        {
+            rows[i].element = count - 1;
+            rows[i].row = e->register_count;
+            e->register_count += f->register_count;
+            e->used_mask |= f->used_mask;
+            vsir_signature_element_cleanup(f);
+            continue;
+        }
+
+        rows[i].element = count;
+        if (i != count)
+            s->elements[count] = *f;
+        ++count;
+    }
+    s->element_count = count;
+
+    return VKD3D_OK;
+}
+
 static enum vkd3d_result sm6_parser_signatures_init(struct sm6_parser *sm6, const struct sm6_metadata_value *m,
         enum vkd3d_tessellator_domain tessellator_domain)
 {
@@ -11015,6 +11285,9 @@ static enum vkd3d_result sm6_parser_signatures_init(struct sm6_parser *sm6, cons
 
     if (m->u.node->operand_count > 1 && (ret = sm6_parser_read_signature(sm6, m->u.node->operands[2],
             &program->patch_constant_signature, tessellator_domain, false)) < 0)
+        return ret;
+
+    if ((ret = sm6_parser_merge_tess_factors(sm6, &program->patch_constant_signature)) < 0)
         return ret;
 
     if ((ret = sm6_parser_init_input_signature(sm6, &program->input_signature)) < 0)
@@ -11198,6 +11471,10 @@ static void sm6_parser_emit_dcl_max_tessellation_factor(struct sm6_parser *sm6, 
         return;
     }
 
+    /* Zero is what a shader without a declared maximum carries. */
+    if (max_tessellation_factor == 0.0f)
+        return;
+
     /* Exclude non-finite values. */
     if (!(max_tessellation_factor >= 1.0f && max_tessellation_factor <= 64.0f))
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_PROPERTIES,
@@ -11294,7 +11571,7 @@ static void sm6_parser_gs_properties_init(struct sm6_parser *sm6, const struct s
     sm6_parser_emit_dcl_count(sm6, VSIR_OP_DCL_VERTICES_OUT, i);
     sm6->program->vertices_out_count = i;
 
-    if (operands[2] > 1)
+    if (operands[2] >> MAX_GS_OUTPUT_STREAMS)
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_PROPERTIES,
                 "Geometry shader stream mask %#x is unhandled.", operands[2]);
 
@@ -11417,33 +11694,38 @@ static enum vkd3d_result sm6_parser_entry_point_init(struct sm6_parser *sm6)
     const struct sm6_value *value;
     enum vkd3d_result ret;
 
-    if (!entry_node || entry_node->operand_count < 2 || !(m = entry_node->operands[0]))
+    if (!entry_node || entry_node->operand_count < 2 || (!(m = entry_node->operands[0])
+            && sm6->program->shader_version.type != VKD3D_SHADER_TYPE_HULL))
     {
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
                 "No entry point definition found in the metadata.");
         return VKD3D_ERROR_INVALID_SHADER;
     }
 
-    if (m->type != VKD3D_METADATA_VALUE)
+    /* A hull shader without an entry point passes its control points through. */
+    if (m)
     {
-        vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
-                "Entry point definition is not a metadata value.");
-        return VKD3D_ERROR_INVALID_SHADER;
-    }
+        if (m->type != VKD3D_METADATA_VALUE)
+        {
+            vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
+                    "Entry point definition is not a metadata value.");
+            return VKD3D_ERROR_INVALID_SHADER;
+        }
 
-    value = m->u.value;
-    if (!sm6_value_is_function_dcl(value))
-    {
-        vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
-                "Entry point metadata value does not contain a function definition.");
-        return VKD3D_ERROR_INVALID_SHADER;
-    }
+        value = m->u.value;
+        if (!sm6_value_is_function_dcl(value))
+        {
+            vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
+                    "Entry point metadata value does not contain a function definition.");
+            return VKD3D_ERROR_INVALID_SHADER;
+        }
 
-    sm6->entry_point = value->u.function.name;
-    if (!sm6_metadata_value_is_string(entry_node->operands[1])
-            || strcmp(sm6->entry_point, entry_node->operands[1]->u.string_value))
-        vkd3d_shader_parser_warning(&sm6->p, VKD3D_SHADER_WARNING_DXIL_ENTRY_POINT_MISMATCH,
-                "Entry point function name %s does not match the name in metadata.", sm6->entry_point);
+        sm6->entry_point = value->u.function.name;
+        if (!sm6_metadata_value_is_string(entry_node->operands[1])
+                || strcmp(sm6->entry_point, entry_node->operands[1]->u.string_value))
+            vkd3d_shader_parser_warning(&sm6->p, VKD3D_SHADER_WARNING_DXIL_ENTRY_POINT_MISMATCH,
+                    "Entry point function name %s does not match the name in metadata.", sm6->entry_point);
+    }
 
     if (entry_node->operand_count >= 5 && (m = entry_node->operands[4]))
     {
@@ -11629,6 +11911,7 @@ static void sm6_parser_cleanup(struct sm6_parser *sm6)
     sm6_parser_cleanup_attribute_groups(sm6);
     sm6_parser_metadata_cleanup(sm6);
     vkd3d_free(sm6->descriptors);
+    vkd3d_free(sm6->patch_constant_rows);
     vkd3d_free(sm6->values);
 }
 
@@ -11691,10 +11974,102 @@ static enum vkd3d_shader_denormal_mode sm6_function_get_denorm_mode(const struct
 static struct sm6_function *sm6_parser_get_function(const struct sm6_parser *sm6, const char *name)
 {
     size_t i;
+
+    if (!name)
+        return NULL;
     for (i = 0; i < sm6->function_count; ++i)
         if (!strcmp(sm6->functions[i].declaration->u.function.name, name))
             return &sm6->functions[i];
     return NULL;
+}
+
+static bool sm6_parser_emit_pass_through_mov(struct sm6_parser *sm6, unsigned int element_idx, unsigned int row)
+{
+    const struct signature_element *e = &sm6->program->output_signature.elements[element_idx];
+    unsigned int j, first = vsir_write_mask_get_component_idx(e->mask), swizzle = 0;
+    struct vkd3d_shader_instruction *ins;
+    struct vsir_dst_operand *dst_param;
+    struct vsir_src_operand *src_param;
+    unsigned int idx = 0;
+
+    if (!(ins = sm6_parser_add_instruction(sm6, VSIR_OP_MOV)))
+        return false;
+
+    if (!(src_param = instruction_src_params_alloc(ins, 1, sm6))
+            || !(dst_param = instruction_dst_params_alloc(ins, 1, sm6))
+            || !dxil_copy_template_operand(sm6, &src_param->reg, &sm6->input_params[element_idx].reg)
+            || !dxil_copy_template_operand(sm6, &dst_param->reg, &sm6->output_params[element_idx].reg))
+    {
+        vkd3d_shader_instruction_make_nop(ins);
+        return false;
+    }
+
+    dst_param_init(dst_param);
+    dst_param->write_mask = e->mask;
+    for (j = first; j < VKD3D_VEC4_SIZE; ++j)
+        swizzle |= (j - first) << VKD3D_SHADER_SWIZZLE_SHIFT(j);
+    src_param_init(src_param);
+    src_param->swizzle = swizzle;
+
+    if (e->register_count > 1)
+    {
+        src_param->reg.idx[idx].offset = row;
+        dst_param->reg.idx[idx++].offset = row;
+    }
+    VKD3D_ASSERT(src_param->reg.idx_count > idx);
+    src_param->reg.idx[idx].offset = 0;
+    if (!(src_param->reg.idx[idx].rel_addr = vsir_program_create_outpointid_param(sm6->program)))
+    {
+        vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_OUT_OF_MEMORY,
+                "Out of memory allocating a control point index.");
+        return false;
+    }
+
+    return true;
+}
+
+static enum vkd3d_result sm6_parser_emit_pass_through_control_points(struct sm6_parser *sm6)
+{
+    const struct shader_signature *input = &sm6->program->input_signature;
+    const struct shader_signature *output = &sm6->program->output_signature;
+    struct vkd3d_shader_instruction *ins;
+    struct vsir_src_operand *src_param;
+    unsigned int i, j;
+
+    if (input->element_count != output->element_count)
+    {
+        vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
+                "A pass-through hull shader has %u input but %u output signature elements.",
+                input->element_count, output->element_count);
+        return sm6->p.status;
+    }
+
+    if (!(ins = sm6_parser_add_instruction(sm6, VSIR_OP_LABEL))
+            || !(src_param = instruction_src_params_alloc(ins, 1, sm6)))
+        return VKD3D_ERROR_OUT_OF_MEMORY;
+    vsir_src_operand_init_label(src_param, 1);
+    sm6->program->block_count = max(sm6->program->block_count, 1);
+
+    for (i = 0; i < output->element_count; ++i)
+    {
+        if (input->elements[i].mask != output->elements[i].mask
+                || input->elements[i].register_count != output->elements[i].register_count)
+        {
+            vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
+                    "Signature element %u of a pass-through hull shader differs between input and output.", i);
+            return sm6->p.status;
+        }
+
+        for (j = 0; j < output->elements[i].register_count; ++j)
+        {
+            if (!sm6_parser_emit_pass_through_mov(sm6, i, j))
+                return VKD3D_ERROR_OUT_OF_MEMORY;
+        }
+    }
+
+    sm6_parser_add_instruction(sm6, VSIR_OP_RET);
+
+    return sm6->p.status;
 }
 
 static enum vkd3d_result sm6_parser_init(struct sm6_parser *sm6, struct vsir_program *program,
@@ -11939,10 +12314,11 @@ static enum vkd3d_result sm6_parser_init(struct sm6_parser *sm6, struct vsir_pro
 
     program->ssa_count = sm6->ssa_next_id;
 
-    if (!(fn = sm6_parser_get_function(sm6, sm6->entry_point)))
+    if (!(fn = sm6_parser_get_function(sm6, sm6->entry_point ? sm6->entry_point : sm6->patch_constant_function)))
     {
         vkd3d_shader_parser_error(&sm6->p, VKD3D_SHADER_ERROR_DXIL_INVALID_ENTRY_POINT,
-                "The definition of the entry point function '%s' was not found.", sm6->entry_point);
+                "The definition of the entry point function '%s' was not found.",
+                sm6->entry_point ? sm6->entry_point : sm6->patch_constant_function);
         ret = VKD3D_ERROR_INVALID_SHADER;
         goto fail;
     }
@@ -11955,7 +12331,9 @@ static enum vkd3d_result sm6_parser_init(struct sm6_parser *sm6, struct vsir_pro
 
         sm6_parser_add_instruction(sm6, VSIR_OP_HS_CONTROL_POINT_PHASE);
 
-        if ((ret = sm6_function_emit_instructions(fn, sm6)) < 0)
+        ret = sm6->entry_point ? sm6_function_emit_instructions(fn, sm6)
+                : sm6_parser_emit_pass_through_control_points(sm6);
+        if (ret < 0)
             goto fail;
 
         if (!(fn = sm6_parser_get_function(sm6, sm6->patch_constant_function)))
@@ -11980,7 +12358,7 @@ static enum vkd3d_result sm6_parser_init(struct sm6_parser *sm6, struct vsir_pro
         if ((ret = sm6_function_emit_instructions(fn, sm6)) < 0)
             goto fail;
 
-        expected_function_count = 2;
+        expected_function_count = 1 + !!sm6->entry_point;
     }
     else
     {

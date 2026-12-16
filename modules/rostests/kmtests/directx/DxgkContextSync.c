@@ -13,6 +13,7 @@ typedef struct _DXGK_CONTEXT_SYNC_TEST_OBJECT
     DXGK_CONTEXT_SYNC_CORE_OBJECT Core;
     volatile LONG Destroying;
     volatile LONG64 FenceValue;
+    volatile LONG64 FenceQueuedValue;
     volatile LONG MutexOwned;
     volatile LONG64 SemaphoreCount;
     PVOID volatile MutexQueuedOwner;
@@ -48,6 +49,7 @@ DxgkContextSyncTestInitializeObject(
     Object->Core.Type = Type;
     Object->Core.Destroying = &Object->Destroying;
     Object->Core.FenceValue = &Object->FenceValue;
+    Object->Core.FenceQueuedValue = &Object->FenceQueuedValue;
     Object->Core.MutexOwned = &Object->MutexOwned;
     Object->Core.SemaphoreCount = &Object->SemaphoreCount;
     Object->Core.SemaphoreLimit = SemaphoreLimit;
@@ -59,6 +61,36 @@ DxgkContextSyncTestInitializeObject(
     InitializeListHead(&Object->SemaphoreWaitQueue);
     Object->Core.SemaphoreWaitLock = &Object->SemaphoreWaitLock;
     Object->Core.SemaphoreWaitQueue = &Object->SemaphoreWaitQueue;
+}
+
+/* A value below one already reached or queued is refused, and a refused batch raises nothing. */
+static VOID
+DxgkContextSyncTestFenceAdmission(VOID)
+{
+    DXGK_CONTEXT_SYNC_TEST_OBJECT First, Second;
+    DXGK_CONTEXT_SYNC_CORE_OBJECT Batch[2];
+    UINT64 Values[2];
+
+    DxgkContextSyncTestInitializeObject(&First, DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE, 3, 0);
+    DxgkContextSyncTestInitializeObject(&Second, DXGK_CONTEXT_SYNC_TYPE_MONITORED_FENCE, 0, 0);
+    Batch[0] = First.Core;
+    Batch[1] = Second.Core;
+    Values[0] = 2;
+    Values[1] = 9;
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(Batch, 1, 0, 0, Values), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(&Batch[1], 1, 0, 0, &Values[1]), STATUS_SUCCESS);
+    ok(Second.FenceQueuedValue == 9, "queued value %I64d\n", Second.FenceQueuedValue);
+    Values[0] = 5;
+    Values[1] = 8;
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(Batch, 2, 0, 0, Values), STATUS_INVALID_PARAMETER);
+    ok(First.FenceQueuedValue == 0, "a refused batch queued %I64d\n", First.FenceQueuedValue);
+    Values[1] = 9;
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(Batch, 2, 0, 0, Values), STATUS_SUCCESS);
+    ok(First.FenceQueuedValue == 5 && Second.FenceQueuedValue == 9, "queued values %I64d and %I64d\n", First.FenceQueuedValue, Second.FenceQueuedValue);
+    Values[1] = 4;
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(Batch, 2, DXGK_CONTEXT_SYNC_ALLOW_FENCE_REWIND, 0, Values), STATUS_SUCCESS);
+    ok(Second.FenceQueuedValue == 4, "a rewind queued %I64d\n", Second.FenceQueuedValue);
+    ok(First.FenceValue == 3 && Second.FenceValue == 0, "admission published a value\n");
 }
 
 /* Two contexts wait on one semaphore: each wait takes the release it claimed at admission, not the first one to run. */
@@ -165,6 +197,14 @@ DxgkContextSyncTestValidation(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = DxgkContextSyncCoreValidate(DxgkContextSyncOperationWait2, &Fence.Core, 1, 0, 7, NULL, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkContextSyncCoreValidate(DxgkContextSyncOperationWait2, &Fence.Core, 1, 0, 8, NULL, FALSE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_hex(DxgkContextSyncCoreAdmitFenceValues(&Fence.Core, 1, 0, 9, NULL), STATUS_SUCCESS);
+    ok(Fence.FenceQueuedValue == 9, "queued value %I64d\n", Fence.FenceQueuedValue);
+    Status = DxgkContextSyncCoreValidate(DxgkContextSyncOperationWait2, &Fence.Core, 1, 0, 9, NULL, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkContextSyncCoreValidate(DxgkContextSyncOperationWait2, &Fence.Core, 1, 0, 10, NULL, FALSE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
     Batch[0] = Fence.Core;
     Batch[1] = Fence.Core;
     Status = DxgkContextSyncCoreValidate(DxgkContextSyncOperationWait2, Batch, RTL_NUMBER_OF(Batch), 0, 7, NULL, FALSE);
@@ -413,6 +453,7 @@ DxgkContextSyncTestCreateRollback(VOID)
 
 START_TEST(DxgkContextSync)
 {
+    DxgkContextSyncTestFenceAdmission();
     DxgkContextSyncTestCreateRollback();
     DxgkContextSyncTestSemaphoreAdmissionOrder();
     DxgkContextSyncTestValidation();

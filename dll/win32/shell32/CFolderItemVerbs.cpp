@@ -194,8 +194,27 @@ HRESULT STDMETHODCALLTYPE CFolderItemVerbs::Item(VARIANT indexVar, FolderItemVer
 
 HRESULT STDMETHODCALLTYPE CFolderItemVerbs::_NewEnum(IUnknown **ppunk)
 {
-    TRACE("(%p, %p)\n", this, ppunk);
-    return E_NOTIMPL;
+    if (!ppunk)
+        return E_POINTER;
+    *ppunk = NULL;
+
+    CComPtr<CFolderItemsEnum> pEnum;
+    HRESULT hr = ShellObjectCreator(pEnum);
+    if (FAILED_UNEXPECTEDLY(hr))
+        return hr;
+
+    for (int i = 0; i < m_count; i++)
+    {
+        CComVariant index(i);
+        CComPtr<FolderItemVerb> pVerb;
+        hr = Item(index, &pVerb);
+        if (FAILED(hr))
+            return hr;
+        hr = pEnum->Add(pVerb);
+        if (FAILED(hr))
+            return hr;
+    }
+    return pEnum->QueryInterface(IID_PPV_ARG(IUnknown, ppunk));
 }
 
 

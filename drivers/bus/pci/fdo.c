@@ -175,6 +175,7 @@ FdoEnumerateDevices(
                 RtlCopyMemory(&Device->PciConfig,
                               &PciConfig,
                               sizeof(PCI_COMMON_CONFIG));
+                Device->EnumeratedCommand = PciConfig.Command;
 
                 ExInterlockedInsertTailList(
                     &DeviceExtension->DeviceListHead,
@@ -736,10 +737,6 @@ FdoStartDevice(
 #else
     DeviceExtension->MsiSupported = PciMsiEnabledByPolicy;
 #endif
-
-    InitializeListHead(&DeviceExtension->DeviceListHead);
-    KeInitializeSpinLock(&DeviceExtension->DeviceListLock);
-    DeviceExtension->DeviceListCount = 0;
 
     InitializeListHead(&DeviceExtension->ArbiterListHead);
     PciCreateFdoArbiters(DeviceExtension);

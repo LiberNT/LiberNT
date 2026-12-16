@@ -227,6 +227,13 @@ WdmAudOpenSysaudio(
     /* zero client context struct */
     RtlZeroMemory(Client, sizeof(WDMAUD_CLIENT));
 
+    /* remember who opens the device */
+    Client->Process = IoGetCurrentProcess();
+    ObReferenceObject(Client->Process);
+
+    /* the client uses the lock of the list it is in */
+    Client->Lock = &DeviceExtension->Lock;
+
     /* initialize mixer event list */
     InitializeListHead(&Client->MixerEventList);
 

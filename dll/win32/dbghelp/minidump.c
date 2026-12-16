@@ -217,6 +217,76 @@ static BOOL cancel_requested(struct dump_context *dc)
     return FAILED(dc->status);
 }
 
+static BOOL include_thread(struct dump_context *dc, DWORD tid)
+{
+    DWORD flags = thread_write_flags(dc);
+
+    if (dc->cb)
+    {
+        MINIDUMP_CALLBACK_INPUT input = {0};
+        MINIDUMP_CALLBACK_OUTPUT output = {0};
+
+        input.ProcessId = dc->pid;
+        input.ProcessHandle = dc->callback_handle;
+        input.CallbackType = IncludeThreadCallback;
+        input.IncludeThread.ThreadId = tid;
+        output.ThreadWriteFlags = flags;
+        if (!dc->cb->CallbackRoutine(dc->cb->CallbackParam, &input, &output)) return FALSE;
+        flags &= output.ThreadWriteFlags;
+    }
+    dc->threads[dc->num_threads].tid = tid;
+    dc->threads[dc->num_threads].write_flags = flags;
+    dc->num_threads++;
+    return TRUE;
+}
+
+static DWORD fetch_captured_threads(struct dump_context *dc, DWORD count)
+{
+    PSS_THREAD_ENTRY entry;
+    HPSSWALK marker;
+    DWORD error;
+
+    dc->threads = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*dc->threads));
+    dc->thread_info = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(*dc->thread_info));
+    dc->captured_threads = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(*dc->captured_threads));
+    if (!dc->threads || !dc->thread_info || !dc->captured_threads) return ERROR_NOT_ENOUGH_MEMORY;
+
+    if ((error = PssWalkMarkerCreate(NULL, &marker))) return error;
+    while (dc->num_threads < count &&
+           !(error = PssWalkSnapshot((HPSS)dc->callback_handle, PSS_WALK_THREADS, marker, &entry, sizeof(entry))))
+    {
+        struct dump_captured_thread *thread = &dc->captured_threads[dc->num_threads];
+        MINIDUMP_THREAD_INFO *info = &dc->thread_info[dc->num_threads];
+
+        if (!include_thread(dc, entry.ThreadId)) continue;
+
+        thread->priority = entry.BasePriority;
+        thread->suspend_count = entry.SuspendCount;
+        info->ThreadId = entry.ThreadId;
+        info->ExitStatus = entry.ExitStatus;
+        info->Affinity = entry.AffinityMask;
+        info->StartAddress = (ULONG_PTR)entry.Win32StartAddress;
+        memcpy(&info->CreateTime, &entry.CreateTime, sizeof(info->CreateTime));
+        memcpy(&info->ExitTime, &entry.ExitTime, sizeof(info->ExitTime));
+        memcpy(&info->KernelTime, &entry.KernelTime, sizeof(info->KernelTime));
+        memcpy(&info->UserTime, &entry.UserTime, sizeof(info->UserTime));
+        if (entry.Flags & PSS_THREAD_FLAGS_TERMINATED) info->DumpFlags |= MINIDUMP_THREAD_INFO_EXITED_THREAD;
+
+        if (entry.ContextRecord && entry.SizeOfContextRecord >= sizeof(thread->context))
+        {
+            thread->teb = (ULONG_PTR)entry.TebBaseAddress;
+            thread->context = *entry.ContextRecord;
+        }
+        else
+        {
+            info->DumpFlags |= MINIDUMP_THREAD_INFO_INVALID_CONTEXT;
+            info->DumpError = E_INVALIDARG;
+        }
+    }
+    PssWalkMarkerFree(marker);
+    return error == ERROR_NO_MORE_ITEMS ? ERROR_SUCCESS : error;
+}
+
 /******************************************************************
  *		fetch_process_info
  *
@@ -256,31 +326,7 @@ static BOOL fetch_process_info(struct dump_context* dc)
                                             spi->dwThreadCount * sizeof(*dc->thread_info));
                 if (!dc->thread_info) break;
                 for (i = 0; i < spi->dwThreadCount; i++)
-                {
-                    DWORD flags = thread_write_flags(dc);
-
-                    /* don't include current thread */
-                    if (HandleToULong(spi->ti[i].ClientId.UniqueThread) == GetCurrentThreadId())
-                        continue;
-                    if (dc->cb)
-                    {
-                        MINIDUMP_CALLBACK_INPUT input = {0};
-                        MINIDUMP_CALLBACK_OUTPUT output = {0};
-
-                        input.ProcessId = dc->pid;
-                        input.ProcessHandle = dc->callback_handle;
-                        input.CallbackType = IncludeThreadCallback;
-                        input.IncludeThread.ThreadId = HandleToULong(spi->ti[i].ClientId.UniqueThread);
-                        output.ThreadWriteFlags = flags;
-                        if (!dc->cb->CallbackRoutine(dc->cb->CallbackParam, &input, &output)) continue;
-                        flags &= output.ThreadWriteFlags;
-                    }
-                    dc->threads[dc->num_threads].tid        = HandleToULong(spi->ti[i].ClientId.UniqueThread);
-                    dc->threads[dc->num_threads].prio_class = spi->ti[i].dwBasePriority; /* FIXME */
-                    dc->threads[dc->num_threads].curr_prio  = spi->ti[i].dwCurrentPriority;
-                    dc->threads[dc->num_threads].write_flags = flags;
-                    dc->num_threads++;
-                }
+                    include_thread(dc, HandleToULong(spi->ti[i].ClientId.UniqueThread));
                 HeapFree(GetProcessHeap(), 0, pcs_buffer);
                 return TRUE;
             }
@@ -336,6 +382,7 @@ static BOOL fetch_thread_info(struct dump_context* dc, int thd_idx,
     NTSTATUS                    status;
     FILETIME                    create, exit, kernel, user;
     void                       *start;
+    int                         priority;
 
     memset(ctx, 0, sizeof(*ctx));
     info->ThreadId = tid;
@@ -349,8 +396,21 @@ static BOOL fetch_thread_info(struct dump_context* dc, int thd_idx,
     mdThd->Stack.Memory.Rva = 0;
     mdThd->ThreadContext.DataSize = 0;
     mdThd->ThreadContext.Rva = 0;
-    mdThd->PriorityClass = dc->threads[thd_idx].prio_class;
-    mdThd->Priority = dc->threads[thd_idx].curr_prio;
+    mdThd->PriorityClass = dc->priority_class;
+    mdThd->Priority = THREAD_PRIORITY_NORMAL;
+
+    if (dc->captured_threads)
+    {
+        const struct dump_captured_thread *captured = &dc->captured_threads[thd_idx];
+
+        mdThd->Teb = captured->teb;
+        mdThd->Priority = captured->priority;
+        mdThd->SuspendCount = captured->suspend_count;
+        *ctx = captured->context;
+        if (ctx->ContextFlags && (flags & ThreadWriteStack))
+            fetch_thread_stack(dc, (void *)(ULONG_PTR)captured->teb, ctx, &mdThd->Stack);
+        return TRUE;
+    }
 
     if (flags & (ThreadWriteStack | ThreadWriteContext | ThreadWriteInstructionWindow))
         access |= THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT;
@@ -362,6 +422,7 @@ static BOOL fetch_thread_info(struct dump_context* dc, int thd_idx,
         return FALSE;
     }
 
+    if ((priority = GetThreadPriority(hThread)) != THREAD_PRIORITY_ERROR_RETURN) mdThd->Priority = priority;
     status = NtQueryInformationThread(hThread, ThreadBasicInformation, &tbi, sizeof(tbi), NULL);
     if (status == STATUS_SUCCESS)
     {
@@ -370,7 +431,14 @@ static BOOL fetch_thread_info(struct dump_context* dc, int thd_idx,
         mdThd->Teb = (ULONG_PTR)tbi.TebBaseAddress;
         if (tbi.ExitStatus == STILL_ACTIVE)
         {
-            if (flags & (ThreadWriteStack | ThreadWriteContext | ThreadWriteInstructionWindow))
+            if (tid == GetCurrentThreadId())
+            {
+                if (flags & (ThreadWriteStack | ThreadWriteContext | ThreadWriteInstructionWindow))
+                    *ctx = dc->writer_context;
+                if (flags & ThreadWriteStack)
+                    fetch_thread_stack(dc, tbi.TebBaseAddress, ctx, &mdThd->Stack);
+            }
+            else if (flags & (ThreadWriteStack | ThreadWriteContext | ThreadWriteInstructionWindow))
             {
                 mdThd->SuspendCount = SuspendThread(hThread);
                 if (mdThd->SuspendCount != (DWORD)-1)
@@ -1168,7 +1236,7 @@ static  unsigned        dump_threads(struct dump_context* dc)
         if (!(flags_out & ThreadWriteStack)) memset(&mdThd.Stack, 0, sizeof(mdThd.Stack));
         if (flags_out & ThreadWriteThread)
         {
-            if (ctx.ContextFlags && (flags_out & ThreadWriteContext))
+            if ((ctx.ContextFlags || dc->captured_threads) && (flags_out & ThreadWriteContext))
             {
                 mdThd.ThreadContext.Rva = dc->rva;
                 mdThd.ThreadContext.DataSize = sizeof(CONTEXT);
@@ -1681,7 +1749,7 @@ static ULONG dump_tokens(struct dump_context *dc)
 static BOOL initialize_dump_process(struct dump_context *dc)
 {
     HANDLE handle = dc->callback_handle;
-    DWORD error;
+    DWORD error, captured = 0;
 
     if (dc->snapshot)
     {
@@ -1697,11 +1765,7 @@ static BOOL initialize_dump_process(struct dump_context *dc)
         if (error != ERROR_NOT_FOUND)
         {
             if (error) goto failed;
-            if (threads.ThreadsCaptured)
-            {
-                error = ERROR_NOT_SUPPORTED;
-                goto failed;
-            }
+            captured = threads.ThreadsCaptured;
         }
         if (!DuplicateHandle(GetCurrentProcess(), clone.VaCloneHandle, GetCurrentProcess(),
                              &dc->clone_handle, 0, FALSE, DUPLICATE_SAME_ACCESS))
@@ -1713,7 +1777,9 @@ static BOOL initialize_dump_process(struct dump_context *dc)
         memcpy(&dc->snapshot_create_time, &process.CreateTime, sizeof(dc->snapshot_create_time));
         memcpy(&dc->snapshot_kernel_time, &process.KernelTime, sizeof(dc->snapshot_kernel_time));
         memcpy(&dc->snapshot_user_time, &process.UserTime, sizeof(dc->snapshot_user_time));
+        dc->priority_class = process.PriorityClass;
     }
+    else dc->priority_class = GetPriorityClass(handle);
     if (!(dc->process = process_find_by_handle(handle)))
     {
         if (!(dc->sym_initialized = SymInitializeW(handle, NULL, FALSE)))
@@ -1727,6 +1793,7 @@ static BOOL initialize_dump_process(struct dump_context *dc)
     dc->saved_read_memory_user = dc->process->read_memory_user;
     dc->process->read_memory = dump_read_process_memory;
     dc->process->read_memory_user = dc;
+    if (captured && (error = fetch_captured_threads(dc, captured))) goto failed;
     return TRUE;
 
 failed:
@@ -1734,21 +1801,13 @@ failed:
     return FALSE;
 }
 
-static DWORD CALLBACK write_minidump(void *_args)
+static BOOL write_minidump(struct dump_context *dc)
 {
-    struct dump_context *dc = _args;
     static const MINIDUMP_DIRECTORY emptyDir = {UnusedStream, {0, 0}};
     MINIDUMP_HEADER     mdHead;
     MINIDUMP_DIRECTORY  mdDir;
     DWORD               i, nStreams, idx_stream;
-    NTSTATUS            status;
 
-    if (dc->impersonation_token && (status = NtSetInformationThread(GetCurrentThread(),
-        ThreadImpersonationToken, &dc->impersonation_token, sizeof(dc->impersonation_token))))
-    {
-        dc->status = HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
-        return FALSE;
-    }
     if (dc->cb)
     {
         MINIDUMP_CALLBACK_INPUT input = {0};
@@ -1965,7 +2024,10 @@ BOOL WINAPI MiniDumpWriteDump(HANDLE hProcess, DWORD pid, HANDLE hFile,
     dc.hFile = hFile;
     dc.pid = pid;
     dc.writer_tid = GetCurrentThreadId();
-    dc.impersonation_token = NULL;
+    dc.writer_context.ContextFlags = CONTEXT_ALL;
+    GetThreadContext(GetCurrentThread(), &dc.writer_context);
+    RtlCaptureContext(&dc.writer_context);
+    dc.writer_context.ContextFlags |= CONTEXT_ALL;
     dc.modules = NULL;
     dc.num_modules = 0;
     dc.alloc_modules = 0;
@@ -1985,27 +2047,7 @@ BOOL WINAPI MiniDumpWriteDump(HANDLE hProcess, DWORD pid, HANDLE hFile,
     dc.except_param = (ExceptionParam && ExceptionParam->ExceptionPointers) ? ExceptionParam : NULL;
     dc.user_stream = UserStreamParam;
 
-    /* have a dedicated thread for fetching info on self */
-    if (dc.pid != GetCurrentProcessId())
-        ret = write_minidump(&dc);
-    else
-    {
-        DWORD  exit_code;
-        HANDLE h = NULL;
-        NTSTATUS status = NtOpenThreadToken(GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &dc.impersonation_token);
-        if (status && status != STATUS_NO_TOKEN)
-            dc.status = HRESULT_FROM_WIN32(RtlNtStatusToDosError(status));
-        else
-            h = CreateThread(NULL, 0, write_minidump, &dc, 0, NULL);
-        if (h)
-        {
-            if (WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && GetExitCodeThread(h, &exit_code))
-                ret = exit_code;
-            else
-                TerminateThread(h, 0);
-            CloseHandle(h);
-        }
-    }
+    ret = write_minidump(&dc);
 
     if (dc.process)
     {
@@ -2014,12 +2056,12 @@ BOOL WINAPI MiniDumpWriteDump(HANDLE hProcess, DWORD pid, HANDLE hFile,
         if (dc.sym_initialized) SymCleanup(dc.process->handle);
     }
     if (dc.clone_handle) CloseHandle(dc.clone_handle);
-    if (dc.impersonation_token) CloseHandle(dc.impersonation_token);
 
     HeapFree(GetProcessHeap(), 0, dc.mem);
     HeapFree(GetProcessHeap(), 0, dc.modules);
     HeapFree(GetProcessHeap(), 0, dc.threads);
     HeapFree(GetProcessHeap(), 0, dc.thread_info);
+    HeapFree(GetProcessHeap(), 0, dc.captured_threads);
 
     if (dc.status != S_OK) SetLastError(dc.status);
     return ret;

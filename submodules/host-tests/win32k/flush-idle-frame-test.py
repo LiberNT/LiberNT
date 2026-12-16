@@ -35,7 +35,7 @@ if issued is None:
 presented = function('IntCompositionDwmPresented')
 if not presented:
     fail('IntCompositionDwmPresented found')
-entry = re.search(r'(?m)^    Frame = g_DwmFrameIssued \+ 1;$', source)
+entry = re.search(r'(?m)^        Frame = g_DwmFrameIssued \+ 1;$', source)
 complete = re.search(r'(?m)^        BOOLEAN Complete = g_DwmFramePresented >= Frame;$', source)
 if entry is None or complete is None:
     fail('the frame a flush waits for found')
@@ -77,6 +77,16 @@ static LONGLONG g_DwmLastFrameTime;
 static LIST_ENTRY g_DwmFlushWaiters = { &g_DwmFlushWaiters, &g_DwmFlushWaiters };
 static ULONGLONG g_DwmFrameIssued;
 static ULONGLONG g_DwmFramePresented;
+static BOOLEAN g_DwmOutputOccluded;
+static unsigned g_DwmClosedCount;
+static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { return __atomic_exchange_n(Target, Value, __ATOMIC_SEQ_CST); }
+static LONG InterlockedCompareExchange(volatile LONG *Target, LONG Value, LONG Expected)
+{
+    __atomic_compare_exchange_n(Target, &Expected, Value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return Expected;
+}
+#include "screencopy.h"
+static DWM_SCREEN_COPY g_ScreenCopy;
 static void InsertTailList(PLIST_ENTRY H, PLIST_ENTRY E) { E->Flink = H; E->Blink = H->Blink; H->Blink->Flink = E; H->Blink = E; }
 static void RemoveEntryList(PLIST_ENTRY E) { E->Blink->Flink = E->Flink; E->Flink->Blink = E->Blink; }
 static void IntCompositionMarkDamage(BOOLEAN Full) { (void)Full; }
@@ -132,9 +142,8 @@ int main(void)
     CHECK(FlushComplete(Frame), "a frame with nothing to draw after the last present ends the flush");
     CHECK(Waiter.Event.Signaled, "the waiter is woken by the frame with nothing to draw");
 
-    /* An occluded present leaves frame 4 off the screen: a later idle fetch must not claim it presented. */
+    /* Frame 4 is still composed: a later idle fetch must not claim it presented. */
     FetchFrame(1);
-    IntCompositionDwmPresented(DWM_PRESENTED_OCCLUDED);
     Frame = FlushEnter();
     FetchFrame(0);
     CHECK(!FlushComplete(Frame), "an idle fetch after an unpresented frame does not end the flush");
@@ -143,6 +152,16 @@ int main(void)
     IntCompositionDwmPresented(DWM_PRESENTED_FRAME);
     CHECK(FlushComplete(Frame), "the next present ends the flush");
     CHECK(g_DwmFramePresented <= g_DwmFrameIssued, "no frame is presented before it is fetched");
+
+    /* An occluded output presents nothing: its fetched frames end the flush, and it stays occluded until a present. */
+    Frame = FlushEnter();
+    FetchFrame(1);
+    CHECK(!FlushComplete(Frame), "a fetch alone does not end the flush");
+    IntCompositionDwmPresented(DWM_PRESENTED_OCCLUDED);
+    CHECK(FlushComplete(Frame) && g_DwmOutputOccluded, "an occluded present ends the flush");
+    FetchFrame(1);
+    IntCompositionDwmPresented(DWM_PRESENTED_FRAME);
+    CHECK(!g_DwmOutputOccluded, "a present ends the occlusion");
 
     RemoveEntryList(&Waiter.Entry);
     printf("flush idle frame: %d checks, %d failed\n", Checks, Failures);
@@ -157,6 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = pathlib.Path(tmp) / 'test'
     c.write_text(fixture + helpers + presented + checks)
     build = subprocess.run([args.cc, '-std=gnu11', '-Wall', '-Wno-unused-function', '-fsanitize=address,undefined',
+                            '-I', str(pathlib.Path(args.root) / 'subsystems/win/win32k/user/ntuser'),
                             '-o', str(exe), str(c)], capture_output=True, text=True)
     if build.returncode != 0:
         print(build.stderr)

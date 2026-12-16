@@ -345,7 +345,8 @@ AddScaleRow(PageBuilder &page)
 {
     std::vector<std::wstring> options;
     SettingsHost *host = page.Host;
-    DWORD logPixels = GetDpiForSystem();
+    DWORD logPixels = ReadDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontDPI",
+                                L"LogPixels", GetDpiForSystem());
     int sizeIndex = -1;
 
     for (UINT i = 0; i < _countof(ScaleSteps); i++)

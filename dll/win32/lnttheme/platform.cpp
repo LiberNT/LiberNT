@@ -61,7 +61,7 @@ ReadWholeFile(const std::wstring &Path, std::string &Data)
     File = CreateFileW(Path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return false;
-    if (!GetFileSizeEx(File, &Size) || Size.QuadPart > 64 * 1024 * 1024)
+    if (!GetFileSizeEx(File, &Size) || Size.QuadPart > (LONGLONG)MaxFileSize)
     {
         CloseHandle(File);
         return false;

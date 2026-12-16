@@ -249,7 +249,7 @@ TfyEarzuPosition(const RECT *prcAnchor, SIZE size, POINT *ppt)
 
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
-    ppt->x = mi.rcMonitor.right - ShellScaleForDpi(12) - size.cx;
+    ppt->x = ShellPopupLeft(&mi.rcMonitor, prcAnchor, size.cx, ShellScaleForDpi(12));
     ppt->y = mi.rcWork.bottom - ShellScaleForDpi(4) - size.cy;
 }
 
@@ -595,7 +595,7 @@ TfyCaptureThumb(HWND hwnd, int maxW, int maxH, SIZE *pSize)
         }
 
         if (!bCaptured)
-            bCaptured = ::PrintWindow(hwnd, hdcSrc, 0);
+            bCaptured = ::PrintWindow(hwnd, hdcSrc, PW_RENDERFULLCONTENT);
 
         if (!bCaptured)
         {
@@ -10769,7 +10769,7 @@ TfyW11Position(HWND hwndOwner, const RECT *prcAnchor, SIZE size, BOOL bCenter, P
     if (bCenter)
         ppt->x = (prcAnchor->left + prcAnchor->right - size.cx) / 2;
     else
-        ppt->x = mi.rcMonitor.right - nGap - size.cx;
+        ppt->x = ShellPopupLeft(&mi.rcMonitor, prcAnchor, size.cx, nGap);
     if (ppt->x + size.cx > mi.rcMonitor.right - nGap)
         ppt->x = mi.rcMonitor.right - nGap - size.cx;
     if (ppt->x < mi.rcMonitor.left + nGap)
@@ -14573,7 +14573,11 @@ public:
             if (textH > 0)
                 cy += Sc(2) + ((textH + lineH - 1) / lineH) * Sc(16);
             if (m_cyMax && y + cy + pad > m_cyMax)
-                break;
+            {
+                if (m_cCards)
+                    break;
+                cy = m_cyMax - pad - y;
+            }
             SetRect(&m_rcCards[m_cCards], pad, y, cx - pad, y + cy);
             SetRect(&m_rcDismiss[m_cCards], m_rcCards[m_cCards].right - Sc(6) - Sc(24), y + Sc(6),
                     m_rcCards[m_cCards].right - Sc(6), y + Sc(30));
@@ -14676,7 +14680,8 @@ public:
                         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             y += Sc(20) + Sc(2);
             SetRect(&rcRow, x, y, rcCard.right - Sc(12), rcCard.bottom - Sc(12));
-            canvas.Text(pNotif->szText, rcRow, m_hFont, m_Ez.Text2, DT_LEFT | DT_TOP | DT_WORDBREAK);
+            canvas.Text(pNotif->szText, rcRow, m_hFont, m_Ez.Text2,
+                        DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
         }
     }
 
@@ -14704,7 +14709,11 @@ public:
             cy += MeasureText(hdc, m_hFont, g_TfyNotifs[i].szText, cxText, DT_WORDBREAK);
             cy += Sc(TFY_NC_PAD);
             if (m_cyMax && y + cy + Sc(TFY_NC_PAD) > m_cyMax)
-                break;
+            {
+                if (m_cCards)
+                    break;
+                cy = m_cyMax - Sc(TFY_NC_PAD) - y;
+            }
             SetRect(&m_rcCards[m_cCards], Sc(TFY_NC_PAD), y, cx - Sc(TFY_NC_PAD), y + cy);
             SetRect(&m_rcDismiss[m_cCards], m_rcCards[m_cCards].right - Sc(32), y + Sc(6),
                     m_rcCards[m_cCards].right - Sc(6), y + Sc(32));
@@ -14741,15 +14750,15 @@ public:
         if (m_bEarzu)
         {
             yBottom = rcCal.top - Sc(12);
-            m_cyMax = 0;
+            m_cyMax = yBottom - (mi.rcWork.top + Sc(12));
         }
         else
         {
             yBottom = rcCal.top - Sc(TFY_FLYOUT_GAP);
             m_cyMax = yBottom - (mi.rcMonitor.top + Sc(TFY_FLYOUT_GAP));
-            if (m_cyMax < Sc(TFY_NC_HEADER) + Sc(56))
-                return FALSE;
         }
+        if (m_cyMax < Sc(TFY_NC_HEADER) + Sc(66) + Sc(TFY_NC_PAD))
+            return FALSE;
         Layout(rcCal.right - rcCal.left);
         if (bAnimate)
         {
@@ -14891,7 +14900,8 @@ public:
             SelectObject(hdc, m_hFont);
             SetTextColor(hdc, TfyMix(m_Pal.PanelText, m_Pal.PanelBg, 40));
             SetRect(&rcRow, x, y, rcCard.right - Sc(TFY_NC_PAD), rcCard.bottom - Sc(TFY_NC_PAD));
-            DrawTextW(hdc, pNotif->szText, -1, &rcRow, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextW(hdc, pNotif->szText, -1, &rcRow,
+                      DT_LEFT | DT_TOP | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
 
         if (!m_PlasmaStyle)

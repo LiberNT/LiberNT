@@ -1406,6 +1406,14 @@ out:
     return status;
 }
 
+VOID nfs41_FreeEntry(
+    IN nfs41_updowncall_entry *entry)
+{
+    if (entry->psec_ctx == &entry->sec_ctx)
+        SeDeleteClientSecurity(&entry->sec_ctx);
+    RxFreePool(entry);
+}
+
 NTSTATUS nfs41_UpcallCreate(
     IN DWORD opcode,
     IN PSECURITY_CLIENT_CONTEXT clnt_sec_ctx,
@@ -1520,6 +1528,8 @@ NTSTATUS nfs41_UpcallWaitForReply(
         ExAcquireFastMutex(&entry->lock);
         if (entry->state == NFS41_DONE_PROCESSING) {
             ExReleaseFastMutex(&entry->lock);
+            status = KeWaitForSingleObject(&entry->cond, Executive,
+                        KernelMode, FALSE, NULL);
             break;
         }
         DbgP("[upcall] abandoning %s entry=%p xid=%lld\n",
@@ -1888,7 +1898,7 @@ NTSTATUS nfs41_downcall(
         }
         ExReleaseFastMutex(&cur->lock);
         nfs41_RemoveEntry(downcallLock, cur);
-        RxFreePool(cur);
+        nfs41_FreeEntry(cur);
         status = STATUS_UNSUCCESSFUL;
         goto out_free;
     }
@@ -1973,10 +1983,9 @@ NTSTATUS nfs41_shutdown_daemon(
     if (status) goto out;
 
     status = nfs41_UpcallWaitForReply(entry, UPCALL_TIMEOUT_DEFAULT);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
 
-    RxFreePool(entry);
+    nfs41_FreeEntry(entry);
 out:
     DbgEx();
     return status;
@@ -2244,11 +2253,12 @@ NTSTATUS nfs41_unmount(
 #endif
     status = nfs41_UpcallCreate(NFS41_UNMOUNT, NULL, session,
         INVALID_HANDLE_VALUE, version, NULL, &entry);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
 
-    nfs41_UpcallWaitForReply(entry, timeout);
-    RxFreePool(entry);
+    status = nfs41_UpcallWaitForReply(entry, timeout);
+    if (status) goto out;
+
+    nfs41_FreeEntry(entry);
 out:
 #ifdef ENABLE_TIMINGS
     print_op_stat("lookup", &lookup, 1);
@@ -2756,7 +2766,6 @@ NTSTATUS nfs41_mount(
     entry->u.Mount.FsAttrs = FsAttrs;
 
     status = nfs41_UpcallWaitForReply(entry, config->timeout);
-    SeDeleteClientSecurity(&entry->sec_ctx);
     if (status) goto out;
     *session = entry->session;
     if (entry->u.Mount.lease_time > config->timeout)
@@ -2766,7 +2775,7 @@ NTSTATUS nfs41_mount(
     status = map_mount_errors(entry->status);
     if (status == STATUS_SUCCESS)
         *version = entry->version;
-    RxFreePool(entry);
+    nfs41_FreeEntry(entry);
 out:
 #ifdef DEBUG_MOUNT
     DbgEx();
@@ -3830,7 +3839,7 @@ retry_on_link:
             FALSE, FALSE, NULL);
         if (entry->u.Open.EaMdl == NULL) {
             status = STATUS_INTERNAL_ERROR;
-            RxFreePool(entry);
+            nfs41_FreeEntry(entry);
             goto out;
         }
         entry->u.Open.EaMdl->MdlFlags |= MDL_MAPPING_CAN_FAIL;
@@ -3838,9 +3847,6 @@ retry_on_link:
     }
 
     status = nfs41_UpcallWaitForReply(entry, pVNetRootContext->timeout);
-#ifndef USE_MOUNT_SEC_CONTEXT
-    SeDeleteClientSecurity(&entry->sec_ctx);
-#endif
     if (status) goto out;
 
     if (entry->u.Open.EaMdl) {
@@ -4071,7 +4077,7 @@ retry_on_link:
 
 out_free:
     if (entry)
-        RxFreePool(entry);
+        nfs41_FreeEntry(entry);
 out:
 #ifdef ENABLE_TIMINGS
     t2 = KeQueryPerformanceCounter(NULL);
@@ -5231,6 +5237,7 @@ NTSTATUS nfs41_QuerySecurityInformation(
     SECURITY_INFORMATION info_class =
         RxContext->CurrentIrpSp->Parameters.QuerySecurity.SecurityInformation;
 #ifdef ENABLE_TIMINGS
+    BOOLEAN made_upcall = FALSE;
     LARGE_INTEGER t1, t2;
     t1 = KeQueryPerformanceCounter(NULL);
 #endif
@@ -5245,28 +5252,36 @@ NTSTATUS nfs41_QuerySecurityInformation(
     if (status) goto out;
 
     if (nfs41_fobx->acl && nfs41_fobx->acl_len) {
+        BOOLEAN fresh;
         LARGE_INTEGER current_time;
         KeQuerySystemTime(&current_time);
 #ifdef DEBUG_ACL_QUERY
         DbgP("CurrentTime %lx Saved Acl time %lx\n",
             current_time.QuadPart, nfs41_fobx->time.QuadPart);
 #endif
-        if (current_time.QuadPart - nfs41_fobx->time.QuadPart <= 20*1000) {
-            PSECURITY_DESCRIPTOR sec_desc = (PSECURITY_DESCRIPTOR)
-                RxContext->CurrentIrp->UserBuffer;
-            RtlCopyMemory(sec_desc, nfs41_fobx->acl, nfs41_fobx->acl_len);
-            RxContext->IoStatusBlock.Information =
-                RxContext->InformationToReturn = nfs41_fobx->acl_len;
-            RxContext->IoStatusBlock.Status = status = STATUS_SUCCESS;
+        fresh = current_time.QuadPart - nfs41_fobx->time.QuadPart <= 20*1000;
+        if (fresh) {
+            if (RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length >=
+                    nfs41_fobx->acl_len) {
+                PSECURITY_DESCRIPTOR sec_desc = (PSECURITY_DESCRIPTOR)
+                    RxContext->CurrentIrp->UserBuffer;
+                RtlCopyMemory(sec_desc, nfs41_fobx->acl, nfs41_fobx->acl_len);
+                RxContext->IoStatusBlock.Information =
+                    RxContext->InformationToReturn = nfs41_fobx->acl_len;
+                RxContext->IoStatusBlock.Status = status = STATUS_SUCCESS;
 #ifdef ENABLE_TIMINGS
-            InterlockedIncrement(&getacl.sops);
-            InterlockedAdd64(&getacl.size, nfs41_fobx->acl_len);
+                InterlockedIncrement(&getacl.sops);
+                InterlockedAdd64(&getacl.size, nfs41_fobx->acl_len);
 #endif
-        } else status = 1;
+            } else {
+                status = STATUS_BUFFER_OVERFLOW;
+                RxContext->InformationToReturn = nfs41_fobx->acl_len;
+            }
+        }
         RxFreePool(nfs41_fobx->acl);
         nfs41_fobx->acl = NULL;
         nfs41_fobx->acl_len = 0;
-        if (!status)
+        if (fresh)
             goto out;
     }
 
@@ -5281,8 +5296,16 @@ NTSTATUS nfs41_QuerySecurityInformation(
      */
     entry->buf_len = RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length;
 
+#ifdef ENABLE_TIMINGS
+    made_upcall = TRUE;
+#endif
     status = nfs41_UpcallWaitForReply(entry, pVNetRootContext->timeout);
     if (status) goto out;
+
+    if (entry->status == STATUS_SUCCESS &&
+            entry->buf_len >
+                RxContext->CurrentIrpSp->Parameters.QuerySecurity.Length)
+        entry->status = STATUS_BUFFER_TOO_SMALL;
 
     if (entry->status == STATUS_BUFFER_TOO_SMALL) {
 #ifdef DEBUG_ACL_QUERY
@@ -5320,7 +5343,7 @@ out:
 #ifdef ENABLE_TIMINGS
     t2 = KeQueryPerformanceCounter(NULL);
     /* only count getacl that we made an upcall for */
-    if (status == STATUS_BUFFER_OVERFLOW) {
+    if (made_upcall && status == STATUS_BUFFER_OVERFLOW) {
         InterlockedIncrement(&getacl.tops);
         InterlockedAdd64(&getacl.ticks, t2.QuadPart - t1.QuadPart);
     }

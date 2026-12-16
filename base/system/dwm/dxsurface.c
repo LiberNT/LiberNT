@@ -664,7 +664,7 @@ DwmDxAcknowledgeSurface(const DWM_WIN *Window)
     DWM_DX_SURFACE_EXCHANGE Exchange;
     ULONG Index;
 
-    if (Window == NULL || Window->DxGlobalShare == 0 ||
+    if (Window == NULL || Window->SurfaceId >= DWM_MAX_SURFACES || Window->DxGlobalShare == 0 ||
         Window->DxGeneration == 0 || Window->DxUpdateId == 0)
     {
         return;
@@ -810,6 +810,32 @@ DwmDxHoldFrames(const DWM_WIN *Windows, ULONG Count)
     }
 }
 
+/* The GPU has read every held frame for the last time before the next GETFRAME,
+ * except those the display scans out, now or with the coming present. */
+void
+DwmDxIdleFrames(const ULONG *ScanoutIds, ULONG Count)
+{
+    DWM_DX_SURFACE_EXCHANGE Exchange;
+    ULONG Index, Plane;
+
+    for (Index = 0; Index < ARRAYSIZE(g_HeldFrames); ++Index)
+    {
+        const DWM_DX_HELD_FRAME *Held = &g_HeldFrames[Index];
+
+        for (Plane = 0; Plane < Count && ScanoutIds[Plane] != Index; ++Plane);
+        if (Held->UpdateId == 0 || Held->Scanout || Plane != Count)
+            continue;
+        RtlZeroMemory(&Exchange, sizeof(Exchange));
+        Exchange.StructSize = sizeof(Exchange);
+        Exchange.Action = DWM_DX_SURFACE_IDLE;
+        Exchange.SurfaceId = Held->SurfaceId;
+        Exchange.Generation = Held->Generation;
+        Exchange.UpdateId = Held->UpdateId;
+        /* Window teardown may already have released it. */
+        (void)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    }
+}
+
 /* The surfaces the last present scanned out as overlay planes. */
 void
 DwmDxSetScanoutSurfaces(const ULONG *SurfaceIds, ULONG Count)
@@ -900,20 +926,20 @@ DwmDxWaitForVBlank(void)
 
     if (g_VBlankAdapter == 0)
     {
-        D3DKMT_OPENADAPTERFROMHDC Open;
-        HDC Dc;
+        D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+        MONITORINFOEXW Info;
+        POINT Origin = {0, 0};
 
         if (g_VBlankFailed && GetTickCount() - g_VBlankRetryTick < 1000)
             return FALSE;
         g_VBlankFailed = TRUE;
         g_VBlankRetryTick = GetTickCount();
-        Dc = GetDC(NULL);
-        if (Dc == NULL)
+        Info.cbSize = sizeof(Info);
+        if (!GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info))
             return FALSE;
         RtlZeroMemory(&Open, sizeof(Open));
-        Open.hDc = Dc;
-        Status = D3DKMTOpenAdapterFromHdc(&Open);
-        ReleaseDC(NULL, Dc);
+        lstrcpynW(Open.DeviceName, Info.szDevice, RTL_NUMBER_OF(Open.DeviceName));
+        Status = D3DKMTOpenAdapterFromGdiDisplayName(&Open);
         if (!NT_SUCCESS(Status) || Open.hAdapter == 0)
             return FALSE;
         g_VBlankAdapter = Open.hAdapter;

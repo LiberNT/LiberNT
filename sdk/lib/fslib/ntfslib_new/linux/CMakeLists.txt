@@ -126,6 +126,45 @@ if(BUILD_TESTING)
         add_test(NAME ntfs_driver_flush COMMAND ntfs_flush_test)
     endif()
 
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
+        add_executable(ntfs_fastio_test "${NTFS_DRIVER_DIR}/tests/fastio.cpp")
+        target_compile_features(ntfs_fastio_test PRIVATE cxx_std_17)
+        target_compile_definitions(ntfs_fastio_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_fastio_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_include_directories(ntfs_fastio_test PRIVATE
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux")
+        add_test(NAME ntfs_driver_fastio COMMAND ntfs_fastio_test)
+    endif()
+
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/read.cpp")
+        add_executable(ntfs_read_test "${NTFS_DRIVER_DIR}/tests/read.cpp")
+        target_compile_features(ntfs_read_test PRIVATE cxx_std_17)
+        target_compile_definitions(ntfs_read_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_read_test PRIVATE -fshort-wchar -Wall -Wextra -Wno-multichar)
+        target_include_directories(ntfs_read_test PRIVATE
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux")
+        add_test(NAME ntfs_driver_read COMMAND ntfs_read_test)
+    endif()
+
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+        add_executable(ntfs_fileinfo_test "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+        add_library(ntfs_fileinfo_host INTERFACE)
+        target_compile_features(ntfs_fileinfo_host INTERFACE cxx_std_17)
+        target_compile_definitions(ntfs_fileinfo_host INTERFACE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64)
+        target_compile_options(ntfs_fileinfo_host INTERFACE
+            -fshort-wchar -fpermissive -w -ffunction-sections -fdata-sections)
+        target_link_options(ntfs_fileinfo_host INTERFACE -Wl,--gc-sections)
+        target_include_directories(ntfs_fileinfo_host INTERFACE
+            "${NTFS_DRIVER_DIR}/tests/hostinc"
+            "${NTFSLIB_ROOT}/include/public"
+            "${NTFSLIB_ROOT}/env/linux"
+            "${NTFSLIB_ROOT}/env/km")
+        target_link_libraries(ntfs_fileinfo_test PRIVATE ntfs_fileinfo_host)
+        add_test(NAME ntfs_driver_fileinfo COMMAND ntfs_fileinfo_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)
@@ -148,6 +187,12 @@ if(BUILD_TESTING)
         "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_corrupt_mft_test PRIVATE ntfslib_linux ntfslib_format_host)
     add_test(NAME ntfslib_linux_corrupt_mft COMMAND ntfslib_corrupt_mft_test)
+
+    add_executable(ntfslib_damaged_sizes_test tests/damaged_sizes.cpp)
+    target_include_directories(ntfslib_damaged_sizes_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_damaged_sizes_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_damaged_sizes COMMAND ntfslib_damaged_sizes_test)
 
     add_executable(ntfslib_format_image
         tests/format_image.cpp
@@ -226,12 +271,30 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
             "$<TARGET_FILE:ntfslib_resident_promotion_test>" "${MKNTFS_EXECUTABLE}")
     endif()
     find_program(NTFSCP_EXECUTABLE NAMES ntfscp)
+    find_program(NTFSCAT_EXECUTABLE NAMES ntfscat)
+    if(MKNTFS_EXECUTABLE AND NTFSCP_EXECUTABLE AND NTFSCAT_EXECUTABLE)
+        add_executable(ntfslib_compression_rollback_test tests/compression_rollback.cpp)
+        target_link_libraries(ntfslib_compression_rollback_test PRIVATE ntfslib_linux)
+        if(TARGET ntfs_fileinfo_test)
+            add_library(ntfs_rollback_driver OBJECT "${NTFS_DRIVER_DIR}/tests/fileinfo.cpp")
+            target_link_libraries(ntfs_rollback_driver PRIVATE ntfs_fileinfo_host)
+            target_compile_definitions(ntfs_rollback_driver PUBLIC NTFS_ROLLBACK_DRIVER)
+            target_link_libraries(ntfslib_compression_rollback_test PRIVATE ntfs_rollback_driver)
+            target_link_options(ntfslib_compression_rollback_test PRIVATE -Wl,--gc-sections)
+        endif()
+        target_link_options(ntfslib_compression_rollback_test PRIVATE
+            -Wl,--wrap=NtfsWriteVolumeContext
+            -Wl,--wrap=NtfsReadVolumeContext)
+        add_test(NAME ntfslib_linux_compression_rollback COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/compression_rollback.sh"
+            "$<TARGET_FILE:ntfslib_compression_rollback_test>" "${MKNTFS_EXECUTABLE}"
+            "${NTFSCP_EXECUTABLE}" "${NTFSCAT_EXECUTABLE}" "$<TARGET_FILE:ntfslib_fuse>")
+    endif()
     find_program(NTFSTRUNCATE_EXECUTABLE NAMES ntfstruncate)
     find_program(NTFSLS_EXECUTABLE NAMES ntfsls)
     find_program(NTFSLABEL_EXECUTABLE NAMES ntfslabel)
     find_program(NTFSFIX_EXECUTABLE NAMES ntfsfix)
     find_program(NTFSINFO_EXECUTABLE NAMES ntfsinfo)
-    find_program(NTFSCAT_EXECUTABLE NAMES ntfscat)
     find_program(NTFSCLUSTER_EXECUTABLE NAMES ntfscluster)
     find_program(NTFS3G_EXECUTABLE NAMES ntfs-3g)
     find_program(FUSERMOUNT3_EXECUTABLE NAMES fusermount3)
@@ -736,15 +799,18 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
                 "${NTFSINFO_EXECUTABLE}"
                 "${NTFSFIX_EXECUTABLE}"
         )
-        add_test(
-            NAME ntfslib_linux_dirty_log_readonly
-            COMMAND /bin/sh
-                "${CMAKE_CURRENT_LIST_DIR}/tests/dirty_log_readonly_smoke.sh"
-                "$<TARGET_FILE:ntfslib_fuse>"
-                "${MKNTFS_EXECUTABLE}"
-                "${NTFSINFO_EXECUTABLE}"
-                "${NTFSCP_EXECUTABLE}"
-        )
+        if(NTFSCAT_EXECUTABLE)
+            add_test(
+                NAME ntfslib_linux_dirty_log_readonly
+                COMMAND /bin/sh
+                    "${CMAKE_CURRENT_LIST_DIR}/tests/dirty_log_readonly_smoke.sh"
+                    "$<TARGET_FILE:ntfslib_fuse>"
+                    "${MKNTFS_EXECUTABLE}"
+                    "${NTFSINFO_EXECUTABLE}"
+                    "${NTFSCP_EXECUTABLE}"
+                    "${NTFSCAT_EXECUTABLE}"
+            )
+        endif()
         add_test(
             NAME ntfslib_linux_legacy_record
             COMMAND /bin/sh
