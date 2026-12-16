@@ -1168,37 +1168,46 @@ EHCI_GetOffsetEECP(IN PEHCI_EXTENSION EhciExtension,
 {
     EHCI_LEGACY_EXTENDED_CAPABILITY LegacyCapability;
     EHCI_HC_CAPABILITY_PARAMS CapParameters;
+    ULONGLONG Visited = 0;
     UCHAR OffsetEECP;
 
     DPRINT("EHCI_GetOffsetEECP: CapabilityID - %x\n", CapabilityID);
 
+    ASSERT(EhciExtension != NULL);
+    ASSERT(EhciExtension->CapabilityRegisters != NULL);
     CapParameters = EhciExtension->CapabilityRegisters->CapParameters;
 
     OffsetEECP = CapParameters.ExtCapabilitiesPointer;
 
-    if (!OffsetEECP)
-        return 0;
-
-    while (TRUE)
+    while (OffsetEECP >= PCI_COMMON_HDR_LENGTH && OffsetEECP % sizeof(ULONG) == 0)
     {
-        RegPacket.UsbPortReadWriteConfigSpace(EhciExtension,
-                                              TRUE,
-                                              &LegacyCapability.AsULONG,
-                                              OffsetEECP,
-                                              sizeof(LegacyCapability));
+        ULONGLONG Bit = 1ULL << (OffsetEECP / sizeof(ULONG));
+        MPSTATUS Status;
+
+        if (Visited & Bit)
+            break;
+        Visited |= Bit;
+
+        Status = RegPacket.UsbPortReadWriteConfigSpace(EhciExtension,
+                                                       TRUE,
+                                                       &LegacyCapability.AsULONG,
+                                                       OffsetEECP,
+                                                       sizeof(LegacyCapability));
+        if (Status != MP_STATUS_SUCCESS || LegacyCapability.AsULONG == MAXULONG ||
+            LegacyCapability.CapabilityID == 0)
+        {
+            break;
+        }
 
         DPRINT("EHCI_GetOffsetEECP: OffsetEECP - %x\n", OffsetEECP);
 
         if (LegacyCapability.CapabilityID == CapabilityID)
-            break;
+            return OffsetEECP;
 
         OffsetEECP = LegacyCapability.NextCapabilityPointer;
-
-        if (!OffsetEECP)
-            return 0;
     }
 
-    return OffsetEECP;
+    return 0;
 }
 
 MPSTATUS
