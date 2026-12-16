@@ -1711,6 +1711,9 @@ static HRESULT dcomp_surface_create_buffers(struct dcomp_surface *surface, UINT 
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    /* Only a surface of this format hands out a DC */
+    if (surface->format == DXGI_FORMAT_B8G8R8A8_UNORM)
+        desc.MiscFlags |= D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
 
     for (i = 0; i < 2; ++i)
     {
@@ -1853,6 +1856,7 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, IUnknown *rende
     NTSTATUS status;
     HRESULT hr;
 
+    /* FIXME: Windows 11 refuses the sRGB formats with E_INVALIDARG */
     if (!(surface = calloc(1, sizeof(*surface))))
         return E_OUTOFMEMORY;
     surface->IDCompositionSurface_iface.lpVtbl = &dcomp_surface_vtbl;
