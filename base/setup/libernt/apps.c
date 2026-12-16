@@ -203,6 +203,7 @@ LoadOobeApps(
                 break;
             Items = NewItems;
             App = &Items[Count];
+            ZeroMemory(App, sizeof(*App));
 
             if (!GetInfString(hInf, AppSection, L"Name", App->Name, ARRAYSIZE(App->Name)) ||
                 !GetInfString(hInf, AppSection, L"Url", App->Url, ARRAYSIZE(App->Url)) ||
