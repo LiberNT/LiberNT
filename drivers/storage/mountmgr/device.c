@@ -206,11 +206,11 @@ ScrubRegistryRoutine(IN PWSTR ValueName,
                                     ValueName);
     if (!NT_SUCCESS(Status))
     {
-        *Continue = TRUE;
+        *Continue = FALSE;
         return STATUS_UNSUCCESSFUL;
     }
 
-    *Continue = FALSE;
+    *Continue = TRUE;
     return Status;
 }
 
