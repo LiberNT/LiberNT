@@ -50,6 +50,7 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/halarm64.c
         ${_arm_hal_common_dir}/halarm64_acpi_int.c
         ${_arm_hal_common_dir}/halext.c
+        ${_arm_hal_common_dir}/pciroutecache.c
         ${_arm_hal_common_dir}/sysinfo.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
