@@ -6,10 +6,10 @@
 # cmake -DSOURCE=<file> -DOUTPUT=<file> [-DFUNCTIONS=<names>] [-DBLOCKS=<first line>;<last line>;...] [-DFROM=<first line>]
 #       -P extract.cmake
 # A block runs from the line that starts with <first line> to the first line from there that starts with <last line>. A
-# function runs from the blank line before the unindented line that names its definition, less the conditional directives
-# that follow that blank line, to its closing brace in column 0;
-# a name ending in ? is copied only if the source has it. FROM runs from the line that starts with <first line> to the end of the source. Blocks come first,
-# then functions, then FROM, and each piece starts with a #line of its source.
+# function runs from the blank line before the unindented line that names its definition (blanks may separate the name
+# from its parenthesis), less the conditional directives that follow that blank line, to its closing brace in column 0;
+# a name ending in ? is copied only if the source has it. FROM runs from the line that starts with <first line> to the
+# end of the source. Blocks come first, then functions, then FROM, and each piece starts with a #line of its source.
 
 file(READ "${SOURCE}" Text)
 string(REPLACE "\r\n" "\n" Text "${Text}")
@@ -59,12 +59,18 @@ foreach(Name IN LISTS FUNCTIONS)
     set(Found -1)
     while(Found LESS 0)
         string(SUBSTRING "${Text}" ${Offset} -1 Rest)
-        string(FIND "${Rest}" "${Name}(" Position)
+        string(FIND "${Rest}" "${Name}" Position)
         if(Position LESS 0)
             break()
         endif()
         math(EXPR Position "${Offset} + ${Position}")
         math(EXPR Offset "${Position} + 1")
+        string(LENGTH "${Name}" After)
+        math(EXPR After "${Position} + ${After}")
+        string(SUBSTRING "${Text}" ${After} 64 Next)
+        if(NOT Next MATCHES "^[ \t]*[(]")
+            continue()
+        endif()
         string(SUBSTRING "${Text}" 0 ${Position} Before)
         string(FIND "${Before}" "\n" LineStart REVERSE)
         math(EXPR LineStart "${LineStart} + 1")
