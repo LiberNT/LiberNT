@@ -2,13 +2,14 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test low-level file output
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
+#include <stdio.h>
 #include <sys/stat.h>
 
 static unsigned long DosError(void)
@@ -62,7 +63,7 @@ static void RunWriteMode(int Flags, const unsigned char *Expected, size_t Expect
     DeleteFileA(Path);
 }
 
-START_TEST(lowio_write)
+static void Lowio_writeBody(void)
 {
     static const unsigned char BinaryBytes[] = { 'a', '\n' };
     static const unsigned char TextBytes[] = { 'a', '\r', '\n' };
@@ -90,4 +91,50 @@ START_TEST(lowio_write)
         ok(_close(Fd) == 0, "read-only close failed\n");
     }
     DeleteFileA(Path);
+}
+
+static void RunInPrivateDirectory(void (*Body)(void), const char *Tag)
+{
+    char Original[MAX_PATH];
+    char Temp[MAX_PATH];
+    char Work[MAX_PATH];
+    DWORD Length;
+    unsigned int Attempt;
+
+    Length = GetCurrentDirectoryA(ARRAY_SIZE(Original), Original);
+    ok(Length && Length < ARRAY_SIZE(Original), "Cannot save working directory\n");
+    if (!Length || Length >= ARRAY_SIZE(Original))
+        return;
+    Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
+    ok(Length && Length + 30 < sizeof(Temp), "Invalid temp path length %lu\n", Length);
+    if (!Length || Length + 30 >= sizeof(Temp))
+        return;
+    for (Attempt = 0; ; ++Attempt)
+    {
+        snprintf(Work, sizeof(Work), "%s%s-%lx-%u", Temp, Tag, GetCurrentProcessId(), Attempt);
+        if (CreateDirectoryA(Work, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || Attempt == 255)
+        {
+            ok(0, "Cannot create a private test directory, error %lu\n", GetLastError());
+            return;
+        }
+    }
+    if (!SetCurrentDirectoryA(Work))
+    {
+        ok(0, "Cannot enter private test directory, error %lu\n", GetLastError());
+    }
+    else
+    {
+        Body();
+        ok(SetCurrentDirectoryA(Original), "Cannot restore working directory, error %lu\n",
+           GetLastError());
+    }
+    ok(RemoveDirectoryA(Work), "Private test directory still contains files, error %lu\n",
+       GetLastError());
+}
+
+START_TEST(lowio_write)
+{
+    RunInPrivateDirectory(Lowio_writeBody, "lowiowrite");
 }
