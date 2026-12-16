@@ -139,6 +139,35 @@ static void Runstrtol(void)
     }
 }
 
+static void Runwcstol(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(LongCases) / sizeof(LongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &LongCases[i];
+        wchar_t Wide[128];
+        wchar_t *WEnd = NULL;
+        long Result;
+        int Error;
+        size_t j;
+
+        for (j = 0; Case->Text[j] != 0 && j < 120; ++j)
+            Wide[j] = (unsigned char)Case->Text[j];
+        Wide[j] = 0;
+
+        errno = 0;
+        Result = wcstol(Wide, &WEnd, Case->Base);
+        Error = errno;
+        ok((unsigned long)Result == (unsigned long)Case->Value,
+           "%s wcstol value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
+        ok(Error == Case->Error, "%s wcstol errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(WEnd == Wide + Case->End, "%s wcstol end %d expected %d\n",
+           Case->Name, (int)(WEnd - Wide), Case->End);
+    }
+}
+
 static void Runstrtoul(void)
 {
     size_t i;
@@ -159,6 +188,35 @@ static void Runstrtoul(void)
         ok(Error == Case->Error, "%s strtoul errno %d expected %d\n", Case->Name, Error, Case->Error);
         ok(End == Case->Text + Case->End, "%s strtoul end %d expected %d\n",
            Case->Name, (int)(End - Case->Text), Case->End);
+    }
+}
+
+static void Runwcstoul(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(UlongCases) / sizeof(UlongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &UlongCases[i];
+        wchar_t Wide[128];
+        wchar_t *WEnd = NULL;
+        unsigned long Result;
+        int Error;
+        size_t j;
+
+        for (j = 0; Case->Text[j] != 0 && j < 120; ++j)
+            Wide[j] = (unsigned char)Case->Text[j];
+        Wide[j] = 0;
+
+        errno = 0;
+        Result = wcstoul(Wide, &WEnd, Case->Base);
+        Error = errno;
+        ok((unsigned long)Result == (unsigned long)Case->Value,
+           "%s wcstoul value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long)Result, (unsigned long)(unsigned long)Case->Value);
+        ok(Error == Case->Error, "%s wcstoul errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(WEnd == Wide + Case->End, "%s wcstoul end %d expected %d\n",
+           Case->Name, (int)(WEnd - Wide), Case->End);
     }
 }
 
@@ -185,6 +243,35 @@ static void Runstrtoll(void)
     }
 }
 
+static void Runwcstoll(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(LLongCases) / sizeof(LLongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &LLongCases[i];
+        wchar_t Wide[128];
+        wchar_t *WEnd = NULL;
+        long long Result;
+        int Error;
+        size_t j;
+
+        for (j = 0; Case->Text[j] != 0 && j < 120; ++j)
+            Wide[j] = (unsigned char)Case->Text[j];
+        Wide[j] = 0;
+
+        errno = 0;
+        Result = wcstoll(Wide, &WEnd, Case->Base);
+        Error = errno;
+        ok((unsigned long long)Result == (unsigned long long)Case->Value,
+           "%s wcstoll value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+        ok(Error == Case->Error, "%s wcstoll errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(WEnd == Wide + Case->End, "%s wcstoll end %d expected %d\n",
+           Case->Name, (int)(WEnd - Wide), Case->End);
+    }
+}
+
 static void Runstrtoull(void)
 {
     size_t i;
@@ -208,10 +295,43 @@ static void Runstrtoull(void)
     }
 }
 
+static void Runwcstoull(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(ULLongCases) / sizeof(ULLongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &ULLongCases[i];
+        wchar_t Wide[128];
+        wchar_t *WEnd = NULL;
+        unsigned long long Result;
+        int Error;
+        size_t j;
+
+        for (j = 0; Case->Text[j] != 0 && j < 120; ++j)
+            Wide[j] = (unsigned char)Case->Text[j];
+        Wide[j] = 0;
+
+        errno = 0;
+        Result = wcstoull(Wide, &WEnd, Case->Base);
+        Error = errno;
+        ok((unsigned long long)Result == (unsigned long long)Case->Value,
+           "%s wcstoull value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+        ok(Error == Case->Error, "%s wcstoull errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(WEnd == Wide + Case->End, "%s wcstoull end %d expected %d\n",
+           Case->Name, (int)(WEnd - Wide), Case->End);
+    }
+}
+
 START_TEST(strtoi_boundary)
 {
     Runstrtol();
+    Runwcstol();
     Runstrtoul();
+    Runwcstoul();
     Runstrtoll();
+    Runwcstoll();
     Runstrtoull();
+    Runwcstoull();
 }
