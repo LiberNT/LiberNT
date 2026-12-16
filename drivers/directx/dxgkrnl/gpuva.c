@@ -2306,7 +2306,7 @@ GpuVaExecutePageTableBatch(
  * destroyed at process teardown and the caller owns the process, so dropping
  * the lock around each placement cannot free the table underneath it.
  *
- * IRQL: PASSIVE_LEVEL, GpuVaLock NOT held.
+ * IRQL: PASSIVE_LEVEL, PageTableFlushMutex held, GpuVaLock NOT held.
  */
 NTSTATUS
 DxgkGpuVaPlacePendingPageTables(
@@ -7253,9 +7253,15 @@ DxgkGpuVaPreparePageTable(
     Status = GpuVaEnsureRootPageTable(Process);
     ExReleaseFastMutex(&Process->GpuVaLock);
     if (NT_SUCCESS(Status))
+        Status = GpuVaBeginFlush(Process);
+    if (NT_SUCCESS(Status))
+    {
         Status = DxgkGpuVaPlacePendingPageTables(Adapter,
                                                  Process,
                                                  MiniportDeviceHandle);
+        KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
+        DxgkEndKmdTransaction(Adapter);
+    }
     if (NT_SUCCESS(Status) && !DxgkGpuVaPageTableReady(Adapter, Process))
         Status = STATUS_INTERNAL_ERROR;
     return Status;
