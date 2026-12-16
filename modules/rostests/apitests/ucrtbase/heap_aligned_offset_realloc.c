@@ -71,20 +71,24 @@ static void RunNullRows(void)
     {
         void *Result;
         int Error;
+        unsigned Handler;
+        size_t Alignment;
+        size_t MSize;
 
         ResetHeapState();
         Result = _aligned_offset_realloc(NULL, NullRows[Index].Size,
                                          NullRows[Index].Alignment, NullRows[Index].Offset);
         Error = errno;
+        Handler = HandlerCalls;
+        Alignment = Result ? OffsetAlignmentRemainder(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 9999;
+        MSize = Result ? _aligned_msize(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 9999;
         ok((Result != NULL) == NullRows[Index].NonNull &&
            Error == NullRows[Index].Error &&
-           HandlerCalls == NullRows[Index].Handler &&
-           (Result ? OffsetAlignmentRemainder(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 0) == 0 &&
-           (Result ? _aligned_msize(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 9999) == NullRows[Index].MSize,
+           Handler == NullRows[Index].Handler &&
+           (Result ? Alignment : 0) == 0 &&
+           MSize == NullRows[Index].MSize,
            "null row %Iu result %p error %d handler %u alignment %Iu msize %Iu\n",
-           Index, Result, Error, HandlerCalls,
-           Result ? OffsetAlignmentRemainder(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 9999,
-           Result ? _aligned_msize(Result, NullRows[Index].Alignment, NullRows[Index].Offset) : 9999);
+           Index, Result, Error, Handler, Alignment, MSize);
         _aligned_free(Result);
     }
 }
@@ -113,6 +117,10 @@ static void RunReallocRows(void)
         void *Original = _aligned_offset_malloc(17, 16, 3);
         void *Result;
         int Error;
+        unsigned Handler;
+        size_t Preserved;
+        size_t Alignment;
+        size_t MSize;
 
         ok(Original != NULL, "realloc row %Iu input allocation failed\n", Index);
         if (!Original)
@@ -122,17 +130,19 @@ static void RunReallocRows(void)
         Result = _aligned_offset_realloc(Original, ReallocRows[Index].Size,
                                          ReallocRows[Index].Alignment, ReallocRows[Index].Offset);
         Error = errno;
+        Handler = HandlerCalls;
+        Preserved = Result ? CountHeapFilled(Result, ReallocRows[Index].Preserve)
+                           : CountHeapFilled(Original, ReallocRows[Index].Preserve);
+        Alignment = Result ? OffsetAlignmentRemainder(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
+        MSize = Result ? _aligned_msize(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
         ok((Result != NULL) == ReallocRows[Index].NonNull &&
            Error == ReallocRows[Index].Error &&
-           HandlerCalls == ReallocRows[Index].Handler &&
-           (Result ? CountHeapFilled(Result, ReallocRows[Index].Preserve) : CountHeapFilled(Original, ReallocRows[Index].Preserve)) == ReallocRows[Index].Preserve &&
-           (Result ? OffsetAlignmentRemainder(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 0) == 0 &&
-           (Result ? _aligned_msize(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999) == ReallocRows[Index].MSize,
+           Handler == ReallocRows[Index].Handler &&
+           Preserved == ReallocRows[Index].Preserve &&
+           (Result ? Alignment : 0) == 0 &&
+           MSize == ReallocRows[Index].MSize,
            "realloc row %Iu result %p error %d handler %u preserve %Iu alignment %Iu msize %Iu\n",
-           Index, Result, Error, HandlerCalls,
-           Result ? CountHeapFilled(Result, ReallocRows[Index].Preserve) : CountHeapFilled(Original, ReallocRows[Index].Preserve),
-           Result ? OffsetAlignmentRemainder(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999,
-           Result ? _aligned_msize(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999);
+           Index, Result, Error, Handler, Preserved, Alignment, MSize);
         if (Result)
             _aligned_free(Result);
         else
@@ -145,6 +155,7 @@ static void RunZeroSize(void)
     void *Original = _aligned_offset_malloc(17, 16, 3);
     void *Result;
     int Error;
+    unsigned Handler;
 
     ok(Original != NULL, "zero-size input allocation failed\n");
     if (!Original)
@@ -153,8 +164,9 @@ static void RunZeroSize(void)
     ResetHeapState();
     Result = _aligned_offset_realloc(Original, 0, 16, 3);
     Error = errno;
-    ok(Result == NULL && Error == 7 && HandlerCalls == 0,
-       "zero-size realloc result %p error %d handler %u\n", Result, Error, HandlerCalls);
+    Handler = HandlerCalls;
+    ok(Result == NULL && Error == 7 && Handler == 0,
+       "zero-size realloc result %p error %d handler %u\n", Result, Error, Handler);
 }
 
 START_TEST(heap_aligned_offset_realloc)
