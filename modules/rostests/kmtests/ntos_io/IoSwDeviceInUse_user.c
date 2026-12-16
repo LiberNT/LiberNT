@@ -108,7 +108,7 @@ static ULONG CountRootChildren(VOID)
     return Found;
 }
 
-static HANDLE OpenInterface(VOID)
+static HANDLE OpenInterfaceFor(DWORD Access, DWORD Flags)
 {
     BYTE Buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + MAX_PATH * sizeof(WCHAR)];
     PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail = (PSP_DEVICE_INTERFACE_DETAIL_DATA_W)Buffer;
@@ -123,11 +123,16 @@ static HANDLE OpenInterface(VOID)
     {
         Detail->cbSize = sizeof(*Detail);
         if (SetupDiGetDeviceInterfaceDetailW(Devices, &Interface, Detail, sizeof(Buffer), NULL, NULL))
-            File = CreateFileW(Detail->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0,
-                               NULL);
+            File = CreateFileW(Detail->DevicePath, Access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                               Flags, NULL);
     }
     SetupDiDestroyDeviceInfoList(Devices);
     return File;
+}
+
+static HANDLE OpenInterface(VOID)
+{
+    return OpenInterfaceFor(0, 0);
 }
 
 static BOOL WaitForInterface(HANDLE *File)
@@ -435,5 +440,98 @@ START_TEST(IoSwDeviceUninstallInUse)
         SwDeviceClose(Device);
     ok(WaitChildren(0), "%lu device nodes after the last close\n", CountRootChildren());
     Uninstall();
+    CloseHandle(Created.Event);
+}
+
+typedef struct _PENDING_READ
+{
+    HANDLE Closed;
+    HANDLE Exit;
+    OVERLAPPED Overlapped;
+    BYTE Buffer[16];
+    DWORD Error;
+    BOOL Pending;
+} PENDING_READ, *PPENDING_READ;
+
+static DWORD WINAPI PendingReadThread(PVOID Parameter)
+{
+    PPENDING_READ Read = Parameter;
+    HANDLE File;
+
+    File = OpenInterfaceFor(GENERIC_READ, FILE_FLAG_OVERLAPPED);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        Read->Error = GetLastError();
+        SetEvent(Read->Closed);
+        return 0;
+    }
+    Read->Pending = !ReadFile(File, Read->Buffer, sizeof(Read->Buffer), NULL, &Read->Overlapped);
+    Read->Error = GetLastError();
+    Read->Pending = Read->Pending && Read->Error == ERROR_IO_PENDING;
+    CloseHandle(File);
+    SetEvent(Read->Closed);
+    WaitForSingleObject(Read->Exit, INFINITE);
+    return 0;
+}
+
+/* The read the fixture keeps after its handle is closed is ended by the exit of the thread that issued it */
+START_TEST(IoSwDeviceQueryRemoveClosed)
+{
+    CREATE_RESULT Created = { 0 };
+    PENDING_READ Read = { 0 };
+    HSWDEVICE Device = NULL;
+    HANDLE Thread = NULL;
+    WCHAR VetoName[MAX_PATH];
+    PNP_VETO_TYPE VetoType;
+    DEVINST DevInst;
+    CONFIGRET cr;
+
+    Created.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Read.Closed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Read.Exit = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Read.Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!StartFixture(&Created, &Device))
+        goto Cleanup;
+
+    Thread = CreateThread(NULL, 0, PendingReadThread, &Read, 0, NULL);
+    ok(Thread != NULL, "CreateThread: %lu\n", GetLastError());
+    if (Thread == NULL)
+        goto Cleanup;
+    ok(WaitForSingleObject(Read.Closed, 15000) == WAIT_OBJECT_0, "The reading thread did not close its handle\n");
+    ok(Read.Pending, "The read did not stay pending: %lu\n", Read.Error);
+    if (!Read.Pending)
+        goto Cleanup;
+    ok(WaitForSingleObject(Read.Overlapped.hEvent, 0) == WAIT_TIMEOUT, "The read ended when its handle closed\n");
+
+    cr = CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)TEST_DEVICE_ID, CM_LOCATE_DEVNODE_NORMAL);
+    ok_eq_ulong(cr, (ULONG)CR_SUCCESS);
+    if (cr != CR_SUCCESS)
+        goto Cleanup;
+    VetoType = PNP_VetoTypeUnknown;
+    VetoName[0] = UNICODE_NULL;
+    cr = CM_Query_And_Remove_SubTreeW(DevInst, &VetoType, VetoName, RTL_NUMBER_OF(VetoName),
+                                      CM_REMOVE_UI_NOT_OK | CM_REMOVE_NO_RESTART);
+    ok_eq_ulong(cr, (ULONG)CR_REMOVE_VETOED);
+    ok_eq_int(VetoType, PNP_VetoOutstandingOpen);
+    ok(!_wcsicmp(VetoName, TEST_DEVICE_ID), "Veto name '%ls'\n", VetoName);
+    ok_eq_ulong(ReadValue(L"Removes"), 0UL);
+    CheckStarted();
+
+Cleanup:
+    if (Thread != NULL)
+    {
+        SetEvent(Read.Exit);
+        ok(WaitForSingleObject(Thread, 15000) == WAIT_OBJECT_0, "The reading thread did not end\n");
+        CloseHandle(Thread);
+        if (Read.Pending)
+            ok(WaitForSingleObject(Read.Overlapped.hEvent, 0) == WAIT_OBJECT_0, "The read did not end with its thread\n");
+    }
+    if (Device != NULL)
+        SwDeviceClose(Device);
+    ok(WaitChildren(0), "%lu device nodes after the last close\n", CountRootChildren());
+    Uninstall();
+    CloseHandle(Read.Overlapped.hEvent);
+    CloseHandle(Read.Exit);
+    CloseHandle(Read.Closed);
     CloseHandle(Created.Event);
 }
