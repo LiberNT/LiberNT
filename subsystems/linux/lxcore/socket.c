@@ -1517,7 +1517,7 @@ LxUnixParseControl(
         PLX_CMSGHDR Message = (PLX_CMSGHDR)(Control + Offset);
         ULONG64 DataLength;
 
-        if ((Message->Length < sizeof(LX_CMSGHDR)) || (Offset + Message->Length > Header->ControlLength))
+        if ((Message->Length < sizeof(LX_CMSGHDR)) || (Message->Length > Header->ControlLength - Offset))
         {
             Result = -LX_EINVAL;
             break;
