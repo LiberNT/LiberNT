@@ -17,6 +17,7 @@ import zipfile
 parser = argparse.ArgumentParser()
 parser.add_argument("--root", type=Path, required=True)
 parser.add_argument("--cmake", default="cmake")
+parser.add_argument("--windows-msi", type=Path, help="Only test AppSearch on a built MSI containing all three drivers")
 args = parser.parse_args()
 root = args.root.resolve()
 sys.dont_write_bytecode = True
@@ -27,6 +28,41 @@ import mesa_llvmpipe_msi as msi
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def check_appsearch(package):
+    # Exercise the serialized locator tables with Windows Installer. No
+    # installation actions run and the search stays inside the fixture.
+    import ctypes
+    import itertools
+
+    installer = ctypes.WinDLL("msi")
+    drivers = ("mesa_gallium", "softgpud3d", "softgpud3d12")
+
+    def success(code):
+        if code:
+            raise ctypes.WinError(code)
+
+    for present in itertools.product((False, True), repeat=len(drivers)):
+        with tempfile.TemporaryDirectory() as tmp:
+            for stem, exists in zip(drivers, present):
+                if exists:
+                    (Path(tmp) / (stem + ".dll")).write_bytes(b"image")
+            handle = ctypes.c_uint()
+            # MSIOPENPACKAGEFLAGS_IGNOREMACHINESTATE
+            success(installer.MsiOpenPackageExW(str(package.resolve()), 1, ctypes.byref(handle)))
+            try:
+                success(installer.MsiSetPropertyW(handle, "System64Folder", tmp + "\\"))
+                success(installer.MsiDoActionW(handle, "AppSearch"))
+                for stem, exists in zip(drivers, present):
+                    value = ctypes.create_unicode_buffer(32768)
+                    size = ctypes.c_uint(len(value))
+                    success(installer.MsiGetPropertyW(handle, stem + "_found", value, ctypes.byref(size)))
+                    expected = Path(tmp) / (stem + ".dll") if exists else None
+                    actual = Path(value.value) if value.value else None
+                    check(actual == expected, f"{stem} search returned {actual}, expected {expected}")
+            finally:
+                installer.MsiCloseHandle(handle)
 
 
 def check_registry():
@@ -99,10 +135,14 @@ def check_installer(work, payload):
         raise RuntimeError("MSI revision overflow")
 
     identities = {}
-    drivers = ("softgpud3d.dll", "softgpud3d12.dll")
+    drivers = ("mesa_gallium.dll", "softgpud3d.dll", "softgpud3d12.dll")
 
     def inspect(command, **kwargs):
         if command[0] == "msibuild":
+            if "-i" in command:
+                table = Path(command[command.index("-i") + 1])
+                with table.open(newline="") as stream:
+                    locator[:] = list(csv.reader(stream, delimiter="\t"))
             return
         check(command[0] == "wixl", "Unexpected packaging tool")
         tree = ET.parse(command[-1])
@@ -123,6 +163,7 @@ def check_installer(work, payload):
     for arch in msi.MSI_ARCH:
         for release in ("26.2.2-4", "26.2.2-5"):
             components = {}
+            locator = []
             argv = ["msi", "--zip", str(payload), "--out", str(work), "--arch", arch, "--release", release]
             with patch.object(sys, "argv", argv), patch.object(msi.shutil, "which", return_value=True), \
                  patch.object(msi.subprocess, "run", side_effect=inspect) as run:
@@ -130,15 +171,25 @@ def check_installer(work, payload):
                 queries = [q for call in run.call_args_list if "-q" in call.args[0] for q in call.args[0][3:]]
             check(run.call_count == (3 if arch == "arm64" else 2), arch)
             check(any("AppSearch" in q and "InstallExecuteSequence" in q for q in queries), arch)
+            check(locator[:3] == [
+                ["Signature_", "Parent", "Path", "Depth"],
+                ["s72", "S72", "S255", "I2"],
+                ["DrLocator", "Signature_", "Parent", "Path"],
+            ], "Invalid DrLocator import")
+            check(len(locator) == 3 + len(drivers), "Unexpected directory searches")
             for name in drivers:
                 stem = Path(name).stem
                 check(any("Signature" in q and name in q and stem + "_found" in q for q in queries), name)
-                check(any("[System64Folder]" in q and stem + "_found" in q for q in queries), name)
+                check([stem + "_found", "", "[System64Folder]", "0"] in locator[3:], name)
                 check(any(identities[arch, name] in q and stem + "_owned" in q for q in queries), name)
                 condition = f"NOT {stem}_found OR {stem}_owned"
                 check(any(condition in q and f"'{components[name]}'" in q for q in queries), name)
-    check(len(set(identities.values())) == 2 * len(msi.MSI_ARCH), "Driver component GUID collision")
+    check(len(set(identities.values())) == len(drivers) * len(msi.MSI_ARCH), "Driver component GUID collision")
 
+
+if args.windows_msi:
+    check_appsearch(args.windows_msi)
+    sys.exit(0)
 
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)

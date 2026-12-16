@@ -61,10 +61,26 @@ Mesa or LLVM changes.
 
 Newly generated MSIs install the prebuilt WGL ICD as `mesa_gallium.dll`
 and leave the operating system's BasicRender registrations intact. The
-installer checks `softgpud3d.dll` and `softgpud3d12.dll` independently.
+installer checks `mesa_gallium.dll`, `softgpud3d.dll` and
+`softgpud3d12.dll` independently.
 It preserves existing image drivers and installs missing drivers. Later
 packages use the same per-architecture component IDs to upgrade the files
 they installed. Restart after installation.
+
+On Windows, check a newly built AMD64 MSI containing all three drivers
+from the repository root with 64-bit Python. The test runs Windows Installer
+AppSearch in temporary directories for all eight combinations of existing
+drivers. It does not install the package.
+
+```console
+python submodules/host-tests/buildsys/basicrender-package-test.py --root . --windows-msi path/to/package.msi
+```
+
+For lifecycle testing, use disposable guests and two revisions with distinct
+file contents. Start one guest with only the OpenGL and D3D11 files and
+another with none of the three. Compare hashes after install, upgrade and
+removal. Image files must stay unchanged. Missing files must match each
+installed revision and disappear after removal.
 
 Setup still pins previously published MSIs with the old
 filename. Update the release pins, hashes and Setup detection together when

@@ -38,9 +38,14 @@ def sha256(path):
 def protect_drivers(output, drivers):
     if not drivers:
         return
+    # Windows Installer cannot open the composite DrLocator key emitted by
+    # msibuild CREATE TABLE. Import the standard table as an IDT instead.
+    locator = [
+        "Signature_\tParent\tPath\tDepth",
+        "s72\tS72\tS255\tI2",
+        "DrLocator\tSignature_\tParent\tPath",
+    ]
     queries = [
-        "CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), "
-        "`Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)",
         "CREATE TABLE `CompLocator` (`Signature_` CHAR(72) NOT NULL, `ComponentId` CHAR(38) NOT NULL, "
         "`Type` SHORT PRIMARY KEY `Signature_`)",
         "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('AppSearch', 50)",
@@ -48,15 +53,18 @@ def protect_drivers(output, drivers):
     for name, (ident, guid) in drivers.items():
         found = name.split(".")[0] + "_found"
         owned = name.split(".")[0] + "_owned"
+        locator.append(f"{found}\t\t[System64Folder]\t0")
         queries.extend([
             f"INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('{found}', '{name}')",
-            f"INSERT INTO `DrLocator` (`Signature_`, `Path`, `Depth`) VALUES ('{found}', '[System64Folder]', 0)",
             f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) VALUES ('{owned}', '{{{guid}}}', 1)",
             f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{found}', '{found}')",
             f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{owned}')",
             f"UPDATE `Component` SET `Condition` = 'NOT {found} OR {owned}' WHERE `Component` = '{ident}'",
         ])
-    subprocess.run(["msibuild", str(output), "-q", *queries], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        table = Path(tmp) / "DrLocator.idt"
+        table.write_bytes(("\r\n".join(locator) + "\r\n").encode("ascii"))
+        subprocess.run(["msibuild", str(output), "-i", str(table), "-q", *queries], check=True)
 
 
 def directory_xml(root, path, prefix, win64, components, indent, drivers=None, arch=None):
@@ -72,7 +80,7 @@ def directory_xml(root, path, prefix, win64, components, indent, drivers=None, a
             ident = f"{prefix}{len(components)}"
             components.append(ident)
             guid = "*"
-            if drivers is not None and entry.name in ("softgpud3d.dll", "softgpud3d12.dll"):
+            if drivers is not None and entry.name in ("mesa_gallium.dll", "softgpud3d.dll", "softgpud3d12.dll"):
                 guid = str(uuid.uuid5(UPGRADE_NAMESPACE, arch + "/" + entry.name)).upper()
                 drivers[entry.name] = (ident, guid)
             lines.append(f'{indent}<Component Id="{ident}" Guid="{guid}" Win64="{win64}">'
