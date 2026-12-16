@@ -3,6 +3,13 @@
  * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     Tests for SymGetSymbolFileW/SymGetSymbolFile
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ *
+ * Expectations are black-boxed against Windows 11 (10.0.26300): the search
+ * consults only the debug record path and the effective symbol path, never
+ * the image directory implicitly; on success SymbolFile receives the fully
+ * qualified path of the located file and DbgFile is not written at all -
+ * the Microsoft documentation implies the opposite outputs, but the observed
+ * behavior is what consumers (e.g. DynamoRIO drsyms) rely on.
  */
 
 #include <apitest.h>
@@ -58,59 +65,82 @@ static BOOL wide_ends_with(PCWSTR str, PCWSTR suffix)
     return len >= slen && !wcscmp(str + len - slen, suffix);
 }
 
-static void test_sfImage(PCWSTR DllPathW)
+static void fill_cc(PWSTR buff, size_t cch)
+{
+    memset(buff, 0xcc, cch * sizeof(WCHAR));
+}
+
+static void test_sfImage(PCWSTR TmpDirW, PCWSTR DllPathW)
 {
     WCHAR SymbolFile[MAX_PATH * 2], DbgFile[MAX_PATH * 2];
-    DWORD Exc;
+    DWORD Exc, Err;
     BOOL Ret;
 
-    memset(SymbolFile, 0xcc, sizeof(SymbolFile));
-    memset(DbgFile, 0xcc, sizeof(DbgFile));
+    /* NULL path: uffs.dll is not in the default symbol path, so the search
+     * must fail even though the image itself exists (Windows 11: ERROR_FILE_NOT_FOUND) */
+    fill_cc(SymbolFile, _countof(SymbolFile));
+    fill_cc(DbgFile, _countof(DbgFile));
+    SetLastError(ERROR_SUCCESS);
     Ret = call_SymGetSymbolFileW(GetCurrentProcess(), NULL, DllPathW, sfImage,
+                                 SymbolFile, _countof(SymbolFile),
+                                 DbgFile, _countof(DbgFile), &Exc);
+    Err = GetLastError();
+    ok(Exc == 0, "sfImage NULL path: exception 0x%lx\n", Exc);
+    ok(Ret == FALSE, "sfImage NULL path: succeeded unexpectedly\n");
+    ok(Err == ERROR_FILE_NOT_FOUND, "sfImage NULL path: error %lu\n", Err);
+
+    /* Explicit path containing the image: found, full path in SymbolFile,
+     * empty DbgFile */
+    fill_cc(SymbolFile, _countof(SymbolFile));
+    fill_cc(DbgFile, _countof(DbgFile));
+    Ret = call_SymGetSymbolFileW(GetCurrentProcess(), TmpDirW, DllPathW, sfImage,
                                  SymbolFile, _countof(SymbolFile),
                                  DbgFile, _countof(DbgFile), &Exc);
     ok(Exc == 0, "sfImage: exception 0x%lx\n", Exc);
     ok(Ret == TRUE, "sfImage: failed, error %lu\n", GetLastError());
     if (Ret)
     {
-        ok(!wcscmp(SymbolFile, L"uffs.dll"), "sfImage: SymbolFile is %ls\n", SymbolFile);
-        ok(wide_ends_with(DbgFile, L"uffs.dll"), "sfImage: DbgFile is %ls\n", DbgFile);
-        ok(GetFileAttributesW(DbgFile) != INVALID_FILE_ATTRIBUTES,
-           "sfImage: DbgFile %ls does not exist\n", DbgFile);
+        ok(wide_ends_with(SymbolFile, L"uffs.dll"), "sfImage: SymbolFile is %ls\n", SymbolFile);
+        ok(wcschr(SymbolFile, L'\\') != NULL, "sfImage: SymbolFile is not a path: %ls\n", SymbolFile);
+        ok((unsigned short)DbgFile[0] == 0xcccc, "sfImage: DbgFile was written: %ls\n", DbgFile);
     }
 }
 
 static void test_sfPdb(PCWSTR TmpDirW, PCWSTR DllPathW)
 {
     WCHAR SymbolFile[MAX_PATH * 2], DbgFile[MAX_PATH * 2];
+    WCHAR Exact[MAX_PATH * 2];
     DWORD Exc;
+    size_t need;
     BOOL Ret;
 
-    memset(SymbolFile, 0xcc, sizeof(SymbolFile));
-    memset(DbgFile, 0xcc, sizeof(DbgFile));
+    fill_cc(SymbolFile, _countof(SymbolFile));
+    fill_cc(DbgFile, _countof(DbgFile));
     Ret = call_SymGetSymbolFileW(GetCurrentProcess(), TmpDirW, DllPathW, sfPdb,
                                  SymbolFile, _countof(SymbolFile),
                                  DbgFile, _countof(DbgFile), &Exc);
     ok(Exc == 0, "sfPdb: exception 0x%lx\n", Exc);
     ok(Ret == TRUE, "sfPdb: failed, error %lu\n", GetLastError());
-    if (Ret)
-    {
-        ok(!wcscmp(SymbolFile, L"uffs.pdb"), "sfPdb: SymbolFile is %ls\n", SymbolFile);
-        ok(wide_ends_with(DbgFile, L"uffs.pdb"), "sfPdb: DbgFile is %ls\n", DbgFile);
-        ok(GetFileAttributesW(DbgFile) != INVALID_FILE_ATTRIBUTES,
-           "sfPdb: DbgFile %ls does not exist\n", DbgFile);
-    }
+    if (!Ret)
+        return;
 
-    /* Boundary: a buffer exactly large enough for the file name must still work */
-    memset(SymbolFile, 0xcc, sizeof(SymbolFile));
-    memset(DbgFile, 0xcc, sizeof(DbgFile));
+    ok(wide_ends_with(SymbolFile, L"uffs.pdb"), "sfPdb: SymbolFile is %ls\n", SymbolFile);
+    ok(wcschr(SymbolFile, L'\\') != NULL, "sfPdb: SymbolFile is not a path: %ls\n", SymbolFile);
+    ok((unsigned short)DbgFile[0] == 0xcccc, "sfPdb: DbgFile was written: %ls\n", DbgFile);
+    ok(GetFileAttributesW(SymbolFile) != INVALID_FILE_ATTRIBUTES,
+       "sfPdb: %ls does not exist\n", SymbolFile);
+
+    /* Boundary: a buffer exactly large enough for the reported string */
+    need = wcslen(SymbolFile) + 1;
+    fill_cc(Exact, _countof(Exact));
+    fill_cc(DbgFile, _countof(DbgFile));
     Ret = call_SymGetSymbolFileW(GetCurrentProcess(), TmpDirW, DllPathW, sfPdb,
-                                 SymbolFile, wcslen(L"uffs.pdb") + 1,
+                                 Exact, need,
                                  DbgFile, _countof(DbgFile), &Exc);
     ok(Exc == 0, "sfPdb exact buffer: exception 0x%lx\n", Exc);
     ok(Ret == TRUE, "sfPdb exact buffer: failed, error %lu\n", GetLastError());
     if (Ret)
-        ok(!wcscmp(SymbolFile, L"uffs.pdb"), "sfPdb exact buffer: SymbolFile is %ls\n", SymbolFile);
+        ok(!wcscmp(Exact, SymbolFile), "sfPdb exact buffer: got %ls\n", Exact);
 }
 
 static void test_negative(void)
@@ -126,6 +156,14 @@ static void test_negative(void)
                                  DbgFile, _countof(DbgFile), &Exc);
     ok(Exc == 0, "missing image: exception 0x%lx\n", Exc);
     ok(Ret == FALSE, "missing image: succeeded unexpectedly\n");
+
+    /* sfMpd is reserved and must be rejected */
+    Ret = call_SymGetSymbolFileW(GetCurrentProcess(), NULL,
+                                 L"X:\\no\\such\\image\\here.dll", sfMpd,
+                                 SymbolFile, _countof(SymbolFile),
+                                 DbgFile, _countof(DbgFile), &Exc);
+    ok(Exc == 0, "sfMpd: exception 0x%lx\n", Exc);
+    ok(Ret == FALSE, "sfMpd: succeeded unexpectedly\n");
 }
 
 START_TEST(SymGetSymbolFile)
@@ -158,7 +196,7 @@ START_TEST(SymGetSymbolFile)
         return;
     }
 
-    test_sfImage(DllPathW);
+    test_sfImage(TmpDirW, DllPathW);
     test_sfPdb(TmpDirW, DllPathW);
     test_negative();
 

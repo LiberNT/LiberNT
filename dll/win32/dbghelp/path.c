@@ -154,9 +154,12 @@ HANDLE WINAPI FindExecutableImage(PCSTR FileName, PCSTR SymbolPath, PSTR ImageFi
  * a stub.  dbghelp consumers such as DynamoRIO drsyms call it to locate the
  * PDB of a module (drsym_module_has_symbols); with the stub the call raises
  * EXCEPTION_WINE_STUB and kills the calling application.
- * Behavior follows the Microsoft documentation: locate the symbol file for
- * the image in the effective symbol path and report TRUE only when a
- * validated match exists.
+ * Behavior matches Windows 11 as observed in black-box runs: the search only
+ * consults the debug record path as-is and the effective symbol path elements
+ * (no implicit image directory fallback), and on success SymbolFile receives
+ * the fully qualified path of the located file while DbgFile stays empty -
+ * the documentation implies the opposite outputs, which the drsyms consumer
+ * also notes in its own comments.
  */
 
 static BOOL symgetsym_validate_pdb(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want)
@@ -207,7 +210,7 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
     struct process *pcs;
     SYMSRV_INDEX_INFOW info;
     WCHAR found[MAX_PATH];
-    const WCHAR *searchPath, *ptr, *filename;
+    const WCHAR *searchPath, *filename;
     BOOL validate, located = FALSE;
 
     TRACE("(%p %s %s %lu %p %Iu %p %Iu)\n", hProcess, debugstr_w(SymPath),
@@ -218,19 +221,7 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (Type == sfImage)
-    {
-        /* the image itself is the symbol file: it only has to exist */
-        if (GetFileAttributesW(ImageFile) == INVALID_FILE_ATTRIBUTES)
-        {
-            SetLastError(ERROR_FILE_NOT_FOUND);
-            return FALSE;
-        }
-        if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, file_name(ImageFile), cSymbolFile);
-        if (DbgFile && cDbgFile) lstrcpynW(DbgFile, ImageFile, cDbgFile);
-        return TRUE;
-    }
-    if (Type != sfPdb && Type != sfDbg)
+    if (Type != sfImage && Type != sfPdb && Type != sfDbg)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -250,23 +241,33 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
     }
     else searchPath = SymPath;
 
-    memset(&info, 0, sizeof(info));
-    info.sizeofstruct = sizeof(info);
-    if (!SymSrvGetFileIndexInfoW(ImageFile, &info, 0))
-        return FALSE; /* last error set by SymSrvGetFileIndexInfoW */
-
-    filename = (Type == sfPdb) ? info.pdbfile : info.dbgfile;
-    if (!filename[0])
+    if (Type == sfImage)
     {
-        SetLastError(ERROR_FILE_NOT_FOUND);
-        return FALSE;
+        /* there is no debug record to consult: the image base name is
+         * searched in the effective symbol path only */
+        filename = ImageFile;
+        validate = FALSE;
     }
-    validate = (Type == sfPdb);
+    else
+    {
+        memset(&info, 0, sizeof(info));
+        info.sizeofstruct = sizeof(info);
+        if (!SymSrvGetFileIndexInfoW(ImageFile, &info, 0))
+            return FALSE; /* last error set by SymSrvGetFileIndexInfoW */
 
-    /* the debug record often carries the full original build path: try it as-is */
-    located = symgetsym_try_candidate(filename, &info, validate, found, ARRAY_SIZE(found));
+        filename = (Type == sfPdb) ? info.pdbfile : info.dbgfile;
+        if (!filename[0])
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return FALSE;
+        }
+        validate = (Type == sfPdb);
 
-    /* then each element of the effective symbol path, with the bare file name */
+        /* the debug record often carries the full original build path: try it as-is */
+        located = symgetsym_try_candidate(filename, &info, validate, found, ARRAY_SIZE(found));
+    }
+
+    /* each element of the effective symbol path, with the bare file name */
     while (!located && searchPath)
     {
         const WCHAR *end = wcschr(searchPath, L';');
@@ -278,23 +279,15 @@ BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile,
         searchPath = end ? end + 1 : NULL;
     }
 
-    /* finally the directory of the image file itself */
-    if (!located)
-    {
-        ptr = ImageFile + wcslen(ImageFile);
-        while (ptr > ImageFile && !is_sep(ptr[-1])) ptr--;
-        if (ptr > ImageFile)
-            located = symgetsym_search_dir(ImageFile, ptr - ImageFile, file_name(filename),
-                                           &info, validate, found, ARRAY_SIZE(found));
-    }
-
     if (!located)
     {
         SetLastError(ERROR_FILE_NOT_FOUND);
         return FALSE;
     }
-    if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, file_name(found), cSymbolFile);
-    if (DbgFile && cDbgFile) lstrcpynW(DbgFile, found, cDbgFile);
+    /* Windows 11 reports the fully qualified path in SymbolFile and does not
+     * write DbgFile at all, the documentation implies the opposite outputs
+     * (black-box run of the dbghelp apitest on 10.0.26300) */
+    if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, found, cSymbolFile);
     return TRUE;
 }
 
