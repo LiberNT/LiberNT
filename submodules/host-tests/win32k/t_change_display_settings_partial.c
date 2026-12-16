@@ -194,12 +194,12 @@ int main(void)
     dm.dmDisplayFrequency = 120;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
     HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL,
-                   "DM_DISPLAYFREQUENCY=120 alone returned %ld, expected DISP_CHANGE_SUCCESSFUL", Result);
+                   "DM_DISPLAYFREQUENCY=120 alone returned %d, expected DISP_CHANGE_SUCCESSFUL", (int)Result);
     HOST_CHECK_MSG(LastProbedMode.dmPelsWidth == 1920 && LastProbedMode.dmPelsHeight == 1080 &&
                    LastProbedMode.dmBitsPerPel == 32 && LastProbedMode.dmDisplayFrequency == 120,
-                   "DM_DISPLAYFREQUENCY=120 probed %lux%lu %lubpp %luHz",
-                   LastProbedMode.dmPelsWidth, LastProbedMode.dmPelsHeight,
-                   LastProbedMode.dmBitsPerPel, LastProbedMode.dmDisplayFrequency);
+                   "DM_DISPLAYFREQUENCY=120 probed %ux%u %ubpp %uHz",
+                   (unsigned int)LastProbedMode.dmPelsWidth, (unsigned int)LastProbedMode.dmPelsHeight,
+                   (unsigned int)LastProbedMode.dmBitsPerPel, (unsigned int)LastProbedMode.dmDisplayFrequency);
 
     /* Unflagged bogus width/height must be ignored when only DM_DISPLAYFREQUENCY is set */
     RtlZeroMemory(&dm, sizeof(dm));
@@ -210,7 +210,7 @@ int main(void)
     dm.dmDisplayFrequency = 60;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
     HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL,
-                   "DM_DISPLAYFREQUENCY=60 with unflagged 1x1 returned %ld", Result);
+                   "DM_DISPLAYFREQUENCY=60 with unflagged 1x1 returned %d", (int)Result);
 
     /* Individual valid fields and dmFields == 0 all succeed on Windows 11 */
     RtlZeroMemory(&dm, sizeof(dm));
@@ -218,27 +218,27 @@ int main(void)
     dm.dmFields = DM_BITSPERPEL;
     dm.dmBitsPerPel = 32;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_BITSPERPEL=32 alone returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_BITSPERPEL=32 alone returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_PELSWIDTH;
     dm.dmPelsWidth = 1920;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSWIDTH=1920 alone returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSWIDTH=1920 alone returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_PELSHEIGHT;
     dm.dmPelsHeight = 1080;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSHEIGHT=1080 alone returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "DM_PELSHEIGHT=1080 alone returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = 0;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "dmFields=0 returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "dmFields=0 returned %d", (int)Result);
 
     /* Explicitly flagged zero values return DISP_CHANGE_BADMODE on Windows 11 */
     RtlZeroMemory(&dm, sizeof(dm));
@@ -246,28 +246,28 @@ int main(void)
     dm.dmFields = DM_DISPLAYFREQUENCY;
     dm.dmDisplayFrequency = 0;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_DISPLAYFREQUENCY=0 returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_DISPLAYFREQUENCY=0 returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_PELSWIDTH;
     dm.dmPelsWidth = 0;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_PELSWIDTH=0 returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_PELSWIDTH=0 returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_PELSHEIGHT;
     dm.dmPelsHeight = 0;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_PELSHEIGHT=0 returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_PELSHEIGHT=0 returned %d", (int)Result);
 
     RtlZeroMemory(&dm, sizeof(dm));
     dm.dmSize = sizeof(dm);
     dm.dmFields = DM_BITSPERPEL;
     dm.dmBitsPerPel = 0;
     Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
-    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_BITSPERPEL=0 returned %ld", Result);
+    HOST_CHECK_MSG(Result == DISP_CHANGE_BADMODE, "DM_BITSPERPEL=0 returned %d", (int)Result);
 
     /* Multi-monitor: zeroed width/height with only DM_DISPLAYFREQUENCY must probe the secondary display's own size */
     InitMockState(2);
@@ -278,11 +278,12 @@ int main(void)
     dm.dmDisplayFrequency = 144;
     Result = UserChangeDisplaySettings(&SecondaryName, &dm, CDS_TEST, NULL);
     HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL,
-                   "Secondary display DM_DISPLAYFREQUENCY=144 returned %ld", Result);
+                   "Secondary display DM_DISPLAYFREQUENCY=144 returned %d", (int)Result);
     HOST_CHECK_MSG(ProbeCount == 1 && LastProbedMode.dmPelsWidth == 2560 &&
                    LastProbedMode.dmPelsHeight == 1440 && LastProbedMode.dmDisplayFrequency == 144,
-                   "Secondary display DM_DISPLAYFREQUENCY=144 was not probed as 2560x1440@144Hz (probes=%d, %lux%lu@%luHz)",
-                   ProbeCount, LastProbedMode.dmPelsWidth, LastProbedMode.dmPelsHeight, LastProbedMode.dmDisplayFrequency);
+                   "Secondary display DM_DISPLAYFREQUENCY=144 was not probed as 2560x1440@144Hz (probes=%u, %ux%u@%uHz)",
+                   (unsigned int)ProbeCount, (unsigned int)LastProbedMode.dmPelsWidth,
+                   (unsigned int)LastProbedMode.dmPelsHeight, (unsigned int)LastProbedMode.dmDisplayFrequency);
 
     return HOST_CHECK_DONE();
 }
