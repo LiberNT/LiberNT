@@ -4,6 +4,7 @@
 
 extern void func_CommReadTimeout(void);
 extern void func_MapViewOfFile3(void);
+extern void func_OfferVirtualMemory(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
 extern void func_ExportForwarders(void);
@@ -89,6 +90,7 @@ extern void func_ProcessIdToSessionId(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
 extern void func_PipeZeroLengthRead(void);
+extern void func_WaitNamedPipeName(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -166,10 +168,13 @@ extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
+extern void func_PriorityBoost(void);
 extern void func_ProcessWorkingSetSize(void);
 extern void func_RemoteThreadInit(void);
 extern void func_SandboxLaunch(void);
 extern void func_SecurityBaseApis(void);
+extern void func_SignaturePolicyCatalog(void);
+extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
@@ -275,6 +280,7 @@ extern void func_YieldStealSwitch(void);
 extern void func_ThreadPowerThrottling(void);
 extern void func_ThreadPreferredUILanguages(void);
 extern void func_TimeZoneKeepsTime(void);
+extern void func_TimeZoneKeyNameType(void);
 extern void func_FileTimeOrdering(void);
 extern void func_CalendarInfoOutput(void);
 extern void func_LocalFileTimeConversion(void);
@@ -321,6 +327,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
     { "ApiSetHosts", func_ApiSetHosts },
@@ -407,6 +414,7 @@ const struct test winetest_testlist[] =
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
+    { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
@@ -481,6 +489,8 @@ const struct test winetest_testlist[] =
     { "LoadLibraryExW",              func_LoadLibraryExW },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
+    { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
+    { "SignaturePolicyNested",         func_SignaturePolicyNested },
     { "SystemImageCatalog",            func_SystemImageCatalog },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },
@@ -489,6 +499,7 @@ const struct test winetest_testlist[] =
     { "QuantumRoundRobin",           func_QuantumRoundRobin },
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
+    { "PriorityBoost",               func_PriorityBoost },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
     { "RemoteThreadInit",            func_RemoteThreadInit },
     { "SandboxLaunch",               func_SandboxLaunch },
@@ -590,6 +601,7 @@ const struct test winetest_testlist[] =
     { "ThreadPowerThrottling",       func_ThreadPowerThrottling },
     { "ThreadPreferredUILanguages",  func_ThreadPreferredUILanguages },
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
+    { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
     { "FileTimeOrdering",             func_FileTimeOrdering },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },

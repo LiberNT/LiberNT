@@ -14,6 +14,7 @@ list(APPEND SOURCE
     installer.cpp
     main.cpp
     manifest.cpp
+    opqueue.cpp
     portable.cpp
     source.cpp
     source_trust.cpp
@@ -23,7 +24,19 @@ list(APPEND SOURCE
 
 add_rc_deps(lntget.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/lntget.ico
-    ${CMAKE_CURRENT_SOURCE_DIR}/res/ICON-SOURCE.txt)
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/ICON-SOURCE.txt
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/home.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/browse.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/installed.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/queue.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/about.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/refresh.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/search.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/back.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/minimize.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/maximize.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/restore.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/res/close.ico)
 add_executable(lntget ${SOURCE} lntget.rc)
 set_property(TARGET lntget PROPERTY CXX_STANDARD 17)
 set_property(TARGET lntget PROPERTY CXX_STANDARD_REQUIRED ON)
