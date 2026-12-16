@@ -61,6 +61,7 @@ option(HOST_TEST_FASTFAT "Build native FAT file system driver tests" ON)
 option(HOST_TEST_WDFLDR "Build native WDF loader tests" ON)
 option(HOST_TEST_VIDEOPRT "Build native video port tests" ON)
 option(HOST_TEST_MMIXER "Build native mixer library tests" ON)
+option(HOST_TEST_HDAUDIO "Build native HD Audio driver tests" ON)
 option(HOST_TEST_NETIO "Build native network I/O tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
@@ -180,6 +181,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_VIDEOPRT)
     add_subdirectory(videoprt)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_HDAUDIO)
+    add_subdirectory(hdacodec)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMIXER)
