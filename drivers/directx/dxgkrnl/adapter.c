@@ -1510,17 +1510,42 @@ DxgkpStartStopScreen(
     (VOID)InbvSetDisplayWriteRoutine(DxgkpStopScreenWrite);
 }
 
+typedef struct _DXGKP_SYSTEM_DISPLAY_REQUEST
+{
+    PDXGKDDI_SYSTEM_DISPLAY_ENABLE PfnEnable;
+    PVOID MiniportDeviceContext;
+    UINT Width;
+    UINT Height;
+} DXGKP_SYSTEM_DISPLAY_REQUEST, *PDXGKP_SYSTEM_DISPLAY_REQUEST;
+
+static NTSTATUS
+NTAPI
+DxgkpEnableSystemDisplayTarget(
+    _In_ PVOID Context,
+    _In_ ULONG TargetId)
+{
+    PDXGKP_SYSTEM_DISPLAY_REQUEST Request = Context;
+    DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS Flags;
+    D3DDDIFORMAT ColorFormat = D3DDDIFMT_UNKNOWN;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Flags, sizeof(Flags));
+    Request->Width = 0;
+    Request->Height = 0;
+    Status = Request->PfnEnable(Request->MiniportDeviceContext, TargetId, &Flags,
+                                &Request->Width, &Request->Height, &ColorFormat);
+    DXGKRNL_WARN("DxgkpEnableSystemDisplayTarget: target %lu returned 0x%08lX, %ux%u\n",
+                 TargetId, Status, Request->Width, Request->Height);
+    return Status;
+}
+
 static VOID
 DxgkpEnableSystemDisplay(VOID)
 {
     PDXGKRNL_ADAPTER Owner;
-    PDXGKDDI_SYSTEM_DISPLAY_ENABLE PfnEnable;
+    DXGKP_SYSTEM_DISPLAY_REQUEST Request;
     PDXGKDDI_SYSTEM_DISPLAY_WRITE PfnWrite;
-    DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS Flags;
     NTSTATUS Status;
-    UINT Width = 0;
-    UINT Height = 0;
-    D3DDDIFORMAT ColorFormat = D3DDDIFMT_UNKNOWN;
     KIRQL CurrentIrql;
     KIRQL OldIrql = PASSIVE_LEVEL;
     BOOLEAN LockAtDpcLevel;
@@ -1541,15 +1566,19 @@ DxgkpEnableSystemDisplay(VOID)
     if (Owner == NULL || Owner->State != DxgkAdapterStateStarted || Owner->MiniportContext == NULL)
         goto ReleaseLock;
 
-    PfnEnable = DXGK_CB(Owner, DxgkDdiSystemDisplayEnable);
-    if (PfnEnable == NULL)
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.PfnEnable = DXGK_CB(Owner, DxgkDdiSystemDisplayEnable);
+    Request.MiniportDeviceContext = Owner->MiniportDeviceContext;
+    if (Request.PfnEnable == NULL)
         goto ReleaseLock;
 
-    RtlZeroMemory(&Flags, sizeof(Flags));
-    Status = PfnEnable(Owner->MiniportDeviceContext, 0, &Flags, &Width, &Height, &ColorFormat);
+    Status = DxgkStopScreenCoreEnable(Owner->CommittedTargetIds,
+                                      min(Owner->CommittedTargetCount, RTL_NUMBER_OF(Owner->CommittedTargetIds)),
+                                      DxgkpEnableSystemDisplayTarget,
+                                      &Request);
     PfnWrite = DXGK_CB(Owner, DxgkDdiSystemDisplayWrite);
     if (NT_SUCCESS(Status) && PfnWrite != NULL)
-        DxgkpStartStopScreen(Owner->MiniportDeviceContext, PfnWrite, Width, Height);
+        DxgkpStartStopScreen(Owner->MiniportDeviceContext, PfnWrite, Request.Width, Request.Height);
 
 ReleaseLock:
     if (LockAtDpcLevel)
