@@ -9,6 +9,7 @@ cmake_minimum_required(VERSION 3.16)
 project(reactos_host_tests LANGUAGES C)
 include(CTest)
 get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+include(hostwdk/hostwdk.cmake)
 
 if(BUILD_TESTING)
     add_subdirectory(audio)

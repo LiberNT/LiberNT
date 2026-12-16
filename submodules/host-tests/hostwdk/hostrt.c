@@ -1,0 +1,1509 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Weak default kernel routines for host tests; a test, or the source it includes, replaces any of them
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <ntifs.h>
+#include <hostrt.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define WEAK __attribute__((weak))
+
+KUSER_SHARED_DATA HostSharedUserData;
+BOOLEAN KdDebuggerEnabled WEAK, KdDebuggerNotPresent WEAK = TRUE;
+volatile CCHAR KeNumberProcessors WEAK = 1;
+ULONG NtGlobalFlag WEAK;
+KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
+PEPROCESS PsInitialSystemProcess WEAK;
+POBJECT_TYPE *IoFileObjectType WEAK, *ExEventObjectType WEAK, *ExSemaphoreObjectType WEAK, *PsThreadType WEAK, *PsProcessType WEAK, *IoDeviceObjectType WEAK, *IoDriverObjectType WEAK, *SeTokenObjectType WEAK, *CmKeyObjectType WEAK;
+_Thread_local KIRQL HostIrql;
+ULONGLONG HostInterruptTime WEAK;
+LONGLONG HostSystemTime WEAK;
+ULONG HostWaitCalls, HostDelayCalls;
+
+static struct { ULONG_PTR Dummy[64]; } HostThread;
+
+WEAK VOID HostFail(PCSTR Format, ...)
+{
+    va_list Arguments;
+    fflush(stdout);
+    fprintf(stderr, "FAIL: ");
+    va_start(Arguments, Format);
+    vfprintf(stderr, Format, Arguments);
+    va_end(Arguments);
+    fprintf(stderr, "\n");
+    fflush(stderr);
+    abort();
+}
+
+WEAK ULONG64 HostReadGsQword(ULONG Offset) { HostFail("__readgsqword(%#x) has no host meaning", Offset); return 0; }
+WEAK VOID HostRaiseAssertionFailure(PCSTR File, ULONG Line) { HostFail("assertion failure raised at %s:%u", File, Line); }
+
+/* Interlocked operations */
+WEAK LONG InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedDecrement(LONG volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedExchange(LONG volatile *t, LONG v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedExchangeAdd(LONG volatile *a, LONG v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedCompareExchange(LONG volatile *d, LONG e, LONG c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK LONG InterlockedOr(LONG volatile *d, LONG v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedAnd(LONG volatile *d, LONG v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG InterlockedXor(LONG volatile *d, LONG v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK SHORT InterlockedIncrement16(SHORT volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK SHORT InterlockedDecrement16(SHORT volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK SHORT InterlockedCompareExchange16(SHORT volatile *d, SHORT e, SHORT c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK SHORT InterlockedOr16(SHORT volatile *d, SHORT v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK SHORT InterlockedAnd16(SHORT volatile *d, SHORT v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR InterlockedExchange8(CHAR volatile *t, CHAR v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR InterlockedOr8(CHAR volatile *d, CHAR v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR InterlockedAnd8(CHAR volatile *d, CHAR v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedIncrement64(LONG64 volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedDecrement64(LONG64 volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedExchange64(LONG64 volatile *t, LONG64 v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedExchangeAdd64(LONG64 volatile *a, LONG64 v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedCompareExchange64(LONG64 volatile *d, LONG64 e, LONG64 c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK LONG64 InterlockedOr64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedAnd64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 InterlockedXor64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK PVOID InterlockedExchangePointer(PVOID volatile *t, PVOID v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK PVOID InterlockedCompareExchangePointer(PVOID volatile *d, PVOID e, PVOID c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK BOOLEAN InterlockedBitTestAndSet(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 5], (LONG)(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
+WEAK BOOLEAN InterlockedBitTestAndReset(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 5], (LONG)~(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
+WEAK BOOLEAN InterlockedBitTestAndSet64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 6], (LONG64)(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
+WEAK BOOLEAN InterlockedBitTestAndReset64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 6], (LONG64)~(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
+WEAK VOID MemoryBarrier(VOID) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+/* Debug output and checks */
+WEAK ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
+{
+    (void)ComponentId;
+    (void)Level;
+    if (getenv("HOSTWDK_TRACE"))
+        vfprintf(stderr, Format, ap);
+    return 0;
+}
+WEAK ULONG DbgPrint(PCSTR Format, ...) { va_list ap; va_start(ap, Format); vDbgPrintEx(0, 0, Format, ap); va_end(ap); return 0; }
+WEAK ULONG DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...) { va_list ap; va_start(ap, Format); vDbgPrintEx(ComponentId, Level, Format, ap); va_end(ap); return 0; }
+WEAK NTSTATUS DbgQueryDebugFilterState(ULONG ComponentId, ULONG Level) { (void)ComponentId; (void)Level; return FALSE; }
+WEAK VOID RtlAssert(PVOID FailedAssertion, PVOID FileName, ULONG LineNumber, PCHAR Message)
+{
+    HostFail("ASSERT(%s) at %s:%u%s%s", (PCSTR)FailedAssertion, (PCSTR)FileName, LineNumber, Message ? " " : "", Message ? Message : "");
+}
+WEAK VOID KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULONG_PTR P4)
+{
+    HostFail("bug check %#x (%#lx, %#lx, %#lx, %#lx)", Code, (unsigned long)P1, (unsigned long)P2, (unsigned long)P3, (unsigned long)P4);
+    abort();
+}
+WEAK VOID KeBugCheck(ULONG Code) { KeBugCheckEx(Code, 0, 0, 0, 0); abort(); }
+WEAK VOID ExRaiseStatus(NTSTATUS Status) { HostFail("ExRaiseStatus(%#x)", (ULONG)Status); }
+
+/* IRQL and spin locks: the IRQL is tracked per thread, a lock word is 1 while held */
+WEAK KIRQL HostGetIrql(VOID) { return HostIrql; }
+WEAK KIRQL KfRaiseIrql(KIRQL NewIrql)
+{
+    KIRQL Old = HostIrql;
+    if (NewIrql < Old)
+        HostFail("KeRaiseIrql from %u to %u", Old, NewIrql);
+    HostIrql = NewIrql;
+    return Old;
+}
+WEAK VOID KfLowerIrql(KIRQL NewIrql)
+{
+    if (NewIrql > HostIrql)
+        HostFail("KeLowerIrql from %u to %u", HostIrql, NewIrql);
+    HostIrql = NewIrql;
+}
+WEAK KIRQL KeRaiseIrqlToDpcLevel(VOID) { return KfRaiseIrql(DISPATCH_LEVEL); }
+WEAK KIRQL KeRaiseIrqlToSynchLevel(VOID) { return KfRaiseIrql(SYNCH_LEVEL); }
+WEAK VOID KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
+{
+    if (HostIrql < DISPATCH_LEVEL)
+        HostFail("spin lock %p acquired below DISPATCH_LEVEL", (void *)SpinLock);
+    if (__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE))
+        HostFail("spin lock %p acquired while held", (void *)SpinLock);
+}
+WEAK VOID KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock)
+{
+    if (!__atomic_exchange_n(SpinLock, 0, __ATOMIC_RELEASE))
+        HostFail("spin lock %p released while free", (void *)SpinLock);
+}
+WEAK BOOLEAN KeTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock) { return !__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE); }
+WEAK KIRQL KeAcquireSpinLockRaiseToDpc(PKSPIN_LOCK SpinLock) { KIRQL Old = KfRaiseIrql(DISPATCH_LEVEL); KefAcquireSpinLockAtDpcLevel(SpinLock); return Old; }
+WEAK VOID KeReleaseSpinLock(PKSPIN_LOCK SpinLock, KIRQL NewIrql) { KefReleaseSpinLockFromDpcLevel(SpinLock); KfLowerIrql(NewIrql); }
+WEAK KIRQL KeAcquireSpinLockForDpc(PKSPIN_LOCK SpinLock) { return KeAcquireSpinLockRaiseToDpc(SpinLock); }
+WEAK VOID KeReleaseSpinLockForDpc(PKSPIN_LOCK SpinLock, KIRQL OldIrql) { KeReleaseSpinLock(SpinLock, OldIrql); }
+WEAK VOID KeAcquireInStackQueuedSpinLock(PKSPIN_LOCK SpinLock, PKLOCK_QUEUE_HANDLE LockHandle) { LockHandle->LockQueue.Lock = SpinLock; LockHandle->OldIrql = KeAcquireSpinLockRaiseToDpc(SpinLock); }
+WEAK VOID KeReleaseInStackQueuedSpinLock(PKLOCK_QUEUE_HANDLE LockHandle) { KeReleaseSpinLock(LockHandle->LockQueue.Lock, LockHandle->OldIrql); }
+WEAK VOID KeAcquireInStackQueuedSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock, PKLOCK_QUEUE_HANDLE LockHandle) { LockHandle->LockQueue.Lock = SpinLock; KefAcquireSpinLockAtDpcLevel(SpinLock); }
+WEAK VOID KeReleaseInStackQueuedSpinLockFromDpcLevel(PKLOCK_QUEUE_HANDLE LockHandle) { KefReleaseSpinLockFromDpcLevel(LockHandle->LockQueue.Lock); }
+WEAK VOID KeAcquireInStackQueuedSpinLockForDpc(PKSPIN_LOCK SpinLock, PKLOCK_QUEUE_HANDLE LockHandle) { KeAcquireInStackQueuedSpinLock(SpinLock, LockHandle); }
+WEAK VOID KeReleaseInStackQueuedSpinLockForDpc(PKLOCK_QUEUE_HANDLE LockHandle) { KeReleaseInStackQueuedSpinLock(LockHandle); }
+static KSPIN_LOCK HostCancelLock, HostInterruptLock;
+WEAK VOID IoAcquireCancelSpinLock(PKIRQL Irql) { *Irql = KeAcquireSpinLockRaiseToDpc(&HostCancelLock); }
+WEAK VOID IoReleaseCancelSpinLock(KIRQL Irql) { KeReleaseSpinLock(&HostCancelLock, Irql); }
+WEAK KIRQL KeAcquireInterruptSpinLock(PKINTERRUPT Interrupt) { KIRQL Old; (void)Interrupt; Old = KfRaiseIrql(HIGH_LEVEL); KefAcquireSpinLockAtDpcLevel(&HostInterruptLock); return Old; }
+WEAK VOID KeReleaseInterruptSpinLock(PKINTERRUPT Interrupt, KIRQL OldIrql) { (void)Interrupt; KefReleaseSpinLockFromDpcLevel(&HostInterruptLock); KfLowerIrql(OldIrql); }
+WEAK BOOLEAN KeSynchronizeExecution(PKINTERRUPT Interrupt, PKSYNCHRONIZE_ROUTINE Routine, PVOID Context)
+{
+    KIRQL Old = KeAcquireInterruptSpinLock(Interrupt);
+    BOOLEAN Result = Routine(Context);
+    KeReleaseInterruptSpinLock(Interrupt, Old);
+    return Result;
+}
+
+/* Time */
+WEAK VOID KeStallExecutionProcessor(ULONG MicroSeconds) { HostInterruptTime += (ULONGLONG)MicroSeconds * 10; }
+WEAK ULONGLONG KeQueryInterruptTime(VOID) { return HostInterruptTime; }
+WEAK ULONGLONG KeQueryInterruptTimePrecise(PULONG64 QpcTimeStamp) { if (QpcTimeStamp) *QpcTimeStamp = HostInterruptTime; return HostInterruptTime; }
+WEAK ULONGLONG KeQueryUnbiasedInterruptTime(VOID) { return HostInterruptTime; }
+WEAK VOID KeQuerySystemTime(PLARGE_INTEGER CurrentTime) { CurrentTime->QuadPart = HostSystemTime; }
+WEAK VOID KeQuerySystemTimePrecise(PLARGE_INTEGER CurrentTime) { CurrentTime->QuadPart = HostSystemTime; }
+WEAK ULONG KeQueryTimeIncrement(VOID) { return 156250; }
+WEAK LARGE_INTEGER KeQueryPerformanceCounter(PLARGE_INTEGER Frequency) { LARGE_INTEGER Counter; if (Frequency) Frequency->QuadPart = 10000000; Counter.QuadPart = (LONGLONG)HostInterruptTime; return Counter; }
+
+/* Dispatcher objects: a wait that would block fails the test, since a host test never waits on time */
+WEAK VOID KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN State) { memset(Event, 0, sizeof(*Event)); Event->Header.Type = (UCHAR)Type; Event->Header.SignalState = State; InitializeListHead(&Event->Header.WaitListHead); }
+WEAK LONG KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait) { (void)Increment; (void)Wait; return __atomic_exchange_n(&Event->Header.SignalState, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG KeResetEvent(PRKEVENT Event) { return __atomic_exchange_n(&Event->Header.SignalState, 0, __ATOMIC_SEQ_CST); }
+WEAK VOID KeClearEvent(PRKEVENT Event) { Event->Header.SignalState = 0; }
+WEAK LONG KeReadStateEvent(PRKEVENT Event) { return Event->Header.SignalState; }
+WEAK LONG KePulseEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait) { (void)Increment; (void)Wait; return __atomic_exchange_n(&Event->Header.SignalState, 0, __ATOMIC_SEQ_CST); }
+WEAK VOID KeInitializeSemaphore(PRKSEMAPHORE Semaphore, LONG Count, LONG Limit) { memset(Semaphore, 0, sizeof(*Semaphore)); Semaphore->Header.Type = 5; Semaphore->Header.SignalState = Count; Semaphore->Limit = Limit; InitializeListHead(&Semaphore->Header.WaitListHead); }
+WEAK LONG KeReleaseSemaphore(PRKSEMAPHORE Semaphore, KPRIORITY Increment, LONG Adjustment, BOOLEAN Wait)
+{
+    LONG Old = Semaphore->Header.SignalState;
+    (void)Increment;
+    (void)Wait;
+    if (Old + Adjustment > Semaphore->Limit)
+        ExRaiseStatus(STATUS_SEMAPHORE_LIMIT_EXCEEDED);
+    Semaphore->Header.SignalState = Old + Adjustment;
+    return Old;
+}
+WEAK LONG KeReadStateSemaphore(PRKSEMAPHORE Semaphore) { return Semaphore->Header.SignalState; }
+WEAK VOID KeInitializeMutex(PRKMUTEX Mutex, ULONG Level) { (void)Level; memset(Mutex, 0, sizeof(*Mutex)); Mutex->Header.Type = 2; Mutex->Header.SignalState = 1; InitializeListHead(&Mutex->Header.WaitListHead); }
+WEAK LONG KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait) { (void)Wait; return Mutex->Header.SignalState++; }
+WEAK LONG KeReadStateMutex(PRKMUTEX Mutex) { return Mutex->Header.SignalState; }
+WEAK NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PDISPATCHER_HEADER Header = Object;
+    (void)WaitReason;
+    (void)WaitMode;
+    (void)Alertable;
+    HostWaitCalls++;
+    if (Header->SignalState <= 0)
+    {
+        if (Timeout && Timeout->QuadPart == 0)
+            return STATUS_TIMEOUT;
+        HostFail("wait on unsignalled object %p would block", Object);
+    }
+    if (Header->Type == SynchronizationEvent || Header->Type == 2 || Header->Type == 5)
+        Header->SignalState--;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS KeWaitForMultipleObjects(ULONG Count, PVOID Object[], WAIT_TYPE WaitType, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout, PKWAIT_BLOCK WaitBlockArray)
+{
+    ULONG i;
+    (void)WaitBlockArray;
+    for (i = 0; i < Count; i++)
+    {
+        if (((PDISPATCHER_HEADER)Object[i])->SignalState > 0 && WaitType == WaitAny)
+            return KeWaitForSingleObject(Object[i], WaitReason, WaitMode, Alertable, Timeout) == STATUS_SUCCESS ? (NTSTATUS)(STATUS_WAIT_0 + i) : STATUS_TIMEOUT;
+    }
+    if (WaitType == WaitAll)
+    {
+        for (i = 0; i < Count; i++)
+            KeWaitForSingleObject(Object[i], WaitReason, WaitMode, Alertable, Timeout);
+        return STATUS_SUCCESS;
+    }
+    if (Timeout && Timeout->QuadPart == 0)
+        return STATUS_TIMEOUT;
+    HostFail("wait on %u unsignalled objects would block", Count);
+    return STATUS_UNSUCCESSFUL;
+}
+WEAK NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
+{
+    (void)WaitMode;
+    (void)Alertable;
+    HostDelayCalls++;
+    if (Interval->QuadPart < 0)
+        HostInterruptTime += (ULONGLONG)-Interval->QuadPart;
+    return STATUS_SUCCESS;
+}
+
+/* DPCs and timers only record their state; a test runs them */
+WEAK VOID KeInitializeDpc(PRKDPC Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext) { memset(Dpc, 0, sizeof(*Dpc)); Dpc->Type = 19; Dpc->DeferredRoutine = DeferredRoutine; Dpc->DeferredContext = DeferredContext; }
+WEAK VOID KeInitializeThreadedDpc(PRKDPC Dpc, PKDEFERRED_ROUTINE DeferredRoutine, PVOID DeferredContext) { KeInitializeDpc(Dpc, DeferredRoutine, DeferredContext); Dpc->Type = 24; }
+WEAK BOOLEAN KeInsertQueueDpc(PRKDPC Dpc, PVOID SystemArgument1, PVOID SystemArgument2)
+{
+    if (Dpc->DpcData)
+        return FALSE;
+    Dpc->DpcData = (PVOID)1;
+    Dpc->SystemArgument1 = SystemArgument1;
+    Dpc->SystemArgument2 = SystemArgument2;
+    return TRUE;
+}
+WEAK BOOLEAN KeRemoveQueueDpc(PRKDPC Dpc) { BOOLEAN Queued = Dpc->DpcData != NULL; Dpc->DpcData = NULL; return Queued; }
+WEAK VOID KeFlushQueuedDpcs(VOID) { }
+WEAK VOID KeSetImportanceDpc(PRKDPC Dpc, KDPC_IMPORTANCE Importance) { Dpc->Importance = (UCHAR)Importance; }
+WEAK VOID KeSetTargetProcessorDpc(PRKDPC Dpc, CCHAR Number) { Dpc->Number = (USHORT)Number; }
+VOID HostRunDpc(PRKDPC Dpc)
+{
+    KIRQL Old;
+    if (!Dpc->DpcData)
+        HostFail("DPC %p run while not queued", (void *)Dpc);
+    Dpc->DpcData = NULL;
+    Old = KfRaiseIrql(DISPATCH_LEVEL);
+    Dpc->DeferredRoutine(Dpc, Dpc->DeferredContext, Dpc->SystemArgument1, Dpc->SystemArgument2);
+    KfLowerIrql(Old);
+}
+WEAK VOID KeInitializeTimerEx(PKTIMER Timer, TIMER_TYPE Type) { memset(Timer, 0, sizeof(*Timer)); Timer->Header.Type = (UCHAR)(8 + Type); InitializeListHead(&Timer->Header.WaitListHead); }
+WEAK VOID KeInitializeTimer(PKTIMER Timer) { KeInitializeTimerEx(Timer, NotificationTimer); }
+WEAK BOOLEAN KeSetTimerEx(PKTIMER Timer, LARGE_INTEGER DueTime, LONG Period, PKDPC Dpc)
+{
+    BOOLEAN Inserted = Timer->Header.Reserved1 != 0;
+    Timer->Header.Reserved1 = 1;
+    Timer->Header.SignalState = 0;
+    Timer->DueTime.QuadPart = (ULONGLONG)DueTime.QuadPart;
+    Timer->Period = Period;
+    Timer->Dpc = Dpc;
+    return Inserted;
+}
+WEAK BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc) { return KeSetTimerEx(Timer, DueTime, 0, Dpc); }
+WEAK BOOLEAN KeSetCoalescableTimer(PKTIMER Timer, LARGE_INTEGER DueTime, ULONG Period, ULONG TolerableDelay, PKDPC Dpc) { (void)TolerableDelay; return KeSetTimerEx(Timer, DueTime, (LONG)Period, Dpc); }
+WEAK BOOLEAN KeCancelTimer(PKTIMER Timer) { BOOLEAN Inserted = Timer->Header.Reserved1 != 0; Timer->Header.Reserved1 = 0; return Inserted; }
+WEAK BOOLEAN KeReadStateTimer(PKTIMER Timer) { return Timer->Header.SignalState != 0; }
+VOID HostExpireTimer(PKTIMER Timer)
+{
+    if (!Timer->Header.Reserved1)
+        HostFail("timer %p expired while not set", (void *)Timer);
+    Timer->Header.Reserved1 = Timer->Period != 0;
+    Timer->Header.SignalState = 1;
+    if (Timer->Dpc)
+        KeInsertQueueDpc(Timer->Dpc, NULL, NULL);
+}
+BOOLEAN HostTimerSet(PKTIMER Timer) { return Timer->Header.Reserved1 != 0; }
+
+WEAK VOID KeInitializeDeviceQueue(PKDEVICE_QUEUE DeviceQueue) { memset(DeviceQueue, 0, sizeof(*DeviceQueue)); InitializeListHead(&DeviceQueue->DeviceListHead); }
+WEAK BOOLEAN KeInsertDeviceQueue(PKDEVICE_QUEUE DeviceQueue, PKDEVICE_QUEUE_ENTRY Entry)
+{
+    if (!DeviceQueue->Busy)
+    {
+        DeviceQueue->Busy = TRUE;
+        Entry->Inserted = FALSE;
+        return FALSE;
+    }
+    InsertTailList(&DeviceQueue->DeviceListHead, &Entry->DeviceListEntry);
+    Entry->Inserted = TRUE;
+    return TRUE;
+}
+WEAK BOOLEAN KeInsertByKeyDeviceQueue(PKDEVICE_QUEUE DeviceQueue, PKDEVICE_QUEUE_ENTRY Entry, ULONG SortKey)
+{
+    PLIST_ENTRY Next;
+    Entry->SortKey = SortKey;
+    if (!DeviceQueue->Busy)
+    {
+        DeviceQueue->Busy = TRUE;
+        Entry->Inserted = FALSE;
+        return FALSE;
+    }
+    for (Next = DeviceQueue->DeviceListHead.Flink; Next != &DeviceQueue->DeviceListHead; Next = Next->Flink)
+        if (CONTAINING_RECORD(Next, KDEVICE_QUEUE_ENTRY, DeviceListEntry)->SortKey > SortKey)
+            break;
+    InsertTailList(Next, &Entry->DeviceListEntry);
+    Entry->Inserted = TRUE;
+    return TRUE;
+}
+WEAK PKDEVICE_QUEUE_ENTRY KeRemoveDeviceQueue(PKDEVICE_QUEUE DeviceQueue)
+{
+    PKDEVICE_QUEUE_ENTRY Entry;
+    if (IsListEmpty(&DeviceQueue->DeviceListHead))
+    {
+        DeviceQueue->Busy = FALSE;
+        return NULL;
+    }
+    Entry = CONTAINING_RECORD(RemoveHeadList(&DeviceQueue->DeviceListHead), KDEVICE_QUEUE_ENTRY, DeviceListEntry);
+    Entry->Inserted = FALSE;
+    return Entry;
+}
+WEAK PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE DeviceQueue, ULONG SortKey) { (void)SortKey; return KeRemoveDeviceQueue(DeviceQueue); }
+WEAK BOOLEAN KeRemoveEntryDeviceQueue(PKDEVICE_QUEUE DeviceQueue, PKDEVICE_QUEUE_ENTRY Entry) { (void)DeviceQueue; if (!Entry->Inserted) return FALSE; RemoveEntryList(&Entry->DeviceListEntry); Entry->Inserted = FALSE; return TRUE; }
+
+WEAK PKTHREAD KeGetCurrentThread(VOID) { return (PKTHREAD)&HostThread; }
+WEAK ULONG KeGetCurrentProcessorNumberEx(PPROCESSOR_NUMBER ProcNumber) { if (ProcNumber) memset(ProcNumber, 0, sizeof(*ProcNumber)); return 0; }
+WEAK ULONG KeQueryActiveProcessorCount(PKAFFINITY ActiveProcessors) { if (ActiveProcessors) *ActiveProcessors = 1; return (ULONG)KeNumberProcessors; }
+WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
+WEAK KAFFINITY KeQueryActiveProcessors(VOID) { return ((KAFFINITY)1 << KeNumberProcessors) - 1; }
+WEAK ULONG KeQueryMaximumProcessorCount(VOID) { return (ULONG)KeNumberProcessors; }
+WEAK ULONG KeQueryMaximumProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
+WEAK VOID KeEnterCriticalRegion(VOID) { }
+WEAK VOID KeLeaveCriticalRegion(VOID) { }
+WEAK VOID KeEnterGuardedRegion(VOID) { }
+WEAK VOID KeLeaveGuardedRegion(VOID) { }
+WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return HostIrql >= APC_LEVEL; }
+WEAK BOOLEAN KeRegisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD Record, PKBUGCHECK_CALLBACK_ROUTINE Routine, PVOID Buffer, ULONG Length, PUCHAR Component) { Record->CallbackRoutine = Routine; Record->Buffer = Buffer; Record->Length = Length; Record->Component = Component; Record->State = 1; return TRUE; }
+WEAK BOOLEAN KeDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD Record) { BOOLEAN Was = Record->State == 1; Record->State = 0; return Was; }
+WEAK VOID KeInitializeGuardedMutex(PKGUARDED_MUTEX Mutex) { memset(Mutex, 0, sizeof(*Mutex)); Mutex->Count = FM_LOCK_BIT; }
+WEAK VOID KeAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) HostFail("guarded mutex %p acquired while held", (void *)Mutex); Mutex->Owner = KeGetCurrentThread(); }
+WEAK VOID KeReleaseGuardedMutex(PKGUARDED_MUTEX Mutex) { Mutex->Owner = NULL; if (__atomic_fetch_or(&Mutex->Count, FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT) HostFail("guarded mutex %p released while free", (void *)Mutex); }
+WEAK BOOLEAN KeTryToAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) return FALSE; Mutex->Owner = KeGetCurrentThread(); return TRUE; }
+WEAK VOID KeAcquireGuardedMutexUnsafe(PKGUARDED_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); }
+WEAK VOID KeReleaseGuardedMutexUnsafe(PKGUARDED_MUTEX Mutex) { KeReleaseGuardedMutex(Mutex); }
+WEAK VOID ExAcquireFastMutex(PFAST_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); Mutex->OldIrql = KfRaiseIrql(APC_LEVEL); }
+WEAK VOID ExReleaseFastMutex(PFAST_MUTEX Mutex) { KIRQL Old = (KIRQL)Mutex->OldIrql; KeReleaseGuardedMutex(Mutex); KfLowerIrql(Old); }
+WEAK BOOLEAN ExTryToAcquireFastMutex(PFAST_MUTEX Mutex) { if (!KeTryToAcquireGuardedMutex(Mutex)) return FALSE; Mutex->OldIrql = KfRaiseIrql(APC_LEVEL); return TRUE; }
+WEAK VOID ExAcquireFastMutexUnsafe(PFAST_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); }
+WEAK VOID ExReleaseFastMutexUnsafe(PFAST_MUTEX Mutex) { KeReleaseGuardedMutex(Mutex); }
+
+/* Pool: the C heap; HostPoolFailAfter makes the n-th later allocation fail */
+LONG HostPoolFailAfter = -1;
+ULONG HostPoolAllocations, HostPoolFrees;
+static BOOLEAN HostPoolFails(VOID)
+{
+    if (HostPoolFailAfter < 0)
+        return FALSE;
+    if (HostPoolFailAfter == 0)
+    {
+        HostPoolFailAfter = -1;
+        return TRUE;
+    }
+    HostPoolFailAfter--;
+    return FALSE;
+}
+WEAK PVOID ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
+{
+    PVOID Block;
+    (void)PoolType;
+    (void)Tag;
+    if (HostPoolFails())
+        return NULL;
+    Block = malloc(NumberOfBytes ? NumberOfBytes : 1);
+    if (Block)
+    {
+        memset(Block, 0xA5, NumberOfBytes);
+        HostPoolAllocations++;
+    }
+    return Block;
+}
+WEAK PVOID ExAllocatePoolWithQuotaTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
+WEAK PVOID ExAllocatePoolWithTagPriority(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, EX_POOL_PRIORITY Priority) { (void)Priority; return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
+WEAK PVOID ExAllocatePoolUninitialized(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
+WEAK PVOID ExAllocatePool2(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag)
+{
+    PVOID Block = ExAllocatePoolWithTag(NonPagedPool, NumberOfBytes, Tag);
+    if (Block && !(Flags & POOL_FLAG_UNINITIALIZED))
+        memset(Block, 0, NumberOfBytes);
+    return Block;
+}
+WEAK PVOID ExAllocatePool3(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag, PVOID ExtendedParameters, ULONG Count) { (void)ExtendedParameters; (void)Count; return ExAllocatePool2(Flags, NumberOfBytes, Tag); }
+WEAK VOID ExFreePool(PVOID P)
+{
+    if (!P)
+        HostFail("ExFreePool(NULL)");
+    HostPoolFrees++;
+    free(P);
+}
+WEAK VOID ExInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { (void)Allocate; (void)Free; (void)Flags; L->Type = NonPagedPool; L->Size = Size; L->Tag = Tag; L->Depth = Depth; }
+WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK PVOID ExAllocateFromNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { return ExAllocatePoolWithTag(L->Type, L->Size, L->Tag); }
+WEAK VOID ExFreeToNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PVOID Entry) { (void)L; ExFreePool(Entry); }
+WEAK VOID ExInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { ExInitializeNPagedLookasideList(L, Allocate, Free, Flags, Size, Tag, Depth); L->Type = PagedPool; }
+WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK PVOID ExAllocateFromPagedLookasideList(PPAGED_LOOKASIDE_LIST L) { return ExAllocatePoolWithTag(L->Type, L->Size, L->Tag); }
+WEAK VOID ExFreeToPagedLookasideList(PPAGED_LOOKASIDE_LIST L, PVOID Entry) { (void)L; ExFreePool(Entry); }
+
+/* Executive resources, push locks and rundown protection: counts only */
+WEAK NTSTATUS ExInitializeResourceLite(PERESOURCE Resource) { memset(Resource, 0, sizeof(*Resource)); return STATUS_SUCCESS; }
+WEAK NTSTATUS ExDeleteResourceLite(PERESOURCE Resource) { if (Resource->ActiveCount) HostFail("resource %p deleted while held", (void *)Resource); return STATUS_SUCCESS; }
+WEAK BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN Wait)
+{
+    if (Resource->ActiveCount && !(Resource->Flag & 0x80 && Resource->OwnerEntry.OwnerThread == (ERESOURCE_THREAD)KeGetCurrentThread()))
+    {
+        if (!Wait)
+            return FALSE;
+        HostFail("exclusive acquire of resource %p would block", (void *)Resource);
+    }
+    Resource->ActiveCount++;
+    Resource->Flag |= 0x80;
+    Resource->OwnerEntry.OwnerThread = (ERESOURCE_THREAD)KeGetCurrentThread();
+    return TRUE;
+}
+WEAK BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN Wait)
+{
+    if ((Resource->Flag & 0x80) && Resource->OwnerEntry.OwnerThread != (ERESOURCE_THREAD)KeGetCurrentThread())
+    {
+        if (!Wait)
+            return FALSE;
+        HostFail("shared acquire of resource %p would block", (void *)Resource);
+    }
+    Resource->ActiveCount++;
+    Resource->ActiveEntries++;
+    return TRUE;
+}
+WEAK BOOLEAN ExAcquireSharedStarveExclusive(PERESOURCE Resource, BOOLEAN Wait) { return ExAcquireResourceSharedLite(Resource, Wait); }
+WEAK BOOLEAN ExAcquireSharedWaitForExclusive(PERESOURCE Resource, BOOLEAN Wait) { return ExAcquireResourceSharedLite(Resource, Wait); }
+WEAK VOID ExReleaseResourceLite(PERESOURCE Resource)
+{
+    if (!Resource->ActiveCount)
+        HostFail("resource %p released while free", (void *)Resource);
+    if (!(Resource->Flag & 0x80))
+        Resource->ActiveEntries--;
+    if (!--Resource->ActiveCount)
+    {
+        Resource->Flag &= ~0x80;
+        Resource->OwnerEntry.OwnerThread = 0;
+        Resource->ActiveEntries = 0;
+    }
+}
+WEAK VOID ExReleaseResourceForThreadLite(PERESOURCE Resource, ERESOURCE_THREAD Thread) { (void)Thread; ExReleaseResourceLite(Resource); }
+WEAK BOOLEAN ExIsResourceAcquiredExclusiveLite(PERESOURCE Resource) { return (Resource->Flag & 0x80) && Resource->OwnerEntry.OwnerThread == (ERESOURCE_THREAD)KeGetCurrentThread(); }
+WEAK ULONG ExIsResourceAcquiredSharedLite(PERESOURCE Resource) { return (ULONG)Resource->ActiveCount; }
+WEAK PVOID ExEnterCriticalRegionAndAcquireResourceExclusive(PERESOURCE Resource) { ExAcquireResourceExclusiveLite(Resource, TRUE); return NULL; }
+WEAK PVOID ExEnterCriticalRegionAndAcquireResourceShared(PERESOURCE Resource) { ExAcquireResourceSharedLite(Resource, TRUE); return NULL; }
+WEAK VOID ExReleaseResourceAndLeaveCriticalRegion(PERESOURCE Resource) { ExReleaseResourceLite(Resource); }
+WEAK VOID ExConvertExclusiveToSharedLite(PERESOURCE Resource) { Resource->Flag &= ~0x80; Resource->ActiveEntries = (ULONG)Resource->ActiveCount; }
+WEAK VOID ExAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { if (PushLock->Value) HostFail("exclusive push lock %p acquire would block", (void *)PushLock); PushLock->Value = 1; }
+WEAK VOID ExAcquirePushLockShared(PEX_PUSH_LOCK PushLock) { if (PushLock->Value & 1) HostFail("shared push lock %p acquire would block", (void *)PushLock); PushLock->Value += 0x10; }
+WEAK VOID ExReleasePushLockExclusive(PEX_PUSH_LOCK PushLock) { if (PushLock->Value != 1) HostFail("push lock %p released while not held exclusive", (void *)PushLock); PushLock->Value = 0; }
+WEAK VOID ExReleasePushLockShared(PEX_PUSH_LOCK PushLock) { if (PushLock->Value < 0x10) HostFail("push lock %p released while not held shared", (void *)PushLock); PushLock->Value -= 0x10; }
+WEAK VOID ExReleasePushLock(PEX_PUSH_LOCK PushLock) { if (PushLock->Value == 1) PushLock->Value = 0; else ExReleasePushLockShared(PushLock); }
+WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & 1) return FALSE; RunRef->Count += 2; return TRUE; }
+WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
+WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
+WEAK VOID ExRundownCompleted(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 1; }
+WEAK VOID ExReInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
+
+/* Lists under a lock */
+WEAK PLIST_ENTRY ExfInterlockedInsertTailList(PLIST_ENTRY ListHead, PLIST_ENTRY Entry, PKSPIN_LOCK Lock)
+{
+    KIRQL Old = KeAcquireSpinLockRaiseToDpc(Lock);
+    PLIST_ENTRY First = IsListEmpty(ListHead) ? NULL : ListHead->Blink;
+    InsertTailList(ListHead, Entry);
+    KeReleaseSpinLock(Lock, Old);
+    return First;
+}
+WEAK PLIST_ENTRY ExfInterlockedInsertHeadList(PLIST_ENTRY ListHead, PLIST_ENTRY Entry, PKSPIN_LOCK Lock)
+{
+    KIRQL Old = KeAcquireSpinLockRaiseToDpc(Lock);
+    PLIST_ENTRY First = IsListEmpty(ListHead) ? NULL : ListHead->Flink;
+    InsertHeadList(ListHead, Entry);
+    KeReleaseSpinLock(Lock, Old);
+    return First;
+}
+WEAK PLIST_ENTRY ExfInterlockedRemoveHeadList(PLIST_ENTRY ListHead, PKSPIN_LOCK Lock)
+{
+    KIRQL Old = KeAcquireSpinLockRaiseToDpc(Lock);
+    PLIST_ENTRY Entry = IsListEmpty(ListHead) ? NULL : RemoveHeadList(ListHead);
+    KeReleaseSpinLock(Lock, Old);
+    return Entry;
+}
+WEAK PSINGLE_LIST_ENTRY ExInterlockedPushEntryList(PSINGLE_LIST_ENTRY ListHead, PSINGLE_LIST_ENTRY Entry, PKSPIN_LOCK Lock)
+{
+    KIRQL Old = KeAcquireSpinLockRaiseToDpc(Lock);
+    PSINGLE_LIST_ENTRY First = ListHead->Next;
+    PushEntryList(ListHead, Entry);
+    KeReleaseSpinLock(Lock, Old);
+    return First;
+}
+WEAK PSINGLE_LIST_ENTRY ExInterlockedPopEntryList(PSINGLE_LIST_ENTRY ListHead, PKSPIN_LOCK Lock)
+{
+    KIRQL Old = KeAcquireSpinLockRaiseToDpc(Lock);
+    PSINGLE_LIST_ENTRY Entry = PopEntryList(ListHead);
+    KeReleaseSpinLock(Lock, Old);
+    return Entry;
+}
+WEAK PSLIST_ENTRY ExpInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY Entry)
+{
+    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    Entry->Next = First;
+    ListHead->Region = (ULONGLONG)(ULONG_PTR)Entry;
+    ListHead->Alignment++;
+    return First;
+}
+WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
+{
+    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    if (First)
+    {
+        ListHead->Region = (ULONGLONG)(ULONG_PTR)First->Next;
+        ListHead->Alignment--;
+    }
+    return First;
+}
+WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
+WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
+
+/* Work items queue on the host until HostRunWorkItems runs them */
+typedef struct _HOST_WORK_ITEM { LIST_ENTRY Link; PDEVICE_OBJECT DeviceObject; PIO_WORKITEM_ROUTINE Routine; PIO_WORKITEM_ROUTINE_EX RoutineEx; PVOID Context; BOOLEAN Queued; } HOST_WORK_ITEM;
+static LIST_ENTRY HostWorkQueue = { &HostWorkQueue, &HostWorkQueue };
+static LIST_ENTRY HostExWorkQueue = { &HostExWorkQueue, &HostExWorkQueue };
+WEAK PIO_WORKITEM IoAllocateWorkItem(PDEVICE_OBJECT DeviceObject)
+{
+    HOST_WORK_ITEM *Item = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Item), 'kroW');
+    if (Item)
+    {
+        memset(Item, 0, sizeof(*Item));
+        Item->DeviceObject = DeviceObject;
+    }
+    return (PIO_WORKITEM)Item;
+}
+WEAK VOID IoFreeWorkItem(PIO_WORKITEM IoWorkItem)
+{
+    if (((HOST_WORK_ITEM *)IoWorkItem)->Queued)
+        HostFail("work item %p freed while queued", (void *)IoWorkItem);
+    ExFreePool(IoWorkItem);
+}
+WEAK ULONG IoSizeofWorkItem(VOID) { return sizeof(HOST_WORK_ITEM); }
+WEAK VOID IoInitializeWorkItem(PVOID IoObject, PIO_WORKITEM IoWorkItem) { memset(IoWorkItem, 0, sizeof(HOST_WORK_ITEM)); ((HOST_WORK_ITEM *)IoWorkItem)->DeviceObject = IoObject; }
+WEAK VOID IoUninitializeWorkItem(PIO_WORKITEM IoWorkItem) { (void)IoWorkItem; }
+WEAK VOID IoQueueWorkItem(PIO_WORKITEM IoWorkItem, PIO_WORKITEM_ROUTINE WorkerRoutine, WORK_QUEUE_TYPE QueueType, PVOID Context)
+{
+    HOST_WORK_ITEM *Item = (HOST_WORK_ITEM *)IoWorkItem;
+    (void)QueueType;
+    if (Item->Queued)
+        HostFail("work item %p queued twice", (void *)Item);
+    Item->Routine = WorkerRoutine;
+    Item->RoutineEx = NULL;
+    Item->Context = Context;
+    Item->Queued = TRUE;
+    InsertTailList(&HostWorkQueue, &Item->Link);
+}
+WEAK VOID IoQueueWorkItemEx(PIO_WORKITEM IoWorkItem, PIO_WORKITEM_ROUTINE_EX WorkerRoutine, WORK_QUEUE_TYPE QueueType, PVOID Context)
+{
+    IoQueueWorkItem(IoWorkItem, NULL, QueueType, Context);
+    ((HOST_WORK_ITEM *)IoWorkItem)->RoutineEx = WorkerRoutine;
+}
+WEAK VOID ExQueueWorkItem(PWORK_QUEUE_ITEM WorkItem, WORK_QUEUE_TYPE QueueType) { (void)QueueType; InsertTailList(&HostExWorkQueue, &WorkItem->List); }
+ULONG HostRunWorkItems(VOID)
+{
+    ULONG Count = 0;
+    while (!IsListEmpty(&HostWorkQueue) || !IsListEmpty(&HostExWorkQueue))
+    {
+        if (!IsListEmpty(&HostWorkQueue))
+        {
+            HOST_WORK_ITEM *Item = CONTAINING_RECORD(RemoveHeadList(&HostWorkQueue), HOST_WORK_ITEM, Link);
+            Item->Queued = FALSE;
+            if (Item->RoutineEx)
+                Item->RoutineEx(Item->DeviceObject, Item->Context, (PIO_WORKITEM)Item);
+            else
+                Item->Routine(Item->DeviceObject, Item->Context);
+        }
+        else
+        {
+            PWORK_QUEUE_ITEM Item = CONTAINING_RECORD(RemoveHeadList(&HostExWorkQueue), WORK_QUEUE_ITEM, List);
+            Item->WorkerRoutine(Item->Parameter);
+        }
+        Count++;
+    }
+    return Count;
+}
+ULONG HostQueuedWorkItems(VOID)
+{
+    ULONG Count = 0;
+    PLIST_ENTRY Entry;
+    for (Entry = HostWorkQueue.Flink; Entry != &HostWorkQueue; Entry = Entry->Flink)
+        Count++;
+    for (Entry = HostExWorkQueue.Flink; Entry != &HostExWorkQueue; Entry = Entry->Flink)
+        Count++;
+    return Count;
+}
+
+/* IRPs: stack locations follow the packet; dispatch and completion follow the I/O manager's rules */
+WEAK VOID IoInitializeIrp(PIRP Irp, USHORT PacketSize, CCHAR StackSize)
+{
+    memset(Irp, 0, PacketSize);
+    Irp->Type = IO_TYPE_IRP;
+    Irp->Size = PacketSize;
+    Irp->StackCount = StackSize;
+    Irp->CurrentLocation = (CHAR)(StackSize + 1);
+    InitializeListHead(&Irp->ThreadListEntry);
+    Irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(Irp + 1) + StackSize;
+}
+WEAK PIRP IoAllocateIrp(CCHAR StackSize, BOOLEAN ChargeQuota)
+{
+    USHORT Size = IoSizeOfIrp(StackSize);
+    PIRP Irp = ExAllocatePoolWithTag(NonPagedPool, Size, ' prI');
+    (void)ChargeQuota;
+    if (Irp)
+        IoInitializeIrp(Irp, Size, StackSize);
+    return Irp;
+}
+WEAK PIRP IoAllocateIrpEx(PDEVICE_OBJECT DeviceObject, CCHAR StackSize, BOOLEAN ChargeQuota) { (void)DeviceObject; return IoAllocateIrp(StackSize, ChargeQuota); }
+WEAK VOID IoFreeIrp(PIRP Irp) { ExFreePool(Irp); }
+WEAK VOID IoReuseIrp(PIRP Irp, NTSTATUS Status)
+{
+    UCHAR AllocationFlags = Irp->AllocationFlags;
+    IoInitializeIrp(Irp, Irp->Size, Irp->StackCount);
+    Irp->AllocationFlags = AllocationFlags;
+    Irp->IoStatus.Status = Status;
+}
+WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack;
+    if (Irp->CurrentLocation <= 1)
+        HostFail("IRP %p has no stack location left", (void *)Irp);
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->DeviceObject = DeviceObject;
+    return DeviceObject->DriverObject->MajorFunction[Stack->MajorFunction](DeviceObject, Irp);
+}
+WEAK NTSTATUS PoCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp) { return IofCallDriver(DeviceObject, Irp); }
+WEAK VOID PoStartNextPowerIrp(PIRP Irp) { (void)Irp; }
+ULONG HostCompletedIrps;
+WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
+{
+    PIO_STACK_LOCATION Stack;
+    (void)PriorityBoost;
+    if (Irp->IoStatus.Status == STATUS_PENDING)
+        HostFail("IRP %p completed with STATUS_PENDING", (void *)Irp);
+    if (Irp->CancelRoutine)
+        HostFail("IRP %p completed with a cancel routine set", (void *)Irp);
+    if (Irp->CurrentLocation > Irp->StackCount + 1)
+        HostFail("IRP %p completed twice", (void *)Irp);
+    for (Stack = IoGetCurrentIrpStackLocation(Irp); Irp->CurrentLocation <= Irp->StackCount; Stack++)
+    {
+        Irp->PendingReturned = (Stack->Control & SL_PENDING_RETURNED) != 0;
+        Irp->CurrentLocation++;
+        Irp->Tail.Overlay.CurrentStackLocation++;
+        if (Stack->CompletionRoutine &&
+            ((NT_SUCCESS(Irp->IoStatus.Status) && (Stack->Control & SL_INVOKE_ON_SUCCESS)) ||
+             (!NT_SUCCESS(Irp->IoStatus.Status) && (Stack->Control & SL_INVOKE_ON_ERROR)) ||
+             (Irp->Cancel && (Stack->Control & SL_INVOKE_ON_CANCEL))))
+        {
+            PDEVICE_OBJECT DeviceObject = Irp->CurrentLocation <= Irp->StackCount ? IoGetCurrentIrpStackLocation(Irp)->DeviceObject : NULL;
+            NTSTATUS Status = Stack->CompletionRoutine(DeviceObject, Irp, Stack->Context);
+            if (Status == STATUS_MORE_PROCESSING_REQUIRED)
+                return;
+        }
+        else if (Irp->CurrentLocation <= Irp->StackCount && Irp->PendingReturned)
+        {
+            IoMarkIrpPending(Irp);
+        }
+    }
+    HostCompletedIrps++;
+    if (Irp->UserIosb)
+        *Irp->UserIosb = Irp->IoStatus;
+    if (Irp->UserEvent)
+        KeSetEvent(Irp->UserEvent, PriorityBoost, FALSE);
+}
+WEAK BOOLEAN IoCancelIrp(PIRP Irp)
+{
+    KIRQL Irql;
+    PDRIVER_CANCEL CancelRoutine;
+    IoAcquireCancelSpinLock(&Irql);
+    Irp->Cancel = TRUE;
+    CancelRoutine = (PDRIVER_CANCEL)__atomic_exchange_n((PVOID volatile *)&Irp->CancelRoutine, NULL, __ATOMIC_SEQ_CST);
+    if (CancelRoutine)
+    {
+        Irp->CancelIrql = Irql;
+        CancelRoutine(IoGetCurrentIrpStackLocation(Irp)->DeviceObject, Irp);
+        return TRUE;
+    }
+    IoReleaseCancelSpinLock(Irql);
+    return FALSE;
+}
+WEAK NTSTATUS IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    NTSTATUS Status;
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    Status = IofCallDriver(DeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+        HostFail("forwarded IRP %p pended", (void *)Irp);
+    return TRUE;
+}
+WEAK NTSTATUS IoSynchronousCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp) { NTSTATUS Status = IofCallDriver(DeviceObject, Irp); if (Status == STATUS_PENDING) HostFail("IRP %p pended in a synchronous call", (void *)Irp); return Status; }
+WEAK VOID IoStartPacket(PDEVICE_OBJECT DeviceObject, PIRP Irp, PULONG Key, PDRIVER_CANCEL CancelFunction)
+{
+    BOOLEAN Queued;
+    KIRQL Irql;
+    IoAcquireCancelSpinLock(&Irql);
+    if (CancelFunction)
+        (void)__atomic_exchange_n((PVOID volatile *)&Irp->CancelRoutine, (PVOID)CancelFunction, __ATOMIC_SEQ_CST);
+    Queued = Key ? KeInsertByKeyDeviceQueue(&DeviceObject->DeviceQueue, &Irp->Tail.Overlay.DeviceQueueEntry, *Key)
+                 : KeInsertDeviceQueue(&DeviceObject->DeviceQueue, &Irp->Tail.Overlay.DeviceQueueEntry);
+    if (!Queued)
+    {
+        DeviceObject->CurrentIrp = Irp;
+        IoReleaseCancelSpinLock(Irql);
+        DeviceObject->DriverObject->DriverStartIo(DeviceObject, Irp);
+        return;
+    }
+    IoReleaseCancelSpinLock(Irql);
+}
+WEAK VOID IoStartNextPacket(PDEVICE_OBJECT DeviceObject, BOOLEAN Cancelable)
+{
+    PKDEVICE_QUEUE_ENTRY Entry;
+    KIRQL Irql = PASSIVE_LEVEL;
+    if (Cancelable)
+        IoAcquireCancelSpinLock(&Irql);
+    DeviceObject->CurrentIrp = NULL;
+    Entry = KeRemoveDeviceQueue(&DeviceObject->DeviceQueue);
+    if (Entry)
+    {
+        PIRP Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.DeviceQueueEntry);
+        DeviceObject->CurrentIrp = Irp;
+        if (Cancelable)
+            IoReleaseCancelSpinLock(Irql);
+        DeviceObject->DriverObject->DriverStartIo(DeviceObject, Irp);
+        return;
+    }
+    if (Cancelable)
+        IoReleaseCancelSpinLock(Irql);
+}
+WEAK VOID IoStartNextPacketByKey(PDEVICE_OBJECT DeviceObject, BOOLEAN Cancelable, ULONG Key) { (void)Key; IoStartNextPacket(DeviceObject, Cancelable); }
+
+/* Device objects */
+WEAK NTSTATUS IoCreateDevice(PDRIVER_OBJECT DriverObject, ULONG DeviceExtensionSize, PUNICODE_STRING DeviceName, ULONG DeviceType, ULONG DeviceCharacteristics, BOOLEAN Exclusive, PDEVICE_OBJECT *DeviceObject)
+{
+    PDEVICE_OBJECT Device;
+    (void)DeviceName;
+    Device = ExAllocatePoolWithTag(NonPagedPool, sizeof(DEVICE_OBJECT) + DeviceExtensionSize, 'veD ');
+    if (!Device)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    memset(Device, 0, sizeof(DEVICE_OBJECT) + DeviceExtensionSize);
+    Device->Type = IO_TYPE_DEVICE;
+    Device->Size = (USHORT)(sizeof(DEVICE_OBJECT) + DeviceExtensionSize);
+    Device->DriverObject = DriverObject;
+    Device->DeviceExtension = DeviceExtensionSize ? Device + 1 : NULL;
+    Device->DeviceType = DeviceType;
+    Device->Characteristics = DeviceCharacteristics;
+    Device->Flags = DO_DEVICE_INITIALIZING | (Exclusive ? DO_EXCLUSIVE : 0) | (DeviceName ? DO_DEVICE_HAS_NAME : 0);
+    Device->StackSize = 1;
+    Device->ReferenceCount = 0;
+    KeInitializeDeviceQueue(&Device->DeviceQueue);
+    if (DriverObject)
+    {
+        Device->NextDevice = DriverObject->DeviceObject;
+        DriverObject->DeviceObject = Device;
+    }
+    *DeviceObject = Device;
+    return STATUS_SUCCESS;
+}
+WEAK VOID IoDeleteDevice(PDEVICE_OBJECT DeviceObject)
+{
+    if (DeviceObject->DriverObject)
+    {
+        PDEVICE_OBJECT *Link = &DeviceObject->DriverObject->DeviceObject;
+        while (*Link && *Link != DeviceObject)
+            Link = &(*Link)->NextDevice;
+        if (*Link)
+            *Link = DeviceObject->NextDevice;
+    }
+    ExFreePool(DeviceObject);
+}
+WEAK PDEVICE_OBJECT IoGetAttachedDevice(PDEVICE_OBJECT DeviceObject) { while (DeviceObject->AttachedDevice) DeviceObject = DeviceObject->AttachedDevice; return DeviceObject; }
+WEAK PDEVICE_OBJECT IoGetAttachedDeviceReference(PDEVICE_OBJECT DeviceObject) { DeviceObject = IoGetAttachedDevice(DeviceObject); ObfReferenceObject(DeviceObject); return DeviceObject; }
+WEAK PDEVICE_OBJECT IoAttachDeviceToDeviceStack(PDEVICE_OBJECT SourceDevice, PDEVICE_OBJECT TargetDevice)
+{
+    PDEVICE_OBJECT Top = IoGetAttachedDevice(TargetDevice);
+    Top->AttachedDevice = SourceDevice;
+    SourceDevice->StackSize = (CCHAR)(Top->StackSize + 1);
+    return Top;
+}
+WEAK NTSTATUS IoAttachDeviceToDeviceStackSafe(PDEVICE_OBJECT SourceDevice, PDEVICE_OBJECT TargetDevice, PDEVICE_OBJECT *AttachedTo) { *AttachedTo = IoAttachDeviceToDeviceStack(SourceDevice, TargetDevice); return STATUS_SUCCESS; }
+WEAK VOID IoDetachDevice(PDEVICE_OBJECT TargetDevice) { TargetDevice->AttachedDevice = NULL; }
+
+/* Remove locks */
+WEAK VOID IoInitializeRemoveLockEx(PIO_REMOVE_LOCK Lock, ULONG AllocateTag, ULONG MaxLockedMinutes, ULONG HighWatermark, ULONG RemlockSize)
+{
+    (void)AllocateTag;
+    (void)MaxLockedMinutes;
+    (void)HighWatermark;
+    (void)RemlockSize;
+    Lock->Common.Removed = FALSE;
+    Lock->Common.IoCount = 1;
+    KeInitializeEvent(&Lock->Common.RemoveEvent, SynchronizationEvent, FALSE);
+}
+WEAK NTSTATUS IoAcquireRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, PCSTR File, ULONG Line, ULONG RemlockSize)
+{
+    (void)Tag;
+    (void)File;
+    (void)Line;
+    (void)RemlockSize;
+    __atomic_add_fetch(&Lock->Common.IoCount, 1, __ATOMIC_SEQ_CST);
+    if (Lock->Common.Removed)
+    {
+        if (!__atomic_sub_fetch(&Lock->Common.IoCount, 1, __ATOMIC_SEQ_CST))
+            KeSetEvent(&Lock->Common.RemoveEvent, 0, FALSE);
+        return STATUS_DELETE_PENDING;
+    }
+    return STATUS_SUCCESS;
+}
+WEAK VOID IoReleaseRemoveLockEx(PIO_REMOVE_LOCK Lock, PVOID Tag, ULONG RemlockSize)
+{
+    LONG Count;
+    (void)Tag;
+    (void)RemlockSize;
+    Count = __atomic_sub_fetch(&Lock->Common.IoCount, 1, __ATOMIC_SEQ_CST);
+    if (Count < 0)
+        HostFail("remove lock %p released below zero", (void *)Lock);
+    if (!Count)
+        KeSetEvent(&Lock->Common.RemoveEvent, 0, FALSE);
+}
+WEAK VOID IoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK Lock, PVOID Tag, ULONG RemlockSize)
+{
+    Lock->Common.Removed = TRUE;
+    IoReleaseRemoveLockEx(Lock, Tag, RemlockSize);
+    IoReleaseRemoveLockEx(Lock, Tag, RemlockSize);
+    KeWaitForSingleObject(&Lock->Common.RemoveEvent, Executive, KernelMode, FALSE, NULL);
+}
+
+/* MDLs */
+WEAK PMDL IoAllocateMdl(PVOID VirtualAddress, ULONG Length, BOOLEAN SecondaryBuffer, BOOLEAN ChargeQuota, PIRP Irp)
+{
+    SIZE_T Size = sizeof(MDL) + sizeof(PFN_NUMBER) * ADDRESS_AND_SIZE_TO_SPAN_PAGES(VirtualAddress, Length);
+    PMDL Mdl = ExAllocatePoolWithTag(NonPagedPool, Size, ' ldM');
+    (void)ChargeQuota;
+    if (!Mdl)
+        return NULL;
+    memset(Mdl, 0, Size);
+    MmInitializeMdl(Mdl, VirtualAddress, Length);
+    if (Irp)
+    {
+        if (SecondaryBuffer)
+        {
+            PMDL Last = Irp->MdlAddress;
+            while (Last->Next)
+                Last = Last->Next;
+            Last->Next = Mdl;
+        }
+        else
+        {
+            Irp->MdlAddress = Mdl;
+        }
+    }
+    return Mdl;
+}
+WEAK VOID IoFreeMdl(PMDL Mdl) { ExFreePool(Mdl); }
+WEAK VOID MmBuildMdlForNonPagedPool(PMDL Mdl) { Mdl->MappedSystemVa = MmGetMdlVirtualAddress(Mdl); Mdl->MdlFlags |= MDL_SOURCE_IS_NONPAGED_POOL; }
+WEAK VOID MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE AccessMode, LOCK_OPERATION Operation) { (void)AccessMode; (void)Operation; Mdl->MdlFlags |= MDL_PAGES_LOCKED; }
+WEAK VOID MmUnlockPages(PMDL Mdl) { Mdl->MdlFlags &= ~MDL_PAGES_LOCKED; }
+WEAK PVOID MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE AccessMode, MEMORY_CACHING_TYPE CacheType, PVOID RequestedAddress, ULONG BugCheckOnFailure, ULONG Priority)
+{
+    (void)AccessMode;
+    (void)CacheType;
+    (void)RequestedAddress;
+    (void)BugCheckOnFailure;
+    (void)Priority;
+    Mdl->MappedSystemVa = MmGetMdlVirtualAddress(Mdl);
+    Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+    return Mdl->MappedSystemVa;
+}
+WEAK VOID MmUnmapLockedPages(PVOID BaseAddress, PMDL Mdl) { (void)BaseAddress; Mdl->MdlFlags &= ~MDL_MAPPED_TO_SYSTEM_VA; }
+
+/* Objects carry no header on the host: references are counted globally */
+LONG HostObjectReferences;
+WEAK LONG_PTR ObfReferenceObject(PVOID Object) { (void)Object; return __atomic_add_fetch(&HostObjectReferences, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG_PTR ObfDereferenceObject(PVOID Object) { (void)Object; return __atomic_sub_fetch(&HostObjectReferences, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG_PTR ObfReferenceObjectWithTag(PVOID Object, ULONG Tag) { (void)Tag; return ObfReferenceObject(Object); }
+WEAK LONG_PTR ObfDereferenceObjectWithTag(PVOID Object, ULONG Tag) { (void)Tag; return ObfDereferenceObject(Object); }
+WEAK VOID ObDereferenceObjectDeferDelete(PVOID Object) { ObfDereferenceObject(Object); }
+WEAK VOID ObDereferenceObjectDeferDeleteWithTag(PVOID Object, ULONG Tag) { (void)Tag; ObfDereferenceObject(Object); }
+WEAK BOOLEAN ObReferenceObjectSafe(PVOID Object) { ObfReferenceObject(Object); return TRUE; }
+
+WEAK PEPROCESS IoGetCurrentProcess(VOID) { return (PEPROCESS)&HostThread; }
+WEAK HANDLE PsGetCurrentProcessId(VOID) { return (HANDLE)(ULONG_PTR)4; }
+WEAK HANDLE PsGetCurrentThreadId(VOID) { return (HANDLE)(ULONG_PTR)8; }
+WEAK BOOLEAN PsIsSystemThread(PETHREAD Thread) { (void)Thread; return TRUE; }
+
+/* Strings */
+WEAK VOID RtlInitUnicodeString(PUNICODE_STRING Destination, PCWSTR Source)
+{
+    SIZE_T Length = Source ? HostWcslen(Source) * sizeof(WCHAR) : 0;
+    Destination->Buffer = (PWSTR)Source;
+    Destination->Length = (USHORT)Length;
+    Destination->MaximumLength = Source ? (USHORT)(Length + sizeof(WCHAR)) : 0;
+}
+WEAK NTSTATUS RtlInitUnicodeStringEx(PUNICODE_STRING Destination, PCWSTR Source)
+{
+    if (Source && HostWcslen(Source) * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
+        return STATUS_NAME_TOO_LONG;
+    RtlInitUnicodeString(Destination, Source);
+    return STATUS_SUCCESS;
+}
+WEAK VOID RtlInitAnsiString(PANSI_STRING Destination, PCSZ Source)
+{
+    SIZE_T Length = Source ? strlen(Source) : 0;
+    Destination->Buffer = (PCHAR)Source;
+    Destination->Length = (USHORT)Length;
+    Destination->MaximumLength = Source ? (USHORT)(Length + 1) : 0;
+}
+WEAK NTSTATUS RtlInitAnsiStringEx(PANSI_STRING Destination, PCSZ Source) { RtlInitAnsiString(Destination, Source); return STATUS_SUCCESS; }
+WEAK VOID RtlInitString(PSTRING Destination, PCSZ Source) { RtlInitAnsiString(Destination, Source); }
+WEAK VOID RtlCopyUnicodeString(PUNICODE_STRING Destination, PCUNICODE_STRING Source)
+{
+    USHORT Length;
+    if (!Source)
+    {
+        Destination->Length = 0;
+        return;
+    }
+    Length = min(Source->Length, Destination->MaximumLength);
+    memmove(Destination->Buffer, Source->Buffer, Length);
+    Destination->Length = Length;
+    if (Length + sizeof(WCHAR) <= Destination->MaximumLength)
+        Destination->Buffer[Length / sizeof(WCHAR)] = 0;
+}
+WEAK VOID RtlCopyString(PSTRING Destination, const STRING *Source)
+{
+    USHORT Length;
+    if (!Source)
+    {
+        Destination->Length = 0;
+        return;
+    }
+    Length = min(Source->Length, Destination->MaximumLength);
+    memmove(Destination->Buffer, Source->Buffer, Length);
+    Destination->Length = Length;
+}
+WEAK NTSTATUS RtlAppendUnicodeStringToString(PUNICODE_STRING Destination, PCUNICODE_STRING Source)
+{
+    if (!Source->Length)
+        return STATUS_SUCCESS;
+    if (Destination->Length + Source->Length > Destination->MaximumLength)
+        return STATUS_BUFFER_TOO_SMALL;
+    memmove((PCHAR)Destination->Buffer + Destination->Length, Source->Buffer, Source->Length);
+    Destination->Length += Source->Length;
+    if (Destination->Length + sizeof(WCHAR) <= Destination->MaximumLength)
+        Destination->Buffer[Destination->Length / sizeof(WCHAR)] = 0;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlAppendUnicodeToString(PUNICODE_STRING Destination, PCWSTR Source)
+{
+    UNICODE_STRING String;
+    RtlInitUnicodeString(&String, Source);
+    return RtlAppendUnicodeStringToString(Destination, &String);
+}
+WEAK NTSTATUS RtlAppendStringToString(PSTRING Destination, const STRING *Source)
+{
+    if (Destination->Length + Source->Length > Destination->MaximumLength)
+        return STATUS_BUFFER_TOO_SMALL;
+    memmove(Destination->Buffer + Destination->Length, Source->Buffer, Source->Length);
+    Destination->Length += Source->Length;
+    return STATUS_SUCCESS;
+}
+WEAK WCHAR RtlUpcaseUnicodeChar(WCHAR c) { return HostTowupper(c); }
+WEAK WCHAR RtlDowncaseUnicodeChar(WCHAR c) { return HostTowlower(c); }
+WEAK CHAR RtlUpperChar(CHAR c) { return (CHAR)((c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c); }
+WEAK LONG RtlCompareUnicodeString(PCUNICODE_STRING s1, PCUNICODE_STRING s2, BOOLEAN CaseInSensitive)
+{
+    USHORT i, n = min(s1->Length, s2->Length) / sizeof(WCHAR);
+    for (i = 0; i < n; i++)
+    {
+        WCHAR a = s1->Buffer[i], b = s2->Buffer[i];
+        if (CaseInSensitive)
+        {
+            a = HostTowupper(a);
+            b = HostTowupper(b);
+        }
+        if (a != b)
+            return (LONG)a - (LONG)b;
+    }
+    return (LONG)s1->Length - (LONG)s2->Length;
+}
+WEAK BOOLEAN RtlEqualUnicodeString(PCUNICODE_STRING s1, PCUNICODE_STRING s2, BOOLEAN CaseInSensitive) { return s1->Length == s2->Length && !RtlCompareUnicodeString(s1, s2, CaseInSensitive); }
+WEAK BOOLEAN RtlPrefixUnicodeString(PCUNICODE_STRING s1, PCUNICODE_STRING s2, BOOLEAN CaseInSensitive)
+{
+    UNICODE_STRING Head;
+    if (s1->Length > s2->Length)
+        return FALSE;
+    Head = *s2;
+    Head.Length = s1->Length;
+    return !RtlCompareUnicodeString(s1, &Head, CaseInSensitive);
+}
+WEAK LONG RtlCompareString(const STRING *s1, const STRING *s2, BOOLEAN CaseInSensitive)
+{
+    USHORT i, n = min(s1->Length, s2->Length);
+    for (i = 0; i < n; i++)
+    {
+        CHAR a = s1->Buffer[i], b = s2->Buffer[i];
+        if (CaseInSensitive)
+        {
+            a = RtlUpperChar(a);
+            b = RtlUpperChar(b);
+        }
+        if (a != b)
+            return (LONG)(UCHAR)a - (LONG)(UCHAR)b;
+    }
+    return (LONG)s1->Length - (LONG)s2->Length;
+}
+WEAK BOOLEAN RtlEqualString(const STRING *s1, const STRING *s2, BOOLEAN CaseInSensitive) { return s1->Length == s2->Length && !RtlCompareString(s1, s2, CaseInSensitive); }
+WEAK NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate)
+{
+    USHORT i;
+    if (Allocate)
+    {
+        Destination->Buffer = ExAllocatePoolWithTag(PagedPool, Source->Length + sizeof(WCHAR), 'rtsU');
+        if (!Destination->Buffer)
+            return STATUS_NO_MEMORY;
+        Destination->MaximumLength = Source->Length + sizeof(WCHAR);
+    }
+    else if (Source->Length > Destination->MaximumLength)
+    {
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    for (i = 0; i < Source->Length / sizeof(WCHAR); i++)
+        Destination->Buffer[i] = HostTowupper(Source->Buffer[i]);
+    Destination->Length = Source->Length;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlDowncaseUnicodeString(PUNICODE_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate)
+{
+    USHORT i;
+    NTSTATUS Status = RtlUpcaseUnicodeString(Destination, Source, Allocate);
+    if (NT_SUCCESS(Status))
+        for (i = 0; i < Source->Length / sizeof(WCHAR); i++)
+            Destination->Buffer[i] = HostTowlower(Source->Buffer[i]);
+    return Status;
+}
+WEAK NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING Destination, PCANSI_STRING Source, BOOLEAN Allocate)
+{
+    USHORT i, Length = (USHORT)(Source->Length * sizeof(WCHAR));
+    if (Allocate)
+    {
+        Destination->Buffer = ExAllocatePoolWithTag(PagedPool, Length + sizeof(WCHAR), 'rtsU');
+        if (!Destination->Buffer)
+            return STATUS_NO_MEMORY;
+        Destination->MaximumLength = Length + sizeof(WCHAR);
+    }
+    else if (Length > Destination->MaximumLength)
+    {
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    for (i = 0; i < Source->Length; i++)
+        Destination->Buffer[i] = (UCHAR)Source->Buffer[i];
+    Destination->Length = Length;
+    if (Length + sizeof(WCHAR) <= Destination->MaximumLength)
+        Destination->Buffer[i] = 0;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate)
+{
+    USHORT i, Length = Source->Length / sizeof(WCHAR);
+    if (Allocate)
+    {
+        Destination->Buffer = ExAllocatePoolWithTag(PagedPool, Length + 1u, 'rtsA');
+        if (!Destination->Buffer)
+            return STATUS_NO_MEMORY;
+        Destination->MaximumLength = Length + 1;
+    }
+    else if (Length >= Destination->MaximumLength)
+    {
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    for (i = 0; i < Length; i++)
+        Destination->Buffer[i] = Source->Buffer[i] < 0x80 ? (CHAR)Source->Buffer[i] : '?';
+    Destination->Buffer[i] = 0;
+    Destination->Length = Length;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING Destination, PCOEM_STRING Source, BOOLEAN Allocate) { return RtlAnsiStringToUnicodeString(Destination, Source, Allocate); }
+WEAK NTSTATUS RtlUnicodeStringToOemString(POEM_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate) { return RtlUnicodeStringToAnsiString(Destination, Source, Allocate); }
+WEAK VOID RtlFreeUnicodeString(PUNICODE_STRING String) { if (String->Buffer) ExFreePool(String->Buffer); String->Buffer = NULL; String->Length = String->MaximumLength = 0; }
+WEAK VOID RtlFreeAnsiString(PANSI_STRING String) { if (String->Buffer) ExFreePool(String->Buffer); String->Buffer = NULL; String->Length = String->MaximumLength = 0; }
+WEAK VOID RtlFreeOemString(POEM_STRING String) { RtlFreeAnsiString(String); }
+WEAK BOOLEAN RtlCreateUnicodeString(PUNICODE_STRING Destination, PCWSTR Source)
+{
+    SIZE_T Size = (HostWcslen(Source) + 1) * sizeof(WCHAR);
+    Destination->Buffer = ExAllocatePoolWithTag(PagedPool, Size, 'rtsU');
+    if (!Destination->Buffer)
+        return FALSE;
+    memcpy(Destination->Buffer, Source, Size);
+    Destination->MaximumLength = (USHORT)Size;
+    Destination->Length = (USHORT)(Size - sizeof(WCHAR));
+    return TRUE;
+}
+WEAK NTSTATUS RtlDuplicateUnicodeString(ULONG Flags, PCUNICODE_STRING In, PUNICODE_STRING Out)
+{
+    USHORT Size = (USHORT)(In->Length + ((Flags & 1) ? sizeof(WCHAR) : 0));
+    Out->Buffer = Size ? ExAllocatePoolWithTag(PagedPool, Size, 'rtsU') : NULL;
+    if (Size && !Out->Buffer)
+        return STATUS_NO_MEMORY;
+    if (In->Length)
+        memcpy(Out->Buffer, In->Buffer, In->Length);
+    if (Flags & 1)
+        Out->Buffer[In->Length / sizeof(WCHAR)] = 0;
+    Out->Length = In->Length;
+    Out->MaximumLength = Size;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlUnicodeStringToInteger(PCUNICODE_STRING String, ULONG Base, PULONG Value)
+{
+    USHORT i = 0, n = String->Length / sizeof(WCHAR);
+    ULONG Result = 0;
+    BOOLEAN Negative = FALSE;
+    while (i < n && String->Buffer[i] <= ' ')
+        i++;
+    if (i < n && (String->Buffer[i] == '-' || String->Buffer[i] == '+'))
+        Negative = String->Buffer[i++] == '-';
+    if (!Base)
+    {
+        Base = 10;
+        if (i + 1 < n && String->Buffer[i] == '0')
+        {
+            WCHAR p = String->Buffer[i + 1];
+            if (p == 'x' || p == 'X') { Base = 16; i += 2; }
+            else if (p == 'o' || p == 'O') { Base = 8; i += 2; }
+            else if (p == 'b' || p == 'B') { Base = 2; i += 2; }
+        }
+    }
+    else if (Base != 2 && Base != 8 && Base != 10 && Base != 16)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    for (; i < n; i++)
+    {
+        WCHAR c = String->Buffer[i];
+        ULONG Digit = (c >= '0' && c <= '9') ? (ULONG)(c - '0') : (c >= 'a' && c <= 'f') ? (ULONG)(c - 'a' + 10) : (c >= 'A' && c <= 'F') ? (ULONG)(c - 'A' + 10) : 99;
+        if (Digit >= Base)
+            break;
+        Result = Result * Base + Digit;
+    }
+    *Value = Negative ? (ULONG)-(LONG)Result : Result;
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlCharToInteger(PCSZ String, ULONG Base, PULONG Value)
+{
+    ANSI_STRING Ansi;
+    UNICODE_STRING Unicode;
+    WCHAR Buffer[64];
+    RtlInitAnsiString(&Ansi, String);
+    RtlInitEmptyUnicodeString(&Unicode, Buffer, sizeof(Buffer));
+    if (!NT_SUCCESS(RtlAnsiStringToUnicodeString(&Unicode, &Ansi, FALSE)))
+        return STATUS_INVALID_PARAMETER;
+    return RtlUnicodeStringToInteger(&Unicode, Base, Value);
+}
+WEAK NTSTATUS RtlIntegerToChar(ULONG Value, ULONG Base, ULONG Length, PCHAR String)
+{
+    CHAR Buffer[33];
+    int n;
+    if (!Base)
+        Base = 10;
+    if (Base == 16)
+        n = snprintf(Buffer, sizeof(Buffer), "%X", Value);
+    else if (Base == 8)
+        n = snprintf(Buffer, sizeof(Buffer), "%o", Value);
+    else if (Base == 10)
+        n = snprintf(Buffer, sizeof(Buffer), "%u", Value);
+    else if (Base == 2)
+    {
+        int i;
+        n = 0;
+        for (i = 31; i >= 0; i--)
+            if (n || (Value >> i) & 1 || i == 0)
+                Buffer[n++] = (CHAR)('0' + ((Value >> i) & 1));
+        Buffer[n] = 0;
+    }
+    else
+        return STATUS_INVALID_PARAMETER;
+    if ((ULONG)n > Length)
+        return STATUS_BUFFER_OVERFLOW;
+    memcpy(String, Buffer, (ULONG)n < Length ? (size_t)n + 1 : (size_t)n);
+    return STATUS_SUCCESS;
+}
+WEAK NTSTATUS RtlIntegerToUnicodeString(ULONG Value, ULONG Base, PUNICODE_STRING String)
+{
+    CHAR Buffer[33];
+    ANSI_STRING Ansi;
+    NTSTATUS Status = RtlIntegerToChar(Value, Base, sizeof(Buffer), Buffer);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitAnsiString(&Ansi, Buffer);
+    return RtlAnsiStringToUnicodeString(String, &Ansi, FALSE);
+}
+WEAK SIZE_T RtlCompareMemory(const VOID *Source1, const VOID *Source2, SIZE_T Length)
+{
+    SIZE_T i;
+    for (i = 0; i < Length && ((const UCHAR *)Source1)[i] == ((const UCHAR *)Source2)[i]; i++)
+        ;
+    return i;
+}
+WEAK SIZE_T RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern)
+{
+    SIZE_T i;
+    for (i = 0; i + sizeof(ULONG) <= Length && ((PULONG)Source)[i / sizeof(ULONG)] == Pattern; i += sizeof(ULONG))
+        ;
+    return i;
+}
+WEAK VOID RtlFillMemoryUlong(PVOID Destination, SIZE_T Length, ULONG Pattern)
+{
+    SIZE_T i;
+    for (i = 0; i < Length / sizeof(ULONG); i++)
+        ((PULONG)Destination)[i] = Pattern;
+}
+WEAK NTSTATUS RtlStringFromGUID(REFGUID Guid, PUNICODE_STRING GuidString)
+{
+    CHAR Buffer[40];
+    ANSI_STRING Ansi;
+    snprintf(Buffer, sizeof(Buffer), "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", Guid->Data1, Guid->Data2, Guid->Data3,
+             Guid->Data4[0], Guid->Data4[1], Guid->Data4[2], Guid->Data4[3], Guid->Data4[4], Guid->Data4[5], Guid->Data4[6], Guid->Data4[7]);
+    RtlInitAnsiString(&Ansi, Buffer);
+    return RtlAnsiStringToUnicodeString(GuidString, &Ansi, TRUE);
+}
+
+/* Bitmaps */
+WEAK VOID RtlInitializeBitMap(PRTL_BITMAP BitMap, PULONG Buffer, ULONG Size) { BitMap->SizeOfBitMap = Size; BitMap->Buffer = Buffer; }
+WEAK VOID RtlClearAllBits(PRTL_BITMAP BitMap) { memset(BitMap->Buffer, 0, ((BitMap->SizeOfBitMap + 31) / 32) * sizeof(ULONG)); }
+WEAK VOID RtlSetAllBits(PRTL_BITMAP BitMap) { memset(BitMap->Buffer, 0xff, ((BitMap->SizeOfBitMap + 31) / 32) * sizeof(ULONG)); }
+WEAK BOOLEAN RtlTestBit(PRTL_BITMAP BitMap, ULONG Bit) { return (BOOLEAN)((BitMap->Buffer[Bit / 32] >> (Bit % 32)) & 1); }
+WEAK VOID RtlSetBit(PRTL_BITMAP BitMap, ULONG Bit) { BitMap->Buffer[Bit / 32] |= 1U << (Bit % 32); }
+WEAK VOID RtlClearBit(PRTL_BITMAP BitMap, ULONG Bit) { BitMap->Buffer[Bit / 32] &= ~(1U << (Bit % 32)); }
+WEAK VOID RtlSetBits(PRTL_BITMAP BitMap, ULONG Start, ULONG Count) { ULONG i; for (i = Start; i < Start + Count; i++) RtlSetBit(BitMap, i); }
+WEAK VOID RtlClearBits(PRTL_BITMAP BitMap, ULONG Start, ULONG Count) { ULONG i; for (i = Start; i < Start + Count; i++) RtlClearBit(BitMap, i); }
+WEAK BOOLEAN RtlAreBitsClear(PRTL_BITMAP BitMap, ULONG Start, ULONG Length) { ULONG i; if (Start + Length > BitMap->SizeOfBitMap) return FALSE; for (i = Start; i < Start + Length; i++) if (RtlTestBit(BitMap, i)) return FALSE; return TRUE; }
+WEAK BOOLEAN RtlAreBitsSet(PRTL_BITMAP BitMap, ULONG Start, ULONG Length) { ULONG i; if (Start + Length > BitMap->SizeOfBitMap) return FALSE; for (i = Start; i < Start + Length; i++) if (!RtlTestBit(BitMap, i)) return FALSE; return TRUE; }
+WEAK ULONG RtlNumberOfSetBits(PRTL_BITMAP BitMap) { ULONG i, n = 0; for (i = 0; i < BitMap->SizeOfBitMap; i++) n += RtlTestBit(BitMap, i); return n; }
+WEAK ULONG RtlNumberOfClearBits(PRTL_BITMAP BitMap) { return BitMap->SizeOfBitMap - RtlNumberOfSetBits(BitMap); }
+static ULONG HostFindBits(PRTL_BITMAP BitMap, ULONG Count, ULONG Hint, BOOLEAN Set)
+{
+    ULONG Pass, i, Run;
+    if (!Count || Count > BitMap->SizeOfBitMap)
+        return Count ? MAXULONG : 0;
+    if (Hint >= BitMap->SizeOfBitMap)
+        Hint = 0;
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        ULONG From = Pass ? 0 : Hint;
+        for (i = From, Run = 0; i < BitMap->SizeOfBitMap; i++)
+        {
+            Run = RtlTestBit(BitMap, i) == Set ? Run + 1 : 0;
+            if (Run == Count)
+                return i + 1 - Count;
+        }
+    }
+    return MAXULONG;
+}
+WEAK ULONG RtlFindClearBits(PRTL_BITMAP BitMap, ULONG Count, ULONG Hint) { return HostFindBits(BitMap, Count, Hint, FALSE); }
+WEAK ULONG RtlFindSetBits(PRTL_BITMAP BitMap, ULONG Count, ULONG Hint) { return HostFindBits(BitMap, Count, Hint, TRUE); }
+WEAK ULONG RtlFindClearBitsAndSet(PRTL_BITMAP BitMap, ULONG Count, ULONG Hint) { ULONG i = RtlFindClearBits(BitMap, Count, Hint); if (i != MAXULONG) RtlSetBits(BitMap, i, Count); return i; }
+WEAK ULONG RtlFindSetBitsAndClear(PRTL_BITMAP BitMap, ULONG Count, ULONG Hint) { ULONG i = RtlFindSetBits(BitMap, Count, Hint); if (i != MAXULONG) RtlClearBits(BitMap, i, Count); return i; }
+WEAK CCHAR RtlFindLeastSignificantBit(ULONGLONG Set) { return Set ? (CCHAR)__builtin_ctzll(Set) : -1; }
+WEAK CCHAR RtlFindMostSignificantBit(ULONGLONG Set) { return Set ? (CCHAR)(63 - __builtin_clzll(Set)) : -1; }
+
+/* Safe integer arithmetic */
+WEAK NTSTATUS RtlULongAdd(ULONG a, ULONG b, PULONG r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXULONG; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongMult(ULONG a, ULONG b, PULONG r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXULONG; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongSub(ULONG a, ULONG b, PULONG r) { if (__builtin_sub_overflow(a, b, r)) { *r = MAXULONG; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlSizeTAdd(SIZE_T a, SIZE_T b, PSIZE_T r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXSIZE_T; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlSizeTMult(SIZE_T a, SIZE_T b, PSIZE_T r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXSIZE_T; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlSizeTSub(SIZE_T a, SIZE_T b, PSIZE_T r) { if (__builtin_sub_overflow(a, b, r)) { *r = MAXSIZE_T; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongLongAdd(ULONGLONG a, ULONGLONG b, PULONGLONG r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXULONGLONG; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongLongMult(ULONGLONG a, ULONGLONG b, PULONGLONG r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXULONGLONG; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlUShortAdd(USHORT a, USHORT b, PUSHORT r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXUSHORT; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongLongToULong(ULONGLONG a, PULONG r) { if (a > MAXULONG) { *r = MAXULONG; return STATUS_INTEGER_OVERFLOW; } *r = (ULONG)a; return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlSizeTToULong(SIZE_T a, PULONG r) { if (a > MAXULONG) { *r = MAXULONG; return STATUS_INTEGER_OVERFLOW; } *r = (ULONG)a; return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongToUShort(ULONG a, PUSHORT r) { if (a > MAXUSHORT) { *r = MAXUSHORT; return STATUS_INTEGER_OVERFLOW; } *r = (USHORT)a; return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongPtrAdd(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXULONG_PTR; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK NTSTATUS RtlULongPtrMult(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXULONG_PTR; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
+WEAK LARGE_INTEGER RtlConvertLongToLargeInteger(LONG v) { LARGE_INTEGER r; r.QuadPart = v; return r; }
+WEAK LARGE_INTEGER RtlConvertUlongToLargeInteger(ULONG v) { LARGE_INTEGER r; r.QuadPart = v; return r; }
+
+/* Registers and ports are plain memory on the host */
+WEAK UCHAR READ_PORT_UCHAR(PUCHAR Port) { return *(volatile UCHAR *)Port; }
+WEAK USHORT READ_PORT_USHORT(PUSHORT Port) { return *(volatile USHORT *)Port; }
+WEAK ULONG READ_PORT_ULONG(PULONG Port) { return *(volatile ULONG *)Port; }
+WEAK VOID WRITE_PORT_UCHAR(PUCHAR Port, UCHAR Value) { *(volatile UCHAR *)Port = Value; }
+WEAK VOID WRITE_PORT_USHORT(PUSHORT Port, USHORT Value) { *(volatile USHORT *)Port = Value; }
+WEAK VOID WRITE_PORT_ULONG(PULONG Port, ULONG Value) { *(volatile ULONG *)Port = Value; }
+WEAK UCHAR READ_REGISTER_UCHAR(volatile UCHAR *Register) { return *Register; }
+WEAK USHORT READ_REGISTER_USHORT(volatile USHORT *Register) { return *Register; }
+WEAK ULONG READ_REGISTER_ULONG(volatile ULONG *Register) { return *Register; }
+WEAK ULONG64 READ_REGISTER_ULONG64(volatile ULONG64 *Register) { return *Register; }
+WEAK VOID WRITE_REGISTER_UCHAR(volatile UCHAR *Register, UCHAR Value) { *Register = Value; }
+WEAK VOID WRITE_REGISTER_USHORT(volatile USHORT *Register, USHORT Value) { *Register = Value; }
+WEAK VOID WRITE_REGISTER_ULONG(volatile ULONG *Register, ULONG Value) { *Register = Value; }
+WEAK VOID WRITE_REGISTER_ULONG64(volatile ULONG64 *Register, ULONG64 Value) { *Register = Value; }
+
+/* Wide strings with a 16-bit wchar_t */
+size_t HostWcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
+WCHAR HostTowupper(WCHAR c) { return (WCHAR)((c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c); }
+WCHAR HostTowlower(WCHAR c) { return (WCHAR)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c); }
+int HostWcscmp(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) { a++; b++; } return (int)*a - (int)*b; }
+int HostWcsncmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { if (*a != *b || !*a) return (int)*a - (int)*b; } return 0; }
+int HostWcsicmp(const WCHAR *a, const WCHAR *b) { while (*a && HostTowupper(*a) == HostTowupper(*b)) { a++; b++; } return (int)HostTowupper(*a) - (int)HostTowupper(*b); }
+int HostWcsnicmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { WCHAR x = HostTowupper(*a), y = HostTowupper(*b); if (x != y || !x) return (int)x - (int)y; } return 0; }
+WCHAR *HostWcscpy(WCHAR *d, const WCHAR *s) { WCHAR *r = d; do { *d++ = *s; } while (*s++); return r; }
+WCHAR *HostWcsncpy(WCHAR *d, const WCHAR *s, size_t n) { size_t i; for (i = 0; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; return d; }
+WCHAR *HostWcscat(WCHAR *d, const WCHAR *s) { HostWcscpy(d + HostWcslen(d), s); return d; }
+WCHAR *HostWcschr(const WCHAR *s, WCHAR c) { for (;; s++) { if (*s == c) return (WCHAR *)s; if (!*s) return NULL; } }
+WCHAR *HostWcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { if (*s == c) r = s; if (!*s) return (WCHAR *)r; } }
+WCHAR *HostWcsstr(const WCHAR *s, const WCHAR *n) { size_t l = HostWcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!HostWcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
+int HostVsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
+{
+    /* Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
+    size_t Out = 0;
+    char Spec[32], Text[128];
+#define HOST_PUT(c) do { if (Out + 1 < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+    while (*Format)
+    {
+        size_t s = 0;
+        int Wide = 1, Long = 0, Width = -1, Precision = -1, Left = 0;
+        if (*Format != '%')
+        {
+            HOST_PUT(*Format++);
+            continue;
+        }
+        Spec[s++] = (char)*Format++;
+        while (*Format == '-' || *Format == '+' || *Format == ' ' || *Format == '#' || *Format == '0')
+        {
+            if (*Format == '-')
+                Left = 1;
+            Spec[s++] = (char)*Format++;
+        }
+        if (*Format == '*')
+        {
+            Width = va_arg(Arguments, int);
+            s += (size_t)snprintf(Spec + s, sizeof(Spec) - s, "%d", Width);
+            Format++;
+        }
+        else
+        {
+            if (*Format >= '0' && *Format <= '9')
+                Width = 0;
+            while (*Format >= '0' && *Format <= '9')
+            {
+                Width = Width * 10 + (*Format - '0');
+                Spec[s++] = (char)*Format++;
+            }
+        }
+        if (*Format == '.')
+        {
+            Spec[s++] = (char)*Format++;
+            Precision = 0;
+            if (*Format == '*')
+            {
+                Precision = va_arg(Arguments, int);
+                s += (size_t)snprintf(Spec + s, sizeof(Spec) - s, "%d", Precision);
+                Format++;
+            }
+            while (*Format >= '0' && *Format <= '9')
+            {
+                Precision = Precision * 10 + (*Format - '0');
+                Spec[s++] = (char)*Format++;
+            }
+        }
+        for (;;)
+        {
+            if (*Format == 'h') { Wide = 0; Format++; }
+            else if (*Format == 'w') { Wide = 2; Format++; }
+            else if (*Format == 'l') { Long++; Format++; }
+            else if (*Format == 'z' || *Format == 'I') { Long = 2; Format++; if (Format[0] == '6' && Format[1] == '4') Format += 2; else if (Format[0] == '3' && Format[1] == '2') { Long = 0; Format += 2; } }
+            else break;
+        }
+        switch (*Format)
+        {
+            case '%':
+                HOST_PUT('%');
+                break;
+            case 'c':
+            case 'C':
+            {
+                int c = va_arg(Arguments, int);
+                int Pad = Width > 1 ? Width - 1 : 0;
+                if (!Left) while (Pad-- > 0) HOST_PUT(' ');
+                HOST_PUT(*Format == 'C' && Wide == 1 ? (UCHAR)c : (WCHAR)c);
+                if (Left) while (Pad-- > 0) HOST_PUT(' ');
+                break;
+            }
+            case 's':
+            case 'S':
+            case 'Z':
+            {
+                const WCHAR *W = NULL;
+                const char *A = NULL;
+                size_t Length, i;
+                int Pad;
+                if (*Format == 'Z')
+                {
+                    if (Wide == 2)
+                    {
+                        PCUNICODE_STRING u = va_arg(Arguments, PCUNICODE_STRING);
+                        W = u ? u->Buffer : L"(null)";
+                        Length = u ? u->Length / sizeof(WCHAR) : 6;
+                    }
+                    else
+                    {
+                        PCANSI_STRING a = va_arg(Arguments, PCANSI_STRING);
+                        A = a ? a->Buffer : "(null)";
+                        Length = a ? a->Length : 6;
+                    }
+                }
+                else if ((*Format == 's' && Wide) || (*Format == 'S' && Wide == 2))
+                {
+                    W = va_arg(Arguments, const WCHAR *);
+                    if (!W)
+                        W = L"(null)";
+                    Length = HostWcslen(W);
+                }
+                else
+                {
+                    A = va_arg(Arguments, const char *);
+                    if (!A)
+                        A = "(null)";
+                    Length = strlen(A);
+                }
+                if (Precision >= 0 && (size_t)Precision < Length)
+                    Length = (size_t)Precision;
+                Pad = Width > (int)Length ? Width - (int)Length : 0;
+                if (!Left) while (Pad-- > 0) HOST_PUT(' ');
+                for (i = 0; i < Length; i++)
+                    HOST_PUT(W ? W[i] : (UCHAR)A[i]);
+                if (Left) while (Pad-- > 0) HOST_PUT(' ');
+                break;
+            }
+            case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'p':
+            {
+                size_t i;
+                int n;
+                if (*Format == 'p')
+                {
+                    Spec[s++] = 'p';
+                    Spec[s] = 0;
+                    n = snprintf(Text, sizeof(Text), Spec, va_arg(Arguments, void *));
+                }
+                else
+                {
+                    Spec[s++] = 'l';
+                    Spec[s++] = 'l';
+                    Spec[s++] = (char)*Format;
+                    Spec[s] = 0;
+                    if (*Format == 'd' || *Format == 'i')
+                        n = snprintf(Text, sizeof(Text), Spec, Long >= 2 ? va_arg(Arguments, long long) : (long long)va_arg(Arguments, int));
+                    else
+                        n = snprintf(Text, sizeof(Text), Spec, Long >= 2 ? va_arg(Arguments, unsigned long long) : (unsigned long long)va_arg(Arguments, unsigned int));
+                }
+                for (i = 0; n > 0 && i < (size_t)n; i++)
+                    HOST_PUT(Text[i]);
+                break;
+            }
+            default:
+                HostFail("HostVsnwprintf: unsupported conversion %c", (char)*Format);
+        }
+        if (*Format)
+            Format++;
+    }
+    if (Count)
+        Buffer[Out < Count ? Out : Count - 1] = 0;
+    return Out < Count ? (int)Out : -1;
+#undef HOST_PUT
+}
+int HostSnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = HostVsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
+int HostSwprintf(WCHAR *Buffer, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = HostVsnwprintf(Buffer, 0x10000, Format, ap); va_end(ap); return n; }
+ULONG HostChecks, HostCheckFailures;
+
+/* An IRP as a dispatch routine receives it: its first stack location is current */
+VOID HostInitializeIrp(PIRP Irp, USHORT Size, CCHAR StackSize)
+{
+    IoInitializeIrp(Irp, Size, StackSize);
+    IoSetNextIrpStackLocation(Irp);
+}
+PIRP HostAllocateIrp(CCHAR StackSize)
+{
+    USHORT Size = IoSizeOfIrp(StackSize);
+    PIRP Irp = calloc(1, Size);
+    if (!Irp)
+        HostFail("no memory for an IRP");
+    HostInitializeIrp(Irp, Size, StackSize);
+    return Irp;
+}
