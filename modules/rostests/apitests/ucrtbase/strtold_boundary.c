@@ -92,8 +92,8 @@ START_TEST(strtold_boundary)
            NarrowCases[Index].Name, Bits, NarrowCases[Index].Bits);
         ok(Error == NarrowCases[Index].Error, "strtold %s errno %d expected %d\n",
            NarrowCases[Index].Name, Error, NarrowCases[Index].Error);
-        ok((int)(End - NarrowCases[Index].Text) == NarrowCases[Index].End, "strtold %s end %d expected %d\n",
-           NarrowCases[Index].Name, (int)(End - NarrowCases[Index].Text), NarrowCases[Index].End);
+        ok(End == NarrowCases[Index].Text + NarrowCases[Index].End, "strtold %s end %p expected %p\n",
+           NarrowCases[Index].Name, End, NarrowCases[Index].Text + NarrowCases[Index].End);
         ok((signbit(Result) != 0) == NarrowCases[Index].Sign, "strtold %s sign %d expected %d\n",
            NarrowCases[Index].Name, signbit(Result) != 0, NarrowCases[Index].Sign);
     }
@@ -114,8 +114,8 @@ START_TEST(strtold_boundary)
            WideCases[Index].Name, Bits, WideCases[Index].Bits);
         ok(Error == WideCases[Index].Error, "wcstold %s errno %d expected %d\n",
            WideCases[Index].Name, Error, WideCases[Index].Error);
-        ok((int)(End - WideCases[Index].Text) == WideCases[Index].End, "wcstold %s end %d expected %d\n",
-           WideCases[Index].Name, (int)(End - WideCases[Index].Text), WideCases[Index].End);
+        ok(End == WideCases[Index].Text + WideCases[Index].End, "wcstold %s end %p expected %p\n",
+           WideCases[Index].Name, End, WideCases[Index].Text + WideCases[Index].End);
         ok((signbit(Result) != 0) == WideCases[Index].Sign, "wcstold %s sign %d expected %d\n",
            WideCases[Index].Name, signbit(Result) != 0, WideCases[Index].Sign);
     }

@@ -43,9 +43,9 @@ static const STRTOD_CASE DoubleCases[] =
     { "tie1low", "1.00000000000000011102230246251565404236316680908203125", 0x3ff0000000000000ULL, 0, 55, 0 },
     /* 1 + 3*2^-53: half way between 1+2^-52 and 1+2^-51, rounds up to even 1+2^-51 */
     { "tie1up", "1.00000000000000033306690738754696212708950042724609375", 0x3ff0000000000002ULL, 0, 55, 0 },
-    /* 0.5 + 2^-53: half way between 0.5 and 0.5+2^-52, rounds down to even 0.5 */
+    /* 0.5 + 2^-54: half way between 0.5 and its successor 0.5+2^-53, rounds down to even 0.5 */
     { "tiehalf", "0.500000000000000055511151231257827021181583404541015625", 0x3fe0000000000000ULL, 0, 56, 0 },
-    /* 2 + 2^-52: exactly representable, mantissa bit 0 set */
+    /* 2 + 2^-51: exactly representable, mantissa bit 0 set */
     { "tieeven", "2.000000000000000444089209850062616169452667236328125", 0x4000000000000001ULL, 0, 53, 0 },
 
     /* Denormal boundary: the exact largest subnormal, a value just below
@@ -54,10 +54,12 @@ static const STRTOD_CASE DoubleCases[] =
     { "denormmax", "2.2250738585072008890245868760858598876504231122409594e-308", 0x000fffffffffffffULL, 0, 59, 0 },
     { "normmin", "2.22507385850720113605740979670913197593481954635164564e-308", 0x000fffffffffffffULL, 0, 60, 0 },
     { "mindenorm", "4.94065645841246544176568792868221372365059802614324764e-324", 0x0000000000000001ULL, 0, 60, 0 },
-    /* half of the minimum subnormal rounds to zero and sets ERANGE */
+    /* a finite decimal below half of the minimum subnormal rounds to zero and sets ERANGE */
     { "belowmin", "2.4703282292062327208828439643411068618252990130716238e-324", 0x0000000000000000ULL, ERANGE, 59, 0 },
-    /* 1.5 times the minimum subnormal rounds up to the minimum subnormal
-       without setting ERANGE: an inexact subnormal result is not an error */
+    /* a finite decimal strictly below the half-way point between the minimum
+       subnormal and twice the minimum subnormal rounds down to the minimum
+       subnormal without setting ERANGE: an inexact subnormal result is not
+       an error */
     { "abovemindenormhalf", "7.41098468761869816164853159442044716047559837194037147e-324", 0x0000000000000001ULL, 0, 60, 0 },
 
     /* Underflow errno semantics: an inexact subnormal keeps errno clear,
@@ -65,7 +67,7 @@ static const STRTOD_CASE DoubleCases[] =
     { "inexactdenorm", "1e-320", 0x00000000000007e8ULL, 0, 6, 0 },
     { "exactdenorm", "5e-324", 0x0000000000000001ULL, 0, 6, 0 },
     { "flushzero", "1e-400", 0x0000000000000000ULL, ERANGE, 6, 0 },
-    /* exact half of the minimum subnormal resolves to even zero, with ERANGE */
+    /* a finite decimal strictly below half of the minimum subnormal rounds to zero, with ERANGE */
     { "tinyexacthalf", "2.47032822920623272088284396434110686182529901307162382e-324", 0x0000000000000000ULL, ERANGE, 60, 0 },
 
     /* Overflow semantics */
@@ -137,8 +139,8 @@ START_TEST(strtod_boundary)
            Case->Name, Bits, Case->Bits);
         ok(Error == Case->Error, "strtod %s errno %d expected %d\n",
            Case->Name, Error, Case->Error);
-        ok((int)(End - Case->Text) == Case->End, "strtod %s end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "strtod %s end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
         ok((signbit(Result) != 0) == Case->Sign, "strtod %s sign %d expected %d\n",
            Case->Name, signbit(Result) != 0, Case->Sign);
     }
@@ -160,8 +162,8 @@ START_TEST(strtod_boundary)
            Case->Name, Bits, Case->Bits);
         ok(Error == Case->Error, "strtof %s errno %d expected %d\n",
            Case->Name, Error, Case->Error);
-        ok((int)(End - Case->Text) == Case->End, "strtof %s end %d expected %d\n",
-           Case->Name, (int)(End - Case->Text), Case->End);
+        ok(End == Case->Text + Case->End, "strtof %s end %p expected %p\n",
+           Case->Name, End, Case->Text + Case->End);
         ok((signbit(Result) != 0) == Case->Sign, "strtof %s sign %d expected %d\n",
            Case->Name, signbit(Result) != 0, Case->Sign);
     }
