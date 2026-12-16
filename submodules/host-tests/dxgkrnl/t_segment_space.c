@@ -225,6 +225,30 @@ TestPlacementSteps(VOID)
     HOST_CHECK_MSG(Worst[2] <= STEP_LIMIT, "a placement looked at %u entries", Worst[2]);
 }
 
+/* Free places of the requested size that all start between two aligned offsets, and one behind them that fits */
+static VOID
+TestUnalignedGaps(ULONG Gaps)
+{
+    DXGMMS2_VIDMM_RESERVE_INFO_V1 Info;
+    ULONGLONG Offset;
+    ULONG i;
+
+    SetSegment(SEGMENT_SIZE, 0);
+    RtlZeroMemory(&Info, sizeof(Info));
+    for (i = 0; i <= Gaps; i++)
+    {
+        Info.OwnerCookie = Cookie(i);
+        Info.Size = i == 0 ? 0x1000 : 0x10000;
+        Info.Alignment = 0x1000;
+        HOST_CHECK(Dxgmms2VidMmCoreReserveFixed(&Core, 1, i == 0 ? 0 : i * 0x20000ULL - 0xF000, &Info) == STATUS_SUCCESS);
+    }
+    Info.OwnerCookie = Cookie(Gaps + 1);
+    Info.Size = Info.Alignment = 0x10000;
+    Steps = 0;
+    HOST_CHECK(Dxgmms2VidMmCoreReserve(&Core, 1, &Info, &Offset) == STATUS_SUCCESS && Offset == Gaps * 0x20000ULL + 0x10000);
+    HOST_CHECK_MSG(Steps <= Gaps + STEP_LIMIT, "a placement behind %u unaligned gaps looked at %u entries", Gaps, Steps);
+}
+
 int
 main(void)
 {
@@ -233,6 +257,8 @@ main(void)
     TestAgainstModel(0x1800000, 0);
     TestAgainstModel(0x1800000, 0x1000800);
     TestPlacementSteps();
+    TestUnalignedGaps(256);
+    TestUnalignedGaps(4096);
     Dxgmms2VidMmCoreStop(&Core);
     HOST_CHECK_MSG(Core.OverflowRangeCount == 0 && HostPoolAllocations == HostPoolFrees, "%u records are left", Core.OverflowRangeCount);
     return HOST_CHECK_DONE();
