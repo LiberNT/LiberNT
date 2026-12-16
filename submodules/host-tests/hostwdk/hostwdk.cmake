@@ -33,7 +33,8 @@ set(Build ${REACTOS_BINARY_DIR})
 set(HOSTWDK_HEADER_DIRS
     ${Build}/sdk/include/psdk ${Build}/sdk/include/ddk ${Build}/sdk/include/xdk ${Build}/sdk/include/libernt
     ${Root}/sdk/include/psdk ${Root}/sdk/include/ddk ${Root}/sdk/include/ndk ${Root}/sdk/include/libernt
-    ${Root}/sdk/include/libernt/libs ${Root}/sdk/include ${Build}/sdk/include/libernt/mc ${Root}/sdk/include/vcruntime)
+    ${Root}/sdk/include/libernt/libs ${Root}/sdk/include ${Build}/sdk/include/libernt/mc ${Root}/sdk/include/vcruntime
+    ${Build}/sdk/include ${Build}/sdk/include/dxsdk ${Root}/sdk/include/dxsdk)
 set(HOSTWDK_MIRROR ${CMAKE_BINARY_DIR}/hostwdk-mirror)
 
 # Mirror again whenever a header of those directories changes
