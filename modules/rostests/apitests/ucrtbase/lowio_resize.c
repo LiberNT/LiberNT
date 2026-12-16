@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include "lowio_testlib.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <io.h>
@@ -69,7 +70,7 @@ static int FileBytesEqual(const char *Path, const unsigned char *Expected, size_
     return Result;
 }
 
-START_TEST(lowio_resize)
+static void RunLowioResize(void)
 {
     static const unsigned char TruncatedBytes[] = { 'a', 'b', 'c' };
     static const unsigned char ExtendedBytes[] = { 'a', 'b', 'c', 0, 0, 0 };
@@ -159,4 +160,20 @@ START_TEST(lowio_resize)
 
     DeleteFileA(Path);
     _set_invalid_parameter_handler(OldHandler);
+}
+
+START_TEST(lowio_resize)
+{
+    char OriginalDirectory[MAX_PATH];
+    _invalid_parameter_handler OldHandler;
+
+    if (!StartLowioWorkDir(OriginalDirectory, ARRAYSIZE(OriginalDirectory)))
+    {
+        ok(0, "failed to create the lowio test directory\n");
+        return;
+    }
+    OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
+    RunLowioResize();
+    _set_invalid_parameter_handler(OldHandler);
+    EndLowioWorkDir(OriginalDirectory);
 }
