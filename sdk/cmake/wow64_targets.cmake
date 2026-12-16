@@ -57,6 +57,7 @@ set(WOW64_I386_EXECUTABLES
     control
     cscript
     ctfmon
+    dfrgui
     diskpart
     dism
     dllhost
