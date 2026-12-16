@@ -504,7 +504,8 @@ RcddAssertMode(
                               &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
                               &ulTemp)))
       {
-         return FALSE;
+         /* A mode that was enabled cannot fail to return (WDK, DrvAssertMode); the display change that removed it selects another one */
+         return TRUE;
       }
       if (ppdev->BitsPerPixel == 8)
       {
