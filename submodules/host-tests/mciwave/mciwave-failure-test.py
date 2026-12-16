@@ -55,7 +55,8 @@ static int mode, releases;
 #define DeleteFileW(a) ((void)0)
 #define WARN(...)
 #define TRACE(...)
-#define calloc(a, b) storage
+static int alloc_fails;
+#define calloc(a, b) (alloc_fails ? NULL : (void *)storage)
 #define free(p)                                                                                    \
     do                                                                                             \
     {                                                                                              \
@@ -72,6 +73,17 @@ static int mode, releases;
 int main(void)
 {
     int failures = 0;
+    {
+        WINE_MCIWAVE state = {0};
+        releases = 0;
+        alloc_fails = 1;
+        int status = create_tmp_file(&state.hFile, &state.lpFileName);
+        WAVE_mciCloseFile(&state);
+        printf("alloc-fail status=%d releases=%d name=%p\n", status, releases,
+               (void *)state.lpFileName);
+        failures += status != MCIERR_OUT_OF_MEMORY || releases != 0 || state.lpFileName != NULL;
+        alloc_fails = 0;
+    }
     for (mode = 0; mode < 2; ++mode)
     {
         WINE_MCIWAVE state = {0};
@@ -92,7 +104,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "test.exe"
         subprocess.run(
-            [args.cc, "-x", "c", "-std=c11", "-Werror", "-o", binary, "-"],
+            [args.cc, "-x", "c", "-std=c11", "-Werror", "-D__REACTOS__", "-o", binary, "-"],
             input=code,
             text=True,
             check=True,
