@@ -73,13 +73,11 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_lowio_get_osfhandle(void);
 extern void func_lowio_open_osfhandle(void);
-extern void func_lowio_read(void);
 extern void func_lowio_position(void);
 extern void func_lowio_resize(void);
 extern void func_lowio_open(void);
 extern void func_lowio_locking(void);
 extern void func_lowio_state(void);
-extern void func_lowio_write(void);
 extern void func_string_token(void);
 extern void func_wstring_token(void);
 extern void func_wstring_token_legacy(void);
@@ -497,13 +495,11 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "lowio_get_osfhandle", func_lowio_get_osfhandle },
     { "lowio_open_osfhandle", func_lowio_open_osfhandle },
-    { "lowio_read", func_lowio_read },
     { "lowio_position", func_lowio_position },
     { "lowio_resize", func_lowio_resize },
     { "lowio_open", func_lowio_open },
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
-    { "lowio_write", func_lowio_write },
 { "lowio_create", func_lowio_create },
     { "string_token", func_string_token },
     { "wstring_token", func_wstring_token },

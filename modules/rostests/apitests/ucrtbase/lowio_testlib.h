@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Shared lowio temporary-directory validation helpers
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #ifndef UCRTBASE_LOWIO_TESTLIB_H
@@ -17,12 +17,18 @@ static inline int StartLowioWorkDir(char *Original, size_t OriginalSize)
 {
     unsigned Attempt;
 
+    char Temp[MAX_PATH];
+    DWORD Length;
+
     if (!_getcwd(Original, (int)OriginalSize))
+        return FALSE;
+    Length = GetTempPathA(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length + 30 >= ARRAYSIZE(Temp))
         return FALSE;
     for (Attempt = 0; Attempt < 100; ++Attempt)
     {
-        snprintf(LowioWorkDir, ARRAYSIZE(LowioWorkDir), "lowio-test-%lu-%u",
-                 (unsigned long)GetCurrentProcessId(), Attempt);
+        snprintf(LowioWorkDir, ARRAYSIZE(LowioWorkDir), "%slowio-test-%lu-%u",
+                 Temp, (unsigned long)GetCurrentProcessId(), Attempt);
         if (CreateDirectoryA(LowioWorkDir, NULL))
         {
             if (!_chdir(LowioWorkDir))
