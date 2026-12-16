@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests for lowio narrow and wide file creation
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
