@@ -798,6 +798,19 @@ TestDisplayOnlyDesktopMode(VOID)
 }
 
 static VOID
+TestPresentSource(VOID)
+{
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 0, TRUE, 1), 1UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 0, TRUE, 15), 15UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 3, TRUE, 1), 1UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 1, TRUE, 0), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 1, FALSE, MAXULONG), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, TRUE, 2, TRUE, 1), 2UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(FALSE, FALSE, 1, TRUE, 1), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(FALSE, TRUE, 1, TRUE, 0), 1UL);
+}
+
+static VOID
 TestSourceFormatRank(VOID)
 {
     ok_eq_ulong(DXGK_VIDPN_CORE_FORMAT_A8R8G8B8, 21UL);
@@ -920,6 +933,7 @@ START_TEST(DxgkPresentQueue)
     TestVBlankWaitResult();
     TestCrossAdapterPresent();
     TestAdapterStartDeferral();
+    TestPresentSource();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
     TestSourceFormatRank();
