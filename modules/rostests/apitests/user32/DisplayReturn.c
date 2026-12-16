@@ -15,6 +15,7 @@
 #include <initguid.h>
 #include <ntddvdeo.h>
 #include <drivers/directx/rdpvdd.h>
+#include "gdi/eng/multilayout.h"
 
 #define REMOTE_HARDWARE_ID L"RdpVdd_RemoteDisplay"
 
@@ -270,6 +271,96 @@ Cleanup:
         DestroyWindow(Windows[i]);
 }
 
+static BOOL g_DisplayChanged;
+
+/* win32k sets the mode again for every monitor event it handles, also when the size stays the same */
+static LRESULT CALLBACK
+DisplayChangeProc(HWND Wnd, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_DISPLAYCHANGE)
+    {
+        /* GetMessage does not return for a sent message */
+        g_DisplayChanged = TRUE;
+        PostMessageW(Wnd, WM_NULL, 0, 0);
+    }
+    return DefWindowProcW(Wnd, Message, wParam, lParam);
+}
+
+/* A monitor that comes with another size moves the displays around it */
+static void
+TestResizedMonitor(PCWSTR DeviceName, HWND Wnd, const DEVMODEW *Mode, UINT Width, UINT Height)
+{
+    RECTL Displays[MULTI_LAYOUT_MAX_DISPLAYS];
+    DISPLAY_DEVICEW Device;
+    DEVMODEW Place, Current;
+    ULONG Count = 0;
+    LONG Result;
+    BOOL Known, Changed, Got = TRUE;
+    DWORD i;
+    MSG Msg;
+
+    ZeroMemory(&Place, sizeof(Place));
+    Place.dmSize = sizeof(Place);
+    Known = EnumDisplaySettingsW(DeviceName, ENUM_CURRENT_SETTINGS, &Place) && Place.dmPelsWidth != 0 && Place.dmPelsHeight != 0;
+    ok(Known, "%ux%u: %ls has no mode\n", Width, Height, DeviceName);
+    if (!Known)
+        return;
+    ok(Place.dmPelsWidth != Width || Place.dmPelsHeight != Height, "%ls is %ux%u already\n", DeviceName, Width, Height);
+    Place.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+    Place.dmPosition.x = -(LONG)Place.dmPelsWidth;
+    Place.dmPosition.y = Mode->dmPosition.y;
+    Result = ChangeDisplaySettingsExW(DeviceName, &Place, NULL, 0, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "%ux%u: placing the display returned %ld\n", Width, Height, Result);
+    if (Result != DISP_CHANGE_SUCCESSFUL)
+        return;
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)DisplayChangeProc);
+    g_DisplayChanged = FALSE;
+    if (!PlugRemoteMonitor(Width, Height))
+        return;
+    for (;;)
+    {
+        Changed = g_DisplayChanged;
+        ZeroMemory(&Current, sizeof(Current));
+        Current.dmSize = sizeof(Current);
+        EnumDisplaySettingsW(DeviceName, ENUM_CURRENT_SETTINGS, &Current);
+        if (Changed || (Current.dmPelsWidth == Width && Current.dmPelsHeight == Height))
+            break;
+        Got = GetMessageW(&Msg, NULL, 0, 0) > 0;
+        if (!Got)
+            break;
+        DispatchMessageW(&Msg);
+    }
+    ok(Got, "%ux%u: waiting for the display change failed\n", Width, Height);
+    ok(Current.dmPelsWidth == Width && Current.dmPelsHeight == Height, "%ux%u: %ls is %lux%lu\n", Width, Height, DeviceName,
+       Current.dmPelsWidth, Current.dmPelsHeight);
+    if (!Got || Current.dmPelsWidth != Width || Current.dmPelsHeight != Height)
+        return;
+    for (i = 0; Count < ARRAYSIZE(Displays); i++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, i, &Device, 0))
+            break;
+        ZeroMemory(&Current, sizeof(Current));
+        Current.dmSize = sizeof(Current);
+        if (!(Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ||
+            !EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Current))
+        {
+            continue;
+        }
+        trace("%ux%u: %ls is at %ld,%ld %lux%lu\n", Width, Height, Device.DeviceName, Current.dmPosition.x,
+              Current.dmPosition.y, Current.dmPelsWidth, Current.dmPelsHeight);
+        Displays[Count].left = Current.dmPosition.x;
+        Displays[Count].top = Current.dmPosition.y;
+        Displays[Count].right = Current.dmPosition.x + (LONG)Current.dmPelsWidth;
+        Displays[Count++].bottom = Current.dmPosition.y + (LONG)Current.dmPelsHeight;
+    }
+    ok(Count > 1, "%ux%u: %lu displays on the desktop\n", Width, Height, Count);
+    ok(MultiLayoutValid(Displays, Count), "%ux%u: the displays overlap or leave a gap\n", Width, Height);
+}
+
 START_TEST(DisplayReturn)
 {
     DISPLAY_DEVICEW Device;
@@ -313,6 +404,8 @@ START_TEST(DisplayReturn)
         CheckMode(Device.DeviceName, &Mode, "before");
         TestReturn(Device.DeviceName, Wnd, &Mode);
         TestReturnOwnWindows(Device.DeviceName, &Mode);
+        TestResizedMonitor(Device.DeviceName, Wnd, &Mode, 1280, 1024);
+        TestResizedMonitor(Device.DeviceName, Wnd, &Mode, 800, 600);
     }
     if (FindRemoteDisplay(&Device))
     {

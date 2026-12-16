@@ -1249,6 +1249,95 @@ TestSourceOnOtherOutputs(ARRANGE_SET *Set)
     PumpMessages();
 }
 
+static LONG
+ChangeAlone(PCWSTR Name, LONG Width, LONG Height, const POINT *Place)
+{
+    DEVMODEW Mode;
+
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dmSize = sizeof(Mode);
+    Mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | (Place != NULL ? DM_POSITION : 0);
+    Mode.dmPelsWidth = Width;
+    Mode.dmPelsHeight = Height;
+    if (Place != NULL)
+    {
+        Mode.dmPosition.x = Place->x;
+        Mode.dmPosition.y = Place->y;
+    }
+    return ChangeDisplaySettingsExW(Name, &Mode, NULL, 0, NULL);
+}
+
+/* A display that changes alone leaves no gap and no overlap: the side display moves as little as it takes */
+static void
+TestChangedAlone(ARRANGE_SET *Set)
+{
+    static const struct
+    {
+        PCSTR Name;
+        POINT From;
+        BOOL Main;
+        LONG Width;
+        LONG Height;
+        BOOL Moves;
+        POINT To;
+        POINT Found;
+    } Tests[] =
+    {
+        { "gap", { 1024, 0 }, FALSE, 1024, 768, TRUE, { 1324, 40 }, { 1024, 40 } },
+        { "overlap", { 1024, 0 }, FALSE, 1024, 768, TRUE, { 512, 40 }, { 1024, 40 } },
+        { "below the corner", { 1024, 0 }, FALSE, 1024, 768, TRUE, { 1024, 900 }, { 1024, 768 } },
+        { "far from the corner", { 1024, 0 }, FALSE, 800, 600, TRUE, { -3000, -2000 }, { -800, -600 } },
+        { "far above", { 1024, 0 }, FALSE, 800, 600, TRUE, { -100, -3000 }, { -100, -600 } },
+        { "main grows", { 1024, 40 }, TRUE, 1280, 1024, FALSE, { 0, 0 }, { 1280, 40 } },
+        { "main shrinks", { 1024, 40 }, TRUE, 800, 600, FALSE, { 0, 0 }, { 800, 40 } },
+        { "side grows on the right", { 1024, 40 }, FALSE, 1280, 1024, FALSE, { 0, 0 }, { 1024, 40 } },
+        { "side grows on the left", { -1024, 40 }, FALSE, 1280, 1024, FALSE, { 0, 0 }, { -1280, 40 } },
+        { "side shrinks on the left", { -1024, 40 }, FALSE, 800, 600, FALSE, { 0, 0 }, { -800, 40 } },
+        { "side grows above", { 40, -768 }, FALSE, 1280, 1024, FALSE, { 0, 0 }, { 40, -1024 } },
+        { "side shrinks above", { 40, -768 }, FALSE, 800, 600, FALSE, { 0, 0 }, { 40, -600 } },
+        { "main grows above the side", { 40, 768 }, TRUE, 1280, 1024, FALSE, { 0, 0 }, { 40, 1024 } },
+        { "main shrinks above the side", { 40, 768 }, TRUE, 800, 600, FALSE, { 0, 0 }, { 40, 600 } },
+    };
+    DEVMODEW Main, Side;
+    ULONG Test;
+    LONG Result;
+
+    for (Test = 0; Test < ARRAYSIZE(Tests); Test++)
+    {
+        Result = ChangeAlone(Set->MainName, 1024, 768, NULL);
+        if (Result == DISP_CHANGE_SUCCESSFUL)
+            Result = ChangeAlone(Set->SideName, 1024, 768, &Tests[Test].From);
+        if (Result == DISP_CHANGE_BADMODE)
+        {
+            skip("a display has no 1024x768 mode\n");
+            return;
+        }
+        ok(Result == DISP_CHANGE_SUCCESSFUL, "alone, %s: the start returned %ld\n", Tests[Test].Name, Result);
+        Result = ChangeAlone(Tests[Test].Main ? Set->MainName : Set->SideName, Tests[Test].Width, Tests[Test].Height,
+                             Tests[Test].Moves ? &Tests[Test].To : NULL);
+        if (Result == DISP_CHANGE_BADMODE)
+        {
+            skip("alone, %s: no %ldx%ld mode\n", Tests[Test].Name, Tests[Test].Width, Tests[Test].Height);
+            continue;
+        }
+        ok(Result == DISP_CHANGE_SUCCESSFUL, "alone, %s: returned %ld\n", Tests[Test].Name, Result);
+        ZeroMemory(&Main, sizeof(Main));
+        ZeroMemory(&Side, sizeof(Side));
+        Main.dmSize = Side.dmSize = sizeof(Main);
+        ok(EnumDisplaySettingsW(Set->MainName, ENUM_CURRENT_SETTINGS, &Main) &&
+           EnumDisplaySettingsW(Set->SideName, ENUM_CURRENT_SETTINGS, &Side), "alone, %s: no current mode\n", Tests[Test].Name);
+        ok(Main.dmPosition.x == 0 && Main.dmPosition.y == 0, "alone, %s: the main display is at (%ld,%ld)\n", Tests[Test].Name,
+           Main.dmPosition.x, Main.dmPosition.y);
+        ok(Side.dmPosition.x == Tests[Test].Found.x && Side.dmPosition.y == Tests[Test].Found.y,
+           "alone, %s: the side display is at (%ld,%ld) instead of (%ld,%ld)\n", Tests[Test].Name, Side.dmPosition.x,
+           Side.dmPosition.y, Tests[Test].Found.x, Tests[Test].Found.y);
+        ok((Tests[Test].Main ? Main : Side).dmPelsWidth == (DWORD)Tests[Test].Width &&
+           (Tests[Test].Main ? Side : Main).dmPelsWidth == 1024, "alone, %s: the displays are %lu and %lu wide\n",
+           Tests[Test].Name, Main.dmPelsWidth, Side.dmPelsWidth);
+    }
+    PumpMessages();
+}
+
 START_TEST(MonitorArrange)
 {
     DESKTOP_STATE Before, After;
@@ -1295,6 +1384,9 @@ START_TEST(MonitorArrange)
         TestArrangement(&Set, "right and higher", 0, 0, Set.MainWidth, -Half);
         TestClosedLayout(&Set, "gap", Set.MainWidth + 64, 0, Set.MainWidth, 0);
         TestClosedLayout(&Set, "overlap", Set.MainWidth / 2, 0, Set.MainWidth, 0);
+        TestChangedAlone(&Set);
+        Result = ApplyCounted(&Set);
+        ok(Result == ERROR_SUCCESS, "putting the sizes back returned %ld\n", Result);
         TestWindowsFollow(&Set);
         TestFollowLate(&Set);
         TestArrangement(&Set, "other display main", Set.SideWidth, 0, 0, 0);

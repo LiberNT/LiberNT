@@ -27,13 +27,19 @@ MultiLayoutSame(const RECTL *a, const RECTL *b)
     return a->left == b->left && a->top == b->top && a->right == b->right && a->bottom == b->bottom;
 }
 
-/* Duplicated displays share one rect; they count as one display of the layout. */
+/* Duplicated displays share one rect; they count as one display of the layout. Two corners that meet are enough. */
 static __inline BOOL
 MultiLayoutTouch(const RECTL *a, const RECTL *b)
 {
     return MultiLayoutSame(a, b) ||
-           ((a->right == b->left || b->right == a->left) && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) > 0) ||
-           ((a->bottom == b->top || b->bottom == a->top) && MultiLayoutOverlap(a->left, a->right, b->left, b->right) > 0);
+           ((a->right == b->left || b->right == a->left) && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) >= 0) ||
+           ((a->bottom == b->top || b->bottom == a->top) && MultiLayoutOverlap(a->left, a->right, b->left, b->right) >= 0);
+}
+
+static __inline BOOL
+MultiLayoutIntersect(const RECTL *a, const RECTL *b)
+{
+    return MultiLayoutOverlap(a->left, a->right, b->left, b->right) > 0 && MultiLayoutOverlap(a->top, a->bottom, b->top, b->bottom) > 0;
 }
 
 static __inline BOOL
@@ -54,9 +60,7 @@ MultiLayoutValid(const RECTL *Displays, ULONG Count)
         }
         for (j = i + 1; j < Count; j++)
         {
-            if (!MultiLayoutSame(&Displays[i], &Displays[j]) &&
-                MultiLayoutOverlap(Displays[i].left, Displays[i].right, Displays[j].left, Displays[j].right) > 0 &&
-                MultiLayoutOverlap(Displays[i].top, Displays[i].bottom, Displays[j].top, Displays[j].bottom) > 0)
+            if (!MultiLayoutSame(&Displays[i], &Displays[j]) && MultiLayoutIntersect(&Displays[i], &Displays[j]))
                 return FALSE;
         }
     }
@@ -83,82 +87,6 @@ MultiLayoutValid(const RECTL *Displays, ULONG Count)
             return FALSE;
     }
     return TRUE;
-}
-
-/* The primary stays first at the origin; the others keep their left-to-right order in one row beside it. */
-static __inline VOID
-MultiLayoutRow(RECTL *Displays, ULONG Count)
-{
-    ULONG Order[MULTI_LAYOUT_MAX_DISPLAYS], Clone[MULTI_LAYOUT_MAX_DISPLAYS];
-    ULONG Primary = 0, i, j, Placed = 0;
-    LONG Left, Right, Width, Height, Base;
-
-    if (Count == 0 || Count > MULTI_LAYOUT_MAX_DISPLAYS)
-        return;
-    for (i = 1; i < Count; i++)
-    {
-        if (MultiLayoutDistance(&Displays[i]) < MultiLayoutDistance(&Displays[Primary]))
-            Primary = i;
-    }
-    for (i = 0; i < Count; i++)
-    {
-        Order[i] = i;
-        for (Clone[i] = 0; !MultiLayoutSame(&Displays[Clone[i]], &Displays[i]); Clone[i]++)
-            ;
-        if (MultiLayoutSame(&Displays[i], &Displays[Primary]))
-            Clone[i] = Primary;
-    }
-    for (i = 1; i < Count; i++)
-    {
-        for (j = i; j > 0 && Displays[Order[j - 1]].left > Displays[Order[j]].left; j--)
-        {
-            ULONG Swap = Order[j];
-            Order[j] = Order[j - 1];
-            Order[j - 1] = Swap;
-        }
-    }
-    for (i = 0; Order[i] != Primary; i++)
-        ;
-    Placed = i;
-    Base = Displays[Primary].left;
-    Width = Displays[Primary].right - Base;
-    Height = Displays[Primary].bottom - Displays[Primary].top;
-    Displays[Primary].left = 0;
-    Displays[Primary].top = 0;
-    Displays[Primary].right = Width;
-    Displays[Primary].bottom = Height;
-    Left = 0;
-    for (j = Placed; j-- > 0;)
-    {
-        RECTL *Display = &Displays[Order[j]];
-
-        if (Clone[Order[j]] != Order[j])
-            continue;
-        Width = Display->right - Display->left;
-        Height = Display->bottom - Display->top;
-        Left -= Width;
-        Display->left = Left;
-        Display->top = 0;
-        Display->right = Left + Width;
-        Display->bottom = Height;
-    }
-    Right = Displays[Primary].right;
-    for (j = Placed + 1; j < Count; j++)
-    {
-        RECTL *Display = &Displays[Order[j]];
-
-        if (Clone[Order[j]] != Order[j])
-            continue;
-        Width = Display->right - Display->left;
-        Height = Display->bottom - Display->top;
-        Display->left = Right;
-        Display->top = 0;
-        Display->right = Right + Width;
-        Display->bottom = Height;
-        Right += Width;
-    }
-    for (i = 0; i < Count; i++)
-        Displays[i] = Displays[Clone[i]];
 }
 
 /* The displays that show a point of the desktop, one bit each; a negative x is no point */
@@ -249,6 +177,195 @@ MultiLayoutToOrigin(RECTL *Displays, ULONG Count)
     }
 }
 
+static __inline BOOL
+MultiLayoutBlocked(const RECTL *Displays, ULONG Count, const BOOL *Placed, const RECTL *Display)
+{
+    ULONG i;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Placed[i] && MultiLayoutIntersect(Display, &Displays[i]))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static __inline VOID
+MultiLayoutMoveTo(RECTL *Display, LONG x, LONG y)
+{
+    Display->right += x - Display->left;
+    Display->bottom += y - Display->top;
+    Display->left = x;
+    Display->top = y;
+}
+
+/* The place beside another display on one of its four sides, as near as that side allows */
+static __inline VOID
+MultiLayoutBeside(const RECTL *Other, ULONG Side, RECTL *Display)
+{
+    LONG Width = Display->right - Display->left, Height = Display->bottom - Display->top;
+    LONG x = max(Other->left - Width, min(Other->right, Display->left));
+    LONG y = max(Other->top - Height, min(Other->bottom, Display->top));
+
+    if (Side < 2)
+        x = Side == 0 ? Other->right : Other->left - Width;
+    else
+        y = Side == 2 ? Other->bottom : Other->top - Height;
+    MultiLayoutMoveTo(Display, x, y);
+}
+
+/* A display that meets the others only at a corner slides along one axis until it shares an edge, when there is one to reach */
+static __inline VOID
+MultiLayoutSlide(const RECTL *Displays, ULONG Count, const BOOL *Placed, RECTL *Display)
+{
+    RECTL Moved, Slid = *Display;
+    LONG Distance, Best = -1;
+    ULONG i, Side;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Placed[i] && MultiLayoutTouch(Display, &Displays[i]) &&
+            (MultiLayoutOverlap(Display->left, Display->right, Displays[i].left, Displays[i].right) > 0 ||
+             MultiLayoutOverlap(Display->top, Display->bottom, Displays[i].top, Displays[i].bottom) > 0))
+        {
+            return;
+        }
+    }
+    for (i = 0; i < Count; i++)
+    {
+        for (Side = 0; Placed[i] && Side < 4; Side++)
+        {
+            Moved = *Display;
+            MultiLayoutBeside(&Displays[i], Side, &Moved);
+            if ((Side < 2 ? Moved.top != Display->top || MultiLayoutOverlap(Moved.top, Moved.bottom, Displays[i].top, Displays[i].bottom) <= 0
+                          : Moved.left != Display->left || MultiLayoutOverlap(Moved.left, Moved.right, Displays[i].left, Displays[i].right) <= 0) ||
+                MultiLayoutBlocked(Displays, Count, Placed, &Moved))
+            {
+                continue;
+            }
+            Distance = max(Moved.left, Display->left) - min(Moved.left, Display->left) + max(Moved.top, Display->top) - min(Moved.top, Display->top);
+            if (Best < 0 || Distance < Best)
+            {
+                Best = Distance;
+                Slid = Moved;
+            }
+        }
+    }
+    *Display = Slid;
+}
+
+/* Where a display goes to touch the displays that are placed: along one axis when that is enough, and the nearest place
+   in thousandths of the main display, which is the distance returned */
+static __inline LONGLONG
+MultiLayoutNearest(const RECTL *Displays, ULONG Count, const BOOL *Placed, const RECTL *Main, const RECTL *Display, RECTL *Nearest)
+{
+    LONGLONG Distance, Best = -1;
+    BOOL Touches = FALSE;
+    ULONG i, Side, Axes;
+    RECTL Moved;
+
+    for (i = 0; i < Count; i++)
+        Touches |= Placed[i] && MultiLayoutTouch(Display, &Displays[i]);
+    *Nearest = *Display;
+    if (Touches && !MultiLayoutBlocked(Displays, Count, Placed, Display))
+        return 0;
+    for (Axes = 1; Best < 0 && Axes <= 2; Axes++)
+    {
+        for (i = 0; i < Count; i++)
+        {
+            for (Side = 0; Placed[i] && Side < 4; Side++)
+            {
+                Moved = *Display;
+                MultiLayoutBeside(&Displays[i], Side, &Moved);
+                if ((Axes == 1 && Moved.left != Display->left && Moved.top != Display->top) ||
+                    MultiLayoutBlocked(Displays, Count, Placed, &Moved))
+                {
+                    continue;
+                }
+                if (Axes == 2)
+                    MultiLayoutSlide(Displays, Count, Placed, &Moved);
+                Distance = (LONGLONG)(max(Moved.left, Display->left) - min(Moved.left, Display->left)) * 1000 / Main->right +
+                           (LONGLONG)(max(Moved.top, Display->top) - min(Moved.top, Display->top)) * 1000 / Main->bottom;
+                if (Best < 0 || Distance < Best)
+                {
+                    Best = Distance;
+                    *Nearest = Moved;
+                }
+            }
+        }
+    }
+    return Best;
+}
+
+/* The display at the origin stays, and the others move as little as it takes to close gaps and overlaps. What touches a display moves with it. */
+static __inline VOID
+MultiLayoutClose(RECTL *Displays, ULONG Count)
+{
+    BOOL Placed[MULTI_LAYOUT_MAX_DISPLAYS] = { FALSE }, Moves[MULTI_LAYOUT_MAX_DISPLAYS], Grew;
+    RECTL Nearest = { 0 }, Main, Place, From;
+    LONGLONG Distance, Best;
+    ULONG Duplicates[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i, j, Next;
+
+    if (Count == 0 || Count > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 0; i < Count; i++)
+    {
+        for (j = 0; !MultiLayoutSame(&Displays[i], &Displays[j]); j++)
+            ;
+        Duplicates[i] = j;
+    }
+    MultiLayoutToOrigin(Displays, Count);
+    for (i = 0; Displays[i].left != 0 || Displays[i].top != 0; i++)
+        ;
+    Main = Displays[i];
+    for (Next = i; Next < Count;)
+    {
+        for (i = 0; i < Count; i++)
+            Placed[i] |= Duplicates[i] == Duplicates[Next];
+        Next = Count;
+        Best = 0;
+        for (i = 0; i < Count; i++)
+        {
+            if (Placed[i])
+                continue;
+            Distance = MultiLayoutNearest(Displays, Count, Placed, &Main, &Displays[i], &Place);
+            if (Next == Count || Distance < Best)
+            {
+                Next = i;
+                Best = Distance;
+                Nearest = Place;
+            }
+        }
+        if (Next == Count)
+            break;
+        for (i = 0; i < Count; i++)
+            Moves[i] = Duplicates[i] == Duplicates[Next];
+        for (Grew = !MultiLayoutSame(&Nearest, &Displays[Next]); Grew;)
+        {
+            Grew = FALSE;
+            for (i = 0; i < Count; i++)
+            {
+                for (j = 0; !Placed[i] && !Moves[i] && j < Count; j++)
+                {
+                    if (Moves[j] && MultiLayoutTouch(&Displays[i], &Displays[j]))
+                        Moves[i] = Grew = TRUE;
+                }
+            }
+        }
+        From = Displays[Next];
+        for (i = 0; i < Count; i++)
+        {
+            if (!Moves[i])
+                continue;
+            Displays[i].left += Nearest.left - From.left;
+            Displays[i].right += Nearest.left - From.left;
+            Displays[i].top += Nearest.top - From.top;
+            Displays[i].bottom += Nearest.top - From.top;
+        }
+    }
+}
+
 /* Displays whose monitor went away leave the desktop; the others keep or get a valid layout. Returns how many stay. */
 static __inline ULONG
 MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
@@ -270,7 +387,7 @@ MultiLayoutWithout(RECTL *Displays, ULONG Count, const BOOL *Leaving)
         return Stay;
     MultiLayoutToOrigin(Remaining, Stay);
     if (Stay > 1 && !MultiLayoutValid(Remaining, Stay))
-        MultiLayoutRow(Remaining, Stay);
+        MultiLayoutClose(Remaining, Stay);
     for (i = 0; i < Stay; i++)
         Displays[Index[i]] = Remaining[i];
     return Stay;

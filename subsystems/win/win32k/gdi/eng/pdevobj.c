@@ -34,7 +34,7 @@ PDEVOBJ_vRepairBootLayout(
     }
     MultiLayoutToOrigin(arcl, pmdev->cDev);
     if (!MultiLayoutValid(arcl, pmdev->cDev))
-        MultiLayoutRow(arcl, pmdev->cDev);
+        MultiLayoutClose(arcl, pmdev->cDev);
     ASSERT(MultiLayoutValid(arcl, pmdev->cDev));
     for (i = 0; i < pmdev->cDev; i++)
     {
@@ -44,7 +44,7 @@ PDEVOBJ_vRepairBootLayout(
         pdm->dmPosition.y = arcl[i].top;
         pdm->dmFields |= DM_POSITION;
     }
-    WARN("The saved display layout had gaps or no primary at the origin; the displays now stand in a row\n");
+    WARN("The saved display layout had gaps or no primary at the origin; the displays were moved to close them\n");
 }
 
 static PPDEVOBJ gppdevList = NULL;

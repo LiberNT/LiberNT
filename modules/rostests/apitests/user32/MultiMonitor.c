@@ -2506,6 +2506,16 @@ TestBootLayoutRepair(void)
     RECTL LateJoin[2] = { { -640, 0, 1280, 1080 }, { 0, 0, 1920, 1080 } };
     RECTL Duplicate[3] = { { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 }, { 0, 0, 1920, 1200 } };
     RECTL ClonedGap[3] = { { 0, 0, 1920, 1080 }, { 3840, 0, 5760, 1080 }, { 0, 0, 1920, 1080 } };
+    RECTL Corner[2] = { { 0, 0, 1024, 768 }, { 1024, 768, 2048, 1536 } };
+    RECTL Offset[3] = { { 0, 0, 1280, 800 }, { -1024, 40, 0, 808 }, { 2304, 0, 4224, 1200 } };
+    RECTL Diagonal[3] = { { 0, 0, 640, 480 }, { -1920, 0, 0, 1080 }, { 3000, 3000, 4920, 4080 } };
+    RECTL Chain[3] = { { 0, 0, 800, 600 }, { 1290, 1351, 2314, 2119 }, { 1024, 327, 2304, 1351 } };
+    RECTL Meeting[6] = { { 0, 0, 1920, 1080 }, { 0, -280, 1024, 488 }, { 0, 0, 1024, 768 }, { -1000, -1360, 920, -280 },
+                         { 0, 0, 1920, 1080 }, { 0, -280, 1024, 488 } };
+    RECTL Met[6];
+    RECTL MovedClone[4] = { { 0, 0, 1920, 1080 }, { 3840, 0, 4864, 768 }, { 3840, 0, 4864, 768 }, { 4864, 0, 5888, 768 } };
+    RECTL OnePixel[4] = { { 0, 0, 1920, 1080 }, { 1921, 0, 2945, 768 }, { 1921, 0, 2945, 768 }, { 2945, 0, 3969, 768 } };
+    ULONG Count, i, j;
 
     ok_int(MultiLayoutValid(Valid, 2), TRUE);
     ok_int(MultiLayoutValid(Stacked, 2), TRUE);
@@ -2515,31 +2525,70 @@ TestBootLayoutRepair(void)
     ok_int(MultiLayoutValid(Duplicate, 3), TRUE);
     ok_int(MultiLayoutValid(ClonedGap, 3), FALSE);
 
-    MultiLayoutRow(Gap, 2);
+    MultiLayoutClose(Gap, 2);
     ok(Gap[0].left == 0 && Gap[0].top == 0 && Gap[0].right == 1920 && Gap[0].bottom == 1080, "primary moved\n");
     ok(Gap[1].left == 1920 && Gap[1].top == 0 && Gap[1].right == 3840 && Gap[1].bottom == 1080, "second at %ld,%ld\n", Gap[1].left, Gap[1].top);
     ok_int(MultiLayoutValid(Gap, 2), TRUE);
 
-    MultiLayoutRow(NoOrigin, 3);
+    MultiLayoutClose(NoOrigin, 3);
     ok(NoOrigin[0].left == 0 && NoOrigin[0].right == 640, "nearest display is the primary: %ld-%ld\n", NoOrigin[0].left, NoOrigin[0].right);
     ok(NoOrigin[2].left == -1920 && NoOrigin[2].right == 0, "left display at %ld-%ld\n", NoOrigin[2].left, NoOrigin[2].right);
     ok(NoOrigin[1].left == 640 && NoOrigin[1].right == 2560, "right display at %ld-%ld\n", NoOrigin[1].left, NoOrigin[1].right);
     ok_int(MultiLayoutValid(NoOrigin, 3), TRUE);
 
-    MultiLayoutRow(ClonedGap, 3);
+    MultiLayoutClose(ClonedGap, 3);
     ok(ClonedGap[0].left == 0 && ClonedGap[2].left == 0 && ClonedGap[2].right == 1920, "duplicate moved to %ld\n", ClonedGap[2].left);
     ok(ClonedGap[1].left == 1920 && ClonedGap[1].right == 3840, "extended display at %ld\n", ClonedGap[1].left);
     ok_int(MultiLayoutValid(ClonedGap, 3), TRUE);
 
     ok_int(MultiLayoutValid(LateJoin, 2), FALSE);
-    MultiLayoutRow(LateJoin, 2);
+    MultiLayoutClose(LateJoin, 2);
     ok(LateJoin[1].left == 0 && LateJoin[1].right == 1920, "display at the origin stays the primary: %ld\n", LateJoin[1].left);
     ok(LateJoin[0].left == -1920 && LateJoin[0].right == 0, "joining display at %ld\n", LateJoin[0].left);
     ok_int(MultiLayoutValid(LateJoin, 2), TRUE);
 
-    MultiLayoutRow(Overlap, 2);
+    MultiLayoutClose(Overlap, 2);
     ok(Overlap[1].left == 1920, "overlapping display at %ld\n", Overlap[1].left);
     ok_int(MultiLayoutValid(Overlap, 2), TRUE);
+
+    ok_int(MultiLayoutValid(Corner, 2), TRUE);
+
+    MultiLayoutClose(Offset, 3);
+    ok(Offset[1].left == -1024 && Offset[1].top == 40, "a display beside the gap went to %ld,%ld\n", Offset[1].left, Offset[1].top);
+    ok(Offset[2].left == 1280 && Offset[2].top == 0, "the display behind the gap went to %ld,%ld\n", Offset[2].left, Offset[2].top);
+
+    MultiLayoutClose(Diagonal, 3);
+    ok(Diagonal[2].left == 0 && Diagonal[2].top == 480, "the display past the corner went to %ld,%ld\n", Diagonal[2].left, Diagonal[2].top);
+
+    MultiLayoutClose(Chain, 3);
+    ok(Chain[2].left == 800 && Chain[2].top == 327, "the display beside a smaller main one went to %ld,%ld\n", Chain[2].left, Chain[2].top);
+    ok(Chain[1].left == 1066 && Chain[1].top == 1351, "the display attached to it went to %ld,%ld\n", Chain[1].left, Chain[1].top);
+
+    for (Count = 4; Count <= 6; Count += 2)
+    {
+        CopyMemory(Met, Meeting, sizeof(Met));
+        MultiLayoutClose(Met, Count);
+        ok_int(MultiLayoutValid(Met, Count), TRUE);
+        for (i = 0; i < Count; i++)
+        {
+            for (j = i + 1; j < Count; j++)
+            {
+                ok(MultiLayoutSame(&Met[i], &Met[j]) == MultiLayoutSame(&Meeting[i], &Meeting[j]),
+                   "%lu displays: %lu at %ld,%ld and %lu at %ld,%ld do not stay apart or together\n", Count, i, Met[i].left, Met[i].top, j,
+                   Met[j].left, Met[j].top);
+            }
+        }
+    }
+
+    MultiLayoutClose(MovedClone, 4);
+    ok_int(MultiLayoutValid(MovedClone, 4), TRUE);
+    ok(MovedClone[1].left == 1920 && MovedClone[2].left == 1920, "duplicated displays went to %ld and %ld\n", MovedClone[1].left, MovedClone[2].left);
+    ok(MovedClone[3].left == 2944, "the display beside them went to %ld\n", MovedClone[3].left);
+
+    MultiLayoutClose(OnePixel, 4);
+    ok_int(MultiLayoutValid(OnePixel, 4), TRUE);
+    ok(OnePixel[1].left == 1920 && OnePixel[2].left == 1920 && OnePixel[3].left == 2944, "a gap of one pixel closed to %ld, %ld and %ld\n",
+       OnePixel[1].left, OnePixel[2].left, OnePixel[3].left);
 }
 
 /* A dragged window crosses an edge another monitor continues and snaps only at the outer edges */

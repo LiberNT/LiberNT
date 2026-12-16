@@ -2162,7 +2162,7 @@ UserApplyDisplayChanges(
     /* Settings saved for other monitors can leave a gap, an overlap or no primary at the origin */
     if (cAttached > 1 && !MultiLayoutValid(arcl, cAttached))
     {
-        MultiLayoutRow(arcl, cAttached);
+        MultiLayoutClose(arcl, cAttached);
         ASSERT(MultiLayoutValid(arcl, cAttached));
         for (i = 0; i < cAttached; i++)
         {
@@ -2656,6 +2656,104 @@ UserNotifyDisplayChange(
     UserRedrawDesktop();
 }
 
+/* A display whose new size or place would leave a gap or an overlap changes together with the displays around it */
+static BOOL
+UserChangeDisplayRearranged(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_ DWORD flags,
+    _Out_ PLONG plResult)
+{
+    const LONG lFarthest = 0x100000;
+    STORED_DISPLAY *aStored;
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS], rclOld;
+    DEVMODEW *pdmStored;
+    PPDEVOBJ ppdev;
+    ULONG cStored, i;
+    BOOL bChanged, bOrigin = FALSE, bRearranged = FALSE;
+
+    if (gpmdev == NULL || gpmdev->cDev < 2 || gpmdev->cDev > MULTI_LAYOUT_MAX_DISPLAYS ||
+        pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0 || (flags & (CDS_TEST | CDS_NORESET)))
+    {
+        return FALSE;
+    }
+    ASSERT(gDisplayBatch == DisplayBatchNone);
+    if (pustrDevice == NULL)
+    {
+        ppdev = MultiPrimaryDisplay(gpmdev);
+        PDEVOBJ_vReference(ppdev);
+    }
+    else
+    {
+        ppdev = EngpGetPDEV(pustrDevice);
+    }
+    if (ppdev == NULL)
+        return FALSE;
+    ASSERT(ppdev != gpmdev->ppdevGlobal);
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+    {
+        PDEVOBJ_vRelease(ppdev);
+        return FALSE;
+    }
+    MultiDisplayRect(ppdev, &rclOld);
+    cStored = UserStoreUnarrangedDisplays(aStored, 0);
+    for (i = 0; i < cStored; i++)
+    {
+        pdmStored = &aStored[i].dm;
+        arcl[i].left = pdmStored->dmPosition.x;
+        arcl[i].top = pdmStored->dmPosition.y;
+        arcl[i].right = arcl[i].left + (LONG)pdmStored->dmPelsWidth;
+        arcl[i].bottom = arcl[i].top + (LONG)pdmStored->dmPelsHeight;
+        bChanged = aStored[i].pGraphicsDevice == ppdev->pGraphicsDevice;
+        if (bChanged && (pdm->dmFields & DM_POSITION))
+        {
+            pdmStored->dmPosition.x = max(-lFarthest, min(lFarthest, pdm->dmPosition.x));
+            pdmStored->dmPosition.y = max(-lFarthest, min(lFarthest, pdm->dmPosition.y));
+        }
+        else if (!bChanged && (!MultiLayoutSame(&arcl[i], &rclOld) ||
+                               ((pdm->dmFields & DM_POSITION) &&
+                                (pdm->dmPosition.x != rclOld.left || pdm->dmPosition.y != rclOld.top))))
+        {
+            bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
+            continue;
+        }
+        if (pdmStored->dmPelsWidth != pdm->dmPelsWidth || pdmStored->dmPelsHeight != pdm->dmPelsHeight)
+            pdmStored->dmFields &= ~DM_DISPLAYFREQUENCY;
+        pdmStored->dmPelsWidth = pdm->dmPelsWidth;
+        pdmStored->dmPelsHeight = pdm->dmPelsHeight;
+        if ((pdm->dmFields & DM_BITSPERPEL) && pdm->dmBitsPerPel != 0)
+            pdmStored->dmBitsPerPel = pdm->dmBitsPerPel;
+        if (bChanged && (pdm->dmFields & DM_DISPLAYFREQUENCY) && pdm->dmDisplayFrequency != 0)
+        {
+            pdmStored->dmFields |= DM_DISPLAYFREQUENCY;
+            pdmStored->dmDisplayFrequency = pdm->dmDisplayFrequency;
+        }
+        if (bChanged && (pdm->dmFields & DM_DISPLAYORIENTATION))
+        {
+            pdmStored->dmFields |= DM_DISPLAYORIENTATION;
+            pdmStored->dmDisplayOrientation = pdm->dmDisplayOrientation;
+        }
+        arcl[i].left = pdmStored->dmPosition.x;
+        arcl[i].top = pdmStored->dmPosition.y;
+        arcl[i].right = arcl[i].left + (LONG)pdm->dmPelsWidth;
+        arcl[i].bottom = arcl[i].top + (LONG)pdm->dmPelsHeight;
+        bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
+    }
+    if (cStored > 1 && bOrigin && !MultiLayoutValid(arcl, cStored))
+    {
+        PDEVOBJ_vRefreshModeList(ppdev);
+        if (UserDeviceListsSize(ppdev->pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        {
+            *plResult = UserApplyDisplaySettings(aStored, cStored, flags, NULL);
+            bRearranged = TRUE;
+        }
+    }
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+    PDEVOBJ_vRelease(ppdev);
+    return bRearranged;
+}
+
 static
 LONG
 IntChangeDisplaySettings(
@@ -2712,8 +2810,11 @@ IntChangeDisplaySettings(
 
     if (!pdm && !pustrDevice && gpmdev != NULL && (gpmdev->cDev > 1 || UserDisplayTopologyChanged()))
         return UserApplyStoredDisplaySettings(flags, FALSE);
-    if (UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
+    if (UserChangeDisplayRearranged(pustrDevice, &dm, flags, &lResult) ||
+        UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
+    {
         return lResult;
+    }
 
     /* FIXME: the stored displays of the desktop apply at the next start */
     if (!pdm && !pustrDevice && UserDisplayTopologyChanged())
