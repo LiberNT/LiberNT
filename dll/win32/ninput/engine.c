@@ -631,6 +631,11 @@ static void EndManipulation(PIC_CONTEXT Context, ULONGLONG Time, IC_POINT Positi
 
 /* Cross slide */
 
+static double Truncate(double Value)
+{
+    return Value < 0 ? ceil(Value) : floor(Value);
+}
+
 static void EmitCrossSlide(PIC_CONTEXT Context, UINT32 Flags, IC_POINT Position)
 {
     const UINT32 Configuration = Context->Configuration[INTERACTION_ID_CROSS_SLIDE];
@@ -663,9 +668,9 @@ static void EmitCrossSlide(PIC_CONTEXT Context, UINT32 Flags, IC_POINT Position)
             if (Configuration & INTERACTION_CONFIGURATION_FLAG_CROSS_SLIDE_SPEED_BUMP)
             {
                 State |= CROSS_SLIDE_FLAGS_SPEED_BUMP;
-                Main = Select - Context->CrossSlop + trunc(CROSS_SLIDE_FRICTION * (Along - Select));
+                Main = Select - Context->CrossSlop + Truncate(CROSS_SLIDE_FRICTION * (Along - Select));
                 if (fabs(Across) > Free)
-                    Side = trunc(CROSS_SLIDE_FRICTION * (Across > 0 ? Across - Free : Across + Free));
+                    Side = Truncate(CROSS_SLIDE_FRICTION * (Across > 0 ? Across - Free : Across + Free));
             }
         }
     }
