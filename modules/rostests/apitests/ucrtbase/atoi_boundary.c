@@ -128,6 +128,33 @@ static void RunWide(const ATOI_CASE *Case)
     ok(Error == Case->WLError, "%s _wtoll errno %d expected %d\n", Case->Name, Error, Case->WLError);
 }
 
+static void RunAliases(const ATOI_CASE *Case)
+{
+    char *End = NULL;
+    long long I64;
+    unsigned long long U64;
+    int Error;
+
+    errno = 0;
+    I64 = _strtoi64(Case->Text, &End, 10);
+    Error = errno;
+    ok((unsigned long long)I64 == Case->I64Value, "%s _strtoi64 value %I64x expected %I64x\n",
+       Case->Name, (unsigned long long)I64, Case->I64Value);
+    ok(Error == Case->I64Error, "%s _strtoi64 errno %d expected %d\n", Case->Name, Error, Case->I64Error);
+    ok(End == Case->Text + Case->I64End, "%s _strtoi64 end %d expected %d\n",
+       Case->Name, (int)(End - Case->Text), Case->I64End);
+
+    errno = 0;
+    End = NULL;
+    U64 = _strtoui64(Case->Text, &End, 10);
+    Error = errno;
+    ok((unsigned long long)U64 == Case->U64Value, "%s _strtoui64 value %I64x expected %I64x\n",
+       Case->Name, (unsigned long long)U64, Case->U64Value);
+    ok(Error == Case->U64Error, "%s _strtoui64 errno %d expected %d\n", Case->Name, Error, Case->U64Error);
+    ok(End == Case->Text + Case->U64End, "%s _strtoui64 end %d expected %d\n",
+       Case->Name, (int)(End - Case->Text), Case->U64End);
+}
+
 START_TEST(atoi_boundary)
 {
     size_t i;
@@ -138,5 +165,6 @@ START_TEST(atoi_boundary)
 
         RunNarrow(Case);
         RunWide(Case);
+        RunAliases(Case);
     }
 }
