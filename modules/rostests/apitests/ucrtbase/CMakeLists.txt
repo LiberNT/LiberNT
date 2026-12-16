@@ -41,6 +41,7 @@ list(APPEND SOURCE
     mbstring_ncopy.c
     mbstring_plainncopy.c
     mbstring_ncat.c
+    math_nan.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
@@ -92,6 +93,11 @@ list(APPEND SOURCE
     mbstring_plaincharconv.c
     wcsupr_s.c
     complex_math.c
+    math_scale.c
+    math_internal_longdouble.c
+    math_poly_log.c
+    math_trig_internal.c
+    math_dint.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
