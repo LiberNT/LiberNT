@@ -61,6 +61,7 @@ option(HOST_TEST_FASTFAT "Build native FAT file system driver tests" ON)
 option(HOST_TEST_WDFLDR "Build native WDF loader tests" ON)
 option(HOST_TEST_VIDEOPRT "Build native video port tests" ON)
 option(HOST_TEST_MMIXER "Build native mixer library tests" ON)
+option(HOST_TEST_NETIO "Build native network I/O tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -173,6 +174,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MMIXER)
     add_subdirectory(mmixer)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_NETIO)
+    add_subdirectory(netio)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
