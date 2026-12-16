@@ -483,7 +483,8 @@ PPBridge_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
     for (i = 0; i < PCI_TYPE1_ADDRESSES; i++)
     {
         /* Create a descriptor for their limits */
-        if (PciCreateIoDescriptorFromBarLimit(&Limit[i], &BarArray[i], FALSE))
+        if (PciCreateIoDescriptorFromBarLimit(&Limit[i], &BarArray[i], FALSE,
+                                              (i + 1) < PCI_TYPE1_ADDRESSES))
         {
             /* This was a 64-bit descriptor, make sure there's space */
             ASSERT((i + 1) < PCI_TYPE1_ADDRESSES);
@@ -573,7 +574,8 @@ PPBridge_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
         /* Build a limit for it as well */
         PciCreateIoDescriptorFromBarLimit(&Limit[i],
                                           &Working->u.type1.ROMBaseAddress,
-                                          TRUE);
+                                          TRUE,
+                                          FALSE);
     }
 }
 

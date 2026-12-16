@@ -1142,7 +1142,8 @@ NTAPI
 PciCreateIoDescriptorFromBarLimit(
     PIO_RESOURCE_DESCRIPTOR ResourceDescriptor,
     IN PULONG BarArray,
-    IN BOOLEAN Rom
+    IN BOOLEAN Rom,
+    IN BOOLEAN HasNextBar
 );
 
 BOOLEAN

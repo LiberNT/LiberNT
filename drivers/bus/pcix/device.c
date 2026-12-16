@@ -198,7 +198,8 @@ Device_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
     for (i = 0; i < PCI_TYPE0_ADDRESSES; i++)
     {
         /* And build them based on the BARs */
-        if (PciCreateIoDescriptorFromBarLimit(&Limit[i], &BarArray[i], FALSE))
+        if (PciCreateIoDescriptorFromBarLimit(&Limit[i], &BarArray[i], FALSE,
+                                              (i + 1) < PCI_TYPE0_ADDRESSES))
         {
             /* This function returns TRUE if the BAR was 64-bit, handle this */
             ASSERT((i + 1) < PCI_TYPE0_ADDRESSES);
@@ -210,7 +211,8 @@ Device_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
     /* Create the last descriptor based on the ROM address */
     PciCreateIoDescriptorFromBarLimit(&Limit[i],
                                       &PciData->u.type0.ROMBaseAddress,
-                                      TRUE);
+                                      TRUE,
+                                      FALSE);
 }
 
 VOID

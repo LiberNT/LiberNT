@@ -152,7 +152,7 @@ int main(void)
     LastBar = (PULONG)(BarPages + PageSize - sizeof(ULONG));
     *LastBar = 0x1000 | PCI_TYPE_64BIT;
     RtlZeroMemory(&BarLimit, sizeof(BarLimit));
-    HOST_CHECK(PciCreateIoDescriptorFromBarLimit(&BarLimit, LastBar, FALSE) == FALSE);
+    HOST_CHECK(PciCreateIoDescriptorFromBarLimit(&BarLimit, LastBar, FALSE, FALSE) == FALSE);
     HOST_CHECK_MSG(BarLimit.Type == CmResourceTypeNull,
                    "a 64-bit BAR in the last slot read or accepted a nonexistent high half");
     munmap(BarPages, PageSize * 2);

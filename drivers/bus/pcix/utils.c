@@ -1183,7 +1183,8 @@ BOOLEAN
 NTAPI
 PciCreateIoDescriptorFromBarLimit(PIO_RESOURCE_DESCRIPTOR ResourceDescriptor,
                                   IN PULONG BarArray,
-                                  IN BOOLEAN Rom)
+                                  IN BOOLEAN Rom,
+                                  IN BOOLEAN HasNextBar)
 {
     ULONG CurrentBar, BarLength, BarMask;
     BOOLEAN Is64BitBar = FALSE;
@@ -1245,6 +1246,13 @@ PciCreateIoDescriptorFromBarLimit(PIO_RESOURCE_DESCRIPTOR ResourceDescriptor,
         /* Check if it's 64-bit or 20-bit decode */
         if ((CurrentBar & PCI_ADDRESS_MEMORY_TYPE_MASK) == PCI_TYPE_64BIT)
         {
+            /* A 64-bit BAR consumes the next BAR, so it cannot be the last one */
+            if (!HasNextBar)
+            {
+                ResourceDescriptor->Type = CmResourceTypeNull;
+                return FALSE;
+            }
+
             /* The next BAR has the high word, read it */
             ResourceDescriptor->u.Port.MaximumAddress.HighPart = BarArray[1];
             Is64BitBar = TRUE;
