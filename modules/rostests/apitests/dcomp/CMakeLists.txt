@@ -10,6 +10,7 @@ add_executable(dcomp_apitest
     target_lifetime.c
     visual.c
     visual_input.c
+    visual_relative.c
     visual_tree.c
     testlist.c)
 
