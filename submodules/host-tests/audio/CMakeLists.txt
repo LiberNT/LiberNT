@@ -13,3 +13,5 @@ host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMP
 host_c_test(NAME audio.sysaudio_remove SOURCE t_sysaudio_remove.c COMPONENT sysaudio)
 host_c_test(NAME audio.ks_extra_data SOURCE t_ks_allocation.c COMPONENT ks)
 host_c_test(NAME audio.ks_device_reference SOURCE t_ks_allocation.c COMPONENT ks DEFINES CASE_SWENUM)
+host_c_test(NAME audio.portcls_dmus_package SOURCE t_portcls_dmus_package.cpp COMPONENT portcls)
+host_c_test(NAME audio.portcls_wavert_pin SOURCE t_portcls_wavert_pin.cpp COMPONENT portcls)
