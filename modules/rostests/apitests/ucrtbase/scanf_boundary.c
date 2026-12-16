@@ -68,6 +68,49 @@ static const SCANF_CASE DoubleCases[] =
 };
 
 
+/* width-limited and suppressed conversion edges: the width budget interacts
+   with token lexing, incomplete exponents are pushed back, and suppressed
+   conversions consume input without counting as assignments */
+static const SCANF_CASE EdgeCases[] =
+{
+    { "e_widthexp", "%4lf", "1.5e300", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthnanpay", "%6lf", "nan(123)", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthhexdot", "%4lf", "0x1.8p1", 0x3ff0000000000000ULL, 0, 1, 4, 0 },
+    { "e_widthhexint", "%3lf", "0x1.8p1", 0x3ff0000000000000ULL, 0, 1, 3, 0 },
+    { "e_width1digit", "%1lf", "5", 0x4014000000000000ULL, 0, 1, 1, 0 },
+    { "e_width1dot", "%1lf", ".5", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthspace", "%5lf", "  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
+    { "e_widthalpha", "%2lf", "abc", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthexp5", "%5lf", "1.5e300", 0x4097700000000000ULL, 0, 1, 5, 0 },
+    { "e_widthsign", "%1lf", "-5", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthhexp", "%6lf", "0x1.8p1", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_infexp", "%lf", "1.5e", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "e_infnanpay", "%lf", "nan(12", 0x0000000000000000ULL, 0, -1, -1, 0 },
+};
+
+/* suppressed conversions consume their input but do not count as assignments;
+   %n still records what they consumed */
+typedef struct _SCANF_SUPPRESS_CASE
+{
+    const char *Name;
+    const char *Format;
+    const char *Text;
+    int UseChar;
+    int Count;
+    int End;
+    int Char;
+} SCANF_SUPPRESS_CASE;
+
+static const SCANF_SUPPRESS_CASE SuppressCases[] =
+{
+    { "s_basicc", "%*lf%c", "1.5xyz", 1, 1, -1, 'x' },
+    { "s_basicn", "%*lf%n", "1.5xyz", 0, 0, 3, 0 },
+    { "s_nanc", "%*lf%c", "nan(123)x", 1, 1, -1, 'x' },
+    { "s_hexc", "%*lf%c", "0x1.8p1z", 1, 1, -1, 'z' },
+    { "s_alphac", "%*lf%c", "abc", 1, 0, -1, 0 },
+    { "s_emptyc", "%*lf%c", "", 1, -1, -1, 0 },
+};
+
 /* the wide entry point shares the conversion machinery: the same bit-exact
    boundary semantics pinned through swscanf */
 typedef struct _SCANF_WIDE_CASE
@@ -180,6 +223,62 @@ START_TEST(scanf_boundary)
             ok((signbit(Result) != 0) == FloatCases[Index].Sign, "scanf %s sign %d expected %d\n",
                FloatCases[Index].Name, signbit(Result) != 0, FloatCases[Index].Sign);
         }
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(EdgeCases); ++Index)
+    {
+        const SCANF_CASE *Case = &EdgeCases[Index];
+        double Result = 0.0;
+        unsigned long long Bits;
+        char FormatN[32];
+        int End = -1;
+        int Count;
+        int Error;
+
+        snprintf(FormatN, sizeof(FormatN), "%s%%n", Case->Format);
+        errno = 0;
+        Count = sscanf(Case->Text, FormatN, &Result, &End);
+        memcpy(&Bits, &Result, sizeof(Bits));
+        Error = errno;
+
+        ok(Bits == Case->Bits, "scanf %s bits %I64x expected %I64x\n",
+           Case->Name, Bits, Case->Bits);
+        ok(Error == Case->Error, "scanf %s errno %d expected %d\n",
+           Case->Name, Error, Case->Error);
+        ok(Count == Case->Count, "scanf %s count %d expected %d\n",
+           Case->Name, Count, Case->Count);
+        ok(End == Case->End, "scanf %s end %d expected %d\n",
+           Case->Name, End, Case->End);
+        ok((signbit(Result) != 0) == Case->Sign, "scanf %s sign %d expected %d\n",
+           Case->Name, signbit(Result) != 0, Case->Sign);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(SuppressCases); ++Index)
+    {
+        const SCANF_SUPPRESS_CASE *Case = &SuppressCases[Index];
+        int End = -1;
+        int Char = 0;
+        int Count;
+        int Error;
+
+        /* a suppressed conversion consumes no argument, so the first
+           variadic argument belongs to %c or %n; %c stores a single byte,
+           so Char starts at zero for the stored value to read back cleanly */
+        errno = 0;
+        if (Case->UseChar)
+            Count = sscanf(Case->Text, Case->Format, &Char);
+        else
+            Count = sscanf(Case->Text, Case->Format, &End);
+        Error = errno;
+
+        ok(Error == 0, "scanf %s errno %d expected 0\n",
+           Case->Name, Error);
+        ok(Count == Case->Count, "scanf %s count %d expected %d\n",
+           Case->Name, Count, Case->Count);
+        ok(End == Case->End, "scanf %s end %d expected %d\n",
+           Case->Name, End, Case->End);
+        ok(Char == Case->Char, "scanf %s char %d expected %d\n",
+           Case->Name, Char, Case->Char);
     }
 
     for (Index = 0; Index < ARRAYSIZE(WideCases); ++Index)
