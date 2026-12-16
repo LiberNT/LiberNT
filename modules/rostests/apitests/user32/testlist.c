@@ -20,6 +20,7 @@ extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
+extern void func_ClassicHiDpi(void);
 extern void func_ClipCursor(void);
 extern void func_CloseWindow(void);
 extern void func_CompositorWindows(void);
@@ -509,6 +510,7 @@ const struct test winetest_testlist[] =
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "WindowProcCallbackFailure", func_WindowProcCallbackFailure },
     { "CallWindowProc", func_CallWindowProc },
+    { "ClassicHiDpi", func_ClassicHiDpi },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

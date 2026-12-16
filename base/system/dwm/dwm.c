@@ -172,6 +172,10 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
     Window->SourceY = Top;
     Window->ClientX -= Left;
     Window->ClientY -= Top;
+    if (Window->CaptionHeight > 0)
+        Window->CaptionHeight = max(0L, Window->CaptionHeight - Top);
+    Window->FrameBorderX = max(0L, Window->FrameBorderX - Left);
+    Window->FrameBorderY = max(0L, Window->FrameBorderY - Top);
     Window->DxClientX -= Left;
     Window->DxClientY -= Top;
     Window->DxClip.left -= Left;
@@ -1399,6 +1403,13 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmDxSweepSurfaces(wins, hdr->Count);
         for (i = 0; i < hdr->Count; ++i)
             DwmApplyResizeBorders(&wins[i], (PRECTL)(g_buf + hdr->BlurRectArrayBase), hdr->BlurRectCount);
+        if (hdr->ChromeRequest)
+        {
+            for (i = 0; i < hdr->Count; ++i)
+                if (wins[i].WindowHandle == hdr->ChromeWindow)
+                    break;
+            DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest);
+        }
         DwmGhostIntake(hdr);
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
             forceFull = TRUE;
@@ -1786,17 +1797,29 @@ DwmComposeLoop(HANDLE hStopEvent)
                             &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL;
                         ULONG blurRadius = DwmBlurRadius();
 
-                        if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
-                            !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
-                            !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
-                            !DwmGpuFrameOutline(&wins[i]) ||
-                            !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
-                            !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||
-                            !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
-                            !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY) ||
-                            !DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY))
+                        if (wins[i].AnimFlags != 0)
+                        {
+                            if (!DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                                !DwmGpuComposeAnimatedWindow(&wins[i], gpix, g_originX, g_originY))
+                            {
+                                gpuFrame = FALSE;
+                            }
+                        }
+                        else if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                                 !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                                 !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                                 !DwmGpuFrameOutline(&wins[i]) ||
+                                 !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
+                                 !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||
+                                 !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
+                                 !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY) ||
+                                 !DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY))
                         {
                             gpuFrame = FALSE;
+                        }
+                        else
+                        {
+                            DwmGpuComposeCommitStableWindow(&wins[i]);
                         }
                     }
                 }

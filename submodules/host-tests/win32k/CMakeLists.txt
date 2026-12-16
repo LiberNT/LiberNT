@@ -10,6 +10,10 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(win32k.gdi_allocation PROPERTIES TIMEOUT 300)
     add_test(NAME dwm.device_recreation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-device-recreation-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME uxtheme.notify_destroy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/theme-notify-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME win32k.classic_draw COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic-draw-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     find_program(DWM_GLSLANG glslangValidator)
     if(DWM_GLSLANG)
         add_test(NAME dwm.shader COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dwm-shader-test.py
