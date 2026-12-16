@@ -25,6 +25,7 @@ typedef struct
     int NullArguments;
     int Order[16];
     int OrderCount;
+    int BadElements;
 } CMP_STATE;
 
 static CMP_STATE CompareState;
@@ -33,13 +34,34 @@ static const int *CompareBase;
 static int __cdecl CompareInts(const void *Key, const void *Element)
 {
     const int Left = Key ? *(const int *)Key : 0;
-    const int Right = Element ? *(const int *)Element : 0;
+    int Right = 0;
+    int Index;
 
     ++CompareState.Calls;
     if (!Key || !Element)
         ++CompareState.NullArguments;
-    if (Element && CompareState.OrderCount < 16)
-        CompareState.Order[CompareState.OrderCount++] = (int)((const int *)Element - CompareBase);
+
+    if (Element)
+    {
+        /* the fixture arrays have four elements; recognize the element by
+           identity before dereferencing it, so a regression passing a wrong
+           address is recorded as a test failure instead of a wild read */
+        for (Index = 0; Index < 4; ++Index)
+        {
+            if (Element == (const void *)(CompareBase + Index))
+                break;
+        }
+        if (Index < 4)
+        {
+            if (CompareState.OrderCount < 16)
+                CompareState.Order[CompareState.OrderCount++] = Index;
+            Right = *(const int *)Element;
+        }
+        else
+        {
+            ++CompareState.BadElements;
+        }
+    }
 
     return (Left > Right) - (Left < Right);
 }
@@ -92,6 +114,7 @@ static void CheckCase(const LSEARCH_CASE *Test)
     CompareState.Calls = 0;
     CompareState.NullArguments = 0;
     CompareState.OrderCount = 0;
+    CompareState.BadElements = 0;
     CompareBase = Values;
     errno = 7;
     Result = _lsearch(Test->NullKey ? NULL : &Key,
@@ -113,6 +136,8 @@ static void CheckCase(const LSEARCH_CASE *Test)
        Test->Name, CompareState.Calls, Test->ExpectedCalls);
     ok(CompareState.NullArguments == 0, "%s null compare arguments %d\n",
        Test->Name, CompareState.NullArguments);
+    ok(CompareState.BadElements == 0, "%s bad compare element addresses %d\n",
+       Test->Name, CompareState.BadElements);
 
     {
         char ActualOrder[17] = "";
