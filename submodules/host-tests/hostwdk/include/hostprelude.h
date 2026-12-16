@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>
+/* The host stdarg.h gives va_list */
+#define _VA_LIST_DEFINED
 #define __stdcall
 #define __cdecl
 #define __fastcall
