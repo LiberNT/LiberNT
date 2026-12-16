@@ -148,6 +148,14 @@ typedef struct _UAS_ADAPTER
     PUAS_DUMP Dump;
 } UAS_ADAPTER, *PUAS_ADAPTER;
 
+FORCEINLINE
+BOOLEAN
+UasTmfSucceeded(
+    _In_ UCHAR ResponseCode)
+{
+    return ResponseCode == UAS_RC_TMF_COMPLETE || ResponseCode == UAS_RC_TMF_SUCCEEDED;
+}
+
 KDEFERRED_ROUTINE UasTmfTimeoutDpc;
 
 BOOLEAN
