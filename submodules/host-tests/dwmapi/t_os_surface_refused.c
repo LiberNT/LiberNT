@@ -83,13 +83,13 @@ int main(void)
     NTSTATUS Status;
     ULONG Calls;
 
-    Status = Register(0, STATUS_UNSUCCESSFUL);
-    CHECK(Status == STATUS_NOT_SUPPORTED);
-    CHECK(g_DxDevices[0].NoOsSurface);
     Calls = CreateAllocationCalls;
     Status = Register(0, STATUS_UNSUCCESSFUL);
     CHECK(Status == STATUS_NOT_SUPPORTED);
-    CHECK(CreateAllocationCalls == Calls);
+    CHECK(!g_DxDevices[0].NoOsSurface);
+    Status = Register(0, STATUS_UNSUCCESSFUL);
+    CHECK(Status == STATUS_NOT_SUPPORTED);
+    CHECK(CreateAllocationCalls == Calls + 2);
 
     Status = Register(1, STATUS_NO_MEMORY);
     CHECK(Status == STATUS_NO_MEMORY);
@@ -102,10 +102,15 @@ int main(void)
     Status = Register(3, STATUS_INVALID_PARAMETER);
     CHECK(Status == STATUS_NOT_SUPPORTED);
     CHECK(g_DxDevices[3].NoOsSurface);
+    Calls = CreateAllocationCalls;
+    Status = Register(3, STATUS_SUCCESS);
+    CHECK(Status == STATUS_NOT_SUPPORTED);
+    CHECK(CreateAllocationCalls == Calls);
 
     CheckRetried(4, STATUS_DELETE_PENDING);
     CheckRetried(5, STATUS_DEVICE_NOT_READY);
     CheckRetried(6, STATUS_DEVICE_BUSY);
+    CheckRetried(7, STATUS_IO_TIMEOUT);
 
     printf("%s: %d failures\n", __FILE__, Failures);
     return Failures != 0;
