@@ -18,7 +18,9 @@ set(HOST_TEST_COMPONENT_ARGS "")
 foreach(Component IN LISTS HOSTWDK_COMPONENTS)
     list(APPEND HOST_TEST_COMPONENT_ARGS
         "-DHOSTWDK_${Component}_DEFINES:STRING=$<$<TARGET_EXISTS:${Component}>:$<JOIN:$<TARGET_PROPERTY:${Component},COMPILE_DEFINITIONS>,|>>"
-        "-DHOSTWDK_${Component}_INCLUDES:STRING=$<$<TARGET_EXISTS:${Component}>:$<$<BOOL:${CMAKE_INCLUDE_CURRENT_DIR}>:$<TARGET_PROPERTY:${Component},BINARY_DIR>|$<TARGET_PROPERTY:${Component},SOURCE_DIR>|>$<JOIN:$<TARGET_PROPERTY:${Component},INCLUDE_DIRECTORIES>,|>>")
+        "-DHOSTWDK_${Component}_INCLUDES:STRING=$<$<TARGET_EXISTS:${Component}>:$<$<BOOL:${CMAKE_INCLUDE_CURRENT_DIR}>:$<TARGET_PROPERTY:${Component},BINARY_DIR>|$<TARGET_PROPERTY:${Component},SOURCE_DIR>|>$<JOIN:$<TARGET_PROPERTY:${Component},INCLUDE_DIRECTORIES>,|>>"
+        "-DHOSTWDK_${Component}_PCH:STRING=$<$<TARGET_EXISTS:${Component}>:$<JOIN:$<TARGET_PROPERTY:${Component},PRECOMPILE_HEADERS>,|>>"
+        "-DHOSTWDK_${Component}_SOURCE_DIR:STRING=$<$<TARGET_EXISTS:${Component}>:$<TARGET_PROPERTY:${Component},SOURCE_DIR>>")
 endforeach()
 
 add_custom_target(host_tests_build

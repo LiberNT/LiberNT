@@ -3,4 +3,4 @@
 # PURPOSE:     Targets of the main build whose include directories and definitions host_c_test(COMPONENT) can take
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(HOSTWDK_COMPONENTS ntoskrnl lib_hal_smp)
+set(HOSTWDK_COMPONENTS ntoskrnl lib_hal_smp dxgkrnl)
