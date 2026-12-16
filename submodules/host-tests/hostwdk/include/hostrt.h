@@ -1,0 +1,36 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test-side controls of the host kernel runtime (hostrt.c)
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#ifndef _HOSTRT_H
+#define _HOSTRT_H
+
+#include <stdio.h>
+#include <stdlib.h>
+
+extern _Thread_local KIRQL HostIrql;
+extern ULONGLONG HostInterruptTime;
+extern LONGLONG HostSystemTime;
+extern LONG HostPoolFailAfter;
+extern ULONG HostPoolAllocations, HostPoolFrees, HostCompletedIrps, HostWaitCalls, HostDelayCalls;
+extern LONG HostObjectReferences;
+
+VOID HostFail(PCSTR Format, ...);
+VOID HostRunDpc(PRKDPC Dpc);
+VOID HostExpireTimer(PKTIMER Timer);
+BOOLEAN HostTimerSet(PKTIMER Timer);
+ULONG HostRunWorkItems(VOID);
+ULONG HostQueuedWorkItems(VOID);
+VOID HostInitializeIrp(PIRP Irp, USHORT Size, CCHAR StackSize);
+PIRP HostAllocateIrp(CCHAR StackSize);
+
+/* A check that counts, prints its expression and keeps going; HOST_CHECK_DONE() turns the count into the exit code */
+extern ULONG HostChecks, HostCheckFailures;
+#define HOST_CHECK(e) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #e); } } while (0)
+#define HOST_CHECK_MSG(e, ...) do { HostChecks++; if (!(e)) { HostCheckFailures++; fprintf(stderr, "%s:%d: check failed: %s: ", __FILE__, __LINE__, #e); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define HOST_CHECK_DONE() (printf("%u checks, %u failures\n", HostChecks, HostCheckFailures), HostCheckFailures ? 1 : 0)
+
+#endif
