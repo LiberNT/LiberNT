@@ -9,5 +9,5 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_NO_RUNTIME "This application needs the .NET Framework 4.8. Install it from Optional apps in Settings, then start the application again."
+    IDS_NO_RUNTIME "This application needs Wine Mono or Microsoft .NET Framework 4.8, and neither is installed.\n\nDo you want to open the list of components to install one? Start the application again once it is installed."
 END

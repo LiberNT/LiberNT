@@ -103,9 +103,11 @@ KdNetService(VOID)
         if (!KdNicReceive(&Frame, &Length, &Handle))
             break;
 
-        KdIpInput(Frame, Length);
+        if (!KdIpInput(Frame, Length))
+            KdShareReceive(Frame, Length);
         KdNicRelease(Handle);
     }
+    KdShareService();
 
     Now = KdNetTime();
     KdIpTimer(Now);
@@ -335,6 +337,7 @@ KdpTerminalInitialize(
         KdNativeStart();
     else
         KdSessionInitialize();
+    KdShareInitialize();
     WriteRelease(&KdNetReady, TRUE);
     return STATUS_SUCCESS;
 }
