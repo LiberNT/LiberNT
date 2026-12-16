@@ -1,0 +1,6 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     exFAT driver host regression tests
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+host_c_test(NAME exfat.overwrite_size SOURCE t_overwrite_size.c COMPONENT exfat)
