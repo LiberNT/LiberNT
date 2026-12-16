@@ -343,7 +343,6 @@ HDA_FreeDmaEngine(
 		return STATUS_INVALID_DEVICE_REQUEST;
 	}
 
-	stream->PdoContext = NULL;
 	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
 
 	/* The next owner of the engine must not signal the events of this one */
@@ -352,6 +351,8 @@ HDA_FreeDmaEngine(
 	RtlZeroMemory(stream->registeredEvents, sizeof(stream->registeredEvents));
 	KeReleaseSpinLock(&stream->eventLock, oldIrql);
 	/* TODO: drop the callbacks that are still registered */
+
+	InterlockedExchangePointer((PVOID *)&stream->PdoContext, NULL);
 
 	WdfDeviceResumeIdle(devData->FdoContext->WdfDevice);
 
