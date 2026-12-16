@@ -9083,11 +9083,72 @@ Cleanup:
 }
 
 static VOID
+DxgkpQueryTargetPhysicalSize(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PULONG WidthMm,
+    _Out_ PULONG HeightMm)
+{
+    UCHAR Edid[128];
+    BOOLEAN HaveEdid = FALSE;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(WidthMm != NULL);
+    ASSERT(HeightMm != NULL);
+
+    *WidthMm = DXGK_DISPLAY_DEFAULT_WIDTH_MM;
+    *HeightMm = DXGK_DISPLAY_DEFAULT_HEIGHT_MM;
+
+    if (Adapter == NULL || TargetId == D3DDDI_ID_UNINITIALIZED ||
+        Adapter->ChildListHead.Flink == NULL)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink;
+         Entry != &Adapter->ChildListHead;
+         Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child =
+            CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (Child->Present && Child->Descriptor.ChildUid == TargetId && Child->EdidValid)
+        {
+            RtlCopyMemory(Edid, Child->Edid, sizeof(Edid));
+            HaveEdid = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+
+    if (HaveEdid)
+    {
+        ULONG ParsedWidthMm;
+        ULONG ParsedHeightMm;
+
+        if (DxgkDisplayCoreEdidPhysicalSize(Edid, &ParsedWidthMm, &ParsedHeightMm))
+        {
+            *WidthMm = ParsedWidthMm;
+            *HeightMm = ParsedHeightMm;
+        }
+    }
+}
+
+static VOID
 DxgkpVideoModeFromDisplayMode(
     _Out_ PVIDEO_MODE_INFORMATION VideoMode,
     _In_ CONST DXGKP_DISPLAY_MODE_ENTRY *Entry,
-    _In_ ULONG ModeIndex)
+    _In_ ULONG ModeIndex,
+    _In_ ULONG WidthMm,
+    _In_ ULONG HeightMm)
 {
+    ASSERT(VideoMode != NULL);
+    ASSERT(Entry != NULL);
+    ASSERT(WidthMm != 0);
+    ASSERT(HeightMm != 0);
+
     RtlZeroMemory(VideoMode, sizeof(*VideoMode));
     VideoMode->Length = sizeof(*VideoMode);
     VideoMode->ModeIndex = ModeIndex;
@@ -9096,9 +9157,12 @@ DxgkpVideoModeFromDisplayMode(
     VideoMode->ScreenStride = Entry->Mode.Width * 4;
     VideoMode->NumberOfPlanes = 1;
     VideoMode->BitsPerPlane = 32;
-    VideoMode->Frequency = Entry->Mode.IntegerRefreshRate;
-    VideoMode->XMillimeter = 320;
-    VideoMode->YMillimeter = 240;
+    VideoMode->Frequency = DxgkDisplayCoreNormalizeRefreshRate(
+        Entry->Mode.IntegerRefreshRate,
+        Entry->Mode.RefreshRate.Numerator,
+        Entry->Mode.RefreshRate.Denominator);
+    VideoMode->XMillimeter = WidthMm;
+    VideoMode->YMillimeter = HeightMm;
     VideoMode->NumberRedBits = VideoMode->NumberGreenBits = VideoMode->NumberBlueBits = 8;
     VideoMode->RedMask = 0x00ff0000;
     VideoMode->GreenMask = 0x0000ff00;
@@ -9210,13 +9274,18 @@ DxgkVidPnQueryVideoModes(
         Status = STATUS_BUFFER_TOO_SMALL;
         goto Cleanup;
     }
+    ULONG WidthMm;
+    ULONG HeightMm;
+
+    DxgkpQueryTargetPhysicalSize(Adapter, Cache->TargetId, &WidthMm, &HeightMm);
     for (Index = 0; Index < Cache->Count; ++Index)
     {
         if (DxgkpDisplayModeSupportsGdi(&Cache->Entries[Index]) &&
             (!CurrentOnly || DxgkpDisplayModesEqual(&Cache->Entries[Index].Mode, &Current.DisplayMode)))
         {
             DxgkpVideoModeFromDisplayMode(&Modes[Output], &Cache->Entries[Index],
-                                          (Cache->Generation << DXGKP_DISPLAY_MODE_INDEX_BITS) | Index);
+                                          (Cache->Generation << DXGKP_DISPLAY_MODE_INDEX_BITS) | Index,
+                                          WidthMm, HeightMm);
             if (CurrentOnly && Adapter->ShadowFb != NULL && !Adapter->ShadowFbPoolOwned &&
                 Adapter->SharedShadowWidth == Modes[Output].VisScreenWidth &&
                 Adapter->SharedShadowHeight == Modes[Output].VisScreenHeight &&
@@ -9228,7 +9297,8 @@ DxgkVidPnQueryVideoModes(
             if (!CurrentOnly && DxgkpDisplayModeGdiAlias(Cache, Index, &Alias))
             {
                 DxgkpVideoModeFromDisplayMode(&Modes[Output], &Cache->Entries[Index],
-                                              (Cache->Generation << DXGKP_DISPLAY_MODE_INDEX_BITS) | Index);
+                                              (Cache->Generation << DXGKP_DISPLAY_MODE_INDEX_BITS) | Index,
+                                              WidthMm, HeightMm);
                 Modes[Output++].Frequency = Alias;
             }
         }

@@ -2067,6 +2067,96 @@ DxgkpCopyTargetEdid(
     return HaveEdid;
 }
 
+static VOID
+DxgkpQueryTargetPhysicalSize(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PULONG WidthMm,
+    _Out_ PULONG HeightMm)
+{
+    UCHAR Edid[128];
+    BOOLEAN HaveEdid = FALSE;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    ASSERT(WidthMm != NULL);
+    ASSERT(HeightMm != NULL);
+
+    *WidthMm = DXGK_DISPLAY_DEFAULT_WIDTH_MM;
+    *HeightMm = DXGK_DISPLAY_DEFAULT_HEIGHT_MM;
+
+    if (Adapter == NULL || TargetId == D3DDDI_ID_UNINITIALIZED ||
+        Adapter->ChildListHead.Flink == NULL)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+    for (Entry = Adapter->ChildListHead.Flink;
+         Entry != &Adapter->ChildListHead;
+         Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child =
+            CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (Child->Present && Child->Descriptor.ChildUid == TargetId && Child->EdidValid)
+        {
+            RtlCopyMemory(Edid, Child->Edid, sizeof(Edid));
+            HaveEdid = TRUE;
+            break;
+        }
+    }
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+
+    if (HaveEdid)
+    {
+        ULONG ParsedWidthMm;
+        ULONG ParsedHeightMm;
+
+        if (DxgkDisplayCoreEdidPhysicalSize(Edid, &ParsedWidthMm, &ParsedHeightMm))
+        {
+            *WidthMm = ParsedWidthMm;
+            *HeightMm = ParsedHeightMm;
+        }
+    }
+}
+
+static VOID
+DxgkpQuerySourceRefreshAndSize(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_ PULONG Frequency,
+    _Out_ PULONG WidthMm,
+    _Out_ PULONG HeightMm)
+{
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId = D3DDDI_ID_UNINITIALIZED;
+
+    ASSERT(Frequency != NULL);
+    ASSERT(WidthMm != NULL);
+    ASSERT(HeightMm != NULL);
+
+    *Frequency = DXGK_DISPLAY_DEFAULT_REFRESH_RATE;
+    *WidthMm = DXGK_DISPLAY_DEFAULT_WIDTH_MM;
+    *HeightMm = DXGK_DISPLAY_DEFAULT_HEIGHT_MM;
+
+    if (Adapter == NULL)
+        return;
+
+    RtlZeroMemory(&Current, sizeof(Current));
+    Current.VidPnSourceId = VidPnSourceId;
+    if (NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current)))
+    {
+        *Frequency = DxgkDisplayCoreNormalizeRefreshRate(
+            Current.DisplayMode.IntegerRefreshRate,
+            Current.DisplayMode.RefreshRate.Numerator,
+            Current.DisplayMode.RefreshRate.Denominator);
+    }
+
+    if (NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, VidPnSourceId, &TargetId)))
+        DxgkpQueryTargetPhysicalSize(Adapter, TargetId, WidthMm, HeightMm);
+}
+
 /* Whether the miniport can be asked for an HDR output at all. */
 static BOOLEAN
 DxgkpAdapterDrivesHdr(
@@ -5508,35 +5598,42 @@ DxgkpDisplayDispatch(
                         (!Adapter->MiniportContext->IsDisplayOnlyDriver && !DxgkResetHoldsMiniport(Adapter)))
                         break;
                 }
-                DxgkpSnapshotCommittedDisplayState(Adapter, &CommittedWidth, &CommittedHeight, NULL);
-                RtlZeroMemory(ModeInfo, sizeof(VIDEO_MODE_INFORMATION));
+                {
+                    ULONG Frequency;
+                    ULONG WidthMm;
+                    ULONG HeightMm;
 
-                ModeInfo->Length = sizeof(VIDEO_MODE_INFORMATION);
-                ModeInfo->ModeIndex = 0;
-                ModeInfo->VisScreenWidth = CommittedWidth != 0 ?
-                                           CommittedWidth :
-                                           (Adapter && Adapter->PostDisplayWidth) ?
-                                           Adapter->PostDisplayWidth : 1024;
-                ModeInfo->VisScreenHeight = CommittedHeight != 0 ?
-                                            CommittedHeight :
-                                            (Adapter && Adapter->PostDisplayHeight) ?
-                                            Adapter->PostDisplayHeight : 768;
-                ModeInfo->ScreenStride = ModeInfo->VisScreenWidth * 4;
-                ModeInfo->NumberOfPlanes = 1;
-                ModeInfo->BitsPerPlane = 32;
-                ModeInfo->Frequency = 60;
-                ModeInfo->XMillimeter = 320;
-                ModeInfo->YMillimeter = 240;
-                ModeInfo->NumberRedBits = 8;
-                ModeInfo->NumberGreenBits = 8;
-                ModeInfo->NumberBlueBits = 8;
-                ModeInfo->RedMask = 0x00FF0000;
-                ModeInfo->GreenMask = 0x0000FF00;
-                ModeInfo->BlueMask = 0x000000FF;
-                ModeInfo->AttributeFlags = VIDEO_MODE_COLOR | VIDEO_MODE_GRAPHICS;
-                ModeInfo->VideoMemoryBitmapWidth = ModeInfo->VisScreenWidth;
-                ModeInfo->VideoMemoryBitmapHeight = ModeInfo->VisScreenHeight;
-                ModeInfo->DriverSpecificAttributeFlags = DXGK_DISP_DRIVERSPEC_SYSMEM_FB;
+                    DxgkpSnapshotCommittedDisplayState(Adapter, &CommittedWidth, &CommittedHeight, NULL);
+                    DxgkpQuerySourceRefreshAndSize(Adapter, 0, &Frequency, &WidthMm, &HeightMm);
+                    RtlZeroMemory(ModeInfo, sizeof(VIDEO_MODE_INFORMATION));
+
+                    ModeInfo->Length = sizeof(VIDEO_MODE_INFORMATION);
+                    ModeInfo->ModeIndex = 0;
+                    ModeInfo->VisScreenWidth = CommittedWidth != 0 ?
+                                               CommittedWidth :
+                                               (Adapter && Adapter->PostDisplayWidth) ?
+                                               Adapter->PostDisplayWidth : 1024;
+                    ModeInfo->VisScreenHeight = CommittedHeight != 0 ?
+                                                CommittedHeight :
+                                                (Adapter && Adapter->PostDisplayHeight) ?
+                                                Adapter->PostDisplayHeight : 768;
+                    ModeInfo->ScreenStride = ModeInfo->VisScreenWidth * 4;
+                    ModeInfo->NumberOfPlanes = 1;
+                    ModeInfo->BitsPerPlane = 32;
+                    ModeInfo->Frequency = Frequency;
+                    ModeInfo->XMillimeter = WidthMm;
+                    ModeInfo->YMillimeter = HeightMm;
+                    ModeInfo->NumberRedBits = 8;
+                    ModeInfo->NumberGreenBits = 8;
+                    ModeInfo->NumberBlueBits = 8;
+                    ModeInfo->RedMask = 0x00FF0000;
+                    ModeInfo->GreenMask = 0x0000FF00;
+                    ModeInfo->BlueMask = 0x000000FF;
+                    ModeInfo->AttributeFlags = VIDEO_MODE_COLOR | VIDEO_MODE_GRAPHICS;
+                    ModeInfo->VideoMemoryBitmapWidth = ModeInfo->VisScreenWidth;
+                    ModeInfo->VideoMemoryBitmapHeight = ModeInfo->VisScreenHeight;
+                    ModeInfo->DriverSpecificAttributeFlags = DXGK_DISP_DRIVERSPEC_SYSMEM_FB;
+                }
 
                 BytesReturned = sizeof(VIDEO_MODE_INFORMATION);
                 Status = STATUS_SUCCESS;
@@ -6383,8 +6480,16 @@ static VOID
 DxgkpFillSourceDisplayMode(
     _Out_ PVIDEO_MODE_INFORMATION ModeInfo,
     _In_ ULONG Width,
-    _In_ ULONG Height)
+    _In_ ULONG Height,
+    _In_ ULONG Frequency,
+    _In_ ULONG WidthMm,
+    _In_ ULONG HeightMm)
 {
+    ASSERT(ModeInfo != NULL);
+    ASSERT(Frequency != 0);
+    ASSERT(WidthMm != 0);
+    ASSERT(HeightMm != 0);
+
     RtlZeroMemory(ModeInfo, sizeof(*ModeInfo));
     ModeInfo->Length = sizeof(*ModeInfo);
     ModeInfo->ModeIndex = 0;
@@ -6393,10 +6498,9 @@ DxgkpFillSourceDisplayMode(
     ModeInfo->ScreenStride = Width * 4;
     ModeInfo->NumberOfPlanes = 1;
     ModeInfo->BitsPerPlane = 32;
-    /* TODO: the refresh rate of the pinned target mode */
-    ModeInfo->Frequency = 60;
-    ModeInfo->XMillimeter = 320;
-    ModeInfo->YMillimeter = 240;
+    ModeInfo->Frequency = Frequency;
+    ModeInfo->XMillimeter = WidthMm;
+    ModeInfo->YMillimeter = HeightMm;
     ModeInfo->NumberRedBits = 8;
     ModeInfo->NumberGreenBits = 8;
     ModeInfo->NumberBlueBits = 8;
@@ -6575,7 +6679,16 @@ DxgkpSourceDisplayControl(
                 if (QueryStatus == STATUS_BUFFER_TOO_SMALL)
                     return QueryStatus;
             }
-            DxgkpFillSourceDisplayMode((PVIDEO_MODE_INFORMATION)Buffer, Width, Height);
+            {
+                ULONG Frequency;
+                ULONG WidthMm;
+                ULONG HeightMm;
+
+                DxgkpQuerySourceRefreshAndSize(Adapter, Display->VidPnSourceId,
+                                               &Frequency, &WidthMm, &HeightMm);
+                DxgkpFillSourceDisplayMode((PVIDEO_MODE_INFORMATION)Buffer,
+                                           Width, Height, Frequency, WidthMm, HeightMm);
+            }
             *BytesReturned = sizeof(VIDEO_MODE_INFORMATION);
             return STATUS_SUCCESS;
 
