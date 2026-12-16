@@ -156,7 +156,8 @@ class CNamespaceTreeControl :
     public CComCoClass<CNamespaceTreeControl, &CLSID_NamespaceTreeControl>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public INameSpaceTreeControl2,
-    public IOleWindow
+    public IOleWindow,
+    public IDropTarget
 {
 private:
     struct RootEntry
@@ -209,6 +210,12 @@ private:
     NSTCSTYLE2 m_Style2;
     LONG m_SuppressSelection;
     BOOL m_Destroying;
+    BOOL m_DropRegistered;
+    BOOL m_ReleaseOnFinalMessage;
+    CComPtr<IDataObject> m_DragData;
+    CComPtr<IDropTarget> m_ItemDropTarget;
+    CComPtr<IDropTargetHelper> m_DropHelper;
+    HTREEITEM m_DropItem;
 
     DWORD GetTreeStyle() const
     {
@@ -721,6 +728,74 @@ private:
             delete m_Roots.RemoveHead();
     }
 
+    HTREEITEM DropItemAt(POINTL Point) const
+    {
+        TVHITTESTINFO Hit = {};
+
+        Hit.pt.x = Point.x;
+        Hit.pt.y = Point.y;
+        ::ScreenToClient(m_Tree, &Hit.pt);
+        TreeView_HitTest(m_Tree, &Hit);
+        return (Hit.flags & (TVHT_ONITEM | TVHT_ONITEMINDENT | TVHT_ONITEMBUTTON | TVHT_ONITEMRIGHT)) ?
+               Hit.hItem : NULL;
+    }
+
+    void LeaveDropItem()
+    {
+        if (m_ItemDropTarget)
+        {
+            m_ItemDropTarget->DragLeave();
+            m_ItemDropTarget.Release();
+        }
+        m_DropItem = NULL;
+        TreeView_SelectDropTarget(m_Tree, NULL);
+    }
+
+    HRESULT TrackDropItem(DWORD KeyState, POINTL Point, DWORD *Effect)
+    {
+        HTREEITEM TreeItem = DropItemAt(Point);
+        DWORD Allowed = *Effect;
+        TreeItemData *Data;
+        HRESULT hr;
+
+        ASSERT(m_DragData);
+
+        if (TreeItem && TreeItem == m_DropItem && m_ItemDropTarget)
+            return m_ItemDropTarget->DragOver(KeyState, Point, Effect);
+
+        LeaveDropItem();
+        *Effect = DROPEFFECT_NONE;
+        Data = GetTreeItemData(TreeItem);
+        if (!Data)
+            return S_OK;
+
+        m_DropItem = TreeItem;
+        TreeView_SelectDropTarget(m_Tree, TreeItem);
+        hr = Data->Item->BindToHandler(NULL, BHID_SFUIObject, IID_PPV_ARG(IDropTarget, &m_ItemDropTarget));
+        if (FAILED(hr))
+            return S_OK;
+
+        *Effect = Allowed;
+        hr = m_ItemDropTarget->DragEnter(m_DragData, KeyState, Point, Effect);
+        if (FAILED(hr))
+        {
+            m_ItemDropTarget.Release();
+            *Effect = DROPEFFECT_NONE;
+        }
+        return S_OK;
+    }
+
+    void EndDrag()
+    {
+        if (m_DropHelper)
+        {
+            m_DropHelper->DragLeave();
+            m_DropHelper.Release();
+        }
+        LeaveDropItem();
+        m_DragData.Release();
+    }
+
     LRESULT OnCreate(UINT, WPARAM, LPARAM, BOOL&)
     {
         INITCOMMONCONTROLSEX Controls = {sizeof(Controls), ICC_TREEVIEW_CLASSES};
@@ -734,11 +809,21 @@ private:
         if (SUCCEEDED(SHGetImageList(SHIL_SMALL, IID_PPV_ARG(IImageList, &m_ImageList))))
             TreeView_SetImageList(m_Tree, reinterpret_cast<HIMAGELIST>(m_ImageList.p), TVSIL_NORMAL);
 
+        m_DropRegistered = SUCCEEDED(RegisterDragDrop(m_Tree, static_cast<IDropTarget *>(this)));
         return 0;
     }
 
     LRESULT OnDestroy(UINT, WPARAM, LPARAM, BOOL&)
     {
+        EndDrag();
+        if (m_DropRegistered)
+        {
+            ASSERT(!m_ReleaseOnFinalMessage);
+            static_cast<IDropTarget *>(this)->AddRef();
+            m_ReleaseOnFinalMessage = TRUE;
+            RevokeDragDrop(m_Tree);
+            m_DropRegistered = FALSE;
+        }
         m_Destroying = TRUE;
         DeleteAllRoots();
         if (m_Tree)
@@ -1013,6 +1098,8 @@ private:
             {
                 NMTREEVIEWW *Notify = reinterpret_cast<NMTREEVIEWW *>(lParam);
                 TreeItemData *Data = reinterpret_cast<TreeItemData *>(Notify->itemOld.lParam);
+                if (Notify->itemOld.hItem == m_DropItem)
+                    m_DropItem = NULL;
                 if (Data)
                 {
                     if (Data->IsRoot && Data->Root)
@@ -1079,8 +1166,20 @@ public:
         m_Style((NSTCSTYLE)0),
         m_Style2(NSTCS2_DEFAULT),
         m_SuppressSelection(0),
-        m_Destroying(FALSE)
+        m_Destroying(FALSE),
+        m_DropRegistered(FALSE),
+        m_ReleaseOnFinalMessage(FALSE),
+        m_DropItem(NULL)
     {
+    }
+
+    void OnFinalMessage(HWND) override
+    {
+        if (m_ReleaseOnFinalMessage)
+        {
+            m_ReleaseOnFinalMessage = FALSE;
+            static_cast<IDropTarget *>(this)->Release();
+        }
     }
 
     ~CNamespaceTreeControl()
@@ -1098,6 +1197,7 @@ public:
         COM_INTERFACE_ENTRY_IID(IID_INameSpaceTreeControl2, INameSpaceTreeControl2)
         COM_INTERFACE_ENTRY2_IID(IID_INameSpaceTreeControl, INameSpaceTreeControl, INameSpaceTreeControl2)
         COM_INTERFACE_ENTRY_IID(IID_IOleWindow, IOleWindow)
+        COM_INTERFACE_ENTRY_IID(IID_IDropTarget, IDropTarget)
     END_COM_MAP()
 
     BEGIN_MSG_MAP(CNamespaceTreeControl)
@@ -1613,6 +1713,78 @@ public:
     STDMETHODIMP ContextSensitiveHelp(BOOL EnterMode) override
     {
         return E_NOTIMPL;
+    }
+
+    STDMETHODIMP DragEnter(IDataObject *DataObject, DWORD KeyState, POINTL Point, DWORD *Effect) override
+    {
+        POINT ScreenPoint = { Point.x, Point.y };
+        HRESULT hr;
+
+        if (!DataObject || !Effect)
+            return E_INVALIDARG;
+
+        EndDrag();
+        m_DragData = DataObject;
+        hr = TrackDropItem(KeyState, Point, Effect);
+        if (SUCCEEDED(ShellObjectCreator<CDropTargetHelper>(IID_PPV_ARG(IDropTargetHelper, &m_DropHelper))))
+            m_DropHelper->DragEnter(m_Tree, DataObject, &ScreenPoint, *Effect);
+        return hr;
+    }
+
+    STDMETHODIMP DragOver(DWORD KeyState, POINTL Point, DWORD *Effect) override
+    {
+        POINT ScreenPoint = { Point.x, Point.y };
+        HRESULT hr;
+
+        if (!Effect)
+            return E_INVALIDARG;
+        if (!m_DragData)
+        {
+            *Effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+
+        hr = TrackDropItem(KeyState, Point, Effect);
+        if (m_DropHelper)
+            m_DropHelper->DragOver(&ScreenPoint, *Effect);
+        return hr;
+    }
+
+    STDMETHODIMP DragLeave() override
+    {
+        EndDrag();
+        return S_OK;
+    }
+
+    STDMETHODIMP Drop(IDataObject *DataObject, DWORD KeyState, POINTL Point, DWORD *Effect) override
+    {
+        POINT ScreenPoint = { Point.x, Point.y };
+        CComPtr<IDropTarget> Target;
+        DWORD Tracked;
+        HRESULT hr = S_OK;
+
+        if (!DataObject || !Effect)
+            return E_INVALIDARG;
+
+        m_DragData = DataObject;
+        Tracked = *Effect;
+        TrackDropItem(KeyState, Point, &Tracked);
+        if (m_DropHelper)
+        {
+            m_DropHelper->Drop(DataObject, &ScreenPoint, Tracked);
+            m_DropHelper.Release();
+        }
+
+        Target.Attach(m_ItemDropTarget.Detach());
+        LeaveDropItem();
+        m_DragData.Release();
+        if (Target && Tracked != DROPEFFECT_NONE)
+            hr = Target->Drop(DataObject, KeyState, Point, Effect);
+        else if (Target)
+            Target->DragLeave();
+        else
+            *Effect = DROPEFFECT_NONE;
+        return hr;
     }
 };
 
