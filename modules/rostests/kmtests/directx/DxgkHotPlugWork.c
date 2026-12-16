@@ -294,10 +294,11 @@ static VOID DxgkHotPlugWorkTestTargetEnumCursor(VOID)
 
 static VOID DxgkHotPlugWorkTestSystemChoosesTopology(VOID)
 {
-    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(0), "an adapter with no output still asks its driver");
-    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(1), "one output leaves nothing to lay out");
-    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(2), "the driver must not clone a second monitor");
-    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(3), "the driver must not clone further monitors");
+    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(0, FALSE), "an adapter with no output still asks its driver");
+    ok_bool_true(DxgkHotPlugWorkCoreDriverChoosesTopology(1, FALSE), "one output leaves nothing to lay out");
+    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(2, FALSE), "the driver must not clone a second monitor");
+    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(3, FALSE), "the driver must not clone further monitors");
+    ok_bool_false(DxgkHotPlugWorkCoreDriverChoosesTopology(1, TRUE), "a monitor in use keeps its mode when another one leaves");
 }
 
 static VOID DxgkHotPlugWorkTestOutputOrder(VOID)

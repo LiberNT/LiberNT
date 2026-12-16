@@ -162,6 +162,11 @@ NTSTATUS
 DxgkpSetCompositorSourceOwner(
     _In_ CONST struct _RXGK_SETCOMPOSITORSOURCEOWNER_PACKET *Packet);
 
+BOOLEAN
+DxgkpSignalInfoEqual(
+    _In_ CONST D3DKMDT_VIDEO_SIGNAL_INFO *A,
+    _In_ CONST D3DKMDT_VIDEO_SIGNAL_INFO *B);
+
 ULONG64
 DxgkVidPnGetCompositorGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -301,6 +306,12 @@ typedef struct _DXGKP_VIDPN
     /* Array of present paths.  Entries [0..NumPaths-1] are valid. */
     D3DKMDT_VIDPN_PRESENT_PATH      Paths[DXGKP_MAX_PATHS];
     SIZE_T                          NumPaths;
+
+    /* The connection each path was built for plus one, 0 when no rebuild laid the path out. */
+    ULONG64                         PathConnectSequence[DXGKP_MAX_PATHS];
+    /* Paths whose monitor keeps the source mode pinned for it and this timing. */
+    BOOLEAN                         KeepsMode[DXGKP_MAX_PATHS];
+    D3DKMDT_VIDEO_SIGNAL_INFO       KeptTiming[DXGKP_MAX_PATHS];
 
     /* ---- Per-source mode sets ---- */
     /* Pointer array: SourceModeSets[i] is heap-allocated for each active source.

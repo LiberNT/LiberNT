@@ -99,10 +99,10 @@ FORCEINLINE ULONG DxgkHotPlugWorkCoreExtraPathSource(_In_ SIZE_T PathIndex, _In_
     return PathIndex < NumSources ? (ULONG)PathIndex : 0;
 }
 
-/* With several outputs connected the system lays out the desktop. The driver's recommendation answers the display hot key (DXGK_RFVR_HOTKEY) and may clone them */
-FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreDriverChoosesTopology(_In_ ULONG ConnectedOutputs)
+/* With several outputs connected, or a monitor that keeps its mode, the system lays out the desktop. The driver's recommendation answers the display hot key (DXGK_RFVR_HOTKEY) and may clone them */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreDriverChoosesTopology(_In_ ULONG ConnectedOutputs, _In_ BOOLEAN KeepsMode)
 {
-    return ConnectedOutputs <= 1;
+    return ConnectedOutputs <= 1 && !KeepsMode;
 }
 
 #define DXGK_HOTPLUG_MAX_ORDER_OUTPUTS 16

@@ -948,6 +948,9 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     ULONG ulVirtualWidth = 0, ulVirtualHeight = 0;
     BOOL bResult = TRUE;
     BOOL bOrientation = FALSE;
+    BOOL bFrequency = FALSE;
+    VIDEO_MODE_INFORMATION ModeInfo;
+    ULONG cbReturned = 0;
     NTSTATUS Status;
 
     if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice))
@@ -976,7 +979,10 @@ LDEVOBJ_bProbeAndCaptureDevmode(
         if (RequestedMode->dmFields & DM_PELSHEIGHT && RequestedMode->dmPelsHeight != 0)
             dmSearch.dmPelsHeight = RequestedMode->dmPelsHeight;
         if (RequestedMode->dmFields & DM_DISPLAYFREQUENCY && RequestedMode->dmDisplayFrequency != 0)
+        {
             dmSearch.dmDisplayFrequency = RequestedMode->dmDisplayFrequency;
+            bFrequency = TRUE;
+        }
         if (RequestedMode->dmFields & DM_POSITION)
             dmSearch.dmPosition = RequestedMode->dmPosition;
         if (RequestedMode->dmFields & DM_DISPLAYORIENTATION)
@@ -1015,6 +1021,18 @@ LDEVOBJ_bProbeAndCaptureDevmode(
 
     if (!bResult)
         return FALSE;
+
+    /* A display without a size of its own keeps the one its driver laid out for the monitor */
+    if (dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0 &&
+        EngDeviceIoControl((HANDLE)pGraphicsDevice->DeviceObject, IOCTL_VIDEO_QUERY_CURRENT_MODE, NULL, 0,
+                           &ModeInfo, sizeof(ModeInfo), &cbReturned) == ERROR_SUCCESS &&
+        cbReturned >= sizeof(ModeInfo) && ModeInfo.VisScreenWidth != 0 && ModeInfo.VisScreenHeight != 0)
+    {
+        dmSearch.dmPelsWidth = ModeInfo.VisScreenWidth;
+        dmSearch.dmPelsHeight = ModeInfo.VisScreenHeight;
+        if (ModeInfo.Frequency != 0 && !bFrequency)
+            dmSearch.dmDisplayFrequency = ModeInfo.Frequency;
+    }
 
     if (LDEVOBJ_bGetClosestMode(pGraphicsDevice, &dmSearch, &pdmSelected))
     {

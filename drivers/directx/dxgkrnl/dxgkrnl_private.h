@@ -1244,7 +1244,8 @@ struct _DXGKRNL_ADAPTER
     ULONG64                     MonitorEventConnectSequence;
     DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
-    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCache;
+    struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1398,6 +1399,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               ScanoutModeChangePending;
     volatile LONG               DeferredVisibleSourceMask;
     volatile LONG               OffDesktopSourceMask;
+    DECLSPEC_ALIGN(8) volatile LONG64 OffDesktopSourceSize[32];
     ULONG                       ScanoutModeChangeWidth[32];
     ULONG                       ScanoutModeChangeHeight[32];
     /* The ISR records the effective scan address independently of the
@@ -4492,13 +4494,18 @@ DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkVidPnForgetDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
 DxgkVidPnKeepOffDesktopModes(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 VOID
 DxgkVidPnForgetOffDesktopModes(
-    _In_ PDXGKRNL_ADAPTER Adapter);
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 BOOLEAN
 DxgkVidPnListsOffDesktopModes(

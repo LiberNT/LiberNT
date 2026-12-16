@@ -3818,6 +3818,12 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     /* A source that starts driving an output has a display device that may be new to win32k */
     EngpUpdateGraphicsDeviceList();
+    /* The mode of one display is set with all the others on the desktop, which fails for one that shows nothing */
+    if (gpmdev != NULL && gpmdev->cDev > 1)
+    {
+        UserDetachDisplaysRearranged(NULL);
+        EngpReleaseRemovedGraphicsDevices();
+    }
     for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; ++iDevNum)
     {
         lMonitorEvent = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
@@ -3892,11 +3898,6 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         }
     }
 
-    if (gpmdev != NULL && gpmdev->cDev > 1)
-    {
-        UserDetachDisplaysRearranged(NULL);
-        EngpReleaseRemovedGraphicsDevices();
-    }
     EngpAnswerRemovalQueries();
 
     /* A display that appears or gets a monitor after the start extends the desktop */
