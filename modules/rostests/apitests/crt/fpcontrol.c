@@ -1074,6 +1074,13 @@ void Test_exceptions(void)
         fesetenv(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:pc24chop:before=%x;after=%x;\n", Before, After);
+#if defined(_M_AMD64)
+        ok(Before == 0x7f80027f && After == 0x7f80027f,
+           "fenvrtt:pc24chop before=%x after=%x (want 7f80027f/7f80027f)\n", Before, After);
+#else
+        ok(Before == 0x7f800c7f && After == 0x7f800c7f,
+           "fenvrtt:pc24chop before=%x after=%x (want 7f800c7f/7f800c7f)\n", Before, After);
+#endif
 
         _fpreset();
         _controlfp(_PC_53 | _RC_UP | _EM_OVERFLOW | _EM_ZERODIVIDE, _MCW_PC | _MCW_RC | _MCW_EM);
@@ -1083,6 +1090,13 @@ void Test_exceptions(void)
         fesetenv(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:pc53upmasks:before=%x;after=%x;\n", Before, After);
+#if defined(_M_AMD64)
+        ok(Before == 0x4700027f && After == 0x4700027f,
+           "fenvrtt:pc53upmasks before=%x after=%x (want 4700027f/4700027f)\n", Before, After);
+#else
+        ok(Before == 0x47000a4e && After == 0x47000a4e,
+           "fenvrtt:pc53upmasks before=%x after=%x (want 47000a4e/47000a4e)\n", Before, After);
+#endif
 
         _fpreset();
         _controlfp(_DN_FLUSH, _MCW_DN);
@@ -1092,6 +1106,8 @@ void Test_exceptions(void)
         fesetenv(&Saved);
         After = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:dnflush:before=%x;after=%x;\n", Before, After);
+        ok(Before == 0x9fc0027f && After == 0x9fc0027f,
+           "fenvrtt:dnflush before=%x after=%x (want 9fc0027f/9fc0027f)\n", Before, After);
 
         /* hold/restore: feholdexcept must save the environment, leave the
            control state exactly as it is (Windows writes no control bits at
@@ -1239,12 +1255,15 @@ void Test_exceptions(void)
         fesetenv(FE_DFL_ENV);
         Before = (unsigned int)X87ReadCw() | ((unsigned int)ReadMxcsrRaw() << 16);
         trace("fenvrtt:dflenv:after=%x;\n", Before);
+        ok(Before == 0x1f80027f,
+           "fenvrtt:dflenv after=%x (want 1f80027f)\n", Before);
         _fpreset();
 
         /* fegetround/fesetround roundtrip across all four modes */
         {
             static const int Modes[4] = { FE_TONEAREST, FE_TOWARDZERO, FE_UPWARD, FE_DOWNWARD };
             static const char *Names[4] = { "near", "zero", "up", "down" };
+            static const int Expected[4] = { 0, 768, 512, 256 };
             int mi;
 
             for (mi = 0; mi < 4; mi++)
@@ -1252,6 +1271,8 @@ void Test_exceptions(void)
                 int sr = fesetround(Modes[mi]);
                 int gr = fegetround();
                 trace("fenvrtt:round-%s:set=%d;get=%d;\n", Names[mi], sr, gr);
+                ok(sr == 0 && gr == Expected[mi],
+                   "fenvrtt:round-%s set=%d get=%d (want 0/%d)\n", Names[mi], sr, gr, Expected[mi]);
             }
         }
         _fpreset();
@@ -1268,9 +1289,14 @@ void Test_exceptions(void)
             volatile double rdzero = 0.0, rdone_ = 1.0;
             int r;
 
-            trace("feraise:export=%d;feupdate:export=%d;\n",
-                  UcrtBase && GetProcAddress(UcrtBase, "feraiseexcept") != NULL,
-                  UcrtBase && GetProcAddress(UcrtBase, "feupdateenv") != NULL);
+            {
+                int FeraiseExp = UcrtBase && GetProcAddress(UcrtBase, "feraiseexcept") != NULL;
+                int FeupdateExp = UcrtBase && GetProcAddress(UcrtBase, "feupdateenv") != NULL;
+                trace("feraise:export=%d;feupdate:export=%d;\n", FeraiseExp, FeupdateExp);
+                ok(!FeraiseExp && !FeupdateExp,
+                   "feraise/feupdate exports=%d/%d (want 0/0 — header-inline on Windows 11)\n",
+                   FeraiseExp, FeupdateExp);
+            }
 
             /* masked raise of ZE from a clean state: which units get the flag */
             _fpreset();
@@ -1279,6 +1305,13 @@ void Test_exceptions(void)
             SwAfter = X87ReadSw();
             MxAfter = ReadMxcsrRaw();
             trace("feraise:ze:r=%d;after=%x/%x;\n", r, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            ok(r == 0 && SwAfter == 0x4 && MxAfter == 0x1f04,
+               "feraise:ze r=%d after=%x/%x (want 0 4/1f04)\n", r, SwAfter, MxAfter);
+#else
+            ok(r == 0 && SwAfter == 0x4 && MxAfter == 0x1f00,
+               "feraise:ze r=%d after=%x/%x (want 0 4/1f00)\n", r, SwAfter, MxAfter);
+#endif
 
             /* multiple flags at once */
             _fpreset();
@@ -1287,6 +1320,13 @@ void Test_exceptions(void)
             SwAfter = X87ReadSw();
             MxAfter = ReadMxcsrRaw();
             trace("feraise:multi:r=%d;after=%x/%x;\n", r, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            ok(r == 0 && SwAfter == 0x4 && MxAfter == 0x1f24,
+               "feraise:multi r=%d after=%x/%x (want 0 4/1f24)\n", r, SwAfter, MxAfter);
+#else
+            ok(r == 0 && SwAfter == 0x24 && MxAfter == 0x1f00,
+               "feraise:multi r=%d after=%x/%x (want 0 24/1f00)\n", r, SwAfter, MxAfter);
+#endif
 
             /* pre-existing unrelated flags must survive a raise */
             _fpreset();
@@ -1299,6 +1339,15 @@ void Test_exceptions(void)
                 SwAfter = X87ReadSw();
                 MxAfter = ReadMxcsrRaw();
                 trace("feraise:preserve:before=%x/%x;r=%d;after=%x/%x;\n", SwPre, MxPre, r, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+                ok(SwPre == 0x4 && MxPre == 0x1f00 && r == 0 && SwAfter == 0x4 && MxAfter == 0x1f28,
+                   "feraise:preserve before=%x/%x r=%d after=%x/%x (want 4/1f00 0 4/1f28)\n",
+                   SwPre, MxPre, r, SwAfter, MxAfter);
+#else
+                ok(SwPre == 0x4 && MxPre == 0x1f00 && r == 0 && SwAfter == 0x22c && MxAfter == 0x1f00,
+                   "feraise:preserve before=%x/%x r=%d after=%x/%x (want 4/1f00 0 22c/1f00)\n",
+                   SwPre, MxPre, r, SwAfter, MxAfter);
+#endif
             }
 
             /* unmasked raise: the raise is real arithmetic, so an unmasked
@@ -1320,6 +1369,8 @@ void Test_exceptions(void)
                 }
                 _SEH2_END;
                 trace("feraise:unmasked:r=%d;trap=%d;code=%lx;\n", rr, trapped, code);
+                ok(rr == -1 && trapped == 1 && code == 0xc000008e,
+                   "feraise:unmasked r=%d trap=%d code=%lx (want -1/1/c000008e)\n", rr, trapped, code);
             }
             _fpreset();
             _controlfp(_EM_ZERODIVIDE, _MCW_EM);
@@ -1342,6 +1393,15 @@ void Test_exceptions(void)
                     SwAfter = X87ReadSw();
                     MxAfter = ReadMxcsrRaw();
                     trace("feupdate:merge:r=%d;ctl=%x;after=%x/%x;\n", r, CwAfter, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+                    ok(r == 0 && CwAfter == 0x7f80027f && SwAfter == 0x4 && MxAfter == 0x7f80,
+                       "feupdate:merge r=%d ctl=%x after=%x/%x (want 0 7f80027f 4/7f80)\n",
+                       r, CwAfter, SwAfter, MxAfter);
+#else
+                    ok(r == 0 && CwAfter == 0x7f800e7f && SwAfter == 0x4 && MxAfter == 0x7f80,
+                       "feupdate:merge r=%d ctl=%x after=%x/%x (want 0 7f800e7f 4/7f80)\n",
+                       r, CwAfter, SwAfter, MxAfter);
+#endif
                 }
                 _fpreset();
             }
