@@ -1356,25 +1356,11 @@ UserNotifyDisplayChange(
 static
 LONG
 IntStoreDisplaySettings(
-    _In_opt_ PUNICODE_STRING pustrDevice,
-    _In_ PDEVMODEW pdm,
-    _In_ DWORD flags)
+    _In_opt_ HKEY hkey,
+    _In_ PDEVMODEW pdm)
 {
-    HKEY hkey;
-    NTSTATUS Status;
-
-    if (!(flags & CDS_UPDATEREGISTRY))
-        return DISP_CHANGE_SUCCESSFUL;
-
-    Status = UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL);
-    if (!NT_SUCCESS(Status))
-    {
-        ERR("Could not open registry key\n");
-        return DISP_CHANGE_NOTUPDATED;
-    }
-
-    RegWriteDisplaySettings(hkey, pdm);
-    ZwClose(hkey);
+    if (hkey)
+        RegWriteDisplaySettings(hkey, pdm);
     return DISP_CHANGE_SUCCESSFUL;
 }
 
@@ -1389,6 +1375,7 @@ IntChangeDisplaySettings(
     DEVMODEW dm;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
     NTSTATUS Status;
+    HKEY hkey = NULL;
     PPDEVOBJ ppdev;
     WORD OrigBC;
     //PDESKTOP pdesk;
@@ -1468,6 +1455,19 @@ IntChangeDisplaySettings(
         goto leave;
     }
 
+    if (flags & CDS_UPDATEREGISTRY)
+    {
+        Status = UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL);
+        if (!NT_SUCCESS(Status))
+        {
+            ERR("Could not open registry key\n");
+            hkey = NULL;
+            lResult = DISP_CHANGE_NOTUPDATED;
+            goto leave;
+        }
+        ASSERT(hkey != NULL);
+    }
+
     /* Check if DEVMODE matches the current mode */
     bSameMode = newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
                 newDevMode->dmDriverExtra == ppdev->pdmwDev->dmDriverExtra &&
@@ -1477,7 +1477,7 @@ IntChangeDisplaySettings(
     if (bSameMode && !(flags & CDS_RESET))
     {
         ERR("DEVMODE matches, nothing to do\n");
-        lResult = IntStoreDisplaySettings(pustrDevice, newDevMode, flags);
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
         goto leave;
     }
 
@@ -1485,7 +1485,7 @@ IntChangeDisplaySettings(
     {
         /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
         ASSERT(flags & CDS_RESET);
-        lResult = IntStoreDisplaySettings(pustrDevice, newDevMode, flags);
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
         UserUpdateFullscreen(flags);
         UserNotifyDisplayChange(OrigBC, flags);
     }
@@ -1530,7 +1530,7 @@ IntChangeDisplaySettings(
         else
         {
             /* Setting mode succeeded */
-            lResult = IntStoreDisplaySettings(pustrDevice, newDevMode, flags);
+            lResult = IntStoreDisplaySettings(hkey, newDevMode);
             ExFreePoolWithTag(ppdev->pdmwDev, GDITAG_DEVMODE);
             ppdev->pdmwDev = newDevMode;
 
@@ -1547,10 +1547,12 @@ IntChangeDisplaySettings(
     }
     else
     {
-        lResult = IntStoreDisplaySettings(pustrDevice, newDevMode, flags);
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
     }
 
 leave:
+    if (hkey)
+        ZwClose(hkey);
     if (newDevMode && newDevMode != ppdev->pdmwDev)
         ExFreePoolWithTag(newDevMode, GDITAG_DEVMODE);
 
