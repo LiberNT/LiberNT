@@ -1,0 +1,204 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     HOME configuration paths must fit their fixed target buffer exactly
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdarg.h>
+#include <sys/select.h>
+#include <limits.h>
+
+typedef uintptr_t SOCKET;
+typedef int socklen_t;
+typedef void *LPVOID;
+struct sockaddr_in { int dummy; };
+typedef struct { unsigned short wVersion; } WSADATA;
+#define _MAX_PATH 260
+#define __REACTOS__ 1
+#include "base/services/tftpd/tftpd.h"
+
+static int StringCbPrintfA(char *dest, size_t size, const char *format, ...)
+{
+    va_list args;
+    int written;
+
+    va_start(args, format);
+    written = vsnprintf(dest, size, format, args);
+    va_end(args);
+    if (size)
+        dest[size - 1] = 0;
+    return written;
+}
+
+char iniFile[_MAX_PATH];
+char tempbuff[256];
+char logBuff[512];
+char fileSep = '\\';
+char notFileSep = '/';
+data2 cfig;
+
+void logMess(char *message, MYBYTE level)
+{
+    (void)message;
+    (void)level;
+}
+
+@OPEN_SECTION@
+
+@READ_SECTION@
+
+@TRIM@
+
+@SPLIT@
+
+@UPPER@
+
+@HOME_TARGET_VALIDATOR@
+
+static bool CopyOverflowed;
+static unsigned OverflowEvents;
+
+static size_t DestinationCapacity(char *dest)
+{
+    for (int i = 0; i < MAX_SERVERS; i++)
+    {
+        if (dest == cfig.homes[i].target)
+            return sizeof(cfig.homes[i].target);
+        if (dest == cfig.homes[i].alias)
+            return sizeof(cfig.homes[i].alias);
+    }
+    return (size_t)-1;
+}
+
+static char *TestStrcpy(char *dest, const char *src)
+{
+    size_t len = strlen(src);
+    size_t cap = DestinationCapacity(dest);
+
+    if (len >= cap)
+    {
+        CopyOverflowed = true;
+        OverflowEvents++;
+        len = cap ? cap - 1 : 0;
+    }
+    memmove(dest, src, len);
+    dest[len] = 0;
+    return dest;
+}
+
+static char *TestStrcat(char *dest, const char *src)
+{
+    size_t len = strlen(dest);
+    size_t add = strlen(src);
+    size_t cap = DestinationCapacity(dest);
+    size_t copy = add;
+
+    if (len + add >= cap)
+    {
+        CopyOverflowed = true;
+        OverflowEvents++;
+        copy = cap > len + 1 ? cap - len - 1 : 0;
+    }
+    memmove(dest + len, src, copy);
+    dest[len + copy] = 0;
+    return dest;
+}
+
+#define strcpy TestStrcpy
+#define strcat TestStrcat
+static void RunHomeParser(void)
+{
+    FILE *f = NULL;
+    char raw[512];
+    char name[512];
+    char value[512];
+
+@HOME@
+}
+#undef strcpy
+#undef strcat
+
+static bool WriteIni(bool bare, size_t length, bool trailingSlash)
+{
+    FILE *f = fopen(iniFile, "wt");
+
+    if (!f)
+        return false;
+    fputs("[HOME]\n", f);
+    if (!bare)
+        fputs("boot=", f);
+    for (size_t i = 0; i < length; i++)
+    {
+        int ch = trailingSlash && i + 1 == length ? fileSep : 'A' + (i % 26);
+        fputc(ch, f);
+    }
+    fputc('\n', f);
+    fclose(f);
+    return true;
+}
+
+static unsigned long Checks;
+static unsigned long Failures;
+#define CHECK(e) do { Checks++; if (!(e)) { Failures++; fprintf(stderr, "check failed line %d: %s\n", __LINE__, #e); } } while (0)
+
+static void RunCase(bool bare, size_t length, bool trailingSlash, bool expectAccepted)
+{
+    memset(&cfig, 0, sizeof(cfig));
+    CopyOverflowed = false;
+    OverflowEvents = 0;
+    if (!WriteIni(bare, length, trailingSlash))
+    {
+        Checks++;
+        Failures++;
+        fprintf(stderr, "failed to write ini\n");
+        return;
+    }
+
+    RunHomeParser();
+    bool accepted = cfig.homes[0].target[0] != 0;
+    size_t expectedLength = expectAccepted ? length + (trailingSlash ? 0 : 1) : 0;
+
+    printf("%s len=%zu slash=%u accepted=%u overflow=%u events=%u targetlen=%zu\n",
+           bare ? "bare" : "alias", length, trailingSlash, accepted, CopyOverflowed,
+           OverflowEvents, strlen(cfig.homes[0].target));
+    CHECK(!CopyOverflowed);
+    CHECK(accepted == expectAccepted);
+    if (!bare && expectAccepted)
+        CHECK(!strcasecmp(cfig.homes[0].alias, "boot"));
+    if (expectAccepted)
+    {
+        CHECK(strlen(cfig.homes[0].target) == expectedLength);
+        CHECK(cfig.homes[0].target[expectedLength - 1] == fileSep);
+    }
+    else
+    {
+        CHECK(cfig.homes[0].target[0] == 0);
+    }
+}
+
+int main(void)
+{
+    strcpy(iniFile, "/tmp/tftpd-home-config.ini");
+
+    RunCase(false, 10, false, true);
+    RunCase(false, 254, false, true);
+    RunCase(false, 255, true, true);
+    RunCase(false, 255, false, false);
+    RunCase(false, 256, true, false);
+    RunCase(false, 300, false, false);
+
+    RunCase(true, 10, false, true);
+    RunCase(true, 254, false, true);
+    RunCase(true, 255, true, true);
+    RunCase(true, 255, false, false);
+    RunCase(true, 256, true, false);
+    RunCase(true, 300, false, false);
+
+    printf("%lu checks, %lu failures\n", Checks, Failures);
+    return Failures ? 1 : 0;
+}
