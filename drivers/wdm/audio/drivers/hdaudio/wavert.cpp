@@ -287,8 +287,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::UnregisterNotificationEvent(PKEVENT No
 {
     PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
 
-    if (!m_Notifying)
-        return STATUS_INVALID_DEVICE_STATE;
+    /* PortCls frees the buffer of a closed pin before it unregisters the events */
     return Bus->UnregisterNotificationEvent(Bus->Context, m_Engine, NotificationEvent);
 }
 
