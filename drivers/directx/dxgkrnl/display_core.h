@@ -150,4 +150,86 @@ DxgkDisplayCorePackPointerRows(
     return Pitch;
 }
 
+#define DXGK_DISPLAY_DEFAULT_REFRESH_RATE   60U
+#define DXGK_DISPLAY_DEFAULT_WIDTH_MM       320U
+#define DXGK_DISPLAY_DEFAULT_HEIGHT_MM      240U
+
+/*
+ * Normalize a VidPN display mode's refresh rate to an integer Hz value for
+ * VIDEO_MODE_INFORMATION.Frequency.  Uses IntegerRefreshRate when present,
+ * rounds Numerator/Denominator otherwise, and falls back to 60 Hz when
+ * neither is known.
+ */
+FORCEINLINE
+ULONG
+DxgkDisplayCoreNormalizeRefreshRate(
+    _In_ ULONG IntegerRefreshRate,
+    _In_ ULONG Numerator,
+    _In_ ULONG Denominator)
+{
+    ULONG Rounded;
+
+    if (IntegerRefreshRate != 0)
+        return IntegerRefreshRate;
+    if (Denominator != 0 && Numerator != 0)
+    {
+        Rounded = (ULONG)(((ULONGLONG)Numerator + (ULONGLONG)(Denominator / 2)) / Denominator);
+        if (Rounded != 0)
+            return Rounded;
+    }
+    return DXGK_DISPLAY_DEFAULT_REFRESH_RATE;
+}
+
+/*
+ * Extract physical panel dimensions in millimetres from a 128-byte VESA
+ * E-EDID 1.3/1.4 base block (sections 3.6.2 and 3.10.2).  Detailed Timing
+ * Descriptor 0 carries 12-bit millimetre dimensions (bytes 66..68); when
+ * absent or zero, bytes 21..22 carry centimetres only when both are non-zero
+ * (in EDID 1.4 a zero byte means the other encodes an aspect ratio).
+ */
+FORCEINLINE
+BOOLEAN
+DxgkDisplayCoreEdidPhysicalSize(
+    _In_reads_bytes_(128) CONST UCHAR *Edid,
+    _Out_ PULONG WidthMm,
+    _Out_ PULONG HeightMm)
+{
+    ULONG Width;
+    ULONG Height;
+
+    ASSERT(Edid != NULL);
+    ASSERT(WidthMm != NULL);
+    ASSERT(HeightMm != NULL);
+
+    *WidthMm = 0;
+    *HeightMm = 0;
+
+    if (Edid[0] != 0x00 || Edid[1] != 0xFF || Edid[2] != 0xFF || Edid[3] != 0xFF ||
+        Edid[4] != 0xFF || Edid[5] != 0xFF || Edid[6] != 0xFF || Edid[7] != 0x00)
+    {
+        return FALSE;
+    }
+
+    if (Edid[54] != 0 || Edid[55] != 0)
+    {
+        Width = (ULONG)Edid[66] | (((ULONG)(Edid[68] & 0xF0)) << 4);
+        Height = (ULONG)Edid[67] | (((ULONG)(Edid[68] & 0x0F)) << 8);
+        if (Width != 0 && Height != 0)
+        {
+            *WidthMm = Width;
+            *HeightMm = Height;
+            return TRUE;
+        }
+    }
+
+    if (Edid[21] != 0 && Edid[22] != 0)
+    {
+        *WidthMm = (ULONG)Edid[21] * 10;
+        *HeightMm = (ULONG)Edid[22] * 10;
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
 #endif /* _DXGK_DISPLAY_CORE_H_ */
