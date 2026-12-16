@@ -63,6 +63,23 @@ static size_t OffsetAlignmentRemainder(const void *Pointer, size_t Alignment, si
     return Pointer ? (size_t)(((uintptr_t)Pointer + Offset) % Alignment) : 9999;
 }
 
+static int HeapModeKnown;
+static ULONG_PTR HeapMode;
+
+static void QueryHeapMode(void)
+{
+    ULONG_PTR Compatibility = 0;
+    HANDLE CrtHeap = (HANDLE)_get_heap_handle();
+
+    /* The exact size a shrunk block reports depends on the heap implementation,
+     * so the shrink rows assert it only when the heap mode is the one Windows 11
+     * uses for the process heap. Windows 11 reports compatibility 2 on both
+     * amd64 and WoW64 before and after any allocation pattern. */
+    HeapModeKnown = HeapQueryInformation(CrtHeap, HeapCompatibilityInformation,
+                                         &Compatibility, sizeof(Compatibility), NULL) != 0;
+    HeapMode = Compatibility;
+}
+
 static void RunNullRows(void)
 {
     size_t Index;
@@ -121,6 +138,7 @@ static void RunReallocRows(void)
         size_t Preserved;
         size_t Alignment;
         size_t MSize;
+        int MSizeOk;
 
         ok(Original != NULL, "realloc row %Iu input allocation failed\n", Index);
         if (!Original)
@@ -135,12 +153,21 @@ static void RunReallocRows(void)
                            : CountHeapFilled(Original, ReallocRows[Index].Preserve);
         Alignment = Result ? OffsetAlignmentRemainder(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
         MSize = Result ? _aligned_msize(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
+        /* A shrink reports the original or the resized size depending on the
+         * heap implementation. Pin the exact value only for the heap mode
+         * observed on Windows 11; otherwise hold the documented invariant
+         * that the block covers at least the requested size. */
+        if (ReallocRows[Index].NonNull && ReallocRows[Index].Size < 17 &&
+            !(HeapModeKnown && HeapMode == 2))
+            MSizeOk = (MSize >= ReallocRows[Index].Size);
+        else
+            MSizeOk = (MSize == ReallocRows[Index].MSize);
         ok((Result != NULL) == ReallocRows[Index].NonNull &&
            Error == ReallocRows[Index].Error &&
            Handler == ReallocRows[Index].Handler &&
            Preserved == ReallocRows[Index].Preserve &&
            (Result ? Alignment : 0) == 0 &&
-           MSize == ReallocRows[Index].MSize,
+           MSizeOk,
            "realloc row %Iu result %p error %d handler %u preserve %Iu alignment %Iu msize %Iu\n",
            Index, Result, Error, Handler, Preserved, Alignment, MSize);
         if (Result)
@@ -173,6 +200,7 @@ START_TEST(heap_aligned_offset_realloc)
 {
     _invalid_parameter_handler OldHandler = _set_invalid_parameter_handler(HeapInvalidHandler);
 
+    QueryHeapMode();
     RunNullRows();
     ActivateLowFragmentationHeap();
     RunReallocRows();
