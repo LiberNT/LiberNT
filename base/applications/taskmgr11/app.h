@@ -902,14 +902,19 @@ struct BtnStrip
     Vec<UiBtn> b;
     int hot, pressed;
     HWND hwnd;        /* host window for invalidation */
+    BOOL compact;
+    BOOL clipped;
+    RECT clip;
 
-    BtnStrip() : hot(-1), pressed(-1), hwnd(NULL) {}
+    BtnStrip() : hot(-1), pressed(-1), hwnd(NULL), compact(FALSE), clipped(FALSE), clip() {}
     void Clear() { b.Clear(); hot = -1; pressed = -1; }
     void Add(int id, const WCHAR* text, IconId icon, UINT style, BOOL enabled = TRUE);
     void SetEnabled(int id, BOOL en);
     BOOL GetEnabled(int id);
     int  LayoutRight(const RECT& area, int gap);  /* returns used width; right-aligned */
     int  LayoutLeft(const RECT& area, int gap);
+    void ClipTo(const RECT& area);
+    BOOL VisibleRect(int index, RECT* visible);
     void Paint(HDC dc);
     /* returns clicked id on button-up, else 0; call from host wndproc */
     int  OnMouse(UINT msg, POINT pt);
