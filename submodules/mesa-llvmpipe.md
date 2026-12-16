@@ -60,8 +60,13 @@ Mesa or LLVM changes.
 ### Installed systems
 
 Newly generated MSIs install the prebuilt WGL ICD as `mesa_gallium.dll`
-and leave the operating system's BasicRender registrations intact. Restart
-after installation. Setup still pins previously published MSIs with the old
+and leave the operating system's BasicRender registrations intact. The
+installer checks `softgpud3d.dll` and `softgpud3d12.dll` independently.
+It preserves existing image drivers and installs missing drivers. Later
+packages use the same per-architecture component IDs to upgrade the files
+they installed. Restart after installation.
+
+Setup still pins previously published MSIs with the old
 filename. Update the release pins, hashes and Setup detection together when
 publishing the new packages.
 

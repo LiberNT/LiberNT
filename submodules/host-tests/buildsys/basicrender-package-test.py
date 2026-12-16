@@ -98,12 +98,21 @@ def check_installer(work, payload):
     else:
         raise RuntimeError("MSI revision overflow")
 
+    identities = {}
+    drivers = ("softgpud3d.dll", "softgpud3d12.dll")
+
     def inspect(command, **kwargs):
         if command[0] == "msibuild":
             return
         check(command[0] == "wixl", "Unexpected packaging tool")
         tree = ET.parse(command[-1])
         files = [Path(f.attrib["Source"]) for f in tree.findall(".//{*}File")]
+        for component in tree.findall(".//{*}Component"):
+            name = Path(component.find("{*}File").attrib["Source"]).name
+            if name in drivers:
+                guid = component.attrib["Guid"]
+                check(guid != "*" and identities.setdefault((arch, name), guid) == guid, name)
+                components[name] = component.attrib["Id"]
         check(not tree.findall(".//{*}RegistryValue"), "MSI must leave driver registration intact")
         check(sum(f.name == "mesa_gallium.dll" for f in files) == 1, "Missing BasicRender ICD")
         check(all(f.name != "mesa_llvmpipe.dll" for f in files), "Old filename in MSI")
@@ -112,11 +121,23 @@ def check_installer(work, payload):
         Path(command[command.index("-o") + 1]).touch()
 
     for arch in msi.MSI_ARCH:
-        argv = ["msi", "--zip", str(payload), "--out", str(work), "--arch", arch, "--release", "26.2.2-5"]
-        with patch.object(sys, "argv", argv), patch.object(msi.shutil, "which", return_value=True), \
-             patch.object(msi.subprocess, "run", side_effect=inspect) as run:
-            msi.main()
-            check(run.call_count == (2 if arch == "arm64" else 1), arch)
+        for release in ("26.2.2-4", "26.2.2-5"):
+            components = {}
+            argv = ["msi", "--zip", str(payload), "--out", str(work), "--arch", arch, "--release", release]
+            with patch.object(sys, "argv", argv), patch.object(msi.shutil, "which", return_value=True), \
+                 patch.object(msi.subprocess, "run", side_effect=inspect) as run:
+                msi.main()
+                queries = [q for call in run.call_args_list if "-q" in call.args[0] for q in call.args[0][3:]]
+            check(run.call_count == (3 if arch == "arm64" else 2), arch)
+            check(any("AppSearch" in q and "InstallExecuteSequence" in q for q in queries), arch)
+            for name in drivers:
+                stem = Path(name).stem
+                check(any("Signature" in q and name in q and stem + "_found" in q for q in queries), name)
+                check(any("[System64Folder]" in q and stem + "_found" in q for q in queries), name)
+                check(any(identities[arch, name] in q and stem + "_owned" in q for q in queries), name)
+                condition = f"NOT {stem}_found OR {stem}_owned"
+                check(any(condition in q and f"'{components[name]}'" in q for q in queries), name)
+    check(len(set(identities.values())) == 2 * len(msi.MSI_ARCH), "Driver component GUID collision")
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +147,12 @@ with tempfile.TemporaryDirectory() as tmp:
         package.writestr("system32/mesa_llvmpipe.dll", b"icd")
         package.writestr("system32/vulkan_lvp.dll", b"vulkan")
         package.writestr("system32/lvp_icd.json", b"{}")
+        package.writestr("system32/softgpud3d.dll", b"d3d")
+        package.writestr("system32/softgpud3d12.dll", b"d3d12")
         package.writestr("licenses/notice", b"license")
+    with patch.object(msi.subprocess, "run") as run:
+        msi.protect_drivers(directory / "empty.msi", {})
+        run.assert_not_called()
     check_registry()
     check_image(directory, archive)
     check_installer(directory, archive)

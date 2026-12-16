@@ -35,7 +35,31 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def directory_xml(root, path, prefix, win64, components, indent):
+def protect_drivers(output, drivers):
+    if not drivers:
+        return
+    queries = [
+        "CREATE TABLE `DrLocator` (`Signature_` CHAR(72) NOT NULL, `Parent` CHAR(72), "
+        "`Path` CHAR(255), `Depth` SHORT PRIMARY KEY `Signature_`, `Parent`, `Path`)",
+        "CREATE TABLE `CompLocator` (`Signature_` CHAR(72) NOT NULL, `ComponentId` CHAR(38) NOT NULL, "
+        "`Type` SHORT PRIMARY KEY `Signature_`)",
+        "INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('AppSearch', 50)",
+    ]
+    for name, (ident, guid) in drivers.items():
+        found = name.split(".")[0] + "_found"
+        owned = name.split(".")[0] + "_owned"
+        queries.extend([
+            f"INSERT INTO `Signature` (`Signature`, `FileName`) VALUES ('{found}', '{name}')",
+            f"INSERT INTO `DrLocator` (`Signature_`, `Path`, `Depth`) VALUES ('{found}', '[System64Folder]', 0)",
+            f"INSERT INTO `CompLocator` (`Signature_`, `ComponentId`, `Type`) VALUES ('{owned}', '{{{guid}}}', 1)",
+            f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{found}', '{found}')",
+            f"INSERT INTO `AppSearch` (`Property`, `Signature_`) VALUES ('{owned}', '{owned}')",
+            f"UPDATE `Component` SET `Condition` = 'NOT {found} OR {owned}' WHERE `Component` = '{ident}'",
+        ])
+    subprocess.run(["msibuild", str(output), "-q", *queries], check=True)
+
+
+def directory_xml(root, path, prefix, win64, components, indent, drivers=None, arch=None):
     lines = []
     for entry in sorted(path.iterdir()):
         if entry.is_dir():
@@ -47,7 +71,11 @@ def directory_xml(root, path, prefix, win64, components, indent):
         else:
             ident = f"{prefix}{len(components)}"
             components.append(ident)
-            lines.append(f'{indent}<Component Id="{ident}" Guid="*" Win64="{win64}">'
+            guid = "*"
+            if drivers is not None and entry.name in ("softgpud3d.dll", "softgpud3d12.dll"):
+                guid = str(uuid.uuid5(UPGRADE_NAMESPACE, arch + "/" + entry.name)).upper()
+                drivers[entry.name] = (ident, guid)
+            lines.append(f'{indent}<Component Id="{ident}" Guid="{guid}" Win64="{win64}">'
                          f'<File Id="f{ident}" Source={quoteattr(entry.relative_to(root.parent).as_posix())} KeyPath="yes"/></Component>')
     return lines
 
@@ -55,8 +83,9 @@ def directory_xml(root, path, prefix, win64, components, indent):
 def write_msi(stage, arch, release, version, output, work):
     wixl_arch, folder, win64, template = MSI_ARCH[arch]
     upgrade = str(uuid.uuid5(UPGRADE_NAMESPACE, arch)).upper()
+    drivers = {}
     system_components = []
-    system_lines = directory_xml(stage, stage / "system32", "s", win64, system_components, "        ")
+    system_lines = directory_xml(stage, stage / "system32", "s", win64, system_components, "        ", drivers, arch)
     license_components = []
     license_lines = directory_xml(stage, stage / "licenses", "l", win64, license_components, "            ")
     refs = "\n".join(f'      <ComponentRef Id="{c}"/>' for c in system_components + license_components)
@@ -89,6 +118,7 @@ def write_msi(stage, arch, release, version, output, work):
 </Wix>
 ''')
     subprocess.run(["wixl", "-a", wixl_arch, "-o", str(output), str(wxs)], check=True)
+    protect_drivers(output, drivers)
     if arch == "arm64":
         subprocess.run(["msibuild", str(output), "-s", f"LiberNT LLVMpipe {release}", "LiberNT",
                         template, "{" + str(uuid.uuid4()).upper() + "}"], check=True)
