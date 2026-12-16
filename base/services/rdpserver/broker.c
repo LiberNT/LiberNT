@@ -1064,6 +1064,11 @@ static DWORD WINAPI SessionControlMain(void *unused)
                 if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, INFINITE) != WAIT_OBJECT_0) CancelIo(pipe);
                 if (!GetOverlappedResult(pipe, &overlapped, &bytes, TRUE)) break;
             }
+            else if (GetLastError() == ERROR_NO_DATA)
+            {
+                DisconnectNamedPipe(pipe);
+                continue;
+            }
             else if (GetLastError() != ERROR_PIPE_CONNECTED) break;
         }
         if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT)

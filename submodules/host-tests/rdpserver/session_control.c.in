@@ -52,6 +52,7 @@ typedef struct
 #define ERROR_ACCESS_DENIED 5u
 #define ERROR_INVALID_FUNCTION 1u
 #define ERROR_BROKEN_PIPE 109u
+#define ERROR_NO_DATA 232u
 #define ERROR_PIPE_CONNECTED 535u
 #define ERROR_IO_PENDING 997u
 #define ERROR_OPERATION_ABORTED 995u
@@ -63,7 +64,7 @@ typedef struct
 #define AGENT_TIMEOUT 10000
 #define SESSION_CONTROL_PIPE L"\\\\.\\pipe\\LiberNT-SessionControl"
 
-enum { Silent, NoRead, Good, Clients };
+enum { Closed, Silent, NoRead, Good, Clients };
 
 static HANDLE BrokerStopEvent = (HANDLE)1;
 static const HANDLE Pipe = (HANDLE)2;
@@ -167,7 +168,7 @@ static BOOL ConnectNamedPipe(HANDLE pipe, OVERLAPPED *overlapped)
         }
         return Begin(overlapped, FALSE);
     }
-    SetLastError(ERROR_PIPE_CONNECTED);
+    SetLastError(Client == Closed ? ERROR_NO_DATA : ERROR_PIPE_CONNECTED);
     return FALSE;
 }
 
@@ -175,6 +176,7 @@ static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, OVERLAP
 {
     assert(pipe == Pipe);
     assert(!overlapped || PipeOverlapped);
+    assert(Client != Closed);
     if (Client == Silent || (Client == NoRead && Requests[NoRead])) return Begin(overlapped, TRUE);
     if (!Requests[Client])
     {
@@ -266,11 +268,17 @@ int main(void)
     (void)DisconnectSessionOf; (void)SessionExists; (void)SessionStateUserSid;
     (void)EqualSid; (void)PasswordOf; (void)ConnectSessionTo;
     assert(SessionControlMain(NULL) == 0);
+    if (Client == Closed)
+    {
+        printf("FAIL the pipe stops serving after a client that closed before it was served\n");
+        return 1;
+    }
     assert(Client == Clients);
     for (i = 0; i < Clients; i++) assert(Disconnects[i] == 1);
+    assert(Replies[Closed] == 0);
     assert(Replies[Silent] == 0);
     assert(Replies[NoRead] == 1);
     assert(Replies[Good] == 1);
-    printf("session control: a silent client and one that does not read are dropped, the next is answered\n");
+    printf("session control: a client that closed early, a silent one and one that does not read are dropped, the next is answered\n");
     return 0;
 }
