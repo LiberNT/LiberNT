@@ -42,6 +42,7 @@ using namespace ShellFrame;
 #define TIMER_SCROLL 3
 #define WM_SETTINGS_CONTROL (WM_APP + 16)
 #define WM_SETTINGS_NAVIGATE (WM_APP + 17)
+#define WM_SETTINGS_DEFERRED_REFRESH (WM_APP + 18)
 
 HINSTANCE Instance;
 
@@ -856,6 +857,10 @@ protected:
             case WM_SETTINGS_CONTROL:
                 ActivateControl((int)wParam, (int)lParam);
                 return 0;
+            case WM_SETTINGS_DEFERRED_REFRESH:
+                if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
+                    Rebuild(FALSE);
+                return 0;
             case WM_TIMER:
                 if (wParam == TIMER_SCROLL)
                 {
@@ -865,9 +870,7 @@ protected:
                 if (wParam == TIMER_REFRESH || wParam == TIMER_SETTING)
                 {
                     KillTimer(m_hwnd, wParam);
-                    if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
-                        return 0;
-                    Rebuild(FALSE);
+                    Refresh();
                     return 0;
                 }
                 break;
@@ -1174,6 +1177,7 @@ private:
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
 
         m_DeferredRefresh = 0;
+        CloseMenu(-1);
 
         if (focus >= 0)
         {
@@ -3606,8 +3610,8 @@ private:
         NotifySelect(owner, CBN_CLOSEUP);
         if (IsWindow(owner))
             RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-        if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
-            Rebuild(FALSE);
+        if (m_DeferredRefresh)
+            PostMessageW(m_hwnd, WM_SETTINGS_DEFERRED_REFRESH, 0, 0);
     }
 
     static void NotifySelect(HWND select, WORD code)
