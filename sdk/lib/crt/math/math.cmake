@@ -8,6 +8,12 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_dtest.c
     math/_dpcomp.c
     math/_dnorm.c
+    math/_dpoly.c
+    math/_dscale.c
+    math/_dsin.c
+    math/_dlog.c
+    math/_dunscale.c
+    math/_d_int.c
     math/_fdclass.c
     math/_fdsign.c
     math/_fdtest.c
@@ -24,6 +30,7 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/fmin.c
     math/labs.c
     math/nextafter.c
+    math/nan.c
     math/nextafterf.c
     math/nexttowardf.c
     math/scalbn.c
