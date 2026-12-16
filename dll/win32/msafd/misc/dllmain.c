@@ -23,6 +23,7 @@ DWORD CatalogEntryId; /* CatalogEntryId for upcalls */
 LPWPUCOMPLETEOVERLAPPEDREQUEST lpWPUCompleteOverlappedRequest;
 PSOCKET_INFORMATION SocketListHead = NULL;
 CRITICAL_SECTION SocketListLock;
+static CRITICAL_SECTION SockAsyncLock;
 static LONG StartupCount;
 LIST_ENTRY SockHelpersListHead = { NULL, NULL };
 ULONG SockAsyncThreadRefCount;
@@ -5147,14 +5148,16 @@ BOOLEAN SockCreateOrReferenceAsyncThread(VOID)
 {
     HANDLE hAsyncThread;
     DWORD AsyncThreadId;
-    HANDLE AsyncEvent;
     OBJECT_HANDLE_ATTRIBUTE_INFORMATION HandleFlags;
     NTSTATUS Status;
+
+    EnterCriticalSection(&SockAsyncLock);
 
     /* Check if the Thread Already Exists */
     if (SockAsyncThreadRefCount)
     {
         ASSERT(SockAsyncCompletionPort);
+        LeaveCriticalSection(&SockAsyncLock);
         return TRUE;
     }
 
@@ -5168,6 +5171,7 @@ BOOLEAN SockCreateOrReferenceAsyncThread(VOID)
         if (!NT_SUCCESS(Status))
         {
              ERR("Failed to create completion port: 0x%08x\n", Status);
+             LeaveCriticalSection(&SockAsyncLock);
              return FALSE;
         }
         /* Protect Handle */
@@ -5179,13 +5183,6 @@ BOOLEAN SockCreateOrReferenceAsyncThread(VOID)
                                         sizeof(HandleFlags));
     }
 
-    /* Create the Async Event */
-    Status = NtCreateEvent(&AsyncEvent,
-                           EVENT_ALL_ACCESS,
-                           NULL,
-                           NotificationEvent,
-                           FALSE);
-
     /* Create the Async Thread */
     hAsyncThread = CreateThread(NULL,
                                 0,
@@ -5193,12 +5190,18 @@ BOOLEAN SockCreateOrReferenceAsyncThread(VOID)
                                 NULL,
                                 0,
                                 &AsyncThreadId);
+    if (!hAsyncThread)
+    {
+        LeaveCriticalSection(&SockAsyncLock);
+        return FALSE;
+    }
 
     /* Close the Handle */
     NtClose(hAsyncThread);
 
     /* Increase the Reference Count */
     SockAsyncThreadRefCount++;
+    LeaveCriticalSection(&SockAsyncLock);
     return TRUE;
 }
 
@@ -5246,9 +5249,12 @@ BOOLEAN SockGetAsyncSelectHelperAfdHandle(VOID)
     FILE_COMPLETION_INFORMATION CompletionInfo;
     OBJECT_HANDLE_ATTRIBUTE_INFORMATION HandleFlags;
 
+    EnterCriticalSection(&SockAsyncLock);
+
     /* First, make sure we're not already initialized */
     if (SockAsyncHelperAfdHandle)
     {
+        LeaveCriticalSection(&SockAsyncLock);
         return TRUE;
     }
 
@@ -5297,6 +5303,7 @@ BOOLEAN SockGetAsyncSelectHelperAfdHandle(VOID)
 
     /* Set this variable to true so that Send/Recv/Accept will know wether to renable disabled events */
     SockAsyncSelectCalled = TRUE;
+    LeaveCriticalSection(&SockAsyncLock);
     return TRUE;
 }
 
@@ -5612,6 +5619,7 @@ DllMain(HANDLE hInstDll,
 
         /* Initialize the lock that protects our socket list */
         InitializeCriticalSection(&SocketListLock);
+        InitializeCriticalSection(&SockAsyncLock);
 
         TRACE("MSAFD.DLL has been loaded\n");
 
@@ -5627,6 +5635,7 @@ DllMain(HANDLE hInstDll,
 
         /* Delete the socket list lock */
         DeleteCriticalSection(&SocketListLock);
+        DeleteCriticalSection(&SockAsyncLock);
         if (MsafdThreadEventIndex != FLS_OUT_OF_INDEXES)
             FlsFree(MsafdThreadEventIndex);
 
