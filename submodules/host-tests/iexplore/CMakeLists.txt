@@ -16,3 +16,5 @@ add_executable(iexplore_html
 target_include_directories(iexplore_html PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/base/applications/iexplore)
 target_compile_options(iexplore_html PRIVATE -Wall -Wextra)
 add_test(NAME iexplore.html COMMAND iexplore_html)
+
+host_c_test(NAME mshtml.compat_host SOURCE t_mshtml_compat_host.c COMPONENT mshtml)

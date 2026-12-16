@@ -339,6 +339,9 @@ compat_mode_t get_max_compat_mode(IUri *uri)
         if((len == iter_len || (iter->host[0] == '.' && len > iter_len))
            && !memcmp(host + len - iter_len, iter->host, iter_len * sizeof(WCHAR))) {
             TRACE("Found max mode %u\n", iter->max_compat_mode);
+#ifdef __REACTOS__
+            SysFreeString(host);
+#endif
             return iter->max_compat_mode;
         }
     }
