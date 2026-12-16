@@ -52,8 +52,29 @@ static inline int imin(int a, int b) { return a < b ? a : b; }
 static inline int imax(int a, int b) { return a > b ? a : b; }
 #define ffs hdafbsd_ffs
 #define fls hdafbsd_fls
-static inline int ffs(int mask) { return mask == 0 ? 0 : __builtin_ctz((unsigned)mask) + 1; }
-static inline int fls(int mask) { return mask == 0 ? 0 : 32 - __builtin_clz((unsigned)mask); }
+static inline int ffs(int mask)
+{
+    unsigned bits = (unsigned)mask;
+    int bit = 0;
+
+    while (bits != 0)
+    {
+        bit++;
+        if (bits & 1)
+            break;
+        bits >>= 1;
+    }
+    return bit;
+}
+static inline int fls(int mask)
+{
+    unsigned bits = (unsigned)mask;
+    int bit = 0;
+
+    for (; bits != 0; bits >>= 1)
+        bit++;
+    return bit;
+}
 
 /* Logging, memory, time and strings, provided by hdacodec.c */
 extern int bootverbose;

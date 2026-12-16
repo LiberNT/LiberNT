@@ -23,3 +23,8 @@ foreach(Test hdacodec hdacodec_display)
     add_test(NAME ${Test} COMMAND ${Test})
     set_tests_properties(${Test} PROPERTIES TIMEOUT 20)
 endforeach()
+
+add_executable(hdafbsd_bits t_hdafbsd_bits.c)
+target_include_directories(hdafbsd_bits PRIVATE "${HDAUDIO_DIR}")
+target_compile_options(hdafbsd_bits PRIVATE -std=gnu11 -Wall -Werror -Wno-unused-function)
+add_test(NAME hdafbsd_bits COMMAND hdafbsd_bits)

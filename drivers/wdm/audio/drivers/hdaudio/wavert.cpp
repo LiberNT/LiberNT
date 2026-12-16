@@ -491,8 +491,8 @@ VOID CHdaWaveRT::BuildDescriptor()
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
     m_Nodes[0].Type = m_Render ? &KSNODETYPE_DAC : &KSNODETYPE_ADC;
-    m_Connections[0] = { PCFILTER_NODE, m_Render ? HDA_WAVE_PIN_STREAM(TRUE) : HDA_WAVE_PIN_BRIDGE(FALSE), 0, 1 };
-    m_Connections[1] = { 0, 0, PCFILTER_NODE, m_Render ? HDA_WAVE_PIN_BRIDGE(TRUE) : HDA_WAVE_PIN_STREAM(FALSE) };
+    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM(TRUE) : HDA_WAVE_PIN_BRIDGE(FALSE)), 0, 1 };
+    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE(TRUE) : HDA_WAVE_PIN_STREAM(FALSE)) };
 
     m_Filter.Version = 0;
     m_Filter.AutomationTable = NULL;
