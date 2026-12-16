@@ -126,11 +126,18 @@ static BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE Device, DEVMODEW *R
     return TRUE;
 }
 static NTSTATUS KeyStatus;
-static int Writes;
+static int Writes, Opens, Closes;
 static DWORD WrittenWidth;
-static NTSTATUS UserOpenDisplaySettingsKey(HKEY *Key, PUNICODE_STRING Device, DWORD Global) { *Key = &Writes; return KeyStatus; }
+static NTSTATUS UserOpenDisplaySettingsKey(HKEY *Key, PUNICODE_STRING Device, DWORD Global)
+{
+    if (KeyStatus)
+        return KeyStatus;
+    Opens++;
+    *Key = &Writes;
+    return KeyStatus;
+}
 static VOID RegWriteDisplaySettings(HKEY Key, PDEVMODEW Mode) { CHECK(Key == &Writes); Writes++; WrittenWidth = Mode->dmPelsWidth; }
-static VOID ZwClose(HKEY Key) { }
+static VOID ZwClose(HKEY Key) { CHECK(Key == &Writes); Closes++; }
 static PVOID Cursor = &Cursor;
 static PVOID UserSetCursor(PVOID New, BOOL ForceChange) { PVOID Old = Cursor; Cursor = New; return Old; }
 static VOID IntRestorePointerShape(VOID) { }
@@ -159,7 +166,7 @@ static VOID Reset(const DEVMODEW *Active, const DEVMODEW *Mode, BOOL Switch)
     if (Listed)
         free(Listed);
     Listed = NewMode(Mode, 0, 0);
-    Switches = Begins = Ends = Notifies = Fullscreens = Infos = Captures = Frees = Writes = 0;
+    Switches = Begins = Ends = Notifies = Fullscreens = Infos = Captures = Frees = Writes = Opens = Closes = 0;
     WrittenWidth = 0;
     KeyStatus = 0;
     SwitchResult = Switch;
@@ -188,6 +195,7 @@ int main(void)
     CHECK(Result == DISP_CHANGE_FAILED);
     CHECK(Switches == 1);
     CHECK(Writes == 0);
+    CHECK(Opens == Closes);
     CHECK(Pdev.pdmwDev == Before && Pdev.pdmwDev->dmPelsWidth == 1024);
     CHECK(Notifies == 1);
     CHECK(Frees == 1);
@@ -203,15 +211,32 @@ int main(void)
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_SUCCESSFUL);
     CHECK(Writes == 1 && WrittenWidth == 1600);
+    CHECK(Opens == 1 && Closes == 1);
     CHECK(Pdev.pdmwDev->dmPelsWidth == 1600);
 
-    /* An applied mode whose key cannot be opened reports DISP_CHANGE_NOTUPDATED. */
+    /* A mode whose key cannot be opened reports DISP_CHANGE_NOTUPDATED and leaves the active mode in place. */
     Reset(&Active, &Other, TRUE);
+    Before = Pdev.pdmwDev;
     KeyStatus = -1;
     Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY, NULL);
     CHECK(Result == DISP_CHANGE_NOTUPDATED);
+    CHECK(Switches == 0);
     CHECK(Writes == 0);
-    CHECK(Pdev.pdmwDev->dmPelsWidth == 1600);
+    CHECK(Notifies == 0);
+    CHECK(Pdev.pdmwDev == Before && Pdev.pdmwDev->dmPelsWidth == 1024);
+    CHECK(Frees == 1);
+
+    /* The same for the active mode and for CDS_NORESET. */
+    Reset(&Active, &Active, TRUE);
+    KeyStatus = -1;
+    Result = UserChangeDisplaySettings(NULL, &Active, CDS_UPDATEREGISTRY, NULL);
+    CHECK(Result == DISP_CHANGE_NOTUPDATED);
+    CHECK(Switches == 0 && Writes == 0);
+    Reset(&Active, &Other, TRUE);
+    KeyStatus = -1;
+    Result = UserChangeDisplaySettings(NULL, &Other, CDS_UPDATEREGISTRY | CDS_NORESET, NULL);
+    CHECK(Result == DISP_CHANGE_NOTUPDATED);
+    CHECK(Switches == 0 && Writes == 0);
 
     /* CDS_NORESET stores the mode without applying it. */
     Reset(&Active, &Other, FALSE);
