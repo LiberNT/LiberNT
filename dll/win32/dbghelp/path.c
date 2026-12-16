@@ -149,6 +149,190 @@ HANDLE WINAPI FindExecutableImage(PCSTR FileName, PCSTR SymbolPath, PSTR ImageFi
     return FindExecutableImageEx(FileName, SymbolPath, ImageFilePath, NULL, NULL);
 }
 
+#ifdef __REACTOS__
+/* LiberNT: SymGetSymbolFile is implemented here while upstream Wine keeps it
+ * a stub.  dbghelp consumers such as DynamoRIO drsyms call it to locate the
+ * PDB of a module (drsym_module_has_symbols); with the stub the call raises
+ * EXCEPTION_WINE_STUB and kills the calling application.
+ * Behavior follows the Microsoft documentation: locate the symbol file for
+ * the image in the effective symbol path and report TRUE only when a
+ * validated match exists.
+ */
+
+static BOOL symgetsym_validate_pdb(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want)
+{
+    SYMSRV_INDEX_INFOW info;
+
+    memset(&info, 0, sizeof(info));
+    info.sizeofstruct = sizeof(info);
+    if (!SymSrvGetFileIndexInfoW(candidate, &info, 0)) return FALSE;
+    /* NB10 records carry sig+age, RSDS records carry guid+age */
+    if (want->sig)
+        return info.sig == want->sig && info.age == want->age;
+    return !memcmp(&info.guid, &want->guid, sizeof(GUID)) && info.age == want->age;
+}
+
+static BOOL symgetsym_try_candidate(PCWSTR candidate, const SYMSRV_INDEX_INFOW *want,
+                                    BOOL validate, PWSTR found, size_t cch)
+{
+    if (GetFileAttributesW(candidate) == INVALID_FILE_ATTRIBUTES) return FALSE;
+    if (validate && !symgetsym_validate_pdb(candidate, want)) return FALSE;
+    if (wcslen(candidate) + 1 > cch) return FALSE;
+    wcscpy(found, candidate);
+    return TRUE;
+}
+
+static BOOL symgetsym_search_dir(PCWSTR dir, size_t len, PCWSTR filename,
+                                 const SYMSRV_INDEX_INFOW *want, BOOL validate,
+                                 PWSTR found, size_t cch)
+{
+    WCHAR candidate[MAX_PATH];
+
+    if (!len || len + 1 + wcslen(filename) + 1 > ARRAY_SIZE(candidate)) return FALSE;
+    memcpy(candidate, dir, len * sizeof(WCHAR));
+    candidate[len] = L'\0';
+    if (candidate[len - 1] != L'\\' && len + 1 + wcslen(filename) + 1 <= ARRAY_SIZE(candidate))
+        wcscat(candidate, L"\\");
+    wcscat(candidate, filename);
+    return symgetsym_try_candidate(candidate, want, validate, found, cch);
+}
+
+/******************************************************************
+ *		SymGetSymbolFileW (DBGHELP.@)
+ *
+ */
+BOOL WINAPI SymGetSymbolFileW(HANDLE hProcess, PCWSTR SymPath, PCWSTR ImageFile, DWORD Type,
+                              PWSTR SymbolFile, size_t cSymbolFile, PWSTR DbgFile, size_t cDbgFile)
+{
+    struct process *pcs;
+    SYMSRV_INDEX_INFOW info;
+    WCHAR found[MAX_PATH];
+    const WCHAR *searchPath, *ptr, *filename;
+    BOOL validate, located = FALSE;
+
+    TRACE("(%p %s %s %lu %p %Iu %p %Iu)\n", hProcess, debugstr_w(SymPath),
+          debugstr_w(ImageFile), Type, SymbolFile, cSymbolFile, DbgFile, cDbgFile);
+
+    if (!ImageFile || !ImageFile[0] || Type == sfMpd)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Type == sfImage)
+    {
+        /* the image itself is the symbol file: it only has to exist */
+        if (GetFileAttributesW(ImageFile) == INVALID_FILE_ATTRIBUTES)
+        {
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return FALSE;
+        }
+        if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, file_name(ImageFile), cSymbolFile);
+        if (DbgFile && cDbgFile) lstrcpynW(DbgFile, ImageFile, cDbgFile);
+        return TRUE;
+    }
+    if (Type != sfPdb && Type != sfDbg)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    pcs = process_find_by_handle(hProcess);
+    if (!SymPath || !SymPath[0])
+    {
+        /* with no usable process handle there is no stored search path, and the
+         * documentation requires an explicit SymPath in that case */
+        if (!pcs)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        searchPath = pcs->search_path;
+    }
+    else searchPath = SymPath;
+
+    memset(&info, 0, sizeof(info));
+    info.sizeofstruct = sizeof(info);
+    if (!SymSrvGetFileIndexInfoW(ImageFile, &info, 0))
+        return FALSE; /* last error set by SymSrvGetFileIndexInfoW */
+
+    filename = (Type == sfPdb) ? info.pdbfile : info.dbgfile;
+    if (!filename[0])
+    {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    validate = (Type == sfPdb);
+
+    /* the debug record often carries the full original build path: try it as-is */
+    located = symgetsym_try_candidate(filename, &info, validate, found, ARRAY_SIZE(found));
+
+    /* then each element of the effective symbol path, with the bare file name */
+    while (!located && searchPath)
+    {
+        const WCHAR *end = wcschr(searchPath, L';');
+        size_t len = end ? (size_t)(end - searchPath) : wcslen(searchPath);
+
+        if (len)
+            located = symgetsym_search_dir(searchPath, len, file_name(filename), &info,
+                                           validate, found, ARRAY_SIZE(found));
+        searchPath = end ? end + 1 : NULL;
+    }
+
+    /* finally the directory of the image file itself */
+    if (!located)
+    {
+        ptr = ImageFile + wcslen(ImageFile);
+        while (ptr > ImageFile && !is_sep(ptr[-1])) ptr--;
+        if (ptr > ImageFile)
+            located = symgetsym_search_dir(ImageFile, ptr - ImageFile, file_name(filename),
+                                           &info, validate, found, ARRAY_SIZE(found));
+    }
+
+    if (!located)
+    {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    if (SymbolFile && cSymbolFile) lstrcpynW(SymbolFile, file_name(found), cSymbolFile);
+    if (DbgFile && cDbgFile) lstrcpynW(DbgFile, found, cDbgFile);
+    return TRUE;
+}
+
+/******************************************************************
+ *		SymGetSymbolFile (DBGHELP.@)
+ *
+ */
+BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DWORD Type,
+                             PSTR SymbolFile, size_t cSymbolFile, PSTR DbgFile, size_t cDbgFile)
+{
+    WCHAR symPathW[MAX_PATH], imageFileW[MAX_PATH], symbolFileW[MAX_PATH], dbgFileW[MAX_PATH];
+    PCWSTR symPathPtr = NULL;
+    BOOL ret;
+
+    if (SymPath)
+    {
+        MultiByteToWideChar(CP_ACP, 0, SymPath, -1, symPathW, ARRAY_SIZE(symPathW));
+        symPathPtr = symPathW;
+    }
+    if (!ImageFile || !MultiByteToWideChar(CP_ACP, 0, ImageFile, -1, imageFileW, ARRAY_SIZE(imageFileW)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    symbolFileW[0] = dbgFileW[0] = L'\0';
+    ret = SymGetSymbolFileW(hProcess, symPathPtr, imageFileW, Type,
+                            symbolFileW, ARRAY_SIZE(symbolFileW), dbgFileW, ARRAY_SIZE(dbgFileW));
+    if (ret)
+    {
+        if (SymbolFile && cSymbolFile)
+            WideCharToMultiByte(CP_ACP, 0, symbolFileW, -1, SymbolFile, cSymbolFile, NULL, NULL);
+        if (DbgFile && cDbgFile)
+            WideCharToMultiByte(CP_ACP, 0, dbgFileW, -1, DbgFile, cDbgFile, NULL, NULL);
+    }
+    return ret;
+}
+#endif /* __REACTOS__ */
+
 /***********************************************************************
  *           MakeSureDirectoryPathExists (DBGHELP.@)
  */
