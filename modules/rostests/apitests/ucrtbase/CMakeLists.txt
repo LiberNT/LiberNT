@@ -27,13 +27,11 @@ list(APPEND SOURCE
     startup_environment.c
     lowio_get_osfhandle.c
     lowio_open_osfhandle.c
-    lowio_read.c
     lowio_position.c
     lowio_resize.c
     lowio_open.c
     lowio_locking.c
     lowio_state.c
-    lowio_write.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
