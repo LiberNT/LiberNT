@@ -2506,6 +2506,8 @@ int CDefView::LV_FindItemByPidl(PCUITEMID_CHILD pidl)
     for (int i = 0; i < cItems; i++)
     {
         PCUITEMID_CHILD currentpidl = _PidlByItem(i);
+        if (!currentpidl)
+            continue;
         HRESULT hr = m_pSFParent->CompareIDs(lParam, pidl, currentpidl);
         if (SUCCEEDED(hr))
         {
@@ -2515,14 +2517,9 @@ int CDefView::LV_FindItemByPidl(PCUITEMID_CHILD pidl)
         else
         {
 #if DBG
-            for (i = 0; pidl && i < cItems; i++)
-            {
-                currentpidl = _PidlByItem(i);
-                if (currentpidl && currentpidl->mkid.cb == pidl->mkid.cb && !memcmp(currentpidl, pidl, pidl->mkid.cb))
-                    DbgPrint("Matched item #%d, broken CompareIDs?\n", i);
-            }
+            if (pidl && currentpidl->mkid.cb == pidl->mkid.cb && !memcmp(currentpidl, pidl, pidl->mkid.cb))
+                DbgPrint("Matched item #%d, broken CompareIDs?\n", i);
 #endif
-            break;
         }
     }
     return -1;
@@ -2603,6 +2600,16 @@ BOOLEAN CDefView::LV_RenameItem(PCUITEMID_CHILD pidlOld, PCUITEMID_CHILD pidlNew
 
     if (-1 != nItem)
     {
+        int nExisting = LV_FindItemByPidl(pidlNew);
+        if (nExisting >= 0 && nExisting != nItem)
+        {
+            PCUITEMID_CHILD existingPidl = _PidlByItem(nExisting);
+            if (existingPidl)
+                _DoFolderViewCB(SFVM_REMOVINGOBJECT, 0, (LPARAM)existingPidl);
+            if (m_ListView.DeleteItem(nExisting) && nExisting < nItem)
+                --nItem;
+        }
+
         lvItem.mask = LVIF_PARAM; // only the pidl
         lvItem.iItem = nItem;
         lvItem.iSubItem = 0;
@@ -4967,7 +4974,10 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
                 LV_DeleteItem(child0);
             else if (child1)
             {
-                AddChangedItem(child1);
+                if (LV_FindItemByPidl(child1) < 0)
+                    AddChangedItem(child1);
+                else
+                    LV_UpdateItem(child1);
             }
             break;
         case SHCNE_UPDATEITEM:

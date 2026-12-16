@@ -45,6 +45,7 @@ list(APPEND SOURCE
     LockServer.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderViewDuplicateItems.cpp
     FolderViewResize.cpp
     FolderViewSelectItem.cpp
     IShellFolderViewCB.cpp
