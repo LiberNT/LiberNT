@@ -1312,6 +1312,7 @@ CaptureInitializeUrbAndIrp(
     PIO_STACK_LOCATION IoStack;
     PURB Urb;
     PUCHAR TransferBuffer;
+    USBD_PIPE_HANDLE PipeHandle;
     ULONG Index;
     PPIN_CONTEXT PinContext;
 
@@ -1320,6 +1321,7 @@ CaptureInitializeUrbAndIrp(
 
     /* backup urb and transferbuffer */
     Urb = Irp->Tail.Overlay.DriverContext[0];
+    PipeHandle = Urb->UrbIsochronousTransfer.PipeHandle;
     TransferBuffer = Urb->UrbIsochronousTransfer.TransferBuffer;
 
     /* initialize irp */
@@ -1346,17 +1348,17 @@ CaptureInitializeUrbAndIrp(
 
     /* init urb */
     Urb->UrbIsochronousTransfer.Hdr.Function = URB_FUNCTION_ISOCH_TRANSFER;
-    Urb->UrbIsochronousTransfer.Hdr.Length = GET_ISO_URB_SIZE(10);
-    Urb->UrbIsochronousTransfer.PipeHandle = PinContext->DeviceExtension->InterfaceInfo->Pipes[0].PipeHandle;
+    Urb->UrbIsochronousTransfer.Hdr.Length = GET_ISO_URB_SIZE(PACKET_COUNT);
+    Urb->UrbIsochronousTransfer.PipeHandle = PipeHandle;
     Urb->UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN | USBD_START_ISO_TRANSFER_ASAP;
-    Urb->UrbIsochronousTransfer.TransferBufferLength = PinContext->DeviceExtension->InterfaceInfo->Pipes[0].MaximumPacketSize * 10;
+    Urb->UrbIsochronousTransfer.TransferBufferLength = PinContext->MaxPacketSize * PACKET_COUNT;
     Urb->UrbIsochronousTransfer.TransferBuffer = TransferBuffer;
     Urb->UrbIsochronousTransfer.NumberOfPackets = PACKET_COUNT;
     Urb->UrbIsochronousTransfer.StartFrame = 0;
 
     for (Index = 0; Index < PACKET_COUNT; Index++)
     {
-        Urb->UrbIsochronousTransfer.IsoPacket[Index].Offset = Index * PinContext->DeviceExtension->InterfaceInfo->Pipes[0].MaximumPacketSize;
+        Urb->UrbIsochronousTransfer.IsoPacket[Index].Offset = Index * PinContext->MaxPacketSize;
     }
 }
 
