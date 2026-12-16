@@ -1822,6 +1822,16 @@ char *myLower(char *string)
     return string;
 }
 
+static bool isValidHomeTarget(const char *target)
+{
+    size_t length = strlen(target);
+
+    if (!length || length >= sizeof(cfig.homes[0].target))
+        return false;
+
+    return target[length - 1] == fileSep || length + 1 < sizeof(cfig.homes[0].target);
+}
+
 void init(void *lpParam)
 {
     memset(&cfig, 0, sizeof(cfig));
@@ -1929,6 +1939,13 @@ void init(void *lpParam)
                         }
                         else if (!cfig.homes[i].alias[0])
                         {
+                            if (!isValidHomeTarget(value))
+                            {
+                                StringCbPrintfA(logBuff, sizeof(logBuff), "Section [HOME], target path too large, entry %s ignored", raw);
+                                logMess(logBuff, 1);
+                                break;
+                            }
+
                             strcpy(cfig.homes[i].alias, name);
                             strcpy(cfig.homes[i].target, value);
 
@@ -1951,13 +1968,21 @@ void init(void *lpParam)
             }
             else if (!cfig.homes[0].alias[0] && !cfig.homes[0].target[0])
             {
-                strcpy(cfig.homes[0].target, name);
-
-                if (cfig.homes[0].target[strlen(cfig.homes[0].target) - 1] != fileSep)
+                if (isValidHomeTarget(name))
                 {
-                    tempbuff[0] = fileSep;
-                    tempbuff[1] = 0;
-                    strcat(cfig.homes[0].target, tempbuff);
+                    strcpy(cfig.homes[0].target, name);
+
+                    if (cfig.homes[0].target[strlen(cfig.homes[0].target) - 1] != fileSep)
+                    {
+                        tempbuff[0] = fileSep;
+                        tempbuff[1] = 0;
+                        strcat(cfig.homes[0].target, tempbuff);
+                    }
+                }
+                else
+                {
+                    StringCbPrintfA(logBuff, sizeof(logBuff), "Section [HOME], target path too large, entry %s ignored", raw);
+                    logMess(logBuff, 1);
                 }
             }
             else if (cfig.homes[0].alias[0])
