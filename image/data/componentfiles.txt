@@ -1,6 +1,5 @@
 program files (x86)/internet explorer/iexplore.exe
 program files/internet explorer/iexplore.exe
-program files/windows nt/accessories/wordpad.exe
 windows/apppatch/sysmain.sdb
 windows/boot/pcat/bootmgr
 windows/explorer.exe
@@ -1027,7 +1026,6 @@ windows/system32/wpd_ci.dll
 windows/system32/wpdshext.dll
 windows/system32/wpnapps.dll
 windows/system32/wpprecorderum.dll
-windows/system32/write.exe
 windows/system32/ws2_32.dll
 windows/system32/ws2help.dll
 windows/system32/wscript.exe
