@@ -68,7 +68,7 @@ BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
     SetCalls++;
     if (!TimerHeld)
         SetWithoutTimerLock++;
-    Timer->Header.Reserved1 = 1;
+    Timer->Header.Inserted = 1;
     Timer->Period++;
     return FALSE;
 }
@@ -111,7 +111,7 @@ int main(void)
     Port.HighestDIRQLInterrupt = (PKINTERRUPT)1;
     Port.Packet.State = SendingBytes;
     Port.CurrentIrp = &First;
-    Port.PacketTimer.Header.Reserved1 = 1;
+    Port.PacketTimer.Header.Inserted = 1;
     Port.PacketTimer.Period = 42;
     Reset();
     Status = i8042StartPacket(&Port, &Fdo, Bytes, 2, &Second);
@@ -136,16 +136,16 @@ int main(void)
     Reset();
     Status = i8042StartPacket(&Port, &Fdo, Bytes, 2, &Second);
     HOST_CHECK(Status == STATUS_PENDING && SetCalls == 1 && !SetWithoutTimerLock && WriteCalls == 1);
-    HOST_CHECK(Port.CurrentIrp == &Second && Port.Packet.State == SendingBytes && Port.Packet.CurrentByte == 1 && Port.PacketTimer.Header.Reserved1);
+    HOST_CHECK(Port.CurrentIrp == &Second && Port.Packet.State == SendingBytes && Port.Packet.CurrentByte == 1 && Port.PacketTimer.Header.Inserted);
 
     /* A first byte the controller does not take ends the command without a timer */
     Port.Packet.State = Idle;
     Port.CurrentIrp = NULL;
-    Port.PacketTimer.Header.Reserved1 = 0;
+    Port.PacketTimer.Header.Inserted = 0;
     Reset();
     WriteOk = 0;
     Status = i8042StartPacket(&Port, &Fdo, Bytes, 2, &Second);
     HOST_CHECK(Status == STATUS_IO_TIMEOUT && SetCalls == 0 && FailCalls == 1);
-    HOST_CHECK(!Port.CurrentIrp && !Port.PacketTimer.Header.Reserved1 && !TimerHeld && !IrqHeld);
+    HOST_CHECK(!Port.CurrentIrp && !Port.PacketTimer.Header.Inserted && !TimerHeld && !IrqHeld);
     return HOST_CHECK_DONE();
 }

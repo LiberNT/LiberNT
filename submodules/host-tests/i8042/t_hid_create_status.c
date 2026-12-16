@@ -9,10 +9,12 @@
 #include "drivers/hid/mouhid/mouhid.c"
 #define HID_EXTENSION MOUHID_DEVICE_EXTENSION
 #define HidCreate MouHid_Create
+#define HidCompletion MouHid_ReadCompletion
 #else
 #include "drivers/hid/kbdhid/kbdhid.c"
 #define HID_EXTENSION KBDHID_DEVICE_EXTENSION
 #define HidCreate KbdHid_Create
+#define HidCompletion KbdHid_ReadCompletion
 #endif
 #include <hostrt.h>
 
@@ -55,7 +57,7 @@ static void Run(int IsPending, NTSTATUS Lower, int Removed, int Busy)
     LowerDevice.DriverObject = &LowerDriver;
     Device.DeviceExtension = &Extension;
     Extension.NextDeviceObject = &LowerDevice;
-    HidReadInitialize(&Extension.Read, &LowerDevice, NULL, &Extension, 0);
+    HidReadInitialize(&Extension.Read, &LowerDevice, HidCompletion, &Extension, 0);
     Extension.Read.Irp = ReadIrp;
     Extension.Read.Started = TRUE;
     Extension.Read.Removed = (BOOLEAN)Removed;

@@ -27,12 +27,12 @@ VOID KeReleaseSpinLock(PKSPIN_LOCK SpinLock, KIRQL NewIrql)
     Locked = 0;
 }
 
-VOID KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
+VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
 {
     KeAcquireSpinLockRaiseToDpc(SpinLock);
 }
 
-VOID KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock)
+VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock)
 {
     KeReleaseSpinLock(SpinLock, PASSIVE_LEVEL);
 }
