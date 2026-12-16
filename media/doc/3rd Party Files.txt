@@ -207,12 +207,6 @@ Used Version: git commit 3428c5f
 License: MS-PL (https://spdx.org/licenses/MS-PL.html)
 URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/class/disk
 
-Title: Microsoft SCSI Floppy (sfloppy) Storage Class Driver
-Path: drivers/storage/class/sfloppy
-Used Version: git commit 8fb512a
-License: MS-PL (https://spdx.org/licenses/MS-PL.html)
-URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/sfloppy
-
 Title: Universal ATA driver for Windows
 Path: drivers/storage/ide/uniata
 Used Version: 0.47b
