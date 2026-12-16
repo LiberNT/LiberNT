@@ -157,7 +157,8 @@ struct reactos_stream
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
     UINT32 rt_dma_offset;
-    BOOL rt_period_early;
+    struct reactos_wavert_signals rt_signals;
+    DWORD rt_wait_ms;
     UINT64 rt_dma_qpc_100ns;
     ULONG rt_next_packet_number;
     UINT32 rt_period_queued_frames[REACTOS_RT_NOTIFICATION_COUNT];
@@ -1885,7 +1886,7 @@ static void cleanup_wavert(struct reactos_stream *stream)
     stream->rt_buffer_frames = 0;
     stream->rt_period_frames = 0;
     stream->rt_period_index = 0;
-    stream->rt_period_early = FALSE;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
     stream->rt_client_writes = FALSE;
     stream->rt_next_packet_number = 0;
@@ -2572,15 +2573,13 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
         }
         crossings = (stream->rt_dma_offset % period_bytes + moved) / period_bytes;
     }
-    if (notified)
+    next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
+    if (reactos_wavert_signal_finishes_half(&stream->rt_signals, notified, crossings != 0,
+                                            (next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead))
     {
-        next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
-        if ((next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead)
-        {
-            moved += (next + buffer_bytes - cursor) % buffer_bytes;
-            cursor = next;
-            ++crossings;
-        }
+        moved += (next + buffer_bytes - cursor) % buffer_bytes;
+        cursor = next;
+        crossings = 1;
     }
     if (stream->rt_dma_qpc_100ns)
     {
@@ -2592,6 +2591,8 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     }
     stream->rt_dma_offset = cursor;
     stream->rt_dma_qpc_100ns = now;
+    stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size, rate,
+                                                    cursor / period_bytes, position->PlayOffset);
     if (!crossings)
         return FALSE;
 
@@ -2618,10 +2619,12 @@ static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
         return advance_client_periods(stream, &position, notified);
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
-                                        stream->rt_period_index, stream->rt_period_early, notified,
-                                        position.PlayOffset, position.WriteOffset, &progress))
+                                        stream->rt_period_index, notified, position.PlayOffset,
+                                        position.WriteOffset, &stream->rt_signals, &progress))
         return FALSE;
-    stream->rt_period_early = progress.early;
+    stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size,
+                                                    stream->device_format.Format.nSamplesPerSec, progress.playing,
+                                                    position.PlayOffset);
 
     if (progress.advanced)
     {
@@ -2662,7 +2665,7 @@ static BOOL prime_wavert_buffer(struct reactos_stream *stream)
     }
 
     stream->rt_period_index = 0;
-    stream->rt_period_early = FALSE;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
     stream->rt_next_packet_number = 0;
     return TRUE;
@@ -4075,7 +4078,7 @@ static NTSTATUS reactos_reset(struct reset_params *params)
     stream->render_locked = FALSE;
     stream->render_locked_frames = 0;
     stream->rt_period_index = 0;
-    stream->rt_period_early = FALSE;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_write_period = 0;
     if (stream->rt_client_writes)
         stream->rt_refill_ready = TRUE;
@@ -4935,6 +4938,8 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
              * recovers a missed wake, but only hardware progress retires data. */
             BOOL advanced = refill_cyclic_period(stream, wait == WAIT_OBJECT_0 + 1);
 
+            if (stream->rt_wait_ms)
+                wait_ms = stream->rt_wait_ms;
             LeaveCriticalSection(&stream->lock);
             if (advanced && stream->event && !stream->rt_client_writes)
                 SetEvent(stream->event);
