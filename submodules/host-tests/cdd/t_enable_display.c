@@ -153,7 +153,11 @@ main(void)
     Enable("new list with the size", 0x3000, 2, 1024, 0, 0, TRUE, TRUE);
     Enable("same list, refused once", MODE, 2, 1024, 1, 0, TRUE, TRUE);
     Enable("same list, refused for a whole try", MODE, 2, 1024, 2, 0, TRUE, TRUE);
+    Enable("refused, the number of modes is not read", MODE, 2, 1024, 1, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, TRUE, TRUE);
+    Enable("refused, the modes are not read", MODE, 2, 1024, 1, IOCTL_VIDEO_QUERY_AVAIL_MODES, TRUE, TRUE);
+    Enable("refused, no memory for the modes", MODE, 2, 1024, 1, 0, FALSE, TRUE);
     Enable("new list without the size", 0x3000, 2, 1920, 0, 0, TRUE, FALSE);
+    Enable("new list without the size, not read at first", 0x3000, 2, 1920, 0, IOCTL_VIDEO_QUERY_AVAIL_MODES, TRUE, FALSE);
     Enable("empty list", 0x3000, 0, 1920, 0, 0, TRUE, FALSE);
 
     HOST_CHECK_MSG(RcddAssertMode((DHPDEV)&Cdd, FALSE), "the display is disabled");
