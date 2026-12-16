@@ -31,7 +31,9 @@ PEPROCESS PsInitialSystemProcess WEAK;
 _Thread_local ULONG64 HostCr8;
 ULONG HostWaitCalls, HostDelayCalls;
 
-/* The processor block GS points to, and the thread it names, one of each per host thread */
+/* The processor block GS points to, and the thread it names, one of each per host thread: the processor control
+   block is embedded at 0x180 (KIPCR, 0xd080 bytes in all), its CurrentThread 8 bytes in */
+#define HOST_PRCB_OFFSET 0x180
 static _Thread_local ULONG64 HostPcr[0x2000];
 static _Thread_local ULONG64 HostThreadObject[0x400];
 static _Thread_local BOOLEAN HostPcrReady;
@@ -42,7 +44,8 @@ static PUCHAR HostGs(ULONG Offset)
     {
         HostPcrReady = TRUE;
         *(ULONG64 *)((PUCHAR)HostPcr + FIELD_OFFSET(KPCR, Self)) = (ULONG64)(ULONG_PTR)HostPcr;
-        *(ULONG64 *)((PUCHAR)HostPcr + 0x188) = (ULONG64)(ULONG_PTR)HostThreadObject;
+        *(ULONG64 *)((PUCHAR)HostPcr + FIELD_OFFSET(KPCR, CurrentPrcb)) = (ULONG64)(ULONG_PTR)((PUCHAR)HostPcr + HOST_PRCB_OFFSET);
+        *(ULONG64 *)((PUCHAR)HostPcr + HOST_PRCB_OFFSET + 8) = (ULONG64)(ULONG_PTR)HostThreadObject;
     }
     if (Offset >= sizeof(HostPcr))
         HostFail("GS offset %#x is outside the host processor block", Offset);
@@ -277,7 +280,12 @@ __attribute__((constructor)) static VOID HostSehInstall(VOID)
     sigaction(SIGBUS, &Action, NULL);
 }
 
-/* Every host address is a user address: a probe checks alignment and wrap-around */
+/* Every host address is a user address, the stack included: the user range ends where the host's 47-bit one does */
+WEAK PVOID MmHighestUserAddress = (PVOID)(ULONG_PTR)0x7FFFFFFFFFFFULL;
+WEAK PVOID MmSystemRangeStart = (PVOID)(ULONG_PTR)0x800000000000ULL;
+WEAK ULONG64 MmUserProbeAddress = 0x7FFFFFFFF000ULL;
+
+/* A probe checks alignment and wrap-around */
 WEAK VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
 {
     if (!Length)
@@ -721,6 +729,17 @@ WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 }
 WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
 WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
+WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+
+/* No APC is ever queued to a host thread */
+WEAK VOID NTAPI KiCheckForKernelApcDelivery(VOID) { }
+
+/* A gate: the dispatcher header a guarded mutex waits on, unsignaled */
+WEAK VOID FASTCALL KeInitializeGate(PKGATE Gate)
+{
+    RtlZeroMemory(Gate, sizeof(*Gate));
+    InitializeListHead(&Gate->Header.WaitListHead);
+}
 
 /* Work items queue on the host until HostRunWorkItems runs them */
 typedef struct _HOST_WORK_ITEM { LIST_ENTRY Link; PDEVICE_OBJECT DeviceObject; PIO_WORKITEM_ROUTINE Routine; PIO_WORKITEM_ROUTINE_EX RoutineEx; PVOID Context; BOOLEAN Queued; } HOST_WORK_ITEM;

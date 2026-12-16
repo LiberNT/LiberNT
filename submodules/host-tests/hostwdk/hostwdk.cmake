@@ -11,7 +11,12 @@
 set(HOSTWDK_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(REACTOS_BINARY_DIR "" CACHE PATH "Target build directory, for the headers it generates")
 set(HOSTWDK_TARGET_NTDDI "0x0A000010" CACHE STRING "NTDDI_VERSION of the target build")
-set(HOSTWDK_KERNEL_DEFINES "" CACHE STRING "Definitions of the target's kernel build, separated by |")
+include(${HOSTWDK_DIR}/components.cmake)
+foreach(Component IN LISTS HOSTWDK_COMPONENTS)
+    set(HOSTWDK_${Component}_DEFINES "" CACHE STRING "Definitions of ${Component} in the target build, separated by |")
+    set(HOSTWDK_${Component}_INCLUDES "" CACHE STRING "Include directories of ${Component} in the target build, separated by |")
+    set(Unused "${HOSTWDK_${Component}_DEFINES}${HOSTWDK_${Component}_INCLUDES}")
+endforeach()
 
 if(NOT EXISTS "${REACTOS_BINARY_DIR}/sdk/include/ddk/wdm.h")
     message(STATUS "hostwdk: no target build headers in '${REACTOS_BINARY_DIR}', the C host tests are not built")
@@ -60,17 +65,10 @@ if(NOT OldKey STREQUAL MirrorKey)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
 
-# The include directories of the kernel's own build (ntos/ntos.cmake), and those of its definitions that describe the
-# target rather than the debugger, the sanitizer or the compiler's exception support
-set(HOSTWDK_NTOS_INCLUDES ${Root}/ntos ${Build}/ntos ${Root}/ntos/include ${Build}/ntos/include ${Build}/ntos/include/internal
-    ${Root}/sdk/lib/drivers/arblib ${Root}/sdk/lib/cmlib ${Root}/sdk/include/libernt/drivers ${Root}/ntos/mm/arch/amd64
-    ${Build}/sdk/lib/ci ${Root}/sdk/lib/apisets)
-string(REPLACE "|" ";" HOSTWDK_NTOS_DEFINES "${HOSTWDK_KERNEL_DEFINES}")
-list(FILTER HOSTWDK_NTOS_DEFINES INCLUDE REGEX
-    "^(_NTOSKRNL_|_NTSYSTEM_|EX_LEGACY_PUSH_LOCKS|CONFIG_SMP|NVS|KERNEL_STACK_SCALE|_M_X64|_WIN32_WINNT|WINVER|VER_PRODUCT[A-Z_]*)(=|$)")
-if(NOT HOSTWDK_NTOS_DEFINES)
-    message(STATUS "hostwdk: no kernel definitions from the target build, the kernel host tests are not built")
-endif()
+# A component's own include directories and definitions, without those every target of the build shares (the SDK,
+# its C library and exception support) and those the host cannot honour (the sanitizer, native SEH)
+set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$")
+set(HOSTWDK_UNSUPPORTED_DEFINES "^(KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
 
 function(hostwdk_flags TARGET)
     set(After "")
@@ -79,7 +77,8 @@ function(hostwdk_flags TARGET)
     endforeach()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
     target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
-    target_compile_options(${TARGET} PRIVATE -std=gnu11 -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O1
+    # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
+    target_compile_options(${TARGET} PRIVATE -std=gnu11 -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O0
         -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unknown-pragmas
         -Wno-missing-braces -Wno-multichar -Wno-pragma-pack -Wno-attributes -Wno-unused-value
         -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion
@@ -89,21 +88,29 @@ endfunction()
 add_library(hostwdk_rt OBJECT ${HOSTWDK_DIR}/hostrt.c)
 hostwdk_flags(hostwdk_rt)
 
-# host_c_test(NAME <test name> SOURCE <test.c> [NTOS] [INCLUDES <dirs>] [DEFINES <defs>] [OPTIONS <flags>] [LIBS <libs>]
+# host_c_test(NAME <test name> SOURCE <test.c> [COMPONENT <target>] [INCLUDES <dirs>] [DEFINES <defs>] [OPTIONS <flags>] [LIBS <libs>]
 #             [SOURCES <more .c>] [TIMEOUT <seconds>])
 # The test #includes the source it checks; routines it only references resolve to nothing and fault if called.
-# NTOS builds it with the include directories and definitions of the kernel.
+# COMPONENT builds it with the include directories and definitions of that target of the main build (components.cmake).
 function(host_c_test)
-    cmake_parse_arguments(T "NTOS" "NAME;SOURCE;TIMEOUT" "INCLUDES;DEFINES;OPTIONS;LIBS;SOURCES" ${ARGN})
-    if(T_NTOS AND NOT HOSTWDK_NTOS_DEFINES)
-        return()
+    cmake_parse_arguments(T "" "NAME;SOURCE;TIMEOUT;COMPONENT" "INCLUDES;DEFINES;OPTIONS;LIBS;SOURCES" ${ARGN})
+    if(T_COMPONENT)
+        if(NOT T_COMPONENT IN_LIST HOSTWDK_COMPONENTS)
+            message(FATAL_ERROR "hostwdk: ${T_NAME}: add ${T_COMPONENT} to components.cmake")
+        endif()
+        if(NOT HOSTWDK_${T_COMPONENT}_DEFINES)
+            message(STATUS "hostwdk: ${T_NAME}: no ${T_COMPONENT} in the target build, not built")
+            return()
+        endif()
+        string(REPLACE "|" ";" Defines "${HOSTWDK_${T_COMPONENT}_DEFINES}")
+        list(FILTER Defines EXCLUDE REGEX "${HOSTWDK_UNSUPPORTED_DEFINES}")
+        string(REPLACE "|" ";" Includes "${HOSTWDK_${T_COMPONENT}_INCLUDES}")
+        list(FILTER Includes EXCLUDE REGEX "${HOSTWDK_SHARED_INCLUDES}")
+        list(APPEND T_INCLUDES ${Includes})
+        list(APPEND T_DEFINES ${Defines})
     endif()
     string(REPLACE "." "_" Target ${T_NAME})
     add_executable(${Target} ${T_SOURCE} ${T_SOURCES} $<TARGET_OBJECTS:hostwdk_rt>)
-    if(T_NTOS)
-        list(APPEND T_INCLUDES ${HOSTWDK_NTOS_INCLUDES})
-        list(APPEND T_DEFINES ${HOSTWDK_NTOS_DEFINES})
-    endif()
     hostwdk_flags(${Target})
     if(T_INCLUDES)
         target_include_directories(${Target} BEFORE PRIVATE ${T_INCLUDES})
