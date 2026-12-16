@@ -54,6 +54,7 @@ extern void func_lowio_read(void);
 extern void func_lowio_position(void);
 extern void func_lowio_resize(void);
 extern void func_lowio_open(void);
+extern void func_lowio_locking(void);
 extern void func_lowio_state(void);
 extern void func_lowio_write(void);
 extern void func_string_casecmp(void);
@@ -412,6 +413,7 @@ const struct test winetest_testlist[] =
     { "lowio_position", func_lowio_position },
     { "lowio_resize", func_lowio_resize },
     { "lowio_open", func_lowio_open },
+    { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
     { "lowio_write", func_lowio_write },
     { "string_casecmp", func_string_casecmp },
