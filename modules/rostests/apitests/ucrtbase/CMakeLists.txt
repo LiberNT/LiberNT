@@ -43,6 +43,7 @@ list(APPEND SOURCE
     lowio_pipe_text.c
     lowio_dup.c
     lowio_dup2.c
+    lowio_close.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
