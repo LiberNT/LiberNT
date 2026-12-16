@@ -10,6 +10,10 @@
 
 #define BLOCK_LINES 1000
 
+/* Named from the directory of the child: cmd would expand percent signs of a full path */
+#define BLOCK_BATCH L"block.cmd"
+#define BLOCK_OUTPUT L"block.txt"
+
 static VOID
 WriteText(HANDLE File, PCSTR Text)
 {
@@ -43,7 +47,7 @@ CreateOwnDirectory(PWSTR Directory)
 }
 
 static DWORD
-RunBatch(PCWSTR Batch)
+RunBatch(PCWSTR Directory)
 {
     WCHAR System[MAX_PATH], Command[MAX_PATH * 3];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -51,8 +55,8 @@ RunBatch(PCWSTR Batch)
     DWORD ExitCode = 0xdeadbeef;
 
     GetSystemDirectoryW(System, _countof(System));
-    StringCchPrintfW(Command, _countof(Command), L"\"%s\\cmd.exe\" /d /c \"%s\"", System, Batch);
-    if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    StringCchPrintfW(Command, _countof(Command), L"\"%s\\cmd.exe\" /d /c " BLOCK_BATCH, System);
+    if (!CreateProcessW(NULL, Command, NULL, NULL, FALSE, 0, NULL, Directory, &Startup, &Process))
     {
         ok(FALSE, "CreateProcessW: %lu\n", GetLastError());
         return ExitCode;
@@ -73,8 +77,8 @@ TestLongBlock(PCWSTR Directory, PCSTR Prefix, PCSTR Name)
     PSTR Text;
     HANDLE File;
 
-    if (FAILED(StringCchPrintfW(Batch, _countof(Batch), L"%s\\block.cmd", Directory)) ||
-        FAILED(StringCchPrintfW(Output, _countof(Output), L"%s\\block.txt", Directory)))
+    if (FAILED(StringCchPrintfW(Batch, _countof(Batch), L"%s\\" BLOCK_BATCH, Directory)) ||
+        FAILED(StringCchPrintfW(Output, _countof(Output), L"%s\\" BLOCK_OUTPUT, Directory)))
     {
         ok(FALSE, "%ls is too long\n", Directory);
         return;
@@ -92,11 +96,11 @@ TestLongBlock(PCWSTR Directory, PCSTR Prefix, PCSTR Name)
         StringCchPrintfA(Line, _countof(Line), "echo line %lu\r\n", Index);
         WriteText(File, Line);
     }
-    StringCchPrintfA(Line, _countof(Line), ") > \"%ls\"\r\nexit /b 7\r\n", Output);
+    StringCchPrintfA(Line, _countof(Line), ") > %ls\r\nexit /b 7\r\n", BLOCK_OUTPUT);
     WriteText(File, Line);
     CloseHandle(File);
 
-    ExitCode = RunBatch(Batch);
+    ExitCode = RunBatch(Directory);
     ok(ExitCode == 7, "%s: cmd exited with 0x%lx\n", Name, ExitCode);
 
     File = CreateFileW(Output, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
