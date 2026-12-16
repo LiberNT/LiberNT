@@ -3,6 +3,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_env_validation(void);
 extern void func_splitpath(void);
 extern void func_splitpath_invalid(void);
 extern void func_splitpath_dbcs(void);
@@ -441,6 +442,7 @@ extern void func_unexpected_handler(void);
 const struct test winetest_testlist[] =
 {
     { "_ismbchira_l", func__ismbchira_l },
+    { "env_validation", func_env_validation },
     { "C99Math", func_C99Math },
     { "CxxFrameHandler4", func_CxxFrameHandler4 },
     { "bessel_j01", func_bessel_j01 },
