@@ -23,6 +23,7 @@ list(APPEND SOURCE
     DriverFilesNeedReboot.c
     DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
+    DriverPackageIncludes.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
     HalDeviceIds.c
