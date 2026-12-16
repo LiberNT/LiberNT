@@ -1,0 +1,1225 @@
+From db10527b6d3f6067d06f8280b250ea4b7784b2b4 Mon Sep 17 00:00:00 2001
+From: Earzu Chan <contact@earzuchan.me>
+Date: Thu, 3 Dec 2026 15:55:09 +0800
+Subject: [PATCH] [DXGKRNL][OPENGL32][VULKAN][WOW64] Enable multi-arch Lavapipe
+ and unify software ICDs on BasicRender
+
+Problem:
+Lavapipe and Khronos vulkan-1.dll were restricted to amd64 and arm64, leaving
+i386, WoW64 SysWOW64, and riscv64 without a software Vulkan runtime. Software
+Vulkan discovery also relied on a global VK_ADD_DRIVER_FILES override and
+Khronos\Vulkan\Drivers registry entry instead of WDDM adapter registration,
+and OpenGL ICD discovery could fail on hardware adapters lacking a native
+OpenGLDriverName.
+
+Why:
+Under the unified WDDM model, BasicRender is the single software render device
+for Direct3D, OpenGL, and Vulkan across all architectures and WoW64. Discovering
+software Vulkan and OpenGL ICDs through BasicRender's WDDM adapter keys lets
+hardware ICDs naturally precede software ICDs and keeps display-only or
+DX12/Vulkan-only hardware adapters working without global environment overrides.
+
+How:
+- Enable Lavapipe and Khronos vulkan-1.dll for amd64, arm64, i386, and riscv64,
+  and stage i386 vulkan-1.dll, vulkan_lvp.dll, and lvp_icd.json into SysWOW64
+  with PE32 validation on binaries while keeping JSON data files out of PE checks.
+- Register OpenGLDriverName/Wow (mesa_gallium.dll) and VulkanDriverName/Wow
+  (%SystemRoot%\System32\lvp_icd.json / %SystemRoot%\SysWOW64\lvp_icd.json) on
+  BasicRender, removing the global VK_ADD_DRIVER_FILES and Khronos\Vulkan\Drivers
+  overrides from mesa-llvmpipe*.inf.
+- Expand %SystemRoot% in DxgkpQueryRegistryInfo when TranslatePath is requested,
+  provide BasicRender registry defaults for VulkanDriverName/Wow and UMOPENGLINFO
+  for hot-updated systems, allow display-only adapters to fall back to BasicRender
+  for UMOPENGLINFO, and fall back to BasicRender in opengl32 IntGetWddmIcdInfo.
+- Patch Vulkan-Loader to expand %...% prefixes in WDDM manifest entries and reset
+  full_info copy state per adapter in windows_read_manifest_from_d3d_adapters.
+- Add d3dkmt_apitest:soft_icd verified against Windows 11 (64-bit & 32-bit WoW64)
+  and headless QEMU amd64 (64-bit & 32-bit WoW64 Lavapipe + OpenGL ICD).
+---
+ dll/opengl/mesa_gallium/CMakeLists.txt        |   2 +-
+ dll/opengl/opengl32/icdload.c                 |  40 ++
+ drivers/directx/dxgkrnl/d3dkmt.c              | 321 ++++++++++++---
+ drivers/directx/softgpu/softgpu_root_reg.inf  |  24 ++
+ .../rostests/apitests/d3dkmt/CMakeLists.txt   |   3 +-
+ .../apitests/d3dkmt/d3dkmt_soft_icd.c         | 376 ++++++++++++++++++
+ modules/rostests/apitests/d3dkmt/testlist.c   |   2 +
+ sdk/cmake/wow64.cmake                         |  29 +-
+ submodules/mesa-llvmpipe-payload.inf          |   2 -
+ submodules/mesa-llvmpipe.cmake                |   2 +-
+ submodules/mesa-llvmpipe.inf                  |   2 -
+ submodules/vulkan-loader-apply-patch.cmake    |   5 +-
+ submodules/vulkan-loader-reactos.patch        |  70 +++-
+ 13 files changed, 807 insertions(+), 71 deletions(-)
+ create mode 100644 modules/rostests/apitests/d3dkmt/d3dkmt_soft_icd.c
+
+diff --git a/dll/opengl/mesa_gallium/CMakeLists.txt b/dll/opengl/mesa_gallium/CMakeLists.txt
+index 678a61acbbb..d143d9a7ce6 100644
+--- a/dll/opengl/mesa_gallium/CMakeLists.txt
++++ b/dll/opengl/mesa_gallium/CMakeLists.txt
+@@ -64,7 +64,7 @@ string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
+ 
+ set(_mesa_llvmpipe_from_source ON)
+ set(_mesa_lavapipe_enabled OFF)
+-if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
++if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
+     set(_mesa_lavapipe_enabled ON)
+ endif()
+ set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
+diff --git a/dll/opengl/opengl32/icdload.c b/dll/opengl/opengl32/icdload.c
+index 88a4de84f8a..6471461a31b 100644
+--- a/dll/opengl/opengl32/icdload.c
++++ b/dll/opengl/opengl32/icdload.c
+@@ -1138,6 +1138,46 @@ IntGetWddmIcdInfo(
+         }
+     }
+ 
++    if (!Found)
++    {
++        D3DKMT_ENUMADAPTERS2 EnumAdapters;
++        D3DKMT_ADAPTERINFO Infos[16];
++        ULONG Index;
++
++        memset(&EnumAdapters, 0, sizeof(EnumAdapters));
++        memset(Infos, 0, sizeof(Infos));
++        EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
++        EnumAdapters.pAdapters = Infos;
++        if (NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
++        {
++            for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
++            {
++                if (!Found)
++                {
++                    D3DKMT_ADAPTERTYPE AdapterType;
++                    D3DKMT_QUERYADAPTERINFO QueryInfo;
++
++                    memset(&AdapterType, 0, sizeof(AdapterType));
++                    memset(&QueryInfo, 0, sizeof(QueryInfo));
++                    QueryInfo.hAdapter = Infos[Index].hAdapter;
++                    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
++                    QueryInfo.pPrivateDriverData = &AdapterType;
++                    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
++                    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
++                        AdapterType.SoftwareDevice &&
++                        AdapterType.RenderSupported &&
++                        IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, &OpenGlInfo))
++                    {
++                        if (SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
++                            SelectedLuid = Infos[Index].AdapterLuid;
++                        Found = TRUE;
++                    }
++                }
++                IntCloseAdapter(Infos[Index].hAdapter);
++            }
++        }
++    }
++
+     if (!Found)
+         return FALSE;
+ 
+diff --git a/drivers/directx/dxgkrnl/d3dkmt.c b/drivers/directx/dxgkrnl/d3dkmt.c
+index 5fd2f42bbb4..90cf7cbed81 100644
+--- a/drivers/directx/dxgkrnl/d3dkmt.c
++++ b/drivers/directx/dxgkrnl/d3dkmt.c
+@@ -2700,6 +2700,25 @@ DxgkpFirstRenderPair(
+             First = Snapshot[i];
+     }
+ 
++    if (First == NULL)
++    {
++        for (i = 0; i < Count; ++i)
++        {
++            if (Snapshot[i] == Exclude ||
++                Snapshot[i]->State != DxgkAdapterStateStarted ||
++                Snapshot[i]->MiniportContext == NULL ||
++                !Snapshot[i]->MiniportContext->IsBasicRenderAdapter ||
++                !DxgkpAdapterSupportsRender(Snapshot[i]))
++            {
++                continue;
++            }
++
++            ++Eligible;
++            if (First == NULL)
++                First = Snapshot[i];
++        }
++    }
++
+     if (EligibleCount != NULL)
+         *EligibleCount = Eligible;
+     return First;
+@@ -3239,7 +3258,6 @@ DxgkpQueryCurrentDisplayModeForAdapter(
+     PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
+     PDXGKRNL_ADAPTER DisplayPair = NULL;
+     PDXGKRNL_ADAPTER RenderPair = NULL;
+-    ULONG DisplayPairCount = 0;
+     ULONG RenderPairCount = 0;
+     ULONG Count;
+     ULONG Index;
+@@ -3248,8 +3266,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
+     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, CurrentMode);
+     if (NT_SUCCESS(Status) ||
+         Adapter->MiniportContext == NULL ||
+-        Adapter->MiniportContext->IsBasicDisplayFallback ||
+-        Adapter->MiniportContext->IsBasicRenderAdapter)
++        Adapter->MiniportContext->IsBasicDisplayFallback)
+     {
+         return Status;
+     }
+@@ -3272,13 +3289,18 @@ DxgkpQueryCurrentDisplayModeForAdapter(
+         {
+             continue;
+         }
+-        if (Candidate->MiniportContext->IsBasicDisplayFallback)
++        if (Candidate->MiniportContext->IsBasicDisplayFallback ||
++            (!DxgkpAdapterSupportsRender(Candidate) && Candidate->NumberOfVideoPresentSources > 0))
+         {
+             if (CurrentMode->VidPnSourceId <
+                 Candidate->NumberOfVideoPresentSources)
+             {
+-                DisplayPair = Candidate;
+-                ++DisplayPairCount;
++                if (DisplayPair == NULL ||
++                    (DisplayPair->MiniportContext->IsBasicDisplayFallback &&
++                     !Candidate->MiniportContext->IsBasicDisplayFallback))
++                {
++                    DisplayPair = Candidate;
++                }
+             }
+             continue;
+         }
+@@ -3288,7 +3310,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
+      * cannot disagree about which adapter answers for the fallback's display. */
+     RenderPair = DxgkpFirstRenderPair(Snapshot, Count, NULL, &RenderPairCount);
+ 
+-    if (DisplayPairCount == 1 &&
++    if (DisplayPair != NULL &&
+         RenderPair == Adapter)
+     {
+         Status = DxgkVidPnQueryCurrentDisplayMode(DisplayPair, CurrentMode);
+@@ -3511,6 +3533,92 @@ DxgkpTrimDriverStorePath(
+ 
+ #define DXGKP_QUERYREGISTRY_PATH_OVERFLOW_PAD 16
+ 
++static NTSTATUS
++DxgkpBuildSystemRootRelativeValue(
++    _In_ PCWSTR RelativeSuffix,
++    _In_ ULONG ValueType,
++    _Outptr_ PWSTR *OutBuffer,
++    _Out_ PULONG OutBytes)
++{
++    WCHAR Root[MAX_PATH];
++    SIZE_T RootLen;
++    SIZE_T SuffixLen;
++    SIZE_T ExtraNuls;
++    SIZE_T TotalChars;
++    PWSTR Buffer;
++
++    *OutBuffer = NULL;
++    *OutBytes = 0;
++
++    wcsncpy(Root, SharedUserData->NtSystemRoot, RTL_NUMBER_OF(Root) - 1);
++    Root[RTL_NUMBER_OF(Root) - 1] = UNICODE_NULL;
++    RootLen = wcslen(Root);
++    while (RootLen > 0 && Root[RootLen - 1] == L'\\')
++        Root[--RootLen] = UNICODE_NULL;
++
++    SuffixLen = wcslen(RelativeSuffix);
++    ExtraNuls = (ValueType == REG_MULTI_SZ) ? 2 : 1;
++    TotalChars = RootLen + SuffixLen + ExtraNuls;
++    if (TotalChars == 0 || TotalChars > 4096)
++        return STATUS_INVALID_PARAMETER;
++
++    Buffer = ExAllocatePoolWithTag(PagedPool, TotalChars * sizeof(WCHAR), TAG_DXGK_REGISTRY);
++    if (Buffer == NULL)
++        return STATUS_INSUFFICIENT_RESOURCES;
++
++    RtlCopyMemory(Buffer, Root, RootLen * sizeof(WCHAR));
++    RtlCopyMemory(Buffer + RootLen, RelativeSuffix, SuffixLen * sizeof(WCHAR));
++    Buffer[RootLen + SuffixLen] = UNICODE_NULL;
++    if (ValueType == REG_MULTI_SZ)
++        Buffer[RootLen + SuffixLen + 1] = UNICODE_NULL;
++
++    *OutBuffer = Buffer;
++    *OutBytes = (ULONG)(TotalChars * sizeof(WCHAR));
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS
++DxgkpExpandSystemRootPrefix(
++    _In_reads_bytes_(InputBytes) const VOID *InputData,
++    _In_ ULONG InputBytes,
++    _In_ ULONG ValueType,
++    _Outptr_result_maybenull_ PWSTR *OutBuffer,
++    _Out_ PULONG OutBytes)
++{
++    static const WCHAR Token[] = L"%SystemRoot%";
++    const SIZE_T TokenLen = RTL_NUMBER_OF(Token) - 1;
++    const WCHAR *Text = (const WCHAR *)InputData;
++    SIZE_T Chars;
++    WCHAR Suffix[MAX_PATH];
++    SIZE_T SuffixLen;
++
++    *OutBuffer = NULL;
++    *OutBytes = 0;
++
++    if ((ValueType != REG_SZ && ValueType != REG_MULTI_SZ) ||
++        InputBytes < (TokenLen + 1) * sizeof(WCHAR) ||
++        (InputBytes % sizeof(WCHAR)) != 0)
++    {
++        return STATUS_SUCCESS;
++    }
++
++    Chars = InputBytes / sizeof(WCHAR);
++    if (_wcsnicmp(Text, Token, TokenLen) != 0)
++        return STATUS_SUCCESS;
++
++    SuffixLen = 0;
++    while (TokenLen + SuffixLen < Chars &&
++           Text[TokenLen + SuffixLen] != UNICODE_NULL &&
++           SuffixLen + 1 < RTL_NUMBER_OF(Suffix))
++    {
++        Suffix[SuffixLen] = Text[TokenLen + SuffixLen];
++        ++SuffixLen;
++    }
++    Suffix[SuffixLen] = UNICODE_NULL;
++
++    return DxgkpBuildSystemRootRelativeValue(Suffix, ValueType, OutBuffer, OutBytes);
++}
++
+ static NTSTATUS
+ DxgkpQueryRegistryInfo(
+     _In_ PDXGKRNL_ADAPTER Adapter,
+@@ -3604,13 +3712,53 @@ DxgkpQueryRegistryInfo(
+             {
+                 Data = ValueInfo->Data;
+                 DataBytes = ValueInfo->DataLength;
+-                if (DataBytes > Capacity)
++                if (Request.QueryFlags.TranslatePath &&
++                    (Request.ValueType == REG_SZ || Request.ValueType == REG_MULTI_SZ))
++                {
++                    ULONG ExpandedBytes = 0;
++                    Status = DxgkpExpandSystemRootPrefix(Data, DataBytes, Request.ValueType,
++                                                         &PathBuffer, &ExpandedBytes);
++                    if (NT_SUCCESS(Status) && PathBuffer != NULL)
++                    {
++                        Data = PathBuffer;
++                        DataBytes = ExpandedBytes;
++                    }
++                }
++                if (NT_SUCCESS(Status) && DataBytes > Capacity)
+                 {
+                     Overflow = TRUE;
+                     RequiredBytes = DataBytes;
+                 }
+             }
+         }
++        else if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
++                 Request.QueryType == D3DDDI_QUERYREGISTRY_ADAPTERKEY &&
++                 Adapter->MiniportContext != NULL &&
++                 Adapter->MiniportContext->IsBasicRenderAdapter &&
++                 (Request.ValueType == REG_SZ || Request.ValueType == REG_MULTI_SZ))
++        {
++            PCWSTR DefaultSuffix = NULL;
++
++            if (_wcsicmp(Request.ValueName, L"VulkanDriverName") == 0)
++                DefaultSuffix = L"\\System32\\lvp_icd.json";
++            else if (_wcsicmp(Request.ValueName, L"VulkanDriverNameWow") == 0)
++                DefaultSuffix = L"\\SysWOW64\\lvp_icd.json";
++
++            if (DefaultSuffix != NULL)
++            {
++                Status = DxgkpBuildSystemRootRelativeValue(DefaultSuffix, Request.ValueType,
++                                                           &PathBuffer, &DataBytes);
++                if (NT_SUCCESS(Status))
++                {
++                    Data = PathBuffer;
++                    if (DataBytes > Capacity)
++                    {
++                        Overflow = TRUE;
++                        RequiredBytes = DataBytes;
++                    }
++                }
++            }
++        }
+     }
+     else if (Request.QueryType == D3DDDI_QUERYREGISTRY_DRIVERSTOREPATH ||
+              Request.QueryType == D3DDDI_QUERYREGISTRY_DRIVERIMAGEPATH)
+@@ -3691,6 +3839,64 @@ DxgkpQueryRegistryInfo(
+     return Status;
+ }
+ 
++static NTSTATUS
++DxgkpQueryAdapterOpenGlInfoDirect(
++    _In_ PDXGKRNL_ADAPTER Adapter,
++    _In_ BOOLEAN Wow64,
++    _Out_ D3DKMT_OPENGLINFO *OpenGlInfo)
++{
++    NTSTATUS Status;
++
++    RtlZeroMemory(OpenGlInfo, sizeof(*OpenGlInfo));
++    if (InterlockedCompareExchange(&Adapter->OpenGlInfoCached[Wow64], 0, 0) != 0)
++    {
++        *OpenGlInfo = Adapter->CachedOpenGlInfo[Wow64];
++        return STATUS_SUCCESS;
++    }
++
++    Status = DxgkpQueryDriverStringValue(Adapter,
++                                         Wow64 ? L"OpenGLDriverNameWow" : L"OpenGLDriverName",
++                                         0,
++                                         OpenGlInfo->UmdOpenGlIcdFileName,
++                                         ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName));
++    if (!NT_SUCCESS(Status))
++    {
++        if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
++            Adapter->MiniportContext != NULL &&
++            Adapter->MiniportContext->IsBasicRenderAdapter)
++        {
++            wcsncpy(OpenGlInfo->UmdOpenGlIcdFileName,
++                    L"mesa_gallium.dll",
++                    ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName) - 1);
++            OpenGlInfo->UmdOpenGlIcdFileName[ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName) - 1] = UNICODE_NULL;
++            OpenGlInfo->Version = 2;
++            OpenGlInfo->Flags = 1;
++            Adapter->CachedOpenGlInfo[Wow64] = *OpenGlInfo;
++            KeMemoryBarrier();
++            InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
++            return STATUS_SUCCESS;
++        }
++        return Status;
++    }
++
++    Status = DxgkpQueryDriverDwordValue(Adapter,
++                                        Wow64 ? L"OpenGLVersionWow" : L"OpenGLVersion",
++                                        &OpenGlInfo->Version);
++    if (!NT_SUCCESS(Status))
++        OpenGlInfo->Version = 0;
++
++    Status = DxgkpQueryDriverDwordValue(Adapter,
++                                        Wow64 ? L"OpenGLFlagsWow" : L"OpenGLFlags",
++                                        &OpenGlInfo->Flags);
++    if (!NT_SUCCESS(Status))
++        OpenGlInfo->Flags = 0;
++
++    Adapter->CachedOpenGlInfo[Wow64] = *OpenGlInfo;
++    KeMemoryBarrier();
++    InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
++    return STATUS_SUCCESS;
++}
++
+ static NTSTATUS
+ NTAPI
+ DxgkpQueryAdapterInfoCaptured(
+@@ -3914,7 +4120,8 @@ DxgkpQueryAdapterInfoCaptured(
+             D3DKMT_OPENGLINFO *pOpenGlInfo;
+             D3DKMT_OPENGLINFO OpenGlInfo;
+             BOOLEAN Wow64 = DxgkpIsWow64Caller();
+-            NTSTATUS Status;
++            BOOLEAN DisplayOnly;
++            NTSTATUS Status = STATUS_OBJECT_NAME_NOT_FOUND;
+ 
+             if (pQueryAdapterInfo->pPrivateDriverData == NULL ||
+                 pQueryAdapterInfo->PrivateDriverDataSize < sizeof(D3DKMT_OPENGLINFO))
+@@ -3922,71 +4129,67 @@ DxgkpQueryAdapterInfoCaptured(
+                 DXGKP_QUERY_RETURN(STATUS_BUFFER_TOO_SMALL);
+             }
+ 
+-            if (Adapter->MiniportContext != NULL &&
+-                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+-                 Adapter->MiniportContext->IsBasicDisplayFallback))
+-                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
+-
+             pOpenGlInfo = (D3DKMT_OPENGLINFO *)pQueryAdapterInfo->pPrivateDriverData;
+             RtlZeroMemory(&OpenGlInfo, sizeof(OpenGlInfo));
+-            if (InterlockedCompareExchange(&Adapter->OpenGlInfoCached[Wow64], 0, 0) != 0)
++            DisplayOnly = Adapter->MiniportContext != NULL &&
++                          (Adapter->MiniportContext->IsBasicDisplayFallback ||
++                           Adapter->MiniportContext->IsDisplayOnlyDriver ||
++                           !DxgkpAdapterSupportsRender(Adapter));
++
++            if (Adapter->MiniportContext == NULL ||
++                !Adapter->MiniportContext->IsBasicDisplayFallback)
+             {
+-                /* The registry answer is stable for a started adapter; the
+-                 * ICD asks on every present, so serve it from the cache. */
+-                OpenGlInfo = Adapter->CachedOpenGlInfo[Wow64];
++                Status = DxgkpQueryAdapterOpenGlInfoDirect(Adapter, Wow64, &OpenGlInfo);
+             }
+-            else
++
++            if (Status == STATUS_OBJECT_NAME_NOT_FOUND && DisplayOnly)
+             {
++                PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
++                ULONG Count = DxgkpSnapshotAdapters(Snapshot);
++                PDXGKRNL_ADAPTER RenderPair = DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
+ 
+-                Status = DxgkpQueryDriverStringValue(Adapter,
+-                                                     Wow64 ? L"OpenGLDriverNameWow" : L"OpenGLDriverName",
+-                                                     0,
+-                                                    OpenGlInfo.UmdOpenGlIcdFileName,
+-                                                    ARRAYSIZE(OpenGlInfo.UmdOpenGlIcdFileName));
+-                if (!NT_SUCCESS(Status))
++                if (RenderPair != NULL)
++                    Status = DxgkpQueryAdapterOpenGlInfoDirect(RenderPair, Wow64, &OpenGlInfo);
++                if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
++                    (RenderPair == NULL || RenderPair->MiniportContext == NULL ||
++                     !RenderPair->MiniportContext->IsBasicRenderAdapter))
+                 {
+-                    /*
+-                     * STATUS_OBJECT_NAME_NOT_FOUND is the documented answer for
+-                     * an adapter that publishes no OpenGL ICD -- a display-only
+-                     * adapter such as BasicDisplay -- not a failure.  Every
+-                     * process that enumerates adapters asks once per adapter, so
+-                     * say it a bounded number of times and keep the louder
+-                     * warning for statuses that really are unexpected.
+-                     */
+-                    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
++                    ULONG Index;
++                    for (Index = 0; Index < Count; ++Index)
+                     {
+-                        static LONG NoIcdReports = 0;
+-
+-                        if (InterlockedIncrement(&NoIcdReports) <= 4)
++                        if (Snapshot[Index] != Adapter &&
++                            Snapshot[Index]->State == DxgkAdapterStateStarted &&
++                            Snapshot[Index]->MiniportContext != NULL &&
++                            Snapshot[Index]->MiniportContext->IsBasicRenderAdapter)
+                         {
+-                            DXGKRNL_TRACE("DxgkQueryAdapterInfo: adapter %p publishes no "
+-                                          "OpenGL ICD\n", Adapter);
++                            Status = DxgkpQueryAdapterOpenGlInfoDirect(Snapshot[Index], Wow64, &OpenGlInfo);
++                            break;
+                         }
+                     }
+-                    else
+-                    {
+-                        DXGKRNL_WARN("DxgkQueryAdapterInfo: UMOPENGLINFO driver query failed 0x%08lx\n",
+-                                     Status);
+-                    }
+-                    DXGKP_QUERY_RETURN(Status);
+                 }
++                DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
++            }
+ 
+-                Status = DxgkpQueryDriverDwordValue(Adapter,
+-                                                    Wow64 ? L"OpenGLVersionWow" : L"OpenGLVersion",
+-                                                   &OpenGlInfo.Version);
+-                if (!NT_SUCCESS(Status))
+-                    OpenGlInfo.Version = 0;
+-
+-                Status = DxgkpQueryDriverDwordValue(Adapter,
+-                                                    Wow64 ? L"OpenGLFlagsWow" : L"OpenGLFlags",
+-                                                   &OpenGlInfo.Flags);
+-                if (!NT_SUCCESS(Status))
+-                    OpenGlInfo.Flags = 0;
++            if (!NT_SUCCESS(Status))
++            {
++                if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
++                {
++                    static LONG NoIcdReports = 0;
+ 
+-                Adapter->CachedOpenGlInfo[Wow64] = OpenGlInfo;
+-                KeMemoryBarrier();
+-                InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
++                    if (InterlockedIncrement(&NoIcdReports) <= 4)
++                    {
++                        DXGKRNL_TRACE("DxgkQueryAdapterInfo: adapter %p publishes no "
++                                      "OpenGL ICD\n", Adapter);
++                    }
++                }
++                else
++                {
++                    DXGKRNL_WARN("DxgkQueryAdapterInfo: UMOPENGLINFO driver query failed 0x%08lx\n",
++                                 Status);
++                }
++                DXGKP_QUERY_RETURN(Status);
+             }
++
+             _SEH2_TRY
+             {
+                 *pOpenGlInfo = OpenGlInfo;
+diff --git a/drivers/directx/softgpu/softgpu_root_reg.inf b/drivers/directx/softgpu/softgpu_root_reg.inf
+index 8a972139610..e6015de9618 100644
+--- a/drivers/directx/softgpu/softgpu_root_reg.inf
++++ b/drivers/directx/softgpu/softgpu_root_reg.inf
+@@ -44,10 +44,26 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Type",0x00010001,0x0000000
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Tag",0x00010001,0x00000004
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersion",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersionWow",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLFlags",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLFlagsWow",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Video","Service",0x00000000,"BasicRender"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","Device Description",0x00000000,"LiberNT Basic Render Driver"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersion",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersionWow",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLFlags",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLFlagsWow",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VgaCompatible",0x00010001,0x00000000
+ 
+ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","DeviceDesc",0x00000000,"LiberNT Basic Render Driver"
+@@ -61,6 +77,14 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","ConfigFlags",0x00010
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","Device Description",0x00000000,"LiberNT Basic Render Driver"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersion",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersionWow",0x00010001,2
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLFlags",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLFlagsWow",0x00010001,1
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VgaCompatible",0x00010001,0x00000000
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","DriverDesc",0x00000000,"LiberNT Basic Render Driver"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","DriverVersion",0x00000000,"10.0.0.0"
+diff --git a/modules/rostests/apitests/d3dkmt/CMakeLists.txt b/modules/rostests/apitests/d3dkmt/CMakeLists.txt
+index 18d21046804..2a2d09c8e62 100644
+--- a/modules/rostests/apitests/d3dkmt/CMakeLists.txt
++++ b/modules/rostests/apitests/d3dkmt/CMakeLists.txt
+@@ -79,7 +79,8 @@ list(APPEND SOURCE
+     present_test.c
+     dwm_test.c
+     cursor_test.c
+-    display_test.c)
++    display_test.c
++    d3dkmt_soft_icd.c)
+ 
+ if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
+     list(APPEND SOURCE dwmdx_test.c)
+diff --git a/modules/rostests/apitests/d3dkmt/d3dkmt_soft_icd.c b/modules/rostests/apitests/d3dkmt/d3dkmt_soft_icd.c
+new file mode 100644
+index 00000000000..d71aa606db3
+--- /dev/null
++++ b/modules/rostests/apitests/d3dkmt/d3dkmt_soft_icd.c
+@@ -0,0 +1,376 @@
++/*
++ * PROJECT:     LiberNT API tests
++ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
++ * PURPOSE:     Verify BasicRender software OpenGL/Vulkan ICD discovery on native and WoW64
++ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
++ */
++
++#include "precomp.h"
++#include <winreg.h>
++#include <stdint.h>
++
++typedef uint32_t VK_FLAGS;
++typedef int32_t VK_RESULT;
++typedef void *VK_INSTANCE;
++typedef void *VK_PHYSICAL_DEVICE;
++typedef void *VK_DEVICE;
++typedef void *VK_QUEUE;
++
++typedef struct _VK_APPLICATION_INFO
++{
++    int sType;
++    const void *pNext;
++    const char *pApplicationName;
++    uint32_t applicationVersion;
++    const char *pEngineName;
++    uint32_t engineVersion;
++    uint32_t apiVersion;
++} VK_APPLICATION_INFO;
++
++typedef struct _VK_INSTANCE_CREATE_INFO
++{
++    int sType;
++    const void *pNext;
++    VK_FLAGS flags;
++    const VK_APPLICATION_INFO *pApplicationInfo;
++    uint32_t enabledLayerCount;
++    const char *const *ppEnabledLayerNames;
++    uint32_t enabledExtensionCount;
++    const char *const *ppEnabledExtensionNames;
++} VK_INSTANCE_CREATE_INFO;
++
++typedef struct _VK_PHYSICAL_DEVICE_PROPERTIES
++{
++    uint32_t apiVersion;
++    uint32_t driverVersion;
++    uint32_t vendorID;
++    uint32_t deviceID;
++    uint32_t deviceType;
++    char deviceName[256];
++    uint8_t pipelineCacheUUID[16];
++    uint8_t padding[1024];
++} VK_PHYSICAL_DEVICE_PROPERTIES;
++
++typedef struct _VK_DEVICE_QUEUE_CREATE_INFO
++{
++    int sType;
++    const void *pNext;
++    VK_FLAGS flags;
++    uint32_t queueFamilyIndex;
++    uint32_t queueCount;
++    const float *pQueuePriorities;
++} VK_DEVICE_QUEUE_CREATE_INFO;
++
++typedef struct _VK_DEVICE_CREATE_INFO
++{
++    int sType;
++    const void *pNext;
++    VK_FLAGS flags;
++    uint32_t queueCreateInfoCount;
++    const VK_DEVICE_QUEUE_CREATE_INFO *pQueueCreateInfos;
++    uint32_t enabledLayerCount;
++    const char *const *ppEnabledLayerNames;
++    uint32_t enabledExtensionCount;
++    const char *const *ppEnabledExtensionNames;
++    const void *pEnabledFeatures;
++} VK_DEVICE_CREATE_INFO;
++
++typedef struct _VK_QREG_BUFFER
++{
++    D3DDDI_QUERYREGISTRY_INFO Info;
++    WCHAR Extra[2 * MAX_PATH];
++} VK_QREG_BUFFER;
++
++typedef VK_RESULT (WINAPI *PFN_VK_CREATE_INSTANCE)(const VK_INSTANCE_CREATE_INFO *, const void *, VK_INSTANCE *);
++typedef void (WINAPI *PFN_VK_DESTROY_INSTANCE)(VK_INSTANCE, const void *);
++typedef VK_RESULT (WINAPI *PFN_VK_ENUM_PHYS_DEVS)(VK_INSTANCE, uint32_t *, VK_PHYSICAL_DEVICE *);
++typedef void (WINAPI *PFN_VK_GET_PHYS_DEV_PROPS)(VK_PHYSICAL_DEVICE, VK_PHYSICAL_DEVICE_PROPERTIES *);
++typedef VK_RESULT (WINAPI *PFN_VK_CREATE_DEVICE)(VK_PHYSICAL_DEVICE, const VK_DEVICE_CREATE_INFO *, const void *, VK_DEVICE *);
++typedef void (WINAPI *PFN_VK_DESTROY_DEVICE)(VK_DEVICE, const void *);
++typedef void (WINAPI *PFN_VK_GET_DEVICE_QUEUE)(VK_DEVICE, uint32_t, uint32_t, VK_QUEUE *);
++
++static BOOL
++QueryVulkanManifestPath(
++    PFND3DKMT_QUERYADAPTERINFO pfnQueryAdapterInfo,
++    D3DKMT_HANDLE hAdapter,
++    PCWSTR ValueName,
++    WCHAR *OutPath,
++    SIZE_T OutChars)
++{
++    static const ULONG Types[2] = { REG_MULTI_SZ, REG_SZ };
++    ULONG Index;
++
++    OutPath[0] = UNICODE_NULL;
++    for (Index = 0; Index < ARRAYSIZE(Types); ++Index)
++    {
++        VK_QREG_BUFFER Buffer;
++        D3DKMT_QUERYADAPTERINFO Query;
++        NTSTATUS Status;
++
++        memset(&Buffer, 0, sizeof(Buffer));
++        Buffer.Info.QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
++        Buffer.Info.QueryFlags.TranslatePath = 1;
++        Buffer.Info.ValueType = Types[Index];
++        wcsncpy(Buffer.Info.ValueName, ValueName, ARRAYSIZE(Buffer.Info.ValueName) - 1);
++
++        memset(&Query, 0, sizeof(Query));
++        Query.hAdapter = hAdapter;
++        Query.Type = KMTQAITYPE_QUERYREGISTRY;
++        Query.pPrivateDriverData = &Buffer;
++        Query.PrivateDriverDataSize = sizeof(Buffer);
++
++        Status = pfnQueryAdapterInfo(&Query);
++        if (NT_SUCCESS(Status) &&
++            Buffer.Info.Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS &&
++            Buffer.Info.OutputString[0] != UNICODE_NULL)
++        {
++            wcsncpy(OutPath, Buffer.Info.OutputString, OutChars - 1);
++            OutPath[OutChars - 1] = UNICODE_NULL;
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++START_TEST(soft_icd)
++{
++    HMODULE Gdi32;
++    HMODULE Vulkan;
++    PFND3DKMT_ENUMADAPTERS2 pfnEnumAdapters2;
++    PFND3DKMT_QUERYADAPTERINFO pfnQueryAdapterInfo;
++    PFND3DKMT_CLOSEADAPTER pfnCloseAdapter;
++    D3DKMT_ENUMADAPTERS2 EnumAdapters;
++    D3DKMT_ADAPTERINFO Adapters[16];
++    BOOL Wow64 = FALSE;
++    BOOL FoundSoftwareRender = FALSE;
++    BOOL FoundSoftwareVulkan = FALSE;
++    BOOL FoundHardwareRender = FALSE;
++    ULONG Index;
++
++    IsWow64Process(GetCurrentProcess(), &Wow64);
++    trace("soft_icd: ptr=%u wow64=%d\n", (unsigned)sizeof(void *), (int)Wow64);
++
++    Gdi32 = LoadLibraryW(L"gdi32.dll");
++    ok(Gdi32 != NULL, "LoadLibrary(gdi32.dll) failed: %lu\n", GetLastError());
++    if (!Gdi32)
++        return;
++
++    pfnEnumAdapters2 = (PFND3DKMT_ENUMADAPTERS2)GetProcAddress(Gdi32, "D3DKMTEnumAdapters2");
++    pfnQueryAdapterInfo = (PFND3DKMT_QUERYADAPTERINFO)GetProcAddress(Gdi32, "D3DKMTQueryAdapterInfo");
++    pfnCloseAdapter = (PFND3DKMT_CLOSEADAPTER)GetProcAddress(Gdi32, "D3DKMTCloseAdapter");
++    if (!pfnEnumAdapters2 || !pfnQueryAdapterInfo || !pfnCloseAdapter)
++    {
++        skip("D3DKMT adapter query entrypoints unavailable\n");
++        FreeLibrary(Gdi32);
++        return;
++    }
++
++    memset(&EnumAdapters, 0, sizeof(EnumAdapters));
++    memset(Adapters, 0, sizeof(Adapters));
++    EnumAdapters.NumAdapters = ARRAYSIZE(Adapters);
++    EnumAdapters.pAdapters = Adapters;
++    ok(NT_SUCCESS(pfnEnumAdapters2(&EnumAdapters)) && EnumAdapters.NumAdapters > 0,
++       "D3DKMTEnumAdapters2 returned %lu adapters\n", EnumAdapters.NumAdapters);
++
++    for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Adapters); ++Index)
++    {
++        D3DKMT_ADAPTERTYPE AdapterType;
++        D3DKMT_QUERYADAPTERINFO Query;
++        D3DKMT_CLOSEADAPTER Close;
++
++        memset(&AdapterType, 0, sizeof(AdapterType));
++        memset(&Query, 0, sizeof(Query));
++        Query.hAdapter = Adapters[Index].hAdapter;
++        Query.Type = KMTQAITYPE_ADAPTERTYPE;
++        Query.pPrivateDriverData = &AdapterType;
++        Query.PrivateDriverDataSize = sizeof(AdapterType);
++        if (NT_SUCCESS(pfnQueryAdapterInfo(&Query)))
++        {
++            if (AdapterType.RenderSupported && !AdapterType.SoftwareDevice)
++            {
++                FoundHardwareRender = TRUE;
++            }
++            else if (AdapterType.RenderSupported && AdapterType.SoftwareDevice)
++            {
++                WCHAR ManifestPath[MAX_PATH];
++                D3DKMT_OPENGLINFO GlInfo;
++                PCWSTR VkValueName = Wow64 ? L"VulkanDriverNameWow" : L"VulkanDriverName";
++
++                FoundSoftwareRender = TRUE;
++                if (QueryVulkanManifestPath(pfnQueryAdapterInfo, Adapters[Index].hAdapter,
++                                            VkValueName, ManifestPath, ARRAYSIZE(ManifestPath)))
++                {
++                    DWORD Attrs = GetFileAttributesW(ManifestPath);
++                    FoundSoftwareVulkan = TRUE;
++                    trace("BasicRender %ls -> '%ls' (attrs=0x%lx)\n", VkValueName, ManifestPath, Attrs);
++                    ok(wcschr(ManifestPath, L'%') == NULL,
++                       "Translated VulkanDriverName still contains unexpanded env token: %ls\n",
++                       ManifestPath);
++                    ok(Attrs != INVALID_FILE_ATTRIBUTES,
++                       "BasicRender Vulkan manifest does not exist: %ls\n", ManifestPath);
++                }
++
++                memset(&GlInfo, 0, sizeof(GlInfo));
++                memset(&Query, 0, sizeof(Query));
++                Query.hAdapter = Adapters[Index].hAdapter;
++                Query.Type = KMTQAITYPE_UMOPENGLINFO;
++                Query.pPrivateDriverData = &GlInfo;
++                Query.PrivateDriverDataSize = sizeof(GlInfo);
++                if (NT_SUCCESS(pfnQueryAdapterInfo(&Query)))
++                {
++                    trace("BasicRender UMOPENGLINFO -> '%ls' ver=%lu flags=0x%lx\n",
++                          GlInfo.UmdOpenGlIcdFileName, GlInfo.Version, GlInfo.Flags);
++                    if (FoundSoftwareVulkan)
++                        ok(GlInfo.UmdOpenGlIcdFileName[0] != UNICODE_NULL,
++                           "BasicRender UMOPENGLINFO returned empty DLL name\n");
++                }
++            }
++        }
++
++        Close.hAdapter = Adapters[Index].hAdapter;
++        pfnCloseAdapter(&Close);
++    }
++
++    ok(FoundSoftwareRender, "Expected a software render adapter (BasicRender)\n");
++    if (!FoundSoftwareVulkan)
++    {
++        trace("BasicRender has no VulkanDriverName (expected on stock Windows 11)\n");
++    }
++
++    SetEnvironmentVariableW(L"VK_ADD_DRIVER_FILES", NULL);
++    SetEnvironmentVariableW(L"VK_DRIVER_FILES", NULL);
++    SetEnvironmentVariableW(L"VK_ICD_FILENAMES", NULL);
++
++    Vulkan = LoadLibraryW(L"vulkan-1.dll");
++    if (!Vulkan)
++    {
++        skip("vulkan-1.dll not installed (%lu)\n", GetLastError());
++        FreeLibrary(Gdi32);
++        return;
++    }
++
++    {
++        WCHAR LoaderPath[MAX_PATH];
++        PFN_VK_CREATE_INSTANCE pCreateInstance;
++        PFN_VK_DESTROY_INSTANCE pDestroyInstance;
++        PFN_VK_ENUM_PHYS_DEVS pEnumPhysDevs;
++        PFN_VK_GET_PHYS_DEV_PROPS pGetPhysDevProps;
++        PFN_VK_CREATE_DEVICE pCreateDevice;
++        PFN_VK_DESTROY_DEVICE pDestroyDevice;
++        PFN_VK_GET_DEVICE_QUEUE pGetDeviceQueue;
++        VK_APPLICATION_INFO AppInfo;
++        VK_INSTANCE_CREATE_INFO InstanceInfo;
++        VK_INSTANCE Instance = NULL;
++        VK_RESULT Result;
++        uint32_t Count = 0;
++
++        LoaderPath[0] = UNICODE_NULL;
++        GetModuleFileNameW(Vulkan, LoaderPath, ARRAYSIZE(LoaderPath));
++        trace("vulkan-1.dll loaded from '%ls'\n", LoaderPath);
++
++        pCreateInstance = (PFN_VK_CREATE_INSTANCE)GetProcAddress(Vulkan, "vkCreateInstance");
++        pDestroyInstance = (PFN_VK_DESTROY_INSTANCE)GetProcAddress(Vulkan, "vkDestroyInstance");
++        pEnumPhysDevs = (PFN_VK_ENUM_PHYS_DEVS)GetProcAddress(Vulkan, "vkEnumeratePhysicalDevices");
++        pGetPhysDevProps = (PFN_VK_GET_PHYS_DEV_PROPS)GetProcAddress(Vulkan, "vkGetPhysicalDeviceProperties");
++        pCreateDevice = (PFN_VK_CREATE_DEVICE)GetProcAddress(Vulkan, "vkCreateDevice");
++        pDestroyDevice = (PFN_VK_DESTROY_DEVICE)GetProcAddress(Vulkan, "vkDestroyDevice");
++        pGetDeviceQueue = (PFN_VK_GET_DEVICE_QUEUE)GetProcAddress(Vulkan, "vkGetDeviceQueue");
++
++        ok(pCreateInstance && pDestroyInstance && pEnumPhysDevs && pGetPhysDevProps &&
++           pCreateDevice && pDestroyDevice && pGetDeviceQueue,
++           "vulkan-1.dll missing core Vulkan exports\n");
++
++        if (pCreateInstance && pDestroyInstance && pEnumPhysDevs && pGetPhysDevProps &&
++            pCreateDevice && pDestroyDevice && pGetDeviceQueue)
++        {
++            memset(&AppInfo, 0, sizeof(AppInfo));
++            AppInfo.sType = 0;
++            AppInfo.pApplicationName = "d3dkmt_soft_icd";
++            AppInfo.applicationVersion = 1;
++            AppInfo.pEngineName = "apitest";
++            AppInfo.engineVersion = 1;
++            AppInfo.apiVersion = (1u << 22) | (1u << 12);
++
++            memset(&InstanceInfo, 0, sizeof(InstanceInfo));
++            InstanceInfo.sType = 1;
++            InstanceInfo.pApplicationInfo = &AppInfo;
++
++            Result = pCreateInstance(&InstanceInfo, NULL, &Instance);
++            ok(Result == 0 && Instance != NULL, "vkCreateInstance failed: %d\n", Result);
++            if (Result == 0 && Instance != NULL)
++            {
++                Result = pEnumPhysDevs(Instance, &Count, NULL);
++                ok(Result == 0, "vkEnumeratePhysicalDevices(count) failed: %d\n", Result);
++                trace("vkEnumeratePhysicalDevices count=%u (hw_render=%d sw_vk=%d)\n",
++                      Count, (int)FoundHardwareRender, (int)FoundSoftwareVulkan);
++                if (FoundSoftwareVulkan || FoundHardwareRender)
++                    ok(Count > 0, "Expected at least one Vulkan physical device\n");
++
++                if (Count > 0)
++                {
++                    VK_PHYSICAL_DEVICE Devices[8];
++                    uint32_t Fetch = Count > ARRAYSIZE(Devices) ? ARRAYSIZE(Devices) : Count;
++                    BOOL SawCpu = FALSE;
++                    uint32_t i;
++
++                    memset(Devices, 0, sizeof(Devices));
++                    Result = pEnumPhysDevs(Instance, &Fetch, Devices);
++                    ok(Result == 0 || Result == 5, "vkEnumeratePhysicalDevices(list) failed: %d\n", Result);
++                    for (i = 0; i < Fetch; ++i)
++                    {
++                        VK_PHYSICAL_DEVICE_PROPERTIES Props;
++                        memset(&Props, 0, sizeof(Props));
++                        pGetPhysDevProps(Devices[i], &Props);
++                        trace("vk dev[%u]: '%s' type=%u api=%u.%u.%u vendor=0x%x device=0x%x\n",
++                              i, Props.deviceName, Props.deviceType,
++                              (Props.apiVersion >> 22) & 0x7fu,
++                              (Props.apiVersion >> 12) & 0x3ffu,
++                              Props.apiVersion & 0xfffu,
++                              Props.vendorID, Props.deviceID);
++                        if (Props.deviceType == 4)
++                        {
++                            SawCpu = TRUE;
++                        }
++                        else if (Props.deviceType == 1 || Props.deviceType == 2)
++                        {
++                            ok(!SawCpu, "Hardware Vulkan device '%s' appeared after CPU device\n",
++                               Props.deviceName);
++                        }
++                    }
++
++                    {
++                        float Priority = 1.0f;
++                        VK_DEVICE_QUEUE_CREATE_INFO QueueInfo;
++                        VK_DEVICE_CREATE_INFO DeviceInfo;
++                        VK_DEVICE Device = NULL;
++                        VK_QUEUE Queue = NULL;
++
++                        memset(&QueueInfo, 0, sizeof(QueueInfo));
++                        QueueInfo.sType = 2;
++                        QueueInfo.queueFamilyIndex = 0;
++                        QueueInfo.queueCount = 1;
++                        QueueInfo.pQueuePriorities = &Priority;
++
++                        memset(&DeviceInfo, 0, sizeof(DeviceInfo));
++                        DeviceInfo.sType = 3;
++                        DeviceInfo.queueCreateInfoCount = 1;
++                        DeviceInfo.pQueueCreateInfos = &QueueInfo;
++
++                        Result = pCreateDevice(Devices[0], &DeviceInfo, NULL, &Device);
++                        ok(Result == 0 && Device != NULL, "vkCreateDevice failed: %d\n", Result);
++                        if (Result == 0 && Device != NULL)
++                        {
++                            pGetDeviceQueue(Device, 0, 0, &Queue);
++                            ok(Queue != NULL, "vkGetDeviceQueue returned NULL\n");
++                            pDestroyDevice(Device, NULL);
++                        }
++                    }
++                }
++                pDestroyInstance(Instance, NULL);
++            }
++        }
++    }
++
++    FreeLibrary(Vulkan);
++    FreeLibrary(Gdi32);
++}
+diff --git a/modules/rostests/apitests/d3dkmt/testlist.c b/modules/rostests/apitests/d3dkmt/testlist.c
+index 43bfe7d55c9..a40cee6a961 100644
+--- a/modules/rostests/apitests/d3dkmt/testlist.c
++++ b/modules/rostests/apitests/d3dkmt/testlist.c
+@@ -95,6 +95,7 @@ extern void func_terminalstubs(void);
+ extern void func_public27(void);
+ extern void func_cle(void);
+ extern void func_v3dsmoke(void);
++extern void func_soft_icd(void);
+ #ifdef REACTOS_D3DKMT_VC4KMT_TEST
+ extern void func_vc4kmt_smoke(void);
+ #endif
+@@ -195,6 +196,7 @@ const struct test winetest_testlist[] =
+     { "public27",      func_public27 },
+     { "cle",           func_cle },
+     { "v3dsmoke",      func_v3dsmoke },
++    { "soft_icd",      func_soft_icd },
+ #ifdef REACTOS_D3DKMT_VC4KMT_TEST
+     { "vc4kmt_smoke",  func_vc4kmt_smoke },
+ #endif
+diff --git a/sdk/cmake/wow64.cmake b/sdk/cmake/wow64.cmake
+index 2ee259586f6..897d1cef958 100644
+--- a/sdk/cmake/wow64.cmake
++++ b/sdk/cmake/wow64.cmake
+@@ -16,6 +16,9 @@ set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES} ${W
+ set(WOW64_I386_MESA_FILE)
+ set(WOW64_I386_MESA_D3D_FILE)
+ set(WOW64_I386_MESA_SOFTGPU_D3D_FILE)
++set(WOW64_I386_MESA_VULKAN_LOADER_FILE)
++set(WOW64_I386_MESA_LAVAPIPE_FILE)
++set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE)
+ if(TARGET mesa_gallium)
+     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
+     set(WOW64_I386_MESA_SOFTGPU_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
+@@ -24,6 +27,12 @@ if(TARGET mesa_gallium)
+     endif()
+     list(APPEND WOW64_I386_TARGETS mesa_gallium)
+ endif()
++if(TARGET mesa-llvmpipe)
++    set(WOW64_I386_MESA_VULKAN_LOADER_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/vulkan-1.dll")
++    set(WOW64_I386_MESA_LAVAPIPE_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/vulkan_lvp.dll")
++    set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/lvp_icd.json")
++    list(APPEND WOW64_I386_TARGETS mesa-llvmpipe)
++endif()
+ 
+ # dxilconv.dll is loaded by the Direct3D 12 runtime of 32-bit processes too.
+ set(WOW64_I386_DXILCONV_FILE)
+@@ -136,10 +145,14 @@ endfunction()
+ 
+ set(WOW64_I386_FILES)
+ foreach(_target IN LISTS WOW64_I386_MODULES WOW64_I386_EXECUTABLES)
++    if(WOW64_I386_MESA_VULKAN_LOADER_FILE AND _target STREQUAL "vulkan-1")
++        continue()
++    endif()
+     _wow64_get_target_file("${_target}" _file)
+     list(APPEND WOW64_I386_FILES "${_file}")
+ endforeach()
+ set(WOW64_I386_OPTIONAL_FILES)
++set(WOW64_I386_DATA_FILES)
+ if(WOW64_I386_DXILCONV_FILE)
+     list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_DXILCONV_FILE}")
+ endif()
+@@ -154,6 +167,12 @@ if(WOW64_I386_MESA_FILE)
+         list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D_FILE}")
+     endif()
+ endif()
++if(WOW64_I386_MESA_VULKAN_LOADER_FILE)
++    list(APPEND WOW64_I386_OPTIONAL_FILES
++        "${WOW64_I386_MESA_VULKAN_LOADER_FILE}"
++        "${WOW64_I386_MESA_LAVAPIPE_FILE}")
++    list(APPEND WOW64_I386_DATA_FILES "${WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE}")
++endif()
+ 
+ set(WOW64_I386_VALIDATION_FILES ${WOW64_I386_FILES} ${WOW64_I386_OPTIONAL_FILES})
+ foreach(_target IN LISTS WOW64_I386_AUXILIARY_MODULES)
+@@ -226,6 +245,10 @@ if(WOW64_I386_MESA_FILE)
+         -DMESA_BISON:FILEPATH=${MESA_BISON}
+         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
+         -DMESA_PYTHON:FILEPATH=${MESA_PYTHON})
++    if(MESA_GLSLANG_VALIDATOR)
++        list(APPEND _wow64_i386_cmake_args
++            -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
++    endif()
+ else()
+     list(APPEND _wow64_i386_cmake_args -DMESA_GALLIUM_FROM_SOURCE:BOOL=OFF)
+ endif()
+@@ -295,7 +318,7 @@ add_custom_target(wow64_i386 ALL
+     ${_wow64_i386_heal}
+     COMMAND ${_wow64_i386_env} ${REACTOS_NESTED_BUILD} "${WOW64_I386_BINARY_DIR}" --target ${WOW64_I386_TARGETS}
+     ${_wow64_i386_validate}
+-    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES}
++    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES} ${WOW64_I386_DATA_FILES}
+     COMMENT "Building ${_wow64_i386_target_count} i386 WoW64 targets"
+     USES_TERMINAL
+     VERBATIM)
+@@ -312,6 +335,10 @@ if(WOW64_I386_OPTIONAL_FILES)
+     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}
+         DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
+ endif()
++if(WOW64_I386_DATA_FILES)
++    add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_DATA_FILES}
++        DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
++endif()
+ 
+ _wow64_get_target_file(comctl32 _wow64_comctl32_file)
+ _wow64_get_target_file(comctl32_v6 _wow64_comctl32_v6_file)
+diff --git a/submodules/mesa-llvmpipe-payload.inf b/submodules/mesa-llvmpipe-payload.inf
+index 28f3e72bbbf..9781fc5b2cc 100644
+--- a/submodules/mesa-llvmpipe-payload.inf
++++ b/submodules/mesa-llvmpipe-payload.inf
+@@ -6,5 +6,3 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","DLL",0x
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","Version",0x00010001,2
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","DriverVersion",0x00010001,1
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","Flags",0x00010001,1
+-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","VK_ADD_DRIVER_FILES",0x00020000,"%SystemRoot%\System32\lvp_icd.json"
+-HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%SystemRoot%\System32\lvp_icd.json",0x00010001,0
+diff --git a/submodules/mesa-llvmpipe.cmake b/submodules/mesa-llvmpipe.cmake
+index 84d14bc14e1..901428ac0e2 100644
+--- a/submodules/mesa-llvmpipe.cmake
++++ b/submodules/mesa-llvmpipe.cmake
+@@ -199,7 +199,7 @@ else()
+     set(_mesa_llvm_dependency mesa-llvm)
+ endif()
+ 
+-if(NOT ((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME))
++if(NOT (ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME))
+     message(STATUS "Modern Mesa: LLVMpipe ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
+     return()
+ endif()
+diff --git a/submodules/mesa-llvmpipe.inf b/submodules/mesa-llvmpipe.inf
+index 2ab468091c4..21832fad194 100644
+--- a/submodules/mesa-llvmpipe.inf
++++ b/submodules/mesa-llvmpipe.inf
+@@ -7,5 +7,3 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","DLL",0x
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","Version",0x00010001,2
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","DriverVersion",0x00010001,1
+ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL","Flags",0x00010001,1
+-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","VK_ADD_DRIVER_FILES",0x00020000,"%SystemRoot%\System32\lvp_icd.json"
+-HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%SystemRoot%\System32\lvp_icd.json",0x00010001,0
+diff --git a/submodules/vulkan-loader-apply-patch.cmake b/submodules/vulkan-loader-apply-patch.cmake
+index 8b5c91a0408..b661dbc89bf 100644
+--- a/submodules/vulkan-loader-apply-patch.cmake
++++ b/submodules/vulkan-loader-apply-patch.cmake
+@@ -8,10 +8,13 @@ foreach(_required PATCH_EXECUTABLE SOURCE_DIR PATCH_FILE)
+ endforeach()
+ 
+ file(READ "${SOURCE_DIR}/loader/loader_windows.c" _loader_windows)
+-string(FIND "${_loader_windows}" "ReactOS images can use different SystemRoot drive letters" _patch_marker)
++string(FIND "${_loader_windows}" "LiberNT adapter manifest expansion" _patch_marker)
+ if(NOT _patch_marker EQUAL -1)
+     return()
+ endif()
++if(EXISTS "${SOURCE_DIR}/loader/loader_windows.c.orig")
++    file(COPY_FILE "${SOURCE_DIR}/loader/loader_windows.c.orig" "${SOURCE_DIR}/loader/loader_windows.c")
++endif()
+ 
+ execute_process(
+     COMMAND "${PATCH_EXECUTABLE}" -p1 -i "${PATCH_FILE}"
+diff --git a/submodules/vulkan-loader-reactos.patch b/submodules/vulkan-loader-reactos.patch
+index 6081eac08bd..7c3edc3535b 100644
+--- a/submodules/vulkan-loader-reactos.patch
++++ b/submodules/vulkan-loader-reactos.patch
+@@ -1,8 +1,50 @@
+-diff --git a/loader/loader_windows.c b/loader/loader_windows.c
+-index e4d617a..e9cbdb4 100644
+ --- a/loader/loader_windows.c
+ +++ b/loader/loader_windows.c
+-@@ -452,5 +452,18 @@ VkResult windows_get_registry_files(const struct loader_instance *inst, char *lo
++@@ -171,14 +171,39 @@
++     }
++ 
++     for (char *curr_filename = json_path; curr_filename[0] != '\0'; curr_filename += strlen(curr_filename) + 1) {
+++        const char *resolved_filename = curr_filename;
+++#ifdef __REACTOS__
+++        /* LiberNT adapter manifest expansion */
+++        char expanded_filename[2048];
+++        if (strchr(curr_filename, '%') != NULL) {
+++            DWORD expanded_size = ExpandEnvironmentStringsA(curr_filename, expanded_filename, sizeof(expanded_filename));
+++            if (expanded_size > 0 && expanded_size <= sizeof(expanded_filename)) {
+++                resolved_filename = expanded_filename;
+++            }
+++        }
+++#endif
++         size_t cur_len = strlen(*reg_data);
+++        size_t add_len = strlen(resolved_filename);
+++        if (cur_len + add_len + 2 > *total_size) {
+++            DWORD new_size = *total_size * 2;
+++            while (cur_len + add_len + 2 > new_size) {
+++                new_size *= 2;
+++            }
+++            void *new_ptr = loader_instance_heap_realloc(inst, *reg_data, *total_size, new_size, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
+++            if (NULL == new_ptr) {
+++                *result = VK_ERROR_OUT_OF_HOST_MEMORY;
+++                return false;
+++            }
+++            *reg_data = new_ptr;
+++            *total_size = new_size;
+++        }
++         if (cur_len == 0) {
++-            (void)snprintf(*reg_data, *total_size, "%s", curr_filename);
+++            (void)snprintf(*reg_data, *total_size, "%s", resolved_filename);
++         } else {
++-            (void)snprintf(*reg_data + cur_len, *total_size - cur_len, "%c%s", PATH_SEPARATOR, curr_filename);
+++            (void)snprintf(*reg_data + cur_len, *total_size - cur_len, "%c%s", PATH_SEPARATOR, resolved_filename);
++         }
++         loader_log(inst, VULKAN_LOADER_INFO_BIT, 0, "%s: Located json file \"%s\" from PnP registry: %s", __FUNCTION__,
++-                   curr_filename, key_name);
+++                   resolved_filename, key_name);
++ 
++         if (key_type == REG_SZ) {
++             break;
++@@ -452,6 +477,19 @@
++                  (rtn_value = RegEnumValue(key, idx++, name, &name_size, NULL, NULL, (LPBYTE)&value, &value_size)) == ERROR_SUCCESS;
+                   name_size = sizeof(name), value_size = sizeof(value)) {
+                  if (value_size == sizeof(value) && value == 0) {
+ +#ifdef __REACTOS__
+@@ -21,3 +63,25 @@ index e4d617a..e9cbdb4 100644
+                      if (NULL == *reg_data) {
+                          *reg_data = loader_instance_heap_alloc(inst, *reg_data_size, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
+                          if (NULL == *reg_data) {
++@@ -662,10 +700,11 @@
++             continue;
++         }
++ 
+++        bool needs_copy = true;
++         while (status == STATUS_SUCCESS &&
++                ((LoaderQueryRegistryInfo *)query_info.private_data)->status == LOADER_QUERY_REGISTRY_STATUS_BUFFER_OVERFLOW) {
++-            bool needs_copy = (full_info == NULL);
++-            size_t full_size = sizeof(LoaderQueryRegistryInfo) + filename_info.output_value_size;
+++            size_t full_size = sizeof(LoaderQueryRegistryInfo) +
+++                               ((LoaderQueryRegistryInfo *)query_info.private_data)->output_value_size;
++             void *buffer =
++                 loader_instance_heap_realloc(inst, full_info, full_info_size, full_size, VK_SYSTEM_ALLOCATION_SCOPE_COMMAND);
++             if (buffer == NULL) {
++@@ -677,6 +716,7 @@
++ 
++             if (needs_copy) {
++                 memcpy(full_info, &filename_info, sizeof(LoaderQueryRegistryInfo));
+++                needs_copy = false;
++             }
++             query_info.private_data = full_info;
++             query_info.private_data_size = (UINT)full_info_size;
+-- 
+2.54.0 (Apple Git-157)
+

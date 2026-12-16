@@ -1,0 +1,324 @@
+From 9f0fe8eb603672cd3ead7bbba88944d1cae6bd09 Mon Sep 17 00:00:00 2001
+From: Earzu Chan <contact@earzuchan.me>
+Date: Wed, 2 Dec 2026 14:32:17 +0800
+Subject: [PATCH] [CMAKE][MESA][OOBE] Build LLVMpipe in-tree across all targets
+ and retire OOBE MSI payload
+
+feat: build Mesa LLVMpipe from source on amd64, arm64, i386, riscv64, WoW64, and ARM64EC by default, drop the external OOBE LLVMpipe MSI download entries, and skip the OOBE optional-apps page when empty.
+---
+ base/setup/libernt/apps.c              |  4 ++
+ base/setup/libernt/oobe.c              |  2 +-
+ base/setup/libernt/oobeapps.inf        | 33 ---------------
+ dll/opengl/mesa_gallium/CMakeLists.txt | 56 +++++++++-----------------
+ sdk/cmake/arm64ec.cmake                | 10 +----
+ sdk/cmake/config.cmake                 |  6 +++
+ sdk/cmake/wow64.cmake                  |  2 +
+ submodules/CMakeLists.txt              |  4 +-
+ submodules/mesa-llvmpipe.cmake         | 22 +++++++++-
+ 9 files changed, 56 insertions(+), 83 deletions(-)
+
+diff --git a/base/setup/libernt/apps.c b/base/setup/libernt/apps.c
+index a82daf6344a..362d53b72b4 100644
+--- a/base/setup/libernt/apps.c
++++ b/base/setup/libernt/apps.c
+@@ -308,6 +308,10 @@ AppsPageProc(
+             return FALSE;
+         }
+ 
++        case SPN_QUERYSKIP:
++            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, OobeAppCount == 0);
++            return TRUE;
++
+         case WM_NOTIFY:
+             if (((LPNMHDR)lParam)->idFrom == IDC_APPLIST && ((LPNMHDR)lParam)->code == LVN_ITEMCHANGED)
+                 ShowAppSpace(hwndDlg);
+diff --git a/base/setup/libernt/oobe.c b/base/setup/libernt/oobe.c
+index 92209f17ee3..e5830f4366b 100644
+--- a/base/setup/libernt/oobe.c
++++ b/base/setup/libernt/oobe.c
+@@ -50,7 +50,7 @@ static const SETUP_PAGE_INFO OobePages[] =
+     { IDD_STORAGEPAGE,  StoragePageProc,  IDS_OOBE_STORAGETITLE, IDS_OOBE_STORAGESUBTITLE, SETUP_PAGE_CLOSE },
+     { IDD_LANGUAGEPAGE, LanguagePageProc, IDS_OOBE_REGIONTITLE, IDS_OOBE_REGIONSUBTITLE, SETUP_PAGE_CLOSE },
+     { IDD_ACCOUNTPAGE,  AccountPageProc,  IDS_ACCOUNTTITLE,     IDS_ACCOUNTZONESUBTITLE, SETUP_PAGE_BACK | SETUP_PAGE_CLOSE },
+-    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_BACK | SETUP_PAGE_CLOSE },
++    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_BACK | SETUP_PAGE_CLOSE | SETUP_PAGE_OPTIONAL },
+     { IDD_PROCESSPAGE,  FinishPageProc,   IDS_OOBE_FINISHTITLE, IDS_OOBE_FINISHSUBTITLE, SETUP_PAGE_CLOSE },
+ };
+ 
+diff --git a/base/setup/libernt/oobeapps.inf b/base/setup/libernt/oobeapps.inf
+index b937da132be..e616abadd62 100644
+--- a/base/setup/libernt/oobeapps.inf
++++ b/base/setup/libernt/oobeapps.inf
+@@ -4,7 +4,6 @@ Signature = "$Windows NT$"
+ [Apps.amd64]
+ ICU.amd64
+ ICU.x86
+-LLVMpipe.amd64
+ VCRedist.x64
+ VCRedist.x86
+ WineMono.x86
+@@ -16,7 +15,6 @@ Steam.x64
+ FFmpeg.arm64
+ ICU.arm64
+ ICU.x86
+-LLVMpipe.arm64
+ VCRedist.arm64
+ VCRedist.x64
+ VCRedist.x86
+@@ -25,7 +23,6 @@ Chrome.arm64
+ Firefox.arm64
+ 
+ [Apps.riscv64]
+-LLVMpipe.riscv64
+ 
+ [Apps.x86]
+ ICU.x86
+@@ -88,36 +85,6 @@ Space = 36
+ Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
+ Detect = "%10%\3rdParty\ICU-LICENSE-x86"
+ 
+-[LLVMpipe.amd64]
+-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)"
+-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-amd64.msi"
+-File = "libernt-mesa-llvmpipe-26.2.2-2-amd64.msi"
+-Type = "msi"
+-Space = 150
+-Sha256 = "5c9f9694aad9340320816a3257a63a5516003426645e3dbdd5dedd163af54b47"
+-Detect = "%11%\mesa_llvmpipe.dll"
+-Unattended = yes
+-
+-[LLVMpipe.arm64]
+-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (ARM64)"
+-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-arm64.msi"
+-File = "libernt-mesa-llvmpipe-26.2.2-2-arm64.msi"
+-Type = "msi"
+-Space = 200
+-Sha256 = "34d3cbed994964d7fc302e3cd643ebab1481a6e658107de162c207d1a05bc743"
+-Detect = "%11%\mesa_llvmpipe.dll"
+-Unattended = yes
+-
+-[LLVMpipe.riscv64]
+-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (RISC-V64)"
+-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-riscv64.msi"
+-File = "libernt-mesa-llvmpipe-26.2.2-2-riscv64.msi"
+-Type = "msi"
+-Space = 150
+-Sha256 = "62b28422d3008ba6937964ceeb191d83e554e368bc1c81f0f9652f7120f094ba"
+-Detect = "%11%\mesa_llvmpipe.dll"
+-Unattended = yes
+-
+ [VCRedist.arm64]
+ Name = "Microsoft Visual C++ Redistributable (ARM64)"
+ Url = "https://aka.ms/vc14/vc_redist.arm64.exe"
+diff --git a/dll/opengl/mesa_gallium/CMakeLists.txt b/dll/opengl/mesa_gallium/CMakeLists.txt
+index ce854f589a2..678a61acbbb 100644
+--- a/dll/opengl/mesa_gallium/CMakeLists.txt
++++ b/dll/opengl/mesa_gallium/CMakeLists.txt
+@@ -62,43 +62,29 @@ else()
+ endif()
+ string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
+ 
+-set(_mesa_llvmpipe_from_source OFF)
+-if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
+-    set(_mesa_llvmpipe_from_source ON)
+-endif()
++set(_mesa_llvmpipe_from_source ON)
+ set(_mesa_lavapipe_enabled OFF)
+-if(_mesa_llvmpipe_from_source AND NOT ARM64EC_RUNTIME)
++if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
+     set(_mesa_lavapipe_enabled ON)
+ endif()
+-if(_mesa_llvmpipe_from_source)
+-    set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
+-    if(MESA_LLVM_ROOT)
+-        get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
+-    else()
+-        set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
+-    endif()
++set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
++if(MESA_LLVM_ROOT)
++    get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
++else()
++    set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
++endif()
++list(APPEND _mesa_features
++    -DMESA_LLVMPIPE:BOOL=ON
++    -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
++    -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
++if(_mesa_lavapipe_enabled)
+     list(APPEND _mesa_features
+-        -DMESA_LLVMPIPE:BOOL=ON
+-        -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
+-        -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX}
+         -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
+-    if(_mesa_lavapipe_enabled)
+-        find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+-        if(NOT MESA_GLSLANG_VALIDATOR)
+-            message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
+-        endif()
+-        list(APPEND _mesa_features -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
++    find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
++    if(NOT MESA_GLSLANG_VALIDATOR)
++        message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
+     endif()
+-elseif(NOT ARCH STREQUAL "i386" AND
+-       EXISTS "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install/lib/cmake/llvm/LLVMConfig.cmake")
+-    list(APPEND _mesa_features
+-        -DMESA_LLVMPIPE:BOOL=ON
+-        -DMESA_LAVAPIPE:BOOL=OFF
+-        -DMESA_LLVM_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install)
+-else()
+-    list(APPEND _mesa_features
+-        -DMESA_LLVMPIPE:BOOL=OFF
+-        -DMESA_LAVAPIPE:BOOL=OFF)
++    list(APPEND _mesa_features -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
+ endif()
+ 
+ include("${REACTOS_SOURCE_DIR}/submodules/mesa-cmake.cmake")
+@@ -277,12 +263,8 @@ function(mesa_stage_dll _target _dll _stage_dir)
+     set(_mesa_stage "${_stage}" PARENT_SCOPE)
+ endfunction()
+ 
+-if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
+-    mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
+-else()
+-    mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd")
+-endif()
+-if(NOT (ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE))
++mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
++if(NOT _mesa_lavapipe_enabled)
+     add_optional_registry_inf(INF mesa-gallium.inf REQUIRES "${_mesa_stage}")
+ endif()
+ if(_mesa_softgpu_d3d)
+diff --git a/sdk/cmake/arm64ec.cmake b/sdk/cmake/arm64ec.cmake
+index 61f814718be..b2c46c6b60f 100644
+--- a/sdk/cmake/arm64ec.cmake
++++ b/sdk/cmake/arm64ec.cmake
+@@ -114,15 +114,9 @@ set(_arm64ec_cmake_args
+     ${_fex_common_cmake_args})
+ 
+ if(TARGET mesa_gallium)
+-    set(_arm64ec_llvmpipe_from_source OFF)
+-    if(ENABLE_MESA_LLVMPIPE AND
+-       (MESA_LLVMPIPE_FROM_SOURCE OR MESA_ARM64EC_LLVM_ROOT OR
+-        EXISTS "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install/lib/cmake/llvm/LLVMConfig.cmake"))
+-        set(_arm64ec_llvmpipe_from_source ON)
+-    endif()
+     list(APPEND _arm64ec_cmake_args
+-        -DENABLE_MESA_LLVMPIPE:BOOL=${ENABLE_MESA_LLVMPIPE}
+-        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${_arm64ec_llvmpipe_from_source}
++        -DENABLE_MESA_LLVMPIPE:BOOL=ON
++        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=ON
+         -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
+         -DMESA_LLVM_ROOT:PATH=${MESA_ARM64EC_LLVM_ROOT}
+         -DMESA_LLVM_LICENSE_FILE:FILEPATH=${MESA_ARM64EC_LLVM_LICENSE_FILE}
+diff --git a/sdk/cmake/config.cmake b/sdk/cmake/config.cmake
+index 2cfd36b4dbd..647850221df 100644
+--- a/sdk/cmake/config.cmake
++++ b/sdk/cmake/config.cmake
+@@ -258,6 +258,12 @@ cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
+                        "Build the Mesa Gallium OpenGL ICD from source" ON
+                        "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+ unset(ENABLE_MESA_SOFTPIPE CACHE)
++if(MESA_GALLIUM_FROM_SOURCE)
++    set(ENABLE_MESA_LLVMPIPE ON CACHE BOOL
++        "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." FORCE)
++    set(MESA_LLVMPIPE_FROM_SOURCE ON CACHE BOOL
++        "Build LLVM and LLVMpipe into mesa_gallium.dll instead of using the LiberNT release payload." FORCE)
++endif()
+ 
+ cmake_dependent_option(ENABLE_FFMPEG
+                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
+diff --git a/sdk/cmake/wow64.cmake b/sdk/cmake/wow64.cmake
+index de3863637f2..2ee259586f6 100644
+--- a/sdk/cmake/wow64.cmake
++++ b/sdk/cmake/wow64.cmake
+@@ -220,6 +220,8 @@ else()
+ endif()
+ if(WOW64_I386_MESA_FILE)
+     list(APPEND _wow64_i386_cmake_args
++        -DENABLE_MESA_LLVMPIPE:BOOL=ON
++        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=ON
+         -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
+         -DMESA_BISON:FILEPATH=${MESA_BISON}
+         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
+diff --git a/submodules/CMakeLists.txt b/submodules/CMakeLists.txt
+index 75f7c0ca02f..0549416db9d 100644
+--- a/submodules/CMakeLists.txt
++++ b/submodules/CMakeLists.txt
+@@ -6,9 +6,9 @@ if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC)
+ endif()
+ set(FEX_ARM64EC_AVAILABLE "${FEX_ARM64EC_AVAILABLE}" PARENT_SCOPE)
+ 
+-if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
++if(TARGET mesa_gallium AND ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
+     include(mesa-llvmpipe.cmake)
+-elseif(ENABLE_MESA_LLVMPIPE)
++elseif(ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE)
+     include(mesa-llvmpipe-payload.cmake)
+ endif()
+ 
+diff --git a/submodules/mesa-llvmpipe.cmake b/submodules/mesa-llvmpipe.cmake
+index 22ecf469f68..84d14bc14e1 100644
+--- a/submodules/mesa-llvmpipe.cmake
++++ b/submodules/mesa-llvmpipe.cmake
+@@ -8,8 +8,8 @@ endif()
+ if(CMAKE_VERSION VERSION_LESS 3.24)
+     message(FATAL_ERROR "The optional Mesa LLVMpipe build requires CMake 3.24 or newer.")
+ endif()
+-if(NOT ARCH MATCHES "^(amd64|arm64)$")
+-    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64 or arm64 ReactOS target.")
++if(NOT ARCH MATCHES "^(amd64|arm64|i386|riscv64)$")
++    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64, arm64, i386 or riscv64 ReactOS target.")
+ endif()
+ if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
+     message(FATAL_ERROR "Mesa LLVMpipe requires the RosBE Clang toolchain.")
+@@ -32,6 +32,14 @@ if(ARCH STREQUAL "amd64")
+     set(MESA_CPU x86_64)
+     set(MESA_LLVM_TARGET X86)
+     set(MESA_ARCH_FLAGS -mlong-double-64)
++elseif(ARCH STREQUAL "i386")
++    set(MESA_CPU i686)
++    set(MESA_LLVM_TARGET X86)
++    set(MESA_ARCH_FLAGS -mlong-double-64)
++elseif(ARCH STREQUAL "riscv64")
++    set(MESA_CPU riscv64)
++    set(MESA_LLVM_TARGET RISCV)
++    set(MESA_ARCH_FLAGS -march=${OARCH} -mabi=lp64 -mcmodel=medany -mno-relax)
+ else()
+     set(MESA_CPU aarch64)
+     set(MESA_LLVM_TARGET AArch64)
+@@ -39,6 +47,9 @@ endif()
+ if(ARM64EC_RUNTIME)
+     set(MESA_SDK_ARCH arm64ec)
+     set(MESA_TRIPLE arm64ec-w64-mingw32)
++elseif(ARCH STREQUAL "i386")
++    set(MESA_SDK_ARCH i386)
++    set(MESA_TRIPLE i686-w64-mingw32)
+ else()
+     set(MESA_SDK_ARCH ${MESA_CPU})
+     set(MESA_TRIPLE "${MESA_CPU}-w64-mingw32")
+@@ -78,6 +89,8 @@ set(_mesa_sdk_targets
+     libshell32 libole32 liboleaut32 uuid libcomdlg32 libadvapi32 libcfgmgr32 libpsapi libws2_32)
+ if(ARM64EC_RUNTIME)
+     list(APPEND _mesa_sdk_targets chpe)
++elseif(ARCH STREQUAL "arm64")
++    list(APPEND _mesa_sdk_targets setjmp loadconfig)
+ endif()
+ export_sdk_libraries(mesa_llvmpipe_sdk_libs "${MESA_SDK_LIBDIR}"
+     LIBRARIES ${_mesa_sdk_targets}
+@@ -186,6 +199,11 @@ else()
+     set(_mesa_llvm_dependency mesa-llvm)
+ endif()
+ 
++if(NOT ((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME))
++    message(STATUS "Modern Mesa: LLVMpipe ${MESA_CPU}, source ${MESA_SOURCE_DIR}, Windows LLVM ${MESA_LLVM_PREFIX}")
++    return()
++endif()
++
+ # Keep the loader and headers on the same release as Mesa's Vulkan API files.
+ ExternalProject_Add(vulkan-headers-build
+     EXCLUDE_FROM_ALL TRUE
+-- 
+2.54.0 (Apple Git-157)
+

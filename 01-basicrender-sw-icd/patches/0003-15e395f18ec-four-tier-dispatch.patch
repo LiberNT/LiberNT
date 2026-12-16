@@ -1,0 +1,4727 @@
+From 15e395f18ecb5ee21ad47195c663714f48836bdc Mon Sep 17 00:00:00 2001
+From: Earzu Chan <contact@earzuchan.me>
+Date: Thu, 3 Dec 2026 21:59:52 +0800
+Subject: [PATCH] [DIRECTX] Implement four-tier driver dispatch and decouple
+ D3D12 backends
+
+Problem:
+d3d12.dll previously linked the vkd3d Vulkan runtime statically and routed software D3D12 through vkd3d -> Lavapipe, inflating memory usage and violating the single-hop Tier 4 software rendering policy. Hardware adapters missing native D3D11, OpenGL, or Vulkan drivers also lacked unified Tier 2 (On12) and Tier 3 (OnVk) bridges with anti-loop protection.
+
+Why:
+Each graphics API must follow strict Tier 1 (native) -> Tier 2 (native DX12 bridge) -> Tier 3 (native Vulkan bridge) -> Tier 4 (BasicRender llvmpipe direct) priority without ever bridging a software adapter or forming On12 <-> OnVk loops.
+
+How:
+Split vkd3d into vkd3d_shader_core (zero Vulkan references) and vkd3d (Vulkan runtime), converting d3d12.dll into a pure WDDM frontend that dynamically loads Tier 3 d3d12vk.dll only for hardware adapters without a native DX12 UMD and rejects CPU/Dozen physical devices. Register Mesa's new Tier 4 softgpud3d12.dll as BasicRender UserModeDriverName[3]/Wow[3] (with dxgkrnl hot-update fallback) and fix Native12SwapChain::ForeignAdapter() for zero-copy DWM cross-adapter composition. Wire Tier 2 d3d10d3d12.dll and multi-arch FL11_0 d3d10zink.dll in d3d11/native.cpp, package Mesa Dozen (vulkan_dzn.dll + dzn_icd.json + dozen-vulkan.inf) with 3-tier discovery in vulkan-1/loader.c, and add Win11-aligned d3d12_apitest tier_dispatch verifying 64-bit/WoW64 software D3D12 isolation and bridge anti-loop guards.
+---
+ dll/directx/wine/CMakeLists.txt               |   1 +
+ dll/directx/wine/d3d11/native.cpp             | 186 +++-
+ dll/directx/wine/d3d12/CMakeLists.txt         |   4 +-
+ dll/directx/wine/d3d12/d3d12_main.c           | 181 ++--
+ dll/directx/wine/d3d12/native12_swapchain.cpp |  26 +-
+ dll/directx/wine/d3d12vk/CMakeLists.txt       |  17 +
+ dll/directx/wine/d3d12vk/d3d12vk.spec         |   1 +
+ dll/directx/wine/d3d12vk/d3d12vk_main.c       | 122 +++
+ dll/opengl/mesa_gallium/CMakeLists.txt        |  74 +-
+ dll/opengl/mesa_gallium/dozen-vulkan.inf      |   6 +
+ dll/win32/vulkan-1/loader.c                   | 115 ++-
+ drivers/directx/dxgkrnl/d3dkmt.c              |  10 +
+ drivers/directx/softgpu/softgpu_root_reg.inf  |  12 +-
+ .../rostests/apitests/d3d12/CMakeLists.txt    |   1 +
+ modules/rostests/apitests/d3d12/testlist.c    |   2 +
+ .../rostests/apitests/d3d12/tier_dispatch.cpp | 278 ++++++
+ sdk/cmake/arm64ec.cmake                       |  22 +-
+ sdk/cmake/compat_runtime_targets.cmake        |   1 +
+ sdk/cmake/wow64.cmake                         |  10 +
+ sdk/include/libernt/dll/directx/d3d12vk.h     |  23 +
+ sdk/lib/3rdparty/vkd3d/CMakeLists.txt         |  52 +-
+ sdk/lib/3rdparty/vkd3d/libs/vkd3d/device.c    | 919 ++----------------
+ .../3rdparty/vkd3d/libs/vkd3d/private_store.c | 157 +++
+ .../vkd3d/libs/vkd3d/root_signature.c         | 460 +++++++++
+ .../3rdparty/vkd3d/libs/vkd3d/shader_cache.c  | 830 ++++++++++++++++
+ sdk/lib/3rdparty/vkd3d/libs/vkd3d/utils.c     | 138 ---
+ .../3rdparty/vkd3d/libs/vkd3d/vkd3d_main.c    | 441 ---------
+ 27 files changed, 2501 insertions(+), 1588 deletions(-)
+ create mode 100644 dll/directx/wine/d3d12vk/CMakeLists.txt
+ create mode 100644 dll/directx/wine/d3d12vk/d3d12vk.spec
+ create mode 100644 dll/directx/wine/d3d12vk/d3d12vk_main.c
+ create mode 100644 dll/opengl/mesa_gallium/dozen-vulkan.inf
+ create mode 100644 modules/rostests/apitests/d3d12/tier_dispatch.cpp
+ create mode 100644 sdk/include/libernt/dll/directx/d3d12vk.h
+ create mode 100644 sdk/lib/3rdparty/vkd3d/libs/vkd3d/private_store.c
+ create mode 100644 sdk/lib/3rdparty/vkd3d/libs/vkd3d/root_signature.c
+ create mode 100644 sdk/lib/3rdparty/vkd3d/libs/vkd3d/shader_cache.c
+
+diff --git a/dll/directx/wine/CMakeLists.txt b/dll/directx/wine/CMakeLists.txt
+index 367862c3130..7b29bd2fdff 100644
+--- a/dll/directx/wine/CMakeLists.txt
++++ b/dll/directx/wine/CMakeLists.txt
+@@ -14,6 +14,7 @@ add_subdirectory(d3d10_1)
+ add_subdirectory(d3d10core)
+ add_subdirectory(d3d11)
+ add_subdirectory(d3d12)
++add_subdirectory(d3d12vk)
+ add_subdirectory(d3dcompiler_39)
+ add_subdirectory(d3dcompiler_43)
+ add_subdirectory(d3dcompiler_47)
+diff --git a/dll/directx/wine/d3d11/native.cpp b/dll/directx/wine/d3d11/native.cpp
+index f900b2b6a8a..5d49f089015 100644
+--- a/dll/directx/wine/d3d11/native.cpp
++++ b/dll/directx/wine/d3d11/native.cpp
+@@ -2254,6 +2254,173 @@ HRESULT NativeDevice::InitializeDefaultStates()
+             default_sampler, runtime_sampler, functions.pfnCalcPrivateSamplerSize, functions.pfnCreateSampler);
+ }
+ 
++static bool d3d11_umd_is_bridge_or_software(const WCHAR *path)
++{
++    const WCHAR *base = path;
++    if (!path || !path[0])
++        return true;
++    for (const WCHAR *p = path; *p; ++p)
++    {
++        if (*p == L'\\' || *p == L'/')
++            base = p + 1;
++    }
++    return !_wcsicmp(base, L"d3d12vk.dll")
++            || !_wcsicmp(base, L"softgpud3d12.dll")
++            || !_wcsicmp(base, L"d3d10warp.dll");
++}
++
++static bool d3d11_vk_manifest_is_bridge_or_software(const WCHAR *path)
++{
++    const WCHAR *base = path;
++    if (!path || !path[0])
++        return true;
++    for (const WCHAR *p = path; *p; ++p)
++    {
++        if (*p == L'\\' || *p == L'/')
++            base = p + 1;
++    }
++    return !_wcsicmp(base, L"lvp_icd.json")
++            || !_wcsicmp(base, L"dzn_icd.json");
++}
++
++static bool d3d11_adapter_has_native_dx12_umd(D3DKMT_HANDLE km_adapter)
++{
++    D3DKMT_UMDFILENAMEINFO name = {};
++    D3DKMT_QUERYADAPTERINFO query = {};
++    name.Version = KMTUMDVERSION_DX12;
++    query.hAdapter = km_adapter;
++    query.Type = KMTQAITYPE_UMDRIVERNAME;
++    query.pPrivateDriverData = &name;
++    query.PrivateDriverDataSize = sizeof(name);
++    if (D3DKMTQueryAdapterInfo(&query) < 0)
++        return false;
++    name.UmdFileName[MAX_PATH - 1] = 0;
++    return !d3d11_umd_is_bridge_or_software(name.UmdFileName);
++}
++
++static bool d3d11_adapter_has_native_vulkan_icd(D3DKMT_HANDLE km_adapter)
++{
++    const WCHAR *value_name = L"VulkanDriverName";
++    BOOL wow64 = FALSE;
++    if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &wow64) && wow64)
++        value_name = L"VulkanDriverNameWow";
++
++    static const UINT value_types[] = { REG_MULTI_SZ, REG_SZ };
++    for (UINT ti = 0; ti < ARRAY_SIZE(value_types); ++ti)
++    {
++        SIZE_T buf_size = sizeof(D3DDDI_QUERYREGISTRY_INFO) + 1024 * sizeof(WCHAR);
++        D3DDDI_QUERYREGISTRY_INFO *info = static_cast<D3DDDI_QUERYREGISTRY_INFO *>(
++                HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size));
++        if (!info)
++            return false;
++
++        info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
++        info->ValueType = value_types[ti];
++        wcsncpy(info->ValueName, value_name, ARRAY_SIZE(info->ValueName) - 1);
++
++        D3DKMT_QUERYADAPTERINFO query = {};
++        query.hAdapter = km_adapter;
++        query.Type = KMTQAITYPE_QUERYREGISTRY;
++        query.pPrivateDriverData = info;
++        query.PrivateDriverDataSize = static_cast<UINT>(buf_size);
++
++        bool found = false;
++        if (D3DKMTQueryAdapterInfo(&query) >= 0 &&
++                info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS &&
++                info->OutputValueSize >= sizeof(WCHAR))
++        {
++            SIZE_T max_chars = (buf_size - FIELD_OFFSET(D3DDDI_QUERYREGISTRY_INFO, OutputString)) / sizeof(WCHAR);
++            SIZE_T chars = info->OutputValueSize / sizeof(WCHAR);
++            if (chars >= max_chars)
++                chars = max_chars ? max_chars - 1 : 0;
++            info->OutputString[chars] = 0;
++            for (const WCHAR *p = info->OutputString; *p; p += wcslen(p) + 1)
++            {
++                if (!d3d11_vk_manifest_is_bridge_or_software(p))
++                {
++                    found = true;
++                    break;
++                }
++                if (value_types[ti] == REG_SZ)
++                    break;
++            }
++        }
++        HeapFree(GetProcessHeap(), 0, info);
++        if (found)
++            return true;
++    }
++    return false;
++}
++
++static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out)
++{
++    DWORD load_flags = 0;
++    if ((path[0] == L'\\' && path[1] == L'\\')
++            || (path[0] && path[1] == L':' && path[2] == L'\\'))
++        load_flags = LOAD_WITH_ALTERED_SEARCH_PATH;
++    HMODULE mod = LoadLibraryExW(path, NULL, load_flags);
++    if (!mod)
++        return NULL;
++    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
++            GetProcAddress(mod, "OpenAdapter10_2"));
++    if (!fn)
++    {
++        FreeLibrary(mod);
++        return NULL;
++    }
++    *open_out = fn;
++    return mod;
++}
++
++static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_render,
++        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out,
++        WCHAR umd_name_out[MAX_PATH])
++{
++    D3DKMT_UMDFILENAMEINFO name = {};
++    name.Version = KMTUMDVERSION_DX11;
++    D3DKMT_QUERYADAPTERINFO query = {};
++    query.hAdapter = km_adapter;
++    query.Type = KMTQAITYPE_UMDRIVERNAME;
++    query.pPrivateDriverData = &name;
++    query.PrivateDriverDataSize = sizeof(name);
++    if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
++    {
++        name.UmdFileName[MAX_PATH - 1] = 0;
++        *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out);
++        if (*umd_out)
++        {
++            wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
++            umd_name_out[MAX_PATH - 1] = 0;
++            return S_OK;
++        }
++    }
++
++    if (software_render)
++        return DXGI_ERROR_UNSUPPORTED;
++
++    if (d3d11_adapter_has_native_dx12_umd(km_adapter))
++    {
++        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out);
++        if (*umd_out)
++        {
++            wcscpy(umd_name_out, L"d3d10d3d12.dll");
++            return S_OK;
++        }
++    }
++
++    if (d3d11_adapter_has_native_vulkan_icd(km_adapter))
++    {
++        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out);
++        if (*umd_out)
++        {
++            wcscpy(umd_name_out, L"d3d10zink.dll");
++            return S_OK;
++        }
++    }
++
++    return DXGI_ERROR_UNSUPPORTED;
++}
++
+ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_flags,
+         const D3D_FEATURE_LEVEL *levels, UINT count)
+ {
+@@ -2293,23 +2460,10 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
+     open.AdapterLuid = adapter_luid;
+     if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
+     km_adapter = open.hAdapter;
++    PFND3D10DDI_OPENADAPTER open_adapter = NULL;
+     D3DKMT_UMDFILENAMEINFO name = {};
+-    name.Version = KMTUMDVERSION_DX11;
+-    D3DKMT_QUERYADAPTERINFO query = {};
+-    query.hAdapter = km_adapter;
+-    query.Type = KMTQAITYPE_UMDRIVERNAME;
+-    query.pPrivateDriverData = &name;
+-    query.PrivateDriverDataSize = sizeof(name);
+-    if (D3DKMTQueryAdapterInfo(&query) < 0 || !name.UmdFileName[0]) return DXGI_ERROR_UNSUPPORTED;
+-    name.UmdFileName[MAX_PATH - 1] = 0;
+-    DWORD load_flags = 0;
+-    if ((name.UmdFileName[0] == '\\' && name.UmdFileName[1] == '\\')
+-            || (name.UmdFileName[0] && name.UmdFileName[1] == ':' && name.UmdFileName[2] == '\\'))
+-        load_flags = LOAD_WITH_ALTERED_SEARCH_PATH;
+-    umd = LoadLibraryExW(name.UmdFileName, NULL, load_flags);
+-    if (!umd) return DXGI_ERROR_UNSUPPORTED;
+-    PFND3D10DDI_OPENADAPTER open_adapter = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(GetProcAddress(umd, "OpenAdapter10_2"));
+-    if (!open_adapter) return DXGI_ERROR_UNSUPPORTED;
++    if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
++        return hr;
+     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
+     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
+     D3D10DDIARG_OPENADAPTER args = {};
+diff --git a/dll/directx/wine/d3d12/CMakeLists.txt b/dll/directx/wine/d3d12/CMakeLists.txt
+index b6319677824..9b3729373f4 100644
+--- a/dll/directx/wine/d3d12/CMakeLists.txt
++++ b/dll/directx/wine/d3d12/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ # PROJECT:     ReactOS Direct3D 12
+ # LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+-# PURPOSE:     Build the vkd3d-backed Direct3D 12 frontend
++# PURPOSE:     Build the Direct3D 12 runtime frontend over the WDDM user-mode drivers
+ # COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
+ 
+ spec2def(d3d12.dll d3d12.spec ADD_IMPORTLIB)
+@@ -39,7 +39,7 @@ if(REACTOS_USE_WDDM)
+     target_compile_definitions(d3d12 PRIVATE REACTOS_D3D12_NATIVE_UMD __WINESRC__)
+     target_link_libraries(d3d12 cpprt)
+ endif()
+-target_link_libraries(d3d12 vkd3d dx10guid uuid wine)
++target_link_libraries(d3d12 vkd3d_shader_core dx10guid uuid wine)
+ if(REACTOS_USE_WDDM)
+     add_importlibs(d3d12 win32u)
+ endif()
+diff --git a/dll/directx/wine/d3d12/d3d12_main.c b/dll/directx/wine/d3d12/d3d12_main.c
+index 8f21fcd9ecb..7848bef0cfa 100644
+--- a/dll/directx/wine/d3d12/d3d12_main.c
++++ b/dll/directx/wine/d3d12/d3d12_main.c
+@@ -23,6 +23,7 @@
+ #include <d3d12.h>
+ #include <dxgi.h>
+ #include <vkd3d.h>
++#include <dll/directx/d3d12vk.h>
+ 
+ #ifdef REACTOS_D3D12_NATIVE_UMD
+ HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
+@@ -31,131 +32,100 @@ HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_
+ #endif
+ 
+ static HRESULT
+-d3d12_signal_event(HANDLE event)
+-{
+-    return SetEvent(event) ? S_OK : E_FAIL;
+-}
+-
+-static HRESULT
+-d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter, LUID *luid)
++d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter)
+ {
+     IDXGIFactory1 *factory;
+-    DXGI_ADAPTER_DESC desc;
+     HRESULT hr;
+ 
+     *dxgi_adapter = NULL;
+     if (adapter)
+-    {
+-        hr = IUnknown_QueryInterface(adapter, &IID_IDXGIAdapter, (void **)dxgi_adapter);
+-    }
+-    else
+-    {
+-        if (FAILED(hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory)))
+-            return hr;
+-        hr = IDXGIFactory1_EnumAdapters(factory, 0, dxgi_adapter);
+-        IDXGIFactory1_Release(factory);
+-    }
+-    if (FAILED(hr))
+-        return hr;
++        return IUnknown_QueryInterface(adapter, &IID_IDXGIAdapter, (void **)dxgi_adapter);
+ 
+-    if (FAILED(hr = IDXGIAdapter_GetDesc(*dxgi_adapter, &desc)))
+-    {
+-        IDXGIAdapter_Release(*dxgi_adapter);
+-        *dxgi_adapter = NULL;
++    if (FAILED(hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory)))
+         return hr;
+-    }
+-    *luid = desc.AdapterLuid;
+-    return S_OK;
++    hr = IDXGIFactory1_EnumAdapters(factory, 0, dxgi_adapter);
++    IDXGIFactory1_Release(factory);
++    return hr;
++}
++
++static PFN_D3D12VK_CREATE_DEVICE d3d12_bridge_create_device;
++static INIT_ONCE d3d12_bridge_once = INIT_ONCE_STATIC_INIT;
++
++static BOOL CALLBACK
++d3d12_load_bridge(INIT_ONCE *once, void *param, void **context)
++{
++    HMODULE module;
++
++    if (!(module = LoadLibraryW(D3D12VK_DLL_NAME)))
++        return TRUE;
++    d3d12_bridge_create_device = (PFN_D3D12VK_CREATE_DEVICE)GetProcAddress(module, D3D12VK_CREATE_DEVICE_NAME);
++    if (!d3d12_bridge_create_device)
++        FreeLibrary(module);
++    return TRUE;
+ }
+ 
++/* Tier 3: a hardware adapter without a native D3D12 driver runs D3D12 on its own Vulkan driver.
++ * Software adapters never take it: they carry their own D3D12 driver. */
+ static HRESULT
+-d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
+-        const struct vkd3d_device_configuration_info *configuration, REFIID iid, void **device)
++d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
++        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
++        REFIID iid, void **device)
+ {
+-    static const char * const instance_extensions[] =
+-    {
+-        VK_KHR_SURFACE_EXTENSION_NAME,
+-        "VK_KHR_win32_surface",
+-    };
+-    static const char * const device_extensions[] =
+-    {
+-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+-        "VK_EXT_external_memory_host",
+-    };
+-    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
+-    struct vkd3d_optional_device_extensions_info optional_device_extensions_info;
+-    struct vkd3d_device_configuration_info device_configuration;
+-    struct vkd3d_instance_create_info instance_create_info;
+-    struct vkd3d_device_create_info device_create_info;
+-    struct vkd3d_application_info application_info;
+     IDXGIAdapter *dxgi_adapter;
+-    LUID luid;
++    IDXGIAdapter1 *adapter1;
++    DXGI_ADAPTER_DESC1 desc;
+     HRESULT hr;
+ 
+-    if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter, &luid)))
++    if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter)))
+         return hr;
+-
+-    memset(&application_info, 0, sizeof(application_info));
+-    application_info.type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
+-    application_info.api_version = VKD3D_API_VERSION_1_2;
+-
+-    memset(&optional_instance_extensions_info, 0, sizeof(optional_instance_extensions_info));
+-    optional_instance_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
+-    optional_instance_extensions_info.next = &application_info;
+-    optional_instance_extensions_info.extensions = instance_extensions;
+-    optional_instance_extensions_info.extension_count = ARRAYSIZE(instance_extensions);
+-
+-    memset(&instance_create_info, 0, sizeof(instance_create_info));
+-    instance_create_info.type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+-    instance_create_info.next = &optional_instance_extensions_info;
+-    instance_create_info.pfn_signal_event = d3d12_signal_event;
+-    instance_create_info.wchar_size = sizeof(WCHAR);
+-
+-    memset(&optional_device_extensions_info, 0, sizeof(optional_device_extensions_info));
+-    optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
+-    optional_device_extensions_info.extensions = device_extensions;
+-    optional_device_extensions_info.extension_count = ARRAYSIZE(device_extensions);
+-
+-    memset(&device_create_info, 0, sizeof(device_create_info));
+-    device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+-    device_create_info.next = &optional_device_extensions_info;
+-    device_create_info.minimum_feature_level = minimum_feature_level;
+-    device_create_info.instance_create_info = &instance_create_info;
+-    device_create_info.parent = (IUnknown *)dxgi_adapter;
+-    device_create_info.adapter_luid = luid;
+-    if (configuration)
++    if (SUCCEEDED(hr = IDXGIAdapter_QueryInterface(dxgi_adapter, &IID_IDXGIAdapter1, (void **)&adapter1)))
+     {
+-        device_configuration = *configuration;
+-        device_configuration.next = device_create_info.next;
+-        device_create_info.next = &device_configuration;
++        hr = IDXGIAdapter1_GetDesc1(adapter1, &desc);
++        IDXGIAdapter1_Release(adapter1);
++    }
++    if (SUCCEEDED(hr) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
++        hr = DXGI_ERROR_UNSUPPORTED;
++    if (SUCCEEDED(hr))
++    {
++        InitOnceExecuteOnce(&d3d12_bridge_once, d3d12_load_bridge, NULL, NULL);
++        hr = d3d12_bridge_create_device
++                ? d3d12_bridge_create_device(dxgi_adapter, minimum_feature_level, independent, auto_breadcrumbs,
++                        page_fault, configuration_flags, iid, device)
++                : DXGI_ERROR_UNSUPPORTED;
+     }
+-
+-    hr = vkd3d_create_device(&device_create_info, iid, device);
+     IDXGIAdapter_Release(dxgi_adapter);
+     return hr;
+ }
+ 
++void d3d12_dred_enablement(D3D12_DRED_ENABLEMENT *auto_breadcrumbs, D3D12_DRED_ENABLEMENT *page_fault);
++UINT d3d12_device_configuration_flags(void);
++
+ static HRESULT
+-d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
+-        const struct vkd3d_device_configuration_info *configuration, UINT factory_flags, REFIID iid, void **device)
++d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
++        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
++        UINT factory_flags, REFIID iid, void **device)
+ {
+ #ifdef REACTOS_D3D12_NATIVE_UMD
+-    HRESULT hr = configuration
+-            ? d3d12_native_create_device(adapter, minimum_feature_level, TRUE, factory_flags, configuration->dred_auto_breadcrumbs,
+-                    configuration->dred_page_fault, configuration->configuration_flags, iid, device)
+-            : d3d12_native_create_device(adapter, minimum_feature_level, FALSE, 0, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
+-                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device);
++    HRESULT hr = d3d12_native_create_device(adapter, minimum_feature_level, independent, factory_flags,
++            auto_breadcrumbs, page_fault, configuration_flags, iid, device);
+ 
+     if (hr != DXGI_ERROR_UNSUPPORTED)
+         return hr;
+ #endif
+-    return d3d12_create_vkd3d_device(adapter, minimum_feature_level, configuration, iid, device);
++    if (!independent)
++    {
++        d3d12_dred_enablement(&auto_breadcrumbs, &page_fault);
++        configuration_flags = d3d12_device_configuration_flags();
++    }
++    return d3d12_create_bridge_device(adapter, minimum_feature_level, independent, auto_breadcrumbs, page_fault,
++            configuration_flags, iid, device);
+ }
+ 
+ HRESULT WINAPI
+ d3d12_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, REFIID iid, void **device)
+ {
+-    return d3d12_create_configured_device(adapter, minimum_feature_level, NULL, 0, iid, device);
++    return d3d12_create_configured_device(adapter, minimum_feature_level, FALSE, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
++            D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, 0, iid, device);
+ }
+ 
+ struct d3d12_dred_state
+@@ -197,12 +167,6 @@ UINT d3d12_device_configuration_flags(void)
+     return d3d12_dred_flags(&d3d12_dred);
+ }
+ 
+-static void d3d12_dred_update(void)
+-{
+-    vkd3d_set_dred_enablement(d3d12_dred.auto_breadcrumbs, d3d12_dred.page_fault);
+-    vkd3d_set_device_configuration_flags(d3d12_device_configuration_flags());
+-}
+-
+ struct d3d12_dred_settings
+ {
+     ID3D12DeviceRemovedExtendedDataSettings2 ID3D12DeviceRemovedExtendedDataSettings2_iface;
+@@ -211,12 +175,6 @@ struct d3d12_dred_settings
+     IUnknown *owner;
+ };
+ 
+-static void d3d12_dred_settings_changed(struct d3d12_dred_settings *settings)
+-{
+-    if (settings->state == &d3d12_dred)
+-        d3d12_dred_update();
+-}
+-
+ static struct d3d12_dred_settings *impl_from_ID3D12DeviceRemovedExtendedDataSettings2(
+         ID3D12DeviceRemovedExtendedDataSettings2 *iface)
+ {
+@@ -271,7 +229,6 @@ d3d12_dred_settings_SetAutoBreadcrumbsEnablement(ID3D12DeviceRemovedExtendedData
+     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
+ 
+     InterlockedExchange(&settings->state->auto_breadcrumbs, enablement);
+-    d3d12_dred_settings_changed(settings);
+ }
+ 
+ static void STDMETHODCALLTYPE
+@@ -281,7 +238,6 @@ d3d12_dred_settings_SetPageFaultEnablement(ID3D12DeviceRemovedExtendedDataSettin
+     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
+ 
+     InterlockedExchange(&settings->state->page_fault, enablement);
+-    d3d12_dred_settings_changed(settings);
+ }
+ 
+ static void STDMETHODCALLTYPE
+@@ -291,7 +247,6 @@ d3d12_dred_settings_SetWatsonDumpEnablement(ID3D12DeviceRemovedExtendedDataSetti
+     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
+ 
+     InterlockedExchange(&settings->state->watson_dump, enablement);
+-    d3d12_dred_settings_changed(settings);
+ }
+ 
+ static void STDMETHODCALLTYPE
+@@ -301,7 +256,6 @@ d3d12_dred_settings_SetBreadcrumbContextEnablement(ID3D12DeviceRemovedExtendedDa
+     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
+ 
+     InterlockedExchange(&settings->state->breadcrumb_context, enablement);
+-    d3d12_dred_settings_changed(settings);
+ }
+ 
+ static void STDMETHODCALLTYPE
+@@ -310,7 +264,6 @@ d3d12_dred_settings_UseMarkersOnlyAutoBreadcrumbs(ID3D12DeviceRemovedExtendedDat
+     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
+ 
+     InterlockedExchange(&settings->state->markers_only, markers_only);
+-    d3d12_dred_settings_changed(settings);
+ }
+ 
+ static const ID3D12DeviceRemovedExtendedDataSettings2Vtbl d3d12_dred_settings_vtbl =
+@@ -607,7 +560,6 @@ d3d12_device_factory_ApplyToGlobalState(ID3D12DeviceFactory *iface)
+     InterlockedExchange(&d3d12_dred.watson_dump, factory->dred.watson_dump);
+     InterlockedExchange(&d3d12_dred.breadcrumb_context, factory->dred.breadcrumb_context);
+     InterlockedExchange(&d3d12_dred.markers_only, factory->dred.markers_only);
+-    d3d12_dred_update();
+     return S_OK;
+ }
+ 
+@@ -658,14 +610,9 @@ d3d12_device_factory_CreateDevice(ID3D12DeviceFactory *iface, IUnknown *adapter,
+         REFIID iid, void **device)
+ {
+     struct d3d12_device_factory *factory = impl_from_ID3D12DeviceFactory(iface);
+-    struct vkd3d_device_configuration_info configuration;
+-
+-    memset(&configuration, 0, sizeof(configuration));
+-    configuration.type = VKD3D_STRUCTURE_TYPE_DEVICE_CONFIGURATION_INFO;
+-    configuration.dred_auto_breadcrumbs = factory->dred.auto_breadcrumbs;
+-    configuration.dred_page_fault = factory->dred.page_fault;
+-    configuration.configuration_flags = d3d12_dred_flags(&factory->dred);
+-    return d3d12_create_configured_device(adapter, feature_level, &configuration, factory->flags, iid, device);
++
++    return d3d12_create_configured_device(adapter, feature_level, TRUE, factory->dred.auto_breadcrumbs,
++            factory->dred.page_fault, d3d12_dred_flags(&factory->dred), factory->flags, iid, device);
+ }
+ 
+ static const ID3D12DeviceFactoryVtbl d3d12_device_factory_vtbl =
+diff --git a/dll/directx/wine/d3d12/native12_swapchain.cpp b/dll/directx/wine/d3d12/native12_swapchain.cpp
+index 2f4f0cb717f..1c607837c1f 100644
+--- a/dll/directx/wine/d3d12/native12_swapchain.cpp
++++ b/dll/directx/wine/d3d12/native12_swapchain.cpp
+@@ -979,11 +979,33 @@ bool Native12SwapChain::ForeignAdapter()
+     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+     lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+     if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
++    D3DKMT_ADAPTERTYPE display_type = {};
++    D3DKMT_QUERYADAPTERINFO query = {};
++    query.hAdapter = open.hAdapter;
++    query.Type = KMTQAITYPE_ADAPTERTYPE;
++    query.pPrivateDriverData = &display_type;
++    query.PrivateDriverDataSize = sizeof(display_type);
++    bool display_renders = D3DKMTQueryAdapterInfo(&query) >= 0 && display_type.RenderSupported != 0;
+     D3DKMT_CLOSEADAPTER close = {};
+     close.hAdapter = open.hAdapter;
+     D3DKMTCloseAdapter(&close);
+-    foreign = open.AdapterLuid.LowPart != adapter_desc.AdapterLuid.LowPart
+-            || open.AdapterLuid.HighPart != adapter_desc.AdapterLuid.HighPart;
++    if (open.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
++            && open.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart)
++        return false;
++    if (!display_renders && factory)
++    {
++        IDXGIAdapter *first_adapter = NULL;
++        DXGI_ADAPTER_DESC first_desc = {};
++        if (SUCCEEDED(factory->EnumAdapters(0, &first_adapter)))
++        {
++            bool same = SUCCEEDED(first_adapter->GetDesc(&first_desc))
++                    && first_desc.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
++                    && first_desc.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart;
++            first_adapter->Release();
++            if (same) return false;
++        }
++    }
++    foreign = true;
+     return foreign;
+ }
+ 
+diff --git a/dll/directx/wine/d3d12vk/CMakeLists.txt b/dll/directx/wine/d3d12vk/CMakeLists.txt
+new file mode 100644
+index 00000000000..63840bb7aa0
+--- /dev/null
++++ b/dll/directx/wine/d3d12vk/CMakeLists.txt
+@@ -0,0 +1,17 @@
++# PROJECT:     LiberNT Direct3D 12 runtime
++# LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
++# PURPOSE:     Build the Direct3D 12 on Vulkan bridge for adapters without a native D3D12 driver
++# COPYRIGHT:   Copyright 2026 Earzu Chan <contact@earzuchan.me>
++
++spec2def(d3d12vk.dll d3d12vk.spec)
++
++add_library(d3d12vk MODULE
++    d3d12vk_main.c
++    ${CMAKE_CURRENT_BINARY_DIR}/d3d12vk.def
++    ${CMAKE_CURRENT_BINARY_DIR}/d3d12vk_stubs.c)
++
++set_module_type(d3d12vk win32dll ENTRYPOINT 0)
++target_link_libraries(d3d12vk vkd3d dx10guid uuid wine)
++add_importlibs(d3d12vk dxgi user32 msvcrt kernel32 ntdll)
++add_dependencies(d3d12vk d3d_idl_headers wineheaders)
++add_cd_file(TARGET d3d12vk DESTINATION reactos/system32 FOR all)
+diff --git a/dll/directx/wine/d3d12vk/d3d12vk.spec b/dll/directx/wine/d3d12vk/d3d12vk.spec
+new file mode 100644
+index 00000000000..f9de35ab9dc
+--- /dev/null
++++ b/dll/directx/wine/d3d12vk/d3d12vk.spec
+@@ -0,0 +1 @@
++@ stdcall D3D12VkCreateDevice(ptr long long long long long ptr ptr)
+diff --git a/dll/directx/wine/d3d12vk/d3d12vk_main.c b/dll/directx/wine/d3d12vk/d3d12vk_main.c
+new file mode 100644
+index 00000000000..88e6d1f7cea
+--- /dev/null
++++ b/dll/directx/wine/d3d12vk/d3d12vk_main.c
+@@ -0,0 +1,122 @@
++/*
++ * Copyright 2018 Józef Kucia for CodeWeavers
++ * Copyright 2026 Earzu Chan <contact@earzuchan.me>
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#define COBJMACROS
++#include <windef.h>
++#include <winbase.h>
++#include <winerror.h>
++#include <d3d12.h>
++#include <dxgi1_6.h>
++#include <vkd3d.h>
++#include <assert.h>
++#include <dll/directx/d3d12vk.h>
++
++static HRESULT
++d3d12vk_signal_event(HANDLE event)
++{
++    return SetEvent(event) ? S_OK : E_FAIL;
++}
++
++HRESULT WINAPI
++D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
++        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
++        REFIID iid, void **device)
++{
++    static const char * const instance_extensions[] =
++    {
++        VK_KHR_SURFACE_EXTENSION_NAME,
++        "VK_KHR_win32_surface",
++    };
++    static const char * const device_extensions[] =
++    {
++        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
++        "VK_EXT_external_memory_host",
++    };
++    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
++    struct vkd3d_optional_device_extensions_info optional_device_extensions_info;
++    struct vkd3d_device_configuration_info device_configuration;
++    struct vkd3d_instance_create_info instance_create_info;
++    struct vkd3d_device_create_info device_create_info;
++    struct vkd3d_application_info application_info;
++    IDXGIAdapter1 *adapter1;
++    DXGI_ADAPTER_DESC1 desc;
++    HRESULT hr;
++
++    if (!adapter)
++        return E_INVALIDARG;
++    if (FAILED(hr = IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter1, (void **)&adapter1)))
++        return hr;
++    hr = IDXGIAdapter1_GetDesc1(adapter1, &desc);
++    IDXGIAdapter1_Release(adapter1);
++    if (FAILED(hr))
++        return hr;
++    /* The bridge never stacks on a software adapter: those run their own D3D12 driver. */
++    if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (!desc.AdapterLuid.LowPart && !desc.AdapterLuid.HighPart))
++        return DXGI_ERROR_UNSUPPORTED;
++
++    memset(&application_info, 0, sizeof(application_info));
++    application_info.type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
++    application_info.api_version = VKD3D_API_VERSION_1_2;
++
++    memset(&optional_instance_extensions_info, 0, sizeof(optional_instance_extensions_info));
++    optional_instance_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
++    optional_instance_extensions_info.next = &application_info;
++    optional_instance_extensions_info.extensions = instance_extensions;
++    optional_instance_extensions_info.extension_count = ARRAYSIZE(instance_extensions);
++
++    memset(&instance_create_info, 0, sizeof(instance_create_info));
++    instance_create_info.type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
++    instance_create_info.next = &optional_instance_extensions_info;
++    instance_create_info.pfn_signal_event = d3d12vk_signal_event;
++    instance_create_info.wchar_size = sizeof(WCHAR);
++
++    memset(&optional_device_extensions_info, 0, sizeof(optional_device_extensions_info));
++    optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
++    optional_device_extensions_info.extensions = device_extensions;
++    optional_device_extensions_info.extension_count = ARRAYSIZE(device_extensions);
++
++    memset(&device_create_info, 0, sizeof(device_create_info));
++    device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
++    device_create_info.next = &optional_device_extensions_info;
++    device_create_info.minimum_feature_level = minimum_feature_level;
++    device_create_info.instance_create_info = &instance_create_info;
++    device_create_info.parent = (IUnknown *)adapter;
++    device_create_info.adapter_luid = desc.AdapterLuid;
++    if (independent)
++    {
++        memset(&device_configuration, 0, sizeof(device_configuration));
++        device_configuration.type = VKD3D_STRUCTURE_TYPE_DEVICE_CONFIGURATION_INFO;
++        device_configuration.next = device_create_info.next;
++        device_configuration.dred_auto_breadcrumbs = auto_breadcrumbs;
++        device_configuration.dred_page_fault = page_fault;
++        device_configuration.configuration_flags = configuration_flags;
++        device_create_info.next = &device_configuration;
++    }
++    else
++    {
++        vkd3d_set_dred_enablement(auto_breadcrumbs, page_fault);
++        vkd3d_set_device_configuration_flags(configuration_flags);
++    }
++
++    /* vkd3d reports a Vulkan loader or instance it cannot create as E_FAIL */
++    if ((hr = vkd3d_create_device(&device_create_info, iid, device)) == E_FAIL)
++        hr = DXGI_ERROR_UNSUPPORTED;
++    assert(FAILED(hr) || !device || *device);
++    return hr;
++}
+diff --git a/dll/opengl/mesa_gallium/CMakeLists.txt b/dll/opengl/mesa_gallium/CMakeLists.txt
+index d143d9a7ce6..5ac9f7f6f79 100644
+--- a/dll/opengl/mesa_gallium/CMakeLists.txt
++++ b/dll/opengl/mesa_gallium/CMakeLists.txt
+@@ -54,9 +54,8 @@ elseif(ARCH STREQUAL "riscv64")
+             -DCMAKE_C_COMPILER_LAUNCHER:FILEPATH=${RV64X_COMPILER_LAUNCHER}
+             -DCMAKE_CXX_COMPILER_LAUNCHER:FILEPATH=${RV64X_COMPILER_LAUNCHER})
+     endif()
+-    set(_mesa_features -DMESA_IMAGINATION:BOOL=ON -DMESA_ZINK:BOOL=ON)
++    set(_mesa_features -DMESA_IMAGINATION:BOOL=ON)
+     set(_mesa_support_targets pvrkmt)
+-    set(_mesa_d3d_umd_name d3d10zink)
+ else()
+     message(FATAL_ERROR "Mesa Gallium requires an i386, amd64, arm64 or riscv64 target.")
+ endif()
+@@ -64,8 +63,18 @@ string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
+ 
+ set(_mesa_llvmpipe_from_source ON)
+ set(_mesa_lavapipe_enabled OFF)
++set(_mesa_zink_enabled OFF)
+ if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
+     set(_mesa_lavapipe_enabled ON)
++    set(_mesa_zink_enabled ON)
++endif()
++set(_mesa_d3d12_enabled OFF)
++if(NOT ARCH STREQUAL "i386" AND NOT ARM64EC_RUNTIME AND NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86))
++    set(_mesa_d3d12_enabled ON)
++endif()
++set(_mesa_dozen_enabled OFF)
++if(_mesa_d3d12_enabled AND _mesa_lavapipe_enabled)
++    set(_mesa_dozen_enabled ON)
+ endif()
+ set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
+ if(MESA_LLVM_ROOT)
+@@ -76,6 +85,8 @@ endif()
+ list(APPEND _mesa_features
+     -DMESA_LLVMPIPE:BOOL=ON
+     -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
++    -DMESA_ZINK:BOOL=${_mesa_zink_enabled}
++    -DMESA_DOZEN:BOOL=${_mesa_dozen_enabled}
+     -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
+ if(_mesa_lavapipe_enabled)
+     list(APPEND _mesa_features
+@@ -111,7 +122,7 @@ if(ARM64EC_RUNTIME)
+ elseif(ARCH STREQUAL "arm64")
+     list(APPEND _mesa_sdk_targets setjmp loadconfig)
+ endif()
+-list(APPEND _mesa_support_targets vkd3d)
++list(APPEND _mesa_support_targets vkd3d_shader_core)
+ export_sdk_libraries(mesa_reactos_sdk_libs "${MESA_SDK_LIBDIR}"
+     LIBRARIES ${_mesa_sdk_targets}
+     DEPENDS ${_mesa_sdk_targets} ucrtoldnames_target ${_mesa_support_targets})
+@@ -123,16 +134,29 @@ set(_mesa_build_targets mesa_gallium)
+ set(_mesa_build_byproducts "${MESA_WGL_DLL}")
+ set(_mesa_softgpu_d3d ON)
+ set(MESA_SOFTGPU_D3D_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/softgpud3d.dll")
+-list(APPEND _mesa_build_targets softgpud3d)
+-list(APPEND _mesa_build_byproducts "${MESA_SOFTGPU_D3D_DLL}")
++set(MESA_SOFTGPU_D3D12_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d12umd/softgpud3d12.dll")
++list(APPEND _mesa_build_targets softgpud3d softgpud3d12)
++list(APPEND _mesa_build_byproducts "${MESA_SOFTGPU_D3D_DLL}" "${MESA_SOFTGPU_D3D12_DLL}")
+ if(_mesa_d3d_umd_name)
+     set(MESA_D3D_UMD_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/${_mesa_d3d_umd_name}.dll")
+     list(APPEND _mesa_build_byproducts "${MESA_D3D_UMD_DLL}")
+-    if(ARCH STREQUAL "riscv64")
+-        list(APPEND _mesa_build_targets d3d10zink)
+-    else()
+-        list(APPEND _mesa_build_targets mesa_d3d)
+-    endif()
++    list(APPEND _mesa_build_targets mesa_d3d)
++endif()
++if(_mesa_zink_enabled)
++    set(MESA_D3D10ZINK_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/d3d10zink.dll")
++    list(APPEND _mesa_build_targets d3d10zink)
++    list(APPEND _mesa_build_byproducts "${MESA_D3D10ZINK_DLL}")
++endif()
++if(_mesa_d3d12_enabled)
++    set(MESA_D3D10D3D12_DLL "${MESA_BINARY_DIR}/src/gallium/targets/d3d10umd/d3d10d3d12.dll")
++    list(APPEND _mesa_build_targets d3d10d3d12)
++    list(APPEND _mesa_build_byproducts "${MESA_D3D10D3D12_DLL}")
++endif()
++if(_mesa_dozen_enabled)
++    set(MESA_DOZEN_DLL "${MESA_BINARY_DIR}/src/microsoft/vulkan/vulkan_dzn.dll")
++    set(MESA_DOZEN_MANIFEST "${MESA_BINARY_DIR}/src/microsoft/vulkan/dzn_icd.json")
++    list(APPEND _mesa_build_targets vulkan_dzn dzn_icd)
++    list(APPEND _mesa_build_byproducts "${MESA_DOZEN_DLL}" "${MESA_DOZEN_MANIFEST}")
+ endif()
+ if(ARCH STREQUAL "riscv64")
+     set(MESA_PVR_DLL "${MESA_BINARY_DIR}/src/imagination/vulkan/vulkan_powervr_mesa.dll")
+@@ -150,7 +174,7 @@ endif()
+ # OpenGL through a native D3D12 driver, for a GPU whose driver package ships no OpenGL ICD.
+ # TODO: x86 and x64 applications stay on software OpenGL until the ARM64EC runtime builds this driver.
+ # TODO: the RV64X OpenGL host links the WGL object without kernel32, so it cannot take this driver yet.
+-if(NOT ARCH STREQUAL "i386" AND NOT ARM64EC_RUNTIME AND NOT (ARCH STREQUAL "riscv64" AND ENABLE_FELIX86))
++if(_mesa_d3d12_enabled)
+     list(APPEND _mesa_features -DMESA_D3D12:BOOL=ON)
+     if(NOT _mesa_lavapipe_enabled)
+         set(MESA_DIRECTX_HEADERS_ROOT "${MESA_WORK_DIR}/directx-headers-install")
+@@ -269,12 +293,38 @@ if(NOT _mesa_lavapipe_enabled)
+ endif()
+ if(_mesa_softgpu_d3d)
+     mesa_stage_dll(mesa_softgpud3d_umd "${MESA_SOFTGPU_D3D_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
+-    add_dependencies(mesa_gallium mesa_softgpud3d_umd)
++    mesa_stage_dll(mesa_softgpud3d12_umd "${MESA_SOFTGPU_D3D12_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d" REQUIRED)
++    add_dependencies(mesa_gallium mesa_softgpud3d_umd mesa_softgpud3d12_umd)
+ endif()
+ if(_mesa_d3d_umd_name)
+     mesa_stage_dll(mesa_d3d_umd "${MESA_D3D_UMD_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d")
+     add_dependencies(mesa_gallium mesa_d3d_umd)
+ endif()
++if(_mesa_zink_enabled)
++    mesa_stage_dll(mesa_d3d10zink_umd "${MESA_D3D10ZINK_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d")
++    add_dependencies(mesa_gallium mesa_d3d10zink_umd)
++endif()
++if(_mesa_d3d12_enabled)
++    mesa_stage_dll(mesa_d3d10d3d12_umd "${MESA_D3D10D3D12_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-d3d")
++    add_dependencies(mesa_gallium mesa_d3d10d3d12_umd)
++endif()
++if(_mesa_dozen_enabled)
++    mesa_stage_dll(mesa_vulkan_dozen "${MESA_DOZEN_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-vulkan")
++    set(_mesa_dzn_stage "${_mesa_stage}")
++    set(_mesa_dzn_manifest "${CMAKE_CURRENT_BINARY_DIR}/mesa-vulkan/dzn_icd.json")
++    add_custom_command(
++        OUTPUT "${_mesa_dzn_manifest}"
++        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/mesa-vulkan"
++        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_DOZEN_MANIFEST}" "${_mesa_dzn_manifest}"
++        DEPENDS mesa_gallium_build "${MESA_DOZEN_MANIFEST}"
++        VERBATIM)
++    add_custom_target(mesa_vulkan_dozen_manifest DEPENDS "${_mesa_dzn_manifest}")
++    add_dependencies(mesa_vulkan_dozen mesa_vulkan_dozen_manifest)
++    add_dependencies(mesa_gallium mesa_vulkan_dozen)
++    add_cd_file(FILE "${_mesa_dzn_manifest}" TARGET mesa_vulkan_dozen_manifest
++        DESTINATION reactos/system32 OPTIONAL FOR all)
++    add_optional_registry_inf(INF dozen-vulkan.inf REQUIRES "${_mesa_dzn_stage}")
++endif()
+ if(ARCH STREQUAL "riscv64")
+     mesa_stage_dll(mesa_vulkan_powervr "${MESA_PVR_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-vulkan")
+     set(_mesa_pvr_stage "${_mesa_stage}")
+diff --git a/dll/opengl/mesa_gallium/dozen-vulkan.inf b/dll/opengl/mesa_gallium/dozen-vulkan.inf
+new file mode 100644
+index 00000000000..f098f9eaeb8
+--- /dev/null
++++ b/dll/opengl/mesa_gallium/dozen-vulkan.inf
+@@ -0,0 +1,6 @@
++; SPDX-License-Identifier: GPL-3.0-or-later
++; SPDX-FileCopyrightText: 2026 LiberNT Team
++; Mesa Dozen Vulkan-on-D3D12 ICD (Tier 2 fallback for native hardware D3D12 adapters without native Vulkan).
++
++[AddReg]
++HKLM,"SOFTWARE\Khronos\Vulkan\Drivers","%SystemRoot%\System32\dzn_icd.json",0x00010001,0
+diff --git a/dll/win32/vulkan-1/loader.c b/dll/win32/vulkan-1/loader.c
+index 87c8d683ac8..e590949ab20 100644
+--- a/dll/win32/vulkan-1/loader.c
++++ b/dll/win32/vulkan-1/loader.c
+@@ -213,14 +213,65 @@ static WCHAR *vk_query_adapter_value(D3DKMT_HANDLE Adapter, const WCHAR *ValueNa
+     return Value;
+ }
+ 
++static BOOL vk_umd_is_bridge_or_software(const WCHAR *Path)
++{
++    const WCHAR *Base = Path;
++    const WCHAR *P;
++
++    if (!Path || !Path[0])
++        return TRUE;
++
++    for (P = Path; *P; P++)
++    {
++        if (*P == L'\\' || *P == L'/')
++            Base = P + 1;
++    }
++
++    return _wcsicmp(Base, L"d3d12vk.dll") == 0 ||
++           _wcsicmp(Base, L"softgpud3d12.dll") == 0 ||
++           _wcsicmp(Base, L"d3d10warp.dll") == 0;
++}
++
++static BOOL vk_adapter_has_native_dx12_umd(D3DKMT_HANDLE Adapter)
++{
++    D3DKMT_UMDFILENAMEINFO Name;
++    D3DKMT_QUERYADAPTERINFO Query;
++
++    ZeroMemory(&Name, sizeof(Name));
++    ZeroMemory(&Query, sizeof(Query));
++    Name.Version = KMTUMDVERSION_DX12;
++    Query.hAdapter = Adapter;
++    Query.Type = KMTQAITYPE_UMDRIVERNAME;
++    Query.pPrivateDriverData = &Name;
++    Query.PrivateDriverDataSize = sizeof(Name);
++    if (D3DKMTQueryAdapterInfo(&Query) < 0)
++        return FALSE;
++
++    Name.UmdFileName[ARRAYSIZE(Name.UmdFileName) - 1] = UNICODE_NULL;
++    return !vk_umd_is_bridge_or_software(Name.UmdFileName);
++}
++
++static void vk_load_adapter_manifest(D3DKMT_HANDLE Adapter, const WCHAR *ValueName)
++{
++    WCHAR *Value, *Path;
++
++    Value = vk_query_adapter_value(Adapter, ValueName, REG_MULTI_SZ);
++    if (!Value)
++        Value = vk_query_adapter_value(Adapter, ValueName, REG_SZ);
++    for (Path = Value; Path && *Path && !VkActiveIcd; Path += wcslen(Path) + 1)
++        vk_load_icd(Path);
++    HeapFree(GetProcessHeap(), 0, Value);
++}
++
+ static void vk_load_adapter_icds(void)
+ {
+     D3DKMT_ENUMADAPTERS2 Enumeration;
+     D3DKMT_ADAPTERINFO *Adapters;
++    D3DKMT_ADAPTERTYPE *Types;
+     D3DKMT_CLOSEADAPTER Close;
+     const WCHAR *ValueName = L"VulkanDriverName";
+-    WCHAR *Value, *Path;
+     BOOL Wow64 = FALSE;
++    BOOL HasNativeDx12Hw = FALSE;
+     ULONG i;
+ 
+     if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+@@ -230,31 +281,77 @@ static void vk_load_adapter_icds(void)
+     if (D3DKMTEnumAdapters2(&Enumeration) < 0 || !Enumeration.NumAdapters)
+         return;
+     Adapters = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Enumeration.NumAdapters * sizeof(*Adapters));
+-    if (!Adapters)
++    Types = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Enumeration.NumAdapters * sizeof(*Types));
++    if (!Adapters || !Types)
++    {
++        HeapFree(GetProcessHeap(), 0, Adapters);
++        HeapFree(GetProcessHeap(), 0, Types);
+         return;
++    }
+     Enumeration.pAdapters = Adapters;
+     if (D3DKMTEnumAdapters2(&Enumeration) < 0)
+     {
+         HeapFree(GetProcessHeap(), 0, Adapters);
++        HeapFree(GetProcessHeap(), 0, Types);
+         return;
+     }
+ 
+     for (i = 0; i < Enumeration.NumAdapters; i++)
+     {
+-        if (!VkActiveIcd)
++        D3DKMT_QUERYADAPTERINFO Query;
++        ZeroMemory(&Query, sizeof(Query));
++        Query.hAdapter = Adapters[i].hAdapter;
++        Query.Type = KMTQAITYPE_ADAPTERTYPE;
++        Query.pPrivateDriverData = &Types[i];
++        Query.PrivateDriverDataSize = sizeof(Types[i]);
++        (void)D3DKMTQueryAdapterInfo(&Query);
++    }
++
++    for (i = 0; i < Enumeration.NumAdapters && !VkActiveIcd; i++)
++    {
++        if (!Types[i].SoftwareDevice && Types[i].RenderSupported)
++            vk_load_adapter_manifest(Adapters[i].hAdapter, ValueName);
++    }
++
++    if (!VkActiveIcd)
++    {
++        for (i = 0; i < Enumeration.NumAdapters; i++)
++        {
++            if (!Types[i].SoftwareDevice && Types[i].RenderSupported &&
++                vk_adapter_has_native_dx12_umd(Adapters[i].hAdapter))
++            {
++                HasNativeDx12Hw = TRUE;
++                break;
++            }
++        }
++        if (HasNativeDx12Hw)
+         {
+-            Value = vk_query_adapter_value(Adapters[i].hAdapter, ValueName, REG_MULTI_SZ);
+-            if (!Value)
+-                Value = vk_query_adapter_value(Adapters[i].hAdapter, ValueName, REG_SZ);
+-            for (Path = Value; Path && *Path && !VkActiveIcd; Path += wcslen(Path) + 1)
+-                vk_load_icd(Path);
+-            HeapFree(GetProcessHeap(), 0, Value);
++            WCHAR DozenPath[MAX_PATH];
++            UINT Len = GetSystemDirectoryW(DozenPath, ARRAYSIZE(DozenPath));
++            if (Len && Len + 14 < ARRAYSIZE(DozenPath))
++            {
++                if (DozenPath[Len - 1] != L'\\')
++                    DozenPath[Len++] = L'\\';
++                wcscpy(DozenPath + Len, L"dzn_icd.json");
++                vk_load_icd(DozenPath);
++            }
+         }
++    }
++
++    for (i = 0; i < Enumeration.NumAdapters && !VkActiveIcd; i++)
++    {
++        if (Types[i].SoftwareDevice)
++            vk_load_adapter_manifest(Adapters[i].hAdapter, ValueName);
++    }
++
++    for (i = 0; i < Enumeration.NumAdapters; i++)
++    {
+         Close.hAdapter = Adapters[i].hAdapter;
+         D3DKMTCloseAdapter(&Close);
+     }
+ 
+     HeapFree(GetProcessHeap(), 0, Adapters);
++    HeapFree(GetProcessHeap(), 0, Types);
+ }
+ 
+ static struct vk_icd *vk_get_icd(void)
+diff --git a/drivers/directx/dxgkrnl/d3dkmt.c b/drivers/directx/dxgkrnl/d3dkmt.c
+index 90cf7cbed81..b7f2aed26a6 100644
+--- a/drivers/directx/dxgkrnl/d3dkmt.c
++++ b/drivers/directx/dxgkrnl/d3dkmt.c
+@@ -4078,6 +4078,16 @@ DxgkpQueryAdapterInfoCaptured(
+                                                 (ULONG)DriverName.Version,
+                                                 DriverName.UmdFileName,
+                                                 ARRAYSIZE(DriverName.UmdFileName));
++            if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
++                Adapter->MiniportContext != NULL &&
++                Adapter->MiniportContext->IsBasicRenderAdapter &&
++                DriverName.Version == KMTUMDVERSION_DX12)
++            {
++                wcsncpy(DriverName.UmdFileName, L"softgpud3d12.dll",
++                        ARRAYSIZE(DriverName.UmdFileName) - 1);
++                DriverName.UmdFileName[ARRAYSIZE(DriverName.UmdFileName) - 1] = UNICODE_NULL;
++                Status = STATUS_SUCCESS;
++            }
+             if (!NT_SUCCESS(Status))
+             {
+                 if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+diff --git a/drivers/directx/softgpu/softgpu_root_reg.inf b/drivers/directx/softgpu/softgpu_root_reg.inf
+index e6015de9618..08c66f04016 100644
+--- a/drivers/directx/softgpu/softgpu_root_reg.inf
++++ b/drivers/directx/softgpu/softgpu_root_reg.inf
+@@ -42,8 +42,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","ImagePath",0x00020000,"sys
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Start",0x00010001,0x00000001
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Type",0x00010001,0x00000001
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Tag",0x00010001,0x00000004
+-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersion",0x00010001,2
+@@ -54,8 +54,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverName",0x000100
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Video","Service",0x00000000,"BasicRender"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","Device Description",0x00000000,"LiberNT Basic Render Driver"
+-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
++HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersion",0x00010001,2
+@@ -75,8 +75,8 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","Driver",0x00000000,"
+ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","ConfigFlags",0x00010001,0x00000000
+ 
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","Device Description",0x00000000,"LiberNT Basic Render Driver"
+-HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+-HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
++HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersion",0x00010001,2
+diff --git a/modules/rostests/apitests/d3d12/CMakeLists.txt b/modules/rostests/apitests/d3d12/CMakeLists.txt
+index e1a0740f37f..e563ba9ca4c 100644
+--- a/modules/rostests/apitests/d3d12/CMakeLists.txt
++++ b/modules/rostests/apitests/d3d12/CMakeLists.txt
+@@ -33,6 +33,7 @@ list(APPEND SOURCE
+     swapchain.cpp
+     swapformat.cpp
+     swizzle.cpp
++    tier_dispatch.cpp
+     topology.cpp
+     uav.cpp
+     util.cpp
+diff --git a/modules/rostests/apitests/d3d12/testlist.c b/modules/rostests/apitests/d3d12/testlist.c
+index 073d0afb255..c999782d769 100644
+--- a/modules/rostests/apitests/d3d12/testlist.c
++++ b/modules/rostests/apitests/d3d12/testlist.c
+@@ -40,6 +40,7 @@ extern void func_stablepower(void);
+ extern void func_swapchain(void);
+ extern void func_swapformat(void);
+ extern void func_swizzle(void);
++extern void func_tier_dispatch(void);
+ extern void func_topology(void);
+ extern void func_uav(void);
+ extern void func_versions(void);
+@@ -81,6 +82,7 @@ const struct test winetest_testlist[] =
+     { "swapchain", func_swapchain },
+     { "swapformat", func_swapformat },
+     { "swizzle", func_swizzle },
++    { "tier_dispatch", func_tier_dispatch },
+     { "topology", func_topology },
+     { "uav", func_uav },
+     { "versions", func_versions },
+diff --git a/modules/rostests/apitests/d3d12/tier_dispatch.cpp b/modules/rostests/apitests/d3d12/tier_dispatch.cpp
+new file mode 100644
+index 00000000000..c04fb1b2803
+--- /dev/null
++++ b/modules/rostests/apitests/d3d12/tier_dispatch.cpp
+@@ -0,0 +1,278 @@
++/*
++ * PROJECT:     LiberNT API tests
++ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
++ * PURPOSE:     Four-tier driver dispatch, software D3D12 isolation, and bridge anti-loop guards
++ * COPYRIGHT:   Copyright 2026 LiberNT Team
++ */
++
++#include "d3d12_apitest.h"
++#include <d3dkmthk.h>
++#include <dll/directx/d3d12vk.h>
++#include <string.h>
++
++typedef void *VK_INSTANCE;
++typedef void *VK_PHYSICAL_DEVICE;
++typedef int VK_RESULT;
++typedef void (WINAPI *PFN_VK_VOID)(void);
++typedef PFN_VK_VOID (WINAPI *PFN_VK_GET_INSTANCE_PROC_ADDR)(VK_INSTANCE, const char *);
++
++struct vk_app_info_min
++{
++    UINT sType;
++    const void *pNext;
++    const char *pApplicationName;
++    UINT applicationVersion;
++    const char *pEngineName;
++    UINT engineVersion;
++    UINT apiVersion;
++};
++
++struct vk_instance_create_info_min
++{
++    UINT sType;
++    const void *pNext;
++    UINT flags;
++    const struct vk_app_info_min *pApplicationInfo;
++    UINT enabledLayerCount;
++    const char *const *ppEnabledLayerNames;
++    UINT enabledExtensionCount;
++    const char *const *ppEnabledExtensionNames;
++};
++
++struct vk_pdev_props_min
++{
++    UINT apiVersion;
++    UINT driverVersion;
++    UINT vendorID;
++    UINT deviceID;
++    UINT deviceType;
++    char deviceName[256];
++    BYTE pipelineCacheUUID[16];
++    BYTE padding[2048];
++};
++
++typedef VK_RESULT (WINAPI *PFN_VK_CREATE_INSTANCE)(const struct vk_instance_create_info_min *, const void *, VK_INSTANCE *);
++typedef void (WINAPI *PFN_VK_DESTROY_INSTANCE)(VK_INSTANCE, const void *);
++typedef VK_RESULT (WINAPI *PFN_VK_ENUM_PDEVS)(VK_INSTANCE, UINT *, VK_PHYSICAL_DEVICE *);
++typedef void (WINAPI *PFN_VK_GET_PDEV_PROPS)(VK_PHYSICAL_DEVICE, struct vk_pdev_props_min *);
++
++static const WCHAR *PathBaseName(const WCHAR *path)
++{
++    const WCHAR *base = path;
++    for (const WCHAR *p = path; *p; ++p)
++    {
++        if (*p == L'\\' || *p == L'/')
++            base = p + 1;
++    }
++    return base;
++}
++
++static void RunTierDispatch(void *)
++{
++    IDXGIFactory4 *factory = NULL;
++    IDXGIAdapter1 *warp = NULL;
++    DXGI_ADAPTER_DESC1 desc = {};
++    HRESULT hr;
++
++    hr = CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory));
++    ok(SUCCEEDED(hr), "CreateDXGIFactory1 failed: %#lx\n", hr);
++    if (FAILED(hr)) return;
++
++    hr = factory->EnumWarpAdapter(__uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&warp));
++    ok(SUCCEEDED(hr), "EnumWarpAdapter failed: %#lx\n", hr);
++    if (FAILED(hr))
++    {
++        factory->Release();
++        return;
++    }
++
++    hr = warp->GetDesc1(&desc);
++    ok(SUCCEEDED(hr), "WARP GetDesc1 failed: %#lx\n", hr);
++    ok((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
++            "WARP adapter missing DXGI_ADAPTER_FLAG_SOFTWARE (flags=%#x)\n", desc.Flags);
++
++    D3DKMT_OPENADAPTERFROMLUID open = {};
++    open.AdapterLuid = desc.AdapterLuid;
++    NTSTATUS status = D3DKMTOpenAdapterFromLuid(&open);
++    ok(status >= 0, "D3DKMTOpenAdapterFromLuid(WARP) failed: %#lx\n", status);
++    if (status >= 0)
++    {
++        D3DKMT_UMDFILENAMEINFO umd = {};
++        D3DKMT_QUERYADAPTERINFO query = {};
++        umd.Version = KMTUMDVERSION_DX12;
++        query.hAdapter = open.hAdapter;
++        query.Type = KMTQAITYPE_UMDRIVERNAME;
++        query.pPrivateDriverData = &umd;
++        query.PrivateDriverDataSize = sizeof(umd);
++        status = D3DKMTQueryAdapterInfo(&query);
++        ok(status >= 0 && umd.UmdFileName[0] != 0,
++                "WARP KMTUMDVERSION_DX12 missing (status=%#lx)\n", status);
++        if (status >= 0 && umd.UmdFileName[0])
++        {
++            const WCHAR *base = PathBaseName(umd.UmdFileName);
++            ok(_wcsicmp(base, L"d3d12vk.dll") != 0,
++                    "WARP DX12 UMD must not be d3d12vk.dll (got %ls)\n", base);
++        }
++        D3DKMT_CLOSEADAPTER close = { open.hAdapter };
++        D3DKMTCloseAdapter(&close);
++    }
++
++    ID3D12Device *device = NULL;
++    hr = D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
++            reinterpret_cast<void **>(&device));
++    ok(SUCCEEDED(hr) && device != NULL, "D3D12CreateDevice(WARP) failed: %#lx\n", hr);
++
++    ok(GetModuleHandleW(L"vulkan-1.dll") == NULL,
++            "d3d12.dll on WARP unexpectedly loaded vulkan-1.dll\n");
++    ok(GetModuleHandleW(L"vulkan_lvp.dll") == NULL,
++            "d3d12.dll on WARP unexpectedly loaded vulkan_lvp.dll\n");
++    ok(GetModuleHandleW(L"d3d12vk.dll") == NULL,
++            "d3d12.dll on WARP unexpectedly loaded d3d12vk.dll\n");
++
++    if (device)
++    {
++        struct d3d12_test_context ctx = {};
++        D3D12_COMMAND_QUEUE_DESC qdesc = {};
++        qdesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
++        ctx.device = device;
++        hr = device->CreateCommandQueue(&qdesc, __uuidof(ID3D12CommandQueue),
++                reinterpret_cast<void **>(&ctx.queue));
++        ok(SUCCEEDED(hr), "CreateCommandQueue failed: %#lx\n", hr);
++        hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
++                __uuidof(ID3D12CommandAllocator), reinterpret_cast<void **>(&ctx.allocator));
++        ok(SUCCEEDED(hr), "CreateCommandAllocator failed: %#lx\n", hr);
++        hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ctx.allocator, NULL,
++                __uuidof(ID3D12GraphicsCommandList), reinterpret_cast<void **>(&ctx.list));
++        ok(SUCCEEDED(hr), "CreateCommandList failed: %#lx\n", hr);
++        hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
++                reinterpret_cast<void **>(&ctx.fence));
++        ok(SUCCEEDED(hr), "CreateFence failed: %#lx\n", hr);
++        ctx.event = CreateEventW(NULL, FALSE, FALSE, NULL);
++        ok(ctx.event != NULL, "CreateEventW failed\n");
++
++        D3D12_DESCRIPTOR_HEAP_DESC hdesc = {};
++        hdesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
++        hdesc.NumDescriptors = 1;
++        hr = device->CreateDescriptorHeap(&hdesc, __uuidof(ID3D12DescriptorHeap),
++                reinterpret_cast<void **>(&ctx.rtv_heap));
++        ok(SUCCEEDED(hr), "CreateDescriptorHeap(RTV) failed: %#lx\n", hr);
++        ctx.rtv_increment = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
++
++        ID3D12Resource *rt = d3d12_test_create_target(device, DXGI_FORMAT_R8G8B8A8_UNORM);
++        ok(rt != NULL, "d3d12_test_create_target failed\n");
++        if (rt && ctx.queue && ctx.allocator && ctx.list && ctx.fence && ctx.event && ctx.rtv_heap)
++        {
++            D3D12_CPU_DESCRIPTOR_HANDLE rtv = d3d12_test_rtv(&ctx, 0);
++            device->CreateRenderTargetView(rt, NULL, rtv);
++            const float color[4] = { 0x33 / 255.0f, 0x66 / 255.0f, 0x99 / 255.0f, 1.0f };
++            ctx.list->ClearRenderTargetView(rtv, color, 0, NULL);
++            ok(d3d12_test_execute(&ctx, ctx.list, D3D12_TEST_WAIT), "ClearRenderTargetView execute failed\n");
++
++            DWORD pixel = 0;
++            ok(d3d12_test_read_texel(&ctx, rt, D3D12_RESOURCE_STATE_RENDER_TARGET, 4, 4, &pixel),
++                    "Readback on WARP D3D12 failed\n");
++            ok(pixel == 0xff996633u, "Expected cleared pixel 0xff996633, got 0x%08lx\n", pixel);
++        }
++
++        if (rt) rt->Release();
++        if (ctx.rtv_heap) ctx.rtv_heap->Release();
++        if (ctx.event) CloseHandle(ctx.event);
++        if (ctx.fence) ctx.fence->Release();
++        if (ctx.list) ctx.list->Release();
++        if (ctx.allocator) ctx.allocator->Release();
++        if (ctx.queue) ctx.queue->Release();
++        device->Release();
++    }
++
++    HMODULE d3d12vk_mod = LoadLibraryW(D3D12VK_DLL_NAME);
++    if (d3d12vk_mod)
++    {
++        PFN_D3D12VK_CREATE_DEVICE create_vk = reinterpret_cast<PFN_D3D12VK_CREATE_DEVICE>(
++                GetProcAddress(d3d12vk_mod, D3D12VK_CREATE_DEVICE_NAME));
++        ok(create_vk != NULL, "d3d12vk.dll missing D3D12VkCreateDevice export\n");
++        if (create_vk)
++        {
++            ID3D12Device *vk_dev = NULL;
++            hr = create_vk(warp, D3D_FEATURE_LEVEL_11_0, FALSE,
++                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
++                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
++                    0, __uuidof(ID3D12Device), reinterpret_cast<void **>(&vk_dev));
++            ok(hr == DXGI_ERROR_UNSUPPORTED && vk_dev == NULL,
++                    "d3d12vk must reject software adapter with DXGI_ERROR_UNSUPPORTED, got %#lx (dev=%p)\n",
++                    hr, vk_dev);
++            if (vk_dev) vk_dev->Release();
++        }
++        FreeLibrary(d3d12vk_mod);
++    }
++
++    HMODULE dzn_mod = LoadLibraryW(L"vulkan_dzn.dll");
++    if (dzn_mod)
++    {
++        PFN_VK_GET_INSTANCE_PROC_ADDR gipa = reinterpret_cast<PFN_VK_GET_INSTANCE_PROC_ADDR>(
++                GetProcAddress(dzn_mod, "vk_icdGetInstanceProcAddr"));
++        ok(gipa != NULL, "vulkan_dzn.dll missing vk_icdGetInstanceProcAddr\n");
++        if (gipa)
++        {
++            PFN_VK_CREATE_INSTANCE create_inst = reinterpret_cast<PFN_VK_CREATE_INSTANCE>(
++                    gipa(NULL, "vkCreateInstance"));
++            if (create_inst)
++            {
++                struct vk_app_info_min app = {};
++                app.sType = 0;
++                app.pApplicationName = "tier_dispatch";
++                app.apiVersion = (1u << 22) | (1u << 12);
++                struct vk_instance_create_info_min ici = {};
++                ici.sType = 1;
++                ici.pApplicationInfo = &app;
++                char prev_dzn_debug[128] = {};
++                DWORD had_dzn_debug = GetEnvironmentVariableA("DZN_DEBUG", prev_dzn_debug, sizeof(prev_dzn_debug));
++                SetEnvironmentVariableA("DZN_DEBUG", "experimental");
++                VK_INSTANCE inst = NULL;
++                VK_RESULT vres = create_inst(&ici, NULL, &inst);
++                SetEnvironmentVariableA("DZN_DEBUG", had_dzn_debug ? prev_dzn_debug : NULL);
++                ok(vres == 0 && inst != NULL, "Dozen vkCreateInstance failed: %d\n", vres);
++                if (vres == 0 && inst)
++                {
++                    PFN_VK_ENUM_PDEVS enum_pdevs = reinterpret_cast<PFN_VK_ENUM_PDEVS>(
++                            gipa(inst, "vkEnumeratePhysicalDevices"));
++                    PFN_VK_GET_PDEV_PROPS get_props = reinterpret_cast<PFN_VK_GET_PDEV_PROPS>(
++                            gipa(inst, "vkGetPhysicalDeviceProperties"));
++                    PFN_VK_DESTROY_INSTANCE destroy_inst = reinterpret_cast<PFN_VK_DESTROY_INSTANCE>(
++                            gipa(inst, "vkDestroyInstance"));
++                    if (enum_pdevs && get_props)
++                    {
++                        UINT count = 0;
++                        vres = enum_pdevs(inst, &count, NULL);
++                        ok(vres == 0, "Dozen vkEnumeratePhysicalDevices(count) failed: %d\n", vres);
++                        if (vres == 0 && count > 0)
++                        {
++                            VK_PHYSICAL_DEVICE pdevs[8] = {};
++                            if (count > 8) count = 8;
++                            vres = enum_pdevs(inst, &count, pdevs);
++                            ok(vres == 0 || vres == 5, "Dozen vkEnumeratePhysicalDevices failed: %d\n", vres);
++                            for (UINT i = 0; i < count; ++i)
++                            {
++                                struct vk_pdev_props_min props = {};
++                                get_props(pdevs[i], &props);
++                                ok(props.deviceType != 4,
++                                        "Dozen must never expose a CPU/software device (%s)\n", props.deviceName);
++                                ok(strstr(props.deviceName, "Basic Render") == NULL,
++                                        "Dozen must never wrap BasicRender (%s)\n", props.deviceName);
++                            }
++                        }
++                    }
++                    if (destroy_inst) destroy_inst(inst, NULL);
++                }
++            }
++        }
++        FreeLibrary(dzn_mod);
++    }
++
++    warp->Release();
++    factory->Release();
++}
++
++START_TEST(tier_dispatch)
++{
++    d3d12_test_bounded("tier_dispatch", RunTierDispatch, NULL, D3D12_TEST_BUDGET);
++}
+diff --git a/sdk/cmake/arm64ec.cmake b/sdk/cmake/arm64ec.cmake
+index b2c46c6b60f..295376c9655 100644
+--- a/sdk/cmake/arm64ec.cmake
++++ b/sdk/cmake/arm64ec.cmake
+@@ -70,8 +70,9 @@ endforeach()
+ if(TARGET mesa_gallium)
+     set(_arm64ec_mesa_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
+     set(_arm64ec_softgpud3d_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
++    set(_arm64ec_softgpud3d12_file "${ARM64EC_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
+     list(APPEND ARM64EC_RUNTIME_BUILD_MODULES mesa_gallium)
+-    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}" "${_arm64ec_softgpud3d_file}")
++    list(APPEND ARM64EC_RUNTIME_VALIDATION_FILES "${_arm64ec_mesa_file}" "${_arm64ec_softgpud3d_file}" "${_arm64ec_softgpud3d12_file}")
+ endif()
+ 
+ get_filename_component(_fex_toolchain "${CMAKE_TOOLCHAIN_FILE}" ABSOLUTE BASE_DIR "${REACTOS_SOURCE_DIR}")
+@@ -275,6 +276,25 @@ if(TARGET mesa_gallium)
+         add_dependencies(mesa_softgpud3d_umd arm64x_softgpud3d)
+         set_target_properties(mesa_softgpud3d_umd PROPERTIES ARM64X_FILE "${_softgpud3d_arm64x_file}")
+     endif()
++    if(TARGET mesa_softgpud3d12_umd)
++        set(_softgpud3d12_target "src/gallium/targets/d3d12umd/softgpud3d12.dll")
++        set(_softgpud3d12_arm64x_file "${_mesa_native_dir}/arm64x/softgpud3d12.dll")
++        add_custom_command(
++            OUTPUT "${_softgpud3d12_arm64x_file}"
++            COMMAND "${ARM64X_PYTHON_EXECUTABLE}" "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
++                --ninja "${CMAKE_MAKE_PROGRAM}"
++                --native-dir "${_mesa_native_dir}" --native-target "${_softgpud3d12_target}"
++                --ec-dir "${_mesa_ec_dir}" --ec-target "${_softgpud3d12_target}"
++                --output "${_softgpud3d12_arm64x_file}"
++            DEPENDS mesa_gallium_build "${_mesa_native_dir}/${_softgpud3d12_target}" "${_arm64ec_softgpud3d12_file}"
++                "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py"
++            COMMENT "Linking ARM64X softgpud3d12.dll"
++            VERBATIM)
++        add_custom_target(arm64x_softgpud3d12 DEPENDS "${_softgpud3d12_arm64x_file}")
++        add_dependencies(arm64x_softgpud3d12 fex_arm64ec_runtime)
++        add_dependencies(mesa_softgpud3d12_umd arm64x_softgpud3d12)
++        set_target_properties(mesa_softgpud3d12_umd PROPERTIES ARM64X_FILE "${_softgpud3d12_arm64x_file}")
++    endif()
+ endif()
+ 
+ list(LENGTH _arm64x_files _arm64x_count)
+diff --git a/sdk/cmake/compat_runtime_targets.cmake b/sdk/cmake/compat_runtime_targets.cmake
+index 19ed2935aeb..37be00c7598 100644
+--- a/sdk/cmake/compat_runtime_targets.cmake
++++ b/sdk/cmake/compat_runtime_targets.cmake
+@@ -54,6 +54,7 @@ set(COMPAT_RUNTIME_MODULES
+     d3d10core
+     d3d11
+     d3d12
++    d3d12vk
+     d3d8
+     d3d9
+     d2d1
+diff --git a/sdk/cmake/wow64.cmake b/sdk/cmake/wow64.cmake
+index 897d1cef958..05266759fe5 100644
+--- a/sdk/cmake/wow64.cmake
++++ b/sdk/cmake/wow64.cmake
+@@ -16,12 +16,16 @@ set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES} ${W
+ set(WOW64_I386_MESA_FILE)
+ set(WOW64_I386_MESA_D3D_FILE)
+ set(WOW64_I386_MESA_SOFTGPU_D3D_FILE)
++set(WOW64_I386_MESA_SOFTGPU_D3D12_FILE)
++set(WOW64_I386_MESA_D3D10ZINK_FILE)
+ set(WOW64_I386_MESA_VULKAN_LOADER_FILE)
+ set(WOW64_I386_MESA_LAVAPIPE_FILE)
+ set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE)
+ if(TARGET mesa_gallium)
+     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
+     set(WOW64_I386_MESA_SOFTGPU_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
++    set(WOW64_I386_MESA_SOFTGPU_D3D12_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d12.dll")
++    set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
+     if(ARCH STREQUAL "arm64")
+         set(WOW64_I386_MESA_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/rpi5vc4d3d.dll")
+     endif()
+@@ -163,6 +167,12 @@ if(WOW64_I386_MESA_FILE)
+     if(WOW64_I386_MESA_SOFTGPU_D3D_FILE)
+         list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_SOFTGPU_D3D_FILE}")
+     endif()
++    if(WOW64_I386_MESA_SOFTGPU_D3D12_FILE)
++        list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_SOFTGPU_D3D12_FILE}")
++    endif()
++    if(WOW64_I386_MESA_D3D10ZINK_FILE)
++        list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D10ZINK_FILE}")
++    endif()
+     if(WOW64_I386_MESA_D3D_FILE)
+         list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D_FILE}")
+     endif()
+diff --git a/sdk/include/libernt/dll/directx/d3d12vk.h b/sdk/include/libernt/dll/directx/d3d12vk.h
+new file mode 100644
+index 00000000000..fa471ad0b89
+--- /dev/null
++++ b/sdk/include/libernt/dll/directx/d3d12vk.h
+@@ -0,0 +1,23 @@
++/*
++ * PROJECT:     LiberNT Direct3D 12 runtime
++ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
++ * PURPOSE:     Entry point of the Direct3D 12 on Vulkan bridge loaded by d3d12.dll
++ * COPYRIGHT:   Copyright 2026 Earzu Chan <contact@earzuchan.me>
++ */
++
++#pragma once
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define D3D12VK_DLL_NAME L"d3d12vk.dll"
++#define D3D12VK_CREATE_DEVICE_NAME "D3D12VkCreateDevice"
++
++typedef HRESULT (WINAPI *PFN_D3D12VK_CREATE_DEVICE)(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
++        BOOL independent, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault,
++        UINT configuration_flags, REFIID iid, void **device);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/sdk/lib/3rdparty/vkd3d/CMakeLists.txt b/sdk/lib/3rdparty/vkd3d/CMakeLists.txt
+index 9dc877c6a2f..daf8f8ca7ca 100644
+--- a/sdk/lib/3rdparty/vkd3d/CMakeLists.txt
++++ b/sdk/lib/3rdparty/vkd3d/CMakeLists.txt
+@@ -20,7 +20,16 @@ FLEX_TARGET(vkd3d_preproc_scanner
+     ${CMAKE_CURRENT_BINARY_DIR}/preproc.yy.c)
+ ADD_FLEX_BISON_DEPENDENCY(vkd3d_preproc_scanner vkd3d_preproc_parser)
+ 
+-list(APPEND SOURCE
++set(VKD3D_INCLUDE_DIRECTORIES
++    ${CMAKE_CURRENT_SOURCE_DIR}
++    ${CMAKE_CURRENT_SOURCE_DIR}/include/private
++    ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-common
++    ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-shader
++    ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-utils
++    ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d
++    ${CMAKE_CURRENT_BINARY_DIR})
++
++list(APPEND SHADER_CORE_SOURCE
+     libs/vkd3d-common/blob.c
+     libs/vkd3d-common/debug.c
+     libs/vkd3d-common/error.c
+@@ -41,39 +50,47 @@ list(APPEND SOURCE
+     libs/vkd3d-shader/spirv.c
+     libs/vkd3d-shader/tpf.c
+     libs/vkd3d-shader/vkd3d_shader_main.c
++    libs/vkd3d/private_store.c
++    libs/vkd3d/root_signature.c
++    libs/vkd3d/shader_cache.c
++    ${BISON_vkd3d_hlsl_parser_OUTPUTS}
++    ${FLEX_vkd3d_hlsl_scanner_OUTPUTS}
++    ${BISON_vkd3d_preproc_parser_OUTPUTS}
++    ${FLEX_vkd3d_preproc_scanner_OUTPUTS})
++
++add_library(vkd3d_shader_core STATIC ${SHADER_CORE_SOURCE})
++add_dependencies(vkd3d_shader_core psdk)
++target_link_libraries(vkd3d_shader_core PUBLIC libucrtbase)
++target_compile_definitions(vkd3d_shader_core PRIVATE LIBVKD3D_SOURCE)
++target_include_directories(vkd3d_shader_core
++    PUBLIC
++        ${CMAKE_CURRENT_SOURCE_DIR}/include
++    PRIVATE
++        ${VKD3D_INCLUDE_DIRECTORIES})
++
++list(APPEND SOURCE
+     libs/vkd3d-utils/vkd3d_utils_main.c
+     libs/vkd3d/command.c
+     libs/vkd3d/device.c
+     libs/vkd3d/resource.c
+     libs/vkd3d/state.c
+     libs/vkd3d/utils.c
+-    libs/vkd3d/vkd3d_main.c
+-    ${BISON_vkd3d_hlsl_parser_OUTPUTS}
+-    ${FLEX_vkd3d_hlsl_scanner_OUTPUTS}
+-    ${BISON_vkd3d_preproc_parser_OUTPUTS}
+-    ${FLEX_vkd3d_preproc_scanner_OUTPUTS})
++    libs/vkd3d/vkd3d_main.c)
+ 
+ add_library(vkd3d STATIC ${SOURCE})
+ add_dependencies(vkd3d psdk)
+-target_link_libraries(vkd3d PUBLIC libucrtbase)
++target_link_libraries(vkd3d PUBLIC vkd3d_shader_core libucrtbase)
+ target_compile_definitions(vkd3d PRIVATE
+     LIBVKD3D_SOURCE
+     LIBVKD3D_UTILS_SOURCE)
+-
+ target_include_directories(vkd3d
+     PUBLIC
+         ${CMAKE_CURRENT_SOURCE_DIR}/include
+     PRIVATE
+-        ${CMAKE_CURRENT_SOURCE_DIR}
+-        ${CMAKE_CURRENT_SOURCE_DIR}/include/private
+-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-common
+-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-shader
+-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d-utils
+-        ${CMAKE_CURRENT_SOURCE_DIR}/libs/vkd3d
+-        ${CMAKE_CURRENT_BINARY_DIR})
++        ${VKD3D_INCLUDE_DIRECTORIES})
+ 
+ add_library(vkd3d_shader INTERFACE)
+-target_link_libraries(vkd3d_shader INTERFACE vkd3d)
++target_link_libraries(vkd3d_shader INTERFACE vkd3d_shader_core)
+ 
+ add_library(vkd3d_compiler STATIC
+     libs/vkd3d-utils/vkd3d_utils_main.c)
+@@ -103,11 +120,12 @@ target_include_directories(vkd3d_compiler PRIVATE
+ target_link_libraries(vkd3d_compiler PUBLIC vkd3d)
+ 
+ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
++    target_compile_options(vkd3d_shader_core PRIVATE -Wno-unused-but-set-variable)
+     target_compile_options(vkd3d PRIVATE -Wno-unused-but-set-variable)
+ endif()
+ 
+ if(MSVC)
+-    foreach(_target vkd3d vkd3d_compiler)
++    foreach(_target vkd3d_shader_core vkd3d vkd3d_compiler)
+         remove_target_compile_option(${_target} "/we4047")
+         remove_target_compile_option(${_target} "/we4098")
+         remove_target_compile_option(${_target} "/we4133")
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/device.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/device.c
+index 89d4d85bb44..7d5f8db19f8 100644
+--- a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/device.c
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/device.c
+@@ -2036,10 +2036,79 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
+     return S_OK;
+ }
+ 
++static bool vkd3d_physical_device_has_extension(const struct vkd3d_vk_instance_procs *vk_procs,
++        VkPhysicalDevice physical_device, const char *name)
++{
++    VkExtensionProperties *extensions;
++    uint32_t count = 0, i;
++    bool found = false;
++
++    if (VK_CALL(vkEnumerateDeviceExtensionProperties(physical_device, NULL, &count, NULL)) < 0 || !count)
++        return false;
++    if (!(extensions = vkd3d_calloc(count, sizeof(*extensions))))
++        return false;
++    if (VK_CALL(vkEnumerateDeviceExtensionProperties(physical_device, NULL, &count, extensions)) >= 0)
++    {
++        for (i = 0; i < count && !found; ++i)
++            found = !strcmp(extensions[i].extensionName, name);
++    }
++    vkd3d_free(extensions);
++    return found;
++}
++
++/* A D3D12-on-Vulkan bridge binds only the hardware Vulkan device of its own adapter: never a CPU
++ * device such as Lavapipe, never Dozen (Vulkan on D3D12), never a device of another adapter. */
++static bool vkd3d_physical_device_is_bridge_target(struct vkd3d_instance *instance,
++        VkPhysicalDevice physical_device, const LUID *adapter_luid)
++{
++    const struct vkd3d_vk_instance_procs *vk_procs = &instance->vk_procs;
++    VkPhysicalDeviceDriverProperties driver_properties;
++    VkPhysicalDeviceIDProperties id_properties;
++    VkPhysicalDeviceProperties2 properties2;
++    bool has_driver_properties;
++
++    if (!instance->vk_info.KHR_get_physical_device_properties2)
++    {
++        WARN("Cannot identify physical device %p without VK_KHR_get_physical_device_properties2.\n", physical_device);
++        return false;
++    }
++
++    VK_CALL(vkGetPhysicalDeviceProperties(physical_device, &properties2.properties));
++    has_driver_properties = properties2.properties.apiVersion >= VK_API_VERSION_1_2
++            || vkd3d_physical_device_has_extension(vk_procs, physical_device, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
++
++    memset(&driver_properties, 0, sizeof(driver_properties));
++    driver_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
++    memset(&id_properties, 0, sizeof(id_properties));
++    id_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
++    id_properties.pNext = has_driver_properties ? &driver_properties : NULL;
++    memset(&properties2, 0, sizeof(properties2));
++    properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++    properties2.pNext = &id_properties;
++    VK_CALL(vkGetPhysicalDeviceProperties2KHR(physical_device, &properties2));
++
++    if (properties2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
++    {
++        TRACE("Rejecting CPU device %s.\n", properties2.properties.deviceName);
++        return false;
++    }
++    if (driver_properties.driverID == VK_DRIVER_ID_MESA_DOZEN)
++    {
++        TRACE("Rejecting Dozen device %s.\n", properties2.properties.deviceName);
++        return false;
++    }
++    if (!id_properties.deviceLUIDValid || memcmp(id_properties.deviceLUID, adapter_luid, sizeof(*adapter_luid)))
++    {
++        TRACE("Device %s is not on adapter %08lx:%08lx.\n", properties2.properties.deviceName,
++                adapter_luid->HighPart, adapter_luid->LowPart);
++        return false;
++    }
++    return true;
++}
++
+ static HRESULT vkd3d_select_physical_device(struct vkd3d_instance *instance,
+-        unsigned int device_index, VkPhysicalDevice *selected_device)
++        unsigned int device_index, const LUID *adapter_luid, VkPhysicalDevice *selected_device)
+ {
+-    VkPhysicalDevice dgpu_device = VK_NULL_HANDLE, igpu_device = VK_NULL_HANDLE;
+     const struct vkd3d_vk_instance_procs *vk_procs = &instance->vk_procs;
+     VkInstance vk_instance = instance->vk_instance;
+     VkPhysicalDeviceProperties device_properties;
+@@ -2057,8 +2126,8 @@ static HRESULT vkd3d_select_physical_device(struct vkd3d_instance *instance,
+     }
+     if (!count)
+     {
+-        ERR("No physical device available.\n");
+-        return E_FAIL;
++        WARN("No physical device available.\n");
++        return DXGI_ERROR_UNSUPPORTED;
+     }
+     if (!(physical_devices = vkd3d_calloc(count, sizeof(*physical_devices))))
+         return E_OUTOFMEMORY;
+@@ -2079,23 +2148,22 @@ static HRESULT vkd3d_select_physical_device(struct vkd3d_instance *instance,
+         VK_CALL(vkGetPhysicalDeviceProperties(physical_devices[i], &device_properties));
+         vkd3d_trace_physical_device_properties(&device_properties);
+ 
+-        if (i == device_index)
++        if (device || (device_index != ~0u && i != device_index))
++            continue;
++        if (vkd3d_physical_device_is_bridge_target(instance, physical_devices[i], adapter_luid))
+             device = physical_devices[i];
+-
+-        if (device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && !dgpu_device)
+-            dgpu_device = physical_devices[i];
+-        else if (device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && !igpu_device)
+-            igpu_device = physical_devices[i];
+     }
+ 
+-    if (!device)
+-        device = dgpu_device ? dgpu_device : igpu_device;
+-    if (!device)
+-        device = physical_devices[0];
+-
+     vkd3d_free(physical_devices);
+ 
++    if (!device)
++    {
++        WARN("No hardware Vulkan device on adapter %08lx:%08lx.\n", adapter_luid->HighPart, adapter_luid->LowPart);
++        return DXGI_ERROR_UNSUPPORTED;
++    }
++
+     VK_CALL(vkGetPhysicalDeviceProperties(device, &device_properties));
++    VKD3D_ASSERT(device_properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU);
+     TRACE("Using device: %s, %#x:%#x.\n", device_properties.deviceName,
+             device_properties.vendorID, device_properties.deviceID);
+ 
+@@ -2315,11 +2383,19 @@ static HRESULT vkd3d_create_vk_device(struct d3d12_device *device,
+ 
+     TRACE("device %p, create_info %p.\n", device, create_info);
+ 
++    if (!create_info->adapter_luid.LowPart && !create_info->adapter_luid.HighPart)
++    {
++        WARN("No adapter LUID to bind a physical device to.\n");
++        return DXGI_ERROR_UNSUPPORTED;
++    }
+     physical_device = create_info->vk_physical_device;
+     device_index = vkd3d_env_var_as_uint("VKD3D_VULKAN_DEVICE", ~0u);
+     if ((!physical_device || device_index != ~0u)
+-            && FAILED(hr = vkd3d_select_physical_device(device->vkd3d_instance, device_index, &physical_device)))
++            && FAILED(hr = vkd3d_select_physical_device(device->vkd3d_instance, device_index,
++                    &create_info->adapter_luid, &physical_device)))
+         return hr;
++    if (!vkd3d_physical_device_is_bridge_target(device->vkd3d_instance, physical_device, &create_info->adapter_luid))
++        return DXGI_ERROR_UNSUPPORTED;
+ 
+     device->vk_physical_device = physical_device;
+ 
+@@ -2781,817 +2857,6 @@ static void vkd3d_desc_object_cache_cleanup(struct vkd3d_desc_object_cache *cach
+     }
+ }
+ 
+-/* ID3D12ShaderCacheSession */
+-#define D3D12_CACHE_BUCKET_COUNT 256
+-#define D3D12_CACHE_FILE_MAGIC 0x3143534cu
+-#define D3D12_CACHE_FILE_FORMAT 1
+-
+-struct d3d12_cache_record
+-{
+-    struct d3d12_cache_record *bucket_next;
+-    struct d3d12_cache_record *older, *newer;
+-    uint32_t hash;
+-    unsigned int key_size, value_size;
+-    uint64_t value_offset;
+-    uint8_t *value;
+-    uint8_t key[];
+-};
+-
+-struct d3d12_cache_file_header
+-{
+-    uint32_t magic;
+-    uint32_t format;
+-    uint64_t version;
+-};
+-
+-struct d3d12_cache_file_record
+-{
+-    uint32_t key_size;
+-    uint32_t value_size;
+-};
+-
+-struct d3d12_shader_cache
+-{
+-    struct list entry;
+-    D3D12_SHADER_CACHE_SESSION_DESC desc;
+-    unsigned int session_count;
+-    bool delete_on_destroy;
+-    struct vkd3d_mutex mutex;
+-    struct d3d12_cache_record *buckets[D3D12_CACHE_BUCKET_COUNT];
+-    struct d3d12_cache_record *newest, *oldest;
+-    unsigned int resident_count;
+-    uint64_t resident_size;
+-    HANDLE file;
+-    WCHAR path[MAX_PATH];
+-};
+-
+-struct d3d12_cache_session
+-{
+-    ID3D12ShaderCacheSession ID3D12ShaderCacheSession_iface;
+-    IUnknown IUnknown_iface;
+-    unsigned int refcount;
+-
+-    ID3D12Device *device;
+-    struct vkd3d_private_store private_store;
+-    struct d3d12_shader_cache *cache;
+-};
+-
+-static struct vkd3d_mutex cache_list_mutex = VKD3D_MUTEX_INITIALIZER;
+-static struct list cache_list = LIST_INIT(cache_list);
+-static bool cache_list_disabled;
+-
+-static uint32_t d3d12_cache_hash(const void *key, unsigned int size)
+-{
+-    const uint8_t *bytes = key;
+-    uint32_t hash = 2166136261u;
+-    unsigned int i;
+-
+-    for (i = 0; i < size; ++i)
+-        hash = (hash ^ bytes[i]) * 16777619u;
+-    return hash;
+-}
+-
+-static struct d3d12_cache_record *d3d12_cache_lookup(struct d3d12_shader_cache *cache,
+-        const void *key, unsigned int size, uint32_t hash)
+-{
+-    struct d3d12_cache_record *record;
+-
+-    for (record = cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT]; record; record = record->bucket_next)
+-    {
+-        if (record->hash == hash && record->key_size == size && !memcmp(record->key, key, size))
+-            return record;
+-    }
+-    return NULL;
+-}
+-
+-static void d3d12_cache_unlink(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
+-{
+-    if (record->older)
+-        record->older->newer = record->newer;
+-    else
+-        cache->oldest = record->newer;
+-    if (record->newer)
+-        record->newer->older = record->older;
+-    else
+-        cache->newest = record->older;
+-    record->older = record->newer = NULL;
+-}
+-
+-static void d3d12_cache_link_newest(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
+-{
+-    record->older = cache->newest;
+-    record->newer = NULL;
+-    if (cache->newest)
+-        cache->newest->newer = record;
+-    else
+-        cache->oldest = record;
+-    cache->newest = record;
+-}
+-
+-static void d3d12_cache_drop_value(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
+-{
+-    d3d12_cache_unlink(cache, record);
+-    --cache->resident_count;
+-    cache->resident_size -= record->key_size + record->value_size;
+-    vkd3d_free(record->value);
+-    record->value = NULL;
+-}
+-
+-static void d3d12_cache_remove(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
+-{
+-    struct d3d12_cache_record **link = &cache->buckets[record->hash % D3D12_CACHE_BUCKET_COUNT];
+-
+-    while (*link != record)
+-        link = &(*link)->bucket_next;
+-    *link = record->bucket_next;
+-    if (record->value)
+-        d3d12_cache_drop_value(cache, record);
+-    vkd3d_free(record);
+-}
+-
+-static void d3d12_cache_make_room(struct d3d12_shader_cache *cache, uint64_t size)
+-{
+-    while (cache->oldest && (cache->resident_count >= cache->desc.MaximumInMemoryCacheEntries
+-            || cache->resident_size + size > cache->desc.MaximumInMemoryCacheSizeBytes))
+-    {
+-        if (cache->desc.Mode == D3D12_SHADER_CACHE_MODE_MEMORY)
+-            d3d12_cache_remove(cache, cache->oldest);
+-        else
+-            d3d12_cache_drop_value(cache, cache->oldest);
+-    }
+-}
+-
+-static void d3d12_cache_set_offset(OVERLAPPED *overlapped, uint64_t offset)
+-{
+-    memset(overlapped, 0, sizeof(*overlapped));
+-    overlapped->u.s.Offset = (DWORD)offset;
+-    overlapped->u.s.OffsetHigh = (DWORD)(offset >> 32);
+-}
+-
+-static bool d3d12_cache_make_resident(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record,
+-        const void *value)
+-{
+-    OVERLAPPED overlapped;
+-    uint8_t *copy;
+-    DWORD read;
+-
+-    if (!(copy = vkd3d_malloc(record->value_size)))
+-        return false;
+-    if (value)
+-    {
+-        memcpy(copy, value, record->value_size);
+-    }
+-    else
+-    {
+-        d3d12_cache_set_offset(&overlapped, record->value_offset);
+-        if (!ReadFile(cache->file, copy, record->value_size, &read, &overlapped) || read != record->value_size)
+-        {
+-            WARN("Failed to read %u bytes at %#"PRIx64" from %s.\n", record->value_size,
+-                    record->value_offset, debugstr_w(cache->path, sizeof(WCHAR)));
+-            vkd3d_free(copy);
+-            return false;
+-        }
+-    }
+-    d3d12_cache_make_room(cache, record->key_size + record->value_size);
+-    record->value = copy;
+-    ++cache->resident_count;
+-    cache->resident_size += record->key_size + record->value_size;
+-    d3d12_cache_link_newest(cache, record);
+-    return true;
+-}
+-
+-static struct d3d12_cache_record *d3d12_cache_add(struct d3d12_shader_cache *cache, const void *key,
+-        unsigned int key_size, uint32_t hash, unsigned int value_size, uint64_t value_offset)
+-{
+-    struct d3d12_cache_record *record;
+-
+-    if (!(record = vkd3d_calloc(1, offsetof(struct d3d12_cache_record, key) + key_size)))
+-        return NULL;
+-    record->hash = hash;
+-    record->key_size = key_size;
+-    record->value_size = value_size;
+-    record->value_offset = value_offset;
+-    memcpy(record->key, key, key_size);
+-    record->bucket_next = cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT];
+-    cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT] = record;
+-    return record;
+-}
+-
+-static HRESULT d3d12_cache_reset_file(struct d3d12_shader_cache *cache)
+-{
+-    struct d3d12_cache_file_header header = {D3D12_CACHE_FILE_MAGIC, D3D12_CACHE_FILE_FORMAT, cache->desc.Version};
+-    LARGE_INTEGER zero = {{0}};
+-    DWORD written;
+-
+-    if (!SetFilePointerEx(cache->file, zero, NULL, FILE_BEGIN) || !SetEndOfFile(cache->file)
+-            || !WriteFile(cache->file, &header, sizeof(header), &written, NULL) || written != sizeof(header))
+-        return HRESULT_FROM_WIN32(GetLastError());
+-    return S_OK;
+-}
+-
+-static HRESULT d3d12_cache_load_file(struct d3d12_shader_cache *cache)
+-{
+-    const struct d3d12_cache_file_header *header;
+-    const struct d3d12_cache_file_record *record;
+-    uint64_t offset, next, end;
+-    LARGE_INTEGER size;
+-    const uint8_t *view;
+-    HANDLE mapping;
+-    uint32_t hash;
+-    bool valid;
+-
+-    if (!GetFileSizeEx(cache->file, &size))
+-        return HRESULT_FROM_WIN32(GetLastError());
+-    if (size.QuadPart < (LONGLONG)sizeof(*header))
+-        return d3d12_cache_reset_file(cache);
+-
+-    if (!(mapping = CreateFileMappingW(cache->file, NULL, PAGE_READONLY, 0, 0, NULL)))
+-        return HRESULT_FROM_WIN32(GetLastError());
+-    view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+-    CloseHandle(mapping);
+-    if (!view)
+-        return HRESULT_FROM_WIN32(GetLastError());
+-
+-    header = (const struct d3d12_cache_file_header *)view;
+-    valid = header->magic == D3D12_CACHE_FILE_MAGIC && header->format == D3D12_CACHE_FILE_FORMAT
+-            && header->version == cache->desc.Version;
+-    offset = sizeof(*header);
+-    end = size.QuadPart;
+-    while (valid && end - offset >= sizeof(*record))
+-    {
+-        record = (const struct d3d12_cache_file_record *)(view + offset);
+-        next = offset + sizeof(*record) + record->key_size + record->value_size;
+-        if (!record->key_size || !record->value_size || next > end)
+-            break;
+-        hash = d3d12_cache_hash(record + 1, record->key_size);
+-        if (!d3d12_cache_lookup(cache, record + 1, record->key_size, hash)
+-                && !d3d12_cache_add(cache, record + 1, record->key_size, hash, record->value_size,
+-                offset + sizeof(*record) + record->key_size))
+-        {
+-            offset = end;
+-            break;
+-        }
+-        offset = next;
+-    }
+-    UnmapViewOfFile(view);
+-
+-    if (!valid)
+-        return d3d12_cache_reset_file(cache);
+-    if (offset != end)
+-    {
+-        size.QuadPart = offset;
+-        if (!SetFilePointerEx(cache->file, size, NULL, FILE_BEGIN) || !SetEndOfFile(cache->file))
+-            return HRESULT_FROM_WIN32(GetLastError());
+-    }
+-    return S_OK;
+-}
+-
+-static HRESULT d3d12_cache_open_file(struct d3d12_shader_cache *cache)
+-{
+-    const GUID *id = &cache->desc.Identifier;
+-    WCHAR directory[MAX_PATH];
+-    DWORD length;
+-
+-    if (cache->desc.Flags & D3D12_SHADER_CACHE_FLAG_USE_WORKING_DIR)
+-    {
+-        length = GetCurrentDirectoryW(ARRAY_SIZE(directory), directory);
+-    }
+-    else if ((length = GetTempPathW(ARRAY_SIZE(directory), directory)) && length < ARRAY_SIZE(directory) - 10)
+-    {
+-        wcscat(directory, L"D3DSCache");
+-        CreateDirectoryW(directory, NULL);
+-        length += 9;
+-    }
+-    if (!length || length >= ARRAY_SIZE(directory) - 48)
+-        return E_FAIL;
+-    _snwprintf(cache->path, ARRAY_SIZE(cache->path), L"%s%s%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X.val",
+-            directory, directory[length - 1] == '\\' ? L"" : L"\\", id->Data1, id->Data2, id->Data3,
+-            id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3], id->Data4[4], id->Data4[5], id->Data4[6],
+-            id->Data4[7]);
+-    cache->file = CreateFileW(cache->path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_DELETE, NULL, OPEN_ALWAYS,
+-            FILE_ATTRIBUTE_NORMAL, NULL);
+-    if (cache->file == INVALID_HANDLE_VALUE)
+-    {
+-        cache->file = NULL;
+-        if (GetLastError() == ERROR_SHARING_VIOLATION)
+-            return E_INVALIDARG;
+-        return HRESULT_FROM_WIN32(GetLastError());
+-    }
+-    return d3d12_cache_load_file(cache);
+-}
+-
+-static HRESULT d3d12_cache_append(struct d3d12_shader_cache *cache, const void *key, unsigned int key_size,
+-        const void *value, unsigned int value_size, uint64_t *value_offset)
+-{
+-    struct d3d12_cache_file_record header = {key_size, value_size};
+-    size_t size = sizeof(header) + key_size + (size_t)value_size;
+-    OVERLAPPED overlapped;
+-    LARGE_INTEGER end;
+-    HRESULT hr = S_OK;
+-    uint8_t *buffer;
+-    DWORD written;
+-
+-    if (!(buffer = vkd3d_malloc(size)))
+-        return E_OUTOFMEMORY;
+-    memcpy(buffer, &header, sizeof(header));
+-    memcpy(buffer + sizeof(header), key, key_size);
+-    memcpy(buffer + sizeof(header) + key_size, value, value_size);
+-
+-    if (!GetFileSizeEx(cache->file, &end))
+-    {
+-        hr = HRESULT_FROM_WIN32(GetLastError());
+-    }
+-    else if ((uint64_t)end.QuadPart + size > cache->desc.MaximumValueFileSizeBytes)
+-    {
+-        hr = DXGI_ERROR_CACHE_FULL;
+-    }
+-    else
+-    {
+-        d3d12_cache_set_offset(&overlapped, end.QuadPart);
+-        if (!WriteFile(cache->file, buffer, size, &written, &overlapped) || written != size)
+-            hr = HRESULT_FROM_WIN32(GetLastError());
+-        else
+-            *value_offset = end.QuadPart + sizeof(header) + key_size;
+-    }
+-    vkd3d_free(buffer);
+-    return hr;
+-}
+-
+-static void d3d12_shader_cache_destroy(struct d3d12_shader_cache *cache)
+-{
+-    unsigned int i;
+-
+-    for (i = 0; i < D3D12_CACHE_BUCKET_COUNT; ++i)
+-    {
+-        while (cache->buckets[i])
+-            d3d12_cache_remove(cache, cache->buckets[i]);
+-    }
+-    if (cache->file)
+-    {
+-        CloseHandle(cache->file);
+-        if (cache->delete_on_destroy)
+-            DeleteFileW(cache->path);
+-    }
+-    vkd3d_mutex_destroy(&cache->mutex);
+-    vkd3d_free(cache);
+-}
+-
+-static HRESULT d3d12_shader_cache_acquire(const D3D12_SHADER_CACHE_SESSION_DESC *desc,
+-        struct d3d12_shader_cache **out)
+-{
+-    struct d3d12_shader_cache *cache;
+-    HRESULT hr = S_OK;
+-
+-    vkd3d_mutex_lock(&cache_list_mutex);
+-    LIST_FOR_EACH_ENTRY(cache, &cache_list, struct d3d12_shader_cache, entry)
+-    {
+-        if (!memcmp(&cache->desc.Identifier, &desc->Identifier, sizeof(desc->Identifier)))
+-        {
+-            if (cache->desc.Version != desc->Version)
+-            {
+-                WARN("Version mismatch: existing %"PRIu64", new %"PRIu64".\n", cache->desc.Version, desc->Version);
+-                hr = DXGI_ERROR_ALREADY_EXISTS;
+-            }
+-            else
+-            {
+-                ++cache->session_count;
+-                *out = cache;
+-            }
+-            vkd3d_mutex_unlock(&cache_list_mutex);
+-            return hr;
+-        }
+-    }
+-
+-    if (!(cache = vkd3d_calloc(1, sizeof(*cache))))
+-    {
+-        vkd3d_mutex_unlock(&cache_list_mutex);
+-        return E_OUTOFMEMORY;
+-    }
+-    cache->desc = *desc;
+-    cache->session_count = 1;
+-    vkd3d_mutex_init(&cache->mutex);
+-    if (desc->Mode == D3D12_SHADER_CACHE_MODE_DISK && FAILED(hr = d3d12_cache_open_file(cache)))
+-    {
+-        WARN("Failed to open the cache file %s, hr %s.\n", debugstr_w(cache->path, sizeof(WCHAR)),
+-                debugstr_hresult(hr));
+-        d3d12_shader_cache_destroy(cache);
+-        vkd3d_mutex_unlock(&cache_list_mutex);
+-        return hr;
+-    }
+-    list_add_tail(&cache_list, &cache->entry);
+-    vkd3d_mutex_unlock(&cache_list_mutex);
+-    *out = cache;
+-    return S_OK;
+-}
+-
+-static void d3d12_shader_cache_release(struct d3d12_shader_cache *cache)
+-{
+-    vkd3d_mutex_lock(&cache_list_mutex);
+-    if (--cache->session_count)
+-    {
+-        vkd3d_mutex_unlock(&cache_list_mutex);
+-        return;
+-    }
+-    list_remove(&cache->entry);
+-    vkd3d_mutex_unlock(&cache_list_mutex);
+-    d3d12_shader_cache_destroy(cache);
+-}
+-
+-static inline struct d3d12_cache_session *impl_from_ID3D12ShaderCacheSession(ID3D12ShaderCacheSession *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct d3d12_cache_session, ID3D12ShaderCacheSession_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_QueryInterface(ID3D12ShaderCacheSession *iface,
+-        REFIID iid, void **object)
+-{
+-    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
+-
+-    if (!object)
+-    {
+-        WARN("Output pointer is NULL, returning E_POINTER.\n");
+-        return E_POINTER;
+-    }
+-
+-    if (IsEqualGUID(iid, &IID_ID3D12ShaderCacheSession)
+-            || IsEqualGUID(iid, &IID_ID3D12DeviceChild)
+-            || IsEqualGUID(iid, &IID_ID3D12Object))
+-    {
+-        ID3D12ShaderCacheSession_AddRef(iface);
+-        *object = iface;
+-        return S_OK;
+-    }
+-    if (IsEqualGUID(iid, &IID_IUnknown))
+-    {
+-        ID3D12ShaderCacheSession_AddRef(iface);
+-        *object = &impl_from_ID3D12ShaderCacheSession(iface)->IUnknown_iface;
+-        return S_OK;
+-    }
+-
+-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-
+-    *object = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_cache_session_AddRef(ID3D12ShaderCacheSession *iface)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-    unsigned int refcount = vkd3d_atomic_increment_u32(&session->refcount);
+-
+-    TRACE("%p increasing refcount to %u.\n", session, refcount);
+-
+-    return refcount;
+-}
+-
+-static void d3d12_cache_session_destroy(struct d3d12_cache_session *session)
+-{
+-    ID3D12Device *device = session->device;
+-
+-    TRACE("Destroying cache session %p.\n", session);
+-
+-    if (session->cache)
+-        d3d12_shader_cache_release(session->cache);
+-    vkd3d_private_store_destroy(&session->private_store);
+-    vkd3d_free(session);
+-
+-    ID3D12Device_Release(device);
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_cache_session_Release(ID3D12ShaderCacheSession *iface)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-    unsigned int refcount = vkd3d_atomic_decrement_u32(&session->refcount);
+-
+-    TRACE("%p decreasing refcount to %u.\n", session, refcount);
+-
+-    if (!refcount)
+-        d3d12_cache_session_destroy(session);
+-
+-    return refcount;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_GetPrivateData(ID3D12ShaderCacheSession *iface,
+-        REFGUID guid, UINT *data_size, void *data)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p, guid %s, data_size %p, data %p.\n", iface, debugstr_guid(guid), data_size, data);
+-
+-    return vkd3d_get_private_data(&session->private_store, guid, data_size, data);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetPrivateData(ID3D12ShaderCacheSession *iface,
+-        REFGUID guid, UINT data_size, const void *data)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
+-
+-    return vkd3d_set_private_data(&session->private_store, guid, data_size, data);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetPrivateDataInterface(
+-        ID3D12ShaderCacheSession *iface, REFGUID guid, const IUnknown *data)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p, guid %s, data %p.\n", iface, debugstr_guid(guid), data);
+-
+-    return vkd3d_set_private_data_interface(&session->private_store, guid, data);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetName(ID3D12ShaderCacheSession *iface,
+-        const WCHAR *name)
+-{
+-    TRACE("iface %p, name %s.\n", iface, debugstr_w(name, sizeof(WCHAR)));
+-
+-    return name ? S_OK : E_INVALIDARG;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_GetDevice(ID3D12ShaderCacheSession *iface,
+-        REFIID iid, void **device)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p, iid %s, device %p.\n", iface, debugstr_guid(iid), device);
+-
+-    return ID3D12Device_QueryInterface(session->device, iid, device);
+-}
+-
+-static bool d3d12_shader_caches_disabled(void)
+-{
+-    bool disabled;
+-
+-    vkd3d_mutex_lock(&cache_list_mutex);
+-    disabled = cache_list_disabled;
+-    vkd3d_mutex_unlock(&cache_list_mutex);
+-    return disabled;
+-}
+-
+-void vkd3d_shader_cache_control(UINT control)
+-{
+-    struct d3d12_shader_cache *cache;
+-    unsigned int i;
+-
+-    vkd3d_mutex_lock(&cache_list_mutex);
+-    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE)
+-        cache_list_disabled = true;
+-    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE)
+-        cache_list_disabled = false;
+-    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_CLEAR)
+-    {
+-        LIST_FOR_EACH_ENTRY(cache, &cache_list, struct d3d12_shader_cache, entry)
+-        {
+-            vkd3d_mutex_lock(&cache->mutex);
+-            for (i = 0; i < D3D12_CACHE_BUCKET_COUNT; ++i)
+-            {
+-                while (cache->buckets[i])
+-                    d3d12_cache_remove(cache, cache->buckets[i]);
+-            }
+-            if (cache->file && cache->file != INVALID_HANDLE_VALUE)
+-                d3d12_cache_reset_file(cache);
+-            vkd3d_mutex_unlock(&cache->mutex);
+-        }
+-    }
+-    vkd3d_mutex_unlock(&cache_list_mutex);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_FindValue(ID3D12ShaderCacheSession *iface,
+-        const void *key, UINT key_size, void *value, UINT *value_size)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-    struct d3d12_shader_cache *cache = session->cache;
+-    struct d3d12_cache_record *record;
+-    HRESULT hr = S_OK;
+-    uint32_t hash;
+-
+-    TRACE("iface %p, key %p, key_size %#x, value %p, value_size %p.\n",
+-            iface, key, key_size, value, value_size);
+-
+-    if (!key || !key_size || !value_size)
+-    {
+-        WARN("Invalid parameters, returning E_INVALIDARG.\n");
+-        return E_INVALIDARG;
+-    }
+-    if (d3d12_shader_caches_disabled())
+-        return DXGI_ERROR_NOT_FOUND;
+-
+-    hash = d3d12_cache_hash(key, key_size);
+-    vkd3d_mutex_lock(&cache->mutex);
+-    if (!(record = d3d12_cache_lookup(cache, key, key_size, hash)))
+-    {
+-        hr = DXGI_ERROR_NOT_FOUND;
+-    }
+-    else if (!value)
+-    {
+-        *value_size = record->value_size;
+-    }
+-    else if (*value_size < record->value_size)
+-    {
+-        *value_size = record->value_size;
+-        hr = DXGI_ERROR_MORE_DATA;
+-    }
+-    else if (record->value || d3d12_cache_make_resident(cache, record, NULL))
+-    {
+-        memcpy(value, record->value, record->value_size);
+-        *value_size = record->value_size;
+-    }
+-    else
+-    {
+-        hr = DXGI_ERROR_CACHE_CORRUPT;
+-    }
+-    vkd3d_mutex_unlock(&cache->mutex);
+-    return hr;
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_StoreValue(ID3D12ShaderCacheSession *iface,
+-        const void *key, UINT key_size, const void *value, UINT value_size)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-    struct d3d12_shader_cache *cache = session->cache;
+-    struct d3d12_cache_record *record;
+-    uint64_t value_offset = 0;
+-    HRESULT hr = S_OK;
+-    uint32_t hash;
+-
+-    TRACE("iface %p, key %p, key_size %#x, value %p, value_size %u.\n",
+-            iface, key, key_size, value, value_size);
+-
+-    if (!key || !key_size || !value || !value_size)
+-    {
+-        WARN("Invalid input parameters, returning E_INVALIDARG.\n");
+-        return E_INVALIDARG;
+-    }
+-    if (d3d12_shader_caches_disabled())
+-        return S_OK;
+-
+-    hash = d3d12_cache_hash(key, key_size);
+-    vkd3d_mutex_lock(&cache->mutex);
+-    if (d3d12_cache_lookup(cache, key, key_size, hash))
+-        hr = DXGI_ERROR_ALREADY_EXISTS;
+-    else if (cache->file)
+-        hr = d3d12_cache_append(cache, key, key_size, value, value_size, &value_offset);
+-    if (SUCCEEDED(hr))
+-    {
+-        if (!(record = d3d12_cache_add(cache, key, key_size, hash, value_size, value_offset)))
+-        {
+-            hr = E_OUTOFMEMORY;
+-        }
+-        else if (!d3d12_cache_make_resident(cache, record, value) && !cache->file)
+-        {
+-            d3d12_cache_remove(cache, record);
+-            hr = E_OUTOFMEMORY;
+-        }
+-    }
+-    vkd3d_mutex_unlock(&cache->mutex);
+-    return hr;
+-}
+-
+-static void STDMETHODCALLTYPE d3d12_cache_session_SetDeleteOnDestroy(ID3D12ShaderCacheSession *iface)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p.\n", iface);
+-
+-    vkd3d_mutex_lock(&session->cache->mutex);
+-    session->cache->delete_on_destroy = true;
+-    vkd3d_mutex_unlock(&session->cache->mutex);
+-}
+-
+-static D3D12_SHADER_CACHE_SESSION_DESC * STDMETHODCALLTYPE d3d12_cache_session_GetDesc(
+-        ID3D12ShaderCacheSession *iface, D3D12_SHADER_CACHE_SESSION_DESC *desc)
+-{
+-    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
+-
+-    TRACE("iface %p.\n", iface);
+-
+-    *desc = session->cache->desc;
+-    return desc;
+-}
+-
+-static const struct ID3D12ShaderCacheSessionVtbl d3d12_cache_session_vtbl =
+-{
+-    /* IUnknown methods */
+-    d3d12_cache_session_QueryInterface,
+-    d3d12_cache_session_AddRef,
+-    d3d12_cache_session_Release,
+-    /* ID3D12Object methods */
+-    d3d12_cache_session_GetPrivateData,
+-    d3d12_cache_session_SetPrivateData,
+-    d3d12_cache_session_SetPrivateDataInterface,
+-    d3d12_cache_session_SetName,
+-    /* ID3D12DeviceChild methods */
+-    d3d12_cache_session_GetDevice,
+-    /* ID3D12ShaderCacheSession methods */
+-    d3d12_cache_session_FindValue,
+-    d3d12_cache_session_StoreValue,
+-    d3d12_cache_session_SetDeleteOnDestroy,
+-    d3d12_cache_session_GetDesc,
+-};
+-
+-static inline struct d3d12_cache_session *impl_from_IUnknown(IUnknown *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct d3d12_cache_session, IUnknown_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_cache_session_unknown_QueryInterface(IUnknown *iface, REFIID iid, void **object)
+-{
+-    return d3d12_cache_session_QueryInterface(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface, iid, object);
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_cache_session_unknown_AddRef(IUnknown *iface)
+-{
+-    return d3d12_cache_session_AddRef(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface);
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_cache_session_unknown_Release(IUnknown *iface)
+-{
+-    return d3d12_cache_session_Release(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface);
+-}
+-
+-static const struct IUnknownVtbl d3d12_cache_session_unknown_vtbl =
+-{
+-    d3d12_cache_session_unknown_QueryInterface,
+-    d3d12_cache_session_unknown_AddRef,
+-    d3d12_cache_session_unknown_Release,
+-};
+-
+-HRESULT vkd3d_create_shader_cache_session(ID3D12Device *device, const D3D12_SHADER_CACHE_SESSION_DESC *desc,
+-        REFIID iid, void **session)
+-{
+-    static const UINT valid_flags = D3D12_SHADER_CACHE_FLAG_DRIVER_VERSIONED
+-            | D3D12_SHADER_CACHE_FLAG_USE_WORKING_DIR;
+-    D3D12_SHADER_CACHE_SESSION_DESC normalized;
+-    struct d3d12_cache_session *object;
+-    static const GUID guid_null = {0};
+-    HRESULT hr;
+-
+-    TRACE("device %p, desc %p, iid %s, session %p.\n", device, desc, debugstr_guid(iid), session);
+-
+-    if (!desc || !memcmp(&desc->Identifier, &guid_null, sizeof(desc->Identifier)))
+-    {
+-        WARN("No description or identifier, returning E_INVALIDARG.\n");
+-        return E_INVALIDARG;
+-    }
+-    if (desc->MaximumValueFileSizeBytes > 1024 * 1024 * 1024)
+-    {
+-        WARN("Requested size is larger than 1GiB, returning E_INVALIDARG.\n");
+-        return E_INVALIDARG;
+-    }
+-    if (desc->Flags & ~valid_flags)
+-    {
+-        WARN("Invalid flags %#x, returning E_INVALIDARG.\n", desc->Flags);
+-        return E_INVALIDARG;
+-    }
+-    if (desc->Mode != D3D12_SHADER_CACHE_MODE_MEMORY && desc->Mode != D3D12_SHADER_CACHE_MODE_DISK)
+-    {
+-        WARN("Invalid mode %#x, returning E_INVALIDARG.\n", desc->Mode);
+-        return E_INVALIDARG;
+-    }
+-    if (!session)
+-    {
+-        WARN("No output pointer, returning S_FALSE.\n");
+-        return S_FALSE;
+-    }
+-    if (!iid)
+-    {
+-        WARN("No interface identifier, returning E_INVALIDARG.\n");
+-        return E_INVALIDARG;
+-    }
+-    *session = NULL;
+-
+-    normalized = *desc;
+-    if (!normalized.MaximumValueFileSizeBytes)
+-        normalized.MaximumValueFileSizeBytes = 128 * 1024 * 1024;
+-    if (!normalized.MaximumInMemoryCacheSizeBytes)
+-        normalized.MaximumInMemoryCacheSizeBytes = 1024 * 1024;
+-    if (!normalized.MaximumInMemoryCacheEntries)
+-        normalized.MaximumInMemoryCacheEntries = 128;
+-
+-    if (!(object = vkd3d_calloc(1, sizeof(*object))))
+-        return E_OUTOFMEMORY;
+-    object->ID3D12ShaderCacheSession_iface.lpVtbl = &d3d12_cache_session_vtbl;
+-    object->IUnknown_iface.lpVtbl = &d3d12_cache_session_unknown_vtbl;
+-    object->refcount = 1;
+-    if (FAILED(hr = vkd3d_private_store_init(&object->private_store)))
+-    {
+-        vkd3d_free(object);
+-        return hr;
+-    }
+-    object->device = device;
+-    ID3D12Device_AddRef(device);
+-    if (FAILED(hr = d3d12_shader_cache_acquire(&normalized, &object->cache)))
+-    {
+-        d3d12_cache_session_destroy(object);
+-        return hr;
+-    }
+-
+-    hr = ID3D12ShaderCacheSession_QueryInterface(&object->ID3D12ShaderCacheSession_iface, iid, session);
+-    ID3D12ShaderCacheSession_Release(&object->ID3D12ShaderCacheSession_iface);
+-    return hr;
+-}
+-
+ /* ID3D12Device */
+ static inline struct d3d12_device *impl_from_ID3D12Device14(ID3D12Device14 *iface)
+ {
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/private_store.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/private_store.c
+new file mode 100644
+index 00000000000..1a541a059af
+--- /dev/null
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/private_store.c
+@@ -0,0 +1,157 @@
++/*
++ * Copyright 2016 Józef Kucia for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "vkd3d_private.h"
++
++HRESULT return_interface(void *iface, REFIID iface_iid,
++        REFIID requested_iid, void **object)
++{
++    IUnknown *unknown = iface;
++    HRESULT hr;
++
++    if (IsEqualGUID(iface_iid, requested_iid))
++    {
++        *object = unknown;
++        return S_OK;
++    }
++
++    hr = IUnknown_QueryInterface(unknown, requested_iid, object);
++    IUnknown_Release(unknown);
++    return hr;
++}
++
++static struct vkd3d_private_data *vkd3d_private_store_get_private_data(
++        const struct vkd3d_private_store *store, const GUID *tag)
++{
++    struct vkd3d_private_data *data;
++
++    LIST_FOR_EACH_ENTRY(data, &store->content, struct vkd3d_private_data, entry)
++    {
++        if (IsEqualGUID(&data->tag, tag))
++            return data;
++    }
++
++    return NULL;
++}
++
++static HRESULT vkd3d_private_store_set_private_data(struct vkd3d_private_store *store,
++        const GUID *tag, const void *data, unsigned int data_size, bool is_object)
++{
++    struct vkd3d_private_data *d, *old_data;
++    const void *ptr = data;
++
++    if (!data)
++    {
++        if ((d = vkd3d_private_store_get_private_data(store, tag)))
++        {
++            vkd3d_private_data_destroy(d);
++            return S_OK;
++        }
++
++        return S_FALSE;
++    }
++
++    if (is_object)
++    {
++        if (data_size != sizeof(IUnknown *))
++            return E_INVALIDARG;
++        ptr = &data;
++    }
++
++    if (!(d = vkd3d_malloc(offsetof(struct vkd3d_private_data, u.data[data_size]))))
++        return E_OUTOFMEMORY;
++
++    d->tag = *tag;
++    d->size = data_size;
++    d->is_object = is_object;
++    memcpy(d->u.data, ptr, data_size);
++    if (is_object)
++        IUnknown_AddRef(d->u.object);
++
++    if ((old_data = vkd3d_private_store_get_private_data(store, tag)))
++        vkd3d_private_data_destroy(old_data);
++    list_add_tail(&store->content, &d->entry);
++
++    return S_OK;
++}
++
++HRESULT vkd3d_get_private_data(struct vkd3d_private_store *store,
++        const GUID *tag, unsigned int *out_size, void *out)
++{
++    const struct vkd3d_private_data *data;
++    HRESULT hr = S_OK;
++    unsigned int size;
++
++    if (!out_size)
++        return E_INVALIDARG;
++
++    vkd3d_mutex_lock(&store->mutex);
++
++    if (!(data = vkd3d_private_store_get_private_data(store, tag)))
++    {
++        *out_size = 0;
++        hr = DXGI_ERROR_NOT_FOUND;
++        goto done;
++    }
++
++    size = *out_size;
++    *out_size = data->size;
++    if (!out)
++        goto done;
++
++    if (size < data->size)
++    {
++        hr = DXGI_ERROR_MORE_DATA;
++        goto done;
++    }
++
++    if (data->is_object)
++        IUnknown_AddRef(data->u.object);
++    memcpy(out, data->u.data, data->size);
++
++done:
++    vkd3d_mutex_unlock(&store->mutex);
++    return hr;
++}
++
++HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
++        const GUID *tag, unsigned int data_size, const void *data)
++{
++    HRESULT hr;
++
++    vkd3d_mutex_lock(&store->mutex);
++
++    hr = vkd3d_private_store_set_private_data(store, tag, data, data_size, false);
++
++    vkd3d_mutex_unlock(&store->mutex);
++    return hr;
++}
++
++HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store,
++        const GUID *tag, const IUnknown *object)
++{
++    const void *data = object ? object : (void *)&object;
++    HRESULT hr;
++
++    vkd3d_mutex_lock(&store->mutex);
++
++    hr = vkd3d_private_store_set_private_data(store, tag, data, sizeof(object), !!object);
++
++    vkd3d_mutex_unlock(&store->mutex);
++    return hr;
++}
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/root_signature.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/root_signature.c
+new file mode 100644
+index 00000000000..a454c540287
+--- /dev/null
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/root_signature.c
+@@ -0,0 +1,460 @@
++/*
++ * Copyright 2016 Józef Kucia for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "vkd3d_private.h"
++
++/* ID3D12RootSignatureDeserializer */
++struct d3d12_root_signature_deserializer
++{
++    ID3D12RootSignatureDeserializer ID3D12RootSignatureDeserializer_iface;
++    unsigned int refcount;
++
++    union
++    {
++        D3D12_VERSIONED_ROOT_SIGNATURE_DESC d3d12;
++        struct vkd3d_shader_versioned_root_signature_desc vkd3d;
++    } desc;
++};
++
++STATIC_ASSERT(sizeof(D3D12_ROOT_SIGNATURE_DESC) == sizeof(struct vkd3d_shader_root_signature_desc));
++
++static struct d3d12_root_signature_deserializer *impl_from_ID3D12RootSignatureDeserializer(
++        ID3D12RootSignatureDeserializer *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d12_root_signature_deserializer, ID3D12RootSignatureDeserializer_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_root_signature_deserializer_QueryInterface(
++        ID3D12RootSignatureDeserializer *iface, REFIID riid, void **object)
++{
++    TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
++
++    /* QueryInterface() implementation is broken, E_NOINTERFACE is returned for
++     * IUnknown.
++     */
++    if (IsEqualGUID(riid, &IID_ID3D12RootSignatureDeserializer))
++    {
++        ID3D12RootSignatureDeserializer_AddRef(iface);
++        *object = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
++
++    *object = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_root_signature_deserializer_AddRef(ID3D12RootSignatureDeserializer *iface)
++{
++    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
++    unsigned int refcount = vkd3d_atomic_increment_u32(&deserializer->refcount);
++
++    TRACE("%p increasing refcount to %u.\n", deserializer, refcount);
++
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_root_signature_deserializer_Release(ID3D12RootSignatureDeserializer *iface)
++{
++    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
++    unsigned int refcount = vkd3d_atomic_decrement_u32(&deserializer->refcount);
++
++    TRACE("%p decreasing refcount to %u.\n", deserializer, refcount);
++
++    if (!refcount)
++    {
++        vkd3d_shader_free_root_signature(&deserializer->desc.vkd3d);
++        vkd3d_free(deserializer);
++    }
++
++    return refcount;
++}
++
++static const D3D12_ROOT_SIGNATURE_DESC * STDMETHODCALLTYPE d3d12_root_signature_deserializer_GetRootSignatureDesc(
++        ID3D12RootSignatureDeserializer *iface)
++{
++    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    VKD3D_ASSERT(deserializer->desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_0);
++    return &deserializer->desc.d3d12.u.Desc_1_0;
++}
++
++static const struct ID3D12RootSignatureDeserializerVtbl d3d12_root_signature_deserializer_vtbl =
++{
++    /* IUnknown methods */
++    d3d12_root_signature_deserializer_QueryInterface,
++    d3d12_root_signature_deserializer_AddRef,
++    d3d12_root_signature_deserializer_Release,
++    /* ID3D12RootSignatureDeserializer methods */
++    d3d12_root_signature_deserializer_GetRootSignatureDesc,
++};
++
++int vkd3d_parse_root_signature_v_1_0(const struct vkd3d_shader_code *dxbc,
++        struct vkd3d_shader_versioned_root_signature_desc *out_desc)
++{
++    struct vkd3d_shader_versioned_root_signature_desc desc, converted_desc;
++    int ret;
++
++    if ((ret = vkd3d_shader_parse_root_signature(dxbc, &desc, NULL)) < 0)
++    {
++        WARN("Failed to parse root signature, vkd3d result %d.\n", ret);
++        return ret;
++    }
++
++    if (desc.version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0)
++    {
++        *out_desc = desc;
++    }
++    else
++    {
++        enum vkd3d_shader_root_signature_version version = desc.version;
++
++        ret = vkd3d_shader_convert_root_signature(&converted_desc, VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0, &desc);
++        vkd3d_shader_free_root_signature(&desc);
++        if (ret < 0)
++        {
++            WARN("Failed to convert from version %#x, vkd3d result %d.\n", version, ret);
++            return ret;
++        }
++
++        *out_desc = converted_desc;
++    }
++
++    return ret;
++}
++
++static HRESULT d3d12_root_signature_deserializer_init(struct d3d12_root_signature_deserializer *deserializer,
++        const struct vkd3d_shader_code *dxbc)
++{
++    int ret;
++
++    deserializer->ID3D12RootSignatureDeserializer_iface.lpVtbl = &d3d12_root_signature_deserializer_vtbl;
++    deserializer->refcount = 1;
++
++    if ((ret = vkd3d_parse_root_signature_v_1_0(dxbc, &deserializer->desc.vkd3d)) < 0)
++        return hresult_from_vkd3d_result(ret);
++
++    return S_OK;
++}
++
++HRESULT vkd3d_create_root_signature_deserializer(const void *data, SIZE_T data_size,
++        REFIID iid, void **deserializer)
++{
++    struct vkd3d_shader_code dxbc = {data, data_size};
++    struct d3d12_root_signature_deserializer *object;
++    HRESULT hr;
++
++    TRACE("data %p, data_size %"PRIuPTR", iid %s, deserializer %p.\n",
++            data, (uintptr_t)data_size, debugstr_guid(iid), deserializer);
++
++    if (!(object = vkd3d_malloc(sizeof(*object))))
++        return E_OUTOFMEMORY;
++
++    if (FAILED(hr = d3d12_root_signature_deserializer_init(object, &dxbc)))
++    {
++        vkd3d_free(object);
++        return hr;
++    }
++
++    return return_interface(&object->ID3D12RootSignatureDeserializer_iface,
++            &IID_ID3D12RootSignatureDeserializer, iid, deserializer);
++}
++
++/* ID3D12VersionedRootSignatureDeserializer */
++struct d3d12_versioned_root_signature_deserializer
++{
++    ID3D12VersionedRootSignatureDeserializer ID3D12VersionedRootSignatureDeserializer_iface;
++    unsigned int refcount;
++
++    union
++    {
++        D3D12_VERSIONED_ROOT_SIGNATURE_DESC d3d12;
++        struct vkd3d_shader_versioned_root_signature_desc vkd3d;
++    } desc, converted_desc[VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2];
++};
++
++STATIC_ASSERT(sizeof(D3D12_VERSIONED_ROOT_SIGNATURE_DESC) == sizeof(struct vkd3d_shader_versioned_root_signature_desc));
++STATIC_ASSERT(sizeof(D3D12_STATIC_SAMPLER_DESC1) == sizeof(struct vkd3d_shader_static_sampler_desc1));
++STATIC_ASSERT(sizeof(D3D12_ROOT_SIGNATURE_DESC2) == sizeof(struct vkd3d_shader_root_signature_desc2));
++
++static struct d3d12_versioned_root_signature_deserializer *impl_from_ID3D12VersionedRootSignatureDeserializer(
++        ID3D12VersionedRootSignatureDeserializer *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d12_versioned_root_signature_deserializer,
++            ID3D12VersionedRootSignatureDeserializer_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_QueryInterface(
++        ID3D12VersionedRootSignatureDeserializer *iface, REFIID iid, void **object)
++{
++    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
++
++    /* QueryInterface() implementation is broken, E_NOINTERFACE is returned for
++     * IUnknown.
++     */
++    if (IsEqualGUID(iid, &IID_ID3D12VersionedRootSignatureDeserializer))
++    {
++        ID3D12VersionedRootSignatureDeserializer_AddRef(iface);
++        *object = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++
++    *object = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_AddRef(ID3D12VersionedRootSignatureDeserializer *iface)
++{
++    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
++    unsigned int refcount = vkd3d_atomic_increment_u32(&deserializer->refcount);
++
++    TRACE("%p increasing refcount to %u.\n", deserializer, refcount);
++
++    return refcount;
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_Release(ID3D12VersionedRootSignatureDeserializer *iface)
++{
++    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
++    unsigned int refcount = vkd3d_atomic_decrement_u32(&deserializer->refcount);
++    unsigned int i;
++
++    TRACE("%p decreasing refcount to %u.\n", deserializer, refcount);
++
++    if (!refcount)
++    {
++        vkd3d_shader_free_root_signature(&deserializer->desc.vkd3d);
++        for (i = 0; i < ARRAY_SIZE(deserializer->converted_desc); ++i)
++            vkd3d_shader_free_root_signature(&deserializer->converted_desc[i].vkd3d);
++        vkd3d_free(deserializer);
++    }
++
++    return refcount;
++}
++
++static enum vkd3d_shader_root_signature_version vkd3d_root_signature_version_from_d3d12(
++        D3D_ROOT_SIGNATURE_VERSION version)
++{
++    switch (version)
++    {
++        case D3D_ROOT_SIGNATURE_VERSION_1_0:
++            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0;
++        case D3D_ROOT_SIGNATURE_VERSION_1_1:
++            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_1;
++        case D3D_ROOT_SIGNATURE_VERSION_1_2:
++            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2;
++        default:
++            WARN("Unknown root signature version %#x.\n", version);
++            return 0;
++    }
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_GetRootSignatureDescAtVersion(
++        ID3D12VersionedRootSignatureDeserializer *iface, D3D_ROOT_SIGNATURE_VERSION version,
++        const D3D12_VERSIONED_ROOT_SIGNATURE_DESC **desc)
++{
++    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
++    struct vkd3d_shader_versioned_root_signature_desc *converted;
++    int ret;
++
++    TRACE("iface %p, version %#x, desc %p.\n", iface, version, desc);
++
++    if (version != D3D_ROOT_SIGNATURE_VERSION_1_0 && version != D3D_ROOT_SIGNATURE_VERSION_1_1
++            && version != D3D_ROOT_SIGNATURE_VERSION_1_2)
++    {
++        WARN("Root signature version %#x not supported.\n", version);
++        return E_INVALIDARG;
++    }
++
++    if (deserializer->desc.d3d12.Version == version)
++    {
++        *desc = &deserializer->desc.d3d12;
++        return S_OK;
++    }
++
++    converted = &deserializer->converted_desc[version - 1].vkd3d;
++    if (!converted->version)
++    {
++        if ((ret = vkd3d_shader_convert_root_signature(converted,
++                vkd3d_root_signature_version_from_d3d12(version), &deserializer->desc.vkd3d)) < 0)
++        {
++            WARN("Failed to convert versioned root signature, vkd3d result %d.\n", ret);
++            return hresult_from_vkd3d_result(ret);
++        }
++    }
++
++    VKD3D_ASSERT(converted->version == vkd3d_root_signature_version_from_d3d12(version));
++    *desc = &deserializer->converted_desc[version - 1].d3d12;
++    return S_OK;
++}
++
++static const D3D12_VERSIONED_ROOT_SIGNATURE_DESC * STDMETHODCALLTYPE
++d3d12_versioned_root_signature_deserializer_GetUnconvertedRootSignatureDesc(ID3D12VersionedRootSignatureDeserializer *iface)
++{
++    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    return &deserializer->desc.d3d12;
++}
++
++static const struct ID3D12VersionedRootSignatureDeserializerVtbl d3d12_versioned_root_signature_deserializer_vtbl =
++{
++    /* IUnknown methods */
++    d3d12_versioned_root_signature_deserializer_QueryInterface,
++    d3d12_versioned_root_signature_deserializer_AddRef,
++    d3d12_versioned_root_signature_deserializer_Release,
++    /* ID3D12VersionedRootSignatureDeserializer methods */
++    d3d12_versioned_root_signature_deserializer_GetRootSignatureDescAtVersion,
++    d3d12_versioned_root_signature_deserializer_GetUnconvertedRootSignatureDesc,
++};
++
++static HRESULT d3d12_versioned_root_signature_deserializer_init(struct d3d12_versioned_root_signature_deserializer *deserializer,
++        const struct vkd3d_shader_code *dxbc)
++{
++    int ret;
++
++    deserializer->ID3D12VersionedRootSignatureDeserializer_iface.lpVtbl = &d3d12_versioned_root_signature_deserializer_vtbl;
++    deserializer->refcount = 1;
++
++    if ((ret = vkd3d_shader_parse_root_signature(dxbc, &deserializer->desc.vkd3d, NULL)) < 0)
++    {
++        WARN("Failed to parse root signature, vkd3d result %d.\n", ret);
++        return hresult_from_vkd3d_result(ret);
++    }
++
++    memset(deserializer->converted_desc, 0, sizeof(deserializer->converted_desc));
++
++    return S_OK;
++}
++
++HRESULT vkd3d_create_versioned_root_signature_deserializer(const void *data, SIZE_T data_size,
++        REFIID iid, void **deserializer)
++{
++    struct d3d12_versioned_root_signature_deserializer *object;
++    struct vkd3d_shader_code dxbc = {data, data_size};
++    HRESULT hr;
++
++    TRACE("data %p, data_size %"PRIuPTR", iid %s, deserializer %p.\n",
++            data, (uintptr_t)data_size, debugstr_guid(iid), deserializer);
++
++    if (!(object = vkd3d_malloc(sizeof(*object))))
++        return E_OUTOFMEMORY;
++
++    if (FAILED(hr = d3d12_versioned_root_signature_deserializer_init(object, &dxbc)))
++    {
++        vkd3d_free(object);
++        *deserializer = NULL;
++        return hr;
++    }
++
++    return return_interface(&object->ID3D12VersionedRootSignatureDeserializer_iface,
++            &IID_ID3D12VersionedRootSignatureDeserializer, iid, deserializer);
++}
++
++HRESULT vkd3d_serialize_root_signature(const D3D12_ROOT_SIGNATURE_DESC *desc,
++        D3D_ROOT_SIGNATURE_VERSION version, ID3DBlob **blob, ID3DBlob **error_blob)
++{
++    struct vkd3d_shader_versioned_root_signature_desc vkd3d_desc;
++    struct vkd3d_shader_code dxbc;
++    char *messages;
++    HRESULT hr;
++    int ret;
++
++    TRACE("desc %p, version %#x, blob %p, error_blob %p.\n", desc, version, blob, error_blob);
++
++    if (version != D3D_ROOT_SIGNATURE_VERSION_1_0)
++    {
++        WARN("Unexpected Root signature version %#x.\n", version);
++        return E_INVALIDARG;
++    }
++
++    if (!blob)
++    {
++        WARN("Invalid blob parameter.\n");
++        return E_INVALIDARG;
++    }
++
++    if (error_blob)
++        *error_blob = NULL;
++
++    vkd3d_desc.version = VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0;
++    vkd3d_desc.u.v_1_0 = *(const struct vkd3d_shader_root_signature_desc *)desc;
++    if ((ret = vkd3d_shader_serialize_root_signature(&vkd3d_desc, &dxbc, &messages)) < 0)
++    {
++        WARN("Failed to serialize root signature, vkd3d result %d.\n", ret);
++        if (!error_blob)
++            vkd3d_shader_free_messages(messages);
++        else if (messages && FAILED(hr = vkd3d_blob_create(messages, strlen(messages), error_blob)))
++            ERR("Failed to create error blob, hr %s.\n", debugstr_hresult(hr));
++        return hresult_from_vkd3d_result(ret);
++    }
++    vkd3d_shader_free_messages(messages);
++
++    if (FAILED(hr = vkd3d_blob_create((void *)dxbc.code, dxbc.size, blob)))
++    {
++        WARN("Failed to create blob object, hr %s.\n", debugstr_hresult(hr));
++        vkd3d_shader_free_shader_code(&dxbc);
++    }
++    return hr;
++}
++
++HRESULT vkd3d_serialize_versioned_root_signature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *desc,
++        ID3DBlob **blob, ID3DBlob **error_blob)
++{
++    const struct vkd3d_shader_versioned_root_signature_desc *vkd3d_desc;
++    struct vkd3d_shader_code dxbc;
++    char *messages;
++    HRESULT hr;
++    int ret;
++
++    TRACE("desc %p, blob %p, error_blob %p.\n", desc, blob, error_blob);
++
++    if (!blob)
++    {
++        WARN("Invalid blob parameter.\n");
++        return E_INVALIDARG;
++    }
++
++    if (error_blob)
++        *error_blob = NULL;
++
++    vkd3d_desc = (const struct vkd3d_shader_versioned_root_signature_desc *)desc;
++    if ((ret = vkd3d_shader_serialize_root_signature(vkd3d_desc, &dxbc, &messages)) < 0)
++    {
++        WARN("Failed to serialize root signature, vkd3d result %d.\n", ret);
++        if (!error_blob)
++            vkd3d_shader_free_messages(messages);
++        else if (messages && FAILED(hr = vkd3d_blob_create(messages, strlen(messages), error_blob)))
++            ERR("Failed to create error blob, hr %s.\n", debugstr_hresult(hr));
++        return hresult_from_vkd3d_result(ret);
++    }
++    vkd3d_shader_free_messages(messages);
++
++    if (FAILED(hr = vkd3d_blob_create((void *)dxbc.code, dxbc.size, blob)))
++    {
++        WARN("Failed to create blob object, hr %s.\n", debugstr_hresult(hr));
++        vkd3d_shader_free_shader_code(&dxbc);
++    }
++    return hr;
++}
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/shader_cache.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/shader_cache.c
+new file mode 100644
+index 00000000000..4d068d67d4f
+--- /dev/null
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/shader_cache.c
+@@ -0,0 +1,830 @@
++/*
++ * Copyright 2016 Józef Kucia for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "vkd3d_private.h"
++
++/* ID3D12ShaderCacheSession */
++#define D3D12_CACHE_BUCKET_COUNT 256
++#define D3D12_CACHE_FILE_MAGIC 0x3143534cu
++#define D3D12_CACHE_FILE_FORMAT 1
++
++struct d3d12_cache_record
++{
++    struct d3d12_cache_record *bucket_next;
++    struct d3d12_cache_record *older, *newer;
++    uint32_t hash;
++    unsigned int key_size, value_size;
++    uint64_t value_offset;
++    uint8_t *value;
++    uint8_t key[];
++};
++
++struct d3d12_cache_file_header
++{
++    uint32_t magic;
++    uint32_t format;
++    uint64_t version;
++};
++
++struct d3d12_cache_file_record
++{
++    uint32_t key_size;
++    uint32_t value_size;
++};
++
++struct d3d12_shader_cache
++{
++    struct list entry;
++    D3D12_SHADER_CACHE_SESSION_DESC desc;
++    unsigned int session_count;
++    bool delete_on_destroy;
++    struct vkd3d_mutex mutex;
++    struct d3d12_cache_record *buckets[D3D12_CACHE_BUCKET_COUNT];
++    struct d3d12_cache_record *newest, *oldest;
++    unsigned int resident_count;
++    uint64_t resident_size;
++    HANDLE file;
++    WCHAR path[MAX_PATH];
++};
++
++struct d3d12_cache_session
++{
++    ID3D12ShaderCacheSession ID3D12ShaderCacheSession_iface;
++    IUnknown IUnknown_iface;
++    unsigned int refcount;
++
++    ID3D12Device *device;
++    struct vkd3d_private_store private_store;
++    struct d3d12_shader_cache *cache;
++};
++
++static struct vkd3d_mutex cache_list_mutex = VKD3D_MUTEX_INITIALIZER;
++static struct list cache_list = LIST_INIT(cache_list);
++static bool cache_list_disabled;
++
++static uint32_t d3d12_cache_hash(const void *key, unsigned int size)
++{
++    const uint8_t *bytes = key;
++    uint32_t hash = 2166136261u;
++    unsigned int i;
++
++    for (i = 0; i < size; ++i)
++        hash = (hash ^ bytes[i]) * 16777619u;
++    return hash;
++}
++
++static struct d3d12_cache_record *d3d12_cache_lookup(struct d3d12_shader_cache *cache,
++        const void *key, unsigned int size, uint32_t hash)
++{
++    struct d3d12_cache_record *record;
++
++    for (record = cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT]; record; record = record->bucket_next)
++    {
++        if (record->hash == hash && record->key_size == size && !memcmp(record->key, key, size))
++            return record;
++    }
++    return NULL;
++}
++
++static void d3d12_cache_unlink(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
++{
++    if (record->older)
++        record->older->newer = record->newer;
++    else
++        cache->oldest = record->newer;
++    if (record->newer)
++        record->newer->older = record->older;
++    else
++        cache->newest = record->older;
++    record->older = record->newer = NULL;
++}
++
++static void d3d12_cache_link_newest(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
++{
++    record->older = cache->newest;
++    record->newer = NULL;
++    if (cache->newest)
++        cache->newest->newer = record;
++    else
++        cache->oldest = record;
++    cache->newest = record;
++}
++
++static void d3d12_cache_drop_value(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
++{
++    d3d12_cache_unlink(cache, record);
++    --cache->resident_count;
++    cache->resident_size -= record->key_size + record->value_size;
++    vkd3d_free(record->value);
++    record->value = NULL;
++}
++
++static void d3d12_cache_remove(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record)
++{
++    struct d3d12_cache_record **link = &cache->buckets[record->hash % D3D12_CACHE_BUCKET_COUNT];
++
++    while (*link != record)
++        link = &(*link)->bucket_next;
++    *link = record->bucket_next;
++    if (record->value)
++        d3d12_cache_drop_value(cache, record);
++    vkd3d_free(record);
++}
++
++static void d3d12_cache_make_room(struct d3d12_shader_cache *cache, uint64_t size)
++{
++    while (cache->oldest && (cache->resident_count >= cache->desc.MaximumInMemoryCacheEntries
++            || cache->resident_size + size > cache->desc.MaximumInMemoryCacheSizeBytes))
++    {
++        if (cache->desc.Mode == D3D12_SHADER_CACHE_MODE_MEMORY)
++            d3d12_cache_remove(cache, cache->oldest);
++        else
++            d3d12_cache_drop_value(cache, cache->oldest);
++    }
++}
++
++static void d3d12_cache_set_offset(OVERLAPPED *overlapped, uint64_t offset)
++{
++    memset(overlapped, 0, sizeof(*overlapped));
++    overlapped->u.s.Offset = (DWORD)offset;
++    overlapped->u.s.OffsetHigh = (DWORD)(offset >> 32);
++}
++
++static bool d3d12_cache_make_resident(struct d3d12_shader_cache *cache, struct d3d12_cache_record *record,
++        const void *value)
++{
++    OVERLAPPED overlapped;
++    uint8_t *copy;
++    DWORD read;
++
++    if (!(copy = vkd3d_malloc(record->value_size)))
++        return false;
++    if (value)
++    {
++        memcpy(copy, value, record->value_size);
++    }
++    else
++    {
++        d3d12_cache_set_offset(&overlapped, record->value_offset);
++        if (!ReadFile(cache->file, copy, record->value_size, &read, &overlapped) || read != record->value_size)
++        {
++            WARN("Failed to read %u bytes at %#"PRIx64" from %s.\n", record->value_size,
++                    record->value_offset, debugstr_w(cache->path, sizeof(WCHAR)));
++            vkd3d_free(copy);
++            return false;
++        }
++    }
++    d3d12_cache_make_room(cache, record->key_size + record->value_size);
++    record->value = copy;
++    ++cache->resident_count;
++    cache->resident_size += record->key_size + record->value_size;
++    d3d12_cache_link_newest(cache, record);
++    return true;
++}
++
++static struct d3d12_cache_record *d3d12_cache_add(struct d3d12_shader_cache *cache, const void *key,
++        unsigned int key_size, uint32_t hash, unsigned int value_size, uint64_t value_offset)
++{
++    struct d3d12_cache_record *record;
++
++    if (!(record = vkd3d_calloc(1, offsetof(struct d3d12_cache_record, key) + key_size)))
++        return NULL;
++    record->hash = hash;
++    record->key_size = key_size;
++    record->value_size = value_size;
++    record->value_offset = value_offset;
++    memcpy(record->key, key, key_size);
++    record->bucket_next = cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT];
++    cache->buckets[hash % D3D12_CACHE_BUCKET_COUNT] = record;
++    return record;
++}
++
++static HRESULT d3d12_cache_reset_file(struct d3d12_shader_cache *cache)
++{
++    struct d3d12_cache_file_header header = {D3D12_CACHE_FILE_MAGIC, D3D12_CACHE_FILE_FORMAT, cache->desc.Version};
++    LARGE_INTEGER zero = {{0}};
++    DWORD written;
++
++    if (!SetFilePointerEx(cache->file, zero, NULL, FILE_BEGIN) || !SetEndOfFile(cache->file)
++            || !WriteFile(cache->file, &header, sizeof(header), &written, NULL) || written != sizeof(header))
++        return HRESULT_FROM_WIN32(GetLastError());
++    return S_OK;
++}
++
++static HRESULT d3d12_cache_load_file(struct d3d12_shader_cache *cache)
++{
++    const struct d3d12_cache_file_header *header;
++    const struct d3d12_cache_file_record *record;
++    uint64_t offset, next, end;
++    LARGE_INTEGER size;
++    const uint8_t *view;
++    HANDLE mapping;
++    uint32_t hash;
++    bool valid;
++
++    if (!GetFileSizeEx(cache->file, &size))
++        return HRESULT_FROM_WIN32(GetLastError());
++    if (size.QuadPart < (LONGLONG)sizeof(*header))
++        return d3d12_cache_reset_file(cache);
++
++    if (!(mapping = CreateFileMappingW(cache->file, NULL, PAGE_READONLY, 0, 0, NULL)))
++        return HRESULT_FROM_WIN32(GetLastError());
++    view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
++    CloseHandle(mapping);
++    if (!view)
++        return HRESULT_FROM_WIN32(GetLastError());
++
++    header = (const struct d3d12_cache_file_header *)view;
++    valid = header->magic == D3D12_CACHE_FILE_MAGIC && header->format == D3D12_CACHE_FILE_FORMAT
++            && header->version == cache->desc.Version;
++    offset = sizeof(*header);
++    end = size.QuadPart;
++    while (valid && end - offset >= sizeof(*record))
++    {
++        record = (const struct d3d12_cache_file_record *)(view + offset);
++        next = offset + sizeof(*record) + record->key_size + record->value_size;
++        if (!record->key_size || !record->value_size || next > end)
++            break;
++        hash = d3d12_cache_hash(record + 1, record->key_size);
++        if (!d3d12_cache_lookup(cache, record + 1, record->key_size, hash)
++                && !d3d12_cache_add(cache, record + 1, record->key_size, hash, record->value_size,
++                offset + sizeof(*record) + record->key_size))
++        {
++            offset = end;
++            break;
++        }
++        offset = next;
++    }
++    UnmapViewOfFile(view);
++
++    if (!valid)
++        return d3d12_cache_reset_file(cache);
++    if (offset != end)
++    {
++        size.QuadPart = offset;
++        if (!SetFilePointerEx(cache->file, size, NULL, FILE_BEGIN) || !SetEndOfFile(cache->file))
++            return HRESULT_FROM_WIN32(GetLastError());
++    }
++    return S_OK;
++}
++
++static HRESULT d3d12_cache_open_file(struct d3d12_shader_cache *cache)
++{
++    const GUID *id = &cache->desc.Identifier;
++    WCHAR directory[MAX_PATH];
++    DWORD length;
++
++    if (cache->desc.Flags & D3D12_SHADER_CACHE_FLAG_USE_WORKING_DIR)
++    {
++        length = GetCurrentDirectoryW(ARRAY_SIZE(directory), directory);
++    }
++    else if ((length = GetTempPathW(ARRAY_SIZE(directory), directory)) && length < ARRAY_SIZE(directory) - 10)
++    {
++        wcscat(directory, L"D3DSCache");
++        CreateDirectoryW(directory, NULL);
++        length += 9;
++    }
++    if (!length || length >= ARRAY_SIZE(directory) - 48)
++        return E_FAIL;
++    _snwprintf(cache->path, ARRAY_SIZE(cache->path), L"%s%s%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X.val",
++            directory, directory[length - 1] == '\\' ? L"" : L"\\", id->Data1, id->Data2, id->Data3,
++            id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3], id->Data4[4], id->Data4[5], id->Data4[6],
++            id->Data4[7]);
++    cache->file = CreateFileW(cache->path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_DELETE, NULL, OPEN_ALWAYS,
++            FILE_ATTRIBUTE_NORMAL, NULL);
++    if (cache->file == INVALID_HANDLE_VALUE)
++    {
++        cache->file = NULL;
++        if (GetLastError() == ERROR_SHARING_VIOLATION)
++            return E_INVALIDARG;
++        return HRESULT_FROM_WIN32(GetLastError());
++    }
++    return d3d12_cache_load_file(cache);
++}
++
++static HRESULT d3d12_cache_append(struct d3d12_shader_cache *cache, const void *key, unsigned int key_size,
++        const void *value, unsigned int value_size, uint64_t *value_offset)
++{
++    struct d3d12_cache_file_record header = {key_size, value_size};
++    size_t size = sizeof(header) + key_size + (size_t)value_size;
++    OVERLAPPED overlapped;
++    LARGE_INTEGER end;
++    HRESULT hr = S_OK;
++    uint8_t *buffer;
++    DWORD written;
++
++    if (!(buffer = vkd3d_malloc(size)))
++        return E_OUTOFMEMORY;
++    memcpy(buffer, &header, sizeof(header));
++    memcpy(buffer + sizeof(header), key, key_size);
++    memcpy(buffer + sizeof(header) + key_size, value, value_size);
++
++    if (!GetFileSizeEx(cache->file, &end))
++    {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++    }
++    else if ((uint64_t)end.QuadPart + size > cache->desc.MaximumValueFileSizeBytes)
++    {
++        hr = DXGI_ERROR_CACHE_FULL;
++    }
++    else
++    {
++        d3d12_cache_set_offset(&overlapped, end.QuadPart);
++        if (!WriteFile(cache->file, buffer, size, &written, &overlapped) || written != size)
++            hr = HRESULT_FROM_WIN32(GetLastError());
++        else
++            *value_offset = end.QuadPart + sizeof(header) + key_size;
++    }
++    vkd3d_free(buffer);
++    return hr;
++}
++
++static void d3d12_shader_cache_destroy(struct d3d12_shader_cache *cache)
++{
++    unsigned int i;
++
++    for (i = 0; i < D3D12_CACHE_BUCKET_COUNT; ++i)
++    {
++        while (cache->buckets[i])
++            d3d12_cache_remove(cache, cache->buckets[i]);
++    }
++    if (cache->file)
++    {
++        CloseHandle(cache->file);
++        if (cache->delete_on_destroy)
++            DeleteFileW(cache->path);
++    }
++    vkd3d_mutex_destroy(&cache->mutex);
++    vkd3d_free(cache);
++}
++
++static HRESULT d3d12_shader_cache_acquire(const D3D12_SHADER_CACHE_SESSION_DESC *desc,
++        struct d3d12_shader_cache **out)
++{
++    struct d3d12_shader_cache *cache;
++    HRESULT hr = S_OK;
++
++    vkd3d_mutex_lock(&cache_list_mutex);
++    LIST_FOR_EACH_ENTRY(cache, &cache_list, struct d3d12_shader_cache, entry)
++    {
++        if (!memcmp(&cache->desc.Identifier, &desc->Identifier, sizeof(desc->Identifier)))
++        {
++            if (cache->desc.Version != desc->Version)
++            {
++                WARN("Version mismatch: existing %"PRIu64", new %"PRIu64".\n", cache->desc.Version, desc->Version);
++                hr = DXGI_ERROR_ALREADY_EXISTS;
++            }
++            else
++            {
++                ++cache->session_count;
++                *out = cache;
++            }
++            vkd3d_mutex_unlock(&cache_list_mutex);
++            return hr;
++        }
++    }
++
++    if (!(cache = vkd3d_calloc(1, sizeof(*cache))))
++    {
++        vkd3d_mutex_unlock(&cache_list_mutex);
++        return E_OUTOFMEMORY;
++    }
++    cache->desc = *desc;
++    cache->session_count = 1;
++    vkd3d_mutex_init(&cache->mutex);
++    if (desc->Mode == D3D12_SHADER_CACHE_MODE_DISK && FAILED(hr = d3d12_cache_open_file(cache)))
++    {
++        WARN("Failed to open the cache file %s, hr %s.\n", debugstr_w(cache->path, sizeof(WCHAR)),
++                debugstr_hresult(hr));
++        d3d12_shader_cache_destroy(cache);
++        vkd3d_mutex_unlock(&cache_list_mutex);
++        return hr;
++    }
++    list_add_tail(&cache_list, &cache->entry);
++    vkd3d_mutex_unlock(&cache_list_mutex);
++    *out = cache;
++    return S_OK;
++}
++
++static void d3d12_shader_cache_release(struct d3d12_shader_cache *cache)
++{
++    vkd3d_mutex_lock(&cache_list_mutex);
++    if (--cache->session_count)
++    {
++        vkd3d_mutex_unlock(&cache_list_mutex);
++        return;
++    }
++    list_remove(&cache->entry);
++    vkd3d_mutex_unlock(&cache_list_mutex);
++    d3d12_shader_cache_destroy(cache);
++}
++
++static inline struct d3d12_cache_session *impl_from_ID3D12ShaderCacheSession(ID3D12ShaderCacheSession *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d12_cache_session, ID3D12ShaderCacheSession_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_QueryInterface(ID3D12ShaderCacheSession *iface,
++        REFIID iid, void **object)
++{
++    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
++
++    if (!object)
++    {
++        WARN("Output pointer is NULL, returning E_POINTER.\n");
++        return E_POINTER;
++    }
++
++    if (IsEqualGUID(iid, &IID_ID3D12ShaderCacheSession)
++            || IsEqualGUID(iid, &IID_ID3D12DeviceChild)
++            || IsEqualGUID(iid, &IID_ID3D12Object))
++    {
++        ID3D12ShaderCacheSession_AddRef(iface);
++        *object = iface;
++        return S_OK;
++    }
++    if (IsEqualGUID(iid, &IID_IUnknown))
++    {
++        ID3D12ShaderCacheSession_AddRef(iface);
++        *object = &impl_from_ID3D12ShaderCacheSession(iface)->IUnknown_iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++
++    *object = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_cache_session_AddRef(ID3D12ShaderCacheSession *iface)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++    unsigned int refcount = vkd3d_atomic_increment_u32(&session->refcount);
++
++    TRACE("%p increasing refcount to %u.\n", session, refcount);
++
++    return refcount;
++}
++
++static void d3d12_cache_session_destroy(struct d3d12_cache_session *session)
++{
++    ID3D12Device *device = session->device;
++
++    TRACE("Destroying cache session %p.\n", session);
++
++    if (session->cache)
++        d3d12_shader_cache_release(session->cache);
++    vkd3d_private_store_destroy(&session->private_store);
++    vkd3d_free(session);
++
++    ID3D12Device_Release(device);
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_cache_session_Release(ID3D12ShaderCacheSession *iface)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++    unsigned int refcount = vkd3d_atomic_decrement_u32(&session->refcount);
++
++    TRACE("%p decreasing refcount to %u.\n", session, refcount);
++
++    if (!refcount)
++        d3d12_cache_session_destroy(session);
++
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_GetPrivateData(ID3D12ShaderCacheSession *iface,
++        REFGUID guid, UINT *data_size, void *data)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p, guid %s, data_size %p, data %p.\n", iface, debugstr_guid(guid), data_size, data);
++
++    return vkd3d_get_private_data(&session->private_store, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetPrivateData(ID3D12ShaderCacheSession *iface,
++        REFGUID guid, UINT data_size, const void *data)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
++
++    return vkd3d_set_private_data(&session->private_store, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetPrivateDataInterface(
++        ID3D12ShaderCacheSession *iface, REFGUID guid, const IUnknown *data)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p, guid %s, data %p.\n", iface, debugstr_guid(guid), data);
++
++    return vkd3d_set_private_data_interface(&session->private_store, guid, data);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_SetName(ID3D12ShaderCacheSession *iface,
++        const WCHAR *name)
++{
++    TRACE("iface %p, name %s.\n", iface, debugstr_w(name, sizeof(WCHAR)));
++
++    return name ? S_OK : E_INVALIDARG;
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_GetDevice(ID3D12ShaderCacheSession *iface,
++        REFIID iid, void **device)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p, iid %s, device %p.\n", iface, debugstr_guid(iid), device);
++
++    return ID3D12Device_QueryInterface(session->device, iid, device);
++}
++
++static bool d3d12_shader_caches_disabled(void)
++{
++    bool disabled;
++
++    vkd3d_mutex_lock(&cache_list_mutex);
++    disabled = cache_list_disabled;
++    vkd3d_mutex_unlock(&cache_list_mutex);
++    return disabled;
++}
++
++void vkd3d_shader_cache_control(UINT control)
++{
++    struct d3d12_shader_cache *cache;
++    unsigned int i;
++
++    vkd3d_mutex_lock(&cache_list_mutex);
++    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE)
++        cache_list_disabled = true;
++    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE)
++        cache_list_disabled = false;
++    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_CLEAR)
++    {
++        LIST_FOR_EACH_ENTRY(cache, &cache_list, struct d3d12_shader_cache, entry)
++        {
++            vkd3d_mutex_lock(&cache->mutex);
++            for (i = 0; i < D3D12_CACHE_BUCKET_COUNT; ++i)
++            {
++                while (cache->buckets[i])
++                    d3d12_cache_remove(cache, cache->buckets[i]);
++            }
++            if (cache->file && cache->file != INVALID_HANDLE_VALUE)
++                d3d12_cache_reset_file(cache);
++            vkd3d_mutex_unlock(&cache->mutex);
++        }
++    }
++    vkd3d_mutex_unlock(&cache_list_mutex);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_FindValue(ID3D12ShaderCacheSession *iface,
++        const void *key, UINT key_size, void *value, UINT *value_size)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++    struct d3d12_shader_cache *cache = session->cache;
++    struct d3d12_cache_record *record;
++    HRESULT hr = S_OK;
++    uint32_t hash;
++
++    TRACE("iface %p, key %p, key_size %#x, value %p, value_size %p.\n",
++            iface, key, key_size, value, value_size);
++
++    if (!key || !key_size || !value_size)
++    {
++        WARN("Invalid parameters, returning E_INVALIDARG.\n");
++        return E_INVALIDARG;
++    }
++    if (d3d12_shader_caches_disabled())
++        return DXGI_ERROR_NOT_FOUND;
++
++    hash = d3d12_cache_hash(key, key_size);
++    vkd3d_mutex_lock(&cache->mutex);
++    if (!(record = d3d12_cache_lookup(cache, key, key_size, hash)))
++    {
++        hr = DXGI_ERROR_NOT_FOUND;
++    }
++    else if (!value)
++    {
++        *value_size = record->value_size;
++    }
++    else if (*value_size < record->value_size)
++    {
++        *value_size = record->value_size;
++        hr = DXGI_ERROR_MORE_DATA;
++    }
++    else if (record->value || d3d12_cache_make_resident(cache, record, NULL))
++    {
++        memcpy(value, record->value, record->value_size);
++        *value_size = record->value_size;
++    }
++    else
++    {
++        hr = DXGI_ERROR_CACHE_CORRUPT;
++    }
++    vkd3d_mutex_unlock(&cache->mutex);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_StoreValue(ID3D12ShaderCacheSession *iface,
++        const void *key, UINT key_size, const void *value, UINT value_size)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++    struct d3d12_shader_cache *cache = session->cache;
++    struct d3d12_cache_record *record;
++    uint64_t value_offset = 0;
++    HRESULT hr = S_OK;
++    uint32_t hash;
++
++    TRACE("iface %p, key %p, key_size %#x, value %p, value_size %u.\n",
++            iface, key, key_size, value, value_size);
++
++    if (!key || !key_size || !value || !value_size)
++    {
++        WARN("Invalid input parameters, returning E_INVALIDARG.\n");
++        return E_INVALIDARG;
++    }
++    if (d3d12_shader_caches_disabled())
++        return S_OK;
++
++    hash = d3d12_cache_hash(key, key_size);
++    vkd3d_mutex_lock(&cache->mutex);
++    if (d3d12_cache_lookup(cache, key, key_size, hash))
++        hr = DXGI_ERROR_ALREADY_EXISTS;
++    else if (cache->file)
++        hr = d3d12_cache_append(cache, key, key_size, value, value_size, &value_offset);
++    if (SUCCEEDED(hr))
++    {
++        if (!(record = d3d12_cache_add(cache, key, key_size, hash, value_size, value_offset)))
++        {
++            hr = E_OUTOFMEMORY;
++        }
++        else if (!d3d12_cache_make_resident(cache, record, value) && !cache->file)
++        {
++            d3d12_cache_remove(cache, record);
++            hr = E_OUTOFMEMORY;
++        }
++    }
++    vkd3d_mutex_unlock(&cache->mutex);
++    return hr;
++}
++
++static void STDMETHODCALLTYPE d3d12_cache_session_SetDeleteOnDestroy(ID3D12ShaderCacheSession *iface)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    vkd3d_mutex_lock(&session->cache->mutex);
++    session->cache->delete_on_destroy = true;
++    vkd3d_mutex_unlock(&session->cache->mutex);
++}
++
++static D3D12_SHADER_CACHE_SESSION_DESC * STDMETHODCALLTYPE d3d12_cache_session_GetDesc(
++        ID3D12ShaderCacheSession *iface, D3D12_SHADER_CACHE_SESSION_DESC *desc)
++{
++    struct d3d12_cache_session *session = impl_from_ID3D12ShaderCacheSession(iface);
++
++    TRACE("iface %p.\n", iface);
++
++    *desc = session->cache->desc;
++    return desc;
++}
++
++static const struct ID3D12ShaderCacheSessionVtbl d3d12_cache_session_vtbl =
++{
++    /* IUnknown methods */
++    d3d12_cache_session_QueryInterface,
++    d3d12_cache_session_AddRef,
++    d3d12_cache_session_Release,
++    /* ID3D12Object methods */
++    d3d12_cache_session_GetPrivateData,
++    d3d12_cache_session_SetPrivateData,
++    d3d12_cache_session_SetPrivateDataInterface,
++    d3d12_cache_session_SetName,
++    /* ID3D12DeviceChild methods */
++    d3d12_cache_session_GetDevice,
++    /* ID3D12ShaderCacheSession methods */
++    d3d12_cache_session_FindValue,
++    d3d12_cache_session_StoreValue,
++    d3d12_cache_session_SetDeleteOnDestroy,
++    d3d12_cache_session_GetDesc,
++};
++
++static inline struct d3d12_cache_session *impl_from_IUnknown(IUnknown *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d12_cache_session, IUnknown_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d3d12_cache_session_unknown_QueryInterface(IUnknown *iface, REFIID iid, void **object)
++{
++    return d3d12_cache_session_QueryInterface(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface, iid, object);
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_cache_session_unknown_AddRef(IUnknown *iface)
++{
++    return d3d12_cache_session_AddRef(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface);
++}
++
++static ULONG STDMETHODCALLTYPE d3d12_cache_session_unknown_Release(IUnknown *iface)
++{
++    return d3d12_cache_session_Release(&impl_from_IUnknown(iface)->ID3D12ShaderCacheSession_iface);
++}
++
++static const struct IUnknownVtbl d3d12_cache_session_unknown_vtbl =
++{
++    d3d12_cache_session_unknown_QueryInterface,
++    d3d12_cache_session_unknown_AddRef,
++    d3d12_cache_session_unknown_Release,
++};
++
++HRESULT vkd3d_create_shader_cache_session(ID3D12Device *device, const D3D12_SHADER_CACHE_SESSION_DESC *desc,
++        REFIID iid, void **session)
++{
++    static const UINT valid_flags = D3D12_SHADER_CACHE_FLAG_DRIVER_VERSIONED
++            | D3D12_SHADER_CACHE_FLAG_USE_WORKING_DIR;
++    D3D12_SHADER_CACHE_SESSION_DESC normalized;
++    struct d3d12_cache_session *object;
++    static const GUID guid_null = {0};
++    HRESULT hr;
++
++    TRACE("device %p, desc %p, iid %s, session %p.\n", device, desc, debugstr_guid(iid), session);
++
++    if (!desc || !memcmp(&desc->Identifier, &guid_null, sizeof(desc->Identifier)))
++    {
++        WARN("No description or identifier, returning E_INVALIDARG.\n");
++        return E_INVALIDARG;
++    }
++    if (desc->MaximumValueFileSizeBytes > 1024 * 1024 * 1024)
++    {
++        WARN("Requested size is larger than 1GiB, returning E_INVALIDARG.\n");
++        return E_INVALIDARG;
++    }
++    if (desc->Flags & ~valid_flags)
++    {
++        WARN("Invalid flags %#x, returning E_INVALIDARG.\n", desc->Flags);
++        return E_INVALIDARG;
++    }
++    if (desc->Mode != D3D12_SHADER_CACHE_MODE_MEMORY && desc->Mode != D3D12_SHADER_CACHE_MODE_DISK)
++    {
++        WARN("Invalid mode %#x, returning E_INVALIDARG.\n", desc->Mode);
++        return E_INVALIDARG;
++    }
++    if (!session)
++    {
++        WARN("No output pointer, returning S_FALSE.\n");
++        return S_FALSE;
++    }
++    if (!iid)
++    {
++        WARN("No interface identifier, returning E_INVALIDARG.\n");
++        return E_INVALIDARG;
++    }
++    *session = NULL;
++
++    normalized = *desc;
++    if (!normalized.MaximumValueFileSizeBytes)
++        normalized.MaximumValueFileSizeBytes = 128 * 1024 * 1024;
++    if (!normalized.MaximumInMemoryCacheSizeBytes)
++        normalized.MaximumInMemoryCacheSizeBytes = 1024 * 1024;
++    if (!normalized.MaximumInMemoryCacheEntries)
++        normalized.MaximumInMemoryCacheEntries = 128;
++
++    if (!(object = vkd3d_calloc(1, sizeof(*object))))
++        return E_OUTOFMEMORY;
++    object->ID3D12ShaderCacheSession_iface.lpVtbl = &d3d12_cache_session_vtbl;
++    object->IUnknown_iface.lpVtbl = &d3d12_cache_session_unknown_vtbl;
++    object->refcount = 1;
++    if (FAILED(hr = vkd3d_private_store_init(&object->private_store)))
++    {
++        vkd3d_free(object);
++        return hr;
++    }
++    object->device = device;
++    ID3D12Device_AddRef(device);
++    if (FAILED(hr = d3d12_shader_cache_acquire(&normalized, &object->cache)))
++    {
++        d3d12_cache_session_destroy(object);
++        return hr;
++    }
++
++    hr = ID3D12ShaderCacheSession_QueryInterface(&object->ID3D12ShaderCacheSession_iface, iid, session);
++    ID3D12ShaderCacheSession_Release(&object->ID3D12ShaderCacheSession_iface);
++    return hr;
++}
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/utils.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/utils.c
+index a86572b1100..d05f9303e55 100644
+--- a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/utils.c
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/utils.c
+@@ -633,23 +633,6 @@ bool is_valid_resource_state(D3D12_RESOURCE_STATES state)
+     return true;
+ }
+ 
+-HRESULT return_interface(void *iface, REFIID iface_iid,
+-        REFIID requested_iid, void **object)
+-{
+-    IUnknown *unknown = iface;
+-    HRESULT hr;
+-
+-    if (IsEqualGUID(iface_iid, requested_iid))
+-    {
+-        *object = unknown;
+-        return S_OK;
+-    }
+-
+-    hr = IUnknown_QueryInterface(unknown, requested_iid, object);
+-    IUnknown_Release(unknown);
+-    return hr;
+-}
+-
+ const char *debug_cpu_handle(D3D12_CPU_DESCRIPTOR_HANDLE handle)
+ {
+     return vkd3d_dbg_sprintf("{%#"PRIxPTR"}", (uintptr_t)handle.ptr);
+@@ -945,127 +928,6 @@ bool vkd3d_get_program_name(char program_name[PATH_MAX])
+ 
+ #endif  /* HAVE_DECL_PROGRAM_INVOCATION_NAME */
+ 
+-static struct vkd3d_private_data *vkd3d_private_store_get_private_data(
+-        const struct vkd3d_private_store *store, const GUID *tag)
+-{
+-    struct vkd3d_private_data *data;
+-
+-    LIST_FOR_EACH_ENTRY(data, &store->content, struct vkd3d_private_data, entry)
+-    {
+-        if (IsEqualGUID(&data->tag, tag))
+-            return data;
+-    }
+-
+-    return NULL;
+-}
+-
+-static HRESULT vkd3d_private_store_set_private_data(struct vkd3d_private_store *store,
+-        const GUID *tag, const void *data, unsigned int data_size, bool is_object)
+-{
+-    struct vkd3d_private_data *d, *old_data;
+-    const void *ptr = data;
+-
+-    if (!data)
+-    {
+-        if ((d = vkd3d_private_store_get_private_data(store, tag)))
+-        {
+-            vkd3d_private_data_destroy(d);
+-            return S_OK;
+-        }
+-
+-        return S_FALSE;
+-    }
+-
+-    if (is_object)
+-    {
+-        if (data_size != sizeof(IUnknown *))
+-            return E_INVALIDARG;
+-        ptr = &data;
+-    }
+-
+-    if (!(d = vkd3d_malloc(offsetof(struct vkd3d_private_data, u.data[data_size]))))
+-        return E_OUTOFMEMORY;
+-
+-    d->tag = *tag;
+-    d->size = data_size;
+-    d->is_object = is_object;
+-    memcpy(d->u.data, ptr, data_size);
+-    if (is_object)
+-        IUnknown_AddRef(d->u.object);
+-
+-    if ((old_data = vkd3d_private_store_get_private_data(store, tag)))
+-        vkd3d_private_data_destroy(old_data);
+-    list_add_tail(&store->content, &d->entry);
+-
+-    return S_OK;
+-}
+-
+-HRESULT vkd3d_get_private_data(struct vkd3d_private_store *store,
+-        const GUID *tag, unsigned int *out_size, void *out)
+-{
+-    const struct vkd3d_private_data *data;
+-    HRESULT hr = S_OK;
+-    unsigned int size;
+-
+-    if (!out_size)
+-        return E_INVALIDARG;
+-
+-    vkd3d_mutex_lock(&store->mutex);
+-
+-    if (!(data = vkd3d_private_store_get_private_data(store, tag)))
+-    {
+-        *out_size = 0;
+-        hr = DXGI_ERROR_NOT_FOUND;
+-        goto done;
+-    }
+-
+-    size = *out_size;
+-    *out_size = data->size;
+-    if (!out)
+-        goto done;
+-
+-    if (size < data->size)
+-    {
+-        hr = DXGI_ERROR_MORE_DATA;
+-        goto done;
+-    }
+-
+-    if (data->is_object)
+-        IUnknown_AddRef(data->u.object);
+-    memcpy(out, data->u.data, data->size);
+-
+-done:
+-    vkd3d_mutex_unlock(&store->mutex);
+-    return hr;
+-}
+-
+-HRESULT vkd3d_set_private_data(struct vkd3d_private_store *store,
+-        const GUID *tag, unsigned int data_size, const void *data)
+-{
+-    HRESULT hr;
+-
+-    vkd3d_mutex_lock(&store->mutex);
+-
+-    hr = vkd3d_private_store_set_private_data(store, tag, data, data_size, false);
+-
+-    vkd3d_mutex_unlock(&store->mutex);
+-    return hr;
+-}
+-
+-HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store,
+-        const GUID *tag, const IUnknown *object)
+-{
+-    const void *data = object ? object : (void *)&object;
+-    HRESULT hr;
+-
+-    vkd3d_mutex_lock(&store->mutex);
+-
+-    hr = vkd3d_private_store_set_private_data(store, tag, data, sizeof(object), !!object);
+-
+-    vkd3d_mutex_unlock(&store->mutex);
+-    return hr;
+-}
+-
+ VkResult vkd3d_set_vk_object_name_utf8(struct d3d12_device *device, uint64_t vk_object,
+         VkDebugReportObjectTypeEXT vk_object_type, const char *name)
+ {
+diff --git a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/vkd3d_main.c b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/vkd3d_main.c
+index 643512a5403..b75408e09d8 100644
+--- a/sdk/lib/3rdparty/vkd3d/libs/vkd3d/vkd3d_main.c
++++ b/sdk/lib/3rdparty/vkd3d/libs/vkd3d/vkd3d_main.c
+@@ -113,447 +113,6 @@ HRESULT vkd3d_create_device(const struct vkd3d_device_create_info *create_info,
+     return return_interface(&object->ID3D12Device14_iface, &IID_ID3D12Device, iid, device);
+ }
+ 
+-/* ID3D12RootSignatureDeserializer */
+-struct d3d12_root_signature_deserializer
+-{
+-    ID3D12RootSignatureDeserializer ID3D12RootSignatureDeserializer_iface;
+-    unsigned int refcount;
+-
+-    union
+-    {
+-        D3D12_VERSIONED_ROOT_SIGNATURE_DESC d3d12;
+-        struct vkd3d_shader_versioned_root_signature_desc vkd3d;
+-    } desc;
+-};
+-
+-STATIC_ASSERT(sizeof(D3D12_ROOT_SIGNATURE_DESC) == sizeof(struct vkd3d_shader_root_signature_desc));
+-
+-static struct d3d12_root_signature_deserializer *impl_from_ID3D12RootSignatureDeserializer(
+-        ID3D12RootSignatureDeserializer *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct d3d12_root_signature_deserializer, ID3D12RootSignatureDeserializer_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_root_signature_deserializer_QueryInterface(
+-        ID3D12RootSignatureDeserializer *iface, REFIID riid, void **object)
+-{
+-    TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
+-
+-    /* QueryInterface() implementation is broken, E_NOINTERFACE is returned for
+-     * IUnknown.
+-     */
+-    if (IsEqualGUID(riid, &IID_ID3D12RootSignatureDeserializer))
+-    {
+-        ID3D12RootSignatureDeserializer_AddRef(iface);
+-        *object = iface;
+-        return S_OK;
+-    }
+-
+-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
+-
+-    *object = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_root_signature_deserializer_AddRef(ID3D12RootSignatureDeserializer *iface)
+-{
+-    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
+-    unsigned int refcount = vkd3d_atomic_increment_u32(&deserializer->refcount);
+-
+-    TRACE("%p increasing refcount to %u.\n", deserializer, refcount);
+-
+-    return refcount;
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_root_signature_deserializer_Release(ID3D12RootSignatureDeserializer *iface)
+-{
+-    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
+-    unsigned int refcount = vkd3d_atomic_decrement_u32(&deserializer->refcount);
+-
+-    TRACE("%p decreasing refcount to %u.\n", deserializer, refcount);
+-
+-    if (!refcount)
+-    {
+-        vkd3d_shader_free_root_signature(&deserializer->desc.vkd3d);
+-        vkd3d_free(deserializer);
+-    }
+-
+-    return refcount;
+-}
+-
+-static const D3D12_ROOT_SIGNATURE_DESC * STDMETHODCALLTYPE d3d12_root_signature_deserializer_GetRootSignatureDesc(
+-        ID3D12RootSignatureDeserializer *iface)
+-{
+-    struct d3d12_root_signature_deserializer *deserializer = impl_from_ID3D12RootSignatureDeserializer(iface);
+-
+-    TRACE("iface %p.\n", iface);
+-
+-    VKD3D_ASSERT(deserializer->desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_0);
+-    return &deserializer->desc.d3d12.u.Desc_1_0;
+-}
+-
+-static const struct ID3D12RootSignatureDeserializerVtbl d3d12_root_signature_deserializer_vtbl =
+-{
+-    /* IUnknown methods */
+-    d3d12_root_signature_deserializer_QueryInterface,
+-    d3d12_root_signature_deserializer_AddRef,
+-    d3d12_root_signature_deserializer_Release,
+-    /* ID3D12RootSignatureDeserializer methods */
+-    d3d12_root_signature_deserializer_GetRootSignatureDesc,
+-};
+-
+-int vkd3d_parse_root_signature_v_1_0(const struct vkd3d_shader_code *dxbc,
+-        struct vkd3d_shader_versioned_root_signature_desc *out_desc)
+-{
+-    struct vkd3d_shader_versioned_root_signature_desc desc, converted_desc;
+-    int ret;
+-
+-    if ((ret = vkd3d_shader_parse_root_signature(dxbc, &desc, NULL)) < 0)
+-    {
+-        WARN("Failed to parse root signature, vkd3d result %d.\n", ret);
+-        return ret;
+-    }
+-
+-    if (desc.version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0)
+-    {
+-        *out_desc = desc;
+-    }
+-    else
+-    {
+-        enum vkd3d_shader_root_signature_version version = desc.version;
+-
+-        ret = vkd3d_shader_convert_root_signature(&converted_desc, VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0, &desc);
+-        vkd3d_shader_free_root_signature(&desc);
+-        if (ret < 0)
+-        {
+-            WARN("Failed to convert from version %#x, vkd3d result %d.\n", version, ret);
+-            return ret;
+-        }
+-
+-        *out_desc = converted_desc;
+-    }
+-
+-    return ret;
+-}
+-
+-static HRESULT d3d12_root_signature_deserializer_init(struct d3d12_root_signature_deserializer *deserializer,
+-        const struct vkd3d_shader_code *dxbc)
+-{
+-    int ret;
+-
+-    deserializer->ID3D12RootSignatureDeserializer_iface.lpVtbl = &d3d12_root_signature_deserializer_vtbl;
+-    deserializer->refcount = 1;
+-
+-    if ((ret = vkd3d_parse_root_signature_v_1_0(dxbc, &deserializer->desc.vkd3d)) < 0)
+-        return hresult_from_vkd3d_result(ret);
+-
+-    return S_OK;
+-}
+-
+-HRESULT vkd3d_create_root_signature_deserializer(const void *data, SIZE_T data_size,
+-        REFIID iid, void **deserializer)
+-{
+-    struct vkd3d_shader_code dxbc = {data, data_size};
+-    struct d3d12_root_signature_deserializer *object;
+-    HRESULT hr;
+-
+-    TRACE("data %p, data_size %"PRIuPTR", iid %s, deserializer %p.\n",
+-            data, (uintptr_t)data_size, debugstr_guid(iid), deserializer);
+-
+-    if (!(object = vkd3d_malloc(sizeof(*object))))
+-        return E_OUTOFMEMORY;
+-
+-    if (FAILED(hr = d3d12_root_signature_deserializer_init(object, &dxbc)))
+-    {
+-        vkd3d_free(object);
+-        return hr;
+-    }
+-
+-    return return_interface(&object->ID3D12RootSignatureDeserializer_iface,
+-            &IID_ID3D12RootSignatureDeserializer, iid, deserializer);
+-}
+-
+-/* ID3D12VersionedRootSignatureDeserializer */
+-struct d3d12_versioned_root_signature_deserializer
+-{
+-    ID3D12VersionedRootSignatureDeserializer ID3D12VersionedRootSignatureDeserializer_iface;
+-    unsigned int refcount;
+-
+-    union
+-    {
+-        D3D12_VERSIONED_ROOT_SIGNATURE_DESC d3d12;
+-        struct vkd3d_shader_versioned_root_signature_desc vkd3d;
+-    } desc, converted_desc[VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2];
+-};
+-
+-STATIC_ASSERT(sizeof(D3D12_VERSIONED_ROOT_SIGNATURE_DESC) == sizeof(struct vkd3d_shader_versioned_root_signature_desc));
+-STATIC_ASSERT(sizeof(D3D12_STATIC_SAMPLER_DESC1) == sizeof(struct vkd3d_shader_static_sampler_desc1));
+-STATIC_ASSERT(sizeof(D3D12_ROOT_SIGNATURE_DESC2) == sizeof(struct vkd3d_shader_root_signature_desc2));
+-
+-static struct d3d12_versioned_root_signature_deserializer *impl_from_ID3D12VersionedRootSignatureDeserializer(
+-        ID3D12VersionedRootSignatureDeserializer *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct d3d12_versioned_root_signature_deserializer,
+-            ID3D12VersionedRootSignatureDeserializer_iface);
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_QueryInterface(
+-        ID3D12VersionedRootSignatureDeserializer *iface, REFIID iid, void **object)
+-{
+-    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
+-
+-    /* QueryInterface() implementation is broken, E_NOINTERFACE is returned for
+-     * IUnknown.
+-     */
+-    if (IsEqualGUID(iid, &IID_ID3D12VersionedRootSignatureDeserializer))
+-    {
+-        ID3D12VersionedRootSignatureDeserializer_AddRef(iface);
+-        *object = iface;
+-        return S_OK;
+-    }
+-
+-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-
+-    *object = NULL;
+-    return E_NOINTERFACE;
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_AddRef(ID3D12VersionedRootSignatureDeserializer *iface)
+-{
+-    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
+-    unsigned int refcount = vkd3d_atomic_increment_u32(&deserializer->refcount);
+-
+-    TRACE("%p increasing refcount to %u.\n", deserializer, refcount);
+-
+-    return refcount;
+-}
+-
+-static ULONG STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_Release(ID3D12VersionedRootSignatureDeserializer *iface)
+-{
+-    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
+-    unsigned int refcount = vkd3d_atomic_decrement_u32(&deserializer->refcount);
+-    unsigned int i;
+-
+-    TRACE("%p decreasing refcount to %u.\n", deserializer, refcount);
+-
+-    if (!refcount)
+-    {
+-        vkd3d_shader_free_root_signature(&deserializer->desc.vkd3d);
+-        for (i = 0; i < ARRAY_SIZE(deserializer->converted_desc); ++i)
+-            vkd3d_shader_free_root_signature(&deserializer->converted_desc[i].vkd3d);
+-        vkd3d_free(deserializer);
+-    }
+-
+-    return refcount;
+-}
+-
+-static enum vkd3d_shader_root_signature_version vkd3d_root_signature_version_from_d3d12(
+-        D3D_ROOT_SIGNATURE_VERSION version)
+-{
+-    switch (version)
+-    {
+-        case D3D_ROOT_SIGNATURE_VERSION_1_0:
+-            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0;
+-        case D3D_ROOT_SIGNATURE_VERSION_1_1:
+-            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_1;
+-        case D3D_ROOT_SIGNATURE_VERSION_1_2:
+-            return VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2;
+-        default:
+-            WARN("Unknown root signature version %#x.\n", version);
+-            return 0;
+-    }
+-}
+-
+-static HRESULT STDMETHODCALLTYPE d3d12_versioned_root_signature_deserializer_GetRootSignatureDescAtVersion(
+-        ID3D12VersionedRootSignatureDeserializer *iface, D3D_ROOT_SIGNATURE_VERSION version,
+-        const D3D12_VERSIONED_ROOT_SIGNATURE_DESC **desc)
+-{
+-    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
+-    struct vkd3d_shader_versioned_root_signature_desc *converted;
+-    int ret;
+-
+-    TRACE("iface %p, version %#x, desc %p.\n", iface, version, desc);
+-
+-    if (version != D3D_ROOT_SIGNATURE_VERSION_1_0 && version != D3D_ROOT_SIGNATURE_VERSION_1_1
+-            && version != D3D_ROOT_SIGNATURE_VERSION_1_2)
+-    {
+-        WARN("Root signature version %#x not supported.\n", version);
+-        return E_INVALIDARG;
+-    }
+-
+-    if (deserializer->desc.d3d12.Version == version)
+-    {
+-        *desc = &deserializer->desc.d3d12;
+-        return S_OK;
+-    }
+-
+-    converted = &deserializer->converted_desc[version - 1].vkd3d;
+-    if (!converted->version)
+-    {
+-        if ((ret = vkd3d_shader_convert_root_signature(converted,
+-                vkd3d_root_signature_version_from_d3d12(version), &deserializer->desc.vkd3d)) < 0)
+-        {
+-            WARN("Failed to convert versioned root signature, vkd3d result %d.\n", ret);
+-            return hresult_from_vkd3d_result(ret);
+-        }
+-    }
+-
+-    VKD3D_ASSERT(converted->version == vkd3d_root_signature_version_from_d3d12(version));
+-    *desc = &deserializer->converted_desc[version - 1].d3d12;
+-    return S_OK;
+-}
+-
+-static const D3D12_VERSIONED_ROOT_SIGNATURE_DESC * STDMETHODCALLTYPE
+-d3d12_versioned_root_signature_deserializer_GetUnconvertedRootSignatureDesc(ID3D12VersionedRootSignatureDeserializer *iface)
+-{
+-    struct d3d12_versioned_root_signature_deserializer *deserializer = impl_from_ID3D12VersionedRootSignatureDeserializer(iface);
+-
+-    TRACE("iface %p.\n", iface);
+-
+-    return &deserializer->desc.d3d12;
+-}
+-
+-static const struct ID3D12VersionedRootSignatureDeserializerVtbl d3d12_versioned_root_signature_deserializer_vtbl =
+-{
+-    /* IUnknown methods */
+-    d3d12_versioned_root_signature_deserializer_QueryInterface,
+-    d3d12_versioned_root_signature_deserializer_AddRef,
+-    d3d12_versioned_root_signature_deserializer_Release,
+-    /* ID3D12VersionedRootSignatureDeserializer methods */
+-    d3d12_versioned_root_signature_deserializer_GetRootSignatureDescAtVersion,
+-    d3d12_versioned_root_signature_deserializer_GetUnconvertedRootSignatureDesc,
+-};
+-
+-static HRESULT d3d12_versioned_root_signature_deserializer_init(struct d3d12_versioned_root_signature_deserializer *deserializer,
+-        const struct vkd3d_shader_code *dxbc)
+-{
+-    int ret;
+-
+-    deserializer->ID3D12VersionedRootSignatureDeserializer_iface.lpVtbl = &d3d12_versioned_root_signature_deserializer_vtbl;
+-    deserializer->refcount = 1;
+-
+-    if ((ret = vkd3d_shader_parse_root_signature(dxbc, &deserializer->desc.vkd3d, NULL)) < 0)
+-    {
+-        WARN("Failed to parse root signature, vkd3d result %d.\n", ret);
+-        return hresult_from_vkd3d_result(ret);
+-    }
+-
+-    memset(deserializer->converted_desc, 0, sizeof(deserializer->converted_desc));
+-
+-    return S_OK;
+-}
+-
+-HRESULT vkd3d_create_versioned_root_signature_deserializer(const void *data, SIZE_T data_size,
+-        REFIID iid, void **deserializer)
+-{
+-    struct d3d12_versioned_root_signature_deserializer *object;
+-    struct vkd3d_shader_code dxbc = {data, data_size};
+-    HRESULT hr;
+-
+-    TRACE("data %p, data_size %"PRIuPTR", iid %s, deserializer %p.\n",
+-            data, (uintptr_t)data_size, debugstr_guid(iid), deserializer);
+-
+-    if (!(object = vkd3d_malloc(sizeof(*object))))
+-        return E_OUTOFMEMORY;
+-
+-    if (FAILED(hr = d3d12_versioned_root_signature_deserializer_init(object, &dxbc)))
+-    {
+-        vkd3d_free(object);
+-        *deserializer = NULL;
+-        return hr;
+-    }
+-
+-    return return_interface(&object->ID3D12VersionedRootSignatureDeserializer_iface,
+-            &IID_ID3D12VersionedRootSignatureDeserializer, iid, deserializer);
+-}
+-
+-HRESULT vkd3d_serialize_root_signature(const D3D12_ROOT_SIGNATURE_DESC *desc,
+-        D3D_ROOT_SIGNATURE_VERSION version, ID3DBlob **blob, ID3DBlob **error_blob)
+-{
+-    struct vkd3d_shader_versioned_root_signature_desc vkd3d_desc;
+-    struct vkd3d_shader_code dxbc;
+-    char *messages;
+-    HRESULT hr;
+-    int ret;
+-
+-    TRACE("desc %p, version %#x, blob %p, error_blob %p.\n", desc, version, blob, error_blob);
+-
+-    if (version != D3D_ROOT_SIGNATURE_VERSION_1_0)
+-    {
+-        WARN("Unexpected Root signature version %#x.\n", version);
+-        return E_INVALIDARG;
+-    }
+-
+-    if (!blob)
+-    {
+-        WARN("Invalid blob parameter.\n");
+-        return E_INVALIDARG;
+-    }
+-
+-    if (error_blob)
+-        *error_blob = NULL;
+-
+-    vkd3d_desc.version = VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0;
+-    vkd3d_desc.u.v_1_0 = *(const struct vkd3d_shader_root_signature_desc *)desc;
+-    if ((ret = vkd3d_shader_serialize_root_signature(&vkd3d_desc, &dxbc, &messages)) < 0)
+-    {
+-        WARN("Failed to serialize root signature, vkd3d result %d.\n", ret);
+-        if (!error_blob)
+-            vkd3d_shader_free_messages(messages);
+-        else if (messages && FAILED(hr = vkd3d_blob_create(messages, strlen(messages), error_blob)))
+-            ERR("Failed to create error blob, hr %s.\n", debugstr_hresult(hr));
+-        return hresult_from_vkd3d_result(ret);
+-    }
+-    vkd3d_shader_free_messages(messages);
+-
+-    if (FAILED(hr = vkd3d_blob_create((void *)dxbc.code, dxbc.size, blob)))
+-    {
+-        WARN("Failed to create blob object, hr %s.\n", debugstr_hresult(hr));
+-        vkd3d_shader_free_shader_code(&dxbc);
+-    }
+-    return hr;
+-}
+-
+-HRESULT vkd3d_serialize_versioned_root_signature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *desc,
+-        ID3DBlob **blob, ID3DBlob **error_blob)
+-{
+-    const struct vkd3d_shader_versioned_root_signature_desc *vkd3d_desc;
+-    struct vkd3d_shader_code dxbc;
+-    char *messages;
+-    HRESULT hr;
+-    int ret;
+-
+-    TRACE("desc %p, blob %p, error_blob %p.\n", desc, blob, error_blob);
+-
+-    if (!blob)
+-    {
+-        WARN("Invalid blob parameter.\n");
+-        return E_INVALIDARG;
+-    }
+-
+-    if (error_blob)
+-        *error_blob = NULL;
+-
+-    vkd3d_desc = (const struct vkd3d_shader_versioned_root_signature_desc *)desc;
+-    if ((ret = vkd3d_shader_serialize_root_signature(vkd3d_desc, &dxbc, &messages)) < 0)
+-    {
+-        WARN("Failed to serialize root signature, vkd3d result %d.\n", ret);
+-        if (!error_blob)
+-            vkd3d_shader_free_messages(messages);
+-        else if (messages && FAILED(hr = vkd3d_blob_create(messages, strlen(messages), error_blob)))
+-            ERR("Failed to create error blob, hr %s.\n", debugstr_hresult(hr));
+-        return hresult_from_vkd3d_result(ret);
+-    }
+-    vkd3d_shader_free_messages(messages);
+-
+-    if (FAILED(hr = vkd3d_blob_create((void *)dxbc.code, dxbc.size, blob)))
+-    {
+-        WARN("Failed to create blob object, hr %s.\n", debugstr_hresult(hr));
+-        vkd3d_shader_free_shader_code(&dxbc);
+-    }
+-    return hr;
+-}
+-
+ void vkd3d_set_log_callback(PFN_vkd3d_log callback)
+ {
+     vkd3d_shader_set_log_callback(callback);
+-- 
+2.54.0 (Apple Git-157)
+
