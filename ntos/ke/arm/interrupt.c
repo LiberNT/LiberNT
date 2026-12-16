@@ -415,11 +415,14 @@ KeDispatchSecondaryInterrupt(
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(Reserved);
 
-    if (!KiArmSecondaryInterruptServices || (Vector >= KI_ARM_INTERRUPT_VECTORS))
+    if (!KiArmSecondaryInterruptServices)
         return FALSE;
 
     if (KiDispatchPassiveInterrupt(Vector, &IsLevel))
         return !IsLevel;
+
+    if (Vector >= KI_ARM_INTERRUPT_VECTORS)
+        return FALSE;
 
     if (KeGetCurrentIrql() < DISPATCH_LEVEL)
     {

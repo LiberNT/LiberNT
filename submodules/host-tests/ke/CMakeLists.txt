@@ -110,6 +110,20 @@ target_compile_options(ke_arm_firmware_call PRIVATE -std=gnu11 -g -Wall -Wno-unu
 target_include_directories(ke_arm_firmware_call PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm_firmware_call COMMAND ke_arm_firmware_call)
 
+set(KE_ARM_INTERRUPT ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/interrupt.c)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_vectors.h SOURCE ${KE_ARM_INTERRUPT}
+    BLOCKS "#define KI_ARM_INTERRUPT_VECTORS" "#define KI_ARM_INTERRUPT_VECTORS")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_hal.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/armcommon/halarm64.c
+    FUNCTIONS HalpSecondaryArchVectorBase)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_dispatch.h SOURCE ${KE_ARM_INTERRUPT}
+    FUNCTIONS KeDispatchSecondaryInterrupt)
+add_executable(ke_arm_secondary_dispatch t_arm_secondary_dispatch.c ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_vectors.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_hal.h ${CMAKE_CURRENT_BINARY_DIR}/arm_secondary_dispatch.h)
+target_compile_options(ke_arm_secondary_dispatch PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function
+    -Wno-unused-parameter)
+target_include_directories(ke_arm_secondary_dispatch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm_secondary_dispatch COMMAND ke_arm_secondary_dispatch)
+
 set(KE_IOARCNAME ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h SOURCE ${KE_IOARCNAME}
     BLOCKS "#define IOP_BOOT_DEVICE_WAIT_ATTEMPTS" "#define IOP_BOOT_DEVICE_WAIT_MS")
