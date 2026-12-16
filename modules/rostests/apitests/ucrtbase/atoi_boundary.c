@@ -141,8 +141,8 @@ static void RunAliases(const ATOI_CASE *Case)
     ok((unsigned long long)I64 == Case->I64Value, "%s _strtoi64 value %I64x expected %I64x\n",
        Case->Name, (unsigned long long)I64, Case->I64Value);
     ok(Error == Case->I64Error, "%s _strtoi64 errno %d expected %d\n", Case->Name, Error, Case->I64Error);
-    ok(End == Case->Text + Case->I64End, "%s _strtoi64 end %d expected %d\n",
-       Case->Name, (int)(End - Case->Text), Case->I64End);
+    ok(End == Case->Text + Case->I64End, "%s _strtoi64 end %p expected %p\n",
+       Case->Name, End, Case->Text + Case->I64End);
 
     errno = 0;
     End = NULL;
@@ -151,8 +151,8 @@ static void RunAliases(const ATOI_CASE *Case)
     ok((unsigned long long)U64 == Case->U64Value, "%s _strtoui64 value %I64x expected %I64x\n",
        Case->Name, (unsigned long long)U64, Case->U64Value);
     ok(Error == Case->U64Error, "%s _strtoui64 errno %d expected %d\n", Case->Name, Error, Case->U64Error);
-    ok(End == Case->Text + Case->U64End, "%s _strtoui64 end %d expected %d\n",
-       Case->Name, (int)(End - Case->Text), Case->U64End);
+    ok(End == Case->Text + Case->U64End, "%s _strtoui64 end %p expected %p\n",
+       Case->Name, End, Case->Text + Case->U64End);
 }
 
 START_TEST(atoi_boundary)
