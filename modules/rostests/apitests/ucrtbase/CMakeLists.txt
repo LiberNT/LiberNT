@@ -129,6 +129,7 @@ list(APPEND SOURCE
     btowc.c
     ../crt/atan.c
     _strrev.c
+    atoi_boundary.c
     wcscmp.c
     wcsncpy.c
     wcsncat.c
