@@ -11,6 +11,7 @@
 set(HOSTWDK_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(REACTOS_BINARY_DIR "" CACHE PATH "Target build directory, for the headers it generates")
 set(HOSTWDK_TARGET_NTDDI "0x0A000010" CACHE STRING "NTDDI_VERSION of the target build")
+set(HOSTWDK_KERNEL_DEFINES "" CACHE STRING "Definitions of the target's kernel build, separated by |")
 
 if(NOT EXISTS "${REACTOS_BINARY_DIR}/sdk/include/ddk/wdm.h")
     message(STATUS "hostwdk: no target build headers in '${REACTOS_BINARY_DIR}', the C host tests are not built")
@@ -59,12 +60,17 @@ if(NOT OldKey STREQUAL MirrorKey)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
 
-# The include directories and definitions of the kernel's own build (ntos/ntos.cmake)
+# The include directories of the kernel's own build (ntos/ntos.cmake), and those of its definitions that describe the
+# target rather than the debugger, the sanitizer or the compiler's exception support
 set(HOSTWDK_NTOS_INCLUDES ${Root}/ntos ${Build}/ntos ${Root}/ntos/include ${Build}/ntos/include ${Build}/ntos/include/internal
     ${Root}/sdk/lib/drivers/arblib ${Root}/sdk/lib/cmlib ${Root}/sdk/include/libernt/drivers ${Root}/ntos/mm/arch/amd64
     ${Build}/sdk/lib/ci ${Root}/sdk/lib/apisets)
-set(HOSTWDK_NTOS_DEFINES _NTOSKRNL_ _NTSYSTEM_ EX_LEGACY_PUSH_LOCKS CONFIG_SMP NVS KERNEL_STACK_SCALE=2 _M_X64
-    _WIN32_WINNT=0xA00 WINVER=0xA00 VER_PRODUCTBUILD=26100 VER_PRODUCTMAJORVERSION=10 VER_PRODUCTMINORVERSION=0)
+string(REPLACE "|" ";" HOSTWDK_NTOS_DEFINES "${HOSTWDK_KERNEL_DEFINES}")
+list(FILTER HOSTWDK_NTOS_DEFINES INCLUDE REGEX
+    "^(_NTOSKRNL_|_NTSYSTEM_|EX_LEGACY_PUSH_LOCKS|CONFIG_SMP|NVS|KERNEL_STACK_SCALE|_M_X64|_WIN32_WINNT|WINVER|VER_PRODUCT[A-Z_]*)(=|$)")
+if(NOT HOSTWDK_NTOS_DEFINES)
+    message(STATUS "hostwdk: no kernel definitions from the target build, the kernel host tests are not built")
+endif()
 
 function(hostwdk_flags TARGET)
     set(After "")
@@ -89,6 +95,9 @@ hostwdk_flags(hostwdk_rt)
 # NTOS builds it with the include directories and definitions of the kernel.
 function(host_c_test)
     cmake_parse_arguments(T "NTOS" "NAME;SOURCE;TIMEOUT" "INCLUDES;DEFINES;OPTIONS;LIBS;SOURCES" ${ARGN})
+    if(T_NTOS AND NOT HOSTWDK_NTOS_DEFINES)
+        return()
+    endif()
     string(REPLACE "." "_" Target ${T_NAME})
     add_executable(${Target} ${T_SOURCE} ${T_SOURCES} $<TARGET_OBJECTS:hostwdk_rt>)
     if(T_NTOS)
