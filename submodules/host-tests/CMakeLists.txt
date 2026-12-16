@@ -54,6 +54,7 @@ option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
+option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -138,6 +139,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BEEP)
     add_subdirectory(beep)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RAMDISK)
+    add_subdirectory(ramdisk)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
