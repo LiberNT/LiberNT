@@ -41,6 +41,7 @@ add_executable(mmdevapi_apitest
     sessionregistry.c
     sharedtiming.c
     testlist.c
+    volumenotify.c
     wdmaudbroker.c
     ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_apitest PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")

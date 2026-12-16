@@ -175,6 +175,22 @@ typedef struct MMDevice {
 } MMDevice;
 
 #ifdef __REACTOS__
+#define REACTOS_VOLUME_CHANGE_CHANNELS 32
+
+struct reactos_volume_change
+{
+    GUID context;
+    BOOL mute;
+    UINT channels;
+    float master;
+    float levels[REACTOS_VOLUME_CHANGE_CHANNELS];
+};
+
+typedef HRESULT (*reactos_volume_change_reader)(void *context, struct reactos_volume_change *change);
+
+struct IAudioEndpointVolumeCallback;
+struct reactos_volume_notify;
+
 struct reactos_endpoint_volume_state
 {
     WCHAR *path;
@@ -203,6 +219,12 @@ extern HRESULT reactos_endpoint_mute_get(const struct reactos_endpoint_volume_st
                                          BOOL *mute);
 extern HRESULT reactos_endpoint_mute_set(const struct reactos_endpoint_volume_state *state,
                                          BOOL mute);
+extern HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_notify **out);
+extern void reactos_volume_notify_close(struct reactos_volume_notify *notify);
+extern HRESULT reactos_volume_notify_register(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_unregister(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_announce(struct reactos_volume_notify *notify, reactos_volume_change_reader read,
+                                              void *context, const GUID *event_context);
 extern HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin);
 extern HRESULT reactos_device_topology_create(MMDevice *device, IDeviceTopology **out);
 extern HRESULT reactos_filter_device_get(const WCHAR *id, IMMDevice **out);

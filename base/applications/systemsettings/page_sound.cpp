@@ -102,6 +102,56 @@ AudioVolume(EDataFlow flow)
     return volume;
 }
 
+static const GUID OwnVolumeChange =
+    { 0x3c1f0b52, 0x7a4e, 0x4d6b, { 0x9d, 0x0e, 0x52, 0x1b, 0x8a, 0x63, 0xc4, 0x17 } };
+
+class VolumeWatch : public IAudioEndpointVolumeCallback
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **object)
+    {
+        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, __uuidof(IAudioEndpointVolumeCallback)))
+        {
+            *object = NULL;
+            return E_NOINTERFACE;
+        }
+        *object = this;
+        return S_OK;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+
+    STDMETHODIMP OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data)
+    {
+        if (data && !IsEqualGUID(data->guidEventContext, OwnVolumeChange))
+            PostMessageW(m_Window, WM_SETTINGS_VOLUME, 0, 0);
+        return S_OK;
+    }
+
+    void Watch(HWND window, IAudioEndpointVolume *volume)
+    {
+        if (m_Volume)
+        {
+            m_Volume->UnregisterControlChangeNotify(this);
+            m_Volume->Release();
+        }
+        m_Window = window;
+        m_Volume = volume;
+        if (volume)
+        {
+            volume->AddRef();
+            volume->RegisterControlChangeNotify(this);
+        }
+    }
+
+private:
+    HWND m_Window;
+    IAudioEndpointVolume *m_Volume;
+};
+
+static VolumeWatch OutputWatch, InputWatch;
+
 static void
 SetPreferredAudio(EDataFlow flow, const std::wstring &id)
 {
@@ -126,6 +176,7 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
                 output ? L"speaker_2_20_regular" : L"mic_20_regular", names, selected,
                 [flow, ids](int index) { SetPreferredAudio(flow, ids[index]); });
     volume = AudioVolume(flow);
+    (output ? OutputWatch : InputWatch).Watch(page.Host->Window(), volume);
     if (volume)
     {
         volume->GetMasterVolumeLevelScalar(&level);
@@ -140,7 +191,7 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
                                           IAudioEndpointVolume *volume = AudioVolume(flow);
                                           if (volume)
                                           {
-                                              volume->SetMasterVolumeLevelScalar((float)value / 100.0f, NULL);
+                                              volume->SetMasterVolumeLevelScalar((float)value / 100.0f, &OwnVolumeChange);
                                               volume->Release();
                                           }
                                       });
@@ -157,7 +208,7 @@ AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
                     IAudioEndpointVolume *volume = AudioVolume(flow);
                     if (volume)
                     {
-                        volume->SetMute(value != 0, NULL);
+                        volume->SetMute(value != 0, &OwnVolumeChange);
                         volume->Release();
                     }
                 }).Enabled = volume != NULL;
