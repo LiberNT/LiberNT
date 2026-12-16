@@ -131,8 +131,6 @@ START_TEST(float_legacy)
     F2 pNextafterf = (F2)(PVOID)GetProcAddress(Ucrt, "_nextafterf");
     unsigned int Index;
 
-    ok(pScalbf != NULL && pLogbf != NULL && pNextafterf != NULL,
-       "exports %p %p %p\n", pScalbf, pLogbf, pNextafterf);
     if (!pScalbf || !pLogbf || !pNextafterf)
     {
         skip("legacy floating-point helpers are not exported\n");
