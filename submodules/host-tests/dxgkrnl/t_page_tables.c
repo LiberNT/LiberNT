@@ -228,9 +228,37 @@ TestClear(VOID)
     }
 }
 
+static VOID
+TestContention(VOID)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Create(1, PlaceMapped);
+    LONG Others;
+
+    for (OuterTransactions = 0; OuterTransactions <= 1; OuterTransactions++)
+    {
+        for (Others = 0; Others <= 3; Others++)
+        {
+            if (OuterTransactions)
+                DxgkBeginKmdTransaction(&Adapter);
+            OtherFlushes = Others;
+            BlockedWaits = 0;
+            HOST_CHECK(DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, NULL, NULL) == STATUS_NOT_SUPPORTED);
+            HOST_CHECK_MSG(Transactions == OuterTransactions, "%d transactions are left, expected %d", Transactions, OuterTransactions);
+            HOST_CHECK_MSG(BlockedWaits == (OuterTransactions ? Others != 0 : Others), "%d waits for %d other flushes", BlockedWaits, Others);
+            HOST_CHECK(FlushOwners == 0);
+            OtherFlushes = 0;
+            if (OuterTransactions)
+                DxgkEndKmdTransaction(&Adapter);
+        }
+    }
+    OuterTransactions = 0;
+    Delete(Table);
+}
+
 int
 main(void)
 {
     TestClear();
+    TestContention();
     return HOST_CHECK_DONE();
 }
