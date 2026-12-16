@@ -35,6 +35,7 @@ list(APPEND SOURCE
     lowio_position.c
     lowio_resize.c
     lowio_open.c
+    lowio_locking.c
     lowio_state.c
     lowio_write.c
     lowio_create.c
