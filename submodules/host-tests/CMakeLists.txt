@@ -65,6 +65,7 @@ option(HOST_TEST_NETIO "Build native network I/O tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
 option(HOST_TEST_WIN32K "Build native win32k tests" ON)
+option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -193,6 +194,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIN32K)
     add_subdirectory(win32k)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CLASSPNP)
+    add_subdirectory(classpnp)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
