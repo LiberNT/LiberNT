@@ -12,6 +12,7 @@ extern void func_FontSetMatchingFonts(void);
 extern void func_GlyphJustification(void);
 extern void func_GlyphRunSizes(void);
 extern void func_HasVariations(void);
+extern void func_LocaleLength(void);
 extern void func_RenderingModeTransform(void);
 extern void func_SystemFontFallback(void);
 extern void func_TrailingWhitespace(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "GlyphJustification", func_GlyphJustification },
     { "GlyphRunSizes", func_GlyphRunSizes },
     { "HasVariations", func_HasVariations },
+    { "LocaleLength", func_LocaleLength },
     { "RenderingModeTransform", func_RenderingModeTransform },
     { "SystemFontFallback", func_SystemFontFallback },
     { "TrailingWhitespace", func_TrailingWhitespace },
