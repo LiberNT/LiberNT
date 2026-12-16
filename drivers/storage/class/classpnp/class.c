@@ -6145,7 +6145,7 @@ __ClassInterpretSenseInfo_ProcessingInvalidSenseBuffer:
                         }
                     } else if (ClasspIsReceiveTokenInformation(cdb)) {
                         ULONG allocationLength = 0;
-                        REVERSE_BYTES(&(cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength), &allocationLength);
+                        REVERSE_BYTES(&allocationLength, &(cdb->RECEIVE_TOKEN_INFORMATION.AllocationLength));
                         if (SrbGetDataTransferLength(Srb) <= allocationLength) {
                             *Status = STATUS_SUCCESS;
                             logErrorInternal = FALSE;
