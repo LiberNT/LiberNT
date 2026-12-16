@@ -90,6 +90,10 @@ UasDumpTakeSense(
             Dump->AdditionalSenseCode = Sense[2];
             break;
     }
+    /* A deferred error belongs to an earlier command, and this one was not carried out */
+    if (Dump->SenseKey == SCSI_SENSE_RECOVERED_ERROR && ((Sense[0] & 0x7F) == SCSI_SENSE_ERRORCODE_FIXED_CURRENT ||
+                                                         (Sense[0] & 0x7F) == SCSI_SENSE_ERRORCODE_DESCRIPTOR_CURRENT))
+        return STATUS_SUCCESS;
     if (Dump->SenseKey == SCSI_SENSE_ILLEGAL_REQUEST && Dump->AdditionalSenseCode == SCSI_ADSENSE_ILLEGAL_BLOCK)
         return STATUS_END_OF_MEDIA;
     if (Dump->SenseKey == SCSI_SENSE_DATA_PROTECT)
@@ -207,13 +211,20 @@ UasDumpPrepare(
         Status = UasDumpReadStatus(Dump, &Length);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Dump->StatusIu[0] != UAS_IU_RESPONSE)
+    if (Length < UAS_RESPONSE_IU_SIZE || Dump->StatusIu[0] != UAS_IU_RESPONSE)
         return STATUS_DEVICE_PROTOCOL_ERROR;
+    if (!UasTmfSucceeded(Dump->StatusIu[7]))
+    {
+        DPRINT1("lntuas: the dump reset was answered with response code %x\n", Dump->StatusIu[7]);
+        return STATUS_IO_DEVICE_ERROR;
+    }
 
     RtlZeroMemory(&Cdb, sizeof(Cdb));
     Cdb.CDB6GENERIC.OperationCode = SCSIOP_TEST_UNIT_READY;
     Status = UasDumpCommand(Dump, &Cdb, 6, Buffer, 0, &Answered);
-    return Answered ? STATUS_SUCCESS : Status;
+    if (!NT_SUCCESS(Status))
+        DPRINT1("lntuas: the dump disk is not ready: %lx, sense %x/%x\n", Status, Dump->SenseKey, Dump->AdditionalSenseCode);
+    return Status;
 }
 
 static
