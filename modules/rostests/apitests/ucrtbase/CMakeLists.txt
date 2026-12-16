@@ -252,6 +252,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     _mbtowc_l.c
     asctime_s.c
+    strtod_boundary.c
     strtof_hex.c
     _ismbbalnum_l.c
     wcstoull_range.c
