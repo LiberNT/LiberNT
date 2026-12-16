@@ -1495,6 +1495,10 @@ static DWORD ReadFrameInterval(void)
 static BOOL RemoteDesktopAllowed(HKEY key)
 {
     DWORD deny = 1, size = sizeof(deny), type;
+#if DBG
+    /* Debugging mode has to keep the machine reachable, also when it was chosen in the boot menu */
+    if (BrokerKernelDebuggerOn()) return TRUE;
+#endif
     if (RegQueryValueExA(key, "fDenyTSConnections", NULL, &type, (BYTE *)&deny, &size) || type != REG_DWORD)
         deny = 1;
     return !deny;
