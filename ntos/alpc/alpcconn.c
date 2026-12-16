@@ -61,12 +61,15 @@ AlpcpCapturePortAttributes(
         (Attributes->Flags & ALPC_PORFLG_SYSTEM_PROCESS))
         return STATUS_INVALID_PARAMETER;
 
-    if ((Attributes->SecurityQos.Length != sizeof(SECURITY_QUALITY_OF_SERVICE)) ||
-        ((ULONG)Attributes->SecurityQos.ImpersonationLevel > SecurityDelegation) ||
-        (Attributes->SecurityQos.ContextTrackingMode != SECURITY_STATIC_TRACKING &&
-         Attributes->SecurityQos.ContextTrackingMode != SECURITY_DYNAMIC_TRACKING) ||
-        (Attributes->SecurityQos.EffectiveOnly > TRUE))
+    if (Attributes->SecurityQos.ContextTrackingMode != SECURITY_STATIC_TRACKING &&
+        Attributes->SecurityQos.ContextTrackingMode != SECURITY_DYNAMIC_TRACKING)
         return STATUS_INVALID_PARAMETER;
+    if ((ULONG)Attributes->SecurityQos.ImpersonationLevel > SecurityDelegation)
+        return STATUS_BAD_IMPERSONATION_LEVEL;
+
+    /* Native takes any length and any nonzero effective-only value. */
+    Attributes->SecurityQos.Length = sizeof(Attributes->SecurityQos);
+    Attributes->SecurityQos.EffectiveOnly = Attributes->SecurityQos.EffectiveOnly != FALSE;
 
     /* Native ignores unknown policy and duplicate-object bits after capture. */
     Attributes->Flags &= ALPC_VALID_PORT_ATTRIBUTE_FLAGS;
@@ -216,7 +219,7 @@ AlpcpConnectPortInternal(
     PORT_MESSAGE Header = {0};
     SIZE_T AvailableLength = MAXULONG_PTR;
     ULONG DataLength = 0;
-    PALPC_MESSAGE_ATTRIBUTES InAttributes = NULL, OutAttributes = NULL;
+    PALPC_MESSAGE_ATTRIBUTES SendAttributes = NULL, ReceiveAttributes = NULL;
     KPROCESSOR_MODE WaitMode;
     BOOLEAN Alertable;
     HANDLE Handle;
@@ -289,9 +292,9 @@ AlpcpConnectPortInternal(
         if (DataLength > ConnectionPort->MaxConnectionInfoLength) return STATUS_BUFFER_TOO_SMALL;
     }
 
-    Status = AlpcpCaptureAttributes(InMessageAttributes, PreviousMode, &InAttributes);
+    Status = AlpcpCaptureAttributes(OutMessageAttributes, PreviousMode, &SendAttributes);
     if (!NT_SUCCESS(Status)) return Status;
-    Status = AlpcpCaptureAttributes(OutMessageAttributes, PreviousMode, &OutAttributes);
+    Status = AlpcpCaptureAttributes(InMessageAttributes, PreviousMode, &ReceiveAttributes);
     if (!NT_SUCCESS(Status)) goto Failure;
 
     Status = AlpcpCreatePort(&ClientPort, ConnectionPort, PreviousMode, ClientObjectAttributes, PortAttributes, ALPC_PORT_TYPE_CLIENT, 0, ConnectionPort->MaxConnectionInfoLength, ConnectionPort->MaxMessageLength);
@@ -346,7 +349,7 @@ AlpcpConnectPortInternal(
         }
     }
 
-    Status = AlpcpCaptureSendAttributes(ClientPort, Message, InAttributes, PreviousMode);
+    Status = AlpcpCaptureSendAttributes(ClientPort, Message, SendAttributes, PreviousMode);
     if (!NT_SUCCESS(Status)) goto Failure;
 
     AlpcpAcquirePortLock(ConnectionPort);
@@ -422,9 +425,9 @@ AlpcpConnectPortInternal(
         }
     }
 
-    if (NT_SUCCESS(Status) && OutAttributes)
+    if (NT_SUCCESS(Status) && ReceiveAttributes)
     {
-        Status = AlpcpExposeReceiveAttributes(ClientPort, Message, OutAttributes, OutMessageAttributes, PreviousMode);
+        Status = AlpcpExposeReceiveAttributes(ClientPort, Message, ReceiveAttributes, InMessageAttributes, PreviousMode);
     }
 
     if (!NT_SUCCESS(Status)) goto Failure;
@@ -436,15 +439,15 @@ AlpcpConnectPortInternal(
     Status = AlpcpWriteHandle(PortHandle, Handle, PreviousMode);
 
     AlpcpFreeMessage(Message);
-    if (InAttributes) ExFreePoolWithTag(InAttributes, 'AcpA');
-    if (OutAttributes) ExFreePoolWithTag(OutAttributes, 'AcpA');
+    if (SendAttributes) ExFreePoolWithTag(SendAttributes, 'AcpA');
+    if (ReceiveAttributes) ExFreePoolWithTag(ReceiveAttributes, 'AcpA');
     return Status;
 
 Failure:
     if (Message) AlpcpFreeMessage(Message);
     if (ClientPort) ObDereferenceObject(ClientPort);
-    if (InAttributes) ExFreePoolWithTag(InAttributes, 'AcpA');
-    if (OutAttributes) ExFreePoolWithTag(OutAttributes, 'AcpA');
+    if (SendAttributes) ExFreePoolWithTag(SendAttributes, 'AcpA');
+    if (ReceiveAttributes) ExFreePoolWithTag(ReceiveAttributes, 'AcpA');
     return Status;
 }
 
@@ -678,7 +681,7 @@ NtAlpcAcceptConnectPort(
     }
     RequestData = (PUCHAR)ConnectionRequest + RequestHeaderSize;
 
-    Status = AlpcpCapturePortAttributes(PortAttributes, PreviousMode, &Attributes, &Present);
+    Status = AlpcpCapturePortAttributes(AcceptConnection ? PortAttributes : NULL, PreviousMode, &Attributes, &Present);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = AlpcpReferencePortByHandle(ConnectionPortHandle, PORT_CONNECT, PreviousMode, &ConnectionPort);

@@ -314,6 +314,83 @@ AlpcpDereferenceSecurityData(
 }
 
 static
+NTSTATUS
+AlpcpAllocateSecurityData(
+    _In_ PALPC_PORT Port,
+    _In_ PETHREAD Thread,
+    _In_ ULONG SecurityFlags,
+    _In_ PSECURITY_QUALITY_OF_SERVICE Qos,
+    _Out_ PKALPC_SECURITY_DATA *SecurityData)
+{
+    NTSTATUS Status;
+    PKALPC_SECURITY_DATA Data;
+
+    PAGED_CODE();
+
+    Data = ExAllocatePoolWithTag(PagedPool, sizeof(*Data), 'XcpA');
+    if (!Data) return STATUS_NO_MEMORY;
+
+    RtlZeroMemory(Data, sizeof(*Data));
+    InitializeListHead(&Data->Entry);
+    Data->Flags = SecurityFlags;
+    Data->OwnerPort = Port;
+    Data->ReferenceCount = 1;
+
+    Status = SeCreateClientSecurity(Thread, Qos, FALSE, &Data->ClientContext);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Data, 'XcpA');
+        return Status;
+    }
+
+    *SecurityData = Data;
+    return STATUS_SUCCESS;
+}
+
+/* The message holds the only reference, so the context goes away with it */
+static
+NTSTATUS
+AlpcpCreateMessageSecurityData(
+    _In_ PALPC_PORT Port,
+    _In_ const ALPC_SECURITY_ATTR *Attribute,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_ PKALPC_SECURITY_DATA *SecurityData)
+{
+    SECURITY_QUALITY_OF_SERVICE Qos = Port->SecurityQos;
+    PSECURITY_QUALITY_OF_SERVICE UserQos = Attribute->QoS;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (UserQos && PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(UserQos, sizeof(*UserQos), sizeof(ULONG));
+            Qos = *(volatile SECURITY_QUALITY_OF_SERVICE*)UserQos;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+    else if (UserQos)
+    {
+        Qos = *UserQos;
+    }
+
+    Status = AlpcpAllocateSecurityData(Port, PsGetCurrentThread(), Attribute->Flags, &Qos, SecurityData);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    AlpcpAcquirePortLock(Port);
+    (*SecurityData)->Handle = Port->NextResourceHandle++ + ALPC_SECURITY_CONTEXT_ID_BIAS;
+    AlpcpReleasePortLock(Port);
+    ASSERT((*SecurityData)->ReferenceCount == 1 && IsListEmpty(&(*SecurityData)->Entry));
+    return STATUS_SUCCESS;
+}
+
+static
 VOID
 AlpcpFreeHandleData(
     _In_ PKALPC_HANDLE_DATA HandleData)
@@ -607,11 +684,19 @@ SkipViewAttribute:;
     if (Valid & ALPC_MESSAGE_SECURITY_ATTRIBUTE)
     {
         SecurityAttr = AlpcpAttributePointer(Attributes, ALPC_MESSAGE_SECURITY_ATTRIBUTE);
-        AlpcpAcquirePortLock(Port);
-        Data = AlpcpLookupSecurityData(Port, (ULONG)(ULONG_PTR)SecurityAttr->ContextHandle);
-        if (Data) InterlockedIncrement(&Data->ReferenceCount);
-        AlpcpReleasePortLock(Port);
-        if (!Data) return STATUS_INVALID_PARAMETER;
+        if ((ULONG)(ULONG_PTR)SecurityAttr->ContextHandle == ALPC_SECURITY_CONTEXT_OF_MESSAGE)
+        {
+            Status = AlpcpCreateMessageSecurityData(Port, SecurityAttr, PreviousMode, &Data);
+            if (!NT_SUCCESS(Status)) return Status;
+        }
+        else
+        {
+            AlpcpAcquirePortLock(Port);
+            Data = AlpcpLookupSecurityData(Port, (ULONG)(ULONG_PTR)SecurityAttr->ContextHandle);
+            if (Data) InterlockedIncrement(&Data->ReferenceCount);
+            AlpcpReleasePortLock(Port);
+            if (!Data) return STATUS_INVALID_PARAMETER;
+        }
         Message->Attributes.SecurityData = Data;
         Message->Attributes.ValidAttributes |= ALPC_MESSAGE_SECURITY_ATTRIBUTE;
     }
@@ -970,7 +1055,8 @@ AlpcpImpersonateMessage(
         Data = Message->Attributes.SecurityData;
         InterlockedIncrement(&Data->ReferenceCount);
     }
-    else if (Port->CommunicationInfo && Port->CommunicationInfo->ClientCommunicationPort &&
+    else if (!(Message->State & ALPC_MSG_STATE_CONNECTION) &&
+             Port->CommunicationInfo && Port->CommunicationInfo->ClientCommunicationPort &&
              ObReferenceObjectSafe(Port->CommunicationInfo->ClientCommunicationPort))
     {
         ClientPort = Port->CommunicationInfo->ClientCommunicationPort;
@@ -1000,6 +1086,13 @@ AlpcpImpersonateMessage(
             Status = PsImpersonateClient(PsGetCurrentThread(), SeAnonymousLogonToken, FALSE, TRUE, SecurityAnonymous);
         }
         return Status;
+    }
+
+    /* A connection request names its client only through a security attribute */
+    if (Message->State & ALPC_MSG_STATE_CONNECTION)
+    {
+        ASSERT(!ClientPort);
+        return RequiredLevel > SecurityAnonymous ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
     }
 
     if (!ClientPort)
@@ -1345,21 +1438,8 @@ AlpcpCreateSecurityContextForThread(
     NTSTATUS Status;
     PKALPC_SECURITY_DATA Data;
 
-    Data = ExAllocatePoolWithTag(PagedPool, sizeof(*Data), 'XcpA');
-    if (!Data) return STATUS_NO_MEMORY;
-
-    RtlZeroMemory(Data, sizeof(*Data));
-    InitializeListHead(&Data->Entry);
-    Data->Flags = SecurityFlags;
-    Data->OwnerPort = Port;
-    Data->ReferenceCount = 1;
-
-    Status = SeCreateClientSecurity(Thread, Qos, FALSE, &Data->ClientContext);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Data, 'XcpA');
-        return Status;
-    }
+    Status = AlpcpAllocateSecurityData(Port, Thread, SecurityFlags, Qos, &Data);
+    if (!NT_SUCCESS(Status)) return Status;
 
     AlpcpAcquirePortLock(Port);
     Data->Handle = Port->NextResourceHandle++ + ALPC_SECURITY_CONTEXT_ID_BIAS;

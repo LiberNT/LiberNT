@@ -498,6 +498,17 @@ config RDPSERVER_FROM_SOURCE
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
 
+config ENABLE_WINUI
+    prompt "WinUI 3 source (not built yet)"
+    type bool
+    default n
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Check out the WinUI 3 source into submodules/winui, about 900 MB.
+      Nothing is built from it yet: WinUI needs the Windows App SDK
+      compositor, input and messaging libraries, which Microsoft only
+      publishes as binaries.
+
 endmenu
 
 menu "Kernel debugging"

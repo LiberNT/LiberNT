@@ -1975,7 +1975,7 @@
 # --- Data exports (ARM64 parity stubs and forwarded variables) ---
 @ extern CmKeyObjectType
 @ extern -arch=win64 ExActivationObjectType
-@ extern -arch=win64 ExCompositionObjectType
+@ extern ExCompositionObjectType
 @ extern -arch=win64 ExCoreMessagingObjectType
 @ extern -arch=win64 ExRawInputManagerObjectType
 @ extern ExTimerObjectType
