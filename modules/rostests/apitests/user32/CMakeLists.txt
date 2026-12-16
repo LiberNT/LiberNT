@@ -3,6 +3,7 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     LayeredHitTest.c
     LayeredWindowAlpha.c
+    RegisterLogonProcess.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c

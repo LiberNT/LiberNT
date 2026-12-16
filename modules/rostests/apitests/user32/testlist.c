@@ -7,6 +7,7 @@ extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
 extern void func_MinimizeZOrder(void);
+extern void func_RegisterLogonProcess(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
@@ -264,6 +265,7 @@ const struct test winetest_testlist[] =
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
     { "MinimizeZOrder", func_MinimizeZOrder },
+    { "RegisterLogonProcess", func_RegisterLogonProcess },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
