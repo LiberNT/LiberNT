@@ -13,9 +13,33 @@
 static VOID
 WriteText(HANDLE File, PCSTR Text)
 {
-    DWORD Written;
+    DWORD Length = (DWORD)strlen(Text), Written = 0;
 
-    ok(WriteFile(File, Text, (DWORD)strlen(Text), &Written, NULL), "WriteFile: %lu\n", GetLastError());
+    ok(WriteFile(File, Text, Length, &Written, NULL), "WriteFile: %lu\n", GetLastError());
+    ok(Written == Length, "%lu of %lu bytes written\n", Written, Length);
+}
+
+/* A directory that no other run uses: GetTempFileNameW creates a file of a new name, which makes room for it */
+static BOOL
+CreateOwnDirectory(PWSTR Directory)
+{
+    WCHAR Temp[MAX_PATH];
+    DWORD Length = GetTempPathW(_countof(Temp), Temp);
+
+    ok(Length != 0 && Length < _countof(Temp), "GetTempPathW: %lu (%lu)\n", Length, GetLastError());
+    if (Length == 0 || Length >= _countof(Temp))
+        return FALSE;
+    if (!GetTempFileNameW(Temp, L"cmd", 0, Directory))
+    {
+        ok(FALSE, "GetTempFileNameW: %lu\n", GetLastError());
+        return FALSE;
+    }
+    if (!DeleteFileW(Directory) || !CreateDirectoryW(Directory, NULL))
+    {
+        ok(FALSE, "%ls: %lu\n", Directory, GetLastError());
+        return FALSE;
+    }
+    return TRUE;
 }
 
 static DWORD
@@ -41,7 +65,7 @@ RunBatch(PCWSTR Batch)
 }
 
 static VOID
-TestLongBlock(PCSTR Prefix, PCSTR Name)
+TestLongBlock(PCWSTR Directory, PCSTR Prefix, PCSTR Name)
 {
     WCHAR Batch[MAX_PATH], Output[MAX_PATH];
     CHAR Line[MAX_PATH + 32];
@@ -49,13 +73,14 @@ TestLongBlock(PCSTR Prefix, PCSTR Name)
     PSTR Text;
     HANDLE File;
 
-    GetTempPathW(_countof(Batch), Batch);
-    GetTempPathW(_countof(Output), Output);
-    StringCchCatW(Batch, _countof(Batch), L"cmd_apitest_block.cmd");
-    StringCchCatW(Output, _countof(Output), L"cmd_apitest_block.txt");
-    DeleteFileW(Output);
+    if (FAILED(StringCchPrintfW(Batch, _countof(Batch), L"%s\\block.cmd", Directory)) ||
+        FAILED(StringCchPrintfW(Output, _countof(Output), L"%s\\block.txt", Directory)))
+    {
+        ok(FALSE, "%ls is too long\n", Directory);
+        return;
+    }
 
-    File = CreateFileW(Batch, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    File = CreateFileW(Batch, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "%ls: %lu\n", Batch, GetLastError());
     if (File == INVALID_HANDLE_VALUE)
         return;
@@ -89,12 +114,17 @@ TestLongBlock(PCSTR Prefix, PCSTR Name)
         CloseHandle(File);
     }
     ok(Lines == BLOCK_LINES, "%s: %lu of %u lines ran\n", Name, Lines, BLOCK_LINES);
-    DeleteFileW(Output);
-    DeleteFileW(Batch);
+    ok(DeleteFileW(Output), "%ls: %lu\n", Output, GetLastError());
+    ok(DeleteFileW(Batch), "%ls: %lu\n", Batch, GetLastError());
 }
 
 START_TEST(block)
 {
-    TestLongBlock("", "block");
-    TestLongBlock("if 1==1 ", "if block");
+    WCHAR Directory[MAX_PATH];
+
+    if (!CreateOwnDirectory(Directory))
+        return;
+    TestLongBlock(Directory, "", "block");
+    TestLongBlock(Directory, "if 1==1 ", "if block");
+    ok(RemoveDirectoryW(Directory), "%ls: %lu\n", Directory, GetLastError());
 }
