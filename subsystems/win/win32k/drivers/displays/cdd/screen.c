@@ -498,14 +498,17 @@ RcddAssertMode(
    {
       if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
                              &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                             &ulTemp) &&
-          (!RcddRefreshModeIndex(ppdev) ||
-           EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
-                              &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                              &ulTemp)))
+                             &ulTemp))
       {
-         /* A mode that was enabled cannot fail to return (WDK, DrvAssertMode); the display change that removed it selects another one */
-         return TRUE;
+         /* Retrying cannot bring back a mode that left the list; the display change that removed it selects another one */
+         if (!RcddRefreshModeIndex(ppdev))
+            return TRUE;
+         if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
+                                &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
+                                &ulTemp))
+         {
+            return FALSE;
+         }
       }
       if (ppdev->BitsPerPixel == 8)
       {

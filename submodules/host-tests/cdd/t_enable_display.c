@@ -151,6 +151,8 @@ main(void)
 
     Enable("same list", MODE, 2, 1024, 0, 0, TRUE, TRUE);
     Enable("new list with the size", 0x3000, 2, 1024, 0, 0, TRUE, TRUE);
+    Enable("same list, refused once", MODE, 2, 1024, 1, 0, TRUE, TRUE);
+    Enable("same list, refused for a whole try", MODE, 2, 1024, 2, 0, TRUE, TRUE);
     Enable("new list without the size", 0x3000, 2, 1920, 0, 0, TRUE, FALSE);
     Enable("empty list", 0x3000, 0, 1920, 0, 0, TRUE, FALSE);
 
