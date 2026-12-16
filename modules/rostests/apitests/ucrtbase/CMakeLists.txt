@@ -242,6 +242,7 @@ list(APPEND SOURCE
     remainder.c
     _ismbblead_l.c
     wcsrtombs.c
+    sig_validation.c
     sinh_range.c
     strpbrk.c
     mbtowc.c
