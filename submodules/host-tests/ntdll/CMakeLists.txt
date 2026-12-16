@@ -28,3 +28,5 @@ target_link_options(ntdll_cfg_asan PRIVATE -fsanitize=address,undefined)
 ntdll_cfg_variant(ntdll_cfg_tsan)
 target_compile_options(ntdll_cfg_tsan PRIVATE -O1 -fsanitize=thread)
 target_link_options(ntdll_cfg_tsan PRIVATE -fsanitize=thread)
+
+host_c_test(NAME wow64.address_requirements SOURCE t_wow64_address_requirements.c COMPONENT wow64)
