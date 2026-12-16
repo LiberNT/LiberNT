@@ -1,15 +1,16 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A stand-in RtlQueryRegistryValues that holds one value and counts the writes that would overrun their variable
+ * PURPOSE:     A stand-in RtlQueryRegistryValues that holds a few values and counts the writes that would overrun their variable
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * It follows the Microsoft Learn page "RtlQueryRegistryValues function (wdm.h)" for RTL_QUERY_REGISTRY_DIRECT and
  * RTL_QUERY_REGISTRY_TYPECHECK: a string goes into the UNICODE_STRING that EntryContext points at, a value of at most
  * four bytes is copied to EntryContext, and a longer one goes into a buffer whose size the first LONG at EntryContext
- * gives, negative for the data alone or positive for the data after its length and type. An entry whose name is not
- * the stored one takes its default unless that is REG_NONE. The check gives the size of the variable that the stored
- * value's entry points at; a write past it is counted in HostRegistryOverruns instead of made.
+ * gives, negative for the data alone or positive for the data after its length and type. An entry whose value is not
+ * stored fails with RTL_QUERY_REGISTRY_REQUIRED, and otherwise takes its default unless that is REG_NONE. The check
+ * gives the size of the variable that each stored value's entry points at; a write past it is counted in
+ * HostRegistryOverruns instead of made.
  */
 
 #ifndef _HOSTREGISTRY_H
@@ -17,18 +18,41 @@
 
 #include <string.h>
 
-static PCWSTR HostRegistryName;
-static ULONG HostRegistryType, HostRegistryLength, HostRegistryTarget, HostRegistryOverruns;
-static UCHAR HostRegistryData[256];
+typedef struct _HOST_REGISTRY_VALUE
+{
+    PCWSTR Name;
+    ULONG Type;
+    ULONG Length;
+    ULONG Target;
+    UCHAR Data[256];
+} HOST_REGISTRY_VALUE;
+
+static HOST_REGISTRY_VALUE HostRegistryValues[4];
+static ULONG HostRegistryOverruns;
+
+static VOID HostRegistryClear(VOID)
+{
+    memset(HostRegistryValues, 0, sizeof(HostRegistryValues));
+    HostRegistryOverruns = 0;
+}
+
+static VOID HostRegistryAdd(PCWSTR Name, ULONG Type, const VOID *Data, ULONG Length, ULONG TargetSize)
+{
+    ULONG Index;
+
+    for (Index = 0; HostRegistryValues[Index].Name; Index++)
+        ;
+    HostRegistryValues[Index].Name = Name;
+    HostRegistryValues[Index].Type = Type;
+    HostRegistryValues[Index].Length = Length;
+    HostRegistryValues[Index].Target = TargetSize;
+    memcpy(HostRegistryValues[Index].Data, Data, Length);
+}
 
 static VOID HostRegistrySet(PCWSTR Name, ULONG Type, const VOID *Data, ULONG Length, ULONG TargetSize)
 {
-    HostRegistryName = Name;
-    HostRegistryType = Type;
-    HostRegistryLength = Length;
-    HostRegistryTarget = TargetSize;
-    HostRegistryOverruns = 0;
-    memcpy(HostRegistryData, Data, Length);
+    HostRegistryClear();
+    HostRegistryAdd(Name, Type, Data, Length, TargetSize);
 }
 
 static NTSTATUS HostRegistryStore(PRTL_QUERY_REGISTRY_TABLE Entry, ULONG Type, const VOID *Data, ULONG Length, ULONG Target)
@@ -95,26 +119,31 @@ static NTSTATUS HostRegistryStore(PRTL_QUERY_REGISTRY_TABLE Entry, ULONG Type, c
 NTSTATUS NTAPI RtlQueryRegistryValues(ULONG RelativeTo, PCWSTR Path, PRTL_QUERY_REGISTRY_TABLE Table, PVOID Context,
                                       PVOID Environment)
 {
+    HOST_REGISTRY_VALUE *Value;
     NTSTATUS Status;
 
     for (; Table->QueryRoutine || Table->Name; Table++)
     {
         if (!(Table->Flags & RTL_QUERY_REGISTRY_DIRECT))
             continue;
-        if (!HostRegistryName || wcscmp(Table->Name, HostRegistryName))
+        for (Value = HostRegistryValues; Value->Name && wcscmp(Table->Name, Value->Name); Value++)
+            ;
+        if (!Value->Name)
         {
+            if (Table->Flags & RTL_QUERY_REGISTRY_REQUIRED)
+                return STATUS_OBJECT_NAME_NOT_FOUND;
             if ((Table->DefaultType & 0xff) == REG_NONE)
                 continue;
             Status = HostRegistryStore(Table, Table->DefaultType & 0xff, Table->DefaultData, Table->DefaultLength, MAXULONG);
         }
         else if ((Table->Flags & RTL_QUERY_REGISTRY_TYPECHECK) &&
-                 (Table->DefaultType >> RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) != HostRegistryType)
+                 (Table->DefaultType >> RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) != Value->Type)
         {
             return STATUS_OBJECT_TYPE_MISMATCH;
         }
         else
         {
-            Status = HostRegistryStore(Table, HostRegistryType, HostRegistryData, HostRegistryLength, HostRegistryTarget);
+            Status = HostRegistryStore(Table, Value->Type, Value->Data, Value->Length, Value->Target);
         }
         if (!NT_SUCCESS(Status))
             return Status;
