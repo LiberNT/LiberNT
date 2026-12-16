@@ -20,8 +20,6 @@
 #define LOGON_MSG_DISCONNECT_REFUSED     0xFFFFFFF9
 #define LOGON_MSG_BUMP_OPTIONS           0xFFFFFFFB
 #define LOGON_MSG_SESSION_TERMINATE      0xFFFFFFFD
-#define LOGON_FAILED_OTHER               0x00000002
-#define LOGON_WARNING                    0x00000003
 
 static PWLSESSION RemoteSession;
 static DWORD RemoteSessionId;
@@ -329,8 +327,7 @@ IsConsoleSession(VOID)
 static
 BOOL
 AskRemoteContention(
-    _In_ PSID Sid,
-    _In_ ULONG NoticeData);
+    _In_ PSID Sid);
 
 static
 BOOL
@@ -343,8 +340,7 @@ static
 VOID
 DropRemoteClient(
     _In_ ULONG ErrorInfo,
-    _In_ ULONG Notice,
-    _In_ ULONG NoticeData);
+    _In_ ULONG Notice);
 
 static
 BOOL
@@ -376,7 +372,7 @@ ConnectRemote(
         StringCchCopyW(RemoteLogonDomain, ARRAYSIZE(RemoteLogonDomain), Message->Domain);
         StringCchCopyW(RemoteLogonPassword, ARRAYSIZE(RemoteLogonPassword), Message->Password);
         if (!RemoteContention && AccountSid(RemoteLogonUser, RemoteLogonDomain, RemoteContentionSid) &&
-            AskRemoteContention(RemoteContentionSid, LOGON_FAILED_OTHER))
+            AskRemoteContention(RemoteContentionSid))
         {
             /* The client sees the question in this session before anyone is signed in */
             RemoteContentionLogon = TRUE;
@@ -439,7 +435,7 @@ ConnectRemote(
     RemoteConnected = TRUE;
 
     if (bLocked && !RemoteContention && GetSessionUserSid(Session, RemoteContentionSid, sizeof(RemoteContentionSid)) &&
-        AskRemoteContention(RemoteContentionSid, LOGON_WARNING))
+        AskRemoteContention(RemoteContentionSid))
     {
         /* The session stays locked until the active user lets this user in */
         PostMessageW(Session->SASWindow, WLX_WM_REMOTE_CONTENTION, 0, 0);
@@ -614,7 +610,7 @@ HandleRemoteLogonDone(
         if (Session->LogonState == STATE_LOGGED_ON)
             ConnectRemote(Session, &Message);
         else
-            DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0, 0);
+            DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0);
     }
 }
 
@@ -966,15 +962,14 @@ ResolveConsoleContention(
 static
 BOOL
 AskRemoteContention(
-    _In_ PSID Sid,
-    _In_ ULONG NoticeData)
+    _In_ PSID Sid)
 {
     SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_REMOTE_SIGNIN };
 
     if (!CopySid(sizeof(Message.Sid), Message.Sid, Sid))
         return FALSE;
     Message.Notice = LOGON_MSG_BUMP_OPTIONS;
-    Message.NoticeData = NoticeData;
+    Message.NoticeData = RemoteSessionId;
     if (!CallSessionManager(&Message) || Message.Status != ERROR_BUSY)
         return FALSE;
     StringCchCopyW(RemoteContentionUser, ARRAYSIZE(RemoteContentionUser), Message.User);
@@ -986,8 +981,7 @@ static
 VOID
 DropRemoteClient(
     _In_ ULONG ErrorInfo,
-    _In_ ULONG Notice,
-    _In_ ULONG NoticeData)
+    _In_ ULONG Notice)
 {
     SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_DROP_CLIENT };
 
@@ -995,7 +989,7 @@ DropRemoteClient(
         Message.Flags = SESSION_MANAGER_SESSION_ENDS;
     Message.Status = ErrorInfo;
     Message.Notice = Notice;
-    Message.NoticeData = NoticeData;
+    Message.NoticeData = Notice ? RemoteSessionId : 0;
     if (!CallSessionManager(&Message) || Message.Status != ERROR_SUCCESS)
         ERR("WL: Cannot end the client of session %lu\n", RemoteSessionId);
 }
@@ -1018,7 +1012,7 @@ ResolveRemoteContention(
     {
         CopySid(sizeof(Message.Sid), Message.Sid, RemoteContentionSid);
         Message.Notice = LOGON_MSG_DISCONNECT_REFUSED;
-        Message.NoticeData = LOGON_WARNING;
+        Message.NoticeData = RemoteSessionId;
         if (Session->Gina.Initialized && Session->Gina.Version >= WLX_VERSION_1_3 &&
             LoadStringW(hAppInstance, IDS_CONSOLE_CONTENTION_WAIT, Format, ARRAYSIZE(Format)) &&
             SUCCEEDED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, RemoteContentionUser)))
@@ -1047,15 +1041,15 @@ ResolveRemoteContention(
         if (Message.Status == ERROR_CANCELLED)
             AskOnDesktop(NULL, IDS_CONTENTION_REFUSED, IDS_CONSOLE_CONTENTION_TITLE, RemoteContentionUser,
                          MB_OK | MB_SETFOREGROUND | MB_TOPMOST, INFINITE);
-        DropRemoteClient(ERRINFO_RPC_INITIATED_DISCONNECT, 0, 0);
+        DropRemoteClient(ERRINFO_RPC_INITIATED_DISCONNECT, 0);
     }
     else if (Answer == IDNO)
     {
-        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, LOGON_MSG_SESSION_TERMINATE, LOGON_WARNING);
+        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, LOGON_MSG_SESSION_TERMINATE);
     }
     else
     {
-        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0, 0);
+        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0);
     }
     RemoteContention = FALSE;
     SecureZeroMemory(RemoteLogonPassword, sizeof(RemoteLogonPassword));
