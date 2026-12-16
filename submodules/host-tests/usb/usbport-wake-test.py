@@ -28,6 +28,7 @@ PREFIX = r"""
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016)
 #define STATUS_CANCELLED ((NTSTATUS)0xC0000120)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
 #define IRP_MN_WAIT_WAKE 0
 #define IRP_MN_SET_POWER 2
 #define IRP_MN_QUERY_POWER 3
@@ -207,13 +208,17 @@ static void ForeignLater(void) { Arm(); Dispatch(&Other); if (Passed != 1) Fail(
 /* Another processor has begun to disarm it, and waits */
 static void Disarming(void) { DONE = 0; WAKE_STATE = 2; }
 static void RefusedMeanwhile(void) { Refuse = 1; Meanwhile = Disarming; Arm(); if (!DONE) Fail("nobody tells the one who waits"); Expect(0, 0); }
-static void Told(int Times)
+static void Told(int Times, NTSTATUS Status)
 {
     if (Completed != Times || (Times != 0) != (Hub.WakeIrp == NULL)) Fail("the request of the root hub is wrong");
+    if (Times && Waiting.IoStatus.Status != Status) Fail("the request of the root hub ends with another status");
 }
-static void HubWakes(void) { Arm(); Told(0); Finish(STATUS_SUCCESS); Told(1); }
-static void HubWaits(void) { Arm(); Finish(STATUS_CANCELLED); Told(0); }
-static void HubRefused(void) { Refuse = 1; Arm(); Told(0); }
+static void HubWakes(void) { Arm(); Told(0, 0); Finish(STATUS_SUCCESS); Told(1, STATUS_SUCCESS); }
+static void HubWaits(void) { Arm(); Finish(STATUS_CANCELLED); Told(1, STATUS_CANCELLED); }
+static void HubRefused(void) { Refuse = 1; Arm(); Told(1, STATUS_INSUFFICIENT_RESOURCES); }
+static void HubFails(void) { Arm(); Finish(STATUS_UNSUCCESSFUL); Told(1, STATUS_UNSUCCESSFUL); }
+static void HubRemoved(void) { Arm(); Disarm(); Told(0, 0); }
+static void HubCancelling(void) { Arm(); Waiting.CancelRoutine = NULL; Finish(STATUS_UNSUCCESSFUL); if (Completed) Fail("the request of the root hub is completed twice"); }
 static void CannotWake(void) { Fdo.Capabilities.DeviceWake = PowerDeviceUnspecified; Arm(); Expect(0, 0); }
 
 static int Cases, Failures;
@@ -261,8 +266,11 @@ int main(void)
     Case("refused after an earlier one", RefusedLater);
     Case("refused while the device is removed", RefusedMeanwhile);
     Case("sent, the root hub is told of the wake", HubWakes);
-    Case("ends without a wake, the root hub is not told", HubWaits);
-    Case("refused, the root hub is not told of a wake", HubRefused);
+    Case("ends without a wake, the request of the root hub ends with it", HubWaits);
+    Case("refused, the request of the root hub fails with it", HubRefused);
+    Case("fails, the request of the root hub fails with the same status", HubFails);
+    Case("the device is removed, the request of the root hub is kept", HubRemoved);
+    Case("fails while the request of the root hub is cancelled, only the cancel completes it", HubCancelling);
     Case("the controller cannot wake the system", CannotWake);
     Case("ends just before the removal cancels it", EndsFirst);
     Case("the system wakes just before the removal cancels it", WakesFirst);
@@ -287,7 +295,7 @@ source = (options.root / 'drivers/usb/usbport/power.c').read_text(encoding='lati
 
 states = '\n'.join(re.findall(r'(?m)^#define \w*_WAKE_[A-Z]+ +\d+', (options.root / 'drivers/usb/usbport/usbport.h').read_text(encoding='latin-1')))
 # A source without them does not keep the request
-NEW = ('USBPORT_HcWakeEnded',)
+NEW = ('USBPORT_HcWakeEnded', 'USBPORT_EndPdoWaitWake')
 
 
 def function(name):
@@ -297,7 +305,7 @@ def function(name):
     return found.group(0)
 
 
-code = [PREFIX, states, DRIVER] + [function(name) for name in ('USBPORT_CompletePdoWaitWake', 'USBPORT_HcWakeComplete', 'USBPORT_ArmHcWake', 'USBPORT_DisarmHcWake', 'USBPORT_HcWakeEnded', 'USBPORT_HcWake')] + [MAIN]
+code = [PREFIX, states, DRIVER] + [function(name) for name in ('USBPORT_EndPdoWaitWake', 'USBPORT_CompletePdoWaitWake', 'USBPORT_HcWakeComplete', 'USBPORT_ArmHcWake', 'USBPORT_DisarmHcWake', 'USBPORT_HcWakeEnded', 'USBPORT_HcWake')] + [MAIN]
 with tempfile.TemporaryDirectory() as temp:
     path, binary = Path(temp) / 'test.c', Path(temp) / 'test'
     path.write_text('\n'.join(code))

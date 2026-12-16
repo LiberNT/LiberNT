@@ -373,12 +373,24 @@ FwReadBlocks(
     _Out_ PVOID Buffer)
 {
     EFI_BLOCK_IO_PROTOCOL* BlockIo = Firmware;
+    EFI_STATUS Status;
 
-    return !EFI_ERROR(BlockIo->ReadBlocks(BlockIo,
-                                          BlockIo->Media->MediaId,
-                                          Block,
-                                          (UINTN)Count * BlockIo->Media->BlockSize,
-                                          Buffer));
+    Status = BlockIo->ReadBlocks(BlockIo,
+                                 BlockIo->Media->MediaId,
+                                 Block,
+                                 (UINTN)Count * BlockIo->Media->BlockSize,
+                                 Buffer);
+    if (EFI_ERROR(Status))
+    {
+        DbgPrint("UEFI: block device %p could not read %lu blocks at block %llu (Status %llx)\n",
+                 BlockIo,
+                 (unsigned long)Count,
+                 (unsigned long long)Block,
+                 (unsigned long long)Status);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 BOOLEAN

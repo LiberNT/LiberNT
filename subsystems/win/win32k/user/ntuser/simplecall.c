@@ -25,6 +25,7 @@ C_ASSERT(DWM_ROUTINE_SETGPUOUTPUT == ONEPARAM_ROUTINE_DWMSETGPUOUTPUT);
 C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
 C_ASSERT(DWM_ROUTINE_DCOMP == ONEPARAM_ROUTINE_DWMDCOMP);
+C_ASSERT(DWM_ROUTINE_CHROME == ONEPARAM_ROUTINE_DWMCHROME);
 
 BOOL FASTCALL
 co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
@@ -291,6 +292,20 @@ NtUserCallOneParam(
             Result = UserUnregisterPowerSettingNotification((ULONG)Param);
             break;
 
+        case ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE:
+        {
+            BOOL Active = (Param != 0);
+            BOOL Current = gpsi && ((gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE) != 0);
+
+            if (gspv.bThemeActive != Active || Current != Active)
+            {
+                gspv.bThemeActive = Active;
+                InitMetrics();
+            }
+            Result = Active;
+            break;
+        }
+
         case ONEPARAM_ROUTINE_POSTQUITMESSAGE:
         {
             PTHREADINFO pti;
@@ -521,6 +536,10 @@ NtUserCallOneParam(
             Result = (DWORD_PTR)IntCompositionDwmAttach((PVOID)Param);
             break;
         }
+
+        case ONEPARAM_ROUTINE_DWMCHROME:
+            Result = (DWORD_PTR)IntCompositionDwmChrome((PVOID)Param);
+            break;
 
         case ONEPARAM_ROUTINE_DWMGETFRAME:
         {

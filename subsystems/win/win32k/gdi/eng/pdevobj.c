@@ -33,6 +33,7 @@ InitPDEVImpl(VOID)
 {
     ghsemPDEV = EngCreateSemaphore();
     if (!ghsemPDEV) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!NT_SUCCESS(InitRedirectionSurfaces())) return STATUS_INSUFFICIENT_RESOURCES;
     return InitUMPDImpl();
 }
 
@@ -47,6 +48,7 @@ FreePDEVImpl(VOID)
         EngDeleteSemaphore(ghsemPDEV);
         ghsemPDEV = NULL;
     }
+    FreeRedirectionSurfaces();
 }
 
 #if DBG
@@ -205,6 +207,8 @@ PDEVOBJ_vRelease(
             PDEVOBJ_vDeletePDEV(ppdev);
             return;
         }
+
+        SURFACE_vMoveRedirection(ppdev, NULL);
 
         /* Unload display driver */
         EngUnloadImage(ppdev->pldev);
@@ -1066,6 +1070,7 @@ PDEVOBJ_bAttachDisplay(
             ASSERT(ppdevGlobal->pGraphicsDevice == NULL);
             ASSERT(pmdevNew->dev[0].ppdev == ppdevGlobal);
             pmdevNew->dev[0].ppdev = ppdevMeta;
+            SURFACE_vMoveRedirection(ppdevGlobal, ppdevMeta);
             PDEVOBJ_vRelease(ppdevGlobal);
             ppdevMeta = NULL;
         }
@@ -1163,6 +1168,8 @@ PDEVOBJ_bDetachDisplay(
             pmdevNew->dev[0].ppdev = ppdevGlobal;
             pmdevNew->ppdevGlobal = ppdevGlobal;
             *pppdevRemaining = ppdevSwap;
+            SURFACE_vMoveRedirection(ppdevSwap, ppdevGlobal);
+            SURFACE_vMoveRedirection(ppdevDisplay, ppdevGlobal);
             /* The old MDEV still references the PDEV that now holds the multi-display internals */
             PDEVOBJ_vRelease(ppdevSwap);
         }
@@ -1184,6 +1191,9 @@ PDEVOBJ_bDetachDisplay(
         {
             PDEVOBJ_vReference(ppdevGlobal);
             pmdevNew->ppdevGlobal = ppdevGlobal;
+            for (i = 0; i < pmdevNew->cDev - 1 && pmdevNew->dev[i].ppdev->DriverFunctions.DeleteDeviceBitmapEx == NULL; i++)
+                ;
+            SURFACE_vMoveRedirection(ppdevDisplay, pmdevNew->dev[i].ppdev);
         }
     }
     if (bSuccess)
@@ -1427,29 +1437,6 @@ EngpGetDetachedPDEV(VOID)
         PDEVOBJ_vReference(ppdev);
     EngReleaseSemaphore(ghsemPDEV);
     return ppdev;
-}
-
-NTSTATUS
-NTAPI
-EngpGetPrimaryDisplayNtName(
-    _Out_writes_(cchName) PWSTR pwszName,
-    _In_ SIZE_T cchName)
-{
-    PPDEVOBJ ppdevPrimary;
-    NTSTATUS Status = STATUS_NOT_FOUND;
-
-    ASSERT(pwszName != NULL);
-    ASSERT(cchName != 0);
-    EngAcquireSemaphoreShared(ghsemPDEV);
-    if (gpmdev && gpmdev->cDev != 0)
-    {
-        ppdevPrimary = MultiPrimaryDisplay(gpmdev);
-        ASSERT(ppdevPrimary != NULL);
-        if (ppdevPrimary->pGraphicsDevice && ppdevPrimary->pGraphicsDevice->szNtDeviceName[0] != L'\0')
-            Status = RtlStringCchCopyW(pwszName, cchName, ppdevPrimary->pGraphicsDevice->szNtDeviceName);
-    }
-    EngReleaseSemaphore(ghsemPDEV);
-    return Status;
 }
 
 PPDEVOBJ

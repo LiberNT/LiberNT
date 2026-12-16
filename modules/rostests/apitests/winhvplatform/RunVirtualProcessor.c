@@ -188,6 +188,7 @@ TestPortAndHalt(VOID)
     ok_int((int)Exit.VpContext.Rip, CODE_ADDRESS + 3);
     ok_int(Exit.VpContext.InstructionLength, 2);
     ok_int(Exit.VpContext.ExecutionState.Cr0Pe, 0);
+    ok_int(Exit.VpContext.ExecutionState.EferLma, 0);
     ok_hr(SetRegister(&Guest, WHvX64RegisterRip, Exit.VpContext.Rip + Exit.VpContext.InstructionLength), S_OK);
 
     Run(&Guest, &Exit);
@@ -421,6 +422,60 @@ TestInterruptFromAnotherThread(VOID)
     DeleteGuest(&Guest);
 }
 
+/* The guest writes EFER: the bits it may set are kept, and a reserved one raises #GP */
+static
+VOID
+TestEferWrites(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0x66, 0xB9, 0x80, 0x00, 0x00, 0xC0, /* mov ecx, C0000080h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC6,                   /* mov esi, eax */
+        0x66, 0x0D, 0x01, 0x08, 0x00, 0x00, /* or eax, 801h */
+        0x0F, 0x30,                         /* wrmsr */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC7,                   /* mov edi, eax */
+        0x66, 0x0D, 0x00, 0x02, 0x00, 0x00, /* or eax, 200h */
+        0x0F, 0x30,                         /* wrmsr */
+        0x0F, 0x32,                         /* rdmsr */
+        0x66, 0x89, 0xC5,                   /* mov ebp, eax */
+        0xF4                                /* hlt */
+    };
+    static const UCHAR Handler[] =
+    {
+        0xC6, 0x06, 0x00, 0x21, 0x01,       /* mov byte [2100h], 1 */
+        0x55,                               /* push bp */
+        0x89, 0xE5,                         /* mov bp, sp */
+        0x83, 0x46, 0x02, 0x02,             /* add word [bp+2], 2 */
+        0x5D,                               /* pop bp */
+        0xCF                                /* iret */
+    };
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, FALSE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Code, sizeof(Code));
+    CopyMemory(Guest.Memory + 0x3000, Handler, sizeof(Handler));
+    *(USHORT *)(Guest.Memory + 13 * 4) = 0x3000;
+    *(USHORT *)(Guest.Memory + 13 * 4 + 2) = 0;
+
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int(Exit.VpContext.ExecutionState.EferLma, 0);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRsi), 0);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRdi), 0x801);
+    ok_int(Guest.Memory[0x2100], 1);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRbp), 0x801);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterEfer), 0x801);
+
+    DeleteGuest(&Guest);
+}
+
 /* 64-bit code in the first 2 MB, with the page of the local APIC at its usual address */
 static
 VOID
@@ -457,6 +512,40 @@ EnterLongMode(
     Values[5].Segment.Selector = 16;
     Values[5].Segment.Attributes = 0xC093;
     ok_hr(WHvSetVirtualProcessorRegisters(Guest->Partition, 0, Names, 6, Values), S_OK);
+}
+
+/* A 64-bit guest reads EFER, with LMA set, and writes it back with one more bit */
+static
+VOID
+TestEferInLongMode(VOID)
+{
+    static const UCHAR Code[] =
+    {
+        0xB9, 0x80, 0x00, 0x00, 0xC0,       /* mov ecx, C0000080h */
+        0x0F, 0x32,                         /* rdmsr */
+        0x83, 0xC8, 0x01,                   /* or eax, 1 */
+        0x0F, 0x30,                         /* wrmsr */
+        0x0F, 0x32,                         /* rdmsr */
+        0xF4                                /* hlt */
+    };
+    WHV_RUN_VP_EXIT_CONTEXT Exit;
+    GUEST Guest;
+
+    if (!CreateGuest(&Guest, FALSE))
+    {
+        DeleteGuest(&Guest);
+        return;
+    }
+    LoadCode(&Guest, Code, sizeof(Code));
+    EnterLongMode(&Guest);
+
+    Run(&Guest, &Exit);
+    ok_int(Exit.ExitReason, WHvRunVpExitReasonX64Halt);
+    ok_int(Exit.VpContext.ExecutionState.EferLma, 1);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterRax), 0x501);
+    ok_int((int)GetRegister(&Guest, WHvX64RegisterEfer), 0x501);
+
+    DeleteGuest(&Guest);
 }
 
 /* Sums an array with SSE in 64-bit mode, with paging on, and leaves the result in memory and in XMM0 */
@@ -838,7 +927,9 @@ START_TEST(RunVirtualProcessor)
     TestMemoryAndCpuid();
     TestInterrupt();
     TestInterruptFromAnotherThread();
+    TestEferWrites();
     TestLongMode();
+    TestEferInLongMode();
     TestCpuidStates();
     TestUnmap();
     TestLocalApicRegisters();
