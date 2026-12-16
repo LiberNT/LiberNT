@@ -128,6 +128,7 @@ list(APPEND SOURCE
     HiddenChildWindowPos.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
     InjectTouchInput.c
