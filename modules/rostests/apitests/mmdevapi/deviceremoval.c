@@ -374,6 +374,35 @@ static ULONG stored_rate(IMMDevice *endpoint, const PROPERTYKEY *key, WORD *bits
     return rate;
 }
 
+/* LiberNT stores the first format it sees, which then wins over the driver's default as a user's choice does */
+static void exchange_device_format(IMMDeviceEnumerator *enumerator, const WCHAR *id, const PROPVARIANT *format, PROPVARIANT *old)
+{
+    IPropertyStore *store;
+    IMMDevice *endpoint;
+    HRESULT hr;
+
+    if (!is_reactos())
+        return;
+    hr = IMMDeviceEnumerator_GetDevice(enumerator, id, &endpoint);
+    ok(hr == S_OK, "GetDevice %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IMMDevice_OpenPropertyStore(endpoint, STGM_READWRITE, &store);
+    ok(hr == S_OK, "OpenPropertyStore %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        if (old)
+        {
+            hr = IPropertyStore_GetValue(store, &DeviceFormatKey, old);
+            ok(hr == S_OK, "GetValue %#lx\n", hr);
+        }
+        hr = IPropertyStore_SetValue(store, &DeviceFormatKey, format);
+        ok(hr == S_OK, "SetValue %#lx\n", hr);
+        IPropertyStore_Release(store);
+    }
+    IMMDevice_Release(endpoint);
+}
+
 static ULONG report_formats(IMMDeviceEnumerator *enumerator, const WCHAR *id, const char *when)
 {
     WORD device_bits, oem_bits;
@@ -417,6 +446,7 @@ START_TEST(oemformat)
     IMMDevice *endpoint;
     HKEY key, existing;
     BOOL had_settings = FALSE;
+    PROPVARIANT empty, saved;
     ULONG original, expected, rate;
     ULONG i;
     HRESULT hr;
@@ -458,10 +488,14 @@ START_TEST(oemformat)
     }
     trace("the driver %s endpoint settings\n", had_settings ? "has" : "has no");
     RegDeleteTreeW(key, L"EP");
+    PropVariantInit(&empty);
+    PropVariantInit(&saved);
+    exchange_device_format(enumerator, id, &empty, &saved);
     original = report_formats(enumerator, id, "without a driver default");
     for (i = 0; i < ARRAYSIZE(cases); ++i)
     {
         ok(!set_oem_format(key, cases[i].association, cases[i].rate, cases[i].bits), "cannot write the default\n");
+        exchange_device_format(enumerator, id, &empty, NULL);
         rate = report_formats(enumerator, id, cases[i].name);
         /* Windows 11 reads the default only when it creates an endpoint, and this one exists already */
         expected = cases[i].used && is_reactos() ? cases[i].rate : original;
@@ -474,8 +508,11 @@ START_TEST(oemformat)
         RegCloseKey(existing);
     }
     RegDeleteTreeW(key, L"EP.saved");
+    exchange_device_format(enumerator, id, &empty, NULL);
     rate = report_formats(enumerator, id, "after removing the default");
     ok(rate == original, "%lu Hz after removing the default, expected %lu\n", rate, original);
+    exchange_device_format(enumerator, id, &saved, NULL);
+    PropVariantClear(&saved);
 
     RegCloseKey(key);
     CoTaskMemFree(id);
