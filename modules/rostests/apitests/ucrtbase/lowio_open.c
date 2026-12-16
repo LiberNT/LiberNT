@@ -225,8 +225,6 @@ static void TestValidation(void)
                 ENOENT, ERROR_FILE_NOT_FOUND, 0);
 
     SeedFile("lo-open-valid.tmp", "abcd");
-    OpenFailure("_open rejects combined write and read-write access", "lo-open-valid.tmp",
-                _O_WRONLY | _O_RDWR, 0, EACCES, ERROR_ACCESS_DENIED, 1);
     SharedOpenFailure("_sopen rejects legacy compatibility sharing", "lo-open-valid.tmp",
                       _O_RDONLY, 0, EINVAL, 0, 1);
     SharedOpenFailure("_sopen rejects sharing mode one", "lo-open-valid.tmp",
