@@ -6,11 +6,9 @@
  */
 
 #include "winusb_test.h"
-#include <newdev.h>
 
 DEFINE_GUID(GUID_WINUSB_TABLET, 0x5d4a3d8e, 0x91f2, 0x4c6b, 0x8e, 0x1a, 0x7b, 0x2c, 0x3d, 0x4e, 0x5f, 0x62);
 
-#define TABLET_HARDWARE_ID L"USB\\VID_0627&PID_0001"
 #define TABLET_IN 0x81
 #define TABLET_PACKET 8
 #define TABLET_REPORT 6
@@ -21,20 +19,6 @@ typedef struct _QUEUED_READ
     OVERLAPPED Overlapped;
     UCHAR Buffer[256];
 } QUEUED_READ, *PQUEUED_READ;
-
-static BOOL InstallTabletDriver(VOID)
-{
-    WCHAR Inf[MAX_PATH];
-    PWSTR Name;
-    BOOL Reboot = FALSE;
-
-    if (!GetModuleFileNameW(NULL, Inf, ARRAYSIZE(Inf)) || !(Name = wcsrchr(Inf, L'\\')))
-        return FALSE;
-    lstrcpynW(Name + 1, L"winusb_tablet.inf", (int)(ARRAYSIZE(Inf) - (Name + 1 - Inf)));
-    if (GetFileAttributesW(Inf) == INVALID_FILE_ATTRIBUTES)
-        return FALSE;
-    return UpdateDriverForPlugAndPlayDevicesW(NULL, TABLET_HARDWARE_ID, Inf, INSTALLFLAG_FORCE, &Reboot);
-}
 
 static BOOL SetIdle(WINUSB_INTERFACE_HANDLE Interface, UCHAR Duration)
 {
@@ -53,6 +37,8 @@ static BOOL PostRead(PTEST_DEVICE Device, PQUEUED_READ Read, ULONG Length)
 {
     ZeroMemory(&Read->Overlapped, sizeof(Read->Overlapped));
     Read->Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Read->Overlapped.hEvent == NULL)
+        return FALSE;
     memset(Read->Buffer, 0xCC, sizeof(Read->Buffer));
     SetLastError(0xdeadbeef);
     if (WinUsb_ReadPipe(Device->Interface, TABLET_IN, Read->Buffer, Length, NULL, &Read->Overlapped))
@@ -68,8 +54,7 @@ static DWORD FinishRead(PTEST_DEVICE Device, PQUEUED_READ Read, PULONG Transferr
     if (WaitForSingleObject(Read->Overlapped.hEvent, 10000) != WAIT_OBJECT_0)
     {
         CancelIoEx(Device->File, &Read->Overlapped);
-        WaitForSingleObject(Read->Overlapped.hEvent, INFINITE);
-        WinUsb_GetOverlappedResult(Device->Interface, &Read->Overlapped, Transferred, FALSE);
+        WinUsb_GetOverlappedResult(Device->Interface, &Read->Overlapped, Transferred, TRUE);
         CloseHandle(Read->Overlapped.hEvent);
         return TEST_TIMEOUT_ERROR;
     }
@@ -86,7 +71,11 @@ static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
     DWORD FirstError, SecondError;
     BOOL FirstPosted, SecondPosted;
 
-    ok(SetIdle(Device->Interface, 0), "SET_IDLE(0) failed: %lu\n", GetLastError());
+    if (!SetIdle(Device->Interface, 0))
+    {
+        ok(0, "SET_IDLE(0) failed: %lu\n", GetLastError());
+        return;
+    }
     FirstPosted = PostRead(Device, &First, Length);
     ok(FirstPosted, "First read of %lu did not pend: %lu\n", Length, GetLastError());
     SecondPosted = PostRead(Device, &Second, Length);
@@ -96,11 +85,11 @@ static VOID TestQueuedReads(PTEST_DEVICE Device, ULONG Length)
         SetIdle(Device->Interface, 1);
         if (FirstPosted)
             FinishRead(Device, &First, &FirstLength);
-        else
+        else if (First.Overlapped.hEvent != NULL)
             CloseHandle(First.Overlapped.hEvent);
         if (SecondPosted)
             FinishRead(Device, &Second, &SecondLength);
-        else
+        else if (Second.Overlapped.hEvent != NULL)
             CloseHandle(Second.Overlapped.hEvent);
         SetIdle(Device->Interface, 0);
         return;
@@ -130,15 +119,16 @@ static VOID RunQueuedReads(ULONG Length)
 
     if (!OpenTestDevice(&GUID_WINUSB_TABLET, &Device))
     {
-        if (!InstallTabletDriver() || !OpenTestDevice(&GUID_WINUSB_TABLET, &Device))
-        {
-            skip("No usb-tablet bound to WinUSB: %lu\n", GetLastError());
-            return;
-        }
+        skip("No usb-tablet bound to WinUSB through winusb_tablet.inf: %lu\n", GetLastError());
+        return;
     }
 
-    ok(WinUsb_SetPipePolicy(Device.Interface, TABLET_IN, RAW_IO, sizeof(RawIo), &RawIo), "RAW_IO failed: %lu\n",
-       GetLastError());
+    if (!WinUsb_SetPipePolicy(Device.Interface, TABLET_IN, RAW_IO, sizeof(RawIo), &RawIo))
+    {
+        ok(0, "RAW_IO failed: %lu\n", GetLastError());
+        CloseTestDevice(&Device);
+        return;
+    }
     TestQueuedReads(&Device, Length);
     CloseTestDevice(&Device);
 }
