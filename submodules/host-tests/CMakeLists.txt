@@ -51,6 +51,7 @@ option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
+option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -123,6 +124,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PCI)
     add_subdirectory(pci)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PCMCIA)
+    add_subdirectory(pcmcia)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
