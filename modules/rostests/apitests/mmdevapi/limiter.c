@@ -16,6 +16,7 @@
 #define TONE_HZ 1000
 #define MAX_STREAMS 2
 #define GIVE_UP_SECONDS 10
+#define STALL_MS 30000
 
 struct tone
 {
@@ -95,7 +96,8 @@ static BOOL record_mix(IMMDevice *device, struct tone *tones, unsigned int count
     IAudioClient *client = NULL;
     WAVEFORMATEX *format = NULL;
     UINT32 frames, wanted, stored = 0, skipped = 0, i, run = 0;
-    UINT64 captured = 0;
+    UINT64 captured = 0, played = 0;
+    ULONGLONG progress;
     float *samples = NULL;
     BYTE *data;
     DWORD flags;
@@ -122,15 +124,22 @@ static BOOL record_mix(IMMDevice *device, struct tone *tones, unsigned int count
             hr = IAudioClient_Start(tones[t].client);
     }
 
+    progress = GetTickCount64();
     while (SUCCEEDED(hr) && samples && stored < wanted)
     {
         for (t = 0; t < count && SUCCEEDED(hr); ++t)
             hr = fill_tone(&tones[t]);
-        /* Playback consumed this much without a loud sample in the capture: it is empty or silent */
-        if (SUCCEEDED(hr) && !skipped &&
-            tones[0].written > (UINT64)GIVE_UP_SECONDS * tones[0].format->nSamplesPerSec)
+        if (tones[0].written != played)
         {
-            ok(0, "capture stayed %s, %I64u frames\n", captured ? "silent" : "empty", captured);
+            played = tones[0].written;
+            progress = GetTickCount64();
+        }
+        /* Enough was played for the whole recording, or playback itself stands still */
+        if (SUCCEEDED(hr) && (played > (UINT64)GIVE_UP_SECONDS * tones[0].format->nSamplesPerSec ||
+                              GetTickCount64() - progress > STALL_MS))
+        {
+            ok(0, "gave up: played %I64u frames, captured %I64u, %s, recorded %u of %u\n", played, captured,
+               skipped ? "loud" : "never loud", stored, wanted);
             break;
         }
         if (SUCCEEDED(hr))
