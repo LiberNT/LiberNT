@@ -52,6 +52,7 @@ extern void func_lowio_get_osfhandle(void);
 extern void func_lowio_open_osfhandle(void);
 extern void func_lowio_read(void);
 extern void func_lowio_position(void);
+extern void func_lowio_resize(void);
 extern void func_lowio_state(void);
 extern void func_lowio_write(void);
 extern void func_string_casecmp(void);
@@ -408,6 +409,7 @@ const struct test winetest_testlist[] =
     { "lowio_open_osfhandle", func_lowio_open_osfhandle },
     { "lowio_read", func_lowio_read },
     { "lowio_position", func_lowio_position },
+    { "lowio_resize", func_lowio_resize },
     { "lowio_state", func_lowio_state },
     { "lowio_write", func_lowio_write },
     { "string_casecmp", func_string_casecmp },
