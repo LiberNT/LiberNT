@@ -240,6 +240,7 @@ extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
 extern void func_TrackPopupMenuPlacement(void);
 extern void func_UiStateDefault(void);
+extern void func_UipiHooks(void);
 extern void func_UipiLowIntegrity(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
@@ -498,6 +499,7 @@ const struct test winetest_testlist[] =
     { "TrackPopupMenuEx", func_TrackPopupMenuEx },
     { "TrackPopupMenuPlacement", func_TrackPopupMenuPlacement },
     { "UiStateDefault", func_UiStateDefault },
+    { "UipiHooks", func_UipiHooks },
     { "UipiLowIntegrity", func_UipiLowIntegrity },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },

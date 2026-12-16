@@ -756,6 +756,30 @@ MsqCancelMouseTrackingForMove(PDESKTOP pDesk, PUSER_MESSAGE_QUEUE MessageQueue)
 }
 
 BOOL FASTCALL
+MsqUipiPointerHookAllowed(PPROCESSINFO ppiHook, INT x, INT y)
+{
+    PWND pwnd, pwndDesktop;
+    HWND hwndCapture;
+
+    ASSERT(ppiHook);
+    pwndDesktop = UserGetInputDesktopWindow();
+    if (!pwndDesktop)
+        return TRUE;
+    hwndCapture = IntGetCaptureWindow();
+    if (hwndCapture)
+    {
+        pwnd = UserGetWindowObject(hwndCapture);
+    }
+    else
+    {
+        pwnd = IntTopLevelWindowFromPoint(x, y);
+        if (pwnd && pwnd != pwndDesktop)
+            pwnd = IntInputWindowFromPoint(pwnd, x, y);
+    }
+    return !pwnd || pwnd == pwndDesktop || IntUipiPointerAllowed(ppiHook, pwnd);
+}
+
+BOOL FASTCALL
 co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook)
 {
    MSLLHOOKSTRUCT MouseHookData;
