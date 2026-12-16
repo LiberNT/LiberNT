@@ -101,6 +101,33 @@ static void RunNarrow(const ATOI_CASE *Case)
     ok(Error == Case->LLError, "%s atoll errno %d expected %d\n", Case->Name, Error, Case->LLError);
 }
 
+static void RunWide(const ATOI_CASE *Case)
+{
+    wchar_t Wide[128];
+    size_t j;
+    int IResult;
+    long long LLResult;
+    int Error;
+
+    for (j = 0; Case->Text[j] != 0 && j < 120; ++j)
+        Wide[j] = (unsigned char)Case->Text[j];
+    Wide[j] = 0;
+
+    errno = 0;
+    IResult = _wtoi(Wide);
+    Error = errno;
+    ok((unsigned int)IResult == Case->WIValue, "%s _wtoi value %x expected %x\n",
+       Case->Name, (unsigned int)IResult, Case->WIValue);
+    ok(Error == Case->WIError, "%s _wtoi errno %d expected %d\n", Case->Name, Error, Case->WIError);
+
+    errno = 0;
+    LLResult = _wtoll(Wide);
+    Error = errno;
+    ok((unsigned long long)LLResult == Case->WLLValue, "%s _wtoll value %I64x expected %I64x\n",
+       Case->Name, (unsigned long long)LLResult, Case->WLLValue);
+    ok(Error == Case->WLError, "%s _wtoll errno %d expected %d\n", Case->Name, Error, Case->WLError);
+}
+
 START_TEST(atoi_boundary)
 {
     size_t i;
@@ -110,5 +137,6 @@ START_TEST(atoi_boundary)
         const ATOI_CASE *Case = &Cases[i];
 
         RunNarrow(Case);
+        RunWide(Case);
     }
 }
