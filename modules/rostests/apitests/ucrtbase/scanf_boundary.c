@@ -44,7 +44,7 @@ static const SCANF_CASE DoubleCases[] =
     { "lf_hexhalf", "%lf", "0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
     { "lf_hextie", "%lf", "0x1.00000000000008p0", 0x3ff0000000000000ULL, 0, 1, 20, 0 },
     { "lf_hexmin", "%lf", "0x1p-1074", 0x0000000000000001ULL, 0, 1, 9, 0 },
-    { "lf_hexnodigit", "%lf", "0xp1", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "lf_hexnodigit", "%lf", "0xp1", 0x0123456789abcdefULL, 0, 0, -1, 0 },
     { "la_hexhalf", "%la", "0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
     { "la_hextie", "%la", "0x1.00000000000008p0", 0x3ff0000000000000ULL, 0, 1, 20, 0 },
     { "la_dechalf", "%la", "1.5", 0x3ff8000000000000ULL, 0, 1, 3, 0 },
@@ -60,10 +60,10 @@ static const SCANF_CASE DoubleCases[] =
     { "lf_width5", "%5lf", "1.5e300xyz", 0x4097700000000000ULL, 0, 1, 5, 0 },
     { "lf_width3tie", "%3lf", "1.00000000000000011102230246251565404236316680908203125", 0x3ff0000000000000ULL, 0, 1, 3, 0 },
     { "lf_widthhex", "%9lf", "0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
-    { "lf_empty", "%lf", "", 0x0000000000000000ULL, 0, -1, -1, 0 },
-    { "lf_alpha", "%lf", "abc", 0x0000000000000000ULL, 0, 0, -1, 0 },
-    { "lf_dot", "%lf", ".", 0x0000000000000000ULL, 0, -1, -1, 0 },
-    { "lf_plusdot", "%lf", "+.", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "lf_empty", "%lf", "", 0x0123456789abcdefULL, 0, -1, -1, 0 },
+    { "lf_alpha", "%lf", "abc", 0x0123456789abcdefULL, 0, 0, -1, 0 },
+    { "lf_dot", "%lf", ".", 0x0123456789abcdefULL, 0, -1, -1, 0 },
+    { "lf_plusdot", "%lf", "+.", 0x0123456789abcdefULL, 0, -1, -1, 0 },
     { "lf_space", "%lf", "  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
 };
 
@@ -73,19 +73,19 @@ static const SCANF_CASE DoubleCases[] =
    conversions consume input without counting as assignments */
 static const SCANF_CASE EdgeCases[] =
 {
-    { "e_widthexp", "%4lf", "1.5e300", 0x0000000000000000ULL, 0, 0, -1, 0 },
-    { "e_widthnanpay", "%6lf", "nan(123)", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthexp", "%4lf", "1.5e300", 0x0123456789abcdefULL, 0, 0, -1, 0 },
+    { "e_widthnanpay", "%6lf", "nan(123)", 0x0123456789abcdefULL, 0, 0, -1, 0 },
     { "e_widthhexdot", "%4lf", "0x1.8p1", 0x3ff0000000000000ULL, 0, 1, 4, 0 },
     { "e_widthhexint", "%3lf", "0x1.8p1", 0x3ff0000000000000ULL, 0, 1, 3, 0 },
     { "e_width1digit", "%1lf", "5", 0x4014000000000000ULL, 0, 1, 1, 0 },
-    { "e_width1dot", "%1lf", ".5", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_width1dot", "%1lf", ".5", 0x0123456789abcdefULL, 0, 0, -1, 0 },
     { "e_widthspace", "%5lf", "  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
-    { "e_widthalpha", "%2lf", "abc", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "e_widthalpha", "%2lf", "abc", 0x0123456789abcdefULL, 0, 0, -1, 0 },
     { "e_widthexp5", "%5lf", "1.5e300", 0x4097700000000000ULL, 0, 1, 5, 0 },
-    { "e_widthsign", "%1lf", "-5", 0x0000000000000000ULL, 0, 0, -1, 0 },
-    { "e_widthhexp", "%6lf", "0x1.8p1", 0x0000000000000000ULL, 0, 0, -1, 0 },
-    { "e_infexp", "%lf", "1.5e", 0x0000000000000000ULL, 0, -1, -1, 0 },
-    { "e_infnanpay", "%lf", "nan(12", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "e_widthsign", "%1lf", "-5", 0x0123456789abcdefULL, 0, 0, -1, 0 },
+    { "e_widthhexp", "%6lf", "0x1.8p1", 0x0123456789abcdefULL, 0, 0, -1, 0 },
+    { "e_infexp", "%lf", "1.5e", 0x0123456789abcdefULL, 0, -1, -1, 0 },
+    { "e_infnanpay", "%lf", "nan(12", 0x0123456789abcdefULL, 0, -1, -1, 0 },
 };
 
 /* suppressed conversions consume their input but do not count as assignments;
@@ -136,16 +136,16 @@ static const SCANF_WIDE_CASE WideCases[] =
     { "wlf_negoverflow", L"%lf", L"-1e309", 0xfff0000000000000ULL, 0, 1, 6, 1 },
     { "wlf_hexhalf", L"%lf", L"0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
     { "wlf_hextie", L"%lf", L"0x1.00000000000008p0", 0x3ff0000000000000ULL, 0, 1, 20, 0 },
-    { "wlf_hexnodigit", L"%lf", L"0xp1", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "wlf_hexnodigit", L"%lf", L"0xp1", 0x0123456789abcdefULL, 0, 0, -1, 0 },
     { "wlf_inf", L"%lf", L"inf", 0x7ff0000000000000ULL, 0, 1, 3, 0 },
     { "wlf_nan", L"%lf", L"nan", 0x7fffffffffffffffULL, 0, 1, 3, 0 },
     { "wlf_nanpayload", L"%lf", L"nan(123)", 0x7fffffffffffffffULL, 0, 1, 8, 0 },
     { "wlf_negsnan", L"%lf", L"-nan", 0xffffffffffffffffULL, 0, 1, 4, 1 },
     { "wlf_width5", L"%5lf", L"1.5e300xyz", 0x4097700000000000ULL, 0, 1, 5, 0 },
     { "wlf_widthhex", L"%9lf", L"0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
-    { "wlf_empty", L"%lf", L"", 0x0000000000000000ULL, 0, -1, -1, 0 },
-    { "wlf_alpha", L"%lf", L"abc", 0x0000000000000000ULL, 0, 0, -1, 0 },
-    { "wlf_dot", L"%lf", L".", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "wlf_empty", L"%lf", L"", 0x0123456789abcdefULL, 0, -1, -1, 0 },
+    { "wlf_alpha", L"%lf", L"abc", 0x0123456789abcdefULL, 0, 0, -1, 0 },
+    { "wlf_dot", L"%lf", L".", 0x0123456789abcdefULL, 0, -1, -1, 0 },
     { "wlf_space", L"%lf", L"  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
 };
 
@@ -156,14 +156,16 @@ START_TEST(scanf_boundary)
     for (Index = 0; Index < ARRAYSIZE(DoubleCases); ++Index)
     {
         const SCANF_CASE *Case = &DoubleCases[Index];
-        double Result = 0.0;
+        double Result;
         unsigned long long Bits;
+        static const unsigned long long Untouched = 0x0123456789abcdefULL;
         char FormatN[32];
         int End = -1;
         int Count;
         int Error;
 
         snprintf(FormatN, sizeof(FormatN), "%s%%n", Case->Format);
+        memcpy(&Result, &Untouched, sizeof(Result));
         errno = 0;
         Count = sscanf(Case->Text, FormatN, &Result, &End);
         memcpy(&Bits, &Result, sizeof(Bits));
@@ -228,14 +230,16 @@ START_TEST(scanf_boundary)
     for (Index = 0; Index < ARRAYSIZE(EdgeCases); ++Index)
     {
         const SCANF_CASE *Case = &EdgeCases[Index];
-        double Result = 0.0;
+        double Result;
         unsigned long long Bits;
+        static const unsigned long long Untouched = 0x0123456789abcdefULL;
         char FormatN[32];
         int End = -1;
         int Count;
         int Error;
 
         snprintf(FormatN, sizeof(FormatN), "%s%%n", Case->Format);
+        memcpy(&Result, &Untouched, sizeof(Result));
         errno = 0;
         Count = sscanf(Case->Text, FormatN, &Result, &End);
         memcpy(&Bits, &Result, sizeof(Bits));
@@ -257,18 +261,19 @@ START_TEST(scanf_boundary)
     {
         const SCANF_SUPPRESS_CASE *Case = &SuppressCases[Index];
         int End = -1;
-        int Char = 0;
+        char CharDest = 0;
+        int Char;
         int Count;
         int Error;
 
         /* a suppressed conversion consumes no argument, so the first
-           variadic argument belongs to %c or %n; %c stores a single byte,
-           so Char starts at zero for the stored value to read back cleanly */
+           variadic argument belongs to %c or %n */
         errno = 0;
         if (Case->UseChar)
-            Count = sscanf(Case->Text, Case->Format, &Char);
+            Count = sscanf(Case->Text, Case->Format, &CharDest);
         else
             Count = sscanf(Case->Text, Case->Format, &End);
+        Char = (unsigned char)CharDest;
         Error = errno;
 
         ok(Error == 0, "scanf %s errno %d expected 0\n",
@@ -284,8 +289,9 @@ START_TEST(scanf_boundary)
     for (Index = 0; Index < ARRAYSIZE(WideCases); ++Index)
     {
         const SCANF_WIDE_CASE *Case = &WideCases[Index];
-        double Result = 0.0;
+        double Result;
         unsigned long long Bits;
+        static const unsigned long long Untouched = 0x0123456789abcdefULL;
         wchar_t FormatN[32];
         int End = -1;
         int Count;
@@ -293,6 +299,7 @@ START_TEST(scanf_boundary)
 
         _snwprintf(FormatN, sizeof(FormatN) / sizeof(FormatN[0]), L"%ls%%n", Case->Format);
         FormatN[(sizeof(FormatN) / sizeof(FormatN[0])) - 1] = L'\0';
+        memcpy(&Result, &Untouched, sizeof(Result));
         errno = 0;
         Count = swscanf(Case->Text, FormatN, &Result, &End);
         memcpy(&Bits, &Result, sizeof(Bits));
