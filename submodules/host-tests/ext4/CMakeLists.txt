@@ -33,3 +33,7 @@ endforeach()
 add_test(NAME ext4.powercut.nocut
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut-nocut.sh ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh)
 set_tests_properties(ext4.powercut.nocut PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME ext4.powercut.stressfail
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/powercut-stressfail.sh ${CMAKE_CURRENT_SOURCE_DIR}/powercut.sh
+                 ${CMAKE_CURRENT_SOURCE_DIR}/powercut-standin.sh)
+set_tests_properties(ext4.powercut.stressfail PROPERTIES SKIP_RETURN_CODE 77)

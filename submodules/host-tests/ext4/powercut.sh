@@ -25,8 +25,12 @@ CUTS=0
 CUT=37
 while [ $CUT -lt 4800 ]; do
     copy base cut || exit 2
-    E4_NAME=cut E4_FAIL_AFTER=$CUT "$TOOL" cut stress $SEED $STEPS $REMOUNT > /dev/null 2>&1
-    [ $? -eq 77 ] || break
+    E4_NAME=cut E4_FAIL_AFTER=$CUT "$TOOL" cut stress $SEED $STEPS $REMOUNT > stress.out 2>&1
+    STATUS=$?
+    [ $STATUS -eq 0 ] && break
+    if [ $STATUS -ne 77 ]; then
+        echo "the stress run for cut at write $CUT exited $STATUS"; cat stress.out; exit 4
+    fi
     CUTS=$((CUTS + 1))
     copy cut replayed || exit 2
     # e2fsck replays the journal and releases the orphans. The free counts of the superblock are not journalled,
