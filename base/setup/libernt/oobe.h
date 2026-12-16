@@ -15,6 +15,7 @@ typedef struct _OOBE_APP
     WCHAR Arguments[256];
     WCHAR Extract[64];
     WCHAR Package[64];
+    WCHAR WindowsLicense[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -68,6 +69,28 @@ BOOL
 WaitForInternet(VOID);
 
 #define PM_COMPONENT_CHANGED (WM_APP + 4)
+#define PM_COMPONENT_LICENSE (WM_APP + 5)
+
+typedef struct _OOBE_LICENSE
+{
+    PCWSTR Name;
+    PCWSTR Folder;
+    PCWSTR File;
+    BOOL Accepted;
+} OOBE_LICENSE, *POOBE_LICENSE;
+
+BOOL
+FindLicenseTerms(
+    _In_ PCWSTR Folder,
+    _In_ PCWSTR File,
+    _In_ LANGID LangId,
+    _Out_writes_(cchPath) PWSTR Path,
+    _In_ SIZE_T cchPath);
+
+VOID
+AskLicense(
+    _In_ HWND hwndOwner,
+    _Inout_ POOBE_LICENSE License);
 
 /* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD

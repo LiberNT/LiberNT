@@ -215,6 +215,7 @@ LoadOobeApps(
             GetInfString(hInf, AppSection, L"Arguments", App->Arguments, ARRAYSIZE(App->Arguments));
             GetInfString(hInf, AppSection, L"Extract", App->Extract, ARRAYSIZE(App->Extract));
             GetInfString(hInf, AppSection, L"Package", App->Package, ARRAYSIZE(App->Package));
+            GetInfString(hInf, AppSection, L"WindowsLicense", App->WindowsLicense, ARRAYSIZE(App->WindowsLicense));
             GetInfString(hInf, AppSection, L"Signer", App->Signer, ARRAYSIZE(App->Signer));
             GetInfString(hInf, AppSection, L"Sha256", App->Sha256, ARRAYSIZE(App->Sha256));
             if (GetInfString(hInf, AppSection, L"Space", Space, ARRAYSIZE(Space)))
@@ -250,6 +251,11 @@ LoadOobeApps(
                 (App->Extract[0] && !App->Msi))
             {
                 DPRINT1("Component %S does not name the MSI its package carries\n", AppSection);
+                continue;
+            }
+            if (App->WindowsLicense[0] && !App->Extract[0])
+            {
+                DPRINT1("Component %S has license terms but no package to read them from\n", AppSection);
                 continue;
             }
             App->Selected = !App->Present && IsOobeAppPreselected(hInf, AppSection);
@@ -820,17 +826,39 @@ InstallMsi(
                                                  : L"REBOOT=ReallySuppress");
 }
 
+/* The page shows the terms on its own thread; without a page nobody can accept them. */
+static BOOL
+IsLicenseAccepted(
+    _In_ POOBE_APP App,
+    _In_ PCWSTR Folder,
+    _In_opt_ HWND Notify)
+{
+    OOBE_LICENSE License;
+
+    if (!App->WindowsLicense[0])
+        return TRUE;
+    License.Name = App->Name;
+    License.Folder = Folder;
+    License.File = App->WindowsLicense;
+    License.Accepted = FALSE;
+    if (Notify)
+        SendMessageW(Notify, PM_COMPONENT_LICENSE, 0, (LPARAM)&License);
+    return License.Accepted;
+}
+
 /* A package with an Extract switch is an executable that carries the MSI to install. */
 static DWORD
 RunPackage(
     _In_ POOBE_APP App,
-    _In_ PCWSTR Path)
+    _In_ PCWSTR Path,
+    _In_opt_ HWND Notify)
 {
     WCHAR Arguments[MAX_PATH + 80];
     WCHAR Folder[MAX_PATH];
     WCHAR Package[MAX_PATH];
     DWORD Error;
 
+    ASSERT(!App->WindowsLicense[0] || App->Extract[0]);
     if (!App->Extract[0])
         return App->Msi ? InstallMsi(App, Path) : RunProcess(Path, App->Arguments);
 
@@ -842,10 +870,12 @@ RunPackage(
     }
     PkgqCacheDiscardFolder(Folder);
     Error = RunProcess(Path, Arguments);
-    if (Error == ERROR_SUCCESS)
-        Error = InstallMsi(App, Package);
-    else
+    if (Error != ERROR_SUCCESS)
         DPRINT1("Component %S could not be extracted: %lu\n", App->Name, Error);
+    else if (!IsLicenseAccepted(App, Folder, Notify))
+        Error = ERROR_INSTALL_USEREXIT;
+    else
+        Error = InstallMsi(App, Package);
     PkgqCacheDiscardFolder(Folder);
     return Error;
 }
@@ -944,7 +974,8 @@ DownloadOobeApp(
 /* Install stage: runs the downloaded package; only an installed package leaves the download cache. */
 static DWORD
 InstallDownloadedOobeApp(
-    _Inout_ POOBE_APP App)
+    _Inout_ POOBE_APP App,
+    _In_opt_ HWND Notify)
 {
     WCHAR Path[MAX_PATH];
     DWORD Error;
@@ -953,7 +984,7 @@ InstallDownloadedOobeApp(
     if (Error)
         return App->Result = Error;
 
-    App->Result = RunPackage(App, Path);
+    App->Result = RunPackage(App, Path, Notify);
 
     if (IsInstallSuccess(App->Result))
     {
@@ -998,7 +1029,7 @@ OobeQueueInstall(
     POOBE_QUEUE_CONTEXT Oobe = Context;
 
     UNREFERENCED_PARAMETER(Queue);
-    return InstallDownloadedOobeApp(&Oobe->Apps[Oobe->Map[Index]]);
+    return InstallDownloadedOobeApp(&Oobe->Apps[Oobe->Map[Index]], Oobe->Notify);
 }
 
 static VOID CALLBACK

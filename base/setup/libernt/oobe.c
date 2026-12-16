@@ -883,6 +883,9 @@ FinishPageProc(
             return TRUE;
         }
 
+        case PM_COMPONENT_LICENSE:
+            AskLicense(GetParent(hwndDlg), (POOBE_LICENSE)lParam);
+            return TRUE;
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);

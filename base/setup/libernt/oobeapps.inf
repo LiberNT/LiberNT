@@ -63,6 +63,7 @@ File = "NDP48-x86-x64-AllOS-ENU.exe"
 Type = "msi"
 Extract = "/q /x:"
 Package = "netfx_Full_x64.msi"
+WindowsLicense = "eula.rtf"
 Preselected = no
 Space = 3300
 Sha256 = "0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40"
