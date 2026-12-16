@@ -310,6 +310,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "Windows のライセンスを所有しており、この条項に同意します"
     IDS_LICENSE_ACCEPT "同意する"
     IDS_LICENSE_DECLINE "同意しない"
+    IDS_OOBE_APP_SUBSTITUTED "%s はインストールされませんでした。代わりに %s がインストールされました。"
 END
 
 /* Progress Strings */

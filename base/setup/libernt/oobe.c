@@ -744,8 +744,15 @@ ReportFinish(
     Text[0] = UNICODE_NULL;
     for (Index = 0; Index < OobeAppCount; Index++)
     {
+        POOBE_APP Substitute = OobeApps[Index].Substitute;
+
         if (!OobeApps[Index].Selected || OobeApps[Index].Result == ERROR_SUCCESS)
             continue;
+        if (Substitute && Substitute->Result == ERROR_SUCCESS)
+        {
+            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_SUBSTITUTED, OobeApps[Index].Name, Substitute->Name);
+        }
+        else
         {
             WCHAR Message[256], Code[16];
             OobeResultText(OobeApps[Index].Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
@@ -880,6 +887,15 @@ FinishPageProc(
                 PkgqViewSetState(hwndList, (int)wParam, (PKGQ_STATE)LOWORD(lParam),
                                  Percent == 0xFFFF ? (ULONG)-1 : Percent, NULL);
             }
+            return TRUE;
+        }
+
+        case PM_COMPONENT_RENAMED:
+        {
+            HWND hwndList = GetDlgItem(hwndDlg, IDC_COMPONENTTABLE);
+
+            if (hwndList)
+                PkgqViewSetTitle(hwndList, (int)wParam, (PCWSTR)lParam);
             return TRUE;
         }
 
