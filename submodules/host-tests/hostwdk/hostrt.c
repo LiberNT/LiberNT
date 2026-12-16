@@ -119,6 +119,7 @@ WEAK void __sidt(void *Destination) { memcpy(Destination, HostIdtr, sizeof(HostI
 WEAK void _lgdt(void *Source) { memcpy(HostGdtr, Source, sizeof(HostGdtr)); }
 WEAK void _sgdt(void *Destination) { memcpy(Destination, HostGdtr, sizeof(HostGdtr)); }
 WEAK void _mm_mfence(void) { __builtin_ia32_mfence(); }
+WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
 WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
 WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
