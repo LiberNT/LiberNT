@@ -30,6 +30,8 @@ static uint8_t Control[NODES];
 static uint8_t Tag[NODES];
 static unsigned ControlWrites;
 static unsigned FailWrite;
+static unsigned FailMask;
+static struct callout *Retry;
 static int NextTag = 7;
 
 #define CHECK(x) do { if (!(x)) { Failures++; printf("FAIL %s:%d %s\n", __func__, __LINE__, #x); } } while (0)
@@ -86,7 +88,7 @@ static uint32_t Command(void *Context, uint32_t Verb)
     case 0xF09: return (Nid == NID_HP && HeadphonePresent) ? 0x80000000u : 0;
     case 0xF07: return Control[Nid];
     case 0x707:
-        if (++ControlWrites == FailWrite)
+        if (++ControlWrites == FailWrite || (ControlWrites <= 32 && (FailMask >> (ControlWrites - 1) & 1)))
             return HDACODEC_INVALID;
         Control[Nid] = (uint8_t)Payload;
         return 0;
@@ -100,6 +102,80 @@ static uint32_t Command(void *Context, uint32_t Verb)
 static int UnsolAlloc(void *Context) { (void)Context; return NextTag++; }
 static void UnsolFree(void *Context, int Value) { (void)Context; (void)Value; }
 
+static void Schedule(void *Context, struct callout *Callout, unsigned Milliseconds) { (void)Context; (void)Milliseconds; Retry = Callout; }
+static void Cancel(void *Context, struct callout *Callout) { (void)Context; if (Retry == Callout) Retry = NULL; }
+
+static int PinsFollow(int Mute)
+{
+    return !!(Control[NID_SPEAKER] & OUT_ENABLE) == (!Mute && !HeadphonePresent) &&
+           !!(Control[NID_HP] & OUT_ENABLE) == (!Mute && HeadphonePresent);
+}
+
+/* Every mix of failed writes of a change of the mute and of its undo; the pins end up with the mute the codec reports */
+static void FailedUndo(HDACODEC *Codec, unsigned Render, int Mute, unsigned Mask, int Recovery)
+{
+    int Error, Undone;
+
+    CHECK(HdaCodecSetPinMute(Codec, Render, !Mute) == 0);
+    CHECK(PinsFollow(!Mute) && Retry == NULL);
+    ControlWrites = 0;
+    FailMask = Mask | ~0xfu;
+    Error = HdaCodecSetPinMute(Codec, Render, Mute);
+    CHECK(Error == ((Mask & 3) ? ENXIO : 0));
+    if (Error == 0)
+    {
+        CHECK(PinsFollow(Mute) && Retry == NULL);
+        FailMask = 0;
+        return;
+    }
+    Undone = !(Mask & 0xc);
+    CHECK(!Undone || PinsFollow(!Mute));
+    CHECK((Retry == NULL) == Undone);
+    CHECK((HdaCodecRestorePins(Codec, Render) == 0) == Undone);
+    if (!Undone && !Mute)
+        CHECK(HdaCodecStreamStart(Codec, Render, 1, 48000, 16, 2, 0) == ENXIO);
+    if (Retry != NULL && Recovery == 0)
+    {
+        HdaCodecRunCallout(Codec, Retry);
+        CHECK(Retry != NULL);
+    }
+    FailMask = 0;
+    switch (Recovery)
+    {
+    case 0:
+        if (Retry != NULL)
+        {
+            struct callout *Due = Retry;
+
+            Retry = NULL;
+            HdaCodecRunCallout(Codec, Due);
+        }
+        CHECK(Retry == NULL);
+        break;
+    case 1:
+        CHECK(HdaCodecRestorePins(Codec, Render) == 0);
+        break;
+    case 2:
+        CHECK(HdaCodecStreamStart(Codec, Render, 1, 48000, 16, 2, 0) == 0);
+        HdaCodecStreamStop(Codec, Render);
+        break;
+    default:
+        HdaCodecSuspend(Codec);
+        CHECK(Retry == NULL);
+        HdaCodecResume(Codec);
+        break;
+    }
+    CHECK(PinsFollow(!Mute));
+    if (Retry != NULL)
+    {
+        struct callout *Due = Retry;
+
+        Retry = NULL;
+        HdaCodecRunCallout(Codec, Due);
+    }
+    CHECK(PinsFollow(!Mute) && Retry == NULL);
+}
+
 static void PlugHeadphone(HDACODEC *Codec, int Present)
 {
     HeadphonePresent = Present;
@@ -109,11 +185,11 @@ static void PlugHeadphone(HDACODEC *Codec, int Present)
 
 int main(void)
 {
-    HDACODEC_HOST Host = { NULL, Command, UnsolAlloc, UnsolFree, NULL, NULL };
+    HDACODEC_HOST Host = { NULL, Command, UnsolAlloc, UnsolFree, Schedule, Cancel };
     HDACODEC_IDENTITY Identity = { 0, 1, 0x1af4, 0x0021, 0x01, 0x01, 0x1af40021, 1 };
     HDACODEC_ENDPOINT Endpoint;
     HDACODEC *Codec = NULL;
-    unsigned Index, Render = 99, Capture = 99, Fail;
+    unsigned Index, Render = 99, Capture = 99, Fail, Case;
     int QuarterDb[2] = { 0, 0 }, Mute[2] = { 1, 1 };
 
     CHECK(HdaCodecAttach(&Host, &Identity, &Codec) == 0);
@@ -190,6 +266,13 @@ int main(void)
         CHECK(!(Control[NID_SPEAKER] & OUT_ENABLE) && !(Control[NID_HP] & OUT_ENABLE));
         CHECK(HdaCodecSetPinMute(Codec, Render, 0) == 0);
         CHECK(!(Control[NID_SPEAKER] & OUT_ENABLE) && (Control[NID_HP] & OUT_ENABLE));
+    }
+
+    for (Case = 0; Case < 2 * 2 * 4 * 16; Case++)
+    {
+        if (HeadphonePresent != (int)(Case >> 7))
+            PlugHeadphone(Codec, (int)(Case >> 7));
+        FailedUndo(Codec, Render, Case >> 6 & 1, Case & 0xf, (int)(Case >> 4 & 3));
     }
 
     HdaCodecDetach(Codec);

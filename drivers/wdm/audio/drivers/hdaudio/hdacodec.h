@@ -94,6 +94,8 @@ int HdaCodecSetLevel(HDACODEC *Codec, unsigned Index, unsigned Left, unsigned Ri
 int HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int QuarterDb[2], const int Mute[2]);
 /* Mutes an endpoint whose MutesPins is set; on failure all its pins keep the state they had */
 int HdaCodecSetPinMute(HDACODEC *Codec, unsigned Index, int Mute);
+/* Writes the pins again when a failure left them in another state than the mute; fails while the codec does not take them */
+int HdaCodecRestorePins(HDACODEC *Codec, unsigned Index);
 int HdaCodecPinPresent(HDACODEC *Codec, uint8_t Node);
 void HdaCodecUnsolicited(HDACODEC *Codec, uint32_t Response);
 void HdaCodecRunCallout(HDACODEC *Codec, struct callout *Callout);

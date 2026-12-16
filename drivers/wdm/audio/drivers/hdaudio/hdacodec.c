@@ -66,10 +66,12 @@ struct hdacodec
         int as;
         int render;
         int pinmute;
+        int pinstale;
     } endpoints[32];
     struct snd_mixer *mixers;
     struct snd_dbuf *buffers;
     int *streamids;
+    struct callout pinretry;
     struct hdacodec_display display;
 };
 
@@ -626,6 +628,7 @@ HdaCodecAttach(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *Identity, HDA
     hda_set_node_type(&codec->afg, HDA_PARAM_FCT_GRP_TYPE_NODE_TYPE_AUDIO);
     hda_set_stripes_mask(&codec->afg, Identity->StripesMask ? Identity->StripesMask : 1);
 
+    callout_init(&codec->pinretry, 1);
     hdacodec_display_attach(codec, Identity->VendorId);
     hdaa_attach(&codec->afg);
     hdacodec_display_start(codec);
@@ -660,6 +663,7 @@ HdaCodecDetach(HDACODEC *Codec)
 {
     if (Codec == NULL)
         return;
+    callout_drain(&Codec->pinretry);
     hdacodec_display_suspend(Codec);
     if (Codec->devinfo.dev != NULL)
         hdaa_detach(&Codec->afg);
@@ -783,6 +787,8 @@ HdaCodecGetEndpoint(HDACODEC *Codec, unsigned Index, HDACODEC_ENDPOINT *Endpoint
     return 0;
 }
 
+static int hdacodec_restore_pins(struct hdacodec *codec, struct hdacodec_endpoint *entry);
+
 int
 HdaCodecStreamStart(HDACODEC *Codec, unsigned Index, unsigned StreamId, uint32_t Rate, unsigned ContainerBits, unsigned Channels, int LowFrequency)
 {
@@ -800,6 +806,9 @@ HdaCodecStreamStart(HDACODEC *Codec, unsigned Index, unsigned StreamId, uint32_t
     ch = &devinfo->chans[as->chans[0]];
     if (ch->flags & HDAA_CHN_RUNNING)
         return EBUSY;
+    error = hdacodec_restore_pins(Codec, entry);
+    if (error != 0 && entry->pinmute)
+        return error;
 
     if (ContainerBits == 16)
         format = AFMT_S16_LE;
@@ -896,6 +905,37 @@ hdacodec_write_pin_controls(struct hdacodec *codec, const struct hdacodec_endpoi
     return error;
 }
 
+/* Brings the pins of an endpoint back to its mute after a write that also failed to be undone */
+static int
+hdacodec_restore_pins(struct hdacodec *codec, struct hdacodec_endpoint *entry)
+{
+    int error;
+
+    if (!entry->pinstale)
+        return 0;
+    error = hdacodec_write_pin_controls(codec, entry);
+    if (error == 0)
+        entry->pinstale = 0;
+    return error;
+}
+
+static void
+hdacodec_retry_pins(void *argument)
+{
+    struct hdaa_devinfo *devinfo = argument;
+    struct hdacodec *codec = hdacodec_from_device(devinfo->dev);
+    int error = 0;
+    unsigned i;
+
+    for (i = 0; i < codec->endpointcount; i++)
+    {
+        if (hdacodec_restore_pins(codec, &codec->endpoints[i]) != 0)
+            error = ENXIO;
+    }
+    if (error != 0)
+        callout_reset(&codec->pinretry, hz, hdacodec_retry_pins, devinfo);
+}
+
 int
 HdaCodecSetPinMute(HDACODEC *Codec, unsigned Index, int Mute)
 {
@@ -912,12 +952,24 @@ HdaCodecSetPinMute(HDACODEC *Codec, unsigned Index, int Mute)
     old = entry->pinmute;
     entry->pinmute = Mute != 0;
     error = hdacodec_write_pin_controls(Codec, entry);
-    if (error != 0)
+    if (error == 0)
     {
-        entry->pinmute = old;
-        hdacodec_write_pin_controls(Codec, entry);
+        entry->pinstale = 0;
+        return 0;
     }
+    entry->pinmute = old;
+    entry->pinstale = 1;
+    if (hdacodec_restore_pins(Codec, entry) != 0)
+        callout_reset(&Codec->pinretry, hz, hdacodec_retry_pins, &Codec->devinfo);
     return error;
+}
+
+int
+HdaCodecRestorePins(HDACODEC *Codec, unsigned Index)
+{
+    if (Index >= Codec->endpointcount)
+        return EINVAL;
+    return hdacodec_restore_pins(Codec, &Codec->endpoints[Index]);
 }
 
 int
@@ -959,6 +1011,7 @@ HdaCodecRunCallout(HDACODEC *Codec, struct callout *Callout)
 void
 HdaCodecSuspend(HDACODEC *Codec)
 {
+    callout_drain(&Codec->pinretry);
     hdacodec_display_suspend(Codec);
     hdaa_suspend(&Codec->afg);
 }
@@ -972,4 +1025,5 @@ HdaCodecResume(HDACODEC *Codec)
     hdaa_resume(&Codec->afg);
     for (i = 0; i < Codec->endpointcount; i++)
         hdacodec_unmute_stages(Codec, i);
+    hdacodec_retry_pins(&Codec->devinfo);
 }
