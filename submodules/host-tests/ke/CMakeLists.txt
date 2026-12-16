@@ -10,12 +10,14 @@ add_custom_command(OUTPUT ${XSTATE_TEST_SOURCE}
 add_executable(ke_xstate_layout ${XSTATE_TEST_SOURCE})
 add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
+host_c_test(NAME ke.dpc_barrier SOURCE t_dpc_barrier.c NTOS LIBS pthread TIMEOUT 30)
+host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c NTOS)
+host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c NTOS)
+host_c_test(NAME ke.process_flags SOURCE t_process_flags.c NTOS)
+host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c NTOS)
+host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c NTOS)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
-    add_test(NAME ke.process_flags COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/process-flags-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME ke.pnp_stack_drivers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/pnp-stack-drivers-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     foreach(RESIDENCY_CASE pnp_driver_list pnp_related_device mountmgr_online mountmgr_reconcile
                            touchpad_parent_id fltmgr_volumes sdbus_relations storport_relations
                            dxgkrnl_poll dxgkrnl_relations dxgkrnl_monitors dxgkrnl_hotplug dxgkrnl_mode_change)
@@ -127,8 +129,6 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.amd64_ap_start COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/amd64-ap-start-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-        add_test(NAME ke.nx_policy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/nx-policy-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.fstub_partition_style COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fstub-partition-style-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.kd_bus_data COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kd-bus-data-test.py
@@ -183,8 +183,6 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.partition_hold COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/partition-hold-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-        add_test(NAME kd.break_in_keyboard COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kd-break-in-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME kd.file_io_silent COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kd-file-io-silent-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME kd.terminal_size_answer COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/kd-terminal-size-answer-test.py
@@ -213,11 +211,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.dispatcher_smp COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dispatcher-smp-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-        add_test(NAME ke.dpc_barrier COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/dpc-barrier-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.driver_unset_value COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/driver-unset-value-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-        add_test(NAME ke.group_affinity_index COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/group-affinity-index-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
         add_test(NAME ke.ready_priority_race COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ready-priority-race-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})

@@ -26,7 +26,6 @@ volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
-POBJECT_TYPE *IoFileObjectType WEAK, *ExEventObjectType WEAK, *ExSemaphoreObjectType WEAK, *PsThreadType WEAK, *PsProcessType WEAK, *IoDeviceObjectType WEAK, *IoDriverObjectType WEAK, *SeTokenObjectType WEAK, *CmKeyObjectType WEAK;
 _Thread_local ULONG64 HostCr8;
 ULONG HostWaitCalls, HostDelayCalls;
 
@@ -1605,3 +1604,27 @@ WEAK PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY ListHead, PKSPIN_LOCK L
 WEAK VOID ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; ExFreePool(P); }
 WEAK PVOID ExAllocatePool(POOL_TYPE PoolType, SIZE_T NumberOfBytes) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, 'enoN'); }
 WEAK PVOID ExAllocatePoolWithQuota(POOL_TYPE PoolType, SIZE_T NumberOfBytes) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, 'enoN'); }
+
+/* Kernel-internal lock routines kernel sources call; synch level is that of a multiprocessor kernel */
+#ifndef SYNCH_LEVEL
+#define SYNCH_LEVEL 12
+#endif
+WEAK VOID KeAcquireInStackQueuedSpinLockRaiseToSynch(PKSPIN_LOCK SpinLock, PKLOCK_QUEUE_HANDLE LockHandle)
+{
+    LockHandle->LockQueue.Lock = SpinLock;
+    LockHandle->OldIrql = KfRaiseIrql(SYNCH_LEVEL);
+    KefAcquireSpinLockAtDpcLevel(SpinLock);
+}
+WEAK KIRQL KeAcquireSpinLockRaiseToSynch(PKSPIN_LOCK SpinLock) { KIRQL Old = KfRaiseIrql(SYNCH_LEVEL); KefAcquireSpinLockAtDpcLevel(SpinLock); return Old; }
+static KSPIN_LOCK HostQueuedLocks[LockQueueMaximumLock];
+WEAK KIRQL KeAcquireQueuedSpinLock(KSPIN_LOCK_QUEUE_NUMBER Number) { return KeAcquireSpinLockRaiseToDpc(&HostQueuedLocks[Number]); }
+WEAK KIRQL KeAcquireQueuedSpinLockRaiseToSynch(KSPIN_LOCK_QUEUE_NUMBER Number) { return KeAcquireSpinLockRaiseToSynch(&HostQueuedLocks[Number]); }
+WEAK VOID KeReleaseQueuedSpinLock(KSPIN_LOCK_QUEUE_NUMBER Number, KIRQL OldIrql) { KeReleaseSpinLock(&HostQueuedLocks[Number], OldIrql); }
+WEAK LOGICAL KeTryToAcquireQueuedSpinLock(KSPIN_LOCK_QUEUE_NUMBER Number, PKIRQL OldIrql)
+{
+    *OldIrql = KfRaiseIrql(DISPATCH_LEVEL);
+    if (KeTryToAcquireSpinLockAtDpcLevel(&HostQueuedLocks[Number]))
+        return TRUE;
+    KeLowerIrql(*OldIrql);
+    return FALSE;
+}

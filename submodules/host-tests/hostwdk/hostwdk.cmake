@@ -60,9 +60,11 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
 
 # The include directories and definitions of the kernel's own build (ntos/ntos.cmake)
-set(HOSTWDK_NTOS_INCLUDES ${Root}/ntos/include ${Build}/ntos/include ${Build}/ntos/include/internal
-    ${Root}/sdk/lib/drivers/arblib ${Root}/sdk/lib/cmlib ${Root}/sdk/include/libernt/drivers)
-set(HOSTWDK_NTOS_DEFINES _NTOSKRNL_ _NTSYSTEM_ EX_LEGACY_PUSH_LOCKS)
+set(HOSTWDK_NTOS_INCLUDES ${Root}/ntos ${Build}/ntos ${Root}/ntos/include ${Build}/ntos/include ${Build}/ntos/include/internal
+    ${Root}/sdk/lib/drivers/arblib ${Root}/sdk/lib/cmlib ${Root}/sdk/include/libernt/drivers ${Root}/ntos/mm/arch/amd64
+    ${Build}/sdk/lib/ci ${Root}/sdk/lib/apisets)
+set(HOSTWDK_NTOS_DEFINES _NTOSKRNL_ _NTSYSTEM_ EX_LEGACY_PUSH_LOCKS CONFIG_SMP NVS KERNEL_STACK_SCALE=2 _M_X64
+    _WIN32_WINNT=0xA00 WINVER=0xA00 VER_PRODUCTBUILD=26100 VER_PRODUCTMAJORVERSION=10 VER_PRODUCTMINORVERSION=0)
 
 function(hostwdk_flags TARGET)
     set(After "")
