@@ -51,6 +51,7 @@ static PUCHAR KdpBootLogCrashBuffer;
 static ROS_STORAGE_DUMP_INTERFACE KdpBootLogStorage;
 static BOOLEAN KdpBootLogStorageReady;
 static BOOLEAN KdpBootLogStoragePrepared;
+static NTSTATUS KdpBootLogStorageFailure;
 static KEVENT KdpBootLogWake;
 static KEVENT KdpBootLogStopped;
 static volatile BOOLEAN KdpBootLogStopping;
@@ -486,6 +487,16 @@ static NTSTATUS KdpBootLogTranslate(_In_ PRETRIEVAL_POINTERS_BUFFER Extents, _In
     return STATUS_END_OF_FILE;
 }
 
+static NTSTATUS KdpBootLogDropStorage(_In_ PCSTR Step, _In_ NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    ASSERT(NT_SUCCESS(KdpBootLogStorageFailure));
+
+    KdpBootLogStorageFailure = Status;
+    DbgPrint("KD: Boot log %s could not be %s at the crash (0x%08lx), the debugger does not try again\n", KdpBootLogName, Step, Status);
+    return Status;
+}
+
 NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Storage, _In_opt_ PFILE_OBJECT DumpFileObject)
 {
     PKDP_BOOT_LOG_STATE State;
@@ -501,21 +512,25 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
     ULONG Done;
     ULONG Chunk;
     NTSTATUS Status;
+    BOOLEAN Own;
 
     State = KdpBootLogPublished;
     if (State == NULL)
         return STATUS_NOT_FOUND;
 
-    if (Storage == NULL)
+    Own = (Storage == NULL);
+    if (Own)
     {
         if (!KdpBootLogStorageReady)
             return STATUS_NOT_SUPPORTED;
+        if (!NT_SUCCESS(KdpBootLogStorageFailure))
+            return KdpBootLogStorageFailure;
         Storage = &KdpBootLogStorage;
         if (!KdpBootLogStoragePrepared)
         {
             Status = Storage->Prepare(Storage->Context);
             if (!NT_SUCCESS(Status))
-                return Status;
+                return KdpBootLogDropStorage("prepared", Status);
             KdpBootLogStoragePrepared = TRUE;
         }
     }
@@ -555,10 +570,14 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
         PhysicalAddress = MmGetPhysicalAddress(KdpBootLogCrashBuffer + Done);
         Status = Storage->WriteRoutine(Storage->Context, DiskByteOffset, PhysicalAddress, Chunk);
         if (!NT_SUCCESS(Status))
-            return Status;
+            return Own ? KdpBootLogDropStorage("written", Status) : Status;
     }
 
-    return Storage->Flush(Storage->Context);
+    Status = Storage->Flush(Storage->Context);
+    if (!NT_SUCCESS(Status) && Own)
+        return KdpBootLogDropStorage("flushed", Status);
+
+    return Status;
 }
 
 VOID NTAPI KdShutdownBootLog(VOID)

@@ -600,6 +600,7 @@ CPortPinWaveRT::HandleKsProperty(
                         return STATUS_SUCCESS;
                     }
                 }
+                FreeItem(NewDataFormat, TAG_PORTCLASS);
                 DPRINT("Failed to set format\n");
                 Irp->IoStatus.Information = 0;
                 Irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
@@ -652,6 +653,7 @@ CPortPinWaveRT::DeviceIoControl(
     IN PIRP Irp)
 {
     PIO_STACK_LOCATION IoStack;
+    NTSTATUS Status;
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
 
@@ -661,19 +663,22 @@ CPortPinWaveRT::DeviceIoControl(
             return HandleKsProperty(Irp);
 
         case IOCTL_KS_ENABLE_EVENT:
-            IoStack = IoGetCurrentIrpStackLocation(Irp);
-            Irp->IoStatus.Status = PcHandleEnableEventWithTable(Irp,
-                                                                 m_Descriptor);
-            if (Irp->IoStatus.Status != STATUS_PENDING)
+            Status = PcHandleEnableEventWithTable(Irp, m_Descriptor);
+            if (Status != STATUS_PENDING)
+            {
+                Irp->IoStatus.Status = Status;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Irp->IoStatus.Status;
+            }
+            return Status;
 
         case IOCTL_KS_DISABLE_EVENT:
-            Irp->IoStatus.Status = PcHandleDisableEventWithTable(Irp,
-                                                                  m_Descriptor);
-            if (Irp->IoStatus.Status != STATUS_PENDING)
+            Status = PcHandleDisableEventWithTable(Irp, m_Descriptor);
+            if (Status != STATUS_PENDING)
+            {
+                Irp->IoStatus.Status = Status;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Irp->IoStatus.Status;
+            }
+            return Status;
 
         case IOCTL_KS_HANDSHAKE:
             /* FIXME UNIMPLEMENTED */

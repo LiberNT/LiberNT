@@ -80,7 +80,7 @@ endforeach()
 
 # A component's own include directories and definitions, without those every target of the build shares (the SDK,
 # its C library and exception support) and those the host cannot honour (the sanitizer, native SEH)
-set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$")
+set(HOSTWDK_SHARED_INCLUDES "/sdk/include(/(crt|ddk|ndk|psdk|xdk|vcruntime|winrt|dxsdk|libernt|libernt/libs|libernt/mc|reactos|reactos/libs|reactos/mc))?/?$|/sdk/lib/pseh/include/?$|/include/c[+][+](/|$)")
 set(HOSTWDK_UNSUPPORTED_DEFINES "^(KERNEL_UBSAN|USE_COMPILER_EXCEPTIONS|_USE_NATIVE_SEH|_SEH_ENABLE_TRACE|__x86_64__|_GLIBCXX_[A-Z_]*|_GCC_SAL_CHECK_RETURN|MINGW_HAS_SECURE_API|_CRT_SUPPRESS_RESTRICT|_NEW_DELETE_OPERATORS_|ZY[A-Z_]*)(=|$)")
 
 function(hostwdk_flags TARGET)
@@ -91,10 +91,12 @@ function(hostwdk_flags TARGET)
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
     target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
-    target_compile_options(${TARGET} PRIVATE -std=gnu11 -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O0
+    target_compile_options(${TARGET} PRIVATE
+        $<$<COMPILE_LANGUAGE:C>:-std=gnu11> "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17;-fno-exceptions;-fno-rtti;-fpermissive>"
+        -fshort-wchar -fms-extensions -fno-strict-aliasing -mcx16 -g -O0
         -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unknown-pragmas
         -Wno-missing-braces -Wno-multichar -Wno-pragma-pack -Wno-attributes -Wno-unused-value
-        -Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion
+        $<$<COMPILE_LANGUAGE:C>:-Werror=implicit-function-declaration> $<$<COMPILE_LANGUAGE:C>:-Werror=incompatible-pointer-types> $<$<COMPILE_LANGUAGE:C>:-Werror=int-conversion>
         "SHELL:-include ${HOSTWDK_DIR}/include/hostprelude.h" "SHELL:-iquote ${Root}" ${After})
 endfunction()
 

@@ -1185,6 +1185,7 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     LONG lRes;
     DWORD dwLastError, Length;
     BOOL bDelayed = FALSE;
+    BOOL compressed;
 #endif
 
     TRACE("copy %s to %s style 0x%x\n",debugstr_w(source),debugstr_w(target),style);
@@ -1208,12 +1209,26 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         return FALSE;
     }
 
-    /* Try to open the source file */
-    hSource = LZOpenFileW((LPWSTR)source, &OfStruct, OF_READ);
-    if (hSource < 0)
+    /* OpenFile, behind LZOpenFileW, takes at most 128 characters: only a compressed source goes through it */
+    compressed = is_lz_compressed_file(source);
+    if (compressed)
     {
-        TRACE("LZOpenFileW(1) error %d %s\n", (int)hSource, debugstr_w(source));
-        return FALSE;
+        /* TODO: decompress a compressed source whose path is longer than 128 characters */
+        hSource = LZOpenFileW((LPWSTR)source, &OfStruct, OF_READ);
+        if (hSource < 0)
+        {
+            TRACE("LZOpenFileW(1) error %d %s\n", (int)hSource, debugstr_w(source));
+            return FALSE;
+        }
+    }
+    else
+    {
+        hSource = -1;
+        if (GetFileAttributesW(source) == INVALID_FILE_ATTRIBUTES)
+        {
+            TRACE("source %s error %lu\n", debugstr_w(source), GetLastError());
+            return FALSE;
+        }
     }
 
     /* Decide whether to copy before creating or extracting any temporary file. */
@@ -1228,7 +1243,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     }
     if (!docopy)
     {
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
         SetLastError(ERROR_SUCCESS);
         return FALSE;
     }
@@ -1241,7 +1257,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
     if (!Length || Length >= ARRAYSIZE(TempPath) || !Filename)
     {
         dwLastError = !Length ? GetLastError() : ERROR_FILENAME_EXCED_RANGE;
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
         SetLastError(dwLastError);
         return FALSE;
     }
@@ -1254,7 +1271,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         ERR("GetTempFileNameW(%s) error\n", debugstr_w(TempPath));
 
         /* Close the source handle */
-        LZClose(hSource);
+        if (compressed)
+            LZClose(hSource);
 
         /* Restore error condition triggered by GetTempFileNameW */
         SetLastError(dwLastError);
@@ -1262,10 +1280,8 @@ static BOOL do_file_copyW( LPCWSTR source, LPCWSTR target, DWORD style,
         return FALSE;
     }
 
-    if (!is_lz_compressed_file(source))
+    if (!compressed)
     {
-        LZClose(hSource);
-
         if (!CopyFileW(source, TempFile, FALSE))
         {
             dwLastError = GetLastError();
