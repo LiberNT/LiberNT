@@ -7,7 +7,6 @@
 
 #include "opqueue.hpp"
 
-#include <algorithm>
 #include <cassert>
 
 namespace lntget
@@ -145,17 +144,24 @@ QueueState OperationQueue::State(uint32_t id) const
 
 bool OperationQueue::Busy(const std::string &packageKey) const
 {
-    return std::any_of(entries_.begin(), entries_.end(), [&packageKey](const QueueEntry &entry) {
-        return entry.packageKey == packageKey && !QueueStateFinished(entry.state);
-    });
+    for (const QueueEntry &entry : entries_)
+    {
+        if (entry.packageKey == packageKey && !QueueStateFinished(entry.state))
+            return true;
+    }
+    return false;
 }
 
 bool OperationQueue::Idle() const
 {
-    return downloading_ == 0 && !installing_ &&
-           std::none_of(entries_.begin(), entries_.end(), [](const QueueEntry &entry) {
-               return entry.state == QueueState::Waiting || entry.state == QueueState::Downloaded;
-           });
+    if (downloading_ != 0 || installing_)
+        return false;
+    for (const QueueEntry &entry : entries_)
+    {
+        if (entry.state == QueueState::Waiting || entry.state == QueueState::Downloaded)
+            return false;
+    }
+    return true;
 }
 
 } // namespace lntget
