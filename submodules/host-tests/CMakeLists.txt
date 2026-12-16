@@ -22,6 +22,7 @@ option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
 option(HOST_TEST_GETMAC "Build native getmac tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
+option(HOST_TEST_DEFRAG "Build native drive optimization tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
 option(HOST_TEST_MKHIVE "Build native registry hive maker tests" ON)
@@ -306,6 +307,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)
     add_subdirectory(lntexpand)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DEFRAG AND NOT CMAKE_HOST_WIN32)
+    add_subdirectory(defrag)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MKDISKIMG)
