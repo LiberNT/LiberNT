@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Verify Contrast theme visual style restoration expands REG_EXPAND_SZ
  *              paths, falls back to default Aero on failure, and propagates errors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <stdio.h>
@@ -18,6 +19,8 @@ typedef struct
     int apply_calls;
     int fail_first_apply;
     int fail_all_apply;
+    int last_color_present;
+    int last_size_present;
     wchar_t last_style[256];
     wchar_t last_color[64];
     wchar_t last_size[64];
@@ -53,6 +56,8 @@ mock_apply(const wchar_t *style, const wchar_t *color, const wchar_t *size, void
     MOCK_CTX *ctx = (MOCK_CTX *)vctx;
 
     ctx->apply_calls++;
+    ctx->last_color_present = color != NULL;
+    ctx->last_size_present = size != NULL;
     wcsncpy(ctx->last_style, style ? style : L"", sizeof(ctx->last_style) / sizeof(ctx->last_style[0]) - 1);
     ctx->last_style[sizeof(ctx->last_style) / sizeof(ctx->last_style[0]) - 1] = L'\0';
     wcsncpy(ctx->last_color, color ? color : L"", sizeof(ctx->last_color) / sizeof(ctx->last_color[0]) - 1);
@@ -135,8 +140,8 @@ main(void)
     check(ctx.apply_calls == 2, "should retry once with fallback Aero");
     check(wcscmp(ctx.last_style, L"C:\\Windows\\Resources\\Themes\\Aero\\aero.msstyles") == 0,
           "fallback should pass default Aero path");
-    check(ctx.last_color[0] == L'\0', "fallback should pass NULL color");
-    check(ctx.last_size[0] == L'\0', "fallback should pass NULL size");
+    check(!ctx.last_color_present, "fallback should pass NULL color");
+    check(!ctx.last_size_present, "fallback should pass NULL size");
 
     /* 4. Empty saved style goes straight to default Aero fallback. */
     memset(&ctx, 0, sizeof(ctx));
