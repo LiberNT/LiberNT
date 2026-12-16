@@ -2,7 +2,7 @@
 # PROJECT:     LiberNT build tools
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Check the outgoing branch against its local PR target
-# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 set -eu
 check=no

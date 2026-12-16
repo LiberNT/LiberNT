@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT cppcheck addon
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Lifetimes checks for NT cleanup idioms cppcheck's valueflow misses
+# PURPOSE:     Check NT lifetimes, wait intervals and byte-copy direction
 # COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
 #
 # Checks over the cppcheck dump interface for the cleanup idioms of NT code:
@@ -13,6 +13,7 @@
 # Run as a cppcheck addon: cppcheck --addon=libernt_checks.py ...
 
 import os
+import re
 import sys
 
 # cppcheck does not put its addons directory on sys.path for the addon
@@ -41,12 +42,12 @@ DEALLOC_FUNCTIONS = {
     'IoFreeMdl', 'IoFreeIrp', 'IoFreeWorkItem', 'MmFreeContiguousMemory',
     'MmFreeContiguousMemorySpecifyCache', 'MmUnmapIoSpace',
     'MmFreeNonCachedMemory', 'ExDeleteTimer', 'fclose', 'RxFreePool',
-    'FreeHeap', 'RtlFreeUnicodeStringBuffer',
+    'FreeHeap', 'FreePool', 'RtlFreeUnicodeStringBuffer',
 }
 
 ALLOC_FUNCTIONS = {
     'malloc', 'calloc', 'realloc', 'LocalAlloc', 'GlobalAlloc', 'HeapAlloc',
-    'RtlAllocateHeap', 'CoTaskMemAlloc', 'ExAllocatePool',
+    'RtlAllocateHeap', 'CoTaskMemAlloc', 'AllocatePool', 'ExAllocatePool',
     'ExAllocatePoolWithTag', 'ExAllocatePoolWithQuota',
     'ExAllocatePoolWithQuotaTag', 'ExAllocatePoolWithTagPriority',
     'ExAllocatePool2', 'ExAllocatePool3', 'ExAllocatePoolZero',
@@ -120,7 +121,192 @@ def _deref_of_param(tok, param_varids):
     return None
 
 
-def check_dangling_outparam(cfg, addon, report=None):
+def _retry_replaces_output(store, release):
+    loop = release.scope
+    if not loop or loop.type != 'For' or store.scope is not loop:
+        return False
+    end = loop.bodyStart.previous
+    if not end.link or end.link.next.str != ';' or end.link.next.next.str != ';' or end.previous.str != ';':
+        return False
+    first = loop.bodyStart.next
+    if first is not store.astOperand1 or first.next.next is not store:
+        return False
+    cur = release.next.link.next
+    while cur and cur != loop.bodyEnd:
+        if cur.str in ('return', 'break', 'goto', 'throw', '{', '*') or cur.isName and cur.next.str == '(':
+            return False
+        cur = cur.next
+    return cur is loop.bodyEnd
+
+
+def _returned_count(toks, store, release, pid):
+    for ret in toks[release + 1:]:
+        if ret.str in ('goto', 'break', 'continue', 'throw'):
+            return None
+        if ret.str != 'return':
+            continue
+        count = ret.next
+        if not count.varId or count.next.str != ';' or not count.variable or not count.variable.isLocal:
+            return None
+        if not re.search(r'(?:^|_)count$|Count$|^[Nn]um(?:[A-Z]|_)', count.str):
+            return None
+        if any(t.varId == count.varId for t in toks[release:toks.index(ret)]):
+            return None
+        for tok in reversed(toks[store:release]):
+            if tok.varId != count.varId:
+                continue
+            if tok.previous.str == 'return':
+                continue
+            if tok.previous.str != '&':
+                return None
+            arg = tok.previous
+            call = arg.astParent
+            while call and call.str == ',':
+                call = call.astParent
+            if not call or call.str != '(' or arg not in _call_args(call):
+                return None
+            for other in _call_args(call):
+                while other and other.str == '(' and other.astOperand2 is None:
+                    other = other.astOperand1
+                if (other and other.str == '*' and other.previous.str == ')' and other.previous.link
+                        and other.previous.link.next.next is other.previous and other.astOperand2
+                        and other.astOperand2.varId == pid):
+                    return count.str
+                if _deref_of_param(other, {pid}) == pid:
+                    return count.str
+            return None
+        return None
+    return None
+
+
+def _walks_list_link(toks, pid):
+    for token in reversed(toks):
+        if token.str != '=' or not token.astOperand1 or token.astOperand1.varId != pid:
+            continue
+        address = token.astOperand2
+        if not address or address.str != '&':
+            return False
+        field = address.astOperand1
+        return bool(field and field.str == '.' and _deref_of_param(field.astOperand1, {pid}) == pid)
+    return False
+
+
+def _without_cast(node):
+    while node and node.str == '(' and node.astOperand2 is None and node.astOperand1 is not node.previous:
+        node = node.astOperand1
+    return node
+
+
+def _asserted_status(after, status):
+    if after.str == 'ASSERT' and after.next.link:
+        expr = after.next.astOperand2
+        if (expr and expr.str == '(' and expr.astOperand1 and expr.astOperand1.str == 'NT_SUCCESS'
+                and expr.astOperand2 and expr.astOperand2.varId == status):
+            return after.next.link.next.next
+    if after.str != '(':
+        return None
+    checked = asserted = False
+    cur = after
+    while cur and cur.str != ';':
+        if cur.str in ('{', '}', 'return', 'goto') or cur.str in ASSIGNMENT_OPS:
+            return None
+        if cur.str == '>=' and _is_zero(cur.astOperand2):
+            value = _without_cast(cur.astOperand1)
+            checked = bool(value and value.varId == status)
+        if cur.str == 'RtlAssert' and cur.next.str == '(':
+            asserted = True
+        cur = cur.next
+    return cur.next if cur and checked and asserted else None
+
+
+def _cleanup_releases(label, vid):
+    scope = label.scope
+    while scope and scope.type != 'Function':
+        scope = scope.nestedIn
+    if not scope or not vid:
+        return False
+    cur = label.next
+    while cur and cur is not scope.bodyEnd and not (cur.str == label.str and cur.next.str == ':'):
+        cur = cur.next
+    if not cur or cur is scope.bodyEnd:
+        return False
+    cur = cur.next.next
+    while cur and cur is not scope.bodyEnd:
+        if cur.str in ('return', 'goto', 'throw'):
+            return False
+        if cur.str == 'if' and cur.scope is scope and cur.next.link:
+            condition = cur.next.astOperand2
+            if condition and condition.str == '!=' and _is_zero(_without_cast(condition.astOperand2)):
+                condition = condition.astOperand1
+            if condition and condition.varId == vid:
+                cur = cur.next.link.next
+                if cur.str == '{':
+                    cur = cur.next
+                break
+        if cur.varId == vid:
+            return False
+        if cur.str in DEALLOC_FUNCTIONS and cur.scope is scope and _is_call(None, cur):
+            target = _released_argument(cur)
+            if target and target.varId == vid:
+                return True
+        cur = cur.next
+    if not cur or cur.str not in DEALLOC_FUNCTIONS or not _is_call(None, cur):
+        return False
+    target = _released_argument(cur)
+    return bool(target and target.varId == vid)
+
+
+def _caller_finding(cfg, function, param):
+    position = next((int(i) - 1 for i, var in function.argument.items() if var is param), None)
+    if position is None:
+        return None
+    for call in cfg.tokenlist:
+        if call.function is not function or not _is_call(cfg, call) or not call.next.link:
+            continue
+        args = _call_args(call.next)
+        if position >= len(args):
+            continue
+        address = args[position]
+        while address and address.str == '(' and address.astOperand2 is None:
+            address = address.astOperand1
+        if not address or address.str != '&' or not address.astOperand1 or call.next.link.next.str != ';':
+            continue
+        value = address.astOperand1
+        after = call.next.link.next.next
+        if not after or after.scope is not call.scope:
+            continue
+        if after.str in DEALLOC_FUNCTIONS and _is_call(cfg, after):
+            target = _released_argument(after)
+            if target and value.varId and target.varId == value.varId:
+                return 'danglingOutParam'
+        assignment = call.next.astParent
+        if not assignment or assignment.str != '=' or not assignment.astOperand1:
+            continue
+        status = assignment.astOperand1.varId
+        following = _asserted_status(after, status) if status and value.varId else None
+        if (following and following.varId == status and following.next.str == '='
+                and _is_call(cfg, following.next.next)):
+            uses = _call_args(following.next.next.next)
+            if any(arg.varId == value.varId for arg in uses):
+                return 'assertOnlyOutput'
+        if after.str != 'if':
+            continue
+        condition = after.next.astOperand2
+        if not status or not condition or condition.str != '!=' or not condition.astOperand1 or not condition.astOperand2:
+            continue
+        if condition.astOperand1.varId != status or condition.astOperand2.str not in ('0', 'ERROR_SUCCESS'):
+            continue
+        action = after.next.link.next
+        if action.str == '{':
+            action = action.next
+        if action.str == 'return' and action.next.varId == status and value.str == '.':
+            return 'danglingOutParam'
+        if action.str == 'goto' and _cleanup_releases(action.next, value.varId):
+            return 'danglingOutParam'
+    return None
+
+
+def check_dangling_outparam(cfg, addon, report=None, record_resets=False):
     for scope in _function_scopes(cfg):
         if scope.function is None:
             continue
@@ -174,17 +360,40 @@ def check_dangling_outparam(cfg, addon, report=None):
                 continue
             # look for a rewrite of '*p' after the dealloc
             rewritten = False
+            returning = False
             for tok2 in toks[i + 1:]:
+                if tok2.str == 'return' and tok2.scope is tok.scope and tok2.previous.str == ';':
+                    returning = True
+                if returning and tok2.str == ';':
+                    break
                 if tok2.str in ASSIGNMENT_OPS and _deref_of_param(tok2.astOperand1, params) == pid:
                     rewritten = True
                     break
-            if rewritten:
-                continue
             var = params[pid]
+            name = var.nameToken.str
+            message = f"Output '*{name}' is freed without a reset. Check caller ownership on failure."
+            if rewritten:
+                if record_resets and _is_zero(tok2.astOperand2):
+                    report(tok, 'information', message, addon, 'outputReset')
+                continue
+            if _retry_replaces_output(toks[stores[pid]], tok):
+                continue
+            if _walks_list_link(toks[:stores[pid]], pid):
+                (report or cppcheckdata.reportError)(
+                    tok, 'error', f"List link '*{name}' still points to the freed node",
+                    addon, 'freedListLink')
+                continue
+            count = _returned_count(toks, stores[pid], i, pid)
+            if count:
+                (report or cppcheckdata.reportError)(
+                    tok, 'error', f"Returning {count} after freeing its output buffer '*{name}'",
+                    addon, 'freedOutputCount')
+                continue
+            rule = _caller_finding(cfg, scope.function, var)
+            if rule == 'assertOnlyOutput':
+                message = f"Caller checks only ASSERT before passing freed output '*{name}' to another call"
             (report or cppcheckdata.reportError)(
-                tok, 'error',
-                "Memory stored to out-parameter '*%s' is freed inside the function without the out-parameter being reset; the caller receives a dangling pointer" % (var.nameToken.str if var.nameToken else '?'),
-                addon, 'danglingOutParam')
+                tok, 'error' if rule else 'warning', message, addon, rule or 'danglingOutParam')
 
 
 def _label_definitions(toks):
@@ -254,7 +463,7 @@ def _arg_varid(node):
 
 
 def _is_zero(node):
-    return node is not None and node.str in ('0', "'\\0'")
+    return node is not None and node.str in ('0', 'NULL', 'nullptr', "'\\0'")
 
 
 def _is_sizeof_var(node, vid):
@@ -567,14 +776,46 @@ def check_loop_iterator_uaf(cfg, addon, report=None):
                 break
             tok = tok.next
 
-        def exits_before_increment(ftok):
+        def exits_before_increment(ftok, scope=scope):
             innermost = ftok.scope
             if innermost is None or innermost.bodyEnd is None:
                 return False
+            released = _released_argument(ftok)
             cur = ftok.next
-            while cur is not None and cur != innermost.bodyEnd:
-                if cur.str == 'break' and cur.scope is innermost:
+            while cur is not None and cur != scope.bodyEnd:
+                if cur == innermost.bodyEnd:
+                    if innermost.type not in ('If', 'Else') or not innermost.nestedIn:
+                        return False
+                    innermost = innermost.nestedIn
+                if cur.str == 'goto':
+                    if cur.scope is not innermost:
+                        return False
+                    label = cur.next
+                    function = scope
+                    while function and function.type != 'Function':
+                        function = function.nestedIn
+                    if not function:
+                        return False
+                    pos = scope.bodyEnd.next
+                    while pos and pos is not function.bodyEnd:
+                        if pos.str == label.str and pos.next.str == ':':
+                            return True
+                        pos = pos.next
+                    return False
+                if cur.str == 'continue':
+                    return False
+                if (cur.scope is innermost and cur.str == '=' and cur.astParent is None
+                        and cur.astOperand1 and cur.astOperand1.varId == released.varId
+                        and cur.astOperand2 and cur.astOperand2.varId
+                        and cur.astOperand2.varId != released.varId):
                     return True
+                if cur.scope is innermost and cur.str == 'return':
+                    return True
+                if cur.scope is innermost and cur.str == 'break':
+                    owner = innermost
+                    while owner and owner.type not in ('For', 'While', 'Do', 'Switch'):
+                        owner = owner.nestedIn
+                    return owner is scope
                 cur = cur.next
             return False
 
@@ -591,13 +832,97 @@ def check_loop_iterator_uaf(cfg, addon, report=None):
 ADDON = 'libernt_checks'
 
 
-def run_checks(dumpfile, report=None):
+def check_absolute_wait_literal(cfg, addon, report=None):
+    positions = {'KeWaitForSingleObject': 4, 'KeWaitForMultipleObjects': 6, 'KeDelayExecutionThread': 2,
+                 'NtWaitForSingleObject': 2, 'ZwWaitForSingleObject': 2,
+                 'NtDelayExecution': 1, 'ZwDelayExecution': 1}
+    for call in cfg.tokenlist:
+        if call.str not in positions or not _is_call(cfg, call):
+            continue
+        args = _call_args(call.next)
+        index = positions[call.str]
+        if index >= len(args) or args[index].str != '&':
+            continue
+        local = args[index].astOperand1
+        if not local or not local.variable or not local.variable.isLocal:
+            continue
+        cur = call.previous
+        while cur and cur.str not in (';', '{', '}'):
+            if cur.varId == local.varId:
+                break
+            cur = cur.previous
+        if not cur or cur.str != ';' or cur.scope is not call.scope:
+            continue
+        literal = cur.previous
+        if not literal.isNumber or literal.previous.str != '=':
+            continue
+        field = literal.previous.astOperand1
+        if (not field or field.str != '.' or not field.astOperand2 or field.astOperand2.str != 'QuadPart'
+                or not field.astOperand1 or field.astOperand1.varId != local.varId):
+            continue
+        try:
+            ticks = int(literal.str.rstrip('uUlL'), 0)
+        except ValueError:
+            continue
+        if 10000 <= ticks <= 864000000000:
+            (report or cppcheckdata.reportError)(
+                literal, 'error', f"{call.str} interprets positive {local.str}.QuadPart as an absolute "
+                "deadline in January 1601. Use a negative interval for a relative wait.",
+                addon, 'absoluteWaitLiteral')
+
+
+def check_reversed_byte_copy(cfg, addon, report=None):
+    macros = ('REVERSE_BYTES', 'REVERSE_BYTES_SHORT', 'REVERSE_BYTES_QUAD')
+    for start in cfg.tokenlist:
+        if start.str != '{' or start.macroName not in macros or not start.link:
+            continue
+        end = start.previous
+        if not end or end.str != ';' or not _is_zero(end.previous) or end.previous.previous.str != '=':
+            continue
+        local = end.previous.previous.astOperand1
+        if not local or not local.isName:
+            continue
+        if local.varId:
+            if not local.variable or not local.variable.isLocal:
+                continue
+        elif (local.previous.str != ';' or not local.previous.previous
+              or local.previous.previous.str != local.str or local.previous.previous.scope is not local.scope):
+            continue
+        addresses = []
+        cur = start.next
+        while cur and cur is not start.link:
+            if cur.str == '&' and cur.astOperand1 and not cur.astOperand2:
+                addresses.append(cur.astOperand1)
+            cur = cur.next
+        if len(addresses) != 2 or addresses[1].varId != local.varId or addresses[1].str != local.str:
+            continue
+        dest = addresses[0]
+        if dest.str != '.' or not dest.astOperand2 or dest.astOperand2.str.lower() != local.str.lower():
+            continue
+        branch = start.link.next
+        if branch and branch.str == ';':
+            branch = branch.next
+        if not branch or branch.str != 'if':
+            continue
+        test = branch.next.astOperand2
+        if not test or test.str not in ('<', '<=', '>', '>=') or not test.astOperand2:
+            continue
+        if any(arg and arg.varId == local.varId and arg.str == local.str for arg in (test.astOperand1, test.astOperand2)):
+            (report or cppcheckdata.reportError)(
+                start, 'error', f"{start.macroName} reads zero from '{local.str}' and overwrites "
+                f"'{dest.astOperand2.str}'. The following comparison still uses zero. Check argument order.",
+                addon, 'reversedByteCopy')
+
+
+def run_checks(dumpfile, report=None, record_resets=False):
     data = cppcheckdata.CppcheckData(dumpfile)
     configurations = data.configurations
     if not configurations:
         raise ValueError("cppcheck produced no configuration for " + dumpfile)
     for cfg in configurations:
-        for check in (check_dangling_outparam, check_uninit_goto_cleanup, check_loop_iterator_uaf):
+        check_dangling_outparam(cfg, ADDON, report, record_resets)
+        for check in (check_uninit_goto_cleanup, check_loop_iterator_uaf,
+                      check_absolute_wait_literal, check_reversed_byte_copy):
             check(cfg, ADDON, report)
 
 

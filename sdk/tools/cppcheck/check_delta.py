@@ -1,7 +1,7 @@
 # PROJECT:     LiberNT build tools
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Run the LiberNT lifetime checks on a local pull request delta
-# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 """Run only LiberNT lifetime rules on the local C/C++ PR delta."""
 
@@ -73,7 +73,7 @@ def commands(build, database, names):
     return selected
 
 
-def analyze(name, contents, entry, flags):
+def analyze(name, contents, entry, flags, record_resets=False):
     source = Path(name)
     with tempfile.TemporaryDirectory(prefix="libernt-check-") as directory:
         tmp = Path(directory).resolve()
@@ -105,7 +105,7 @@ def analyze(name, contents, entry, flags):
             function = scope.className if scope else ""
             findings.add((token.linenr, severity, rule, message, function, token.str))
 
-        libernt_checks.run_checks(str(copy) + ".dump", report)
+        libernt_checks.run_checks(str(copy) + ".dump", report, record_resets)
         return sorted(findings)
 
 
@@ -114,17 +114,26 @@ def new_findings(name, old, ancestor, entry, worktree, flags):
     previous = git("show", ancestor + ":" + old) if old else b""
     if previous == contents:
         return
-    current = analyze(name, contents, entry, flags)
+    results = analyze(name, contents, entry, flags, record_resets=True)
+    current = [f for f in results if f[2] != "outputReset"]
     if not current:
         return
     baseline = Counter()
+    resets = Counter()
     if previous:
-        for finding in analyze(name, previous, entry, flags):
+        for finding in analyze(name, previous, entry, flags, record_resets=True):
+            if finding[2] == "outputReset":
+                resets[finding[3:]] += 1
+                continue
             baseline[finding[1:]] += 1
+    resets.subtract(f[3:] for f in results if f[2] == "outputReset")
     for finding in current:
         key = finding[1:]
         if baseline[key]:
             baseline[key] -= 1
+        elif finding[2] == "danglingOutParam" and resets[finding[3:]] > 0:
+            resets[finding[3:]] -= 1
+            yield finding[0], "error", finding[2], finding[3]
         else:
             yield finding[:4]
 

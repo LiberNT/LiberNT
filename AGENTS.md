@@ -262,8 +262,10 @@ Apply these rules equally to new code, features and bug fixes.
       | sed -E 's# -isystem [^ ]*/lib/clang/[0-9]+/include##g' > "$SA/clang/compile_commands.json"
   jq -e --arg f "/$F" 'any(.[]; .file | endswith($f))' "$SA/clang/compile_commands.json" > /dev/null \
       || echo "$F is not built in this configuration: the analyzers would check nothing"
-  sdk/tools/cppcheck/cppcheck-libernt.sh --base upstream/master --worktree \
-      --compdb "$SA/clang/compile_commands.json" > "$SA/cppcheck.txt" 2>&1 &
+  cppcheck --project="$SA/clang/compile_commands.json" --file-filter="*/$F" \
+      -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
+      '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
+      --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet > "$SA/cppcheck.txt" 2>&1 &
   clang-tidy -p "$SA/clang" --quiet --extra-arg=-Wno-everything \
       --checks='-*,clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,-clang-analyzer-optin.performance.Padding,bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-reserved-identifier,-bugprone-narrowing-conversions,-bugprone-macro-parentheses,-bugprone-branch-clone,misc-redundant-expression' \
       "$F" > "$SA/tidy.txt" 2>&1 &
@@ -280,7 +282,7 @@ Apply these rules equally to new code, features and bug fixes.
   ls -l "$SA"/*.txt
   ```
 
-  Run the [local cppcheck command](sdk/tools/cppcheck/README.md) once per PR delta. Use the local target ref for the PR in place of `upstream/master` as needed. The command compares LiberNT findings in changed sources against the merge base. Errors block the local pre-push hook. Exit 2 means incomplete coverage and also blocks the push.
+  Also run the [local LiberNT checks](sdk/tools/cppcheck/README.md) once per PR delta with `sdk/tools/cppcheck/cppcheck-libernt.sh --base upstream/master --worktree --compdb "$SA/clang/compile_commands.json"`. Use the local target ref for the PR in place of `upstream/master` as needed. The command compares LiberNT findings in changed sources against the merge base. Errors block the local pre-push hook. Exit 2 means incomplete coverage and also blocks the push.
 
   `ninja build.ninja` only regenerates a stale GCC build directory and compiles nothing; the GCC run writes no object and no dependency file. An empty result counts only when the file was analyzed. Read only the findings in the changed files, and treat each one as a claim to verify in the source. A finding the source confirms is a lead and follows "Fixing bugs", pinning test included; a false positive stays as it is, without a suppression.
 

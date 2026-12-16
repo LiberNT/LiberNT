@@ -386,9 +386,43 @@ void remove_one(NODE *match)
 
 @unittest.skipUnless(CPPCHECK, "cppcheck binary not available")
 class AddonControlTests(unittest.TestCase):
+    def test_byte_copy_without_variable_ids(self):
+        source = """
+typedef struct { unsigned char hi, lo; } *Bytes;
+#define REVERSE_BYTES(dst,src) { Bytes a = (Bytes)(dst); Bytes b = (Bytes)(src); a->hi = b->lo; a->lo = b->hi; }
+struct Request { unsigned int Length; };
+int test(struct Request *req, unsigned size) {
+    unsigned int length = 0;
+    REVERSE_BYTES(&(req->Length), &length);
+    if (size <= length) return 1;
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "swap.c"
+            path.write_text(source)
+            subprocess.run([CPPCHECK, "--dump", "--quiet", str(path)], check=True)
+            cfg = cppcheckdata.CppcheckData(str(path) + ".dump").configurations[0]
+            for token in cfg.tokenlist:
+                if token.str == "length":
+                    token.varId = None
+                    token.variable = None
+            reports = []
+            libernt_checks.check_reversed_byte_copy(cfg, "test", lambda *args: reports.append(args[-1]))
+            self.assertEqual(["reversedByteCopy"], reports)
+
     def test_dangling_outparam_positive(self):
         ids = [errorId for errorId, line in run_checks(self, DANGLING_POSITIVE)]
         self.assertIn("danglingOutParam", ids)
+
+    def test_reset_on_later_split_failure_does_not_fix_earlier_return(self):
+        source = DANGLING_NEGATIVE.replace("    free(*sid);", """
+    if (type == 1) {
+        free(*sid);
+        return 1;
+    }
+    free(*sid);""")
+        self.assertEqual([("danglingOutParam", 17)], run_checks(self, source))
 
     def test_dangling_outparam_reset_is_silent(self):
         ids = [errorId for errorId, line in run_checks(self, DANGLING_NEGATIVE)]
@@ -466,6 +500,36 @@ class AddonControlTests(unittest.TestCase):
     def test_loop_iterator_destructor_safe_macro_is_silent(self):
         ids = [errorId for errorId, line in run_checks(self, LOOP_UAF_NEGATIVE_MACRO)]
         self.assertNotIn("loopIteratorUaf", ids)
+
+    def test_loop_iterator_return_after_remove_is_silent(self):
+        source = LOOP_UAF_NEGATIVE_BREAK.replace("break;", "head = 0; return;")
+        self.assertEqual([], run_checks(self, source))
+
+    def test_return_after_nested_free_is_silent(self):
+        source = LOOP_UAF_NEGATIVE_BREAK.replace("free(pCurrent);", "if (head) free(pCurrent);")
+        self.assertEqual([], run_checks(self, source.replace("break;", "return;")))
+
+    def test_loop_iterator_continue_can_bypass_exit(self):
+        for exit_statement in ("break;", "return;"):
+            source = LOOP_UAF_NEGATIVE_BREAK.replace("break;", "if (head) continue; " + exit_statement)
+            self.assertIn("loopIteratorUaf", [rule for rule, _ in run_checks(self, source)])
+
+    def test_switch_break_does_not_exit_loop(self):
+        source = LOOP_UAF_INLINE.replace("free(pCurrent);", "switch (head->flags) { case 1: free(pCurrent); break; }")
+        self.assertIn("loopIteratorUaf", [rule for rule, _ in run_checks(self, source)])
+
+    def test_loop_iterator_replaced_before_increment(self):
+        source = LOOP_UAF_NEGATIVE_BREAK.replace("break;", "pCurrent = other;").replace(
+            "static NODE *head;", "static NODE *head, *other;")
+        self.assertEqual([], run_checks(self, source))
+        conditional = source.replace("pCurrent = other;", "if (other) pCurrent = other;")
+        self.assertIn("loopIteratorUaf", [rule for rule, _ in run_checks(self, conditional)])
+
+    def test_loop_iterator_goto_outside_loop(self):
+        source = LOOP_UAF_NEGATIVE_BREAK.replace("break;", "goto done;").rstrip()[:-1] + "done: return; }"
+        self.assertEqual([], run_checks(self, source))
+        inside = source.replace("goto done;", "goto again;").replace("    }\ndone:", "again: ; }\ndone:")
+        self.assertIn("loopIteratorUaf", [rule for rule, _ in run_checks(self, inside)])
 
     def test_loop_iterator_break_after_remove_is_silent(self):
         ids = [errorId for errorId, line in run_checks(self, LOOP_UAF_NEGATIVE_BREAK)]

@@ -1,7 +1,7 @@
 # PROJECT:     LiberNT build tool tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 # PURPOSE:     Exercise the local delta command in isolated Git repositories
-# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 import json
 import os
@@ -12,10 +12,21 @@ from pathlib import Path
 
 from test_libernt_checks import (
     DANGLING_NEGATIVE,
-    DANGLING_POSITIVE,
     GOTO_CLEANUP_POSITIVE,
     LOOP_UAF_INLINE,
 )
+from test_libernt_checks import (
+    DANGLING_POSITIVE as OUTPUT_ONLY,
+)
+
+DANGLING_POSITIVE = OUTPUT_ONLY + """
+void consume(void) {
+    void *sid = 0;
+    unsigned long len;
+    create_unknownsid(1, &sid, &len);
+    free(sid);
+}
+"""
 
 RUNNER = Path(__file__).resolve().with_name("cppcheck-libernt.sh")
 
@@ -66,6 +77,256 @@ class DeltaTests(unittest.TestCase):
         self.assertIn("dll/user space/list.cpp:", result)
         self.assertIn("libernt_checks-loopIteratorUaf", result)
         self.assertEqual(3, result.count("[libernt_checks-"))
+
+    def test_persistent_field_survives_error_return(self):
+        source = OUTPUT_ONLY + """
+struct state { void *data; };
+int start(struct state *s) {
+    unsigned long len;
+    int rc = create_unknownsid(1, (void **)&s->data, &len);
+    if (rc != 0) return rc;
+    return 0;
+}
+"""
+        self.source("state.c", source)
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
+        self.source("state.c", source.replace("return rc;", "{ s->data = 0; return rc; }"))
+        self.commit()
+        self.assertEqual("", self.check(0))
+
+    def test_failed_call_jumps_to_shared_release(self):
+        source = OUTPUT_ONLY + """
+int start(void) {
+    unsigned long len;
+    void *value = 0;
+    int rc = create_unknownsid(1, &value, &len);
+    if (rc != 0) goto done;
+    use(value);
+done:
+    if (value) free(value);
+    return rc;
+}
+"""
+        self.source("cleanup.c", source)
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
+        self.source("cleanup.c", source.replace("if (value)", "if (value != NULL)"))
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
+        self.source("cleanup.c", source.replace("if (value)", "if (value != ((void *)0))"))
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
+        for repair in ("return rc;", "{ value = 0; goto done; }"):
+            self.source("cleanup.c", source.replace("goto done;", repair))
+            self.commit()
+            self.assertEqual("", self.check(0))
+
+    def test_assert_is_not_a_runtime_status_guard(self):
+        source = OUTPUT_ONLY + """
+int start(void) {
+    unsigned long len;
+    void *value = 0;
+    int status = create_unknownsid(1, &value, &len);
+    ASSERT(NT_SUCCESS(status));
+    status = install(value);
+    return status;
+}
+"""
+        self.source("init.c", source)
+        self.commit()
+        self.assertIn("assertOnlyOutput", self.check(1))
+        macros = """
+#define NT_SUCCESS(s) (((long)(s)) >= 0)
+#define ASSERT(e) ((void)(!(e) ? RtlAssert(#e, __FILE__, __LINE__, 0) : 0))
+"""
+        self.source("init.c", macros + source)
+        self.commit()
+        self.assertIn("assertOnlyOutput", self.check(1))
+        for repair in ("if (!NT_SUCCESS(status)) return status;", "value = 0;"):
+            self.source("init.c", source.replace("status = install", repair + " status = install"))
+            self.commit()
+            self.assertEqual("", self.check(0))
+
+    def test_positive_nt_wait_literal(self):
+        source = """
+typedef union { long long QuadPart; } LARGE_INTEGER;
+void run(void) {
+    LARGE_INTEGER timeout;
+    timeout.QuadPart = 0xFA0A1F00;
+    status = KeWaitForSingleObject(object, reason, mode, 0, &timeout);
+}
+"""
+        self.source("drivers/wait.c", source)
+        self.commit()
+        self.assertIn("absoluteWaitLiteral", self.check(1))
+        for literal in ("0", "-4200000000LL", "133800000000000000LL", "now + 4200000000LL"):
+            self.source("drivers/wait.c", source.replace("0xFA0A1F00", literal))
+            self.commit()
+            self.assertEqual("", self.check(0, "--advisories"))
+        for replacement in ("timeout.QuadPart = -timeout.QuadPart; status =", "adjust(&timeout); status ="):
+            self.source("drivers/wait.c", source.replace("status =", replacement))
+            self.commit()
+            self.assertEqual("", self.check(0, "--advisories"))
+        self.source("drivers/wait.c", source.replace("0xFA0A1F00", "10000000L").replace(
+            "KeWaitForSingleObject(object, reason, mode, 0,", "KeDelayExecutionThread(mode, 0,"))
+        self.commit()
+        self.assertIn("absoluteWaitLiteral", self.check(1))
+
+    def test_wait_interval_changed_in_sequence(self):
+        self.source("wait.c", """
+typedef union { long long QuadPart; } LARGE_INTEGER;
+int delay(void) {
+    LARGE_INTEGER interval;
+    interval.QuadPart = 10000000;
+    return (interval.QuadPart *= -1, KeDelayExecutionThread(mode, 0, &interval));
+}
+""")
+        self.commit()
+        self.assertEqual("", self.check(0))
+
+    def test_byte_swap_source_is_still_zero(self):
+        source = """
+typedef struct { unsigned char hi, lo; } *Bytes;
+#define REVERSE_BYTES_SHORT(dst,src) { Bytes a = (Bytes)(dst); Bytes b = (Bytes)(src); a->hi = b->lo; a->lo = b->hi; }
+struct Request { unsigned short Length; };
+int read_length(struct Request *req, unsigned int size) {
+    unsigned short length = 0;
+    REVERSE_BYTES_SHORT(&(req->Length), &length);
+    if (size <= length) return 1;
+    return 0;
+}
+"""
+        self.source("drivers/swap.c", source)
+        self.commit()
+        self.assertIn("reversedByteCopy", self.check(1))
+        for control in (source.replace("&(req->Length), &length", "&length, &(req->Length)"),
+                        source.replace("length = 0", "length = size"),
+                        source.replace("size <= length", "size <= req->Length")):
+            self.source("drivers/swap.c", control)
+            self.commit()
+            self.assertEqual("", self.check(0, "--advisories"))
+
+    def test_list_link_cleanup(self):
+        source = """
+struct node { struct node *next; };
+int append(struct node **link) {
+    while (*link) link = &(*link)->next;
+    *link = malloc(sizeof(struct node));
+    if (!*link) return 0;
+    if (!init(*link)) {
+        free(*link);
+        return 0;
+    }
+    return 1;
+}
+"""
+        self.source("profile.c", source)
+        self.commit()
+        self.assertIn("freedListLink", self.check(1))
+        self.source("profile.c", source.replace("free(*link);", "free(*link); *link = 0;"))
+        self.commit()
+        self.assertEqual("", self.check(0, "--advisories"))
+
+    def test_output_only_failure_is_advisory(self):
+        self.source("fail.c", OUTPUT_ONLY)
+        self.commit()
+        self.assertEqual("", self.check(0))
+        self.assertIn("danglingOutParam", self.check(0, "--advisories"))
+
+    def test_retry_overwrites_output_before_exit(self):
+        source = """
+void retry(void **out, int n) {
+    for (;;) {
+        *out = malloc(n);
+        if (!*out || enough(*out)) return;
+        free(*out);
+        n = n + 1;
+    }
+}
+"""
+        self.source("retry.c", source)
+        self.commit()
+        self.assertEqual("", self.check(0, "--advisories"))
+        self.source("retry.c", source.replace("n = n + 1;", "if (++n > 64) break;"))
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(0, "--advisories"))
+
+    def test_non_count_result_after_release(self):
+        source = """
+unsigned lookup(void **out) {
+    unsigned account = 0;
+    *out = malloc(256);
+    if (query(*out, &account)) return account;
+    free(*out);
+    return account;
+}
+"""
+        for name in ("account", "discount", "numberOfRetriesLeft", "numericStatus"):
+            with self.subTest(name=name):
+                self.source("lookup.c", source.replace("account", name))
+                self.commit()
+                self.assertEqual("", self.check(0))
+
+    def test_partial_count_after_free(self):
+        source = """
+unsigned enumerate(void **out) {
+    unsigned count = 0;
+    *out = malloc(256);
+    if (query((char *)*out, &count)) return count;
+    if (*out) free(*out);
+    close_service();
+    return count;
+}
+"""
+        self.source("query.c", source)
+        self.commit()
+        self.assertIn("freedOutputCount", self.check(1))
+        self.source("query.c", source.replace("(char *)", "(LPBYTE)"))
+        self.commit()
+        self.assertIn("freedOutputCount", self.check(1))
+        for repair in ("return 0;", "count = 0; return count;"):
+            self.source("query.c", source.replace("close_service();\n    return count;", repair))
+            self.commit()
+            self.assertEqual("", self.check(0))
+        self.source("query.c", source.replace("query((char *)*out, &count)", "query(other, &count)"))
+        self.commit()
+        self.assertEqual("", self.check(0))
+
+    def test_com_method_return_type(self):
+        self.source("base/tool.cpp", """
+struct Tool {
+    STDMETHODIMP_(unsigned long) Release() { return 0; }
+};
+""" + DANGLING_POSITIVE)
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
+
+    def test_driver_declarations_do_not_hide_lifetime_errors(self):
+        self.source("drivers/context.c", """
+typedef struct { int tag; } CONTEXT;
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, GetContext)
+""" + LOOP_UAF_INLINE)
+        self.source("drivers/acpi.c", 'ACPI_MODULE_NAME("test")\n' + DANGLING_POSITIVE)
+        self.commit()
+        result = self.check(1)
+        self.assertIn("loopIteratorUaf", result)
+        self.assertIn("danglingOutParam", result)
+
+    def test_cdfs_lock_annotation(self):
+        self.source("drivers/create.c", LOOP_UAF_INLINE.replace(
+            "free(pCurrent);", "{ _Analysis_assume_same_lock_(lock1, lock2); free(pCurrent); }"))
+        self.commit()
+        self.assertIn("loopIteratorUaf", self.check(1))
+
+    def test_mount_manager_pool_wrapper(self):
+        source = DANGLING_NEGATIVE.replace("malloc", "AllocatePool").replace("free", "FreePool")
+        self.source("drivers/links.c", source)
+        self.commit()
+        self.git("branch", "-f", "target")
+        self.source("drivers/links.c", source.replace("    *sid = 0;\n", ""))
+        self.commit()
+        self.assertIn("danglingOutParam", self.check(1))
 
     def test_shifted_finding_and_stock_errors_are_quiet(self):
         self.source("old.c", DANGLING_POSITIVE)

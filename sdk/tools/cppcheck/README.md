@@ -74,13 +74,20 @@ Identical findings in the same function can be indistinguishable. Pure
 renames, deleted files and header-only changes are outside this check.
 
 Only new LiberNT errors appear by default. Use `--advisories` to see less
-certain cleanup paths. Built-in diagnostics such as Windows API modeling
-warnings are excluded. Missing compile commands and detected parser failures
+certain cleanup paths and outputs whose ownership on failure needs review.
+Built-in diagnostics such as Windows API modeling warnings are excluded.
+Missing compile commands and detected parser failures
 are reported as incomplete analysis.
 
 | Rule | Effect | What to review |
 |---|---|---|
-| danglingOutParam | Error | An allocation stored through an output parameter is freed without resetting it. |
+| danglingOutParam | Error | The delta removes a reset after release, or a same-file caller immediately frees the output, takes a shared cleanup path that frees it, or propagates a failed field update. |
+| danglingOutParam | Optional warning | A function frees an output and no reset is visible. The caller may discard it on failure. |
+| freedOutputCount | Error | A call receives the output buffer and the address of a local count. The function frees that buffer and returns the count without updating it. |
+| freedListLink | Error | A pointer walks a list by following the address of the next field. Cleanup frees the newly linked node and leaves the link unchanged. |
+| assertOnlyOutput | Error | A same-file caller checks an NTSTATUS only with an assertion before passing the output to a second call that overwrites the status. |
+| absoluteWaitLiteral | Error | A local QuadPart is assigned a positive literal from 1 ms through one day immediately before an NT wait or delay. The system interprets it as a deadline in January 1601. |
+| reversedByteCopy | Error | A REVERSE_BYTES macro reads a just-zeroed local into a field of the same name. The next range comparison uses the unchanged local. |
 | loopIteratorUaf | Error | A loop increment reads an iterator after the body frees it. |
 | uninitGotoCleanup | Error | A goto skips a full zeroing operation and cleanup directly tests a member of that object. |
 | uninitGotoCleanup | Optional warning | Other cleanup reads that may depend on correlated guards or output parameters. |
@@ -89,6 +96,20 @@ Exit 0 means no blocking findings, including a warning-only result or an
 empty delta. Exit 1 means at least one error. Exit 2 means the scan was
 incomplete. Both nonzero results block the push. Review each reported path
 in source. The checks are heuristic and cover only the selected configuration.
+
+The wait check follows the [NT wait contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject).
+Zero polling, negative intervals, ordinary absolute timestamps and computed
+expressions are outside the literal check. The byte-copy check requires
+macro expansion from the build headers and follows the destination-first
+definitions in `sdk/include/ddk/scsi.h`. Both checks deliberately match only
+adjacent statements.
+
+Caller matching is limited to simple control flow in the same translation
+unit. An error in a caller in another file can appear as an advisory or be
+missed entirely. The count rule looks for a count word or a `num` prefix with a
+word boundary, as in `count`, `itemCount`, `item_count` and `NumServices`.
+Assertions compiled away by the preprocessor cannot be matched.
+A build with debug assertions provides the best coverage.
 
 ## Regression tests
 
