@@ -857,6 +857,11 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 
 VOID CTrayClockWnd::SetFont(IN HFONT hNewFont, IN BOOL bRedraw)
 {
+    if (hThemedFont)
+    {
+        DeleteObject(hThemedFont);
+        hThemedFont = NULL;
+    }
     hFont = hNewFont;
     LinesMeasured = MeasureLines();
     if (bRedraw)
@@ -871,7 +876,16 @@ HFONT CTrayClockWnd::GetClockFont()
     {
         if (!hThemedFont)
         {
-            hThemedFont = CreateFontW(-ShellScaleForDpi(12), 0, 0, 0, FW_NORMAL,
+            NONCLIENTMETRICSW Metrics = {};
+            Metrics.cbSize = sizeof(Metrics);
+            LONG Height = -ShellScaleForDpi(12);
+            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0) &&
+                Metrics.lfCaptionFont.lfHeight < 0)
+            {
+                /* Keep both clock lines within the standard 48-pixel taskbar. */
+                Height = max(Metrics.lfCaptionFont.lfHeight, -ShellScaleForDpi(16));
+            }
+            hThemedFont = CreateFontW(Height, 0, 0, 0, FW_NORMAL,
                                       FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                       ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");

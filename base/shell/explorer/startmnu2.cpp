@@ -2943,12 +2943,17 @@ public:
                 case SM2R_RECENT:
                 {
                     DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
+                    TEXTMETRICW tm = {};
+                    GetTextMetricsW(hdc, &tm);
+                    const LONG Lift = min(Sc(8), max(0L, 2 * tm.tmHeight - Sc(32)));
+                    const LONG Shrink = tm.tmHeight > Sc(16) ? Sc(4) : 0;
+                    const LONG IconSize = Sc(32) - Shrink;
                     if (row.pItem->hLargeIcon)
                     {
-                        DrawIconEx(hdc, (rc.left + rc.right - Sc(32)) / 2, rc.top + Sc(10),
-                                   row.pItem->hLargeIcon, Sc(32), Sc(32), 0, NULL, DI_NORMAL);
+                        DrawIconEx(hdc, (rc.left + rc.right - IconSize) / 2, rc.top + Sc(10) - Lift,
+                                   row.pItem->hLargeIcon, IconSize, IconSize, 0, NULL, DI_NORMAL);
                     }
-                    RECT rcText = { rc.left + Sc(4), rc.top + Sc(46), rc.right - Sc(4), rc.bottom - Sc(2) };
+                    RECT rcText = { rc.left + Sc(4), rc.top + Sc(46) - Lift - Shrink, rc.right - Sc(4), rc.bottom - Sc(2) };
                     SetTextColor(hdc, SM2Mix(SM2_CLR_LEFT_TEXT, SM2_CLR_LEFT_HOT_TEXT, alpha));
                     DrawTextW(hdc, row.pItem->szName, -1, &rcText,
                               DT_WORDBREAK | DT_EDITCONTROL | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -4237,7 +4242,8 @@ public:
             lf = ncm.lfMenuFont;
 
         StringCchCopyW(lf.lfFaceName, _countof(lf.lfFaceName), L"Segoe UI");
-        lf.lfHeight = -Sc(12);
+        const LONG MenuHeight = lf.lfHeight < 0 ? max(lf.lfHeight, -Sc(16)) : -Sc(12);
+        lf.lfHeight = MenuHeight;
         lf.lfWeight = FW_NORMAL;
         lf.lfItalic = FALSE;
         lf.lfQuality = ANTIALIASED_QUALITY;
@@ -4247,10 +4253,10 @@ public:
         m_hFontCue = CreateFontIndirectW(&lf);
 
         lf.lfItalic = FALSE;
-        lf.lfHeight = -Sc(13);
+        lf.lfHeight = min(MenuHeight, -Sc(13));
         m_hFontUser = CreateFontIndirectW(&lf);
 
-        lf.lfHeight = -Sc(14);
+        lf.lfHeight = min(MenuHeight, -Sc(14));
         m_hFontBody = CreateFontIndirectW(&lf);
         lf.lfWeight = FW_SEMIBOLD;
         m_hFontStrong = CreateFontIndirectW(&lf);
