@@ -8,6 +8,7 @@
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
 #include <windows.h>
+#include <assert.h>
 #include <math.h>
 #include <stdio.h>
 #include <dpfilter.h>
@@ -542,9 +543,20 @@ DwmScaleWindowBlur(DWM_WIN *Window)
 
 static void
 DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
-               RECT *Parts, ULONG *PartCount,
+               RECT *Parts, ULONG *PartCount, ULONG PartCapacity,
+               BOOL *PartsOverflow,
                LONGLONG L, LONGLONG T, LONGLONG R, LONGLONG B)
 {
+    assert(Left != NULL);
+    assert(Top != NULL);
+    assert(Right != NULL);
+    assert(Bottom != NULL);
+    assert(Parts != NULL);
+    assert(PartCount != NULL);
+    assert(PartsOverflow != NULL);
+    assert(*PartCount <= PartCapacity);
+    assert(!*PartsOverflow || *PartCount == 0);
+
     L = max(L, 0);
     T = max(T, 0);
     R = min(R, (LONGLONG)g_W);
@@ -555,7 +567,17 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
     *Top = min(*Top, (LONG)T);
     *Right = max(*Right, (LONG)R);
     *Bottom = max(*Bottom, (LONG)B);
-    SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
+    if (*PartsOverflow)
+        return;
+    if (*PartCount < PartCapacity)
+    {
+        SetRect(&Parts[(*PartCount)++], (LONG)L, (LONG)T, (LONG)R, (LONG)B);
+    }
+    else
+    {
+        *PartCount = 0;
+        *PartsOverflow = TRUE;
+    }
 }
 
 static DWM_POINTER g_pointer;
@@ -1560,6 +1582,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             BOOL contentDamage = hdr->ContentR > hdr->ContentL && hdr->ContentB > hdr->ContentT;
             RECT damageParts[8];
             ULONG damagePartCount = 0;
+            BOOL damageOverflow = FALSE;
 
             if (forceFull || hdr->FullDamage ||
                 (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0 && !dcompChanged && !dcompAnimating))
@@ -1577,9 +1600,10 @@ DwmComposeLoop(HANDLE hStopEvent)
                         if (wins[i].DCompTargetFlags != 0 || DwmVisualTreeHasWindow(wins[i].WindowHandle))
                         {
                             anyDcompWin = TRUE;
-                            if (damagePartCount + 2 < ARRAYSIZE(damageParts))
+                            if (damagePartCount + 4 < ARRAYSIZE(damageParts))
                             {
                                 DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                               ARRAYSIZE(damageParts), &damageOverflow,
                                                (LONGLONG)wins[i].x - g_originX,
                                                (LONGLONG)wins[i].y - g_originY,
                                                (LONGLONG)wins[i].x + wins[i].cx - g_originX,
@@ -1589,6 +1613,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                             {
                                 pl = 0; pt = 0; pr = g_W; pb = g_H;
                                 damagePartCount = 0;
+                                damageOverflow = TRUE;
                                 break;
                             }
                         }
@@ -1597,11 +1622,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                     {
                         pl = 0; pt = 0; pr = g_W; pb = g_H;
                         damagePartCount = 0;
+                        damageOverflow = TRUE;
                     }
                 }
                 if (windowDamage)
                 {
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                   ARRAYSIZE(damageParts), &damageOverflow,
                                    (LONGLONG)hdr->DmgL - g_originX - g_shadowMarginLeft,
                                    (LONGLONG)hdr->DmgT - g_originY - g_shadowMarginTop,
                                    (LONGLONG)hdr->DmgR - g_originX + g_shadowMarginRight,
@@ -1673,6 +1700,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         for (s = 0; s < splitCount; ++s)
                         {
                             DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                           ARRAYSIZE(damageParts), &damageOverflow,
                                            (LONGLONG)splitRects[s].left - g_originX,
                                            (LONGLONG)splitRects[s].top - g_originY,
                                            (LONGLONG)splitRects[s].right - g_originX,
@@ -1682,6 +1710,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     else
                     {
                         DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                       ARRAYSIZE(damageParts), &damageOverflow,
                                        (LONGLONG)hdr->ContentL - g_originX,
                                        (LONGLONG)hdr->ContentT - g_originY,
                                        (LONGLONG)hdr->ContentR - g_originX,
@@ -1691,11 +1720,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                 if (g_pointer.Composed)
                 {
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                   ARRAYSIZE(damageParts), &damageOverflow,
                                    (LONGLONG)g_pointer.Drawn.left - g_originX,
                                    (LONGLONG)g_pointer.Drawn.top - g_originY,
                                    (LONGLONG)g_pointer.Drawn.right - g_originX,
                                    (LONGLONG)g_pointer.Drawn.bottom - g_originY);
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                   ARRAYSIZE(damageParts), &damageOverflow,
                                    (LONGLONG)g_pointer.Rect.left - g_originX,
                                    (LONGLONG)g_pointer.Rect.top - g_originY,
                                    (LONGLONG)g_pointer.Rect.right - g_originX,
@@ -1753,6 +1784,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 FrameTrace = DptBegin(&g_DwmPresentTrace, DPT_FRAME);
                 if (FrameTrace.Epoch && FrameTrace.Epoch == FetchTrace.Epoch)
                     FrameTrace.Start = FetchTrace.Start;
+                assert(damagePartCount <= ARRAYSIZE(damageParts));
+                assert(!damageOverflow || damagePartCount == 0);
                 if (!refreshBackdrop && damagePartCount != 0)
                 {
                     memcpy(gpuDamage, damageParts, damagePartCount * sizeof(damageParts[0]));
