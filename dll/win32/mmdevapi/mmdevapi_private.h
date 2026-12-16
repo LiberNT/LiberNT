@@ -183,6 +183,22 @@ typedef struct MMDevice {
 
 struct reactos_software_volume;
 
+#define REACTOS_VOLUME_CHANGE_CHANNELS 32
+
+struct reactos_volume_change
+{
+    GUID context;
+    BOOL mute;
+    UINT channels;
+    float master;
+    float levels[REACTOS_VOLUME_CHANGE_CHANNELS];
+};
+
+typedef HRESULT (*reactos_volume_change_reader)(void *context, struct reactos_volume_change *change);
+
+struct IAudioEndpointVolumeCallback;
+struct reactos_volume_notify;
+
 struct reactos_endpoint_volume_state
 {
     WCHAR *path;
@@ -220,6 +236,12 @@ extern HRESULT reactos_software_volume_get(const struct reactos_software_volume 
                                            BOOL *mute);
 extern HRESULT reactos_software_volume_set(struct reactos_software_volume *volume, const float *levels, UINT count,
                                            const BOOL *mute);
+extern HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_notify **out);
+extern void reactos_volume_notify_close(struct reactos_volume_notify *notify);
+extern HRESULT reactos_volume_notify_register(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_unregister(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_announce(struct reactos_volume_notify *notify, reactos_volume_change_reader read,
+                                              void *context, const GUID *event_context);
 extern HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin);
 extern BOOL reactos_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
 extern BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt);
