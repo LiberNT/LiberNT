@@ -20,6 +20,7 @@ option(HOST_TEST_KE "Build native kernel executive tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
 option(HOST_TEST_RTL "Build native kernel runtime library tests" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
+option(HOST_TEST_GETMAC "Build native getmac tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
@@ -292,6 +293,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_FSRTL)
     add_subdirectory(fsrtl)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_GETMAC)
+    add_subdirectory(getmac)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_LNTEXPAND)

@@ -272,7 +272,7 @@ static VOID
 PrintRemoteTransport(_In_ const WKSTA_TRANSPORT_INFO_0 *Info)
 {
     static const WCHAR Prefix[] = L"\\Device\\NetBT_";
-    WCHAR Address[3 * MAX_ADAPTER_ADDRESS_LENGTH], Transport[256];
+    WCHAR Address[3 * MAX_ADAPTER_ADDRESS_LENGTH + 1], Transport[256];
     PCWSTR Digits = Info->wkti0_transport_address, Name = Info->wkti0_transport_name;
     size_t Length = Digits ? wcslen(Digits) : 0, Index;
 
