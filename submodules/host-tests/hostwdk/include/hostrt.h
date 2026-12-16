@@ -11,14 +11,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-extern _Thread_local KIRQL HostIrql;
-extern ULONGLONG HostInterruptTime;
-extern LONGLONG HostSystemTime;
+/* The IRQL is CR8 of the calling host thread: KeGetCurrentIrql reads it, a test sets it */
+#define HostIrql HostCr8
+VOID HostSetInterruptTime(ULONG64 Time);
+ULONG64 HostGetInterruptTime(VOID);
+VOID HostSetSystemTime(ULONG64 Time);
 extern LONG HostPoolFailAfter;
 extern ULONG HostPoolAllocations, HostPoolFrees, HostCompletedIrps, HostWaitCalls, HostDelayCalls;
 extern LONG HostObjectReferences;
 
-VOID HostFail(PCSTR Format, ...);
+__attribute__((noreturn)) VOID HostFail(PCSTR Format, ...);
 VOID HostRunDpc(PRKDPC Dpc);
 VOID HostExpireTimer(PKTIMER Timer);
 BOOLEAN HostTimerSet(PKTIMER Timer);

@@ -9,24 +9,77 @@
 #include <hostrt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
+#include <wchar.h>
+#include <strings.h>
+
+#ifndef MAXSIZE_T
+#define MAXSIZE_T ((SIZE_T)~((SIZE_T)0))
+#endif
+
+static WCHAR HostUpcase(WCHAR c);
+static WCHAR HostDowncase(WCHAR c);
 
 #define WEAK __attribute__((weak))
 
-KUSER_SHARED_DATA HostSharedUserData;
-BOOLEAN KdDebuggerEnabled WEAK, KdDebuggerNotPresent WEAK = TRUE;
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
 POBJECT_TYPE *IoFileObjectType WEAK, *ExEventObjectType WEAK, *ExSemaphoreObjectType WEAK, *PsThreadType WEAK, *PsProcessType WEAK, *IoDeviceObjectType WEAK, *IoDriverObjectType WEAK, *SeTokenObjectType WEAK, *CmKeyObjectType WEAK;
-_Thread_local KIRQL HostIrql;
-ULONGLONG HostInterruptTime WEAK;
-LONGLONG HostSystemTime WEAK;
+_Thread_local ULONG64 HostCr8;
 ULONG HostWaitCalls, HostDelayCalls;
 
-static struct { ULONG_PTR Dummy[64]; } HostThread;
+/* The processor block GS points to, and the thread it names, one of each per host thread */
+static _Thread_local ULONG64 HostPcr[0x2000];
+static _Thread_local ULONG64 HostThreadObject[0x400];
+static _Thread_local BOOLEAN HostPcrReady;
 
-WEAK VOID HostFail(PCSTR Format, ...)
+static PUCHAR HostGs(ULONG Offset)
+{
+    if (!HostPcrReady)
+    {
+        HostPcrReady = TRUE;
+        *(ULONG64 *)((PUCHAR)HostPcr + FIELD_OFFSET(KPCR, Self)) = (ULONG64)(ULONG_PTR)HostPcr;
+        *(ULONG64 *)((PUCHAR)HostPcr + 0x188) = (ULONG64)(ULONG_PTR)HostThreadObject;
+    }
+    if (Offset >= sizeof(HostPcr))
+        HostFail("GS offset %#x is outside the host processor block", Offset);
+    return (PUCHAR)HostPcr + Offset;
+}
+WEAK UCHAR __readgsbyte(ULONG Offset) { return *HostGs(Offset); }
+WEAK USHORT __readgsword(ULONG Offset) { return *(USHORT *)HostGs(Offset); }
+WEAK ULONG __readgsdword(ULONG Offset) { return *(ULONG *)HostGs(Offset); }
+WEAK ULONG64 __readgsqword(ULONG Offset) { return *(ULONG64 *)HostGs(Offset); }
+WEAK VOID __writegsbyte(ULONG Offset, UCHAR Data) { *HostGs(Offset) = Data; }
+WEAK VOID __writegsword(ULONG Offset, USHORT Data) { *(USHORT *)HostGs(Offset) = Data; }
+WEAK VOID __writegsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostGs(Offset) = Data; }
+WEAK VOID __writegsqword(ULONG Offset, ULONG64 Data) { *(ULONG64 *)HostGs(Offset) = Data; }
+
+/* The shared user data page is where the headers say, for kernel and user code alike */
+__attribute__((constructor)) static VOID HostMapSharedUserData(VOID)
+{
+    if (mmap((PVOID)0x7FFE0000, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != (PVOID)0x7FFE0000)
+    {
+        perror("hostrt: shared user data page");
+        abort();
+    }
+}
+VOID HostSetInterruptTime(ULONG64 Time)
+{
+    SharedUserData->InterruptTime.High2Time = (LONG)(Time >> 32);
+    SharedUserData->InterruptTime.LowPart = (ULONG)Time;
+    SharedUserData->InterruptTime.High1Time = (LONG)(Time >> 32);
+}
+ULONG64 HostGetInterruptTime(VOID) { return KeQueryInterruptTime(); }
+VOID HostSetSystemTime(ULONG64 Time)
+{
+    SharedUserData->SystemTime.High2Time = (LONG)(Time >> 32);
+    SharedUserData->SystemTime.LowPart = (ULONG)Time;
+    SharedUserData->SystemTime.High1Time = (LONG)(Time >> 32);
+}
+
+WEAK __attribute__((noreturn)) VOID HostFail(PCSTR Format, ...)
 {
     va_list Arguments;
     fflush(stdout);
@@ -39,41 +92,80 @@ WEAK VOID HostFail(PCSTR Format, ...)
     abort();
 }
 
-WEAK ULONG64 HostReadGsQword(ULONG Offset) { HostFail("__readgsqword(%#x) has no host meaning", Offset); return 0; }
-WEAK VOID HostRaiseAssertionFailure(PCSTR File, ULONG Line) { HostFail("assertion failure raised at %s:%u", File, Line); }
+WEAK VOID __int2c(VOID) { HostFail("assertion failure raised"); }
+WEAK VOID __debugbreak(VOID) { HostFail("breakpoint"); }
+WEAK VOID __fastfail(ULONG Code) { HostFail("fast fail %#x", Code); }
+WEAK VOID __halt(VOID) { HostFail("halt"); }
+WEAK VOID _disable(VOID) { }
+WEAK VOID _enable(VOID) { }
+WEAK VOID __nop(VOID) { }
+WEAK ULONG64 __readmsr(ULONG Register) { HostFail("rdmsr %#x", Register); return 0; }
+WEAK VOID __writemsr(ULONG Register, ULONG64 Value) { (void)Value; HostFail("wrmsr %#x", Register); }
+WEAK VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction) { __asm__ __volatile__("cpuid" : "=a"(CpuInfo[0]), "=b"(CpuInfo[1]), "=c"(CpuInfo[2]), "=d"(CpuInfo[3]) : "a"(Function), "c"(SubFunction)); }
+WEAK VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
+WEAK VOID __invlpg(PVOID Address) { (void)Address; }
+WEAK VOID __wbinvd(VOID) { }
 
 /* Interlocked operations */
-WEAK LONG InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedDecrement(LONG volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedExchange(LONG volatile *t, LONG v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedExchangeAdd(LONG volatile *a, LONG v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedCompareExchange(LONG volatile *d, LONG e, LONG c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
-WEAK LONG InterlockedOr(LONG volatile *d, LONG v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedAnd(LONG volatile *d, LONG v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
-WEAK LONG InterlockedXor(LONG volatile *d, LONG v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
-WEAK SHORT InterlockedIncrement16(SHORT volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK SHORT InterlockedDecrement16(SHORT volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK SHORT InterlockedCompareExchange16(SHORT volatile *d, SHORT e, SHORT c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
-WEAK SHORT InterlockedOr16(SHORT volatile *d, SHORT v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
-WEAK SHORT InterlockedAnd16(SHORT volatile *d, SHORT v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
-WEAK CHAR InterlockedExchange8(CHAR volatile *t, CHAR v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
-WEAK CHAR InterlockedOr8(CHAR volatile *d, CHAR v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
-WEAK CHAR InterlockedAnd8(CHAR volatile *d, CHAR v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedIncrement64(LONG64 volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedDecrement64(LONG64 volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedExchange64(LONG64 volatile *t, LONG64 v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedExchangeAdd64(LONG64 volatile *a, LONG64 v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedCompareExchange64(LONG64 volatile *d, LONG64 e, LONG64 c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
-WEAK LONG64 InterlockedOr64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedAnd64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
-WEAK LONG64 InterlockedXor64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
-WEAK PVOID InterlockedExchangePointer(PVOID volatile *t, PVOID v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
-WEAK PVOID InterlockedCompareExchangePointer(PVOID volatile *d, PVOID e, PVOID c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
-WEAK BOOLEAN InterlockedBitTestAndSet(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 5], (LONG)(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
-WEAK BOOLEAN InterlockedBitTestAndReset(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 5], (LONG)~(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
-WEAK BOOLEAN InterlockedBitTestAndSet64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 6], (LONG64)(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
-WEAK BOOLEAN InterlockedBitTestAndReset64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 6], (LONG64)~(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
-WEAK VOID MemoryBarrier(VOID) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedDecrement(LONG volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedExchange(LONG volatile *t, LONG v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedExchangeAdd(LONG volatile *a, LONG v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedCompareExchange(LONG volatile *d, LONG e, LONG c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK LONG _InterlockedOr(LONG volatile *d, LONG v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedAnd(LONG volatile *d, LONG v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG _InterlockedXor(LONG volatile *d, LONG v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK SHORT _InterlockedIncrement16(SHORT volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK SHORT _InterlockedDecrement16(SHORT volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK SHORT _InterlockedCompareExchange16(SHORT volatile *d, SHORT e, SHORT c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK SHORT _InterlockedOr16(SHORT volatile *d, SHORT v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK SHORT _InterlockedAnd16(SHORT volatile *d, SHORT v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR _InterlockedExchange8(CHAR volatile *t, CHAR v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR _InterlockedOr8(CHAR volatile *d, CHAR v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR _InterlockedAnd8(CHAR volatile *d, CHAR v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedIncrement64(LONG64 volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedDecrement64(LONG64 volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedExchange64(LONG64 volatile *t, LONG64 v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedExchangeAdd64(LONG64 volatile *a, LONG64 v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedCompareExchange64(LONG64 volatile *d, LONG64 e, LONG64 c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK LONG64 _InterlockedOr64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_or(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedAnd64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_and(d, v, __ATOMIC_SEQ_CST); }
+WEAK LONG64 _InterlockedXor64(LONG64 volatile *d, LONG64 v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK PVOID _InterlockedExchangePointer(PVOID volatile *t, PVOID v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK PVOID _InterlockedCompareExchangePointer(PVOID volatile *d, PVOID e, PVOID c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK UCHAR _interlockedbittestandset(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 5], (LONG)(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
+WEAK UCHAR _interlockedbittestandreset(LONG volatile *b, LONG n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 5], (LONG)~(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
+WEAK UCHAR _interlockedbittestandset64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_or(&b[n >> 6], (LONG64)(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
+WEAK UCHAR _interlockedbittestandreset64(LONG64 volatile *b, LONG64 n) { return (BOOLEAN)((__atomic_fetch_and(&b[n >> 6], (LONG64)~(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
+WEAK SHORT _InterlockedExchange16(SHORT volatile *t, SHORT v) { return __atomic_exchange_n(t, v, __ATOMIC_SEQ_CST); }
+WEAK SHORT _InterlockedXor16(SHORT volatile *d, SHORT v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR _InterlockedExchangeAdd8(CHAR volatile *a, CHAR v) { return __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK CHAR _InterlockedCompareExchange8(CHAR volatile *d, CHAR e, CHAR c) { __atomic_compare_exchange_n(d, &c, e, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return c; }
+WEAK CHAR _InterlockedXor8(CHAR volatile *d, CHAR v) { return __atomic_fetch_xor(d, v, __ATOMIC_SEQ_CST); }
+WEAK UCHAR _InterlockedCompareExchange128(LONG64 volatile *d, LONG64 h, LONG64 l, LONG64 *c)
+{
+    unsigned __int128 Expected = ((unsigned __int128)(ULONG64)c[1] << 64) | (ULONG64)c[0];
+    unsigned __int128 Desired = ((unsigned __int128)(ULONG64)h << 64) | (ULONG64)l;
+    BOOLEAN Done = __atomic_compare_exchange_n((unsigned __int128 volatile *)d, &Expected, Desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    c[0] = (LONG64)(ULONG64)Expected;
+    c[1] = (LONG64)(ULONG64)(Expected >> 64);
+    return Done;
+}
+WEAK UCHAR _interlockedbittestandcomplement(LONG volatile *b, LONG n) { return (UCHAR)((__atomic_fetch_xor(&b[n >> 5], (LONG)(1U << (n & 31)), __ATOMIC_SEQ_CST) >> (n & 31)) & 1); }
+WEAK UCHAR _interlockedbittestandcomplement64(LONG64 volatile *b, LONG64 n) { return (UCHAR)((__atomic_fetch_xor(&b[n >> 6], (LONG64)(1ULL << (n & 63)), __ATOMIC_SEQ_CST) >> (n & 63)) & 1); }
+WEAK VOID _InterlockedAddLargeStatistic(LONG64 volatile *a, LONG v) { __atomic_fetch_add(a, v, __ATOMIC_SEQ_CST); }
+WEAK UCHAR _BitScanForward(ULONG *Index, ULONG Mask) { if (!Mask) return 0; *Index = (ULONG)__builtin_ctz(Mask); return 1; }
+WEAK UCHAR _BitScanReverse(ULONG *Index, ULONG Mask) { if (!Mask) return 0; *Index = 31 - (ULONG)__builtin_clz(Mask); return 1; }
+WEAK UCHAR _BitScanForward64(ULONG *Index, ULONG64 Mask) { if (!Mask) return 0; *Index = (ULONG)__builtin_ctzll(Mask); return 1; }
+WEAK UCHAR _BitScanReverse64(ULONG *Index, ULONG64 Mask) { if (!Mask) return 0; *Index = 63 - (ULONG)__builtin_clzll(Mask); return 1; }
+WEAK UCHAR _bittest(LONG const *Base, LONG Bit) { return (UCHAR)((Base[Bit >> 5] >> (Bit & 31)) & 1); }
+WEAK UCHAR _bittestandset(LONG *Base, LONG Bit) { UCHAR Old = _bittest(Base, Bit); Base[Bit >> 5] |= (LONG)(1U << (Bit & 31)); return Old; }
+WEAK UCHAR _bittestandreset(LONG *Base, LONG Bit) { UCHAR Old = _bittest(Base, Bit); Base[Bit >> 5] &= (LONG)~(1U << (Bit & 31)); return Old; }
+WEAK UCHAR _bittestandcomplement(LONG *Base, LONG Bit) { UCHAR Old = _bittest(Base, Bit); Base[Bit >> 5] ^= (LONG)(1U << (Bit & 31)); return Old; }
+WEAK UCHAR _bittest64(LONG64 const *Base, LONG64 Bit) { return (UCHAR)((Base[Bit >> 6] >> (Bit & 63)) & 1); }
+WEAK UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] |= (LONG64)(1ULL << (Bit & 63)); return Old; }
+WEAK UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] &= (LONG64)~(1ULL << (Bit & 63)); return Old; }
+WEAK UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] ^= (LONG64)(1ULL << (Bit & 63)); return Old; }
 
 /* Debug output and checks */
 WEAK ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
@@ -100,26 +192,9 @@ WEAK VOID KeBugCheck(ULONG Code) { KeBugCheckEx(Code, 0, 0, 0, 0); abort(); }
 WEAK VOID ExRaiseStatus(NTSTATUS Status) { HostFail("ExRaiseStatus(%#x)", (ULONG)Status); }
 
 /* IRQL and spin locks: the IRQL is tracked per thread, a lock word is 1 while held */
-WEAK KIRQL HostGetIrql(VOID) { return HostIrql; }
-WEAK KIRQL KfRaiseIrql(KIRQL NewIrql)
-{
-    KIRQL Old = HostIrql;
-    if (NewIrql < Old)
-        HostFail("KeRaiseIrql from %u to %u", Old, NewIrql);
-    HostIrql = NewIrql;
-    return Old;
-}
-WEAK VOID KfLowerIrql(KIRQL NewIrql)
-{
-    if (NewIrql > HostIrql)
-        HostFail("KeLowerIrql from %u to %u", HostIrql, NewIrql);
-    HostIrql = NewIrql;
-}
-WEAK KIRQL KeRaiseIrqlToDpcLevel(VOID) { return KfRaiseIrql(DISPATCH_LEVEL); }
-WEAK KIRQL KeRaiseIrqlToSynchLevel(VOID) { return KfRaiseIrql(SYNCH_LEVEL); }
 WEAK VOID KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
 {
-    if (HostIrql < DISPATCH_LEVEL)
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL)
         HostFail("spin lock %p acquired below DISPATCH_LEVEL", (void *)SpinLock);
     if (__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE))
         HostFail("spin lock %p acquired while held", (void *)SpinLock);
@@ -129,9 +204,11 @@ WEAK VOID KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock)
     if (!__atomic_exchange_n(SpinLock, 0, __ATOMIC_RELEASE))
         HostFail("spin lock %p released while free", (void *)SpinLock);
 }
+WEAK VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock) { KefAcquireSpinLockAtDpcLevel(SpinLock); }
+WEAK VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock) { KefReleaseSpinLockFromDpcLevel(SpinLock); }
 WEAK BOOLEAN KeTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock) { return !__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE); }
 WEAK KIRQL KeAcquireSpinLockRaiseToDpc(PKSPIN_LOCK SpinLock) { KIRQL Old = KfRaiseIrql(DISPATCH_LEVEL); KefAcquireSpinLockAtDpcLevel(SpinLock); return Old; }
-WEAK VOID KeReleaseSpinLock(PKSPIN_LOCK SpinLock, KIRQL NewIrql) { KefReleaseSpinLockFromDpcLevel(SpinLock); KfLowerIrql(NewIrql); }
+WEAK VOID KeReleaseSpinLock(PKSPIN_LOCK SpinLock, KIRQL NewIrql) { KefReleaseSpinLockFromDpcLevel(SpinLock); KeLowerIrql(NewIrql); }
 WEAK KIRQL KeAcquireSpinLockForDpc(PKSPIN_LOCK SpinLock) { return KeAcquireSpinLockRaiseToDpc(SpinLock); }
 WEAK VOID KeReleaseSpinLockForDpc(PKSPIN_LOCK SpinLock, KIRQL OldIrql) { KeReleaseSpinLock(SpinLock, OldIrql); }
 WEAK VOID KeAcquireInStackQueuedSpinLock(PKSPIN_LOCK SpinLock, PKLOCK_QUEUE_HANDLE LockHandle) { LockHandle->LockQueue.Lock = SpinLock; LockHandle->OldIrql = KeAcquireSpinLockRaiseToDpc(SpinLock); }
@@ -144,7 +221,7 @@ static KSPIN_LOCK HostCancelLock, HostInterruptLock;
 WEAK VOID IoAcquireCancelSpinLock(PKIRQL Irql) { *Irql = KeAcquireSpinLockRaiseToDpc(&HostCancelLock); }
 WEAK VOID IoReleaseCancelSpinLock(KIRQL Irql) { KeReleaseSpinLock(&HostCancelLock, Irql); }
 WEAK KIRQL KeAcquireInterruptSpinLock(PKINTERRUPT Interrupt) { KIRQL Old; (void)Interrupt; Old = KfRaiseIrql(HIGH_LEVEL); KefAcquireSpinLockAtDpcLevel(&HostInterruptLock); return Old; }
-WEAK VOID KeReleaseInterruptSpinLock(PKINTERRUPT Interrupt, KIRQL OldIrql) { (void)Interrupt; KefReleaseSpinLockFromDpcLevel(&HostInterruptLock); KfLowerIrql(OldIrql); }
+WEAK VOID KeReleaseInterruptSpinLock(PKINTERRUPT Interrupt, KIRQL OldIrql) { (void)Interrupt; KefReleaseSpinLockFromDpcLevel(&HostInterruptLock); KeLowerIrql(OldIrql); }
 WEAK BOOLEAN KeSynchronizeExecution(PKINTERRUPT Interrupt, PKSYNCHRONIZE_ROUTINE Routine, PVOID Context)
 {
     KIRQL Old = KeAcquireInterruptSpinLock(Interrupt);
@@ -154,14 +231,12 @@ WEAK BOOLEAN KeSynchronizeExecution(PKINTERRUPT Interrupt, PKSYNCHRONIZE_ROUTINE
 }
 
 /* Time */
-WEAK VOID KeStallExecutionProcessor(ULONG MicroSeconds) { HostInterruptTime += (ULONGLONG)MicroSeconds * 10; }
-WEAK ULONGLONG KeQueryInterruptTime(VOID) { return HostInterruptTime; }
-WEAK ULONGLONG KeQueryInterruptTimePrecise(PULONG64 QpcTimeStamp) { if (QpcTimeStamp) *QpcTimeStamp = HostInterruptTime; return HostInterruptTime; }
-WEAK ULONGLONG KeQueryUnbiasedInterruptTime(VOID) { return HostInterruptTime; }
-WEAK VOID KeQuerySystemTime(PLARGE_INTEGER CurrentTime) { CurrentTime->QuadPart = HostSystemTime; }
-WEAK VOID KeQuerySystemTimePrecise(PLARGE_INTEGER CurrentTime) { CurrentTime->QuadPart = HostSystemTime; }
+WEAK VOID KeStallExecutionProcessor(ULONG MicroSeconds) { HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)MicroSeconds * 10); }
+WEAK ULONGLONG KeQueryInterruptTimePrecise(PULONG64 QpcTimeStamp) { if (QpcTimeStamp) *QpcTimeStamp = KeQueryInterruptTime(); return KeQueryInterruptTime(); }
+WEAK ULONGLONG KeQueryUnbiasedInterruptTime(VOID) { return KeQueryInterruptTime(); }
+WEAK VOID KeQuerySystemTimePrecise(PLARGE_INTEGER CurrentTime) { KeQuerySystemTime(CurrentTime); }
 WEAK ULONG KeQueryTimeIncrement(VOID) { return 156250; }
-WEAK LARGE_INTEGER KeQueryPerformanceCounter(PLARGE_INTEGER Frequency) { LARGE_INTEGER Counter; if (Frequency) Frequency->QuadPart = 10000000; Counter.QuadPart = (LONGLONG)HostInterruptTime; return Counter; }
+WEAK LARGE_INTEGER KeQueryPerformanceCounter(PLARGE_INTEGER Frequency) { LARGE_INTEGER Counter; if (Frequency) Frequency->QuadPart = 10000000; Counter.QuadPart = (LONGLONG)KeQueryInterruptTime(); return Counter; }
 
 /* Dispatcher objects: a wait that would block fails the test, since a host test never waits on time */
 WEAK VOID KeInitializeEvent(PRKEVENT Event, EVENT_TYPE Type, BOOLEAN State) { memset(Event, 0, sizeof(*Event)); Event->Header.Type = (UCHAR)Type; Event->Header.SignalState = State; InitializeListHead(&Event->Header.WaitListHead); }
@@ -228,7 +303,7 @@ WEAK NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE WaitMode, BOOLEAN Alertable
     (void)Alertable;
     HostDelayCalls++;
     if (Interval->QuadPart < 0)
-        HostInterruptTime += (ULONGLONG)-Interval->QuadPart;
+        HostSetInterruptTime(KeQueryInterruptTime() + (ULONGLONG)-Interval->QuadPart);
     return STATUS_SUCCESS;
 }
 
@@ -256,14 +331,14 @@ VOID HostRunDpc(PRKDPC Dpc)
     Dpc->DpcData = NULL;
     Old = KfRaiseIrql(DISPATCH_LEVEL);
     Dpc->DeferredRoutine(Dpc, Dpc->DeferredContext, Dpc->SystemArgument1, Dpc->SystemArgument2);
-    KfLowerIrql(Old);
+    KeLowerIrql(Old);
 }
 WEAK VOID KeInitializeTimerEx(PKTIMER Timer, TIMER_TYPE Type) { memset(Timer, 0, sizeof(*Timer)); Timer->Header.Type = (UCHAR)(8 + Type); InitializeListHead(&Timer->Header.WaitListHead); }
 WEAK VOID KeInitializeTimer(PKTIMER Timer) { KeInitializeTimerEx(Timer, NotificationTimer); }
 WEAK BOOLEAN KeSetTimerEx(PKTIMER Timer, LARGE_INTEGER DueTime, LONG Period, PKDPC Dpc)
 {
-    BOOLEAN Inserted = Timer->Header.Reserved1 != 0;
-    Timer->Header.Reserved1 = 1;
+    BOOLEAN Inserted = Timer->Header.Inserted != 0;
+    Timer->Header.Inserted = 1;
     Timer->Header.SignalState = 0;
     Timer->DueTime.QuadPart = (ULONGLONG)DueTime.QuadPart;
     Timer->Period = Period;
@@ -272,18 +347,18 @@ WEAK BOOLEAN KeSetTimerEx(PKTIMER Timer, LARGE_INTEGER DueTime, LONG Period, PKD
 }
 WEAK BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc) { return KeSetTimerEx(Timer, DueTime, 0, Dpc); }
 WEAK BOOLEAN KeSetCoalescableTimer(PKTIMER Timer, LARGE_INTEGER DueTime, ULONG Period, ULONG TolerableDelay, PKDPC Dpc) { (void)TolerableDelay; return KeSetTimerEx(Timer, DueTime, (LONG)Period, Dpc); }
-WEAK BOOLEAN KeCancelTimer(PKTIMER Timer) { BOOLEAN Inserted = Timer->Header.Reserved1 != 0; Timer->Header.Reserved1 = 0; return Inserted; }
+WEAK BOOLEAN KeCancelTimer(PKTIMER Timer) { BOOLEAN Inserted = Timer->Header.Inserted != 0; Timer->Header.Inserted = 0; return Inserted; }
 WEAK BOOLEAN KeReadStateTimer(PKTIMER Timer) { return Timer->Header.SignalState != 0; }
 VOID HostExpireTimer(PKTIMER Timer)
 {
-    if (!Timer->Header.Reserved1)
+    if (!Timer->Header.Inserted)
         HostFail("timer %p expired while not set", (void *)Timer);
-    Timer->Header.Reserved1 = Timer->Period != 0;
+    Timer->Header.Inserted = Timer->Period != 0;
     Timer->Header.SignalState = 1;
     if (Timer->Dpc)
         KeInsertQueueDpc(Timer->Dpc, NULL, NULL);
 }
-BOOLEAN HostTimerSet(PKTIMER Timer) { return Timer->Header.Reserved1 != 0; }
+BOOLEAN HostTimerSet(PKTIMER Timer) { return Timer->Header.Inserted != 0; }
 
 WEAK VOID KeInitializeDeviceQueue(PKDEVICE_QUEUE DeviceQueue) { memset(DeviceQueue, 0, sizeof(*DeviceQueue)); InitializeListHead(&DeviceQueue->DeviceListHead); }
 WEAK BOOLEAN KeInsertDeviceQueue(PKDEVICE_QUEUE DeviceQueue, PKDEVICE_QUEUE_ENTRY Entry)
@@ -330,7 +405,6 @@ WEAK PKDEVICE_QUEUE_ENTRY KeRemoveDeviceQueue(PKDEVICE_QUEUE DeviceQueue)
 WEAK PKDEVICE_QUEUE_ENTRY KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE DeviceQueue, ULONG SortKey) { (void)SortKey; return KeRemoveDeviceQueue(DeviceQueue); }
 WEAK BOOLEAN KeRemoveEntryDeviceQueue(PKDEVICE_QUEUE DeviceQueue, PKDEVICE_QUEUE_ENTRY Entry) { (void)DeviceQueue; if (!Entry->Inserted) return FALSE; RemoveEntryList(&Entry->DeviceListEntry); Entry->Inserted = FALSE; return TRUE; }
 
-WEAK PKTHREAD KeGetCurrentThread(VOID) { return (PKTHREAD)&HostThread; }
 WEAK ULONG KeGetCurrentProcessorNumberEx(PPROCESSOR_NUMBER ProcNumber) { if (ProcNumber) memset(ProcNumber, 0, sizeof(*ProcNumber)); return 0; }
 WEAK ULONG KeQueryActiveProcessorCount(PKAFFINITY ActiveProcessors) { if (ActiveProcessors) *ActiveProcessors = 1; return (ULONG)KeNumberProcessors; }
 WEAK ULONG KeQueryActiveProcessorCountEx(USHORT GroupNumber) { (void)GroupNumber; return (ULONG)KeNumberProcessors; }
@@ -341,20 +415,20 @@ WEAK VOID KeEnterCriticalRegion(VOID) { }
 WEAK VOID KeLeaveCriticalRegion(VOID) { }
 WEAK VOID KeEnterGuardedRegion(VOID) { }
 WEAK VOID KeLeaveGuardedRegion(VOID) { }
-WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return HostIrql >= APC_LEVEL; }
+WEAK BOOLEAN KeAreAllApcsDisabled(VOID) { return KeGetCurrentIrql() >= APC_LEVEL; }
 WEAK BOOLEAN KeRegisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD Record, PKBUGCHECK_CALLBACK_ROUTINE Routine, PVOID Buffer, ULONG Length, PUCHAR Component) { Record->CallbackRoutine = Routine; Record->Buffer = Buffer; Record->Length = Length; Record->Component = Component; Record->State = 1; return TRUE; }
 WEAK BOOLEAN KeDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD Record) { BOOLEAN Was = Record->State == 1; Record->State = 0; return Was; }
-WEAK VOID KeInitializeGuardedMutex(PKGUARDED_MUTEX Mutex) { memset(Mutex, 0, sizeof(*Mutex)); Mutex->Count = FM_LOCK_BIT; }
-WEAK VOID KeAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) HostFail("guarded mutex %p acquired while held", (void *)Mutex); Mutex->Owner = KeGetCurrentThread(); }
-WEAK VOID KeReleaseGuardedMutex(PKGUARDED_MUTEX Mutex) { Mutex->Owner = NULL; if (__atomic_fetch_or(&Mutex->Count, FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT) HostFail("guarded mutex %p released while free", (void *)Mutex); }
-WEAK BOOLEAN KeTryToAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) return FALSE; Mutex->Owner = KeGetCurrentThread(); return TRUE; }
+WEAK VOID KeInitializeGuardedMutex(PKGUARDED_MUTEX Mutex) { memset(Mutex, 0, sizeof(*Mutex)); Mutex->Count = GM_LOCK_BIT; }
+WEAK VOID KeAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~GM_LOCK_BIT, __ATOMIC_SEQ_CST) & GM_LOCK_BIT)) HostFail("guarded mutex %p acquired while held", (void *)Mutex); Mutex->Owner = KeGetCurrentThread(); }
+WEAK VOID KeReleaseGuardedMutex(PKGUARDED_MUTEX Mutex) { Mutex->Owner = NULL; if (__atomic_fetch_or(&Mutex->Count, GM_LOCK_BIT, __ATOMIC_SEQ_CST) & GM_LOCK_BIT) HostFail("guarded mutex %p released while free", (void *)Mutex); }
+WEAK BOOLEAN KeTryToAcquireGuardedMutex(PKGUARDED_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~GM_LOCK_BIT, __ATOMIC_SEQ_CST) & GM_LOCK_BIT)) return FALSE; Mutex->Owner = KeGetCurrentThread(); return TRUE; }
 WEAK VOID KeAcquireGuardedMutexUnsafe(PKGUARDED_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); }
 WEAK VOID KeReleaseGuardedMutexUnsafe(PKGUARDED_MUTEX Mutex) { KeReleaseGuardedMutex(Mutex); }
-WEAK VOID ExAcquireFastMutex(PFAST_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); Mutex->OldIrql = KfRaiseIrql(APC_LEVEL); }
-WEAK VOID ExReleaseFastMutex(PFAST_MUTEX Mutex) { KIRQL Old = (KIRQL)Mutex->OldIrql; KeReleaseGuardedMutex(Mutex); KfLowerIrql(Old); }
-WEAK BOOLEAN ExTryToAcquireFastMutex(PFAST_MUTEX Mutex) { if (!KeTryToAcquireGuardedMutex(Mutex)) return FALSE; Mutex->OldIrql = KfRaiseIrql(APC_LEVEL); return TRUE; }
-WEAK VOID ExAcquireFastMutexUnsafe(PFAST_MUTEX Mutex) { KeAcquireGuardedMutex(Mutex); }
-WEAK VOID ExReleaseFastMutexUnsafe(PFAST_MUTEX Mutex) { KeReleaseGuardedMutex(Mutex); }
+WEAK VOID ExAcquireFastMutexUnsafe(PFAST_MUTEX Mutex) { if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) HostFail("fast mutex %p acquired while held", (void *)Mutex); Mutex->Owner = KeGetCurrentThread(); }
+WEAK VOID ExReleaseFastMutexUnsafe(PFAST_MUTEX Mutex) { Mutex->Owner = NULL; if (__atomic_fetch_or(&Mutex->Count, FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT) HostFail("fast mutex %p released while free", (void *)Mutex); }
+WEAK VOID ExAcquireFastMutex(PFAST_MUTEX Mutex) { KIRQL Old = KfRaiseIrql(APC_LEVEL); ExAcquireFastMutexUnsafe(Mutex); Mutex->OldIrql = Old; }
+WEAK VOID ExReleaseFastMutex(PFAST_MUTEX Mutex) { KIRQL Old = (KIRQL)Mutex->OldIrql; ExReleaseFastMutexUnsafe(Mutex); KeLowerIrql(Old); }
+WEAK BOOLEAN ExTryToAcquireFastMutex(PFAST_MUTEX Mutex) { KIRQL Old; if (!(__atomic_fetch_and(&Mutex->Count, ~FM_LOCK_BIT, __ATOMIC_SEQ_CST) & FM_LOCK_BIT)) return FALSE; Mutex->Owner = KeGetCurrentThread(); Old = KfRaiseIrql(APC_LEVEL); Mutex->OldIrql = Old; return TRUE; }
 
 /* Pool: the C heap; HostPoolFailAfter makes the n-th later allocation fail */
 LONG HostPoolFailAfter = -1;
@@ -388,7 +462,6 @@ WEAK PVOID ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG
 }
 WEAK PVOID ExAllocatePoolWithQuotaTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
 WEAK PVOID ExAllocatePoolWithTagPriority(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, EX_POOL_PRIORITY Priority) { (void)Priority; return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
-WEAK PVOID ExAllocatePoolUninitialized(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
 WEAK PVOID ExAllocatePool2(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag)
 {
     PVOID Block = ExAllocatePoolWithTag(NonPagedPool, NumberOfBytes, Tag);
@@ -396,7 +469,7 @@ WEAK PVOID ExAllocatePool2(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag)
         memset(Block, 0, NumberOfBytes);
     return Block;
 }
-WEAK PVOID ExAllocatePool3(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag, PVOID ExtendedParameters, ULONG Count) { (void)ExtendedParameters; (void)Count; return ExAllocatePool2(Flags, NumberOfBytes, Tag); }
+WEAK PVOID ExAllocatePool3(POOL_FLAGS Flags, SIZE_T NumberOfBytes, ULONG Tag, PCPOOL_EXTENDED_PARAMETER ExtendedParameters, ULONG Count) { (void)ExtendedParameters; (void)Count; return ExAllocatePool2(Flags, NumberOfBytes, Tag); }
 WEAK VOID ExFreePool(PVOID P)
 {
     if (!P)
@@ -404,14 +477,26 @@ WEAK VOID ExFreePool(PVOID P)
     HostPoolFrees++;
     free(P);
 }
-WEAK VOID ExInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { (void)Allocate; (void)Free; (void)Flags; L->Type = NonPagedPool; L->Size = Size; L->Tag = Tag; L->Depth = Depth; }
+static PVOID NTAPI HostLookasideAllocate(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, Tag); }
+static VOID NTAPI HostLookasideFree(PVOID Buffer) { ExFreePool(Buffer); }
+/* A list of depth 0 that never caches: every allocation goes to the pool, so leaks and failures show */
+WEAK VOID ExInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth)
+{
+    (void)Flags;
+    (void)Depth;
+    memset(L, 0, sizeof(*L));
+    InitializeSListHead(&L->L.ListHead);
+    L->L.Type = NonPagedPool;
+    L->L.Size = (ULONG)Size;
+    L->L.Tag = Tag;
+    L->L.Depth = 0;
+    L->L.MaximumDepth = 0;
+    L->L.Allocate = Allocate ? Allocate : HostLookasideAllocate;
+    L->L.Free = Free ? Free : HostLookasideFree;
+}
 WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { (void)L; }
-WEAK PVOID ExAllocateFromNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { return ExAllocatePoolWithTag(L->Type, L->Size, L->Tag); }
-WEAK VOID ExFreeToNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PVOID Entry) { (void)L; ExFreePool(Entry); }
-WEAK VOID ExInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { ExInitializeNPagedLookasideList(L, Allocate, Free, Flags, Size, Tag, Depth); L->Type = PagedPool; }
+WEAK VOID ExInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { ExInitializeNPagedLookasideList((PNPAGED_LOOKASIDE_LIST)L, Allocate, Free, Flags, Size, Tag, Depth); L->L.Type = PagedPool; }
 WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { (void)L; }
-WEAK PVOID ExAllocateFromPagedLookasideList(PPAGED_LOOKASIDE_LIST L) { return ExAllocatePoolWithTag(L->Type, L->Size, L->Tag); }
-WEAK VOID ExFreeToPagedLookasideList(PPAGED_LOOKASIDE_LIST L, PVOID Entry) { (void)L; ExFreePool(Entry); }
 
 /* Executive resources, push locks and rundown protection: counts only */
 WEAK NTSTATUS ExInitializeResourceLite(PERESOURCE Resource) { memset(Resource, 0, sizeof(*Resource)); return STATUS_SUCCESS; }
@@ -463,11 +548,14 @@ WEAK PVOID ExEnterCriticalRegionAndAcquireResourceExclusive(PERESOURCE Resource)
 WEAK PVOID ExEnterCriticalRegionAndAcquireResourceShared(PERESOURCE Resource) { ExAcquireResourceSharedLite(Resource, TRUE); return NULL; }
 WEAK VOID ExReleaseResourceAndLeaveCriticalRegion(PERESOURCE Resource) { ExReleaseResourceLite(Resource); }
 WEAK VOID ExConvertExclusiveToSharedLite(PERESOURCE Resource) { Resource->Flag &= ~0x80; Resource->ActiveEntries = (ULONG)Resource->ActiveCount; }
-WEAK VOID ExAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { if (PushLock->Value) HostFail("exclusive push lock %p acquire would block", (void *)PushLock); PushLock->Value = 1; }
-WEAK VOID ExAcquirePushLockShared(PEX_PUSH_LOCK PushLock) { if (PushLock->Value & 1) HostFail("shared push lock %p acquire would block", (void *)PushLock); PushLock->Value += 0x10; }
-WEAK VOID ExReleasePushLockExclusive(PEX_PUSH_LOCK PushLock) { if (PushLock->Value != 1) HostFail("push lock %p released while not held exclusive", (void *)PushLock); PushLock->Value = 0; }
-WEAK VOID ExReleasePushLockShared(PEX_PUSH_LOCK PushLock) { if (PushLock->Value < 0x10) HostFail("push lock %p released while not held shared", (void *)PushLock); PushLock->Value -= 0x10; }
-WEAK VOID ExReleasePushLock(PEX_PUSH_LOCK PushLock) { if (PushLock->Value == 1) PushLock->Value = 0; else ExReleasePushLockShared(PushLock); }
+/* A push lock is a word here: 1 held exclusive, a multiple of 0x10 held shared */
+WEAK VOID ExInitializePushLock(PEX_PUSH_LOCK PushLock) { *PushLock = 0; }
+WEAK VOID ExAcquirePushLockExclusiveEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock) HostFail("exclusive push lock %p acquire would block", (void *)PushLock); *PushLock = 1; }
+WEAK VOID ExAcquirePushLockSharedEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock & 1) HostFail("shared push lock %p acquire would block", (void *)PushLock); *PushLock += 0x10; }
+WEAK BOOLEAN ExTryAcquirePushLockExclusiveEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock) return FALSE; *PushLock = 1; return TRUE; }
+WEAK BOOLEAN ExTryAcquirePushLockSharedEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock & 1) return FALSE; *PushLock += 0x10; return TRUE; }
+WEAK VOID ExReleasePushLockExclusiveEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock != 1) HostFail("push lock %p released while not held exclusive", (void *)PushLock); *PushLock = 0; }
+WEAK VOID ExReleasePushLockSharedEx(PEX_PUSH_LOCK PushLock, ULONG Flags) { (void)Flags; if (*PushLock < 0x10) HostFail("push lock %p released while not held shared", (void *)PushLock); *PushLock -= 0x10; }
 WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & 1) return FALSE; RunRef->Count += 2; return TRUE; }
 WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
 WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
@@ -703,7 +791,7 @@ WEAK BOOLEAN IoCancelIrp(PIRP Irp)
     IoReleaseCancelSpinLock(Irql);
     return FALSE;
 }
-WEAK NTSTATUS IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+WEAK BOOLEAN IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     NTSTATUS Status;
     IoCopyCurrentIrpStackLocationToNext(Irp);
@@ -902,7 +990,8 @@ WEAK VOID ObDereferenceObjectDeferDelete(PVOID Object) { ObfDereferenceObject(Ob
 WEAK VOID ObDereferenceObjectDeferDeleteWithTag(PVOID Object, ULONG Tag) { (void)Tag; ObfDereferenceObject(Object); }
 WEAK BOOLEAN ObReferenceObjectSafe(PVOID Object) { ObfReferenceObject(Object); return TRUE; }
 
-WEAK PEPROCESS IoGetCurrentProcess(VOID) { return (PEPROCESS)&HostThread; }
+static _Thread_local ULONG64 HostProcessObject[0x400];
+WEAK PEPROCESS IoGetCurrentProcess(VOID) { return (PEPROCESS)HostProcessObject; }
 WEAK HANDLE PsGetCurrentProcessId(VOID) { return (HANDLE)(ULONG_PTR)4; }
 WEAK HANDLE PsGetCurrentThreadId(VOID) { return (HANDLE)(ULONG_PTR)8; }
 WEAK BOOLEAN PsIsSystemThread(PETHREAD Thread) { (void)Thread; return TRUE; }
@@ -910,14 +999,14 @@ WEAK BOOLEAN PsIsSystemThread(PETHREAD Thread) { (void)Thread; return TRUE; }
 /* Strings */
 WEAK VOID RtlInitUnicodeString(PUNICODE_STRING Destination, PCWSTR Source)
 {
-    SIZE_T Length = Source ? HostWcslen(Source) * sizeof(WCHAR) : 0;
+    SIZE_T Length = Source ? wcslen(Source) * sizeof(WCHAR) : 0;
     Destination->Buffer = (PWSTR)Source;
     Destination->Length = (USHORT)Length;
     Destination->MaximumLength = Source ? (USHORT)(Length + sizeof(WCHAR)) : 0;
 }
 WEAK NTSTATUS RtlInitUnicodeStringEx(PUNICODE_STRING Destination, PCWSTR Source)
 {
-    if (Source && HostWcslen(Source) * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
+    if (Source && wcslen(Source) * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
         return STATUS_NAME_TOO_LONG;
     RtlInitUnicodeString(Destination, Source);
     return STATUS_SUCCESS;
@@ -983,8 +1072,8 @@ WEAK NTSTATUS RtlAppendStringToString(PSTRING Destination, const STRING *Source)
     Destination->Length += Source->Length;
     return STATUS_SUCCESS;
 }
-WEAK WCHAR RtlUpcaseUnicodeChar(WCHAR c) { return HostTowupper(c); }
-WEAK WCHAR RtlDowncaseUnicodeChar(WCHAR c) { return HostTowlower(c); }
+WEAK WCHAR RtlUpcaseUnicodeChar(WCHAR c) { return HostUpcase(c); }
+WEAK WCHAR RtlDowncaseUnicodeChar(WCHAR c) { return HostDowncase(c); }
 WEAK CHAR RtlUpperChar(CHAR c) { return (CHAR)((c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c); }
 WEAK LONG RtlCompareUnicodeString(PCUNICODE_STRING s1, PCUNICODE_STRING s2, BOOLEAN CaseInSensitive)
 {
@@ -994,8 +1083,8 @@ WEAK LONG RtlCompareUnicodeString(PCUNICODE_STRING s1, PCUNICODE_STRING s2, BOOL
         WCHAR a = s1->Buffer[i], b = s2->Buffer[i];
         if (CaseInSensitive)
         {
-            a = HostTowupper(a);
-            b = HostTowupper(b);
+            a = HostUpcase(a);
+            b = HostUpcase(b);
         }
         if (a != b)
             return (LONG)a - (LONG)b;
@@ -1044,7 +1133,7 @@ WEAK NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING Destination, PCUNICODE_STRI
         return STATUS_BUFFER_OVERFLOW;
     }
     for (i = 0; i < Source->Length / sizeof(WCHAR); i++)
-        Destination->Buffer[i] = HostTowupper(Source->Buffer[i]);
+        Destination->Buffer[i] = HostUpcase(Source->Buffer[i]);
     Destination->Length = Source->Length;
     return STATUS_SUCCESS;
 }
@@ -1054,7 +1143,7 @@ WEAK NTSTATUS RtlDowncaseUnicodeString(PUNICODE_STRING Destination, PCUNICODE_ST
     NTSTATUS Status = RtlUpcaseUnicodeString(Destination, Source, Allocate);
     if (NT_SUCCESS(Status))
         for (i = 0; i < Source->Length / sizeof(WCHAR); i++)
-            Destination->Buffer[i] = HostTowlower(Source->Buffer[i]);
+            Destination->Buffer[i] = HostDowncase(Source->Buffer[i]);
     return Status;
 }
 WEAK NTSTATUS RtlAnsiStringToUnicodeString(PUNICODE_STRING Destination, PCANSI_STRING Source, BOOLEAN Allocate)
@@ -1098,14 +1187,14 @@ WEAK NTSTATUS RtlUnicodeStringToAnsiString(PANSI_STRING Destination, PCUNICODE_S
     Destination->Length = Length;
     return STATUS_SUCCESS;
 }
-WEAK NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING Destination, PCOEM_STRING Source, BOOLEAN Allocate) { return RtlAnsiStringToUnicodeString(Destination, Source, Allocate); }
+WEAK NTSTATUS RtlOemStringToUnicodeString(PUNICODE_STRING Destination, PCOEM_STRING Source, BOOLEAN Allocate) { return RtlAnsiStringToUnicodeString(Destination, (PCANSI_STRING)Source, Allocate); }
 WEAK NTSTATUS RtlUnicodeStringToOemString(POEM_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate) { return RtlUnicodeStringToAnsiString(Destination, Source, Allocate); }
 WEAK VOID RtlFreeUnicodeString(PUNICODE_STRING String) { if (String->Buffer) ExFreePool(String->Buffer); String->Buffer = NULL; String->Length = String->MaximumLength = 0; }
 WEAK VOID RtlFreeAnsiString(PANSI_STRING String) { if (String->Buffer) ExFreePool(String->Buffer); String->Buffer = NULL; String->Length = String->MaximumLength = 0; }
 WEAK VOID RtlFreeOemString(POEM_STRING String) { RtlFreeAnsiString(String); }
 WEAK BOOLEAN RtlCreateUnicodeString(PUNICODE_STRING Destination, PCWSTR Source)
 {
-    SIZE_T Size = (HostWcslen(Source) + 1) * sizeof(WCHAR);
+    SIZE_T Size = (wcslen(Source) + 1) * sizeof(WCHAR);
     Destination->Buffer = ExAllocatePoolWithTag(PagedPool, Size, 'rtsU');
     if (!Destination->Buffer)
         return FALSE;
@@ -1226,12 +1315,6 @@ WEAK SIZE_T RtlCompareMemoryUlong(PVOID Source, SIZE_T Length, ULONG Pattern)
         ;
     return i;
 }
-WEAK VOID RtlFillMemoryUlong(PVOID Destination, SIZE_T Length, ULONG Pattern)
-{
-    SIZE_T i;
-    for (i = 0; i < Length / sizeof(ULONG); i++)
-        ((PULONG)Destination)[i] = Pattern;
-}
 WEAK NTSTATUS RtlStringFromGUID(REFGUID Guid, PUNICODE_STRING GuidString)
 {
     CHAR Buffer[40];
@@ -1296,40 +1379,36 @@ WEAK NTSTATUS RtlSizeTToULong(SIZE_T a, PULONG r) { if (a > MAXULONG) { *r = MAX
 WEAK NTSTATUS RtlULongToUShort(ULONG a, PUSHORT r) { if (a > MAXUSHORT) { *r = MAXUSHORT; return STATUS_INTEGER_OVERFLOW; } *r = (USHORT)a; return STATUS_SUCCESS; }
 WEAK NTSTATUS RtlULongPtrAdd(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__builtin_add_overflow(a, b, r)) { *r = MAXULONG_PTR; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
 WEAK NTSTATUS RtlULongPtrMult(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXULONG_PTR; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
-WEAK LARGE_INTEGER RtlConvertLongToLargeInteger(LONG v) { LARGE_INTEGER r; r.QuadPart = v; return r; }
-WEAK LARGE_INTEGER RtlConvertUlongToLargeInteger(ULONG v) { LARGE_INTEGER r; r.QuadPart = v; return r; }
 
-/* Registers and ports are plain memory on the host */
-WEAK UCHAR READ_PORT_UCHAR(PUCHAR Port) { return *(volatile UCHAR *)Port; }
-WEAK USHORT READ_PORT_USHORT(PUSHORT Port) { return *(volatile USHORT *)Port; }
-WEAK ULONG READ_PORT_ULONG(PULONG Port) { return *(volatile ULONG *)Port; }
-WEAK VOID WRITE_PORT_UCHAR(PUCHAR Port, UCHAR Value) { *(volatile UCHAR *)Port = Value; }
-WEAK VOID WRITE_PORT_USHORT(PUSHORT Port, USHORT Value) { *(volatile USHORT *)Port = Value; }
-WEAK VOID WRITE_PORT_ULONG(PULONG Port, ULONG Value) { *(volatile ULONG *)Port = Value; }
-WEAK UCHAR READ_REGISTER_UCHAR(volatile UCHAR *Register) { return *Register; }
-WEAK USHORT READ_REGISTER_USHORT(volatile USHORT *Register) { return *Register; }
-WEAK ULONG READ_REGISTER_ULONG(volatile ULONG *Register) { return *Register; }
-WEAK ULONG64 READ_REGISTER_ULONG64(volatile ULONG64 *Register) { return *Register; }
-WEAK VOID WRITE_REGISTER_UCHAR(volatile UCHAR *Register, UCHAR Value) { *Register = Value; }
-WEAK VOID WRITE_REGISTER_USHORT(volatile USHORT *Register, USHORT Value) { *Register = Value; }
-WEAK VOID WRITE_REGISTER_ULONG(volatile ULONG *Register, ULONG Value) { *Register = Value; }
-WEAK VOID WRITE_REGISTER_ULONG64(volatile ULONG64 *Register, ULONG64 Value) { *Register = Value; }
+/* Port I/O: a test that drives a device replaces these */
+WEAK UCHAR __inbyte(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
+WEAK USHORT __inword(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
+WEAK ULONG __indword(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
+WEAK VOID __outbyte(USHORT Port, UCHAR Data) { (void)Data; HostFail("out to port %#x", Port); }
+WEAK VOID __outword(USHORT Port, USHORT Data) { (void)Data; HostFail("out to port %#x", Port); }
+WEAK VOID __outdword(USHORT Port, ULONG Data) { (void)Data; HostFail("out to port %#x", Port); }
+WEAK VOID __inbytestring(USHORT Port, UCHAR *Buffer, ULONG Count) { while (Count--) *Buffer++ = __inbyte(Port); }
+WEAK VOID __inwordstring(USHORT Port, USHORT *Buffer, ULONG Count) { while (Count--) *Buffer++ = __inword(Port); }
+WEAK VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count) { while (Count--) *Buffer++ = __indword(Port); }
+WEAK VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count) { while (Count--) __outbyte(Port, *Buffer++); }
+WEAK VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count) { while (Count--) __outword(Port, *Buffer++); }
+WEAK VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count) { while (Count--) __outdword(Port, *Buffer++); }
 
 /* Wide strings with a 16-bit wchar_t */
-size_t HostWcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
-WCHAR HostTowupper(WCHAR c) { return (WCHAR)((c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c); }
-WCHAR HostTowlower(WCHAR c) { return (WCHAR)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c); }
-int HostWcscmp(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) { a++; b++; } return (int)*a - (int)*b; }
-int HostWcsncmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { if (*a != *b || !*a) return (int)*a - (int)*b; } return 0; }
-int HostWcsicmp(const WCHAR *a, const WCHAR *b) { while (*a && HostTowupper(*a) == HostTowupper(*b)) { a++; b++; } return (int)HostTowupper(*a) - (int)HostTowupper(*b); }
-int HostWcsnicmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { WCHAR x = HostTowupper(*a), y = HostTowupper(*b); if (x != y || !x) return (int)x - (int)y; } return 0; }
-WCHAR *HostWcscpy(WCHAR *d, const WCHAR *s) { WCHAR *r = d; do { *d++ = *s; } while (*s++); return r; }
-WCHAR *HostWcsncpy(WCHAR *d, const WCHAR *s, size_t n) { size_t i; for (i = 0; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; return d; }
-WCHAR *HostWcscat(WCHAR *d, const WCHAR *s) { HostWcscpy(d + HostWcslen(d), s); return d; }
-WCHAR *HostWcschr(const WCHAR *s, WCHAR c) { for (;; s++) { if (*s == c) return (WCHAR *)s; if (!*s) return NULL; } }
-WCHAR *HostWcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { if (*s == c) r = s; if (!*s) return (WCHAR *)r; } }
-WCHAR *HostWcsstr(const WCHAR *s, const WCHAR *n) { size_t l = HostWcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!HostWcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
-int HostVsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
+size_t wcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
+static WCHAR HostUpcase(WCHAR c) { return (WCHAR)((c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c); }
+static WCHAR HostDowncase(WCHAR c) { return (WCHAR)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c); }
+int wcscmp(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) { a++; b++; } return (int)*a - (int)*b; }
+int wcsncmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { if (*a != *b || !*a) return (int)*a - (int)*b; } return 0; }
+int _wcsicmp(const WCHAR *a, const WCHAR *b) { while (*a && HostUpcase(*a) == HostUpcase(*b)) { a++; b++; } return (int)HostUpcase(*a) - (int)HostUpcase(*b); }
+int _wcsnicmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { WCHAR x = HostUpcase(*a), y = HostUpcase(*b); if (x != y || !x) return (int)x - (int)y; } return 0; }
+WCHAR *wcscpy(WCHAR *d, const WCHAR *s) { WCHAR *r = d; do { *d++ = *s; } while (*s++); return r; }
+WCHAR *wcsncpy(WCHAR *d, const WCHAR *s, size_t n) { size_t i; for (i = 0; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; return d; }
+WCHAR *wcscat(WCHAR *d, const WCHAR *s) { wcscpy(d + wcslen(d), s); return d; }
+WCHAR *wcschr(const WCHAR *s, WCHAR c) { for (;; s++) { if (*s == c) return (WCHAR *)s; if (!*s) return NULL; } }
+WCHAR *wcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { if (*s == c) r = s; if (!*s) return (WCHAR *)r; } }
+WCHAR *wcsstr(const WCHAR *s, const WCHAR *n) { size_t l = wcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!wcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
+int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
 {
     /* Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
@@ -1434,7 +1513,7 @@ int HostVsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arg
                     W = va_arg(Arguments, const WCHAR *);
                     if (!W)
                         W = L"(null)";
-                    Length = HostWcslen(W);
+                    Length = wcslen(W);
                 }
                 else
                 {
@@ -1478,7 +1557,7 @@ int HostVsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arg
                 break;
             }
             default:
-                HostFail("HostVsnwprintf: unsupported conversion %c", (char)*Format);
+                HostFail("_vsnwprintf: unsupported conversion %c", (char)*Format);
         }
         if (*Format)
             Format++;
@@ -1488,8 +1567,8 @@ int HostVsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arg
     return Out < Count ? (int)Out : -1;
 #undef HOST_PUT
 }
-int HostSnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = HostVsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
-int HostSwprintf(WCHAR *Buffer, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = HostVsnwprintf(Buffer, 0x10000, Format, ap); va_end(ap); return n; }
+int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
+int _swprintf(WCHAR *Buffer, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, 0x10000, Format, ap); va_end(ap); return n; }
 ULONG HostChecks, HostCheckFailures;
 
 /* An IRP as a dispatch routine receives it: its first stack location is current */
@@ -1508,3 +1587,21 @@ PIRP HostAllocateIrp(CCHAR StackSize)
     return Irp;
 }
 WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredStartIo, BOOLEAN NonCancelable) { (void)DeviceObject; (void)DeferredStartIo; (void)NonCancelable; }
+
+/* The Microsoft C library names the host C library lacks */
+int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
+int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
+int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
+WCHAR *_wcsupr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostUpcase(*p); return s; }
+WCHAR *_wcslwr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostDowncase(*p); return s; }
+
+/* amd64 exports these under their plain names; x86 macros map them to the f variants above */
+WEAK PLIST_ENTRY ExInterlockedInsertTailList(PLIST_ENTRY ListHead, PLIST_ENTRY Entry, PKSPIN_LOCK Lock) { return ExfInterlockedInsertTailList(ListHead, Entry, Lock); }
+WEAK PLIST_ENTRY ExInterlockedInsertHeadList(PLIST_ENTRY ListHead, PLIST_ENTRY Entry, PKSPIN_LOCK Lock) { return ExfInterlockedInsertHeadList(ListHead, Entry, Lock); }
+WEAK PLIST_ENTRY ExInterlockedRemoveHeadList(PLIST_ENTRY ListHead, PKSPIN_LOCK Lock) { return ExfInterlockedRemoveHeadList(ListHead, Lock); }
+
+/* Wrappers over the routines a test usually replaces, so replacing those catches every path */
+WEAK VOID ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; ExFreePool(P); }
+WEAK PVOID ExAllocatePool(POOL_TYPE PoolType, SIZE_T NumberOfBytes) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, 'enoN'); }
+WEAK PVOID ExAllocatePoolWithQuota(POOL_TYPE PoolType, SIZE_T NumberOfBytes) { return ExAllocatePoolWithTag(PoolType, NumberOfBytes, 'enoN'); }

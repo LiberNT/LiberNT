@@ -58,10 +58,10 @@ VOID i8042ReleaseInterrupt(PPORT_DEVICE_EXTENSION DeviceExtension, PI8042_INTERR
 /* The timer is queued (Reserved1) and signalled (SignalState); arming it can race with a reset that ends */
 BOOLEAN KeCancelTimer(PKTIMER Timer)
 {
-    BOOLEAN Was = Timer->Header.Reserved1 != 0;
+    BOOLEAN Was = Timer->Header.Inserted != 0;
     HOST_CHECK(TimerHeld && !LockHeld);
     CancelCalls++;
-    Timer->Header.Reserved1 = 0;
+    Timer->Header.Inserted = 0;
     return Was;
 }
 
@@ -69,7 +69,7 @@ BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER DueTime, PKDPC Dpc)
 {
     (void)DueTime;
     (void)Dpc;
-    Timer->Header.Reserved1 = 1;
+    Timer->Header.Inserted = 1;
     Timer->Header.SignalState = 0;
     if (InjectCancel)
     {
@@ -120,10 +120,10 @@ int main(void)
     i8042DpcRoutineMouseTimeout(NULL, &Device, NULL, NULL);
     HOST_CHECK(Port.Flags & MOUSE_PRESENT);
     i8042MouDpcRoutine(NULL, &Device, NULL, NULL);
-    HOST_CHECK_MSG(Timer->Header.Reserved1 && !Timer->Header.SignalState, "expired timer was not rearmed for the new reset");
+    HOST_CHECK_MSG(Timer->Header.Inserted && !Timer->Header.SignalState, "expired timer was not rearmed for the new reset");
     i8042DpcRoutineMouseTimeout(NULL, &Device, NULL, NULL);
     HOST_CHECK(Port.Flags & MOUSE_PRESENT);
-    Timer->Header.Reserved1 = 0;
+    Timer->Header.Inserted = 0;
     Timer->Header.SignalState = 1;
     i8042DpcRoutineMouseTimeout(NULL, &Device, NULL, NULL);
     HOST_CHECK(!(Port.Flags & MOUSE_PRESENT));
@@ -152,20 +152,20 @@ int main(void)
     i8042DpcRoutineMouseTimeout(NULL, &Device, NULL, NULL);
     HOST_CHECK(Port.Flags & MOUSE_PRESENT);
     i8042MouDpcRoutine(NULL, &Device, NULL, NULL);
-    HOST_CHECK(Device.MouseTimeoutState == NoChange && !Timer->Header.Reserved1);
+    HOST_CHECK(Device.MouseTimeoutState == NoChange && !Timer->Header.Inserted);
     HOST_CHECK(Delivered == 1 && Device.MouseInBuffer == 0);
 
     /* A stopped timer stays stopped */
-    Timer->Header.Reserved1 = 1;
+    Timer->Header.Inserted = 1;
     i8042StopMouseTimer(&Device, TRUE);
-    HOST_CHECK(Device.Common.MouseTimerStopping && !Timer->Header.Reserved1);
+    HOST_CHECK(Device.Common.MouseTimerStopping && !Timer->Header.Inserted);
     Timer->Header.SignalState = 1;
     i8042DpcRoutineMouseTimeout(NULL, &Device, NULL, NULL);
     HOST_CHECK(Port.Flags & MOUSE_PRESENT);
     Device.MouseState = MouseResetting;
     Device.MouseTimeoutState = TimeoutStart;
     i8042MouDpcRoutine(NULL, &Device, NULL, NULL);
-    HOST_CHECK(!Timer->Header.Reserved1);
+    HOST_CHECK(!Timer->Header.Inserted);
     Calls = CancelCalls;
     i8042StopMouseTimer(&Device, FALSE);
     HOST_CHECK(CancelCalls == Calls);
