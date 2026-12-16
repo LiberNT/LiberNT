@@ -2038,7 +2038,7 @@ DxgkPresentApplyPendingModeChange(
     return Status;
 }
 
-BOOLEAN
+NTSTATUS
 DxgkpGetSourceScanoutSize(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
@@ -2047,30 +2047,30 @@ DxgkpGetSourceScanoutSize(
     _Out_ PULONG Height)
 {
     D3DKMT_CURRENTDISPLAYMODE Current;
+    BOOLEAN DesktopSource;
+    BOOLEAN SourceSizeKnown = FALSE;
+    ULONG SourceWidth = 0;
+    ULONG SourceHeight = 0;
 
     PAGED_CODE();
     ASSERT(Adapter != NULL);
-    *Width = 0;
-    *Height = 0;
-    if (VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId)
+    ASSERT(Width != NULL);
+    ASSERT(Height != NULL);
+    DesktopSource = VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId;
+    if (!DesktopSource && CompositorGeneration != 0)
     {
-        *Width = Adapter->CommittedWidth;
-        *Height = Adapter->CommittedHeight;
+        SourceSizeKnown = DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &SourceWidth, &SourceHeight);
     }
-    else if (CompositorGeneration != 0)
-    {
-        return DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, Width, Height);
-    }
-    else
+    else if (!DesktopSource)
     {
         RtlZeroMemory(&Current, sizeof(Current));
         Current.VidPnSourceId = VidPnSourceId;
-        if (!NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current)))
-            return FALSE;
-        *Width = Current.DisplayMode.Width;
-        *Height = Current.DisplayMode.Height;
+        SourceSizeKnown = NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current));
+        SourceWidth = Current.DisplayMode.Width;
+        SourceHeight = Current.DisplayMode.Height;
     }
-    return *Width != 0 && *Height != 0;
+    return DxgkPresentCoreScanoutSize(DesktopSource, CompositorGeneration != 0, Adapter->CommittedWidth, Adapter->CommittedHeight,
+                                      SourceSizeKnown, SourceWidth, SourceHeight, Width, Height);
 }
 
 NTSTATUS
@@ -2106,13 +2106,9 @@ DxgkpProgramSharedPrimaryScanout(
     }
 
     /* The lease below rejects a generation that no longer owns the source, so this size is that generation's */
-    if (!DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight))
-    {
-        if (VidPnSourceId != Adapter->SharedPrimaryVidPnSourceId && CompositorGeneration != 0)
-            return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
-        PlaneWidth = Adapter->CommittedWidth;
-        PlaneHeight = Adapter->CommittedHeight;
-    }
+    Status = DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = DxgkVidPnAcquireScanoutLease(Adapter, Device, VidPnSourceId, Window, CompositorGeneration, &Program);
     if (!NT_SUCCESS(Status) || !Program)
@@ -6159,7 +6155,7 @@ DxgkpMmioPostComposition(
 
     PAGED_CODE();
     RtlZeroMemory(PostComposition, sizeof(*PostComposition));
-    if (!DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &ModeWidth, &ModeHeight))
+    if (!NT_SUCCESS(DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &ModeWidth, &ModeHeight)))
         return NULL;
     if (!DxgkPresentCorePostCompositionRects(ModeWidth, ModeHeight, &PostComposition->SrcRect, &PostComposition->DstRect))
         return NULL;
