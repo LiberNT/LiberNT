@@ -422,12 +422,13 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     ICONINFO Info;
     BITMAP bm;
     BITMAPINFO bi;
-    HBITMAP hbmColor, hbmMask, hbmMask32;
-    HDC hdcScreen, hdc;
+    HBITMAP hbmColor, hbmMask = NULL, hbmMask32;
+    HDC hdc;
     HGDIOBJ hOld;
-    HICON hCentred;
+    HICON hCentred = NULL;
     PULONG pColor = NULL, pMask = NULL;
     SIZE_T PixelCount;
+    BOOL Drawn;
 
     if (!hIcon || !ImageList_GetIconSize(himl, &cxSlot, &cySlot))
         return NULL;
@@ -459,10 +460,7 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
 
-    hdcScreen = GetDC(NULL);
-    hbmColor = CreateDIBSection(hdcScreen, &bi, DIB_RGB_COLORS, (PVOID *)&pColor, NULL, 0);
-    if (hdcScreen)
-        ReleaseDC(NULL, hdcScreen);
+    hbmColor = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (PVOID *)&pColor, NULL, 0);
     if (!hbmColor || !pColor)
     {
         if (hbmColor)
@@ -477,45 +475,52 @@ TrayCentreIcon(_In_ HIMAGELIST himl, _In_ HICON hIcon)
         return NULL;
     }
 
+    ZeroMemory(pColor, PixelCount * sizeof(*pColor));
     hOld = SelectObject(hdc, hbmColor);
-    DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_NORMAL);
+    if (!hOld)
+        goto cleanup;
+    Drawn = DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_IMAGE);
     SelectObject(hdc, hOld);
+    if (!Drawn)
+        goto cleanup;
 
     hbmMask = CreateBitmap(cxSlot, cySlot, 1, 1, NULL);
     if (!hbmMask)
-    {
-        DeleteDC(hdc);
-        DeleteObject(hbmColor);
-        return NULL;
-    }
+        goto cleanup;
 
     hOld = SelectObject(hdc, hbmMask);
-    PatBlt(hdc, 0, 0, cxSlot, cySlot, WHITENESS);
-    DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_MASK);
+    if (!hOld)
+        goto cleanup;
+    Drawn = PatBlt(hdc, 0, 0, cxSlot, cySlot, WHITENESS) &&
+            DrawIconEx(hdc, ox, oy, hIcon, cxIcon, cyIcon, 0, NULL, DI_MASK);
     SelectObject(hdc, hOld);
-    GdiFlush();
+    if (!Drawn || !GdiFlush())
+        goto cleanup;
 
     if (!TrayIconBufferHasAlpha(pColor, PixelCount))
     {
         hbmMask32 = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (PVOID *)&pMask, NULL, 0);
-        if (hbmMask32 && pMask)
-        {
-            if (GetDIBits(hdc, hbmMask, 0, cySlot, pMask, &bi, DIB_RGB_COLORS) == cySlot)
-                TrayIconApplyMaskToAlpha(pColor, pMask, PixelCount);
-        }
+        Drawn = hbmMask32 && pMask &&
+                GetDIBits(hdc, hbmMask, 0, cySlot, pMask, &bi, DIB_RGB_COLORS) == cySlot;
+        if (Drawn)
+            Drawn = TrayIconApplyMaskToAlpha(pColor, pMask, PixelCount);
         if (hbmMask32)
             DeleteObject(hbmMask32);
+        if (!Drawn)
+            goto cleanup;
     }
-
-    DeleteDC(hdc);
 
     ZeroMemory(&Info, sizeof(Info));
     Info.fIcon = TRUE;
     Info.hbmColor = hbmColor;
     Info.hbmMask = hbmMask;
     hCentred = CreateIconIndirect(&Info);
+
+cleanup:
+    DeleteDC(hdc);
     DeleteObject(hbmColor);
-    DeleteObject(hbmMask);
+    if (hbmMask)
+        DeleteObject(hbmMask);
     return hCentred;
 }
 

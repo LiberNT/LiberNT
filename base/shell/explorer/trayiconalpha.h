@@ -22,7 +22,7 @@ TrayIconBufferHasAlpha(
     return FALSE;
 }
 
-static __inline VOID
+static __inline BOOL
 TrayIconApplyMaskToAlpha(
     _Inout_updates_(PixelCount) ULONG *ColorPixels,
     _In_reads_(PixelCount) const ULONG *MaskPixels,
@@ -30,8 +30,16 @@ TrayIconApplyMaskToAlpha(
 {
     SIZE_T i;
 
-    if (!ColorPixels || !MaskPixels || TrayIconBufferHasAlpha(ColorPixels, PixelCount))
-        return;
+    if (!ColorPixels || !MaskPixels)
+        return FALSE;
+    if (TrayIconBufferHasAlpha(ColorPixels, PixelCount))
+        return TRUE;
+
+    for (i = 0; i < PixelCount; i++)
+    {
+        if ((MaskPixels[i] & 0x00FFFFFF) && (ColorPixels[i] & 0x00FFFFFF))
+            return FALSE;
+    }
 
     for (i = 0; i < PixelCount; i++)
     {
@@ -40,4 +48,5 @@ TrayIconApplyMaskToAlpha(
         else
             ColorPixels[i] = 0;
     }
+    return TRUE;
 }

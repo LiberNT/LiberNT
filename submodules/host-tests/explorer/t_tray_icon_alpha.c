@@ -35,25 +35,29 @@ Check(int Condition, const char *Message)
 
 int main(void)
 {
-    /* Non-alpha icon (like kbswitch): border mask=white (transparent), center mask=black (opaque) */
-    ULONG NonAlphaColor[4] = { 0x00112233, 0x000071E0, 0x00FFFFFF, 0x00445566 };
+    ULONG NonAlphaColor[4] = { 0, 0x000071E0, 0x00FFFFFF, 0 };
     ULONG NonAlphaMask[4]  = { 0x00FFFFFF, 0x00000000, 0x00000000, 0x00FFFFFF };
+    ULONG XorColor[2] = { 0x000071E0, 0x00FFFFFF };
+    ULONG XorMask[2] = { 0, 0x00FFFFFF };
 
     Check(!TrayIconBufferHasAlpha(NonAlphaColor, 4), "non-alpha buffer should report no alpha");
-    TrayIconApplyMaskToAlpha(NonAlphaColor, NonAlphaMask, 4);
+    Check(TrayIconApplyMaskToAlpha(NonAlphaColor, NonAlphaMask, 4), "plain mask must be representable as alpha");
     Check(NonAlphaColor[0] == 0x00000000, "masked-out border pixel must become transparent 0x00000000");
     Check(NonAlphaColor[1] == 0xFF0071E0, "opaque blue pixel must receive 0xFF alpha");
     Check(NonAlphaColor[2] == 0xFFFFFFFF, "opaque white text pixel must receive 0xFF alpha");
     Check(NonAlphaColor[3] == 0x00000000, "masked-out corner pixel must become transparent 0x00000000");
 
-    /* Existing alpha channel must be preserved untouched */
     ULONG AlphaColor[2] = { 0x80123456, 0x00000000 };
     ULONG AlphaMask[2]  = { 0x00000000, 0x00000000 };
 
     Check(TrayIconBufferHasAlpha(AlphaColor, 2), "alpha buffer should report alpha");
-    TrayIconApplyMaskToAlpha(AlphaColor, AlphaMask, 2);
+    Check(TrayIconApplyMaskToAlpha(AlphaColor, AlphaMask, 2), "existing alpha must be accepted");
     Check(AlphaColor[0] == 0x80123456, "semi-transparent alpha pixel must be preserved");
     Check(AlphaColor[1] == 0x00000000, "transparent pixel in alpha icon must stay transparent");
+
+    Check(!TrayIconApplyMaskToAlpha(XorColor, XorMask, 2), "inversion must use the original icon");
+    Check(XorColor[0] == 0x000071E0, "an icon with XOR pixels must keep its full mask");
+    Check(XorColor[1] == 0x00FFFFFF, "inverting pixel must keep its XOR color");
 
     return Failures ? 1 : 0;
 }
