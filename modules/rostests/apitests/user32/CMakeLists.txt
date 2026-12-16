@@ -12,6 +12,7 @@ list(APPEND SOURCE
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
