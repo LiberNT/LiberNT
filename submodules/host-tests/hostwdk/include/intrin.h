@@ -13,6 +13,21 @@
 #define _INTRIN_H_
 #include <x86intrin.h>
 
+/* winnt.h includes this file before it defines the base types the declarations below use */
+typedef char CHAR;
+typedef unsigned char UCHAR;
+typedef short SHORT;
+typedef unsigned short USHORT;
+typedef int LONG;
+typedef unsigned int ULONG;
+typedef long long LONG64;
+typedef unsigned long long ULONG64;
+typedef void *PVOID;
+#ifndef VOID
+#define VOID void
+#define _HOST_INTRIN_VOID
+#endif
+
 /* Host names, so neither the headers nor a test reach a compiler builtin of the same name, and a test can replace any of them */
 #define _InterlockedIncrement HostIntrinsic_InterlockedIncrement
 #define _InterlockedDecrement HostIntrinsic_InterlockedDecrement
@@ -268,5 +283,10 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __shiftright128(lo, hi, s) ((ULONG64)(((((unsigned __int128)(hi)) << 64) | (lo)) >> ((s) & 63)))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
+
+#ifdef _HOST_INTRIN_VOID
+#undef VOID
+#undef _HOST_INTRIN_VOID
+#endif
 
 #endif
