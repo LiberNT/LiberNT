@@ -15,9 +15,10 @@
 
 /* A BIOS information structure with one string, then the system information structure */
 static UCHAR Table[64];
-static UCHAR Entry[24];
+static UCHAR Entry[31];
 static const UCHAR *EntryPoint;
 static UINT8 *Given;
+static const UINT8 *Programmed;
 
 PVOID FwGetSmbiosEntryPoint(VOID)
 {
@@ -30,7 +31,7 @@ static EFI_STATUS EFIAPI SetStationAddress(EFI_SIMPLE_NETWORK_PROTOCOL *This, BO
     return EFI_SUCCESS;
 }
 
-static void DescribeMachine(UCHAR Fill, UCHAR Last)
+static void DescribeMachine(BOOLEAN Entry32, UCHAR Fill, UCHAR Last)
 {
     ULONGLONG Address = (ULONGLONG)(ULONG_PTR)Table;
     ULONG Size;
@@ -45,9 +46,20 @@ static void DescribeMachine(UCHAR Fill, UCHAR Last)
     Table[33] = Last;
     Size = 10 + 27 + 2;
     memset(Entry, 0, sizeof(Entry));
-    memcpy(Entry, "_SM3_", 5);
-    memcpy(&Entry[0x0C], &Size, sizeof(Size));
-    memcpy(&Entry[0x10], &Address, sizeof(Address));
+    if (Entry32)
+    {
+        /* This entry point holds the table's address in 32 bits */
+        HOST_CHECK(Address <= MAXULONG);
+        memcpy(Entry, "_SM_", 4);
+        memcpy(&Entry[0x16], &Size, sizeof(USHORT));
+        memcpy(&Entry[0x18], &Address, sizeof(ULONG));
+    }
+    else
+    {
+        memcpy(Entry, "_SM3_", 5);
+        memcpy(&Entry[0x0C], &Size, sizeof(Size));
+        memcpy(&Entry[0x10], &Address, sizeof(Address));
+    }
     EntryPoint = Entry;
 }
 
@@ -66,6 +78,8 @@ static void Start(UINT8 Address[ADDRESS_SIZE])
         memset(&Snp, 0, sizeof(Snp));
         memset(&Mode, 0, sizeof(Mode));
         Mode.HwAddressSize = ADDRESS_SIZE;
+        if (Programmed)
+            memcpy(Mode.CurrentAddress.Addr, Programmed, ADDRESS_SIZE);
         Snp.Mode = &Mode;
         Snp.StationAddress = SetStationAddress;
         UefiLattePandaFixMac(&Snp);
@@ -79,22 +93,30 @@ static void Start(UINT8 Address[ADDRESS_SIZE])
 int main(void)
 {
     static const UINT8 None[ADDRESS_SIZE];
+    static const UINT8 Own[ADDRESS_SIZE] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    UINT8 Old[ADDRESS_SIZE], OldOther[ADDRESS_SIZE], Kept[ADDRESS_SIZE];
     UINT8 First[ADDRESS_SIZE], Again[ADDRESS_SIZE], Other[ADDRESS_SIZE], Unset[ADDRESS_SIZE], Blank[ADDRESS_SIZE], NoTable[ADDRESS_SIZE];
 
     Given = mmap(NULL, ADDRESS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     HOST_CHECK(Given != MAP_FAILED);
 
-    DescribeMachine(0x11, 0x01);
+    DescribeMachine(FALSE, 0x11, 0x01);
     Start(First);
     Start(Again);
-    DescribeMachine(0x11, 0x02);
+    DescribeMachine(FALSE, 0x11, 0x02);
     Start(Other);
-    DescribeMachine(0x00, 0x00);
+    DescribeMachine(FALSE, 0x00, 0x00);
     Start(Unset);
-    DescribeMachine(0xff, 0xff);
+    DescribeMachine(FALSE, 0xff, 0xff);
     Start(Blank);
     EntryPoint = NULL;
     Start(NoTable);
+    DescribeMachine(TRUE, 0x11, 0x01);
+    Start(Old);
+    DescribeMachine(TRUE, 0x11, 0x02);
+    Start(OldOther);
+    Programmed = Own;
+    Start(Kept);
 
     HOST_CHECK(memcmp(First, None, ADDRESS_SIZE) != 0);
     HOST_CHECK((First[0] & 0x03) == 0x02 && (Other[0] & 0x03) == 0x02);
@@ -104,5 +126,9 @@ int main(void)
     HOST_CHECK(memcmp(Unset, LattePandaFallbackMac, ADDRESS_SIZE) == 0);
     HOST_CHECK(memcmp(Blank, LattePandaFallbackMac, ADDRESS_SIZE) == 0);
     HOST_CHECK(memcmp(NoTable, LattePandaFallbackMac, ADDRESS_SIZE) == 0);
+    HOST_CHECK(memcmp(Old, First, ADDRESS_SIZE) == 0);
+    HOST_CHECK(memcmp(Old, OldOther, ADDRESS_SIZE) != 0);
+    /* A card that has an address is left alone */
+    HOST_CHECK(memcmp(Kept, None, ADDRESS_SIZE) == 0);
     return HOST_CHECK_DONE();
 }
