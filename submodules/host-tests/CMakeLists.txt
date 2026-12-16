@@ -37,6 +37,7 @@ option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
+option(HOST_TEST_WSHTCPIP "Build native WinSock TCP/IP helper tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
@@ -130,6 +131,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NDIS)
     add_subdirectory(ndis)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WSHTCPIP)
+    add_subdirectory(wshtcpip)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ACPI)
