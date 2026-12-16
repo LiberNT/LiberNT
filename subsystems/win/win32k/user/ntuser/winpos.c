@@ -2650,7 +2650,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       IntNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
       if (!(Window->style & WS_MINIMIZE) &&
           Window->spwndParent && UserIsDesktopWindow(Window->spwndParent) &&
-          Window->head.rpdesk && Window->head.rpdesk->rpwinstaParent == UserGetDisplayInputWindowStation())
+          Window->head.rpdesk && Window->head.rpdesk->rpwinstaParent == UserGetDisplayInputWindowStation() &&
+          !IntCompositionOwnsWindow(Window))
       {
          UserReleaseBootDisplay();
       }

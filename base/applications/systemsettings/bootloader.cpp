@@ -27,6 +27,7 @@
 #define BCD_DEVICE_PARTITION 6
 #define BCD_STYLE_MBR      1
 #define UPDATE_OPTION      L"HTTPSYNCURL="
+#define UPDATE_DEBUGGER    L"DEBUG DEBUGPORT=NET LOCAL_BROADCAST=1"
 #define UPDATE_ARCHIVE     L"/sync.tar"
 #define UPDATE_SERVER      L"10.42.0.1"
 #define UPDATE_URL_CHARS   256
@@ -760,26 +761,48 @@ NetworkUpdateUrl(HKEY root, const std::wstring &id)
     return options.substr(start, options.find(L' ', start) - start);
 }
 
+static bool
+HasOption(const std::wstring &options, const std::wstring &option)
+{
+    return (L" " + options + L" ").find(L" " + option + L" ") != std::wstring::npos;
+}
+
+/* An update over the network also starts the cable debugger and allows remote desktop, so the system stays reachable */
 static DWORD
 SetNetworkUpdate(HKEY root, const std::wstring &id, const std::wstring &url)
 {
     std::wstring options = ElementString(root, id, BcdLoadOptions), kept;
     size_t start = 0, end;
+    DWORD error;
 
     for (; start < options.length(); start = end + 1)
     {
         end = min(options.find(L' ', start), options.length());
         std::wstring option = options.substr(start, end - start);
 
-        if (option.empty() || !option.compare(0, wcslen(UPDATE_OPTION), UPDATE_OPTION))
+        if (option.empty() || !option.compare(0, wcslen(UPDATE_OPTION), UPDATE_OPTION) ||
+            (!url.empty() && !_wcsicmp(option.c_str(), L"NODEBUG")))
             continue;
         kept += (kept.empty() ? L"" : L" ") + option;
     }
     if (!url.empty())
-        kept += (kept.empty() ? L"" : L" ") + (UPDATE_OPTION + url);
+    {
+        static const LPCWSTR Debugger[] = { L"DEBUG", L"DEBUGPORT=NET", L"LOCAL_BROADCAST=1" };
+
+        for (LPCWSTR option : Debugger)
+        {
+            if (!HasOption(kept, option))
+                kept += (kept.empty() ? L"" : L" ") + std::wstring(option);
+        }
+        kept += L" " + (UPDATE_OPTION + url);
+    }
     if (kept.length() >= LOAD_OPTIONS_CHARS)
         return ERROR_BUFFER_OVERFLOW;
-    return SetKernelOptions(root, id, kept);
+    error = SetKernelOptions(root, id, kept);
+    if (error == ERROR_SUCCESS && !url.empty() &&
+        !WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 0))
+        error = ERROR_ACCESS_DENIED;
+    return error;
 }
 
 /* The loader resolves no names: the server is an IPv4 address, alone or in an http:// URL */
@@ -1404,6 +1427,7 @@ TestStoreOperations(SelfTest &test, HKEY root)
         };
         std::wstring defaultOptions = ElementString(root, defaultId, BcdLoadOptions);
         LPCWSTR other = SELFTEST_TOKEN L"=1 DEBUGPORT=COM1";
+        DWORD remoteDesktop = ReadDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1);
 
         for (size_t i = 0; i < _countof(Servers); i++)
         {
@@ -1413,15 +1437,29 @@ TestStoreOperations(SelfTest &test, HKEY root)
         }
         test.Check(SetKernelOptions(root, copy, other) == ERROR_SUCCESS && NetworkUpdateUrl(root, copy).empty(),
                    L"network update is off");
+        test.Check(WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1),
+                   L"remote desktop refused before the network update");
         test.Check(SetNetworkUpdate(root, copy, Servers[0].Url) == ERROR_SUCCESS &&
                    NetworkUpdateUrl(root, copy) == Servers[0].Url &&
-                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[0].Url,
-                   L"network update on keeps the other options");
+                   ElementString(root, copy, BcdLoadOptions) ==
+                       std::wstring(other) + L" " UPDATE_DEBUGGER L" " UPDATE_OPTION + Servers[0].Url,
+                   L"network update on keeps the other options and starts the cable debugger");
+        test.Check(ReadDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", 1) == 0,
+                   L"network update on allows remote desktop");
         test.Check(SetNetworkUpdate(root, copy, Servers[1].Url) == ERROR_SUCCESS &&
-                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_OPTION + Servers[1].Url,
+                   ElementString(root, copy, BcdLoadOptions) ==
+                       std::wstring(other) + L" " UPDATE_DEBUGGER L" " UPDATE_OPTION + Servers[1].Url,
                    L"another server replaces the first");
         test.Check(SetNetworkUpdate(root, copy, std::wstring()) == ERROR_SUCCESS &&
-                   ElementString(root, copy, BcdLoadOptions) == other, L"network update off restores the options");
+                   ElementString(root, copy, BcdLoadOptions) == std::wstring(other) + L" " UPDATE_DEBUGGER,
+                   L"network update off keeps the cable debugger");
+        test.Check(SetKernelOptions(root, copy, SELFTEST_TOKEN L"=1 NODEBUG DEBUGPORT=NET") == ERROR_SUCCESS &&
+                   SetNetworkUpdate(root, copy, Servers[0].Url) == ERROR_SUCCESS &&
+                   ElementString(root, copy, BcdLoadOptions) ==
+                       std::wstring(SELFTEST_TOKEN L"=1 DEBUGPORT=NET DEBUG LOCAL_BROADCAST=1 " UPDATE_OPTION) + Servers[0].Url,
+                   L"network update on drops NODEBUG and adds each debugger option once");
+        test.Check(WriteDword(HKEY_LOCAL_MACHINE, TERMINAL_SERVER_KEY, L"fDenyTSConnections", remoteDesktop),
+                   L"remote desktop setting restored");
         test.Check(ElementString(root, defaultId, BcdLoadOptions) == defaultOptions,
                    L"the default system keeps its options");
         test.Check(SetKernelOptions(root, copy, std::wstring()) == ERROR_SUCCESS, L"kernel options cleared again");

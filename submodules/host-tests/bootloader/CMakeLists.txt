@@ -71,6 +71,7 @@ foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
         COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
     set_tests_properties(bootloader.install_template_${Arch}_${Debug} PROPERTIES FIXTURES_REQUIRED InstallTemplate${Case})
 endforeach()
+host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
 
 set(RAMDISK_MEDIUM_TEST ${CMAKE_CURRENT_BINARY_DIR}/ramdisk-medium.c)
 set(RAMDISK_MEDIUM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)

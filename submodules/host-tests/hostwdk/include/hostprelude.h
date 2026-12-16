@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>
+/* The host stdarg.h gives va_list */
+#define _VA_LIST_DEFINED
 #define __stdcall
 #define __cdecl
 #define __fastcall
@@ -62,6 +64,9 @@ wchar_t *_wcsupr(wchar_t *s);
 wchar_t *_wcslwr(wchar_t *s);
 int _vsnwprintf(wchar_t *Buffer, size_t Count, const wchar_t *Format, va_list Arguments);
 #define __MINGW_EXTENSION __extension__
+#ifndef _countof
+#define _countof(a) (sizeof(a) / sizeof((a)[0]))
+#endif
 #define __MINGW_NOTHROW
 #define __MINGW_ATTRIB_PURE __attribute__((pure))
 #define __MINGW_ATTRIB_NORETURN __attribute__((noreturn))

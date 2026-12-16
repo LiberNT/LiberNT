@@ -281,6 +281,9 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define _mul128(a, b, h) ({ __int128 _r = (__int128)(a) * (b); *(h) = (LONG64)(_r >> 64); (LONG64)_r; })
 #define __shiftleft128(lo, hi, s) ((ULONG64)((((((unsigned __int128)(hi)) << 64) | (lo)) << ((s) & 63)) >> 64))
 #define __shiftright128(lo, hi, s) ((ULONG64)(((((unsigned __int128)(hi)) << 64) | (lo)) >> ((s) & 63)))
+#define __ll_lshift(Mask, Bit) ((ULONG64)(Mask) << ((Bit) & 63))
+#define __ll_rshift(Mask, Bit) ((LONG64)(Mask) >> ((Bit) & 63))
+#define __ull_rshift(Mask, Bit) ((ULONG64)(Mask) >> ((Bit) & 63))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
 
