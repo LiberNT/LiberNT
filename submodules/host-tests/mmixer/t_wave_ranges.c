@@ -81,6 +81,9 @@ int main(void)
     static const RANGE Growing[] = { { 48000, 16, 2 }, { 96000, 16, 6 } };
     static const RANGE NoWidthLast[] = { { 44100, 16, 2 }, { 48000, 0, 2 } };
     static const RANGE NoWidthFirst[] = { { 48000, 0, 2 }, { 44100, 16, 2 } };
+    static const RANGE TooManyLast[] = { { 44100, 16, 2 }, { 48000, 16, 65536 } };
+    static const RANGE TooManyFirst[] = { { 48000, 16, 65536 }, { 44100, 16, 2 } };
+    static const RANGE Unlimited[] = { { 44100, 16, 2 }, { 48000, 16, (ULONG)-1 } };
     LPWAVE_INFO Info;
 
     Info = Describe(Monitor, 4, FALSE);
@@ -129,6 +132,30 @@ int main(void)
     if (Info)
     {
         HOST_CHECK(Info->PreferredFormat.Format.nChannels == 2);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
+        free(Info);
+    }
+    Info = Describe(TooManyLast, 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.wChannels == 2);
+        HOST_CHECK(Info->PreferredFormat.Format.nChannels == 2);
+        free(Info);
+    }
+    Info = Describe(TooManyFirst, 2, TRUE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.InCaps.wChannels == 2);
+        HOST_CHECK(Info->PreferredFormat.Format.nChannels == 2);
+        free(Info);
+    }
+    Info = Describe(Unlimited, 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.wChannels == MAXUSHORT);
         HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
         free(Info);
     }

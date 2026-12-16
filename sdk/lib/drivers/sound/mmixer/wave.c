@@ -565,7 +565,10 @@ MMixerInitializeWaveInfo(
     /* A pin may list each format it supports in a range of its own */
     while (Status == MM_STATUS_SUCCESS)
     {
-        Channels = max(Channels, DataRangeAudio->MaximumChannels);
+        if (DataRangeAudio->MaximumChannels == MAXULONG)
+            Channels = MAXUSHORT; /* no explicit limit */
+        else if (DataRangeAudio->MaximumChannels <= MAXUSHORT)
+            Channels = max(Channels, DataRangeAudio->MaximumChannels);
         MMixerCheckFormat(DataRangeAudio, WaveInfo, bWaveIn);
         if ((!Preferred ||
              (!MMixerRangeHasPreferredRate(Preferred) && MMixerRangeHasPreferredRate(DataRangeAudio))) &&
