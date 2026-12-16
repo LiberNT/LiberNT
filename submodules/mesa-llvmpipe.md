@@ -69,13 +69,20 @@ shipped `mesa_llvmpipe.dll`. AppSearch checks those same IDs before
 the old product is removed.
 Restart after installation.
 
+Run the package checker from the repository root with Python and CMake
+to verify the image layout, driver registration and generated installer.
+
+```console
+python sdk/tools/check_mesa_llvmpipe.py --root .
+```
+
 On Windows, check a newly built AMD64 MSI containing all three drivers
 from the repository root with 64-bit Python. The test runs Windows Installer
 AppSearch in temporary directories for all eight combinations of existing
 drivers. It does not install the package.
 
 ```console
-python submodules/host-tests/buildsys/basicrender-package-test.py --root . --windows-msi path/to/package.msi
+python sdk/tools/check_mesa_llvmpipe.py --root . --windows-msi path/to/package.msi
 ```
 
 To compare actual MSI tables with `msiinfo`, use two packages of the same
@@ -83,7 +90,7 @@ architecture containing both Direct3D drivers. Build the first with the
 old ICD filename and the second with the new filename.
 
 ```console
-python submodules/host-tests/buildsys/basicrender-package-test.py --root . --upgrade-msis old.msi new.msi
+python sdk/tools/check_mesa_llvmpipe.py --root . --upgrade-msis old.msi new.msi
 ```
 
 For lifecycle testing, use disposable guests and two revisions with distinct
@@ -95,14 +102,17 @@ starting with the old package. The upgrade must replace `mesa_llvmpipe.dll`
 with `mesa_gallium.dll` and update both Direct3D files.
 
 To verify the guest files, capture a separate `sha256sum` manifest before
-installation and after each step. Include only the files present among
+installation and after each step. Restart the guest after each installer
+action before collecting hashes so that pending replacements take effect
+and the next action runs with the desktop drivers loaded.
+Include only the files present among
 `mesa_llvmpipe.dll`, `mesa_gallium.dll`, `softgpud3d.dll` and
 `softgpud3d12.dll` in System32. Use an empty file when none are present.
 Pass the original payload ZIPs and the four manifests in order. Use
 `current` instead of `legacy` for the two new-to-new controls.
 
 ```console
-python submodules/host-tests/buildsys/basicrender-package-test.py --root . --lifecycle legacy first.zip next.zip before installed upgraded removed
+python sdk/tools/check_mesa_llvmpipe.py --root . --lifecycle legacy first.zip next.zip before installed upgraded removed
 ```
 
 Setup still pins previously published MSIs with the old

@@ -3231,6 +3231,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_SHAPED)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0) ||
+        DwmBackdropIsShellWindowGlass(Window) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
                             Owner.Left + Owner.Width, Owner.Top + Owner.Height))
