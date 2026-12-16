@@ -811,6 +811,7 @@ InstallExtensionOnDevices(
 static BOOL
 ReplaceDeviceDriver(
     IN PDEVINSTDATA DevInstData,
+    IN BOOL (*Install)(PDEVINSTDATA),
     OUT PBOOL NeedReboot OPTIONAL)
 {
     ULONG Status, Problem;
@@ -825,7 +826,7 @@ ReplaceDeviceDriver(
         StopVetoed = !Stopped;
     }
 
-    Installed = InstallCurrentDriver(DevInstData);
+    Installed = Install(DevInstData);
     if (!Installed)
     {
         if (Stopped)
@@ -915,7 +916,7 @@ DiInstallDriverW(
         if (!(Flags & DIIRFLAG_FORCE_INF) && !IsSelectedDriverBetter(&DevInstData, FALSE))
             continue;
 
-        if (!ReplaceDeviceDriver(&DevInstData, NeedReboot))
+        if (!ReplaceDeviceDriver(&DevInstData, InstallCurrentDriver, NeedReboot))
         {
             if (Error == ERROR_SUCCESS)
                 Error = GetLastError();
@@ -1284,14 +1285,8 @@ DiUninstallDriverW(
 
         if (SelectDriverFromOtherPackage(&DevInstData, PublishedInf))
         {
-            if (!InstallSelectedDriver(&DevInstData))
-            {
-                if (Error == ERROR_SUCCESS)
-                    Error = GetLastError();
-                continue;
-            }
-            if (NeedReboot && InstallNeedsReboot(&DevInstData))
-                *NeedReboot = TRUE;
+            if (!ReplaceDeviceDriver(&DevInstData, InstallSelectedDriver, NeedReboot) && Error == ERROR_SUCCESS)
+                Error = GetLastError();
             continue;
         }
 

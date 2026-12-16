@@ -178,14 +178,13 @@ START_TEST(InstallDriverRestart)
         return;
     }
     ok(Installed, "DiInstallDriverW failed: 0x%lx\n", GetLastError());
-    ok(Reboot == FALSE || Reboot == TRUE, "Reboot is %d\n", Reboot);
+    ok(Reboot == FALSE, "Reboot is %d\n", Reboot);
     if (!Installed)
         return;
     GetStatus(InstanceId, &Status, &Problem);
-    ok(Reboot || HasTestInterface(InstanceId),
-       "%ls still runs its previous driver: status 0x%lx, problem %lu, reboot %d\n", InstanceId, Status, Problem,
-       Reboot);
-    ok(Reboot || (Status & DN_STARTED), "%ls did not start: status 0x%lx, problem %lu\n", InstanceId, Status, Problem);
+    ok(HasTestInterface(InstanceId), "%ls still runs its previous driver: status 0x%lx, problem %lu\n", InstanceId,
+       Status, Problem);
+    ok(Status & DN_STARTED, "%ls did not start: status 0x%lx, problem %lu\n", InstanceId, Status, Problem);
 
     if (!QueryDevice(InstanceId, TRUE, 0, Published, sizeof(Published)) ||
         _wcsnicmp(Published, L"oem", 3) != 0)
