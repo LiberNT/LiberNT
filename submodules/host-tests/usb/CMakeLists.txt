@@ -16,3 +16,4 @@ host_c_test(NAME usb.usbohci_split_halt SOURCE t_usbohci_split_halt.c COMPONENT 
 host_c_test(NAME usb.usbport_flags SOURCE t_usbport_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_endpoint_flags SOURCE t_usbport_endpoint_flags.c COMPONENT usbport)
 host_c_test(NAME usb.usbport_async_callback SOURCE t_usbport_async_callback.c COMPONENT usbport)
+host_c_test(NAME usb.ufx_notification SOURCE t_ufx_notification.c COMPONENT ufx01000)
