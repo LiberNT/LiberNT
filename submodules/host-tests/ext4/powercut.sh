@@ -42,5 +42,5 @@ while [ $CUT -lt 4800 ]; do
     e2fsck -fn replayed > fsck.out 2>&1 || { echo "cut at write $CUT: damage after the core's recovery"; cat fsck.out; BAD=1; }
     CUT=$((CUT + 113))
 done
-[ $CUTS -gt 0 ] || { echo "the run ended before the first cut"; exit 1; }
+[ $CUTS -gt 0 ] || { echo "the run ended before the first cut"; exit 3; }
 exit $BAD
