@@ -67,6 +67,45 @@ static const SCANF_CASE DoubleCases[] =
     { "lf_space", "%lf", "  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
 };
 
+
+/* the wide entry point shares the conversion machinery: the same bit-exact
+   boundary semantics pinned through swscanf */
+typedef struct _SCANF_WIDE_CASE
+{
+    const char *Name;
+    const wchar_t *Format;
+    const wchar_t *Text;
+    unsigned long long Bits;
+    int Error;
+    int Count;
+    int End;
+    int Sign;
+} SCANF_WIDE_CASE;
+
+static const SCANF_WIDE_CASE WideCases[] =
+{
+    { "wlf_tie1low", L"%lf", L"1.00000000000000011102230246251565404236316680908203125", 0x3ff0000000000000ULL, 0, 1, 55, 0 },
+    { "wlf_tie1up", L"%lf", L"1.00000000000000033306690738754696212708950042724609375", 0x3ff0000000000002ULL, 0, 1, 55, 0 },
+    { "wlf_mindenorm", L"%lf", L"4.94065645841246544176568792868221372365059802614324764e-324", 0x0000000000000001ULL, 0, 1, 60, 0 },
+    { "wlf_inexactdenorm", L"%lf", L"1e-320", 0x00000000000007e8ULL, 0, 1, 6, 0 },
+    { "wlf_belowmin", L"%lf", L"2.4703282292062327208828439643411068618252990130716238e-324", 0x0000000000000000ULL, 0, 1, 59, 0 },
+    { "wlf_overflow", L"%lf", L"1e309", 0x7ff0000000000000ULL, 0, 1, 5, 0 },
+    { "wlf_negoverflow", L"%lf", L"-1e309", 0xfff0000000000000ULL, 0, 1, 6, 1 },
+    { "wlf_hexhalf", L"%lf", L"0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
+    { "wlf_hextie", L"%lf", L"0x1.00000000000008p0", 0x3ff0000000000000ULL, 0, 1, 20, 0 },
+    { "wlf_hexnodigit", L"%lf", L"0xp1", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "wlf_inf", L"%lf", L"inf", 0x7ff0000000000000ULL, 0, 1, 3, 0 },
+    { "wlf_nan", L"%lf", L"nan", 0x7fffffffffffffffULL, 0, 1, 3, 0 },
+    { "wlf_nanpayload", L"%lf", L"nan(123)", 0x7fffffffffffffffULL, 0, 1, 8, 0 },
+    { "wlf_negsnan", L"%lf", L"-nan", 0xffffffffffffffffULL, 0, 1, 4, 1 },
+    { "wlf_width5", L"%5lf", L"1.5e300xyz", 0x4097700000000000ULL, 0, 1, 5, 0 },
+    { "wlf_widthhex", L"%9lf", L"0x1.8p1", 0x4008000000000000ULL, 0, 1, 7, 0 },
+    { "wlf_empty", L"%lf", L"", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "wlf_alpha", L"%lf", L"abc", 0x0000000000000000ULL, 0, 0, -1, 0 },
+    { "wlf_dot", L"%lf", L".", 0x0000000000000000ULL, 0, -1, -1, 0 },
+    { "wlf_space", L"%lf", L"  1.5", 0x3ff8000000000000ULL, 0, 1, 5, 0 },
+};
+
 START_TEST(scanf_boundary)
 {
     unsigned int Index;
@@ -141,5 +180,34 @@ START_TEST(scanf_boundary)
             ok((signbit(Result) != 0) == FloatCases[Index].Sign, "scanf %s sign %d expected %d\n",
                FloatCases[Index].Name, signbit(Result) != 0, FloatCases[Index].Sign);
         }
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(WideCases); ++Index)
+    {
+        const SCANF_WIDE_CASE *Case = &WideCases[Index];
+        double Result = 0.0;
+        unsigned long long Bits;
+        wchar_t FormatN[32];
+        int End = -1;
+        int Count;
+        int Error;
+
+        _snwprintf(FormatN, sizeof(FormatN) / sizeof(FormatN[0]), L"%ls%%n", Case->Format);
+        FormatN[(sizeof(FormatN) / sizeof(FormatN[0])) - 1] = L'\0';
+        errno = 0;
+        Count = swscanf(Case->Text, FormatN, &Result, &End);
+        memcpy(&Bits, &Result, sizeof(Bits));
+        Error = errno;
+
+        ok(Bits == Case->Bits, "scanf %s bits %I64x expected %I64x\n",
+           Case->Name, Bits, Case->Bits);
+        ok(Error == Case->Error, "scanf %s errno %d expected %d\n",
+           Case->Name, Error, Case->Error);
+        ok(Count == Case->Count, "scanf %s count %d expected %d\n",
+           Case->Name, Count, Case->Count);
+        ok(End == Case->End, "scanf %s end %d expected %d\n",
+           Case->Name, End, Case->End);
+        ok((signbit(Result) != 0) == Case->Sign, "scanf %s sign %d expected %d\n",
+           Case->Name, signbit(Result) != 0, Case->Sign);
     }
 }
