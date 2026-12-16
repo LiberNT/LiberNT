@@ -231,7 +231,7 @@ HidInputClose(
     if (gHidInput && gHidInput->RepeatDevice == Device)
         HidInputStopRepeat(gHidInput);
     if (gHidInput && Device->File.Handle)
-        InputHoldClose(&gHidInput->Hold, &Device->File, Device->Status == STATUS_PENDING);
+        InputHoldClose(&gHidInput->Hold, &Device->File);
     if (Device->PreparsedData)
         ExFreePoolWithTag(Device->PreparsedData, USERTAG_HIDDESC);
     if (Device->Report)
@@ -319,7 +319,7 @@ HidInputCloseRawReader(
     _Inout_ PHIDINPUT_RAW_READER Reader)
 {
     if (gHidInput && Reader->File.Handle)
-        InputHoldClose(&gHidInput->Hold, &Reader->File, Reader->Status == STATUS_PENDING);
+        InputHoldClose(&gHidInput->Hold, &Reader->File);
     if (Reader->Delegated)
         TouchInputClearRawTarget(Reader->hDevice);
     if (Reader->Report)

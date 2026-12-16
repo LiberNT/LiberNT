@@ -43,6 +43,7 @@ list(APPEND SOURCE
     DisplayChangeMaximized.c
     DisplayDeviceAttach.c
     DisplayDeviceRemoval.c
+    InputDeviceRemoval.c
     DisplayOrientation.c
     DisplayTopology.c
     ForegroundLastInput.c
