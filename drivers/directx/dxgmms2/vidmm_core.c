@@ -230,27 +230,46 @@ Dxgmms2VidMmUnlinkRange(
 static PDXGMMS2_VIDMM_GAP
 Dxgmms2VidMmFirstGap(
     _In_ PDXGMMS2_VIDMM_SEGMENT Segment,
-    _In_ ULONG Class,
-    _In_ ULONGLONG Offset)
+    _In_ ULONG Class)
 {
     PRTL_BALANCED_NODE Node = Segment->GapTrees[Class].Root;
-    PDXGMMS2_VIDMM_GAP First = NULL;
 
-    while (Node != NULL)
+    if (Node == NULL)
+        return NULL;
+    while (Node->Left != NULL)
+        Node = Node->Left;
+    return CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
+}
+
+static PDXGMMS2_VIDMM_GAP
+Dxgmms2VidMmNextGap(
+    _In_ PDXGMMS2_VIDMM_GAP Gap)
+{
+    PRTL_BALANCED_NODE Node = &Gap->TreeNode;
+    PRTL_BALANCED_NODE Child;
+    PDXGMMS2_VIDMM_GAP Next;
+
+    ASSERT(Gap->Linked);
+    if (Node->Right != NULL)
     {
-        PDXGMMS2_VIDMM_GAP Gap = CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
-
-        if (Gap->End > Offset)
-        {
-            First = Gap;
+        Node = Node->Right;
+        while (Node->Left != NULL)
             Node = Node->Left;
-        }
-        else
-        {
-            Node = Node->Right;
-        }
     }
-    return First;
+    else
+    {
+        do
+        {
+            Child = Node;
+            Node = RTL_BALANCED_NODE_GET_PARENT_POINTER(Node);
+        } while (Node != NULL && Node->Right == Child);
+        if (Node == NULL)
+            return NULL;
+    }
+    Next = CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
+    ASSERT(Next->Linked);
+    ASSERT(Next->Start >= Gap->End);
+    return Next;
 }
 
 static PDXGMMS2_VIDMM_GAP
@@ -268,7 +287,7 @@ Dxgmms2VidMmFindLowestFit(
     ASSERT(AlignedSize != 0);
     for (Class = (ULONG)RtlFindMostSignificantBit(AlignedSize); Class < DXGMMS2_VIDMM_GAP_CLASSES; ++Class)
     {
-        PDXGMMS2_VIDMM_GAP Gap = Dxgmms2VidMmFirstGap(Segment, Class, 0);
+        PDXGMMS2_VIDMM_GAP Gap = Dxgmms2VidMmFirstGap(Segment, Class);
 
         while (Gap != NULL && (Lowest == NULL || Gap->Start < Lowest->Start))
         {
@@ -279,7 +298,7 @@ Dxgmms2VidMmFindLowestFit(
                 *OutOffset = Aligned;
                 break;
             }
-            Gap = Dxgmms2VidMmFirstGap(Segment, Class, Gap->End);
+            Gap = Dxgmms2VidMmNextGap(Gap);
         }
     }
     return Lowest;
