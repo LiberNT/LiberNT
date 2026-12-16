@@ -58,10 +58,6 @@ elseif(ARCH STREQUAL "ppc")
     add_registry_inf(hivesys_ppc.inf)
 endif()
 
-if(LATTEPANDAMU_SUPPORT)
-    add_registry_inf(hivesys_lattepandamu.inf)
-endif()
-
 if(_NT_VALUE GREATER_EQUAL 2560)
     add_registry_inf(hivent10.inf)
 endif()

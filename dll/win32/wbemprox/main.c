@@ -110,6 +110,26 @@ static wbemprox_cf wbem_refresher_cf = { { &wbemprox_cf_vtbl }, WbemRefresher_cr
 #ifdef __REACTOS__
 static wbemprox_cf wbem_decoupled_registrar_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledRegistrarCreate };
 static wbemprox_cf wbem_decoupled_event_provider_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledEventProviderCreate };
+static wbemprox_cf wbem_object_proxy_cf = { { &wbemprox_cf_vtbl }, WmiObjectProxyCreate };
+
+static const CLSID proxy_classes[] =
+{
+    { 0x71285c44, 0x1dc0, 0x11d2, { 0xb5, 0xfb, 0x00, 0x10, 0x4b, 0x70, 0x3e, 0xfd } },
+    { 0xd68af00a, 0x29cb, 0x43fa, { 0x85, 0x04, 0xce, 0x99, 0xa9, 0x96, 0xd9, 0xea } },
+    { 0x1b1cad8c, 0x2dab, 0x11d2, { 0xb6, 0x04, 0x00, 0x10, 0x4b, 0x70, 0x3e, 0xfd } },
+    { 0x7c857801, 0x7381, 0x11cf, { 0x88, 0x4d, 0x00, 0xaa, 0x00, 0x4b, 0x2e, 0x24 } }
+};
+
+HRESULT WINAPI WbemproxProxy_DllGetClassObject( REFCLSID, REFIID, void ** );
+
+static BOOL is_proxy_class( REFCLSID clsid )
+{
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(proxy_classes); i++)
+        if (IsEqualGUID( clsid, &proxy_classes[i] )) return TRUE;
+    return FALSE;
+}
 #endif
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
@@ -157,6 +177,14 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID iid, LPVOID *ppv )
     else if (IsEqualGUID( rclsid, &CLSID_WbemDecoupledBasicEventProvider ))
     {
        cf = &wbem_decoupled_event_provider_cf.IClassFactory_iface;
+    }
+    else if (IsEqualGUID( rclsid, &CLSID_WmiObjectProxy ))
+    {
+       cf = &wbem_object_proxy_cf.IClassFactory_iface;
+    }
+    else if (is_proxy_class( rclsid ))
+    {
+        return WbemproxProxy_DllGetClassObject( &IID_IWbemObjectSink, iid, ppv );
     }
 #endif
     if (!cf) return CLASS_E_CLASSNOTAVAILABLE;

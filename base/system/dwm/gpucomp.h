@@ -8,6 +8,7 @@
 #pragma once
 
 #include <windows.h>
+#include "gpuretry.h"
 
 struct _DWM_WIN;
 
@@ -19,13 +20,10 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
-typedef enum _DWM_GPU_INITIALIZE_RESULT
-{
-    DWM_GPU_INITIALIZE_FAILED,
-    DWM_GPU_INITIALIZE_READY,
-    DWM_GPU_INITIALIZE_PENDING
-} DWM_GPU_INITIALIZE_RESULT;
-
+#ifdef __cplusplus
+extern "C"
+#endif
+void DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG Width, LONG Height);
@@ -57,6 +55,9 @@ BOOL DwmGpuComposeHasClosedWindow(const struct _DWM_WIN *Window);
  */
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
+BOOL DwmGpuComposeAnimatedWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
+                                 LONG OriginX, LONG OriginY);
+void DwmGpuComposeCommitStableWindow(const struct _DWM_WIN *Window);
 BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
                              LONG OriginX, LONG OriginY);
 

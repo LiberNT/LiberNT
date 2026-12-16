@@ -9973,20 +9973,25 @@ static HIMAGELIST LISTVIEW_CreateCheckBoxIL(const LISTVIEW_INFO *infoPtr)
         return himl;
 #endif
 
+    UINT dpi = GetDpiForWindow(infoPtr->hwndSelf);
+    INT smIconCx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    INT smIconCy = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
+    INT padX = GetSystemMetricsForDpi(SM_CXEDGE, dpi);
+    INT padY = GetSystemMetricsForDpi(SM_CYEDGE, dpi);
+
     hbr_white = GetStockObject(WHITE_BRUSH);
     hbr_black = GetStockObject(BLACK_BRUSH);
-    himl = ImageList_Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-                            ILC_COLOR | ILC_MASK, 2, 2);
+    himl = ImageList_Create(smIconCx, smIconCy, ILC_COLOR | ILC_MASK, 2, 2);
     hdc_wnd = GetDC(infoPtr->hwndSelf);
     hdc = CreateCompatibleDC(hdc_wnd);
-    hbm_im = CreateCompatibleBitmap(hdc_wnd, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-    hbm_mask = CreateBitmap(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 1, 1, NULL);
+    hbm_im = CreateCompatibleBitmap(hdc_wnd, smIconCx, smIconCy);
+    hbm_mask = CreateBitmap(smIconCx, smIconCy, 1, 1, NULL);
     ReleaseDC(infoPtr->hwndSelf, hdc_wnd);
 
-    SetRect(&rc, 0, 0, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    SetRect(&rc, 0, 0, smIconCx, smIconCy);
     hbm_orig = SelectObject(hdc, hbm_mask);
     FillRect(hdc, &rc, hbr_white);
-    InflateRect(&rc, -2, -2);
+    InflateRect(&rc, -padX, -padY);
     FillRect(hdc, &rc, hbr_black);
 
     SelectObject(hdc, hbm_im);
@@ -10441,6 +10446,15 @@ static BOOL LISTVIEW_SetItemPosition(LISTVIEW_INFO *infoPtr, INT nItem, const PO
     if (!pt || nItem < 0 || nItem >= infoPtr->nItemCount ||
 	!(infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON)) return FALSE;
 
+#ifdef __REACTOS__
+    if (infoPtr->bNoItemMetrics)
+    {
+        infoPtr->bNoItemMetrics = FALSE;
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
+    }
+
+#endif
     Pt = *pt;
     LISTVIEW_GetOrigin(infoPtr, &Origin);
 

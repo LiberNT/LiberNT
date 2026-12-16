@@ -77,6 +77,7 @@ set(COMPAT_RUNTIME_MODULES
     dbghelp
     d3d10
     d3d10_1
+    d3d10_1core
     d3d10core
     d3d11
     d3d12
@@ -127,6 +128,7 @@ set(COMPAT_RUNTIME_MODULES
     dui70
     dwmapi
     dwrite
+    dxcore
     dxgi
     dxva2
     esent
@@ -342,6 +344,7 @@ set(COMPAT_RUNTIME_MODULES
     sfc
     sfc_os
     shcore
+    shdoclc
     shdocvw
     shell32
     shfolder

@@ -5,6 +5,7 @@
 extern void func_LdrSystemDllRelocation(void);
 extern void func_InformationClassWin11(void);
 extern void func_CurrentDirectoryBlock(void);
+extern void func_RtlCreateUserProcessCurrentDirectory(void);
 extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
 extern void func__i64toa(void);
@@ -45,6 +46,7 @@ extern void func_DbgCommandString(void);
 extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
+extern void func_ExFatRename(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
@@ -58,6 +60,7 @@ extern void func_LdrFindResource_U(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrGetProcedureAddress(void);
 extern void func_LdrGetDllHandleByName(void);
+extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
 extern void func_LdrModuleEntry(void);
@@ -80,6 +83,7 @@ extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
 extern void func_NtAllocateVirtualMemory(void);
+extern void func_NtAllocateVirtualMemoryReset(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -152,6 +156,7 @@ extern void func_NtQueryInformationFile(void);
 extern void func_NtQueryDirectoryFile(void);
 extern void func_NtQueryInformationProcess(void);
 extern void func_NtQueryInformationThread(void);
+extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
 extern void func_NtQueryKey(void);
 extern void func_ObjectTypeIndex(void);
@@ -188,6 +193,7 @@ extern void func_NtReadFileLockWait(void);
 extern void func_NtSaveKey(void);
 extern void func_NtSetDefaultLocale(void);
 extern void func_NtSetInformationFile(void);
+extern void func_NtSetInformationFile_Rename(void);
 extern void func_NtSetInformationProcess(void);
 extern void func_NtSetInformationThread(void);
 extern void func_NtSetInformationToken(void);
@@ -313,8 +319,10 @@ extern void func_RtlVirtualUnwind(void);
 extern void func_RtlVirtualUnwindChainedHandler(void);
 extern void func_RtlxUnicodeStringToAnsiSize(void);
 extern void func_RtlxUnicodeStringToOemSize(void);
+extern void func_ChildDeviceMap(void);
 extern void func_NtProcessDeviceMap(void);
 extern void func_NtQueryDirectoryObject(void);
+extern void func_QueryDirectoryBufferProtect(void);
 extern void func_NtDuplicateTokenQos(void);
 extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
@@ -356,6 +364,7 @@ const struct test winetest_testlist[] =
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
     { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
+    { "RtlCreateUserProcessCurrentDirectory", func_RtlCreateUserProcessCurrentDirectory },
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
     { "NtNotifyChangeKey", func_NtNotifyChangeKey },
     // CRT tests from ../crt
@@ -396,6 +405,7 @@ const struct test winetest_testlist[] =
     { "DebugRegisters",                 func_DebugRegisters },
     { "DllLoadNotification",            func_DllLoadNotification },
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
+    { "ExFatRename",                    func_ExFatRename },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
@@ -407,6 +417,7 @@ const struct test winetest_testlist[] =
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },
     { "LdrGetDllHandleByName",          func_LdrGetDllHandleByName },
+    { "LdrImageFileOptions",            func_LdrImageFileOptions },
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
@@ -430,6 +441,7 @@ const struct test winetest_testlist[] =
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
     { "NtAllocateVirtualMemory",        func_NtAllocateVirtualMemory },
+    { "NtAllocateVirtualMemoryReset",   func_NtAllocateVirtualMemoryReset },
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -502,6 +514,7 @@ const struct test winetest_testlist[] =
     { "NtQueryDirectoryFile",           func_NtQueryDirectoryFile },
     { "NtQueryInformationProcess",      func_NtQueryInformationProcess },
     { "NtQueryInformationThread",       func_NtQueryInformationThread },
+    { "QueryInformationBufferProtect",  func_QueryInformationBufferProtect },
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
     { "NtQueryKey",                     func_NtQueryKey },
     { "ObjectTypeIndex",                func_ObjectTypeIndex },
@@ -537,6 +550,7 @@ const struct test winetest_testlist[] =
     { "NtSaveKey",                      func_NtSaveKey},
     { "NtSetDefaultLocale",             func_NtSetDefaultLocale },
     { "NtSetInformationFile",           func_NtSetInformationFile },
+    { "NtSetInformationFile_Rename",    func_NtSetInformationFile_Rename },
     { "NtSetInformationProcess",        func_NtSetInformationProcess },
     { "NtSetInformationThread",         func_NtSetInformationThread },
     { "NtSetInformationToken",          func_NtSetInformationToken },
@@ -661,8 +675,10 @@ const struct test winetest_testlist[] =
     { "RtlWaitOnAddress",               func_RtlWaitOnAddress },
     { "RtlWaitOnAddressPriority",       func_RtlWaitOnAddressPriority },
     { "RtlWow64EnableFsRedirectionEx",  func_RtlWow64EnableFsRedirectionEx },
+    { "ChildDeviceMap",                    func_ChildDeviceMap },
     { "NtProcessDeviceMap",                func_NtProcessDeviceMap },
     { "NtQueryDirectoryObject",            func_NtQueryDirectoryObject },
+    { "QueryDirectoryBufferProtect",       func_QueryDirectoryBufferProtect },
     { "NtDuplicateTokenQos",               func_NtDuplicateTokenQos },
     { "NtWaitForObjects",                  func_NtWaitForObjects },
     { "SatisfiedWait",                  func_SatisfiedWait },

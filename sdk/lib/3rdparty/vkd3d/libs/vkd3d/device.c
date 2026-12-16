@@ -3161,7 +3161,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Devic
             command_allocator);
 }
 
-static HRESULT d3d12_device_check_input_layout(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc)
+static HRESULT d3d12_device_check_input_layout(struct d3d12_device *device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc)
 {
     const struct vkd3d_shader_code dxbc = {desc->VS.pShaderBytecode, desc->VS.BytecodeLength};
     struct d3d12_runtime_signature_element *elements;
@@ -3188,7 +3188,7 @@ static HRESULT d3d12_device_check_input_layout(const D3D12_GRAPHICS_PIPELINE_STA
     }
     inputs.count = signature.element_count;
     inputs.elements = elements;
-    valid = d3d12_runtime_valid_input_layout(&desc->InputLayout, &inputs,
+    valid = d3d12_runtime_valid_input_layout(&device->validation, &desc->InputLayout, &inputs,
             !!(root->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT));
     vkd3d_free(elements);
     vkd3d_shader_free_shader_signature(&signature);
@@ -3209,7 +3209,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12
         return E_INVALIDARG;
     if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, desc, FALSE, FALSE)))
         return hr;
-    if (FAILED(hr = d3d12_device_check_input_layout(desc)))
+    if (FAILED(hr = d3d12_device_check_input_layout(device, desc)))
         return hr;
 
     if (FAILED(hr = d3d12_pipeline_state_create_graphics(device, desc, &object)))
@@ -3326,7 +3326,7 @@ static HRESULT d3d12_device_check_multisample_quality_levels(struct d3d12_device
     if (!format)
     {
         FIXME("Unhandled format %#x.\n", data->Format);
-        return E_INVALIDARG;
+        goto done;
     }
     if (data->Flags)
         FIXME("Ignoring flags %#x.\n", data->Flags);
@@ -3486,8 +3486,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             {
                 if (data->Format != DXGI_FORMAT_UNKNOWN)
                     WARN("Unhandled format %#x.\n", data->Format);
-                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE,
-                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
+                return d3d12_runtime_format_support(data, TRUE, 0, 0, FALSE,
+                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, FALSE, 0);
             }
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
@@ -3541,9 +3541,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             vkd3d_restrict_format_support_for_feature_level(data);
 
-            hr = d3d12_runtime_format_support(data, TRUE, data->Support1, data->Support2,
+            hr = d3d12_runtime_format_support(data, FALSE, data->Support1, data->Support2,
                     device->feature_options.OutputMergerLogicOp,
-                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, FALSE, 0);
             TRACE("Format %#x, support1 %#x, support2 %#x.\n", data->Format, data->Support1, data->Support2);
             return hr;
         }
@@ -3551,7 +3551,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data = feature_data;
-            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {0};
             BOOL query_driver;
             HRESULT hr;
 
@@ -3561,10 +3560,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
-            format_support.Format = data->Format;
-            hr = d3d12_device_CheckFeatureSupport(iface, D3D12_FEATURE_FORMAT_SUPPORT,
-                    &format_support, sizeof(format_support));
-            hr = d3d12_runtime_multisample_levels(data, SUCCEEDED(hr),
+            hr = d3d12_runtime_multisample_levels(data,
                     device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, &query_driver);
             if (FAILED(hr) || !query_driver)
                 return hr;
@@ -4858,7 +4854,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device1
 
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
     if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
-            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT,
+            heap_object ? heap_object->desc.Flags : D3D12_HEAP_FLAG_NONE, desc, initial_state,
             optimized_clear_value, resource)))
         return hr;
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
@@ -4983,6 +4980,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Devic
     return device->removed_reason;
 }
 
+static BOOL d3d12_is_sampler_feedback_format(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
+}
+
 static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 *iface,
         const D3D12_RESOURCE_DESC *desc, UINT first_sub_resource, UINT sub_resource_count,
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
@@ -4993,8 +4996,9 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_runtime_copyable_footprints(desc, first_sub_resource, sub_resource_count, base_offset, layouts, row_counts,
-            row_sizes, total_bytes);
+    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc,
+            desc && !d3d12_is_sampler_feedback_format(desc->Format), first_sub_resource, sub_resource_count,
+            base_offset, layouts, row_counts, row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *iface,
@@ -5608,7 +5612,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
     if (resource_desc)
         memcpy(&desc0, resource_desc, sizeof(desc0));
     if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
-            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, resource_desc ? &desc0 : NULL,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT,
+            heap_object ? heap_object->desc.Flags : D3D12_HEAP_FLAG_NONE, resource_desc ? &desc0 : NULL,
             initial_state, optimized_clear_value, resource)))
         return hr;
     if (FAILED(hr = d3d12_device_check_placement(device, heap_object, heap_offset, resource_desc)))
@@ -5634,6 +5639,7 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
         UINT64 *row_sizes, UINT64 *total_bytes)
 {
     D3D12_RESOURCE_DESC desc0;
+    BOOL valid_mip_region;
 
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
@@ -5642,8 +5648,10 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
 
     if (desc)
         memcpy(&desc0, desc, sizeof(desc0));
-    d3d12_runtime_copyable_footprints(desc ? &desc0 : NULL, first_sub_resource, sub_resource_count, base_offset,
-            layouts, row_counts, row_sizes, total_bytes);
+    valid_mip_region = desc && !d3d12_is_sampler_feedback_format(desc->Format) && !desc->SamplerFeedbackMipRegion.Width
+            && !desc->SamplerFeedbackMipRegion.Height && !desc->SamplerFeedbackMipRegion.Depth;
+    d3d12_runtime_copyable_footprints(&impl_from_ID3D12Device14(iface)->validation, desc ? &desc0 : NULL, valid_mip_region,
+            first_sub_resource, sub_resource_count, base_offset, layouts, row_counts, row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateShaderCacheSession(ID3D12Device14 *iface,
@@ -6306,7 +6314,31 @@ static void *device_worker_main(void *arg)
     return NULL;
 }
 
-static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks = {0};
+static HRESULT d3d12_device_runtime_check_feature(void *context, D3D12_FEATURE feature, void *data, UINT size)
+{
+    struct d3d12_device *device = context;
+
+    return d3d12_device_CheckFeatureSupport(&device->ID3D12Device14_iface, feature, data, size);
+}
+
+static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks =
+{
+    .check_feature = d3d12_device_runtime_check_feature,
+};
+
+static void d3d12_device_init_format_support(struct d3d12_device *device)
+{
+    unsigned int format;
+
+    for (format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAY_SIZE(device->validation.format_support); ++format)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {format};
+
+        if (SUCCEEDED(d3d12_device_CheckFeatureSupport(&device->ID3D12Device14_iface,
+                D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))))
+            device->validation.format_support[format] = support.Support1;
+    }
+}
 
 static HRESULT d3d12_device_init(struct d3d12_device *device,
         struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
@@ -6365,6 +6397,7 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     if (FAILED(hr = vkd3d_init_format_info(device)))
         goto out_free_private_store;
+    d3d12_device_init_format_support(device);
 
     if (FAILED(hr = vkd3d_init_null_resources(&device->null_resources, device)))
         goto out_cleanup_format_info;

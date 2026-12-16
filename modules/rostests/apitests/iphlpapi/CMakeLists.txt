@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AdapterMulticastList.c
     AdapterPacketFilter.c
     AdapterStart.c
     DeleteIpForwardEntry.c
@@ -9,6 +10,7 @@ list(APPEND SOURCE
     GetIfEntry.c
     GetIfStackTable.c
     GetInterfaceName.c
+    GetIpForwardTable.c
     GetIpNetEntry2.c
     GetNetworkParams.c
     GetOwnerModuleFromTcpEntry.c
@@ -17,10 +19,12 @@ list(APPEND SOURCE
     GetTcpStatistics.c
     GetUdpStatistics.c
     IcmpEchoTimeChange.c
+    IcmpRequestFlags.c
     IfPacketCounters.c
     icmp.c
     icmp_echo.c
     icmp6_echo.c
+    IcmpReplyFlags.c
     InitializeIpInterfaceEntry.c
     IpRenewAddress.c
     IpconfigOutput.c

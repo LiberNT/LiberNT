@@ -175,6 +175,7 @@ FdoEnumerateDevices(
                 RtlCopyMemory(&Device->PciConfig,
                               &PciConfig,
                               sizeof(PCI_COMMON_CONFIG));
+                Device->EnumeratedCommand = PciConfig.Command;
 
                 ExInterlockedInsertTailList(
                     &DeviceExtension->DeviceListHead,

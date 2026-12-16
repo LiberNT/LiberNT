@@ -1563,6 +1563,12 @@ NtUserSetWindowsHookEx( HINSTANCE Mod,
 
        if ( !(ptiHook = IntTID2PTI( UlongToHandle(ThreadId) )))
        {
+          if (IntIsGuiThreadIdInOtherSession(UlongToHandle(ThreadId)))
+          {
+             ERR("Local hook wrong session HookId: %d\n",HookId);
+             EngSetLastError(ERROR_ACCESS_DENIED);
+             goto Cleanup; // Return NULL
+          }
           WARN("Invalid thread id 0x%x\n", ThreadId);
           EngSetLastError(ERROR_INVALID_PARAMETER);
           goto Cleanup; // Return NULL

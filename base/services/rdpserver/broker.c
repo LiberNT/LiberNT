@@ -956,7 +956,7 @@ static DWORD ConnectSessionTo(DWORD session, DWORD target)
     if (session == target || target != WTSGetActiveConsoleSessionId())
         return ERROR_NOT_SUPPORTED;
     /* TODO: ask a user signed in at the console to make way, as a console sign-in does */
-    if (SessionStateUserSid(target, user))
+    if (SessionStateUserSid(target, user) || GetLastError() != ERROR_NO_SUCH_LOGON_SESSION)
         return ERROR_ACCESS_DENIED;
     agent = CallerAgent(session);
     if (agent && ClientsOf(agent))

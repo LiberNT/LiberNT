@@ -170,6 +170,65 @@ static void TestTranscode(ID3D12Resource *feedback)
     d3d12_test_destroy(&context);
 }
 
+static void CheckWithoutRegion(ID3D12Device8 *device, DXGI_FORMAT format)
+{
+    const D3D12_RESOURCE_DESC1 desc1 = FeedbackDesc(format, 0);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_HEAP_PROPERTIES heap = {};
+    ID3D12Resource *resource = NULL;
+    D3D12_RESOURCE_DESC desc = {};
+    UINT64 row_size = 0, total = 0;
+    UINT rows = 0;
+    HRESULT hr;
+
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    desc.Dimension = desc1.Dimension;
+    desc.Width = desc1.Width;
+    desc.Height = desc1.Height;
+    desc.DepthOrArraySize = desc1.DepthOrArraySize;
+    desc.MipLevels = desc1.MipLevels;
+    desc.Format = desc1.Format;
+    desc.SampleDesc = desc1.SampleDesc;
+    desc.Flags = desc1.Flags;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), reinterpret_cast<void **>(&resource));
+    ok(hr == E_INVALIDARG && !resource, "format %u without a mip region: %#lx\n", format, hr);
+    if (resource) resource->Release();
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == E_INVALIDARG, "format %u without a mip region, no output: %#lx\n", format, hr);
+    hr = CreateFeedback(device, &desc1, &resource);
+    ok(hr == E_INVALIDARG && !resource, "format %u with an empty mip region: %#lx\n", format, hr);
+    if (resource) resource->Release();
+    device->GetResourceAllocationInfo(&info, 0, 1, &desc);
+    ok(info.SizeInBytes == ~0ull, "format %u: allocation size %#I64x\n", format, info.SizeInBytes);
+    device->GetCopyableFootprints(&desc, 0, 1, 0, &layout, &rows, &row_size, &total);
+    ok(total == ~0ull && rows == ~0u && row_size == ~0ull && layout.Offset == ~0ull,
+            "format %u: total %#I64x, %u rows of %#I64x at %#I64x\n", format, total, rows, row_size, layout.Offset);
+    device->GetCopyableFootprints1(&desc1, 0, 1, 0, &layout, &rows, &row_size, &total);
+    ok(total == ~0ull && rows == ~0u && row_size == ~0ull && layout.Offset == ~0ull,
+            "format %u, second entry point: total %#I64x, %u rows of %#I64x at %#I64x\n", format, total, rows, row_size,
+            layout.Offset);
+}
+
+static void CheckLayout(ID3D12Device8 *device, DXGI_FORMAT format)
+{
+    const D3D12_RESOURCE_DESC1 desc = FeedbackDesc(format, FEEDBACK_REGION);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
+    UINT64 row_size = 0, total = 0;
+    UINT rows = 0;
+
+    device->GetCopyableFootprints1(&desc, 0, 1, 0, &layout, &rows, &row_size, &total);
+    ok(total == (FEEDBACK_SIZE - 1) * D3D12_TEXTURE_DATA_PITCH_ALIGNMENT + FEEDBACK_SIZE && rows == FEEDBACK_SIZE
+            && row_size == FEEDBACK_SIZE && !layout.Offset, "format %u: total %#I64x, %u rows of %#I64x at %#I64x\n", format,
+            total, rows, row_size, layout.Offset);
+    ok(layout.Footprint.Format == format && layout.Footprint.Width == FEEDBACK_SIZE && layout.Footprint.Height == FEEDBACK_SIZE
+            && layout.Footprint.Depth == 1 && layout.Footprint.RowPitch == D3D12_TEXTURE_DATA_PITCH_ALIGNMENT,
+            "format %u: footprint format %u, %u x %u x %u, pitch %#x\n", format, layout.Footprint.Format,
+            layout.Footprint.Width, layout.Footprint.Height, layout.Footprint.Depth, layout.Footprint.RowPitch);
+}
+
 static void RunFeedback(void *)
 {
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
@@ -194,6 +253,13 @@ static void RunFeedback(void *)
         return;
     }
 
+    CheckWithoutRegion(device8, DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE);
+    CheckWithoutRegion(device8, DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE);
+    if (options.SamplerFeedbackTier != D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED)
+    {
+        CheckLayout(device8, DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE);
+        CheckLayout(device8, DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE);
+    }
     desc = FeedbackDesc(DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE, FEEDBACK_REGION);
     if (options.SamplerFeedbackTier == D3D12_SAMPLER_FEEDBACK_TIER_NOT_SUPPORTED)
     {

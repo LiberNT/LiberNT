@@ -25,6 +25,7 @@ struct d2d_factory
 {
     ID2D1Factory7 ID2D1Factory7_iface;
     ID2D1Multithread ID2D1Multithread_iface;
+    ID2D1PrivateFactory ID2D1PrivateFactory_iface;
     LONG refcount;
 
     ID3D10Device1 *device;
@@ -38,6 +39,8 @@ struct d2d_factory
 
     CRITICAL_SECTION cs;
     D2D1_FACTORY_TYPE factory_type;
+    UINT32 device_creation_flags;
+    UINT32 etw_enable_bits;
 };
 
 static inline struct d2d_factory *unsafe_impl_from_ID2D1Factory(ID2D1Factory *iface)

@@ -9,8 +9,10 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
+extern void func_damage_split(void);
 extern void func_dcomp_detach(void);
 extern void func_destroy_frames(void);
 extern void func_motion_cost(void);
@@ -39,6 +41,8 @@ extern void func_close_transition(void);
 extern void func_close_transition_exit(void);
 extern void func_close_transition_order(void);
 extern void func_composition_hold(void);
+extern void func_minimized_buffer(void);
+extern void func_replaced_buffer(void);
 extern void func_desktop_erase(void);
 extern void func_event_poll(void);
 extern void func_fallback_visibility(void);
@@ -69,6 +73,7 @@ extern void func_pointer_image(void);
 extern void func_glass_tint(void);
 extern void func_remote_materials(void);
 extern void func_scene_cache(void);
+extern void func_screen_copy(void);
 extern void func_screen_reads(void);
 extern void func_screen_reads_restart(void);
 extern void func_material_key(void);
@@ -86,6 +91,7 @@ const struct test winetest_testlist[] =
 {
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
+    { "damage_split", func_damage_split },
     { "dcomp_detach", func_dcomp_detach },
     { "destroy_frames", func_destroy_frames },
     { "motion_cost", func_motion_cost },
@@ -113,6 +119,8 @@ const struct test winetest_testlist[] =
     { "close_transition_exit", func_close_transition_exit },
     { "close_transition_order", func_close_transition_order },
     { "composition_hold", func_composition_hold },
+    { "minimized_buffer", func_minimized_buffer },
+    { "replaced_buffer", func_replaced_buffer },
     { "desktop_erase", func_desktop_erase },
     { "event_poll", func_event_poll },
     { "fallback_visibility", func_fallback_visibility },
@@ -143,6 +151,7 @@ const struct test winetest_testlist[] =
     { "glass_tint", func_glass_tint },
     { "remote_materials", func_remote_materials },
     { "scene_cache", func_scene_cache },
+    { "screen_copy", func_screen_copy },
     { "screen_reads", func_screen_reads },
     { "material_key", func_material_key },
     { "theme_glass", func_theme_glass },
@@ -156,5 +165,6 @@ const struct test winetest_testlist[] =
     { "window_region", func_window_region },
     { "dwm_restart", func_dwm_restart },
     { "screen_reads_restart", func_screen_reads_restart },
+    { "dx_client_extent", func_dx_client_extent },
     { 0, 0 }
 };

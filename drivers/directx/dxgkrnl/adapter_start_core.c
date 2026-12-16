@@ -108,6 +108,16 @@ DxgkAdapterStartKnownWddmVersion(
     return FALSE;
 }
 
+/* A miniport owns page tables only if DXGK_VIDMMCAPS.GpuMmuSupported says so; answering the GpuMmu caps query is not enough. */
+BOOLEAN
+DxgkAdapterStartDeclaresGpuMmu(
+    _In_ ULONG MemoryManagementCaps)
+{
+    const ULONG GpuMmuSupported = 1UL << 6;
+
+    return (MemoryManagementCaps & GpuMmuSupported) != 0;
+}
+
 /* Windows DXGADAPTER::Initialize capability checks, in its order. */
 NTSTATUS
 DxgkAdapterStartValidateCaps(

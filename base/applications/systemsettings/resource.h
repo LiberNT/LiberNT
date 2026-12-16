@@ -753,8 +753,6 @@
 #define IDS_BOOT_INTRO                 754
 #define IDS_BOOT_UNAVAILABLE           755
 #define IDS_BOOT_STARTUP               756
-#define IDS_BOOT_DEFAULT               757
-#define IDS_BOOT_DEFAULT_DESC          758
 #define IDS_BOOT_MENU                  759
 #define IDS_BOOT_MENU_DESC             760
 #define IDS_BOOT_MENU_SKIP             761
@@ -872,5 +870,9 @@
 #define IDS_REMOTE_DESKTOP_OPENH264_CONFIRM_ACTION 874
 #define IDS_REMOTE_DESKTOP_OPENH264_LICENSE 875
 #define IDS_REMOTE_DESKTOP_OPENH264_LICENSE_DESC 876
+#define IDS_BOOT_NETUPDATE             890
+#define IDS_BOOT_NETUPDATE_DESC        891
+#define IDS_BOOT_NETUPDATE_SERVER      892
+#define IDS_BOOT_NETUPDATE_RESTART     893
 
 #define IDR_OPENH264_LICENSE           2001
