@@ -30,6 +30,12 @@
 #define KNUMS     KBDNUMPAD|KBDSPECIAL /* Special + number pad */
 #define KMEXT     KBDEXT|KBDMULTIVK    /* Multi + ext */
 
+#ifdef KBDUR_ENHANCED
+#define KBDUR_CAPS (CAPLOK | CAPLOKALTGR)
+#else
+#define KBDUR_CAPS CAPLOK
+#endif
+
 ROSDATA USHORT scancode_to_vk[] = {
   /* Numbers Row */
   /* - 00 - */
@@ -82,7 +88,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_EMPTY,     VK_OEM_102,     VK_F11,       VK_F12,
   /* - 59 - */
   VK_CLEAR,     VK_OEM_WSCTRL,VK_OEM_FINISH,VK_OEM_JUMP,  VK_EREOF, /* EREOF */
-  VK_OEM_BACKTAB,    VK_OEM_AUTO,  VK_EMPTY,    VK_ZOOM,            /* ZOOM */
+  VK_OEM_BACKTAB,    VK_OEM_AUTO,  VK_EMPTY,    VK_EMPTY, VK_ZOOM, /* ZOOM */
   VK_HELP,
   /* - 64 - */
   /* Even more F-Keys (for example, NCR keyboards from the early 90's) */
@@ -92,14 +98,16 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Not sure who uses these codes */
   VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
   /* - 72 - */
-  VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
+  VK_EMPTY, VK_ABNT_C1, VK_EMPTY, VK_EMPTY,
   /* - 76 - */
   /* One more f-key */
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
-  VK_OEM_PA1, VK_TAB, 0xc2, VK_EMPTY, /* PA1 */
+  VK_OEM_PA1, VK_TAB, VK_EMPTY, VK_ABNT_C2, /* PA1 */
+#ifndef KBDUR_ENHANCED
   VK_EMPTY,
+#endif
 };
 
 ROSDATA VSC_VK extcode0_to_vk[] = {
@@ -158,12 +166,21 @@ ROSDATA VK_TO_BIT modifier_keys[] = {
 
 ROSDATA MODIFIERS modifier_bits = {
   modifier_keys,
+#ifdef KBDUR_ENHANCED
+  7,
+  { 0, 1, 2, 3, SHFT_INVALID, SHFT_INVALID, 4, 5 }
+#else
   3,
   { 0, 1, 2, 3 }
+#endif
 };
 
 ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
+#ifdef KBDUR_ENHANCED
+  {VK_OEM_3,     0, {'\'', 0x20b4} },
+#else
   {VK_OEM_3,     CAPLOK, {0x451, 0x401} },
+#endif
   { '1',         0, {'1', '!'} },
   { '3',         0, {'3', 0x2116} },
   { '4',         0, {'4', ';'} },
@@ -175,42 +192,42 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { VK_OEM_PLUS, 0, {'=', '+'} },
 
   /* First letter row */
-  { 'Q',         CAPLOK,   {0x439, 0x419} },
-  { 'W',         CAPLOK,   {0x446, 0x426} },
-  { 'E',         CAPLOK,   {0x443, 0x423} },
-  { 'R',         CAPLOK,   {0x43a, 0x41a} },
-  { 'T',         CAPLOK,   {0x435, 0x415} },
-  { 'Y',         CAPLOK,   {0x43d, 0x41d} },
-  { 'U',         CAPLOK,   {0x433, 0x413} },
-  { 'I',         CAPLOK,   {0x448, 0x428} },
-  { 'O',         CAPLOK,   {0x449, 0x429} },
-  { 'P',         CAPLOK,   {0x437, 0x417} },
-  { VK_OEM_4,    CAPLOK,   {0x445, 0x425} },
-  { VK_OEM_6,    CAPLOK,   {0x457, 0x407} },
+  { 'Q',         KBDUR_CAPS,   {0x439, 0x419} },
+  { 'W',         KBDUR_CAPS,   {0x446, 0x426} },
+  { 'E',         KBDUR_CAPS,   {0x443, 0x423} },
+  { 'R',         KBDUR_CAPS,   {0x43a, 0x41a} },
+  { 'T',         KBDUR_CAPS,   {0x435, 0x415} },
+  { 'Y',         KBDUR_CAPS,   {0x43d, 0x41d} },
+  { 'U',         KBDUR_CAPS,   {0x433, 0x413} },
+  { 'I',         KBDUR_CAPS,   {0x448, 0x428} },
+  { 'O',         KBDUR_CAPS,   {0x449, 0x429} },
+  { 'P',         KBDUR_CAPS,   {0x437, 0x417} },
+  { VK_OEM_4,    KBDUR_CAPS,   {0x445, 0x425} },
+  { VK_OEM_6,    KBDUR_CAPS,   {0x457, 0x407} },
 
   /* Second letter row */
-  { 'A',         CAPLOK,   {0x444, 0x424} },
-  { 'S',         CAPLOK,   {0x456, 0x406} },
-  { 'D',         CAPLOK,   {0x432, 0x412} },
-  { 'F',         CAPLOK,   {0x430, 0x410} },
-  { 'G',         CAPLOK,   {0x43f, 0x41f} },
-  { 'H',         CAPLOK,   {0x440, 0x420} },
-  { 'J',         CAPLOK,   {0x43e, 0x41e} },
-  { 'K',         CAPLOK,   {0x43b, 0x41b} },
-  { 'L',         CAPLOK,   {0x434, 0x414} },
-  { VK_OEM_1,    CAPLOK,   {0x436, 0x416} },
-  { VK_OEM_7,    CAPLOK,   {0x454, 0x404} },
+  { 'A',         KBDUR_CAPS,   {0x444, 0x424} },
+  { 'S',         KBDUR_CAPS,   {0x456, 0x406} },
+  { 'D',         KBDUR_CAPS,   {0x432, 0x412} },
+  { 'F',         KBDUR_CAPS,   {0x430, 0x410} },
+  { 'G',         KBDUR_CAPS,   {0x43f, 0x41f} },
+  { 'H',         KBDUR_CAPS,   {0x440, 0x420} },
+  { 'J',         KBDUR_CAPS,   {0x43e, 0x41e} },
+  { 'K',         KBDUR_CAPS,   {0x43b, 0x41b} },
+  { 'L',         KBDUR_CAPS,   {0x434, 0x414} },
+  { VK_OEM_1,    KBDUR_CAPS,   {0x436, 0x416} },
+  { VK_OEM_7,    KBDUR_CAPS,   {0x454, 0x404} },
 
   /* Third letter row */
-  { 'Z',         CAPLOK,   {0x44f, 0x42f} },
-  { 'X',         CAPLOK,   {0x447, 0x427} },
-  { 'C',         CAPLOK,   {0x441, 0x421} },
-  { 'V',         CAPLOK,   {0x43c, 0x41c} },
-  { 'B',         CAPLOK,   {0x438, 0x418} },
-  { 'N',         CAPLOK,   {0x442, 0x422} },
-  { 'M',         CAPLOK,   {0x44c, 0x42c} },
-  { VK_OEM_COMMA,CAPLOK,   {0x431, 0x411} },
-  { VK_OEM_PERIOD,CAPLOK,  {0x44e, 0x42e} },
+  { 'Z',         KBDUR_CAPS,   {0x44f, 0x42f} },
+  { 'X',         KBDUR_CAPS,   {0x447, 0x427} },
+  { 'C',         KBDUR_CAPS,   {0x441, 0x421} },
+  { 'V',         KBDUR_CAPS,   {0x43c, 0x41c} },
+  { 'B',         KBDUR_CAPS,   {0x438, 0x418} },
+  { 'N',         KBDUR_CAPS,   {0x442, 0x422} },
+  { 'M',         KBDUR_CAPS,   {0x44c, 0x42c} },
+  { VK_OEM_COMMA,KBDUR_CAPS,   {0x431, 0x411} },
+  { VK_OEM_PERIOD,KBDUR_CAPS,  {0x44e, 0x42e} },
   { VK_OEM_2,	0,    {'.', ','} },
 
   /* Specials */
@@ -223,11 +240,17 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { 0, 0 }
 };
 
+#ifdef KBDUR_ENHANCED
+#define KBDUR_BACKSLASH_CONTROL WCH_NONE
+#else
+#define KBDUR_BACKSLASH_CONTROL 0x1c
+#endif
+
 ROSDATA VK_TO_WCHARS3 key_to_chars_3mod[] = {
   /* Normal, Shifted, Ctrl */
   /* Legacy (telnet-style) ascii escapes */
-  { VK_OEM_5, 0, {0x5c, 0x2f, 0x1c} },
-  { VK_OEM_102, 0, {0x5c, 0x2f, 0x1c} },
+  { VK_OEM_5, 0, {0x5c, 0x2f, KBDUR_BACKSLASH_CONTROL} },
+  { VK_OEM_102, 0, {0x5c, 0x2f, KBDUR_BACKSLASH_CONTROL} },
   { VK_BACK, 0, {0x8, 0x8, 0x7f} },
   { VK_ESCAPE, 0, {0x1b, 0x1b, 0x1b} },
   { VK_RETURN, 0, {'\r', '\r', '\n'} },
@@ -241,10 +264,19 @@ ROSDATA VK_TO_WCHARS4 key_to_chars_4mod[] = {
   /* Legacy Ascii generators */
   { '2', 0, {'2', '\"', WCH_NONE, 0} },
   { '6', 0, {'6', ':', WCH_NONE, 0x001e} },
+#ifndef KBDUR_ENHANCED
   { 'U', CAPLOK,   {0x433, 0x413, 0x0491, 0x0490} },
+#endif
   { VK_OEM_MINUS, 0, {0x2d, '_', WCH_NONE, 0x001f} }, // different '-'
   { 0, 0 }
 };
+
+#ifdef KBDUR_ENHANCED
+ROSDATA VK_TO_WCHARS6 key_to_chars_6mod[] = {
+  { 'U', 0, {WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE, 0x0491, 0x0490} },
+  { 0, 0 }
+};
+#endif
 
 ROSDATA VK_TO_WCHARS1 keypad_numbers[] = {
   { VK_NUMPAD0, 0, {'0'} },
@@ -266,6 +298,9 @@ ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
   vk_master(3,key_to_chars_3mod),
   vk_master(4,key_to_chars_4mod),
   vk_master(2,key_to_chars_2mod),
+#ifdef KBDUR_ENHANCED
+  vk_master(6,key_to_chars_6mod),
+#endif
   vk_master(1,keypad_numbers),
   { 0,0,0 }
 };
@@ -374,7 +409,11 @@ ROSDATA KBDTABLES keyboard_layout_table = {
   extcode0_to_vk,
   extcode1_to_vk,
 
+#ifdef KBDUR_ENHANCED
+  MAKELONG(KLLF_ALTGR, 1),
+#else
   MAKELONG(0, 1), /* Version 1.0 */
+#endif
 
   /* Ligatures -- Ukrainian doesn't have any */
   0,
