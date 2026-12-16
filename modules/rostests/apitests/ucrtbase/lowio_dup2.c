@@ -119,6 +119,8 @@ START_TEST(lowio_dup2)
             ok(CloseResult == 0, "free-target close failed\n");
             if (CloseResult == 0)
                 FreeTargetOpen = 0;
+            else
+                goto cleanup;
         }
     }
 
