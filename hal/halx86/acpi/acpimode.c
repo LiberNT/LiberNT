@@ -13,6 +13,7 @@
 #define HALP_ACPI_SCI_EN            0x0001
 #define HALP_ACPI_MODE_WAIT_MS      3000
 #define HALP_ACPI_SYSTEM_IO         1
+#define HALP_ACPI_LAST_PORT         0xFFFF
 
 static
 BOOLEAN
@@ -70,6 +71,8 @@ HalpAcpiEnterAcpiModeFromFadt(
     Pm1aControlPort = Fadt->pm1a_ctrl_blk_io_port;
     HardwareReduced = Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, flags) &&
                       (Fadt->flags & ACPI_HW_REDUCED_ACPI) != 0;
+    if (HardwareReduced)
+        return TRUE;
 
     if (Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_pm1a_ctrl_blk) &&
         Fadt->x_pm1a_ctrl_blk.Address.QuadPart != 0)
@@ -81,7 +84,20 @@ HalpAcpiEnterAcpiModeFromFadt(
                     Fadt->x_pm1a_ctrl_blk.AddressSpaceID);
             return TRUE;
         }
+        if (Fadt->x_pm1a_ctrl_blk.BitOffset != 0 ||
+            (ULONGLONG)Fadt->x_pm1a_ctrl_blk.Address.QuadPart > HALP_ACPI_LAST_PORT - 1)
+        {
+            DPRINT1("HAL: unusable X_PM1a_CNT_BLK port %I64x bit offset %u\n",
+                    Fadt->x_pm1a_ctrl_blk.Address.QuadPart, Fadt->x_pm1a_ctrl_blk.BitOffset);
+            return FALSE;
+        }
         Pm1aControlPort = (ULONG)Fadt->x_pm1a_ctrl_blk.Address.QuadPart;
+    }
+
+    if (Pm1aControlPort > HALP_ACPI_LAST_PORT - 1 || Fadt->smi_cmd_io_port > HALP_ACPI_LAST_PORT)
+    {
+        DPRINT1("HAL: unusable PM1a_CNT port %lx or SMI_CMD port %lx\n", Pm1aControlPort, Fadt->smi_cmd_io_port);
+        return FALSE;
     }
 
     return HalpAcpiSwitchToAcpiMode(Fadt->smi_cmd_io_port,

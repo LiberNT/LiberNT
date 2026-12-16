@@ -231,6 +231,57 @@ main(void)
     CHECK(Writes == 1);
     CHECK(BadAccesses == 0);
 
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, 0x100000000LL | PM1A_CNT);
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, 0x10000 | PM1A_CNT);
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, 0xFFFF);
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    Pm1aPort = 0xFFFE;
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, 0xFFFE);
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1 && Reads != 0);
+    CHECK(BadAccesses == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, X_PM1A_CNT);
+    Fadt.x_pm1a_ctrl_blk.BitOffset = 8;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, flags));
+    Fadt.pm1a_ctrl_blk_io_port = 0x10000 | PM1A_CNT;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, flags));
+    Fadt.smi_cmd_io_port = 0x10000 | SMI_CMD;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(SCI_EN, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, flags));
+    Fadt.smi_cmd_io_port = 0x10000 | SMI_CMD;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
     if (Failures)
         return 1;
     printf("acpimode: all checks passed\n");
