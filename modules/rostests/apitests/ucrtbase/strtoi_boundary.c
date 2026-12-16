@@ -98,7 +98,23 @@ static const STRTOI_CASE UlongCases[] =
     { "ul_negwrap", "-4294967296", 10, 0xffffffffULL, ERANGE, 11 },
 };
 
+static const STRTOI_CASE LLongCases[] =
+{
+    { "ll_hexmax", "0x7fffffffffffffff", 0, 0x7fffffffffffffffULL, 0, 18 },
+    { "ll_hexover", "0x8000000000000000", 0, 0x7fffffffffffffffULL, ERANGE, 18 },
+    { "ll_longmaxbits", "2147483648", 10, 0x80000000ULL, 0, 10 },
+    { "ll_max", "9223372036854775807", 10, 0x7fffffffffffffffULL, 0, 19 },
+    { "ll_max1", "9223372036854775808", 10, 0x7fffffffffffffffULL, ERANGE, 19 },
+    { "ll_min", "-9223372036854775808", 10, 0x8000000000000000ULL, 0, 20 },
+    { "ll_min1", "-9223372036854775809", 10, 0x8000000000000000ULL, ERANGE, 20 },
+};
 
+static const STRTOI_CASE ULLongCases[] =
+{
+    { "ull_max", "18446744073709551615", 10, 0xffffffffffffffffULL, 0, 20 },
+    { "ull_max1", "18446744073709551616", 10, 0xffffffffffffffffULL, ERANGE, 20 },
+    { "ull_neg1", "-1", 10, 0xffffffffffffffffULL, 0, 2 },
+};
 
 static void Runstrtol(void)
 {
@@ -146,8 +162,56 @@ static void Runstrtoul(void)
     }
 }
 
+static void Runstrtoll(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(LLongCases) / sizeof(LLongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &LLongCases[i];
+        char *End = NULL;
+        long long Result;
+        int Error;
+
+        errno = 0;
+        Result = strtoll(Case->Text, &End, Case->Base);
+        Error = errno;
+        ok((unsigned long long)Result == (unsigned long long)Case->Value,
+           "%s strtoll value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+        ok(Error == Case->Error, "%s strtoll errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(End == Case->Text + Case->End, "%s strtoll end %d expected %d\n",
+           Case->Name, (int)(End - Case->Text), Case->End);
+    }
+}
+
+static void Runstrtoull(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(ULLongCases) / sizeof(ULLongCases[0]); ++i)
+    {
+        const STRTOI_CASE *Case = &ULLongCases[i];
+        char *End = NULL;
+        unsigned long long Result;
+        int Error;
+
+        errno = 0;
+        Result = strtoull(Case->Text, &End, Case->Base);
+        Error = errno;
+        ok((unsigned long long)Result == (unsigned long long)Case->Value,
+           "%s strtoull value %lx expected %lx\n", Case->Name,
+           (unsigned long)(unsigned long long)Result, (unsigned long)(unsigned long long)Case->Value);
+        ok(Error == Case->Error, "%s strtoull errno %d expected %d\n", Case->Name, Error, Case->Error);
+        ok(End == Case->Text + Case->End, "%s strtoull end %d expected %d\n",
+           Case->Name, (int)(End - Case->Text), Case->End);
+    }
+}
+
 START_TEST(strtoi_boundary)
 {
     Runstrtol();
     Runstrtoul();
+    Runstrtoll();
+    Runstrtoull();
 }
