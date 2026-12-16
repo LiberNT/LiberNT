@@ -1978,6 +1978,14 @@ void DrawIconButton(HDC dc, const Theme &theme, const RECT &rect, Glyph glyph, b
     DrawGlyph(dc, theme.smallGlyphs[glyph], (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, enabled ? theme.text : theme.dim);
 }
 
+/* The painted row, the buttons over it and the hit test share this rectangle. */
+RECT RowRect(const CatalogWindow &state, const RECT &item)
+{
+    RECT client{};
+    GetClientRect(state.list, &client);
+    return RECT{0, item.top, client.right, item.bottom};
+}
+
 void DrawPackageRow(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
 {
     const Theme &theme = state.theme;
@@ -1988,7 +1996,7 @@ void DrawPackageRow(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
     const GuiPackage &package = state.catalog.packages[state.filtered[draw.itemID]];
     const bool selected = (draw.itemState & ODS_SELECTED) != 0;
     const std::wstring label = InstallLabel(state, package);
-    const RowParts parts = GetRowParts(state, dc, draw.rcItem, label);
+    const RowParts parts = GetRowParts(state, dc, RowRect(state, draw.rcItem), label);
     SetBkMode(dc, TRANSPARENT);
     FillRound(dc, parts.card, theme.Px(8), selected ? theme.selectedCard : theme.card, selected ? theme.selectedBorder : theme.cardBorder);
     DrawTile(dc, theme, parts.tile, TileColor(theme, package.categories), TileLetter(package.name), theme.tile);
@@ -2339,7 +2347,7 @@ void PlaceRowButtons(CatalogWindow &state)
         GetClientRect(state.list, &client);
         if (ListView_GetItemRect(state.list, state.selected, &item, LVIR_BOUNDS))
         {
-            item.right = client.right;
+            item = RowRect(state, item);
             HDC dc = GetDC(state.list);
             const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
             const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
@@ -3713,10 +3721,8 @@ LRESULT HandleNotify(CatalogWindow &state, LPARAM lParam)
         if (activate->iItem < 0 || static_cast<std::size_t>(activate->iItem) >= state.filtered.size())
             return 0;
         RECT item{};
-        RECT client{};
-        GetClientRect(state.list, &client);
         ListView_GetItemRect(state.list, activate->iItem, &item, LVIR_BOUNDS);
-        item.right = client.right;
+        item = RowRect(state, item);
         HDC dc = GetDC(state.list);
         const GuiPackage &package = state.catalog.packages[state.filtered[activate->iItem]];
         const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
