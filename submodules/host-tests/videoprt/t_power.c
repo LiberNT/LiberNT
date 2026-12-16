@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The video port passes power requests down and does not fail set-power requests
+ * PURPOSE:     The video port passes power requests down and does not fail set-power requests, a monitor's included
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -81,6 +81,7 @@ int main(void)
     Adapter.CurrentPowerState = VideoPowerOn;
     Child.Common.Fdo = FALSE;
     Child.ParentDeviceExtension = &Adapter;
+    Child.CurrentPowerState = VideoPowerOn;
 
     Send(&AdapterDevice, IRP_MN_SET_POWER, DevicePowerState, PowerDeviceD3, STATUS_UNSUCCESSFUL);
     HOST_CHECK_MSG(MiniportCalls == 1, "the miniport was not asked to set D3");
@@ -103,5 +104,13 @@ int main(void)
     HOST_CHECK(Send(&MonitorDevice, IRP_MN_SET_POWER, SystemPowerState, PowerSystemSleeping3, STATUS_SUCCESS) ==
                STATUS_SUCCESS);
     HOST_CHECK_MSG(Completed == 1 && CompletedStatus == STATUS_SUCCESS, "a monitor told the system sleeps did not succeed");
+
+    HOST_CHECK(Send(&MonitorDevice, IRP_MN_SET_POWER, DevicePowerState, PowerDeviceD3, STATUS_UNSUCCESSFUL) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(MiniportCalls == 1 && Completed == 1 && CompletedStatus == STATUS_SUCCESS,
+                   "a monitor D3 the miniport failed was not completed with success");
+    HOST_CHECK_MSG(Child.CurrentPowerState == VideoPowerOn, "a monitor D3 the miniport failed was recorded");
+    HOST_CHECK(Send(&MonitorDevice, IRP_MN_SET_POWER, DevicePowerState, PowerDeviceD3, STATUS_SUCCESS) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Completed == 1 && CompletedStatus == STATUS_SUCCESS && Child.CurrentPowerState == VideoPowerOff,
+                   "a monitor D3 the miniport set was not completed and recorded");
     return HOST_CHECK_DONE();
 }
