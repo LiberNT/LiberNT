@@ -13,6 +13,17 @@
 #include <sys/stat.h>
 
 static const unsigned char MixedInput[] = { 'a', '\r', '\n', 'b', '\r', 'c', '\n', '\032', 'z' };
+static unsigned InvalidParameters;
+
+static void __cdecl CountInvalidParameter(const wchar_t *Expression,
+                                          const wchar_t *Function,
+                                          const wchar_t *File,
+                                          unsigned Line,
+                                          uintptr_t Reserved)
+{
+    ++InvalidParameters;
+}
+
 static unsigned long DosError(void)
 {
     unsigned long Value = 0;
@@ -24,6 +35,7 @@ static void ResetState(void)
 {
     errno = 7;
     _set_doserrno(8);
+    InvalidParameters = 0;
 }
 
 static void CreateInput(const char *Path)
@@ -73,6 +85,7 @@ static void Lowio_readBody(void)
     static const unsigned char TextOutput[] = { 'a', '\n', 'b', '\r', 'c', '\n' };
     static const unsigned char ShortOutput[] = { 'a', '\n', 'b' };
     const char *Path = "lr_read_valid.tmp";
+    _invalid_parameter_handler OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
     int Fd;
 
     RunReadMode(_O_BINARY, sizeof(MixedInput), MixedInput, sizeof(MixedInput), "binary");
@@ -92,6 +105,31 @@ static void Lowio_readBody(void)
         ok(_close(Fd) == 0, "write-only close failed\n");
     }
     DeleteFileA(Path);
+
+    /* Fault rows carried forward from the December transfer branch. */
+    CreateInput(Path);
+    Fd = _open(Path, _O_RDONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    ok(Fd >= 0, "fault open failed\n");
+    if (Fd >= 0)
+    {
+        unsigned char Buffer[16];
+        int Result;
+
+        ResetState();
+        Result = _read(Fd, NULL, 0);
+        ok(Result == 0 && errno == 7 && DosError() == 8, "zero-length null read failed\n");
+        ResetState();
+        Result = _read(Fd, NULL, 1);
+        ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
+           "null buffer read failed\n");
+        ResetState();
+        Result = _read(Fd, Buffer, 0x80000000u);
+        ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
+           "oversize read failed\n");
+        ok(_close(Fd) == 0, "fault close failed\n");
+    }
+    DeleteFileA(Path);
+    _set_invalid_parameter_handler(OldHandler);
 }
 
 static void RunInPrivateDirectory(void (*Body)(void), const char *Tag)
