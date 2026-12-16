@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
 
 static unsigned InvalidParameters;
 
@@ -22,9 +23,12 @@ typedef struct
 {
     int Calls;
     int NullArguments;
+    int Order[16];
+    int OrderCount;
 } CMP_STATE;
 
 static CMP_STATE CompareState;
+static const int *CompareBase;
 
 static int __cdecl CompareInts(const void *Key, const void *Element)
 {
@@ -34,6 +38,8 @@ static int __cdecl CompareInts(const void *Key, const void *Element)
     ++CompareState.Calls;
     if (!Key || !Element)
         ++CompareState.NullArguments;
+    if (Element && CompareState.OrderCount < 16)
+        CompareState.Order[CompareState.OrderCount++] = (int)((const int *)Element - CompareBase);
 
     return (Left > Right) - (Left < Right);
 }
@@ -53,20 +59,21 @@ typedef struct
     unsigned int ExpectedInvalid;
     unsigned int ExpectedCount;
     int ExpectedCalls;
+    const char *ExpectedOrder;
 } LFIND_CASE;
 
 static const LFIND_CASE Cases[] =
 {
-    { "find", 7, 0, 0, 4, sizeof(int), 0, 0, 1, 7, 0, 4, 2 },
-    { "miss", 8, 0, 0, 4, sizeof(int), 0, 0, -1, 7, 0, 4, 4 },
-    { "empty-nullbase", 8, 0, 1, 0, sizeof(int), 0, 0, -1, 7, 0, 0, 0 },
-    { "nullkey", 7, 1, 0, 4, sizeof(int), 0, 0, -1, EINVAL, 1, 4, 0 },
-    { "nullbase", 7, 0, 1, 4, sizeof(int), 0, 0, -1, EINVAL, 1, 4, 0 },
-    { "nullcount", 7, 0, 0, 4, sizeof(int), 0, 1, -1, EINVAL, 1, 4, 0 },
-    { "zerowidth", 7, 0, 0, 4, 0, 0, 0, -1, EINVAL, 1, 4, 0 },
-    { "nullcompare", 7, 0, 0, 4, sizeof(int), 1, 0, -1, EINVAL, 1, 4, 0 },
-    { "empty-zerowidth", 7, 0, 1, 0, 0, 0, 0, -1, EINVAL, 1, 0, 0 },
-    { "empty-nullcompare", 7, 0, 1, 0, sizeof(int), 1, 0, -1, EINVAL, 1, 0, 0 },
+    { "find", 7, 0, 0, 4, sizeof(int), 0, 0, 1, 7, 0, 4, 2, "01" },
+    { "miss", 8, 0, 0, 4, sizeof(int), 0, 0, -1, 7, 0, 4, 4, "0123" },
+    { "empty-nullbase", 8, 0, 1, 0, sizeof(int), 0, 0, -1, 7, 0, 0, 0, "" },
+    { "nullkey", 7, 1, 0, 4, sizeof(int), 0, 0, -1, EINVAL, 1, 4, 0, "" },
+    { "nullbase", 7, 0, 1, 4, sizeof(int), 0, 0, -1, EINVAL, 1, 4, 0, "" },
+    { "nullcount", 7, 0, 0, 4, sizeof(int), 0, 1, -1, EINVAL, 1, 4, 0, "" },
+    { "zerowidth", 7, 0, 0, 4, 0, 0, 0, -1, EINVAL, 1, 4, 0, "" },
+    { "nullcompare", 7, 0, 0, 4, sizeof(int), 1, 0, -1, EINVAL, 1, 4, 0, "" },
+    { "empty-zerowidth", 7, 0, 1, 0, 0, 0, 0, -1, EINVAL, 1, 0, 0, "" },
+    { "empty-nullcompare", 7, 0, 1, 0, sizeof(int), 1, 0, -1, EINVAL, 1, 0, 0, "" },
 };
 
 static void CheckCase(const LFIND_CASE *Test)
@@ -81,6 +88,8 @@ static void CheckCase(const LFIND_CASE *Test)
     InvalidParameters = 0;
     CompareState.Calls = 0;
     CompareState.NullArguments = 0;
+    CompareState.OrderCount = 0;
+    CompareBase = Values;
     errno = 7;
     Result = _lfind(Test->NullKey ? NULL : &Key,
                     Test->NullBase ? NULL : Values,
@@ -101,6 +110,15 @@ static void CheckCase(const LFIND_CASE *Test)
        Test->Name, CompareState.Calls, Test->ExpectedCalls);
     ok(CompareState.NullArguments == 0, "%s null compare arguments %d\n",
        Test->Name, CompareState.NullArguments);
+
+    {
+        char ActualOrder[17] = "";
+        int OrderIndex;
+        for (OrderIndex = 0; OrderIndex < CompareState.OrderCount; ++OrderIndex)
+            ActualOrder[OrderIndex] = (char)('0' + CompareState.Order[OrderIndex]);
+        ok(!strcmp(ActualOrder, Test->ExpectedOrder), "%s compare order %s expected %s\n",
+           Test->Name, ActualOrder, Test->ExpectedOrder);
+    }
 }
 
 START_TEST(search_lfind)
