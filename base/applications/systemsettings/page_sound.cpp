@@ -11,6 +11,7 @@
 #include <audiopolicy.h>
 #include <endpointvolume.h>
 #include <libernt/mmdevdefault.h>
+#include "soundformats.h"
 
 static const PROPERTYKEY DeviceFriendlyNameKey =
     { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
@@ -18,22 +19,6 @@ static const PROPERTYKEY DeviceFriendlyNameKey =
 /* PKEY_AudioEngine_DeviceFormat: the format the endpoint runs at in shared mode */
 static const PROPERTYKEY DeviceFormatKey =
     { { 0xf19f064d, 0x082c, 0x4e27, { 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c } }, 0 };
-
-static void
-SetPcmFormat(WAVEFORMATEXTENSIBLE *Format, DWORD Rate, WORD ContainerBits, WORD ValidBits, WORD Channels)
-{
-    ZeroMemory(Format, sizeof(*Format));
-    Format->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-    Format->Format.nChannels = Channels;
-    Format->Format.nSamplesPerSec = Rate;
-    Format->Format.wBitsPerSample = ContainerBits;
-    Format->Format.nBlockAlign = Channels * ContainerBits / 8;
-    Format->Format.nAvgBytesPerSec = Rate * Format->Format.nBlockAlign;
-    Format->Format.cbSize = sizeof(*Format) - sizeof(Format->Format);
-    Format->Samples.wValidBitsPerSample = ValidBits;
-    Format->dwChannelMask = Channels == 1 ? SPEAKER_FRONT_CENTER : SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
-    Format->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
-}
 
 static bool
 SameFormat(const WAVEFORMATEXTENSIBLE &left, const WAVEFORMATEXTENSIBLE &right)
@@ -53,36 +38,6 @@ FormatName(const WAVEFORMATEXTENSIBLE &Format)
                       Format.Format.wBitsPerSample, Format.Format.nSamplesPerSec);
     }
     return Printf(Str(IDS_FORMAT_PLAIN).c_str(), Format.Samples.wValidBitsPerSample, Format.Format.nSamplesPerSec);
-}
-
-/*
- * The rates and depths the driver of the default endpoint takes at the mix channel
- * count: 16-bit first (the default), then 24-in-32 and 32-bit, as the driver answers.
- */
-static std::vector<WAVEFORMATEXTENSIBLE>
-AudioFormats(IAudioClient *client, const WAVEFORMATEX *mix)
-{
-    static const DWORD Rates[] = { 48000, 44100, 96000, 192000, 176400, 88200, 32000, 22050, 11025, 8000 };
-    static const WORD Depths[][2] = { {16, 16}, {32, 24}, {32, 32} };
-    std::vector<DWORD> rates(Rates, Rates + _countof(Rates));
-    std::vector<WAVEFORMATEXTENSIBLE> formats;
-
-    if (std::find(rates.begin(), rates.end(), mix->nSamplesPerSec) == rates.end())
-        rates.push_back(mix->nSamplesPerSec);
-    for (DWORD rate : rates)
-    {
-        for (size_t d = 0; d < _countof(Depths); d++)
-        {
-            WAVEFORMATEXTENSIBLE format;
-
-            SetPcmFormat(&format, rate, Depths[d][0], Depths[d][1], mix->nChannels);
-            if (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
-                format.dwChannelMask = ((const WAVEFORMATEXTENSIBLE *)mix)->dwChannelMask;
-            if (client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, NULL) == S_OK)
-                formats.push_back(format);
-        }
-    }
-    return formats;
 }
 
 static int
