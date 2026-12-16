@@ -378,6 +378,34 @@ ArrangePlace(RECTL *Displays, ULONG Count, ULONG Index, ULONG Main, LONG Left, L
     return FALSE;
 }
 
+/* Takes a display out: the others close the gap, and when the main one leaves, the display that showed its picture or else the first becomes main */
+static __inline BOOL
+ArrangeRemove(RECTL *Displays, ULONG *Count, ULONG Index, ULONG *Main, LONG Snap)
+{
+    RECTL Left[ARRANGE_MAX_DISPLAYS];
+    ULONG i, Kept = 0, NewMain = 0;
+
+    if (*Count < 2 || *Count > ARRANGE_MAX_DISPLAYS || Index >= *Count || *Main >= *Count)
+        return FALSE;
+    for (i = 0; i < *Count; i++)
+    {
+        if (i == Index)
+            continue;
+        if (i == *Main || (Index == *Main && NewMain == 0 && MultiLayoutSame(&Displays[i], &Displays[Index])))
+            NewMain = Kept;
+        Left[Kept++] = Displays[i];
+    }
+    ArrangeCloseGaps(Left, Kept, NewMain, Snap);
+    ArrangeNormalize(Left, Kept, NewMain);
+    if (!MultiLayoutValid(Left, Kept))
+        return FALSE;
+    for (i = 0; i < Kept; i++)
+        Displays[i] = Left[i];
+    *Count = Kept;
+    *Main = NewMain;
+    return TRUE;
+}
+
 /* A move waiting for Apply holds while every display keeps its size */
 static __inline BOOL
 ArrangeMoveHolds(const RECTL *Moved, const RECTL *Current, ULONG Count)

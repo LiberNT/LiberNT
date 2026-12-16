@@ -87,6 +87,7 @@ BEGIN
     IDS_DUPLICATE_DISPLAYS "Dupliquer ces écrans"
     IDS_EXTEND_DISPLAYS "Étendre ces écrans"
     IDS_SHOW_ONLY_ON "Afficher uniquement sur %d"
+    IDS_DISCONNECT_DISPLAY "Déconnecter cet écran"
     IDS_IDENTIFY "Identifier les écrans"
     IDS_IDENTIFY_DESC "Afficher le numéro de chaque écran sur celui-ci"
     IDS_IDENTIFY_BUTTON "Identifier"

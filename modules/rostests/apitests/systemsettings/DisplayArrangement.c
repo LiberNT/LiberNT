@@ -248,6 +248,71 @@ DesktopDisplays(RECTL *Rects, ULONG *Numbers, ULONG *Main)
     return Attached;
 }
 
+/* Disconnect this display takes one display off the desktop, and the others keep their sizes without a gap */
+static void
+TestDisconnect(ULONG Count, ULONG Leaving)
+{
+    DISPLAY Displays[MAX_DISPLAYS];
+    RECTL Before[MAX_DISPLAYS], Expected[MAX_DISPLAYS], After[MAX_DISPLAYS];
+    ULONG Numbers[MAX_DISPLAYS], OldMain, Main, NewMain, Left, Attached, Index, Moved = MAX_DISPLAYS;
+    ARRANGE_FIT Fit;
+    WCHAR Arguments[32];
+
+    ok(Arrange(L"extend") == ERROR_SUCCESS, "extending the displays failed\n");
+    Attached = Left = DesktopDisplays(Expected, Numbers, &Main);
+    ok(Attached == Count, "%lu of %lu displays are on the desktop\n", Attached, Count);
+    for (Index = 0; Index < Attached; Index++)
+    {
+        if (Numbers[Index] == Leaving + 1)
+            Moved = Index;
+    }
+    ok(Moved < Attached && Main < Attached, "display %lu or the main display is not on the desktop\n", Leaving + 1);
+    if (Moved >= Attached || Main >= Attached)
+        return;
+    OldMain = Main;
+    memcpy(Before, Expected, sizeof(Before));
+    ArrangeFit(Expected, Attached, ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT, ARRANGE_PICTURE_MARGIN, &Fit);
+    ok(ArrangeRemove(Expected, &Left, Moved, &Main, ArrangeToDesktop(&Fit, ARRANGE_SNAP)),
+       "there is no layout without display %lu\n", Leaving + 1);
+
+    wsprintfW(Arguments, L"disconnect %lu", Leaving + 1);
+    ok(Arrange(Arguments) == ERROR_SUCCESS, "disconnecting display %lu failed\n", Leaving + 1);
+    ok(ConnectedDisplays(Displays) == Count, "the connected displays changed\n");
+    ok(!(Displays[Leaving].State & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP), "%ls is still on the desktop\n", Displays[Leaving].Name);
+    Attached = DesktopDisplays(After, Numbers, &NewMain);
+    ok(Attached == Left, "%lu displays are on the desktop, expected %lu\n", Attached, Left);
+    ok(GetSystemMetrics(SM_CMONITORS) == (int)Left, "%d monitors after disconnecting a display\n", GetSystemMetrics(SM_CMONITORS));
+    if (Attached != Left)
+        return;
+    ok(NewMain == Main, "display %lu is the main one, expected %lu\n", Numbers[min(NewMain, Left - 1)], Numbers[Main]);
+    for (Index = 0; Index < Left; Index++)
+    {
+        ok(MultiLayoutSame(&After[Index], &Expected[Index]),
+           "display %lu is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Numbers[Index], After[Index].left,
+           After[Index].top, After[Index].right, After[Index].bottom, Expected[Index].left, Expected[Index].top,
+           Expected[Index].right, Expected[Index].bottom);
+    }
+    ok(Arrange(Arguments) == ERROR_INVALID_PARAMETER, "display %lu was disconnected twice\n", Leaving + 1);
+    if (Left == 1)
+    {
+        wsprintfW(Arguments, L"disconnect %lu", Numbers[0]);
+        ok(Arrange(Arguments) == ERROR_INVALID_PARAMETER, "the only display was disconnected\n");
+        ok(GetSystemMetrics(SM_CMONITORS) == 1, "%d monitors with one display left\n", GetSystemMetrics(SM_CMONITORS));
+    }
+
+    ok(Arrange(L"extend") == ERROR_SUCCESS, "extending the displays after a disconnect failed\n");
+    Attached = DesktopDisplays(After, Numbers, &NewMain);
+    ok(Attached == Count, "%lu of %lu displays came back\n", Attached, Count);
+    ok(NewMain == OldMain, "display %lu is the main one after extending, expected %lu\n", NewMain + 1, OldMain + 1);
+    for (Index = 0; Index < Attached && Attached == Count; Index++)
+    {
+        ok(MultiLayoutSame(&After[Index], &Before[Index]),
+           "display %lu came back at (%ld,%ld)-(%ld,%ld), was at (%ld,%ld)-(%ld,%ld)\n", Index + 1, After[Index].left,
+           After[Index].top, After[Index].right, After[Index].bottom, Before[Index].left, Before[Index].top,
+           Before[Index].right, Before[Index].bottom);
+    }
+}
+
 /* The page drops display Number with its top left corner at (X, Y) where the picture would put it */
 static BOOL
 Place(PCSTR Name, ULONG Number, LONG X, LONG Y, RECTL *After)
@@ -430,6 +495,10 @@ START_TEST(DisplayArrangement)
     TestScale(Count, Main == 0 ? 1 : 0);
     TestScale(Count, Main);
     TestPlace();
+    for (Index = 0; Index < Count; Index++)
+        TestDisconnect(Count, Index);
+    TestExtend(Count);
+    TestMakeMain(Count, Main);
     TestShowOnly(Count, Main);
     if (Attached == Count)
         ok(Arrange(L"extend") == ERROR_SUCCESS, "restoring the extended desktop failed\n");

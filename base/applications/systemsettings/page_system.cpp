@@ -272,7 +272,7 @@ RememberExtendedLayout(const std::vector<ConnectedDisplay> &displays)
         }
         layout.push_back({ display.Name, rect });
     }
-    if (layout.size() < 2)
+    if (layout.size() < 2 || layout.size() != displays.size())
         return;
     RegDeleteKeyW(HKEY_CURRENT_USER, ExtendedDisplaysKey);
     if (RegCreateKeyExW(HKEY_CURRENT_USER, ExtendedDisplaysKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS)
@@ -615,7 +615,38 @@ SetDisplayScale(const std::wstring &name, UINT percent)
     return ERROR_SUCCESS;
 }
 
-/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|main <n>|scale <n> <percent>|place <n> <x> <y>, n counted from 1 as the page numbers them */
+/* The other displays keep their sizes and close the gap; Extend brings the display back */
+static LONG
+DisconnectDisplay(const std::wstring &name)
+{
+    DisplayLayoutDraft draft;
+    std::vector<PlacedDisplay> layout;
+    ARRANGE_FIT fit;
+    ULONG count, leaving = 0;
+
+    if (!CurrentDisplayDraft(draft))
+        return ERROR_NOT_SUPPORTED;
+    count = (ULONG)draft.Rects.size();
+    while (leaving < count && draft.Names[leaving] != name)
+        leaving++;
+    if (count < 2 || leaving == count)
+        return ERROR_INVALID_PARAMETER;
+    ArrangeFit(draft.Rects.data(), count, ARRANGE_PICTURE_WIDTH, ARRANGE_PICTURE_HEIGHT, ARRANGE_PICTURE_MARGIN, &fit);
+    if (!ArrangeRemove(draft.Rects.data(), &count, leaving, &draft.Main, ArrangeToDesktop(&fit, ARRANGE_SNAP)))
+        return ERROR_BAD_CONFIGURATION;
+    draft.Names.erase(draft.Names.begin() + leaving);
+    for (ULONG i = 0; i < count; i++)
+    {
+        const RECTL &rect = draft.Rects[i];
+
+        layout.push_back({ draft.Names[i], { rect.left, rect.top, rect.right, rect.bottom } });
+    }
+    std::rotate(layout.begin(), layout.begin() + draft.Main, layout.begin() + draft.Main + 1);
+    RememberExtendedLayout(ConnectedDisplays());
+    return ApplyDisplayLayout(layout);
+}
+
+/* systemsettings /selftest display-layout duplicate [n]|extend|only <n>|disconnect <n>|main <n>|scale <n> <percent>|place <n> <x> <y>, n counted from 1 as the page numbers them */
 int
 RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
 {
@@ -628,6 +659,8 @@ RunDisplayLayoutSelfTest(int argc, LPWSTR *argv)
         return (int)ArrangeDisplays(DisplayArrangement::Extend, 0);
     if (argc >= 5 && !lstrcmpiW(argv[3], L"only"))
         return (int)ArrangeDisplays(DisplayArrangement::ShowOnly, index);
+    if (argc >= 5 && !lstrcmpiW(argv[3], L"disconnect") && index < displays.size())
+        return (int)DisconnectDisplay(displays[index].Name);
     if (argc >= 5 && !lstrcmpiW(argv[3], L"main") && index < displays.size())
         return (int)MakeMainDisplay(displays[index].Name);
     if (argc >= 7 && !lstrcmpiW(argv[3], L"place"))
@@ -1054,13 +1087,16 @@ BuildDisplay(PageBuilder &page)
             options.push_back(Str(IDS_EXTEND_DISPLAYS));
             for (size_t i = 0; i < displays.size(); i++)
                 options.push_back(Format(IDS_SHOW_ONLY_ON, (int)i + 1));
+            if (attached > 1)
+                options.push_back(Str(IDS_DISCONNECT_DISPLAY));
             page.Choice(Str(IDS_MULTIPLE_DISPLAYS), Str(IDS_MULTIPLE_DISPLAYS_DESC), L"desktop_20_regular",
                         options, arrangement,
-                        [host](int index)
+                        [host, device, disconnect = 2 + (int)displays.size()](int index)
                         {
                             LONG result = index == 0 ? ArrangeDisplays(DisplayArrangement::Duplicate,
                                                                        MainDisplayIndex(ConnectedDisplays())) :
                                           index == 1 ? ArrangeDisplays(DisplayArrangement::Extend, 0) :
+                                          index == disconnect ? DisconnectDisplay(device) :
                                           ArrangeDisplays(DisplayArrangement::ShowOnly, (size_t)index - 2);
 
                             DisplayDraft.Moved = false;

@@ -192,6 +192,63 @@ TestNudge(void)
 }
 
 static void
+TestRemove(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        ULONG Count;
+        RECTL Before[3];
+        ULONG Index, Main;
+        BOOL Removed;
+        ULONG NewMain;
+        RECTL After[3];
+    } Cases[] =
+    {
+        { "the display at the end", 3, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 }, { 3840, 0, 4864, 768 } }, 2, 0, TRUE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+        { "the display in the middle", 3, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 }, { 3840, 0, 4864, 768 } }, 1, 0, TRUE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 768 } } },
+        { "a display before the main one", 3, { { -1024, 0, 0, 768 }, { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 0, 1, TRUE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+        { "the main display", 3, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 }, { 3840, 0, 4864, 768 } }, 0, 0, TRUE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 768 } } },
+        { "the main display, a later one shows its picture", 3,
+          { { 1920, 0, 2944, 768 }, { 0, 0, 1920, 1080 }, { 0, 0, 1920, 1080 } }, 1, 1, TRUE, 1,
+          { { 1920, 0, 2944, 768 }, { 0, 0, 1920, 1080 } } },
+        { "one of two that show one picture", 3,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 768 }, { 1920, 0, 2944, 768 } }, 2, 0, TRUE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 2944, 768 } } },
+        { "one of two", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 0, 0, TRUE, 0, { { 0, 0, 1920, 1080 } } },
+        { "the only display", 1, { { 0, 0, 1920, 1080 } }, 0, 0, FALSE, 0, { { 0, 0, 1920, 1080 } } },
+        { "a display that is not there", 2, { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } }, 2, 0, FALSE, 0,
+          { { 0, 0, 1920, 1080 }, { 1920, 0, 3840, 1080 } } },
+    };
+    RECTL Displays[3];
+    ULONG Index, i, Count, Main;
+    BOOL Removed;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        memcpy(Displays, Cases[Index].Before, sizeof(Displays));
+        Count = Cases[Index].Count;
+        Main = Cases[Index].Main;
+        Removed = ArrangeRemove(Displays, &Count, Cases[Index].Index, &Main, SNAP);
+        ok(Removed == Cases[Index].Removed, "%s: ArrangeRemove returned %d\n", Cases[Index].Name, Removed);
+        ok(Count == Cases[Index].Count - (Cases[Index].Removed ? 1 : 0), "%s: %lu displays are left\n", Cases[Index].Name, Count);
+        ok(Main == Cases[Index].NewMain, "%s: display %lu is the main one, expected %lu\n", Cases[Index].Name, Main + 1,
+           Cases[Index].NewMain + 1);
+        for (i = 0; i < Count; i++)
+        {
+            ok(MultiLayoutSame(&Displays[i], &Cases[Index].After[i]),
+               "%s: display %lu is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Cases[Index].Name, i + 1,
+               Displays[i].left, Displays[i].top, Displays[i].right, Displays[i].bottom, Cases[Index].After[i].left,
+               Cases[Index].After[i].top, Cases[Index].After[i].right, Cases[Index].After[i].bottom);
+        }
+    }
+}
+
+static void
 TestMoveHolds(void)
 {
     static const RECTL Moved[2] = { { 0, 0, 1920, 1080 }, { -1920, 120, 0, 1200 } };
@@ -247,5 +304,6 @@ START_TEST(ArrangeLayout)
     TestFit();
     TestPlace();
     TestNudge();
+    TestRemove();
     TestMoveHolds();
 }

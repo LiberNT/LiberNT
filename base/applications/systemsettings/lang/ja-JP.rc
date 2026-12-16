@@ -87,6 +87,7 @@ BEGIN
     IDS_DUPLICATE_DISPLAYS "表示画面を複製する"
     IDS_EXTEND_DISPLAYS "表示画面を拡張する"
     IDS_SHOW_ONLY_ON "%d のみに表示する"
+    IDS_DISCONNECT_DISPLAY "この表示画面を切断する"
     IDS_IDENTIFY "ディスプレイの識別"
     IDS_IDENTIFY_DESC "各ディスプレイにその番号を表示します"
     IDS_IDENTIFY_BUTTON "識別"

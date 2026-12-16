@@ -87,6 +87,7 @@ BEGIN
     IDS_DUPLICATE_DISPLAYS "复制这些显示器"
     IDS_EXTEND_DISPLAYS "扩展这些显示器"
     IDS_SHOW_ONLY_ON "仅在 %d 上显示"
+    IDS_DISCONNECT_DISPLAY "断开此显示器的连接"
     IDS_IDENTIFY "标识显示器"
     IDS_IDENTIFY_DESC "在每台显示器上显示其编号"
     IDS_IDENTIFY_BUTTON "标识"

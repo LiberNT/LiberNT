@@ -87,6 +87,7 @@ BEGIN
     IDS_DUPLICATE_DISPLAYS "Duplicate these displays"
     IDS_EXTEND_DISPLAYS "Extend these displays"
     IDS_SHOW_ONLY_ON "Show only on %d"
+    IDS_DISCONNECT_DISPLAY "Disconnect this display"
     IDS_IDENTIFY "Identify displays"
     IDS_IDENTIFY_DESC "Show the number of each display on it"
     IDS_IDENTIFY_BUTTON "Identify"

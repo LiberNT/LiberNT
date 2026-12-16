@@ -87,6 +87,7 @@ BEGIN
     IDS_DUPLICATE_DISPLAYS "تكرار شاشات العرض هذه"
     IDS_EXTEND_DISPLAYS "توسيع هذه الشاشات"
     IDS_SHOW_ONLY_ON "العرض على %d فقط"
+    IDS_DISCONNECT_DISPLAY "قطع الاتصال بهذه الشاشة"
     IDS_IDENTIFY "تعريف الشاشات"
     IDS_IDENTIFY_DESC "إظهار رقم كل شاشة عليها"
     IDS_IDENTIFY_BUTTON "تعريف"
