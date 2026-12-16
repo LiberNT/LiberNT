@@ -2427,6 +2427,44 @@ DxgkGpuVaPlacePendingPageTables(
     return Status;
 }
 
+static NTSTATUS
+GpuVaBeginFlush(
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PDXGKRNL_ADAPTER Adapter = Process->Adapter;
+    LARGE_INTEGER NoWait;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    NoWait.QuadPart = 0;
+    for (;;)
+    {
+        if (!DxgkBeginKmdTransaction(Adapter))
+            return STATUS_DELETE_PENDING;
+        ASSERT(Adapter->KmdTransactionDepth > 0);
+        Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
+                                       Executive,
+                                       KernelMode,
+                                       FALSE,
+                                       Adapter->KmdTransactionDepth == 1 ? &NoWait : NULL);
+        if (Status != STATUS_TIMEOUT)
+            break;
+
+        DxgkEndKmdTransaction(Adapter);
+        Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
+                                       Executive,
+                                       KernelMode,
+                                       FALSE,
+                                       NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
+    }
+    if (!NT_SUCCESS(Status))
+        DxgkEndKmdTransaction(Adapter);
+    return Status;
+}
+
 /*
  * DxgkGpuVaFlushPageTableUpdates
  *
@@ -2484,20 +2522,10 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * transaction. Taking the process mutex first deadlocks fence cleanup
      * against context/allocation destruction: each waits for the other's lock.
      * Always admit the KMD transaction before taking the process flush mutex. */
-    if (!DxgkBeginKmdTransaction(Adapter))
-        return STATUS_DELETE_PENDING;
-    TransactionHeld = TRUE;
-
-    Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
-                                   Executive,
-                                   KernelMode,
-                                   FALSE,
-                                   NULL);
+    Status = GpuVaBeginFlush(Process);
     if (!NT_SUCCESS(Status))
-    {
-        DxgkEndKmdTransaction(Adapter);
         return Status;
-    }
+    TransactionHeld = TRUE;
 
     if (!DxgkPagingOperationSupported(Adapter,
                                       DxgkPagingOpUpdatePageTable) ||
