@@ -134,6 +134,22 @@ static void RunLowioPosition(void)
         ResetState();
         ok(_lseeki64(Fd, -3, SEEK_END) == 6 && errno == 7 && DosError() == 8, "seek64 end backward failed\n");
 
+        /* Large-position rows carried forward from the December position
+         * branch: the 64-bit seek reaches 4 GiB, while the 32-bit seek at
+         * that position fails EINVAL and leaves the position untouched. */
+        ResetState();
+        ok(_lseeki64(Fd, 0x100000000ll, SEEK_SET) == 0x100000000ll && errno == 7 && DosError() == 8,
+           "large seek64 failed\n");
+        ResetState();
+        ok(_telli64(Fd) == 0x100000000ll && errno == 7 && DosError() == 8, "large tell64 failed\n");
+        ResetState();
+        ok(_lseek(Fd, 0, SEEK_CUR) == -1 && errno == EINVAL && DosError() == 8 && InvalidParameters == 0,
+           "32-bit seek at large position failed\n");
+        ResetState();
+        ok(_telli64(Fd) == 0x100000000ll && errno == 7 && DosError() == 8,
+           "position after failed 32-bit seek failed\n");
+        ok(_lseeki64(Fd, 0, SEEK_SET) == 0, "large position restore failed\n");
+
         ok(_lseeki64(Fd, 2, SEEK_SET) == 2, "error initial seek failed\n");
         ResetState();
         ok(_lseek(Fd, -1, SEEK_SET) == -1 && errno == EINVAL && DosError() == ERROR_NEGATIVE_SEEK &&
@@ -205,6 +221,22 @@ static void RunLowioPosition(void)
         ok(_setmode(Fd, _O_TEXT) == _O_BINARY && errno == 7 && DosError() == 8 &&
            InvalidParameters == 0, "setmode unchanged after invalid mode failed\n");
         ok(_close(Fd) == 0, "invalid mode file close failed\n");
+    }
+    DeleteFileA(ModePath);
+
+    /* Wide-text transition carried forward from the December mode-commit
+     * branch: from text mode, _setmode(_O_WTEXT) succeeds and reads back
+     * _O_TEXT as the previous mode. */
+    Fd = CreateFileWithBytes(ModePath, "", 0);
+    if (Fd >= 0)
+    {
+        ResetState();
+        ok(_setmode(Fd, _O_TEXT) == _O_BINARY && errno == 7 && DosError() == 8 &&
+           InvalidParameters == 0, "wtext initial setmode failed\n");
+        ResetState();
+        ok(_setmode(Fd, _O_WTEXT) == _O_TEXT && errno == 7 && DosError() == 8 &&
+           InvalidParameters == 0, "wtext transition failed\n");
+        ok(_close(Fd) == 0, "wtext file close failed\n");
     }
     DeleteFileA(ModePath);
 

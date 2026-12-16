@@ -151,8 +151,42 @@ static void RunLowioResize(void)
         ResetState();
         ok(_filelengthi64(Fd) == 0 && errno == 7 && DosError() == 8,
            "read-only resize length failed\n");
+        ResetState();
+        ok(_chsize_s(Fd, 2) == EACCES && errno == EACCES && DosError() == ERROR_ACCESS_DENIED &&
+           InvalidParameters == 0, "secure read-only resize failed\n");
         ok(_close(Fd) == 0, "read-only close failed\n");
     }
+
+    /* Secure-variant rows carried forward from the December transfer branch:
+     * _chsize_s returns the error code directly instead of -1. */
+    Fd = _open(Path, _O_BINARY | _O_RDWR);
+    ok(Fd >= 0, "secure open failed\n");
+    if (Fd >= 0)
+    {
+        ResetState();
+        ok(_chsize_s(Fd, 2) == 0 && errno == 7 && DosError() == 8 && InvalidParameters == 0,
+           "secure truncate failed\n");
+        ResetState();
+        ok(_filelengthi64(Fd) == 2 && errno == 7 && DosError() == 8,
+           "secure truncate length failed\n");
+        ResetState();
+        ok(_chsize_s(Fd, 4) == 0 && errno == 7 && DosError() == 8 && InvalidParameters == 0,
+           "secure extend failed\n");
+        ResetState();
+        ok(_filelengthi64(Fd) == 4 && errno == 7 && DosError() == 8,
+           "secure extend length failed\n");
+        ResetState();
+        ok(_chsize_s(Fd, -1) == EINVAL && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
+           "secure negative resize failed\n");
+        ResetState();
+        ok(_filelengthi64(Fd) == 4 && errno == 7 && DosError() == 8,
+           "secure negative length failed\n");
+        ok(_close(Fd) == 0, "secure close failed\n");
+    }
+
+    ResetState();
+    ok(_chsize_s(-1, 2) == EBADF && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
+       "secure bad descriptor resize failed\n");
 
     ResetState();
     ok(_chsize(-1, 2) == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
