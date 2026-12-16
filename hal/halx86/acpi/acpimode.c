@@ -7,10 +7,12 @@
 
 #ifndef HALP_ACPI_HOST
 #include <hal.h>
+#include <debug.h>
 #endif
 
 #define HALP_ACPI_SCI_EN            0x0001
 #define HALP_ACPI_MODE_WAIT_MS      3000
+#define HALP_ACPI_SYSTEM_IO         1
 
 static
 BOOLEAN
@@ -50,4 +52,41 @@ HalpAcpiSwitchToAcpiMode(
     }
 
     return HalpAcpiSciEnabled(Pm1aControlPort);
+}
+
+BOOLEAN
+NTAPI
+HalpAcpiEnterAcpiModeFromFadt(
+    _In_ PFADT Fadt)
+{
+    ULONG Pm1aControlPort;
+    BOOLEAN HardwareReduced;
+
+    ASSERT(Fadt != NULL);
+
+    if (Fadt->Header.Length < RTL_SIZEOF_THROUGH_FIELD(FADT, pm1a_ctrl_blk_io_port))
+        return TRUE;
+
+    Pm1aControlPort = Fadt->pm1a_ctrl_blk_io_port;
+    HardwareReduced = Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, flags) &&
+                      (Fadt->flags & ACPI_HW_REDUCED_ACPI) != 0;
+
+    if (Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_pm1a_ctrl_blk) &&
+        Fadt->x_pm1a_ctrl_blk.Address.QuadPart != 0)
+    {
+        if (Fadt->x_pm1a_ctrl_blk.AddressSpaceID != HALP_ACPI_SYSTEM_IO)
+        {
+            /* TODO: switch to ACPI mode through a PM1a control block in memory space */
+            DPRINT1("HAL: PM1a control block in address space %u, ACPI mode left to the ACPI driver\n",
+                    Fadt->x_pm1a_ctrl_blk.AddressSpaceID);
+            return TRUE;
+        }
+        Pm1aControlPort = (ULONG)Fadt->x_pm1a_ctrl_blk.Address.QuadPart;
+    }
+
+    return HalpAcpiSwitchToAcpiMode(Fadt->smi_cmd_io_port,
+                                    Fadt->acpi_on_value,
+                                    Fadt->acpi_off_value,
+                                    Pm1aControlPort,
+                                    HardwareReduced);
 }

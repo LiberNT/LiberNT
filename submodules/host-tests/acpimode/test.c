@@ -6,12 +6,15 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 BOOLEAN NTAPI HalpAcpiSwitchToAcpiMode(ULONG SmiCommandPort, UCHAR AcpiEnableValue, UCHAR AcpiDisableValue,
                                        ULONG Pm1aControlPort, BOOLEAN HardwareReduced);
+BOOLEAN NTAPI HalpAcpiEnterAcpiModeFromFadt(PFADT Fadt);
 
 #define SMI_CMD     0xB2
 #define PM1A_CNT    0x404
+#define X_PM1A_CNT  0x1804
 #define SCI_EN      0x0001
 #define NEVER       0xFFFFFFFFu
 
@@ -26,6 +29,7 @@ static ULONG LastWritePort;
 static ULONG Reads;
 static ULONG BadAccesses;
 static UCHAR FirmwareEnableValue;
+static ULONG Pm1aPort = PM1A_CNT;
 
 #define CHECK(condition) \
     do { \
@@ -39,7 +43,7 @@ USHORT
 READ_PORT_USHORT(PUSHORT Port)
 {
     Reads++;
-    if ((ULONG_PTR)Port != PM1A_CNT)
+    if ((ULONG_PTR)Port != Pm1aPort)
         BadAccesses++;
     return Pm1aControl;
 }
@@ -76,11 +80,36 @@ Reset(USHORT Control, UCHAR EnableValue, ULONG Delay)
     Stalls = StalledMicroseconds = Writes = Reads = BadAccesses = 0;
     LastWrite = 0;
     LastWritePort = 0;
+    Pm1aPort = PM1A_CNT;
+}
+
+static
+VOID
+MakeFadt(PFADT Fadt, ULONG Length)
+{
+    memset(Fadt, 0, sizeof(*Fadt));
+    Fadt->Header.Signature = FADT_SIGNATURE;
+    Fadt->Header.Length = Length;
+    Fadt->smi_cmd_io_port = SMI_CMD;
+    Fadt->acpi_on_value = 0xA0;
+    Fadt->acpi_off_value = 0xA1;
+    Fadt->pm1a_ctrl_blk_io_port = PM1A_CNT;
+}
+
+static
+VOID
+SetXPm1aControl(PFADT Fadt, UCHAR AddressSpace, LONGLONG Address)
+{
+    Fadt->x_pm1a_ctrl_blk.AddressSpaceID = AddressSpace;
+    Fadt->x_pm1a_ctrl_blk.BitWidth = 16;
+    Fadt->x_pm1a_ctrl_blk.Address.QuadPart = Address;
 }
 
 int
 main(void)
 {
+    FADT Fadt;
+
     /* Firmware already in ACPI mode: nothing is written */
     Reset(SCI_EN, 0xA0, 0);
     CHECK(HalpAcpiSwitchToAcpiMode(SMI_CMD, 0xA0, 0xA1, PM1A_CNT, FALSE));
@@ -137,6 +166,70 @@ main(void)
     Reset(0x2C00, 0xA0, 0);
     CHECK(HalpAcpiSwitchToAcpiMode(SMI_CMD, 0xA0, 0xA1, PM1A_CNT, FALSE));
     CHECK(Pm1aControl == (0x2C00 | SCI_EN));
+
+    /* An ACPI 1.0 FADT: PM1a_CNT_BLK gives the port */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, flags));
+    SetXPm1aControl(&Fadt, 1, X_PM1A_CNT);
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1 && LastWritePort == SMI_CMD && LastWrite == 0xA0);
+    CHECK(Reads != 0);
+    CHECK(BadAccesses == 0);
+
+    /* A nonzero X_PM1a_CNT_BLK in system I/O space replaces PM1a_CNT_BLK (ACPI 6.5, 5.2.9) */
+    Reset(0, 0xA0, 0);
+    Pm1aPort = X_PM1A_CNT;
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, X_PM1A_CNT);
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1 && LastWritePort == SMI_CMD);
+    CHECK(Reads != 0);
+    CHECK(BadAccesses == 0);
+
+    /* A zero X_PM1a_CNT_BLK leaves PM1a_CNT_BLK in use */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, 0);
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1);
+    CHECK(BadAccesses == 0);
+
+    /* X_PM1a_CNT_BLK in memory space: the HAL touches no port and leaves the switch to the ACPI driver */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 0, 0xFED00000);
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    /* HW_REDUCED_ACPI in the FADT flags */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    Fadt.flags = ACPI_HW_REDUCED_ACPI;
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    /* The flags are not read past the end of a table that stops before them */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, gp1_blk_len));
+    Fadt.flags = ACPI_HW_REDUCED_ACPI;
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1);
+    CHECK(BadAccesses == 0);
+
+    /* A table too short to hold PM1a_CNT_BLK is left alone */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, pm1b_evt_blk_io_port));
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    /* Firmware that never confirms the switch through the selected register */
+    Reset(0, 0xA0, NEVER);
+    Pm1aPort = X_PM1A_CNT;
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, X_PM1A_CNT);
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1);
+    CHECK(BadAccesses == 0);
 
     if (Failures)
         return 1;

@@ -608,6 +608,11 @@ HalpAcpiSwitchToAcpiMode(
     _In_ ULONG Pm1aControlPort,
     _In_ BOOLEAN HardwareReduced);
 
+BOOLEAN
+NTAPI
+HalpAcpiEnterAcpiModeFromFadt(
+    _In_ PFADT Fadt);
+
 VOID
 NTAPI
 HalpAcpiEnterAcpiMode(VOID);

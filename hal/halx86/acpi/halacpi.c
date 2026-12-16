@@ -78,38 +78,13 @@ NTAPI
 HalpAcpiEnterAcpiMode(VOID)
 {
     PFADT Fadt = &HalpFixedAcpiDescTable;
-    ULONG Pm1aControlPort = Fadt->pm1a_ctrl_blk_io_port;
-    BOOLEAN HardwareReduced;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    if (Fadt->Header.Length < RTL_SIZEOF_THROUGH_FIELD(FADT, pm1a_ctrl_blk_io_port))
-        return;
-
-    HardwareReduced = Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, flags) &&
-                      (Fadt->flags & ACPI_HW_REDUCED_ACPI) != 0;
-
-    if (Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_pm1a_ctrl_blk) &&
-        Fadt->x_pm1a_ctrl_blk.Address.QuadPart != 0)
+    if (!HalpAcpiEnterAcpiModeFromFadt(Fadt))
     {
-        if (Fadt->x_pm1a_ctrl_blk.AddressSpaceID != 1)
-        {
-            /* TODO: switch to ACPI mode through a PM1a control block in memory space */
-            DPRINT1("HAL: PM1a control block in address space %u, ACPI mode left to the ACPI driver\n",
-                    Fadt->x_pm1a_ctrl_blk.AddressSpaceID);
-            return;
-        }
-        Pm1aControlPort = (ULONG)Fadt->x_pm1a_ctrl_blk.Address.QuadPart;
-    }
-
-    if (!HalpAcpiSwitchToAcpiMode(Fadt->smi_cmd_io_port,
-                                  Fadt->acpi_on_value,
-                                  Fadt->acpi_off_value,
-                                  Pm1aControlPort,
-                                  HardwareReduced))
-    {
-        DPRINT1("HAL: firmware did not enter ACPI mode (SMI_CMD %lx, ACPI_ENABLE %x, PM1a_CNT %lx)\n",
-                Fadt->smi_cmd_io_port, Fadt->acpi_on_value, Pm1aControlPort);
+        DPRINT1("HAL: firmware did not enter ACPI mode (SMI_CMD %lx, ACPI_ENABLE %x)\n",
+                Fadt->smi_cmd_io_port, Fadt->acpi_on_value);
     }
 }
 

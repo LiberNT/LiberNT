@@ -21,7 +21,29 @@ typedef void VOID;
 typedef uint8_t UCHAR, *PUCHAR, BOOLEAN;
 typedef uint16_t USHORT, *PUSHORT;
 typedef uint32_t ULONG;
+typedef int32_t LONG;
+typedef uint64_t ULONGLONG;
+typedef int64_t LONGLONG;
 typedef uintptr_t ULONG_PTR;
+typedef union _LARGE_INTEGER
+{
+    struct
+    {
+        ULONG LowPart;
+        LONG HighPart;
+    };
+    LONGLONG QuadPart;
+} LARGE_INTEGER, PHYSICAL_ADDRESS;
+
+#define ANYSIZE_ARRAY 1
+#define DUMMYUNIONNAME
+#define RTL_SIZEOF_THROUGH_FIELD(type, field) (offsetof(type, field) + sizeof(((type *)0)->field))
+#define DPRINT1(...) ((void)0)
+#define ASSERT(x) do { if (!(x)) abort(); } while (0)
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <drivers/acpi/acpi.h>
 
 USHORT READ_PORT_USHORT(PUSHORT Port);
 VOID WRITE_PORT_UCHAR(PUCHAR Port, UCHAR Value);
