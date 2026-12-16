@@ -245,6 +245,8 @@ dll/win32/mfreadwrite         # Synced to Wine-11.23
 dll/win32/mfsrcsnk            # Synced to Wine-11.23
 dll/win32/mlang               # Synced to Wine-11.14
 dll/win32/mmdevapi            # Synced to Wine-11.14
+dll/win32/monofusion          # Synced to Wine-11.14 (fusion)
+dll/win32/monohost            # Synced to Wine-11.14 (mscoree)
 dll/win32/mpr                 # Synced to Wine-11.14
 dll/win32/mprapi              # Synced to Wine-11.14
 dll/win32/msacm32             # Synced to Wine-11.14
@@ -456,6 +458,7 @@ dll/win32/xolehlp             # Synced to Wine-11.14
 
 dll/win32/comctl32           # Synced to Wine-11.14
 dll/win32/comctl32_v6        # Synced to Wine-11.14
+dll/win32/diasymreader        # Synced to Wine-11.23
 
 
 dll/cpl/bthprops              # Synced to Wine-11.14

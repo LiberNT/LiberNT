@@ -482,6 +482,8 @@ OslMain(VOID)
 
     OslTrace("OS loader: system root %s, options %s", SystemRoot, Debugger == KdBootWinDbgNet ? "(KDNET)" : Options);
 
+    FwPrepareNetworkAdapters();
+
     if (OslParameters.OsDevice.Ramdisk)
     {
 #if DBG

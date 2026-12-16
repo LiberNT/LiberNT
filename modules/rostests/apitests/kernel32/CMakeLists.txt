@@ -159,6 +159,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
     JobObject.c

@@ -126,7 +126,7 @@ struct AnimSnapshot
     ULONG EndGeneration;
     ULONGLONG EndBaseUpdateId;
     ULONGLONG EndDxUpdateId;
-    BOOL EndValid;
+    BOOL EndValid, EndMissed;
     BOOL Used;
 
     void Reset()
@@ -224,6 +224,11 @@ struct ExtraOutput
     BOOL Registered;
 };
 
+struct MissedPublication
+{
+    ULONG Generation, Frame;
+};
+
 struct Compositor
 {
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
@@ -274,6 +279,8 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
+    BOOL PixelsPending;
+    MissedPublication Missed[DWM_MAX_SURFACES][2];
     Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowTable;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
@@ -1411,7 +1418,7 @@ Surface *FindSurface(const DWM_WIN *Window, BOOL Client)
 
 BOOL SurfaceCurrent(const Surface *Slot, const DWM_WIN *Window)
 {
-    return Slot->Image.Resource != NULL && Slot->Share == 0 &&
+    return Slot->Image.Resource != NULL && Slot->SharedSource == NULL && Slot->Share == Window->BaseGlobalShare &&
            Slot->Generation == Window->Generation &&
            Slot->Image.Width == (LONG)Window->BaseWidth && Slot->Image.Height == (LONG)Window->BaseHeight;
 }
@@ -1438,6 +1445,8 @@ Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
     }
     if (Pixels == NULL)
         return NULL;
+    if (!Current)
+        Release(Slot->SharedSource);
 
     RECT Dirty = {0, 0, (LONG)Window->BaseWidth, (LONG)Window->BaseHeight};
     if (Current && Slot->UpdateId == Window->BasePreviousUpdateId)
@@ -1468,7 +1477,7 @@ Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
         return NULL;
     Slot->SurfaceId = Window->SurfaceId;
     Slot->Client = FALSE;
-    Slot->Share = 0;
+    Slot->Share = Window->BaseGlobalShare;
     Slot->Generation = Window->Generation;
     Slot->UpdateId = Window->BaseUpdateId;
     Slot->LastFrame = State.Frame;
@@ -1581,6 +1590,35 @@ BOOL ForeignAdapter(const DWM_WIN *Window)
             Window->DxAdapterLuid.HighPart != State.AdapterLuid.HighPart);
 }
 
+void ReadPublication(const DWM_WIN *Window, BOOL Client, BOOL Success)
+{
+    MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][Client != FALSE];
+    if (Success)
+    {
+        Missed->Frame = 0;
+        return;
+    }
+    if (Missed->Frame == 0 || Missed->Generation != Window->Generation)
+    {
+        Missed->Generation = Window->Generation;
+        Missed->Frame = State.Frame;
+    }
+    State.PixelsPending |= Missed->Frame == State.Frame;
+}
+
+BOOL BaseUnreadable(const DWM_WIN *Window)
+{
+    const MissedPublication *Missed = &State.Missed[Window->SurfaceId % DWM_MAX_SURFACES][0];
+    return Missed->Frame != 0 && Missed->Frame != State.Frame && Missed->Generation == Window->Generation;
+}
+
+BOOL PictureMissed(const DWM_WIN *Window)
+{
+    const MissedPublication *Missed = State.Missed[Window->SurfaceId % DWM_MAX_SURFACES];
+    return (Missed[0].Frame != 0 && Missed[0].Generation == Window->Generation) ||
+           (Missed[1].Frame != 0 && Missed[1].Generation == Window->Generation);
+}
+
 Texture *ImportForeign(const DWM_WIN *Window, DXGI_FORMAT Format)
 {
     if (Window->DxUpdateId == 0)
@@ -1591,6 +1629,7 @@ Texture *ImportForeign(const DWM_WIN *Window, DXGI_FORMAT Format)
     {
         ULONG Pitch;
         const BYTE *Pixels = DwmDxGetSurfacePixels(Window, &Pitch);
+        ReadPublication(Window, TRUE, Pixels != NULL);
         if (Pixels == NULL || Pitch < Window->DxWidth * sizeof(ULONG) ||
             !EnsureTexture(Slot->Image, (LONG)Window->DxWidth, (LONG)Window->DxHeight, FALSE,
                            Window->DxPitch == 0 ? DXGI_FORMAT_B8G8R8A8_UNORM : Format))
@@ -1638,6 +1677,17 @@ Surface *DrawnSurface(const DWM_WIN *Window, BOOL Client)
         return SurfaceCurrent(Slot, Window) ? Slot : NULL;
     return Slot->Share == (Client ? Window->DxGlobalShare : Window->BaseGlobalShare) &&
            Slot->Generation == (Client ? Window->DxGeneration : Window->BaseGeneration) ? Slot : NULL;
+}
+
+/* The adapter of the main display can refuse shared surfaces, and then that of another display creates them. */
+BOOL ForeignShare(const Surface *Slot, const DWM_WIN *Window)
+{
+    LUID Luid;
+
+    if (Slot->Image.Resource != NULL && Slot->Share == Window->BaseGlobalShare && Slot->Generation == Window->BaseGeneration)
+        return Slot->SharedSource == NULL;
+    return DwmDxGetShareAdapter(Window->BaseGlobalShare, &Luid) &&
+           (Luid.LowPart != State.AdapterLuid.LowPart || Luid.HighPart != State.AdapterLuid.HighPart);
 }
 
 /* A retained frame belongs to its producer, so a window that closes leaves a copy of it. */
@@ -1730,6 +1780,16 @@ Texture *Import(const DWM_WIN *Window, BOOL Client)
     }
     if (Window->BaseUpdateId == 0)
         return NULL;
+    if (ForeignShare(Slot, Window))
+    {
+        const BYTE *Pixels = NULL;
+        if (!SurfaceCurrent(Slot, Window) || Slot->UpdateId != Window->BaseUpdateId)
+        {
+            Pixels = DwmDxGetRedirectionSnapshot(Window);
+            ReadPublication(Window, FALSE, Pixels != NULL);
+        }
+        return UploadGdi(Window, Pixels);
+    }
     if (Slot->SharedSource == NULL || Slot->Share != Share || Slot->Generation != Generation ||
         Slot->Image.Width != (LONG)Width || Slot->Image.Height != (LONG)Height)
     {
@@ -2223,7 +2283,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         DptEnd(&g_DwmPresentTrace, Trace, Image != NULL, 0);
     }
     if (Image == NULL)
-        return FALSE;
+        return !Client && Window->BaseGlobalShare != 0 && BaseUnreadable(Window);
     Constants Data = {};
     LONG Width = Geometry.Width, Height = Geometry.Height;
     SetRectangle(Data, Geometry.Left, Geometry.Top, Geometry.Left + Width, Geometry.Top + Height);
@@ -3477,6 +3537,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
         State.ClientCopiesFenced = TRUE;
     }
     SelectOverlays();
+    State.PixelsPending = FALSE;
     RECT Full = {0, 0, State.Width, State.Height}, Part;
     BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL;
     State.Repair.Count = 0;
@@ -3640,6 +3701,8 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
         DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_TEXTURE);
         Client = Import(Window, TRUE);
         DptEnd(&g_DwmPresentTrace, Trace, Client != NULL, 0);
+        if (State.PixelsPending)
+            return FALSE;
     }
     if (!(Window->LayerFlags & DWM_WINDOW_SHAPED))
         return DrawWindowLayers(Window, Pixels, OriginX, OriginY, Client);
@@ -3933,7 +3996,7 @@ DwmD3dAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LO
         if (NeedTarget &&
             (!Snap->EndValid || Snap->EndGeneration != Window->Generation ||
              Snap->EndBaseUpdateId != Window->BaseUpdateId ||
-             Snap->EndDxUpdateId != Window->DxUpdateId))
+             Snap->EndDxUpdateId != Window->DxUpdateId || Snap->EndMissed))
         {
             if (FlattenWindowToTexture(Window, Pixels, Snap->End, FALSE))
             {
@@ -3941,10 +4004,13 @@ DwmD3dAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LO
                 Snap->EndGeneration = Window->Generation;
                 Snap->EndBaseUpdateId = Window->BaseUpdateId;
                 Snap->EndDxUpdateId = Window->DxUpdateId;
+                Snap->EndMissed = PictureMissed(Window);
                 Snap->EndValid = TRUE;
             }
         }
     }
+    if (State.PixelsPending)
+        return FALSE;
 
     if (State.WindowIndex >= State.OccluderIndex)
         State.OccluderActive = FALSE;
@@ -5184,6 +5250,12 @@ DwmD3dEnd(void)
     State.FrameValid = TRUE;
     State.Scene.Valid = TRUE;
     return DWM_GPU_COMPLETE;
+}
+
+BOOL
+DwmD3dPixelsPending(void)
+{
+    return State.Active && State.PixelsPending;
 }
 
 DWM_GPU_RESULT
