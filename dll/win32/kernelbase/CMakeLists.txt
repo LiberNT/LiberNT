@@ -27,6 +27,7 @@ add_library(kernelbase MODULE
     OfferMemory.c
     PackageFamily.c
     PackageInfo.c
+    PackageNames.c
     PssSnapshot.c
     Security.c
     StringReference.c

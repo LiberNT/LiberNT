@@ -2,17 +2,23 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_CompositionInputSink(void);
+extern void func_DelegateInput(void);
+extern void func_FrameworkExports(void);
 extern void func_LayeredHitTest(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
 extern void func_MinimizeZOrder(void);
+extern void func_PointerData(void);
+extern void func_ThreadCompletions(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
+extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CharLowerUpper(void);
@@ -259,17 +265,23 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "CompositionInputSink", func_CompositionInputSink },
+    { "DelegateInput", func_DelegateInput },
+    { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
     { "MinimizeZOrder", func_MinimizeZOrder },
+    { "PointerData", func_PointerData },
+    { "ThreadCompletions", func_ThreadCompletions },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
+    { "AttachedQueueMouseMove", func_AttachedQueueMouseMove },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CharLowerUpper", func_CharLowerUpper },

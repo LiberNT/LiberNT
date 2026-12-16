@@ -1154,3 +1154,32 @@ PhysicalToLogicalPoint(
 {
     return IntValidatePerMonitorDpiPoint(hWnd, Point);
 }
+
+BOOL
+WINAPI
+TransformPoint(
+    _Inout_opt_ POINT *Point,
+    _In_ DPI_AWARENESS_CONTEXT FromContext,
+    _In_ DPI_AWARENESS_CONTEXT ToContext,
+    _In_opt_ HMONITOR hMonitor)
+{
+    UINT Dpi = User32GetSystemDpi();
+    BOOL FromVirtual, ToVirtual;
+
+    UNREFERENCED_PARAMETER(hMonitor);
+
+    if (!IsValidDpiAwarenessContext(FromContext) || !IsValidDpiAwarenessContext(ToContext))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    FromVirtual = GetAwarenessFromDpiAwarenessContext(FromContext) == DPI_AWARENESS_UNAWARE;
+    ToVirtual = GetAwarenessFromDpiAwarenessContext(ToContext) == DPI_AWARENESS_UNAWARE;
+    if (Point && FromVirtual != ToVirtual && User32IsDpiVirtualizationActive())
+    {
+        Point->x = MulDiv(Point->x, ToVirtual ? USER_DEFAULT_SCREEN_DPI : Dpi, ToVirtual ? Dpi : USER_DEFAULT_SCREEN_DPI);
+        Point->y = MulDiv(Point->y, ToVirtual ? USER_DEFAULT_SCREEN_DPI : Dpi, ToVirtual ? Dpi : USER_DEFAULT_SCREEN_DPI);
+    }
+    return TRUE;
+}

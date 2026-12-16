@@ -3557,6 +3557,8 @@ SoftGpuDdiSetPowerState(
     DbgPrint("SOFTGPU: display power %s (D%d): %lx\n", Off ? "off" : "on",
              DevicePowerState - PowerDeviceD0, Status);
     if (Status == STATUS_NOT_SUPPORTED)
+        Status = SoftGpuScanoutSetBlank(Device, Off);
+    if (Status == STATUS_NOT_SUPPORTED)
         Status = STATUS_SUCCESS;
     if (NT_SUCCESS(Status))
         Device->DisplayPowerOff = Off;

@@ -2461,7 +2461,10 @@ BOOL
 WINAPI
 GetProcessUIContextInformation(HANDLE hProcess, PVOID Information)
 {
-    if (!hProcess)
+    PROCESS_BASIC_INFORMATION Basic;
+
+    if (!NT_SUCCESS(NtQueryInformationProcess(hProcess, ProcessBasicInformation, &Basic, sizeof(Basic), NULL)) ||
+        (ULONG_PTR)Basic.UniqueProcessId == 4)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -2480,6 +2483,15 @@ GetProcessUIContextInformation(HANDLE hProcess, PVOID Information)
     _SEH2_END;
 
     return TRUE;
+}
+
+BOOL
+WINAPI
+IsImmersiveProcess(HANDLE hProcess)
+{
+    ULONG Information[2];
+
+    return GetProcessUIContextInformation(hProcess, Information) && (Information[0] == 1 || Information[0] == 2);
 }
 
 BOOL

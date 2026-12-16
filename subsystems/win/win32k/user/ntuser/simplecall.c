@@ -128,6 +128,15 @@ NtUserCallNoParam(DWORD Routine)
             Result = (DWORD_PTR)IntMsqClearWakeMask();
             break;
 
+        case NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS:
+        {
+            PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+            co_CoreMsgDrainCompletions(pti);
+            Result = CoreMsgDrainsCompletions(pti) ? (DWORD_PTR)pti->hCompletionPortClient : 0;
+            break;
+        }
+
         case NOPARAM_ROUTINE_GETMSESSAGEPOS:
         {
             PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
