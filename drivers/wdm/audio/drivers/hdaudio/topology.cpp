@@ -203,6 +203,16 @@ VOID CHdaTopology::BuildDescriptor()
         m_Filter.NodeCount = RTL_NUMBER_OF(m_Nodes);
         m_Filter.ConnectionCount = 3;
     }
+    else if (Endpoint()->Info.MutesPins)
+    {
+        m_Nodes[0].AutomationTable = &HdaMuteAutomation;
+        m_Nodes[0].Type = &KSNODETYPE_MUTE;
+        m_Nodes[0].Name = &KSAUDFNAME_MASTER_MUTE;
+        m_Connections[0] = { PCFILTER_NODE, Source, 0, 1 };
+        m_Connections[1] = { 0, 0, PCFILTER_NODE, Sink };
+        m_Filter.NodeCount = 1;
+        m_Filter.ConnectionCount = 2;
+    }
     else
     {
         m_Connections[0] = { PCFILTER_NODE, Source, PCFILTER_NODE, Sink };
@@ -252,8 +262,7 @@ STDMETHODIMP_(NTSTATUS) CHdaTopology::Init(PUNKNOWN UnknownAdapter, PRESOURCELIS
     Status = Port->QueryInterface(IID_IPortEvents, (PVOID *)&Events);
     if (NT_SUCCESS(Status))
         m_Adapter->SetTopologyEvents(m_Index, Events);
-    if (m_HasAmplifier)
-        m_Adapter->SetLevels(m_Index);
+    m_Adapter->SetLevels(m_Index);
     return STATUS_SUCCESS;
 }
 
@@ -343,11 +352,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
         if (Value < Minimum || Value > Maximum)
             return STATUS_INVALID_PARAMETER;
-        if (Channel == -1)
-            Endpoint->Volume[0] = Endpoint->Volume[1] = Value;
-        else
-            Endpoint->Volume[Side] = Value;
-        return This->m_Adapter->SetLevels(This->m_Index);
+        return This->m_Adapter->ChangeVolume(This->m_Index, Channel == -1 ? 3 : 1UL << Side, Value);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
 }
@@ -378,11 +383,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
     {
         BOOL Mute = *(PBOOL)Request->Value ? TRUE : FALSE;
 
-        if (Channel == -1)
-            Endpoint->Mute[0] = Endpoint->Mute[1] = Mute;
-        else
-            Endpoint->Mute[Side] = Mute;
-        return This->m_Adapter->SetLevels(This->m_Index);
+        return This->m_Adapter->ChangeMute(This->m_Index, Channel == -1 ? 3 : 1UL << Side, Mute);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
 }

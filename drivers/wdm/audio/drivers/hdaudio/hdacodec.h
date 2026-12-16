@@ -78,6 +78,8 @@ typedef struct _HDACODEC_ENDPOINT
     /* The level and mute the left and right channels start with */
     int InitialQuarterDb[2];
     int InitialMute[2];
+    /* An analog endpoint without an amplifier mutes through the enable bits of its pins */
+    int MutesPins;
 } HDACODEC_ENDPOINT;
 
 int HdaCodecAttach(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *Identity, HDACODEC **Codec);
@@ -90,6 +92,8 @@ void HdaCodecStreamStop(HDACODEC *Codec, unsigned Index);
 int HdaCodecSetLevel(HDACODEC *Codec, unsigned Index, unsigned Left, unsigned Right);
 /* Level of each channel in quarter decibels inside the endpoint's range, and its mute */
 int HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int QuarterDb[2], const int Mute[2]);
+/* Mutes an endpoint whose MutesPins is set; on failure all its pins keep the state they had */
+int HdaCodecSetPinMute(HDACODEC *Codec, unsigned Index, int Mute);
 int HdaCodecPinPresent(HDACODEC *Codec, uint8_t Node);
 void HdaCodecUnsolicited(HDACODEC *Codec, uint32_t Response);
 void HdaCodecRunCallout(HDACODEC *Codec, struct callout *Callout);

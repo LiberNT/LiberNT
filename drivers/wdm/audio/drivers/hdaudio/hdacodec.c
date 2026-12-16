@@ -65,6 +65,7 @@ struct hdacodec
         struct hdaa_pcm_devinfo *pdevinfo;
         int as;
         int render;
+        int pinmute;
     } endpoints[32];
     struct snd_mixer *mixers;
     struct snd_dbuf *buffers;
@@ -408,6 +409,29 @@ HDAC_GET_MTX(device_t dev, device_t child)
     return &hdacodec_from_device(dev)->lock;
 }
 
+/* Clears the enable bit of the pins of muted endpoints, so that the codec code can write pin controls at any time */
+static uint32_t
+hdacodec_mask_pin_control(const struct hdacodec *codec, uint32_t verb)
+{
+    unsigned i, j;
+
+    if (((verb >> 8) & 0xfffU) != HDA_CMD_VERB_SET_PIN_WIDGET_CTRL)
+        return verb;
+    for (i = 0; i < codec->endpointcount; i++)
+    {
+        const struct hdacodec_endpoint *entry = &codec->endpoints[i];
+
+        if (!entry->pinmute)
+            continue;
+        for (j = 0; j < nitems(codec->devinfo.as[entry->as].pins); j++)
+        {
+            if (codec->devinfo.as[entry->as].pins[j] == (int)((verb >> 20) & 0xffU))
+                return verb & ~(uint32_t)(HDA_CMD_SET_PIN_WIDGET_CTRL_OUT_ENABLE | HDA_CMD_SET_PIN_WIDGET_CTRL_IN_ENABLE);
+        }
+    }
+    return verb;
+}
+
 uint32_t
 HDAC_CODEC_COMMAND(device_t dev, device_t child, uint32_t verb)
 {
@@ -416,6 +440,7 @@ HDAC_CODEC_COMMAND(device_t dev, device_t child, uint32_t verb)
 
     (void)child;
     verb = (verb & 0x0fffffffU) | ((uint32_t)hda_get_codec_id(&codec->afg) << 28);
+    verb = hdacodec_mask_pin_control(codec, verb);
     if (hdacodec_display_command(codec, verb, &response))
         return response;
     return codec->host.Command(codec->host.Context, verb);
@@ -754,6 +779,7 @@ HdaCodecGetEndpoint(HDACODEC *Codec, unsigned Index, HDACODEC_ENDPOINT *Endpoint
             Endpoint->InitialMute[i] = 0;
         }
     }
+    Endpoint->MutesPins = level < 0 && Endpoint->Digital == 0 && Endpoint->PinCount != 0;
     return 0;
 }
 
@@ -844,6 +870,54 @@ HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int QuarterDb[2], co
     }
     hdacodec_dev_volume(pdevinfo, (unsigned)dev, mute, QuarterDb[0], QuarterDb[1]);
     return 0;
+}
+
+/* Writes the pin controls of an endpoint again; every pin is written even when one fails */
+static int
+hdacodec_write_pin_controls(struct hdacodec *codec, const struct hdacodec_endpoint *entry)
+{
+    struct hdaa_devinfo *devinfo = &codec->devinfo;
+    struct hdaa_audio_as *as = &devinfo->as[entry->as];
+    int error = 0;
+    size_t i;
+
+    for (i = 0; i < nitems(as->pins); i++)
+    {
+        struct hdaa_widget *w;
+
+        if (as->pins[i] <= 0)
+            continue;
+        w = hdaa_widget_get(devinfo, as->pins[i]);
+        if (w == NULL)
+            continue;
+        if (hda_command(devinfo->dev, HDA_CMD_SET_PIN_WIDGET_CTRL(0, w->nid, w->wclass.pin.ctrl)) == HDA_INVALID)
+            error = ENXIO;
+    }
+    return error;
+}
+
+int
+HdaCodecSetPinMute(HDACODEC *Codec, unsigned Index, int Mute)
+{
+    struct hdacodec_endpoint *entry;
+    HDACODEC_ENDPOINT endpoint;
+    int error, old;
+
+    error = HdaCodecGetEndpoint(Codec, Index, &endpoint);
+    if (error != 0)
+        return error;
+    if (!endpoint.MutesPins)
+        return ENOENT;
+    entry = &Codec->endpoints[Index];
+    old = entry->pinmute;
+    entry->pinmute = Mute != 0;
+    error = hdacodec_write_pin_controls(Codec, entry);
+    if (error != 0)
+    {
+        entry->pinmute = old;
+        hdacodec_write_pin_controls(Codec, entry);
+    }
+    return error;
 }
 
 int

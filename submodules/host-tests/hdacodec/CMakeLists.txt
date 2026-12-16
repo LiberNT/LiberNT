@@ -15,7 +15,7 @@ set(HDAUDIO_DIR "${REACTOS_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
 set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES
     INCLUDE_DIRECTORIES "${HDAUDIO_DIR}/compat;${HDAUDIO_DIR}/freebsd;${HDAUDIO_DIR}/freebsd/dev/sound/pci/hda"
     COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-variable;-Wno-unused-but-set-variable;-Wno-sign-compare;-Wno-format")
-foreach(Test hdacodec hdacodec_display)
+foreach(Test hdacodec hdacodec_display hdacodec_pinmute)
     add_executable(${Test} t_${Test}.c "${HDAUDIO_DIR}/hdacodec.c")
     target_include_directories(${Test} PRIVATE "${HDAUDIO_DIR}")
     target_compile_options(${Test} PRIVATE -std=gnu11 -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)

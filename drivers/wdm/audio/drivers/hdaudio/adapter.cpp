@@ -463,15 +463,27 @@ VOID CHdaAdapter::StopStream(ULONG Index)
     Unlock();
 }
 
-NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
+NTSTATUS CHdaAdapter::WriteLevels(ULONG Index)
 {
     PHDA_ENDPOINT Endpoint;
     int QuarterDb[2], Mute[2];
     ULONG Channel;
     int Error;
 
+    ASSERT(IsLocked());
     ASSERT(Index < m_EndpointCount);
     Endpoint = &m_Endpoints[Index];
+    if (m_Codec == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    if (Endpoint->Info.MutesPins)
+    {
+        ASSERT(Endpoint->Info.MaximumQuarterDb == Endpoint->Info.MinimumQuarterDb);
+        ASSERT(Endpoint->Mute[0] == Endpoint->Mute[1]);
+        Error = HdaCodecSetPinMute(m_Codec, Index, Endpoint->Mute[0]);
+        return Error == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    }
+    if (Endpoint->Info.MaximumQuarterDb <= Endpoint->Info.MinimumQuarterDb)
+        return STATUS_SUCCESS;
     for (Channel = 0; Channel < 2; Channel++)
     {
         LONG Value = Endpoint->Volume[Channel];
@@ -480,10 +492,151 @@ NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
         QuarterDb[Channel] = max(min(QuarterDb[Channel], Endpoint->Info.MaximumQuarterDb), Endpoint->Info.MinimumQuarterDb);
         Mute[Channel] = Endpoint->Mute[Channel] ? 1 : 0;
     }
-    Lock();
-    Error = (m_Codec != NULL) ? HdaCodecSetQuarterDb(m_Codec, Index, QuarterDb, Mute) : ENODEV;
-    Unlock();
+    Error = HdaCodecSetQuarterDb(m_Codec, Index, QuarterDb, Mute);
     return Error == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
+{
+    NTSTATUS Status;
+
+    Lock();
+    Status = WriteLevels(Index);
+    Unlock();
+    return Status;
+}
+
+NTSTATUS CHdaAdapter::ChangeVolume(ULONG Index, ULONG Sides, LONG Volume)
+{
+    PHDA_ENDPOINT Endpoint = this->Endpoint(Index);
+    LONG Old[2];
+    NTSTATUS Status;
+    ULONG Side;
+
+    ASSERT(Sides != 0 && (Sides & ~3UL) == 0);
+    Lock();
+    for (Side = 0; Side < 2; Side++)
+    {
+        Old[Side] = Endpoint->Volume[Side];
+        if (Sides & (1UL << Side))
+            Endpoint->Volume[Side] = Volume;
+    }
+    Status = WriteLevels(Index);
+    if (NT_SUCCESS(Status))
+        SaveLevels(Endpoint);
+    else
+        RtlCopyMemory(Endpoint->Volume, Old, sizeof(Old));
+    Unlock();
+    return Status;
+}
+
+NTSTATUS CHdaAdapter::ChangeMute(ULONG Index, ULONG Sides, BOOL Mute)
+{
+    PHDA_ENDPOINT Endpoint = this->Endpoint(Index);
+    BOOL Old[2];
+    NTSTATUS Status;
+    ULONG Side;
+
+    ASSERT(Sides != 0 && (Sides & ~3UL) == 0);
+    ASSERT(Mute == TRUE || Mute == FALSE);
+    /* A pin carries both channels */
+    if (Endpoint->Info.MutesPins)
+        Sides = 3;
+    Lock();
+    for (Side = 0; Side < 2; Side++)
+    {
+        Old[Side] = Endpoint->Mute[Side];
+        if (Sides & (1UL << Side))
+            Endpoint->Mute[Side] = Mute;
+    }
+    Status = WriteLevels(Index);
+    if (NT_SUCCESS(Status))
+        SaveLevels(Endpoint);
+    else
+        RtlCopyMemory(Endpoint->Mute, Old, sizeof(Old));
+    Unlock();
+    return Status;
+}
+
+/* The volume and mute kept in the driver key over a restart of the device */
+
+NTSTATUS CHdaAdapter::OpenSettings(PHANDLE Key)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Settings");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE DriverKey;
+    NTSTATUS Status;
+
+    Status = IoOpenDeviceRegistryKey(m_Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_CREATE_SUB_KEY, &DriverKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, DriverKey, NULL);
+    Status = ZwCreateKey(Key, KEY_QUERY_VALUE | KEY_SET_VALUE, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    ZwClose(DriverKey);
+    return Status;
+}
+
+VOID CHdaAdapter::LoadLevels(PHDA_ENDPOINT Endpoint)
+{
+    LONG Minimum = Endpoint->Info.MinimumQuarterDb * HDA_QUARTER_DB;
+    LONG Maximum = Endpoint->Info.MaximumQuarterDb * HDA_QUARTER_DB;
+    union
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Information;
+        UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(HDA_SAVED_LEVELS)];
+    } Value;
+    HDA_SAVED_LEVELS Saved;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    ULONG Length, Side;
+    HANDLE Key;
+
+    ASSERT(Endpoint->TopologyName[0] != UNICODE_NULL);
+    if (Maximum <= Minimum && !Endpoint->Info.MutesPins)
+        return;
+    Status = OpenSettings(&Key);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("hdaudio: no settings key (0x%08lx)\n", Status);
+        return;
+    }
+    RtlInitUnicodeString(&Name, Endpoint->TopologyName);
+    Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length);
+    ZwClose(Key);
+    if (!NT_SUCCESS(Status) || Value.Information.Type != REG_BINARY || Value.Information.DataLength != sizeof(Saved))
+        return;
+    RtlCopyMemory(&Saved, Value.Information.Data, sizeof(Saved));
+    for (Side = 0; Side < 2; Side++)
+    {
+        Endpoint->Volume[Side] = max(min(Saved.Volume[Side], Maximum), Minimum);
+        Endpoint->Mute[Side] = Saved.Mute[Endpoint->Info.MutesPins ? 0 : Side] ? TRUE : FALSE;
+    }
+}
+
+VOID CHdaAdapter::SaveLevels(PHDA_ENDPOINT Endpoint)
+{
+    HDA_SAVED_LEVELS Saved;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    ULONG Side;
+    HANDLE Key;
+
+    ASSERT(IsLocked());
+    ASSERT(Endpoint->TopologyName[0] != UNICODE_NULL);
+    for (Side = 0; Side < 2; Side++)
+    {
+        Saved.Volume[Side] = Endpoint->Volume[Side];
+        Saved.Mute[Side] = Endpoint->Mute[Side] ? 1 : 0;
+    }
+    Status = OpenSettings(&Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, Endpoint->TopologyName);
+        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, &Saved, sizeof(Saved));
+        ZwClose(Key);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("hdaudio: levels of %S not saved (0x%08lx)\n", Endpoint->TopologyName, Status);
 }
 
 /* Power */
@@ -669,6 +822,8 @@ NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST Reso
         RtlStringCbPrintfW(Endpoint->WaveName, sizeof(Endpoint->WaveName), L"%sWave%lu", Endpoint->Reference, Same);
         RtlStringCbPrintfW(Endpoint->TopologyName, sizeof(Endpoint->TopologyName), L"%sTopo%lu", Endpoint->Reference, Same);
     }
+
+    LoadLevels(Endpoint);
 
     Status = PcNewPort(&TopologyPort, CLSID_PortTopology);
     if (NT_SUCCESS(Status))

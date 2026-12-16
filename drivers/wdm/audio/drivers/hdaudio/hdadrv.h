@@ -81,6 +81,12 @@ typedef struct _HDA_ENDPOINT
     BOOL Mute[2];
 } HDA_ENDPOINT, *PHDA_ENDPOINT;
 
+typedef struct _HDA_SAVED_LEVELS
+{
+    LONG Volume[2];
+    ULONG Mute[2];
+} HDA_SAVED_LEVELS, *PHDA_SAVED_LEVELS;
+
 class CHdaAdapter : public CHdaObject<IAdapterPowerManagement>
 {
 public:
@@ -104,6 +110,8 @@ public:
     NTSTATUS StartStream(ULONG Index, UCHAR StreamId, const WAVEFORMATEX *Format);
     VOID StopStream(ULONG Index);
     NTSTATUS SetLevels(ULONG Index);
+    NTSTATUS ChangeVolume(ULONG Index, ULONG Sides, LONG Volume);
+    NTSTATUS ChangeMute(ULONG Index, ULONG Sides, BOOL Mute);
     INT PinPresent(UCHAR Node);
     VOID SetTopologyEvents(ULONG Index, PPORTEVENTS Events);
 
@@ -118,6 +126,10 @@ private:
     NTSTATUS RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST ResourceList);
     VOID NameInterfaces(const GUID *Category, PCWSTR Reference, PCWSTR FriendlyName);
     VOID DescribeEndpoint(PHDA_ENDPOINT Endpoint);
+    NTSTATUS WriteLevels(ULONG Index);
+    NTSTATUS OpenSettings(PHANDLE Key);
+    VOID LoadLevels(PHDA_ENDPOINT Endpoint);
+    VOID SaveLevels(PHDA_ENDPOINT Endpoint);
     VOID NotifyJacks();
     PHDA_CALLOUT FindCallout(struct callout *Callout, BOOLEAN Create);
     VOID BeginWork();
