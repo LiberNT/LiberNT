@@ -1632,7 +1632,8 @@ GpuVaAllocPageTable(
         ExFreePoolWithTag(Table, TAG_DXGK_GPUVA_PT);
         return NULL;
     }
-    RtlZeroMemory(Table->KernelVa, TableBytes);
+    if (SegmentId == 0)
+        RtlZeroMemory(Table->KernelVa, TableBytes);
 
     Table->Entries = (DXGK_PTE *)ExAllocatePoolWithTag(
                          NonPagedPool,
@@ -2364,6 +2365,7 @@ DxgkGpuVaPlacePendingPageTables(
         }
         if (!NT_SUCCESS(Status))
         {
+            RtlZeroMemory(KernelVa, Bytes);
             Status = DxgkVidMmPlaceLocalPageTable(Adapter,
                                                   SegmentId,
                                                   Bytes,
@@ -6771,7 +6773,7 @@ GpuVaRawEntry(
     ULONG EntrySize = Table->EntryCount != 0 ? Table->Bytes / Table->EntryCount : 8;
     const UCHAR *Raw;
 
-    if (Table->KernelVa == NULL || EntrySize == 0 || EntrySize > 16)
+    if (Table->KernelVa == NULL || Table->PlacementPending || Table->PagingVa != 0 || EntrySize == 0 || EntrySize > 16)
         return 0;
     Raw = (const UCHAR *)Table->KernelVa + (ULONGLONG)Index * EntrySize;
     if (EntrySize >= 8)
