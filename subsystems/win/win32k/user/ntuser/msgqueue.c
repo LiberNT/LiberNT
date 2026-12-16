@@ -627,6 +627,37 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
       UserDomainUnlockExclusive(DLT_POST, bDom1);
 }
 
+/*
+ * Threads that share an input queue take hardware messages from it for each other.
+ * A thread whose key and mouse bits have no message left on the list has nothing pending.
+ */
+static VOID FASTCALL
+MsqClearTakenInputBits(PTHREADINFO pti)
+{
+   PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+   UINT Pending = 0, ClrMask;
+   PLIST_ENTRY Entry;
+   BOOLEAN bDom0;
+
+   bDom0 = UserDomainLockExclusive(DLT_QUEUE);
+   for (Entry = MessageQueue->HardwareMessagesListHead.Flink;
+        Entry != &MessageQueue->HardwareMessagesListHead;
+        Entry = Entry->Flink)
+   {
+      Pending |= CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->QS_Flags;
+   }
+   if (MessageQueue->QF_flags & QF_MOUSEMOVED)
+      Pending |= QS_MOUSEMOVE;
+
+   ClrMask = (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~Pending;
+   if (ClrMask & QS_KEY)         pti->nCntsQBits[QSRosKey] = 0;
+   if (ClrMask & QS_MOUSEMOVE)   pti->nCntsQBits[QSRosMouseMove] = 0;
+   if (ClrMask & QS_MOUSEBUTTON) pti->nCntsQBits[QSRosMouseButton] = 0;
+   pti->pcti->fsWakeBits &= ~ClrMask;
+   pti->pcti->fsChangeBits &= ~ClrMask;
+   UserDomainUnlockExclusive(DLT_QUEUE, bDom0);
+}
+
 VOID FASTCALL
 MsqIncPaintCountQueue(PTHREADINFO pti)
 {
@@ -2342,6 +2373,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    INPUT_MESSAGE_SOURCE Source = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
+
+   MsqClearTakenInputBits(pti);
 
    ListHead = MessageQueue->HardwareMessagesListHead.Flink;
 
