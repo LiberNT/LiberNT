@@ -38,7 +38,7 @@ typedef struct _HALP_PRT_CACHE_ENTRY
     UCHAR  Device;
     UCHAR  Function;
     UCHAR  Pin;
-    BOOLEAN Valid;      /* this slot holds an answer */
+    LONG    Valid;
     BOOLEAN Found;      /* ...and that answer is "there is a _PRT entry" */
     ULONG  Gsi;
     UCHAR  Polarity;
@@ -46,7 +46,7 @@ typedef struct _HALP_PRT_CACHE_ENTRY
 } HALP_PRT_CACHE_ENTRY;
 
 static HALP_PRT_CACHE_ENTRY HalpArm64PrtCache[HALP_PRT_CACHE_MAX];
-static ULONG HalpArm64PrtCacheCount;
+static volatile LONG HalpArm64PrtCacheCount;
 
 BOOLEAN
 HalpArm64QueryPciRouteCached(
@@ -61,12 +61,14 @@ HalpArm64QueryPciRouteCached(
 {
     HALP_PRT_CACHE_ENTRY *Entry;
     BOOLEAN Found;
-    ULONG Index;
+    LONG Count;
+    LONG Index;
 
-    for (Index = 0; Index < HalpArm64PrtCacheCount; ++Index)
+    Count = ReadAcquire(&HalpArm64PrtCacheCount);
+    for (Index = 0; Index < Count; ++Index)
     {
         Entry = &HalpArm64PrtCache[Index];
-        if (Entry->Valid && Entry->Segment == Segment && Entry->Bus == Bus &&
+        if (ReadAcquire(&Entry->Valid) && Entry->Segment == Segment && Entry->Bus == Bus &&
             Entry->Device == Device && Entry->Function == Function && Entry->Pin == Pin)
         {
             if (!Entry->Found)
@@ -88,23 +90,26 @@ HalpArm64QueryPciRouteCached(
      * something is enumerating far more than expected and silently discarding
      * earlier answers would only hide that.
      */
-    if (HalpArm64PrtCacheCount < HALP_PRT_CACHE_MAX)
+    do
     {
-        Entry = &HalpArm64PrtCache[HalpArm64PrtCacheCount];
-        Entry->Segment = Segment;
-        Entry->Bus = Bus;
-        Entry->Device = Device;
-        Entry->Function = Function;
-        Entry->Pin = Pin;
-        Entry->Found = Found;
-        if (Found)
-        {
-            Entry->Gsi = *Gsi;
-            Entry->Polarity = *Polarity;
-            Entry->Trigger = *Trigger;
-        }
-        Entry->Valid = TRUE;
-        HalpArm64PrtCacheCount++;
+        Index = ReadAcquire(&HalpArm64PrtCacheCount);
+        if (Index >= HALP_PRT_CACHE_MAX)
+            return Found;
+    } while (InterlockedCompareExchange(&HalpArm64PrtCacheCount, Index + 1, Index) != Index);
+
+    Entry = &HalpArm64PrtCache[Index];
+    Entry->Segment = Segment;
+    Entry->Bus = Bus;
+    Entry->Device = Device;
+    Entry->Function = Function;
+    Entry->Pin = Pin;
+    Entry->Found = Found;
+    if (Found)
+    {
+        Entry->Gsi = *Gsi;
+        Entry->Polarity = *Polarity;
+        Entry->Trigger = *Trigger;
     }
+    WriteRelease(&Entry->Valid, TRUE);
     return Found;
 }
