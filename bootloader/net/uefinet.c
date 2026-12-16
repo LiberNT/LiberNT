@@ -647,8 +647,12 @@ UefiNetLoadNicDrivers(VOID)
     }
 
     if (UefiGetNetworkStageMask(NULL) & NET_STAGE_SNP)
+    {
+        UdpLogOpen();
         return TRUE;
+    }
 
+    /* TODO: the UDP log does not use the adapters of the loader's own NIC drivers, which are detached after each download */
     if (NicSnpAttach())
         return TRUE;
 
