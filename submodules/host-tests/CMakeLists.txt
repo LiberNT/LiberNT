@@ -56,6 +56,7 @@ option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
 option(HOST_TEST_BEEP "Build native beep driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
+option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -148,6 +149,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PARTMGR)
     add_subdirectory(partmgr)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MUP)
+    add_subdirectory(mup)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
