@@ -489,6 +489,7 @@ MMixerInitializeWaveInfo(
     MIXER_STATUS Status;
     PKSMULTIPLE_ITEM MultipleItem;
     PKSDATARANGE_AUDIO DataRangeAudio, Preferred = NULL;
+    WAVEFORMATEXTENSIBLE Format;
     LPWAVE_INFO WaveInfo;
     ULONG Channels = 0;
 
@@ -566,10 +567,14 @@ MMixerInitializeWaveInfo(
     {
         Channels = max(Channels, DataRangeAudio->MaximumChannels);
         MMixerCheckFormat(DataRangeAudio, WaveInfo, bWaveIn);
-        if (!Preferred ||
-            (!MMixerRangeHasPreferredRate(Preferred) && MMixerRangeHasPreferredRate(DataRangeAudio)))
+        if ((!Preferred ||
+             (!MMixerRangeHasPreferredRate(Preferred) && MMixerRangeHasPreferredRate(DataRangeAudio))) &&
+            MMixerAudioRangeToWaveFormat(DataRangeAudio, &Format) == MM_STATUS_SUCCESS)
         {
+            /* Keep the native pin format for clients which are not representable by
+               the legacy WAVE_FORMAT_* capability flags. */
             Preferred = DataRangeAudio;
+            WaveInfo->PreferredFormat = Format;
         }
         Status = MMixerFindAudioDataRange(MultipleItem, DataRangeAudio, &DataRangeAudio);
     }
@@ -578,10 +583,6 @@ MMixerInitializeWaveInfo(
         WaveInfo->u.InCaps.wChannels = Channels;
     else
         WaveInfo->u.OutCaps.wChannels = Channels;
-
-    /* Keep the native pin format for clients which are not representable by
-       the legacy WAVE_FORMAT_* capability flags. */
-    MMixerAudioRangeToWaveFormat(Preferred, &WaveInfo->PreferredFormat);
 
     /* free dataranges buffer */
     MixerContext->Free(MultipleItem);

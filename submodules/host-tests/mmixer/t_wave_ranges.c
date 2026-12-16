@@ -79,6 +79,8 @@ int main(void)
     static const RANGE Monitor[] = { { 32000, 16, 8 }, { 44100, 16, 8 }, { 48000, 16, 8 }, { 192000, 24, 8 } };
     static const RANGE Single[] = { { 44100, 24, 2 } };
     static const RANGE Growing[] = { { 48000, 16, 2 }, { 96000, 16, 6 } };
+    static const RANGE NoWidthLast[] = { { 44100, 16, 2 }, { 48000, 0, 2 } };
+    static const RANGE NoWidthFirst[] = { { 48000, 0, 2 }, { 44100, 16, 2 } };
     LPWAVE_INFO Info;
 
     Info = Describe(Monitor, 4, FALSE);
@@ -112,6 +114,22 @@ int main(void)
     {
         HOST_CHECK(Info->u.OutCaps.wChannels == 6);
         HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 48000);
+        free(Info);
+    }
+    Info = Describe(NoWidthLast, 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->PreferredFormat.Format.nChannels == 2);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
+        free(Info);
+    }
+    Info = Describe(NoWidthFirst, 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->PreferredFormat.Format.nChannels == 2);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
         free(Info);
     }
     return HOST_CHECK_DONE();
