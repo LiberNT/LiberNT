@@ -31,6 +31,7 @@ list(APPEND SOURCE
     lowio_get_osfhandle.c
     lowio_open_osfhandle.c
     lowio_read.c
+    lowio_position.c
     lowio_state.c
     lowio_write.c
     lowio_create.c
