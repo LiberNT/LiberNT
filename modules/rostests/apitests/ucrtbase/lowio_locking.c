@@ -208,15 +208,25 @@ static void RunLowioLocking(void)
     CloseDescriptor(Dup);
     Dup = -1;
 
-    if (Other >= 0)
+    if (Other >= 0 &&
+        LockingResult("lock held by closing descriptor", Other, _LK_NBLCK, 1,
+                      0, 7, 7, 0) == 0)
     {
-        LockingSuccess("lock held by closing descriptor", Other, _LK_NBLCK, 1);
-        CloseDescriptor(Other);
+        int Closed;
+
+        errno = 7;
+        Closed = (_close(Other) == 0);
+        ok(Closed, "close of lock-holding descriptor failed\n");
         Other = -1;
+        if (Closed)
+        {
+            /* Reacquire the same byte through the surviving descriptor: a close
+             * that retained the lock makes this fail instead of passing. */
+            SeekTo(Fd, 2);
+            LockingSuccess("lock after close releases range", Fd, _LK_NBLCK, 1);
+            LockingSuccess("unlock after close-release check", Fd, _LK_UNLCK, 1);
+        }
     }
-    SeekTo(Fd, 0);
-    LockingSuccess("lock after close releases range", Fd, _LK_NBLCK, 1);
-    LockingSuccess("unlock after close-release check", Fd, _LK_UNLCK, 1);
 
     SeekTo(Fd, 0);
     LockingSuccess("four-byte lock", Fd, _LK_NBLCK, 4);
