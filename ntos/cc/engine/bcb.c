@@ -501,6 +501,21 @@ CcBcbBeginFlush(
 
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
     Generation = Map->BcbGeneration;
+    if (CC_ATOMIC_READ64(&Map->DirtyPages) != 0)
+    {
+        PLIST_ENTRY Entry;
+
+        for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+        {
+            PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+            if (Bcb->DirtyGeneration != CC_BCB_UNMARKED_GENERATION)
+                continue;
+            CC_ASSERT(Bcb->Dirty && Bcb->Map == Map);
+            if (CcDirtyRangeMarked(Map, Bcb->FileOffset, Bcb->BeyondLastByte))
+                Bcb->DirtyGeneration = Generation;
+        }
+    }
     CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
     return Generation;
 }

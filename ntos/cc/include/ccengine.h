@@ -236,6 +236,7 @@ typedef VOID (*PCC_FLUSH_LOG_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 Lsn);
 NTSTATUS CcMapFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length, _In_ ULONG MaximumPages,
                     _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext,
                     _Out_opt_ PULONG PagesFlushed);
+BOOLEAN CcDirtyRangeMarked(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
 BOOLEAN CcDirtyQuery(_In_ PCC_MAP Map, _In_ ULONG64 FileOffset, _In_ ULONG64 Length);
 BOOLEAN CcDirtyCanWrite(_In_ PCC_CACHE Cache, _In_opt_ PCC_MAP Map, _In_ ULONG BytesToWrite);
 PCC_MAP CcDirtyNextMap(_Inout_ PCC_CACHE Cache);

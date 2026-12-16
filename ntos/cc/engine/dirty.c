@@ -165,6 +165,33 @@ CcDirtyMark(
     return STATUS_SUCCESS;
 }
 
+BOOLEAN
+CcDirtyRangeMarked(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    ULONG64 Number;
+    BOOLEAN Marked = TRUE;
+    KIRQL OldIrql;
+
+    CC_ASSERT(Start < End);
+    CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
+    for (Number = Start >> CC_VIEW_SHIFT; Number <= ((End - 1) >> CC_VIEW_SHIFT); Number++)
+    {
+        PCC_SLOT Slot = CcMapSlot(Map, Number, FALSE);
+        ULONG64 Bits = CcDirtySlotBits(Number, Start, End);
+
+        if (Slot == NULL || (Slot->DirtyMap & Bits) != Bits)
+        {
+            Marked = FALSE;
+            break;
+        }
+    }
+    CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+    return Marked;
+}
+
 static
 ULONG64
 CcDirtyTake(

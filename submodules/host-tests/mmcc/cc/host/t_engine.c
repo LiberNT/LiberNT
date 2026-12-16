@@ -909,6 +909,39 @@ TestSetDirtyMarkFailure(void)
     CHECK(File.DiskWrites == Writes + 1);
     CHECK(IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0);
 
+    CHECK(CcBcbAcquire(&Map, 64, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(CcBcbMakeResident(Bcb, FALSE) == STATUS_SUCCESS);
+    CHECK(CcBcbPin(Bcb));
+    CHECK(CcBcbSetDirty(Bcb, 400) == STATUS_SUCCESS);
+    *(PUCHAR)Bcb->BaseAddress = 0x55;
+    File.MarkDirtyFailuresLeft = 1;
+    CHECK(CcBcbSetDirty(Bcb, 410) == STATUS_NO_MEMORY);
+    CcBcbUnpin(Bcb);
+    CcBcbDereference(Bcb);
+    CHECK(Map.DirtyPages == 1 && Cache.TotalDirtyPages == 1);
+    CHECK(CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count) && Count == 1 && Oldest == 400 && Newest == 410);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 1 && File.Disk[64] == 0x55 && File.DiskWrites == Writes + 2);
+    CHECK(Log.Count == 2 && Log.Lsn[1] == 410 && Log.WritesBefore[1] == Writes + 1);
+    CHECK(IsListEmpty(&Map.BcbList) && !CcBcbDirtyLsns(&Map, &Oldest, &Newest, &Count));
+    CHECK(Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0 && !Map.OnDirtyList);
+
+    CHECK(CcBcbAcquire(&Map, CC_VIEW_SIZE - 16, 32, TRUE, FALSE, &Bcb, &Created) == STATUS_SUCCESS && Created);
+    CHECK(CcBcbMakeResident(Bcb, FALSE) == STATUS_SUCCESS);
+    CHECK(CcDirtyMark(&Map, CC_VIEW_SIZE - 16, 16) == STATUS_SUCCESS);
+    CHECK(CcBcbPin(Bcb));
+    File.MarkDirtyFailuresLeft = 1;
+    CHECK(CcBcbSetDirty(Bcb, 500) == STATUS_NO_MEMORY);
+    CcBcbUnpin(Bcb);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 1 && Map.DirtyPages == 0 && Bcb->Dirty && Bcb->NewestLsn == 500);
+    CHECK(CcBcbPin(Bcb));
+    CHECK(CcBcbSetDirty(Bcb, 510) == STATUS_SUCCESS);
+    CcBcbUnpin(Bcb);
+    CcBcbDereference(Bcb);
+    CHECK(CcMapFlush(&Map, 0, (ULONG64)-1, ~0u, RecordFlushLog, &Log, &Flushed) == STATUS_SUCCESS);
+    CHECK(Flushed == 2 && IsListEmpty(&Map.BcbList) && Map.DirtyPages == 0 && Cache.TotalDirtyPages == 0);
+
     CHECK(CcMapUninitialize(&Map));
     CHECK(File.MappedViews == 0 && File.Errors == 0);
     CcCacheUninitialize(&Cache);
