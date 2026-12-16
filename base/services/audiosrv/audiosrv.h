@@ -58,9 +58,6 @@ HandleDeviceEvent(
     DWORD dwEventType,
     LPVOID lpEventData);
 
-BOOL
-StartSystemAudioServices(VOID);
-
 #endif
 
 #endif /* _AUDIOSRV_PCH_ */
