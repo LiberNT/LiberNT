@@ -27,6 +27,10 @@ BOOLEAN HostTimerSet(PKTIMER Timer);
 ULONG HostRunWorkItems(VOID);
 ULONG HostQueuedWorkItems(VOID);
 VOID HostInitializeIrp(PIRP Irp, USHORT Size, CCHAR StackSize);
+
+/* A fault the test expects: the hook runs first and returns TRUE once it made the access valid; otherwise the fault is
+   raised as STATUS_ACCESS_VIOLATION to the innermost guarded block */
+extern BOOLEAN (*HostFaultHook)(PVOID Address);
 PIRP HostAllocateIrp(CCHAR StackSize);
 
 /* A check that counts, prints its expression and keeps going; HOST_CHECK_DONE() turns the count into the exit code */

@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <signal.h>
+#include <pseh/pseh2.h>
 #include <wchar.h>
 #include <strings.h>
 
@@ -188,7 +190,106 @@ WEAK VOID KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULO
     abort();
 }
 WEAK VOID KeBugCheck(ULONG Code) { KeBugCheckEx(Code, 0, 0, 0, 0); abort(); }
-WEAK VOID ExRaiseStatus(NTSTATUS Status) { HostFail("ExRaiseStatus(%#x)", (ULONG)Status); }
+WEAK VOID ExRaiseStatus(NTSTATUS Status) { HostSehRaise(Status, __builtin_return_address(0)); }
+WEAK VOID NTAPI RtlRaiseStatus(NTSTATUS Status) { HostSehRaise(Status, __builtin_return_address(0)); }
+
+/* Guarded blocks: a per-thread chain of the frames pseh2.h pushes, innermost first */
+static __thread HOST_SEH_FRAME *HostSehTop;
+static __thread EXCEPTION_RECORD HostSehRecord;
+static __thread CONTEXT HostSehContext;
+static __thread EXCEPTION_POINTERS HostSehPointers;
+BOOLEAN (*HostFaultHook)(PVOID Address);
+
+void HostSehPush(HOST_SEH_FRAME *Frame)
+{
+    Frame->Previous = HostSehTop;
+    Frame->Code = 0;
+    Frame->Address = NULL;
+    HostSehTop = Frame;
+}
+
+void HostSehPop(HOST_SEH_FRAME *Frame)
+{
+    if (HostSehTop != Frame)
+        HostFail("guarded block %p left out of order, innermost is %p", (PVOID)Frame, (PVOID)HostSehTop);
+    HostSehTop = Frame->Previous;
+}
+
+void HostSehUnwind(void *StackFrame)
+{
+    while (HostSehTop && (char *)HostSehTop < (char *)StackFrame)
+        HostSehTop = HostSehTop->Previous;
+}
+
+void HostSehRaise(int Code, void *Address)
+{
+    HOST_SEH_FRAME *Frame = HostSehTop;
+
+    if (!Frame)
+        HostFail("unhandled exception %#x at %p", (ULONG)Code, Address);
+    HostSehTop = Frame->Previous;
+    Frame->Code = Code;
+    Frame->Address = Address;
+    siglongjmp(Frame->Jump, 1);
+}
+
+int HostSehFilter(HOST_SEH_FRAME *Frame, int Disposition)
+{
+    if (Disposition < 0)
+        HostFail("EXCEPTION_CONTINUE_EXECUTION for exception %#x is not supported on the host", (ULONG)Frame->Code);
+    if (Disposition == 0)
+        HostSehRaise(Frame->Code, Frame->Address);
+    return 1;
+}
+
+void *HostSehInformation(HOST_SEH_FRAME *Frame)
+{
+    RtlZeroMemory(&HostSehRecord, sizeof(HostSehRecord));
+    HostSehRecord.ExceptionCode = Frame->Code;
+    HostSehRecord.ExceptionAddress = Frame->Address;
+    HostSehPointers.ExceptionRecord = &HostSehRecord;
+    HostSehPointers.ContextRecord = &HostSehContext;
+    return &HostSehPointers;
+}
+
+/* A fault outside every guarded block goes back to the default action and faults again */
+static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
+{
+    (void)Context;
+    if (HostFaultHook && HostFaultHook(Info->si_addr))
+        return;
+    if (!HostSehTop)
+    {
+        signal(Signal, SIG_DFL);
+        return;
+    }
+    HostSehRaise(Signal == SIGBUS ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+}
+
+__attribute__((constructor)) static VOID HostSehInstall(VOID)
+{
+    struct sigaction Action = { 0 };
+
+    Action.sa_sigaction = HostSehSignal;
+    Action.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&Action.sa_mask);
+    sigaction(SIGSEGV, &Action, NULL);
+    sigaction(SIGBUS, &Action, NULL);
+}
+
+/* Every host address is a user address: a probe checks alignment and wrap-around */
+WEAK VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
+{
+    if (!Length)
+        return;
+    if ((ULONG_PTR)Address & (Alignment - 1))
+        ExRaiseDatatypeMisalignment();
+    if ((ULONG_PTR)Address + Length < (ULONG_PTR)Address)
+        ExRaiseAccessViolation();
+}
+WEAK VOID NTAPI ProbeForWrite(PVOID Address, SIZE_T Length, ULONG Alignment) { ProbeForRead(Address, Length, Alignment); }
+WEAK VOID NTAPI ExRaiseAccessViolation(VOID) { HostSehRaise(STATUS_ACCESS_VIOLATION, __builtin_return_address(0)); }
+WEAK VOID NTAPI ExRaiseDatatypeMisalignment(VOID) { HostSehRaise(STATUS_DATATYPE_MISALIGNMENT, __builtin_return_address(0)); }
 
 /* IRQL and spin locks: the IRQL is tracked per thread, a lock word is 1 while held */
 WEAK VOID KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock)
