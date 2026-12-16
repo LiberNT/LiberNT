@@ -126,7 +126,29 @@ static void Lowio_readBody(void)
         Result = _read(Fd, Buffer, 0x80000000u);
         ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
            "oversize read failed\n");
+
+        /* End-of-file rows carried forward from the December transfer
+         * branch: a read at the end returns zero, leaves the buffer
+         * untouched, and sets the eof state. */
+        ok(_lseek(Fd, 0, SEEK_END) >= 0, "end seek failed\n");
+        memset(Buffer, 0xcc, sizeof(Buffer));
+        ResetState();
+        Result = _read(Fd, Buffer, 4);
+        ok(Result == 0 && errno == 7 && DosError() == 8, "read at end failed\n");
+        ok(Buffer[0] == 0xcc && Buffer[1] == 0xcc, "read at end bytes failed\n");
+        ResetState();
+        ok(_eof(Fd) != 0 && errno == 7 && DosError() == 8, "eof after end read failed\n");
         ok(_close(Fd) == 0, "fault close failed\n");
+
+        /* Closed and out-of-range descriptor rows. */
+        ResetState();
+        Result = _read(Fd, Buffer, 1);
+        ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
+           "closed read failed\n");
+        ResetState();
+        Result = _read(0x40000000, Buffer, 1);
+        ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
+           "high descriptor read failed\n");
     }
     DeleteFileA(Path);
     _set_invalid_parameter_handler(OldHandler);

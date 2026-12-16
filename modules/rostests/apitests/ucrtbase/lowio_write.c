@@ -121,6 +121,13 @@ static void Lowio_writeBody(void)
         ok(Result == -1 && errno == EINVAL && DosError() == 0 && InvalidParameters == 1,
            "null buffer write failed\n");
         ok(_close(Fd) == 0, "fault close failed\n");
+
+        /* Closed-descriptor row carried forward from the December
+         * transfer branch. */
+        ResetState();
+        Result = _write(Fd, "x", 1);
+        ok(Result == -1 && errno == EBADF && DosError() == 0 && InvalidParameters == 1,
+           "closed write failed\n");
     }
     DeleteFileA(Path);
     _set_invalid_parameter_handler(OldHandler);
