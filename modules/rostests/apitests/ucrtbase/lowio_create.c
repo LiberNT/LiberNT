@@ -348,12 +348,49 @@ static void TestWideAndDirectory(void)
 START_TEST(lowio_create)
 {
     _invalid_parameter_handler OldHandler;
+    char Original[MAX_PATH];
+    char Temp[MAX_PATH];
+    char Work[MAX_PATH];
+    DWORD Length;
+    unsigned int Attempt;
 
-    OldHandler = _set_invalid_parameter_handler(InvalidHandler);
-    TestValidation();
-    TestNewFileAndAccess();
-    TestTruncationAndSharing();
-    TestPermissions();
-    TestWideAndDirectory();
-    _set_invalid_parameter_handler(OldHandler);
+    Length = GetCurrentDirectoryA(ARRAY_SIZE(Original), Original);
+    ok(Length && Length < ARRAY_SIZE(Original), "Cannot save working directory\n");
+    if (!Length || Length >= ARRAY_SIZE(Original))
+        return;
+    Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
+    /* Reserve space for the directory name. */
+    ok(Length && Length + 30 < sizeof(Temp), "Invalid temp path length %lu\n", Length);
+    if (!Length || Length + 30 >= sizeof(Temp))
+        return;
+    for (Attempt = 0; ; ++Attempt)
+    {
+        snprintf(Work, sizeof(Work), "%slowiocreate-%lx-%u",
+                 Temp, GetCurrentProcessId(), Attempt);
+        if (CreateDirectoryA(Work, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || Attempt == 255)
+        {
+            ok(0, "Cannot create a private test directory, error %lu\n", GetLastError());
+            return;
+        }
+    }
+    if (!SetCurrentDirectoryA(Work))
+    {
+        ok(0, "Cannot enter private test directory, error %lu\n", GetLastError());
+    }
+    else
+    {
+        OldHandler = _set_invalid_parameter_handler(InvalidHandler);
+        TestValidation();
+        TestNewFileAndAccess();
+        TestTruncationAndSharing();
+        TestPermissions();
+        TestWideAndDirectory();
+        _set_invalid_parameter_handler(OldHandler);
+        ok(SetCurrentDirectoryA(Original), "Cannot restore working directory, error %lu\n",
+           GetLastError());
+    }
+    ok(RemoveDirectoryA(Work), "Private test directory still contains files, error %lu\n",
+       GetLastError());
 }
