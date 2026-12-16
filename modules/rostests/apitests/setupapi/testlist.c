@@ -7,6 +7,7 @@ extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
 extern void func_ClassInstallParams(void);
 extern void func_CM_Set_DevNode_Registry_Property(void);
+extern void func_CopyFilesRenameList(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceClassName(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
     { "ClassInstallParams", func_ClassInstallParams },
     { "CM_Set_DevNode_Registry_Property", func_CM_Set_DevNode_Registry_Property },
+    { "CopyFilesRenameList", func_CopyFilesRenameList },
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
     { "DeviceClassName", func_DeviceClassName },
