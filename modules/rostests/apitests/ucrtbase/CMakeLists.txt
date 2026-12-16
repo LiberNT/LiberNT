@@ -11,6 +11,7 @@ endif()
 
 list(APPEND SOURCE
     _ismbchira_l.c
+    env_validation.c
     wcsncat_s.c
     wcsncpy_s.c
     wcsdup.c
