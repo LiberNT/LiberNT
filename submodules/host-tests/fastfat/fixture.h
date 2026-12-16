@@ -101,6 +101,8 @@ static _Noreturn void host_seh_propagate(HOST_SEH_FRAME *frame)
 #define FlagOn(v,f) ((v) & (f))
 #define ClearFlag(v,f) ((v) &= ~(f))
 #define SetFlag(v,f) ((v) |= (f))
+#define FatInterlockedSetFlag(v,f) SetFlag(v,f)
+#define FatInterlockedClearFlag(v,f) ClearFlag(v,f)
 enum { STATUS_SUCCESS=0, STATUS_PENDING=259, STATUS_INVALID_DEVICE_REQUEST=-1,
        MediaError=-2, DirectoryError=-3, Busy=-4 };
 #define STATUS_DATATYPE_MISALIGNMENT ((NTSTATUS)(int32_t)0x80000002)

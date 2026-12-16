@@ -539,3 +539,10 @@ Used Version: git commit 19b8658 (main, for Windows App SDK 2.7.2)
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/microsoft/microsoft-ui-xaml
 Modifications: none. The source is not built yet: it needs Windows App SDK libraries that Microsoft only publishes as binaries
+
+Title: FreeBSD HD Audio codec driver (hdaa)
+Path: drivers/wdm/audio/drivers/hdaudio/freebsd
+Used Version: FreeBSD 3fd55be (2026-12-15), sys/dev/sound/pci/hda: hdaa.c, hdaa.h, hdaa_patches.c, hda_reg.h, hdac.h, pin_patch.h, pin_patch_realtek.h
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://cgit.freebsd.org/src/tree/sys/dev/sound/pci/hda
+Modifications: none; the files are copied unchanged. drivers/wdm/audio/drivers/hdaudio/compat provides the FreeBSD kernel interfaces they use, hdacodec.c runs them on one audio function group, and hdacodec_level.c (BSD-2-Clause) sets a level in quarter decibels the way hdaa_audio_ctl_dev_volume does

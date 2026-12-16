@@ -319,8 +319,8 @@ Return Value:
 
             if ((Cdb != NULL) && (Cdb->AsByte[0] == SCSIOP_FORMAT_UNIT)) {
 
-                SetFlag( Ccb->Flags, CCB_FLAG_SENT_FORMAT_UNIT );
-                SetFlag( IrpSp->FileObject->Flags, FO_FILE_MODIFIED );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_SENT_FORMAT_UNIT );
+                FatInterlockedSetFlag( IrpSp->FileObject->Flags, FO_FILE_MODIFIED );
             }
         }
 

@@ -882,7 +882,7 @@ Return Value:
             IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                           Vcb->Vpb->RealDevice );
 
-            SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+            FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
             FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
         }
@@ -1449,7 +1449,7 @@ Return Value:
 
                     if (NT_SUCCESS( Iosb.Status) && !NoIntermediateBuffering) {
 
-                        FileObject->Flags |= FO_CACHE_SUPPORTED;
+                        FatInterlockedSetFlag( FileObject->Flags, FO_CACHE_SUPPORTED );
                     }
 
                     Irp->IoStatus.Information = Iosb.Information;
@@ -1820,7 +1820,7 @@ Return Value:
 
             if (NT_SUCCESS(Iosb.Status) && !NoIntermediateBuffering) {
 
-                FileObject->Flags |= FO_CACHE_SUPPORTED;
+                FatInterlockedSetFlag( FileObject->Flags, FO_CACHE_SUPPORTED );
             }
 
             Irp->IoStatus.Information = Iosb.Information;
@@ -1883,7 +1883,7 @@ Return Value:
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
-                SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+                FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }
@@ -1941,7 +1941,7 @@ Return Value:
             IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                           Vcb->Vpb->RealDevice );
 
-            SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+            FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
             FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
         }
@@ -1974,7 +1974,7 @@ Return Value:
 
         if (NT_SUCCESS(Iosb.Status) && !NoIntermediateBuffering) {
 
-            FileObject->Flags |= FO_CACHE_SUPPORTED;
+            FatInterlockedSetFlag( FileObject->Flags, FO_CACHE_SUPPORTED );
         }
 
         Irp->IoStatus.Information = Iosb.Information;
@@ -2225,7 +2225,7 @@ Return Value:
                 NT_ASSERT( IrpSp->Parameters.Create.SecurityContext != NULL );
                 if (FlagOn( *DesiredAccess, FILE_EXECUTE )) {
 
-                    SetFlag( FileObject->Flags, FO_FILE_FAST_IO_READ );
+                    FatInterlockedSetFlag( FileObject->Flags, FO_FILE_FAST_IO_READ );
                 }
 
                 //
@@ -2267,7 +2267,7 @@ Return Value:
                         }
                     }
 
-                    SetFlag(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE);
+                    FatInterlockedSetFlag(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE);
 
                     if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA)) {
 
@@ -2431,7 +2431,7 @@ Return Value:
             //  Lock the volume
             //
 
-            Vcb->VcbState |= VCB_STATE_FLAG_LOCKED;
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED );
             Vcb->FileObjectWithVcbLocked = FileObject;
             UnwindVolumeLock = TRUE;
 
@@ -2472,7 +2472,7 @@ Return Value:
             (VOID)KeRemoveQueueDpc( &Vcb->CleanVolumeDpc );
 
             FatMarkVolume( IrpContext, Vcb, VolumeClean );
-            ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+            FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
 
             //
             //  Unlock the volume if it is removable.
@@ -2527,7 +2527,7 @@ Return Value:
         Vcb->OpenFileCount += 1;
         if (IsFileObjectReadOnly(FileObject)) { Vcb->ReadOnlyCount += 1; }
         UnwindCounts = TRUE;
-        FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
+        FatInterlockedSetFlag( FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING );
 
         //
         //  At this point the open will succeed, so check if the user is getting explicit access
@@ -2544,7 +2544,7 @@ Return Value:
 
         if (NT_SUCCESS( Status )) {
 
-            SetFlag( UnwindCcb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
+            FatInterlockedSetFlag( UnwindCcb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
         }
 
         //
@@ -2572,7 +2572,7 @@ Return Value:
             }
             if (UnwindCcb != NULL) { FatDeleteCcb( IrpContext, &UnwindCcb ); }
             if (UnwindShareAccess) { IoRemoveShareAccess( FileObject, &Vcb->ShareAccess ); }
-            if (UnwindVolumeLock) { Vcb->VcbState &= ~VCB_STATE_FLAG_LOCKED; }
+            if (UnwindVolumeLock) { FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED ); }
         }
 
         DebugTrace(-1, Dbg, "FatOpenVolume -> Iosb.Status = %08lx\n", Status);
@@ -3122,11 +3122,11 @@ Return Value:
 
             if (DeleteOnClose) {
 
-                SetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
             }
             if (FileNameOpenedDos) {
 
-                SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
             }
 
         }
@@ -3445,7 +3445,7 @@ Return Value:
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
-                SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+                FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }
@@ -3635,7 +3635,7 @@ Return Value:
             (Fcb->NonPaged->SectionObjectPointers.DataSectionObject != NULL) &&
             !FlagOn( Fcb->FcbState, FCB_STATE_PAGING_FILE )) {
 
-            SetFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
+            FatInterlockedSetFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
 
             CcFlushCache( &Fcb->NonPaged->SectionObjectPointers, NULL, 0, NULL );
 
@@ -3653,7 +3653,7 @@ Return Value:
                                  0,
                                  FALSE );
 
-            ClearFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
+            FatInterlockedClearFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
         }
 
         //
@@ -3853,7 +3853,7 @@ Return Value:
 
                 if ( DeleteOnClose ) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
                 }
 
                 //
@@ -3862,7 +3862,7 @@ Return Value:
 
                 if ( FileNameOpenedDos ) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
                 }
 
                 //
@@ -3875,7 +3875,7 @@ Return Value:
                                                                    UserMode :
                                                                    IrpContext->OriginatingIrp->RequestorMode ))) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
                 }
             }
 
@@ -4104,7 +4104,7 @@ Return Value:
 
             if ( FileNameOpenedDos ) {
 
-                SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
             }
         }
 
@@ -4376,7 +4376,7 @@ Return Value:
 
             if ( FileNameOpenedDos ) {
 
-                SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
             }
         }
 
@@ -4625,7 +4625,7 @@ Return Value:
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
-                SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+                FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }
@@ -4829,7 +4829,7 @@ Return Value:
 
                 if ( DeleteOnClose ) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
                 }
 
                 //
@@ -4838,7 +4838,7 @@ Return Value:
 
                 if ( FileNameOpenedDos ) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
                 }
 
                 //
@@ -4851,7 +4851,7 @@ Return Value:
                                                                    UserMode :
                                                                    IrpContext->OriginatingIrp->RequestorMode ))) {
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
                 }
 
             }
@@ -5348,7 +5348,7 @@ Return Value:
 
         if (DeleteOnClose) {
 
-            SetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
         }
 
         //
@@ -6177,7 +6177,7 @@ Return Value:
 
             if ( DeleteOnClose ) {
 
-                SetFlag( UnwindCcb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+                FatInterlockedSetFlag( UnwindCcb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
             }
 
             //
@@ -6192,7 +6192,7 @@ Return Value:
 
             if ( !CreateLfn && !UsingTunneledLfn ) {
 
-                SetFlag( UnwindCcb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                FatInterlockedSetFlag( UnwindCcb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
             }
 
             //
@@ -6205,7 +6205,7 @@ Return Value:
                                                                UserMode :
                                                                IrpContext->OriginatingIrp->RequestorMode ))) {
 
-                SetFlag( UnwindCcb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
+                FatInterlockedSetFlag( UnwindCcb->Flags, CCB_FLAG_MANAGE_VOLUME_ACCESS );
             }
 
         }
@@ -6489,7 +6489,7 @@ Return Value:
         //  to prevent the Fcb from going away out from underneath us.
         //
 
-        SetFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
+        FatInterlockedSetFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
 
         CcPurgeCacheSection( &Fcb->NonPaged->SectionObjectPointers, NULL, 0, FALSE );
 
@@ -6726,7 +6726,7 @@ Return Value:
 
         FatUnpinBcb( IrpContext, DirentBcb );
 
-        ClearFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
+        FatInterlockedClearFlag(Fcb->Vcb->VcbState, VCB_STATE_FLAG_CREATE_IN_PROGRESS);
 
         DebugTrace(-1, Dbg, "FatSupersedeOrOverwriteFile -> Iosb.Status = %08lx\n", Iosb.Status);
     } _SEH2_END;

@@ -144,7 +144,7 @@ Return Value:
 
             if (FlagOn(((PFCB)VcbOrFcbOrDcb)->FcbState, FCB_STATE_TEMPORARY)) {
 
-                SetFlag(FileObject->Flags, FO_TEMPORARY_FILE);
+                FatInterlockedSetFlag(FileObject->Flags, FO_TEMPORARY_FILE);
             }
         }
     }
@@ -506,7 +506,7 @@ Return Value:
 
     SetFlag( Fcb->FcbState, FCB_STATE_FORCE_MISS_IN_PROGRESS );
 
-    ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
+    FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
 
     _SEH2_TRY {
 

@@ -298,7 +298,7 @@ Return Value:
                 //  benign if it was already good.
                 //
 
-                SetFlag(FileObject->Flags, FO_FILE_SIZE_CHANGED);
+                FatInterlockedSetFlag(FileObject->Flags, FO_FILE_SIZE_CHANGED);
 
 
                 FatUpdateDirentFromFcb( IrpContext, FileObject, Fcb, Ccb );
@@ -445,7 +445,7 @@ Return Value:
                 if (!FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
 
                     FatMarkVolume( IrpContext, Vcb, VolumeClean );
-                    ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                    FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
                 }
 
                 //
@@ -619,7 +619,7 @@ Return Value:
 
             (VOID)FatAcquireExclusiveFcb( IrpContext, Fcb );
 
-            ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
+            FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DELETED_FCB );
 
             //
             //  Exception handler to catch and commute errors encountered

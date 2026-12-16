@@ -244,7 +244,7 @@ Return Value:
 
     if (Vcb->Vpb->RealDevice->Vpb == Vcb->Vpb)  {
 
-        SetFlag( Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+        FatInterlockedSetFlag( Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
         Marked = TRUE;
     }
     else {
@@ -253,7 +253,7 @@ Return Value:
         //  Flag this to avoid the VPB spinlock in future passes.
         //
 
-        SetFlag( Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
     }
 
 #ifdef _MSC_VER
@@ -545,7 +545,7 @@ FatRetryCleanVolume (
     )
 {
     LARGE_INTEGER Interval;
-    Interval.QuadPart = -2 * 1000 * 1000 * 10;
+    Interval.QuadPart = -2LL * 1000 * 1000 * 10;
     KeSetTimer( &Vcb->CleanVolumeTimer, Interval, &Vcb->CleanVolumeDpc );
 }
 
@@ -651,9 +651,9 @@ Return Value:
                     _SEH2_LEAVE;
                 }
 
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
                 if (!NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject ))) {
-                    SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
                     _SEH2_LEAVE;
                 }
 
@@ -686,7 +686,7 @@ Return Value:
             } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
                       EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
 
-                  SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                  FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
             } _SEH2_END;
 
             if (!FatData.ShutdownStarted && Vcb->VcbCondition == VcbGood &&
@@ -1226,7 +1226,7 @@ Return Value:
 
     _SEH2_TRY {
 
-        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
 
         FatMarkVolume( &IrpContext, Vcb, VolumeDirtyWithSurfaceTest );
 
@@ -1343,19 +1343,17 @@ Return Value:
                            "FASTFAT: WARNING! Mounting Dirty Volume %Z\n",
                            &VolumeLabel));
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
             }
 
         } else {
 
-            if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
+            if (FatInterlockedTestAndClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY )) {
 
                 KdPrintEx((DPFLTR_FASTFAT_ID,
                            DPFLTR_INFO_LEVEL,
                            "FASTFAT: Volume %Z has been cleaned.\n",
                            &VolumeLabel));
-
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
 
             } else {
 

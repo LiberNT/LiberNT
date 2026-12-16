@@ -54,5 +54,6 @@ int main(void)
     map.Map.DirtyPages = 0;
     assert(!CcIsThereDirtyData(&disk));
     assert(!map.Map.IndexLock && !CcNtMapBuckets[0].Lock);
+    CcNtMapBuckets[0].List.Flink = &CcNtMapBuckets[0].List;
     return 0;
 }

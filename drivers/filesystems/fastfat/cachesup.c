@@ -1289,13 +1289,12 @@ Return Value:
                     FatMarkVolume( IrpContext, Vcb, VolumeDirty );
                 }
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
-
                 //
                 //  Lock the volume if it is removable.
                 //
 
-                if (FlagOn( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA)) {
+                if (!FatInterlockedTestAndSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) &&
+                    FlagOn( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA)) {
 
                     FatToggleMediaEjectDisable( IrpContext, Vcb, TRUE );
                 }
@@ -1639,7 +1638,7 @@ Return Value:
 
         if (ForceVerify && FileObject) {
 
-            SetFlag(FileObject->DeviceObject->Flags, DO_VERIFY_VOLUME);
+            FatInterlockedSetFlag(FileObject->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
             IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                           FileObject->DeviceObject );
