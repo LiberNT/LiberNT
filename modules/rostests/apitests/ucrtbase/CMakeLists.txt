@@ -30,6 +30,9 @@ list(APPEND SOURCE
     startup_environment.c
     lowio_get_osfhandle.c
     lowio_open_osfhandle.c
+    lowio_read.c
+    lowio_state.c
+    lowio_write.c
     lowio_create.c
     string_token.c
     wstring_token.c
