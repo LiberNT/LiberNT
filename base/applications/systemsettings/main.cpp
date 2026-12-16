@@ -7,6 +7,7 @@
 
 #define SECURITY_WIN32
 #include "settings.h"
+#include "refreshgate.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -350,6 +351,8 @@ public:
 
     void Refresh() override
     {
+        if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
+            return;
         Rebuild(FALSE);
     }
 
@@ -862,6 +865,8 @@ protected:
                 if (wParam == TIMER_REFRESH || wParam == TIMER_SETTING)
                 {
                     KillTimer(m_hwnd, wParam);
+                    if (!SettingsShouldRebuildNow(m_Menu != NULL, &m_DeferredRefresh))
+                        return 0;
                     Rebuild(FALSE);
                     return 0;
                 }
@@ -1167,6 +1172,8 @@ private:
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
+
+        m_DeferredRefresh = 0;
 
         if (focus >= 0)
         {
@@ -3597,7 +3604,10 @@ private:
         else
             NotifySelect(owner, CBN_SELENDCANCEL);
         NotifySelect(owner, CBN_CLOSEUP);
-        RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (IsWindow(owner))
+            RedrawWindow(owner, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        if (SettingsTakeDeferredRefresh(m_Menu != NULL, &m_DeferredRefresh))
+            Rebuild(FALSE);
     }
 
     static void NotifySelect(HWND select, WORD code)
@@ -5008,6 +5018,7 @@ private:
     HICON m_BigIcon;
     WCHAR m_User[UNLEN + 1];
     bool m_IndexReady;
+    int m_DeferredRefresh = 0;
 };
 
 static void
