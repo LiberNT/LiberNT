@@ -539,7 +539,7 @@ Return:
     return Status;
 }
 
-VOID
+NTSTATUS
 NTAPI
 BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
 {
@@ -729,7 +729,24 @@ BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
 
     /* Create the BNO and \Restricted DACLs */
     Status = CreateBaseAcls(&BnoDacl, &BnoRestrictedDacl);
-    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeHeap(BaseSrvHeap, 0, BnoSd);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->NamedObjectDirectory.Buffer);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->WindowsSystemDirectory.Buffer);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->WindowsDirectory.Buffer);
+        if (BaseSrvIniFileMapping)
+        {
+            RtlFreeHeap(BaseSrvSharedHeap, 0, BaseSrvIniFileMapping);
+            BaseSrvIniFileMapping = NULL;
+        }
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData);
+        BaseStaticServerData = NULL;
+        RtlFreeUnicodeString(&BaseSrvKernel32DllPath);
+        RtlFreeUnicodeString(&BaseSrvWindowsSystemDirectory);
+        RtlFreeUnicodeString(&BaseSrvWindowsDirectory);
+        return Status;
+    }
 
     /* Set the BNO DACL as active for now */
     Status = RtlSetDaclSecurityDescriptor(BnoSd, TRUE, BnoDacl, FALSE);
@@ -869,6 +886,7 @@ BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
     LoadedServerDll->SharedSection = BaseStaticServerData;
     BasepInitializeStaticServerData32();
     LoadedServerDll->SharedSection32 = BaseStaticServerData32;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -906,6 +924,8 @@ BaseClientDisconnectRoutine(IN PCSR_PROCESS CsrProcess)
 
 CSR_SERVER_DLL_INIT(ServerDllInitialization)
 {
+    NTSTATUS Status;
+
     /* Setup the DLL Object */
     LoadedServerDll->ApiBase = BASESRV_FIRST_API_NUMBER;
     LoadedServerDll->HighestApiSupported = BasepMaxApiNumber;
@@ -921,7 +941,8 @@ CSR_SERVER_DLL_INIT(ServerDllInitialization)
 
     BaseSrvDllInstance = LoadedServerDll->ServerHandle;
 
-    BaseInitializeStaticServerData(LoadedServerDll);
+    Status = BaseInitializeStaticServerData(LoadedServerDll);
+    if (!NT_SUCCESS(Status)) return Status;
 
     /* Initialize DOS devices management */
     BaseInitDefineDosDevice();
