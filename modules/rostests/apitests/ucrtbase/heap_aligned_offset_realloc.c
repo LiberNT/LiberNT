@@ -64,11 +64,11 @@ static size_t OffsetAlignmentRemainder(const void *Pointer, size_t Alignment, si
 }
 
 static int HeapModeKnown;
-static ULONG_PTR HeapMode;
+static ULONG HeapMode;
 
 static void QueryHeapMode(void)
 {
-    ULONG_PTR Compatibility = 0;
+    ULONG Compatibility = 0;
     HANDLE CrtHeap = (HANDLE)_get_heap_handle();
 
     /* The exact size a shrunk block reports depends on the heap implementation,
@@ -159,7 +159,7 @@ static void RunReallocRows(void)
          * that the block covers at least the requested size. */
         if (ReallocRows[Index].NonNull && ReallocRows[Index].Size < 17 &&
             !(HeapModeKnown && HeapMode == 2))
-            MSizeOk = (MSize >= ReallocRows[Index].Size);
+            MSizeOk = (MSize != (size_t)-1 && MSize >= ReallocRows[Index].Size);
         else
             MSizeOk = (MSize == ReallocRows[Index].MSize);
         ok((Result != NULL) == ReallocRows[Index].NonNull &&
@@ -200,9 +200,9 @@ START_TEST(heap_aligned_offset_realloc)
 {
     _invalid_parameter_handler OldHandler = _set_invalid_parameter_handler(HeapInvalidHandler);
 
-    QueryHeapMode();
     RunNullRows();
     ActivateLowFragmentationHeap();
+    QueryHeapMode();
     RunReallocRows();
     RunZeroSize();
 
