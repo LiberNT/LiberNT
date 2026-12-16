@@ -166,8 +166,8 @@ static int CallVfwprintfS(FILE *Stream, const wchar_t *Format, ...)
            "%s invoked the invalid-parameter handler %u times, expected %u\n", \
            label, CheckedHandlerCalls, (unsigned)(handler_count)); \
         ok(strncmp(Buffer, expected_text, sizeof(Buffer)) == 0, \
-           "%s produced \"%s\", expected \"%s\"\n", \
-           label, Buffer, expected_text); \
+           "%s produced \"%.*s\", expected \"%s\"\n", \
+           label, (int)sizeof(Buffer), Buffer, expected_text); \
         ok(Buffer[ExpectedLength] == '\0', "%s is not null-terminated\n", label); \
         ok((unsigned char)Buffer[ExpectedLength + 1] == 0x5c, \
            "%s wrote past the terminator\n", label); \
@@ -346,7 +346,10 @@ static void TestVfprintfS(void)
     Stream = fopen(TestPath, "rb");
     ok(Stream != NULL, "failed to reopen the vfprintf_s test stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     memset(Buffer, 0, sizeof(Buffer));
     ReadSize = fread(Buffer, 1, sizeof(Buffer), Stream);
     fclose(Stream);
@@ -356,7 +359,10 @@ static void TestVfprintfS(void)
     Stream = fopen(TestPath, "rb");
     ok(Stream != NULL, "failed to open the read-only vfprintf_s test stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     CHECK_STATE_LL("vfprintf_s to a read-only stream fails", CallVfprintfS(Stream, "x"), -1, EBADF, 7, 0);
     fclose(Stream);
 
@@ -365,7 +371,10 @@ static void TestVfprintfS(void)
     Stream = fopen(TestPath, "wb");
     ok(Stream != NULL, "failed to reopen the vfprintf_s null-format stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     CHECK_STATE_LL("vfprintf_s rejects a null format", CallVfprintfS(Stream, NULL), -1, EINVAL, 7, 1);
     fclose(Stream);
     _unlink(TestPath);
@@ -424,7 +433,10 @@ static void TestVfwprintfS(void)
     Stream = fopen(TestPath, "rb");
     ok(Stream != NULL, "failed to reopen the vfwprintf_s test stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     memset(Buffer, 0, sizeof(Buffer));
     ReadSize = fread(Buffer, 1, sizeof(Buffer), Stream);
     fclose(Stream);
@@ -436,7 +448,10 @@ static void TestVfwprintfS(void)
     Stream = fopen(TestPath, "rb");
     ok(Stream != NULL, "failed to open the read-only vfwprintf_s test stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     CHECK_STATE_LL("vfwprintf_s to a read-only stream fails", CallVfwprintfS(Stream, L"x"), -1, EBADF, 7, 0);
     fclose(Stream);
 
@@ -445,7 +460,10 @@ static void TestVfwprintfS(void)
     Stream = fopen(TestPath, "wb");
     ok(Stream != NULL, "failed to reopen the vfwprintf_s null-format stream\n");
     if (!Stream)
+    {
+        _unlink(TestPath);
         return;
+    }
     CHECK_STATE_LL("vfwprintf_s rejects a null format", CallVfwprintfS(Stream, NULL), -1, EINVAL, 7, 1);
     fclose(Stream);
     _unlink(TestPath);
