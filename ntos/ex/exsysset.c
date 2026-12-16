@@ -456,6 +456,8 @@ ExpUnloadGdiDriver(
     _In_ PVOID *SectionPointer,
     _In_ ULONG Length)
 {
+    PVOID Section;
+
     PAGED_CODE();
 
     if (Length != sizeof(PVOID))
@@ -463,12 +465,14 @@ ExpUnloadGdiDriver(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    if (!SeSinglePrivilegeCheck(SeLoadDriverPrivilege, ExGetPreviousMode()))
+    if (ExGetPreviousMode() != KernelMode)
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
-    return MmUnloadSystemImage(*SectionPointer);
+    Section = *SectionPointer;
+    ASSERT(Section != NULL);
+    return MmUnloadSystemImage(Section);
 }
 
 NTSTATUS
@@ -489,7 +493,7 @@ ExpSetLoadGdiDriver(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    if (!SeSinglePrivilegeCheck(SeLoadDriverPrivilege, ExGetPreviousMode()))
+    if (ExGetPreviousMode() != KernelMode)
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }
