@@ -347,7 +347,7 @@ static void DispatchNullOutput(const char *Label, int Wide)
 static void DispatchCreateCase(const char *Label, int Wide, int Pmode, int Secure)
 {
     const char *Path = Wide ? "lo-dispatch-wide.tmp" : "lo-dispatch-narrow.tmp";
-    int Descriptor = 1357;
+    int Descriptor = -1;
     errno_t Result;
 
     DeleteFileA(Path);
