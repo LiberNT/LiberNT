@@ -193,7 +193,7 @@ int main(void)
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "test.exe"
         subprocess.run(
-            [args.cc, "-x", "c", "-std=c11", "-Werror", "-o", binary, "-"],
+            [args.cc, "-x", "c", "-std=c11", "-Werror", "-D__REACTOS__", "-o", binary, "-"],
             input=code,
             text=True,
             check=True,
