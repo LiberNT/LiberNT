@@ -26,6 +26,7 @@ fixture = r'''
 #define TRUE 1
 #define FALSE 0
 #define AE_OK 0
+#define AE_ERROR 1
 #define AE_NO_MEMORY 4
 #define AE_NO_HARDWARE_RESPONSE 0x18
 #define ACPI_EVENT_GLOBAL 1
@@ -126,6 +127,14 @@ int main(void)
     CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
     CHECK(!AcpiGbl_GlobalLockPresent);
     CHECK(AcpiGbl_GlobalLockPending);
+
+    Status = Run("handler installation fails", AE_ERROR, 1, AE_OK);
+    CHECK(Status == AE_ERROR);
+    CHECK(Installs == 1);
+    CHECK(Events == 0);
+    CHECK(Created == 1 && Deleted == 1);
+    CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
+    CHECK(!AcpiGbl_GlobalLockPresent);
 
     puts("global lock early SCI: ok");
     return 0;

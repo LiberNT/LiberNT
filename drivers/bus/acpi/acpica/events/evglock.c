@@ -98,7 +98,12 @@ AcpiEvInitGlobalLockHandler (
     }
 
 #ifdef __REACTOS__
-    Status = AE_OK;
+    if (ACPI_FAILURE (Status))
+    {
+        AcpiOsDeleteLock (AcpiGbl_GlobalLockPendingLock);
+        AcpiGbl_GlobalLockPendingLock = NULL;
+        return_ACPI_STATUS (Status);
+    }
 #else
     Status = AcpiOsCreateLock (&AcpiGbl_GlobalLockPendingLock);
     if (ACPI_FAILURE (Status))
