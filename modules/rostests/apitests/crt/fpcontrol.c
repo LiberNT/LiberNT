@@ -1277,6 +1277,85 @@ void Test_exceptions(void)
         }
         _fpreset();
 
+        /* fetestexcept: the one exported query-side composition left unpinned.
+           Probe per-unit visibility — whether an x87-only sticky flag is
+           visible through the abstract query on each architecture, how SSE
+           flags map, whether multi-flag masks return exact bits and whether
+           feclearexcept clears the query result */
+        {
+            unsigned short SwAfter;
+            unsigned int MxAfter;
+            volatile double tdzero = 0.0, tdone_ = 1.0;
+            int tze, tall, tzein, tcl;
+
+            /* x87 masked divide-by-zero: query result per architecture */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT, _MCW_EM);
+            X87Divide(tdone_, tdzero);
+            tze = fetestexcept(FE_DIVBYZERO);
+            tall = fetestexcept(FE_ALL_EXCEPT);
+            tzein = fetestexcept(FE_DIVBYZERO | FE_INEXACT);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("fetest:x87ze:ze=%x;all=%x;zein=%x;hw=%x/%x;\n", tze, tall, tzein, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            /* amd64 tracks only the SSE unit: the x87 sticky bit is set in
+               hardware yet invisible through the abstract query */
+            ok(tze == 0 && tall == 0 && tzein == 0 && SwAfter == 0x4 && MxAfter == 0x1300,
+               "fetest:x87ze ze=%x all=%x zein=%x hw=%x/%x (want 0/0/0 4/1300)\n",
+               tze, tall, tzein, SwAfter, MxAfter);
+#else
+            ok(tze == 8 && tall == 8 && tzein == 8 && SwAfter == 0x4 && MxAfter == 0x1300,
+               "fetest:x87ze ze=%x all=%x zein=%x hw=%x/%x (want 8/8/8 4/1300)\n",
+               tze, tall, tzein, SwAfter, MxAfter);
+#endif
+
+            /* clear through feclearexcept, then requery */
+            tcl = feclearexcept(FE_ALL_EXCEPT);
+            {
+                int ClearAfter = fetestexcept(FE_ALL_EXCEPT);
+                trace("fetest:clear:ret=%d;after=%x;\n", tcl, ClearAfter);
+                ok(tcl == 0 && ClearAfter == 0,
+                   "fetest:clear ret=%d after=%x (want 0/0)\n", tcl, ClearAfter);
+            }
+
+            /* SSE masked divide-by-zero: same queries */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT, _MCW_EM);
+            SseDivideScalar(1.0f, 0.0f);
+            tze = fetestexcept(FE_DIVBYZERO);
+            tall = fetestexcept(FE_ALL_EXCEPT);
+            SwAfter = X87ReadSw();
+            MxAfter = ReadMxcsrRaw();
+            trace("fetest:sseze:ze=%x;all=%x;hw=%x/%x;\n", tze, tall, SwAfter, MxAfter);
+#if defined(_M_AMD64)
+            /* amd64 _fpreset leaves the physical x87 sticky bit from the
+               preceding case set, exactly as on Windows 11 */
+            ok(tze == 8 && tall == 8 && SwAfter == 0x4 && MxAfter == 0x1304,
+               "fetest:sseze ze=%x all=%x hw=%x/%x (want 8/8 4/1304)\n",
+               tze, tall, SwAfter, MxAfter);
+#else
+            ok(tze == 8 && tall == 8 && SwAfter == 0x0 && MxAfter == 0x1304,
+               "fetest:sseze ze=%x all=%x hw=%x/%x (want 8/8 0/1304)\n",
+               tze, tall, SwAfter, MxAfter);
+#endif
+
+            /* both units flagged at once: exact multi-bit readback */
+            _fpreset();
+            _controlfp(_EM_ZERODIVIDE | _EM_INEXACT | _EM_OVERFLOW, _MCW_EM);
+            X87Divide(tdone_, tdzero);
+            SseDivideScalar(1.0f, 0.0f);
+            {
+                int Ball = fetestexcept(FE_ALL_EXCEPT);
+                int Bzein = fetestexcept(FE_DIVBYZERO | FE_INEXACT);
+                int Bovf = fetestexcept(FE_OVERFLOW);
+                trace("fetest:both:all=%x;zein=%x;ovf=%x;\n", Ball, Bzein, Bovf);
+                ok(Ball == 8 && Bzein == 8 && Bovf == 0,
+                   "fetest:both all=%x zein=%x ovf=%x (want 8/8/0)\n", Ball, Bzein, Bovf);
+            }
+            _fpreset();
+        }
+
         /* feraiseexcept/feupdateenv: header-inline compositions (on Windows as
            on LiberNT these are static-inline in fenv.h, not DLL exports — the
            export rows document that parity). The compositions raise through real
