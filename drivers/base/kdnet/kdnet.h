@@ -238,6 +238,23 @@ VOID
 KdNicRelease(
     _In_ ULONG Handle);
 
+ULONG
+KdNicLinkSpeed(VOID);
+
+UCHAR
+KdNicLinkDuplex(VOID);
+
+VOID
+KdShareInitialize(VOID);
+
+VOID
+KdShareReceive(
+    _In_reads_bytes_(Length) const UCHAR *Frame,
+    _In_ ULONG Length);
+
+VOID
+KdShareService(VOID);
+
 #define KDNET_UDP_HEADERS       42
 
 extern ULONG KdIpAddress;
@@ -247,7 +264,8 @@ extern ULONG KdIpMask;
 VOID
 KdIpInitialize(VOID);
 
-VOID
+/* Returns whether the frame was for the debugger alone */
+BOOLEAN
 KdIpInput(
     _In_reads_bytes_(Length) PUCHAR Frame,
     _In_ ULONG Length);
