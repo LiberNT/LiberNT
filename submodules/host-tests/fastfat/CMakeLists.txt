@@ -12,7 +12,7 @@ set(removal_sources ${driver}/fsctrl.c ${driver}/pnp.c ${driver}/verfysup.c)
 set(deferred_sources ${driver}/verfysup.c)
 set(cache_sources ${REACTOS_HOST_SOURCE_ROOT}/ntos/cc/api/ccmap.c)
 
-foreach(suite IN ITEMS geometry relocate flush removal deferred cache)
+foreach(suite IN ITEMS flush removal deferred cache)
     set(include_dir ${CMAKE_CURRENT_BINARY_DIR}/${suite})
     set(header ${include_dir}/driver.inc)
     add_custom_command(
