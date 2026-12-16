@@ -1361,16 +1361,23 @@ VfatSetAllocationSizeInformation(
         }
         DPRINT("Can set file size\n");
 
+        if (NewSize > 0)
+        {
+            Status = OffsetToCluster(DeviceExt, FirstCluster,
+                                     ROUND_DOWN(NewSize - 1, ClusterSize),
+                                     &Cluster, FALSE);
+            if (!NT_SUCCESS(Status))
+            {
+                return Status;
+            }
+        }
+
         AllocSizeChanged = TRUE;
         /* FIXME: Use the cached cluster/offset better way. */
         Fcb->LastCluster = Fcb->LastOffset = 0;
         UpdateFileSize(FileObject, Fcb, NewSize, ClusterSize, vfatVolumeIsFatX(DeviceExt));
         if (NewSize > 0)
         {
-            Status = OffsetToCluster(DeviceExt, FirstCluster,
-                                     ROUND_DOWN(NewSize - 1, ClusterSize),
-                                     &Cluster, FALSE);
-
             NCluster = Cluster;
             Status = NextCluster(DeviceExt, FirstCluster, &NCluster, FALSE);
             WriteCluster(DeviceExt, Cluster, 0xffffffff);
