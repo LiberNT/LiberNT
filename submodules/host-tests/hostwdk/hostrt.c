@@ -37,9 +37,15 @@ ULONG HostWaitCalls, HostDelayCalls;
 static _Thread_local ULONG64 HostPcr[0x2000];
 static _Thread_local ULONG64 HostThreadObject[0x400];
 static _Thread_local BOOLEAN HostPcrReady;
+static _Thread_local PUCHAR HostBoundPcr;
+
+/* A test playing several processors binds each thread to a processor control region it built */
+VOID HostUseProcessorBlock(PVOID Pcr) { HostBoundPcr = Pcr; }
 
 static PUCHAR HostGs(ULONG Offset)
 {
+    if (HostBoundPcr)
+        return HostBoundPcr + Offset;
     if (!HostPcrReady)
     {
         HostPcrReady = TRUE;
@@ -118,6 +124,8 @@ WEAK void __lidt(void *Source) { memcpy(HostIdtr, Source, sizeof(HostIdtr)); }
 WEAK void __sidt(void *Destination) { memcpy(Destination, HostIdtr, sizeof(HostIdtr)); }
 WEAK void _lgdt(void *Source) { memcpy(HostGdtr, Source, sizeof(HostGdtr)); }
 WEAK void _sgdt(void *Destination) { memcpy(Destination, HostGdtr, sizeof(HostGdtr)); }
+WEAK unsigned __int64 __readeflags(void) { return __builtin_ia32_readeflags_u64(); }
+WEAK void __writeeflags(unsigned __int64 Value) { __builtin_ia32_writeeflags_u64(Value); }
 WEAK void _mm_mfence(void) { __builtin_ia32_mfence(); }
 WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
@@ -744,6 +752,9 @@ WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
 WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
 WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+
+/* A host thread has no processor context the kernel could use: the capture is empty */
+WEAK VOID NTAPI RtlCaptureContext(PCONTEXT ContextRecord) { RtlZeroMemory(ContextRecord, sizeof(*ContextRecord)); }
 
 /* No APC is ever queued to a host thread */
 WEAK VOID NTAPI KiCheckForKernelApcDelivery(VOID) { }

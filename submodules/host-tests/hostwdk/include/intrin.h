@@ -92,6 +92,8 @@
 #define __sidt HostIntrinsic__sidt
 #define _lgdt HostIntrinsic_lgdt
 #define _sgdt HostIntrinsic_sgdt
+#define __readeflags HostIntrinsic__readeflags
+#define __writeeflags HostIntrinsic__writeeflags
 #define _mm_mfence HostIntrinsic_mm_mfence
 #define _mm_pause HostIntrinsic_mm_pause
 #define _mm_lfence HostIntrinsic_mm_lfence
@@ -214,6 +216,8 @@ void __lidt(void *Source);
 void __sidt(void *Destination);
 void _lgdt(void *Source);
 void _sgdt(void *Destination);
+unsigned __int64 __readeflags(void);
+void __writeeflags(unsigned __int64 Value);
 void _mm_mfence(void);
 void _mm_pause(void);
 void _mm_lfence(void);
