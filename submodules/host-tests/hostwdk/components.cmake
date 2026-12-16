@@ -13,3 +13,4 @@ set(HOSTWDK_COMPONENTS
     kdnet kd_usbnet lsasrv samsrv scsiport stornvme usbrndis videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
     dbghelp opengl32 rdpserver umpnpmgr portcls wificx pcip)
+    samsrv scsiport stornvme usbrndis videoprt vmbus wdmaud rpcrt4 pcmcia fastfat wdfldr sysaudio syssetup winlogon mmixer netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib setuplib_static mscoree wshtcpip)
