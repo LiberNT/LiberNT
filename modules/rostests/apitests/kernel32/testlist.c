@@ -3,8 +3,10 @@
 #include <apitest.h>
 
 extern void func_CommReadTimeout(void);
+extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
 extern void func_OfferVirtualMemory(void);
+extern void func_TerminateProcessOnMemoryExhaustion(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
 extern void func_ExportForwarders(void);
@@ -36,6 +38,7 @@ extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
 extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
+extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
 extern void func_ExportStubs(void);
@@ -327,6 +330,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
@@ -338,6 +342,7 @@ const struct test winetest_testlist[] =
     { "ActCtxWithXmlNamespaces",     func_ActCtxWithXmlNamespaces },
     { "ActCtxDependencyVersions",    func_ActCtxDependencyVersions },
     { "AlternateComputerNames",      func_AlternateComputerNames },
+    { "TerminateProcessOnMemoryExhaustion", func_TerminateProcessOnMemoryExhaustion },
     { "UniversalThunks",              func_UniversalThunks },
     { "LoadAppInitDlls",              func_LoadAppInitDlls },
     { "ComPlusPackageInstallStatus",  func_ComPlusPackageInstallStatus },
@@ -360,6 +365,7 @@ const struct test winetest_testlist[] =
     { "CheckElevationEnabled",       func_CheckElevationEnabled },
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
+    { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
     { "Mailslot", func_Mailslot },

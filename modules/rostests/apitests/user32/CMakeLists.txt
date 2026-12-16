@@ -1,12 +1,18 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    CompositionInputSink.c
+    DelegateInput.c
+    FrameworkExports.c
     LayeredHitTest.c
     LayeredWindowAlpha.c
+    PointerData.c
+    ThreadCompletions.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
+    AttachedQueueMouseMove.c
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c

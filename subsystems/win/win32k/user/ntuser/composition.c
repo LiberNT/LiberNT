@@ -1891,6 +1891,82 @@ IntCompositionExpandVirtualClientDamage(_In_ const WND_REDIRECT *Redirect,
     RECTL_bUnionRect(Bounds, Bounds, &Scaled);
 }
 
+static PSURFACE
+IntCompositionCreateDisplayBitmap(_In_ PPDEVOBJ ppdev, _In_ LONG cx, _In_ LONG cy,
+                                  _In_ ULONG Stride, _In_ ULONG Bytes,
+                                  _Out_ HBITMAP *phbmp, _Out_ PULONG pGlobalShare)
+{
+    SIZEL Size = {cx, cy};
+    HANDLE SharedSurface = NULL;
+    HBITMAP hbmp;
+    PSURFACE psurf;
+
+    if (ppdev->DriverFunctions.CreateDeviceBitmapEx == NULL)
+        return NULL;
+
+    hbmp = ppdev->DriverFunctions.CreateDeviceBitmapEx(
+        ppdev->dhpdev, Size, BMF_32BPP, CDBEX_REDIRECTION, NULL,
+        DWM_DX_FORMAT_B8G8R8A8_UNORM,
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+        0,
+#endif
+        &SharedSurface);
+    if (hbmp == NULL)
+        return NULL;
+    if (SharedSurface != NULL)
+    {
+        psurf = SURFACE_ShareLockSurface(hbmp);
+        if (psurf != NULL && psurf->SurfObj.pvScan0 != NULL &&
+            psurf->SurfObj.lDelta >= (LONG)Stride &&
+            psurf->SurfObj.cjBits >= Bytes)
+        {
+            *phbmp = hbmp;
+            *pGlobalShare = (ULONG)(ULONG_PTR)SharedSurface;
+            return psurf;
+        }
+        if (psurf != NULL)
+            SURFACE_ShareUnlockSurface(psurf);
+    }
+    EngDeleteSurface((HSURF)hbmp);
+    return NULL;
+}
+
+/* The combined driver of several displays creates no shared bitmaps; the driver of the main display does, or that
+ * of another display when the main one has no GPU. */
+static PSURFACE
+IntCompositionCreateDeviceBitmap(_In_ LONG cx, _In_ LONG cy,
+                                 _In_ ULONG Stride, _In_ ULONG Bytes,
+                                 _Out_ HBITMAP *phbmp, _Out_ PULONG pGlobalShare)
+{
+    PPDEVOBJ ppdev = IntCompositionReferenceDevice();
+    PPDEVOBJ ppdevMain, ppdevDisplay;
+    PSURFACE psurf = NULL;
+    ULONG i;
+
+    ASSERT(UserIsEntered());
+    if (ppdev == NULL)
+        return NULL;
+    if (gpmdev == NULL || ppdev != gpmdev->ppdevGlobal ||
+        ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
+    {
+        psurf = IntCompositionCreateDisplayBitmap(ppdev, cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+    }
+    else
+    {
+        ppdevMain = MultiPrimaryDisplay(gpmdev);
+        ASSERT(ppdevMain != NULL);
+        for (i = 0; psurf == NULL && i <= gpmdev->cDev; i++)
+        {
+            ppdevDisplay = i == 0 ? ppdevMain : gpmdev->dev[i - 1].ppdev;
+            if ((i != 0 && ppdevDisplay == ppdevMain) || (ppdevDisplay->flFlags & PDEV_DISABLED))
+                continue;
+            psurf = IntCompositionCreateDisplayBitmap(ppdevDisplay, cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+        }
+    }
+    IntCompositionDereferenceDevice(ppdev);
+    return psurf;
+}
+
 /* FRONT buffer over a pageable section: win32k keeps a system-space view the
  * GDI surface wraps; dwm maps the same section read-only in user space and
  * composes straight from it — no per-frame pixel copies out of the kernel. */
@@ -1912,7 +1988,6 @@ IntCompositionCreateSharedBuffer(_In_ LONG cx, _In_ LONG cy,
     HBITMAP hbmp;
     ULONG Stride, Bytes;
     NTSTATUS Status;
-    PPDEVOBJ ppdev;
 
     *phbmp = NULL;
     *ppSection = NULL;
@@ -1923,44 +1998,11 @@ IntCompositionCreateSharedBuffer(_In_ LONG cx, _In_ LONG cy,
     if (!IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes))
         return NULL;
 
-    ppdev = IntCompositionReferenceDevice();
-    if (DeviceBacked && ppdev != NULL &&
-        ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
+    if (DeviceBacked)
     {
-        SIZEL Size = {cx, cy};
-        HANDLE SharedSurface = NULL;
-
-        hbmp = ppdev->DriverFunctions.CreateDeviceBitmapEx(
-            ppdev->dhpdev, Size, BMF_32BPP, CDBEX_REDIRECTION, NULL,
-            DWM_DX_FORMAT_B8G8R8A8_UNORM,
-#if (NTDDI_VERSION >= NTDDI_WIN8)
-            0,
-#endif
-            &SharedSurface);
-        IntCompositionDereferenceDevice(ppdev);
-        if (hbmp != NULL && SharedSurface != NULL)
-        {
-            psurf = SURFACE_ShareLockSurface(hbmp);
-            if (psurf != NULL && psurf->SurfObj.pvScan0 != NULL &&
-                psurf->SurfObj.lDelta >= (LONG)Stride &&
-                psurf->SurfObj.cjBits >= Bytes)
-            {
-                *phbmp = hbmp;
-                *pGlobalShare = (ULONG)(ULONG_PTR)SharedSurface;
-                return psurf;
-            }
-            if (psurf != NULL)
-                SURFACE_ShareUnlockSurface(psurf);
-            EngDeleteSurface((HSURF)hbmp);
-        }
-        else if (hbmp != NULL)
-        {
-            EngDeleteSurface((HSURF)hbmp);
-        }
-    }
-    else
-    {
-        IntCompositionDereferenceDevice(ppdev);
+        psurf = IntCompositionCreateDeviceBitmap(cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+        if (psurf != NULL)
+            return psurf;
     }
 
     liSize.QuadPart = Bytes;

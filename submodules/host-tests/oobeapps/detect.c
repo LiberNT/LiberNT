@@ -236,6 +236,26 @@ CheckPackageSpace(void)
     }
 }
 
+/* Microsoft licenses the .NET Framework to Windows licensees only: Setup has to show its terms. */
+static void
+CheckWindowsLicense(void)
+{
+    int Section = FindSection("NETFramework.x64");
+    const char *Terms = Section < 0 ? NULL : SectionValue(Section, "WindowsLicense");
+    const char *Preselected = Section < 0 ? NULL : SectionValue(Section, "Preselected");
+
+    if (!Terms || !strstr(Terms, "eula.rtf") || !SectionHasKey(Section, "Extract"))
+    {
+        printf("NETFramework.x64: names no license terms to accept\n");
+        Failures++;
+    }
+    if (!Preselected || strcmp(Preselected, "no") != 0 || SectionHasKey(Section, "Unattended"))
+    {
+        printf("NETFramework.x64: is installed without being chosen\n");
+        Failures++;
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -286,6 +306,7 @@ main(int argc, char **argv)
     }
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
+    CheckWindowsLicense();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

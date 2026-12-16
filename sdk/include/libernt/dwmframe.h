@@ -765,6 +765,7 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_OP_PULL_BATCHES     8u
 #define DWM_DCOMP_OP_COMPLETE_BATCHES 9u
 #define DWM_DCOMP_OP_SURFACE_OPEN     10u
+#define DWM_DCOMP_OP_SET_INPUT_REGIONS 11u
 
 #define DWM_DCOMP_SURFACE_PREMULTIPLIED  0x00000001u
 #define DWM_DCOMP_SURFACE_RETAINED       0x00000002u
@@ -797,6 +798,24 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
     ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
+
+#define DWM_DCOMP_INPUT_MAX_REGIONS 4096u
+#define DWM_DCOMP_INPUT_MAX_POINTS  32u
+#define DWM_DCOMP_INPUT_SCALE       256
+
+/* A convex polygon, clockwise, in 1/256 pixels of the client area of Window. SET_INPUT_REGIONS
+ * passes all of them in Buffer, topmost first. Sink is the value of DCompMilSetInputSink, 0 for
+ * a visual that takes no input but hides what is below it. Transform holds the bits of a 4x4
+ * float matrix from the visual with the sink to the client area. */
+typedef struct _DWM_DCOMP_INPUT_REGION
+{
+    ULONGLONG Window;
+    ULONGLONG Sink;
+    ULONG Topmost;
+    ULONG PointCount;
+    POINTL Points[DWM_DCOMP_INPUT_MAX_POINTS];
+    ULONG Transform[16];
+} DWM_DCOMP_INPUT_REGION, *PDWM_DCOMP_INPUT_REGION;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
 #define DWM_DCOMP_RECORD_BATCH_CLOSE     2u
