@@ -2299,8 +2299,9 @@ static void EDIT_SetRectNP(EDITSTATE *es, const RECT *rc)
 		}
 	}
 	else if (es->style & WS_BORDER) {
-		bw = GetSystemMetrics(SM_CXBORDER) + 1;
-		bh = GetSystemMetrics(SM_CYBORDER) + 1;
+		UINT Dpi = GetDpiForWindow(es->hwndSelf);
+		bw = 2 * GetSystemMetricsForDpi(SM_CXBORDER, Dpi);
+		bh = 2 * GetSystemMetricsForDpi(SM_CYBORDER, Dpi);
                 InflateRect(&es->format_rect, -bw, 0);
                 if (es->format_rect.bottom - es->format_rect.top >= es->line_height + 2 * bh)
                     InflateRect(&es->format_rect, 0, -bh);
@@ -3599,8 +3600,9 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
 	IntersectClipRect(dc, rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
 
 	if(es->style & WS_BORDER) {
-		bw = GetSystemMetrics(SM_CXBORDER);
-		bh = GetSystemMetrics(SM_CYBORDER);
+		UINT Dpi = GetDpiForWindow(es->hwndSelf);
+		bw = GetSystemMetricsForDpi(SM_CXBORDER, Dpi);
+		bh = GetSystemMetricsForDpi(SM_CYBORDER, Dpi);
 		rc = rcClient;
 		if(es->style & ES_MULTILINE) {
 			if(es->style & WS_HSCROLL) rc.bottom+=bh;
@@ -3611,8 +3613,8 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
 		old_brush = SelectObject(dc, GetSysColorBrush(COLOR_WINDOWFRAME));
 		PatBlt(dc, rc.left, rc.top, rc.right - rc.left, bh, PATCOPY);
 		PatBlt(dc, rc.left, rc.top, bw, rc.bottom - rc.top, PATCOPY);
-		PatBlt(dc, rc.left, rc.bottom - 1, rc.right - rc.left, -bw, PATCOPY);
-		PatBlt(dc, rc.right - 1, rc.top, -bw, rc.bottom - rc.top, PATCOPY);
+		PatBlt(dc, rc.left, rc.bottom - bh, rc.right - rc.left, bh, PATCOPY);
+		PatBlt(dc, rc.right - bw, rc.top, bw, rc.bottom - rc.top, PATCOPY);
 		SelectObject(dc, old_brush);
 
 		/* Keep the border clean */
@@ -3707,8 +3709,9 @@ static void EDIT_WM_NCPaint(HWND hwnd, HRGN region)
     {
         HDC dc;
         RECT r;
-        int cxEdge = GetSystemMetrics(SM_CXEDGE),
-            cyEdge = GetSystemMetrics(SM_CYEDGE);
+        UINT Dpi = GetDpiForWindow(hwnd);
+        int cxEdge = GetSystemMetricsForDpi(SM_CXEDGE, Dpi),
+            cyEdge = GetSystemMetricsForDpi(SM_CYEDGE, Dpi);
 #ifdef __REACTOS__
         int part = EP_EDITTEXT;
 #else

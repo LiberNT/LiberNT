@@ -326,6 +326,21 @@ SpiLoadUserPrefMask(ULONGLONG ullValue)
 
 static
 BOOL
+SpiLoadThemeActive(VOID)
+{
+    WCHAR awcBuffer[8];
+
+    RtlZeroMemory(awcBuffer, sizeof(awcBuffer));
+    if (!RegReadUserSetting(L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager",
+                            L"ThemeActive", REG_SZ, awcBuffer, sizeof(awcBuffer)))
+    {
+        return FALSE;
+    }
+    return awcBuffer[0] != L'\0' && awcBuffer[0] != L'0';
+}
+
+static
+BOOL
 SpiLoadScreenSaverActive(VOID)
 {   // Must have the string!
     WCHAR szApplicationName[MAX_PATH];
@@ -564,6 +579,9 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.dwKbdSpeed = SpiLoadInt(KEY_KBD, VAL_KBDSPD, 31);
     gspv.iKbdDelay = SpiLoadInt(KEY_KBD, VAL_KBDDELAY, 1);
 
+    /* Load theme state before metrics so Classic ignores Aero padded borders */
+    gspv.bThemeActive = SpiLoadThemeActive();
+
     /* Load NONCLIENTMETRICS */
     gspv.ncm.cbSize = sizeof(NONCLIENTMETRICSW);
     gspv.ncm.iBorderWidth = SpiLoadMetric(VAL_BORDER, 1);
@@ -575,7 +593,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.ncm.iSmCaptionHeight = SpiLoadMetric(L"SmCaptionHeight", 15);
     gspv.ncm.iMenuWidth = SpiLoadMetric(L"MenuWidth", 18);
     gspv.ncm.iMenuHeight = SpiLoadMetric(L"MenuHeight", 18);
-    gspv.ncm.iPaddedBorderWidth = SpiLoadMetric(L"PaddedBorderWidth", 4);
+    gspv.ncm.iPaddedBorderWidth = gspv.bThemeActive ? SpiLoadMetric(L"PaddedBorderWidth", 4) : 0;
     SpiLoadFont(&gspv.ncm.lfCaptionFont, L"CaptionFont", &lf1);
     SpiLoadFont(&gspv.ncm.lfSmCaptionFont, L"SmCaptionFont", &lf1);
     SpiLoadFont(&gspv.ncm.lfMenuFont, L"MenuFont", &lf1);
@@ -1016,6 +1034,8 @@ SpiGetNonClientMetrics(PVOID pvParam, FLONG fl)
     }
 
     Metrics = gspv.ncm;
+    if (!gspv.bThemeActive)
+        Metrics.iPaddedBorderWidth = 0;
     Metrics.cbSize = cbSize;
     Metrics.iCaptionWidth = max(SPI_CAPTION_BUTTON_WIDTH(Metrics.iCaptionHeight), 8);
     pti = PsGetCurrentThreadWin32Thread();

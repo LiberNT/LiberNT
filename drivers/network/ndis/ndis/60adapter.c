@@ -401,9 +401,10 @@ Ndis6ReadExportName(
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].Flags        = RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_DIRECT |
-                                 RTL_QUERY_REGISTRY_NOEXPAND;
+                                 RTL_QUERY_REGISTRY_NOEXPAND | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name         = L"Export";
     QueryTable[0].EntryContext = ExportName;
+    QueryTable[0].DefaultType  = (REG_MULTI_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, LinkageKeyBuffer,
                                     QueryTable, NULL, NULL);
@@ -651,7 +652,6 @@ Ndis6InitializeLogicalAdapter(
     _Inout_ PLOGICAL_ADAPTER Adapter)
 {
     PNDIS6_ADAPTER_EXT  Ext;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -850,9 +850,7 @@ Ndis6InitializeLogicalAdapter(
 
     /* Insert into the global adapter list so legacy NdisOpenAdapter
      * (which calls MiniLocateDevice) can find this adapter by name. */
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -1623,6 +1621,8 @@ Ndis6DestroyLogicalAdapter(
      * wait for snapshots already using it. This has to precede protocol and
      * filter callbacks: both registration paths drop AdapterListLock before
      * calling drivers and therefore need a real lifetime reference. */
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AdapterListResource, TRUE);
     KeAcquireSpinLock(&AdapterListLock, &OldIrql);
     if (Adapter->ListEntry.Flink && Adapter->ListEntry.Blink &&
         Adapter->ListEntry.Flink != &Adapter->ListEntry)
@@ -1632,6 +1632,8 @@ Ndis6DestroyLogicalAdapter(
         Adapter->ListEntry.Blink = NULL;
     }
     KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    ExReleaseResourceLite(&AdapterListResource);
+    KeLeaveCriticalRegion();
 
     if (Ext)
         ExWaitForRundownProtectionRelease(&Ext->LifecycleRundown);
@@ -1741,7 +1743,6 @@ Ndis6CreateImInstance(
     PDEVICE_OBJECT      Fdo;
     NTSTATUS            Status;
     UNICODE_STRING      AdapterName;
-    KIRQL               OldIrql;
     extern LIST_ENTRY   AdapterListHead;
     extern KSPIN_LOCK   AdapterListLock;
 
@@ -1751,8 +1752,8 @@ Ndis6CreateImInstance(
 
     *AdapterOut = NULL;
 
-    /* Duplicate the supplied (NUL-terminated) device name for the FDO. */
-    if (!RtlCreateUnicodeString(&AdapterName, DeviceName->Buffer))
+    /* Duplicate the supplied device name for the FDO. */
+    if (!NT_SUCCESS(RtlDuplicateUnicodeString(RTL_DUPLICATE_UNICODE_STRING_NULL_TERMINATE, DeviceName, &AdapterName)))
         return NDIS_STATUS_RESOURCES;
 
     Status = IoCreateDevice(DriverObject, sizeof(LOGICAL_ADAPTER),
@@ -1871,9 +1872,7 @@ Ndis6CreateImInstance(
     Fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
-    InsertTailList(&AdapterListHead, &Adapter->ListEntry);
-    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+    MiniInsertAdapter(Adapter);
 
     *AdapterOut = Adapter;
     return NDIS_STATUS_SUCCESS;
@@ -1993,7 +1992,8 @@ Ndis6ReadLwmInterface(
 
         HivePrefix = Hive == 0 ? L"\\Registry\\Machine\\System\\CurrentControlSet\\" :
                      Hive == 1 ? L"\\Registry\\Machine\\DEVICES\\" : NULL;
-        if (HivePrefix != NULL && PathLength != 0)
+        if (HivePrefix != NULL && PathLength != 0 &&
+            (wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR) <= UNICODE_STRING_MAX_BYTES)
         {
             USHORT Size = (USHORT)((wcslen(HivePrefix) + PathLength + 1) * sizeof(WCHAR));
 

@@ -4,6 +4,7 @@
 
 extern void func_CommReadTimeout(void);
 extern void func_MapViewOfFile3(void);
+extern void func_OfferVirtualMemory(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
 extern void func_ExportForwarders(void);
@@ -171,6 +172,8 @@ extern void func_ProcessWorkingSetSize(void);
 extern void func_RemoteThreadInit(void);
 extern void func_SandboxLaunch(void);
 extern void func_SecurityBaseApis(void);
+extern void func_SignaturePolicyCatalog(void);
+extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
@@ -322,6 +325,7 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
     { "ApiSetHosts", func_ApiSetHosts },
@@ -482,6 +486,8 @@ const struct test winetest_testlist[] =
     { "LoadLibraryExW",              func_LoadLibraryExW },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
+    { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
+    { "SignaturePolicyNested",         func_SignaturePolicyNested },
     { "SystemImageCatalog",            func_SystemImageCatalog },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },

@@ -15,6 +15,7 @@
 #define MACHINE_TLB_ENTRIES  64
 
 extern _Thread_local void (*MachineBeforePteUpdate)(PMI_PTE Slot);
+extern _Thread_local void (*MachineBeforeTlbInvalidate)(ULONG64 VirtualAddress, ULONG64 PageCount);
 
 typedef enum _MACHINE_ACCESS
 {

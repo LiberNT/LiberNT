@@ -133,6 +133,10 @@ svm_rdmsr(struct svm_vcpu *vcpu, u_int num, uint64_t *result, bool *retu)
 			return (EINVAL);
 		*result = vcpu->tsc_aux;
 		break;
+	case MSR_EFER:
+		/* The VMCB keeps SVME set for VMRUN; the guest has no SVM */
+		*result = svm_get_vmcb_state(vcpu)->efer & ~EFER_SVM;
+		break;
 #endif
 	case MSR_MCG_CAP:
 	case MSR_MCG_STATUS:
