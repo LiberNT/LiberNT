@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Verify CDefView does not create duplicate items on SHChangeNotify rename/move/create
- * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "shelltest.h"
@@ -102,22 +102,13 @@ public:
 };
 
 static void
-PumpMessages(DWORD Ms)
+DispatchPendingMessages()
 {
-    DWORD End = GetTickCount() + Ms;
-    MSG msg;
-
-    while ((LONG)(End - GetTickCount()) > 0)
+    MSG Message;
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
     {
-        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        else
-        {
-            Sleep(10);
-        }
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
     }
 }
 
@@ -268,9 +259,13 @@ START_TEST(FolderViewDuplicateItems)
         }
         if (View && SUCCEEDED(View->ItemCount(SVGIO_ALLVIEW, &Count)) && Count < 3 && Cookie)
         {
-            DWORD End = GetTickCount() + 5000;
-            while (!Sink.m_Done && (LONG)(End - GetTickCount()) > 0)
-                PumpMessages(10);
+            MSG Message;
+            while (!Sink.m_Done && GetMessageW(&Message, NULL, 0, 0) > 0)
+            {
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
+            }
+            ok(Sink.m_Done, "The view did not signal enumeration completion\n");
             Count = -1;
             ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
         }
@@ -280,7 +275,7 @@ START_TEST(FolderViewDuplicateItems)
         {
             /* 1. Duplicate SHCNE_CREATE for an existing item must not duplicate it. */
             SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSH, PathA, NULL);
-            PumpMessages(150);
+            DispatchPendingMessages();
             Count = -1;
             ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 3);
@@ -292,7 +287,7 @@ START_TEST(FolderViewDuplicateItems)
             ok(!!SourceAlias, "Could not resolve the desktop source alias\n");
             if (SourceAlias)
                 NotifyReplacement(OutsideSrc, PathA, SourceAlias);
-            PumpMessages(150);
+            DispatchPendingMessages();
             Count = -1;
             ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 3);
@@ -300,16 +295,9 @@ START_TEST(FolderViewDuplicateItems)
 
             /* 3. In-folder rename replacing an existing item (b.txt -> a.txt) must leave one a.txt, not two. */
             NotifyReplacement(PathB, PathA);
-            DWORD Start = GetTickCount();
-            do
-            {
-                PumpMessages(25);
-                Count = -1;
-                hr = View->ItemCount(SVGIO_ALLVIEW, &Count);
-            } while (SUCCEEDED(hr) &&
-                     (Count != 2 || CountMatchingItems(View, Folder, L"a.txt") != 1) &&
-                     GetTickCount() - Start < 2000);
-            ok_hex(hr, S_OK);
+            DispatchPendingMessages();
+            Count = -1;
+            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 2);
             ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
             ok_int(CountMatchingItems(View, Folder, L"b.txt"), 0);
@@ -319,7 +307,7 @@ START_TEST(FolderViewDuplicateItems)
             SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, PathSub, NULL);
             SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, PathSub, NULL);
             SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW | SHCNF_FLUSH, OutsideSub, PathSub);
-            PumpMessages(150);
+            DispatchPendingMessages();
             Count = -1;
             ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 2);
