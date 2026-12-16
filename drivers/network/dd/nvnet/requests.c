@@ -830,7 +830,8 @@ MiniportQueryInformation(
 
         case OID_GEN_RECEIVE_BUFFER_SPACE:
         {
-            GenericInfo.Ulong = Adapter->MaximumFrameSize * NVNET_RECEIVE_DESCRIPTORS;
+            GenericInfo.Ulong = NVNET_RECEIVE_BUFFER_SIZE * NVNET_RECEIVE_DESCRIPTORS;
+            break;
         }
 
         case OID_GEN_MAXIMUM_TOTAL_SIZE:
