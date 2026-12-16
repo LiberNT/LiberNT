@@ -9,6 +9,8 @@
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[64];
+    WCHAR ReplacedBy[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -27,6 +29,10 @@ typedef struct _OOBE_APP
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    ULONG RemoveCount;
+    WCHAR Removes[2][39];
+    BOOL ProductsRemoved;
+    struct _OOBE_APP* Substitute;
 } OOBE_APP, *POOBE_APP;
 
 typedef struct _OOBE_PROGRESS
@@ -52,6 +58,19 @@ IsSoftwareGraphicsCleared(
     _In_reads_(Count) const OOBE_APP* Apps,
     _In_ ULONG Count);
 
+/* Two components are rivals when one of them replaces the other: at most one of them can be installed. */
+BOOL
+AreOobeAppsRivals(
+    _In_ const OOBE_APP* First,
+    _In_ const OOBE_APP* Second);
+
+/* The component to install when App, which replaces it, was not installed; NULL when it is still there. */
+POOBE_APP
+FindOobeAppSubstitute(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
 BOOL
 GetSystemDriveSpace(
     _Out_opt_ PULONGLONG TotalMb,
@@ -70,6 +89,7 @@ WaitForInternet(VOID);
 
 #define PM_COMPONENT_CHANGED (WM_APP + 4)
 #define PM_COMPONENT_LICENSE (WM_APP + 5)
+#define PM_COMPONENT_RENAMED (WM_APP + 6)
 
 typedef struct _OOBE_LICENSE
 {

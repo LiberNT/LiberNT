@@ -201,6 +201,7 @@ static const struct
     { "ICU.x86", 93 },
     { "LLVMpipe.amd64", 499 },
     { "LLVMpipe.arm64", 565 },
+    { "WineMono.x86", 394 },
 };
 
 /* A whole, positive decimal number that fits the 32-bit value Setup reads it into, or 0 */
@@ -256,6 +257,40 @@ CheckWindowsLicense(void)
     }
 }
 
+/* Wine Mono registers itself as the .NET Framework, so only Microsoft's own files tell the two apart. */
+static void
+CheckDotNetChoice(void)
+{
+    int Net = FindSection("NETFramework.x64"), Mono = FindSection("WineMono.x86"), Index, Offered = 0;
+    const char *Detect = Net < 0 ? NULL : SectionValue(Net, "Detect");
+    const char *Removes = Net < 0 ? NULL : SectionValue(Net, "Removes");
+    const char *ReplacedBy = Mono < 0 ? NULL : SectionValue(Mono, "ReplacedBy");
+
+    if (!Detect || !strstr(Detect, "\\clr.dll") || !strstr(Detect, "\\mscoreei.dll") || SectionHasKey(Net, "DetectRegistry"))
+    {
+        printf("NETFramework.x64: Wine Mono passes for it\n");
+        Failures++;
+    }
+    if (!Removes || !strstr(Removes, "{DE624609-C6B5-486A-9274-EF0B854F6BC5}") ||
+        !strstr(Removes, "{DF105CC2-8FA2-4367-B1D3-95C63C0941FC}"))
+    {
+        printf("NETFramework.x64: leaves Wine Mono installed\n");
+        Failures++;
+    }
+    if (!ReplacedBy || strcmp(ReplacedBy, "NETFramework.x64") != 0 || SectionHasKey(Mono, "Preselected"))
+    {
+        printf("WineMono.x86: is not the default that NETFramework.x64 replaces\n");
+        Failures++;
+    }
+    for (Index = 0; Index < LineCount; Index++)
+        Offered += strncmp(Lines[Index], "WineMono.", 9) == 0;
+    if (Offered != 3)
+    {
+        printf("Wine Mono is offered on %d architectures\n", Offered);
+        Failures++;
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -307,6 +342,7 @@ main(int argc, char **argv)
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
     CheckWindowsLicense();
+    CheckDotNetChoice();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

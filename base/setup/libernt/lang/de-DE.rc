@@ -303,6 +303,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "Ich besitze eine Windows-Lizenz und akzeptiere diese Bedingungen"
     IDS_LICENSE_ACCEPT "Akzeptieren"
     IDS_LICENSE_DECLINE "Ablehnen"
+    IDS_OOBE_APP_SUBSTITUTED "%s wurde nicht installiert. Stattdessen wurde %s installiert."
 END
 
 /* Progress Strings */
