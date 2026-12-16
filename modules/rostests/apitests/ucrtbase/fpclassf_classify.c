@@ -20,9 +20,9 @@ static float Bits(unsigned int Value)
 }
 #endif
 
+#ifndef _M_IX86
 static void CheckClass(const char *Label, unsigned int Value, int Expected)
 {
-#ifndef _M_IX86
     float Input = Bits(Value);
     int Result;
     int Error;
@@ -32,11 +32,14 @@ static void CheckClass(const char *Label, unsigned int Value, int Expected)
     Error = errno;
     ok(Result == Expected, "%s class %x expected %x\n", Label, Result, Expected);
     ok(Error == 7, "%s errno %d\n", Label, Error);
-#endif
 }
+#endif
 
 START_TEST(fpclassf_classify)
 {
+#ifdef _M_IX86
+    skip("_fpclassf is not exported on i386\n");
+#else
     CheckClass("pzero", 0x00000000u, _FPCLASS_PZ);
     CheckClass("nzero", 0x80000000u, _FPCLASS_NZ);
     CheckClass("pdenorm-min", 0x00000001u, _FPCLASS_PD);
@@ -56,4 +59,5 @@ START_TEST(fpclassf_classify)
     CheckClass("qnan", 0x7fc00000u, _FPCLASS_QNAN);
     CheckClass("nqnan", 0xffc00000u, _FPCLASS_QNAN);
     CheckClass("qnan-payload", 0x7fffffffu, _FPCLASS_QNAN);
+#endif
 }
