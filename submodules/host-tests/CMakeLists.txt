@@ -36,6 +36,7 @@ option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
+option(HOST_TEST_LSM "Build native local session manager tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_SAMSRV "Run native security account manager tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
@@ -237,6 +238,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDPSERVER)
     add_subdirectory(rdpserver)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LSM)
+    add_subdirectory(lsm)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)

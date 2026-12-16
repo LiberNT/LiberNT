@@ -308,10 +308,16 @@ static HANDLE NewStateInstance(BOOL first)
 static DWORD WINAPI StateServer(void *parameter)
 {
     HANDLE pipe = parameter, next, thread;
+    BOOL connected;
     while (pipe != INVALID_HANDLE_VALUE)
     {
-        if ((!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) ||
-            WaitForSingleObject(StateStopEvent, 0) != WAIT_TIMEOUT)
+        connected = ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED;
+        if (!connected && GetLastError() == ERROR_NO_DATA && WaitForSingleObject(StateStopEvent, 0) == WAIT_TIMEOUT)
+        {
+            DisconnectNamedPipe(pipe);
+            continue;
+        }
+        if (!connected || WaitForSingleObject(StateStopEvent, 0) != WAIT_TIMEOUT)
         {
             CloseHandle(pipe);
             break;
