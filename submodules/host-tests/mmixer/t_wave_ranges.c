@@ -1,0 +1,118 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     MMixerInitializeWaveInfo reads every data range of a wave pin
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "sdk/lib/drivers/sound/mmixer/wave.c"
+#include <hostrt.h>
+#include <stdlib.h>
+
+const GUID KSPROPSETID_Pin = {0x8C134960L, 0x51AD, 0x11CF, {0x87, 0x8A, 0x94, 0xF8, 0x01, 0xC1, 0x00, 0x00}};
+
+typedef struct
+{
+    ULONG Rate, Bits, Channels;
+} RANGE;
+
+static struct
+{
+    KSMULTIPLE_ITEM Item;
+    KSDATARANGE_AUDIO Ranges[8];
+} Answer;
+
+static PVOID Allocate(ULONG Size) { return calloc(1, Size); }
+static VOID Release(PVOID Block) { free(Block); }
+static VOID Copy(PVOID Dst, PVOID Src, ULONG Length) { memcpy(Dst, Src, Length); }
+
+static MIXER_STATUS Control(HANDLE hMixer, ULONG dwIoControlCode, PVOID lpInBuffer, ULONG nInBufferSize, PVOID lpOutBuffer,
+                            ULONG nOutBufferSize, PULONG lpBytesReturned)
+{
+    *lpBytesReturned = Answer.Item.Size;
+    if (!lpOutBuffer)
+        return MM_STATUS_MORE_ENTRIES;
+    memcpy(lpOutBuffer, &Answer, min(nOutBufferSize, Answer.Item.Size));
+    return MM_STATUS_SUCCESS;
+}
+
+static LPWAVE_INFO Describe(const RANGE *Ranges, ULONG Count, ULONG bWaveIn)
+{
+    static MIXER_LIST List;
+    MIXER_CONTEXT Context;
+    MIXER_DATA Data;
+    WCHAR Name[] = L"HDMI";
+    ULONG Index, Pin = 0;
+    PLIST_ENTRY Head = bWaveIn ? &List.WaveInList : &List.WaveOutList;
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    RtlZeroMemory(&Data, sizeof(Data));
+    RtlZeroMemory(&List, sizeof(List));
+    RtlZeroMemory(&Answer, sizeof(Answer));
+    InitializeListHead(&List.WaveInList);
+    InitializeListHead(&List.WaveOutList);
+    Context.Alloc = Allocate;
+    Context.Free = Release;
+    Context.Copy = Copy;
+    Context.Control = Control;
+    Answer.Item.Size = sizeof(KSMULTIPLE_ITEM) + Count * sizeof(KSDATARANGE_AUDIO);
+    Answer.Item.Count = Count;
+    for (Index = 0; Index < Count; Index++)
+    {
+        PKSDATARANGE_AUDIO Range = &Answer.Ranges[Index];
+
+        Range->DataRange.FormatSize = sizeof(*Range);
+        Range->DataRange.MajorFormat = KSDATAFORMAT_TYPE_AUDIO;
+        Range->DataRange.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        Range->DataRange.Specifier = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+        Range->MaximumChannels = Ranges[Index].Channels;
+        Range->MinimumBitsPerSample = Range->MaximumBitsPerSample = Ranges[Index].Bits;
+        Range->MinimumSampleFrequency = Range->MaximumSampleFrequency = Ranges[Index].Rate;
+    }
+    if (MMixerInitializeWaveInfo(&Context, &List, &Data, Name, bWaveIn, 1, &Pin) != MM_STATUS_SUCCESS || IsListEmpty(Head))
+        return NULL;
+    return CONTAINING_RECORD(Head->Flink, WAVE_INFO, Entry);
+}
+
+int main(void)
+{
+    static const RANGE Monitor[] = { { 32000, 16, 8 }, { 44100, 16, 8 }, { 48000, 16, 8 }, { 192000, 24, 8 } };
+    static const RANGE Single[] = { { 44100, 24, 2 } };
+    static const RANGE Growing[] = { { 48000, 16, 2 }, { 96000, 16, 6 } };
+    LPWAVE_INFO Info;
+
+    Info = Describe(Monitor, 4, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.dwFormats == (WAVE_FORMAT_4M16 | WAVE_FORMAT_4S16 | WAVE_FORMAT_48M16 | WAVE_FORMAT_48S16));
+        HOST_CHECK(Info->u.OutCaps.wChannels == 8);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 48000);
+        HOST_CHECK(Info->PreferredFormat.Format.wBitsPerSample == 16);
+        free(Info);
+    }
+    Info = Describe(Monitor, 4, TRUE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.InCaps.dwFormats == (WAVE_FORMAT_4M16 | WAVE_FORMAT_4S16 | WAVE_FORMAT_48M16 | WAVE_FORMAT_48S16));
+        free(Info);
+    }
+    Info = Describe(Single, 1, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.dwFormats == 0);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 44100);
+        free(Info);
+    }
+    Info = Describe(Growing, 2, FALSE);
+    HOST_CHECK(Info != NULL);
+    if (Info)
+    {
+        HOST_CHECK(Info->u.OutCaps.wChannels == 6);
+        HOST_CHECK(Info->PreferredFormat.Format.nSamplesPerSec == 48000);
+        free(Info);
+    }
+    return HOST_CHECK_DONE();
+}
