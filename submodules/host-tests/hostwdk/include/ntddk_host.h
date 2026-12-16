@@ -5,3 +5,6 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 #pragma once
+NTSTATUS ZwQueryDefaultLocale(BOOLEAN UserProfile, PLCID DefaultLocaleId);
+NTSTATUS ZwQueryDefaultUILanguage(LANGID *UILanguageId);
+NTSTATUS ZwQueryInstallUILanguage(LANGID *UILanguageId);

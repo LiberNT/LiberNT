@@ -1507,3 +1507,4 @@ PIRP HostAllocateIrp(CCHAR StackSize)
     HostInitializeIrp(Irp, Size, StackSize);
     return Irp;
 }
+WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredStartIo, BOOLEAN NonCancelable) { (void)DeviceObject; (void)DeferredStartIo; (void)NonCancelable; }

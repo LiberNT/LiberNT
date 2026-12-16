@@ -105,174 +105,512 @@
 #define __analysis_noreturn
 #define __analysis_assume(x) ((void)0)
 #define _Analysis_assume_(x) ((void)0)
+#include <specstrings.h>
+#ifndef _IRQL_requires_max_
 #define _IRQL_requires_max_(x)
+#endif
+#ifndef _IRQL_requires_
 #define _IRQL_requires_(x)
+#endif
+#ifndef _IRQL_raises_
 #define _IRQL_raises_(x)
+#endif
+#ifndef _IRQL_saves_
 #define _IRQL_saves_
+#endif
+#ifndef _IRQL_restores_
 #define _IRQL_restores_
+#endif
+#ifndef _IRQL_saves_global_
 #define _IRQL_saves_global_(a, b)
+#endif
+#ifndef _IRQL_restores_global_
 #define _IRQL_restores_global_(a, b)
+#endif
+#ifndef _IRQL_requires_same_
 #define _IRQL_requires_same_
+#endif
+#ifndef _IRQL_always_function_min_
 #define _IRQL_always_function_min_(x)
+#endif
+#ifndef _IRQL_always_function_max_
 #define _IRQL_always_function_max_(x)
+#endif
+#ifndef _IRQL_uses_cancel_
 #define _IRQL_uses_cancel_
+#endif
+#ifndef _Kernel_float_saved_
 #define _Kernel_float_saved_
+#endif
+#ifndef _Kernel_float_restored_
 #define _Kernel_float_restored_
+#endif
+#ifndef _Kernel_requires_resource_held_
 #define _Kernel_requires_resource_held_(x)
+#endif
+#ifndef _Kernel_requires_resource_not_held_
 #define _Kernel_requires_resource_not_held_(x)
+#endif
+#ifndef _Kernel_acquires_resource_
 #define _Kernel_acquires_resource_(x)
+#endif
+#ifndef _Kernel_releases_resource_
 #define _Kernel_releases_resource_(x)
+#endif
+#ifndef _Kernel_clear_do_init_
 #define _Kernel_clear_do_init_(x)
+#endif
+#ifndef _Requires_lock_held_
 #define _Requires_lock_held_(x)
+#endif
+#ifndef _Requires_lock_not_held_
 #define _Requires_lock_not_held_(x)
+#endif
+#ifndef _Acquires_lock_
 #define _Acquires_lock_(x)
+#endif
+#ifndef _Releases_lock_
 #define _Releases_lock_(x)
+#endif
+#ifndef _Acquires_exclusive_lock_
 #define _Acquires_exclusive_lock_(x)
+#endif
+#ifndef _Acquires_shared_lock_
 #define _Acquires_shared_lock_(x)
+#endif
+#ifndef _Releases_exclusive_lock_
 #define _Releases_exclusive_lock_(x)
+#endif
+#ifndef _Releases_shared_lock_
 #define _Releases_shared_lock_(x)
+#endif
+#ifndef _Guarded_by_
 #define _Guarded_by_(x)
+#endif
+#ifndef _Interlocked_
 #define _Interlocked_
+#endif
+#ifndef _Interlocked_operand_
 #define _Interlocked_operand_
+#endif
+#ifndef _Function_class_
 #define _Function_class_(x)
+#endif
+#ifndef _Dispatch_type_
 #define _Dispatch_type_(x)
+#endif
+#ifndef _Use_decl_annotations_
 #define _Use_decl_annotations_
+#endif
+#ifndef _Must_inspect_result_
 #define _Must_inspect_result_
+#endif
+#ifndef _Check_return_
 #define _Check_return_
+#endif
+#ifndef _Success_
 #define _Success_(x)
+#endif
+#ifndef _Return_type_success_
 #define _Return_type_success_(x)
+#endif
+#ifndef _When_
 #define _When_(a, b)
+#endif
+#ifndef _At_
 #define _At_(a, b)
+#endif
+#ifndef _Post_satisfies_
 #define _Post_satisfies_(x)
+#endif
+#ifndef _Pre_satisfies_
 #define _Pre_satisfies_(x)
+#endif
+#ifndef _Field_size_
 #define _Field_size_(x)
+#endif
+#ifndef _Field_size_bytes_
 #define _Field_size_bytes_(x)
+#endif
+#ifndef _Field_size_opt_
 #define _Field_size_opt_(x)
+#endif
+#ifndef _Field_size_bytes_opt_
 #define _Field_size_bytes_opt_(x)
+#endif
+#ifndef _Field_size_part_
 #define _Field_size_part_(a, b)
+#endif
+#ifndef _Field_size_bytes_part_
 #define _Field_size_bytes_part_(a, b)
+#endif
+#ifndef _Field_range_
 #define _Field_range_(a, b)
+#endif
+#ifndef _Field_z_
 #define _Field_z_
+#endif
+#ifndef _Printf_format_string_
 #define _Printf_format_string_
+#endif
+#ifndef _Struct_size_bytes_
 #define _Struct_size_bytes_(x)
+#endif
+#ifndef _Null_terminated_
 #define _Null_terminated_
+#endif
+#ifndef _NullNull_terminated_
 #define _NullNull_terminated_
+#endif
+#ifndef _Maybenull_
 #define _Maybenull_
+#endif
+#ifndef _Notnull_
 #define _Notnull_
+#endif
+#ifndef _Ret_maybenull_
 #define _Ret_maybenull_
+#endif
+#ifndef _Ret_notnull_
 #define _Ret_notnull_
+#endif
+#ifndef _Ret_range_
 #define _Ret_range_(a, b)
+#endif
+#ifndef _Post_invalid_
 #define _Post_invalid_
+#endif
+#ifndef _Post_writable_byte_size_
 #define _Post_writable_byte_size_(x)
+#endif
+#ifndef _Post_maybenull_
 #define _Post_maybenull_
+#endif
+#ifndef _Pre_notnull_
 #define _Pre_notnull_
+#endif
+#ifndef _Out_writes_bytes_all_
 #define _Out_writes_bytes_all_(x)
+#endif
+#ifndef _Out_writes_bytes_all_opt_
 #define _Out_writes_bytes_all_opt_(x)
+#endif
+#ifndef _Strict_type_match_
 #define _Strict_type_match_
+#endif
+#ifndef _Literal_
 #define _Literal_
+#endif
+#ifndef _Points_to_data_
 #define _Points_to_data_
+#endif
+#ifndef _Frees_ptr_
 #define _Frees_ptr_
+#endif
+#ifndef _Frees_ptr_opt_
 #define _Frees_ptr_opt_
+#endif
+#ifndef _Post_ptr_invalid_
 #define _Post_ptr_invalid_
+#endif
+#ifndef _Reserved_
 #define _Reserved_
+#endif
+#ifndef _Unreferenced_parameter_
 #define _Unreferenced_parameter_
+#endif
+#ifndef _Inout_updates_bytes_
 #define _Inout_updates_bytes_(x)
+#endif
+#ifndef _Inout_updates_
 #define _Inout_updates_(x)
+#endif
+#ifndef _Inout_updates_opt_
 #define _Inout_updates_opt_(x)
+#endif
+#ifndef _Inout_updates_bytes_opt_
 #define _Inout_updates_bytes_opt_(x)
+#endif
+#ifndef _In_reads_
 #define _In_reads_(x)
+#endif
+#ifndef _In_reads_opt_
 #define _In_reads_opt_(x)
+#endif
+#ifndef _In_reads_bytes_
 #define _In_reads_bytes_(x)
+#endif
+#ifndef _In_reads_bytes_opt_
 #define _In_reads_bytes_opt_(x)
+#endif
+#ifndef _In_range_
 #define _In_range_(a, b)
+#endif
+#ifndef _Out_range_
 #define _Out_range_(a, b)
+#endif
+#ifndef _Deref_out_range_
 #define _Deref_out_range_(a, b)
+#endif
+#ifndef _In_z_
 #define _In_z_
+#endif
+#ifndef _In_opt_z_
 #define _In_opt_z_
+#endif
+#ifndef _In_
 #define _In_
+#endif
+#ifndef _In_opt_
 #define _In_opt_
+#endif
+#ifndef _Out_
 #define _Out_
+#endif
+#ifndef _Out_opt_
 #define _Out_opt_
+#endif
+#ifndef _Inout_
 #define _Inout_
+#endif
+#ifndef _Inout_opt_
 #define _Inout_opt_
+#endif
+#ifndef _Inout_z_
 #define _Inout_z_
+#endif
+#ifndef _Outptr_
 #define _Outptr_
+#endif
+#ifndef _Outptr_opt_
 #define _Outptr_opt_
+#endif
+#ifndef _Outptr_result_maybenull_
 #define _Outptr_result_maybenull_
+#endif
+#ifndef _Outptr_result_buffer_
 #define _Outptr_result_buffer_(x)
+#endif
+#ifndef _Outptr_result_bytebuffer_
 #define _Outptr_result_bytebuffer_(x)
+#endif
+#ifndef _Outptr_opt_result_maybenull_
 #define _Outptr_opt_result_maybenull_
+#endif
+#ifndef _Out_writes_
 #define _Out_writes_(x)
+#endif
+#ifndef _Out_writes_opt_
 #define _Out_writes_opt_(x)
+#endif
+#ifndef _Out_writes_bytes_
 #define _Out_writes_bytes_(x)
+#endif
+#ifndef _Out_writes_bytes_opt_
 #define _Out_writes_bytes_opt_(x)
+#endif
+#ifndef _Out_writes_to_
 #define _Out_writes_to_(a, b)
+#endif
+#ifndef _Out_writes_bytes_to_
 #define _Out_writes_bytes_to_(a, b)
+#endif
+#ifndef _Out_writes_bytes_to_opt_
 #define _Out_writes_bytes_to_opt_(a, b)
+#endif
+#ifndef _Out_writes_z_
 #define _Out_writes_z_(x)
+#endif
+#ifndef _Deref_post_maybenull_
 #define _Deref_post_maybenull_
+#endif
+#ifndef _Pre_
 #define _Pre_
+#endif
+#ifndef _Post_
 #define _Post_
+#endif
+#ifndef _Valid_
 #define _Valid_
+#endif
+#ifndef _Notvalid_
 #define _Notvalid_
+#endif
+#ifndef _Readable_bytes_
 #define _Readable_bytes_(x)
+#endif
+#ifndef _Writable_bytes_
 #define _Writable_bytes_(x)
+#endif
+#ifndef _Writable_elements_
 #define _Writable_elements_(x)
+#endif
+#ifndef _Const_
 #define _Const_
+#endif
+#ifndef _Pre_defensive_
 #define _Pre_defensive_
+#endif
+#ifndef _Ret_writes_bytes_maybenull_
 #define _Ret_writes_bytes_maybenull_(x)
+#endif
+#ifndef _Ret_writes_maybenull_
 #define _Ret_writes_maybenull_(x)
+#endif
+#ifndef _Post_writable_size_
 #define _Post_writable_size_(x)
+#endif
+#ifndef _When_
 #define _When_(a, b)
+#endif
+#ifndef __drv_aliasesMem
 #define __drv_aliasesMem
+#endif
+#ifndef __drv_allocatesMem
 #define __drv_allocatesMem(x)
+#endif
+#ifndef __drv_freesMem
 #define __drv_freesMem(x)
+#endif
+#ifndef __drv_strictTypeMatch
 #define __drv_strictTypeMatch(x)
+#endif
+#ifndef __drv_strictType
 #define __drv_strictType(a, b)
+#endif
+#ifndef __drv_maxIRQL
 #define __drv_maxIRQL(x)
+#endif
+#ifndef __drv_minIRQL
 #define __drv_minIRQL(x)
+#endif
+#ifndef __drv_setsIRQL
 #define __drv_setsIRQL(x)
+#endif
+#ifndef __drv_raisesIRQL
 #define __drv_raisesIRQL(x)
+#endif
+#ifndef __drv_requiresIRQL
 #define __drv_requiresIRQL(x)
+#endif
+#ifndef __drv_savesIRQL
 #define __drv_savesIRQL
+#endif
+#ifndef __drv_restoresIRQL
 #define __drv_restoresIRQL
+#endif
+#ifndef __drv_savesIRQLGlobal
 #define __drv_savesIRQLGlobal(a, b)
+#endif
+#ifndef __drv_restoresIRQLGlobal
 #define __drv_restoresIRQLGlobal(a, b)
+#endif
+#ifndef __drv_acquiresResource
 #define __drv_acquiresResource(x)
+#endif
+#ifndef __drv_releasesResource
 #define __drv_releasesResource(x)
+#endif
+#ifndef __drv_mustHold
 #define __drv_mustHold(x)
+#endif
+#ifndef __drv_neverHold
 #define __drv_neverHold(x)
+#endif
+#ifndef __drv_when
 #define __drv_when(a, b)
+#endif
+#ifndef __drv_dispatchType
 #define __drv_dispatchType(x)
+#endif
+#ifndef __drv_dispatchType_other
 #define __drv_dispatchType_other
+#endif
+#ifndef __drv_functionClass
 #define __drv_functionClass(x)
+#endif
+#ifndef __drv_inTry
 #define __drv_inTry
+#endif
+#ifndef __drv_arg
 #define __drv_arg(a, b)
+#endif
+#ifndef __drv_in
 #define __drv_in(x)
+#endif
+#ifndef __drv_out
 #define __drv_out(x)
+#endif
+#ifndef __drv_reportError
 #define __drv_reportError(x)
+#endif
+#ifndef __drv_preferredFunction
 #define __drv_preferredFunction(a, b)
+#endif
+#ifndef __drv_valueIs
 #define __drv_valueIs(x)
+#endif
+#ifndef __drv_isObjectPointer
 #define __drv_isObjectPointer
+#endif
+#ifndef __drv_useCancelIRQL
 #define __drv_useCancelIRQL
+#endif
+#ifndef __drv_clearDoInit
 #define __drv_clearDoInit(x)
+#endif
+#ifndef __drv_interlocked
 #define __drv_interlocked
+#endif
+#ifndef __drv_requiresIRQL
 #define __drv_requiresIRQL(x)
+#endif
+#ifndef __drv_aliasesMem
 #define __drv_aliasesMem
+#endif
+#ifndef __in
 #define __in
+#endif
+#ifndef __in_opt
 #define __in_opt
+#endif
+#ifndef __out
 #define __out
+#endif
+#ifndef __out_opt
 #define __out_opt
+#endif
+#ifndef __inout
 #define __inout
+#endif
+#ifndef __inout_opt
 #define __inout_opt
+#endif
+#ifndef __in_bcount
 #define __in_bcount(x)
+#endif
+#ifndef __out_bcount
 #define __out_bcount(x)
+#endif
+#ifndef __in_ecount
 #define __in_ecount(x)
+#endif
+#ifndef __out_ecount
 #define __out_ecount(x)
+#endif
+#ifndef __deref_out
 #define __deref_out
+#endif
+#ifndef __callback
 #define __callback
+#endif
+#ifndef __checkReturn
 #define __checkReturn
+#endif
+#ifndef __success
 #define __success(x)
+#endif
+
 
 typedef void VOID, *PVOID, *LPVOID;
 typedef const void *PCVOID, *LPCVOID;
@@ -414,6 +752,29 @@ typedef LONG (*PROC)(void);
 #define Int32x32To64(a, b) (((LONGLONG)((LONG)(a))) * ((LONGLONG)((LONG)(b))))
 #define UInt32x32To64(a, b) (((ULONGLONG)((ULONG)(a))) * ((ULONGLONG)((ULONG)(b))))
 #define TEXT(x) L##x
+#define MAKELANGID(p, s) ((((WORD)(s)) << 10) | (WORD)(p))
+#define PRIMARYLANGID(l) ((WORD)(l) & 0x3ff)
+#define SUBLANGID(l) ((WORD)(l) >> 10)
+#define MAKELCID(l, s) ((DWORD)((((DWORD)((WORD)(s))) << 16) | ((DWORD)((WORD)(l)))))
+#define LANGIDFROMLCID(l) ((WORD)(l))
+#define SORTIDFROMLCID(l) ((WORD)((((DWORD)(l)) >> 16) & 0xf))
+#define SORT_DEFAULT 0x0
+#define LANG_NEUTRAL 0x00
+#define LANG_INVARIANT 0x7f
+#define LANG_ENGLISH 0x09
+#define LANG_GERMAN 0x07
+#define LANG_FRENCH 0x0c
+#define LANG_JAPANESE 0x11
+#define SUBLANG_NEUTRAL 0x00
+#define SUBLANG_DEFAULT 0x01
+#define SUBLANG_SYS_DEFAULT 0x02
+#define SUBLANG_ENGLISH_US 0x01
+#define SUBLANG_ENGLISH_UK 0x02
+#define LANG_SYSTEM_DEFAULT MAKELANGID(LANG_NEUTRAL, SUBLANG_SYS_DEFAULT)
+#define LANG_USER_DEFAULT MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)
+#define LOCALE_SYSTEM_DEFAULT MAKELCID(LANG_SYSTEM_DEFAULT, SORT_DEFAULT)
+#define LOCALE_USER_DEFAULT MAKELCID(LANG_USER_DEFAULT, SORT_DEFAULT)
+#define LOCALE_NEUTRAL MAKELCID(MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), SORT_DEFAULT)
 #define _TEXT(x) L##x
 #define RTL_CONSTANT_STRING(s) { sizeof(s) - sizeof((s)[0]), sizeof(s), (PVOID)(s) }
 
