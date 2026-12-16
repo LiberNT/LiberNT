@@ -178,6 +178,22 @@ static int SharedResource(void)
     if (!Boot() || !On(&Device) || !On(&Other)) return 0;
     return OnCalls == 1 && PinWrites == 1 && PinValue == 1;
 }
+static int PowersOff(void)
+{
+    if (!Boot() || !On(&Device) || !On(&Other)) return 0;
+    if (acpi_bus_set_power(Device.handle, ACPI_STATE_D3_HOT) || OffCalls != 0 || Resource.power.state != ACPI_STATE_D0)
+    {
+        printf("  resource still used by another device was turned off\n");
+        return 0;
+    }
+    if (acpi_bus_set_power(Other.handle, ACPI_STATE_D3_HOT) || OffCalls != 1 || PinValue != 0)
+    {
+        printf("  last user off: %d _OFF, value %d\n", OffCalls, PinValue);
+        return 0;
+    }
+    if (Resource.power.state != ACPI_STATE_D3_HOT || Other.power.state != ACPI_STATE_D3_HOT) return 0;
+    return On(&Device) && OnCalls == 2 && PinValue == 1 && !MutexDepth;
+}
 
 static int Cases, Failures;
 /* A case that could not run must not count as one that passed */
@@ -210,6 +226,7 @@ int main(void)
 {
     Case("D0 writes the pin of the power resource first", PowersOn);
     Case("a resource shared by two devices is turned on once", SharedResource);
+    Case("the last user turns the resource off, the next one on again", PowersOff);
     printf("%d cases, %d failures\n", Cases, Failures);
     return Failures != 0;
 }

@@ -341,6 +341,8 @@ acpi_bus_set_power (
 
 	if ((state == device->power.state) && !device->flags.force_power_state) {
 		DPRINT("Device is already at D%d\n", state);
+		if (device->power.flags.power_resources)
+			result = acpi_power_transition(device, state);
 		goto end;
 	}
 	if (!device->power.states[state].flags.valid) {
