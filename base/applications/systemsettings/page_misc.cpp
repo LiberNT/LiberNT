@@ -6,6 +6,7 @@
  */
 
 #include "settings.h"
+#include "contraststyle.h"
 #include <mmsystem.h>
 #include <setupapi.h>
 #include <devguid.h>
@@ -439,14 +440,34 @@ SaveContrastPalette(BOOL themed)
     return status == ERROR_SUCCESS;
 }
 
-static void
-RestoreContrastVisualStyle(std::wstring style, const std::wstring &color, const std::wstring &size)
+static int
+ExpandContrastStylePath(const wchar_t *input, wchar_t *output, size_t output_cap, void *ctx)
+{
+    DWORD count;
+
+    UNREFERENCED_PARAMETER(ctx);
+    count = ExpandEnvironmentStringsW(input, output, (DWORD)output_cap);
+    return count > 0 && count <= output_cap;
+}
+
+static int
+ApplyContrastVisualStyle(const wchar_t *style, const wchar_t *color, const wchar_t *size, void *ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    return SUCCEEDED(SetSystemVisualStyle(style, color, size, 0));
+}
+
+static bool
+RestoreContrastVisualStyle(const std::wstring &style, const std::wstring &color, const std::wstring &size)
 {
     WCHAR windows[MAX_PATH];
+    std::wstring fallback;
 
-    if (style.empty() && GetWindowsDirectoryW(windows, _countof(windows)))
-        style = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
-    SetSystemVisualStyle(style.c_str(), color.c_str(), size.c_str(), 0);
+    if (GetWindowsDirectoryW(windows, _countof(windows)))
+        fallback = std::wstring(windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
+    return ContrastRestoreVisualStyleCore(style.c_str(), color.c_str(), size.c_str(),
+                                          fallback.empty() ? NULL : fallback.c_str(),
+                                          ExpandContrastStylePath, ApplyContrastVisualStyle, NULL) != 0;
 }
 
 static bool
@@ -493,11 +514,10 @@ RestoreContrastPalette()
 
     if (MissingRegistryEntry(status))
     {
-        RestoreContrastVisualStyle(
+        return RestoreContrastVisualStyle(
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyle"),
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleColor"),
             ReadString(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, L"VisualStyleSize"));
-        return true;
     }
     if (status != ERROR_SUCCESS)
         return false;
@@ -522,14 +542,22 @@ RestoreContrastPalette()
 
     if (ReadDword(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"Themed", TRUE))
     {
-        RestoreContrastVisualStyle(
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"DllName"),
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"ColorName"),
-            ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"SizeName"));
+        if (!RestoreContrastVisualStyle(
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"DllName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"ColorName"),
+                ReadString(HKEY_CURRENT_USER, CONTRAST_PALETTE_KEY, L"SizeName")))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
     }
     else if (ReadString(HKEY_CURRENT_USER, THEME_MANAGER_KEY, L"ThemeActive") == L"1")
     {
-        SetSystemVisualStyle(NULL, NULL, NULL, 0);
+        if (FAILED(SetSystemVisualStyle(NULL, NULL, NULL, 0)))
+        {
+            RegCloseKey(paletteKey);
+            return false;
+        }
     }
     status = RegCreateKeyExW(HKEY_CURRENT_USER, SYSTEM_COLORS_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &colorsKey, NULL);
     if (status == ERROR_SUCCESS)
