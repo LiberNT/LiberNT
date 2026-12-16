@@ -66,8 +66,16 @@ if(NOT OldKey STREQUAL MirrorKey)
     file(WRITE "${HOSTWDK_MIRROR}/.key" "${MirrorKey}")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HOSTWDK_DIR}/lp64mirror.cmake)
-# The Wine headers include the SDK one by its path
-file(WRITE ${HOSTWDK_MIRROR}/psdk/winnt.h "#include \"../winnt.h\"\n")
+# Sources also include mirrored headers by their SDK directory, as <psdk/winnt.h> or <ndk/rtlfuncs.h>
+foreach(Dir ${Build}/sdk/include/psdk ${Root}/sdk/include/psdk ${Root}/sdk/include/ndk)
+    get_filename_component(Sub ${Dir} NAME)
+    file(GLOB Headers RELATIVE ${Dir} ${Dir}/*.h)
+    foreach(Header IN LISTS Headers)
+        if(EXISTS ${HOSTWDK_MIRROR}/${Header} AND NOT EXISTS ${HOSTWDK_MIRROR}/${Sub}/${Header})
+            file(WRITE ${HOSTWDK_MIRROR}/${Sub}/${Header} "#include \"../${Header}\"\n")
+        endif()
+    endforeach()
+endforeach()
 
 # A component's own include directories and definitions, without those every target of the build shares (the SDK,
 # its C library and exception support) and those the host cannot honour (the sanitizer, native SEH)
