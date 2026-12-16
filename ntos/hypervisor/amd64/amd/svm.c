@@ -1497,6 +1497,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 			info1 = 0;
 			break;
 		case IDT_DB: {
+			errcode_valid = 0;
 #ifdef __REACTOS__
 			svm_set_debug(vcpu, true);
 			vmexit->inst_length = 0;
