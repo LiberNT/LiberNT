@@ -407,6 +407,12 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     /* Held by a cross-adapter compositor frame from admission until its copy is done. */
     DXGK_PRESENT_LIMIT_CORE        CrossAdapterLimit;
 
+    /* On-demand synthesized VBlank timer for sources without hardware VSync. */
+    KTIMER                         SynthesizedVBlankTimer;
+    KDPC                           SynthesizedVBlankDpc;
+    volatile LONG64                SynthesizedVBlankPeriod;
+    volatile LONG                  SynthesizedVBlankArmed;
+
 } DXGKRNL_PRESENT_QUEUE, *PDXGKRNL_PRESENT_QUEUE;
 
 BOOLEAN DxgkPresentHasScanoutPins(_In_ struct _DXGKRNL_ADAPTER *Adapter);

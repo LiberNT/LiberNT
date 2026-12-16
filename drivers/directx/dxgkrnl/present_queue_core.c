@@ -211,13 +211,70 @@ DxgkPresentVBlankSynthesizedPeriod(
 {
     ULONGLONG Period;
 
-    /* FIXME: a mode without a refresh rate is paced at 60 Hz */
+    /* Fall back to 60 Hz only when the mode specifies no refresh rate at all. */
     if (RefreshNumerator == 0 || RefreshDenominator == 0)
         return 10000000ULL / 60;
     Period = 10000000ULL * RefreshDenominator / RefreshNumerator;
     if (Period == 0)
         return 1;
     return Period < DXGK_VBLANK_WAIT_TIMEOUT_100NS ? Period : DXGK_VBLANK_WAIT_TIMEOUT_100NS;
+}
+
+LONGLONG
+DxgkPresentVBlankSynthesizedNextDue(
+    _In_ ULONGLONG InterruptTime,
+    _In_ ULONGLONG Period)
+{
+    ULONGLONG Remaining;
+
+    ASSERT(Period != 0);
+    ASSERT(Period <= DXGK_VBLANK_WAIT_TIMEOUT_100NS);
+    Remaining = Period - (InterruptTime % Period);
+    ASSERT(Remaining != 0);
+    ASSERT(Remaining <= Period);
+    return -(LONGLONG)Remaining;
+}
+
+VOID
+DxgkPresentSynthesizedScanLine(
+    _In_ ULONGLONG InterruptTime,
+    _In_ ULONGLONG Period,
+    _In_ ULONG ActiveHeight,
+    _Out_ PULONG ScanLine,
+    _Out_ PBOOLEAN InVerticalBlank)
+{
+    ULONGLONG Phase;
+    ULONG BlankLines;
+    ULONG TotalLines;
+    ULONG Line;
+
+    ASSERT(Period != 0);
+    ASSERT(ScanLine != NULL);
+    ASSERT(InVerticalBlank != NULL);
+
+    if (ActiveHeight == 0)
+    {
+        *ScanLine = 0;
+        *InVerticalBlank = TRUE;
+        return;
+    }
+
+    BlankLines = ActiveHeight / 20;
+    if (BlankLines == 0)
+        BlankLines = 1;
+    TotalLines = ActiveHeight + BlankLines;
+    Phase = InterruptTime % Period;
+    Line = (ULONG)((Phase * TotalLines) / Period);
+    if (Line >= ActiveHeight)
+    {
+        *ScanLine = 0;
+        *InVerticalBlank = TRUE;
+    }
+    else
+    {
+        *ScanLine = Line;
+        *InVerticalBlank = FALSE;
+    }
 }
 
 DXGK_CROSS_PRESENT_ACTION
@@ -227,7 +284,7 @@ DxgkPresentCrossAdapterAction(
 {
     if (FlipInterval == 0)
         return DxgkCrossPresentCopy;
-    /* TODO: queue on a source whose v-blank is synthesized; nothing pulses its queue, so the presenter waits */
+    /* Sources with hardware or synthesized v-blank pulse the queue and take DxgkCrossPresentQueue. */
     return VBlankDelivered ? DxgkCrossPresentQueue : DxgkCrossPresentCopyThenWait;
 }
 
