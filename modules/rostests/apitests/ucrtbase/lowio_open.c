@@ -307,6 +307,91 @@ static void TestWideAndSharedOpen(void)
     DeleteFileA("lo-open-wide.tmp");
 }
 
+
+static void DispatchFailure(const char *Label, int Wide, const char *PathA,
+                            const wchar_t *PathW, int Pmode, int Secure,
+                            int ExpectedErrno, unsigned long ExpectedDosErrno,
+                            unsigned ExpectedHandlerCalls)
+{
+    int Descriptor = 1357;
+    errno_t Result;
+
+    ResetState();
+    if (Wide)
+        Result = _wsopen_dispatch(PathW, _O_RDONLY | _O_BINARY, _SH_DENYNO,
+                                  Pmode, &Descriptor, Secure);
+    else
+        Result = _sopen_dispatch(PathA, _O_RDONLY | _O_BINARY, _SH_DENYNO,
+                                 Pmode, &Descriptor, Secure);
+    ok(Result == ExpectedErrno, "%s returned %d, expected %d\n",
+       Label, Result, ExpectedErrno);
+    ok(Descriptor == -1, "%s output descriptor is %d, expected -1\n",
+       Label, Descriptor);
+    CheckState(Label, ExpectedErrno, ExpectedDosErrno, ExpectedHandlerCalls);
+}
+
+static void DispatchNullOutput(const char *Label, int Wide)
+{
+    errno_t Result;
+
+    ResetState();
+    if (Wide)
+        Result = _wsopen_dispatch(L"lo-dispatch-null.tmp", _O_RDONLY | _O_BINARY,
+                                  _SH_DENYNO, 0, NULL, 0);
+    else
+        Result = _sopen_dispatch("lo-dispatch-null.tmp", _O_RDONLY | _O_BINARY,
+                                 _SH_DENYNO, 0, NULL, 0);
+    ok(Result == EINVAL, "%s returned %d, expected %d\n", Label, Result, EINVAL);
+    CheckState(Label, EINVAL, 7, 1);
+}
+
+static void DispatchCreateCase(const char *Label, int Wide, int Pmode, int Secure)
+{
+    const char *Path = Wide ? "lo-dispatch-wide.tmp" : "lo-dispatch-narrow.tmp";
+    int Descriptor = 1357;
+    errno_t Result;
+
+    DeleteFileA(Path);
+    ResetState();
+    if (Wide)
+        Result = _wsopen_dispatch(L"lo-dispatch-wide.tmp",
+                                  _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                                  _SH_DENYNO, Pmode, &Descriptor, Secure);
+    else
+        Result = _sopen_dispatch("lo-dispatch-narrow.tmp",
+                                 _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
+                                 _SH_DENYNO, Pmode, &Descriptor, Secure);
+    ok(Result == 0, "%s returned %d, expected 0\n", Label, Result);
+    ok(Descriptor >= 0, "%s output descriptor is %d\n", Label, Descriptor);
+    CheckState(Label, 7, 7, 0);
+    CloseDescriptor(Descriptor);
+    DeleteFileA(Path);
+}
+
+static void TestDispatch(void)
+{
+    DispatchNullOutput("_sopen_dispatch rejects a null output", 0);
+    DispatchNullOutput("_wsopen_dispatch rejects a null output", 1);
+    DispatchFailure("_sopen_dispatch rejects a null path", 0, NULL, NULL, 0, 0,
+                    EINVAL, 7, 1);
+    DispatchFailure("_wsopen_dispatch rejects a null path", 1, NULL, NULL, 0, 0,
+                    EINVAL, 7, 1);
+    DispatchFailure("secure _sopen_dispatch rejects invalid pmode", 0,
+                    "lo-dispatch-unused.tmp", NULL, _S_IWRITE | 0x2000, 1,
+                    EINVAL, 7, 1);
+    DispatchFailure("secure _wsopen_dispatch rejects invalid pmode", 1,
+                    NULL, L"lo-dispatch-unused.tmp", _S_IWRITE | 0x2000, 1,
+                    EINVAL, 7, 1);
+    DispatchCreateCase("nonsecure _sopen_dispatch accepts invalid pmode", 0,
+                       _S_IWRITE | 0x2000, 0);
+    DispatchCreateCase("nonsecure _wsopen_dispatch accepts invalid pmode", 1,
+                       _S_IWRITE | 0x2000, 0);
+    DispatchCreateCase("secure _sopen_dispatch accepts valid pmode", 0,
+                       _S_IREAD | _S_IWRITE, 1);
+    DispatchCreateCase("secure _wsopen_dispatch accepts valid pmode", 1,
+                       _S_IREAD | _S_IWRITE, 1);
+}
+
 static void TestSharing(void)
 {
     ShareCase("deny-read-write blocks read", _O_RDWR, _SH_DENYRW, _O_RDONLY, 0);
@@ -352,6 +437,7 @@ START_TEST(lowio_open)
     TestValidation();
     TestOpenModes();
     TestWideAndSharedOpen();
+    TestDispatch();
     TestSharing();
     TestAppendInitialPosition();
     _set_invalid_parameter_handler(NULL);
