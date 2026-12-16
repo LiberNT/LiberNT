@@ -45,13 +45,20 @@ static inline DWORD reactos_wavert_wait_for_render_data(
     }
 }
 
+enum reactos_wavert_wake
+{
+    REACTOS_WAVERT_WAKE_PRODUCER,
+    REACTOS_WAVERT_WAKE_SIGNAL,
+    REACTOS_WAVERT_WAKE_TIMEOUT
+};
+
 /* Which half each driver signal was for.  A signal can come while the cursors
  * are still shortly before the end of its half, or be handled long after it. */
 struct reactos_wavert_signals
 {
-    BOOL early;   /* a signal finished a half and the cursors have not left it yet */
-    BOOL missing; /* the cursors finished a half whose signal was not handled yet */
-    BOOL spare;   /* a signal was handled that can be for the half that still plays */
+    BOOL early;         /* a signal finished a half and the cursors have not left it yet */
+    BOOL spare;         /* a signal was handled that can be for the half that still plays */
+    UINT32 outstanding; /* halves the cursors finished whose signal was not handled yet */
 };
 
 struct reactos_wavert_position
@@ -63,19 +70,33 @@ struct reactos_wavert_position
 };
 
 /* Every signal finishes one half at most.  Returns TRUE if the signal finishes
- * the half the cursors are still in. */
-static inline BOOL reactos_wavert_signal_finishes_half(struct reactos_wavert_signals *signals, BOOL notified,
-                                                       BOOL advanced, BOOL near_end)
+ * the half the cursors are still in.  The waiting thread can hold one signal
+ * while the event holds another one; when its wait timed out there is neither. */
+static inline BOOL reactos_wavert_signal_finishes_half(struct reactos_wavert_signals *signals,
+                                                       enum reactos_wavert_wake wake, BOOL event_set,
+                                                       UINT32 crossings, BOOL near_end)
 {
-    BOOL finishes = notified && !advanced && near_end && !signals->missing;
+    UINT32 handled = (wake == REACTOS_WAVERT_WAKE_SIGNAL) + (event_set != FALSE);
 
-    if (advanced)
-        signals->missing = !notified && !signals->spare;
-    if (advanced || notified)
-        signals->spare = notified && near_end && !finishes;
-    if (notified)
-        signals->missing = FALSE;
-    return finishes;
+    if (handled == 1 && !crossings && near_end && !signals->outstanding)
+    {
+        signals->spare = FALSE;
+        return TRUE;
+    }
+    if (wake == REACTOS_WAVERT_WAKE_TIMEOUT && !event_set)
+    {
+        signals->outstanding = 0;
+        if (crossings && signals->spare)
+            --crossings;
+        signals->spare = FALSE;
+    }
+    signals->outstanding = min(signals->outstanding + crossings, 2);
+    signals->outstanding -= min(signals->outstanding, handled);
+    if (handled)
+        signals->spare = near_end;
+    else if (crossings)
+        signals->spare = FALSE;
+    return FALSE;
 }
 
 /* The time until the cursors have left the playing half, for a wait that does
@@ -95,7 +116,8 @@ static inline DWORD reactos_wavert_boundary_ms(UINT32 period_frames, UINT32 fram
  * the DMA cursors to select the released half, including on a timeout or a
  * producer wakeup.  Repeated cursor samples must not retire/refill it twice. */
 static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_size,
-                                         UINT32 previous_period, BOOL notified,
+                                         UINT32 previous_period,
+                                         enum reactos_wavert_wake wake, BOOL event_set,
                                          UINT64 play_offset, UINT64 write_offset,
                                          struct reactos_wavert_signals *signals,
                                          struct reactos_wavert_position *position)
@@ -112,7 +134,7 @@ static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_si
     position->writable = (write_offset + period_bytes * REACTOS_RT_NOTIFICATION_COUNT - play_offset) %
                              (period_bytes * REACTOS_RT_NOTIFICATION_COUNT) < period_bytes;
     /* Without a notification only a link cursor in the fetched half proves the hardware left the other one. */
-    if (!notified && play_offset / period_bytes != write_offset / period_bytes)
+    if (wake != REACTOS_WAVERT_WAKE_SIGNAL && !event_set && play_offset / period_bytes != write_offset / period_bytes)
         position->writable = FALSE;
     position->playing = position->writable ? (UINT32)(write_offset / period_bytes) : previous_period;
     position->advanced = position->playing != previous_period;
@@ -124,7 +146,8 @@ static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_si
     }
     else if (position->writable)
     {
-        signals->early = reactos_wavert_signal_finishes_half(signals, notified, position->advanced, near_end);
+        signals->early = reactos_wavert_signal_finishes_half(signals, wake, event_set, position->advanced,
+                                                             near_end);
         if (signals->early)
         {
             position->playing = (position->playing + 1) % REACTOS_RT_NOTIFICATION_COUNT;

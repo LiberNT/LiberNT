@@ -21,14 +21,14 @@ static void test_cyclic_notifications(void)
     } samples[] =
     {
         { "before first completion", 0, 128, 0, FALSE, TRUE },
-        { "first completion", 1920, 2048, 1, TRUE, TRUE },
+        { "first completion", 1920, 2048, 1, TRUE, TRUE, TRUE },
         { "duplicate wake", 1920, 2048, 1, FALSE, TRUE },
         { "two coalesced completions", 2048, 2176, 1, FALSE, TRUE },
-        { "recovery after coalescing", 0, 128, 0, TRUE, TRUE },
+        { "recovery after coalescing", 0, 128, 0, TRUE, TRUE, TRUE },
         { "timeout without progress", 0, 128, 0, FALSE, TRUE },
-        { "prefetch into next half", 1856, 1984, 1, TRUE, TRUE },
+        { "prefetch into next half", 1856, 1984, 1, TRUE, TRUE, TRUE },
         { "completion after prefetch", 1920, 2048, 1, FALSE, TRUE },
-        { "prefetch around buffer end", 3776, 64, 0, TRUE, TRUE },
+        { "prefetch around buffer end", 3776, 64, 0, TRUE, TRUE, TRUE },
         { "write cursor behind play", 2048, 1984, 0, FALSE, FALSE },
         { "recovery around buffer end", 64, 192, 0, FALSE, TRUE },
         { "completion with the link one FIFO behind", 1756, 1948, 1, TRUE, TRUE, TRUE },
@@ -64,8 +64,10 @@ static void test_cyclic_notifications(void)
 
     for (i = 0; i < ARRAY_SIZE(samples); ++i)
     {
-        valid = reactos_wavert_cyclic_position(480, 4, previous, samples[i].notified, samples[i].play,
-                                              samples[i].write, &signals, &position);
+        valid = reactos_wavert_cyclic_position(480, 4, previous,
+                                              samples[i].notified ? REACTOS_WAVERT_WAKE_SIGNAL
+                                                                  : REACTOS_WAVERT_WAKE_PRODUCER,
+                                              FALSE, samples[i].play, samples[i].write, &signals, &position);
         ok(valid, "%s: invalid cursor sample\n", samples[i].name);
         if (!valid) continue;
         ok(position.playing == samples[i].playing, "%s: playing half %u\n",
@@ -79,11 +81,30 @@ static void test_cyclic_notifications(void)
         ok(signals.early == samples[i].early, "%s: early %d\n", samples[i].name, signals.early);
         previous = position.playing;
     }
-    ok(!reactos_wavert_cyclic_position(0, 4, 0, FALSE, 0, 0, &signals, &position), "accepted empty period\n");
-    ok(!reactos_wavert_cyclic_position(480, 0, 0, FALSE, 0, 0, &signals, &position), "accepted empty frame\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 2, FALSE, 0, 0, &signals, &position), "accepted invalid previous half\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 0, FALSE, 3840, 0, &signals, &position), "accepted invalid play cursor\n");
-    ok(!reactos_wavert_cyclic_position(480, 4, 0, FALSE, 0, 3840, &signals, &position), "accepted invalid write cursor\n");
+    for (i = 0; i < ARRAY_SIZE(checks); ++i)
+    {
+        ZeroMemory(&signals, sizeof(signals));
+        valid = reactos_wavert_cyclic_position(480, 4, checks[i].previous, REACTOS_WAVERT_WAKE_PRODUCER,
+                                              FALSE, checks[i].play, checks[i].write, &signals, &position);
+        ok(valid, "%s: invalid cursor sample\n", checks[i].name);
+        if (!valid) continue;
+        ok(position.playing == checks[i].playing, "%s: playing half %u\n",
+           checks[i].name, position.playing);
+        ok(position.advanced == checks[i].advanced, "%s: advanced %d\n",
+           checks[i].name, position.advanced);
+        ok(position.writable == checks[i].writable, "%s: writable %d\n",
+           checks[i].name, position.writable);
+    }
+    ok(!reactos_wavert_cyclic_position(0, 4, 0, REACTOS_WAVERT_WAKE_PRODUCER, FALSE, 0, 0, &signals, &position),
+       "accepted empty period\n");
+    ok(!reactos_wavert_cyclic_position(480, 0, 0, REACTOS_WAVERT_WAKE_PRODUCER, FALSE, 0, 0, &signals, &position),
+       "accepted empty frame\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 2, REACTOS_WAVERT_WAKE_PRODUCER, FALSE, 0, 0, &signals, &position),
+       "accepted invalid previous half\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 0, REACTOS_WAVERT_WAKE_PRODUCER, FALSE, 3840, 0, &signals, &position),
+       "accepted invalid play cursor\n");
+    ok(!reactos_wavert_cyclic_position(480, 4, 0, REACTOS_WAVERT_WAKE_PRODUCER, FALSE, 0, 3840, &signals, &position),
+       "accepted invalid write cursor\n");
 }
 
 static void drain_stream(IAudioClient *client, IAudioClock *clock, HANDLE event,

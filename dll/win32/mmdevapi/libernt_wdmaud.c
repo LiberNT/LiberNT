@@ -2541,7 +2541,7 @@ static void release_client_period(struct reactos_stream *stream, UINT32 period)
 }
 
 static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_POSITION *position,
-                                   BOOL notified)
+                                   enum reactos_wavert_wake wake, BOOL event_set)
 {
     UINT32 period_bytes = stream->rt_period_frames * stream->device_frame_size;
     UINT32 buffer_bytes = period_bytes * REACTOS_RT_NOTIFICATION_COUNT;
@@ -2574,7 +2574,7 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
         crossings = (stream->rt_dma_offset % period_bytes + moved) / period_bytes;
     }
     next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
-    if (reactos_wavert_signal_finishes_half(&stream->rt_signals, notified, crossings != 0,
+    if (reactos_wavert_signal_finishes_half(&stream->rt_signals, wake, event_set, crossings,
                                             (next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead))
     {
         moved += (next + buffer_bytes - cursor) % buffer_bytes;
@@ -2605,21 +2605,24 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     return TRUE;
 }
 
-static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
+static BOOL refill_cyclic_period(struct reactos_stream *stream, enum reactos_wavert_wake wake)
 {
     KSAUDIO_POSITION position;
     struct reactos_wavert_position progress;
     UINT32 completed_frames, offset;
+    BOOL event_set;
 
     if (!stream->rt_enabled || stream->rt_packet_mode || !stream->started ||
         !query_wavert_position(stream, &position))
         return FALSE;
 
+    /* A signal that came since the wait returned */
+    event_set = wake != REACTOS_WAVERT_WAKE_PRODUCER && WaitForSingleObject(stream->rt_event, 0) == WAIT_OBJECT_0;
     if (stream->rt_client_writes)
-        return advance_client_periods(stream, &position, notified);
+        return advance_client_periods(stream, &position, wake, event_set);
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
-                                        stream->rt_period_index, notified, position.PlayOffset,
+                                        stream->rt_period_index, wake, event_set, position.PlayOffset,
                                         position.WriteOffset, &stream->rt_signals, &progress))
         return FALSE;
     stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size,
@@ -3451,7 +3454,7 @@ static BOOL shared_render_transport_queue_frames(void *transport,
         (stream->render_ring_write_frame + frames) % stream->buffer_frames;
     stream->render_ring_frames += frames;
     stream->padding += frames;
-    refill_cyclic_period(stream, FALSE);
+    refill_cyclic_period(stream, REACTOS_WAVERT_WAKE_PRODUCER);
     LeaveCriticalSection(&stream->lock);
 
     if (stream->render_wake_event)
@@ -4936,7 +4939,8 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
         {
             /* Events can be delayed, lost or coalesced. A bounded wait also
              * recovers a missed wake, but only hardware progress retires data. */
-            BOOL advanced = refill_cyclic_period(stream, wait == WAIT_OBJECT_0 + 1);
+            BOOL advanced = refill_cyclic_period(stream, wait == WAIT_TIMEOUT ? REACTOS_WAVERT_WAKE_TIMEOUT :
+                                                                        REACTOS_WAVERT_WAKE_SIGNAL);
 
             if (stream->rt_wait_ms)
                 wait_ms = stream->rt_wait_ms;
