@@ -141,6 +141,7 @@ search_lfind.c
     btowc.c
     ../crt/atan.c
     _strrev.c
+    strtoi_boundary.c
     atoi_boundary.c
     wcscmp.c
     wcsncpy.c
