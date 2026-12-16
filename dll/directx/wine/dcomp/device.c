@@ -1711,6 +1711,9 @@ static HRESULT dcomp_surface_create_buffers(struct dcomp_surface *surface, UINT 
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    /* The surface of these formats hands out a DC, and only they can */
+    if (surface->format == DXGI_FORMAT_B8G8R8A8_UNORM || surface->format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+        desc.MiscFlags |= D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
 
     for (i = 0; i < 2; ++i)
     {
