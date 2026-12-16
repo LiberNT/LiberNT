@@ -125,8 +125,8 @@ ParseEthernetLayout(
             snap->Header.DestinationServiceAccessPoint != SNAP_DSAP ||
             snap->Header.SourceServiceAccessPoint != SNAP_SSAP ||
             snap->Header.Oui[0] != SNAP_OUI ||
-            snap->Header.Oui[0] != SNAP_OUI ||
-            snap->Header.Oui[0] != SNAP_OUI)
+            snap->Header.Oui[1] != SNAP_OUI ||
+            snap->Header.Oui[2] != SNAP_OUI)
         {
             return false;
         }
