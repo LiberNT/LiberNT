@@ -72,10 +72,30 @@ WINSTAAPI WinStationServerPing(PVOID A)
 }
 
 /* The local session manager in session 0 keeps the counters */
+static BOOL StateServerIsSystem(HANDLE Pipe)
+{
+    static SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    ULONG_PTR Buffer[32];
+    PSECURITY_DESCRIPTOR Sd = (PSECURITY_DESCRIPTOR)Buffer;
+    ULONG ServerSession = MAXDWORD, Length;
+    PSID Owner = NULL, System = NULL;
+    BOOLEAN Defaulted;
+    BOOL IsSystem;
+
+    if (!GetNamedPipeServerSessionId(Pipe, &ServerSession) || ServerSession != 0)
+        return FALSE;
+    if (!NT_SUCCESS(NtQuerySecurityObject(Pipe, OWNER_SECURITY_INFORMATION, Sd, sizeof(Buffer), &Length)) ||
+        !NT_SUCCESS(RtlGetOwnerSecurityDescriptor(Sd, &Owner, &Defaulted)) || !Owner ||
+        !NT_SUCCESS(RtlAllocateAndInitializeSid(&NtAuthority, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0, &System)))
+        return FALSE;
+    IsSystem = RtlEqualSid(Owner, System);
+    RtlFreeSid(System);
+    return IsSystem;
+}
+
 static BOOL GetSessionCounters(SESSION_STATE_MESSAGE *Message)
 {
     DWORD Bytes, Mode = PIPE_READMODE_MESSAGE;
-    ULONG ServerSession = MAXDWORD;
     HANDLE Pipe;
     BOOL Done;
 
@@ -88,7 +108,7 @@ static BOOL GetSessionCounters(SESSION_STATE_MESSAGE *Message)
                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (Pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    Done = GetNamedPipeServerSessionId(Pipe, &ServerSession) && ServerSession == 0 &&
+    Done = StateServerIsSystem(Pipe) &&
            SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
            WriteFile(Pipe, Message, sizeof(*Message), &Bytes, NULL) &&
            ReadFile(Pipe, Message, sizeof(*Message), &Bytes, NULL) && Bytes == sizeof(*Message) &&

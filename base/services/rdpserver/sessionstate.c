@@ -6,13 +6,29 @@
  */
 
 #include "sessionstate.h"
+#include <aclapi.h>
 #include <remoteconsole.h>
+
+static BOOL StateServerIsSystem(HANDLE pipe)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    ULONG session = MAXDWORD;
+    BOOL system;
+
+    if (!GetNamedPipeServerSessionId(pipe, &session) || session != 0)
+        return FALSE;
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd) != ERROR_SUCCESS)
+        return FALSE;
+    system = owner && IsWellKnownSid(owner, WinLocalSystemSid);
+    LocalFree(sd);
+    return system;
+}
 
 BOOL SessionStateUserSid(DWORD session, BYTE *sid)
 {
     SESSION_STATE_MESSAGE message;
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;
-    ULONG server = MAXDWORD;
     HANDLE pipe;
     DWORD status;
     BOOL done;
@@ -27,7 +43,7 @@ BOOL SessionStateUserSid(DWORD session, BYTE *sid)
                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    done = GetNamedPipeServerSessionId(pipe, &server) && server == 0 &&
+    done = StateServerIsSystem(pipe) &&
            SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
            WriteFile(pipe, &message, sizeof(message), &bytes, NULL) &&
            ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message);

@@ -37,6 +37,7 @@ option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
 option(HOST_TEST_WTSAPI32 "Build native terminal services API tests" ON)
+option(HOST_TEST_WINSTA "Build native window station API tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_SAMSRV "Run native security account manager tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
@@ -242,6 +243,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WTSAPI32)
     add_subdirectory(wtsapi32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINSTA)
+    add_subdirectory(winsta)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)
