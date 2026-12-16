@@ -29,11 +29,12 @@ downloads `libernt-mesa-llvmpipe-<release>-<arch>.zip` from the
 `mesa-llvmpipe-<release>` LiberNT GitHub release, verifies the SHA-256 pinned in
 `submodules/mesa-llvmpipe-payload.cmake`, and packages:
 
-- `mesa_llvmpipe.dll`: an LLVMpipe-only WGL ICD registered as the `MSOGL`
-  fallback. On ARM64 it is an ARM64X image, so x64 applications under
-  emulation load the same file.
-- `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD, registered in
-  the machine-wide Vulkan Drivers key for the in-tree `vulkan-1.dll`.
+- `mesa_gallium.dll`: BasicRender's WGL ICD. The ZIP calls it
+  `mesa_llvmpipe.dll`. If the source build already supplies
+  `mesa_gallium.dll`, the image keeps that driver instead. On ARM64 the
+  prebuilt ICD is an ARM64X image that also serves emulated x64 applications.
+- `vulkan_lvp.dll` and `lvp_icd.json`: the Lavapipe Vulkan ICD and manifest.
+  BasicRender supplies the driver registration.
 - `softgpud3d.dll` and `softgpud3d12.dll`: the Direct3D 10/11 and Direct3D 12
   user-mode drivers of the Microsoft Basic Render adapter, on LLVMpipe and
   Lavapipe. The adapter's registration names them; without them, Direct3D
@@ -50,7 +51,7 @@ optional package below. `MESA_SOFTGPU_D3D=ON` or
 feed is not checked out, or `MESA_GALLIUM_FROM_SOURCE` is off and only
 `MESA_LLVMPIPE_FROM_SOURCE` is on, nothing builds them and the payload is kept.
 
-`mesa_gallium.dll` is unchanged in this mode. `MESA_LLVMPIPE_PAYLOAD=<zip>`
+`MESA_LLVMPIPE_PAYLOAD=<zip>`
 uses a local payload instead of the download. `sdk/tools/mesa_llvmpipe_payload.py`
 builds a payload from the vendored Mesa source and static Windows LLVM
 installations; publish a new release name and update the pinned hashes when
@@ -58,10 +59,11 @@ Mesa or LLVM changes.
 
 ### Installed systems
 
-On an installed AMD64 system with a basic display adapter, select
-**LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
-or install the matching AMD64 MSI from the Mesa payload release. Restart
-after installing it so applications see the new graphics driver registration.
+Newly generated MSIs install the prebuilt WGL ICD as `mesa_gallium.dll`
+and leave the operating system's BasicRender registrations intact. Restart
+after installation. Setup still pins previously published MSIs with the old
+filename. Update the release pins, hashes and Setup detection together when
+publishing the new packages.
 
 On QEMU standard VGA, the package restored Direct3D 10 and 11 device creation
 on an image without the Vulkan loader. After building and installing a
