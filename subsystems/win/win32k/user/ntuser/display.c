@@ -1885,6 +1885,24 @@ UserQueueDisplayConfigurationUpdate(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
+#define MONITOR_EVENT_NEW 1
+#define MONITOR_EVENT_TRIED 2
+
+/* An event that could not be applied is tried again at once, and after that with the next update; a newer event starts over */
+static
+VOID
+UserKeepMonitorEvent(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ LONG lMonitorEvent)
+{
+    ASSERT(lMonitorEvent == MONITOR_EVENT_NEW || lMonitorEvent == MONITOR_EVENT_TRIED);
+    if (InterlockedCompareExchange(&pGraphicsDevice->lMonitorEvent, MONITOR_EVENT_TRIED, 0) == 0 &&
+        lMonitorEvent == MONITOR_EVENT_NEW)
+    {
+        UserQueueDisplayConfigurationUpdate();
+    }
+}
+
 VOID
 NTAPI
 UserQueueDisplayDetach(VOID)
@@ -1903,7 +1921,7 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     DEVMODEW dm;
     PPDEVOBJ ppdev;
     ULONG iDevNum, cbReturned;
-    LONG lResult;
+    LONG lResult, lMonitorEvent;
     BOOL bEventDevice;
 
     if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
@@ -1921,7 +1939,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     EngpUpdateGraphicsDeviceList();
     for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; ++iDevNum)
     {
-        bEventDevice = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0) != 0;
+        lMonitorEvent = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+        bEventDevice = lMonitorEvent != 0;
         RtlInitUnicodeString(&ustrDevice, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrDevice);
         if (ppdev == NULL)
@@ -1937,8 +1956,15 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
                                NULL, 0,
                                &ModeInfo, sizeof(ModeInfo),
                                &cbReturned) != ERROR_SUCCESS ||
-            cbReturned < sizeof(ModeInfo) ||
-            ModeInfo.VisScreenWidth == 0 || ModeInfo.VisScreenHeight == 0)
+            cbReturned < sizeof(ModeInfo))
+        {
+            if (bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+            PDEVOBJ_vRelease(ppdev);
+            continue;
+        }
+
+        if (ModeInfo.VisScreenWidth == 0 || ModeInfo.VisScreenHeight == 0)
         {
             PDEVOBJ_vRelease(ppdev);
             continue;
@@ -1973,6 +1999,8 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         {
             ERR("Display %wZ: monitor change to %lux%lu failed (%ld)\n",
                 &ustrDevice, dm.dmPelsWidth, dm.dmPelsHeight, lResult);
+            if (bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
         }
     }
 }
