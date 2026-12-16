@@ -1139,9 +1139,9 @@ UserGetWindowBorders(PWND Wnd, DWORD Style, DWORD ExStyle, SIZE *Size, BOOL With
    Size->cy = UserWindowViewToPhysical(Wnd, Size->cy);
 }
 
-UINT FASTCALL
-co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
-                       POINT* MinTrack, POINT* MaxTrack)
+static UINT
+co_WinPosGetMinMaxInfoFrom(PWND Window, BOOL Minimized, POINT* MaxSize, POINT* MaxPos,
+                           POINT* MinTrack, POINT* MaxTrack)
 {
     MINMAXINFO MinMax;
     POINT DefaultMaxSize, DefaultMaxPosition;
@@ -1201,7 +1201,7 @@ co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
     co_IntSendSystemMessage(UserHMGetHandle(Window), WM_GETMINMAXINFO, 0, (LPARAM)&MinMax);
 
     /* if the app didn't change the values, adapt them for the current monitor */
-    if ((monitor = UserMonitorFromRect((style & WS_MINIMIZE) ? (PRECTL)&Window->InternalPos.NormalRect : (PRECTL)&Window->rcWindow,
+    if ((monitor = UserMonitorFromRect(Minimized ? (PRECTL)&Window->InternalPos.NormalRect : (PRECTL)&Window->rcWindow,
                                        MONITOR_DEFAULTTONEAREST)))
     {
         RECT rc_work;
@@ -1238,6 +1238,13 @@ co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
        *MaxTrack = MinMax.ptMaxTrackSize;
 
     return 0; // FIXME: What does it return? Wine returns MINMAXINFO.
+}
+
+UINT FASTCALL
+co_WinPosGetMinMaxInfo(PWND Window, POINT* MaxSize, POINT* MaxPos,
+                       POINT* MinTrack, POINT* MaxTrack)
+{
+    return co_WinPosGetMinMaxInfoFrom(Window, (Window->style & WS_MINIMIZE) != 0, MaxSize, MaxPos, MinTrack, MaxTrack);
 }
 
 static
@@ -3630,7 +3637,9 @@ co_WinPosMinMaximize(PWND Wnd, UINT ShowFlag, RECT* NewPos)
 
                   if (Wnd->InternalPos.flags & WPF_RESTORETOMAXIMIZED)
                   {
-                     co_WinPosGetMinMaxInfo(Wnd, &Size, &wpl.ptMaxPosition, NULL, NULL);
+                     ASSERT(Wnd->InternalPosInitialized);
+                     /* The style is gone but the window still lies at its minimized place */
+                     co_WinPosGetMinMaxInfoFrom(Wnd, TRUE, &Size, &wpl.ptMaxPosition, NULL, NULL);
                      IntSetStyle( Wnd, WS_MAXIMIZE, 0 );
                      RECTL_vSetRect(NewPos, wpl.ptMaxPosition.x, wpl.ptMaxPosition.y,
                                     Size.x, Size.y);

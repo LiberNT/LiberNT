@@ -1576,7 +1576,7 @@ public:
             if (pEntry->Place == SM2C_CONTROL || pEntry->Place == SM2C_COMPUTER)
                 StartMenu2_OpenPlace(pEntry->Place);
             else
-                ShellExecuteW(NULL, L"open", pEntry->Item->szPath, NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(L"open", pEntry->Item->szPath);
         }
         else
             StartMenu2_LaunchItem(pEntry->Item);
@@ -1602,12 +1602,6 @@ public:
             return FALSE;
         }
         return SUCCEEDED(pFile->Save(szTarget, TRUE));
-    }
-
-    static BOOL CALLBACK NotifyTaskbarChild(HWND hwnd, LPARAM lParam)
-    {
-        ::PostMessageW(hwnd, (UINT)lParam, 0, 0);
-        return TRUE;
     }
 
     VOID ShowItemMenu(INT i, POINT pt)
@@ -1684,7 +1678,7 @@ public:
                 break;
             case KO_TASKBAR:
                 if (SUCCEEDED(TaskbarPin_Create(pItem->szPath)))
-                    EnumChildWindows(m_hwndTray, NotifyTaskbarChild, RegisterWindowMessageW(TASKBAR_PIN_CHANGED_MESSAGE));
+                    TaskbarPin_NotifyTaskbars(NULL);
                 break;
             case KO_EDIT:
                 if (!m_bPinned)
@@ -1694,7 +1688,7 @@ public:
             case KO_MANAGE:
                 if (!m_bPinned)
                     Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:appsfeatures", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:appsfeatures");
                 break;
         }
     }
@@ -1743,11 +1737,11 @@ public:
         {
             case KOH_AVATAR:
                 Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:yourinfo", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:yourinfo");
                 break;
             case KOH_CONFIGURE:
                 Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:personalization-start", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:personalization-start");
                 break;
             case KOH_PIN:
                 m_bPinned = !m_bPinned;

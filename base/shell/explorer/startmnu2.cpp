@@ -625,14 +625,37 @@ SM2LoadSizedIcon(LPCWSTR pszPath, INT cxIcon)
     return SM2LoadLinkIcon(pszPath);
 }
 
+static HWND g_hwndStartPanel = NULL;
+
+static BOOL
+SM2ExecuteOnPanel(SHELLEXECUTEINFOW *pInfo)
+{
+    if (IsWindow(g_hwndStartPanel))
+    {
+        pInfo->fMask |= SEE_MASK_HMONITOR;
+        pInfo->hMonitor = MonitorFromWindow(g_hwndStartPanel, MONITOR_DEFAULTTONEAREST);
+    }
+    return ShellExecuteExW(pInfo);
+}
+
+BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info) };
+
+    Info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    Info.lpVerb = pszVerb;
+    Info.lpFile = pszFile;
+    Info.nShow = SW_SHOWNORMAL;
+    return SM2ExecuteOnPanel(&Info);
+}
+
 static VOID
 SM2LaunchItem(SM2ITEM *pItem)
 {
     if (!pItem || pItem->bFolder)
         return;
 
-    HINSTANCE hResult = ShellExecuteW(NULL, NULL, pItem->szPath, NULL, NULL, SW_SHOWNORMAL);
-    if ((INT_PTR)hResult > 32 && GetAdvancedBool(L"Start_TrackProgs", TRUE))
+    if (StartMenu2_Execute(NULL, pItem->szPath) && GetAdvancedBool(L"Start_TrackProgs", TRUE))
         SM2SetLastUsed(SM2_RECENT_LINK_KEY, pItem->szPath);
 }
 
@@ -829,7 +852,7 @@ SM2DoShutdownCmd(HWND hwndOwner, int nCmd)
 static VOID
 SM2OpenPath(LPCWSTR pszPath)
 {
-    ShellExecuteW(NULL, L"open", pszPath, NULL, NULL, SW_SHOWNORMAL);
+    StartMenu2_Execute(L"open", pszPath);
 }
 
 static VOID
@@ -851,7 +874,7 @@ SM2OpenCsidlIdList(int csidl)
     sei.lpIDList = SHCloneSpecialIDList(NULL, csidl, FALSE);
     if (sei.lpIDList)
     {
-        ShellExecuteExW(&sei);
+        SM2ExecuteOnPanel(&sei);
         ILFree((LPITEMIDLIST)sei.lpIDList);
     }
 }
@@ -907,10 +930,10 @@ SM2ExecRightCmd(int nCmd)
         case SM2C_MUSIC:     SM2OpenCsidlFolder(CSIDL_MYMUSIC); break;
         case SM2C_GAMES:     SM2OpenGames(); break;
         case SM2C_COMPUTER:  SM2OpenCsidlIdList(CSIDL_DRIVES); break;
-        case SM2C_CONTROL:   ShellExecuteW(NULL, NULL, L"ms-settings:", NULL, NULL, SW_SHOWNORMAL); break;
-        case SM2C_PRINTERS:  ShellExecuteW(NULL, NULL, L"ms-settings:devices", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_CONTROL:   StartMenu2_Execute(NULL, L"ms-settings:"); break;
+        case SM2C_PRINTERS:  StartMenu2_Execute(NULL, L"ms-settings:devices"); break;
 #ifdef REMOTE_ASSISTANCE
-        case SM2C_ASSIST:    ShellExecuteW(NULL, NULL, L"netassist.exe", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_ASSIST:    StartMenu2_Execute(NULL, L"netassist.exe"); break;
 #endif
     }
 }
@@ -4685,6 +4708,7 @@ HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT 
     LNT_LAUNCHER Launcher = LntLauncherDefault;
     HRESULT hr;
 
+    g_hwndStartPanel = hwndPanel;
     if (!g_pStartMenu2)
         return E_FAIL;
     if (Engine && Engine->ActiveLauncher(&Launcher) != S_OK)

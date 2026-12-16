@@ -2754,6 +2754,32 @@ UserChangeDisplayRearranged(
     return bRearranged;
 }
 
+/* A request for another position alone keeps the mode of the display */
+static VOID
+UserKeepCurrentMode(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _Inout_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdev;
+
+    if (!(pdm->dmFields & DM_POSITION) || (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)))
+        return;
+    ppdev = EngpGetPDEV(pustrDevice);
+    if (ppdev == NULL)
+        return;
+    if (ppdev->pdmwDev != NULL)
+    {
+        pdm->dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
+        pdm->dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
+        if (!(pdm->dmFields & DM_BITSPERPEL))
+            pdm->dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
+        if (!(pdm->dmFields & DM_DISPLAYFREQUENCY))
+            pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+        pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    }
+    PDEVOBJ_vRelease(ppdev);
+}
+
 static
 LONG
 IntChangeDisplaySettings(
@@ -2800,6 +2826,8 @@ IntChangeDisplaySettings(
 
     /* Save original bit count */
     OrigBC = gpsi->BitCount;
+
+    UserKeepCurrentMode(pustrDevice, &dm);
 
     /* Check params */
     if ((dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))

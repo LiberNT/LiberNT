@@ -61,6 +61,7 @@ extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
 extern void func_CrossThreadChildDestroy(void);
 extern void func_CrossThreadWindowPos(void);
+extern void func_DefaultWindowMonitor(void);
 extern void func_DeferWindowPos(void);
 extern void func_DefFrameProc(void);
 extern void func_DefWindowProcNull(void);
@@ -150,6 +151,7 @@ extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
+extern void func_MaximizedMonitor(void);
 extern void func_MaximizedMonitorClip(void);
 extern void func_MenuKeyboardCues(void);
 extern void func_MenuUI(void);
@@ -334,6 +336,7 @@ const struct test winetest_testlist[] =
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
     { "CrossThreadChildDestroy", func_CrossThreadChildDestroy },
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
+    { "DefaultWindowMonitor", func_DefaultWindowMonitor },
     { "DeferWindowPos", func_DeferWindowPos },
     { "DefFrameProc", func_DefFrameProc },
     { "DefWindowProcNull", func_DefWindowProcNull },
@@ -423,6 +426,7 @@ const struct test winetest_testlist[] =
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },
+    { "MaximizedMonitor", func_MaximizedMonitor },
     { "MaximizedMonitorClip", func_MaximizedMonitorClip },
     { "MenuKeyboardCues", func_MenuKeyboardCues },
     { "MenuUI", func_MenuUI },

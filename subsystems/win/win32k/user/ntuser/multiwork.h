@@ -110,3 +110,41 @@ MultiWorkAdaptMaximized(const RECT *Work, const SIZE *Borders, const POINT *Defa
         Position->y = Work->top - Borders->cy;
     }
 }
+
+/* A distance on one monitor in proportion on another, a shrinking one a pixel short as on Windows 11 */
+static __inline LONG
+MultiWorkCarryDistance(LONG Distance, LONG From, LONG To)
+{
+    LONGLONG Change = (LONGLONG)Distance * (To > From ? To - From : From - To);
+
+    if (Distance <= 0)
+        return 0;
+    Change = (Change + From / 2) / From;
+    return To >= From ? (LONG)(Distance + Change) : Distance - (LONG)max(0, Change - 1);
+}
+
+/* The saved place of a window follows it to another monitor; its invisible borders may leave the work area */
+static __inline VOID
+MultiWorkCarryPlace(const RECT *From, const RECT *To, const RECT *ToWork, const SIZE *Borders, RECT *Place)
+{
+    LONG Width = Place->right - Place->left, Height = Place->bottom - Place->top;
+    LONG MaxWidth = ToWork->right - ToWork->left + 2 * Borders->cx, MaxHeight = ToWork->bottom - ToWork->top + Borders->cy;
+
+    if (Width > MaxWidth && Height > MaxHeight)
+    {
+        Place->left = ToWork->left + 1;
+        Place->top = ToWork->top + 1;
+        Place->right = ToWork->right - 1;
+        Place->bottom = ToWork->bottom - 1;
+        return;
+    }
+    Width = min(Width, MaxWidth);
+    Height = min(Height, MaxHeight);
+    Place->left = To->left + MultiWorkCarryDistance(Place->left + Borders->cx - From->left, From->right - From->left,
+                                                    To->right - To->left);
+    Place->left = max(ToWork->left, min(Place->left, ToWork->left + MaxWidth - Width)) - Borders->cx;
+    Place->top = To->top + MultiWorkCarryDistance(Place->top - From->top, From->bottom - From->top, To->bottom - To->top);
+    Place->top = max(ToWork->top, min(Place->top, ToWork->top + MaxHeight - Height));
+    Place->right = Place->left + Width;
+    Place->bottom = Place->top + Height;
+}

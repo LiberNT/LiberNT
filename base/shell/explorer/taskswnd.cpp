@@ -1871,6 +1871,7 @@ public:
         m_DragWnd = NULL;
         InvalidateDragPaint();
         SaveTaskbarPinOrder();
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         pAnim = GetButtonAnim(Index);
         if (pAnim && IsModernTaskbar() && (pt.x || pt.y))
             StartAnim(pAnim, pt.x, pt.y);
@@ -3738,7 +3739,9 @@ public:
             TaskGroup->LaunchInProgress = TRUE;
         CancelTaskPreview();
         HANDLE Process = NULL;
-        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, &Process) : TaskbarPin_LaunchCommand(Command, &Process);
+        HMONITOR Monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, Monitor, &Process)
+                                       : TaskbarPin_LaunchCommand(Command, Monitor, &Process);
 
         // The Run As path can dispatch window creation and unpin messages.
         TaskGroup = FindTaskGroupByKey(Target);
@@ -4173,7 +4176,10 @@ public:
                 }
             }
             if (SUCCEEDED(hr))
+            {
                 SyncTaskbarPins();
+                TaskbarPin_NotifyTaskbars(m_hWnd);
+            }
             else
             {
                 ERR("Taskbar %s failed for %S: %08lx\n", cmd == IDM_JUMP_PIN ? "pin" : "unpin", Target.GetString(), hr);
@@ -5384,6 +5390,7 @@ public:
                 MoveTaskButtonAnimated(TaskGroup->Index, Index);
             SaveTaskbarPinOrder();
         }
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         *pdwEffect = DROPEFFECT_LINK;
         return S_OK;
     }

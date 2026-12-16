@@ -265,6 +265,25 @@ IntClampToLong(LONGLONG Value)
     return (LONG)Value;
 }
 
+/* A window maximized or snapped on another monitor than its saved place takes that place along */
+static VOID
+IntCarrySavedPlace(PWND Wnd)
+{
+    PMONITOR From = UserMonitorFromRect(&Wnd->InternalPos.NormalRect, MONITOR_DEFAULTTONEAREST);
+    PMONITOR To = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    SIZE Borders;
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if ((Wnd->style & WS_CHILD) || From == NULL || To == NULL || From == To)
+        return;
+    ASSERT(!RECTL_bIsEmptyRect(&From->rcMonitor));
+    ASSERT(!RECTL_bIsEmptyRect(&To->rcWork));
+    UserGetWindowBorders(Wnd, Wnd->style, Wnd->ExStyle, &Borders, FALSE);
+    Borders.cx = max(0, Borders.cx - UserGetSystemMetrics(SM_CXBORDER));
+    Borders.cy = max(0, Borders.cy - UserGetSystemMetrics(SM_CYBORDER));
+    MultiWorkCarryPlace(&From->rcMonitor, &To->rcMonitor, &To->rcWork, &Borders, &Wnd->InternalPos.NormalRect);
+}
+
 //
 //  System Command Size and Move
 //
@@ -477,7 +496,10 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     co_IntSnapWindow(pwnd, snapTo);
                     ImeUiUpdatePending = TRUE;
                     if (!wasSnap)
+                    {
                         pwnd->InternalPos.NormalRect = origRect;
+                        IntCarrySavedPlace(pwnd);
+                    }
                 }
                 snap = snapTo;
             }

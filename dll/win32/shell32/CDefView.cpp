@@ -3975,7 +3975,9 @@ HRESULT CDefView::OpenSelectedItems(PCSTR pszVerb)
     if (!pszVerb)
         pszVerb = MAKEINTRESOURCEA(uCommand);
 
-    InvokeContextMenuCommand(pCM, pszVerb, NULL);
+    POINT pt;
+    BOOL bPointer = IsDesktop() && GetCursorPos(&pt);
+    InvokeContextMenuCommand(pCM, pszVerb, bPointer ? &pt : NULL);
 
     return hResult;
 }
