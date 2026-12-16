@@ -107,7 +107,6 @@ add_subdirectory(installservice)
 add_subdirectory(iologmsg)
 add_subdirectory(iphlpapi)
 add_subdirectory(iyuv_32)
-#add_subdirectory(iprtprio) # not built in trunk
 add_subdirectory(itircl)
 add_subdirectory(itss)
 add_subdirectory(jscript)
