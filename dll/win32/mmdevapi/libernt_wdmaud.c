@@ -793,7 +793,8 @@ static void find_path_nodes(const KSMULTIPLE_ITEM *nodes, const KSMULTIPLE_ITEM 
 static HANDLE open_volume_filter(const struct reactos_endpoint_volume_state *state)
 {
     assert(state->path);
-    return CreateFileW(state->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    /* The sandboxed process of a browser may only read the device; its properties need no more */
+    return CreateFileW(state->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
 static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG channel, void *data, ULONG size,
