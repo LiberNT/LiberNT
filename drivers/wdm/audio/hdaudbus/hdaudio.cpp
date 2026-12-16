@@ -346,6 +346,13 @@ HDA_FreeDmaEngine(
 	stream->PdoContext = NULL;
 	WdfInterruptReleaseLock(devData->FdoContext->Interrupt);
 
+	/* The next owner of the engine must not signal the events of this one */
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
+	RtlZeroMemory(stream->registeredEvents, sizeof(stream->registeredEvents));
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
+	/* TODO: drop the callbacks that are still registered */
+
 	WdfDeviceResumeIdle(devData->FdoContext->WdfDevice);
 
 	return STATUS_SUCCESS;
@@ -816,6 +823,8 @@ HDA_RegisterNotificationEvent(
 
 	BOOL registered = FALSE;
 
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
 		if (stream->registeredEvents[i])
 			continue;
@@ -823,6 +832,7 @@ HDA_RegisterNotificationEvent(
 		registered = true;
 		break;
 	}
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
 
 	return registered ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
@@ -846,6 +856,8 @@ HDA_UnregisterNotificationEvent(
 
 	BOOL registered = FALSE;
 
+	KIRQL oldIrql;
+	KeAcquireSpinLock(&stream->eventLock, &oldIrql);
 	for (int i = 0; i < MAX_NOTIF_EVENTS; i++) {
 		if (stream->registeredEvents[i] != NotificationEvent)
 			continue;
@@ -853,6 +865,7 @@ HDA_UnregisterNotificationEvent(
 		registered = true;
 		break;
 	}
+	KeReleaseSpinLock(&stream->eventLock, oldIrql);
 
 	return registered ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
