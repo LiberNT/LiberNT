@@ -636,3 +636,18 @@ DxgkPresentCoreMpoV1Supported(
            HasKmtCheck &&
            HasKmtPresent;
 }
+
+/* A flip scans out its source allocation, so without an explicit source it goes to the one its primary was created for. */
+FORCEINLINE
+ULONG
+DxgkPresentCoreResolveSource(
+    _In_ BOOLEAN Flip,
+    _In_ BOOLEAN Restricted,
+    _In_ ULONG RequestedSourceId,
+    _In_ BOOLEAN SourceIsPrimary,
+    _In_ ULONG PrimarySourceId)
+{
+    if (Restricted)
+        return RequestedSourceId;
+    return Flip && SourceIsPrimary ? PrimarySourceId : 0;
+}
