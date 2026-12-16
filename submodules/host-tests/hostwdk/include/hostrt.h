@@ -27,6 +27,7 @@ BOOLEAN HostTimerSet(PKTIMER Timer);
 ULONG HostRunWorkItems(VOID);
 ULONG HostQueuedWorkItems(VOID);
 VOID HostInitializeIrp(PIRP Irp, USHORT Size, CCHAR StackSize);
+VOID HostUseProcessorBlock(PVOID Pcr);
 
 /* A fault the test expects: the hook runs first and returns TRUE once it made the access valid; otherwise the fault is
    raised as STATUS_ACCESS_VIOLATION to the innermost guarded block */
