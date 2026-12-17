@@ -110,6 +110,7 @@ void TestFaultSmp(void);
 void TestPaging(void);
 void TestSection(void);
 void TestImage(void);
+void TestFixup(void);
 void TestNoExecImage(void);
 void TestVad(void);
 void TestStress(void);

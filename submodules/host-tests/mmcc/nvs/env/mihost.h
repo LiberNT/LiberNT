@@ -21,6 +21,7 @@ typedef void *PVOID;
 typedef const char *PCSTR;
 typedef char CHAR;
 typedef unsigned char UCHAR, BOOLEAN, KIRQL;
+typedef short SHORT;
 typedef unsigned short USHORT;
 typedef unsigned int ULONG;
 typedef int LONG;
@@ -49,6 +50,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
 #define STATUS_CANT_WAIT                 ((NTSTATUS)0xC00000D8)
+#define STATUS_INVALID_IMAGE_FORMAT      ((NTSTATUS)0xC000007B)
 #define STATUS_NOT_SUPPORTED             ((NTSTATUS)0xC00000BB)
 #define STATUS_GUARD_PAGE_VIOLATION      ((NTSTATUS)0x80000001)
 #define STATUS_PARTIAL_COPY              ((NTSTATUS)0x8000000D)
@@ -91,6 +93,9 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define _In_opt_
 #define _Out_opt_
 #define _Inout_opt_
+#define _In_reads_bytes_(x)
+#define _Out_writes_bytes_(x)
+#define _Inout_updates_bytes_(x)
 #define _In_reads_(x)
 #define _Out_writes_(x)
 #define _Inout_updates_(x)
@@ -194,6 +199,7 @@ static inline PVOID MiHostAllocate(SIZE_T Bytes)
 #else
 #define MI_ALLOCATE(b)                  malloc(b)
 #endif
+#define MI_ALLOCATE_PAGED(b)            MI_ALLOCATE(b)
 #define MI_FREE(p)                      free(p)
 #define MI_ATOMIC_ADD32(v, d)           __sync_fetch_and_add((v), (d))
 #define MI_ATOMIC_ADD64(v, d)           __sync_fetch_and_add((v), (d))

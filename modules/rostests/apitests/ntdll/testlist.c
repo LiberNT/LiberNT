@@ -75,6 +75,7 @@ extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_FastFail(void);
+extern void func_ImageRelocation(void);
 extern void func_IoCounters(void);
 extern void func_MemoryAccounting(void);
 extern void func_NtAcceptConnectPort(void);
@@ -435,6 +436,7 @@ const struct test winetest_testlist[] =
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "FastFail",                       func_FastFail },
+    { "ImageRelocation",                func_ImageRelocation },
     { "IoCounters",                     func_IoCounters },
     { "MemoryAccounting",               func_MemoryAccounting },
     { "NtAcceptConnectPort",            func_NtAcceptConnectPort },

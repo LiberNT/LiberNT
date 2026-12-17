@@ -108,6 +108,7 @@ list(APPEND SOURCE
     locale.c
     memmove.c
     memset.c
+    ImageRelocation.c
     IoCounters.c
     MemoryAccounting.c
     NtAcceptConnectPort.c
