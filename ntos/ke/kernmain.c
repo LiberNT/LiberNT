@@ -131,6 +131,7 @@ KiCalloutOnNewStack(
     PVOID OldStackBase;
     PVOID NewStack;
 
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
     ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
 
     NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
@@ -544,13 +545,15 @@ KeExpandKernelStackAndCalloutEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG_PTR Available;
 
-    UNREFERENCED_PARAMETER(Wait);
     UNREFERENCED_PARAMETER(Context);
 
-    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
     if (Size > MAXIMUM_EXPANSION_SIZE)
         return STATUS_INVALID_PARAMETER_3;
+
+    if (Wait && KeGetCurrentIrql() > APC_LEVEL)
+        return STATUS_INVALID_PARAMETER_4;
 
     if (Size == 0)
         return STATUS_INVALID_PARAMETER;
