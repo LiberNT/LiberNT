@@ -25,7 +25,7 @@
 #include <spatialaudioclient.h>
 
 #include "endpoint.h"
-#include "activate.h"
+#include "services.h"
 
 #define OBJECT_RATE 48000
 #define PASSES_PER_SECOND 100

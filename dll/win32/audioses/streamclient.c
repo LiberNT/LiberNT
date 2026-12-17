@@ -22,7 +22,7 @@
 #include <spatialaudioclient.h>
 
 #include "endpoint.h"
-#include "activate.h"
+#include "services.h"
 #include "sessions.h"
 #include "streams.h"
 
@@ -858,22 +858,14 @@ static const IAudioStreamVolumeVtbl volume_vtbl =
     volume_SetAllVolumes, volume_GetAllVolumes
 };
 
-HRESULT AudioClient_Create(GUID *guid, IMMDevice *device, IAudioClient **result)
+HRESULT AudioClient_Create(const struct endpoint *endpoint, IMMDevice *device, IAudioClient **result)
 {
     struct stream_client *client;
-    IMMEndpoint *endpoint;
     HRESULT hr;
 
     *result = NULL;
     if (!(client = calloc(1, sizeof(*client))))
         return E_OUTOFMEMORY;
-    if (FAILED(hr = IMMDevice_QueryInterface(device, &IID_IMMEndpoint, (void **)&endpoint)))
-    {
-        free(client);
-        return hr;
-    }
-    IMMEndpoint_GetDataFlow(endpoint, &client->flow);
-    IMMEndpoint_Release(endpoint);
     client->IAudioClient3_iface.lpVtbl = &client_vtbl;
     client->IAudioRenderClient_iface.lpVtbl = &render_vtbl;
     client->IAudioCaptureClient_iface.lpVtbl = &capture_vtbl;
@@ -882,7 +874,8 @@ HRESULT AudioClient_Create(GUID *guid, IMMDevice *device, IAudioClient **result)
     client->IAudioClockAdjustment_iface.lpVtbl = &adjustment_vtbl;
     client->IAudioStreamVolume_iface.lpVtbl = &volume_vtbl;
     client->references = 1;
-    client->endpoint = *guid;
+    client->endpoint = endpoint->guid;
+    client->flow = endpoint->flow;
     InitializeSRWLock(&client->state_lock);
     InitializeSRWLock(&client->volume_lock);
     if (FAILED(hr = CoCreateFreeThreadedMarshaler((IUnknown *)&client->IAudioClient3_iface, &client->marshaler)))

@@ -24,7 +24,7 @@
 #include <spatialaudioclient.h>
 
 #include "endpoint.h"
-#include "activate.h"
+#include "services.h"
 #include "backend.h"
 #include "volumecurve.h"
 
@@ -396,7 +396,7 @@ static const IAudioEndpointVolumeExVtbl volume_vtbl =
     volume_GetVolumeRangeChannel
 };
 
-HRESULT AudioEndpointVolume_Create(MMDevice *device, IAudioEndpointVolumeEx **result)
+HRESULT AudioEndpointVolume_Create(const struct endpoint *endpoint, IAudioEndpointVolumeEx **result)
 {
     struct endpoint_volume *volume;
     HRESULT hr;
@@ -407,12 +407,12 @@ HRESULT AudioEndpointVolume_Create(MMDevice *device, IAudioEndpointVolumeEx **re
     volume->IAudioEndpointVolumeEx_iface.lpVtbl = &volume_vtbl;
     volume->references = 1;
     InitializeSRWLock(&volume->lock);
-    if (FAILED(hr = reactos_endpoint_volume_initialize(&device->devguid, &volume->state)))
+    if (FAILED(hr = reactos_endpoint_volume_initialize(&endpoint->guid, &volume->state)))
     {
         free(volume);
         return hr;
     }
-    if (FAILED(hr = reactos_volume_notify_open(&device->devguid, &volume->notify)))
+    if (FAILED(hr = reactos_volume_notify_open(&endpoint->guid, &volume->notify)))
     {
         reactos_endpoint_volume_release(&volume->state);
         free(volume);

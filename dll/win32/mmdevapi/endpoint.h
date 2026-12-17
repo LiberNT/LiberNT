@@ -10,6 +10,8 @@
 /* "{0.0.0.00000000}." or "{0.0.1.00000000}.", a GUID in braces and the terminator */
 #define ENDPOINT_ID_LENGTH 56
 
+#define ENDPOINTS_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio"
+
 struct endpoint
 {
     GUID guid;
@@ -33,27 +35,38 @@ struct endpoint_state
     DWORD state;
 };
 
-/* builder.c: which endpoints there are */
+/* endpointkey.c */
 void endpoint_format_id(const struct endpoint *endpoint, WCHAR id[ENDPOINT_ID_LENGTH]);
 BOOL endpoint_parse_id(const WCHAR *id, struct endpoint *endpoint);
 HRESULT endpoint_open_key(const struct endpoint *endpoint, const WCHAR *subkey, REGSAM access, HKEY *key);
+HKEY endpoint_create_key(const struct endpoint *endpoint, const WCHAR *subkey);
+void endpoint_guid_from_device(EDataFlow flow, const char *id, GUID *guid);
+BOOL endpoint_device_guid(EDataFlow flow, DWORD index, GUID *guid);
+BOOL endpoint_find_device(const GUID *guid, EDataFlow *flow, DWORD *index);
+
+/* builder.c: which endpoints there are */
 void endpoints_refresh(void);
 HRESULT endpoints_list(struct endpoint_state **list, UINT *count);
 DWORD endpoint_get_state(const struct endpoint *endpoint);
 BOOL endpoint_exists(const struct endpoint *endpoint);
 BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint);
-void endpoint_guid_from_device(EDataFlow flow, const char *id, GUID *guid);
-BOOL endpoint_find_device(const GUID *guid, EDataFlow *flow, DWORD *index);
 
-/* propertystore.c */
+/* devicechanges.c */
+struct device_watch;
+HRESULT device_watch_open(HANDLE changed, struct device_watch **watch);
+void device_watch_close(struct device_watch *watch);
+
+/* propertyvalue.c */
 extern const PROPERTYKEY key_description;
 extern const PROPERTYKEY key_friendly_name;
 extern const PROPERTYKEY key_interface_name;
 extern const PROPERTYKEY key_adapter_name;
 extern const PROPERTYKEY key_device_path;
-HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **store);
 HRESULT property_read(HKEY key, const PROPERTYKEY *property, PROPVARIANT *value);
 HRESULT property_write(HKEY key, const PROPERTYKEY *property, const PROPVARIANT *value);
+
+/* propertystore.c */
+HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **store);
 
 /* device.c */
 HRESULT device_create(const struct endpoint *endpoint, IMMDevice **device);

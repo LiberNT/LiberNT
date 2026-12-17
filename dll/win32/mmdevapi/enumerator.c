@@ -63,8 +63,6 @@ struct notification
     const WCHAR *id;
 };
 
-extern HRESULT reactos_wait_endpoint_change(void);
-
 static SRWLOCK clients_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE call_done = CONDITION_VARIABLE_INIT;
 static struct registration *clients;
@@ -255,19 +253,13 @@ static void report_defaults(const struct defaults *old_defaults, const struct de
     }
 }
 
-static DWORD WINAPI wait_for_devices(void *context)
-{
-    while (SUCCEEDED(reactos_wait_endpoint_change()))
-        SetEvent(devices_changed);
-    return 0;
-}
-
 static DWORD WINAPI report_changes(void *context)
 {
     struct endpoint_state *old_list = NULL, *new_list;
     struct defaults old_defaults, new_defaults;
     UINT old_count = 0, new_count, waits = 1;
     HANDLE events[2] = { devices_changed };
+    struct device_watch *watch, *next;
     HKEY key = NULL;
 
     if (!RegCreateKeyExW(HKEY_CURRENT_USER, PREFERRED_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &key, NULL) &&
@@ -275,6 +267,8 @@ static DWORD WINAPI report_changes(void *context)
         waits = 2;
     if (waits == 2 && RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, events[1], TRUE))
         waits = 1;
+    device_watch_open(devices_changed, &watch);
+    endpoints_refresh();
     endpoints_list(&old_list, &old_count);
     get_defaults(&old_defaults);
     SetEvent((HANDLE)context);
@@ -283,6 +277,12 @@ static DWORD WINAPI report_changes(void *context)
     {
         if (waits == 2 && RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, events[1], TRUE))
             waits = 1;
+        /* The old watch ends after the new one began, and both before the look at the devices */
+        if (SUCCEEDED(device_watch_open(devices_changed, &next)))
+        {
+            device_watch_close(watch);
+            watch = next;
+        }
         endpoints_refresh();
         if (FAILED(endpoints_list(&new_list, &new_count)))
             continue;
@@ -294,10 +294,11 @@ static DWORD WINAPI report_changes(void *context)
         old_count = new_count;
         old_defaults = new_defaults;
     }
+    device_watch_close(watch);
     return 0;
 }
 
-/* The threads stay for the life of the process, so the library does too */
+/* The thread stays for the life of the process, so the library does too */
 static BOOL CALLBACK start_watch(INIT_ONCE *once, void *parameter, void **context)
 {
     HANDLE ready, thread;
@@ -319,8 +320,6 @@ static BOOL CALLBACK start_watch(INIT_ONCE *once, void *parameter, void **contex
     WaitForSingleObject(ready, INFINITE);
     CloseHandle(ready);
     CloseHandle(thread);
-    if ((thread = CreateThread(NULL, 0, wait_for_devices, NULL, 0, NULL)))
-        CloseHandle(thread);
     return TRUE;
 }
 

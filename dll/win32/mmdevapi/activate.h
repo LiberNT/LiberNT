@@ -7,11 +7,9 @@
 
 #pragma once
 
-HRESULT AudioClient_Create(GUID *guid, IMMDevice *device, IAudioClient **client);
-HRESULT AudioEndpointVolume_Create(MMDevice *device, IAudioEndpointVolumeEx **volume);
-HRESULT AudioEndpointMeter_Create(IMMDevice *device, void **meter);
-HRESULT AudioSessionManager_Create(IMMDevice *device, IAudioSessionManager2 **manager);
-HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **client);
+/* "Microsoft.Audio.AudioClient Binder", a class of audioses.dll with IMMDeviceActivator */
+static const CLSID CLSID_AudioClientBinder = { 0x41fccc3a, 0x1fa1, 0x4949, { 0x95, 0x3a, 0x6e, 0xe6, 0x1c, 0x46, 0xa4, 0xd1 } };
+
 HRESULT reactos_device_topology_create(MMDevice *device, IDeviceTopology **topology);
 HRESULT reactos_filter_device_get(const WCHAR *id, IMMDevice **device);
 

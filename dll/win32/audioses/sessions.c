@@ -25,7 +25,7 @@
 #include <spatialaudioclient.h>
 
 #include "endpoint.h"
-#include "activate.h"
+#include "services.h"
 #include "backend.h"
 #include "sessions.h"
 

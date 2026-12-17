@@ -18,10 +18,7 @@
 #include <propsys.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <audiopolicy.h>
-#include <endpointvolume.h>
 #include <devicetopology.h>
-#include <spatialaudioclient.h>
 #include <dsound.h>
 #include <strmif.h>
 #include <uuids.h>
@@ -151,12 +148,38 @@ static HRESULT activate_filter(MMDevice *device, void **object)
     return S_OK;
 }
 
+static INIT_ONCE activator_once = INIT_ONCE_STATIC_INIT;
+static IMMDeviceActivator *activator;
+
+/* audioses.dll has the streams, the sessions and the volume of an endpoint */
+static BOOL CALLBACK load_activator(INIT_ONCE *once, void *parameter, void **context)
+{
+    HRESULT (WINAPI *get_class_object)(REFCLSID, REFIID, void **);
+    HMODULE module = LoadLibraryExW(L"audioses.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    IClassFactory *factory;
+    HRESULT hr;
+
+    if (!module)
+        return FALSE;
+    if ((get_class_object = (void *)GetProcAddress(module, "DllGetClassObject")))
+    {
+        if (SUCCEEDED(hr = get_class_object(&CLSID_AudioClientBinder, &IID_IClassFactory, (void **)&factory)))
+        {
+            hr = IClassFactory_CreateInstance(factory, NULL, &IID_IMMDeviceActivator, (void **)&activator);
+            IClassFactory_Release(factory);
+        }
+        if (SUCCEEDED(hr))
+            return TRUE;
+        SetLastError(ERROR_PROC_NOT_FOUND);
+    }
+    FreeLibrary(module);
+    return FALSE;
+}
+
 static HRESULT WINAPI device_Activate(IMMDevice *iface, REFIID iid, DWORD context, PROPVARIANT *params, void **object)
 {
     MMDevice *device = device_from_interface(iface);
     struct endpoint endpoint = get_endpoint(device);
-    IUnknown *created = NULL;
-    HRESULT hr;
 
     if (!object)
         return E_POINTER;
@@ -181,26 +204,9 @@ static HRESULT WINAPI device_Activate(IMMDevice *iface, REFIID iid, DWORD contex
 
     if (endpoint_get_state(&endpoint) != DEVICE_STATE_ACTIVE)
         return AUDCLNT_E_DEVICE_INVALIDATED;
-    if (IsEqualIID(iid, &IID_IAudioClient) || IsEqualIID(iid, &IID_IAudioClient2) || IsEqualIID(iid, &IID_IAudioClient3))
-        /* TODO: process loopback, AUDIOCLIENT_ACTIVATION_PARAMS */
-        hr = AudioClient_Create(&device->devguid, iface, (IAudioClient **)&created);
-    else if (IsEqualIID(iid, &IID_IAudioEndpointVolume) || IsEqualIID(iid, &IID_IAudioEndpointVolumeEx))
-        hr = params && params->vt != VT_EMPTY ? E_INVALIDARG :
-             AudioEndpointVolume_Create(device, (IAudioEndpointVolumeEx **)&created);
-    else if (IsEqualIID(iid, &IID_IAudioMeterInformation))
-        hr = params && params->vt != VT_EMPTY ? E_INVALIDARG : AudioEndpointMeter_Create(iface, (void **)&created);
-    else if (IsEqualIID(iid, &IID_IAudioSessionManager) || IsEqualIID(iid, &IID_IAudioSessionManager2))
-        hr = params && params->vt != VT_EMPTY ? E_INVALIDARG :
-             AudioSessionManager_Create(iface, (IAudioSessionManager2 **)&created);
-    else if (IsEqualIID(iid, &IID_ISpatialAudioClient))
-        hr = SpatialAudioClient_Create(iface, (ISpatialAudioClient **)&created);
-    else
-        return E_NOINTERFACE;
-    if (FAILED(hr))
-        return hr;
-    hr = IUnknown_QueryInterface(created, iid, object);
-    IUnknown_Release(created);
-    return hr;
+    if (!InitOnceExecuteOnce(&activator_once, load_activator, NULL, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return IMMDeviceActivator_Activate(activator, iid, iface, params, object);
 }
 
 static HRESULT WINAPI device_OpenPropertyStore(IMMDevice *iface, DWORD access, IPropertyStore **store)
