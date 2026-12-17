@@ -346,7 +346,6 @@ BEGIN
     IDS_REG_DONE "Done"
     IDS_REG_REGHIVEUPDATE "Updating registry hives"
     IDS_REG_IMPORTFILE "Importing %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Updating display registry settings"
     IDS_REG_LOCALESETTINGSUPDATE "Updating locale settings"
     IDS_REG_ADDKBLAYOUTS "Adding keyboard layouts"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Updating keyboard layout settings"

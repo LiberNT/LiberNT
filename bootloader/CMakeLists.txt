@@ -5,10 +5,6 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    return()
-endif()
-
 if(KDBG AND NOT _WINKD_)
     set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
 endif()

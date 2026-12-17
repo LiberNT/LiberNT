@@ -119,14 +119,23 @@ TestGetVolumeInformationW(VOID)
 static VOID
 TestSecurityFlag(VOID)
 {
-    WCHAR System[MAX_PATH], FileSystem[MAX_PATH + 1];
+    WCHAR System[MAX_PATH], Root[MAX_PATH], FileSystem[MAX_PATH + 1];
     DWORD Flags = 0;
+    UINT Length;
     BOOL Ret;
 
-    GetSystemDirectoryW(System, ARRAYSIZE(System));
-    System[3] = UNICODE_NULL;
-    Ret = GetVolumeInformationW(System, NULL, 0, NULL, NULL, &Flags, FileSystem, ARRAYSIZE(FileSystem));
+    Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
+    ok(Length != 0 && Length < ARRAYSIZE(System), "GetSystemDirectoryW returned %u: %ld\n", Length, GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(System))
+        return;
+    Ret = GetVolumePathNameW(System, Root, ARRAYSIZE(Root));
+    ok(Ret != FALSE, "GetVolumePathNameW failed: %ld\n", GetLastError());
+    if (!Ret)
+        return;
+    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, &Flags, FileSystem, ARRAYSIZE(FileSystem));
     ok(Ret != FALSE, "GetVolumeInformationW failed: %ld\n", GetLastError());
+    if (!Ret)
+        return;
     if (wcscmp(FileSystem, L"NTFS"))
     {
         skip("the system volume is %ls\n", FileSystem);
