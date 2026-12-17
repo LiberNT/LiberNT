@@ -4,3 +4,8 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 find_program(HOST_TEST_CXX NAMES c++ g++ clang++)
+
+enable_language(CXX)
+
+host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT explorer
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
