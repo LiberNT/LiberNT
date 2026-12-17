@@ -35,7 +35,7 @@ BOOLEAN MiHostFailPagingMdlAllocation;
 VOID
 KeInitializeEvent(KEVENT *Event, ULONG Type, BOOLEAN State)
 {
-    CHECK(Type == NotificationEvent);
+    CHECK(Type == NotificationEvent || Type == SynchronizationEvent);
     Event->State = State;
     Event->Context = NULL;
 }
