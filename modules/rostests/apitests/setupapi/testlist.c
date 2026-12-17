@@ -7,6 +7,7 @@ extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
 extern void func_ClassInstallParams(void);
 extern void func_CM_Set_DevNode_Registry_Property(void);
+extern void func_CopyFilesRenameList(void);
 extern void func_NewClassInstall(void);
 extern void func_devclass(void);
 extern void func_DeviceClassName(void);
@@ -25,6 +26,7 @@ extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
 extern void func_DriverFilesNeedsSection(void);
 extern void func_DriverInfoDetailIds(void);
+extern void func_DriverPackageIncludes(void);
 extern void func_DriverPackageSignerScore(void);
 extern void func_DriverStoreDestination(void);
 extern void func_DevicePdoName(void);
@@ -71,6 +73,7 @@ extern void func_SysButtonDevices(void);
 extern void func_UsbHubInformation(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
+extern void func_WineFakeDlls(void);
 
 extern void func_ClassPropertyAndLog(void);
 const struct test winetest_testlist[] =
@@ -80,6 +83,7 @@ const struct test winetest_testlist[] =
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
     { "ClassInstallParams", func_ClassInstallParams },
     { "CM_Set_DevNode_Registry_Property", func_CM_Set_DevNode_Registry_Property },
+    { "CopyFilesRenameList", func_CopyFilesRenameList },
     { "NewClassInstall", func_NewClassInstall },
     { "devclass", func_devclass },
     { "DeviceClassName", func_DeviceClassName },
@@ -98,6 +102,7 @@ const struct test winetest_testlist[] =
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
     { "DriverFilesNeedsSection", func_DriverFilesNeedsSection },
     { "DriverInfoDetailIds", func_DriverInfoDetailIds },
+    { "DriverPackageIncludes", func_DriverPackageIncludes },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
     { "DriverStoreDestination", func_DriverStoreDestination },
     { "DevicePdoName", func_DevicePdoName },
@@ -144,6 +149,7 @@ const struct test winetest_testlist[] =
     { "UsbHubInformation", func_UsbHubInformation },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
+    { "WineFakeDlls", func_WineFakeDlls },
     { "ClassPropertyAndLog", func_ClassPropertyAndLog },
     { 0, 0 }
 };

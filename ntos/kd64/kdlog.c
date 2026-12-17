@@ -33,7 +33,6 @@ static CHAR KdpBootLogName[128];
 CHAR KdpBootLogPath[128];
 static BOOLEAN KdpBootLogThreadStarted;
 static CHAR KdpBootLogFallbackName[128];
-static CHAR KdpBootLogDirectory[128];
 static NTSTATUS KdpBootLogLastStatus;
 static ULONG KdpBootLogWaitPolls;
 static BOOLEAN KdpBootLogListed;
@@ -51,6 +50,7 @@ static PUCHAR KdpBootLogCrashBuffer;
 static ROS_STORAGE_DUMP_INTERFACE KdpBootLogStorage;
 static BOOLEAN KdpBootLogStorageReady;
 static BOOLEAN KdpBootLogStoragePrepared;
+static NTSTATUS KdpBootLogStorageFailure;
 static KEVENT KdpBootLogWake;
 static KEVENT KdpBootLogStopped;
 static volatile BOOLEAN KdpBootLogStopping;
@@ -486,6 +486,16 @@ static NTSTATUS KdpBootLogTranslate(_In_ PRETRIEVAL_POINTERS_BUFFER Extents, _In
     return STATUS_END_OF_FILE;
 }
 
+static NTSTATUS KdpBootLogDropStorage(_In_ PCSTR Step, _In_ NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    ASSERT(NT_SUCCESS(KdpBootLogStorageFailure));
+
+    KdpBootLogStorageFailure = Status;
+    DbgPrint("KD: Boot log %s could not be %s at the crash (0x%08lx), the debugger does not try again\n", KdpBootLogName, Step, Status);
+    return Status;
+}
+
 NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Storage, _In_opt_ PFILE_OBJECT DumpFileObject)
 {
     PKDP_BOOT_LOG_STATE State;
@@ -501,21 +511,25 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
     ULONG Done;
     ULONG Chunk;
     NTSTATUS Status;
+    BOOLEAN Own;
 
     State = KdpBootLogPublished;
     if (State == NULL)
         return STATUS_NOT_FOUND;
 
-    if (Storage == NULL)
+    Own = (Storage == NULL);
+    if (Own)
     {
         if (!KdpBootLogStorageReady)
             return STATUS_NOT_SUPPORTED;
+        if (!NT_SUCCESS(KdpBootLogStorageFailure))
+            return KdpBootLogStorageFailure;
         Storage = &KdpBootLogStorage;
         if (!KdpBootLogStoragePrepared)
         {
             Status = Storage->Prepare(Storage->Context);
             if (!NT_SUCCESS(Status))
-                return Status;
+                return KdpBootLogDropStorage("prepared", Status);
             KdpBootLogStoragePrepared = TRUE;
         }
     }
@@ -555,10 +569,14 @@ NTSTATUS NTAPI KdpWriteBootLogAtCrash(_In_opt_ PROS_STORAGE_DUMP_INTERFACE Stora
         PhysicalAddress = MmGetPhysicalAddress(KdpBootLogCrashBuffer + Done);
         Status = Storage->WriteRoutine(Storage->Context, DiskByteOffset, PhysicalAddress, Chunk);
         if (!NT_SUCCESS(Status))
-            return Status;
+            return Own ? KdpBootLogDropStorage("written", Status) : Status;
     }
 
-    return Storage->Flush(Storage->Context);
+    Status = Storage->Flush(Storage->Context);
+    if (!NT_SUCCESS(Status) && Own)
+        return KdpBootLogDropStorage("flushed", Status);
+
+    return Status;
 }
 
 VOID NTAPI KdShutdownBootLog(VOID)
@@ -713,78 +731,6 @@ static NTSTATUS KdpBootLogOpen(VOID)
     return STATUS_SUCCESS;
 }
 
-static VOID KdpBootLogCreateDirectory(VOID)
-{
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    ANSI_STRING AnsiName;
-    UNICODE_STRING DirectoryName;
-    IO_STATUS_BLOCK IoStatus;
-    HANDLE Handle;
-    NTSTATUS Status;
-
-    RtlInitAnsiString(&AnsiName, KdpBootLogDirectory);
-    Status = RtlAnsiStringToUnicodeString(&DirectoryName, &AnsiName, TRUE);
-    if (!NT_SUCCESS(Status))
-        return;
-
-    InitializeObjectAttributes(&ObjectAttributes, &DirectoryName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateFile(&Handle, FILE_LIST_DIRECTORY | SYNCHRONIZE, &ObjectAttributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
-    if (NT_SUCCESS(Status))
-        ZwClose(Handle);
-    RtlFreeUnicodeString(&DirectoryName);
-}
-
-/*
- * The log lives under the system root the loader named, which an installation
- * can put somewhere other than \Windows.
- */
-static BOOLEAN KdpBootLogBuildDirectory(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
-{
-    CHAR RootPath[sizeof(KdpBootLogDirectory)];
-    PCHAR BootPath;
-    size_t Length;
-
-    KdpBootLogDirectory[0] = ANSI_NULL;
-    BootPath = LoaderBlock->NtBootPathName;
-    if ((BootPath == NULL) || (BootPath[0] == ANSI_NULL))
-        BootPath = "\\Windows\\";
-
-    RootPath[0] = ANSI_NULL;
-    if (!NT_SUCCESS(RtlStringCbPrintfA(RootPath, sizeof(RootPath), "\\ArcName\\%s%s",
-                                       LoaderBlock->ArcBootDeviceName, BootPath)))
-    {
-        return FALSE;
-    }
-
-    if (!NT_SUCCESS(RtlStringCbLengthA(RootPath, sizeof(RootPath), &Length)))
-        return FALSE;
-
-    /* Neither the ArcName path nor the boot path keeps a trailing separator. */
-    while ((Length != 0) && (RootPath[Length - 1] == '\\'))
-        RootPath[--Length] = ANSI_NULL;
-
-    return NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogDirectory, sizeof(KdpBootLogDirectory),
-                                         "%s\\Logs", RootPath));
-}
-
-static NTSTATUS KdpBootLogOpenDefault(VOID)
-{
-    NTSTATUS Status;
-
-    Status = KdpBootLogOpen();
-    if (NT_SUCCESS(Status))
-        return Status;
-
-    KdpBootLogCreateDirectory();
-    Status = KdpBootLogOpen();
-    if (NT_SUCCESS(Status))
-        return Status;
-
-    DPRINT1("KD: Boot log %s not opened (0x%08lx), using %s\n", KdpBootLogName, Status, KdpBootLogFallbackName);
-    RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
-    return KdpBootLogOpen();
-}
-
 VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     HANDLE ThreadHandle;
@@ -797,24 +743,12 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
         DPRINT1("KD: The boot device name %s leaves no room for the log path, the boot log is not started\n", LoaderBlock->ArcBootDeviceName);
         return;
     }
-    if (!KdpBootLogBuildDirectory(LoaderBlock))
-        DPRINT1("KD: The boot path leaves no room for the log directory, the log stays at %s\n", KdpBootLogFallbackName);
     if (KdpBootLogPath[0])
-    {
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
-        Status = KdpBootLogOpen();
-    }
-    else if ((KdpBootLogDirectory[0] != ANSI_NULL) &&
-             NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogName, sizeof(KdpBootLogName), "%s\\lastboot.log", KdpBootLogDirectory)))
-    {
-        Status = KdpBootLogOpenDefault();
-    }
     else
-    {
-        DPRINT1("KD: The full log path leaves no room in %lu bytes, the log stays at %s\n", (ULONG)sizeof(KdpBootLogName), KdpBootLogFallbackName);
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogFallbackName);
-        Status = KdpBootLogOpen();
-    }
+
+    Status = KdpBootLogOpen();
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("KD: Boot log %s not opened (0x%08lx)%s\n", KdpBootLogName, Status,

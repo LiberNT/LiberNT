@@ -767,18 +767,14 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
 static NTSTATUS
 IntCompositionQueryOutputSource(
     _In_ PWND Window,
+    _In_ PCWSTR Device,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
     PMONITOR Monitor;
     PPDEVOBJ ppdev;
-    RECTL Rect;
 
-    Rect.left = Window->rcWindow.left;
-    Rect.top = Window->rcWindow.top;
-    Rect.right = Window->rcWindow.right;
-    Rect.bottom = Window->rcWindow.bottom;
-    Monitor = UserMonitorFromRect(&Rect, MONITOR_DEFAULTTOPRIMARY);
+    Monitor = UserMonitorFromDevice(Device, &Window->rcWindow);
     if (Monitor == NULL || Monitor->hDev == NULL)
         return STATUS_NOT_FOUND;
     ppdev = (PPDEVOBJ)Monitor->hDev;
@@ -819,7 +815,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
         return STATUS_INTEGER_OVERFLOW;
 
     RtlZeroMemory(&Owner, sizeof(Owner));
-    Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    Status = IntCompositionQueryOutputSource(Window, Request->Device, &Owner.AdapterLuid, &Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -1891,6 +1887,82 @@ IntCompositionExpandVirtualClientDamage(_In_ const WND_REDIRECT *Redirect,
     RECTL_bUnionRect(Bounds, Bounds, &Scaled);
 }
 
+static PSURFACE
+IntCompositionCreateDisplayBitmap(_In_ PPDEVOBJ ppdev, _In_ LONG cx, _In_ LONG cy,
+                                  _In_ ULONG Stride, _In_ ULONG Bytes,
+                                  _Out_ HBITMAP *phbmp, _Out_ PULONG pGlobalShare)
+{
+    SIZEL Size = {cx, cy};
+    HANDLE SharedSurface = NULL;
+    HBITMAP hbmp;
+    PSURFACE psurf;
+
+    if (ppdev->DriverFunctions.CreateDeviceBitmapEx == NULL)
+        return NULL;
+
+    hbmp = ppdev->DriverFunctions.CreateDeviceBitmapEx(
+        ppdev->dhpdev, Size, BMF_32BPP, CDBEX_REDIRECTION, NULL,
+        DWM_DX_FORMAT_B8G8R8A8_UNORM,
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+        0,
+#endif
+        &SharedSurface);
+    if (hbmp == NULL)
+        return NULL;
+    if (SharedSurface != NULL)
+    {
+        psurf = SURFACE_ShareLockSurface(hbmp);
+        if (psurf != NULL && psurf->SurfObj.pvScan0 != NULL &&
+            psurf->SurfObj.lDelta >= (LONG)Stride &&
+            psurf->SurfObj.cjBits >= Bytes)
+        {
+            *phbmp = hbmp;
+            *pGlobalShare = (ULONG)(ULONG_PTR)SharedSurface;
+            return psurf;
+        }
+        if (psurf != NULL)
+            SURFACE_ShareUnlockSurface(psurf);
+    }
+    EngDeleteSurface((HSURF)hbmp);
+    return NULL;
+}
+
+/* The combined driver of several displays creates no shared bitmaps; the driver of the main display does, or that
+ * of another display when the main one has no GPU. */
+static PSURFACE
+IntCompositionCreateDeviceBitmap(_In_ LONG cx, _In_ LONG cy,
+                                 _In_ ULONG Stride, _In_ ULONG Bytes,
+                                 _Out_ HBITMAP *phbmp, _Out_ PULONG pGlobalShare)
+{
+    PPDEVOBJ ppdev = IntCompositionReferenceDevice();
+    PPDEVOBJ ppdevMain, ppdevDisplay;
+    PSURFACE psurf = NULL;
+    ULONG i;
+
+    ASSERT(UserIsEntered());
+    if (ppdev == NULL)
+        return NULL;
+    if (gpmdev == NULL || ppdev != gpmdev->ppdevGlobal ||
+        ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
+    {
+        psurf = IntCompositionCreateDisplayBitmap(ppdev, cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+    }
+    else
+    {
+        ppdevMain = MultiPrimaryDisplay(gpmdev);
+        ASSERT(ppdevMain != NULL);
+        for (i = 0; psurf == NULL && i <= gpmdev->cDev; i++)
+        {
+            ppdevDisplay = i == 0 ? ppdevMain : gpmdev->dev[i - 1].ppdev;
+            if ((i != 0 && ppdevDisplay == ppdevMain) || (ppdevDisplay->flFlags & PDEV_DISABLED))
+                continue;
+            psurf = IntCompositionCreateDisplayBitmap(ppdevDisplay, cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+        }
+    }
+    IntCompositionDereferenceDevice(ppdev);
+    return psurf;
+}
+
 /* FRONT buffer over a pageable section: win32k keeps a system-space view the
  * GDI surface wraps; dwm maps the same section read-only in user space and
  * composes straight from it — no per-frame pixel copies out of the kernel. */
@@ -1912,7 +1984,6 @@ IntCompositionCreateSharedBuffer(_In_ LONG cx, _In_ LONG cy,
     HBITMAP hbmp;
     ULONG Stride, Bytes;
     NTSTATUS Status;
-    PPDEVOBJ ppdev;
 
     *phbmp = NULL;
     *ppSection = NULL;
@@ -1923,44 +1994,11 @@ IntCompositionCreateSharedBuffer(_In_ LONG cx, _In_ LONG cy,
     if (!IntCompositionGetBufferSize(cx, cy, &Stride, &Bytes))
         return NULL;
 
-    ppdev = IntCompositionReferenceDevice();
-    if (DeviceBacked && ppdev != NULL &&
-        ppdev->DriverFunctions.CreateDeviceBitmapEx != NULL)
+    if (DeviceBacked)
     {
-        SIZEL Size = {cx, cy};
-        HANDLE SharedSurface = NULL;
-
-        hbmp = ppdev->DriverFunctions.CreateDeviceBitmapEx(
-            ppdev->dhpdev, Size, BMF_32BPP, CDBEX_REDIRECTION, NULL,
-            DWM_DX_FORMAT_B8G8R8A8_UNORM,
-#if (NTDDI_VERSION >= NTDDI_WIN8)
-            0,
-#endif
-            &SharedSurface);
-        IntCompositionDereferenceDevice(ppdev);
-        if (hbmp != NULL && SharedSurface != NULL)
-        {
-            psurf = SURFACE_ShareLockSurface(hbmp);
-            if (psurf != NULL && psurf->SurfObj.pvScan0 != NULL &&
-                psurf->SurfObj.lDelta >= (LONG)Stride &&
-                psurf->SurfObj.cjBits >= Bytes)
-            {
-                *phbmp = hbmp;
-                *pGlobalShare = (ULONG)(ULONG_PTR)SharedSurface;
-                return psurf;
-            }
-            if (psurf != NULL)
-                SURFACE_ShareUnlockSurface(psurf);
-            EngDeleteSurface((HSURF)hbmp);
-        }
-        else if (hbmp != NULL)
-        {
-            EngDeleteSurface((HSURF)hbmp);
-        }
-    }
-    else
-    {
-        IntCompositionDereferenceDevice(ppdev);
+        psurf = IntCompositionCreateDeviceBitmap(cx, cy, Stride, Bytes, phbmp, pGlobalShare);
+        if (psurf != NULL)
+            return psurf;
     }
 
     liSize.QuadPart = Bytes;
@@ -5325,6 +5363,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (UserGetDesktopWindow() != NULL && AtomDwmCloseTransitionProgress != 0)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
+    Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
@@ -5597,6 +5636,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
     {
         return STATUS_ACCESS_DENIED;
     }
+    Request.Device[ARRAYSIZE(Request.Device) - 1] = UNICODE_NULL;
     if (Request.Output >= DWM_MAX_GPU_OUTPUTS)
         return STATUS_INVALID_PARAMETER;
     if (Request.Window == 0)
@@ -5974,6 +6014,13 @@ IntCompositionIssueGdiUpdate(
         Entry->Redirect.GdiPublishedUpdateId !=
         Entry->Redirect.GdiIssuedUpdateId)
     {
+        /* Nothing was sent for this frame, or its present was refused: Windows 11 returns the same frame */
+        if (Entry->Redirect.GdiAdmittedUpdateId != Entry->Redirect.GdiIssuedUpdateId)
+        {
+            ASSERT(Entry->Redirect.GdiAdmittedUpdateId < Entry->Redirect.GdiIssuedUpdateId);
+            *UpdateId = Entry->Redirect.GdiIssuedUpdateId;
+            return STATUS_SUCCESS;
+        }
         return STATUS_DEVICE_BUSY;
     }
 
@@ -6002,7 +6049,6 @@ IntCompositionCancelGdiUpdate(
     }
     if (Entry->Redirect.GdiAdmittedUpdateId == UpdateId)
         return STATUS_DEVICE_BUSY;
-    Entry->Redirect.GdiConsumedUpdateId = UpdateId;
     return STATUS_SUCCESS;
 }
 
@@ -6541,7 +6587,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         case DWM_DX_SURFACE_UPDATE_GDI:
         {
             PPDEVOBJ ppdev;
-            RECT DirtyRect;
+            RECTL SurfaceBounds = {0, 0, Entry->Redirect.cx, Entry->Redirect.cy};
+            RECTL Dirty;
 
             if (IntCompositionHasNoRedirectionBitmap(TopWnd))
                 return STATUS_NOT_SUPPORTED;
@@ -6549,40 +6596,34 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Request.UpdateId != Entry->Redirect.GdiIssuedUpdateId ||
                 Request.UpdateId <= Entry->Redirect.GdiConsumedUpdateId ||
                 Entry->Redirect.GdiAdmittedUpdateId == Request.UpdateId ||
-                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId ||
-                Request.UpdateRect.left < Entry->Redirect.rcClient.left ||
-                Request.UpdateRect.top < Entry->Redirect.rcClient.top ||
-                Request.UpdateRect.right > Entry->Redirect.rcClient.right ||
-                Request.UpdateRect.bottom > Entry->Redirect.rcClient.bottom ||
-                Request.UpdateRect.left >= Request.UpdateRect.right ||
-                Request.UpdateRect.top >= Request.UpdateRect.bottom)
+                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId)
             {
                 return STATUS_INVALID_PARAMETER;
             }
-            DirtyRect.left = Request.UpdateRect.left;
-            DirtyRect.top = Request.UpdateRect.top;
-            DirtyRect.right = Request.UpdateRect.right;
-            DirtyRect.bottom = Request.UpdateRect.bottom;
-            if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
-                                                  &DirtyRect, 1, NULL, 0))
+            /* Windows 11 accepts every rectangle, also an empty one or one outside the window */
+            if (RECTL_bIntersectRect(&Dirty, &Request.UpdateRect, &SurfaceBounds))
             {
-                return STATUS_UNSUCCESSFUL;
+                if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
+                                                      (const RECT *)&Dirty, 1, NULL, 0))
+                {
+                    return STATUS_UNSUCCESSFUL;
+                }
+                ppdev = IntCompositionLockDevice();
+                if (ppdev == NULL)
+                    return STATUS_DEVICE_NOT_READY;
+                IntCompositionDamageBacking(Entry->Redirect.psurf, &Dirty);
+                IntCompositionUnlockDevice(ppdev);
+                InterlockedExchange(&Entry->BackingDrawn, TRUE);
+                if (Dirty.left <= Entry->Redirect.rcClient.left &&
+                    Dirty.top <= Entry->Redirect.rcClient.top &&
+                    Dirty.right >= Entry->Redirect.rcClient.right &&
+                    Dirty.bottom >= Entry->Redirect.rcClient.bottom)
+                {
+                    InterlockedExchange(&Entry->BackComplete, TRUE);
+                }
+                Entry->Damaged = TRUE;
             }
-            ppdev = IntCompositionLockDevice();
-            if (ppdev == NULL)
-                return STATUS_DEVICE_NOT_READY;
-            IntCompositionDamageBacking(Entry->Redirect.psurf, &Request.UpdateRect);
-            IntCompositionUnlockDevice(ppdev);
             Entry->Redirect.GdiPublishedUpdateId = Request.UpdateId;
-            InterlockedExchange(&Entry->BackingDrawn, TRUE);
-            if (Request.UpdateRect.left == Entry->Redirect.rcClient.left &&
-                Request.UpdateRect.top == Entry->Redirect.rcClient.top &&
-                Request.UpdateRect.right == Entry->Redirect.rcClient.right &&
-                Request.UpdateRect.bottom == Entry->Redirect.rcClient.bottom)
-            {
-                InterlockedExchange(&Entry->BackComplete, TRUE);
-            }
-            Entry->Damaged = TRUE;
             IntCompositionMarkDamage(FALSE);
             break;
         }

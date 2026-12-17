@@ -8,9 +8,44 @@
  */
 
 #include <win32k.h>
+#include "multilayout.h"
 #define NDEBUG
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(EngPDev);
+
+/* Displays saved for other monitors can leave a gap, an overlap or no primary at the origin; lay them in a row */
+static VOID
+PDEVOBJ_vRepairBootLayout(
+    _Inout_ PMDEVOBJ pmdev)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG i;
+
+    ASSERT(pmdev->cDev > 1);
+    if (pmdev->cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return;
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        if (pmdev->dev[i].ppdev->pdmwDev == NULL)
+            return;
+        MultiDisplayRect(pmdev->dev[i].ppdev, &arcl[i]);
+        if (arcl[i].right <= arcl[i].left || arcl[i].bottom <= arcl[i].top)
+            return;
+    }
+    MultiLayoutToOrigin(arcl, pmdev->cDev);
+    if (!MultiLayoutValid(arcl, pmdev->cDev))
+        MultiLayoutClose(arcl, pmdev->cDev);
+    ASSERT(MultiLayoutValid(arcl, pmdev->cDev));
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        PDEVMODEW pdm = pmdev->dev[i].ppdev->pdmwDev;
+
+        pdm->dmPosition.x = arcl[i].left;
+        pdm->dmPosition.y = arcl[i].top;
+        pdm->dmFields |= DM_POSITION;
+    }
+    WARN("The saved display layout had gaps or no primary at the origin; the displays were moved to close them\n");
+}
 
 static PPDEVOBJ gppdevList = NULL;
 PPDEVOBJ gppdevDetached = NULL;
@@ -25,6 +60,11 @@ MultiEnableDriver(
 
 extern DRVFN gPanDispDrvFn[];
 extern ULONG gPanDispDrvCount;
+
+VOID
+NTAPI
+ScaleSetDriverFunctions(
+    _Inout_ PPDEVOBJ ppdev);
 
 CODE_SEG("INIT")
 NTSTATUS
@@ -660,16 +700,18 @@ PDEVOBJ_bGraphicsDeviceInUse(
     return bInUse;
 }
 
-PPDEVOBJ
-PDEVOBJ_Create(
+static PPDEVOBJ
+PDEVOBJ_CreateOrReuse(
     _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_opt_ PDEVMODEW pdm,
     _In_ ULONG dwAccelerationLevel,
-    _In_ ULONG ldevtype)
+    _In_ ULONG ldevtype,
+    _In_ BOOL bReuse)
 {
     PPDEVOBJ ppdev, ppdevMatch = NULL;
     PLDEVOBJ pldev;
     PSURFACE pSurface;
+    PDEVMODEW pdmScreen;
 
     TRACE("PDEVOBJ_Create(%p %p %d)\n", pGraphicsDevice, pdm, ldevtype);
 
@@ -692,7 +734,7 @@ PDEVOBJ_Create(
             {
                 PDEVOBJ_vReference(ppdev);
 
-                if (RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
+                if (bReuse && RtlEqualMemory(pdm, ppdev->pdmwDev, sizeof(DEVMODEW)) &&
                     ppdev->dwAccelerationLevel == dwAccelerationLevel)
                 {
                     PDEVOBJ_vReference(ppdev);
@@ -710,6 +752,7 @@ PDEVOBJ_Create(
         if (ppdevMatch)
         {
             PDEVOBJ_vEnableDisplay(ppdevMatch);
+            pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
 
             return ppdevMatch;
         }
@@ -780,6 +823,11 @@ PDEVOBJ_Create(
         for (i = 0; i < gPanDispDrvCount; i++)
             ppdev->apfn[gPanDispDrvFn[i].iFunc] = gPanDispDrvFn[i].pfn;
     }
+    else if (ldevtype == LDEV_DEVICE_DISPLAY && LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, pdm, &pdmScreen))
+    {
+        ExFreePoolWithTag(pdmScreen, GDITAG_DEVMODE);
+        ScaleSetDriverFunctions(ppdev);
+    }
     else
     {
         ppdev->pfn = ppdev->pldev->pfn;
@@ -831,6 +879,16 @@ PDEVOBJ_Create(
 
     /* Return the PDEV */
     return ppdev;
+}
+
+PPDEVOBJ
+PDEVOBJ_Create(
+    _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_opt_ PDEVMODEW pdm,
+    _In_ ULONG dwAccelerationLevel,
+    _In_ ULONG ldevtype)
+{
+    return PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, dwAccelerationLevel, ldevtype, TRUE);
 }
 
 FORCEINLINE
@@ -1038,8 +1096,9 @@ PDEVOBJ_bAttachDisplay(
 
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
-    ppdevDisplay = PDEVOBJ_Create(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
-                                  LDEV_DEVICE_DISPLAY);
+    /* A PDEV still open from before the display left was not disabled, and its mode is no longer set on the device */
+    ppdevDisplay = PDEVOBJ_CreateOrReuse(pGraphicsDevice, pdm, EngpGetDisplayDriverAccelerationLevel(pGraphicsDevice),
+                                         LDEV_DEVICE_DISPLAY, FALSE);
     if (ppdevDisplay != NULL && PDEVOBJ_pSurface(ppdevDisplay) != NULL)
     {
         for (i = 0; i < pmdevOld->cDev; i++)
@@ -1163,6 +1222,9 @@ PDEVOBJ_bDetachDisplay(
             SwitchPointer(&ppdevGlobal->ppalSurf, &ppdevSwap->ppalSurf);
             ppdevGlobal->dwAccelerationLevel = ppdevSwap->dwAccelerationLevel;
             ppdevSwap->dwAccelerationLevel = 0;
+            /* A desktop of one display starts at its display */
+            ppdevGlobal->ptlOrigion.x = 0;
+            ppdevGlobal->ptlOrigion.y = 0;
             ASSERT(ppdevSwap->pGraphicsDevice == NULL);
             PDEVOBJ_vReference(ppdevGlobal);
             pmdevNew->dev[0].ppdev = ppdevGlobal;
@@ -1170,6 +1232,7 @@ PDEVOBJ_bDetachDisplay(
             *pppdevRemaining = ppdevSwap;
             SURFACE_vMoveRedirection(ppdevSwap, ppdevGlobal);
             SURFACE_vMoveRedirection(ppdevDisplay, ppdevGlobal);
+            MultiDetachDisplays(ppdevSwap->dhpdev);
             /* The old MDEV still references the PDEV that now holds the multi-display internals */
             PDEVOBJ_vRelease(ppdevSwap);
         }
@@ -1216,39 +1279,56 @@ PDEVOBJ_bDetachDisplay(
     return TRUE;
 }
 
-/* Switches one display of a multi-display desktop, then rebuilds the desktop surface for the new layout */
+/* Switches displays of a multi-display desktop, then rebuilds the desktop surface once for the new layout */
 BOOL
 NTAPI
 PDEVOBJ_bSwitchMultiDisplayMode(
     _Inout_ PMDEVOBJ pmdev,
-    _Inout_ PPDEVOBJ ppdevDisplay,
-    _In_ PDEVMODEW pdm)
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdevDisplay,
+    _In_reads_(cDisplays) PDEVMODEW *apdm)
 {
     PPDEVOBJ ppdevGlobal = pmdev->ppdevGlobal;
     PPDEVOBJ ppdevTmp;
-    PDEVMODEW pdmOld = NULL;
+    PDEVMODEW *apdmOld;
     BOOL bSuccess = FALSE;
-    ULONG i;
+    ULONG cSwitched = 0, i, j;
 
     ASSERT(pmdev->cDev > 1);
-    ASSERT(ppdevGlobal != ppdevDisplay);
     ASSERT(ppdevGlobal->pGraphicsDevice == NULL);
-    ASSERT(ppdevDisplay->pGraphicsDevice != NULL);
-    for (i = 0; i < pmdev->cDev && pmdev->dev[i].ppdev != ppdevDisplay; i++)
-        ;
-    ASSERT(i < pmdev->cDev);
-    if (i == pmdev->cDev || ppdevDisplay->pdmwDev == NULL)
-        return FALSE;
+    ASSERT(cDisplays != 0 && cDisplays <= pmdev->cDev);
+    for (i = 0; i < cDisplays; i++)
+    {
+        ASSERT(appdevDisplay[i] != ppdevGlobal);
+        ASSERT(appdevDisplay[i]->pGraphicsDevice != NULL);
+        for (j = 0; j < i; j++)
+            ASSERT(appdevDisplay[j] != appdevDisplay[i]);
+        for (j = 0; j < pmdev->cDev && pmdev->dev[j].ppdev != appdevDisplay[i]; j++)
+            ;
+        ASSERT(j < pmdev->cDev);
+        if (j == pmdev->cDev || appdevDisplay[i]->pdmwDev == NULL)
+            return FALSE;
+    }
 
-    pdmOld = ExAllocatePoolWithTag(PagedPool, ppdevDisplay->pdmwDev->dmSize + ppdevDisplay->pdmwDev->dmDriverExtra, GDITAG_DEVMODE);
-    if (pdmOld == NULL)
+    apdmOld = ExAllocatePoolZero(PagedPool, cDisplays * sizeof(*apdmOld), GDITAG_DEVMODE);
+    if (apdmOld == NULL)
         return FALSE;
-    RtlCopyMemory(pdmOld, ppdevDisplay->pdmwDev, ppdevDisplay->pdmwDev->dmSize + ppdevDisplay->pdmwDev->dmDriverExtra);
+    for (i = 0; i < cDisplays; i++)
+    {
+        PDEVMODEW pdmwDev = appdevDisplay[i]->pdmwDev;
+
+        apdmOld[i] = ExAllocatePoolWithTag(PagedPool, pdmwDev->dmSize + pdmwDev->dmDriverExtra, GDITAG_DEVMODE);
+        if (apdmOld[i] == NULL)
+            goto Cleanup;
+        RtlCopyMemory(apdmOld[i], pdmwDev, pdmwDev->dmSize + pdmwDev->dmDriverExtra);
+    }
 
     /* Drawing to the desktop waits on its device lock until the new desktop surface is in place */
     EngAcquireSemaphore(ppdevGlobal->hsemDevLock);
     EngAcquireSemaphore(ghsemPDEV);
-    if (PDEVOBJ_bSwitchMode(ppdevDisplay, pdm))
+    while (cSwitched < cDisplays && PDEVOBJ_bSwitchMode(appdevDisplay[cSwitched], apdm[cSwitched]))
+        cSwitched++;
+    if (cSwitched == cDisplays)
     {
         ppdevTmp = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdev, 0, LDEV_DEVICE_META);
         if (ppdevTmp != NULL)
@@ -1263,17 +1343,28 @@ PDEVOBJ_bSwitchMultiDisplayMode(
             }
             PDEVOBJ_vRelease(ppdevTmp);
         }
-        if (!bSuccess && !PDEVOBJ_bSwitchMode(ppdevDisplay, pdmOld))
+    }
+    while (!bSuccess && cSwitched > 0)
+    {
+        cSwitched--;
+        if (!PDEVOBJ_bSwitchMode(appdevDisplay[cSwitched], apdmOld[cSwitched]))
         {
             /* FIXME: the display keeps its new mode while the desktop surface keeps the old layout */
-            ERR("Failed to restore the mode of display %p\n", ppdevDisplay);
+            ERR("Failed to restore the mode of display %p\n", appdevDisplay[cSwitched]);
         }
     }
     if (bSuccess)
         PDEVOBJ_vGetDeviceCaps(ppdevGlobal, &GdiHandleTable->DevCaps);
     EngReleaseSemaphore(ghsemPDEV);
     EngReleaseSemaphore(ppdevGlobal->hsemDevLock);
-    ExFreePoolWithTag(pdmOld, GDITAG_DEVMODE);
+
+Cleanup:
+    for (i = 0; i < cDisplays; i++)
+    {
+        if (apdmOld[i] != NULL)
+            ExFreePoolWithTag(apdmOld[i], GDITAG_DEVMODE);
+    }
+    ExFreePoolWithTag(apdmOld, GDITAG_DEVMODE);
     return bSuccess;
 }
 
@@ -1621,9 +1712,16 @@ PDEVOBJ_lChangeDisplaySettings(
         if (pmdev->cDev == 1)
         {
             pmdev->ppdevGlobal = pmdev->dev[0].ppdev;
+            if (pmdevOld == NULL && pmdev->ppdevGlobal->pdmwDev != NULL)
+            {
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.x = 0;
+                pmdev->ppdevGlobal->pdmwDev->dmPosition.y = 0;
+            }
         }
         else
         {
+            if (pmdevOld == NULL)
+                PDEVOBJ_vRepairBootLayout(pmdev);
             /* Enable MultiDriver */
             pmdev->ppdevGlobal = PDEVOBJ_Create(NULL, (PDEVMODEW)pmdev, 0, LDEV_DEVICE_META);
             if (!pmdev->ppdevGlobal)
@@ -1691,6 +1789,7 @@ PDEVOBJ_vGetDeviceCaps(
     OUT PDEVCAPS pDevCaps)
 {
     PGDIINFO pGdiInfo = &ppdev->gdiinfo;
+    PGDIINFO pScreenInfo = &MultiScreenDevice(ppdev)->gdiinfo;
 
     pDevCaps->ulVersion = pGdiInfo->ulVersion;
     pDevCaps->ulTechnology = pGdiInfo->ulTechnology;
@@ -1698,8 +1797,8 @@ PDEVOBJ_vGetDeviceCaps(
     pDevCaps->ulVertSizeM = (pGdiInfo->ulVertSize + 500) / 1000;
     pDevCaps->ulHorzSize = pGdiInfo->ulHorzSize;
     pDevCaps->ulVertSize = pGdiInfo->ulVertSize;
-    pDevCaps->ulHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBitsPixel = pGdiInfo->cBitsPixel;
     if (pDevCaps->ulBitsPixel == 15) pDevCaps->ulBitsPixel = 16;
     pDevCaps->ulPlanes = pGdiInfo->cPlanes;
@@ -1726,8 +1825,8 @@ PDEVOBJ_vGetDeviceCaps(
     if (pGdiInfo->ulTechnology != DT_PLOTTER)
         pDevCaps->ulTextCaps |= TC_VA_ABLE;
     pDevCaps->ulVRefresh = pGdiInfo->ulVRefresh;
-    pDevCaps->ulDesktopHorzRes = pGdiInfo->ulHorzRes;
-    pDevCaps->ulDesktopVertRes = pGdiInfo->ulVertRes;
+    pDevCaps->ulDesktopHorzRes = pScreenInfo->ulHorzRes;
+    pDevCaps->ulDesktopVertRes = pScreenInfo->ulVertRes;
     pDevCaps->ulBltAlignment = pGdiInfo->ulBltAlignment;
     pDevCaps->ulPanningHorzRes = pGdiInfo->ulPanningHorzRes;
     pDevCaps->ulPanningVertRes = pGdiInfo->ulPanningVertRes;
@@ -1890,10 +1989,10 @@ NtGdiGetDeviceCaps(
             return devcaps.ulColorRes;
 
         case DESKTOPVERTRES:
-            return devcaps.ulVertRes;
+            return devcaps.ulDesktopVertRes;
 
         case DESKTOPHORZRES:
-            return devcaps.ulHorzRes;
+            return devcaps.ulDesktopHorzRes;
 
         case BLTALIGNMENT:
             return devcaps.ulBltAlignment;

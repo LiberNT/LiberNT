@@ -355,7 +355,6 @@ RemoveAudioDevice(
 
     KeWaitForSingleObject(&DeviceExtension->DeviceStateLock, Executive, KernelMode, FALSE, NULL);
 
-    KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
     for (Entry = DeviceExtension->KsAudioDeviceList.Flink; Entry != &DeviceExtension->KsAudioDeviceList; Entry = Entry->Flink)
     {
         PKSAUDIO_DEVICE_ENTRY Current = CONTAINING_RECORD(Entry, KSAUDIO_DEVICE_ENTRY, Entry);
@@ -363,18 +362,20 @@ RemoveAudioDevice(
         if (IsAudioDeviceName(&Current->DeviceName, DeviceName))
         {
             DeviceEntry = Current;
-            RemoveEntryList(&DeviceEntry->Entry);
-            InsertTailList(&DeviceExtension->RemovedKsAudioDeviceList, &DeviceEntry->Entry);
-            InterlockedDecrement((PLONG)&DeviceExtension->NumberOfKsAudioDevices);
-            ASSERT(!DeviceEntry->Removed);
-            DeviceEntry->Removed = TRUE;
             break;
         }
     }
-    KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
 
     if (DeviceEntry)
     {
+        KeAcquireSpinLock(&DeviceExtension->Lock, &OldIrql);
+        RemoveEntryList(&DeviceEntry->Entry);
+        InsertTailList(&DeviceExtension->RemovedKsAudioDeviceList, &DeviceEntry->Entry);
+        InterlockedDecrement((PLONG)&DeviceExtension->NumberOfKsAudioDevices);
+        ASSERT(!DeviceEntry->Removed);
+        DeviceEntry->Removed = TRUE;
+        KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
+
         CloseAudioDevice(DeviceExtension, DeviceEntry);
         Notification = DeviceEntry->TargetNotification;
         DeviceEntry->TargetNotification = NULL;

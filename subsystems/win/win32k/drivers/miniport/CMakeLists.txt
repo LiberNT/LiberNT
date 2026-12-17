@@ -4,7 +4,6 @@ if(NOT ARCH STREQUAL "riscv64" AND NOT ARCH STREQUAL "ppc")
     add_subdirectory(vbe)
     add_subdirectory(vga)
 endif()
-#add_subdirectory(vga_new)
 add_subdirectory(uefifb)
 
 if(REACTOS_USE_XPDM)

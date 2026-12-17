@@ -80,6 +80,7 @@ list(APPEND SOURCE
     DpcBehaviorRegistry.c
     DebugRegisters.c
     ExFatRename.c
+    ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
@@ -107,6 +108,8 @@ list(APPEND SOURCE
     locale.c
     memmove.c
     memset.c
+    ImageFileCache.c
+    ImageRelocation.c
     IoCounters.c
     MemoryAccounting.c
     NtAcceptConnectPort.c
@@ -248,6 +251,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    ObjectHandleTotal.c
     ObHandleRace.c
     LinkReparseLimit.c
     RtlWnfAndSqm.c
@@ -335,6 +339,7 @@ list(APPEND SOURCE
     Timer.c
     UserHiveLinks.c
     UserProcessImageAccess.c
+    ViewCommitCharge.c
     Wow64ProcessParameters.c
     precomp.h)
 

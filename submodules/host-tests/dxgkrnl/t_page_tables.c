@@ -1,0 +1,302 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Page tables are cleared only where they are used, placed once, and updated without blocking the adapter
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include "drivers/directx/dxgkrnl/gpuva.c"
+#include <hostrt.h>
+
+#define TABLE_BYTES 0x10000
+#define INDEX_BITS 9
+#define DIRTY 0xCC
+#define POOL_VA 0x7000000ULL
+
+typedef enum _PLACE
+{
+    PlacePool,
+    PlaceLocal,
+    PlaceMapped,
+    PlaceCount
+} PLACE;
+
+static DECLSPEC_ALIGN(16) UCHAR Backing[TABLE_BYTES], Local[TABLE_BYTES];
+static DXGKRNL_SEGMENT Segment;
+static DXGKRNL_ADAPTER Adapter;
+static DXGKRNL_DEVICE PagingDevice;
+static DXGKRNL_PROCESS Process;
+static PDXGKRNL_GPUVA_PAGE_TABLE Shared;
+static PLACE Place;
+static ULONG Maps, Device;
+static LONG Transactions, OuterTransactions, OtherFlushes, BlockedWaits, FlushOwners;
+static BOOLEAN BackingClear, OtherWaits;
+static VOID (*RacingPoint)(VOID);
+
+static BOOLEAN
+IsFilled(const UCHAR *Memory, UCHAR Value)
+{
+    ULONG i;
+
+    for (i = 0; i < TABLE_BYTES; i++)
+    {
+        if (Memory[i] != Value)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+PVOID NTAPI
+MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High, PHYSICAL_ADDRESS Boundary,
+                                       MEMORY_CACHING_TYPE CacheType)
+{
+    HOST_CHECK(Bytes == TABLE_BYTES);
+    RtlFillMemory(Backing, sizeof(Backing), DIRTY);
+    return Backing;
+}
+
+PHYSICAL_ADDRESS NTAPI
+MmGetPhysicalAddress(PVOID Address)
+{
+    PHYSICAL_ADDRESS Physical;
+
+    Physical.QuadPart = (LONGLONG)(ULONG_PTR)Address;
+    return Physical;
+}
+
+BOOLEAN NTAPI RtlAreBitsClear(PRTL_BITMAP Bitmap, ULONG Index, ULONG Count) { return TRUE; }
+VOID NTAPI RtlSetBits(PRTL_BITMAP Bitmap, ULONG Index, ULONG Count) { }
+
+/* Placing a table asks this first, after it has picked the table and left the address lock */
+BOOLEAN
+DxgkGpuVaCoreTableNeedsCpuMapping(ULONG Mode, BOOLEAN PagingProcess)
+{
+    VOID (*Other)(VOID) = RacingPoint;
+
+    RacingPoint = NULL;
+    if (Other != NULL)
+        Other();
+    return PagingProcess;
+}
+
+NTSTATUS
+DxgkVidMmPlaceLocalPageTable(PDXGKRNL_ADAPTER a, ULONG SegmentId, ULONG Size, ULONG Alignment, ULONGLONG OwnerCookie, BOOLEAN CpuAccess,
+                             PULONGLONG OutSegmentOffset, PVOID *OutCpuVa, PDXGKVMM_HOST_APERTURE_RUN OutRun)
+{
+    if (Place != PlaceLocal)
+        return STATUS_NOT_SUPPORTED;
+    RtlFillMemory(Local, sizeof(Local), DIRTY);
+    *OutSegmentOffset = 0x200000;
+    *OutCpuVa = Local;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkVidMmMapPageTableSegment(PDXGKRNL_ADAPTER a, HANDLE MiniportDevice, ULONG SegmentId, PVOID KernelVa, ULONG Size, ULONG Alignment,
+                             ULONGLONG OwnerCookie, PULONGLONG OutSegmentOffset, PMDL *OutMdl)
+{
+    static MDL Mdl;
+
+    Maps++;
+    BackingClear = IsFilled(KernelVa, 0);
+    *OutSegmentOffset = 0x300000;
+    *OutMdl = &Mdl;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN DxgkCapsCoreInterfaceVersionAtLeast(ULONG Version, ULONG Level) { return TRUE; }
+
+/* Stops a flush right after it has the mutex */
+BOOLEAN DxgkPagingOperationSupported(PDXGKRNL_ADAPTER a, DXGKRNL_PAGING_OP_TYPE Type) { return FALSE; }
+
+BOOLEAN
+DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    a->KmdTransactionDepth = ++Transactions;
+    return TRUE;
+}
+
+VOID
+DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a)
+{
+    HOST_CHECK(Transactions > 0);
+    a->KmdTransactionDepth = --Transactions;
+}
+
+NTSTATUS NTAPI
+KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    HOST_CHECK(Object == &Process.PageTableFlushMutex && FlushOwners == 0);
+    if (OtherFlushes > 0)
+    {
+        if (Timeout != NULL)
+            return STATUS_TIMEOUT;
+        BlockedWaits++;
+        HOST_CHECK_MSG(Transactions == 2 * OuterTransactions, "a flush waits for another one and keeps every driver call of the adapter out");
+        OtherFlushes--;
+    }
+    FlushOwners = 1;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI
+KeReleaseMutex(PKMUTEX Mutex, BOOLEAN Wait)
+{
+    HOST_CHECK(Mutex == &Process.PageTableFlushMutex && FlushOwners == 1);
+    FlushOwners = 0;
+    return 0;
+}
+
+static PDXGKRNL_GPUVA_PAGE_TABLE
+Create(ULONG SegmentId, PLACE Where)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table;
+    ULONG i;
+
+    RtlZeroMemory(&Process, sizeof(Process));
+    Adapter.Segments = &Segment;
+    Adapter.SegmentCount = 1;
+    Adapter.PageTableLevelsValid = TRUE;
+    Adapter.GpuMmuCapsValid = TRUE;
+    Adapter.GpuMmuCaps.PageTableLevelCount = 1;
+    Adapter.PageTableLevels[0].PageTableIndexBitCount = INDEX_BITS;
+    Adapter.PageTableLevels[0].PageTableSizeInBytes = TABLE_BYTES;
+    Adapter.PageTableLevels[0].PageTableSegmentId = SegmentId;
+    Adapter.PagingSystemDevice = &PagingDevice;
+    Adapter.PageTablePoolVa = Where == PlacePool ? POOL_VA : 0;
+    Adapter.PageTablePoolSegmentId = 1;
+    Adapter.PageTablePoolBitmap.SizeOfBitMap = 1024;
+    Process.Adapter = &Adapter;
+    Process.GpuVaPageTableBudget = 1ULL << 30;
+    InitializeListHead(&Process.GpuVaPageTableList);
+    InitializeListHead(&Process.GpuVaChangedTableList);
+    ExInitializeFastMutex(&Process.GpuVaLock);
+    ExInitializeFastMutex(&Adapter.PageTablePoolLock);
+    Place = Where;
+    Maps = 0;
+    ExAcquireFastMutex(&Process.GpuVaLock);
+    Table = GpuVaAllocPageTable(&Process, 0, 0, NULL, 0);
+    ExReleaseFastMutex(&Process.GpuVaLock);
+    HOST_CHECK(Table != NULL && Table->EntryCount == 1 << INDEX_BITS);
+    for (i = 0; i < Table->EntryCount; i++)
+        HOST_CHECK_MSG(GpuVaRawEntry(Table, i) == 0, "entry %u of a new table in segment %u", i, SegmentId);
+    return Table;
+}
+
+static VOID
+Delete(PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    ExFreePoolWithTag(Table->Entries, TAG_DXGK_GPUVA_PT);
+    ExFreePoolWithTag(Table, TAG_DXGK_GPUVA_PT);
+    HOST_CHECK(HostPoolAllocations == HostPoolFrees);
+    HOST_CHECK(Transactions == 0 && FlushOwners == 0);
+}
+
+static VOID
+TestClear(VOID)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table;
+    PLACE Where;
+    ULONG i;
+
+    Table = Create(0, PlacePool);
+    HOST_CHECK(!Table->PlacementPending && IsFilled(Table->KernelVa, 0));
+    Delete(Table);
+
+    for (Where = PlacePool; Where < PlaceCount; Where++)
+    {
+        Table = Create(1, Where);
+        HOST_CHECK(Table->PlacementPending);
+        HOST_CHECK_MSG(IsFilled(Backing, DIRTY), "place %d: system memory is cleared under the address lock", Where);
+        HOST_CHECK(DxgkGpuVaPlacePendingPageTables(&Adapter, &Process, &Device) == STATUS_SUCCESS && !Table->PlacementPending);
+        for (i = 0; i < Table->EntryCount; i++)
+            HOST_CHECK_MSG(GpuVaRawEntry(Table, i) == 0, "place %d: entry %u reads %#llx", Where, i, GpuVaRawEntry(Table, i));
+        if (Where == PlacePool)
+        {
+            HOST_CHECK(Table->PagingVa == POOL_VA && Maps == 0);
+            HOST_CHECK_MSG(IsFilled(Backing, DIRTY), "system memory that the GPU never reads is cleared");
+        }
+        else if (Where == PlaceLocal)
+        {
+            HOST_CHECK(Table->KernelVa == Local && Table->ShadowVa == Backing && IsFilled(Local, 0));
+        }
+        else
+        {
+            HOST_CHECK_MSG(Maps == 1 && BackingClear, "the table is clear when it is mapped");
+        }
+        Delete(Table);
+    }
+}
+
+/* A flush of another thread: it needs the flush mutex, places the table and writes an entry */
+static VOID
+OtherFlush(VOID)
+{
+    OtherWaits = FlushOwners != 0;
+    if (OtherWaits)
+        return;
+    FlushOwners = 1;
+    HOST_CHECK(DxgkGpuVaPlacePendingPageTables(&Adapter, &Process, &Device) == STATUS_SUCCESS);
+    ((PULONGLONG)Shared->KernelVa)[3] = 0x1234;
+    FlushOwners = 0;
+}
+
+static VOID
+TestContextCreation(VOID)
+{
+    static DXGKRNL_MINIPORT_CONTEXT Miniport;
+
+    Shared = Create(1, PlaceMapped);
+    Miniport.InitData.s.Version = DXGKDDI_INTERFACE_VERSION;
+    Miniport.InitData.s.DxgkDdiBuildPagingBuffer = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiGetRootPageTableSize = (PVOID)&Device;
+    Miniport.InitData.s.DxgkDdiSetRootPageTable = (PVOID)&Device;
+    Adapter.MiniportContext = &Miniport;
+    Process.hMiniportProcess = &Device;
+    Process.hRootPageTable = Shared;
+    Process.RootPageTableEntries = Shared->EntryCount;
+    Process.RootPageTableProgrammed = TRUE;
+    RacingPoint = OtherFlush;
+    HOST_CHECK(DxgkGpuVaPreparePageTable(&Adapter, &Process, &Device) == STATUS_SUCCESS);
+    if (OtherWaits)
+        OtherFlush();
+    HOST_CHECK_MSG(Maps == 1, "a table is placed %u times while another thread updates it", Maps);
+    HOST_CHECK_MSG(((PULONGLONG)Shared->KernelVa)[3] == 0x1234, "the entry written by the other flush is gone");
+    Delete(Shared);
+}
+
+static VOID
+TestContention(VOID)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Create(1, PlaceMapped);
+    LONG Others;
+
+    for (OuterTransactions = 0; OuterTransactions <= 1; OuterTransactions++)
+    {
+        for (Others = 0; Others <= 3; Others++)
+        {
+            if (OuterTransactions)
+                DxgkBeginKmdTransaction(&Adapter);
+            OtherFlushes = Others;
+            BlockedWaits = 0;
+            HOST_CHECK(DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, NULL, NULL) == STATUS_NOT_SUPPORTED);
+            HOST_CHECK_MSG(Transactions == OuterTransactions, "%d transactions are left, expected %d", Transactions, OuterTransactions);
+            HOST_CHECK_MSG(BlockedWaits == (OuterTransactions ? Others != 0 : Others), "%d waits for %d other flushes", BlockedWaits, Others);
+            HOST_CHECK(FlushOwners == 0);
+            OtherFlushes = 0;
+            if (OuterTransactions)
+                DxgkEndKmdTransaction(&Adapter);
+        }
+    }
+    OuterTransactions = 0;
+    Delete(Table);
+}
+
+int
+main(void)
+{
+    TestClear();
+    TestContextCreation();
+    TestContention();
+    return HOST_CHECK_DONE();
+}

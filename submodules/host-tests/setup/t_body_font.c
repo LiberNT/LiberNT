@@ -5,14 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <wchar.h>
-
-/* The host C library has its own timeval */
-#define timeval setup_timeval
+#include "setuphost.h"
 #include "base/setup/libernt/frame.c"
-#undef timeval
 
 static unsigned Checks, Failures;
 static LANGID Language = 0x0409;

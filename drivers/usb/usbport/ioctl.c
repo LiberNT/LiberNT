@@ -1401,12 +1401,12 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
     {
         case IOCTL_USB_DIAGNOSTIC_MODE_ON:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_ON\n");
-            FdoExtension->Flags |= USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_DIAGNOSTIC_MODE);
             break;
 
         case IOCTL_USB_DIAGNOSTIC_MODE_OFF:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_OFF\n");
-            FdoExtension->Flags &= ~USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_DIAGNOSTIC_MODE));
             break;
 
         case IOCTL_USB_GET_NODE_INFORMATION:

@@ -8,6 +8,7 @@
 
 #include <stdarg.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,7 @@
 #include "mmdevapi_private.h"
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+#include "reactos_oem_format.h"
 #include "reactos_wavert.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
@@ -156,6 +158,8 @@ struct reactos_stream
     UINT32 rt_write_period;
     UINT32 rt_locked_period;
     UINT32 rt_dma_offset;
+    struct reactos_wavert_signals rt_signals;
+    DWORD rt_wait_ms;
     UINT64 rt_dma_qpc_100ns;
     ULONG rt_next_packet_number;
     UINT32 rt_period_queued_frames[REACTOS_RT_NOTIFICATION_COUNT];
@@ -175,13 +179,17 @@ struct reactos_stream
     BOOL capture_conversion;
     BOOL render_conversion;
     BOOL client_float;
+    BOOL engine_float;
     BOOL capture_locked;
     BOOL render_locked;
     UINT32 render_locked_frames;
     float *channel_volumes;
-    INT32 *render_history;
+    double *render_history;
     BOOL render_history_valid;
     BOOL volume_passthrough;
+    struct reactos_endpoint_volume_state endpoint_volume;
+    LONG endpoint_volume_generation;
+    float endpoint_gains[REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS];
     BOOL rt_enabled;
     BOOL rt_packet_mode;
     BOOL started;
@@ -785,7 +793,8 @@ static void find_path_nodes(const KSMULTIPLE_ITEM *nodes, const KSMULTIPLE_ITEM 
 static HANDLE open_volume_filter(const struct reactos_endpoint_volume_state *state)
 {
     assert(state->path);
-    return CreateFileW(state->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    /* The sandboxed process of a browser may only read the device; its properties need no more */
+    return CreateFileW(state->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
 static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG channel, void *data, ULONG size,
@@ -801,6 +810,8 @@ static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG
     request.Channel = channel;
     return topology_property(filter, &request, sizeof(request), data, size, returned);
 }
+
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
 
 static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_state *state)
 {
@@ -830,10 +841,12 @@ HRESULT reactos_endpoint_volume_initialize(
     const GUID *guid, struct reactos_endpoint_volume_state *state)
 {
     KSMULTIPLE_ITEM *nodes = NULL, *connections = NULL;
+    WAVEFORMATEXTENSIBLE mix;
     EDataFlow flow;
     HANDLE filter;
     char *device;
     ULONG pin;
+    BOOL mute;
     HRESULT hr;
 
     if (!guid || !state)
@@ -842,6 +855,7 @@ HRESULT reactos_endpoint_volume_initialize(
     ZeroMemory(state, sizeof(*state));
     if (!get_device_name_from_guid(guid, &device, &flow))
         return AUDCLNT_E_DEVICE_INVALIDATED;
+    fill_mix_format(device, flow, &mix);
     free(device);
     if (FAILED(hr = reactos_wave_connector(guid, &state->path, &pin)))
         return hr == E_NOTFOUND ? E_NOINTERFACE : hr;
@@ -863,18 +877,29 @@ HRESULT reactos_endpoint_volume_initialize(
     free(nodes);
     free(connections);
     if (!nodes || !connections)
-        hr = E_UNEXPECTED;
-    else if (state->volume_node == ~0u)
-        hr = E_NOINTERFACE;
-    else
-        hr = query_volume_range(filter, state);
+    {
+        CloseHandle(filter);
+        reactos_endpoint_volume_release(state);
+        return E_UNEXPECTED;
+    }
+    state->volume_supported = state->volume_node != ~0u && SUCCEEDED(query_volume_range(filter, state));
+    state->mute_supported = state->mute_node != ~0u &&
+                            node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
+                                          &mute, sizeof(mute), NULL);
     CloseHandle(filter);
-    if (FAILED(hr))
+    if (!state->volume_supported)
+    {
+        state->channel_count = min(mix.Format.nChannels, REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS);
+        state->min_db = REACTOS_SOFTWARE_VOLUME_MIN_DB;
+        state->max_db = REACTOS_SOFTWARE_VOLUME_MAX_DB;
+        state->increment_db = REACTOS_SOFTWARE_VOLUME_STEP_DB;
+    }
+    if ((!state->volume_supported || !state->mute_supported) &&
+        FAILED(hr = reactos_software_volume_open(guid, &state->software)))
     {
         reactos_endpoint_volume_release(state);
         return hr;
     }
-    state->mute_supported = state->mute_node != ~0u;
     if (!(state->levels = calloc(state->channel_count, sizeof(*state->levels))))
     {
         reactos_endpoint_volume_release(state);
@@ -890,6 +915,8 @@ void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state
     state->path = NULL;
     free(state->levels);
     state->levels = NULL;
+    reactos_software_volume_close(state->software);
+    state->software = NULL;
 }
 
 HRESULT reactos_endpoint_volume_get(
@@ -905,6 +932,8 @@ HRESULT reactos_endpoint_volume_get(
         return E_POINTER;
     if (count != state->channel_count)
         return E_INVALIDARG;
+    if (!state->volume_supported)
+        return reactos_software_volume_get(state->software, levels, count, NULL);
 
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
@@ -942,6 +971,8 @@ HRESULT reactos_endpoint_volume_set(
         if (levels[i] < state->min_db || levels[i] > state->max_db)
             return E_INVALIDARG;
     }
+    if (!state->volume_supported)
+        return reactos_software_volume_set(state->software, levels, count, NULL);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     for (i = 0; i < count; ++i)
@@ -969,7 +1000,7 @@ HRESULT reactos_endpoint_mute_get(
     if (!state || !mute)
         return E_POINTER;
     if (!state->mute_supported)
-        return E_NOTIMPL;
+        return reactos_software_volume_get(state->software, NULL, 0, mute);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     if (node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
@@ -991,7 +1022,7 @@ HRESULT reactos_endpoint_mute_set(
     if (!state)
         return E_POINTER;
     if (!state->mute_supported)
-        return E_NOTIMPL;
+        return reactos_software_volume_set(state->software, NULL, 0, &value);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return wdmaud_error_hresult();
     if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
@@ -1190,40 +1221,130 @@ static DWORD channel_mask_from_count(WORD channels)
     }
 }
 
-static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst, const WAVEFORMATEX *src);
+static HRESULT validate_pcm_format(const WAVEFORMATEX *fmt);
+static BOOL pin_accepts_format(EDataFlow flow, DWORD index, const WAVEFORMATEX *fmt);
+
+static BOOL get_connector_category(const WCHAR *path, ULONG pin, GUID *category)
+{
+    static const GUID pin_property_set = {STATIC_KSPROPSETID_Pin};
+    KSP_PIN request;
+    HANDLE filter;
+    ULONG returned = 0;
+    BOOL ret;
+
+    filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (filter == INVALID_HANDLE_VALUE)
+        return FALSE;
+    ZeroMemory(&request, sizeof(request));
+    request.Property.Set = pin_property_set;
+    request.Property.Id = KSPROPERTY_PIN_CATEGORY;
+    request.Property.Flags = KSPROPERTY_TYPE_GET;
+    request.PinId = pin;
+    ret = topology_property(filter, &request, sizeof(request), category, sizeof(*category), &returned) &&
+          returned == sizeof(*category);
+    CloseHandle(filter);
+    return ret;
+}
+
+/* The INF keeps its endpoint defaults in EP\\<n> of the interface that has the connector; each of them
+ * is for the connectors of one category, or for all with KSNODETYPE_ANY */
+static BOOL query_oem_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *format)
+{
+    SP_DEVICE_INTERFACE_DATA iface;
+    WAVEFORMATEXTENSIBLE oem;
+    GUID association, category;
+    HKEY parameters = INVALID_HANDLE_VALUE, endpoints = NULL;
+    BOOL found = FALSE, have_category = FALSE;
+    WCHAR *path, name[16], text[64];
+    BYTE data[256];
+    HDEVINFO set;
+    DWORD i, size;
+    ULONG pin;
+
+    if (FAILED(wave_connector(flow, index, &path, &pin)))
+        return FALSE;
+    /* wdmaud gives the kernel's form of the path, SetupAPI takes the Win32 form alone */
+    if (!wcsncmp(path, L"\\??\\", 4))
+        path[1] = '\\';
+    set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (set != INVALID_HANDLE_VALUE)
+    {
+        iface.cbSize = sizeof(iface);
+        if (SetupDiOpenDeviceInterfaceW(set, path, 0, &iface))
+            parameters = SetupDiOpenDeviceInterfaceRegKey(set, &iface, 0, KEY_READ);
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    if (parameters != INVALID_HANDLE_VALUE && RegOpenKeyExW(parameters, L"EP", 0, KEY_READ, &endpoints))
+        endpoints = NULL;
+
+    for (i = 0; endpoints && !found; ++i)
+    {
+        size = ARRAY_SIZE(name);
+        if (RegEnumKeyExW(endpoints, i, name, &size, NULL, NULL, NULL, NULL))
+            break;
+        size = sizeof(data);
+        if (RegGetValueW(endpoints, name, L"{E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04},3", RRF_RT_REG_BINARY, NULL, data, &size) ||
+            !reactos_parse_oem_format(data, size, &oem))
+            continue;
+        size = sizeof(text);
+        if (RegGetValueW(endpoints, name, L"{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2", RRF_RT_REG_SZ, NULL, text, &size) ||
+            FAILED(CLSIDFromString(text, &association)))
+            continue;
+        if (!IsEqualGUID(&association, &GUID_NULL))
+        {
+            if (!have_category && !(have_category = get_connector_category(path, pin, &category)))
+                continue;
+            if (!IsEqualGUID(&association, &category))
+                continue;
+        }
+        found = SUCCEEDED(validate_pcm_format(&oem.Format)) && pin_accepts_format(flow, index, &oem.Format);
+        if (!found)
+            WARN("The device does not take the driver's default of %lu Hz, %u bits.\n", oem.Format.nSamplesPerSec, oem.Format.wBitsPerSample);
+    }
+    if (endpoints)
+        RegCloseKey(endpoints);
+    if (parameters != INVALID_HANDLE_VALUE)
+        RegCloseKey(parameters);
+    free(path);
+    if (found)
+        copy_wdmaud_format(format, &oem.Format);
+    return found;
+}
+
+static void fill_driver_format(EDataFlow flow, DWORD index, WAVEFORMATEXTENSIBLE *fmt)
 {
     WDMAUD_DEVICE_INFO caps;
-    DWORD index = 0, formats = 0, preferred;
+    DWORD formats = 0, preferred;
     DWORD samples_per_sec = 48000;
     WORD bits_per_sample = 16, channels = 2;
-    EDataFlow parsed_flow = flow;
 
-    if (device)
-        parse_device_name(device, &parsed_flow, &index);
-
-    if (query_device_caps(parsed_flow, index, &caps))
+    if (query_device_caps(flow, index, &caps))
     {
-        if (parsed_flow == eCapture && caps.u.WaveInCaps.wChannels)
+        if (flow == eCapture && caps.u.WaveInCaps.wChannels)
         {
             channels = caps.u.WaveInCaps.wChannels;
             formats = caps.u.WaveInCaps.dwFormats;
         }
-        else if (parsed_flow == eRender && caps.u.WaveOutCaps.wChannels)
+        else if (flow == eRender && caps.u.WaveOutCaps.wChannels)
         {
             channels = caps.u.WaveOutCaps.wChannels;
             formats = caps.u.WaveOutCaps.dwFormats;
         }
     }
 
+    if (query_oem_format(flow, index, fmt))
+        return;
+
     /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
-    if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
+    if (flow == eCapture && (formats & WAVE_FORMAT_4S16))
         preferred = WAVE_FORMAT_4S16;
     else
         preferred = RosSoundChooseBestLegacyFormat(formats);
     if (preferred)
         RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
-    else if (query_preferred_wave_format(parsed_flow, index, fmt))
-        return TRUE;
+    else if (query_preferred_wave_format(flow, index, fmt))
+        return;
 
     ZeroMemory(fmt, sizeof(*fmt));
     fmt->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
@@ -1236,8 +1357,54 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
     fmt->Samples.wValidBitsPerSample = fmt->Format.wBitsPerSample;
     fmt->dwChannelMask = channel_mask_from_count(channels);
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+}
 
+static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE user;
+    EDataFlow parsed_flow = flow;
+    DWORD index = 0;
+    char name[64];
+
+    if (device)
+        parse_device_name(device, &parsed_flow, &index);
+    format_device_name(parsed_flow, index, name, sizeof(name));
+    if (reactos_user_device_format(parsed_flow, name, &user) && SUCCEEDED(validate_pcm_format(&user.Format)) &&
+        pin_accepts_format(parsed_flow, index, &user.Format))
+        copy_wdmaud_format(fmt, &user.Format);
+    else
+        fill_driver_format(parsed_flow, index, fmt);
     return TRUE;
+}
+
+BOOL reactos_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    DWORD index;
+
+    return device && parse_device_name(device, &flow, &index) && !is_loopback_device_name(device) &&
+           fill_mix_format(device, flow, fmt);
+}
+
+/* FIXME: a new format waits until the running engine of the endpoint ends, instead of invalidating its streams */
+static BOOL fill_shared_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WAVEFORMATEXTENSIBLE live = { { 0 } };
+    EDataFlow parsed_flow = flow;
+    DWORD index = 0;
+    HRESULT hr = S_FALSE;
+
+    if (device)
+        parse_device_name(device, &parsed_flow, &index);
+    if (parsed_flow == eRender)
+        hr = reactos_shared_render_live_format(index, &live);
+    else if (parsed_flow == eCapture)
+        hr = reactos_shared_capture_live_format(index, &live);
+    if (hr == S_OK && SUCCEEDED(validate_pcm_format(&live.Format)))
+    {
+        *fmt = live;
+        return TRUE;
+    }
+    return fill_mix_format(device, flow, fmt);
 }
 
 static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
@@ -1475,6 +1642,42 @@ static BOOL is_float_format(const WAVEFORMATEX *fmt)
     return IsEqualGUID(&ext->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
 }
 
+BOOL reactos_is_passthrough_format(const WAVEFORMATEX *fmt, GUID *subtype)
+{
+    const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)fmt;
+    GUID base = KSDATAFORMAT_SUBTYPE_PCM, format;
+
+    assert(fmt);
+    if (fmt->wFormatTag == WAVE_FORMAT_DOLBY_AC3_SPDIF || fmt->wFormatTag == WAVE_FORMAT_WMASPDIF)
+    {
+        format = base;
+        format.Data1 = fmt->wFormatTag;
+    }
+    else if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt->cbSize >= sizeof(*ext) - sizeof(ext->Format))
+    {
+        format = ext->SubFormat;
+    }
+    else
+    {
+        return FALSE;
+    }
+
+    /* IEC 61937 subtypes are wave tags or the 0cea family of ksmedia.h */
+    if (format.Data2 != 0x0cea &&
+        (format.Data2 || (format.Data1 != WAVE_FORMAT_DOLBY_AC3_SPDIF && format.Data1 != WAVE_FORMAT_WMASPDIF &&
+                          format.Data1 != WAVE_FORMAT_DTS)))
+        return FALSE;
+    base.Data1 = format.Data1;
+    base.Data2 = format.Data2;
+    if (!IsEqualGUID(&base, &format) || fmt->wBitsPerSample != 16 || (fmt->nChannels != 2 && fmt->nChannels != 8) ||
+        !fmt->nSamplesPerSec || fmt->nSamplesPerSec > 192000 || fmt->nBlockAlign != fmt->nChannels * 2 ||
+        fmt->nAvgBytesPerSec != fmt->nSamplesPerSec * fmt->nBlockAlign)
+        return FALSE;
+    if (subtype)
+        *subtype = format;
+    return TRUE;
+}
+
 static HRESULT validate_pcm_format(const WAVEFORMATEX *fmt)
 {
     WORD valid_bits;
@@ -1536,15 +1739,32 @@ static BOOL shared_render_conversion_supported(const WAVEFORMATEX *client,
 
 static HRESULT shared_render_client_padding(struct reactos_stream *stream, UINT32 *padding)
 {
-    HRESULT hr = reactos_shared_render_get_padding(stream->shared_render, padding);
+    HRESULT hr;
 
+    EnterCriticalSection(&stream->lock);
+    hr = reactos_shared_render_get_padding(stream->shared_render, padding);
+    if (SUCCEEDED(hr))
+        *padding += stream->overflow_frames;
+    LeaveCriticalSection(&stream->lock);
     if (SUCCEEDED(hr))
     {
-        *padding += stream->overflow_frames;
         *padding = ((UINT64)*padding * stream->format.Format.nSamplesPerSec + stream->device_format.Format.nSamplesPerSec - 1) / stream->device_format.Format.nSamplesPerSec;
         *padding = min(*padding, stream->buffer_frames);
     }
     return hr;
+}
+
+static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst, const WAVEFORMATEX *src);
+
+static BOOL pin_accepts_format(EDataFlow flow, DWORD index, const WAVEFORMATEX *fmt)
+{
+    WDMAUD_DEVICE_INFO info;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    copy_wdmaud_format(&info.u.WaveFormatExtensible, fmt);
+    return wdmaud_ioctl(IOCTL_QUERY_WAVE_FORMAT, &info);
 }
 
 static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFORMATEX *fmt)
@@ -1556,7 +1776,7 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
     HRESULT hr;
     WORD cap_channels;
 
-    if (FAILED(hr = validate_pcm_format(fmt)))
+    if (!reactos_is_passthrough_format(fmt, NULL) && FAILED(hr = validate_pcm_format(fmt)))
         return hr;
 
     flag = RosSoundWaveFormatFieldsToLegacyFlag(fmt->nSamplesPerSec,
@@ -1568,6 +1788,11 @@ static HRESULT validate_format(const char *device, EDataFlow flow, const WAVEFOR
 
     if (!query_device_caps(parsed_flow, index, &caps))
         return AUDCLNT_E_DEVICE_INVALIDATED;
+
+    if (pin_accepts_format(parsed_flow, index, fmt))
+        return S_OK;
+    if (!is_pcm_format(fmt))
+        return AUDCLNT_E_UNSUPPORTED_FORMAT;
 
     formats = parsed_flow == eCapture ? caps.u.WaveInCaps.dwFormats :
                                         caps.u.WaveOutCaps.dwFormats;
@@ -1609,6 +1834,12 @@ static void copy_wdmaud_format(WAVEFORMATEXTENSIBLE *dst,
         dst->Samples = src_ext->Samples;
         dst->dwChannelMask = src_ext->dwChannelMask;
         dst->SubFormat = src_ext->SubFormat;
+        dst->Format.cbSize = sizeof(*dst) - sizeof(dst->Format);
+    }
+    else if (reactos_is_passthrough_format(src, &dst->SubFormat))
+    {
+        dst->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        dst->Format.cbSize = sizeof(*dst) - sizeof(dst->Format);
     }
 }
 
@@ -1793,6 +2024,7 @@ static void cleanup_wavert(struct reactos_stream *stream)
     stream->rt_buffer_frames = 0;
     stream->rt_period_frames = 0;
     stream->rt_period_index = 0;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
     stream->rt_client_writes = FALSE;
     stream->rt_next_packet_number = 0;
@@ -2148,23 +2380,37 @@ static BOOL ensure_render_conversion_buffer(struct reactos_stream *stream, UINT3
     return ensure_frame_buffer(&stream->render_conversion_buffer, &stream->render_conversion_buffer_alloc_frames, frames, stream->frame_size);
 }
 
-static INT32 read_render_sample(const struct reactos_stream *stream,
-                                const BYTE *data)
+static double read_render_sample(const struct reactos_stream *stream,
+                                 const BYTE *data)
 {
     float sample;
 
     if (!stream->client_float)
         return read_pcm_sample(data, stream->format.Format.wBitsPerSample,
-                               stream->format.Samples.wValidBitsPerSample);
+                               stream->format.Samples.wValidBitsPerSample) / 2147483648.0;
 
     memcpy(&sample, data, sizeof(sample));
-    if (sample != sample)
-        return 0;
-    if (sample >= 1.0f)
-        return 0x7fffffff;
-    if (sample <= -1.0f)
-        return (-2147483647 - 1);
-    return (INT32)(sample * 2147483647.0f);
+    return sample == sample ? sample : 0.0;
+}
+
+static void write_stream_sample(const WAVEFORMATEXTENSIBLE *format, BOOL is_float, BYTE *data, double value)
+{
+    float sample = (float)value;
+
+    if (is_float)
+    {
+        memcpy(data, &sample, sizeof(sample));
+        return;
+    }
+    value *= 2147483648.0;
+    write_pcm_sample(data, format->Format.wBitsPerSample, format->Samples.wValidBitsPerSample,
+                     value >= 2147483647.0 ? 0x7fffffff :
+                     value <= -2147483648.0 ? -2147483647 - 1 : (INT32)value);
+}
+
+static UINT render_output_sample_size(const struct reactos_stream *stream)
+{
+    return stream->engine_float ? sizeof(float) : stream->device_format.Format.wBitsPerSample / 8;
 }
 
 static void apply_render_volume(struct reactos_stream *stream, BYTE *data,
@@ -2241,8 +2487,7 @@ static void convert_render_frames(const struct reactos_stream *stream,
                                   BYTE *destination)
 {
     UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size =
-        stream->device_format.Format.wBitsPerSample / 8;
+    UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame;
     WORD channel;
 
@@ -2259,18 +2504,16 @@ static void convert_render_frames(const struct reactos_stream *stream,
         {
             WORD first = 0, second = 0;
             UINT count = render_channel_sources(stream, channel, &first, &second);
-            INT32 sample = 0;
+            double sample = 0;
 
             if (count == 1)
                 sample = read_render_sample(stream, source_frame + first * source_sample_size);
             else if (count == 2)
-                sample = (INT32)(((INT64)read_render_sample(stream, source_frame + first * source_sample_size) +
-                                  read_render_sample(stream, source_frame + second * source_sample_size)) / 2);
+                sample = (read_render_sample(stream, source_frame + first * source_sample_size) +
+                          read_render_sample(stream, source_frame + second * source_sample_size)) / 2;
 
-            write_pcm_sample(destination_frame + channel * destination_sample_size,
-                             stream->device_format.Format.wBitsPerSample,
-                             stream->device_format.Samples.wValidBitsPerSample,
-                             sample);
+            write_stream_sample(&stream->device_format, stream->engine_float,
+                                destination_frame + channel * destination_sample_size, sample);
         }
     }
 }
@@ -2283,7 +2526,7 @@ static UINT32 resample_render_frames(struct reactos_stream *stream, const BYTE *
     UINT32 source_rate = stream->format.Format.nSamplesPerSec;
     UINT32 destination_rate = stream->device_format.Format.nSamplesPerSec;
     UINT source_sample_size = stream->format.Format.wBitsPerSample / 8;
-    UINT destination_sample_size = stream->device_format.Format.wBitsPerSample / 8;
+    UINT destination_sample_size = render_output_sample_size(stream);
     UINT32 frame, output = 0;
     WORD channel;
     UINT64 phase = stream->resample_offset;
@@ -2308,18 +2551,19 @@ static UINT32 resample_render_frames(struct reactos_stream *stream, const BYTE *
             {
                 WORD sources[2] = {0, 0};
                 UINT count = render_channel_sources(stream, channel, &sources[0], &sources[1]);
-                INT64 sum = 0;
+                double sum = 0;
                 UINT index;
 
                 for (index = 0; index < count; ++index)
                 {
-                    INT32 current = read_render_sample(stream, input + sources[index] * source_sample_size);
-                    INT64 previous = stream->render_history[sources[index]];
+                    double current = read_render_sample(stream, input + sources[index] * source_sample_size);
+                    double previous = stream->render_history[sources[index]];
 
-                    sum += previous + ((INT64)current - previous) * (INT64)(destination_rate - phase) / destination_rate;
+                    sum += previous + (current - previous) * (double)(destination_rate - phase) / destination_rate;
                 }
 
-                write_pcm_sample(output_frame + channel * destination_sample_size, stream->device_format.Format.wBitsPerSample, stream->device_format.Samples.wValidBitsPerSample, count ? (INT32)(sum / count) : 0);
+                write_stream_sample(&stream->device_format, stream->engine_float, output_frame + channel * destination_sample_size,
+                                    count ? sum / count : 0);
             }
         }
         for (channel = 0; channel < stream->format.Format.nChannels; ++channel)
@@ -2435,7 +2679,7 @@ static void release_client_period(struct reactos_stream *stream, UINT32 period)
 }
 
 static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_POSITION *position,
-                                   BOOL notified)
+                                   enum reactos_wavert_wake wake, BOOL event_set)
 {
     UINT32 period_bytes = stream->rt_period_frames * stream->device_frame_size;
     UINT32 buffer_bytes = period_bytes * REACTOS_RT_NOTIFICATION_COUNT;
@@ -2443,13 +2687,15 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     UINT64 buffer_time = (UINT64)stream->rt_buffer_frames * 10000000 / rate;
     UINT64 now = query_performance_time_100ns();
     UINT64 moved_time, elapsed;
-    UINT32 cursor, fifo, moved = 0, crossings, released, next;
+    UINT32 cursor, fifo, lead, moved = 0, crossings, released, next;
 
     if (position->PlayOffset >= buffer_bytes || position->WriteOffset >= buffer_bytes)
         return FALSE;
 
     cursor = (UINT32)position->PlayOffset;
     fifo = (UINT32)((position->WriteOffset + buffer_bytes - position->PlayOffset) % buffer_bytes);
+    /* A driver can signal a finished half while its cursors are still shortly before the end */
+    lead = max(fifo, period_bytes / 2 - 1);
     if (!stream->rt_dma_qpc_100ns)
     {
         crossings = cursor / period_bytes != stream->rt_period_index;
@@ -2457,22 +2703,21 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     else
     {
         moved = (cursor + buffer_bytes - stream->rt_dma_offset) % buffer_bytes;
-        if (moved && moved >= buffer_bytes - fifo)
+        if (moved && (moved >= buffer_bytes - fifo ||
+                      (moved >= buffer_bytes - lead && now - stream->rt_dma_qpc_100ns < buffer_time / 2)))
         {
             moved = 0;
             cursor = stream->rt_dma_offset;
         }
         crossings = (stream->rt_dma_offset % period_bytes + moved) / period_bytes;
     }
-    if (notified && !crossings)
+    next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
+    if (reactos_wavert_signal_finishes_half(&stream->rt_signals, wake, event_set, crossings,
+                                            (next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= lead))
     {
-        next = (cursor / period_bytes + 1) % REACTOS_RT_NOTIFICATION_COUNT * period_bytes;
-        if ((next + buffer_bytes - (UINT32)position->PlayOffset) % buffer_bytes <= fifo)
-        {
-            moved += (next + buffer_bytes - cursor) % buffer_bytes;
-            cursor = next;
-            crossings = 1;
-        }
+        moved += (next + buffer_bytes - cursor) % buffer_bytes;
+        cursor = next;
+        crossings = 1;
     }
     if (stream->rt_dma_qpc_100ns)
     {
@@ -2484,6 +2729,8 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     }
     stream->rt_dma_offset = cursor;
     stream->rt_dma_qpc_100ns = now;
+    stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size, rate,
+                                                    cursor / period_bytes, position->PlayOffset);
     if (!crossings)
         return FALSE;
 
@@ -2496,23 +2743,29 @@ static BOOL advance_client_periods(struct reactos_stream *stream, const KSAUDIO_
     return TRUE;
 }
 
-static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
+static BOOL refill_cyclic_period(struct reactos_stream *stream, enum reactos_wavert_wake wake)
 {
     KSAUDIO_POSITION position;
     struct reactos_wavert_position progress;
     UINT32 completed_frames, offset;
+    BOOL event_set;
 
     if (!stream->rt_enabled || stream->rt_packet_mode || !stream->started ||
         !query_wavert_position(stream, &position))
         return FALSE;
 
+    /* A signal that came since the wait returned */
+    event_set = wake != REACTOS_WAVERT_WAKE_PRODUCER && WaitForSingleObject(stream->rt_event, 0) == WAIT_OBJECT_0;
     if (stream->rt_client_writes)
-        return advance_client_periods(stream, &position, notified);
+        return advance_client_periods(stream, &position, wake, event_set);
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
-                                        stream->rt_period_index, position.PlayOffset,
-                                        position.WriteOffset, notified, &progress))
+                                        stream->rt_period_index, wake, event_set, position.PlayOffset,
+                                        position.WriteOffset, &stream->rt_signals, &progress))
         return FALSE;
+    stream->rt_wait_ms = reactos_wavert_boundary_ms(stream->rt_period_frames, stream->device_frame_size,
+                                                    stream->device_format.Format.nSamplesPerSec, progress.playing,
+                                                    position.PlayOffset);
 
     if (progress.advanced)
     {
@@ -2553,6 +2806,7 @@ static BOOL prime_wavert_buffer(struct reactos_stream *stream)
     }
 
     stream->rt_period_index = 0;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_refill_ready = FALSE;
     stream->rt_next_packet_number = 0;
     return TRUE;
@@ -2863,7 +3117,7 @@ static BOOL read_wavert_capture_frame(struct reactos_stream *stream, UINT32 *fra
     if (!pin_ioctl(stream->user_pin, IOCTL_KS_PROPERTY, &property, sizeof(property),
                    &position, sizeof(position), &returned) || returned < sizeof(position))
         return FALSE;
-    *frame = (UINT32)((position.PlayOffset / stream->device_frame_size) % stream->rt_buffer_frames);
+    *frame = (UINT32)((position.WriteOffset / stream->device_frame_size) % stream->rt_buffer_frames);
     return TRUE;
 }
 
@@ -2915,15 +3169,9 @@ static HRESULT start_physical_stream(struct reactos_stream *stream)
     if (stream->rt_enabled)
     {
         EnterCriticalSection(&stream->lock);
-        if (stream->flow == eCapture)
-        {
-            UINT32 device_frame;
-
-            stream->rt_capture_frame = read_wavert_capture_frame(stream, &device_frame) ? device_frame : 0;
-        }
-        else if (stream->rt_client_writes)
+        if (stream->rt_client_writes)
             prime_client_wavert_buffer(stream);
-        else if (!prime_wavert_buffer(stream))
+        else if (stream->flow != eCapture && !prime_wavert_buffer(stream))
         {
             stream->started = FALSE;
             LeaveCriticalSection(&stream->lock);
@@ -2939,6 +3187,16 @@ static HRESULT start_physical_stream(struct reactos_stream *stream)
             stream->started = FALSE;
             LeaveCriticalSection(&stream->lock);
             return hr;
+        }
+
+        /* A stream that does not run reports position 0, but goes on from where it was paused */
+        if (stream->flow == eCapture)
+        {
+            UINT32 device_frame;
+
+            EnterCriticalSection(&stream->lock);
+            stream->rt_capture_frame = read_wavert_capture_frame(stream, &device_frame) ? device_frame : 0;
+            LeaveCriticalSection(&stream->lock);
         }
 
         if (stream->rt_packet_mode && !submit_primed_wavert_buffer(stream))
@@ -3042,9 +3300,58 @@ static void destroy_shared_capture_transport(void *transport)
     stream->magic = 0;
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
+    free(stream->capture_conversion_buffer);
     DeleteCriticalSection(&stream->lock);
     free(stream->device_buffer);
     free(stream);
+}
+
+static void open_endpoint_gain(struct reactos_stream *stream)
+{
+    char name[64];
+    GUID guid;
+    WORD i;
+
+    for (i = 0; i < ARRAY_SIZE(stream->endpoint_gains); ++i)
+        stream->endpoint_gains[i] = 1.0f;
+    /* TODO: software volume for more than REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS channels */
+    if (stream->format.Format.nChannels > ARRAY_SIZE(stream->endpoint_gains))
+        return;
+    format_device_name(stream->flow, stream->index, name, sizeof(name));
+    get_device_guid(stream->flow, name, &guid);
+    if (FAILED(reactos_endpoint_volume_initialize(&guid, &stream->endpoint_volume)))
+        return;
+    stream->channel_volumes = stream->endpoint_gains;
+}
+
+static void update_endpoint_gain(struct reactos_stream *stream)
+{
+    float levels[REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS];
+    struct reactos_endpoint_volume_state *state = &stream->endpoint_volume;
+    BOOL mute = FALSE;
+    LONG generation;
+    WORD i;
+
+    if (!state->software)
+        return;
+    generation = reactos_software_volume_generation(state->software);
+    if (generation == stream->endpoint_volume_generation)
+        return;
+    if (FAILED(reactos_software_volume_get(state->software, levels, ARRAY_SIZE(levels), &mute)))
+        return;
+    stream->endpoint_volume_generation = generation;
+    stream->volume_passthrough = TRUE;
+    for (i = 0; i < stream->format.Format.nChannels; ++i)
+    {
+        float gain = state->volume_supported ? 1.0f : (float)pow(10.0, levels[i] / 20.0);
+
+        if (mute && !state->mute_supported)
+            gain = 0.0f;
+        stream->endpoint_gains[i] = gain;
+        if (gain != 1.0f)
+            stream->volume_passthrough = FALSE;
+    }
 }
 
 static HRESULT create_shared_capture_transport(
@@ -3075,6 +3382,7 @@ static HRESULT create_shared_capture_transport(
     stream->volume_passthrough = TRUE;
     stream->capture_sink = sink;
     InitializeCriticalSection(&stream->lock);
+    open_endpoint_gain(stream);
 
     stream->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!stream->stop_event ||
@@ -3097,6 +3405,7 @@ failed:
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream->device_buffer);
     free(stream);
@@ -3144,6 +3453,7 @@ static HRESULT create_shared_render_transport(
     stream->volume_passthrough = TRUE;
     stream->event = completion_event; /* Borrowed from the shared engine. */
     InitializeCriticalSection(&stream->lock);
+    open_endpoint_gain(stream);
 
     stream->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!stream->stop_event)
@@ -3173,6 +3483,7 @@ failed:
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream);
     return hr;
@@ -3191,6 +3502,7 @@ static void destroy_shared_render_transport(void *transport)
     close_stream_pin(stream);
     if (stream->stop_event)
         CloseHandle(stream->stop_event);
+    reactos_endpoint_volume_release(&stream->endpoint_volume);
     DeleteCriticalSection(&stream->lock);
     free(stream->buffer);
     free(stream->device_buffer);
@@ -3280,12 +3592,29 @@ static BOOL shared_render_transport_queue_frames(void *transport,
         (stream->render_ring_write_frame + frames) % stream->buffer_frames;
     stream->render_ring_frames += frames;
     stream->padding += frames;
-    refill_cyclic_period(stream, FALSE);
+    refill_cyclic_period(stream, REACTOS_WAVERT_WAKE_PRODUCER);
     LeaveCriticalSection(&stream->lock);
 
     if (stream->render_wake_event)
         SetEvent(stream->render_wake_event);
     return TRUE;
+}
+
+static BOOL shared_render_transport_software_gains(void *transport, float *gains, WORD channels)
+{
+    struct reactos_stream *stream = transport;
+    BOOL hardware_volume;
+    WORD channel;
+
+    EnterCriticalSection(&stream->lock);
+    update_endpoint_gain(stream);
+    /* The engine applies these gains, so the refill must not */
+    stream->volume_passthrough = TRUE;
+    for (channel = 0; channel < channels; ++channel)
+        gains[channel] = channel < ARRAY_SIZE(stream->endpoint_gains) ? stream->endpoint_gains[channel] : 1.0f;
+    hardware_volume = stream->endpoint_volume.volume_supported;
+    LeaveCriticalSection(&stream->lock);
+    return hardware_volume;
 }
 
 static const struct reactos_render_transport_ops shared_render_transport_ops =
@@ -3298,6 +3627,7 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_period_frames,
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
+    shared_render_transport_software_gains,
 };
 
 BOOL reactos_audio_driver_init(DriverFuncs *driver)
@@ -3349,6 +3679,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     REFERENCE_TIME def_period;
     BOOL capture_conversion = FALSE;
     BOOL render_conversion = FALSE;
+    BOOL engine_float = FALSE;
     BOOL shared_render;
     BOOL exclusive_event;
     BOOL loopback;
@@ -3374,15 +3705,20 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         BOOL conversion;
 
-        if (!fill_mix_format(params->device, params->flow, &mix) ||
+        if (!fill_shared_mix_format(params->device, params->flow, &mix) ||
             !shared_render_conversion_supported(params->fmt, &mix.Format,
                                                 (params->flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM) != 0))
         {
             params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
             return STATUS_SUCCESS;
         }
-        conversion = !is_pcm_format(params->fmt) ||
-                     !format_fields_match(params->fmt, &mix.Format);
+        engine_float = shared_render || loopback;
+        if (engine_float)
+            conversion = !is_float_format(params->fmt) || params->fmt->nChannels != mix.Format.nChannels ||
+                         params->fmt->nSamplesPerSec != mix.Format.nSamplesPerSec;
+        else
+            conversion = !is_pcm_format(params->fmt) ||
+                         !format_fields_match(params->fmt, &mix.Format);
         render_conversion = shared_render && conversion;
         capture_conversion = !shared_render && conversion;
     }
@@ -3419,8 +3755,8 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         goto failed;
     }
     copy_wdmaud_format(&stream->format, params->fmt);
-    stream->channel_volumes = (float *)(stream + 1);
-    stream->render_history = (INT32 *)(stream->channel_volumes + params->fmt->nChannels);
+    stream->render_history = (double *)(stream + 1);
+    stream->channel_volumes = (float *)(stream->render_history + params->fmt->nChannels);
     stream->volume_passthrough = TRUE;
     for (i = 0; i < params->fmt->nChannels; ++i)
         stream->channel_volumes[i] = 1.0f;
@@ -3428,10 +3764,12 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     stream->frame_size = params->fmt->nBlockAlign;
     stream->device_frame_size = stream->frame_size;
     stream->client_float = is_float_format(params->fmt);
-    if (shared_render || capture_conversion || render_conversion)
+    stream->engine_float = engine_float;
+    if (engine_float || capture_conversion || render_conversion)
     {
         copy_wdmaud_format(&stream->device_format, &mix.Format);
-        stream->device_frame_size = stream->device_format.Format.nBlockAlign;
+        stream->device_frame_size = engine_float ? stream->device_format.Format.nChannels * sizeof(float) :
+                                                   stream->device_format.Format.nBlockAlign;
         stream->capture_conversion = capture_conversion;
         stream->render_conversion = render_conversion;
     }
@@ -3503,7 +3841,10 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     }
     else if (flow == eCapture && params->share == AUDCLNT_SHAREMODE_SHARED)
     {
-        hr = reactos_shared_capture_create(stream->index, loopback, &mix, loopback ? NULL : &shared_capture_transport_ops,
+        WAVEFORMATEXTENSIBLE engine_format;
+
+        reactos_render_engine_format(&mix, &engine_format);
+        hr = reactos_shared_capture_create(stream->index, loopback, loopback ? &engine_format : &mix, loopback ? NULL : &shared_capture_transport_ops,
                                            &stream->shared_capture);
         if (FAILED(hr))
         {
@@ -3515,7 +3856,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     {
         if (flow == eCapture)
         {
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -3531,7 +3872,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         {
             WAVEFORMATEXTENSIBLE engine_format;
 
-            if (!fill_mix_format(params->device, params->flow, &mix))
+            if (!fill_shared_mix_format(params->device, params->flow, &mix))
             {
                 params->result = AUDCLNT_E_UNSUPPORTED_FORMAT;
                 goto failed;
@@ -3878,6 +4219,7 @@ static NTSTATUS reactos_reset(struct reset_params *params)
     stream->render_locked = FALSE;
     stream->render_locked_frames = 0;
     stream->rt_period_index = 0;
+    ZeroMemory(&stream->rt_signals, sizeof(stream->rt_signals));
     stream->rt_write_period = 0;
     if (stream->rt_client_writes)
         stream->rt_refill_ready = TRUE;
@@ -4451,15 +4793,23 @@ static void write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits,
         data[byte_index] &= (BYTE)(0xffu << unused_bits);
 }
 
+static double read_device_sample(const struct reactos_stream *stream, const BYTE *data)
+{
+    float sample;
+
+    if (!stream->engine_float)
+        return read_pcm_sample(data, stream->device_format.Format.wBitsPerSample,
+                               stream->device_format.Samples.wValidBitsPerSample) / 2147483648.0;
+
+    memcpy(&sample, data, sizeof(sample));
+    return sample;
+}
+
 static UINT32 convert_capture_frames(struct reactos_stream *stream, const BYTE *source, UINT32 source_frames, BYTE *destination, UINT32 destination_capacity)
 {
     const WAVEFORMATEX *source_format = &stream->device_format.Format;
     const WAVEFORMATEX *destination_format = &stream->format.Format;
-    WORD source_valid_bits =
-        stream->device_format.Samples.wValidBitsPerSample;
-    WORD destination_valid_bits =
-        stream->format.Samples.wValidBitsPerSample;
-    UINT source_sample_size = source_format->wBitsPerSample / 8;
+    UINT source_sample_size = render_output_sample_size(stream);
     UINT destination_sample_size = destination_format->wBitsPerSample / 8;
     UINT64 offset = stream->resample_offset;
     UINT32 source_index, destination_frames = 0;
@@ -4471,38 +4821,30 @@ static UINT32 convert_capture_frames(struct reactos_stream *stream, const BYTE *
         BYTE *destination_frame;
 
         source_index = (UINT32)(offset / destination_format->nSamplesPerSec);
-        source_frame = source + source_index * source_format->nBlockAlign;
+        source_frame = source + source_index * stream->device_frame_size;
         destination_frame = destination + destination_frames * destination_format->nBlockAlign;
 
         for (channel = 0; channel < destination_format->nChannels; ++channel)
         {
-            INT32 sample;
+            double sample;
 
             if (destination_format->nChannels == 1 && source_format->nChannels > 1)
             {
-                LONGLONG total = 0;
+                double total = 0;
                 WORD source_channel;
 
                 for (source_channel = 0; source_channel < source_format->nChannels; ++source_channel)
-                    total += read_pcm_sample(source_frame + source_channel * source_sample_size, source_format->wBitsPerSample, source_valid_bits);
-                sample = (INT32)(total / source_format->nChannels);
+                    total += read_device_sample(stream, source_frame + source_channel * source_sample_size);
+                sample = total / source_format->nChannels;
             }
             else
             {
                 WORD source_channel = source_format->nChannels == 1 ? 0 : min(channel, source_format->nChannels - 1);
-                sample = read_pcm_sample(source_frame + source_channel * source_sample_size, source_format->wBitsPerSample, source_valid_bits);
+                sample = read_device_sample(stream, source_frame + source_channel * source_sample_size);
             }
 
-            if (stream->client_float)
-            {
-                float value = (float)sample / 2147483648.0f;
-
-                memcpy(destination_frame + channel * destination_sample_size, &value, sizeof(value));
-            }
-            else
-            {
-                write_pcm_sample(destination_frame + channel * destination_sample_size, destination_format->wBitsPerSample, destination_valid_bits, sample);
-            }
+            write_stream_sample(&stream->format, stream->client_float,
+                                destination_frame + channel * destination_sample_size, sample);
         }
 
         ++destination_frames;
@@ -4554,6 +4896,15 @@ static void capture_store_device_frames(struct reactos_stream *stream, const BYT
 {
     if (stream->capture_sink)
     {
+        update_endpoint_gain(stream);
+        if (!stream->volume_passthrough &&
+            ensure_frame_buffer(&stream->capture_conversion_buffer, &stream->capture_conversion_alloc_frames, count,
+                                stream->frame_size))
+        {
+            memcpy(stream->capture_conversion_buffer, frames, (SIZE_T)count * stream->frame_size);
+            apply_render_volume(stream, stream->capture_conversion_buffer, count);
+            frames = stream->capture_conversion_buffer;
+        }
         reactos_shared_capture_write(stream->capture_sink, frames, count);
         return;
     }
@@ -4726,8 +5077,11 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
         {
             /* Events can be delayed, lost or coalesced. A bounded wait also
              * recovers a missed wake, but only hardware progress retires data. */
-            BOOL advanced = refill_cyclic_period(stream, wait == WAIT_OBJECT_0 + 1);
+            BOOL advanced = refill_cyclic_period(stream, wait == WAIT_TIMEOUT ? REACTOS_WAVERT_WAKE_TIMEOUT :
+                                                                        REACTOS_WAVERT_WAKE_SIGNAL);
 
+            if (stream->rt_wait_ms)
+                wait_ms = stream->rt_wait_ms;
             LeaveCriticalSection(&stream->lock);
             if (advanced && stream->event && !stream->rt_client_writes)
                 SetEvent(stream->event);
@@ -4888,7 +5242,7 @@ static NTSTATUS reactos_is_format_supported(struct is_format_supported_params *p
         WAVEFORMATEXTENSIBLE mix;
 
         params->result =
-            fill_mix_format(params->device, params->flow, &mix) &&
+            fill_shared_mix_format(params->device, params->flow, &mix) &&
             shared_render_conversion_supported(params->fmt_in, &mix.Format, FALSE) ?
                 S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
         return STATUS_SUCCESS;
@@ -4939,7 +5293,7 @@ static NTSTATUS reactos_get_loopback_capture_device(struct get_loopback_capture_
 
 static NTSTATUS reactos_get_mix_format(struct get_mix_format_params *params)
 {
-    fill_mix_format(params->device, params->flow, params->fmt);
+    fill_shared_mix_format(params->device, params->flow, params->fmt);
     float_mix_format_from_device(params->fmt);
     params->result = S_OK;
     return STATUS_SUCCESS;
@@ -5221,7 +5575,8 @@ static NTSTATUS reactos_set_volumes(struct set_volumes_params *params)
         if (volume != 1.0f)
             passthrough = FALSE;
     }
-    stream->volume_passthrough = passthrough;
+    stream->volume_passthrough = passthrough ||
+                                 reactos_is_passthrough_format(&stream->format.Format, NULL);
     LeaveCriticalSection(&stream->lock);
     return STATUS_SUCCESS;
 }
