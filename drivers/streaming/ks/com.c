@@ -6,13 +6,17 @@
  */
 
 #include "avstream.h"
+#include <wine/asm.h>
 
 #define KSP_COM_TAG 'oCsK'
 
 #define KSP_CREATE_OBJECT_NAME L"{72CF721C-525A-11D1-9AA1-00A0C9223196}"
 #define KSP_CLSCTX_KERNEL_SERVER 0x200
 
-/* Constructors and destructors take the object in a register where the compiler has a convention of its own for that */
+/*
+ * Constructors and destructors take the object in a register where the compiler has a convention of its own for that.
+ * Where it has none in C, DEFINE_THISCALL_WRAPPER makes the routine that is exported.
+ */
 #ifdef _M_IX86
 #define KSP_THISCALL __thiscall
 #else
@@ -391,6 +395,7 @@ KspBaseIndirectedQueryInterface(
     return Base->NonDelegated->QueryInterface(Base, InterfaceId, Interface);
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseDelete, 8)
 static
 PVOID
 KSP_THISCALL
@@ -405,7 +410,7 @@ KspBaseDelete(
 
 static const KSP_NONDELEGATED_TABLE KspBaseNonDelegatedTable =
 {
-    KspBaseNonDelegatedQueryInterface, KspBaseNonDelegatedAddRef, KspBaseNonDelegatedRelease, KspBaseDelete
+    KspBaseNonDelegatedQueryInterface, KspBaseNonDelegatedAddRef, KspBaseNonDelegatedRelease, THISCALL(KspBaseDelete)
 };
 
 static const KSAV_UNKNOWN_TABLE KspBaseIndirectedTable =
@@ -413,6 +418,7 @@ static const KSAV_UNKNOWN_TABLE KspBaseIndirectedTable =
     KspBaseIndirectedQueryInterface, KspBaseIndirectedAddRef, KspBaseIndirectedRelease
 };
 
+DEFINE_THISCALL_WRAPPER(KspBaseConstruct, 8)
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstruct(
@@ -428,6 +434,7 @@ KspBaseConstruct(
     return This;
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseConstructClass, 12)
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstructClass(
@@ -441,6 +448,7 @@ KspBaseConstructClass(
     return This;
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseConstructDefault, 4)
 VOID
 KSP_THISCALL
 KspBaseConstructDefault(
@@ -449,6 +457,7 @@ KspBaseConstructDefault(
     KspBaseConstruct(This, NULL);
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseDestruct, 4)
 VOID
 KSP_THISCALL
 KspBaseDestruct(
