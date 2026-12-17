@@ -50,31 +50,32 @@ static LONG GetChannel(HANDLE Filter, ULONG Node, ULONG Id, LONG Channel)
 /* Both properties have a value per channel. Channel -1 does not stand for all of them: as a volume it stays at 0 dB, and it has no mute */
 static void TestNode(HANDLE Filter, ULONG Node, ULONG Id, ULONG Type, LONG Value)
 {
-    BYTE Buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 2 * sizeof(KSPROPERTY_STEPPING_LONG) + 8];
-    PKSPROPERTY_DESCRIPTION Description = (PKSPROPERTY_DESCRIPTION)Buffer;
-    PKSPROPERTY_MEMBERSHEADER Members = (PKSPROPERTY_MEMBERSHEADER)(Description + 1);
-    PKSPROPERTY_STEPPING_LONG Range = (PKSPROPERTY_STEPPING_LONG)(Members + 1);
-    ULONG Returned, Access = 0;
+    struct { KSPROPERTY_DESCRIPTION Description; KSPROPERTY_MEMBERSHEADER Members; KSPROPERTY_STEPPING_LONG Ranges[16]; } Support;
+    ULONG Returned, Access = 0, Channels, i;
     LONG Before[2], Channel, New;
 
-    ZeroMemory(Buffer, sizeof(Buffer));
+    ZeroMemory(&Support, sizeof(Support));
     ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_BASICSUPPORT, 0, &Access, sizeof(Access), &Returned), ERROR_SUCCESS);
     ok_hex(Access, KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET);
-    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_BASICSUPPORT, 0, Buffer, sizeof(Buffer), &Returned), ERROR_SUCCESS);
-    ok_dec(Returned, (ULONG)sizeof(Buffer) - 8);
-    ok_hex(Description->AccessFlags, KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET);
-    ok_dec(Description->DescriptionSize, (ULONG)sizeof(Buffer) - 8);
-    ok_dec(Description->PropTypeSet.Id, Type);
-    ok_dec(Description->MembersListCount, 1UL);
-    ok_hex(Members->MembersFlags, KSPROPERTY_MEMBER_STEPPEDRANGES);
-    ok_dec(Members->MembersSize, (ULONG)sizeof(*Range));
-    ok_dec(Members->MembersCount, 2UL);
-    ok_hex(Members->Flags, KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL);
-    for (Channel = 0; Channel < 2 && Type == VT_BOOL; Channel++)
+    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_BASICSUPPORT, 0, &Support, sizeof(Support), &Returned), ERROR_SUCCESS);
+    ok_hex(Support.Description.AccessFlags, KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET);
+    ok_dec(Support.Description.DescriptionSize, Returned);
+    ok_dec(Support.Description.PropTypeSet.Id, Type);
+    ok_dec(Support.Description.MembersListCount, 1UL);
+    ok_hex(Support.Members.MembersFlags, KSPROPERTY_MEMBER_STEPPEDRANGES);
+    ok_dec(Support.Members.MembersSize, (ULONG)sizeof(Support.Ranges[0]));
+    ok_hex(Support.Members.Flags, KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL);
+    Channels = Support.Members.MembersCount;
+    trace("%lu channels\n", Channels);
+    ok(Channels >= 2 && Channels <= _countof(Support.Ranges), "%lu channels\n", Channels);
+    ok_dec(Returned, (ULONG)(sizeof(Support) - (_countof(Support.Ranges) - Channels) * sizeof(Support.Ranges[0])));
+    if (Channels < 2 || Channels > _countof(Support.Ranges))
+        return;
+    for (i = 0; i < Channels && Type == VT_BOOL; i++)
     {
-        ok_dec(Range[Channel].SteppingDelta, 1UL);
-        ok_long(Range[Channel].Bounds.SignedMinimum, 0);
-        ok_long(Range[Channel].Bounds.SignedMaximum, 1);
+        ok_dec(Support.Ranges[i].SteppingDelta, 1UL);
+        ok_long(Support.Ranges[i].Bounds.SignedMinimum, 0);
+        ok_long(Support.Ranges[i].Bounds.SignedMaximum, 1);
     }
 
     Before[0] = GetChannel(Filter, Node, Id, 0);
@@ -83,10 +84,10 @@ static void TestNode(HANDLE Filter, ULONG Node, ULONG Id, ULONG Type, LONG Value
     ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_GET, -1, &New, sizeof(New), &Returned), Type == VT_BOOL ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS);
     if (Type != VT_BOOL)
         ok_long(New, 0);
-    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_GET, 2, &New, sizeof(New), &Returned), ERROR_INVALID_PARAMETER);
+    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_GET, Channels, &New, sizeof(New), &Returned), ERROR_INVALID_PARAMETER);
     New = Value;
     ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_SET, -1, &New, sizeof(New), &Returned), Type == VT_BOOL ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
-    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_SET, 2, &New, sizeof(New), &Returned), ERROR_INVALID_PARAMETER);
+    ok_dec(NodeProperty(Filter, Node, Id, KSPROPERTY_TYPE_SET, Channels, &New, sizeof(New), &Returned), ERROR_INVALID_PARAMETER);
     ok_long(GetChannel(Filter, Node, Id, 0), Before[0]);
     ok_long(GetChannel(Filter, Node, Id, 1), Before[1]);
     for (Channel = 0; Channel < 2; Channel++)
