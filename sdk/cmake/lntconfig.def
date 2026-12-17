@@ -298,14 +298,6 @@ endmenu
 
 menu "System"
 
-config ENABLE_ALPC
-    prompt "ALPC (Advanced Local Procedure Call)"
-    type bool
-    default y
-    help
-      Build the ALPC port implementation in place of the classic LPC one.
-      Disable to keep the established LPC kernel path.
-
 config ENABLE_RT2800USB
     prompt "Ralink RT2870/RT2770 USB Wi-Fi driver"
     type bool
