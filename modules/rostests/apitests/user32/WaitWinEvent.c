@@ -142,6 +142,74 @@ TestFilters(HWND OtherWindow)
 }
 
 static VOID
+TestMasks(HWND OtherWindow)
+{
+    static const struct
+    {
+        PCSTR Name;
+        DWORD Mask;
+        ULONG Calls;
+        BOOL Kept;
+    } Masks[] =
+    {
+        { "posted", PM_QS_POSTMESSAGE, 0, TRUE },
+        { "timer", QS_TIMER << 16, 0, TRUE },
+        { "paint", PM_QS_PAINT, 0, TRUE },
+        { "posted and paint", PM_QS_POSTMESSAGE | PM_QS_PAINT, 0, TRUE },
+        { "input", PM_QS_INPUT, 0, FALSE },
+        { "key", QS_KEY << 16, 0, FALSE },
+        { "posted and input", PM_QS_POSTMESSAGE | PM_QS_INPUT, 0, FALSE },
+        { "sent", PM_QS_SENDMESSAGE, 0, FALSE },
+        { "posted and sent", PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE, 0, FALSE },
+        { "paint and sent", PM_QS_PAINT | PM_QS_SENDMESSAGE, 0, FALSE },
+        { "key and sent", (QS_KEY | QS_SENDMESSAGE) << 16, 1, FALSE },
+        { "mouse move and sent", (QS_MOUSEMOVE | QS_SENDMESSAGE) << 16, 1, FALSE },
+        { "raw input and sent", (QS_RAWINPUT | QS_SENDMESSAGE) << 16, 1, FALSE },
+        { "all", QS_ALLINPUT << 16, 1, FALSE },
+    };
+    const struct
+    {
+        PCSTR Name;
+        HWND Window;
+        UINT First;
+        UINT Last;
+    } Filters[] =
+    {
+        { "any window", NULL, 0, 0 },
+        { "any window, message range", NULL, WM_USER, WM_USER },
+        { "same window", EventWindow, 0, 0 },
+        { "other window", OtherWindow, 0, 0 },
+        { "other window, message range", OtherWindow, WM_USER, WM_USER },
+        { "thread messages", (HWND)-1, 0, 0 },
+    };
+    ULONG Filter, Index, Remove, Calls;
+    DWORD Status, Expected;
+    MSG Message;
+    BOOL Found;
+
+    for (Filter = 0; Filter < ARRAYSIZE(Filters); ++Filter)
+    {
+        for (Index = 0; Index < ARRAYSIZE(Masks); ++Index)
+        {
+            for (Remove = PM_NOREMOVE; Remove <= PM_REMOVE; ++Remove)
+            {
+                QueueEvent();
+                Found = PeekMessageW(&Message, Filters[Filter].Window, Filters[Filter].First, Filters[Filter].Last,
+                                     Remove | Masks[Index].Mask);
+                ok(!Found, "%s, %s: message 0x%x\n", Filters[Filter].Name, Masks[Index].Name, Found ? Message.message : 0);
+                Calls = Filters[Filter].Window == (HWND)-1 ? 0 : Masks[Index].Calls;
+                ok(EventCalls == Calls, "%s, %s: %lu calls\n", Filters[Filter].Name, Masks[Index].Name, EventCalls);
+                Status = GetQueueStatus(QS_ALLINPUT);
+                Expected = Masks[Index].Kept && !Filters[Filter].Window ? MAKELONG(QS_SENDMESSAGE, QS_SENDMESSAGE) : 0;
+                ok(Status == Expected, "%s, %s: status 0x%lx\n", Filters[Filter].Name, Masks[Index].Name, Status);
+                DrainMessages();
+                ok(EventCalls == 1, "%s, %s: %lu calls at the end\n", Filters[Filter].Name, Masks[Index].Name, EventCalls);
+            }
+        }
+    }
+}
+
+static VOID
 TestWindows(HWND OtherWindow)
 {
     static const LONG Objects[] =
@@ -208,6 +276,7 @@ START_TEST(WaitWinEvent)
         TestStatus();
         TestWaits();
         TestFilters(OtherWindow);
+        TestMasks(OtherWindow);
         TestWindows(OtherWindow);
     }
 

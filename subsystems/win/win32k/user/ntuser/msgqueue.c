@@ -662,17 +662,29 @@ MsqClearTakenInputBits(PTHREADINFO pti)
 VOID FASTCALL
 MsqForgetEvents(PTHREADINFO pti)
 {
-   BOOLEAN bDom;
+   BOOLEAN bDomPost, bDomQueue;
+   PLIST_ENTRY Entry;
 
    ASSERT(pti == PsGetCurrentThreadWin32Thread());
 
-   bDom = UserDomainLockExclusive(DLT_QUEUE);
-   if (IsListEmpty(&pti->SentMessagesListHead))
+   bDomPost = UserDomainLockExclusive(DLT_POST);
+   Entry = pti->PostedMessagesListHead.Flink;
+   while (Entry != &pti->PostedMessagesListHead &&
+          CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->dwQEvent != POSTEVENT_NWE)
    {
-      pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
-      pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+      Entry = Entry->Flink;
    }
-   UserDomainUnlockExclusive(DLT_QUEUE, bDom);
+   if (Entry != &pti->PostedMessagesListHead)
+   {
+      bDomQueue = UserDomainLockExclusive(DLT_QUEUE);
+      if (IsListEmpty(&pti->SentMessagesListHead))
+      {
+         pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+         pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+      }
+      UserDomainUnlockExclusive(DLT_QUEUE, bDomQueue);
+   }
+   UserDomainUnlockExclusive(DLT_POST, bDomPost);
 }
 
 VOID FASTCALL
@@ -2618,6 +2630,8 @@ MsqPeekMessage(IN PTHREADINFO pti,
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
       if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
+         continue;
+      if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
          continue;
 
       if ( ( !Window || // 1
