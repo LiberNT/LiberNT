@@ -137,9 +137,9 @@ static inline LONGLONG DxgiRefreshNumber(UINT refreshes, LONGLONG vblank, LONGLO
 /* A flip frame keeps the display for its own interval, unless the next one has none. A copied frame waits for its
  * own interval. The time says whether the last frame stayed long enough, and the wait counts the interrupts still
  * to come, which can arrive later than their refreshes. Without a current sample, count whole periods since the
- * last frame. */
+ * last frame. The last frame came after the interrupt of refresh known, whatever the clock says. */
 static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT refreshes, LONGLONG vblank, LONGLONG period,
-                                       LONGLONG then, LONGLONG now)
+                                       LONGLONG then, LONGLONG now, UINT known)
 {
     assert(held <= 4);
     assert(interval <= 4);
@@ -151,10 +151,14 @@ static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT
         UINT passed = DxgiRefreshesBetween(then, period, then, now);
         return passed < hold ? hold - passed : 0;
     }
-    LONGLONG last = DxgiRefreshNumber(refreshes, vblank, period, then) + hold;
+    LONGLONG at = DxgiRefreshNumber(refreshes, vblank, period, then);
     LONGLONG current = DxgiRefreshNumber(refreshes, vblank, period, now);
+    LONGLONG done = current < refreshes ? current : refreshes;
+    if (known <= refreshes && at < known) at = known;
+    if (known <= refreshes && done < known) done = known;
+    LONGLONG last = at + hold;
     if (current >= last) return 0;
-    LONGLONG count = last - (current < refreshes ? current : refreshes);
+    LONGLONG count = last - done;
     assert(count > 0);
     assert(count <= hold + 4);
     return static_cast<UINT>(count);
@@ -226,8 +230,8 @@ class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };
     LONGLONG presents[HISTORY];
-    UINT known[HISTORY];
-    UINT last, held;
+    UINT known[HISTORY], known_opening[HISTORY];
+    UINT last, held, opening;
     DxgiFrameQueue queue, next;
     bool reserved, disjoint;
     HMONITOR monitor;
@@ -283,6 +287,7 @@ class DxgiFrameStatistics
             return device != 0;
         }
         Close();
+        ++opening;
         info.cbSize = sizeof(info);
         if (!wanted || !GetMonitorInfoW(wanted, reinterpret_cast<MONITORINFO *>(&info))) return false;
         monitor = wanted;
@@ -310,8 +315,14 @@ class DxgiFrameStatistics
         *vblank = state.PresentState.PresentStats.SyncQPCTime.QuadPart;
     }
 
+    /* A refresh count belongs to the display that reported it. */
+    UINT Known(UINT count) const
+    {
+        return known_opening[count % HISTORY] == opening ? known[count % HISTORY] : 0;
+    }
+
 public:
-    DxgiFrameStatistics() : presents(), known(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
+    DxgiFrameStatistics() : presents(), known(), known_opening(), last(0), held(0), opening(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
     ~DxgiFrameStatistics() { Close(); }
 
     void Start(bool flip) { disjoint = flip; }
@@ -327,6 +338,7 @@ public:
         QueryPerformanceCounter(&now);
         presents[count % HISTORY] = now.QuadPart;
         known[count % HISTORY] = refreshes;
+        known_opening[count % HISTORY] = opening;
         if (!flip || !last) disjoint = true;
         last = count;
         held = interval;
@@ -364,7 +376,8 @@ public:
         if (!last || !interval || !Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) return 0;
         LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
-        return DxgiRefreshesToWait(flip, held, interval, refreshes, vblank, period, presents[last % HISTORY], now.QuadPart);
+        return DxgiRefreshesToWait(flip, held, interval, refreshes, vblank, period, presents[last % HISTORY], now.QuadPart,
+                                   Known(last));
     }
 
     HRESULT Query(HWND window, bool tracked, DXGI_FRAME_STATISTICS *out)
@@ -393,9 +406,10 @@ public:
         for (UINT i = 0; i < HISTORY && i < last; ++i)
         {
             LONGLONG presented = presents[(last - i) % HISTORY];
-            if (presented > vblank || known[(last - i) % HISTORY] >= refreshes) continue;
+            UINT before = Known(last - i);
+            if (presented > vblank || before >= refreshes) continue;
             out->PresentCount = last - i;
-            out->PresentRefreshCount = DxgiShownRefresh(refreshes, vblank, period, presented, known[(last - i) % HISTORY]);
+            out->PresentRefreshCount = DxgiShownRefresh(refreshes, vblank, period, presented, before);
             break;
         }
         assert(out->PresentCount <= last && out->PresentRefreshCount <= out->SyncRefreshCount);

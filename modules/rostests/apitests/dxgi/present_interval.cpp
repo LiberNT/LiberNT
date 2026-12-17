@@ -22,6 +22,8 @@ typedef BOOL (WINAPI *QUERY_COUNTER)(LARGE_INTEGER *);
 
 typedef BOOL (WINAPI *ENUM_SETTINGS)(LPCWSTR, DWORD, DEVMODEW *);
 typedef NTSTATUS (APIENTRY *GET_DEVICE_STATE)(D3DKMT_GETDEVICESTATE *);
+typedef HMONITOR (WINAPI *MONITOR_FROM_WINDOW)(HWND, DWORD);
+typedef BOOL (WINAPI *GET_MONITOR_INFO)(HMONITOR, MONITORINFO *);
 
 static WAIT_FOR_VBLANK WaitForVBlank;
 static ENUM_SETTINGS EnumSettings;
@@ -33,6 +35,9 @@ static QUERY_COUNTER QueryCounter;
 static LARGE_INTEGER Frozen;
 static LONG Waits;
 static bool Hooked;
+static MONITOR_FROM_WINDOW FromWindow;
+static GET_MONITOR_INFO MonitorInfo;
+static HMONITOR Real, Moved;
 
 static NTSTATUS APIENTRY CountedWait(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *Wait)
 {
@@ -64,6 +69,16 @@ static NTSTATUS APIENTRY StateOfTest(D3DKMT_GETDEVICESTATE *State)
     State->PresentState.PresentStats.SyncRefreshCount = SampleRefreshes;
     State->PresentState.PresentStats.SyncQPCTime.QuadPart = SampleTime;
     return 0;
+}
+
+static HMONITOR WINAPI MonitorOfTest(HWND Window, DWORD Flags)
+{
+    return Moved ? Moved : FromWindow(Window, Flags);
+}
+
+static BOOL WINAPI InfoOfTest(HMONITOR Monitor, MONITORINFO *Info)
+{
+    return MonitorInfo(Moved && Monitor == Moved ? Real : Monitor, Info);
 }
 
 static bool ReplaceImport(HMODULE Module, void *Old, void *New)
@@ -179,10 +194,36 @@ static void TestWaits(void)
 
     for (const auto &Case : Cases)
     {
-        UINT Count = DxgiRefreshesToWait(Case.Flip, Case.Held, Case.Interval, Case.Refreshes, Case.VBlank, 100, Case.Then, Case.Now);
+        UINT Count = DxgiRefreshesToWait(Case.Flip, Case.Held, Case.Interval, Case.Refreshes, Case.VBlank, 100, Case.Then, Case.Now, 0);
 
         ok(Count == Case.Count, "flip %d, %u then %u, sample %u at %ld, %ld to %ld: %u refreshes to wait, expected %u\n", Case.Flip,
            Case.Held, Case.Interval, Case.Refreshes, (LONG)Case.VBlank, (LONG)Case.Then, (LONG)Case.Now, Count, Case.Count);
+    }
+}
+
+/* The last frame came after the interrupt of refresh Known, which the clock can place earlier */
+static void TestWaitsAfterKnown(void)
+{
+    static const struct { UINT Held, Refreshes; LONGLONG VBlank, Then, Now; UINT Known, Count; } Cases[] =
+    {
+        { 3, 25, 1000, 880, 1010, 24, 2 },
+        { 3, 26, 1100, 880, 1110, 24, 1 },
+        { 3, 27, 1300, 880, 1310, 24, 0 },
+        { 3, 25, 1000, 950, 1010, 24, 2 },
+        { 3, 25, 1000, 880, 1010, 0, 1 },
+        { 1, 25, 1000, 880, 1010, 24, 0 },
+        /* The clock reads before the last reported refresh, and the interrupt of refresh Known came before now */
+        { 4, 60, 2000, 1000, 1000, 58, 4 },
+        /* A count above the last one reported is from another display */
+        { 3, 25, 1000, 880, 1010, 26, 1 },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        UINT Count = DxgiRefreshesToWait(true, Case.Held, 1, Case.Refreshes, Case.VBlank, 100, Case.Then, Case.Now, Case.Known);
+
+        ok(Count == Case.Count, "%u held, sample %u at %ld, present at %ld after refresh %u, now %ld: %u refreshes to wait, expected %u\n",
+           Case.Held, Case.Refreshes, (LONG)Case.VBlank, (LONG)Case.Then, Case.Known, (LONG)Case.Now, Count, Case.Count);
     }
 }
 
@@ -284,6 +325,83 @@ static void TestLateInterrupt(HWND Window, LONGLONG Start, LONGLONG Period)
     ok(Stats.SyncRefreshCount == 131, "the last refresh is %u\n", Stats.SyncRefreshCount);
 }
 
+/* A frame with interval 3 presented after the interrupt of refresh 24 holds the display until refresh 27, although the
+ * clock places it before refresh 24 once the interrupt of refresh 25 came late */
+static void TestLateWait(HWND Window, LONGLONG Start, LONGLONG Period)
+{
+    DxgiFrameStatistics Statistics;
+    UINT Count;
+
+    Hertz = 60;
+    SampleRefreshes = 24;
+    SampleTime = Start - Period / 2;
+    Frozen.QuadPart = Start;
+    Statistics.Start(true);
+    Statistics.Presented(1, true, 1);
+    Statistics.RefreshesToWait(Window, true, 1);
+    Statistics.Presented(2, true, 3);
+    SampleRefreshes = 25;
+    SampleTime = Start + Period * 6 / 5;
+    Frozen.QuadPart = SampleTime + 1;
+    Count = Statistics.RefreshesToWait(Window, true, 1);
+    ok(Count == 2, "a frame with interval 3 presented after refresh 24 waits for %u refreshes after refresh 25\n", Count);
+}
+
+/* The window moves to a display that counts its refreshes from 12, and a frame is presented before the chain opens it */
+static void TestMove(HWND Window, LONGLONG Start, LONGLONG Period)
+{
+    HMODULE Self = GetModuleHandleW(NULL);
+    HMODULE User = GetModuleHandleW(L"user32.dll");
+    DxgiFrameStatistics Statistics;
+    DXGI_FRAME_STATISTICS Stats;
+    HRESULT Hr;
+    UINT Count;
+
+    FromWindow = reinterpret_cast<MONITOR_FROM_WINDOW>(GetProcAddress(User, "MonitorFromWindow"));
+    MonitorInfo = reinterpret_cast<GET_MONITOR_INFO>(GetProcAddress(User, "GetMonitorInfoW"));
+    if (!FromWindow || !MonitorInfo)
+    {
+        skip("no monitor functions\n");
+        return;
+    }
+    Real = FromWindow(Window, MONITOR_DEFAULTTOPRIMARY);
+    ok(ReplaceImport(Self, reinterpret_cast<void *>(FromWindow), reinterpret_cast<void *>(MonitorOfTest)), "the monitor of the window is not replaced\n");
+    ok(ReplaceImport(Self, reinterpret_cast<void *>(MonitorInfo), reinterpret_cast<void *>(InfoOfTest)), "the monitor information is not replaced\n");
+    Hertz = 60;
+    SampleRefreshes = 100;
+    SampleTime = Start - Period / 2;
+    Frozen.QuadPart = Start;
+    Statistics.Start(true);
+    Statistics.Presented(1, true, 1);
+    Statistics.RefreshesToWait(Window, true, 1);
+    Statistics.Presented(2, true, 1);
+    SampleRefreshes = 101;
+    SampleTime = Start + Period / 2;
+    Frozen.QuadPart = Start + Period;
+    Statistics.Presented(3, true, 1);
+    Moved = reinterpret_cast<HMONITOR>(&Moved);
+    SampleRefreshes = 12;
+    SampleTime = Start + Period * 3 / 2;
+    Frozen.QuadPart = SampleTime + 1;
+    Hr = Statistics.Query(Window, true, &Stats);
+    ok(Hr == S_OK || Hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT, "the statistics after the move %#lx\n", Hr);
+    ok(Stats.PresentCount == 3, "after the move the last frame shown is %u\n", Stats.PresentCount);
+    ok(Stats.PresentRefreshCount == 12, "after the move the last frame was shown at %u\n", Stats.PresentRefreshCount);
+    ok(Stats.SyncRefreshCount == 12, "after the move the last refresh is %u\n", Stats.SyncRefreshCount);
+
+    SampleRefreshes = 39;
+    SampleTime = Start + Period * 2;
+    Frozen.QuadPart = SampleTime + Period / 2;
+    Statistics.Presented(4, true, 3);
+    Moved = NULL;
+    SampleRefreshes = 40;
+    SampleTime = Frozen.QuadPart + Period * 6 / 5;
+    Frozen.QuadPart = SampleTime + 1;
+    Count = Statistics.RefreshesToWait(Window, true, 1);
+    ok(Count == 1, "after a move back the refresh of another display makes a frame wait for %u refreshes\n", Count);
+    Real = NULL;
+}
+
 /* The display changes from 60 to 120 Hz while a chain is open, and its refreshes get shorter */
 static void TestModeChange(HWND Window)
 {
@@ -325,6 +443,8 @@ static void TestModeChange(HWND Window)
         Count = Fresh.RefreshesToWait(Window, true, 1);
         ok(Count == 0, "at 120 Hz a new chain waits for %u refreshes\n", Count);
         TestLateInterrupt(Window, Start.QuadPart, Frequency.QuadPart / 60);
+        TestLateWait(Window, Start.QuadPart, Frequency.QuadPart / 60);
+        TestMove(Window, Start.QuadPart, Frequency.QuadPart / 60);
     }
     Hertz = 0;
     SampleRefreshes = 0;
@@ -386,6 +506,7 @@ static SHOWN ShownAt(IDXGISwapChain1 *Chain, UINT *Refresh)
 
 static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
 {
+    DXGI_FRAME_STATISTICS Stats = {};
     UINT First = 0, Second = 0;
     SHOWN Shown;
     HRESULT Hr;
@@ -412,9 +533,13 @@ static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
     Waits = 0;
     Hr = Chain->Present(1, 0);
     ok(Hr == S_OK, "effect %d: present with interval 1 %#lx\n", Effect, Hr);
+    Hr = Chain->GetFrameStatistics(&Stats);
+    ok(Hr == S_OK || Hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT, "effect %d: GetFrameStatistics after the present %#lx\n", Effect, Hr);
     ok(ShownAt(Chain, &Second) == ::Shown, "effect %d: the second frame is not in the statistics\n", Effect);
-    trace("effect %d: interval 3 shown at refresh %u, the next frame at %u, after %ld waits\n", Effect, First, Second, Waits);
-    ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes\n", Effect, Second - First);
+    trace("effect %d: interval 3 shown at refresh %u, the next frame at %u, after %ld waits that ended at refresh %u\n", Effect,
+          First, Second, Waits, Stats.SyncRefreshCount);
+    ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes, the present returned at refresh %u\n",
+       Effect, Second - First, Stats.SyncRefreshCount);
 }
 
 /* A flip chain refuses a frame that may not wait once its queue is full */
@@ -531,6 +656,7 @@ START_TEST(present_interval)
 
     TestRefreshes();
     TestWaits();
+    TestWaitsAfterKnown();
     TestQueue();
     TestQueueRate();
     TestShown();
