@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Concluído"
     IDS_REG_REGHIVEUPDATE "Atualizando as seções do Registro"
     IDS_REG_IMPORTFILE "Importando %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Atualizando as configurações de vídeo do Registro"
     IDS_REG_LOCALESETTINGSUPDATE "Atualizando as configurações regionais"
     IDS_REG_ADDKBLAYOUTS "Adicionando layouts de teclado"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Atualizando as configurações de layout de teclado"

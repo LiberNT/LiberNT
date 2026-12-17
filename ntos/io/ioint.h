@@ -80,6 +80,7 @@ typedef struct _IOP_DEVICE_INTERFACE
 {
     LIST_ENTRY ListEntry;
     UNICODE_STRING SymbolicLinkName;
+    UNICODE_STRING LinkObjectName;
     GUID ClassGuid;
     PDEVICE_OBJECT PhysicalDeviceObject;
     BOOLEAN Enabled;
