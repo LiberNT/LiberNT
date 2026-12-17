@@ -178,7 +178,7 @@ KspFreeBusInterface(
 {
     if (Interface->Link.Buffer != NULL)
     {
-        (VOID)IoSetDeviceInterfaceState(&Interface->Link, FALSE);
+        KspSetInterfaceState(&Interface->Link, FALSE);
         RtlFreeUnicodeString(&Interface->Link);
     }
     KspFreeString(&Interface->Reference);
@@ -325,7 +325,7 @@ KspStartBus(
     {
         Bus->Started = TRUE;
         if (Bus->HasClass && NT_SUCCESS(IoRegisterDeviceInterface(Bus->PhysicalDevice, &Bus->Class, NULL, &Bus->Link)))
-            (VOID)IoSetDeviceInterfaceState(&Bus->Link, TRUE);
+            KspSetInterfaceState(&Bus->Link, TRUE);
         if (Bus->DevicesPath.Buffer != NULL && NT_SUCCESS(KspOpenBusKey(NULL, &Bus->DevicesPath, FALSE, &Key)))
         {
             KspScanBusKey(Bus, Key, Names, 0);
@@ -549,7 +549,7 @@ KspDisableExpired(
         if (!Interface->Expired || !Interface->Enabled)
             continue;
         Interface->Enabled = FALSE;
-        (VOID)IoSetDeviceInterfaceState(&Interface->Link, FALSE);
+        KspSetInterfaceState(&Interface->Link, FALSE);
         Current = Bus->Interfaces.Flink;
     }
 }
@@ -774,7 +774,7 @@ KspDisableBus(
         KspFreeBusInterface(CONTAINING_RECORD(RemoveHeadList(&Interfaces), KSP_BUS_INTERFACE, ListEntry));
     if (Bus->Link.Buffer != NULL)
     {
-        (VOID)IoSetDeviceInterfaceState(&Bus->Link, FALSE);
+        KspSetInterfaceState(&Bus->Link, FALSE);
         RtlFreeUnicodeString(&Bus->Link);
     }
     Bus->Started = FALSE;

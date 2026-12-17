@@ -295,6 +295,17 @@ PcpCreateSubdeviceFile(
 
 static
 VOID
+PcpDisableInterface(
+    _In_ PUNICODE_STRING Link)
+{
+    NTSTATUS Status = IoSetDeviceInterfaceState(Link, FALSE);
+
+    if (!NT_SUCCESS(Status))
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "portcls: interface %wZ was not switched off (0x%08lx)\n", Link, Status);
+}
+
+static
+VOID
 PcpFreeSubdevice(
     _In_ PPCP_SUBDEVICE Subdevice)
 {
@@ -308,7 +319,7 @@ PcpFreeSubdevice(
     {
         Interface = CONTAINING_RECORD(RemoveHeadList(&Subdevice->Interfaces), PCP_INTERFACE, ListEntry);
         if (Interface->Enabled)
-            (VOID)IoSetDeviceInterfaceState(&Interface->Link, FALSE);
+            PcpDisableInterface(&Interface->Link);
         RtlFreeUnicodeString(&Interface->Link);
         ExFreePoolWithTag(Interface, PCP_TAG);
     }

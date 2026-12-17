@@ -45,6 +45,7 @@ UaNameInterfaces(
 {
     WCHAR Name[MAXIMUM_NAME];
     UNICODE_STRING ReferenceString;
+    NTSTATUS Status;
     ULONG Size, i;
 
     PAGED_CODE();
@@ -53,7 +54,9 @@ UaNameInterfaces(
     Size = (ULONG)((wcslen(Name) + 1) * sizeof(WCHAR));
 
     /* Endpoints have the name of the device, and other programs that of the interface */
-    (VOID)IoSetDevicePropertyData(PhysicalDevice, &DEVPKEY_Device_FriendlyName, LOCALE_NEUTRAL, PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_STRING, Size, Name);
+    Status = IoSetDevicePropertyData(PhysicalDevice, &DEVPKEY_Device_FriendlyName, LOCALE_NEUTRAL, PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_STRING, Size, Name);
+    if (!NT_SUCCESS(Status))
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "usbaudio: the device keeps its old name (0x%08lx)\n", Status);
     RtlInitUnicodeString(&ReferenceString, Reference);
     for (i = 0; i < Count; i++)
         NameInterface(PhysicalDevice, &ReferenceString, &Categories[i], Name, Size);
