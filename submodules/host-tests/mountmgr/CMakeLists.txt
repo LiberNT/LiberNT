@@ -3,3 +3,9 @@ host_c_test(NAME mountmgr.registry_type SOURCE t_registry_type.c COMPONENT mount
 host_c_test(NAME mountmgr.symlink_query_failure SOURCE t_symlink_query_failure.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.mount_point_created SOURCE t_mount_point_created.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.name_length SOURCE t_name_length.c COMPONENT mountmgr)
+host_c_test(NAME mountmgr.redirect_saved_link SOURCE t_redirect_saved_link.c COMPONENT mountmgr)
+if(TARGET mountmgr_redirect_saved_link)
+    target_compile_options(mountmgr_redirect_saved_link PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer
+        -DIoCreateSymbolicLink=TestIoCreateSymbolicLink -DIoDeleteSymbolicLink=TestIoDeleteSymbolicLink)
+    target_link_options(mountmgr_redirect_saved_link PRIVATE -fsanitize=address,undefined)
+endif()
