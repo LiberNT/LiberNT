@@ -162,6 +162,29 @@ TestDispatchLevel(VOID)
     ok_eq_ulong(Callout.Calls, 0UL);
 }
 
+static
+VOID
+TestZeroSize(VOID)
+{
+    IRQL_CALLOUT Callout;
+    ULONG Calls = 0;
+    NTSTATUS Status;
+
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, 0, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCallout(CountCallout, &Calls, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Status = CalloutAtDispatch(&Callout, 0, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Callout.Calls, 1UL);
+    ok_eq_uint(Callout.Irql, DISPATCH_LEVEL);
+}
+
 START_TEST(KeExpandKernelStack)
 {
     SIZE_T Size = CALLOUT_DEPTH * PAGE_SIZE;
@@ -172,6 +195,7 @@ START_TEST(KeExpandKernelStack)
 
     TestSizeLimit();
     TestDispatchLevel();
+    TestZeroSize();
 
     Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     ok_eq_hex(Status, STATUS_SUCCESS);
