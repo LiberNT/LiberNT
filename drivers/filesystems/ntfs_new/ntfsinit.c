@@ -837,7 +837,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject)
     {
         // DeviceObject represents FileSystem
-        Irp->IoStatus.Information = STATUS_SUCCESS;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return STATUS_SUCCESS;
     }
@@ -1049,7 +1049,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             CcUninitializeCacheMap(IrpSp->FileObject, NULL, NULL);
     }
 
-    Irp->IoStatus.Information = STATUS_SUCCESS;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     NtfsReleaseDismountedVolume(VolumeDeviceObject);
     return STATUS_SUCCESS;
