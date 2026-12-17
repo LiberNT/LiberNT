@@ -4246,4 +4246,3 @@ void stream_set_volumes(struct audio_stream *stream, float master, const float *
                                  reactos_is_passthrough_format(&stream->format.Format, NULL);
     LeaveCriticalSection(&stream->lock);
 }
-
