@@ -84,6 +84,34 @@ CheckBadPaths(PCWSTR Root)
     CheckBadPath(L"path past the string limit", Path, ERROR_FILENAME_EXCED_RANGE);
 }
 
+/* A fixed heap without free space stands in for the process heap, so the copy of the path cannot be allocated */
+static VOID
+CheckNoMemory(PCWSTR Root)
+{
+    PVOID *ProcessHeap = &NtCurrentTeb()->ProcessEnvironmentBlock->ProcessHeap;
+    HANDLE Full = HeapCreate(0, 0x1000, 0x10000);
+    PVOID OldHeap = *ProcessHeap;
+    HANDLE File;
+    SIZE_T Size;
+    DWORD Error;
+
+    ok(Full != NULL, "HeapCreate failed with %lu\n", GetLastError());
+    if (!Full)
+        return;
+    for (Size = 0x8000; Size >= 8; Size /= 2)
+        while (HeapAlloc(Full, 0, Size));
+    *ProcessHeap = Full;
+    SetLastError(0xdeadbeef);
+    File = CreateFileW(Root, 0, TEST_SHARES, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    Error = GetLastError();
+    *ProcessHeap = OldHeap;
+    ok(File == INVALID_HANDLE_VALUE, "the folder was opened without memory\n");
+    ok(Error == ERROR_NOT_ENOUGH_MEMORY, "no memory: got %lu\n", Error);
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    HeapDestroy(Full);
+}
+
 START_TEST(CreateFileDirectory)
 {
     WCHAR Temp[MAX_PATH];
@@ -103,6 +131,7 @@ START_TEST(CreateFileDirectory)
     CheckCreate(Root, 6, OPEN_ALWAYS, TEST_FLAGS, FALSE);
 
     CheckBadPaths(Root);
+    CheckNoMemory(Root);
 
     RemoveDirectoryW(Root);
 }
