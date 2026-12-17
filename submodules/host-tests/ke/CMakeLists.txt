@@ -315,4 +315,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(ke_arm_startup_root PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-unused-variable)
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
+find_program(KE_HOST_PYTHON3 NAMES python3 python)
+if(KE_HOST_PYTHON3)
+    set(PASSIVE_INTERRUPT_TEST_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/passive-interrupt-generated.c)
+    add_custom_command(
+        OUTPUT ${PASSIVE_INTERRUPT_TEST_SOURCE}
+        COMMAND ${KE_HOST_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_passive_interrupt_harness.py
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/passint.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/passint_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/passint_postlude.c
+                ${PASSIVE_INTERRUPT_TEST_SOURCE}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_passive_interrupt_harness.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/passint_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/passint_postlude.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/passint.c
+        COMMENT "Extracting the passive-interrupt implementation verbatim from passint.c")
+    add_executable(ke_passive_connect_rollback ${PASSIVE_INTERRUPT_TEST_SOURCE})
+    target_compile_features(ke_passive_connect_rollback PRIVATE c_std_99)
+    target_compile_options(ke_passive_connect_rollback PRIVATE -fshort-wchar -Wall -Wno-unused-function -Wno-multichar -g
+        -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ke_passive_connect_rollback PRIVATE -fsanitize=address,undefined)
+    add_test(NAME ke.passive_connect_rollback COMMAND ke_passive_connect_rollback)
+    set_tests_properties(ke.passive_connect_rollback PROPERTIES TIMEOUT 20)
 endif()
