@@ -134,6 +134,7 @@ if(BUILD_TESTING AND HOST_TEST_NDIS)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ACPI)
+    add_subdirectory(acpica)
     add_subdirectory(acpival)
     add_subdirectory(acpirouting)
 endif()
