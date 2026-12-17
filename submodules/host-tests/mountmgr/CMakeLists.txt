@@ -3,3 +3,8 @@ host_c_test(NAME mountmgr.registry_type SOURCE t_registry_type.c COMPONENT mount
 host_c_test(NAME mountmgr.symlink_query_failure SOURCE t_symlink_query_failure.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.mount_point_created SOURCE t_mount_point_created.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.name_length SOURCE t_name_length.c COMPONENT mountmgr)
+host_c_test(NAME mountmgr.mount_point_deleted SOURCE t_mount_point_deleted.c COMPONENT mountmgr)
+if(TARGET mountmgr_mount_point_deleted)
+    target_compile_options(mountmgr_mount_point_deleted PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(mountmgr_mount_point_deleted PRIVATE -fsanitize=address,undefined)
+endif()
