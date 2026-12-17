@@ -354,7 +354,15 @@ static void CheckBudget(UINT32 flags, UINT32 capacity, UINT16 height)
     RDP_GFX *gfx = StartSession(flags);
     if (!gfx) return;
     if (height != TILE)
-        ok(GfxResetSurface(gfx, WIDTH, height), "failed to set partial row height %u\n", height);
+    {
+        BOOL reset = GfxResetSurface(gfx, WIDTH, height);
+        ok(reset, "failed to set partial row height %u\n", height);
+        if (!reset)
+        {
+            EndSession(gfx);
+            return;
+        }
+    }
 
     /* Two identical non-solid tiles force one store and one cache hit in the same frame. */
     for (i = 0; i <= capacity; ++i)
