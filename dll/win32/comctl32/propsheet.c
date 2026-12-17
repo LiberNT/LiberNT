@@ -3551,7 +3551,7 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
 
         hOldFont = SelectObject(hdc, psInfo->hFontBold);
 
-        if (psInfo->ppshheader.dwFlags & PSH_USEHBMHEADER)
+        if (psInfo->ppshheader.hbmHeader)
         {
             hbmp = SelectObject(hdcSrc, psInfo->ppshheader.hbmHeader);
 
@@ -3591,7 +3591,7 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
 
                 /* Draw the header bitmap. It's always centered like a
                  * common 49 x 49 bitmap. */
-                margin = (rzone.bottom - 49) / 2;
+                margin = (rzone.bottom - 49 + 1) / 2;
                 BitBlt(hdc, rzone.right - 49 - margin, margin,
                         min(bm.bmWidth, 49), min(bm.bmHeight, 49),
                         hdcSrc, 0, 0, SRCCOPY);
