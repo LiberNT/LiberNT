@@ -278,6 +278,71 @@ FixupSharedCopy(void)
     FixupFinish();
 }
 
+static void
+FixupDetached(BOOLEAN Cluster)
+{
+    USHORT Entries[] = { (MI_FIXUP_DIR64 << 12) | 0x40, (MI_FIXUP_DIR64 << 12) | 0xFFC };
+    LONG64 Read;
+    ULONG64 Base;
+    ULONG Round;
+
+    FixupStart(Cluster);
+    FixupBlock((FIXUP_TEXT + 2) * PAGE_SIZE, Entries, RTL_NUMBER_OF(Entries));
+    FixupBlock((FIXUP_DATA + 1) * PAGE_SIZE, Entries, RTL_NUMBER_OF(Entries));
+    FixupSeal();
+    FixupAdd((FIXUP_TEXT + 2) * PAGE_SIZE + 0x40, 8, FIXUP_DELTA);
+    FixupAdd((FIXUP_TEXT + 2) * PAGE_SIZE + 0xFFC, 8, FIXUP_DELTA);
+    FixupAdd((FIXUP_DATA + 1) * PAGE_SIZE + 0x40, 8, FIXUP_DELTA);
+    FixupAdd((FIXUP_DATA + 1) * PAGE_SIZE + 0xFFC, 8, FIXUP_DELTA);
+    FixupRelocate(FIXUP_TYPES);
+
+    CHECK(Fw.Image->CommitCharge == 0);
+    CHECK(NT_SUCCESS(MiDetachImageFromFile(Fw.Image)));
+    CHECK(Fw.Image->CommitCharge == FIXUP_PAGES);
+    CHECK(MI_ATOMIC_READ64(&Fw.World.System.CommittedPages) == FIXUP_PAGES);
+    CHECK(NT_SUCCESS(MiDetachImageFromFile(Fw.Image)));
+    CHECK(Fw.Image->CommitCharge == FIXUP_PAGES);
+
+    memset(Fw.File.Data, 0xC3, (size_t)Fw.File.Size);
+    Fw.File.FailReads = TRUE;
+    Fw.FailClusters = TRUE;
+    Read = MI_ATOMIC_READ64(&Fw.Image->PagesRead);
+    FixupMap(&Base);
+    CHECK(MiDetachImageFromFile(Fw.Image) == STATUS_CONFLICTING_ADDRESSES);
+    for (Round = 0; Round < 3; Round++)
+    {
+        FixupCompareAll(Base);
+        FixupEvict();
+    }
+    CHECK(Fw.World.Paging.PageFile.SlotsInUse != 0);
+    CHECK(MI_ATOMIC_READ64(&Fw.Image->PagesRead) == Read);
+    CHECK(NT_SUCCESS(MiUnmapView(&Fw.Space, Base)));
+    FixupFinish();
+}
+
+static void
+FixupDetachFails(void)
+{
+    LONG64 Taken;
+
+    FixupStart(TRUE);
+    Fw.FailClusters = TRUE;
+    Fw.File.FailReads = TRUE;
+    CHECK(MiDetachImageFromFile(Fw.Image) == STATUS_IN_PAGE_ERROR);
+    Fw.File.FailReads = FALSE;
+    Fw.FailClusters = FALSE;
+    FixupFinish();
+
+    FixupStart(TRUE);
+    Taken = MI_ATOMIC_READ64(&Fw.World.System.CommitLimit) - FIXUP_PAGES + 1;
+    CHECK(MiChargeSystemCommit(&Fw.World.System, Taken, TRUE));
+    CHECK(MiDetachImageFromFile(Fw.Image) == STATUS_COMMITMENT_LIMIT);
+    CHECK(Fw.Image->CommitCharge == 0);
+    CHECK(Fw.Image->PagesRead == 0);
+    MI_ATOMIC_ADD64(&Fw.World.System.CommittedPages, -Taken);
+    FixupFinish();
+}
+
 #define BLOCK(Page, Size) (USHORT)((Page) << PAGE_SHIFT), (USHORT)((Page) >> 4), (USHORT)(Size), 0
 #define ENTRY(Type, Offset) (USHORT)(((Type) << 12) | (Offset))
 #define D64(Offset) ENTRY(MI_FIXUP_DIR64, Offset)
@@ -698,4 +763,7 @@ TestFixup(void)
     FixupRefusals();
     for (Seed = 1; Seed <= 60; Seed++)
         FixupRandomImage(Seed);
+    FixupDetached(FALSE);
+    FixupDetached(TRUE);
+    FixupDetachFails();
 }

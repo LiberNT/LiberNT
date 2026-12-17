@@ -730,6 +730,7 @@ typedef struct _MI_SEGMENT
     volatile LONG TruncationViews;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
+    volatile LONG WritableSections;
     ULONG ActiveWriters;
     UCHAR Kind;
     BOOLEAN Reserved;
@@ -862,6 +863,7 @@ VOID MiApplyPageFixups(_In_ const MI_IMAGE_FIXUPS *Fixups, _In_ ULONG64 PageNumb
                        _In_reads_bytes_(MI_FIXUP_EDGE_BYTES) const UCHAR *After);
 NTSTATUS MiRelocateImageSegment(_Inout_ PMI_SEGMENT Segment, _In_ PMI_IMAGE_FIXUPS Fixups, _In_ ULONG64 Delta,
                                 _In_ ULONG64 NewBase, _In_ ULONG64 BaseOffset, _In_ ULONG BaseBytes);
+NTSTATUS MiDetachImageFromFile(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiReplaceImagePages(_Inout_ PMI_SEGMENT Segment, _In_reads_(PageCount) PUCHAR *Pages,
                              _In_ ULONG PageCount);
 

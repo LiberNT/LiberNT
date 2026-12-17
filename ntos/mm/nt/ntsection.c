@@ -1120,7 +1120,8 @@ static
 NTSTATUS
 MiBuildImageControlArea(
     _Inout_ PMI_CONTROL_AREA Control,
-    _In_ ULONG64 FileSize)
+    _In_ ULONG64 FileSize,
+    _In_ BOOLEAN Writers)
 {
     PIMAGE_DATA_DIRECTORY DataDirectory = NULL;
     PIMAGE_DATA_DIRECTORY ClrDirectory = NULL;
@@ -1448,6 +1449,11 @@ MiBuildImageControlArea(
         if (NT_SUCCESS(Status))
             Status = MiRelocateImageControlArea(Control, DosHeader->e_lfanew,
                                                 HasRelocations ? &DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC] : NULL);
+        if (NT_SUCCESS(Status) && Writers)
+        {
+            Status = MiDetachImageFromFile(Control->Segment);
+            MiSegmentCloseWhenUnused(Control->Segment);
+        }
         if (NT_SUCCESS(Status))
             Control->Segment->FileOps.Release = MiControlRelease;
         else
@@ -1467,9 +1473,11 @@ Done:
 
 static
 NTSTATUS
-MiCreateImageControlArea(
+MiCreateImageControlAreaLocked(
     _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG64 FileSize,
     _In_ BOOLEAN SystemDll,
+    _In_ BOOLEAN Writers,
     _Out_ PMI_CONTROL_AREA *ControlOut)
 {
     PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
@@ -1477,31 +1485,10 @@ MiCreateImageControlArea(
     PMI_CONTROL_AREA Control;
     PMI_CONTROL_AREA Existing = NULL;
     PMI_IMAGE_BUILD Build;
-    LARGE_INTEGER FileSize;
     NTSTATUS Status;
 
     *ControlOut = NULL;
-
-    if (Pointers == NULL)
-        return STATUS_INVALID_FILE_FOR_SECTION;
-
     ControlLock = MiControlLockFor(Pointers);
-
-    Status = FsRtlGetFileSize(FileObject, &FileSize);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (FileSize.QuadPart == 0)
-        return STATUS_INVALID_FILE_FOR_SECTION;
-
-    if (Pointers->SharedCacheMap != NULL || Pointers->DataSectionObject != NULL)
-    {
-        IO_STATUS_BLOCK IoStatus;
-
-        CcFlushCache(Pointers, NULL, 0, &IoStatus);
-        if (!NT_SUCCESS(IoStatus.Status))
-            return IoStatus.Status;
-    }
 
     MI_RW_ACQUIRE_EXCLUSIVE(ControlLock);
 
@@ -1548,7 +1535,7 @@ MiCreateImageControlArea(
     Control = MiAllocateControlArea(FileObject, TRUE);
     if (Control != NULL)
         Control->CfgScp = SystemDll;
-    Status = (Control != NULL) ? MiBuildImageControlArea(Control, (ULONG64)FileSize.QuadPart)
+    Status = (Control != NULL) ? MiBuildImageControlArea(Control, FileSize, Writers)
                                : STATUS_INSUFFICIENT_RESOURCES;
 
     MI_RW_ACQUIRE_EXCLUSIVE(ControlLock);
@@ -1590,9 +1577,83 @@ MiCreateImageControlArea(
 }
 
 static
+BOOLEAN
+MiFileHasWritableSections(
+    _In_ PSECTION_OBJECT_POINTERS Pointers)
+{
+    PMI_CONTROL_AREA Data = MiReferenceDataControlArea(Pointers);
+    BOOLEAN Writable;
+
+    if (Data == NULL)
+        return FALSE;
+
+    Writable = (BOOLEAN)(MI_ATOMIC_READ32(&Data->Segment->WritableSections) != 0 ||
+                         MI_ATOMIC_READ32(&Data->Segment->WritableUserViews) != 0);
+    MiDereferenceControlArea(Data);
+    return Writable;
+}
+
+static
+NTSTATUS
+MiCreateImageControlArea(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG SectionPageProtection,
+    _In_ BOOLEAN SystemDll,
+    _Out_ PMI_CONTROL_AREA *ControlOut)
+{
+    PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
+    PMI_RWLOCK ControlLock;
+    LARGE_INTEGER FileSize;
+    BOOLEAN Writers;
+    NTSTATUS Status;
+
+    *ControlOut = NULL;
+
+    if (Pointers == NULL)
+        return STATUS_INVALID_FILE_FOR_SECTION;
+
+    ControlLock = MiControlLockFor(Pointers);
+    MI_RW_ACQUIRE_SHARED(ControlLock);
+    MiLookupControlArea(Pointers, TRUE, ControlOut);
+    MI_RW_RELEASE_SHARED(ControlLock);
+    if (*ControlOut != NULL)
+        return STATUS_SUCCESS;
+
+    Status = FsRtlGetFileSize(FileObject, &FileSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (FileSize.QuadPart == 0)
+        return STATUS_INVALID_FILE_FOR_SECTION;
+
+    if (Pointers->SharedCacheMap != NULL || Pointers->DataSectionObject != NULL)
+    {
+        IO_STATUS_BLOCK IoStatus;
+
+        CcFlushCache(Pointers, NULL, 0, &IoStatus);
+        if (!NT_SUCCESS(IoStatus.Status))
+            return IoStatus.Status;
+    }
+
+    /* File system locks order before the control area lock and the segment locks. */
+    Status = FsRtlAcquireToCreateMappedSection(FileObject, SectionPageProtection);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* TODO: only NTFS, FASTFAT and CDFS report the writers of a file; on the others only this file object counts */
+    Writers = (BOOLEAN)(Status == STATUS_FILE_LOCKED_WITH_WRITERS ||
+                        (Status != STATUS_FILE_LOCKED_WITH_ONLY_READERS && FileObject->WriteAccess) ||
+                        MiFileHasWritableSections(Pointers));
+    Status = MiCreateImageControlAreaLocked(FileObject, (ULONG64)FileSize.QuadPart, SystemDll, Writers, ControlOut);
+    FsRtlReleaseFile(FileObject);
+    return Status;
+}
+
+static
 NTSTATUS
 MiCreateImageControlAreaWaiting(
     _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG SectionPageProtection,
     _In_ BOOLEAN SystemDll,
     _Out_ PMI_CONTROL_AREA *ControlOut)
 {
@@ -1603,7 +1664,7 @@ MiCreateImageControlAreaWaiting(
 
     do
     {
-        Status = MiCreateImageControlArea(FileObject, SystemDll, ControlOut);
+        Status = MiCreateImageControlArea(FileObject, SectionPageProtection, SystemDll, ControlOut);
         ASSERT(NT_SUCCESS(Status) || *ControlOut == NULL);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
 
@@ -1628,7 +1689,11 @@ MiDeleteSection(
     else
     {
         if (!Section->Control->Image && Section->Control->FileObject != NULL && !Section->DataScan)
+        {
             MiAdjustSegmentCount(&Section->Control->Segment->SectionObjects, -1);
+            if (MI_PROT_IS_WRITABLE(Section->Protection))
+                MiAdjustSegmentCount(&Section->Control->Segment->WritableSections, -1);
+        }
         MiDereferenceControlArea(Section->Control);
     }
 }
@@ -1901,7 +1966,7 @@ MiCreateSectionWithMode(
         BOOLEAN SystemDll = (BOOLEAN)(IMAGE_FILE_MACHINE_NATIVE == IMAGE_FILE_MACHINE_AMD64 &&
                                       SectionObject == &PspSystemDllSection);
         /* Include the native system DLL's supplemental page in its ASLR reservation. */
-        Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
+        Status = MiCreateImageControlAreaWaiting(File, SectionPageProtection, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
             /* An image section that cannot execute gets no signature check. */
@@ -1982,7 +2047,11 @@ MiCreateSectionWithMode(
     Section->Control = Control;
     Section->DataScan = DataScan;
     if (!Control->Image && Control->FileObject != NULL && !DataScan)
+    {
         MiAdjustSegmentCount(&Control->Segment->SectionObjects, 1);
+        if (MI_PROT_IS_WRITABLE(Protection))
+            MiAdjustSegmentCount(&Control->Segment->WritableSections, 1);
+    }
     Section->SizeOfSection.QuadPart = (LONGLONG)Size;
     Section->InitialProtection = SectionPageProtection;
     Section->Protection = Protection;

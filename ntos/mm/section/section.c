@@ -1882,6 +1882,76 @@ MiRelocateImageSegment(
     return Status;
 }
 
+static
+ULONG
+MiSegmentReadCluster(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG64 Last,
+    _In_ ULONG64 ValidDataLength);
+
+static
+VOID
+MiSegmentMakePagePrivate(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
+
+    Entry->OriginalPte = MiSoftMake(MiSoftDemandZero, MiSoftProtection(Entry->OriginalPte), 0);
+    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+    MiPfnSetModified(&System->Pfn, Frame);
+}
+
+NTSTATUS
+MiDetachImageFromFile(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG64 Pages = MiSegmentPages(Segment);
+    LONG64 Charge;
+    ULONG64 Page;
+
+    if (Segment->Kind != MiSegmentImage)
+        return STATUS_INVALID_PARAMETER;
+
+    MiSegmentLockForRead(Segment);
+    if (MI_ATOMIC_READ32(&Segment->MappedViews) != 0)
+    {
+        MiSegmentUnlockAfterRead(Segment);
+        return STATUS_CONFLICTING_ADDRESSES;
+    }
+    Charge = (LONG64)Pages - Segment->CommitCharge;
+    MI_ASSERT(Charge >= 0);
+    if (Charge != 0 && !MiSegmentChargeCommit(Segment, Charge))
+    {
+        MiSegmentUnlockAfterRead(Segment);
+        return STATUS_COMMITMENT_LIMIT;
+    }
+    MI_ASSERT(Segment->CommitCharge == (LONG64)Pages);
+
+    for (Page = 0; Page < Pages; Page++)
+    {
+        PMI_PTE Proto = MiSegmentProto(Segment, Page);
+        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+        ULONG Frame;
+
+        if (Kind != MiSoftSubsection && Kind != MiSoftResident && Kind != MiSoftTransition)
+            continue;
+        if (Kind == MiSoftSubsection)
+            MiSegmentReadCluster(Segment, Page, Pages, ~0ULL);
+        Status = MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame);
+        if (!NT_SUCCESS(Status))
+            break;
+        if (MiSoftKind(MiSegmentSettledOriginalPte(Segment->System, Frame, Proto)) == MiSoftSubsection)
+            MiSegmentMakePagePrivate(Segment->System, Frame);
+        MiSegmentReleasePage(Segment, Proto, Frame);
+    }
+    MiSegmentUnlockAfterRead(Segment);
+    return Status;
+}
+
 NTSTATUS
 MiReplaceImagePages(
     _Inout_ PMI_SEGMENT Segment,
@@ -1912,10 +1982,8 @@ MiReplaceImagePages(
     for (Page = 0; Page < PageCount; Page++)
     {
         PMI_PTE Proto;
-        PMI_PFN Entry;
         ULONG Frame;
         PVOID Mapping;
-        KIRQL OldIrql;
 
         if (Pages[Page] == NULL)
             continue;
@@ -1923,14 +1991,10 @@ MiReplaceImagePages(
         Status = MiSegmentAcquirePage(Segment, Page, Proto, TRUE, &Frame);
         if (!NT_SUCCESS(Status))
             break;
-        Entry = &System->Pfn.Pfn[Frame];
-        OldIrql = MiPfnLock(&System->Pfn, Frame);
-        Entry->OriginalPte = MiSoftMake(MiSoftDemandZero, MiSoftProtection(Entry->OriginalPte), 0);
-        MiPfnUnlock(&System->Pfn, Frame, OldIrql);
         Mapping = MiPfnMapFrame(&System->Pfn, Frame);
         RtlCopyMemory(Mapping, Pages[Page], PAGE_SIZE);
         MiPfnUnmapFrame(&System->Pfn, Mapping);
-        MiPfnSetModified(&System->Pfn, Frame);
+        MiSegmentMakePagePrivate(System, Frame);
         MiSegmentReleasePage(Segment, Proto, Frame);
     }
     MiSegmentUnlockAfterRead(Segment);
