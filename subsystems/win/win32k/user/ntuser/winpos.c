@@ -3012,10 +3012,33 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                         {
                             HRGN DcRgn = NtGdiCreateRectRgn(0, 0, 0, 0);
                             PREGION DcRgnObj = REGION_LockRgn(DcRgn);
+                            PREGION ChildRgn;
                             TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",pwnd, DcRgn);
                             IntGdiCombineRgn(DcRgnObj, VisBefore, NULL, RGN_COPY);
+                            REGION_bOffsetRgn(DcRgnObj, Window->rcWindow.left, Window->rcWindow.top);
+                            if (pwnd == Window)
+                            {
+                                PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+                                if (ClientRgn)
+                                {
+                                    IntGdiCombineRgn(DcRgnObj, DcRgnObj, ClientRgn, RGN_DIFF);
+                                    REGION_Delete(ClientRgn);
+                                }
+                            }
+                            ChildRgn = NULL;
+                            if (pwnd != Window)
+                            {
+                                ChildRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
+                                if (ChildRgn)
+                                    IntGdiCombineRgn(ChildRgn, DcRgnObj, NULL, RGN_COPY);
+                            }
                             REGION_UnlockRgn(DcRgnObj);
                             ForceNCPaintErase(pwnd, DcRgn, DcRgnObj);
+                            if (ChildRgn)
+                            {
+                                IntInvalidateWindows(pwnd, ChildRgn, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                                REGION_Delete(ChildRgn);
+                            }
                             GreDeleteObject(DcRgn);
                         }
                     }
