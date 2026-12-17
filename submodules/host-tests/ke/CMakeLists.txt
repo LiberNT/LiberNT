@@ -167,6 +167,28 @@ if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
                 "-DWHAT_2=an ordinary kernel data abort still reaches KiArmTrapDispatch"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
     set_tests_properties(ke.arm_stack_overflow PROPERTIES TIMEOUT 60)
+
+    set(KE_ARM_DPC_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-dpc-stack)
+    host_extract(${KE_ARM_DPC_DIR}/arm_dpc_call_on_stack.S SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S
+        BLOCKS "    .global KiArmCallOnStack" "    pop {r4, pc}")
+    host_extract(${KE_ARM_DPC_DIR}/arm_dpc_retire.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/irql.c
+        FUNCTIONS KiRetireDpcListInDpcStack)
+    add_custom_command(OUTPUT ${KE_ARM_DPC_DIR}/image.elf
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -I ${KE_ARM_DPC_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.S
+                -o ${KE_ARM_DPC_DIR}/harness_asm.o
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -O1 -mthumb -ffreestanding -fno-builtin -I ${KE_ARM_DPC_DIR}
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.c -o ${KE_ARM_DPC_DIR}/harness.o
+        COMMAND ${KE_ARM_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld -o ${KE_ARM_DPC_DIR}/image.elf
+                ${KE_ARM_DPC_DIR}/harness_asm.o ${KE_ARM_DPC_DIR}/harness.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_dpc_stack_harness.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld ${KE_ARM_DPC_DIR}/arm_dpc_call_on_stack.S ${KE_ARM_DPC_DIR}/arm_dpc_retire.h
+        VERBATIM)
+    add_custom_target(ke_arm_dpc_stack_image ALL DEPENDS ${KE_ARM_DPC_DIR}/image.elf)
+    add_test(NAME ke.arm_dpc_stack
+        COMMAND ${CMAKE_COMMAND} -DQEMU=${KE_ARM_QEMU} -DIMAGE_1=${KE_ARM_DPC_DIR}/image.elf
+                "-DWHAT_1=KiRetireDpcListInDpcStack runs KiRetireDpcList on the DPC stack and returns to the caller's stack"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
+    set_tests_properties(ke.arm_dpc_stack PROPERTIES TIMEOUT 60)
 endif()
 
 set(KE_IOARCNAME ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
