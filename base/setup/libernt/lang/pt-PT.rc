@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Concluído"
     IDS_REG_REGHIVEUPDATE "A atualizar as ramificações do registo"
     IDS_REG_IMPORTFILE "A importar %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "A atualizar as definições de ecrã do registo"
     IDS_REG_LOCALESETTINGSUPDATE "A atualizar as definições regionais"
     IDS_REG_ADDKBLAYOUTS "A adicionar esquemas de teclado"
     IDS_REG_KEYBOARDSETTINGSUPDATE "A atualizar as definições do esquema de teclado"

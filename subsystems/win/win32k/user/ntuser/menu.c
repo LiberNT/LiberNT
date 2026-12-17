@@ -6913,8 +6913,8 @@ NtUserGetMenuBarInfo(
     case OBJID_SYSMENU:
         if (!(pWnd->style & WS_SYSMENU))
             goto Cleanup; // Return FALSE
-        Menu = IntGetSystemMenu(pWnd, FALSE);
-        hMenu = UserHMGetHandle(Menu);
+        IntGetSystemMenu(pWnd, FALSE);
+        hMenu = pWnd->SystemMenu;
         break;
     default:
         goto Cleanup; // Return FALSE
@@ -6950,7 +6950,11 @@ NtUserGetMenuBarInfo(
    if ((idItem < 0) || ((ULONG)idItem > Menu->cItems))
        goto Cleanup; // Return FALSE
 
-   if (idItem == 0)
+   if (idObject == OBJID_SYSMENU)
+   {
+      NC_GetSysMenuButtonRect(pWnd, &kmbi.rcBar);
+   }
+   else if (idItem == 0)
    {
       Ret = IntGetMenuItemRect(pWnd, Menu, 0, &kmbi.rcBar);
       kmbi.rcBar.right = kmbi.rcBar.left + Menu->cxMenu;

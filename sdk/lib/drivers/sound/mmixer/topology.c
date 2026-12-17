@@ -578,6 +578,9 @@ MMixerAddPinIndexToArray(
 
     for(Index = 0; Index < MaxPins; Index++)
     {
+        if (OutPins[Index] == PinId)
+            return;
+
         if (OutPins[Index] != MAXULONG)
         {
             if (OutPins[Index] > PinId)
@@ -623,8 +626,8 @@ MMixerGetUpOrDownStreamPins(
     PULONG Pins;
     PPIN Pin;
 
-    /* sanity check */
-    ASSERT(TopologyNode->Visited == FALSE);
+    if (TopologyNode->Visited)
+        return;
 
     if (bUpStream)
     {
@@ -654,8 +657,6 @@ MMixerGetUpOrDownStreamPins(
         /* get pin */
         Pin = &Topology->TopologyPins[Pins[Index]];
 
-        /* pin should not have been visited */
-        ASSERT(Pin->Visited == FALSE);
         ASSERT(Pins[Index] == Pin->PinId);
 
         /* FIXME support Pin -> Pin connections in iteration */
@@ -756,20 +757,17 @@ MMixerGetUpOrDownstreamNodes(
         TopologyNodes = TopologyNode->NodeConnectedTo;
     }
 
-    /* sanity check */
-    ASSERT(TopologyNode->Visited == FALSE);
+    if (TopologyNode->Visited)
+        return;
+
+    /* mark node as visited */
+    TopologyNode->Visited = TRUE;
 
     /* add all connected nodes */
     for(Index = 0; Index < TopologyNodesCount; Index++)
     {
         /* get node */
         Node = TopologyNodes[Index];
-
-        /* node should not have been visited */
-        ASSERT(Node->Visited == FALSE);
-
-        /* mark node as visited */
-        TopologyNode->Visited = TRUE;
 
         /* add them to node array */
         MMixerAddPinIndexToArray(MixerContext, Node->NodeIndex, Topology->TopologyNodesCount, OutNodeCount, OutNodes);

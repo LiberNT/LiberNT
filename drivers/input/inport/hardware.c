@@ -23,41 +23,6 @@
     WRITE_PORT_UCHAR((DeviceExtension)->IoBase + (Port), (Data))
 
 /*
- * NEC
- */
-#define NEC_BM_DATA          0x00
-
-#define NEC_BM_CONTROL       0x04
-    #define NEC_INT_ENABLE       0x00
-    #define NEC_INT_DISABLE      0x10
-
-    #define NEC_READ_X_LOW       0x00
-    #define NEC_READ_X_HIGH      0x20
-    #define NEC_READ_Y_LOW       0x40
-    #define NEC_READ_Y_HIGH      0x60
-
-    #define NEC_INPUT_CAPTURE    0x00
-    #define NEC_INPUT_HOLD       0x80
-
-#define NEC_BM_CONFIG        0x06
-    #define NEC_PPI_INT_ENABLE   0x08
-    #define NEC_PPI_INT_DISABLE  0x09
-    #define NEC_PPI_HC_NO_CLEAR  0x0E
-    #define NEC_PPI_HC_CLEAR     0x0F
-    #define NEC_PPI_DEFAULT_MODE 0x93
-
-#define NEC_BM_INT_RATE      0x4002
-    #define NEC_RATE_120_HZ      0x00
-    #define NEC_RATE_60_HZ       0x01
-    #define NEC_RATE_30_HZ       0x02
-    #define NEC_RATE_15_HZ       0x03
-
-#define NEC_BM_HIRESO_BASE   (PUCHAR)0x61
-
-#define NEC_BUTTON_RIGHT    0x20
-#define NEC_BUTTON_LEFT     0x80
-
-/*
  * Microsoft InPort
  */
 #define MS_INPORT_CONTROL    0x00
@@ -139,26 +104,6 @@ InPortDpcForIsr(
     {
         switch (DeviceExtension->MouseType)
         {
-            case NecBusMouse:
-            {
-                if (RawData.ButtonDiff & NEC_BUTTON_LEFT)
-                {
-                    if (RawData.Buttons & NEC_BUTTON_LEFT)
-                        DeviceExtension->MouseInputData.ButtonFlags |= MOUSE_LEFT_BUTTON_UP;
-                    else
-                        DeviceExtension->MouseInputData.ButtonFlags |= MOUSE_LEFT_BUTTON_DOWN;
-                }
-                if (RawData.ButtonDiff & NEC_BUTTON_RIGHT)
-                {
-                    if (RawData.Buttons & NEC_BUTTON_RIGHT)
-                        DeviceExtension->MouseInputData.ButtonFlags |= MOUSE_RIGHT_BUTTON_UP;
-                    else
-                        DeviceExtension->MouseInputData.ButtonFlags |= MOUSE_RIGHT_BUTTON_DOWN;
-                }
-
-                break;
-            }
-
             case MsInPortMouse:
             {
                 /* Button flags have to be inverted */
@@ -239,35 +184,6 @@ InPortIsr(
 
     switch (DeviceExtension->MouseType)
     {
-        case NecBusMouse:
-        {
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_CAPTURE | NEC_INT_DISABLE);
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_HOLD | NEC_INT_DISABLE | NEC_READ_X_LOW);
-            DeltaX = READ_MOUSE(DeviceExtension, NEC_BM_DATA) & 0x0F;
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_HOLD | NEC_INT_DISABLE | NEC_READ_X_HIGH);
-            DeltaX |= READ_MOUSE(DeviceExtension, NEC_BM_DATA) << 4;
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_HOLD | NEC_INT_DISABLE | NEC_READ_Y_LOW);
-            DeltaY = READ_MOUSE(DeviceExtension, NEC_BM_DATA) & 0x0F;
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_HOLD | NEC_INT_DISABLE | NEC_READ_Y_HIGH);
-            Buttons = READ_MOUSE(DeviceExtension, NEC_BM_DATA);
-            DeltaY |= Buttons << 4;
-            Buttons &= (NEC_BUTTON_LEFT | NEC_BUTTON_RIGHT);
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONTROL,
-                        NEC_INPUT_HOLD | NEC_INT_ENABLE);
-
-            break;
-        }
-
         case MsInPortMouse:
         {
             WRITE_MOUSE(DeviceExtension, MS_INPORT_CONTROL, INPORT_REG_MODE);
@@ -358,18 +274,6 @@ InPortInitializeMouse(
     /* Initialize mouse and disable interrupts */
     switch (DeviceExtension->MouseType)
     {
-        case NecBusMouse:
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_DEFAULT_MODE);
-
-            /* Setup interrupt rate (unavailable on hireso machines) */
-            if (DeviceExtension->IoBase != NEC_BM_HIRESO_BASE)
-                WRITE_MOUSE(DeviceExtension, NEC_BM_INT_RATE, NEC_RATE_60_HZ);
-
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_INT_DISABLE);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_NO_CLEAR);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_CLEAR);
-            break;
-
         case MsInPortMouse:
             WRITE_MOUSE(DeviceExtension, MS_INPORT_CONTROL, INPORT_RESET);
             WRITE_MOUSE(DeviceExtension, MS_INPORT_CONTROL, INPORT_REG_MODE);
@@ -393,12 +297,6 @@ InPortStartMouse(
     /* Enable interrupts */
     switch (DeviceExtension->MouseType)
     {
-        case NecBusMouse:
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_INT_ENABLE);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_NO_CLEAR);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_CLEAR);
-            break;
-
         case MsInPortMouse:
             WRITE_MOUSE(DeviceExtension, MS_INPORT_CONTROL, INPORT_REG_MODE);
             WRITE_MOUSE(DeviceExtension, MS_INPORT_DATA,
@@ -423,12 +321,6 @@ InPortStopMouse(
     /* Disable interrupts */
     switch (DeviceExtension->MouseType)
     {
-        case NecBusMouse:
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_INT_DISABLE);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_NO_CLEAR);
-            WRITE_MOUSE(DeviceExtension, NEC_BM_CONFIG, NEC_PPI_HC_CLEAR);
-            break;
-
         case MsInPortMouse:
             WRITE_MOUSE(DeviceExtension, MS_INPORT_CONTROL, INPORT_REG_MODE);
             WRITE_MOUSE(DeviceExtension, MS_INPORT_DATA, INPORT_MODE_BASE);

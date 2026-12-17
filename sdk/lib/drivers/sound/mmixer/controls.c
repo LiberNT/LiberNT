@@ -1366,6 +1366,12 @@ MMixerAddMixerControlsToDestinationLine(
         return MMixerAddDirectMixerSourceLines(MixerContext, MixerInfo, hMixer, Topology, PinId, DestinationLineId);
     }
 
+    if (Topology->TopologyNodesCount == 0)
+    {
+        *OutLineTerminator = MAXULONG;
+        return MM_STATUS_SUCCESS;
+    }
+
     /* allocate nodes index array */
     Status = MMixerAllocateTopologyNodeArray(MixerContext, Topology, &Nodes);
 
@@ -1811,6 +1817,104 @@ MMixerHandlePhysicalConnection(
     return Status;
 }
 
+static
+BOOLEAN
+MMixerIsEndpointPin(
+    IN PMIXER_CONTEXT MixerContext,
+    IN HANDLE hDevice,
+    IN ULONG PinId)
+{
+    KSPIN_DATAFLOW DataFlow;
+    KSPIN_COMMUNICATION Communication;
+
+    return MMixerGetPinDataFlowAndCommunication(MixerContext, hDevice, PinId, &DataFlow, &Communication) == MM_STATUS_SUCCESS &&
+           (Communication == KSPIN_COMMUNICATION_NONE || Communication == KSPIN_COMMUNICATION_BRIDGE);
+}
+
+static
+VOID
+MMixerGetEndpointPins(
+    IN PMIXER_CONTEXT MixerContext,
+    IN HANDLE hDevice,
+    IN PTOPOLOGY Topology,
+    IN ULONG PinId,
+    IN ULONG bInput,
+    OUT PULONG PinsFound,
+    OUT PULONG Pins)
+{
+    ULONG Index, PinCount, Count = 0;
+
+    MMixerGetTopologyPinCount(Topology, &PinCount);
+    for (Index = 0; Index < PinCount; Index++)
+        Pins[Index] = MAXULONG;
+
+    *PinsFound = 0;
+    MMixerGetAllUpOrDownstreamPinsFromPinIndex(MixerContext, Topology, PinId, bInput, PinsFound, Pins);
+    ASSERT(*PinsFound <= PinCount);
+    for (Index = 0; Index < *PinsFound; Index++)
+    {
+        ASSERT(Pins[Index] < PinCount);
+        if (MMixerIsEndpointPin(MixerContext, hDevice, Pins[Index]))
+            Pins[Count++] = Pins[Index];
+    }
+    *PinsFound = Count;
+}
+
+static
+BOOLEAN
+MMixerHasAudioDataRange(
+    IN PMIXER_CONTEXT MixerContext,
+    IN HANDLE hDevice,
+    IN ULONG PinId)
+{
+    PKSMULTIPLE_ITEM DataRanges;
+    PKSDATARANGE_AUDIO DataRange;
+    MIXER_STATUS Status;
+
+    if (MMixerGetAudioPinDataRanges(MixerContext, hDevice, PinId, &DataRanges) != MM_STATUS_SUCCESS)
+        return FALSE;
+
+    Status = MMixerFindAudioDataRange(DataRanges, &DataRange);
+    MixerContext->Free(DataRanges);
+    return Status == MM_STATUS_SUCCESS;
+}
+
+static
+ULONG
+MMixerFindStreamingPin(
+    IN PMIXER_CONTEXT MixerContext,
+    IN LPMIXER_DATA MixerData,
+    IN PTOPOLOGY Topology,
+    IN ULONG bInput)
+{
+    KSPIN_DATAFLOW DataFlow;
+    KSPIN_COMMUNICATION Communication;
+    ULONG PinId, PinCount, PinsFound, StreamingPin = MAXULONG;
+    PULONG Pins;
+
+    MMixerGetTopologyPinCount(Topology, &PinCount);
+    if (!PinCount || MMixerAllocateTopologyPinArray(MixerContext, Topology, &Pins) != MM_STATUS_SUCCESS)
+        return MAXULONG;
+
+    for (PinId = 0; PinId < PinCount && StreamingPin == MAXULONG; PinId++)
+    {
+        if (MMixerGetPinDataFlowAndCommunication(MixerContext, MixerData->hDevice, PinId, &DataFlow, &Communication) != MM_STATUS_SUCCESS ||
+            DataFlow != (bInput ? KSPIN_DATAFLOW_OUT : KSPIN_DATAFLOW_IN) ||
+            (Communication != KSPIN_COMMUNICATION_SINK && Communication != KSPIN_COMMUNICATION_BOTH) ||
+            !MMixerHasAudioDataRange(MixerContext, MixerData->hDevice, PinId))
+        {
+            continue;
+        }
+
+        MMixerGetEndpointPins(MixerContext, MixerData->hDevice, Topology, PinId, bInput, &PinsFound, Pins);
+        if (PinsFound)
+            StreamingPin = PinId;
+    }
+
+    MixerContext->Free(Pins);
+    return StreamingPin;
+}
+
 MIXER_STATUS
 MMixerInitializeFilter(
     IN PMIXER_CONTEXT MixerContext,
@@ -1819,6 +1923,7 @@ MMixerInitializeFilter(
     IN LPMIXER_INFO MixerInfo,
     IN PTOPOLOGY Topology,
     IN ULONG NodeIndex,
+    IN ULONG StreamingPin,
     IN ULONG bInputMixer,
     IN OUT LPMIXER_INFO * OutMixerInfo)
 {
@@ -1829,6 +1934,8 @@ MMixerInitializeFilter(
     ULONG PinsFound;
     ULONG WavePinId;
     ULONG NewMixerInfo = FALSE;
+
+    ASSERT((NodeIndex == MAXULONG) != (StreamingPin == MAXULONG));
 
     DPRINT("MMIXER: initialize filter node=%lu input=%lu mixerInfo=%p\n",
             NodeIndex,
@@ -1890,7 +1997,15 @@ MMixerInitializeFilter(
      * The search direction is always the opposite of the current mixer type
      */
     PinsFound = 0;
-    MMixerGetAllUpOrDownstreamPinsFromNodeIndex(MixerContext, Topology, NodeIndex, !bInputMixer, &PinsFound, Pins);
+    if (NodeIndex != MAXULONG)
+    {
+        MMixerGetAllUpOrDownstreamPinsFromNodeIndex(MixerContext, Topology, NodeIndex, !bInputMixer, &PinsFound, Pins);
+    }
+    else
+    {
+        Pins[0] = StreamingPin;
+        PinsFound = 1;
+    }
     DPRINT("MMIXER: node=%lu input=%lu wave pins found=%lu first=%lu\n",
             NodeIndex,
             bInputMixer,
@@ -1953,7 +2068,10 @@ MMixerInitializeFilter(
     ASSERT(Status == MM_STATUS_SUCCESS);
 
     PinsFound = 0;
-    MMixerGetAllUpOrDownstreamPinsFromNodeIndex(MixerContext, Topology, NodeIndex, bInputMixer, &PinsFound, Pins);
+    if (NodeIndex != MAXULONG)
+        MMixerGetAllUpOrDownstreamPinsFromNodeIndex(MixerContext, Topology, NodeIndex, bInputMixer, &PinsFound, Pins);
+    else
+        MMixerGetEndpointPins(MixerContext, MixerData->hDevice, Topology, StreamingPin, bInputMixer, &PinsFound, Pins);
     DPRINT("MMIXER: node=%lu input=%lu bridge pins found=%lu first=%lu\n",
             NodeIndex,
             bInputMixer,
@@ -2135,7 +2253,7 @@ MMixerSetupFilter(
 {
     MIXER_STATUS Status = MM_STATUS_SUCCESS;
     PTOPOLOGY Topology;
-    ULONG NodeIndex;
+    ULONG NodeIndex, StreamingPin;
     LPMIXER_INFO MixerInfo = NULL;
 
     /* check if topology has already been built */
@@ -2169,10 +2287,11 @@ MMixerSetupFilter(
         NodeIndex = MMixerGetNodeIndexFromGuid(Topology, &KSNODETYPE_AUDIO_ENGINE);
     }
     DPRINT("MMIXER: DAC node index %lu\n", NodeIndex);
-    if (NodeIndex != MAXULONG)
+    StreamingPin = NodeIndex == MAXULONG ? MMixerFindStreamingPin(MixerContext, MixerData, Topology, FALSE) : MAXULONG;
+    if (NodeIndex != MAXULONG || StreamingPin != MAXULONG)
     {
         /* it has */
-        Status = MMixerInitializeFilter(MixerContext, MixerList, MixerData, NULL, Topology, NodeIndex, FALSE, &MixerInfo);
+        Status = MMixerInitializeFilter(MixerContext, MixerList, MixerData, NULL, Topology, NodeIndex, StreamingPin, FALSE, &MixerInfo);
 
         /* check for success */
         if (Status == MM_STATUS_SUCCESS)
@@ -2191,10 +2310,11 @@ MMixerSetupFilter(
     /* check if the filter has an wave in node */
     NodeIndex = MMixerGetNodeIndexFromGuid(Topology, &KSNODETYPE_ADC);
     DPRINT("MMIXER: ADC node index %lu\n", NodeIndex);
-    if (NodeIndex != MAXULONG)
+    StreamingPin = NodeIndex == MAXULONG ? MMixerFindStreamingPin(MixerContext, MixerData, Topology, TRUE) : MAXULONG;
+    if (NodeIndex != MAXULONG || StreamingPin != MAXULONG)
     {
         /* it has */
-        Status = MMixerInitializeFilter(MixerContext, MixerList, MixerData, MixerInfo, Topology, NodeIndex, TRUE, &MixerInfo);
+        Status = MMixerInitializeFilter(MixerContext, MixerList, MixerData, MixerInfo, Topology, NodeIndex, StreamingPin, TRUE, &MixerInfo);
 
         /* check for success */
         if (Status == MM_STATUS_SUCCESS)
