@@ -145,8 +145,24 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
+    ks/KsAutomation.c
+    ks/KsAv.c
+    ks/KsAvDevice.c
+    ks/KsAvPin.c
+    ks/KsClock.c
+    ks/KsCreate.c
     ks/KsCreateItemSlot.c
     ks/KsDispatchFileObject.c
+    ks/KsEvent.c
+    ks/KsHeader.c
+    ks/KsIrpQueue.c
+    ks/KsMethod.c
+    ks/KsPinProperties.c
+    ks/KsProperty.c
+    ks/KsRegistry.c
+    ks/KsStream.c
+    ks/KsTest.c
+    ks/KsWorker.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisWdiIhvResponse.c
