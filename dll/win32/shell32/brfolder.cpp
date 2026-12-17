@@ -868,16 +868,16 @@ BrFolder_NewFolder(BrFolder *info)
         if (FAILED_UNEXPECTEDLY(hr))
             return hr;
 
-        hr = SHGetPathFromIDListW(info->pidlRet, path);
+        if (!SHGetPathFromIDListW(info->pidlRet, path))
+            return E_FAIL;
     }
     else
     {
         cur = desktop;
         hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, path);
+        if (FAILED_UNEXPECTEDLY(hr))
+            return hr;
     }
-
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
 
     hr = E_FAIL;
     if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
