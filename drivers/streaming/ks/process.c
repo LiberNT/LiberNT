@@ -175,7 +175,7 @@ KspNeedsFrames(
     _In_ PKSAV_PIN Pin)
 {
     return (Pin->Flags & (KSPIN_FLAG_FRAMES_NOT_REQUIRED_FOR_PROCESSING | KSPIN_FLAG_SOME_FRAMES_REQUIRED_FOR_PROCESSING)) == 0 &&
-           Pin->AttachedGate == NULL && Pin->FrameReturn == NULL && Pin->Queue != NULL;
+           Pin->FrameReturn == NULL && Pin->Queue != NULL;
 }
 
 BOOLEAN

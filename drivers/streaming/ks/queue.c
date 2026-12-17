@@ -150,7 +150,7 @@ KspFreeMappings(
     _In_ PKSAV_QUEUE Queue,
     _Inout_ PKSAV_FRAME Frame)
 {
-    PADAPTER_OBJECT Adapter = Queue->Pin->Object.Device->Adapter;
+    PDMA_ADAPTER Adapter = (PDMA_ADAPTER)Queue->Pin->Object.Device->Adapter;
     KIRQL OldIrql;
 
     if (Frame->Mappings != NULL)
@@ -560,6 +560,7 @@ KspMovePointer(
 
     if (Pointer->Locked)
     {
+        ASSERT(Request != NULL);
         ASSERT(Request->Locks != 0);
         Request->Locks--;
         Pointer->Locked = FALSE;
@@ -747,6 +748,7 @@ KspMapFrames(
     _Inout_ PKSAV_REQUEST Request)
 {
     PKSAV_DEVICE Device = Queue->Pin->Object.Device;
+    PDMA_ADAPTER Adapter = (PDMA_ADAPTER)Device->Adapter;
     ULONG Count = Request->FramesCount, i;
     PKSAV_FRAME Frame;
     NTSTATUS Status;
@@ -759,9 +761,9 @@ KspMapFrames(
         Frame = &Request->Frames[i];
         if (Frame->Mdl != NULL)
         {
-            Status = Device->Adapter->DmaOperations->GetScatterGatherList(Device->Adapter, Device->Public.FunctionalDeviceObject, Frame->Mdl,
-                                                                          MmGetMdlVirtualAddress(Frame->Mdl), Frame->Bytes, KspListReady,
-                                                                          Frame, Queue->Input);
+            Status = Adapter->DmaOperations->GetScatterGatherList(Adapter, Device->Public.FunctionalDeviceObject, Frame->Mdl,
+                                                                  MmGetMdlVirtualAddress(Frame->Mdl), Frame->Bytes, KspListReady,
+                                                                  Frame, Queue->Input);
             if (NT_SUCCESS(Status))
                 continue;
             KspFailRequest(Request, Status);

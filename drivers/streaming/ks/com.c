@@ -424,7 +424,7 @@ KspBaseConstruct(
     This->References = 0;
     This->UsingClassId = FALSE;
     RtlZeroMemory(&This->ClassId, sizeof(This->ClassId));
-    This->Outer = UnknownOuter != NULL ? UnknownOuter : (PVOID)&This->Indirected;
+    This->Outer = UnknownOuter != NULL ? UnknownOuter : This;
     return This;
 }
 

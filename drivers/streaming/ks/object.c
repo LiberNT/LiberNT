@@ -311,7 +311,7 @@ KsGetNodeIdFromIrp(
 
     DataLength = Irp->MdlAddress == NULL ? IoStack->Parameters.DeviceIoControl.OutputBufferLength : 0;
     Node = (const KSP_NODE *)((PUCHAR)Irp->AssociatedIrp.SystemBuffer + ALIGN_UP_BY(DataLength, FILE_QUAD_ALIGNMENT + 1));
-    return (Node->Property.Flags & KSPROPERTY_TYPE_TOPOLOGY) != 0 ? Node->NodeId : KSFILTER_NODE;
+    return Node->NodeId;
 }
 
 VOID
