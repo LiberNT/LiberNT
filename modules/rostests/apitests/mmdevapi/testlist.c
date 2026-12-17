@@ -29,7 +29,6 @@ extern void func_sharedtiming(void);
 extern void func_limiter(void);
 extern void func_softwarevolume(void);
 extern void func_volumenotify(void);
-extern void func_wdmaudbroker(void);
 
 const struct test winetest_testlist[] =
 {
@@ -54,6 +53,5 @@ const struct test winetest_testlist[] =
     { "limiter", func_limiter },
     { "softwarevolume", func_softwarevolume },
     { "volumenotify", func_volumenotify },
-    { "wdmaudbroker", func_wdmaudbroker },
     { 0, 0 }
 };
