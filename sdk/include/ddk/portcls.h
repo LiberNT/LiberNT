@@ -727,6 +727,21 @@ typedef IUnregisterPhysicalConnection *PUNREGISTERPHYSICALCONNECTION;
     IDmaChannel Interface
 */
 
+/* The compilers of drivers return a structure of a method through a pointer behind the object, whatever its size */
+#if defined(__cplusplus) && !defined(_MSC_VER)
+#define DEFINE_ABSTRACT_GetPhysicalPageAddress \
+    STDMETHOD_(PHYSICAL_ADDRESS *, GetPhysicalPageAddress)(THIS_ _Out_ PHYSICAL_ADDRESS *Result, _In_ PMDL MemoryDescriptorList, _In_ ULONG Index) PURE; \
+    PHYSICAL_ADDRESS GetPhysicalPageAddress(_In_ PMDL MemoryDescriptorList, _In_ ULONG Index) \
+    { \
+        PHYSICAL_ADDRESS Address; \
+        GetPhysicalPageAddress(&Address, MemoryDescriptorList, Index); \
+        return Address; \
+    }
+#else
+#define DEFINE_ABSTRACT_GetPhysicalPageAddress \
+    STDMETHOD_(PHYSICAL_ADDRESS, GetPhysicalPageAddress)(THIS_ _In_ PMDL MemoryDescriptorList, _In_ ULONG Index) PURE;
+#endif
+
 /* C++ ABI HACK: IDmaChannel::PhysicalAddress */
 #if defined(__cplusplus) && !defined(_MSC_VER)
 #define DEFINE_ABSTRACT_DMACHANNEL_PhysicalAddress \
@@ -765,6 +780,15 @@ typedef IUnregisterPhysicalConnection *PUNREGISTERPHYSICALCONNECTION;
         IN  PVOID Source, \
         IN  ULONG ByteCount) PURE;
 
+/* The compilers of drivers return the address through a pointer behind the object, whatever its size */
+#if defined(_MSC_VER)
+#define IMP_IDmaChannel_PhysicalAddress STDMETHODIMP_(PHYSICAL_ADDRESS) PhysicalAddress(void);
+#else
+#define IMP_IDmaChannel_PhysicalAddress \
+    using IDmaChannel::PhysicalAddress; \
+    STDMETHODIMP_(PHYSICAL_ADDRESS *) PhysicalAddress(PHYSICAL_ADDRESS *Result);
+#endif
+
 #define IMP_IDmaChannel                                                   \
     STDMETHODIMP_(NTSTATUS) AllocateBuffer(                               \
         IN  ULONG BufferSize,                                             \
@@ -780,7 +804,7 @@ typedef IUnregisterPhysicalConnection *PUNREGISTERPHYSICALCONNECTION;
         IN  ULONG BufferSize);                                            \
                                                                           \
     STDMETHODIMP_(PVOID) SystemAddress(void);                             \
-    STDMETHODIMP_(PHYSICAL_ADDRESS) PhysicalAddress(void);                \
+    IMP_IDmaChannel_PhysicalAddress \
     STDMETHODIMP_(PADAPTER_OBJECT) GetAdapterObject(void);                \
                                                                           \
     STDMETHODIMP_(void) CopyTo(                                           \
@@ -1860,11 +1884,7 @@ DECLARE_INTERFACE_(IPortWaveRTStream, IUnknown)
         IN      PMDL    MemoryDescriptorList
     )   PURE;
 
-    STDMETHOD_(PHYSICAL_ADDRESS, GetPhysicalPageAddress)
-    (   THIS_
-        IN      PMDL    MemoryDescriptorList,
-        IN      ULONG   Index
-    )   PURE;
+    DEFINE_ABSTRACT_GetPhysicalPageAddress
 };
 
 typedef IPortWaveRTStream *PPORTWAVERTSTREAM;

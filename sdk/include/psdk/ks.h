@@ -440,6 +440,11 @@ typedef enum {
         (Handler),\
         NULL, 0, NULL, NULL, 0)
 
+#define STATIC_KSEVENTSETID_Connection \
+  0x7F4BCBE0L, 0x9EA5, 0x11CF, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00
+DEFINE_GUIDSTRUCT("7F4BCBE0-9EA5-11CF-A5D6-28DB04C10000", KSEVENTSETID_Connection);
+#define KSEVENTSETID_Connection DEFINE_GUIDNAMED(KSEVENTSETID_Connection)
+
 typedef enum {
   KSEVENT_CONNECTION_POSITIONUPDATE,
   KSEVENT_CONNECTION_DATADISCONTINUITY,
@@ -857,15 +862,20 @@ typedef enum {
   KSPROPERTY_STREAMALLOCATOR_STATUS
 } KSPROPERTY_STREAMALLOCATOR;
 
-#define KSMETHODSETID_StreamAllocator \
+#define STATIC_KSMETHODSETID_StreamAllocator \
   0xcf6e4341L, 0xec87, 0x11cf, {0xa1, 0x30, 0x00, 0x20, 0xaf, 0xd1, 0x56, 0xe4}
+DEFINE_GUIDSTRUCT("cf6e4341-ec87-11cf-a130-0020afd156e4", KSMETHODSETID_StreamAllocator);
+#define KSMETHODSETID_StreamAllocator DEFINE_GUIDNAMED(KSMETHODSETID_StreamAllocator)
 
 typedef enum {
   KSMETHOD_STREAMALLOCATOR_ALLOC,
   KSMETHOD_STREAMALLOCATOR_FREE
 } KSMETHOD_STREAMALLOCATOR;
 
-#define KSEVENTSETID_StreamAllocator
+#define STATIC_KSEVENTSETID_StreamAllocator \
+  0x75d95571L, 0x073c, 0x11d0, {0xa1, 0x61, 0x00, 0x20, 0xaf, 0xd1, 0x56, 0xe4}
+DEFINE_GUIDSTRUCT("75d95571-073c-11d0-a161-0020afd156e4", KSEVENTSETID_StreamAllocator);
+#define KSEVENTSETID_StreamAllocator DEFINE_GUIDNAMED(KSEVENTSETID_StreamAllocator)
 
 typedef enum {
   KSEVENT_STREAMALLOCATOR_INTERNAL_FREEFRAME,
@@ -912,8 +922,10 @@ DEFINE_GUIDSTRUCT("BD718A7B-97FC-40C7-88CE-D3FF06F55B16", KSPROPSETID_PinMDLCach
     Properties/Methods/Events
 */
 
-#define KSPROPSETID_StreamInterface \
-  0x1fdd8ee1L, 0x9cd3, 0x11d0, 0x82, 0xaa, 0x00, 0x00, 0xf8, 0x22, 0xfe, 0x8a
+#define STATIC_KSPROPSETID_StreamInterface \
+  0x1FDD8EE1L, 0x9CD3, 0x11D0, 0x82, 0xAA, 0x00, 0x00, 0xF8, 0x22, 0xFE, 0x8A
+DEFINE_GUIDSTRUCT("1FDD8EE1-9CD3-11D0-82AA-0000F822FE8A", KSPROPSETID_StreamInterface);
+#define KSPROPSETID_StreamInterface DEFINE_GUIDNAMED(KSPROPSETID_StreamInterface)
 
 typedef enum {
   KSPROPERTY_STREAMINTERFACE_HEADERSIZE
@@ -2171,7 +2183,7 @@ typedef struct {
 
 typedef struct {
   KSMETHOD Method;
-  ULONG NodeID;
+  ULONG NodeId;
   ULONG Reserved;
 } KSM_NODE, *PKSM_NODE;
 
@@ -2389,7 +2401,7 @@ typedef NTSTATUS
   _In_ PKSALLOCATOR_FRAMING AllocatorFraming,
   _Out_ PVOID *Context);
 
-typedef PVOID
+typedef VOID
 (NTAPI *PFNKSDELETEALLOCATOR)(
   _In_ PVOID Context);
 
@@ -2397,7 +2409,7 @@ typedef PVOID
 (NTAPI *PFNKSDEFAULTALLOCATE)(
   _In_ PVOID Context);
 
-typedef PVOID
+typedef VOID
 (NTAPI *PFNKSDEFAULTFREE)(
   _In_ PVOID Context,
   _In_ PVOID Buffer);
@@ -2772,13 +2784,13 @@ DEFINE_KSPROPERTY_TABLE(TopologySet) {\
 /* TODO */
 typedef void* UNKNOWN;
 
-typedef PVOID
+#if defined(_NTDDK_)
+
+typedef NTSTATUS
 (NTAPI *PFNKSINITIALIZEALLOCATOR)(
   _In_ PVOID InitialContext,
   _In_ PKSALLOCATOR_FRAMING AllocatorFraming,
   _Outptr_ PVOID *Context);
-
-#if defined(_NTDDK_)
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 typedef NTSTATUS
@@ -3769,7 +3781,7 @@ NTAPI
 KsEnableEvent(
   _In_ PIRP Irp,
   _In_ ULONG EventSetsCount,
-  _In_reads_(EventSetsCount) KSEVENT_SET *EventSet,
+  _In_reads_(EventSetsCount) const KSEVENT_SET *EventSet,
   _Inout_opt_ PLIST_ENTRY EventsList,
   _In_opt_ KSEVENTS_LOCKTYPE EventsFlags,
   _In_opt_ PVOID EventsLock);
@@ -3855,7 +3867,7 @@ NTAPI
 KsValidateConnectRequest(
   _In_ PIRP Irp,
   _In_ ULONG DescriptorsCount,
-  _In_reads_(DescriptorsCount) KSPIN_DESCRIPTOR *Descriptor,
+  _In_reads_(DescriptorsCount) const KSPIN_DESCRIPTOR *Descriptor,
   _Out_ PKSPIN_CONNECT *Connect);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
@@ -4101,7 +4113,7 @@ KsAllocateObjectHeader(
   _In_ ULONG ItemsCount,
   _In_reads_opt_(ItemsCount) PKSOBJECT_CREATE_ITEM ItemsList,
   _In_ PIRP Irp,
-  _In_ KSDISPATCH_TABLE *Table);
+  _In_ const KSDISPATCH_TABLE *Table);
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 KSDDKAPI
@@ -4222,7 +4234,7 @@ KSDDKAPI
 VOID
 NTAPI
 KsFreeObjectHeader(
-  _In_ PVOID Header);
+  _In_ KSOBJECT_HEADER Header);
 
 KSDDKAPI
 NTSTATUS
@@ -5680,14 +5692,12 @@ typedef enum KSMETHOD_STREAMIO {
 #define STATIC_KSDATAFORMAT_SPECIFIER_FILENAME 0xAA797B40L, 0xE974, 0x11CF, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00
 #define STATIC_KSDATAFORMAT_TYPE_STREAM 0xE436EB83L, 0x524F, 0x11CE, 0x9F, 0x53, 0x00, 0x20, 0xAF, 0x0B, 0xA7, 0x70
 #define STATIC_KSDEGRADESETID_Standard 0x9F564180L, 0x704C, 0x11D0, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00
-#define STATIC_KSEVENTSETID_StreamAllocator 0x75d95571L, 0x073c, 0x11d0, 0xa1, 0x61, 0x00, 0x20, 0xaf, 0xd1, 0x56, 0xe4
 #define STATIC_KSEVENTSETID_VolumeLimit 0xda168465, 0x3a7c, 0x4858, 0x9d, 0x4a, 0x3e, 0x8e, 0x24, 0x70, 0x1a, 0xef
 #define STATIC_KSMEMORY_TYPE_DEVICE_UNKNOWN 0x091bb639L, 0x603f, 0x11d1, 0xb0, 0x67, 0x00, 0xa0, 0xc9, 0x06, 0x28, 0x02
 #define STATIC_KSMEMORY_TYPE_DONT_CARE STATIC_GUID_NULL
 #define STATIC_KSMEMORY_TYPE_SYSTEM 0x091bb638L, 0x603f, 0x11d1, 0xb0, 0x67, 0x00, 0xa0, 0xc9, 0x06, 0x28, 0x02
 #define STATIC_KSMEMORY_TYPE_USER 0x8cb0fc28L, 0x7893, 0x11d1, 0xb0, 0x69, 0x00, 0xa0, 0xc9, 0x06, 0x28, 0x02
 #define STATIC_KSMEMORY_TYPE_WILDCARD STATIC_GUID_NULL
-#define STATIC_KSMETHODSETID_StreamAllocator 0xcf6e4341L, 0xec87, 0x11cf, 0xa1, 0x30, 0x00, 0x20, 0xaf, 0xd1, 0x56, 0xe4
 #define STATIC_KSMETHODSETID_StreamIo 0x65D003CAL, 0x1523, 0x11D2, 0xB2, 0x7A, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96
 #define STATIC_KSMFT_CATEGORY_AUDIO_DECODER 0x9ea73fb4, 0xef7a, 0x4559, 0x8d, 0x5d, 0x71, 0x9d, 0x8f, 0x04, 0x26, 0xc7
 #define STATIC_KSMFT_CATEGORY_AUDIO_EFFECT 0x11064c48, 0x3648, 0x4ed0, 0x93, 0x2e, 0x05, 0xce, 0x8a, 0xc8, 0x11, 0xb7
@@ -5706,7 +5716,6 @@ typedef enum KSMETHOD_STREAMIO {
 #define STATIC_KSPROPSETID_GM 0xAF627536L, 0xE719, 0x11D2, 0x8A, 0x1D, 0x00, 0x60, 0x97, 0xD2, 0xDF, 0x5D
 #endif
 #define STATIC_KSPROPSETID_Quality 0xD16AD380L, 0xAC1A, 0x11CF, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00
-#define STATIC_KSPROPSETID_StreamInterface 0x1fdd8ee1L, 0x9cd3, 0x11d0, 0x82, 0xaa, 0x00, 0x00, 0xf8, 0x22, 0xfe, 0x8a
 #define STATIC_KSTIME_FORMAT_BYTE 0x7b785571L, 0x8c82, 0x11cf, 0xbc, 0x0c, 0x00, 0xaa, 0x00, 0xac, 0x74, 0xf6
 #define STATIC_KSTIME_FORMAT_FIELD 0x7b785573L, 0x8c82, 0x11cf, 0xbc, 0x0c, 0x00, 0xaa, 0x00, 0xac, 0x74, 0xf6
 #define STATIC_KSTIME_FORMAT_FRAME 0x7b785570L, 0x8c82, 0x11cf, 0xbc, 0x0c, 0x00, 0xaa, 0x00, 0xac, 0x74, 0xf6
