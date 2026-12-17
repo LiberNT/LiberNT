@@ -78,6 +78,69 @@ START_TEST(PcAdapter)
     KavDelete();
 }
 
+static
+VOID
+AskInterface(
+    _Out_ PIO_STACK_LOCATION IoStack,
+    _In_ USHORT Version)
+{
+    IoStack->MajorFunction = IRP_MJ_PNP;
+    IoStack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    IoStack->Parameters.QueryInterface.InterfaceType = &AudioSetId;
+    IoStack->Parameters.QueryInterface.Version = Version;
+}
+
+/* Sends a request that is written in the next stack location, and in the current one if it has one; returns the version that arrives */
+static
+USHORT
+Forward(
+    _In_ BOOLEAN Current,
+    _In_ KSSTACK_USE StackUse)
+{
+    PDEVICE_OBJECT Device = Kav.Object->DeviceObject;
+    NTSTATUS Status;
+    CHAR Location;
+    PIRP Irp;
+
+    Irp = IoAllocateIrp(static_cast<CCHAR>(Device->StackSize + (Current ? 1 : 0)), FALSE);
+    if (skip(Irp != NULL, "There is no memory\n"))
+        return 0;
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    if (Current)
+    {
+        IoSetNextIrpStackLocation(Irp);
+        AskInterface(IoGetCurrentIrpStackLocation(Irp), 1);
+    }
+    AskInterface(IoGetNextIrpStackLocation(Irp), 2);
+    Location = Irp->CurrentLocation;
+    RtlZeroMemory(&Kav.Asked, sizeof(Kav.Asked));
+    if (StackUse == KsStackReuseCurrentLocation)
+        Status = PcForwardIrpSynchronous(Device, Irp);
+    else
+        Status = KsForwardAndCatchIrp(Kav.LowerDevice, Irp, NULL, StackUse);
+    ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+    ok_eq_hex(Irp->IoStatus.Status, STATUS_NOT_SUPPORTED);
+    ok_eq_int(Irp->CurrentLocation, Location);
+    IoFreeIrp(Irp);
+    ok_eq_uint(Kav.Asked.MajorFunction, IRP_MJ_PNP);
+    ok_eq_uint(Kav.Asked.MinorFunction, IRP_MN_QUERY_INTERFACE);
+    return Kav.Asked.Parameters.QueryInterface.Version;
+}
+
+/* A driver may forward a request of its own, which has no current stack location yet */
+START_TEST(PcForward)
+{
+    if (KavCreateDriver(AdapterEntry))
+    {
+        ok_eq_uint(Forward(TRUE, KsStackReuseCurrentLocation), 1);
+        ok_eq_uint(Forward(FALSE, KsStackReuseCurrentLocation), 2);
+        ok_eq_uint(Forward(TRUE, KsStackCopyToNewLocation), 1);
+        ok_eq_uint(Forward(TRUE, KsStackUseNewLocation), 2);
+        ok_eq_uint(Forward(FALSE, KsStackUseNewLocation), 2);
+    }
+    KavDelete();
+}
+
 BOOLEAN
 AdapterBegin(
     _In_ PCT_START *Start,

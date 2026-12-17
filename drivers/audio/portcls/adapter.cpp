@@ -144,8 +144,14 @@ PcForwardIrpSynchronous(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp)
 {
+    PDEVICE_OBJECT LowerDevice = PcpDevice(DeviceObject)->LowerDevice;
+
     PAGED_CODE();
-    return KsForwardAndCatchIrp(PcpDevice(DeviceObject)->LowerDevice, Irp, IoGetCurrentIrpStackLocation(Irp)->FileObject, KsStackCopyToNewLocation);
+
+    /* An adapter driver may send a request of its own, which is written in the next stack location and has no current one */
+    if (Irp->CurrentLocation > Irp->StackCount)
+        return KsForwardAndCatchIrp(LowerDevice, Irp, IoGetNextIrpStackLocation(Irp)->FileObject, KsStackUseNewLocation);
+    return KsForwardAndCatchIrp(LowerDevice, Irp, IoGetCurrentIrpStackLocation(Irp)->FileObject, KsStackCopyToNewLocation);
 }
 
 PORTCLASSAPI

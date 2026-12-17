@@ -269,6 +269,7 @@ LowerDispatch(
     NTSTATUS Status = Irp->IoStatus.Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
+    Kav.Asked = *IoStack;
     if (AskedCount < RTL_NUMBER_OF(Asked))
         Asked[AskedCount++] = IoStack->MajorFunction == IRP_MJ_PNP ? IoStack->MinorFunction : (UCHAR)(0x80 | IoStack->MajorFunction);
     if (IoStack->MajorFunction == IRP_MJ_POWER)
