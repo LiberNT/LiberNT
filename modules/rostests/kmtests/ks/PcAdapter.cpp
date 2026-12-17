@@ -12,6 +12,7 @@ const GUID RtAudioSetId = { STATICGUIDOF(KSPROPSETID_RtAudio) };
 static const GUID UnknownSetId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x51 } };
 
 static PCT_START *OnStart;
+static PPORTEVENTS PortEvents;
 
 static
 NTSTATUS
@@ -125,6 +126,9 @@ AdapterInstall(
         return Status;
     Status = Port->Init(DeviceObject, Irp, Miniport, NULL, ResourceList);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    PortEvents = NULL;
+    if (NT_SUCCESS(Status) && NT_SUCCESS(Port->QueryInterface(IID_IPortEvents, reinterpret_cast<PVOID *>(&PortEvents))))
+        PortEvents->Release();
     if (NT_SUCCESS(Status))
     {
         Status = PcRegisterSubdevice(DeviceObject, SubdeviceName, Port);
@@ -212,15 +216,67 @@ static KSDATARANGE BridgeRange =
 static PKSDATARANGE WaveRanges[] = { &WaveRange.DataRange };
 static PKSDATARANGE BridgeRanges[] = { &BridgeRange };
 
+/* Properties of the miniport driver: one of the filter and one of each pin */
+#define PROPERTY_OF_FILTER 1
+#define PROPERTY_OF_STREAM 2
+#define PROPERTY_OF_BRIDGE 3
+static const GUID OwnSetId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x52 } };
+
+static
+NTSTATUS
+NTAPI
+OwnProperty(
+    _In_ PPCPROPERTY_REQUEST Request)
+{
+    const BOOLEAN OfPin = Request->PropertyItem->Id != PROPERTY_OF_FILTER;
+
+    ok_eq_hex(Request->Verb, static_cast<ULONG>(KSPROPERTY_TYPE_GET));
+    ok_eq_hex(Request->Node, MAXULONG);
+    ok_eq_ulong(Request->InstanceSize, static_cast<ULONG>(sizeof(KSP_PIN) - sizeof(KSPROPERTY)));
+    ok_bool_true(Request->MajorTarget != NULL, "The miniport driver");
+    ok_eq_bool(Request->MinorTarget != NULL, OfPin);
+    if (Request->ValueSize < sizeof(ULONG))
+        return STATUS_BUFFER_TOO_SMALL;
+    *static_cast<PULONG>(Request->Value) = *static_cast<PULONG>(Request->Instance) << 8 | Request->PropertyItem->Id;
+    Request->ValueSize = sizeof(ULONG);
+    return STATUS_SUCCESS;
+}
+
+static PCPROPERTY_ITEM FilterProperties[] = { { &OwnSetId, PROPERTY_OF_FILTER, PCPROPERTY_ITEM_FLAG_GET, OwnProperty } };
+static PCPROPERTY_ITEM StreamProperties[] = { { &OwnSetId, PROPERTY_OF_STREAM, PCPROPERTY_ITEM_FLAG_GET, OwnProperty } };
+static PCPROPERTY_ITEM BridgeProperties[] = { { &OwnSetId, PROPERTY_OF_BRIDGE, PCPROPERTY_ITEM_FLAG_GET, OwnProperty } };
+
+static ULONG EventPin;
+
+static
+NTSTATUS
+NTAPI
+OwnEvent(
+    _In_ PPCEVENT_REQUEST Request)
+{
+    ok_bool_true(Request->MajorTarget != NULL, "The miniport driver");
+    ok_bool_true(Request->MinorTarget == NULL, "No stream");
+    ok_bool_true(Request->EventEntry != NULL, "The entry");
+    ok_eq_hex(Request->Node, Request->Verb == PCEVENT_VERB_ADD ? EventPin : MAXULONG);
+    if (Request->Verb == PCEVENT_VERB_ADD)
+        PortEvents->AddEventToEventList(Request->EventEntry);
+    return STATUS_SUCCESS;
+}
+
+static PCEVENT_ITEM FilterEvents[] = { { &OwnSetId, PROPERTY_OF_FILTER, KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT, OwnEvent } };
+DEFINE_PCAUTOMATION_TABLE_PROP_EVENT(FilterAutomation, FilterProperties, FilterEvents);
+DEFINE_PCAUTOMATION_TABLE_PROP(StreamAutomation, StreamProperties);
+DEFINE_PCAUTOMATION_TABLE_PROP(BridgeAutomation, BridgeProperties);
+
 static PCPIN_DESCRIPTOR WavePins[] =
 {
-    { 1, 1, 0, NULL, { 0, NULL, 0, NULL, 1, WaveRanges, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK, NULL, NULL, { 0 } } },
-    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, 1, BridgeRanges, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, NULL, NULL, { 0 } } }
+    { 1, 1, 0, &StreamAutomation, { 0, NULL, 0, NULL, 1, WaveRanges, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK, NULL, NULL, { 0 } } },
+    { 0, 0, 0, &BridgeAutomation, { 0, NULL, 0, NULL, 1, BridgeRanges, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, NULL, NULL, { 0 } } }
 };
 static PCCONNECTION_DESCRIPTOR WaveConnections[] = { { PCFILTER_NODE, PIN_STREAM, PCFILTER_NODE, PIN_BRIDGE } };
 PCFILTER_DESCRIPTOR WaveFilter =
 {
-    0, NULL, sizeof(PCPIN_DESCRIPTOR), RTL_NUMBER_OF(WavePins), WavePins, sizeof(PCNODE_DESCRIPTOR), 0, NULL, RTL_NUMBER_OF(WaveConnections), WaveConnections, 0, NULL
+    0, &FilterAutomation, sizeof(PCPIN_DESCRIPTOR), RTL_NUMBER_OF(WavePins), WavePins, sizeof(PCNODE_DESCRIPTOR), 0, NULL, RTL_NUMBER_OF(WaveConnections), WaveConnections, 0, NULL
 };
 
 VOID
@@ -296,4 +352,76 @@ CheckFilter(
         ok_eq_ulong(Bytes, static_cast<ULONG>(sizeof(KSDATAFORMAT_WAVEFORMATEX)));
         ok_eq_ulong(Wave->WaveFormatEx.nSamplesPerSec, 46000UL);
     }
+}
+
+static
+VOID
+CheckEvent(
+    _In_ const KAV_FILE *Filter,
+    _In_ ULONG PinId);
+
+/* The filter has the properties of its own table only, whatever pin a request names; those of a pin are for who has opened it */
+VOID
+CheckAutomation(
+    _In_ const KAV_FILE *Filter,
+    _In_ const KAV_FILE *Pin)
+{
+    ULONG Id, PinId, Value, Returned;
+
+    for (Id = PROPERTY_OF_FILTER; Id <= PROPERTY_OF_BRIDGE; Id++)
+    {
+        for (PinId = 0; PinId < 3; PinId++)
+        {
+            Value = 0;
+            ok_eq_hex(KavProperty(Filter, &OwnSetId, Id, KSPROPERTY_TYPE_GET, PinId, &Value, sizeof(Value), &Returned), Id == PROPERTY_OF_FILTER ? STATUS_SUCCESS : STATUS_NOT_FOUND);
+            ok_eq_hex(Value, Id == PROPERTY_OF_FILTER ? PinId << 8 | Id : 0);
+        }
+        Value = 0;
+        ok_eq_hex(KavProperty(Pin, &OwnSetId, Id, KSPROPERTY_TYPE_GET, PIN_STREAM, &Value, sizeof(Value), &Returned), Id == PROPERTY_OF_STREAM ? STATUS_SUCCESS : STATUS_NOT_FOUND);
+        ok_eq_hex(Value, Id == PROPERTY_OF_STREAM ? Id : 0);
+    }
+    if (skip(PortEvents != NULL, "No events\n"))
+        return;
+    CheckEvent(Filter, PIN_STREAM);
+    CheckEvent(Filter, PIN_BRIDGE);
+}
+
+/* An event of the filter belongs to the pin that the request names. The miniport driver gets the number in the place of the node */
+static
+VOID
+CheckEvent(
+    _In_ const KAV_FILE *Filter,
+    _In_ ULONG PinId)
+{
+    static const struct
+    {
+        BOOLEAN AnySet;
+        BOOLEAN PinEvent;
+        ULONG PinId;
+        BOOLEAN NodeEvent;
+    } Signals[] = { { FALSE, FALSE, 0, FALSE }, { TRUE, FALSE, 0, FALSE }, { FALSE, TRUE, PIN_STREAM, FALSE }, { FALSE, TRUE, PIN_BRIDGE, FALSE }, { FALSE, FALSE, 0, TRUE } };
+    GUID Set = OwnSetId;
+    KSEVENTDATA Data;
+    KSE_PIN Request;
+    ULONG Returned, i;
+    KEVENT Event;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Event.Set = OwnSetId;
+    Request.Event.Id = PROPERTY_OF_FILTER;
+    Request.Event.Flags = KSEVENT_TYPE_ENABLE;
+    Request.PinId = EventPin = PinId;
+    KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
+    RtlZeroMemory(&Data, sizeof(Data));
+    Data.NotificationType = KSEVENTF_EVENT_OBJECT;
+    Data.EventObject.Event = &Event;
+    ok_eq_hex(KsSynchronousIoControlDevice(Filter->Object, KernelMode, IOCTL_KS_ENABLE_EVENT, &Request, sizeof(Request), &Data, sizeof(Data), &Returned), STATUS_SUCCESS);
+    for (i = 0; i < RTL_NUMBER_OF(Signals); i++)
+    {
+        KeClearEvent(&Event);
+        PortEvents->GenerateEventList(Signals[i].AnySet ? NULL : &Set, PROPERTY_OF_FILTER, Signals[i].PinEvent, Signals[i].PinId, Signals[i].NodeEvent, 0);
+        KeFlushQueuedDpcs();
+        ok((KeReadStateEvent(&Event) != 0) == (!Signals[i].NodeEvent && (!Signals[i].PinEvent || Signals[i].PinId == PinId)), "Pin %lu, signal %lu\n", PinId, i);
+    }
+    ok_eq_hex(KsSynchronousIoControlDevice(Filter->Object, KernelMode, IOCTL_KS_DISABLE_EVENT, &Data, sizeof(Data), NULL, 0, &Returned), STATUS_SUCCESS);
 }
