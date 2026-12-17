@@ -22,6 +22,9 @@ static BOOL ParentClicked;
 static ULONG ChildResult;
 static HWND ChildWindow;
 static POINT StartPoint;
+static HWND InputTarget;
+static HWND InputMissed;
+static POINT InputMissedAt;
 
 static LRESULT CALLBACK
 ParentProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
@@ -114,18 +117,81 @@ MouseInput(INPUT *Input, DWORD Flags, LONG X, LONG Y)
     }
 }
 
+static LRESULT CALLBACK
+MouseHookProc(int Code, WPARAM wParam, LPARAM lParam)
+{
+    MSLLHOOKSTRUCT *Info = (MSLLHOOKSTRUCT *)lParam;
+    HWND Window;
+
+    if (Code == HC_ACTION && (Info->flags & LLMHF_INJECTED))
+    {
+        Window = WindowFromPoint(Info->pt);
+        if (Window != InputTarget)
+        {
+            InputMissed = Window;
+            InputMissedAt = Info->pt;
+        }
+    }
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
+static BOOL
+TargetReachable(HWND Target, POINT Point)
+{
+    RECT Clip;
+
+    if (!SetCursorPos(Point.x, Point.y))
+    {
+        ok(FALSE, "SetCursorPos failed: %lu\n", GetLastError());
+        return FALSE;
+    }
+    if (!GetClipCursor(&Clip) || !PtInRect(&Clip, Point) || WindowFromPoint(Point) != Target)
+    {
+        skip("The cursor cannot reach %p at (%ld,%ld): window %p\n", Target, Point.x, Point.y, WindowFromPoint(Point));
+        return FALSE;
+    }
+    InputTarget = Target;
+    InputMissed = NULL;
+    return TRUE;
+}
+
+static BOOL
+WaitPumping(HANDLE Object, BOOL *Done, BOOL WatchInput)
+{
+    MSG Message;
+    DWORD Wait;
+
+    for (;;)
+    {
+        if (Done && *Done)
+            return TRUE;
+        if (WatchInput && InputMissed)
+        {
+            ok(FALSE, "The input reached window %p at (%ld,%ld) instead of %p\n", InputMissed, InputMissedAt.x,
+               InputMissedAt.y, InputTarget);
+            return FALSE;
+        }
+        Wait = MsgWaitForMultipleObjects(Object ? 1 : 0, &Object, FALSE, INFINITE, QS_ALLINPUT);
+        if (Object && Wait == WAIT_OBJECT_0)
+            return TRUE;
+        if (Wait != WAIT_OBJECT_0 + (Object ? 1 : 0))
+        {
+            ok(FALSE, "MsgWaitForMultipleObjects returned %lu: %lu\n", Wait, GetLastError());
+            return FALSE;
+        }
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    }
+}
+
 static BOOL
 ClickParent(HWND hWnd)
 {
     INPUT Input[2];
     POINT Center = { 150, 160 };
-    MSG Message;
 
-    if (!SetCursorPos(Center.x, Center.y) || WindowFromPoint(Center) != hWnd)
-    {
-        skip("The window to click is covered by %p\n", WindowFromPoint(Center));
+    if (!TargetReachable(hWnd, Center))
         return FALSE;
-    }
     MouseInput(&Input[0], MOUSEEVENTF_LEFTDOWN, 0, 0);
     MouseInput(&Input[1], MOUSEEVENTF_LEFTUP, 0, 0);
     if (SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT)) != ARRAYSIZE(Input))
@@ -133,9 +199,7 @@ ClickParent(HWND hWnd)
         ok(FALSE, "SendInput failed: %lu\n", GetLastError());
         return FALSE;
     }
-    while (!ParentClicked && GetMessageW(&Message, NULL, 0, 0) > 0)
-        DispatchMessageW(&Message);
-    return ParentClicked;
+    return WaitPumping(NULL, &ParentClicked, TRUE);
 }
 
 START_TEST(ForegroundLockClick)
@@ -149,9 +213,10 @@ START_TEST(ForegroundLockClick)
     INPUT Input[3];
     POINT Cursor, Center;
     char **Arguments;
-    HWND hWnd;
+    HWND hWnd = NULL, Target;
+    HHOOK Hook = NULL;
     DWORD Result, Wait, Length;
-    BOOL Locked = FALSE, Injected = FALSE;
+    BOOL HaveCursor, Locked = FALSE, Delivered = FALSE;
     HRESULT hr;
     int Count;
 
@@ -164,7 +229,7 @@ START_TEST(ForegroundLockClick)
         return;
     }
 
-    GetCursorPos(&Cursor);
+    HaveCursor = GetCursorPos(&Cursor);
     Class.lpfnWndProc = ParentProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.hbrBackground = GetStockObject(WHITE_BRUSH);
@@ -176,6 +241,10 @@ START_TEST(ForegroundLockClick)
     if (!hWnd)
         goto Cleanup;
     UpdateWindow(hWnd);
+    Hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHookProc, Class.hInstance, 0);
+    ok(Hook != NULL, "SetWindowsHookExW failed: %lu\n", GetLastError());
+    if (!Hook)
+        goto Cleanup;
     if (!ClickParent(hWnd))
         goto Cleanup;
     ok(GetForegroundWindow() == hWnd, "The clicked window %p is not the foreground window %p\n", hWnd,
@@ -217,31 +286,29 @@ START_TEST(ForegroundLockClick)
     {
         Center.x = CHILD_X + CHILD_CX / 2;
         Center.y = CHILD_Y + CHILD_CY / 2;
-        if (!SetCursorPos(Center.x, Center.y))
-        {
-            ok(FALSE, "SetCursorPos failed: %lu\n", GetLastError());
-        }
-        else if (WindowFromPoint(Center) != FindWindowW(L"ForegroundLockClickChild", NULL))
-        {
-            skip("The child window is covered by %p\n", WindowFromPoint(Center));
-        }
-        else
+        Target = FindWindowW(L"ForegroundLockClickChild", NULL);
+        ok(Target != NULL, "The child window was not found: %lu\n", GetLastError());
+        if (Target && TargetReachable(Target, Center))
         {
             MouseInput(&Input[0], MOUSEEVENTF_LEFTDOWN, 0, 0);
             MouseInput(&Input[1], MOUSEEVENTF_LEFTUP, 0, 0);
             MouseInput(&Input[2], MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, Center.x + 10, Center.y + 10);
-            Injected = SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT)) == ARRAYSIZE(Input);
-            ok(Injected, "SendInput failed: %lu\n", GetLastError());
+            Delivered = SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT)) == ARRAYSIZE(Input);
+            ok(Delivered, "SendInput failed: %lu\n", GetLastError());
         }
     }
 
-    if (!Injected)
+    if (Delivered)
+        Delivered = WaitPumping(Child.hProcess, NULL, TRUE);
+    if (!Delivered)
+    {
         SetEvent(Stop);
-    WaitForSingleObject(Child.hProcess, INFINITE);
+        WaitPumping(Child.hProcess, NULL, FALSE);
+    }
     Result = CHILD_ERROR;
     GetExitCodeProcess(Child.hProcess, &Result);
     ok(!(Result & CHILD_ERROR), "The child failed: 0x%lx\n", Result);
-    if (Injected)
+    if (Delivered)
     {
         ok(Result & GOT_DOWN, "The click on the child window was swallowed: 0x%lx\n", Result);
         ok(Result & GOT_UP, "The child window did not receive the button release: 0x%lx\n", Result);
@@ -260,8 +327,11 @@ Cleanup:
         CloseHandle(Ready);
     if (Locked)
         LockSetForegroundWindow(LSFW_UNLOCK);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
     if (hWnd)
         DestroyWindow(hWnd);
-    SetCursorPos(Cursor.x, Cursor.y);
+    if (HaveCursor)
+        SetCursorPos(Cursor.x, Cursor.y);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
