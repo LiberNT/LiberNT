@@ -116,7 +116,7 @@ static BOOL CreatePackage(PCWSTR template)
 
 enum use_mode { Unused, HeldOpen, LoadedImage };
 
-static void TestRemove(PCWSTR directory, enum use_mode mode)
+static void TestRemove(PCWSTR directory, PCWSTR source, enum use_mode mode)
 {
     WCHAR args[MAX_PATH + 80], path[MAX_PATH];
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -160,9 +160,31 @@ static void TestRemove(PCWSTR directory, enum use_mode mode)
     }
     else
     {
-        ok(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES, "Mode %u left the installed path\n", mode);
+        DWORD attrs = GetFileAttributesW(path);
+        DWORD error = GetLastError();
+        BOOL missing = attrs == INVALID_FILE_ATTRIBUTES &&
+                       (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
+
+        ok(missing, "Mode %u returned attributes 0x%08lx, error %lu\n", mode, attrs, error);
         if (module)
-            FreeLibrary(module);
+        {
+            BOOL replaced = FALSE;
+
+            if (missing)
+            {
+                BOOL directory_ready = error != ERROR_PATH_NOT_FOUND || CreateDirectoryW(directory, NULL);
+
+                ok(directory_ready, "Could not recreate the installation directory: %lu\n", GetLastError());
+                if (directory_ready)
+                {
+                    replaced = CopyFileW(source, path, TRUE);
+                    ok(replaced, "Could not reuse the installed path while the image was loaded: %lu\n", GetLastError());
+                }
+            }
+            ok(FreeLibrary(module), "Could not release the old image: %lu\n", GetLastError());
+            if (replaced)
+                ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "Replacement disappeared after unload\n");
+        }
     }
     if (MsiQueryProductStateW(PRODUCT_CODE) != INSTALLSTATE_UNKNOWN)
         MsiInstallProductW(Package, args);
@@ -194,9 +216,9 @@ START_TEST(removeinuse)
     if (GetModuleFileNameW(NULL, image, ARRAYSIZE(image)) && CopyFileW(image, source, TRUE) && CreatePackage(platform))
     {
         ui = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-        TestRemove(target, Unused);
-        TestRemove(target, HeldOpen);
-        TestRemove(target, LoadedImage);
+        TestRemove(target, source, Unused);
+        TestRemove(target, source, HeldOpen);
+        TestRemove(target, source, LoadedImage);
         MsiSetInternalUI(ui, NULL);
     }
     else
