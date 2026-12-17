@@ -315,4 +315,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(ke_arm_startup_root PRIVATE -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-unused-variable)
     target_include_directories(ke_arm_startup_root PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     add_test(NAME ke.arm_startup_root COMMAND ke_arm_startup_root)
+find_program(KE_AP_START_PYTHON3 NAMES python3 python)
+if(KE_AP_START_PYTHON3)
+    set(AP_START_OWNERSHIP_TEST_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/ap-start-ownership-generated.c)
+    add_custom_command(
+        OUTPUT ${AP_START_OWNERSHIP_TEST_SOURCE}
+        COMMAND ${KE_AP_START_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_ap_start_ownership_harness.py
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/stubs.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/arm64/start.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ap_start_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ap_start_postlude.c
+                ${AP_START_OWNERSHIP_TEST_SOURCE}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_ap_start_ownership_harness.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/ap_start_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ap_start_postlude.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/stubs.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/arm64/start.c
+        COMMENT "Extracting the ARM64 AP-start ownership code verbatim")
+    add_executable(ke_arm64_ap_start_ownership ${AP_START_OWNERSHIP_TEST_SOURCE})
+    target_compile_features(ke_arm64_ap_start_ownership PRIVATE c_std_99)
+    target_compile_options(ke_arm64_ap_start_ownership PRIVATE -fshort-wchar -Wall -Wno-unused-function -Wno-multichar -g
+        -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ke_arm64_ap_start_ownership PRIVATE -fsanitize=address,undefined)
+    add_test(NAME ke.arm64_ap_start_ownership COMMAND ke_arm64_ap_start_ownership)
+    set_tests_properties(ke.arm64_ap_start_ownership PROPERTIES TIMEOUT 20)
 endif()
