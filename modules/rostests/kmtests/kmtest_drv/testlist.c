@@ -41,6 +41,7 @@ KMT_TESTFUNC Test_DxgkVidPnTopology;
 KMT_TESTFUNC Test_DxgkVidPnModeSet;
 KMT_TESTFUNC Test_DxgkFlipQueue;
 KMT_TESTFUNC Test_DxgkPointerShape;
+KMT_TESTFUNC Test_DxgkDeviceMap;
 KMT_TESTFUNC Test_DxgkHandleTable;
 KMT_TESTFUNC Test_DxgkAdapterCaps;
 KMT_TESTFUNC Test_DxgkNodeAffinity;
@@ -552,6 +553,7 @@ KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
 KMT_TESTFUNC Test_IoPciRom;
 KMT_TESTFUNC Test_IoStackLimits;
+KMT_TESTFUNC Test_IoStartPacket;
 KMT_TESTFUNC Test_IoTargetChangeAsync;
 KMT_TESTFUNC Test_IoVpb;
 KMT_TESTFUNC Test_IoWdmVersion;
@@ -624,6 +626,7 @@ const KMT_TEST TestList[] =
     { "DxgkVidPnModeSet",                   Test_DxgkVidPnModeSet },
     { "DxgkFlipQueue",                      Test_DxgkFlipQueue },
     { "DxgkPointerShape",                   Test_DxgkPointerShape },
+    { "DxgkDeviceMap",                      Test_DxgkDeviceMap },
     { "DxgkHandleTable",                    Test_DxgkHandleTable },
     { "DxgkAdapterCaps",                    Test_DxgkAdapterCaps },
     { "DxgkNodeAffinity",                   Test_DxgkNodeAffinity },
@@ -835,6 +838,7 @@ const KMT_TEST TestList[] =
     { "IoPciMessageEnable",                 Test_IoPciMessageEnable },
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
+    { "IoStartPacket",                      Test_IoStartPacket },
     { "IoVpb",                              Test_IoVpb },
     { "IoWdmVersion",                       Test_IoWdmVersion },
     { "SmcLib",                             Test_SmcLib },

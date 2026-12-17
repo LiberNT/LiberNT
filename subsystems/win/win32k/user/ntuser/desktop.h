@@ -178,6 +178,7 @@ IntCreateDesktop(
     IN ACCESS_MASK dwDesiredAccess);
 
 VOID APIENTRY UserRedrawDesktop(VOID);
+VOID APIENTRY UserRedrawDesktopPicture(VOID);
 VOID FASTCALL UserNotifyDesktopDisplayChange(PDESKTOP pdesk);
 VOID FASTCALL UserReleaseBootDisplay(VOID);
 BOOL IntRegisterShellHookWindow(HWND hWnd);

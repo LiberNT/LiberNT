@@ -319,6 +319,7 @@ extern void func_XState(void);
 extern void func_FileSecurityCache(void);
 
 extern void func_CheckForReadOnlyResource(void);
+extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
 extern void func_NamedPipeAttribute(void);
@@ -642,6 +643,7 @@ const struct test winetest_testlist[] =
     { "MapViewOfFile3", func_MapViewOfFile3 },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
+    { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
     { "NamedPipeAttribute", func_NamedPipeAttribute },
