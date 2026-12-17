@@ -1,10 +1,6 @@
 
 spec2def(mmdevapi.dll mmdevapi.spec ADD_IMPORTLIB)
 
-include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/sound
-    ${REACTOS_SOURCE_DIR}/drivers/wdm/audio/legacy/wdmaud)
-
 list(APPEND SOURCE
     audiosessionmanager.c
     audiovolume.c
@@ -21,7 +17,9 @@ list(APPEND SOURCE
     reactos_render_engine.h
     reactos_software_volume.c
     reactos_volume_notify.c
-    libernt_wdmaud.c
+    ksbackend.c
+    ksdevice.c
+    ksdevice.h
     mmdevapi_private.h
     unixlib.h
     precomp.h
@@ -43,7 +41,7 @@ if(WOW64_I386_RUNTIME)
     target_compile_definitions(mmdevapi PRIVATE WOW64_I386_RUNTIME)
 endif()
 target_link_libraries(mmdevapi uuid wine)
-add_importlibs(mmdevapi ole32 oleaut32 user32 advapi32 version setupapi cfgmgr32 msvcrt kernel32 ntdll)
+add_importlibs(mmdevapi ole32 oleaut32 user32 advapi32 version setupapi cfgmgr32 ksuser msvcrt kernel32 ntdll)
 add_delay_importlibs(mmdevapi winmm)
 add_dependencies(mmdevapi dxsdk)
 add_cd_file(TARGET mmdevapi DESTINATION reactos/system32 FOR all)
