@@ -81,6 +81,7 @@ option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_VFATFS "Build native VFAT file system driver tests" ON)
+option(HOST_TEST_PO "Build native power framework tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -344,4 +345,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_VFATFS)
     add_subdirectory(vfatfs)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PO)
+    add_subdirectory(po)
 endif()
