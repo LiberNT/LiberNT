@@ -2104,7 +2104,9 @@ VidSchpConsumePageFaultInterrupt(
           DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED |
           DXGK_PAGE_FAULT_FATAL_HARDWARE_ERROR)) != 0)
     {
+        InterlockedIncrement(&Engine->ResetFaultSequence);
         VidSchpForgetResetSuffix(Engine->Adapter, Engine->SchedulerOrdinal);
+        KeMemoryBarrier();
     }
     Sched = VidSchpScheduler(Engine->Adapter);
     CompletedFence = (ULONG)InterlockedCompareExchange(
@@ -5294,6 +5296,7 @@ VidSchpResetEngine(
     ULONGLONG ResetCookies[DXGMMS2_SCHEDULER_MAX_RETIREMENTS];
     ULONG ResetCount;
     BOOLEAN KmdExclusive = FALSE;
+    LONG ResetFaultSequence;
     BOOLEAN KmdCallAcquired = FALSE;
     NTSTATUS Status;
 
@@ -5369,6 +5372,7 @@ VidSchpResetEngine(
     DxgkBeginKmdExclusive(Adapter);
     KmdExclusive = TRUE;
     KeFlushQueuedDpcs();
+    ResetFaultSequence = InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0);
     if (EndTdrDdiDeadline)
         DxgkpDisarmTdrDdiDeadline(Adapter);
 
@@ -5450,7 +5454,12 @@ VidSchpResetEngine(
             ULONG SuffixFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastSubmittedFenceId[EngineOrdinal], 0, 0);
 
             if (SuffixFence != 0 && (LONG)(SuffixFence - ResetArgs.LastAbortedFenceId) > 0)
+            {
                 InterlockedExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[EngineOrdinal], (LONG)SuffixFence);
+                KeMemoryBarrier();
+                if (InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0) != ResetFaultSequence)
+                    VidSchpForgetResetSuffix(Adapter, EngineOrdinal);
+            }
         }
         Status = Sched->NotifyCompletion(
                             Sched->SchedulerHandle,
