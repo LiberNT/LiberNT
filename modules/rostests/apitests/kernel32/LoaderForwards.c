@@ -9,9 +9,14 @@
 
 typedef BOOL (WINAPI *PFREE_LIBRARY)(HMODULE);
 typedef HMODULE (WINAPI *PLOAD_LIBRARY_EX_W)(LPCWSTR, HANDLE, DWORD);
+typedef BOOL (WINAPI *PVIRTUAL_PROTECT)(LPVOID, SIZE_T, DWORD, PDWORD);
 
 static LONG s_FreeCalls;
 static LONG s_LoadCalls;
+static PVIRTUAL_PROTECT s_Protect = VirtualProtect;
+static ULONG s_ProtectCalls;
+static ULONG s_ProtectFailsAt;
+static DWORD s_Protection;
 
 static BOOL WINAPI CountedFreeLibrary(HMODULE Module)
 {
@@ -32,6 +37,7 @@ typedef struct _IMPORT_SLOTS
     ULONG Count;
     PULONG_PTR Slot[MAX_SLOTS];
     ULONG_PTR Previous[MAX_SLOTS];
+    DWORD Protection[MAX_SLOTS];
 } IMPORT_SLOTS, *PIMPORT_SLOTS;
 
 /* Every import address slot of Function in Module, which may import it from more than one descriptor */
@@ -72,48 +78,118 @@ static ULONG FindImports(HMODULE Module, PCSTR Function, PIMPORT_SLOTS Slots)
     return Count;
 }
 
-static BOOL SetImport(PULONG_PTR Slot, ULONG_PTR Value)
+/* Write Value to a slot and give it back the protection it had before the first write */
+static BOOL SetImport(PIMPORT_SLOTS Slots, ULONG Index, ULONG_PTR Value, BOOL First)
 {
     DWORD Protection;
 
-    if (!VirtualProtect(Slot, sizeof(*Slot), PAGE_READWRITE, &Protection))
+    if (!s_Protect(Slots->Slot[Index], sizeof(ULONG_PTR), PAGE_READWRITE, &Protection))
         return FALSE;
-    *Slot = Value;
-    ok(VirtualProtect(Slot, sizeof(*Slot), Protection, &Protection), "the protection of the import is not restored, error %lu\n",
-       GetLastError());
-    return TRUE;
+    if (First)
+        Slots->Protection[Index] = Protection;
+    *Slots->Slot[Index] = Value;
+    return s_Protect(Slots->Slot[Index], sizeof(ULONG_PTR), Slots->Protection[Index], &Protection);
 }
 
-/* Each slot gets back the value it had */
-static BOOL RestoreImports(PIMPORT_SLOTS Slots, ULONG Replaced)
+/* Each slot gets back the value and the protection it had */
+static BOOL RestoreImports(PIMPORT_SLOTS Slots, ULONG Written)
 {
     BOOL Restored = TRUE;
     ULONG Index;
 
-    for (Index = 0; Index < Replaced; Index++)
-        Restored &= SetImport(Slots->Slot[Index], Slots->Previous[Index]);
+    for (Index = 0; Index < Written; Index++)
+        Restored &= SetImport(Slots, Index, Slots->Previous[Index], FALSE);
     return Restored;
+}
+
+/* Replace every slot, or restore the ones already written */
+static BOOL ReplaceSlots(PIMPORT_SLOTS Slots, ULONG_PTR Replacement)
+{
+    DWORD Protection;
+    ULONG Index, Replaced = 0;
+
+    for (Index = 0; Index < Slots->Count; Index++)
+    {
+        if (!s_Protect(Slots->Slot[Index], sizeof(ULONG_PTR), PAGE_READWRITE, &Slots->Protection[Index]))
+            break;
+        *Slots->Slot[Index] = Replacement;
+        if (!s_Protect(Slots->Slot[Index], sizeof(ULONG_PTR), Slots->Protection[Index], &Protection))
+        {
+            Index++;
+            break;
+        }
+        Replaced++;
+    }
+    if (Replaced == Slots->Count)
+        return TRUE;
+    ok(RestoreImports(Slots, Index), "the written imports are not restored, error %lu\n", GetLastError());
+    return FALSE;
 }
 
 /* Replace every import of Function in kernel32, or none */
 static BOOL ReplaceImports(HMODULE Module, PCSTR Function, ULONG_PTR Replacement, PIMPORT_SLOTS Slots)
 {
-    ULONG Count, Index;
+    ULONG Count;
 
     Count = FindImports(Module, Function, Slots);
     ok(Count != 0 && Count <= MAX_SLOTS, "kernel32 imports %s %lu times\n", Function, Count);
     if (Count == 0 || Count > MAX_SLOTS)
         return FALSE;
-    for (Index = 0; Index < Slots->Count; Index++)
+    if (ReplaceSlots(Slots, Replacement))
+        return TRUE;
+    ok(FALSE, "the import of %s cannot be replaced, error %lu\n", Function, GetLastError());
+    return FALSE;
+}
+
+static BOOL WINAPI FailingProtect(LPVOID Address, SIZE_T Size, DWORD Protection, PDWORD Previous)
+{
+    if (++s_ProtectCalls == s_ProtectFailsAt)
     {
-        if (!SetImport(Slots->Slot[Index], Replacement))
-        {
-            ok(FALSE, "the import of %s cannot be replaced, error %lu\n", Function, GetLastError());
-            ok(RestoreImports(Slots, Index), "the import of %s is not restored, error %lu\n", Function, GetLastError());
-            return FALSE;
-        }
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
     }
+    *Previous = s_Protection;
+    s_Protection = Protection;
     return TRUE;
+}
+
+/* A failed protection change leaves every slot with its value and protection */
+static void TestProtectionFailures(void)
+{
+    ULONG_PTR Values[2];
+    IMPORT_SLOTS Slots;
+    ULONG FailsAt;
+    BOOL Result;
+
+    s_Protect = FailingProtect;
+    for (FailsAt = 0; FailsAt <= 8; FailsAt++)
+    {
+        ZeroMemory(&Slots, sizeof(Slots));
+        Values[0] = Slots.Previous[0] = 1;
+        Values[1] = Slots.Previous[1] = 2;
+        Slots.Slot[0] = &Values[0];
+        Slots.Slot[1] = &Values[1];
+        Slots.Count = 2;
+        s_Protection = PAGE_READONLY;
+        s_ProtectCalls = 0;
+        s_ProtectFailsAt = FailsAt;
+        Result = ReplaceSlots(&Slots, 7);
+        if (FailsAt >= 1 && FailsAt <= 4)
+        {
+            ok(Result == FALSE, "failure at protection call %lu: the replacement succeeded\n", FailsAt);
+            ok(Values[0] == 1 && Values[1] == 2, "failure at protection call %lu: the slots hold %lu and %lu\n", FailsAt, (ULONG)Values[0], (ULONG)Values[1]);
+            ok(s_Protection == PAGE_READONLY, "failure at protection call %lu: the protection is %#lx\n", FailsAt, s_Protection);
+            continue;
+        }
+        ok(Result == TRUE, "failure at protection call %lu: the replacement failed\n", FailsAt);
+        ok(Values[0] == 7 && Values[1] == 7, "failure at protection call %lu: the slots hold %lu and %lu\n", FailsAt, (ULONG)Values[0], (ULONG)Values[1]);
+        ok(s_Protection == PAGE_READONLY, "failure at protection call %lu: the protection is %#lx\n", FailsAt, s_Protection);
+        Result = RestoreImports(&Slots, Slots.Count);
+        ok(Result == (FailsAt == 0), "failure at protection call %lu: the restore returned %d\n", FailsAt, Result);
+        ok(Values[0] == (FailsAt == 5 ? 7 : 1) && Values[1] == (FailsAt == 7 ? 7 : 2),
+           "failure at protection call %lu: the restored slots hold %lu and %lu\n", FailsAt, (ULONG)Values[0], (ULONG)Values[1]);
+    }
+    s_Protect = VirtualProtect;
 }
 
 START_TEST(LoaderForwards)
@@ -127,6 +203,7 @@ START_TEST(LoaderForwards)
     ULONG Count;
     BOOL Result;
 
+    TestProtectionFailures();
     Count = FindImports(KernelBase, "FreeLibrary", &Slots);
     ok(Count == 0, "kernelbase imports FreeLibrary %lu times\n", Count);
     Count = FindImports(KernelBase, "LoadLibraryExW", &Slots);
