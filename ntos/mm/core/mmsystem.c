@@ -123,6 +123,7 @@ MiSpaceInitialize(
     MiVadRootInitialize(&Space->VadRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
     MiVadRootInitialize(&Space->AweRoot, 0, System->Pfn.FrameCount - 1);
     MiVadRootInitialize(&Space->CloneRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
+    MiVadRootInitialize(&Space->ResetRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
 
     if (RootFrames == 1)
     {
@@ -249,6 +250,7 @@ MiAddressSpaceDestroy(
     MI_ASSERT(Space->VadRoot.NodeCount == 0);
     MI_ASSERT(Space->AweRoot.NodeCount == 0 && Space->AwePages == 0);
     MI_ASSERT(Space->CloneRoot.NodeCount == 0);
+    MI_ASSERT(Space->ResetRoot.NodeCount == 0);
     MI_ASSERT(MI_ATOMIC_READ64(&Space->PageTablePages) == 0);
 
     MiLockRangeReset(Space);
@@ -414,6 +416,7 @@ MiSessionSpaceCreate(
     Space->HighestVa = System->SessionEnd;
     MiVadRootInitialize(&Space->VadRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
     MiVadRootInitialize(&Space->CloneRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
+    MiVadRootInitialize(&Space->ResetRoot, Space->LowestVa >> PAGE_SHIFT, Space->HighestVa >> PAGE_SHIFT);
 
     if (MiSessionLevel(Arch) != (LONG)Arch->PagingLevels - 1)
     {

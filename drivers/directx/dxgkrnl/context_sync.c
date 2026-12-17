@@ -382,7 +382,7 @@ DxgkContextSyncAdmitFenceValues(
     _In_ PDXGKRNL_CONTEXT_SYNC_CAPTURE Capture)
 {
     return DxgkContextSyncCoreAdmitFenceValues(Capture->CoreObjects, Capture->ObjectCount, Capture->SignalFlags,
-                                               Capture->PerObjectValues ? Capture->PayloadValues : NULL);
+                                               Capture->PayloadValue, Capture->PerObjectValues ? Capture->PayloadValues : NULL);
 }
 
 VOID

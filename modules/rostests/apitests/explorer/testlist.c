@@ -3,6 +3,7 @@
 
 extern void func_AddressCommand(void);
 extern void func_ExplorerPin(void);
+extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
 extern void func_FilesClassicChrome(void);
 extern void func_FilesDefaultChrome(void);
@@ -24,8 +25,10 @@ extern void func_EarzuListHeader(void);
 extern void func_FilesNavSelection(void);
 extern void func_FilesNavigation(void);
 extern void func_FolderNavigation(void);
+extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
+extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
 extern void func_RoundShapes(void);
 extern void func_RunOnceCommand(void);
@@ -33,9 +36,11 @@ extern void func_RunOnceEntries(void);
 extern void func_RunOnceLogon(void);
 extern void func_RunOnceSetup(void);
 extern void func_SecondaryClockPanel(void);
+extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_ShowDesktopHotkey(void);
 extern void func_StartButton(void);
+extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
 extern void func_DockRunningDots(void);
@@ -43,16 +48,20 @@ extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
 extern void func_TaskbarGrouping(void);
+extern void func_TaskbarPlaces(void);
+extern void func_SecondaryTaskbarFollows(void);
 extern void func_TrayChevronRestart(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
 extern void func_VolumeOsd(void);
+extern void func_ZoomedWorkArea(void);
 
 const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
     { "ExplorerPin", func_ExplorerPin },
+    { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
     { "FilesClassicChrome", func_FilesClassicChrome },
     { "FilesDefaultChrome", func_FilesDefaultChrome },
@@ -74,8 +83,10 @@ const struct test winetest_testlist[] =
     { "FilesNavSelection", func_FilesNavSelection },
     { "FilesNavigation", func_FilesNavigation },
     { "FolderNavigation", func_FolderNavigation },
+    { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
+    { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
     { "RoundShapes", func_RoundShapes },
     { "RunOnceCommand", func_RunOnceCommand },
@@ -83,9 +94,11 @@ const struct test winetest_testlist[] =
     { "RunOnceLogon", func_RunOnceLogon },
     { "RunOnceSetup", func_RunOnceSetup },
     { "SecondaryClockPanel", func_SecondaryClockPanel },
+    { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },
     { "StartButton", func_StartButton },
+    { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
     { "DockRunningDots", func_DockRunningDots },
@@ -93,10 +106,13 @@ const struct test winetest_testlist[] =
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
     { "TaskbarGrouping", func_TaskbarGrouping },
+    { "TaskbarPlaces", func_TaskbarPlaces },
+    { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },
     { "TrayChevronRestart", func_TrayChevronRestart },
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
+    { "ZoomedWorkArea", func_ZoomedWorkArea },
     { 0, 0 }
 };

@@ -1045,7 +1045,7 @@ DxgkpReleasePresentEntry(
     {
         ASSERT(Entry->Device != NULL);
         if (Entry->Device != NULL)
-            DxgkPresentLimitCoreRelease(&Entry->Device->PresentLimit);
+            DxgkPresentLimitCoreRelease(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId));
         Entry->PresentLimitReservationOwned = FALSE;
     }
     if (Entry->CrossAdapterQueue != NULL)
@@ -1157,10 +1157,10 @@ NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG Reque
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
-        return DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+        return DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    Status = DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+    Status = DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     DxgkpReleasePresentQueues(Device->Adapter);
     return Status;
 }
@@ -1173,12 +1173,12 @@ NTSTATUS DxgkPresentGetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _Out_ PUINT Queu
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
     {
-        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
         return STATUS_SUCCESS;
     }
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
     DxgkpReleasePresentQueues(Device->Adapter);
     return STATUS_SUCCESS;
 }
@@ -1267,7 +1267,7 @@ NTSTATUS DxgkPresentGetQueueLimitState(_In_ PDXGKRNL_DEVICE Device, _In_ D3DDDI_
         Status = Adapter->State != DxgkAdapterStateStarted ? STATUS_DEVICE_REMOVED : STATUS_INVALID_PARAMETER;
     else
     {
-        *LimitReached = DxgkPresentLimitCoreIsReached(&Device->PresentLimit);
+        *LimitReached = DxgkPresentLimitCoreIsReached(DxgkDevicePresentLimitForSource(&Device->PresentLimit, VidPnSourceId));
         Status = STATUS_SUCCESS;
     }
     DxgkpReleasePresentQueues(Adapter);
@@ -3269,20 +3269,27 @@ DxgkpReleaseScanoutAllocation(
 }
 
 static VOID
-DxgkpReleaseUnconfirmedFlips(
-    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+DxgkpReleaseUnconfirmedFlipList(
+    _Inout_ PLIST_ENTRY List)
 {
     PDXGKP_UNCONFIRMED_FLIP Unconfirmed;
     ULONG Overlay;
 
-    while (!IsListEmpty(&Queue->MmioUnconfirmedList))
+    while (!IsListEmpty(List))
     {
-        Unconfirmed = CONTAINING_RECORD(RemoveHeadList(&Queue->MmioUnconfirmedList), DXGKP_UNCONFIRMED_FLIP, ListEntry);
+        Unconfirmed = CONTAINING_RECORD(RemoveHeadList(List), DXGKP_UNCONFIRMED_FLIP, ListEntry);
         DxgkpReleaseScanoutAllocation(Unconfirmed->Allocation);
         for (Overlay = 0; Overlay < RXGK_PRESENT_MAX_OVERLAYS; ++Overlay)
             DxgkpReleaseScanoutAllocation(Unconfirmed->Overlays[Overlay].Allocation);
         ExFreePoolWithTag(Unconfirmed, TAG_DXGK_PRESENT);
     }
+}
+
+static VOID
+DxgkpReleaseUnconfirmedFlips(
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    DxgkpReleaseUnconfirmedFlipList(&Queue->MmioUnconfirmedList);
 }
 
 /* The hardware may still latch the flip that closed the queue, so its storage
@@ -6136,6 +6143,9 @@ DxgkpExecuteMmioFlip(
     ULONG OverlayIndex, Other;
     PDXGKVMM_ALLOCATION Allocation = Entry->SourceAllocation;
     PDXGKVMM_ALLOCATION Binding = NULL;
+    PDXGKVMM_ALLOCATION Displaced = NULL;
+    DXGKRNL_PRESENT_OVERLAY DisplacedOverlays[RXGK_PRESENT_MAX_OVERLAYS];
+    LIST_ENTRY DisplacedFlips;
     HANDLE PresentContext;
     LONG64 ResetGeneration;
     LONG64 ObservedSequence;
@@ -6167,6 +6177,8 @@ DxgkpExecuteMmioFlip(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    RtlZeroMemory(DisplacedOverlays, sizeof(DisplacedOverlays));
+    InitializeListHead(&DisplacedFlips);
     KeWaitForSingleObject(&Queue->MmioPresentMutex, Executive, KernelMode, FALSE, NULL);
     Binding = Entry->MmioFlipBinding;
     Entry->MmioFlipBinding = NULL;
@@ -6463,8 +6475,7 @@ DxgkpExecuteMmioFlip(
     }
     if (NT_SUCCESS(Status))
     {
-        PDXGKVMM_ALLOCATION Displaced = Queue->MmioCurrentAllocation;
-        DXGKRNL_PRESENT_OVERLAY DisplacedOverlays[RXGK_PRESENT_MAX_OVERLAYS];
+        Displaced = Queue->MmioCurrentAllocation;
 
         /* The latched list shows exactly this flip's planes. */
         RtlCopyMemory(DisplacedOverlays, Queue->MmioCurrentOverlays, sizeof(DisplacedOverlays));
@@ -6479,10 +6490,8 @@ DxgkpExecuteMmioFlip(
         Queue->MmioPendingAllocation = NULL;
         Queue->MmioPendingHandle = 0;
         Queue->MmioLastFlipSequence = ObservedSequence;
-        DxgkpReleaseScanoutAllocation(Displaced);
-        for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
-            DxgkpReleaseScanoutAllocation(DisplacedOverlays[OverlayIndex].Allocation);
-        DxgkpReleaseUnconfirmedFlips(Queue);
+        while (!IsListEmpty(&Queue->MmioUnconfirmedList))
+            InsertTailList(&DisplacedFlips, RemoveHeadList(&Queue->MmioUnconfirmedList));
         InterlockedIncrement(&Queue->PresentedFrameCount);
         DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
         /* A composed frame is on screen: overlays withdrawn by the miniport
@@ -6509,12 +6518,6 @@ Cleanup:
                      FlipCall.ArmSequence,
                      InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[Queue->VidPnSourceId], 0, 0));
     }
-    if (Binding != NULL)
-    {
-        NTSTATUS BindingStatus = DxgkVidMmDestroyPresentBinding(Entry->Device, Binding);
-        if (!NT_SUCCESS(BindingStatus))
-            DXGKRNL_WARN("DxgkpExecuteMmioFlip: binding teardown deferred 0x%08lX\n", BindingStatus);
-    }
     if (PinOwned)
         DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
@@ -6525,6 +6528,17 @@ Cleanup:
     if (ScanoutLease)
         DxgkVidPnReleaseScanoutLease();
     KeReleaseMutex(&Queue->MmioPresentMutex, FALSE);
+
+    if (Binding != NULL)
+    {
+        NTSTATUS BindingStatus = DxgkVidMmDestroyPresentBinding(Entry->Device, Binding);
+        if (!NT_SUCCESS(BindingStatus))
+            DXGKRNL_WARN("DxgkpExecuteMmioFlip: binding teardown deferred 0x%08lX\n", BindingStatus);
+    }
+    DxgkpReleaseScanoutAllocation(Displaced);
+    for (OverlayIndex = 0; OverlayIndex < RXGK_PRESENT_MAX_OVERLAYS; ++OverlayIndex)
+        DxgkpReleaseScanoutAllocation(DisplacedOverlays[OverlayIndex].Allocation);
+    DxgkpReleaseUnconfirmedFlipList(&DisplacedFlips);
     DxgkpDeliverMpoPostPresent(Adapter, Queue);
     return Status;
 }
@@ -6849,14 +6863,14 @@ DxgkpQueuePresent(
 
     /* Completion wakes producers; the timeout also observes device teardown. */
     WaitTimeout.QuadPart = -100 * 10000;
-    WaitObjects[0] = &Entry->Device->PresentLimit.AvailableEvent;
+    WaitObjects[0] = &DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)->AvailableEvent;
     WaitObjects[1] = &Adapter->PresentStopEvent;
     for (;;)
     {
         Status = DxgkpCheckPresentAdmission(Adapter, Entry);
         if (!NT_SUCCESS(Status))
             goto RejectPresent;
-        if (DxgkPresentLimitCoreTryReserve(&Entry->Device->PresentLimit))
+        if (DxgkPresentLimitCoreTryReserve(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)))
             break;
         if (Entry->DoNotWait)
         {

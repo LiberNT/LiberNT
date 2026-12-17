@@ -514,7 +514,11 @@ PciGetDeviceProperty(IN PDEVICE_OBJECT DeviceObject,
                                      BufferLength,
                                      Buffer,
                                      &ResultLength);
-        if (!NT_SUCCESS(Status)) break;
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Buffer, 'BicP');
+            break;
+        }
 
         /* Return the buffer to the caller */
         ASSERT(BufferLength == ResultLength);
@@ -559,7 +563,11 @@ PciSendIoctl(IN PDEVICE_OBJECT DeviceObject,
                                         0,
                                         &Event,
                                         &IoStatusBlock);
-    if (!Irp) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!Irp)
+    {
+        ObDereferenceObject(AttachedDevice);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     /* Send the IOCTL to the driver */
     Status = IoCallDriver(AttachedDevice, Irp);
@@ -571,7 +579,7 @@ PciSendIoctl(IN PDEVICE_OBJECT DeviceObject,
                               KernelMode,
                               FALSE,
                               NULL);
-        Status = Irp->IoStatus.Status;
+        Status = IoStatusBlock.Status;
     }
 
     /* Take away the reference we took and return the result to the caller */
@@ -1077,12 +1085,13 @@ PciExecuteCriticalSystemRoutine(IN ULONG_PTR IpiContext)
         Context->Function(Context->DeviceExtension, Context->Context);
 
         /* Notify anyone that was spinning that they can stop now */
-        Context->Barrier = 0;
+        WriteULongRelease(&Context->Barrier, 0);
     }
     else
     {
         /* Spin until it has finished running */
-        while (Context->Barrier);
+        while (ReadULongAcquire(&Context->Barrier))
+            YieldProcessor();
     }
 
     /* Done */

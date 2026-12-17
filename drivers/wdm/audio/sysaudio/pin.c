@@ -461,10 +461,13 @@ DispatchCreateSysAudioPin(
     /* sanity checks */
     ASSERT(IoStack->FileObject);
     ASSERT(IoStack->FileObject->RelatedFileObject);
-    ASSERT(IoStack->FileObject->RelatedFileObject->FsContext);
 
     /* get current attached virtual device */
     DeviceEntry = (PKSAUDIO_DEVICE_ENTRY)IoStack->FileObject->RelatedFileObject->FsContext;
+    if (!DeviceEntry)
+    {
+        Status = STATUS_INVALID_DEVICE_REQUEST;
+    }
 
     /* check for success */
     if (!NT_SUCCESS(Status))

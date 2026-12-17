@@ -560,6 +560,14 @@ User32CallClientThreadSetupFromKernel(PVOID Arguments, ULONG ArgumentLength)
   TRACE("User32CallClientThreadSetupFromKernel -->\n");
   // FIXME: Disabling this call is a HACK!! See also ClientThreadSetup...
   // ClientThreadSetupHelper(TRUE);
+#ifdef _WIN64
+  {
+    PDISPATCHERRECORD Record = GetTebDispatcherRecord(NtCurrentTeb());
+
+    if (Record && Record->pfnCallback)
+      Record->pfnCallback(0, 0, NULL);
+  }
+#endif
   TRACE("<-- User32CallClientThreadSetupFromKernel\n");
   return ZwCallbackReturn(NULL, 0, STATUS_SUCCESS);
 }
