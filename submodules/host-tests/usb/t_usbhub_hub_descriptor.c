@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Port data of a hub whose descriptor is read or cannot be read
+ * PURPOSE:     Port data of a hub whose descriptor is read, cannot be read, or reports other ports after a restart
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -81,6 +81,7 @@ static VOID NewHub(VOID)
 int main(void)
 {
     static USBHUB_PORT_DATA Old[4];
+    PUSBHUB_PORT_DATA Ports;
     NTSTATUS Status;
     LONG Kept;
 
@@ -108,8 +109,24 @@ int main(void)
     Old[2].ConnectionStatus = DeviceConnected;
     Old[2].PortStatus.AsUlong32 = 0x12345678;
     Hub.PortData = Old;
+    Hub.PortDataCount = 4;
     Status = Read(4, STATUS_IO_DEVICE_ERROR, &Kept);
     HOST_CHECK(!NT_SUCCESS(Status) && Hub.PortData == Old && Kept == 0);
     HOST_CHECK_MSG(Old[2].PortStatus.AsUlong32 == 0x12345678, "the port data of a restarted hub was reset by a failed read");
+
+    NewHub();
+    Status = Read(4, STATUS_SUCCESS, &Kept);
+    Ports = Hub.PortData;
+    HOST_CHECK(Status == STATUS_SUCCESS && Ports);
+    Ports[2].DeviceObject = &HubFdo;
+    Status = Read(4, STATUS_SUCCESS, &Kept);
+    HOST_CHECK(Status == STATUS_SUCCESS && Hub.PortData == Ports && Ports[2].ConnectionStatus == DeviceConnected);
+
+    Status = Read(8, STATUS_SUCCESS, &Kept);
+    HOST_CHECK_MSG(!NT_SUCCESS(Status), "a hub that came back with more ports than it has port data for was accepted");
+    HOST_CHECK(Hub.PortData == Ports && Kept == 0);
+    Status = Read(2, STATUS_SUCCESS, &Kept);
+    HOST_CHECK_MSG(!NT_SUCCESS(Status), "a hub that came back with fewer ports than its port data was accepted");
+    HOST_CHECK(Hub.PortData == Ports && Kept == 0);
     return HOST_CHECK_DONE();
 }
