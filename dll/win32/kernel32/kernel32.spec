@@ -1533,5 +1533,12 @@
 @ stdcall -version=0x602+ ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
 @ stdcall -version=0x602+ GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
 @ stdcall -version=0x602+ OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
+@ stdcall -version=0xA00+ FormatApplicationUserModelId(wstr wstr ptr ptr) kernelbase.FormatApplicationUserModelId
+@ stdcall -version=0xA00+ IsDeveloperModeEnabled(ptr) kernelbase.IsDeveloperModeEnabled
 @ stdcall -version=0xA00+ OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
 @ stdcall -version=0xA00+ ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
+@ stdcall -version=0xA00+ TerminateProcessOnMemoryExhaustion(long) kernelbase.TerminateProcessOnMemoryExhaustion
+@ stdcall -version=0xA00+ VerifyApplicationUserModelId(wstr) kernelbase.VerifyApplicationUserModelId
+@ stdcall -version=0xA00+ VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
+@ stdcall -version=0xA00+ VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
+@ stdcall -version=0xA00+ VerifyPackageRelativeApplicationId(wstr) kernelbase.VerifyPackageRelativeApplicationId

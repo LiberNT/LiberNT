@@ -1397,6 +1397,9 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
 {
     PUSER_MESSAGE_QUEUE Old;
     PDESKTOP pdo = IntGetActiveDesktop();
+    PWND OldActive, NewActive;
+
+    ASSERT(UserIsEnteredExclusive());
     if (!pdo)
     {
         TRACE("No active desktop\n");
@@ -1414,6 +1417,15 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
     }
     Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
     gpqForegroundPrev = Old;
+    OldActive = Old ? Old->spwndActive : NULL;
+    NewActive = NewQueue ? NewQueue->spwndActive : NULL;
+    if (OldActive != NewActive)
+    {
+        if (VerifyWnd(OldActive))
+            IntCompositionDamageWindowMetadata(OldActive);
+        if (VerifyWnd(NewActive))
+            IntCompositionDamageWindowMetadata(NewActive);
+    }
     if (Old != NULL)
     {
         (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
@@ -1721,6 +1733,31 @@ UserGetDesktopDC(ULONG DcType, BOOL bAltDc, BOOL ValidatehWnd)
     UserLeave();
 
     return DesktopHDC;
+}
+
+/* Only what paints the desktop picture: the desktop window, or the window of the shell that covers it */
+VOID APIENTRY
+UserRedrawDesktopPicture(VOID)
+{
+    PWND Window = UserGetInputDesktopWindow();
+    PWND Shell;
+    PREGION Rgn;
+
+    if (!Window)
+        return;
+
+    Shell = Window->head.rpdesk->pDeskInfo->hShellWindow ?
+            UserGetWindowObject(Window->head.rpdesk->pDeskInfo->hShellWindow) : NULL;
+    if (Shell)
+        Window = Shell;
+
+    Rgn = IntSysCreateRectpRgnIndirect(&Window->rcWindow);
+    if (!Rgn)
+        return;
+
+    IntInvalidateWindows(Window, Rgn,
+                         RDW_ERASE | RDW_INVALIDATE | (Shell ? RDW_ALLCHILDREN : RDW_NOCHILDREN));
+    REGION_Delete(Rgn);
 }
 
 VOID APIENTRY
@@ -2420,7 +2457,7 @@ IntPaintWallpaper(
 }
 
 static BOOL
-IntPaintDesktopContent(HDC hDC)
+IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
 {
     static WCHAR s_wszSafeMode[] = L"Safe Mode"; // FIXME: Localize!
 #ifdef REMOTE_ASSISTANCE
@@ -2485,6 +2522,7 @@ IntPaintDesktopContent(HDC hDC)
             }
             for (i = 0; i < cMonitors; i++)
             {
+                RECTL_vOffsetRect(&rcMonitors[i], -pptlOrigin->x, -pptlOrigin->y);
                 if (IntPaintWallpaper(hDC, &rcMonitors[i], &Rect, DesktopBrush))
                     doPatBlt = FALSE;
             }
@@ -2508,7 +2546,6 @@ IntPaintDesktopContent(HDC hDC)
      * Display the system version on the desktop background
      */
 #ifdef REMOTE_ASSISTANCE
-    /* TODO: a key that appears after the desktop was painted shows at the next paint, nothing asks for one */
     if (!*s_wszAssistance && KD_DEBUGGER_ENABLED)
         IntQueryNetworkAssistanceKey(s_wszAssistance, ARRAYSIZE(s_wszAssistance));
 #endif
@@ -2523,7 +2560,7 @@ IntPaintDesktopContent(HDC hDC)
         static WCHAR wszzVersion[1024] = L"\0";
 
         /* Only used in normal mode */
-        static POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
+        POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
         INT i = 0;
         SIZE_T len;
 
@@ -2595,27 +2632,27 @@ IntPaintDesktopContent(HDC hDC)
             Status = GetSystemVersionString(wszzVersion,
                                             ARRAYSIZE(wszzVersion),
                                             InSafeMode);
-            if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
-            {
-                PWCHAR pstr = wszzVersion;
-                for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
-                {
-                    VerStrs[i].n = lstrlenW(pstr);
-                    VerStrs[i].lpstr = pstr;
-                    pstr += (VerStrs[i].n + 1);
-                }
-#ifdef REMOTE_ASSISTANCE
-                if (*s_wszAssistance)
-                {
-                    VerStrs[i].n = lstrlenW(s_wszAssistance);
-                    VerStrs[i].lpstr = s_wszAssistance;
-                }
-#endif
-            }
         }
         else
         {
             Status = STATUS_SUCCESS;
+        }
+        if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
+        {
+            PWCHAR pstr = wszzVersion;
+            for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
+            {
+                VerStrs[i].n = lstrlenW(pstr);
+                VerStrs[i].lpstr = pstr;
+                pstr += (VerStrs[i].n + 1);
+            }
+#ifdef REMOTE_ASSISTANCE
+            if (*s_wszAssistance)
+            {
+                VerStrs[i].n = lstrlenW(s_wszAssistance);
+                VerStrs[i].lpstr = s_wszAssistance;
+            }
+#endif
         }
         if (NT_SUCCESS(Status) && *wszzVersion)
         {
@@ -2730,7 +2767,11 @@ IntPaintDesktop(HDC hDC)
     BOOL BufferDisplay, Result;
     INT ClipType;
     FLONG TransformFlags;
+    POINTL ptlOrigin;
+    RECTL rclWindow;
 
+    if (!GreGetDCOrgEx(hDC, &ptlOrigin, &rclWindow))
+        return FALSE;
     ClipType = GdiGetClipBox(hDC, &Rect);
     if (ClipType == ERROR)
         return FALSE;
@@ -2748,11 +2789,11 @@ IntPaintDesktop(HDC hDC)
     /* Memory DCs are already buffered. Preserve the caller's mapping for
      * scaled or rotated DCs; ordinary desktop DCs only translate pixels. */
     if (!BufferDisplay)
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
 
     BufferDc = NtGdiCreateCompatibleDC(hDC);
     if (!BufferDc)
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
 
     Bitmap = NtGdiCreateCompatibleBitmap(hDC, Rect.right - Rect.left, Rect.bottom - Rect.top);
     OldBitmap = Bitmap ? NtGdiSelectBitmap(BufferDc, Bitmap) : NULL;
@@ -2761,14 +2802,14 @@ IntPaintDesktop(HDC hDC)
         if (Bitmap)
             GreDeleteObject(Bitmap);
         IntGdiDeleteDC(BufferDc, FALSE);
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
     }
 
     /* Wallpaper erasure and the individual watermark glyphs must not reach
      * scan-out separately. Render the complete damaged area before copying
      * it to the display, retaining the destination's exact clipping region. */
     GreSetViewportOrgEx(BufferDc, -Rect.left, -Rect.top, NULL);
-    Result = IntPaintDesktopContent(BufferDc);
+    Result = IntPaintDesktopContent(BufferDc, &ptlOrigin);
     if (Result)
         Result = NtGdiBitBlt(hDC, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, BufferDc, Rect.left, Rect.top, SRCCOPY, 0, 0);
 
@@ -2944,7 +2985,7 @@ IntCreateDesktop(
     /* In case the object was not created (eg if it existed), return now */
     if (Context == FALSE)
     {
-        TRACE("IntCreateDesktop opened desktop %p\n", ObjectAttributes->ObjectName);
+        TRACE("IntCreateDesktop opened desktop %p\n", hDesk);
         Status = STATUS_SUCCESS;
         goto Quit;
     }

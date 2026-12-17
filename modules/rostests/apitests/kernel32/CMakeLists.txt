@@ -11,6 +11,7 @@ list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
     HeapGrowInPlace.c
+    IsDeveloperModeEnabled.c
     LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
@@ -25,6 +26,7 @@ list(APPEND SOURCE
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
     ReplacePartitionUnit.c
+    TerminateProcessOnMemoryExhaustion.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -74,6 +76,7 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    VerifyPackageNames.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
@@ -93,6 +96,7 @@ list(APPEND SOURCE
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
+    WaitNamedPipeName.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -155,6 +159,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
     JobObject.c
@@ -190,6 +195,7 @@ list(APPEND SOURCE
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
+    TimeZoneKeyNameType.c
     StdHandleInheritance.c
     StdHandleStartupFlags.c
     StreamRename.c

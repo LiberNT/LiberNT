@@ -6843,12 +6843,29 @@ DxgkpEscapeCaptured(
 
     /* The advanced colour state and the target of an output are dxgkrnl's
      * own; they never reach the miniport. */
-    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR ||
-        (UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR)
     {
-        Status = ((UINT)pEscape->Type == RXGK_ESCAPE_ADVANCED_COLOR) ?
-            DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize) :
-            DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        Status = DxgkAdvancedColorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_INFO)
+    {
+        Status = DxgkTargetInfoEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_ENUM)
+    {
+        Status = DxgkTargetEnumEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_TARGET_MONITOR)
+    {
+        Status = DxgkTargetMonitorEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
+        goto Cleanup;
+    }
+    if ((UINT)pEscape->Type == RXGK_ESCAPE_SOURCE_DEVICE)
+    {
+        Status = DxgkSourceDeviceEscape(Adapter, pEscape->pPrivateDriverData, pEscape->PrivateDriverDataSize);
         goto Cleanup;
     }
 

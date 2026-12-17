@@ -41,6 +41,7 @@ KMT_TESTFUNC Test_DxgkVidPnTopology;
 KMT_TESTFUNC Test_DxgkVidPnModeSet;
 KMT_TESTFUNC Test_DxgkFlipQueue;
 KMT_TESTFUNC Test_DxgkPointerShape;
+KMT_TESTFUNC Test_DxgkDeviceMap;
 KMT_TESTFUNC Test_DxgkHandleTable;
 KMT_TESTFUNC Test_DxgkAdapterCaps;
 KMT_TESTFUNC Test_DxgkNodeAffinity;
@@ -153,6 +154,7 @@ KMT_TESTFUNC Test_FsRtlExtrasNames;
 KMT_TESTFUNC Test_FsRtlExtrasMisc;
 KMT_TESTFUNC Test_FsRtlExtrasVdl;
 KMT_TESTFUNC Test_FsRtlExtrasEcpIrp;
+KMT_TESTFUNC Test_FsRtlExtrasNotify;
 KMT_TESTFUNC Test_WheaApi;
 KMT_TESTFUNC Test_PsAvailableCpus;
 KMT_TESTFUNC Test_PsPrefetching;
@@ -218,6 +220,7 @@ KMT_TESTFUNC Test_FsRtlMcb;
 KMT_TESTFUNC Test_FsRtlPerFileObjectContext;
 KMT_TESTFUNC Test_FsRtlQueryFileLock;
 KMT_TESTFUNC Test_FsRtlRemoveDotsFromPath;
+KMT_TESTFUNC Test_FsRtlSectionLock;
 KMT_TESTFUNC Test_FsRtlKernelEa;
 KMT_TESTFUNC Test_FsRtlTunnel;
 KMT_TESTFUNC Test_FsRtlVolumeNotify;
@@ -442,6 +445,7 @@ KMT_TESTFUNC Test_MmContiguousAfterBurst;
 KMT_TESTFUNC Test_MmContiguousCacheTypes;
 KMT_TESTFUNC Test_MmMdl;
 KMT_TESTFUNC Test_MmMdlDispatch;
+KMT_TESTFUNC Test_MmMdlPagingRead;
 KMT_TESTFUNC Test_MmLargePages;
 KMT_TESTFUNC Test_MmSection;
 KMT_TESTFUNC Test_MmSectionPartition;
@@ -551,6 +555,7 @@ KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciMaxPayload;
 KMT_TESTFUNC Test_IoPciRom;
 KMT_TESTFUNC Test_IoStackLimits;
+KMT_TESTFUNC Test_IoStartPacket;
 KMT_TESTFUNC Test_IoTargetChangeAsync;
 KMT_TESTFUNC Test_IoVpb;
 KMT_TESTFUNC Test_IoWdmVersion;
@@ -623,6 +628,7 @@ const KMT_TEST TestList[] =
     { "DxgkVidPnModeSet",                   Test_DxgkVidPnModeSet },
     { "DxgkFlipQueue",                      Test_DxgkFlipQueue },
     { "DxgkPointerShape",                   Test_DxgkPointerShape },
+    { "DxgkDeviceMap",                      Test_DxgkDeviceMap },
     { "DxgkHandleTable",                    Test_DxgkHandleTable },
     { "DxgkAdapterCaps",                    Test_DxgkAdapterCaps },
     { "DxgkNodeAffinity",                   Test_DxgkNodeAffinity },
@@ -719,6 +725,7 @@ const KMT_TEST TestList[] =
     { "FsRtlPerFileObjectContext",          Test_FsRtlPerFileObjectContext },
     { "FsRtlQueryFileLock",                 Test_FsRtlQueryFileLock },
     { "FsRtlRemoveDotsFromPath",            Test_FsRtlRemoveDotsFromPath },
+    { "FsRtlSectionLock",                   Test_FsRtlSectionLock },
     { "FsRtlKernelEa",                      Test_FsRtlKernelEa },
     { "FsRtlTunnel",                        Test_FsRtlTunnel },
     { "FsRtlVolumeNotify",                  Test_FsRtlVolumeNotify },
@@ -834,6 +841,7 @@ const KMT_TEST TestList[] =
     { "IoPciMessageEnable",                 Test_IoPciMessageEnable },
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
+    { "IoStartPacket",                      Test_IoStartPacket },
     { "IoVpb",                              Test_IoVpb },
     { "IoWdmVersion",                       Test_IoWdmVersion },
     { "SmcLib",                             Test_SmcLib },
@@ -966,6 +974,7 @@ const KMT_TEST TestList[] =
     { "MmContiguousCacheTypes",             Test_MmContiguousCacheTypes },
     { "MmMdl",                              Test_MmMdl },
     { "MmMdlDispatch",                      Test_MmMdlDispatch },
+    { "MmMdlPagingRead",                    Test_MmMdlPagingRead },
     { "MmLargePages",                       Test_MmLargePages },
     { "MmSecureKM",                         Test_MmSecureKM },
     { "MmSection",                          Test_MmSection },
@@ -1068,6 +1077,7 @@ const KMT_TEST TestList[] =
     { "FsRtlExtrasMisc",                     Test_FsRtlExtrasMisc },
     { "FsRtlExtrasVdl",                      Test_FsRtlExtrasVdl },
     { "FsRtlExtrasEcpIrp",                   Test_FsRtlExtrasEcpIrp },
+    { "FsRtlExtrasNotify",                   Test_FsRtlExtrasNotify },
     { "WheaApi",                            Test_WheaApi },
     { "PsAvailableCpus",                    Test_PsAvailableCpus },
     { "PsPrefetching",                      Test_PsPrefetching },
