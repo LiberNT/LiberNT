@@ -1137,9 +1137,10 @@ IopCheckTransactedOpen(
 
 static
 NTSTATUS
-IopAttachCreateTransaction(
+IopAttachCreateExtension(
     _In_ PFILE_OBJECT FileObject,
-    _In_ PTXN_PARAMETER_BLOCK TxnParameters)
+    _In_ PTXN_PARAMETER_BLOCK TxnParameters,
+    _In_ LONGLONG ExtendedCreateFlags)
 {
     PFILE_OBJECT_EXTENSION Extension;
     NTSTATUS Status;
@@ -1150,7 +1151,11 @@ IopAttachCreateTransaction(
     if (!NT_SUCCESS(Status)) return Status;
 
     Extension = FileObject->FileObjectExtension;
-    Extension->TxnParameters = *TxnParameters;
+    if (TxnParameters->TransactionObject != NULL) Extension->TxnParameters = *TxnParameters;
+    if (ExtendedCreateFlags & EX_CREATE_FLAG_FILE_SOURCE_OPEN_FOR_COPY)
+        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_COPY_SOURCE;
+    else if (ExtendedCreateFlags & EX_CREATE_FLAG_FILE_DEST_OPEN_FOR_COPY)
+        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_COPY_DEST;
     return STATUS_SUCCESS;
 }
 
@@ -1339,9 +1344,9 @@ IopParseDeviceEx(
                                        Attributes,
                                        AccessMode,
                                        &Status);
-    if (FileObject != NULL && TxnParameters.TransactionObject != NULL)
+    if (FileObject != NULL && (TxnParameters.TransactionObject != NULL || OpenPacket->ExtendedCreateFlags != 0))
     {
-        Status = IopAttachCreateTransaction(FileObject, &TxnParameters);
+        Status = IopAttachCreateExtension(FileObject, &TxnParameters, OpenPacket->ExtendedCreateFlags);
         if (!NT_SUCCESS(Status))
         {
             if (!OpenPacket->QueryOnly && !OpenPacket->DeleteOnly)

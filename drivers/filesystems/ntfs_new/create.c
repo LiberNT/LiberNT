@@ -2898,6 +2898,8 @@ LookupName:
             case FILE_OPEN_IF:
             case FILE_OVERWRITE_IF:
             {
+                NtfsExtendedAttributeUpdate* Eas = NULL;
+                ULONG EaCount = 0, EaErrorOffset;
                 BOOLEAN CreatedWithCachedParent = FALSE;
                 PSECURITY_DESCRIPTOR NewDescriptor = NULL;
                 NTFS_TUNNEL_NAME Tunnel = {0};
@@ -2976,6 +2978,21 @@ LookupName:
                  *     - Set new file record to CurrentFile to open it.
                  * MFT will handle finding a free RecordID and calling LFS.
                  */
+                if (IrpSp->Parameters.Create.EaLength)
+                {
+                    Status = NtfsPrepareEaUpdates(Irp->AssociatedIrp.SystemBuffer,
+                                                  IrpSp->Parameters.Create.EaLength,
+                                                  FALSE, &Eas, &EaCount, &EaErrorOffset);
+                    if (!NT_SUCCESS(Status))
+                    {
+                        NtfsReleaseMetadata(VolCB);
+                        KeLeaveCriticalRegion();
+                        Irp->IoStatus.Information = EaErrorOffset;
+                        Irp->IoStatus.Status = Status;
+                        IoCompleteRequest(Irp, IO_DISK_INCREMENT);
+                        return Status;
+                    }
+                }
                 if (NtfsSplitParentName(
                         &FileObject->FileName,
                         &ParentLength,
@@ -3021,7 +3038,7 @@ LookupName:
                                 &LeafString,
                                 &Tunnel);
                             Status =
-                                NtfsMasterFileTableCreateFileInDirectoryEx(
+                                NtfsMasterFileTableCreateFileInDirectoryExWithEas(
                                     Mft,
                                     VolCB->CachedLookupParent,
                                     LeafName,
@@ -3034,6 +3051,7 @@ LookupName:
                                     Tunnel.ShortName.Length / sizeof(WCHAR),
                                     (const UCHAR*)NewDescriptor,
                                     NewDescriptor ? RtlLengthSecurityDescriptor(NewDescriptor) : 0,
+                                    Eas, EaCount,
                                     &CurrentFile);
                         }
                     }
@@ -3051,7 +3069,7 @@ LookupName:
                         &NewDescriptor);
                     if (NT_SUCCESS(Status))
                     {
-                        Status = NtfsMasterFileTableCreateFileEx(
+                        Status = NtfsMasterFileTableCreateFileExWithEas(
                             Mft,
                             FileObject->FileName.Buffer,
                             FileObject->FileName.Length / sizeof(WCHAR),
@@ -3060,9 +3078,12 @@ LookupName:
                             FileAttributes,
                             (const UCHAR*)NewDescriptor,
                             NewDescriptor ? RtlLengthSecurityDescriptor(NewDescriptor) : 0,
+                            Eas, EaCount,
                             &CurrentFile);
                     }
                 }
+                if (Eas)
+                    ExFreePoolWithTag(Eas, TAG_NTFS);
                 if (NewDescriptor)
                     SeDeassignSecurity(&NewDescriptor);
                 /* The name exists now, so any cached miss for it is wrong. */
