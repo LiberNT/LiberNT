@@ -4668,6 +4668,7 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
     }
 }
 
+ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...);
 static void reactos_shared_render_timer_loop(struct reactos_stream *stream)
 {
     HANDLE wait_handles[2] = {stream->stop_event, reactos_shared_render_get_event(stream->shared_render)};
@@ -4686,11 +4687,15 @@ static void reactos_shared_render_timer_loop(struct reactos_stream *stream)
         EnterCriticalSection(&stream->lock);
         if (FAILED(shared_render_pump(stream)) || FAILED(shared_render_client_padding(stream, &padding)))
         {
+            DbgPrintEx(101, 0, "RENG %lu/%lu %lu timer loop ends: pump or padding failed\n", GetCurrentProcessId(),
+                       GetCurrentThreadId(), GetTickCount());
             LeaveCriticalSection(&stream->lock);
             break;
         }
         if (!stream->started && !stream->event_callback)
         {
+            DbgPrintEx(101, 0, "RENG %lu/%lu %lu timer loop ends: stopped without callback\n", GetCurrentProcessId(),
+                       GetCurrentThreadId(), GetTickCount());
             LeaveCriticalSection(&stream->lock);
             break;
         }

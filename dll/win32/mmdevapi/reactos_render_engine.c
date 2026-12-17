@@ -45,6 +45,10 @@
 #define RENDER_PREEMPT_POLL_MS 5
 #define RENDER_CLOCK_READ_ATTEMPTS 64
 
+/* DEBUG(webaudio-sandbox): temporary trace on the debug port */
+ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...);
+#define RTRACE(fmt, ...) DbgPrintEx(101, 0, "RENG %lu/%lu %lu " fmt "\n", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount(), ##__VA_ARGS__)
+
 struct shared_render_slot
 {
     LONG occupied;
@@ -356,7 +360,12 @@ remove_stale_clients_locked(struct local_render_endpoint *endpoint)
 
         if (slot->occupied &&
             !process_record_is_alive(slot->process_id, &slot->process_start_time, &endpoint->process_start_time))
+        {
+            RTRACE("stale slot %lu pid %lu start %08lx%08lx (mine %08lx%08lx) cleared", i, slot->process_id,
+                   slot->process_start_time.dwHighDateTime, slot->process_start_time.dwLowDateTime,
+                   endpoint->process_start_time.dwHighDateTime, endpoint->process_start_time.dwLowDateTime);
             clear_slot(slot);
+        }
     }
 }
 
@@ -387,8 +396,9 @@ client_preempted_locked(const struct reactos_shared_render_client *client)
     return client->endpoint->region->exclusive_generation != client->exclusive_generation;
 }
 
+#define clear_owner_locked(e) (RTRACE("clear owner %lu at line %d", (e)->region->owner_process_id, __LINE__), clear_owner_locked_(e))
 static void
-clear_owner_locked(struct local_render_endpoint *endpoint)
+clear_owner_locked_(struct local_render_endpoint *endpoint)
 {
     endpoint->region->owner_ready = FALSE;
     endpoint->region->owner_process_id = 0;
@@ -415,6 +425,7 @@ validate_region_locked(struct local_render_endpoint *endpoint)
     if (region->magic != RENDER_REGION_MAGIC || region->version != RENDER_REGION_VERSION ||
         region->size != sizeof(*region) || region->endpoint_index != endpoint->endpoint_index)
     {
+        RTRACE("region initialized (magic %lx)", region->magic);
         initialize_region_locked(endpoint);
         return S_OK;
     }
@@ -529,6 +540,7 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
         return S_OK;
 
     hr = endpoint->transport_ops.create(endpoint->endpoint_index, &endpoint->format, endpoint->completion_event, &transport);
+    RTRACE("transport created here: %08lx", hr);
     if (SUCCEEDED(hr) && !endpoint->transport_ops.completed_frames(transport, &endpoint->completed_frames, NULL))
     {
         endpoint->transport_ops.destroy(transport);
@@ -783,7 +795,12 @@ notify_render_client(struct local_render_endpoint *endpoint, UINT32 index)
         endpoint->event_tokens[index] = slot->token;
     }
     if (!endpoint->client_events[index])
+    {
         endpoint->client_events[index] = open_client_event(endpoint->endpoint_index, slot->process_id, index, FALSE);
+        if (!endpoint->client_events[index])
+            RTRACE("client event of slot %lu pid %lu token %lu not opened: %lu", index, slot->process_id, slot->token,
+                   GetLastError());
+    }
     if (endpoint->client_events[index])
         SetEvent(endpoint->client_events[index]);
 }
@@ -1075,6 +1092,26 @@ render_worker(void *parameter)
             owner_retry = GetTickCount();
         }
 
+        {
+            static DWORD last;
+            if (GetTickCount() - last >= 1000 && lock_endpoint(endpoint))
+            {
+                UINT32 i;
+                last = GetTickCount();
+                RTRACE("worker ep %p transport %p started %d owner %lu ready %ld pending %lu", endpoint, endpoint->transport,
+                       endpoint->transport_started, endpoint->region->owner_process_id, endpoint->region->owner_ready,
+                       endpoint->pending_chunk_count);
+                for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
+                {
+                    const struct shared_render_slot *s = &endpoint->region->clients[i];
+                    if (s->occupied)
+                        RTRACE("  slot %lu pid %lu token %lu started %ld queued %lu pending %lu cap %lu evt %p", i, s->process_id,
+                               s->token, s->started, s->queued_frames, s->pending_frames, s->capacity_frames,
+                               endpoint->client_events[i]);
+                }
+                unlock_endpoint(endpoint);
+            }
+        }
         if (!endpoint->transport)
             continue;
 
@@ -1461,12 +1498,16 @@ reactos_shared_render_create(
     }
 
     LeaveCriticalSection(&endpoint_list_lock);
+    RTRACE("client created: ep %p slot %lu token %lu new %d refs %lu start %08lx%08lx", endpoint, slot_index, token,
+           new_endpoint, endpoint->reference_count, endpoint->process_start_time.dwHighDateTime,
+           endpoint->process_start_time.dwLowDateTime);
     *client = new_client;
     *buffer_frames = capacity_frames;
     SetEvent(endpoint->wake_event);
     return S_OK;
 
 failed_client_locked:
+    RTRACE("client not created: %08lx", hr);
     if (lock_endpoint(endpoint))
     {
         struct shared_render_slot *slot = &endpoint->region->clients[slot_index];
@@ -1531,6 +1572,7 @@ reactos_shared_render_release(struct reactos_shared_render_client *client)
         LeaveCriticalSection(&endpoint_list_lock);
     }
 
+    RTRACE("client released: ep %p slot %lu token %lu destroy %d", endpoint, client->slot_index, client->token, destroy);
     CloseHandle(client->event);
     free(client);
     if (destroy)
@@ -1801,7 +1843,11 @@ reactos_shared_render_get_padding(struct reactos_shared_render_client *client, U
     /* Client queries never take the endpoint lock: the real-time mixer waits on it. */
     slot = find_client_slot_locked(client);
     if (!slot || client_preempted_locked(client))
+    {
+        RTRACE("padding: slot %lu token %lu gone (preempted %d)", client->slot_index, client->token,
+               client_preempted_locked(client));
         return AUDCLNT_E_DEVICE_INVALIDATED;
+    }
     /* Padding is unread data in the client buffer. Frames already copied to
      * the transport remain pending for the clock, but no longer occupy it. */
     *padding = (UINT32)InterlockedCompareExchange((LONG *)&slot->queued_frames, 0, 0);
