@@ -19,6 +19,7 @@
 #define CHILD_ERROR 0x80
 
 static BOOL ParentClicked;
+static BOOL ControlClicked;
 static ULONG ChildResult;
 static HWND ChildWindow;
 static POINT StartPoint;
@@ -30,7 +31,9 @@ static POINT InputMissedAt;
 static LRESULT CALLBACK
 ParentProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    if (Message == WM_LBUTTONUP)
+    if (Message == WM_LBUTTONUP && (GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CHILD))
+        ControlClicked = TRUE;
+    else if (Message == WM_LBUTTONUP)
         ParentClicked = TRUE;
     return DefWindowProcW(hWnd, Message, wParam, lParam);
 }
@@ -189,12 +192,11 @@ WaitPumping(HANDLE Object, BOOL *Done, BOOL WatchInput)
 }
 
 static BOOL
-ClickParent(HWND hWnd)
+ClickWindow(HWND hWnd, POINT Point, BOOL *Clicked)
 {
     INPUT Input[2];
-    POINT Center = { 150, 160 };
 
-    if (!TargetReachable(hWnd, Center, Center))
+    if (!TargetReachable(hWnd, Point, Point))
         return FALSE;
     MouseInput(&Input[0], MOUSEEVENTF_LEFTDOWN, 0, 0);
     MouseInput(&Input[1], MOUSEEVENTF_LEFTUP, 0, 0);
@@ -203,7 +205,7 @@ ClickParent(HWND hWnd)
         ok(FALSE, "SendInput failed: %lu\n", GetLastError());
         return FALSE;
     }
-    return WaitPumping(NULL, &ParentClicked, TRUE);
+    return WaitPumping(NULL, Clicked, TRUE);
 }
 
 START_TEST(ForegroundLockClick)
@@ -217,10 +219,11 @@ START_TEST(ForegroundLockClick)
     INPUT Input[3];
     POINT Cursor, Center, Last;
     char **Arguments;
-    HWND hWnd = NULL, Target;
+    HWND hWnd = NULL, Control, Target;
+    POINT ParentPoint = { 150, 160 }, ControlPoint = { 90, 130 };
     HHOOK Hook = NULL;
     DWORD Result, Wait, Length;
-    BOOL HaveCursor, Locked = FALSE, Delivered = FALSE;
+    BOOL HaveCursor, Locked = FALSE, Unlocked, Delivered = FALSE;
     HRESULT hr;
     int Count;
 
@@ -244,18 +247,35 @@ START_TEST(ForegroundLockClick)
     ok(hWnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (!hWnd)
         goto Cleanup;
+    Control = CreateWindowExW(0, Class.lpszClassName, L"ForegroundLockClick control", WS_CHILD | WS_VISIBLE,
+                              10, 10, 60, 40, hWnd, NULL, Class.hInstance, NULL);
+    ok(Control != NULL, "CreateWindowExW for the control failed: %lu\n", GetLastError());
+    if (!Control)
+        goto Cleanup;
     UpdateWindow(hWnd);
     Hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHookProc, Class.hInstance, 0);
     ok(Hook != NULL, "SetWindowsHookExW failed: %lu\n", GetLastError());
     if (!Hook)
         goto Cleanup;
-    if (!ClickParent(hWnd))
+    if (!ClickWindow(hWnd, ParentPoint, &ParentClicked))
         goto Cleanup;
     ok(GetForegroundWindow() == hWnd, "The clicked window %p is not the foreground window %p\n", hWnd,
        GetForegroundWindow());
 
     Locked = LockSetForegroundWindow(LSFW_LOCK);
     ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed: %lu\n", GetLastError());
+    if (!Locked)
+        goto Cleanup;
+
+    if (!ClickWindow(Control, ControlPoint, &ControlClicked))
+        goto Cleanup;
+    ok(GetForegroundWindow() == hWnd, "A click on its control changed the foreground window %p to %p\n", hWnd,
+       GetForegroundWindow());
+    SetLastError(0xdeadbeef);
+    Unlocked = LockSetForegroundWindow(LSFW_UNLOCK);
+    ok(Unlocked, "The lock was lost on a click inside the foreground window: %lu\n", GetLastError());
+    Locked = LockSetForegroundWindow(LSFW_LOCK);
+    ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed again: %lu\n", GetLastError());
     if (!Locked)
         goto Cleanup;
 
