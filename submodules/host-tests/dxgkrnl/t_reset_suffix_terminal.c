@@ -183,6 +183,7 @@ Setup(_In_ ULONG QueuedAfterReset)
 int main(void)
 {
     NTSTATUS Status;
+    ULONG Index;
 
     Miniport.UseDodLayout = FALSE;
     Miniport.InitData.s.DxgkDdiResetEngine = DdiResetEngine;
@@ -275,5 +276,18 @@ int main(void)
     LeftAfterCancel = 0;
     VidSchCancelContextPackets(&Adapter, (PDXGKRNL_CONTEXT)&HungContext, STATUS_DEVICE_REMOVED);
     HOST_CHECK_MSG(Terminal[HUNG_NODE] == 95, "work after a fault during the reset that needs an adapter reset keeps its references");
+
+    Setup(0);
+    for (Index = 0; Index < NODE_COUNT; Index++)
+        States[Index] = VidSchEngineSuspended;
+    Scheduler.LifecycleState = VidSchSchedulerSuspended;
+    Status = VidSchResetEngine(&Adapter, HUNG_NODE, FALSE, NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset while the scheduler is suspended");
+    HOST_CHECK_MSG(Terminal[HUNG_NODE] == 95, "work the reset took off a suspended engine waits for the engine to be idle");
+    Status = VidSchResumeScheduler(&Adapter);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the scheduler resumes");
+    HOST_CHECK_MSG(States[HUNG_NODE] == VidSchEngineIdle, "the reset engine is idle after the resume");
+    HOST_CHECK_MSG(Terminal[HUNG_NODE] == 100, "work the reset took off a suspended engine ends when the scheduler resumes");
+    HOST_CHECK_MSG(Adapter.NodeResetSubmittedFenceId[HUNG_NODE] == 0, "the resumed engine no longer tracks work taken off by the reset");
     return HOST_CHECK_DONE();
 }
