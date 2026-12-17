@@ -30,10 +30,10 @@ else()
     add_subdirectory(gcc-compat)
 endif()
 
+add_subdirectory(defrag)
 add_subdirectory(delayimp)
 add_subdirectory(dmoguids)
 add_subdirectory(dmilib)
-#add_subdirectory(dnslib) Nothing links to this lib.
 add_subdirectory(drivers)
 add_subdirectory(dxguid)
 add_subdirectory(epsapi)

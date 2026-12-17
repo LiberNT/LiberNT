@@ -767,18 +767,14 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
 static NTSTATUS
 IntCompositionQueryOutputSource(
     _In_ PWND Window,
+    _In_ PCWSTR Device,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
     PMONITOR Monitor;
     PPDEVOBJ ppdev;
-    RECTL Rect;
 
-    Rect.left = Window->rcWindow.left;
-    Rect.top = Window->rcWindow.top;
-    Rect.right = Window->rcWindow.right;
-    Rect.bottom = Window->rcWindow.bottom;
-    Monitor = UserMonitorFromRect(&Rect, MONITOR_DEFAULTTOPRIMARY);
+    Monitor = UserMonitorFromDevice(Device, &Window->rcWindow);
     if (Monitor == NULL || Monitor->hDev == NULL)
         return STATUS_NOT_FOUND;
     ppdev = (PPDEVOBJ)Monitor->hDev;
@@ -819,7 +815,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
         return STATUS_INTEGER_OVERFLOW;
 
     RtlZeroMemory(&Owner, sizeof(Owner));
-    Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    Status = IntCompositionQueryOutputSource(Window, Request->Device, &Owner.AdapterLuid, &Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -5367,6 +5363,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (UserGetDesktopWindow() != NULL && AtomDwmCloseTransitionProgress != 0)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
+    Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
@@ -5639,6 +5636,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
     {
         return STATUS_ACCESS_DENIED;
     }
+    Request.Device[ARRAYSIZE(Request.Device) - 1] = UNICODE_NULL;
     if (Request.Output >= DWM_MAX_GPU_OUTPUTS)
         return STATUS_INVALID_PARAMETER;
     if (Request.Window == 0)

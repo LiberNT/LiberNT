@@ -52,6 +52,9 @@ typedef struct _KDNET_OPTIONS
     ULONG Function;
     BOOLEAN HaveKey;
     BOOLEAN Broadcast;
+#ifdef REMOTE_ASSISTANCE
+    BOOLEAN CrashRelay;
+#endif
     CHAR Key[KDNET_KEY_TEXT_SIZE];
 #ifdef REMOTE_ASSISTANCE
     CHAR HostName[KDNET_HOST_NAME_SIZE];
@@ -243,6 +246,23 @@ KdNicLinkSpeed(VOID);
 
 UCHAR
 KdNicLinkDuplex(VOID);
+
+BOOLEAN
+KdNicStarted(VOID);
+
+#ifdef REMOTE_ASSISTANCE
+BOOLEAN
+KdNicTakeNext(VOID);
+
+BOOLEAN
+KdNicMayAppear(VOID);
+
+BOOLEAN
+KdNicService(VOID);
+
+BOOLEAN
+KdNetWantsAdapter(VOID);
+#endif
 
 VOID
 KdShareInitialize(VOID);

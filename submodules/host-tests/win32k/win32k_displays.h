@@ -1,0 +1,353 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Graphics devices, their monitors and a desktop of several displays for the tests of display.c
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+#pragma once
+
+#define DISPLAY_COUNT 3
+#define DISPLAY_MODES 8
+
+static GRAPHICS_DEVICE Devices[DISPLAY_COUNT];
+static DEVMODEW Modes[DISPLAY_COUNT][DISPLAY_MODES];
+static DEVMODEENTRY Entries[DISPLAY_COUNT][DISPLAY_MODES];
+static ULONG ModeCounts[DISPLAY_COUNT];
+static VIDEO_MODE_INFORMATION DriverModes[DISPLAY_COUNT];
+static BOOL Lost[DISPLAY_COUNT], SourceOn[DISPLAY_COUNT], FailSwitch;
+static PDEVOBJ Pdevs[DISPLAY_COUNT], GlobalPdev;
+static union { MDEVOBJ Mdev; UCHAR Space[sizeof(MDEVOBJ) + DISPLAY_COUNT * sizeof(MDEVDISPLAY)]; } Desktop;
+static SERVERINFO ServerInfo;
+static DESKTOP InputDesktop;
+static USER_SESSION DisplaySession;
+static PVOID Cursor = &Cursor;
+static ULONG ModeSets, FailedModeSets, Broadcasts;
+static VOID (*Unlocked)(VOID);
+
+PMDEVOBJ gpmdev;
+PSERVERINFO gpsi = &ServerInfo;
+PUSER_SESSION gpDisplaySession = &DisplaySession;
+PDESKTOP gpdeskInputDesktop = &InputDesktop;
+HDC hSystemBM;
+
+static ULONG IndexOfDevice(PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    HOST_CHECK(pGraphicsDevice >= Devices && pGraphicsDevice < Devices + DISPLAY_COUNT);
+    return (ULONG)(pGraphicsDevice - Devices);
+}
+
+static PPDEVOBJ DesktopDisplay(ULONG Index)
+{
+    ULONG i;
+
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        if (gpmdev->dev[i].ppdev->pGraphicsDevice == &Devices[Index])
+            return gpmdev->dev[i].ppdev;
+    }
+    return NULL;
+}
+
+static PDEVMODEW CopyMode(const DEVMODEW *Mode)
+{
+    PDEVMODEW Copy = ExAllocatePoolWithTag(PagedPool, sizeof(DEVMODEW), GDITAG_DEVMODE);
+
+    *Copy = *Mode;
+    return Copy;
+}
+
+static VOID SetMode(PPDEVOBJ ppdev, const DEVMODEW *Mode)
+{
+    if (ppdev->pdmwDev != NULL)
+        ExFreePoolWithTag(ppdev->pdmwDev, GDITAG_DEVMODE);
+    ppdev->pdmwDev = CopyMode(Mode);
+}
+
+static VOID AddMode(ULONG Index, ULONG Width, ULONG Height)
+{
+    DEVMODEW *Mode = &Modes[Index][ModeCounts[Index]];
+
+    HOST_CHECK(ModeCounts[Index] < DISPLAY_MODES);
+    Mode->dmSize = sizeof(*Mode);
+    Mode->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+    Mode->dmBitsPerPel = 32;
+    Mode->dmPelsWidth = Width;
+    Mode->dmPelsHeight = Height;
+    Mode->dmDisplayFrequency = 60;
+    Entries[Index][ModeCounts[Index]++].pdm = Mode;
+}
+
+/* The first Displays devices are side by side on the desktop in their first mode */
+static VOID StartDesktop(ULONG Displays)
+{
+    DEVMODEW Mode;
+    LONG x = 0;
+    ULONG i;
+
+    gpmdev = &Desktop.Mdev;
+    GlobalPdev.cPdevRefs = 1;
+    ServerInfo.BitCount = 32;
+    gpmdev->ppdevGlobal = &GlobalPdev;
+    gpmdev->cDev = Displays;
+    ModeSets = FailedModeSets = Broadcasts = 0;
+    FailSwitch = FALSE;
+    for (i = 0; i < DISPLAY_COUNT; i++)
+    {
+        _swprintf(Devices[i].szWinDeviceName, L"\\\\.\\DISPLAY%u", i + 1);
+        _swprintf(Devices[i].szNtDeviceName, L"\\Device\\Video%u", i);
+        Devices[i].DeviceObject = (PDEVICE_OBJECT)&Devices[i];
+        Devices[i].pDevModeList = Entries[i];
+        Devices[i].cDevModes = i < Displays ? ModeCounts[i] : 0;
+        Devices[i].StateFlags = (i < Displays ? DISPLAY_DEVICE_ATTACHED_TO_DESKTOP : 0) | (i == 0 ? DISPLAY_DEVICE_PRIMARY_DEVICE : 0);
+        Devices[i].lMonitorEvent = 0;
+        Devices[i].bLeftThisSession = FALSE;
+        SourceOn[i] = i < Displays;
+        Lost[i] = FALSE;
+        Pdevs[i].cPdevRefs = 1;
+        Pdevs[i].pGraphicsDevice = &Devices[i];
+        if (i >= Displays)
+            continue;
+        Mode = Modes[i][0];
+        Mode.dmFields |= DM_POSITION;
+        Mode.dmPosition.x = x;
+        x += (LONG)Mode.dmPelsWidth;
+        SetMode(&Pdevs[i], &Mode);
+        gpmdev->dev[i].ppdev = &Pdevs[i];
+        DriverModes[i].VisScreenWidth = Mode.dmPelsWidth;
+        DriverModes[i].VisScreenHeight = Mode.dmPelsHeight;
+        DriverModes[i].Frequency = 60;
+    }
+    if (Displays == 1)
+    {
+        GlobalPdev.pGraphicsDevice = &Devices[0];
+        SetMode(&GlobalPdev, Pdevs[0].pdmwDev);
+        gpmdev->dev[0].ppdev = &GlobalPdev;
+    }
+}
+
+static VOID CheckNothingHeld(VOID)
+{
+    ULONG i;
+
+    HOST_CHECK(GlobalPdev.cPdevRefs == 1);
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        HOST_CHECK(Pdevs[i].cPdevRefs == 1);
+    HOST_CHECK(Cursor == &Cursor);
+    HOST_CHECK(gDisplayBatch == DisplayBatchNone);
+}
+
+PGRAPHICS_DEVICE NTAPI EngpFindGraphicsDevice(PUNICODE_STRING Name, ULONG Index)
+{
+    ULONG i;
+
+    if (Name == NULL)
+        return Index < DISPLAY_COUNT && Devices[Index].szWinDeviceName[0] ? &Devices[Index] : NULL;
+    for (i = 0; i < DISPLAY_COUNT && wcscmp(Devices[i].szWinDeviceName, Name->Buffer) != 0; i++);
+    return i < DISPLAY_COUNT ? &Devices[i] : NULL;
+}
+
+PPDEVOBJ NTAPI EngpGetPDEV(PUNICODE_STRING Name)
+{
+    PPDEVOBJ ppdev = Name == NULL ? gpmdev->ppdevGlobal : DesktopDisplay(IndexOfDevice(EngpFindGraphicsDevice(Name, 0)));
+
+    if (ppdev != NULL)
+        ppdev->cPdevRefs++;
+    return ppdev;
+}
+
+VOID NTAPI PDEVOBJ_vRelease(PPDEVOBJ ppdev)
+{
+    HOST_CHECK(ppdev->cPdevRefs > 1);
+    ppdev->cPdevRefs--;
+}
+
+/* A device lists the modes of its monitor only while its source is on the desktop */
+BOOL NTAPI EngpBuildDetachedModeList(PGRAPHICS_DEVICE pGraphicsDevice, BOOL bRefresh)
+{
+    ULONG Index = IndexOfDevice(pGraphicsDevice);
+
+    HOST_CHECK(bRefresh);
+    pGraphicsDevice->cDevModes = SourceOn[Index] && !Lost[Index] ? ModeCounts[Index] : 0;
+    return pGraphicsDevice->cDevModes != 0;
+}
+
+DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize, LPDWORD Returned)
+{
+    ULONG Index = IndexOfDevice((PGRAPHICS_DEVICE)Device);
+
+    *Returned = 0;
+    if (Code == IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP)
+    {
+        HOST_CHECK(InSize == sizeof(ULONG));
+        SourceOn[Index] = *(PULONG)In != 0;
+        return ERROR_SUCCESS;
+    }
+    HOST_CHECK(Code == IOCTL_VIDEO_QUERY_CURRENT_MODE && OutSize == sizeof(DriverModes[Index]));
+    *(PVIDEO_MODE_INFORMATION)Out = DriverModes[Index];
+    *Returned = sizeof(DriverModes[Index]);
+    return ERROR_SUCCESS;
+}
+
+BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE pGraphicsDevice) { return Lost[IndexOfDevice(pGraphicsDevice)]; }
+BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE pGraphicsDevice) { return pGraphicsDevice->bLeftThisSession; }
+BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+VOID EngpSetPrimaryGraphicsDevice(PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG i;
+
+    for (i = 0; i < DISPLAY_COUNT; i++)
+        Devices[i].StateFlags &= ~DISPLAY_DEVICE_PRIMARY_DEVICE;
+    pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_PRIMARY_DEVICE;
+}
+NTSTATUS EngpUpdateGraphicsDeviceList(VOID) { return STATUS_SUCCESS; }
+VOID NTAPI EngpReleaseRemovedGraphicsDevices(VOID) { }
+VOID NTAPI EngpAnswerRemovalQueries(VOID) { }
+VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
+
+BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW Requested, PDEVMODEW *Selected, BOOL Closest)
+{
+    DEVMODEW Mode;
+    ULONG i;
+
+    HOST_CHECK(!Closest);
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        Mode = *pGraphicsDevice->pDevModeList[i].pdm;
+        if (Mode.dmPelsWidth != Requested->dmPelsWidth || Mode.dmPelsHeight != Requested->dmPelsHeight)
+            continue;
+        if (Requested->dmFields & DM_POSITION)
+            Mode.dmPosition = Requested->dmPosition;
+        Mode.dmFields |= DM_POSITION;
+        *Selected = CopyMode(&Mode);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+BOOL NTAPI PDEVOBJ_bIsScaled(PPDEVOBJ ppdev) { return FALSE; }
+VOID MultiDisplayRect(PPDEVOBJ ppdev, PRECTL Rect)
+{
+    Rect->left = ppdev->pdmwDev->dmPosition.x;
+    Rect->top = ppdev->pdmwDev->dmPosition.y;
+    Rect->right = Rect->left + (LONG)ppdev->pdmwDev->dmPelsWidth;
+    Rect->bottom = Rect->top + (LONG)ppdev->pdmwDev->dmPelsHeight;
+}
+PPDEVOBJ MultiPrimaryDisplay(PMDEVOBJ pmdev)
+{
+    ULONG i;
+
+    for (i = 0; i < pmdev->cDev; i++)
+    {
+        if (pmdev->dev[i].ppdev->pdmwDev->dmPosition.x == 0 && pmdev->dev[i].ppdev->pdmwDev->dmPosition.y == 0)
+            return pmdev->dev[i].ppdev;
+    }
+    return pmdev->dev[0].ppdev;
+}
+
+/* Every display of the desktop is enabled again, and a source without an output cannot be */
+static BOOL DisplaysEnabled(VOID)
+{
+    ULONG i;
+    BOOL Enabled = !FailSwitch;
+
+    for (i = 0; i < gpmdev->cDev; i++)
+        Enabled &= !Lost[IndexOfDevice(gpmdev->dev[i].ppdev->pGraphicsDevice)];
+    ModeSets++;
+    FailedModeSets += !Enabled;
+    return Enabled;
+}
+
+BOOL NTAPI PDEVOBJ_bSwitchMode(PPDEVOBJ ppdev, PDEVMODEW pdm) { return DisplaysEnabled(); }
+
+BOOL NTAPI PDEVOBJ_bSwitchMultiDisplayMode(PMDEVOBJ pmdev, ULONG cDisplays, PPDEVOBJ *appdev, PDEVMODEW *apdm)
+{
+    ULONG i;
+
+    if (!DisplaysEnabled())
+        return FALSE;
+    for (i = 0; i < cDisplays; i++)
+        SetMode(appdev[i], apdm[i]);
+    return TRUE;
+}
+
+BOOL NTAPI PDEVOBJ_bAttachDisplay(PMDEVOBJ *ppmdev, PGRAPHICS_DEVICE pGraphicsDevice, PDEVMODEW pdm, PPDEVOBJ *pppdevDisplay)
+{
+    PPDEVOBJ ppdev = &Pdevs[IndexOfDevice(pGraphicsDevice)];
+    ULONG Index;
+
+    HOST_CHECK(SourceOn[IndexOfDevice(pGraphicsDevice)]);
+    if ((*ppmdev)->cDev == 1)
+    {
+        Index = IndexOfDevice(GlobalPdev.pGraphicsDevice);
+        SetMode(&Pdevs[Index], GlobalPdev.pdmwDev);
+        (*ppmdev)->dev[0].ppdev = &Pdevs[Index];
+    }
+    SetMode(ppdev, pdm);
+    (*ppmdev)->dev[(*ppmdev)->cDev++].ppdev = ppdev;
+    pGraphicsDevice->StateFlags |= DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+    *pppdevDisplay = ppdev;
+    return TRUE;
+}
+
+BOOL NTAPI PDEVOBJ_bDetachDisplay(PMDEVOBJ *ppmdev, PPDEVOBJ ppdevDisplay, PPDEVOBJ *pppdevRemaining)
+{
+    PMDEVOBJ pmdev = *ppmdev;
+    ULONG i;
+
+    for (i = 0; pmdev->dev[i].ppdev != ppdevDisplay; i++);
+    for (pmdev->cDev--; i < pmdev->cDev; i++)
+        pmdev->dev[i] = pmdev->dev[i + 1];
+    ppdevDisplay->pGraphicsDevice->StateFlags &= ~DISPLAY_DEVICE_ATTACHED_TO_DESKTOP;
+    *pppdevRemaining = pmdev->dev[0].ppdev;
+    if (pmdev->cDev == 1)
+    {
+        GlobalPdev.pGraphicsDevice = pmdev->dev[0].ppdev->pGraphicsDevice;
+        SetMode(&GlobalPdev, pmdev->dev[0].ppdev->pdmwDev);
+        pmdev->dev[0].ppdev = &GlobalPdev;
+    }
+    return TRUE;
+}
+
+/* Messages to the desktop window go to another thread, which is when the user lock is free */
+static VOID ReleaseLock(VOID)
+{
+    if (Unlocked != NULL)
+        Unlocked();
+}
+
+BOOL FASTCALL co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL bRedraw) { ReleaseLock(); return TRUE; }
+VOID FASTCALL UserForEachSessionDesktop(PUSER_SESSION Session, VOID (FASTCALL *Callback)(PDESKTOP)) { ReleaseLock(); }
+BOOL FASTCALL UserSendNotifyMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    Broadcasts += Msg == WM_DISPLAYCHANGE;
+    return TRUE;
+}
+PCURICON_OBJECT FASTCALL UserSetCursor(PCURICON_OBJECT New, BOOL ForceChange)
+{
+    PVOID Old = Cursor;
+
+    Cursor = New;
+    return Old;
+}
+VOID IntRestorePointerShape(VOID) { }
+VOID IntCompositionOnDisplayChangeBegin(VOID) { }
+VOID IntCompositionOnDisplayChangeEnd(VOID) { }
+PDESKTOP FASTCALL IntGetActiveDesktop(VOID) { return &InputDesktop; }
+PWND FASTCALL UserGetInputDesktopWindow(VOID) { return NULL; }
+BOOL FASTCALL UserIsEnteredExclusive(VOID) { return TRUE; }
+BOOL NTAPI InitMetrics(VOID) { return TRUE; }
+BOOL FASTCALL UserClipCursor(RECTL *Clip) { return TRUE; }
+VOID FASTCALL DceResetActiveDCEs(PWND Window) { }
+PMONITOR NTAPI UserMonitorFromPoint(POINTL Point, DWORD Flags) { return (PMONITOR)&InputDesktop; }
+VOID FASTCALL IntUpdateMaximizedWindows(PWND Window) { }
+VOID UserDpiDisplaysChanged(PWND Window) { }
+VOID FASTCALL UserRedrawDesktop(VOID) { }
+PMONITOR NTAPI UserGetMonitorFromHDev(HDEV hDev) { return (PMONITOR)&InputDesktop; }
+NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI UserAttachMonitor(HDEV hDev) { return STATUS_SUCCESS; }
+NTSTATUS NTAPI UserDetachMonitor(HDEV hDev) { return STATUS_SUCCESS; }
+VOID NTAPI UserSetPrimaryMonitor(HDEV hDev) { }
+NTSTATUS NTAPI UserSetMonitorDevice(HDEV hDevOld, HDEV hDevNew) { return STATUS_SUCCESS; }
+DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height) { return 8; }
+PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }

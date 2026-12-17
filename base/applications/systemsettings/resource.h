@@ -504,15 +504,19 @@
 #define IDS_IDENTIFY                   914
 #define IDS_IDENTIFY_DESC              915
 #define IDS_IDENTIFY_BUTTON            916
-#define IDS_DISPLAY_POSITION           917
-#define IDS_DISPLAY_POSITION_DESC      918
-#define IDS_RIGHT_OF_MAIN              919
-#define IDS_BELOW_MAIN                 920
+#define IDS_ARRANGE_CHANGED            917
+#define IDS_ARRANGE_CHANGED_DESC       918
+#define IDS_APPLY_BUTTON               919
 #define IDS_RESTART_DISPLAYS           921
 #define IDS_DEFAULTS_FOR_APPS          922
 #define IDS_MAKE_DEFAULT_BROWSER       923
 #define IDS_SET_DEFAULT_APP            924
 #define IDS_APP_DEFAULT_TYPES          925
+#define IDS_DUPLICATE_DISPLAYS         1006
+#define IDS_MAKE_MAIN_DISPLAY          1007
+#define IDS_DUPLICATE_FROM             1008
+#define IDS_DUPLICATE_FROM_DESC        1009
+#define IDS_DISPLAY_NUMBER             1010
 #define IDS_OPT_LOOK_GROUP             1011
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
@@ -874,5 +878,13 @@
 #define IDS_BOOT_NETUPDATE_DESC        891
 #define IDS_BOOT_NETUPDATE_SERVER      892
 #define IDS_BOOT_NETUPDATE_RESTART     893
+#define IDS_TASKBAR_ALL_DISPLAYS       877
+#define IDS_TASKBAR_ALL_DISPLAYS_DESC  878
+#define IDS_TASKBAR_APPS_ON            1014
+#define IDS_TASKBAR_APPS_ON_DESC       1015
+#define IDS_TASKBAR_APPS_ALL           1016
+#define IDS_TASKBAR_APPS_MAIN_WINDOW   1017
+#define IDS_TASKBAR_APPS_WINDOW        1018
+#define IDS_DISCONNECT_DISPLAY         1019
 
 #define IDR_OPENH264_LICENSE           2001

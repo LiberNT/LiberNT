@@ -28,7 +28,7 @@
 #define BCD_STYLE_MBR      1
 #define UPDATE_OPTION      L"HTTPSYNCURL="
 /* The options of the boot menu's Debugging, see StartupProfiles in bootloader/winload/startup.c */
-#define DEBUGGING_OPTIONS  L"DEBUG DEBUGPORT=NET DEBUGPORT=COM1 DEBUGPORT=FILE DEBUGPORT=SCREEN LOCAL_BROADCAST=1"
+#define DEBUGGING_OPTIONS  L"DEBUG DEBUGPORT=NET DEBUGPORT=COM1 DEBUGPORT=FILE DEBUGPORT=SCREEN LOCAL_BROADCAST=1 CRASH_RELAY=1"
 #define UPDATE_ARCHIVE     L"/sync.tar"
 #define UPDATE_SERVER      L"10.42.0.1"
 #define UPDATE_URL_CHARS   256
@@ -849,7 +849,7 @@ InstallRemoteDesktopService()
 static bool
 IsDebuggingOption(const std::wstring &option)
 {
-    static const LPCWSTR Names[] = { L"LOCAL_BROADCAST=", UPDATE_OPTION };
+    static const LPCWSTR Names[] = { L"LOCAL_BROADCAST=", L"CRASH_RELAY=", UPDATE_OPTION };
 
     if (!lstrcmpiW(option.c_str(), L"NODEBUG") || HasOption(DEBUGGING_OPTIONS, option))
         return true;
