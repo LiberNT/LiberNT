@@ -635,6 +635,97 @@ static void Test_DWP_HideActivate(void)
     EMPTY_CACHE();
 }
 
+static HWND ResizeTrigger;
+static int ParentDelta;
+static BOOL ParentMoved;
+
+static LRESULT CALLBACK
+ResizeChildProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_NCCALCSIZE && wParam && hwnd == ResizeTrigger)
+    {
+        ResizeTrigger = NULL;
+        ParentMoved = SetWindowPos(GetParent(hwnd), NULL, 300 + ParentDelta, 90,
+                                   640 - ParentDelta, 450, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void
+Test_ChildOrigin(BOOL deferred, int delta)
+{
+    HWND parent, child, sibling;
+    HDWP batch;
+    RECT frame;
+    POINT origin = {0, 0};
+    UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE;
+    int width = delta ? 640 - delta : 643;
+    BOOL ret;
+
+    parent = CreateWindowW(L"STATIC", NULL, WS_POPUP | WS_VISIBLE, 300, 90, 640, 450,
+                           NULL, NULL, NULL, NULL);
+    ok(parent != NULL, "Parent creation failed, error %lu\n", GetLastError());
+    if (!parent)
+        return;
+
+    child = CreateWindowW(L"ResizeChild", NULL, WS_CHILD | WS_VISIBLE | WS_DISABLED,
+                          0, 0, 640, 450, parent, NULL, NULL, NULL);
+    sibling = CreateWindowW(L"ResizeChild", NULL, WS_CHILD | WS_VISIBLE,
+                            20, 20, 15, 15, parent, NULL, NULL, NULL);
+    ok(child && sibling, "Child creation failed, error %lu\n", GetLastError());
+    if (!child || !sibling)
+        goto cleanup;
+
+    ParentDelta = delta;
+    ParentMoved = FALSE;
+    ResizeTrigger = deferred ? sibling : child;
+    if (deferred)
+    {
+        batch = BeginDeferWindowPos(2);
+        if (batch)
+            batch = DeferWindowPos(batch, child, NULL, 0, 0, width, 450, flags);
+        if (batch)
+            batch = DeferWindowPos(batch, sibling, NULL, 0, 0, 24, 24, flags);
+        ret = batch && EndDeferWindowPos(batch);
+    }
+    else
+    {
+        ret = SetWindowPos(child, NULL, 0, 0, width, 450,
+                           flags | SWP_NOCOPYBITS | SWP_NOOWNERZORDER |
+                           SWP_NOREDRAW | SWP_NOSENDCHANGING);
+    }
+    ResizeTrigger = NULL;
+    ok(ret && ParentMoved, "deferred %d delta %d, resize %d parent %d\n",
+       deferred, delta, ret, ParentMoved);
+    ret = GetWindowRect(child, &frame);
+    ok(ret, "GetWindowRect failed, error %lu\n", GetLastError());
+    if (!ret)
+        goto cleanup;
+    MapWindowPoints(NULL, parent, (POINT *)&frame, 2);
+    MapWindowPoints(child, parent, &origin, 1);
+    ok(frame.left == 0 && frame.top == 0 && frame.right == width && frame.bottom == 450,
+       "deferred %d delta %d, child rect (%ld,%ld)-(%ld,%ld)\n",
+       deferred, delta, frame.left, frame.top, frame.right, frame.bottom);
+    ok(origin.x == 0 && origin.y == 0, "deferred %d delta %d, client origin (%ld,%ld)\n",
+       deferred, delta, origin.x, origin.y);
+
+cleanup:
+    DestroyWindow(parent);
+}
+
+static void
+Test_ParentMoveDuringResize(void)
+{
+    RegisterSimpleClass(ResizeChildProc, L"ResizeChild");
+    Test_ChildOrigin(FALSE, 0);
+    Test_ChildOrigin(FALSE, -51);
+    Test_ChildOrigin(FALSE, 65);
+    Test_ChildOrigin(TRUE, 0);
+    Test_ChildOrigin(TRUE, -51);
+    Test_ChildOrigin(TRUE, 65);
+    UnregisterClassW(L"ResizeChild", GetModuleHandleW(NULL));
+}
+
 START_TEST(DeferWindowPos)
 {
     SetCursorPos(0,0);
@@ -673,4 +764,6 @@ START_TEST(DeferWindowPos)
     DestroyWindow(hWnd3);
     DestroyWindow(hWnd2);
     DestroyWindow(hWnd1);
+
+    Test_ParentMoveDuringResize();
  }
