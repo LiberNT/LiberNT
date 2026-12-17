@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "../ioint.h"
 #include "../pnpio.h"
+#include <libernt/drivers/cmreslist.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -87,15 +88,10 @@ PnpDetermineResourceListSize(
 
     for (List = 0; List < ResourceList->Count; List++)
     {
-        Size += (ULONG)FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR,
-                                    PartialResourceList.PartialDescriptors);
-        Size += Full->PartialResourceList.Count *
-                (ULONG)sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+        PCM_FULL_RESOURCE_DESCRIPTOR Next = CmiGetNextResourceDescriptor(Full);
 
-        Full = (PCM_FULL_RESOURCE_DESCRIPTOR)
-            ((PUCHAR)&Full->PartialResourceList.PartialDescriptors[0] +
-             Full->PartialResourceList.Count *
-                 sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
+        Size += (ULONG)((PUCHAR)Next - (PUCHAR)Full);
+        Full = Next;
     }
 
     return Size;
