@@ -2039,6 +2039,41 @@ DxgkPresentApplyPendingModeChange(
 }
 
 NTSTATUS
+DxgkpGetSourceScanoutSize(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG64 CompositorGeneration,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height)
+{
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    BOOLEAN DesktopSource;
+    BOOLEAN SourceSizeKnown = FALSE;
+    ULONG SourceWidth = 0;
+    ULONG SourceHeight = 0;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Width != NULL);
+    ASSERT(Height != NULL);
+    DesktopSource = VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId;
+    if (!DesktopSource && CompositorGeneration != 0)
+    {
+        SourceSizeKnown = DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &SourceWidth, &SourceHeight);
+    }
+    else if (!DesktopSource)
+    {
+        RtlZeroMemory(&Current, sizeof(Current));
+        Current.VidPnSourceId = VidPnSourceId;
+        SourceSizeKnown = NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current));
+        SourceWidth = Current.DisplayMode.Width;
+        SourceHeight = Current.DisplayMode.Height;
+    }
+    return DxgkPresentCoreScanoutSize(DesktopSource, CompositorGeneration != 0, Adapter->CommittedWidth, Adapter->CommittedHeight,
+                                      SourceSizeKnown, SourceWidth, SourceHeight, Width, Height);
+}
+
+NTSTATUS
 DxgkpProgramSharedPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -2070,15 +2105,6 @@ DxgkpProgramSharedPrimaryScanout(
         return STATUS_NOT_SUPPORTED;
     }
 
-    /* The lease below rejects a generation that no longer owns the source, so this size is that generation's */
-    PlaneWidth = Adapter->CommittedWidth;
-    PlaneHeight = Adapter->CommittedHeight;
-    if (VidPnSourceId != Adapter->SharedPrimaryVidPnSourceId && CompositorGeneration != 0 &&
-        !DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &PlaneWidth, &PlaneHeight))
-    {
-        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
-    }
-
     Status = DxgkVidPnAcquireScanoutLease(Adapter, Device, VidPnSourceId, Window, CompositorGeneration, &Program);
     if (!NT_SUCCESS(Status) || !Program)
         return Status;
@@ -2104,9 +2130,12 @@ DxgkpProgramSharedPrimaryScanout(
     if (RetiredFlip)
         DxgkpRecordProgrammedFlip(Adapter, VidPnSourceId, 0, 0, FALSE);
     (VOID)DxgkpApplyPendingScanoutModeChange(Adapter, VidPnSourceId, Allocation, PrimaryAddress);
+    /* A mode commit holds the transaction, so the mode read here is the one the source is scanned out at */
+    Status = DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
 
     /* MPO-capable miniports get the flip as a one-plane configuration. */
-    /* FIXME: a flip on a further source that no compositor owns takes the desktop source's committed size */
     Status = DxgkpProgramScanoutViaMpo(Adapter, Allocation, VidPnSourceId, PrimaryAddress, PresentId, FlipInterval,
                                        PlaneWidth, PlaneHeight);
 
@@ -6125,16 +6154,8 @@ DxgkpMmioPostComposition(
 
     PAGED_CODE();
     RtlZeroMemory(PostComposition, sizeof(*PostComposition));
-    if (VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId)
-    {
-        ModeWidth = Adapter->CommittedWidth;
-        ModeHeight = Adapter->CommittedHeight;
-    }
-    else if (CompositorGeneration == 0 ||
-             !DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &ModeWidth, &ModeHeight))
-    {
+    if (!NT_SUCCESS(DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &ModeWidth, &ModeHeight)))
         return NULL;
-    }
     if (!DxgkPresentCorePostCompositionRects(ModeWidth, ModeHeight, &PostComposition->SrcRect, &PostComposition->DstRect))
         return NULL;
     PostComposition->Rotation = D3DDDI_ROTATION_IDENTITY;

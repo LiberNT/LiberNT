@@ -30,7 +30,6 @@ HKR, , UpperFilters,   0x00010000, "mouclass"
 %IbmMfg% = IbmMfg
 %LogMfg% = LogMfg
 %MSMfg%  = MSMfg
-%NecMfg% = NecMfg
 
 [StdMfg]
 %SERIAL_MOUSE.DeviceDesc% = Serial_Inst,*PNP0F0C,SERENUM\PNP0F0C,*PNP0F17,SERENUM\PNP0F17,SERIAL_MOUSE
@@ -54,9 +53,6 @@ HKR, , UpperFilters,   0x00010000, "mouclass"
 %*PNP0F02.DeviceDesc% = Inp_Inst,*PNP0F02
 %*PNP0F03.DeviceDesc% = PS2_Inst,*PNP0F03
 %HID\Vid_045E&Pid_0047.DeviceDesc%=HID_Mouse_Inst,, HID\Vid_045E&Pid_0047
-
-[NecMfg]
-%*nEC1F00.DeviceDesc% = Inp_Inst,*nEC1F00
 
 ; Generic Mouse
 %HID.MouseDevice%=HID_Mouse_Inst,,HID_DEVICE_SYSTEM_MOUSE
@@ -172,7 +168,6 @@ ReactOS = "LiberNT Project"
 IbmMfg = "IBM"
 LogMfg = "Logitech"
 MSMfg = "Microsoft"
-NecMfg = "NEC"
 
 ; Localizable
 MouseClassName = "Mice and other pointing devices"
@@ -194,7 +189,6 @@ HID_MOUSE.DeviceDesc = "HID Mouse"
 *PNP0F01.DeviceDesc = "Microsoft Serial Mouse"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2-style Mouse"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0404]
 MouseClassName = "滑鼠和其他指標裝置"
@@ -215,7 +209,6 @@ HID_MOUSE.DeviceDesc = "HID 滑鼠"
 *PNP0F01.DeviceDesc = "Microsoft 序列滑鼠"
 *PNP0F02.DeviceDesc = "Microsoft InPort 滑鼠"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 風格滑鼠"
-*nEC1F00.DeviceDesc = "NEC PC-98 匯流排滑鼠"
 
 [Strings.0405]
 MouseClassName = "Myši a jiná polohovací zařízení"
@@ -236,7 +229,6 @@ HID_MOUSE.DeviceDesc = "HID myš"
 *PNP0F01.DeviceDesc = "Microsoft sériová myš"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 myš"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0407]
 MouseClassName = "Mäuse und andere Zeigegeräte"
@@ -257,7 +249,6 @@ HID_MOUSE.DeviceDesc = "HID Maus"
 *PNP0F01.DeviceDesc = "Microsoft serielle Maus"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2-Maus"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0408]
 MouseClassName = "Ποντίκια και άλλες συσκευές εισόδου"
@@ -278,7 +269,6 @@ HID_MOUSE.DeviceDesc = "Ποντίκι HID"
 *PNP0F01.DeviceDesc = "Microsoft Σειριακό Ποντίκι"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 Ποντίκι"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0a]
 MouseClassName = "Ratones y otros dispositivos señaladores"
@@ -300,7 +290,6 @@ HID_MOUSE.DeviceDesc = "Ratón oculto"
 *PNP0F01.DeviceDesc = "Ratón serie de Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Ratón PS/2 de Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.040C]
 MouseClassName = "Souris et autres périphériques de pointage"
@@ -321,7 +310,6 @@ HID_MOUSE.DeviceDesc = "Souris HID"
 *PNP0F01.DeviceDesc = "Souris série Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Souris PS/2 Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0411]
 MouseClassName = "マウスとその他のポインティング デバイス"
@@ -342,7 +330,6 @@ HID_MOUSE.DeviceDesc = "HID マウス"
 *PNP0F01.DeviceDesc = "Microsoft シリアル マウス"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2接続マウス"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0415]
 MouseClassName = "Mysz i inne urządzenia wskazujące"
@@ -364,7 +351,6 @@ HID_MOUSE.DeviceDesc = "Mysz zgodna z HID"
 *PNP0F01.DeviceDesc = "Mysz szeregowa Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Mysz PS/2 Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0416]
 MouseClassName = "Mouse e outros dispositivos apontadores"
@@ -385,7 +371,6 @@ HID_MOUSE.DeviceDesc = "Mouse interno"
 *PNP0F01.DeviceDesc = "Mouse serial Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Mouse PS/2 Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0418]
 MouseClassName = "Mouse și alte dispozitive de indicare"
@@ -407,7 +392,6 @@ HID_MOUSE.DeviceDesc = "Mouse HID"
 *PNP0F01.DeviceDesc = "Mouse serial Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Mouse PS/2 Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0419]
 MouseClassName = "Мыши и другие указывающие устройства"
@@ -428,7 +412,6 @@ HID_MOUSE.DeviceDesc = "HID-мышь"
 *PNP0F01.DeviceDesc = "Последовательная мышь Microsoft"
 *PNP0F02.DeviceDesc = "Мышь Microsoft InPort"
 *PNP0F03.DeviceDesc = "Мышь Microsoft PS/2-вида"
-*nEC1F00.DeviceDesc = "Шинная мышь для NEC PC-98"
 
 [Strings.041B]
 MouseClassName = "Myši a iné polohovacie zariadenia"
@@ -448,7 +431,6 @@ HID_MOUSE.DeviceDesc = "HID myš"
 *PNP0F01.DeviceDesc = "Microsoft sériová myš"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 myš"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.041f]
 MouseClassName = "Fare ve Diğer İşaretçi Aygıtları"
@@ -470,7 +452,6 @@ HID_MOUSE.DeviceDesc = "HID Fare"
 *PNP0F01.DeviceDesc = "Microsoft Seri Fare"
 *PNP0F02.DeviceDesc = "Microsoft InPort Fare"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 Fare"
-*nEC1F00.DeviceDesc = "NEC PC-98 Veriyolu Faresi"
 
 [Strings.0422]
 MouseClassName = "Миші та інші вказівні пристрої"
@@ -492,7 +473,6 @@ HID_MOUSE.DeviceDesc = "HID-миша"
 *PNP0F01.DeviceDesc = "Послідовна миша Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Миша Microsoft PS/2-типу"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0427]
 MouseClassName = "Pelės ir kiti manipuliatoriai"
@@ -513,7 +493,6 @@ HID_MOUSE.DeviceDesc = "HID pelė"
 *PNP0F01.DeviceDesc = "Microsoft nuoseklioji pelė"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 tipo pelė"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0804]
 MouseClassName = "鼠标和其它指针设备"
@@ -533,7 +512,6 @@ HID_MOUSE.DeviceDesc = "HID 鼠标"
 *PNP0F01.DeviceDesc = "Microsoft 串口鼠标"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 风格鼠标"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0816]
 MouseClassName = "Ratos e outros dispositivos apontadores"
@@ -555,7 +533,6 @@ HID_MOUSE.DeviceDesc = "Rato oculto"
 *PNP0F01.DeviceDesc = "Rato série de Microsoft"
 *PNP0F02.DeviceDesc = "Microsoft InPort Mouse"
 *PNP0F03.DeviceDesc = "Rato PS/2 da Microsoft"
-*nEC1F00.DeviceDesc = "NEC PC-98 Bus Mouse"
 
 [Strings.0C04]
 MouseClassName = "滑鼠和其他指標裝置"
@@ -576,4 +553,3 @@ HID_MOUSE.DeviceDesc = "HID 滑鼠"
 *PNP0F01.DeviceDesc = "Microsoft 序列滑鼠"
 *PNP0F02.DeviceDesc = "Microsoft InPort 滑鼠"
 *PNP0F03.DeviceDesc = "Microsoft PS/2 風格滑鼠"
-*nEC1F00.DeviceDesc = "NEC PC-98 匯流排滑鼠"

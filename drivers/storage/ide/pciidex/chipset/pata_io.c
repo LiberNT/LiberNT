@@ -607,10 +607,6 @@ PataProcessAtaRequest(
     /* Non-data ATA command */
     if (!(ChanData->CommandFlags & (CMD_FLAG_DATA_IN | CMD_FLAG_DATA_OUT)))
     {
-        // HACK: NP21/W IDE emulation bug, needs to be fixed on the emulator side
-        if (IsNEC_98)
-            IdeStatus &= ~IDE_STATUS_DRQ;
-
         if (IdeStatus & IDE_STATUS_DRQ)
         {
             ERR("DRQ not cleared, status 0x%02x\n", IdeStatus);
@@ -961,14 +957,6 @@ PataPrepareIo(
     _In_ PATA_DEVICE_REQUEST Request)
 {
     PCHANNEL_DATA_PATA ChanData = ChannelContext;
-
-    /*
-     * HACK: In an emulated PC-98 system IDE interrupts are often lost.
-     * The reason for this problem is unknown (not the driver's fault).
-     * Always poll for the command completion as a workaround.
-     */
-    if (IsNEC_98)
-        Request->Flags |= REQUEST_FLAG_POLL;
 
     ChanData->BytesToTransfer = Request->DataTransferLength;
     ChanData->DataBuffer = Request->DataBuffer;

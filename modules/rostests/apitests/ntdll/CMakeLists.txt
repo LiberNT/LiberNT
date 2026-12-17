@@ -103,11 +103,14 @@ list(APPEND SOURCE
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
+    LegacyDisplayDrivers.c
     LoadAppHive.c
     LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
+    FatXSupport.c
+    FileSystemRecognizers.c
     ImageFileCache.c
     ImageRelocation.c
     IoCounters.c

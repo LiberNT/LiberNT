@@ -2,7 +2,9 @@
 list(APPEND SOURCE
     AnalyticsInfo.c
     AppInstallManager.c
+    Calendar.c
     CoreApplication.c
+    DateTimeFormatting.c
     DesignMode.c
     DispatcherQueue.c
     guid.c
@@ -11,11 +13,13 @@ list(APPEND SOURCE
     Language.c
     MediaSessionManager.c
     NotificationData.c
+    NumberFormatting.c
     PackageManager.c
     PdfRenderer.c
     PenDevice.c
     RoRegistration.c
     shortcut.c
+    StringList.c
     ToastHistory.c
     ToastNotification.c
     ValueSet.c
