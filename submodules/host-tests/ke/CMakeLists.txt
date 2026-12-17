@@ -124,6 +124,51 @@ target_compile_options(ke_arm_secondary_dispatch PRIVATE -std=gnu11 -O1 -Wall -W
 target_include_directories(ke_arm_secondary_dispatch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.arm_secondary_dispatch COMMAND ke_arm_secondary_dispatch)
 
+find_program(KE_ARM_CLANG NAMES clang)
+find_program(KE_ARM_LD NAMES ld.lld ld.lld-mp-21 ld.lld-mp-19)
+find_program(KE_ARM_QEMU NAMES qemu-system-arm)
+if(KE_ARM_CLANG AND KE_ARM_LD AND KE_ARM_QEMU)
+    set(KE_ARM_OVERFLOW_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-stack-overflow)
+    set(KE_ARM_TARGET --target=armv7a-none-eabi -mfloat-abi=softfp -march=armv7-a -mfpu=vfpv3)
+    add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/vectors.S
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S -DOUTPUT=${KE_ARM_OVERFLOW_DIR}/vectors.S
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap_vectors.cmake
+        DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm/trap.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_trap_vectors.cmake
+        VERBATIM)
+    add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/vectors.o
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -I ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm -MD -MF ${KE_ARM_OVERFLOW_DIR}/vectors.d
+                -c ${KE_ARM_OVERFLOW_DIR}/vectors.S -o ${KE_ARM_OVERFLOW_DIR}/vectors.o
+        DEPENDS ${KE_ARM_OVERFLOW_DIR}/vectors.S
+        DEPFILE ${KE_ARM_OVERFLOW_DIR}/vectors.d
+        VERBATIM)
+    add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
+        COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.S
+                -o ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.S
+        VERBATIM)
+    set(KE_ARM_OVERFLOW_IMAGES)
+    foreach(Scenario 1 2)
+        add_custom_command(OUTPUT ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf
+            COMMAND ${KE_ARM_CLANG} ${KE_ARM_TARGET} -O1 -mthumb -ffreestanding -fno-builtin -DSCENARIO=${Scenario}
+                    -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.c -o ${KE_ARM_OVERFLOW_DIR}/harness${Scenario}.o
+            COMMAND ${KE_ARM_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld -o ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf
+                    ${KE_ARM_OVERFLOW_DIR}/vectors.o ${KE_ARM_OVERFLOW_DIR}/harness_asm.o ${KE_ARM_OVERFLOW_DIR}/harness${Scenario}.o
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_overflow_harness.c ${CMAKE_CURRENT_SOURCE_DIR}/arm_harness.ld
+                    ${KE_ARM_OVERFLOW_DIR}/vectors.o ${KE_ARM_OVERFLOW_DIR}/harness_asm.o
+            VERBATIM)
+        list(APPEND KE_ARM_OVERFLOW_IMAGES ${KE_ARM_OVERFLOW_DIR}/image${Scenario}.elf)
+    endforeach()
+    add_custom_target(ke_arm_stack_overflow_images ALL DEPENDS ${KE_ARM_OVERFLOW_IMAGES})
+    add_test(NAME ke.arm_stack_overflow
+        COMMAND ${CMAKE_COMMAND} -DQEMU=${KE_ARM_QEMU}
+                -DIMAGE_1=${KE_ARM_OVERFLOW_DIR}/image1.elf
+                "-DWHAT_1=a kernel stack overflow into the guard bugchecks UNEXPECTED_KERNEL_MODE_TRAP/EXCEPTION_DOUBLE_FAULT on the panic stack"
+                -DIMAGE_2=${KE_ARM_OVERFLOW_DIR}/image2.elf
+                "-DWHAT_2=an ordinary kernel data abort still reaches KiArmTrapDispatch"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_qemu_semihost.cmake)
+    set_tests_properties(ke.arm_stack_overflow PROPERTIES TIMEOUT 60)
+endif()
+
 set(KE_IOARCNAME ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/arc_system_partition_defines.h SOURCE ${KE_IOARCNAME}
     BLOCKS "#define IOP_BOOT_DEVICE_WAIT_ATTEMPTS" "#define IOP_BOOT_DEVICE_WAIT_MS")
