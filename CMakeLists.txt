@@ -299,9 +299,6 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
             add_definitions(-D_M_IX86)
         endif()
         add_definitions(-D_X86_ -D__i386__ -Di386)
-        if(SARCH STREQUAL "pc98")
-            add_definitions(-DSARCH_PC98)
-        endif()
     elseif(ARCH STREQUAL "amd64")
         # clang-cl defines this one for itself
         if (NOT (MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang"))

@@ -71,7 +71,6 @@ PCI\CC_0106 = pciide
 *PNP0600 = atapi
 *PNP0303 = i8042prt,{4D36E96B-E325-11CE-BFC1-08002BE10318}
 *PNP030B = i8042prt,{4D36E96B-E325-11CE-BFC1-08002BE10318}
-*nEC1F00 = inport,{4D36E96F-E325-11CE-BFC1-08002BE10318}
 
 [HardwareIdsDatabase.amd64]
 *PNP0A00 = isapnp
@@ -83,7 +82,6 @@ PCI\CC_0106 = pciide
 *PNP0600 = atapi
 *PNP0303 = i8042prt,{4D36E96B-E325-11CE-BFC1-08002BE10318}
 *PNP030B = i8042prt,{4D36E96B-E325-11CE-BFC1-08002BE10318}
-*nEC1F00 = inport,{4D36E96F-E325-11CE-BFC1-08002BE10318}
 
 [BootBusExtenders.Load]
 acpi = acpi.sys
@@ -136,14 +134,6 @@ atapi = atapi.sys
 
 [SCSI.Load.amd64]
 atapi = atapi.sys
-
-[MouseDrivers.Load]
-
-[MouseDrivers.Load.x86]
-inport = inport.sys
-
-[MouseDrivers.Load.amd64]
-inport = inport.sys
 
 [SetupData]
 DefaultPath = \Windows

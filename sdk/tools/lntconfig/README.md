@@ -138,7 +138,7 @@ profiles/
   profiles.def
   apply.cmake
   amd64/{profiles.def,generic.cmake}
-  i386/{profiles.def,generic.cmake,pc98.cmake}
+  i386/{profiles.def,generic.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
          profile_nintendo_switch.cmake,profile_macbook_m3.cmake}
@@ -151,12 +151,7 @@ normal ReactOS subdirectories have been configured, so an incomplete or
 incompatible profile fails during configuration instead of producing a
 partially populated image.
 
-Every supported architecture has a `generic` default profile. i386 also
-provides `pc98` (NEC PC-9800 series), which sets the
-`SARCH` sub-architecture and with it the HAL, boot loader and display drivers.
-The generic i386 profile leaves `SARCH` alone, so an explicit `-DSARCH=` still
-works; saved caches that contain a `SARCH` selection migrate to the matching
-profile. ARM64 provides
+Every supported architecture has a `generic` default profile. ARM64 provides
 `profile_raspberry`, displayed as **Raspberry Pi 3/5**, which enables both
 boards' driver sets in one image: SD/SDIO, DWC2, SMSC95xx and RP1 Ethernet,
 CYW43xx Wi-Fi, display, OpenGL and audio, plus the pinned `rpi3winsync`

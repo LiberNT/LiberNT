@@ -23,8 +23,4 @@ if(REACTOS_USE_XPDM)
         add_subdirectory(rpi5vc4)
     endif()
 
-    if(ARCH STREQUAL "i386")
-        add_subdirectory(pc98vid)
-    endif()
-
 endif()
