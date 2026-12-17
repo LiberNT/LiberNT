@@ -2105,11 +2105,6 @@ DxgkpProgramSharedPrimaryScanout(
         return STATUS_NOT_SUPPORTED;
     }
 
-    /* The lease below rejects a generation that no longer owns the source, so this size is that generation's */
-    Status = DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     Status = DxgkVidPnAcquireScanoutLease(Adapter, Device, VidPnSourceId, Window, CompositorGeneration, &Program);
     if (!NT_SUCCESS(Status) || !Program)
         return Status;
@@ -2135,6 +2130,10 @@ DxgkpProgramSharedPrimaryScanout(
     if (RetiredFlip)
         DxgkpRecordProgrammedFlip(Adapter, VidPnSourceId, 0, 0, FALSE);
     (VOID)DxgkpApplyPendingScanoutModeChange(Adapter, VidPnSourceId, Allocation, PrimaryAddress);
+    /* A mode commit holds the transaction, so the mode read here is the one the source is scanned out at */
+    Status = DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
 
     /* MPO-capable miniports get the flip as a one-plane configuration. */
     Status = DxgkpProgramScanoutViaMpo(Adapter, Allocation, VidPnSourceId, PrimaryAddress, PresentId, FlipInterval,
