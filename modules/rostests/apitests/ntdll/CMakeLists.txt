@@ -109,6 +109,7 @@ list(APPEND SOURCE
     memmove.c
     memset.c
     FatXSupport.c
+    FileSystemRecognizers.c
     ImageFileCache.c
     ImageRelocation.c
     IoCounters.c
