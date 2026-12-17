@@ -347,7 +347,6 @@ BEGIN
     IDS_REG_DONE "Gata"
     IDS_REG_REGHIVEUPDATE "Se actualizează intrările de registru"
     IDS_REG_IMPORTFILE "Se importă %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Se actualizează setările registrului de afișare"
     IDS_REG_LOCALESETTINGSUPDATE "Se actualizează setările de localizare"
     IDS_REG_ADDKBLAYOUTS "Se adaugă limbi pentru tastatură"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Se actualizează setările pentru limbilor pentru tastatură"

@@ -345,7 +345,6 @@ BEGIN
     IDS_REG_DONE "완료"
     IDS_REG_REGHIVEUPDATE "레지스트리 하이브 업데이트 중"
     IDS_REG_IMPORTFILE "%s 가져오는 중"
-    IDS_REG_DISPLAYSETTINGSUPDATE "디스플레이 레지스트리 설정 업데이트 중"
     IDS_REG_LOCALESETTINGSUPDATE "로캘 설정 업데이트 중"
     IDS_REG_ADDKBLAYOUTS "키보드 배열 추가 중"
     IDS_REG_KEYBOARDSETTINGSUPDATE "키보드 배열 설정 업데이트 중"

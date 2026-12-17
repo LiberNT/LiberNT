@@ -373,7 +373,7 @@ static HRESULT load_filter(struct topology *topology)
     HRESULT hr = S_OK;
     BOOL ret;
 
-    filter = CreateFileW(topology->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+    filter = CreateFileW(topology->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                          FILE_ATTRIBUTE_NORMAL, NULL);
     if (filter == INVALID_HANDLE_VALUE)
     {

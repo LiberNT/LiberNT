@@ -50,12 +50,11 @@ InPortAddDevice(
     WCHAR HardwareIdBuffer[32];
     UNICODE_STRING HardwareId;
     ULONG DummyResultLength;
-    UNICODE_STRING HardwareId1 = RTL_CONSTANT_STRING(L"*nEC1F00");
-    UNICODE_STRING HardwareId2 = RTL_CONSTANT_STRING(L"*PNP0F00");
-    UNICODE_STRING HardwareId3 = RTL_CONSTANT_STRING(L"*PNP0F02");
-    UNICODE_STRING HardwareId4 = RTL_CONSTANT_STRING(L"*PNP0F0D");
-    UNICODE_STRING HardwareId5 = RTL_CONSTANT_STRING(L"*PNP0F11");
-    UNICODE_STRING HardwareId6 = RTL_CONSTANT_STRING(L"*PNP0F15");
+    UNICODE_STRING HardwareId1 = RTL_CONSTANT_STRING(L"*PNP0F00");
+    UNICODE_STRING HardwareId2 = RTL_CONSTANT_STRING(L"*PNP0F02");
+    UNICODE_STRING HardwareId3 = RTL_CONSTANT_STRING(L"*PNP0F0D");
+    UNICODE_STRING HardwareId4 = RTL_CONSTANT_STRING(L"*PNP0F11");
+    UNICODE_STRING HardwareId5 = RTL_CONSTANT_STRING(L"*PNP0F15");
 
     PAGED_CODE();
 
@@ -103,22 +102,16 @@ InPortAddDevice(
     }
     RtlInitUnicodeString(&HardwareId, HardwareIdBuffer);
 
-    if (RtlEqualUnicodeString(&HardwareId, &HardwareId1, FALSE))
-    {
-        FdoExtension->MouseType = NecBusMouse;
-        FdoExtension->MouseAttributes.SampleRate = 60;
-        FdoExtension->MouseAttributes.NumberOfButtons = 2;
-    }
-    else if (RtlEqualUnicodeString(&HardwareId, &HardwareId3, FALSE) ||
-             RtlEqualUnicodeString(&HardwareId, &HardwareId4, FALSE))
+    if (RtlEqualUnicodeString(&HardwareId, &HardwareId2, FALSE) ||
+        RtlEqualUnicodeString(&HardwareId, &HardwareId3, FALSE))
     {
         FdoExtension->MouseType = MsInPortMouse;
         FdoExtension->MouseAttributes.SampleRate = 100;
         FdoExtension->MouseAttributes.NumberOfButtons = 3;
     }
-    else if (RtlEqualUnicodeString(&HardwareId, &HardwareId2, FALSE) ||
-             RtlEqualUnicodeString(&HardwareId, &HardwareId5, FALSE) ||
-             RtlEqualUnicodeString(&HardwareId, &HardwareId6, FALSE))
+    else if (RtlEqualUnicodeString(&HardwareId, &HardwareId1, FALSE) ||
+             RtlEqualUnicodeString(&HardwareId, &HardwareId4, FALSE) ||
+             RtlEqualUnicodeString(&HardwareId, &HardwareId5, FALSE))
     {
         FdoExtension->MouseType = LogitechBusMouse;
         FdoExtension->MouseAttributes.SampleRate = 100;

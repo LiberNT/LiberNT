@@ -17,10 +17,6 @@ add_registry_inf(
     hivesys.inf
     hivebcd.inf)
 
-if(REACTOS_USE_XPDM)
-    add_registry_inf(hivesys_xpdm.inf)
-endif()
-
 if(ARCH STREQUAL "arm64")
     add_registry_inf(hivesys_arm64.inf)
     if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
@@ -32,9 +28,7 @@ if(ARCH STREQUAL "arm64")
     if(RPI3_SUPPORT)
         add_registry_inf(hivesys_rpi3.inf)
     endif()
-    if(RPI5_SUPPORT AND
-       (REACTOS_USE_XPDM OR
-        (REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))))
+    if(RPI5_SUPPORT)
         add_registry_inf(hivesys_rpi5.inf)
     endif()
 elseif(ARCH STREQUAL "arm")
