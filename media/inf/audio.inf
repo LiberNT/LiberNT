@@ -12,12 +12,25 @@ Provider   = %ReactOS%
 DriverVer  = 10/19/1999,5.00.2157.1
 
 [DestinationDirs]
-Audio.CopyFiles.UserMode = 12
-Audio.CopyFiles.KernelMode = 11
+Audio.CopyFiles.UserMode = 11
+Audio.CopyFiles.KernelMode = 12
 
 [ClassInstall32.NT]
 AddProperty=ClassProperties.AddProperty
 AddReg = AUDIOClass.NT.AddReg
+
+; 32-bit programs reach the streaming drivers of a 64-bit system through this filter
+[ClassInstall32.NTamd64]
+AddProperty=ClassProperties.AddProperty
+AddReg = AUDIOClass.NT.AddReg, AUDIOClass.Thunk.AddReg
+
+[ClassInstall32.NTarm64]
+AddProperty=ClassProperties.AddProperty
+AddReg = AUDIOClass.NT.AddReg, AUDIOClass.Thunk.AddReg
+
+[ClassInstall32.NTriscv64]
+AddProperty=ClassProperties.AddProperty
+AddReg = AUDIOClass.NT.AddReg, AUDIOClass.Thunk.AddReg
 
 [AUDIOClass.NT.AddReg]
 HKR, , ,               0, %AUDIOClassName%
@@ -25,44 +38,21 @@ HKR, , EnumPropPages32,0, "MmSys.Cpl,MediaPropPageProvider"
 HKR, , Icon,           0, "3004"
 HKR, , Installer32,    0, "MmSys.Cpl,MediaClassInstaller"
 
+[AUDIOClass.Thunk.AddReg]
+HKR, , UpperFilters,   0x00010008, "ksthunk"
+
 ;-------------------------- AUDIO INSTALLATION --------------------------
 
 [AUDIO_Inst.NT]
 CopyFiles = Audio.CopyFiles.KernelMode, Audio.CopyFiles.UserMode
 
 [Audio.CopyFiles.KernelMode]
-sysaudio.sys
-wdmaud.sys
 portcls.sys
 drmk.sys
-kmixer.sys
 
 [Audio.CopyFiles.UserMode]
 wdmaud.drv
 ksuser.dll
-
-[Audio_Inst.NT.Services]
-AddService = wdmaud,,wdmaud_Service_Inst
-AddService = sysaudio,,sysaudio_Service_Inst
-AddService = kmixer,,kmixer_Service_Inst
-
-[wdmaud_Service_Inst]
-ServiceType   = 1
-StartType     = 3
-ErrorControl  = 0
-ServiceBinary = %12%\wdmaud.sys
-
-[kmixer_Service_Inst]
-ServiceType   = 1
-StartType     = 3
-ErrorControl  = 0
-ServiceBinary = %12%\kmixer.sys
-
-[sysaudio_Service_Inst]
-ServiceType   = 1
-StartType     = 3
-ErrorControl  = 0
-ServiceBinary = %12%\sysaudio.sys
 
 ;-------------------------------- STRINGS -------------------------------
 
