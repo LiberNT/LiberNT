@@ -76,6 +76,22 @@ FirstInkRow(const PICTURE *Picture, int Columns)
 }
 
 static int
+LastInkRow(const PICTURE *Picture, int Columns)
+{
+    int x, y;
+
+    for (y = MAX_HEIGHT - 1; y >= 0; y--)
+    {
+        for (x = 0; x < Columns; x++)
+        {
+            if (IsInk(Picture, x, y))
+                return y;
+        }
+    }
+    return -1;
+}
+
+static int
 MissingPixels(const PICTURE *Whole, const PICTURE *Shown, SIZE Size, int Top)
 {
     int x, y, Missing = 0;
@@ -176,21 +192,29 @@ TestBox(HWND Parent, HFONT Font, PCWSTR Text, DWORD Style, int Part)
     ok(DrawThemeBackground(Theme, Whole.Dc, Part, RBS_UNCHECKEDNORMAL, &Rect, NULL) == S_OK, "No box\n");
     GdiFlush();
 
-    for (Height = Centered ? Size.cy : 24; Height <= 32; Height++)
+    for (Height = Size.cy; Height <= 32; Height++)
     {
         winetest_push_context("style %#lx height %d", Style, Height);
         ShowButton(Button, &Shown, Height);
         Top = FirstInkRow(&Shown, Size.cx);
         if (Centered)
+        {
             ok(Top == (Height - Size.cy) / 2, "The %ld rows of the box start at %d\n", Size.cy, Top);
-        else if (Edge < 0)
-            Edge = Align == BS_TOP ? Top : Height - Top;
-        else if (Align == BS_TOP)
-            ok(Top == Edge, "The box starts at %d, not at %d\n", Top, Edge);
+        }
         else
-            ok(Height - Top == Edge, "The box starts %d rows above the bottom, not %d\n", Height - Top, Edge);
-        ok(MissingPixels(&Whole, &Shown, Size, Top) == 0, "The box at %d has %d missing pixels\n", Top,
-           MissingPixels(&Whole, &Shown, Size, Top));
+        {
+            int Position = Align == BS_TOP ? Top : Height - LastInkRow(&Shown, Size.cx);
+
+            if (Edge < 0)
+                Edge = Position;
+            else if (Align == BS_TOP)
+                ok(Position == Edge, "The box starts at %d, not at %d\n", Position, Edge);
+            else
+                ok(Position == Edge, "The box ends %d rows above the bottom, not %d\n", Position, Edge);
+        }
+        if (Centered || Height >= 24)
+            ok(MissingPixels(&Whole, &Shown, Size, Top) == 0, "The box at %d has %d missing pixels\n", Top,
+               MissingPixels(&Whole, &Shown, Size, Top));
         winetest_pop_context();
     }
 
