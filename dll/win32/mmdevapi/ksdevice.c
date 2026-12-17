@@ -218,9 +218,10 @@ static BOOL streams_wave(HANDLE filter, ULONG pin)
     return found;
 }
 
+/* The requests to a filter need no access, and a sandboxed process may not ask for write access */
 HANDLE ks_open_filter(const WCHAR *path)
 {
-    return CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+    return CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
 }
 
