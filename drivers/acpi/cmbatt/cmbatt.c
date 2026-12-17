@@ -1404,9 +1404,11 @@ CmBattGetBatteryStatus(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
                     DbgPrint("----------------------   Overflow: PresentRate = 0x%08x\n", PresentRate);
                 }
             }
-
-            /* Compute the rate */
-            DeviceExtension->Rate = (PresentRate * DesignVoltage + 500) / 1000;
+            else
+            {
+                /* Compute the rate */
+                DeviceExtension->Rate = (PresentRate * DesignVoltage + 500) / 1000;
+            }
         }
         else
         {
