@@ -64,7 +64,47 @@ KiArmFiqVector:
     TRAP_STUB KiArmUndefinedVector, 0, KI_VECTOR_UNDEFINED
     TRAP_STUB KiArmSvcVector, 0, KI_VECTOR_SVC
     TRAP_STUB KiArmPrefetchAbortVector, 4, KI_VECTOR_PABORT
-    TRAP_STUB KiArmDataAbortVector, 8, KI_VECTOR_DABORT
+/* An abort from an exception mode is an exception entry faulting on an exhausted SVC stack; sp_abt holds r0 for the check */
+    .thumb_func
+KiArmDataAbortVector:
+    mov sp, r0
+    mrs r0, spsr
+    and r0, r0, #0x1F
+    cmp r0, #MODE_USER
+    beq 1f
+    cmp r0, #MODE_SVC
+    beq 1f
+    cmp r0, #MODE_SYSTEM
+    bne KiArmKernelStackFault
+1:  mov r0, sp
+    sub lr, lr, #8
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    sub sp, sp, #(KI_REC_SIZE - 8)
+    str r0, [sp, #(KI_REC_TF + KI_TF_R0)]
+    mov r0, #KI_VECTOR_DABORT
+    b KiArmTrapSave
+
+    .thumb_func
+KiArmKernelStackFault:
+    mrc p15, 0, r0, c13, c0, 4
+    bfc r0, #0, #12
+    ldr r0, [r0, #KI_PCR_CURRENT_PRCB]
+    ldr r0, [r0, #KI_PRCB_PANIC_STACK]
+    cps #MODE_SVC
+    mov r1, sp
+    bic r0, r0, #7
+    mov sp, r0
+    mrc p15, 0, r3, c5, c0, 0
+    mrc p15, 0, r2, c6, c0, 0
+    sub sp, sp, #8
+    str r3, [sp]
+    mov r3, r2
+    mov r2, r1
+    mov r1, #KI_EXCEPTION_DOUBLE_FAULT
+    mov r0, #KI_BUGCHECK_UNEXPECTED_KERNEL_MODE_TRAP
+    bl KeBugCheckEx
+2:  b 2b
     TRAP_STUB KiArmIrqVector, 4, KI_VECTOR_IRQ
 
 /*
