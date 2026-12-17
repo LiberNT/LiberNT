@@ -1136,10 +1136,10 @@ CmBattSetStatusNotify(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
         else
         {
             /* Without knowing the voltage, Amps are not enough data on consumption */
-            Status = STATUS_NOT_SUPPORTED;
             if (CmBattDebug & CMBATT_ACPI_WARNING)
                 DbgPrint("CmBattSetStatusNotify: Can't calculate BTP, DesignVoltage = 0x%08x\n",
                         DesignVoltage);
+            return STATUS_NOT_SUPPORTED;
         }
     }
     else if (Charging)
