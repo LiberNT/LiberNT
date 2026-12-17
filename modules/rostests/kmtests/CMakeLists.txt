@@ -388,6 +388,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmMemoryNotification.c
     ntos_mm/MmMdl.c
     ntos_mm/MmMdlDispatch.c
+    ntos_mm/MmMdlPagingRead.c
     ntos_mm/MmLargePages.c
     ntos_mm/MmLoaderBlock.c
     ntos_mm/MmMapReserve.c
