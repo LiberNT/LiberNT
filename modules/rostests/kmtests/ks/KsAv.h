@@ -101,6 +101,9 @@ typedef struct _KAV_DRIVER
 
 extern KAV_DRIVER Kav;
 
+/* The device of the next test hangs on a bus of its own; otherwise the system has only been told of it */
+extern BOOLEAN KavUseBus;
+
 /* Hooks of the tests into the routines of the driver */
 extern VOID (*KavOnAdd)(_In_ PKSDEVICE Device);
 extern NTSTATUS KavPinProcessStatus;

@@ -87,6 +87,7 @@ AdapterBegin(
 
     RtlZeroMemory(Filter, sizeof(*Filter));
     OnStart = Start;
+    KavUseBus = TRUE;
     if (!KavCreateDriver(AdapterEntry))
         return FALSE;
     KavExpectNothing();
@@ -256,7 +257,14 @@ CheckFilter(
     }
     RtlZeroMemory(Buffer, sizeof(Buffer));
     ok_eq_hex(KavProperty(Filter, &KSPROPSETID_Topology, KSPROPERTY_TOPOLOGY_CATEGORIES, KSPROPERTY_TYPE_GET, 0, Buffer, sizeof(Buffer), &Returned), STATUS_SUCCESS);
-    ok_eq_ulong(List->Count, 3UL);
+
+    /* A filter without categories gets those of its port */
+    ok_eq_ulong(List->Count, Interface == KSINTERFACE_STANDARD_LOOPED_STREAMING ? 4UL : 3UL);
+    ok(IsEqualGUIDAligned(reinterpret_cast<const GUID *>(List + 1)[0], KSCATEGORY_AUDIO), "The first category\n");
+    ok(IsEqualGUIDAligned(reinterpret_cast<const GUID *>(List + 1)[1], KSCATEGORY_RENDER), "The second category\n");
+    ok(IsEqualGUIDAligned(reinterpret_cast<const GUID *>(List + 1)[2], KSCATEGORY_CAPTURE), "The third category\n");
+    if (List->Count == 4)
+        ok(IsEqualGUIDAligned(reinterpret_cast<const GUID *>(List + 1)[3], KSCATEGORY_REALTIME), "The fourth category\n");
     RtlZeroMemory(Buffer, sizeof(Buffer));
     ok_eq_hex(KavProperty(Filter, &KSPROPSETID_Topology, KSPROPERTY_TOPOLOGY_CONNECTIONS, KSPROPERTY_TYPE_GET, 0, Buffer, sizeof(Buffer), &Returned), STATUS_SUCCESS);
     ok_eq_ulong(List->Count, 1UL);

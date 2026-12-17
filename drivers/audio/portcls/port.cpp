@@ -256,6 +256,10 @@ CPortBase::GetCategories(
     _Out_ PULONG Count)
 {
     static const GUID WaveCategories[] = { { STATICGUIDOF(KSCATEGORY_AUDIO) }, { STATICGUIDOF(KSCATEGORY_RENDER) }, { STATICGUIDOF(KSCATEGORY_CAPTURE) } };
+    static const GUID RealTimeCategories[] =
+    {
+        { STATICGUIDOF(KSCATEGORY_AUDIO) }, { STATICGUIDOF(KSCATEGORY_RENDER) }, { STATICGUIDOF(KSCATEGORY_CAPTURE) }, { STATIC_KSCATEGORY_REALTIME }
+    };
     static const GUID TopologyCategories[] = { { STATICGUIDOF(KSCATEGORY_AUDIO) }, { STATICGUIDOF(KSCATEGORY_TOPOLOGY) } };
 
     if (m_Descriptor->CategoryCount != 0 && m_Descriptor->Categories != NULL)
@@ -263,8 +267,13 @@ CPortBase::GetCategories(
         *Count = m_Descriptor->CategoryCount;
         return m_Descriptor->Categories;
     }
-    *Count = IsTopologyPort() ? RTL_NUMBER_OF(TopologyCategories) : RTL_NUMBER_OF(WaveCategories);
-    return IsTopologyPort() ? TopologyCategories : WaveCategories;
+    if (IsTopologyPort())
+    {
+        *Count = RTL_NUMBER_OF(TopologyCategories);
+        return TopologyCategories;
+    }
+    *Count = IsRealTimePort() ? RTL_NUMBER_OF(RealTimeCategories) : RTL_NUMBER_OF(WaveCategories);
+    return IsRealTimePort() ? RealTimeCategories : WaveCategories;
 }
 
 STDMETHODIMP_(const PCFILTER_DESCRIPTOR *)

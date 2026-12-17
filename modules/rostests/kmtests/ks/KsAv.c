@@ -306,6 +306,464 @@ LowerEntry(
     return STATUS_SUCCESS;
 }
 
+/* A bus with one device. portcls.sys only starts devices that the system starts, so this one has a driver and a service in the registry. The driver object is
+   there already, and the system takes it by its name */
+#define DRIVER_INITIALIZED 0x10
+#define SERVICE_NAME L"KmtSound"
+#define SERVICE_KEY L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\" SERVICE_NAME
+#define CLASS_ID L"{4d36e96c-e325-11ce-bfc1-08002be10318}"
+#define DRIVER_NUMBER CLASS_ID L"\\9999"
+#define DRIVER_KEY L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Class\\" DRIVER_NUMBER
+#define DEVICE_KEY L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Enum\\KMTEST\\SOUND\\0"
+BOOLEAN KavUseBus;
+
+static struct
+{
+    PDRIVER_OBJECT Driver;
+    PDEVICE_OBJECT Root;
+    PDEVICE_OBJECT Device;
+    PDEVICE_OBJECT Child;
+    /* On top of the device under test; it sees how the start ends */
+    PDEVICE_OBJECT Filter;
+    PDEVICE_OBJECT Below;
+    PDRIVER_ADD_DEVICE AddDevice;
+    PDRIVER_UNLOAD Unload;
+    NTSTATUS StartStatus;
+    BOOLEAN Present;
+    BOOLEAN Second;
+    KEVENT Asked;
+    KEVENT Started;
+    KEVENT Removed;
+} Bus;
+
+static
+NTSTATUS
+CopyText(
+    _Inout_ PIRP Irp,
+    _In_reads_bytes_(Size) PCWSTR Text,
+    _In_ SIZE_T Size)
+{
+    PVOID Copy = ExAllocatePoolWithTag(PagedPool, Size, 'vaKT');
+
+    if (Copy == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(Copy, Text, Size);
+    Irp->IoStatus.Information = (ULONG_PTR)Copy;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+ReportDevice(
+    _Inout_ PIRP Irp,
+    _In_opt_ PDEVICE_OBJECT DeviceObject)
+{
+    PDEVICE_RELATIONS Relations = ExAllocatePoolZero(PagedPool, sizeof(*Relations), 'vaKT');
+
+    if (Relations == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (DeviceObject != NULL)
+    {
+        ObReferenceObject(DeviceObject);
+        Relations->Count = 1;
+        Relations->Objects[0] = DeviceObject;
+    }
+    Irp->IoStatus.Information = (ULONG_PTR)Relations;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+ChildPnp(
+    _Inout_ PIRP Irp)
+{
+    static const WCHAR DeviceId[] = L"KMTEST\\SOUND", HardwareIds[] = L"KMTEST\\SOUND\0", Name[] = L"Kernel test device";
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    PPNP_BUS_INFORMATION Information;
+
+    switch (IoStack->MinorFunction)
+    {
+        case IRP_MN_QUERY_ID:
+            switch (IoStack->Parameters.QueryId.IdType)
+            {
+                case BusQueryDeviceID: return CopyText(Irp, DeviceId, sizeof(DeviceId));
+                case BusQueryHardwareIDs: return CopyText(Irp, HardwareIds, sizeof(HardwareIds));
+                case BusQueryInstanceID: return CopyText(Irp, Bus.Second ? L"1" : L"0", sizeof(L"0"));
+                default: return Irp->IoStatus.Status;
+            }
+
+        case IRP_MN_QUERY_DEVICE_TEXT:
+            return IoStack->Parameters.QueryDeviceText.DeviceTextType == DeviceTextDescription ? CopyText(Irp, Name, sizeof(Name)) : Irp->IoStatus.Status;
+
+        case IRP_MN_QUERY_DEVICE_RELATIONS:
+            return IoStack->Parameters.QueryDeviceRelations.Type == TargetDeviceRelation ? ReportDevice(Irp, Bus.Child) : Irp->IoStatus.Status;
+
+        case IRP_MN_QUERY_CAPABILITIES:
+            IoStack->Parameters.DeviceCapabilities.Capabilities->UniqueID = TRUE;
+            IoStack->Parameters.DeviceCapabilities.Capabilities->SilentInstall = TRUE;
+            return STATUS_SUCCESS;
+
+        case IRP_MN_QUERY_BUS_INFORMATION:
+            Information = ExAllocatePoolZero(PagedPool, sizeof(*Information), 'vaKT');
+            if (Information == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            Information->LegacyBusType = InterfaceTypeUndefined;
+            Irp->IoStatus.Information = (ULONG_PTR)Information;
+            return STATUS_SUCCESS;
+
+        case IRP_MN_REMOVE_DEVICE:
+            if (!Bus.Present)
+                KeSetEvent(&Bus.Removed, IO_NO_INCREMENT, FALSE);
+            return STATUS_SUCCESS;
+
+        case IRP_MN_START_DEVICE:
+        case IRP_MN_QUERY_STOP_DEVICE:
+        case IRP_MN_CANCEL_STOP_DEVICE:
+        case IRP_MN_STOP_DEVICE:
+        case IRP_MN_QUERY_REMOVE_DEVICE:
+        case IRP_MN_CANCEL_REMOVE_DEVICE:
+        case IRP_MN_SURPRISE_REMOVAL:
+            return STATUS_SUCCESS;
+
+        default:
+            return Irp->IoStatus.Status;
+    }
+}
+
+static
+NTSTATUS
+NTAPI
+StartDone(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Context);
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+    Bus.StartStatus = Irp->IoStatus.Status;
+    KeSetEvent(&Bus.Started, IO_NO_INCREMENT, FALSE);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+NTSTATUS
+PassDown(
+    _Inout_ PIRP Irp)
+{
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    const UCHAR Minor = IoStack->MajorFunction == IRP_MJ_PNP ? IoStack->MinorFunction : MAXUCHAR;
+    const PDEVICE_OBJECT Below = Bus.Below;
+    NTSTATUS Status;
+
+    if (IoStack->MajorFunction == IRP_MJ_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        IoSkipCurrentIrpStackLocation(Irp);
+        return PoCallDriver(Below, Irp);
+    }
+    if (Minor == IRP_MN_START_DEVICE)
+    {
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, StartDone, NULL, TRUE, TRUE, TRUE);
+    }
+    else
+    {
+        IoSkipCurrentIrpStackLocation(Irp);
+    }
+    if (Minor != IRP_MN_REMOVE_DEVICE)
+        return IoCallDriver(Below, Irp);
+    Status = IoCallDriver(Below, Irp);
+    IoDetachDevice(Below);
+    IoDeleteDevice(Bus.Filter);
+    Bus.Filter = NULL;
+    return Status;
+}
+
+/* The system unloads a driver after its last device, and then the driver object is gone too */
+static
+VOID
+NTAPI
+BusUnload(
+    _In_ PDRIVER_OBJECT DriverObject)
+{
+    if (Bus.Unload != NULL)
+        Bus.Unload(DriverObject);
+    Kav.Object = NULL;
+}
+
+static
+NTSTATUS
+NTAPI
+BusAddDevice(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    NTSTATUS Status;
+
+    Status = Bus.AddDevice(DriverObject, PhysicalDeviceObject);
+    Kav.AddStatus = Status;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IoCreateDevice(Bus.Driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Bus.Filter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Bus.Below = IoAttachDeviceToDeviceStack(Bus.Filter, PhysicalDeviceObject);
+    Bus.Filter->Flags |= Bus.Below->Flags & (DO_BUFFERED_IO | DO_DIRECT_IO | DO_POWER_PAGABLE);
+    Bus.Filter->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+BusDispatch(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    NTSTATUS Status = Irp->IoStatus.Status;
+
+    if (DeviceObject == Bus.Filter)
+        return PassDown(Irp);
+    if (IoStack->MajorFunction == IRP_MJ_POWER)
+    {
+        PoStartNextPowerIrp(Irp);
+        Status = STATUS_SUCCESS;
+    }
+    if (DeviceObject == Bus.Device)
+    {
+        if (IoStack->MajorFunction == IRP_MJ_PNP && IoStack->MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS && IoStack->Parameters.QueryDeviceRelations.Type == BusRelations)
+        {
+            Status = ReportDevice(Irp, Bus.Present ? Bus.Child : NULL);
+            KeSetEvent(&Bus.Asked, IO_NO_INCREMENT, FALSE);
+        }
+        else
+        {
+            IoSkipCurrentIrpStackLocation(Irp);
+            return IoStack->MajorFunction == IRP_MJ_POWER ? PoCallDriver(Bus.Root, Irp) : IoCallDriver(Bus.Root, Irp);
+        }
+    }
+    else if (IoStack->MajorFunction == IRP_MJ_PNP)
+    {
+        Status = ChildPnp(Irp);
+    }
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static
+NTSTATUS
+NTAPI
+BusEntry(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPath)
+{
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+    Bus.Driver = DriverObject;
+    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
+        DriverObject->MajorFunction[i] = BusDispatch;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+WaitForBus(
+    _In_ PKEVENT Event)
+{
+    LARGE_INTEGER Limit;
+
+    Limit.QuadPart = -10LL * 1000 * 1000 * 10;
+    return KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, &Limit) == STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+RemoveFromBus(VOID)
+{
+    Bus.Present = FALSE;
+    IoInvalidateDeviceRelations(Bus.Root, BusRelations);
+    if (!WaitForBus(&Bus.Removed))
+        return FALSE;
+
+    /* The system may unload the driver after this; it is done with that when it asks again */
+    KeClearEvent(&Bus.Asked);
+    IoInvalidateDeviceRelations(Bus.Root, BusRelations);
+    if (!WaitForBus(&Bus.Asked))
+        return FALSE;
+    IoDeleteDevice(Bus.Child);
+    Bus.Child = NULL;
+    return TRUE;
+}
+
+/* The device goes first, then the bus */
+static
+VOID
+CloseBus(VOID)
+{
+    if (Bus.Present)
+        ok(RemoveFromBus(), "The device is not removed\n");
+    if (Bus.Child != NULL)
+        IoDeleteDevice(Bus.Child);
+    if (Bus.Device != NULL)
+    {
+        IoDetachDevice(Bus.Root);
+        IoDeleteDevice(Bus.Device);
+    }
+    if (Bus.Driver != NULL)
+        IoDeleteDriver(Bus.Driver);
+    RtlDeleteRegistryValue(RTL_REGISTRY_ABSOLUTE, DEVICE_KEY, L"Service");
+    RtlZeroMemory(&Bus, sizeof(Bus));
+}
+
+static
+NTSTATUS
+WriteNumber(
+    _In_ PCWSTR Key,
+    _In_ PCWSTR Name,
+    _In_ ULONG Value)
+{
+    return RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Key, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static
+NTSTATUS
+WriteRegistry(VOID)
+{
+    static WCHAR Class[] = CLASS_ID, Service[] = SERVICE_NAME, Driver[] = DRIVER_NUMBER;
+    static PCWSTR const Keys[] =
+    {
+        SERVICE_KEY,
+        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Class\\" CLASS_ID,
+        DRIVER_KEY,
+        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Enum\\KMTEST",
+        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Enum\\KMTEST\\SOUND",
+        DEVICE_KEY
+    };
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG i;
+
+    for (i = 0; NT_SUCCESS(Status) && i < RTL_NUMBER_OF(Keys); i++)
+        Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, (PWSTR)Keys[i]);
+    if (NT_SUCCESS(Status))
+        Status = WriteNumber(SERVICE_KEY, L"Type", 1);
+    if (NT_SUCCESS(Status))
+        Status = WriteNumber(SERVICE_KEY, L"Start", 3);
+    if (NT_SUCCESS(Status))
+        Status = WriteNumber(SERVICE_KEY, L"ErrorControl", 1);
+    if (NT_SUCCESS(Status))
+        Status = WriteNumber(DEVICE_KEY, L"ConfigFlags", 0);
+    if (NT_SUCCESS(Status))
+        Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, DEVICE_KEY, L"ClassGUID", REG_SZ, Class, sizeof(Class));
+    if (NT_SUCCESS(Status))
+        Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, DEVICE_KEY, L"Driver", REG_SZ, Driver, sizeof(Driver));
+    if (NT_SUCCESS(Status))
+        Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, DEVICE_KEY, L"Service", REG_SZ, Service, sizeof(Service));
+    return Status;
+}
+
+/* A device object stands for one appearance of a device */
+static
+NTSTATUS
+MakeChild(VOID)
+{
+    NTSTATUS Status = IoCreateDevice(Bus.Driver, 0, NULL, FILE_DEVICE_UNKNOWN, FILE_AUTOGENERATED_DEVICE_NAME, FALSE, &Bus.Child);
+
+    Kav.Pdo = Bus.Child;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Bus.Child->Flags |= DO_POWER_PAGABLE;
+    Bus.Child->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+OpenBus(
+    _In_ PDEVICE_OBJECT Root,
+    _In_ PDRIVER_INITIALIZE Entry)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\" SERVICE_NAME);
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Bus, sizeof(Bus));
+    KeInitializeEvent(&Bus.Asked, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Bus.Started, NotificationEvent, FALSE);
+    KeInitializeEvent(&Bus.Removed, NotificationEvent, FALSE);
+    Bus.Root = Root;
+    Status = WriteRegistry();
+    if (NT_SUCCESS(Status))
+        Status = IoCreateDriver(NULL, BusEntry);
+    if (NT_SUCCESS(Status))
+        Status = IoCreateDevice(Bus.Driver, 0, NULL, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &Bus.Device);
+    if (NT_SUCCESS(Status))
+        Status = MakeChild();
+    if (skip(NT_SUCCESS(Status) && IoAttachDeviceToDeviceStack(Bus.Device, Root) != NULL, "There is no bus: 0x%lx\n", Status))
+        return FALSE;
+    Bus.Device->Flags &= ~DO_DEVICE_INITIALIZING;
+    Status = IoCreateDriver(&Name, Entry);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "There is no driver\n"))
+        return FALSE;
+    Bus.AddDevice = Kav.Object->DriverExtension->AddDevice;
+    Bus.Unload = Kav.Object->DriverUnload;
+    Kav.Object->DriverExtension->AddDevice = BusAddDevice;
+    Kav.Object->DriverUnload = BusUnload;
+
+    /* The system sets this for the drivers that it has loaded itself, and does not take others */
+    Kav.Object->Flags |= DRIVER_INITIALIZED;
+    return TRUE;
+}
+
+static
+BOOLEAN
+ReportToSystem(VOID)
+{
+    KeClearEvent(&Bus.Removed);
+    KeClearEvent(&Bus.Asked);
+    Bus.Present = TRUE;
+    IoInvalidateDeviceRelations(Bus.Root, BusRelations);
+    return WaitForBus(&Bus.Asked);
+}
+
+static
+NTSTATUS
+StartOnBus(VOID)
+{
+    DEVICE_INSTALL_STATE State = InstallStateInstalled;
+    ULONG Size;
+
+    if (skip(ReportToSystem(), "The bus is not asked for its devices\n"))
+        return STATUS_UNSUCCESSFUL;
+
+    /* The system does one request after the other: when it asks again, it has made up its mind about the device */
+    IoInvalidateDeviceRelations(Bus.Root, BusRelations);
+    if (skip(WaitForBus(&Bus.Asked), "The bus is not asked again\n"))
+        return STATUS_UNSUCCESSFUL;
+    IoGetDeviceProperty(Kav.Pdo, DevicePropertyInstallState, sizeof(State), &State, &Size);
+    if (State != InstallStateInstalled)
+    {
+        /* Windows 11 only takes a driver that comes from an installation file, and then for a device that has no key yet */
+        Bus.Second = TRUE;
+        if (skip(RemoveFromBus() && NT_SUCCESS(MakeChild()) && ReportToSystem(), "The device does not come again\n"))
+            return STATUS_UNSUCCESSFUL;
+    }
+    if (skip(WaitForBus(&Bus.Started), "The system does not start the device\n"))
+        return STATUS_UNSUCCESSFUL;
+
+    /* Nothing can be opened before the system has finished its part */
+    KeClearEvent(&Bus.Asked);
+    IoInvalidateDeviceRelations(Bus.Root, BusRelations);
+    if (skip(WaitForBus(&Bus.Asked), "The bus is not asked after the start\n"))
+        return STATUS_UNSUCCESSFUL;
+    Kav.Top = IoGetAttachedDevice(Kav.Pdo);
+    return Bus.StartStatus;
+}
+
 static
 NTSTATUS
 NTAPI
@@ -373,6 +831,8 @@ KavCreateDriver(
         if (skip(NT_SUCCESS(Status) && Pdo != NULL, "There is no plug and play device: 0x%lx\n", Status))
             return FALSE;
     }
+    if (KavUseBus)
+        return OpenBus(Pdo, Entry);
     Kav.Pdo = Pdo;
     Status = IoCreateDriver(NULL, LowerEntry);
     if (skip(NT_SUCCESS(Status), "There is no lower driver: 0x%lx\n", Status))
@@ -380,7 +840,7 @@ KavCreateDriver(
     Status = IoCreateDevice(Kav.Lower, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Kav.LowerDevice);
     if (skip(NT_SUCCESS(Status), "There is no lower device: 0x%lx\n", Status))
         return FALSE;
-    if (skip(IoAttachDeviceToDeviceStack(Kav.LowerDevice, Pdo) != NULL, "The lower device is not attached\n"))
+    if (skip(IoAttachDeviceToDeviceStack(Kav.LowerDevice, Kav.Pdo) != NULL, "The lower device is not attached\n"))
         return FALSE;
     Kav.LowerDevice->Flags |= DO_POWER_PAGABLE;
     Kav.LowerDevice->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -389,8 +849,8 @@ KavCreateDriver(
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (skip(NT_SUCCESS(Status), "There is no driver\n"))
         return FALSE;
-    Kav.AddStatus = Kav.Object->DriverExtension->AddDevice(Kav.Object, Pdo);
-    Kav.Top = IoGetAttachedDevice(Pdo);
+    Kav.AddStatus = Kav.Object->DriverExtension->AddDevice(Kav.Object, Kav.Pdo);
+    Kav.Top = IoGetAttachedDevice(Kav.Pdo);
     ok_eq_hex(Kav.AddStatus, STATUS_SUCCESS);
     return !skip(NT_SUCCESS(Kav.AddStatus) && Kav.Top != Kav.LowerDevice, "There is no device\n");
 }
@@ -423,6 +883,8 @@ KavStartDevice(VOID)
     NTSTATUS Status;
     ULONG i;
 
+    if (KavUseBus)
+        return StartOnBus();
     AskedCount = 0;
     Status = KavSendPnp(IRP_MN_START_DEVICE);
     Kav.Started = NT_SUCCESS(Status);
@@ -434,7 +896,11 @@ KavStartDevice(VOID)
 VOID
 KavDelete(VOID)
 {
-    if (Kav.Top != NULL && Kav.Top != Kav.LowerDevice)
+    if (KavUseBus)
+    {
+        CloseBus();
+    }
+    else if (Kav.Top != NULL && Kav.Top != Kav.LowerDevice)
     {
         ok_eq_hex(KavSendPnp(IRP_MN_REMOVE_DEVICE), STATUS_SUCCESS);
         ok_eq_pointer(IoGetAttachedDevice(Kav.Pdo), Kav.LowerDevice);
@@ -448,6 +914,7 @@ KavDelete(VOID)
     }
     if (Kav.Lower != NULL)
         IoDeleteDriver(Kav.Lower);
+    KavUseBus = FALSE;
     KavOnAdd = NULL;
 }
 
