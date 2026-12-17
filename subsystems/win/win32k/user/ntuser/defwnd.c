@@ -272,7 +272,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
                {
                   // Get original active window.
-                  PWND pwndOrigActive = gpqForeground->spwndActive;
+                  PWND pwndOrigActive = gpqForeground ? gpqForeground->spwndActive : NULL;
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
@@ -282,7 +282,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                   UserDerefObjectCo(pwndPopUP);
 
                   // If the change was made, break out.
-                  if (pwndOrigActive != gpqForeground->spwndActive)
+                  if (pwndOrigActive != (gpqForeground ? gpqForeground->spwndActive : NULL))
                      break;
                }
             }
@@ -737,6 +737,8 @@ IntDefWindowProc(
       case WM_POINTERDOWN:
       case WM_POINTERUPDATE:
       case WM_POINTERUP:
+      case WM_POINTERWHEEL:
+      case WM_POINTERHWHEEL:
       case WM_NCPOINTERDOWN:
       case WM_NCPOINTERUPDATE:
       case WM_NCPOINTERUP:

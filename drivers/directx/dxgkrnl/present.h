@@ -374,7 +374,9 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
      * is metadata a flip brought rather than none. */
     BOOLEAN                         HdrMetadataApplied;
     BOOLEAN                         HdrMetadataFromFlip;
-    NTSTATUS                        MmioFailureStatus;
+    DXGK_FLIP_FAULT_CORE            MmioFault;
+    /* Flips that never reached the screen before a mode set, pinned until a later one does. */
+    LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
     /* Ordered MMIO flips wait for scanout on this drainer, never on the
      * single worker that dispatches and retires every context's work. */

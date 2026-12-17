@@ -4377,7 +4377,7 @@ public:
         SIZE Dot;
         RECT rc;
 
-        if (!Engine || !m_PlasmaStyle ||
+        if (nWindows <= 0 || !Engine || !m_PlasmaStyle ||
             Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
             return;
         Gap = MulDiv(3, Dpi, 96);

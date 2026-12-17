@@ -282,6 +282,20 @@ RestoreDefaultVisualStyle()
 static void
 ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 {
+    PFN_LNT_APPLY_GLOBAL pApplySystem =
+        ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplySystemTheme") : NULL;
+
+    if (pApplySystem)
+    {
+        if (Index == 1)
+            pApplySystem(NULL);
+        else if (Index == 0 || Index - 2 >= (int)Ids.size())
+            pApplySystem(L"");
+        else
+            pApplySystem(Ids[Index - 2].c_str());
+        return;
+    }
+
     PFN_LNT_APPLY_GLOBAL pApply =
         ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
     PFN_LNT_CLEAR pClear = ThemeEngine() ? (PFN_LNT_CLEAR)GetProcAddress(ThemeEngine(), "LntThemeClearSelection") : NULL;
@@ -306,12 +320,15 @@ ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 }
 
 static void
-AddThemeChoice(PageBuilder &page, const ThemeList &Themes)
+AddThemeChoice(PageBuilder &page, ThemeList Themes)
 {
     std::vector<std::wstring> Options, Ids;
     std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
     int Selected = IsThemeActive() ? 0 : 1;
 
+    std::stable_partition(Themes.begin(), Themes.end(), [](const std::pair<std::wstring, std::wstring> &Theme) {
+        return lstrcmpiW(Theme.first.c_str(), L"org.libernt.default") != 0;
+    });
     Options.push_back(Str(IDS_THEME_LIBERNT));
     Options.push_back(Str(IDS_THEME_CLASSIC));
     for (size_t i = 0; i < Themes.size(); i++)

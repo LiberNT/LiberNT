@@ -17,3 +17,8 @@ endif()
 if(ENABLE_LXGPU)
     include(lxgpu.cmake)
 endif()
+
+if(ENABLE_WINUI AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/winui/dxaml")
+    message(FATAL_ERROR "The WinUI 3 source is missing; run scripts/feeds update winui. "
+        "Use -DENABLE_WINUI=OFF to disable it explicitly.")
+endif()

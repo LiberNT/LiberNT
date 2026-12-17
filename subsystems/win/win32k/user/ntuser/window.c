@@ -731,6 +731,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    /* flush the message queue */
    MsqRemoveWindowMessagesFromQueue(Window);
+   CoreMsgWindowDestroyed(Window);
+   DelegateWindowDestroyed(Window);
 
    /* from now on no messages can be sent to this window anymore */
    Window->state |= WNDS_DESTROYED;
@@ -3443,7 +3445,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
     msg.wParam = UserGetMouseButtonsState();
     msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
     msg.pt = gpsi->ptCursor;
-    co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+    co_MsqInsertMouseMessage(&msg, 0, 0, FALSE);
 
    IntNotifyWinEvent(EVENT_OBJECT_DESTROY, Window, OBJID_WINDOW, CHILDID_SELF, 0);
 

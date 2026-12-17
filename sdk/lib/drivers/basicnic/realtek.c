@@ -172,6 +172,27 @@ RtlDisableInterrupts(
     RtlWrite16(Adapter, RTL_REG_ISR, 0xFFFF);
 }
 
+/* After a full receive ring the controller receives again only once that status is acknowledged */
+static
+VOID
+RtlAcknowledgeReceive(
+    _In_ PRTL_ADAPTER Adapter)
+{
+    ULONG Status;
+
+    if (Adapter->ChipFlags & RTL_CHIP_8125)
+    {
+        Status = RtlRead32(Adapter, RTL_REG_ISR_8125) & (RTL_ISR_RX_UNAVAILABLE | RTL_ISR_RX_FIFO_OVERFLOW);
+        if (Status)
+            RtlWrite32(Adapter, RTL_REG_ISR_8125, Status);
+        return;
+    }
+
+    Status = RtlRead16(Adapter, RTL_REG_ISR) & (RTL_ISR_RX_UNAVAILABLE | RTL_ISR_RX_FIFO_OVERFLOW);
+    if (Status)
+        RtlWrite16(Adapter, RTL_REG_ISR, (USHORT)Status);
+}
+
 static
 VOID
 RtlUpdateLink(
@@ -904,6 +925,7 @@ RtlGetRxPacket(
         RtlArmReceive(Adapter, Index);
     }
 
+    RtlAcknowledgeReceive(Adapter);
     if ((Adapter->LinkPoll++ & 0xFF) == 0)
         RtlUpdateLink(Adapter);
 

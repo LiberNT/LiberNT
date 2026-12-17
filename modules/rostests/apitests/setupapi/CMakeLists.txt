@@ -1,6 +1,8 @@
 
 list(APPEND SOURCE
     ClassPropertyAndLog.c
+    CM_Set_DevNode_Registry_Property.c
+    CopyFilesRenameList.c
     AcpiDeviceCapabilities.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
@@ -22,6 +24,7 @@ list(APPEND SOURCE
     DriverFilesNeedReboot.c
     DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
+    DriverPackageIncludes.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
     HalDeviceIds.c
@@ -45,6 +48,7 @@ list(APPEND SOURCE
     ParentIdPrefix.c
     PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciBridgeRestart.c
     PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
@@ -68,6 +72,7 @@ list(APPEND SOURCE
     UsbHubInformation.c
     SwDevice.c
     UsbInterfaceIds.c
+    WineFakeDlls.c
     testlist.c)
 
 add_executable(setupapi_apitest ${SOURCE})

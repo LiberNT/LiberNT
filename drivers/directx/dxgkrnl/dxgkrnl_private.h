@@ -109,6 +109,10 @@ struct _DXGKRNL_CDD_CAPTURE;
 extern NTKERNELAPI PVOID MmSystemRangeStart;
 #endif
 
+NTSYSAPI VOID NTAPI RtlRbInsertNodeEx(_Inout_ PRTL_RB_TREE Tree, _In_opt_ PRTL_BALANCED_NODE Parent,
+                                      _In_ BOOLEAN Right, _Out_ PRTL_BALANCED_NODE Node);
+NTSYSAPI VOID NTAPI RtlRbRemoveNode(_Inout_ PRTL_RB_TREE Tree, _Inout_ PRTL_BALANCED_NODE Node);
+
 /* adapter.c flushes the TLB/store buffer after (re)mapping framebuffer pages
  * using the x86 intrinsics __invlpg/_mm_mfence. Provide ARM64 equivalents:
  * a full system DSB for the fence (cache maintenance completes only at a DSB,
@@ -649,6 +653,13 @@ typedef struct _DXGKRNL_SOURCE_POINTER
     BOOLEAN                     ShapeValid;
 } DXGKRNL_SOURCE_POINTER, *PDXGKRNL_SOURCE_POINTER;
 
+typedef struct _DXGKP_RETIRED_SHADOW_FB
+{
+    struct _DXGKP_RETIRED_SHADOW_FB *Next;
+    PVOID                       Fb;
+    LONG                        MapCount;
+} DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -896,6 +907,9 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ChildConnectionRecordCount;
     DECLSPEC_ALIGN(8) volatile LONG64 ChildEnumerationEpoch;
     volatile LONG               ChildRelationsEnumerated;
+    ULONG                       IntegratedDisplayCount;
+    ULONG                       IntegratedDisplayUids[DXGK_MAX_INTEGRATED_DISPLAYS];
+    UINT                        IntegratedDisplayOrientations[DXGK_MAX_INTEGRATED_DISPLAYS];
 
     /*
      * Runtime segment array (PDXGKRNL_SEGMENT), Pool-allocated with
@@ -1209,7 +1223,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ShadowFbSize;
     BOOLEAN                     ShadowFbPoolOwned;
     volatile LONG               ShadowFbMapCount;
-    PVOID                       RetiredShadowFb;
+    PDXGKP_RETIRED_SHADOW_FB    RetiredShadowFbs;
     HANDLE                      RetiredShadowAllocationHandle;
     D3DKMT_HANDLE               RetiredShadowResourceHandle;
     PVOID                       RetiredShadowAllocationFb;
@@ -1387,6 +1401,8 @@ struct _DXGKRNL_ADAPTER
      * close admission without racing a DIRQL callback. */
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutAddress[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
+    /* Mode sets the miniport accepted for each source. */
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
     /* How the latest v-sync notification on each source identified the flip
      * it latched: by address (DXGK_INTERRUPT_CRTC_VSYNC) or by present id
@@ -1940,6 +1956,18 @@ typedef struct _DXGKRNL_GPUVA_BINDING
     PDXGKVMM_ALLOCATION         BackingAllocation;
 } DXGKRNL_GPUVA_BINDING, *PDXGKRNL_GPUVA_BINDING;
 
+/* Tree n holds the gaps with 4096 << n bytes, but not twice as many, from their first reservation boundary on. */
+#define DXGKRNL_GPUVA_GAP_CLASSES   52
+
+typedef struct _DXGKRNL_GPUVA_GAP
+{
+    RTL_BALANCED_NODE           TreeNode;
+    D3DGPU_VIRTUAL_ADDRESS      Start;
+    D3DGPU_VIRTUAL_ADDRESS      End;
+    ULONG                       Class;
+    BOOLEAN                     Linked;
+} DXGKRNL_GPUVA_GAP, *PDXGKRNL_GPUVA_GAP;
+
 typedef struct _DXGKRNL_GPUVA_RANGE
 {
     /* GPU virtual address of the start of this range. */
@@ -1989,6 +2017,11 @@ typedef struct _DXGKRNL_GPUVA_RANGE
      */
     LIST_ENTRY                  RangeListEntry;
 
+    /* Linkage in DXGKRNL_PROCESS->GpuVaRangeTree while on that list. */
+    RTL_BALANCED_NODE           RangeTreeNode;
+
+    DXGKRNL_GPUVA_GAP           Gap;
+
 } DXGKRNL_GPUVA_RANGE, *PDXGKRNL_GPUVA_RANGE;
 
 /* Pool tag for GPU VA range objects. */
@@ -2000,9 +2033,9 @@ typedef struct _DXGKRNL_GPUVA_RANGE
  * still executing out of it.
  *
  * The pin deliberately does NOT live on DXGKRNL_GPUVA_RANGE.  Every mapping
- * transaction rebuilds the range list from clones (GpuVaCloneList /
+ * transaction rebuilds the ranges it touches from clones (GpuVaCloneSpan /
  * GpuVaReplaceSpan), so a count stored on a range object is silently reset
- * by the next unrelated map, which both loses the protection and makes the
+ * by the next map next to it, which both loses the protection and makes the
  * matching unpin underflow.  Pins are a property of the submission, so they
  * are tracked separately and survive any reshaping of the range list.
  *
@@ -2043,6 +2076,12 @@ typedef struct _DXGKVMM_HOST_APERTURE_RUN
 typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
+
+    LIST_ENTRY                  ChangedListEntry;
+    BOOLEAN                     Changed;
+
+    /* Position in GpuVaPageTableList, which only grows before teardown. */
+    ULONG                       Index;
 
     /* 0 = leaf (maps 4KB pages), PageTableLevelCount-1 = root. */
     ULONG                       Level;
@@ -2242,6 +2281,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPageTableList;
+    LIST_ENTRY                  GpuVaChangedTableList;
+    ULONG                       GpuVaChangedTableCount;
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
@@ -2251,6 +2292,10 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaRangeList;
+    /* The same ranges, indexed by address. */
+    RTL_RB_TREE                 GpuVaRangeTree;
+    DXGKRNL_GPUVA_GAP           GpuVaLowestGap;
+    RTL_RB_TREE                 GpuVaGapTrees[DXGKRNL_GPUVA_GAP_CLASSES];
     /*
      * Live submission pins (DXGKRNL_GPUVA_PIN), unordered.
      * Protected by GpuVaLock.
@@ -3035,6 +3080,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION Allocation,
+    _In_  D3DKMT_HANDLE       DeviceHandle,
     _Out_ PVOID              *OutVa);
 
 VOID
@@ -3091,9 +3137,6 @@ DxgkGpuVaDestroyProcess(
 /*
  * GPU VA range management — core operations.
  */
-NTSTATUS
-DxgkGpuVaPlanReserve(_In_ PDXGKRNL_PROCESS Process, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE ReservationType, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
-
 NTSTATUS
 DxgkGpuVaReserve(
     _In_  PDXGKRNL_PROCESS         Process,

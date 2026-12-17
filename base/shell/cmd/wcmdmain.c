@@ -5275,6 +5275,33 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
     return errorlevel = return_code;
 }
 
+/* Not part of node_execute_with_echo, which recurses for each command of a block: its buffer would fill the stack */
+static DECLSPEC_NOINLINE void node_echo(const CMD_NODE *node)
+{
+    WCHAR buffer[MAXSTRING];
+    struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};
+    struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
+
+    buffer[0] = L'\0';
+#ifdef __REACTOS__
+    BOOL saved_delayed = delayedsubst;
+    BOOL rebuilt;
+
+    delayedsubst = FALSE;
+    rebuilt = rebuild_append_command(&rb, node, rbflags);
+    delayedsubst = saved_delayed;
+    if (rebuilt)
+#else
+    if (rebuild_append_command(&rb, node, rbflags))
+#endif
+    {
+        WCMD_output_asis(L"\r\n");
+        WCMD_show_prompt();
+        WCMD_output_asis(buffer);
+        WCMD_output_asis(L"\r\n");
+    }
+}
+
 static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
 {
     HANDLE saved[3];
@@ -5283,30 +5310,7 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
 
     if (!node) return NO_ERROR;
     if (with_echo && node->do_echo && (node->op != CMD_SINGLE || node->command[0] != L':'))
-    {
-        WCHAR buffer[MAXSTRING];
-        struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};
-        struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
-
-        buffer[0] = L'\0';
-#ifdef __REACTOS__
-        BOOL saved_delayed = delayedsubst;
-        BOOL rebuilt;
-
-        delayedsubst = FALSE;
-        rebuilt = rebuild_append_command(&rb, node, rbflags);
-        delayedsubst = saved_delayed;
-        if (rebuilt)
-#else
-        if (rebuild_append_command(&rb, node, rbflags))
-#endif
-        {
-            WCMD_output_asis(L"\r\n");
-            WCMD_show_prompt();
-            WCMD_output_asis(buffer);
-            WCMD_output_asis(L"\r\n");
-        }
-    }
+        node_echo(node);
     if (!push_std_redirections(node->redirects, saved))
     {
         WCMD_print_error();
