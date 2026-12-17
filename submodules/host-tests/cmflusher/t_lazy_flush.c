@@ -264,11 +264,61 @@ VOID NTAPI CmpLazyFlush(VOID);
 static BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER Due, void *Dpc);
 static BOOLEAN KeCancelTimer(PKTIMER Timer);
 
+typedef unsigned char KIRQL;
+typedef unsigned int KSPIN_LOCK;
+static KSPIN_LOCK *HeldLock;
+static KSPIN_LOCK *ShutdownWaiter;
+static int ShutdownAtPublication;
+static int ShutdownCompleted;
+VOID NTAPI CmpShutdownWorkers(VOID);
+
+static void KeInitializeSpinLock(KSPIN_LOCK *Lock)
+{
+    *Lock = 0;
+}
+
+static void KeAcquireSpinLock(KSPIN_LOCK *Lock, KIRQL *Irql)
+{
+    CHECK(!HeldLock);
+    if (ShutdownWaiter)
+    {
+        CHECK(ShutdownWaiter == Lock);
+        ShutdownWaiter = NULL;
+    }
+    *Irql = KeGetCurrentIrql();
+    HeldLock = Lock;
+}
+
+static void KeReleaseSpinLock(KSPIN_LOCK *Lock, KIRQL Irql)
+{
+    CHECK(HeldLock == Lock && Irql == KeGetCurrentIrql());
+    HeldLock = NULL;
+    if (ShutdownWaiter == Lock)
+    {
+        CmpShutdownWorkers();
+        CHECK(!ShutdownWaiter);
+        ShutdownCompleted++;
+    }
+}
+
 #include "cmflusher.inc"
 
 /* timer glue now that the real routines exist */
 static BOOLEAN KeSetTimer(PKTIMER Timer, LARGE_INTEGER Due, void *Dpc)
 {
+    if (ShutdownAtPublication)
+    {
+        ShutdownAtPublication = 0;
+        if (HeldLock)
+        {
+            ShutdownWaiter = HeldLock;
+        }
+        else
+        {
+            CmpShutdownWorkers();
+            ShutdownCompleted++;
+        }
+    }
     if (Timer == &CmpLazyFlushTimer)
     {
         return KeSetTimer_impl(&LazyTimerState, &LazyTimerDue, &LazyDpcQueued, Due);
@@ -410,6 +460,36 @@ int main(void)
     RunWorkerIfQueued();
     CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
     CHECK(LazyTimerState != TIMER_ARMED);
+
+    Scenario = "shutdown overlaps publication of the busy worker retry";
+    ResetWorld();
+    CmpLazyWorkItemActive = 1;
+    CmpLazyFlush();
+    AdvanceTime(50000000LL);
+    ShutdownCompleted = 0;
+    ShutdownAtPublication = 1;
+    RunLazyDpc();
+    CHECK(ShutdownCompleted == 1 && !CmpFlusherStarted);
+    CHECK(LazyTimerState != TIMER_ARMED);
+    CHECK(!CmpLazyFlushPending && !WorkItemQueued);
+    CHECK(!HeldLock && !ShutdownWaiter);
+
+    Scenario = "shutdown overlaps publication of a delayed enable";
+    ResetWorld();
+    ShutdownCompleted = 0;
+    ShutdownAtPublication = 1;
+    CmSetLazyFlushState(FALSE);
+    CHECK(ShutdownCompleted == 1 && !CmpFlusherStarted);
+    CHECK(EnableTimerState != TIMER_ARMED);
+    CHECK(!HeldLock && !ShutdownWaiter);
+
+    Scenario = "shutdown before queued expiry while worker is idle";
+    ResetWorld();
+    CmpLazyFlush();
+    AdvanceTime(50000000LL);
+    CmpShutdownWorkers();
+    RunLazyDpc();
+    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
 
     Scenario = "shutdown prevents a late busy DPC from rearming";
     ResetWorld();
