@@ -1390,8 +1390,13 @@ USBPORT_FlushClosedEndpointList(
 
 VOID
 NTAPI
-USBPORT_RetryClosedEndpoints(
-  IN PDEVICE_OBJECT FdoDevice);
+USBPORT_ReleaseEndpointLock(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(
+  IN PUSBPORT_ENDPOINT Endpoint);
 
 VOID
 NTAPI
