@@ -176,7 +176,7 @@ HANDLE WINAPI CreateFileW (LPCWSTR			lpFileName,
    if (!NT_SUCCESS(Status))
    {
      WARN("Invalid path\n");
-     SetLastError(Status == STATUS_NAME_TOO_LONG ? ERROR_FILENAME_EXCED_RANGE : ERROR_PATH_NOT_FOUND);
+     SetLastError(Status == STATUS_OBJECT_NAME_INVALID ? ERROR_PATH_NOT_FOUND : RtlNtStatusToDosError(Status));
      return INVALID_HANDLE_VALUE;
    }
 
