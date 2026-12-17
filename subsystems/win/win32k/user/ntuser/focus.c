@@ -1423,14 +1423,24 @@ IntUserSetActiveWindow(
 BOOL FASTCALL
 co_IntMouseActivateWindow(PWND Wnd)
 {
+   PPROCESSINFO ppiLock = NULL;
+   BOOL Ret;
+
    TRACE("Mouse Active\n");
    ASSERT(UserIsEnteredExclusive());
    if (Wnd && (Wnd->ExStyle & WS_EX_NOACTIVATE))
       return TRUE;
    /* Clicking a background window releases LockSetForegroundWindow */
    if (!gpqForeground || Wnd != gpqForeground->spwndActive)
+   {
+      ppiLock = gppiLockSFW;
       gppiLockSFW = NULL;
-   return co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
+   }
+   Ret = co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
+   ASSERT(UserIsEnteredExclusive());
+   if (ppiLock && !gppiLockSFW && (!gpqForeground || gpqForeground->spwndActive != Wnd))
+      gppiLockSFW = ppiLock;
+   return Ret;
 }
 
 BOOL FASTCALL

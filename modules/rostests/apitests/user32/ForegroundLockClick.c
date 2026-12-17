@@ -20,6 +20,9 @@
 
 static BOOL ParentClicked;
 static BOOL ControlClicked;
+static BOOL OtherClicked;
+static BOOL ActivationVetoed;
+static HWND OtherWindow;
 static ULONG ChildResult;
 static HWND ChildWindow;
 static POINT StartPoint;
@@ -31,7 +34,9 @@ static POINT InputMissedAt;
 static LRESULT CALLBACK
 ParentProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    if (Message == WM_LBUTTONUP && (GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CHILD))
+    if (Message == WM_LBUTTONUP && hWnd == OtherWindow)
+        OtherClicked = TRUE;
+    else if (Message == WM_LBUTTONUP && (GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CHILD))
         ControlClicked = TRUE;
     else if (Message == WM_LBUTTONUP)
         ParentClicked = TRUE;
@@ -140,6 +145,17 @@ MouseHookProc(int Code, WPARAM wParam, LPARAM lParam)
     return CallNextHookEx(NULL, Code, wParam, lParam);
 }
 
+static LRESULT CALLBACK
+VetoHookProc(int Code, WPARAM wParam, LPARAM lParam)
+{
+    if (Code == HCBT_ACTIVATE && (HWND)wParam == OtherWindow)
+    {
+        ActivationVetoed = TRUE;
+        return 1;
+    }
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
 static BOOL
 TargetReachable(HWND Target, POINT Point, POINT Last)
 {
@@ -220,8 +236,8 @@ START_TEST(ForegroundLockClick)
     POINT Cursor, Center, Last;
     char **Arguments;
     HWND hWnd = NULL, Control, Target;
-    POINT ParentPoint = { 150, 160 }, ControlPoint = { 90, 130 };
-    HHOOK Hook = NULL;
+    POINT ParentPoint = { 150, 160 }, ControlPoint = { 90, 130 }, OtherPoint = { 335, 160 };
+    HHOOK Hook = NULL, VetoHook = NULL;
     DWORD Result, Wait, Length;
     BOOL HaveCursor, Locked = FALSE, Unlocked, Delivered = FALSE;
     HRESULT hr;
@@ -252,6 +268,13 @@ START_TEST(ForegroundLockClick)
     ok(Control != NULL, "CreateWindowExW for the control failed: %lu\n", GetLastError());
     if (!Control)
         goto Cleanup;
+    OtherWindow = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"ForegroundLockClick other", WS_POPUP,
+                                  270, 100, 130, 120, NULL, NULL, Class.hInstance, NULL);
+    ok(OtherWindow != NULL, "CreateWindowExW for the other window failed: %lu\n", GetLastError());
+    if (!OtherWindow)
+        goto Cleanup;
+    ShowWindow(OtherWindow, SW_SHOWNOACTIVATE);
+    UpdateWindow(OtherWindow);
     UpdateWindow(hWnd);
     Hook = SetWindowsHookExW(WH_MOUSE_LL, MouseHookProc, Class.hInstance, 0);
     ok(Hook != NULL, "SetWindowsHookExW failed: %lu\n", GetLastError());
@@ -276,6 +299,25 @@ START_TEST(ForegroundLockClick)
     ok(Unlocked, "The lock was lost on a click inside the foreground window: %lu\n", GetLastError());
     Locked = LockSetForegroundWindow(LSFW_LOCK);
     ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed again: %lu\n", GetLastError());
+    if (!Locked)
+        goto Cleanup;
+
+    VetoHook = SetWindowsHookExW(WH_CBT, VetoHookProc, NULL, GetCurrentThreadId());
+    ok(VetoHook != NULL, "SetWindowsHookExW for WH_CBT failed: %lu\n", GetLastError());
+    if (!VetoHook)
+        goto Cleanup;
+    if (!ClickWindow(OtherWindow, OtherPoint, &OtherClicked))
+        goto Cleanup;
+    UnhookWindowsHookEx(VetoHook);
+    VetoHook = NULL;
+    ok(ActivationVetoed, "The click on the background window did not try to activate it\n");
+    ok(GetForegroundWindow() == hWnd, "A vetoed activation changed the foreground window %p to %p\n", hWnd,
+       GetForegroundWindow());
+    SetLastError(0xdeadbeef);
+    Unlocked = LockSetForegroundWindow(LSFW_UNLOCK);
+    ok(Unlocked, "The lock was lost on a click whose activation was vetoed: %lu\n", GetLastError());
+    Locked = LockSetForegroundWindow(LSFW_LOCK);
+    ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed after the vetoed click: %lu\n", GetLastError());
     if (!Locked)
         goto Cleanup;
 
@@ -353,8 +395,12 @@ Cleanup:
         CloseHandle(Ready);
     if (Locked)
         LockSetForegroundWindow(LSFW_UNLOCK);
+    if (VetoHook)
+        UnhookWindowsHookEx(VetoHook);
     if (Hook)
         UnhookWindowsHookEx(Hook);
+    if (OtherWindow)
+        DestroyWindow(OtherWindow);
     if (hWnd)
         DestroyWindow(hWnd);
     if (HaveCursor)
