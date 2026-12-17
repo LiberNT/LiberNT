@@ -227,6 +227,7 @@ FsFilterAllocateCompletionStack(
     PDEVICE_OBJECT Base = IoGetBaseFileSystemDeviceObject(FileObject);
     PDEVICE_OBJECT Device = IoGetRelatedDeviceObject(FileObject);
     ULONG Depth = FsFilterStackDepth(Device, Base);
+    BOOLEAN Truncated = FALSE;
     ULONG Index = 0;
 
     Stack->Allocation = NULL;
@@ -253,8 +254,9 @@ FsFilterAllocateCompletionStack(
         }
         else
         {
-            /* FIXME: with the pool empty only the lowest filters are told, because the device stack does not fit the inline room */
-            Depth = FSRTL_FILTER_INLINE_DEVICES;
+            /* FIXME: with the pool empty the filters below the inline room are not told */
+            Depth = FSRTL_FILTER_INLINE_DEVICES - 1;
+            Truncated = TRUE;
         }
     }
 
@@ -267,6 +269,7 @@ FsFilterAllocateCompletionStack(
         Device = IoGetDevObjExtension(Device)->AttachedTo;
     }
 
+    if (Truncated && (Base != NULL)) Stack->Devices[Index++] = Base;
     Stack->DeviceCount = Index;
 }
 
