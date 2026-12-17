@@ -1649,7 +1649,8 @@ SffdiskPnp(
                 }
                 else
                 {
-                    Status = RestoreStatus;
+                    DPRINT1("SffdiskPnp: failed to reopen interface after cancelled remove (0x%08lx)\n",
+                            RestoreStatus);
                 }
             }
 

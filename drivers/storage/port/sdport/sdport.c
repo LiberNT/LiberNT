@@ -367,6 +367,7 @@ SdPortAddDevice(
     FdoExtension->DeviceState = SdPortDeviceStateNotStarted;
 
     IoInitializeRemoveLock(&FdoExtension->RemoveLock, SDPORT_TAG_FDO, 0, 0);
+    ExInitializeRundownProtection(&FdoExtension->MiniportRundown);
 
     /* Copy the miniport callbacks */
     RtlCopyMemory(&FdoExtension->MiniportInitData,
@@ -602,7 +603,7 @@ SdPortDispatchPnp(
             return Status;
 
         case IRP_MN_QUERY_PNP_DEVICE_STATE:
-            if (FdoExtension->PowerUpFailed)
+            if (InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
             {
                 Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -739,6 +740,12 @@ SdPortPnpStartDevice(
         DPRINT1("SdPortPnpStartDevice: No memory resource found\n");
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
         goto Cleanup;
+    }
+
+    if (InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
+    {
+        ExReInitializeRundownProtection(&FdoExtension->MiniportRundown);
+        InterlockedExchange(&FdoExtension->PowerUpFailed, 0);
     }
 
     /* Call the miniport Initialize callback */
@@ -1235,7 +1242,8 @@ SdPortInterruptService(
 
     UNREFERENCED_PARAMETER(Interrupt);
 
-    if (FdoExtension->DeviceState != SdPortDeviceStateStarted)
+    if (FdoExtension->DeviceState != SdPortDeviceStateStarted ||
+        InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
     {
         return FALSE;
     }
@@ -1435,7 +1443,8 @@ SdPortCompleteSlotRequest(
 
         Routine(FdoExtension, Request, Ctx);
 
-        if (Next != NULL)
+        /* A request that can no longer be issued stays active for SdPortFailPowerUp */
+        if (Next != NULL && ExAcquireRundownProtection(&FdoExtension->MiniportRundown))
         {
             SlotExtension->CurrentRequest = Next;
             SlotExtension->RequestHasData =
@@ -1465,6 +1474,7 @@ SdPortCompleteSlotRequest(
                     NextRoutine(FdoExtension, Next, NextCtx);
                 }
             }
+            ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
         }
     }
 }
@@ -1528,7 +1538,8 @@ SdPortInterruptDpc(
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    if (FdoExtension == NULL || FdoExtension->SlotCount == 0)
+    if (FdoExtension == NULL || FdoExtension->SlotCount == 0 ||
+        InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) != 0)
     {
         return;
     }
@@ -1745,6 +1756,11 @@ SdPortCardChangeWorker(
         {
             SlotExtension = &FdoExtension->Slots[Index];
 
+            if (!ExAcquireRundownProtection(&FdoExtension->MiniportRundown))
+            {
+                break;
+            }
+
             if (FdoExtension->MiniportInitData.GetCardDetectState != NULL)
             {
                 CardPresent = FdoExtension->MiniportInitData.GetCardDetectState(
@@ -1780,6 +1796,7 @@ SdPortCardChangeWorker(
                 RtlZeroMemory(&SlotExtension->Csd, sizeof(SD_CSD));
                 RtlZeroMemory(&SlotExtension->Scr, sizeof(SD_SCR));
             }
+            ExReleaseRundownProtection(&FdoExtension->MiniportRundown);
         }
 
         if (InterlockedCompareExchange(&FdoExtension->CardChangePending, 0, 0) != 0)
@@ -1801,6 +1818,78 @@ SdPortCardChangeWorker(
     }
 
     IoReleaseRemoveLock(&FdoExtension->RemoveLock, FdoExtension->CardChangeWorkItem);
+}
+
+/**
+ * @brief Close a controller whose context could not be restored.
+ *
+ * Keeps the interrupt and every request away from the miniport until PnP starts
+ * the controller again, completes the requests it still holds, and reports the
+ * failure to PnP.
+ *
+ * @param[in] FdoExtension  Pointer to the FDO device extension.
+ */
+static
+VOID
+SdPortFailPowerUp(
+    _In_ PSDPORT_FDO_EXTENSION FdoExtension)
+{
+    KIRQL OldIrql = PASSIVE_LEVEL;
+    UCHAR Index;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (FdoExtension->InterruptConnected)
+    {
+        OldIrql = KeAcquireInterruptSpinLock(FdoExtension->InterruptObject);
+    }
+    InterlockedExchange(&FdoExtension->PowerUpFailed, 1);
+    if (FdoExtension->InterruptConnected)
+    {
+        KeReleaseInterruptSpinLock(FdoExtension->InterruptObject, OldIrql);
+    }
+
+    for (Index = 0; Index < FdoExtension->SlotCount; Index++)
+    {
+        FdoExtension->Slots[Index].RequestStatus = STATUS_DEVICE_NOT_READY;
+        KeSetEvent(&FdoExtension->Slots[Index].RequestEvent, IO_NO_INCREMENT, FALSE);
+    }
+    ExWaitForRundownProtectionRelease(&FdoExtension->MiniportRundown);
+    ExRundownCompleted(&FdoExtension->MiniportRundown);
+    KeFlushQueuedDpcs();
+
+    for (Index = 0; Index < FdoExtension->SlotCount; Index++)
+    {
+        PSDPORT_SLOT_EXTENSION SlotExtension = &FdoExtension->Slots[Index];
+
+        for (;;)
+        {
+            PSDPORT_REQUEST Request;
+
+            KeAcquireSpinLock(&SlotExtension->RequestLock, &OldIrql);
+            Request = SlotExtension->ActiveRequest;
+            SlotExtension->ActiveRequest = NULL;
+            if (Request == NULL && !IsListEmpty(&SlotExtension->PendingRequests))
+            {
+                Request = CONTAINING_RECORD(RemoveHeadList(&SlotExtension->PendingRequests),
+                                            SDPORT_REQUEST,
+                                            QueueLink);
+            }
+            SlotExtension->CurrentRequest = NULL;
+            SlotExtension->RequestHasData = FALSE;
+            SlotExtension->State = SdPortRequestStateIdle;
+            KeReleaseSpinLock(&SlotExtension->RequestLock, OldIrql);
+            if (Request == NULL)
+            {
+                break;
+            }
+
+            Request->Status = STATUS_DEVICE_NOT_READY;
+            Request->CompletionRoutine(FdoExtension, Request, Request->CompletionContext);
+        }
+    }
+
+    IoInvalidateDeviceState(FdoExtension->PhysicalDeviceObject);
 }
 
 /**
@@ -1845,7 +1934,8 @@ SdPortDispatchPower(
     {
         case IRP_MN_SET_POWER:
         {
-            if (IrpStack->Parameters.Power.Type == DevicePowerState)
+            if (IrpStack->Parameters.Power.Type == DevicePowerState &&
+                InterlockedCompareExchange(&FdoExtension->PowerUpFailed, 0, 0) == 0)
             {
                 DEVICE_POWER_STATE PowerState =
                     IrpStack->Parameters.Power.State.DeviceState;
@@ -1872,8 +1962,7 @@ SdPortDispatchPower(
                     if (!NT_SUCCESS(RestoreStatus))
                     {
                         DPRINT1("SdPortDispatchPower: RestoreContext failed 0x%08lx\n", RestoreStatus);
-                        FdoExtension->PowerUpFailed = TRUE;
-                        IoInvalidateDeviceState(FdoExtension->PhysicalDeviceObject);
+                        SdPortFailPowerUp(FdoExtension);
                     }
                 }
 

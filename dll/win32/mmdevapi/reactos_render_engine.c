@@ -25,7 +25,7 @@
 #endif
 
 #define RENDER_REGION_MAGIC 0x52415352 /* RSAR */
-#define RENDER_REGION_VERSION 3
+#define RENDER_REGION_VERSION 4
 #define RENDER_CLIENT_CAPACITY 16
 #define RENDER_RING_FRAMES 8192
 #define RENDER_MAX_FRAME_SIZE 32
@@ -34,6 +34,7 @@
 #define RENDER_OWNER_RETRY_MS 100
 #define RENDER_PREEMPT_TIMEOUT_MS 2000
 #define RENDER_PREEMPT_POLL_MS 5
+#define RENDER_CLOCK_READ_ATTEMPTS 64
 
 struct shared_render_slot
 {
@@ -47,6 +48,7 @@ struct shared_render_slot
     UINT32 write_frame;
     UINT32 queued_frames;
     UINT32 pending_frames;
+    LONG clock_sequence;
     UINT64 position;
     UINT64 qpc_time;
     BYTE data[RENDER_RING_FRAMES * RENDER_MAX_FRAME_SIZE];
@@ -280,6 +282,40 @@ static void
 clear_slot(struct shared_render_slot *slot)
 {
     ZeroMemory(slot, sizeof(*slot));
+}
+
+static void
+begin_clock_update_locked(struct shared_render_slot *slot)
+{
+    if (!(InterlockedCompareExchange(&slot->clock_sequence, 0, 0) & 1))
+        InterlockedIncrement(&slot->clock_sequence);
+}
+
+static void
+end_clock_update_locked(struct shared_render_slot *slot)
+{
+    InterlockedIncrement(&slot->clock_sequence);
+}
+
+static BOOL
+read_client_clock(struct shared_render_slot *slot, UINT64 *position, UINT64 *qpc_time)
+{
+    UINT32 attempt;
+
+    for (attempt = 0; attempt < RENDER_CLOCK_READ_ATTEMPTS; ++attempt)
+    {
+        LONG sequence = InterlockedCompareExchange(&slot->clock_sequence, 0, 0);
+
+        if (!(sequence & 1))
+        {
+            *position = slot->position;
+            *qpc_time = slot->qpc_time;
+            if (InterlockedCompareExchange(&slot->clock_sequence, 0, 0) == sequence)
+                return TRUE;
+        }
+        YieldProcessor();
+    }
+    return FALSE;
 }
 
 static void
@@ -718,8 +754,10 @@ retire_completed_chunks(struct local_render_endpoint *endpoint)
 
             slot->pending_frames = slot->pending_frames > client_advance ?
                                        slot->pending_frames - client_advance : 0;
+            begin_clock_update_locked(slot);
             slot->position += client_advance;
             slot->qpc_time = completed_qpc;
+            end_clock_update_locked(slot);
         }
 
         chunk->played_frames = new_played;
@@ -1467,8 +1505,10 @@ reactos_shared_render_reset(struct reactos_shared_render_client *client)
     slot->write_frame = 0;
     slot->queued_frames = 0;
     slot->pending_frames = 0;
+    begin_clock_update_locked(slot);
     slot->position = 0;
     slot->qpc_time = query_performance_time_100ns();
+    end_clock_update_locked(slot);
     if (!++client->endpoint->region->token_seed)
         ++client->endpoint->region->token_seed;
     slot->token = client->endpoint->region->token_seed;
@@ -1526,18 +1566,15 @@ reactos_shared_render_get_padding(struct reactos_shared_render_client *client, U
 {
     struct shared_render_slot *slot;
 
-    if (!client || !padding || !lock_endpoint(client->endpoint))
+    if (!client || !padding)
         return E_INVALIDARG;
+    /* Client queries never take the endpoint lock: the real-time mixer waits on it. */
     slot = find_client_slot_locked(client);
     if (!slot || client_preempted_locked(client))
-    {
-        unlock_endpoint(client->endpoint);
         return AUDCLNT_E_DEVICE_INVALIDATED;
-    }
     /* Padding is unread data in the client buffer. Frames already copied to
      * the transport remain pending for the clock, but no longer occupy it. */
-    *padding = slot->queued_frames;
-    unlock_endpoint(client->endpoint);
+    *padding = (UINT32)InterlockedCompareExchange((LONG *)&slot->queued_frames, 0, 0);
     return S_OK;
 }
 
@@ -1545,19 +1582,30 @@ HRESULT
 reactos_shared_render_get_position(struct reactos_shared_render_client *client, UINT64 *position, UINT64 *qpc_time)
 {
     struct shared_render_slot *slot;
+    UINT64 clock_position, clock_time;
 
-    if (!client || !position || !lock_endpoint(client->endpoint))
+    if (!client || !position)
         return E_INVALIDARG;
     slot = find_client_slot_locked(client);
     if (!slot || client_preempted_locked(client))
-    {
-        unlock_endpoint(client->endpoint);
         return AUDCLNT_E_DEVICE_INVALIDATED;
+    if (!read_client_clock(slot, &clock_position, &clock_time))
+    {
+        if (!lock_endpoint(client->endpoint))
+            return E_INVALIDARG;
+        slot = find_client_slot_locked(client);
+        if (!slot || client_preempted_locked(client))
+        {
+            unlock_endpoint(client->endpoint);
+            return AUDCLNT_E_DEVICE_INVALIDATED;
+        }
+        clock_position = slot->position;
+        clock_time = slot->qpc_time;
+        unlock_endpoint(client->endpoint);
     }
-    *position = slot->position;
+    *position = clock_position;
     if (qpc_time)
-        *qpc_time = slot->qpc_time ? slot->qpc_time : query_performance_time_100ns();
-    unlock_endpoint(client->endpoint);
+        *qpc_time = clock_time ? clock_time : query_performance_time_100ns();
     return S_OK;
 }
 
