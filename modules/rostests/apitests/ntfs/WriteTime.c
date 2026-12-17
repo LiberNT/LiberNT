@@ -159,10 +159,15 @@ START_TEST(WriteTime)
 {
     SYSTEMTIME Time = { 2020, 5, 0, 17, 12, 30, 0, 0 };
     WCHAR Temp[MAX_PATH];
+    DWORD Length;
     ULONG Index;
+    BOOL Created;
 
-    GetTempPathW(ARRAYSIZE(Temp), Temp);
-    GetTempFileNameW(Temp, L"wtm", 0, Path);
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    Created = Length != 0 && Length < ARRAYSIZE(Temp) && GetTempFileNameW(Temp, L"wtm", 0, Path) != 0;
+    ok(Created, "no test file, length %lu, error %lu\n", Length, GetLastError());
+    if (!Created)
+        return;
     SystemTimeToFileTime(&Time, &Old);
     for (Index = 0; Index < ARRAYSIZE(Sizes); ++Index)
         TestSize(Sizes[Index]);
