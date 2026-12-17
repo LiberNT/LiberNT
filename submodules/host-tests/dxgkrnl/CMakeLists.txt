@@ -36,3 +36,4 @@ host_c_test(NAME dxgkrnl.render_only_boot_screen SOURCE t_render_only_boot_scree
 host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_up_failure SOURCE t_power_up_failure.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.power_down_failure SOURCE t_power_down_failure.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.dependent_engine_reset SOURCE t_dependent_engine_reset.c COMPONENT dxgkrnl)

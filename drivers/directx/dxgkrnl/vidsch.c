@@ -5093,7 +5093,15 @@ VidSchKickEngines(
     VidSchpReleaseCall(Adapter);
 }
 
-#define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 100
+#define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 500
+
+static NTSTATUS
+VidSchpResetEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG            EngineOrdinal,
+    _In_ BOOLEAN          EndTdrDdiDeadline,
+    _Out_opt_ PBOOLEAN    PagingAborted,
+    _In_ BOOLEAN          ResetDependents);
 
 /* Windows 11 stops the engines the driver ties to the one being reset, and
  * resets the adapter instead when the driver cannot name them. */
@@ -5101,12 +5109,22 @@ static NTSTATUS
 VidSchpPrepareToResetEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PVIDSCH_CONTEXT Ctx,
-    _In_ ULONG NodeOrdinal)
+    _In_ ULONG NodeOrdinal,
+    _Out_ PBOOLEAN PagingAborted)
 {
     DXGKARG_QUERYDEPENDENTENGINEGROUP Query;
+    ULONG PreemptionFenceIds[64];
     ULONGLONG Nodes;
+    ULONGLONG ResetNodes = 0;
+    ULONGLONG Deadline;
     ULONG Node;
     NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Ctx != NULL);
+    ASSERT(NodeOrdinal < Ctx->EngineCount);
+    ASSERT(PagingAborted != NULL);
+    *PagingAborted = FALSE;
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiQueryDependentEngineGroup) == NULL)
         return STATUS_SUCCESS;
@@ -5122,16 +5140,45 @@ VidSchpPrepareToResetEngine(
         return Status;
 
     Nodes = VidSchPolicyDependentNodes(Query.DependentNodeOrdinalMask, NodeOrdinal, Ctx->EngineCount);
-    for (Node = 0; Nodes != 0; ++Node, Nodes >>= 1)
+    RtlZeroMemory(PreemptionFenceIds, sizeof(PreemptionFenceIds));
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
     {
-        ULONG PreemptionFenceId = 0;
-
-        if ((Nodes & 1) != 0 &&
-            NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceId)) &&
-            PreemptionFenceId != 0)
+        if ((Nodes & (1ULL << Node)) != 0 &&
+            NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceIds[Node])) &&
+            PreemptionFenceIds[Node] != 0)
         {
-            (VOID)VidSchWaitForPreemption(Adapter, Node, 0, PreemptionFenceId, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS);
+            ResetNodes |= 1ULL << Node;
         }
+    }
+
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS * 10000;
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
+    {
+        ULONGLONG Now;
+        ULONG RemainingMs;
+
+        if ((ResetNodes & (1ULL << Node)) == 0)
+            continue;
+        Now = KeQueryInterruptTime();
+        RemainingMs = Now < Deadline ? (ULONG)((Deadline - Now + 9999) / 10000) : 0;
+        if (VidSchWaitForPreemption(Adapter, Node, 0, PreemptionFenceIds[Node], RemainingMs) == STATUS_SUCCESS)
+            ResetNodes &= ~(1ULL << Node);
+    }
+
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
+    {
+        BOOLEAN DependentPagingAborted = FALSE;
+
+        if ((ResetNodes & (1ULL << Node)) == 0)
+            continue;
+        ASSERT(Node != NodeOrdinal);
+        DXGKRNL_ERR("VidSch: engine %lu did not preempt within %u ms; resetting it with engine %lu\n",
+                    Node, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS, NodeOrdinal);
+        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE);
+        if (DependentPagingAborted)
+            *PagingAborted = TRUE;
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
     return STATUS_SUCCESS;
 }
@@ -5143,7 +5190,19 @@ VidSchResetEngine(
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted)
 {
+    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE);
+}
+
+static NTSTATUS
+VidSchpResetEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG            EngineOrdinal,
+    _In_ BOOLEAN          EndTdrDdiDeadline,
+    _Out_opt_ PBOOLEAN    PagingAborted,
+    _In_ BOOLEAN          ResetDependents)
+{
     PVIDSCH_CONTEXT Ctx;
+    BOOLEAN DependentPagingAborted = FALSE;
     PVIDSCH_ENGINE Engine;
     DXGKARG_RESETENGINE ResetArgs;
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched;
@@ -5189,7 +5248,9 @@ VidSchResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
-    Status = VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal);
+    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted) : STATUS_SUCCESS;
+    if (DependentPagingAborted && PagingAborted != NULL)
+        *PagingAborted = TRUE;
     if (!NT_SUCCESS(Status))
     {
         if (EndTdrDdiDeadline)
@@ -5332,6 +5393,8 @@ VidSchResetEngine(
 
             InitializeListHead(Entry);
         }
+        InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
+        InterlockedExchange(&Engine->PreemptionDdiState, 0);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     }
 
