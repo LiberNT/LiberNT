@@ -408,7 +408,8 @@ static BOOL CacheEvict(RDP_GFX *gfx)
 static BOOL CacheStore(RDP_GFX *gfx, UINT64 key, const GFX_TILE *tile)
 {
     RDPGFX_SURFACE_TO_CACHE_PDU store = {0};
-    UINT32 bytes = (UINT32)tile->Width * tile->Height * 4;
+    /* The Windows client can exhaust its cache before the visible pixels of edge tiles reach the limit. */
+    const UINT32 bytes = GFX_TILE_SIZE * GFX_TILE_SIZE * 4;
     UINT16 slot, *bucket;
     GFX_CACHE_ENTRY *entry;
     while (gfx->Oldest && (gfx->CacheBytes + bytes > gfx->CacheLimit || (!gfx->FreeCount && gfx->NextFreeSlot > gfx->CacheSlots)))
