@@ -531,3 +531,10 @@ Used Version: FreeBSD 3fd55be (2026-12-15), sys/dev/sound/pci/hda: hdaa.c, hdaa.
 License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
 URL: https://cgit.freebsd.org/src/tree/sys/dev/sound/pci/hda
 Modifications: none; the files are copied unchanged. drivers/wdm/audio/drivers/hdaudio/compat provides the FreeBSD kernel interfaces they use, hdacodec.c runs them on one audio function group, and hdacodec_level.c (BSD-2-Clause) sets a level in quarter decibels the way hdaa_audio_ctl_dev_volume does
+
+Title: Fluent UI System Icons
+Path: media/fonts/segmdl2.ttf
+Used Version: git commit b9d852d0c2
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/fluentui-system-icons
+Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them

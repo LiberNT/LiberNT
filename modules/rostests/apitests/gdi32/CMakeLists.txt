@@ -98,6 +98,7 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    SymbolFont.c
     TextTransform.c
     TypoMetrics.c)
 
