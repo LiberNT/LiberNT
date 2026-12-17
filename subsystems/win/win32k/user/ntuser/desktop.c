@@ -1735,6 +1735,31 @@ UserGetDesktopDC(ULONG DcType, BOOL bAltDc, BOOL ValidatehWnd)
     return DesktopHDC;
 }
 
+/* Only what paints the desktop picture: the desktop window, or the window of the shell that covers it */
+VOID APIENTRY
+UserRedrawDesktopPicture(VOID)
+{
+    PWND Window = UserGetInputDesktopWindow();
+    PWND Shell;
+    PREGION Rgn;
+
+    if (!Window)
+        return;
+
+    Shell = Window->head.rpdesk->pDeskInfo->hShellWindow ?
+            UserGetWindowObject(Window->head.rpdesk->pDeskInfo->hShellWindow) : NULL;
+    if (Shell)
+        Window = Shell;
+
+    Rgn = IntSysCreateRectpRgnIndirect(&Window->rcWindow);
+    if (!Rgn)
+        return;
+
+    IntInvalidateWindows(Window, Rgn,
+                         RDW_ERASE | RDW_INVALIDATE | (Shell ? RDW_ALLCHILDREN : RDW_NOCHILDREN));
+    REGION_Delete(Rgn);
+}
+
 VOID APIENTRY
 UserRedrawDesktop(VOID)
 {
@@ -2521,7 +2546,6 @@ IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
      * Display the system version on the desktop background
      */
 #ifdef REMOTE_ASSISTANCE
-    /* TODO: a key that appears after the desktop was painted shows at the next paint, nothing asks for one */
     if (!*s_wszAssistance && KD_DEBUGGER_ENABLED)
         IntQueryNetworkAssistanceKey(s_wszAssistance, ARRAYSIZE(s_wszAssistance));
 #endif
@@ -2536,7 +2560,7 @@ IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
         static WCHAR wszzVersion[1024] = L"\0";
 
         /* Only used in normal mode */
-        static POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
+        POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
         INT i = 0;
         SIZE_T len;
 
@@ -2608,27 +2632,27 @@ IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
             Status = GetSystemVersionString(wszzVersion,
                                             ARRAYSIZE(wszzVersion),
                                             InSafeMode);
-            if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
-            {
-                PWCHAR pstr = wszzVersion;
-                for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
-                {
-                    VerStrs[i].n = lstrlenW(pstr);
-                    VerStrs[i].lpstr = pstr;
-                    pstr += (VerStrs[i].n + 1);
-                }
-#ifdef REMOTE_ASSISTANCE
-                if (*s_wszAssistance)
-                {
-                    VerStrs[i].n = lstrlenW(s_wszAssistance);
-                    VerStrs[i].lpstr = s_wszAssistance;
-                }
-#endif
-            }
         }
         else
         {
             Status = STATUS_SUCCESS;
+        }
+        if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
+        {
+            PWCHAR pstr = wszzVersion;
+            for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
+            {
+                VerStrs[i].n = lstrlenW(pstr);
+                VerStrs[i].lpstr = pstr;
+                pstr += (VerStrs[i].n + 1);
+            }
+#ifdef REMOTE_ASSISTANCE
+            if (*s_wszAssistance)
+            {
+                VerStrs[i].n = lstrlenW(s_wszAssistance);
+                VerStrs[i].lpstr = s_wszAssistance;
+            }
+#endif
         }
         if (NT_SUCCESS(Status) && *wszzVersion)
         {

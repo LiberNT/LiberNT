@@ -300,6 +300,10 @@ typedef struct _XHCI_EXTENSION {
   UCHAR DebugNextSpeed[KD_USB_SHARE_MAX_SLOTS];
   ULONG DebugHubRoute[KD_USB_SHARE_MAX_SLOTS];
   volatile LONG DebugPortChange[KD_USB_SHARE_MAX_SLOTS];
+  PCALLBACK_OBJECT DebugOffer;
+  volatile LONG DebugOfferPort;
+  BOOLEAN DebugPortEmptied[XHCI_MAX_PORTS + 1];
+  WORK_QUEUE_ITEM DebugOfferItem;
   XHCI_COMMAND_CONTEXT FrozenCommand;
 } XHCI_EXTENSION, *PXHCI_EXTENSION;
 
