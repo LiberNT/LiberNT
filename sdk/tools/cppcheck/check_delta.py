@@ -73,7 +73,7 @@ def commands(build, database, names):
     return selected
 
 
-def analyze(name, contents, entry, flags, record_resets=False):
+def analyze(name, contents, entry, flags, record_resets=False, timeout=None):
     source = Path(name)
     with tempfile.TemporaryDirectory(prefix="libernt-check-") as directory:
         tmp = Path(directory).resolve()
@@ -85,7 +85,7 @@ def analyze(name, contents, entry, flags, record_resets=False):
             "cppcheck", "--project=" + str(project), "--dump", "--xml", "--quiet",
             "--platform=win64", "--max-configs=1", "--typedef-max-time=1", "--library=" + str(HERE / "libernt.cfg"),
             "-I" + str(source.resolve().parent), *DEFINES, *flags,
-        ], check=False, capture_output=True)
+        ], check=False, capture_output=True, timeout=timeout)
         if result.returncode:
             raise RuntimeError((result.stdout + result.stderr).decode(errors="replace")[:1000])
         errors = ET.fromstring(result.stderr).find("errors")
@@ -109,19 +109,19 @@ def analyze(name, contents, entry, flags, record_resets=False):
         return sorted(findings)
 
 
-def new_findings(name, old, ancestor, entry, worktree, flags):
+def new_findings(name, old, ancestor, entry, worktree, flags, timeout=None):
     contents = Path(name).read_bytes() if worktree else git("show", "HEAD:" + name)
     previous = git("show", ancestor + ":" + old) if old else b""
     if previous == contents:
         return
-    results = analyze(name, contents, entry, flags, record_resets=True)
+    results = analyze(name, contents, entry, flags, record_resets=True, timeout=timeout)
     current = [f for f in results if f[2] != "outputReset"]
     if not current:
         return
     baseline = Counter()
     resets = Counter()
     if previous:
-        for finding in analyze(name, previous, entry, flags, record_resets=True):
+        for finding in analyze(name, previous, entry, flags, record_resets=True, timeout=timeout):
             if finding[2] == "outputReset":
                 resets[finding[3:]] += 1
                 continue
@@ -143,6 +143,8 @@ def main():
     parser.add_argument("--base", default="upstream/master", help="local target ref (default upstream/master)")
     parser.add_argument("--advisories", action="store_true", help="also show lower-confidence cleanup warnings")
     parser.add_argument("--worktree", action="store_true", help="include tracked local edits")
+    parser.add_argument("--timeout", type=float, default=120,
+                        help="cppcheck analysis limit per file in seconds (default 120)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--build-dir", type=Path, help="amd64 Ninja build (default output-Clang-amd64-debug)")
     group.add_argument("--compdb", type=Path, help="existing compile_commands.json for this checkout")
@@ -168,11 +170,14 @@ def main():
             if name not in entries:
                 raise RuntimeError("no compile command in this configuration")
             for line, level, rule, message in new_findings(
-                    name, old, ancestor, entries[name], args.worktree, flags):
+                    name, old, ancestor, entries[name], args.worktree, flags, args.timeout):
                 if level == "warning" and not args.advisories:
                     continue
                 print(f"{name}:{line}: {level}: {message} [libernt_checks-{rule}]")
                 blocking |= level == "error"
+        except subprocess.TimeoutExpired:
+            print(f"{name}: analysis incomplete: cppcheck timed out after {args.timeout:g} seconds", file=sys.stderr)
+            failed = True
         except (OSError, RuntimeError, ValueError, ET.ParseError, subprocess.CalledProcessError) as exc:
             print(f"{name}: analysis incomplete: {exc}", file=sys.stderr)
             failed = True
