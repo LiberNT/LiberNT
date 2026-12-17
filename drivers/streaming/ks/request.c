@@ -154,7 +154,11 @@ KspCheckNode(
     C_ASSERT(FIELD_OFFSET(KSP_NODE, NodeId) == FIELD_OFFSET(KSE_NODE, NodeId));
 
     if (NodeId == KSP_ANY_NODE)
+    {
+        if ((Request->Identifier->Flags & KSPROPERTY_TYPE_TOPOLOGY) != 0 && Request->IdentifierLength < sizeof(KSP_NODE))
+            return STATUS_INVALID_BUFFER_SIZE;
         return STATUS_SUCCESS;
+    }
     if ((Request->Identifier->Flags & KSPROPERTY_TYPE_TOPOLOGY) == 0)
         return NodeId == KSFILTER_NODE ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
     if (Request->IdentifierLength < sizeof(KSP_NODE) || ((const KSP_NODE *)Request->Identifier)->NodeId != NodeId)

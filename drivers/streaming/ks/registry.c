@@ -168,15 +168,12 @@ KsLoadResource(
 {
     LDR_RESOURCE_INFO Info = { ResourceType, ResourceName, 0 };
     PIMAGE_RESOURCE_DATA_ENTRY Entry;
-    PVOID Source;
+    PVOID Source, Copy;
     ULONG Size;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    *Resource = NULL;
-    if (ResourceSize != NULL)
-        *ResourceSize = 0;
     Status = LdrFindResource_U(ImageBase, &Info, RESOURCE_DATA_LEVEL, &Entry);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -184,10 +181,11 @@ KsLoadResource(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    *Resource = ExAllocatePoolWithTag(PoolType, Size, KSP_REGISTRY_TAG);
-    if (*Resource == NULL)
+    Copy = ExAllocatePoolWithTag(PoolType, Size, KSP_REGISTRY_TAG);
+    if (Copy == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    RtlCopyMemory(*Resource, Source, Size);
+    RtlCopyMemory(Copy, Source, Size);
+    *Resource = Copy;
     if (ResourceSize != NULL)
         *ResourceSize = Size;
     return STATUS_SUCCESS;

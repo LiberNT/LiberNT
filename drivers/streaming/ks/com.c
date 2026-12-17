@@ -206,7 +206,7 @@ KspOpenComClass(
     RtlInitUnicodeString(&Link, Links);
     Size = Link.Length + sizeof(L"\\" KSP_CREATE_OBJECT_NAME L"\\") + sizeof(*Request);
     Name.Buffer = Link.Length != 0 && Size <= MAXUSHORT ? ExAllocatePoolWithTag(PagedPool, Size, KSP_COM_TAG) : NULL;
-    Status = Link.Length == 0 ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_INSUFFICIENT_RESOURCES;
+    Status = Link.Length == 0 ? STATUS_OBJECT_PATH_SYNTAX_BAD : STATUS_INSUFFICIENT_RESOURCES;
     if (Name.Buffer != NULL)
     {
         Name.Length = 0;
@@ -238,9 +238,8 @@ KoCreateInstance(
     NTSTATUS Status;
 
     PAGED_CODE();
-    *Interface = NULL;
     if (ClsContext != KSP_CLSCTX_KERNEL_SERVER)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_PARAMETER_3;
     Class = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Class), KSP_COM_TAG);
     if (Class == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;

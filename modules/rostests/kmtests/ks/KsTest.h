@@ -36,6 +36,9 @@ typedef struct _KST_FILE
 } KST_FILE, *PKST_FILE;
 
 /* A named device of a driver of its own, with a device header */
+/* The one open file of the device itself; a second one would take its header */
+extern HANDLE KstRoot;
+
 BOOLEAN
 KstStartDevice(VOID);
 
