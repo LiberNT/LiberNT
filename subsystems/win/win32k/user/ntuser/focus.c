@@ -1428,7 +1428,8 @@ co_IntMouseActivateWindow(PWND Wnd)
    if (Wnd && (Wnd->ExStyle & WS_EX_NOACTIVATE))
       return TRUE;
    /* Clicking a background window releases LockSetForegroundWindow */
-   gppiLockSFW = NULL;
+   if (!gpqForeground || Wnd != gpqForeground->spwndActive)
+      gppiLockSFW = NULL;
    return co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
 }
 
