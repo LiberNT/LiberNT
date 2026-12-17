@@ -55,7 +55,6 @@ HKR, , Icon,           0, "-27"
 %ACPI\PNP0C33.DeviceDesc% = NO_DRV,ACPI\PNP0C33
 %ACPI\ARMH0011.DeviceDesc% = NO_DRV,ACPI\ARMH0011
 %ACPI\FixedButton.DeviceDesc% = NO_DRV,ACPI\FixedButton
-%ISAPNP\ReadDataPort.DeviceDesc% = NO_DRV,ISAPNP\ReadDataPort
 %PCI\CC_0500.DeviceDesc% = NO_DRV,PCI\CC_0500
 %PCI\CC_0600.DeviceDesc% = NO_DRV,PCI\CC_0600
 %PCI\CC_0601.DeviceDesc% = PCI_ISA_Inst,PCI\CC_0601
@@ -211,7 +210,6 @@ ACPI\ACPI0004.DeviceDesc = "ACPI container device"
 ACPI\PNP0C33.DeviceDesc = "Microsoft Hardware Error Device"
 ACPI\ARMH0011.DeviceDesc = "ARM PL011 UART Device Driver"
 ACPI\FixedButton.DeviceDesc = "ACPI fixed feature button"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP read data port"
 PCI\CC_0500.DeviceDesc = "Standard PCI RAM controller"
 PCI\CC_0600.DeviceDesc = "Standard CPU to PCI bridge"
 PCI\CC_0601.DeviceDesc = "Standard PCI to ISA bridge"
@@ -266,7 +264,6 @@ GenericMfg = "(標準系統裝置)"
 
 SWENUM.DeviceDesc  = "隨插即用軟體匯流排枚舉器"
 ACPI\FixedButton.DeviceDesc = "ACPI 固定功能按鈕"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP 讀取數據埠"
 PCI\CC_0500.DeviceDesc = "標準 PCI 隨機存取記憶體控制器"
 PCI\CC_0600.DeviceDesc = "標準 CPU - PCI 橋接器"
 PCI\CC_0601.DeviceDesc = "標準 PCI - ISA 橋接器"
@@ -428,7 +425,6 @@ GenericMfg = "(Dispositivos del sistema estándar)"
 
 SWENUM.DeviceDesc  = "Software enumerador de Buses Plug & Play"
 ACPI\FixedButton.DeviceDesc = "Botón de funcionalidad fija ACPI"
-ISAPNP\ReadDataPort.DeviceDesc = "Puerto de lectura de datos ISAPNP"
 PCI\CC_0500.DeviceDesc = "Controlador PCI RAM estándar"
 PCI\CC_0600.DeviceDesc = "Puente CPU-PCI estándar"
 PCI\CC_0601.DeviceDesc = "Puente PCI-ISA estándar"
@@ -681,7 +677,6 @@ GenericMfg = "(Стандартные системные устройства)"
 
 SWENUM.DeviceDesc  = "Перечислитель программных устройств Plug & Play"
 ACPI\FixedButton.DeviceDesc = "Кнопка фиксированной возможности ACPI"
-ISAPNP\ReadDataPort.DeviceDesc = "Порт чтения данных ISAPNP"
 PCI\CC_0500.DeviceDesc = "Стандартный контроллер PCI RAM"
 PCI\CC_0600.DeviceDesc = "Стандартный мост CPU - PCI"
 PCI\CC_0601.DeviceDesc = "Стандартный мост PCI - ISA"
@@ -986,7 +981,6 @@ GenericMfg = "(標準系統裝置)"
 
 SWENUM.DeviceDesc  = "隨插即用軟體匯流排枚舉器"
 ACPI\FixedButton.DeviceDesc = "ACPI 固定功能按鈕"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP 讀取數據埠"
 PCI\CC_0500.DeviceDesc = "標準 PCI 隨機存取記憶體控制器"
 PCI\CC_0600.DeviceDesc = "標準 CPU - PCI 橋接器"
 PCI\CC_0601.DeviceDesc = "標準 PCI - ISA 橋接器"
