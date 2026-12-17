@@ -26,7 +26,6 @@ typedef enum
 
 typedef enum
 {
-    NecBusMouse,
     MsInPortMouse,
     LogitechBusMouse
 } INPORT_MOUSE_TYPE;

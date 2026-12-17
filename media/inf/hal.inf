@@ -24,7 +24,6 @@ HKR, , Icon,           0, "-13"
 
 [Manufacturer]
 %GenericMfg% = GenericMfg, NTamd64
-%NecMfg% = NecMfg
 
 [GenericMfg]
 %acpipic_up.DeviceDesc% = NO_DRV,acpipic_up
@@ -36,9 +35,6 @@ HKR, , Icon,           0, "-13"
 %acpipic_up.DeviceDesc% = NO_DRV,acpipic_up
 %acpiapic_amd64.DeviceDesc% = ACPI_AMD64_HAL,acpiapic
 %e_isa_up.DeviceDesc% = NO_DRV,e_isa_up
-
-[NecMfg]
-%pc98_up.DeviceDesc% = NO_DRV,pc98_up
 
 ;------------------------------- NO DRIVER ------------------------------
 
@@ -63,8 +59,6 @@ AddService = , 0x00000002
 ; Non-localizable
 ReactOS = "LiberNT Project"
 
-NecMfg = "NEC"
-
 ; Localizable
 ComputerClassName = "Computer"
 
@@ -75,8 +69,6 @@ acpiapic_amd64.DeviceDesc = "ACPI x64-based PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standard Uniprocessor PC"
 
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
-
 [Strings.0404]
 ComputerClassName = "電腦"
 
@@ -84,8 +76,6 @@ GenericMfg = "(標準電腦)"
 acpipic_up.DeviceDesc = "ACPI 單處理器 PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "標準單處理器 PC"
-
-pc98_up.DeviceDesc = "單處理器 NEC PC-98"
 
 [Strings.0405]
 ComputerClassName = "Počítač"
@@ -95,8 +85,6 @@ acpipic_up.DeviceDesc = "Jednoprocesorové PC s ACPI rozhraním"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standardní jednoprocesorové PC"
 
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
-
 [Strings.0a]
 ComputerClassName = "Equipo"
 
@@ -104,8 +92,6 @@ GenericMfg = "(Equipos genéricos)"
 acpipic_up.DeviceDesc = "PC con uniprocesador ACPI"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "PC con uniprocesador estándar"
-
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
 
 [Strings.0415]
 ComputerClassName = "Komputer"
@@ -115,8 +101,6 @@ acpipic_up.DeviceDesc = "Komputer PC z interfejsem ACPI"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standardowy komputer PC"
 
-pc98_up.DeviceDesc = "Komputer NEC PC-98"
-
 [Strings.0418]
 ComputerClassName = "Calculator"
 
@@ -124,8 +108,6 @@ GenericMfg = "(calculatoare generice)"
 acpipic_up.DeviceDesc = "PC uniprocesor ACPI"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "PC uniprocesor standard"
-
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
 
 [Strings.0419]
 ComputerClassName = "Компьютер"
@@ -135,8 +117,6 @@ acpipic_up.DeviceDesc = "ACPI однопроцессорный ПК"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Стандартный однопроцессорный ПК"
 
-pc98_up.DeviceDesc = "Однопроцессорный NEC PC-98"
-
 [Strings.041f]
 ComputerClassName = "Bilgisayar"
 
@@ -144,8 +124,6 @@ GenericMfg = "(Genel Bilgisayarlar)"
 acpipic_up.DeviceDesc = "ACPI Tek İşlemcili PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standart Tek İşlemcili PC"
-
-pc98_up.DeviceDesc = "Tek İşlemcili NEC PC-98"
 
 [Strings.0422]
 ComputerClassName = "Комп'ютер"
@@ -155,8 +133,6 @@ acpipic_up.DeviceDesc = "ACPI однопроцесорний ПК"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Стандартний однопроцесорний ПК"
 
-pc98_up.DeviceDesc = "Однопроцесорний NEC PC-98"
-
 [Strings.0804]
 ComputerClassName = "计算机"
 
@@ -164,8 +140,6 @@ GenericMfg = "(通用计算机)"
 acpipic_up.DeviceDesc = "ACPI 单处理器 PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "标准单处理器 PC"
-
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
 
 [Strings.0816]
 ComputerClassName = "Computador"
@@ -175,8 +149,6 @@ acpipic_up.DeviceDesc = "ACPI Uniprocessor PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "Standard Uniprocessor PC"
 
-pc98_up.DeviceDesc = "Uniprocessor NEC PC-98"
-
 [Strings.0C04]
 ComputerClassName = "電腦"
 
@@ -184,5 +156,3 @@ GenericMfg = "(標準電腦)"
 acpipic_up.DeviceDesc = "ACPI 單處理器 PC"
 acpi_arm64.DeviceDesc = "ACPI ARM64-based PC"
 e_isa_up.DeviceDesc = "標準單處理器 PC"
-
-pc98_up.DeviceDesc = "單處理器 NEC PC-98"

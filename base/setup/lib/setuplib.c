@@ -1117,7 +1117,7 @@ InitializeSetup(
     // FIXME: Allow for (pre-)installing on an architecture
     //        different from the current one?
     // TODO: Arc, UEFI
-    pSetupData->ArchType = (IsNEC_98 ? ARCH_NEC98x86 : ARCH_PcAT);
+    pSetupData->ArchType = ARCH_PcAT;
 
     return ERROR_SUCCESS;
 }

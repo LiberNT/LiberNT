@@ -1,20 +1,5 @@
 
 if(ARCH STREQUAL "i386")
-    set(SARCH "pc" CACHE STRING
-    "Sub-architecture to build for. Specify one of:
-     pc pc98")
-elseif(ARCH STREQUAL "amd64")
-    set(SARCH "" CACHE STRING
-    "Sub-architecture to build for.")
-elseif(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
-    # By design, arm64 kernels and OSes should be intercompatible, but
-    # due to SoC vendors seemingly not being able to follow ARM design guidelines
-    # properly, there might be a need for board-specific builds later on...
-    set(SARCH "" CACHE STRING
-    "Sub-architecture (board) to build for.")
-endif()
-
-if(ARCH STREQUAL "i386")
     set(OARCH "i686" CACHE STRING
     "Generate instructions for this CPU type. Specify one of:
      i686, pentium4")
