@@ -77,6 +77,7 @@ typedef struct _KSP_BUS_CHILD
     BOOLEAN Ready;
     BOOLEAN Missing;
     BOOLEAN Expired;
+    BOOLEAN Reported; /* The plug and play manager knows the device and will remove it */
     ULONGLONG Deadline; /* Until when the device has to be there, or 0 */
     KSPIN_LOCK CreatesLock;
     LIST_ENTRY Creates;
@@ -290,10 +291,10 @@ KspScanBusKey(
     for (i = 0; ; i++)
     {
         Status = ZwEnumerateKey(Key, i, KeyBasicInformation, Information, Length - sizeof(WCHAR), &Returned);
-        if (Status == STATUS_NO_MORE_ENTRIES)
-            break;
-        if (!NT_SUCCESS(Status))
+        if (Status == STATUS_BUFFER_OVERFLOW)
             continue;
+        if (!NT_SUCCESS(Status))
+            break;
         Information->Name[Information->NameLength / sizeof(WCHAR)] = UNICODE_NULL;
         RtlInitUnicodeString(&Names[Level], Information->Name);
         if (Level == KSP_BUS_LEVELS - 1)
@@ -470,6 +471,20 @@ KspFindChild(
     return NULL;
 }
 
+/* Called with the mutex of the bus. The device is not there any more, nor is an open that waited for it */
+static
+VOID
+KspLoseChild(
+    _Inout_ PKSP_BUS_CHILD Child)
+{
+    ASSERT(!Child->Missing);
+    Child->Missing = TRUE;
+    Child->Deadline = 0;
+    KspEndCreates(Child, STATUS_OBJECT_NAME_NOT_FOUND);
+    if (!Child->Reported)
+        KspFreeChild(Child);
+}
+
 /* Called with the mutex of the bus */
 static
 VOID
@@ -551,7 +566,7 @@ KspEndChildren(
 {
     BOOLEAN Changed = FALSE;
     PKSP_BUS_CHILD Child;
-    PLIST_ENTRY Current;
+    PLIST_ENTRY Current, Next;
     PKSP_BUS Bus = Context;
 
     PAGED_CODE();
@@ -575,13 +590,13 @@ KspEndChildren(
 
     /* Only now, so that those who wait for an answer do not find the interface any more */
     KspAcquireBus(Bus);
-    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Current->Flink)
+    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Next)
     {
+        Next = Current->Flink;
         Child = CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry);
         if (!Child->Expired || Child->Missing)
             continue;
-        Child->Missing = TRUE;
-        KspEndCreates(Child, STATUS_OBJECT_NAME_NOT_FOUND);
+        KspLoseChild(Child);
         Changed = TRUE;
     }
     KspArmBus(Bus);
@@ -685,6 +700,12 @@ KsServiceBusEnumCreateRequest(
             return KspCompleteIrp(Irp, Status);
         }
         Created = TRUE;
+    }
+
+    /* Also a device that was there before can be without a driver now */
+    ASSERT(!Child->Expired);
+    if (Child->Deadline == 0)
+    {
         Child->Deadline = KeQueryInterruptTime() + KSP_CHILD_TIMEOUT;
         KspArmBus(Bus);
     }
@@ -725,6 +746,7 @@ KspAddBusRelations(
         Child = CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry);
         if (Child->Missing)
             continue;
+        Child->Reported = TRUE;
         ObReferenceObject(Child->DeviceObject);
         New->Objects[New->Count++] = Child->DeviceObject;
     }
@@ -1371,6 +1393,7 @@ KsRemoveBusEnumInterface(
     UNICODE_STRING Reference;
     KSP_BUS_REQUEST Request;
     PKSP_BUS_CHILD Child = NULL;
+    BOOLEAN Lost = FALSE;
     NTSTATUS Status;
     ULONG i;
 
@@ -1406,14 +1429,15 @@ KsRemoveBusEnumInterface(
             RemoveEntryList(&Interface->ListEntry);
         if (KspFindBusInterface(Request.Bus, NULL, &Reference) == NULL)
             Child = KspFindChild(Request.Bus, &Reference);
-        if (Child != NULL)
-            Child->Missing = TRUE;
+        Lost = Child != NULL;
+        if (Lost)
+            KspLoseChild(Child);
         KspReleaseBus(Request.Bus);
         if (Interface != NULL)
             KspFreeBusInterface(Interface);
     }
     KspEndBusChange(Request.Bus);
-    if (Child != NULL)
+    if (Lost)
         IoInvalidateDeviceRelations(Request.Bus->PhysicalDevice, BusRelations);
     KspFreeString(&Reference);
     KspFreeBusRequest(&Request);
