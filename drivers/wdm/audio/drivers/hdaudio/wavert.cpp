@@ -314,26 +314,31 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
     switch (State)
     {
     case KSSTATE_STOP:
+        if (m_State == KSSTATE_RUN)
+        {
+            Status = Bus->SetDmaEngineState(Bus->Context, PauseState, 1, &m_Engine);
+            if (!NT_SUCCESS(Status))
+                break;
+        }
         m_Captured = FALSE;
         if (m_CodecRunning)
         {
             Status = Bus->SetDmaEngineState(Bus->Context, ResetState, 1, &m_Engine);
+            if (NT_SUCCESS(Status))
+                Status = Bus->SetDmaEngineState(Bus->Context, StopState, 1, &m_Engine);
             m_Adapter->StopStream(m_Index);
             m_CodecRunning = FALSE;
         }
         break;
 
     case KSSTATE_ACQUIRE:
-        if (m_State == KSSTATE_STOP && m_Mdl == NULL)
-            return STATUS_INVALID_DEVICE_STATE;
-        m_Captured = FALSE;
-        break;
-
     case KSSTATE_PAUSE:
         if (m_State == KSSTATE_STOP && m_Mdl == NULL)
             return STATUS_INVALID_DEVICE_STATE;
         if (m_State == KSSTATE_RUN)
             Status = Bus->SetDmaEngineState(Bus->Context, PauseState, 1, &m_Engine);
+        if (State == KSSTATE_ACQUIRE)
+            m_Captured = FALSE;
         break;
 
     case KSSTATE_RUN:
