@@ -28,6 +28,7 @@ extern void func_sessionpublic(void);
 extern void func_sharedtiming(void);
 extern void func_limiter(void);
 extern void func_softwarevolume(void);
+extern void func_streamstart(void);
 extern void func_volumenotify(void);
 
 const struct test winetest_testlist[] =
@@ -52,6 +53,7 @@ const struct test winetest_testlist[] =
     { "sharedtiming", func_sharedtiming },
     { "limiter", func_limiter },
     { "softwarevolume", func_softwarevolume },
+    { "streamstart", func_streamstart },
     { "volumenotify", func_volumenotify },
     { 0, 0 }
 };
