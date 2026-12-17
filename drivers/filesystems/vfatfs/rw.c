@@ -702,6 +702,8 @@ VfatPostRead(
 
     /* Wait till it's done */
     KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+
+    ExReleaseResourceLite(Lock);
 }
 
 NTSTATUS

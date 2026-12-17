@@ -1397,6 +1397,9 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
 {
     PUSER_MESSAGE_QUEUE Old;
     PDESKTOP pdo = IntGetActiveDesktop();
+    PWND OldActive, NewActive;
+
+    ASSERT(UserIsEnteredExclusive());
     if (!pdo)
     {
         TRACE("No active desktop\n");
@@ -1414,6 +1417,15 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
     }
     Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
     gpqForegroundPrev = Old;
+    OldActive = Old ? Old->spwndActive : NULL;
+    NewActive = NewQueue ? NewQueue->spwndActive : NULL;
+    if (OldActive != NewActive)
+    {
+        if (VerifyWnd(OldActive))
+            IntCompositionDamageWindowMetadata(OldActive);
+        if (VerifyWnd(NewActive))
+            IntCompositionDamageWindowMetadata(NewActive);
+    }
     if (Old != NULL)
     {
         (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
@@ -2944,7 +2956,7 @@ IntCreateDesktop(
     /* In case the object was not created (eg if it existed), return now */
     if (Context == FALSE)
     {
-        TRACE("IntCreateDesktop opened desktop %p\n", ObjectAttributes->ObjectName);
+        TRACE("IntCreateDesktop opened desktop %p\n", hDesk);
         Status = STATUS_SUCCESS;
         goto Quit;
     }

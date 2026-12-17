@@ -50,24 +50,24 @@ static VOID TestKeys(PCSTR Name, HWND hWnd, HWND hActive, HWND hRoot)
     s_CloseWindow = s_KeyMenuWindow = NULL;
 
     Result = DefWindowProcW(hWnd, WM_SYSKEYDOWN, VK_F4, ALT_DOWN);
-    ok(Result == 0, "%s: Alt+F4 returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: Alt+F4 returned %Id\n", Name, (ptrdiff_t)Result);
     EmptyQueue();
     ok(s_Close == (hActive ? 1 : 0), "%s: %lu SC_CLOSE\n", Name, s_Close);
     ok(s_CloseWindow == hActive, "%s: SC_CLOSE to %p, not %p\n", Name, s_CloseWindow, hActive);
 
     Result = DefWindowProcW(hWnd, WM_SYSKEYDOWN, VK_MENU, ALT_DOWN);
-    ok(Result == 0, "%s: Alt down returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: Alt down returned %Id\n", Name, (ptrdiff_t)Result);
     Result = DefWindowProcW(hWnd, WM_SYSKEYUP, VK_MENU, ALT_DOWN);
-    ok(Result == 0, "%s: Alt up returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: Alt up returned %Id\n", Name, (ptrdiff_t)Result);
     ok(s_KeyMenu == (hRoot ? 1 : 0), "%s: %lu SC_KEYMENU after Alt\n", Name, s_KeyMenu);
     ok(s_KeyMenuWindow == hRoot, "%s: SC_KEYMENU to %p, not %p\n", Name, s_KeyMenuWindow, hRoot);
 
     s_KeyMenu = 0;
     s_KeyMenuWindow = NULL;
     Result = DefWindowProcW(hWnd, WM_SYSKEYDOWN, VK_F10, 1);
-    ok(Result == 0, "%s: F10 down returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: F10 down returned %Id\n", Name, (ptrdiff_t)Result);
     Result = DefWindowProcW(hWnd, WM_SYSKEYUP, VK_F10, 1);
-    ok(Result == 0, "%s: F10 up returned %Id\n", Name, Result);
+    ok(Result == 0, "%s: F10 up returned %Id\n", Name, (ptrdiff_t)Result);
     ok(s_KeyMenu == (hRoot ? 1 : 0), "%s: %lu SC_KEYMENU after F10\n", Name, s_KeyMenu);
     ok(s_KeyMenuWindow == hRoot, "%s: SC_KEYMENU after F10 to %p, not %p\n", Name, s_KeyMenuWindow, hRoot);
 }

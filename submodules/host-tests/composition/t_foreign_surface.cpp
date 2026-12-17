@@ -1,0 +1,537 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The compositor draws a window surface that belongs to another adapter than its own device
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include <math.h>
+#include <ntstatus.h>
+#define WIN32_NO_STATUS
+#include <windows.h>
+#include <d3d11_4.h>
+#undef __null
+extern "C" {
+#include "base/system/dwm/gpucomp.h"
+}
+#include "base/system/dwm/gpud3d.cpp"
+typedef struct _IRP *PIRP;
+typedef struct _KDPC *PRKDPC;
+typedef struct _KTIMER *PKTIMER;
+#include <hostrt.h>
+
+enum { Size = 4, RowPitch = Size * sizeof(ULONG) };
+typedef ULONG PICTURE[Size][Size];
+
+static const LUID Own = {10, 0}, Other = {11, 0};
+static LUID ShareLuid = Own;
+static BOOL LuidKnown = TRUE, RefreshFails, LockFails;
+static PICTURE SharedPixels, CachedPixels;
+static int Snapshots, LuidQueries, Opens, RefusedOpens, UploadedRows, Locked, Textures, HeapBlocks;
+
+/* An object of any interface: a texture has pixels, a view has the texture it shows. Methods without a role here do nothing. */
+struct FakeObject
+{
+    void **Methods;
+    LONG References;
+    UINT Width, Height;
+    const PICTURE *Shared;
+    FakeObject *Shown;
+    PICTURE Pixels;
+};
+
+enum { MethodCount = 160 };
+static void *ObjectMethods[MethodCount], *DeviceMethods[MethodCount], *ContextMethods[MethodCount];
+static FakeObject TheDevice = {DeviceMethods, 1}, TheContext = {ContextMethods, 1};
+static FakeObject *BoundSource, *BoundTarget;
+static D3D11_RECT Scissor;
+
+template<class Method> static void SetMethod(void **Methods, Method Slot, void *Function)
+{
+    size_t Offset;
+
+    memcpy(&Offset, &Slot, sizeof(Offset));
+    Offset = (Offset - 1) / sizeof(void *);
+    HOST_CHECK(Offset < MethodCount);
+    Methods[Offset] = Function;
+}
+
+static FakeObject *Fake(void *Object) { return (FakeObject *)Object; }
+static HRESULT Nothing(void) { return S_OK; }
+
+static ULONG AddReference(FakeObject *Object) { return ++Object->References; }
+
+static ULONG DropReference(FakeObject *Object)
+{
+    HOST_CHECK(Object->References > 0);
+    if (--Object->References != 0)
+        return Object->References;
+    if (Object->Shown != NULL)
+        DropReference(Object->Shown);
+    Textures -= Object->Width != 0;
+    free(Object);
+    return 0;
+}
+
+static FakeObject *NewObject(UINT Width, UINT Height, FakeObject *Shown)
+{
+    FakeObject *Object = (FakeObject *)calloc(1, sizeof(*Object));
+
+    Object->Methods = ObjectMethods;
+    Object->References = 1;
+    Object->Width = Width;
+    Object->Height = Height;
+    Object->Shown = Shown;
+    if (Shown != NULL)
+        AddReference(Shown);
+    Textures += Width != 0;
+    return Object;
+}
+
+static void GetTextureDesc(FakeObject *Texture, D3D11_TEXTURE2D_DESC *Desc)
+{
+    ZeroMemory(Desc, sizeof(*Desc));
+    Desc->Width = Texture->Width;
+    Desc->Height = Texture->Height;
+    Desc->MipLevels = Desc->ArraySize = Desc->SampleDesc.Count = 1;
+    Desc->Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    Desc->BindFlags = D3D11_BIND_SHADER_RESOURCE;
+}
+
+static void Upload(FakeObject *Context, FakeObject *To, UINT Subresource, const D3D11_BOX *Box, const void *Pixels, UINT Pitch, UINT Depth)
+{
+    const D3D11_BOX All = {0, 0, 0, To->Width, To->Height, 1};
+
+    if (To->Width != Size)
+        return;
+    if (Box == NULL)
+        Box = &All;
+    for (UINT y = Box->top; y < Box->bottom; y++, UploadedRows++)
+        memcpy(&To->Pixels[y][Box->left], (const BYTE *)Pixels + (y - Box->top) * Pitch, (Box->right - Box->left) * sizeof(ULONG));
+}
+
+static HRESULT CreateTexture2D(FakeObject *Device, const D3D11_TEXTURE2D_DESC *Desc, const D3D11_SUBRESOURCE_DATA *Initial, FakeObject **Texture)
+{
+    *Texture = NewObject(Desc->Width, Desc->Height, NULL);
+    if (Initial != NULL)
+        Upload(&TheContext, *Texture, 0, NULL, Initial->pSysMem, Initial->SysMemPitch, 0);
+    return S_OK;
+}
+
+static HRESULT CreateView(FakeObject *Device, FakeObject *Resource, const void *Desc, FakeObject **View)
+{
+    *View = NewObject(0, 0, Resource);
+    return S_OK;
+}
+
+static HRESULT CreateBuffer(FakeObject *Device, const D3D11_BUFFER_DESC *Desc, const D3D11_SUBRESOURCE_DATA *Initial, FakeObject **Buffer)
+{
+    *Buffer = NewObject(0, 0, NULL);
+    return S_OK;
+}
+
+static HRESULT OpenShared(FakeObject *Device, HANDLE Share, REFIID Interface, FakeObject **Object)
+{
+    if (ShareLuid.LowPart != Own.LowPart)
+    {
+        RefusedOpens++;
+        return E_INVALIDARG;
+    }
+    Opens++;
+    *Object = NewObject(Size, Size, NULL);
+    (*Object)->Shared = &SharedPixels;
+    return S_OK;
+}
+
+static void CopyTexture(FakeObject *Context, FakeObject *To, FakeObject *From)
+{
+    memcpy(To->Pixels, From->Shared != NULL ? *From->Shared : From->Pixels, sizeof(To->Pixels));
+}
+
+static void ClearTarget(FakeObject *Context, FakeObject *Target, const FLOAT *Color)
+{
+    ZeroMemory(Target->Shown->Pixels, sizeof(Target->Shown->Pixels));
+}
+
+static void BindSources(FakeObject *Context, UINT Start, UINT Count, FakeObject *const *Views)
+{
+    BoundSource = Views[0] != NULL ? Views[0]->Shown : NULL;
+}
+
+static void BindTarget(FakeObject *Context, UINT Count, FakeObject *const *Views, void *Depth)
+{
+    BoundTarget = Count != 0 && Views[0] != NULL ? Views[0]->Shown : NULL;
+}
+
+static void BindScissor(FakeObject *Context, UINT Count, const D3D11_RECT *Rects) { Scissor = Rects[0]; }
+
+/* Every layer of this test covers the whole output, texel for pixel */
+static void DrawQuad(FakeObject *Context, UINT Vertices, UINT Start)
+{
+    HOST_CHECK(BoundTarget != NULL && BoundTarget->Width == Size);
+    for (LONG y = Scissor.top; y < Scissor.bottom; y++)
+        for (LONG x = Scissor.left; x < Scissor.right; x++)
+            BoundTarget->Pixels[y][x] = BoundSource != NULL && BoundSource->Width == Size ? BoundSource->Pixels[y][x] : 0;
+}
+
+static void SetMethods(void)
+{
+    for (int Index = 0; Index < MethodCount; Index++)
+        ObjectMethods[Index] = DeviceMethods[Index] = ContextMethods[Index] = (void *)Nothing;
+    SetMethod(ObjectMethods, &ID3D11Texture2D::AddRef, (void *)AddReference);
+    SetMethod(ObjectMethods, &ID3D11Texture2D::Release, (void *)DropReference);
+    SetMethod(ObjectMethods, &ID3D11Texture2D::GetDesc, (void *)GetTextureDesc);
+    SetMethod(DeviceMethods, &ID3D11Device::CreateTexture2D, (void *)CreateTexture2D);
+    SetMethod(DeviceMethods, &ID3D11Device::CreateShaderResourceView, (void *)CreateView);
+    SetMethod(DeviceMethods, &ID3D11Device::CreateRenderTargetView, (void *)CreateView);
+    SetMethod(DeviceMethods, &ID3D11Device::CreateBuffer, (void *)CreateBuffer);
+    SetMethod(DeviceMethods, &ID3D11Device::OpenSharedResource, (void *)OpenShared);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::UpdateSubresource, (void *)Upload);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::CopyResource, (void *)CopyTexture);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::ClearRenderTargetView, (void *)ClearTarget);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShaderResources, (void *)BindSources);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::OMSetRenderTargets, (void *)BindTarget);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::RSSetScissorRects, (void *)BindScissor);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
+}
+
+extern "C" {
+
+const IID IID_ID3D11Texture2D = {1};
+static const RECTL ShapeRect = {0, 0, Size, Size};
+DPT_BANK g_DwmPresentTrace;
+const RECTL *g_DwmShapeRects = &ShapeRect;
+ULONG g_DwmShapeRectTotal = 1;
+
+struct SHARE_QUERY { D3DKMT_HANDLE hGlobalShare; HANDLE hNtHandle; LUID AdapterLuid; };
+struct ADAPTER_OPEN { LUID AdapterLuid; D3DKMT_HANDLE hAdapter; };
+
+static NTSTATUS QueryShareAdapter(SHARE_QUERY *Query)
+{
+    LuidQueries++;
+    Query->AdapterLuid = ShareLuid;
+    return LuidKnown ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS OpenAdapter(ADAPTER_OPEN *Open)
+{
+    Open->hAdapter = Open->AdapterLuid.LowPart;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS Refresh(const void *Invalidate)
+{
+    if (RefreshFails)
+        return STATUS_UNSUCCESSFUL;
+    Snapshots++;
+    memcpy(CachedPixels, SharedPixels, sizeof(CachedPixels));
+    return STATUS_SUCCESS;
+}
+
+HMODULE WINAPI GetModuleHandleW(LPCWSTR Name) { return (HMODULE)&TheDevice; }
+
+FARPROC WINAPI GetProcAddress(HMODULE Module, LPCSTR Name)
+{
+    return !strcmp(Name, "D3DKMTGetSharedResourceAdapterLuid") ? (FARPROC)QueryShareAdapter :
+           !strcmp(Name, "D3DKMTOpenAdapterFromLuid") ? (FARPROC)OpenAdapter :
+           !strcmp(Name, "D3DKMTInvalidateCache") ? (FARPROC)Refresh : NULL;
+}
+
+NTSTATUS APIENTRY D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *Create) { Create->hDevice = Create->hAdapter; return STATUS_SUCCESS; }
+
+NTSTATUS APIENTRY D3DKMTQueryResourceInfo(D3DKMT_QUERYRESOURCEINFO *Query)
+{
+    DWM_DX_SHARED_SURFACE_INFO Info = {DWM_DX_SURFACE_INFO_MAGIC, DWM_DX_SURFACE_INFO_VERSION, Size, Size, RowPitch, DWM_DX_FORMAT_B8G8R8A8_UNORM};
+
+    HOST_CHECK(Query->PrivateRuntimeDataSize == sizeof(Info));
+    memcpy(Query->pPrivateRuntimeData, &Info, sizeof(Info));
+    Query->NumAllocations = 1;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS APIENTRY D3DKMTOpenResource(D3DKMT_OPENRESOURCE *Open)
+{
+    Open->hResource = Open->pOpenAllocationInfo[0].hAllocation = Open->hGlobalShare;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS APIENTRY D3DKMTDestroyAllocation(const D3DKMT_DESTROYALLOCATION *Destroy) { return STATUS_SUCCESS; }
+
+NTSTATUS APIENTRY D3DKMTLock(D3DKMT_LOCK *Lock)
+{
+    if (LockFails)
+        return STATUS_UNSUCCESSFUL;
+    Locked++;
+    Lock->pData = CachedPixels;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS APIENTRY D3DKMTUnlock(const D3DKMT_UNLOCK *Unlock) { Locked--; return STATUS_SUCCESS; }
+
+HANDLE WINAPI GetProcessHeap(void) { return &TheDevice; }
+LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes) { HeapBlocks++; return calloc(1, Bytes); }
+BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { HeapBlocks--; free(Block); return TRUE; }
+VOID WINAPI OutputDebugStringA(LPCSTR Text) { }
+void DwmGpuLog(const char *Text) { }
+LONG DwmPublishLatePipelines(HKEY Root, DWORD Count) { return 0; }
+void DwmBackdropNotifyWallpaperUpdated(ULONG Color) { }
+BOOL DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *Blur, LONG OriginX, LONG OriginY, ULONG Radius) { return TRUE; }
+BOOL DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY) { return TRUE; }
+BOOL DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY) { return TRUE; }
+BOOL DwmVisualTreeHasTarget(ULONGLONG Window, BOOL Topmost) { return FALSE; }
+
+BOOL WINAPI SetRect(LPRECT Rect, int Left, int Top, int Right, int Bottom) { *Rect = {Left, Top, Right, Bottom}; return TRUE; }
+BOOL WINAPI SetRectEmpty(LPRECT Rect) { return SetRect(Rect, 0, 0, 0, 0); }
+BOOL WINAPI InflateRect(LPRECT Rect, int x, int y) { return SetRect(Rect, Rect->left - x, Rect->top - y, Rect->right + x, Rect->bottom + y); }
+BOOL WINAPI IsRectEmpty(const RECT *Rect) { return Rect->left >= Rect->right || Rect->top >= Rect->bottom; }
+BOOL WINAPI EqualRect(const RECT *A, const RECT *B) { return !memcmp(A, B, sizeof(*A)); }
+
+BOOL WINAPI IntersectRect(LPRECT Out, const RECT *A, const RECT *B)
+{
+    SetRect(Out, max(A->left, B->left), max(A->top, B->top), min(A->right, B->right), min(A->bottom, B->bottom));
+    return !IsRectEmpty(Out) || !SetRectEmpty(Out);
+}
+
+BOOL WINAPI UnionRect(LPRECT Out, const RECT *A, const RECT *B)
+{
+    return SetRect(Out, min(A->left, B->left), min(A->top, B->top), max(A->right, B->right), max(A->bottom, B->bottom));
+}
+
+}
+
+static void Publish(DWM_WIN *Window, ULONG Color, LONG Top, LONG Bottom)
+{
+    for (LONG y = Top; y < Bottom; y++)
+        for (LONG x = 0; x < Size; x++)
+            SharedPixels[y][x] = Color;
+    Window->BasePreviousUpdateId = Window->BaseUpdateId++;
+    Window->BaseDirtyRect = {0, Top, Size, Bottom};
+}
+
+static void Recreate(DWM_WIN *Window, ULONG Share, LUID Adapter)
+{
+    Window->Generation++;
+    Window->BaseGlobalShare = Share;
+    Window->BaseGeneration = Share != 0 ? Window->Generation : 0;
+    ShareLuid = Adapter;
+}
+
+static BOOL Shown(void) { return !memcmp(Fake(State.Canvas.Resource)->Pixels, SharedPixels, sizeof(SharedPixels)); }
+
+/* One frame of the window, as dwm.c composes it */
+static DWM_GPU_RESULT Compose(const DWM_WIN *Window, const BYTE *Pixels = NULL)
+{
+    BOOL Drawn;
+
+    State.Scene.Windows[0] = *Window;
+    State.Scene.Count = 1;
+    State.SceneCurrent = TRUE;
+    State.WorkPending = FALSE;
+    Drawn = DwmD3dBegin(0, NULL, TRUE, NULL, 0) &&
+            (Window->AnimFlags != 0 ? DwmD3dAnimatedWindow(Window, Pixels, 0, 0) : DwmD3dWindow(Window, Pixels, 0, 0));
+    State.FrameValid = State.Scene.Valid = TRUE;
+    return Drawn ? DWM_GPU_COMPLETE : DwmGpuComposeAbort();
+}
+
+static void Draw(const char *Case, const DWM_WIN *Window)
+{
+    DWM_GPU_RESULT Result = Compose(Window);
+
+    HOST_CHECK_MSG(Result == DWM_GPU_COMPLETE, "%s: result %d", Case, Result);
+    HOST_CHECK_MSG(Shown(), "%s: the picture", Case);
+}
+
+/* A frame that misses pixels is repeated as a whole */
+static void Repeated(const char *Case, const DWM_WIN *Window)
+{
+    DWM_GPU_RESULT Result = Compose(Window);
+
+    HOST_CHECK_MSG(Result == DWM_GPU_RETRY, "%s: result %d", Case, Result);
+    HOST_CHECK_MSG(!State.FrameValid && !State.Scene.Valid, "%s: the next frame trusts this one", Case);
+}
+
+static void TestBase(DWM_WIN *Window)
+{
+    Recreate(Window, 77, Own);
+    Publish(Window, 1, 0, Size);
+    Draw("own adapter", Window);
+    Publish(Window, 2, 1, 2);
+    Draw("own adapter, update", Window);
+    HOST_CHECK_MSG(Opens == 1 && Snapshots == 0, "own adapter: %d opens and %d copies through the CPU", Opens, Snapshots);
+
+    Recreate(Window, 78, Other);
+    Publish(Window, 3, 0, Size);
+    UploadedRows = 0;
+    Draw("other adapter", Window);
+    HOST_CHECK_MSG(RefusedOpens == 0, "the device was asked to open a surface of another adapter");
+    HOST_CHECK_MSG(Snapshots == 1 && UploadedRows == Size, "other adapter: %d copies with %d rows", Snapshots, UploadedRows);
+    LuidQueries = 0;
+    Draw("other adapter, no update", Window);
+    HOST_CHECK_MSG(Snapshots == 1 && LuidQueries == 0, "no update: %d copies and %d adapter queries", Snapshots, LuidQueries);
+    UploadedRows = 0;
+    Publish(Window, 4, 1, 2);
+    Draw("other adapter, small update", Window);
+    HOST_CHECK_MSG(Snapshots == 2 && UploadedRows == 1, "small update: %d copies with %d rows", Snapshots, UploadedRows);
+    Publish(Window, 5, 0, 1);
+    Publish(Window, 6, 3, 4);
+    Draw("other adapter, missed update", Window);
+
+    Publish(Window, 7, 0, 1);
+    RefreshFails = TRUE;
+    Repeated("other adapter, refresh fails", Window);
+    RefreshFails = FALSE;
+    Draw("other adapter, same update after a failed refresh", Window);
+    DwmDxReleaseRedirectionMappings();
+    Publish(Window, 8, 0, 1);
+    LockFails = TRUE;
+    Repeated("other adapter, lock fails", Window);
+    LockFails = FALSE;
+    Draw("other adapter, same update after a failed lock", Window);
+}
+
+/* A window that cannot be read gets one repeated frame and then never stops the desktop */
+static void TestUnreadableBase(DWM_WIN *Window)
+{
+    Publish(Window, 60, 0, Size);
+    Draw("window surface", Window);
+    RefreshFails = TRUE;
+    for (int Update = 0; Update < 12; Update++)
+    {
+        Publish(Window, 61 + Update, Update % Size, Update % Size + 1);
+        DWM_GPU_RESULT Result = Compose(Window);
+        HOST_CHECK_MSG(Result == (Update == 0 ? DWM_GPU_RETRY : DWM_GPU_COMPLETE), "unreadable update %d: result %d", Update, Result);
+    }
+    RefreshFails = FALSE;
+    Draw("window surface readable again", Window);
+    RefreshFails = TRUE;
+    Publish(Window, 80, 0, 1);
+    Repeated("window surface fails after a successful read", Window);
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "a window that cannot be read stops the desktop");
+    Recreate(Window, Window->BaseGlobalShare + 10, Other);
+    Publish(Window, 81, 0, Size);
+    Repeated("replaced surface", Window);
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "a replaced surface that cannot be read stops the desktop");
+    RefreshFails = FALSE;
+    Draw("replaced surface readable again", Window);
+}
+
+static void DrawStep(const char *Case, const char *Step, const DWM_WIN *Window)
+{
+    char Text[128];
+
+    snprintf(Text, sizeof(Text), "%s, %s", Case, Step);
+    Draw(Text, Window);
+}
+
+static void TestClient(const char *Case, DWM_WIN *Window, ULONG LayerFlags, ULONG AnimFlags)
+{
+    ULONG Color = 1000 + Window->DxUpdateId * 16;
+
+    Window->LayerFlags = LayerFlags;
+    Window->AnimFlags = AnimFlags;
+    Window->DxUpdateId++;
+    Publish(Window, Color, 0, Size);
+    DrawStep(Case, "new picture", Window);
+    for (int Failure = 0; Failure < 2; Failure++)
+    {
+        Window->DxUpdateId++;
+        for (ULONG (&Row)[Size] : SharedPixels)
+            for (ULONG &Pixel : Row)
+                Pixel = Color + 1 + Failure;
+        LockFails = Failure == 0;
+        RefreshFails = Failure == 1;
+        HOST_CHECK_MSG(Compose(Window) == DWM_GPU_RETRY, "%s: a frame without the new picture is acknowledged", Case);
+        LockFails = RefreshFails = FALSE;
+        DrawStep(Case, "the same update after a failure", Window);
+    }
+
+    Window->DxUpdateId++;
+    LockFails = TRUE;
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_RETRY, "%s: a picture that cannot be read is not tried again", Case);
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "%s: a picture that can never be read stops the desktop", Case);
+    for (int Update = 0; Update < 12; Update++)
+    {
+        Window->DxUpdateId++;
+        Window->DxGlobalShare = 90 + Update % 2;
+        HOST_CHECK_MSG(Compose(Window) == DWM_GPU_COMPLETE, "%s: update %d of an unreadable client stops the desktop", Case, Update);
+    }
+    Window->DxGlobalShare = 90;
+    LockFails = FALSE;
+    DrawStep(Case, "readable again", Window);
+    Window->DxUpdateId++;
+    LockFails = TRUE;
+    HOST_CHECK_MSG(Compose(Window) == DWM_GPU_RETRY, "%s: a failure after a successful read is not tried again", Case);
+    LockFails = FALSE;
+    DrawStep(Case, "readable after one more failure", Window);
+    Window->LayerFlags = Window->AnimFlags = 0;
+}
+
+int main(void)
+{
+    DWM_WIN Window = {};
+
+    SetMethods();
+    State.Device = (ID3D11Device *)&TheDevice;
+    State.Context = (ID3D11DeviceContext *)&TheContext;
+    State.AdapterLuid = Own;
+    State.Active = TRUE;
+    State.Width = State.Height = Size;
+    HOST_CHECK(CreateTexture(State.Canvas, Size, Size, TRUE) && CreateTexture(State.EmptyTexture, 1, 1, FALSE));
+    HOST_CHECK_MSG(DwmGpuComposeAbort() == DWM_GPU_FAILED, "a failed frame is repeated without a reason");
+
+    Window.SurfaceId = 3;
+    Window.cx = Window.cy = Window.BaseWidth = Window.BaseHeight = Window.AnimCx = Window.AnimCy = Size;
+    Window.Stride = Window.BasePitch = RowPitch;
+    Window.BaseFormat = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Window.Alpha = 255;
+    TestBase(&Window);
+
+    /* The client's own picture covers the window; its surface stays on the device's adapter */
+    Recreate(&Window, 79, Own);
+    Window.DxAdapterLuid = Other;
+    Window.DxGlobalShare = 90;
+    Window.DxGeneration = 1;
+    Window.DxWidth = Window.DxHeight = Window.DxDrawWidth = Window.DxDrawHeight = Size;
+    Window.DxClip = {0, 0, Size, Size};
+    Window.DxPitch = RowPitch;
+    Window.DxFormat = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Window.ShapeRectCount = 1;
+    TestClient("client", &Window, 0, 0);
+    TestClient("client of a shaped window", &Window, DWM_WINDOW_SHAPED, 0);
+    TestClient("client in an animation", &Window, 0, DWM_ANIM_RESTORE);
+    Window.DxGlobalShare = 0;
+
+    Recreate(&Window, 100, Other);
+    TestUnreadableBase(&Window);
+
+    Recreate(&Window, 130, Own);
+    Publish(&Window, 120, 0, Size);
+    Opens = Snapshots = 0;
+    Draw("back on the own adapter", &Window);
+    HOST_CHECK_MSG(Opens == 1 && Snapshots == 0, "back: %d opens and %d copies through the CPU", Opens, Snapshots);
+
+    Recreate(&Window, 0, Own);
+    for (ULONG Update = 0; Update < 2; Update++)
+    {
+        Publish(&Window, 121 + Update, Update ? 2 : 0, Update ? 3 : Size);
+        UploadedRows = 0;
+        HOST_CHECK(Compose(&Window, (const BYTE *)SharedPixels) == DWM_GPU_COMPLETE && Shown());
+        HOST_CHECK_MSG(UploadedRows == (Update ? 1 : Size), "section: %d rows copied", UploadedRows);
+    }
+
+    Recreate(&Window, 140, Other);
+    LuidKnown = FALSE;
+    Publish(&Window, 130, 0, Size);
+    HOST_CHECK_MSG(Compose(&Window) == DWM_GPU_FAILED && RefusedOpens == 1, "unknown adapter: %d refused opens", RefusedOpens);
+
+    for (Surface &Slot : State.Surfaces)
+        Slot.Reset();
+    for (AnimSnapshot &Snapshot : State.AnimSnapshots)
+        Snapshot.Reset();
+    State.Canvas.Reset();
+    State.EmptyTexture.Reset();
+    DwmDxReleaseRedirectionMappings();
+    HOST_CHECK_MSG(Locked == 0, "%d mappings left", Locked);
+    HOST_CHECK_MSG(Textures == 0, "%d textures left", Textures);
+    return HOST_CHECK_DONE();
+}

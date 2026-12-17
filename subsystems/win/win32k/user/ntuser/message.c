@@ -1618,6 +1618,8 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RemoveMessages;
     UINT ProcessMask;
     BOOL Hit = FALSE;
+    PUSER_MESSAGE Delegated;
+    BOOLEAN Passed;
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1651,6 +1653,9 @@ co_IntPeekMessage( PMSG Msg,
         }
         if (Hit) return FALSE;
 
+        if (bGMSG ? RemoveMessages : (Window || pti->pcti->fsWakeBits != 0 || CoreMsgHasRecord()))
+            co_CoreMsgDrainCompletions(pti);
+
         /* Clear changed bits so we can wait on them if we don't find a message */
         if (ProcessMask & QS_POSTMESSAGE)
         {
@@ -1679,7 +1684,9 @@ co_IntPeekMessage( PMSG Msg,
                                QS_EVENT,
                               &eExtraInfo,
                               &dwQEvent,
-                              &eMsg ))
+                              &eMsg,
+                              &Delegated,
+                              &Passed ))
            {
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
@@ -1698,9 +1705,21 @@ co_IntPeekMessage( PMSG Msg,
                             ProcessMask,
                             ExtraInfo,
                             0,
-                            Msg ))
+                            Msg,
+                            &Delegated,
+                            &Passed ))
         {
+            if (Delegated)
+            {
+                if (co_DelegateRetrieve(pti, Delegated, RemoveMessages))
+                    goto GotMessage;
+                continue;
+            }
+            if (Passed && !PointerSeenByWindow(pti, Msg, *ExtraInfo, RemoveMessages))
+                continue;
             co_PointerRouteMessage(pti, Msg, *ExtraInfo);
+            if (RemoveMessages)
+                co_CoreMsgPostedRetrieved(pti, Msg);
             goto GotMessage;
         }
 
@@ -1744,6 +1763,11 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE;
         }
         if (Hit) return FALSE;
+
+        if ((bGMSG || !HIWORD(RemoveMsg)) && Window != (PWND)HWND_BOTTOM)
+            co_CoreMsgDispatchNotifications(pti);
+        else if (Window == (PWND)HWND_BOTTOM && IsListEmpty(&pti->SentMessagesListHead))
+            pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE, pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
 
         /* Check for paint messages. */
         if ((ProcessMask & QS_PAINT) &&

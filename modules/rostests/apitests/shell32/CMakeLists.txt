@@ -112,6 +112,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
+    LegacyPrograms.c
     ProgressDialog.c
     ModernShell.c
     StartMenuPin.c

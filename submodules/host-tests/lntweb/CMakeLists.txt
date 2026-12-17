@@ -10,7 +10,7 @@ add_executable(lntweb_script
     ${QUICKJS_DIR}/libregexp.c
     ${QUICKJS_DIR}/libunicode.c
     ${QUICKJS_DIR}/quickjs.c)
-target_include_directories(lntweb_script PRIVATE ${QUICKJS_DIR})
+target_include_directories(lntweb_script PRIVATE ${QUICKJS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
 target_compile_definitions(lntweb_script PRIVATE _GNU_SOURCE)
 set_source_files_properties(${QUICKJS_DIR}/dtoa.c ${QUICKJS_DIR}/libregexp.c ${QUICKJS_DIR}/libunicode.c
     ${QUICKJS_DIR}/quickjs.c PROPERTIES COMPILE_OPTIONS -w)
@@ -21,6 +21,31 @@ if(MATH_LIBRARY)
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(lntweb_script PRIVATE Threads::Threads)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(LNTWEB_DIR ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+set(LNTWEB_LAYOUT ${CMAKE_CURRENT_BINARY_DIR}/ielayout.json)
+set(LNTWEB_IDL ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/mshtml.idl)
+file(GLOB LNTWEB_LAYOUT_SOURCES CONFIGURE_DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/mshtml/*.c)
+file(GLOB LNTWEB_LAYOUT_IDLS CONFIGURE_DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/mshtml/*.idl)
+add_custom_command(
+    OUTPUT ${LNTWEB_LAYOUT}
+    COMMAND ${Python3_EXECUTABLE} ${LNTWEB_DIR}/genbridges.py --layout ${LNTWEB_LAYOUT} ${LNTWEB_LAYOUT_SOURCES} -- ${LNTWEB_IDL} ${LNTWEB_LAYOUT_IDLS}
+    DEPENDS ${LNTWEB_DIR}/genbridges.py ${LNTWEB_DIR}/ielayout_extra.txt ${LNTWEB_LAYOUT_SOURCES} ${LNTWEB_IDL} ${LNTWEB_LAYOUT_IDLS})
+add_custom_target(lntweb_layout DEPENDS ${LNTWEB_LAYOUT})
+add_dependencies(lntweb_script lntweb_layout)
 add_test(NAME lntweb.script COMMAND lntweb_script
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/linkedom/linkedom.js
-    ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb/bootstrap.js)
+    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/linkedom/linkedom.js ${LNTWEB_DIR}/bootstrap.js ${LNTWEB_LAYOUT})
+
+enable_language(CXX)
+add_executable(lntweb_gate gate-test.cpp)
+target_include_directories(lntweb_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_gate PRIVATE cxx_std_17)
+target_compile_options(lntweb_gate PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.gate COMMAND lntweb_gate)
+
+add_executable(lntweb_limit limit-test.cpp)
+target_include_directories(lntweb_limit PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_limit PRIVATE cxx_std_17)
+target_compile_options(lntweb_limit PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.limit COMMAND lntweb_limit)

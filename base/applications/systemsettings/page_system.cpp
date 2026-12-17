@@ -1126,7 +1126,6 @@ BuildMultitasking(PageBuilder &page)
                  SPI_SETDRAGFULLWINDOWS, false);
 }
 
-#define TERMINAL_SERVER_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server"
 #define RDP_SERVICE_KEY L"SYSTEM\\CurrentControlSet\\Services\\LiberNTRDPServer"
 
 bool

@@ -374,8 +374,9 @@ HRESULT STDMETHODCALLTYPE CMenuDeskBar::Popup(POINTL *ppt, RECTL *prcExclude, MP
     if (m_Banner != NULL)
     {
         BITMAP bm;
+        UINT dpi = m_hWnd ? GetDpiForWindow(m_hWnd) : USER_DEFAULT_SCREEN_DPI;
         ::GetObject(m_Banner, sizeof(bm), &bm);
-        rc.right += bm.bmWidth;
+        rc.right += MulDiv(bm.bmWidth, dpi, USER_DEFAULT_SCREEN_DPI);
     }
 
     RECT rcWorkArea;
@@ -702,8 +703,9 @@ LRESULT CMenuDeskBar::_OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHa
         if (m_Banner && m_IconSize != BMICON_SMALL)
         {
             BITMAP bm;
+            UINT dpi = m_hWnd ? GetDpiForWindow(m_hWnd) : USER_DEFAULT_SCREEN_DPI;
             ::GetObject(m_Banner, sizeof(bm), &bm);
-            rc.left += bm.bmWidth;
+            rc.left += MulDiv(bm.bmWidth, dpi, USER_DEFAULT_SCREEN_DPI);
         }
 
         ::SetWindowPos(m_ClientWindow, NULL, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, 0);
@@ -753,17 +755,21 @@ LRESULT CMenuDeskBar::_OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bH
         if (!GetClientRect(&rc))
             WARN("GetClientRect failed\n");
 
+        UINT dpi = m_hWnd ? GetDpiForWindow(m_hWnd) : USER_DEFAULT_SCREEN_DPI;
         const int bx = bm.bmWidth;
         const int by = bm.bmHeight;
+        const int dstBx = MulDiv(bx, dpi, USER_DEFAULT_SCREEN_DPI);
+        const int dstBy = MulDiv(by, dpi, USER_DEFAULT_SCREEN_DPI);
         const int cy = rc.bottom;
 
-        TRACE("Painting banner: %d by %d\n", bm.bmWidth, bm.bmHeight);
+        TRACE("Painting banner: %d by %d -> %d by %d (dpi %u)\n", bx, by, dstBx, dstBy, dpi);
 
-        if (!::StretchBlt(hdc, 0, 0, bx, cy - by, hdcMem, 0, 0, bx, 1, SRCCOPY))
+        ::SetStretchBltMode(hdc, COLORONCOLOR);
+        if (cy > dstBy && !::StretchBlt(hdc, 0, 0, dstBx, cy - dstBy, hdcMem, 0, 0, bx, 1, SRCCOPY))
             WARN("StretchBlt failed\n");
 
-        if (!::BitBlt(hdc, 0, cy - by, bx, by, hdcMem, 0, 0, SRCCOPY))
-            WARN("BitBlt failed\n");
+        if (!::StretchBlt(hdc, 0, cy - dstBy, dstBx, dstBy, hdcMem, 0, 0, bx, by, SRCCOPY))
+            WARN("StretchBlt failed\n");
 
         ::SelectObject(hdcMem, hbmOld);
         ::DeleteDC(hdcMem);
