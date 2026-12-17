@@ -215,6 +215,7 @@ NTSTATUS Ext4DismountVolume(_In_ PEXT4_VCB Vcb);
 
 /* fastio.c */
 VOID Ext4InitializeFastIo(_Out_ PFAST_IO_DISPATCH Dispatch, _Out_ PCACHE_MANAGER_CALLBACKS Callbacks);
+NTSTATUS NTAPI Ext4PreAcquireForSectionSynchronization(_In_ PFS_FILTER_CALLBACK_DATA Data, _Out_ PVOID *CompletionContext);
 
 DRIVER_DISPATCH Ext4DispatchCreate;
 DRIVER_DISPATCH Ext4DispatchCleanup;

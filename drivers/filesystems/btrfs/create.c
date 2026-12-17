@@ -246,6 +246,7 @@ BtrfsCreateWorker(
     UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"");
     UNICODE_STRING Component, LastName = RTL_CONSTANT_STRING(L""), OpenedName;
     BOOLEAN TrailingSlash = FALSE, Directory = TRUE, Invalid, Created = FALSE, TargetExists = FALSE;
+    BOOLEAN Replaced, WriterLocked = FALSE;
     ULONGLONG ParentInode = 0, ParentRootId = 0;
     ULONG_PTR Result = FILE_OPENED;
     BTRFS_ROOT Root;
@@ -433,15 +434,25 @@ BtrfsCreateWorker(
         }
     }
 
+    Replaced = (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED);
+    if (!Fcb->Directory && (Replaced || (Access & (FILE_WRITE_DATA | FILE_APPEND_DATA))))
+    {
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        WriterLocked = TRUE;
+        if ((Result == FILE_OVERWRITTEN || (Access & FILE_WRITE_DATA)) &&
+            !MmFlushImageSection(&Fcb->SectionObjectPointers, MmFlushForWrite))
+            BTRFS_FAIL(STATUS_SHARING_VIOLATION);
+    }
+
     if (Fcb->OpenHandles != 0)
     {
-        ACCESS_MASK ShareCheck = Access | ((Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED) ? FILE_WRITE_DATA : 0);
+        ACCESS_MASK ShareCheck = Access | (Replaced ? FILE_WRITE_DATA : 0);
 
         Status = IoCheckShareAccess(ShareCheck, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess, FALSE);
         if (!NT_SUCCESS(Status)) goto Fail;
     }
 
-    if (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED)
+    if (Replaced)
     {
         Status = BtrfsOverwrite(Fcb, FileObject);
         if (!NT_SUCCESS(Status)) goto Fail;
@@ -465,6 +476,7 @@ BtrfsCreateWorker(
         IoUpdateShareAccess(FileObject, &Fcb->ShareAccess);
     else
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
+    if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
     Ccb->ParentInode = ParentInode;
     Ccb->ParentRootId = ParentRootId;
@@ -498,6 +510,7 @@ BtrfsCreateWorker(
     return STATUS_SUCCESS;
 
 Fail:
+    if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
     ExReleaseResourceLite(&Vcb->Resource);
     BtrfsDereferenceFcb(Fcb);
     ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);

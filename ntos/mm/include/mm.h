@@ -643,6 +643,7 @@ typedef struct _MI_FILE_OPS
     VOID (*ReleaseForModWrite)(_In_opt_ PVOID Context, _In_opt_ PVOID Token);
     NTSTATUS (*AcquireForFlush)(_In_opt_ PVOID Context);
     VOID (*ReleaseForFlush)(_In_opt_ PVOID Context);
+    struct _MI_SEGMENT *(*ReferenceData)(_In_opt_ PVOID Context);
 } MI_FILE_OPS, *PMI_FILE_OPS;
 
 #define MI_MAX_FILE_IO_PAGES 16
@@ -678,6 +679,40 @@ typedef struct _MI_CHUNK_INDEX
 
 #define MI_SECTOR_SHIFT 9
 
+#define MI_FIXUP_ABSOLUTE       0
+#define MI_FIXUP_HIGH           1
+#define MI_FIXUP_LOW            2
+#define MI_FIXUP_HIGHLOW        3
+#define MI_FIXUP_HIGHADJ        4
+#define MI_FIXUP_THUMB_MOV32    7
+#define MI_FIXUP_DIR64          10
+
+#define MI_FIXUP_EDGE_BYTES     8
+#define MI_FIXUP_CARRIED_MASK   0x0F
+#define MI_FIXUP_NEEDS_AFTER    0x10
+
+typedef struct _MI_FIXUP_ORIGINAL
+{
+    struct _MI_FIXUP_ORIGINAL *Next;
+    ULONG64 Page;
+    UCHAR Head[MI_FIXUP_EDGE_BYTES];
+    UCHAR Tail[MI_FIXUP_EDGE_BYTES];
+} MI_FIXUP_ORIGINAL, *PMI_FIXUP_ORIGINAL;
+
+typedef struct _MI_IMAGE_FIXUPS
+{
+    ULONG64 PageCount;
+    ULONG64 Delta;
+    ULONG64 NewBase;
+    ULONG64 BaseOffset;
+    ULONG BaseBytes;
+    ULONG Types;
+    PUCHAR Table;
+    PULONG Block;
+    PUCHAR Edges;
+    PMI_FIXUP_ORIGINAL Originals;
+} MI_IMAGE_FIXUPS, *PMI_IMAGE_FIXUPS;
+
 #define MI_SEGMENT_ACTIVE    0
 #define MI_SEGMENT_UNUSED    1
 #define MI_SEGMENT_DELETING  2
@@ -695,6 +730,7 @@ typedef struct _MI_SEGMENT
     volatile LONG TruncationViews;
     volatile LONG SectionObjects;
     volatile LONG WritableUserViews;
+    volatile LONG WritableSections;
     ULONG ActiveWriters;
     UCHAR Kind;
     BOOLEAN Reserved;
@@ -720,6 +756,9 @@ typedef struct _MI_SEGMENT
     PVOID FileContext;
     PMI_SEGMENT_LAYOUT Layout;
     ULONG LayoutCount;
+    PMI_IMAGE_FIXUPS Fixups;
+    struct _MI_SEGMENT *CachedData;
+    ULONG64 HeldPage;
     PULONG LargeFrames;
     volatile LONG64 PagesRead;
     volatile LONG64 PagesWritten;
@@ -790,6 +829,7 @@ VOID MiSegmentCloseWhenUnused(_Inout_ PMI_SEGMENT Segment);
 ULONG MiSegmentPurgeUnused(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumCount);
 ULONG MiSegmentTrimUnused(_Inout_ PMI_SYSTEM System);
 VOID MiSegmentDereference(_Inout_ PMI_SEGMENT Segment);
+VOID MiSegmentDereferenceCloseLater(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiSegmentExtend(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 NewSizeInBytes);
 NTSTATUS MiSegmentFlush(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
@@ -809,6 +849,22 @@ BOOLEAN MiSegmentCopyResident(_Inout_ PMI_SEGMENT Segment, _Inout_ PVOID Buffer,
 
 NTSTATUS MiReadImageSegment(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset,
                             _Out_ PVOID Buffer, _In_ ULONG Length);
+BOOLEAN MiImagePageExists(_In_ PMI_SEGMENT Segment, _In_ ULONG64 Page);
+NTSTATUS MiCreateImageFixups(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG Length,
+                             _In_ ULONG Types, _Out_ PMI_IMAGE_FIXUPS *FixupsOut);
+VOID MiDeleteImageFixups(_In_ PMI_IMAGE_FIXUPS Fixups);
+BOOLEAN MiPageHasFixups(_In_ const MI_IMAGE_FIXUPS *Fixups, _In_ ULONG64 Page);
+BOOLEAN MiSavePageEdges(_Inout_ PMI_IMAGE_FIXUPS Fixups, _In_ ULONG64 PageNumber,
+                        _In_reads_bytes_(PAGE_SIZE) const UCHAR *Page);
+const MI_FIXUP_ORIGINAL *MiFindPageEdges(_In_ const MI_IMAGE_FIXUPS *Fixups, _In_ ULONG64 PageNumber);
+UCHAR MiPageFixupEdges(_In_ const MI_IMAGE_FIXUPS *Fixups, _In_ ULONG64 Page);
+VOID MiApplyPageFixups(_In_ const MI_IMAGE_FIXUPS *Fixups, _In_ ULONG64 PageNumber,
+                       _Inout_updates_bytes_(PAGE_SIZE) PUCHAR Page,
+                       _In_reads_bytes_(MI_FIXUP_EDGE_BYTES) const UCHAR *Before,
+                       _In_reads_bytes_(MI_FIXUP_EDGE_BYTES) const UCHAR *After);
+NTSTATUS MiRelocateImageSegment(_Inout_ PMI_SEGMENT Segment, _In_ PMI_IMAGE_FIXUPS Fixups, _In_ ULONG64 Delta,
+                                _In_ ULONG64 NewBase, _In_ ULONG64 BaseOffset, _In_ ULONG BaseBytes);
+NTSTATUS MiDetachImageFromFile(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiReplaceImagePages(_Inout_ PMI_SEGMENT Segment, _In_reads_(PageCount) PUCHAR *Pages,
                              _In_ ULONG PageCount);
 

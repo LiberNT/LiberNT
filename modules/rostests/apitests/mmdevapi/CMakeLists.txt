@@ -27,6 +27,7 @@ add_dependencies(mmdevapi_child dxsdk)
 add_executable(mmdevapi_apitest
     capturestream.c
     deviceenum.c
+    deviceformat.c
     deviceremoval.c
     devicetopology.c
     endpointvolume.c
@@ -40,8 +41,11 @@ add_executable(mmdevapi_apitest
     sessionpublic.c
     sessionregistry.c
     sharedtiming.c
+    limiter.c
+    softwarevolume.c
     testlist.c
     usbvolume.c
+    volumenotify.c
     wdmaudbroker.c
     ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_apitest PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")
