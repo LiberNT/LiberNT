@@ -136,12 +136,13 @@ static void TestHeldClient(IMMDeviceEnumerator *Enumerator, IPropertyStore *Stor
     Change = CreateThread(NULL, 0, ChangeProperty, Store, 0, NULL);
     ok(WaitForSingleObject(Held.Entered, LIMIT) == WAIT_OBJECT_0, "the client was not called\n");
     User = CreateThread(NULL, 0, UseEnumerator, &Work, 0, NULL);
-    ok(WaitForSingleObject(User, LIMIT) == WAIT_OBJECT_0, "the enumerator waits for a client\n");
+    /* Windows 11 lets the enumerator wait until the clients have been told */
+    SetEvent(Held.Leave);
+    ok(WaitForSingleObject(User, LIMIT) == WAIT_OBJECT_0, "the enumerator does not return\n");
     ok(Work.Enumerate == S_OK, "EnumAudioEndpoints 0x%08lx\n", Work.Enumerate);
     ok(Work.Default == S_OK, "GetDefaultAudioEndpoint 0x%08lx\n", Work.Default);
     ok(Work.Register == S_OK, "Register beside a call 0x%08lx\n", Work.Register);
     ok(Work.Unregister == S_OK, "Unregister beside a call 0x%08lx\n", Work.Unregister);
-    SetEvent(Held.Leave);
     ok(WaitForSingleObject(Change, LIMIT) == WAIT_OBJECT_0, "SetValue does not return\n");
     CloseHandle(Change);
     CloseHandle(User);
