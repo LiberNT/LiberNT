@@ -390,6 +390,7 @@ windows/system32/drivers/kbdhid.sys
 windows/system32/drivers/knetpwrdepbroker.sys
 windows/system32/drivers/ks.sys
 windows/system32/drivers/ksecdd.sys
+windows/system32/drivers/ksthunk.sys
 windows/system32/drivers/lltdio.sys
 windows/system32/drivers/lntuas.sys
 windows/system32/drivers/lxcore.sys

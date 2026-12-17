@@ -31,7 +31,6 @@ static const KD_TERMINAL_HOST KdpNetHost = {KdpInfoQuery, KdpInfoState, KdpNetSh
 static KSPIN_LOCK KdpNetSpinLock;
 static volatile BOOLEAN KdpNetReady;
 static BOOLEAN KdpNetConfigured;
-static BOOLEAN KdpNetPrinted;
 static CHAR KdpNetPrompt[128];
 static KDPC KdpNetPromptDpc;
 #ifdef REMOTE_ASSISTANCE
@@ -51,10 +50,7 @@ KdpNetPrint(
 
     LockAcquired = KdbpAcquireLock(&KdpNetSpinLock, &OldIrql);
     if (LockAcquired)
-    {
         KdpNetInterface.Write(String, Length);
-        KdpNetPrinted = TRUE;
-    }
 
     KdbpReleaseLock(&KdpNetSpinLock, OldIrql, LockAcquired);
 }
@@ -84,16 +80,7 @@ KdpNetGetByte(
 BOOLEAN
 KdpNetPollBreakIn(VOID)
 {
-    if (!KdpNetReady)
-        return FALSE;
-
-    if (KdpNetPrinted)
-    {
-        KdpNetPrinted = FALSE;
-        return FALSE;
-    }
-
-    return KdpNetInterface.Poll();
+    return KdpNetReady && KdpNetInterface.Poll();
 }
 
 BOOLEAN
