@@ -192,6 +192,12 @@ KspObjectHeader(
     return Header;
 }
 
+/* For those who can do nothing about a failure, which is only logged */
+VOID
+KspSetInterfaceState(
+    _In_ PUNICODE_STRING Link,
+    _In_ BOOLEAN Enable);
+
 NTSTATUS
 KspCompleteIrp(
     _In_ PIRP Irp,

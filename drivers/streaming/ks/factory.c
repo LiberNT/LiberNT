@@ -30,11 +30,22 @@ KspReleaseFactory(
     {
         Interface = CONTAINING_RECORD(RemoveHeadList(&Factory->Interfaces), KSAV_INTERFACE, ListEntry);
         if (Interface->Enabled)
-            (VOID)IoSetDeviceInterfaceState(&Interface->Link, FALSE);
+            KspSetInterfaceState(&Interface->Link, FALSE);
         RtlFreeUnicodeString(&Interface->Link);
         ExFreePoolWithTag(Interface, KSAV_FACTORY_TAG);
     }
     KspDeleteAvObject(&Factory->Object);
+}
+
+VOID
+KspSetInterfaceState(
+    _In_ PUNICODE_STRING Link,
+    _In_ BOOLEAN Enable)
+{
+    NTSTATUS Status = IoSetDeviceInterfaceState(Link, Enable);
+
+    if (!NT_SUCCESS(Status))
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "ks: interface %wZ was not switched %s (0x%08lx)\n", Link, Enable ? "on" : "off", Status);
 }
 
 static

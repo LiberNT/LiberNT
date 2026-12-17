@@ -2124,6 +2124,7 @@ PcAssignPowerFrameworkSettings(
 
 PORTCLASSAPI
 NTSTATUS
+NTAPI
 PcAddStreamResource(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject,
     _In_ PVOID ResourceSet,
@@ -2132,6 +2133,7 @@ PcAddStreamResource(
 
 PORTCLASSAPI
 NTSTATUS
+NTAPI
 PcRemoveStreamResource(
     _In_ PCSTREAMRESOURCE ResourceHandle);
 

@@ -353,7 +353,7 @@ static HANDLE OpenMute(HANDLE Filter, ULONG BridgeId, PULONG Node)
     BYTE Buffer[sizeof(KSPIN_PHYSICALCONNECTION) + 512 * sizeof(WCHAR)];
     PKSPIN_PHYSICALCONNECTION Connection = (PKSPIN_PHYSICALCONNECTION)Buffer;
     struct { KSMULTIPLE_ITEM Header; GUID Types[16]; } Nodes;
-    KSPROPERTY Property = { { { 0 } } };
+    KSPROPERTY Property = { 0 };
     HANDLE Topology;
 
     ZeroMemory(Buffer, sizeof(Buffer));

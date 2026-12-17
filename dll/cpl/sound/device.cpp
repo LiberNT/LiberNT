@@ -69,7 +69,7 @@ PlayTest(
             const int Phase = static_cast<int>(static_cast<ULONGLONG>(i) * TEST_FREQUENCY * 4 * TEST_AMPLITUDE / TEST_RATE % (4 * TEST_AMPLITUDE));
             const int Wave = Phase < 2 * TEST_AMPLITUDE ? Phase - TEST_AMPLITUDE : 3 * TEST_AMPLITUDE - Phase;
 
-            Level = min(min(i, Frames - i), Soft);
+            Level = std::min(std::min(i, Frames - i), Soft);
             reinterpret_cast<SHORT *>(Data)[2 * (Side * Frames + i) + Side] = static_cast<SHORT>(Wave * static_cast<int>(Level) / static_cast<int>(Soft));
         }
     }
@@ -222,9 +222,9 @@ ShowVolume(
     Properties->Volume->GetMute(&Mute);
     Properties->Volume->GetChannelCount(&Channels);
     if (Channels >= 2 && SUCCEEDED(Properties->Volume->GetChannelVolumeLevelScalar(0, &Left)) &&
-        SUCCEEDED(Properties->Volume->GetChannelVolumeLevelScalar(1, &Right)) && max(Left, Right) > 0)
+        SUCCEEDED(Properties->Volume->GetChannelVolumeLevelScalar(1, &Right)) && std::max(Left, Right) > 0)
     {
-        Balance = static_cast<int>((Right - Left) / max(Left, Right) * BALANCE_RANGE + (Right >= Left ? 0.5f : -0.5f));
+        Balance = static_cast<int>((Right - Left) / std::max(Left, Right) * BALANCE_RANGE + (Right >= Left ? 0.5f : -0.5f));
     }
     Percent = static_cast<int>(Level * 100 + 0.5f);
     SendDlgItemMessageW(Dialog, IDC_LEVEL, TBM_SETPOS, TRUE, Percent);
