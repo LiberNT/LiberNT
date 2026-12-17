@@ -28,7 +28,7 @@ NpReadDataQueue(IN PNP_DATA_QUEUE DataQueue,
 {
     PNP_DATA_QUEUE_ENTRY DataEntry, TempDataEntry;
     PVOID DataBuffer;
-    ULONG DataSize, DataLength, TotalBytesCopied, RemainingSize, Offset;
+    ULONG DataSize, DataLength, TotalBytesCopied, RemainingSize, Offset, QuotaLength;
     PIRP Irp;
     IO_STATUS_BLOCK IoStatus;
     BOOLEAN CompleteWrites = FALSE;
@@ -100,8 +100,12 @@ NpReadDataQueue(IN PNP_DATA_QUEUE DataQueue,
 
             if (!Peek)
             {
-                DataEntry->QuotaInEntry -= DataLength;
-                DataQueue->QuotaUsed -= DataLength;
+                ASSERT(DataEntry->QuotaInEntry <= DataQueue->QuotaUsed);
+                QuotaLength = DataLength;
+                if (QuotaLength > DataEntry->QuotaInEntry)
+                    QuotaLength = DataEntry->QuotaInEntry;
+                DataEntry->QuotaInEntry -= QuotaLength;
+                DataQueue->QuotaUsed -= QuotaLength;
                 DataQueue->ByteOffset += DataLength;
                 CompleteWrites = TRUE;
             }
