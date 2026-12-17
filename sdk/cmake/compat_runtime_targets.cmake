@@ -294,7 +294,6 @@ set(COMPAT_RUNTIME_MODULES
     ntdsapi
     ntlanman
     ntmarta
-    ntobjshex
     objsel
     odbc32
     odbccp32
