@@ -19,8 +19,8 @@ static const GUID AudioSet = { STATIC_KSPROPSETID_Audio };
 /* With fewer transfers than this under way, silence fills what the program has not sent in time */
 #define MINIMUM_TRANSFERS 2
 
-C_ASSERT(UA_TRANSFERS < 32);
-#define ALL_TRANSFERS ((1UL << UA_TRANSFERS) - 1)
+C_ASSERT(TRANSFERS < 32);
+#define ALL_TRANSFERS ((1UL << TRANSFERS) - 1)
 
 typedef struct _STREAM
 {
@@ -39,8 +39,8 @@ typedef struct _STREAM
     /* Transfers that are neither under way nor hold data, one bit for each */
     ULONG Free;
     /* Output: the bytes of the program in each transfer, and clones of the frames that end in it */
-    ULONG DataBytes[UA_TRANSFERS];
-    LIST_ENTRY Clones[UA_TRANSFERS];
+    ULONG DataBytes[TRANSFERS];
+    LIST_ENTRY Clones[TRANSFERS];
     /* Input: transfers with data in the order in which they came, and what is read already of the first one */
     LIST_ENTRY Ready;
     ULONG ReadOffset;
@@ -73,7 +73,7 @@ IndexOf(
     _In_ PSTREAM Stream,
     _In_ PUA_TRANSFER Transfer)
 {
-    ASSERT(Transfer >= Stream->Pipe->Transfers && Transfer < Stream->Pipe->Transfers + UA_TRANSFERS);
+    ASSERT(Transfer >= Stream->Pipe->Transfers && Transfer < Stream->Pipe->Transfers + TRANSFERS);
     return (ULONG)(Transfer - Stream->Pipe->Transfers);
 }
 
@@ -131,11 +131,11 @@ ProcessOutput(
     for (;;)
     {
         KeAcquireSpinLock(&Stream->Lock, &OldIrql);
-        for (Index = 0; Index < UA_TRANSFERS && !(Stream->Running && (Stream->Free & (1UL << Index))); Index++)
+        for (Index = 0; Index < TRANSFERS && !(Stream->Running && (Stream->Free & (1UL << Index))); Index++)
             ;
-        Busy = UA_TRANSFERS - RtlNumberOfSetBitsUlongPtr(Stream->Free);
+        Busy = TRANSFERS - RtlNumberOfSetBitsUlongPtr(Stream->Free);
         KeReleaseSpinLock(&Stream->Lock, OldIrql);
-        if (Index == UA_TRANSFERS)
+        if (Index == TRANSFERS)
             return;
 
         /* More data may come before the device needs it */
@@ -219,7 +219,7 @@ ProcessInput(
             if (Stream->ReadOffset < Transfer->Bytes)
                 continue;
         }
-        else if (Waiting < UA_TRANSFERS)
+        else if (Waiting < TRANSFERS)
         {
             return;
         }
@@ -386,8 +386,8 @@ SoundSetFormat(
     UNREFERENCED_PARAMETER(DataRange);
     UNREFERENCED_PARAMETER(AttributeRange);
     PAGED_CODE();
-    ASSERT(Pin->Id < Device->Topology->PinCount);
-    Setting = FindSetting(Device->Usb, Device->Topology->Pins[Pin->Id].Terminal->Id, Pin->ConnectionFormat, &Rate);
+    ASSERT(Pin->Id < Device->Topology->Shape->PinCount);
+    Setting = FindSetting(Device->Usb, Device->Topology->Shape->Pins[Pin->Id].Terminal->Id, Pin->ConnectionFormat, &Rate);
     if (Setting == NULL)
         return STATUS_NO_MATCH;
 
@@ -422,7 +422,7 @@ StartStream(
     Stream->Running = TRUE;
     KeReleaseSpinLock(&Stream->Lock, OldIrql);
     UaStartPipe(Stream->Pipe);
-    for (i = 0; Stream->Setting->Input && i < UA_TRANSFERS; i++)
+    for (i = 0; Stream->Setting->Input && i < TRANSFERS; i++)
         SubmitInput(Stream, &Stream->Pipe->Transfers[i]);
 }
 
@@ -471,7 +471,7 @@ SoundSetState(
     }
     if (ToState != KSSTATE_STOP && Stream->Pipe == NULL)
     {
-        Status = UaOpenPipe(Stream->Usb, Stream->Setting, Stream->Rate, SoundCompleted, Stream, &Stream->Pipe);
+        Status = UaOpenPipe(Stream->Usb, Stream->Setting, Stream->Rate, TRANSFERS, TRANSFER_MILLISECONDS, SoundCompleted, Stream, &Stream->Pipe);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -524,8 +524,8 @@ SoundCreate(
 
     UNREFERENCED_PARAMETER(Irp);
     PAGED_CODE();
-    ASSERT(Pin->Id < Device->Topology->PinCount);
-    ASSERT(Device->Topology->Pins[Pin->Id].Kind == PinSound);
+    ASSERT(Pin->Id < Device->Topology->Shape->PinCount);
+    ASSERT(Device->Topology->Shape->Pins[Pin->Id].Kind == UaPinSound);
     Stream = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Stream), UA_TAG);
     if (Stream == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -540,9 +540,9 @@ SoundCreate(
     KeInitializeSpinLock(&Stream->Lock);
     KeInitializeEvent(&Stream->Quiet, NotificationEvent, TRUE);
     InitializeListHead(&Stream->Ready);
-    for (i = 0; i < UA_TRANSFERS; i++)
+    for (i = 0; i < TRANSFERS; i++)
         InitializeListHead(&Stream->Clones[i]);
-    Stream->Setting = FindSetting(Device->Usb, Device->Topology->Pins[Pin->Id].Terminal->Id, Pin->ConnectionFormat, &Stream->Rate);
+    Stream->Setting = FindSetting(Device->Usb, Device->Topology->Shape->Pins[Pin->Id].Terminal->Id, Pin->ConnectionFormat, &Stream->Rate);
     if (Stream->Setting == NULL)
         return STATUS_NO_MATCH;
     Stream->FrameBytes = (ULONG)Stream->Setting->Channels * Stream->Setting->ContainerBytes;

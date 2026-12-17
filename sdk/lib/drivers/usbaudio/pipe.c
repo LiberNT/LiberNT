@@ -472,7 +472,7 @@ UaStopPipe(
     KeReleaseSpinLock(&Pipe->Lock, OldIrql);
 
     /* No transfer starts any more. One that is about to start may miss its cancellation; it comes back by itself when its frames are over */
-    for (i = 0; i < UA_TRANSFERS && Cancel; i++)
+    for (i = 0; i < Pipe->TransferCount && Cancel; i++)
         IoCancelIrp(Pipe->Transfers[i].Irp);
     if (Pipe->Feedback.Irp != NULL)
         IoCancelIrp(Pipe->Feedback.Irp);
@@ -507,7 +507,7 @@ FreePipe(
 {
     ULONG i;
 
-    for (i = 0; i < UA_TRANSFERS; i++)
+    for (i = 0; i < Pipe->TransferCount; i++)
         FreeTransfer(&Pipe->Transfers[i]);
     FreeTransfer(&Pipe->Feedback);
     ExFreePoolWithTag(Pipe, UA_TAG);
@@ -542,6 +542,8 @@ UaOpenPipe(
     _In_ PUA_DEVICE Device,
     _In_ const UA_SETTING *Setting,
     _In_ ULONG Rate,
+    _In_ ULONG TransferCount,
+    _In_ ULONG Milliseconds,
     _In_ UA_COMPLETED *Completed,
     _In_ PVOID Context,
     _Outptr_ PUA_PIPE *Pipe)
@@ -553,6 +555,7 @@ UaOpenPipe(
     PUA_PIPE New;
 
     PAGED_CODE();
+    ASSERT(TransferCount != 0 && TransferCount <= UA_MAXIMUM_TRANSFERS);
     *Pipe = NULL;
     Interface = FindInterface(Device, Setting->Interface);
 
@@ -568,12 +571,13 @@ UaOpenPipe(
     New->Completed = Completed;
     New->Context = Context;
     New->Stopping = TRUE;
-    New->PacketsPerTransfer = Packets / 1000 * UA_TRANSFER_MILLISECONDS;
-    New->NominalBytes = Rate * UA_TRANSFER_MILLISECONDS / 1000 * Setting->Channels * Setting->ContainerBytes;
+    New->TransferCount = TransferCount;
+    New->PacketsPerTransfer = Packets / 1000 * Milliseconds;
+    New->NominalBytes = Rate * Milliseconds / 1000 * Setting->Channels * Setting->ContainerBytes;
     KeInitializeSpinLock(&New->Lock);
     KeInitializeEvent(&New->Idle, NotificationEvent, TRUE);
     Status = UaPaceStart(&New->Pace, Rate, Packets, (ULONG)Setting->Channels * Setting->ContainerBytes, Setting->MaximumPacket);
-    for (i = 0; i < UA_TRANSFERS && NT_SUCCESS(Status); i++)
+    for (i = 0; i < TransferCount && NT_SUCCESS(Status); i++)
         Status = AllocateTransfer(New, &New->Transfers[i], New->PacketsPerTransfer, Setting->MaximumPacket);
     if (NT_SUCCESS(Status) && Setting->FeedbackEndpoint != 0 && Setting->FeedbackPacket >= 3)
     {
@@ -614,6 +618,7 @@ NTSTATUS
 UaOpenCable(
     _In_ PUA_DEVICE Device,
     _In_ const UA_CABLE *Cable,
+    _In_ ULONG TransferCount,
     _In_ UA_COMPLETED *Completed,
     _In_ PVOID Context,
     _Outptr_ PUA_PIPE *Pipe)
@@ -624,6 +629,7 @@ UaOpenCable(
     ULONG i;
 
     PAGED_CODE();
+    ASSERT(TransferCount != 0 && TransferCount <= UA_MAXIMUM_TRANSFERS);
     *Pipe = NULL;
     if (Interface == NULL || Cable->MaximumPacket < UA_EVENT_BYTES)
         return STATUS_NOT_SUPPORTED;
@@ -636,10 +642,11 @@ UaOpenCable(
     New->Completed = Completed;
     New->Context = Context;
     New->Stopping = TRUE;
+    New->TransferCount = TransferCount;
     New->NominalBytes = Cable->MaximumPacket;
     KeInitializeSpinLock(&New->Lock);
     KeInitializeEvent(&New->Idle, NotificationEvent, TRUE);
-    for (i = 0; i < UA_TRANSFERS && NT_SUCCESS(Status); i++)
+    for (i = 0; i < TransferCount && NT_SUCCESS(Status); i++)
         Status = AllocateTransfer(New, &New->Transfers[i], 1, Cable->MaximumPacket);
 
     /* All cables of an interface share its setting, which stays selected */

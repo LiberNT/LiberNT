@@ -6,6 +6,8 @@
  */
 
 #include <kmt_test.h>
+#include <windef.h>
+#include <ks.h>
 #include <usbaudio/usbaudio.h>
 
 /* A headset of class 1: speakers with mute and volume, and a microphone */
@@ -472,4 +474,159 @@ START_TEST(UsbAudioMidi)
     CHECK_EVENTS(Clock, ClockEvents);
     CHECK_EVENTS(Common, CommonEvents);
     CHECK_EVENTS(Broken, BrokenEvents);
+}
+
+static
+BOOLEAN
+TakeAll(
+    _In_ const UA_SETTING *Setting)
+{
+    UNREFERENCED_PARAMETER(Setting);
+    return TRUE;
+}
+
+static
+BOOLEAN
+TakeNone(
+    _In_ const UA_SETTING *Setting)
+{
+    UNREFERENCED_PARAMETER(Setting);
+    return FALSE;
+}
+
+typedef struct _SHAPE
+{
+    ULONG PinCount;
+    UA_PIN_KIND Pins[6];
+    BOOLEAN In[6];
+    ULONG NodeCount;
+    UA_NODE_KIND Nodes[8];
+    ULONG ConnectionCount;
+    UA_CONNECTION Connections[10];
+} SHAPE;
+
+/* Every connection appears once; their order does not matter */
+static
+VOID
+CompareShape(
+    _In_reads_bytes_(Length) const UCHAR *Descriptors,
+    _In_ ULONG Length,
+    _In_ ULONG Flags,
+    _In_ const SHAPE *Shape)
+{
+    PUA_FUNCTION Function = Read(Descriptors, Length);
+    PUA_TOPOLOGY Topology = NULL;
+    ULONG i, j, Found;
+
+    if (skip(Function != NULL, "The function cannot be read\n"))
+        return;
+    ok_eq_hex(UaCreateTopology(Function, Flags, TakeAll, &Topology), STATUS_SUCCESS);
+    if (!skip(Topology != NULL, "There is no topology\n"))
+    {
+        ok_eq_ulong(Topology->PinCount, Shape->PinCount);
+        ok_eq_ulong(Topology->NodeCount, Shape->NodeCount);
+        ok_eq_ulong(Topology->ConnectionCount, Shape->ConnectionCount);
+        for (i = 0; i < min(Topology->PinCount, Shape->PinCount); i++)
+        {
+            ok(Topology->Pins[i].Kind == Shape->Pins[i], "Pin %lu has the kind %d\n", i, Topology->Pins[i].Kind);
+            ok(Topology->Pins[i].In == Shape->In[i], "Pin %lu has the direction %d\n", i, Topology->Pins[i].In);
+        }
+        for (i = 0; i < min(Topology->NodeCount, Shape->NodeCount); i++)
+            ok(Topology->Nodes[i].Kind == Shape->Nodes[i], "Node %lu has the kind %d\n", i, Topology->Nodes[i].Kind);
+        for (i = 0; i < Shape->ConnectionCount; i++)
+        {
+            for (j = 0, Found = 0; j < Topology->ConnectionCount; j++)
+                Found += RtlEqualMemory(&Topology->Connections[j], &Shape->Connections[i], sizeof(UA_CONNECTION));
+            ok(Found == 1, "Connection %lu appears %lu times\n", i, Found);
+        }
+        ExFreePoolWithTag(Topology, UA_TAG);
+    }
+    UaFreeFunction(Function);
+}
+
+static
+VOID
+TestDescription(VOID)
+{
+    static const UA_RANGE Range = { -0x300000, 0x10000, 0x8000 };
+    const ULONG Full = sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 2 * sizeof(KSPROPERTY_STEPPING_LONG);
+    ULONG Buffer[32] = { 0 }, Returned = 0;
+    PKSPROPERTY_DESCRIPTION Description = (PKSPROPERTY_DESCRIPTION)Buffer;
+    PKSPROPERTY_MEMBERSHEADER Members = (PKSPROPERTY_MEMBERSHEADER)(Description + 1);
+    PKSPROPERTY_STEPPING_LONG Steps = (PKSPROPERTY_STEPPING_LONG)(Members + 1);
+
+    ok_eq_hex(UaDescribeProperty(NULL, 0, VT_I4, 2, &Range, &Returned), STATUS_BUFFER_OVERFLOW);
+    ok_eq_ulong(Returned, Full);
+    ok_eq_hex(UaDescribeProperty(Buffer, sizeof(ULONG) - 1, VT_I4, 2, &Range, &Returned), STATUS_BUFFER_TOO_SMALL);
+    ok_eq_hex(UaDescribeProperty(Buffer, sizeof(ULONG), VT_I4, 2, &Range, &Returned), STATUS_SUCCESS);
+    ok_eq_ulong(Returned, (ULONG)sizeof(ULONG));
+    ok_eq_hex(Buffer[0], (ULONG)(KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT));
+    ok_eq_hex(UaDescribeProperty(Buffer, Full - 1, VT_I4, 2, &Range, &Returned), STATUS_SUCCESS);
+    ok_eq_ulong(Returned, (ULONG)sizeof(*Description));
+    ok_eq_ulong(Description->DescriptionSize, Full);
+    ok_eq_ulong(Members->MembersCount, 0UL);
+    ok_eq_hex(UaDescribeProperty(Buffer, sizeof(Buffer), VT_I4, 2, &Range, &Returned), STATUS_SUCCESS);
+    ok_eq_ulong(Returned, Full);
+    ok_eq_ulong(Description->PropTypeSet.Id, (ULONG)VT_I4);
+    ok_eq_ulong(Description->MembersListCount, 1UL);
+    ok_eq_ulong(Members->MembersCount, 2UL);
+    ok_eq_hex(Members->Flags, (ULONG)KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL);
+    ok_eq_long(Steps[1].Bounds.SignedMinimum, Range.Minimum);
+    ok_eq_long(Steps[1].Bounds.SignedMaximum, Range.Maximum);
+    ok_eq_ulong(Steps[1].SteppingDelta, (ULONG)Range.Step);
+}
+
+START_TEST(UsbAudioTopology)
+{
+    static const SHAPE WithConverters =
+    {
+        4, { UaPinSound, UaPinBridge, UaPinBridge, UaPinSound }, { TRUE, FALSE, TRUE, FALSE },
+        7, { UaNodeConverter, UaNodeVolume, UaNodeMute, UaNodeAutomaticGain, UaNodeVolume, UaNodeMute, UaNodeConverter },
+        9, { { UA_FILTER, 0, 0, 1 }, { 0, 0, 1, 1 }, { 1, 0, 2, 1 }, { 2, 0, UA_FILTER, 1 },
+             { UA_FILTER, 2, 3, 1 }, { 3, 0, 4, 1 }, { 4, 0, 5, 1 }, { 5, 0, 6, 1 }, { 6, 0, UA_FILTER, 3 } }
+    };
+    static const SHAPE WithoutConverters =
+    {
+        4, { UaPinSound, UaPinBridge, UaPinBridge, UaPinSound }, { TRUE, FALSE, TRUE, FALSE },
+        5, { UaNodeVolume, UaNodeMute, UaNodeAutomaticGain, UaNodeVolume, UaNodeMute },
+        7, { { UA_FILTER, 0, 0, 1 }, { 0, 0, 1, 1 }, { 1, 0, UA_FILTER, 1 }, { UA_FILTER, 2, 2, 1 }, { 2, 0, 3, 1 }, { 3, 0, 4, 1 }, { 4, 0, UA_FILTER, 3 } }
+    };
+    static const SHAPE SecondClass =
+    {
+        2, { UaPinSound, UaPinBridge }, { TRUE, FALSE }, 2, { UaNodeVolume, UaNodeMute },
+        3, { { UA_FILTER, 0, 0, 1 }, { 0, 0, 1, 1 }, { 1, 0, UA_FILTER, 1 } }
+    };
+    static const SHAPE Cables =
+    {
+        6, { UaPinMidi, UaPinPlug, UaPinMidi, UaPinPlug, UaPinMidi, UaPinPlug }, { TRUE, FALSE, FALSE, TRUE, FALSE, TRUE }, 0, { 0 },
+        3, { { UA_FILTER, 0, UA_FILTER, 1 }, { UA_FILTER, 3, UA_FILTER, 2 }, { UA_FILTER, 5, UA_FILTER, 4 } }
+    };
+    PUA_TOPOLOGY Topology;
+    PUA_FUNCTION Function;
+
+    CompareShape(Headset, sizeof(Headset), UA_TOPOLOGY_CONVERTERS | UA_TOPOLOGY_MIDI, &WithConverters);
+    CompareShape(Headset, sizeof(Headset), 0, &WithoutConverters);
+    CompareShape(Interface2, sizeof(Interface2), 0, &SecondClass);
+    CompareShape(Midi, sizeof(Midi), UA_TOPOLOGY_MIDI, &Cables);
+
+    /* Streams that the driver cannot offer have no pins, and a function without pins has no topology */
+    Function = Read(Headset, sizeof(Headset));
+    if (!skip(Function != NULL, "The headset cannot be read\n"))
+    {
+        ok_eq_hex(UaCreateTopology(Function, UA_TOPOLOGY_CONVERTERS, TakeNone, &Topology), STATUS_SUCCESS);
+        ok_eq_ulong(Topology->PinCount, 2UL);
+        ok_eq_ulong(Topology->NodeCount, 5UL);
+        ok_eq_ulong(UaCountChannels(UaFindEntity(Function, 2), UA_FEATURE_VOLUME), 2UL);
+        ok_eq_ulong(UaCountChannels(UaFindEntity(Function, 2), UA_FEATURE_MUTE), 1UL);
+        ExFreePoolWithTag(Topology, UA_TAG);
+        UaFreeFunction(Function);
+    }
+    Function = Read(Midi, sizeof(Midi));
+    if (!skip(Function != NULL, "The MIDI device cannot be read\n"))
+    {
+        ok_eq_hex(UaCreateTopology(Function, 0, TakeAll, &Topology), STATUS_NOT_SUPPORTED);
+        ok_eq_pointer(Topology, NULL);
+        UaFreeFunction(Function);
+    }
+    TestDescription();
 }
