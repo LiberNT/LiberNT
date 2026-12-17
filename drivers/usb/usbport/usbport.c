@@ -2982,6 +2982,8 @@ USBPORT_TimerDpc(IN PRKDPC Dpc,
 
     USBPORT_BadRequestFlush(FdoDevice);
 
+    USBPORT_RetryClosedEndpoints(FdoDevice);
+
     if (FdoExtension->IdleLockCounter > -1 &&
         !(TimerFlags & USBPORT_TMFLAG_IDLE_QUEUEITEM_ON))
     {

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A closed USB endpoint that still waits for the worker thread does not hold that thread
+ * PURPOSE:     A closed USB endpoint that is still busy neither holds the worker thread nor keeps it polling
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,6 +15,8 @@
 
 static USBPORT_DEVICE_EXTENSION Extension;
 static PUSBPORT_ENDPOINT Busy;
+static PUSBPORT_ENDPOINT Held;
+static ULONG HeldRefusals;
 static ULONG Refusals;
 static ULONG Signals;
 static ULONG Deletions;
@@ -23,6 +25,8 @@ PLIST_ENTRY NTAPI ExInterlockedInsertTailList(PLIST_ENTRY ListHead, PLIST_ENTRY 
 {
     PLIST_ENTRY Last = ListHead->Blink;
 
+    if (Held && ListEntry == &Held->CloseLink)
+        HeldRefusals++;
     if (ListEntry == &Busy->CloseLink && ++Refusals == 2)
     {
         HOST_CHECK_MSG(FALSE, "one pass tried the same busy endpoint again, and only this thread can release it");
@@ -66,10 +70,58 @@ static VOID InitEndpoint(PUSBPORT_ENDPOINT Endpoint, PDEVICE_OBJECT Fdo)
     InsertTailList(&Extension.EndpointClosedList, &Endpoint->CloseLink);
 }
 
+static VOID TimerTick(PDEVICE_OBJECT Fdo)
+{
+    KIRQL OldIrql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    USBPORT_RetryClosedEndpoints(Fdo);
+    KeLowerIrql(OldIrql);
+}
+
+static VOID TestHeldEndpoint(PDEVICE_OBJECT Fdo, PUSBPORT_ENDPOINT Endpoint, BOOLEAN Pinned)
+{
+    ULONG Deleted = Deletions;
+    ULONG Pass;
+
+    InitEndpoint(Endpoint, Fdo);
+    if (Pinned)
+        Endpoint->TimeoutPin = 1;
+    else
+        Endpoint->LockCounter = 0;
+    Held = Endpoint;
+    HeldRefusals = 0;
+    Signals = 0;
+
+    for (Pass = 0; Pass < 3; Pass++)
+    {
+        USBPORT_WorkerThreadHandler(Fdo);
+        TimerTick(Fdo);
+    }
+    HOST_CHECK_MSG(HeldRefusals == 3, "pinned %d: %u refusals in three passes", Pinned, (unsigned)HeldRefusals);
+    HOST_CHECK_MSG(Signals == 0, "pinned %d: the worker thread was signalled %u times while the endpoint was held",
+                   Pinned, (unsigned)Signals);
+    HOST_CHECK_MSG(Deletions == Deleted && Endpoint->EndpointLink.Flink, "pinned %d: a held endpoint was deleted", Pinned);
+
+    if (Pinned)
+        Endpoint->TimeoutPin = 0;
+    else
+        Endpoint->LockCounter = -1;
+    TimerTick(Fdo);
+    HOST_CHECK_MSG(Signals == 1, "pinned %d: nothing brings the worker thread back once the endpoint is released", Pinned);
+
+    USBPORT_WorkerThreadHandler(Fdo);
+    HOST_CHECK_MSG(Deletions == Deleted + 1 && IsListEmpty(&Extension.EndpointClosedList),
+                   "pinned %d: the released endpoint was not deleted", Pinned);
+    TimerTick(Fdo);
+    HOST_CHECK_MSG(Signals == 1, "pinned %d: the timer signals the worker thread with nothing left to delete", Pinned);
+    Held = NULL;
+}
+
 int main(void)
 {
     static USBPORT_MINIPORT_INTERFACE Interface;
-    static USBPORT_ENDPOINT Waiting, Idle;
+    static USBPORT_ENDPOINT Waiting, Idle, Referenced, Pinned;
     static DEVICE_OBJECT Fdo;
 
     Fdo.DeviceExtension = &Extension;
@@ -96,5 +148,8 @@ int main(void)
     HOST_CHECK_MSG(Deletions == 2 && IsListEmpty(&Extension.EndpointClosedList) && IsListEmpty(&Extension.EndpointList),
                    "the next pass did not delete the endpoint: %u deleted", (unsigned)Deletions);
     HOST_CHECK_MSG(Signals == 1, "the worker thread is signalled with nothing left to delete");
+
+    TestHeldEndpoint(&Fdo, &Referenced, FALSE);
+    TestHeldEndpoint(&Fdo, &Pinned, TRUE);
     return HOST_CHECK_DONE();
 }

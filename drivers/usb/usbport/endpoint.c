@@ -1974,12 +1974,55 @@ USBPORT_FlushClosedEndpointList(IN PDEVICE_OBJECT FdoDevice)
         Endpoint->CloseLink.Flink = NULL;
         Endpoint->CloseLink.Blink = NULL;
 
+        if (USBPORT_DeleteEndpoint(FdoDevice, Endpoint))
+            continue;
+
         /* A refused endpoint can wait for this thread to empty WorkerList, so it is left to the next pass */
-        if (!USBPORT_DeleteEndpoint(FdoDevice, Endpoint))
+        KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+        if (Endpoint->WorkerLink.Flink && Endpoint->WorkerLink.Blink)
             IsRetry = TRUE;
+        KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
     }
 
     if (IsRetry)
+        USBPORT_SignalWorkerThread(FdoDevice);
+}
+
+VOID
+NTAPI
+USBPORT_RetryClosedEndpoints(IN PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    PUSBPORT_ENDPOINT Endpoint;
+    PLIST_ENTRY Entry;
+    BOOLEAN IsReady = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    FdoExtension = FdoDevice->DeviceExtension;
+
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
+    KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointClosedSpinLock);
+
+    for (Entry = FdoExtension->EndpointClosedList.Flink;
+         Entry != &FdoExtension->EndpointClosedList;
+         Entry = Entry->Flink)
+    {
+        Endpoint = CONTAINING_RECORD(Entry, USBPORT_ENDPOINT, CloseLink);
+
+        if ((!Endpoint->WorkerLink.Flink || !Endpoint->WorkerLink.Blink) &&
+            ReadAcquire(&Endpoint->LockCounter) == -1 &&
+            ReadAcquire(&Endpoint->TimeoutPin) == 0)
+        {
+            IsReady = TRUE;
+            break;
+        }
+    }
+
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointClosedSpinLock);
+    KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListSpinLock);
+
+    if (IsReady)
         USBPORT_SignalWorkerThread(FdoDevice);
 }
 

@@ -1390,6 +1390,11 @@ USBPORT_FlushClosedEndpointList(
 
 VOID
 NTAPI
+USBPORT_RetryClosedEndpoints(
+  IN PDEVICE_OBJECT FdoDevice);
+
+VOID
+NTAPI
 USBPORT_QueueEndpointStateChange(
   IN PUSBPORT_ENDPOINT Endpoint,
   IN BOOLEAN AtHead);
