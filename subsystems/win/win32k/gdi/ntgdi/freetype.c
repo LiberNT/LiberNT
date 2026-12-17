@@ -9621,15 +9621,15 @@ IntExtTextOutW(
     /* Is there no transformation? */
     bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
                     (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
+    bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
+                  ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
+                   (Cache.Hashed.matTransform.xx == 0 && Cache.Hashed.matTransform.yy == 0));
 
     /* Calculate the ascent point and the descent point */
     vecAscent64.x = 0;
     vecAscent64.y = (FontGDI->tmAscent << 6);
     FT_Vector_Transform(&vecAscent64, &Cache.Hashed.matTransform);
-    /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
-    bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
-                  ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
-                   (Cache.Hashed.matTransform.xx == 0 && Cache.Hashed.matTransform.yy == 0));
     vecDescent64.x = 0;
     vecDescent64.y = -(FontGDI->tmDescent << 6);
     FT_Vector_Transform(&vecDescent64, &Cache.Hashed.matTransform);
@@ -9814,11 +9814,6 @@ IntExtTextOutW(
         DestRect.top    = ((Y64 - vecGlyphOffset.y + 32) >> 6) - realglyph->top;
         DestRect.bottom = DestRect.top + glyphSize.cy;
 
-        /* Check if the bitmap has any pixels */
-        if ((maskSize.cx != 0) && (maskSize.cy != 0))
-        {
-            /*
-             * We should create the bitmap out of the loop at the biggest possible
         /* Windows draws no part of a glyph outside of the ascent and descent of its font */
         if (bClipGlyphs && face == FontGDI->SharedFace->Face)
         {
@@ -9846,6 +9841,11 @@ IntExtTextOutW(
             }
         }
 
+        /* Check if the bitmap has any pixels */
+        if ((maskSize.cx != 0) && (maskSize.cy != 0))
+        {
+            /*
+             * We should create the bitmap out of the loop at the biggest possible
              * glyph size. Then use memset with 0 to clear it and sourcerect to
              * limit the work of the transbitblt.
              */
