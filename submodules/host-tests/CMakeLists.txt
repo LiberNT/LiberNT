@@ -221,6 +221,7 @@ option(HOST_TEST_AFD "Build native socket driver tests" ON)
 option(HOST_TEST_SYSSETUP "Build native system setup tests" ON)
 option(HOST_TEST_INTL "Build native regional settings panel tests" ON)
 option(HOST_TEST_PS "Build native process manager tests" ON)
+option(HOST_TEST_IO "Build native I/O manager tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
