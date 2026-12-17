@@ -38,7 +38,7 @@ RegistryValue(
 
 START_TEST(KsRegistry)
 {
-    static const KSPIN_MEDIUM Medium = { { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x31 } }, 0x1A, 0x2B };
+    static const KSPIN_MEDIUM Medium = { { { { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x31 } }, 0x1A, 0x2B } } };
     UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 16];
     PKEY_VALUE_PARTIAL_INFORMATION Value = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
     OBJECT_ATTRIBUTES ObjectAttributes;

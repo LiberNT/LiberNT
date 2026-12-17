@@ -31,6 +31,11 @@ add_library(portcls MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/portcls.def)
 
 set_module_type(portcls kernelmodedriver ENTRYPOINT 0)
-target_link_libraries(portcls stdunk libcntpr)
+# A static table cannot hold the address of an imported routine in C++, and nobody runs constructors in the kernel
+target_compile_definitions(portcls PRIVATE _KSDDK_)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(portcls PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror=global-constructors>)
+endif()
+target_link_libraries(portcls stdunk libcntpr ${PSEH_LIB})
 add_importlibs(portcls ks drmk ntoskrnl hal)
 add_cd_file(TARGET portcls DESTINATION reactos/system32/drivers FOR all)

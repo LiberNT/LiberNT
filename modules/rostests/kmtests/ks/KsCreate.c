@@ -11,8 +11,8 @@ static const GUID MajorId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x
 static const GUID SubId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x02 } };
 static const GUID SpecifierId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x03 } };
 static const GUID OtherId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x04 } };
-static const KSPIN_INTERFACE StandardInterface = { { STATIC_KSINTERFACESETID_Standard }, KSINTERFACE_STANDARD_STREAMING, 0 };
-static const KSPIN_MEDIUM StandardMedium = { { STATIC_KSMEDIUMSETID_Standard }, KSMEDIUM_TYPE_ANYINSTANCE, 0 };
+static const KSPIN_INTERFACE StandardInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
+static const KSPIN_MEDIUM StandardMedium = DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
 
 typedef struct _CONNECT_REQUEST
 {

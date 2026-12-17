@@ -11,13 +11,9 @@
 #define KSP_CREATE_TAG 'rCsK'
 
 static const KSPIN_INTERFACE KspDefaultInterface =
-{
-    { STATIC_KSINTERFACESETID_Standard }, KSINTERFACE_STANDARD_STREAMING, 0
-};
+DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
 static const KSPIN_MEDIUM KspDefaultMedium =
-{
-    { STATIC_KSMEDIUMSETID_Standard }, KSMEDIUM_TYPE_ANYINSTANCE, 0
-};
+DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
 
 /* The name of the new object is its class, a separator, and the parameters as they are in memory */
 static

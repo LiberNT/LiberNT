@@ -9,6 +9,7 @@
 
 #include <stdarg.h>
 #include <assert.h>
+#include <stdlib.h>
 
 #define WIN32_NO_STATUS
 #include <windef.h>
