@@ -5,3 +5,8 @@
 
 host_c_test(NAME scsiport.dos_port_name SOURCE t_dos_port_name.c COMPONENT scsiport)
 host_c_test(NAME scsiport.adapter_scan_keys SOURCE t_adapter_scan_keys.c COMPONENT scsiport)
+host_c_test(NAME scsiport.copyfield_trim SOURCE t_copyfield_trim.c COMPONENT scsiport)
+if(TARGET scsiport_copyfield_trim)
+    target_compile_options(scsiport_copyfield_trim PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(scsiport_copyfield_trim PRIVATE -fsanitize=address,undefined)
+endif()
