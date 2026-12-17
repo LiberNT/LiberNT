@@ -46,6 +46,7 @@
 #include <wdm.h>
 #include "device_work_core.h"
 #include "fence_core.h"
+#include "hotplug_work_core.h"
 #include "present_queue_core.h"
 #include "present_contract_core.h"
 #include "submit_reservation_core.h"
@@ -1241,7 +1242,10 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
+    struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1394,6 +1398,8 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncPending;
     volatile LONG               ScanoutModeChangePending;
     volatile LONG               DeferredVisibleSourceMask;
+    volatile LONG               OffDesktopSourceMask;
+    DECLSPEC_ALIGN(8) volatile LONG64 OffDesktopSourceSize[32];
     ULONG                       ScanoutModeChangeWidth[32];
     ULONG                       ScanoutModeChangeHeight[32];
     /* The ISR records the effective scan address independently of the
@@ -1682,7 +1688,7 @@ struct _DXGKRNL_DEVICE
 
     /* SetQueuedLimit and every queued-present admission/release use this one
      * lock-backed state so limit changes cannot race a reservation. */
-    DXGK_PRESENT_LIMIT_CORE      PresentLimit;
+    DXGK_DEVICE_PRESENT_LIMIT    PresentLimit;
 
     /*
      * Vista-era contextless presents use the obsolete pInfo output from
@@ -2477,6 +2483,10 @@ BOOLEAN
 DxgkpIsPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+/* Display devices of another adapter were published: win32k extends the desktop to the ones with a monitor */
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID);
+
 DXGK_POST_DISPLAY_ROLE
 DxgkpPostDisplayRole(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -2760,6 +2770,24 @@ DxgkAdvancedColorEscape(
 
 NTSTATUS
 DxgkTargetInfoEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkTargetMonitorEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkSourceDeviceEscape(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_updates_bytes_(Size) PVOID Packet,
     _In_ ULONG Size);
@@ -4368,6 +4396,10 @@ DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
 DxgkDisplayWin32kProcessCleanup(
     _In_ PEPROCESS Process);
 
@@ -4460,6 +4492,25 @@ DxgkVidPnSetVideoMode(
 VOID
 DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidPnForgetDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidPnKeepOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkVidPnForgetOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+BOOLEAN
+DxgkVidPnListsOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 NTSTATUS
 DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(

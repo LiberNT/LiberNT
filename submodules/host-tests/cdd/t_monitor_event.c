@@ -145,6 +145,10 @@ VOID FASTCALL UserRedrawDesktop(VOID) { }
 NTSTATUS NTAPI UserUpdateMonitorSize(HDEV hDev) { return STATUS_SUCCESS; }
 VOID NTAPI UserSetPrimaryMonitor(HDEV hDev) { }
 DWORD FASTCALL IntGetCharDimensions(HDC hdc, PTEXTMETRICW Metrics, PDWORD Height) { return 8; }
+VOID EngpAnswerRemovalQueries(VOID) { }
+BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE p) { return TRUE; }
+BOOL EngpIsKeptOffForSession(PGRAPHICS_DEVICE p) { return TRUE; }
+BOOL EngpDisplayLostMonitor(PGRAPHICS_DEVICE p) { return FALSE; }
 PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
 
 /* The desktop thread handles an update each time it is woken */
