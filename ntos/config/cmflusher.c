@@ -104,6 +104,13 @@ CmpDoFlushNextHive(
 
     CmpLockRegistry();
 
+    /* A worker past its stop check can wait here behind the last flush */
+    if (!ForceFlush && HvShutdownComplete)
+    {
+        CmpUnlockRegistry();
+        return FALSE;
+    }
+
     ExAcquirePushLockShared(&CmpHiveListHeadLock);
 
     Hint = CmpLazyFlushScanHint;
@@ -289,10 +296,21 @@ CmpLazyFlushWorker(
 {
     ULONG Flushed = 0;
     BOOLEAN Error;
+    BOOLEAN Stopped;
+    KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(Parameter);
 
+    KeAcquireSpinLock(&CmpLazyFlushTimerLock, &OldIrql);
     InterlockedExchange(&CmpLazyFlushPending, 0);
+    Stopped = !CmpFlusherStarted;
+    KeReleaseSpinLock(&CmpLazyFlushTimerLock, OldIrql);
+
+    if (Stopped)
+    {
+        InterlockedExchange(&CmpLazyWorkItemActive, 0);
+        return;
+    }
 
     CmpFlushSelfHealQueue();
 

@@ -115,7 +115,6 @@ static void InsertTailList(PLIST_ENTRY h, PLIST_ENTRY e)
 #define ExReleasePushLockShared(l) ((void)0)
 #define CmpBeginStarveWriters() ((void)0)
 #define CmpEndStarveWriters() ((void)0)
-#define CmpFlushSelfHealQueue() ((void)0)
 #define CmpRunDownDelayDerefKCBEngine() ((void)0)
 #define ExInitializeWorkItem(i, r, p)                                                                        \
     do                                                                                                       \
@@ -272,6 +271,20 @@ static int ShutdownAtPublication;
 static int ShutdownCompleted;
 VOID NTAPI CmpShutdownWorkers(VOID);
 
+/* the worker's first act after its stop check; the test can end the registry there */
+static int SelfHealRuns;
+static int ShutdownInsideWorker;
+static void CmpFlushSelfHealQueue(void)
+{
+    SelfHealRuns++;
+    if (ShutdownInsideWorker)
+    {
+        ShutdownInsideWorker = 0;
+        CmpShutdownWorkers();
+        HvShutdownComplete = TRUE;
+    }
+}
+
 static void KeInitializeSpinLock(KSPIN_LOCK *Lock)
 {
     *Lock = 0;
@@ -388,6 +401,9 @@ static void ResetWorld(void)
     LazyDpcQueued = EnableDpcQueued = 0;
     WorkItemQueued = 0;
     InjectArmed = InjectFired = 0;
+    SelfHealRuns = 0;
+    ShutdownInsideWorker = 0;
+    HvShutdownComplete = FALSE;
     Now100ns = 1000000000LL;
 }
 static void AddHive(int i, ULONG dirty, ULONG bad)
@@ -499,6 +515,38 @@ int main(void)
     CmpShutdownWorkers();
     RunLazyDpc();
     CHECK(!CmpLazyFlushPending && !WorkItemQueued);
+    CHECK(LazyTimerState != TIMER_ARMED);
+
+    /* the disk fails the last flush; the worker the lazy DPC queued earlier runs after it */
+    Scenario = "a worker queued before shutdown writes nothing after the last flush";
+    ResetWorld();
+    AddHive(0, 1, 0);
+    CmpLazyFlush();
+    AdvanceTime(50000000LL);
+    RunLazyDpc();
+    CHECK(WorkItemQueued);
+    CmpShutdownWorkers();
+    WriteOutcome[0] = 1;
+    CHECK(!CmpDoFlushAll(TRUE));
+    HvShutdownComplete = TRUE;
+    WriteOutcome[0] = 0;
+    RunWorkerIfQueued();
+    CHECK(LazyAttempts[0] == 0 && SelfHealRuns == 0);
+    CHECK(FlushAttempts[0] == 1 && Hives[0].Hive.DirtyCount == 1);
+    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
+
+    /* the worker passed its stop check, then the registry ended before its first write */
+    Scenario = "a worker begun before shutdown writes nothing after the last flush";
+    ResetWorld();
+    AddHive(0, 1, 0);
+    CmpLazyFlush();
+    AdvanceTime(50000000LL);
+    RunLazyDpc();
+    ShutdownInsideWorker = 1;
+    RunWorkerIfQueued();
+    CHECK(LazyAttempts[0] == 0 && SelfHealRuns == 1);
+    CHECK(Hives[0].Hive.DirtyCount == 1);
+    CHECK(!CmpLazyFlushPending && !CmpLazyWorkItemActive && !WorkItemQueued);
     CHECK(LazyTimerState != TIMER_ARMED);
 
     /*
