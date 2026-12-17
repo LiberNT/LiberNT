@@ -200,6 +200,7 @@ typedef struct _DISKENTRY
 
     ULARGE_INTEGER SectorCount;
     ULONG SectorAlignment;
+    ULONG AlignmentOffset;
     ULONG CylinderAlignment;
 
     ULARGE_INTEGER StartSector;
