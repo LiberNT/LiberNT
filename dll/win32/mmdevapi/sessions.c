@@ -29,6 +29,9 @@
 #include "backend.h"
 #include "sessions.h"
 
+/* Windows makes these calls to its audio service, and the remote call refuses the null pointer */
+#define NULL_REFERENCE HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER)
+
 /* A writer of another thread or process holds a record only for a few copies */
 #define READ_ATTEMPTS 1000
 
@@ -38,20 +41,29 @@ struct event_client
     IAudioSessionEvents *events;
 };
 
-/* The registry holds the state of a session, so there is no copy of it here. One object of each session in this process. */
+/* The registry holds the state of a session, so there is no copy of it here. One of each session in this process. */
 struct audio_session
+{
+    UINT references;
+    struct audio_session *next;
+    struct reactos_audio_session_id id;
+    IMMDevice *device;
+    GUID grouping;
+    INT running;
+    struct event_client *clients;
+};
+
+/* What a program holds of a session. One that comes from a stream keeps the stream alive. */
+struct session_control
 {
     IAudioSessionControl2 IAudioSessionControl2_iface;
     ISimpleAudioVolume ISimpleAudioVolume_iface;
     IChannelAudioVolume IChannelAudioVolume_iface;
     IAudioMeterInformation IAudioMeterInformation_iface;
-    LONG references;
-    struct audio_session *next;
-    struct reactos_audio_session_id id;
-    IMMDevice *device;
-    GUID grouping;
-    UINT running;
-    struct event_client *clients;
+    UINT references;
+    struct audio_session *session;
+    IUnknown *owner;
+    struct session_control **slot;
 };
 
 struct creation_client
@@ -74,7 +86,7 @@ struct session_list
     IAudioSessionEnumerator IAudioSessionEnumerator_iface;
     LONG references;
     int count;
-    IAudioSessionControl2 *controls[ANYSIZE_ARRAY];
+    IAudioSessionControl *controls[ANYSIZE_ARRAY];
 };
 
 struct session_event
@@ -88,7 +100,7 @@ struct session_event
     const GUID *context;
 };
 
-/* Protects the lists of sessions and managers, their clients, the grouping and the number of running streams */
+/* Protects the lists of sessions and managers, the references of sessions and controls, the clients, the grouping and the running streams */
 static SRWLOCK sessions_lock = SRWLOCK_INIT;
 static struct audio_session *sessions;
 static struct session_manager *managers;
@@ -195,26 +207,31 @@ static void send_event(struct audio_session *session, const struct session_event
     free(targets);
 }
 
+static struct session_control *control_from_interface(IAudioSessionControl2 *iface)
+{
+    return CONTAINING_RECORD(iface, struct session_control, IAudioSessionControl2_iface);
+}
+
 static struct audio_session *session_from_control(IAudioSessionControl2 *iface)
 {
-    return CONTAINING_RECORD(iface, struct audio_session, IAudioSessionControl2_iface);
+    return control_from_interface(iface)->session;
 }
 
 static HRESULT WINAPI control_QueryInterface(IAudioSessionControl2 *iface, REFIID iid, void **object)
 {
-    struct audio_session *session = session_from_control(iface);
+    struct session_control *control = control_from_interface(iface);
 
     if (!object)
         return E_POINTER;
     *object = NULL;
     if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IAudioSessionControl) || IsEqualIID(iid, &IID_IAudioSessionControl2))
-        *object = &session->IAudioSessionControl2_iface;
+        *object = &control->IAudioSessionControl2_iface;
     else if (IsEqualIID(iid, &IID_ISimpleAudioVolume))
-        *object = &session->ISimpleAudioVolume_iface;
+        *object = &control->ISimpleAudioVolume_iface;
     else if (IsEqualIID(iid, &IID_IChannelAudioVolume))
-        *object = &session->IChannelAudioVolume_iface;
+        *object = &control->IChannelAudioVolume_iface;
     else if (IsEqualIID(iid, &IID_IAudioMeterInformation))
-        *object = &session->IAudioMeterInformation_iface;
+        *object = &control->IAudioMeterInformation_iface;
     else
         return E_NOINTERFACE;
     IAudioSessionControl2_AddRef(iface);
@@ -223,37 +240,32 @@ static HRESULT WINAPI control_QueryInterface(IAudioSessionControl2 *iface, REFII
 
 static ULONG WINAPI control_AddRef(IAudioSessionControl2 *iface)
 {
-    return InterlockedIncrement(&session_from_control(iface)->references);
+    ULONG references;
+
+    AcquireSRWLockExclusive(&sessions_lock);
+    references = ++control_from_interface(iface)->references;
+    ReleaseSRWLockExclusive(&sessions_lock);
+    return references;
 }
 
 static ULONG WINAPI control_Release(IAudioSessionControl2 *iface)
 {
-    struct audio_session *session = session_from_control(iface), **link;
-    struct event_client *client;
+    struct session_control *control = control_from_interface(iface);
     ULONG references;
 
-    /* A session that is on the list can be found again, so its last reference goes under the lock */
+    /* A stream finds its control again through the slot, so the last reference goes under the lock */
     AcquireSRWLockExclusive(&sessions_lock);
-    references = InterlockedDecrement(&session->references);
-    if (!references)
-    {
-        for (link = &sessions; *link != session; link = &(*link)->next)
-            assert(*link);
-        *link = session->next;
-    }
+    assert(control->references);
+    references = --control->references;
+    if (!references && control->slot)
+        *control->slot = NULL;
     ReleaseSRWLockExclusive(&sessions_lock);
     if (references)
         return references;
-
-    assert(!session->running);
-    while ((client = session->clients))
-    {
-        session->clients = client->next;
-        IAudioSessionEvents_Release(client->events);
-        free(client);
-    }
-    IMMDevice_Release(session->device);
-    free(session);
+    session_release(control->session);
+    if (control->owner)
+        IUnknown_Release(control->owner);
+    free(control);
     return 0;
 }
 
@@ -263,7 +275,7 @@ static HRESULT WINAPI control_GetState(IAudioSessionControl2 *iface, AudioSessio
     HRESULT hr;
 
     if (!state)
-        return E_POINTER;
+        return NULL_REFERENCE;
     hr = read_session(&session_from_control(iface)->id, 0, &snapshot);
     if (hr == AUDCLNT_E_DEVICE_INVALIDATED)
     {
@@ -297,7 +309,7 @@ static HRESULT set_text(struct audio_session *session, const WCHAR *text, BOOL i
 
     /* Windows sends the text over a remote call */
     if (!text)
-        return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
+        return NULL_REFERENCE;
     if (FAILED(hr = read_session(&session->id, 0, &snapshot)) ||
         FAILED(hr = reactos_audio_session_set_strings(&session->id, icon ? NULL : text, icon ? text : NULL)))
         return hr;
@@ -337,7 +349,7 @@ static HRESULT WINAPI control_SetIconPath(IAudioSessionControl2 *iface, const WC
 static HRESULT WINAPI control_GetGroupingParam(IAudioSessionControl2 *iface, GUID *grouping)
 {
     if (!grouping)
-        return E_POINTER;
+        return NULL_REFERENCE;
     AcquireSRWLockShared(&sessions_lock);
     *grouping = session_from_control(iface)->grouping;
     ReleaseSRWLockShared(&sessions_lock);
@@ -351,7 +363,7 @@ static HRESULT WINAPI control_SetGroupingParam(IAudioSessionControl2 *iface, con
     BOOL changed;
 
     if (!grouping)
-        return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
+        return NULL_REFERENCE;
     AcquireSRWLockExclusive(&sessions_lock);
     changed = !IsEqualGUID(&session->grouping, grouping);
     session->grouping = *grouping;
@@ -490,24 +502,29 @@ static const IAudioSessionControl2Vtbl control_vtbl =
     control_SetDuckingPreference
 };
 
+static struct session_control *control_from_simple(ISimpleAudioVolume *iface)
+{
+    return CONTAINING_RECORD(iface, struct session_control, ISimpleAudioVolume_iface);
+}
+
 static struct audio_session *session_from_simple(ISimpleAudioVolume *iface)
 {
-    return CONTAINING_RECORD(iface, struct audio_session, ISimpleAudioVolume_iface);
+    return control_from_simple(iface)->session;
 }
 
 static HRESULT WINAPI simple_QueryInterface(ISimpleAudioVolume *iface, REFIID iid, void **object)
 {
-    return IAudioSessionControl2_QueryInterface(&session_from_simple(iface)->IAudioSessionControl2_iface, iid, object);
+    return IAudioSessionControl2_QueryInterface(&control_from_simple(iface)->IAudioSessionControl2_iface, iid, object);
 }
 
 static ULONG WINAPI simple_AddRef(ISimpleAudioVolume *iface)
 {
-    return IAudioSessionControl2_AddRef(&session_from_simple(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_AddRef(&control_from_simple(iface)->IAudioSessionControl2_iface);
 }
 
 static ULONG WINAPI simple_Release(ISimpleAudioVolume *iface)
 {
-    return IAudioSessionControl2_Release(&session_from_simple(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_Release(&control_from_simple(iface)->IAudioSessionControl2_iface);
 }
 
 static void report_volume(struct audio_session *session, struct reactos_audio_session_snapshot *snapshot, const GUID *context)
@@ -542,7 +559,7 @@ static HRESULT WINAPI simple_GetMasterVolume(ISimpleAudioVolume *iface, float *l
     HRESULT hr;
 
     if (!level)
-        return E_POINTER;
+        return NULL_REFERENCE;
     if (SUCCEEDED(hr = read_session(&session_from_simple(iface)->id, 0, &snapshot)))
         *level = snapshot.master_volume;
     return hr;
@@ -569,7 +586,7 @@ static HRESULT WINAPI simple_GetMute(ISimpleAudioVolume *iface, BOOL *mute)
     HRESULT hr;
 
     if (!mute)
-        return E_POINTER;
+        return NULL_REFERENCE;
     if (SUCCEEDED(hr = read_session(&session_from_simple(iface)->id, 0, &snapshot)))
         *mute = snapshot.mute;
     return hr;
@@ -586,24 +603,29 @@ static const ISimpleAudioVolumeVtbl simple_vtbl =
     simple_GetMute
 };
 
+static struct session_control *control_from_channels(IChannelAudioVolume *iface)
+{
+    return CONTAINING_RECORD(iface, struct session_control, IChannelAudioVolume_iface);
+}
+
 static struct audio_session *session_from_channels(IChannelAudioVolume *iface)
 {
-    return CONTAINING_RECORD(iface, struct audio_session, IChannelAudioVolume_iface);
+    return control_from_channels(iface)->session;
 }
 
 static HRESULT WINAPI channels_QueryInterface(IChannelAudioVolume *iface, REFIID iid, void **object)
 {
-    return IAudioSessionControl2_QueryInterface(&session_from_channels(iface)->IAudioSessionControl2_iface, iid, object);
+    return IAudioSessionControl2_QueryInterface(&control_from_channels(iface)->IAudioSessionControl2_iface, iid, object);
 }
 
 static ULONG WINAPI channels_AddRef(IChannelAudioVolume *iface)
 {
-    return IAudioSessionControl2_AddRef(&session_from_channels(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_AddRef(&control_from_channels(iface)->IAudioSessionControl2_iface);
 }
 
 static ULONG WINAPI channels_Release(IChannelAudioVolume *iface)
 {
-    return IAudioSessionControl2_Release(&session_from_channels(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_Release(&control_from_channels(iface)->IAudioSessionControl2_iface);
 }
 
 static HRESULT WINAPI channels_GetChannelCount(IChannelAudioVolume *iface, UINT32 *count)
@@ -612,7 +634,7 @@ static HRESULT WINAPI channels_GetChannelCount(IChannelAudioVolume *iface, UINT3
     HRESULT hr;
 
     if (!count)
-        return E_POINTER;
+        return NULL_REFERENCE;
     if (SUCCEEDED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
         *count = snapshot.channel_count;
     return hr;
@@ -663,7 +685,7 @@ static HRESULT WINAPI channels_GetChannelVolume(IChannelAudioVolume *iface, UINT
     HRESULT hr;
 
     if (!level)
-        return E_POINTER;
+        return NULL_REFERENCE;
     if (FAILED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
         return hr;
     if (channel >= snapshot.channel_count)
@@ -674,7 +696,7 @@ static HRESULT WINAPI channels_GetChannelVolume(IChannelAudioVolume *iface, UINT
 
 static HRESULT WINAPI channels_SetAllVolumes(IChannelAudioVolume *iface, UINT32 count, const float *levels, const GUID *context)
 {
-    return levels ? set_channels(session_from_channels(iface), count, levels, MAXDWORD, context) : E_POINTER;
+    return levels ? set_channels(session_from_channels(iface), count, levels, MAXDWORD, context) : NULL_REFERENCE;
 }
 
 static HRESULT WINAPI channels_GetAllVolumes(IChannelAudioVolume *iface, UINT32 count, float *levels)
@@ -683,7 +705,7 @@ static HRESULT WINAPI channels_GetAllVolumes(IChannelAudioVolume *iface, UINT32 
     HRESULT hr;
 
     if (!levels)
-        return E_POINTER;
+        return NULL_REFERENCE;
     if (FAILED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
         return hr;
     if (count != snapshot.channel_count)
@@ -704,24 +726,29 @@ static const IChannelAudioVolumeVtbl channels_vtbl =
     channels_GetAllVolumes
 };
 
+static struct session_control *control_from_meter(IAudioMeterInformation *iface)
+{
+    return CONTAINING_RECORD(iface, struct session_control, IAudioMeterInformation_iface);
+}
+
 static struct audio_session *session_from_meter(IAudioMeterInformation *iface)
 {
-    return CONTAINING_RECORD(iface, struct audio_session, IAudioMeterInformation_iface);
+    return control_from_meter(iface)->session;
 }
 
 static HRESULT WINAPI meter_QueryInterface(IAudioMeterInformation *iface, REFIID iid, void **object)
 {
-    return IAudioSessionControl2_QueryInterface(&session_from_meter(iface)->IAudioSessionControl2_iface, iid, object);
+    return IAudioSessionControl2_QueryInterface(&control_from_meter(iface)->IAudioSessionControl2_iface, iid, object);
 }
 
 static ULONG WINAPI meter_AddRef(IAudioMeterInformation *iface)
 {
-    return IAudioSessionControl2_AddRef(&session_from_meter(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_AddRef(&control_from_meter(iface)->IAudioSessionControl2_iface);
 }
 
 static ULONG WINAPI meter_Release(IAudioMeterInformation *iface)
 {
-    return IAudioSessionControl2_Release(&session_from_meter(iface)->IAudioSessionControl2_iface);
+    return IAudioSessionControl2_Release(&control_from_meter(iface)->IAudioSessionControl2_iface);
 }
 
 static HRESULT WINAPI meter_GetPeakValue(IAudioMeterInformation *iface, float *peak)
@@ -740,7 +767,7 @@ static HRESULT WINAPI meter_GetPeakValue(IAudioMeterInformation *iface, float *p
 
 static HRESULT WINAPI meter_GetMeteringChannelCount(IAudioMeterInformation *iface, UINT *count)
 {
-    return channels_GetChannelCount(&session_from_meter(iface)->IChannelAudioVolume_iface, count);
+    return channels_GetChannelCount(&control_from_meter(iface)->IChannelAudioVolume_iface, count);
 }
 
 static HRESULT WINAPI meter_GetChannelsPeakValues(IAudioMeterInformation *iface, UINT32 count, float *peaks)
@@ -798,15 +825,11 @@ static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session
             break;
     }
     if (session)
-        InterlockedIncrement(&session->references);
+        session->references++;
     else
     {
         session = fresh;
         fresh = NULL;
-        session->IAudioSessionControl2_iface.lpVtbl = &control_vtbl;
-        session->ISimpleAudioVolume_iface.lpVtbl = &simple_vtbl;
-        session->IChannelAudioVolume_iface.lpVtbl = &channels_vtbl;
-        session->IAudioMeterInformation_iface.lpVtbl = &meter_vtbl;
         session->references = 1;
         session->id = *id;
         session->device = device;
@@ -821,10 +844,71 @@ static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session
     return S_OK;
 }
 
+/* The caller holds the lock and gives a reference to the session and to the owner with a successful call */
+static struct session_control *make_control(struct audio_session *session, IUnknown *owner, struct session_control **slot)
+{
+    struct session_control *control = calloc(1, sizeof(*control));
+
+    if (!control)
+        return NULL;
+    control->IAudioSessionControl2_iface.lpVtbl = &control_vtbl;
+    control->ISimpleAudioVolume_iface.lpVtbl = &simple_vtbl;
+    control->IChannelAudioVolume_iface.lpVtbl = &channels_vtbl;
+    control->IAudioMeterInformation_iface.lpVtbl = &meter_vtbl;
+    control->references = 1;
+    control->session = session;
+    control->owner = owner;
+    control->slot = slot;
+    if (slot)
+        *slot = control;
+    session->references++;
+    return control;
+}
+
+HRESULT session_get_control(struct audio_session *session, REFIID iid, void **object)
+{
+    struct session_control *control;
+    HRESULT hr;
+
+    *object = NULL;
+    AcquireSRWLockExclusive(&sessions_lock);
+    control = make_control(session, NULL, NULL);
+    ReleaseSRWLockExclusive(&sessions_lock);
+    if (!control)
+        return E_OUTOFMEMORY;
+    hr = IAudioSessionControl2_QueryInterface(&control->IAudioSessionControl2_iface, iid, object);
+    IAudioSessionControl2_Release(&control->IAudioSessionControl2_iface);
+    return hr;
+}
+
+HRESULT session_get_stream_control(struct audio_session *session, IUnknown *owner, struct session_control **slot, REFIID iid, void **object)
+{
+    struct session_control *control;
+    BOOL made = FALSE;
+    HRESULT hr;
+
+    *object = NULL;
+    IUnknown_AddRef(owner);
+    AcquireSRWLockExclusive(&sessions_lock);
+    if ((control = *slot))
+        control->references++;
+    else
+        made = (control = make_control(session, owner, slot)) != NULL;
+    ReleaseSRWLockExclusive(&sessions_lock);
+    if (!made)
+        IUnknown_Release(owner);
+    if (!control)
+        return E_OUTOFMEMORY;
+    hr = IAudioSessionControl2_QueryInterface(&control->IAudioSessionControl2_iface, iid, object);
+    IAudioSessionControl2_Release(&control->IAudioSessionControl2_iface);
+    return hr;
+}
+
 /* TODO: report the sessions that other processes make */
 static void report_new_session(struct audio_session *session)
 {
     IAudioSessionNotification **targets = NULL;
+    IAudioSessionControl *control = NULL;
     struct session_manager *manager;
     struct creation_client *client;
     UINT count = 0, i = 0;
@@ -850,11 +934,16 @@ static void report_new_session(struct audio_session *session)
         }
     }
     ReleaseSRWLockShared(&sessions_lock);
+    if (i)
+        session_get_control(session, &IID_IAudioSessionControl, (void **)&control);
     while (i--)
     {
-        IAudioSessionNotification_OnSessionCreated(targets[i], (IAudioSessionControl *)&session->IAudioSessionControl2_iface);
+        if (control)
+            IAudioSessionNotification_OnSessionCreated(targets[i], control);
         IAudioSessionNotification_Release(targets[i]);
     }
+    if (control)
+        IAudioSessionControl_Release(control);
     free(targets);
 }
 
@@ -876,12 +965,31 @@ HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, struc
 
 void session_release(struct audio_session *session)
 {
-    IAudioSessionControl2_Release(&session->IAudioSessionControl2_iface);
-}
+    struct audio_session **link;
+    struct event_client *client;
+    UINT references;
 
-HRESULT session_get_control(struct audio_session *session, REFIID iid, void **object)
-{
-    return IAudioSessionControl2_QueryInterface(&session->IAudioSessionControl2_iface, iid, object);
+    AcquireSRWLockExclusive(&sessions_lock);
+    assert(session->references);
+    references = --session->references;
+    if (!references)
+    {
+        for (link = &sessions; *link != session; link = &(*link)->next)
+            assert(*link);
+        *link = session->next;
+    }
+    ReleaseSRWLockExclusive(&sessions_lock);
+    if (references)
+        return;
+    assert(!session->running);
+    while ((client = session->clients))
+    {
+        session->clients = client->next;
+        IAudioSessionEvents_Release(client->events);
+        free(client);
+    }
+    IMMDevice_Release(session->device);
+    free(session);
 }
 
 static void change_running(struct audio_session *session, BOOL start)
@@ -891,8 +999,8 @@ static void change_running(struct audio_session *session, BOOL start)
 
     event.state = start ? AudioSessionStateActive : AudioSessionStateInactive;
     AcquireSRWLockExclusive(&sessions_lock);
-    assert(start || session->running);
-    changed = start ? !session->running++ : !--session->running;
+    /* A stop on one thread can arrive before the start that it follows on another: the sum is right in the end */
+    changed = start ? ++session->running == 1 : --session->running == 0;
     if (changed)
         reactos_audio_session_set_state(&session->id, event.state);
     ReleaseSRWLockExclusive(&sessions_lock);
@@ -961,7 +1069,7 @@ static ULONG WINAPI list_Release(IAudioSessionEnumerator *iface)
     if (references)
         return references;
     while (list->count)
-        IAudioSessionControl2_Release(list->controls[--list->count]);
+        IAudioSessionControl_Release(list->controls[--list->count]);
     free(list);
     return 0;
 }
@@ -983,7 +1091,9 @@ static HRESULT WINAPI list_GetSession(IAudioSessionEnumerator *iface, int index,
     *control = NULL;
     if (index < 0 || index >= list->count)
         return E_INVALIDARG;
-    return IAudioSessionControl2_QueryInterface(list->controls[index], &IID_IAudioSessionControl, (void **)control);
+    *control = list->controls[index];
+    IAudioSessionControl_AddRef(*control);
+    return S_OK;
 }
 
 static const IAudioSessionEnumeratorVtbl list_vtbl = { list_QueryInterface, list_AddRef, list_Release, list_GetCount, list_GetSession };
@@ -1096,8 +1206,11 @@ static HRESULT WINAPI manager_GetSessionEnumerator(IAudioSessionManager2 *iface,
     list->references = 1;
     for (i = 0; i < count && SUCCEEDED(hr); i++)
     {
-        if (SUCCEEDED(hr = get_session(manager->device, &ids[i], &session, &created)))
-            list->controls[list->count++] = &session->IAudioSessionControl2_iface;
+        if (FAILED(hr = get_session(manager->device, &ids[i], &session, &created)))
+            break;
+        if (SUCCEEDED(hr = session_get_control(session, &IID_IAudioSessionControl, (void **)&list->controls[list->count])))
+            list->count++;
+        session_release(session);
     }
     free(ids);
     if (FAILED(hr))
