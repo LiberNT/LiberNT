@@ -10,7 +10,6 @@ if(REACTOS_USE_WDDM)
         add_subdirectory(rpi5vc4um)  # D3D9 slot of the Pi 4 and Pi 5 V3D packages
     endif()
 endif()
-add_subdirectory(ksuser)
 if((ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm") AND RPI3_SUPPORT)
     add_subdirectory(rpi3mmal)
     add_subdirectory(rpi3h264enc)
