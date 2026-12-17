@@ -792,7 +792,7 @@ Return Value:
                     ExReleaseResourceLite( &Vcb->Resource );
                 } _SEH2_END;
 
-                SetFlag( Ccb->Flags, CCB_FLAG_DASD_FLUSH_DONE );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DASD_FLUSH_DONE );
             }
 
             if (!FlagOn( Ccb->Flags, CCB_FLAG_ALLOW_EXTENDED_DASD_IO )) {
@@ -1621,7 +1621,7 @@ Return Value:
 
                 if (NT_SUCCESS(Status) && !PagingIo) {
 
-                    SetFlag( FileObject->Flags, FO_FILE_FAST_IO_READ );
+                    FatInterlockedSetFlag( FileObject->Flags, FO_FILE_FAST_IO_READ );
                 }
 
             } else {

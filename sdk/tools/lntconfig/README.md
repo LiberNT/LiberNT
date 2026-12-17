@@ -124,7 +124,6 @@ the selected target.
 | System | Target NT version, ALPC and ISA Plug and Play. |
 | Graphics | Display driver model, Mesa Gallium and LLVMpipe/Lavapipe. |
 | Compatibility layers | WoW64, FEX ARM64EC and validation of their build outputs. |
-| Desktop and applications | Early Winlogon background, wallpapers and rosapps. |
 | Kernel debugging | Kernel debugger and KD transport. |
 | Testing | Test suite and boot-time test automation (Debug builds only). |
 
@@ -138,7 +137,7 @@ below `sdk/cmake/lntconfig/profiles/`:
 profiles/
   profiles.def
   apply.cmake
-  amd64/{profiles.def,generic.cmake,lattepandamu.cmake}
+  amd64/{profiles.def,generic.cmake}
   i386/{profiles.def,generic.cmake,pc98.cmake,xbox.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
@@ -171,12 +170,11 @@ driver. The Pi 4 firmware publishes its GPU under the Pi 3's ACPI ID, so the Pi
 builds the Tegra drivers and
 the Switch SD card, and `profile_macbook_m3`, displayed as **MacBook (Apple
 M3)**, builds the Apple silicon drivers. The CYW43xx Wi-Fi driver serves both
-the Raspberry Pi and Apple silicon profiles. AMD64 additionally provides
-`lattepandamu`.
-The Raspberry Pi and LattePanda Mu profiles expose the HTTP boot
-option. Enabling it from the `Boot options` menu adds HTTP boot to the boot
-manager's startup options and packages the board's external UEFI network
-stack. Generic builds keep the Raspberry Pi, Tegra and Apple
+the Raspberry Pi and Apple silicon profiles. AMD64 has only the `generic`
+profile; saved `lattepandamu` selections migrate to it.
+On AMD64 and with the Raspberry Pi profile, enabling HTTP boot from the
+`Boot options` menu adds HTTP boot to the boot manager's startup options and
+packages the external UEFI network stack. Generic builds keep the Raspberry Pi, Tegra and Apple
 silicon drivers and hardware bindings disabled.
 
 Profile-owned config values are enforced when the profile is applied, so an
@@ -185,10 +183,9 @@ profile. Explicit `-D` precedence remains unchanged for ordinary menu and
 image-content options. If `LNTCONFIG_PROFILE` is not provided, CMake uses the
 architecture's `generic` profile.
 
-Optional image contents are independent switches, not profiles: rosapps and
-wallpapers live in `Desktop and applications`, FEX diagnostic payloads in
-`Compatibility layers`, and the test suite with its boot-time automation in
-`Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
+Optional image contents are independent switches, not profiles: FEX
+diagnostic payloads live in `Compatibility layers`, and the test suite with its
+boot-time automation in `Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
 `rosautotest` runner, and can be combined with any target profile.
 
 ## Option definitions

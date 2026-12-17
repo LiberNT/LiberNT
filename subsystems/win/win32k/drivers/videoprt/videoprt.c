@@ -67,7 +67,7 @@ IntVideoPortHasEarlierVideoDevice(
 
     for (i = 0; i < DeviceNumber; ++i)
     {
-        WCHAR DeviceBuffer[20];
+        WCHAR DeviceBuffer[24];
         UNICODE_STRING DeviceName;
         PFILE_OBJECT FileObject;
         PDEVICE_OBJECT DeviceObject;
@@ -127,9 +127,9 @@ IntVideoPortAddDeviceMapLink(
     PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
 {
     PUNICODE_STRING RegistryPath;
-    WCHAR DeviceBuffer[20];
+    WCHAR DeviceBuffer[24];
     UNICODE_STRING DeviceName;
-    WCHAR SymlinkBuffer[20];
+    WCHAR SymlinkBuffer[24];
     UNICODE_STRING SymlinkName;
     ULONG DeviceNumber;
     NTSTATUS Status;
@@ -197,8 +197,8 @@ VOID
 IntVideoPortRemoveDeviceMapLink(
     _In_ PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
 {
-    WCHAR DeviceBuffer[20];
-    WCHAR SymlinkBuffer[20];
+    WCHAR DeviceBuffer[24];
+    WCHAR SymlinkBuffer[24];
     UNICODE_STRING SymlinkName;
     ULONG DeviceNumber;
 
@@ -274,7 +274,7 @@ IntVideoPortCreateAdapterDeviceObject(
     PCI_SLOT_NUMBER SlotNumber;
     ULONG Size;
     NTSTATUS Status;
-    WCHAR DeviceBuffer[20];
+    WCHAR DeviceBuffer[24];
     UNICODE_STRING DeviceName;
     PDEVICE_OBJECT DeviceObject_;
     ULONG RegisteredMaxObjectNumber = (ULONG)-1;
@@ -408,17 +408,20 @@ IntVideoPortCreateAdapterDeviceObject(
 
         /* Get bus device address from the upper level bus driver. */
         Size = sizeof(ULONG);
-        IoGetDeviceProperty(PhysicalDeviceObject,
-                            DevicePropertyAddress,
-                            Size,
-                            &PciSlotNumber,
-                            &Size);
+        Status = IoGetDeviceProperty(PhysicalDeviceObject,
+                                     DevicePropertyAddress,
+                                     Size,
+                                     &PciSlotNumber,
+                                     &Size);
 
         /* Convert slotnumber to PCI_SLOT_NUMBER */
-        SlotNumber.u.AsULONG = 0;
-        SlotNumber.u.bits.DeviceNumber = (PciSlotNumber >> 16) & 0xFFFF;
-        SlotNumber.u.bits.FunctionNumber = PciSlotNumber & 0xFFFF;
-        DeviceExtension->SystemIoSlotNumber = SlotNumber.u.AsULONG;
+        if (NT_SUCCESS(Status))
+        {
+            SlotNumber.u.AsULONG = 0;
+            SlotNumber.u.bits.DeviceNumber = (PciSlotNumber >> 16) & 0xFFFF;
+            SlotNumber.u.bits.FunctionNumber = PciSlotNumber & 0xFFFF;
+            DeviceExtension->SystemIoSlotNumber = SlotNumber.u.AsULONG;
+        }
     }
 
     InitializeListHead(&DeviceExtension->AddressMappingListHead);

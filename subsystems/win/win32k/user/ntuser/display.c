@@ -8,6 +8,8 @@
 
 #include <win32k.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include "gdi/eng/multilayout.h"
+#include "gdi/eng/displayattach.h"
 DBG_DEFAULT_CHANNEL(UserDisplay);
 
 BOOL gbBaseVideo = FALSE;
@@ -992,12 +994,465 @@ UserDisplayTopologyChanged(VOID)
 }
 
 static VOID
-UserDisplayChangeDone(VOID);
+UserDisplayChangeDone(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain);
+
+static BOOL
+UserSwitchMultiDisplayMode(
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdev,
+    _In_reads_(cDisplays) PDEVMODEW *apdm,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain);
+
+static BOOL
+UserDuplicatesDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_opt_ PPDEVOBJ ppdevLeaving);
+
+static BOOL
+UserCaptureOwnMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdm);
+
+static BOOL
+UserDetachDisplaysRearranged(
+    _In_opt_ PPDEVOBJ ppdevLeaving);
 
 static VOID
 UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags);
+
+static VOID
+UserSetDisplayOnDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ BOOL bOnDesktop)
+{
+    ULONG ulOnDesktop = bOnDesktop ? 1 : 0, cbReturned;
+
+    (VOID)EngDeviceIoControl(pGraphicsDevice->DeviceObject, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP,
+                             &ulOnDesktop, sizeof(ulOnDesktop), NULL, 0, &cbReturned);
+}
+
+/* A window of an unplugged monitor, or a minimized one of a moved monitor, by its restored rectangle relative to that monitor */
+typedef struct _USER_DEPARTED_WINDOW
+{
+    LIST_ENTRY Entry;
+    HWND hwnd;
+    WCHAR szWinDeviceName[CCHDEVICENAME / 2];
+    RECTL rclNormal;
+} USER_DEPARTED_WINDOW, *PUSER_DEPARTED_WINDOW;
+
+static LIST_ENTRY gleDepartedWindows = { &gleDepartedWindows, &gleDepartedWindows };
+
+VOID
+UserForgetDepartedWindow(
+    _In_ HWND hwnd)
+{
+    PUSER_DEPARTED_WINDOW pDeparted;
+    PLIST_ENTRY ple, pleNext;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (ple = gleDepartedWindows.Flink; ple != &gleDepartedWindows; ple = pleNext)
+    {
+        pleNext = ple->Flink;
+        pDeparted = CONTAINING_RECORD(ple, USER_DEPARTED_WINDOW, Entry);
+        if (pDeparted->hwnd != hwnd)
+            continue;
+        RemoveEntryList(ple);
+        ExFreePoolWithTag(pDeparted, USERTAG_WINDOWLIST);
+    }
+}
+
+static PMONITOR
+UserMonitorOfDeviceName(
+    _In_ PCWSTR pwszWinDeviceName)
+{
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        if (gpmdev->dev[i].ppdev->pGraphicsDevice != NULL &&
+            wcscmp(gpmdev->dev[i].ppdev->pGraphicsDevice->szWinDeviceName, pwszWinDeviceName) == 0)
+        {
+            return UserGetMonitorFromHDev((HDEV)gpmdev->dev[i].ppdev);
+        }
+    }
+    return NULL;
+}
+
+/* Windows 11 reports the old normal position of a minimized window until it is restored on the monitor that moved */
+BOOL
+UserGetDepartedRect(
+    _In_ PWND pWnd,
+    _Out_ PRECTL prcl)
+{
+    PUSER_DEPARTED_WINDOW pDeparted;
+    PMONITOR pMonitor;
+    PLIST_ENTRY ple;
+
+    ASSERT(pWnd != NULL);
+    ASSERT(UserIsEntered());
+    if (!(pWnd->style & WS_MINIMIZE))
+        return FALSE;
+    for (ple = gleDepartedWindows.Flink; ple != &gleDepartedWindows; ple = ple->Flink)
+    {
+        pDeparted = CONTAINING_RECORD(ple, USER_DEPARTED_WINDOW, Entry);
+        if (pDeparted->hwnd != UserHMGetHandle(pWnd) ||
+            (pMonitor = UserMonitorOfDeviceName(pDeparted->szWinDeviceName)) == NULL)
+        {
+            continue;
+        }
+        *prcl = pDeparted->rclNormal;
+        RECTL_vOffsetRect(prcl, pMonitor->rcMonitor.left, pMonitor->rcMonitor.top);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Windows 11 keeps a minimized window on its monitor that moved when it is given a position on no monitor */
+VOID
+UserPlaceDepartedWindow(
+    _In_ PWND pWnd,
+    _Inout_ PRECTL prcl)
+{
+    PMONITOR pMonitor, pNearest;
+    RECTL rclDeparted;
+
+    ASSERT(prcl != NULL);
+    if (!UserGetDepartedRect(pWnd, &rclDeparted) || UserMonitorFromRect(prcl, MONITOR_DEFAULTTONULL) != NULL)
+        return;
+    pMonitor = UserMonitorFromRect(&rclDeparted, MONITOR_DEFAULTTONULL);
+    pNearest = UserMonitorFromRect(prcl, MONITOR_DEFAULTTONEAREST);
+    if (pMonitor == NULL || pNearest == NULL)
+        return;
+    RECTL_vOffsetRect(prcl, pMonitor->rcMonitor.left - pNearest->rcMonitor.left, pMonitor->rcMonitor.top - pNearest->rcMonitor.top);
+    RECTL_vOffsetRect(prcl, min(pMonitor->rcMonitor.right - prcl->right, 0), min(pMonitor->rcMonitor.bottom - prcl->bottom, 0));
+    RECTL_vOffsetRect(prcl, max(pMonitor->rcMonitor.left - prcl->left, 0), max(pMonitor->rcMonitor.top - prcl->top, 0));
+}
+
+static VOID
+UserRememberDepartedRect(
+    _In_ PWND pWnd,
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const RECTL *prclNormal,
+    _In_ POINTL ptOrigin)
+{
+    PUSER_DEPARTED_WINDOW pDeparted;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pGraphicsDevice != NULL);
+    pDeparted = ExAllocatePoolWithTag(PagedPool, sizeof(*pDeparted), USERTAG_WINDOWLIST);
+    if (pDeparted == NULL)
+        return;
+    pDeparted->hwnd = UserHMGetHandle(pWnd);
+    C_ASSERT(sizeof(pDeparted->szWinDeviceName) == sizeof(pGraphicsDevice->szWinDeviceName));
+    RtlCopyMemory(pDeparted->szWinDeviceName, pGraphicsDevice->szWinDeviceName, sizeof(pDeparted->szWinDeviceName));
+    pDeparted->rclNormal = *prclNormal;
+    RECTL_vOffsetRect(&pDeparted->rclNormal, -ptOrigin.x, -ptOrigin.y);
+    InsertTailList(&gleDepartedWindows, &pDeparted->Entry);
+}
+
+/* The top-level windows of the input desktop that are mostly on a monitor */
+static HWND *
+UserListWindowsOnMonitor(
+    _In_opt_ PMONITOR pMonitor)
+{
+    PWND pwndDesktop = UserGetInputDesktopWindow(), pwnd;
+    HWND *phwnd;
+    RECTL rcl;
+    ULONG i, cKept = 0;
+
+    if (pMonitor == NULL || pwndDesktop == NULL || (phwnd = IntWinListChildren(pwndDesktop)) == NULL)
+        return NULL;
+    for (i = 0; phwnd[i]; i++)
+    {
+        pwnd = UserGetWindowObject(phwnd[i]);
+        if (pwnd != NULL && !(pwnd->style & WS_CHILD) && (!(pwnd->style & WS_MINIMIZE) || pwnd->InternalPosInitialized) &&
+            UserMonitorFromRect(UserGetDepartedRect(pwnd, &rcl) ? &rcl
+                                : (pwnd->style & WS_MINIMIZE) ? &pwnd->InternalPos.NormalRect : &pwnd->rcWindow,
+                                MONITOR_DEFAULTTONULL) == pMonitor)
+        {
+            phwnd[cKept++] = phwnd[i];
+        }
+    }
+    phwnd[cKept] = NULL;
+    return phwnd;
+}
+
+static VOID
+UserMoveWindowsOntoMonitors(
+    _In_opt_ HWND *phwnd)
+{
+    ULONG i;
+
+    if (phwnd == NULL)
+        return;
+    for (i = 0; phwnd[i]; i++)
+    {
+        if (UserGetWindowObject(phwnd[i]) != NULL)
+            co_IntSendMessageNoWait(phwnd[i], WM_ASYNC_UPDATEMAXIMIZED, TRUE, 0);
+    }
+    ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
+}
+
+typedef struct _USER_WINDOW_MONITOR
+{
+    HWND hwnd;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    POINTL ptOrigin;
+} USER_WINDOW_MONITOR, *PUSER_WINDOW_MONITOR;
+
+/* Windows follow their displays once, from the layout before a change of several displays to the one after it */
+typedef enum _USER_DISPLAY_BATCH
+{
+    DisplayBatchNone,
+    DisplayBatchOpen,
+    DisplayBatchChanged
+} USER_DISPLAY_BATCH;
+
+static USER_DISPLAY_BATCH gDisplayBatch = DisplayBatchNone;
+
+/* The shown top-level windows of the input desktop with the monitor that holds them, a minimized one by its restore rectangle */
+static PUSER_WINDOW_MONITOR
+UserListWindowMonitors(VOID)
+{
+    PWND pwndDesktop = UserGetInputDesktopWindow(), pwnd;
+    PUSER_WINDOW_MONITOR pList;
+    PMONITOR pMonitor;
+    HWND *phwnd;
+    RECTL rcl;
+    ULONG i, cWindows, cKept = 0;
+
+    if (pwndDesktop == NULL || (phwnd = IntWinListChildren(pwndDesktop)) == NULL)
+        return NULL;
+    for (cWindows = 0; phwnd[cWindows]; cWindows++);
+    pList = ExAllocatePoolWithTag(PagedPool, (cWindows + 1) * sizeof(*pList), USERTAG_WINDOWLIST);
+    for (i = 0; pList != NULL && i < cWindows; i++)
+    {
+        pwnd = UserGetWindowObject(phwnd[i]);
+        if (pwnd == NULL || (pwnd->style & (WS_CHILD | WS_VISIBLE)) != WS_VISIBLE)
+            continue;
+        pMonitor = UserMonitorFromRect(UserGetDepartedRect(pwnd, &rcl) ? &rcl
+                                       : (pwnd->style & WS_MINIMIZE) && pwnd->InternalPosInitialized ? &pwnd->InternalPos.NormalRect
+                                                                                                     : &pwnd->rcWindow,
+                                       MONITOR_DEFAULTTONULL);
+        if (pMonitor == NULL)
+            continue;
+        pList[cKept].hwnd = phwnd[i];
+        pList[cKept].pGraphicsDevice = ((PPDEVOBJ)pMonitor->hDev)->pGraphicsDevice;
+        pList[cKept].ptOrigin.x = pMonitor->rcMonitor.left;
+        pList[cKept].ptOrigin.y = pMonitor->rcMonitor.top;
+        cKept++;
+    }
+    if (pList != NULL)
+        pList[cKept].hwnd = NULL;
+    ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
+    return pList;
+}
+
+static PMONITOR
+UserMonitorOfDevice(
+    _In_opt_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; pGraphicsDevice != NULL && i < gpmdev->cDev; i++)
+    {
+        if (gpmdev->dev[i].ppdev->pGraphicsDevice == pGraphicsDevice)
+            return UserGetMonitorFromHDev((HDEV)gpmdev->dev[i].ppdev);
+    }
+    return NULL;
+}
+
+static VOID
+UserMoveWindowsWithMonitors(
+    _In_opt_ PUSER_WINDOW_MONITOR pList)
+{
+    PMONITOR pMonitor;
+    PWND pwnd;
+    RECTL rcl;
+    LONG dx, dy;
+    ULONG i;
+
+    if (pList == NULL)
+        return;
+    for (i = 0; pList[i].hwnd; i++)
+    {
+        pwnd = UserGetWindowObject(pList[i].hwnd);
+        if (pwnd == NULL)
+            continue;
+        pMonitor = UserMonitorOfDevice(pList[i].pGraphicsDevice);
+        dx = pMonitor != NULL ? pMonitor->rcMonitor.left - pList[i].ptOrigin.x : 0;
+        dy = pMonitor != NULL ? pMonitor->rcMonitor.top - pList[i].ptOrigin.y : 0;
+        if ((dx != 0 || dy != 0) && (pwnd->style & WS_MINIMIZE) && pwnd->InternalPosInitialized)
+        {
+            if (!UserGetDepartedRect(pwnd, &rcl))
+                UserRememberDepartedRect(pwnd, pList[i].pGraphicsDevice, &pwnd->InternalPos.NormalRect, pList[i].ptOrigin);
+        }
+        else if (dx != 0 || dy != 0)
+            co_IntSendMessageNoWait(pList[i].hwnd, WM_ASYNC_FOLLOWMONITOR, (WPARAM)(LONG_PTR)dx, (LPARAM)dy);
+        else
+            co_IntSendMessageNoWait(pList[i].hwnd, WM_ASYNC_UPDATEMAXIMIZED, TRUE, 0);
+    }
+    ExFreePoolWithTag(pList, USERTAG_WINDOWLIST);
+}
+
+/* The windows of a monitor that was unplugged go back to it when it returns, unless the user moves them before */
+static VOID
+UserRememberDepartedWindows(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    PUSER_WINDOW_MONITOR pList = UserListWindowMonitors();
+    PUSER_DEPARTED_WINDOW pDeparted;
+    PLIST_ENTRY ple, pleNext;
+    PWND pwnd;
+    RECTL rcl;
+    ULONG i;
+
+    ASSERT(pGraphicsDevice != NULL);
+    for (ple = gleDepartedWindows.Flink; ple != &gleDepartedWindows; ple = pleNext)
+    {
+        pleNext = ple->Flink;
+        pDeparted = CONTAINING_RECORD(ple, USER_DEPARTED_WINDOW, Entry);
+        pwnd = UserGetWindowObject(pDeparted->hwnd);
+        if (pwnd != NULL && ((pwnd->style & WS_MINIMIZE) ||
+                             wcscmp(pDeparted->szWinDeviceName, pGraphicsDevice->szWinDeviceName) != 0))
+        {
+            continue;
+        }
+        RemoveEntryList(ple);
+        ExFreePoolWithTag(pDeparted, USERTAG_WINDOWLIST);
+    }
+    for (i = 0; pList != NULL && pList[i].hwnd; i++)
+    {
+        pwnd = UserGetWindowObject(pList[i].hwnd);
+        if (pwnd == NULL || pList[i].pGraphicsDevice != pGraphicsDevice || (pwnd->ExStyle & WS_EX_TOOLWINDOW) ||
+            pList[i].hwnd == UserGetShellWindow() ||
+            ((pwnd->style & (WS_MINIMIZE | WS_MAXIMIZE)) && !pwnd->InternalPosInitialized) ||
+            UserGetDepartedRect(pwnd, &rcl))
+        {
+            continue;
+        }
+        UserRememberDepartedRect(pwnd, pGraphicsDevice,
+                                 (pwnd->style & (WS_MINIMIZE | WS_MAXIMIZE)) ? &pwnd->InternalPos.NormalRect : &pwnd->rcWindow,
+                                 pList[i].ptOrigin);
+    }
+    if (pList != NULL)
+        ExFreePoolWithTag(pList, USERTAG_WINDOWLIST);
+}
+
+static VOID
+UserReturnDepartedWindows(VOID)
+{
+    PUSER_DEPARTED_WINDOW pDeparted;
+    PLIST_ENTRY ple;
+    HWND *phwnd;
+    PWND pwnd;
+    ULONG i, cWindows = 0, cReturned = 0;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (ple = gleDepartedWindows.Flink; ple != &gleDepartedWindows; ple = ple->Flink)
+        cWindows++;
+    if (cWindows == 0 || (phwnd = ExAllocatePoolWithTag(PagedPool, cWindows * sizeof(*phwnd), USERTAG_WINDOWLIST)) == NULL)
+        return;
+    for (ple = gleDepartedWindows.Flink; ple != &gleDepartedWindows; ple = ple->Flink)
+    {
+        pDeparted = CONTAINING_RECORD(ple, USER_DEPARTED_WINDOW, Entry);
+        pwnd = UserGetWindowObject(pDeparted->hwnd);
+        if (pwnd != NULL && !(pwnd->style & WS_MINIMIZE) && UserMonitorOfDeviceName(pDeparted->szWinDeviceName) != NULL)
+            phwnd[cReturned++] = pDeparted->hwnd;
+    }
+    ASSERT(cReturned <= cWindows);
+    /* A message to a window of this thread runs at once and takes the window off the list */
+    for (i = 0; i < cReturned; i++)
+    {
+        if (UserGetWindowObject(phwnd[i]) != NULL)
+            co_IntSendMessageNoWait(phwnd[i], WM_ASYNC_RETURNTOMONITOR, 0, 0);
+    }
+    ExFreePoolWithTag(phwnd, USERTAG_WINDOWLIST);
+}
+
+BOOL
+co_UserReturnWindowToMonitor(
+    _In_ PWND pWnd)
+{
+    PUSER_DEPARTED_WINDOW pDeparted;
+    PMONITOR pMonitor = NULL;
+    PLIST_ENTRY ple;
+    RECTL rcl;
+    ULONG i;
+
+    ASSERT_REFS_CO(pWnd);
+    for (ple = gleDepartedWindows.Flink; pMonitor == NULL && ple != &gleDepartedWindows; ple = ple->Flink)
+    {
+        pDeparted = CONTAINING_RECORD(ple, USER_DEPARTED_WINDOW, Entry);
+        if (pDeparted->hwnd != UserHMGetHandle(pWnd))
+            continue;
+        pMonitor = UserMonitorOfDeviceName(pDeparted->szWinDeviceName);
+        rcl = pDeparted->rclNormal;
+    }
+    if (pMonitor == NULL)
+        return FALSE;
+    UserForgetDepartedWindow(UserHMGetHandle(pWnd));
+    RECTL_vOffsetRect(&rcl, pMonitor->rcMonitor.left, pMonitor->rcMonitor.top);
+    if (pWnd->style & (WS_MINIMIZE | WS_MAXIMIZE))
+    {
+        ASSERT(pWnd->InternalPosInitialized);
+        pWnd->InternalPos.NormalRect = rcl;
+        if (pWnd->style & WS_MINIMIZE)
+            return TRUE;
+        co_WinPosSetWindowPos(pWnd, NULL, pMonitor->rcMonitor.left, pMonitor->rcMonitor.top, 0, 0,
+                              SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        return co_WinPosUpdateMaximized(pWnd, SWP_NOCOPYBITS);
+    }
+    /* A window that follows the scale of the monitor it enters changes its size on the first move */
+    for (i = 0; i < 2 && !MultiLayoutSame(&pWnd->rcWindow, &rcl); i++)
+    {
+        if (!co_WinPosSetWindowPos(pWnd, NULL, rcl.left, rcl.top, rcl.right - rcl.left, rcl.bottom - rcl.top,
+                                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Displays that showed a leaving display's picture scaled take their own modes before it goes */
+static BOOL
+UserUnscaleDuplicates(
+    _In_ PPDEVOBJ ppdevLeaving)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
+    PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS];
+    DEVMODEW dm;
+    ULONG i, cDisplays = 0;
+    BOOL bSuccess = TRUE;
+
+    for (i = 0; bSuccess && i < gpmdev->cDev && cDisplays < MULTI_LAYOUT_MAX_DISPLAYS; i++)
+    {
+        appdev[cDisplays] = gpmdev->dev[i].ppdev;
+        if (appdev[cDisplays] == ppdevLeaving || !PDEVOBJ_bIsScaled(appdev[cDisplays]) ||
+            UserDuplicatesDesktop(appdev[cDisplays]->pGraphicsDevice, appdev[cDisplays]->pdmwDev, ppdevLeaving))
+        {
+            continue;
+        }
+        RtlZeroMemory(&dm, sizeof(dm));
+        RtlCopyMemory(&dm, appdev[cDisplays]->pdmwDev, min(appdev[cDisplays]->pdmwDev->dmSize, sizeof(dm)));
+        bSuccess = UserCaptureOwnMode(appdev[cDisplays]->pGraphicsDevice, &dm, &apdm[cDisplays]);
+        if (bSuccess)
+            cDisplays++;
+    }
+    if (bSuccess && cDisplays != 0)
+        bSuccess = UserSwitchMultiDisplayMode(cDisplays, appdev, apdm, NULL);
+    while (cDisplays-- > 0)
+        ExFreePoolWithTag(apdm[cDisplays], GDITAG_DEVMODE);
+    return bSuccess;
+}
 
 static BOOL
 UserDetachDisplay(
@@ -1006,11 +1461,16 @@ UserDetachDisplay(
     PPDEVOBJ ppdevGlobal, ppdevRemaining;
     PVOID pvOldCursor;
     BOOL bSingle, bSuccess;
+    HWND *phwndStranded;
 
     ASSERT(gpmdev != NULL);
     ASSERT(gpmdev->cDev > 1);
+    if (!UserUnscaleDuplicates(ppdevDisplay))
+        return FALSE;
     ppdevGlobal = gpmdev->ppdevGlobal;
     bSingle = gpmdev->cDev == 2;
+    phwndStranded = gDisplayBatch == DisplayBatchNone ? UserListWindowsOnMonitor(UserGetMonitorFromHDev((HDEV)ppdevDisplay))
+                                                      : NULL;
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
     bSuccess = PDEVOBJ_bDetachDisplay(&gpmdev, ppdevDisplay, &ppdevRemaining);
@@ -1019,38 +1479,106 @@ UserDetachDisplay(
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
     if (!bSuccess)
+    {
+        if (phwndStranded != NULL)
+            ExFreePoolWithTag(phwndStranded, USERTAG_WINDOWLIST);
         return FALSE;
+    }
 
     ASSERT(gpmdev->ppdevGlobal == ppdevGlobal);
     ASSERT(bSingle == (gpmdev->cDev == 1));
+    if (ppdevDisplay->pGraphicsDevice != NULL)
+        UserSetDisplayOnDesktop(ppdevDisplay->pGraphicsDevice, FALSE);
     UserDetachMonitor((HDEV)ppdevDisplay);
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevRemaining, (HDEV)ppdevGlobal);
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(NULL);
+    UserMoveWindowsOntoMonitors(phwndStranded);
     return TRUE;
+}
+
+static PPDEVOBJ
+UserMainDisplayAtOrigin(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
+{
+    RECTL rcl;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; pgdMain != NULL && gpmdev->cDev > 1 && i < gpmdev->cDev; i++)
+    {
+        if (gpmdev->dev[i].ppdev->pGraphicsDevice != pgdMain)
+            continue;
+        MultiDisplayRect(gpmdev->dev[i].ppdev, &rcl);
+        return rcl.left == 0 && rcl.top == 0 && !PDEVOBJ_bIsScaled(gpmdev->dev[i].ppdev) ? gpmdev->dev[i].ppdev : NULL;
+    }
+    return NULL;
+}
+
+/* Gives up the user lock: another change of the displays can start and end meanwhile */
+static VOID
+UserShowChangedDesktop(
+    _In_opt_ PUSER_WINDOW_MONITOR pWindows,
+    _In_ WORD OrigBC)
+{
+    PDESKTOP pdesk = IntGetActiveDesktop();
+
+    ASSERT(gDisplayBatch == DisplayBatchNone);
+    if (pdesk != NULL)
+        co_IntShowDesktop(pdesk, gpsi->aiSysMet[SM_CXVIRTUALSCREEN], gpsi->aiSysMet[SM_CYVIRTUALSCREEN], FALSE);
+    UserMoveWindowsWithMonitors(pWindows);
+    UserNotifyDisplayChange(OrigBC, 0);
 }
 
 /* The displays of the desktop changed: update its monitors, metrics and window, and tell the applications */
 static VOID
-UserDisplayChangeDone(VOID)
+UserDisplayChangeDone(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
-    PDESKTOP pdesk;
+    PUSER_WINDOW_MONITOR pWindows;
+    PPDEVOBJ ppdevPrimary;
+    RECTL rclPrimary;
     ULONG i;
 
     ASSERT(gpmdev != NULL);
+    pWindows = gDisplayBatch == DisplayBatchNone ? UserListWindowMonitors() : NULL;
     for (i = 0; i < gpmdev->cDev; i++)
         UserUpdateMonitorSize((HDEV)gpmdev->dev[i].ppdev);
+    if (gpmdev->cDev == 1)
+    {
+        ASSERT(gpmdev->ppdevGlobal->pGraphicsDevice != NULL);
+        UserSetPrimaryMonitor((HDEV)gpmdev->ppdevGlobal);
+        EngpSetPrimaryGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
+    }
+    else
+    {
+        ppdevPrimary = UserMainDisplayAtOrigin(pgdMain);
+        if (ppdevPrimary == NULL)
+            ppdevPrimary = MultiPrimaryDisplay(gpmdev);
+        MultiDisplayRect(ppdevPrimary, &rclPrimary);
+        if (rclPrimary.left == 0 && rclPrimary.top == 0)
+        {
+            ASSERT(ppdevPrimary->pGraphicsDevice != NULL);
+            UserSetPrimaryMonitor((HDEV)ppdevPrimary);
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
+        }
+    }
     InitMetrics();
-    pdesk = IntGetActiveDesktop();
-    if (pdesk != NULL)
-        co_IntShowDesktop(pdesk, gpsi->aiSysMet[SM_CXVIRTUALSCREEN], gpsi->aiSysMet[SM_CYVIRTUALSCREEN], FALSE);
-    UserNotifyDisplayChange(gpsi->BitCount, 0);
+    if (gDisplayBatch != DisplayBatchNone)
+    {
+        ASSERT(pWindows == NULL);
+        gDisplayBatch = DisplayBatchChanged;
+        return;
+    }
+    UserShowChangedDesktop(pWindows, gpsi->BitCount);
 }
 
 static BOOL
 UserSwitchMultiDisplayMode(
-    _In_ PPDEVOBJ ppdev,
-    _In_ PDEVMODEW pdm)
+    _In_ ULONG cDisplays,
+    _In_reads_(cDisplays) PPDEVOBJ *appdev,
+    _In_reads_(cDisplays) PDEVMODEW *apdm,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
 {
     PVOID pvOldCursor;
     BOOL bSuccess;
@@ -1059,14 +1587,14 @@ UserSwitchMultiDisplayMode(
     ASSERT(gpmdev->cDev > 1);
     pvOldCursor = UserSetCursor(NULL, TRUE);
     IntCompositionOnDisplayChangeBegin();
-    bSuccess = PDEVOBJ_bSwitchMultiDisplayMode(gpmdev, ppdev, pdm);
+    bSuccess = PDEVOBJ_bSwitchMultiDisplayMode(gpmdev, cDisplays, appdev, apdm);
     IntCompositionOnDisplayChangeEnd();
     pvOldCursor = UserSetCursor(pvOldCursor, TRUE);
     ASSERT(pvOldCursor == NULL);
     IntRestorePointerShape();
     if (!bSuccess)
         return FALSE;
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(pgdMain);
     return TRUE;
 }
 
@@ -1097,17 +1625,235 @@ UserAttachDisplay(
     if (bSingle)
         UserSetMonitorDevice((HDEV)ppdevGlobal, (HDEV)gpmdev->dev[0].ppdev);
     UserAttachMonitor((HDEV)ppdevDisplay);
-    UserDisplayChangeDone();
+    UserDisplayChangeDone(NULL);
     return TRUE;
 }
 
+static BOOL
+UserDisplayModeCurrent(
+    _In_ PPDEVOBJ ppdev,
+    _In_ const DEVMODEW *pdm)
+{
+    return ppdev->pdmwDev != NULL &&
+           ppdev->pdmwDev->dmPelsWidth == pdm->dmPelsWidth &&
+           ppdev->pdmwDev->dmPelsHeight == pdm->dmPelsHeight &&
+           ppdev->pdmwDev->dmBitsPerPel == pdm->dmBitsPerPel &&
+           ppdev->pdmwDev->dmDisplayFrequency == pdm->dmDisplayFrequency &&
+           ppdev->pdmwDev->dmDisplayOrientation == pdm->dmDisplayOrientation &&
+           ppdev->pdmwDev->dmPosition.x == pdm->dmPosition.x &&
+           ppdev->pdmwDev->dmPosition.y == pdm->dmPosition.y;
+}
+
+static BOOL
+UserDeviceListsSize(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ ULONG cx,
+    _In_ ULONG cy)
+{
+    ULONG i;
+
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        if (pGraphicsDevice->pDevModeList[i].pdm->dmPelsWidth == cx && pGraphicsDevice->pDevModeList[i].pdm->dmPelsHeight == cy)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Whether another display of the desktop shows the same part of it in a mode of its own */
+static BOOL
+UserDuplicatesDesktop(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_opt_ PPDEVOBJ ppdevLeaving)
+{
+    const DEVMODEW *pdmOther;
+    PPDEVOBJ ppdevOther;
+    ULONG i;
+
+    ASSERT(gpmdev != NULL);
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        ppdevOther = gpmdev->dev[i].ppdev;
+        pdmOther = ppdevOther->pdmwDev;
+        if (ppdevOther != ppdevLeaving && ppdevOther->pGraphicsDevice != pGraphicsDevice && pdmOther != NULL &&
+            !PDEVOBJ_bIsScaled(ppdevOther) && pdmOther->dmPosition.x == pdm->dmPosition.x &&
+            pdmOther->dmPosition.y == pdm->dmPosition.y && pdmOther->dmPelsWidth == pdm->dmPelsWidth &&
+            pdmOther->dmPelsHeight == pdm->dmPelsHeight)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* The size a display goes back to when it stops showing the desktop scaled */
+static VOID
+UserRememberOwnSize(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    if (!UserDeviceListsSize(pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        return;
+    pGraphicsDevice->sizlOwn.cx = pdm->dmPelsWidth;
+    pGraphicsDevice->sizlOwn.cy = pdm->dmPelsHeight;
+}
+
+/* A display that stops duplicating the desktop it showed scaled goes back to the mode it did that in */
+static BOOL
+UserCaptureOwnMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdm)
+{
+    DEVMODEW dm;
+    PPDEVOBJ ppdev;
+    UNICODE_STRING ustrName;
+    BOOL bSuccess = FALSE;
+
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    ppdev = EngpGetPDEV(&ustrName);
+    if (ppdev == NULL)
+        return FALSE;
+    if (PDEVOBJ_bIsScaled(ppdev) && ppdev->pdmwDev->dmPelsWidth == pdm->dmPelsWidth &&
+        ppdev->pdmwDev->dmPelsHeight == pdm->dmPelsHeight)
+    {
+        RtlZeroMemory(&dm, sizeof(dm));
+        RtlCopyMemory(&dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(dm)));
+        bSuccess = LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, &dm, ppdm);
+    }
+    PDEVOBJ_vRelease(ppdev);
+    if (bSuccess)
+    {
+        (*ppdm)->dmPosition = pdm->dmPosition;
+        (*ppdm)->dmFields |= DM_POSITION;
+    }
+    return bSuccess;
+}
+
+/* A display takes a mode it lists; one that duplicates a desktop of another size shows it scaled */
+static BOOL
+UserCaptureDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm,
+    _In_ BOOL bDuplicate,
+    _Out_ PDEVMODEW *ppdm)
+{
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    DEVMODEW dm;
+
+    if (LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, ppdm, FALSE))
+        return TRUE;
+    if ((pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION)) != (DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION) ||
+        pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0)
+    {
+        return FALSE;
+    }
+    if (!bDuplicate)
+        return UserCaptureOwnMode(pGraphicsDevice, pdm, ppdm);
+    RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+    ppdev = EngpGetPDEV(&ustrName);
+    if (ppdev != NULL)
+    {
+        if (ppdev->pdmwDev != NULL && !PDEVOBJ_bIsScaled(ppdev))
+            UserRememberOwnSize(pGraphicsDevice, ppdev->pdmwDev);
+        PDEVOBJ_vRelease(ppdev);
+    }
+    dm = *pdm;
+    if (!(dm.dmFields & DM_BITSPERPEL) || dm.dmBitsPerPel == 0)
+        dm.dmBitsPerPel = gpmdev->ppdevGlobal->gdiinfo.cBitsPixel * gpmdev->ppdevGlobal->gdiinfo.cPlanes;
+    if (!(dm.dmFields & DM_DISPLAYFREQUENCY))
+        dm.dmDisplayFrequency = 60;
+    return LDEVOBJ_bCaptureScaledMode(pGraphicsDevice, &dm, ppdm);
+}
+
+static BOOL
+UserIsDuplicateOf(
+    _In_ PPDEVOBJ ppdev,
+    _In_ PPDEVOBJ ppdevOther)
+{
+    return ppdev != ppdevOther && ppdev->pdmwDev != NULL && ppdevOther->pdmwDev != NULL &&
+           ppdev->pdmwDev->dmPosition.x == ppdevOther->pdmwDev->dmPosition.x &&
+           ppdev->pdmwDev->dmPosition.y == ppdevOther->pdmwDev->dmPosition.y &&
+           ppdev->pdmwDev->dmPelsWidth == ppdevOther->pdmwDev->dmPelsWidth &&
+           ppdev->pdmwDev->dmPelsHeight == ppdevOther->pdmwDev->dmPelsHeight;
+}
+
+/* Duplicated displays show the same part of the desktop, so a new mode of one is the mode of all that have it */
+static BOOL
+UserSwitchDuplicatedDisplays(
+    _In_ PPDEVOBJ ppdev,
+    _In_ PDEVMODEW pdm,
+    _In_ DWORD flags)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS], ppdevOther;
+    PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS];
+    const DEVMODEW *pdmOld = ppdev->pdmwDev;
+    UNICODE_STRING ustrName;
+    DEVMODEW dm;
+    ULONG i, cDisplays = 1;
+    BOOL bSuccess;
+
+    ASSERT(gpmdev->cDev > 1);
+    appdev[0] = ppdev;
+    apdm[0] = pdm;
+    for (i = 0; i < gpmdev->cDev && cDisplays < MULTI_LAYOUT_MAX_DISPLAYS; i++)
+    {
+        ppdevOther = gpmdev->dev[i].ppdev;
+        if (gDisplayBatch != DisplayBatchNone || !UserIsDuplicateOf(ppdevOther, ppdev) ||
+            pdm->dmPosition.x != pdmOld->dmPosition.x || pdm->dmPosition.y != pdmOld->dmPosition.y)
+        {
+            continue;
+        }
+        RtlZeroMemory(&dm, sizeof(dm));
+        dm.dmSize = sizeof(dm);
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        dm.dmPelsWidth = pdm->dmPelsWidth;
+        dm.dmPelsHeight = pdm->dmPelsHeight;
+        dm.dmBitsPerPel = pdm->dmBitsPerPel;
+        dm.dmPosition = pdm->dmPosition;
+        if (!UserCaptureDisplayMode(ppdevOther->pGraphicsDevice, &dm, TRUE, &apdm[cDisplays]))
+            continue;
+        appdev[cDisplays++] = ppdevOther;
+    }
+    bSuccess = UserSwitchMultiDisplayMode(cDisplays, appdev, apdm, NULL);
+    for (i = 1; i < cDisplays; i++)
+    {
+        if (bSuccess && (flags & CDS_UPDATEREGISTRY))
+        {
+            RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
+            (VOID)UserStoreDisplayTopology(&ustrName, apdm[i], TRUE, flags);
+        }
+        ExFreePoolWithTag(apdm[i], GDITAG_DEVMODE);
+    }
+    return bSuccess;
+}
+
+/* Whether another display is left when a display that is stored off the desktop leaves it, or it is off already */
+static BOOL
+UserStoredSettingsDetach(
+    _In_ PUNICODE_STRING pustrDevice)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, 0);
+    PPDEVOBJ ppdev;
+
+    ASSERT(gpmdev != NULL);
+    if (pGraphicsDevice == NULL || !EngpIsSavedOffDesktop(pGraphicsDevice))
+        return FALSE;
+    ppdev = EngpGetPDEV(pustrDevice);
+    if (ppdev == NULL)
+        return TRUE;
+    PDEVOBJ_vRelease(ppdev);
+    return gpmdev->cDev > 1;
+}
 
 /* A detach, a display outside the desktop, or any display of a multi-display desktop.
  * Returns FALSE for an ordinary mode change of a single-display desktop. */
 static BOOL
 UserChangeDisplayTopology(
     _In_opt_ PUNICODE_STRING pustrDevice,
-    _In_ PDEVMODEW pdm,
+    _Inout_ PDEVMODEW pdm,
     _In_ DWORD flags,
     _Out_ PLONG plResult)
 {
@@ -1138,11 +1884,18 @@ UserChangeDisplayTopology(
         PDEVOBJ_vRelease(ppdev);
         return FALSE;
     }
+    if (!bDetach && bOnDesktop && !(pdm->dmFields & DM_POSITION) && ppdev->pdmwDev != NULL &&
+        (ppdev->pdmwDev->dmFields & DM_POSITION))
+    {
+        pdm->dmPosition = ppdev->pdmwDev->dmPosition;
+        pdm->dmFields |= DM_POSITION;
+    }
 
     if (bDetach)
     {
-        /* TODO: make another display primary when the primary display is detached */
-        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        if ((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) &&
+            (!bOnDesktop || (gpmdev->cDev < 2 && !(flags & CDS_NORESET)) ||
+             ((flags & CDS_NORESET) && !(flags & CDS_UPDATEREGISTRY))))
         {
             if (ppdev != NULL)
                 PDEVOBJ_vRelease(ppdev);
@@ -1150,10 +1903,13 @@ UserChangeDisplayTopology(
             return TRUE;
         }
         lResult = DISP_CHANGE_SUCCESSFUL;
+        if (!(flags & CDS_TEST))
+            pGraphicsDevice->bLeftThisSession = !(flags & CDS_UPDATEREGISTRY) && bOnDesktop;
         if (!(flags & CDS_TEST) && (flags & CDS_UPDATEREGISTRY))
             lResult = UserStoreDisplayTopology(pustrDevice, NULL, FALSE, flags);
         if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && bOnDesktop &&
-            (gpmdev->cDev < 2 || !UserDetachDisplay(ppdev)))
+            (gpmdev->cDev < 2 || !((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? UserDetachDisplaysRearranged(ppdev)
+                                                                                                  : UserDetachDisplay(ppdev))))
         {
             lResult = DISP_CHANGE_RESTART;
         }
@@ -1163,28 +1919,30 @@ UserChangeDisplayTopology(
         return TRUE;
     }
 
-    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, pdm, &newDevMode, FALSE))
+    if (!(flags & CDS_TEST))
+        pGraphicsDevice->bLeftThisSession = FALSE;
+    if (!bOnDesktop && !(flags & CDS_TEST))
+    {
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        /* The list and the mode set below cover the event that turning the display on raised */
+        InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+        (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+    }
+    if (!UserCaptureDisplayMode(pGraphicsDevice, pdm, UserDuplicatesDesktop(pGraphicsDevice, pdm, NULL), &newDevMode))
     {
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
         *plResult = DISP_CHANGE_BADMODE;
         return TRUE;
     }
-    bCurrent = ppdev != NULL && ppdev->pdmwDev != NULL &&
-               ppdev->pdmwDev->dmPelsWidth == newDevMode->dmPelsWidth &&
-               ppdev->pdmwDev->dmPelsHeight == newDevMode->dmPelsHeight &&
-               ppdev->pdmwDev->dmBitsPerPel == newDevMode->dmBitsPerPel &&
-               ppdev->pdmwDev->dmDisplayFrequency == newDevMode->dmDisplayFrequency &&
-               ppdev->pdmwDev->dmDisplayOrientation == newDevMode->dmDisplayOrientation &&
-               ppdev->pdmwDev->dmPosition.x == newDevMode->dmPosition.x &&
-               ppdev->pdmwDev->dmPosition.y == newDevMode->dmPosition.y;
+    bCurrent = ppdev != NULL && UserDisplayModeCurrent(ppdev, newDevMode);
     lResult = DISP_CHANGE_SUCCESSFUL;
     if (!(flags & CDS_TEST) && (flags & CDS_UPDATEREGISTRY))
         lResult = UserStoreDisplayTopology(pustrDevice, newDevMode, TRUE, flags);
     if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && !bCurrent)
     {
         if (ppdev == NULL ? !UserAttachDisplay(pGraphicsDevice, newDevMode)
-                          : !UserSwitchMultiDisplayMode(ppdev, newDevMode))
+                          : !UserSwitchDuplicatedDisplays(ppdev, newDevMode, flags))
             lResult = DISP_CHANGE_RESTART;
     }
     if (ppdev != NULL)
@@ -1194,50 +1952,580 @@ UserChangeDisplayTopology(
     return TRUE;
 }
 
-/* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
-static LONG
-UserApplyStoredDisplaySettings(
-    _In_ DWORD flags)
+static BOOL
+UserHasNewDetachedDisplay(VOID)
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
     UNICODE_STRING ustrName;
     PPDEVOBJ ppdev;
-    DEVMODEW dm;
-    LONG lResult = DISP_CHANGE_SUCCESSFUL;
-    LONG lDisplay;
-    ULONG i;
+    ULONG iDevNum;
+    BOOL bNew = FALSE;
+
+    for (iDevNum = 0; !bNew && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; iDevNum++)
+    {
+        RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+        else
+            bNew = EngpDetachedDisplayRejoins(EngpIsDisplayAttached(pGraphicsDevice), EngpIsKeptOffForSession(pGraphicsDevice),
+                                              EngpDisplayLostMonitor(pGraphicsDevice));
+    }
+    return bNew;
+}
+
+static BOOL
+UserNewDisplayMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _Out_ PDEVMODEW pdm)
+{
+    PDEVMODEW pdmDefault = NULL;
+    DEVMODEW dmEmpty;
 
     ASSERT(gpmdev != NULL);
-    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    if (!EngpIsNewDisplay(pGraphicsDevice))
+        return FALSE;
+    RtlZeroMemory(&dmEmpty, sizeof(dmEmpty));
+    dmEmpty.dmSize = sizeof(dmEmpty);
+    if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dmEmpty, &pdmDefault, TRUE))
+        return FALSE;
+    ASSERT(pdmDefault->dmSize >= sizeof(DEVMODEW));
+    RtlCopyMemory(pdm, pdmDefault, sizeof(*pdm));
+    ExFreePoolWithTag(pdmDefault, GDITAG_DEVMODE);
+    pdm->dmSize = sizeof(*pdm);
+    pdm->dmDriverExtra = 0;
+    return MDEVOBJ_bNewDisplayMode(gpmdev, pGraphicsDevice, pdm);
+}
+
+typedef struct _STORED_DISPLAY
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    BOOL bAttach;
+    DEVMODEW dm;
+} STORED_DISPLAY;
+
+/* Of displays duplicated at the origin, the one the caller names first is main */
+static VOID
+UserKeepMainDisplay(
+    _In_opt_ PGRAPHICS_DEVICE pgdMain,
+    _In_ DWORD flags)
+{
+    if (!(flags & (CDS_TEST | CDS_NORESET)) && pgdMain != NULL &&
+        !(pgdMain->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) && UserMainDisplayAtOrigin(pgdMain) != NULL)
     {
+        UserDisplayChangeDone(pgdMain);
+        ASSERT(pgdMain->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    }
+}
+
+/* Whether another of the displays shows the same part of the desktop in a mode of its own */
+static BOOL
+UserStoredDuplicate(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ ULONG iDisplay)
+{
+    const DEVMODEW *pdm = &aStored[iDisplay].dm, *pdmOther;
+    ULONG i;
+
+    ASSERT(iDisplay < cStored);
+    for (i = 0; i < cStored; i++)
+    {
+        pdmOther = &aStored[i].dm;
+        if (i != iDisplay && aStored[i].bAttach && pdmOther->dmPosition.x == pdm->dmPosition.x &&
+            pdmOther->dmPosition.y == pdm->dmPosition.y && pdmOther->dmPelsWidth == pdm->dmPelsWidth &&
+            pdmOther->dmPelsHeight == pdm->dmPelsHeight &&
+            UserDeviceListsSize(aStored[i].pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Displays that all stay on the desktop take their new modes and positions together, with one notification */
+static BOOL
+UserSwitchDesktopDisplays(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain,
+    _Out_ PLONG plResult)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS], appdevChanged[MULTI_LAYOUT_MAX_DISPLAYS];
+    PDEVMODEW apdm[MULTI_LAYOUT_MAX_DISPLAYS] = { NULL }, apdmChanged[MULTI_LAYOUT_MAX_DISPLAYS];
+    UNICODE_STRING ustrName;
+    DEVMODEW dm;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    ULONG cChanged = 0, i;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    if (gpmdev->cDev < 2 || cStored != gpmdev->cDev)
+        return FALSE;
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach)
+            break;
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        appdev[i] = EngpGetPDEV(&ustrName);
+        if (appdev[i] == NULL)
+            break;
+    }
+    if (i < cStored)
+    {
+        while (i > 0)
+            PDEVOBJ_vRelease(appdev[--i]);
+        return FALSE;
+    }
+
+    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+    {
+        dm = aStored[i].dm;
+        if (!UserCaptureDisplayMode(aStored[i].pGraphicsDevice, &dm, UserStoredDuplicate(aStored, cStored, i), &apdm[i]))
+            lResult = DISP_CHANGE_BADMODE;
+    }
+    for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+    {
+        if (!(flags & CDS_TEST))
+            aStored[i].pGraphicsDevice->bLeftThisSession = FALSE;
+        if (!(flags & CDS_TEST) && (flags & CDS_UPDATEREGISTRY))
+        {
+            RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+            lResult = UserStoreDisplayTopology(&ustrName, apdm[i], TRUE, flags);
+        }
+        if (!UserDisplayModeCurrent(appdev[i], apdm[i]))
+        {
+            appdevChanged[cChanged] = appdev[i];
+            apdmChanged[cChanged++] = apdm[i];
+        }
+    }
+    ASSERT(cChanged <= cStored);
+    if (lResult == DISP_CHANGE_SUCCESSFUL && !(flags & (CDS_TEST | CDS_NORESET)) && cChanged != 0 &&
+        !UserSwitchMultiDisplayMode(cChanged, appdevChanged, apdmChanged, pgdMain))
+    {
+        lResult = DISP_CHANGE_RESTART;
+    }
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        UserKeepMainDisplay(pgdMain, flags);
+    for (i = 0; i < cStored; i++)
+    {
+        if (apdm[i] != NULL)
+            ExFreePoolWithTag(apdm[i], GDITAG_DEVMODE);
+        PDEVOBJ_vRelease(appdev[i]);
+    }
+    *plResult = lResult;
+    return TRUE;
+}
+
+/* Displays that stay on the desktop change together; a display that joins or leaves does so on its own */
+static LONG
+UserApplyDisplayChanges(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
+{
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    ULONG aiAttached[MULTI_LAYOUT_MAX_DISPLAYS], aPass[MULTI_LAYOUT_MAX_DISPLAYS];
+    UNICODE_STRING ustrName;
+    PDEVMODEW pdmOwn;
+    LONG lResult = DISP_CHANGE_SUCCESSFUL;
+    LONG lDisplay;
+    ULONG i, iPass, cAttached = 0;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach || UserStoredDuplicate(aStored, cStored, i) ||
+            UserDeviceListsSize(aStored[i].pGraphicsDevice, aStored[i].dm.dmPelsWidth, aStored[i].dm.dmPelsHeight) ||
+            !UserCaptureOwnMode(aStored[i].pGraphicsDevice, &aStored[i].dm, &pdmOwn))
+        {
+            continue;
+        }
+        aStored[i].dm.dmPelsWidth = pdmOwn->dmPelsWidth;
+        aStored[i].dm.dmPelsHeight = pdmOwn->dmPelsHeight;
+        ExFreePoolWithTag(pdmOwn, GDITAG_DEVMODE);
+    }
+    for (i = 0; i < cStored; i++)
+    {
+        if (!aStored[i].bAttach)
+            continue;
+        arcl[cAttached].left = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.x : 0;
+        arcl[cAttached].top = (aStored[i].dm.dmFields & DM_POSITION) ? aStored[i].dm.dmPosition.y : 0;
+        arcl[cAttached].right = arcl[cAttached].left + (LONG)aStored[i].dm.dmPelsWidth;
+        arcl[cAttached].bottom = arcl[cAttached].top + (LONG)aStored[i].dm.dmPelsHeight;
+        aiAttached[cAttached++] = i;
+    }
+
+    /* Settings saved for other monitors can leave a gap, an overlap or no primary at the origin */
+    if (cAttached > 1 && !MultiLayoutValid(arcl, cAttached))
+    {
+        MultiLayoutClose(arcl, cAttached);
+        ASSERT(MultiLayoutValid(arcl, cAttached));
+        for (i = 0; i < cAttached; i++)
+        {
+            aStored[aiAttached[i]].dm.dmPosition.x = arcl[i].left;
+            aStored[aiAttached[i]].dm.dmPosition.y = arcl[i].top;
+            aStored[aiAttached[i]].dm.dmFields |= DM_POSITION;
+        }
+    }
+    if (UserSwitchDesktopDisplays(aStored, cStored, flags, pgdMain, &lResult))
+        return lResult;
+
+    /* Displays join the desktop before the others move or leave, so that the main display can hand over to them */
+    for (i = 0; i < cStored; i++)
+    {
+        aPass[i] = !aStored[i].bAttach ? 2 :
+                   (aStored[i].pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) ? 1 : 0;
+    }
+    for (iPass = 0; iPass < 3; iPass++)
+    {
+        for (i = 0; lResult == DISP_CHANGE_SUCCESSFUL && i < cStored; i++)
+        {
+            if (aPass[i] != iPass)
+                continue;
+            RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+            if (UserChangeDisplayTopology(&ustrName, &aStored[i].dm, flags, &lDisplay))
+                lResult = lDisplay;
+        }
+    }
+    if (lResult == DISP_CHANGE_SUCCESSFUL)
+        UserKeepMainDisplay(pgdMain, flags);
+    return lResult;
+}
+
+static LONG
+UserApplyDisplaySettings(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ DWORD flags,
+    _In_opt_ PGRAPHICS_DEVICE pgdMain)
+{
+    PUSER_WINDOW_MONITOR pWindows;
+    WORD OrigBC = gpsi->BitCount;
+    BOOL bChanged;
+    LONG lResult;
+
+    ASSERT(gDisplayBatch == DisplayBatchNone);
+    pWindows = UserListWindowMonitors();
+    gDisplayBatch = DisplayBatchOpen;
+    lResult = UserApplyDisplayChanges(aStored, cStored, flags, pgdMain);
+    ASSERT(gDisplayBatch != DisplayBatchNone);
+    bChanged = gDisplayBatch == DisplayBatchChanged;
+    gDisplayBatch = DisplayBatchNone;
+    if (bChanged)
+    {
+        UserShowChangedDesktop(pWindows, OrigBC);
+        UserReturnDepartedWindows();
+    }
+    else if (pWindows != NULL)
+    {
+        ExFreePoolWithTag(pWindows, USERTAG_WINDOWLIST);
+    }
+    return lResult;
+}
+
+/* A display that duplicates the main one and has no settings of its own goes on duplicating it */
+static ULONG
+UserStoreDuplicatesOfMain(
+    _Inout_updates_(MULTI_LAYOUT_MAX_DISPLAYS) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    DEVMODEW *pdmMain = NULL;
+    PPDEVOBJ ppdevMain;
+    ULONG i, j, cResult = cStored;
+
+    if (gpmdev->cDev < 2)
+        return cStored;
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    for (i = 0; i < cStored; i++)
+    {
+        if (aStored[i].bAttach && aStored[i].pGraphicsDevice == ppdevMain->pGraphicsDevice)
+            pdmMain = &aStored[i].dm;
+    }
+    for (i = 0; pdmMain != NULL && i < gpmdev->cDev && cResult < MULTI_LAYOUT_MAX_DISPLAYS; i++)
+    {
+        pGraphicsDevice = gpmdev->dev[i].ppdev->pGraphicsDevice;
+        for (j = 0; j < cStored && aStored[j].pGraphicsDevice != pGraphicsDevice; j++);
+        if (j < cStored || !UserIsDuplicateOf(gpmdev->dev[i].ppdev, ppdevMain))
+            continue;
+        RtlZeroMemory(&aStored[cResult], sizeof(aStored[cResult]));
+        aStored[cResult].pGraphicsDevice = pGraphicsDevice;
+        aStored[cResult].bAttach = TRUE;
+        aStored[cResult].dm.dmSize = sizeof(aStored[cResult].dm);
+        aStored[cResult].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        aStored[cResult].dm.dmPelsWidth = pdmMain->dmPelsWidth;
+        aStored[cResult].dm.dmPelsHeight = pdmMain->dmPelsHeight;
+        aStored[cResult].dm.dmBitsPerPel = gpmdev->dev[i].ppdev->pdmwDev->dmBitsPerPel;
+        if (pdmMain->dmFields & DM_POSITION)
+            aStored[cResult].dm.dmPosition = pdmMain->dmPosition;
+        cResult++;
+    }
+    return cResult;
+}
+
+/* A display of the desktop that nobody arranged has no settings of its own, and keeps the mode and the place it has */
+static ULONG
+UserStoreUnarrangedDisplays(
+    _Inout_updates_(MULTI_LAYOUT_MAX_DISPLAYS) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    PPDEVOBJ ppdev;
+    DEVMODEW *pdm;
+    RECTL rcl;
+    ULONG i, j;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < gpmdev->cDev && cStored < MULTI_LAYOUT_MAX_DISPLAYS; i++)
+    {
+        ppdev = gpmdev->dev[i].ppdev;
+        for (j = 0; j < cStored && aStored[j].pGraphicsDevice != ppdev->pGraphicsDevice; j++);
+        if (j < cStored || ppdev->pGraphicsDevice == NULL || ppdev->pdmwDev == NULL)
+            continue;
+        MultiDisplayRect(ppdev, &rcl);
+        RtlZeroMemory(&aStored[cStored], sizeof(aStored[cStored]));
+        aStored[cStored].pGraphicsDevice = ppdev->pGraphicsDevice;
+        aStored[cStored].bAttach = TRUE;
+        pdm = &aStored[cStored].dm;
+        pdm->dmSize = sizeof(*pdm);
+        pdm->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_POSITION;
+        pdm->dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
+        pdm->dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
+        pdm->dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
+        pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+        pdm->dmPosition.x = rcl.left;
+        pdm->dmPosition.y = rcl.top;
+        cStored++;
+    }
+    return cStored;
+}
+
+/* The layout a set of displays had when a monitor of it was unplugged */
+typedef struct _USER_DISPLAY_LAYOUT
+{
+    ULONG cDisplays;
+    ULONG iMain;
+    struct
+    {
+        WCHAR szWinDeviceName[CCHDEVICENAME / 2];
+        DEVMODEW dm;
+    } aDisplay[MULTI_LAYOUT_MAX_DISPLAYS];
+} USER_DISPLAY_LAYOUT, *PUSER_DISPLAY_LAYOUT;
+
+static PUSER_DISPLAY_LAYOUT gapDisplayLayouts[8];
+static ULONG giNextDisplayLayout;
+
+static ULONG
+UserDisplayOfLayout(
+    _In_ const USER_DISPLAY_LAYOUT *pLayout,
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice)
+{
+    ULONG i;
+
+    ASSERT(pLayout->cDisplays <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < pLayout->cDisplays && wcscmp(pLayout->aDisplay[i].szWinDeviceName, pGraphicsDevice->szWinDeviceName) != 0; i++);
+    return i;
+}
+
+static VOID
+UserRememberDisplayLayout(VOID)
+{
+    PUSER_DISPLAY_LAYOUT pLayout, pOld;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdev, ppdevMain;
+    RECTL rcl;
+    ULONG i, iSlot;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(gpmdev->cDev > 1);
+    ASSERT(gpmdev->cDev <= MULTI_LAYOUT_MAX_DISPLAYS);
+    ppdevMain = MultiPrimaryDisplay(gpmdev);
+    pLayout = ExAllocatePoolZero(PagedPool, sizeof(*pLayout), USERTAG_DISPLAYINFO);
+    if (pLayout == NULL)
+        return;
+    for (i = 0; i < gpmdev->cDev; i++)
+    {
+        ppdev = gpmdev->dev[i].ppdev;
+        pGraphicsDevice = ppdev->pGraphicsDevice;
+        if (pGraphicsDevice == NULL || ppdev->pdmwDev == NULL)
+        {
+            ExFreePoolWithTag(pLayout, USERTAG_DISPLAYINFO);
+            return;
+        }
+        C_ASSERT(sizeof(pLayout->aDisplay[i].szWinDeviceName) == sizeof(pGraphicsDevice->szWinDeviceName));
+        RtlCopyMemory(pLayout->aDisplay[i].szWinDeviceName, pGraphicsDevice->szWinDeviceName,
+                      sizeof(pLayout->aDisplay[i].szWinDeviceName));
+        RtlCopyMemory(&pLayout->aDisplay[i].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(DEVMODEW)));
+        MultiDisplayRect(ppdev, &rcl);
+        pLayout->aDisplay[i].dm.dmSize = sizeof(DEVMODEW);
+        pLayout->aDisplay[i].dm.dmDriverExtra = 0;
+        pLayout->aDisplay[i].dm.dmPosition.x = rcl.left;
+        pLayout->aDisplay[i].dm.dmPosition.y = rcl.top;
+        pLayout->aDisplay[i].dm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+            ppdevMain = ppdev;
+    }
+    pLayout->cDisplays = gpmdev->cDev;
+    for (i = 0; i < gpmdev->cDev && gpmdev->dev[i].ppdev != ppdevMain; i++);
+    ASSERT(i < gpmdev->cDev);
+    pLayout->iMain = i;
+
+    for (iSlot = 0; iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        pOld = gapDisplayLayouts[iSlot];
+        for (i = 0; pOld != NULL && i < gpmdev->cDev; i++)
+        {
+            if (pOld->cDisplays != gpmdev->cDev ||
+                UserDisplayOfLayout(pOld, gpmdev->dev[i].ppdev->pGraphicsDevice) == pOld->cDisplays)
+            {
+                break;
+            }
+        }
+        if (pOld != NULL && i == gpmdev->cDev)
+            break;
+    }
+    if (iSlot == RTL_NUMBER_OF(gapDisplayLayouts))
+    {
+        iSlot = giNextDisplayLayout;
+        giNextDisplayLayout = (giNextDisplayLayout + 1) % RTL_NUMBER_OF(gapDisplayLayouts);
+    }
+    if (gapDisplayLayouts[iSlot] != NULL)
+        ExFreePoolWithTag(gapDisplayLayouts[iSlot], USERTAG_DISPLAYINFO);
+    gapDisplayLayouts[iSlot] = pLayout;
+}
+
+/* A display that just came back lists no modes until its source is on the desktop */
+static BOOL
+UserReturningDisplayListsSize(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    if (!(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
+    {
+        UserSetDisplayOnDesktop(pGraphicsDevice, TRUE);
+        EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+    }
+    return UserDeviceListsSize(pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight);
+}
+
+/* Displays that were on one desktop before take the modes, the places and the main display they had there */
+static PGRAPHICS_DEVICE
+UserRecallDisplayLayout(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored)
+{
+    STORED_DISPLAY *aRecalled;
+    const USER_DISPLAY_LAYOUT *pLayout;
+    PGRAPHICS_DEVICE pgdMain = NULL;
+    ULONG i, iSlot, iDisplay, cAttached = 0;
+
+    ASSERT(cStored <= MULTI_LAYOUT_MAX_DISPLAYS);
+    for (i = 0; i < cStored; i++)
+        cAttached += aStored[i].bAttach ? 1 : 0;
+    aRecalled = ExAllocatePoolWithTag(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aRecalled), USERTAG_DISPLAYINFO);
+    if (aRecalled == NULL)
+        return NULL;
+    for (iSlot = 0; pgdMain == NULL && iSlot < RTL_NUMBER_OF(gapDisplayLayouts); iSlot++)
+    {
+        pLayout = gapDisplayLayouts[iSlot];
+        if (pLayout == NULL || pLayout->cDisplays != cAttached)
+            continue;
+        RtlCopyMemory(aRecalled, aStored, cStored * sizeof(*aRecalled));
+        for (i = 0; i < cStored; i++)
+        {
+            if (!aRecalled[i].bAttach)
+                continue;
+            iDisplay = UserDisplayOfLayout(pLayout, aRecalled[i].pGraphicsDevice);
+            if (iDisplay == pLayout->cDisplays)
+                break;
+            aRecalled[i].dm = pLayout->aDisplay[iDisplay].dm;
+            if (iDisplay == pLayout->iMain)
+                pgdMain = aRecalled[i].pGraphicsDevice;
+        }
+        if (i < cStored)
+        {
+            pgdMain = NULL;
+            continue;
+        }
+        ASSERT(pgdMain != NULL);
+        /* Another monitor on the same output may lack the mode */
+        for (i = 0; i < cStored; i++)
+        {
+            if (aRecalled[i].bAttach && !UserStoredDuplicate(aRecalled, cStored, i) &&
+                !UserReturningDisplayListsSize(aRecalled[i].pGraphicsDevice, &aRecalled[i].dm))
+            {
+                pgdMain = NULL;
+            }
+        }
+        if (pgdMain != NULL)
+            RtlCopyMemory(aStored, aRecalled, cStored * sizeof(*aRecalled));
+    }
+    ExFreePoolWithTag(aRecalled, USERTAG_DISPLAYINFO);
+    return pgdMain;
+}
+
+/* Applies the stored settings of each display: a mode or position change, or a display joining the desktop */
+static LONG
+UserApplyStoredDisplaySettings(
+    _In_ DWORD flags,
+    _In_ BOOL bKeepSessionDetach)
+{
+    STORED_DISPLAY *aStored;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev;
+    LONG lResult;
+    ULONG i, cStored = 0;
+
+    ASSERT(gpmdev != NULL);
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return DISP_CHANGE_FAILED;
+    for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        STORED_DISPLAY *pStored = &aStored[cStored];
+
         if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
             continue;
         RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrName);
         if (ppdev != NULL)
             PDEVOBJ_vRelease(ppdev);
-        if (!EngpIsDisplayAttached(pGraphicsDevice))
+        pStored->pGraphicsDevice = pGraphicsDevice;
+        pStored->dm.dmSize = sizeof(pStored->dm);
+        /* A monitor that comes or goes never takes the main display off the desktop */
+        if (((pGraphicsDevice->StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+                 ? !bKeepSessionDetach && EngpIsSavedOffDesktop(pGraphicsDevice) : !EngpIsDisplayAttached(pGraphicsDevice)) ||
+            (bKeepSessionDetach && ppdev == NULL &&
+             (EngpIsKeptOffForSession(pGraphicsDevice) || EngpDisplayLostMonitor(pGraphicsDevice))))
         {
-            if (ppdev != NULL)
-            {
-                RtlZeroMemory(&dm, sizeof(dm));
-                dm.dmSize = sizeof(dm);
-                dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
-                if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
-                    lResult = lDisplay;
-            }
+            if (ppdev == NULL)
+                continue;
+            pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            cStored++;
             continue;
         }
-        RtlZeroMemory(&dm, sizeof(dm));
-        dm.dmSize = sizeof(dm);
-        if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &dm)) ||
-            (dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
+        if (!NT_SUCCESS(UserEnumRegistryDisplaySettings(&ustrName, &pStored->dm)) ||
+            (pStored->dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT) ||
+            pStored->dm.dmPelsWidth == 0 || pStored->dm.dmPelsHeight == 0)
         {
-            continue;
+            RtlZeroMemory(&pStored->dm, sizeof(pStored->dm));
+            pStored->dm.dmSize = sizeof(pStored->dm);
+            if (ppdev != NULL || !UserNewDisplayMode(pGraphicsDevice, &pStored->dm))
+                continue;
         }
-        if (UserChangeDisplayTopology(&ustrName, &dm, flags & ~CDS_UPDATEREGISTRY, &lDisplay))
-            lResult = lDisplay;
+        pStored->bAttach = TRUE;
+        cStored++;
     }
+    cStored = UserStoreDuplicatesOfMain(aStored, cStored);
+    cStored = UserStoreUnarrangedDisplays(aStored, cStored);
+    lResult = UserApplyDisplaySettings(aStored, cStored, flags & ~CDS_UPDATEREGISTRY,
+                                       bKeepSessionDetach ? UserRecallDisplayLayout(aStored, cStored) : NULL);
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
     return lResult;
 }
 
@@ -1313,6 +2601,7 @@ UserNotifyDesktopDisplayChange(
                                    gpsi->BitCount,
                                    MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
     IntUpdateMaximizedWindows(pdesk->pDeskInfo->spwnd);
+    UserDpiDisplaysChanged(pdesk->pDeskInfo->spwnd);
 }
 
 static
@@ -1321,6 +2610,12 @@ UserNotifyDisplayChange(
     _In_ WORD OrigBC,
     _In_ DWORD flags)
 {
+    if (gDisplayBatch != DisplayBatchNone)
+    {
+        gDisplayBatch = DisplayBatchChanged;
+        return;
+    }
+
     /* Remove all cursor clipping */
     UserClipCursor(NULL);
 
@@ -1330,12 +2625,20 @@ UserNotifyDisplayChange(
     if (gpDisplaySession)
         UserForEachSessionDesktop(gpDisplaySession, co_UserResizeDesktopForDisplayChange);
 
+    /* A display can change its mode without a change of the desktop's size */
+    DceResetActiveDCEs(UserGetInputDesktopWindow());
+
+    /* FIXME: the spot Windows gives a pointer whose display is gone is unknown, it goes to the nearest display */
+    if (UserMonitorFromPoint(gpsi->ptCursor, MONITOR_DEFAULTTONULL) == NULL)
+        UserSetCursorPos(gpsi->ptCursor.x, gpsi->ptCursor.y, 0, 0, FALSE);
+
     /* Send WM_DISPLAYCHANGE to all toplevel windows */
     UserSendNotifyMessage(HWND_BROADCAST,
                           WM_DISPLAYCHANGE,
                           gpsi->BitCount,
                           MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
     IntUpdateMaximizedWindows(UserGetInputDesktopWindow());
+    UserDpiDisplaysChanged(UserGetInputDesktopWindow());
 
     ERR("BitCount New %d Orig %d\n", gpsi->BitCount, OrigBC);
 
@@ -1351,6 +2654,130 @@ UserNotifyDisplayChange(
     //co_IntShowDesktop(pdesk, ppdev->gdiinfo.ulHorzRes, ppdev->gdiinfo.ulVertRes);
 
     UserRedrawDesktop();
+}
+
+/* A display whose new size or place would leave a gap or an overlap changes together with the displays around it */
+static BOOL
+UserChangeDisplayRearranged(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _In_ const DEVMODEW *pdm,
+    _In_ DWORD flags,
+    _Out_ PLONG plResult)
+{
+    const LONG lFarthest = 0x100000;
+    STORED_DISPLAY *aStored;
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS], rclOld;
+    DEVMODEW *pdmStored;
+    PPDEVOBJ ppdev;
+    ULONG cStored, i;
+    BOOL bChanged, bOrigin = FALSE, bRearranged = FALSE;
+
+    if (gpmdev == NULL || gpmdev->cDev < 2 || gpmdev->cDev > MULTI_LAYOUT_MAX_DISPLAYS ||
+        pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0 || (flags & (CDS_TEST | CDS_NORESET)))
+    {
+        return FALSE;
+    }
+    ASSERT(gDisplayBatch == DisplayBatchNone);
+    if (pustrDevice == NULL)
+    {
+        ppdev = MultiPrimaryDisplay(gpmdev);
+        PDEVOBJ_vReference(ppdev);
+    }
+    else
+    {
+        ppdev = EngpGetPDEV(pustrDevice);
+    }
+    if (ppdev == NULL)
+        return FALSE;
+    ASSERT(ppdev != gpmdev->ppdevGlobal);
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+    {
+        PDEVOBJ_vRelease(ppdev);
+        return FALSE;
+    }
+    MultiDisplayRect(ppdev, &rclOld);
+    cStored = UserStoreUnarrangedDisplays(aStored, 0);
+    for (i = 0; i < cStored; i++)
+    {
+        pdmStored = &aStored[i].dm;
+        arcl[i].left = pdmStored->dmPosition.x;
+        arcl[i].top = pdmStored->dmPosition.y;
+        arcl[i].right = arcl[i].left + (LONG)pdmStored->dmPelsWidth;
+        arcl[i].bottom = arcl[i].top + (LONG)pdmStored->dmPelsHeight;
+        bChanged = aStored[i].pGraphicsDevice == ppdev->pGraphicsDevice;
+        if (bChanged && (pdm->dmFields & DM_POSITION))
+        {
+            pdmStored->dmPosition.x = max(-lFarthest, min(lFarthest, pdm->dmPosition.x));
+            pdmStored->dmPosition.y = max(-lFarthest, min(lFarthest, pdm->dmPosition.y));
+        }
+        else if (!bChanged && (!MultiLayoutSame(&arcl[i], &rclOld) ||
+                               ((pdm->dmFields & DM_POSITION) &&
+                                (pdm->dmPosition.x != rclOld.left || pdm->dmPosition.y != rclOld.top))))
+        {
+            bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
+            continue;
+        }
+        if (pdmStored->dmPelsWidth != pdm->dmPelsWidth || pdmStored->dmPelsHeight != pdm->dmPelsHeight)
+            pdmStored->dmFields &= ~DM_DISPLAYFREQUENCY;
+        pdmStored->dmPelsWidth = pdm->dmPelsWidth;
+        pdmStored->dmPelsHeight = pdm->dmPelsHeight;
+        if ((pdm->dmFields & DM_BITSPERPEL) && pdm->dmBitsPerPel != 0)
+            pdmStored->dmBitsPerPel = pdm->dmBitsPerPel;
+        if (bChanged && (pdm->dmFields & DM_DISPLAYFREQUENCY) && pdm->dmDisplayFrequency != 0)
+        {
+            pdmStored->dmFields |= DM_DISPLAYFREQUENCY;
+            pdmStored->dmDisplayFrequency = pdm->dmDisplayFrequency;
+        }
+        if (bChanged && (pdm->dmFields & DM_DISPLAYORIENTATION))
+        {
+            pdmStored->dmFields |= DM_DISPLAYORIENTATION;
+            pdmStored->dmDisplayOrientation = pdm->dmDisplayOrientation;
+        }
+        arcl[i].left = pdmStored->dmPosition.x;
+        arcl[i].top = pdmStored->dmPosition.y;
+        arcl[i].right = arcl[i].left + (LONG)pdm->dmPelsWidth;
+        arcl[i].bottom = arcl[i].top + (LONG)pdm->dmPelsHeight;
+        bOrigin |= arcl[i].left == 0 && arcl[i].top == 0;
+    }
+    if (cStored > 1 && bOrigin && !MultiLayoutValid(arcl, cStored))
+    {
+        PDEVOBJ_vRefreshModeList(ppdev);
+        if (UserDeviceListsSize(ppdev->pGraphicsDevice, pdm->dmPelsWidth, pdm->dmPelsHeight))
+        {
+            *plResult = UserApplyDisplaySettings(aStored, cStored, flags, NULL);
+            bRearranged = TRUE;
+        }
+    }
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+    PDEVOBJ_vRelease(ppdev);
+    return bRearranged;
+}
+
+/* A request for another position alone keeps the mode of the display */
+static VOID
+UserKeepCurrentMode(
+    _In_opt_ PUNICODE_STRING pustrDevice,
+    _Inout_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdev;
+
+    if (!(pdm->dmFields & DM_POSITION) || (pdm->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)))
+        return;
+    ppdev = EngpGetPDEV(pustrDevice);
+    if (ppdev == NULL)
+        return;
+    if (ppdev->pdmwDev != NULL)
+    {
+        pdm->dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
+        pdm->dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
+        if (!(pdm->dmFields & DM_BITSPERPEL))
+            pdm->dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
+        if (!(pdm->dmFields & DM_DISPLAYFREQUENCY))
+            pdm->dmDisplayFrequency = ppdev->pdmwDev->dmDisplayFrequency;
+        pdm->dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    }
+    PDEVOBJ_vRelease(ppdev);
 }
 
 static
@@ -1381,6 +2808,12 @@ IntChangeDisplaySettings(
             ERR("Could not load registry settings\n");
             return DISP_CHANGE_BADPARAM;
         }
+        if (pustrDevice && gpmdev != NULL && UserStoredSettingsDetach(pustrDevice))
+        {
+            dm.dmFields |= DM_PELSWIDTH | DM_PELSHEIGHT;
+            dm.dmPelsWidth = 0;
+            dm.dmPelsHeight = 0;
+        }
     }
     else if (pdm->dmSize < FIELD_OFFSET(DEVMODEW, dmICMMethod))
     {
@@ -1394,6 +2827,8 @@ IntChangeDisplaySettings(
     /* Save original bit count */
     OrigBC = gpsi->BitCount;
 
+    UserKeepCurrentMode(pustrDevice, &dm);
+
     /* Check params */
     if ((dm.dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
     {
@@ -1402,9 +2837,12 @@ IntChangeDisplaySettings(
     }
 
     if (!pdm && !pustrDevice && gpmdev != NULL && (gpmdev->cDev > 1 || UserDisplayTopologyChanged()))
-        return UserApplyStoredDisplaySettings(flags);
-    if (UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
+        return UserApplyStoredDisplaySettings(flags, FALSE);
+    if (UserChangeDisplayRearranged(pustrDevice, &dm, flags, &lResult) ||
+        UserChangeDisplayTopology(pustrDevice, &dm, flags, &lResult))
+    {
         return lResult;
+    }
 
     /* FIXME: the stored displays of the desktop apply at the next start */
     if (!pdm && !pustrDevice && UserDisplayTopologyChanged())
@@ -1652,11 +3090,145 @@ UserMoveDesktopDisplay(
     return TRUE;
 }
 
+/* Duplicated displays keep the size of the first one, or take the largest size they all have, or are scaled to the first */
+static BOOL
+UserSharedDisplaySize(
+    _In_reads_(cStored) const STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _Out_ PULONG pcx,
+    _Out_ PULONG pcy)
+{
+    PGRAPHICS_DEVICE pgdFirst = aStored[0].pGraphicsDevice;
+    ULONG cx, cy, iMode, i;
+
+    *pcx = *pcy = 0;
+    for (iMode = 0; iMode <= pgdFirst->cDevModes; iMode++)
+    {
+        cx = iMode == 0 ? aStored[0].dm.dmPelsWidth : pgdFirst->pDevModeList[iMode - 1].pdm->dmPelsWidth;
+        cy = iMode == 0 ? aStored[0].dm.dmPelsHeight : pgdFirst->pDevModeList[iMode - 1].pdm->dmPelsHeight;
+        for (i = 1; i < cStored && UserDeviceListsSize(aStored[i].pGraphicsDevice, cx, cy); i++);
+        if (i < cStored)
+            continue;
+        if ((ULONGLONG)cx * cy > (ULONGLONG)*pcx * *pcy)
+        {
+            *pcx = cx;
+            *pcy = cy;
+        }
+        if (iMode == 0)
+            return TRUE;
+    }
+    if (*pcx == 0)
+    {
+        *pcx = aStored[0].dm.dmPelsWidth;
+        *pcy = aStored[0].dm.dmPelsHeight;
+    }
+    return *pcx != 0;
+}
+
+/* The first connected display counts as the internal one */
+static LONG
+UserSetSpanningTopology(
+    _In_ UINT32 Topology,
+    _In_ BOOL bApply,
+    _In_ BOOL bStore)
+{
+    PGRAPHICS_DEVICE apgdOff[MULTI_LAYOUT_MAX_DISPLAYS];
+    STORED_DISPLAY *aStored;
+    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain;
+    UNICODE_STRING ustrName;
+    PDEVMODEW pdm;
+    PPDEVOBJ ppdev, ppdevMain;
+    ULONG i, cx, cy, cStored = 0, cOff = 0;
+    LONG lRet = ERROR_SUCCESS, lResult, x = 0;
+
+    ASSERT(gpmdev != NULL);
+    ASSERT(bApply || !bStore);
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
+    EngpUpdateGraphicsDeviceList();
+    for (i = 0; cStored < MULTI_LAYOUT_MAX_DISPLAYS && (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL && ppdev->pdmwDev != NULL)
+        {
+            RtlCopyMemory(&aStored[cStored].dm, ppdev->pdmwDev, min(ppdev->pdmwDev->dmSize, sizeof(aStored[cStored].dm)));
+        }
+        else if (ppdev == NULL && UserIsExternalDisplay(pGraphicsDevice, ppdevMain) &&
+                 (pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain)) != NULL)
+        {
+            RtlCopyMemory(&aStored[cStored].dm, pdm, min(pdm->dmSize, sizeof(aStored[cStored].dm)));
+            ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+        }
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+        if (aStored[cStored].dm.dmPelsWidth == 0 || aStored[cStored].dm.dmPelsHeight == 0)
+            continue;
+        aStored[cStored].dm.dmSize = sizeof(aStored[cStored].dm);
+        aStored[cStored].dm.dmDriverExtra = 0;
+        aStored[cStored].dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+        aStored[cStored++].pGraphicsDevice = pGraphicsDevice;
+    }
+    if (cStored == 0 || (cStored == 1 && Topology != SDC_TOPOLOGY_INTERNAL) ||
+        (Topology == SDC_TOPOLOGY_CLONE && !UserSharedDisplaySize(aStored, cStored, &cx, &cy)))
+    {
+        ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+        return ERROR_GEN_FAILURE;
+    }
+    for (i = 0; i < cStored; i++)
+    {
+        aStored[i].bAttach = Topology == SDC_TOPOLOGY_INTERNAL ? i == 0 : Topology == SDC_TOPOLOGY_EXTERNAL ? i == 1 : TRUE;
+        if (Topology == SDC_TOPOLOGY_CLONE)
+        {
+            UserRememberOwnSize(aStored[i].pGraphicsDevice, &aStored[i].dm);
+            aStored[i].dm.dmPelsWidth = cx;
+            aStored[i].dm.dmPelsHeight = cy;
+        }
+        if (!aStored[i].bAttach)
+            aStored[i].dm.dmPelsWidth = aStored[i].dm.dmPelsHeight = 0;
+        aStored[i].dm.dmPosition.x = x;
+        aStored[i].dm.dmPosition.y = 0;
+        if (Topology == SDC_TOPOLOGY_EXTEND)
+            x += (LONG)aStored[i].dm.dmPelsWidth;
+    }
+    pgdMain = aStored[Topology == SDC_TOPOLOGY_EXTERNAL ? 1 : 0].pGraphicsDevice;
+    for (i = cStored; i-- > 0;)
+    {
+        RtlInitUnicodeString(&ustrName, aStored[i].pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+        /* A trial joins no display, so in one no display can hand over and leave either */
+        if (!aStored[i].bAttach && (ppdev == NULL || !bApply))
+        {
+            ASSERT(cOff < RTL_NUMBER_OF(apgdOff));
+            apgdOff[cOff++] = aStored[i].pGraphicsDevice;
+            RtlMoveMemory(&aStored[i], &aStored[i + 1], (cStored - i - 1) * sizeof(*aStored));
+            cStored--;
+        }
+    }
+    lResult = UserApplyDisplaySettings(aStored, cStored, !bApply ? CDS_TEST : bStore ? CDS_UPDATEREGISTRY : 0, pgdMain);
+    for (i = 0; bStore && lResult == DISP_CHANGE_SUCCESSFUL && i < cOff; i++)
+    {
+        RtlInitUnicodeString(&ustrName, apgdOff[i]->szWinDeviceName);
+        lResult = UserStoreDisplayTopology(&ustrName, NULL, FALSE, 0);
+    }
+    if (lResult != DISP_CHANGE_SUCCESSFUL)
+        lRet = lResult == DISP_CHANGE_BADMODE ? ERROR_BAD_CONFIGURATION : ERROR_GEN_FAILURE;
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+    return lRet;
+}
+
 static
 LONG
 UserSetDisplayTopology(
     _In_ UINT32 Topology,
-    _In_ BOOL bApply)
+    _In_ BOOL bApply,
+    _In_ BOOL bStore)
 {
     PGRAPHICS_DEVICE pGraphicsDevice = NULL;
     PDEVMODEW pdm;
@@ -1665,9 +3237,14 @@ UserSetDisplayTopology(
     ULONG i;
 
     ppdev = EngpGetPDEV(NULL);
+    if (ppdev && gbConsoleSession && !gppdevDetached &&
+        (gpmdev->cDev > 1 || Topology != SDC_TOPOLOGY_EXTERNAL || UserGetRemoteDisplayDevice() == NULL))
+    {
+        lRet = UserSetSpanningTopology(Topology, bApply, bStore);
+        goto leave;
+    }
     if (!ppdev || !ppdev->pGraphicsDevice || gpmdev->cDev != 1)
     {
-        /* TODO: topologies of a desktop that spans several displays */
         lRet = ppdev ? ERROR_NOT_SUPPORTED : ERROR_GEN_FAILURE;
         goto leave;
     }
@@ -1830,6 +3407,255 @@ leave:
     return lRet;
 }
 
+#define USER_DISPLAYCONFIG_MAX_ELEMENTS 1024
+
+static VOID
+UserSourceModeToDevmode(
+    _In_ const DISPLAYCONFIG_SOURCE_MODE *pSource,
+    _Out_ PDEVMODEW pdm)
+{
+    RtlZeroMemory(pdm, sizeof(*pdm));
+    pdm->dmSize = sizeof(*pdm);
+    pdm->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
+    pdm->dmPelsWidth = pSource->width;
+    pdm->dmPelsHeight = pSource->height;
+    pdm->dmPosition.x = pSource->position.x;
+    pdm->dmPosition.y = pSource->position.y;
+    switch (pSource->pixelFormat)
+    {
+        case DISPLAYCONFIG_PIXELFORMAT_8BPP:  pdm->dmBitsPerPel = 8;  break;
+        case DISPLAYCONFIG_PIXELFORMAT_16BPP: pdm->dmBitsPerPel = 16; break;
+        case DISPLAYCONFIG_PIXELFORMAT_24BPP: pdm->dmBitsPerPel = 24; break;
+        case DISPLAYCONFIG_PIXELFORMAT_32BPP: pdm->dmBitsPerPel = 32; break;
+        default: break;
+    }
+    if (pdm->dmBitsPerPel != 0)
+        pdm->dmFields |= DM_BITSPERPEL;
+}
+
+/* A display that joins without a position goes to the right of the rightmost one that has its place */
+static VOID
+UserPlaceJoiningDisplay(
+    _Inout_updates_(cStored) STORED_DISPLAY *aStored,
+    _In_ ULONG cStored,
+    _In_ ULONG iJoining)
+{
+    const DEVMODEW *pdmRightmost = NULL, *pdm;
+    ULONG i;
+
+    ASSERT(iJoining < cStored);
+    ASSERT(aStored[iJoining].bAttach && !(aStored[iJoining].dm.dmFields & DM_POSITION));
+    for (i = 0; i < cStored; i++)
+    {
+        pdm = &aStored[i].dm;
+        if (aStored[i].bAttach && (pdm->dmFields & DM_POSITION) &&
+            (pdmRightmost == NULL || (LONGLONG)pdm->dmPosition.x + pdm->dmPelsWidth >
+                                     (LONGLONG)pdmRightmost->dmPosition.x + pdmRightmost->dmPelsWidth))
+        {
+            pdmRightmost = pdm;
+        }
+    }
+    if (pdmRightmost != NULL)
+    {
+        aStored[iJoining].dm.dmPosition.x = pdmRightmost->dmPosition.x + (LONG)pdmRightmost->dmPelsWidth;
+        aStored[iJoining].dm.dmPosition.y = pdmRightmost->dmPosition.y;
+    }
+    aStored[iJoining].dm.dmFields |= DM_POSITION;
+}
+
+/* Each display whose adapter and source an active path names joins or stays on the desktop; the others leave it */
+static LONG
+UserSetSuppliedDisplayConfig(
+    _In_ UINT32 cPaths,
+    _In_reads_(cPaths) const DISPLAYCONFIG_PATH_INFO *aPaths,
+    _In_ UINT32 cModes,
+    _In_reads_(cModes) const DISPLAYCONFIG_MODE_INFO *aModes,
+    _In_ UINT32 flags)
+{
+    const UINT32 iNoMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID
+                                                            : DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    STORED_DISPLAY *aStored;
+    PGRAPHICS_DEVICE pGraphicsDevice, pgdMain = NULL;
+    UNICODE_STRING ustrName;
+    PPDEVOBJ ppdev, ppdevMain;
+    PDEVMODEW pdm;
+    LUID AdapterLuid;
+    ULONG VidPnSourceId, i, cStored = 0;
+    UINT32 iPath, iMode, cActive = 0, cMatched = 0, iMainPath = MAXUINT32;
+    LONG lRet = ERROR_SUCCESS, lResult;
+
+    ASSERT(gpmdev != NULL);
+    ppdevMain = gpmdev->cDev > 1 ? MultiPrimaryDisplay(gpmdev) : gpmdev->ppdevGlobal;
+    for (iPath = 0; iPath < cPaths; iPath++)
+        cActive += (aPaths[iPath].flags & DISPLAYCONFIG_PATH_ACTIVE) != 0;
+    aStored = ExAllocatePoolZero(PagedPool, MULTI_LAYOUT_MAX_DISPLAYS * sizeof(*aStored), USERTAG_DISPLAYINFO);
+    if (aStored == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    for (i = 0; lRet == ERROR_SUCCESS && cStored < MULTI_LAYOUT_MAX_DISPLAYS &&
+                (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        STORED_DISPLAY *pStored = &aStored[cStored];
+        const DISPLAYCONFIG_PATH_INFO *pPath = NULL;
+
+        if (pGraphicsDevice->StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER)
+            continue;
+        RtlInitUnicodeString(&ustrName, pGraphicsDevice->szWinDeviceName);
+        ppdev = EngpGetPDEV(&ustrName);
+        if (NT_SUCCESS(D3dkmtQueryDisplayDeviceSource(pGraphicsDevice->szNtDeviceName, &AdapterLuid, &VidPnSourceId)))
+        {
+            for (iPath = 0; pPath == NULL && iPath < cPaths; iPath++)
+            {
+                if ((aPaths[iPath].flags & DISPLAYCONFIG_PATH_ACTIVE) &&
+                    aPaths[iPath].sourceInfo.adapterId.LowPart == AdapterLuid.LowPart &&
+                    aPaths[iPath].sourceInfo.adapterId.HighPart == AdapterLuid.HighPart &&
+                    aPaths[iPath].sourceInfo.id == VidPnSourceId)
+                {
+                    pPath = &aPaths[iPath];
+                }
+            }
+        }
+        else if (ppdev != NULL)
+        {
+            lRet = ERROR_GEN_FAILURE;
+        }
+        RtlZeroMemory(pStored, sizeof(*pStored));
+        pStored->pGraphicsDevice = pGraphicsDevice;
+        pStored->dm.dmSize = sizeof(pStored->dm);
+        if (pPath == NULL)
+        {
+            pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            if (ppdev != NULL)
+                cStored++;
+        }
+        else
+        {
+            cMatched++;
+            iMode = (flags & SDC_VIRTUAL_MODE_AWARE) ? pPath->sourceInfo.sourceModeInfoIdx : pPath->sourceInfo.modeInfoIdx;
+            if (iMode == iNoMode)
+            {
+                if (ppdev == NULL)
+                {
+                    pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdevMain);
+                    if (pdm == NULL)
+                    {
+                        lRet = ERROR_BAD_CONFIGURATION;
+                    }
+                    else
+                    {
+                        pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                        pStored->dm.dmPelsWidth = pdm->dmPelsWidth;
+                        pStored->dm.dmPelsHeight = pdm->dmPelsHeight;
+                        pStored->dm.dmBitsPerPel = pdm->dmBitsPerPel;
+                        ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+                    }
+                }
+                else if (ppdev->pdmwDev == NULL)
+                {
+                    lRet = ERROR_BAD_CONFIGURATION;
+                }
+                else
+                {
+                    pStored->dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_POSITION;
+                    pStored->dm.dmPelsWidth = ppdev->pdmwDev->dmPelsWidth;
+                    pStored->dm.dmPelsHeight = ppdev->pdmwDev->dmPelsHeight;
+                    pStored->dm.dmBitsPerPel = ppdev->pdmwDev->dmBitsPerPel;
+                    pStored->dm.dmPosition = ppdev->pdmwDev->dmPosition;
+                }
+            }
+            else if (iMode >= cModes || aModes[iMode].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+            {
+                lRet = ERROR_INVALID_PARAMETER;
+            }
+            else
+            {
+                UserSourceModeToDevmode(&aModes[iMode].sourceMode, &pStored->dm);
+            }
+            if ((pStored->dm.dmFields & DM_POSITION) && pStored->dm.dmPosition.x == 0 && pStored->dm.dmPosition.y == 0 &&
+                (UINT32)(pPath - aPaths) < iMainPath)
+            {
+                iMainPath = (UINT32)(pPath - aPaths);
+                pgdMain = pGraphicsDevice;
+            }
+            pStored->bAttach = TRUE;
+            cStored++;
+        }
+        if (ppdev != NULL)
+            PDEVOBJ_vRelease(ppdev);
+    }
+    if (lRet == ERROR_SUCCESS && cMatched != cActive)
+        lRet = ERROR_INVALID_PARAMETER;
+    for (i = 0; lRet == ERROR_SUCCESS && i < cStored; i++)
+    {
+        if (!aStored[i].bAttach || (aStored[i].dm.dmFields & DM_POSITION))
+            continue;
+        UserPlaceJoiningDisplay(aStored, cStored, i);
+        if (pgdMain == NULL && aStored[i].dm.dmPosition.x == 0 && aStored[i].dm.dmPosition.y == 0)
+            pgdMain = aStored[i].pGraphicsDevice;
+    }
+    if (lRet == ERROR_SUCCESS)
+    {
+        lResult = UserApplyDisplaySettings(aStored, cStored, (flags & SDC_VALIDATE) ? CDS_TEST :
+                                                             (flags & SDC_SAVE_TO_DATABASE) ? CDS_UPDATEREGISTRY : 0,
+                                           pgdMain);
+        if (lResult == DISP_CHANGE_BADMODE)
+            lRet = ERROR_BAD_CONFIGURATION;
+        else if (lResult != DISP_CHANGE_SUCCESSFUL)
+            lRet = ERROR_GEN_FAILURE;
+    }
+    ExFreePoolWithTag(aStored, USERTAG_DISPLAYINFO);
+    return lRet;
+}
+
+static LONG
+UserCaptureSuppliedDisplayConfig(
+    _In_ UINT32 cPaths,
+    _In_reads_opt_(cPaths) DISPLAYCONFIG_PATH_INFO *pPaths,
+    _In_ UINT32 cModes,
+    _In_reads_opt_(cModes) DISPLAYCONFIG_MODE_INFO *pModes,
+    _In_ UINT32 flags)
+{
+    DISPLAYCONFIG_PATH_INFO *aPaths;
+    DISPLAYCONFIG_MODE_INFO *aModes;
+    SIZE_T cbPaths, cbModes;
+    LONG lRet = ERROR_SUCCESS;
+
+    if (cPaths == 0 || pPaths == NULL || (cModes != 0 && pModes == NULL) ||
+        cPaths > USER_DISPLAYCONFIG_MAX_ELEMENTS || cModes > USER_DISPLAYCONFIG_MAX_ELEMENTS)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    cbPaths = cPaths * sizeof(*aPaths);
+    cbModes = cModes * sizeof(*aModes);
+    C_ASSERT(sizeof(DISPLAYCONFIG_PATH_INFO) % TYPE_ALIGNMENT(DISPLAYCONFIG_MODE_INFO) == 0);
+    aPaths = ExAllocatePoolWithTag(PagedPool, cbPaths + cbModes, USERTAG_DISPLAYINFO);
+    if (aPaths == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    aModes = (DISPLAYCONFIG_MODE_INFO *)((PUCHAR)aPaths + cbPaths);
+    _SEH2_TRY
+    {
+        ProbeForRead(pPaths, cbPaths, sizeof(ULONG));
+        RtlCopyMemory(aPaths, pPaths, cbPaths);
+        if (cbModes != 0)
+        {
+            ProbeForRead(pModes, cbModes, sizeof(ULONG));
+            RtlCopyMemory(aModes, pModes, cbModes);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        lRet = ERROR_INVALID_PARAMETER;
+    }
+    _SEH2_END;
+    if (lRet == ERROR_SUCCESS)
+    {
+        UserEnterExclusive();
+        lRet = UserGetRemoteDisplayDevice() ? ERROR_SUCCESS : UserSetSuppliedDisplayConfig(cPaths, aPaths, cModes, aModes, flags);
+        UserLeave();
+    }
+    ExFreePoolWithTag(aPaths, USERTAG_DISPLAYINFO);
+    return lRet;
+}
+
 LONG
 APIENTRY
 NtUserSetDisplayConfig(
@@ -1841,12 +3667,19 @@ NtUserSetDisplayConfig(
 {
     const UINT32 TopologyFlags = SDC_TOPOLOGY_INTERNAL | SDC_TOPOLOGY_CLONE | SDC_TOPOLOGY_EXTEND | SDC_TOPOLOGY_EXTERNAL;
     UINT32 Topology = flags & TopologyFlags;
+    BOOL bStore;
     LONG lRet;
 
     if (!(flags & (SDC_APPLY | SDC_VALIDATE)) || ((flags & SDC_APPLY) && (flags & SDC_VALIDATE)))
         return ERROR_INVALID_PARAMETER;
     if (numPathArrayElements || pathArray || numModeInfoArrayElements || modeInfoArray)
-        return ERROR_NOT_SUPPORTED;
+    {
+        if (!(flags & SDC_USE_SUPPLIED_DISPLAY_CONFIG))
+            return ERROR_NOT_SUPPORTED;
+        if (IntIsJobUiLimited(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
+            return ERROR_ACCESS_DENIED;
+        return UserCaptureSuppliedDisplayConfig(numPathArrayElements, pathArray, numModeInfoArrayElements, modeInfoArray, flags);
+    }
     if (!Topology || (Topology & (Topology - 1)))
         return ERROR_INVALID_PARAMETER;
 
@@ -1854,10 +3687,12 @@ NtUserSetDisplayConfig(
         return ERROR_ACCESS_DENIED;
 
     UserEnterExclusive();
+    /* The logon process moves the desktop for a remote session, which is nobody's choice of a layout */
+    bStore = (flags & SDC_APPLY) && !UserIsLogonProcess(PsGetCurrentProcessId());
     if (UserGetRemoteDisplayDevice())
         lRet = ERROR_SUCCESS;
     else
-        lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0);
+        lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0, bStore);
     UserLeave();
     return lRet;
 }
@@ -1885,12 +3720,104 @@ UserQueueDisplayConfigurationUpdate(VOID)
     UserQueueDisplayConfigurationWorker();
 }
 
+#define MONITOR_EVENT_NEW 1
+#define MONITOR_EVENT_TRIED 2
+
+/* An event that could not be applied is tried again at once, and after that with the next update; a newer event starts over */
+static
+VOID
+UserKeepMonitorEvent(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ LONG lMonitorEvent)
+{
+    ASSERT(lMonitorEvent == MONITOR_EVENT_NEW || lMonitorEvent == MONITOR_EVENT_TRIED);
+    if (InterlockedCompareExchange(&pGraphicsDevice->lMonitorEvent, MONITOR_EVENT_TRIED, 0) == 0 &&
+        lMonitorEvent == MONITOR_EVENT_NEW)
+    {
+        UserQueueDisplayConfigurationUpdate();
+    }
+}
+
 VOID
 NTAPI
 UserQueueDisplayDetach(VOID)
 {
     InterlockedExchange(&gUserDisplayDetachPending, 1);
     UserQueueDisplayConfigurationWorker();
+}
+
+/* The display given, or each display whose monitor went away, leaves the desktop and the others close the gap */
+static BOOL
+UserDetachDisplaysRearranged(
+    _In_opt_ PPDEVOBJ ppdevLeaving)
+{
+    PPDEVOBJ appdev[MULTI_LAYOUT_MAX_DISPLAYS];
+    RECTL arcl[MULTI_LAYOUT_MAX_DISPLAYS];
+    BOOL abLeaving[MULTI_LAYOUT_MAX_DISPLAYS];
+    UNICODE_STRING ustrName;
+    DEVMODEW dm;
+    LONG lResult;
+    ULONG cDev, cStay, i;
+    BOOL bLeaving = FALSE, bDetached = FALSE;
+
+    ASSERT(gpmdev != NULL);
+    cDev = gpmdev->cDev;
+    if (cDev < 2 || cDev > MULTI_LAYOUT_MAX_DISPLAYS)
+        return FALSE;
+    for (i = 0; i < cDev; i++)
+    {
+        appdev[i] = gpmdev->dev[i].ppdev;
+        ASSERT(appdev[i] != gpmdev->ppdevGlobal);
+        PDEVOBJ_vReference(appdev[i]);
+        MultiDisplayRect(appdev[i], &arcl[i]);
+        abLeaving[i] = ppdevLeaving != NULL ? appdev[i] == ppdevLeaving
+                                            : appdev[i]->pGraphicsDevice != NULL && EngpDisplayLostMonitor(appdev[i]->pGraphicsDevice);
+        bLeaving |= abLeaving[i];
+    }
+    cStay = bLeaving ? MultiLayoutWithout(arcl, cDev, abLeaving) : cDev;
+    if (cStay != 0 && cStay != cDev)
+    {
+        if (ppdevLeaving == NULL)
+            UserRememberDisplayLayout();
+        for (i = 0; ppdevLeaving == NULL && i < cDev; i++)
+        {
+            if (abLeaving[i])
+                UserRememberDepartedWindows(appdev[i]->pGraphicsDevice);
+        }
+        for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
+        {
+            if (!abLeaving[i])
+                continue;
+            if (UserDetachDisplay(appdev[i]))
+                bDetached = TRUE;
+            else
+                ERR("Could not take display %lu off the desktop\n", i);
+        }
+        for (i = 0; i < cDev && gpmdev->cDev > 1; i++)
+        {
+            if (abLeaving[i] || appdev[i]->pGraphicsDevice == NULL || appdev[i]->pdmwDev == NULL ||
+                ((appdev[i]->pdmwDev->dmFields & DM_POSITION) &&
+                 appdev[i]->pdmwDev->dmPosition.x == arcl[i].left && appdev[i]->pdmwDev->dmPosition.y == arcl[i].top))
+            {
+                continue;
+            }
+            RtlZeroMemory(&dm, sizeof(dm));
+            dm.dmSize = sizeof(dm);
+            dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_POSITION;
+            dm.dmPelsWidth = appdev[i]->pdmwDev->dmPelsWidth;
+            dm.dmPelsHeight = appdev[i]->pdmwDev->dmPelsHeight;
+            dm.dmBitsPerPel = appdev[i]->pdmwDev->dmBitsPerPel;
+            dm.dmDisplayFrequency = appdev[i]->pdmwDev->dmDisplayFrequency;
+            dm.dmPosition.x = arcl[i].left;
+            dm.dmPosition.y = arcl[i].top;
+            RtlInitUnicodeString(&ustrName, appdev[i]->pGraphicsDevice->szWinDeviceName);
+            if (UserChangeDisplayTopology(&ustrName, &dm, 0, &lResult) && lResult != DISP_CHANGE_SUCCESSFUL)
+                ERR("Could not move display %wZ after another left the desktop: %ld\n", &ustrName, lResult);
+        }
+    }
+    for (i = 0; i < cDev; i++)
+        PDEVOBJ_vRelease(appdev[i]);
+    return bDetached;
 }
 
 VOID
@@ -1903,12 +3830,12 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
     DEVMODEW dm;
     PPDEVOBJ ppdev;
     ULONG iDevNum, cbReturned;
-    LONG lResult;
+    LONG lResult, lMonitorEvent;
     BOOL bEventDevice;
 
     if (InterlockedExchange(&gUserDisplayDetachPending, 0) != 0)
     {
-        lResult = UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE);
+        lResult = UserSetDisplayTopology(SDC_TOPOLOGY_INTERNAL, TRUE, FALSE);
         if (lResult != ERROR_SUCCESS)
             ERR("Could not move the desktop off a removed display: %ld\n", lResult);
         EngpReleaseRemovedGraphicsDevices();
@@ -1919,15 +3846,29 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
 
     /* A source that starts driving an output has a display device that may be new to win32k */
     EngpUpdateGraphicsDeviceList();
+    /* The mode of one display is set with all the others on the desktop, which fails for one that shows nothing */
+    if (gpmdev != NULL && gpmdev->cDev > 1)
+    {
+        UserDetachDisplaysRearranged(NULL);
+        EngpReleaseRemovedGraphicsDevices();
+    }
     for (iDevNum = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, iDevNum)) != NULL; ++iDevNum)
     {
-        bEventDevice = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0) != 0;
+        lMonitorEvent = InterlockedExchange(&pGraphicsDevice->lMonitorEvent, 0);
+        bEventDevice = lMonitorEvent != 0;
         RtlInitUnicodeString(&ustrDevice, pGraphicsDevice->szWinDeviceName);
         ppdev = EngpGetPDEV(&ustrDevice);
         if (ppdev == NULL)
         {
             /* A detached display device lists the modes of whatever output it drives now */
-            (VOID)EngpBuildDetachedModeList(pGraphicsDevice, TRUE);
+            if (!EngpBuildDetachedModeList(pGraphicsDevice, TRUE) && bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+            continue;
+        }
+
+        if (gpmdev != NULL && gpmdev->cDev > 1 && EngpDisplayLostMonitor(pGraphicsDevice))
+        {
+            PDEVOBJ_vRelease(ppdev);
             continue;
         }
 
@@ -1937,8 +3878,15 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
                                NULL, 0,
                                &ModeInfo, sizeof(ModeInfo),
                                &cbReturned) != ERROR_SUCCESS ||
-            cbReturned < sizeof(ModeInfo) ||
-            ModeInfo.VisScreenWidth == 0 || ModeInfo.VisScreenHeight == 0)
+            cbReturned < sizeof(ModeInfo))
+        {
+            if (bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
+            PDEVOBJ_vRelease(ppdev);
+            continue;
+        }
+
+        if (ModeInfo.VisScreenWidth == 0 || ModeInfo.VisScreenHeight == 0)
         {
             PDEVOBJ_vRelease(ppdev);
             continue;
@@ -1973,7 +3921,19 @@ co_UserProcessDisplayConfigurationUpdate(VOID)
         {
             ERR("Display %wZ: monitor change to %lux%lu failed (%ld)\n",
                 &ustrDevice, dm.dmPelsWidth, dm.dmPelsHeight, lResult);
+            if (bEventDevice)
+                UserKeepMonitorEvent(pGraphicsDevice, lMonitorEvent);
         }
+    }
+
+    EngpAnswerRemovalQueries();
+
+    /* A display that appears or gets a monitor after the start extends the desktop */
+    if (gpmdev != NULL && UserHasNewDetachedDisplay())
+    {
+        lResult = UserApplyStoredDisplaySettings(0, TRUE);
+        if (lResult != DISP_CHANGE_SUCCESSFUL)
+            ERR("Could not extend the desktop to a new display: %ld\n", lResult);
     }
 }
 

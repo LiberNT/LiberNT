@@ -24,6 +24,7 @@ list(APPEND SOURCE
     SystemStyleColors.c
     TabPageParts.c
     TextScaling.c
+    ThemeAnimations.c
     ThemeChangeRedraw.c
     ThemeDpi.c
     ThemeParts.c

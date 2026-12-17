@@ -482,6 +482,8 @@ OslMain(VOID)
 
     OslTrace("OS loader: system root %s, options %s", SystemRoot, Debugger == KdBootWinDbgNet ? "(KDNET)" : Options);
 
+    FwPrepareNetworkAdapters();
+
     if (OslParameters.OsDevice.Ramdisk)
     {
 #if DBG
@@ -491,6 +493,8 @@ OslMain(VOID)
                                    OslGetOption(Options, OSL_DOWNLOAD_ADDRESS_OPTION, Address, sizeof(Address))
                                        ? Address : NULL,
                                    TRUE,
+                                   NULL,
+                                   NULL,
                                    &ImageSize);
         }
 #endif

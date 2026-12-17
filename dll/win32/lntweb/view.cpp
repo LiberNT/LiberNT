@@ -6,6 +6,7 @@
  */
 
 #include "lntwebp.h"
+#include "resource.h"
 
 #include <objbase.h>
 #include <commctrl.h>
@@ -13,6 +14,7 @@
 #include <uxtheme.h>
 #include <litehtml/render_item.h>
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 
 #define LNTWEB_CLASS L"LiberNTWebView"
@@ -25,25 +27,27 @@
     "input[disabled], select[disabled], textarea[disabled], button[disabled] { color: rgba(16, 16, 16, 0.3); " \
     "border-color: rgba(118, 118, 118, 0.3); }\n" \
     "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
-    "background-color: rgba(239, 239, 239, 0.3); }\n"
+    "background-color: rgba(239, 239, 239, 0.3); }\n" \
+    "iframe { display: inline-block; border: 2px inset; }\n"
 #define LNTWEB_SENT_HISTORY 32
 #define LNTWEB_CONTROL_ID 2000
 #define LNTWEB_LINE 40
 #define LNTWEB_COMBO_DROP 200
+#define LNTWEB_MESSAGE_BOX_TITLE 2213
 
 namespace lntweb
 {
 
 struct LoadJob
 {
-    HWND Hwnd;
-    LONG Sequence;
+    HWND Hwnd = nullptr;
+    LONG Sequence = 0;
     std::string Html;
     std::string Url;
     std::shared_ptr<Resources> Cache;
-    int Width;
-    int Height;
-    int Dpi;
+    int Width = 0;
+    int Height = 0;
+    int Dpi = 0;
 };
 
 struct View
@@ -56,19 +60,45 @@ struct View
     std::vector<std::vector<std::string>> OptionValues;
     std::shared_ptr<Resources> Cache;
     std::shared_ptr<Script> Engine;
+    std::shared_ptr<LayoutSnapshot> Snapshot;
+    std::string Html;
+    ViewSink *Sink = nullptr;
+    bool WakePosted = false;
     std::map<std::string, std::deque<std::string>> Sent;
     std::string FocusText;
     std::string HoverUrl;
+    std::string Url;
+    std::string HoverId;
+    std::string PressId;
+    POINT Press = {};
     LONG Sequence = 0;
+    LONG Adopted = 0;
+    LONG Stamp = 0;
     int ScrollY = 0;
+    int ReportedScroll = 0;
     int ContentHeight = 0;
+    int ViewWidth = -1;
+    bool Minimized = false;
+    int ViewHeight = -1;
     int Dpi = 96;
     bool Tracking = false;
     bool Scripted = false;
     bool Updating = false;
+    bool Pressed = false;
+    bool Dragged = false;
+    bool DoubleClick = false;
+    bool Dialog = false;
+    ChildFrames *Frames = nullptr;
 };
 
 HINSTANCE Module;
+static volatile LONG RenderStamp;
+
+LONG
+NextRenderStamp()
+{
+    return InterlockedIncrement(&RenderStamp);
+}
 
 LoadResult *
 BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, const std::string &Url, int Width,
@@ -90,7 +120,142 @@ BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, 
     {
         Result->Document.reset();
     }
+    Result->Html = Html;
     return Result;
+}
+
+static bool
+Inherits(const std::shared_ptr<litehtml::html_tag> &Tag, litehtml::string_id Name)
+{
+    static const litehtml::inherit Marker{};
+
+    return &Tag->get_property<litehtml::inherit>(Name, false, Marker, 0) != &Marker;
+}
+
+static bool
+ZIndexAuto(const litehtml::element::ptr &Element)
+{
+    static const litehtml::css_length Auto = litehtml::css_length::predef_value(0);
+    std::shared_ptr<litehtml::html_tag> Tag = std::dynamic_pointer_cast<litehtml::html_tag>(Element);
+
+    if (!Tag)
+        return true;
+    if (Inherits(Tag, litehtml::_z_index_))
+        return !Element->parent() || ZIndexAuto(Element->parent());
+    return Tag->get_property<litehtml::css_length>(litehtml::_z_index_, false, Auto, 0).is_predefined();
+}
+
+static std::string
+FontFamily(const litehtml::element::ptr &Element)
+{
+    static const litehtml::string None;
+
+    for (litehtml::element::ptr Node = Element; Node; Node = Node->parent())
+    {
+        std::shared_ptr<litehtml::html_tag> Tag = std::dynamic_pointer_cast<litehtml::html_tag>(Node);
+
+        if (!Tag || Inherits(Tag, litehtml::_font_family_))
+            continue;
+        const litehtml::string &Family = Tag->get_property<litehtml::string>(litehtml::_font_family_, false, None, 0);
+        if (&Family != &None)
+            return Family;
+    }
+    return Element->get_document()->container()->get_default_font_name();
+}
+
+static std::string
+ColorText(const litehtml::web_color &Color)
+{
+    static const char Digits[] = "0123456789abcdef";
+    const litehtml::byte Parts[] = { Color.red, Color.green, Color.blue };
+    std::string Text = "#";
+
+    for (litehtml::byte Part : Parts)
+    {
+        Text += Digits[Part >> 4];
+        Text += Digits[Part & 15];
+    }
+    return Text;
+}
+
+static void
+AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<ElementBox> &Boxes)
+{
+    std::shared_ptr<litehtml::render_item> Item = Element->get_render_item();
+    bool Fixed = InFixed;
+
+    if (Item && Element->css().get_display() != litehtml::display_none)
+    {
+        bool Own = Element->css().get_position() == litehtml::element_position_fixed;
+        const char *Id = Element->get_attr("data-lntid");
+
+        Fixed = InFixed || Own;
+        if (Id)
+        {
+            litehtml::position Place = Element->get_placement();
+            const litehtml::margins &Padding = Item->get_paddings();
+            const litehtml::margins &Border = Item->get_borders();
+            ElementBox Box;
+
+            Box.Id = Id;
+            Box.X = Place.x - Padding.left - Border.left;
+            Box.Y = Place.y - Padding.top - Border.top;
+            Box.Width = Place.width + Padding.width() + Border.width();
+            Box.Height = Place.height + Padding.height() + Border.height();
+            Box.BorderLeft = Border.left;
+            Box.BorderTop = Border.top;
+            Box.Positioned = Element->css().get_position() != litehtml::element_position_static;
+            Box.Fixed = Own;
+            Box.InFixed = Fixed;
+            Box.ZAuto = ZIndexAuto(Element);
+            Box.ZIndex = Element->css().get_z_index();
+            Box.Layer = Element->is_float() ? 1 : Element->is_inline_box() ? 3 : Element->is_inline() ? 2 : 0;
+            Box.FontFamily = FontFamily(Element);
+            Box.FontSize = Element->css().get_font_size();
+            Box.Color = ColorText(Element->css().get_color());
+            Boxes.push_back(std::move(Box));
+        }
+    }
+    for (const auto &Child : Element->children())
+        AddBoxes(Child, Fixed, Boxes);
+}
+
+static void
+RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document> &Document, const std::string &Html)
+{
+    std::vector<ElementBox> Boxes;
+    std::map<std::string, size_t> Index;
+    double DefaultFontSize = 0;
+
+    if (Document && Document->root())
+        AddBoxes(Document->root(), false, Boxes);
+    if (Document && Document->container())
+        DefaultFontSize = Document->container()->get_default_font_size();
+    for (size_t Item = 0; Item < Boxes.size(); Item++)
+        Index.emplace(Boxes[Item].Id, Item);
+    AcquireSRWLockExclusive(&Snapshot.Lock);
+    Snapshot.Html = Html;
+    Snapshot.Boxes.swap(Boxes);
+    Snapshot.Index.swap(Index);
+    Snapshot.DefaultFontSize = DefaultFontSize;
+    ReleaseSRWLockExclusive(&Snapshot.Lock);
+}
+
+void
+MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snapshot)
+{
+    if (!Result.Document || !Result.Owner)
+        return;
+    try
+    {
+        Result.Owner->SetViewport(std::max(Width, 1), std::max(Height, 1));
+        Result.Document->media_changed();
+        Result.Document->render((litehtml::pixel_t)std::max(Width, 1));
+        RecordLayout(Snapshot, Result.Document, Result.Html);
+    }
+    catch (...)
+    {
+    }
 }
 
 static DWORD WINAPI
@@ -104,6 +269,7 @@ LoadThread(LPVOID Parameter)
         if (Result)
         {
             Result->Sequence = Job->Sequence;
+            Result->Stamp = NextRenderStamp();
             if (!PostMessageW(Job->Hwnd, WM_LNTWEB_READY, 0, (LPARAM)Result))
                 delete Result;
         }
@@ -148,9 +314,124 @@ CollectOptions(const litehtml::element::ptr &Element, std::vector<std::pair<std:
     }
 }
 
+static int
+KeyState()
+{
+    return (GetKeyState(VK_SHIFT) < 0 ? 1 : 0) | (GetKeyState(VK_CONTROL) < 0 ? 2 : 0) |
+           (GetKeyState(VK_MENU) < 0 ? 4 : 0);
+}
+
+static ScriptTask
+InputTask(View *Self, ScriptEvent Event, const char *Type, const std::string &Id, int X, int Y)
+{
+    ScriptTask Task;
+    POINT Screen = { X, Y };
+
+    Task.Event = Event;
+    Task.Type = Type;
+    Task.Id = Id;
+    Task.X = X;
+    Task.Y = Y;
+    if (Event != ScriptEvent::Window)
+    {
+        ClientToScreen(Self->Hwnd, &Screen);
+        Task.ScreenX = Screen.x;
+        Task.ScreenY = Screen.y;
+    }
+    Task.Top = Self->ScrollY;
+    Task.Keys = KeyState();
+    return Task;
+}
+
+static void
+PostInput(View *Self, ScriptTask &&Task)
+{
+    if (Self && Self->Engine)
+        PostScriptTask(Self->Engine, std::move(Task));
+}
+
+static void
+PostWindowEvent(View *Self, const char *Type, int X = 0, int Y = 0)
+{
+    if (Self)
+        PostInput(Self, InputTask(Self, ScriptEvent::Window, Type, std::string(), X, Y));
+}
+
+static void
+PostMouse(View *Self, const char *Type, const std::string &Id, int X, int Y, int Button,
+          const std::string &Related = std::string())
+{
+    if (Id.empty())
+        return;
+    ScriptTask Task = InputTask(Self, ScriptEvent::Mouse, Type, Id, X, Y);
+    Task.Button = Button;
+    Task.Related = Related;
+    PostInput(Self, std::move(Task));
+}
+
+static void
+PostKey(View *Self, const char *Type, const std::string &Id, int Code)
+{
+    ScriptTask Task = InputTask(Self, ScriptEvent::Key, Type, Id, 0, 0);
+    Task.Code = Code;
+    PostInput(Self, std::move(Task));
+}
+
+static std::string
+IdAt(View *Self, int X, int Y)
+{
+    if (!Self->Document || !Self->Scripted)
+        return std::string();
+    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
+        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    for (; Element; Element = Element->parent())
+    {
+        const char *Id = Element->get_attr("data-lntid");
+        if (Id)
+            return Id;
+    }
+    return std::string();
+}
+
+static bool
+PostKeyMessage(View *Self, UINT Message, WPARAM WParam, const std::string &Id)
+{
+    switch (Message)
+    {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            PostKey(Self, "keydown", Id, (int)WParam);
+            return true;
+        case WM_CHAR:
+            PostKey(Self, "keypress", Id, (int)WParam);
+            return true;
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            PostKey(Self, "keyup", Id, (int)WParam);
+            return true;
+    }
+    return false;
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
+    View *Self = (View *)GetWindowLongPtrW((HWND)Data, GWLP_USERDATA);
+    size_t Index = (size_t)GetDlgCtrlID(Hwnd) - LNTWEB_CONTROL_ID;
+
+    if (Self && Index < Self->Controls.size())
+    {
+        const char *Id = Self->Controls[Index]->get_attr("data-lntid");
+        HWND Other = (HWND)WParam;
+        bool Outside = Other != (HWND)Data && !IsChild((HWND)Data, Other);
+
+        if (Id)
+            PostKeyMessage(Self, Message, WParam, Id);
+        if (Message == WM_SETFOCUS && Outside)
+            PostWindowEvent(Self, "focus");
+        else if (Message == WM_KILLFOCUS && Outside)
+            PostWindowEvent(Self, "blur");
+    }
     if (Message == WM_KEYDOWN && WParam == VK_RETURN && !(GetWindowLongW(Hwnd, GWL_STYLE) & ES_MULTILINE))
     {
         PostMessageW((HWND)Data, WM_LNTWEB_SUBMIT, (WPARAM)GetDlgCtrlID(Hwnd), 0);
@@ -277,6 +558,18 @@ UpdateScroll(View *Self)
     Info.nPage = Client.bottom;
     Info.nPos = Self->ScrollY;
     SetScrollInfo(Self->Hwnd, SB_VERT, &Info, TRUE);
+    if (Self->Snapshot)
+    {
+        AcquireSRWLockExclusive(&Self->Snapshot->Lock);
+        Self->Snapshot->ScrollX = 0;
+        Self->Snapshot->ScrollY = Self->ScrollY;
+        ReleaseSRWLockExclusive(&Self->Snapshot->Lock);
+    }
+    if (Self->ScrollY != Self->ReportedScroll)
+    {
+        Self->ReportedScroll = Self->ScrollY;
+        PostWindowEvent(Self, "scroll");
+    }
 }
 
 static void
@@ -291,9 +584,13 @@ Layout(View *Self)
     Self->Owner->SetViewport(std::max(Width, 1), (int)Client.bottom);
     Self->Document->media_changed();
     Self->Document->render((litehtml::pixel_t)std::max(Width, 1));
+    if (Self->Snapshot)
+        RecordLayout(*Self->Snapshot, Self->Document, Self->Html);
     Self->ContentHeight = (int)std::ceil(Self->Document->height());
     UpdateScroll(Self);
     PlaceFields(Self);
+    if (Self->Frames)
+        PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
 }
 
 static void
@@ -312,10 +609,8 @@ ScrollTo(View *Self, int Position)
 }
 
 static void
-Paint(View *Self)
+Render(View *Self, HDC Dc, const RECT &Area)
 {
-    PAINTSTRUCT Ps;
-    HDC Dc = BeginPaint(Self->Hwnd, &Ps);
     RECT Client;
     BITMAPINFO Info = {};
     void *Bits = nullptr;
@@ -342,9 +637,9 @@ Paint(View *Self)
             if (Canvas)
             {
                 DrawContext Context = { Memory, Canvas };
-                litehtml::position Clip((litehtml::pixel_t)Ps.rcPaint.left, (litehtml::pixel_t)Ps.rcPaint.top,
-                                        (litehtml::pixel_t)(Ps.rcPaint.right - Ps.rcPaint.left),
-                                        (litehtml::pixel_t)(Ps.rcPaint.bottom - Ps.rcPaint.top));
+                litehtml::position Clip((litehtml::pixel_t)Area.left, (litehtml::pixel_t)Area.top,
+                                        (litehtml::pixel_t)(Area.right - Area.left),
+                                        (litehtml::pixel_t)(Area.bottom - Area.top));
                 Self->Owner->SetDrawContext(&Context);
                 Self->Document->draw((litehtml::uint_ptr)&Context, 0, (litehtml::pixel_t)-Self->ScrollY, &Clip);
                 Self->Owner->SetDrawContext(nullptr);
@@ -354,14 +649,23 @@ Paint(View *Self)
             if (Surface)
                 plutovg_surface_destroy(Surface);
         }
-        BitBlt(Dc, Ps.rcPaint.left, Ps.rcPaint.top, Ps.rcPaint.right - Ps.rcPaint.left, Ps.rcPaint.bottom - Ps.rcPaint.top,
-               Memory, Ps.rcPaint.left, Ps.rcPaint.top, SRCCOPY);
+        BitBlt(Dc, Area.left, Area.top, Area.right - Area.left, Area.bottom - Area.top, Memory, Area.left, Area.top,
+               SRCCOPY);
         SelectObject(Memory, Old);
     }
     if (Bitmap)
         DeleteObject(Bitmap);
     if (Memory)
         DeleteDC(Memory);
+}
+
+static void
+Paint(View *Self)
+{
+    PAINTSTRUCT Ps;
+    HDC Dc = BeginPaint(Self->Hwnd, &Ps);
+
+    Render(Self, Dc, Ps.rcPaint);
     EndPaint(Self->Hwnd, &Ps);
 }
 
@@ -641,7 +945,8 @@ Submit(View *Self, const litehtml::element::ptr &Submitter)
     }
     else
     {
-        Action = Action.substr(0, Action.find_first_of("?#")) + "?" + Body;
+        Action.erase(std::min(Action.find_first_of("?#"), Action.size()));
+        Action += "?" + Body;
         Self->Host.Navigate(Self->Host.Context, Action.c_str(), nullptr, 0, nullptr);
     }
 }
@@ -659,7 +964,10 @@ ClickAt(View *Self, int X, int Y)
             const char *Id = Element->get_attr("data-lntid");
             if (Id)
             {
-                PostEvent(Self, ScriptEvent::Click, Id);
+                ScriptTask Task = InputTask(Self, ScriptEvent::Click, "click", Id, X, Y);
+                Task.Button = 1;
+                Task.Fields = Snapshot(Self);
+                PostInput(Self, std::move(Task));
                 return;
             }
         }
@@ -758,11 +1066,16 @@ Adopt(View *Self, LoadResult *Result)
     Self->OptionValues.clear();
     Self->Owner = std::move(Result->Owner);
     Self->Document = std::move(Result->Document);
+    Self->Html = std::move(Result->Html);
     Self->Scripted = Result->Scripted;
     if (!Keep)
     {
         Self->ScrollY = 0;
+        Self->ReportedScroll = 0;
         Self->Sent.clear();
+        Self->HoverId.clear();
+        Self->PressId.clear();
+        Self->Pressed = Self->Dragged = Self->DoubleClick = false;
     }
     if (Self->Document)
     {
@@ -788,6 +1101,196 @@ Adopt(View *Self, LoadResult *Result)
     InvalidateRect(Self->Hwnd, nullptr, TRUE);
 }
 
+static bool
+Sync(View *Self)
+{
+    std::string Html;
+    LONG Stamp;
+    RECT Client;
+
+    if (!SerializeScript(Self->Engine, Html, Stamp))
+        return Self->Document != nullptr;
+    assert(Stamp > Self->Stamp);
+    GetClientRect(Self->Hwnd, &Client);
+    int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
+    std::unique_ptr<LoadResult> Result(BuildDocument(Self->Cache, Html, Self->Url, Width, Height, Self->Dpi));
+    if (!Result || !Result->Document)
+        return Self->Document != nullptr;
+    Result->Sequence = Self->Sequence;
+    Result->Scripted = true;
+    Result->Rerender = Self->Adopted == Self->Sequence;
+    Result->Stamp = Stamp;
+    Self->Stamp = Stamp;
+    Self->Adopted = Self->Sequence;
+    Adopt(Self, Result.get());
+    return true;
+}
+
+struct PromptState
+{
+    DialogRequest *Request;
+    const WCHAR *Title;
+};
+
+static INT_PTR CALLBACK
+PromptProc(HWND Dialog, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    PromptState *State;
+
+    switch (Message)
+    {
+        case WM_INITDIALOG:
+            State = (PromptState *)LParam;
+            SetWindowLongPtrW(Dialog, DWLP_USER, LParam);
+            SetWindowTextW(Dialog, State->Title);
+            SetDlgItemTextW(Dialog, IDC_PROMPT_TEXT, State->Request->Message.c_str());
+            SetDlgItemTextW(Dialog, IDC_PROMPT_EDIT, State->Request->Default.c_str());
+            return TRUE;
+
+        case WM_COMMAND:
+            if (WParam == MAKEWPARAM(IDOK, BN_CLICKED))
+            {
+                HWND Edit = GetDlgItem(Dialog, IDC_PROMPT_EDIT);
+                int Length = GetWindowTextLengthW(Edit);
+
+                State = (PromptState *)GetWindowLongPtrW(Dialog, DWLP_USER);
+                if (Length || State->Request->HasDefault)
+                {
+                    std::wstring Text(Length + 1, L'\0');
+                    GetWindowTextW(Edit, &Text[0], Length + 1);
+                    Text.resize(Length);
+                    State->Request->Text = std::move(Text);
+                    State->Request->HasText = true;
+                }
+                EndDialog(Dialog, IDOK);
+                return TRUE;
+            }
+            if (WParam == MAKEWPARAM(IDCANCEL, BN_CLICKED))
+            {
+                EndDialog(Dialog, IDCANCEL);
+                return TRUE;
+            }
+            return FALSE;
+
+        case WM_CLOSE:
+            EndDialog(Dialog, IDCANCEL);
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void
+ShowDialog(View *Self, DialogRequest &Request)
+{
+    WCHAR Title[100] = L"";
+    HMODULE Strings = LoadLibraryExW(L"shdoclc.dll", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+    bool Titled = Strings && LoadStringW(Strings, LNTWEB_MESSAGE_BOX_TITLE, Title, ARRAYSIZE(Title)) > 0;
+    LRESULT Answer = 0;
+
+    if (Strings)
+        FreeLibrary(Strings);
+    if (!Request.Prompt && Self->Sink &&
+        Self->Sink->ShowMessage(Self->Hwnd, Request.Message, Title, MB_OKCANCEL | MB_ICONQUESTION, Answer))
+    {
+        Request.Accepted = Answer == IDOK;
+        return;
+    }
+    if (!Titled)
+    {
+        Request.Accepted = !Request.Prompt;
+        return;
+    }
+    if (!Request.Prompt)
+    {
+        Request.Accepted = MessageBoxW(Self->Hwnd, Request.Message.c_str(), Title, MB_OKCANCEL | MB_ICONQUESTION) == IDOK;
+        return;
+    }
+    PromptState State = { &Request, Title };
+    Request.Accepted =
+        DialogBoxParamW(Module, MAKEINTRESOURCEW(IDD_PROMPT), Self->Hwnd, PromptProc, (LPARAM)&State) == IDOK;
+}
+
+static void
+WakeHost(View *Self)
+{
+    /* Host calls arrive as sent messages, which never make a GetMessage loop of the host return */
+    if (!Self->WakePosted && InSendMessage())
+        Self->WakePosted = PostMessageW(Self->Hwnd, WM_LNTWEB_WAKE, 0, 0) != FALSE;
+}
+
+static LRESULT CALLBACK ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam);
+
+static SRWLOCK VisibilityLock = SRWLOCK_INIT;
+static std::map<DWORD, std::pair<HHOOK, ULONG>> VisibilityHooks;
+
+static BOOL CALLBACK
+NotifyVisibility(HWND Child, LPARAM Minimized)
+{
+    if ((ULONG_PTR)GetClassLongPtrW(Child, GCLP_WNDPROC) == (ULONG_PTR)ViewProc)
+        PostMessageW(Child, WM_LNTWEB_VISIBILITY, (WPARAM)Minimized, 0);
+    return TRUE;
+}
+
+static LRESULT CALLBACK
+VisibilityProc(int Code, WPARAM WParam, LPARAM LParam)
+{
+    const CWPRETSTRUCT *Call = (const CWPRETSTRUCT *)LParam;
+
+    if (Code == HC_ACTION && Call->message == WM_SIZE && !(GetWindowLongW(Call->hwnd, GWL_STYLE) & WS_CHILD) &&
+        (Call->wParam == SIZE_MINIMIZED || Call->wParam == SIZE_RESTORED || Call->wParam == SIZE_MAXIMIZED))
+    {
+        EnumChildWindows(Call->hwnd, NotifyVisibility, Call->wParam == SIZE_MINIMIZED);
+    }
+    return CallNextHookEx(nullptr, Code, WParam, LParam);
+}
+
+static void
+WatchVisibility(bool Watch)
+{
+    DWORD Thread = GetCurrentThreadId();
+
+    AcquireSRWLockExclusive(&VisibilityLock);
+    auto Found = VisibilityHooks.find(Thread);
+    if (Watch)
+    {
+        if (Found != VisibilityHooks.end())
+            Found->second.second++;
+        else if (HHOOK Hook = SetWindowsHookExW(WH_CALLWNDPROCRET, VisibilityProc, nullptr, Thread))
+            VisibilityHooks[Thread] = std::make_pair(Hook, 1UL);
+    }
+    else if (Found != VisibilityHooks.end())
+    {
+        assert(Found->second.second > 0);
+        if (!--Found->second.second)
+        {
+            UnhookWindowsHookEx(Found->second.first);
+            VisibilityHooks.erase(Found);
+        }
+    }
+    ReleaseSRWLockExclusive(&VisibilityLock);
+}
+
+/* What a synchronous send of this thread held back */
+static void
+RunDeferredCalls()
+{
+    if (!WakeDeferredRequests())
+        return;
+    for (;;)
+    {
+        HWND Target = nullptr;
+        LONG Sequence = 0;
+        void *Pending = NextParkedCall(&Target, &Sequence);
+        View *Other = Pending ? (View *)GetWindowLongPtrW(Target, GWLP_USERDATA) : nullptr;
+
+        if (!Pending)
+            break;
+        if (Other && Other->Sink && Other->Sequence == Sequence)
+            Other->Sink->External(*(ExternalCall *)Pending);
+        FinishParkedCall(Pending);
+    }
+}
+
 static LRESULT CALLBACK
 ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 {
@@ -806,26 +1309,43 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             Self->Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
             ReleaseDC(nullptr, Screen);
             SetWindowLongPtrW(Hwnd, GWLP_USERDATA, (LONG_PTR)Self);
+            WatchVisibility(true);
             break;
         }
+
+        case WM_DESTROY:
+            if (Self && Self->Frames)
+            {
+                DestroyChildFrames(Self->Frames);
+                Self->Frames = nullptr;
+            }
+            break;
 
         case WM_NCDESTROY:
             if (Self)
             {
+                assert(!Self->Frames);
+                WatchVisibility(false);
                 StopScript(Self->Engine);
                 Self->Engine.reset();
                 Self->Document.reset();
                 Self->Owner.reset();
                 delete Self;
                 SetWindowLongPtrW(Hwnd, GWLP_USERDATA, 0);
+                /* The message that ends a synchronous send is lost with its window */
+                RunDeferredCalls();
             }
             break;
 
         case WM_LNTWEB_READY:
         {
             std::unique_ptr<LoadResult> Result((LoadResult *)LParam);
-            if (Self && Result->Sequence == Self->Sequence)
+            if (Self && Result->Sequence == Self->Sequence && Result->Stamp >= Self->Stamp)
+            {
+                Self->Stamp = Result->Stamp;
+                Self->Adopted = Result->Sequence;
                 Adopt(Self, Result.get());
+            }
             return 0;
         }
 
@@ -841,6 +1361,96 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             }
             return 0;
         }
+
+        case WM_LNTWEB_EXTERNAL:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+            {
+                /* an event call of another view waits for the synchronous request that keeps this thread */
+                if (ParkForeignCall(Hwnd, (LONG)WParam, (void *)LParam))
+                    return 0;
+                WakeHost(Self);
+                Self->Sink->External(*(ExternalCall *)LParam);
+            }
+            return 0;
+
+        case WM_LNTWEB_STATE:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+            {
+                WakeHost(Self);
+                Self->Sink->StateChanged(*(const std::string *)LParam);
+            }
+            return 0;
+
+        case WM_LNTWEB_WAKE:
+            if (Self)
+                Self->WakePosted = false;
+            return 0;
+
+        case WM_LNTWEB_SYNC_DONE:
+            RunDeferredCalls();
+            return 0;
+
+        case WM_LNTWEB_VISIBILITY:
+            if (Self && Self->Minimized != !!WParam)
+            {
+                Self->Minimized = !!WParam;
+                PostWindowEvent(Self, "visibilitychange", Self->Minimized ? 1 : 0);
+            }
+            return 0;
+
+        case WM_LNTWEB_TIMER:
+            if (Self && (LONG)WParam == Self->Sequence)
+            {
+                ScriptValue Ignored;
+
+                EvaluateScript(ViewScript(Hwnd), "__lntFire(" + std::to_string((int32_t)LParam) + ")", Ignored, true);
+            }
+            return 0;
+
+        case WM_LNTWEB_SCROLL:
+            if (Self && (LONG)WParam == Self->Sequence)
+            {
+                ScrollRequest *Request = (ScrollRequest *)LParam;
+
+                if (Request->Set)
+                {
+                    Sync(Self);
+                    ScrollTo(Self, Request->Y);
+                }
+                Request->X = 0;
+                Request->Y = Self->ScrollY;
+            }
+            return 0;
+
+        case WM_LNTWEB_SCRIPT_ERROR:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+                Self->Sink->ScriptFailed(*(const ScriptError *)LParam);
+            return 0;
+
+        case WM_LNTWEB_DIALOG:
+            if (Self && (LONG)WParam == Self->Sequence)
+                ShowDialog(Self, *(DialogRequest *)LParam);
+            return 0;
+
+        case WM_LNTWEB_FRAME:
+            if (Self && Self->Sink && (LONG)WParam == Self->Sequence)
+            {
+                if (!Self->Frames)
+                    Self->Frames = CreateChildFrames();
+                if (Self->Frames)
+                    AttachChildFrame(Self->Frames, Hwnd, Self->Sink, *(FrameRequest *)LParam);
+            }
+            return 0;
+
+        case WM_LNTWEB_MODAL:
+            if (Self && (LONG)WParam == Self->Sequence)
+                ShowModalDialog(Hwnd, Self->Host, *(ModalRequest *)LParam);
+            return 0;
+
+        case WM_LNTWEB_CLOSE:
+            if (Self && Self->Dialog && (LONG)WParam == Self->Sequence && GetParent(Hwnd))
+                PostMessageW(GetParent(Hwnd), WM_CLOSE, 0, 0);
+            return 0;
 
         case WM_LNTWEB_SUBMIT:
         {
@@ -877,12 +1487,30 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             }
             break;
 
+        case WM_PRINTCLIENT:
+            if (Self)
+            {
+                RECT Client;
+
+                GetClientRect(Hwnd, &Client);
+                Render(Self, (HDC)WParam, Client);
+                return 0;
+            }
+            break;
+
         case WM_SIZE:
             if (Self)
             {
-                ResizeScript(Self->Engine, LOWORD(LParam), HIWORD(LParam));
+                int Width = LOWORD(LParam), Height = HIWORD(LParam);
+                bool Changed = Self->ViewWidth >= 0 && (Width != Self->ViewWidth || Height != Self->ViewHeight);
+
+                Self->ViewWidth = Width;
+                Self->ViewHeight = Height;
+                ResizeScript(Self->Engine, Width, Height);
                 Layout(Self);
                 InvalidateRect(Hwnd, nullptr, FALSE);
+                if (Changed)
+                    PostWindowEvent(Self, "resize", Width, Height);
             }
             return 0;
 
@@ -935,6 +1563,21 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                     InvalidateRect(Hwnd, nullptr, FALSE);
                 }
                 HoverAt(Self, X, Y);
+                std::string Id = IdAt(Self, X, Y);
+                if (Id != Self->HoverId)
+                {
+                    PostMouse(Self, "mouseout", Self->HoverId, X, Y, 0, Id);
+                    PostMouse(Self, "mouseover", Id, X, Y, 0, Self->HoverId);
+                    Self->HoverId = Id;
+                }
+                PostMouse(Self, "mousemove", Id, X, Y, (WParam & MK_LBUTTON) ? 1 : 0);
+                if ((WParam & MK_LBUTTON) && Self->Pressed && !Self->Dragged &&
+                    (labs(X - Self->Press.x) > GetSystemMetrics(SM_CXDRAG) ||
+                     labs(Y - Self->Press.y) > GetSystemMetrics(SM_CYDRAG)))
+                {
+                    Self->Dragged = true;
+                    PostMouse(Self, "dragstart", Self->PressId, X, Y, 1);
+                }
             }
             return 0;
 
@@ -945,10 +1588,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (Self->Document && Self->Document->on_mouse_leave(Boxes))
                     InvalidateRect(Hwnd, nullptr, FALSE);
                 ReportHover(Self, std::string());
+                PostMouse(Self, "mouseout", Self->HoverId, 0, 0, 0);
+                Self->HoverId.clear();
             }
             return 0;
 
         case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
             SetFocus(Hwnd);
             if (Self && Self->Document)
             {
@@ -958,6 +1604,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 {
                     InvalidateRect(Hwnd, nullptr, FALSE);
                 }
+                Self->PressId = IdAt(Self, X, Y);
+                Self->Press = { X, Y };
+                Self->Pressed = true;
+                Self->Dragged = false;
+                Self->DoubleClick = Message == WM_LBUTTONDBLCLK;
+                if (!Self->DoubleClick)
+                    PostMouse(Self, "mousedown", Self->PressId, X, Y, 1);
             }
             return 0;
 
@@ -965,16 +1618,78 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self && Self->Document)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
+                bool Dragged = Self->Dragged, DoubleClick = Self->DoubleClick;
+                std::string Id = IdAt(Self, X, Y);
                 std::shared_ptr<litehtml::document> Keep = Self->Document;
+
+                Self->Pressed = Self->Dragged = Self->DoubleClick = false;
+                PostMouse(Self, "mouseup", Id, X, Y, 1);
+                if (DoubleClick)
+                    PostMouse(Self, "dblclick", Id, X, Y, 0);
                 if (Keep->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X,
                                         (litehtml::pixel_t)Y, Boxes))
                 {
                     InvalidateRect(Hwnd, nullptr, FALSE);
                 }
-                if (Keep == Self->Document)
+                if (Keep == Self->Document && !Dragged && !DoubleClick)
                     ClickAt(Self, X, Y);
             }
             return 0;
+
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+            if (Self && Self->Document)
+            {
+                int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
+                bool Down = Message == WM_RBUTTONDOWN || Message == WM_MBUTTONDOWN;
+                int Button = (Message == WM_RBUTTONDOWN || Message == WM_RBUTTONUP) ? 2 : 4;
+
+                PostMouse(Self, Down ? "mousedown" : "mouseup", IdAt(Self, X, Y), X, Y, Button);
+            }
+            break;
+
+        case WM_CONTEXTMENU:
+            if (Self && Self->Engine && (HWND)WParam == Hwnd)
+            {
+                POINT Point = { GET_X_LPARAM(LParam), GET_Y_LPARAM(LParam) };
+                bool Keyboard = Point.x == -1 && Point.y == -1;
+                std::string Id;
+
+                if (!Keyboard)
+                {
+                    ScreenToClient(Hwnd, &Point);
+                    Id = IdAt(Self, Point.x, Point.y);
+                }
+                else
+                {
+                    Point = {};
+                }
+                ScriptTask Task = InputTask(Self, ScriptEvent::Mouse, "contextmenu", Id, Point.x, Point.y);
+                Task.Button = 2;
+                PostInput(Self, std::move(Task));
+            }
+            break;
+
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+        case WM_CHAR:
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (Self)
+                PostKeyMessage(Self, Message, WParam, std::string());
+            break;
+
+        case WM_SETFOCUS:
+            if (Self && !IsChild(Hwnd, (HWND)WParam))
+                PostWindowEvent(Self, "focus");
+            break;
+
+        case WM_KILLFOCUS:
+            if (Self && !IsChild(Hwnd, (HWND)WParam))
+                PostWindowEvent(Self, "blur");
+            break;
 
         case WM_COMMAND:
         {
@@ -1041,8 +1756,8 @@ DllMain(HINSTANCE Instance, DWORD Reason, LPVOID)
     return TRUE;
 }
 
-extern "C" HWND WINAPI
-LntWebCreate(HWND Parent, INT Id, const LNTWEB_HOST *Host)
+HWND
+lntweb::CreateViewWindow(HWND Parent, INT Id, const LNTWEB_HOST *Host, PCWSTR ClassName, DWORD Style)
 {
     WNDCLASSEXW Class = { sizeof(Class) };
 
@@ -1051,19 +1766,25 @@ LntWebCreate(HWND Parent, INT Id, const LNTWEB_HOST *Host)
         SetLastError(ERROR_INVALID_PARAMETER);
         return nullptr;
     }
-    if (!GetClassInfoExW(Module, LNTWEB_CLASS, &Class))
+    if (!GetClassInfoExW(Module, ClassName, &Class))
     {
         Class.cbSize = sizeof(Class);
+        Class.style = CS_DBLCLKS;
         Class.lpfnWndProc = ViewProc;
         Class.hInstance = Module;
         Class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        Class.lpszClassName = LNTWEB_CLASS;
+        Class.lpszClassName = ClassName;
         if (!RegisterClassExW(&Class))
             return nullptr;
     }
-    return CreateWindowExW(WS_EX_CONTROLPARENT, LNTWEB_CLASS, nullptr,
-                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN | WS_TABSTOP, 0, 0, 0, 0, Parent,
+    return CreateWindowExW(WS_EX_CONTROLPARENT, ClassName, nullptr, Style, 0, 0, 0, 0, Parent,
                            (HMENU)(INT_PTR)Id, Module, (LPVOID)Host);
+}
+
+extern "C" HWND WINAPI
+LntWebCreate(HWND Parent, INT Id, const LNTWEB_HOST *Host)
+{
+    return CreateViewWindow(Parent, Id, Host, LNTWEB_CLASS, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN | WS_TABSTOP);
 }
 
 static bool
@@ -1076,28 +1797,106 @@ HasScripts(const std::string &Html)
            }) != Html.end();
 }
 
-extern "C" BOOL WINAPI
-LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
+namespace lntweb
+{
+
+void
+SetViewSink(HWND Window, ViewSink *Sink)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (Self)
+        Self->Sink = Sink;
+}
+
+std::shared_ptr<Script>
+ViewScript(HWND Window)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    return Self ? Self->Engine : nullptr;
+}
+
+void
+BeforeUnloadViewFrames(HWND Window)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (Self)
+        BeforeUnloadChildFrames(Self->Frames);
+}
+
+int
+GetViewScroll(HWND Window)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    return Self ? Self->ScrollY : 0;
+}
+
+void
+SetViewScroll(HWND Window, int Y)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (!Self)
+        return;
+    Sync(Self);
+    ScrollTo(Self, Y);
+}
+
+bool
+GetViewContentSize(HWND Window, SIZE *Pixels, int *Dpi)
+{
+    View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
+
+    if (!Self || !Sync(Self) || !Self->Document)
+        return false;
+    Pixels->cx = (LONG)std::ceil(Self->Document->width());
+    Pixels->cy = (LONG)std::ceil(Self->Document->height());
+    *Dpi = Self->Dpi;
+    return true;
+}
+
+BOOL
+LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted, const DocumentInfo &Info)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
     RECT Client;
 
-    if (!Self || !Html || !Url)
+    if (!Self)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     GetClientRect(Window, &Client);
+    if (Self->Engine)
+    {
+        ScriptValue Ignored;
+        EvaluateScript(Self->Engine, "__lntUnload()", Ignored);
+    }
+    /* The unload handlers of a frame still read the window of their parent */
+    while (Self->Frames)
+    {
+        ChildFrames *Frames = Self->Frames;
+
+        Self->Frames = nullptr;
+        DestroyChildFrames(Frames);
+    }
     StopScript(Self->Engine);
     Self->Engine.reset();
+    Self->Dialog = Info.Dialog;
+    Self->Url = Url;
     LONG Sequence = InterlockedIncrement(&Self->Sequence);
     int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
-    std::string Page(Html, Length);
+    std::string Page = Html;
     Self->Cache = std::make_shared<Resources>(Self->Host);
+    Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
-    if (HasScripts(Page))
+    if (Scripted || HasScripts(Page))
     {
-        Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi);
+        Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi,
+                                   Self->Snapshot, Info);
         if (Self->Engine)
             return TRUE;
     }
@@ -1129,4 +1928,17 @@ LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
     }
     CloseHandle(Thread);
     return TRUE;
+}
+
+}
+
+extern "C" BOOL WINAPI
+LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
+{
+    if (!Html || !Url)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return LoadView(Window, std::string(Html, Length), Url, false);
 }

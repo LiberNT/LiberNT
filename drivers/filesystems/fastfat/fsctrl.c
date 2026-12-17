@@ -1159,7 +1159,7 @@ Return Value:
 
         if ( FlagOn(RealDevice->Flags, DO_VERIFY_VOLUME) ) {
 
-            ClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+            FatInterlockedClearFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
 
             WeClearedVerifyRequiredBit = TRUE;
         }
@@ -1406,9 +1406,9 @@ Return Value:
 
             if ( !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS );
                 FatMarkVolume( IrpContext, Vcb, VolumeDirty );
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS );
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNT_IN_PROGRESS );
             }
 
             //
@@ -1560,7 +1560,7 @@ Return Value:
 
             FatSetVcbCondition( OldVcb, VcbGood);
             OldVpb->RealDevice = Vpb->RealDevice;
-            ClearFlag( OldVcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
+            FatInterlockedClearFlag( OldVcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
 
 #ifdef _MSC_VER
 #pragma prefast( suppress: 28175, "touching Vpb is ok for a filesystem" )
@@ -1593,7 +1593,7 @@ Return Value:
             NT_ASSERT( Vcb->Vpb == Vpb );
 
             Vpb = NULL;
-            SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
             FatSetVcbCondition( Vcb, VcbBad );
 
             //
@@ -1633,11 +1633,11 @@ Return Value:
 
                 if (FatIsMediaWriteProtected(IrpContext, TargetDeviceObject)) {
 
-                    SetFlag( OldVcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+                    FatInterlockedSetFlag( OldVcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
 
                 } else {
 
-                    ClearFlag( OldVcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+                    FatInterlockedClearFlag( OldVcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
                 }
             }
 
@@ -1697,11 +1697,11 @@ Return Value:
 
         if (FatIsMediaWriteProtected(IrpContext, TargetDeviceObject)) {
 
-            SetFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
 
         } else {
 
-            ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+            FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
         }
 
 
@@ -1711,7 +1711,7 @@ Return Value:
 
         if (FlagOn(RealDevice->Flags, DO_SYSTEM_BOOT_PARTITION)) {
 
-            SetFlag(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE);
+            FatInterlockedSetFlag(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE);
 
             if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA)) {
 
@@ -1805,7 +1805,7 @@ Return Value:
 
         if ( WeClearedVerifyRequiredBit == TRUE ) {
 
-            SetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
+            FatInterlockedSetFlag(RealDevice->Flags, DO_VERIFY_VOLUME);
         }
 
         FatReleaseGlobal( IrpContext );
@@ -2457,11 +2457,11 @@ Return Value:
 
             if (FatIsMediaWriteProtected(IrpContext, Vcb->TargetDeviceObject)) {
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
 
             } else {
 
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_WRITE_PROTECTED );
             }
 
             ClearVerify = TRUE;
@@ -2473,7 +2473,7 @@ Return Value:
             //  Mark the device as no longer needing verification.
             //
 
-            ClearFlag( Vpb->RealDevice->Flags, DO_VERIFY_VOLUME );
+            FatInterlockedClearFlag( Vpb->RealDevice->Flags, DO_VERIFY_VOLUME );
         }
 
     } _SEH2_FINALLY {
@@ -3572,7 +3572,7 @@ Return Value:
         (Vcb->OpenFileCount == (CLONG)( FileObject? 1: 0 ))) {
 
         SetFlag(Vcb->Vpb->Flags, (VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED));
-        SetFlag(Vcb->VcbState, VCB_STATE_FLAG_LOCKED);
+        FatInterlockedSetFlag(Vcb->VcbState, VCB_STATE_FLAG_LOCKED);
         Vcb->FileObjectWithVcbLocked = FileObject;
 
     } else {
@@ -3592,7 +3592,7 @@ Return Value:
         !CcIsThereDirtyData(Vcb->Vpb)) {
 
         FatMarkVolume( IrpContext, Vcb, VolumeClean );
-        ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+        FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
     }
 
     NT_ASSERT( !NT_SUCCESS(Status) || (Vcb->OpenFileCount == (CLONG)( FileObject? 1: 0 )));
@@ -3646,7 +3646,7 @@ Return Value:
         //
 
         ClearFlag( Vcb->Vpb->Flags, (VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED) );
-        ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED );
+        FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED );
         Vcb->FileObjectWithVcbLocked = NULL;
 
         Status = STATUS_SUCCESS;
@@ -3812,7 +3812,7 @@ Return Value:
         //  Raise a flag to tell the cleanup path to complete the dismount.
         //
 
-        SetFlag( Ccb->Flags, CCB_FLAG_COMPLETE_DISMOUNT );
+        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_COMPLETE_DISMOUNT );
 
         //
         //  Indicate that the volume was dismounted so that we may return the
@@ -3821,7 +3821,7 @@ Return Value:
 
         FatSetVcbCondition( Vcb, VcbBad);
 
-        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DISMOUNTED );
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DISMOUNTED );
 
         //
         //  Set a flag in the VPB to let others know that direct volume access is allowed.
@@ -3949,7 +3949,7 @@ Return Value:
 
     FatVerifyVcb( IrpContext, Vcb );
 
-    SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
+    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
 
     FatMarkVolume( IrpContext, Vcb, VolumeDirty );
 
@@ -4490,7 +4490,7 @@ Return Value:
 
                     NewVpb = ExistingVcb->SwapVpb;
                     ExistingVcb->SwapVpb = NULL;
-                    SetFlag( ExistingVcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
+                    FatInterlockedSetFlag( ExistingVcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
 
                     RtlZeroMemory( NewVpb, sizeof( VPB ) );
                     NewVpb->Type = IO_TYPE_VPB;
@@ -7076,7 +7076,7 @@ Return Value:
         return STATUS_INVALID_PARAMETER;
     }
 
-    SetFlag( Ccb->Flags, CCB_FLAG_ALLOW_EXTENDED_DASD_IO );
+    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_ALLOW_EXTENDED_DASD_IO );
 
     FatCompleteRequest( IrpContext, Irp, STATUS_SUCCESS );
     return STATUS_SUCCESS;
@@ -7523,7 +7523,7 @@ Return Value:
                 try_return( Status = STATUS_ACCESS_DENIED );
             }
 
-            Ccb->Flags |= CCB_FLAG_DENY_DEFRAG;
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DENY_DEFRAG );
             Fcb->FcbState|= FCB_STATE_DENY_DEFRAG;
 
         }
@@ -7648,7 +7648,7 @@ Return Value:
             if (!FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
 
                 FatMarkVolume( IrpContext, Vcb, VolumeClean );
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
             }
 
             //

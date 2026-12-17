@@ -373,6 +373,7 @@ DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void);
 HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
         UINT output_idx, WCHAR device_name[CCHDEVICENAME]);
 BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name);
+BOOL dxgi_wddm_display_is_primary(const WCHAR *device_name);
 HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name);
 BOOL dxgi_wddm_gamma_supported(const WCHAR *device_name);
 HRESULT dxgi_set_wddm_gamma(const WCHAR *device_name, struct dxgi_output_gamma *gamma);

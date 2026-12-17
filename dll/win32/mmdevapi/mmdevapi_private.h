@@ -175,6 +175,30 @@ typedef struct MMDevice {
 } MMDevice;
 
 #ifdef __REACTOS__
+#define REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS 8
+#define REACTOS_SOFTWARE_VOLUME_MIN_DB -96.0f
+#define REACTOS_SOFTWARE_VOLUME_MAX_DB 0.0f
+#define REACTOS_SOFTWARE_VOLUME_STEP_DB 1.5f
+#define REACTOS_SOFTWARE_VOLUME_DEFAULT_DB 0.0f
+
+struct reactos_software_volume;
+
+#define REACTOS_VOLUME_CHANGE_CHANNELS 32
+
+struct reactos_volume_change
+{
+    GUID context;
+    BOOL mute;
+    UINT channels;
+    float master;
+    float levels[REACTOS_VOLUME_CHANGE_CHANNELS];
+};
+
+typedef HRESULT (*reactos_volume_change_reader)(void *context, struct reactos_volume_change *change);
+
+struct IAudioEndpointVolumeCallback;
+struct reactos_volume_notify;
+
 struct reactos_endpoint_volume_state
 {
     WCHAR *path;
@@ -185,7 +209,9 @@ struct reactos_endpoint_volume_state
     float max_db;
     float increment_db;
     float *levels;
+    BOOL volume_supported;
     BOOL mute_supported;
+    struct reactos_software_volume *software;
 };
 
 extern BOOL reactos_audio_driver_init(DriverFuncs *driver);
@@ -203,7 +229,23 @@ extern HRESULT reactos_endpoint_mute_get(const struct reactos_endpoint_volume_st
                                          BOOL *mute);
 extern HRESULT reactos_endpoint_mute_set(const struct reactos_endpoint_volume_state *state,
                                          BOOL mute);
+extern HRESULT reactos_software_volume_open(const GUID *endpoint, struct reactos_software_volume **out);
+extern void reactos_software_volume_close(struct reactos_software_volume *volume);
+extern LONG reactos_software_volume_generation(const struct reactos_software_volume *volume);
+extern HRESULT reactos_software_volume_get(const struct reactos_software_volume *volume, float *levels, UINT count,
+                                           BOOL *mute);
+extern HRESULT reactos_software_volume_set(struct reactos_software_volume *volume, const float *levels, UINT count,
+                                           const BOOL *mute);
+extern HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_notify **out);
+extern void reactos_volume_notify_close(struct reactos_volume_notify *notify);
+extern HRESULT reactos_volume_notify_register(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_unregister(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+extern HRESULT reactos_volume_notify_announce(struct reactos_volume_notify *notify, reactos_volume_change_reader read,
+                                              void *context, const GUID *event_context);
 extern HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin);
+extern BOOL reactos_device_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
+extern BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt);
+extern BOOL reactos_is_passthrough_format(const WAVEFORMATEX *fmt, GUID *subtype);
 extern HRESULT reactos_device_topology_create(MMDevice *device, IDeviceTopology **out);
 extern HRESULT reactos_filter_device_get(const WCHAR *id, IMMDevice **out);
 extern HRESULT reactos_audio_session_register(IMMDevice *device, const GUID *session_guid,
@@ -253,6 +295,7 @@ extern HRESULT AudioEndpointVolume_Create(MMDevice *parent, IAudioEndpointVolume
 extern HRESULT AudioSessionManager_Create(IMMDevice *device, IAudioSessionManager2 **ppv);
 extern HRESULT SpatialAudioClient_Create(IMMDevice *device, ISpatialAudioClient **out);
 
+extern void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid );
 extern BOOL get_device_name_from_guid( const GUID *guid, char **name, EDataFlow *flow );
 extern HRESULT load_devices_from_reg(void);
 extern HRESULT load_driver_devices(EDataFlow flow);

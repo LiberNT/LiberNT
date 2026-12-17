@@ -52,6 +52,7 @@ HRESULT WmiObjectDeserialize(WMI_READER *Reader, IWbemClassObject **Object);
 BOOL WmiObjectMatches(IWbemClassObject *Object, const WMI_QUERY *Query);
 HRESULT WmiInstanceFromClass(IWbemClassObject *Class, IWbemClassObject **Instance);
 
+HRESULT WmiObjectImport(IWbemClassObject *Source, IWbemClassObject **Result);
 HRESULT WmiObjectGetMarshal(IWbemClassObject *Object, void **Result);
 HRESULT WmiObjectProxyCreate(void **Object, REFIID Iid);
 BSTR WmiBuiltinMethodName(IWbemClassObject *Object, ULONG Index);
@@ -74,6 +75,10 @@ BOOL WmiPathMatchesInstance(const WMI_PATH *Path, IWbemClassObject *Instance);
 
 /* Queries: SELECT * | properties FROM class [WHERE condition] */
 HRESULT WmiParseQuery(const WCHAR *Text, WMI_QUERY **Query);
+/* The same with WITHIN seconds before the condition */
+HRESULT WmiParseEventQuery(const WCHAR *Text, WMI_QUERY **Query);
+BOOL WmiQueryInterval(const WMI_QUERY *Query, double *Seconds);
+const WCHAR *WmiQueryTarget(const WMI_QUERY *Query);
 const WCHAR *WmiQueryClass(const WMI_QUERY *Query);
 void WmiFreeQuery(WMI_QUERY *Query);
 
@@ -105,6 +110,18 @@ HRESULT WmiBuiltinNamespaceEnum(const WCHAR *Namespace, const WCHAR *Operation, 
                                 IEnumWbemClassObject **Enum, BOOL *Handled);
 HRESULT WmiBuiltinNamespaceHook(const WCHAR *Namespace, const WCHAR *Operation, const WCHAR *Path,
                                 IWbemClassObject *Object, LONG Flags, IWbemClassObject **Result, BOOL *Handled);
+
+/* Instance events */
+typedef struct _WMI_WATCH WMI_WATCH;
+typedef HRESULT (*WMI_WATCH_ENUMERATE)(ULONG_PTR Context, const WCHAR *Class, IEnumWbemClassObject **Enum);
+
+HRESULT WmiCheckInstanceEventQuery(const WCHAR *Text);
+HRESULT WmiWatchCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERATE Enumerate, ULONG_PTR Context,
+                       IWbemObjectSink *Sink, WMI_WATCH **Watch);
+BOOL WmiWatchReportsTo(const WMI_WATCH *Watch, const IWbemObjectSink *Sink);
+void WmiWatchClose(WMI_WATCH *Watch);
+HRESULT WmiEventEnumCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERATE Enumerate,
+                           ULONG_PTR Context, IEnumWbemClassObject **Enum);
 
 /* Decoupled providers */
 HRESULT WmiDecoupledRegistrarCreate(void **Object, REFIID Iid);

@@ -366,6 +366,10 @@ VOID
 RestartDesktopCompositor(
     _Inout_ PWLSESSION Session);
 
+VOID
+PlayLogonSound(
+    _In_ PWLSESSION Session);
+
 /* screensaver.c */
 BOOL
 InitializeScreenSaver(IN OUT PWLSESSION Session);

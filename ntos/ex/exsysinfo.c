@@ -101,9 +101,10 @@ ExpQueryProcessorBrandString(
     RtlInitEmptyUnicodeString(&Name, Wide, sizeof(Wide) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"ProcessorNameString";
     Table[0].EntryContext = &Name;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     /* Every architecture records the processor's own name there while it boots */
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
@@ -143,12 +144,14 @@ ExpQueryDynamicTimeZone(
                               sizeof(Dynamic->TimeZoneKeyName) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"TimeZoneKeyName";
     Table[0].EntryContext = &KeyName;
-    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[1].Name = L"DynamicDaylightTimeDisabled";
     Table[1].EntryContext = &Disabled;
+    Table[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     (VOID)RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
                                  L"TimeZoneInformation",

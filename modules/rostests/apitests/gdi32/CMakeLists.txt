@@ -34,6 +34,7 @@ list(APPEND SOURCE
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
+    ExtEscape.c
     ExtTextOut.c
     GdiBatch.c
     FrameRgn.c
@@ -74,6 +75,7 @@ list(APPEND SOURCE
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
+    PolyDraw.c
     PenDelete.c
     PlayDamagedMetaFile.c
     PlayDamagedWinMetaFile.c
