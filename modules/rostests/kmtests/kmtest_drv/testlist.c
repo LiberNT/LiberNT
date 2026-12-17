@@ -295,6 +295,7 @@ KMT_TESTFUNC Test_KsAvTopology;
 KMT_TESTFUNC Test_DrmContent;
 KMT_TESTFUNC Test_PcMidi;
 KMT_TESTFUNC Test_PcPorts;
+KMT_TESTFUNC Test_PcAdapter;
 KMT_TESTFUNC Test_PcResources;
 KMT_TESTFUNC Test_PcServiceGroup;
 KMT_TESTFUNC Test_PcTime;
@@ -865,6 +866,7 @@ const KMT_TEST TestList[] =
     { "DrmContent",                         Test_DrmContent },
     { "PcMidi",                             Test_PcMidi },
     { "PcPorts",                            Test_PcPorts },
+    { "PcAdapter",                          Test_PcAdapter },
     { "PcResources",                        Test_PcResources },
     { "PcServiceGroup",                     Test_PcServiceGroup },
     { "PcTime",                             Test_PcTime },
