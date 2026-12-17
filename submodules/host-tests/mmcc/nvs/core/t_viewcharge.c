@@ -199,6 +199,12 @@ ChargeLimit(void)
     ChargeWrite(0, 99);
     CHECK(Charged() == 99);
     CHECK(NT_SUCCESS(MiUnmapView(&Cw.Space, Cw.Base)));
+
+    Cw.World.System.CommitLimit = -1;
+    CHECK(NT_SUCCESS(ChargeMap(0, 0, MI_PROT_READWRITE, 0)));
+    CHECK(Charged() == 0);
+    CHECK(NT_SUCCESS(MiUnmapView(&Cw.Space, Cw.Base)));
+    Cw.World.System.CommitLimit = CHARGE_PAGES;
     ChargeFinish();
 }
 
