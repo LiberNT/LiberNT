@@ -113,6 +113,29 @@ static void TestRefreshes(void)
            DxgiRefreshesBetween(Case.VBlank, 100, Case.Then, Case.Now), Case.Count);
 }
 
+/* A frame is shown at the first refresh after its present, never at one whose interrupt had come before it */
+static void TestShown(void)
+{
+    static const struct { UINT Refreshes; LONGLONG VBlank, Presented; UINT Known, Shown; } Cases[] =
+    {
+        { 131, 1000, 950, 129, 131 },
+        { 131, 1000, 900, 129, 130 },
+        { 131, 1000, 850, 129, 130 },
+        { 131, 1000, 750, 128, 129 },
+        { 131, 1000, 880, 0, 130 },
+        { 2, 1000, 500, 0, 1 },
+        /* The interrupt of the last refresh came late, and the clock puts the frame one refresh early */
+        { 131, 1000, 880, 130, 131 },
+        { 437, 5000, 4780, 436, 437 },
+        { 437, 5000, 4680, 436, 437 },
+    };
+
+    for (const auto &Case : Cases)
+        ok(DxgiShownRefresh(Case.Refreshes, Case.VBlank, 100, Case.Presented, Case.Known) == Case.Shown,
+           "refresh %u at %ld, present at %ld after refresh %u: shown at %u, expected %u\n", Case.Refreshes, (LONG)Case.VBlank,
+           (LONG)Case.Presented, Case.Known, DxgiShownRefresh(Case.Refreshes, Case.VBlank, 100, Case.Presented, Case.Known), Case.Shown);
+}
+
 static void TestWaits(void)
 {
     static const struct { bool Flip; UINT Held, Interval, Refreshes; LONGLONG VBlank, Then, Now; UINT Count; } Cases[] =
@@ -236,6 +259,31 @@ static void TestQueueRate(void)
     ok(Queue.Count() == 0, "a display that was idle leaves %u frames\n", Queue.Count());
 }
 
+/* A frame presented after the interrupt of refresh 130 is shown at 131, whose interrupt came more than a period late */
+static void TestLateInterrupt(HWND Window, LONGLONG Start, LONGLONG Period)
+{
+    DxgiFrameStatistics Statistics;
+    DXGI_FRAME_STATISTICS Stats;
+    HRESULT Hr;
+
+    Hertz = 60;
+    SampleRefreshes = 130;
+    SampleTime = Start - Period / 2;
+    Frozen.QuadPart = Start;
+    Statistics.Start(true);
+    Statistics.Presented(1, true, 1);
+    Statistics.RefreshesToWait(Window, true, 1);
+    Statistics.Presented(2, true, 1);
+    SampleRefreshes = 131;
+    SampleTime = Start + Period * 6 / 5;
+    Frozen.QuadPart = SampleTime + 1;
+    Hr = Statistics.Query(Window, true, &Stats);
+    ok(Hr == S_OK || Hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT, "the statistics %#lx\n", Hr);
+    ok(Stats.PresentCount == 2, "the last frame shown is %u\n", Stats.PresentCount);
+    ok(Stats.PresentRefreshCount == 131, "a frame presented after refresh 130 was shown at %u\n", Stats.PresentRefreshCount);
+    ok(Stats.SyncRefreshCount == 131, "the last refresh is %u\n", Stats.SyncRefreshCount);
+}
+
 /* The display changes from 60 to 120 Hz while a chain is open, and its refreshes get shorter */
 static void TestModeChange(HWND Window)
 {
@@ -276,6 +324,7 @@ static void TestModeChange(HWND Window)
         ok(Count == 0, "at 120 Hz an open chain waits for %u refreshes\n", Count);
         Count = Fresh.RefreshesToWait(Window, true, 1);
         ok(Count == 0, "at 120 Hz a new chain waits for %u refreshes\n", Count);
+        TestLateInterrupt(Window, Start.QuadPart, Frequency.QuadPart / 60);
     }
     Hertz = 0;
     SampleRefreshes = 0;
@@ -304,31 +353,41 @@ static bool WaitRefreshes(UINT Count)
 }
 
 /* The refresh in which the last presented frame was shown */
-static bool ShownAt(IDXGISwapChain1 *Chain, UINT *Refresh)
+enum SHOWN { Shown, NoRefreshCount, NotShown };
+
+static SHOWN ShownAt(IDXGISwapChain1 *Chain, UINT *Refresh)
 {
     DXGI_FRAME_STATISTICS Stats = {};
     UINT Last = 0;
+    HRESULT Hr;
 
-    if (FAILED(Chain->GetLastPresentCount(&Last)))
-        return false;
+    Hr = Chain->GetLastPresentCount(&Last);
+    ok(Hr == S_OK, "GetLastPresentCount %#lx\n", Hr);
+    if (FAILED(Hr))
+        return NotShown;
     for (UINT Refreshes = 0; Refreshes < SHOWN_REFRESHES; ++Refreshes)
     {
-        if (Chain->GetFrameStatistics(&Stats) == S_OK && Stats.PresentCount == Last)
+        Hr = Chain->GetFrameStatistics(&Stats);
+        ok(Hr == S_OK || Hr == DXGI_ERROR_FRAME_STATISTICS_DISJOINT, "GetFrameStatistics %#lx\n", Hr);
+        if (Hr == S_OK && Stats.PresentCount == Last)
         {
             *Refresh = Stats.PresentRefreshCount;
             trace("frame %u: present refresh %u, sync refresh %u at %I64d\n", Last, Stats.PresentRefreshCount,
                   Stats.SyncRefreshCount, Stats.SyncQPCTime.QuadPart);
-            return Stats.SyncRefreshCount != 0;
+            return Stats.SyncRefreshCount ? Shown : NoRefreshCount;
         }
+        if (FAILED(Hr) && Hr != DXGI_ERROR_FRAME_STATISTICS_DISJOINT)
+            return NotShown;
         if (!WaitRefreshes(1))
-            return false;
+            return NotShown;
     }
-    return false;
+    return NotShown;
 }
 
 static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
 {
     UINT First = 0, Second = 0;
+    SHOWN Shown;
     HRESULT Hr;
 
     Hr = Chain->Present(4, 0);
@@ -341,15 +400,19 @@ static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
         return;
     Hr = Chain->Present(3, 0);
     ok(Hr == S_OK, "effect %d: present with interval 3 %#lx\n", Effect, Hr);
-    if (!ShownAt(Chain, &First))
+    Shown = ShownAt(Chain, &First);
+    if (Shown == NoRefreshCount)
     {
         skip("effect %d: this display counts no refreshes\n", Effect);
         return;
     }
+    ok(Shown == ::Shown, "effect %d: the first frame is not in the statistics\n", Effect);
+    if (Shown != ::Shown)
+        return;
     Waits = 0;
     Hr = Chain->Present(1, 0);
     ok(Hr == S_OK, "effect %d: present with interval 1 %#lx\n", Effect, Hr);
-    ok(ShownAt(Chain, &Second), "effect %d: the second frame is not in the statistics\n", Effect);
+    ok(ShownAt(Chain, &Second) == ::Shown, "effect %d: the second frame is not in the statistics\n", Effect);
     trace("effect %d: interval 3 shown at refresh %u, the next frame at %u, after %ld waits\n", Effect, First, Second, Waits);
     ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes\n", Effect, Second - First);
 }
@@ -470,6 +533,7 @@ START_TEST(present_interval)
     TestWaits();
     TestQueue();
     TestQueueRate();
+    TestShown();
     WaitForVBlank = reinterpret_cast<WAIT_FOR_VBLANK>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTWaitForVerticalBlankEvent"));
     QueryCounter = reinterpret_cast<QUERY_COUNTER>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "QueryPerformanceCounter"));
     if (!Create || !WaitForVBlank || !QueryCounter)
