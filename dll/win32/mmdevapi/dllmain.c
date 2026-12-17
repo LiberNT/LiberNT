@@ -14,8 +14,10 @@
 #include <objbase.h>
 #include <propsys.h>
 #include <mmdeviceapi.h>
+#include <audiopolicy.h>
 
 #include "endpoint.h"
+#include "backend.h"
 
 struct activation
 {
@@ -35,6 +37,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)
         DisableThreadLibraryCalls(instance);
+    else if (reason == DLL_PROCESS_DETACH)
+        reactos_audio_sessions_shutdown();
     return TRUE;
 }
 
