@@ -13,6 +13,8 @@
 #include <assert.h>
 #include "../../../../dll/directx/wine/dxgi/swapchain_rules.h"
 
+#define SHOWN_REFRESHES 60
+
 typedef NTSTATUS (APIENTRY *WAIT_FOR_VBLANK)(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *);
 
 static WAIT_FOR_VBLANK WaitForVBlank;
@@ -68,6 +70,44 @@ static void TestRefreshes(void)
            DxgiRefreshesBetween(Case.VBlank, 100, Case.Then, Case.Now), Case.Count);
 }
 
+static void TestWaits(void)
+{
+    static const struct { bool Flip; UINT Held, Interval, Refreshes; LONGLONG VBlank, Then, Now; UINT Count; } Cases[] =
+    {
+        /* A flip frame keeps its own interval, whatever the next one has */
+        { true, 3, 1, 50, 1000, 1010, 1020, 3 },
+        { true, 3, 1, 51, 1100, 1010, 1120, 2 },
+        { true, 3, 1, 53, 1300, 1010, 1310, 0 },
+        { true, 1, 3, 50, 1000, 1010, 1020, 1 },
+        { true, 1, 3, 51, 1100, 1010, 1120, 0 },
+        { true, 0, 1, 50, 1000, 1010, 1020, 0 },
+        { true, 4, 0, 50, 1000, 1010, 1020, 0 },
+        /* A copied frame waits for its own */
+        { false, 3, 1, 50, 1000, 1010, 1020, 1 },
+        { false, 1, 3, 50, 1000, 1010, 1020, 3 },
+        { false, 1, 3, 51, 1100, 1010, 1120, 2 },
+        { false, 0, 1, 50, 1000, 1010, 1020, 1 },
+        { false, 4, 0, 50, 1000, 1010, 1020, 0 },
+        /* The display gives no sample */
+        { true, 1, 1, 0, 0, 1090, 1110, 1 },
+        { true, 1, 1, 0, 0, 1090, 1190, 0 },
+        { false, 1, 2, 0, 0, 1090, 1190, 1 },
+        /* The sample is four refreshes old, and older */
+        { true, 1, 1, 50, 1000, 1390, 1400, 0 },
+        { true, 1, 1, 50, 999, 1390, 1400, 1 },
+        { true, 2, 1, 50, 1000, 9010, 9105, 2 },
+        { true, 2, 1, 50, 1000, 9010, 9110, 1 },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        UINT Count = DxgiRefreshesToWait(Case.Flip, Case.Held, Case.Interval, Case.Refreshes, Case.VBlank, 100, Case.Then, Case.Now);
+
+        ok(Count == Case.Count, "flip %d, %u then %u, sample %u at %ld, %ld to %ld: %u refreshes to wait, expected %u\n", Case.Flip,
+           Case.Held, Case.Interval, Case.Refreshes, (LONG)Case.VBlank, (LONG)Case.Then, (LONG)Case.Now, Count, Case.Count);
+    }
+}
+
 static bool WaitRefreshes(UINT Count)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
@@ -87,6 +127,53 @@ static bool WaitRefreshes(UINT Count)
         Status = WaitForVBlank(&Wait);
     D3DKMTCloseAdapter(&Close);
     return Status >= 0;
+}
+
+/* The refresh in which the last presented frame was shown */
+static bool ShownAt(IDXGISwapChain1 *Chain, UINT *Refresh)
+{
+    DXGI_FRAME_STATISTICS Stats = {};
+    UINT Last = 0;
+
+    if (FAILED(Chain->GetLastPresentCount(&Last)))
+        return false;
+    for (UINT Refreshes = 0; Refreshes < SHOWN_REFRESHES; ++Refreshes)
+    {
+        if (Chain->GetFrameStatistics(&Stats) == S_OK && Stats.PresentCount == Last)
+        {
+            *Refresh = Stats.PresentRefreshCount;
+            return Stats.SyncRefreshCount != 0;
+        }
+        if (!WaitRefreshes(1))
+            return false;
+    }
+    return false;
+}
+
+static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
+{
+    UINT First = 0, Second = 0;
+    HRESULT Hr;
+
+    Hr = Chain->Present(4, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 4 %#lx\n", Effect, Hr);
+    Waits = 0;
+    Hr = Chain->Present(0, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 0 %#lx\n", Effect, Hr);
+    ok(Waits == 0, "effect %d: a present with interval 0 waited for %ld refreshes\n", Effect, Waits);
+    if (!DxgiIsFlipEffect(Effect))
+        return;
+    Hr = Chain->Present(3, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 3 %#lx\n", Effect, Hr);
+    if (!ShownAt(Chain, &First))
+    {
+        skip("effect %d: this display counts no refreshes\n", Effect);
+        return;
+    }
+    Hr = Chain->Present(1, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 1 %#lx\n", Effect, Hr);
+    ok(ShownAt(Chain, &Second), "effect %d: the second frame is not in the statistics\n", Effect);
+    ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes\n", Effect, Second - First);
 }
 
 static void TestPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Window, DXGI_SWAP_EFFECT Effect, UINT Buffers)
@@ -113,6 +200,7 @@ static void TestPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Wind
     }
     else
         skip("no vertical blank on this display\n");
+    TestMixed(Chain, Effect);
     Chain->Release();
 }
 
@@ -128,6 +216,7 @@ START_TEST(present_interval)
     HRESULT Hr;
 
     TestRefreshes();
+    TestWaits();
     WaitForVBlank = reinterpret_cast<WAIT_FOR_VBLANK>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTWaitForVerticalBlankEvent"));
     if (!Create || !WaitForVBlank)
     {

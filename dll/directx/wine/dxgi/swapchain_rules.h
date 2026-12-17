@@ -108,12 +108,32 @@ static inline UINT DxgiRefreshesBetween(LONGLONG vblank, LONGLONG period, LONGLO
     return second - first > UINT_MAX ? UINT_MAX : static_cast<UINT>(second - first);
 }
 
+/* A display without a vertical blank interrupt has no sample, and one that went idle has an old one. */
+static inline bool DxgiRefreshIsCurrent(UINT refreshes, LONGLONG vblank, LONGLONG period, LONGLONG now)
+{
+    return refreshes && now - vblank <= 4 * period;
+}
+
+/* A flip frame keeps the display for its own interval, unless the next one has none. A copied frame waits for its
+ * own interval. Without a current sample, count whole periods since the last frame. */
+static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT refreshes, LONGLONG vblank, LONGLONG period,
+                                       LONGLONG then, LONGLONG now)
+{
+    assert(held <= 4);
+    assert(interval <= 4);
+    UINT hold = !interval ? 0 : flip ? held : interval;
+
+    if (!hold) return 0;
+    UINT passed = DxgiRefreshesBetween(DxgiRefreshIsCurrent(refreshes, vblank, period, now) ? vblank : then, period, then, now);
+    return passed < hold ? hold - passed : 0;
+}
+
 /* The owner serializes the calls. */
 class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };
     LONGLONG presents[HISTORY];
-    UINT last;
+    UINT last, held;
     bool disjoint;
     HMONITOR monitor;
     D3DKMT_HANDLE adapter, device;
@@ -182,12 +202,12 @@ class DxgiFrameStatistics
     }
 
 public:
-    DxgiFrameStatistics() : presents(), last(0), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
+    DxgiFrameStatistics() : presents(), last(0), held(0), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
     ~DxgiFrameStatistics() { Close(); }
 
     void Start(bool flip) { disjoint = flip; }
 
-    void Presented(UINT count, bool flip)
+    void Presented(UINT count, bool flip, UINT interval)
     {
         LARGE_INTEGER now;
 
@@ -195,10 +215,10 @@ public:
         presents[count % HISTORY] = now.QuadPart;
         if (!flip || !last) disjoint = true;
         last = count;
+        held = interval;
     }
 
-    /* How many vertical blanks must pass before a frame may replace the last one, so that each stays for interval of them. */
-    UINT RefreshesToWait(HWND window, UINT interval)
+    UINT RefreshesToWait(HWND window, bool flip, UINT interval)
     {
         LONGLONG vblank = 0;
         UINT refreshes = 0;
@@ -207,8 +227,7 @@ public:
         if (!last || !interval || !Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) return 0;
         LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
-        UINT passed = DxgiRefreshesBetween(vblank, period, presents[last % HISTORY], now.QuadPart);
-        return passed < interval ? interval - passed : 0;
+        return DxgiRefreshesToWait(flip, held, interval, refreshes, vblank, period, presents[last % HISTORY], now.QuadPart);
     }
 
     HRESULT Query(HWND window, bool tracked, DXGI_FRAME_STATISTICS *out)
@@ -225,7 +244,7 @@ public:
         if (Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
         /* A display that stopped signalling vertical blanks holds no frame back. */
-        if (!refreshes || now.QuadPart - vblank > 4 * period)
+        if (!DxgiRefreshIsCurrent(refreshes, vblank, period, now.QuadPart))
         {
             out->PresentCount = last;
             out->PresentRefreshCount = out->SyncRefreshCount = refreshes;

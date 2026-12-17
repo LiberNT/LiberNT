@@ -10623,15 +10623,14 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
     return hr;
 }
 
-/* A windowed frame stays on the display for its sync interval, so the next one waits for it here. The frame it
- * replaces was late when no wait is left, and the application goes on at once. */
+/* A frame that comes late has no wait left, and the application goes on at once. */
 void NativeSwapChain::PaceWindow(UINT interval)
 {
     UINT count;
     {
         NativeLock guard(device);
         if (!window || composition || primary || exclusive || device->null_render || FAILED(device->GetDeviceRemovedReason())) return;
-        count = statistics.RefreshesToWait(window, interval);
+        count = statistics.RefreshesToWait(window, DxgiIsFlipEffect(desc.SwapEffect), interval);
         if (!count) return;
         device->context->Flush();
     }
@@ -10811,7 +10810,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     if (device->null_render)
     {
         first_frame = false;
-        statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect));
+        statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect), interval);
         if (sequence && (desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD))
         {
             ID3D11RenderTargetView *targets[8];
@@ -10898,7 +10897,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
     }
     first_frame = false;
-    statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect));
+    statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect), interval);
     if (desc.BufferCount > 1 && sequence && !resolved)
     {
         DXGI_DDI_HRESOURCE resources[16];
