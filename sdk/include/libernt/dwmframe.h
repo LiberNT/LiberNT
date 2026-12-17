@@ -728,6 +728,8 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 #define DWM_DX_PUBLISH_LAYER         0x00000008u
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
+/* A flip chain: a hidden window keeps the frame and shows it once it is visible. */
+#define DWM_DX_PUBLISH_FLIP          0x00000020u
 
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
