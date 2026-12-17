@@ -830,7 +830,7 @@ MountMgrQueryDosVolumePath(IN PDEVICE_EXTENSION DeviceExtension,
     PMOUNTMGR_TARGET_NAME Target;
     PMOUNTMGR_VOLUME_PATHS Output;
     PWSTR DeviceString, OldBuffer;
-    USHORT DeviceLength, OldLength;
+    ULONG DeviceLength, OldLength;
     PDEVICE_INFORMATION DeviceInformation;
     PSYMLINK_INFORMATION SymlinkInformation;
     PASSOCIATED_DEVICE_ENTRY AssociatedDevice;
@@ -908,6 +908,16 @@ MountMgrQueryDosVolumePath(IN PDEVICE_EXTENSION DeviceExtension,
         OldLength = DeviceLength;
         OldBuffer = DeviceString;
         DeviceLength += AssociatedDevice->String.Length;
+        if (DeviceLength + 2 * sizeof(WCHAR) > UNICODE_STRING_MAX_BYTES)
+        {
+            if (OldBuffer)
+            {
+                FreePool(OldBuffer);
+            }
+
+            return STATUS_INTEGER_OVERFLOW;
+        }
+
         DeviceString = AllocatePool(DeviceLength);
         if (!DeviceString)
         {
@@ -1057,13 +1067,21 @@ MountMgrValidateBackPointer(IN PASSOCIATED_DEVICE_ENTRY AssociatedDeviceEntry,
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING FullName, SubstituteName;
     PSYMLINK_INFORMATION SymlinkInformation;
+    ULONG FullNameLength;
 
     /* Initialize & allocate a string big enough to contain our complete mount point name */
+    FullNameLength = (ULONG)AssociatedDeviceEntry->String.Length
+                     + AssociatedDeviceEntry->DeviceInformation->DeviceName.Length
+                     + sizeof(WCHAR)
+                     + sizeof(UNICODE_NULL);
+    if (FullNameLength > UNICODE_STRING_MAX_BYTES)
+    {
+        *Invalid = TRUE;
+        return STATUS_SUCCESS;
+    }
+
     FullName.Length = 0;
-    FullName.MaximumLength = AssociatedDeviceEntry->String.Length
-                             + AssociatedDeviceEntry->DeviceInformation->DeviceName.Length
-                             + sizeof(WCHAR)
-                             + sizeof(UNICODE_NULL);
+    FullName.MaximumLength = (USHORT)FullNameLength;
     FullName.Buffer = AllocatePool(FullName.MaximumLength);
     if (!FullName.Buffer)
     {
@@ -2138,6 +2156,12 @@ MountMgrVolumeMountPointChanged(IN PDEVICE_EXTENSION DeviceExtension,
 
     if (!NT_SUCCESS(Status))
     {
+        goto Cleanup;
+    }
+
+    if (FileNameInfo->FileNameLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+    {
+        Status = STATUS_NAME_TOO_LONG;
         goto Cleanup;
     }
 
