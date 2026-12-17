@@ -63,6 +63,7 @@ list(APPEND SOURCE
     ConsoleFontInfo.c
     ConsoleHostStart.c
     ConsoleInputSignal.c
+    ConsoleFrameMode.c
     ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleServerProtocol.c
@@ -331,7 +332,7 @@ add_executable(kernel32_apitest
 
 target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
-add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
+add_delay_importlibs(kernel32_apitest advapi32 shlwapi dwmapi)
 add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 wintrust msvcrt kernel32 ntdll)
 add_dependencies(kernel32_apitest FormatMessage)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
