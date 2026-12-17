@@ -176,7 +176,7 @@ START_TEST(KsSecurityLock)
 }
 
 static ULONG HandlerCalls;
-static PVOID HandlerRequest, HandlerData;
+static PVOID HandlerRequest, HandlerData, FirstRequest, FirstData;
 
 static
 NTSTATUS
@@ -193,15 +193,41 @@ SpecificHandler(
     return STATUS_ALERTED;
 }
 
-static NTSTATUS CallSpecificProperty(_In_ PIRP Irp)
+/* A request goes to a handler of the driver's choice only after it has been to the one of its set */
+static
+NTSTATUS
+NTAPI
+FirstProperty(
+    _In_ PIRP Irp,
+    _In_ PKSIDENTIFIER Request,
+    _Inout_ PVOID Data)
 {
+    FirstRequest = Request;
+    FirstData = Data;
     return KsDispatchSpecificProperty(Irp, SpecificHandler);
 }
 
-static NTSTATUS CallSpecificMethod(_In_ PIRP Irp)
+static
+NTSTATUS
+NTAPI
+FirstMethod(
+    _In_ PIRP Irp,
+    _In_ PKSIDENTIFIER Request,
+    _Inout_ PVOID Data)
 {
+    FirstRequest = Request;
+    FirstData = Data;
     return KsDispatchSpecificMethod(Irp, SpecificHandler);
 }
+
+static const GUID HelperSet = { 0x6a0d4c31, 0x8e53, 0x4f2a, { 0x8b, 0x71, 0x2d, 0x3e, 0x4f, 0x50, 0x61, 0x72 } };
+static const KSPROPERTY_ITEM FirstProperties[] = { { 1, { FirstProperty }, sizeof(KSPROPERTY), sizeof(ULONG), { FirstProperty }, NULL, 0, NULL, NULL, 0 } };
+static const KSPROPERTY_SET FirstPropertySets[] = { { &HelperSet, 1, FirstProperties, 0, NULL } };
+static const KSMETHOD_ITEM FirstMethods[] = { { 1, { FirstMethod }, sizeof(KSMETHOD), sizeof(ULONG), NULL, KSMETHOD_TYPE_MODIFY } };
+static const KSMETHOD_SET FirstMethodSets[] = { { &HelperSet, 1, FirstMethods, 0, NULL } };
+
+static NTSTATUS CallSpecificProperty(_In_ PIRP Irp) { return KsPropertyHandler(Irp, 1, FirstPropertySets); }
+static NTSTATUS CallSpecificMethod(_In_ PIRP Irp) { return KsMethodHandler(Irp, 1, FirstMethodSets); }
 
 static ULONG AllocatorCalls, AllocatorFrees, AllocatorSize;
 
@@ -224,7 +250,6 @@ BufferAllocator(
     return STATUS_SUCCESS;
 }
 
-static const GUID HelperSet = { 0x6a0d4c31, 0x8e53, 0x4f2a, { 0x8b, 0x71, 0x2d, 0x3e, 0x4f, 0x50, 0x61, 0x72 } };
 static const KSMETHOD_ITEM HelperMethods[] = { { 1, { SpecificHandler }, sizeof(KSMETHOD), sizeof(ULONG), NULL, KSMETHOD_TYPE_MODIFY } };
 static const KSMETHOD_SET HelperMethodSets[] = { { &HelperSet, 1, HelperMethods, 0, NULL } };
 
@@ -260,13 +285,17 @@ START_TEST(KsSpecific)
     ok_eq_hex(Status, STATUS_ALERTED);
     ok_eq_ulongptr(Information, 4);
     ok_eq_ulong(HandlerCalls, 1UL);
+    ok_eq_pointer(HandlerRequest, FirstRequest);
+    ok_eq_pointer(HandlerData, FirstData);
     Method.Set = HelperSet;
     Method.Id = 1;
-    Method.Flags = KSMETHOD_TYPE_MODIFY;
+    Method.Flags = KSMETHOD_TYPE_SEND;
     Status = KstIoControl(CallSpecificMethod, IOCTL_KS_METHOD, &Method, sizeof(Method), &Data, sizeof(Data), &Information);
     ok_eq_hex(Status, STATUS_ALERTED);
     ok_eq_ulongptr(Information, 4);
     ok_eq_ulong(HandlerCalls, 2UL);
+    ok_eq_pointer(HandlerRequest, FirstRequest);
+    ok_eq_pointer(HandlerData, FirstData);
     Status = KstIoControl(CallMethodWithAllocator, IOCTL_KS_METHOD, &Method, sizeof(Method), &Data, sizeof(Data), &Information);
     ok_eq_hex(Status, STATUS_ALERTED);
     ok_eq_ulongptr(Information, 4);
@@ -299,14 +328,12 @@ START_TEST(KsFileInformation)
 {
     FILE_POSITION_INFORMATION Position = { { { 0x55, 0 } } };
     FILE_BASIC_INFORMATION Basic;
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\KstTest");
-    PDEVICE_OBJECT Device;
     PFILE_OBJECT File;
     NTSTATUS Status;
 
     if (!KstStartDevice())
         return;
-    Status = IoGetDeviceObjectPointer(&Name, FILE_READ_DATA, &File, &Device);
+    Status = ObReferenceObjectByHandle(KstRoot, 0, *IoFileObjectType, KernelMode, (PVOID *)&File, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {
@@ -322,4 +349,191 @@ START_TEST(KsFileInformation)
         ObDereferenceObject(File);
     }
     KstStopDevice();
+}
+
+/* ---- What the flags of a request mean ---- */
+
+static ULONG FlagCalls[2];
+
+static
+NTSTATUS
+NTAPI
+FlagGet(
+    _In_ PIRP Irp,
+    _In_ PKSIDENTIFIER Request,
+    _Inout_ PVOID Data)
+{
+    UNREFERENCED_PARAMETER(Irp);
+    UNREFERENCED_PARAMETER(Request);
+    UNREFERENCED_PARAMETER(Data);
+    FlagCalls[0]++;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+FlagSet(
+    _In_ PIRP Irp,
+    _In_ PKSIDENTIFIER Request,
+    _Inout_ PVOID Data)
+{
+    UNREFERENCED_PARAMETER(Irp);
+    UNREFERENCED_PARAMETER(Request);
+    UNREFERENCED_PARAMETER(Data);
+    FlagCalls[1]++;
+    return STATUS_SUCCESS;
+}
+
+static const KSMETHOD_ITEM FlagMethods[] = { { 1, { FlagGet }, sizeof(KSMETHOD), sizeof(ULONG), NULL, KSMETHOD_TYPE_WRITE } };
+static const KSMETHOD_SET FlagMethodSets[] = { { &HelperSet, RTL_NUMBER_OF(FlagMethods), FlagMethods, 0, NULL } };
+static const KSPROPERTY_ITEM FlagProperties[] = { { 1, { FlagGet }, sizeof(KSPROPERTY), sizeof(ULONG), { FlagSet }, NULL, 0, NULL, NULL, 0 } };
+static const KSPROPERTY_SET FlagPropertySets[] = { { &HelperSet, RTL_NUMBER_OF(FlagProperties), FlagProperties, 0, NULL } };
+
+static NTSTATUS CallFlagMethods(_In_ PIRP Irp) { return KsMethodHandler(Irp, 1, FlagMethodSets); }
+static NTSTATUS CallFlagProperties(_In_ PIRP Irp) { return KsPropertyHandler(Irp, 1, FlagPropertySets); }
+
+typedef struct _FLAG_ANSWER
+{
+    NTSTATUS Status;
+    ULONG_PTR Information;
+    ULONG First;
+} FLAG_ANSWER;
+
+static
+VOID
+CheckAnswer(
+    _In_ ULONG Line,
+    _In_ BOOLEAN OfMethod,
+    _In_ ULONG Flags,
+    _In_ ULONG Id,
+    _In_ ULONG RequestLength,
+    _In_ ULONG DataLength,
+    _In_ const FLAG_ANSWER *Expected,
+    _In_ ULONG Gets,
+    _In_ ULONG Sets)
+{
+    KSP_NODE Request = { { { { HelperSet, Id, Flags } } }, 0, 0 };
+    ULONG Data[16];
+    FLAG_ANSWER Answer;
+
+    RtlZeroMemory(FlagCalls, sizeof(FlagCalls));
+    RtlFillMemory(Data, sizeof(Data), 0xAA);
+    Answer.Status = KstIoControl(OfMethod ? CallFlagMethods : CallFlagProperties, OfMethod ? IOCTL_KS_METHOD : IOCTL_KS_PROPERTY, &Request, RequestLength,
+                                 DataLength != 0 ? Data : NULL, DataLength, &Answer.Information);
+    Answer.First = Data[0];
+    ok(Answer.Status == Expected->Status && Answer.Information == Expected->Information && Answer.First == Expected->First,
+       "Line %lu: flags 0x%lx id %lu length %lu: 0x%lx, %Iu bytes, 0x%lx, expected 0x%lx, %Iu bytes, 0x%lx\n", Line, Flags, Id, DataLength,
+       Answer.Status, Answer.Information, Answer.First, Expected->Status, Expected->Information, Expected->First);
+    ok(FlagCalls[0] == Gets && FlagCalls[1] == Sets, "Line %lu: flags 0x%lx: %lu and %lu calls, expected %lu and %lu\n", Line, Flags, FlagCalls[0], FlagCalls[1], Gets, Sets);
+}
+
+#define UNTOUCHED 0xAAAAAAAA
+#define FLAG_CHECK(OfMethod, Flags, Id, Length, Status, Information, First, Gets, Sets) \
+    do { const FLAG_ANSWER Expected_ = { Status, Information, First }; CheckAnswer(__LINE__, OfMethod, Flags, Id, sizeof(KSPROPERTY), Length, &Expected_, Gets, Sets); } while (0)
+
+/* Twelve flags of a method ask for something, the others do not matter */
+START_TEST(KsMethodFlags)
+{
+    static const ULONG Questions[] = { 0x101, 0x102, 0x110, 0x180, 0x300, 0x500, 0x100100, 0x80000100 };
+    const FLAG_ANSWER TooShort = { STATUS_INVALID_BUFFER_SIZE, 0, UNTOUCHED }, Sent = { STATUS_SUCCESS, 0, UNTOUCHED };
+    ULONG i, Length;
+
+    FLAG_CHECK(TRUE, 0, 1, 4, STATUS_SUCCESS, 0, UNTOUCHED, 1, 0);
+    for (i = 0; i < 32; i++)
+    {
+        const ULONG Flags = 1UL << i;
+
+        if (Flags == KSMETHOD_TYPE_TOPOLOGY)
+            continue;
+        if (Flags == KSMETHOD_TYPE_SETSUPPORT)
+        {
+            FLAG_CHECK(TRUE, Flags, 1, 4, STATUS_SUCCESS, 0, UNTOUCHED, 0, 0);
+            FLAG_CHECK(TRUE, Flags, 9, 4, STATUS_SUCCESS, 0, UNTOUCHED, 0, 0);
+            continue;
+        }
+        if (i >= 8 && i < 20)
+            FLAG_CHECK(TRUE, Flags, 1, 4, STATUS_SUCCESS, 4, KSMETHOD_TYPE_WRITE, 0, 0);
+        else
+            FLAG_CHECK(TRUE, Flags, 1, 4, STATUS_SUCCESS, 0, UNTOUCHED, 1, 0);
+        FLAG_CHECK(TRUE, Flags, 9, 4, STATUS_NOT_FOUND, 0, UNTOUCHED, 0, 0);
+    }
+    for (i = 0; i < RTL_NUMBER_OF(Questions); i++)
+    {
+        for (Length = 0; Length < sizeof(ULONG); Length++)
+            FLAG_CHECK(TRUE, Questions[i], 1, Length, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+        FLAG_CHECK(TRUE, Questions[i], 1, Length, STATUS_SUCCESS, 4, KSMETHOD_TYPE_WRITE, 0, 0);
+        FLAG_CHECK(TRUE, Questions[i], 9, Length, STATUS_NOT_FOUND, 0, UNTOUCHED, 0, 0);
+    }
+
+    /* A request to a node has the number of the node in it */
+    CheckAnswer(__LINE__, TRUE, KSMETHOD_TYPE_SEND | KSMETHOD_TYPE_TOPOLOGY, 1, sizeof(KSM_NODE) - 1, 4, &TooShort, 0, 0);
+    CheckAnswer(__LINE__, TRUE, KSMETHOD_TYPE_SETSUPPORT | KSMETHOD_TYPE_TOPOLOGY, 1, sizeof(KSMETHOD), 4, &TooShort, 0, 0);
+    CheckAnswer(__LINE__, TRUE, KSMETHOD_TYPE_SEND | KSMETHOD_TYPE_TOPOLOGY, 1, sizeof(KSM_NODE), 4, &Sent, 1, 0);
+}
+
+/* A property has to be asked for in exactly one way */
+START_TEST(KsPropertyFlags)
+{
+    static const ULONG Valid[] = { 1, 2, 4, 0x100, 0x200, 0x400, 0x2000, 0x4000, 0x8000, 0x10000 };
+    static const ULONG Mixed[] = { 0, 3, 5, 6, 0x101, 0x201, 0x300, 0x401, 0x600, 0x10001, 0x40000001, 0x40000002, 0xC0000001 };
+    static const ULONG Modifiers[] = { 0, KSPROPERTY_TYPE_HIGHPRIORITY, KSPROPERTY_TYPE_COPYPAYLOAD, KSPROPERTY_TYPE_HIGHPRIORITY | KSPROPERTY_TYPE_COPYPAYLOAD };
+    const FLAG_ANSWER TooShort = { STATUS_INVALID_BUFFER_SIZE, 0, UNTOUCHED }, Got = { STATUS_SUCCESS, 4, 0 };
+    ULONG i, j, Length;
+
+    for (i = 0; i < 32; i++)
+    {
+        for (j = 0; j < RTL_NUMBER_OF(Valid) && Valid[j] != 1UL << i; j++);
+        if (j == RTL_NUMBER_OF(Valid))
+        {
+            FLAG_CHECK(FALSE, 1UL << i, 1, 4, STATUS_INVALID_PARAMETER, 0, UNTOUCHED, 0, 0);
+            FLAG_CHECK(FALSE, 1UL << i, 9, 4, STATUS_INVALID_PARAMETER, 0, UNTOUCHED, 0, 0);
+        }
+        else if (Valid[j] != KSPROPERTY_TYPE_SETSUPPORT)
+        {
+            FLAG_CHECK(FALSE, 1UL << i, 9, 4, STATUS_NOT_FOUND, 0, UNTOUCHED, 0, 0);
+        }
+    }
+    for (i = 0; i < RTL_NUMBER_OF(Mixed); i++)
+        FLAG_CHECK(FALSE, Mixed[i], 1, 4, STATUS_INVALID_PARAMETER, 0, UNTOUCHED, 0, 0);
+
+    for (i = 0; i < RTL_NUMBER_OF(Modifiers); i++)
+    {
+        /* The caller's data comes along when it is asked for */
+        const ULONG Data = (Modifiers[i] & KSPROPERTY_TYPE_COPYPAYLOAD) != 0 ? UNTOUCHED : 0;
+
+        FLAG_CHECK(FALSE, KSPROPERTY_TYPE_GET | Modifiers[i], 1, 4, STATUS_SUCCESS, 4, Data, 1, 0);
+        FLAG_CHECK(FALSE, KSPROPERTY_TYPE_GETPAYLOADSIZE | Modifiers[i], 1, 4, STATUS_SUCCESS, 4, Data, 1, 0);
+        FLAG_CHECK(FALSE, KSPROPERTY_TYPE_SET | Modifiers[i], 1, 4, STATUS_SUCCESS, 0, UNTOUCHED, 0, 1);
+        FLAG_CHECK(FALSE, KSPROPERTY_TYPE_SETSUPPORT | Modifiers[i], 1, 4, STATUS_SUCCESS, 0, UNTOUCHED, 0, 0);
+        FLAG_CHECK(FALSE, KSPROPERTY_TYPE_BASICSUPPORT | Modifiers[i], 1, 4, STATUS_SUCCESS, 4, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET, 0, 0);
+    }
+
+    /* Only this question gets the size as an answer */
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_GET, 1, 0, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_GETPAYLOADSIZE, 1, 0, STATUS_BUFFER_OVERFLOW, 4, UNTOUCHED, 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_GETPAYLOADSIZE, 1, 3, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+
+    /* The access or the description, and nothing in between */
+    for (Length = 0; Length <= sizeof(KSPROPERTY_DESCRIPTION) + 4; Length++)
+    {
+        for (i = KSPROPERTY_TYPE_BASICSUPPORT; i != 0; i = i == KSPROPERTY_TYPE_BASICSUPPORT ? KSPROPERTY_TYPE_DEFAULTVALUES : 0)
+        {
+            if (Length == sizeof(ULONG) || Length >= sizeof(KSPROPERTY_DESCRIPTION))
+                FLAG_CHECK(FALSE, i, 1, Length, STATUS_SUCCESS, min(Length, sizeof(KSPROPERTY_DESCRIPTION)), KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET, 0, 0);
+            else
+                FLAG_CHECK(FALSE, i, 1, Length, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+        }
+    }
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_RELATIONS, 1, 0, STATUS_BUFFER_OVERFLOW, sizeof(KSMULTIPLE_ITEM), UNTOUCHED, 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_RELATIONS, 1, 3, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_RELATIONS, 1, 4, STATUS_SUCCESS, 4, sizeof(KSMULTIPLE_ITEM), 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_RELATIONS, 1, 8, STATUS_SUCCESS, 8, sizeof(KSMULTIPLE_ITEM), 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_SERIALIZESIZE, 1, 3, STATUS_BUFFER_TOO_SMALL, 0, UNTOUCHED, 0, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_SERIALIZESIZE, 1, 4, STATUS_SUCCESS, 4, 0, 0, 0);
+
+    CheckAnswer(__LINE__, FALSE, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_TOPOLOGY, 1, sizeof(KSP_NODE) - 1, 4, &TooShort, 0, 0);
+    CheckAnswer(__LINE__, FALSE, KSPROPERTY_TYPE_SETSUPPORT | KSPROPERTY_TYPE_TOPOLOGY, 1, sizeof(KSPROPERTY), 4, &TooShort, 0, 0);
+    CheckAnswer(__LINE__, FALSE, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_TOPOLOGY, 1, sizeof(KSP_NODE), 4, &Got, 1, 0);
+    FLAG_CHECK(FALSE, KSPROPERTY_TYPE_TOPOLOGY | 8, 1, 4, STATUS_INVALID_PARAMETER, 0, UNTOUCHED, 0, 0);
 }

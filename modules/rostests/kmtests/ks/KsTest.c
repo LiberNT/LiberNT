@@ -32,7 +32,7 @@ const GUID KSMEDIUMSETID_Standard = { STATIC_KSMEDIUMSETID_Standard };
 static PDRIVER_OBJECT KstDriver;
 static PDEVICE_OBJECT KstDevice;
 static PDEVICE_OBJECT KstLower;
-static HANDLE KstRoot;
+HANDLE KstRoot;
 static KST_HANDLER *KstCreateHandler;
 static KST_HANDLER *KstControlHandler;
 static KSOBJECT_HEADER KstRootHeader;
