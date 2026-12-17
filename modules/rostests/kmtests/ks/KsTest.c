@@ -147,6 +147,8 @@ KstDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = KstDispatch;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = KstDispatch;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = KstDispatch;
+    DriverObject->MajorFunction[IRP_MJ_READ] = KstDispatch;
+    DriverObject->MajorFunction[IRP_MJ_WRITE] = KstDispatch;
     DriverObject->MajorFunction[IRP_MJ_PNP] = KstDispatch;
     KstDriver = DriverObject;
     return STATUS_SUCCESS;
