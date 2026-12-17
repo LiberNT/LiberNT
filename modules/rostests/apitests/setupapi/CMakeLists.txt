@@ -16,6 +16,7 @@ list(APPEND SOURCE
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
@@ -72,6 +73,7 @@ list(APPEND SOURCE
     UsbHubInformation.c
     SwDevice.c
     UsbInterfaceIds.c
+    WineFakeDlls.c
     testlist.c)
 
 add_executable(setupapi_apitest ${SOURCE})

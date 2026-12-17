@@ -18,6 +18,7 @@ extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
+extern void func_InterfaceKeySection(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
@@ -73,6 +74,7 @@ extern void func_SysButtonDevices(void);
 extern void func_UsbHubInformation(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
+extern void func_WineFakeDlls(void);
 
 extern void func_ClassPropertyAndLog(void);
 const struct test winetest_testlist[] =
@@ -93,6 +95,7 @@ const struct test winetest_testlist[] =
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
+    { "InterfaceKeySection", func_InterfaceKeySection },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },
@@ -148,6 +151,7 @@ const struct test winetest_testlist[] =
     { "UsbHubInformation", func_UsbHubInformation },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
+    { "WineFakeDlls", func_WineFakeDlls },
     { "ClassPropertyAndLog", func_ClassPropertyAndLog },
     { 0, 0 }
 };

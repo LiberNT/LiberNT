@@ -1,5 +1,6 @@
 
 get_property(WINMD_SOURCES GLOBAL PROPERTY WINMD_SOURCES)
+set(WINMD_CONTRACTS ${REACTOS_SOURCE_DIR}/sdk/include/psdk/windowscontracts.idl)
 
 set(WINMD_GROUPS "")
 foreach(IDL ${WINMD_SOURCES})
@@ -35,7 +36,7 @@ foreach(GROUP ${WINMD_GROUPS})
     endforeach()
 
     set(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/winmd/${GROUP}.winmd)
-    add_winmd_file(${OUTPUT} ${AGGREGATE} NAMESPACES ${NAMESPACES} DEPENDS ${WINMD_GROUP_${GROUP}})
+    add_winmd_file(${OUTPUT} ${AGGREGATE} NAMESPACES ${NAMESPACES} DEPENDS ${WINMD_SOURCES} ${WINMD_CONTRACTS})
     list(APPEND WINMD_OUTPUTS ${OUTPUT})
 endforeach()
 

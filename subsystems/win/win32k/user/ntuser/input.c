@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <libernt/drivers/kdassist.h>
 DBG_DEFAULT_CHANNEL(UserInput);
 
 /* LastRITEventTickCount update cycle has been adjusted from 60s to 1s since NT6 */
@@ -1004,6 +1005,22 @@ UserChangeConsoleInput(VOID)
     return Status == STATUS_SUCCESS;
 }
 
+/* The network debugger gets its key once it has a network, often after the desktop was painted */
+static PKEVENT
+AssistKeyOpen(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(KD_ASSIST_KEY_EVENT);
+    HANDLE Handle;
+    PKEVENT Event;
+
+    /* The handle stays open, so the event lives as long as the system */
+    Event = IoCreateSynchronizationEvent(&Name, &Handle);
+    if (Event)
+        KeClearEvent(Event);
+
+    return Event;
+}
+
 /* A session that does not own the display and input still runs its own timers */
 static VOID
 RawInputThreadTimers(VOID)
@@ -1064,11 +1081,12 @@ VOID NTAPI
 RawInputThreadMain(VOID)
 {
     NTSTATUS Status;
-    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + 2 + INPUT_MAX_DEVICES + 1];
+    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + 2 + INPUT_MAX_DEVICES + 2];
     PVOID pSignaledObject = NULL;
     KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
     ULONG cWaitObjects = 0, cExpectedWaitObjects;
     PVOID ShutdownEvent;
+    PKEVENT AssistKey;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
     PUSER_SESSION Session;
@@ -1115,6 +1133,7 @@ RawInputThreadMain(VOID)
     ASSERT(ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL);
     ConsoleInputApply();
 
+    AssistKey = AssistKeyOpen();
     PoRequestShutdownEvent(&ShutdownEvent);
     for (;;)
     {
@@ -1125,7 +1144,10 @@ RawInputThreadMain(VOID)
         WaitObjects[cWaitObjects++] = ShutdownEvent;
         WaitObjects[cWaitObjects++] = MasterTimer;
         WaitObjects[cWaitObjects++] = &gConsoleInputChange->Request;
-        cExpectedWaitObjects = 3 + HidInputPrepareWait(WaitObjects, &cWaitObjects);
+        if (AssistKey)
+            WaitObjects[cWaitObjects++] = AssistKey;
+        cExpectedWaitObjects = cWaitObjects;
+        cExpectedWaitObjects += HidInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += TouchInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += InputDevicesPrepareWait(WaitObjects, &cWaitObjects);
 
@@ -1166,6 +1188,13 @@ RawInputThreadMain(VOID)
                 else if (pSignaledObject == &gConsoleInputChange->Request)
                 {
                     ConsoleInputApply();
+                    continue;
+                }
+                else if (pSignaledObject == AssistKey)
+                {
+                    UserEnterExclusive();
+                    UserRedrawDesktopPicture();
+                    UserLeave();
                     continue;
                 }
                 else if (!InputDevicesSignaled(pSignaledObject) &&

@@ -89,11 +89,6 @@ PataChannelGetMaximumDeviceCount(
 {
     PCHANNEL_DATA_PATA ChanData = ChannelContext;
 
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-        return 4;
-#endif
-
     return (ChanData->ChanInfo & CHANNEL_FLAG_NO_SLAVE) ? 1 : 2;
 }
 
@@ -105,11 +100,6 @@ PataResetChannel(
     ULONG i, DeviceNumber, DeviceCount, DeviceBitmap = 0;
 
     ChanData->IsPollingActive = FALSE;
-
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-        ChanData->LastAtaBankId = 0xFF;
-#endif
 
     /*
      * Reset the start/stop bus master bit, also needed on some chips to recover,
@@ -131,20 +121,6 @@ PataResetChannel(
 
     WARN("CH %lu: Resetting IDE channel, devices map 0x%lx\n", ChanData->Channel, DeviceBitmap);
 
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-    {
-        /* Reset the secondary IDE channel if present */
-        if (DeviceBitmap & ((1 << 2) | (1 << 3)))
-        {
-            WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, 1);
-            PataIssueSoftwareReset(ChanData);
-        }
-
-        WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, 0);
-        ChanData->LastAtaBankId = 0xFF;
-    }
-#endif
     PataIssueSoftwareReset(ChanData);
 
     for (DeviceNumber = 0; DeviceNumber < DeviceCount; ++DeviceNumber)

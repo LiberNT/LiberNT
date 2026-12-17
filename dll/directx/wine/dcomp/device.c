@@ -28,6 +28,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
 #include "dcomp_private.h"
 #include "libernt/dwmframe.h"
 #include "libernt/dxgi_dcomp.h"
+#include "libernt/d3d11guard.h"
+#include "libernt/dcompsurface.h"
 #include "libernt/ntdcomp.h"
 #include "wine/list.h"
 #include "d3d11.h"
@@ -79,6 +81,14 @@ static const GUID IID_IDCompositionMatrixTransform_local =
     {0x16cdff07, 0xc503, 0x419c, {0x83, 0xf2, 0x09, 0x65, 0xc7, 0xaf, 0x1f, 0xa6}};
 static const GUID IID_IDCompositionMatrixTransform3D_local =
     {0x4b3363f0, 0x643b, 0x41b7, {0xb6, 0xe0, 0xcc, 0xf2, 0x2d, 0x34, 0x46, 0x7c}};
+static const GUID IID_IDCompositionVisualPartner_local =
+    {0x2c4eef28, 0x1bc0, 0x4736, {0xb7, 0xdd, 0xb6, 0x26, 0x92, 0xf9, 0xbd, 0x67}};
+static const GUID IID_IDCompositionSurfaceFactory_local =
+    {0xe334bc12, 0x3937, 0x4e02, {0x85, 0xeb, 0xfc, 0xf4, 0xeb, 0x30, 0xd2, 0xc8}};
+static const GUID IID_IDCompositionDesktopDevicePartner6_local =
+    {0xd14b6158, 0xc3fa, 0x4bce, {0x9c, 0x1f, 0xb6, 0x1d, 0x86, 0x65, 0xea, 0xb0}};
+static const GUID IID_IDCompositionDeviceInternal2_local =
+    {0x6b556968, 0x2d25, 0x11e2, {0x99, 0xf6, 0x8b, 0xc3, 0x60, 0x88, 0x70, 0x9b}};
 static const GUID IID_IDCompositionAnimation_local =
     {0xcbfd91d9, 0x51b2, 0x45e4, {0xb3, 0xde, 0xd1, 0x9c, 0xcf, 0xb8, 0x63, 0xc5}};
 
@@ -108,11 +118,22 @@ static BOOL is_finite_float(float v)
     return (float_to_bits(v) & 0x7f800000u) != 0x7f800000u;
 }
 
+typedef struct IDCompositionDeviceInternal2
+{
+    const struct IDCompositionDeviceInternal2Vtbl *lpVtbl;
+} IDCompositionDeviceInternal2;
+
+typedef struct IDCompositionSurfaceFactory
+{
+    const struct IDCompositionSurfaceFactoryVtbl *lpVtbl;
+} IDCompositionSurfaceFactory;
+
 struct dcomp_device
 {
     IDCompositionDevice IDCompositionDevice_iface;
     IDCompositionDevice3 IDCompositionDevice3_iface;
     IDCompositionDesktopDevice IDCompositionDesktopDevice_iface;
+    IDCompositionDeviceInternal2 IDCompositionDeviceInternal2_iface;
     LONG refcount;
     IUnknown *rendering_device;
     CRITICAL_SECTION lock;
@@ -122,6 +143,8 @@ struct dcomp_device
     UINT batch_used;
     UINT next_resource_id;
     UINT last_commit_id;
+    UINT confirmed_commit_id;
+    HANDLE commit_event;
     struct list targets;
     struct list surfaces;
     struct list anim_bindings;
@@ -202,9 +225,19 @@ struct dcomp_effect_group
     struct dcomp_transform *transform3d;
 };
 
+/* The buffers a surface had before it was resized, until the compositor has let go of them */
+struct dcomp_retired_buffer
+{
+    struct list entry;
+    ID3D11Texture2D *texture;
+    HANDLE release_event;
+};
+
 struct dcomp_surface
 {
     IDCompositionSurface IDCompositionSurface_iface;
+    ILiberNTCompositionSurface ILiberNTCompositionSurface_iface;
+    struct list retired;
     LONG refcount;
     struct dcomp_device *device;
     struct list entry;
@@ -262,7 +295,47 @@ struct dcomp_target
 
 static const IDCompositionDeviceVtbl dcomp_device_vtbl;
 static const IDCompositionDevice3Vtbl dcomp_device3_vtbl;
-static const IDCompositionDesktopDeviceVtbl dcomp_desktop_device_vtbl;
+struct dcomp_device_partner_vtbl
+{
+    IDCompositionDesktopDeviceVtbl desktop;
+    HRESULT (STDMETHODCALLTYPE *CreateSharedResource)(IDCompositionDesktopDevice *iface, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceHandle)(IDCompositionDesktopDevice *iface, IUnknown *resource, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResource)(IDCompositionDesktopDevice *iface, HANDLE handle, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateAnimationTrigger)(IDCompositionDesktopDevice *iface, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateGradientSurface)(IDCompositionDesktopDevice *iface, UINT width, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, UINT extend, IDCompositionSurface **out, UINT *offset);
+    HRESULT (STDMETHODCALLTYPE *EnableWhitePixelOptimization)(IDCompositionDesktopDevice *iface, BOOL enable);
+    HRESULT (STDMETHODCALLTYPE *OfferSurfaceResources)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *ReclaimSurfaceResources)(IDCompositionDesktopDevice *iface, BOOL *discarded);
+    HRESULT (STDMETHODCALLTYPE *DisableD2DStatePreservation)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *Flush)(IDCompositionDesktopDevice *iface);
+    HRESULT (STDMETHODCALLTYPE *CreateSurfaceFromVisualSnapshot)(IDCompositionDesktopDevice *iface, IUnknown *visual, UINT width, UINT height, BOOLEAN flag, void *matrix, IUnknown **out);
+    HRESULT (STDMETHODCALLTYPE *CreateInteraction)(IDCompositionDesktopDevice *iface, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateTouchInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateTouchpadInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreatePenInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateMouseInteractionConfiguration)(IDCompositionDesktopDevice *iface, UINT type, void **out);
+    HRESULT (STDMETHODCALLTYPE *OpenSharedResourceWithOption)(IDCompositionDesktopDevice *iface, HANDLE handle, BOOL option, REFIID iid, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateDesktopTree)(IDCompositionDesktopDevice *iface, LUID adapter, void **out);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchID)(IDCompositionDesktopDevice *iface, ULONG *id);
+    HRESULT (STDMETHODCALLTYPE *GetLastConfirmedBatchId)(IDCompositionDesktopDevice *iface, ULONG *id);
+};
+
+struct IDCompositionDeviceInternal2Vtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDeviceInternal2 *iface, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionDeviceInternal2 *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionDeviceInternal2 *iface);
+    HRESULT (STDMETHODCALLTYPE *HintSize)(IDCompositionDeviceInternal2 *iface, UINT width, UINT height);
+    HRESULT (STDMETHODCALLTYPE *HintTiles)(IDCompositionDeviceInternal2 *iface, const RECT *tiles, UINT count);
+    HRESULT (STDMETHODCALLTYPE *SetCommitCompletionEvent)(IDCompositionDeviceInternal2 *iface, HANDLE event);
+    HRESULT (STDMETHODCALLTYPE *TelemetrySetApplicationId)(IDCompositionDeviceInternal2 *iface, USHORT length, const WCHAR *id);
+    HRESULT (STDMETHODCALLTYPE *GetCurrentBatchId)(IDCompositionDeviceInternal2 *iface, ULONG *id);
+    HRESULT (STDMETHODCALLTYPE *GetFrameIdFromBatchId)(IDCompositionDeviceInternal2 *iface, ULONG id, ULONGLONG *frame);
+    HRESULT (STDMETHODCALLTYPE *CreateCaptureController)(IDCompositionDeviceInternal2 *iface, void **out);
+};
+
+static const struct dcomp_device_partner_vtbl dcomp_desktop_device_vtbl;
+static const struct IDCompositionDeviceInternal2Vtbl dcomp_internal_vtbl;
 static const IDCompositionTargetVtbl dcomp_target_vtbl;
 static const IDCompositionVisualVtbl dcomp_visual_vtbl;
 static const IDCompositionSurfaceVtbl dcomp_surface_vtbl;
@@ -1307,12 +1380,34 @@ static HRESULT dcomp_surface_publish(struct dcomp_surface *surface)
     return S_OK;
 }
 
+/* Frees the buffers that are released, or all of them once a time to wait for each is over */
+static void dcomp_surface_free_retired(struct dcomp_surface *surface, DWORD timeout)
+{
+    struct dcomp_retired_buffer *buffer, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE(buffer, next, &surface->retired, struct dcomp_retired_buffer, entry)
+    {
+        if (WaitForSingleObject(buffer->release_event, timeout) != WAIT_OBJECT_0 && !timeout)
+            continue;
+        list_remove(&buffer->entry);
+        ID3D11Texture2D_Release(buffer->texture);
+        CloseHandle(buffer->release_event);
+        free(buffer);
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE dcomp_surface_QueryInterface(IDCompositionSurface *iface,
         REFIID iid, void **out)
 {
     if (!out)
         return E_POINTER;
     *out = NULL;
+    if (IsEqualGUID(iid, &IID_ILiberNTCompositionSurface))
+    {
+        iface->lpVtbl->AddRef(iface);
+        *out = &impl_from_IDCompositionSurface(iface)->ILiberNTCompositionSurface_iface;
+        return S_OK;
+    }
     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionSurface_local))
     {
         iface->lpVtbl->AddRef(iface);
@@ -1373,6 +1468,7 @@ static ULONG STDMETHODCALLTYPE dcomp_surface_Release(IDCompositionSurface *iface
             if (surface->release_events[i])
                 CloseHandle(surface->release_events[i]);
         }
+        dcomp_surface_free_retired(surface, 2000);
         if (surface->d3d_context)
             ID3D11DeviceContext_Release(surface->d3d_context);
         if (surface->d3d_device)
@@ -1433,6 +1529,31 @@ fail:
     return hr;
 }
 
+/* The caller may have left a guard rectangle on the texture. It is for what the caller draws, not for this copy. */
+static void dcomp_surface_copy_front(struct dcomp_surface *surface, ID3D11Texture2D *tex)
+{
+    ILiberNTGuardedDevice *guarded;
+    BOOL active = FALSE;
+    RECT guard;
+
+    if (FAILED(ID3D11Device_QueryInterface(surface->d3d_device, &IID_ILiberNTGuardedDevice, (void **)&guarded)))
+        guarded = NULL;
+    if (guarded)
+    {
+        active = guarded->lpVtbl->GetGuardRect(guarded, tex, &guard) == S_OK;
+        if (active)
+            guarded->lpVtbl->SetGuardRect(guarded, tex, NULL);
+    }
+    ID3D11DeviceContext_CopyResource(surface->d3d_context, (ID3D11Resource *)tex,
+            (ID3D11Resource *)surface->textures[1 - surface->back_index]);
+    if (guarded)
+    {
+        if (active)
+            guarded->lpVtbl->SetGuardRect(guarded, tex, &guard);
+        guarded->lpVtbl->Release(guarded);
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE dcomp_surface_BeginDraw(IDCompositionSurface *iface,
         const RECT *update_rect, REFIID iid, void **update_object, POINT *update_offset)
 {
@@ -1459,14 +1580,13 @@ static HRESULT STDMETHODCALLTYPE dcomp_surface_BeginDraw(IDCompositionSurface *i
         SetRect(&rect, 0, 0, surface->width, surface->height);
     }
 
+    dcomp_surface_free_retired(surface, 0);
     WaitForSingleObject(surface->release_events[surface->back_index], 5000);
     tex = surface->textures[surface->back_index];
     if (surface->has_published && !surface->dirty &&
         (rect.left > 0 || rect.top > 0 || rect.right < (LONG)surface->width || rect.bottom < (LONG)surface->height))
     {
-        ID3D11DeviceContext_CopyResource(surface->d3d_context,
-                (ID3D11Resource *)tex,
-                (ID3D11Resource *)surface->textures[1 - surface->back_index]);
+        dcomp_surface_copy_front(surface, tex);
     }
 
     hr = ID3D11Texture2D_QueryInterface(tex, iid, update_object);
@@ -1530,9 +1650,8 @@ static const IDCompositionSurfaceVtbl dcomp_surface_vtbl =
     dcomp_surface_Scroll,
 };
 
-static HRESULT dcomp_surface_get_d3d_device(struct dcomp_surface *surface)
+static HRESULT dcomp_surface_get_d3d_device(struct dcomp_surface *surface, IUnknown *rendering_device)
 {
-    IUnknown *rendering_device = surface->device->rendering_device;
     D2D1_BITMAP_PROPERTIES1 bitmap_desc;
     ID2D1DeviceContext *context;
     IDXGISurface *dxgi_surface;
@@ -1573,10 +1692,161 @@ static HRESULT dcomp_surface_get_d3d_device(struct dcomp_surface *surface)
     return hr;
 }
 
-static HRESULT dcomp_surface_create(struct dcomp_device *device, UINT width, UINT height,
+static HRESULT dcomp_surface_create_buffers(struct dcomp_surface *surface, UINT width, UINT height,
+        ID3D11Texture2D *textures[2], ULONG shared_handles[2], HANDLE release_events[2])
+{
+    D3D11_TEXTURE2D_DESC desc;
+    IDXGIResource *resource;
+    HANDLE shared;
+    HRESULT hr;
+    UINT i;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = surface->format;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    /* Only a surface of this format hands out a DC */
+    if (surface->format == DXGI_FORMAT_B8G8R8A8_UNORM)
+        desc.MiscFlags |= D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
+
+    for (i = 0; i < 2; ++i)
+    {
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(surface->d3d_device, &desc, NULL, &textures[i])))
+            goto fail;
+        if (FAILED(hr = ID3D11Texture2D_QueryInterface(textures[i], &IID_IDXGIResource, (void **)&resource)))
+            goto fail;
+        shared = NULL;
+        hr = IDXGIResource_GetSharedHandle(resource, &shared);
+        IDXGIResource_Release(resource);
+        if (SUCCEEDED(hr) && !shared)
+            hr = E_FAIL;
+        if (FAILED(hr))
+            goto fail;
+        shared_handles[i] = (ULONG)(ULONG_PTR)shared;
+        if (!(release_events[i] = CreateEventW(NULL, TRUE, TRUE, NULL)))
+        {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+            goto fail;
+        }
+    }
+    return S_OK;
+
+fail:
+    for (i = 0; i < 2; ++i)
+    {
+        if (textures[i])
+            ID3D11Texture2D_Release(textures[i]);
+        if (release_events[i])
+            CloseHandle(release_events[i]);
+        textures[i] = NULL;
+        release_events[i] = NULL;
+    }
+    return hr;
+}
+
+static HRESULT dcomp_surface_clear(struct dcomp_surface *surface, ID3D11Texture2D *texture)
+{
+    static const float transparent[4];
+    ID3D11RenderTargetView *view;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateRenderTargetView(surface->d3d_device, (ID3D11Resource *)texture, NULL, &view)))
+        return hr;
+    ID3D11DeviceContext_ClearRenderTargetView(surface->d3d_context, view, transparent);
+    ID3D11RenderTargetView_Release(view);
+    return S_OK;
+}
+
+static inline struct dcomp_surface *impl_from_ILiberNTCompositionSurface(ILiberNTCompositionSurface *iface)
+{
+    return CONTAINING_RECORD(iface, struct dcomp_surface, ILiberNTCompositionSurface_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_private_surface_QueryInterface(ILiberNTCompositionSurface *iface, REFIID iid,
+        void **out)
+{
+    return dcomp_surface_QueryInterface(&impl_from_ILiberNTCompositionSurface(iface)->IDCompositionSurface_iface, iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_private_surface_AddRef(ILiberNTCompositionSurface *iface)
+{
+    return dcomp_surface_AddRef(&impl_from_ILiberNTCompositionSurface(iface)->IDCompositionSurface_iface);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_private_surface_Release(ILiberNTCompositionSurface *iface)
+{
+    return dcomp_surface_Release(&impl_from_ILiberNTCompositionSurface(iface)->IDCompositionSurface_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_private_surface_Resize(ILiberNTCompositionSurface *iface, UINT width, UINT height)
+{
+    struct dcomp_surface *surface = impl_from_ILiberNTCompositionSurface(iface);
+    struct dcomp_retired_buffer *retired[2] = {NULL, NULL};
+    ID3D11Texture2D *textures[2] = {NULL, NULL};
+    HANDLE release_events[2] = {NULL, NULL};
+    ULONG shared_handles[2];
+    HRESULT hr;
+    UINT i;
+
+    TRACE("iface %p, width %u, height %u.\n", iface, width, height);
+
+    if (!width || !height)
+        return E_INVALIDARG;
+    if (surface->drawing)
+        return DCOMPOSITION_ERROR_SURFACE_BEING_RENDERED;
+    if (!(retired[0] = calloc(1, sizeof(*retired[0]))) || !(retired[1] = calloc(1, sizeof(*retired[1]))))
+        hr = E_OUTOFMEMORY;
+    else if (SUCCEEDED(hr = dcomp_surface_create_buffers(surface, width, height, textures, shared_handles, release_events)))
+        hr = dcomp_surface_clear(surface, textures[0]);
+    if (FAILED(hr))
+    {
+        for (i = 0; i < 2; ++i)
+        {
+            free(retired[i]);
+            if (textures[i])
+                ID3D11Texture2D_Release(textures[i]);
+            if (release_events[i])
+                CloseHandle(release_events[i]);
+        }
+        return hr;
+    }
+
+    EnterCriticalSection(&surface->device->lock);
+    surface->dirty = surface->dirty || surface->has_published;
+    for (i = 0; i < 2; ++i)
+    {
+        retired[i]->texture = surface->textures[i];
+        retired[i]->release_event = surface->release_events[i];
+        list_add_tail(&surface->retired, &retired[i]->entry);
+        surface->textures[i] = textures[i];
+        surface->shared_handles[i] = shared_handles[i];
+        surface->release_events[i] = release_events[i];
+    }
+    surface->back_index = 0;
+    surface->has_published = FALSE;
+    surface->width = width;
+    surface->height = height;
+    LeaveCriticalSection(&surface->device->lock);
+    return S_OK;
+}
+
+static const ILiberNTCompositionSurfaceVtbl dcomp_private_surface_vtbl =
+{
+    dcomp_private_surface_QueryInterface,
+    dcomp_private_surface_AddRef,
+    dcomp_private_surface_Release,
+    dcomp_private_surface_Resize,
+};
+
+static HRESULT dcomp_surface_create(struct dcomp_device *device, IUnknown *rendering_device, UINT width, UINT height,
         DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out)
 {
-    D3D11_TEXTURE2D_DESC texture_desc;
     DWM_DCOMP_EXCHANGE req;
     DXGI_ADAPTER_DESC adapter_desc;
     struct dcomp_surface *surface;
@@ -1585,11 +1855,13 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, UINT width, UIN
     UINT cmd[4];
     NTSTATUS status;
     HRESULT hr;
-    UINT i;
 
+    /* FIXME: Windows 11 refuses the sRGB formats with E_INVALIDARG */
     if (!(surface = calloc(1, sizeof(*surface))))
         return E_OUTOFMEMORY;
     surface->IDCompositionSurface_iface.lpVtbl = &dcomp_surface_vtbl;
+    surface->ILiberNTCompositionSurface_iface.lpVtbl = &dcomp_private_surface_vtbl;
+    list_init(&surface->retired);
     surface->refcount = 1;
     surface->device = device;
     dcomp_device_addref(device);
@@ -1603,7 +1875,7 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, UINT width, UIN
     list_add_tail(&device->surfaces, &surface->entry);
     LeaveCriticalSection(&device->lock);
 
-    if (FAILED(hr = dcomp_surface_get_d3d_device(surface)))
+    if (FAILED(hr = dcomp_surface_get_d3d_device(surface, rendering_device)))
         goto fail;
     ID3D11Device_GetImmediateContext(surface->d3d_device, &surface->d3d_context);
 
@@ -1619,40 +1891,10 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, UINT width, UIN
         goto fail;
     surface->adapter_luid = adapter_desc.AdapterLuid;
 
-    memset(&texture_desc, 0, sizeof(texture_desc));
-    texture_desc.Width = width;
-    texture_desc.Height = height;
-    texture_desc.MipLevels = 1;
-    texture_desc.ArraySize = 1;
-    texture_desc.Format = format;
-    texture_desc.SampleDesc.Count = 1;
-    texture_desc.Usage = D3D11_USAGE_DEFAULT;
-    texture_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    texture_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-
-    for (i = 0; i < 2; ++i)
+    if (FAILED(hr = dcomp_surface_create_buffers(surface, width, height, surface->textures, surface->shared_handles,
+            surface->release_events)))
     {
-        IDXGIResource *dxgi_res;
-        HANDLE shared = NULL;
-
-        if (FAILED(hr = ID3D11Device_CreateTexture2D(surface->d3d_device, &texture_desc, NULL, &surface->textures[i])))
-            goto fail;
-        if (FAILED(hr = ID3D11Texture2D_QueryInterface(surface->textures[i], &IID_IDXGIResource, (void **)&dxgi_res)))
-            goto fail;
-        hr = IDXGIResource_GetSharedHandle(dxgi_res, &shared);
-        IDXGIResource_Release(dxgi_res);
-        if (FAILED(hr) || !shared)
-        {
-            if (SUCCEEDED(hr)) hr = E_FAIL;
-            goto fail;
-        }
-        surface->shared_handles[i] = (ULONG)(ULONG_PTR)shared;
-        surface->release_events[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
-        if (!surface->release_events[i])
-        {
-            hr = HRESULT_FROM_WIN32(GetLastError());
-            goto fail;
-        }
+        goto fail;
     }
 
     memset(&req, 0, sizeof(req));
@@ -1732,7 +1974,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_QueryInterface(IDCompositionVisual
     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionVisual_local) ||
         IsEqualGUID(iid, &IID_IDCompositionVisual2_local) ||
         IsEqualGUID(iid, &IID_IDCompositionVisualDebug_local) ||
-        IsEqualGUID(iid, &IID_IDCompositionVisual3_local))
+        IsEqualGUID(iid, &IID_IDCompositionVisual3_local) ||
+        IsEqualGUID(iid, &IID_IDCompositionVisualPartner_local))
     {
         iface->lpVtbl->AddRef(iface);
         *out = iface;
@@ -2223,6 +2466,126 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetVisible(IDCompositionVisual *if
     return dcomp_channel_set_int(visual->device, visual->res_id, 38, !!visible);
 }
 
+static HRESULT dcomp_channel_set_handle(struct dcomp_device *device, DCOMP_COMMAND command, UINT res_id, HANDLE handle);
+
+/* FIXME: a visual is as large as its content, so these settings change nothing */
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetTransformMode(IDCompositionVisual *iface, UINT mode)
+{
+    TRACE("iface %p, mode %u.\n", iface, mode);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetInput(IDCompositionVisual *iface, HANDLE sink)
+{
+    struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
+    HRESULT hr;
+
+    TRACE("iface %p, sink %p.\n", iface, sink);
+
+    /* A sink takes the input of one visual only */
+    if (FAILED(hr = dcomp_channel_set_handle(visual->device, DCompCommandSetInputSink, visual->res_id, sink)))
+        hr = hr == HRESULT_FROM_NT(STATUS_INVALID_HANDLE) ? HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE) : E_FAIL;
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetWidth(IDCompositionVisual *iface, float width)
+{
+    TRACE("iface %p, width %.8e.\n", iface, width);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetHeight(IDCompositionVisual *iface, float height)
+{
+    TRACE("iface %p, height %.8e.\n", iface, height);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeOffsetX(IDCompositionVisual *iface, float offset)
+{
+    TRACE("iface %p, offset %.8e.\n", iface, offset);
+    if (!offset)
+        return S_OK;
+    /* TODO: move the visual by a part of the size of its parent */
+    FIXME("iface %p, offset %.8e stub!\n", iface, offset);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeOffsetY(IDCompositionVisual *iface, float offset)
+{
+    TRACE("iface %p, offset %.8e.\n", iface, offset);
+    if (!offset)
+        return S_OK;
+    /* TODO: move the visual by a part of the size of its parent */
+    FIXME("iface %p, offset %.8e stub!\n", iface, offset);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeWidth(IDCompositionVisual *iface, float width)
+{
+    TRACE("iface %p, width %.8e.\n", iface, width);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRelativeHeight(IDCompositionVisual *iface, float height)
+{
+    TRACE("iface %p, height %.8e.\n", iface, height);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetInteraction(IDCompositionVisual *iface, IUnknown *interaction)
+{
+    FIXME("iface %p, interaction %p stub!\n", iface, interaction);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetTransparentForInput(IDCompositionVisual *iface, BOOL transparent)
+{
+    TRACE("iface %p, transparent %d.\n", iface, transparent);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetRasterizationScaleOverride(IDCompositionVisual *iface, float scale)
+{
+    FIXME("iface %p, scale %.8e stub!\n", iface, scale);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_Reserved45(IDCompositionVisual *iface)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_Reserved46(IDCompositionVisual *iface)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_EnablePixelSnapping(IDCompositionVisual *iface, BOOL enable)
+{
+    TRACE("iface %p, enable %d.\n", iface, enable);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_ProtectContents(IDCompositionVisual *iface, BOOL protect)
+{
+    FIXME("iface %p, protect %d stub!\n", iface, protect);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_RedirectMouseToHwnd(IDCompositionVisual *iface, HWND window, ULONG a, ULONG b)
+{
+    FIXME("iface %p, window %p, %#lx, %#lx stub!\n", iface, window, a, b);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_visual_SetTransformParent2(IDCompositionVisual *iface, IDCompositionVisual *visual)
+{
+    FIXME("iface %p, visual %p stub!\n", iface, visual);
+    return E_NOTIMPL;
+}
+
 static const IDCompositionVisualVtbl dcomp_visual_vtbl =
 {
     dcomp_visual_QueryInterface,
@@ -2259,6 +2622,23 @@ static const IDCompositionVisualVtbl dcomp_visual_vtbl =
     dcomp_visual_SetTransform3DObject,
     dcomp_visual_SetTransform4x4,
     dcomp_visual_SetVisible,
+    dcomp_visual_SetTransformMode,
+    dcomp_visual_SetInput,
+    dcomp_visual_SetWidth,
+    dcomp_visual_SetHeight,
+    dcomp_visual_SetRelativeOffsetX,
+    dcomp_visual_SetRelativeOffsetY,
+    dcomp_visual_SetRelativeWidth,
+    dcomp_visual_SetRelativeHeight,
+    dcomp_visual_SetInteraction,
+    dcomp_visual_SetTransparentForInput,
+    dcomp_visual_SetRasterizationScaleOverride,
+    dcomp_visual_Reserved45,
+    dcomp_visual_Reserved46,
+    dcomp_visual_EnablePixelSnapping,
+    dcomp_visual_ProtectContents,
+    dcomp_visual_RedirectMouseToHwnd,
+    dcomp_visual_SetTransformParent2,
 };
 
 /* ==================== IDCompositionTarget ==================== */
@@ -2378,6 +2758,8 @@ static ULONG dcomp_device_release(struct dcomp_device *device)
             list_remove(&cur->entry);
             free(cur);
         }
+        if (device->commit_event)
+            CloseHandle(device->commit_event);
         if (device->channel_id)
             (void)NtDCompositionDestroyChannel(device->channel_id);
         DeleteCriticalSection(&device->lock);
@@ -2396,7 +2778,10 @@ static HRESULT dcomp_device_query_interface(struct dcomp_device *device, REFIID 
     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionDevice2_local) ||
         IsEqualGUID(iid, &IID_IDCompositionDevice3_local))
         *out = &device->IDCompositionDevice3_iface;
-    else if (IsEqualGUID(iid, &IID_IDCompositionDesktopDevice_local))
+    else if (IsEqualGUID(iid, &IID_IDCompositionDeviceInternal2_local))
+        *out = &device->IDCompositionDeviceInternal2_iface;
+    else if (IsEqualGUID(iid, &IID_IDCompositionDesktopDevice_local) ||
+             IsEqualGUID(iid, &IID_IDCompositionDesktopDevicePartner6_local))
         *out = &device->IDCompositionDesktopDevice_iface;
     else if (IsEqualGUID(iid, &IID_IDCompositionDevice_local))
         *out = &device->IDCompositionDevice_iface;
@@ -2420,6 +2805,29 @@ static ULONG STDMETHODCALLTYPE dcomp_device_AddRef(IDCompositionDevice *iface)
 static ULONG STDMETHODCALLTYPE dcomp_device_Release(IDCompositionDevice *iface)
 {
     return dcomp_device_release(impl_from_IDCompositionDevice(iface));
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_device_WaitForCommitCompletion(IDCompositionDevice *iface);
+
+static void CALLBACK dcomp_device_commit_done(PTP_CALLBACK_INSTANCE instance, void *context)
+{
+    struct dcomp_device *device = context;
+    UINT commit_id;
+
+    EnterCriticalSection(&device->lock);
+    commit_id = device->last_commit_id;
+    LeaveCriticalSection(&device->lock);
+
+    if (FAILED(dcomp_device_WaitForCommitCompletion(&device->IDCompositionDevice_iface)))
+        WARN("Commit %u was not confirmed.\n", commit_id);
+
+    EnterCriticalSection(&device->lock);
+    if ((INT)(commit_id - device->confirmed_commit_id) > 0)
+        device->confirmed_commit_id = commit_id;
+    if (device->commit_event)
+        SetEvent(device->commit_event);
+    LeaveCriticalSection(&device->lock);
+    dcomp_device_release(device);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_device_Commit(IDCompositionDevice *iface)
@@ -2460,7 +2868,18 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_Commit(IDCompositionDevice *iface)
 
     status = NtDCompositionCommitChannel(device->channel_id, &commit_id, &state, 1, NULL, NULL, NULL, 0);
     if (status >= 0)
+    {
         device->last_commit_id = commit_id;
+        if (device->commit_event)
+        {
+            dcomp_device_addref(device);
+            if (!TrySubmitThreadpoolCallback(dcomp_device_commit_done, device, NULL))
+            {
+                SetEvent(device->commit_event);
+                dcomp_device_release(device);
+            }
+        }
+    }
     LeaveCriticalSection(&device->lock);
     return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
 }
@@ -2621,6 +3040,65 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateVisual(IDCompositionDevice *
     return S_OK;
 }
 
+static HRESULT dcomp_channel_set_handle(struct dcomp_device *device, DCOMP_COMMAND command, UINT res_id, HANDLE handle)
+{
+    ULONGLONG value = (ULONG_PTR)handle;
+    UINT cmd[4] = {command, res_id, (UINT)value, (UINT)(value >> 32)};
+    HRESULT hr;
+
+    EnterCriticalSection(&device->lock);
+    /* The kernel reads the handle when it takes the command, so the command cannot wait for the next commit */
+    if (SUCCEEDED(hr = dcomp_channel_write_locked(device, cmd, sizeof(cmd))))
+        hr = dcomp_channel_flush_locked(device);
+    LeaveCriticalSection(&device->lock);
+    return hr;
+}
+
+static HRESULT dcomp_target_create_shared(struct dcomp_device *device, HANDLE handle, IDCompositionTarget **out)
+{
+    struct dcomp_target *target;
+    HRESULT hr;
+
+    if (!(target = calloc(1, sizeof(*target))))
+        return E_OUTOFMEMORY;
+
+    target->IDCompositionTarget_iface.lpVtbl = &dcomp_target_vtbl;
+    target->refcount = 1;
+    target->device = device;
+    dcomp_device_addref(device);
+
+    EnterCriticalSection(&device->lock);
+    list_add_tail(&device->targets, &target->entry);
+    LeaveCriticalSection(&device->lock);
+
+    hr = dcomp_channel_create_resource(device, DCOMP_RESOURCE_SHARED_TARGET, &target->res_id);
+    if (SUCCEEDED(hr))
+        hr = dcomp_channel_set_handle(device, DCompCommandSetSharedHandle, target->res_id, handle);
+    if (FAILED(hr))
+    {
+        dcomp_target_Release(&target->IDCompositionTarget_iface);
+        return hr;
+    }
+    *out = &target->IDCompositionTarget_iface;
+    return S_OK;
+}
+
+static HRESULT dcomp_visual_create_shared(struct dcomp_device *device, HANDLE handle, IDCompositionVisual **out)
+{
+    IDCompositionVisual *visual;
+    HRESULT hr;
+
+    if (FAILED(hr = dcomp_device_CreateVisual(&device->IDCompositionDevice_iface, &visual)))
+        return hr;
+    if (FAILED(hr = dcomp_channel_set_handle(device, DCompCommandSetSharedHandle, impl_from_IDCompositionVisual(visual)->res_id, handle)))
+    {
+        visual->lpVtbl->Release(visual);
+        return hr;
+    }
+    *out = visual;
+    return S_OK;
+}
+
 static HRESULT STDMETHODCALLTYPE dcomp_device_CreateSurface(IDCompositionDevice *iface,
         UINT width, UINT height, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode,
         IDCompositionSurface **out)
@@ -2632,7 +3110,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateSurface(IDCompositionDevice 
     *out = NULL;
     if (!width || !height)
         return E_INVALIDARG;
-    return dcomp_surface_create(device, width, height, format, alpha_mode, out);
+    return dcomp_surface_create(device, device->rendering_device, width, height, format, alpha_mode, out);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_device_CreateVirtualSurface(IDCompositionDevice *iface,
@@ -2906,6 +3384,119 @@ static const IDCompositionDeviceVtbl dcomp_device_vtbl =
     dcomp_device_CheckDeviceState,
 };
 
+/* ==================== IDCompositionSurfaceFactory ==================== */
+
+struct IDCompositionSurfaceFactoryVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionSurfaceFactory *iface, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionSurfaceFactory *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionSurfaceFactory *iface);
+    HRESULT (STDMETHODCALLTYPE *CreateSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
+            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out);
+    HRESULT (STDMETHODCALLTYPE *CreateVirtualSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
+            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **out);
+};
+
+struct dcomp_surface_factory
+{
+    IDCompositionSurfaceFactory IDCompositionSurfaceFactory_iface;
+    LONG refcount;
+    struct dcomp_device *device;
+    IUnknown *rendering_device;
+};
+
+static inline struct dcomp_surface_factory *impl_from_IDCompositionSurfaceFactory(IDCompositionSurfaceFactory *iface)
+{
+    return CONTAINING_RECORD(iface, struct dcomp_surface_factory, IDCompositionSurfaceFactory_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_surface_factory_QueryInterface(IDCompositionSurfaceFactory *iface,
+        REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionSurfaceFactory_local))
+    {
+        iface->lpVtbl->AddRef(iface);
+        *out = iface;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_surface_factory_AddRef(IDCompositionSurfaceFactory *iface)
+{
+    return InterlockedIncrement(&impl_from_IDCompositionSurfaceFactory(iface)->refcount);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_surface_factory_Release(IDCompositionSurfaceFactory *iface)
+{
+    struct dcomp_surface_factory *factory = impl_from_IDCompositionSurfaceFactory(iface);
+    ULONG refcount = InterlockedDecrement(&factory->refcount);
+
+    if (!refcount)
+    {
+        IUnknown_Release(factory->rendering_device);
+        dcomp_device_release(factory->device);
+        free(factory);
+    }
+    return refcount;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_surface_factory_CreateSurface(IDCompositionSurfaceFactory *iface,
+        UINT width, UINT height, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out)
+{
+    struct dcomp_surface_factory *factory = impl_from_IDCompositionSurfaceFactory(iface);
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!width || !height)
+        return E_INVALIDARG;
+    return dcomp_surface_create(factory->device, factory->rendering_device, width, height, format, alpha_mode, out);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_surface_factory_CreateVirtualSurface(IDCompositionSurfaceFactory *iface,
+        UINT width, UINT height, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **out)
+{
+    struct dcomp_surface_factory *factory = impl_from_IDCompositionSurfaceFactory(iface);
+
+    return dcomp_device_CreateVirtualSurface(&factory->device->IDCompositionDevice_iface,
+            width, height, format, alpha_mode, out);
+}
+
+static const struct IDCompositionSurfaceFactoryVtbl dcomp_surface_factory_vtbl =
+{
+    dcomp_surface_factory_QueryInterface,
+    dcomp_surface_factory_AddRef,
+    dcomp_surface_factory_Release,
+    dcomp_surface_factory_CreateSurface,
+    dcomp_surface_factory_CreateVirtualSurface,
+};
+
+static HRESULT dcomp_surface_factory_create(struct dcomp_device *device, IUnknown *rendering_device, IUnknown **out)
+{
+    struct dcomp_surface_factory *factory;
+
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!rendering_device)
+        return E_INVALIDARG;
+    if (!(factory = calloc(1, sizeof(*factory))))
+        return E_OUTOFMEMORY;
+
+    factory->IDCompositionSurfaceFactory_iface.lpVtbl = &dcomp_surface_factory_vtbl;
+    factory->refcount = 1;
+    factory->device = device;
+    dcomp_device_addref(device);
+    factory->rendering_device = rendering_device;
+    IUnknown_AddRef(rendering_device);
+    *out = (IUnknown *)&factory->IDCompositionSurfaceFactory_iface;
+    return S_OK;
+}
+
 #define DEFINE_DCOMP_MODERN_DEVICE_METHODS(prefix, iface_type, impl_func) \
     static HRESULT STDMETHODCALLTYPE prefix##_QueryInterface(iface_type *iface, REFIID iid, void **out) \
     { return dcomp_device_query_interface(impl_func(iface), iid, out); } \
@@ -2922,7 +3513,7 @@ static const IDCompositionDeviceVtbl dcomp_device_vtbl =
     static HRESULT STDMETHODCALLTYPE prefix##_CreateVisual(iface_type *iface, IDCompositionVisual **out) \
     { return dcomp_device_CreateVisual(&impl_func(iface)->IDCompositionDevice_iface, out); } \
     static HRESULT STDMETHODCALLTYPE prefix##_CreateSurfaceFactory(iface_type *iface, IUnknown *rd, IUnknown **out) \
-    { if (out) *out = NULL; return E_NOTIMPL; } \
+    { return dcomp_surface_factory_create(impl_func(iface), rd, out); } \
     static HRESULT STDMETHODCALLTYPE prefix##_CreateSurface(iface_type *iface, UINT w, UINT h, DXGI_FORMAT f, DXGI_ALPHA_MODE a, IDCompositionSurface **out) \
     { return dcomp_device_CreateSurface(&impl_func(iface)->IDCompositionDevice_iface, w, h, f, a, out); } \
     static HRESULT STDMETHODCALLTYPE prefix##_CreateVirtualSurface(iface_type *iface, UINT w, UINT h, DXGI_FORMAT f, DXGI_ALPHA_MODE a, IDCompositionVirtualSurface **out) \
@@ -3027,8 +3618,248 @@ static const IDCompositionDevice3Vtbl dcomp_device3_vtbl =
     dcomp_device3_CreateEffect,
 };
 
-static const IDCompositionDesktopDeviceVtbl dcomp_desktop_device_vtbl =
+
+/* ==================== private device interfaces ==================== */
+
+
+/* TODO: the partner methods past GetLastConfirmedBatchId are left out and the stubs below do nothing */
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateSharedResource(IDCompositionDesktopDevice *iface, REFIID iid, void **out)
 {
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_OpenSharedResourceHandle(IDCompositionDesktopDevice *iface, IUnknown *resource, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateAnimationTrigger(IDCompositionDesktopDevice *iface, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateGradientSurface(IDCompositionDesktopDevice *iface, UINT width, DXGI_FORMAT format, DXGI_ALPHA_MODE alpha, UINT extend, IDCompositionSurface **out, UINT *offset)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_EnableWhitePixelOptimization(IDCompositionDesktopDevice *iface, BOOL enable)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_OfferSurfaceResources(IDCompositionDesktopDevice *iface)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_ReclaimSurfaceResources(IDCompositionDesktopDevice *iface, BOOL *discarded)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_DisableD2DStatePreservation(IDCompositionDesktopDevice *iface)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_Flush(IDCompositionDesktopDevice *iface)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateSurfaceFromVisualSnapshot(IDCompositionDesktopDevice *iface, IUnknown *visual, UINT width, UINT height, BOOLEAN flag, void *matrix, IUnknown **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateInteraction(IDCompositionDesktopDevice *iface, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateTouchInteractionConfiguration(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateTouchpadInteractionConfiguration(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreatePenInteractionConfiguration(IDCompositionDesktopDevice *iface, UINT a, UINT b, UINT type, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateMouseInteractionConfiguration(IDCompositionDesktopDevice *iface, UINT type, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_OpenSharedResourceWithOption(IDCompositionDesktopDevice *iface, HANDLE handle, BOOL option, REFIID iid, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_CreateDesktopTree(IDCompositionDesktopDevice *iface, LUID adapter, void **out)
+{
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+/* TODO: only visuals and targets can be opened */
+static HRESULT STDMETHODCALLTYPE dcomp_partner_OpenSharedResource(IDCompositionDesktopDevice *iface,
+        HANDLE handle, REFIID iid, void **out)
+{
+    struct dcomp_device *device = impl_from_IDCompositionDesktopDevice(iface);
+
+    TRACE("iface %p, handle %p, iid %s, out %p.\n", iface, handle, debugstr_guid(iid), out);
+
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (IsEqualGUID(iid, &IID_IDCompositionTarget_local))
+        return dcomp_target_create_shared(device, handle, (IDCompositionTarget **)out);
+    if (IsEqualGUID(iid, &IID_IDCompositionVisual_local) || IsEqualGUID(iid, &IID_IDCompositionVisual2_local))
+        return dcomp_visual_create_shared(device, handle, (IDCompositionVisual **)out);
+    return E_NOINTERFACE;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_GetCurrentBatchID(IDCompositionDesktopDevice *iface, ULONG *id)
+{
+    struct dcomp_device *device = impl_from_IDCompositionDesktopDevice(iface);
+
+    if (!id)
+        return E_POINTER;
+    EnterCriticalSection(&device->lock);
+    *id = device->last_commit_id;
+    LeaveCriticalSection(&device->lock);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_partner_GetLastConfirmedBatchId(IDCompositionDesktopDevice *iface, ULONG *id)
+{
+    struct dcomp_device *device = impl_from_IDCompositionDesktopDevice(iface);
+
+    if (!id)
+        return E_POINTER;
+    EnterCriticalSection(&device->lock);
+    *id = device->confirmed_commit_id;
+    LeaveCriticalSection(&device->lock);
+    return S_OK;
+}
+
+
+static inline struct dcomp_device *impl_from_IDCompositionDeviceInternal2(IDCompositionDeviceInternal2 *iface)
+{
+    return CONTAINING_RECORD(iface, struct dcomp_device, IDCompositionDeviceInternal2_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_QueryInterface(IDCompositionDeviceInternal2 *iface, REFIID iid, void **out)
+{
+    return dcomp_device_query_interface(impl_from_IDCompositionDeviceInternal2(iface), iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_internal_AddRef(IDCompositionDeviceInternal2 *iface)
+{
+    return dcomp_device_addref(impl_from_IDCompositionDeviceInternal2(iface));
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_internal_Release(IDCompositionDeviceInternal2 *iface)
+{
+    return dcomp_device_release(impl_from_IDCompositionDeviceInternal2(iface));
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_HintSize(IDCompositionDeviceInternal2 *iface, UINT width, UINT height)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_HintTiles(IDCompositionDeviceInternal2 *iface, const RECT *tiles, UINT count)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_SetCommitCompletionEvent(IDCompositionDeviceInternal2 *iface, HANDLE event)
+{
+    struct dcomp_device *device = impl_from_IDCompositionDeviceInternal2(iface);
+    HANDLE duplicate = NULL, previous;
+
+    TRACE("iface %p, event %p.\n", iface, event);
+
+    if (event && !DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &duplicate,
+            0, FALSE, DUPLICATE_SAME_ACCESS))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    EnterCriticalSection(&device->lock);
+    previous = device->commit_event;
+    device->commit_event = duplicate;
+    LeaveCriticalSection(&device->lock);
+    if (previous)
+        CloseHandle(previous);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_TelemetrySetApplicationId(IDCompositionDeviceInternal2 *iface,
+        USHORT length, const WCHAR *id)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_GetCurrentBatchId(IDCompositionDeviceInternal2 *iface, ULONG *id)
+{
+    return dcomp_partner_GetCurrentBatchID(
+            &impl_from_IDCompositionDeviceInternal2(iface)->IDCompositionDesktopDevice_iface, id);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_GetFrameIdFromBatchId(IDCompositionDeviceInternal2 *iface,
+        ULONG id, ULONGLONG *frame)
+{
+    FIXME("iface %p, id %lu, frame %p stub!\n", iface, id, frame);
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_internal_CreateCaptureController(IDCompositionDeviceInternal2 *iface, void **out)
+{
+    FIXME("iface %p, out %p stub!\n", iface, out);
+    return E_NOTIMPL;
+}
+
+static const struct IDCompositionDeviceInternal2Vtbl dcomp_internal_vtbl =
+{
+    dcomp_internal_QueryInterface,
+    dcomp_internal_AddRef,
+    dcomp_internal_Release,
+    dcomp_internal_HintSize,
+    dcomp_internal_HintTiles,
+    dcomp_internal_SetCommitCompletionEvent,
+    dcomp_internal_TelemetrySetApplicationId,
+    dcomp_internal_GetCurrentBatchId,
+    dcomp_internal_GetFrameIdFromBatchId,
+    dcomp_internal_CreateCaptureController,
+};
+
+static const struct dcomp_device_partner_vtbl dcomp_desktop_device_vtbl =
+{
+    {
     dcomp_desktop_device_QueryInterface,
     dcomp_desktop_device_AddRef,
     dcomp_desktop_device_Release,
@@ -3056,6 +3887,27 @@ static const IDCompositionDesktopDeviceVtbl dcomp_desktop_device_vtbl =
     dcomp_desktop_device_CreateTargetForHwnd,
     dcomp_desktop_device_CreateSurfaceFromHandle,
     dcomp_desktop_device_CreateSurfaceFromHwnd,
+    },
+    dcomp_partner_CreateSharedResource,
+    dcomp_partner_OpenSharedResourceHandle,
+    dcomp_partner_OpenSharedResource,
+    dcomp_partner_CreateAnimationTrigger,
+    dcomp_partner_CreateGradientSurface,
+    dcomp_partner_EnableWhitePixelOptimization,
+    dcomp_partner_OfferSurfaceResources,
+    dcomp_partner_ReclaimSurfaceResources,
+    dcomp_partner_DisableD2DStatePreservation,
+    dcomp_partner_Flush,
+    dcomp_partner_CreateSurfaceFromVisualSnapshot,
+    dcomp_partner_CreateInteraction,
+    dcomp_partner_CreateTouchInteractionConfiguration,
+    dcomp_partner_CreateTouchpadInteractionConfiguration,
+    dcomp_partner_CreatePenInteractionConfiguration,
+    dcomp_partner_CreateMouseInteractionConfiguration,
+    dcomp_partner_OpenSharedResourceWithOption,
+    dcomp_partner_CreateDesktopTree,
+    dcomp_partner_GetCurrentBatchID,
+    dcomp_partner_GetLastConfirmedBatchId,
 };
 
 #undef DEFINE_DCOMP_MODERN_DEVICE_METHODS
@@ -3077,7 +3929,8 @@ static HRESULT dcomp_create_device(IUnknown *rendering_device, REFIID iid, void 
 
     device->IDCompositionDevice_iface.lpVtbl = &dcomp_device_vtbl;
     device->IDCompositionDevice3_iface.lpVtbl = &dcomp_device3_vtbl;
-    device->IDCompositionDesktopDevice_iface.lpVtbl = &dcomp_desktop_device_vtbl;
+    device->IDCompositionDesktopDevice_iface.lpVtbl = &dcomp_desktop_device_vtbl.desktop;
+    device->IDCompositionDeviceInternal2_iface.lpVtbl = &dcomp_internal_vtbl;
     device->refcount = 1;
     InitializeCriticalSection(&device->lock);
     list_init(&device->targets);
@@ -3214,5 +4067,109 @@ HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES
         return hr;
     *handle = result;
     return hr;
+}
+
+struct dcomp_handle_target
+{
+    IDCompositionTarget IDCompositionTarget_iface;
+    LONG ref;
+    HANDLE handle;
+    IDCompositionVisual *root;
+};
+
+static inline struct dcomp_handle_target *impl_from_handle_target(IDCompositionTarget *iface)
+{
+    return CONTAINING_RECORD(iface, struct dcomp_handle_target, IDCompositionTarget_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_handle_target_QueryInterface(IDCompositionTarget *iface,
+        REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionTarget_local))
+    {
+        iface->lpVtbl->AddRef(iface);
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_handle_target_AddRef(IDCompositionTarget *iface)
+{
+    return InterlockedIncrement(&impl_from_handle_target(iface)->ref);
+}
+
+static ULONG STDMETHODCALLTYPE dcomp_handle_target_Release(IDCompositionTarget *iface)
+{
+    struct dcomp_handle_target *target = impl_from_handle_target(iface);
+    ULONG ref = InterlockedDecrement(&target->ref);
+
+    if (!ref)
+    {
+        if (target->root)
+            target->root->lpVtbl->Release(target->root);
+        CloseHandle(target->handle);
+        free(target);
+    }
+    return ref;
+}
+
+static HRESULT STDMETHODCALLTYPE dcomp_handle_target_SetRoot(IDCompositionTarget *iface, IDCompositionVisual *root)
+{
+    struct dcomp_handle_target *target = impl_from_handle_target(iface);
+    IDCompositionVisual *previous;
+
+    /* TODO: show the visual in the process that hosts the shared handle */
+    if (root)
+        root->lpVtbl->AddRef(root);
+    previous = InterlockedExchangePointer((void **)&target->root, root);
+    if (previous)
+        previous->lpVtbl->Release(previous);
+    return S_OK;
+}
+
+static const IDCompositionTargetVtbl dcomp_handle_target_vtbl =
+{
+    dcomp_handle_target_QueryInterface,
+    dcomp_handle_target_AddRef,
+    dcomp_handle_target_Release,
+    dcomp_handle_target_SetRoot,
+};
+
+HRESULT WINAPI DCompositionCreateTargetForHandle(HANDLE handle, IDCompositionTarget **target)
+{
+    struct dcomp_handle_target *object;
+    HANDLE duplicate;
+
+    TRACE("%p, %p.\n", handle, target);
+
+    if (!handle || !target)
+        return E_INVALIDARG;
+
+    *target = NULL;
+    if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &duplicate, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+        return S_OK;
+
+    if (!(object = calloc(1, sizeof(*object))))
+    {
+        CloseHandle(duplicate);
+        return E_OUTOFMEMORY;
+    }
+    object->IDCompositionTarget_iface.lpVtbl = &dcomp_handle_target_vtbl;
+    object->ref = 1;
+    object->handle = duplicate;
+    *target = &object->IDCompositionTarget_iface;
+    return S_OK;
+}
+
+HRESULT WINAPI DCompositionCreateSharedVisualHandle(HANDLE *handle)
+{
+    TRACE("%p.\n", handle);
+
+    return DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS, NULL, handle);
 }
 #endif

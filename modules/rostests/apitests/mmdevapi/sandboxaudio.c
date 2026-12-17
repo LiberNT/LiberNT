@@ -10,6 +10,7 @@
 #include "sessionharness.h"
 #include "sandboxaudio.h"
 
+#include <endpointvolume.h>
 #include <sddl.h>
 #include <strsafe.h>
 #include <wchar.h>
@@ -42,7 +43,7 @@ static BOOL CreateKnownSid(WELL_KNOWN_SID_TYPE Type, BYTE Buffer[SECURITY_MAX_SI
     return CreateWellKnownSid(Type, NULL, *Sid, &Length);
 }
 
-static HANDLE CreateAudioSandboxToken(void)
+static HANDLE CreateAudioSandboxToken(BOOL LowIntegrity)
 {
     BYTE UsersBuffer[SECURITY_MAX_SID_SIZE];
     BYTE WorldBuffer[SECURITY_MAX_SID_SIZE];
@@ -127,7 +128,7 @@ static HANDLE CreateAudioSandboxToken(void)
                                DisableCount, Disabled, 0, NULL,
                                RestrictCount, Restricting,
                                &Token) ||
-        !SetLowIntegrity(Token))
+        (LowIntegrity && !SetLowIntegrity(Token)))
     {
         if (Token)
             CloseHandle(Token);
@@ -139,6 +140,39 @@ Cleanup:
     if (User) HeapFree(GetProcessHeap(), 0, User);
     if (Groups) HeapFree(GetProcessHeap(), 0, Groups);
     if (Base) CloseHandle(Base);
+    return Token;
+}
+
+/* Restricted as well, or the child could not impersonate it, but with the access of the caller */
+static HANDLE CreateInitialToken(void)
+{
+    BYTE UserBuffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_USER *User = (TOKEN_USER *)UserBuffer;
+    HANDLE Base = NULL, Restricted = NULL, Token = NULL;
+    SID_AND_ATTRIBUTES *Restricting = NULL;
+    TOKEN_GROUPS *Groups = NULL;
+    DWORD Length = 0, Count = 0, Index;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Base))
+        return NULL;
+    GetTokenInformation(Base, TokenGroups, NULL, 0, &Length);
+    Groups = HeapAlloc(GetProcessHeap(), 0, Length);
+    if (Groups && GetTokenInformation(Base, TokenGroups, Groups, Length, &Length) &&
+        GetTokenInformation(Base, TokenUser, User, sizeof(UserBuffer), &Length))
+        Restricting = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (Groups->GroupCount + 1) * sizeof(*Restricting));
+    if (Restricting)
+    {
+        for (Index = 0; Index < Groups->GroupCount; ++Index)
+            if (!(Groups->Groups[Index].Attributes & SE_GROUP_INTEGRITY))
+                Restricting[Count++].Sid = Groups->Groups[Index].Sid;
+        Restricting[Count++].Sid = User->User.Sid;
+        if (CreateRestrictedToken(Base, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, Count, Restricting, &Restricted))
+            DuplicateTokenEx(Restricted, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenImpersonation, &Token);
+    }
+    if (Restricted) CloseHandle(Restricted);
+    if (Restricting) HeapFree(GetProcessHeap(), 0, Restricting);
+    if (Groups) HeapFree(GetProcessHeap(), 0, Groups);
+    CloseHandle(Base);
     return Token;
 }
 
@@ -273,7 +307,7 @@ static const char *ResultStage(DWORD Result)
         case 0: return "complete";
         case SANDBOX_AUDIO_COM: return "COM initialization";
         case SANDBOX_AUDIO_EVENTS: return "broker events";
-        case SANDBOX_AUDIO_DEVICE_INTERFACE: return "WDMAUD device interface";
+        case SANDBOX_AUDIO_DEVICE_INTERFACE: return "audio device interface";
         case SANDBOX_AUDIO_ENUMERATOR: return "MMDevice enumerator";
         case SANDBOX_AUDIO_ENDPOINT: return "default endpoint";
         case SANDBOX_AUDIO_ACTIVATE: return "IAudioClient3 activation";
@@ -346,7 +380,7 @@ START_TEST(sandboxaudio)
     if (!ReadyEvent || !StopEvent)
         goto Cleanup;
 
-    Token = CreateAudioSandboxToken();
+    Token = CreateAudioSandboxToken(TRUE);
     ok(Token != NULL, "Chrome-style audio token creation failed: %lu\n",
        GetLastError());
     if (!Token)
@@ -403,5 +437,92 @@ Cleanup:
     if (Token) CloseHandle(Token);
     if (StopEvent) CloseHandle(StopEvent);
     if (ReadyEvent) CloseHandle(ReadyEvent);
+    CoUninitialize();
+}
+
+static DWORD RunVolumeChild(HANDLE Token, UINT Percent, BOOL Mute)
+{
+    PROCESS_INFORMATION Process;
+    STARTUPINFOW Startup;
+    WCHAR Application[MAX_PATH], CommandLine[MAX_PATH * 2];
+    HANDLE Initial;
+    DWORD ExitCode = MAXDWORD;
+    BOOL Created;
+
+    if (!GetChildPath(Application))
+        return MAXDWORD;
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" %s %u %u", Application,
+                     Token ? L"restricted-volume" : L"volume", Percent, Mute);
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    if (Token)
+        Created = CreateProcessAsUserW(Token, Application, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                       NULL, NULL, &Startup, &Process);
+    else
+        Created = CreateProcessW(Application, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process);
+    ok(Created, "cannot start the child: %lu\n", GetLastError());
+    if (!Created)
+        return MAXDWORD;
+    if (Token)
+    {
+        /* Windows 11 cannot load a process with this token: like a browser, the child starts with more and then drops it */
+        Initial = CreateInitialToken();
+        ok(Initial && SetThreadToken(&Process.hThread, Initial), "cannot set the initial token: %lu\n", GetLastError());
+        ResumeThread(Process.hThread);
+        if (Initial) CloseHandle(Initial);
+    }
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    GetExitCodeProcess(Process.hProcess, &ExitCode);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return ExitCode;
+}
+
+/* A browser plays from a restricted process, which has to see the volume that the shell sets */
+START_TEST(sandboxvolume)
+{
+    static const struct { UINT Percent; BOOL Mute; } Cases[] = { { 25, FALSE }, { 80, TRUE }, { 60, FALSE } };
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IAudioEndpointVolume *Volume = NULL;
+    IMMDevice *Endpoint = NULL;
+    float SavedLevel = 0.0f;
+    BOOL SavedMute = FALSE;
+    HANDLE Token;
+    DWORD Result;
+    HRESULT hr;
+    UINT i;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    Token = CreateAudioSandboxToken(FALSE);
+    ok(Token != NULL, "no restricted token: %lu\n", GetLastError());
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Endpoint, &IID_IAudioEndpointVolume, CLSCTX_INPROC_SERVER, NULL, (void **)&Volume);
+    ok(hr == S_OK, "no endpoint volume: 0x%08lx\n", hr);
+    if (FAILED(hr) || !Token)
+        goto Cleanup;
+    IAudioEndpointVolume_GetMasterVolumeLevelScalar(Volume, &SavedLevel);
+    IAudioEndpointVolume_GetMute(Volume, &SavedMute);
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(Volume, Cases[i].Percent / 100.0f, NULL);
+        ok(hr == S_OK, "set %u: 0x%08lx\n", Cases[i].Percent, hr);
+        hr = IAudioEndpointVolume_SetMute(Volume, Cases[i].Mute, NULL);
+        ok(SUCCEEDED(hr), "mute %u: 0x%08lx\n", Cases[i].Mute, hr);
+        Result = RunVolumeChild(NULL, Cases[i].Percent, Cases[i].Mute);
+        ok(Result == 0, "case %u: another process returned 0x%08lx (%lu)\n", i, Result, Result);
+        Result = RunVolumeChild(Token, Cases[i].Percent, Cases[i].Mute);
+        ok(Result == 0, "case %u: a restricted process returned 0x%08lx (%lu)\n", i, Result, Result);
+    }
+    IAudioEndpointVolume_SetMasterVolumeLevelScalar(Volume, SavedLevel, NULL);
+    IAudioEndpointVolume_SetMute(Volume, SavedMute, NULL);
+
+Cleanup:
+    if (Volume) IAudioEndpointVolume_Release(Volume);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    if (Token) CloseHandle(Token);
     CoUninitialize();
 }

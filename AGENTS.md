@@ -22,7 +22,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 | RISC-V64 | The HAL of the port in progress. | `hal/halriscv64` |
 | 32-bit applications | WoW64 on every 64-bit target. On ARM64, FEX runs the x86 code, and ARM64EC/CHPE is supported. | `dll/win32/wow64`, `dll/win32/wow64cpu`, `dll/win32/wow64win` |
 | Graphics | A WDDM graphics kernel, D3D11/DComp DWM desktop compositor, and native WDDM DXGI/D3D9–12/OpenGL/Vulkan stack (`BasicDisplay` scanout + `BasicRender` LLVMpipe/Lavapipe software fallback with Windows 11 DXGI adapter projection). | `drivers/directx/dxgkrnl`, `base/system/dwm`, `dll/directx/wine` |
-| File systems | A new NTFS driver and library. The original driver is still in the tree. | `drivers/filesystems/ntfs_new`, `sdk/lib/fslib/ntfslib_new` |
+| File systems | A new NTFS driver and library. | `drivers/filesystems/ntfs_new`, `sdk/lib/fslib/ntfslib_new` |
 | Buses | USB xHCI and SD bus drivers. | `drivers/usb/usbxhci`, `drivers/bus/sd` |
 | Boards | Raspberry Pi drivers, including VideoCore graphics, RP1 Ethernet and CYW43455 Wi-Fi. | `drivers/directx/rpi3vc4`, `drivers/directx/rpi5vc4`, `drivers/network/dd/rp1gem`, `drivers/network/dd/cyw43455` |
 

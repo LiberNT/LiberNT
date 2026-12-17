@@ -1768,6 +1768,12 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         Value = Value * 10 + (ULONG)(lpCalData[i] - L'0');
     }
 
+    if (Value < 99 || Value > 9999)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
     RtlInitEmptyUnicodeString(&ValueName, ValueNameBuffer, sizeof(ValueNameBuffer));
     RtlInitEmptyUnicodeString(&Data, DataBuffer, sizeof(DataBuffer));
     Status = RtlIntegerToUnicodeString(Calendar, 10, &ValueName);

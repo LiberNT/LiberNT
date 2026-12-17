@@ -251,6 +251,10 @@ FwGetAcpiRootPointer(VOID);
 PVOID
 FwGetSmbiosEntryPoint(VOID);
 
+/* Gives an address to the network cards the firmware left without one, for whichever driver the system has */
+VOID
+FwPrepareNetworkAdapters(VOID);
+
 struct _LOADER_FIRMWARE_RESOURCE;
 
 BOOLEAN

@@ -1012,6 +1012,11 @@ FwGetAcpiRootPointer(VOID)
     return NULL;
 }
 
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
+}
+
 PVOID
 FwGetSmbiosEntryPoint(VOID)
 {

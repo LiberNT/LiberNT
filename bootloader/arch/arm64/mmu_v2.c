@@ -2272,7 +2272,7 @@ Arm64MappingPlanApply(
             if (!Arm64DescriptorIsSystemMemory(Descriptor))
                 continue;
 
-            Attributes |= PTE_BLOCK_PXN | PTE_BLOCK_UXN;
+            Attributes |= PTE_BLOCK_PXN | PTE_BLOCK_UXN | PTE_NT_WRITE;
 
             if (!Arm64MappingPlanAddMapping(Plan,
                                             Arm64MappingPhysicalAlias,
