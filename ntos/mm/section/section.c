@@ -959,13 +959,7 @@ MiSegmentHoldsFrames(
 
     MI_MUTEX_ACQUIRE(&Segment->Lock);
 
-    Page = Segment->HeldPage;
-    if (Page < MiSegmentPages(Segment))
-    {
-        MI_SOFT_KIND Kind = MiSoftKind(MiSegmentProtoRead(Segment, Page));
-
-        Holds = (BOOLEAN)(Kind == MiSoftResident || Kind == MiSoftTransition);
-    }
+    Holds = MiSegmentIsResident(Segment, Segment->HeldPage << PAGE_SHIFT, PAGE_SIZE);
 
     for (Page = 0; Page < MiSegmentPages(Segment) && !Holds; Page++)
     {
