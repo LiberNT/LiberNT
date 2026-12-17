@@ -22,7 +22,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 
-#include "mmdevapi_private.h"
+#include "backend.h"
 #include "reactos_capture_engine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
@@ -94,7 +94,7 @@ static void wake_listeners_locked(const struct reactos_volume_notify *notify)
 
         if (!slot->process_id)
             continue;
-        format_listener_event(notify, slot, name, ARRAY_SIZE(name));
+        format_listener_event(notify, slot, name, ARRAYSIZE(name));
         if ((event = OpenEventW(EVENT_MODIFY_STATE, FALSE, name)))
         {
             SetEvent(event);
@@ -247,7 +247,7 @@ static HRESULT start_listening_locked(struct reactos_volume_notify *notify)
     }
     if (!slot)
         return E_OUTOFMEMORY;
-    format_listener_event(notify, &listener, name, ARRAY_SIZE(name));
+    format_listener_event(notify, &listener, name, ARRAYSIZE(name));
     if (!(notify->event = CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)))
         return HRESULT_FROM_WIN32(GetLastError());
     notify->next = notify->shared->sequence;
@@ -283,9 +283,9 @@ HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_n
     notify->ref = 1;
     list_init(&notify->callbacks);
     InitializeCriticalSection(&notify->lock);
-    StringFromGUID2(endpoint, guid, ARRAY_SIZE(guid));
-    swprintf(notify->name, ARRAY_SIZE(notify->name), L"Local\\LiberNT.CoreAudio.VolumeNotify.%s.v1", guid);
-    swprintf(name, ARRAY_SIZE(name), L"%s.Lock", notify->name);
+    StringFromGUID2(endpoint, guid, ARRAYSIZE(guid));
+    swprintf(notify->name, ARRAYSIZE(notify->name), L"Local\\LiberNT.CoreAudio.VolumeNotify.%s.v1", guid);
+    swprintf(name, ARRAYSIZE(name), L"%s.Lock", notify->name);
     notify->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
                                          sizeof(*notify->shared), notify->name);
     if (notify->mapping)

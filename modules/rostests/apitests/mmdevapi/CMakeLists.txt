@@ -1,18 +1,18 @@
 # Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-include_directories(${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi)
+include_directories(${REACTOS_SOURCE_DIR}/dll/win32/audioses)
 
 set_source_files_properties(
     sessionabi.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi/reactos_session.c
+    ${REACTOS_SOURCE_DIR}/dll/win32/audioses/reactos_session.c
     PROPERTIES COMPILE_DEFINITIONS __WINESRC__)
 
 list(APPEND SESSION_SOURCE
     sessionabi.c
     sessionguid.c
     sessionharness.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi/reactos_session.c)
+    ${REACTOS_SOURCE_DIR}/dll/win32/audioses/reactos_session.c)
 
 add_executable(mmdevapi_child mmdevapi_child.c ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_child PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")

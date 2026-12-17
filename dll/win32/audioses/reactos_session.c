@@ -17,11 +17,12 @@
 #include "objbase.h"
 #include "audioclient.h"
 #include "audiopolicy.h"
+#include "endpointvolume.h"
 #include "mmdeviceapi.h"
 
 #include "wine/debug.h"
 
-#include "mmdevapi_private.h"
+#include "backend.h"
 
 #define SESSION_REGISTRY_MAGIC 0x53534152 /* RASS */
 #define SESSION_REGISTRY_VERSION 2
@@ -347,7 +348,7 @@ static void get_persisted_volume_name(const struct shared_audio_session *session
 {
     WCHAR guid[40];
 
-    if (!StringFromGUID2(&session->session_guid, guid, ARRAY_SIZE(guid)))
+    if (!StringFromGUID2(&session->session_guid, guid, ARRAYSIZE(guid)))
         guid[0] = 0;
     lstrcpyW(name, session->endpoint_id);
     lstrcatW(name, L"|");
@@ -411,11 +412,11 @@ static void copy_record_snapshot(const struct shared_audio_session *session,
     for (i = 0; i < REACTOS_AUDIO_SESSION_MAX_CHANNELS; ++i)
         snapshot->channel_volumes[i] = session->channel_volumes[i];
     lstrcpynW(snapshot->process_path, session->process_path,
-             ARRAY_SIZE(snapshot->process_path));
+             ARRAYSIZE(snapshot->process_path));
     lstrcpynW(snapshot->display_name, session->display_name,
-             ARRAY_SIZE(snapshot->display_name));
+             ARRAYSIZE(snapshot->display_name));
     lstrcpynW(snapshot->icon_path, session->icon_path,
-             ARRAY_SIZE(snapshot->icon_path));
+             ARRAYSIZE(snapshot->icon_path));
     snapshot->peak_tick = (DWORD)InterlockedCompareExchange((volatile LONG *)&session->peak_tick, 0, 0);
     {
         LONG bits = InterlockedCompareExchange((volatile LONG *)&session->peak_bits, 0, 0);
@@ -582,11 +583,11 @@ HRESULT reactos_audio_session_register(
         for (i = 0; i < REACTOS_AUDIO_SESSION_MAX_CHANNELS; ++i)
             session->channel_volumes[i] = 1.0f;
         lstrcpynW(session->endpoint_id, endpoint_id,
-                 ARRAY_SIZE(session->endpoint_id));
-        if (!GetModuleFileNameW(NULL, module_path, ARRAY_SIZE(module_path)))
+                 ARRAYSIZE(session->endpoint_id));
+        if (!GetModuleFileNameW(NULL, module_path, ARRAYSIZE(module_path)))
             module_path[0] = 0;
         lstrcpynW(session->process_path, module_path,
-                 ARRAY_SIZE(session->process_path));
+                 ARRAYSIZE(session->process_path));
         load_persisted_volume(session);
         session->generation = 2;
         MemoryBarrier();
@@ -803,10 +804,10 @@ HRESULT reactos_audio_session_set_strings(
     begin_record_update(session);
     if (display_name)
         lstrcpynW(session->display_name, display_name,
-                  ARRAY_SIZE(session->display_name));
+                  ARRAYSIZE(session->display_name));
     if (icon_path)
         lstrcpynW(session->icon_path, icon_path,
-                  ARRAY_SIZE(session->icon_path));
+                  ARRAYSIZE(session->icon_path));
     finish_record_update(session);
     unlock_registry();
     return S_OK;

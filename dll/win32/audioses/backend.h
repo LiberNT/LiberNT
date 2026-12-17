@@ -7,7 +7,23 @@
 
 #pragma once
 
+#include <audiopolicy.h>
+#include <endpointvolume.h>
+
+#define REACTOS_SOFTWARE_VOLUME_MAX_CHANNELS 8
+#define REACTOS_SOFTWARE_VOLUME_MIN_DB -96.0f
+#define REACTOS_SOFTWARE_VOLUME_MAX_DB 0.0f
+#define REACTOS_SOFTWARE_VOLUME_STEP_DB 1.5f
+#define REACTOS_SOFTWARE_VOLUME_DEFAULT_DB 0.0f
+
+/* A volume control for endpoints without one, shared by every process */
 struct reactos_software_volume;
+
+HRESULT reactos_software_volume_open(const GUID *endpoint, struct reactos_software_volume **out);
+void reactos_software_volume_close(struct reactos_software_volume *volume);
+LONG reactos_software_volume_generation(const struct reactos_software_volume *volume);
+HRESULT reactos_software_volume_get(const struct reactos_software_volume *volume, float *levels, UINT count, BOOL *mute);
+HRESULT reactos_software_volume_set(struct reactos_software_volume *volume, const float *levels, UINT count, const BOOL *mute);
 
 /* A device without a volume or mute control gets one in software */
 struct reactos_endpoint_volume_state

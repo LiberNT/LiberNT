@@ -19,9 +19,10 @@
 #include "objbase.h"
 #include "mmdeviceapi.h"
 #include "audiopolicy.h"
+#include "endpointvolume.h"
 #include "wine/debug.h"
 
-#include "mmdevapi_private.h"
+#include "backend.h"
 #include "reactos_capture_engine.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
@@ -64,7 +65,7 @@ static BOOL software_values_valid(const struct software_volume_values *values)
 
     if (values->version != SOFTWARE_VOLUME_VERSION)
         return FALSE;
-    for (i = 0; i < ARRAY_SIZE(values->levels); ++i)
+    for (i = 0; i < ARRAYSIZE(values->levels); ++i)
     {
         if (!(values->levels[i] >= REACTOS_SOFTWARE_VOLUME_MIN_DB && values->levels[i] <= REACTOS_SOFTWARE_VOLUME_MAX_DB))
             return FALSE;
@@ -88,7 +89,7 @@ static void load_software_values(const struct reactos_software_volume *volume, s
     }
     values->version = SOFTWARE_VOLUME_VERSION;
     values->mute = FALSE;
-    for (i = 0; i < ARRAY_SIZE(values->levels); ++i)
+    for (i = 0; i < ARRAYSIZE(values->levels); ++i)
         values->levels[i] = REACTOS_SOFTWARE_VOLUME_DEFAULT_DB;
 }
 
@@ -111,8 +112,8 @@ HRESULT reactos_software_volume_open(const GUID *endpoint, struct reactos_softwa
     *out = NULL;
     if (!(volume = calloc(1, sizeof(*volume))))
         return E_OUTOFMEMORY;
-    StringFromGUID2(endpoint, volume->guid, ARRAY_SIZE(volume->guid));
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.EndpointVolume.%s.v1", volume->guid);
+    StringFromGUID2(endpoint, volume->guid, ARRAYSIZE(volume->guid));
+    swprintf(name, ARRAYSIZE(name), L"Local\\LiberNT.CoreAudio.EndpointVolume.%s.v1", volume->guid);
     volume->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
                                          sizeof(*volume->shared), name);
     lstrcatW(name, L".Lock");

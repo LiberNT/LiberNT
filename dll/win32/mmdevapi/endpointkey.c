@@ -13,7 +13,6 @@
 #include <winbase.h>
 #include <wingdi.h>
 #include <winreg.h>
-#include <winuser.h>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <objbase.h>
@@ -29,7 +28,7 @@ void endpoint_format_id(const struct endpoint *endpoint, WCHAR id[ENDPOINT_ID_LE
 {
     lstrcpyW(id, endpoint->flow == eCapture ? L"{0.0.1.00000000}." : L"{0.0.0.00000000}.");
     StringFromGUID2(&endpoint->guid, id + 17, ENDPOINT_ID_LENGTH - 17);
-    CharLowerW(id + 17);
+    _wcslwr(id + 17);
 }
 
 BOOL endpoint_parse_id(const WCHAR *id, struct endpoint *endpoint)
@@ -50,7 +49,7 @@ static void format_key(const struct endpoint *endpoint, const WCHAR *subkey, WCH
     WCHAR guid[39];
 
     StringFromGUID2(&endpoint->guid, guid, ARRAYSIZE(guid));
-    CharLowerW(guid);
+    _wcslwr(guid);
     _snwprintf(path, MAX_PATH, L"%ls\\%ls\\%ls%ls%ls", ENDPOINTS_KEY, endpoint->flow == eCapture ? L"Capture" : L"Render",
                guid, subkey ? L"\\" : L"", subkey ? subkey : L"");
     path[MAX_PATH - 1] = 0;
