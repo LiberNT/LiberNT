@@ -123,10 +123,10 @@ streamci.dll
 
 [SWENUM_Service_Inst]
 ServiceType    = 1
-StartType      = 0
-ErrorControl   = 3
+StartType      = 3
+ErrorControl   = 1
 ServiceBinary  = %12%\swenum.sys
-LoadOrderGroup = Boot Bus Extender
+LoadOrderGroup = Extended Base
 
 ;-------------------------- PCI-ISA BUS DRIVER --------------------------
 
