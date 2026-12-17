@@ -6280,13 +6280,35 @@ XHCI_AcknowledgeInterrupter(
 
 static
 VOID
+XHCI_WriteEventRingDequeueLocked(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Flags)
+{
+    PXHCI_INTERRUPTER_REGISTER_SET Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
+    ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
+
+    ASSERT(Extension->EventRingDequeueIndex < Extension->EventRingTrbCount);
+    ASSERT(Segment < Extension->ErstEntryCount);
+    ASSERT((Flags & ~XHCI_ERDP_BUSY) == 0);
+
+    Extension->EventRingDequeuePointer =
+        Extension->EventRingPhysical.QuadPart +
+        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow,
+                              (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment | Flags);
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
+                              (ULONG)(Extension->EventRingDequeuePointer >> 32));
+}
+
+static
+VOID
 XHCI_ServiceEventRing(
     _In_ PXHCI_EXTENSION Extension,
     _In_ BOOLEAN AcknowledgeInterrupt,
     _In_ BOOLEAN AllowCallbacks)
 {
     ULONG Processed = 0;
-    PXHCI_INTERRUPTER_REGISTER_SET Interrupter;
     BOOLEAN NotifyRootHub = FALSE;
     BOOLEAN DoRootHubInvalidate = FALSE;
     KIRQL OldIrql;
@@ -6318,7 +6340,9 @@ XHCI_ServiceEventRing(
 
     while (TRUE)
     {
-        PXHCI_TRB EventTrb = &Extension->EventRing[Extension->EventRingDequeueIndex];
+        PXHCI_TRB RingTrb = &Extension->EventRing[Extension->EventRingDequeueIndex];
+        XHCI_TRB Event;
+        PXHCI_TRB EventTrb = &Event;
         ULONG Cycle;
         ULONG TrbType;
 
@@ -6334,12 +6358,13 @@ XHCI_ServiceEventRing(
          * should be allocated with appropriate caching attributes.
          */
         KeMemoryBarrier();
-        Cycle = *(volatile ULONG *)&EventTrb->Control & XHCI_TRB_CYCLE;
+        Cycle = *(volatile ULONG *)&RingTrb->Control & XHCI_TRB_CYCLE;
         KeMemoryBarrier();
 
         if (Cycle != Extension->EventRingCycleState)
             break;
 
+        Event = *RingTrb;
         TrbType = XHCI_GetTrbType(EventTrb);
 
         XHCI_DBG(XHCI_TRACE_EVENTS,
@@ -6451,11 +6476,10 @@ XHCI_ServiceEventRing(
         if (!Frozen)
             KeAcquireSpinLockAtDpcLevel(&Extension->EventRingLock);
         Processed++;
-    }
 
-    Extension->EventRingDequeuePointer =
-        Extension->EventRingPhysical.QuadPart +
-        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+        if (Processed % (XHCI_EVENT_RING_SEGMENT_TRBS / 2) == 0)
+            XHCI_WriteEventRingDequeueLocked(Extension, 0);
+    }
 
     /* Batch root-hub notifications so USBPORT only sees a single
      * invalidate call per DPC, even if several PORT_STATUS_CHANGE
@@ -6475,21 +6499,7 @@ XHCI_ServiceEventRing(
     }
 
     if (Processed || AcknowledgeInterrupt)
-    {
-        ULONG ErdpLow;
-        BOOLEAN SetBusy = (Processed != 0) || AcknowledgeInterrupt;
-        ULONG Segment = Extension->EventRingDequeueIndex / XHCI_EVENT_RING_SEGMENT_TRBS;
-
-        ASSERT(Segment < Extension->ErstEntryCount);
-        Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Segment;
-        if (SetBusy)
-            ErdpLow |= XHCI_ERDP_BUSY;
-
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow, ErdpLow);
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
-                             (ULONG)(Extension->EventRingDequeuePointer >> 32));
-    }
+        XHCI_WriteEventRingDequeueLocked(Extension, XHCI_ERDP_BUSY);
     KeReleaseSpinLock(&Extension->EventRingLock, OldIrql);
 
     ASSERT(PassiveResets.Count == 0 || KeGetCurrentIrql() == PASSIVE_LEVEL);
