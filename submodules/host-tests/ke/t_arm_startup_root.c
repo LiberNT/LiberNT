@@ -78,9 +78,11 @@ static ULONG TrampolineVa;
 #define KiArmSecondaryEntry ((PVOID)(ULONG_PTR)(TrampolineVa + 0x81))
 #define KiArmSecondaryTrampoline ((PVOID)(ULONG_PTR)(TrampolineVa + 1))
 
+static ULONG Prrr = ARM_LOADER_PRRR, Nmrr = ARM_LOADER_NMRR;
+static BOOLEAN RemapAsserts;
 static ULONG KiArmReadCp15(ULONG CRn, ULONG Op1, ULONG CRm, ULONG Op2)
 {
-    if (CRn == 10 && CRm == 2) return Op2 ? ARM_LOADER_NMRR : ARM_LOADER_PRRR;
+    if (CRn == 10 && CRm == 2) return Op2 ? Nmrr : Prrr;
     if (CRn == 3) return ARM_LOADER_DACR;
     if (CRn == 2) return 0;
     (void)Op1;
@@ -140,7 +142,7 @@ static void Run(ULONG RamBase, ULONG Kseg0Base, ULONG TrampolinePa, BOOLEAN Expe
 
     Result = KiArmPrepareStartupBlock(&Block, TrampolinePa);
     CHECK(Result == Expected);
-    CHECK(Asserts == 0);
+    CHECK(RemapAsserts ? Asserts != 0 : Asserts == 0);
     if (!Result || !Expected) return;
 
     CHECK(Block.SystemTtbr0 == (GuestOf(System) | ARM_LOADER_TTBR_ATTRIBUTES));
@@ -171,6 +173,20 @@ int main(void)
     Run(0x90000000UL, 0x90000000UL, 0x90AFFF80UL - 0x80, TRUE);
     Run(0x80000000UL, 0x80000000UL, 0xBBF12000UL, TRUE);
     Run(0x80000000UL, 0x80000000UL, 0xFFF12000UL, FALSE);
+
+    /* NOSn are RAZ without Outer Shareable support, index 6 is IMPLEMENTATION DEFINED (ARM ARM B3-144); Cortex-A9 reads it as 0 */
+    Prrr = ARM_LOADER_PRRR & ~0xFF003000UL;
+    Nmrr = ARM_LOADER_NMRR & ~0x30003000UL;
+    Run(0x80000000UL, 0x80000000UL, 0x80AFFF80UL - 0x80, TRUE);
+
+    /* A remapped index that the memory manager uses is still caught */
+    RemapAsserts = TRUE;
+    Prrr = ARM_LOADER_PRRR ^ 0x3UL;
+    Nmrr = ARM_LOADER_NMRR;
+    Run(0x80000000UL, 0x80000000UL, 0x80AFFF80UL - 0x80, TRUE);
+    Prrr = ARM_LOADER_PRRR;
+    Nmrr = ARM_LOADER_NMRR ^ 0x3UL;
+    Run(0x80000000UL, 0x80000000UL, 0x80AFFF80UL - 0x80, TRUE);
     printf("%s: %u checks, %u failures\n", Failures ? "FAIL" : "PASS", Checks, Failures);
     return Failures != 0;
 }

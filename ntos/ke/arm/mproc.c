@@ -128,8 +128,8 @@ KiArmPrepareStartupBlock(
     Block->Dacr = KiArmReadCp15(3, 0, 0, 0);
     Block->Ttbcr = KiArmReadCp15(2, 0, 0, 2);
     Block->Sctlr = KiArmReadCp15(1, 0, 0, 0);
-    ASSERT(Block->Prrr == ARM_LOADER_PRRR);
-    ASSERT(Block->Nmrr == ARM_LOADER_NMRR);
+    ASSERT((Block->Prrr & ARM_LOADER_PRRR_FIXED_MASK) == (ARM_LOADER_PRRR & ARM_LOADER_PRRR_FIXED_MASK));
+    ASSERT((Block->Nmrr & ARM_LOADER_NMRR_FIXED_MASK) == (ARM_LOADER_NMRR & ARM_LOADER_NMRR_FIXED_MASK));
     ASSERT(Block->Dacr == ARM_LOADER_DACR);
     ASSERT(Block->Ttbcr == 0);
     ASSERT((DirectoryTableBase & (KI_ARM_ROOT_BYTES - 1)) == 0);
