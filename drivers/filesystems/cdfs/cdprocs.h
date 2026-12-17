@@ -1455,19 +1455,7 @@ CdDismountVcb (
 
 #define CdRealDevNeedsVerify( DO)    BooleanFlagOn( (DO)->Flags, DO_VERIFY_VOLUME)
 
-//
-//  BOOLEAN
-//  CdIsRawDevice (
-//      _In_ PIRP_CONTEXT IrpContext,
-//      _In_ NTSTATUS Status
-//      );
-//
-
-#define CdIsRawDevice(IC,S) (           \
-    ((S) == STATUS_DEVICE_NOT_READY) || \
-    ((S) == STATUS_NO_MEDIA_IN_DEVICE)  \
-)
-
+#include "harderr.h"
 
 //
 //  Work queue routines for posting and retrieving an Irp, implemented in
