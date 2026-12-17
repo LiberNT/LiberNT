@@ -36,6 +36,7 @@ list(APPEND SOURCE
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
+    math_except1.c
     math_norm.c
     rand.c
     mbstring_ncopy.c
