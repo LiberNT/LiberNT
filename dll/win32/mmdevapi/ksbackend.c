@@ -4668,7 +4668,6 @@ static void reactos_render_rt_timer_loop(struct reactos_stream *stream)
     }
 }
 
-ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...);
 static void reactos_shared_render_timer_loop(struct reactos_stream *stream)
 {
     HANDLE wait_handles[2] = {stream->stop_event, reactos_shared_render_get_event(stream->shared_render)};
