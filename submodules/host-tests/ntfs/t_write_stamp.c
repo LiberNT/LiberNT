@@ -62,7 +62,7 @@ int main(void)
 
     StampStatus = STATUS_DISK_FULL;
     HOST_CHECK(Write(&Volume, &File, &Object));
-    HOST_CHECK_MSG(Stamps == 1, "the first cached write stamped the times %lu times", Stamps);
+    HOST_CHECK_MSG(Stamps == 1, "the first cached write stamped the times %u times", (unsigned)Stamps);
     HOST_CHECK_MSG(!File.WriteTimesStamped, "a cached write whose time stamp failed counts as stamped");
 
     StampStatus = STATUS_SUCCESS;

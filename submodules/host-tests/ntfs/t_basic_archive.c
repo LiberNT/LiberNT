@@ -90,18 +90,18 @@ int main(void)
 
     ArchiveStatus = STATUS_DISK_FULL;
     Status = SetLastWriteTime(&Volume, &Object);
-    HOST_CHECK_MSG(Status == STATUS_DISK_FULL, "a time change that could not mark the file returned 0x%lx", (ULONG)Status);
+    HOST_CHECK_MSG(Status == STATUS_DISK_FULL, "a time change that could not mark the file returned 0x%x", (unsigned)Status);
     HOST_CHECK(ArchiveMarks == 1);
     HOST_CHECK_MSG(BasicSets == 0, "a time change that failed on its archive mark was still written");
     HOST_CHECK(File.ArchivePending);
-    HOST_CHECK_MSG(File.NotifyFilter == 0, "a time change that failed left notification 0x%lx", File.NotifyFilter);
+    HOST_CHECK_MSG(File.NotifyFilter == 0, "a time change that failed left notification 0x%x", (unsigned)File.NotifyFilter);
     HOST_CHECK(!(Object.Flags & FO_FILE_MODIFIED));
 
     ArchiveStatus = STATUS_SUCCESS;
     Status = SetLastWriteTime(&Volume, &Object);
-    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the time change after the failure returned 0x%lx", (ULONG)Status);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the time change after the failure returned 0x%x", (unsigned)Status);
     HOST_CHECK(ArchiveMarks == 2);
-    HOST_CHECK_MSG(BasicSets == 1, "the time change after the failure was written %lu times", BasicSets);
+    HOST_CHECK_MSG(BasicSets == 1, "the time change after the failure was written %u times", (unsigned)BasicSets);
     HOST_CHECK(!File.ArchivePending);
     HOST_CHECK(File.NotifyFilter & FILE_NOTIFY_CHANGE_LAST_WRITE);
 
