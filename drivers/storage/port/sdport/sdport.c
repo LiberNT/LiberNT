@@ -40,6 +40,7 @@ static VOID NTAPI SdPortCardChangeWorker(_In_ PDEVICE_OBJECT DeviceObject, _In_o
 
 static VOID SdPortCleanupDevice(_In_ PSDPORT_FDO_EXTENSION FdoExtension);
 static NTSTATUS SdPortInitializeSlots(_In_ PSDPORT_FDO_EXTENSION FdoExtension);
+static VOID SdPortCloseFailedController(_In_ PSDPORT_FDO_EXTENSION FdoExtension);
 
 /* FUNCTIONS ******************************************************************/
 
@@ -647,6 +648,7 @@ SdPortPnpStartDevice(
     PCM_RESOURCE_LIST AllocatedResources;
     PCM_RESOURCE_LIST TranslatedResources;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    BOOLEAN Reopened = FALSE;
     ULONG Index;
     NTSTATUS Status;
 
@@ -746,6 +748,7 @@ SdPortPnpStartDevice(
     {
         ExReInitializeRundownProtection(&FdoExtension->MiniportRundown);
         InterlockedExchange(&FdoExtension->PowerUpFailed, 0);
+        Reopened = TRUE;
     }
 
     /* Call the miniport Initialize callback */
@@ -805,6 +808,8 @@ SdPortPnpStartDevice(
     return Status;
 
 Cleanup:
+    if (Reopened)
+        SdPortCloseFailedController(FdoExtension);
     SdPortCleanupDevice(FdoExtension);
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -1443,7 +1448,7 @@ SdPortCompleteSlotRequest(
 
         Routine(FdoExtension, Request, Ctx);
 
-        /* A request that can no longer be issued stays active for SdPortFailPowerUp */
+        /* A request that can no longer be issued stays active for SdPortCloseFailedController */
         if (Next != NULL && ExAcquireRundownProtection(&FdoExtension->MiniportRundown))
         {
             SlotExtension->CurrentRequest = Next;
@@ -1824,14 +1829,13 @@ SdPortCardChangeWorker(
  * @brief Close a controller whose context could not be restored.
  *
  * Keeps the interrupt and every request away from the miniport until PnP starts
- * the controller again, completes the requests it still holds, and reports the
- * failure to PnP.
+ * the controller again, and completes the requests it still holds.
  *
  * @param[in] FdoExtension  Pointer to the FDO device extension.
  */
 static
 VOID
-SdPortFailPowerUp(
+SdPortCloseFailedController(
     _In_ PSDPORT_FDO_EXTENSION FdoExtension)
 {
     KIRQL OldIrql = PASSIVE_LEVEL;
@@ -1888,8 +1892,6 @@ SdPortFailPowerUp(
             Request->CompletionRoutine(FdoExtension, Request, Request->CompletionContext);
         }
     }
-
-    IoInvalidateDeviceState(FdoExtension->PhysicalDeviceObject);
 }
 
 /**
@@ -1962,7 +1964,8 @@ SdPortDispatchPower(
                     if (!NT_SUCCESS(RestoreStatus))
                     {
                         DPRINT1("SdPortDispatchPower: RestoreContext failed 0x%08lx\n", RestoreStatus);
-                        SdPortFailPowerUp(FdoExtension);
+                        SdPortCloseFailedController(FdoExtension);
+                        IoInvalidateDeviceState(FdoExtension->PhysicalDeviceObject);
                     }
                 }
 

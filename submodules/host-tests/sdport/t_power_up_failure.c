@@ -18,7 +18,7 @@ static PDEVICE_OBJECT Fdo;
 static PSDPORT_FDO_EXTENSION Extension;
 static PKSERVICE_ROUTINE Service;
 static PVOID ServiceContext;
-static NTSTATUS LowerStatus, RestoreStatus, IssueStatus, SenderStatus;
+static NTSTATUS LowerStatus, RestoreStatus, IssueStatus, SenderStatus, InitializeStatus, ConnectStatus, SlotStatus;
 static ULONG Issued, Restores, Saves, Interrupts, MiniportCalls, Invalidations, Completions, RequestsCompleted;
 static BOOLEAN PublishedAtCompletion;
 static pthread_mutex_t BatonLock = PTHREAD_MUTEX_INITIALIZER;
@@ -75,6 +75,8 @@ NTSTATUS NTAPI IoConnectInterrupt(PKINTERRUPT *InterruptObject, PKSERVICE_ROUTIN
 {
     static UCHAR Object;
 
+    if (!NT_SUCCESS(ConnectStatus))
+        return ConnectStatus;
     *InterruptObject = (PKINTERRUPT)&Object;
     Service = ServiceRoutine;
     ServiceContext = Context;
@@ -89,7 +91,13 @@ NTSTATUS SdPortInitializeCard(PSDPORT_FDO_EXTENSION FdoExtension, PSDPORT_SLOT_E
 
 static NTSTATUS Initialize(PVOID Context, PHYSICAL_ADDRESS PhysicalBase, PVOID VirtualBase, ULONG Length, BOOLEAN CrashdumpMode)
 {
-    return STATUS_SUCCESS;
+    return InitializeStatus;
+}
+
+static NTSTATUS GetSlotCount(PVOID Context, PUCHAR SlotCount)
+{
+    *SlotCount = 1;
+    return SlotStatus;
 }
 
 static NTSTATUS SaveContext(PVOID Context)
@@ -226,6 +234,7 @@ static VOID NewController(VOID)
     Pdo.StackSize = 1;
     BusDriver.MajorFunction[IRP_MJ_POWER] = BusDriver.MajorFunction[IRP_MJ_PNP] = BusDispatch;
     SdPortMiniportInitData.Initialize = Initialize;
+    SdPortMiniportInitData.GetSlotCount = GetSlotCount;
     SdPortMiniportInitData.Interrupt = Interrupt;
     SdPortMiniportInitData.IssueRequest = IssueRequest;
     SdPortMiniportInitData.IssueBusOperation = IssueBusOperation;
@@ -233,7 +242,7 @@ static VOID NewController(VOID)
     SdPortMiniportInitData.SaveContext = SaveContext;
     SdPortMiniportInitData.RestoreContext = RestoreContext;
     SdPortMiniportInitData.PrivateExtensionSize = 16;
-    LowerStatus = RestoreStatus = IssueStatus = STATUS_SUCCESS;
+    LowerStatus = RestoreStatus = IssueStatus = InitializeStatus = ConnectStatus = SlotStatus = STATUS_SUCCESS;
     Issued = RequestsCompleted = 0;
     HOST_CHECK(SdPortAddDevice(&SdDriver, &Pdo) == STATUS_SUCCESS);
     Fdo = Pdo.AttachedDevice;
@@ -253,6 +262,8 @@ static BOOLEAN InterruptFires(VOID)
     KIRQL OldIrql;
     BOOLEAN Handled;
 
+    if (!Service)
+        return FALSE;
     KeRaiseIrql(9, &OldIrql);
     Handled = Service((PKINTERRUPT)&Service, ServiceContext);
     KeLowerIrql(DISPATCH_LEVEL);
@@ -264,8 +275,8 @@ static BOOLEAN InterruptFires(VOID)
 /* What a controller in use does, when it works and when it has failed */
 static VOID CheckUse(const char *Name, BOOLEAN Works)
 {
-    static SDPORT_REQUEST Queued[8];
-    static NTSTATUS Results[8];
+    static SDPORT_REQUEST Queued[16];
+    static NTSTATUS Results[16];
     static ULONG Uses;
     PNTSTATUS Result = &Results[Uses];
     SDPORT_REQUEST Request;
@@ -311,6 +322,31 @@ static VOID *Sender(void *Context)
     pthread_cond_broadcast(&BatonPassed);
     pthread_mutex_unlock(&BatonLock);
     return NULL;
+}
+
+/* The restart of a failed controller fails as well; a later one works */
+static VOID TestFailedRestart(const char *Name, PNTSTATUS Stage)
+{
+    PIRP Irp;
+
+    NewController();
+    SetPower(PowerDeviceD3);
+    RestoreStatus = STATUS_UNSUCCESSFUL;
+    SetPower(PowerDeviceD0);
+    RestoreStatus = STATUS_SUCCESS;
+    Irp = NewIrp(IRP_MJ_PNP, IRP_MN_STOP_DEVICE);
+    HOST_CHECK(SdPortDispatchPnp(Fdo, Irp) == STATUS_SUCCESS);
+    free(Irp);
+    HOST_CHECK_MSG(IsFailed(), "%s: stopping the controller lost the failure", Name);
+
+    *Stage = STATUS_DEVICE_HARDWARE_ERROR;
+    HOST_CHECK(StartController() == STATUS_DEVICE_HARDWARE_ERROR);
+    HOST_CHECK_MSG(IsFailed(), "%s: a failed restart lost the failure", Name);
+    CheckUse(Name, FALSE);
+
+    *Stage = STATUS_SUCCESS;
+    HOST_CHECK(StartController() == STATUS_SUCCESS && !IsFailed());
+    CheckUse(Name, TRUE);
 }
 
 /* A command waits for its interrupt when the power-up fails */
@@ -387,6 +423,9 @@ int main(void)
     HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS && Saves == 1);
     HOST_CHECK(SetPower(PowerDeviceD0) == STATUS_SUCCESS && Restores == 1 && !IsFailed());
 
+    TestFailedRestart("the miniport cannot be initialized", &InitializeStatus);
+    TestFailedRestart("the interrupt cannot be connected", &ConnectStatus);
+    TestFailedRestart("the slots cannot be set up", &SlotStatus);
     TestWaitingCommand();
     return HOST_CHECK_DONE();
 }
