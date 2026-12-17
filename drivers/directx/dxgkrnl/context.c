@@ -498,6 +498,8 @@ DxgkDeviceSetExecutionState(
     DxgkDeviceWorkCoreTransitionTerminal(&Device->WorkLedger, &Device->ExecutionState, ExecutionState);
     if (ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED)
         DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    else if (ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG)
+        DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)

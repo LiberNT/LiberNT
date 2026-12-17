@@ -3251,6 +3251,47 @@ DxgkpSyncObjectPublishRetiredFence(
 
 VOID
 NTAPI
+DxgkTdrResetDeviceSynchronizationObjects(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    PLIST_ENTRY SyncLink;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+
+    ExAcquireFastMutex(&Device->DeviceMutex);
+    for (SyncLink = Device->SyncObjListHead.Flink; SyncLink != &Device->SyncObjListHead; SyncLink = SyncLink->Flink)
+    {
+        PDXGKRNL_SYNC_OBJECT SyncObj = CONTAINING_RECORD(SyncLink, DXGKRNL_SYNC_OBJECT, DeviceSyncObjListEntry);
+        PDXGKRNL_SYNC_OBJECT State = DxgkpSyncResolveShared(SyncObj);
+
+        ASSERT(State != NULL);
+        ASSERT(SyncObj->Device == Device);
+        InterlockedExchange(&SyncObj->TdrAffected, 1);
+        InterlockedExchange(&State->TdrAffected, 1);
+        if (State->MonitoredValueKernelVa != NULL && !State->Flags.NoSignal && !State->Flags.NoSignalMaxValueOnTdr)
+        {
+            (VOID)DxgkpSyncObjectPublishRetiredFence(State, (UINT64)-1);
+        }
+        else
+        {
+            KeSetEvent(&State->CpuEvent, IO_NO_INCREMENT, FALSE);
+            if (SyncObj->PublicType == D3DDDI_CPU_NOTIFICATION &&
+                SyncObj->CpuNotificationEvent != NULL
+#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+                && !SyncObj->Flags.SignalByKmd
+#endif
+                )
+                KeSetEvent(SyncObj->CpuNotificationEvent, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
+    ExReleaseFastMutex(&Device->DeviceMutex);
+    DxgkContextOrderWakeDevice(Device);
+}
+
+VOID
+NTAPI
 DxgkTdrResetAdapterSynchronizationObjects(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -3264,38 +3305,9 @@ DxgkTdrResetAdapterSynchronizationObjects(
     for (DeviceLink = Adapter->DeviceListHead.Flink; DeviceLink != &Adapter->DeviceListHead; DeviceLink = DeviceLink->Flink)
     {
         PDXGKRNL_DEVICE Device = CONTAINING_RECORD(DeviceLink, DXGKRNL_DEVICE, DeviceListEntry);
-        PLIST_ENTRY SyncLink;
 
         DxgkDeviceSetExecutionState(Device, D3DKMT_DEVICEEXECUTION_RESET);
-        ExAcquireFastMutex(&Device->DeviceMutex);
-        for (SyncLink = Device->SyncObjListHead.Flink; SyncLink != &Device->SyncObjListHead; SyncLink = SyncLink->Flink)
-        {
-            PDXGKRNL_SYNC_OBJECT SyncObj = CONTAINING_RECORD(SyncLink, DXGKRNL_SYNC_OBJECT, DeviceSyncObjListEntry);
-            PDXGKRNL_SYNC_OBJECT State = DxgkpSyncResolveShared(SyncObj);
-
-            ASSERT(State != NULL);
-            ASSERT(SyncObj->Device == Device);
-            InterlockedExchange(&SyncObj->TdrAffected, 1);
-            InterlockedExchange(&State->TdrAffected, 1);
-            if (State->MonitoredValueKernelVa != NULL && !State->Flags.NoSignal && !State->Flags.NoSignalMaxValueOnTdr)
-            {
-                (VOID)DxgkpSyncObjectPublishRetiredFence(State, (UINT64)-1);
-            }
-            else
-            {
-                KeSetEvent(&State->CpuEvent, IO_NO_INCREMENT, FALSE);
-                if (SyncObj->PublicType == D3DDDI_CPU_NOTIFICATION &&
-                    SyncObj->CpuNotificationEvent != NULL
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
-                    && !SyncObj->Flags.SignalByKmd
-#endif
-                    )
-                    KeSetEvent(SyncObj->CpuNotificationEvent, IO_NO_INCREMENT, FALSE);
-            }
-        }
-        DxgkSyncObjectCancelDeviceWaits(Device, STATUS_DEVICE_REMOVED, TRUE);
-        ExReleaseFastMutex(&Device->DeviceMutex);
-        DxgkContextOrderWakeDevice(Device);
+        DxgkTdrResetDeviceSynchronizationObjects(Device);
     }
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
 }
