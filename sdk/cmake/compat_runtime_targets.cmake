@@ -185,6 +185,7 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lntcmd
     lnttheme
     loadperf
     logoncli
