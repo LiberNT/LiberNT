@@ -261,21 +261,18 @@ NtUserNotifyWinEvent(
    UserEnterExclusive();
 
    /* Validate input */
-   if (hWnd && (hWnd != INVALID_HANDLE_VALUE))
+   Window = UserGetWindowObject(hWnd);
+   if (!Window)
    {
-     Window = UserGetWindowObject(hWnd);
-     if (!Window)
-     {
-       UserLeave();
-       return;
-     }
+     UserLeave();
+     return;
    }
 
    if (gpsi->dwInstalledEventHooks & GetMaskFromEvent(Event))
    {
-      if (Window) UserRefObjectCo(Window, &Ref);
+      UserRefObjectCo(Window, &Ref);
       IntNotifyWinEvent( Event, Window, idObject, idChild, WEF_SETBYWNDPTI);
-      if (Window) UserDerefObjectCo(Window);
+      UserDerefObjectCo(Window);
    }
    UserLeave();
 }
