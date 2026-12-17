@@ -1454,6 +1454,7 @@ QueryVolumeName(IN HANDLE RootDirectory,
 
     if (!NT_SUCCESS(Status))
     {
+        FreePool(FileNameInfo);
         return Status;
     }
 
@@ -1463,6 +1464,7 @@ QueryVolumeName(IN HANDLE RootDirectory,
     VolumeName->Buffer = AllocatePool(VolumeName->MaximumLength);
     if (!VolumeName->Buffer)
     {
+        FreePool(FileNameInfo);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 

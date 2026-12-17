@@ -2354,6 +2354,16 @@ NTSTATUS WINAPI wow64_NtUserDisableThreadIme( UINT *args )
     return NtUserDisableThreadIme( thread_id );
 }
 
+NTSTATUS WINAPI wow64_NtUserHandleDelegatedInput( UINT *args )
+{
+    const MSG32 *msg32 = get_ptr( &args );
+    UINT action = get_ulong( &args );
+    MSG msg;
+
+    /* A bad pointer is the kernel's to judge, after the thread */
+    return NtUserHandleDelegatedInput( (ULONG_PTR)msg32 < 0x10000 ? NULL : msg_32to64( &msg, msg32 ), action );
+}
+
 NTSTATUS WINAPI wow64_NtUserDispatchMessage( UINT *args )
 {
     const MSG32 *msg32 = get_ptr( &args );
@@ -3269,6 +3279,66 @@ NTSTATUS WINAPI wow64_NtUserGetPointerDeviceRects( UINT *args )
     RECT *display_rect = get_ptr( &args );
 
     return NtUserGetPointerDeviceRects( device, device_rect, display_rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerInputTransform( UINT *args )
+{
+    UINT32 id = get_ulong( &args );
+    UINT32 count = get_ulong( &args );
+    INPUT_TRANSFORM *transform = get_ptr( &args );
+
+    return NtUserGetPointerInputTransform( id, count, transform );
+}
+
+NTSTATUS WINAPI wow64_NtUserDrainThreadCoreMessagingCompletions2( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    void *context = get_ptr( &args );
+    DWORD count = get_ulong( &args );
+
+    return NtUserDrainThreadCoreMessagingCompletions2( hwnd, context, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserDelegateInput( UINT *args )
+{
+    DWORD thread = get_ulong( &args );
+    void *callback = get_ptr( &args );
+    void *context = get_ptr( &args );
+    HWND hwnd = get_handle( &args );
+    UINT flags = get_ulong( &args );
+    ULONG reserved = get_ulong( &args );
+
+    return NtUserDelegateInput( thread, callback, context, hwnd, flags, reserved );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp2( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD *reserved = get_ptr( &args );
+
+    return HandleToUlong( NtUserInitThreadCoreMessagingIocp2( hwnd, reserved ));
+}
+
+NTSTATUS WINAPI wow64_NtUserScheduleDispatchNotification( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    LPARAM lparam = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+    DWORD reserved = get_ulong( &args );
+    DWORD type = get_ulong( &args );
+
+    return NtUserScheduleDispatchNotification( hwnd, lparam, flags, reserved, type );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetRawPointerDeviceData( UINT *args )
+{
+    UINT id = get_ulong( &args );
+    UINT history = get_ulong( &args );
+    UINT count = get_ulong( &args );
+    POINTER_DEVICE_PROPERTY *properties = get_ptr( &args );
+    LONG *values = get_ptr( &args );
+
+    return NtUserGetRawPointerDeviceData( id, history, count, properties, values );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetPriorityClipboardFormat( UINT *args )
@@ -4931,13 +5001,6 @@ NTSTATUS WINAPI wow64_NtUserReplyMessage( UINT *args )
     LRESULT result = get_ulong( &args );
 
     return NtUserReplyMessage( result );
-}
-
-NTSTATUS WINAPI wow64_NtUserScheduleDispatchNotification( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-
-    return NtUserScheduleDispatchNotification( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserScrollDC( UINT *args )

@@ -451,7 +451,10 @@ SysAudioHandleProperty(
             }
 
             Entry = GetListEntry(DeviceExtension, *Index);
-            ASSERT(Entry != NULL);
+            if (!Entry)
+            {
+                return SetIrpIoStatus(Irp, STATUS_INVALID_PARAMETER, 0);
+            }
 
             BytesReturned = Entry->DeviceName.Length + sizeof(WCHAR);
             if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < BytesReturned)
@@ -490,7 +493,10 @@ SysAudioHandleProperty(
                 return SetIrpIoStatus(Irp, STATUS_INVALID_PARAMETER, 0);
             }
             Entry = GetListEntry(DeviceExtension, *Index);
-            ASSERT(Entry != NULL);
+            if (!Entry)
+            {
+                return SetIrpIoStatus(Irp, STATUS_INVALID_PARAMETER, 0);
+            }
 
             PropertyRequest.Set = KSPROPSETID_General;
             PropertyRequest.Id = KSPROPERTY_GENERAL_COMPONENTID;

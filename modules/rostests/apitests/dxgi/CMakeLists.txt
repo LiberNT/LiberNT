@@ -31,6 +31,7 @@ add_executable(dxgi_apitest
     gpu_priority.cpp
     kmt_outputdupl.cpp
     offer_resources.cpp
+    output_desc.cpp
     output_rules.cpp
     feature_support.cpp
     share_rules.cpp
@@ -58,6 +59,7 @@ add_executable(dxgi_apitest
     tearing_present.cpp
     factory_media.cpp
     detached_output.cpp
+    duplicated_outputs.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

@@ -88,18 +88,13 @@ MiWriteWatchRelease(
 }
 
 VOID
-MiWriteWatchNoteWriteLocked(
-    _Inout_ PMI_ADDRESS_SPACE Space,
+MiWriteWatchMarkLocked(
+    _Inout_ PMI_VAD Vad,
     _In_ ULONG64 VirtualAddress)
 {
     ULONG64 Page;
-    PMI_VAD Vad;
 
-    if (!Space->HasWriteWatch)
-        return;
-
-    Vad = MiVadLocate(Space, VirtualAddress);
-    if (Vad != NULL && Vad->WriteWatchBits != NULL)
+    if (Vad->WriteWatchBits != NULL)
     {
         MiAssertWriteWatchVad(Vad);
         MI_ASSERT(MI_PAGE_ALIGN_DOWN(VirtualAddress) >= MI_VAD_START(Vad) &&
@@ -107,6 +102,22 @@ MiWriteWatchNoteWriteLocked(
         Page = (MI_PAGE_ALIGN_DOWN(VirtualAddress) - Vad->WriteWatchBase) >> PAGE_SHIFT;
         MI_ATOMIC_OR8(&Vad->WriteWatchBits[Page / 8], 1u << (Page % 8));
     }
+}
+
+VOID
+MiWriteWatchNoteWriteLocked(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 VirtualAddress)
+{
+    PMI_VAD Vad;
+
+    if (!Space->HasWriteWatch)
+        return;
+
+    MiResetNoteWriteLocked(Space, VirtualAddress);
+    Vad = MiVadLocate(Space, VirtualAddress);
+    if (Vad != NULL)
+        MiWriteWatchMarkLocked(Vad, VirtualAddress);
 }
 
 VOID

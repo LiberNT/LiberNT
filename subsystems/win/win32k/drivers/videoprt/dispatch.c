@@ -1849,8 +1849,8 @@ IntVideoPortDispatchPower(
                 case IRP_MN_SET_POWER:
                     if (!VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
                     {
-                        Status = STATUS_INVALID_PARAMETER;
-                        ForwardIrp = FALSE;
+                        WARN_(VIDEOPRT, "IntVideoPortDispatchPower: device power state %d has no video power state\n",
+                              IrpSp->Parameters.Power.State.DeviceState);
                         break;
                     }
 
@@ -1867,13 +1867,10 @@ IntVideoPortDispatchPower(
                                                                DISPLAY_ADAPTER_HW_ID,
                                                                TRUE,
                                                                &PowerRequest);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                ForwardIrp = FALSE;
-                                break;
-                            }
-
-                            DeviceExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                            if (NT_SUCCESS(Status))
+                                DeviceExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                            else
+                                WARN_(VIDEOPRT, "IntVideoPortDispatchPower: HwSetPowerState failed: 0x%lx\n", Status);
                         }
                         else
                         {
@@ -1885,6 +1882,7 @@ IntVideoPortDispatchPower(
                     }
 
                     PoSetPowerState(DeviceObject, DevicePowerState, IrpSp->Parameters.Power.State);
+                    Status = STATUS_SUCCESS;
                     break;
 
                 default:
@@ -1894,7 +1892,7 @@ IntVideoPortDispatchPower(
 
         PoStartNextPowerIrp(Irp);
 
-        if (!NT_SUCCESS(Status) || !ForwardIrp || DeviceExtension->NextDeviceObject == NULL)
+        if (!ForwardIrp || DeviceExtension->NextDeviceObject == NULL)
         {
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -1937,8 +1935,13 @@ IntVideoPortDispatchPower(
                 break;
 
             case IRP_MN_SET_POWER:
-                if (IrpSp->Parameters.Power.Type != DevicePowerState ||
-                    !VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
+                if (IrpSp->Parameters.Power.Type != DevicePowerState)
+                {
+                    Status = STATUS_SUCCESS;
+                    break;
+                }
+
+                if (!VpTranslateDevicePowerState(IrpSp->Parameters.Power.State.DeviceState, &TargetState))
                 {
                     Status = STATUS_INVALID_PARAMETER;
                     break;
@@ -1962,6 +1965,12 @@ IntVideoPortDispatchPower(
                     {
                         ChildExtension->CurrentPowerState = PowerRequest.PowerState;
                         ChildExtension->DpmsVersion = PowerRequest.DPMSVersion;
+                    }
+                    else
+                    {
+                        WARN_(VIDEOPRT, "IntVideoPortDispatchPower: HwSetPowerState failed for child %lu: 0x%lx\n",
+                              ChildExtension->ChildId, Status);
+                        Status = STATUS_SUCCESS;
                     }
                 }
                 else

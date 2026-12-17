@@ -151,15 +151,19 @@ TestFlatLighting(void)
 static BOOL
 WindowIsOnVirtio3d(HDC hdc)
 {
-    D3DKMT_OPENADAPTERFROMHDC Open;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+    MONITORINFOEXW Monitor;
     D3DKMT_QUERYADAPTERINFO Query;
     D3DKMT_QUERY_DEVICE_IDS Ids;
     D3DKMT_CLOSEADAPTER Close;
     BOOL Virtio = FALSE;
 
     memset(&Open, 0, sizeof(Open));
-    Open.hDc = hdc;
-    if (!NT_SUCCESS(D3DKMTOpenAdapterFromHdc(&Open)) || Open.hAdapter == 0)
+    Monitor.cbSize = sizeof(Monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(WindowFromDC(hdc), MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&Monitor))
+        return FALSE;
+    lstrcpynW(Open.DeviceName, Monitor.szDevice, ARRAYSIZE(Open.DeviceName));
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromGdiDisplayName(&Open)) || Open.hAdapter == 0)
         return FALSE;
     memset(&Ids, 0, sizeof(Ids));
     memset(&Query, 0, sizeof(Query));

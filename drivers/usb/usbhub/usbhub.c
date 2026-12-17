@@ -1567,10 +1567,21 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
         RtlZeroMemory(HubDescriptor, NumberOfBytes);
     }
 
+    if (!NT_SUCCESS(Status))
+    {
+        goto ErrorExit;
+    }
+
     NumberPorts = HubDescriptor->bNumberOfPorts;
 
     if (HubExtension->PortData)
     {
+        if (NumberPorts != HubExtension->PortDataCount)
+        {
+            Status = STATUS_DEVICE_DATA_ERROR;
+            goto ErrorExit;
+        }
+
         PortData = HubExtension->PortData;
 
         for (ix = 0; ix < NumberPorts; ix++)
@@ -1632,6 +1643,7 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
     HubExtension->HubDescriptor = HubDescriptor;
 
     HubExtension->PortData = PortData;
+    HubExtension->PortDataCount = NumberPorts;
 
     if (ExtendedHubInfo)
     {

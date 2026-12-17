@@ -1561,7 +1561,7 @@ Return Value:
                             *FileNameDos = TRUE;
                         }
 
-                        SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
 
                         break;
                     }
@@ -1585,7 +1585,7 @@ Return Value:
                             *FileNameDos = TRUE;
                         }
 
-                        SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
 
                         break;
                     }

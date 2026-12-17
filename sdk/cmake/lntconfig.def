@@ -443,17 +443,6 @@ config VALIDATE_COMPAT_BINARIES
 
 endmenu
 
-menu "Desktop and applications"
-
-config ENABLE_ROSAPPS
-    prompt "Extra applications (rosapps)"
-    type bool
-    default n
-    help
-      Build the optional applications from modules/rosapps.
-
-endmenu
-
 menu "Submodules"
 
 config ENABLE_FFMPEG
@@ -497,6 +486,17 @@ config RDPSERVER_FROM_SOURCE
     help
       Instead of the release payload, build OpenSSL and FreeRDP from the
       openssl and freerdp source feeds.
+
+config ENABLE_WINUI
+    prompt "WinUI 3 source (not built yet)"
+    type bool
+    default n
+    depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
+    help
+      Check out the WinUI 3 source into submodules/winui, about 900 MB.
+      Nothing is built from it yet: WinUI needs the Windows App SDK
+      compositor, input and messaging libraries, which Microsoft only
+      publishes as binaries.
 
 endmenu
 
