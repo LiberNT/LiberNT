@@ -843,6 +843,8 @@ KeStartAllProcessors(
                     APInfo = NULL;
                     KernelStack = NULL;
                     DPCStack = NULL;
+                    InterruptStack = NULL;
+                    PanicStack = NULL;
                     break;
                 }
             }
