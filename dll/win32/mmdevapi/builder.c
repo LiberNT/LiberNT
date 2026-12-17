@@ -46,17 +46,17 @@ static const struct
 } categories[] =
 {
     { { STATIC_KSNODETYPE_SPEAKER }, Speakers, L"Speakers" },
-    { { STATIC_KSNODETYPE_DESKTOP_SPEAKER }, Speakers, L"Speakers" },
+    { { STATIC_KSNODETYPE_DESKTOP_SPEAKER }, Speakers, L"Desktop Speaker" },
     { { STATIC_KSNODETYPE_HEADPHONES }, Headphones, L"Headphones" },
     { { STATIC_KSNODETYPE_MICROPHONE }, Microphone, L"Microphone" },
-    { { STATIC_KSNODETYPE_DESKTOP_MICROPHONE }, Microphone, L"Microphone" },
+    { { STATIC_KSNODETYPE_DESKTOP_MICROPHONE }, Microphone, L"Desktop Microphone" },
     { { STATIC_KSNODETYPE_MICROPHONE_ARRAY }, Microphone, L"Microphone Array" },
     { { STATIC_KSNODETYPE_HANDSET }, Handset, L"Handset" },
     { { STATIC_KSNODETYPE_LINE_CONNECTOR }, LineLevel, L"Line" },
-    { { STATIC_KSNODETYPE_ANALOG_CONNECTOR }, LineLevel, L"Line" },
+    { { STATIC_KSNODETYPE_ANALOG_CONNECTOR }, LineLevel, L"Analog Connector" },
     { { STATIC_KSNODETYPE_SPDIF_INTERFACE }, SPDIF, L"SPDIF Interface" },
-    { { 0xd1b9cc2a, 0xf519, 0x417f, { 0x91, 0xc9, 0x55, 0xfa, 0x65, 0x48, 0x10, 0x01 } }, DigitalAudioDisplayDevice, L"HDMI Output" },
-    { { 0xe47e4031, 0x3ea6, 0x418d, { 0x8f, 0x9b, 0xb7, 0x38, 0x43, 0xcc, 0xba, 0x97 } }, DigitalAudioDisplayDevice, L"DisplayPort Output" },
+    { { 0xd1b9cc2a, 0xf519, 0x417f, { 0x91, 0xc9, 0x55, 0xfa, 0x65, 0x48, 0x10, 0x01 } }, DigitalAudioDisplayDevice, L"Digital Audio (HDMI)" },
+    { { 0xe47e4031, 0x3ea6, 0x418d, { 0x8f, 0x9b, 0xb7, 0x38, 0x43, 0xcc, 0xba, 0x97 } }, DigitalAudioDisplayDevice, L"Digital Audio (DisplayPort)" },
     { { STATIC_KSNODETYPE_DIGITAL_AUDIO_INTERFACE }, UnknownDigitalPassthrough, L"Digital Audio Interface" },
 };
 
