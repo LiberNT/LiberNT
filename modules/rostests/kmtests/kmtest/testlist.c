@@ -104,6 +104,7 @@ KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
 KMT_TESTFUNC Test_BatteryClassNotify;
+KMT_TESTFUNC Test_KsBda;
 KMT_TESTFUNC Test_KsPinInstances;
 KMT_TESTFUNC Test_KsPinKeepsFilter;
 KMT_TESTFUNC Test_XpdmVersion;
@@ -253,6 +254,7 @@ const KMT_TEST TestList[] =
     { "PoRequestPowerIrpIrql",         Test_PoRequestPowerIrpIrql },
     { "IoDeviceNumaNode",              Test_IoDeviceNumaNode },
     { "BatteryClassNotify",           Test_BatteryClassNotify },
+    { "KsBda",                        Test_KsBda },
     { "KsPinInstances",               Test_KsPinInstances },
     { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
     { "XpdmVersion",                  Test_XpdmVersion },
