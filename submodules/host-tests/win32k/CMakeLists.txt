@@ -8,3 +8,4 @@ host_c_test(NAME win32k.desktop_open_trace SOURCE t_desktop_open_trace.c COMPONE
 host_c_test(NAME win32k.display_settings_type SOURCE t_display_settings_type.c COMPONENT win32k)
 host_c_test(NAME win32k.boot_display_window SOURCE t_boot_display_window.c COMPONENT win32k)
 host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
+host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)

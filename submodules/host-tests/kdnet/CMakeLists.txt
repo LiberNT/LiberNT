@@ -4,3 +4,6 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME kdnet.share SOURCE t_kdshare.c COMPONENT kdnet)
+host_c_test(NAME kdnet.crash_relay SOURCE t_crash_relay.c COMPONENT kdnet)
+host_c_test(NAME kdnet.adapter_change SOURCE t_adapter_change.c COMPONENT kdnet)
+host_c_test(NAME kdnet.usb_takeover SOURCE t_usb_takeover.c COMPONENT kd_usbnet)
