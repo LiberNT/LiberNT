@@ -152,6 +152,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/KsAvFactory.c
     ks/KsAvObject.c
     ks/KsAvPin.c
+    ks/KsAvService.c
     ks/KsBag.c
     ks/KsBusNotify.c
     ks/KsClock.c
