@@ -242,7 +242,8 @@ static BOOL NotificationEvent(HANDLE Pin, ULONG Id, HANDLE Event)
 static BOOL StartWithEvent(HANDLE Pin, HANDLE Event)
 {
     KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION Property;
-    KSRTAUDIO_BUFFER Buffer;
+    KSRTAUDIO_BUFFER Buffer = { 0 };
+    ULONG i;
 
     ZeroMemory(&Property, sizeof(Property));
     Property.Property.Set = PropsetRtAudio;
@@ -251,6 +252,9 @@ static BOOL StartWithEvent(HANDLE Pin, HANDLE Event)
     Property.RequestedBufferSize = 2 * 480 * 4;
     Property.NotificationCount = 2;
     ok(PinIoctl(Pin, &Property, sizeof(Property), &Buffer, sizeof(Buffer), NULL), "buffer error %lu\n", GetLastError());
+    /* Something faint that a recording can tell from silence */
+    for (i = 0; i < Buffer.ActualBufferSize / sizeof(SHORT); i++)
+        ((SHORT *)Buffer.BufferAddress)[i] = i & 64 ? 64 : -64;
     ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT, Event), "register error %lu\n", GetLastError());
     ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
     ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
@@ -342,6 +346,85 @@ static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId, KSPIN_DATAFLOW Data
     CloseHandle(Closed);
 }
 
+/* The topology filter behind the bridge pin, and its mute node */
+static HANDLE OpenMute(HANDLE Filter, ULONG BridgeId, PULONG Node)
+{
+    static const GUID PropsetTopology = { STATIC_KSPROPSETID_Topology }, MuteType = { STATIC_KSNODETYPE_MUTE };
+    BYTE Buffer[sizeof(KSPIN_PHYSICALCONNECTION) + 512 * sizeof(WCHAR)];
+    PKSPIN_PHYSICALCONNECTION Connection = (PKSPIN_PHYSICALCONNECTION)Buffer;
+    struct { KSMULTIPLE_ITEM Header; GUID Types[16]; } Nodes;
+    KSPROPERTY Property = { 0 };
+    HANDLE Topology;
+
+    ZeroMemory(Buffer, sizeof(Buffer));
+    if (!GetPinProperty(Filter, BridgeId, KSPROPERTY_PIN_PHYSICALCONNECTION, Buffer, sizeof(Buffer) - sizeof(WCHAR), NULL))
+        return NULL;
+    Connection->SymbolicLinkName[1] = L'\\';
+    Topology = CreateFileW(Connection->SymbolicLinkName, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    ok(Topology != INVALID_HANDLE_VALUE, "open %ls error %lu\n", Connection->SymbolicLinkName, GetLastError());
+    if (Topology == INVALID_HANDLE_VALUE)
+        return NULL;
+    Property.Set = PropsetTopology;
+    Property.Id = KSPROPERTY_TOPOLOGY_NODES;
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    ZeroMemory(&Nodes, sizeof(Nodes));
+    ok(PinIoctl(Topology, &Property, sizeof(Property), &Nodes, sizeof(Nodes), NULL), "TOPOLOGY_NODES error %lu\n", GetLastError());
+    for (*Node = 0; *Node < Nodes.Header.Count && *Node < _countof(Nodes.Types); ++*Node)
+    {
+        if (IsEqualGUID(&Nodes.Types[*Node], &MuteType))
+            return Topology;
+    }
+    CloseHandle(Topology);
+    return NULL;
+}
+
+static void SetMute(HANDLE Topology, ULONG Node, BOOL Mute)
+{
+    KSNODEPROPERTY_AUDIO_CHANNEL Property;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.NodeProperty.Property.Set = PropsetAudio;
+    Property.NodeProperty.Property.Id = KSPROPERTY_AUDIO_MUTE;
+    Property.NodeProperty.Property.Flags = KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_TOPOLOGY;
+    Property.NodeProperty.NodeId = Node;
+    for (Property.Channel = 0; Property.Channel < 2; Property.Channel++)
+        ok(PinIoctl(Topology, &Property, sizeof(Property), &Mute, sizeof(Mute), NULL), "mute %d of channel %ld error %lu\n", Mute, Property.Channel, GetLastError());
+}
+
+/* A muted device goes on with its buffer, else whoever plays would wait for ever */
+static void TestMutedStream(HANDLE Filter, ULONG PinId, KSPIN_DATAFLOW DataFlow)
+{
+    static const BOOL Phases[] = { TRUE, FALSE, TRUE, FALSE };
+    HANDLE Event, Pin = NULL, Topology;
+    ULONG Node, Phase, Period;
+
+    Topology = OpenMute(Filter, !PinId, &Node);
+    if (!Topology)
+    {
+        skip("no mute node\n");
+        return;
+    }
+    Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no pin\n");
+    if (Pin)
+    {
+        SetMute(Topology, Node, Phases[0]);
+        ok(StartWithEvent(Pin, Event), "flow %d: a muted stream does not start\n", DataFlow);
+        for (Phase = 0; Phase < _countof(Phases); Phase++)
+        {
+            SetMute(Topology, Node, Phases[Phase]);
+            for (Period = 0; Period < 10 && WaitForSingleObject(Event, 2000) == WAIT_OBJECT_0; Period++)
+                ;
+            ok(Period == 10, "flow %d: the stream stops after %lu periods with mute %d\n", DataFlow, Period, Phases[Phase]);
+        }
+        StopPin(Pin);
+        ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT, Event), "unregister error %lu\n", GetLastError());
+        CloseHandle(Pin);
+    }
+    CloseHandle(Event);
+    CloseHandle(Topology);
+}
+
 static void TestFilter(const WCHAR *Path)
 {
     HANDLE Filter;
@@ -376,6 +459,7 @@ static void TestFilter(const WCHAR *Path)
         ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, TRUE, NULL) == ERROR_SUCCESS,
            "pin %lu looped streaming failed\n", PinId);
         TestEventOfClosedPin(Filter, PinId, DataFlow);
+        TestMutedStream(Filter, PinId, DataFlow);
     }
     ok(Sinks == 1, "%ls has %lu streaming pins\n", Path, Sinks);
     CloseHandle(Filter);

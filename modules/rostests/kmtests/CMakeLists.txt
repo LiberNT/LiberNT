@@ -145,8 +145,38 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
-    ks/KsCreateItemSlot.c
-    ks/KsDispatchFileObject.c
+    ks/DrmContent.c
+    ks/KsAutomation.c
+    ks/KsAv.c
+    ks/KsAvDevice.c
+    ks/KsAvFactory.c
+    ks/KsAvObject.c
+    ks/KsAvPin.c
+    ks/KsAvService.c
+    ks/KsBag.c
+    ks/KsBusNotify.c
+    ks/KsClock.c
+    ks/KsCreate.c
+    ks/KsEvent.c
+    ks/KsFile.c
+    ks/KsHeader.c
+    ks/KsHelpers.c
+    ks/KsIrpQueue.c
+    ks/KsMethod.c
+    ks/KsMisc.c
+    ks/KsPinProperties.c
+    ks/KsProperty.c
+    ks/KsRegistry.c
+    ks/KsStream.c
+    ks/KsTest.c
+    ks/KsUnknown.cpp
+    ks/KsWorker.c
+    ks/PcAdapter.cpp
+    ks/PcGuid.cpp
+    ks/PcMidi.cpp
+    ks/PcPacket.cpp
+    ks/PcTest.cpp
+    usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisWdiIhvResponse.c
@@ -672,8 +702,8 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
-add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
+target_link_libraries(kmtest_drv stdunk kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib usbaudio_lib ${PSEH_LIB})
+add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib usbd ntoskrnl hal)
 add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 if(KMTEST_KSR_APISET)
     add_importlibs(kmtest_drv ext-ms-win-ntos-ksr-l1-1-5)
@@ -798,6 +828,7 @@ list(APPEND KMTEST_SOURCE
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
     ntos_ex/ExHandleInformation_user.c
+    ks/KsBusNotify_user.c
     ntos_kd/KdBreakRequest_user.c
     ntos_kd/KdDebugService_user.c
     ntos_kd/KdLiveDump_user.c
@@ -808,6 +839,7 @@ list(APPEND KMTEST_SOURCE
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
+    ks/KsBda_user.c
     ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
     ntos_po/PoDisplayState_user.c
@@ -822,6 +854,7 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoShutdownTime_user.c
     ntos_po/PoInitiatePowerAction_user.c
     tcpip/TcpIp_user.c
+    netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c
