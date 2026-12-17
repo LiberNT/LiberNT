@@ -56,18 +56,28 @@ static const WCHAR Symbols[] =
     0xF7AF, 0xF8AC, 0xF8AD, 0xF8AE,
 };
 
-static void TestMetrics(HDC hdc)
+static BOOL TestMetrics(HDC hdc)
 {
     WCHAR szFace[LF_FACESIZE] = L"";
     TEXTMETRICW tm;
+    BOOL Ret;
 
-    ok(GetTextFaceW(hdc, _countof(szFace), szFace) != 0, "GetTextFaceW failed\n");
+    Ret = GetTextFaceW(hdc, _countof(szFace), szFace) != 0;
+    ok(Ret, "GetTextFaceW failed\n");
+    if (!Ret)
+        return FALSE;
     ok(!wcscmp(szFace, L"Segoe MDL2 Assets"), "got the font %ls\n", szFace);
-    ok(GetTextMetricsW(hdc, &tm), "GetTextMetricsW failed\n");
+    if (wcscmp(szFace, L"Segoe MDL2 Assets") != 0)
+        return FALSE;
+    Ret = GetTextMetricsW(hdc, &tm);
+    ok(Ret, "GetTextMetricsW failed\n");
+    if (!Ret)
+        return FALSE;
     ok_long(tm.tmHeight, EM);
     ok_long(tm.tmAscent, EM);
     ok_long(tm.tmDescent, 0);
     ok_long(tm.tmInternalLeading, 0);
+    return TRUE;
 }
 
 static void TestSymbol(HDC hdc, WCHAR Symbol)
@@ -92,14 +102,31 @@ START_TEST(SymbolFont)
     HDC hdc;
 
     hdc = CreateCompatibleDC(NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    if (!hdc)
+        return;
     hFont = CreateFontW(-EM, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                         CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
-    ok(hdc != NULL && hFont != NULL, "No font\n");
+    ok(hFont != NULL, "CreateFontW failed\n");
+    if (!hFont)
+    {
+        DeleteDC(hdc);
+        return;
+    }
     hFontOld = SelectObject(hdc, hFont);
+    ok(hFontOld != NULL && hFontOld != HGDI_ERROR, "SelectObject failed\n");
+    if (hFontOld == NULL || hFontOld == HGDI_ERROR)
+    {
+        DeleteObject(hFont);
+        DeleteDC(hdc);
+        return;
+    }
 
-    TestMetrics(hdc);
-    for (i = 0; i < _countof(Symbols); i++)
-        TestSymbol(hdc, Symbols[i]);
+    if (TestMetrics(hdc))
+    {
+        for (i = 0; i < _countof(Symbols); i++)
+            TestSymbol(hdc, Symbols[i]);
+    }
 
     SelectObject(hdc, hFontOld);
     DeleteObject(hFont);
