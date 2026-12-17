@@ -15,6 +15,7 @@ add_compile_definitions(
 
 add_library(ucrtbase SHARED
     complex.c
+    except1_common.c
     printf.c
     scalbf.c
     stubs.c
@@ -97,6 +98,7 @@ endif()
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
         amd64/dllmain.c
+        amd64/except1.c
         amd64/fabs.c
         amd64/fmod.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
@@ -109,6 +111,7 @@ if(ARCH STREQUAL "amd64")
         PROPERTIES COMPILE_DEFINITIONS POW_ERRORS_UNREPORTED)
 else()
     target_sources(ucrtbase PRIVATE
+        except1.c
         fmod.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
