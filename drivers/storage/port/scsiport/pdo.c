@@ -147,15 +147,9 @@ CopyField(
     /* Trim trailing default characters */
     if (Trim)
     {
-        Index = MaxLength - 1;
-        for (;;)
+        Index = MaxLength;
+        while (Index > 0 && Buffer[Index - 1] == DefaultCharacter)
         {
-            if (Buffer[Index] != DefaultCharacter)
-            {
-                Index++;
-                break;
-            }
-
             Index--;
         }
     }
