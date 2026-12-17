@@ -710,6 +710,31 @@ static inline UINT SeeFlagsToCmicFlags(UINT flags)
         flags &= ~(SEE_MASK_HASLINKNAME | SEE_MASK_HASTITLE);
     return flags & SEE_CMIC_COMMON_FLAGS;
 }
+
+#ifdef __cplusplus
+static inline VOID SeeMonitorToCmicPoint(const SHELLEXECUTEINFOW *pSei, CMINVOKECOMMANDINFOEX *pIci)
+{
+    MONITORINFO Info;
+
+    Info.cbSize = sizeof(Info);
+    if ((pSei->fMask & (SEE_MASK_HMONITOR | SEE_MASK_ICON)) != SEE_MASK_HMONITOR ||
+        !GetMonitorInfoW((HMONITOR)pSei->hMonitor, &Info))
+    {
+        return;
+    }
+    pIci->fMask |= CMIC_MASK_PTINVOKE;
+    pIci->ptInvoke.x = Info.rcMonitor.left + (Info.rcMonitor.right - Info.rcMonitor.left) / 2;
+    pIci->ptInvoke.y = Info.rcMonitor.top + (Info.rcMonitor.bottom - Info.rcMonitor.top) / 2;
+}
+
+static inline VOID CmicPointToSeeMonitor(const CMINVOKECOMMANDINFO *pIci, SHELLEXECUTEINFOW *pSei)
+{
+    if (pIci->cbSize < sizeof(CMINVOKECOMMANDINFOEX) || !(pIci->fMask & CMIC_MASK_PTINVOKE) || (pSei->fMask & SEE_MASK_ICON))
+        return;
+    pSei->fMask |= SEE_MASK_HMONITOR;
+    pSei->hMonitor = MonitorFromPoint(((const CMINVOKECOMMANDINFOEX *)pIci)->ptInvoke, MONITOR_DEFAULTTONEAREST);
+}
+#endif // __cplusplus
 #endif // _UNDOCSHELL_H
 
 static inline BOOL SHELL_IsContextMenuMsg(UINT uMsg)

@@ -134,7 +134,9 @@ typedef void *PVOID;
 #define __outwordstring HostIntrinsic__outwordstring
 #define __outdwordstring HostIntrinsic__outdwordstring
 
-
+#ifdef __cplusplus
+extern "C" {
+#endif
 LONG _InterlockedIncrement(LONG volatile *Addend);
 LONG _InterlockedDecrement(LONG volatile *Addend);
 LONG _InterlockedExchange(LONG volatile *Target, LONG Value);
@@ -257,6 +259,9 @@ VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
 VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
 VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
+#ifdef __cplusplus
+}
+#endif
 
 #define __stosb(d, v, n) memset((d), (v), (n))
 #define __stosq(d, v, n) do { ULONG64 *_d = (ULONG64 *)(d); size_t _n = (n); while (_n--) *_d++ = (v); } while (0)

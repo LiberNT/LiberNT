@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME exfat.overwrite_size SOURCE t_overwrite_size.c COMPONENT exfat)
+host_c_test(NAME exfat.close_lock SOURCE t_close_lock.c COMPONENT exfat)

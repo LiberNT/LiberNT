@@ -3,7 +3,9 @@
 
 extern void func_AnalyticsInfo(void);
 extern void func_AppInstallManager(void);
+extern void func_Calendar(void);
 extern void func_CoreApplication(void);
+extern void func_DateTimeFormatting(void);
 extern void func_DesignMode(void);
 extern void func_DispatcherQueue(void);
 extern void func_HString(void);
@@ -11,6 +13,7 @@ extern void func_HttpClient(void);
 extern void func_Language(void);
 extern void func_MediaSessionManager(void);
 extern void func_NotificationData(void);
+extern void func_NumberFormatting(void);
 extern void func_PackageManager(void);
 extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
@@ -27,7 +30,9 @@ const struct test winetest_testlist[] =
 {
     { "AnalyticsInfo", func_AnalyticsInfo },
     { "AppInstallManager", func_AppInstallManager },
+    { "Calendar", func_Calendar },
     { "CoreApplication", func_CoreApplication },
+    { "DateTimeFormatting", func_DateTimeFormatting },
     { "DesignMode", func_DesignMode },
     { "DispatcherQueue", func_DispatcherQueue },
     { "HString", func_HString },
@@ -35,6 +40,7 @@ const struct test winetest_testlist[] =
     { "Language", func_Language },
     { "MediaSessionManager", func_MediaSessionManager },
     { "NotificationData", func_NotificationData },
+    { "NumberFormatting", func_NumberFormatting },
     { "PackageManager", func_PackageManager },
     { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },
