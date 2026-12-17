@@ -10,6 +10,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
+WDFLDR_DIAGS WdfLdrDiags;
 static int OpenKeys;
 static ULONG ValueType;
 static const VOID *ValueData;

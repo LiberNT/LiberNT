@@ -944,7 +944,10 @@ USBPORT_StopDevice(IN PDEVICE_OBJECT FdoDevice)
         InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_DOS_SYMBOLIC_NAME));
     }
 
-    USBPORT_FlushMapTransfers(FdoDevice);
+    if (FdoExtension->DmaAdapter)
+    {
+        USBPORT_FlushMapTransfers(FdoDevice);
+    }
 
     if (FdoExtension->InterruptMessageInfo)
     {
@@ -1187,6 +1190,9 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     FdoExtension = FdoDevice->DeviceExtension;
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
+    KeInitializeEvent(&FdoExtension->TimerDpcEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&FdoExtension->IsrDpcRundownEvent, NotificationEvent, TRUE);
+
     Status = USBPORT_QueryPciBusInterface(FdoDevice);
 
     if (NT_SUCCESS(Status))
@@ -1341,8 +1347,6 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
     KeInitializeSpinLock(&FdoExtension->WorkerThreadEventSpinLock);
     KeInitializeSpinLock(&FdoExtension->MiniportSpinLock);
     KeInitializeSpinLock(&FdoExtension->TimerFlagsSpinLock);
-    KeInitializeEvent(&FdoExtension->TimerDpcEvent, NotificationEvent, TRUE);
-    KeInitializeEvent(&FdoExtension->IsrDpcRundownEvent, NotificationEvent, TRUE);
     ASSERT(FdoExtension->Aux.TtClearRundown == NULL);
     TtClearRundown = ExAllocatePoolWithTag(NonPagedPool,
                                            sizeof(*TtClearRundown),

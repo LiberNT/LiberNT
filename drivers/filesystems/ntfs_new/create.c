@@ -2358,6 +2358,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     USHORT TargetLeafLength = 0;
     USHORT TargetParentLength = 0;
     ULONGLONG TraverseRelatedReference = 0;
+    BOOLEAN WriterLocked;
     BOOLEAN ExternalBackingDeleted = FALSE;
     BOOLEAN DirectoryMetadataAcquired = FALSE;
     BOOLEAN CachedParentLookup = FALSE;
@@ -3494,9 +3495,8 @@ LookupName:
 
     if ((NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY)) &&
         ((FileCB->DesiredAccess & FILE_WRITE_DATA) ||
-         (NamedDataStream &&
-          (Disposition == FILE_SUPERSEDE ||
-           Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)) ||
+         Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF ||
+         (NamedDataStream && Disposition == FILE_SUPERSEDE) ||
          (IrpSp->Parameters.Create.Options & FILE_DELETE_ON_CLOSE)) &&
         !MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForWrite))
     {
@@ -3567,6 +3567,23 @@ LookupName:
     }
 
     KeEnterCriticalRegion();
+    WriterLocked = !!(FileCB->DesiredAccess & FILE_WRITE_DATA) &&
+                   (NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY));
+    if (WriterLocked)
+    {
+        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+        if (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForWrite))
+        {
+            ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+            KeLeaveCriticalRegion();
+            return NtfsCompleteFailedCreate(VolumeDeviceObject,
+                                            Irp,
+                                            FileCB,
+                                            CurrentFile,
+                                            CachedRecord,
+                                            STATUS_SHARING_VIOLATION);
+        }
+    }
     NtfsAcquireCreateMetadata(VolCB, SharedOpen);
     if (FileCB->DeletePending || FileCB->StreamCB->DeletePending ||
         FileCB->StreamCB->Deleted)
@@ -3592,6 +3609,8 @@ LookupName:
         NtfsUnlockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
     }
     NtfsReleaseMetadata(VolCB);
+    if (WriterLocked)
+        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
     {

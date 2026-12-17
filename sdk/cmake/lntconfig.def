@@ -443,17 +443,6 @@ config VALIDATE_COMPAT_BINARIES
 
 endmenu
 
-menu "Desktop and applications"
-
-config ENABLE_ROSAPPS
-    prompt "Extra applications (rosapps)"
-    type bool
-    default n
-    help
-      Build the optional applications from modules/rosapps.
-
-endmenu
-
 menu "Submodules"
 
 config ENABLE_FFMPEG

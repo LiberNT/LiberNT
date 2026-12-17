@@ -13,7 +13,6 @@
 #include <ipifcons.h>
 #include <libernt/kdnetextensibility.h>
 #include <libernt/kdnetshareddata.h>
-#include <basicnic.h>
 
 #define NDEBUG
 #include <libernt/debug.h>
@@ -93,3 +92,35 @@ typedef struct _BASICNET_ADAPTER
     NET_IF_MEDIA_DUPLEX_STATE DuplexState;
     NDIS_STATISTICS_INFO Statistics;
 } BASICNET_ADAPTER, *PBASICNET_ADAPTER;
+
+/* What basicnet.sys and kdnic.sys do differently: hardware.c and kdnic.c */
+typedef struct _BASICNET_PLATFORM
+{
+    PCSTR Description;
+    ULONG AttributeFlags;
+    NDIS_INTERFACE_TYPE InterfaceType;
+} BASICNET_PLATFORM;
+
+extern const BASICNET_PLATFORM BasicNetPlatform;
+
+VOID
+BasicNetPlatformInitialize(VOID);
+
+/* Fills in the adapter's Nic, Memory and MemoryLength */
+NDIS_STATUS
+BasicNetPlatformAttach(
+    _Inout_ PBASICNET_ADAPTER Adapter,
+    _In_opt_ PNDIS_RESOURCE_LIST Resources);
+
+/* Also called after a failed or missing attach */
+VOID
+BasicNetPlatformDetach(
+    _Inout_ PBASICNET_ADAPTER Adapter);
+
+VOID
+BasicNetPlatformReset(
+    _Inout_ PBASICNET_ADAPTER Adapter);
+
+/* Called without the adapter's lock */
+VOID
+BasicNetPlatformService(VOID);

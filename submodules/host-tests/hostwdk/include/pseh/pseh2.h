@@ -19,12 +19,18 @@ typedef struct _HOST_SEH_FRAME
     void *Address;
 } HOST_SEH_FRAME;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void HostSehPush(HOST_SEH_FRAME *Frame);
 void HostSehPop(HOST_SEH_FRAME *Frame);
 void HostSehUnwind(void *StackFrame);
 __attribute__((noreturn)) void HostSehRaise(int Code, void *Address);
 int HostSehFilter(HOST_SEH_FRAME *Frame, int Disposition);
 void *HostSehInformation(HOST_SEH_FRAME *Frame);
+#ifdef __cplusplus
+}
+#endif
 
 #define _SEH2_TRY \
     { \
