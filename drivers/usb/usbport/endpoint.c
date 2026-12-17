@@ -1944,33 +1944,43 @@ USBPORT_FlushClosedEndpointList(IN PDEVICE_OBJECT FdoDevice)
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
     KIRQL OldIrql;
     PLIST_ENTRY ClosedList;
+    PLIST_ENTRY Entry;
+    LIST_ENTRY Endpoints;
     PUSBPORT_ENDPOINT Endpoint;
+    BOOLEAN IsRetry = FALSE;
 
     DPRINT_CORE("USBPORT_FlushClosedEndpointList: ... \n");
 
     FdoExtension = FdoDevice->DeviceExtension;
+    InitializeListHead(&Endpoints);
 
     KeAcquireSpinLock(&FdoExtension->EndpointClosedSpinLock, &OldIrql);
     ClosedList = &FdoExtension->EndpointClosedList;
 
     while (!IsListEmpty(ClosedList))
     {
-        Endpoint = CONTAINING_RECORD(ClosedList->Flink,
-                                     USBPORT_ENDPOINT,
-                                     CloseLink);
-
-        RemoveHeadList(ClosedList);
-        Endpoint->CloseLink.Flink = NULL;
-        Endpoint->CloseLink.Blink = NULL;
-
-        KeReleaseSpinLock(&FdoExtension->EndpointClosedSpinLock, OldIrql);
-
-        USBPORT_DeleteEndpoint(FdoDevice, Endpoint);
-
-        KeAcquireSpinLock(&FdoExtension->EndpointClosedSpinLock, &OldIrql);
+        Entry = RemoveHeadList(ClosedList);
+        InsertTailList(&Endpoints, Entry);
     }
 
     KeReleaseSpinLock(&FdoExtension->EndpointClosedSpinLock, OldIrql);
+
+    while (!IsListEmpty(&Endpoints))
+    {
+        Endpoint = CONTAINING_RECORD(RemoveHeadList(&Endpoints),
+                                     USBPORT_ENDPOINT,
+                                     CloseLink);
+
+        Endpoint->CloseLink.Flink = NULL;
+        Endpoint->CloseLink.Blink = NULL;
+
+        /* A refused endpoint can wait for this thread to empty WorkerList, so it is left to the next pass */
+        if (!USBPORT_DeleteEndpoint(FdoDevice, Endpoint))
+            IsRetry = TRUE;
+    }
+
+    if (IsRetry)
+        USBPORT_SignalWorkerThread(FdoDevice);
 }
 
 VOID
