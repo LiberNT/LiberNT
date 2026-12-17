@@ -26,6 +26,15 @@ FeedbackDone(
     _In_ PVOID Context);
 
 static
+USBD_PIPE_HANDLE *
+EndpointHandle(
+    _In_ PUA_DEVICE Device,
+    _In_ UCHAR Address)
+{
+    return &Device->Endpoints[(Address & USB_ENDPOINT_ADDRESS_MASK) + (USB_ENDPOINT_DIRECTION_IN(Address) ? 16 : 0)];
+}
+
+static
 PUA_INTERFACE
 FindInterface(
     _In_ PUA_DEVICE Device,
@@ -100,14 +109,13 @@ SendAndWait(
     return Status;
 }
 
-/* Selects an alternate setting; the pipes of its endpoints go to Data and Feedback when the caller names them */
+/* Selects an alternate setting and notes the handles of its endpoints */
 static
 NTSTATUS
 SelectSetting(
     _In_ PUA_DEVICE Device,
     _In_ PUA_INTERFACE Interface,
-    _In_ UCHAR Alternate,
-    _Inout_opt_ PUA_PIPE Pipe)
+    _In_ UCHAR Alternate)
 {
     PUSB_INTERFACE_DESCRIPTOR Descriptor;
     USHORT Size;
@@ -132,15 +140,8 @@ SelectSetting(
     {
         Interface->Alternate = Alternate;
         Interface->Handle = Urb->UrbSelectInterface.Interface.InterfaceHandle;
-        for (i = 0; Pipe != NULL && i < Urb->UrbSelectInterface.Interface.NumberOfPipes; i++)
-        {
-            if (Urb->UrbSelectInterface.Interface.Pipes[i].EndpointAddress == Pipe->Setting->Endpoint)
-                Pipe->Data = Urb->UrbSelectInterface.Interface.Pipes[i].PipeHandle;
-            else if (Urb->UrbSelectInterface.Interface.Pipes[i].EndpointAddress == Pipe->Setting->FeedbackEndpoint)
-                Pipe->FeedbackPipe = Urb->UrbSelectInterface.Interface.Pipes[i].PipeHandle;
-        }
-        if (Pipe != NULL && Pipe->Data == NULL)
-            Status = STATUS_INVALID_PARAMETER;
+        for (i = 0; i < Urb->UrbSelectInterface.Interface.NumberOfPipes; i++)
+            *EndpointHandle(Device, Urb->UrbSelectInterface.Interface.Pipes[i].EndpointAddress) = Urb->UrbSelectInterface.Interface.Pipes[i].PipeHandle;
     }
     ExFreePoolWithTag(Urb, UA_TAG);
     return Status;
@@ -201,11 +202,12 @@ AllocateTransfer(
     InitializeListHead(&Transfer->Link);
     Transfer->Pipe = Pipe;
     Transfer->Irp = IoAllocateIrp(Pipe->Device->Lower->StackSize, FALSE);
-    Transfer->Urb = ExAllocatePoolZero(NonPagedPoolNx, GET_ISO_URB_SIZE(Packets), UA_TAG);
+    Transfer->Urb = ExAllocatePoolZero(NonPagedPoolNx, Pipe->Setting != NULL ? GET_ISO_URB_SIZE(Packets) : sizeof(struct _URB_BULK_OR_INTERRUPT_TRANSFER), UA_TAG);
     Transfer->Buffer = ExAllocatePoolZero(NonPagedPoolNx, Packets * PacketBytes, UA_TAG);
     if (Transfer->Irp == NULL || Transfer->Urb == NULL || Transfer->Buffer == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Transfer->Urb->UrbIsochronousTransfer.NumberOfPackets = Packets;
+    if (Pipe->Setting != NULL)
+        Transfer->Urb->UrbIsochronousTransfer.NumberOfPackets = Packets;
     return STATUS_SUCCESS;
 }
 
@@ -314,7 +316,9 @@ TransferDone(
         Transfer->Status = STATUS_UNSUCCESSFUL;
     if (!NT_SUCCESS(Transfer->Status))
         Transfer->Bytes = 0;
-    else if (Pipe->Setting->Input)
+    else if (Pipe->Cable != NULL)
+        Transfer->Bytes = min(Transfer->Bytes, Transfer->Urb->UrbBulkOrInterruptTransfer.TransferBufferLength);
+    else if (Pipe->Input)
         JoinPackets(Transfer);
     Transfer->Busy = FALSE;
     Pipe->Completed(Pipe->Context, Transfer);
@@ -331,7 +335,8 @@ UaPrepareTransfer(
     ULONG i, Offset = 0;
     KIRQL OldIrql;
 
-    ASSERT(!Pipe->Setting->Input);
+    ASSERT(Pipe->Setting != NULL);
+    ASSERT(!Pipe->Input);
     ASSERT(!Transfer->Busy);
     KeAcquireSpinLock(&Pipe->Lock, &OldIrql);
     for (i = 0; i < Urb->NumberOfPackets; i++)
@@ -346,28 +351,46 @@ UaPrepareTransfer(
     Transfer->Bytes = Offset;
 }
 
+/* An input transfer asks for full packets */
+static
+VOID
+BuildInput(
+    _Inout_ PUA_TRANSFER Transfer)
+{
+    struct _URB_ISOCH_TRANSFER *Urb = &Transfer->Urb->UrbIsochronousTransfer;
+    const ULONG Size = Transfer->Pipe->Setting->MaximumPacket;
+    ULONG i;
+
+    Transfer->Bytes = Urb->NumberOfPackets * Size;
+    for (i = 0; i < Urb->NumberOfPackets; i++)
+    {
+        Urb->IsoPacket[i].Offset = i * Size;
+        Urb->IsoPacket[i].Length = 0;
+        Urb->IsoPacket[i].Status = 0;
+    }
+}
+
 BOOLEAN
 UaSubmitTransfer(
     _Inout_ PUA_TRANSFER Transfer)
 {
-    struct _URB_ISOCH_TRANSFER *Urb = &Transfer->Urb->UrbIsochronousTransfer;
     PUA_PIPE Pipe = Transfer->Pipe;
-    const BOOLEAN Input = Pipe->Setting->Input;
-    ULONG i;
 
     if (!Begin(Pipe, Transfer))
         return FALSE;
-    if (Input)
+    if (Pipe->Cable != NULL)
     {
-        Transfer->Bytes = Urb->NumberOfPackets * Pipe->Setting->MaximumPacket;
-        for (i = 0; i < Urb->NumberOfPackets; i++)
-        {
-            Urb->IsoPacket[i].Offset = i * Pipe->Setting->MaximumPacket;
-            Urb->IsoPacket[i].Length = 0;
-            Urb->IsoPacket[i].Status = 0;
-        }
+        if (Pipe->Input)
+            Transfer->Bytes = Pipe->Cable->MaximumPacket;
+        UsbBuildInterruptOrBulkTransferRequest(Transfer->Urb, sizeof(struct _URB_BULK_OR_INTERRUPT_TRANSFER), Pipe->Data, Transfer->Buffer, NULL, Transfer->Bytes,
+                                               Pipe->Input ? USBD_TRANSFER_DIRECTION_IN | USBD_SHORT_TRANSFER_OK : USBD_TRANSFER_DIRECTION_OUT, NULL);
     }
-    BuildTransfer(Transfer, Pipe->Data, Input, Transfer->Bytes);
+    else
+    {
+        if (Pipe->Input)
+            BuildInput(Transfer);
+        BuildTransfer(Transfer, Pipe->Data, Pipe->Input, Transfer->Bytes);
+    }
     IoReuseIrp(Transfer->Irp, STATUS_NOT_SUPPORTED);
     PrepareIrp(Transfer->Irp, Transfer->Urb, TransferDone, Transfer);
     IoCallDriver(Pipe->Device->Lower, Transfer->Irp);
@@ -437,7 +460,8 @@ FeedbackDone(
 
 VOID
 UaStopPipe(
-    _Inout_ PUA_PIPE Pipe)
+    _Inout_ PUA_PIPE Pipe,
+    _In_ BOOLEAN Cancel)
 {
     KIRQL OldIrql;
     ULONG i;
@@ -448,7 +472,7 @@ UaStopPipe(
     KeReleaseSpinLock(&Pipe->Lock, OldIrql);
 
     /* No transfer starts any more. One that is about to start may miss its cancellation; it comes back by itself when its frames are over */
-    for (i = 0; i < UA_TRANSFERS; i++)
+    for (i = 0; i < UA_TRANSFERS && Cancel; i++)
         IoCancelIrp(Pipe->Transfers[i].Irp);
     if (Pipe->Feedback.Irp != NULL)
         IoCancelIrp(Pipe->Feedback.Irp);
@@ -501,6 +525,18 @@ PacketsPerSecond(
     return Packets >> (min(max(Interval, 1), 16) - 1);
 }
 
+BOOLEAN
+UaSettingCarries(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_SETTING *Setting,
+    _In_ ULONG Rate)
+{
+    const ULONG Packets = PacketsPerSecond(Device, Setting->Interval);
+    UA_PACE Pace;
+
+    return Packets >= 1000 && NT_SUCCESS(UaPaceStart(&Pace, Rate, Packets, (ULONG)Setting->Channels * Setting->ContainerBytes, Setting->MaximumPacket));
+}
+
 NTSTATUS
 UaOpenPipe(
     _In_ PUA_DEVICE Device,
@@ -528,10 +564,12 @@ UaOpenPipe(
         return STATUS_INSUFFICIENT_RESOURCES;
     New->Device = Device;
     New->Setting = Setting;
+    New->Input = Setting->Input;
     New->Completed = Completed;
     New->Context = Context;
     New->Stopping = TRUE;
     New->PacketsPerTransfer = Packets / 1000 * UA_TRANSFER_MILLISECONDS;
+    New->NominalBytes = Rate * UA_TRANSFER_MILLISECONDS / 1000 * Setting->Channels * Setting->ContainerBytes;
     KeInitializeSpinLock(&New->Lock);
     KeInitializeEvent(&New->Idle, NotificationEvent, TRUE);
     Status = UaPaceStart(&New->Pace, Rate, Packets, (ULONG)Setting->Channels * Setting->ContainerBytes, Setting->MaximumPacket);
@@ -550,12 +588,12 @@ UaOpenPipe(
 
     /* Some devices take the rate only with the setting selected, others only before; the first order is the one of the specification */
     KeWaitForSingleObject(&Device->Mutex, Executive, KernelMode, FALSE, NULL);
-    Status = Interface->Alternate == 0 ? SelectSetting(Device, Interface, Setting->Alternate, New) : STATUS_DEVICE_BUSY;
+    Status = Interface->Alternate == 0 ? SelectSetting(Device, Interface, Setting->Alternate) : STATUS_DEVICE_BUSY;
     if (NT_SUCCESS(Status))
     {
         Status = SetRate(Device, Setting, Rate);
         if (!NT_SUCCESS(Status))
-            SelectSetting(Device, Interface, 0, NULL);
+            SelectSetting(Device, Interface, 0);
     }
     KeReleaseMutex(&Device->Mutex, FALSE);
     if (!NT_SUCCESS(Status))
@@ -563,8 +601,66 @@ UaOpenPipe(
         FreePipe(New);
         return Status;
     }
+    New->Data = *EndpointHandle(Device, Setting->Endpoint);
+    if (Setting->FeedbackEndpoint != 0)
+        New->FeedbackPipe = *EndpointHandle(Device, Setting->FeedbackEndpoint);
     if (New->FeedbackPipe == NULL)
         FreeTransfer(&New->Feedback);
+    *Pipe = New;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+UaOpenCable(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_CABLE *Cable,
+    _In_ UA_COMPLETED *Completed,
+    _In_ PVOID Context,
+    _Outptr_ PUA_PIPE *Pipe)
+{
+    PUA_INTERFACE Interface = FindInterface(Device, Cable->Interface);
+    NTSTATUS Status = STATUS_SUCCESS;
+    PUA_PIPE New;
+    ULONG i;
+
+    PAGED_CODE();
+    *Pipe = NULL;
+    if (Interface == NULL || Cable->MaximumPacket < UA_EVENT_BYTES)
+        return STATUS_NOT_SUPPORTED;
+    New = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*New), UA_TAG);
+    if (New == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    New->Device = Device;
+    New->Cable = Cable;
+    New->Input = Cable->Input;
+    New->Completed = Completed;
+    New->Context = Context;
+    New->Stopping = TRUE;
+    New->NominalBytes = Cable->MaximumPacket;
+    KeInitializeSpinLock(&New->Lock);
+    KeInitializeEvent(&New->Idle, NotificationEvent, TRUE);
+    for (i = 0; i < UA_TRANSFERS && NT_SUCCESS(Status); i++)
+        Status = AllocateTransfer(New, &New->Transfers[i], 1, Cable->MaximumPacket);
+
+    /* All cables of an interface share its setting, which stays selected */
+    if (NT_SUCCESS(Status))
+    {
+        KeWaitForSingleObject(&Device->Mutex, Executive, KernelMode, FALSE, NULL);
+        if (Interface->Alternate != Cable->Alternate)
+            Status = SelectSetting(Device, Interface, Cable->Alternate);
+        KeReleaseMutex(&Device->Mutex, FALSE);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        New->Data = *EndpointHandle(Device, Cable->Endpoint);
+        if (New->Data == NULL)
+            Status = STATUS_INVALID_PARAMETER;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        FreePipe(New);
+        return Status;
+    }
     *Pipe = New;
     return STATUS_SUCCESS;
 }
@@ -574,17 +670,23 @@ UaClosePipe(
     _In_ PUA_PIPE Pipe)
 {
     PUA_DEVICE Device = Pipe->Device;
-    PUA_INTERFACE Interface = FindInterface(Device, Pipe->Setting->Interface);
+    PUA_INTERFACE Interface;
 
     PAGED_CODE();
-    UaStopPipe(Pipe);
+    UaStopPipe(Pipe, TRUE);
+    if (Pipe->Cable != NULL)
+    {
+        FreePipe(Pipe);
+        return;
+    }
+    Interface = FindInterface(Device, Pipe->Setting->Interface);
     KeWaitForSingleObject(&Device->Mutex, Executive, KernelMode, FALSE, NULL);
     ASSERT(Interface != NULL);
 
     /* A device that is gone, or has been configured again, has no bandwidth to give back */
     if (Interface->Alternate == Pipe->Setting->Alternate)
     {
-        SelectSetting(Device, Interface, 0, NULL);
+        SelectSetting(Device, Interface, 0);
         Interface->Alternate = 0;
     }
     KeReleaseMutex(&Device->Mutex, FALSE);

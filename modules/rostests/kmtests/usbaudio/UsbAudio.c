@@ -419,3 +419,57 @@ START_TEST(UsbAudioPace)
     ok_eq_bool(UaPaceFeedback(&Pace, High48, 2), FALSE);
     CheckSecond(&Pace, 48000);
 }
+
+/* Encodes a stream of bytes for cable 2 and compares the events with the expected ones */
+static
+VOID
+CheckEvents(
+    _In_ ULONG Line,
+    _In_reads_(Length) const UCHAR *Bytes,
+    _In_ ULONG Length,
+    _In_reads_(Count * UA_EVENT_BYTES) const UCHAR *Expected,
+    _In_ ULONG Count)
+{
+    UA_MIDI_ENCODER Encoder = { 2 };
+    ULONG i, Events = 0, Carried = 0;
+    UCHAR Event[UA_EVENT_BYTES], Cable;
+
+    for (i = 0; i < Length; i++)
+    {
+        if (!UaEncodeMidi(&Encoder, Bytes[i], Event))
+            continue;
+        ok(Events < Count && RtlEqualMemory(Event, Expected + Events * UA_EVENT_BYTES, UA_EVENT_BYTES), "Line %lu: event %lu is %02x %02x %02x %02x\n",
+           Line, Events, Event[0], Event[1], Event[2], Event[3]);
+        Carried += UaDecodeMidi(Event, &Cable);
+        ok(Cable == 2, "Line %lu: event %lu for cable %u\n", Line, Events, Cable);
+        Events++;
+    }
+    ok(Events == Count, "Line %lu: %lu events, expected %lu\n", Line, Events, Count);
+    trace("Line %lu: %lu bytes in %lu events\n", Line, Carried, Events);
+}
+
+#define CHECK_EVENTS(Bytes, Expected) CheckEvents(__LINE__, Bytes, sizeof(Bytes), Expected, sizeof(Expected) / UA_EVENT_BYTES)
+
+/* USB Device Class Definition for MIDI Devices 1.0, chapter 4 */
+START_TEST(UsbAudioMidi)
+{
+    static const UCHAR Notes[] = { 0x90, 0x3C, 0x40, 0x3E, 0x41, 0x80, 0x3C, 0x00, 0xC1, 0x05, 0x06 };
+    static const UCHAR NoteEvents[] = { 0x29, 0x90, 0x3C, 0x40, 0x29, 0x90, 0x3E, 0x41, 0x28, 0x80, 0x3C, 0x00, 0x2C, 0xC1, 0x05, 0x00, 0x2C, 0xC1, 0x06, 0x00 };
+    static const UCHAR Exclusive1[] = { 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7 };
+    static const UCHAR Exclusive1Events[] = { 0x24, 0xF0, 0x7E, 0x7F, 0x27, 0x09, 0x01, 0xF7 };
+    static const UCHAR Exclusive2[] = { 0xF0, 0x7E, 0x7F, 0x09, 0xF7, 0xF0, 0x01, 0x02, 0xF7, 0xF0, 0xF7 };
+    static const UCHAR Exclusive2Events[] = { 0x24, 0xF0, 0x7E, 0x7F, 0x26, 0x09, 0xF7, 0x00, 0x24, 0xF0, 0x01, 0x02, 0x25, 0xF7, 0x00, 0x00, 0x26, 0xF0, 0xF7, 0x00 };
+    static const UCHAR Clock[] = { 0x90, 0xF8, 0x3C, 0xFE, 0x40, 0xF0, 0xFA, 0x01, 0xF7 };
+    static const UCHAR ClockEvents[] = { 0x2F, 0xF8, 0x00, 0x00, 0x2F, 0xFE, 0x00, 0x00, 0x29, 0x90, 0x3C, 0x40, 0x2F, 0xFA, 0x00, 0x00, 0x27, 0xF0, 0x01, 0xF7 };
+    static const UCHAR Common[] = { 0xF1, 0x23, 0xF2, 0x01, 0x02, 0xF3, 0x04, 0xF6, 0x55, 0xF4, 0x66 };
+    static const UCHAR CommonEvents[] = { 0x22, 0xF1, 0x23, 0x00, 0x23, 0xF2, 0x01, 0x02, 0x22, 0xF3, 0x04, 0x00, 0x25, 0xF6, 0x00, 0x00 };
+    static const UCHAR Broken[] = { 0x3C, 0x40, 0xF7, 0x90, 0x3C, 0x80, 0x3C, 0x00, 0xF0, 0x01, 0x90, 0x01, 0x02 };
+    static const UCHAR BrokenEvents[] = { 0x28, 0x80, 0x3C, 0x00, 0x29, 0x90, 0x01, 0x02 };
+
+    CHECK_EVENTS(Notes, NoteEvents);
+    CHECK_EVENTS(Exclusive1, Exclusive1Events);
+    CHECK_EVENTS(Exclusive2, Exclusive2Events);
+    CHECK_EVENTS(Clock, ClockEvents);
+    CHECK_EVENTS(Common, CommonEvents);
+    CHECK_EVENTS(Broken, BrokenEvents);
+}
