@@ -448,6 +448,7 @@ START_TEST(PcWaveRT)
         KAV_FILE Second;
 
         KavExpect({ PctNewStream, PIN_STREAM << 1 });
+        CheckAutomation(&Filter, &Pin);
         ok_eq_hex(WaveConnect(&Filter, PIN_STREAM, KSINTERFACE_STANDARD_LOOPED_STREAMING, 48000, &Second), STATUS_INSUFFICIENT_RESOURCES);
         KavExpectNothing();
 

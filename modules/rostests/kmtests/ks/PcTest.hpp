@@ -73,6 +73,12 @@ CheckFilter(
     _In_ const KAV_FILE *Filter,
     _In_ ULONG Interface);
 
+/* The properties of the miniport driver itself */
+VOID
+CheckAutomation(
+    _In_ const KAV_FILE *Filter,
+    _In_ const KAV_FILE *Pin);
+
 template<typename Class, typename Interface>
 NTSTATUS
 InstallTest(
