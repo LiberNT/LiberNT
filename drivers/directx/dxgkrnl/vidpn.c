@@ -3017,6 +3017,7 @@ DxgkpHotPlugRebuildWorker(
     LONG64 RetryGeneration = 0;
     ULONG RetryCount = 0;
     BOOLEAN AwaitsEnumeration;
+    BOOLEAN ChildrenProcessed = FALSE;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3044,6 +3045,7 @@ DxgkpHotPlugRebuildWorker(
                 KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
                 continue;
             }
+            ChildrenProcessed = !DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
             KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
             break;
         }
@@ -3095,9 +3097,12 @@ DxgkpHotPlugRebuildWorker(
             KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
             continue;
         }
+        ChildrenProcessed = !AwaitsEnumeration;
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         break;
     }
+    if (ChildrenProcessed)
+        DxgkpSharedPowerEnableInterface(Adapter);
     ExReleaseRundownProtection(&Adapter->RundownRef);
 }
 
@@ -3118,7 +3123,7 @@ DxgkpQueueHotPlugWork(
 
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Adapter->NumberOfVideoPresentSources == 0 && Adapter->NumberOfChildren == 0)
+    if (!DxgkVidPnHasHotPlugWork(Adapter))
         return STATUS_SUCCESS;
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         return STATUS_DELETE_PENDING;
@@ -3158,6 +3163,13 @@ DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     return DxgkpQueueHotPlugWork(Adapter, TRUE);
+}
+
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->NumberOfVideoPresentSources != 0 || Adapter->NumberOfChildren != 0;
 }
 
 NTSTATUS
