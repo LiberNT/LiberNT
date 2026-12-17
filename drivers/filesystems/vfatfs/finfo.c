@@ -1609,7 +1609,8 @@ VfatSetInformation(
 
     LockDir = FALSE;
     if (FileInformationClass == FileRenameInformation || FileInformationClass == FileAllocationInformation ||
-        FileInformationClass == FileEndOfFileInformation || FileInformationClass == FileBasicInformation)
+        FileInformationClass == FileEndOfFileInformation || FileInformationClass == FileBasicInformation ||
+        FileInformationClass == FileDispositionInformation)
     {
         LockDir = TRUE;
     }

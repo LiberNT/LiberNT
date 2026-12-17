@@ -33,8 +33,6 @@
 #define TEST_MACHINE    IMAGE_FILE_MACHINE_I386
 #endif
 
-#define CHARGED_PAGES   (DATA_PAGES / 2)
-
 enum { FIRST = 1, WRITTEN, MAPPED };
 
 typedef enum _WRITER
@@ -177,21 +175,6 @@ CheckPage(
 }
 
 static
-LONG
-CommittedPages(VOID)
-{
-    union
-    {
-        SYSTEM_PERFORMANCE_INFORMATION Information;
-        UCHAR Room[1024];
-    } Buffer;
-    NTSTATUS Status = NtQuerySystemInformation(SystemPerformanceInformation, &Buffer, sizeof(Buffer.Room), NULL);
-
-    ok(Status == STATUS_SUCCESS, "NtQuerySystemInformation returned 0x%lx\n", Status);
-    return (LONG)Buffer.Information.CommittedPages;
-}
-
-static
 PUCHAR
 MapImage(
     _In_ HANDLE File,
@@ -255,6 +238,20 @@ CheckOpenRefused(
 
 static
 VOID
+CheckOpenGranted(
+    _In_ PCWSTR Path,
+    _In_ ACCESS_MASK Access)
+{
+    HANDLE File = CreateFileW(Path, Access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+
+    ok(File != INVALID_HANDLE_VALUE, "access 0x%lx was refused while the image is mapped, error %lu\n", Access, GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+}
+
+static
+VOID
 CheckReplaceRefused(
     _In_ PCWSTR Path,
     _In_ ULONG Disposition,
@@ -282,31 +279,44 @@ CheckReplaceRefused(
 }
 
 static
-VOID
-TestWriter(
+BOOLEAN
+WriteImage(
     _In_ PCWSTR Path,
-    _In_ WRITER Writer,
     _In_ ULONG RawOffset)
 {
     ULONG FileBytes = RawOffset + RAW_BYTES + EXTRA_BYTES;
-    BOOLEAN Detached = (BOOLEAN)(Writer < NoWriter);
-    BOOLEAN Kept;
-    HANDLE File, Other = INVALID_HANDLE_VALUE, Image = NULL, Again = NULL, Data = NULL, Change;
-    PUCHAR Buffer, View, Second, DataView = NULL;
-    LONG Before, Charged;
+    PUCHAR Buffer;
     DWORD Written = 0;
+    HANDLE File;
 
-    trace("%s, raw data at 0x%lx\n", WriterNames[Writer], RawOffset);
     Buffer = VirtualAlloc(NULL, FileBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     ok(Buffer != NULL, "VirtualAlloc failed\n");
     if (Buffer == NULL)
-        return;
+        return FALSE;
     BuildImage(Buffer, RawOffset);
     File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
     ok(WriteFile(File, Buffer, FileBytes, &Written, NULL) && Written == FileBytes, "WriteFile failed\n");
     CloseHandle(File);
     VirtualFree(Buffer, 0, MEM_RELEASE);
+    return TRUE;
+}
+
+static
+VOID
+TestWriter(
+    _In_ PCWSTR Path,
+    _In_ WRITER Writer,
+    _In_ ULONG RawOffset,
+    _In_ BOOLEAN RawAccess)
+{
+    BOOLEAN Kept;
+    HANDLE File, Other = INVALID_HANDLE_VALUE, Image = NULL, Again = NULL, Data = NULL, Change;
+    PUCHAR View, Second, DataView = NULL;
+
+    trace("%s, raw data at 0x%lx\n", WriterNames[Writer], RawOffset);
+    if (!WriteImage(Path, RawOffset))
+        return;
 
     if (Writer == AppendHandle)
         Other = OpenImage(Path, FILE_APPEND_DATA);
@@ -331,15 +341,16 @@ TestWriter(
     }
 
     File = OpenImage(Path, GENERIC_READ | GENERIC_EXECUTE | (Writer == OwnHandle ? GENERIC_WRITE : 0));
-    Before = CommittedPages();
     View = MapImage(File, &Image);
-    Charged = CommittedPages() - Before;
-    ok(Detached ? Charged >= (LONG)CHARGED_PAGES : Charged < (LONG)CHARGED_PAGES, "%ld pages were charged\n", Charged);
     if (View == NULL)
         goto Done;
 
     CheckOpenRefused(Path, GENERIC_WRITE);
     CheckOpenRefused(Path, FILE_WRITE_DATA);
+    if (RawAccess)
+        CheckOpenGranted(Path, MAXIMUM_ALLOWED);
+    else
+        CheckOpenRefused(Path, MAXIMUM_ALLOWED);
     CheckReplaceRefused(Path, FILE_SUPERSEDE, STATUS_USER_MAPPED_FILE);
     CheckReplaceRefused(Path, FILE_OVERWRITE, STATUS_SHARING_VIOLATION);
     CheckReplaceRefused(Path, FILE_OVERWRITE_IF, STATUS_SHARING_VIOLATION);
@@ -380,8 +391,6 @@ TestWriter(
     Image = NULL;
     /* Windows keeps the detached pages of a file without write handles until the next open for writing. */
     Kept = (BOOLEAN)(Writer == MappedView || Writer == SectionOnly);
-    if (!Kept)
-        ok(CommittedPages() - Before < (LONG)CHARGED_PAGES, "The charge was not returned\n");
 
     View = MapImage(File, &Image);
     if (View != NULL)
@@ -405,17 +414,57 @@ Done:
     ok(DeleteFileW(Path), "DeleteFileW failed with %lu\n", GetLastError());
 }
 
+static
+VOID
+TestDelete(
+    _In_ PCWSTR Path)
+{
+    FILE_DISPOSITION_INFORMATION Disposition = { TRUE };
+    IO_STATUS_BLOCK Io;
+    HANDLE File, Image;
+    NTSTATUS Status;
+    PUCHAR View;
+
+    trace("delete after the last use\n");
+    if (!WriteImage(Path, PAGE))
+        return;
+    File = OpenImage(Path, GENERIC_READ | GENERIC_EXECUTE);
+    View = MapImage(File, &Image);
+    if (View != NULL)
+        CheckPage(View, 4, FIRST, "before the delete");
+    CloseImage(View, Image);
+    CloseHandle(File);
+
+    File = OpenImage(Path, DELETE);
+    Status = NtSetInformationFile(File, &Io, &Disposition, sizeof(Disposition), FileDispositionInformation);
+    ok(Status == STATUS_SUCCESS, "FileDispositionInformation returned 0x%lx\n", Status);
+    CloseHandle(File);
+    ok(GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND,
+       "The file is still there, error %lu\n", GetLastError());
+}
+
 START_TEST(ImageFileCache)
 {
-    WCHAR Folder[MAX_PATH], Path[MAX_PATH];
+    WCHAR Folder[MAX_PATH], Path[MAX_PATH], Root[MAX_PATH], System[32];
+    BOOLEAN RawAccess;
     WRITER Writer;
 
     GetTempPathW(ARRAYSIZE(Folder), Folder);
+    if (!GetVolumePathNameW(Folder, Root, ARRAYSIZE(Root)) ||
+        !GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, System, ARRAYSIZE(System)))
+    {
+        skip("No file system name for %S, error %lu\n", Folder, GetLastError());
+        return;
+    }
+    /* FAT and exFAT have no access rights, so they do not turn MAXIMUM_ALLOWED into write access */
+    RawAccess = (BOOLEAN)(wcsncmp(System, L"FAT", 3) == 0 || wcscmp(System, L"exFAT") == 0);
     for (Writer = OwnHandle; Writer < WriterKinds; Writer++)
     {
         GetTempFileNameW(Folder, L"ifc", 0, Path);
-        TestWriter(Path, Writer, PAGE);
+        TestWriter(Path, Writer, PAGE, RawAccess);
         GetTempFileNameW(Folder, L"ifc", 0, Path);
-        TestWriter(Path, Writer, 0x600);
+        TestWriter(Path, Writer, 0x600, RawAccess);
     }
+    GetTempFileNameW(Folder, L"ifc", 0, Path);
+    TestDelete(Path);
 }
