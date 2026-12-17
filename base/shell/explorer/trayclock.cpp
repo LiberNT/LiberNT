@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "shellfonts.h"
 
 /*
  * TrayClockWnd
@@ -878,17 +879,8 @@ HFONT CTrayClockWnd::GetClockFont()
         {
             NONCLIENTMETRICSW Metrics = {};
             Metrics.cbSize = sizeof(Metrics);
-            LONG Height = -ShellScaleForDpi(12);
-            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0) &&
-                Metrics.lfCaptionFont.lfHeight < 0)
-            {
-                /* Keep both clock lines within the standard 48-pixel taskbar. */
-                Height = max(Metrics.lfCaptionFont.lfHeight, -ShellScaleForDpi(16));
-            }
-            hThemedFont = CreateFontW(Height, 0, 0, 0, FW_NORMAL,
-                                      FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+            hThemedFont = ShellClockFont(&Metrics, ShellScaleForDpi(96));
         }
         if (hThemedFont)
             return hThemedFont;
