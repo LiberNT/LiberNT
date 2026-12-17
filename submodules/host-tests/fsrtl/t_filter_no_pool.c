@@ -87,7 +87,7 @@ int main(void)
     Status = FsRtlAcquireToCreateMappedSection(&FileObject, PAGE_EXECUTE);
     HOST_CHECK_MSG(Status == STATUS_FILE_LOCKED_WITH_WRITERS && Acquired == 1, "the lock returned 0x%08X after %u calls",
                    (unsigned)Status, (unsigned)Acquired);
-    HOST_CHECK(Filtered == FSRTL_FILTER_INLINE_DEVICES - 1);
+    HOST_CHECK(Filtered == FSRTL_FILTER_INLINE_DEVICES);
     HOST_CHECK(Resource.ActiveCount == 1);
     FsRtlReleaseFile(&FileObject);
     HOST_CHECK(Released == 1 && !Resource.ActiveCount);

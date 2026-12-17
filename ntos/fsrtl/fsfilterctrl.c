@@ -42,8 +42,8 @@ typedef struct _FSRTL_FILTER_STACK
     ULONG DeviceCount;
     ULONG FrameCount;
     PVOID Allocation;
-    PDEVICE_OBJECT InlineDevices[FSRTL_FILTER_INLINE_DEVICES];
-    FSRTL_FILTER_FRAME InlineFrames[FSRTL_FILTER_INLINE_DEVICES];
+    PDEVICE_OBJECT InlineDevices[FSRTL_FILTER_INLINE_DEVICES + 1];
+    FSRTL_FILTER_FRAME InlineFrames[FSRTL_FILTER_INLINE_DEVICES + 1];
 } FSRTL_FILTER_STACK, *PFSRTL_FILTER_STACK;
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -255,7 +255,7 @@ FsFilterAllocateCompletionStack(
         else
         {
             /* FIXME: with the pool empty the filters below the inline room are not told */
-            Depth = FSRTL_FILTER_INLINE_DEVICES - 1;
+            Depth = FSRTL_FILTER_INLINE_DEVICES;
             Truncated = TRUE;
         }
     }
