@@ -193,6 +193,12 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
 
     if (!wcscmp( name, RuntimeClass_Windows_Graphics_Display_DisplayInformation ))
         IActivationFactory_QueryInterface( display_info_factory, &IID_IActivationFactory, (void **)factory );
+    else if (!wcscmp( name, RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureItem ))
+        IActivationFactory_QueryInterface( capture_item_factory, &IID_IActivationFactory, (void **)factory );
+    else if (!wcscmp( name, RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool ))
+        IActivationFactory_QueryInterface( capture_frame_pool_factory, &IID_IActivationFactory, (void **)factory );
+    else if (!wcscmp( name, RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureSession ))
+        IActivationFactory_QueryInterface( capture_session_factory, &IID_IActivationFactory, (void **)factory );
 
     return *factory ? S_OK : CLASS_E_CLASSNOTAVAILABLE;
 }

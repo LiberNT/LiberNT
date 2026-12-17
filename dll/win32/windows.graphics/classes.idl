@@ -21,7 +21,15 @@
 #pragma makedep register
 #pragma winrt ns_prefix
 
+import "windows.graphics.capture.idl";
 import "windows.graphics.display.idl";
+
+namespace Windows.Graphics.Capture {
+    runtimeclass Direct3D11CaptureFrame;
+    runtimeclass Direct3D11CaptureFramePool;
+    runtimeclass GraphicsCaptureItem;
+    runtimeclass GraphicsCaptureSession;
+}
 
 namespace Windows.Graphics.Display {
     runtimeclass AdvancedColorInfo;
